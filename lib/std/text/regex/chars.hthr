@@ -196,7 +196,7 @@ namespace Regex {
                             },
                             Inr(Inl(h)) => {
                                 let ⟨some, h⟩ := only_iff.mp(h);
-                                have some: from <= to := le_of_leb(_, _, some);
+                                have some: from <= to := le_of_leb(some);
                                 let ⟨x, is, tens, ones⟩ := block_iff(ih(from, to, some), 0, 63, by omega, w).mp(h);
                                 ⟨x, is, by omega, by omega⟩
                             },
@@ -206,12 +206,12 @@ namespace Regex {
                             },
                         },
                         λ ⟨x, is, low, high⟩ => if first: 0 < lo % 64 ∧ x / 64 = lo / 64 {
-                            Inl(only_iff.mpr(⟨leb_true(_, _, first.left), begins.mpr(⟨x, is, ⟨by omega, by omega⟩, by omega, by omega⟩)⟩))
+                            Inl(only_iff.mpr(⟨leb_true(first.left), begins.mpr(⟨x, is, ⟨by omega, by omega⟩, by omega, by omega⟩)⟩))
                         } else if last: hi % 64 < 63 ∧ x / 64 = hi / 64 {
-                            Inr(Inr(only_iff.mpr(⟨leb_true(_, _, last.left), ends.mpr(⟨x, is, ⟨by omega, by omega⟩, by omega, by omega⟩)⟩)))
+                            Inr(Inr(only_iff.mpr(⟨leb_true(last.left), ends.mpr(⟨x, is, ⟨by omega, by omega⟩, by omega, by omega⟩)⟩)))
                         } else {
                             have some: from <= to := by omega;
-                            Inr(Inl(only_iff.mpr(⟨leb_true(_, _, some), block_iff(ih(from, to, some), 0, 63, by omega, w).mpr(⟨x, is, ⟨by omega, by omega⟩, by omega, by omega⟩)⟩)))
+                            Inr(Inl(only_iff.mpr(⟨leb_true(some), block_iff(ih(from, to, some), 0, 63, by omega, w).mpr(⟨x, is, ⟨by omega, by omega⟩, by omega, by omega⟩)⟩)))
                         },
                     ⟩)
                 }
@@ -350,7 +350,7 @@ namespace Alike {
         ⟨
             λ h => {
                 let ⟨some, h⟩ := Regex::only_iff.mp(h);
-                let ⟨x, is, low, high⟩ := (Regex::written_range_iff(k.later, k.mark))(from, to, le_of_leb(_, _, some), w).mp(h);
+                let ⟨x, is, low, high⟩ := (Regex::written_range_iff(k.later, k.mark))(from, to, le_of_leb(some), w).mp(h);
                 let ⟨low, low2⟩ := least(x).mp(low);
                 let ⟨high, high2⟩ := most(x).mp(high);
                 let c := Char { code: x, valid: k.has_char(there, x, low, high) };
@@ -359,8 +359,8 @@ namespace Alike {
             λ ⟨c, is, ⟨low, high⟩, low2, high2⟩ => {
                 have above := least(c.code).mpr(⟨low, low2⟩);
                 have below := most(c.code).mpr(⟨high, high2⟩);
-                have some: from <= to := le_trans(from, c.code, to, above, below);
-                Regex::only_iff.mpr(⟨leb_true(_, _, some), (Regex::written_range_iff(k.later, k.mark))(from, to, some, w).mpr(⟨c.code, is.trans(k.writes(there, c, low, high)), above, below⟩)⟩)
+                have some: from <= to := le_trans(above, below);
+                Regex::only_iff.mpr(⟨leb_true(some), (Regex::written_range_iff(k.later, k.mark))(from, to, some, w).mpr(⟨c.code, is.trans(k.writes(there, c, low, high)), above, below⟩)⟩)
             },
         ⟩
     }

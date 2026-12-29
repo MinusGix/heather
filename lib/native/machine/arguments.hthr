@@ -138,7 +138,7 @@ namespace Native {
         Eventually(own, λ x => (x.rip = base + bv(Code::bytes(hands_over(pc, Room::mk(width, count, true, behind))).length(), 64)) × (x.gpr.rsp = v.gpr.rsp) × (x.mem = with_address(bias, Room::mk(width, count, true, behind), v)) × ArgsPassed(Room::mk(width, count, true, behind), x, v.gpr.rsp, n), w)
     {
         have size: w.gpr.r8 - w.gpr.rsp = bv(n, 64) :=
-            map_eq(λ (x: Bits(64)) => x - w.gpr.rsp, _, _, end_).trans(taken_back(w.gpr.rsp, bv(n, 64)));
+            cong_fn(λ (x: Bits(64)) => x - w.gpr.rsp, end_).trans(taken_back(w.gpr.rsp, bv(n, 64)));
         match count {
             0 =>
                 x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(pc, Room::mk(width, 0, true, behind)), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (Refl(), (sp, (mem, (sp, (sp, size)))))),
@@ -254,12 +254,12 @@ namespace Native {
                     have len_eq: Code::bytes(hands_over(pc, r)).length() = Code::bytes(hands_over(0, r)).length() :=
                         hands_over_len(pc, r);
                     Eventually::then(LastText::finds(one, v, start, hands_lands(pc, r, next), most, texts, g), λ w f => {
-                        have rip: w.rip = base + bv(41, 64) := map_eq(λ (w: View) => w.rip, _, _, f.at_);
-                        have sp: w.gpr.rsp = v.gpr.rsp := map_eq(λ (w: View) => w.gpr.rsp, _, _, f.at_);
-                        have mem: w.mem = v.mem := map_eq(λ (w: View) => w.mem, _, _, f.at_);
+                        have rip: w.rip = base + bv(41, 64) := cong_fn(λ (w: View) => w.rip, f.at_);
+                        have sp: w.gpr.rsp = v.gpr.rsp := cong_fn(λ (w: View) => w.gpr.rsp, f.at_);
+                        have mem: w.mem = v.mem := cong_fn(λ (w: View) => w.mem, f.at_);
                         have end_: w.gpr.r8 = w.gpr.rsp + bv(f.size, 64) :=
-                            map_eq(λ (w: View) => w.gpr.r8, _, _, f.at_).trans(map_eq(λ (sp: Linear) => sp + bv(f.size, 64), _, _, sp.symm));
-                        Eventually::weaken(hands_run(bias, pc, width, count, behind, next_pc, next, can, v, w, f.size, rip, sp, mem, end_), λ x h => Searched(size = f.size, fits = f.fits, all = f.all, rip = h.fst.trans(Linear::plus_plus(base, 41, Code::bytes(hands_over(pc, r)).length())).trans(map_eq(λ (n: ℕ) => base + bv(41 + n, 64), _, _, len_eq)), sp = h.snd.fst, mem = h.snd.snd.fst, passed = h.snd.snd.snd))
+                            cong_fn(λ (w: View) => w.gpr.r8, f.at_).trans(cong_fn(λ (sp: Linear) => sp + bv(f.size, 64), sp.symm));
+                        Eventually::weaken(hands_run(bias, pc, width, count, behind, next_pc, next, can, v, w, f.size, rip, sp, mem, end_), λ x h => Searched(size = f.size, fits = f.fits, all = f.all, rip = h.fst.trans(Linear::plus_plus(base, 41, Code::bytes(hands_over(pc, r)).length())).trans(cong_fn(λ (n: ℕ) => base + bv(41 + n, 64), len_eq)), sp = h.snd.fst, mem = h.snd.snd.fst, passed = h.snd.snd.snd))
                     })
                 },
             },

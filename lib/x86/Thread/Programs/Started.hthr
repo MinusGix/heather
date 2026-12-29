@@ -49,7 +49,7 @@ namespace Started {
     theorem moved({ i, n, end: ℕ }, top: ℕ, h: i + n <= end): (top + i) + n <= top + end { by omega }
 
     theorem reads(i, n: ℕ, fits: ble(i + n, 96)): own.Reads(Range(start = bv(stack.top() + i, 64), size = n)) {
-        stack.given_reads(le_of_leb(_, _, Refl()), stack.top() + i, n, from_start(stack.top(), i), moved(stack.top(), le_of_leb(_, _, fits)))
+        stack.given_reads(le_of_leb(Refl()), stack.top() + i, n, from_start(stack.top(), i), moved(stack.top(), le_of_leb(fits)))
     }
 
     theorem word_at(
@@ -72,7 +72,7 @@ namespace Started {
     theorem begins(v: View): Linux::Begins(Hello::program, command, stack, view(v)) {
         let top := stack.top();
         Linux::Begins(
-            entry = Refl(), parts = from_file, apart = Image::apart(_, stack, Refl()), ends = le_of_leb(_, _, Refl()), enough = le_of_leb(_, _, Refl()), top = Refl(), even = Refl(),
+            entry = Refl(), parts = from_file, apart = Image::apart(_, stack, Refl()), ends = le_of_leb(Refl()), enough = le_of_leb(Refl()), top = Refl(), even = Refl(),
             count = word_at(0, 3, Refl(), Refl()),
             words = ((bv(top + 64, 64), (word_at(8, top + 64, Refl(), Refl()), text_at(64, _, Refl(), Refl(), Refl()))), ((bv(top + 72, 64), (word_at(16, top + 72, Refl(), Refl()), text_at(72, _, Refl(), Refl(), Refl()))), ((bv(top + 74, 64), (word_at(24, top + 74, Refl(), Refl()), text_at(74, _, Refl(), Refl(), Refl()))), word_at(32, 0, Refl(), Refl())))),
             settings = ((bv(top + 77, 64), (word_at(40, top + 77, Refl(), Refl()), text_at(77, _, Refl(), Refl(), Refl()))), word_at(48, 0, Refl(), Refl())),
@@ -126,7 +126,7 @@ namespace Started {
     theorem begins_empty(v: View): Linux::Begins(Hello::program, empty_command, stack, view_empty(v)) {
         let top := stack.top();
         Linux::Begins(
-            entry = Refl(), parts = from_file_empty, apart = Image::apart(_, stack, Refl()), ends = le_of_leb(_, _, Refl()), enough = le_of_leb(_, _, Refl()), top = Refl(), even = Refl(),
+            entry = Refl(), parts = from_file_empty, apart = Image::apart(_, stack, Refl()), ends = le_of_leb(Refl()), enough = le_of_leb(Refl()), top = Refl(), even = Refl(),
             count = word_at_empty(0, 0, Refl(), Refl()),
             words = word_at_empty(8, 0, Refl(), Refl()),
             settings = ((bv(top + 32, 64), (word_at_empty(16, top + 32, Refl(), Refl()), text_at_empty(32, _, Refl(), Refl(), Refl()))), word_at_empty(24, 0, Refl(), Refl())),
@@ -177,13 +177,13 @@ namespace Started {
     }
 
     theorem pie_loaded_ordered: pie_program.at(pie_bias).image.ordered() = true {
-        pie_program.image.shifted_ordered_of(0x2000, pie_bias, Refl(), Refl(), le_of_leb(_, _, Refl()))
+        pie_program.image.shifted_ordered_of(0x2000, pie_bias, Refl(), Refl(), le_of_leb(Refl()))
     }
 
     theorem begins_pie(v: View): Linux::Begins(pie_program.at(pie_bias), command, stack, view_pie(v)) {
         let top := stack.top();
         Linux::Begins(
-            entry = Refl(), parts = from_file_pie, apart = Image::apart(_, stack, Refl()), ends = le_of_leb(_, _, Refl()), enough = le_of_leb(_, _, Refl()), top = Refl(), even = Refl(),
+            entry = Refl(), parts = from_file_pie, apart = Image::apart(_, stack, Refl()), ends = le_of_leb(Refl()), enough = le_of_leb(Refl()), top = Refl(), even = Refl(),
             count = word_at_pie(0, 3, Refl(), Refl()),
             words = ((bv(top + 64, 64), (word_at_pie(8, top + 64, Refl(), Refl()), text_at_pie(64, _, Refl(), Refl(), Refl()))), ((bv(top + 72, 64), (word_at_pie(16, top + 72, Refl(), Refl()), text_at_pie(72, _, Refl(), Refl(), Refl()))), ((bv(top + 74, 64), (word_at_pie(24, top + 74, Refl(), Refl()), text_at_pie(74, _, Refl(), Refl(), Refl()))), word_at_pie(32, 0, Refl(), Refl())))),
             settings = ((bv(top + 77, 64), (word_at_pie(40, top + 77, Refl(), Refl()), text_at_pie(77, _, Refl(), Refl(), Refl()))), word_at_pie(48, 0, Refl(), Refl())),

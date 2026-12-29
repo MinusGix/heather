@@ -153,7 +153,7 @@ namespace Places::Short {
             λ i a => good_row(k, t, i, every_one(t.size, row_good(k, t), more.fst, i, here_below(t, i, a)), a);
         let owners: ∀ j < k, Here(row_at(t, j)) := λ j low => {
             let go: (r: Row) → row_test(k, t, j, r) → Here(r) := λ r => match r {
-                gone(_) => λ h => impossible_ft(cong_fn(Bool::not, leb_true(_, _, low)).symm.trans(h)),
+                gone(_) => λ h => impossible_ft(cong_fn(Bool::not, leb_true(low)).symm.trans(h)),
                 here(_, _, _, _, _) => λ _ => (),
             };
             go(row_at(t, j), every_one(t.size, row_good(k, t), more.fst, j, lt_past(_, _, _, low, big)))
@@ -214,7 +214,7 @@ namespace Places::Short {
             },
             root(j) => match below_or_ge(j, k) {
                 Inl(low) =>
-                    Counted::numbered(j, lt_plus(j, k, _, low), name_number(k, Name::root(j), j, side_true(_, _, _, leb_true(_, _, low)))),
+                    Counted::numbered(j, lt_plus(j, k, _, low), name_number(k, Name::root(j), j, side_true(_, _, _, leb_true(low)))),
                 Inr(over) =>
                     Counted::unnumbered(side_false(_, _, _, not_true(_, λ yes => not_over(_, _, less_now(_, _, yes), over)))),
             },
@@ -330,7 +330,7 @@ namespace Places::Short {
                 };
                 {
                     let low := within_more(j, k, h, low, in_);
-                    cong_fn(there, from_some(number(h, Name::root(j)), Row::gone(0), row_at(t.rows), j, side_true(_, _, _, leb_true(_, _, low)))).trans(here_there(_, F.good.owners(j, low)))
+                    cong_fn(there, from_some(number(h, Name::root(j)), Row::gone(0), row_at(t.rows), j, side_true(_, _, _, leb_true(low)))).trans(here_there(_, F.good.owners(j, low)))
                 }
             },
             reg(r) => {
@@ -1129,7 +1129,7 @@ namespace Places::Short {
                 let b := along(Here, same_(j, g), g);
                 mild_same(_, _, read_pair(k, t, x, y, i, j, e, f, a, b).trans(cong_fn(λ (r: Row) => about(near_of(r), j).to, same_(i, h)).symm).symm)
             },
-            λ i j a b h g no => and_true(_, _, and_true(_, _, leb_true(_, _, a), leb_true(_, _, b)), and_true(_, _, and_true(_, _, here_there(_, along(Here, same_(i, h), h)), here_there(_, along(Here, same_(j, g), g))), cong_fn(Bool::not, cong_fn(λ (r: Row) => about(near_of(r), j).both, same_(i, h)).symm.trans(no)))),
+            λ i j a b h g no => and_true(_, _, and_true(_, _, leb_true(a), leb_true(b)), and_true(_, _, and_true(_, _, here_there(_, along(Here, same_(i, h), h)), here_there(_, along(Here, same_(j, g), g))), cong_fn(Bool::not, cong_fn(λ (r: Row) => about(near_of(r), j).both, same_(i, h)).symm.trans(no)))),
             λ x i e h z m => read_from(k, t, x, i, e, z).trans(and_true(_, _, here_there(_, along(Here, same_(i, h), h)), along(λ (r: Row) => missing(from_of(r), z), same_(i, h), m))),
         );
         let f := starts(plain_facts());
@@ -1224,7 +1224,7 @@ namespace Places::Short {
         });
         λ s m at_ w _ u run => {
             let went :=
-                swap_right(s, m, at_, w, u, run, le_of_leb(_, _, and_parts_(_, _, all_.fst).snd), λ j low => or_no(_, _, moves(j, low)).fst, moves, elsewhere_right(k, g.start, no, two.fst));
+                swap_right(s, m, at_, w, u, run, le_of_leb(and_parts_(_, _, all_.fst).snd), λ j low => or_no(_, _, moves(j, low)).fst, moves, elsewhere_right(k, g.start, no, two.fst));
             Went::mk(went.machine, went.to, went.acts, world_weaker(told, went.world), went.kept)
         }
     }

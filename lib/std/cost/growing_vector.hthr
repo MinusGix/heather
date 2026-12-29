@@ -68,7 +68,7 @@ fn push_all::copies<A>(v: Vec<A>, xs: List<A>) → ℕ {
     Loop::work(push_all::loop, λ now => push::copies(now.snd), (xs, v))
 }
 
-theorem nine_pushes: {
+test theorem nine_pushes: {
     let numbers := [2, 7, 1, 8, 2, 8, 1, 8, 2];
     let mut v := Vec::new();
     push_all(&mut v, numbers);

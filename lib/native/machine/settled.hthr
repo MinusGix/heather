@@ -202,8 +202,8 @@ namespace Native {
                 let rest := numbers_in(xs, n)(Succ(k));
                 match bool_dec(Nat::eq_bool(k, i)) {
                     Inl(yes) => {
-                        have here: within(k, xs) := eq_subst_l(λ (k: ℕ) => within(k, xs), same_sound(k, i, yes), on);
-                        map_eq(λ (b: Bool) => within(i, way(b, [k, ..rest], rest)), _, _, here).trans(map_eq(λ (b: Bool) => way(b, true, within(i, rest)), _, _, yes))
+                        have here: within(k, xs) := eq_subst_l(λ (k: ℕ) => within(k, xs), same_sound(yes), on);
+                        cong_fn(λ (b: Bool) => within(i, way(b, [k, ..rest], rest)), here).trans(cong_fn(λ (b: Bool) => way(b, true, within(i, rest)), yes))
                     },
                     Inr(no) => {
                         have later: within(i, rest) := ih(Succ(k), not_here(k, i, le, no), past_first(k, i, n, small));
@@ -232,7 +232,7 @@ namespace Native {
             [] => λ k i le small => false_elim(none_between(k, i, le, small)),
             [u, ..us] with (ih) => λ k i le => match u {
                 buffer(_) => λ small => match bool_dec(Nat::eq_bool(k, i)) {
-                    Inl(yes) => map_eq(λ (b: Bool) => way(b, true, within(i, own_areas(us)(Succ(k)))), _, _, yes),
+                    Inl(yes) => cong_fn(λ (b: Bool) => way(b, true, within(i, own_areas(us)(Succ(k)))), yes),
                     Inr(no) => in_rest(i, k, _, ih(Succ(k), i, not_here(k, i, le, no), past_first(k, i, _, small))),
                 },
                 _ => λ small => ih(k, i, le, small),
@@ -291,7 +291,7 @@ namespace Native {
             },
             Some(a) => match b {
                 None => impossible_ft(h),
-                Some(b) => map_eq(λ (a: Homes) => Some(a), _, _, same_homes_right(a)(b, h)),
+                Some(b) => cong_fn(λ (a: Homes) => Some(a), same_homes_right(a)(b, h)),
             },
         }
     }
@@ -403,8 +403,8 @@ namespace Native {
             [_, .._] => true,
         };
         match h generalizing (none) {
-            Member::head(_) => impossible_tf(map_eq(some, _, _, none)),
-            Member::tail(_, _, _) => impossible_tf(map_eq(some, _, _, none)),
+            Member::head(_) => impossible_tf(cong_fn(some, none)),
+            Member::tail(_, _, _) => impossible_tf(cong_fn(some, none)),
         }
     }
 

@@ -29,7 +29,7 @@ namespace Places::Short {
             [x, ..xs] with (ih) => λ h => {
                 rw(has) in h;
                 match yes: Nat::eq_bool(x, n) {
-                    true => Inl(same_sound(_, _, yes)),
+                    true => Inl(same_sound(yes)),
                     false => Inr(ih(h)),
                 }
             },
@@ -98,7 +98,7 @@ namespace Places::Short {
                 rw(put_number);
                 match q: Nat::le_bool(Succ(x), n) {
                     true => {
-                        let less := le_of_leb(Succ(x), n, q);
+                        let less: Succ(x) <= n := le_of_leb(q);
                         ((less, under_still(_, _, less, xs, g.fst)), g)
                     },
                     false => match p: Nat::eq_bool(x, n) {
@@ -152,13 +152,13 @@ namespace Places::Short {
                     true => {
                         let D := ih(g.snd);
                         Dropped::mk(D.down, D.all, λ n low => {
-                            have wf := le_of_leb(Succ(w), f, q);
+                            have wf: Succ(w) <= f := le_of_leb(q);
                             rw(has, not_same(f, n, λ p => by omega));
                             D.has_(n, low)
                         })
                     },
                     false => {
-                        let less := less_when(Succ(w), f, not_le_of_leb(Succ(w), f, q));
+                        let less := less_when(Succ(w), f, not_le_of_leb(q));
                         Dropped::mk(g, (less, under_still(_, _, less, far, g.fst)), λ _ _ => Refl())
                     },
                 }
@@ -342,7 +342,7 @@ namespace Places::Short {
             true => {
                 let l := has_listed(far, j)(in_);
                 match low: Nat::le_bool(k, j) {
-                    true => Excepted::mk(Inl((le_of_leb(_, _, low), l)), Inl(l)),
+                    true => Excepted::mk(Inl((le_of_leb(low), l)), Inl(l)),
                     false => Excepted::mk(Inr(Refl()), Inl(l)),
                 }
             },
@@ -366,7 +366,7 @@ namespace Places::Short {
                     true => h,
                     false => match q: Nat::eq_bool(x, n) {
                         true => match h {
-                            Inl(p) => Inl(same_sound(x, n, q).trans(p)),
+                            Inl(p) => Inl(@same_sound(x, n, q).trans(p)),
                             Inr(h) => h,
                         },
                         false => match h {
@@ -608,7 +608,7 @@ namespace Places::Short {
     theorem root_number(k, i, j: ℕ): number(k, Name::root(i)) = Some(j) → (i = j) × (i < k) {
         rw(number);
         match q: Nat::le_bool(Succ(i), k) {
-            true => λ h => (Option::some_inj(h), le_of_leb(_, _, q)),
+            true => λ h => (Option::some_inj(h), le_of_leb(q)),
             false => λ h => Option::none_ne_some(h),
         }
     }

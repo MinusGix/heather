@@ -40,7 +40,7 @@ namespace Chinese {
         let x := bezout(m, n).fst;
         let y := bezout(m, n).snd;
         let v: Int := (OfNat(b) - OfNat(a % m)) * x;
-        have same: OfNat((v % OfNat(n)).to_nat()) = v % OfNat(n) := of_nat_to_nat(_, nonneg(h, a, b));
+        have same: OfNat((v % OfNat(n)).to_nat()) = v % OfNat(n) := Int::of_nat_to_nat(_, nonneg(h, a, b));
         have parts: OfNat(a % m + m * (v % OfNat(n)).to_nat()) = OfNat(b) + OfNat(n) * (y * (OfNat(a % m) - OfNat(b)) - OfNat(m) * (v / OfNat(n))) := {
             by ring(same, Coprime::bezout_one(h), Int::div_add_mod(v, OfNat(n)))
         };

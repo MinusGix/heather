@@ -157,7 +157,7 @@ namespace Native::Spread {
         })
     }
 
-    theorem fills_is(w, g: ℕ, ok: fills(w, g)): g = w * (g / w) { same_sound(g, w * (g / w), ok) }
+    theorem fills_is(w, g: ℕ, ok: fills(w, g)): g = w * (g / w) { same_sound(ok) }
 
     theorem part_zip(
         w, g: ℕ,
@@ -200,13 +200,13 @@ namespace Native::Spread {
 
     theorem size_some(c: Size): 0 < c.bits() {
         match c {
-            _ => le_of_leb(_, _, Refl()),
+            _ => le_of_leb(Refl()),
         }
     }
 
     theorem size16_some(c: Size16Up): 0 < c.bits() {
         match c {
-            _ => le_of_leb(_, _, Refl()),
+            _ => le_of_leb(Refl()),
         }
     }
 
@@ -304,23 +304,23 @@ namespace Native::Spread {
     }
 
     theorem swaps(v: Bits(128)): Turns(177, v) {
-        λ i less => part_of(32, 2, 64, Refl(), le_of_leb(_, _, Refl()), i, less, taken(177, v), taken(177, v.lane(64, i)), two_by_two(λ i j => taken(177, v, 2 * i + j) = taken(177, v.lane(64, i), j), i, less, (taken_half(177, v, 0, 0, 1, Refl(), Refl(), le_of_leb(_, _, Refl())), taken_half(177, v, 0, 1, 0, Refl(), Refl(), le_of_leb(_, _, Refl()))), (taken_half(177, v, 1, 0, 1, Refl(), Refl(), le_of_leb(_, _, Refl())), taken_half(177, v, 1, 1, 0, Refl(), Refl(), le_of_leb(_, _, Refl())))))
+        λ i less => part_of(32, 2, 64, Refl(), le_of_leb(Refl()), i, less, taken(177, v), taken(177, v.lane(64, i)), two_by_two(λ i j => taken(177, v, 2 * i + j) = taken(177, v.lane(64, i), j), i, less, (taken_half(177, v, 0, 0, 1, Refl(), Refl(), le_of_leb(Refl())), taken_half(177, v, 0, 1, 0, Refl(), Refl(), le_of_leb(Refl()))), (taken_half(177, v, 1, 0, 1, Refl(), Refl(), le_of_leb(Refl())), taken_half(177, v, 1, 1, 0, Refl(), Refl(), le_of_leb(Refl())))))
     }
 
     theorem lowers(v: Bits(128)): Turns(160, v) {
-        λ i less => part_of(32, 2, 64, Refl(), le_of_leb(_, _, Refl()), i, less, taken(160, v), taken(160, v.lane(64, i)), two_by_two(λ i j => taken(160, v, 2 * i + j) = taken(160, v.lane(64, i), j), i, less, (taken_half(160, v, 0, 0, 0, Refl(), Refl(), le_of_leb(_, _, Refl())), taken_half(160, v, 0, 1, 0, Refl(), Refl(), le_of_leb(_, _, Refl()))), (taken_half(160, v, 1, 0, 0, Refl(), Refl(), le_of_leb(_, _, Refl())), taken_half(160, v, 1, 1, 0, Refl(), Refl(), le_of_leb(_, _, Refl())))))
+        λ i less => part_of(32, 2, 64, Refl(), le_of_leb(Refl()), i, less, taken(160, v), taken(160, v.lane(64, i)), two_by_two(λ i j => taken(160, v, 2 * i + j) = taken(160, v.lane(64, i), j), i, less, (taken_half(160, v, 0, 0, 0, Refl(), Refl(), le_of_leb(Refl())), taken_half(160, v, 0, 1, 0, Refl(), Refl(), le_of_leb(Refl()))), (taken_half(160, v, 1, 0, 0, Refl(), Refl(), le_of_leb(Refl())), taken_half(160, v, 1, 1, 0, Refl(), Refl(), le_of_leb(Refl())))))
     }
 
     theorem uppers(v: Bits(128)): Turns(245, v) {
-        λ i less => part_of(32, 2, 64, Refl(), le_of_leb(_, _, Refl()), i, less, taken(245, v), taken(245, v.lane(64, i)), two_by_two(λ i j => taken(245, v, 2 * i + j) = taken(245, v.lane(64, i), j), i, less, (taken_half(245, v, 0, 0, 1, Refl(), Refl(), le_of_leb(_, _, Refl())), taken_half(245, v, 0, 1, 1, Refl(), Refl(), le_of_leb(_, _, Refl()))), (taken_half(245, v, 1, 0, 1, Refl(), Refl(), le_of_leb(_, _, Refl())), taken_half(245, v, 1, 1, 1, Refl(), Refl(), le_of_leb(_, _, Refl())))))
+        λ i less => part_of(32, 2, 64, Refl(), le_of_leb(Refl()), i, less, taken(245, v), taken(245, v.lane(64, i)), two_by_two(λ i j => taken(245, v, 2 * i + j) = taken(245, v.lane(64, i), j), i, less, (taken_half(245, v, 0, 0, 1, Refl(), Refl(), le_of_leb(Refl())), taken_half(245, v, 0, 1, 1, Refl(), Refl(), le_of_leb(Refl()))), (taken_half(245, v, 1, 0, 1, Refl(), Refl(), le_of_leb(Refl())), taken_half(245, v, 1, 1, 1, Refl(), Refl(), le_of_leb(Refl())))))
     }
 
     theorem turn_right(which: ℕ, ok: stays(which), v: Bits(128)): Turns(which, v) {
         match a: Nat::eq_bool(which, 177) generalizing (ok) {
-            true => eq_subst_l(λ (which: ℕ) => Turns(which, v), same_sound(which, 177, a), swaps(v)),
+            true => eq_subst_l(λ (which: ℕ) => Turns(which, v), same_sound(a), swaps(v)),
             false => match b: Nat::eq_bool(which, 160) generalizing (ok) {
-                true => eq_subst_l(λ (which: ℕ) => Turns(which, v), same_sound(which, 160, b), lowers(v)),
-                false => eq_subst_l(λ (which: ℕ) => Turns(which, v), same_sound(which, 245, ok), uppers(v)),
+                true => eq_subst_l(λ (which: ℕ) => Turns(which, v), same_sound(b), lowers(v)),
+                false => eq_subst_l(λ (which: ℕ) => Turns(which, v), same_sound(ok), uppers(v)),
             },
         }
     }
@@ -339,7 +339,7 @@ namespace Native::Spread {
                 part_two_right(g, o, both_true(_, _, real).fst, ok, value(x), value(y), i, inside).trans(cong_args(part_two(g, o), same_(x), same_(y))),
             step_turn(which, x) => {
                 let t := both_true(_, _, ok);
-                have halves: g = 64 := same_sound(g, 64, t.fst);
+                have halves: g = 64 := same_sound(t.fst);
                 let turn :=
                     λ (g: ℕ) => (part: Input → Bits(g)) → (i < 128 / g) → (∀ x: Input, value(x).lane(g, i) = part(x)) → ShuffleOp::apply(BitVec::of_nat(which), value(x), ShuffleOp::pshufd).lane(g, i) = ShuffleOp::apply(BitVec::of_nat(which), part(x), ShuffleOp::pshufd);
                 have right: turn(64) :=

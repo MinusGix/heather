@@ -157,6 +157,7 @@ fn elab_call(env: ElabEnv, s: LocalScope, f, a: STerm, go: TermStep) → Option<
         SName(n) => match is_primitive(env, s, n, spelling_sort()) {
             true => match a {
                 SNum(i) => Some(ESort(Lit(i))),
+                SName(_) => Some(ESort(Lit(0))),
                 _ => None,
             },
             false => elab_unary(env, s, n, a, go),

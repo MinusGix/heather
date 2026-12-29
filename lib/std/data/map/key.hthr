@@ -125,7 +125,7 @@ namespace Key<M: Keyed>({ m, n: M }) {
     fn follow(k: Key(m), inst f: Key::Follows(m, n), kept: ∥f.way.kept(k.at)∥ := by ground) → Key(n) {
         Key {
             at: k.at,
-            inside: squash_map(kept, λ h => by rw(f.way.same(k.at, m[k], h, k.found))),
+            inside: Squash::map(kept, λ h => by rw(f.way.same(k.at, m[k], h, k.found))),
         }
     }
 

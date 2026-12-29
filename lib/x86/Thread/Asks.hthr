@@ -184,7 +184,7 @@ namespace Path {
     ): Due(own, due, Needing(own, ns, P)) {
         have front: rev_acc(due, []) = due.rev() := rev_acc_eq(due, []).trans(append_nil(due.rev()));
         have all: rev_acc(rev_acc(ns, due), []) = due.rev() ++ ns :=
-            rev_acc_twice(ns, due, []).trans(map_eq(λ (xs: List<Need>) => rev_acc(due, xs), _, _, append_nil(ns)).trans(rev_acc_eq(due, ns)));
+            rev_acc_twice(ns, due, []).trans(cong_fn(λ (xs: List<Need>) => rev_acc(due, xs), append_nil(ns)).trans(rev_acc_eq(due, ns)));
         eq_subst_r(λ (xs: List<Need>) => Needing(own, xs, Needing(own, ns, P)), front, needing_append(own, due.rev(), ns, P, eq_subst_r(λ (xs: List<Need>) => Needing(own, xs, P), all, h)))
     }
 
@@ -282,7 +282,7 @@ namespace Path {
                     let M' :=
                         λ (at: ℕ, rest: Code, v: View) => Leads(own, code, stops, base, Q, fuel, us', at, rest, v);
                     have more: (due: List<Need>, at: ℕ, rest: Code, s: State) → M(due, at, rest, s) → Due(own, due, M'(at, rest, s.view())) :=
-                        λ due at rest s h => asks'(own, code, stops, base, Q, fuel, us', vs, λ j k e => alike(Succ(j), k, map_eq(λ (x: ℕ) => Succ(x), _, _, e)), due, at, rest, s, h);
+                        λ due at rest s h => asks'(own, code, stops, base, Q, fuel, us', vs, λ j k e => alike(Succ(j), k, cong_fn(λ (x: ℕ) => Succ(x), e)), due, at, rest, s, h);
                     let n := l.size();
                     have step: Due(own, due, Step(own, code, stops, base, Q, M', l.instr.flow(), Act::next(vs(fuel), l.instr, n)(s.view()), at + n, rest, s.view())) :=
                         eq_subst_r(λ (o: Outcome<Unit>) => Due(own, due, Step(own, code, stops, base, Q, M', l.instr.flow(), o, at + n, rest, s.view())), Mirrors::next(vs(fuel), l.instr, n).at(s), ask_step(own, code, stops, base, Q, M, M', more, l.instr.flow(), Eager::next(vs(fuel), l.instr, n)(s), due, at + n, rest, s, h));
@@ -297,6 +297,6 @@ namespace Path {
         h: (us: ℕ → Undefined) → Asks(own, code, stops, base, Q, fuel, us, [], at, rest, s),
         us: ℕ → Undefined,
     ): Leads(own, code, stops, base, Q, fuel, us, at, rest, s.view()) {
-        asks'(own, code, stops, base, Q, fuel, us, λ k => us(fuel - Succ(k)), λ j k e => map_eq(us, _, _, from_the_end(j, k, fuel, e)), [], at, rest, s, h(λ k => us(fuel - Succ(k))))
+        asks'(own, code, stops, base, Q, fuel, us, λ k => us(fuel - Succ(k)), λ j k e => cong_fn(us, from_the_end(j, k, fuel, e)), [], at, rest, s, h(λ k => us(fuel - Succ(k))))
     }
 }

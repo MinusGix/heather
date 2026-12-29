@@ -390,18 +390,15 @@ theorem letter_of_newline: Automaton::letters.get(10) = Some(10) { Refl() }
 
 theorem step_newline_zero(s: u8, small: s.to_nat() < 242): Automaton::step(s, 10) = 0 {
     have rows_len: Automaton::rows.len() = 256 := Refl();
-    have lt_242_256: 242 < 256 := le_of_leb(243, 256, Refl());
-    have lt_10_256: 10 < 256 := le_of_leb(11, 256, Refl());
-    have lt_2_64: 2 < 64 := le_of_leb(3, 64, Refl());
-    have inside_rows: s.to_nat() < Automaton::rows.len() := {
-        rw(rows_len);
-        lt_trans(s.to_nat(), 242, 256, small, lt_242_256)
-    };
+    have lt_242_256: 242 < 256 := le_of_leb(Refl());
+    have lt_10_256: 10 < 256 := le_of_leb(Refl());
+    have lt_2_64: 2 < 64 := le_of_leb(Refl());
+    have inside_rows: s.to_nat() < Automaton::rows.len() := { rw(rows_len); lt_trans(small, lt_242_256) };
     have ⟨row, row_there⟩ := nth_present(Automaton::rows, s.to_nat(), inside_rows);
     have at_two: row.get(2) = Some(0) :=
         Condition::yes(DecEq::decides, List::all_iff.mp(rows_newline_zero, row, nth_mem(row_there)));
     have lengths: ∀ row ∈ Automaton::rows, row.len() = 64 :=
-        λ row there => std::num::nat::same_sound(_, _, Bool::and_true_iff.mp(List::all_iff.mp(Automaton::rows_have_64, row, there)).left);
+        λ row there => std::num::nat::same_sound(Bool::and_true_iff.mp(List::all_iff.mp(Automaton::rows_have_64, row, there)).left);
     rw(Automaton::step);
     rw(Automaton::table_at(Automaton::column_table, 10, lt_10_256, column_of_newline));
     have low: (s.resize(64) << 6 | ((2: u8) & 63).resize(64): u64) < 16384 := by bv_decide;

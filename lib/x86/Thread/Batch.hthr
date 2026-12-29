@@ -126,7 +126,7 @@ namespace Batched {
         let rest := h.first.snd.fst;
         let r := kept(1, rest, h.first.snd.snd.snd.snd);
         have long: Succ(rest.length()) = Succ(ahead) :=
-            map_eq(λ (os: List<Option<α>>) => os.length(), _, _, h.first.snd.snd.fst.symm).trans(h.long);
+            cong_fn(λ (os: List<Option<α>>) => os.length(), h.first.snd.snd.fst.symm).trans(h.long);
         have done: Batched(D, ahead, [a, ..List::filterMap(λ x => x, List::takeWhile(Option::isSome, rest))]) :=
             Batched(each = (h.first.snd.snd.snd.fst, r.fst), some = zero_below(_), most = eq_subst_r(λ (n: ℕ) => Succ(List::filterMap(λ x => x, List::takeWhile(Option::isSome, rest)).length()) <= n, long, nat_lift_le(_, _, r.snd)));
         eq_subst_r(λ (os: List<Option<α>>) => Batched(D, ahead, List::filterMap(λ x => x, List::takeWhile(Option::isSome, os))), h.first.snd.snd.fst.symm, done)
@@ -189,7 +189,7 @@ namespace Prog {
         match ts {
             [] => (((), Refl()), Refl()),
             [t, ..rest] =>
-                looks_bind(λ (p: β × Regs) => Sem::mapM(Sem::lift, rest).bind(λ bs => Sem::pure([p.fst, ..bs]))(env, p.snd), t.bind(λ a => Prog::ret((a, r))), looks_then(λ a => Prog::ret((a, r)), t, h.fst, λ a da => looks_then(λ (p: List<β> × Regs) => Prog::ret(([a, ..p.fst], p.snd)), Sem::mapM(Sem::lift, rest)(env, r), looks_inTurn(env, r, Succ(i), rest, h.snd), λ p k => (((da, k.fst.fst), map_eq(λ (n: ℕ) => Succ(n), _, _, k.fst.snd)), k.snd)))),
+                looks_bind(λ (p: β × Regs) => Sem::mapM(Sem::lift, rest).bind(λ bs => Sem::pure([p.fst, ..bs]))(env, p.snd), t.bind(λ a => Prog::ret((a, r))), looks_then(λ a => Prog::ret((a, r)), t, h.fst, λ a da => looks_then(λ (p: List<β> × Regs) => Prog::ret(([a, ..p.fst], p.snd)), Sem::mapM(Sem::lift, rest)(env, r), looks_inTurn(env, r, Succ(i), rest, h.snd), λ p k => (((da, k.fst.fst), cong_fn(λ (n: ℕ) => Succ(n), k.fst.snd)), k.snd)))),
         }
     }
 
@@ -201,7 +201,7 @@ namespace Prog {
         match ts {
             [] => ((), Refl()),
             [t, ..rest] =>
-                looks_then(λ (x: β × List<β>) => Prog::pure([x.fst, ..x.snd]), t.interleave(interleaveAll(rest)), looks_interleave(t, interleaveAll(rest), h.fst, looks_mixed(Succ(i), rest, h.snd)), λ x k => ((k.fst, k.snd.fst), map_eq(λ (n: ℕ) => Succ(n), _, _, k.snd.snd))),
+                looks_then(λ (x: β × List<β>) => Prog::pure([x.fst, ..x.snd]), t.interleave(interleaveAll(rest)), looks_interleave(t, interleaveAll(rest), h.fst, looks_mixed(Succ(i), rest, h.snd)), λ x k => ((k.fst, k.snd.fst), cong_fn(λ (n: ℕ) => Succ(n), k.snd.snd))),
         }
     }
 
@@ -216,7 +216,7 @@ namespace Prog {
         match ks {
             [] => Refl(),
             [k, ..rest] =>
-                map_eq(λ (t: Prog<List<Prog<α>> × Regs>) => t.bind(λ p => Prog::ret(([detached(element, env, r, k), ..p.fst], p.snd))), _, _, detaches(element, env, r, rest)),
+                cong_fn(λ (t: Prog<List<Prog<α>> × Regs>) => t.bind(λ p => Prog::ret(([detached(element, env, r, k), ..p.fst], p.snd))), detaches(element, env, r, rest)),
         }
     }
 
@@ -245,7 +245,7 @@ namespace Prog {
                         ),
                         rest.fst,
                     ),
-                    map_eq(λ (n: ℕ) => Succ(n), _, _, rest.snd),
+                    cong_fn(λ (n: ℕ) => Succ(n), rest.snd),
                 )
             },
         }
@@ -274,11 +274,11 @@ namespace Prog {
         have trees: Trees(own, place, see, fault, E, 0, [first, ..later]) :=
             (one, Indexed::later(λ _ _ h => h, 0, later, more.fst));
         have tries: (os: List<Option<α>>) → Indexed(E, 0, os) → os.length() = [first, ..later].length() → Batched::Tries(D, plan.ahead, os) := λ os h long => {
-            have long': os.length() = Succ(plan.ahead) := long.trans(map_eq(λ (n: ℕ) => Succ(n), _, _, more.snd));
+            have long': os.length() = Succ(plan.ahead) := long.trans(cong_fn(λ (n: ℕ) => Succ(n), more.snd));
             match os {
                 [] => false_elim(no_zero(_, long')),
                 [o, ..rest] =>
-                    Batched::Tries(first = (h.fst.fst, (rest, (map_eq(λ (o: Option<α>) => [o, ..rest], _, _, h.fst.snd.fst), (h.fst.snd.snd, Indexed::later(λ _ _ h => h, 0, rest, h.snd))))), long = long'),
+                    Batched::Tries(first = (h.fst.fst, (rest, (cong_fn(λ (o: Option<α>) => [o, ..rest], h.fst.snd.fst), (h.fst.snd.snd, Indexed::later(λ _ _ h => h, 0, rest, h.snd))))), long = long'),
             }
         };
         have run: (b: Bool) → Looks(own, place, see, fault, λ (p: List<α> × Regs) => Batched(D, plan.ahead, p.fst) × (p.snd = r), (if b { Sem::mapM(Sem::lift, [first, ..later]) } else { Sem::lift(interleaveAll([first, ..later])) })(env, r).bind(λ p => Prog::ret((List::filterMap(λ x => x, List::takeWhile(Option::isSome, p.fst)), p.snd)))) := λ b => match b {

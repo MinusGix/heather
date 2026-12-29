@@ -16,6 +16,11 @@ impl Arena {
     }
 
     pub fn import(&mut self, module: &Module, x: K, args: u32, d: usize) -> Result<E> {
+        let args = self.levels.canonical_args(args)?;
+        self.import_raw(module, x, args, d)
+    }
+
+    pub(crate) fn import_raw(&mut self, module: &Module, x: K, args: u32, d: usize) -> Result<E> {
         self.tick(d)?;
         if x == module.nat { return self.put(Nat); }
         let n = module.db.borrow().view(x).ok_or("invalid signature")?;
@@ -47,7 +52,7 @@ impl Arena {
                     self.levels.instantiate(l, args)?
                 };
                 let mut kids = n.children();
-                solve::Node::from_tag(tag, level, || self.import(module, kids.next().unwrap(), args, d + 1))?
+                solve::Node::from_tag(tag, level, || self.import_raw(module, kids.next().unwrap(), args, d + 1))?
             }
         };
         let y = self.put(node)?;

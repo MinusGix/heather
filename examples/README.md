@@ -19,6 +19,7 @@ target/release/heather check examples/first-steps/sums.hthr
 | [`sums.hthr`](first-steps/sums.hthr) | 0 + 1 + … + n, with `ring` |
 | [`recursion.hthr`](first-steps/recursion.hthr) | Recursion with a measure, and how to prove things about it |
 | [`loops.hthr`](first-steps/loops.hthr) | `while` and `for`, and three ways to prove things about them |
+| [`records_and_sets.hthr`](first-steps/records_and_sets.hthr) | Records, custom `Order`/`Compare`, `SortedVec`, `BitSet`, `Show`, and `test theorem` |
 | [`sum.hthr`](first-steps/sum.hthr), [`main.c`](first-steps/main.c) | A function built to an object and called from C |
 
 [`world`](world) has programs that read files, print and ask, each with the theorem that

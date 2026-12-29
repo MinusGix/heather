@@ -42,7 +42,7 @@ namespace List {
             [] => Refl(),
             [x, ..rest] with (ih) => match i {
                 0 => Refl(),
-                j + 1 => map_eq(λ (ys: List<B>) => [f(x), ..ys], _, _, ih(j)),
+                j + 1 => cong_fn(λ (ys: List<B>) => [f(x), ..ys], ih(j)),
             },
         }
     }
@@ -559,7 +559,7 @@ namespace Prog {
         let put := Stored::from(v, la + bv(k, 64), k, len);
         let byte := λ (x: Linear × ℕ) => (x.fst, (v >>(8 * k)).lane(8, x.snd));
         have bytes: p.loc.place(v >>(8 * k)) = Stored::at(place, put) :=
-            map_eq(λ (l: Loc) => l.place(v >>(8 * k)), _, _, s.loc).trans(Stored::placed(place, v >>(8 * k), Linear::span(la + bv(k, 64), len), 0));
+            cong_fn(λ (l: Loc) => l.place(v >>(8 * k)), s.loc).trans(Stored::placed(place, v >>(8 * k), Linear::span(la + bv(k, 64), len), 0));
         have mine: Each(λ (x: Linear × Byte) => own.writes(x.fst), put) :=
             each_map(byte, λ (x: Linear × Byte) => own.writes(x.fst), _, each_zip(_, la + bv(k, 64), len, 0, λ j h => { rw(Linear::plus_plus(la, k, j)); may(k + j, piece_below(k, j, len, n, h, s.fits)) }));
         have agrees: Stored::Agrees(want, put) :=
@@ -642,7 +642,7 @@ namespace Prog {
         λ a => {
             have by_place: (b: Bool) → blt(Bits::toNat(a - la), n) = b → m(a) = m.write(n, la, v)(a) ∨ Member<_>(a, wrote) := λ b => match b {
                 false => λ e => Inl(Bytewise::write_out(m, n, la, v, a, e).symm),
-                true => λ e => Inr({ rw(-Linear::reach(la, a)); h(Bits::toNat(a - la), le_of_leb(_, _, e)) }),
+                true => λ e => Inr({ rw(-Linear::reach(la, a)); h(Bits::toNat(a - la), le_of_leb(e)) }),
             };
             by_place(blt(Bits::toNat(a - la), n), Refl())
         }

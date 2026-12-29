@@ -98,7 +98,7 @@ theorem Points::of(
         true => λ zero met => {
             let found :=
                 Follows::offset(cx := cx, b := true, a)(v, user, user, v.mem, w, λ _ => Refl(), λ e => impossible_tf(e), λ _ => met);
-            Points(size = offset_size(a.seg, a.origin, a.disp, a.addressSize, v, met), zero = zero, at = map_eq(λ (x: Linear) => Prog::ret((x, user)), _, _, found.snd.value))
+            Points(size = offset_size(a.seg, a.origin, a.disp, a.addressSize, v, met), zero = zero, at = cong_fn(λ (x: Linear) => Prog::ret((x, user)), found.snd.value))
         },
         false => λ _ met => false_elim(met.fst),
     };
@@ -111,7 +111,7 @@ theorem Span::halved(w: Span, h: w.loads()): Halved(w.bits()) {
         low(sz) => match sz {
             b8 => impossible_ft(h),
             _ =>
-                Halved(whole = Refl(), some = le_of_leb(1, _, Refl()), wide = le_of_leb(_, 4096, Refl()), half = Refl(), same = Refl(), someHalf = le_of_leb(1, _, Refl()), wideHalf = le_of_leb(_, 4096, Refl()), both = Refl(), sum = Refl()),
+                Halved(whole = Refl(), some = le_of_leb(Refl()), wide = le_of_leb(Refl()), half = Refl(), same = Refl(), someHalf = le_of_leb(Refl()), wideHalf = le_of_leb(Refl()), both = Refl(), sum = Refl()),
         },
     }
 }
@@ -171,7 +171,7 @@ namespace Follows {
         { env: Env }, { q: Regs }, { a: Address }, { la: Linear },
         p: Points(env, q, a, la),
     ): ReadWrite::linearStart(a)(env, Regs::asUser(q)) = Prog::ret((la, Regs::asUser(q))) {
-        map_eq(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Prog::ret((Segmentation::start(Regs::asUser(q), a.seg, x.fst), x.snd))), _, _, p.at).trans(map_eq(λ (x: Linear) => Prog::ret((x, Regs::asUser(q))), _, _, InHalf::start(q, a.seg, p.zero, la)))
+        cong_fn(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Prog::ret((Segmentation::start(Regs::asUser(q), a.seg, x.fst), x.snd))), p.at).trans(cong_fn(λ (x: Linear) => Prog::ret((x, Regs::asUser(q))), InHalf::start(q, a.seg, p.zero, la)))
     }
 
     theorem aligned_is(
@@ -180,7 +180,7 @@ namespace Follows {
         n: ℕ,
         h: beq(la.to_nat() % n, 0),
     ): ReadWrite::requireAligned(a, n)(env, Regs::asUser(q)) = Prog::ret(((), Regs::asUser(q))) {
-        map_eq(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Sem::when(bne(x.fst.to_nat() % n, 0), ReadWrite::misalignedGp(a, n))(env, x.snd)), _, _, start_is(p)).trans(map_eq(λ (b: Bool) => Sem::when(! b, ReadWrite::misalignedGp(a, n))(env, Regs::asUser(q)), _, _, h))
+        cong_fn(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Sem::when(bne(x.fst.to_nat() % n, 0), ReadWrite::misalignedGp(a, n))(env, x.snd)), start_is(p)).trans(cong_fn(λ (b: Bool) => Sem::when(! b, ReadWrite::misalignedGp(a, n))(env, Regs::asUser(q)), h))
     }
 
     theorem require_aligned({ cx: Running }, { b: Bool }, n: ℕ, a: Address):
@@ -284,7 +284,7 @@ namespace Follows {
             let Fault := λ (e: Exception, s: Regs, m: Bytewise) => Refused(cx.own, cx.again, cx.env.start, e, s, m);
             let word := v.mem.word(n, n / 8, la);
             have good: Good<_>(cx, false, does(v), (m.word(n, n / 8, la), user), s, m) :=
-                relabel(Outcome(value = word, view = v, needs = []), does(v), map_eq(λ (w: View) => w.mem.word(n, n / 8, la), _, _, address_view(a, v)), address_view(a, v), Good(value = word_same(m, v.mem, same, n, n / 8, la), regs = working, mem = same, clean = clean));
+                relabel(Outcome(value = word, view = v, needs = []), does(v), cong_fn(λ (w: View) => w.mem.word(n, n / 8, la), address_view(a, v)), address_view(a, v), Good(value = word_same(m, v.mem, same, n, n / 8, la), regs = working, mem = same, clean = clean));
             Prog::quiet_runs(own := cx.own, place := cx.frames.place(), m := m, done' := Done, fault' := Fault, s, λ x e => (Undefined::some, eq_subst_r(λ (x: Bits(n) × Regs) => Good<_>(cx, false, does(v), x, s, m), e.symm, good)), λ e h => Refused(la = h.la, kind = h.kind, cause = h.cause, what = h.what, may = h.may, again = clean(Refl())), VecMemory::loadUnmasked(atomicity, n, a)(cx.env, user), Prog::quiet_loadUnmasked(own := cx.own, f := cx.frames, m := m, atomicity, n, sizes, Points::of(v, q, working, a, r.fst), all_low(cx, AccessKind::read, la, n / 8, allows), allows))
         })
     }
@@ -315,7 +315,7 @@ namespace Follows {
         h: SameBytes(m, m'),
         { k: ℕ }, n: ℕ, la: Linear, x: Bits(k),
     ): SameBytes(m.write(n, la, x), m'.write(n, la, x)) {
-        λ a => map_eq(λ (old: Byte) => if blt(Bits::toNat(a - la), n) { x.lane(8, Bits::toNat(a - la)) } else { old }, _, _, h(a))
+        λ a => cong_fn(λ (old: Byte) => if blt(Bits::toNat(a - la), n) { x.lane(8, Bits::toNat(a - la)) } else { old }, h(a))
     }
 
     // A page fault may come after a part of the store.
@@ -331,7 +331,7 @@ namespace Follows {
         let la := Act::address(a)(v).value;
         have stays: Act::address(a)(v).view = v := address_view(a, v);
         have written: does(v).view = v with { mem = v.mem.write(n, la, x) } :=
-            map_eq(λ (w: View) => w with { mem = w.mem.write(n, la, x) }, _, _, stays);
+            cong_fn(λ (w: View) => w with { mem = w.mem.write(n, la, x) }, stays);
         have at: (q, s: Regs, m: Bytewise) → Working(cx, v, Regs::asUser(q)) → SameBytes(m, v.mem) → Clean(cx, s, m) → Attains(cx, true, v, λ _ => does, code(cx.env, Regs::asUser(q)), s, m) := λ q s m working same clean met => {
             let user := Regs::asUser(q);
             let r := each_append(Act::address(a)(v).needs, _, met(Undefined::some));
@@ -343,7 +343,7 @@ namespace Follows {
             let Done :=
                 λ (x: Unit × Regs, s: Regs, m: Bytewise) => Sigma(λ (u: Undefined) => Good<_>(cx, true, does(v), x, s, m));
             let Fault := λ (e: Exception, s: Regs, m: Bytewise) => Refused(cx.own, cx.again, cx.env.start, e, s, m);
-            Prog::runs_storeUnmasked(own := cx.own, f := cx.frames, done := Done, fault := Fault, atomicity, l, x, Points::of(v, q, working, a, r.fst), all_low(cx, AccessKind::write, la, n, allows), allows, s, m, λ m' e => (Undefined::some, relabel(Outcome(value = (), view = v with { mem = v.mem.write(n, la, x) }, needs = []), does(v), Refl(), written, Good(value = Refl(), regs = working_mem(cx, v, user, working, v.mem.write(n, la, x)), mem = λ b => e(b).trans(same'(b)), clean = λ e => impossible_tf(e)))), λ e m' h torn => Refused(la = h.la, kind = h.kind, cause = h.cause, what = h.what, may = h.may, again = ends_torn(clean, keeps(clean.view, clean.post, m', between_of(m, clean.view.mem, want, does(v).view.mem, m', clean.mem, λ b => Eq::trans(same'(b), map_eq(λ (w: View) => w.mem(b), _, _, written)), torn)))))
+            Prog::runs_storeUnmasked(own := cx.own, f := cx.frames, done := Done, fault := Fault, atomicity, l, x, Points::of(v, q, working, a, r.fst), all_low(cx, AccessKind::write, la, n, allows), allows, s, m, λ m' e => (Undefined::some, relabel(Outcome(value = (), view = v with { mem = v.mem.write(n, la, x) }, needs = []), does(v), Refl(), written, Good(value = Refl(), regs = working_mem(cx, v, user, working, v.mem.write(n, la, x)), mem = λ b => e(b).trans(same'(b)), clean = λ e => impossible_tf(e)))), λ e m' h torn => Refused(la = h.la, kind = h.kind, cause = h.cause, what = h.what, may = h.may, again = ends_torn(clean, keeps(clean.view, clean.post, m', between_of(m, clean.view.mem, want, does(v).view.mem, m', clean.mem, λ b => Eq::trans(same'(b), cong_fn(λ (w: View) => w.mem(b), written)), torn)))))
         };
         λ p s m working same clean => {
             have w': Working(cx, v, Regs::asUser(p)) :=
@@ -366,7 +366,7 @@ namespace Follows {
                 v512 => impossible_ft(known),
             },
             low(sz) => match sz {
-                _ => Ymm::reads_part(_, le_of_leb(_, 128, Refl()), r, y, h),
+                _ => Ymm::reads_part(_, le_of_leb(Refl()), r, y, h),
             },
         }
     }
@@ -409,10 +409,10 @@ namespace Follows {
                 true => held,
                 false => w.regs.vec(k),
             };
-            Eq::trans(map_eq(λ (c: Bool) => Bits::zext(256, if c { new } else { p.vec.get(k.reg()) }), _, _, Xmm::reg_eq(k, x)), Eq::trans(by_same(beq(k.number(), x.number())), map_eq(Ymm::bits, _, _, Vecs::get_set(v.vec, x, y, k))))
+            Eq::trans(cong_fn(λ (c: Bool) => Bits::zext(256, if c { new } else { p.vec.get(k.reg()) }), Xmm::reg_eq(k, x)), Eq::trans(by_same(beq(k.number(), x.number())), cong_fn(Ymm::bits, Vecs::get_set(v.vec, x, y, k))))
         };
         have for_reg: Working(cx, v', set(x.reg())) :=
-            working_at(v', set(x.reg()), w.switches, registers_at(v', set(x.reg()), user_at(set(x.reg()), map_eq(λ (q: Regs) => q with { vec = p.vec.set(x.reg(), new) }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), w.regs.gpr, w.regs.flags, w.regs.rip, vecs, w.regs.kept));
+            working_at(v', set(x.reg()), w.switches, registers_at(v', set(x.reg()), user_at(set(x.reg()), cong_fn(λ (q: Regs) => q with { vec = p.vec.set(x.reg(), new) }, w.regs.user.switches), w.regs.user.host), w.regs.gpr, w.regs.flags, w.regs.rip, vecs, w.regs.kept));
         eq_subst_r(λ (r: VReg) => Working(cx, v', set(r)), Xmm::reg_of(r, x, at), for_reg)
     }
 
@@ -476,11 +476,11 @@ namespace Follows {
     {
         let n := l.bits();
         have padded: (y: Bits(n)) → VecOperand::writeVec(e, r, Bits::zext(max(n, 128), y))(env, p) = VecOperand::writeVec(e, r, y)(env, p) := match l {
-            _ => λ y => map_eq(λ (y: Bits(_)) => VecOperand::writeVec(e, r, y)(env, p), _, _, BitVec::of_nat_to_nat(y)),
+            _ => λ y => cong_fn(λ (y: Bits(_)) => VecOperand::writeVec(e, r, y)(env, p), BitVec::of_nat_to_nat(y)),
         };
         let w := lane.bits();
         let old: Bits(n) := Bits::zext(n, p.vec.get(r));
-        map_eq(λ (y: Bits(n)) => VecOperand::writeVec(e, r, Bits::zext(max(n, 128), y))(env, p), Lanes::setLanes(old, List::map(List::range(n / w), λ i => (i, x.lane(w, i)))), _, Lanes::all(w, n / w, Lanes::count(l, lane), old, x)).trans(padded(x))
+        cong_fn(λ (y: Bits(n)) => VecOperand::writeVec(e, r, Bits::zext(max(n, 128), y))(env, p), Lanes::all(w, n / w, Lanes::count(l, lane), old, x)).trans(padded(x))
     }
 
     theorem write_lanes({ cx: Running }, { b: Bool }, s: VecShape::Shape, r: VReg, x: Bits(Shape::bits(s))):
@@ -516,7 +516,7 @@ namespace Follows {
                     let s := VecShape::Shape(encoding = e, length = l, lane = lane, masking = Masking::none);
                     let y :=
                         λ (active: Bool, p: Regs) => if active { x } else { x.splice(0, Bits::zext(lane.bits(), p.vec.get(r))) };
-                    λ v => same_program(cx := cx, a := b, b := b, VecOperand::writeVec(e, r, x), VecOperand::writeScalar(s, r, x), λ _ => Act::setVec(e, Length::v128, r, x), v, λ p => map_eq(λ (active: Bool) => VecOperand::writeVec(e, r, y(active, p))(cx.env, p), _, _, lowest_active(l, lane)), write_vec(cx := cx, b := b, e, Length::v128, r, x)(v))
+                    λ v => same_program(cx := cx, a := b, b := b, VecOperand::writeVec(e, r, x), VecOperand::writeScalar(s, r, x), λ _ => Act::setVec(e, Length::v128, r, x), v, λ p => cong_fn(λ (active: Bool) => VecOperand::writeVec(e, r, y(active, p))(cx.env, p), lowest_active(l, lane)), write_vec(cx := cx, b := b, e, Length::v128, r, x)(v))
                 },
                 _ => never(cx := cx, a := b, b := b, _, ()),
             },
@@ -533,7 +533,7 @@ namespace Follows {
         have count: w * (64 / w) = 64 := match lane {
             _ => Refl(),
         };
-        map_eq(λ (y: Bits(64)) => VecOperand::writeVec(e, r, Bits::zext(128, y))(env, p), Lanes::setLanes(old, List::map(List::range(64 / w), λ i => (i, x.lane(w, i)))), _, Lanes::all(w, 64 / w, count, old, x))
+        cong_fn(λ (y: Bits(64)) => VecOperand::writeVec(e, r, Bits::zext(128, y))(env, p), Lanes::all(w, 64 / w, count, old, x))
     }
 
     theorem write_half({ cx: Running }, { b: Bool }, s: VecShape::Shape, r: VReg, x: Bits(64)):
@@ -604,7 +604,7 @@ namespace Follows {
                     none => {
                         let other :=
                             VecMemory::touchMasked(lane.bits(), a, AccessKind::read).bind(λ _ => Sem::pure(bv(0, lane.bits())));
-                        λ v => same_program(cx := cx, a := false, b := false, ReadWrite::readMem(lane, a), VecOperand::loadScalar(VecShape::Shape(encoding = e, length = l, lane = lane, masking = Masking::none), a), λ _ => Act::readMem(lane, a), v, λ p => map_eq(λ (active: Bool) => (if active { Sem::pure(()).bind(λ _ => ReadWrite::readMem(lane, a)) } else { other })(cx.env, p), _, _, lowest_active(l, lane)), read_mem(cx, lane, a)(v))
+                        λ v => same_program(cx := cx, a := false, b := false, ReadWrite::readMem(lane, a), VecOperand::loadScalar(VecShape::Shape(encoding = e, length = l, lane = lane, masking = Masking::none), a), λ _ => Act::readMem(lane, a), v, λ p => cong_fn(λ (active: Bool) => (if active { Sem::pure(()).bind(λ _ => ReadWrite::readMem(lane, a)) } else { other })(cx.env, p), lowest_active(l, lane)), read_mem(cx, lane, a)(v))
                     },
                     _ => never(cx := cx, a := false, b := false, _, bv(0, lane.bits())),
                 },
@@ -660,7 +660,7 @@ namespace Follows {
         { enabled, sse, ts: Bool }, doubt: Choice, env: Env, p: Regs,
         on: enabled = true, also: sse = true, no: ts = false,
     ): required(enabled, sse, ts, doubt)(env, p) = Prog::ret(((), p)) {
-        map_eq(λ (b: Bool) => required(b, sse, ts, doubt)(env, p), _, _, on).trans(map_eq(λ (b: Bool) => required(true, b, ts, doubt)(env, p), _, _, also).trans(map_eq(λ (b: Bool) => required(true, true, b, doubt)(env, p), _, _, no)))
+        cong_fn(λ (b: Bool) => required(b, sse, ts, doubt)(env, p), on).trans(cong_fn(λ (b: Bool) => required(true, b, ts, doubt)(env, p), also).trans(cong_fn(λ (b: Bool) => required(true, true, b, doubt)(env, p), no)))
     }
 
     theorem sse_parts(a, em, ts: Bool, h: (a && (! em) && (! ts)) = true): ((a && (! em)) = true) × (ts = false) {
@@ -696,13 +696,13 @@ namespace Follows {
         match e {
             legacy => need_passes(cx := cx, b := b, VecOperand::requireSimd(Encoding::legacy), Need::uses(Feature::sse2), λ v q w has => {
                 let p := Regs::asUser(q);
-                have on: Regs::switches(p).sse() := map_eq(Switches::sse, _, _, w.switches).trans(cx.offers.sse(has));
+                have on: Regs::switches(p).sse() := cong_fn(Switches::sse, w.switches).trans(cx.offers.sse(has));
                 let r := sse_parts(p.cr4.osfxsr, p.cr0.em, p.cr0.ts, on);
                 required_passes(Choice::vexNeedsSse, cx.env, p, r.fst, r.fst, r.snd)
             }),
             vex => need_passes(cx := cx, b := b, VecOperand::requireSimd(Encoding::vex), Need::uses(Feature::avx), λ v q w has => {
                 let p := Regs::asUser(q);
-                have on: Regs::switches(p).avx() := map_eq(Switches::avx, _, _, w.switches).trans(cx.offers.avx(has));
+                have on: Regs::switches(p).avx() := cong_fn(Switches::avx, w.switches).trans(cx.offers.avx(has));
                 let both := avx_parts(Regs::switches(p).sse(), p.cr4.osxsave, p.xcr0.sse, p.xcr0.avx, on);
                 let r := sse_parts(p.cr4.osfxsr, p.cr0.em, p.cr0.ts, both.fst);
                 required_passes(Choice::vexNeedsSse, cx.env, p, both.snd, r.fst, r.snd)
@@ -821,9 +821,9 @@ namespace Follows {
                     let found := FloatOrder::seen_of(p, c, x, y, x, BitVec::of_nat_to_nat(x));
                     given(cx := cx, a := false, b := false, v, FloatOrder::model(kind, p, e, left, right), Act::settings, λ c _ => does(c), Refl(), λ met => λ q s' m' w same clean => {
                         let m := q.mxcsr;
-                        have kept: m.settings() = c := map_eq(λ (k: Kept) => k.mxcsr, _, _, w.regs.kept);
+                        have kept: m.settings() = c := cong_fn(λ (k: Kept) => k.mxcsr, w.regs.kept);
                         have ends: From(cx, false, false, v, FloatOrder::last(kind, t, m, x, wide(y)), λ _ => Act::pure(FloatOrder::seen(p, c, x, y))) :=
-                            flags_only(cx := cx, b := false, v, FloatOrder::last(kind, t, m, x, wide(y)), FloatOrder::seen(p, c, x, y), λ q kept' => eq_subst_r(λ (o: FloatOrder) => Flags::Only(cx.env, q, FloatOrder::last(kind, t, m, x, wide(y)), o), found, FloatOrder::last_is(cx.env, q, kind, t, m, c, x, wide(y), kept, map_eq(Mxcsr::masksAll, _, _, kept').trans(met.fst))));
+                            flags_only(cx := cx, b := false, v, FloatOrder::last(kind, t, m, x, wide(y)), FloatOrder::seen(p, c, x, y), λ q kept' => eq_subst_r(λ (o: FloatOrder) => Flags::Only(cx.env, q, FloatOrder::last(kind, t, m, x, wide(y)), o), found, FloatOrder::last_is(cx.env, q, kind, t, m, c, x, wide(y), kept, cong_fn(Mxcsr::masksAll, kept').trans(met.fst))));
                         let after :=
                             λ (x: Bits(lane.bits())) => VecOperand::readScalar(s, from).bind(λ y => FloatOrder::last(kind, t, m, x, wide(y)));
                         have next: From(cx, false, false, v, after(x), λ _ => second(c, x)) :=

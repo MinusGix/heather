@@ -9,27 +9,14 @@ inst fn CReal::complete → CauchyComplete<CReal> {
         cauchy_limit: λ xs h => {
             have cauchy: CReal::CauchySeq(xs) := λ k => {
                 let ⟨j, near⟩ := h(CReal::of_rat(Rat::inv_pow2(k)), CReal::pow2_pos(k));
-                ⟨j, λ m n hm hn => CReal::near_iff(_, _, _).mpr(near(m, n, hm, hn))⟩
+                ⟨j, λ m n hm hn => CReal::near_iff.mpr(near(m, n, hm, hn))⟩
             };
             let ⟨x, limit⟩ := CReal::cauchy_complete(xs, cauchy);
             ⟨x, λ e he => {
                 let ⟨k, small⟩ := CReal::small_pow2(he);
                 let ⟨j, near⟩ := limit(k);
-                ⟨j, λ n hn => Bound::weaken(CReal::near_iff(_, _, _).mp(near(n, hn)), CReal::field.refl(_), CReal.le_of_lt(small))⟩
+                ⟨j, λ n hn => Bound::weaken(CReal::near_iff.mp(near(n, hn)), CReal::field.refl(_), CReal.le_of_lt(small))⟩
             }⟩
         },
     }
 }
-
-// `CReal::abs(x)` is the size of `x`, and it computes.
-theorem CReal::abs_iff(x, e: CReal): |x| <= e ↔ x.abs() <= e {
-    have up: x <= x.abs() := CReal::le_abs(x);
-    have down: -x <= x.abs() := CReal::neg_le_abs(x);
-    ⟨λ h => Order::le_of_either((0: CReal), x,
-        λ pos => by linarith(CReal::abs_of_nonneg(pos), h),
-        λ neg => by linarith(CReal::abs_of_nonneg((by linarith: 0 <= -x)), CReal::abs_neg(x), h)), λ h => by linarith⟩
-}
-
-inst fn CReal::max → Max<CReal> { Max::of_abs(CReal::abs, CReal::abs_iff) }
-
-inst fn CReal::min → Min<CReal> { Min::of_abs(CReal::abs, CReal::abs_iff) }

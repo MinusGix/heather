@@ -130,7 +130,7 @@ namespace Native {
         w: Width, x: Place(ts, Ty::buffer(w)),
     ): area_at(ds, x.n) = area_at(ds', x.n) {
         Squash::recover_with(
-            squash_map(x.ok, λ (is_: ts.get(x.n) = Some(Ty::buffer(w))) => h.at_(x.n, { rw(is_); Refl() })),
+            Squash::map(x.ok, λ (is_: ts.get(x.n) = Some(Ty::buffer(w))) => h.at_(x.n, { rw(is_); Refl() })),
             eq_dec(area_at(ds, x.n), area_at(ds', x.n)),
         )
     }
@@ -479,7 +479,7 @@ namespace Native {
                 Some(x) => λ i small on => below_stays(k, i, _, small, match in_one(i, ws, only_below(k, us), on) {
                     Inl(one) => in_together_left(i, vs, x.wrote, h(i, small, one)),
                     Inr(two) =>
-                        in_together_right(i, vs, x.wrote, g(i, lt_of_lt_of_le(_, _, _, small, le), below_was(k, i, us, small, two))),
+                        in_together_right(i, vs, x.wrote, g(i, lt_of_lt_of_le(small, le), below_was(k, i, us, small, two))),
                 }),
             },
         }

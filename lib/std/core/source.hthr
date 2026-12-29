@@ -74,25 +74,25 @@ fn in_turn<R, A, S>(
 // # Proofs
 
 // To prove something about any `from`, one may use it for what `next` leaves.
-fn Then<R, A>(P: R → Sort, got: Option<A> × R) → Sort {
+fn Then.[v]<R, A>(P: R → Sort(v), got: Option<A> × R) → Sort(v) {
     match got {
-        (None, _) => Unit,
+        (None, _) => Unit.[v],
         (Some(_), after) => P(after),
     }
 }
 
-theorem then_all<R, A>(
-    left: R → ℕ, from: R, got: Option<A> × R, P: R → Sort,
+theorem then_all.[v]<R, A>(
+    left: R → ℕ, from: R, got: Option<A> × R, P: R → Sort(v),
     all: (r: R) → left(r) < left(from) → P(r),
 ): Source::Less(left, from, got) → Then(P, got) {
     match got {
-        (None, _) => λ _ => (),
+        (None, _) => λ _ => Triv.[v],
         (Some(_), after) => λ less => all(after, less),
     }
 }
 
-theorem Source::induct<R, A>(
-    inst source: Operator::Source<R, A>, P: R → Sort,
+theorem Source::induct.[v]<R, A>(
+    inst source: Operator::Source<R, A>, P: R → Sort(v),
     step: ∀ from: R, Then(P, source.next(from)) → P(from),
     from: R,
 ): P(from) {
@@ -162,7 +162,11 @@ theorem rounds_run<A, S>(body: A → S → S, xs: List<A>, s: S): Loop::each(bod
     }
 }
 
-fn InTurn<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, from: R) → Sort {
+fn InTurn.[u, v]<R: Sort(u), A, S: Sort(v)>(
+    inst source: Operator::Source<R, A>,
+    body: A → S → S,
+    from: R,
+) → Sort(max(u, v)) {
     ∀ s: S, in_turn(body, from, s) = (ended(from), rounds(body, coming(from), s))
 }
 

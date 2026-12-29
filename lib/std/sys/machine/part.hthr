@@ -20,7 +20,7 @@ theorem part_cut<A>(
     let m := d - c;
     let x := part_width(a, c, lo);
     let y := part_width(c, d, mid);
-    let z := part_width(a, b, le_trans(a, c, b, lo, le_trans(c, d, b, mid, hi)));
+    let z := part_width(a, b, le_trans(lo, le_trans(mid, hi)));
     let bound: k + m <= n := part_room(a, b, c, d, k, m, n, x, y, z, hi);
     let room := part_width(k, n, le_of_add_le(k, m, n, bound));
     let enough: m <= n - k := part_enough(k, m, n, n - k, bound, room);
@@ -222,16 +222,16 @@ fn Part::transport<A, B>(base: Stored<A>, p: Part<A, B>(base), c: Stored<A>, sam
     J(λ (t: Stored<A>, e: base = t) => Part<A, B>(t), p, same)
 }
 
-theorem Part::transport_law<A, B>(
-    base: Stored<A>, p: Part<A, B>(base), P: (c: Stored<A>) → Part<A, B>(c) → Sort,
+theorem Part::transport_law.[v]<A, B>(
+    base: Stored<A>, p: Part<A, B>(base), P: (c: Stored<A>) → Part<A, B>(c) → Sort(v),
     h: P(base, p),
     c: Stored<A>, same: base = c,
 ): P(c, Part::transport(base, p, c, same)) {
     J(λ (t: Stored<A>, e: base = t) => P(t, Part::transport(base, p, t, e)), h, same)
 }
 
-theorem Part::element_moved<B>(
-    s: Stored<B>, n, i: ℕ, inside: i < n, P: (c: Stored<[B; n]>) → Part<[B; n], B>(c) → Sort,
+theorem Part::element_moved.[v]<B>(
+    s: Stored<B>, n, i: ℕ, inside: i < n, P: (c: Stored<[B; n]>) → Part<[B; n], B>(c) → Sort(v),
     at: P(s.array(n), Part::element(s, n, i, inside)),
     c: Stored<[B; n]>, same: s.array(n) = c,
 ): P(c, Part::transport(s.array(n), Part::element(s, n, i, inside), c, same)) {

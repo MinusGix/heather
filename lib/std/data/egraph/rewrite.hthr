@@ -189,7 +189,7 @@ theorem EDecision::compare_cost_spec<Op, R, D>(
 {
     match cheap {
         true =>
-            λ (h: Nat::le_bool(Succ(y.cost), x.cost)) => (Refl(), (safe, (le_of_leb(Succ(y.cost), x.cost, h), Pair::mk<Some(x) = Some(x), Some(y) = Some(y)>(Refl(), Refl())))),
+            λ (h: Nat::le_bool(Succ(y.cost), x.cost)) => (Refl(), (safe, (le_of_leb(h), Pair::mk<Some(x) = Some(x), Some(y) = Some(y)>(Refl(), Refl())))),
         false =>
             λ (h: Nat::le_bool(Succ(y.cost), x.cost) = false) => (le_of_not_lt(y.cost, x.cost, leb_reflects(Succ(y.cost), x.cost).right(h)), Pair::mk<Some(x) = Some(x), Some(y) = Some(y)>(Refl(), Refl())),
     }

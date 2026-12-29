@@ -120,13 +120,13 @@ namespace Native {
     theorem shorter8(sign: Sign, rest: Bool, x, y: Bits(8)):
         part_of(rest, sign, longer(sign, x), longer(sign, y)).resize(8) = part_of(rest, sign, x, y)
     {
-        shorter(8, le_of_leb(8, 32, Refl()), sign, rest, x, y)
+        shorter(8, le_of_leb(Refl()), sign, rest, x, y)
     }
 
     theorem shorter16(sign: Sign, rest: Bool, x, y: Bits(16)):
         part_of(rest, sign, longer(sign, x), longer(sign, y)).resize(16) = part_of(rest, sign, x, y)
     {
-        shorter(16, le_of_leb(16, 32, Refl()), sign, rest, x, y)
+        shorter(16, le_of_leb(Refl()), sign, rest, x, y)
     }
 
     // Longer words never have the division whose result doesn't fit.

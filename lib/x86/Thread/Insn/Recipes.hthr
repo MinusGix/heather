@@ -227,7 +227,7 @@ namespace Follows {
     }
 
     theorem too_far(n, k: ℕ, far: blt(n, k), near: ble(k, n)): Empty {
-        excludes_le(n, k, le_of_leb(Succ(n), k, far), le_of_leb(k, n, near))
+        excludes_le(n, k, le_of_leb(far), le_of_leb(near))
     }
 
     // SHLD and SHRD with a known count and fill.

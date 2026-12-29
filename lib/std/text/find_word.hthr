@@ -64,7 +64,7 @@ namespace WordPlaces {
         apply Loop::repeat_rule(stands::loop(word, xs, m, i, fits, there, small), Refl(), λ (j: u64) => j.to_nat() <= m.to_nat() ∧ Stands(word, xs, j.to_nat(), i.to_nat()), λ (j: u64) => j.eq_bit(m) ↔ Stands(word, xs, m.to_nat(), i.to_nat()));
         ?start := ⟨by omega, λ j less => false_elim(by omega)⟩;
         ?keeps := λ j more so_far => {
-            have less: j.to_nat() < m.to_nat() := le_of_leb(_, _, Condition::also_left(more));
+            have less: j.to_nat() < m.to_nat() := le_of_leb(Condition::also_left(more));
             have same :=
                 same_there(xs, word, (i + j).to_nat(), j.to_nat(), by omega, by omega).mp(BitVec::eq_of_eq_bit(_, _, _, Condition::also_right(more)));
             have place: (i + j).to_nat() = i.to_nat() + j.to_nat() := by omega;
@@ -81,7 +81,7 @@ namespace WordPlaces {
         };
         ?done := λ j stop so_far => {
             if less: j.to_nat() < m.to_nat() {
-                have ⟨_, other⟩ := Condition::also_fails(stop, leb_true(_, _, less));
+                have ⟨_, other⟩ := Condition::also_fails(stop, leb_true(less));
                 have place: (i + j).to_nat() = i.to_nat() + j.to_nat() := by omega;
                 ⟨
                     λ e => {
@@ -163,7 +163,7 @@ theorem find_word_finds(
         have one: (i + 1).to_nat() = i.to_nat() + 1 := by omega;
         rw(one) in further;
         have up: from.to_nat() <= i.to_nat() + 1 := by omega;
-        ⟨le_trans(_, _, _, up, further), λ k begun here => {
+        ⟨le_trans(up, further), λ k begun here => {
             have so_far := so_far(k, begun, here);
             have on: (i + 1).to_nat() <= k := if same: i.to_nat() = k {
                 rw(same.symm) in here;
@@ -177,7 +177,7 @@ theorem find_word_finds(
     ?done := λ i stop so_far => {
         have ⟨after, so_far⟩ := so_far;
         if there: i.to_nat() + m.to_nat() <= n.to_nat() {
-            have ⟨_, no⟩ := Condition::also_fails(stop, decide_bit_of(Nat::le_decide, there));
+            have ⟨_, no⟩ := Condition::also_fails(stop, Decide::bit_of(Nat::le_decide, there));
             FirstPlace::mk(λ k begun _ here => so_far(k, begun, here), Inr(⟨after, there, WordPlaces::stands_right(word, xs, m, i, _, _, _).mp(data_flip_no(_, no))⟩))
         } else {
             FirstPlace::mk(

@@ -21,7 +21,7 @@ namespace BitVec {
             to_nat: to_nat,
             of: λ n => of_nat(n),
             limit: 2 ^ w,
-            small: Inr(Nat::large_power(8, w, leb_true(_, _, wide))),
+            small: Inr(Nat::large_power(8, w, leb_true(wide))),
             of_to_nat: λ x => of_nat_to_nat(x),
             to_nat_of: λ n => to_nat_of_nat_mod(w, n),
             to_nat_add: λ x y => to_nat_add_mod(x, y),

@@ -102,7 +102,7 @@ namespace NatTrie::Route {
         }
     }
 
-    fn Other<A>(m: NatTrie<A>, p, q: List<Bool>, v: Option<A>) → Sort {
+    fn Other.[u]<A: Sort(u)>(m: NatTrie<A>, p, q: List<Bool>, v: Option<A>) → Sort(u) {
         ¬(p = q) → get(set(m, p, v), q) = get(m, q)
     }
 

@@ -773,7 +773,7 @@ impl<'a> Printer<'a> {
         let arity = self.m.arity(id);
         let ls = (0..arity).map(|i| self.a.levels.put(k::LevelExpr::param(i))).collect::<Result<_>>().ok()?;
         let ls = self.a.levels.list(ls).ok()?;
-        let mut result = self.a.import(self.m, ty, ls, 0).ok()?;
+        let mut result = self.a.import_raw(self.m, ty, ls, 0).ok()?;
         let mut domains = vec![];
         while let Pi(a, b) = self.a.get(result) { domains.push(a); result = b; }
         let levels = if arity == 0 { (vec![], 0) } else {

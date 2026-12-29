@@ -20,7 +20,7 @@ import self::flow_right;
 namespace Places::Short {
     // # Where the rows are now
 
-    theorem moved_old(n, own, i: ℕ, low: i < n): moved_up(n, own, i) = i { side_true(_, _, _, leb_true(_, _, low)) }
+    theorem moved_old(n, own, i: ℕ, low: i < n): moved_up(n, own, i) = i { side_true(_, _, _, leb_true(low)) }
 
     theorem not_low(n, i: ℕ, over: n <= i): Nat::le_bool(Succ(i), n) = false {
         not_true(_, λ yes => not_over(_, _, less_now(_, _, yes), over))
@@ -111,7 +111,7 @@ namespace Places::Short {
     {
         all_rows_(row_opened(n, own, t), t.size + own).rows(_, moved_below(n, own, i, t.size, h)).trans(match below_or_ge(i, n) {
             Inl(a) =>
-                cong_fn(row_opened(n, own, t), moved_old(n, own, i, a)).trans(side_true(_, _, _, leb_true(_, _, a))),
+                cong_fn(row_opened(n, own, t), moved_old(n, own, i, a)).trans(side_true(_, _, _, leb_true(a))),
             Inr(a) =>
                 cong_fn(row_opened(n, own, t), moved_past(n, own, i, a)).trans(side_false(_, _, _, not_low(n, _, past_first(n, own, i, a))).trans(side_false(_, _, _, not_low(n + own, _, past_both_(n, own, i, a))).trans(cong_fn(λ (i: ℕ) => moved_row(n, own, row_at(t, i)), plus_back(i, own))))),
         })
@@ -124,7 +124,7 @@ namespace Places::Short {
         N: NewOwner(n, own, j),
         big: n <= t.size,
     ): row_at(OpenedRows(n, own, t), j) = owner_row(j) {
-        all_rows_(row_opened(n, own, t), t.size + own).rows(_, new_below(n, own, j, _, N.low, big)).trans(side_false(_, _, _, not_low(n, j, N.over)).trans(side_true(_, _, _, leb_true(_, _, N.low))))
+        all_rows_(row_opened(n, own, t), t.size + own).rows(_, new_below(n, own, j, _, N.low, big)).trans(side_false(_, _, _, not_low(n, j, N.over)).trans(side_true(_, _, _, leb_true(N.low))))
     }
 
     // Every row is one that was there, or one of the new owners.
@@ -411,7 +411,7 @@ namespace Places::Short {
             λ i j low low2 u => {
                 let e :=
                     split_moved(n, own, t, i, j, moved_old(n, own, i, low), moved_old(n, own, j, low2), two(i, j, less_le_(i, n, _, low, big), less_le_(j, n, _, low2, big)), O.pair(i, j, less_le_(i, n, _, low, big))).trans(and_parts_(_, _, u).snd);
-                and_true(_, _, and_true(_, _, leb_true(_, _, low), leb_true(_, _, low2)), e)
+                and_true(_, _, and_true(_, _, leb_true(low), leb_true(low2)), e)
             },
             λ x z old u => {
                 let a := N(x, old);

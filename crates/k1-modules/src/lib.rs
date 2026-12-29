@@ -55,6 +55,8 @@ type Modules = BTreeMap<String, Segment>;
 #[derive(Clone, Debug, Default)]
 pub struct Declared {
     pub count: usize,
+    /// Ephemeral `test theorem` declarations in this module.
+    pub tests: usize,
     pub axioms: Vec<String>,
     /// Number of kernel `Decl::Axiom` entries verified in the compiled segment.
     pub kernel_axioms: usize,
@@ -64,12 +66,17 @@ impl Declared {
     fn of(ast: &s::Ast<'_>) -> Self {
         let mut found = Self::default();
         for (i, decl) in ast.decls.iter().enumerate() {
+            let id = s::DeclId(i as u32);
             match &decl.kind.item {
                 Item::Import(_) | Item::Namespace(..) | Item::Mutual(_) | Item::Register(..)
                 | Item::LinkedDesignation(..) => continue,
-                Item::Inductive(..) if ast.arguments_of(s::DeclId(i as u32)).is_some() => continue,
+                Item::Inductive(..) if ast.arguments_of(id).is_some() => continue,
+                Item::Theorem(..) if ast.is_test(id) => {
+                    found.tests += 1;
+                    continue
+                }
                 // `generate ext(P);` has the syntax of an axiom. The kernel checks what it makes.
-                Item::Axiom(..) if !matches!(derive_wire::request(ast, s::DeclId(i as u32)), Ok(None)) => {}
+                Item::Axiom(..) if !matches!(derive_wire::request(ast, id), Ok(None)) => {}
                 Item::Axiom(h, _) => found.axioms.push(ast[h.name.kind].to_owned()),
                 _ => {}
             }
@@ -234,29 +241,83 @@ struct Unit<'a> {
     source: &'a str,
     /// Every name in the text, once.
     symbols: Vec<&'a str>,
+    /// Names occurring outside `test theorem` declarations, for non-test cache keys.
+    non_test_symbols: Vec<&'a str>,
     imports: Vec<String>,
     // Name, kind and frontend facts (including named/implicit parameters).
     rows: Vec<Row>,
     widths: Vec<usize>,
     forms: HashMap<usize, Shape>,
+    /// Source spans of `test theorem` declarations, sorted by start.
+    test_spans: Vec<s::Span>,
+    /// Hash of all non-test tokens in the source.
     tokens: Hash,
+    /// Hash of tokens, positions, and scopes of `test theorem` declarations.
+    test_tokens: Hash,
     derives: Vec<derive_wire::Request>,
     /// The declarations whose calls can run a tactic, by the last part of
     /// their names, and which. Also fields of classes, and their operators.
     runs: Vec<(&'a str, Vec<String>)>,
 }
 
-/// The tactics that calls in this source can run without mentioning them.
-fn implied<'a>(ast: &s::Ast<'_>, deps: &'a [Import<'_>]) -> HashSet<&'a str> {
-    implied_by(ast, deps.iter().flat_map(|d| &d.unit.runs).map(|r| (r.0, &r.1)))
+impl Unit<'_> {
+    fn has_tests(&self) -> bool { !self.test_spans.is_empty() }
 }
 
-fn implied_by<'a>(ast: &s::Ast<'_>, runs: impl Iterator<Item = (&'a str, &'a Vec<String>)>) -> HashSet<&'a str> {
+/// Whether `span` lies completely inside one of the sorted non-overlapping `skip` spans.
+pub(crate) fn in_spans(span: s::Span, skip: &[s::Span]) -> bool {
+    if skip.is_empty() { return false }
+    let i = skip.partition_point(|s| s.end <= span.start);
+    skip.get(i).is_some_and(|s| s.start <= span.start && span.end <= s.end)
+}
+
+/// Symbols appearing outside `skip_spans` (and optionally outside `import` lines).
+pub(crate) fn symbols_outside<'a>(source: &str, ast: &s::Ast<'a>, skip_spans: &[s::Span], skip_imports: bool) -> HashSet<&'a str> {
+    if !skip_imports && skip_spans.is_empty() {
+        return ast.symbols.iter().copied().collect();
+    }
+    let import_end = if skip_imports {
+        ast.decls.iter().filter(|d| matches!(d.kind.item, Item::Import(_))).map(|d| d.span.end).max().unwrap_or(0)
+    } else { 0 };
+    let is_skipped = |span: s::Span| {
+        (skip_imports && span.end <= import_end) || in_spans(span, skip_spans)
+    };
+    let mut skip: HashSet<&str> = HashSet::default();
+    let mut kept: HashSet<&str> = HashSet::default();
+    for t in &ast.tokens {
+        if t.kind == s::Kind::Eof { break }
+        if is_skipped(t.span) {
+            skip.insert(&source[t.span]);
+        } else {
+            kept.insert(&source[t.span]);
+        }
+    }
+    for e in &ast.exprs {
+        let target = if is_skipped(e.span) { &mut skip } else { &mut kept };
+        match &e.kind {
+            s::Expr::Path(path) => for n in path { target.insert(ast[n.kind]); }
+            s::Expr::Project(_, n) => { target.insert(ast[n.kind]); }
+            s::Expr::Corec { target: path, fields, .. } => {
+                for n in path { target.insert(ast[n.kind]); }
+                for f in fields { target.insert(ast[f.kind.name.kind]); }
+            }
+            _ => {}
+        }
+    }
+    ast.symbols.iter().copied().filter(|name| kept.contains(name) || !skip.contains(name)).collect()
+}
+
+/// The tactics that calls in this source can run without mentioning them.
+fn implied<'a>(source: &str, ast: &s::Ast<'_>, deps: &'a [Import<'_>], skip_spans: &[s::Span]) -> HashSet<&'a str> {
+    implied_by(source, ast, deps.iter().flat_map(|d| &d.unit.runs).map(|r| (r.0, &r.1)), skip_spans)
+}
+
+fn implied_by<'a>(source: &str, ast: &s::Ast<'_>, runs: impl Iterator<Item = (&'a str, &'a Vec<String>)>, skip_spans: &[s::Span]) -> HashSet<&'a str> {
     let mut runs = runs.peekable();
     let mut found = HashSet::default();
     if runs.peek().is_none() { return found }
-    let mut names: HashSet<_> = ast.symbols.iter().copied().collect();
-    if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Binary(s::Binary::Div, ..))) { names.insert("/"); }
+    let mut names = symbols_outside(source, ast, skip_spans, false);
+    if ast.exprs.iter().any(|e| !in_spans(e.span, skip_spans) && matches!(e.kind, s::Expr::Binary(s::Binary::Div, ..))) { names.insert("/"); }
     for (_, tactics) in runs.filter(|r| names.contains(r.0)) { found.extend(tactics.iter().map(String::as_str)); }
     found
 }
@@ -320,9 +381,10 @@ impl<'a> Unit<'a> {
         let mut forms = HashMap::default();
         let mut derives = Vec::new();
         let mut runs = Vec::new();
+        let mut test_spans = Vec::new();
+        let mut test_positions = Vec::new();
+        let mut test_names = Vec::new();
         let defaults: HashMap<_, _> = ast.defaults.iter().copied().collect();
-        let end = ast.tokens.partition_point(|t| t.kind != s::Kind::Eof);
-        let tokens = digest(&token_bytes(source, &ast.tokens[..end]));
         // What callers see of a header besides the type, as in the name and the
         // default of a parameter.
         let headed = |tag: u8, public: bool, instance: bool, hidden: bool, opaque: bool, h: &s::Header, lends: Option<&Lends>| {
@@ -357,6 +419,15 @@ impl<'a> Unit<'a> {
             let (scope, id) = leaf(&ast, id);
             let decl = &ast[id];
             let modifier = Module::modifier(&ast, id);
+            if modifier == Some("test") {
+                if let Item::Theorem(h, ..) = &decl.kind.item {
+                    test_names.push((format!("{scope}{}", ast[h.name.kind]), h.name.span));
+                }
+                test_spans.push(decl.span);
+                test_positions.push((widths.len(), scope));
+                widths.push(0);
+                continue
+            }
             let hidden = modifier == Some("priv");
             let (h, tag) = match &decl.kind.item {
                 Item::Import(p) => {
@@ -544,7 +615,44 @@ impl<'a> Unit<'a> {
                 rows.push((name, tag, facts));
             }
         }
-        Ok(Self { label: String::new(), declared: Declared::of(&ast), import_spans, source, symbols: ast.symbols, imports, filters, private, rows, widths, forms, tokens, derives, runs })
+        if !test_names.is_empty() {
+            let row_names: HashSet<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+            let mut seen_tests = HashSet::default();
+            for (name, span) in &test_names {
+                if row_names.contains(name.as_str()) || !seen_tests.insert(name.as_str()) {
+                    return Err(refuse(*span, format!("`{name}` is already declared in this module")));
+                }
+            }
+        }
+        test_spans.sort_unstable_by_key(|s| s.start);
+        let end = ast.tokens.partition_point(|t| t.kind != s::Kind::Eof);
+        let all_tokens = &ast.tokens[..end];
+        let (tokens, test_tokens, non_test_symbols) = if test_spans.is_empty() {
+            (digest(&token_bytes(source, all_tokens)), [0; 32], ast.symbols.clone())
+        } else {
+            let mut kept_tokens = Vec::with_capacity(all_tokens.len());
+            let mut dropped_tokens = Vec::new();
+            for &t in all_tokens {
+                if in_spans(t.span, &test_spans) {
+                    dropped_tokens.push(t);
+                } else {
+                    kept_tokens.push(t);
+                }
+            }
+            let mut test_bytes = token_bytes(source, &dropped_tokens);
+            for (root_idx, scope) in &test_positions {
+                test_bytes.extend((*root_idx as u64).to_le_bytes());
+                field(&mut test_bytes, scope.as_bytes());
+            }
+            let kept_syms = symbols_outside(source, &ast, &test_spans, false);
+            let non_test_symbols = ast.symbols.iter().copied().filter(|s| kept_syms.contains(s)).collect();
+            (digest(&token_bytes(source, &kept_tokens)), digest(&test_bytes), non_test_symbols)
+        };
+        Ok(Self {
+            label: String::new(), declared: Declared::of(&ast), import_spans, source,
+            symbols: ast.symbols, non_test_symbols, imports, filters, private, rows, widths,
+            forms, test_spans, tokens, test_tokens, derives, runs,
+        })
     }
 
     fn ast(&self) -> s::Ast<'a> {
@@ -562,13 +670,8 @@ fn state_checked(ast: &mut s::Ast<'_>, index: usize, sig: &Signature) {
     state(ast, id, Some((sig.univ_params, &sig.ty)));
 }
 
-/// Whether the proof of a theorem can narrow its universes.
-fn infers_universe(ast: &s::Ast<'_>, id: s::DeclId) -> bool {
-    matches!(&ast[id].kind.item, Item::Theorem(h, ..) if h.params.iter().any(|p| matches!(ast[p.kind.ty].kind, s::Expr::InferredSort)))
-}
-
 /// Leave the body out of a declaration. The type that it was found to have is
-/// needed if the body can narrow its universes.
+/// needed if the body can narrow its universes (for functions).
 fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
     // Restore proof-specialized small universes from the checked Pi
     // telescope. Each remaining inferred sort can generalize at most one
@@ -697,6 +800,7 @@ struct Pass {
     roots: Vec<Output>,
     delta: RegistryDelta,
     reads: RegistryReads,
+    test_reads: RegistryReads,
     asked: BTreeSet<Arc<str>>,
     /// What each root declares, apart from proofs of theorems. Empty for a
     /// pass that no other has to agree with.
@@ -716,6 +820,7 @@ struct Compiled {
     layout: Vec<u8>,
     delta: RegistryDelta,
     reads: RegistryReads,
+    test_reads: RegistryReads,
     asked: BTreeSet<Arc<str>>,
 }
 
@@ -792,34 +897,46 @@ fn attempt<T>(m: &mut Module, load: &mut dyn Load, mut step: impl FnMut(&mut Mod
 }
 
 /// Go over the declarations of a module from one on, perhaps with others.
-fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn Load, walker: Option<&Walker<'_, '_, Fork, T>>) -> Result<Pass> {
+fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn Load, walker: Option<&Walker<'_, '_, Fork, T>>, check_tests: bool) -> Result<Pass> {
     let mut ast = unit.ast();
-    let tactics = Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX });
+    let tactics = ast.roots.iter().any(|&r| {
+        let id = leaf(&ast, r).1;
+        (check_tests || !ast.is_test(id)) && Module::uses_tactics(&ast, ast[r].span)
+    });
     let mut roots = Vec::with_capacity(unit.widths.len());
     roots.resize_with(first, Vec::new);
     let mut warnings = vec![vec![]; first];
+    let mut test_reads = RegistryReads::default();
     for (i, root) in std::mem::take(&mut ast.roots).into_iter().enumerate().skip(first) {
         let turn = walker.map_or(Ok(Turn::Check), |w| w.turn(i))?;
         if turn == Turn::Leave { break }
         ast.roots.push(root);
         let (_, id) = leaf(&ast, root);
-        let open = walker.filter(|_| infers_universe(&ast, id));
-        // Another one would have to wait for what an open theorem states.
-        if turn == Turn::Check && open.is_none() && let Some(w) = walker {
+        let is_test = ast.is_test(id);
+        if is_test && (!check_tests || turn == Turn::State) {
+            ast.roots.clear();
+            roots.push(vec![]);
+            warnings.push(vec![]);
+            continue
+        }
+        if turn == Turn::Check && let Some(w) = walker {
             w.hire(|| {
                 if tactics { m.prepare_tactics(); }
                 Fork { module: m.copy(), slots: load.slots().to_vec(), compared: load.compared().to_vec(), next: i }
             })
         }
         if turn == Turn::State {
-            let known = open.map(|w| w.statement(i)).transpose()?;
-            state(&mut ast, id, known.as_ref().map(|(params, ty)| (*params, ty)));
+            state(&mut ast, id, None);
         }
+        let reads_before = is_test.then(|| m.registry_reads());
         let rows = attempt(m, load, |m| elaborate(m, &mut ast))?;
-        ast.roots.clear();
-        if turn == Turn::Check && let Some(w) = open && let Some((Decl::Def { univ_params, ty, .. }, _)) = rows.last() {
-            w.publish(i, (*univ_params, ty.clone()));
+        if let Some(reads_before) = reads_before {
+            let after = m.registry_reads();
+            for c in after.classes { if !reads_before.classes.contains(&c) { test_reads.classes.insert(c); } }
+            for t in after.tables { if !reads_before.tables.contains(&t) { test_reads.tables.insert(t); } }
+            m.restore_reads(reads_before);
         }
+        ast.roots.clear();
         roots.push(rows);
         warnings.push(m.take_warnings());
     }
@@ -831,7 +948,7 @@ fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn L
         let _phase = trace::phase("compare walkers");
         roots[first..].iter().map(print).collect::<Result<_>>()?
     };
-    Ok(Pass { first, roots, delta, reads, asked: m.asked().into_iter().collect(), prints, warnings })
+    Ok(Pass { first, roots, delta, reads, test_reads, asked: m.asked().into_iter().collect(), prints, warnings })
 }
 
 /// What a root declares, without how its theorem is proved.
@@ -914,7 +1031,7 @@ fn assemble(unit: &Unit<'_>, pass: Pass, m: &Module, touched: Vec<usize>, restar
     warnings.dedup_by_key(|w| w.brackets);
     // The second check finds the others ([editor::every_error]).
     if strict() && let Some(w) = warnings.first() { return Err(refuse(w.span(), w.message(unit.source))) }
-    Ok(Compiled { warnings, output, layout, learned, delta: pass.delta, reads: pass.reads, asked: pass.asked, touched, restarts })
+    Ok(Compiled { warnings, output, layout, learned, delta: pass.delta, reads: pass.reads, test_reads: pass.test_reads, asked: pass.asked, touched, restarts })
 }
 
 fn remap(term: &Expr, mut slot: impl FnMut(u32) -> k::Result<u32>) -> Result<Expr> {
@@ -966,6 +1083,8 @@ struct File<'a> {
     label: String,
     /// In the library's folder, if that is another one.
     library: bool,
+    /// Whether this file was requested directly, so its `test theorem`s are checked.
+    entry: bool,
     source: &'a str,
     imports: Vec<String>,
     /// Imports that lead nowhere.
@@ -990,7 +1109,7 @@ impl<'a> std::ops::Index<&str> for Project<'a> {
 impl<'a> FromIterator<(String, Unit<'a>)> for Project<'a> {
     fn from_iter<T: IntoIterator<Item = (String, Unit<'a>)>>(units: T) -> Self {
         Self(units.into_iter().map(|(name, unit)| {
-            (name, File { label: unit.label.clone(), library: false, source: unit.source, imports: unit.imports.clone(), refused: &[], unit: unit.into() })
+            (name, File { label: unit.label.clone(), library: false, entry: true, source: unit.source, imports: unit.imports.clone(), refused: &[], unit: unit.into() })
         }).collect())
     }
 }
@@ -1140,9 +1259,11 @@ fn import_plan<'a>(order: &[String], project: &'a Project<'_>, done: &'a impl Fi
     Ok((slots, deps))
 }
 
-/// Check one module, or find it in the cache. Tells whether it was checked.
-fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finished, dir: &Path) -> Result<(Segment, bool)> {
+/// Check one module, or find it in the cache. Tells whether it was checked
+/// and whether its `test theorem`s were verified (always true when none exist).
+fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finished, dir: &Path) -> Result<(Segment, bool, bool)> {
     let planning = trace::phase("plan imports");
+    let check_tests = project.0[name].entry;
     let unit = &project[name];
     let order = import_order(&unit.imports, done);
     // Declaration flags record the local tactic installations seen so far.
@@ -1176,10 +1297,11 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
         &resolved
     } else { unit };
     let registry = registry_cache::Imports::collect(&order, done, &slots, &mut context)?;
-    // The tactics that it can run, also by calls that don't mention them.
-    let symbols: HashSet<&str> = unit.symbols.iter().copied().chain(["/"]).collect();
-    let implied: BTreeSet<_> = deps.iter().flat_map(|d| &d.unit.runs).filter(|run| symbols.contains(run.0)).flat_map(|run| &run.1).map(String::as_str).collect();
-    let runs = |name: &str| symbols.contains(name) || implied.contains(name);
+    // The tactics that non-test declarations can run, also by calls that don't mention them.
+    // Kept independent of `test theorem`s so `Segment::interface` / `Offer` never shift on test edits.
+    let non_test_symbols: HashSet<&str> = unit.non_test_symbols.iter().copied().chain(["/"]).collect();
+    let implied: BTreeSet<_> = deps.iter().flat_map(|d| &d.unit.runs).filter(|run| non_test_symbols.contains(run.0)).flat_map(|run| &run.1).map(String::as_str).collect();
+    let runs = |name: &str| non_test_symbols.contains(name) || implied.contains(name);
     let tactics: BTreeSet<_> = registry.view.table("tactic").iter().filter_map(|row| row.tactic()?.1.rsplit("::").next()).filter(|name| runs(name)).collect();
     for name in implied.iter().chain(&tactics) { field(&mut context, name.as_bytes()) }
     // `grind` tries all that is there, and nobody knows what a tactic of the library asks for.
@@ -1187,7 +1309,8 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
     // An opaque proof can acquire an assumption without changing its type.
     // Live producers audit the original proof closure, so a project with
     // axioms must also pin the opaque inputs to that audit.
-    if !tactics.is_empty() && deps.iter().any(|d| d.segment.kernel_axioms() > 0) {
+    let deps_have_axioms = deps.iter().any(|d| d.segment.kernel_axioms() > 0);
+    if !tactics.is_empty() && deps_have_axioms {
         field(&mut context, b"live-assumptions/v1");
         for part in &deps {
             for &i in &part.rows {
@@ -1195,6 +1318,24 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
             }
         }
     }
+    let test_context = unit.has_tests().then(|| {
+        let mut extra = unit.test_tokens.to_vec();
+        let all_symbols: HashSet<&str> = unit.symbols.iter().copied().chain(["/"]).collect();
+        let all_implied: BTreeSet<_> = deps.iter().flat_map(|d| &d.unit.runs).filter(|run| all_symbols.contains(run.0)).flat_map(|run| &run.1).map(String::as_str).collect();
+        let all_runs = |name: &str| all_symbols.contains(name) || all_implied.contains(name);
+        let all_tactics: BTreeSet<_> = registry.view.table("tactic").iter().filter_map(|row| row.tactic()?.1.rsplit("::").next()).filter(|name| all_runs(name)).collect();
+        for name in all_implied.iter().chain(&all_tactics) { field(&mut extra, name.as_bytes()) }
+        let whole_with_tests = all_runs("grind") || !all_tactics.is_empty();
+        if !all_tactics.is_empty() && tactics.is_empty() && deps_have_axioms {
+            field(&mut extra, b"live-assumptions/v1");
+            for part in &deps {
+                for &i in &part.rows {
+                    if let Some(proof) = part.segment.declarations()[i].proof { extra.extend(proof); }
+                }
+            }
+        }
+        (extra, whole_with_tests)
+    });
     let (scope, mut hidden) = visibility(unit, done, &slots)?;
     let mut targets = BTreeMap::new();
     for req in &unit.derives {
@@ -1209,16 +1350,22 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
         }
     }
     drop(planning);
-    let (mut seg, checked) = storage::materialize(dir, name, unit, (context, forwarded, whole), (&Contents::new(&deps, &slots), scope.as_ref()), (order, registry, targets), |slots, view| {
-        let indexing = trace::phase("index imports");
-        let index = lazy::Index::new(&deps, slots, scope.as_ref(), view)?;
-        drop(indexing);
-        index.compile(crew, name, unit)
-    })?;
+    let (mut seg, checked, tests_checked) = storage::materialize(
+        dir, name, unit,
+        (context, forwarded, whole, test_context, check_tests),
+        (&Contents::new(&deps, &slots), scope.as_ref()),
+        (order, registry, targets),
+        |slots, view, with_tests| {
+            let indexing = trace::phase("index imports");
+            let index = lazy::Index::new(&deps, slots, scope.as_ref(), view)?;
+            drop(indexing);
+            index.compile(crew, name, unit, with_tests)
+        },
+    )?;
     hidden.extend(unit.private.iter().map(|n| symbol(name, n)));
     seg.hidden = hidden;
     seg.scope = scope;
-    Ok((seg, checked))
+    Ok((seg, checked, tests_checked))
 }
 
 /// An error that has its place already. See [render].
@@ -1258,7 +1405,7 @@ pub fn open<'a>(cache: &Path, sources: &[(&str, &'a str)]) -> Result<Opened<'a>>
     let mut project = Project(BTreeMap::new());
     for &(name, source) in sources {
         let imports = parse_unit(name, source)?.imports;
-        let file = File { label: name.to_owned(), library: false, source, imports, refused: &[], unit: OnceLock::new() };
+        let file = File { label: name.to_owned(), library: false, entry: true, source, imports, refused: &[], unit: OnceLock::new() };
         if project.0.insert(name.into(), file).is_some() { return Err(invalid(("duplicate", name))) }
     }
     Ok(Opened { build: build_project(cache.into(), &project, true, false)?, project })
@@ -1293,7 +1440,8 @@ pub fn unchecked(caches: Caches<'_>, files: &[files::Source]) -> usize {
     for (file, (text, old)) in files.iter().zip(receipts) {
         let imports: Option<Vec<_>> = file.imports.iter().map(|name| Some((name.as_str(), *offers.get(name.as_str())?))).collect();
         if let (Some(imports), Some(old)) = (imports, old)
-            && old.text == text && old.matches(receipt::stamp(&file.name, text, &imports))
+            && old.text == text && (!file.entry || old.tests_checked)
+            && old.matches(receipt::stamp(&file.name, text, &imports))
         {
             offers.insert(file.name.as_str(), old.offer);
         }
@@ -1320,7 +1468,7 @@ pub fn check_files<'a>(caches: impl Into<Caches<'a>>, files: &[files::Source]) -
 fn project(files: &[files::Source]) -> Result<Project<'_>> {
     let mut project = Project(BTreeMap::new());
     for file in files {
-        let entry = File { label: files::label(&file.path), library: file.library, source: &file.text, imports: file.imports.clone(), refused: &file.refused, unit: OnceLock::new() };
+        let entry = File { label: files::label(&file.path), library: file.library, entry: file.entry, source: &file.text, imports: file.imports.clone(), refused: &file.refused, unit: OnceLock::new() };
         if project.0.insert(file.name.clone(), entry).is_some() {
             return Err(invalid(("duplicate module", &file.path)))
         }
@@ -1362,7 +1510,8 @@ fn build_project(caches: Caches<'_>, project: &Project<'_>, all: bool, every: bo
         let _job = trace::job("parse", || (*name).clone());
         let reading = trace::phase("read receipts");
         let text = digest(file.source.as_bytes());
-        let old = if trace::rechecks(name) { None } else { Receipt::read(&folders.of(file).receipts, name) }.filter(|old| old.text == text);
+        let old = if trace::rechecks(name) { None } else { Receipt::read(&folders.of(file).receipts, name) }
+            .filter(|old| old.text == text && (!file.entry || old.tests_checked));
         drop(reading);
         // A worker of `schedule::run` finds an error here once more.
         if all || old.is_none() { file.parse().map(drop).or_else(|e| if every { Ok(()) } else { Err(e) })?; }

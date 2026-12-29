@@ -346,7 +346,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
                     Inr(less) => {
                         have all: g.height(more.foldl(g.lift, g.lift(t, (b, p)))) < g.height(t) := match rest {
                             Inl(⟨still, _⟩) => { rw(still); less },
-                            Inr(lower) => lt_trans(_, _, _, lower, less),
+                            Inr(lower) => lt_trans(lower, less),
                         };
                         Inr(all)
                     },

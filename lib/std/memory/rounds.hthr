@@ -14,10 +14,10 @@ theorem round_first(n: u64): (0: u64).to_nat() <= n.to_nat() { by omega }
 theorem round_last(i, n: ℕ, stop: ¬(i < n), low: i <= n): n = i { by omega }
 
 // `for i in n` with a word `n`: what holds after each round, for the number of rounds.
-theorem Loop::words_rule<S>(
+theorem Loop::words_rule.[v]<S>(
     { n: u64 }, { body: (i: u64) → S → i < n → S }, l: Loop<u64 × S, S>,
     same: l = Loop::count_by(BitVec::op_count(n := 64), n, body),
-    Holds: ℕ → S → Sort,
+    Holds: ℕ → S → Sort(v),
     keeps: ∀ i: u64, ∀ s: S, ∀ low: i < n, Holds(i.to_nat(), s) → Holds(Succ(i.to_nat()), body(i, s, low)),
     s: S,
     start: Holds(0, s),
@@ -38,7 +38,7 @@ theorem Loop::words_next<S>(
 ): l.run((i, s)) = l.run((i + 1, body(i, s, low))) {
     have at :=
         Loop::count_by_next(BitVec::op_count(n := 64), n, body, l, same, i, s, (i + 1, body(i, s, low)), λ h => cong_fn(λ h => (i + 1, body(i, s, h)), le_unique(_, _, h, low)));
-    at.trans(cong_fn(λ (b: Bool) => b.select(l.run((i + 1, body(i, s, low))), s), decide_bit_of(Range::under(BitVec::op_count(n := 64), n, i), low)))
+    at.trans(cong_fn(λ (b: Bool) => b.select(l.run((i + 1, body(i, s, low))), s), Decide::bit_of(Range::under(BitVec::op_count(n := 64), n, i), low)))
 }
 
 theorem Loop::words_done<S>(
@@ -49,7 +49,7 @@ theorem Loop::words_done<S>(
 ): l.run((i, s)) = s {
     have at :=
         Loop::count_by_next(BitVec::op_count(n := 64), n, body, l, same, i, s, (i, s), λ h => false_elim(stop(h)));
-    at.trans(cong_fn(λ (b: Bool) => b.select(l.run((i, s)), s), decide_bit_of_not(Range::under(BitVec::op_count(n := 64), n, i), stop)))
+    at.trans(cong_fn(λ (b: Bool) => b.select(l.run((i, s)), s), Decide::bit_of_not(Range::under(BitVec::op_count(n := 64), n, i), stop)))
 }
 
 // What each round keeps, all rounds from the `i`-th on keep.

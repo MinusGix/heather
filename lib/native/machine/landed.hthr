@@ -158,7 +158,7 @@ namespace Native {
                 r
             },
             λ k out => {
-                rw(below_out(next, k.area(), ws, lt_of_lt_of_le(_, _, _, lent_area(k), all))) in out;
+                rw(below_out(next, k.area(), ws, lt_of_lt_of_le(lent_area(k), all))) in out;
                 h.things(k, out)
             },
             h.outside,
@@ -336,7 +336,7 @@ namespace Native {
         more: next <= next',
         le: n <= m,
     ): Reaches(few, names_with(names, next, a), next', m, w) {
-        Reaches::mk(le_trans(_, _, _, h.base, le), h.first, le_trans(_, _, _, h.next, more), agree_then(w.next, names, names_with(names, next, a), w.names, h.agree, λ i low_ => agree_with(next, names, a)(i, lt_of_lt_of_le(_, _, _, low_, h.next))))
+        Reaches::mk(le_trans(h.base, le), h.first, le_trans(h.next, more), agree_then(w.next, names, names_with(names, next, a), w.names, h.agree, λ i low_ => agree_with(next, names, a)(i, lt_of_lt_of_le(low_, h.next))))
     }
 
     // The label of the block or loop itself.
@@ -415,7 +415,7 @@ namespace Native {
         h: Lands(A, few, who', next', outs, r, ways, two, t)(l)(x),
     ): Lands(A, few, who, next, outs, r, ways, marks_then(one, marks_below(next, two)), s)(l)(x) {
         let q := reach(l);
-        GotTo::mk(h.who_, λ i low_ => h.same_(i, low_).trans(same_(i, lt_of_lt_of_le(_, _, _, low_, q.next))), h.means, h.there, below_then(_, _, _, _, below_less(_, n, _, _, q.base, at_), h.at_), wrote_through(A, who, next, _, _, _, one, mem, marks_below(next, two), l, wrote_inner(A, who, next, who', next', more, le_trans(_, _, _, h.means.all, le_trans(_, _, _, q.first, q.next)), same_, _, _, two)(l, h.mem)))
+        GotTo::mk(h.who_, λ i low_ => h.same_(i, low_).trans(same_(i, lt_of_lt_of_le(low_, q.next))), h.means, h.there, below_then(_, _, _, _, below_less(_, n, _, _, q.base, at_), h.at_), wrote_through(A, who, next, _, _, _, one, mem, marks_below(next, two), l, wrote_inner(A, who, next, who', next', more, le_trans(h.means.all, le_trans(q.first, q.next)), same_, _, _, two)(l, h.mem)))
     }
 
     theorem lands_after(
@@ -514,11 +514,11 @@ namespace Native {
             [m, ..rest] with (ih) => {
                 let b := both_true(_, _, h);
                 let c := both_true(_, _, b.fst);
-                have le_m: base <= m.fst := le_of_leb(_, _, c.fst);
+                have le_m: base <= m.fst := le_of_leb(c.fst);
                 rw(move_for);
                 match e: Nat::eq_bool(m.fst, k) {
                     true => {
-                        have eq := same_sound(_, _, e);
+                        have eq := same_sound(e);
                         match (by omega: False) {}
                     },
                     false => ih(b.snd),
@@ -563,14 +563,14 @@ namespace Native {
     theorem before_it(base, k: ℕ, le: base + 1 <= k, e: base = k): False { by omega }
 
     theorem not_before(base, k: ℕ, le: base + 1 <= k): Nat::eq_bool(base, k) = false {
-        not_true(_, λ e => before_it(base, k, le, same_sound(_, _, e)))
+        not_true(_, λ e => before_it(base, k, le, same_sound(e)))
     }
 
     theorem next_word(
         all, ms: List<ℕ × Arg>, base: ℕ, a: Arg,
         h: FromWord(all, [(base, a), ..ms], base),
     ): FromWord(all, ms, base + 1) {
-        λ k le => h(k, le_trans(_, _, _, at_most_more(base, 1), le)).trans(way_false(_, _, _, not_before(base, k, le)))
+        λ k le => h(k, le_trans(at_most_more(base, 1), le)).trans(way_false(_, _, _, not_before(base, k, le)))
     }
 
     theorem first_word(
@@ -581,7 +581,7 @@ namespace Native {
     ): and_then(Nat::le_bool(low_, base), gives_arg(move_for(all, base), a)) {
         have mf: move_for(all, base) = Some(a) := { rw(h(base, by omega), move_for, same_self(base)); Refl() };
         rw(mf);
-        both_hold(_, _, leb_true(_, _, le), same_arg_self(a))
+        both_hold(_, _, leb_true(le), same_arg_self(a))
     }
 
     theorem two_more(base, k: ℕ, le: base + 2 <= k): (base + 1) + 1 <= k { by omega }
@@ -622,18 +622,18 @@ namespace Native {
             [] => λ _ _ _ _ _ _ _ => Refl(),
             [u, ..us] with (ih) => λ all at_ low_ base n le h => {
                 let later := λ (j: ℕ) => at_(Succ(j));
-                have le': low_ <= base + 1 := le_trans(_, _, _, le, at_most_more(base, 1));
+                have le': low_ <= base + 1 := le_trans(le, at_most_more(base, 1));
                 match u {
                     word(_) =>
                         both_hold(_, _, first_word(all, _, low_, base, le, _, h), ih(all, later, low_, base + 1, n, le', next_word(all, _, base, _, h))),
                     bit =>
                         both_hold(_, _, first_word(all, _, low_, base, le, _, h), ih(all, later, low_, base + 1, settle(at_(0), n).next, le', next_word(all, _, base, _, h))),
                     thing(_) =>
-                        ih(all, later, low_, base + 0, n, le_trans(_, _, _, le, at_most_more(base, 0)), λ k more => h(k, le_trans(_, _, _, at_most_more(base, 0), more))),
+                        ih(all, later, low_, base + 0, n, le_trans(le, at_most_more(base, 0)), λ k more => h(k, le_trans(at_most_more(base, 0), more))),
                     owning(_) => Refl(),
                     buffer(_) => {
                         let g := next_word(all, _, base, _, h);
-                        both_hold(_, _, first_word(all, _, low_, base, le, _, h), both_hold(_, _, first_word(all, _, low_, base + 1, le', _, g), ih(all, later, low_, base + 2, n, le_trans(_, _, _, le, at_most_more(base, 2)), λ k le => next_word(all, _, base + 1, _, g)(k, two_more(base, k, le)))))
+                        both_hold(_, _, first_word(all, _, low_, base, le, _, h), both_hold(_, _, first_word(all, _, low_, base + 1, le', _, g), ih(all, later, low_, base + 2, n, le_trans(le, at_most_more(base, 2)), λ k le => next_word(all, _, base + 1, _, g)(k, two_more(base, k, le)))))
                     },
                     lanes(m, k) => match k {
                         word(w) => {
@@ -1082,7 +1082,7 @@ namespace Native {
                 have known' := known;
                 rw(-later_known(u, rest, k)) in known';
                 have res :=
-                    ih(ts.push(u), ds.push(d), base + words_in(u), k', push(e, vs.fst), vs.snd, rel_push(h, u, vs.fst, d, param_stays(under(A, who), u, vs.fst, base, areas, now, m, s, le_trans(_, _, _, after_least(rest)(base + words_in(u)), le), g.fst), param_new(u, base, k, rest, next, now, known)), g_snd, le, known');
+                    ih(ts.push(u), ds.push(d), base + words_in(u), k', push(e, vs.fst), vs.snd, rel_push(h, u, vs.fst, d, param_stays(under(A, who), u, vs.fst, base, areas, now, m, s, le_trans(after_least(rest)(base + words_in(u)), le), g.fst), param_new(u, base, k, rest, next, now, known)), g_snd, le, known');
                 rw(-later) in res;
                 res
             },
@@ -1104,10 +1104,10 @@ namespace Native {
                     rw(within) in on;
                     match eq_b: Nat::eq_bool(a, i) {
                         true => {
-                            have e := same_sound(a, i, eq_b);
+                            have e := same_sound(eq_b);
                             rw(-e);
                             rw(-e) in low_;
-                            neither_or(_, _, leb_false(few, a, low_), b.fst)
+                            neither_or(_, _, leb_false(low_), b.fst)
                         },
                         false => ih(b.snd)(i, on, low_),
                     }
@@ -1121,8 +1121,8 @@ namespace Native {
         first: few <= next,
         h: Means(few, names, next, who),
     ): Stores(may, who, next, may_through(few, may, names), contacts(names)) {
-        have six_low: six < few := lt_of_lt_of_le(_, _, _, lent_area(Lent::memory), h.all);
-        Stores::mk(λ b low_ can => all_may_right(few, may, [b, ..near_of(names, b)], can)(who(b), h.among(b, low_), h.low(b, low_)), λ b j low_ small free => h.differ(b, j, low_, small, contacts_meet(names, b, j, free)), h.own_(six, six_low), lt_of_lt_of_le(_, _, _, six_low, first))
+        have six_low: six < few := lt_of_lt_of_le(lent_area(Lent::memory), h.all);
+        Stores::mk(λ b low_ can => all_may_right(few, may, [b, ..near_of(names, b)], can)(who(b), h.among(b, low_), h.low(b, low_)), λ b j low_ small free => h.differ(b, j, low_, small, contacts_meet(names, b, j, free)), h.own_(six, six_low), lt_of_lt_of_le(six_low, first))
     }
 
     theorem all_within_right(xs, ys: List<ℕ>, h: all_within(xs, ys)): (i: ℕ) → within(i, xs) → within(i, ys) {
@@ -1133,7 +1133,7 @@ namespace Native {
                 λ i on => {
                     rw(within) in on;
                     match eq_b: Nat::eq_bool(a, i) {
-                        true => { rw(-same_sound(a, i, eq_b)); b.fst },
+                        true => { rw(-same_sound(eq_b)); b.fst },
                         false => ih(b.snd)(i, on),
                     }
                 }
@@ -1161,7 +1161,7 @@ namespace Native {
         h: SameBelow(next, who, who'),
         g: SameBelow(next', who', who''),
     ): SameBelow(next, who, who'') {
-        λ i low_ => g(i, lt_of_lt_of_le(_, _, _, low_, le)).trans(h(i, low_))
+        λ i low_ => g(i, lt_of_lt_of_le(low_, le)).trans(h(i, low_))
     }
 
     // How many rounds there are depends on the values, and not on what else is in the
@@ -1205,7 +1205,7 @@ namespace Native {
                     0 => λ t e => match e.there {},
                     l + 1 => λ t e => {
                         let q := reach(l);
-                        GotTo::mk(e.who_, λ i low_ => e.same_(i, low_).trans(g.same_(i, lt_of_lt_of_le(_, _, _, low_, q.next))), e.means, e.there, below_then(_, _, _, _, below_less(_, n, _, _, q.base, g.at_), e.at_), wrote_after(A, who, next, wrote, _, _, _, g.mem, marks_below(next, marks_out(less)))(l, wrote_inner(A, who, next, g.who_, next + buffers_in(us), more, le_trans(_, _, _, g.means.all, le_trans(_, _, _, q.first, q.next)), g.same_, _, _, marks_out(less))(l, wrote_out(A, g.who_, next + buffers_in(us), _, _, less, l, e.mem))))
+                        GotTo::mk(e.who_, λ i low_ => e.same_(i, low_).trans(g.same_(i, lt_of_lt_of_le(low_, q.next))), e.means, e.there, below_then(_, _, _, _, below_less(_, n, _, _, q.base, g.at_), e.at_), wrote_after(A, who, next, wrote, _, _, _, g.mem, marks_below(next, marks_out(less)))(l, wrote_inner(A, who, next, g.who_, next + buffers_in(us), more, le_trans(g.means.all, le_trans(q.first, q.next)), g.same_, _, _, marks_out(less))(l, wrote_out(A, g.who_, next + buffers_in(us), _, _, less, l, e.mem))))
                     },
                 },
                 u,
@@ -1220,7 +1220,7 @@ namespace Native {
                     _,
                     λ l => match l {
                         0 =>
-                            λ t e => ih.proof(t, RoundStarts::mk(e.who_, same_then(next, next, le_refl(next), _, _, _, g.same_, e.same_), e.means, below_then(_, _, _, _, g.at_, e.at_), wrote_again(A, who, next, wrote, _, _, _, g.mem, wrote_more(A, who, next, only_below(next, areas_in(mark_at(less)(0))), wrote, _, _, sub_, wrote_below(A, who, next, g.who_, next + buffers_in(us), more, le_trans(_, _, _, g.means.all, first), g.same_, _, _, _, wrote_in(A, g.who_, next + buffers_in(us), _, _, _, e.mem)))), e.there)),
+                            λ t e => ih.proof(t, RoundStarts::mk(e.who_, same_then(next, next, le_refl(next), _, _, _, g.same_, e.same_), e.means, below_then(_, _, _, _, g.at_, e.at_), wrote_again(A, who, next, wrote, _, _, _, g.mem, wrote_more(A, who, next, only_below(next, areas_in(mark_at(less)(0))), wrote, _, _, sub_, wrote_below(A, who, next, g.who_, next + buffers_in(us), more, le_trans(g.means.all, first), g.same_, _, _, _, wrote_in(A, g.who_, next + buffers_in(us), _, _, _, e.mem)))), e.there)),
                         l + 1 => λ t e => match e.there {},
                     },
                     u,
@@ -1292,7 +1292,7 @@ namespace Native {
     {
         let sent := sent_areas(us)(at_);
         have common: who(Lent::memory.area()) = Lent::memory.area() :=
-            means.own_(_, lt_of_lt_of_le(_, _, _, lent_area(Lent::memory), means.all));
+            means.own_(_, lt_of_lt_of_le(lent_area(Lent::memory), means.all));
         let k :=
             handed(A, who, next, us, vs, w.base, n, reach.base, sent, _, s, send_right(A, who, common, next, now, us)(vs, at_, w.base, n, s, known, shown, sends), sends_sorted(us, at_, w.base, n));
         let new := renamed(who, w.next, sent);
@@ -1319,7 +1319,7 @@ namespace Native {
                 w.next,
                 λ j _ => { rw(under, renamed_new(who, w.next, sent, j)); Refl() },
                 {
-                    rw(under, renamed_old(who, w.next, sent, _, lt_of_lt_of_le(_, _, _, lent_area(Lent::memory), le_trans(_, _, _, means.all, reach.first))));
+                    rw(under, renamed_old(who, w.next, sent, _, lt_of_lt_of_le(lent_area(Lent::memory), le_trans(means.all, reach.first))));
                     Refl()
                 },
                 k.params,
@@ -1717,8 +1717,8 @@ namespace Native {
     // `way(leb(Succ(r), a), a, r)` is the larger one.
     theorem larger(a, r: ℕ): (a <= way(Nat::le_bool(Succ(r), a), a, r)) × (r <= way(Nat::le_bool(Succ(r), a), a, r)) {
         match below_or_ge(r, a) {
-            Inl(h) => { rw(leb_true(Succ(r), a, h)); (by omega, by omega) },
-            Inr(h) => { rw(leb_false(Succ(r), a, by omega)); (h, by omega) },
+            Inl(h) => { rw(leb_true(h)); (by omega, by omega) },
+            Inr(h) => { rw(leb_false((by omega: a < Succ(r)))); (h, by omega) },
         }
     }
 
@@ -1727,7 +1727,7 @@ namespace Native {
             [] => λ _ => le_itself(0),
             [us, .._] with (ih) => λ l => match l {
                 0 => larger(_, _).fst,
-                l + 1 => le_trans(_, _, _, ih(l), larger(_, _).snd),
+                l + 1 => le_trans(ih(l), larger(_, _).snd),
             },
         }
     }

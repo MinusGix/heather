@@ -81,7 +81,7 @@ priv theorem Growing::first_page_right(
             Began {
                 held: { rw(long2); no_pieces(p.here) },
                 long: up_to_page(long2),
-                grew: more.grew.then(GrewFrom::same(p.long, p.linux)).weaken(le_of_leb(0, 1 + 0, Refl()), le_refl(0))
+                grew: more.grew.then(GrewFrom::same(p.long, p.linux)).weaken(le_of_leb(Refl()), le_refl(0))
             }
         },
     }
@@ -270,7 +270,7 @@ priv theorem Growing::take_newest_right(
     have low0 := in_order_end(ps, held0.order);
     rw(held0.end) in low0;
     have some_c: 1 <= l.count.to_nat() :=
-        le_trans(1, enough_for(n).to_nat(), l.count.to_nat(), enough_some(n, small), l.enough);
+        le_trans(enough_some(n, small), l.enough);
     rw(Growing::take_newest);
     match got: Growing::take_in(h, h.pieces() - 1, n).fst {
         None => false_elim(l.piece.serves(n.to_nat(), fits, some)(says.snd)),
@@ -603,7 +603,7 @@ priv theorem store_word(
 ): s.store(c.to_nat(), put_at(ws, i, x, low)).room.pages.words = put_at(s.room.pages.words, k, x, there) {
     let l := State::lying(s, c.to_nat(), ws, had);
     have ⟨words, _⟩ := State::store_words(s, c, ws, had, put_at(ws, i, x, low), length_replace);
-    have room := le_trans(_, _, _, l.inside, s.room.pages.room);
+    have room := le_trans(l.inside, s.room.pages.room);
     words.trans(List::put_there(s.room.pages.words, ws, c.to_nat(), l.m.to_nat(), i, k, x, l.is, room, low, at, there))
 }
 

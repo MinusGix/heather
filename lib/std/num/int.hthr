@@ -76,13 +76,13 @@ namespace Int {
             OfNat(m) => match b {
                 OfNat(n) => reflects_iff(Nat::eq_bool(m, n), same_reflects(m, n), cong_ofnat(m, n), of_nat_inj(m, n)),
                 NegSucc(k) =>
-                    Reflects::no(λ (h: OfNat(m) = NegSucc(k)) => impossible_ft(map_eq(sign_tag, OfNat(m), NegSucc(k), h))),
+                    Reflects::no(λ (h: OfNat(m) = NegSucc(k)) => impossible_ft(cong_fn(sign_tag, h))),
             },
             NegSucc(m) => match b {
                 OfNat(n) =>
-                    Reflects::no(λ (h: NegSucc(m) = OfNat(n)) => impossible_ft(map_eq(sign_tag, NegSucc(m), OfNat(n), h))),
+                    Reflects::no(λ (h: NegSucc(m) = OfNat(n)) => impossible_ft(cong_fn(sign_tag, h))),
                 NegSucc(k) =>
-                    reflects_iff(Nat::eq_bool(m, k), same_reflects(m, k), cong_negsucc(m, k), map_eq(negative_index, NegSucc(m), NegSucc(k))),
+                    reflects_iff(Nat::eq_bool(m, k), same_reflects(m, k), cong_negsucc(m, k), λ e => cong_fn(negative_index, e)),
             },
         }
     }
@@ -144,12 +144,12 @@ namespace Int {
     theorem le_antisym_raw(a, b: Int): Int::Le(a, b) → Int::Le(b, a) → a = b {
         match a {
             OfNat(m) => match b {
-                OfNat(n) => λ (h: m <= n, p: n <= m) => cong_ofnat(m, n, le_antisym(m, n, h, p)),
+                OfNat(n) => λ (h: m <= n, p: n <= m) => cong_ofnat(m, n, le_antisym(h, p)),
                 NegSucc(k) => λ (h: Empty, p: Unit) => ElimEmpty(λ (e: Empty) => OfNat(m) = NegSucc(k), h),
             },
             NegSucc(m) => match b {
                 OfNat(n) => λ (h: Unit, p: Empty) => ElimEmpty(λ (e: Empty) => NegSucc(m) = OfNat(n), p),
-                NegSucc(k) => λ (h: k <= m, p: m <= k) => cong_negsucc(m, k, le_antisym(m, k, p, h)),
+                NegSucc(k) => λ (h: k <= m, p: m <= k) => cong_negsucc(m, k, le_antisym(p, h)),
             },
         }
     }
@@ -158,7 +158,7 @@ namespace Int {
         match a {
             OfNat(m) => match b {
                 OfNat(n) => match c {
-                    OfNat(k) => le_trans(m, n, k),
+                    OfNat(k) => @le_trans(m, n, k),
                     NegSucc(_) => λ (h: m <= n, q: Empty) => q,
                 },
                 NegSucc(n) =>
@@ -171,7 +171,7 @@ namespace Int {
                 },
                 NegSucc(n) => match c {
                     OfNat(_) => λ (h: n <= m, q: Unit) => Triv,
-                    NegSucc(k) => λ (h: n <= m, q: k <= n) => le_trans(k, n, m, q, h),
+                    NegSucc(k) => λ (h: n <= m, q: k <= n) => le_trans(q, h),
                 },
             },
         }
@@ -487,7 +487,7 @@ fn Int::ModEq(m: ℕ, a, b: Int) → Sort { Congruent(m, a, b) }
 
 theorem to_nat_of_nat(n: ℕ): OfNat(n).to_nat() = n { Refl() }
 
-theorem of_nat_to_nat(a: Int): 0 <= a → OfNat(a.to_nat()) = a {
+theorem Int::of_nat_to_nat(a: Int): 0 <= a → OfNat(a.to_nat()) = a {
     match a {
         OfNat(n) => λ (_: 0 <= n) => Refl(),
         NegSucc(k) => λ (h: Empty) => ElimEmpty(λ (e: Empty) => OfNat(0) = NegSucc(k), h),
@@ -704,7 +704,7 @@ namespace Int {
 }
 
 theorem cancel_den(x, y: Int, k: ℕ): x * OfNat(Succ(k)) = y * OfNat(Succ(k)) → x = y {
-    λ h => Int::mul_cancel_r(x, y, OfNat(Succ(k)), λ z => impossible_ft(map_eq(λ n => Nat::eq_bool(n, 0), Succ(k), 0, Int::of_nat_inj(Succ(k), 0, z))), h)
+    λ h => Int::mul_cancel_r(x, y, OfNat(Succ(k)), λ z => impossible_ft(cong_fn(λ n => Nat::eq_bool(n, 0), Int::of_nat_inj(Succ(k), 0, z))), h)
 }
 
 // ## Extremum laws

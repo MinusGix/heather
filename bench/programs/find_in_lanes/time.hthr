@@ -18,17 +18,17 @@ theorem looks_at_each_byte_twice(k: ℕ): find_in_lanes::native.cost_le(Native::
     find_in_lanes::native.cost_by(λ xs _ n _ c _ _ D calls clock under from s => {
         let once := Native::to_come_once(k, 0);
         let two :=
-            λ(spent: ℕ) => λ(i: u64) => λ(h: spent <= 1) => add_le_mono(spent, 1, _, 1, h, Native::to_come_once(k, i.to_nat()));
+            λ (spent: ℕ) => λ (i: u64) => λ (h: spent <= 1) => add_le_mono(spent, 1, _, 1, h, Native::to_come_once(k, i.to_nat()));
         // while a block fits and has no `c`
         ⟨λ _ _ i => Native::to_come(k, i.to_nat()), λ _ _ spent i so => ⟨
             λ fits => {
-                have so_far := le_trans(_, _, _, Native::round_leaves(k, i.to_nat(), 64, so), once);
+                have so_far := le_trans(Native::round_leaves(k, i.to_nat(), 64, so), once);
                 ⟨λ none => Native::round_goes_on(k, i.to_nat(), (i + 64).to_nat(), 64, Native::up_block(i, 64, n, fits), so), λ found => ⟨
                     λ again => Native::once_more(k, i.to_nat(), 64, so_far),
                     λ rest => ⟨λ _ _ j => Native::to_come(k, j.to_nat()), λ _ _ spent j so => ⟨
                         λ inside => ⟨
                             λ other => Native::round_goes_on(k, j.to_nat(), (j + 1).to_nat(), 1, Native::up_one(j, n, Native::is_below(inside)), so),
-                            λ found => le_trans(_, _, _, Native::round_leaves(k, j.to_nat(), 1, so), two(_, i, so_far)),
+                            λ found => le_trans(Native::round_leaves(k, j.to_nat(), 1, so), two(_, i, so_far)),
                         ⟩,
                         λ over => ⟨λ no => impossible_ft(no), λ _ => Native::at_most_all(so, two(_, i, so_far))⟩,
                     ⟩⟩,
@@ -42,7 +42,7 @@ theorem looks_at_each_byte_twice(k: ℕ): find_in_lanes::native.cost_le(Native::
                     λ rest => ⟨λ _ _ j => Native::to_come(k, j.to_nat()), λ _ _ spent j so => ⟨
                         λ inside => ⟨
                             λ other => Native::round_goes_on(k, j.to_nat(), (j + 1).to_nat(), 1, Native::up_one(j, n, Native::is_below(inside)), so),
-                            λ found => le_trans(_, _, _, Native::round_leaves(k, j.to_nat(), 1, so), two(_, i, so_far)),
+                            λ found => le_trans(Native::round_leaves(k, j.to_nat(), 1, so), two(_, i, so_far)),
                         ⟩,
                         λ over => ⟨λ no => impossible_ft(no), λ _ => Native::at_most_all(so, two(_, i, so_far))⟩,
                     ⟩⟩,

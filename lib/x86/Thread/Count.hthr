@@ -45,7 +45,7 @@ theorem turn_kept(i, k, n: ℕ, h: i + k = n, g: i < n): Succ(i) + (k - 1) = n {
 theorem below_same(j, i: ℕ, h: j < Succ(i)): j <= i { by omega }
 
 theorem last_or_before(j, i: ℕ, h: j < Succ(i), g: j = i → Empty): j < i {
-    lt_of_not_le(j, i, λ le => g(le_antisym(j, i, below_same(j, i, h), le)))
+    lt_of_not_le(j, i, λ le => g(le_antisym(below_same(j, i, h), le)))
 }
 
 theorem next_at_most(i, n: ℕ, h: i < n): i + 1 <= n { by omega }
@@ -70,5 +70,5 @@ theorem from_the_end(j, k, n: ℕ, h: Succ(j + k) = n): j = n - Succ(k) {
 theorem next_above(i: ℕ): i < Succ(i) { by omega }
 
 theorem eight_more(i: ℕ): 8 * i <= 8 * Succ(i) {
-    le_trans(8 * i, 8 * i + 8, 8 * Succ(i), le_add_l(8 * i, 8), eight_parts(i, Succ(i), next_above(i)))
+    le_trans(le_add_l(8 * i, 8), eight_parts(i, Succ(i), next_above(i)))
 }

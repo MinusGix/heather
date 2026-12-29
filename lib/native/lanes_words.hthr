@@ -152,7 +152,7 @@ namespace Native::Form {
 
     theorem at_most_twice(v: Width): bits(v) <= bits(wider(v)) {
         match v {
-            _ => le_of_leb(_, _, Refl()),
+            _ => le_of_leb(Refl()),
         }
     }
 

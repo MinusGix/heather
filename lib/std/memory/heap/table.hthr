@@ -119,7 +119,7 @@ theorem away_low(
     low: r <= (count + 63) / 64,
 ): 8 * count + 136 + 18 * q + r <= 512 * count {
     have ⟨few, all⟩ := rows_and_tops_low(count, some);
-    words_low(some, le_trans(_, _, _, low, few), less_last(is, all))
+    words_low(some, le_trans(low, few), less_last(is, all))
 }
 
 theorem up_64(count: u64, a: ℕ, is: (count + 63).to_nat() = a): ((count + 63) >> 6).to_nat() = a / 64 { by omega }
@@ -251,7 +251,7 @@ namespace Region({ count: u64 }) {
         low: q <= count.to_nat() + 1, h: set.to_nat() < 18,
     ): row_at(count, set, r).to_nat() = 8 * count.to_nat() + 136 + 18 * q + set.to_nat() {
         have fits: (512 * count).to_nat() = 512 * count.to_nat() := s.fits;
-        plus(_, set, 512 * count, _, _, s.front_is(r, is, low), Refl(), { rw(fits); le_of_lt(_, _, top_below(s.some, low, h)) })
+        plus(_, set, 512 * count, _, _, s.front_is(r, is, low), Refl(), { rw(fits); le_of_lt(top_below(s.some, low, h)) })
     }
 
     theorem row_is(s: Region(count), set, r: u64, h: set.to_nat() < 18, k: r < rows(count)):
@@ -362,6 +362,6 @@ namespace Region({ count: u64 }) {
     }
 
     theorem away_in(s: Region(count), r: u64, low: r < rows(count)): away_at(count, r).to_nat() < 512 * count.to_nat() {
-        lt_of_lt_of_le(_, _, _, s.away_before(r, low), size_in(count.to_nat(), s.some))
+        lt_of_lt_of_le(s.away_before(r, low), size_in(count.to_nat(), s.some))
     }
 }

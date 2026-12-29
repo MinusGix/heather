@@ -122,7 +122,7 @@ namespace Places::Short {
 
     theorem same_less(a, b: ℕ, h: a < b): Nat::eq_bool(a, b) = false {
         not_true(_, λ yes => {
-            have eq := same_sound(a, b, yes);
+            have eq := same_sound(yes);
             by omega
         })
     }
@@ -139,7 +139,7 @@ namespace Places::Short {
             Rev { val := m } => if eq: Rev::mk(m) = Rev::mk(n) {
                 of_same(Rev::mk(m), v, n, Rev::eq_iff.mp(eq))
             } else {
-                of_other(Rev::mk(m), v, n, not_true(_, λ yes => eq(Rev::eq_iff.mpr(same_sound(m, n, yes)))))
+                of_other(Rev::mk(m), v, n, not_true(_, λ yes => eq(Rev::eq_iff.mpr(same_sound(yes)))))
             },
         }
     }
@@ -223,7 +223,7 @@ namespace Places::Short {
     theorem or_right_(a, b: Bool, h: b = true): (a || b) = true { or_swaps(a, b).trans(or_left_(b, a, h)) }
 
     theorem not_same(a, b: ℕ, no: a = b → False): Nat::eq_bool(a, b) = false {
-        not_true(_, λ yes => no(same_sound(a, b, yes)))
+        not_true(_, λ yes => no(same_sound(yes)))
     }
 
     theorem about_map_entries(
@@ -333,7 +333,7 @@ namespace Places::Short {
     theorem not_either(a, b: ℕ, h: Succ(a) <= b → False, g: a = b → False): b < a { by omega }
 
     theorem not_below(a, b: ℕ, h: Nat::le_bool(Succ(a), b) = false, g: a = b → False): b < a {
-        not_either(a, b, not_le_of_leb(_, _, h), g)
+        not_either(a, b, not_le_of_leb(h), g)
     }
 
     theorem older_of_above(w: ℕ, xs: List<Rev<ℕ> × Says>, h: ∀ k ∈ xs.keys(), Rev::mk(w) < k): Older(w, xs) {
@@ -652,7 +652,7 @@ namespace Places::Short {
                                     row_at(t, who.val),
                                     y,
                                     λ less _ => {
-                                        have le := le_of_leb(_, _, and_parts_(_, _, two.snd).fst);
+                                        have le := le_of_leb(and_parts_(_, _, two.snd).fst);
                                         by omega
                                     },
                                     λ g _ => {

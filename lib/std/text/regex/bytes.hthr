@@ -112,7 +112,7 @@ priv theorem place_by_holds<A>(xs: List<A>, f: A → Bool):
 priv theorem place_of<S: DecEq>(xs: List<S>, x: S, m: x ∈ xs):
     xs.get(ByteTable::place_by(xs, λ y => y == x)) = Some(x)
 {
-    let ⟨y, there, same⟩ := place_by_holds(xs, λ y => y == x, ⟨x, m, decide_bit_of(DecEq::decides, Refl())⟩);
+    let ⟨y, there, same⟩ := place_by_holds(xs, λ y => y == x, ⟨x, m, Decide::bit_of(DecEq::decides, Refl())⟩);
     have same: y = x := Condition::yes(DecEq::decides, same);
     rw(same) in there;
     there
@@ -452,7 +452,7 @@ namespace ByteTable {
                 have fine: d.step(s, c) = d.step(s, b.to_nat()) := tells.same(s, c, b.to_nat(), fine(s, m), like);
                 have class: of(d, key, letters, all).class_of(b.to_nat()) = ByteTable::place_by(letters.map(key), λ k => k == key(b.to_nat())) := {
                     rw(class_of, of, nth_classes(key, letters, b.to_nat(), b.to_nat_lt_pow));
-                    BitVec::to_nat_of_nat(8, _, lt_of_lt_of_le(_, _, _, near, few))
+                    BitVec::to_nat_of_nat(8, _, lt_of_lt_of_le(near, few))
                 };
                 have even: ∀ r ∈ all.map(row(d, letters, all)), r.len() = letters.len() := λ r m => {
                     let ⟨s, _, is⟩ := Mem::map.mp(m);

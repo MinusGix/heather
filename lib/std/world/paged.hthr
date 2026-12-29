@@ -90,7 +90,7 @@ namespace Open {
                     [] => Refl(),
                     [_, .._] => Refl(),
                 },
-                i + 1 => map_eq(λ rest => [d, ..rest], _, _, later(i, by omega)),
+                i + 1 => cong_fn(λ rest => [d, ..rest], later(i, by omega)),
             },
         }
     }
@@ -118,11 +118,11 @@ namespace Open {
         have zero: (0: u64).to_nat() < 4096 := by omega;
         match W.write(inner, page.take(4096)) {
             (Err(why), after) =>
-                ⟨Refl(), map_eq(λ waiting => Buffered { inner: after, waiting: waiting, trouble: Some(why) }, _, _, none), Fits::mk(long, zero, λ _ _ => Refl())⟩,
+                ⟨Refl(), cong_fn(λ waiting => Buffered { inner: after, waiting: waiting, trouble: Some(why) }, none), Fits::mk(long, zero, λ _ _ => Refl())⟩,
             (Ok(()), after) => {
                 have nothing: b"".len() = 0 := Refl();
                 rw(Buffered::write_short(after, b"", b"", by omega));
-                ⟨Refl(), map_eq(λ waiting => Buffered { inner: after, waiting: waiting, trouble: None }, _, _, none), Fits::mk(long, zero, λ _ _ => Refl())⟩
+                ⟨Refl(), cong_fn(λ waiting => Buffered { inner: after, waiting: waiting, trouble: None }, none), Fits::mk(long, zero, λ _ _ => Refl())⟩
             },
         }
     }
@@ -149,7 +149,7 @@ namespace Open {
             have short: waiting.len() + [c].len() < Buffered::page := by omega;
             have joined: page.take((p.used + 1).to_nat()) = waiting ++ [c] := { rw(next); grown };
             rw(Buffered::write_short(p.inner, waiting, [c], short));
-            ⟨Refl(), map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: None }, _, _, joined), Fits::mk(still, by omega, λ _ no => Option::none_ne_some(no))⟩
+            ⟨Refl(), cong_fn(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: None }, joined), Fits::mk(still, by omega, λ _ no => Option::none_ne_some(no))⟩
         } else {
             have last: p.used.to_nat() + 1 = 4096 := by omega;
             rw(last) in grown;
@@ -215,7 +215,7 @@ namespace Open {
                 have nothing: b"".len() = 0 := Refl();
                 have short: waiting.len() + b"".len() < Buffered::page := by omega;
                 rw(write_none(p, fine), as_buffer, fine, Buffered::write_short(p.inner, waiting, b"", short), append_nil);
-                ⟨Refl(), map_eq(λ trouble => Buffered { inner: p.inner, waiting: waiting, trouble: trouble }, _, _, fine), fits⟩
+                ⟨Refl(), cong_fn(λ trouble => Buffered { inner: p.inner, waiting: waiting, trouble: trouble }, fine), fits⟩
             },
             [c, ..t] with (later) => λ p fits fine => {
                 have one := put_same(p, fits, fine, c);
@@ -318,7 +318,7 @@ namespace Open {
         rw(flush, Buffered::flush, Buffered::send, as_buffer, fine);
         match W.write(p.inner, p.page.take(p.used.to_nat())) {
             (answer, after) =>
-                ⟨Refl(), map_eq(λ waiting => Buffered { inner: after, waiting: waiting, trouble: answer.err() }, _, _, take_zero(p.page)), Fits::mk(fits.long, zero, λ _ _ => Refl())⟩,
+                ⟨Refl(), cong_fn(λ waiting => Buffered { inner: after, waiting: waiting, trouble: answer.err() }, take_zero(p.page)), Fits::mk(fits.long, zero, λ _ _ => Refl())⟩,
         }
     }
 
@@ -331,11 +331,11 @@ namespace Open {
         have empty := fits.empty(why, broken);
         have none: p.page.take(p.used.to_nat()) = b"" := { rw(empty); take_zero(p.page) };
         rw(flush, Buffered::flush, Buffered::send, as_buffer, broken);
-        ⟨Refl(), map_eq(λ trouble => Buffered { inner: p.inner, waiting: p.page.take(p.used.to_nat()), trouble: trouble }, _, _, broken).trans(map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: Some(why) }, _, _, none)), fits⟩
+        ⟨Refl(), cong_fn(λ trouble => Buffered { inner: p.inner, waiting: p.page.take(p.used.to_nat()), trouble: trouble }, broken).trans(cong_fn(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: Some(why) }, none)), fits⟩
     }
 
-    theorem either(
-        { P: Sort }, trouble: Option<Error>,
+    theorem either<P>(
+        trouble: Option<Error>,
         fine: trouble = None → P,
         broken: ∀ why: Error, trouble = Some(why) → P,
     ): P {
@@ -571,7 +571,7 @@ namespace Paged {
         let ⟨page, is, same⟩ := open_shut(p, fits.long, fine, fits.free);
         have free := fits.free;
         have waits := same.take(p.used.to_nat(), by omega);
-        map_eq(λ open => open.as_buffer(), _, _, is).trans(map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: p.trouble }, _, _, waits.symm))
+        cong_fn(λ open => open.as_buffer(), is).trans(cong_fn(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: p.trouble }, waits.symm))
     }
 
     theorem shut_troubled<W>(
@@ -585,7 +585,7 @@ namespace Paged {
             rw(empty);
             take_zero(shut(p).room).trans(take_zero(p.page).symm)
         };
-        map_eq(λ open => open.as_buffer(), _, _, open_troubled(p, fits.long, why, broken, empty)).trans(map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: p.trouble }, _, _, none))
+        cong_fn(λ open => open.as_buffer(), open_troubled(p, fits.long, why, broken, empty)).trans(cong_fn(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: p.trouble }, none))
     }
 
     theorem shut_same<W>(p: Open<W>, fits: Open::Fits(p)): shut(p).as_buffer() = p.as_buffer() {

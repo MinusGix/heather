@@ -28,7 +28,7 @@ theorem complete_of<A>(d: Fintype<A>, a: A): Mem(a, enumerate(d)) { d.complete(a
 theorem nodup_of<A>(d: Fintype<A>): NoDup(enumerate(d)) { d.nodup }
 
 // A search returns either a satisfying element or pointwise failure.
-fn Search<A>(xs: List<A>, p: A → Bool, o: Option<A>) → Sort {
+fn Fintype::Search<A>(xs: List<A>, p: A → Bool, o: Option<A>) → Sort {
     match o {
         None => (a: A) → Mem(a, xs) → p(a) = false,
         Some(x) => p(x),
@@ -48,19 +48,19 @@ theorem skip_head<A>(
     }
 }
 
-theorem skipped<A>(
+priv theorem skipped<A>(
     x: A, t: List<A>, p: A → Bool,
     bad: p(x) = false,
     o: Option<A>,
-): Search(t, p, o) → Search([x, ..t], p, o) {
+): Fintype::Search(t, p, o) → Fintype::Search([x, ..t], p, o) {
     match o {
         None => λ (rest: (a: A) → Mem(a, t) → p(a) = false) => skip_head(x, t, p, bad, rest),
         Some(y) => λ (h: p(y)) => h,
     }
 }
 
-theorem search_step<A>(x: A, t: List<A>, p: A → Bool, ih: Search(t, p, t.find(p)), b: Bool):
-    (p(x) = b) → Search([x, ..t], p, Bool::select(b, Some(x), t.find(p)))
+theorem search_step<A>(x: A, t: List<A>, p: A → Bool, ih: Fintype::Search(t, p, t.find(p)), b: Bool):
+    (p(x) = b) → Fintype::Search([x, ..t], p, Bool::select(b, Some(x), t.find(p)))
 {
     match b {
         true => λ (h: p(x)) => h,
@@ -68,15 +68,18 @@ theorem search_step<A>(x: A, t: List<A>, p: A → Bool, ih: Search(t, p, t.find(
     }
 }
 
-theorem searched<A>(xs: List<A>, p: A → Bool): Search(xs, p, xs.find(p)) {
+theorem searched<A>(xs: List<A>, p: A → Bool): Fintype::Search(xs, p, xs.find(p)) {
     match xs {
         [] => λ (a: A, h: Empty) => false_elim(h),
         [x, ..t] with (ih) => search_step(x, t, p, ih, p(x), Refl()),
     }
 }
 
-theorem observed_search<A>(d: Fintype<A>, p: A → Bool, o: Option<A>, h: finite_find(d, p) = o): Search(d.elems, p, o) {
-    J(λ (v: Option<A>, e: finite_find(d, p) = v) => Search(d.elems, p, v), searched(d.elems, p), h)
+theorem observed_search<A>(
+    d: Fintype<A>, p: A → Bool, o: Option<A>,
+    h: finite_find(d, p) = o,
+): Fintype::Search(d.elems, p, o) {
+    J(λ (v: Option<A>, e: finite_find(d, p) = v) => Fintype::Search(d.elems, p, v), searched(d.elems, p), h)
 }
 
 theorem find_sound<A>(d: Fintype<A>, p: A → Bool, a: A, h: finite_find(d, p) = Some(a)): p(a) {
@@ -104,9 +107,9 @@ fn All<A>(p: A → Bool) → Sort { (a: A) → p(a) }
 
 fn Any<A>(p: A → Bool) → Sort { ∃ a: A, p(a) }
 
-theorem present_hit<A>(xs: List<A>, p: A → Bool, o: Option<A>): Search(xs, p, o) → (present(o)) → Any(p) {
+theorem present_hit<A>(xs: List<A>, p: A → Bool, o: Option<A>): Fintype::Search(xs, p, o) → (present(o)) → Any(p) {
     match o {
-        None => λ (s: Search(xs, p, None<A>), h: false = true) => impossible_ft(h),
+        None => λ (s: Fintype::Search(xs, p, None<A>), h: false = true) => impossible_ft(h),
         Some(x) => λ (s: p(x), h: true = true) => ⟨x, s⟩,
     }
 }

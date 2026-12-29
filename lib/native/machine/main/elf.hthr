@@ -373,7 +373,7 @@ namespace Native {
         let t :=
             all_of_them(call, places, Nat::le_bool(end, second_at), Nat::le_bool(start, len), Nat::le_bool(Succ(words), 2 ^ 31), Nat::le_bool(Succ(count), 2 ^ 32), Nat::eq_bool(over, 0), writes, h);
         let u := t.snd.snd.snd;
-        Small::mk(t.fst, t.snd.fst, le_of_leb(_, _, t.snd.snd.fst), le_of_leb(_, _, u.fst), le_of_leb(_, _, u.snd.fst), le_of_leb(_, _, u.snd.snd.fst), same_zero(_, u.snd.snd.snd.fst), u.snd.snd.snd.snd)
+        Small::mk(t.fst, t.snd.fst, le_of_leb(t.snd.snd.fst), le_of_leb(u.fst), le_of_leb(u.snd.fst), le_of_leb(u.snd.snd.fst), same_zero(_, u.snd.snd.snd.fst), u.snd.snd.snd.snd)
     }
 
     theorem if_so(a, b, c: Bool, h: ((! a || b) && c) = true): (a = true → b = true) × (c = true) { by ground(h) }
@@ -390,7 +390,7 @@ namespace Native {
         let top := stack_top(pie, r, c, below, f);
         let t :=
             are_small(well_encoded(Target::usual, first_code(pie, r, reserves, status, stack, top, c.layout.start(f))), first_places(r, c.layout.conv(f)), entry_at(pie) + main_bytes(pie, c, below, r, reserves, f, status, stack).length(), c.layout.start(f), c.bytes.length(), 8 * main_words(c, below, f), r.count, c.layout.conv(f).over, changing(c.layout.sums(f).wrote)(0), g.snd);
-        MainFine::mk(le_of_leb(_, _, row.fst), λ on => le_of_leb(_, _, or_so(r.keeps_address(), _, row.snd, on)), λ on => same_zero(_, g.fst(on)), t.call, t.places, t.end, t.start, t.words, t.count, t.over, t.writes)
+        MainFine::mk(le_of_leb(row.fst), λ on => le_of_leb(or_so(r.keeps_address(), _, row.snd, on)), λ on => same_zero(_, g.fst(on)), t.call, t.places, t.end, t.start, t.words, t.count, t.over, t.writes)
     }
 
     theorem text_first({ own: Rights }, { m: Bytewise }, xs, ys: List<Byte>):
@@ -425,7 +425,7 @@ namespace Native {
     }
 
     theorem shifted_linear(x, bias: ℕ): bv(x + bias, 64) = after_bytes(bv(bias, 64), x) {
-        map_eq(λ (n: ℕ) => bv(n, 64), _, _, add_comm(x, bias)).trans(BitVec::of_nat_add(64, bias, x))
+        cong_fn(λ (n: ℕ) => bv(n, 64), add_comm(x, bias)).trans(BitVec::of_nat_add(64, bias, x))
     }
 
     theorem mem_shifted(
@@ -434,7 +434,7 @@ namespace Native {
         match parts {
             [] => λ bad => bad,
             [q, .._] with (ih) => λ one => match one {
-                Inl(same) => Inl(map_eq(λ (x: x86::Thread::Image::Part) => x.shifted(bias), _, _, same)),
+                Inl(same) => Inl(cong_fn(λ (x: x86::Thread::Image::Part) => x.shifted(bias), same)),
                 Inr(rest) => Inr(ih(rest)),
             },
         }
@@ -468,7 +468,7 @@ namespace Native {
     }
 
     theorem room_size(r: Room, few: r.count < 2 ^ 32): r.bytes() <= 2 ^ 35 {
-        le_trans(r.bytes(), 2 ^ 32 * 8, 2 ^ 35, mul_le_mono(r.count, 2 ^ 32, bytes_of(r.width), 8, lt_le(_, _, few), eight_at_most(r.width)), by omega)
+        le_trans(mul_le_mono(r.count, 2 ^ 32, bytes_of(r.width), 8, lt_le(_, _, few), eight_at_most(r.width)), by omega)
     }
 
     theorem room_ends(r: Room, few: r.count < 2 ^ 32): room_at + r.bytes() <= 0x8000_0000_0000 {
@@ -491,7 +491,7 @@ namespace Native {
     theorem list_length_eq_len(xs: List<Byte>): xs.length() = xs.len() {
         match xs {
             [] => Refl(),
-            [_, .._] with (ih) => map_eq(λ (n: ℕ) => Succ(n), _, _, ih),
+            [_, .._] with (ih) => cong_fn(λ (n: ℕ) => Succ(n), ih),
         }
     }
 
@@ -607,10 +607,10 @@ namespace Native {
         fits: base + stack_sz <= 0x8000_0000_0000,
     ): Parts::ordered(stack_part(mode, base, stack_sz), from) {
         match mode {
-            system => leb_true(from, 0x8000_0000_0000, by omega),
+            system => leb_true((by omega: from <= 0x8000_0000_0000)),
             segment => {
-                have b1: ble(from, base) = true := leb_true(_, _, before);
-                have b2: ble(base + stack_sz, 0x8000_0000_0000) = true := leb_true(_, _, fits);
+                have b1: ble(from, base) = true := leb_true(before);
+                have b2: ble(base + stack_sz, 0x8000_0000_0000) = true := leb_true(fits);
                 rw(stack_part, Parts::ordered, zeros_long(stack_sz), b1, b2);
                 Refl()
             },
@@ -626,8 +626,8 @@ namespace Native {
         stack_fits: base + stack_sz <= 0x8000_0000_0000,
     ): Parts::ordered([hdr, p, ..(room_part(r) ++ stack_part(mode, base, stack_sz))], 0) {
         have rsz := room_size(r, few);
-        have bh: ble(0, hdr.start) = true := leb_true(0, hdr.start, by omega);
-        have b0: ble(hdr.start + hdr.bytes.length(), p.start) = true := leb_true(_, _, hdr_before);
+        have bh: ble(0, hdr.start) = true := leb_true(by omega);
+        have b0: ble(hdr.start + hdr.bytes.length(), p.start) = true := leb_true(hdr_before);
         match r generalizing (room_before) {
             Room::mk(w, count, args, behind) => match count generalizing (room_before) {
                 0 => {
@@ -642,7 +642,7 @@ namespace Native {
                         let p1 :=
                             x86::Thread::Image::Part { start: room_at, use: Use::write, bytes: List::replicate(Room::mk(w, Succ(n), args, 0).bytes(), 0) };
                         have rp: room_part(Room::mk(w, Succ(n), args, 0)) = [p1] := Refl();
-                        have b1: ble(p.start + p.bytes.length(), room_at) = true := leb_true(_, _, by omega);
+                        have b1: ble(p.start + p.bytes.length(), room_at) = true := leb_true(by omega);
                         have tail :=
                             stack_ordered(room_at + Room::mk(w, Succ(n), args, 0).bytes(), base, stack_sz, mode, room_before, stack_fits);
                         rw(rp, List::append, Parts::ordered, zeros_long(Room::mk(w, Succ(n), args, 0).bytes()), bh, b0, b1, tail);
@@ -654,8 +654,8 @@ namespace Native {
                         let p2 :=
                             x86::Thread::Image::Part { start: room_at, use: Use::write, bytes: List::replicate(Room::mk(w, Succ(n), args, Succ(j)).bytes(), 0) };
                         have rp: room_part(Room::mk(w, Succ(n), args, Succ(j))) = [p1, p2] := Refl();
-                        have b1: ble(p.start + p.bytes.length(), second_at) = true := leb_true(_, _, h);
-                        have b2: ble(second_at + Succ(j), room_at) = true := leb_true(_, _, by omega);
+                        have b1: ble(p.start + p.bytes.length(), second_at) = true := leb_true(h);
+                        have b2: ble(second_at + Succ(j), room_at) = true := leb_true(by omega);
                         have tail :=
                             stack_ordered(room_at + Room::mk(w, Succ(n), args, Succ(j)).bytes(), base, stack_sz, mode, room_before, stack_fits);
                         rw(rp, List::append, Parts::ordered, zeros_long(Succ(j)), zeros_long(Room::mk(w, Succ(n), args, Succ(j)).bytes()), bh, b0, b1, b2, tail);
@@ -893,9 +893,9 @@ namespace Native {
         let base := sz - words;
         have assoc: (sbase + sz) + bias = ((sbase + bias) + base) + words := by omega;
         have h1: after_bytes(bv(bias, 64), sbase + sz) = bv((sbase + bias) + base, 64) + bv(words, 64) :=
-            shifted_linear(sbase + sz, bias).symm.trans(map_eq(λ (k: ℕ) => bv(k, 64), _, _, assoc).trans(BitVec::of_nat_add(64, (sbase + bias) + base, words)));
+            shifted_linear(sbase + sz, bias).symm.trans(cong_fn(λ (k: ℕ) => bv(k, 64), assoc).trans(BitVec::of_nat_add(64, (sbase + bias) + base, words)));
         have h2: bv((sbase + bias) + base, 64) = after_bytes(bv(bias, 64), sbase) + bv(base, 64) :=
-            BitVec::of_nat_add(64, sbase + bias, base).trans(map_eq(λ (a: Linear) => a + bv(base, 64), _, _, shifted_linear(sbase, bias)));
+            BitVec::of_nat_add(64, sbase + bias, base).trans(cong_fn(λ (a: Linear) => a + bv(base, 64), shifted_linear(sbase, bias)));
         have start_eq: after_bytes(bv(bias, 64), sbase + sz) + Asm::back(words) = after_bytes(bv(bias, 64), sbase) + bv(base, 64) := {
             rw(Asm::back, h1, BitVec::add_add_neg(bv((sbase + bias) + base, 64), bv(words, 64)), h2);
             Refl()
@@ -912,7 +912,7 @@ namespace Native {
         out: r.keeps_address() → address_range(bias).Has(a) → False,
     ): with_address(bias, r, v)(a) = v.mem(a) {
         rw(with_address);
-        if on: r.keeps_address() { Bytewise::write_out(v.mem, 8, second_start(bias), v.gpr.rsp, a, leb_false(_, _, not_has(_, 8, out(on)))) } else { Refl() }
+        if on: r.keeps_address() { Bytewise::write_out(v.mem, 8, second_start(bias), v.gpr.rsp, a, leb_false(not_has(_, 8, out(on)))) } else { Refl() }
     }
 
     theorem zero_least(n: ℕ): 0 <= n { by omega }
@@ -1130,7 +1130,7 @@ namespace Native {
             λ on => fewer_bytes(second_start(bias), 8, r.second(), fine.keeps(on));
         have sp0: w0.gpr.rsp = v.gpr.rsp := ready.sp.trans(found.sp);
         have w_rsp: w.gpr.rsp = stack_rsp(mode, bias, top, v.gpr.rsp) :=
-            switched.rsp.trans(map_eq(stack_rsp(mode, bias, top), _, _, sp0));
+            switched.rsp.trans(cong_fn(stack_rsp(mode, bias, top), sp0));
         have mem: w.mem = with_address(bias, r, v) := switched.mem.trans(ready.mem.trans(found.mem));
         have as_it_was: (a: Linear) → (second_range(bias, r).Has(a) → False) → w.mem(a) = v.mem(a) :=
             λ a out => { rw(mem); kept_out(bias, r, v, a, λ on in_ => out(address_in(on)(a, in_))) };
@@ -1259,10 +1259,10 @@ namespace Native {
             ordered_part_end(_, 0, ordered, part.shifted(bias), Inr(Inl(Refl())));
         have after_res: entry_.add(BitVec::of_nat(reserve_bytes(reserves).length())) = start_ := {
             rw(res_len);
-            after_two(bv(bias, 64), entry_at(pie), reserve_size(reserves)).trans(map_eq(after_bytes(bv(bias, 64)), _, _, add_comm(entry_at(pie), reserve_size(reserves))))
+            after_two(bv(bias, 64), entry_at(pie), reserve_size(reserves)).trans(cong_fn(after_bytes(bv(bias, 64)), add_comm(entry_at(pie), reserve_size(reserves))))
         };
         have behind: start_.add(BitVec::of_nat(arguments_size(r))) = la :=
-            after_two(bv(bias, 64), search_start(pie, reserves), arguments_size(r)).trans(map_eq(after_bytes(bv(bias, 64)), _, _, add_comm(search_start(pie, reserves), arguments_size(r))));
+            after_two(bv(bias, 64), search_start(pie, reserves), arguments_size(r)).trans(cong_fn(after_bytes(bv(bias, 64)), add_comm(search_start(pie, reserves), arguments_size(r))));
         let sound := program.image.sound(stack, program.features, ordered, begins.ends);
         have part_runs: own.Holds(entry_, main_bytes(pie, c, below, r, reserves, f, status, mode)) := {
             have r0 :=

@@ -447,13 +447,13 @@ namespace Places::Short {
         all_every(k, _)(λ i low => match told_bool(not_in(what(k, t), a, i)) {
             Inl(out) => or_left_(_, _, out),
             Inr(no) => {
-                let num: number(k, Name::root(i)) = Some(i) := side_true(_, _, _, leb_true(_, _, low));
+                let num: number(k, Name::root(i)) = Some(i) := side_true(_, _, _, leb_true(low));
                 let l := F.good.owners(i, low);
                 let to_: what(k, t).know(Name::reg(a), Name::root(i)) = pair_of(t.rows, q, i).to :=
                     read_pair(k, t.rows, Name::reg(now(t)(a)), Name::root(i), q, i, Refl(), num, used_here(_)(h), l);
                 let two :=
                     and_parts_(_, _, all_listed(λ j => is_mine(row_at(t.rows, j)) && (not_twice(row_at(t.rows, j), j) && keeps_kind(kind_in(row_at(t.rows, j)), says)), _, i)(ok, homes_all(k, i, low, near_of(row_at(t.rows, q)), Eq::trans(cong_fn(is_apart, to_), no))));
-                let low_ := leb_true(_, _, low);
+                let low_ := leb_true(low);
                 let there_ := here_there(_, l);
                 or_right_(_, _, and_true(_, _, from_some(number(k, Name::root(i)), false, λ i => is_mine(row_at(t.rows, i)), i, num).trans(two.fst), match Places::either(_, _, and_parts_(_, _, two.snd).fst) {
                     Inl(yes) =>
@@ -483,7 +483,7 @@ namespace Places::Short {
                         impossible_ft(Eq::trans(from_none(number(g.count, Name::root(j)), false, start_, side_false(_, _, _, not_true(_, λ yes => not_over(_, _, less_now(_, _, yes), over)))), h)),
                     Inl(low) => {
                         let mine_ :=
-                            from_some(number(g.count, Name::root(j)), false, start_, j, side_true(_, _, _, leb_true(_, _, low))).symm.trans(h);
+                            from_some(number(g.count, Name::root(j)), false, start_, j, side_true(_, _, _, leb_true(low))).symm.trans(h);
                         let one :=
                             or_right(_, _, cong_fn(Bool::not, mine_), every_one(count(c), _, T.mine_, j, along(λ (n: ℕ) => j < n, T.many, low)));
                         by_arg(arg(c.lent, j), λ (b: Bool) => b = true, true, λ a => every(k, λ i => not_in(what(k, t), a, i) || may(what(k, t), kinds_now(k, t), turn_now(k, t), Name::root(i))), λ _ => Refl(), λ a is_ => lent_turn(F, kind_in(row_at(g.start.rows, j)), a, T.lent(j, a, is_), Eq::trans(from_some(arg(c.lent, j), true, may_around(k, t, kind_in(row_at(g.start.rows, j))), a, is_), one)))

@@ -108,7 +108,7 @@ namespace Unread {
             let b := y(o.value, o.view);
             Outcome(value = b.value, view = b.view, needs = o.needs ++ b.needs)
         };
-        Unread(reads = λ v m => map_eq(after, _, _, h.reads(v, m)).trans(map_eq(λ (b: Outcome<β>) => Outcome(value = b.value, view = b.view, needs = x(v).needs ++ b.needs), _, _, g(x(v).value).reads(x(v).view, m))), writes = λ v => g(x(v).value).writes(x(v).view).trans(h.writes(v)))
+        Unread(reads = λ v m => cong_fn(after, h.reads(v, m)).trans(cong_fn(λ (b: Outcome<β>) => Outcome(value = b.value, view = b.view, needs = x(v).needs ++ b.needs), g(x(v).value).reads(x(v).view, m))), writes = λ v => g(x(v).value).writes(x(v).view).trans(h.writes(v)))
     }
 
     theorem gpr(g: Gpr): Unread<_>(Act::gpr(g)) {
@@ -343,7 +343,7 @@ namespace Mends {
             };
             have k: Outcome::Alike(y(o.value, u', o.view with { mem = m }), y(o.value, u', o.view)) :=
                 g(o.value)(u, u', o.view, m, λ la => eq_subst_r(λ (old: Bytewise) => m(la) = old(la) ∨ m(la) = y(o.value, u, o.view).view.mem(la), h.writes(v).symm, between(la)));
-            eq_subst_r(λ (z: Outcome<Unit>) => Outcome::Alike(z, after(o)), map_eq(after, _, _, h.reads(v, m)).symm, Outcome::Alike(view = k.view, needs = map_eq(o.needs.append(), _, _, k.needs)))
+            eq_subst_r(λ (z: Outcome<Unit>) => Outcome::Alike(z, after(o)), cong_fn(after, h.reads(v, m)).symm, Outcome::Alike(view = k.view, needs = cong_fn(o.needs.append(), k.needs)))
         }
     }
 

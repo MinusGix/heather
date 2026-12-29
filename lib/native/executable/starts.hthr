@@ -53,9 +53,9 @@ namespace Elf {
 
     fn is_in(r: Range, a: Linear) → Bool { blt(a.sub(r.start).to_nat(), r.size) }
 
-    theorem is_in_true(r: Range, a: Linear, h: r.Has(a)): is_in(r, a) { leb_true(_, _, h) }
+    theorem is_in_true(r: Range, a: Linear, h: r.Has(a)): is_in(r, a) { leb_true(h) }
 
-    theorem is_in_has(r: Range, a: Linear, h: is_in(r, a)): r.Has(a) { le_of_leb(_, _, h) }
+    theorem is_in_has(r: Range, a: Linear, h: is_in(r, a)): r.Has(a) { le_of_leb(h) }
 
     // `r` goes from the number `from` up to `end`.
     struct Low(r: Range, from, end: ℕ) {
@@ -77,7 +77,7 @@ namespace Elf {
         let k := a.sub(r.start).to_nat();
         have small: BitVec::to_nat(r.start) + k < 2 ^ 47 :=
             eq_subst_l(λ (n: ℕ) => n + k < 2 ^ 47, w.start, inside_end(_, _, _, _, _, h, w.size, w.low));
-        Eq::trans(map_eq(λ (x: Linear) => BitVec::to_nat(x), _, _, Linear::reach(r.start, a)), place_number(r.start, k, small).trans(map_eq(λ (n: ℕ) => n + k, _, _, w.start)))
+        Eq::trans(cong_fn(λ (x: Linear) => BitVec::to_nat(x), Linear::reach(r.start, a)), place_number(r.start, k, small).trans(cong_fn(λ (n: ℕ) => n + k, w.start)))
     }
 
     theorem below_all(
@@ -134,7 +134,7 @@ namespace Elf {
     }
 
     theorem item_at(s: Segment, i: ℕ, small: i < 2 ^ 64): item(s, s.start().add(BitVec::of_nat(i))) = s.content.get(i) {
-        map_eq(λ (n: ℕ) => s.content.get(n), _, _, Linear::between(s.start(), i, small))
+        cong_fn(λ (n: ℕ) => s.content.get(n), Linear::between(s.start(), i, small))
     }
 
     theorem not_in(r: Range, a: Linear, out: r.Has(a) → Empty): is_in(r, a) = false {
@@ -318,7 +318,7 @@ namespace Elf {
                     is_in_true(h.range(), a, Range::at(h.start(), h.content.len(), i, small));
                 have is_: item(h, a) = h.content.get(i) :=
                     item_at(h, i, size_low(_, _, _, _, p.h_low.size, p.h_low.low, small));
-                Eq::trans(not_past(h.content)(i, small), map_eq(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), _, _, map_eq(λ (b: Bool) => if b { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, _, _, in_).trans(is_)))
+                Eq::trans(not_past(h.content)(i, small), cong_fn(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), cong_fn(λ (b: Bool) => if b { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, in_).trans(is_)))
             },
             λ no => false_elim(read_not_run(_, may, no)),
             λ no => false_elim(read_not_write(_, may, no)),
@@ -345,8 +345,8 @@ namespace Elf {
                 have is_: item(d, a) = d.content.get(i) :=
                     item_at(d, i, size_low(_, _, _, _, p.d_low.size, p.d_low.low, small));
                 have pick: (if is_in(h.range(), a) { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }) = item(d, a) :=
-                    map_eq(λ (b: Bool) => if b { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, _, _, out_h).trans(map_eq(λ (b: Bool) => if b { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, _, _, in_));
-                Eq::trans(not_past(d.content)(i, small), map_eq(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), _, _, pick.trans(is_)))
+                    cong_fn(λ (b: Bool) => if b { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, out_h).trans(cong_fn(λ (b: Bool) => if b { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, in_));
+                Eq::trans(not_past(d.content)(i, small), cong_fn(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), pick.trans(is_)))
             },
             λ no => false_elim(not_same(_, may, no)),
             λ _ => can,
@@ -375,10 +375,10 @@ namespace Elf {
                 have in_t: is_in(t.range(), a) = true :=
                     is_in_true(t.range(), a, Range::at(t.start(), t.content.len(), i, small));
                 have pick: (if is_in(h.range(), a) { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }) = item(t, a) :=
-                    map_eq(λ (b: Bool) => if b { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, _, _, out_h).trans(map_eq(λ (b: Bool) => if b { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, _, _, out_d).trans(map_eq(λ (b: Bool) => if b { item(t, a) } else { item(r, a) }, _, _, in_t)));
-                Eq::trans(not_past(t.content)(i, small), map_eq(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), _, _, pick.trans(each(i, small))))
+                    cong_fn(λ (b: Bool) => if b { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, out_h).trans(cong_fn(λ (b: Bool) => if b { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, out_d).trans(cong_fn(λ (b: Bool) => if b { item(t, a) } else { item(r, a) }, in_t)));
+                Eq::trans(not_past(t.content)(i, small), cong_fn(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), pick.trans(each(i, small))))
             },
-            λ _ => Loaded::mk(offers, eq_subst_r(λ (a: Linear) => own.Holds(a, t.content), Linear::plus_zero(t.start()), holds_from(own, t.start(), t.content)(0, λ i below => map_eq(λ (n: ℕ) => item(t, t.start().add(BitVec::of_nat(n))), _, _, Native::zero_first(i)).trans(each(i, below)))), eq_subst_l(λ (n: ℕ) => n + t.content.len() < 2 ^ 47, p.t_low.start, low)),
+            λ _ => Loaded::mk(offers, eq_subst_r(λ (a: Linear) => own.Holds(a, t.content), Linear::plus_zero(t.start()), holds_from(own, t.start(), t.content)(0, λ i below => cong_fn(λ (n: ℕ) => item(t, t.start().add(BitVec::of_nat(n))), Native::zero_first(i)).trans(each(i, below)))), eq_subst_l(λ (n: ℕ) => n + t.content.len() < 2 ^ 47, p.t_low.start, low)),
             λ no => false_elim(not_same(_, no, may)),
             λ _ a in_ can => writes_out(features, h, d, t, r, stack, p, a, can, in_),
             λ no => false_elim(no(may)),
@@ -403,8 +403,8 @@ namespace Elf {
                 have is_: item(r, a) = r.content.get(i) :=
                     item_at(r, i, size_low(_, _, _, _, p.r_low.size, p.r_low.low, small));
                 have pick: (if is_in(h.range(), a) { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }) = item(r, a) :=
-                    map_eq(λ (b: Bool) => if b { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, _, _, out_h).trans(map_eq(λ (b: Bool) => if b { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, _, _, out_d).trans(map_eq(λ (b: Bool) => if b { item(t, a) } else { item(r, a) }, _, _, out_t)));
-                Eq::trans(not_past(r.content)(i, small), map_eq(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), _, _, pick.trans(is_)))
+                    cong_fn(λ (b: Bool) => if b { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, out_h).trans(cong_fn(λ (b: Bool) => if b { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, out_d).trans(cong_fn(λ (b: Bool) => if b { item(t, a) } else { item(r, a) }, out_t)));
+                Eq::trans(not_past(r.content)(i, small), cong_fn(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), pick.trans(is_)))
             },
             λ no => false_elim(read_not_run(_, may, no)),
             λ no => false_elim(read_not_write(_, may, no)),

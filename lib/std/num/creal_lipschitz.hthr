@@ -29,7 +29,7 @@ namespace RatLip {
             image(g, x, j),
             r,
             CReal::errsum(m, n),
-            CReal::near_iff(_, _, _).mpr(g.bound(b, x.at(i), x.at(j), x.sample_bound(i), x.sample_bound(j))),
+            CReal::near_iff.mpr(g.bound(b, x.at(i), x.at(j), x.sample_bound(i), x.sample_bound(j))),
             CReal::scaled_pair(l, g.lip_nonneg(b), x.at(i), x.at(j), i, j, m, n, x.regular(i, j), u, v),
         )
     }
@@ -53,7 +53,7 @@ namespace RatLip {
     theorem ext_near(g: RatLip, x: CReal, n, j: ℕ, h: n + 2 + g.bits(x) <= j):
         |g.ext(x) - g.f(x.at(j))| <= CReal::of_rat(Rat::inv_pow2(n))
     {
-        CReal::near_iff(_, _, _).mp(diagonal_near(g, x, n, j, by omega))
+        CReal::near_iff.mp(diagonal_near(g, x, n, j, by omega))
     }
 
     // Compose bounds at an arbitrarily fine intermediate index.
@@ -123,7 +123,7 @@ namespace RatLip {
             image(g, y, j),
             l * (x.at(j) - y.at(j)).abs(),
             l * e + CReal::errsum(n, n),
-            CReal::near_iff(_, _, _).mpr(g.bound(b, x.at(j), y.at(j), hx(j), hy(j))),
+            CReal::near_iff.mpr(g.bound(b, x.at(j), y.at(j), hx(j), hy(j))),
             image_error(l, e, (x.at(j) - y.at(j)).abs(), g.lip_nonneg(b), n, j, far, d(j)),
         )
     }
@@ -136,8 +136,8 @@ namespace RatLip {
     ): |g.ext(x) - g.f(q)| <= CReal::of_rat(g.lip(b) * e) {
         let y := CReal::of_rat(q);
         let r := g.lip(b) * e;
-        let near := CReal::near_iff(x, y, e).mpr(h);
-        CReal::near_iff(_, _, _).mp(transfer(g.ext(x), g.f(q), image(g, x), image(g, y), g.bits(x), 0, Rat::abs_ceil(g.lip(b)).width(), r, diagonal_near(g, x), λ n j _ => CReal::self_near(g.f(q), Rat::inv_pow2(n), Rat::inv_pow2_nonneg(n)), image_link(g, x, y, b, e, hx, λ _ => hq, λ j => near(j, j))))
+        let near := CReal::near_iff.mpr(h);
+        CReal::near_iff.mp(transfer(g.ext(x), g.f(q), image(g, x), image(g, y), g.bits(x), 0, Rat::abs_ceil(g.lip(b)).width(), r, diagonal_near(g, x), λ n j _ => CReal::self_near(g.f(q), Rat::inv_pow2(n), Rat::inv_pow2_nonneg(n)), image_link(g, x, y, b, e, hx, λ _ => hq, λ j => near(j, j))))
     }
 
     theorem ext_of_rat(g: RatLip, q: Rat): g.ext(CReal::of_rat(q)) ≈ g.f(q) {

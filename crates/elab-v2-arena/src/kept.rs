@@ -764,8 +764,11 @@ impl Elab<'_, '_> {
         let before = self.ctx.clone();
         // Each state as a term over those before it.
         let mut states: Vec<E> = vec![];
+        let normalize = |el: &mut Self, x: E| -> Result<E> {
+            if el.first.is_some() { el.first_proofs_at(x, outer) } else { el.a.zonk(x) }
+        };
         let without = |el: &mut Self, states: &[E], mut x: E| -> Result<E> {
-            x = el.a.zonk(x)?;
+            x = normalize(el, x)?;
             for &state in states { x = el.a.in_place_of(state, x)?; }
             Ok(x)
         };
@@ -781,8 +784,9 @@ impl Elab<'_, '_> {
         let mut hidden = vec![];
         for i in loops[0].0..outer {
             let ty = self.a.shift(self.ctx[i].1, (outer - i) as u32)?;
-            if without(self, &states, ty)? == self.a.shift(ty, n)? { continue }
-            facts.push((self.a.put(Var((outer - 1 - i) as u32))?, ty));
+            let base = normalize(self, ty)?;
+            if without(self, &states, base)? == self.a.shift(base, n)? { continue }
+            facts.push((self.a.put(Var((outer - 1 - i) as u32))?, base));
             hidden.push(i);
         }
         for i in hidden { self.ctx[i].1 = E::NAT; }

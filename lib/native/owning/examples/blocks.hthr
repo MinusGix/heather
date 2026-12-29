@@ -111,8 +111,8 @@ namespace Native::Owning::Blocks {
 
     theorem fine_place_right(o: Op): (v: Vals(takes(o))) → fine_place(o)(v) = true → Fine(o)(v) {
         match o {
-            take_block(_) => λ v h => le_of_leb(_, _, h),
-            write_block(_) => λ v h => le_of_leb(_, _, h),
+            take_block(_) => λ v h => le_of_leb(h),
+            write_block(_) => λ v h => le_of_leb(h),
             read_block(_) => λ v h => there_is(_, h),
             size_of_block(_) => λ _ _ => (),
             _ => λ _ h => impossible_ft(h),
@@ -139,13 +139,13 @@ namespace Native::Owning::Blocks {
             shift(_, _) => λ _ h => h,
             bit_of_word(_) => λ _ h => h,
             divide(k, _) => λ _ h => fine_divide_right(k, _, _, h),
-            load(_) => λ _ h => le_of_leb(_, _, h),
-            store(_) => λ _ h => le_of_leb(_, _, h),
-            size(_) => λ _ h => le_of_leb(_, _, h),
-            prefix(_) => λ _ h => le_of_leb(_, _, h),
-            suffix(_) => λ _ h => le_of_leb(_, _, h),
+            load(_) => λ _ h => le_of_leb(h),
+            store(_) => λ _ h => le_of_leb(h),
+            size(_) => λ _ h => le_of_leb(h),
+            prefix(_) => λ _ h => le_of_leb(h),
+            suffix(_) => λ _ h => le_of_leb(h),
             known => λ _ h => h,
-            data(_, _) => λ _ h => le_of_leb(_, _, h),
+            data(_, _) => λ _ h => le_of_leb(h),
             owning(o) => fine_place_right(o),
             _ => λ _ h => impossible_ft(h),
         }
@@ -462,7 +462,7 @@ namespace Native::Owning::Blocks {
                 let two := Bool::and_true_split(small);
                 have by_side: (b: Bool) → Nat::eq_bool(q.self_.name, n) = b → Bool::select(b, Some(q.takes), plan_in(rest, n)) = Some(takes) → Nat::le_bool((2 ^ 64), n) = false := λ b => match b {
                     true =>
-                        λ is _ => carry(λ (n: ℕ) => Nat::le_bool(2 ^ 64, n) = false, _, _, same_sound(_, _, is), is_false(_)(two.left)),
+                        λ is _ => carry(λ (n: ℕ) => Nat::le_bool(2 ^ 64, n) = false, _, _, same_sound(is), is_false(_)(two.left)),
                     false => λ _ => ih(two.right)(n, takes),
                 };
                 by_side(_, Refl())

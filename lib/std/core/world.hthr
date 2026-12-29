@@ -53,7 +53,7 @@ fn Trunc::of<A>(q: Squash(A)) → Trunc<A> { Trunc::mk(q) }
 
 fn Trunc::pure<A>(a: A) → Trunc<A> { Trunc::mk(Squash::mk(a)) }
 
-fn Trunc::bind<A, B>(q: Trunc<A>, f: A → Trunc<B>) → Trunc<B> { Trunc::mk(squash_bind<A, B>(q.val, λ a => f(a).val)) }
+fn Trunc::bind<A, B>(q: Trunc<A>, f: A → Trunc<B>) → Trunc<B> { Trunc::mk(Squash::bind<A, B>(q.val, λ a => f(a).val)) }
 
 inst fn bind_trunc → Bind(λ A => Trunc<A>) { Bind::mk(λ A B q f => q.bind(f)) }
 
@@ -66,14 +66,14 @@ class SquashOut<P> {
 inst fn out_void → SquashOut<Empty> { SquashOut::mk<Empty>(λ q => UnsquashEmpty(q)) }
 
 inst fn out_not<P> → SquashOut<¬P> {
-    SquashOut::mk<¬P>(λ q p => UnsquashEmpty(squash_map<¬P, Empty>(q, λ f => f(p))))
+    SquashOut::mk<¬P>(λ q p => UnsquashEmpty(Squash::map<¬P, Empty>(q, λ f => f(p))))
 }
 
 inst fn out_and<P, Q>(inst sp: SquashOut<P>, inst sq: SquashOut<Q>) → SquashOut<P ∧ Q> {
-    SquashOut::mk<P ∧ Q>(λ q => ⟨sp.out(squash_map<P ∧ Q, P>(q, λ h => h.left)), sq.out(squash_map<P ∧ Q, Q>(q, λ h => h.right))⟩)
+    SquashOut::mk<P ∧ Q>(λ q => ⟨sp.out(Squash::map<P ∧ Q, P>(q, λ h => h.left)), sq.out(Squash::map<P ∧ Q, Q>(q, λ h => h.right))⟩)
 }
 
-inst fn bind_squash → Bind(λ A => Squash(A)) { Bind::mk(λ A B q f => squash_bind(q, f)) }
+inst fn bind_squash → Bind(λ A => Squash(A)) { Bind::mk(λ A B q f => Squash::bind(q, f)) }
 
 inst fn pointed_squash → Pointed(λ A => Squash(A)) { Pointed::mk(λ A a => Squash::mk(a)) }
 

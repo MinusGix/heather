@@ -158,7 +158,7 @@ namespace List {
             },
             [x, ..rest] with (ih) => match n generalizing (h) {
                 0 => Refl(),
-                n + 1 => map_eq(λ (n: ℕ) => Succ(n), _, _, ih(n, nat_lower_le(n, _, h))),
+                n + 1 => cong_fn(λ (n: ℕ) => Succ(n), ih(n, nat_lower_le(n, _, h))),
             },
         }
     }
@@ -172,7 +172,7 @@ namespace Strings {
         let D := λ (k: ℕ) => (k <= moves.length()) × (cx.env.start.systemFlags.rf → k <= moves.length() - 1);
         have some: (rf: Bool) → cx.env.start.systemFlags.rf = rf → Sees(cx, see, r, D, Sem::anyUpTo(if rf { moves.length() - 1 } else { moves.length() })) := λ rf => match rf {
             true =>
-                λ _ => Sees::lift(Prog::anyUpTo(moves.length() - 1), Prog::looks_anyUpTo(done := D, moves.length() - 1, λ k le => (le_trans(k, _, _, le, sub_le(moves.length(), 1)), λ _ => le))),
+                λ _ => Sees::lift(Prog::anyUpTo(moves.length() - 1), Prog::looks_anyUpTo(done := D, moves.length() - 1, λ k le => (le_trans(le, sub_le(moves.length(), 1)), λ _ => le))),
             false =>
                 λ e => Sees::lift(Prog::anyUpTo(moves.length()), Prog::looks_anyUpTo(done := D, moves.length(), λ k le => (le, λ on => impossible_tf(Eq::trans(on, e))))),
         };
@@ -209,7 +209,7 @@ namespace Strings {
         have by_test: (b: Bool) → Sees(cx, see, r, λ k => k <= found - 1, if b { Sem::pure(0) } else { Sem::anyUpTo(min(found - 1, Address::lineBytes / s.size.bytes())) }) := λ b => match b {
             true => (zero_at_most(_), Refl()),
             false =>
-                Sees::lift(_, Prog::looks_anyUpTo(done := λ k => k <= found - 1, _, λ k le => le_trans(k, _, _, le, min_le_l(found - 1, _)))),
+                Sees::lift(_, Prog::looks_anyUpTo(done := λ k => k <= found - 1, _, λ k le => le_trans(le, min_le_l(found - 1, _)))),
         };
         by_test(beq(plan.order, MoveOrder::inOrder) || blt(plan.ahead, found))
     }
@@ -250,9 +250,9 @@ namespace Strings {
             have long: moves.length() = many - k := List::length_take(many - k, found, sub_le(many, k));
             have some: 0 < moves.length() := eq_subst_r(λ (n: ℕ) => 0 < n, long, fewer_left(many, k, h.some, le));
             have most: moves.length() <= Succ(plan.ahead) :=
-                eq_subst_r(λ (n: ℕ) => n <= Succ(plan.ahead), long, le_trans(many - k, many, _, sub_le(many, k), h.most));
+                eq_subst_r(λ (n: ℕ) => n <= Succ(plan.ahead), long, le_trans(sub_le(many, k), h.most));
             have inside: (i: ℕ) → (i < moves.length()) → i < count :=
-                λ i l => before_all(i, _, count, l, le_trans(_, _, _, most, within));
+                λ i l => before_all(i, _, count, l, le_trans(most, within));
             let f := Fill(own = cx.own, place = cx.frames.place(), see = see, want = want);
             have lands: Job::Lands(_, job(q, sz, word), f, moves.length()) :=
                 Job::Lands(wide = eight_bytes(sz), writes = λ i l => row.to(i, inside(i, l)).each, wants = λ i l => row.wants(i, inside(i, l)));
@@ -261,7 +261,7 @@ namespace Strings {
                     λ (_: Unit, wrote: List<Linear>) => (i: ℕ) → (i < moves.length()) → Prog::Written(at(q, sz, Gpr::rdi, i), sz.bytes(), wrote);
                 have transferred: Does(cx, see, want, user, Wrote, Access::transfer(atomicity, s.storeKind(), plan.order, moves), wrote) :=
                     Does::lift(_, wrote, Prog::fills_transfer(f := f, fault := PageFault(cx.own), cx.env.cpu, atomicity, s.storeKind(), plan.order, job(q, sz, word), moves, lands, moves_of(0, moves, Indexed::take(many - k, 0, found, h.each)), wrote));
-                Does::then(_, Access::transfer(atomicity, s.storeKind(), plan.order, moves), wrote, transferred, λ _ now did => Does::look(_, if plan.redo { StringInstr::uncounted(moves) } else { Sem::pure(0) }, now, redone(plan.redo, moves, some), λ x m => Does::pure(done := D, moves.length() - x, now, Did(most = le_trans(_, _, _, sub_le(moves.length(), x), most), moved = m, written = λ i l => did(i, before_all(i, _, _, l, sub_le(moves.length(), x)))))))
+                Does::then(_, Access::transfer(atomicity, s.storeKind(), plan.order, moves), wrote, transferred, λ _ now did => Does::look(_, if plan.redo { StringInstr::uncounted(moves) } else { Sem::pure(0) }, now, redone(plan.redo, moves, some), λ x m => Does::pure(done := D, moves.length() - x, now, Did(most = le_trans(sub_le(moves.length(), x), most), moved = m, written = λ i l => did(i, before_all(i, _, _, l, sub_le(moves.length(), x)))))))
             })
         })
     }
@@ -357,7 +357,7 @@ namespace Strings {
                 Address::overlap(List::flatMap(λ (x: Loc × Bits(sz.bits())) => x.fst, loaded), targets.flatten());
             let from_memory := λ (i: ℕ) => again && (plan.redo || bne(i, 0));
             let z := zipped(from_memory, 0, loaded, targets, a.each, b.each);
-            Sees::pure(done := λ ms => Batched(Mine(cx, see, q, sz, word), plan.ahead, ms), moved(_, loaded_from(_, from_memory, 0, loaded), targets), Batched(each = z.fst, some = some_moved(_, from_memory, loaded, targets, a.some, b.some), most = le_trans(_, _, _, z.snd, b.most)))
+            Sees::pure(done := λ ms => Batched(Mine(cx, see, q, sz, word), plan.ahead, ms), moved(_, loaded_from(_, from_memory, 0, loaded), targets), Batched(each = z.fst, some = some_moved(_, from_memory, loaded, targets, a.some, b.some), most = le_trans(z.snd, b.most)))
         }))
     }
 }

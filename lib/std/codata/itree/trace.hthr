@@ -319,7 +319,7 @@ fn ITree::iter_next<A, B>(E: Events, n: ℕ, body: A → ITree<ITreeStep<A, B>>(
 
 // What is left of a pass, `t`, followed by the loop grows with one more unit
 // of fuel, when the loop does from every state.
-theorem ITree::iter_pass_grows<A, B>(
+theorem ITree::iter_pass_grows<A: Type, B>(
     E: Events, n: ℕ, body: A → ITree<ITreeStep<A, B>>(E),
     ih: (a2: A) → ITree::Below(E, ITree::iter(E, n, body, a2), ITree::iter(E, Succ(n), body, a2)),
     t: ITree<ITreeStep<A, B>>(E),
@@ -334,7 +334,7 @@ theorem ITree::iter_pass_grows<A, B>(
 }
 
 // One more unit of fuel grows a loop.
-theorem ITree::iter_grows<A, B>(E: Events, n: ℕ, body: A → ITree<ITreeStep<A, B>>(E), a: A):
+theorem ITree::iter_grows<A: Type, B>(E: Events, n: ℕ, body: A → ITree<ITreeStep<A, B>>(E), a: A):
     ITree::Below(E, ITree::iter(E, n, body, a), ITree::iter(E, Succ(n), body, a))
 {
     match n {
@@ -598,7 +598,7 @@ theorem IsTrace::of_refuses<R>(
 // A family that only grows with fuel: what `iter` and `mrec` produce.
 fn ITree::Grows<R>(E: Events, p: ℕ → ITree<R>(E)) → Sort { (n: ℕ) → ITree::Below(E, p(n), p(Succ(n))) }
 
-theorem ITree::iter_family_grows<A, B>(E: Events, body: A → ITree<ITreeStep<A, B>>(E), a: A):
+theorem ITree::iter_family_grows<A: Type, B>(E: Events, body: A → ITree<ITreeStep<A, B>>(E), a: A):
     ITree::Grows<B>(E, λ n => ITree::iter(E, n, body, a))
 {
     λ n => ITree::iter_grows(E, n, body, a)

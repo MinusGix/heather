@@ -125,9 +125,9 @@ namespace Held {
     }
 
     // Lists agree wherever the frame holds a positive share.
-    fn Agree<A>(f: Held, xs, ys: List<A>) → Sort { ∀ k: ℕ, 0 < f.at(k).amount → xs.get(k) = ys.get(k) }
+    fn Agree.[u]<A: Sort(u)>(f: Held, xs, ys: List<A>) → Sort(u) { ∀ k: ℕ, 0 < f.at(k).amount → xs.get(k) = ys.get(k) }
 
-    fn Local<A>(f: Held, Q: List<A> → Sort) → Sort {
+    fn Local.[u]<A: Sort(u)>(f: Held, Q: List<A> → Sort) → Sort(u) {
         (xs, ys: List<A>) → xs.len() = ys.len() → f.Agree(xs, ys) → Q(xs) → Q(ys)
     }
 

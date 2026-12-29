@@ -52,7 +52,7 @@ namespace Arguments {
         stack: Text, i: ℕ, here: i < stack.len(), b: u8,
         there: stack.get(i) = Some(b),
     ): wide(stack, i, here) = b.resize(64) {
-        map_eq(λ (b: u8) => (b.resize(64): u64), _, _, at_of_nth(there))
+        cong_fn(λ (b: u8) => (b.resize(64): u64), at_of_nth(there))
     }
 
     theorem joined_same(
@@ -80,7 +80,7 @@ namespace Arguments {
         word(stack, i) = joined(bytes(0).resize(64), bytes(1).resize(64), bytes(2).resize(64), bytes(3).resize(64), bytes(4).resize(64), bytes(5).resize(64), bytes(6).resize(64), bytes(7).resize(64))
     {
         have one: ∀ j < 8, ∀ k: ℕ, k = i.to_nat() + j → ∀ here: k < stack.len(), wide(stack, k, here) = bytes(j).resize(64) :=
-            λ j low k is here => wide_is(stack, k, here, bytes(j), map_eq(stack.get(), _, _, is).trans(each(j, low)));
+            λ j low k is here => wide_is(stack, k, here, bytes(j), cong_fn(stack.get(), is).trans(each(j, low)));
         rw(word);
         if room: i < BitVec::of_nat(stack.len()) && 8 <= BitVec::of_nat(stack.len()) - i {
             joined_same(one(0, by omega, i.to_nat(), by omega), one(1, by omega, (i + 1).to_nat(), by omega), one(2, by omega, (i + 2).to_nat(), by omega), one(3, by omega, (i + 3).to_nat(), by omega), one(4, by omega, (i + 4).to_nat(), by omega), one(5, by omega, (i + 5).to_nat(), by omega), one(6, by omega, (i + 6).to_nat(), by omega), one(7, by omega, (i + 7).to_nat(), by omega))
@@ -129,11 +129,11 @@ namespace Arguments {
         Before {
             inside: by omega, same: {
                 have taken: t.take(Succ(i.to_nat())) = t.take(i.to_nat()) ++ [b] :=
-                    map_eq(λ (n: ℕ) => t.take(n), _, _, (by omega: Succ(i.to_nat()) = i.to_nat() + 1)).trans(take_next(t, i.to_nat(), read_index(t, i.to_nat(), inside).found));
+                    cong_fn(λ (n: ℕ) => t.take(n), (by omega: Succ(i.to_nat()) = i.to_nat() + 1)).trans(take_next(t, i.to_nat(), read_index(t, i.to_nat(), inside).found));
                 rw(next, taken);
                 calc {
                     marked(t) = t.take(i.to_nat()) ++ marked(t.drop(i.to_nat())) := before.same,
-                    _ = t.take(i.to_nat()) ++ marked([b, ..rest]) := map_eq(λ (rest: Text) => t.take(i.to_nat()) ++ marked(rest), _, _, drop_here(t, i.to_nat(), inside)),
+                    _ = t.take(i.to_nat()) ++ marked([b, ..rest]) := cong_fn(λ (rest: Text) => t.take(i.to_nat()) ++ marked(rest), drop_here(t, i.to_nat(), inside)),
                     _ = t.take(i.to_nat()) ++ [b, ..marked(rest)] := by rw(marked_next(b, rest, other)),
                     _ = (t.take(i.to_nat()) ++ [b]) ++ marked(rest) := append_assoc(t.take(i.to_nat()), [b], marked(rest)).symm,
                 }
@@ -147,7 +147,7 @@ namespace Arguments {
     theorem byte_is(t: Text, i: u64, inside: i.to_nat() < t.len()): byte(t, i) = wide(t, i.to_nat(), inside) {
         rw(byte);
         if here: i.to_nat() < t.len() {
-            map_eq(λ (b: u8) => (b.resize(64): u64), _, _, at_of_nth(read_index(t, i.to_nat(), inside).found))
+            cong_fn(λ (b: u8) => (b.resize(64): u64), at_of_nth(read_index(t, i.to_nat(), inside).found))
         } else {
             false_elim(here(inside))
         }
@@ -171,9 +171,9 @@ namespace Arguments {
         ⟨so_far, if inside: i.to_nat() < t.len() {
             have zero: byte(t, i) = 0 := if z: byte(t, i) = 0 { z } else { false_elim(over(⟨by omega, z⟩)) };
             have here: at(t, i.to_nat(), inside) = 0 := zero_is(_, byte_is(t, i, inside).symm.trans(zero));
-            map_eq(marked, _, _, drop_here(t, i.to_nat(), inside)).trans(marked_zero(_, _, here))
+            cong_fn(marked, drop_here(t, i.to_nat(), inside)).trans(marked_zero(_, _, here))
         } else {
-            map_eq(marked, _, _, Native::Form::none_past(t, i.to_nat(), by omega))
+            cong_fn(marked, Native::Form::none_past(t, i.to_nat(), by omega))
         }⟩
     }
 
@@ -208,7 +208,7 @@ namespace Arguments {
         small: Native::small(Native::Ty::buffer(Native::Width::w8))(t),
     ): marked(t) = t.take(size(t).to_nat()) {
         let ⟨before, last⟩ := size_end(t, small);
-        before.same.trans(map_eq(λ (rest: Text) => t.take(size(t).to_nat()) ++ rest, _, _, last).trans(append_nil(_)))
+        before.same.trans(cong_fn(λ (rest: Text) => t.take(size(t).to_nat()) ++ rest, last).trans(append_nil(_)))
     }
 
     // How many texts there are after the name of the program. When `argc = 0` there are none.
@@ -306,7 +306,7 @@ namespace Arguments {
     theorem counted_word(w: Native::Width, from: u64, stack: Text):
         BitVec::of_nat(arguments(from, stack).len(), n := Native::bits(w)) = count(stack).resize(Native::bits(w))
     {
-        map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := Native::bits(w)), _, _, counted(from, stack).symm)
+        cong_fn(λ (n: ℕ) => BitVec::of_nat(n, n := Native::bits(w)), counted(from, stack).symm)
     }
 
     theorem each(
@@ -316,8 +316,8 @@ namespace Arguments {
         have all := counted(from, stack);
         have inside: n < count(stack).to_nat() := by omega;
         have number: BitVec::of_nat(n) = i :=
-            map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := 64), _, _, p.symm).trans(BitVec::of_nat_to_nat(i));
-        at_of_nth(List::nth_tabulate(count(stack).to_nat(), λ i => text(from, stack, BitVec::of_nat(i)), n, inside).trans(map_eq(λ i => Some(text(from, stack, i)), _, _, number)))
+            cong_fn(λ (n: ℕ) => BitVec::of_nat(n, n := 64), p.symm).trans(BitVec::of_nat_to_nat(i));
+        at_of_nth(List::nth_tabulate(count(stack).to_nat(), λ i => text(from, stack, BitVec::of_nat(i)), n, inside).trans(cong_fn(λ i => Some(text(from, stack, i)), number)))
     }
 }
 
@@ -357,7 +357,7 @@ namespace Arguments {
         have some := len_drop(args, n);
         have inside: n + m < args.len() := by omega;
         have number: (k + i).to_nat() = n + m := by omega;
-        at_of_nth(std::data::list::facts::nth_from(args, n, m).trans(read_index(args, n + m, inside).found.trans(map_eq(λ t => Some(t), _, _, each(from, stack, k + i, n + m, inside, number)))))
+        at_of_nth(std::data::list::facts::nth_from(args, n, m).trans(read_index(args, n + m, inside).found.trans(cong_fn(λ t => Some(t), each(from, stack, k + i, n + m, inside, number)))))
     }
 }
 

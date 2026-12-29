@@ -345,7 +345,7 @@ namespace Native::Form::answers(n: Nat) {
         x: Lanes<Bool, n>, i: ℕ, less: i < n,
         known: Nat::le_bool(Succ(i), n), h: Nat::le_bool(n, 64),
     ): x.lane(i, less) = Lanes::bits(x, m := 64).bit_at(i) {
-        have inside: Succ(i) <= 64 := le_trans(_, n, _, less, le_of_leb(_, _, h));
+        have inside: Succ(i) <= 64 := le_trans(less, le_of_leb(h));
         Lanes::bits_at(x, i, inside).trans(Lanes::passes::of_lane(x, i, less)).symm
     }
 

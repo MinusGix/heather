@@ -88,7 +88,7 @@ namespace Native::Owning::Outline {
                             let last := allowed_on(L, Z.at_calls, front, [A.code])(s, C.t, fine2, C.runs).fst;
                             let zero: (n: ℕ) → n + 0 = n := λ n => first_sum(n);
                             let W :=
-                                ways_right(Z, f, front, held(e), s, K, vs, size, free, back_, k, C, le_trans(_, _, _, first_le(size, us.len()), first_le(size + us.len(), K.refs.len())), Succ(total(f.ways)), outs, ls, fit, f.ways)(to, 0, 0, C.t, Refl(), C.low, C.which, λ i lt => cong_fn(λ (m: ℕ) => C.t.regs(m + i), zero(Succ(Succ(free)))).trans(C.results(i, lt)), back_, C.left, A.code, A.inner, last, Places::along(λ (m: ℕ) => ways_on(ls, K, f.ways)(routes(outs, f.ways)(to), 0, m, free) = Drawn::ok(A.code, A.inner), zero(Succ(Succ(free))).symm, A.first));
+                                ways_right(Z, f, front, held(e), s, K, vs, size, free, back_, k, C, le_trans(first_le(size, us.len()), first_le(size + us.len(), K.refs.len())), Succ(total(f.ways)), outs, ls, fit, f.ways)(to, 0, 0, C.t, Refl(), C.low, C.which, λ i lt => cong_fn(λ (m: ℕ) => C.t.regs(m + i), zero(Succ(Succ(free)))).trans(C.results(i, lt)), back_, C.left, A.code, A.inner, last, Places::along(λ (m: ℕ) => ways_on(ls, K, f.ways)(routes(outs, f.ways)(to), 0, m, free) = Drawn::ok(A.code, A.inner), zero(Succ(Succ(free))).symm, A.first));
                             let run :=
                                 Places::along(λ (cs: List<Places::Code>) => Places::Runs(L, one_after(cs))(s, W.x, W.t), three_lists(passed(us)(size, ns), l.code, the_call, A.code).symm, through_then(L, front, A.code)(s, C.t, W.t, W.x, C.runs, W.runs));
                             reaches_as(A.then, Places::along(λ (r: Left(outs)) => Reaches(L, one_after(passed(us)(size, ns) ++ l.code ++ [the_call, A.code]), ls, A.inner, held(e), s, outs, r), did.snd, Reaches::mk(W.x, W.t, run, W.arrives)))
@@ -254,7 +254,7 @@ namespace Native::Owning::Outline {
                         },
                     },
                 };
-                on(_, _, _, λ a b => none_between(n, j, le_of_leb(_, _, a), le_of_leb(_, _, b)))
+                on(_, _, _, λ a b => none_between(n, j, le_of_leb(a), le_of_leb(b)))
             },
         }
     }

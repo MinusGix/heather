@@ -73,7 +73,7 @@ theorem Between::before(
 ): Between(xs, c, n, lo, m) {
     have at_m: c.to_nat() <= num(xs, m.to_nat()) := { rw(-num_is(here)); by omega };
     let ⟨_, inside, smaller, _⟩ := all;
-    Between { order: low, fits: by omega, smaller: smaller, others: λ i after below => le_trans(_, _, _, at_m, sorted(m.to_nat(), i, after, by omega)) }
+    Between { order: low, fits: by omega, smaller: smaller, others: λ i after below => le_trans(at_m, sorted(m.to_nat(), i, after, by omega)) }
 }
 
 // `found` is the first place whose number isn't below `c`, or `n`.
@@ -98,6 +98,6 @@ theorem lower_bound_is(
     ?end := λ now over so_far => {
         let ⟨order, inside, smaller, others⟩ := so_far;
         have met: now.hi.to_nat() <= now.lo.to_nat() := by omega;
-        ⟨le_trans(_, _, _, order, inside), smaller, λ i after => others(i, le_trans(_, _, _, met, after))⟩
+        ⟨le_trans(order, inside), smaller, λ i after => others(i, le_trans(met, after))⟩
     };
 }

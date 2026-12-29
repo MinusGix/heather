@@ -535,10 +535,10 @@ namespace Scan {
         ScanGroupSpec::mk(
             λ h => {
                 let z := u.on_hit(h);
-                ⟨z.witness, (z.proof.fst, (decide_bit_true(Nat::eq_decide, z.proof.snd.fst), z.proof.snd.snd))⟩
+                ⟨z.witness, (z.proof.fst, (Decide::bit_true(Nat::eq_decide, z.proof.snd.fst), z.proof.snd.snd))⟩
             },
             u.bound,
-            λ e l h a => u.on_miss(e, l, h, decide_bit_of(Nat::eq_decide, a)),
+            λ e l h a => u.on_miss(e, l, h, Decide::bit_of(Nat::eq_decide, a)),
         )
     }
 

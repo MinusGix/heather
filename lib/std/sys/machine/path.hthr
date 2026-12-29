@@ -49,7 +49,7 @@ struct PathLaws<S, V>(p: Path<S, V>) {
 // ---------------------------------------------------------------------------
 // Validity
 // The path is valid in `s`: its read answers.
-fn Path::Valid<S, V>(p: Path<S, V>, s: S) → Sort { ∃ a: V, p.get(s) = Some(a) }
+fn Path::Valid.[u, v]<S: Sort(u), V: Sort(v)>(p: Path<S, V>, s: S) → Sort(v) { ∃ a: V, p.get(s) = Some(a) }
 
 // The verdict, and that it decides `Valid` both ways.
 fn Path::valid<S, V>(p: Path<S, V>, s: S) → Bool { p.get(s).is_some() }

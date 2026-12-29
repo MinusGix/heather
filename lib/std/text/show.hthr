@@ -5,6 +5,7 @@
 // is the same as `errors.write(b"cat: " ++ name ++ b": " ++ why.text ++ b"\n");`. In the braces
 // stands any expression whose type has an instance of `Show`. A brace is written twice, `{{`.
 export import std::world::text;
+import std::data::bitvec::sint;
 import std::text::decimal;
 import std::text::utf8;
 import std::num;
@@ -23,6 +24,26 @@ instance Show<String> { shown := Utf8::encode }
 instance Show<ℕ> { shown := Nat::decimal }
 
 instance<n: ℕ> Show<BitVec(n)> { shown := λ w => w.to_nat().decimal() }
+
+fn Int::decimal(z: Int) → Text {
+    match z {
+        OfNat(n) => n.decimal(),
+        NegSucc(n) => b"-" ++ Succ(n).decimal(),
+    }
+}
+
+instance Show<Int> { shown := Int::decimal }
+
+instance<n: ℕ> Show<SInt(n)> { shown := λ w => w.to_int().decimal() }
+
+fn Rat::decimal(q: Rat) → Text {
+    match q.denominator_index {
+        0 => q.num.decimal(),
+        _ => q.num.decimal() ++ b"/" ++ q.den().decimal(),
+    }
+}
+
+instance Show<Rat> { shown := Rat::decimal }
 
 fn Bool::text(b: Bool) → Text { if b { b"true" } else { b"false" } }
 
@@ -57,4 +78,10 @@ fn Text::right(t: Text, width: ℕ) → Text { List::replicate(width - t.len(), 
 
 fn Text::left(t: Text, width: ℕ) → Text { t ++ List::replicate(width - t.len(), b' ') }
 
-theorem shown_in_hex: f"{48879.hex(8)}" = b"0000beef" { Refl() }
+test theorem shown_in_hex: f"{48879.hex(8)}" = b"0000beef" { Refl() }
+
+test theorem shown_int: f"{NegSucc(6)}" = b"-7" { Refl() }
+
+test theorem shown_sint: f"{SInt::of_int(NegSucc(2), n := 8)}" = b"-3" { Refl() }
+
+test theorem shown_rat: f"{Rat::mk(NegSucc(2), 3)}" = b"-3/4" { Refl() }

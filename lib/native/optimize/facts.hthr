@@ -48,7 +48,7 @@ namespace Native::Optimize {
             _,
             _,
             _,
-            λ t => BitVec::of_nat_to_nat(x).symm.trans(cong_fn(λ (m: ℕ) => BitVec::of_nat(m, n := n), le_antisym(_, _, carry(λ (m: ℕ) => x.to_nat() <= m, _, _, same_sound(r.lo, r.hi, t), i.snd), i.fst))),
+            λ t => BitVec::of_nat_to_nat(x).symm.trans(cong_fn(λ (m: ℕ) => BitVec::of_nat(m, n := n), le_antisym(carry(λ (m: ℕ) => x.to_nat() <= m, _, _, same_sound(t), i.snd), i.fst))),
             λ _ => (),
         )
     }

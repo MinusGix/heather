@@ -47,8 +47,9 @@ fn Loop::watched<S, R, M>(l: Loop<S, R>, watch: S → M → M) → Loop<S × M, 
     }
 }
 
-theorem Pass::watched_keeps<S, R, M>(
-    { measure: S → ℕ }, { s: S }, pass: Pass<S, R>(measure, s), before, after: M, I: S × M → Sort, Q: R × M → Sort,
+theorem Pass::watched_keeps.[v]<S, R, M>(
+    { measure: S → ℕ }, { s: S }, pass: Pass<S, R>(measure, s), before, after: M, I: S × M → Sort(v),
+    Q: R × M → Sort(v),
     h: Pass::Keeps(measure, s, pass, λ t => I((t, after)), λ r => Q((r, before))),
 ): Pass::Keeps(λ p => measure(p.fst), (s, before), pass.watched(after), I, Q) {
     match pass {
@@ -58,8 +59,8 @@ theorem Pass::watched_keeps<S, R, M>(
 }
 
 // An invariant may also speak of what the watcher has seen.
-theorem Loop::watched_rule<S, R, M>(
-    l: Loop<S, R>, watch: S → M → M, I: S → M → Sort, Q: R → M → Sort,
+theorem Loop::watched_rule.[v]<S, R, M>(
+    l: Loop<S, R>, watch: S → M → M, I: S → M → Sort(v), Q: R → M → Sort(v),
     keeps: ∀ s: S, ∀ seen: M, I(s, seen) → Pass::Keeps(l.measure, s, l.step(s), λ t => I(t, watch(s, seen)), λ r => Q(r, seen)),
     s: S, seen: M,
     start: I(s, seen),

@@ -170,7 +170,7 @@ namespace Native {
         val: Val(ty),
     }
 
-    fn carry<A>(P: A → Sort, a, b: A, p: a = b, h: P(a)) → P(b) { J(λ (x: A, _: a = x) => P(x), h, p) }
+    fn carry.[v]<A>(P: A → Sort(v), a, b: A, p: a = b, h: P(a)) → P(b) { J(λ (x: A, _: a = x) => P(x), h, p) }
 
     fn carried(t: Ty, v: Value, p: Option<v.ty = t>) → Option<Val(t)> { p.map(λ p => carry(Val, v.ty, t, p, v.val)) }
 
@@ -222,8 +222,8 @@ namespace Native {
 
     fn found_some(o: Option<Ty>, t: Ty) → Squash(o == Some(t)) → o = Some(t) {
         match o {
-            None => λ q => false_elim(UnsquashEmpty(squash_map(q, has_some(None, t)))),
-            Some(u) => λ q => cong_fn(Some, found_ty(u, t, squash_map(q, Option::some_inj))),
+            None => λ q => false_elim(UnsquashEmpty(Squash::map(q, has_some(None, t)))),
+            Some(u) => λ q => cong_fn(Some, found_ty(u, t, Squash::map(q, Option::some_inj))),
         }
     }
 

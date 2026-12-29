@@ -157,7 +157,7 @@ namespace Montgomery {
         let x: Int := bezout(n, r).fst;
         let y: Int := bezout(n, r).snd;
         let i: ℕ := inverse(n, r);
-        have value: OfNat(i) = -x % OfNat(r) := of_nat_to_nat(_, Int::mod_nonneg(-x, pos));
+        have value: OfNat(i) = -x % OfNat(r) := Int::of_nat_to_nat(_, Int::mod_nonneg(-x, pos));
         have parts: OfNat(n * i + 1) = OfNat(0) + OfNat(r) * (y - OfNat(n) * (-x / OfNat(r))) := {
             by ring(value, Coprime::bezout_one(h), Int::div_add_mod(-x, OfNat(r)))
         };
@@ -166,7 +166,7 @@ namespace Montgomery {
 
     theorem inverse_lt(n: ℕ, { r: ℕ }, pos: 0 < r): inverse(n, r) < r {
         have value: OfNat(inverse(n, r)) = -bezout(n, r).fst % OfNat(r) :=
-            of_nat_to_nat(_, Int::mod_nonneg(_, pos));
+            Int::of_nat_to_nat(_, Int::mod_nonneg(_, pos));
         have small: OfNat(inverse(n, r)) < OfNat(r) := {
             rw(value);
             Int::mod_bounds(_, Int::of_nat_lt(0, r, pos)).right

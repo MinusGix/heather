@@ -14,7 +14,6 @@
 //
 // Imports only `std` and keeps all theorems 100% `k1` small-kernel replayable.
 import std::core;
-import std::core::loop::{ map_eq };
 import std::core::option;
 import std::num;
 import std::num::nat;
@@ -380,16 +379,16 @@ namespace Elf::Raw {
         match width {
             0 => λ bs v rest h => {
                 have eq: (0, bs) = (v, rest) := Option::some_inj(h);
-                have r_eq: bs = rest := map_eq(λ (p: ℕ × List<u8>) => p.snd, _, _, eq);
-                map_eq(List::len<u8>, _, _, r_eq)
+                have r_eq: bs = rest := cong_fn(λ (p: ℕ × List<u8>) => p.snd, eq);
+                cong_fn(List::len<u8>, r_eq)
             },
             w + 1 with (ih) => λ bs v rest h => match bs {
                 [] => Option::none_ne_some(h),
                 [b, ..tail] => {
                     let ⟨x, h_tail, h_some⟩ := Option::bind_split(_, _, _, h);
-                    have r_eq: x.snd = rest := map_eq(λ (p: ℕ × List<u8>) => p.snd, _, _, Option::some_inj(h_some));
+                    have r_eq: x.snd = rest := cong_fn(λ (p: ℕ × List<u8>) => p.snd, Option::some_inj(h_some));
                     have tail_len: tail.len() = w + rest.len() := ih(tail, x.fst, rest, by rw(-r_eq, h_tail));
-                    map_eq(λ (k: ℕ) => Succ(k), _, _, tail_len)
+                    cong_fn(λ (k: ℕ) => Succ(k), tail_len)
                 },
             },
         }
@@ -404,14 +403,14 @@ namespace Elf::Raw {
     {
         match widths {
             [] => λ bs row rest h => {
-                have r_eq: bs = rest := map_eq(λ (p: Unit × List<u8>) => p.snd, _, _, Option::some_inj(h));
-                map_eq(List::len<u8>, _, _, r_eq)
+                have r_eq: bs = rest := cong_fn(λ (p: Unit × List<u8>) => p.snd, Option::some_inj(h));
+                cong_fn(List::len<u8>, r_eq)
             },
             [w, ..ws] with (ih) => λ bs row rest h => {
                 let ⟨x, h_head, h_after⟩ := Option::bind_split(_, _, _, h);
                 let ⟨y, h_tail, h_some⟩ := Option::bind_split(_, _, _, h_after);
                 have r_eq: y.snd = rest :=
-                    map_eq(λ (p: Bytes::Row([w, ..ws]) × List<u8>) => p.snd, _, _, Option::some_inj(h_some));
+                    cong_fn(λ (p: Bytes::Row([w, ..ws]) × List<u8>) => p.snd, Option::some_inj(h_some));
                 have l1: bs.len() = w + x.snd.len() := read_le_len(w)(bs, x.fst, x.snd, h_head);
                 have l2: x.snd.len() = Bytes::total(ws) + rest.len() := ih(x.snd, y.fst, rest, by rw(-r_eq, h_tail));
                 by omega
@@ -428,14 +427,14 @@ namespace Elf::Raw {
         match count {
             0 => λ bs rows h => {
                 have eq: [] = rows := Option::some_inj(h);
-                map_eq(List::len<Bytes::Row(widths)>, _, _, eq.symm)
+                cong_fn(List::len<Bytes::Row(widths)>, eq.symm)
             },
             k + 1 with (ih) => λ bs rows h => {
                 let ⟨parsed, _, h_after⟩ := Option::bind_split(_, _, _, h);
                 let ⟨rest, h_rest, h_some⟩ := Option::bind_split(_, _, _, h_after);
                 have eq: [parsed.fst, ..rest] = rows := Option::some_inj(h_some);
                 have tail_len: rest.len() = k := ih(parsed.snd.drop(pad), rest, h_rest);
-                map_eq(List::len<Bytes::Row(widths)>, _, _, eq.symm).trans(map_eq(λ (n: ℕ) => Succ(n), _, _, tail_len))
+                cong_fn(List::len<Bytes::Row(widths)>, eq.symm).trans(cong_fn(λ (n: ℕ) => Succ(n), tail_len))
             },
         }
     }
@@ -448,7 +447,7 @@ namespace Elf::Raw {
             Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx) => match e_phnum {
                 0 => {
                     have eq: [] = phdrs := Option::some_inj(h);
-                    map_eq(List::len<Phdr>, _, _, eq.symm)
+                    cong_fn(List::len<Phdr>, eq.symm)
                 },
                 k + 1 => {
                     let g1 := Option::bind_guard_some(_, _, phdrs, h);
@@ -457,7 +456,7 @@ namespace Elf::Raw {
                     have eq: rows.map(phdr_of_row) = phdrs := Option::some_inj(g2.right);
                     have r_len: rows.len() = Succ(k) :=
                         read_strided_rows_len(phdr_widths, e_phentsize - PHDR_SIZE, Succ(k))(file.drop(e_phoff), rows, h_rows);
-                    map_eq(List::len<Phdr>, _, _, eq.symm).trans(len_map(rows, phdr_of_row).trans(r_len))
+                    cong_fn(List::len<Phdr>, eq.symm).trans(len_map(rows, phdr_of_row).trans(r_len))
                 },
             },
         }
@@ -471,7 +470,7 @@ namespace Elf::Raw {
             Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx) => match e_shnum {
                 0 => {
                     have eq: [] = shdrs := Option::some_inj(h);
-                    map_eq(List::len<Shdr>, _, _, eq.symm)
+                    cong_fn(List::len<Shdr>, eq.symm)
                 },
                 k + 1 => {
                     let g1 := Option::bind_guard_some(_, _, shdrs, h);
@@ -480,7 +479,7 @@ namespace Elf::Raw {
                     have eq: rows.map(shdr_of_row) = shdrs := Option::some_inj(g2.right);
                     have r_len: rows.len() = Succ(k) :=
                         read_strided_rows_len(shdr_widths, e_shentsize - SHDR_SIZE, Succ(k))(file.drop(e_shoff), rows, h_rows);
-                    map_eq(List::len<Shdr>, _, _, eq.symm).trans(len_map(rows, shdr_of_row).trans(r_len))
+                    cong_fn(List::len<Shdr>, eq.symm).trans(len_map(rows, shdr_of_row).trans(r_len))
                 },
             },
         }
@@ -637,7 +636,7 @@ namespace Elf::Raw {
         fits: Bytes::row_fits(header_widths)(header_row(h)) = true,
     ): Bytes::read_row(header_widths)(write_header(h) ++ rest) = Some((header_row(h), rest)) {
         have def_eq: write_header(h) ++ rest = Bytes::write_row(header_widths)(header_row(h)) ++ rest := Refl();
-        map_eq(Bytes::read_row(header_widths), _, _, def_eq).trans(Bytes::row_read(header_widths)(header_row(h), rest, fits))
+        cong_fn(Bytes::read_row(header_widths), def_eq).trans(Bytes::row_read(header_widths)(header_row(h), rest, fits))
     }
 
     theorem parse_write_header(
@@ -924,7 +923,7 @@ namespace Elf::Raw {
         r_ok: Bytes::read_row(sym_widths)(bs) = Some((row, rest)),
         s_ok: sym_of_row(row) = s,
     ): parse_sym(bs) = Some(s) {
-        Bytes::bind_some(_, _, _, r_ok).trans(map_eq(Some<Sym>, _, _, s_ok))
+        Bytes::bind_some(_, _, _, r_ok).trans(cong_fn(Some<Sym>, s_ok))
     }
 
     theorem parse_rela_entry_steps(
@@ -932,7 +931,7 @@ namespace Elf::Raw {
         r_ok: Bytes::read_row(rela_widths)(bs) = Some((row, rest)),
         r_eq: rela_of_row(row) = r,
     ): parse_rela_entry(bs) = Some(r) {
-        Bytes::bind_some(_, _, _, r_ok).trans(map_eq(Some<Rela>, _, _, r_eq))
+        Bytes::bind_some(_, _, _, r_ok).trans(cong_fn(Some<Rela>, r_eq))
     }
 
     theorem parse_dyn_steps(
@@ -940,7 +939,7 @@ namespace Elf::Raw {
         r_ok: Bytes::read_row(dyn_widths)(bs) = Some((row, rest)),
         d_eq: dyn_of_row(row) = d,
     ): parse_dyn(bs) = Some(d) {
-        Bytes::bind_some(_, _, _, r_ok).trans(map_eq(Some<Dyn>, _, _, d_eq))
+        Bytes::bind_some(_, _, _, r_ok).trans(cong_fn(Some<Dyn>, d_eq))
     }
 
     theorem write_sym_reads(
@@ -948,7 +947,7 @@ namespace Elf::Raw {
         fits: Bytes::row_fits(sym_widths)(sym_row(s)) = true,
     ): Bytes::read_row(sym_widths)(write_sym(s) ++ rest) = Some((sym_row(s), rest)) {
         have def_eq: write_sym(s) ++ rest = Bytes::write_row(sym_widths)(sym_row(s)) ++ rest := Refl();
-        map_eq(Bytes::read_row(sym_widths), _, _, def_eq).trans(Bytes::row_read(sym_widths)(sym_row(s), rest, fits))
+        cong_fn(Bytes::read_row(sym_widths), def_eq).trans(Bytes::row_read(sym_widths)(sym_row(s), rest, fits))
     }
 
     theorem write_rela_reads(
@@ -956,7 +955,7 @@ namespace Elf::Raw {
         fits: Bytes::row_fits(rela_widths)(rela_row(r)) = true,
     ): Bytes::read_row(rela_widths)(write_rela(r) ++ rest) = Some((rela_row(r), rest)) {
         have def_eq: write_rela(r) ++ rest = Bytes::write_row(rela_widths)(rela_row(r)) ++ rest := Refl();
-        map_eq(Bytes::read_row(rela_widths), _, _, def_eq).trans(Bytes::row_read(rela_widths)(rela_row(r), rest, fits))
+        cong_fn(Bytes::read_row(rela_widths), def_eq).trans(Bytes::row_read(rela_widths)(rela_row(r), rest, fits))
     }
 
     theorem write_dyn_reads(
@@ -964,7 +963,7 @@ namespace Elf::Raw {
         fits: Bytes::row_fits(dyn_widths)(dyn_row(d)) = true,
     ): Bytes::read_row(dyn_widths)(write_dyn(d) ++ rest) = Some((dyn_row(d), rest)) {
         have def_eq: write_dyn(d) ++ rest = Bytes::write_row(dyn_widths)(dyn_row(d)) ++ rest := Refl();
-        map_eq(Bytes::read_row(dyn_widths), _, _, def_eq).trans(Bytes::row_read(dyn_widths)(dyn_row(d), rest, fits))
+        cong_fn(Bytes::read_row(dyn_widths), def_eq).trans(Bytes::row_read(dyn_widths)(dyn_row(d), rest, fits))
     }
 
     theorem parse_write_sym(
@@ -997,7 +996,7 @@ namespace Elf::Raw {
         have eq: rows.map(sym_of_row) = syms := Option::some_inj(h_some);
         have r_len: rows.len() = s.sh_size / s.sh_entsize :=
             read_strided_rows_len(sym_widths, s.sh_entsize - SYM_SIZE, s.sh_size / s.sh_entsize)(file.drop(s.sh_offset), rows, h_rows);
-        map_eq(List::len<Sym>, _, _, eq.symm).trans(len_map(rows, sym_of_row).trans(r_len))
+        cong_fn(List::len<Sym>, eq.symm).trans(len_map(rows, sym_of_row).trans(r_len))
     }
 
     theorem parse_rela_len(
@@ -1009,7 +1008,7 @@ namespace Elf::Raw {
         have eq: rows.map(rela_of_row) = relas := Option::some_inj(h_some);
         have r_len: rows.len() = s.sh_size / s.sh_entsize :=
             read_strided_rows_len(rela_widths, s.sh_entsize - RELA_SIZE, s.sh_size / s.sh_entsize)(file.drop(s.sh_offset), rows, h_rows);
-        map_eq(List::len<Rela>, _, _, eq.symm).trans(len_map(rows, rela_of_row).trans(r_len))
+        cong_fn(List::len<Rela>, eq.symm).trans(len_map(rows, rela_of_row).trans(r_len))
     }
 
     theorem parse_dynamic_section_len(
@@ -1021,7 +1020,7 @@ namespace Elf::Raw {
         have eq: rows.map(dyn_of_row) = ds := Option::some_inj(h_some);
         have r_len: rows.len() = s.sh_size / s.sh_entsize :=
             read_strided_rows_len(dyn_widths, s.sh_entsize - DYN_SIZE, s.sh_size / s.sh_entsize)(file.drop(s.sh_offset), rows, h_rows);
-        map_eq(List::len<Dyn>, _, _, eq.symm).trans(len_map(rows, dyn_of_row).trans(r_len))
+        cong_fn(List::len<Dyn>, eq.symm).trans(len_map(rows, dyn_of_row).trans(r_len))
     }
 
     theorem parse_dynamic_segment_len(
@@ -1033,7 +1032,7 @@ namespace Elf::Raw {
         have eq: rows.map(dyn_of_row) = ds := Option::some_inj(h_some);
         have r_len: rows.len() = p.p_filesz / DYN_SIZE :=
             read_strided_rows_len(dyn_widths, 0, p.p_filesz / DYN_SIZE)(file.drop(p.p_offset), rows, h_rows);
-        map_eq(List::len<Dyn>, _, _, eq.symm).trans(len_map(rows, dyn_of_row).trans(r_len))
+        cong_fn(List::len<Dyn>, eq.symm).trans(len_map(rows, dyn_of_row).trans(r_len))
     }
 
     // ## Fast native-compilable `u64` structural validator
@@ -1440,12 +1439,12 @@ namespace Elf::Raw {
         ok: off.to_nat() + 64 <= n.to_nat(),
         cw: Nat::le_bool(c + w, 64) = true,
     ): (off + BitVec::of_nat(c, n := 64)).to_nat() + w <= n.to_nat() {
-        have hcw: c + w <= 64 := le_of_leb(c + w, 64, cw);
+        have hcw: c + w <= 64 := le_of_leb(cw);
         by omega
     }
 
     theorem ge_of_not_lt_nat(x, a, b: ℕ, h: ¬(x < b), le: Nat::le_bool(a, b) = true): a <= x {
-        have hle: a <= b := le_of_leb(a, b, le);
+        have hle: a <= b := le_of_leb(le);
         by omega
     }
 

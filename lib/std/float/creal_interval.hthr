@@ -177,7 +177,7 @@ theorem DyadicInterval::le_of_below_eq_real(I, J: DyadicInterval, x, y: CReal):
     }
 }
 
-theorem DyadicInterval::has_real_respects(I: DyadicInterval, x, y: CReal, h: x ≈ y): I.has_real(x) → I.has_real(y) {
+theorem DyadicInterval::has_real_respects(I: DyadicInterval, { x, y: CReal }, h: x ≈ y): I.has_real(x) → I.has_real(y) {
     match I {
         Whole => λ (p: Unit) => Triv,
         Bnd(a, b) =>

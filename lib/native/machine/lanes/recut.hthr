@@ -167,7 +167,7 @@ namespace Native::Spread {
     {
         match w {
             w8 => false_elim(by omega),
-            _ => (Refl(), (Refl(), le_of_leb(_, _, Refl()))),
+            _ => (Refl(), (Refl(), le_of_leb(Refl()))),
         }
     }
 
@@ -236,7 +236,7 @@ namespace Native::Spread {
     theorem less_than_all(w, to: Width): steps(w) - steps(to) < steps(w) {
         match w {
             _ => match to {
-                _ => le_of_leb(_, _, Refl()),
+                _ => le_of_leb(Refl()),
             },
         }
     }
@@ -305,14 +305,14 @@ namespace Native::Spread {
             let up_ := cut_up(steps(w) - steps(to))(w)(a)(count)(d);
             match e: Nat::le_bool(steps(w), steps(to)) {
                 true => {
-                    have less: steps(w) <= steps(to) := le_of_leb(steps(w), steps(to), e);
-                    eq_subst_l(λ (c: Cut) => Recut(_, own, f, Packed::filled, _, x, to, d, c, s), way_true(Nat::le_bool(steps(w), steps(to)), down_, up_, e), eq_subst_r(λ (v: Width) => Recut(_, own, f, Packed::filled, _, x, v, d, cut_down(steps(to) - steps(w))(w)(a)(count)(d), s), slimmed_to(w, to, less), cut_down_right(f, first := 0, le_refl(4), λ w _ less => packs_masks(w, slimmer_has(w, less).snd.snd), steps(to) - steps(w))(w, a, count, d, s, le_of_leb(_, _, Refl()), up_to_four(w, to, less), low, all, h)))
+                    have less: steps(w) <= steps(to) := le_of_leb(e);
+                    eq_subst_l(λ (c: Cut) => Recut(_, own, f, Packed::filled, _, x, to, d, c, s), way_true(Nat::le_bool(steps(w), steps(to)), down_, up_, e), eq_subst_r(λ (v: Width) => Recut(_, own, f, Packed::filled, _, x, v, d, cut_down(steps(to) - steps(w))(w)(a)(count)(d), s), slimmed_to(w, to, less), cut_down_right(f, first := 0, le_refl(4), λ w _ less => packs_masks(w, slimmer_has(w, less).snd.snd), steps(to) - steps(w))(w, a, count, d, s, le_of_leb(Refl()), up_to_four(w, to, less), low, all, h)))
                 },
                 false => {
                     have not_: Nat::le_bool(steps(w), steps(to)) = false := e;
                     have less: steps(to) < steps(w) := match lt_or_ge(steps(to), steps(w)) {
                         Inl(lower) => lower,
-                        Inr(past) => impossible_tf(Eq::trans(leb_true(_, _, past), not_)),
+                        Inr(past) => impossible_tf(Eq::trans(leb_true(past), not_)),
                     };
                     eq_subst_l(λ (c: Cut) => Recut(_, own, f, Packed::filled, _, x, to, d, c, s), way_false(Nat::le_bool(steps(w), steps(to)), down_, up_, e), eq_subst_r(λ (v: Width) => Recut(_, own, f, Packed::filled, _, x, v, d, cut_up(steps(w) - steps(to))(w)(a)(count)(d), s), widened_to(w, to, less), cut_up_right(f, steps(w) - steps(to))(w, a, count, d, s, less_than_all(w, to), low, all, h)))
                 },
@@ -324,10 +324,10 @@ namespace Native::Spread {
 
     theorem lanes_fit(w: Width): lanes_in(w) <= 128 / bits(w) {
         match w {
-            w8 => le_of_leb(_, _, Refl()),
-            w16 => le_of_leb(_, _, Refl()),
-            w32 => le_of_leb(_, _, Refl()),
-            w64 => le_of_leb(_, _, Refl()),
+            w8 => le_of_leb(Refl()),
+            w16 => le_of_leb(Refl()),
+            w32 => le_of_leb(Refl()),
+            w64 => le_of_leb(Refl()),
         }
     }
 
@@ -341,7 +341,7 @@ namespace Native::Spread {
                 have more: Succ(count) * lanes_in(to) <= registers_for(m, to) * lanes_in(to) :=
                     mul_le_mono_r(lanes_in(to), Succ(count), registers_for(m, to), lower);
                 have some: 0 < lanes_in(to) := match to {
-                    _ => le_of_leb(_, _, Refl()),
+                    _ => le_of_leb(Refl()),
                 };
                 have next_: Succ(count) * lanes_in(to) = lanes_in(to) + count * lanes_in(to) := Refl();
                 false_elim(by omega)
@@ -366,7 +366,7 @@ namespace Native::Spread {
         let r := recut_right(f, w, to, a, registers_for(m, w), d, s, low, le_of_eq_nat(_, _, from_.symm), h);
         have few: registers_for(m, to) <= recut(w, to, a, registers_for(m, w), d).count :=
             as_few(m, _, to, into, r.all);
-        Fitted::mk(r.made, λ q less => r.shows(q, lt_of_lt_of_le(_, _, _, less, few)), λ q less => r.low(q, lt_of_lt_of_le(_, _, _, less, few)))
+        Fitted::mk(r.made, λ q less => r.shows(q, lt_of_lt_of_le(less, few)), λ q less => r.low(q, lt_of_lt_of_le(less, few)))
     }
 
     // The same as words.

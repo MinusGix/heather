@@ -299,7 +299,7 @@ namespace Native {
             let start_ := after_bytes(bv(bias, 64), search_start(pie, res));
             let la := after_bytes(bv(bias, 64), code_start(pie, r, res));
             have behind: start_ + bv(arguments_size(r), 64) = la :=
-                after_two(bv(bias, 64), search_start(pie, res), arguments_size(r)).trans(map_eq(after_bytes(bv(bias, 64)), _, _, add_comm(search_start(pie, res), arguments_size(r))));
+                after_two(bv(bias, 64), search_start(pie, res), arguments_size(r)).trans(cong_fn(after_bytes(bv(bias, 64)), add_comm(search_start(pie, res), arguments_size(r))));
             have at_hands: start_ + bv(50, 64) = after_bytes(bv(bias, 64), hands_pc(pie, res)) :=
                 after_two(bv(bias, 64), search_start(pie, res), 50);
             match on: reserves_fds(ks) {
@@ -313,7 +313,7 @@ namespace Native {
                     have done_is_search: entry_ + bv(90, 64) = start_ := {
                         have sr: reserve_size(res) = 90 := { rw(on); Refl() };
                         have add_eq: entry_at(pie) + 90 = search_start(pie, res) := { rw(search_start, sr); by omega };
-                        after_two(bv(bias, 64), entry_at(pie), 90).trans(map_eq(after_bytes(bv(bias, 64)), _, _, add_eq))
+                        after_two(bv(bias, 64), entry_at(pie), 90).trans(cong_fn(after_bytes(bv(bias, 64)), add_eq))
                     };
                     reserve_runs(
                         start.reserves_low(on),
@@ -358,7 +358,7 @@ namespace Native {
                     have entry_is_search: v.rip = start_ := {
                         have sr: reserve_size(res) = 0 := { rw(on); Refl() };
                         have add_eq: entry_at(pie) = search_start(pie, res) := { rw(search_start, sr); by omega };
-                        start.at_.trans(map_eq(after_bytes(bv(bias, 64)), _, _, add_eq))
+                        start.at_.trans(cong_fn(after_bytes(bv(bias, 64)), add_eq))
                     };
                     let Q :=
                         λ (u: View) => Searched(bias, r, v, stack.above, command.words(), start_ + bv(arguments_size(r), 64), u);

@@ -93,7 +93,7 @@ namespace SInt {
     theorem eta(n: ℕ, a: SInt(n)): SInt::mk(a.bits) = a { Refl() }
 
     theorem eq_of_bits(n: ℕ, a, b: SInt(n), h: a.bits = b.bits): a = b {
-        eta(n, a).trans(map_eq(λ (x: BitVec(n)) => x.as_signed(), a.bits, b.bits, h).trans(eta(n, b)))
+        eta(n, a).trans(cong_fn(λ (x: BitVec(n)) => x.as_signed(), h).trans(eta(n, b)))
     }
 
     theorem bits_of_eq(n: ℕ, a, b: SInt(n), h: a = b): a.bits = b.bits { by rw(h) }
@@ -153,17 +153,17 @@ namespace SInt {
     fn rem({ n: ℕ }, a, b: SInt(n)) → SInt(n) { SInt::mk(a.bits.srem(b.bits)) }
 
     theorem eq_of_eq_bit(n: ℕ, a, b: SInt(n), h: a.eq_bit(b)): a = b {
-        eq_of_bits(n, a, b, BitVec::to_nat_inj(same_sound(a.bits.to_nat(), b.bits.to_nat(), h)))
+        eq_of_bits(n, a, b, BitVec::to_nat_inj(same_sound(h)))
     }
 
     theorem ne_of_eq_bit(n: ℕ, a, b: SInt(n), h: a.eq_bit(b) = false): ¬(a = b) {
-        λ (e: a = b) => ne_of_same(a.bits.to_nat(), b.bits.to_nat(), h, map_eq(λ (x: SInt(n)) => x.bits.to_nat(), a, b, e))
+        λ (e: a = b) => ne_of_same(a.bits.to_nat(), b.bits.to_nat(), h, cong_fn(λ (x: SInt(n)) => x.bits.to_nat(), e))
     }
 
     fn eq_dec({ n: ℕ }, a, b: SInt(n)) → a = b ∨ ¬(a = b) {
         match std::num::nat::eq_dec(a.bits.to_nat(), b.bits.to_nat()) {
             Inl(h) => Inl(eq_of_bits(n, a, b, BitVec::to_nat_inj(h))),
-            Inr(h) => Inr(λ (e: a = b) => h(map_eq(λ (x: SInt(n)) => x.bits.to_nat(), a, b, e))),
+            Inr(h) => Inr(λ (e: a = b) => h(cong_fn(λ (x: SInt(n)) => x.bits.to_nat(), e))),
         }
     }
 
@@ -395,7 +395,7 @@ namespace BitVec {
         let x := of_nat(m, n := Succ(k));
         let p := 2 ^ k;
         let e :=
-            to_nat_of_nat(Succ(k), m, bv_half_bound(m, p, 2 ^ Succ(k), le_of_lt(m, p, h), pow_two_pos(k), pow_two_succ_add(k)));
+            to_nat_of_nat(Succ(k), m, bv_half_bound(m, p, 2 ^ Succ(k), le_of_lt(h), pow_two_pos(k), pow_two_succ_add(k)));
         to_int_small(k, x, lt_cast(m, x.to_nat(), p, p, (e).symm, Refl(), h)).trans(cong_ofnat(x.to_nat(), m, e))
     }
 
@@ -424,7 +424,7 @@ namespace BitVec {
         e: of_int(z, n := Succ(k)) = x,
     ): x.to_int() = z {
         let y := of_int(z, n := Succ(k));
-        map_eq(λ (w: BitVec(Succ(k))) => w.to_int(), x, y, e).trans(to_int_of_int_of_fits(k, z, h))
+        cong_fn(λ (w: BitVec(Succ(k))) => w.to_int(), e.symm).trans(to_int_of_int_of_fits(k, z, h))
     }
 
     theorem to_int_neg_of_fits(
@@ -433,7 +433,7 @@ namespace BitVec {
     ): x.neg().to_int() = -x.to_int() {
         let z := -x.to_int();
         let y := of_int(x.to_int(), n := Succ(k));
-        to_int_of_rep(k, x.neg(), z, h, of_int_neg(Succ(k), x.to_int()).trans(map_eq(λ (w: BitVec(Succ(k))) => w.neg(), y, x, of_int_to_int(k, x))))
+        to_int_of_rep(k, x.neg(), z, h, of_int_neg(Succ(k), x.to_int()).trans(cong_fn(λ (w: BitVec(Succ(k))) => w.neg(), of_int_to_int(k, x))))
     }
 
     theorem to_int_add_of_fits(
@@ -472,7 +472,7 @@ namespace BitVec {
         let x := of_nat(m, n := Succ(k));
         let p := 2 ^ k;
         let e :=
-            to_nat_of_nat(Succ(k), m, bv_half_bound(m, p, 2 ^ Succ(k), le_of_lt(m, p, h), pow_two_pos(k), pow_two_succ_add(k)));
+            to_nat_of_nat(Succ(k), m, bv_half_bound(m, p, 2 ^ Succ(k), le_of_lt(h), pow_two_pos(k), pow_two_succ_add(k)));
         sign_bit_small(k, x, lt_cast(m, x.to_nat(), p, p, (e).symm, Refl(), h))
     }
 
@@ -485,7 +485,7 @@ namespace BitVec {
         let d := neg_to_nat(x, lt_cast(0, 0, m, x.to_nat(), Refl(), (e).symm, pos));
         let l :=
             sign_lower_value(x.to_nat(), q, p, pow_two_succ_add(k), le_cast(m, x.to_nat(), p, p, (e).symm, Refl(), h), to_nat_lt_pow(x));
-        sign_bit_large(k, x.neg(), le_cast(p, p, bv_magnitude(x.to_nat(), q), x.neg().to_nat(), Refl(), (d).symm, l))
+        sign_bit_large(k, x.neg(), le_cast(p, p, neg_magnitude(x.to_nat(), q), x.neg().to_nat(), Refl(), (d).symm, l))
     }
 }
 
@@ -495,12 +495,12 @@ theorem bv_negative_test(z: Int, x, p: ℕ, h: z = 0, hi: x < p, b: Bool):
     let f := λ (i: Int) => Int::le_bool(i.succ(), z);
     match b {
         true => {
-            let d := bv_magnitude(x, p);
-            let e := map_eq(f, Int::sub_nat_nat(x, p), Int::neg_of_nat(d), bv_sub_negative(x, p, hi));
+            let d := BitVec::neg_magnitude(x, p);
+            let e := cong_fn(f, BitVec::sub_negative(x, p, hi));
             let r := Int::le_bool_reflects(Int::neg_of_nat(d).succ(), 0);
-            e.trans(map_eq(Int::le_bool(Int::neg_of_nat(d).succ()), z, 0, h).trans(Reflects::eq_true(Int::le_bool(Int::neg_of_nat(d).succ(), 0), r, neg_of_nat_lt_zero(d, bv_difference_pos(x, p, hi)))))
+            e.trans(cong_fn(Int::le_bool(Int::neg_of_nat(d).succ()), h).trans(Reflects::eq_true(Int::le_bool(Int::neg_of_nat(d).succ(), 0), r, neg_of_nat_lt_zero(d, BitVec::difference_pos(x, p, hi)))))
         },
-        false => map_eq(Int::le_bool(OfNat(x).succ()), z, 0, h),
+        false => cong_fn(Int::le_bool(OfNat(x).succ()), h),
     }
 }
 

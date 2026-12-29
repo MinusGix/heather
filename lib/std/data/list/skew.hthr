@@ -515,8 +515,8 @@ namespace SkewList {
         SkewList {
             size: s.size + 1,
             spine: s.spine.push(x),
-            valid: squash_map(s.valid, λ h => SkewSpine::valid_push(s.spine, x, h)),
-            size_ok: squash_map(s.size_ok, λ h => SkewSpine::len_push(s.spine, x).trans(by rw(h))),
+            valid: Squash::map(s.valid, λ h => SkewSpine::valid_push(s.spine, x, h)),
+            size_ok: Squash::map(s.size_ok, λ h => SkewSpine::len_push(s.spine, x).trans(by rw(h))),
         }
     }
 
@@ -544,8 +544,8 @@ namespace SkewList {
         SkewList {
             size: s.size,
             spine: s.spine.set(i, x),
-            valid: squash_map(s.valid, λ h => SkewSpine::valid_set(s.spine, i, x, h)),
-            size_ok: squash_map(s.size_ok, λ h => SkewSpine::len_set(s.spine, i, x).trans(h)),
+            valid: Squash::map(s.valid, λ h => SkewSpine::valid_set(s.spine, i, x, h)),
+            size_ok: Squash::map(s.size_ok, λ h => SkewSpine::len_set(s.spine, i, x).trans(h)),
         }
     }
 
@@ -557,8 +557,8 @@ namespace SkewList {
             Some(r) => Some(SkewList {
                 size: s.size - 1,
                 spine: r,
-                valid: squash_map(s.valid, λ h => SkewSpine::valid_tail(s.spine, r, h, eq)),
-                size_ok: squash_bind(s.valid, λ hv => squash_map(s.size_ok, λ hs => {
+                valid: Squash::map(s.valid, λ h => SkewSpine::valid_tail(s.spine, r, h, eq)),
+                size_ok: Squash::bind(s.valid, λ hv => Squash::map(s.size_ok, λ hs => {
                     have step := SkewSpine::len_tail(s.spine, r, hv, eq);
                     by omega
                 })),

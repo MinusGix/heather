@@ -773,7 +773,7 @@ namespace Places::Short {
                 λ (b: Bool) => b = true,
                 λ more => ih(O.snd, λ m h => match eq_dec(ek.val, m) {
                     Inl(p) =>
-                        along(Allowed(about_entries(xs, m)), older_quiet(m, [(gk, gs), ..ys])((along(λ (m: ℕ) => gk.val < m, p, le_of_leb(_, _, more)), older_still(gk.val, m, along(λ (m: ℕ) => gk.val < m, p, le_of_leb(_, _, more)), ys)(old))), allowed_quiet(_)),
+                        along(Allowed(about_entries(xs, m)), older_quiet(m, [(gk, gs), ..ys])((along(λ (m: ℕ) => gk.val < m, p, le_of_leb(more)), older_still(gk.val, m, along(λ (m: ℕ) => gk.val < m, p, le_of_leb(more)), ys)(old))), allowed_quiet(_)),
                     Inr(no) =>
                         along(λ (s: Says) => Allowed(s, about_entries([(gk, gs), ..ys], m)), about_other(ek, es, xs, m, no), T(m, h)),
                 }),
@@ -781,7 +781,7 @@ namespace Places::Short {
                     Nat::eq_bool(ek.val, gk.val),
                     λ (b: Bool) => b = true,
                     λ is_ => {
-                        let e_ := same_sound(_, _, is_);
+                        let e_ := same_sound(is_);
                         let one: Allowed(es, gs) :=
                             along(λ (s: Says) => Allowed(s, gs), about_first(ek, es, xs, O.fst), along(Allowed(about_entries([(ek, es), ..xs], ek.val)), about_first(gk, gs, ys, old), along(λ (m: ℕ) => Allowed(about_entries([(ek, es), ..xs], m), about_entries([(gk, gs), ..ys], gk.val)), e_, T(gk.val, low))));
                         side_true(_, _, _, allows_yes(es, gs, one)).trans(rest(xs, O.snd, λ m h => match eq_dec(gk.val, m) {
@@ -807,7 +807,7 @@ namespace Places::Short {
         match ys {
             [] => λ _ _ _ _ => Refl(),
             [(gk, gs), ..ys] with (ih) =>
-                λ Q xs O T => side_when(Nat::le_bool(n, gk.val), λ (b: List<Rev<ℕ> × Says> → Bool) => b(xs), λ over => ih(Q.snd, xs, O, λ m h => along(Allowed(about_entries(xs, m)), about_other(gk, gs, ys, m, λ p => not_over(_, _, h, along(λ (m: ℕ) => n <= m, p, le_of_leb(_, _, over)))), T(m, h))), λ low => first_yes(n, gk, gs, ys, not_over_less(_, _, low), Q.fst, ih(Q.snd), xs)(O, T)),
+                λ Q xs O T => side_when(Nat::le_bool(n, gk.val), λ (b: List<Rev<ℕ> × Says> → Bool) => b(xs), λ over => ih(Q.snd, xs, O, λ m h => along(Allowed(about_entries(xs, m)), about_other(gk, gs, ys, m, λ p => not_over(_, _, h, along(λ (m: ℕ) => n <= m, p, le_of_leb(over)))), T(m, h))), λ low => first_yes(n, gk, gs, ys, not_over_less(_, _, low), Q.fst, ih(Q.snd), xs)(O, T)),
         }
     }
 
@@ -890,7 +890,7 @@ namespace Places::Short {
             λ a b p q A => along(λ (a: Bool) => Level(Bool::select(a, weigh(pair_of(v, i, j)), 0), Bool::select(b, weigh(pair_of(h, i, j)), 0), P), p.symm, along(λ (b: Bool) => Level(weigh(pair_of(v, i, j)), Bool::select(b, weigh(pair_of(h, i, j)), 0), P), q.symm, level_says(_, _, A)));
         match below_or_ge(i, k) {
             Inl(low) =>
-                both_(_, _, or_left_(_, _, leb_true(_, _, low)), or_left_(_, _, leb_true(_, _, low)), F.owner(i, j, low)),
+                both_(_, _, or_left_(_, _, leb_true(low)), or_left_(_, _, leb_true(low)), F.owner(i, j, low)),
             Inr(over) => match told_bool(there(row_at(v, j))) {
                 Inl(is_) => {
                     let g := there_here(_)(is_);
@@ -898,9 +898,9 @@ namespace Places::Short {
                 },
                 Inr(no) => {
                     let late: old <= i :=
-                        le_of_leb(_, _, cong_fn(λ (b: Bool) => b || Nat::le_bool(old, i), leb_false(Succ(i), k, below_next(k, i, over))).symm.trans(yes));
+                        le_of_leb(cong_fn(λ (b: Bool) => b || Nat::le_bool(old, i), leb_false(below_next(k, i, over))).symm.trans(yes));
                     let none := F.gone_(i, j, late, here_, λ g => impossible_tf(Eq::trans(here_there(_)(g), no)));
-                    along(λ (a: ℕ) => Level(a, near_weight(k, h, i, j), P), side_false(_, _, _, or_false(_, _, leb_false(Succ(i), k, below_next(k, i, over)), no)).symm, level_zero(_, along(Allowed(pair_of(h, i, j)), none, allowed_quiet(_))))
+                    along(λ (a: ℕ) => Level(a, near_weight(k, h, i, j), P), side_false(_, _, _, or_false(_, _, leb_false(below_next(k, i, over)), no)).symm, level_zero(_, along(Allowed(pair_of(h, i, j)), none, allowed_quiet(_))))
                 },
             },
         }
@@ -1056,11 +1056,11 @@ namespace Places::Short {
     }
 
     theorem new_weight(k, old, x: ℕ, some: x = 0 → Empty, late: old <= up(k, x)): name_weight(k, old, x) = 1 {
-        side_false(_, _, _, not_same(_, _, some)).trans(side_true(_, _, _, leb_true(_, _, late)))
+        side_false(_, _, _, not_same(_, _, some)).trans(side_true(_, _, _, leb_true(late)))
     }
 
     theorem old_weight(k, old, x: ℕ, some: x = 0 → Empty, low: up(k, x) < old): name_weight(k, old, x) = 2 {
-        side_false(_, _, _, not_same(_, _, some)).trans(side_false(_, _, _, leb_false(_, _, low)))
+        side_false(_, _, _, not_same(_, _, some)).trans(side_false(_, _, _, leb_false(low)))
     }
 
     theorem name_level(
@@ -1983,7 +1983,7 @@ namespace Places::Short {
         h: no_op(k, ways, t, o) = None,
     ): OwnerIn(P, as_names(n, new, o)) {
         match o {
-            lend(_, j, _) => own(j, le_of_leb(_, _, none_or(_, _, none_first(_, _, none_first(_, _, h).snd).fst))),
+            lend(_, j, _) => own(j, le_of_leb(none_or(_, _, none_first(_, _, none_first(_, _, h).snd).fst))),
             word(_, _, _) => (),
             same(_, _, _) => (),
             step(_, _, _, _, _) => (),

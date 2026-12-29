@@ -71,7 +71,7 @@ theorem set_at(env: ℕ → Bool, k: ℕ, b: Bool, hb: env(k) = b, i: ℕ, bit: 
 {
     match bit {
         false => λ (e: Nat::eq_bool(i, k) = false) => Refl(),
-        true => λ (e: Nat::eq_bool(i, k)) => cong_fn(env, same_sound(i, k, e)).trans(hb),
+        true => λ (e: Nat::eq_bool(i, k)) => cong_fn(env, same_sound(e)).trans(hb),
     }
 }
 

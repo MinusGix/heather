@@ -34,7 +34,7 @@ namespace Native::Spread {
         packed_to(size, c.sresize(wide_bits(size))) = c.sresize(narrow_bits(size))
     {
         have more: narrow_bits(size) <= wide_bits(size) := match size {
-            _ => le_of_leb(_, _, Refl()),
+            _ => le_of_leb(Refl()),
         };
         Eq::trans(cong_fn(λ (v: Int) => Sign::saturate(narrow_bits(size), v, Sign::signed), Eq::trans(BitVec::to_int_sresize(c, wide_bits(size), by omega), BitVec::to_int_sresize(c, narrow_bits(size), fits))), fitting_stays(size, _))
     }
@@ -52,12 +52,12 @@ namespace Native::Spread {
                 },
                 w64 => false_elim(by omega),
                 w16 => match to {
-                    w8 => le_of_leb(_, _, Refl()),
+                    w8 => le_of_leb(Refl()),
                     _ => false_elim(by omega),
                 },
                 w32 => match to {
-                    w8 => le_of_leb(_, _, Refl()),
-                    w16 => le_of_leb(_, _, Refl()),
+                    w8 => le_of_leb(Refl()),
+                    w16 => le_of_leb(Refl()),
                     _ => false_elim(by omega),
                 },
             };
@@ -96,7 +96,7 @@ namespace Native::Spread {
 
     theorem up_to_four_steps(w: Width): steps(w) <= 4 {
         match w {
-            _ => le_of_leb(_, _, Refl()),
+            _ => le_of_leb(Refl()),
         }
     }
 
@@ -161,7 +161,7 @@ namespace Native::Spread {
         have fewer: registers_for(m, to) <= c.count := as_few(m, _, to, into, all.all);
         have still: Lanes::each(copies(to)(bits(to)), short) = short :=
             Lanes::apart::alike_one(_, λ c => c, λ c => BitVec::sresize_self(bits(to), c), short).trans(Lanes::apart::same_one(short));
-        Shorter::mk(all.made, eq_subst_l(λ (y: Lanes<Bits(bits(to)), m>) => Shows(m, bits(to), lanes_in(to), registers_for(m, to), y, c.at_, run_all(recipe_code(λ _ => a, d, count, ts)(0) ++ c.code)(s)), still, drawn_whole(into, λ q less => all.shows(q, lt_of_lt_of_le(_, _, _, less, fewer)))), λ q less => all.low(q, lt_of_lt_of_le(_, _, _, less, fewer)))
+        Shorter::mk(all.made, eq_subst_l(λ (y: Lanes<Bits(bits(to)), m>) => Shows(m, bits(to), lanes_in(to), registers_for(m, to), y, c.at_, run_all(recipe_code(λ _ => a, d, count, ts)(0) ++ c.code)(s)), still, drawn_whole(into, λ q less => all.shows(q, lt_of_lt_of_le(less, fewer)))), λ q less => all.low(q, lt_of_lt_of_le(less, fewer)))
     }
 
     // ## From 64 bits to 32

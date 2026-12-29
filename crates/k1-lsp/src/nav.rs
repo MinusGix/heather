@@ -110,7 +110,7 @@ fn is_class_decl(ast: &Ast<'_>, id: DeclId) -> bool {
 }
 
 fn is_private_decl(ast: &Ast<'_>, id: DeclId) -> bool {
-    ast.syntax.iter().any(|s| matches!(s, Surface::Modifier(d, m) if *d == id && ast[m.kind] == "priv"))
+    matches!(ast.modifier(id), Some("priv" | "test"))
 }
 
 fn is_receiver_fn(ast: &Ast<'_>, h: &Header) -> bool {

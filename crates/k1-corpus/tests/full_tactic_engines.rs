@@ -41,8 +41,8 @@ const PROGRAMS: &[(&str, bool)] = &[
 ];
 
 #[test]
-fn full_tactic_engines() { library::run("std/tactic/engines.hthr", PROGRAMS, false) }
+fn full_tactic_engines() { library::run("std/tactic/engines_smoke.hthr", PROGRAMS, false) }
 
 #[test]
 #[ignore = "K1 evaluation benchmark"]
-fn full_tactic_engines_bench() { library::run("std/tactic/engines.hthr", PROGRAMS, true) }
+fn full_tactic_engines_bench() { library::run("std/tactic/engines_smoke.hthr", PROGRAMS, true) }

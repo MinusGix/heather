@@ -185,7 +185,7 @@ struct Equation {
     right: Word,
 }
 
-fn holds<M: CommMonoid>(env: ℕ → M, e: Equation) → Sort { value(env, e.left) = value(env, e.right) }
+fn holds.[u]<M: CommMonoid>(env: ℕ → M, e: Equation) → Sort(u) { value(env, e.left) = value(env, e.right) }
 
 fn size(e: Equation) → ℕ { bound(e.left) + bound(e.right) }
 

@@ -15,7 +15,7 @@ namespace Compare {
 
     // JE and JNE, in the words that a path through a program asks with.
     theorem equal({ n: ℕ }, a, b: Bits(n), h: beq(a - b, bv(0, n))): a = b {
-        have diff: a.sub(b) = bv(0, n) := BitVec::to_nat_inj(same_sound(_, _, h));
+        have diff: a.sub(b) = bv(0, n) := BitVec::to_nat_inj(same_sound(h));
         by rw(-BitVec::sub_add_cancel(a, b), diff, BitVec::zero_add(b))
     }
 

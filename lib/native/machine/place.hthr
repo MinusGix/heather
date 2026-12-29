@@ -533,16 +533,16 @@ namespace Native {
     }
 
     // Each of these pieces is wherever its number says, and jumps get there.
-    fn AllStand<I, C>(
+    fn AllStand.[u, v]<I: Sort(u), C: Sort(v)>(
         own: Rights,
         base: Linear,
         z: Coding<I, C>,
         at_: Goto → ℕ,
         spots: Goto → List<Linear>,
         ps: List<Piece<I, C>>,
-    ) → ℕ → Sort {
+    ) → ℕ → Sort(max(u, v)) {
         match ps {
-            [] => λ _ => Unit,
+            [] => λ _ => Unit.[max(u, v)],
             [p, .._] with (rest) =>
                 λ n => (JumpsThere(base, at_, spots, Goto::piece(n)) × (a: Linear) → Member(a, spots(Goto::piece(n))) → Stands(own, base, z, at_, spots, p.ins, p.last, a)) × rest(Succ(n)),
         }
@@ -552,7 +552,7 @@ namespace Native {
 
     theorem next_number(n, k: ℕ): Succ(n) + k = n + Succ(k) { by omega }
 
-    theorem stand_apart<I, C>(
+    theorem stand_apart.[u, v]<I: Sort(u), C: Sort(v)>(
         own: Rights, base: Linear, z: Coding<I, C>, at_: Goto → ℕ, spots: Goto → List<Linear>,
         ps, qs: List<Piece<I, C>>,
     ):
@@ -561,7 +561,7 @@ namespace Native {
             → AllStand(own, base, z, at_, spots, ps)(n) × AllStand(own, base, z, at_, spots, qs)(n + ps.len())
     {
         match ps {
-            [] => λ n h => ((), { rw(-plus_none(n)); h }),
+            [] => λ n h => (Triv.[max(u, v)], { rw(-plus_none(n)); h }),
             [p, ..ps] with (ih) => λ n h => {
                 let two := ih(Succ(n), h.snd);
                 ((h.fst, two.fst), { rw(List::len, -next_number(n, ps.len())); two.snd })
@@ -611,12 +611,12 @@ namespace Native {
     theorem same_spot_right(a, b: Goto, h: same_spot(a, b)): a = b {
         match a {
             piece(m) => match b {
-                piece(n) => by rw(same_sound(m, n, h)),
+                piece(n) => by rw(same_sound(h)),
                 out(_) => impossible_ft(h),
             },
             out(m) => match b {
                 piece(_) => impossible_ft(h),
-                out(n) => by rw(same_sound(m, n, h)),
+                out(n) => by rw(same_sound(h)),
             },
         }
     }
@@ -749,7 +749,7 @@ namespace Native {
 
     // What the theorem says of some code: where its first piece stands, all of it is laid, if
     // its other pieces stand from the number `n` on.
-    fn CutRight<I, C, S>(
+    fn CutRight.[u, v]<I: Sort(u), C: Sort(v), S>(
         own: Rights,
         base: Linear,
         { m: Machine<I, C, S> },
@@ -758,7 +758,7 @@ namespace Native {
         at_: Goto → ℕ,
         spots: Goto → List<Linear>,
         f: Native::Flow<I, C>,
-    ) → Sort {
+    ) → Sort(max(u, v)) {
         (n: ℕ) → (to: ℕ → Goto) → (far: ℕ → List<Linear>) → ((l: ℕ) → far(l) = spots(to(l))) → ((l: ℕ) → JumpsThere(base, at_, spots, to(l))) → (la: Linear) → Stands(own, base, coding(z), at_, spots, cut(f)(n, to).first.ins, cut(f)(n, to).first.last, la) → AllStand(own, base, coding(z), at_, spots, cut(f)(n, to).more)(n) → Laid(own, w, f)(la, far)
     }
 
@@ -889,9 +889,9 @@ namespace Native {
 namespace Native {
     // ## Any list is an order
 
-    fn InList<A>(xs: List<A>, a: A) → Sort {
+    fn InList.[u]<A: Sort(u)>(xs: List<A>, a: A) → Sort(u) {
         match xs {
-            [] => False,
+            [] => Empty.[u],
             [x, ..xs] => a = x ∨ Member(a, xs),
         }
     }
@@ -1047,7 +1047,7 @@ namespace Native {
                     match yes: Nat::eq_bool(r.id, n) {
                         true => match in_list(a, _, in_) {
                             Inl(is_) =>
-                                RowStands::mk(r, Member::head(more), same_sound(_, _, yes), low_at(_, _, is_, low_k), Stands::mk(k, next_of(more), is_, parts.fst, rest.fst)),
+                                RowStands::mk(r, Member::head(more), same_sound(yes), low_at(_, _, is_, low_k), Stands::mk(k, next_of(more), is_, parts.fst, rest.fst)),
                             Inr(in_) => in_later(in_),
                         },
                         false => in_later(in_),
@@ -1058,7 +1058,7 @@ namespace Native {
     }
 
     // A row has the piece that its number says.
-    fn RowsFrom<I, C>(ps: List<Piece<I, C>>, rows: List<Row<I, C>>) → Sort {
+    fn RowsFrom.[u, v]<I: Sort(u), C: Sort(v)>(ps: List<Piece<I, C>>, rows: List<Row<I, C>>) → Sort(max(u, v)) {
         (r: Row<I, C>) → Member(r, rows) → ps.get(r.id) = Some(r.piece)
     }
 
@@ -1135,7 +1135,7 @@ namespace Native {
                 rw(left_out);
                 match is_b: has_row(rows, x.id) {
                     true => match is_y: Nat::eq_bool(x.id, n) {
-                        true => Inl({ rw(-same_sound(_, _, is_y)); is_b }),
+                        true => Inl({ rw(-same_sound(is_y)); is_b }),
                         false => ih(h),
                     },
                     false => match is_y: Nat::eq_bool(x.id, n) {
@@ -1172,7 +1172,7 @@ namespace Native {
         }
     }
 
-    theorem each_stands<I, C>(
+    theorem each_stands.[u, v]<I: Sort(u), C: Sort(v)>(
         own: Rights, base: Linear, z: Coding<I, C>, at_: Goto → ℕ, spots: Goto → List<Linear>, ps: List<Piece<I, C>>,
     ):
         (n: ℕ)
@@ -1180,7 +1180,7 @@ namespace Native {
             → AllStand(own, base, z, at_, spots, ps)(n)
     {
         match ps {
-            [] => λ _ _ => (),
+            [] => λ _ _ => Triv.[max(u, v)],
             [p, ..ps] with (ih) => λ n h => (
                 {
                     have h0 := h(0, p, Refl());

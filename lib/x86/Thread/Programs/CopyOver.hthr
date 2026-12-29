@@ -71,7 +71,7 @@ namespace CopyOver {
             true => Refl(),
             false => Refl(),
         };
-        either(_).trans(map_eq(λ (c: Bool) => if c { a.to_nat() } else { b.to_nat() }, _, _, Compare::up_to64(a, b)))
+        either(_).trans(cong_fn(λ (c: Bool) => if c { a.to_nat() } else { b.to_nat() }, Compare::up_to64(a, b)))
     }
 
     fn source(v: View) → Range { Range::mk(v.gpr.rsi, count(v)) }

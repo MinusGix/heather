@@ -401,7 +401,7 @@ namespace Width {
                 i,
                 by omega,
             );
-            have low: Nat::le_bool(n, i) = false := leb_false(n, i, hi);
+            have low: Nat::le_bool(n, i) = false := leb_false(hi);
             calc {
                 unpack_s(n, pack_s(n, x)).bit_at(i) = pack_s(n, x).bit_at(i) := step1,
                 _ = Bool::select(Nat::le_bool(n, i), x.sign_bit(), x.bit_at(i)) := step2,

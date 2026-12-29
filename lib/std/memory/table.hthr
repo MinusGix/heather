@@ -60,12 +60,12 @@ namespace Sound<K: Hash + Compare>({ homes, room: Nat }, { keys: List<Option<Nat
     // Each part can be tested, so a proof of it doesn't have to be stored.
     theorem recover(q: ∥Sound(homes, room, keys, count)∥): Sound(homes, room, keys, count) {
         Sound {
-            some_home: Squash::recover_with(squash_map(q, λ s => s.some_home), le_dec(_, _)),
-            laid: Squash::recover_with(squash_map(q, λ s => s.laid), List::same_or_not(Option::same_or_not(known_or_not), _, _)),
-            ordered: Increasing::recover(squash_map(q, λ s => s.ordered)),
-            placed: Squash::recover_with(squash_map(q, λ s => s.placed), List::same_or_not(known_or_not, _, _)),
-            counted: Squash::recover_with(squash_map(q, λ s => s.counted), eq_dec(_, _)),
-            fits: Squash::recover_with(squash_map(q, λ s => s.fits), le_dec(_, _))
+            some_home: Squash::recover_with(Squash::map(q, λ s => s.some_home), le_dec(_, _)),
+            laid: Squash::recover_with(Squash::map(q, λ s => s.laid), List::same_or_not(Option::same_or_not(known_or_not), _, _)),
+            ordered: Increasing::recover(Squash::map(q, λ s => s.ordered)),
+            placed: Squash::recover_with(Squash::map(q, λ s => s.placed), List::same_or_not(known_or_not, _, _)),
+            counted: Squash::recover_with(Squash::map(q, λ s => s.counted), eq_dec(_, _)),
+            fits: Squash::recover_with(Squash::map(q, λ s => s.fits), le_dec(_, _))
         }
     }
 }
@@ -160,7 +160,21 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
         es: List<(ℕ × K) × V>,
         placed: Placed(homes, es.keys()), fits: es.len() <= room,
     ): es.lay(Entry::home, 0, homes + room).contents() = es {
-        List::contents_lay(Entry::home, homes, homes + room, 0, es, λ e m => home_below(some_home, placed(e.fst, mem_map(e, es, λ e => e.fst, m))), by omega, by omega)
+        List::contents_lay(
+            Entry::home,
+            homes,
+            homes + room,
+            0,
+            es,
+            λ k m => {
+                rw(-map_map(es, λ (e: (ℕ × K) × V) => e.fst, λ (p: ℕ × K) => p.fst)) in m;
+                let ⟨p, mp, eq⟩ := mem_map_inv(es.keys(), λ p => p.fst, k, m);
+                rw(-eq);
+                home_below(some_home, placed(p, mp))
+            },
+            by omega,
+            by omega,
+        )
     }
 
     theorem len_entries(t: Table<K, V, homes, room>): t.entries().len() = t.count {

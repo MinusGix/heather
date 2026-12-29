@@ -108,7 +108,7 @@ namespace BvDecide {
     theorem false_line(value: ℕ → ℕ → Bool, w: Wire, h: carried(value, w, 0) = false):
         GateHolds(value, is_true, 1, Inverted(w), nothing(), nothing(), nothing())
     {
-        true_line(value, Inverted(w), map_eq(Bool::not, carried(value, w, 0), false, h))
+        true_line(value, Inverted(w), cong_fn(Bool::not, h))
     }
 
     theorem bool_line(
@@ -121,7 +121,7 @@ namespace BvDecide {
     }
 
     theorem not_is(value: ℕ → ℕ → Bool, a: Bool, w: Wire, h: BitIs(value, a, w)): BitIs(value, ! a, Inverted(w)) {
-        map_eq(Bool::not, a, carried(value, w, 0), h)
+        cong_fn(Bool::not, h)
     }
 
     theorem zip_line(
@@ -137,7 +137,7 @@ namespace BvDecide {
         value: ℕ → ℕ → Bool, n: ℕ, x: BitVec(n), w: Wire,
         h: WordIs(value, n, x, w),
     ): WordIs(value, n, x.complement(), Inverted(w)) {
-        λ i p => BitVec::bit_at_complement(n, x, i, p).trans(map_eq(Bool::not, x.bit_at(i), carried(value, w, i), h(i, p)))
+        λ i p => BitVec::bit_at_complement(n, x, i, p).trans(cong_fn(Bool::not, h(i, p)))
     }
 
     theorem zero_is(value: ℕ → ℕ → Bool, n: ℕ): WordIs(value, n, BitVec::zero, nothing()) {
@@ -156,12 +156,12 @@ namespace BvDecide {
         k: ℕ,
         inside: Nat::le_bool(Succ(k), n),
     ): BitIs(value, x.bit_at(k), Spread(k, w)) {
-        h(k, le_of_leb(Succ(k), n, inside))
+        h(k, le_of_leb(inside))
     }
 
     // Reading a word that isn't in constructor form.
     theorem head_read(k: ℕ, y: BitVec(Succ(k))): y.head_bit() = y.bit_at(0) {
-        map_eq(λ (v: BitVec(Succ(k))) => v.bit_at(0), BCons(k, y.head_bit(), y.tail_bits()), y, BitVec::cons_head_tail(y))
+        cong_fn(λ (v: BitVec(Succ(k))) => v.bit_at(0), BitVec::cons_head_tail(y))
     }
 
     theorem carry_first(f, g: ℕ → Bool, c: Bool, i: ℕ):
@@ -170,7 +170,7 @@ namespace BvDecide {
         match i {
             0 => Refl(),
             j + 1 with (ih) =>
-                map_eq(BitVec::carry_majority(f(Succ(j)), g(Succ(j))), carry_at(f, g, c, Succ(j)), carry_at(λ (j: ℕ) => f(Succ(j)), λ (j: ℕ) => g(Succ(j)), BitVec::carry_majority(f(0), g(0), c), j), ih),
+                cong_fn(BitVec::carry_majority(f(Succ(j)), g(Succ(j))), ih),
         }
     }
 
@@ -191,7 +191,7 @@ namespace BvDecide {
             λ i => match i {
                 0 => λ h => Refl(),
                 j + 1 =>
-                    λ h => ih.left(j, nat_lower_le(Succ(j), k, h)).trans(map_eq(BitVec::sum_bit(t.bit_at(j), u.bit_at(j)), carry_at(bit(k, t), bit(k, u), next, j), carry_at(bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(j)), carry_first(bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, j))),
+                    λ h => ih.left(j, nat_lower_le(Succ(j), k, h)).trans(cong_fn(BitVec::sum_bit(t.bit_at(j), u.bit_at(j)), carry_first(bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, j).symm)),
             },
             ih.right.trans(carry_first(bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, k).symm),
         ⟩
@@ -206,7 +206,7 @@ namespace BvDecide {
             λ i => match i {
                 0 => λ h => Refl(),
                 j + 1 =>
-                    λ h => ih.left(j, nat_lower_le(Succ(j), k, h)).trans(map_eq(BitVec::sum_bit(t.bit_at(j), u.bit_at(j)), carry_at(not_bit(k, t), bit(k, u), next, j), carry_at(not_bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(j)), carry_first(not_bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, j))),
+                    λ h => ih.left(j, nat_lower_le(Succ(j), k, h)).trans(cong_fn(BitVec::sum_bit(t.bit_at(j), u.bit_at(j)), carry_first(not_bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, j).symm)),
             },
             ih.right.trans(carry_first(not_bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, k).symm),
         ⟩
@@ -249,7 +249,7 @@ namespace BvDecide {
         value: ℕ → ℕ → Bool, n: ℕ, x: BitVec(n), w: Wire,
         h: WordIs(value, n, x, w),
     ): ∀ i < n, not_bit(n, x, i) = carried(value, Inverted(w), i) {
-        λ i p => map_eq(Bool::not, x.bit_at(i), carried(value, w, i), h(i, p))
+        λ i p => cong_fn(Bool::not, h(i, p))
     }
 
     theorem sum_line(
@@ -302,7 +302,7 @@ namespace BvDecide {
 
     theorem less_is_borrow(n: ℕ, x, y: BitVec(n)): x.unsigned_lt_bit(y) = x.borrow_out(y, false) {
         let h := BitVec::borrow_sub_bit_true_iff(n, x, y);
-        same_truth(x.unsigned_lt_bit(y), x.borrow_out(y, false), λ p => h.mpr(le_of_leb(Succ(x.to_nat()), y.to_nat(), p)), λ p => leb_true(Succ(x.to_nat()), y.to_nat(), h.mp(p)))
+        same_truth(x.unsigned_lt_bit(y), x.borrow_out(y, false), λ p => h.mpr(le_of_leb(p)), λ p => leb_true(h.mp(p)))
     }
 
     theorem less_is(
@@ -314,8 +314,8 @@ namespace BvDecide {
 
     theorem not_less(a, b: ℕ): Nat::le_bool(a, b) = ! Nat::le_bool(Succ(b), a) {
         match lt_or_ge(b, a) {
-            Inl(h) => by rw(leb_false(a, b, h), leb_true(Succ(b), a, h)),
-            Inr(h) => by rw(leb_true(a, b, h), leb_false(Succ(b), a, nat_lift_le(a, b, h))),
+            Inl(h) => by rw(leb_false(h), leb_true(h)),
+            Inr(h) => by rw(leb_true(h), leb_false(nat_lift_le(a, b, h))),
         }
     }
 
@@ -323,7 +323,7 @@ namespace BvDecide {
         value: ℕ → ℕ → Bool, n: ℕ, x, y: BitVec(n), w: Wire,
         h: CarriesAre(value, not_bit(n, y), bit(n, x), w),
     ): BitIs(value, x.unsigned_le_bit(y), Inverted(Spread(n, w))) {
-        not_less(x.to_nat(), y.to_nat()).trans(map_eq(Bool::not, y.unsigned_lt_bit(x), carried(value, w, n), less_is(value, n, y, x, w, h)))
+        not_less(x.to_nat(), y.to_nat()).trans(cong_fn(Bool::not, less_is(value, n, y, x, w, h)))
     }
 
     // Equality.
@@ -351,7 +351,7 @@ namespace BvDecide {
                 match lt_or_ge(i, k) {
                     Inl(q) => ih(parts.left, i, q),
                     Inr(q) =>
-                        J(λ (j: ℕ, e: k = j) => f(j) = g(j), equal_bits_eq(f(k), g(k), parts.right), le_antisym(k, i, q, nat_lower_le(i, k, p))),
+                        J(λ (j: ℕ, e: k = j) => f(j) = g(j), equal_bits_eq(f(k), g(k), parts.right), le_antisym(q, nat_lower_le(i, k, p))),
                 }
             },
         }
@@ -382,7 +382,7 @@ namespace BvDecide {
         e: x = y,
         h: WordIs(value, n, y, w),
     ): WordIs(value, n, x, w) {
-        λ i p => map_eq(λ (v: BitVec(n)) => v.bit_at(i), x, y, e).trans(h(i, p))
+        λ i p => cong_fn(λ (v: BitVec(n)) => v.bit_at(i), e).trans(h(i, p))
     }
 
     theorem same_bit(value: ℕ → ℕ → Bool, a, b: Bool, w: Wire, e: a = b, h: BitIs(value, b, w)): BitIs(value, a, w) {
@@ -398,7 +398,7 @@ namespace BvDecide {
         value: ℕ → ℕ → Bool, n: ℕ, x: BitVec(n), k: ℕ,
         past: Nat::le_bool(n, k),
     ): BitIs(value, x.bit_at(k), nothing()) {
-        BitVec::bit_at_ge(n, x, k, le_of_leb(n, k, past))
+        BitVec::bit_at_ge(n, x, k, le_of_leb(past))
     }
 
     // Choices.

@@ -135,10 +135,10 @@ namespace Places::Short {
         let owner_says: (i, j: ℕ) → compares(k, old, i) → Listed(xs, i) → Here(row_at(t, i)) → Here(row_at(t, j)) → Allowed(pair_of(t, i, j), pair_of(u, i, j)) :=
             λ i j low l a b => rows(i, l).says(low, j, here_below(t, j, b), a);
         let which: (i: ℕ) → compares(k, old, i) ∨ (i < old) × (k <= i) := λ i => match below_or_ge(i, k) {
-            Inl(low) => Inl(or_left_(_, _, leb_true(_, _, low))),
+            Inl(low) => Inl(or_left_(_, _, leb_true(low))),
             Inr(over) => match below_or_ge(i, old) {
                 Inl(low) => Inr((low, over)),
-                Inr(late) => Inl(or_right_(_, _, leb_true(old, i, late))),
+                Inr(late) => Inl(or_right_(_, _, leb_true(late))),
             },
         };
         let F := facts(k, u);
@@ -161,7 +161,7 @@ namespace Places::Short {
                     },
                 }))
             }),
-            λ i j => facts_split(k, t, i, j, _, λ low low2 a b no => and_true(_, _, and_true(_, _, leb_true(_, _, low), leb_true(_, _, low2)), and_true(_, _, and_true(_, _, here_there(_, rows(i, owners(i, low)).here_(a)), here_there(_, rows(j, owners(j, low2)).here_(b))), cong_fn(Bool::not, not_true(_, λ yes => false_elim(impossible_tf(owner_says(i, j, or_left_(_, _, leb_true(_, _, low)), owners(i, low), a, b).both(yes).symm.trans(no)))))))),
+            λ i j => facts_split(k, t, i, j, _, λ low low2 a b no => and_true(_, _, and_true(_, _, leb_true(low), leb_true(low2)), and_true(_, _, and_true(_, _, here_there(_, rows(i, owners(i, low)).here_(a)), here_there(_, rows(j, owners(j, low2)).here_(b))), cong_fn(Bool::not, not_true(_, λ yes => false_elim(impossible_tf(owner_says(i, j, or_left_(_, _, leb_true(low)), owners(i, low), a, b).both(yes).symm.trans(no)))))))),
             λ x z s => facts_from(k, t, _, z, _, λ i e a w => {
                 let l := named(x, s, i, e, a);
                 let c := rows(i, l).here_(a);

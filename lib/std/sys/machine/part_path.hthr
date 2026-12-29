@@ -127,8 +127,8 @@ theorem Span::apart_shift(
     Bool::or_true_iff.mpr(match Bool::or_true_split(verdict) {
         Inl(e) => Inl(e),
         Inr(d) => Inr(Bool::or_true_iff.mpr(match Bool::or_true_split(d) {
-            Inl(h) => Inl(leb_true(at + a + n, at + b, part_advance(at, a, n, b, le_of_leb(a + n, b, h)))),
-            Inr(h) => Inr(leb_true(at + b + m, at + a, part_advance(at, b, m, a, le_of_leb(b + m, a, h)))),
+            Inl(h) => Inl(leb_true(part_advance(at, a, n, b, le_of_leb(h)))),
+            Inr(h) => Inr(leb_true(part_advance(at, b, m, a, le_of_leb(h)))),
         })),
     })
 }
@@ -148,6 +148,6 @@ theorem Part::pair_apart<A, B>(s: Stored<A>, t: Stored<B>, at: ℕ):
     let empty := Bool::or(Nat::le_bool(s.layout.size, 0), Nat::le_bool(t.layout.size, 0));
     let left := Nat::le_bool(s.layout.size, off);
     let right := Nat::le_bool(off + t.layout.size, 0);
-    let room := leb_true(s.layout.size, off, Layout::offset_of_ge(s.layout, t.layout));
+    let room := leb_true(Layout::offset_of_ge(s.layout, t.layout));
     PathIn::apart_sound(Stored::path_in(s, at + 0), Stored::path_in(t, at + off), Span::apart_shift(0, s.layout.size, off, t.layout.size, at, Bool::or_true_iff.mpr(Inr(Bool::or_true_iff.mpr(Inl(room))))))
 }

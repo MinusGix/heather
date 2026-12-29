@@ -128,7 +128,7 @@ theorem EGraph::same_class_sound<Op, R, A>(
     i, j: ℕ,
     h: g.same_class(i, j),
 ): den(i) = den(j) {
-    Eq::trans(valid(i), cong_fn<ℕ, A>(den, same_sound(g.find(i), g.find(j), h)).trans(valid(j)))
+    Eq::trans(valid(i), cong_fn<ℕ, A>(den, same_sound(h)).trans(valid(j)))
 }
 
 theorem EGraph::pick_agrees<A>(den: ℕ → A, u, v, c: ℕ, h: den(u) = den(v), b: Bool):
@@ -145,7 +145,7 @@ theorem EGraph::relabel_agrees<A>(den: ℕ → A, u, v, i: ℕ, h: den(u) = den(
 {
     match o {
         None => Refl(),
-        Some(c) => EGraph::pick_agrees(den, u, v, c, h, Nat::eq_bool(c, v), same_sound(c, v)),
+        Some(c) => EGraph::pick_agrees(den, u, v, c, h, Nat::eq_bool(c, v), @same_sound(c, v)),
     }
 }
 
@@ -203,7 +203,7 @@ theorem EGraph::nats_same_sound(xs, ys: List<ℕ>): EGraph::nats_same(xs, ys) �
             [] => λ (h: false = true) => impossible_ft(h),
             [y, ..yr] => λ (h: Bool::and(Nat::eq_bool(x, y), EGraph::nats_same(xr, yr))) => {
                 let p := EGraph::both_parts(Nat::eq_bool(x, y), EGraph::nats_same(xr, yr), h);
-                cong_cons(same_sound(x, y, p.fst), ih(yr, p.snd))
+                cong_cons(same_sound(p.fst), ih(yr, p.snd))
             },
         },
     }

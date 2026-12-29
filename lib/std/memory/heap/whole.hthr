@@ -102,7 +102,7 @@ theorem hidden_same(
 
 namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
     theorem free_here(t: Tidy(count, s, live, mine), b: ℕ, none: over(s, live)(b) = None): NotAway(s, b) {
-        λ start => not_true(_, λ on => {
+        λ start => Bool::eq_false_of_not_true(λ on => {
             rw(word_of_page(b, start), over_here(s, live, b / 512, on)) in none;
             Option::none_ne_some(none.symm)
         })
@@ -117,7 +117,7 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
     ): ∀ i < whole(n.to_nat()), NotAway(s, b + 512 * i) {
         λ i low => match zero_or_more(i) {
             Inl(first) => { rw(first, at_first(b)); t.not_away(b, n, had) },
-            Inr(some) => λ start => not_true(_, λ on => {
+            Inr(some) => λ start => Bool::eq_false_of_not_true(λ on => {
                 have empty :=
                     t.fits.inner(b, n, i, over_at(s, mine, b, t.not_away(b, n, had)).trans(had), large, some, low);
                 rw(word_of_page(_, start), over_here(s, mine, _, on)) in empty;
@@ -460,7 +460,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                 match none_at_all(new.was, f.held, whole_some(m.to_nat(), f.large)) {}
             },
         };
-        have behind: 512 * count.to_nat() <= B := le_trans(_, _, _, w.begin, new.behind);
+        have behind: 512 * count.to_nat() <= B := le_trans(w.begin, new.behind);
         TookBlock {
             step: After {
                 live2: live,
@@ -745,7 +745,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                 others: λ x not => ⟨Refl(), with_other(far, B, None, x, not)⟩,
                 words: λ x not => left.besides.words(x, not).trans(came.outside.besides.words(x, not))
             },
-            now: ⟨with_here(far, B, None), w.mine_low(B, le_trans(_, _, _, w.begin, f.behind))⟩
+            now: ⟨with_here(far, B, None), w.mine_low(B, le_trans(w.begin, f.behind))⟩
         }
     }
 }

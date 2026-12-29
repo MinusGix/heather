@@ -198,8 +198,8 @@ namespace Pattern {
 
     theorem only_ten({ c: ℕ }, h: Regex::in_range(10, 10, c)): c = 10 {
         have ⟨least, most⟩ := Bool::and_true_iff.mp(h);
-        have least := le_of_leb(_, _, least);
-        have most := le_of_leb(_, _, most);
+        have least := le_of_leb(least);
+        have most := le_of_leb(most);
         by omega
     }
 

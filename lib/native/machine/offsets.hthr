@@ -233,7 +233,7 @@ namespace Offsets {
     theorem bytes_there({ start, n, all: ℕ }, there: start + n <= all): 8 * start + 8 * n <= 8 * all { by omega }
 
     // All the bytes that could ever come.
-    theorem small_space: 8 * Space::most < 2 ^ 60 { le_of_leb(_, _, Refl()) }
+    theorem small_space: 8 * Space::most < 2 ^ 60 { le_of_leb(Refl()) }
 
     // The address of the first byte behind `k` words.
     theorem at_words(

@@ -286,7 +286,7 @@ namespace HashMap<K: Hash + Compare, V> {
     {
         λ below is => {
             have less: m.table.count <= Table::remove(m.table, k).snd.count + 1 := m.table.count_remove(k);
-            Squash::recover_with(squash_map(m.tight, λ tight => Tight::less(tight, less, below, is)), le_dec(_, _))
+            Squash::recover_with(Squash::map(m.tight, λ tight => Tight::less(tight, less, below, is)), le_dec(_, _))
         }
     }
 
@@ -296,11 +296,11 @@ namespace HashMap<K: Hash + Compare, V> {
         let mut table := self.table;
         if h: table.count < Level::room(level) {
             let old := table.insert(k, v, h);
-            self := HashMap { level: level, table: table, tight: squash_map(self.tight, λ tight => Tight::more(tight, self.table.count_put(k, v, self.table.fits_put(k, h)))) };
+            self := HashMap { level: level, table: table, tight: Squash::map(self.tight, λ tight => Tight::more(tight, self.table.count_put(k, v, self.table.fits_put(k, h)))) };
             old
         } else if there: table.get(k).is_some() {
             let old := table.put(k, v, table.full_fits(k, there));
-            self := HashMap { level: level, table: table, tight: squash_map(self.tight, λ tight => Tight::more(tight, self.table.count_put(k, v, self.table.full_fits(k, there)))) };
+            self := HashMap { level: level, table: table, tight: Squash::map(self.tight, λ tight => Tight::more(tight, self.table.count_put(k, v, self.table.full_fits(k, there)))) };
             old
         } else {
             let mut larger := HashMap::grown(level, table);
@@ -350,11 +350,18 @@ namespace HashMap<K: Hash + Compare, V> {
     } {
         ⟨m.get_map(k), map_settle(m.level, Table::remove(m.table, k).snd, m.near(k)).trans(m.table.map_remove(k).right)⟩
     }
+}
 
-    fn Inserted(m: HashMap<K, V>, k: K, v: V, r: Option<V> × HashMap<K, V>) → Sort {
-        r.fst = m.to_map().get(k) ∧ r.snd.to_map() = m.to_map().insert(k, v)
-    }
+fn HashMap::Inserted.[u]<K: Hash + Compare, V: Sort(u)>(
+    m: HashMap<K, V>,
+    k: K,
+    v: V,
+    r: Option<V> × HashMap<K, V>,
+) → Sort(u) {
+    r.fst = m.to_map().get(k) ∧ r.snd.to_map() = m.to_map().insert(k, v)
+}
 
+namespace HashMap<K: Hash + Compare, V> {
     // The same after a move to the next larger table.
     theorem inserted_grown(m: HashMap<K, V>, k: K, v: V):
         Table::insert(grown(m.level, m.table), k, v, grown_room(m.level, m.table)).fst = m.to_map().get(k)
@@ -399,7 +406,7 @@ namespace HashMap<K: Hash + Compare, V> {
     // The level follows from the number of entries.
     theorem level_least({ m, n: HashMap<K, V> }, same: m.table.count = n.table.count): m.level <= n.level {
         have fits: n.table.count <= Level::room(n.level) := n.table.known.fits;
-        Squash::recover_with(squash_map(m.tight, λ tight => Tight::least(m.level, n.level, tight, by omega)), le_dec(_, _))
+        Squash::recover_with(Squash::map(m.tight, λ tight => Tight::least(m.level, n.level, tight, by omega)), le_dec(_, _))
     }
 
     // Two of them with the same entries are the same, in whatever order the entries came

@@ -252,14 +252,14 @@ namespace Weighted<V: Compare> {
         let edges := g.graph.edges.elems;
         ⟨
             λ m => {
-                let ⟨p, there, is_e⟩ := mem_map_inv(edges, g.link, e, perm_mem(perm_sym(g.perm_links), m));
+                let ⟨p, there, is_e⟩ := mem_map_inv(edges, g.link, e, Perm::mem(Perm::sym(g.perm_links), m));
                 rw(-is_e);
                 ⟨List::has_iff_mem.mpr(there), Refl()⟩
             },
             λ h => {
                 have is_e: g.link((e.a, e.b)) = e := by ground(link, h.right);
                 rw(-is_e);
-                perm_mem(g.perm_links, mem_map((e.a, e.b), edges, g.link, List::has_iff_mem.mp(h.left)))
+                Perm::mem(g.perm_links, mem_map((e.a, e.b), edges, g.link, List::has_iff_mem.mp(h.left)))
             },
         ⟩
     }

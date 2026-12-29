@@ -175,7 +175,7 @@ namespace Native {
             },
             [x, ..rest] with (ih) => match is: Nat::eq_bool(n, x.number) {
                 true => {
-                    have here: n = x.number := same_sound(_, _, is);
+                    have here: n = x.number := same_sound(is);
                     rw(here);
                     let m := x.number;
                     let ⟨f, g⟩ := if_any_is(env, m, (a + x.plus) - (b + x.minus), (b + x.minus) - (a + x.plus), rest);

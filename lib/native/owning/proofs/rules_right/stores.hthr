@@ -13,7 +13,7 @@ namespace Places {
 
     theorem same_adr(a, b: Adr, h: eq_adr(a, b)): a = b {
         have two := Bool::and_true_split(h);
-        cong_args(λ (x, y: ℕ) => Adr::mk(x, y), same_sound(_, _, two.left), same_sound(_, _, two.right))
+        cong_args(λ (x, y: ℕ) => Adr::mk(x, y), same_sound(two.left), same_sound(two.right))
     }
 
     theorem adr_self(a: Adr): eq_adr(a, a) {
@@ -414,14 +414,14 @@ namespace Places {
 
     theorem was_reg(s: State, a: ℕ, x: Name, p: Path): is_reg(a, x) → Holds(s, x, p) → Points(s.regs(a), p) {
         match x {
-            reg(r) => λ h g => { rw(-(same_sound(r, a, h))); g },
+            reg(r) => λ h g => { rw(-(same_sound(h))); g },
             root(_) => λ h => impossible_ft(h),
         }
     }
 
     theorem spot_reg(s: State, a: ℕ, x: Name, p: Path): is_reg(a, x) → Spot(s, x, p) → Points(s.regs(a), p) {
         match x {
-            reg(r) => λ h g => { rw(-(same_sound(r, a, h))); g },
+            reg(r) => λ h g => { rw(-(same_sound(h))); g },
             root(_) => λ h => impossible_ft(h),
         }
     }
@@ -1011,7 +1011,7 @@ namespace Places {
                 let e: up(k, r) = i := Option::some_inj(h);
                 {
                     rw(-e);
-                    side_false(_, _, _, leb_false(Succ(up(k, r)), k, last_over(r, k))).trans(cong_fn(λ (r: ℕ) => Name::reg(r), down_up(r, k)))
+                    side_false(_, _, _, leb_false(last_over(r, k))).trans(cong_fn(λ (r: ℕ) => Name::reg(r), down_up(r, k)))
                 }
             },
             root(j) => {
@@ -1026,8 +1026,8 @@ namespace Places {
     }
 
     theorem source_name(k, i: ℕ, x: Name, h: number(k, x) = Some(i)): source(k, up(k, i)) = Source::name(x) {
-        side_false(_, _, _, leb_false(Succ(up(k, i)), k, last_over(i, k))).trans(cong_fn(λ (x: Name) => Source::name(x), cong_fn(name(k), down_up(i, k)).trans(name_number(k, x, i, h))))
+        side_false(_, _, _, leb_false(last_over(i, k))).trans(cong_fn(λ (x: Name) => Source::name(x), cong_fn(name(k), down_up(i, k)).trans(name_number(k, x, i, h))))
     }
 
-    theorem source_own(k, j: ℕ, h: j < k): source(k, j) = Source::own(j) { side_true(_, _, _, leb_true(Succ(j), k, h)) }
+    theorem source_own(k, j: ℕ, h: j < k): source(k, j) = Source::own(j) { side_true(_, _, _, leb_true(h)) }
 }

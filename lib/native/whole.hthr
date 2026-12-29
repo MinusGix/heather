@@ -63,7 +63,7 @@ namespace Native {
     theorem list_map_append<A, B>(f: A → B, xs, ys: List<A>): (xs ++ ys).map(f) = xs.map(f) ++ ys.map(f) {
         match xs {
             [] => Refl(),
-            [x, .._] with (ih) => map_eq(λ (zs: List<B>) => [f(x), ..zs], _, _, ih),
+            [x, .._] with (ih) => cong_fn(λ (zs: List<B>) => [f(x), ..zs], ih),
         }
     }
 
@@ -76,7 +76,7 @@ namespace Native {
                         λ (start: ℕ) (bytes: List<u8>) => x86::Thread::Image::Part { start: start, use: Use::write, bytes: bytes };
                     match behind {
                         0 =>
-                            map_eq(λ (bytes: List<u8>) => [part(room_at, bytes)], _, _, only_zeros(Room::mk(w, Succ(n), args, 0).bytes())),
+                            cong_fn(λ (bytes: List<u8>) => [part(room_at, bytes)], only_zeros(Room::mk(w, Succ(n), args, 0).bytes())),
                         j + 1 =>
                             cong_args(λ (second, first: List<u8>) => [part(second_at, second), part(room_at, first)], only_zeros(Succ(j)), only_zeros(Room::mk(w, Succ(n), args, 0).bytes())),
                     }
@@ -91,7 +91,7 @@ namespace Native {
         match mode {
             system => Refl(),
             segment =>
-                map_eq(λ (bytes: List<u8>) => [x86::Thread::Image::Part { start: base, use: Use::write, bytes: bytes }], _, _, only_zeros(sz)),
+                cong_fn(λ (bytes: List<u8>) => [x86::Thread::Image::Part { start: base, use: Use::write, bytes: bytes }], only_zeros(sz)),
         }
     }
 
@@ -326,7 +326,7 @@ namespace Native {
             self: Standalone, bytes: List<u8>,
             written: self.elf() = Some(bytes),
         ): Elf::Is(bytes, self.file().image) {
-            Elf::Is(program = self.contents().separated_program(), says = Elf::separated_reads(self.contents(), bytes, written), same = map_eq(λ (ps: List<x86::Thread::Image::Part>) => Image { entry: main_start, parts: [header_part(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), main_part(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), ..ps] }, _, _, data_parts_is(self.room, self.stack, stack_base(false, self.room), stack_bytes(self.code, self.below(), self.routine()))))
+            Elf::Is(program = self.contents().separated_program(), says = Elf::separated_reads(self.contents(), bytes, written), same = cong_fn(λ (ps: List<x86::Thread::Image::Part>) => Image { entry: main_start, parts: [header_part(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), main_part(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), ..ps] }, data_parts_is(self.room, self.stack, stack_base(false, self.room), stack_bytes(self.code, self.below(), self.routine()))))
         }
 
         theorem is_pie_file(
@@ -340,7 +340,7 @@ namespace Native {
                 Elf::pie_reads(self.pie_contents(), [], bytes, written),
                 Refl(),
                 Refl(),
-                map_eq(λ (ps: List<x86::Thread::Image::Part>) => Image { entry: pie_start, parts: [header_part(true, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), main_part(true, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), ..ps] }, _, _, data_parts_is(self.room, self.stack, stack_base(true, self.room), stack_bytes(self.code, self.below(), self.routine()))),
+                cong_fn(λ (ps: List<x86::Thread::Image::Part>) => Image { entry: pie_start, parts: [header_part(true, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), main_part(true, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), ..ps] }, data_parts_is(self.room, self.stack, stack_base(true, self.room), stack_bytes(self.code, self.below(), self.routine()))),
             )
         }
 

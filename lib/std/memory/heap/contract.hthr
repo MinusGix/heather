@@ -39,7 +39,7 @@ inductive Ask {
 }
 
 // What a heap was asked on the way from `s0`, newest first.
-inductive Heard<S>(h: Heap<S>, s0: S): List<Ask> → S → Sort {
+inductive Heard.[u]<S: Sort(u)>(h: Heap<S>, s0: S): List<Ask> → S → Sort(u) {
     begins: Heard(h, s0, [], s0),
     took(log: List<Ask>, s: S, n: ℕ, after: S, before: Heard(h, s0, log, s), t: h.Took(s, n, after)): Heard(h, s0, [Ask::took(n), ..log], after),
     gave(log: List<Ask>, s: S, b: ℕ, old: List<u64>, before: Heard(h, s0, log, s), had: h.block(s, b) = Some(old)): Heard(h, s0, [Ask::gave(old.len()), ..log], h.give(s, b, old.len())),

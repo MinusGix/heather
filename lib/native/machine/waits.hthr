@@ -36,7 +36,7 @@ namespace Native {
         λ i => {
             let a := h(i);
             let b := g(i);
-            ⟨a.witness ++ b.witness, b.proof.trans(map_eq(λ (l: List<Linux::Request>) => l ++ b.witness, _, _, a.proof).trans(append_assoc(_, _, _)))⟩
+            ⟨a.witness ++ b.witness, b.proof.trans(cong_fn(λ (l: List<Linux::Request>) => l ++ b.witness, a.proof).trans(append_assoc(_, _, _)))⟩
         }
     }
 

@@ -257,10 +257,14 @@ namespace Marked<A, n: Nat> {
             },
         }
     }
+}
 
-    // `take` empties the slot in the list too, also if it was empty before.
-    fn Emptied(s: Marked<A, n>, i: ℕ, r: Option<A> × Marked<A, n>) → Sort { r.snd.list() = s.list().replace(i, None) }
+// `take` empties the slot in the list too, also if it was empty before.
+fn Marked::Emptied.[u]<A: Sort(u), n: ℕ>(s: Marked<A, n>, i: ℕ, r: Option<A> × Marked<A, n>) → Sort(u) {
+    r.snd.list() = s.list().replace(i, None)
+}
 
+namespace Marked<A, n: Nat> {
     theorem emptied(s: Marked<A, n>, i: ℕ, full: s.slots.Written(i)):
         s.Emptied(i, (Some(s.slots.get(i, full)), Marked::take_out(s, i, full).snd))
     {

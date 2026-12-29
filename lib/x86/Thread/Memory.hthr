@@ -77,13 +77,13 @@ namespace InHalf {
     }
 
     theorem range(q: Regs, la: Linear, n: ℕ, h: InHalf(la, n)): Segmentation::canonicalRange(Regs::asUser(q), la, n) {
-        map_eq(λ (b: Bool) => b && Segmentation::canonical(Regs::asUser(q), Segmentation::lastByte(la, n)), _, _, Low::canonical(Regs::asUser(q).cr4, la, h.first)).trans(Low::canonical(Regs::asUser(q).cr4, Segmentation::lastByte(la, n), h.last))
+        cong_fn(λ (b: Bool) => b && Segmentation::canonical(Regs::asUser(q), Segmentation::lastByte(la, n)), Low::canonical(Regs::asUser(q).cr4, la, h.first)).trans(Low::canonical(Regs::asUser(q).cr4, Segmentation::lastByte(la, n), h.last))
     }
 
     theorem checked(q: Regs, seg: Seg, la: Linear, n: ℕ, h: InHalf(la, n)):
         Segmentation::checked(Regs::asUser(q), seg, la, n) = Prog::ret(la)
     {
-        map_eq(λ (b: Bool) => if b { Prog::ret(la) } else { Segmentation::refuse(seg) }, _, true, range(q, la, n, h))
+        cong_fn(λ (b: Bool) => if b { Prog::ret(la) } else { Segmentation::refuse(seg) }, range(q, la, n, h))
     }
 
     theorem linear(
@@ -92,13 +92,13 @@ namespace InHalf {
         la: Linear, n: ℕ, kind: AccessKind,
         h: InHalf(la, n),
     ): Segmentation::linear(Regs::asUser(q), seg, la, n, kind) = Prog::ret(la) {
-        map_eq(λ (b: Bool) => if b { Segmentation::checked(Regs::asUser(q), seg, Segmentation::start(Regs::asUser(q), seg, la), n) } else { Segmentation::checkedData(Regs::asUser(q), seg, Segmentation::start(Regs::asUser(q), seg, la), n) }, beq(kind, AccessKind::execute) || true, true, or_true(_)).trans(map_eq(λ (a: Linear) => Segmentation::checked(Regs::asUser(q), seg, a, n), _, _, start(q, seg, zero, la)).trans(checked(q, seg, la, n, h)))
+        cong_fn(λ (b: Bool) => if b { Segmentation::checked(Regs::asUser(q), seg, Segmentation::start(Regs::asUser(q), seg, la), n) } else { Segmentation::checkedData(Regs::asUser(q), seg, Segmentation::start(Regs::asUser(q), seg, la), n) }, or_true(_)).trans(cong_fn(λ (a: Linear) => Segmentation::checked(Regs::asUser(q), seg, a, n), start(q, seg, zero, la)).trans(checked(q, seg, la, n, h)))
     }
 
     theorem no_lass(q: Regs, la: Linear, n: ℕ, kind: AccessKind, h: InHalf(la, n)):
         Segmentation::lassViolation(Regs::asUser(q), Access::ofUser(kind), la, n) = false
     {
-        map_eq(λ (b: Bool) => q.cr4.lass && true && (b || (Segmentation::lastByte(la, n).msb() || false)), la.msb(), false, Low::positive(la, h.first)).trans(map_eq(λ (b: Bool) => q.cr4.lass && true && (b || false), Segmentation::lastByte(la, n).msb(), false, Low::positive(Segmentation::lastByte(la, n), h.last)).trans(and_false(q.cr4.lass && true)))
+        cong_fn(λ (b: Bool) => q.cr4.lass && true && (b || (Segmentation::lastByte(la, n).msb() || false)), Low::positive(la, h.first)).trans(cong_fn(λ (b: Bool) => q.cr4.lass && true && (b || false), Low::positive(Segmentation::lastByte(la, n), h.last)).trans(and_false(q.cr4.lass && true)))
     }
 
     // The rest of `linearAddress`, once the segment has given `la`.
@@ -118,7 +118,7 @@ namespace InHalf {
     {
         match c {
             true =>
-                map_eq(λ (b: Bool) => Sem::raiseIf(b, Segmentation::fault(seg)).bind(λ _ => Sem::pure(la))(env, Regs::asUser(q)), _, false, no_lass(q, la, n, kind, h)),
+                cong_fn(λ (b: Bool) => Sem::raiseIf(b, Segmentation::fault(seg)).bind(λ _ => Sem::pure(la))(env, Regs::asUser(q)), no_lass(q, la, n, kind, h)),
             false => Refl(),
         }
     }
@@ -137,7 +137,7 @@ namespace InHalf {
             ss => unchecked(env, q, Seg::ss, la, n, kind, h, bne(kind, AccessKind::execute)),
             ds => unchecked(env, q, Seg::ds, la, n, kind, h, bne(kind, AccessKind::execute)),
         };
-        map_eq(λ (t: Prog<Linear>) => t.bind(λ a => Prog::ret((a, Regs::asUser(q)))).bind(λ x => rest(Regs::asUser(q), seg, la, n, kind, x.fst)(env, x.snd)), Segmentation::linear(Regs::asUser(q), seg, la, n, kind), Prog::ret(la), linear(q, seg, zero, la, n, kind, h)).trans(flat)
+        cong_fn(λ (t: Prog<Linear>) => t.bind(λ a => Prog::ret((a, Regs::asUser(q)))).bind(λ x => rest(Regs::asUser(q), seg, la, n, kind, x.fst)(env, x.snd)), linear(q, seg, zero, la, n, kind, h)).trans(flat)
     }
 
     // The rest of `linearAligned`, once `linearAddress` has given its answer.
@@ -170,8 +170,8 @@ namespace InHalf {
         let doubt :=
             if ble(n, 8) { Fault::alignmentFault } else { Sem::whenShown(if beq(la.to_nat() % 16, 0) { Choice::wideAlignmentChecked } else { Choice::vectorAlignmentChecked }, Fault::alignmentFault) };
         have ok: answered(seg, la, n, kind, Sum::inr(la))(env, Regs::asUser(q)) = Prog::ret((la, Regs::asUser(q))) :=
-            map_eq(λ (b: Bool) => Sem::when(b && true && odd, doubt).bind(λ _ => Sem::pure(la))(env, Regs::asUser(q)), q.cr0.am && false, false, and_false(q.cr0.am));
-        map_eq(λ (t: Prog<Linear × Regs>) => Sem::attempt(λ _ _ => t).bind(answered(seg, la, n, kind))(env, Regs::asUser(q)), _, Prog::ret((la, Regs::asUser(q))), address(env, q, seg, zero, la, n, kind, h)).trans(ok)
+            cong_fn(λ (b: Bool) => Sem::when(b && true && odd, doubt).bind(λ _ => Sem::pure(la))(env, Regs::asUser(q)), and_false(q.cr0.am));
+        cong_fn(λ (t: Prog<Linear × Regs>) => Sem::attempt(λ _ _ => t).bind(answered(seg, la, n, kind))(env, Regs::asUser(q)), address(env, q, seg, zero, la, n, kind, h)).trans(ok)
     }
 }
 
@@ -183,13 +183,13 @@ theorem eight_bytes(sz: Size): sz.bits() = 8 * sz.bytes() {
 
 theorem some_bytes(sz: Size): 0 < sz.bytes() {
     match sz {
-        _ => le_of_leb(1, _, Refl()),
+        _ => le_of_leb(Refl()),
     }
 }
 
 theorem few_bytes(sz: Size): sz.bytes() <= 4096 {
     match sz {
-        _ => le_of_leb(_, 4096, Refl()),
+        _ => le_of_leb(Refl()),
     }
 }
 
@@ -229,7 +229,7 @@ namespace Follows {
         };
         have first: cx.own.Permits(kind, la) :=
             eq_subst_r(λ (a: Linear) => cx.own.Permits(kind, a), Linear::plus_zero(la), each(0, some));
-        Allows(fits = fits_low(_, n, 2 ^ 47, 4096, 2 ^ 64, cx.low(kind, la, first), wide, le_of_leb(_, _, Refl())), each = each)
+        Allows(fits = fits_low(_, n, 2 ^ 47, 4096, 2 ^ 64, cx.low(kind, la, first), wide, le_of_leb(Refl())), each = each)
     }
 
     theorem in_half(
@@ -258,13 +258,13 @@ namespace Follows {
             have found: Prog::Runs(cx.own, place, Done, Fault, Physical::locate(la, n, Access::ofUser(kind)).bind(λ l => Prog::ret((l, user))), s, m) :=
                 Prog::runs_bind(λ (l: Loc) => Prog::ret((l, user)), Physical::locate(la, n, Access::ofUser(kind)), s, m, Prog::quiet_runs(own := cx.own, place := place, m := m, s, λ l e => (Undefined::some, Good(value = e, regs = w, mem = same, clean = clean)), λ e h => Refused(la = h.la, kind = h.kind, cause = h.cause, what = h.what, may = h.may, again = clean(Refl())), Physical::locate(la, n, Access::ofUser(kind)), quiet));
             have plain: Access::locate(seg, la, n, kind)(cx.env, user) = Physical::locate(la, n, Access::ofUser(kind)).bind(λ l => Prog::ret((l, user))) :=
-                map_eq(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::locatePages(x.fst, n, kind)(cx.env, x.snd)), _, Prog::ret((la, user)), InHalf::aligned(cx.env, q, seg, zero, la, n, kind, in_half(cx, kind, la, n, some, allows)));
+                cong_fn(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::locatePages(x.fst, n, kind)(cx.env, x.snd)), InHalf::aligned(cx.env, q, seg, zero, la, n, kind, in_half(cx, kind, la, n, some, allows)));
             eq_subst_r(λ (t: Prog<Loc × Regs>) => Prog::Runs(cx.own, place, Done, Fault, t, s, m), plain, found)
         })
     }
 
     theorem word_same(m, m': Bytewise, h: SameBytes(m, m'), w, n: ℕ, la: Linear): m.word(w, n, la) = m'.word(w, n, la) {
-        map_eq(λ (bs: List<Byte>) => Bits::ofBytes(w, bs), _, _, bytes_same(m, m', h, la, n))
+        cong_fn(λ (bs: List<Byte>) => Bits::ofBytes(w, bs), bytes_same(m, m', h, la, n))
     }
 
     theorem loaded(cx: Running, sz: Size, la: Linear):
@@ -293,7 +293,7 @@ namespace Follows {
         λ v p s m w same _ met => {
             let place := cx.frames.place();
             let loc := List::map(la.span(sz.bytes()), place);
-            Prog::runs_bind(λ (x: Unit) => Prog::ret((x, p)), Physical::store(cx.env.cpu, Atomicity::ordinary, StoreKind::plain, loc, x), s, m, Prog::runs_store(own := cx.own, place := place, cx.env.cpu, sz.bytes(), la, x, met(Undefined::some).fst, le_trans(_, 4096, _, few_bytes(sz), le_of_leb(4096, 2 ^ 64, Refl())), s, m, λ m' e => (Undefined::some, Good(value = Refl(), regs = working_mem(cx, v, p, w, v.mem.write(sz.bytes(), la, x)), mem = λ a => e(a).trans(map_eq(λ (old: Byte) => if blt(Bits::toNat(a - la), sz.bytes()) { x.lane(8, Bits::toNat(a - la)) } else { old }, _, _, same(a))), clean = λ e => impossible_tf(e)))))
+            Prog::runs_bind(λ (x: Unit) => Prog::ret((x, p)), Physical::store(cx.env.cpu, Atomicity::ordinary, StoreKind::plain, loc, x), s, m, Prog::runs_store(own := cx.own, place := place, cx.env.cpu, sz.bytes(), la, x, met(Undefined::some).fst, le_trans(few_bytes(sz), le_of_leb(Refl())), s, m, λ m' e => (Undefined::some, Good(value = Refl(), regs = working_mem(cx, v, p, w, v.mem.write(sz.bytes(), la, x)), mem = λ a => e(a).trans(cong_fn(λ (old: Byte) => if blt(Bits::toNat(a - la), sz.bytes()) { x.lane(8, Bits::toNat(a - la)) } else { old }, same(a))), clean = λ e => impossible_tf(e)))))
         }
     }
 

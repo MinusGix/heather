@@ -123,7 +123,7 @@ namespace Undisturbed {
         c: NextCall(n, cfg, own, run, calm, x, t, j, r),
     ): NextCall(n, cfg, own, run, calm, u, t, j, r) {
         NextCall(
-            later = le_trans(u, x, t, from, c.later),
+            later = le_trans(from, c.later),
             first = λ z k after before runs => match lt_or_ge(z, x) {
                 Inl(sooner) => safe(z, k, after, sooner, runs).snd,
                 Inr(later) => c.first(z, k, later, before, runs),

@@ -46,7 +46,7 @@ namespace Native {
     theorem run_item(w: Width, p: Bits(64), start, i: ℕ):
         element(w, element(w, p, start).start, i) = element(w, p, start + i)
     {
-        map_eq(λ (a: Linear) => Range::mk(a, bytes_of(w)), _, _, Eq::trans(Linear::plus_plus(p, bytes_of(w) * start, bytes_of(w) * i), map_eq(λ (x: ℕ) => p.add(BitVec::of_nat(x)), _, _, mul_add_distr(bytes_of(w), start, i).symm)))
+        cong_fn(λ (a: Linear) => Range::mk(a, bytes_of(w)), Eq::trans(Linear::plus_plus(p, bytes_of(w) * start, bytes_of(w) * i), cong_fn(λ (x: ℕ) => p.add(BitVec::of_nat(x)), mul_add_distr(bytes_of(w), start, i).symm)))
     }
 
     // Each item is inside of its word.
@@ -74,7 +74,7 @@ namespace Native {
         Lies::mk(
             eq_subst_r(λ (k: ℕ) => bytes_of(w) * k < 2 ^ 64, long, Offsets::later_part(_, _, _, _, run_bytes(w, there), h.small)),
             λ i low => eq_subst_r(λ (q: Range) => q.Inside(r), run_item(w, p, start, i), item_in_area(w, h, start + i, low_(i, low))),
-            λ i low => Eq::trans(map_eq(λ (q: Range) => m.word(bits(w), bytes_of(w), q.start), _, _, run_item(w, p, start, i)), Eq::trans(there_nth(w, h, start + i, low_(i, low)), items_nth(w, ws, start, n, i, eq_subst_l(λ (k: ℕ) => i < k, long, low)).symm)),
+            λ i low => Eq::trans(cong_fn(λ (q: Range) => m.word(bits(w), bytes_of(w), q.start), run_item(w, p, start, i)), Eq::trans(there_nth(w, h, start + i, low_(i, low)), items_nth(w, ws, start, n, i, eq_subst_l(λ (k: ℕ) => i < k, long, low)).symm)),
         )
     }
 
@@ -96,7 +96,7 @@ namespace Native {
         have here := buffer_right(A, who, next, n, Width::w64, ws, d, s, h, is_)(s.at, λ _ _ => Refl());
         have place: arg_value(s, word_arg(e)) = i := word_right(A, who, next, n, Width::w64, _, _, s, g, word_);
         have start: op_value(o, s) = element(w, arg_value(s, b.ptr), i.to_nat()).start :=
-            map_eq(λ (q: Range) => q.start, _, _, same_range(w, b.ptr, word_arg(e), s, i.to_nat(), map_eq(λ (x: Bits(64)) => BitVec::to_nat(x), _, _, place)));
+            cong_fn(λ (q: Range) => q.start, same_range(w, b.ptr, word_arg(e), s, i.to_nat(), cong_fn(λ (x: Bits(64)) => BitVec::to_nat(x), place)));
         ChosenRight::mk(
             ran_def(A, who, next, n, o, s, ()),
             λ at' below => {
@@ -107,7 +107,7 @@ namespace Native {
                 have count: arg_value(Mach::mk(at', s.mem), word_arg(c)) = k :=
                     word_stays(A, who, next, n, Width::w64, k, c, s, u, count_)(at', before);
                 have size: arg_value(Mach::mk(at', s.mem), word_arg(c)) = BitVec::of_nat(xs.len()) :=
-                    count.trans(BitVec::of_nat_to_nat(k).symm.trans(map_eq(λ (n: ℕ) => BitVec::of_nat(n), _, _, items_long(w, ws, i.to_nat(), k.to_nat()).symm)));
+                    count.trans(BitVec::of_nat_to_nat(k).symm.trans(cong_fn(λ (n: ℕ) => BitVec::of_nat(n), items_long(w, ws, i.to_nat(), k.to_nat()).symm)));
                 BufShows::mk(size, eq_subst_r(λ (p: Bits(64)) => Lies(w, s.mem.bytes, A.at_(who(b.area)), p, xs), first, lies_run(w, s.mem.bytes, _, _, ws, i.to_nat(), k.to_nat(), here.lies, fits)))
             },
             as_old(next, now, d, is_, old),

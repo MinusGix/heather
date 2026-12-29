@@ -145,7 +145,7 @@ namespace Screen {
             let noted :=
                 Screen { keys: terminal.keys, waiting: terminal.waiting, trouble: terminal.trouble, said: terminal.said ++ [Said::shown(t)] };
             have shown: left(show(noted)) <= terminal.left() := show_quiet(noted);
-            if t.len() <= Buffered::page { shown } else { le_trans(_, _, _, send_quiet(show(noted), t), shown) }
+            if t.len() <= Buffered::page { shown } else { le_trans(send_quiet(show(noted), t), shown) }
         }
     }
 

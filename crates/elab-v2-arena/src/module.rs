@@ -205,10 +205,41 @@ impl Module {
 }
 impl Module {
     pub fn modifier<'a>(ast: &'a s::Ast<'_>, id: s::DeclId) -> Option<&'a str> {
-        ast.syntax.iter().find_map(|item| match item {
-            s::Surface::Modifier(root, name) if *root == id => Some(ast[name.kind]),
-            _ => None,
-        })
+        ast.modifier(id)
+    }
+
+    pub fn is_test(ast: &s::Ast<'_>, id: s::DeclId) -> bool {
+        ast.is_test(id)
+    }
+
+    /// Run an elaboration step on a disposable copy of this module, merging
+    /// back diagnostics, info, holes, warnings, demand, and step counters
+    /// without publishing any declarations or tactic preludes.
+    pub(crate) fn run_isolated(&mut self, run: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        let mut sandbox = self.copy();
+        sandbox.holes = self.holes.is_some().then(Default::default);
+        sandbox.record_info = self.record_info;
+        sandbox.record_types = self.record_types;
+        sandbox.stop = self.stop.clone();
+        let result = run(&mut sandbox);
+        self.told_less.set(self.told_less.get() || sandbox.told_less.get());
+        self.asked.set(self.asked.get() || sandbox.asked.get());
+        if let (Some(dst), Some(src)) = (&mut self.holes, sandbox.holes) {
+            dst.get_mut().extend(src.into_inner());
+        }
+        self.info.get_mut().extend(sandbox.info.into_inner());
+        self.warnings.get_mut().extend(sandbox.warnings.into_inner());
+        self.remarks.get_mut().extend(sandbox.remarks.into_inner());
+        let reads = sandbox.reads.into_inner();
+        self.reads.get_mut().classes.extend(reads.classes);
+        self.reads.get_mut().tables.extend(reads.tables);
+        self.missing.merge_met(sandbox.missing);
+        if let (Some(dst), Some(src)) = (&mut self.names.demand, sandbox.names.demand) {
+            dst.merge(src);
+        }
+        self.steps = sandbox.steps;
+        self.db.get_mut().steps = sandbox.db.get_mut().steps;
+        result
     }
 
     /// The same as [Self::extend_with] for syntax that can change on the way. It
@@ -512,7 +543,13 @@ impl Module {
             let steps = (scratch.arena.levels.steps(), self.db.get_mut().steps);
             let watched = !outer && trace::watched();
             if watched { k1_arena::tally::start() }
-            let result = self.elaborate(ast, root, &mut emit, scratch);
+            let result = if Self::is_test(ast, root)
+                && (decreases::measure_for(ast, root).is_some() || ast.needs_measure(root).is_some())
+            {
+                self.run_isolated(|m| m.elaborate(ast, root, &mut |_| {}, scratch))
+            } else {
+                self.elaborate(ast, root, &mut emit, scratch)
+            };
             if watched { self.count_opened("other"); k1_arena::tally::stop() }
             if seal_body {
                 for &(id, body) in &self.interface_defs {
@@ -730,6 +767,11 @@ impl Module {
                 if !function { el.settle_statement()?; }
                 if !el.unfilled.is_empty() { el.fill_statement()?; }
                 el.a.finish_statement(module)?;
+                if matches!(item, Item::Theorem(..)) {
+                    el.settle_inferred()?;
+                    el.link_universes()?;
+                    el.a.levels.generalize()?;
+                }
                 Ok(ty)
             })?;
             if let Some((_, what)) = &mut el.naming { *what = if function { "function" } else { "theorem" }; }
@@ -934,6 +976,28 @@ impl Module {
         };
         let checked = Checked::Term(CheckedTerm { decl, univ_params });
         drop(exporting);
+        let kernel_err = |e: k::Error| {
+            let msg = if e == k::Error::Depth {
+                "K1 depth limit exceeded checking declaration"
+            } else if e == k::Error::Fuel && arena.fuel == CERTIFICATE_GAS {
+                LONG_CERTIFICATE
+            } else { REJECTED };
+            Error::kernel(e, msg).at(b.map_or(ast[t].span, |i| ast[i].span))
+        };
+        if Self::is_test(ast, root) {
+            let checking = trace::phase_of(trace::KERNEL, "declarations");
+            let result = if !before.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
+                let checked_res = self.check_with_pending(univ_params, &before, &checked, arena.fuel);
+                self.db.get_mut().rewind(cp).expect("unpublished inputs");
+                checked_res
+            } else {
+                self.db.get_mut().check_only(cp, univ_params, decl, arena.fuel)
+            };
+            drop(checking);
+            self.count_opened("declarations");
+            result.map_err(kernel_err)?;
+            return Ok(());
+        }
         let checking = trace::phase_of(trace::KERNEL, "declarations");
         let id = if !before.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
             self.publish(univ_params, &before, &checked, arena.fuel, accept)
@@ -944,14 +1008,7 @@ impl Module {
         };
         drop(checking);
         self.count_opened("declarations");
-        let id = id.map_err(|e| {
-                let msg = if e == k::Error::Depth {
-                    "K1 depth limit exceeded checking declaration"
-                } else if e == k::Error::Fuel && arena.fuel == CERTIFICATE_GAS {
-                    LONG_CERTIFICATE
-                } else { REJECTED };
-                Error::kernel(e, msg).at(b.map_or(ast[t].span, |i| ast[i].span))
-            })?;
+        let id = id.map_err(kernel_err)?;
         if let Some((raw_ty, raw_body, doms)) = opaque_parts {
             let (f_decl, eq_decl) = (|| -> k::Result<(Decl, Decl)> {
                 let db = self.db.get_mut();

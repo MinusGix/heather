@@ -125,7 +125,7 @@ theorem cong_ofnat(a, b: ℕ, h: a = b): OfNat(a) = OfNat(b) { by rw(h) }
 
 theorem cong_negsucc(a, b: ℕ, h: a = b): NegSucc(a) = NegSucc(b) { by rw(h) }
 
-theorem Int::of_nat_inj(m, n: ℕ, h: OfNat(m) = OfNat(n)): m = n { map_eq(Int::to_nat, OfNat(m), OfNat(n), h) }
+theorem Int::of_nat_inj(m, n: ℕ, h: OfNat(m) = OfNat(n)): m = n { cong_fn(Int::to_nat, h) }
 
 namespace Int {
     theorem neg_neg_of_nat(n: ℕ): -Int::neg_of_nat(n) = OfNat(n) {

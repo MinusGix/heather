@@ -52,7 +52,7 @@ theorem EGraph::exact_agree(possible: ℕ → Sort, x, y: Option<ℕ>):
             None =>
                 λ (l: EgMinimumPrice(possible, Some(a)), r: EgMinimumPrice(possible, None)) => false_elim(r(a, l.fst)),
             Some(b) =>
-                λ (l: EgMinimumPrice(possible, Some(a)), r: EgMinimumPrice(possible, Some(b))) => cong_fn(λ (v: ℕ) => Some(v), le_antisym(a, b, l.snd(b, r.fst), r.snd(a, l.fst))),
+                λ (l: EgMinimumPrice(possible, Some(a)), r: EgMinimumPrice(possible, Some(b))) => cong_fn(λ (v: ℕ) => Some(v), le_antisym(l.snd(b, r.fst), r.snd(a, l.fst))),
         },
     }
 }

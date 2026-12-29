@@ -490,7 +490,7 @@ namespace Native::Optimize {
                                     None => λ h => false_elim(h),
                                     Some(z) => λ _ q => q.trans(cong_fn(Some::<Value>, i(z, q))),
                                 };
-                                on(_, Table::get_has(g, n, le_of_leb(Succ(n), g.size, q)), Refl())
+                                on(_, Table::get_has(g, n, le_of_leb(q)), Refl())
                             },
                             (),
                         ),
@@ -670,9 +670,9 @@ namespace Native::Optimize {
                                 false => λ _ _ => (),
                                 true => λ q was => match Bool::or_true_split(q) {
                                     Inl(e) =>
-                                        Eq::trans(was, cong_fn(Some::<Value>, gives_(_, cong_fn(h.get(), same_sound(m, k, e)).trans(f.fst)))),
+                                        Eq::trans(was, cong_fn(Some::<Value>, gives_(_, cong_fn(h.get(), same_sound(e)).trans(f.fst)))),
                                     Inr(e) =>
-                                        b.fst.trans(cong_fn(Some::<Value>, gives_(_, cong_fn(h.get(), same_sound(m, n, e)).trans(more(n, _, b.fst))))),
+                                        b.fst.trans(cong_fn(Some::<Value>, gives_(_, cong_fn(h.get(), same_sound(e)).trans(more(n, _, b.fst))))),
                                 },
                             };
                             on(_, Refl())

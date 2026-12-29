@@ -806,9 +806,9 @@ namespace Mirrors {
         };
         have rest: (r: Result<α>) → r.then(λ a s => f(a)(s)).plain() = go(r.plain()) := λ r => match r {
             Result::mk(a, s, ns) =>
-                Result::plain_after(ns, f(a)(s)).trans(map_eq(λ (b: Outcome<β>) => Outcome(value = b.value, view = b.view, needs = ns ++ b.needs), _, _, k(a).at(s))),
+                Result::plain_after(ns, f(a)(s)).trans(cong_fn(λ (b: Outcome<β>) => Outcome(value = b.value, view = b.view, needs = ns ++ b.needs), k(a).at(s))),
         };
-        Mirrors(at = λ s => rest(x(s)).trans(map_eq(go, _, _, h.at(s))))
+        Mirrors(at = λ s => rest(x(s)).trans(cong_fn(go, h.at(s))))
     }
 
     theorem flags: Mirrors(_, Eager::flags, Act::flags) {
@@ -1040,7 +1040,7 @@ namespace Mirrors {
         Mirrors(at = λ s => match s {
             State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) => match x {
                 Some(x) =>
-                    map_eq(λ (y: Ymm) => Outcome(value = Ymm::part(w, y), view = State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept).view(), needs = Act::known(w.known())), _, _, VecState::get_of(vec, x)),
+                    cong_fn(λ (y: Ymm) => Outcome(value = Ymm::part(w, y), view = State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept).view(), needs = Act::known(w.known())), VecState::get_of(vec, x)),
                 None => Refl(),
             },
         })
@@ -1056,7 +1056,7 @@ namespace Mirrors {
                 Some(x) => {
                     let now :=
                         λ (z: Vecs) => Outcome(value = (), view = State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept).view() with { vec = z }, needs = Act::known(l.known()));
-                    map_eq(now, _, _, VecState::set_of(vec, x, Ymm::written(e, l, vec.get(x), y)).trans(map_eq(λ (old: Ymm) => vec.vecs().set(x, Ymm::written(e, l, old, y)), _, _, VecState::get_of(vec, x))))
+                    cong_fn(now, VecState::set_of(vec, x, Ymm::written(e, l, vec.get(x), y)).trans(cong_fn(λ (old: Ymm) => vec.vecs().set(x, Ymm::written(e, l, old, y)), VecState::get_of(vec, x))))
                 },
                 None => Refl(),
             },

@@ -6,7 +6,7 @@ fn Exp::prod_term(a, b: Rat, n: ℕ) → Rat {
 }
 
 fn Series::drop(s: Series, j: ℕ) → Series {
-    Series::mk(s.term(j), λ (k: ℕ) => s.ratio(k + j), s.start, λ (k: ℕ, h: s.start <= k) => s.small(k + j, le_trans(s.start, k, k + j, h, le_add_l(k, j))))
+    Series::mk(s.term(j), λ (k: ℕ) => s.ratio(k + j), s.start, λ (k: ℕ, h: s.start <= k) => s.small(k + j, le_trans(h, le_add_l(k, j))))
 }
 
 theorem Series::drop_term(s: Series, j, n: ℕ): s.drop(j).term(n) ≈ s.term(n + j) {

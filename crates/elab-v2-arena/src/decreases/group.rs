@@ -480,6 +480,7 @@ impl Module {
                 "{} call each other, and what they give back is in different universes. That isn't supported yet", listed(names.iter().map(String::as_str)))))?;
             group.members.push(member);
         }
+        if theorem { self.stating(|| arena.levels.generalize())?; }
 
         // Then the bodies, each with a callback for all of them.
         let ops = operations(self);

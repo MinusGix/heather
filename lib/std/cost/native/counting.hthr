@@ -289,7 +289,7 @@ namespace Native {
             Some(y) => λ h => {
                 let ⟨is, one⟩ := if_some_is(_, _, x, h);
                 rw(Option::some_inj(one)) in is;
-                ⟨one, same_sound(_, _, is)⟩
+                ⟨one, same_sound(is)⟩
             },
         }
     }
@@ -312,7 +312,7 @@ namespace Native {
                 0 => by omega,
                 f + 1 => {
                     have back: m <= n - Succ(Succ(f)) := by omega;
-                    lt_of_le_lt(_, _, _, Nat::div_mono(_, back), Nat::div_sub_lt(by omega, by omega))
+                    lt_of_le_lt(Nat::div_mono(_, back), Nat::div_sub_lt(by omega, by omega))
                 },
             },
         }

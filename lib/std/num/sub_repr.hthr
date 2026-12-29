@@ -3,8 +3,6 @@ import std::core::logic;
 
 theorem sym<A>(x, y: A, h: x = y): y = x { by rw(h) }
 
-theorem map_eq<A, B>(f: A → B, a, b: A, h: a = b): f(a) = f(b) { by rw(h) }
-
 // Fits is an explicit family parameter to the dictionary.
 struct SubRepr<C, M>(f: C → M, fits: M → Sort) {
     self_fit: ∀ x: C, fits(f(x)),
@@ -20,7 +18,7 @@ theorem of_model_to_model<C, M>(
 }
 
 theorem eq_iff_model<C, M>(f: C → M, fits: M → Sort, r: SubRepr<C, M>(f, fits), a, b: C): (a = b) ↔ f(a) = f(b) {
-    ⟨map_eq(f, a, b), r.inj(a, b)⟩
+    ⟨λ e => cong_fn(f, e), r.inj(a, b)⟩
 }
 
 theorem trans<A>(x, y, z: A, h: x = y, g: y = z): x = z { rw(-g); h }

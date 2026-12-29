@@ -58,9 +58,9 @@ namespace Native {
         low: Low(la), small: Succ(n) <= 2 ^ 31,
         end: Low(after_bytes(la, n)),
     ): BitVec::to_nat(la) + n < 2 ^ 47 {
-        have few: n < 2 ^ 64 := far_below(n, _, _, small, le_of_leb(2 ^ 31, 2 ^ 64, Refl()));
+        have few: n < 2 ^ 64 := far_below(n, _, _, small, le_of_leb(Refl()));
         have sum: BitVec::to_nat(after_bytes(la, n)) = BitVec::to_nat(la) + n :=
-            BitVec::to_nat_add_mod(la, BitVec::of_nat(n)).trans(map_eq(λ (m: ℕ) => (BitVec::to_nat(la) + m) % 2 ^ 64, _, _, BitVec::to_nat_of_nat(64, n, few)).trans(mod_of_lt(_, _, sum_below(_, n, _, _, _, low, small, le_of_leb(2 ^ 47 + 2 ^ 31, 2 ^ 64, Refl())))));
+            BitVec::to_nat_add_mod(la, BitVec::of_nat(n)).trans(cong_fn(λ (m: ℕ) => (BitVec::to_nat(la) + m) % 2 ^ 64, BitVec::to_nat_of_nat(64, n, few)).trans(mod_of_lt(_, _, sum_below(_, n, _, _, _, low, small, le_of_leb(Refl())))));
         eq_subst_r(λ (k: ℕ) => k < 2 ^ 47, sum, end)
     }
 
@@ -78,7 +78,7 @@ namespace Native {
         Compiles::mk(TablesFirst::mk((given_bytes(all.given) ++ bytes_of_lines(jumps_in(true, all))) ++ codes(all.placed), append_assoc(_, _, _)), λ f found none vs r goes own base sound h => {
             have low: Low(base) := low_before(own, sound, base, code_of_in(true, all), h.there, h.low);
             have there: Elf::Loaded(own, base, code_of_in(true, all)) :=
-                Elf::Loaded::mk(h.offers, h.there, ends_low(base, _, low, le_of_leb(_, _, more.fst), eq_subst_r(λ (n: ℕ) => Low(after_bytes(base, n)), Elf::length_same(code_of_in(true, all)), h.low)));
+                Elf::Loaded::mk(h.offers, h.there, ends_low(base, _, low, le_of_leb(more.fst), eq_subst_r(λ (n: ℕ) => Low(after_bytes(base, n)), Elf::length_same(code_of_in(true, all)), h.low)));
             answers_there(own, base, base, o, parts, file_answers_inline(own, base, all, FileFits::mk(rules, each, t.fst, more.snd), there), f, found, none, vs, r, goes)
         })
     }

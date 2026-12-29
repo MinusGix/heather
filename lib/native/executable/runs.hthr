@@ -290,7 +290,7 @@ namespace Elf {
                 let two := both(_, _, h);
                 match in_ {
                     Inl(same_) =>
-                        eq_subst_l(λ (f: Named) => f.start <= room, same_, le_trans(_, _, _, first_of(g.start, g.size), le_of_leb(_, _, both(_, _, two.fst).snd))),
+                        eq_subst_l(λ (f: Named) => f.start <= room, same_, le_trans(first_of(g.start, g.size), le_of_leb(both(_, _, two.fst).snd))),
                     Inr(later) => ih(two.snd, f, later),
                 }
             },
@@ -315,12 +315,12 @@ namespace Elf {
         let pl := extended_place(i.base, i.rodata, z, z);
         let addr := extended_address(i.base, λ _ => i.base, extended_global_symbols(spec));
         have ro_sym: sym_addr(obj, pl, addr, 2) = Some(i.rodata) :=
-            map_eq(Some, _, _, Linear::plus_zero(i.rodata));
+            cong_fn(Some, Linear::plus_zero(i.rodata));
         let l :=
             linked_there_extended(written, no_data, no_bss, no_ext, i.sound, i.base, i.rodata, i.live, i.patched(sym_addr(obj, pl, addr), ro_sym), i.there, i.rodata_sec, i.aligned, i.rodata_aligned, i.apart);
         have sym_in: Mem(symbol_of(e), obj.symbols) :=
             Mem::append.mpr(Inl(mem_map(e, spec.fs, symbol_of, in_)));
-        same_claim(λ (a: Linear) => Called(i.own, spec.rodata, i.rodata, a, facts, A, f, n, tested, stack), Eq::trans(map_eq(addr, _, _, named.symm), l.symbols(symbol_of(e), sym_in)), shared(i.own, _, l))
+        same_claim(λ (a: Linear) => Called(i.own, spec.rodata, i.rodata, a, facts, A, f, n, tested, stack), Eq::trans(cong_fn(addr, named.symm), l.symbols(symbol_of(e), sym_in)), shared(i.own, _, l))
     }
 
     // **A program that calls a function of an extended object file does what the function does.**

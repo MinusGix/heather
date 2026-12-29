@@ -103,11 +103,11 @@ namespace BitString {
     }
 
     theorem sum_nested(x, disp, s, d: Bits(64)): x + (disp + (s + d)) = (x + (disp + s)) + d {
-        Eq::trans(map_eq(λ (y: Bits(64)) => x + y, _, _, BitVec::add_assoc(disp, s, d).symm), BitVec::add_assoc(x, disp + s, d))
+        Eq::trans(cong_fn(λ (y: Bits(64)) => x + y, BitVec::add_assoc(disp, s, d).symm), BitVec::add_assoc(x, disp + s, d))
     }
 
     theorem further_sum(x, disp, s, d: Bits(64)): Act::moved(x, disp + (s + d)) = Act::moved(x, disp + s) + d {
-        Eq::trans(Follows::moved_sum(x, disp + (s + d)), sum_nested(x, disp, s, d).trans(map_eq(λ (y: Bits(64)) => y + d, _, _, Follows::moved_sum(x, disp + s))))
+        Eq::trans(Follows::moved_sum(x, disp + (s + d)), sum_nested(x, disp, s, d).trans(cong_fn(λ (y: Bits(64)) => y + d, Follows::moved_sum(x, disp + s))))
     }
 
     theorem byte_offset(
@@ -121,7 +121,7 @@ namespace BitString {
             true => match size {
                 b64 => {
                     let o := Act::origin(origin)(v);
-                    map_eq(λ (x: Bits(64)) => Outcome(value = x, view = o.view, needs = o.needs ++ []), _, _, map_eq(λ (s: Bits(64)) => Act::moved(o.value, disp + s), _, _, split(sz, k)).trans(further_sum(o.value, disp, k.sshiftRight(3) & Bits::ofNat(64, sz.bytes()).neg(), inside(sz, k))))
+                    cong_fn(λ (x: Bits(64)) => Outcome(value = x, view = o.view, needs = o.needs ++ []), cong_fn(λ (s: Bits(64)) => Act::moved(o.value, disp + s), split(sz, k)).trans(further_sum(o.value, disp, k.sshiftRight(3) & Bits::ofNat(64, sz.bytes()).neg(), inside(sz, k))))
                 },
                 _ => false_elim(met.fst),
             },
@@ -144,11 +144,11 @@ namespace BitString {
     theorem low_small(k: Bits(64)): low(k) < 8 { mod_lt(k.to_nat(), 8, by omega) }
 
     theorem in_word(sz: Size, k: Bits(64)): inside(sz, k).to_nat() < sz.bytes() {
-        le_of_leb(_, _, inside_small(sz, k))
+        le_of_leb(inside_small(sz, k))
     }
 
     theorem further_at(la: Linear, sz: Size, k: Bits(64)): la + inside(sz, k) = la + bv(inside(sz, k).to_nat(), 64) {
-        map_eq(λ (x: Bits(64)) => la + x, _, _, BitVec::of_nat_to_nat(inside(sz, k)))
+        cong_fn(λ (x: Bits(64)) => la + x, BitVec::of_nat_to_nat(inside(sz, k)))
     }
 
     // The bit in its byte is the bit in its word.
@@ -184,7 +184,7 @@ namespace BitString {
         have bits: byte.bit(low(k)) = word.bit(8 * j + low(k)) :=
             Bytewise::byte_bit(m, sz.bits(), n, la, eight_bytes(sz), j, low(k), in_word(sz, k), low_small(k));
         have here: m.write(1, at, BtOp::apply(byte, low(k), op))(a) = m.write(n, la, BtOp::apply(word, 8 * j + low(k), op))(a) :=
-            Eq::trans(map_eq(λ (x: Bits(8)) => m.write(1, at, x, a), _, _, apply_next(op, byte, low(k)).trans(map_eq(λ b => byte.setBit(low(k), next(op, b)), _, _, bits))), Eq::trans(Bytewise::byte_set(m, sz.bits(), n, la, eight_bytes(sz), le_trans(n, 4096, 2 ^ 64, few_bytes(sz), le_of_leb(4096, 2 ^ 64, Refl())), j, low(k), in_word(sz, k), low_small(k), next(op, word.bit(8 * j + low(k))), a), map_eq(λ (x: Bits(sz.bits())) => m.write(n, la, x, a), _, _, apply_next(op, word, 8 * j + low(k)))));
+            Eq::trans(cong_fn(λ (x: Bits(8)) => m.write(1, at, x, a), apply_next(op, byte, low(k)).trans(cong_fn(λ b => byte.setBit(low(k), next(op, b)), bits))), Eq::trans(Bytewise::byte_set(m, sz.bits(), n, la, eight_bytes(sz), le_trans(few_bytes(sz), le_of_leb(Refl())), j, low(k), in_word(sz, k), low_small(k), next(op, word.bit(8 * j + low(k))), a), cong_fn(λ (x: Bits(sz.bits())) => m.write(n, la, x, a), apply_next(op, word, 8 * j + low(k)))));
         eq_subst_r(λ (b: Linear) => m.write(1, b, BtOp::apply(m.word(8, 1, b), low(k), op))(a) = m.write(n, la, BtOp::apply(word, place(sz, k), op))(a), further_at(la, sz, k), eq_subst_r(λ (i: ℕ) => m.write(1, at, BtOp::apply(byte, low(k), op))(a) = m.write(n, la, BtOp::apply(word, i, op))(a), place_split(sz, k), here))
     }
 
@@ -258,7 +258,7 @@ namespace Follows {
             have at: Act::address(BitString::word(Size::b8, k, a))(v) = BitString::further(o, BitString::inside(sz, k)) :=
                 BitString::byte_address(sz, k, a, v, parts.fst);
             have as_byte: Act::asked(Ask::bitAt(Size::b8, a), k)(v) = BitString::readAt(Size::b8, k, BitString::further(o, BitString::inside(sz, k))) :=
-                map_eq(BitString::readAt(Size::b8, k), _, _, at);
+                cong_fn(BitString::readAt(Size::b8, k), at);
             have needs': Meets(cx.own, BitString::readAt(Size::b8, k, BitString::further(o, BitString::inside(sz, k))).needs) :=
                 each_nil(_, each_join(o.needs, _, parts.fst, (BitString::reads_part(sz, k, o.value, parts.snd.fst), ())));
             Prog::runs_mono(own := cx.own, λ z s' m' g => (Undefined::some, relabel(BitString::readAt(Size::b8, k, BitString::further(o, BitString::inside(sz, k))), BitString::readAt(sz, k, o), BitString::same_bit(sz, k, o.view.mem, o.value), Refl(), eq_subst_r(λ (x: Outcome<Bool>) => Good<_>(cx, false, x, z, s', m'), as_byte, g.snd))), λ e s' m' g => g, _, s, m, read_at(cx := cx, Size::b8, a, k)(v, p, s, m, w, same, clean, λ _ => eq_subst_r(λ (x: Outcome<Bool>) => Meets(cx.own, x.needs), as_byte.symm, needs')))
@@ -312,9 +312,9 @@ namespace Follows {
             let part := λ (u: Undefined) => BitString::changeAt(op, Size::b8, k, u.flags, o');
             let whole := λ (u: Undefined) => BitString::changeAt(op, sz, k, u.flags, o);
             have as_byte: (u: Undefined) → Act::told(u, Tell::bitChange(op, Size::b8, a), k)(v) = part(u) :=
-                λ u => map_eq(BitString::changeAt(op, Size::b8, k, u.flags), _, _, at);
+                λ u => cong_fn(BitString::changeAt(op, Size::b8, k, u.flags), at);
             have flags: (u: Undefined) → part(u).view.flags = whole(u).view.flags :=
-                λ u => map_eq(λ b => Act::bitTested(u.flags, b, o.view.flags), _, _, BitString::same_bit(sz, k, o.view.mem, o.value));
+                λ u => cong_fn(λ b => Act::bitTested(u.flags, b, o.view.flags), BitString::same_bit(sz, k, o.view.mem, o.value));
             have needs': Meets(cx.own, part(Undefined::some).needs) :=
                 each_nil(_, each_join(o.needs, _, parts.fst, (BitString::reads_part(sz, k, o.value, parts.snd.fst), (BitString::writes_part(sz, k, o.value, parts.snd.snd.fst), ()))));
             Prog::runs_mono(
@@ -331,7 +331,7 @@ namespace Follows {
                 _,
                 s,
                 m,
-                change_at(cx := cx, op, Size::b8, a, k, v, λ u => eq_subst_r(λ (f: Flags) => Persists(cx, f), Eq::trans(flags(u), map_eq(λ (x: Outcome<Unit>) => x.view.flags, _, _, as_byte(u)).symm), keeps(u)))(p, s, m, w, same, clean, λ u => eq_subst_r(λ (x: Outcome<Unit>) => Meets(cx.own, x.needs), as_byte(u).symm, needs')),
+                change_at(cx := cx, op, Size::b8, a, k, v, λ u => eq_subst_r(λ (f: Flags) => Persists(cx, f), Eq::trans(flags(u), cong_fn(λ (x: Outcome<Unit>) => x.view.flags, as_byte(u)).symm), keeps(u)))(p, s, m, w, same, clean, λ u => eq_subst_r(λ (x: Outcome<Unit>) => Meets(cx.own, x.needs), as_byte(u).symm, needs')),
             )
         }
     }

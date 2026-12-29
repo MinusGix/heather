@@ -616,8 +616,8 @@ theorem step_valid(db: NatMap<CAtom>, e: ℕ → Int, h: DBHolds(db, e), s: CSte
                     read_c_dvd(e, j, db(j), h(j)),
                     λ (b: ℕ × CPoly, hb: holds_c_dvd(e, b)) => step_guard(e, Bool::and(Nat::eq_bool(a.fst, Succ(dm)), Nat::eq_bool(b.fst, Succ(dm))), Some((out, CDvd(Succ(dm), comb(k, a.snd, l, b.snd)))), λ (g: Bool::and(Nat::eq_bool(a.fst, Succ(dm)), Nat::eq_bool(b.fst, Succ(dm)))) => {
                         let t := split_both(Nat::eq_bool(a.fst, Succ(dm)), Nat::eq_bool(b.fst, Succ(dm)), g);
-                        let u := cast_dvd(a.fst, Succ(dm), a.snd, e, ha, same_sound(a.fst, Succ(dm), t.fst));
-                        let v := cast_dvd(b.fst, Succ(dm), b.snd, e, hb, same_sound(b.fst, Succ(dm), t.snd));
+                        let u := cast_dvd(a.fst, Succ(dm), a.snd, e, ha, same_sound(t.fst));
+                        let v := cast_dvd(b.fst, Succ(dm), b.snd, e, hb, same_sound(t.snd));
                         combine_dvd(dm, a.snd, b.snd, k, l, e, u, v)
                     }),
                 ),
@@ -680,7 +680,7 @@ theorem step_valid(db: NatMap<CAtom>, e: ℕ → Int, h: DBHolds(db, e), s: CSte
                 read_c_dvd(e, i, db(i), h(i)),
                 λ (a: ℕ × CPoly, ha: holds_c_dvd(e, a)) => step_guard(e, Nat::eq_bool(times(Succ(dm), q), a.fst), Some((out, CDvd(Succ(dm), a.snd))), λ (g: Nat::eq_bool(times(Succ(dm), q), a.fst)) => {
                     let n := times(Succ(dm), q);
-                    shrink_dvd(dm, q, a.snd, e, cast_dvd(a.fst, n, a.snd, e, ha, same_sound(n, a.fst, g)))
+                    shrink_dvd(dm, q, a.snd, e, cast_dvd(a.fst, n, a.snd, e, ha, same_sound(g)))
                 }),
             ),
         ),

@@ -123,6 +123,17 @@ namespace FinMap<K: Compare, V> {
         of(m.entries.filter(λ e => p(e.fst, e.snd)))
     }
 
+    priv theorem lookup_key_mem(xs: List<K × V>, k: K, w: V, h: xs.lookup(k) = Some(w)): k ∈ xs.keys() {
+        match xs generalizing (h) {
+            [] => Option::none_ne_some(h),
+            [(k0, v0), ..t] with (ih) => if eq: k = k0 {
+                Inl(eq)
+            } else {
+                Inr(ih(by ground(eq, h, List::lookup, K.eq_bit(k, k0))))
+            },
+        }
+    }
+
     priv theorem lookup_filter_entries(xs: List<K × V>, p: K → V → Bool, a: K, ord: Increasing(xs.keys())):
         xs.filter(λ e => p(e.fst, e.snd)).lookup(a) = xs.lookup(a).bind(λ v => if p(a, v) { Some(v) } else { None })
     {
@@ -132,7 +143,7 @@ namespace FinMap<K: Compare, V> {
                 have rest_none: t.lookup(k) = None := match h: t.lookup(k) {
                     None => Refl(),
                     Some(w) => {
-                        have mem_k: k ∈ t.keys() := mem_map((k, w), t, λ e => e.fst, List::mem_of_lookup(t, k, w, h));
+                        have mem_k: k ∈ t.keys() := lookup_key_mem(t, k, w, h);
                         false_elim(K.lt_irrefl(k, ord.fst(k, mem_k)))
                     },
                 };

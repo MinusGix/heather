@@ -89,8 +89,8 @@ namespace Every {
         Native::Table::mk(SkewList::mk(
             t.size,
             in_spine(t.spine, b),
-            squash_map(t.valid, λ h => in_spine_valid(t.spine, b).trans(h)),
-            squash_map(t.size_ok, λ h => in_spine_len(t.spine, b).trans(h)),
+            Squash::map(t.valid, λ h => in_spine_valid(t.spine, b).trans(h)),
+            Squash::map(t.size_ok, λ h => in_spine_len(t.spine, b).trans(h)),
         ))
     }
 

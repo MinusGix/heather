@@ -10,7 +10,6 @@
 // zero unfinished proofs.
 import std::core;
 import std::core::bool;
-import std::core::loop::{ map_eq };
 import std::core::option;
 import std::num;
 import std::num::nat;
@@ -179,14 +178,14 @@ namespace Elf {
     {
         match w {
             0 => λ bs v rest h => {
-                have r_eq: bs = rest := map_eq(λ (p: ℕ × List<u8>) => p.snd, _, _, Option::some_inj(h));
+                have r_eq: bs = rest := cong_fn(λ (p: ℕ × List<u8>) => p.snd, Option::some_inj(h));
                 r_eq.symm.trans(drop_zero(bs).symm)
             },
             k + 1 with (ih) => λ bs v rest h => match bs {
                 [] => Option::none_ne_some(h),
                 [_, ..tail] => {
                     let ⟨x, h_tail, h_some⟩ := Option::bind_split(_, _, _, h);
-                    have r_eq: x.snd = rest := map_eq(λ (p: ℕ × List<u8>) => p.snd, _, _, Option::some_inj(h_some));
+                    have r_eq: x.snd = rest := cong_fn(λ (p: ℕ × List<u8>) => p.snd, Option::some_inj(h_some));
                     ih(tail, x.fst, rest, by rw(-r_eq, h_tail))
                 },
             },
@@ -202,17 +201,17 @@ namespace Elf {
     {
         match widths {
             [] => λ bs row rest h => {
-                have r_eq: bs = rest := map_eq(λ (p: Unit × List<u8>) => p.snd, _, _, Option::some_inj(h));
+                have r_eq: bs = rest := cong_fn(λ (p: Unit × List<u8>) => p.snd, Option::some_inj(h));
                 r_eq.symm.trans(drop_zero(bs).symm)
             },
             [w, ..ws] with (ih) => λ bs row rest h => {
                 let ⟨x, h_head, h_after⟩ := Option::bind_split(_, _, _, h);
                 let ⟨y, h_tail, h_some⟩ := Option::bind_split(_, _, _, h_after);
                 have r_eq: y.snd = rest :=
-                    map_eq(λ (p: Bytes::Row([w, ..ws]) × List<u8>) => p.snd, _, _, Option::some_inj(h_some));
+                    cong_fn(λ (p: Bytes::Row([w, ..ws]) × List<u8>) => p.snd, Option::some_inj(h_some));
                 have d1: x.snd = bs.drop(w) := read_le_rest(w)(bs, x.fst, x.snd, h_head);
                 have d2: rest = x.snd.drop(Bytes::total(ws)) := ih(x.snd, y.fst, rest, by rw(-r_eq, h_tail));
-                d2.trans(map_eq(λ (xs: List<u8>) => xs.drop(Bytes::total(ws)), _, _, d1)).trans(drop_add(w)(Bytes::total(ws), bs).symm)
+                d2.trans(cong_fn(λ (xs: List<u8>) => xs.drop(Bytes::total(ws)), d1)).trans(drop_add(w)(Bytes::total(ws), bs).symm)
             },
         }
     }
@@ -246,8 +245,8 @@ namespace Elf {
                 None => Refl(),
                 Some(parsed) => {
                     have step: Elf::Raw::read_strided_rows(widths, 0, k)(parsed.snd.drop(0)) = Bytes::read_rows(widths, k)(parsed.snd) :=
-                        map_eq(Elf::Raw::read_strided_rows(widths, 0, k), _, _, drop_zero(parsed.snd)).trans(ih(parsed.snd));
-                    map_eq(λ (o: Option<List<Bytes::Row(widths)>>) => Option::bind(o, λ rest => Some([parsed.fst, ..rest])), _, _, step)
+                        cong_fn(Elf::Raw::read_strided_rows(widths, 0, k), drop_zero(parsed.snd)).trans(ih(parsed.snd));
+                    cong_fn(λ (o: Option<List<Bytes::Row(widths)>>) => Option::bind(o, λ rest => Some([parsed.fst, ..rest])), step)
                 },
             },
         }
@@ -393,9 +392,9 @@ namespace Elf {
         let ⟨b, hb, e⟩ := Option::bind_split(_, _, _, k);
         have da: a.snd = bs.drop(w) := read_le_rest(w)(bs, a.fst, a.snd, ha);
         have eq_pair: ((a.fst, b.fst), b.snd) = (row, rest) := Option::some_inj(e);
-        have eq_row: (a.fst, b.fst) = row := map_eq(λ (p: Bytes::Row([w, ..ws]) × List<u8>) => p.fst, _, _, eq_pair);
-        have eq_rest: b.snd = rest := map_eq(λ (p: Bytes::Row([w, ..ws]) × List<u8>) => p.snd, _, _, eq_pair);
-        have eq_snd: b.fst = row.snd := map_eq(λ (r: Bytes::Row([w, ..ws])) => r.snd, _, _, eq_row);
+        have eq_row: (a.fst, b.fst) = row := cong_fn(λ (p: Bytes::Row([w, ..ws]) × List<u8>) => p.fst, eq_pair);
+        have eq_rest: b.snd = rest := cong_fn(λ (p: Bytes::Row([w, ..ws]) × List<u8>) => p.snd, eq_pair);
+        have eq_snd: b.fst = row.snd := cong_fn(λ (r: Bytes::Row([w, ..ws])) => r.snd, eq_row);
         have eq_b: b = (row.snd, rest) := {
             have eta: (b.fst, b.snd) = b := match b {
                 (_, _) => Refl(),
@@ -417,8 +416,8 @@ namespace Elf {
         let ⟨a, ha, k⟩ := Option::bind_split(_, _, _, h);
         let ⟨b, _, e⟩ := Option::bind_split(_, _, _, k);
         have eq_row: (a.fst, b.fst) = row :=
-            map_eq(λ (p: Bytes::Row([w, ..ws]) × List<u8>) => p.fst, _, _, Option::some_inj(e));
-        have eq_fst: a.fst = row.fst := map_eq(λ (r: Bytes::Row([w, ..ws])) => r.fst, _, _, eq_row);
+            cong_fn(λ (p: Bytes::Row([w, ..ws]) × List<u8>) => p.fst, Option::some_inj(e));
+        have eq_fst: a.fst = row.fst := cong_fn(λ (r: Bytes::Row([w, ..ws])) => r.fst, eq_row);
         have eta: (a.fst, a.snd) = a := match a {
             (_, _) => Refl(),
         };
@@ -502,7 +501,7 @@ namespace Elf {
             → parts.len() = rows.len()
     {
         match rows {
-            [] => λ _ parts h => map_eq(List::len<Part>, _, _, Option::some_inj(h).symm),
+            [] => λ _ parts h => cong_fn(List::len<Part>, Option::some_inj(h).symm),
             [row, ..rest] with (ih) => λ end parts h => {
                 rw(read_parts) in h;
                 match Nat::eq_bool(row.snd.fst, SHT_NOBITS) {
@@ -510,14 +509,14 @@ namespace Elf {
                         let ⟨p, _, h1⟩ := Option::bind_split(_, _, _, h);
                         let ⟨ps, hps, hs⟩ := Option::bind_split(_, _, _, h1);
                         have eq: [p, ..ps] = parts := Option::some_inj(hs);
-                        map_eq(List::len<Part>, _, _, eq.symm).trans(map_eq(λ (k: ℕ) => Succ(k), _, _, ih(end, ps, hps)))
+                        cong_fn(List::len<Part>, eq.symm).trans(cong_fn(λ (k: ℕ) => Succ(k), ih(end, ps, hps)))
                     },
                     false => {
                         let g := Option::bind_guard_some(_, _, parts, h);
                         let ⟨p, _, h1⟩ := Option::bind_split(_, _, _, g.right);
                         let ⟨ps, hps, hs⟩ := Option::bind_split(_, _, _, h1);
                         have eq: [p, ..ps] = parts := Option::some_inj(hs);
-                        map_eq(List::len<Part>, _, _, eq.symm).trans(map_eq(λ (k: ℕ) => Succ(k), _, _, ih(_, ps, hps)))
+                        cong_fn(List::len<Part>, eq.symm).trans(cong_fn(λ (k: ℕ) => Succ(k), ih(_, ps, hps)))
                     },
                 }
             },
@@ -552,8 +551,8 @@ namespace Elf {
                 have b6 := Bool::and_true_split(b5.right);
                 have b7 := Bool::and_true_split(b6.right);
                 have b8 := Bool::and_true_split(b7.right);
-                have t0: sh_type = 0 := same_sound(sh_type, 0, b1.left);
-                have a0: sh_addralign = 0 := same_sound(sh_addralign, 0, b8.left);
+                have t0: sh_type = 0 := same_sound(b1.left);
+                have a0: sh_addralign = 0 := same_sound(b8.left);
                 rw(Elf::Raw::shdr_valid, Elf::Raw::shdr_of_row, t0, a0);
                 Refl()
             },
@@ -571,7 +570,7 @@ namespace Elf {
         rw(valid_align) in h;
         match h0: Nat::eq_bool(a, 0) {
             true => {
-                have az: a = 0 := same_sound(a, 0, h0);
+                have az: a = 0 := same_sound(h0);
                 rw(az);
                 Refl()
             },
@@ -583,25 +582,25 @@ namespace Elf {
         match h1: Nat::eq_bool(n, SHT_PROGBITS) {
             true => {
                 have eq: kind_of(n) = Some(Kind::bytes) := { rw(kind_of, h1); Refl() };
-                false_elim(impossible_ft(map_eq(kind_is_nobits, _, _, Option::some_inj(eq.symm.trans(h)))))
+                false_elim(impossible_ft(cong_fn(kind_is_nobits, Option::some_inj(eq.symm.trans(h)))))
             },
             false => match h2: Nat::eq_bool(n, SHT_SYMTAB) {
                 true => {
                     have eq: kind_of(n) = Some(Kind::symbols) := { rw(kind_of, h1, h2); Refl() };
-                    false_elim(impossible_ft(map_eq(kind_is_nobits, _, _, Option::some_inj(eq.symm.trans(h)))))
+                    false_elim(impossible_ft(cong_fn(kind_is_nobits, Option::some_inj(eq.symm.trans(h)))))
                 },
                 false => match h3: Nat::eq_bool(n, SHT_STRTAB) {
                     true => {
                         have eq: kind_of(n) = Some(Kind::names) := { rw(kind_of, h1, h2, h3); Refl() };
-                        false_elim(impossible_ft(map_eq(kind_is_nobits, _, _, Option::some_inj(eq.symm.trans(h)))))
+                        false_elim(impossible_ft(cong_fn(kind_is_nobits, Option::some_inj(eq.symm.trans(h)))))
                     },
                     false => match h4: Nat::eq_bool(n, SHT_RELA) {
                         true => {
                             have eq: kind_of(n) = Some(Kind::rela) := { rw(kind_of, h1, h2, h3, h4); Refl() };
-                            false_elim(impossible_ft(map_eq(kind_is_nobits, _, _, Option::some_inj(eq.symm.trans(h)))))
+                            false_elim(impossible_ft(cong_fn(kind_is_nobits, Option::some_inj(eq.symm.trans(h)))))
                         },
                         false => match h5: Nat::eq_bool(n, SHT_NOBITS) {
-                            true => same_sound(n, SHT_NOBITS, h5),
+                            true => same_sound(h5),
                             false => {
                                 have eq: kind_of(n) = None := { rw(kind_of, h1, h2, h3, h4, h5); Refl() };
                                 Option::none_ne_some(eq.symm.trans(h))
@@ -633,19 +632,19 @@ namespace Elf {
                 },
                 bytes => {
                     let ⟨content, hs, _⟩ := Option::bind_split(_, _, _, g.right);
-                    or_true_r(_, _, leb_true(sh_offset + sh_size, file.len(), List::slice_some(file, sh_offset, sh_size, content, hs).left))
+                    or_true_r(_, _, leb_true(List::slice_some(file, sh_offset, sh_size, content, hs).left))
                 },
                 symbols => {
                     let ⟨content, hs, _⟩ := Option::bind_split(_, _, _, g.right);
-                    or_true_r(_, _, leb_true(sh_offset + sh_size, file.len(), List::slice_some(file, sh_offset, sh_size, content, hs).left))
+                    or_true_r(_, _, leb_true(List::slice_some(file, sh_offset, sh_size, content, hs).left))
                 },
                 names => {
                     let ⟨content, hs, _⟩ := Option::bind_split(_, _, _, g.right);
-                    or_true_r(_, _, leb_true(sh_offset + sh_size, file.len(), List::slice_some(file, sh_offset, sh_size, content, hs).left))
+                    or_true_r(_, _, leb_true(List::slice_some(file, sh_offset, sh_size, content, hs).left))
                 },
                 rela => {
                     let ⟨content, hs, _⟩ := Option::bind_split(_, _, _, g.right);
-                    or_true_r(_, _, leb_true(sh_offset + sh_size, file.len(), List::slice_some(file, sh_offset, sh_size, content, hs).left))
+                    or_true_r(_, _, leb_true(List::slice_some(file, sh_offset, sh_size, content, hs).left))
                 },
             };
         rw(Elf::Raw::shdr_valid, Elf::Raw::shdr_of_row);
@@ -729,17 +728,17 @@ namespace Elf {
         have b2 := Bool::and_true_split(b3.left);
         have b1 := Bool::and_true_split(b2.left);
         ⟨
-            same_sound(_, _, b1.left),
-            same_sound(_, _, b1.right),
-            same_sound(_, _, b3.right),
-            same_sound(_, _, b4.right),
-            same_sound(_, _, b5.right),
-            same_sound(_, _, b6.right),
-            same_sound(_, _, b7.right),
-            same_sound(_, _, b8.right),
-            same_sound(_, _, b9.right),
-            same_sound(_, _, b10.right),
-            same_sound(_, _, b11.right),
+            same_sound(b1.left),
+            same_sound(b1.right),
+            same_sound(b3.right),
+            same_sound(b4.right),
+            same_sound(b5.right),
+            same_sound(b6.right),
+            same_sound(b7.right),
+            same_sound(b8.right),
+            same_sound(b9.right),
+            same_sound(b10.right),
+            same_sound(b11.right),
             Option::some_inj(g.right).symm,
         ⟩
     }
@@ -918,7 +917,7 @@ namespace Elf {
                 have s_a := Bool::and_true_split(g4.left);
                 have s_b := Bool::and_true_split(s_a.left);
                 have s_c := Bool::and_true_split(s_b.left);
-                have eh_is_64: ehsize = EHDR_SIZE := same_sound(ehsize, EHDR_SIZE, s_c.left);
+                have eh_is_64: ehsize = EHDR_SIZE := same_sound(s_c.left);
                 have size_ok: Nat::le_bool(Elf::Raw::EHDR_SIZE, ehsize) = true := { rw(eh_is_64); Refl() };
                 // Now `shstr` must satisfy `1 <= shstr < shnum` because `read_object` succeeded.
                 rw(-eh_eq) in h_after_eh;
@@ -942,7 +941,7 @@ namespace Elf {
                 let ⟨_, h_names, _⟩ := Option::bind_split(names_in(parts, shstr), _, _, h_obj);
                 let ⟨p_str, h_num, _⟩ := Option::bind_split(numbered(parts, shstr), _, _, h_names);
                 have shstr_le: shstr <= parts.len() := numbered_some_le(parts, shstr, p_str, h_num);
-                have le_s: Nat::le_bool(Succ(shstr), shnum) = true := leb_true(_, _, by omega);
+                have le_s: Nat::le_bool(Succ(shstr), shnum) = true := leb_true(by omega);
                 have str_ok: (Nat::eq_bool(shstr, Elf::Raw::SHN_UNDEF) || Nat::le_bool(Succ(shstr), shnum)) = true :=
                     or_true_r(_, _, le_s);
                 have all_ok :=
@@ -1114,7 +1113,7 @@ namespace Elf {
                                                             },
                                                             false => {
                                                                 have h_shdrs: Elf::Raw::parse_shdrs(file, hdr) = None := {
-                                                                    rw(shdrs_at_val, h_val);
+                                                                    rw(shdrs_at_val);
                                                                     Refl()
                                                                 };
                                                                 have rhs: Elf::Raw::parse_elf(file).bind(Linkable::object(file)) = None := {
@@ -1154,7 +1153,7 @@ namespace Elf {
 
     theorem page_is_pow2: page.is_pow2() = true {
         have eq: page = 2 ^ 12 := Refl();
-        map_eq(Nat::is_pow2, page, 2 ^ 12, eq).trans(Nat::is_pow2_pow(12))
+        cong_fn(Nat::is_pow2, eq).trans(Nat::is_pow2_pow(12))
     }
 
     theorem pt_gnu_stack_ne_load: Nat::eq_bool(PT_GNU_STACK, PT_LOAD) = false { Refl() }
@@ -1167,12 +1166,12 @@ namespace Elf {
         h_zeros: Bytes::all_zero([8, 8, 8, 8, 8, 8])(row.snd.snd) = true,
     ): Elf::Raw::phdr_valid(file_len, Elf::Raw::phdr_of_row(row)) = true {
         let (p_type, _, _, _, _, p_filesz, _, _, _) := row;
-        have ty_eq: p_type = PT_GNU_STACK := same_sound(p_type, PT_GNU_STACK, h_type);
+        have ty_eq: p_type = PT_GNU_STACK := same_sound(h_type);
         have b0 := Bool::and_true_split(h_zeros);
         have b1 := Bool::and_true_split(b0.right);
         have b2 := Bool::and_true_split(b1.right);
         have b3 := Bool::and_true_split(b2.right);
-        have fz_eq: p_filesz = 0 := same_sound(p_filesz, 0, b3.left);
+        have fz_eq: p_filesz = 0 := same_sound(b3.left);
         rw(Elf::Raw::phdr_valid, Elf::Raw::phdr_of_row, ty_eq, fz_eq, pt_gnu_stack_ne_load, pt_gnu_stack_ne_null);
         Refl()
     }
@@ -1188,15 +1187,15 @@ namespace Elf {
         let ⟨bytes, h_slice, _⟩ := Option::bind_split(_, _, _, h_may);
         have g1_a := Bool::and_true_split(g1.left);
         have g1_b := Bool::and_true_split(g1_a.left);
-        have ty_eq: p_type = PT_LOAD := same_sound(p_type, PT_LOAD, g1_b.left);
+        have ty_eq: p_type = PT_LOAD := same_sound(g1_b.left);
         have fz_le := g1_b.right;
-        have al_eq: p_align = page := same_sound(p_align, page, g1_a.right);
+        have al_eq: p_align = page := same_sound(g1_a.right);
         have wp_a := Bool::and_true_split(g2.left);
         have wp_b := Bool::and_true_split(wp_a.left);
         have wp_c := Bool::and_true_split(wp_b.left);
         have mod_ok := wp_c.left;
         have fit_ok: Nat::le_bool(p_offset + p_filesz, file.len()) = true :=
-            leb_true(p_offset + p_filesz, file.len(), List::slice_some(file, p_offset, p_filesz, bytes, h_slice).left);
+            leb_true(List::slice_some(file, p_offset, p_filesz, bytes, h_slice).left);
         have p_align_pow2: p_align.is_pow2() = true := { rw(al_eq); page_is_pow2 };
         have p_align_mod: Nat::eq_bool(p_offset % p_align, p_vaddr % p_align) = true := { rw(al_eq); mod_ok };
         have align_ok: (Nat::le_bool(p_align, 1) || (p_align.is_pow2() && Nat::eq_bool(p_offset % p_align, p_vaddr % p_align))) = true :=
@@ -1272,18 +1271,18 @@ namespace Elf {
         have b2 := Bool::and_true_split(b3.left);
         have b1 := Bool::and_true_split(b2.left);
         ⟨
-            same_sound(_, _, b1.left),
-            same_sound(_, _, b1.right),
-            same_sound(_, _, b3.right),
-            same_sound(_, _, b4.right),
-            same_sound(_, _, b5.right),
-            same_sound(_, _, b6.right),
-            same_sound(_, _, b7.right),
-            same_sound(_, _, b8.right),
-            same_sound(_, _, b9.right),
-            same_sound(_, _, b11.right),
-            same_sound(_, _, b12.right),
-            same_sound(_, _, b13.right),
+            same_sound(b1.left),
+            same_sound(b1.right),
+            same_sound(b3.right),
+            same_sound(b4.right),
+            same_sound(b5.right),
+            same_sound(b6.right),
+            same_sound(b7.right),
+            same_sound(b8.right),
+            same_sound(b9.right),
+            same_sound(b11.right),
+            same_sound(b12.right),
+            same_sound(b13.right),
             Option::some_inj(g.right).symm,
         ⟩
     }
@@ -1356,9 +1355,9 @@ namespace Elf {
                 have c3 := Bool::and_true_split(c4.left);
                 have c2 := Bool::and_true_split(c3.left);
                 have c1 := Bool::and_true_split(c2.left);
-                have eh_is_64: ehsize = EHDR_SIZE := same_sound(ehsize, EHDR_SIZE, c1.left);
+                have eh_is_64: ehsize = EHDR_SIZE := same_sound(c1.left);
                 have size_ok: Nat::le_bool(Elf::Raw::EHDR_SIZE, ehsize) = true := { rw(eh_is_64); Refl() };
-                have shstr0: shstr = 0 := same_sound(shstr, 0, c5.right);
+                have shstr0: shstr = 0 := same_sound(c5.right);
                 have str_ok: (Nat::eq_bool(shstr, Elf::Raw::SHN_UNDEF) || Nat::le_bool(Succ(shstr), shnum)) = true := {
                     rw(shstr0);
                     Refl()
@@ -1502,7 +1501,7 @@ namespace Elf {
                                                             read_rows_bounds(segment_widths, Succ(k))(file.drop(EHDR_SIZE), rows, h_r);
                                                         rw(-h_rest) in rb;
                                                         have ok_t: Nat::le_bool(EHDR_SIZE + Succ(k) * PHDR_SIZE, file.len()) = true :=
-                                                            leb_true(_, _, by omega);
+                                                            leb_true(by omega);
                                                         false_elim(impossible_ft(h_fit.symm.trans(ok_t)))
                                                     },
                                                 };
@@ -1544,7 +1543,7 @@ namespace Elf {
                                                             },
                                                             false => {
                                                                 have h_phdrs: Elf::Raw::parse_phdrs(file, hdr) = None := {
-                                                                    rw(phdrs_at_val, h_val);
+                                                                    rw(phdrs_at_val);
                                                                     Refl()
                                                                 };
                                                                 have rhs: Elf::Raw::parse_elf(file).bind(Startable::program(file)) = None := {
@@ -1675,8 +1674,8 @@ namespace Elf {
                 have t_eq: ps.map(Elf::Raw::phdr_row) = rows' := Option::some_inj(g.right);
                 rw(-t_eq) in h_rs;
                 have pt_eq: Elf::Raw::PT_GNU_STACK = PT_GNU_STACK := Refl();
-                have p0_ty: p0.p_type = PT_GNU_STACK := same_sound(p0.p_type, PT_GNU_STACK, b0.left);
-                have p0_fl: p0.p_flags = PF_R + PF_W := same_sound(p0.p_flags, PF_R + PF_W, b0.right);
+                have p0_ty: p0.p_type = PT_GNU_STACK := same_sound(b0.left);
+                have p0_fl: p0.p_flags = PF_R + PF_W := same_sound(b0.right);
                 have nx: raw.has_nx_stack() = true := {
                     have h_p0: (Nat::eq_bool(p0.p_type, Elf::Raw::PT_GNU_STACK) && Nat::eq_bool(p0.p_flags % 2, 0)) = true := {
                         rw(pt_eq, b0.left, p0_fl);
@@ -1732,9 +1731,9 @@ namespace Elf {
         let ⟨_, _, h1⟩ := Option::bind_split(_, _, _, h_dyn);
         let g := Option::bind_guard_some(_, _, dyn_info, h1);
         let ⟨dyn_bytes, h_slice, _⟩ := Option::bind_split(_, _, _, g.right);
-        have ty_eq: p_type = PT_DYNAMIC := same_sound(p_type, PT_DYNAMIC, h_type);
+        have ty_eq: p_type = PT_DYNAMIC := same_sound(h_type);
         have fit_ok: Nat::le_bool(p_offset + p_filesz, file.len()) = true :=
-            leb_true(p_offset + p_filesz, file.len(), List::slice_some(file, p_offset, p_filesz, dyn_bytes, h_slice).left);
+            leb_true(List::slice_some(file, p_offset, p_filesz, dyn_bytes, h_slice).left);
         rw(Elf::Raw::phdr_valid, Elf::Raw::phdr_of_row, ty_eq, pt_dynamic_ne_load, pt_dynamic_ne_null);
         or_true_r(_, _, fit_ok)
     }
@@ -1750,14 +1749,14 @@ namespace Elf {
         let ⟨bytes, h_slice, _⟩ := Option::bind_split(_, _, _, h_may);
         have g1_a := Bool::and_true_split(g1.left);
         have g1_b := Bool::and_true_split(g1_a.left);
-        have ty_eq: p_type = PT_LOAD := same_sound(p_type, PT_LOAD, g1_b.left);
+        have ty_eq: p_type = PT_LOAD := same_sound(g1_b.left);
         have fz_le := g1_b.right;
-        have al_eq: p_align = page := same_sound(p_align, page, g1_a.right);
+        have al_eq: p_align = page := same_sound(g1_a.right);
         have wp_a := Bool::and_true_split(g2.left);
         have wp_b := Bool::and_true_split(wp_a.left);
         have mod_ok := wp_b.left;
         have fit_ok: Nat::le_bool(p_offset + p_filesz, file.len()) = true :=
-            leb_true(p_offset + p_filesz, file.len(), List::slice_some(file, p_offset, p_filesz, bytes, h_slice).left);
+            leb_true(List::slice_some(file, p_offset, p_filesz, bytes, h_slice).left);
         have p_align_pow2: p_align.is_pow2() = true := { rw(al_eq); page_is_pow2 };
         have p_align_mod: Nat::eq_bool(p_offset % p_align, p_vaddr % p_align) = true := { rw(al_eq); mod_ok };
         have align_ok: (Nat::le_bool(p_align, 1) || (p_align.is_pow2() && Nat::eq_bool(p_offset % p_align, p_vaddr % p_align))) = true :=
@@ -1808,9 +1807,9 @@ namespace Elf {
                         have d1 := Bool::and_true_split(d2.left);
                         have pair_eq: (r1, rest) = (dyn_row, load_rows) := Option::some_inj(g1.right);
                         have r1_eq: r1 = dyn_row :=
-                            map_eq(λ (p: Bytes::Row(segment_widths) × List<Bytes::Row(segment_widths)>) => p.fst, _, _, pair_eq);
+                            cong_fn(λ (p: Bytes::Row(segment_widths) × List<Bytes::Row(segment_widths)>) => p.fst, pair_eq);
                         have rest_eq: rest = load_rows :=
-                            map_eq(λ (p: Bytes::Row(segment_widths) × List<Bytes::Row(segment_widths)>) => p.snd, _, _, pair_eq);
+                            cong_fn(λ (p: Bytes::Row(segment_widths) × List<Bytes::Row(segment_widths)>) => p.snd, pair_eq);
                         rw(-r1_eq, -rest_eq) in hdy;
                         rw(-rest_eq) in hr;
                         Bool::and_true_of(_, _, stack_row_phdr_valid(file.len(), r0, b0.left, b1.right), Bool::and_true_of(_, _, dynamic_row_phdr_valid(file, r1, rest, segs, dyn_info, d1.left, hdy), read_pie_segments_implies_phdrs_valid(file, rest)(0, segs, hr)))
@@ -1853,18 +1852,18 @@ namespace Elf {
         have b2 := Bool::and_true_split(b3.left);
         have b1 := Bool::and_true_split(b2.left);
         ⟨
-            same_sound(_, _, b1.left),
-            same_sound(_, _, b1.right),
-            same_sound(_, _, b3.right),
-            same_sound(_, _, b4.right),
-            same_sound(_, _, b5.right),
-            same_sound(_, _, b6.right),
-            same_sound(_, _, b7.right),
-            same_sound(_, _, b8.right),
-            same_sound(_, _, b9.right),
-            same_sound(_, _, b11.right),
-            same_sound(_, _, b12.right),
-            same_sound(_, _, b13.right),
+            same_sound(b1.left),
+            same_sound(b1.right),
+            same_sound(b3.right),
+            same_sound(b4.right),
+            same_sound(b5.right),
+            same_sound(b6.right),
+            same_sound(b7.right),
+            same_sound(b8.right),
+            same_sound(b9.right),
+            same_sound(b11.right),
+            same_sound(b12.right),
+            same_sound(b13.right),
             Option::some_inj(g.right).symm,
         ⟩
     }
@@ -1922,9 +1921,9 @@ namespace Elf {
                 have c3 := Bool::and_true_split(c4.left);
                 have c2 := Bool::and_true_split(c3.left);
                 have c1 := Bool::and_true_split(c2.left);
-                have eh_is_64: ehsize = EHDR_SIZE := same_sound(ehsize, EHDR_SIZE, c1.left);
+                have eh_is_64: ehsize = EHDR_SIZE := same_sound(c1.left);
                 have size_ok: Nat::le_bool(Elf::Raw::EHDR_SIZE, ehsize) = true := { rw(eh_is_64); Refl() };
-                have shstr0: shstr = 0 := same_sound(shstr, 0, c5.right);
+                have shstr0: shstr = 0 := same_sound(c5.right);
                 have str_ok: (Nat::eq_bool(shstr, Elf::Raw::SHN_UNDEF) || Nat::le_bool(Succ(shstr), shnum)) = true := {
                     rw(shstr0);
                     Refl()
@@ -2068,7 +2067,7 @@ namespace Elf {
                                                             read_rows_bounds(segment_widths, Succ(k))(file.drop(EHDR_SIZE), rows, h_r);
                                                         rw(-h_rest) in rb;
                                                         have ok_t: Nat::le_bool(EHDR_SIZE + Succ(k) * PHDR_SIZE, file.len()) = true :=
-                                                            leb_true(_, _, by omega);
+                                                            leb_true(by omega);
                                                         false_elim(impossible_ft(h_fit.symm.trans(ok_t)))
                                                     },
                                                 };
@@ -2110,7 +2109,7 @@ namespace Elf {
                                                             },
                                                             false => {
                                                                 have h_phdrs: Elf::Raw::parse_phdrs(file, hdr) = None := {
-                                                                    rw(phdrs_at_val, h_val);
+                                                                    rw(phdrs_at_val);
                                                                     Refl()
                                                                 };
                                                                 have rhs: Elf::Raw::parse_elf(file).bind(PieStartable::program(file)) = None := {
@@ -2212,12 +2211,12 @@ namespace Elf {
                         have sp_eq: (Elf::Raw::phdr_row(p1), ps2.map(Elf::Raw::phdr_row)) = sp :=
                             Option::some_inj(g1.right);
                         have snd_eq: ps2.map(Elf::Raw::phdr_row) = sp.snd :=
-                            map_eq(λ (p: Bytes::Row(segment_widths) × List<Bytes::Row(segment_widths)>) => p.snd, _, _, sp_eq);
+                            cong_fn(λ (p: Bytes::Row(segment_widths) × List<Bytes::Row(segment_widths)>) => p.snd, sp_eq);
                         rw(-snd_eq) in h_rs;
                         have pt_eq: Elf::Raw::PT_GNU_STACK = PT_GNU_STACK := Refl();
-                        have p0_ty: p0.p_type = PT_GNU_STACK := same_sound(p0.p_type, PT_GNU_STACK, b0.left);
-                        have p0_fl: p0.p_flags = PF_R + PF_W := same_sound(p0.p_flags, PF_R + PF_W, b0.right);
-                        have p1_ty: p1.p_type = PT_DYNAMIC := same_sound(p1.p_type, PT_DYNAMIC, d1.left);
+                        have p0_ty: p0.p_type = PT_GNU_STACK := same_sound(b0.left);
+                        have p0_fl: p0.p_flags = PF_R + PF_W := same_sound(b0.right);
+                        have p1_ty: p1.p_type = PT_DYNAMIC := same_sound(d1.left);
                         have nx: raw.has_nx_stack() = true := {
                             have h_p0: (Nat::eq_bool(p0.p_type, Elf::Raw::PT_GNU_STACK) && Nat::eq_bool(p0.p_flags % 2, 0)) = true := {
                                 rw(pt_eq, b0.left, p0_fl);

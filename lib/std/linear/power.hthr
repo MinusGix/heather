@@ -22,9 +22,9 @@ theorem Matrix::pow_fixed<K: Semiring>(
 }
 
 // `F ^ k` has Fibonacci's numbers `k + 1`, `k` and `k - 1`.
-fn Matrix::example_fibonacci → Matrix<ℕ, 2, 2> { [[1, 1], [1, 0]] }
+priv fn Matrix::example_fibonacci → Matrix<ℕ, 2, 2> { [[1, 1], [1, 0]] }
 
-theorem Matrix::example_hundredth: Semiring::fast_pow(Matrix::example_fibonacci, 100).rows()
+test theorem Matrix::example_hundredth: Semiring::fast_pow(Matrix::example_fibonacci, 100).rows()
     = [[573147844013817084101, 354224848179261915075], [354224848179261915075, 218922995834555169026]]
 {
     Refl()

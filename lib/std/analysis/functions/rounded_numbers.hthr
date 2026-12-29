@@ -34,7 +34,7 @@ priv theorem Bound::product_near<K: OrderedField>(
 
 namespace CReal::of_rat {
     theorem abs_ceil_near(q: Rat): |CReal::of_rat(q)| <= CReal::field.of_nat(Rat::abs_ceil(q)) {
-        have whole: |q| <= Rat::of_nat(Rat::abs_ceil(q)) := Rat::abs_iff(_, _).mpr(Rat::abs_le_abs_ceil(q));
+        have whole: |q| <= Rat::of_nat(Rat::abs_ceil(q)) := Rat::abs_iff.mpr(Rat::abs_le_abs_ceil(q));
         ⟨by linarith(le(whole.left), neg(Rat::of_nat(Rat::abs_ceil(q))), of_nat(Rat::abs_ceil(q))), by linarith(le(whole.right), of_nat(Rat::abs_ceil(q)))⟩
     }
 

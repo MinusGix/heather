@@ -106,7 +106,7 @@ theorem says_what_it_took<R: Read>(from: R, on: Slow): {
                 rw(copied);
                 have time: after.time = on.time + 3 * Read::all(from).fst.text.len() := time;
                 have took: after.time - on.time = 3 * Read::all(from).fst.text.len() := by omega;
-                map_eq(λ took => Ok<ℕ, CopyError>(took), _, _, took)
+                cong_fn(λ took => Ok<ℕ, CopyError>(took), took)
             },
         },
     }
@@ -135,9 +135,9 @@ theorem nothing_is_cut_off<R: Read, C: Clock, W: Write>(from: R, on: Beside<Forw
             let ⟨later, end_is⟩ := ends;
             have start_is: begun.clock.last = Beside::now(on).fst := start_is;
             have end: Beside::now(after).fst = Forward::now(begun.clock).fst :=
-                map_eq(λ (clock: Forward<C>) => Forward::now(clock).fst, _, _, untouched);
+                cong_fn(λ (clock: Forward<C>) => Forward::now(clock).fst, untouched);
             have last: Beside::now(after).snd.clock.last = Forward::now(begun.clock).fst :=
-                chain(map_eq(λ (clock: Forward<C>) => Forward::now(clock).snd.last, _, _, untouched), end_is);
+                chain(cong_fn(λ (clock: Forward<C>) => Forward::now(clock).snd.last, untouched), end_is);
             have order: Beside::now(on).fst <= Beside::now(after).fst := { rw(end, -start_is); later };
             have whole: Beside::now(on).fst + (Beside::now(after).fst - Beside::now(on).fst) = Beside::now(after).fst :=
                 by omega;

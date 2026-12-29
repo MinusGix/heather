@@ -15,9 +15,9 @@ namespace NormNum {
 
     fn nat_ltb(n, m: ℕ) → Bool { Nat::le_bool(1 + n, m) }
 
-    theorem nat_lt(n, m: ℕ, h: nat_ltb(n, m)): n < m { le_of_leb(1 + n, m, h) }
+    theorem nat_lt(n, m: ℕ, h: nat_ltb(n, m)): n < m { le_of_leb(h) }
 
-    theorem nat_not_lt(n, m: ℕ, h: nat_ltb(n, m) = false): n < m → False { not_le_of_leb(1 + n, m, h) }
+    theorem nat_not_lt(n, m: ℕ, h: nat_ltb(n, m) = false): n < m → False { not_le_of_leb(h) }
 
     fn int_ltb(a, b: Int) → Bool { Int::le_bool(a.succ(), b) }
 

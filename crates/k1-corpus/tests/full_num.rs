@@ -19,8 +19,8 @@ const PROGRAMS: &[(&str, bool)] = &[
 ];
 
 #[test]
-fn full_num() { library::run("std/num.hthr", PROGRAMS, false) }
+fn full_num() { library::run("std/num/smoke.hthr", PROGRAMS, false) }
 
 #[test]
 #[ignore = "K1 evaluation benchmark"]
-fn full_num_bench() { library::run("std/num.hthr", PROGRAMS, true) }
+fn full_num_bench() { library::run("std/num/smoke.hthr", PROGRAMS, true) }

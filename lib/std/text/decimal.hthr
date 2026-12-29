@@ -35,7 +35,7 @@ namespace decimal {
 
     theorem more({ n: ℕ }, big: 10 <= n): n.decimal() = (n / 10).decimal() ++ [digit(n % 10)] {
         rw(Nat::decimal);
-        Condition::skipped(λ small => lt_irrefl(n, lt_of_lt_of_le(_, _, _, small, big)))
+        Condition::skipped(λ small => lt_irrefl(n, lt_of_lt_of_le(small, big)))
     }
 
     // A number has at least one digit, and nothing but digits.

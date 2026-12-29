@@ -63,7 +63,7 @@ namespace SetTree {
         enumerate_image(xs, f, b).mpr(h)
     }
 
-    theorem of_list_image<A, B>(xs: List<A>, f: A → B): TreeSame(of_list(xs.map(f)), image(f, of_list(xs))) {
+    theorem of_list_image<A: Type, B>(xs: List<A>, f: A → B): TreeSame(of_list(xs.map(f)), image(f, of_list(xs))) {
         λ (b: B) => of_list_members(xs.map(f), b).trans(image_same_members(enumerate_tree(of_list(xs)), xs, list_round_trip(xs), f, b).symm.trans(enumerate_image(of_list(xs), f, b).symm))
     }
 

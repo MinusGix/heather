@@ -82,6 +82,22 @@ impl Arena {
         })
     }
 
+    /// Check a declaration without publishing it, always rewinding inputs back
+    /// to `cp` on both success and failure. Invalid checkpoints return
+    /// InvalidBlock before checking or modifying the arena.
+    pub fn check_only(
+        &mut self,
+        cp: Checkpoint,
+        params: u16,
+        decl: check::Decl,
+        fuel: u64,
+    ) -> Result<()> {
+        self.validate_checkpoint(&cp)?;
+        let result = self.check_without_publishing(params, decl, &mut Fuel::new(fuel));
+        self.rewind(cp)?;
+        result
+    }
+
     pub(super) fn remove_probes(&mut self, undo: Vec<Probe>) {
         for probe in undo {
             match probe {

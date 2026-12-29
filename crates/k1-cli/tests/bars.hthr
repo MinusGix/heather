@@ -46,7 +46,7 @@ struct Small {
 theorem small_made(a: Small, q: ∥a.value < 10∥): Small { value: a.value, ok: q } = a { Refl() }
 
 // A hole in one of two proofs is still filled.
-theorem kept({ n, k: ℕ }, p: ∥k < n∥): ∥k < Succ(n)∥ { squash_map(p, λ h => by omega) }
+theorem kept({ n, k: ℕ }, p: ∥k < n∥): ∥k < Succ(n)∥ { Squash::map(p, λ h => by omega) }
 
 theorem with_holes(
     n: ℕ, f: (k: ℕ) → ∥k < Succ(n)∥ → ℕ, k: ℕ, p: ∥k < n∥,
@@ -276,7 +276,7 @@ theorem moved_in_a_list_by_ground(xs: List<ℕ>, i, j: ℕ, a: i < xs.len(), b: 
 theorem with_an_open_place(xs: List<ℕ>, i: ℕ, there: ∥i < xs.len()∥): xs[i] = at(xs, i, there) { Refl() }
 
 // Whatever made the second proof, also with a universe in it that nothing fixes yet.
-theorem mapped(v: [ℕ; 4], i: ℕ, p: i < 4, q: ∥i < 4∥, x: ℕ, h: v.at(i, p) = x): v.at(i, squash_map(q, λ q => q)) = x {
+theorem mapped(v: [ℕ; 4], i: ℕ, p: i < 4, q: ∥i < 4∥, x: ℕ, h: v.at(i, p) = x): v.at(i, Squash::map(q, λ q => q)) = x {
     h
 }
 

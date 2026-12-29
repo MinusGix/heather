@@ -90,14 +90,14 @@ namespace Native::Bytes {
     theorem slot_address_of(l: ℕ, h: near_slot(l)):
         slot_address(l) = address_of(WhereAt::base(Gpr::rsp), slot_distance(l))
     {
-        map_eq(λ (d: Bits(64)) => Does::near(Gpr::rsp, d), _, _, small_far(8 * (l - 15), le_of_leb(_, _, h)))
+        cong_fn(λ (d: Bits(64)) => Does::near(Gpr::rsp, d), small_far(8 * (l - 15), le_of_leb(h)))
     }
 
     theorem place_there(size: Size, l: ℕ, h: near_slot(l)): PlaceThere(size, place_operand(size, l)) {
         match is_reg(l) {
             true => PlaceThere::in_register(l, Refl()),
             false =>
-                PlaceThere::in_memory(WhereAt::base(Gpr::rsp), slot_distance(l), Refl(), map_eq(λ (a: Address) => RegMem::mem(a), _, _, slot_address_of(l, h))),
+                PlaceThere::in_memory(WhereAt::base(Gpr::rsp), slot_distance(l), Refl(), cong_fn(λ (a: Address) => RegMem::mem(a), slot_address_of(l, h))),
         }
     }
 
@@ -141,7 +141,7 @@ namespace Native::Bytes {
         match is_reg(l) {
             true => SourceThere::from_register(l, Refl()),
             false =>
-                SourceThere::from_memory(WhereAt::base(Gpr::rsp), slot_distance(l), Refl(), map_eq(λ (a: Address) => RegMemImm::mem(a), _, _, slot_address_of(l, h))),
+                SourceThere::from_memory(WhereAt::base(Gpr::rsp), slot_distance(l), Refl(), cong_fn(λ (a: Address) => RegMemImm::mem(a), slot_address_of(l, h))),
         }
     }
 
@@ -171,7 +171,7 @@ namespace Native::Bytes {
     }
 
     theorem in_reach(n, l: ℕ, h: in_frame(n, l), room: Nat::le_bool(Succ(8 * n), 2147483648)): near_slot(l) {
-        leb_true(_, _, reach_of(n, l, le_of_leb(_, _, h), le_of_leb(_, _, room)))
+        leb_true(reach_of(n, l, le_of_leb(h), le_of_leb(room)))
     }
 
     theorem far_again(k: Bits(32)): signed_far(Bits::zext(32, signed_far(k))) = signed_far(k) { by bv_decide }
@@ -179,7 +179,7 @@ namespace Native::Bytes {
     theorem far_is_short(size: Size, k: Bits(32)): short(size, signed_far(k)) {
         match size {
             b64 =>
-                map_eq(λ (x: Bits(64)) => x.eq_bit(signed_far(k)), _, _, far_again(k)).trans(same_self(BitVec::to_nat(signed_far(k)))),
+                cong_fn(λ (x: Bits(64)) => x.eq_bit(signed_far(k)), far_again(k)).trans(same_self(BitVec::to_nat(signed_far(k)))),
             _ => Refl(),
         }
     }
@@ -301,7 +301,7 @@ namespace Native::Bytes {
         h: Nat::le_bool(2 + j, n),
         room: Nat::le_bool(Succ(8 * n), 2147483648),
     ): near_slot(15 + j) {
-        leb_true(_, _, pair_reach(n, j, le_of_leb(_, _, h), le_of_leb(_, _, room)))
+        leb_true(pair_reach(n, j, le_of_leb(h), le_of_leb(room)))
     }
 
     theorem wide_there(

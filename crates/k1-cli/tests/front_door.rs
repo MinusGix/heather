@@ -446,7 +446,7 @@ fn param_names(params: &str) -> Vec<String> {
 
 fn trivial_alias_wrappers(path: &str, text: &str) -> Vec<String> {
     // Existing identity helpers in `std/num` and `Nat::{add,mul}` themselves.
-    const LEGACY_IDENTITY: &[&str] = &["lib/std/num/bounded.hthr", "lib/std/num/bounded_int.hthr", "lib/std/num/creal_lipschitz.hthr"];
+    const LEGACY_IDENTITY: &[&str] = &["lib/std/num/bounded.hthr", "lib/std/num/bounded_int.hthr"];
     let mut hits = Vec::new();
     for (i, raw) in text.lines().enumerate() {
         let s = raw.trim();
@@ -507,8 +507,6 @@ fn trivial_alias_wrappers_are_found() {
 }
 
 fn unit_arg_types_or_instances(path: &str, text: &str) -> Vec<String> {
-    // Only `lib/std/num/creal.hthr` still carries legacy `inst fn foo() →`; all other modules omit `()`.
-    let legacy_inst = path == "lib/std/num/creal.hthr";
     let mut hits = Vec::new();
     for (i, raw) in text.lines().enumerate() {
         let s = raw.trim();
@@ -521,8 +519,7 @@ fn unit_arg_types_or_instances(path: &str, text: &str) -> Vec<String> {
             hits.push(format!("{path}:{}: {s}", i + 1));
         }
         let inst_rest = s.strip_prefix("inst fn ").or_else(|| s.strip_prefix("priv inst fn "));
-        if !legacy_inst
-            && let Some(rest) = inst_rest
+        if let Some(rest) = inst_rest
             && let Some((head, after)) = rest.split_once("()")
             && !head.is_empty() && head.chars().all(|c| in_name(c) || ":<> ,".contains(c))
             && after.trim_start().starts_with('→')
@@ -555,4 +552,463 @@ fn unit_arg_types_or_instances_are_found() {
     let hits = unit_arg_types_or_instances("lib/std/example.hthr", src);
     assert_eq!(hits.len(), 2, "{hits:?}");
 }
+
+fn is_ident(s: &str) -> bool {
+    !s.is_empty() && !s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(in_name)
+}
+
+fn has_any_ident(s: &str, set: &BTreeSet<String>) -> bool {
+    if set.is_empty() { return false }
+    let mut start = None;
+    for (i, c) in s.char_indices() {
+        if in_name(c) {
+            start.get_or_insert(i);
+        } else if let Some(b) = start.take() {
+            let tok = &s[b..i];
+            if !tok.starts_with(|ch: char| ch.is_ascii_digit()) && set.contains(tok) { return true }
+        }
+    }
+    if let Some(b) = start {
+        let tok = &s[b..];
+        if !tok.starts_with(|ch: char| ch.is_ascii_digit()) && set.contains(tok) { return true }
+    }
+    false
+}
+
+/// Advance one step through `chars` while maintaining paren/bracket/brace depth (`pd`)
+/// and generic angle-bracket depth (`ad`), ignoring operators like `->`, `=>`, `<=`, `>=`.
+fn step_brackets(chars: &[(usize, char)], i: usize, pd: &mut usize, ad: &mut usize) -> usize {
+    let c = chars[i].1;
+    let nxt = chars.get(i + 1).map(|&(_, ch)| ch);
+    let prev = i.checked_sub(1).map(|j| chars[j].1);
+    if matches!((c, nxt), ('-', Some('>')) | ('=', Some('>')) | ('<', Some('=')) | ('>', Some('='))) {
+        return i + 2;
+    }
+    match c {
+        '(' | '[' | '{' => *pd += 1,
+        ')' | ']' | '}' => *pd = pd.saturating_sub(1),
+        '<' if prev.is_some_and(in_name) && !matches!(nxt, None | Some(' ') | Some('=')) => *ad += 1,
+        '>' if *ad > 0 && prev != Some(' ') => *ad -= 1,
+        _ => {}
+    }
+    i + 1
+}
+
+fn split_top_level(s: &str, sep: char) -> Vec<&str> {
+    let chars: Vec<_> = s.char_indices().collect();
+    let (mut parts, mut pd, mut ad, mut start, mut i) = (Vec::new(), 0usize, 0usize, 0usize, 0usize);
+    while i < chars.len() {
+        if pd == 0 && ad == 0 && chars[i].1 == sep {
+            let part = s[start..chars[i].0].trim();
+            if !part.is_empty() { parts.push(part); }
+            start = chars[i].0 + sep.len_utf8();
+            i += 1;
+            continue;
+        }
+        i = step_brackets(&chars, i, &mut pd, &mut ad);
+    }
+    let tail = s[start..].trim();
+    if !tail.is_empty() { parts.push(tail); }
+    parts
+}
+
+fn has_top_level_connective(s: &str) -> bool {
+    let chars: Vec<_> = s.char_indices().collect();
+    let (mut pd, mut ad, mut i) = (0usize, 0usize, 0usize);
+    while i < chars.len() {
+        if pd == 0 && ad == 0 {
+            let c = chars[i].1;
+            if matches!(c, '→' | '∀' | '∃' | '∨' | '↔')
+                || (c == '-' && chars.get(i + 1).is_some_and(|&(_, ch)| ch == '>'))
+            {
+                return true;
+            }
+        }
+        i = step_brackets(&chars, i, &mut pd, &mut ad);
+    }
+    false
+}
+
+fn strip_outer_parens(mut s: &str) -> &str {
+    loop {
+        s = s.trim();
+        if !(s.starts_with('(') && s.ends_with(')')) { return s }
+        let (mut d, mut matched) = (0usize, true);
+        for (idx, c) in s.char_indices() {
+            match c {
+                '(' => d += 1,
+                ')' => {
+                    d -= 1;
+                    if d == 0 && idx + 1 != s.len() { matched = false; break }
+                }
+                _ => {}
+            }
+        }
+        if matched { s = &s[1..s.len() - 1]; } else { return s }
+    }
+}
+
+/// Top-level equality pairs `(lhs, rhs)` from `=`, `==`, or `≈` (splitting conjunctions `∧`)
+/// in a hypothesis type that contains no top-level `→`, `->`, `∀`, `∃`, `∨`, or `↔`.
+fn eq_pairs(ty: &str) -> Vec<(&str, &str)> {
+    let ty = strip_outer_parens(ty);
+    if has_top_level_connective(ty) { return Vec::new() }
+    let mut out = Vec::new();
+    for conj in split_top_level(ty, '∧') {
+        let conj = strip_outer_parens(conj);
+        if has_top_level_connective(conj) { continue }
+        let chars: Vec<_> = conj.char_indices().collect();
+        let (mut pd, mut ad, mut i) = (0usize, 0usize, 0usize);
+        let mut found = None;
+        while i < chars.len() {
+            if pd == 0 && ad == 0 {
+                let c = chars[i].1;
+                let nxt = chars.get(i + 1).map(|&(_, ch)| ch);
+                if matches!((c, nxt), ('!', Some('=')) | (':', Some('=')) | ('>', Some('=')) | ('<', Some('=')) | ('-', Some('>')) | ('=', Some('>'))) {
+                    i += 2;
+                    continue;
+                }
+                if c == '=' && nxt == Some('=') {
+                    found = Some((chars[i].0, chars[i].0 + 2));
+                    break;
+                }
+                if c == '=' || c == '≈' {
+                    found = Some((chars[i].0, chars[i].0 + c.len_utf8()));
+                    break;
+                }
+            }
+            i = step_brackets(&chars, i, &mut pd, &mut ad);
+        }
+        if let Some((l_end, r_start)) = found {
+            out.push((strip_outer_parens(&conj[..l_end]), strip_outer_parens(&conj[r_start..])));
+        }
+    }
+    out
+}
+
+fn is_sort_or_fn_or_eq(ty: &str) -> bool {
+    let t = strip_outer_parens(ty);
+    for kw in ["Sort", "Type"] {
+        if t == kw || t.starts_with(&format!("{kw}(")) || t.starts_with(&format!("{kw} ")) {
+            return true;
+        }
+    }
+    has_top_level_connective(t) || !eq_pairs(t).is_empty()
+}
+
+/// Extract the `(...)` parameter slice before top-level `:` / `{` on a `theorem` header (up to 20 lines).
+fn extract_theorem_params(lines: &[&str], start_idx: usize) -> Option<String> {
+    let mut buf = String::new();
+    for line in &lines[start_idx..lines.len().min(start_idx + 20)] {
+        let part = line.split("//").next().unwrap_or("").trim();
+        if !buf.is_empty() { buf.push(' '); }
+        buf.push_str(part);
+        let rest = buf.strip_prefix("theorem ")?;
+        let chars: Vec<_> = rest.char_indices().collect();
+        let (mut pd, mut ad, mut i) = (0usize, 0usize, 0usize);
+        let mut open_p = None;
+        while i < chars.len() {
+            let (byte_i, c) = chars[i];
+            let nxt = chars.get(i + 1).map(|&(_, ch)| ch);
+            if let Some(open) = open_p {
+                match c {
+                    '(' => pd += 1,
+                    ')' => {
+                        pd -= 1;
+                        if pd == 0 { return Some(rest[open + 1..byte_i].to_owned()) }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            } else {
+                if pd == 0 && ad == 0 {
+                    if c == '(' { open_p = Some(byte_i); pd = 1; i += 1; continue }
+                    if c == '{' || (c == ':' && !matches!(nxt, Some(':') | Some('='))) { return None }
+                }
+                if c == ':' && matches!(nxt, Some(':') | Some('=')) { i += 2; continue }
+                i = step_brackets(&chars, i, &mut pd, &mut ad);
+            }
+        }
+    }
+    None
+}
+
+/// Parse a theorem parameter list into `(explicit_params, implicit_names)` where each explicit
+/// parameter is `(name, ty, has_default)`. Supports grouped binders like `a, b: ℕ`.
+fn parse_theorem_params(params: &str) -> (Vec<(String, String, bool)>, BTreeSet<String>) {
+    let (mut out, mut pending, mut implicits) = (Vec::new(), Vec::new(), BTreeSet::new());
+    for chunk in split_top_level(params, ',') {
+        if let Some(inner) = chunk.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+            pending.clear();
+            for sub in split_top_level(inner.trim(), ',') {
+                let head = sub.split(':').next().unwrap_or("").trim();
+                if is_ident(head) { implicits.insert(head.to_owned()); }
+            }
+            continue;
+        }
+        if let Some(rest) = chunk.strip_prefix("implicit ") {
+            pending.clear();
+            let head = rest.split(':').next().unwrap_or("").trim();
+            if is_ident(head) { implicits.insert(head.to_owned()); }
+            continue;
+        }
+        let chars: Vec<_> = chunk.char_indices().collect();
+        let (mut pd, mut ad, mut i, mut colon) = (0usize, 0usize, 0usize, None);
+        while i < chars.len() {
+            if pd == 0 && ad == 0 && chars[i].1 == ':' {
+                if matches!(chars.get(i + 1).map(|&(_, ch)| ch), Some(':') | Some('=')) {
+                    i += 2;
+                    continue;
+                }
+                colon = Some(chars[i].0);
+                break;
+            }
+            i = step_brackets(&chars, i, &mut pd, &mut ad);
+        }
+        let Some(colon) = colon else {
+            if is_ident(chunk) { pending.push(chunk.to_owned()); } else { pending.clear(); }
+            continue;
+        };
+        let name = chunk[..colon].trim();
+        let rest = chunk[colon + 1..].trim();
+        let rchars: Vec<_> = rest.char_indices().collect();
+        let (mut rpd, mut rad, mut j, mut has_def, mut ty) = (0usize, 0usize, 0usize, false, rest);
+        while j < rchars.len() {
+            if rpd == 0 && rad == 0 && rchars[j].1 == ':' && rchars.get(j + 1).is_some_and(|&(_, ch)| ch == '=') {
+                has_def = true;
+                ty = rest[..rchars[j].0].trim();
+                break;
+            }
+            j = step_brackets(&rchars, j, &mut rpd, &mut rad);
+        }
+        for n in pending.drain(..) { out.push((n, ty.to_owned(), has_def)); }
+        if is_ident(name) { out.push((name.to_owned(), ty.to_owned(), has_def)); }
+    }
+    (out, implicits)
+}
+
+/// Rule U: public theorems in `lib/std` (excluding `lib/std/tactic/`, `priv theorem`, `test theorem`)
+/// shouldn't make a non-default value parameter `x` explicit when a later non-default equality
+/// hypothesis (`x = ...`, `x == ...`, `x ≈ ...`) directly determines `x` without referencing an
+/// implicit `{ ... }` parameter (which indicates a `Refl()`-unfolding witness like `Loop::repeat_rule`).
+/// Order hypotheses (`<`, `<=`) are excluded because callers frequently discharge them with `by omega`.
+fn inferable_explicit_params(path: &str, text: &str) -> Vec<String> {
+    let lines: Vec<_> = text.lines().collect();
+    let mut hits = Vec::new();
+    for (i, raw) in lines.iter().enumerate() {
+        let s = raw.split("//").next().unwrap_or("").trim();
+        if !s.starts_with("theorem ") { continue }
+        let Some(ps) = extract_theorem_params(&lines, i) else { continue };
+        let (params, implicits) = parse_theorem_params(&ps);
+        let mut flagged = Vec::new();
+        for (idx, (name, ty, has_def)) in params.iter().enumerate() {
+            if *has_def || name == "_" || is_sort_or_fn_or_eq(ty) { continue }
+            let hit = params[idx + 1..].iter().any(|(_, hty, hdef)| {
+                !*hdef && eq_pairs(hty).into_iter().any(|(l, r)| {
+                    (l == name && !has_any_ident(r, &implicits))
+                        || (r == name && !has_any_ident(l, &implicits))
+                })
+            });
+            if hit { flagged.push(name.as_str()); }
+        }
+        if !flagged.is_empty() {
+            hits.push(format!("{path}:{}: [{}] {s}", i + 1, flagged.join(", ")));
+        }
+    }
+    hits
+}
+
+/// Rule U ratchet: no new public theorems in `lib/std` with an explicit value parameter directly
+/// determined by a later equality hypothesis (`=`, `==`, `≈`). Legacy files are capped at their
+/// current count and must tighten when cleaned up.
+#[test]
+fn no_new_inferable_explicit_params() {
+    const LEGACY: &[(&str, usize)] = &[
+        ("lib/std/algebra/pcm.hthr", 3),
+        ("lib/std/category/groupoid.hthr", 5),
+        ("lib/std/codata/coitree/bridge.hthr", 1),
+        ("lib/std/codata/coitree/core.hthr", 2),
+        ("lib/std/codata/coitree/eutt.hthr", 4),
+        ("lib/std/codata/coitree/rec.hthr", 2),
+        ("lib/std/codata/itree/core.hthr", 3),
+        ("lib/std/core/bool.hthr", 6),
+        ("lib/std/core/clone.hthr", 1),
+        ("lib/std/core/condition.hthr", 2),
+        ("lib/std/core/fintype.hthr", 2),
+        ("lib/std/core/fintype_card.hthr", 4),
+        ("lib/std/core/logic.hthr", 1),
+        ("lib/std/core/loop.hthr", 16),
+        ("lib/std/core/option.hthr", 5),
+        ("lib/std/core/perm.hthr", 1),
+        ("lib/std/core/range.hthr", 5),
+        ("lib/std/core/relation/function.hthr", 1),
+        ("lib/std/core/relation/props.hthr", 2),
+        ("lib/std/core/relation/transition.hthr", 1),
+        ("lib/std/core/source.hthr", 1),
+        ("lib/std/core/when.hthr", 3),
+        ("lib/std/cost/methods.hthr", 1),
+        ("lib/std/cost/native/adding_up.hthr", 2),
+        ("lib/std/cost/native/calling.hthr", 1),
+        ("lib/std/cost/native/counting.hthr", 2),
+        ("lib/std/cost/native/paying/plan.hthr", 1),
+        ("lib/std/cost/native/paying/solver.hthr", 1),
+        ("lib/std/cost/native/paying/sums.hthr", 4),
+        ("lib/std/cost/native/paying/values.hthr", 3),
+        ("lib/std/cost/native/visits.hthr", 1),
+        ("lib/std/cost/native/worth.hthr", 3),
+        ("lib/std/crypto/sha2.hthr", 6),
+        ("lib/std/crypto/sha2_stream.hthr", 14),
+        ("lib/std/data/bitvec/bounds.hthr", 5),
+        ("lib/std/data/bitvec/byte.hthr", 1),
+        ("lib/std/data/bitvec/bytes.hthr", 1),
+        ("lib/std/data/bitvec/concat.hthr", 2),
+        ("lib/std/data/bitvec/div.hthr", 15),
+        ("lib/std/data/bitvec/facts.hthr", 7),
+        ("lib/std/data/bitvec/nat.hthr", 3),
+        ("lib/std/data/bitvec/resize.hthr", 1),
+        ("lib/std/data/bitvec/shift_nat.hthr", 1),
+        ("lib/std/data/bitvec/sint.hthr", 4),
+        ("lib/std/data/bitvec/sresize.hthr", 2),
+        ("lib/std/data/bytes.hthr", 1),
+        ("lib/std/data/egraph/extract_witness.hthr", 1),
+        ("lib/std/data/hash/robin_hood.hthr", 2),
+        ("lib/std/data/hash/slot_map.hthr", 4),
+        ("lib/std/data/hash/swiss/ctrl.hthr", 6),
+        ("lib/std/data/hash/swiss/model.hthr", 5),
+        ("lib/std/data/hash/swiss/probe.hthr", 6),
+        ("lib/std/data/hash/triangular_probe.hthr", 1),
+        ("lib/std/data/lanes/apart.hthr", 2),
+        ("lib/std/data/list/annotate.hthr", 1),
+        ("lib/std/data/list/list.hthr", 13),
+        ("lib/std/data/list/words.hthr", 2),
+        ("lib/std/data/map/sorted.hthr", 1),
+        ("lib/std/data/set/list_setoid.hthr", 1),
+        ("lib/std/data/set/span.hthr", 4),
+        ("lib/std/data/set/sparse.hthr", 1),
+        ("lib/std/data/smoke.hthr", 1),
+        ("lib/std/data/store/graph.hthr", 2),
+        ("lib/std/data/tree/seg_tree.hthr", 6),
+        ("lib/std/data/uf/explain.hthr", 1),
+        ("lib/std/data/uf/union_find.hthr", 9),
+        ("lib/std/data/vec/array.hthr", 1),
+        ("lib/std/data/vec/ring_buffer.hthr", 17),
+        ("lib/std/float/dyadic.hthr", 3),
+        ("lib/std/float/eft.hthr", 42),
+        ("lib/std/float/elementary/exp_law.hthr", 2),
+        ("lib/std/float/elementary/trig_law.hthr", 5),
+        ("lib/std/float/error.hthr", 1),
+        ("lib/std/float/float.hthr", 9),
+        ("lib/std/float/interval.hthr", 1),
+        ("lib/std/float/literal.hthr", 1),
+        ("lib/std/float/p3109/codes.hthr", 30),
+        ("lib/std/float/project.hthr", 9),
+        ("lib/std/float/round/at.hthr", 12),
+        ("lib/std/float/round/core.hthr", 4),
+        ("lib/std/float/round/real.hthr", 8),
+        ("lib/std/float/window.hthr", 1),
+        ("lib/std/linear/power.hthr", 1),
+        ("lib/std/linear/solve.hthr", 1),
+        ("lib/std/memory/examples/backwards/right.hthr", 1),
+        ("lib/std/memory/examples/primes/asks.hthr", 1),
+        ("lib/std/memory/heap/bits.hthr", 6),
+        ("lib/std/memory/heap/blocks.hthr", 13),
+        ("lib/std/memory/heap/contents.hthr", 2),
+        ("lib/std/memory/heap/in_place.hthr", 1),
+        ("lib/std/memory/heap/limit.hthr", 1),
+        ("lib/std/memory/heap/moves.hthr", 1),
+        ("lib/std/memory/heap/needs.hthr", 3),
+        ("lib/std/memory/heap/places.hthr", 1),
+        ("lib/std/memory/heap/right.hthr", 5),
+        ("lib/std/memory/heap/same.hthr", 1),
+        ("lib/std/memory/heap/setup.hthr", 1),
+        ("lib/std/memory/heap/shelves.hthr", 2),
+        ("lib/std/memory/heap/state.hthr", 1),
+        ("lib/std/memory/heap/table.hthr", 10),
+        ("lib/std/memory/layout.hthr", 1),
+        ("lib/std/memory/memory/arena.hthr", 1),
+        ("lib/std/memory/memory/growing/adding.hthr", 3),
+        ("lib/std/memory/memory/growing/held.hthr", 1),
+        ("lib/std/memory/middle.hthr", 2),
+        ("lib/std/memory/store/means.hthr", 3),
+        ("lib/std/memory/store/moving.hthr", 2),
+        ("lib/std/memory/store/rows.hthr", 4),
+        ("lib/std/memory/vec/right.hthr", 2),
+        ("lib/std/num/bounded.hthr", 1),
+        ("lib/std/num/creal.hthr", 2),
+        ("lib/std/num/creal_lipschitz.hthr", 1),
+        ("lib/std/num/facts.hthr", 2),
+        ("lib/std/num/int.hthr", 4),
+        ("lib/std/num/int/core.hthr", 3),
+        ("lib/std/num/nat.hthr", 37),
+        ("lib/std/num/rat/core.hthr", 3),
+        ("lib/std/num/rat/grid.hthr", 1),
+        ("lib/std/num/rat/order.hthr", 2),
+        ("lib/std/num/sub_repr.hthr", 3),
+        ("lib/std/sys/machine/access_frame.hthr", 3),
+        ("lib/std/sys/machine/array_path.hthr", 6),
+        ("lib/std/sys/machine/footprint_frame.hthr", 4),
+        ("lib/std/sys/machine/list_path.hthr", 9),
+        ("lib/std/sys/machine/memory.hthr", 8),
+        ("lib/std/sys/machine/part.hthr", 5),
+        ("lib/std/sys/machine/stored.hthr", 2),
+        ("lib/std/text/edit_row_is.hthr", 1),
+        ("lib/std/text/lines.hthr", 1),
+        ("lib/std/text/regex/place.hthr", 1),
+        ("lib/std/topology/locale/real_point.hthr", 1),
+    ];
+    let caps: BTreeMap<&str, usize> = LEGACY.iter().copied().collect();
+    assert_eq!(caps.len(), LEGACY.len(), "duplicate path in LEGACY table");
+    let mut paths = Vec::new();
+    files_in("lib/std", |path| path.ends_with(".hthr") && !path.starts_with("lib/std/tactic/"), &mut paths);
+    paths.sort();
+    let mut regressions = Vec::new();
+    let mut tighten = Vec::new();
+    let mut seen = BTreeSet::new();
+    for path in &paths {
+        let hits = inferable_explicit_params(path, &read(path));
+        let cap = caps.get(path.as_str()).copied().unwrap_or(0);
+        if hits.len() > cap {
+            regressions.push(format!("{path}: {} > legacy cap {cap}\n    {}", hits.len(), hits.join("\n    ")));
+        } else if hits.len() < cap {
+            tighten.push(format!("{path}: legacy cap {cap} can drop to {}", hits.len()));
+        }
+        seen.insert(path.as_str());
+    }
+    for &path in caps.keys() {
+        if !seen.contains(path) { tighten.push(format!("{path}: removed file can be dropped from LEGACY")); }
+    }
+    assert!(regressions.is_empty(), "New public `lib/std` theorems with equality-inferable explicit parameters (make them `{{ x: T }}`):\n  {}\n", regressions.join("\n  "));
+    assert!(tighten.is_empty(), "Tighten `no_new_inferable_explicit_params` LEGACY ratchet in `crates/k1-cli/tests/front_door.rs`:\n  {}\n", tighten.join("\n  "));
+}
+
+#[test]
+fn inferable_explicit_params_are_found() {
+    let src = "\
+        theorem sym<A>(x, y: A, h: x = y): y = x { by rw(h) }\n\
+        theorem respects(r, r2: A, e: r ≈ r2): P(r2) { e }\n\
+        theorem bool_eq(b: Bool, h: b == true): b = true { h }\n\
+        theorem both(a, b: ℕ, h: a = 0 ∧ b = 1): a + b = 1 { by omega }\n\
+        theorem multiline(\n\
+            x: ℕ,\n\
+            h: f(0) = x,\n\
+        ): x = f(0) { by rw(h) }\n\
+        theorem ok<A>({ x, y: A }, h: x = y): y = x { by rw(h) }\n\
+        priv theorem local_eq(x, y: ℕ, h: x = y): y = x { by rw(h) }\n\
+        test theorem example_eq(x, y: ℕ, h: x = y): y = x { by rw(h) }\n\
+        theorem imp(a, b: ℕ, h: a = b → b = a): true = true { Refl() }\n\
+        theorem of_either(a, b: K, up: a <= b → P, down: b <= a → P): P { up }\n\
+        theorem bound(n: ℕ, pos: 0 < n): 0 < n { pos }\n\
+        theorem repeat_rule({ m: S → ℕ }, l: Loop<S, R>, same: l = Loop::repeat(m)): P { same }\n\
+        theorem no_params: (a = b) → b = a { λ h => h }\n\
+        theorem with_default(x: ℕ := 0, h: x = 0): x = 0 { h }\n\
+        theorem fn_param(f, g: ℕ → ℕ, h: f = g): g = f { by rw(h) }\n";
+    let hits = inferable_explicit_params("lib/std/example.hthr", src);
+    assert_eq!(hits.len(), 5, "{hits:?}");
+    assert!(hits[0].contains("[x, y]"), "{hits:?}");
+    assert!(hits[1].contains("[r, r2]"), "{hits:?}");
+    assert!(hits[2].contains("[b]"), "{hits:?}");
+    assert!(hits[3].contains("[a, b]"), "{hits:?}");
+    assert!(hits[4].contains("[x]"), "{hits:?}");
+}
+
 

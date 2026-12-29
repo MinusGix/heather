@@ -62,7 +62,7 @@ namespace Native {
     }
 
     theorem in_first<A>(xs: List<A>, n, i: ℕ, fits: n <= xs.len(), h: i < xs.take(n).len()): i < xs.len() {
-        le_trans(_, _, _, eq_subst_r(λ (k: ℕ) => i < k, len_take(xs, n, fits), h), fits)
+        le_trans(eq_subst_r(λ (k: ℕ) => i < k, len_take(xs, n, fits), h), fits)
     }
 
     theorem lies_first(
@@ -70,7 +70,7 @@ namespace Native {
         h: Lies(w, m, r, p, xs),
         fits: n <= xs.len(),
     ): Lies(w, m, r, p, xs.take(n)) {
-        Lies::mk(eq_subst_l(λ (k: ℕ) => bytes_of(w) * k < 2 ^ 64, len_take(xs, n, fits), fewer_words(_, _, _, _, h.small, fits)), λ i low => h.inside(i, in_first(xs, n, i, fits, low)), λ i low => Eq::trans(h.words(i, in_first(xs, n, i, fits, low)), map_eq(or_zero::<bits(w)>, _, _, nth_take(xs, n, i, low))))
+        Lies::mk(eq_subst_l(λ (k: ℕ) => bytes_of(w) * k < 2 ^ 64, len_take(xs, n, fits), fewer_words(_, _, _, _, h.small, fits)), λ i low => h.inside(i, in_first(xs, n, i, fits, low)), λ i low => Eq::trans(h.words(i, in_first(xs, n, i, fits, low)), cong_fn(or_zero::<bits(w)>, nth_take(xs, n, i, low))))
     }
 
     theorem rest_len<A>(xs: List<A>, n: ℕ): xs.drop(n).len() = xs.len() - n {
@@ -97,20 +97,20 @@ namespace Native {
     theorem element_on(w: Width, p: Bits(64), n, i: ℕ):
         element(w, p.add(BitVec::of_nat(bytes_of(w) * n)), i) = element(w, p, n + i)
     {
-        map_eq(λ (a: Linear) => Range::mk(a, bytes_of(w)), _, _, joined_offset(p, _, _).trans(map_eq(λ (k: ℕ) => p.add(BitVec::of_nat(k)), _, _, both_far(w, n, i))))
+        cong_fn(λ (a: Linear) => Range::mk(a, bytes_of(w)), joined_offset(p, _, _).trans(cong_fn(λ (k: ℕ) => p.add(BitVec::of_nat(k)), both_far(w, n, i))))
     }
 
     theorem lies_rest(
         w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, n: ℕ,
         h: Lies(w, m, r, p, xs),
     ): Lies(w, m, r, p.add(BitVec::of_nat(bytes_of(w) * n)), xs.drop(n)) {
-        Lies::mk(eq_subst_l(λ (k: ℕ) => bytes_of(w) * k < 2 ^ 64, rest_len(xs, n), fewer_words(_, _, _, _, h.small, some_left(_, _))), λ i low => eq_subst_l(λ (e: Range) => e.Inside(r), element_on(w, p, n, i), h.inside(n + i, in_rest(xs, n, i, low))), λ i low => Eq::trans(map_eq(λ (e: Range) => m.word(bits(w), bytes_of(w), e.start), _, _, element_on(w, p, n, i)), Eq::trans(h.words(n + i, in_rest(xs, n, i, low)), map_eq(or_zero::<bits(w)>, _, _, nth_from(xs, n, i)))))
+        Lies::mk(eq_subst_l(λ (k: ℕ) => bytes_of(w) * k < 2 ^ 64, rest_len(xs, n), fewer_words(_, _, _, _, h.small, some_left(_, _))), λ i low => eq_subst_l(λ (e: Range) => e.Inside(r), element_on(w, p, n, i), h.inside(n + i, in_rest(xs, n, i, low))), λ i low => Eq::trans(cong_fn(λ (e: Range) => m.word(bits(w), bytes_of(w), e.start), element_on(w, p, n, i)), Eq::trans(h.words(n + i, in_rest(xs, n, i, low)), cong_fn(or_zero::<bits(w)>, nth_from(xs, n, i)))))
     }
 
     // ## The words that describe it
 
     theorem count_is(i: Bits(64), n: ℕ, h: n = BitVec::to_nat(i)): i = BitVec::of_nat(n) {
-        Eq::trans(BitVec::of_nat_to_nat(i).symm, map_eq(λ (k: ℕ) => BitVec::of_nat(k), _, _, h))
+        Eq::trans(BitVec::of_nat_to_nat(i).symm, cong_fn(λ (k: ℕ) => BitVec::of_nat(k), h))
     }
 
     theorem sub_back(k, n: ℕ, h: n <= k): k - n + n = k { by omega }
@@ -120,8 +120,8 @@ namespace Native {
     {
         let n := BitVec::to_nat(i);
         have whole: BitVec::of_nat(k, n := 64) = BitVec::add(BitVec::of_nat(k - n), i) :=
-            Eq::trans(map_eq(λ (j: ℕ) => BitVec::of_nat(j, n := 64), _, _, sub_back(k, n, fits)), BitVec::of_nat_add(64, _, _).trans(map_eq(λ (x: Bits(64)) => BitVec::add(BitVec::of_nat(k - n), x), _, _, BitVec::of_nat_to_nat(i))));
-        map_eq(λ (x: Bits(64)) => x.sub(i), _, _, whole).trans(BitVec::add_sub_cancel(BitVec::of_nat(k - n), i))
+            Eq::trans(cong_fn(λ (j: ℕ) => BitVec::of_nat(j, n := 64), sub_back(k, n, fits)), BitVec::of_nat_add(64, _, _).trans(cong_fn(λ (x: Bits(64)) => BitVec::add(BitVec::of_nat(k - n), x), BitVec::of_nat_to_nat(i))));
+        cong_fn(λ (x: Bits(64)) => x.sub(i), whole).trans(BitVec::add_sub_cancel(BitVec::of_nat(k - n), i))
     }
 
     // A shift by the size of a word is a product with its number of bytes.
@@ -230,9 +230,9 @@ namespace Native {
             below_then(n, _, _, _, one.ran.at_, below_less(n, k.next, _, _, one.ran.le, then.at_));
         let at_t := shown(t, one.mem, below_t);
         have start: op_value(to_start, u) = arg_value(u, b.ptr).add(BitVec::of_nat(bytes_of(w) * BitVec::to_nat(i))) :=
-            alu_right(Arith::plus, Width::w64, arg_value(u, b.ptr), arg_value(u, k.arg), Refl()).trans(map_eq(λ (x: Bits(64)) => arg_value(u, b.ptr).add(x), _, _, one.is_.trans(map_eq(λ (x: Bits(64)) => BitVec::of_nat(bytes_of(w) * BitVec::to_nat(x)), _, _, here))));
+            alu_right(Arith::plus, Width::w64, arg_value(u, b.ptr), arg_value(u, k.arg), Refl()).trans(cong_fn(λ (x: Bits(64)) => arg_value(u, b.ptr).add(x), one.is_.trans(cong_fn(λ (x: Bits(64)) => BitVec::of_nat(bytes_of(w) * BitVec::to_nat(x)), here))));
         have size: op_value(to_size, t) = BitVec::of_nat(xs.drop(BitVec::to_nat(i)).len()) :=
-            Eq::trans(alu_right(Arith::minus, Width::w64, arg_value(t, b.size), arg_value(t, y), Refl()), Eq::trans(cong_args(λ (x: Bits(64)) (y: Bits(64)) => x.sub(y), at_t.size, counted(t, one.mem, below_t)), Eq::trans(fewer_is(xs.len(), i, fits), map_eq(λ (k: ℕ) => BitVec::of_nat(k), _, _, rest_len(xs, _)))));
+            Eq::trans(alu_right(Arith::minus, Width::w64, arg_value(t, b.size), arg_value(t, y), Refl()), Eq::trans(cong_args(λ (x: Bits(64)) (y: Bits(64)) => x.sub(y), at_t.size, counted(t, one.mem, below_t)), Eq::trans(fewer_is(xs.len(), i, fits), cong_fn(λ (k: ℕ) => BitVec::of_nat(k), rest_len(xs, _)))));
         have end_: z = run_all(k.code ++ [WordIns::def(k.next, to_start), WordIns::def(k.next + 1, to_size)])(s) :=
             run_append(k.code, [WordIns::def(k.next, to_start), WordIns::def(k.next + 1, to_size)])(s);
         let Shown :=

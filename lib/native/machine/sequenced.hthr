@@ -58,7 +58,7 @@ namespace Native {
         g: arg_below(a, Succ(k)),
     ): arg_value(s, placed_arg(x, n, a)) = arg_value(Mach::mk(xs, s.mem), a) {
         match a {
-            at_(i) => h(i, le_of_succ(i, k, le_of_leb(_, _, g))),
+            at_(i) => h(i, le_of_succ(i, k, le_of_leb(g))),
             imm(c) => Refl(),
         }
     }
@@ -107,7 +107,7 @@ namespace Native {
             Inl(is_low) =>
                 Eq::trans(h(at', λ j small => below(j, by omega).trans(put_other(s.at, m, j, v, above(j, m, small))), i, is_low), put_other(xs, Succ(k), i, v, λ e => by omega)),
             Inr(e) =>
-                eq_subst_l(λ (i: ℕ) => arg_value(Mach::mk(at', s.mem), placed_arg(x, n, Arg::at_(i))) = put(xs, Succ(k), v)(i), e, Eq::trans(map_eq(at', _, _, place), Eq::trans(below(m, by omega), Eq::trans(put_same(s.at, m, v), put_same(xs, Succ(k), v))))),
+                eq_subst_l(λ (i: ℕ) => arg_value(Mach::mk(at', s.mem), placed_arg(x, n, Arg::at_(i))) = put(xs, Succ(k), v)(i), e, Eq::trans(cong_fn(at', place), Eq::trans(below(m, by omega), Eq::trans(put_same(s.at, m, v), put_same(xs, Succ(k), v))))),
         }
     }
 

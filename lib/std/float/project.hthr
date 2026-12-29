@@ -1,4 +1,5 @@
 import self::round::at;
+import std::core::equality;
 
 // P3109 separates overflow of the unbounded rounding from saturation.
 // For rational inputs propagation and finite saturation agree.
@@ -7,6 +8,8 @@ inductive Saturation {
     SatPropagate,
     SatNone,
 }
+
+generate decidable_eq(Saturation);
 
 fn OverUp(F: Format, mode: Mode, x: Rat) → Sort {
     match mode {
@@ -298,7 +301,7 @@ theorem sat_truth_reflects(b: Bool): Reflects(Bool::IsTrue(b), b) {
 }
 
 theorem sat_even_reflects(k: ℕ): Reflects(Nat::Even(k), Nat::eq_bool(Nat::low_bit(k), 0)) {
-    ⟨same_sound(Nat::low_bit(k), 0), ne_of_same(Nat::low_bit(k), 0)⟩
+    ⟨@same_sound(Nat::low_bit(k), 0), ne_of_same(Nat::low_bit(k), 0)⟩
 }
 
 theorem tie_stays_reflects(F: Format, even: Bool): Reflects(TieStays(F, even), even && max_even_bit(F)) {
@@ -479,7 +482,7 @@ theorem min_above_of_over(
     h: OverDown(F, mode, x),
 ): Round::Above(F, x, Finite::neg(F, max_finite(F))) {
     let e := fval_neg(F, max_finite(F));
-    ⟨by linarith(e, lt_min_of_over(F, mode, x, h)), λ (g: Finite(F), p: x <= fval(F, g)) => by linarith(e, neg_max_le(F, g))⟩
+    ⟨by linarith(e, lt_min_of_over(F, mode, x, h)), λ (g: Finite(F), p: x <= fval(F, g)) => (by linarith(e, neg_max_le(F, g)): fval(F, Finite::neg(F, max_finite(F))) <= fval(F, g))⟩
 }
 
 theorem fzero_nonneg(F: Format): 0 <= fval(F, Finite::zero(F, false)) {
@@ -584,7 +587,7 @@ theorem sr_count_step(k, M, n, t: ℕ, h: t + k = M, bit: Bool):
         true =>
             λ (r: Reflects(M <= k + n, true)) => sr_count_on(n, t, sub(n, t), sub(Succ(n), t), sub_add_cancel(t, n, sr_count_ge(k, M, t, n, h, r.left(Refl()))), sub_add_cancel(t, Succ(n), le_succ_r(t, n, sr_count_ge(k, M, t, n, h, r.left(Refl()))))),
         false =>
-            λ (r: Reflects(M <= k + n, false)) => sr_count_off(n, sub(n, t), sub(Succ(n), t), sub_zero_of_le(n, t, le_of_lt(n, t, sr_count_lt(k, M, t, n, h, lt_of_not_le(k + n, M, r.right(Refl()))))), sub_zero_of_le(Succ(n), t, sr_count_lt(k, M, t, n, h, lt_of_not_le(k + n, M, r.right(Refl()))))),
+            λ (r: Reflects(M <= k + n, false)) => sr_count_off(n, sub(n, t), sub(Succ(n), t), sub_zero_of_le(n, t, le_of_lt(sr_count_lt(k, M, t, n, h, lt_of_not_le(k + n, M, r.right(Refl()))))), sub_zero_of_le(Succ(n), t, sr_count_lt(k, M, t, n, h, lt_of_not_le(k + n, M, r.right(Refl()))))),
     }
 }
 

@@ -137,7 +137,7 @@ namespace Native {
         let two := first_line(own, la, _, _, there);
         let b := both_true(_, _, ok);
         let up := raised(sign, wide, s);
-        Eventually::then(one_runs(f, v, la, _, raise_plain(sign, wide), s, up, at_, h, two.fst, λ v h => raise_does(h, sign, wide)), λ w g => one_runs(f, w, _, _, Refl(), up, _, g.snd, g.fst, two.snd, λ v h => div_does(h, sign, wide, l, frame_ok(f, l, b.fst), _, _, low_merged(wide, _, _), map_eq(Act::low(long(wide)), _, _, put_other(s.at, 2, 0, _, λ e => zero_not_two(e))), map_eq(Act::low(long(wide)), _, _, put_other(s.at, 2, l, _, λ e => ne_of_same(l, 2, Bool::not_true_split(_, b.snd))(e))), can)))
+        Eventually::then(one_runs(f, v, la, _, raise_plain(sign, wide), s, up, at_, h, two.fst, λ v h => raise_does(h, sign, wide)), λ w g => one_runs(f, w, _, _, Refl(), up, _, g.snd, g.fst, two.snd, λ v h => div_does(h, sign, wide, l, frame_ok(f, l, b.fst), _, _, low_merged(wide, _, _), cong_fn(Act::low(long(wide)), put_other(s.at, 2, 0, _, λ e => zero_not_two(e))), cong_fn(Act::low(long(wide)), put_other(s.at, 2, l, _, λ e => ne_of_same(l, 2, Bool::not_true_split(b.snd))(e))), can)))
     }
 
     theorem pair_runs(
@@ -192,7 +192,7 @@ namespace Native {
             save(d, l) => {
                 let ok := both_true(_, _, fine.fst);
                 let to := both_true(_, _, ok.fst);
-                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => save_does(h, d, l, le_of_leb(15, d, to.fst), frame_ok(f, d, to.snd), reg_ok(l, ok.snd)))
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => save_does(h, d, l, le_of_leb(to.fst), frame_ok(f, d, to.snd), reg_ok(l, ok.snd)))
             },
             alu(o, size, d, a) => {
                 let ok := both_true(_, _, fine.fst);
@@ -282,14 +282,14 @@ namespace Native {
                 Inl(mine) => had((fine.fst, mine)),
                 Inr(l) => {
                     let q := Range::mk(ref_address(s, r), size.bytes());
-                    ins_runs_later(f, q, Ins::load(size, d, r), la, s, v, l, (fine.fst, (λ a in_ => Inr(Rights::or_right(_, _, leb_true(_, _, in_))), l.outside)), h, at_, there)
+                    ins_runs_later(f, q, Ins::load(size, d, r), la, s, v, l, (fine.fst, (λ a in_ => Inr(Rights::or_right(_, _, leb_true(in_))), l.outside)), h, at_, there)
                 },
             },
             store(size, r, a) => match fine.snd {
                 Inl(mine) => had((fine.fst, mine)),
                 Inr(l) => {
                     let q := Range::mk(ref_address(s, r), size.bytes());
-                    ins_runs_later(f, q, Ins::store(size, r, a), la, s, v, l, (fine.fst, (λ a in_ => Rights::or_right(_, _, leb_true(_, _, in_)), l.outside)), h, at_, there)
+                    ins_runs_later(f, q, Ins::store(size, r, a), la, s, v, l, (fine.fst, (λ a in_ => Rights::or_right(_, _, leb_true(in_)), l.outside)), h, at_, there)
                 },
             },
             _ => had(fine),
@@ -341,13 +341,13 @@ namespace Native {
     theorem inline_const_goes(home: Linear, here, k, i: ℕ):
         after_bytes(after_bytes(after_bytes(home, here), k), 7) + from_to(here + k, 7, i) = constant_at(home, i)
     {
-        map_eq(λ (a: Linear) => after_bytes(a, 7) + from_to(here + k, 7, i), _, _, after_two(home, here, k)).trans(jump_there(home, here + k, 7, i))
+        cong_fn(λ (a: Linear) => after_bytes(a, 7) + from_to(here + k, 7, i), after_two(home, here, k)).trans(jump_there(home, here + k, 7, i))
     }
 
     theorem linked_const_goes(text_base, home: Linear, here, k, i: ℕ):
         after_bytes(after_bytes(after_bytes(text_base, here), k), 7) + (constant_at(home, i) - after_bytes(after_bytes(text_base, here + k), 7)) = constant_at(home, i)
     {
-        map_eq(λ (a: Linear) => after_bytes(a, 7) + (constant_at(home, i) - after_bytes(after_bytes(text_base, here + k), 7)), _, _, after_two(text_base, here, k)).trans(add_sub_cancel_left(after_bytes(after_bytes(text_base, here + k), 7), constant_at(home, i)))
+        cong_fn(λ (a: Linear) => after_bytes(a, 7) + (constant_at(home, i) - after_bytes(after_bytes(text_base, here + k), 7)), after_two(text_base, here, k)).trans(add_sub_cancel_left(after_bytes(after_bytes(text_base, here + k), 7), constant_at(home, i)))
     }
 
     theorem address_does(
@@ -423,7 +423,7 @@ namespace Native {
     ): GoesPast(f, Stopped, Q, past_lines(after_bytes(base, k), address_from(at_, k, d, i)), s, v) {
         let by_ := at_.const_disp(k, i);
         have goes: after_bytes(v.rip, 7) + by_ = constant_at(K.home, i) :=
-            map_eq(λ (a: Linear) => after_bytes(a, 7) + by_, _, _, here).trans(program.const_goes(k, i));
+            cong_fn(λ (a: Linear) => after_bytes(a, 7) + by_, here).trans(program.const_goes(k, i));
         Arrives::runs(s, v, gets_some(frame_shown(f), s.set(d, constant_at(K.home, i)), v, _), line_does(own, f.sound, λ w => Holds(own, f, s.set(d, constant_at(K.home, i)), w), v, _, _, _, Refl(), here, there, λ u => address_does(frame_shown(f).moved(s, v, _, h), d, by_, _, reg_ok(d, can.fst), goes, u)), λ w g => Arrives::now(s.set(d, constant_at(K.home, i)), w, (can.snd, g)))
     }
 

@@ -3,7 +3,6 @@ import std::core;
 import std::num::nat;
 import std::data::bitvec::core;
 import std::word;
-import std::core::loop::{ map_eq };
 import std::core::logic;
 import std::data::list::list;
 import self::machine::encoded;
@@ -48,7 +47,7 @@ namespace Elf {
     theorem program_is(o: Option<List<u8>>, file: List<u8>, h: is_program(o, file)): o = Some(file) {
         match o {
             None => impossible_ft(h),
-            Some(made) => map_eq(λ (xs: List<u8>) => Some(xs), _, _, Native::same_line_right(made)(file, h)),
+            Some(made) => cong_fn(λ (xs: List<u8>) => Some(xs), Native::same_line_right(made)(file, h)),
         }
     }
 }

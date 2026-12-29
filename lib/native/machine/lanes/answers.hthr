@@ -63,9 +63,9 @@ namespace Native::Spread {
     {
         match size {
             wb =>
-                Eq::trans(packed_lane(PackSize::wb, a, b, j, lt_of_lt_of_le(j, 8, 16, less, le_of_leb(_, _, Refl()))), cong_fn(packed_to(PackSize::wb), low_piece(b, a, 16, j, by omega))),
+                Eq::trans(packed_lane(PackSize::wb, a, b, j, lt_of_lt_of_le(less, le_of_leb(Refl()))), cong_fn(packed_to(PackSize::wb), low_piece(b, a, 16, j, by omega))),
             dw =>
-                packed_lane(PackSize::dw, a, b, j, lt_of_lt_of_le(j, 4, 8, less, le_of_leb(_, _, Refl()))).trans(cong_fn(packed_to(PackSize::dw), low_piece(b, a, 32, j, by omega))),
+                packed_lane(PackSize::dw, a, b, j, lt_of_lt_of_le(less, le_of_leb(Refl()))).trans(cong_fn(packed_to(PackSize::dw), low_piece(b, a, 32, j, by omega))),
         }
     }
 
@@ -88,13 +88,13 @@ namespace Native::Spread {
     }
 
     theorem partner_is(count, q: ℕ, there: 2 * q + 1 < count): partner(count, q) = 2 * q + 1 {
-        way_true(_, _, _, leb_true(2 * q + 2, count, by omega))
+        way_true(_, _, _, leb_true(by omega))
     }
 
     theorem partner_in(count, q: ℕ, less: 2 * q < count): partner(count, q) < count {
         match e: Nat::le_bool(2 * q + 2, count) {
             true => {
-                have up: 2 * q + 2 <= count := le_of_leb(2 * q + 2, count, e);
+                have up: 2 * q + 2 <= count := le_of_leb(e);
                 eq_subst_l(λ (k: ℕ) => k < count, way_true(Nat::le_bool(2 * q + 2, count), 2 * q + 1, 2 * q, e), (by omega: 2 * q + 1 < count))
             },
             false =>
@@ -238,11 +238,11 @@ namespace Native::Spread {
         have cut: ∀ i < 64, Bits::bit(byte_signs(v).band(BitVec::low_mask(k)), i) = (byte_signs(v).bit(i) && Nat::le_bool(Succ(i), k)) :=
             λ i less => Eq::trans(BitVec::bit_at_band(64, _, _, i), cong_fn(byte_signs(v).bit(i).and(), BitVec::bit_at_low_mask(64, k, i, less)));
         have none: ∀ i < 64, k <= i → Bits::bit(byte_signs(v).band(BitVec::low_mask(k)), i) = false :=
-            λ i less past => cut(i, less).trans(cong_fn(byte_signs(v).bit(i).and(), leb_false(Succ(i), k, by omega)).trans(Bool::and_false_r(_)));
+            λ i less past => cut(i, less).trans(cong_fn(byte_signs(v).bit(i).and(), leb_false((by omega: k < Succ(i)))).trans(Bool::and_false_r(_)));
         Part::mk(
             λ i less => match lt_or_ge(i, k) {
                 Inl(under) =>
-                    cut(i, by omega).trans(Eq::trans(cong_fn(byte_signs(v).bit(i).and(), leb_true(Succ(i), k, under)), Bool::and_true_r(_).trans(sign_is(h, i, less, by omega)))),
+                    cut(i, by omega).trans(Eq::trans(cong_fn(byte_signs(v).bit(i).and(), leb_true(under)), Bool::and_true_r(_).trans(sign_is(h, i, less, by omega)))),
                 Inr(past) => Eq::trans(none(i, by omega, past), Lanes::passes::past(x, _, by omega)),
             },
             λ i past less => none(i, less, by omega),
@@ -301,7 +301,7 @@ namespace Native::Spread {
 
     theorem no_more_than(w: Width): bits(w) <= 64 {
         match w {
-            _ => le_of_leb(_, _, Refl()),
+            _ => le_of_leb(Refl()),
         }
     }
 
@@ -312,7 +312,7 @@ namespace Native::Spread {
         all: n <= q * 16,
     ): low_part(w, v) = x.bits() {
         BitVec::ext_bit_at(λ i less => {
-            have small: i < 64 := lt_of_lt_of_le(i, bits(w), 64, less, no_more_than(w));
+            have small: i < 64 := lt_of_lt_of_le(less, no_more_than(w));
             Eq::trans(low_bit(w, v, i, less), Eq::trans(
                 match lt_or_ge(i, q * 16) {
                     Inl(under) => h.low(i, under, small),
@@ -360,7 +360,7 @@ namespace Native::Spread {
         have first_: t.at(d) = signs := put_same(s.at, d, signs);
         match e: Nat::le_bool(16 * q + 16, n) {
             true => {
-                have full: 16 * q + 16 <= n := le_of_leb(16 * q + 16, n, e);
+                have full: 16 * q + 16 <= n := le_of_leb(e);
                 let made := made_signs(f, d, d + 2, by omega, r, s);
                 let P :=
                     λ (b: Bool) => Gets(own, f, d, d + 2, way(b, d, d + 1), way(b, [WordIns::vector(VecIns::vec_signs(d, r))], [WordIns::vector(VecIns::vec_signs(d, r)), WordIns::def(d + 1, WordOp::alu(AluOp::and, Size::b64, Arg::at_(d), Arg::imm(BitVec::low_mask(n - (16 * q)))))]), s, λ v => Part(n, x, q, v));
@@ -368,7 +368,7 @@ namespace Native::Spread {
             },
             false => {
                 have small: n < 16 * q + 16 := {
-                    have not_: 16 * q + 16 <= n → Empty := not_le_of_leb(16 * q + 16, n, e);
+                    have not_: 16 * q + 16 <= n → Empty := not_le_of_leb(e);
                     by omega
                 };
                 let k := n - (16 * q);
@@ -457,7 +457,7 @@ namespace Native::Spread {
                 let more := gather_code(n, a, count)(Succ(q))(d + 3)(d + 4);
                 let whole :=
                     run_append(part_code(n, register(a, q), q, d), [WordIns::def(d + 2, o1), WordIns::def(d + 3, o2), ..more])(s);
-                Gets::mk(made_more(made_then(part.made, made_then(one, made_then(two, rest.made))), by omega), lt_of_lt_of_le(_, _, _, rest.there, (by omega: d + 4 + 4 * count <= d + 4 * Succ(count))), eq_subst_l(λ (t: Mach) => SoFar(n, x, q + Succ(count), t.at(gather_place(count)(d + 3)(d + 4))), whole, eq_subst_l(λ (k: ℕ) => SoFar(n, x, k, run_all(more)(s3).at(gather_place(count)(d + 3)(d + 4))), (by omega: q + Succ(count) = Succ(q) + count), rest.value)))
+                Gets::mk(made_more(made_then(part.made, made_then(one, made_then(two, rest.made))), by omega), lt_of_lt_of_le(rest.there, (by omega: d + 4 + 4 * count <= d + 4 * Succ(count))), eq_subst_l(λ (t: Mach) => SoFar(n, x, q + Succ(count), t.at(gather_place(count)(d + 3)(d + 4))), whole, eq_subst_l(λ (k: ℕ) => SoFar(n, x, k, run_all(more)(s3).at(gather_place(count)(d + 3)(d + 4))), (by omega: q + Succ(count) = Succ(q) + count), rest.value)))
             },
         }
     }

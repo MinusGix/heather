@@ -77,6 +77,16 @@ impl Demand {
 
     /// How to enter a name that is imported.
     pub fn access(&self, id: u32) -> Option<Access> { ((id as usize) < self.loaded.len()).then(|| self.offer.access(id)) }
+
+    /// Merge demand recorded on a sandboxed copy back into this module.
+    pub fn merge(&mut self, other: Self) {
+        self.wanted.get_mut().extend(other.wanted.into_inner());
+        self.searched.get_mut().extend(other.searched.into_inner());
+        let asked = self.asked.get_mut();
+        for name in other.asked.into_inner().list {
+            asked.note(&name);
+        }
+    }
 }
 
 /// What the interface of a function, theorem, axiom or instance says beyond its

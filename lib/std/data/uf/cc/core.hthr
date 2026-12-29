@@ -235,7 +235,7 @@ theorem IncrementalCC::restore_atom<R>(s: IncrementalCC<R>): s.checkpoint().push
 // Saving only the two immutable stacks suffices to restore both stores.
 fn IncrementalCC::history<R>(s: IncrementalCC<R>) → List<UfImage<R>> × List<CCTables> { (s.forest.saved, s.saved) }
 
-fn CCUndo<R>(s, t: IncrementalCC<R>) → Sort { t.history() = s.history() }
+fn CCUndo.[u]<R: Sort(u)>(s, t: IncrementalCC<R>) → Sort(u) { t.history() = s.history() }
 
 theorem IncrementalCC::undo_compose<R>(s, t, u: IncrementalCC<R>, p: CCUndo(s, t), q: CCUndo(t, u)): CCUndo(s, u) {
     Eq::trans(q, p)

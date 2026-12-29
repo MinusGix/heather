@@ -15,7 +15,7 @@ fn EGraph::uses<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>, i: ℕ) → Bool {
 fn EGraph::parents<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>) → List<ℕ> { g.node_ids().filter(g.uses(classes)) }
 
 theorem EGraph::member_class<Op, R>(g: EGraph<Op, R>, c, i: ℕ, h: Mem(i, g.members(c))): g.find(c) = g.find(i) {
-    same_sound(g.find(c), g.find(i), mem_filter_holds(g.node_ids(), i, g.same_class(c), h))
+    same_sound(mem_filter_holds(g.node_ids(), i, g.same_class(c), h))
 }
 
 theorem EGraph::parent_uses<Op, R>(

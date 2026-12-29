@@ -14,7 +14,7 @@ fn CReal::far(
         lower: λ j later => {
             have near: (x.at(s) - x.at(j)).abs() <= Rat::inv_pow2(s) + Rat::inv_pow2(j) := x.regular(s, j);
             have sizes: |x.at(s).abs() - x.at(j).abs()| <= (x.at(s) - x.at(j)).abs() :=
-                Rat::abs_iff(_, _).mpr(Rat::abs_sub_abs_le(x.at(s), x.at(j)));
+                Rat::abs_iff.mpr(Rat::abs_sub_abs_le(x.at(s), x.at(j)));
             by linarith(h, near, sizes, Rat::inv_pow2_antitone(s, j, later))
         },
     }

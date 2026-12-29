@@ -91,7 +91,7 @@ namespace Place {
             Inl(same) => { rw(same) in g; g },
             Inr(before) => match g {
                 Inl(same) => { rw(same); Inr(before) },
-                Inr(later) => Inr(lt_trans(_, _, _, later, before)),
+                Inr(later) => Inr(lt_trans(later, before)),
             },
         }
     }
@@ -104,7 +104,7 @@ namespace Place {
             Inl(same) => same,
             Inr(before) => match g {
                 Inl(same) => same.symm,
-                Inr(later) => false_elim(lt_irrefl(_, lt_trans(_, _, _, later, before))),
+                Inr(later) => false_elim(lt_irrefl(_, lt_trans(later, before))),
             },
         }
     }
@@ -271,7 +271,7 @@ namespace Marked {
     theorem before_then({ a, m, b: Place }, f: a.Before(m), g: m.UpTo(b)): a.Before(b) {
         match g {
             Inl(same) => { rw(same); f },
-            Inr(later) => lt_trans(_, _, _, later, f),
+            Inr(later) => lt_trans(later, f),
         }
     }
 

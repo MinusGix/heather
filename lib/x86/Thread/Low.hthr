@@ -21,7 +21,7 @@ theorem same_width_twice(x: Linear): Bits::zext(64, Bits::zext(64, x)) = x {
 }
 
 namespace Low {
-    theorem of_nat(la: Linear, h: la.to_nat() < 2 ^ 47): Low(la) { leb_true(Succ(la.to_nat()), 2 ^ 47, h) }
+    theorem of_nat(la: Linear, h: la.to_nat() < 2 ^ 47): Low(la) { leb_true(h) }
 
     theorem positive(la: Linear, h: Low(la)): la.msb() = false { by bv_decide }
 

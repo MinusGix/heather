@@ -259,7 +259,7 @@ namespace Native::Bytes {
                 run_there(m, end, _, _, run_there(m, end, _, rest, h, one_there(m, _, index_reg_ok(a.index, 2, Refl()))), operands_there(up, m, n, le, [x, ..at_args(a)], few_stored(x, a.base, a.index), top)),
             pair(p, rest_, d, x, y) => {
                 let a := larger_right(_, _, _, top);
-                run_there(m, end, _, _, run_there(m, end, _, _, run_there(m, end, _, rest, h, put_there(up, m, n, d, way(rest_, 2, 0), le, a.fst, reg_two(rest_))), one_there(m, _, both_hold(_, _, reg_in(m, 1, Refl()), Refl()))), operands_there(up, m, n, le, [x, y], le_of_leb(2, 4, Refl()), a.snd))
+                run_there(m, end, _, _, run_there(m, end, _, _, run_there(m, end, _, rest, h, put_there(up, m, n, d, way(rest_, 2, 0), le, a.fst, reg_two(rest_))), one_there(m, _, both_hold(_, _, reg_in(m, 1, Refl()), Refl()))), operands_there(up, m, n, le, [x, y], le_of_leb(Refl()), a.snd))
             },
             vector(v) => vec_there_(up, m, n, end, le, v, top, rest, h),
         }
@@ -274,7 +274,7 @@ namespace Native::Bytes {
     ): Nat::le_bool(15, p) × in_frame(m, p) {
         have it: (false || no_word(up, n, m, p)) = true :=
             eq_subst_r(λ (b: Bool) => (b || no_word(up, n, m, p)) = true, no, h);
-        (leb_true(15, p, not_reg(p, no)), both_true(_, _, it).snd)
+        (leb_true(not_reg(p, no)), both_true(_, _, it).snd)
     }
 
     theorem bring_there(up, m, n: ℕ, le: up + n <= m, hs: Know):
@@ -379,7 +379,7 @@ namespace Native::Bytes {
                 let b := larger_right(_, _, _, a.snd);
                 let c := larger_right(_, _, _, fits_after(up, n, _, _, room));
                 let o := both_true(_, _, ok);
-                run_there(m, end, _, _, (both_hold(_, _, reg_in(m, 0, Refl()), reg_in(m, 1, Refl())), (yes(words.snd.fst, b.fst, fits_before(up, n, _, _, room, _, c.fst), o.fst, to, h), no(words.snd.snd, b.snd, fits_before(up, n, _, _, room, _, c.snd), o.snd, to, h))), operands_there(up, m, n, fits_first(up, n, _, _, room), [q.left, q.right], le_of_leb(2, 4, Refl()), a.fst))
+                run_there(m, end, _, _, (both_hold(_, _, reg_in(m, 0, Refl()), reg_in(m, 1, Refl())), (yes(words.snd.fst, b.fst, fits_before(up, n, _, _, room, _, c.fst), o.fst, to, h), no(words.snd.snd, b.snd, fits_before(up, n, _, _, room, _, c.snd), o.snd, to, h))), operands_there(up, m, n, fits_first(up, n, _, _, room), [q.left, q.right], le_of_leb(Refl()), a.fst))
             },
             block(_, _) with (first, then) => λ words top room ok to h => {
                 let a := larger_right(_, _, _, top);

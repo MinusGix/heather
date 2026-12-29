@@ -22,7 +22,7 @@ namespace Native {
             w32 => by omega,
             w64 => by omega,
         };
-        J(λ m _ => m < 2 ^ 64, le_trans(_, _, _, BitVec::to_nat_lt_pow(x), pow_le_pow_r(2, bits(w), 64, by omega, fits)), p)
+        J(λ m _ => m < 2 ^ 64, le_trans(BitVec::to_nat_lt_pow(x), pow_le_pow_r(2, bits(w), 64, by omega, fits)), p)
     }
 
     theorem count_in_lanes<S>(

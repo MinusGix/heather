@@ -123,7 +123,7 @@ theorem Obs::describe<S, R>(
     }
 }
 
-theorem Obs::compare<S, T, R>(
+theorem Obs::compare<S: Type, T: Type, R>(
     E: Events, f: S → ITree<R>(E), g: T → ITree<R>(E), P: Obs<S, R>(E) → Obs<T, R>(E) → Sort,
     ret: (r: R) → P(ORet(r), ORet(r)),
     tau: (s: S) → (t: T) → ITree::Same(E, f(s), g(t)) → P(OTau(s), OTau(t)),
@@ -676,19 +676,19 @@ theorem CoReturns::ret<R>(E: Events, v, x: R, h: CoReturns<R>(E, CRet(E, v), x),
     tree_subst(RetTrace::returns(E, v, x, h.at), λ y _ => P(y), p)
 }
 
-fn Obs::RetIs<S, R>(E: Events, o: Obs<S, R>(E), Q: R → Sort) → Sort {
+fn Obs::RetIs.[v]<S, R>(E: Events, o: Obs<S, R>(E), Q: R → Sort(v)) → Sort(v) {
     match o {
         ORet(r) => Q(r),
-        OTau(_) => Unit,
-        OVis(_, _) => Unit,
+        OTau(_) => Unit.[v],
+        OVis(_, _) => Unit.[v],
     }
 }
 
-theorem Obs::ret_same<S, R>(
+theorem Obs::ret_same.[v]<S, R>(
     E: Events, o: Obs<S, R>(E), r, r2: R,
     h: o = ORet(r),
     h2: o = ORet(r2),
-    Q: R → Sort,
+    Q: R → Sort(v),
     q: Q(r),
 ): Q(r2) {
     tree_subst(tree_trans(tree_flip(h), h2), λ y _ => Obs::RetIs(E, y, Q), q)
@@ -1254,7 +1254,7 @@ theorem CallStack::total_below<R>(
     match bound {
         0 => λ d h => false_elim(nat_succ_not_le_zero(measure(d), h)),
         n + 1 with (ih) =>
-            λ d h resume done => CoTree::mrec_reaches<R, CoPosition<body(d).State, D.Resp(d)>(U), D.Resp(d)>(D, E, body, t, P, Q, λ d2 => measure(d2) < measure(d), λ d2 ok => ih(d2, le_trans(Succ(measure(d2)), measure(d), n, ok, nat_lower_le(measure(d), n, h))), P(d), CoPosition::step<body(d).State, D.Resp(d)>(U), λ q => Invoke(d, q, resume), λ x => step(resume(x)), done, λ q => Refl(), hb(d).witness, CoPosition::step(U, CoTree::start(U, body(d))), hb(d).proof),
+            λ d h resume done => CoTree::mrec_reaches<R, CoPosition<body(d).State, D.Resp(d)>(U), D.Resp(d)>(D, E, body, t, P, Q, λ d2 => measure(d2) < measure(d), λ d2 ok => ih(d2, le_trans(ok, nat_lower_le(measure(d), n, h))), P(d), CoPosition::step<body(d).State, D.Resp(d)>(U), λ q => Invoke(d, q, resume), λ x => step(resume(x)), done, λ q => Refl(), hb(d).witness, CoPosition::step(U, CoTree::start(U, body(d))), hb(d).proof),
     }
 }
 

@@ -151,7 +151,7 @@ namespace Undisturbed {
             gone(until, later, none, back) => {
                 have safe: Safe(_, isa, cfg, own, run, calm, t, x + 1) :=
                     safe_next(calm, t, x, h.safe, λ k runs => nobody(calm, none(x, le_refl(x), later), runs));
-                Inl(Place(from = up_one(h.from), safe = safe, at = arrives(calm, K, A, x, until, later, λ w after before => none(w, le_of_lt(x, w, after), before), back)))
+                Inl(Place(from = up_one(h.from), safe = safe, at = arrives(calm, K, A, x, until, later, λ w after before => none(w, le_of_lt(after), before), back)))
             },
         }
     }
@@ -198,7 +198,7 @@ namespace Undisturbed {
                     Inl(sooner) => h.safe(y, k, from, sooner, runs),
                     Inr(late) => nobody(calm, none(y, late, before), runs),
                 };
-                begins(calm, I, K, A, leads, t, u, settled, back.home, until, Onward(from = le_trans(t, u, until, h.from, le_of_lt(u, until, later)), after = le_of_lt(u, until, later), quiet = quiet, safe = safe, runs = back.runs), back.at, back.ready)
+                begins(calm, I, K, A, leads, t, u, settled, back.home, until, Onward(from = le_trans(h.from, le_of_lt(later)), after = le_of_lt(later), quiet = quiet, safe = safe, runs = back.runs), back.at, back.ready)
             },
         }
     }
@@ -229,7 +229,7 @@ namespace Undisturbed {
     ): Reached(_, isa, cfg, own, run, calm, Q, t) {
         Reached(
             until = g.until,
-            from = le_trans(t, h.until, g.until, h.from, g.from),
+            from = le_trans(h.from, g.from),
             safe = λ y k from before runs => match lt_or_ge(y, h.until) {
                 Inl(sooner) => h.safe(y, k, from, sooner, runs),
                 Inr(late) => g.safe(y, k, late, before, runs),

@@ -324,10 +324,10 @@ namespace Native {
 
     theorem in_word_below(w: Width, y: BitVec(bits(w)), h: in_word(y)): y.to_nat() < bits(w) {
         match w {
-            w8 => le_of_leb(_, 8, h),
-            w16 => le_of_leb(_, 16, h),
-            w32 => le_of_leb(_, 32, h),
-            w64 => le_of_leb(_, 64, h),
+            w8 => le_of_leb(h),
+            w16 => le_of_leb(h),
+            w32 => le_of_leb(h),
+            w64 => le_of_leb(h),
         }
     }
 
@@ -362,7 +362,7 @@ namespace Native {
 
     theorem below_as_le(a, b: ℕ, h: Nat::le_bool(Succ(a), b) = false): b <= a {
         match below_or_ge(a, b) {
-            Inl(g) => impossible_tf(leb_true(Succ(a), b, g).symm.trans(h)),
+            Inl(g) => impossible_tf(leb_true(g).symm.trans(h)),
             Inr(g) => g,
         }
     }

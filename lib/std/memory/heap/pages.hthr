@@ -65,7 +65,7 @@ namespace Pages({ count: u64 }) {
     // # Words and bits
 
     theorem in_words(s: Pages(count), { at: ℕ }, h: at < 512 * count.to_nat()): at < s.words.len() {
-        lt_of_lt_of_le(_, _, _, h, s.room)
+        lt_of_lt_of_le(h, s.room)
     }
 
     fn get(s: Pages(count), i: u64, h: i.to_nat() < 512 * count.to_nat()) → u64 {

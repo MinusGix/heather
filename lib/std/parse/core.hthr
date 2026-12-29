@@ -56,7 +56,7 @@ namespace Cursor<T>({ text: List<T> }) {
             [] => c,
             [_, ..more] => {
                 have one: c.rest.len() = more.len() + 1 := by ground(here, List::len);
-                Cursor { offset: c.offset + 1, rest: more, left: squash_map(left, λ h => by ground(h, here, drop_succ(text, c.offset), drop_zero(more), List::drop)), all: by omega }
+                Cursor { offset: c.offset + 1, rest: more, left: Squash::map(left, λ h => by ground(h, here, drop_succ(text, c.offset), drop_zero(more), List::drop)), all: by omega }
             },
         }
     }

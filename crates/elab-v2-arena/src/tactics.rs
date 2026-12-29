@@ -139,6 +139,7 @@ impl Elab<'_, '_> {
         let (instances, types) = self.set_aside(goal)?;
         // An instance can fill what is open in the goal.
         if !self.pending.is_empty() && self.a.unsolved(goal)? != 0 { self.resolve()?; }
+        self.link_universes()?;
         let result = self.without_bars(name, goal, d, |el, goal| el.with_first_proofs(goal, |el, goal| el.run_alone(name, args, goal, d)));
         self.pending.splice(0..0, instances);
         self.inferred.splice(0..0, types);
@@ -177,6 +178,7 @@ impl Elab<'_, '_> {
         }
         self.synchronized()?;
         self.resolve()?;
+        self.link_universes()?;
         if name == "omega" && !self.after.is_empty() {
             let found = self.with_after(goal, d, |el, goal| {
                 let proof = el.tactic(name, goal, args, d)?;

@@ -71,7 +71,10 @@ theorem List::sum_swap<A, C, B: AddCommMonoid>(xs: List<A>, ys: List<C>, f: A �
     ∑ x ∈ xs, ∑ y ∈ ys, f(x, y) ≈ ∑ y ∈ ys, ∑ x ∈ xs, f(x, y)
 {
     match xs {
-        [] => B.symm(List::sum_zero(ys, λ y _ => B.refl(0))),
+        [] => match ys {
+            [] => B.refl(0),
+            [_, .._] with (ih) => B.trans(B.symm(B.add_zero(0)), B.add_congr(B.refl(0), ih)),
+        },
         [x, ..t] with (ih) =>
             B.trans(B.add_congr(B.refl(ys.sum(f(x))), ih), B.symm(List::sum_add(ys, f(x), λ y => ∑ x ∈ t, f(x, y)))),
     }

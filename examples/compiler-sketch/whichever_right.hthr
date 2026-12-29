@@ -260,7 +260,7 @@ namespace Whichever {
 
     theorem not_same(i, j: ℕ, no: i = j → Empty): Nat::eq_bool(i, j) = false {
         match told(Nat::eq_bool(i, j)) {
-            Inl(h) => false_elim(no(std::num::nat::same_sound(i, j, h))),
+            Inl(h) => false_elim(no(std::num::nat::same_sound(h))),
             Inr(h) => h,
         }
     }
@@ -282,7 +282,7 @@ namespace Whichever {
             let was := G(q, low, two.snd);
             match told(Nat::eq_bool(q.owner, p.owner)) {
                 Inl(e) => {
-                    let e_ := std::num::nat::same_sound(_, _, e);
+                    let e_ := std::num::nat::same_sound(e);
                     chain(mapped(at(q.path), set_here(own, p.owner, _, q.owner, e)), chain(at_punch(p.path, q.path, _, on_one_way(p, q, two.fst, flip(e_))), chain(mapped(λ (i: ℕ) => at(q.path)(own(i)), flip(e_)), was)))
                 },
                 Inr(no) => chain(mapped(at(q.path), set_else(own, p.owner, _, q.owner, no)), was),
@@ -336,7 +336,7 @@ namespace Whichever {
             A(p.owner, low, along(λ (g: List<Place>) => out_of(g, p.owner), is_, or_first(_, _, std::num::nat::same_self(p.owner))));
         let here := chain(mapped(whole, chain(G(p, low, two.fst), N(x, p, e))), whole_keep(_));
         let s2 := State::mk(set(s.own, p.owner, punch(p.path)(s.own(p.owner))), s.made, s.freed);
-        Ran::mk(s2, chain(after_is(_, e), chain(when_is(_, and_(_, _, leb_true(_, _, low), ours)), after_is(_, here))), along(λ (g: List<Place>) => Good(orig, s2.own, g, n), is_, good_take(orig, s.own, gone, n, G, p)))
+        Ran::mk(s2, chain(after_is(_, e), chain(when_is(_, and_(_, _, leb_true(low), ours)), after_is(_, here))), along(λ (g: List<Place>) => Good(orig, s2.own, g, n), is_, good_take(orig, s.own, gone, n, G, p)))
     }
 
     // ## What is gone stays gone
@@ -373,7 +373,7 @@ namespace Whichever {
     }
 
     theorem not_there(g, i, n: ℕ, h: Nat::le_bool(Succ(g), n) = false, low: i < n): Nat::eq_bool(g, i) = false {
-        not_same(g, i, λ e => impossible_tf(chain(flip(leb_true(_, _, along(λ (i: ℕ) => i < n, flip(e), low))), h)))
+        not_same(g, i, λ e => impossible_tf(chain(flip(leb_true(along(λ (i: ℕ) => i < n, flip(e), low))), h)))
     }
 
     theorem free_before(n: ℕ, gone: List<Place>, q: Place, low: q.owner < n): free(before(n, gone), q) → free(gone, q) {
@@ -805,7 +805,7 @@ namespace Whichever {
                 let reads := along(λ (g: List<Place>) => read_args(env, g, xs)(takes(f)) = true, g_is, two.fst);
                 let t := args_taken(S.named, S.known, gone2, A, xs, takes(f), gone, s, S.good, one);
                 let r := args_read(S.named, S.known, t.it.state, t.good, xs, takes(f), t.it.values, reads, t.filled);
-                let ⟨made, does_, is_v⟩ := C(f, _, v, m, chain(len_each(_, xs), std::num::nat::same_sound(_, _, whole_.fst)), version(xs)(takes(f)), λ i _ o => version_more(xs, takes(f), i, o));
+                let ⟨made, does_, is_v⟩ := C(f, _, v, m, chain(len_each(_, xs), std::num::nat::same_sound(whole_.fst)), version(xs)(takes(f)), λ i _ o => version_more(xs, takes(f), i, o));
                 let s2 := State::mk(t.it.state.own, t.it.state.made + made.made, t.it.state.freed + made.freed);
                 Ran::mk(s2, chain(after_is(_, t.is_), chain(after_is(_, r), chain(after_is(_, does_), mapped(λ (v: Tree) => Some(Done::mk(v, s2)), is_v)))), t.good)
             },
@@ -1001,7 +1001,7 @@ namespace Whichever {
         match n {
             0 => λ _ i low => false_elim(not_below_zero(i, low)),
             n + 1 with (ih) => λ h i low => match told(Nat::eq_bool(i, n)) {
-                Inl(e) => along(λ (i: ℕ) => f(i), flip(std::num::nat::same_sound(_, _, e)), both(_, _, h).fst),
+                Inl(e) => along(λ (i: ℕ) => f(i), flip(std::num::nat::same_sound(e)), both(_, _, h).fst),
                 Inr(no) =>
                     ih(both(_, _, h).snd, i, below_next(i, n, low, λ e => impossible_tf(chain(flip(same_as(_, _, e)), no)))),
             },
@@ -1220,7 +1220,7 @@ namespace Whichever {
             0 => λ low => false_elim(not_below_zero(i, low)),
             n + 1 with (ih) => λ low => match told(Nat::eq_bool(i, n)) {
                 Inl(e) => {
-                    let is_ := std::num::nat::same_sound(_, _, e);
+                    let is_ := std::num::nat::same_sound(e);
                     let rest :=
                         held_same(n, mine, mine, set(own, i, k), own, λ _ _ => Refl(), λ j low => set_else(own, i, k, j, along(λ (n: ℕ) => Nat::eq_bool(j, n) = false, flip(is_), below_not(j, n, low))));
                     let one: (own: ℕ → Kept) → held(Succ(n), mine, own) = held(n, mine, own) + cells(own(i)) := λ own => along(λ (m: ℕ) => held(Succ(n), mine, own) = held(n, mine, own) + cells(own(m)), flip(is_), mapped(
@@ -1263,7 +1263,7 @@ namespace Whichever {
         let ⟨p, _, h⟩ := after_some(_, _, _, h);
         let two := when_some(_, _, _, h);
         let ⟨t, is_t, h⟩ := after_some(_, _, _, two.snd);
-        let low := le_of_leb(_, _, both(_, _, two.fst).fst);
+        let low := le_of_leb(both(_, _, two.fst).fst);
         let k := s.own(p.owner);
         let set_ := held_set(n, mine, s.own, p.owner, punch(p.path)(k), both(_, _, two.fst).snd, low);
         along(λ (d: Done) => (held(n, mine, s.own) = size(d.value) + held(n, mine, d.state.own)) × (d.state.made = s.made) × (d.state.freed = s.freed), Option::some_inj(h), (taken_out(set_, cells_punch(p.path, k), whole_size(_, t, is_t)), (Refl(), Refl())))
@@ -1464,7 +1464,7 @@ namespace Whichever {
                 let E :=
                     even(takes, ih, body_for(P, takes, f, mine), owners_to(n), n, mine, State::mk(λ i => keep(value(ts, i)), 0, 0), r, one);
                 let start :=
-                    along(λ (n: ℕ) => held(n, mine, λ i => keep(value(ts, i))) = sum(ts)(mine), std::num::nat::same_sound(_, _, two.fst), held_sum(ts, mine));
+                    along(λ (n: ℕ) => held(n, mine, λ i => keep(value(ts, i))) = sum(ts)(mine), std::num::nat::same_sound(two.fst), held_sum(ts, mine));
                 along(λ (m: Made) => sum(ts)(mine) + m.made = size(m.value) + m.freed, Option::some_inj(h), closed_up(start, E))
             },
         }
@@ -1484,7 +1484,7 @@ namespace Whichever {
 
     theorem same_swaps(a, b: ℕ): Nat::eq_bool(a, b) = Nat::eq_bool(b, a) {
         match told(Nat::eq_bool(a, b)) {
-            Inl(e) => chain(e, flip(same_as(_, _, flip(std::num::nat::same_sound(_, _, e))))),
+            Inl(e) => chain(e, flip(same_as(_, _, flip(std::num::nat::same_sound(e))))),
             Inr(no) => chain(no, flip(not_same(b, a, λ e => impossible_tf(chain(flip(same_as(_, _, flip(e))), no))))),
         }
     }
@@ -1588,7 +1588,7 @@ namespace Whichever {
                         match h {
                             Inl(h) => both(_, _, h).fst,
                             Inr(h) =>
-                                one_way(g, q, not_same(_, _, λ i => lt_irrefl(n, crossed(le_of_leb(_, _, e), h, i)))),
+                                one_way(g, q, not_same(_, _, λ i => lt_irrefl(n, crossed(le_of_leb(e), h, i)))),
                         },
                         ih(later),
                     ),
@@ -1612,7 +1612,7 @@ namespace Whichever {
                 ) → (i < n) × out_of([g, ..rest], i) := λ b => match b {
                     true => λ e h => match either(_, _, h) {
                         Inl(o) =>
-                            (along(λ (i: ℕ) => i < n, std::num::nat::same_sound(_, _, o), le_of_leb(_, _, e)), or_first(_, _, o)),
+                            (along(λ (i: ℕ) => i < n, std::num::nat::same_sound(o), le_of_leb(e)), or_first(_, _, o)),
                         Inr(h) => (ih(h).fst, or_second(_, _, ih(h).snd)),
                     },
                     false => λ _ h => (ih(h).fst, or_second(_, _, ih(h).snd)),
@@ -1824,7 +1824,7 @@ namespace Whichever {
                 let two := when_some(_, _, _, two);
                 let is_ := Option::some_inj(two.snd);
                 let r :=
-                    args_less(env, xs, few(f), many(f), λ i low => less_(f, i, along(λ (n: ℕ) => i < n, std::num::nat::same_sound(_, _, whole_.fst), low)), a, b, L, g, one, two.fst);
+                    args_less(env, xs, few(f), many(f), λ i low => less_(f, i, along(λ (n: ℕ) => i < n, std::num::nat::same_sound(whole_.fst), low)), a, b, L, g, one, two.fst);
                 Passed::mk(r.gone, chain(when_is(_, whole_.fst), chain(after_is(_, r.is_), when_is(_, r.reads))), along(Less(r.gone), is_, r.less))
             },
             bind(_, _) with (first, rest) => λ env n a b L d h => {

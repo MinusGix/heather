@@ -84,11 +84,11 @@ namespace Native {
     }
 
     theorem leb_iff(a, b: ℕ): (ble(a, b) → a <= b) × ((a <= b) → ble(a, b)) {
-        (λ h => le_of_leb(a, b, h), λ h => by ground())
+        (λ h => le_of_leb(h), λ h => by ground())
     }
 
     theorem ltb_iff(a, b: ℕ): (blt(a, b) → a < b) × ((a < b) → blt(a, b)) {
-        (λ h => le_of_leb(Succ(a), b, h), λ h => by ground())
+        (λ h => le_of_leb(h), λ h => by ground())
     }
 
     theorem ne_of_beq_false<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a, b: A, h: beq(a, b) = false): ¬(a = b) {

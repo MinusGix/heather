@@ -49,7 +49,7 @@ namespace Places {
                 [] => λ h => impossible_ft(h),
                 [y, ..ys] => λ h => {
                     have two := Bool::and_true_split(h);
-                    cong_cons(same_sound(x, y, two.left), ih(ys, two.right))
+                    cong_cons(same_sound(two.left), ih(ys, two.right))
                 },
             },
         }

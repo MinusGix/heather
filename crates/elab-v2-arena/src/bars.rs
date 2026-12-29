@@ -138,6 +138,7 @@ pub(super) struct First {
     levels: Vec<Level>,
     /// The number that the next binder gets.
     next: usize,
+    levels_gen: u64,
     done: heather_k1::hash::HashMap<(E, usize), E>,
 }
 #[derive(Default)]
@@ -149,7 +150,12 @@ impl Elab<'_, '_> {
     /// The kernel sees no difference.
     pub(super) fn with_first_proofs<T>(&mut self, goal: E, run: impl FnOnce(&mut Self, E) -> Result<T>) -> Result<T> {
         if self.first.is_some() { return run(self, goal) }
-        self.first = Some(First { base: self.ctx.len(), levels: vec![Level::default()], ..First::default() });
+        self.first = Some(First {
+            base: self.ctx.len(),
+            levels: vec![Level::default()],
+            levels_gen: self.a.levels.generation(),
+            ..First::default()
+        });
         let types: Vec<E> = self.ctx.iter().map(|&(_, ty)| ty).collect();
         let lets: Vec<E> = self.lets.iter().map(|l| l.3).collect();
         let result = self.put_first_proofs(goal).and_then(|goal| run(self, goal));
@@ -178,8 +184,13 @@ impl Elab<'_, '_> {
     pub(super) fn first_proofs(&mut self, x: E) -> Result<E> { self.first_proofs_at(x, self.ctx.len()) }
 
     /// The same in the first `depth` entries of the context.
-    fn first_proofs_at(&mut self, x: E, depth: usize) -> Result<E> {
+    pub(super) fn first_proofs_at(&mut self, x: E, depth: usize) -> Result<E> {
         let Some(mut first) = self.first.take() else { return Ok(x) };
+        let level_gen = self.a.levels.generation();
+        if first.levels_gen != level_gen {
+            first.done.clear();
+            first.levels_gen = level_gen;
+        }
         let result = (|| {
             let x = self.a.zonk(x)?;
             // What a tactic adds to the context is like a binder.
@@ -200,10 +211,35 @@ impl Elab<'_, '_> {
 
     fn with_first(&mut self, x: E, first: &mut First) -> Result<E> {
         self.a.tick(0)?;
-        let key = (x, first.levels.last().expect("the context").id);
-        if self.a.get(x).children().len() == 0 { return Ok(x) }
-        if let Some(&y) = first.done.get(&key) { return Ok(y) }
         let node = self.a.get(x);
+        if node.children().len() == 0 {
+            return match node {
+                Global(id, ls) if ls != 0 => {
+                    let cs = self.a.levels.canonical_args(ls)?;
+                    if cs == ls { Ok(x) } else { self.a.put(Global(id, cs)) }
+                }
+                Rec(id, ls) if ls != 0 => {
+                    let cs = self.a.levels.canonical_args(ls)?;
+                    if cs == ls { Ok(x) } else { self.a.put(Rec(id, cs)) }
+                }
+                Sort(l) | Unit(l) | Triv(l) | Empty(l) | SEmpty(l) => {
+                    let c = self.a.levels.canonical(l)?;
+                    if c == l { Ok(x) } else {
+                        self.a.put(match node {
+                            Sort(_) => Sort(c),
+                            Unit(_) => Unit(c),
+                            Triv(_) => Triv(c),
+                            Empty(_) => Empty(c),
+                            SEmpty(_) => SEmpty(c),
+                            _ => unreachable!(),
+                        })
+                    }
+                }
+                _ => Ok(x),
+            }
+        }
+        let key = (x, first.levels.last().expect("the context").id);
+        if let Some(&y) = first.done.get(&key) { return Ok(y) }
         let y = match node {
             // `(p: T)`. A fact about `p` is about this, too.
             App(f, p) if matches!(self.a.get(f), Lam(_, b) if self.a.get(b) == Var(0)) => self.with_first(p, first)?,

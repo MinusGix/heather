@@ -71,13 +71,13 @@ namespace Operator {
 
     // `xs[i]`. `omega` finds that `i` is in range. The proof is in bars, so `xs[i]` is one term, whatever
     // proves it.
-    class Index<C: Sort, I: Sort, A: Sort>: Sort(1) {
+    class Index<C, I, A> {
         within: C → I → Sort,
         get: (xs: C) → (i: I) → ∥within(xs, i)∥ → A,
     }
 
     // `xs[i] := v`.
-    class Store<C: Sort, I: Sort, A: Sort>: Sort(1) {
+    class Store<C, I, A> {
         room: C → I → Sort,
         put: (xs: C) → (i: I) → A → ∥room(xs, i)∥ → C,
     }

@@ -88,7 +88,7 @@ namespace Native::Optimize::Stored {
     {
         let go: (b: Bool) → Nat::eq_bool(i, k) = b → word_at(xs.replace(i, v), k) = b.select(v, word_at(xs, k)) := λ b => match b {
             true => λ q => {
-                let e := same_sound(i, k, q);
+                let e := same_sound(q);
                 J(λ (k: ℕ, _: i = k) => k < xs.len() → word_at(xs.replace(i, v), k) = v, λ h => cong_fn(or_zero::<n>, written(xs, i, v, h)), e)(h)
             },
             false =>

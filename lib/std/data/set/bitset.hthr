@@ -13,7 +13,7 @@ fn data_decide_true(b: Bool) → b = true ∨ ((b = true) → Empty) {
 
 fn nat_dec(a, b: ℕ) → a = b ∨ ((a = b) → Empty) {
     match data_decide_true(Nat::eq_bool(a, b)) {
-        Inl(h) => Inl(same_sound(a, b, h)),
+        Inl(h) => Inl(same_sound(h)),
         Inr(h) => Inr(λ (p: a = b) => h(J(λ (v: ℕ, e: a = v) => Nat::eq_bool(a, v), same_self(a), p))),
     }
 }
@@ -470,7 +470,7 @@ theorem count_lt_insert_fresh(
     h: x < n,
     p: s.Has(x) → Empty,
 ): count_lt(s.insert(x), n) = count_lt(s, n) + 1 {
-    count_change(s, s.insert(x), x, n, (Bool::eq_false_of_not_true(s.has(x), p), (s.has_insert_same(x), λ (i: ℕ) => s.has_insert_other(i, x))), h).trans(plus_step(count_lt(s, n)))
+    count_change(s, s.insert(x), x, n, (Bool::eq_false_of_not_true(p), (s.has_insert_same(x), λ (i: ℕ) => s.has_insert_other(i, x))), h).trans(plus_step(count_lt(s, n)))
 }
 
 theorem insert_existing(s: BitSet, x, i: ℕ, h: s.Has(x)): s.insert(x).has(i) = s.has(i) {

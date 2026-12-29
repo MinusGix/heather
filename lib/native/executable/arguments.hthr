@@ -67,9 +67,9 @@ namespace Elf {
 
     theorem word_kept(w: Native::Width, v: BitVec(Native::bits(w))): Native::low_part(w, Bits::zext(64, v)) = v {
         match w {
-            w8 => BitVec::resize_round_trip(8, 64, le_of_leb(8, 64, Refl()), v),
-            w16 => BitVec::resize_round_trip(16, 64, le_of_leb(16, 64, Refl()), v),
-            w32 => BitVec::resize_round_trip(32, 64, le_of_leb(32, 64, Refl()), v),
+            w8 => BitVec::resize_round_trip(8, 64, le_of_leb(Refl()), v),
+            w16 => BitVec::resize_round_trip(16, 64, le_of_leb(Refl()), v),
+            w32 => BitVec::resize_round_trip(32, 64, le_of_leb(Refl()), v),
             w64 => BitVec::resize_self(64, v),
         }
     }
@@ -97,21 +97,21 @@ namespace Elf {
         s: Native::Mach, a: ℕ, x: Bits(64), ws: List<Bits(64)>,
         h: WordsAt(s, a, [x, ..ws]),
     ): s.at(a) = x {
-        map_eq(s.at, _, _, at_start(a)).trans(h(0, zero_below(_)))
+        cong_fn(s.at, at_start(a)).trans(h(0, zero_below(_)))
     }
 
     theorem words_later(
         s: Native::Mach, a: ℕ, x: Bits(64), ws: List<Bits(64)>,
         h: WordsAt(s, a, [x, ..ws]),
     ): WordsAt(s, a + 1, ws) {
-        λ i small => map_eq(s.at, _, _, next_word(a, i)).trans(h(Succ(i), one_up(_, _, small)))
+        λ i small => cong_fn(s.at, next_word(a, i)).trans(h(Succ(i), one_up(_, _, small)))
     }
 
     theorem words_after(
         s: Native::Mach, a: ℕ, x, y: Bits(64), ws: List<Bits(64)>,
         h: WordsAt(s, a, [x, y, ..ws]),
     ): WordsAt(s, a + 2, ws) {
-        λ i small => map_eq(s.at, _, _, word_after(a, i)).trans(h(Succ(Succ(i)), one_up(_, _, one_up(_, _, small))))
+        λ i small => cong_fn(s.at, word_after(a, i)).trans(h(Succ(Succ(i)), one_up(_, _, one_up(_, _, small))))
     }
 
     // **A routine finds the arguments** when it gets these words, and the bytes are in memory
@@ -133,7 +133,7 @@ namespace Elf {
             [] => λ _ _ _ _ _ _ _ _ _ _ _ => (),
             [u, ..us] with (ih) => match u {
                 word(w) =>
-                    λ plain vs front all is_ small there at_ a k h => (map_eq(Native::low_part(w), _, _, word_first(_, _, _, _, h)).trans(word_kept(w, vs.fst)), ih(plain, vs.snd, front, all, is_, small, there, at_, a + 1, k, words_later(_, _, _, _, h))),
+                    λ plain vs front all is_ small there at_ a k h => (cong_fn(Native::low_part(w), word_first(_, _, _, _, h)).trans(word_kept(w, vs.fst)), ih(plain, vs.snd, front, all, is_, small, there, at_, a + 1, k, words_later(_, _, _, _, h))),
                 bit =>
                     λ plain vs front all is_ small there at_ a k h => (word_first(_, _, _, _, h), ih(plain, vs.snd, front, all, is_, small, there, at_, a + 1, k, words_later(_, _, _, _, h))),
                 owning(_) => λ no => impossible_ft(no),

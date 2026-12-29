@@ -23,7 +23,7 @@ namespace BvDecide {
     }
 
     theorem same_call<A, B, C>(f: A → B → C, a, x: A, b, y: B, h: a = x, g: b = y): f(a, b) = f(x, y) {
-        map_eq(λ (u: A) => f(u, b), a, x, h).trans(map_eq(λ (v: B) => f(x, v), b, y, g))
+        cong_fn(λ (u: A) => f(u, b), h).trans(cong_fn(λ (v: B) => f(x, v), g))
     }
 
     theorem again_word(
@@ -60,7 +60,7 @@ namespace BvDecide {
         hy: WordIs(value, n, y, wb),
         hz: WordIs(value, n, Bool::select(d, x, y), wz),
     ): WordIs(value, n, Bool::select(c, a, b), wz) {
-        same_word(value, n, Bool::select(c, a, b), Bool::select(d, x, y), wz, map_eq(λ (t: Bool) => Bool::select(t, a, b), c, d, one_bit(value, c, d, wc, hc, hd)).trans(same_call(λ (u, v: BitVec(n)) => Bool::select(d, u, v), a, x, b, y, one_word(value, n, a, x, wa, ha, hx), one_word(value, n, b, y, wb, hb, hy))), hz)
+        same_word(value, n, Bool::select(c, a, b), Bool::select(d, x, y), wz, cong_fn(λ (t: Bool) => Bool::select(t, a, b), one_bit(value, c, d, wc, hc, hd)).trans(same_call(λ (u, v: BitVec(n)) => Bool::select(d, u, v), a, x, b, y, one_word(value, n, a, x, wa, ha, hx), one_word(value, n, b, y, wb, hb, hy))), hz)
     }
 
     theorem again_bit(

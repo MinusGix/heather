@@ -113,7 +113,7 @@ namespace Sha256 {
     }
 
     theorem in_registers(s: HashState(32)): Quad(s.abef(), s.f, s.e, s.b, s.a) {
-        Quad(first = Lanes::of_list(128, [s.f, s.e, s.b, s.a], 0, le_of_leb(1, 4, Refl())), second = Lanes::of_list(128, [s.f, s.e, s.b, s.a], 1, le_of_leb(2, 4, Refl())), third = Lanes::of_list(128, [s.f, s.e, s.b, s.a], 2, le_of_leb(3, 4, Refl())), fourth = Lanes::of_list(128, [s.f, s.e, s.b, s.a], 3, le_of_leb(4, 4, Refl())))
+        Quad(first = Lanes::of_list(128, [s.f, s.e, s.b, s.a], 0, le_of_leb(Refl())), second = Lanes::of_list(128, [s.f, s.e, s.b, s.a], 1, le_of_leb(Refl())), third = Lanes::of_list(128, [s.f, s.e, s.b, s.a], 2, le_of_leb(Refl())), fourth = Lanes::of_list(128, [s.f, s.e, s.b, s.a], 3, le_of_leb(Refl())))
     }
 
     // workaround: [[k1-projection-against-a-slice]]. With `ShaOp::apply` in the place of `f` the kernel
@@ -161,9 +161,9 @@ namespace Sha256 {
         have made: twice(cdgh, abef, words) = two.abef() :=
             twice_is(cdgh, abef, words).trans(two_parts(32, Sha::sha256, cdgh, abef, words));
         have first: plain(one) = round(s, k0, w0) :=
-            round_is(start, _, k0, w0, q.first).trans(map_eq(λ (s: State) => round(s, k0, w0), _, _, held_is(s, abef, cdgh, h)));
+            round_is(start, _, k0, w0, q.first).trans(cong_fn(λ (s: State) => round(s, k0, w0), held_is(s, abef, cdgh, h)));
         have second: plain(two) = round(round(s, k0, w0), k1, w1) :=
-            round_is(one, _, k1, w1, q.second).trans(map_eq(λ (s: State) => round(s, k1, w1), _, _, first));
+            round_is(one, _, k1, w1, q.second).trans(cong_fn(λ (s: State) => round(s, k1, w1), first));
         Held(first = eq_subst_r(λ (t: State) => Quad(twice(cdgh, abef, words), t.f, t.e, t.b, t.a), second, of_plain(two, _, Quad::same(made, in_registers(two)))), second = older(s, k0, w0, k1, w1, abef, h.first))
     }
 

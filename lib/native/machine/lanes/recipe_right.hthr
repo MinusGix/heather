@@ -367,7 +367,7 @@ namespace Native::Spread {
     ): Shifts(k, c, w, ts) {
         let known := way_some(_, e);
         have there_: shift_there(k, w) := both_true(_, _, known.fst).fst;
-        have less: c < bits(w) := le_of_leb(_, _, both_true(_, _, known.fst).snd);
+        have less: c < bits(w) := le_of_leb(both_true(_, _, known.fst).snd);
         eq_subst_r(Shifts(k, c, w), known.snd, match w {
             w8 => match k {
                 left => byte_shift_right(Shift::left, c, Refl(), by omega, Refl(), bytes_left(c, less)),
@@ -395,7 +395,7 @@ namespace Native::Spread {
     theorem each_recipe_can(k: Arith, w: Width): CanDo(2, each_recipe(k, w)) {
         match k {
             _ => match w {
-                _ => CanDo::mk(Refl(), le_of_leb(_, _, Refl())),
+                _ => CanDo::mk(Refl(), le_of_leb(Refl())),
             },
         }
     }
@@ -403,10 +403,10 @@ namespace Native::Spread {
     theorem compare_recipe_can(k: Compare, w: Width): ∀ ts: List<Step>, compare_recipe(k, w) = Some(ts) → CanDo(2, ts) {
         match k {
             equal => λ ts e => eq_subst_r(CanDo(2), Option::some_inj(e), match w {
-                _ => CanDo::mk(Refl(), le_of_leb(_, _, Refl())),
+                _ => CanDo::mk(Refl(), le_of_leb(Refl())),
             }),
             signed_below => λ ts e => eq_subst_r(CanDo(2), Option::some_inj(e), match w {
-                _ => CanDo::mk(Refl(), le_of_leb(_, _, Refl())),
+                _ => CanDo::mk(Refl(), le_of_leb(Refl())),
             }),
             below => λ _ e => Option::none_ne_some(e),
             at_most => λ _ e => Option::none_ne_some(e),
@@ -424,7 +424,7 @@ namespace Native::Spread {
         room: p <= 128 / w,
     ): InLanes(Lanes::both(f, x, y), from, p, recipe_gives(ts, u)) {
         λ j there => {
-            have small: j < 128 / w := lt_of_lt_of_le(_, p, _, there, room);
+            have small: j < 128 / w := lt_of_lt_of_le(there, room);
             InLanes::both(f, h, g, room)(j, there).trans(cong_fn(λ v => Some(v), Lanes::zip(w, f, u(0), u(1), j, small).trans(does_(u, j, small).symm)))
         }
     }
@@ -442,7 +442,7 @@ namespace Native::Spread {
     ):
         Shows(n, w, p, count, Lanes::each(f, x), recipe_place(d, count, ts), run_all(recipe_code(have_, d, count, ts)(0))(s))
     {
-        λ q less => InLanes::same(r.gives(q, less), λ j there => nth_map_some(f, h(q, less)(j, there)).trans(cong_fn(λ v => Some(v), does_(_, j, lt_of_lt_of_le(_, p, _, there, room)).symm)))
+        λ q less => InLanes::same(r.gives(q, less), λ j there => nth_map_some(f, h(q, less)(j, there)).trans(cong_fn(λ v => Some(v), does_(_, j, lt_of_lt_of_le(there, room)).symm)))
     }
 
     section({ own: Rights }, { fr: Frame(own) }, { have_: Nat → Registers }, { d, count: Nat }, { ts: List<Step> }, { s: Mach }, { w: Nat }, { n, p: Nat }, r: Follows(own, fr, have_, d, count, ts, s), { x, y: Lanes<Bits(w), n> }, h: Shows(n, w, p, count, x, have_(0), s), g: Shows(n, w, p, count, y, have_(1), s), room: p <= 128 / w) {

@@ -15,7 +15,7 @@ import std::num::operators;
 // The proof of the length is squashed, so two arrays with the same items are equal.
 fn has_length<A>(n: ℕ, xs: List<A>) → Sort { xs.len() = n }
 
-fn Array<A, n: ℕ> → Sort { Restricted<List<A>>(has_length<A>(n)) }
+fn Array.[u]<A: Sort(u), n: ℕ> → Sort(u) { Restricted<List<A>>(has_length<A>(n)) }
 
 // # Facts about lists
 
@@ -99,7 +99,7 @@ namespace Array<A, n: ℕ> {
     }
 
     fn at(v: [A; n], i: ℕ, h: ∥i < n∥ := by omega) → A {
-        have here: ∥i < v.value.len()∥ := squash_map(h, λ h => v.inside(h));
+        have here: ∥i < v.value.len()∥ := Squash::map(h, λ h => v.inside(h));
         v.value[i]
     }
 
@@ -108,7 +108,7 @@ namespace Array<A, n: ℕ> {
 
     // `x` in place of the item at `i`. `heather build` makes one store of it, and one load of `at`.
     fn set(v: [A; n], i: ℕ, x: A, h: ∥i < n∥ := by omega) → [A; n] {
-        have here: ∥i < v.value.len()∥ := squash_map(h, λ h => v.inside(h));
+        have here: ∥i < v.value.len()∥ := Squash::map(h, λ h => v.inside(h));
         of(put_at(v.value, i, x, here), len_put_at(v.value, i, x, here).trans(v.len_value))
     }
 

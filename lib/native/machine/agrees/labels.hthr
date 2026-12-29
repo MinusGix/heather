@@ -58,7 +58,7 @@ namespace Native {
             Some(ws) => match x {
                 None => g,
                 Some(x) =>
-                    λ i small on => below_stays(k, i, x.wrote, small, g(i, lt_of_lt_of_le(_, _, _, small, le), below_was(k, i, ws, small, on))),
+                    λ i small on => below_stays(k, i, x.wrote, small, g(i, lt_of_lt_of_le(small, le), below_was(k, i, ws, small, on))),
             },
         }
     }

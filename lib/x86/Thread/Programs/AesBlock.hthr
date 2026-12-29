@@ -214,7 +214,7 @@ namespace AesBlock {
         have back: after(v, x).word(64, 8, v.gpr.rsp) = v.returnTo() :=
             Bytewise::same_word(after(v, x), v.mem, 64, 8, v.gpr.rsp, elsewhere(v, x, v.top(), g.below));
         have stored: load(after(v, x), v.gpr.rdi) = x :=
-            Bytewise::word_written(v.mem, 128, 16, v.gpr.rdi, x, Refl(), le_of_leb(16, 2 ^ 64, Refl()));
+            Bytewise::word_written(v.mem, 128, 16, v.gpr.rdi, x, Refl(), le_of_leb(Refl()));
         Program::run(own := own.using(features), base := base, lines := code(middle, last), p, [14], Eventually::Around(Turning(middle, v, base), Done(middle, last, v), k), 14, head(v, base, s), Refl(), λ us => (Rights::reading(s.rsi + bv(16, 64), 16, key1), (
             λ end => {
                 have all: Succ(i) = rounds(v) :=

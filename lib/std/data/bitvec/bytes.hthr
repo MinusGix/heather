@@ -37,9 +37,9 @@ namespace BitVec {
     }
 }
 
-fn byte_width(k: ℕ) → ℕ { k * 8 }
-
 namespace BitVec {
+    fn byte_width(k: ℕ) → ℕ { k * 8 }
+
     fn bytes_le(k: ℕ, w: BitVec(byte_width(k))) → [BitVec(8); k] {
         match k generalizing (w) {
             0 => Array::empty,
@@ -126,13 +126,13 @@ namespace BitVec {
 
     theorem swap_full_exact(k: ℕ, w: BitVec(byte_width(k))): w.swap_full(k) = byte_swap(k, w) {
         let n := byte_width(k);
-        resize_self(n, byte_swap(k, w.resize(n))).trans(map_eq(byte_swap(k), w.resize(n), w, resize_self(n, w)))
+        resize_self(n, byte_swap(k, w.resize(n))).trans(cong_fn(byte_swap(k), resize_self(n, w)))
     }
 
     theorem swap_bytes_exact(k: ℕ, w: BitVec(byte_width(k))): w.swap_bytes() = byte_swap(k, w) {
         let n := byte_width(k);
         let h := div_mod_unique(n, 8, k, 0, plus_zero_right(n), nat_lift_le(0, 7, nonneg(7)));
-        map_eq(λ (j: ℕ) => w.swap_full(j), n / 8, k, h.left).trans(swap_full_exact(k, w))
+        cong_fn(λ (j: ℕ) => w.swap_full(j), h.left).trans(swap_full_exact(k, w))
     }
 
     theorem be_bytes(k: ℕ, w: BitVec(byte_width(k))): bytes_le(k, byte_swap(k, w)) = bytes_be(k, w) {
@@ -145,7 +145,7 @@ namespace BitVec {
         of_bytes_le(Array::cons(b, v)) = b.concat(of_bytes_le(v))
     {
         let t := byte_tail(k, Array::cons(b, v));
-        map_eq(λ (xs: [BitVec(8); k]) => b.concat(of_bytes_le(xs)), t, v, Array::value_inj(t, v, Refl()))
+        cong_fn(λ (xs: [BitVec(8); k]) => b.concat(of_bytes_le(xs)), Array::value_inj(t, v, Refl()))
     }
 
     theorem of_bytes_be_push({ k: ℕ }, v: [BitVec(8); k], b: BitVec(8)):
@@ -161,7 +161,7 @@ namespace BitVec {
         n: ℕ, x: BitVec(Succ(n)), rest: BitVec(n),
         same: rest = x.tail_bits(),
     ): BCons(n, x.head_bit(), rest) = x {
-        map_eq(BCons(n, x.head_bit()), rest, x.tail_bits(), same).trans(cons_head_tail(x))
+        cong_fn(BCons(n, x.head_bit()), same).trans(cons_head_tail(x))
     }
 
     theorem concat_nil_byte(x: BitVec(8)): x.concat(BNil) = x { zeros_over_resize(8, 0, x).trans(resize_self(8, x)) }
@@ -173,7 +173,7 @@ namespace BitVec {
     theorem of_bytes_le_four(b0, b1, b2, b3: BitVec(8)):
         of_bytes_le(b0.four_bytes(b1, b2, b3)) = b0.concat(b1.concat(b2.concat(b3)))
     {
-        map_eq(λ (top: BitVec(8)) => b0.concat(b1.concat(b2.concat(top))), b3.concat(BNil), b3, concat_nil_byte(b3))
+        cong_fn(λ (top: BitVec(8)) => b0.concat(b1.concat(b2.concat(top))), concat_nil_byte(b3))
     }
 
     theorem be_bytes_32(w: BitVec(64)):

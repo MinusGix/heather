@@ -107,7 +107,7 @@ namespace Path {
         base: Linear, end: ℕ, pc: Linear, by': Bits(64),
         here: pc = base + bv(end, 64),
     ): pc + by' = base + bv(target(end, by'), 64) {
-        Eq::trans(map_eq(λ (a: Linear) => a + by', _, _, here), Eq::trans(BitVec::add_assoc(base, bv(end, 64), by'), map_eq(λ (x: Bits(64)) => base + x, _, _, BitVec::of_nat_to_nat(bv(end, 64) + by'))))
+        Eq::trans(cong_fn(λ (a: Linear) => a + by', here), Eq::trans(BitVec::add_assoc(base, bv(end, 64), by'), cong_fn(λ (x: Bits(64)) => base + x, BitVec::of_nat_to_nat(bv(end, 64) + by'))))
     }
 }
 
@@ -151,7 +151,7 @@ namespace AsmLine {
 theorem View::at_rip(w: View, la: Linear, h: w.rip = la): w.at(la) = w {
     match w {
         View::mk(gpr, flags, rip, mem, vec, kept) =>
-            map_eq(λ (a: Linear) => View::mk(gpr, flags, a, mem, vec, kept), _, _, h),
+            cong_fn(λ (a: Linear) => View::mk(gpr, flags, a, mem, vec, kept), h),
     }
 }
 

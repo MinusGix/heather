@@ -18,7 +18,7 @@ import x86::Thread::Machine::Lists;
 import x86::Thread::Machine::Words;
 
 theorem same_word({ n: ℕ }, { x, y: Bits(n) }, h: beq(x, y)): x = y {
-    BitVec::to_nat_inj(same_sound(BitVec::to_nat(x), BitVec::to_nat(y), h))
+    BitVec::to_nat_inj(same_sound(h))
 }
 
 theorem same_differs({ n: ℕ }, { x, y: Bits(n) }, h: x = y): bne(x, y) = false {

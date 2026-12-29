@@ -99,8 +99,8 @@ namespace Native::Bytes {
         let b := both_true(_, _, a.snd);
         have tops: (x.out + most_words(ways) <= n) × (flow_top(c) <= n) := larger_right(_, _, n, le_refl(n));
         have few: up + n <= m := fits_first(up, n, _, _, room);
-        have out_few: x.out <= n := le_trans(_, _, _, at_most_sum(x.out, most_words(ways)), tops.fst);
-        run_there(m, top, _, _, slots_there(up, m, conv, n, top, c)(words, tops.snd, room, b.snd, λ l => native::machine::slots::Native::bring(up, known_last(v, x, ways)(l)), λ l => bring_there(up, m, n, few, known_last(v, x, ways)(l))(ends_apart(up, n, m, v.kept, v.results)(x.first, 0, after_params(nth_way(ways)(l))(0), x.out, b.fst), top_both(n, _, _, from_word_top(n, v.kept)(x.first, 0, native::machine::finished::Native::none_first(_, _, le_trans(_, _, _, after_least(params)(x.first), out_few))), from_word_top(n, v.results)(after_params(nth_way(ways)(l))(0), x.out, within_all(x.out, _, _, n, way_words(ways)(l), tops.fst))))), take_there(up, m, n, few, v.kept ++ v.args)(x.out, 0, a.fst, native::machine::finished::Native::none_first(_, _, out_few)))
+        have out_few: x.out <= n := le_trans(at_most_sum(x.out, most_words(ways)), tops.fst);
+        run_there(m, top, _, _, slots_there(up, m, conv, n, top, c)(words, tops.snd, room, b.snd, λ l => native::machine::slots::Native::bring(up, known_last(v, x, ways)(l)), λ l => bring_there(up, m, n, few, known_last(v, x, ways)(l))(ends_apart(up, n, m, v.kept, v.results)(x.first, 0, after_params(nth_way(ways)(l))(0), x.out, b.fst), top_both(n, _, _, from_word_top(n, v.kept)(x.first, 0, native::machine::finished::Native::none_first(_, _, le_trans(after_least(params)(x.first), out_few))), from_word_top(n, v.results)(after_params(nth_way(ways)(l))(0), x.out, within_all(x.out, _, _, n, way_words(ways)(l), tops.fst))))), take_there(up, m, n, few, v.kept ++ v.args)(x.out, 0, a.fst, native::machine::finished::Native::none_first(_, _, out_few)))
     }
 
     theorem finish_there(
@@ -123,7 +123,7 @@ namespace Native::Bytes {
         have each: ((c: Bool) → done.ok = c → FlowThere(all_slots(way(c, plan.own, more), v), top, way(c, done.code, safe))) := λ c => match c {
             true => λ yes => assigned_there(_, top, conv, picked.code, words, _, _, _, yes),
             false =>
-                λ no => unplanned_there(up, _, top, _, conv, u', params, ways, picked.code, words, room_for(more, v.over), map_eq(λ (c: Bool) => c || unplanned_ok(up, n, all_slots(more, v), conv, u', picked.code), _, _, no).symm.trans(b.snd)),
+                λ no => unplanned_there(up, _, top, _, conv, u', params, ways, picked.code, words, room_for(more, v.over), cong_fn(λ (c: Bool) => c || unplanned_ok(up, n, all_slots(more, v), conv, u', picked.code), no).symm.trans(b.snd)),
         };
         each(done.ok, Refl())
     }
@@ -388,7 +388,7 @@ namespace Native::Bytes {
                     simple(_) => (),
                     call(_) => (),
                     address(_, idx) =>
-                        from_to_near(here + k, 7, idx, place_near(here, k, 7, size, near_.here, past_start(_, _, _, rest)), le_trans(_, _, _, nat_lift_le(_, _, all.fst.snd), near_.constants)),
+                        from_to_near(here + k, 7, idx, place_near(here, k, 7, size, near_.here, past_start(_, _, _, rest)), le_trans(nat_lift_le(_, _, all.fst.snd), near_.constants)),
                 };
                 (first, ih(all.snd, _, rest))
             },
@@ -408,7 +408,7 @@ namespace Native::Bytes {
         match rows {
             [] => λ _ _ => (),
             [row, ..more] with (ih) =>
-                λ k ends => (piece_const_near_inline(here, to, size, end, own, near_, _, _, _, all.fst.fst, k, le_trans(_, _, _, starts_before(step_sizing(), more, _).first, ends)), ih(all.snd, _, ends)),
+                λ k ends => (piece_const_near_inline(here, to, size, end, own, near_, _, _, _, all.fst.fst, k, le_trans(starts_before(step_sizing(), more, _).first, ends)), ih(all.snd, _, ends)),
         }
     }
 
@@ -485,9 +485,9 @@ namespace Native::Bytes {
         let s := starts_of(step_sizing(), ordered(flow))(start);
         let top := s.end + code_size(all_lines(rs));
         have few: 8 * n < 2147483648 :=
-            le_trans(Succ(8 * n), Succ(8 * own), 2147483648, nat_lift_le(_, _, mul_le_mono_l(8, n, own, le)), le_of_leb(_, _, room));
+            le_trans(nat_lift_le(_, _, mul_le_mono_l(8, n, own, le)), le_of_leb(room));
         have small: top < 2147483648 :=
-            le_trans(Succ(top), Succ(at_.here + top), 2147483648, nat_lift_le(_, _, (by omega: top <= at_.here + top)), near_.here);
+            le_trans(nat_lift_le(_, _, (by omega: top <= at_.here + top)), near_.here);
         have middle: LinesGood(stand(step_coding(at_), ordered(flow), s, starts(rs)(s.end), start)) :=
             flow_good(step_coding(at_), StepThere(own, end), ConstNear(at_), TestThere(own), top, Room::mk(small), Codes::mk(λ k i h q ends => step_good_at(at_, top, end, own, near_, room, k, i, h, q, ends), λ t h => test_good(own, t, h, room)), flow, h, good_order(flow), start, starts(rs)(s.end), consts, start_or_more(s.end, _), λ l => starts_in(rs)(s.end, l));
         good_append(_, _, stack_alloc_good(n, few), good_append(_, _, middle, returns_good(n, many, count, few)(0)))

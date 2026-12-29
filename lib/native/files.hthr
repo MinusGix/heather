@@ -62,7 +62,7 @@ namespace Native {
     }
 
     fn read_into::native → Native(LinuxDisk::read_into) {
-        NativeCode::forward_given(21, Given::asks(LinuxCall::fetch), passes_page, λ disk _ number _ at _ most _ page _ fits => LinuxCall::does_of(LinuxCall::fetch, _, leb_true(at.to_nat() + most.to_nat(), page.len(), fits), read_is(disk, number, at, most, page, fits)))
+        NativeCode::forward_given(21, Given::asks(LinuxCall::fetch), passes_page, λ disk _ number _ at _ most _ page _ fits => LinuxCall::does_of(LinuxCall::fetch, _, leb_true(fits), read_is(disk, number, at, most, page, fits)))
     }
 
     // # Closing

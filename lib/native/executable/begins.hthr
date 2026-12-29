@@ -70,7 +70,7 @@ namespace Elf {
     theorem low_enough(a, n, p, top: ℕ, h: a + n + p <= top, some: 0 < p): a + n < top { by omega }
 
     theorem well_low(at_, address, size, end: ℕ, h: well_placed(at_, address, size, end)): address + size < 2 ^ 47 {
-        low_enough(_, _, page, _, le_of_leb(_, _, both(_, _, h).snd), le_of_leb(1, page, Refl()))
+        low_enough(_, _, page, _, le_of_leb(both(_, _, h).snd), le_of_leb(Refl()))
     }
 
     theorem small_part(a, n, k, top: ℕ, h: a + n < top, le: k <= n): a + k < top { by omega }
@@ -94,7 +94,7 @@ namespace Elf {
     // ## Parts of a segment
 
     theorem part_self(xs: List<u8>): Native::PartOf(xs, xs, 0) {
-        Native::PartOf::mk(eq_subst_l(λ (n: ℕ) => n <= xs.len(), Native::zero_first(_), le_refl(_)), λ i _ => map_eq(Native::word_at(xs), _, _, Native::zero_first(i)))
+        Native::PartOf::mk(eq_subst_l(λ (n: ℕ) => n <= xs.len(), Native::zero_first(_), le_refl(_)), λ i _ => cong_fn(Native::word_at(xs), Native::zero_first(i)))
     }
 
     theorem fits_after(a, n, m, t: ℕ, h: 0 + n <= m, g: t = a + m): a + n <= t { by omega }
@@ -104,7 +104,7 @@ namespace Elf {
         front, all, xs: List<u8>,
         h: Native::PartOf(xs, all, 0),
     ): Native::PartOf(xs, front ++ all, front.len()) {
-        Native::PartOf::mk(fits_after(_, _, _, _, h.fits, Native::len_append(front, all)), λ i small => Native::at_second_list(front, all, i).trans(map_eq(Native::word_at(all), _, _, Native::zero_first(i)).trans(h.same_(i, small))))
+        Native::PartOf::mk(fits_after(_, _, _, _, h.fits, Native::len_append(front, all)), λ i small => Native::at_second_list(front, all, i).trans(cong_fn(Native::word_at(all), Native::zero_first(i)).trans(h.same_(i, small))))
     }
 
     theorem place_below(k, n, m, i: ℕ, h: k + n <= m, small: i < n): k + i < m { by omega }
@@ -120,7 +120,7 @@ namespace Elf {
     ): m(Native::constant_at(Native::after_bytes(s.start(), k), i)) = Native::word_at(xs, i) {
         have at_: Native::constant_at(Native::after_bytes(s.start(), k), i) = s.start().add(BitVec::of_nat(k + i)) :=
             Linear::plus_plus(s.start(), k, i);
-        map_eq(m, _, _, at_).trans(map_eq(λ (o: Option<u8>) => native::op::Native::or_zero(o), _, _, h.bytes(k + i, place_below(_, _, _, _, part.fits, small))).symm.trans(part.same_(i, small)))
+        cong_fn(m, at_).trans(cong_fn(λ (o: Option<u8>) => native::op::Native::or_zero(o), h.bytes(k + i, place_below(_, _, _, _, part.fits, small))).symm.trans(part.same_(i, small)))
     }
 
     theorem part_range(s: Segment, xs: List<u8>, k: ℕ, part: Native::PartOf(xs, s.content, k)):
@@ -181,7 +181,7 @@ namespace Elf {
             eq_subst_l(λ (p: Program) => Mem(t, p.segments), is_, Inr(Inr(Inl(Refl()))));
         have in_rodata: Mem(r, s.program.segments) :=
             eq_subst_l(λ (p: Program) => Mem(r, p.segments), is_, Inr(Inr(Inr(Inl(Refl())))));
-        (s.at_.trans(map_eq(λ (p: Program) => BitVec::of_nat(p.entry), _, _, is_)), Three::mk(s.mapped(d, in_data), s.mapped(t, in_text), s.mapped(r, in_rodata), s.apart(d, in_data), s.apart(t, in_text), s.apart(r, in_rodata)))
+        (s.at_.trans(cong_fn(λ (p: Program) => BitVec::of_nat(p.entry), is_)), Three::mk(s.mapped(d, in_data), s.mapped(t, in_text), s.mapped(r, in_rodata), s.apart(d, in_data), s.apart(t, in_text), s.apart(r, in_rodata)))
     }
 
     theorem word_room(a, n: ℕ, h: a + n < 2 ^ 47): n < 2 ^ 64 {
@@ -215,7 +215,7 @@ namespace Elf {
         have tables_in: Range::mk(rodata_home, tables.len()).Inside(r.range()) :=
             eq_subst_r(λ (p: Linear) => Range::mk(p, tables.len()).Inside(r.range()), Linear::plus_zero(rodata_home), tables_in0);
         have range: d.range() = Range::mk(home, kept_size + buffers.len()) :=
-            map_eq(Range::mk(home), _, _, Native::len_append(List::replicate(kept_size, 0), buffers));
+            cong_fn(Range::mk(home), Native::len_append(List::replicate(kept_size, 0), buffers));
         Ready::mk(
             StackSpec::mk(sound, offers, low, top, stack, small),
             ConstTables::mk(few_tables, λ i small => eq_subst_r(λ (p: Linear) => x.mem(Native::constant_at(p, i)) = Native::word_at(tables, i), Linear::plus_zero(rodata_home), part_there(own, x.mem, r, b.rodata, tables, 0, tables_part, i, small)), λ a in_ => b.rodata.reads(a, tables_in(a, in_)), λ a in_ can => b.rodata.fixed(not_writable_read, a, tables_in(a, in_), can), λ a here there => b.rodata_out(a, here, tables_in(a, there))),
@@ -238,7 +238,7 @@ namespace Elf {
 
     theorem well_after(at_, address, size, end: ℕ, h: well_placed(at_, address, size, end)): end <= address {
         have pages: (end + 4095) / 4096 <= address / 4096 :=
-            le_of_leb(_, _, both(_, _, both(_, _, both(_, _, h).fst).fst).snd);
+            le_of_leb(both(_, _, both(_, _, both(_, _, h).fst).fst).snd);
         by omega
     }
 
@@ -305,7 +305,7 @@ namespace Elf {
         let ⟨live, p_some, sep_some⟩ := option_bind_some_inv(patch_bytes(raw_code, text_code_at(g, vs), rodata_home, relas), λ live => separated_program_file(call_of(live, tables, start, g, vs)), file, w.snd);
         let p := call_of(live, tables, start, g, vs);
         let can := when_written(can_start_separated(p), separated_program_bytes(p), file, sep_some);
-        Written::mk(live, can_be_called(start, o, g, vs, w.fst), p_some, eq_subst_l(λ (k: ℕ) => k < 2 ^ 64, data_size(g, vs), first_low(p.entry, _, _, _, can.fst)), first_before_second(p.entry, _, _, _, can.fst), second_before_third(p.entry, _, _, _, can.fst), third_low(p.entry, _, _, _, can.fst), second_address_low(p.entry, _, _, _, can.fst), separated_program_reads(p, file, sep_some).trans(map_eq(Some, _, _, separated_program_segments(p))))
+        Written::mk(live, can_be_called(start, o, g, vs, w.fst), p_some, eq_subst_l(λ (k: ℕ) => k < 2 ^ 64, data_size(g, vs), first_low(p.entry, _, _, _, can.fst)), first_before_second(p.entry, _, _, _, can.fst), second_before_third(p.entry, _, _, _, can.fst), third_low(p.entry, _, _, _, can.fst), second_address_low(p.entry, _, _, _, can.fst), separated_program_reads(p, file, sep_some).trans(cong_fn(Some, separated_program_segments(p))))
     }
 
     // Where the code of the file is, and the start code + alignment pad before it.
@@ -340,7 +340,7 @@ namespace Elf {
     theorem text_code_at_eq(start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)):
         code_at(BitVec::of_nat(text_at), start, g, vs) = text_code_at(g, vs)
     {
-        map_eq(λ (n: ℕ) => Native::after_bytes(BitVec::of_nat(text_at), n + pad_for(g, vs)), _, _, lines_for_size(start, g, vs))
+        cong_fn(λ (n: ℕ) => Native::after_bytes(BitVec::of_nat(text_at), n + pad_for(g, vs)), lines_for_size(start, g, vs))
     }
 
     // Whatever the address `a` of the code is.
@@ -461,15 +461,15 @@ namespace Elf {
             };
             have r_sum_lt: BitVec::to_nat(rodata_home) + a.sub(rodata_home).to_nat() < 2 ^ 47 := by omega;
             have a_t: BitVec::to_nat(a) = BitVec::to_nat(base) + a.sub(base).to_nat() :=
-                map_eq(λ (x: Linear) => BitVec::to_nat(x), _, _, Linear::reach(base, a).symm).trans(place_number(base, a.sub(base).to_nat(), t_sum_lt));
+                cong_fn(λ (x: Linear) => BitVec::to_nat(x), Linear::reach(base, a).symm).trans(place_number(base, a.sub(base).to_nat(), t_sum_lt));
             have a_r: BitVec::to_nat(a) = BitVec::to_nat(rodata_home) + a.sub(rodata_home).to_nat() :=
-                map_eq(λ (x: Linear) => BitVec::to_nat(x), _, _, Linear::reach(rodata_home, a).symm).trans(place_number(rodata_home, a.sub(rodata_home).to_nat(), r_sum_lt));
+                cong_fn(λ (x: Linear) => BitVec::to_nat(x), Linear::reach(rodata_home, a).symm).trans(place_number(rodata_home, a.sub(rodata_home).to_nat(), r_sum_lt));
             have ro_val: BitVec::to_nat(rodata_home) = rodata_at :=
                 BitVec::to_nat_of_nat(64, rodata_at, address_room(rodata_at, rodata_content(tables).len(), w.rodata_low));
             have a_r_nat: BitVec::to_nat(a) = rodata_at + a.sub(rodata_home).to_nat() :=
-                a_r.trans(map_eq(λ (k: ℕ) => k + a.sub(rodata_home).to_nat(), _, _, ro_val));
+                a_r.trans(cong_fn(λ (k: ℕ) => k + a.sub(rodata_home).to_nat(), ro_val));
             have lead_len: lead_for(start, g, vs).len() = stub_size(g, vs) + pad :=
-                c.lead_size.trans(map_eq(λ (n: ℕ) => n + pad, _, _, lines_for_size(start, g, vs)));
+                c.lead_size.trans(cong_fn(λ (n: ℕ) => n + pad, lines_for_size(start, g, vs)));
             have seg_len: (lead_for(start, g, vs) ++ w.live).len() = lead_for(start, g, vs).len() + w.live.len() :=
                 len_append(lead_for(start, g, vs), w.live);
             apart_ordered(

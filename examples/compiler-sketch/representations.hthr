@@ -97,13 +97,11 @@ theorem no_empty_for_none(
     none: from([]) = None,
     some: (xs: List<u8>) → from(xs) = Some(xs),
 ): False {
-    impossible_ft(map_eq(
+    impossible_ft(cong_fn(
         λ (o: Option<List<u8>>) => match o {
             None => false,
             Some(_) => true,
         },
-        _,
-        _,
         chain(flip(none), some([])),
     ))
 }

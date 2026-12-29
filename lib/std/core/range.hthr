@@ -86,7 +86,7 @@ theorem Loop::count_by_until_next<I, S, R>(
 }
 
 // Counting in another type is counting with the numbers in it.
-theorem count_from<I, S>(c: Operator::Count<I>, x: I, body: (i: ℕ) → S → i < c.number(x) → S, i: I, s: S):
+priv theorem count_from<I, S>(c: Operator::Count<I>, x: I, body: (i: ℕ) → S → i < c.number(x) → S, i: I, s: S):
     Loop::count(c.number(x), body).run((c.number(i), s)) = Condition::choose(Range::under(c, x, i), λ h => Loop::count(c.number(x), body).run((c.number(c.next(i)), body(c.number(i), s, h))), s)
 {
     Loop::count_unfold(c.number(x), body, Loop::count(c.number(x), body), Refl(), c.number(i), s).trans(Condition::choose_same(Range::under(c, x, i), λ h => Loop::count(c.number(x), body).run((c.number(i) + 1, body(c.number(i), s, h))), λ h => Loop::count(c.number(x), body).run((c.number(c.next(i)), body(c.number(i), s, h))), s, s, λ h => by rw(c.steps(i, x, h)), λ n => Refl()))

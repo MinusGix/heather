@@ -365,7 +365,7 @@ namespace RingBuffer {
         }
     }
 
-    theorem pop_bound(n, c: ℕ, h: n <= c): n.pred() <= c { le_trans(n.pred(), n, c, pred_le(n), h) }
+    theorem pop_bound(n, c: ℕ, h: n <= c): n.pred() <= c { le_trans(pred_le(n), h) }
 
     fn pop_front<A>(r: RingBuffer<A>, h: 0 < r.size) → RingBuffer<A> {
         have bound := r.len_le_cap;

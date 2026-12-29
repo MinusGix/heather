@@ -606,7 +606,7 @@ theorem high(b: Bool): 1 <= rank(b) ↔ b = true {
     match b { true => ⟨λ _ => Refl(), λ _ => le_refl(1)⟩, false => ⟨λ h => { by omega }, λ h => impossible_ft(h)⟩ }
 }
 fn slowly<P>(d: Decide<P>) → Decide<P> {
-    Decide::along(⟨λ h => Condition::yes(d, (high(d.bit)).mp(h)), λ h => (high(d.bit)).mpr(decide_bit_of(d, h))⟩, Nat::le_decide(m = 1, n = rank(d.bit)))
+    Decide::along(⟨λ h => Condition::yes(d, (high(d.bit)).mp(h)), λ h => (high(d.bit)).mpr(Decide::bit_of(d, h))⟩, Nat::le_decide(m = 1, n = rank(d.bit)))
 }
 inst fn slow_equal({ a, b: Bool }) → Decide<a = b> { slowly(Decide::eq_dec) }
 inst fn slow_less({ n: Nat }, { a, b: BitVec(n) }) → Decide<a < b> { slowly(Nat::le_decide) }

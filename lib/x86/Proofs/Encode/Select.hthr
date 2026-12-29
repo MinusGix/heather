@@ -225,7 +225,7 @@ theorem Select_Shape_back(x: Select::Shape): Select_Shape_at(x.position()) = x {
 }
 
 theorem Select_Shape_sound(a, b: Select::Shape, h: beq(a, b)): a = b {
-    by ground(Select_Shape_back(a), Select_Shape_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Select_Shape_back(a), Select_Shape_back(b), same_sound(h))
 }
 
 theorem Select_Shape_same(a: Select::Shape): beq(a, a) { same_refl(a.position()) }

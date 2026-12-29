@@ -220,9 +220,9 @@ namespace Trie<V: Type> {
         match t {
             leaf => Triv,
             node(o, l, r) with (left, right) => ⟨
-                λ a b c => Squash::recover_with(squash_map(h, λ p => p.left(a, b, c)), Inr(λ no => no)),
-                left(squash_map(h, λ p => p.right.left)),
-                right(squash_map(h, λ p => p.right.right)),
+                λ a b c => Squash::recover_with(Squash::map(h, λ p => p.left(a, b, c)), Inr(λ no => no)),
+                left(Squash::map(h, λ p => p.right.left)),
+                right(Squash::map(h, λ p => p.right.right)),
             ⟩,
         }
     }

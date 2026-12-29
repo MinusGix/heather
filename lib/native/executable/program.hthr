@@ -81,17 +81,17 @@ namespace Elf {
     }
 
     theorem pad_to_64_aligned(n: ℕ): (n + pad_to_64(n)) % 64 = 0 {
-        have lt: n % 64 < 64 := mod_lt(n, 64, le_of_leb(1, 64, Refl()));
+        have lt: n % 64 < 64 := mod_lt(n, 64, le_of_leb(Refl()));
         have eq: (n / 64) * 64 + n % 64 = n := div_mul_add_mod(n, 64);
         match r: n % 64 {
             0 => {
                 have sum: (n / 64) * 64 + 0 = n + 0 := by omega;
-                div_mod_unique(n + 0, 64, n / 64, 0, sum, le_of_leb(1, 64, Refl())).right
+                div_mod_unique(n + 0, 64, n / 64, 0, sum, le_of_leb(Refl())).right
             },
             k + 1 => {
                 have step: Succ(n / 64) * 64 = (n / 64) * 64 + 64 := by omega;
                 have sum: Succ(n / 64) * 64 + 0 = n + (64 - Succ(k)) := by omega;
-                div_mod_unique(n + (64 - Succ(k)), 64, Succ(n / 64), 0, sum, le_of_leb(1, 64, Refl())).right
+                div_mod_unique(n + (64 - Succ(k)), 64, Succ(n / 64), 0, sum, le_of_leb(Refl())).right
             },
         }
     }
@@ -104,9 +104,9 @@ namespace Elf {
 
     theorem fits_signed32_of_bool(d: Linear, h: fits_signed32_bool(d) = true): FitsSigned32(d) {
         match a: Nat::le_bool(Succ(d.to_nat()), 0x8000_0000) {
-            true => Inl(le_of_leb(_, _, a)),
+            true => Inl(le_of_leb(a)),
             false =>
-                Inr(le_of_leb(_, _, eq_subst_r(λ (b: Bool) => (b || Nat::le_bool(0xffff_ffff_8000_0000, d.to_nat())) = true, a, h))),
+                Inr(le_of_leb(eq_subst_r(λ (b: Bool) => (b || Nat::le_bool(0xffff_ffff_8000_0000, d.to_nat())) = true, a, h))),
         }
     }
 
@@ -165,21 +165,21 @@ namespace Elf {
     ): in_rela(i, s) = false {
         match a: Nat::le_bool(r.offset + r.kind.width(), s.offset) {
             true => {
-                have le: r.offset + r.kind.width() <= s.offset := le_of_leb(_, _, a);
-                have l1: Nat::le_bool(s.offset, i) = false := leb_false(s.offset, i, by omega);
-                map_eq(λ (b: Bool) => b && Nat::le_bool(Succ(i), s.offset + s.kind.width()), _, _, l1)
+                have le: r.offset + r.kind.width() <= s.offset := le_of_leb(a);
+                have l1: Nat::le_bool(s.offset, i) = false := leb_false(by omega);
+                cong_fn(λ (b: Bool) => b && Nat::le_bool(Succ(i), s.offset + s.kind.width()), l1)
             },
             false => {
                 have b_true: Nat::le_bool(s.offset + s.kind.width(), r.offset) = true :=
                     eq_subst_r(λ (b: Bool) => (b || Nat::le_bool(s.offset + s.kind.width(), r.offset)) = true, a, ap);
-                have le: s.offset + s.kind.width() <= r.offset := le_of_leb(_, _, b_true);
+                have le: s.offset + s.kind.width() <= r.offset := le_of_leb(b_true);
                 have l2: Nat::le_bool(Succ(i), s.offset + s.kind.width()) = false :=
-                    leb_false(Succ(i), s.offset + s.kind.width(), by omega);
+                    leb_false(by omega);
                 have and_f: (Nat::le_bool(s.offset, i) && false) = false := match Nat::le_bool(s.offset, i) {
                     true => Refl(),
                     false => Refl(),
                 };
-                map_eq(λ (b: Bool) => Nat::le_bool(s.offset, i) && b, _, _, l2).trans(and_f)
+                cong_fn(λ (b: Bool) => Nat::le_bool(s.offset, i) && b, l2).trans(and_f)
             },
         }
     }
@@ -217,9 +217,9 @@ namespace Elf {
             Inl(lt) => Inl(lt),
             Inr(ge) => match lt_or_ge(i, r.offset + r.kind.width()) {
                 Inl(lt2) => {
-                    have t1: Nat::le_bool(r.offset, i) = true := leb_true(r.offset, i, ge);
+                    have t1: Nat::le_bool(r.offset, i) = true := leb_true(ge);
                     have t2: Nat::le_bool(Succ(i), r.offset + r.kind.width()) = true :=
-                        leb_true(Succ(i), r.offset + r.kind.width(), lt2);
+                        leb_true(lt2);
                     have is_t: in_rela(i, r) = true := cong_args(λ (a, b: Bool) => a && b, t1, t2);
                     false_elim(impossible_ft(h.symm.trans(is_t)))
                 },
@@ -271,13 +271,13 @@ namespace Elf {
                             have mid_eq: raw.put_window(off, rb) = mid := Option::some_inj(ci.snd);
                             let c_ab := both(_, _, ci.fst);
                             let c_a := both(_, _, c_ab.fst);
-                            have sym2: sym = 2 := same_sound(sym, 2, c_a.fst);
-                            have fit_raw: off + 4 <= raw.len() := le_of_leb(off + 4, raw.len(), c_a.snd);
+                            have sym2: sym = 2 := same_sound(c_a.fst);
+                            have fit_raw: off + 4 <= raw.len() := le_of_leb(c_a.snd);
                             have fits32: FitsSigned32(val) := fits_signed32_of_bool(val, c_ab.snd);
                             have rb_len: rb.len() = 4 := Bytes::write_le_len(4)(val.to_nat());
                             have drop_len: raw.drop(off).len() = raw.len() - off := len_drop(raw, off);
                             have len_mid: mid.len() = raw.len() :=
-                                map_eq(λ (bs: List<u8>) => bs.len(), _, _, mid_eq.symm).trans(len_put_window(raw, off, rb, by omega));
+                                cong_fn(λ (bs: List<u8>) => bs.len(), mid_eq.symm).trans(len_put_window(raw, off, rb, by omega));
                             have pr: Patched(mid, live, text_la, rest, resolve) := ih(d.snd, mid, live, p2);
                             have len_live: live.len() = raw.len() := pr.same_len.trans(len_mid);
                             Patched::mk(
@@ -285,7 +285,7 @@ namespace Elf {
                                 λ i lt out => {
                                     let o := or_false_parts(in_rela(i, r0), in_any_rela(i, rest), out);
                                     have u_rest: live.get(i) = mid.get(i) := pr.untouched(i, by omega, o.snd);
-                                    have u_mid: mid.get(i) = raw.get(i) := map_eq(λ (bs: List<u8>) => bs.get(i), _, _, mid_eq.symm).trans(match not_in_rela_cases(i, r0, o.fst) {
+                                    have u_mid: mid.get(i) = raw.get(i) := cong_fn(λ (bs: List<u8>) => bs.get(i), mid_eq.symm).trans(match not_in_rela_cases(i, r0, o.fst) {
                                         Inl(lt_off) => nth_put_window_before(raw, off, rb, i, by omega, lt_off),
                                         Inr(ge_end) => nth_put_window_after(raw, off, rb, i, by omega, by omega),
                                     });
@@ -295,7 +295,7 @@ namespace Elf {
                                     Inr(in_rest) => pr.applied(q, in_rest),
                                     Inl(eq_q) => {
                                         have res_sym: resolve(sym) = Some(rodata_la) :=
-                                            map_eq(resolve, _, _, sym2).trans(ro_sym);
+                                            cong_fn(resolve, sym2).trans(ro_sym);
                                         have take_eq: live.drop(off).take(4) = rb := {
                                             have d_len: live.drop(off).len() = live.len() - off := len_drop(live, off);
                                             have t_len: live.drop(off).take(4).len() = 4 :=
@@ -303,11 +303,11 @@ namespace Elf {
                                             list_eq_of_get(live.drop(off).take(4), rb, t_len.trans(rb_len.symm), λ j lt_j => {
                                                 have out_rest: in_any_rela(off + j, rest) = false :=
                                                     in_any_rela_false_of_apart(r0, rest)(d.fst, off + j, by omega, by omega);
-                                                nth_of_take(live.drop(off), 4, j, by omega).trans(nth_from(live, off, j).trans(pr.untouched(off + j, by omega, out_rest).trans(map_eq(λ (bs: List<u8>) => bs.get(off + j), _, _, mid_eq.symm).trans(nth_put_window(raw, off, rb, j, by omega, lt_j)))))
+                                                nth_of_take(live.drop(off), 4, j, by omega).trans(nth_from(live, off, j).trans(pr.untouched(off + j, by omega, out_rest).trans(cong_fn(λ (bs: List<u8>) => bs.get(off + j), mid_eq.symm).trans(nth_put_window(raw, off, rb, j, by omega, lt_j)))))
                                             })
                                         };
                                         have fit_sl: Nat::le_bool(off + 4, live.len()) = true :=
-                                            leb_true(off + 4, live.len(), by omega);
+                                            leb_true(by omega);
                                         have sl: live.slice(off, 4) = Some(rb) :=
                                             Option::bind_guard(Nat::le_bool(off + 4, live.len()), _, fit_sl).trans(cong_fn(Some<List<u8>>, take_eq));
                                         eq_subst_r(λ (u: Rela) => ∃ s: Linear, (resolve(u.symbol) = Some(s)) × RelocFits(u.kind, text_la.add(BitVec::of_nat(u.offset)), s, u.addend) × (live.slice(u.offset, u.kind.width()) = Some(reloc_bytes(u.kind, text_la.add(BitVec::of_nat(u.offset)), s, u.addend))), eq_q.symm, ⟨rodata_la, res_sym, fits32, sl⟩)

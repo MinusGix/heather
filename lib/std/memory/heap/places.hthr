@@ -184,7 +184,7 @@ namespace Spot {
         s.page(n) + pages_in(s.size) <= row_of(n, Succ(last))
     {
         have ⟨size, _⟩ := there;
-        le_trans(_, _, _, s.in_row(there), rows_apart(n, by omega))
+        le_trans(s.in_row(there), rows_apart(n, by omega))
     }
 
     theorem in_table(s: Spot, { n, last: ℕ }, there: s.There(n, last)): s.index(n) < 2 * n {
@@ -206,7 +206,7 @@ namespace Spot {
         other: ¬(s = t),
     ): s.page(n) + pages_in(s.size) <= t.page(n) ∨ t.page(n) + pages_in(t.size) <= s.page(n) {
         have before: (∀ a, b: Spot, a.There(n, last) → a.size < b.size → a.page(n) + pages_in(a.size) <= b.page(n)) :=
-            λ a b at less => le_trans(_, _, _, a.in_row(at), le_trans(_, _, _, rows_apart(n, less), b.row_first(n)));
+            λ a b at less => le_trans(a.in_row(at), le_trans(rows_apart(n, less), b.row_first(n)));
         match lt_or_ge(s.size, t.size) {
             Inl(less) => Inl(before(s, t, here, less)),
             Inr(more) => match eq_dec(t.size, s.size) {
@@ -401,7 +401,7 @@ theorem in_places_same(
 
 theorem in_places_part(n, last: ℕ, f: ℕ → ℕ, s: Spot, there: s.There(n, last)): f(s.index(n)) <= in_places(n, last, f) {
     have ⟨size, number⟩ := there;
-    le_trans(_, _, _, sum_part(row_has(n, s.size), λ i => f(Spot::mk(s.size, i).index(n)), s.number, number), sum_part(Succ(last), λ j => sum(row_has(n, j), λ i => f(Spot::mk(j, i).index(n))), s.size, by omega))
+    le_trans(sum_part(row_has(n, s.size), λ i => f(Spot::mk(s.size, i).index(n)), s.number, number), sum_part(Succ(last), λ j => sum(row_has(n, j), λ i => f(Spot::mk(j, i).index(n))), s.size, by omega))
 }
 
 theorem carry_change({ a, b, x, y, u, v: ℕ }, outer: a + y = b + x, inner: x + v = y + u): a + v = b + u { by omega }

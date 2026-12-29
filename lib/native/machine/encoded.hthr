@@ -58,7 +58,7 @@ namespace Native {
                 [] => impossible_ft(h),
                 [y, ..ys] => {
                     let b := both_true(_, _, h);
-                    cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::to_nat_inj(same_sound(_, _, b.fst)), ih(ys, b.snd))
+                    cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::to_nat_inj(same_sound(b.fst)), ih(ys, b.snd))
                 },
             },
         }
@@ -78,7 +78,7 @@ namespace Native {
                 Inl(p) =>
                     eq_subst_l(λ (b: List<Byte>) => Member(b, [xs, ..all]), same_line_right(bytes)(xs, p), Member::head(all)),
                 Inr(p) =>
-                    Member::tail(xs, all, ih(map_eq(λ (b: Bool) => way(b, true, one_of(bytes, all)), _, _, p).symm.trans(h))),
+                    Member::tail(xs, all, ih(cong_fn(λ (b: Bool) => way(b, true, one_of(bytes, all)), p).symm.trans(h))),
             },
         }
     }
@@ -243,7 +243,7 @@ namespace Native {
         Dialect::Extends(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), t.least())
     {
         match t {
-            x86_64 => Dialect::Extends::mk(Refl(), λ h => h, has, le_of_leb(0, _, Refl()), λ h => impossible_ft(h)),
+            x86_64 => Dialect::Extends::mk(Refl(), λ h => h, has, le_of_leb(Refl()), λ h => impossible_ft(h)),
         }
     }
 
@@ -270,7 +270,7 @@ namespace Native {
                 [y, ..ys] => {
                     let b := both_true(_, _, h);
                     let g := ih(ys, b.snd);
-                    Taken::mk(g.left_, cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::to_nat_inj(same_sound(_, _, b.fst)), g.is_), g.on)
+                    Taken::mk(g.left_, cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::to_nat_inj(same_sound(b.fst)), g.is_), g.on)
                 },
             },
         }
@@ -296,7 +296,7 @@ namespace Native {
             [] => same_line_right([]),
             [l, ..ls] with (ih) => λ ys h => {
                 let c := begins_right(l.bytes, lines_give(ls), ys, h);
-                map_eq(l.bytes.append(), _, _, ih(c.snd.left_, c.snd.on)).trans(c.snd.is_)
+                cong_fn(l.bytes.append(), ih(c.snd.left_, c.snd.on)).trans(c.snd.is_)
             },
         }
     }
@@ -307,8 +307,8 @@ namespace Native {
         h: has_bytes(bytes),
     ): encoded(i) = Some(bytes) {
         match encoded(i) {
-            None => impossible_ft(map_eq(has_bytes, _, _, is_).symm.trans(h)),
-            Some(ys) => map_eq(λ (b: List<Byte>) => Some(b), _, _, is_),
+            None => impossible_ft(cong_fn(has_bytes, is_).symm.trans(h)),
+            Some(ys) => cong_fn(λ (b: List<Byte>) => Some(b), is_),
         }
     }
 
@@ -381,7 +381,7 @@ namespace Native {
             [] => λ la h => ((), eq_subst_l(λ (a: Linear) => own.Holds(a, ys), Linear::plus_zero(la), h)),
             [_, ..xs] with (ih) => λ la h => {
                 let two := ih(_, h.snd);
-                ((h.fst, two.fst), eq_subst_r(λ (a: Linear) => own.Holds(a, ys), Linear::plus_plus(la, 1, xs.length()).trans(map_eq(λ (n: ℕ) => la.add(BitVec::of_nat(n)), _, _, one_more(xs.length()))), two.snd))
+                ((h.fst, two.fst), eq_subst_r(λ (a: Linear) => own.Holds(a, ys), Linear::plus_plus(la, 1, xs.length()).trans(cong_fn(λ (n: ℕ) => la.add(BitVec::of_nat(n)), one_more(xs.length()))), two.snd))
             },
         }
     }

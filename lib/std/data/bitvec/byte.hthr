@@ -39,7 +39,7 @@ namespace BitVec {
         q: lo.to_nat() = l,
         r: hi.to_nat() = u,
     ): b.in_range(lo, hi) = (! Nat::le_bool(Succ(x), l) && ! Nat::le_bool(Succ(u), x)) {
-        Bool::and_cong(map_eq(Bool::not, b.unsigned_lt_bit(lo), Nat::le_bool(Succ(x), l), cong_args(Nat::le_bool, cong_fn(λ (v: ℕ) => Succ(v), p), q)), map_eq(Bool::not, hi.unsigned_lt_bit(b), Nat::le_bool(Succ(u), x), cong_args(Nat::le_bool, cong_fn(λ (v: ℕ) => Succ(v), r), p)))
+        Bool::and_cong(cong_fn(Bool::not, cong_args(Nat::le_bool, cong_fn(λ (v: ℕ) => Succ(v), p), q)), cong_fn(Bool::not, cong_args(Nat::le_bool, cong_fn(λ (v: ℕ) => Succ(v), r), p)))
     }
 
     theorem byte_range_of_nat(x, l, u: ℕ, p: x < 2 ^ 8, q: l < 2 ^ 8, r: u < 2 ^ 8):

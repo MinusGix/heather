@@ -80,7 +80,7 @@ namespace Elf {
         h: can_call(start, o, g, vs),
     ): CanCall(start, o, g, vs) {
         let t := all_six(_, _, _, _, _, _, h);
-        CanCall::mk(t.fst, le_of_leb(_, _, t.snd.fst), le_of_leb(_, _, t.snd.snd.fst), t.snd.snd.snd.fst, t.snd.snd.snd.snd.fst, t.snd.snd.snd.snd.snd)
+        CanCall::mk(t.fst, le_of_leb(t.snd.fst), le_of_leb(t.snd.snd.fst), t.snd.snd.snd.fst, t.snd.snd.snd.snd.fst, t.snd.snd.snd.snd.snd)
     }
 
     // ## The same test on the same words
@@ -149,7 +149,7 @@ namespace Elf {
         have sized: Native::code_size(start_lines(ws, home, size, start)) = n + (5 + Native::code_size(last)) :=
             Native::size_append(first, [Native::call_line(by_)] ++ last);
         have goes: Native::after_bytes(la, goal) = to :=
-            Eq::trans(Native::after_two(la, _, start), map_eq(λ (k: ℕ) => Native::after_bytes(Native::after_bytes(la, k), start), _, _, sized.symm));
+            Eq::trans(Native::after_two(la, _, start), cong_fn(λ (k: ℕ) => Native::after_bytes(Native::after_bytes(la, k), start), sized.symm));
         let s := Native::after_all(give_words(ws))(seen(x));
         have runs: OwnRuns(own, f, give_words(ws), seen(x)) :=
             OwnRuns::mk(Refl(), ((), ((), ((), ((), ((), ((), ())))))));
@@ -172,7 +172,7 @@ namespace Elf {
     {
         let n := Native::code_size(lines_for(start, g, vs));
         let p := pad_for(g, vs);
-        Native::after_two(la, n, p + start).trans(map_eq(Native::after_bytes(la), n + (p + start), (n + p) + start, by omega).trans(Native::after_two(la, n + p, start).symm))
+        Native::after_two(la, n, p + start).trans(cong_fn(Native::after_bytes(la), (by omega: n + (p + start) = (n + p) + start)).trans(Native::after_two(la, n + p, start).symm))
     }
 
     // The program is about to start, the code of the function is `start` bytes after `code_at`,
@@ -213,12 +213,12 @@ namespace Elf {
                 hands_over(facts, g, few, h.ok.fits, vs, h.ready, h.ok.kept, s, w, c.now, h.ok.plain, c.mem, c.gives, back, Native::after_bytes(code_at(la, start, g, vs), start), h.back);
             let v := w.called(back, Native::after_bytes(code_at(la, start, g, vs), start));
             have found: (∀ i < Native::args_count(g), Native::passed(f, o, g, s.at, v.mem)(i) = Native::word_at(ws, i)) :=
-                λ i small => word_found(ws, s.at, c.gives, f, facts.slots, _, v.mem, i, lt_of_lt_of_le(_, _, _, small, few));
+                λ i small => word_found(ws, s.at, c.gives, f, facts.slots, _, v.mem, i, lt_of_lt_of_le(small, few));
             have separate: Native::HandedSeparate(f, o, g, s.at, v.mem) :=
                 Native::found_separate(f, o, g, s.at, v.mem, pairs_same(_, _, _, found, Native::mixable(o, g), Native::pairs_ok(Native::args_count(g), Native::spans(g.params)(0), Native::changes(o, g), Native::spans_ok(g.params)(0))).trans(h.ok.separate));
             let comes := does(f, Refl(), enough, back, s.at, v, over).separate(separate);
             have first: comes.areas.at_(0).Inside(Range::mk(rodata, tables.len())) :=
-                λ a in_ => eq_subst_r(λ (r: Range) => r.Has(a), cong_args(Range::mk, comes.constants.home, comes.areas.full.trans(map_eq(λ (all: List<u8>) => all.len(), _, _, comes.constants.same_))), in_);
+                λ a in_ => eq_subst_r(λ (r: Range) => r.Has(a), cong_args(Range::mk, comes.constants.home, comes.areas.full.trans(cong_fn(λ (all: List<u8>) => all.len(), comes.constants.same_))), in_);
             // A thing of the outside world has no bytes, and a buffer has those that the program gives it.
             let data := Range::mk(buffers_at, buffer_bytes(g.params)(vs).len());
             have ranges: ((i: ℕ) → Native::all_ranges(comes.areas.at_(0), Native::handed_ranges(f, o, g, s.at, v.mem))(Succ(i)).Inside(data)) :=
@@ -229,7 +229,7 @@ namespace Elf {
                 λ (to: Linear, _: Native::after_bytes(code_at(la, start, g, vs), start) = to) => Eventually(own, λ w => Writes(own, g, r, Range::mk(rodata, tables.len()), size, w), w.called(back, to)),
                 Eventually::then(comes.comes, λ w came => {
                     let t := came.proof;
-                    writes_answer(facts, g, few, h.ok.fits, h.ready, size, data_size(g, vs), r, comes.areas, first, later, λ grows => Native::nowhere_grows(map_eq(λ (r: Range) => r.start, _, _, comes.exact(6)).symm.trans(grows)), back, there, w, came.witness, t.witness, t.proof)
+                    writes_answer(facts, g, few, h.ok.fits, h.ready, size, data_size(g, vs), r, comes.areas, first, later, λ grows => Native::nowhere_grows(cong_fn(λ (r: Range) => r.start, comes.exact(6)).symm.trans(grows)), back, there, w, came.witness, t.witness, t.proof)
                 }),
                 target.symm,
             )

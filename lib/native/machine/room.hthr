@@ -208,13 +208,13 @@ namespace Native {
     }
 
     theorem small_word(n: ℕ, small: n < 2 ^ 32): Bits::zext(64, BitVec::of_nat(n, n := 32)) = BitVec::of_nat(n) {
-        map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := 64), _, _, BitVec::to_nat_of_nat(32, n, small))
+        cong_fn(λ (n: ℕ) => BitVec::of_nat(n, n := 64), BitVec::to_nat_of_nat(32, n, small))
     }
 
     theorem rip_lea_target(bias, pc, target: ℕ, rip: Linear, at_: rip = after_bytes(bv(bias, 64), pc)):
         Act::moved(after_bytes(rip, 7), from_to(pc, 7, target)) = after_bytes(bv(bias, 64), target)
     {
-        Does::moved_is(after_bytes(rip, 7), from_to(pc, 7, target)).trans(map_eq(λ (a: Linear) => after_bytes(a, 7) + from_to(pc, 7, target), _, _, at_).trans(jump_there(bv(bias, 64), pc, 7, target)))
+        Does::moved_is(after_bytes(rip, 7), from_to(pc, 7, target)).trans(cong_fn(λ (a: Linear) => after_bytes(a, 7) + from_to(pc, 7, target), at_).trans(jump_there(bv(bias, 64), pc, 7, target)))
     }
 
     // The registers of what comes behind the first row, and of the arguments behind both.
@@ -331,7 +331,7 @@ namespace Native {
                     0 => {
                         have eq_app: setup_first(pc, Succ(n)) ++ [] = setup_first(pc, Succ(n)) := append_nil(_);
                         have there' := eq_subst_r(λ (ls: List<AsmLine>) => Lines(own, la, ls), eq_app, there);
-                        Eventually::weaken(first_runs(own, sound, bias, pc, Succ(n), small, v, at_, there'), λ w h => WithRoom::mk(h.snd.trans(map_eq(past_lines(la), _, _, eq_app.symm)), h.fst.same.sp, h.fst.same.mem, (h.fst.rdi, h.fst.rsi), (), args_kept(width, n, args, bias, Succ(n), v, w, h.fst)))
+                        Eventually::weaken(first_runs(own, sound, bias, pc, Succ(n), small, v, at_, there'), λ w h => WithRoom::mk(h.snd.trans(cong_fn(past_lines(la), eq_app.symm)), h.fst.same.sp, h.fst.same.mem, (h.fst.rdi, h.fst.rsi), (), args_kept(width, n, args, bias, Succ(n), v, w, h.fst)))
                     },
                     k + 1 => {
                         let r := Room::mk(width, Succ(n), args, Succ(k));
@@ -346,7 +346,7 @@ namespace Native {
                         Eventually::then(first_runs(own, sound, bias, pc, Succ(n), small, v, at_, two.fst), λ x h => Eventually::weaken(second_runs(own, sound, bias, pc2, second_at, Succ(k), behind, x, h.snd.trans(mid), snd_there), λ w g => {
                             let same := SameBehind::then(h.fst.same, g.fst.same);
                             have end_eq: past_lines(after_bytes(bv(bias, 64), pc2), rest) = past_lines(la, first ++ rest) :=
-                                map_eq(λ (a: Linear) => past_lines(a, rest), _, _, mid.symm).trans(past_lines_append(la, first, rest));
+                                cong_fn(λ (a: Linear) => past_lines(a, rest), mid.symm).trans(past_lines_append(la, first, rest));
                             WithRoom::mk(g.snd.trans(end_eq), same.sp, same.mem, (g.fst.rdi.trans(h.fst.rdi), g.fst.rsi.trans(h.fst.rsi)), (g.fst.rdx, g.fst.rcx), args_kept_behind(width, n, k, args, v, w, same))
                         }))
                     },
@@ -506,7 +506,7 @@ namespace Native {
         { mode: StackMode }, { pie: Bool }, { bias, top: ℕ }, { v, w: View }, { there: Linear },
         h: SwitchedStack(mode, pie, bias, top, v, w, there),
     ): w.gpr.rsp = stack_rsp(mode, bias, top, v.gpr.rsp) {
-        map_eq(λ (g: Gprs) => g.rsp, _, _, h.gpr).trans(switched_rsp(mode, pie, bias, top, v.gpr))
+        cong_fn(λ (g: Gprs) => g.rsp, h.gpr).trans(switched_rsp(mode, pie, bias, top, v.gpr))
     }
 
     theorem SwitchedStack::passed(
@@ -519,7 +519,7 @@ namespace Native {
             Room::mk(_, count, _, _) => match count generalizing (p) {
                 0 => (),
                 _ + 1 =>
-                    (map_eq(λ (g: Gprs) => g.rdi, _, _, h.gpr).trans(switched_rdi(mode, pie, bias, top, v.gpr)).trans(p.fst), map_eq(λ (g: Gprs) => g.rsi, _, _, h.gpr).trans(switched_rsi(mode, pie, bias, top, v.gpr)).trans(p.snd)),
+                    (cong_fn(λ (g: Gprs) => g.rdi, h.gpr).trans(switched_rdi(mode, pie, bias, top, v.gpr)).trans(p.fst), cong_fn(λ (g: Gprs) => g.rsi, h.gpr).trans(switched_rsi(mode, pie, bias, top, v.gpr)).trans(p.snd)),
             },
         }
     }
@@ -536,7 +536,7 @@ namespace Native {
                 _ + 1 => match behind generalizing (s) {
                     0 => (),
                     _ + 1 =>
-                        (map_eq(λ (g: Gprs) => g.rdx, _, _, h.gpr).trans(switched_rdx(mode, pie, bias, top, v.gpr)).trans(s.fst), map_eq(λ (g: Gprs) => g.rcx, _, _, h.gpr).trans(switched_rcx(mode, pie, bias, top, v.gpr)).trans(s.snd)),
+                        (cong_fn(λ (g: Gprs) => g.rdx, h.gpr).trans(switched_rdx(mode, pie, bias, top, v.gpr)).trans(s.fst), cong_fn(λ (g: Gprs) => g.rcx, h.gpr).trans(switched_rcx(mode, pie, bias, top, v.gpr)).trans(s.snd)),
                 },
             },
         }
@@ -548,12 +548,12 @@ namespace Native {
         r: Room, argv_base: Linear, n: ℕ,
         a: ArgsPassed(r, v, argv_base, n),
     ): ArgsPassed(r, w, argv_base, n) {
-        let eq_rdi := map_eq(λ (g: Gprs) => g.rdi, _, _, h.gpr).trans(switched_rdi(mode, pie, bias, top, v.gpr));
-        let eq_rsi := map_eq(λ (g: Gprs) => g.rsi, _, _, h.gpr).trans(switched_rsi(mode, pie, bias, top, v.gpr));
-        let eq_rdx := map_eq(λ (g: Gprs) => g.rdx, _, _, h.gpr).trans(switched_rdx(mode, pie, bias, top, v.gpr));
-        let eq_rcx := map_eq(λ (g: Gprs) => g.rcx, _, _, h.gpr).trans(switched_rcx(mode, pie, bias, top, v.gpr));
-        let eq_r8 := map_eq(λ (g: Gprs) => g.r8, _, _, h.gpr).trans(switched_r8(mode, pie, bias, top, v.gpr));
-        let eq_r9 := map_eq(λ (g: Gprs) => g.r9, _, _, h.gpr).trans(switched_r9(mode, pie, bias, top, v.gpr));
+        let eq_rdi := cong_fn(λ (g: Gprs) => g.rdi, h.gpr).trans(switched_rdi(mode, pie, bias, top, v.gpr));
+        let eq_rsi := cong_fn(λ (g: Gprs) => g.rsi, h.gpr).trans(switched_rsi(mode, pie, bias, top, v.gpr));
+        let eq_rdx := cong_fn(λ (g: Gprs) => g.rdx, h.gpr).trans(switched_rdx(mode, pie, bias, top, v.gpr));
+        let eq_rcx := cong_fn(λ (g: Gprs) => g.rcx, h.gpr).trans(switched_rcx(mode, pie, bias, top, v.gpr));
+        let eq_r8 := cong_fn(λ (g: Gprs) => g.r8, h.gpr).trans(switched_r8(mode, pie, bias, top, v.gpr));
+        let eq_r9 := cong_fn(λ (g: Gprs) => g.r9, h.gpr).trans(switched_r9(mode, pie, bias, top, v.gpr));
         match r generalizing (a) {
             Room::mk(_, count, args, behind) => match args generalizing (a) {
                 false => (),
@@ -596,7 +596,7 @@ namespace Native {
                     let l := line_of(Asm::movImm(Size::b64, Gpr::rsp, top));
                     let P :=
                         λ (w: View) => (w.gpr = v.gpr with { rsp = after_bytes(bv(bias, 64), top) }) × (w.mem = v.mem) × (w.kept = v.kept) × (w.vec = v.vec) × (w.flags.df = v.flags.df);
-                    Eventually::weaken(line_does(own, sound, P, v, la, l.bytes, l.instr, Refl(), at_, there, λ u => ((), (map_eq(λ (sp: Linear) => v.gpr with { rsp = sp }, _, _, top_eq), (Refl(), (Refl(), (Refl(), Refl())))))), λ w h => SwitchedStack::mk(h.snd, h.fst.fst, h.fst.snd.fst, h.fst.snd.snd.fst, h.fst.snd.snd.snd.fst, h.fst.snd.snd.snd.snd))
+                    Eventually::weaken(line_does(own, sound, P, v, la, l.bytes, l.instr, Refl(), at_, there, λ u => ((), (cong_fn(λ (sp: Linear) => v.gpr with { rsp = sp }, top_eq), (Refl(), (Refl(), (Refl(), Refl())))))), λ w h => SwitchedStack::mk(h.snd, h.fst.fst, h.fst.snd.fst, h.fst.snd.snd.fst, h.fst.snd.snd.snd.fst, h.fst.snd.snd.snd.snd))
                 },
                 true => {
                     let l1 := address_line(7, from_to(pc, 7, 0));
@@ -612,11 +612,11 @@ namespace Native {
                         λ (w: View) => (w.gpr = v.gpr with { rsp = after_bytes(bv(bias, 64), top), r10 = bv(bias, 64) }) × (w.mem = v.mem) × (w.kept = v.kept) × (w.vec = v.vec) × (w.flags.df = v.flags.df);
                     have bias_eq: Act::moved(after_bytes(v.rip, 7), from_to(pc, 7, 0)) = bv(bias, 64) :=
                         rip_lea_target(bias, pc, 0, v.rip, at_).trans(after_none(bv(bias, 64)));
-                    Eventually::then(line_does(own, sound, P1, v, la, l1.bytes, l1.instr, Refl(), at_, s1.fst, λ u => ((), (map_eq(λ (b: Linear) => v.gpr with { r10 = b }, _, _, bias_eq), (Refl(), (Refl(), (Refl(), Refl())))))), λ x1 h1 => Eventually::then(line_does(own, sound, P2, x1, _, l2.bytes, l2.instr, Refl(), h1.snd, s2.fst, λ u => ((), (map_eq(λ (g: Gprs) => g with { rsp = bv(top, 64) }, _, _, h1.fst.fst), (h1.fst.snd.fst, (h1.fst.snd.snd.fst, (h1.fst.snd.snd.snd.fst, h1.fst.snd.snd.snd.snd)))))), λ x2 h2 => Eventually::weaken(
+                    Eventually::then(line_does(own, sound, P1, v, la, l1.bytes, l1.instr, Refl(), at_, s1.fst, λ u => ((), (cong_fn(λ (b: Linear) => v.gpr with { r10 = b }, bias_eq), (Refl(), (Refl(), (Refl(), Refl())))))), λ x1 h1 => Eventually::then(line_does(own, sound, P2, x1, _, l2.bytes, l2.instr, Refl(), h1.snd, s2.fst, λ u => ((), (cong_fn(λ (g: Gprs) => g with { rsp = bv(top, 64) }, h1.fst.fst), (h1.fst.snd.fst, (h1.fst.snd.snd.fst, (h1.fst.snd.snd.snd.fst, h1.fst.snd.snd.snd.snd)))))), λ x2 h2 => Eventually::weaken(
                         line_does(own, sound, P3, x2, _, l3.bytes, l3.instr, Refl(), h2.snd, s2.snd, λ u => {
                             have g2 := h2.fst.fst;
-                            have rsp2: x2.gpr.rsp = bv(top, 64) := map_eq(λ (g: Gprs) => g.rsp, _, _, g2);
-                            have r10_2: x2.gpr.r10 = bv(bias, 64) := map_eq(λ (g: Gprs) => g.r10, _, _, g2);
+                            have rsp2: x2.gpr.rsp = bv(top, 64) := cong_fn(λ (g: Gprs) => g.rsp, g2);
+                            have r10_2: x2.gpr.r10 = bv(bias, 64) := cong_fn(λ (g: Gprs) => g.r10, g2);
                             have sum_eq: x2.gpr.rsp + x2.gpr.r10 = after_bytes(bv(bias, 64), top) := {
                                 rw(rsp2, r10_2, after_bytes);
                                 swap_word_add(bv(top, 64), bv(bias, 64))
@@ -642,7 +642,7 @@ namespace Native {
     theorem items_count(w: Width, m: Bytewise, p: Linear, n: ℕ): items_at(w, m, p, n).len() = n {
         match n generalizing (p) {
             0 => Refl(),
-            _ + 1 with (ih) => map_eq(λ (n: ℕ) => Succ(n), _, _, ih(_)),
+            _ + 1 with (ih) => cong_fn(λ (n: ℕ) => Succ(n), ih(_)),
         }
     }
 
@@ -659,9 +659,9 @@ namespace Native {
             0 => λ _ i low => false_elim(none_there(i, low)),
             n + 1 with (ih) => λ p i low => match i {
                 0 =>
-                    map_eq(λ (a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, map_eq(λ (k: ℕ) => p.add(BitVec::of_nat(k)), _, _, mul_zero(bytes_of(w))).trans(Linear::plus_zero(p))),
+                    cong_fn(λ (a: Linear) => m.word(bits(w), bytes_of(w), a), cong_fn(λ (k: ℕ) => p.add(BitVec::of_nat(k)), mul_zero(bytes_of(w))).trans(Linear::plus_zero(p))),
                 i + 1 =>
-                    Eq::trans(map_eq(λ (a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, Linear::plus_plus(p, bytes_of(w), bytes_of(w) * i).trans(map_eq(λ (k: ℕ) => p.add(BitVec::of_nat(k)), _, _, times_next(bytes_of(w), i)))), ih(_, i, one_down(low))),
+                    Eq::trans(cong_fn(λ (a: Linear) => m.word(bits(w), bytes_of(w), a), Linear::plus_plus(p, bytes_of(w), bytes_of(w) * i).trans(cong_fn(λ (k: ℕ) => p.add(BitVec::of_nat(k)), times_next(bytes_of(w), i)))), ih(_, i, one_down(low))),
             },
         }
     }

@@ -34,7 +34,7 @@ namespace Native::Spread {
             have place: word_place(w, p, i + from).add(BitVec::of_nat(bytes_of(w) * j)) = word_place(w, p, at_) :=
                 Eq::trans(Linear::plus_plus(p, bytes_of(w) * (i + from), bytes_of(w) * j), cong_fn(λ a => p.add(BitVec::of_nat(a)), Eq::trans(mul_add_distr(bytes_of(w), i + from, j).symm, cong_fn(λ v => bytes_of(w) * v, by omega))));
             have small: bytes_of(w) * Succ(j) <= 16 :=
-                le_trans(_, _, _, mul_le_mono_l(bytes_of(w), Succ(j), q, less), room);
+                le_trans(mul_le_mono_l(bytes_of(w), Succ(j), q, less), room);
             have lane: m.word(128, 16, word_place(w, p, i + from)).lane(bits(w), j) = word_at(xs, at_) :=
                 lane_word(w, m, _, j, small).trans(cong_fn(m.word(bits(w), bytes_of(w)), place).trans(lies.words(at_, some)));
             Lanes::nth_load(xs, i, n, there, from + j, by omega).trans(read_index(xs, at_, some).found.trans(cong_fn(λ v => Some(v), lane.trans(word_at_right(xs, at_, some)).symm)))

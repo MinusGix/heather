@@ -28,11 +28,11 @@ namespace Error {
 instance Show<Error> { shown := Error::text }
 
 namespace Error {
-    priv theorem says_missing: missing.text() = b"no such file" { Refl() }
+    test theorem says_missing: missing.text() = b"no such file" { Refl() }
 
-    priv theorem says_broken_pipe: (Error { number: 32 }).text() = b"broken pipe" { Refl() }
+    test theorem says_broken_pipe: (Error { number: 32 }).text() = b"broken pipe" { Refl() }
 
-    priv theorem says_another: (Error { number: 104 }).text() = b"error 104" { Refl() }
+    test theorem says_another: (Error { number: 104 }).text() = b"error 104" { Refl() }
 
     // Linux has more errors than these. They are told with their numbers.
     theorem says_number(

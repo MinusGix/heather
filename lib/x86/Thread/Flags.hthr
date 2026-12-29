@@ -55,7 +55,7 @@ theorem of_index(x: Flag): Flag::ofIndex(x.index()) = x {
 }
 
 theorem same_flag_eq(x, y: Flag, h: same_flag(x, y)): x = y {
-    Eq::trans(of_index(x), map_eq(Flag::ofIndex, _, _, same_sound(x.index(), y.index(), h)).trans(of_index(y)))
+    Eq::trans(of_index(x), cong_fn(Flag::ofIndex, same_sound(h)).trans(of_index(y)))
 }
 
 namespace Flags {
@@ -101,11 +101,11 @@ namespace Flags {
                 have pick: (b, c: Bool) → same_flag(y, x) = c → (if b { own.get(y) } else { if c { own.get(x) } else { f.get(y) } }) = (if (if b { true } else { c }) { own.get(y) } else { f.get(y) }) := λ b c => match b {
                     true => λ _ => Refl(),
                     false => match c {
-                        true => λ e => map_eq(own.get(), _, _, same_flag_eq(y, x, e)),
+                        true => λ e => cong_fn(own.get(), same_flag_eq(y, x, e)),
                         false => λ _ => Refl(),
                     },
                 };
-                get_undefined(own, rest, f.set(own.get(x), x), y).trans(map_eq(λ (z: Bool) => if has_flag(y, rest) { own.get(y) } else { z }, _, _, get_set(f, own.get(x), x, y)).trans(pick(has_flag(y, rest), same_flag(y, x), Refl())))
+                get_undefined(own, rest, f.set(own.get(x), x), y).trans(cong_fn(λ (z: Bool) => if has_flag(y, rest) { own.get(y) } else { z }, get_set(f, own.get(x), x, y)).trans(pick(has_flag(y, rest), same_flag(y, x), Refl())))
             },
         }
     }
@@ -123,7 +123,7 @@ namespace Flags {
     {
         let last := Act::undefined(own, rest, f.set(b, x));
         have at: (y: Flag) → last.get(y) = (if has_flag(y, rest) { own.get(y) } else { if same_flag(y, x) { b } else { f.get(y) } }) :=
-            λ y => get_undefined(own, rest, f.set(b, x), y).trans(map_eq(λ (z: Bool) => if has_flag(y, rest) { own.get(y) } else { z }, _, _, get_set(f, b, x, y)));
+            λ y => get_undefined(own, rest, f.set(b, x), y).trans(cong_fn(λ (z: Bool) => if has_flag(y, rest) { own.get(y) } else { z }, get_set(f, b, x, y)));
         have pick: (y: Flag, h, c: Bool) → last.get(y) = (if h { own.get(y) } else { if c { b } else { f.get(y) } }) → last.get(y) = (if (if h { true } else { c }) { last.get(y) } else { f.get(y) }) := λ y h c => match h {
             true => λ _ => Refl(),
             false => match c {
@@ -170,7 +170,7 @@ namespace Follows {
                 let more := Sem::forM(λ x => Sem::anyBool.bind(λ c => Registers::setFlag(x, c)), rest);
                 have h: From(cx, b, b, v, Registers::setFlag(x, c).bind(λ _ => more), λ u => Act::setFlags(λ f => Act::undefined(u.flags, rest, f.set(c, x)))) :=
                     set_flags_twice(cx := cx, b := b, β := Unit, Registers::setFlag(x, c), λ u => Act::undefined(u.flags, rest), λ f => f.set(c, x), set_flags(λ f => f.set(c, x)), more, any_flags(cx := cx, b := b, rest))(v);
-                picked(cx := cx, a := b, b := b, v, Registers::setFlag(x, c).bind(λ _ => more), λ u => Act::setFlags(λ f => Act::undefined(u.flags, rest, f.set(c, x))), λ u => Act::setFlags(Act::undefined(u.flags, [x, ..rest])), λ u => Undefined(flags = Act::undefined(u.flags, rest, v.flags.set(c, x)), free = u.free), λ u => covers(Act::setFlags(λ f => Act::undefined(u.flags, rest, f.set(c, x)))(v), Act::setFlags(Act::undefined(Act::undefined(u.flags, rest, v.flags.set(c, x)), [x, ..rest]))(v), Refl(), map_eq(λ (f: Flags) => v with { flags = f }, _, _, Flags::undefined_last(u.flags, x, rest, v.flags, c)), λ _ => ()), h)(p, s, m, w, same, clean, met)
+                picked(cx := cx, a := b, b := b, v, Registers::setFlag(x, c).bind(λ _ => more), λ u => Act::setFlags(λ f => Act::undefined(u.flags, rest, f.set(c, x))), λ u => Act::setFlags(Act::undefined(u.flags, [x, ..rest])), λ u => Undefined(flags = Act::undefined(u.flags, rest, v.flags.set(c, x)), free = u.free), λ u => covers(Act::setFlags(λ f => Act::undefined(u.flags, rest, f.set(c, x)))(v), Act::setFlags(Act::undefined(Act::undefined(u.flags, rest, v.flags.set(c, x)), [x, ..rest]))(v), Refl(), cong_fn(λ (f: Flags) => v with { flags = f }, Flags::undefined_last(u.flags, x, rest, v.flags, c)), λ _ => ()), h)(p, s, m, w, same, clean, met)
             },
         }
     }

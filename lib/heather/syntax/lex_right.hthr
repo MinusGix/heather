@@ -205,7 +205,7 @@ namespace Automaton {
                                 have cons_le :=
                                     max_depth_cons_le(values, Piece { kind: kind, text: [c, ..rest.take(len_)] }, pieces(rest.drop(len_), kind.then_in(values)));
                                 rw(cut);
-                                le_trans(_, _, _, deep, le_trans(_, _, _, next_le, cons_le))
+                                le_trans(deep, le_trans(next_le, cons_le))
                             },
                             Some(nest) => {
                                 have some := encoded(c, rest.take(len_));

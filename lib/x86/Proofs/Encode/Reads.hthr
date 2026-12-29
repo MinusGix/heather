@@ -108,7 +108,7 @@ theorem Phase_back(x: Phase): Phase_at(x.position()) = x {
 }
 
 theorem Phase_sound(a, b: Phase, h: beq(a, b)): a = b {
-    by ground(Phase_back(a), Phase_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Phase_back(a), Phase_back(b), same_sound(h))
 }
 
 theorem Phase_same(a: Phase): beq(a, a) { same_refl(a.position()) }

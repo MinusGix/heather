@@ -13,7 +13,7 @@ theorem one_down(k, m: ℕ, { n: ℕ }, h: 8 * (k + Succ(m)) <= n): 8 * (Succ(k)
 theorem below_sum(k, m: ℕ): k <= (k + m) { by omega }
 
 theorem byte_within(k, m: ℕ, { n: ℕ }, h: 8 * (k + Succ(m)) <= n): 8 * k <= n {
-    le_trans(8 * k, 8 * (k + Succ(m)), n, mul_le_mono_l(8, k, (k + Succ(m)), below_sum(k, Succ(m))), h)
+    le_trans(mul_le_mono_l(8, k, (k + Succ(m)), below_sum(k, Succ(m))), h)
 }
 
 theorem pos256: 0 < 256 { by omega }

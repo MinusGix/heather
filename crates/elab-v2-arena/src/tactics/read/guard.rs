@@ -461,7 +461,7 @@ impl Reader<'_, '_, '_> {
         };
         let one = |me: &mut Self, t: &Test| -> Result<Local> {
             let (claim, decision, h) = (me.over_terms(t.claim, given)?, me.over_terms(t.decision, given)?, me.t.at(held[t.param][t.which])?);
-            me.t.call("decide_bit_of", &[claim, decision, h])
+            me.t.call("Decide::bit_of", &[claim, decision, h])
         };
         let mut out = one(self, last)?;
         for (i, test) in before.iter().enumerate().rev() {
@@ -512,7 +512,7 @@ impl Reader<'_, '_, '_> {
             }
             if test.param != param { continue }
             let (claim, decision) = (self.over_terms(test.claim, &given)?, self.over_terms(test.decision, &given)?);
-            proofs.push(self.t.call("decide_bit_true", &[claim, decision, mine])?);
+            proofs.push(self.t.call("Decide::bit_true", &[claim, decision, mine])?);
         }
         let mut proofs = proofs.into_iter();
         let mut next = || proofs.next().ok_or_else(|| err("`read`: a proof isn't tested"));

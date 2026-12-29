@@ -61,7 +61,7 @@ namespace Native {
         match by_ {
             None => new_word(A, who, next, n, now, _, _, w, _, s, (), times_right(w, _, _)),
             Some(by_) =>
-                new_word(A, who, next, n, now, _, _, w, _, s, (), map_eq(low_part(w), _, _, multiple_right(arg_value(s, x), by_).trans(map_eq(λ (k: Bits(64)) => arg_value(s, x).mul(k), _, _, scale_right(y, s, by_, is_)))).trans(product_part(w, _, _))),
+                new_word(A, who, next, n, now, _, _, w, _, s, (), cong_fn(low_part(w), multiple_right(arg_value(s, x), by_).trans(cong_fn(λ (k: Bits(64)) => arg_value(s, x).mul(k), scale_right(y, s, by_, is_)))).trans(product_part(w, _, _))),
         }
     }
 
@@ -82,7 +82,7 @@ namespace Native {
     {
         match o {
             word(w, c) =>
-                constant_right(A, who, next, n, now, in_instruction(w, c), w, c.resize(64), c, s, widened_low(w, c), map_eq(λ (x: BitVec(bits(w))) => x.resize(64), _, _, widened_low(w, c))),
+                constant_right(A, who, next, n, now, in_instruction(w, c), w, c.resize(64), c, s, widened_low(w, c), cong_fn(λ (x: BitVec(bits(w))) => x.resize(64), widened_low(w, c))),
             flag(b) => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => Refl(), ()),
             owning(_) => impossible_ft(ok),
             known => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => Refl(), ()),
@@ -103,9 +103,9 @@ namespace Native {
             },
             unary(k, w) => match k {
                 flip_bits =>
-                    new_word(A, who, next, n, now, _, _, w, _, s, (), flip_right(w, _).trans(map_eq(λ (x: BitVec(bits(w))) => x.complement(), _, _, word_right(A, who, next, n, w, _, _, s, h.fst, ok)))),
+                    new_word(A, who, next, n, now, _, _, w, _, s, (), flip_right(w, _).trans(cong_fn(λ (x: BitVec(bits(w))) => x.complement(), word_right(A, who, next, n, w, _, _, s, h.fst, ok)))),
                 negate =>
-                    new_word(A, who, next, n, now, _, _, w, _, s, (), negate_right(w, _).trans(map_eq(λ (x: BitVec(bits(w))) => x.neg(), _, _, word_right(A, who, next, n, w, _, _, s, h.fst, ok)))),
+                    new_word(A, who, next, n, now, _, _, w, _, s, (), negate_right(w, _).trans(cong_fn(λ (x: BitVec(bits(w))) => x.neg(), word_right(A, who, next, n, w, _, _, s, h.fst, ok)))),
                 count_ones =>
                     bits_counted(A, who, next, n, now, _, Unary::count_ones, w, word_arg(at_(0)), v.fst, _, s, word_stays(A, who, next, n, w, _, _, s, h.fst, Eq::trans(count_bits_ok(_, Unary::count_ones, w, _, n), ok)), Refl(), λ m => ones_counted(m, w, v.fst)),
                 leading_zeros =>
@@ -154,7 +154,7 @@ namespace Native {
                     r.ran,
                     λ at' below => {
                         let is_ := r.is_(at', below);
-                        (map_eq(low_part(w), _, _, is_).trans(bit_low(w, v.fst)), eq_subst_l(λ (x: Bits(64)) => ClearFrom(Width::w8, x), is_, clear_bit(v.fst)))
+                        (cong_fn(low_part(w), is_).trans(bit_low(w, v.fst)), eq_subst_l(λ (x: Bits(64)) => ClearFrom(Width::w8, x), is_, clear_bit(v.fst)))
                     },
                     (),
                 )
@@ -167,7 +167,7 @@ namespace Native {
                 let b :=
                     both_true(_, _, load_ok(ahead, _, w, place_in(w, buf_of(at_(0)).ptr, word_arg(at_(1))), n, ok));
                 let r :=
-                    load_right(A, who, next, w, buf_of(at_(0)), word_arg(at_(1)), v.fst, v.snd.fst.to_nat(), s, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, b.fst)(s.at, λ _ _ => Refl()), map_eq(λ (x: Bits(64)) => BitVec::to_nat(x), _, _, word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.snd)), fine);
+                    load_right(A, who, next, w, buf_of(at_(0)), word_arg(at_(1)), v.fst, v.snd.fst.to_nat(), s, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, b.fst)(s.at, λ _ _ => Refl()), cong_fn(λ (x: Bits(64)) => BitVec::to_nat(x), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.snd)), fine);
                 loads_right(A, who, next, n, now, ahead, _, w, _, _, s, r)
             },
             store(w) => {
@@ -178,7 +178,7 @@ namespace Native {
                 let d := both_true(_, _, b.snd);
                 let low := buffer_known(next, now, at_(0), b.fst, olds(0));
                 have k: ((at': ℕ → Bits(64)) → Below(n, s.at, at') → BitVec::to_nat(arg_value(Mach::mk(at', s.mem), word_arg(at_(1)))) = v.snd.fst.to_nat()) :=
-                    λ at' below => map_eq(λ (x: Bits(64)) => BitVec::to_nat(x), _, _, word_stays(A, who, next, n, Width::w64, _, _, s, h.snd.fst, c.fst)(at', below));
+                    λ at' below => cong_fn(λ (x: Bits(64)) => BitVec::to_nat(x), word_stays(A, who, next, n, Width::w64, _, _, s, h.snd.fst, c.fst)(at', below));
                 stores_right(A, who, next, n, now, ahead, _, w, buf_of(at_(0)), touch(buf_of(at_(0)).area), word_arg(at_(1)), word_arg(at_(2)), v.fst, v.snd.fst.to_nat(), v.snd.snd.fst, s, clear, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, b.fst), k, word_stays(A, who, next, n, w, _, _, s, h.snd.snd.fst, c.snd), fine, low, stores.allowed(_, low, d.fst), λ j below free => stores.others(_, j, low, below, free), d.snd)
             },
             load_item(w) => {
@@ -199,7 +199,7 @@ namespace Native {
                 let b := both_true(_, _, ok);
                 let there := memory_there(_, v.fst, at_(0), s, b.fst, h.fst(s.at, λ _ _ => Refl()));
                 have grows: Grows(A.at_) :=
-                    map_eq(λ (i: ℕ) => A.at_(i).start, _, _, stores.common).symm.trans(there.grows);
+                    cong_fn(λ (i: ℕ) => A.at_(i).start, stores.common).symm.trans(there.grows);
                 let words := both_true(_, _, b.snd);
                 let start := word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, words.fst).trans(fine.fst);
                 let r :=

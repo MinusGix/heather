@@ -154,7 +154,7 @@ namespace List<A> {
 
     // All items have a place if there are as many places as items, behind every home.
     theorem contents_lay(home: A → ℕ, homes: ℕ, n: ℕ):
-        ∀ i: ℕ, ∀ t: List<A>, (∀ x: A, Mem(x, t) → home(x) < homes) → t.len() <= n → homes + t.len() <= i + n → t.lay(home, i, n).contents() = t
+        ∀ i: ℕ, ∀ t: List<A>, (∀ k: ℕ, Mem(k, t.map(home)) → k < homes) → t.len() <= n → homes + t.len() <= i + n → t.lay(home, i, n).contents() = t
     {
         match n {
             0 => λ i t => match t {
@@ -164,9 +164,9 @@ namespace List<A> {
             m + 1 with (ih) => λ i t => match t {
                 [] => λ below fits room => ih(Succ(i), [], below, by omega, by omega),
                 [y, ..u] => λ below fits room => if first: home(y) <= i {
-                    cong_fn(Cons(y), ih(Succ(i), u, λ x h => below(x, Inr(h)), by omega, by omega))
+                    cong_fn(Cons(y), ih(Succ(i), u, λ k h => below(k, Inr(h)), by omega, by omega))
                 } else {
-                    have further: home(y) < homes := below(y, Inl(Refl()));
+                    have further: home(y) < homes := below(home(y), Inl(Refl()));
                     ih(Succ(i), [y, ..u], below, by omega, by omega)
                 },
             },
@@ -662,7 +662,7 @@ namespace List<P: Compare + Home, V> {
                 [e, ..t] => if first: P.home(e.fst) <= i {
                     rw(lay_first(Entry::home, e, t, m, first));
                     if stop: p <= e.fst {
-                        have here: P.home(p) <= i := le_trans(_, _, _, P.in_order(stop), first);
+                        have here: P.home(p) <= i := le_trans(P.in_order(stop), first);
                         rw(stop_at(p, i, _, _, e, stop));
                         if same: p = e.fst {
                             rw(lay_first(Entry::home, (p, v), t, m, here));

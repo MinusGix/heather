@@ -73,12 +73,12 @@ namespace Ground {
 
     theorem apart(a, b: ℕ, e: a = b, h: Nat::eq_bool(a, b) = false): Empty { ne_of_same(a, b, h, e) }
 
-    theorem at_most(a, b: ℕ, h: Nat::le_bool(a, b)): a <= b { le_of_leb(a, b, h) }
+    theorem at_most(a, b: ℕ, h: Nat::le_bool(a, b)): a <= b { le_of_leb(h) }
 
     theorem more(a, b: ℕ, h: Nat::le_bool(a, b) = false): b < a {
         match lt_or_ge(b, a) {
             Inl(p) => p,
-            Inr(p) => false_elim(not_le_of_leb(a, b, h, p)),
+            Inr(p) => false_elim(not_le_of_leb(h, p)),
         }
     }
 

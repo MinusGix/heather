@@ -73,7 +73,16 @@ namespace List {
         { xs: List<A> }, { key: A → K }, { i: ℕ }, { x: A },
         at: xs.get(i) = Some(x),
     ): xs.has_key(key, key(x)) {
-        has_key_of_mem(nth_mem(at))
+        match xs generalizing (i, at) {
+            [] => false_elim(Option::none_ne_some(at)),
+            [a, ..rest] with (ih) => match i {
+                0 => {
+                    rw(has_key, -Option::some_inj(at));
+                    if e: key(a) = key(a) { Refl() } else { false_elim(e(Refl())) }
+                },
+                i + 1 => { rw(has_key, ih(i, at)); Bool::or_true_iff.mpr(Inr(Refl())) },
+            },
+        }
     }
 
     theorem has_key_append<A, K: DecEq>(xs, ys: List<A>, key: A → K, k: K):

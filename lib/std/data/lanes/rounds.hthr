@@ -61,8 +61,8 @@ fn one_by_one<S>(n: ℕ, one: (j: ℕ) → j < n → S → S, s: S) → S {
 }
 
 // What each of them keeps holds at the end.
-theorem one_by_one_rule<S>(
-    n: ℕ, one: (j: ℕ) → j < n → S → S, I: ℕ → S → Sort,
+theorem one_by_one_rule.[v]<S>(
+    n: ℕ, one: (j: ℕ) → j < n → S → S, I: ℕ → S → Sort(v),
     keeps: ∀ j: ℕ, ∀ less: j < n, ∀ s: S, I(j, s) → I(Succ(j), one(j, less, s)),
     s: S,
     start: I(0, s),

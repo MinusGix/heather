@@ -159,7 +159,7 @@ namespace Elf {
                 let ok := Native::both_true(_, _, runs.ok);
                 let two := Native::lines_append(own, la, one, ins_lines(is_), there);
                 have end: Native::after_bytes(Native::after_bytes(la, Native::code_size(one)), Native::code_size(ins_lines(is_))) = Native::after_bytes(la, Native::code_size(ins_lines([i, ..is_]))) :=
-                    Eq::trans(Native::after_two(la, _, _), map_eq(Native::after_bytes(la), _, _, Native::size_append(one, ins_lines(is_))));
+                    Eq::trans(Native::after_two(la, _, _), cong_fn(Native::after_bytes(la), Native::size_append(one, ins_lines(is_))));
                 Eventually::then(Native::ins_runs(f, i, la, s, v, (ok.fst, runs.mem.fst), h, at_, two.fst), λ w g => Native::gets_same(own, Native::frame_shown(f), _, w, _, _, end, ih(_, _, w, OwnRuns::mk(ok.snd, runs.mem.snd), g.fst, g.snd.trans(Native::past_size(la, one)), two.snd)))
             },
         }
@@ -168,7 +168,7 @@ namespace Elf {
     // ## Registers in memory
 
     theorem no_index(a, x: Bits(64)): (a + 0) + x = a + x {
-        map_eq(λ (a: Bits(64)) => a + x, _, _, Linear::plus_zero(a))
+        cong_fn(λ (a: Bits(64)) => a + x, Linear::plus_zero(a))
     }
 
     // Where the store `k` bytes on goes.
@@ -194,7 +194,7 @@ namespace Elf {
         match ps {
             [] => λ _ _ _ _ => Refl(),
             [p, ..ps] with (ih) =>
-                λ k low s base => map_eq(λ (a: Linear) => Native::after_all(keep_words(ps)(8 + k))(Native::Mach::mk(s.at, s.mem.write(8, a, s.at(p)))), _, _, kept_at(s, home, base, k, starts_below(k, _, _, low)).trans(Bytewise::spot_is(home, k).symm)).trans(ih(8 + k, later_fits(k, _, _, low), Native::Mach::mk(s.at, s.mem.write(8, Bytewise::spot(home, k), s.at(p))), base)),
+                λ k low s base => cong_fn(λ (a: Linear) => Native::after_all(keep_words(ps)(8 + k))(Native::Mach::mk(s.at, s.mem.write(8, a, s.at(p)))), kept_at(s, home, base, k, starts_below(k, _, _, low)).trans(Bytewise::spot_is(home, k).symm)).trans(ih(8 + k, later_fits(k, _, _, low), Native::Mach::mk(s.at, s.mem.write(8, Bytewise::spot(home, k), s.at(p))), base)),
         }
     }
 }
