@@ -27,7 +27,7 @@ theorem looks_at_each_byte_once(k: ℕ): find_byte::native.cost_le(Native::visit
         ⟨λ _ _ i => Native::to_come(k, i.to_nat()), λ _ _ spent i so => ⟨
             λ inside => {
                 let up := Native::up_one(i, n, Native::is_below(inside));
-                ⟨λ other => Native::round_goes_on(k, i.to_nat(), (i + 1).to_nat(), 1, up, so), λ found => le_trans(_, _, _, Native::round_leaves(k, i.to_nat(), 1, so), once)⟩
+                ⟨λ other => Native::round_goes_on(k, i.to_nat(), (i + 1).to_nat(), 1, up, so), λ found => le_trans(Native::round_leaves(k, i.to_nat(), 1, so), once)⟩
             },
             λ over => ⟨λ no => impossible_ft(no), λ _ => Native::at_most_all(so, once)⟩,
         ⟩⟩

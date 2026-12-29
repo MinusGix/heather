@@ -66,7 +66,7 @@ theorem rest_finds(
 }
 
 theorem gives(xs: List<u8>, n: u64, c: u8, fits: n.to_nat() <= xs.len()):
-    Gives(64, n.to_nat(), is(xs, n.to_nat(), c, fits), λ i there => matches(xs, c, i, le_trans(_, _, _, there, fits)))
+    Gives(64, n.to_nat(), is(xs, n.to_nat(), c, fits), λ i there => matches(xs, c, i, le_trans(there, fits)))
 {
     Gives::each(λ x => x = c, Gives::read(64, n.to_nat(), xs))
 }
