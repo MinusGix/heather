@@ -39,6 +39,8 @@ def expression(node):
         name, args = operation(node)
         return name + "(" + ", ".join(map(expression, args)) + ")"
     if kind == "ListExpression":
+        if data["form"] == {"EmptyList": {"isNewUsed": True, "typeDesc": None}}:
+            return "a new empty List"
         items = unwrap(data["form"], "LiteralSyntax")["entries"]
         return "« " + ", ".join(map(expression, items)) + " »"
     if kind == "RecordExpression":
@@ -56,8 +58,12 @@ def condition(node):
         return condition(data["left"]) + " and " + condition(data["right"])
     require(type(data["negation"]) is bool, "expected a polarity")
     verb = " is not " if data["negation"] else " is "
+    if kind == "PredicateCondition" and data["op"] == {"Present": {}}:
+        return expression(data["expr"]) + verb + "present"
     if kind == "IsAreCondition":
         left, = data["left"]
+        if len(data["right"]) == 2 and not data["negation"]:
+            return expression(left) + verb + "either " + " or ".join(map(expression, data["right"]))
         right, = data["right"]
         return expression(left) + verb + expression(right)
     if kind == "TypeCheckCondition":

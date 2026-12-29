@@ -1,0 +1,35 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::coercion;
+
+// ECMA-262 #sec-getmethod
+fn Calls::get_method<S>(vm: Calls<S>, base: Value, key: PropertyKey) → Eval<S, Option<ℕ>> {
+    let f <- vm.ops.get_v(base, key);
+    if f == Undefined || f == Null {
+        return Eval::pure(None);
+    }
+    if valid: f.is_callable(vm.has_call) {
+        match f {
+            Object(id) => Eval::pure(Some(id)),
+            _ => impossible_ft(valid),
+        }
+    } else {
+        vm.ops.error(TypeError)
+    }
+}
+
+// ECMA-262 #sec-call
+fn Calls::call<S>(vm: Calls<S>, f, receiver: Value, arguments: Option<List<Value>>) → Eval<S, Value> {
+    let args := match arguments {
+        None => [],
+        Some(items) => items,
+    };
+    if valid: f.is_callable(vm.has_call) {
+        match f {
+            Object(id) => vm.invoke(id, valid, receiver, args),
+            _ => impossible_ft(valid),
+        }
+    } else {
+        vm.ops.error(TypeError)
+    }
+}

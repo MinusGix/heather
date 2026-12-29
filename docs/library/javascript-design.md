@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 48 algorithms from the
+The experiment takes 52 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 The importer also generates a tree of expressions, an interpreter and
 a proof that we can rewrite inside each of these operators. A small
@@ -104,6 +104,7 @@ and produce a perfectly well-typed definition.
 | `Number::equal`, `Number::sameValue`, `Number::sameValueZero`, `BigInt::equal` | Comparisons on the numeric payloads |
 | `SameType`, `SameValueNonNumber`, `SameValue`, `SameValueZero`, `IsStrictlyEqual` | Comparisons on all eight language types, with proof arguments for the restricted operation |
 | `ToBoolean`, `CanonicalizeKeyedCollectionKey`, `Object.is` | Truthiness for a given host, key normalization and the result of the built-in on two values |
+| `ToObject`, `GetV`, `GetMethod` and `Call` | Select a wrapper, preserve the original receiver, retrieve a method and call it with evidence of callability |
 | `IsCallable` and Evaluation of `typeof` | Test for a `[[Call]]` internal method, distinguish an unresolvable reference and apply the optional web rule |
 | Evaluation of `void`, `!`, `===`, `!==`, `&&`, `\|\|`, `??`, `?:` and `,` | An action on an arbitrary state type `S` |
 | Evaluation of `&&=`, `\|\|=` and `??=` | A read that returns the reference to use on a possible write, and a branch for named evaluation |
@@ -473,6 +474,25 @@ environment, boxing or object-to-primitive conversion machinery.
 `ObjectHeap::properties` supplies concrete ordinary `[[Get]]` and
 `[[Set]]`. A fresh error identity is the allocator's responsibility.
 
+### Which object receives a call?
+
+`GetV` looks up the key on the result of `ToObject`. The receiver passed
+to `[[Get]]` is still the **original value**. If the property is an
+inherited getter on a Boolean wrapper, a strict getter sees the Boolean.
+[The proofs](../../examples/javascript/call_laws.hthr) cover arbitrary
+wrapper allocations, including their effects. The model gives the
+allocator a request such as `WrapBoolean(b)`. Correctly creating an object
+with that internal slot is an obligation on the allocator.
+
+`Calls::get_method` treats null and undefined as absence. It throws on a
+different non-callable value. `method_found` proves that returning an
+identity implies there was a read of exactly that callable object, with
+the same final state. The [internal call interface](../../examples/javascript/coercion.hthr)
+requires evidence that this object has a call method. The generated
+`Call` gets that proof from `IsCallable`. The caller supplies the
+behaviour of function bodies. An absent argument list has the same
+effect as an explicit empty list.
+
 ### Why does `=` convert later?
 
 Simple assignment never calls `GetValue` on its left reference. Its
@@ -638,16 +658,16 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught two kinds of change in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Twenty-nine of 42 selected clauses changed. Several variables were renamed,
+Thirty-three of 46 selected clauses changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
 The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
-the accessor fields. All 48 candidate functions agreed. Changing `null` to `+0` in the test
+the accessor fields. All 52 candidate functions agreed. Changing `null` to `+0` in the test
 above instead breaks the agreement proof for `??`.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 26 clauses. Five changes deserve particular care.
+changed 29 clauses. Six changes deserve particular care.
 
 - `ToBoolean` and `typeof` refer to replacements in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
@@ -671,12 +691,16 @@ changed 26 clauses. Five changes deserve particular care.
   uses an explicit `Else`. Both spellings produce the same match on an
   optional descriptor. The importer tests also change a setter argument
   to `undefined` and check that Heather rejects the agreement proof.
+- `ToObject` is a table. [The reader](../../scripts/ecma-import/conversions.py)
+  checks the argument and result columns, all eight rows, the five wrapper
+  constructors and their internal slot names before comparing them with
+  the 2026 steps. Row order has no significance.
 - `=` has a different domain. The 2025 early error rejects non-simple
   targets other than patterns. In 2026 a non-strict call expression can
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The 47 other comparisons have no such restriction.
+  patterns. The 51 other comparisons have no such restriction.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -705,18 +729,18 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-48 blocks and 293 lines. Block, line, production and operation counts
+52 blocks and 310 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 85 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 112 | 2,935 | Generalize the refinements and branch joins |
-| Return | 67 | 2,599 | Completion Records, including empty values |
+| Let | 87 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 122 | 2,935 | Generalize the refinements and branch joins |
+| Return | 71 | 2,599 | Completion Records, including empty values |
 | Set | 4 | 947 | Extend local updates and Reference Record edits to heap writes |
 | Perform | 10 | 822 | Operations that can call back into user code |
-| Assert | 8 | 595 | Derive preconditions and show the undischarged ones at their call sites |
+| Assert | 9 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 4 | 533 | Generalize the branch join from named evaluation |
 | For and Repeat | 0 | 390 | Invariants, measures and possible divergence |
 
@@ -729,7 +753,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 48 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 52 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All thirteen signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -737,7 +761,7 @@ argument order and line numbers. The two readers share a Heather code
 generator. This checks the parsing of those rules, leaving their
 translation into Heather for separate review.
 
-Four `YetStep` nodes encode the optional web conditions in `ToBoolean`
+In the value and expression rules, four `YetStep` nodes encode the optional web conditions in `ToBoolean`
 and `typeof` and the String and Boolean predicates in
 `SameValueNonNumber`. A pretty-printer can reproduce text that the parser
 didn't understand. The structured reader accepts only the exact reviewed
@@ -752,12 +776,15 @@ then use the lookup check above. Dynamic method calls retain the base,
 effect annotation, arguments and completion marker.
 
 The [reference reader](../../scripts/ecma-import/reference_tree.py)
-recovers the numbered lines of sixteen more algorithms from structured
+recovers the numbered lines of twenty more algorithms from structured
 nodes. It compares the field being updated, error kinds, inline
 conditions and the record literal including `[[ThisValue]]`. ESMeta
 orders the union of Reference Record and language value differently
 and drops the trailing cross reference to Environment Records. These
-two presentation details are normalized in the comparison.
+two presentation details are normalized in the comparison. Five wrapper
+allocations in `ToObject` are unparsed prose in ESMeta. The comparison
+requires the exact sentences checked by the source reader and reports
+that dependency. It provides no second reading of those sentences.
 
 For all nine read-only Evaluation rules there is also an independent way to
 derive the read trees.
@@ -799,7 +826,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 155 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 161 call
 sites in the selected trees. Of those, 21 call modeled value algorithms.
 The read-only and logical rules contain 23 pairs of `? Evaluation` and
 `? GetValue`, three writes and four syntax and name operations per
@@ -807,7 +834,8 @@ logical assignment. Simple assignment adds 12 sites. The object rules
 add 21 sites including twelve dynamic method calls. The reference rules
 add 28, including seven dynamic calls. The binding rules add ten, of
 which the call to `HasBinding` is dynamic. `typeof` adds three, including
-the reference test.
+the reference test. `GetV`, `GetMethod` and `Call` add six sites, including
+two dynamic calls.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 
@@ -820,14 +848,15 @@ method calls and `!` assertions at the operation that uses them.
 
 | Starting point | Names reached, including the starting point | Some work outside this count |
 |---|---:|---|
-| `IsLooselyEqual` | 14 | Prove the 12 assertions of normal completion in this body. Model calls into user code and the grammar used to convert strings. |
-| `GetValue` | 13 | Provide a particular environment or private name. Implement the conversion to a property key. |
-| `PutValue` | 14 | Check a concrete global object and implement private writes. |
+| `IsLooselyEqual` | 10 | Prove the 12 assertions of normal completion in this body. Model calls into user code and the grammar used to convert strings. |
+| `GetValue` | 9 | Provide a particular environment or private name. Implement the conversion to a property key. |
+| `PutValue` | 10 | Check a concrete global object and implement private writes. |
 
 For example, `IsLooselyEqual` reuses `SameType`, `IsStrictlyEqual`,
-`IsCallable` and `Get`, so they do not contribute to the 14. It calls itself with converted arguments.
-One path reaches `ToPrimitive`, then `GetMethod`, then `GetV` and finally
-an internal method on an object. The plan stops at that dynamic call.
+`IsCallable`, `Get`, `GetMethod` and `Call`, so they do not contribute to the 10. It calls itself with converted arguments.
+One path reaches `ToPrimitive`, then stops at the already translated
+`GetMethod`. The latter calls `GetV` and finally an internal method on
+an object.
 An operation can also use an implicit construct or contain opaque prose.
 Treat these counts as a way to explore the work, never a claim of closure.
 

@@ -8,7 +8,7 @@ from object_tree import access, condition, expression
 from structured import require, unwrap, variable
 
 
-def reference_steps(body):
+def reference_steps(body, *, allocation=False):
     def descend(node, prefix=""):
         steps = unwrap(unwrap(node, "BlockStep")["block"], "StepBlock")["steps"]
         for item in steps:
@@ -30,7 +30,7 @@ def reference_steps(body):
                     yield lead + f"If {test}, then"
                     yield from descend(then, prefix + "  ")
                 else:
-                    require("ThrowStep" in then or "ReturnStep" in then, "unexpected inline step")
+                    require(set(then) <= {"ThrowStep", "ReturnStep", "SetStep"}, "unexpected inline step")
                     action = statement(then)
                     yield lead + f"If {test}, " + action[0].lower() + action[1:]
             else:
@@ -39,12 +39,20 @@ def reference_steps(body):
     def statement(node):
         kind, = node
         data = node[kind]
+        if allocation and kind == "YetStep":
+            # The ToObject reader checks each whole wrapper sentence,
+            # including type, internal slot and the value being stored.
+            sentence = unwrap(data["expr"], "YetExpression")
+            require(sentence["block"] is None, "unexpected block in wrapper description")
+            return sentence["str"]
         if kind == "ThrowStep":
             return "Throw a *" + data["name"] + "* exception."
         if kind == "LetStep":
             return f"Let _{variable(data['variable'])}_ be " + expression(data["expr"]) + "."
         if kind == "SetStep":
-            return "Set " + access(data["ref"]) + " to " + expression(data["expr"]) + "."
+            ref = data["ref"]
+            target = f"_{variable(ref)}_" if "Variable" in ref else access(ref)
+            return "Set " + target + " to " + expression(data["expr"]) + "."
         if kind == "AssertStep":
             return "Assert: " + condition(data["cond"]) + "."
         if kind == "NoteStep":

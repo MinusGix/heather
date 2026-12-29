@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 from assignment import assignment
+from conversions import expand_table
 from source import (CORRECTIONS, DIRECTORY, REVISION, ROOT, TARGET, TYPEOF, Correction, clauses, correct,
                     pinned_snapshot, read_algorithms)
 from translate import VALUES, WEB_HOST, WEB_LABEL, emit, generate, verify
@@ -97,10 +98,12 @@ def agreement(candidate, corrections=CORRECTIONS, *, show_links=False, restricti
 import algorithms;
 import ordinary;
 import bindings;
+import conversions;
 import references;"""]
     text = candidate.decode("utf-8")
     if digest == ES2025:
         corrections = (*corrections, CALL_METHOD)
+        text = expand_table(text)
     for rule in correct(read_algorithms(text), corrections):
         for fix in corrections:
             if rule.key == (fix.clause, fix.production):

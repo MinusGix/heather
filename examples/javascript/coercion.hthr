@@ -1,0 +1,9 @@
+// The host handles function bodies. The proof argument prevents an
+// internal [[Call]] from being invoked on a non-callable object.
+import self::algorithms;
+
+struct Calls<S> {
+    ops: PropertyOps<S>,
+    has_call: ℕ → Bool,
+    invoke: ∀ id: ℕ, ∥has_call(id)∥ → Value → List<Value> → Eval<S, Value>,
+}

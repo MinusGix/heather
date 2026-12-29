@@ -14,12 +14,13 @@ from assignment_probes import ASSIGNMENTS, Case, cases, observation
 from probe_results import classify
 from shell_tests import LOGICAL, inputs, modes, test_source
 from assignment_tree import guard as assignment_guard
+from conversions import WRAPPERS, expand_table
 from dependencies import Call, audit, operation_name, plan, scan, signature
 from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import (ASSIGNMENT, BINDINGS, CORRECTIONS, DIRECTORY, ORDINARY, OUTPUT, REFERENCES, ROOT, TARGET,
+from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DIRECTORY, ORDINARY, OUTPUT, REFERENCES, ROOT, TARGET,
                     TRAVERSAL, Correction, Step, correct, extract, inventory, pinned_snapshot, read_algorithms, tally)
 from structured import witness
 from translate import destination, emit, explain, generate, translate, verify
@@ -144,11 +145,11 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS})
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, CONVERSIONS})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 48)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 52)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -188,8 +189,46 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (51, 315))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (48, 293, 8))
+        self.assertEqual((full["blocks"], full["steps"]), (55, 332))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (52, 310, 9))
+
+    def test_to_object_table(self):
+        rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "ToObject")
+        types = {"Object": "Return _argument_.", "Null": "Throw a *TypeError* exception.",
+                 "Undefined": "Throw a *TypeError* exception."}
+        for ty, step in zip(WRAPPERS, rule.steps[1:-2], strict=True):
+            types[ty] = "Return " + step.split(", return ")[1]
+        rows = "\n".join(f"<tr> <td> {ty} </td> <td> {answer} </td> </tr>" for ty, answer in types.items())
+        table = f"""<emu-xref href="#table-toobject-conversions"></emu-xref>
+      <emu-table id="table-toobject-conversions">
+        <table> <thead> <tr> <th> Argument Type </th> <th> Result </th> </tr> </thead>
+          {rows}
+        </table>
+      </emu-table>"""
+        start = SNAPSHOT.index("<emu-alg>", SNAPSHOT.index('<emu-clause id="sec-toobject"'))
+        old = SNAPSHOT[:start] + table + SNAPSHOT[SNAPSHOT.index("</emu-alg>", start) + len("</emu-alg>"):]
+        self.assertEqual(generate(read_algorithms(expand_table(old)), ())[REFERENCES], REFERENCES.read_text())
+        for bad in (old.replace("<td> Object", "<td> String"), old.replace("Throw a *TypeError*", "Return 7"),
+                    old.replace("[[NumberData]]", "[[BooleanData]]"), old.replace("Argument Type", "Result")):
+            with self.assertRaises(ValueError):
+                generate(read_algorithms(expand_table(bad)), ())
+
+    def test_conversion_bindings_markers_and_receivers(self):
+        for before, after in [
+            ("optional _argumentsList_:", "_argumentsList_:"),
+            ("? ToObject(_V_).", "! ToObject(_V_)."),
+            ("_O_.[[Get]](_P_, _V_)", "_O_.[[Get]](_P_, _O_)"),
+            ("_F_.[[Call]](_V_, _argumentsList_)", "_F_.[[Call]](_F_, _argumentsList_)"),
+            ("If IsCallable(_func_) is *false*", "If IsCallable(_func_) is *true*"),
+            ("[[SymbolData]] internal slot", "[[StringData]] internal slot"),
+            ("? GetV(_V_, _P_)", "? GetV(_P_, _V_)"),
+        ]:
+            with self.subTest(before=before):
+                self.assertIn(before, SNAPSHOT)
+                with self.assertRaises(ValueError):
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+        renamed = SNAPSHOT.replace("_argumentsList_", "_args_").replace("_func_", "_fn_")
+        self.assertEqual(generate(read_algorithms(renamed), ())[CONVERSIONS], CONVERSIONS.read_text())
 
     def test_reordering_productions_preserves_names_and_corrections(self):
         left = BROKEN.index("\n      <emu-grammar>LogicalANDExpression")
@@ -732,7 +771,7 @@ class Check(unittest.TestCase):
         self.directory = Path(temp.name)
         self.file = self.directory / OUTPUT.name
         for file in ["evaluation.hthr", "values.hthr", "places.hthr", "descriptors.hthr", "records.hthr",
-                     ORDINARY.name, REFERENCES.name, BINDINGS.name]:
+                     ORDINARY.name, REFERENCES.name, BINDINGS.name, CONVERSIONS.name, "coercion.hthr"]:
             shutil.copy(DIRECTORY / file, self.directory)
 
     def check(self, file):

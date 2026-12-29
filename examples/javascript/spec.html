@@ -221,6 +221,28 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-toobject" type="abstract operation" oldids="table-toobject-conversions,table-13">
+      <h1>
+        ToObject (
+          _argument_: an ECMAScript language value,
+        ): either a normal completion containing an Object or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _argument_ to a value of type Object.</dd>
+      </dl>
+      <emu-alg>
+        1. If _argument_ is either *undefined* or *null*, throw a *TypeError* exception.
+        1. If _argument_ is a Boolean, return a new Boolean object whose [[BooleanData]] internal slot is set to _argument_. See <emu-xref href="#sec-boolean-objects"></emu-xref> for a description of Boolean objects.
+        1. If _argument_ is a Number, return a new Number object whose [[NumberData]] internal slot is set to _argument_. See <emu-xref href="#sec-number-objects"></emu-xref> for a description of Number objects.
+        1. If _argument_ is a String, return a new String object whose [[StringData]] internal slot is set to _argument_. See <emu-xref href="#sec-string-objects"></emu-xref> for a description of String objects.
+        1. If _argument_ is a Symbol, return a new Symbol object whose [[SymbolData]] internal slot is set to _argument_. See <emu-xref href="#sec-symbol-objects"></emu-xref> for a description of Symbol objects.
+        1. If _argument_ is a BigInt, return a new BigInt object whose [[BigIntData]] internal slot is set to _argument_. See <emu-xref href="#sec-bigint-objects"></emu-xref> for a description of BigInt objects.
+        1. Assert: _argument_ is an Object.
+        1. Return _argument_.
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-iscallable" type="abstract operation">
       <h1>
         IsCallable (
@@ -376,6 +398,23 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-getv" type="abstract operation">
+      <h1>
+        GetV (
+          _V_: an ECMAScript language value,
+          _P_: a property key,
+        ): either a normal completion containing an ECMAScript language value or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to retrieve the value of a specific property of an ECMAScript language value. If the value is not an object, the property lookup is performed using a wrapper object appropriate for the type of the value.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _O_ be ? ToObject(_V_).
+        1. Return ? <emu-meta effects="user-code">_O_.[[Get]](_P_, _V_)</emu-meta>.
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-set-o-p-v-throw" type="abstract operation">
       <h1>
         Set (
@@ -417,6 +456,25 @@
       </emu-note>
     </emu-clause>
 
+    <emu-clause id="sec-getmethod" type="abstract operation">
+      <h1>
+        GetMethod (
+          _V_: an ECMAScript language value,
+          _P_: a property key,
+        ): either a normal completion containing either a function object or *undefined*, or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to get the value of a specific property of an ECMAScript language value when the value of the property is expected to be a function.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _func_ be ? GetV(_V_, _P_).
+        1. If _func_ is either *undefined* or *null*, return *undefined*.
+        1. If IsCallable(_func_) is *false*, throw a *TypeError* exception.
+        1. Return _func_.
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-hasproperty" type="abstract operation">
       <h1>
         HasProperty (
@@ -430,6 +488,25 @@
       </dl>
       <emu-alg>
         1. Return ? <emu-meta effects="user-code">_O_.[[HasProperty]](_P_)</emu-meta>.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-call" type="abstract operation">
+      <h1>
+        Call (
+          _F_: an ECMAScript language value,
+          _V_: an ECMAScript language value,
+          optional _argumentsList_: a List of ECMAScript language values,
+        ): either a normal completion containing an ECMAScript language value or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to call the [[Call]] internal method of a function object. _F_ is the function object, _V_ is an ECMAScript language value that is the *this* value of the [[Call]], and _argumentsList_ is the value passed to the corresponding argument of the internal method. If _argumentsList_ is not present, a new empty List is used as its value.</dd>
+      </dl>
+      <emu-alg>
+        1. If _argumentsList_ is not present, set _argumentsList_ to a new empty List.
+        1. If IsCallable(_F_) is *false*, throw a *TypeError* exception.
+        1. Return ? <emu-meta effects="user-code">_F_.[[Call]](_V_, _argumentsList_)</emu-meta>.
       </emu-alg>
     </emu-clause>
 

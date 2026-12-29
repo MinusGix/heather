@@ -81,7 +81,10 @@ def signature(head, receiver=""):
     kind, = head
     op = head[kind]
     params = [unwrap(p, "Param") for p in op["params"]]
-    require(all(p["kind"] == {"Normal": {}} for p in params), "unexpected parameter kind")
+    optional = {"Call": 2, "ToPrimitive": 1}.get(op.get("name"))
+    for i, p in enumerate(params):
+        expected = "Optional" if i == optional else "Normal"
+        require(p["kind"] == {expected: {}}, "unexpected parameter kind")
     if kind == "BuiltinHead":
         path = unwrap(op["path"], "NormalAccess")
         name = unwrap(path["base"], "Base")["name"] + "." + path["name"]
@@ -98,14 +101,16 @@ def signature(head, receiver=""):
         name = operation_name(head)
     require(name and not op.get("isHostDefined"), "expected a defined operation")
     def parameter_type(p):
-        object_rule = "sec-" + name.lower() in OBJECT_HEADERS or name in ("Get", "Set", "HasProperty")
+        object_rule = ("sec-" + name.lower() in OBJECT_HEADERS
+                       or name in ("Get", "Set", "HasProperty", "GetV", "GetMethod"))
         if object_rule and p["ty"] == "a Symbol or a String":
             return "a property key"
         if name in ("GetValue", "PutValue") and p["ty"] == "an ECMAScript language value or a Reference Record":
             return "a Reference Record or an ECMAScript language value"
         return p["ty"]
 
-    args = "".join(f"_{p['name']}_: {parameter_type(p)}, " for p in params)
+    args = "".join(("optional " if i == optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
+                   for i, p in enumerate(params))
     return f"{name} ( {args}): {op['retTy']}"
 
 
@@ -121,8 +126,12 @@ def audit(algorithm, calls, arities):
         syntax.update({"?NamedEvaluation", "IsIdentifierRef", "StringValue"})
         if algorithm.name == "=":
             syntax.update({"AssignmentTargetType", "?DestructuringAssignmentEvaluation"})
-    if algorithm.name in ("Get", "Set", "GetValue", "PutValue", "HasProperty", "GetIdentifierReference"):
+    if algorithm.name in ("Get", "Set", "GetValue", "PutValue", "HasProperty", "GetIdentifierReference", "GetV", "Call"):
         syntax.add("InvokeMethodExpression")
+    if algorithm.name == "GetV":
+        extra["ToObject"] = ("?", 1)
+    if algorithm.name == "GetMethod":
+        extra["GetV"] = ("?", 2)
     if algorithm.clause in BINDING_HEADERS:
         for name in ("Get", "Set", "HasProperty", "GetIdentifierReference"):
             extra[name] = ("?", arities[name])

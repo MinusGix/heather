@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "48e80b1d3d02991cac58c0e5dbdc0f2654650d2ada0d6a8fe0e95356c344d0d5"
+SNAPSHOT_SHA256 = "bf2176f152f126e3104db1aaf2ed71f149b83d9655466cc537754f0ced54c6c2"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -20,6 +20,7 @@ TRAVERSAL = DIRECTORY / "traversal.hthr"
 ORDINARY = DIRECTORY / "ordinary.hthr"
 REFERENCES = DIRECTORY / "references.hthr"
 BINDINGS = DIRECTORY / "bindings.hthr"
+CONVERSIONS = DIRECTORY / "conversions.hthr"
 PARAMETER = re.compile(r"_[A-Za-z][A-Za-z0-9]*_")
 
 # Headers include the argument and return contracts. In an Evaluation clause
@@ -43,6 +44,17 @@ REFERENCE = "( _V_: a Reference Record, ): "
 TARGET_VALUE = "_V_: a Reference Record or an ECMAScript language value, "
 BASE = "_baseValue_: an ECMAScript language value, "
 OP_RESULT = "): either a normal completion containing "
+VALUE_RESULT = OP_RESULT + "an ECMAScript language value or a throw completion"
+ARGUMENT = "_argument_: an ECMAScript language value, "
+KEY = "_P_: a property key, "
+CONVERSION_HEADERS = {
+    "sec-toobject": f"ToObject ( {ARGUMENT}{OP_RESULT}an Object or a throw completion",
+    "sec-getv": f"GetV ( {ASSIGNED}{KEY}{VALUE_RESULT}",
+    "sec-getmethod": (f"GetMethod ( {ASSIGNED}{KEY}{OP_RESULT}either a function object or *undefined*, "
+                      "or a throw completion"),
+    "sec-call": (f"Call ( _F_: an ECMAScript language value, {ASSIGNED}"
+                 f"optional _argumentsList_: a List of ECMAScript language values, {VALUE_RESULT}"),
+}
 REFERENCE_HEADERS = {
     **{"sec-" + op.lower(): op + " " + REFERENCE + "a Boolean" for op in
        ("IsPropertyReference", "IsUnresolvableReference", "IsSuperReference", "IsPrivateReference")},
@@ -91,6 +103,7 @@ HEADERS = {
     "sec-canonicalizekeyedcollectionkey": "CanonicalizeKeyedCollectionKey ( _key_: an ECMAScript language value, ): an ECMAScript language value",
     "sec-object.is": "Object.is ( _value1_, _value2_ )",
     **OBJECT_HEADERS,
+    **CONVERSION_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
 }

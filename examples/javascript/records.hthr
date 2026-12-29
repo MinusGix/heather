@@ -101,18 +101,4 @@ namespace PropertyOps {
             (Ok(id), t)
         }
     }
-
-    // ECMA-262 ToObject. A primitive wrapper can differ across accesses.
-    fn to_object<S>(ops: PropertyOps<S>, base: Value) → Eval<S, ℕ> {
-        match base {
-            Object(id) => Eval::pure(id),
-            Undefined => ops.error(TypeError),
-            Null => ops.error(TypeError),
-            Boolean(b) => ops.wrapper(WrapBoolean(b)),
-            Number(n) => ops.wrapper(WrapNumber(n)),
-            Str(s) => ops.wrapper(WrapString(s)),
-            Symbol(id) => ops.wrapper(WrapSymbol(id)),
-            BigInt(n) => ops.wrapper(WrapBigInt(n)),
-        }
-    }
 }

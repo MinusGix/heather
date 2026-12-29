@@ -1,0 +1,114 @@
+// Only property lookup boxes the receiver. The internal getter receives
+// the original value. Exceptions retain the effects of that lookup.
+import self::conversions;
+
+namespace PropertyOps {
+    theorem get_receiver<S>(
+        ops: PropertyOps<S>, value: Value, key: PropertyKey, id: ℕ, s, t: S,
+        boxed: ops.to_object(value).run(s) = (Ok(id), t),
+    ): ops.get_v(value, key).run(s) = ops.get(id, key, value).run(t) {
+        rw(get_v, Eval::bind, boxed);
+        Refl()
+    }
+
+    theorem get_boolean<S>(ops: PropertyOps<S>, b: Bool, key: PropertyKey, s: S):
+        ops.get_v(Boolean(b), key).run(s) = {
+            let (id, t) := ops.allocate(WrapBoolean(b), s);
+            ops.get(id, key, Boolean(b)).run(t)
+        }
+    {
+        Refl()
+    }
+
+    theorem get_object_v<S>(ops: PropertyOps<S>, obj: ℕ, key: PropertyKey):
+        ops.get_v(Object(obj), key) = ops.get_object(obj, key)
+    {
+        Refl()
+    }
+}
+
+namespace Calls {
+    theorem absent_arguments<S>(vm: Calls<S>, f, receiver: Value):
+        vm.call(f, receiver, None) = vm.call(f, receiver, Some([]))
+    {
+        Refl()
+    }
+
+    theorem dispatch<S>(
+        vm: Calls<S>, id: ℕ, receiver: Value, args: List<Value>, valid: ∥vm.has_call(id)∥,
+    ): vm.call(Object(id), receiver, Some(args)) = vm.invoke(id, valid, receiver, args) {
+        by ground(call, Value::is_callable)
+    }
+
+    theorem not_callable<S>(
+        vm: Calls<S>, f, receiver: Value, args: Option<List<Value>>,
+        absent: f.is_callable(vm.has_call) = false,
+    ): vm.call(f, receiver, args).run = vm.ops.error(TypeError).run {
+        match f {
+            Object(id) => by ground(call, Value::is_callable),
+            _ => Refl(),
+        }
+    }
+
+    // Null and undefined are both absent methods. Other non-callable
+    // results, including false, are errors.
+    fn resolve<S>(vm: Calls<S>, value: Value, t: S) → Result<Option<ℕ>, Value> × S {
+        match value {
+            Undefined => (Ok(None), t),
+            Null => (Ok(None), t),
+            Object(id) => if vm.has_call(id) { (Ok(Some(id)), t) } else { vm.ops.error(TypeError).run(t) },
+            _ => vm.ops.error(TypeError).run(t),
+        }
+    }
+
+    theorem method_result<S>(
+        vm: Calls<S>, base: Value, key: PropertyKey, value: Value, s, t: S,
+        read: vm.ops.get_v(base, key).run(s) = (Ok(value), t),
+    ): vm.get_method(base, key).run(s) = vm.resolve(value, t) {
+        rw(get_method, Eval::bind, read, resolve);
+        match value {
+            Object(id) => by ground(Value::is_callable),
+            _ => Refl(),
+        }
+    }
+
+    theorem resolved<S>(
+        vm: Calls<S>, f: Value, id: ℕ, s, t: S,
+        hit: vm.resolve(f, s) = (Ok(Some(id)), t),
+    ): f = Object(id) ∧ s = t ∧ vm.has_call(id) = true {
+        match f {
+            _ => by ground(resolve, PropertyOps::error),
+        }
+    }
+
+    theorem lookup_throws<S>(
+        vm: Calls<S>, base: Value, key: PropertyKey, e: Value, s, t: S,
+        failed: vm.ops.get_v(base, key).run(s) = (Err(e), t),
+    ): vm.get_method(base, key).run(s) = (Err(e), t) {
+        rw(get_method, Eval::bind, failed);
+        Refl()
+    }
+}
+
+namespace Calls {
+    // A successful method lookup recovers a callable object from one
+    // read, with exactly the post-read state. It did not call the method.
+    theorem method_found<S>(
+        vm: Calls<S>, base: Value, key: PropertyKey, id: ℕ, s, t: S,
+        hit: vm.get_method(base, key).run(s) = (Ok(Some(id)), t),
+    ): vm.ops.get_v(base, key).run(s) = (Ok(Object(id)), t) ∧ vm.has_call(id) = true {
+        have cases: ∀ result: Result<Value, Value> × S, vm.ops.get_v(base, key).run(s) = result
+            → result = (Ok(Object(id)), t) ∧ vm.has_call(id) = true := λ result read => match result {
+                (Err(e), u) => {
+                    have failure := vm.lookup_throws(base, key, e, s, u, read);
+                    rw(failure) in hit;
+                    by ground
+                },
+                (Ok(v), u) => {
+                    have info := vm.resolved(v, id, u, t, vm.method_result(base, key, v, s, u, read).symm.trans(hit));
+                    ⟨by rw(info.left, info.right.left), info.right.right⟩
+                },
+            };
+        cases(vm.ops.get_v(base, key).run(s), Refl())
+    }
+}

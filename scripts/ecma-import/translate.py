@@ -7,10 +7,12 @@ import sys
 
 from assignment import RIGHT, assignment
 from bindings import binding
+from conversions import conversion
 from objects import ordinary
 from references import reference
 from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, direct, traversal
-from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CORRECTIONS, OBJECT_HEADERS, ORDINARY, OUTPUT, PRODUCTIONS,
+from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CONVERSION_HEADERS, CONVERSIONS, CORRECTIONS,
+                    OBJECT_HEADERS, ORDINARY, OUTPUT, PRODUCTIONS,
                     REFERENCE_HEADERS, REFERENCES, REVISION, SNAPSHOT, TRAVERSAL, TYPEOF, correct, extract, inventory, parse,
                     pinned_snapshot, read_algorithms, tally)
 from type_queries import callable_test, type_of
@@ -352,6 +354,8 @@ def emit(algorithm):
             return assignment(algorithm, VALUES).emit(), None
         if algorithm.clause in OBJECT_HEADERS:
             return ordinary(algorithm), None
+        if algorithm.clause in CONVERSION_HEADERS:
+            return conversion(algorithm), None
         if algorithm.clause in REFERENCE_HEADERS:
             return reference(algorithm), None
         if algorithm.clause in BINDING_HEADERS:
@@ -367,6 +371,8 @@ def emit(algorithm):
 def destination(algorithm):
     if algorithm.clause in OBJECT_HEADERS:
         return ORDINARY
+    if algorithm.clause in CONVERSION_HEADERS:
+        return REFERENCES if algorithm.name in ("ToObject", "GetV") else CONVERSIONS
     if algorithm.clause in REFERENCE_HEADERS or algorithm.clause == TYPEOF:
         return REFERENCES
     if algorithm.clause in BINDING_HEADERS:
@@ -379,7 +385,8 @@ def generate(algorithms, corrections):
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
 """
     files = {path: [notice + "import self::" + module + ";"] for path, module in
-             ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"), (BINDINGS, "algorithms"))}
+             ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
+              (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"))}
     parts = files[OUTPUT]
     dispatch = False
     assignment_rhs = False

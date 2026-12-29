@@ -2,6 +2,26 @@
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
 import self::records;
 
+// ECMA-262 #sec-toobject
+fn PropertyOps::to_object<S>(ops: PropertyOps<S>, base: Value) → Eval<S, ℕ> {
+    match base {
+        Undefined => ops.error(TypeError),
+        Null => ops.error(TypeError),
+        Boolean(x) => ops.wrapper(WrapBoolean(x)),
+        Number(x) => ops.wrapper(WrapNumber(x)),
+        Str(x) => ops.wrapper(WrapString(x)),
+        Symbol(x) => ops.wrapper(WrapSymbol(x)),
+        BigInt(x) => ops.wrapper(WrapBigInt(x)),
+        Object(id) => Eval::pure(id),
+    }
+}
+
+// ECMA-262 #sec-getv
+fn PropertyOps::get_v<S>(ops: PropertyOps<S>, base: Value, key: PropertyKey) → Eval<S, Value> {
+    let obj <- ops.to_object(base);
+    ops.get(obj, key, base)
+}
+
 // ECMA-262 #sec-ispropertyreference
 fn RefRecord::is_property<S, N>(ref: RefRecord<S, N>) → Bool {
     match ref {
