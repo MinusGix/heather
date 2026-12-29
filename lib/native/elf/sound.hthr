@@ -26,6 +26,9 @@ import std::data::list::facts;
 import std::data::list::words;
 import std::word;
 import native::elf::parse;
+import native::object::format::{ Elf::Object, Elf::read };
+import native::executable::format::{ Elf::Program, Elf::read_program };
+import native::elf::bridge::{ Elf::read_implies_raw, Elf::read_program_implies_raw };
 
 namespace Elf::Raw {
     // ## Section 1: Generic BitVec arithmetic and bitmask lemmas
@@ -2033,14 +2036,14 @@ namespace Elf::Raw {
         ⟨by omega, by omega⟩
     }
 
-    theorem err8_ne_ok(eq: BitVec::of_nat(8, n := 64) = ERR_OK): Empty {
-        have n_eq: BitVec::of_nat(8, n := 64).to_nat() = ERR_OK.to_nat() :=
+    theorem err8_ne_ok(eq: (8: u64) = ERR_OK): Empty {
+        have n_eq: (8: u64).to_nat() = ERR_OK.to_nat() :=
             map_eq(λ (v: u64) => v.to_nat(), _, _, eq);
         by omega
     }
 
-    theorem err10_ne_ok(eq: BitVec::of_nat(10, n := 64) = ERR_OK): Empty {
-        have n_eq: BitVec::of_nat(10, n := 64).to_nat() = ERR_OK.to_nat() :=
+    theorem err10_ne_ok(eq: (10: u64) = ERR_OK): Empty {
+        have n_eq: (10: u64).to_nat() = ERR_OK.to_nat() :=
             map_eq(λ (v: u64) => v.to_nat(), _, _, eq);
         by omega
     }
@@ -2999,5 +3002,25 @@ namespace Elf::Raw {
         small: file.len() < 2 ^ 64, ok: Option::IsSome(parse_elf(file)),
     ): validate_elf64_u64(file) = ERR_OK {
         validate_elf64_u64_iff(file, small).mpr(ok)
+    }
+
+    // Every ELF64 object file accepted by `Elf::read` passes the native `u64` validator.
+    theorem read_validates_u64(
+        file: List<u8>, obj: Elf::Object,
+        h: Elf::read(file) = Some(obj),
+        small: file.len() < 2 ^ 64,
+    ): validate_elf64_u64(file) = ERR_OK {
+        let ⟨raw, h_raw, _⟩ := Elf::read_implies_raw(file, obj, h);
+        validate_elf64_u64_complete(file, small, { rw(h_raw); Triv })
+    }
+
+    // Every static ELF64 executable accepted by `Elf::read_program` passes the native `u64` validator.
+    theorem read_program_validates_u64(
+        file: List<u8>, prog: Elf::Program,
+        h: Elf::read_program(file) = Some(prog),
+        small: file.len() < 2 ^ 64,
+    ): validate_elf64_u64(file) = ERR_OK {
+        let ⟨raw, h_raw, _, _, _, _⟩ := Elf::read_program_implies_raw(file, prog, h);
+        validate_elf64_u64_complete(file, small, { rw(h_raw); Triv })
     }
 }

@@ -3,41 +3,13 @@
 //! Verifies provenance and `readelf` agreement across `vendor/elf-tests/` (vendored
 //! permissively licensed upstream binaries from `m4b/goblin`, `cole14/rust-elf`, and
 //! `golang/go` plus deterministic synthetic edge-case and malformed binaries), then
-//! compiles Heather's own proved ELF64 structural validator (`Elf::Raw::validate_elf64_u64`
-//! from `lib/native/elf/parse.hthr`) to native x86-64 machine code via `heather build`
-//! and runs it over the entire corpus, live `gcc`/`clang` outputs, and Heather's own
-//! binaries.
+//! compiles Heather's own proved ELF64 Layer 1 + Layer 2 validators and entry counters
+//! directly from `lib/native/elf/parse.hthr` to native x86-64 machine code via
+//! `heather build` and runs them over the entire corpus, live `gcc`/`clang` outputs,
+//! and Heather's own binaries.
 mod place;
 use place::{Place, ROOT};
 use std::{collections::BTreeSet, fs, path::{Path, PathBuf}, process::Command};
-
-/// Thin routine-splitting driver so `heather build` compiles `Elf::Raw::validate_elf64_u64`
-/// (which lives under `lib/native/elf/`) as a single proved C-callable x86-64 function.
-const ELF_DRIVER: &str = r#"import std::word;
-import native::native;
-import native::forms;
-import native::elf::parse;
-
-fn read_u64_le::native → Native(Elf::Raw::read_u64_le) { by read }
-register native read_u64_le::native;
-
-fn check_header_at_u64::native → Native(Elf::Raw::check_header_at_u64) { by read }
-register native check_header_at_u64::native;
-
-fn check_phdr_u64::native → Native(Elf::Raw::check_phdr_u64) { by read }
-register native check_phdr_u64::native;
-
-fn check_phdrs_u64::native → Native(Elf::Raw::check_phdrs_u64) { by read }
-register native check_phdrs_u64::native;
-
-fn check_shdr_u64::native → Native(Elf::Raw::check_shdr_u64) { by read }
-register native check_shdr_u64::native;
-
-fn check_shdrs_u64::native → Native(Elf::Raw::check_shdrs_u64) { by read }
-register native check_shdrs_u64::native;
-
-fn validate_elf64(file: List<u8>) → u64 { Elf::Raw::validate_elf64_u64(file) }
-"#;
 
 /// C99 harness linked against Heather's proved `elf_val.o` + `elf_val.h`.
 const C_HARNESS: &str = r#"
@@ -47,8 +19,16 @@ const C_HARNESS: &str = r#"
 #include <stdlib.h>
 
 int main(int argc, char **argv) {
-    if (validate_elf64(NULL, 0) != 1) {
-        fprintf(stderr, "NULL/0 buffer did not return ERR_TRUNCATED_HEADER (1)\n");
+    if (validate_elf64_u64(NULL, 0) != 1) {
+        fprintf(stderr, "NULL/0 buffer: validate_elf64_u64 did not return 1\n");
+        return 1;
+    }
+    if (validate_elf64_deep_u64(NULL, 0) != 1) {
+        fprintf(stderr, "NULL/0 buffer: validate_elf64_deep_u64 did not return 1\n");
+        return 1;
+    }
+    if (count_symbols_u64(NULL, 0) != 0 || count_relas_u64(NULL, 0) != 0 || count_dynamic_u64(NULL, 0) != 0) {
+        fprintf(stderr, "NULL/0 buffer: Layer 2 counters did not return 0\n");
         return 1;
     }
     for (int i = 1; i < argc; i++) {
@@ -86,8 +66,18 @@ int main(int argc, char **argv) {
             return 2;
         }
         fclose(f);
-        uint64_t code = validate_elf64(buf, (uint64_t)sz);
-        printf("%llu\t%s\n", (unsigned long long)code, argv[i]);
+        uint64_t base = validate_elf64_u64(buf, (uint64_t)sz);
+        uint64_t deep = validate_elf64_deep_u64(buf, (uint64_t)sz);
+        uint64_t syms = count_symbols_u64(buf, (uint64_t)sz);
+        uint64_t relas = count_relas_u64(buf, (uint64_t)sz);
+        uint64_t dyn = count_dynamic_u64(buf, (uint64_t)sz);
+        printf("%llu\t%llu\t%llu\t%llu\t%llu\t%s\n",
+            (unsigned long long)base,
+            (unsigned long long)deep,
+            (unsigned long long)syms,
+            (unsigned long long)relas,
+            (unsigned long long)dyn,
+            argv[i]);
         free(buf);
     }
     return 0;
@@ -116,6 +106,7 @@ struct Fixture {
     license: String,
     expected_valid: bool,
     expected_error: u64,
+    expected_deep_error: u64,
     expected_e_type: Option<u64>,
     expected_e_machine: Option<u64>,
     expected_phnum: Option<u64>,
@@ -131,17 +122,22 @@ fn load_manifest() -> Vec<Fixture> {
     let text = fs::read_to_string(corpus_root().join("manifest.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(json["schema_version"].as_u64(), Some(1), "unexpected manifest schema_version");
-    json["fixtures"].as_array().unwrap().iter().map(|entry| Fixture {
-        path: entry["path"].as_str().unwrap().to_owned(),
-        origin: entry["origin"].as_str().unwrap().to_owned(),
-        license: entry["license"].as_str().unwrap().to_owned(),
-        expected_valid: entry["expected_valid"].as_bool().unwrap(),
-        expected_error: entry["expected_error"].as_u64().unwrap(),
-        expected_e_type: entry["expected_e_type"].as_u64(),
-        expected_e_machine: entry["expected_e_machine"].as_u64(),
-        expected_phnum: entry["expected_phnum"].as_u64(),
-        expected_shnum: entry["expected_shnum"].as_u64(),
-        notes: entry["notes"].as_str().unwrap().to_owned(),
+    json["fixtures"].as_array().unwrap().iter().map(|entry| {
+        let expected_error = entry["expected_error"].as_u64().unwrap();
+        let expected_deep_error = entry["expected_deep_error"].as_u64().unwrap_or(expected_error);
+        Fixture {
+            path: entry["path"].as_str().unwrap().to_owned(),
+            origin: entry["origin"].as_str().unwrap().to_owned(),
+            license: entry["license"].as_str().unwrap().to_owned(),
+            expected_valid: entry["expected_valid"].as_bool().unwrap(),
+            expected_error,
+            expected_deep_error,
+            expected_e_type: entry["expected_e_type"].as_u64(),
+            expected_e_machine: entry["expected_e_machine"].as_u64(),
+            expected_phnum: entry["expected_phnum"].as_u64(),
+            expected_shnum: entry["expected_shnum"].as_u64(),
+            notes: entry["notes"].as_str().unwrap().to_owned(),
+        }
     }).collect()
 }
 
@@ -157,7 +153,7 @@ fn readelf_field<'a>(output: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn assert_readelf_matches(path: &Path, e_type: Option<u64>, e_machine: Option<u64>, phnum: Option<u64>, shnum: Option<u64>) {
-    let out = Command::new("readelf").args(["-h", "-l", "-S"]).arg(path).output().unwrap();
+    let out = Command::new("readelf").env("LC_ALL", "C").args(["-h", "-l", "-S"]).arg(path).output().unwrap();
     assert!(out.status.success(), "readelf failed on {}: {}", path.display(), String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(readelf_field(&stdout, "Class"), Some("ELF64"), "{}", path.display());
@@ -201,6 +197,32 @@ fn assert_readelf_matches(path: &Path, e_type: Option<u64>, e_machine: Option<u6
     }
 }
 
+fn parse_contains_count(line: &str) -> Option<u64> {
+    let (_, after) = line.split_once(" contains ")?;
+    after.split_whitespace().next()?.parse::<u64>().ok()
+}
+
+fn readelf_layer2_counts(path: &Path) -> (u64, u64, u64) {
+    let out = Command::new("readelf").env("LC_ALL", "C").args(["-sW", "-rW", "-dW"]).arg(path).output().unwrap();
+    assert!(out.status.success(), "readelf -sW -rW -dW failed on {}: {}", path.display(), String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let (mut syms, mut relas, mut dyn_entries) = (0u64, 0u64, 0u64);
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Symbol table ") {
+            syms += parse_contains_count(trimmed)
+                .unwrap_or_else(|| panic!("bad Symbol table line `{trimmed}` for {}", path.display()));
+        } else if trimmed.starts_with("Relocation section ") {
+            relas += parse_contains_count(trimmed)
+                .unwrap_or_else(|| panic!("bad Relocation section line `{trimmed}` for {}", path.display()));
+        } else if trimmed.starts_with("Dynamic section ") {
+            dyn_entries += parse_contains_count(trimmed)
+                .unwrap_or_else(|| panic!("bad Dynamic section line `{trimmed}` for {}", path.display()));
+        }
+    }
+    (syms, relas, dyn_entries)
+}
+
 #[test]
 fn elf_corpus_manifest_and_provenance() {
     let root = corpus_root();
@@ -209,10 +231,11 @@ fn elf_corpus_manifest_and_provenance() {
     assert!(!fs::read_to_string(root.join("LICENSE")).unwrap().trim().is_empty());
 
     let fixtures = load_manifest();
-    assert!(fixtures.len() >= 40, "expected >= 40 fixtures, got {}", fixtures.len());
+    assert!(fixtures.len() >= 50, "expected >= 50 fixtures, got {}", fixtures.len());
 
     let mut seen_paths = BTreeSet::new();
-    let mut seen_errors = BTreeSet::new();
+    let mut seen_base_errors = BTreeSet::new();
+    let mut seen_deep_errors = BTreeSet::new();
     let mut valid_count = 0usize;
     let mut invalid_count = 0usize;
 
@@ -229,21 +252,30 @@ fn elf_corpus_manifest_and_provenance() {
             fx.path,
         );
         if fx.expected_valid {
-            assert_eq!(fx.expected_error, 0, "valid fixture {} must expect error 0", fx.path);
+            assert_eq!(fx.expected_error, 0, "valid fixture {} must expect base error 0", fx.path);
+            assert_eq!(fx.expected_deep_error, 0, "valid fixture {} must expect deep error 0", fx.path);
             assert!(fx.expected_e_type.is_some() && fx.expected_e_machine.is_some() && fx.expected_phnum.is_some() && fx.expected_shnum.is_some(),
                 "valid fixture {} must record expected_e_type/e_machine/phnum/shnum", fx.path);
             valid_count += 1;
         } else {
-            assert_ne!(fx.expected_error, 0, "invalid fixture {} must expect non-zero error code", fx.path);
+            assert!(
+                fx.expected_error != 0 || fx.expected_deep_error != 0,
+                "invalid fixture {} must expect non-zero base or deep error code",
+                fx.path,
+            );
             invalid_count += 1;
         }
-        seen_errors.insert(fx.expected_error);
+        seen_base_errors.insert(fx.expected_error);
+        seen_deep_errors.insert(fx.expected_deep_error);
     }
 
     assert!(valid_count >= 20, "expected >= 20 valid fixtures, got {valid_count}");
-    assert!(invalid_count >= 20, "expected >= 20 malformed/negative fixtures, got {invalid_count}");
+    assert!(invalid_count >= 27, "expected >= 27 malformed/negative fixtures, got {invalid_count}");
     for code in 0..=15 {
-        assert!(seen_errors.contains(&code), "corpus does not cover error code {code}");
+        assert!(seen_base_errors.contains(&code), "corpus does not cover base error code {code}");
+    }
+    for code in 0..=22 {
+        assert!(seen_deep_errors.contains(&code), "corpus does not cover deep error code {code}");
     }
 }
 
@@ -259,18 +291,44 @@ fn elf_corpus_valid_fixtures_match_readelf() {
     }
 }
 
+struct Target {
+    path: PathBuf,
+    expected_base: u64,
+    expected_deep: u64,
+    check_readelf_counts: bool,
+    label: String,
+}
+
 #[test]
 fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
     let at = Place::new("elf-corpus");
-    at.write("elf_driver.hthr", ELF_DRIVER);
-    let said = at.ok(&["build", "elf_driver.hthr", "--export", "validate_elf64", "--obj", "elf_val.o", "--header", "elf_val.h"]);
+    let parse_hthr = format!("{ROOT}/lib/native/elf/parse.hthr");
+    let said = at.ok(&[
+        "build",
+        &parse_hthr,
+        "--export", "Elf::Raw::validate_elf64_u64",
+        "--export", "Elf::Raw::validate_elf64_deep_u64",
+        "--export", "Elf::Raw::count_symbols_u64",
+        "--export", "Elf::Raw::count_relas_u64",
+        "--export", "Elf::Raw::count_dynamic_u64",
+        "--obj", "elf_val.o",
+        "--header", "elf_val.h",
+    ]);
     assert!(
         said.contains("Compiling for x86-64 (x86-64-v1)") && said.contains("Proved: ") && said.contains("and the header matches the C99/System V ABI."),
         "{said}",
     );
 
     let header = at.read("elf_val.h");
-    assert!(header.contains("uint64_t validate_elf64(const uint8_t *file, uint64_t file_length);"), "{header}");
+    for sig in [
+        "uint64_t validate_elf64_u64(const uint8_t *file, uint64_t file_length);",
+        "uint64_t validate_elf64_deep_u64(const uint8_t *file, uint64_t file_length);",
+        "uint64_t count_symbols_u64(const uint8_t *file, uint64_t file_length);",
+        "uint64_t count_relas_u64(const uint8_t *file, uint64_t file_length);",
+        "uint64_t count_dynamic_u64(const uint8_t *file, uint64_t file_length);",
+    ] {
+        assert!(header.contains(sig), "missing `{sig}` in header:\n{header}");
+    }
 
     at.write("driver.c", C_HARNESS);
     at.run("cc", &["-std=c99", "-O2", "-Wall", "-Wextra", "-Werror", "driver.c", "elf_val.o", "-o", "elf_val_run"]);
@@ -288,6 +346,7 @@ fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
         compilers.push("cc");
     }
 
+    let use_readelf = has_tool("readelf");
     let modes: &[(&str, &[&str], Option<u64>)] = &[
         ("obj", &["-O2", "-c"], Some(1)),
         ("nopie", &["-O2", "-fno-pie", "-no-pie"], Some(2)),
@@ -302,7 +361,7 @@ fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
             args.extend(["sample.c", "-o", &out_name]);
             at.run(compiler, &args);
             let out_path = at.0.join(&out_name);
-            if has_tool("readelf") {
+            if use_readelf {
                 assert_readelf_matches(&out_path, *expected_type, Some(62), None, None);
             }
             live_bins.push(out_path);
@@ -319,20 +378,38 @@ fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
     let root = corpus_root();
     let fixtures = load_manifest();
 
-    let mut targets: Vec<(PathBuf, u64, String)> = Vec::new();
+    let mut targets: Vec<Target> = Vec::new();
     for fx in &fixtures {
-        targets.push((root.join(&fx.path), fx.expected_error, format!("{} ({})", fx.path, fx.notes)));
+        targets.push(Target {
+            path: root.join(&fx.path),
+            expected_base: fx.expected_error,
+            expected_deep: fx.expected_deep_error,
+            check_readelf_counts: fx.expected_valid,
+            label: format!("{} ({})", fx.path, fx.notes),
+        });
     }
-    for path in &live_bins {
-        targets.push((path.clone(), 0, format!("live toolchain binary {}", path.display())));
+    for path in live_bins {
+        targets.push(Target {
+            label: format!("live toolchain binary {}", path.display()),
+            path,
+            expected_base: 0,
+            expected_deep: 0,
+            check_readelf_counts: true,
+        });
     }
-    for path in &self_bins {
-        targets.push((path.clone(), 0, format!("self-check binary {}", path.display())));
+    for path in self_bins {
+        targets.push(Target {
+            label: format!("self-check binary {}", path.display()),
+            path,
+            expected_base: 0,
+            expected_deep: 0,
+            check_readelf_counts: true,
+        });
     }
 
     let mut cmd = Command::new(at.0.join("elf_val_run"));
-    for (path, _, _) in &targets {
-        cmd.arg(path);
+    for target in &targets {
+        cmd.arg(&target.path);
     }
     let out = cmd.current_dir(&at.0).output().unwrap();
     assert!(out.status.success(), "elf_val_run failed: {}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
@@ -340,9 +417,37 @@ fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), targets.len(), "unexpected line count from elf_val_run:\n{stdout}");
 
-    for ((_, expected_code, label), line) in targets.iter().zip(lines) {
-        let (code_str, _) = line.split_once('\t').unwrap_or_else(|| panic!("malformed output line `{line}`"));
-        let got_code: u64 = code_str.parse().unwrap_or_else(|e| panic!("bad error code `{code_str}`: {e}"));
-        assert_eq!(got_code, *expected_code, "{label}: proved validate_elf64 returned {got_code}, expected {expected_code}");
+    for (target, line) in targets.iter().zip(lines) {
+        let cols: Vec<&str> = line.split('\t').collect();
+        assert_eq!(cols.len(), 6, "malformed output line `{line}`");
+        let got_base: u64 = cols[0].parse().unwrap_or_else(|e| panic!("bad base code `{}`: {e}", cols[0]));
+        let got_deep: u64 = cols[1].parse().unwrap_or_else(|e| panic!("bad deep code `{}`: {e}", cols[1]));
+        let got_syms: u64 = cols[2].parse().unwrap_or_else(|e| panic!("bad sym count `{}`: {e}", cols[2]));
+        let got_relas: u64 = cols[3].parse().unwrap_or_else(|e| panic!("bad rela count `{}`: {e}", cols[3]));
+        let got_dyn: u64 = cols[4].parse().unwrap_or_else(|e| panic!("bad dyn count `{}`: {e}", cols[4]));
+
+        assert_eq!(
+            got_base, target.expected_base,
+            "{}: proved validate_elf64_u64 returned {got_base}, expected {}",
+            target.label, target.expected_base,
+        );
+        assert_eq!(
+            got_deep, target.expected_deep,
+            "{}: proved validate_elf64_deep_u64 returned {got_deep}, expected {}",
+            target.label, target.expected_deep,
+        );
+        if target.expected_deep != 0 {
+            assert_eq!(got_syms, 0, "{}: invalid binary must report 0 symbols", target.label);
+            assert_eq!(got_relas, 0, "{}: invalid binary must report 0 relas", target.label);
+            assert_eq!(got_dyn, 0, "{}: invalid binary must report 0 dynamic entries", target.label);
+        } else if use_readelf && target.check_readelf_counts {
+            let (exp_syms, exp_relas, exp_dyn) = readelf_layer2_counts(&target.path);
+            assert_eq!(
+                (got_syms, got_relas, got_dyn),
+                (exp_syms, exp_relas, exp_dyn),
+                "{}: Layer 2 counts (syms, relas, dyn) disagreed with readelf -sW -rW -dW",
+                target.label,
+            );
+        }
     }
 }

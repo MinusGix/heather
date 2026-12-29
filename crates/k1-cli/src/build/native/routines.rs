@@ -128,6 +128,11 @@ pub(super) fn declarations(chosen: &[Chosen]) -> String {
     chosen.iter().map(declaration).collect()
 }
 
+/// User-compilable libraries that live under `lib/native/` rather than compiler internals.
+fn is_native_user_lib(name: &str) -> bool {
+    name.starts_with("native::examples::") || name.starts_with("native::elf::")
+}
+
 /// Build one minimal-import, content-addressed virtual module per chosen routine.
 /// Library routines (whose defining module, type modules, bridge imports, and chosen callees are
 /// all library modules) get `library: true` so `k1-modules` caches and shares them in `workspace.library`.
@@ -138,7 +143,7 @@ pub(super) fn units(files: &[files::Source], chosen: &[Chosen]) -> Vec<files::So
 
     // Canonical order of native bridge modules present in `files`.
     let bridge_modules: Vec<&files::Source> = files.iter()
-        .filter(|f| f.name.starts_with("native::") && !f.name.starts_with("native::examples::") && f.text.contains("register native") && importable(&f.name))
+        .filter(|f| f.name.starts_with("native::") && !is_native_user_lib(&f.name) && f.text.contains("register native") && importable(&f.name))
         .collect();
 
     for c in chosen {
@@ -164,7 +169,7 @@ pub(super) fn units(files: &[files::Source], chosen: &[Chosen]) -> Vec<files::So
             if file_map.contains_key(m.as_str()) && importable(m) { extra.insert(m.clone()); }
         }
 
-        let has_world = trans.iter().any(|m| m.starts_with("std::world::") || m.starts_with("native::"));
+        let has_world = trans.iter().any(|m| m.starts_with("std::world::") || (m.starts_with("native::") && !is_native_user_lib(m)));
         let has_text = trans.iter().any(|m| m.starts_with("std::text::"));
         let has_memory = trans.iter().any(|m| m.starts_with("std::memory::") || m.starts_with("native::owning::") || *m == "native::growing" || *m == "native::room_vec");
         let has_paged = trans.iter().any(|m| matches!(*m, "std::world::paged" | "std::world::tell" | "std::world::copy" | "std::world::each_file"));
@@ -190,7 +195,7 @@ pub(super) fn units(files: &[files::Source], chosen: &[Chosen]) -> Vec<files::So
         }
         // Any non-compiler module transitively imported by `c` that registers native code (e.g. user `helper.hthr`).
         for &m in &trans {
-            if !m.starts_with("native::") && importable(m)
+            if (!m.starts_with("native::") || is_native_user_lib(m)) && importable(m)
                 && let Some(src) = file_map.get(m)
                 && src.text.contains("register native")
             {
@@ -244,7 +249,7 @@ pub(super) fn splittable_module(name: &str) -> bool {
         && !name.starts_with("std::core::")
         && !name.starts_with("std::num::")
         && !name.starts_with("std::data::bitvec::")
-        && (!name.starts_with("native::") || name.starts_with("native::examples::"))
+        && (!name.starts_with("native::") || is_native_user_lib(name))
 }
 
 /// The non-compiler modules of a program (used by `given_types` and fallback splitting).
@@ -772,7 +777,7 @@ impl Functions {
     fn of_with(q: &Questions, extra: &HashSet<&str>) -> Self {
         let (mut all, mut registered) = (Vec::new(), Vec::new());
         for file in q.files.iter().filter(|f| {
-            splittable_module(&f.name) && (!f.library || f.name.starts_with("native::examples::") || extra.contains(f.name.as_str()))
+            splittable_module(&f.name) && (!f.library || is_native_user_lib(&f.name) || extra.contains(f.name.as_str()))
         }) {
             let ast = parse_file(&file.text);
             functions(&ast, &ast.roots, "", &mut |id, name| all.push(Function::of(&ast, id, file, &name)));

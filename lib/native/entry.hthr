@@ -5,6 +5,7 @@ import self::native;
 import self::forms;
 import self::compile;
 import self::elf::parse;
+import self::elf::bridge;
 import self::elf::sound;
 import self::object::exported;
 import self::object::header;
