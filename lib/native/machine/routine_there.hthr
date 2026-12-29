@@ -273,6 +273,44 @@ namespace Native::Bytes {
         }
     }
 
+    // `or byte ptr [rsp], 0` encodes to the 4 bytes `80 0c 24 00`.
+    theorem probe_bytes: encoded(probe_ins) = Some([bv(0x80, 8), bv(0x0c, 8), bv(0x24, 8), bv(0x00, 8)]) { Refl() }
+
+    theorem probe_found: Found(probe_ins) {
+        works_first(_, _, fifth_there(_, _, _, _, _, _, Or::Inl(Works::mk(Refl(), Refl(), λ v all => match v {
+            _ => match all {
+                _ => Refl(),
+            },
+        }))))
+    }
+
+    theorem probe_good: LinesGood(lines_of([probe_ins])) { line_good(probe_ins, probe_found) }
+
+    theorem stack_probes_good(pages, rem: ℕ, room: 8 * rem < 2147483648):
+        LinesGood(lines_of(stack_probes(pages, rem)))
+    {
+        match pages {
+            0 => match Nat::eq_bool(rem, 0) {
+                true => Refl(),
+                false =>
+                    good_append([line_of(stack_ins(AluOp::sub, rem))], [line_of(probe_ins)], line_good(_, stack_found(AluOp::sub, _, slots_near(rem, room))), probe_good),
+            },
+            _ + 1 with (ih) =>
+                good_append([line_of(stack_ins(AluOp::sub, page_slots))], _, line_good(_, stack_found(AluOp::sub, _, slots_near(page_slots, by omega))), good_append([line_of(probe_ins)], _, probe_good, ih)),
+        }
+    }
+
+    theorem stack_alloc_good(n: ℕ, room: 8 * n < 2147483648): LinesGood(lines_of(stack_alloc(n))) {
+        rw(stack_alloc);
+        match Nat::le_bool(n, page_slots) {
+            true => stack_good(AluOp::sub, n, room),
+            false => {
+                have rem_small: n % page_slots < page_slots := std::num::nat::mod_lt(n, page_slots, by omega);
+                stack_probes_good(n / page_slots, n % page_slots, by omega)
+            },
+        }
+    }
+
     // ## The lines of a routine
 
     // Where the routine is, and everything that it goes to, is less than 2 GiB from the start.
@@ -377,12 +415,12 @@ namespace Native::Bytes {
 
     theorem lines_good_whole(
         at_: Site, n, own, end: ℕ, flow: PlaceFlow, many: Bool, count: ℕ,
-        near_: SiteNear(at_, starts_of(step_sizing(), ordered(flow))(code_size(lines_of(stack_by(AluOp::sub, n)))).end + code_size(all_lines(returns(n, many, count)(0))), end),
+        near_: SiteNear(at_, starts_of(step_sizing(), ordered(flow))(code_size(lines_of(stack_alloc(n)))).end + code_size(all_lines(returns(n, many, count)(0))), end),
         room: Nat::le_bool(Succ(8 * own), 2147483648),
         le: n <= own,
         h: FlowThere(own, end, flow),
     ): LinesGood(whole_lines(at_, n, flow, many, count)) {
-        let start := code_size(lines_of(stack_by(AluOp::sub, n)));
+        let start := code_size(lines_of(stack_alloc(n)));
         let rs := returns(n, many, count)(0);
         let s := starts_of(step_sizing(), ordered(flow))(start);
         let top := s.end + code_size(all_lines(rs));
@@ -392,7 +430,7 @@ namespace Native::Bytes {
             le_trans(Succ(top), Succ(at_.here + top), 2147483648, nat_lift_le(_, _, (by omega: top <= at_.here + top)), near_.here);
         have middle: LinesGood(stand(step_coding(at_), ordered(flow), s, starts(rs)(s.end), start)) :=
             flow_good(step_coding(at_), StepThere(own, end), TestThere(own), top, Room::mk(small), Codes::mk(λ k i h ends => step_good(at_, top, end, own, near_, room, k, i, h, ends), λ t h => test_good(own, t, h, room)), flow, h, good_order(flow), start, starts(rs)(s.end), start_or_more(s.end, _), λ l => starts_in(rs)(s.end, l));
-        good_append(_, _, stack_good(AluOp::sub, n, few), good_append(_, _, middle, returns_good(n, many, count, few)(0)))
+        good_append(_, _, stack_alloc_good(n, few), good_append(_, _, middle, returns_good(n, many, count, few)(0)))
     }
 
     theorem own_first(n, k: ℕ): n <= Succ(n) + k { by omega }

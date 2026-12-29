@@ -1464,3 +1464,301 @@ int main(void) {\n\
     });
 }
 
+/// Frames up to 4096 bytes (`n <= 512` slots) emit a single `sub rsp` with no probe; larger
+/// frames (`n > 512`) step down 4096 bytes at a time, probing `or byte ptr [rsp], 0`
+/// (`80 0c 24 00`) after each decrement and after any non-zero remainder. Proves end-to-end
+/// correctness via `compile_with` + `compiled_there`/`answers_there`, verifies exact prologue
+/// machine code with `objdump -d`, and links and runs against C on both the main thread and
+/// a freshly created pthread stack (including a 7-argument function reading its stack argument
+/// across an 8200-byte probed frame).
+#[test]
+fn a_large_frame_probes_every_stack_page() {
+    heather_k1::nesting::deep(|| {
+        let at = Place::new("large-frame");
+        let source = r#"import std::core;
+import std::num::nat;
+import std::word;
+import native::answer;
+import native::native;
+import native::forms;
+import native::program;
+import native::machine::convention;
+import native::machine::plan;
+import native::machine::routine;
+import native::machine::parts;
+import native::machine::program;
+import native::machine::compiled;
+import native::machine::target;
+import native::machine::called_back;
+import native::machine::given;
+import native::object::format;
+import native::object::write;
+
+fn f_512(x, y: u64) → u64 { x * 3 + y + 1 }
+fn f_520(x, y: u64) → u64 { x * 5 + y + 2 }
+fn f_1024(x, y: u64) → u64 { x * 7 + y + 3 }
+fn f_1025(a, b, c, d, e, f, g: u64) → u64 { a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 }
+
+fn f_512::native → native::native::Native(f_512) { by read }
+fn f_520::native → native::native::Native(f_520) { by read }
+fn f_1024::native → native::native::Native(f_1024) { by read }
+fn f_1025::native → native::native::Native(f_1025) { by read }
+
+namespace Native {
+    fn extra_slots(f: Routine) → ℕ {
+        if f.name == f_512::native.routine.name {
+            512
+        } else if f.name == f_520::native.routine.name {
+            520
+        } else if f.name == f_1024::native.routine.name {
+            1024
+        } else {
+            1025
+        }
+    }
+
+    fn wide_plan(conv: Routine → Convention, x: Part, picked: Picked) → Planned {
+        let e := edges_for(conv(x.f), x.f.params);
+        let u := from_inside(plenty, conv(x.f));
+        let ends := known_last(u, e, x.f.ways);
+        let up := flow_over(conv, picked.code);
+        let p :=
+            plan_flow(up, conv, picked.code)(λ l => Live::mk(wanted(ends(l)), [])).given_(ends).plan(known_first(u, e));
+        let own := plan_slots(p)(up) + extra_slots(x.f);
+        Planned::mk(own, lowered(own, p))
+    }
+
+    fn all_parts → List<Part> {
+        [part(f_512::native), part(f_520::native), part(f_1024::native), part(f_1025::native)]
+    }
+
+    theorem compiles:
+        compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts).ok
+    {
+        Refl()
+    }
+
+    theorem compiled_answers(
+        plans: Part → Picked → Planned, parts: List<Part>, f: Routine,
+        found: IsPart(parts, f),
+        ok: compile_with(Target::usual, usual_convention, plans, parts).ok,
+        none: no_recursion(compile_with(Target::usual, usual_convention, plans, parts), parts, f),
+        vs: Vals(f.params), r: Left(f.ways),
+        h: Returns(program_of(parts))(f, vs, r),
+    ):
+        Answers(compile_with(Target::usual, usual_convention, plans, parts), room(compile_with(Target::usual, usual_convention, plans, parts), levels(parts))(f), f, vs, r)
+    {
+        let c := compile_with(Target::usual, usual_convention, plans, parts);
+        λ own base sound l => answers_there(own, base, c.layout, parts, parts_answer(own, base, c.layout, plans, parts, compiled_there(Target::usual, usual_convention, plans, parts, usual_known, ok, own, base, sound, l)), f, found, none, vs, r, h)
+    }
+
+    theorem f_512_right(x, y: u64):
+        Answers(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), room(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), levels(all_parts))(f_512::native.routine), f_512::native.routine, (x, (y, ())), Inl((f_512(x, y), ())))
+    {
+        compiled_answers(wide_plan(usual_convention), all_parts, f_512::native.routine, ⟨_, Refl()⟩, compiles, Refl(), (x, (y, ())), Inl((f_512(x, y), ())), runs(f_512::native, program_of(all_parts), link(f_512::native, program_of(all_parts), Refl(), ()))(x, ((), ()), y, ((), ())))
+    }
+
+    theorem f_520_right(x, y: u64):
+        Answers(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), room(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), levels(all_parts))(f_520::native.routine), f_520::native.routine, (x, (y, ())), Inl((f_520(x, y), ())))
+    {
+        compiled_answers(wide_plan(usual_convention), all_parts, f_520::native.routine, ⟨_, Refl()⟩, compiles, Refl(), (x, (y, ())), Inl((f_520(x, y), ())), runs(f_520::native, program_of(all_parts), link(f_520::native, program_of(all_parts), Refl(), ()))(x, ((), ()), y, ((), ())))
+    }
+
+    theorem f_1024_right(x, y: u64):
+        Answers(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), room(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), levels(all_parts))(f_1024::native.routine), f_1024::native.routine, (x, (y, ())), Inl((f_1024(x, y), ())))
+    {
+        compiled_answers(wide_plan(usual_convention), all_parts, f_1024::native.routine, ⟨_, Refl()⟩, compiles, Refl(), (x, (y, ())), Inl((f_1024(x, y), ())), runs(f_1024::native, program_of(all_parts), link(f_1024::native, program_of(all_parts), Refl(), ()))(x, ((), ()), y, ((), ())))
+    }
+
+    theorem f_1025_right(a, b, c, d, e, f, g: u64):
+        Answers(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), room(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), levels(all_parts))(f_1025::native.routine), f_1025::native.routine, (a, (b, (c, (d, (e, (f, (g, ()))))))), Inl((f_1025(a, b, c, d, e, f, g), ())))
+    {
+        compiled_answers(wide_plan(usual_convention), all_parts, f_1025::native.routine, ⟨_, Refl()⟩, compiles, Refl(), (a, (b, (c, (d, (e, (f, (g, ()))))))), Inl((f_1025(a, b, c, d, e, f, g), ())), runs(f_1025::native, program_of(all_parts), link(f_1025::native, program_of(all_parts), Refl(), ()))(a, ((), ()), b, ((), ()), c, ((), ()), d, ((), ()), e, ((), ()), f, ((), ()), g, ((), ())))
+    }
+
+    fn obj_bytes → ℕ {
+        let c := compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts);
+        let s0 := c.layout.start(f_512::native.routine);
+        let s1 := c.layout.start(f_520::native.routine);
+        let s2 := c.layout.start(f_1024::native.routine);
+        let s3 := c.layout.start(f_1025::native.routine);
+        let end := c.bytes.len();
+        answer(match Elf::object(c.bytes, [], [
+            Elf::Named::mk(b"f_512", Elf::What::function, s0, s1 - s0),
+            Elf::Named::mk(b"f_520", Elf::What::function, s1, s2 - s1),
+            Elf::Named::mk(b"f_1024", Elf::What::function, s2, s3 - s2),
+            Elf::Named::mk(b"f_1025", Elf::What::function, s3, end - s3),
+        ]) {
+            None => [],
+            Some(bytes) => bytes,
+        })
+    }
+}
+"#;
+        at.write("large_frame.hthr", source);
+        let checked = at.beside(&["check", "large_frame.hthr"]);
+        assert!(checked.contains("large_frame.hthr: checked "), "{checked}");
+
+        let emit_imports = "import std::core;\nimport large_frame;\n";
+        let emit_full = format!("{emit_imports}\nfn emit → ℕ {{ Native::obj_bytes }}\n");
+        at.write("emit_large.hthr", emit_imports);
+        let own_cache = at.0.join("cache");
+        fs::create_dir(&own_cache).unwrap();
+        let lib = std::path::Path::new(ROOT).join("lib");
+        let cache = std::path::Path::new(ROOT).join("target/k1-cache");
+        let roots = heather_k1_modules::files::Roots::new(&at.0, &Ok(lib)).unwrap();
+        let entry = roots.start().join("emit_large.hthr");
+        let sources = heather_k1_modules::files::discover_all(&[entry.as_path()], roots).unwrap();
+        let module_name = sources.iter().find(|s| s.path == entry).unwrap().name.clone();
+        let caches = heather_k1_modules::Caches { own: &own_cache, library: &cache };
+        let opened = heather_k1_modules::open_files(caches, &sources).unwrap();
+        let bytes = opened.with_client(&module_name, |client| {
+            let mut elab = client.elaborate(&emit_full)?;
+            let (words, _steps) = elab
+                .number(0, 100_000_000)
+                .map_err(|e| std::io::Error::other(format!("number evaluation failed: {e:?}")))?
+                .ok_or_else(|| std::io::Error::other("obj_bytes did not evaluate to a Nat"))?;
+            let mut bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            while bytes.last() == Some(&0) {
+                bytes.pop();
+            }
+            assert_eq!(bytes.pop(), Some(1), "missing leading sentinel byte from Native::answer");
+            bytes.reverse();
+            Ok(bytes)
+        }).unwrap();
+        fs::write(at.0.join("large_frame.o"), &bytes).unwrap();
+
+        let dis_out = Command::new("objdump").args(["-d", "large_frame.o"]).current_dir(&at.0).output().unwrap();
+        assert!(dis_out.status.success(), "objdump -d failed: {}", String::from_utf8_lossy(&dis_out.stderr));
+        let disasm = String::from_utf8(dis_out.stdout).unwrap();
+        let fn_disasm = |name: &str| -> (Vec<u8>, Vec<String>) {
+            let header = format!("<{name}>:");
+            let mut code = Vec::new();
+            let mut insns = Vec::new();
+            for line in disasm.lines().skip_while(|l| !l.ends_with(&header)).skip(1) {
+                if line.trim().is_empty() || line.ends_with(">:") {
+                    break;
+                }
+                let mut cols = line.split('\t');
+                cols.next();
+                if let Some(hex) = cols.next() {
+                    for b in hex.split_whitespace() {
+                        code.push(u8::from_str_radix(b, 16).unwrap());
+                    }
+                }
+                if let Some(insn) = cols.next() {
+                    insns.push(insn.split_whitespace().collect::<Vec<_>>().join(" "));
+                }
+            }
+            assert!(!code.is_empty(), "missing {header} in:\n{disasm}");
+            (code, insns)
+        };
+
+        const SUB_PAGE: &[u8] = &[0x48, 0x81, 0xec, 0x00, 0x10, 0x00, 0x00];
+        const SUB_64: &[u8] = &[0x48, 0x83, 0xec, 0x40];
+        const SUB_8: &[u8] = &[0x48, 0x83, 0xec, 0x08];
+        const PROBE: &[u8] = &[0x80, 0x0c, 0x24, 0x00];
+
+        // Exact 4096-byte boundary (512 slots): single `sub`, zero probes.
+        let (b512, i512) = fn_disasm("f_512");
+        let l512: Vec<&str> = i512.iter().map(String::as_str).collect();
+        assert!(b512.starts_with(SUB_PAGE), "f_512 prologue bytes: {b512:02x?}\n{disasm}");
+        assert!(!b512.windows(PROBE.len()).any(|w| w == PROBE), "unexpected probe in f_512\n{disasm}");
+        assert!(l512.starts_with(&["sub $0x1000,%rsp"]) && !l512.iter().any(|i| i.starts_with("orb ")) && l512.contains(&"add $0x1000,%rsp"), "{disasm}");
+
+        // 4160 bytes (520 slots = 1 page + 64 bytes): two sub+probe pairs, single epilogue add.
+        let (b520, i520) = fn_disasm("f_520");
+        let l520: Vec<&str> = i520.iter().map(String::as_str).collect();
+        assert!(b520.starts_with(&[SUB_PAGE, PROBE, SUB_64, PROBE].concat()), "f_520 prologue bytes: {b520:02x?}\n{disasm}");
+        assert!(l520.starts_with(&["sub $0x1000,%rsp", "orb $0x0,(%rsp)", "sub $0x40,%rsp", "orb $0x0,(%rsp)"]) && l520.contains(&"add $0x1040,%rsp"), "{disasm}");
+
+        // 8192 bytes (1024 slots = 2 exact pages, zero remainder): two sub+probe pairs.
+        let (b1024, i1024) = fn_disasm("f_1024");
+        let l1024: Vec<&str> = i1024.iter().map(String::as_str).collect();
+        assert!(b1024.starts_with(&[SUB_PAGE, PROBE, SUB_PAGE, PROBE].concat()), "f_1024 prologue bytes: {b1024:02x?}\n{disasm}");
+        assert!(l1024.starts_with(&["sub $0x1000,%rsp", "orb $0x0,(%rsp)", "sub $0x1000,%rsp", "orb $0x0,(%rsp)"]) && l1024.contains(&"add $0x2000,%rsp"), "{disasm}");
+
+        // 8200 bytes (1025 slots = 2 pages + 8 bytes, 7 args with 7th on caller's stack): three sub+probe pairs.
+        let (b1025, i1025) = fn_disasm("f_1025");
+        let l1025: Vec<&str> = i1025.iter().map(String::as_str).collect();
+        assert!(b1025.starts_with(&[SUB_PAGE, PROBE, SUB_PAGE, PROBE, SUB_8, PROBE].concat()), "f_1025 prologue bytes: {b1025:02x?}\n{disasm}");
+        assert!(l1025.starts_with(&["sub $0x1000,%rsp", "orb $0x0,(%rsp)", "sub $0x1000,%rsp", "orb $0x0,(%rsp)", "sub $0x8,%rsp", "orb $0x0,(%rsp)"]) && l1025.contains(&"add $0x2008,%rsp"), "{disasm}");
+
+        at.write(
+            "caller.c",
+            r#"#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+
+extern uint64_t f_512(uint64_t x, uint64_t y);
+extern uint64_t f_520(uint64_t x, uint64_t y);
+extern uint64_t f_1024(uint64_t x, uint64_t y);
+extern uint64_t f_1025(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g);
+
+static int check_all(void) {
+    const uint64_t xs[] = {0, 1, 7, 42, 0x123456789abcdef0ULL, UINT64_MAX};
+    const uint64_t ys[] = {0, 2, 19, 99, 0xfedcba9876543210ULL, UINT64_MAX - 5};
+    for (size_t i = 0; i < sizeof(xs) / sizeof(xs[0]); i++) {
+        uint64_t x = xs[i], y = ys[i];
+        if (f_512(x, y) != x * 3 + y + 1) return 1;
+        if (f_520(x, y) != x * 5 + y + 2) return 2;
+        if (f_1024(x, y) != x * 7 + y + 3) return 3;
+        uint64_t a = x, b = y, c = x + 3, d = y + 5, e = x ^ y, f = x + y, g = y * 13 + 17;
+        uint64_t want = a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7;
+        if (f_1025(a, b, c, d, e, f, g) != want) return 4;
+    }
+    return 0;
+}
+
+static void *thread_entry(void *arg) {
+    int *rc = (int *)arg;
+    *rc = check_all();
+    return NULL;
+}
+
+int main(void) {
+    int rc = check_all();
+    if (rc != 0) {
+        printf("main thread failed: %d\n", rc);
+        return rc;
+    }
+    pthread_t th;
+    int trc = -1;
+    if (pthread_create(&th, NULL, thread_entry, &trc) != 0) {
+        printf("pthread_create failed\n");
+        return 10;
+    }
+    if (pthread_join(th, NULL) != 0) {
+        printf("pthread_join failed\n");
+        return 11;
+    }
+    if (trc != 0) {
+        printf("fresh thread failed: %d\n", trc);
+        return 20 + trc;
+    }
+    return 0;
+}
+"#,
+        );
+        for (place, layout) in [("-fno-pie", "-no-pie"), ("-fPIE", "-pie"), ("-fno-pie", "-static")] {
+            at.run(
+                "cc",
+                &[
+                    "-std=c99",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-pthread",
+                    place,
+                    layout,
+                    "-Wl,--fatal-warnings",
+                    "caller.c",
+                    "large_frame.o",
+                    "-o",
+                    "caller",
+                ],
+            );
+            at.run("./caller", &[]);
+        }
+    });
+}
