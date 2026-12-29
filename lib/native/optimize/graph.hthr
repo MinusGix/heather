@@ -40,7 +40,9 @@ namespace Native::Optimize {
 
         fn both(a, b: Cost) → Cost { Cost::mk(max(a.time, b.time), a.work + b.work) }
 
-        fn at_most(a, b: Cost) → Bool { leb(Succ(a.time), b.time) || leb(a.time, b.time) && leb(a.work, b.work) }
+        fn at_most(a, b: Cost) → Bool {
+            Nat::le_bool(Succ(a.time), b.time) || Nat::le_bool(a.time, b.time) && Nat::le_bool(a.work, b.work)
+        }
     }
 
     struct Class(p: Property) {

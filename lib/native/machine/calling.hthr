@@ -59,7 +59,7 @@ namespace Native {
     fn clear_of(p: ℕ, ps: List<ℕ>) → Bool {
         match ps {
             [] => true,
-            [q, .._] with (rest) => and_then(same(p, q).not(), rest),
+            [q, .._] with (rest) => and_then(Nat::eq_bool(p, q).not(), rest),
         }
     }
 
@@ -126,17 +126,17 @@ namespace Native {
 
     // The words after a call.
     fn words_back(c: WordCall, s: Mach, ys: ℕ → Bits(64), m: Memory) → Mach {
-        Mach::mk(λ k => way(leb(Succ(k), c.d), s.at(k), ys(sub(k, c.d))), m)
+        Mach::mk(λ k => way(Nat::le_bool(Succ(k), c.d), s.at(k), ys(k - c.d)), m)
     }
 
     theorem past_all(d, i: ℕ): d < Succ(d + i) { by omega }
 
-    theorem back_from(d, i: ℕ): sub(d + i, d) = i { by omega }
+    theorem back_from(d, i: ℕ): (d + i) - d = i { by omega }
 
     theorem words_are_back(
         c: WordCall, s: Mach, ys: ℕ → Bits(64), m: Memory,
     ): WordsBack(c, s, ys, m, words_back(c, s, ys, m)) {
-        WordsBack::mk(λ k small => map_eq(λ (b: Bool) => way(b, s.at(k), ys(sub(k, c.d))), _, _, leb_true(Succ(k), c.d, small)), λ i _ => map_eq(λ (b: Bool) => way(b, s.at(c.d + i), ys(sub(c.d + i, c.d))), _, _, leb_false(Succ(c.d + i), c.d, past_all(c.d, i))).trans(map_eq(ys, _, _, back_from(c.d, i))), Refl())
+        WordsBack::mk(λ k small => map_eq(λ (b: Bool) => way(b, s.at(k), ys(k - c.d)), _, _, leb_true(Succ(k), c.d, small)), λ i _ => map_eq(λ (b: Bool) => way(b, s.at(c.d + i), ys((c.d + i) - c.d)), _, _, leb_false(Succ(c.d + i), c.d, past_all(c.d, i))).trans(map_eq(ys, _, _, back_from(c.d, i))), Refl())
     }
 
     theorem arg_stays(

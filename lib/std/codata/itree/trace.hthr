@@ -685,7 +685,7 @@ theorem IsTrace::fuel_monotone<R>(
     it: IsTrace(E, p(n), tr),
 ): IsTrace(E, p(m), tr) {
     let e := sub_add_cancel(n, m, le);
-    tree_subst(e, λ y q => IsTrace(E, p(y), tr), IsTrace::up(E, p, g, n, sub(m, n), tr, it))
+    tree_subst(e, λ y q => IsTrace(E, p(y), tr), IsTrace::up(E, p, g, n, m - n, tr, it))
 }
 
 // A trace the program produces at some fuel: the `converges` of

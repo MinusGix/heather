@@ -24,7 +24,7 @@ namespace Native::Owning::InHeap {
     // # Something at one place
 
     fn put_in<A>(f: ℕ → Option<A>, b: ℕ, now: Option<A>) → ℕ → Option<A> {
-        λ c => Bool::select(same(c, b), now, f(c))
+        λ c => (if c = b { now } else { f(c) })
     }
 
     theorem put_here<A>(f: ℕ → Option<A>, b: ℕ, now: Option<A>): put_in(f, b, now)(b) = now {
@@ -44,13 +44,13 @@ namespace Native::Owning::InHeap {
         λ no => Option::none_ne_some(Eq::trans(no, is))
     }
 
-    theorem no_name_(c, b: ℕ, is: c = b, no: same(c, b) = false): Empty {
-        impossible_tf(Eq::trans(same_self(b), cong_fn(λ (x: ℕ) => same(x, b), is.symm).trans(no)))
+    theorem no_name_(c, b: ℕ, is: c = b, no: Nat::eq_bool(c, b) = false): Empty {
+        impossible_tf(Eq::trans(same_self(b), cong_fn(λ (x: ℕ) => Nat::eq_bool(x, b), is.symm).trans(no)))
     }
 
     // The place is `b`, or it is another one.
     fn is_or_not(c, b: ℕ) → c = b ∨ (c = b → Empty) {
-        match e: same(c, b) {
+        match e: Nat::eq_bool(c, b) {
             true => Inl(same_sound(c, b, e)),
             false => Inr(λ is => no_name_(c, b, is, e)),
         }
@@ -275,7 +275,7 @@ namespace Native::Owning::InHeap {
         at_: u64,
         after: X,
         does_: HeapDoes(D, K.is_.steady, K.is_.moving, take_routine(C, w), m, [word_value(a), word_value(b)], [bit_value(true), word_value(at_)], after),
-        fits: both_(a, b) < pow(2, 64),
+        fits: both_(a, b) < 2 ^ 64,
         to: Changed(C, K.is_, was, given, n, who, bs, after),
         lies: Lies(w, to.now, at_, a + b, unwritten(both_(a, b))),
         named: HasName(w, to.names, n, at_, unwritten(both_(a, b))),
@@ -288,15 +288,15 @@ namespace Native::Owning::InHeap {
         after: X,
         does_: HeapDoes(D, K.is_.steady, K.is_.moving, take_routine(C, w), m, [word_value(a), word_value(b)], [bit_value(false), word_value(at_)], after),
         holds: K.is_.Holds(after, bs),
-        why: pow(2, 64) <= both_(a, b) ∨ K.No(after, Wanted::mk(w, both_(a, b))),
+        why: 2 ^ 64 <= both_(a, b) ∨ K.No(after, Wanted::mk(w, both_(a, b))),
     }
 
-    theorem sum_is(a, b: u64, fits: a.to_nat() + b.to_nat() < pow(2, 64)): a.to_nat() + b.to_nat() = (a + b).to_nat() {
+    theorem sum_is(a, b: u64, fits: a.to_nat() + b.to_nat() < 2 ^ 64): a.to_nat() + b.to_nat() = (a + b).to_nat() {
         by omega
     }
 
-    theorem none_fits(n: ℕ, none: n = 0): n < pow(2, 64) {
-        carry(λ (n: ℕ) => n < pow(2, 64), _, _, none.symm, by omega)
+    theorem none_fits(n: ℕ, none: n = 0): n < 2 ^ 64 {
+        carry(λ (n: ℕ) => n < 2 ^ 64, _, _, none.symm, by omega)
     }
 
     fn take_none<X>(

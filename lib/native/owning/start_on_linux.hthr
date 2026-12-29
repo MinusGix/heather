@@ -259,7 +259,7 @@ namespace Native::Owning::InHeap {
     theorem only_out_of_room(
         u: Uses, linux: std::world::thing::Thing, parts: List<Part>, h: HasGrowing(parts),
         i: HasParts(parts, growing_items_of(u)), n: Wanted, after: Growing,
-        few: n.count < pow(2, 64),
+        few: n.count < 2 ^ 64,
         why: Beyond(n) ∨ growing_heap(u, linux, parts, h, i).No(after, n),
     ): ∃ k: u64, k.to_nat() = words_for(n.w, n.count) ∧ OutOfRoom(linux, after.space.linux, k) {
         match why {

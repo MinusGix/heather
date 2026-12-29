@@ -49,19 +49,19 @@ theorem EWinner::minimum_pick<Op, R>(
     x, y: EWinner<Op, R>, xs: List<EWinner<Op, R>>,
     valid: EWinner::minimum(xs, Some(y)),
     c: Bool,
-): leb(x.after.cost, y.after.cost) = c → EWinner::minimum([x, ..xs], Bool::select(c, Some(x), Some(y))) {
+): Nat::le_bool(x.after.cost, y.after.cost) = c → EWinner::minimum([x, ..xs], Bool::select(c, Some(x), Some(y))) {
     match c {
         true =>
-            λ (h: leb(x.after.cost, y.after.cost)) => (mem_head(x, xs), x.lower_cons(xs, x.after.cost, le_refl(x.after.cost), λ (z: EWinner<Op, R>, m: Mem(z, xs)) => le_trans(x.after.cost, y.after.cost, z.after.cost, le_of_leb(x.after.cost, y.after.cost, h), valid.snd(z, m)))),
+            λ (h: Nat::le_bool(x.after.cost, y.after.cost)) => (mem_head(x, xs), x.lower_cons(xs, x.after.cost, le_refl(x.after.cost), λ (z: EWinner<Op, R>, m: Mem(z, xs)) => le_trans(x.after.cost, y.after.cost, z.after.cost, le_of_leb(x.after.cost, y.after.cost, h), valid.snd(z, m)))),
         false =>
-            λ (h: leb(x.after.cost, y.after.cost) = false) => (mem_cons(y, x, xs, valid.fst), x.lower_cons(xs, y.after.cost, le_of_not_le(x.after.cost, y.after.cost, leb_reflects(x.after.cost, y.after.cost).no(h)), valid.snd)),
+            λ (h: Nat::le_bool(x.after.cost, y.after.cost) = false) => (mem_cons(y, x, xs, valid.fst), x.lower_cons(xs, y.after.cost, le_of_not_le(x.after.cost, y.after.cost, leb_reflects(x.after.cost, y.after.cost).right(h)), valid.snd)),
     }
 }
 
 fn EWinner::challenge<Op, R>(x: EWinner<Op, R>, pick: Option<EWinner<Op, R>>) → Option<EWinner<Op, R>> {
     match pick {
         None => Some(x),
-        Some(y) => Bool::select(leb(x.after.cost, y.after.cost), Some(x), Some(y)),
+        Some(y) => (if x.after.cost <= y.after.cost { Some(x) } else { Some(y) }),
     }
 }
 
@@ -72,7 +72,7 @@ theorem EWinner::challenge_minimum<Op, R>(x: EWinner<Op, R>, xs: List<EWinner<Op
         None =>
             λ (h: EWinner::minimum(xs, None<EWinner<Op, R>>)) => (mem_head(x, xs), x.lower_cons(xs, x.after.cost, le_refl(x.after.cost), λ (z: EWinner<Op, R>, m: Mem(z, xs)) => false_elim(h(z, m)))),
         Some(y) =>
-            λ (h: EWinner::minimum(xs, Some(y))) => x.minimum_pick(y, xs, h, leb(x.after.cost, y.after.cost), Refl()),
+            λ (h: EWinner::minimum(xs, Some(y))) => x.minimum_pick(y, xs, h, Nat::le_bool(x.after.cost, y.after.cost), Refl()),
     }
 }
 

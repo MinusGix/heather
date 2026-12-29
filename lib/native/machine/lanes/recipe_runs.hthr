@@ -1,6 +1,5 @@
 // **A recipe runs, and leaves what its steps say.** That is the same proof for all of them.
 // docs/native/vectors-in-the-source.md explains it.
-import std::num::nat::{ mul };
 import self::recipe;
 import self::registers;
 import self::all;
@@ -34,12 +33,12 @@ namespace Native::Spread {
         match ts {
             [] => λ _ old => old,
             [t, .._] with (rest) =>
-                λ i old => rest(Succ(i))(λ j => way(same(j, i), does(t, input_value(u, old)), old(j))),
+                λ i old => rest(Succ(i))(λ j => way(Nat::eq_bool(j, i), does(t, input_value(u, old)), old(j))),
         }
     }
 
     fn recipe_out<A>(two: VecTwo → A → A → A, turn: ℕ → A → A, ts: List<Step>, u: ℕ → A) → A {
-        recipe_values(step_with(two, turn), u, ts)(0)(u)(std::num::nat::sub(ts.len(), 1))
+        recipe_values(step_with(two, turn), u, ts)(0)(u)(ts.len() - 1)
     }
 
     fn recipe_gives(ts: List<Step>, u: ℕ → Bits(128)) → Bits(128) { recipe_out(two_value, turned, ts, u) }
@@ -58,14 +57,14 @@ namespace Native::Spread {
     theorem step_before(d, count, i, j, q: ℕ, less: j < i, inside: q < count):
         Succ(step_base(d, count, j) + 2 * q) < step_base(d, count, i)
     {
-        have next: 2 * count + mul(j, 2 * count) <= mul(i, 2 * count) := mul_le_mono_r(2 * count, Succ(j), i, less);
+        have next: 2 * count + j * (2 * count) <= i * (2 * count) := mul_le_mono_r(2 * count, Succ(j), i, less);
         by omega
     }
 
     theorem base_after(d, count, i: ℕ): d <= step_base(d, count, i) { by omega }
 
     theorem base_next(d, count, i: ℕ): step_base(d, count, i) + 2 * count = step_base(d, count, Succ(i)) {
-        have next: mul(Succ(i), 2 * count) = 2 * count + mul(i, 2 * count) := Refl();
+        have next: Succ(i) * (2 * count) = 2 * count + i * (2 * count) := Refl();
         by omega
     }
 
@@ -161,17 +160,18 @@ namespace Native::Spread {
                 have made: Made(own, f, base, first, step_base(d, count, Succ(i)), s) :=
                     eq_subst_r(λ (m: ℕ) => Made(own, f, base, first, m, s), base_next(d, count, i), code_made(f, make, base, count, looks, s, λ q less s _ => step_can(f, have_, takes, d, count, i, t, now.fst, q, _, s)));
                 let e := made.before;
-                let old1 := λ (q: ℕ) (j: ℕ) => way(same(j, i), step_value(t, input_value(u(q), old(q))), old(q)(j));
+                let old1 :=
+                    λ (q: ℕ) (j: ℕ) => way(Nat::eq_bool(j, i), step_value(t, input_value(u(q), old(q))), old(q)(j));
                 have next: Cooking(have_, takes, d, count, Succ(i), u, old1, s1) := Cooking::mk(
                     λ q less j there => same_both(e, low_more(low(j, there), base_after(d, count, i))(q, less)).trans(h.given_(q, less, j, there)),
-                    λ q less j under => match e_: same(j, i) {
+                    λ q less j under => match e_: Nat::eq_bool(j, i) {
                         true => {
                             have here: j = i := same_sound(j, i, e_);
                             eq_subst_l(λ (j: ℕ) => both_at(s1.at, step_base(d, count, j) + 2 * q) = step_value(t, input_value(u(q), old(q))), here, made_at(r, q, less).trans(step_gives(h, t, now.fst, q, less)))
                         },
                         false => {
                             have other: j = i → Empty :=
-                                λ p => impossible_tf(cong_fn(λ (k: ℕ) => same(j, k), p.symm).trans(same_self(j)).symm.trans(e_));
+                                λ p => impossible_tf(cong_fn(λ (k: ℕ) => Nat::eq_bool(j, k), p.symm).trans(same_self(j)).symm.trans(e_));
                             have earlier: j < i := by omega;
                             same_both(e, step_before(d, count, i, j, q, earlier, less)).trans(h.steps(q, less, j, earlier))
                         },
@@ -203,7 +203,7 @@ namespace Native::Spread {
         let u := λ (q: ℕ) (i: ℕ) => both_at(s.at, register(have_(i), q));
         let r :=
             recipe_runs(f, low, u, ts)(0, ok, u, s, Cooking::mk(λ _ _ _ _ => Refl(), λ q less j under => false_elim(by omega)));
-        have last: std::num::nat::sub(ts.len(), 1) < ts.len() := by omega;
+        have last: ts.len() - 1 < ts.len() := by omega;
         Follows::mk(eq_subst_l(λ (n: ℕ) => Made(own, f, n, recipe_code(have_, d, count, ts)(0), step_base(d, count, ts.len()), s), (by omega: step_base(d, count, 0) = d), r.made), λ q less => r.all.steps(q, less, _, last), λ q less => step_before(d, count, _, _, q, last, less))
     }
 }

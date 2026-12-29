@@ -181,7 +181,7 @@ namespace Native {
     fn looks_at(only: Option<ℕ>, n: ℕ) → Bool {
         match only {
             None => true,
-            Some(m) => same(m, n),
+            Some(m) => Nat::eq_bool(m, n),
         }
     }
 
@@ -203,7 +203,7 @@ namespace Native {
     fn is_within(only: Option<ℕ>, n, end: ℕ) → Bool {
         match only {
             None => false,
-            Some(m) => leb(n, m) && leb(Succ(m), end),
+            Some(m) => Nat::le_bool(n, m) && Nat::le_bool(Succ(m), end),
         }
     }
 

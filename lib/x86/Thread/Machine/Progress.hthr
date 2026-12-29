@@ -82,7 +82,7 @@ fn Safe(
     calm: Undisturbed(_, isa, cfg, own, run),
     t, x: ℕ,
 ) → Sort {
-    (y: ℕ, k: Home(n)) → Le(t, y) → Lt(y, x) → calm.runs(y) = Some(k) → statusAt(run.state(y), k.processor).runnable() × ¬LeavesUser(k.processor, run.label(y))
+    (y: ℕ, k: Home(n)) → (t <= y) → (y < x) → calm.runs(y) = Some(k) → statusAt(run.state(y), k.processor).runnable() × ¬LeavesUser(k.processor, run.label(y))
 }
 
 // From `u` up to `x`, the thread completes no instruction.
@@ -95,7 +95,7 @@ fn Quiet(
     calm: Undisturbed(_, isa, cfg, own, run),
     u, x: ℕ,
 ) → Sort {
-    (y: ℕ, k: Home(n)) → Le(u, y) → Lt(y, x) → calm.runs(y) = Some(k) → Completes(k.processor, run.label(y)) → Empty
+    (y: ℕ, k: Home(n)) → (u <= y) → (y < x) → calm.runs(y) = Some(k) → Completes(k.processor, run.label(y)) → Empty
 }
 
 // From `u` on, the kernel takes over only after the thread has completed an instruction.
@@ -108,14 +108,14 @@ fn Settled(
     calm: Undisturbed(_, isa, cfg, own, run),
     u: ℕ,
 ) → Sort {
-    (w: ℕ, j: Home(n)) → Le(u, w) → calm.runs(w) = Some(j) → EntersKernel(j.processor, run.label(w)) → Sigma(λ (x: ℕ) => (Le(u, x) × Lt(x, w)) × Sigma(λ (k: Home(n)) => (calm.runs(x) = Some(k)) × Completes(k.processor, run.label(x))))
+    (w: ℕ, j: Home(n)) → (u <= w) → calm.runs(w) = Some(j) → EntersKernel(j.processor, run.label(w)) → Sigma(λ (x: ℕ) => ((u <= x) × (x < w)) × Sigma(λ (k: Home(n)) => (calm.runs(x) = Some(k)) × Completes(k.processor, run.label(x))))
 }
 
 // At some time from `t` on, the thread is between instructions at a view in `V`, and it is never stuck
 // before.
 record Reached(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), V: Views, t: ℕ) {
     until: ℕ,
-    from: Le(t, until),
+    from: t <= until,
     safe: Safe(_, isa, cfg, own, run, calm, t, until),
     back: Back(_, isa, cfg, own, run, calm, V, until),
 }
@@ -123,7 +123,7 @@ record Reached(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _
 // From `t` on the thread first gets to a SYSCALL, at a view in `A`.
 record Asked(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), A: Views, t: ℕ) {
     until: ℕ,
-    from: Le(t, until),
+    from: t <= until,
     safe: Safe(_, isa, cfg, own, run, calm, t, until),
     asks: AsksAt(_, isa, cfg, own, run, calm, A, until),
 }
@@ -143,8 +143,8 @@ fn Gets(
 }
 
 record Onward(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), t, u, x: ℕ, j: Home(n)) {
-    from: Le(t, x),
-    after: Le(u, x),
+    from: t <= x,
+    after: u <= x,
     quiet: Quiet(_, isa, cfg, own, run, calm, u, x),
     safe: Safe(_, isa, cfg, own, run, calm, t, x),
     runs: calm.runs(x) = Some(j),
@@ -332,7 +332,7 @@ namespace Undisturbed {
         h: Here(x),
     ): D {
         let w := calm.fair.executes(j.processor)(x);
-        waits(calm, j, Here, D, able, move, sub(w.fst, x), x, w.fst, gap(x, w.fst, w.snd.fst), w.snd.snd, h)
+        waits(calm, j, Here, D, able, move, w.fst - x, x, w.fst, gap(x, w.fst, w.snd.fst), w.snd.snd, h)
     }
 
     // An instruction in progress completes or stalls, once the kernel no longer interferes.

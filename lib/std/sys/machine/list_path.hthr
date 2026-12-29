@@ -10,12 +10,12 @@ import std::data::set::span;
 
 // Prefixes use the standard vector representation. The length check supplies
 // exactly the evidence needed to package xs.take(n) without a padding value.
-fn List::prefix_yes<A>(xs: List<A>, n: ℕ, e: leb(n, xs.len())) → Option<[A; n]> {
+fn List::prefix_yes<A>(xs: List<A>, n: ℕ, e: Nat::le_bool(n, xs.len())) → Option<[A; n]> {
     Some(Array::of(xs.take(n), len_take(xs, n, le_of_leb(n, xs.len(), e))))
 }
 
 fn List::prefix<A>(xs: List<A>, n: ℕ) → Option<[A; n]> {
-    leb(n, xs.len()).branch(xs.prefix_yes(n), λ (e: leb(n, xs.len()) = false) => None, leb(n, xs.len()), Refl())
+    Nat::le_bool(n, xs.len()).branch(xs.prefix_yes(n), λ (e: Nat::le_bool(n, xs.len()) = false) => None, Nat::le_bool(n, xs.len()), Refl())
 }
 
 theorem List::prefix_pack<A>(
@@ -24,11 +24,11 @@ theorem List::prefix_pack<A>(
     e: xs.take(n) = v.value,
 ): xs.prefix(n) = Some(v) {
     let p := leb_true(n, xs.len(), h);
-    Bool::taken_true(leb(n, xs.len()), xs.prefix_yes(n), λ (q: leb(n, xs.len()) = false) => None, p).trans(cong_fn(Some<[A; n]>, Array::value_inj(Array::of(xs.take(n), len_take(xs, n, le_of_leb(n, xs.len(), p))), v, e)))
+    Bool::taken_true(Nat::le_bool(n, xs.len()), xs.prefix_yes(n), λ (q: Nat::le_bool(n, xs.len()) = false) => None, p).trans(cong_fn(Some<[A; n]>, Array::value_inj(Array::of(xs.take(n), len_take(xs, n, le_of_leb(n, xs.len(), p))), v, e)))
 }
 
 theorem List::prefix_past<A>(xs: List<A>, n: ℕ, h: xs.len() < n): xs.prefix(n) = None<[A; n]> {
-    Bool::taken_false(leb(n, xs.len()), xs.prefix_yes(n), λ (q: leb(n, xs.len()) = false) => None, leb_false(n, xs.len(), h))
+    Bool::taken_false(Nat::le_bool(n, xs.len()), xs.prefix_yes(n), λ (q: Nat::le_bool(n, xs.len()) = false) => None, leb_false(n, xs.len(), h))
 }
 
 theorem List::prefix_below<A>(n: ℕ, xs: List<A>, v: [A; n], h: xs.prefix(n) = Some(v)): n <= xs.len() {
@@ -109,7 +109,7 @@ theorem List::prefix_ext<A>(n: ℕ, xs, ys: List<A>, agree: ∀ k < n, xs.get(k)
 
 // Numeric facts used by the footprint proofs.
 theorem Span::covers(s: Span, k: ℕ, lo: s.base <= k, hi: k < s.base + s.len): s.has(k) {
-    Bool::and_true_of(leb(s.base, k), leb(Succ(k), s.base + s.len), leb_true(s.base, k, lo), leb_true(Succ(k), s.base + s.len, hi))
+    Bool::and_true_of(Nat::le_bool(s.base, k), Nat::le_bool(Succ(k), s.base + s.len), leb_true(s.base, k, lo), leb_true(Succ(k), s.base + s.len, hi))
 }
 
 theorem Span::bounds(s: Span, k: ℕ, h: s.has(k)): s.base <= k ∧ k < s.base + s.len {
@@ -244,10 +244,12 @@ theorem Path::elem_in<A>(i: ℕ): PathIn<A, A>(Path::elem<A>(i), Span::mk(i, 1))
 // Both operations reject a window extending past the end, even a zero-width
 // window whose starting offset lies past the end.
 fn List::put_run<A>(xs: List<A>, lo, n: ℕ, v: [A; n]) → List<A> {
-    leb(lo + n, xs.len()).select(xs.put_window(lo, v.value), xs)
+    Nat::le_bool(lo + n, xs.len()).select(xs.put_window(lo, v.value), xs)
 }
 
-fn List::run<A>(xs: List<A>, lo, n: ℕ) → Option<[A; n]> { leb(lo + n, xs.len()).select(xs.drop(lo).prefix(n), None) }
+fn List::run<A>(xs: List<A>, lo, n: ℕ) → Option<[A; n]> {
+    Nat::le_bool(lo + n, xs.len()).select(xs.drop(lo).prefix(n), None)
+}
 
 fn Path::window<A>(lo, n: ℕ) → Path<List<A>, [A; n]> {
     Path::mk(λ (xs: List<A>) => xs.run(lo, n), λ (xs: List<A>) => xs.put_run(lo, n))
@@ -257,19 +259,19 @@ theorem List::put_run_fits<A>(
     xs: List<A>, lo, n: ℕ, v: [A; n],
     fits: lo + n <= xs.len(),
 ): xs.put_run(lo, n, v) = xs.put_window(lo, v.value) {
-    Bool::picked_true(leb(lo + n, xs.len()), xs.put_window(lo, v.value), xs, leb_true(lo + n, xs.len(), fits))
+    Bool::picked_true(Nat::le_bool(lo + n, xs.len()), xs.put_window(lo, v.value), xs, leb_true(lo + n, xs.len(), fits))
 }
 
 theorem List::put_run_past<A>(xs: List<A>, lo, n: ℕ, v: [A; n], past: xs.len() < lo + n): xs.put_run(lo, n, v) = xs {
-    Bool::picked_false(leb(lo + n, xs.len()), xs.put_window(lo, v.value), xs, leb_false(lo + n, xs.len(), past))
+    Bool::picked_false(Nat::le_bool(lo + n, xs.len()), xs.put_window(lo, v.value), xs, leb_false(lo + n, xs.len(), past))
 }
 
 theorem List::run_fits<A>(xs: List<A>, lo, n: ℕ, fits: lo + n <= xs.len()): xs.run(lo, n) = xs.drop(lo).prefix(n) {
-    Bool::picked_true(leb(lo + n, xs.len()), xs.drop(lo).prefix(n), None, leb_true(lo + n, xs.len(), fits))
+    Bool::picked_true(Nat::le_bool(lo + n, xs.len()), xs.drop(lo).prefix(n), None, leb_true(lo + n, xs.len(), fits))
 }
 
 theorem List::run_past<A>(xs: List<A>, lo, n: ℕ, past: xs.len() < lo + n): xs.run(lo, n) = None<[A; n]> {
-    Bool::picked_false(leb(lo + n, xs.len()), xs.drop(lo).prefix(n), None, leb_false(lo + n, xs.len(), past))
+    Bool::picked_false(Nat::le_bool(lo + n, xs.len()), xs.drop(lo).prefix(n), None, leb_false(lo + n, xs.len(), past))
 }
 
 theorem Path::window_valid_fits<A>(lo, n: ℕ, xs: List<A>, valid: Path::window<A>(lo, n).Valid(xs)): lo + n <= xs.len() {

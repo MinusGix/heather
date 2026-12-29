@@ -90,7 +90,7 @@ namespace Prog {
                 _ => Empty,
             },
             ask(q, k) with (rec) => match q generalizing (k, rec) {
-                any(bound) => (n: ℕ) → Le(n, bound) → rec(n, wrote),
+                any(bound) => (n: ℕ) → (n <= bound) → rec(n, wrote),
                 choice(_) => (b: Bool) → rec(b, wrote),
                 translate(la, acc) =>
                     ((acc = Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64)) × f.own.Permits(acc.kind, la)) × rec(Translation::ok(f.place(la)), wrote) × (c: PageFaultCause) → rec(Translation::pageFault(c), wrote),

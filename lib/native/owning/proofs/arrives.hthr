@@ -6,14 +6,14 @@ namespace Native::Owning::Outline {
 
     // The values that are in scope behind it: those before `base`, and the ones that it takes.
     fn entered(g: Values, base: ℕ, us: List<Ty>, vs: Vals(us)) → Values {
-        λ n => Bool::select(leb(Succ(n), base), g(n), value_nth(us)(vs)(n - base))
+        λ n => (if n < base { g(n) } else { value_nth(us)(vs)(n - base) })
     }
 
     theorem entered_low(
         g: Values, base: ℕ, us: List<Ty>, vs: Vals(us), n: ℕ,
         low: n < base,
     ): entered(g, base, us, vs)(n) = g(n) {
-        Places::side_true(leb(Succ(n), base), _, _, leb_true(_, _, low))
+        Places::side_true(Nat::le_bool(Succ(n), base), _, _, leb_true(_, _, low))
     }
 
     theorem just_past(n, i: ℕ): n < Succ(n + i) { by omega }
@@ -23,7 +23,7 @@ namespace Native::Owning::Outline {
     theorem entered_at(g: Values, base: ℕ, us: List<Ty>, vs: Vals(us), i: ℕ):
         entered(g, base, us, vs)(base + i) = value_nth(us)(vs)(i)
     {
-        Places::side_false(leb(Succ(base + i), base), _, _, leb_false(_, _, just_past(base, i))).trans(cong_fn(value_nth(us)(vs), off_by(base, i)))
+        Places::side_false(Nat::le_bool(Succ(base + i), base), _, _, leb_false(_, _, just_past(base, i))).trans(cong_fn(value_nth(us)(vs), off_by(base, i)))
     }
 
     // The registers before `base` are as they were, and the new values are right.
@@ -297,7 +297,7 @@ namespace Native::Owning::Outline {
                     true => λ _ => Inl(Refl()),
                     false => ih,
                 };
-                on(same(x, n))
+                on(Nat::eq_bool(x, n))
             },
         }
     }
@@ -313,16 +313,16 @@ namespace Native::Owning::Outline {
         match xs {
             [] => λ h => impossible_ft(h),
             [x, ..xs] with (ih) => {
-                let on: (b: Bool) → leb(Succ(x), size) = b → Places::has(Bool::select(b, [x, ..below(size, xs)], below(size, xs)), n) → Places::has([x, ..xs], n) × (n < size) := λ b => match b {
+                let on: (b: Bool) → Nat::le_bool(Succ(x), size) = b → Places::has(Bool::select(b, [x, ..below(size, xs)], below(size, xs)), n) → Places::has([x, ..xs], n) × (n < size) := λ b => match b {
                     true => λ low => {
-                        let go: (c: Bool) → same(x, n) = c → (c || Places::has(below(size, xs), n)) = true → ((c || Places::has(xs, n)) = true) × (n < size) := λ c => match c {
+                        let go: (c: Bool) → Nat::eq_bool(x, n) = c → (c || Places::has(below(size, xs), n)) = true → ((c || Places::has(xs, n)) = true) × (n < size) := λ c => match c {
                             true =>
                                 λ e _ => (Refl(), Places::along(λ (n: ℕ) => n < size, same_sound(x, n, e), le_of_leb(_, _, low))),
                             false => λ _ h => ih(h),
                         };
                         go(_, Refl())
                     },
-                    false => λ _ h => (or_right(same(x, n), _, ih(h).fst), ih(h).snd),
+                    false => λ _ h => (or_right(Nat::eq_bool(x, n), _, ih(h).fst), ih(h).snd),
                 };
                 on(_, Refl())
             },
@@ -355,7 +355,7 @@ namespace Native::Owning::Outline {
                     };
                     let on: (b: Bool) → (is_owners(u) && is_new(now, x)) = b → Places::has(Bool::select(b, [to, ..sent_new(now, us)(Succ(to), xs)], sent_new(now, us)(Succ(to), xs)), n) → SentOne(now, [u, ..us], g, vs, to, n) := λ b => match b {
                         true => λ e => {
-                            let go: (c: Bool) → same(to, n) = c → (c || Places::has(sent_new(now, us)(Succ(to), xs), n)) = true → SentOne(now, [u, ..us], g, vs, to, n) := λ c => match c {
+                            let go: (c: Bool) → Nat::eq_bool(to, n) = c → (c || Places::has(sent_new(now, us)(Succ(to), xs), n)) = true → SentOne(now, [u, ..us], g, vs, to, n) := λ c => match c {
                                 true =>
                                     λ q _ => ⟨0, ⟨x, ⟨Value::mk(u, vs.fst), (Eq::trans(same_sound(to, n, q), at_first(to).symm), (Refl(), (args.fst, Places::and_parts_(_, _, e).snd)))⟩⟩⟩,
                                 false => λ _ h => later(h),

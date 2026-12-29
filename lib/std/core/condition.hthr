@@ -4,14 +4,14 @@ import self::bool;
 import std::num::nat;
 
 inst fn Nat::le_decide(implicit m: ℕ, implicit n: ℕ) → Decide<m <= n> {
-    Decide::mk(le_decb(m, n), leb(m, n), ⟨leb_reflects(m, n).yes, leb_reflects(m, n).no⟩)
+    Decide::mk(le_decb(m, n), Nat::le_bool(m, n), leb_reflects(m, n))
 }
 
 inst fn Nat::eq_decide(implicit m: ℕ, implicit n: ℕ) → Decide::<(m = n)> {
-    Decide::mk(eq_dec(m, n), same(m, n), ⟨same_reflects(m, n).yes, same_reflects(m, n).no⟩)
+    Decide::mk(eq_dec(m, n), Nat::eq_bool(m, n), same_reflects(m, n))
 }
 
-inst fn Nat::dec_eq() → DecEq<ℕ> { DecEq::mk(eq_dec, same, λ m n => ⟨same_reflects(m, n).yes, same_reflects(m, n).no⟩) }
+inst fn Nat::dec_eq() → DecEq<ℕ> { DecEq::mk(eq_dec, Nat::eq_bool, same_reflects) }
 
 namespace Condition {
     // A `Bool` condition says that the bit is true.

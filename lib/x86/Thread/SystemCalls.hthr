@@ -171,7 +171,7 @@ namespace Linux {
     theorem has_read(
         { own: Rights }, mem: Bytewise, start: Linear, room, n: ℕ, a: Reply,
         few: n <= room,
-        fits: room < pow(2, 64),
+        fits: room < 2 ^ 64,
         mine: own.Writes(Range(start = start, size = room)),
     ): Text(own, overlay(mem, start, room, a.bytes), start, a.text(n)) {
         text_of(overlay(mem, start, room, a.bytes), start, a.text(n), λ k small => {
@@ -529,7 +529,7 @@ namespace Linux {
         h: Timing(own, v, clock),
         a: Reply, u: Spoilt,
     ): Text(own, behind(v, Service::time, a, u).mem, v.gpr.rsi, a.text(16)) {
-        have fits: 16 < pow(2, 64) := by omega;
+        have fits: 16 < 2 ^ 64 := by omega;
         has_read(v.mem, v.gpr.rsi, 16, 16, a, le_refl(_), fits, h.mine)
     }
 }

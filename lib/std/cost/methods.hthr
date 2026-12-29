@@ -70,7 +70,7 @@ fn halves(lo, hi: ℕ) → Method<ℕ, Bool, ℕ> decreases hi - lo {
 // ## Every method
 
 // The answers for the key that belongs at place `k`: the elements before `k` go before it.
-fn belongs_at(k: ℕ) → ℕ → Bool { λ i => leb(Succ(i), k) }
+fn belongs_at(k: ℕ) → ℕ → Bool { λ i => Nat::le_bool(Succ(i), k) }
 
 theorem goes_before(i, k: ℕ, h: i < k): belongs_at(k)(i) = true { leb_true(_, _, h) }
 

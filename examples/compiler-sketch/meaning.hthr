@@ -154,7 +154,7 @@ namespace Meaning {
     }
 
     fn longest(a, b: List<ℕ>, i, j: ℕ) → Which(List<ℕ>, List<ℕ>) {
-        match leb(a.len(), b.len()) {
+        match Nat::le_bool(a.len(), b.len()) {
             true => Which::second(j),
             false => Which::first(i),
         }

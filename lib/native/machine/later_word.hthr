@@ -42,8 +42,8 @@ import self::chosen;
 import self::item_access;
 
 namespace Native {
-    theorem later_low(a: Linear, h: later_range.Has(a)): a.to_nat() < pow(2, 47) {
-        Range::place(end := pow(2, 47), le_refl(_), pow(2, 36), 8 * Space::most, le_of_leb(_, _, Refl()), a, h).right
+    theorem later_low(a: Linear, h: later_range.Has(a)): a.to_nat() < 2 ^ 47 {
+        Range::place(end := 2 ^ 47, le_refl(_), 2 ^ 36, 8 * Space::most, le_of_leb(_, _, Refl()), a, h).right
     }
 
     fn space_word_range(i: ℕ) → Range { element(Width::w64, later_start, i) }
@@ -102,7 +102,7 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, ws: List<ℕ>,
         grows: Grows(A.at_), common: who(six) = six, low: six < next,
         can: may(who(six)),
-        others: ∀ j < next, within(j, ws) = false → same(who(six), who(j)) = false,
+        others: ∀ j < next, within(j, ws) = false → Nat::eq_bool(who(six), who(j)) = false,
         m: Memory, n: ℕ, la: Linear, { b: ℕ }, x: Bits(b),
         in_: Range::mk(la, n).Inside(later_range),
     ): Wrote(own, f, may, A, who, next, ws, m, m.write(n, la, x)) {
@@ -196,7 +196,7 @@ namespace Native {
         below: has_item(w, ws, k),
         low: b.area < next,
         can: may(who(b.area)),
-        others: ∀ j < next, within(j, ts) = false → same(who(b.area), who(j)) = false,
+        others: ∀ j < next, within(j, ts) = false → Nat::eq_bool(who(b.area), who(j)) = false,
         ptr: arg_below(b.ptr, n),
     ):
         ChosenRight(own, f, may, A, who, next, n, now, store_to(ok, w, place_in(w, b.ptr, i), x, Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, ts), b.area))), n, ts), Ty::buffer(Width::w64), put_item(w, ws, k, y), s)

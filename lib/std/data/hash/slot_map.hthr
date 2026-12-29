@@ -204,7 +204,7 @@ theorem SlotMap::get_alloc_fresh<A>(
 }
 
 fn retire<A>(k: SlotKey, e: SlotEntry<A>) → SlotEntry<A> {
-    Bool::select(same(e.gen(), k.generation), clear_entry(e), e)
+    if e.gen() = k.generation { clear_entry(e) } else { e }
 }
 
 fn SlotMap::remove<A>(s: SlotMap<A>, k: SlotKey) → SlotMap<A> { SlotMap::mk(s.entries.update(k.idx, retire<A>(k))) }
@@ -358,9 +358,9 @@ theorem retire_miss<A>(
     no: s.Has(k) → Empty,
 ): retire(k, e) = e {
     match e {
-        Vacant(g) => data_choose_self(same(g, k.generation), Vacant<A>(g)),
+        Vacant(g) => data_choose_self(Nat::eq_bool(g, k.generation), Vacant<A>(g)),
         Occupied(g, v) =>
-            cong_fn(λ (b: Bool) => Bool::select(b, Vacant<A>(Succ(g)), Occupied(g, v)), Bool::eq_false_of_not_true(same(g, k.generation), λ (q: same(g, k.generation)) => no(⟨v, SlotMap::chain(p, cong_fn(λ (n: ℕ) => Some(Occupied(n, v)), same_sound(g, k.generation, q)))⟩))),
+            cong_fn(λ (b: Bool) => Bool::select(b, Vacant<A>(Succ(g)), Occupied(g, v)), Bool::eq_false_of_not_true(Nat::eq_bool(g, k.generation), λ (q: Nat::eq_bool(g, k.generation)) => no(⟨v, SlotMap::chain(p, cong_fn(λ (n: ℕ) => Some(Occupied(n, v)), same_sound(g, k.generation, q)))⟩))),
     }
 }
 

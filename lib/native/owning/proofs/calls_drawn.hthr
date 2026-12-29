@@ -151,18 +151,18 @@ namespace Native::Owning::Outline {
         match count generalizing (from) {
             0 => Refl(),
             count + 1 with (ih) =>
-                Places::side_false(same(r, Succ(Succ(free)) + from), _, _, Places::by_reg(r, Succ(Succ(free)) + from, λ (b: Bool) => b = false, λ e => false_elim(not_up(free, r, from, low, e)), λ _ => Refl())).trans(ih(Succ(from))),
+                Places::side_false(Nat::eq_bool(r, Succ(Succ(free)) + from), _, _, Places::by_reg(r, Succ(Succ(free)) + from, λ (b: Bool) => b = false, λ e => false_elim(not_up(free, r, from, low, e)), λ _ => Refl())).trans(ih(Succ(from))),
         }
     }
 
     theorem not_picked_low(free, r, count: ℕ, low: r < free): Places::pick(results_at(free, count), r) = None<ℕ> {
-        Places::side_false(same(r, free), _, _, Places::by_reg(r, free, λ (b: Bool) => b = false, λ e => false_elim(not_here(r, free, low, e)), λ _ => Refl())).trans(not_picked(free, r, low, 0, count))
+        Places::side_false(Nat::eq_bool(r, free), _, _, Places::by_reg(r, free, λ (b: Bool) => b = false, λ e => false_elim(not_here(r, free, low, e)), λ _ => Refl())).trans(not_picked(free, r, low, 0, count))
     }
 
-    theorem same_itself(n: ℕ): same(n, n) { same_self(n) }
+    theorem same_itself(n: ℕ): Nat::eq_bool(n, n) { same_self(n) }
 
     theorem picked_first(free, count: ℕ): Places::pick(results_at(free, count), free) = Some(0) {
-        Places::side_true(same(free, free), _, _, same_itself(free))
+        Places::side_true(Nat::eq_bool(free, free), _, _, same_itself(free))
     }
 
     theorem later_one(free, from, i: ℕ, e: Succ(Succ(free)) + (Succ(from) + i) = Succ(Succ(free)) + from): Empty {
@@ -189,7 +189,7 @@ namespace Native::Owning::Outline {
     theorem picked_result(free, i, count: ℕ, low: i < count):
         Places::pick(results_at(free, count), Succ(Succ(free)) + i) = Some(Succ(i))
     {
-        Places::side_false(same(Succ(Succ(free)) + i, free), _, _, Places::by_reg(Succ(Succ(free)) + i, free, λ (b: Bool) => b = false, λ e => false_elim(not_tag_reg(free, i, e)), λ _ => Refl())).trans(picked_from(free, i, count, 0, low))
+        Places::side_false(Nat::eq_bool(Succ(Succ(free)) + i, free), _, _, Places::by_reg(Succ(Succ(free)) + i, free, λ (b: Bool) => b = false, λ e => false_elim(not_tag_reg(free, i, e)), λ _ => Refl())).trans(picked_from(free, i, count, 0, low))
     }
 
     // A register of the routine, for the caller.

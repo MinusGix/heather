@@ -89,12 +89,12 @@ namespace Native {
     fn same_spot(a, b: Goto) → Bool {
         match a {
             piece(m) => match b {
-                piece(n) => same(m, n),
+                piece(n) => Nat::eq_bool(m, n),
                 out(_) => false,
             },
             out(m) => match b {
                 piece(_) => false,
-                out(n) => same(m, n),
+                out(n) => Nat::eq_bool(m, n),
             },
         }
     }
@@ -284,7 +284,7 @@ namespace Native {
             [] => None,
             [s, .._] with (rest) => match rest {
                 Some(k) => Some(k),
-                None => way(same(s.fst, n), Some(s.snd), None),
+                None => way(Nat::eq_bool(s.fst, n), Some(s.snd), None),
             },
         }
     }
@@ -321,7 +321,7 @@ namespace Native {
     fn has_row<I, C>(rows: List<Row<I, C>>, n: ℕ) → Bool {
         match rows {
             [] => false,
-            [r, .._] with (rest) => way(same(r.id, n), true, rest),
+            [r, .._] with (rest) => way(Nat::eq_bool(r.id, n), true, rest),
         }
     }
 
@@ -927,7 +927,7 @@ namespace Native {
     fn places_of(base: Linear, at_: List<ℕ × ℕ>, n: ℕ) → List<Linear> {
         match at_ {
             [] => [],
-            [s, .._] with (rest) => way(same(s.fst, n), [after_bytes(base, s.snd), ..rest], rest),
+            [s, .._] with (rest) => way(Nat::eq_bool(s.fst, n), [after_bytes(base, s.snd), ..rest], rest),
         }
     }
 
@@ -947,13 +947,13 @@ namespace Native {
                 rw(last_start) in is_;
                 rw(places_of);
                 match last_start(at_, n) {
-                    None => match same(s.fst, n) {
+                    None => match Nat::eq_bool(s.fst, n) {
                         true => { rw(-Option::some_inj(is_)); Member::head(_) },
                         false => Option::none_ne_some(is_),
                     },
                     Some(j) => {
                         let h := ih(k, is_);
-                        match same(s.fst, n) {
+                        match Nat::eq_bool(s.fst, n) {
                             true => Member::tail(_, _, h),
                             false => h,
                         }
@@ -973,7 +973,7 @@ namespace Native {
                 rw(starts_of, last_start);
                 match is_: last_start(starts_of(z, more)(k + piece_size(z, r.piece.ins, r.piece.last, next_of(more))).at_, n) {
                     Some(j) => ⟨j, Refl()⟩,
-                    None => match same(r.id, n) {
+                    None => match Nat::eq_bool(r.id, n) {
                         true => ⟨k, Refl()⟩,
                         false => {
                             let g := ih(_, h);
@@ -1023,7 +1023,7 @@ namespace Native {
                 have all_later: ((n: ℕ) → (a: Linear) → Member(a, places_of(base, later, n)) → Member(a, spots(Goto::piece(n)))) := λ n a in_ =>
                     all(n, a, {
                         rw(starts_of, places_of);
-                        match same(r.id, n) {
+                        match Nat::eq_bool(r.id, n) {
                             true => Member::tail(_, _, in_),
                             false => in_,
                         }
@@ -1044,7 +1044,7 @@ namespace Native {
                         RowStands::mk(g.row, Member::tail(r, more, g.in_), g.is_, g.low, g.stands)
                     };
                     rw(starts_of, places_of) in in_;
-                    match yes: same(r.id, n) {
+                    match yes: Nat::eq_bool(r.id, n) {
                         true => match in_list(a, _, in_) {
                             Inl(is_) =>
                                 RowStands::mk(r, Member::head(more), same_sound(_, _, yes), low_at(_, _, is_, low_k), Stands::mk(k, next_of(more), is_, parts.fst, rest.fst)),
@@ -1117,7 +1117,7 @@ namespace Native {
             [x, ..xs] with (ih) => {
                 rw(has_row) in h;
                 rw(List::append, has_row);
-                match same(x.id, n) {
+                match Nat::eq_bool(x.id, n) {
                     true => Refl(),
                     false => ih(h),
                 }
@@ -1134,11 +1134,11 @@ namespace Native {
                 rw(has_row) in h;
                 rw(left_out);
                 match is_b: has_row(rows, x.id) {
-                    true => match is_y: same(x.id, n) {
+                    true => match is_y: Nat::eq_bool(x.id, n) {
                         true => Inl({ rw(-same_sound(_, _, is_y)); is_b }),
                         false => ih(h),
                     },
-                    false => match is_y: same(x.id, n) {
+                    false => match is_y: Nat::eq_bool(x.id, n) {
                         true => Inr(Refl()),
                         false => match ih(h) {
                             Inl(h) => Inl(h),
@@ -1163,7 +1163,7 @@ namespace Native {
                         ih(Succ(n), j, p, is_)
                     };
                     rw(numbered_from, has_row);
-                    match same(n, n + Succ(j)) {
+                    match Nat::eq_bool(n, n + Succ(j)) {
                         true => Refl(),
                         false => rest,
                     }

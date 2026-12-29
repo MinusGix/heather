@@ -111,7 +111,7 @@ namespace Elf {
     }
 
     theorem crossed_linked: Linked(crossed_file, crossed_rights, λ _ => page) {
-        Linked::mk(crossed, crossed_read, λ _ => page, λ k s is_ use_ => eq_subst_l(λ (b: List<u8>) => Loaded(crossed_rights, page, b), code_section(two_code, _, _, k)(s, is_, use_), loaded_at(page, two_code, le_of_leb(4104, pow(2, 47), Refl()))), crossed_symbols)
+        Linked::mk(crossed, crossed_read, λ _ => page, λ k s is_ use_ => eq_subst_l(λ (b: List<u8>) => Loaded(crossed_rights, page, b), code_section(two_code, _, _, k)(s, is_, use_), loaded_at(page, two_code, le_of_leb(4104, 2 ^ 47, Refl()))), crossed_symbols)
     }
 
     // So what `code_there` says isn't true of every file that has the code in it.

@@ -26,12 +26,12 @@ fn Int::Lt(a, b: Int) → Sort { Int::Le(a.succ(), b) }
 fn Int::eq_bool(a, b: Int) → Bool {
     match a {
         OfNat(m) => match b {
-            OfNat(n) => same(m, n),
+            OfNat(n) => Nat::eq_bool(m, n),
             NegSucc(_) => false,
         },
         NegSucc(m) => match b {
             OfNat(_) => false,
-            NegSucc(n) => same(m, n),
+            NegSucc(n) => Nat::eq_bool(m, n),
         },
     }
 }
@@ -39,12 +39,12 @@ fn Int::eq_bool(a, b: Int) → Bool {
 fn Int::le_bool(a, b: Int) → Bool {
     match a {
         OfNat(m) => match b {
-            OfNat(n) => leb(m, n),
+            OfNat(n) => Nat::le_bool(m, n),
             NegSucc(_) => false,
         },
         NegSucc(m) => match b {
             OfNat(_) => true,
-            NegSucc(n) => leb(n, m),
+            NegSucc(n) => Nat::le_bool(n, m),
         },
     }
 }
@@ -71,44 +71,47 @@ namespace Int {
         }
     }
 
-    theorem eq_bool_reflects(a, b: Int): NatReflects::<(a = b)>(eq_bool(a, b)) {
+    theorem eq_bool_reflects(a, b: Int): Reflects((a = b), eq_bool(a, b)) {
         match a {
             OfNat(m) => match b {
-                OfNat(n) => transport_bit(same(m, n), same_reflects(m, n), cong_ofnat(m, n), of_nat_inj(m, n)),
+                OfNat(n) => reflects_iff(Nat::eq_bool(m, n), same_reflects(m, n), cong_ofnat(m, n), of_nat_inj(m, n)),
                 NegSucc(k) =>
-                    negative(λ (h: OfNat(m) = NegSucc(k)) => clash(map_eq(sign_tag, OfNat(m), NegSucc(k), h))),
+                    Reflects::no(λ (h: OfNat(m) = NegSucc(k)) => impossible_ft(map_eq(sign_tag, OfNat(m), NegSucc(k), h))),
             },
             NegSucc(m) => match b {
-                OfNat(n) => negative(λ (h: NegSucc(m) = OfNat(n)) => clash(map_eq(sign_tag, NegSucc(m), OfNat(n), h))),
+                OfNat(n) =>
+                    Reflects::no(λ (h: NegSucc(m) = OfNat(n)) => impossible_ft(map_eq(sign_tag, NegSucc(m), OfNat(n), h))),
                 NegSucc(k) =>
-                    transport_bit(same(m, k), same_reflects(m, k), cong_negsucc(m, k), map_eq(negative_index, NegSucc(m), NegSucc(k))),
+                    reflects_iff(Nat::eq_bool(m, k), same_reflects(m, k), cong_negsucc(m, k), map_eq(negative_index, NegSucc(m), NegSucc(k))),
             },
         }
     }
 
-    theorem eq_of_bool(a, b: Int, h: eq_bool(a, b)): a = b { eq_bool_reflects(a, b).yes(h) }
+    theorem eq_of_bool(a, b: Int, h: eq_bool(a, b)): a = b { eq_bool_reflects(a, b).left(h) }
 
-    theorem ne_of_bool(a, b: Int, h: eq_bool(a, b) = false): a = b → Empty { eq_bool_reflects(a, b).no(h) }
+    theorem ne_of_bool(a, b: Int, h: eq_bool(a, b) = false): a = b → Empty { eq_bool_reflects(a, b).right(h) }
 
-    theorem le_bool_reflects(a, b: Int): NatReflects::<Int::Le(a, b)>(le_bool(a, b)) {
+    theorem le_bool_reflects(a, b: Int): Reflects(Int::Le(a, b), le_bool(a, b)) {
         match a {
             OfNat(m) => match b {
                 OfNat(n) => leb_reflects(m, n),
-                NegSucc(_) => negative(λ (h: Empty) => h),
+                NegSucc(_) => Reflects::no(λ (h: Empty) => h),
             },
             NegSucc(m) => match b {
-                OfNat(_) => positive(Triv),
+                OfNat(_) => Reflects::yes(Triv),
                 NegSucc(k) => leb_reflects(k, m),
             },
         }
     }
 
-    theorem le_of_bool(a, b: Int, h: le_bool(a, b)): Int::Le(a, b) { le_bool_reflects(a, b).yes(h) }
+    theorem le_of_bool(a, b: Int, h: le_bool(a, b)): Int::Le(a, b) { le_bool_reflects(a, b).left(h) }
 
-    theorem not_le_of_bool(a, b: Int, h: le_bool(a, b) = false): Int::Le(a, b) → Empty { le_bool_reflects(a, b).no(h) }
+    theorem not_le_of_bool(a, b: Int, h: le_bool(a, b) = false): Int::Le(a, b) → Empty {
+        le_bool_reflects(a, b).right(h)
+    }
 
     fn le_dec(a, b: Int) → Int::Le(a, b) ∨ (Int::Le(a, b) → Empty) {
-        nat_decide_bit(le_bool(a, b), le_bool_reflects(a, b))
+        dec_of_reflects(le_bool(a, b), le_bool_reflects(a, b))
     }
 
     theorem le_refl_raw(a: Int): Int::Le(a, a) {
@@ -393,7 +396,7 @@ inst fn Int::eq_decide({ x, y: Int }) → Decide<x = y> { DecEq::decides }
 
 inst fn Int::le_decide({ x, y: Int }) → Decide<x <= y> {
     let test := Int::le_bool_reflects(x, y);
-    Decide::mk(Int::le_dec(x, y), Int::le_bool(x, y), ⟨test.yes, test.no⟩)
+    Decide::mk(Int::le_dec(x, y), Int::le_bool(x, y), test)
 }
 
 // ## Euclidean division, shifts, congruences, and extrema
@@ -409,9 +412,9 @@ namespace Int {
 
     // For n = q*d + r and d = p+1, -(n+1) = -(q+1)*d + (p-r).
     // This keeps the remainder nonnegative even at an exact multiple.
-    fn negative_parts(s: std::num::nat::DivMod, p: ℕ) → DivMod { DivMod::mk(NegSucc(quot(s)), OfNat(p - rem(s))) }
+    fn negative_parts(s: Nat::DivMod, p: ℕ) → DivMod { DivMod::mk(NegSucc(s.quot()), OfNat(p - s.rem())) }
 
-    fn divmod_negative(n, p: ℕ) → DivMod { negative_parts(std::num::nat::DivMod::mk(n / Succ(p), n % Succ(p)), p) }
+    fn divmod_negative(n, p: ℕ) → DivMod { negative_parts(Nat::DivMod::mk(n / Succ(p), n % Succ(p)), p) }
 
     fn divmod_positive(a: Int, p: ℕ) → DivMod {
         match a {
@@ -440,14 +443,14 @@ namespace Int {
 
     fn shr(a: Int, k: ℕ) → Int {
         match a {
-            OfNat(n) => OfNat(std::num::nat::shr(n, k)),
-            NegSucc(n) => NegSucc(std::num::nat::shr(n, k)),
+            OfNat(n) => OfNat(Nat::shr(n, k)),
+            NegSucc(n) => NegSucc(Nat::shr(n, k)),
         }
     }
 
-    fn max(a, b: Int) → Int { select(le_bool(a, b), b, a) }
+    fn max(a, b: Int) → Int { Bool::select(le_bool(a, b), b, a) }
 
-    fn min(a, b: Int) → Int { select(le_bool(a, b), a, b) }
+    fn min(a, b: Int) → Int { Bool::select(le_bool(a, b), a, b) }
 }
 
 // `a % b` is never negative, and `b * (a / b) + a % b = a`.
@@ -524,8 +527,8 @@ theorem neg_of_nat_lt_zero(n: ℕ): 0 < n → -OfNat(n) < 0 {
     }
 }
 
-theorem of_nat_sub_of_le(m, n: ℕ, h: m <= n): OfNat(m) - OfNat(n) = -OfNat(sub(n, m)) {
-    have sum: OfNat(m) + OfNat(sub(n, m)) = OfNat(n) := cong_ofnat(m + sub(n, m), n, le_add(m, n, h));
+theorem of_nat_sub_of_le(m, n: ℕ, h: m <= n): OfNat(m) - OfNat(n) = -OfNat(n - m) {
+    have sum: OfNat(m) + OfNat(n - m) = OfNat(n) := cong_ofnat(m + (n - m), n, le_add(m, n, h));
     by ring(sum)
 }
 
@@ -554,21 +557,21 @@ theorem nat_abs_of_sign(b: Bool, m: ℕ): Int::of_sign(b, m).nat_abs() = m {
     }
 }
 
-theorem nat_abs_mul(a, b: Int): (a * b).nat_abs() = mul(a.nat_abs(), b.nat_abs()) {
+theorem nat_abs_mul(a, b: Int): (a * b).nat_abs() = a.nat_abs() * b.nat_abs() {
     match a {
         OfNat(m) => match b {
             OfNat(_) => Refl(),
-            NegSucc(k) => nat_abs_neg_of_nat(mul(m, Succ(k))),
+            NegSucc(k) => nat_abs_neg_of_nat(m * Succ(k)),
         },
         NegSucc(m) => match b {
-            OfNat(n) => nat_abs_neg_of_nat(mul(Succ(m), n)),
+            OfNat(n) => nat_abs_neg_of_nat(Succ(m) * n),
             NegSucc(_) => Refl(),
         },
     }
 }
 
 theorem abs_mul(a, b: Int): (a * b).abs() = a.abs() * b.abs() {
-    cong_ofnat((a * b).nat_abs(), mul(a.nat_abs(), b.nat_abs()), nat_abs_mul(a, b))
+    cong_ofnat((a * b).nat_abs(), a.nat_abs() * b.nat_abs(), nat_abs_mul(a, b))
 }
 
 theorem le_abs(a: Int): a <= a.abs() {
@@ -607,8 +610,8 @@ namespace Int {
 
     theorem of_nat_mul_add(m, n, r: ℕ): OfNat(m) * OfNat(n) + OfNat(r) = OfNat(m * n + r) { Refl() }
 
-    theorem of_nat_pow_add(a, b, c: ℕ): OfNat(pow(a, b + c)) = OfNat(pow(a, b)) * OfNat(pow(a, c)) {
-        cong_ofnat(pow(a, b + c), pow(a, b) * pow(a, c), pow_add(a, b, c))
+    theorem of_nat_pow_add(a, b, c: ℕ): OfNat(a ^ (b + c)) = OfNat(a ^ b) * OfNat(a ^ c) {
+        cong_ofnat(a ^ (b + c), a ^ b * a ^ c, pow_add(a, b, c))
     }
 
     theorem neg_of_nat_succ(n: ℕ): -OfNat(Succ(n)) = NegSucc(n) { Refl() }
@@ -701,50 +704,50 @@ namespace Int {
 }
 
 theorem cancel_den(x, y: Int, k: ℕ): x * OfNat(Succ(k)) = y * OfNat(Succ(k)) → x = y {
-    λ h => Int::mul_cancel_r(x, y, OfNat(Succ(k)), λ z => clash(map_eq(λ n => same(n, 0), Succ(k), 0, Int::of_nat_inj(Succ(k), 0, z))), h)
+    λ h => Int::mul_cancel_r(x, y, OfNat(Succ(k)), λ z => impossible_ft(map_eq(λ n => Nat::eq_bool(n, 0), Succ(k), 0, Int::of_nat_inj(Succ(k), 0, z))), h)
 }
 
 // ## Extremum laws
 
 namespace Int {
     theorem le_max_l(a, b: Int): a <= max(a, b) {
-        selected(le_bool(a, b), le_bool_reflects(a, b), b, a, λ (v: Int) => a <= v, λ (h: a <= b) => h, λ (_: a <= b → Empty) => by linarith)
+        Reflects::select(le_bool(a, b), le_bool_reflects(a, b), b, a, λ (v: Int) => a <= v, λ (h: a <= b) => h, λ (_: a <= b → Empty) => by linarith)
     }
 
     theorem le_max_r(a, b: Int): b <= max(a, b) {
-        selected(le_bool(a, b), le_bool_reflects(a, b), b, a, λ (v: Int) => b <= v, λ (_: a <= b) => by linarith, λ (h: a <= b → Empty) => le_of_not_le(a, b, h))
+        Reflects::select(le_bool(a, b), le_bool_reflects(a, b), b, a, λ (v: Int) => b <= v, λ (_: a <= b) => by linarith, λ (h: a <= b → Empty) => le_of_not_le(a, b, h))
     }
 
     theorem min_le_l(a, b: Int): min(a, b) <= a {
-        selected(le_bool(a, b), le_bool_reflects(a, b), a, b, λ (v: Int) => v <= a, λ (_: a <= b) => by linarith, λ (h: a <= b → Empty) => le_of_not_le(a, b, h))
+        Reflects::select(le_bool(a, b), le_bool_reflects(a, b), a, b, λ (v: Int) => v <= a, λ (_: a <= b) => by linarith, λ (h: a <= b → Empty) => le_of_not_le(a, b, h))
     }
 
     theorem min_le_r(a, b: Int): min(a, b) <= b {
-        selected(le_bool(a, b), le_bool_reflects(a, b), a, b, λ (v: Int) => v <= b, λ (h: a <= b) => h, λ (_: a <= b → Empty) => by linarith)
+        Reflects::select(le_bool(a, b), le_bool_reflects(a, b), a, b, λ (v: Int) => v <= b, λ (h: a <= b) => h, λ (_: a <= b → Empty) => by linarith)
     }
 
     theorem max_le(a, b, c: Int, p: a <= c, q: b <= c): max(a, b) <= c {
-        selected(le_bool(a, b), le_bool_reflects(a, b), b, a, λ (v: Int) => v <= c, λ (_: a <= b) => q, λ (_: a <= b → Empty) => p)
+        Reflects::select(le_bool(a, b), le_bool_reflects(a, b), b, a, λ (v: Int) => v <= c, λ (_: a <= b) => q, λ (_: a <= b → Empty) => p)
     }
 
     theorem le_min(a, b, c: Int, p: c <= a, q: c <= b): c <= min(a, b) {
-        selected(le_bool(a, b), le_bool_reflects(a, b), a, b, λ (v: Int) => c <= v, λ (_: a <= b) => p, λ (_: a <= b → Empty) => q)
+        Reflects::select(le_bool(a, b), le_bool_reflects(a, b), a, b, λ (v: Int) => c <= v, λ (_: a <= b) => p, λ (_: a <= b → Empty) => q)
     }
 
     theorem max_eq_l(a, b: Int, p: b <= a): max(a, b) = a {
-        selected(le_bool(a, b), le_bool_reflects(a, b), b, a, λ (v: Int) => v = a, λ (h: a <= b) => le_antisym_raw(b, a, p, h), λ (_: a <= b → Empty) => Refl(a))
+        Reflects::select(le_bool(a, b), le_bool_reflects(a, b), b, a, λ (v: Int) => v = a, λ (h: a <= b) => le_antisym_raw(b, a, p, h), λ (_: a <= b → Empty) => Refl(a))
     }
 
     theorem min_eq_r(a, b: Int, p: b <= a): min(a, b) = b {
-        selected(le_bool(a, b), le_bool_reflects(a, b), a, b, λ (v: Int) => v = b, λ (h: a <= b) => le_antisym_raw(a, b, h, p), λ (_: a <= b → Empty) => Refl(b))
+        Reflects::select(le_bool(a, b), le_bool_reflects(a, b), a, b, λ (v: Int) => v = b, λ (h: a <= b) => le_antisym_raw(a, b, h, p), λ (_: a <= b → Empty) => Refl(b))
     }
 
     theorem max_eq_r(a, b: Int, p: a <= b): max(a, b) = b {
-        selected(le_bool(a, b), le_bool_reflects(a, b), b, a, λ (v: Int) => v = b, λ (_: a <= b) => Refl(b), λ (h: a <= b → Empty) => ElimEmpty(λ (e: Empty) => a = b, h(p)))
+        Reflects::select(le_bool(a, b), le_bool_reflects(a, b), b, a, λ (v: Int) => v = b, λ (_: a <= b) => Refl(b), λ (h: a <= b → Empty) => ElimEmpty(λ (e: Empty) => a = b, h(p)))
     }
 
     theorem min_eq_l(a, b: Int, p: a <= b): min(a, b) = a {
-        selected(le_bool(a, b), le_bool_reflects(a, b), a, b, λ (v: Int) => v = a, λ (_: a <= b) => Refl(a), λ (h: a <= b → Empty) => ElimEmpty(λ (e: Empty) => b = a, h(p)))
+        Reflects::select(le_bool(a, b), le_bool_reflects(a, b), a, b, λ (v: Int) => v = a, λ (_: a <= b) => Refl(a), λ (h: a <= b → Empty) => ElimEmpty(λ (e: Empty) => b = a, h(p)))
     }
 }
 
@@ -774,15 +777,15 @@ namespace Int {
         goal
     }
 
-    theorem negative_spec(n, p: ℕ, s: std::num::nat::DivMod, h: Spec(n, Succ(p), s)):
+    theorem negative_spec(n, p: ℕ, s: Nat::DivMod, h: Nat::DivMod::Spec(n, Succ(p), s)):
         DivModEquation(NegSucc(n), OfNat(Succ(p)), negative_parts(s, p))
     {
-        have eq: quot(s) * Succ(p) + rem(s) = n := h.left;
-        negate_complement(quot(s), Succ(p), Succ(rem(s)), Succ(n), (by omega: quot(s) * Succ(p) + Succ(rem(s)) = Succ(n)), spec_bound(n, Succ(p), s, h, nat_lift_le(0, p, nonneg(p))))
+        have eq: s.quot() * Succ(p) + s.rem() = n := h.left;
+        negate_complement(s.quot(), Succ(p), Succ(s.rem()), Succ(n), (by omega: s.quot() * Succ(p) + Succ(s.rem()) = Succ(n)), spec_bound(n, Succ(p), s, h, nat_lift_le(0, p, nonneg(p))))
     }
 
     theorem divmod_negative_reconstruct(n, p: ℕ): DivModEquation(NegSucc(n), OfNat(Succ(p)), divmod_negative(n, p)) {
-        negative_spec(n, p, std::num::nat::DivMod::mk(n / Succ(p), n % Succ(p)), divmod_spec(n, Succ(p)))
+        negative_spec(n, p, Nat::DivMod::mk(n / Succ(p), n % Succ(p)), divmod_spec(n, Succ(p)))
     }
 
     theorem divmod_positive_reconstruct(a: Int, p: ℕ): DivModEquation(a, OfNat(Succ(p)), divmod_positive(a, p)) {
@@ -887,10 +890,10 @@ namespace Int {
         observed_bounds(a, b, q, r, ne, h).right
     }
 
-    theorem shr_mul_le(a: Int, k: ℕ): a.shr(k) * OfNat(pow(2, k)) <= a {
+    theorem shr_mul_le(a: Int, k: ℕ): a.shr(k) * OfNat(2 ^ k) <= a {
         match a {
             OfNat(n) => std::num::nat::shr_mul_le(k, n),
-            NegSucc(n) => neg_of_nat_le_negsucc(Succ(std::num::nat::shr(n, k)) * pow(2, k), n, lt_succ_shr_mul(k, n)),
+            NegSucc(n) => neg_of_nat_le_negsucc(Succ(Nat::shr(n, k)) * 2 ^ k, n, lt_succ_shr_mul(k, n)),
         }
     }
 
@@ -920,20 +923,20 @@ namespace Int {
         modeq_trans(m, a * c, b * c, b * d, modeq_mul_r(m, a, b, c, h), modeq_mul_l(m, c, d, b, g))
     }
 
-    theorem remainder_modeq(m, a, r: ℕ, h: std::num::nat::mod(a, m) = r): ModEq(m, OfNat(a), OfNat(r)) {
-        have parts: OfNat(std::num::nat::div(a, m)) * OfNat(m) + OfNat(r) = OfNat(a) := {
+    theorem remainder_modeq(m, a, r: ℕ, h: a % m = r): ModEq(m, OfNat(a), OfNat(r)) {
+        have parts: OfNat(a / m) * OfNat(m) + OfNat(r) = OfNat(a) := {
             rw(-h);
-            cong_ofnat(std::num::nat::div(a, m) * m + std::num::nat::mod(a, m), a, std::num::nat::div_mul_add_mod(a, m))
+            cong_ofnat(a / m * m + a % m, a, std::num::nat::div_mul_add_mod(a, m))
         };
-        Congruent::mk(OfNat(std::num::nat::div(a, m)), by ring(parts))
+        Congruent::mk(OfNat(a / m), by ring(parts))
     }
 
-    theorem modeq_of_nat(m, a, b: ℕ, h: std::num::nat::ModEq(m, a, b)): ModEq(m, OfNat(a), OfNat(b)) {
-        modeq_trans(m, OfNat(a), OfNat(std::num::nat::mod(b, m)), OfNat(b), remainder_modeq(m, a, std::num::nat::mod(b, m), h), modeq_symm(m, OfNat(b), OfNat(std::num::nat::mod(b, m)), remainder_modeq(m, b, std::num::nat::mod(b, m), Refl())))
+    theorem modeq_of_nat(m, a, b: ℕ, h: Nat::ModEq(m, a, b)): ModEq(m, OfNat(a), OfNat(b)) {
+        modeq_trans(m, OfNat(a), OfNat(b % m), OfNat(b), remainder_modeq(m, a, b % m, h), modeq_symm(m, OfNat(b), OfNat(b % m), remainder_modeq(m, b, b % m, Refl())))
     }
 }
 
-theorem of_sign_mul_add(sa, sd: Bool, q, d, r, a: ℕ, h: mul(q, d) + r = a):
+theorem of_sign_mul_add(sa, sd: Bool, q, d, r, a: ℕ, h: q * d + r = a):
     Int::of_sign(sa, a) = Int::of_sign(sa.xor(sd), q) * Int::of_sign(sd, d) + Int::of_sign(sa, r)
 {
     have sum: OfNat(q) * OfNat(d) + OfNat(r) = OfNat(a) := cong_ofnat(q * d + r, a, h);

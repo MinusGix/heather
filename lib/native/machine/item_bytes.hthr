@@ -7,7 +7,7 @@ import std::core;
 import std::core::loop;
 import std::word;
 import std::num::nat;
-import std::num::nat::{ div, mod, mul };
+import std::num::nat::{ div, mod };
 import std::data::bitvec::core;
 import std::data::bitvec::bits;
 import x86::Base::Bits;
@@ -36,7 +36,7 @@ namespace Native {
         small: b < 8,
     }
 
-    theorem eight_of(q, b: ℕ): mul(q, 8) + b = 8 * q + b { by omega }
+    theorem eight_of(q, b: ℕ): q * 8 + b = 8 * q + b { by omega }
 
     theorem byte_low(q, b, n: ℕ, low: 8 * q + b < 8 * n): q < n { by omega }
 
@@ -50,10 +50,10 @@ namespace Native {
     }
 
     fn in_byte(w: Width, t: ℕ, low: t < bits(w)) → InByte(w, t) {
-        have whole: t = 8 * div(t, 8) + mod(t, 8) := Eq::trans(div_mul_add_mod(t, 8), eight_of(div(t, 8), mod(t, 8)));
-        have less: 8 * div(t, 8) + mod(t, 8) < 8 * bytes_of(w) :=
+        have whole: t = 8 * (t / 8) + t % 8 := Eq::trans(div_mul_add_mod(t, 8), eight_of(t / 8, t % 8));
+        have less: 8 * (t / 8) + t % 8 < 8 * bytes_of(w) :=
             eq_subst_r(λ (t: ℕ) => t < 8 * bytes_of(w), whole, eq_subst_r(λ (n: ℕ) => t < n, eight_bits(w), low));
-        InByte::mk(div(t, 8), mod(t, 8), whole, byte_low(_, _, _, less), mod_lt(t, 8, le_of_leb(1, 8, Refl())))
+        InByte::mk(t / 8, t % 8, whole, byte_low(_, _, _, less), mod_lt(t, 8, le_of_leb(1, 8, Refl())))
     }
 
     theorem byte_number(a, q, b: ℕ): 8 * a + (8 * q + b) = 8 * (a + q) + b { by omega }
@@ -118,7 +118,7 @@ namespace Native {
         is_: i = Owning::InHeap::below(w, k).to_nat() + t,
     }
 
-    theorem item_number(i, n, c: ℕ, some: 0 < n, low: i < c * n): div(i, n) < c {
+    theorem item_number(i, n, c: ℕ, some: 0 < n, low: i < c * n): i / n < c {
         div_lt_of_lt_mul(i, n, c, eq_subst_l(λ (m: ℕ) => i < m, mul_comm(c, n), low))
     }
 
@@ -131,14 +131,14 @@ namespace Native {
         some: 0 < bits(w),
         low: i < 64,
     ) → InItem(w, i) {
-        let q := div(i, bits(w));
+        let q := i / bits(w);
         have less: q < Succ(last) :=
             item_number(i, bits(w), Succ(last), some, eq_subst_l(λ (n: ℕ) => i < n, all.symm, low));
-        have small: q < pow(2, 64) := lt_trans(q, 8, pow(2, 64), by omega, le_of_leb(9, pow(2, 64), Refl()));
+        have small: q < 2 ^ 64 := lt_trans(q, 8, 2 ^ 64, by omega, le_of_leb(9, 2 ^ 64, Refl()));
         have number: (BitVec::of_nat(q): u64).to_nat() = q := BitVec::to_nat_of_nat(64, q, small);
         have there: (BitVec::of_nat(q): u64) <= Owning::InHeap::last_in(w) := by omega;
         have ⟨begins, _⟩ := Owning::InHeap::below_is(w, BitVec::of_nat(q), there);
-        InItem::mk(BitVec::of_nat(q), mod(i, bits(w)), there, mod_lt(i, bits(w), some), div_mul_add_mod(i, bits(w)).symm.trans(map_eq(λ (a: ℕ) => a + mod(i, bits(w)), _, _, begins.trans(map_eq(λ (k: ℕ) => k * bits(w), _, _, number)).symm)))
+        InItem::mk(BitVec::of_nat(q), i % bits(w), there, mod_lt(i, bits(w), some), div_mul_add_mod(i, bits(w)).symm.trans(map_eq(λ (a: ℕ) => a + i % bits(w), _, _, begins.trans(map_eq(λ (k: ℕ) => k * bits(w), _, _, number)).symm)))
     }
 
     fn in_item(w: Width, i: ℕ, low: i < 64) → InItem(w, i) {
@@ -165,12 +165,12 @@ namespace Native {
 
     // ## The store
 
-    theorem few_bytes_of(w: Width): bytes_of(w) <= pow(2, 64) {
+    theorem few_bytes_of(w: Width): bytes_of(w) <= 2 ^ 64 {
         match w {
-            w8 => le_of_leb(1, pow(2, 64), Refl()),
-            w16 => le_of_leb(2, pow(2, 64), Refl()),
-            w32 => le_of_leb(4, pow(2, 64), Refl()),
-            w64 => le_of_leb(8, pow(2, 64), Refl()),
+            w8 => le_of_leb(1, 2 ^ 64, Refl()),
+            w16 => le_of_leb(2, 2 ^ 64, Refl()),
+            w32 => le_of_leb(4, 2 ^ 64, Refl()),
+            w64 => le_of_leb(8, 2 ^ 64, Refl()),
         }
     }
 
@@ -196,8 +196,8 @@ namespace Native {
         }
     }
 
-    theorem small_place(n, k, all: ℕ, fits: n * k + n <= 8): n * k + n < pow(2, 64) {
-        lt_of_le_lt(_, _, _, fits, le_of_leb(9, pow(2, 64), Refl()))
+    theorem small_place(n, k, all: ℕ, fits: n * k + n <= 8): n * k + n < 2 ^ 64 {
+        lt_of_le_lt(_, _, _, fits, le_of_leb(9, 2 ^ 64, Refl()))
     }
 
     // Two items of a word have no byte in common.
@@ -210,9 +210,9 @@ namespace Native {
         Range::mk(item_place(w, la, k.to_nat()), bytes_of(w)).Apart(Range::mk(item_place(w, la, j.to_nat()), bytes_of(w)))
     {
         λ a in_k in_j => {
-            have fits_j: bytes_of(w) * j.to_nat() + bytes_of(w) < pow(2, 64) :=
+            have fits_j: bytes_of(w) * j.to_nat() + bytes_of(w) < 2 ^ 64 :=
                 small_place(_, _, 8, wide_enough(w, j, low_j));
-            have fits_k: bytes_of(w) * k.to_nat() + bytes_of(w) < pow(2, 64) :=
+            have fits_k: bytes_of(w) * k.to_nat() + bytes_of(w) < 2 ^ 64 :=
                 small_place(_, _, 8, wide_enough(w, k, low_k));
             let ⟨j_low, j_high⟩ := Offsets::offset_in(a, la, bytes_of(w) * j.to_nat(), bytes_of(w), fits_j, in_j);
             let ⟨k_low, k_high⟩ := Offsets::offset_in(a, la, bytes_of(w) * k.to_nat(), bytes_of(w), fits_k, in_k);

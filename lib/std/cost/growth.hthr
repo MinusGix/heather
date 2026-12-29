@@ -333,8 +333,8 @@ namespace OrderedRing<K: OrderedRing> {
         })
     }
 
-    theorem of_nat_fact(n: ℕ): K.of_nat(fact(Succ(n))) ≈ K.of_nat(Succ(n)) * K.of_nat(fact(n)) {
-        K.of_nat_mul(Succ(n), fact(n))
+    theorem of_nat_fact(n: ℕ): K.of_nat(Nat::fact(Succ(n))) ≈ K.of_nat(Succ(n)) * K.of_nat(Nat::fact(n)) {
+        K.of_nat_mul(Succ(n), Nat::fact(n))
     }
 
     theorem succ_pow_le(n, k: ℕ):
@@ -348,12 +348,12 @@ namespace OrderedRing<K: OrderedRing> {
     }
 
     // `n ^ 2 <= 8 * 2 ^ n`, `n ^ 3 <= 48 * 2 ^ n`, and so on, for every `n`.
-    theorem pow_le_two_pow(k, n: ℕ): K.of_nat(n) ^ k <= K.of_nat(fact(k)) * 2 ^ k * 2 ^ n {
+    theorem pow_le_two_pow(k, n: ℕ): K.of_nat(n) ^ k <= K.of_nat(Nat::fact(k)) * 2 ^ k * 2 ^ n {
         match k generalizing (n) {
             0 => by linarith(K.of_nat_le(Nat::two_pow_pos(n)), K.of_nat_pow(2, n)),
             j + 1 with (ih) => match n {
                 0 =>
-                    by linarith(K.mul_nonneg(K.of_nat_nonneg(fact(Succ(j))), K.pow_nonneg(K.le_of_lt(K.two_pos), Succ(j)))),
+                    by linarith(K.mul_nonneg(K.of_nat_nonneg(Nat::fact(Succ(j))), K.pow_nonneg(K.le_of_lt(K.two_pos), Succ(j)))),
                 m + 1 with (before) =>
                     by linarith(before, succ_pow_le(m, j), K.mul_le(ih(Succ(m)), K.of_nat_nonneg(Succ(j))), K.mul_congr(of_nat_fact(j), K.refl(2 ^ j * 2 ^ m))),
             },
@@ -361,32 +361,32 @@ namespace OrderedRing<K: OrderedRing> {
     }
 
     fn pow_below_two_pow(k: ℕ) → LittleO(λ n => K.of_nat(n) ^ k, λ n => (2: K) ^ n) {
-        LittleO::of_times_n(fact(Succ(k)) * 2 ^ Succ(k), mul_pos(_, _, fact_pos(Succ(k)), Nat::two_pow_pos(Succ(k))), λ n => K.pow_nonneg(K.of_nat_nonneg(n), k), λ n => {
+        LittleO::of_times_n(Nat::fact(Succ(k)) * 2 ^ Succ(k), mul_pos(_, _, fact_pos(Succ(k)), Nat::two_pow_pos(Succ(k))), λ n => K.pow_nonneg(K.of_nat_nonneg(n), k), λ n => {
             let factor :=
-                K.trans(K.of_nat_mul(fact(Succ(k)), 2 ^ Succ(k)), K.mul_congr(K.refl(_), K.of_nat_pow(2, Succ(k))));
+                K.trans(K.of_nat_mul(Nat::fact(Succ(k)), 2 ^ Succ(k)), K.mul_congr(K.refl(_), K.of_nat_pow(2, Succ(k))));
             by linarith(pow_le_two_pow(Succ(k), n), K.mul_congr(factor, K.refl(2 ^ n)))
         })
     }
 
-    theorem two_pow_le_fact(n: ℕ): 2 ^ n <= 2 * K.of_nat(fact(n)) {
+    theorem two_pow_le_fact(n: ℕ): 2 ^ n <= 2 * K.of_nat(Nat::fact(n)) {
         match n {
             0 => by linarith,
             m + 1 with (ih) => match m {
                 0 => by linarith,
                 j + 1 =>
-                    by linarith(ih, K.mul_nonneg(K.of_nat_nonneg(j), K.of_nat_nonneg(fact(Succ(j)))), of_nat_fact(Succ(j))),
+                    by linarith(ih, K.mul_nonneg(K.of_nat_nonneg(j), K.of_nat_nonneg(Nat::fact(Succ(j)))), of_nat_fact(Succ(j))),
             },
         }
     }
 
-    fn two_pow_below_fact() → LittleO(λ n => (2: K) ^ n, λ n => K.of_nat(fact(n))) {
+    fn two_pow_below_fact() → LittleO(λ n => (2: K) ^ n, λ n => K.of_nat(Nat::fact(n))) {
         LittleO::of_times_n(4, by omega, λ n => K.pow_nonneg(K.le_of_lt(K.two_pos), n), λ n => match n {
             0 => by linarith,
             m + 1 => by linarith(K.mul_le(two_pow_le_fact(m), K.of_nat_nonneg(Succ(m))), of_nat_fact(m)),
         })
     }
 
-    theorem fact_le_pow(n: ℕ): K.of_nat(fact(n)) <= K.of_nat(n) ^ n {
+    theorem fact_le_pow(n: ℕ): K.of_nat(Nat::fact(n)) <= K.of_nat(n) ^ n {
         match n {
             0 => by linarith,
             m + 1 with (ih) => {

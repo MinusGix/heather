@@ -661,22 +661,22 @@ theorem all_granted_no_refused_doublings(
 
 // # Growth potential: pieces beyond 62 require doubling-bounded frontier refusals
 
-theorem mul_pow_two_succ(x, k: ℕ): x * pow(2, Succ(k)) = (2 * x) * pow(2, k) {
-    mul_assoc(x, pow(2, k), 2).symm.trans(mul_comm(x * pow(2, k), 2).trans(mul_assoc(2, x, pow(2, k)).symm))
+theorem mul_pow_two_succ(x, k: ℕ): x * 2 ^ Succ(k) = (2 * x) * 2 ^ k {
+    mul_assoc(x, 2 ^ k, 2).symm.trans(mul_comm(x * 2 ^ k, 2).trans(mul_assoc(2, x, 2 ^ k).symm))
 }
 
 // Doubling/halving potential for `Growing`: every piece beyond `k1 + k2 <= 62` must be backed by
 // a refused doubling-bounded frontier `mmap` request counted in `d`.
 inductive GrowthBound(long, pieces, d: ℕ): Sort {
     // Doubling phase (`P <= 2^32`): `k1 <= 30` normal pieces, each at least doubling `long` from `>= 16` pages.
-    doubling(k1: ℕ, low: k1 <= 30, count: pieces <= k1 + d, size: k1 = 0 ∨ 512 * pow(2, k1 + 3) <= long),
+    doubling(k1: ℕ, low: k1 <= 30, count: pieces <= k1 + d, size: k1 = 0 ∨ 512 * 2 ^ (k1 + 3) <= long),
     // Halving-remainder phase (`P > 2^32`): `k1 <= 30` doubling pieces + `k2 <= 32` remainder-halving pieces.
     halving(
         k1, k2: ℕ,
         low1: k1 <= 30,
         low2: k2 <= 32,
         count: pieces <= k1 + k2 + d,
-        rem: (Space::most - long) * pow(2, k2) < 512 * pow(2, 32),
+        rem: (Space::most - long) * 2 ^ k2 < 512 * 2 ^ 32,
     ),
 }
 
@@ -697,7 +697,7 @@ theorem GrowthBound::mono(
         }),
         halving(k1, k2, low1, low2, count, rem) => {
             have shrink: Space::most - long' <= Space::most - long := by omega;
-            have scaled := mul_le_mono_r(pow(2, k2), Space::most - long', Space::most - long, shrink);
+            have scaled := mul_le_mono_r(2 ^ k2, Space::most - long', Space::most - long, shrink);
             GrowthBound::halving(k1, k2, low1, low2, by omega, by omega)
         },
     }
@@ -715,7 +715,7 @@ theorem GrowthBound::refused_step(
         }),
         halving(k1, k2, low1, low2, count, rem) => {
             have shrink: Space::most - long' <= Space::most - long := by omega;
-            have scaled := mul_le_mono_r(pow(2, k2), Space::most - long', Space::most - long, shrink);
+            have scaled := mul_le_mono_r(2 ^ k2, Space::most - long', Space::most - long, shrink);
             GrowthBound::halving(k1, k2, low1, low2, by omega, by omega)
         },
     }
@@ -734,9 +734,9 @@ theorem GrowthBound::normal_step(
     let M := most_pages.to_nat();
     have m_val: M = 0x2_0000_0000 := Refl();
     have most_val: Space::most = 0x400_0000_0000 := Refl();
-    have p32: pow(2, 32) = 0x1_0000_0000 := Refl();
-    have p33: pow(2, 33) = 0x2_0000_0000 := Refl();
-    have p4: pow(2, 4) = 16 := Refl();
+    have p32: 2 ^ 32 = 0x1_0000_0000 := Refl();
+    have p33: 2 ^ 33 = 0x2_0000_0000 := Refl();
+    have p4: 2 ^ 4 = 16 := Refl();
     match gb {
         doubling(k1, low, cnt, size) => {
             if half: 2 * P <= M {
@@ -748,17 +748,17 @@ theorem GrowthBound::normal_step(
                         have k1_is: Succ(k1) = 1 := by omega;
                         GrowthBound::doubling(Succ(k1), by omega, by omega, Inr({
                             rw(k1_is);
-                            have p4_eq: pow(2, 1 + 3) = 16 := Refl();
+                            have p4_eq: 2 ^ (1 + 3) = 16 := Refl();
                             by omega
                         }))
                     },
                     Inr(big) => {
                         if at30: k1 = 30 {
                             rw(at30) in big;
-                            have p30: pow(2, 30 + 3) = 0x2_0000_0000 := Refl();
+                            have p30: 2 ^ (30 + 3) = 0x2_0000_0000 := Refl();
                             false_elim(by omega)
                         } else {
-                            have step_p: pow(2, Succ(k1) + 3) = pow(2, k1 + 3) + pow(2, k1 + 3) := {
+                            have step_p: 2 ^ (Succ(k1) + 3) = 2 ^ (k1 + 3) + 2 ^ (k1 + 3) := {
                                 have idx: Succ(k1) + 3 = Succ(k1 + 3) := by omega;
                                 rw(idx);
                                 pow_two_succ_add(k1 + 3)
@@ -769,14 +769,14 @@ theorem GrowthBound::normal_step(
                 }
             } else {
                 have big_c := step_halve(by omega);
-                have p1: pow(2, 1) = 2 := Refl();
+                have p1: 2 ^ 1 = 2 := Refl();
                 GrowthBound::halving(k1, 1, low, by omega, by omega, by omega)
             }
         },
         halving(k1, k2, low1, low2, cnt, rem) => {
-            have ppos: 1 <= pow(2, k2) := pow_two_pos(k2);
-            have one_mul: Space::most - long <= (Space::most - long) * pow(2, k2) := {
-                have m := mul_le_mono_l(Space::most - long, 1, pow(2, k2), ppos);
+            have ppos: 1 <= 2 ^ k2 := pow_two_pos(k2);
+            have one_mul: Space::most - long <= (Space::most - long) * 2 ^ k2 := {
+                have m := mul_le_mono_l(Space::most - long, 1, 2 ^ k2, ppos);
                 have u: (Space::most - long) * 1 = Space::most - long := by omega;
                 by omega
             };
@@ -788,7 +788,7 @@ theorem GrowthBound::normal_step(
             } else {
                 have shrink: 2 * (Space::most - (long + 512 * count)) <= Space::most - long := by omega;
                 have scaled :=
-                    mul_le_mono_r(pow(2, k2), 2 * (Space::most - (long + 512 * count)), Space::most - long, shrink);
+                    mul_le_mono_r(2 ^ k2, 2 * (Space::most - (long + 512 * count)), Space::most - long, shrink);
                 have next_eq := mul_pow_two_succ(Space::most - (long + 512 * count), k2);
                 GrowthBound::halving(k1, Succ(k2), low1, by omega, by omega, by omega)
             }

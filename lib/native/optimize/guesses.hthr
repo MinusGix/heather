@@ -30,15 +30,15 @@ namespace Native::Optimize {
     fn same_source(a, b: Source) → Bool {
         match a {
             carried(m) => match b {
-                carried(n) => same(m, n),
+                carried(n) => Nat::eq_bool(m, n),
                 _ => false,
             },
             before(m) => match b {
-                before(n) => same(m, n),
+                before(n) => Nat::eq_bool(m, n),
                 _ => false,
             },
             constant(m) => match b {
-                constant(n) => same(m, n),
+                constant(n) => Nat::eq_bool(m, n),
                 _ => false,
             },
         }
@@ -52,7 +52,7 @@ namespace Native::Optimize {
     }
 
     fn same_candidate(x, y: Candidate) → Bool {
-        same(op_number(Op::compare(x.k, x.w)), op_number(Op::compare(y.k, y.w))) && (same_source(x.a, y.a) && same_source(x.b, y.b))
+        Nat::eq_bool(op_number(Op::compare(x.k, x.w)), op_number(Op::compare(y.k, y.w))) && (same_source(x.a, y.a) && same_source(x.b, y.b))
     }
 
     fn has_candidate(xs: List<Candidate>, y: Candidate) → Bool {
@@ -72,9 +72,9 @@ namespace Native::Optimize {
     // ## Finding them
 
     fn source_at(base: ℕ, inside: Table<Option<Source>>, n: ℕ) → Option<Source> {
-        match leb(Succ(n), base) {
+        match Nat::le_bool(Succ(n), base) {
             true => Some(Source::before(n)),
-            false => match inside.get(sub(n, base)) {
+            false => match inside.get(n - base) {
                 None => None,
                 Some(s) => s,
             },

@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -64,7 +64,7 @@ namespace Places {
             reg(r) => {
                 rw(Holds, set) in h;
                 rw(is_reg);
-                match same(r, d) {
+                match Nat::eq_bool(r, d) {
                     true => h,
                     false => h,
                 }
@@ -81,7 +81,7 @@ namespace Places {
             reg(r) => {
                 rw(Spot, set) in h;
                 rw(is_reg);
-                match same(r, d) {
+                match Nat::eq_bool(r, d) {
                     true => h,
                     false => h,
                 }
@@ -170,7 +170,7 @@ namespace Places {
                 w.state.same_,
                 w.state.roots,
                 w.state.still,
-                λ r => match e: same(r, d) {
+                λ r => match e: Nat::eq_bool(r, d) {
                     true => {
                         have eq: set(s.regs, d, v)(r) = v := side_true(_, _, _, e);
                         rw(eq);
@@ -182,7 +182,7 @@ namespace Places {
                         w.state.sits(r)
                     },
                 },
-                λ r n => match e: same(r, d) {
+                λ r n => match e: Nat::eq_bool(r, d) {
                     true => {
                         have eq: set(s.regs, d, v)(r) = v := side_true(_, _, _, e);
                         have eqm: set(m.regs, d, x)(r) = x := side_true(_, _, _, e);
@@ -198,7 +198,7 @@ namespace Places {
                 },
             ),
             OwnershipFacts::mk(
-                λ r => match e: same(r, d) {
+                λ r => match e: Nat::eq_bool(r, d) {
                     true => {
                         have eq: set(s.regs, d, v)(r) = v := side_true(_, _, _, e);
                         have eqm: set(m.regs, d, x)(r) = x := side_true(_, _, _, e);
@@ -221,7 +221,7 @@ namespace Places {
                 λ x p h => match x {
                     reg(r) => {
                         rw(Holds, set) in h;
-                        match e: same(r, d) {
+                        match e: Nat::eq_bool(r, d) {
                             true => {
                                 have eqf: with_reg(f, d, u, row, col, src).not_from(Name::reg(r)) = src :=
                                     cong_fn(λ (b: Bool) (z: Source) => Bool::select(b, src(z), f.not_from(Name::reg(r), z)), e);
@@ -238,7 +238,7 @@ namespace Places {
                     },
                     root(j) => w.facts.born(Name::root(j), p, h),
                 },
-                λ r => match e: same(r, d) {
+                λ r => match e: Nat::eq_bool(r, d) {
                     true => {
                         have eq: set(s.regs, d, v)(r) = v := side_true(_, _, _, e);
                         have equ: with_reg(f, d, u, row, col, src).use_(Name::reg(r)) = u := side_true(_, _, _, e);
@@ -390,10 +390,10 @@ namespace Places {
             λ y q g => match y {
                 root(i) => {
                     rw(g);
-                    match e: same(i, j) {
+                    match e: Nat::eq_bool(i, j) {
                         true => { rw(same_sound(i, j, e)); not_below_self([j]) },
                         false => singles(j, i, λ eq => {
-                            have h: same(j, j) = false := by rw(eq, e);
+                            have h: Nat::eq_bool(j, j) = false := by rw(eq, e);
                             impossible_tf(same_self(j).symm.trans(h))
                         }),
                     }
@@ -447,7 +447,7 @@ namespace Places {
         }
     }
 
-    theorem same_eq(a, b: ℕ, h: same(a, b)): a = b { same_sound(a, b, h) }
+    theorem same_eq(a, b: ℕ, h: Nat::eq_bool(a, b)): a = b { same_sound(a, b, h) }
 
     theorem not_below(k: Know, p, q: Path): ! is_nothing(k) = true → Fact(k, p, q) → ¬Below(p, q) {
         match k {
@@ -499,7 +499,7 @@ namespace Places {
     ): p = [i] {
         let ⟨near, others⟩ := Bool::and_true_split(h);
         let ⟨j, low, under⟩ := under_root(w.lies, p, there);
-        match Bool::or_true_split(every_one(k, λ j => same(j, i) || not_in(f, a, j), others, j, low)) {
+        match Bool::or_true_split(every_one(k, λ j => Nat::eq_bool(j, i) || not_in(f, a, j), others, j, low)) {
             Inl(e) =>
                 at_or_below(
                     p,

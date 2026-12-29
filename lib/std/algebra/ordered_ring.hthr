@@ -71,7 +71,7 @@ namespace OrderedRing<K: OrderedRing> {
     }
 
     theorem le_mul_of_of_nat({ k, m, n: ℕ }, h: K.of_nat(k) <= K.of_nat(m) * K.of_nat(n)): k <= m * n {
-        let bound: k <= mul(m, n) := K.le_of_of_nat(by linarith(h, K.of_nat_mul(m, n)));
+        let bound: k <= m * n := K.le_of_of_nat(by linarith(h, K.of_nat_mul(m, n)));
         by omega
     }
 

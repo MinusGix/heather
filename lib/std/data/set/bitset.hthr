@@ -12,9 +12,9 @@ fn data_decide_true(b: Bool) → b = true ∨ ((b = true) → Empty) {
 }
 
 fn nat_dec(a, b: ℕ) → a = b ∨ ((a = b) → Empty) {
-    match data_decide_true(same(a, b)) {
+    match data_decide_true(Nat::eq_bool(a, b)) {
         Inl(h) => Inl(same_sound(a, b, h)),
-        Inr(h) => Inr(λ (p: a = b) => h(J(λ (v: ℕ, e: a = v) => same(a, v), same_self(a), p))),
+        Inr(h) => Inr(λ (p: a = b) => h(J(λ (v: ℕ, e: a = v) => Nat::eq_bool(a, v), same_self(a), p))),
     }
 }
 

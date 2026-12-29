@@ -38,12 +38,12 @@ fn order_category<A>(r: A → A → Sort, p: Relation::Preorder<A>(r)) → Categ
 fn finite_discrete(n: ℕ) → Category.[0] { discrete(DataFin(n)) }
 
 namespace NatCat {
-    fn category() → Category.[0] { order_category(Le, Relation::LinearOrder::nat.partial.pre) }
+    fn category() → Category.[0] { order_category(λ (a, b: ℕ) => a <= b, Relation::LinearOrder::nat.partial.pre) }
 
     fn setoid() → HSetoid { HSetoid::mk(ℕ, λ x y => x = y, λ x => Refl(), sym<ℕ>, trans<ℕ>) }
 
     fn delooping() → Category.[0] {
-        monoid_cat(setoid(), 0, add, λ x y z t h k => cong_args(add, h, k), add_left_zero, plus_zero_right, add_assoc)
+        monoid_cat(setoid(), 0, λ (u, v: ℕ) => u + v, λ x y z t h k => cong_args(λ (u, v: ℕ) => u + v, h, k), add_left_zero, plus_zero_right, add_assoc)
     }
 
     theorem comp_example(): delooping().comp(Triv, Triv, Triv, 2, 3) = 5 { Refl() }

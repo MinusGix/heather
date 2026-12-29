@@ -60,9 +60,9 @@ inductive Need {
 namespace Need {
     fn Met(own: Rights, n: Need) → Sort {
         match n {
-            reads(la, bytes) => (j: ℕ) → Lt(j, bytes) → own.Readable(la + bv(j, 64)),
-            writes(la, bytes) => (j: ℕ) → Lt(j, bytes) → own.writes(la + bv(j, 64)),
-            lands(la) => Lt(la.to_nat(), pow(2, 47)),
+            reads(la, bytes) => (j: ℕ) → (j < bytes) → own.Readable(la + bv(j, 64)),
+            writes(la, bytes) => (j: ℕ) → (j < bytes) → own.writes(la + bv(j, 64)),
+            lands(la) => la.to_nat() < 2 ^ 47,
             holds(b) => b = true,
             uses(f) => own.features.contains(f),
             never => Empty,

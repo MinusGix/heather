@@ -319,7 +319,7 @@ namespace FarTransfer {
         let early <- Sem::showsIf(Choice::frameFaultsReorder, bne(cs.codeSize(), r.cs.codeSize()));
         <- Sem::when(early, Stack::moveStack(Bits::ofNat(64, frame)));
         <- enterCode(cs, rip, r.cpl);
-        let cut := frame % pow(2, Stack::stackBits(r));
+        let cut := frame % 2 ^ Stack::stackBits(r);
         let late := if (<- Sem::showsIf(Choice::releasedLengthCut, bne(cut, frame))) { cut } else { frame };
         <- Sem::when(! early, Stack::moveStack(Bits::ofNat(64, late)));
         ShadowFrame::returnShadow(r, kind, None)

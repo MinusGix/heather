@@ -146,11 +146,11 @@ namespace Native {
     fn same_top(a: Top) → Top → Bool {
         match a {
             literal(j) => λ b => match b {
-                literal(k) => same(j, k),
+                literal(k) => Nat::eq_bool(j, k),
                 _ => false,
             },
             argument(m) => λ b => match b {
-                argument(n) => same(m, n),
+                argument(n) => Nat::eq_bool(m, n),
                 _ => false,
             },
             plus_top(_, _) with (f, g) => λ b => match b {
@@ -162,7 +162,7 @@ namespace Native {
                 _ => false,
             },
             over_top(_, j) with (f) => λ b => match b {
-                over_top(x, k) => f(x) && same(j, k),
+                over_top(x, k) => f(x) && Nat::eq_bool(j, k),
                 _ => false,
             },
         }
@@ -457,7 +457,9 @@ namespace Native {
         }
     }
 
-    fn same_step(x, y: Step) → Bool { same(x.from, y.from) && same(x.far, y.far) && same_end(x.end, y.end) }
+    fn same_step(x, y: Step) → Bool {
+        Nat::eq_bool(x.from, y.from) && Nat::eq_bool(x.far, y.far) && same_end(x.end, y.end)
+    }
 
     theorem same_step_is(x, y: Step, h: same_step(x, y)): x = y {
         let ⟨both, end⟩ := Bool::and_true_split(h);
@@ -473,7 +475,7 @@ namespace Native {
         }
     }
 
-    fn same_two(x, y: ℕ × ℕ) → Bool { same(x.fst, y.fst) && same(x.snd, y.snd) }
+    fn same_two(x, y: ℕ × ℕ) → Bool { Nat::eq_bool(x.fst, y.fst) && Nat::eq_bool(x.snd, y.snd) }
 
     theorem same_two_is(x, y: ℕ × ℕ, h: same_two(x, y)): x = y {
         let both := Bool::and_true_split(h);
@@ -481,7 +483,7 @@ namespace Native {
     }
 
     fn same_difference(x, y: Difference) → Bool {
-        same(x.whole, y.whole) && same(x.less, y.less) && same(x.bits, y.bits)
+        Nat::eq_bool(x.whole, y.whole) && Nat::eq_bool(x.less, y.less) && Nat::eq_bool(x.bits, y.bits)
     }
 
     theorem same_difference_is(x, y: Difference, h: same_difference(x, y)): x = y {
@@ -517,19 +519,19 @@ namespace Native {
     }
 
     fn Note::common(a, b: Note) → Note {
-        Note { yes: a.yes.common(b.yes), no: a.no.common(b.no), known: common_of(same, a.known, b.known), most: common_of(same_top, a.most, b.most), links: a.links.common(b.links) }
+        Note { yes: a.yes.common(b.yes), no: a.no.common(b.no), known: common_of(Nat::eq_bool, a.known, b.known), most: common_of(same_top, a.most, b.most), links: a.links.common(b.links) }
     }
 
     theorem holds_common_left({ V: View }, a, b: Note, n: ℕ, h: Holds(V, a, n)): Holds(V, a.common(b), n) {
         Holds {
-            yes: λ is => common_left(_, _, _, h.yes(is)), no: λ is => common_left(_, _, _, h.no(is)), known: λ k is => h.known(k, common_of_is(same, same_sound, _, _, k, is).left),
+            yes: λ is => common_left(_, _, _, h.yes(is)), no: λ is => common_left(_, _, _, h.no(is)), known: λ k is => h.known(k, common_of_is(Nat::eq_bool, same_sound, _, _, k, is).left),
             most: λ t is => h.most(t, common_of_is(same_top, same_top_is, _, _, t, is).left), links: tied_common_left(_, _, _, h.links)
         }
     }
 
     theorem holds_common_right({ V: View }, a, b: Note, n: ℕ, h: Holds(V, b, n)): Holds(V, a.common(b), n) {
         Holds {
-            yes: λ is => common_right(_, _, _, h.yes(is)), no: λ is => common_right(_, _, _, h.no(is)), known: λ k is => h.known(k, common_of_is(same, same_sound, _, _, k, is).right),
+            yes: λ is => common_right(_, _, _, h.yes(is)), no: λ is => common_right(_, _, _, h.no(is)), known: λ k is => h.known(k, common_of_is(Nat::eq_bool, same_sound, _, _, k, is).right),
             most: λ t is => h.most(t, common_of_is(same_top, same_top_is, _, _, t, is).right), links: tied_common_right(_, _, _, h.links)
         }
     }

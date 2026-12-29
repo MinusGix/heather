@@ -5,7 +5,6 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
 import std::num::nat::{ sub };
-import std::num::nat::{ mul };
 import std::data::bitvec::core;
 import std::data::bitvec::rotate;
 import std::data::bitvec::nat;
@@ -196,11 +195,11 @@ namespace Native {
     // The low part of a product only depends on the low parts.
     theorem mul_low(n, m: ℕ, fits: n <= m, a, b: BitVec(m)): a.mul(b).resize(n) = a.resize(n).mul(b.resize(n)) {
         let below := pow_two_pos(n);
-        have res: BitVec::to_nat(a.resize(n).mul(b.resize(n))) = mod(mul(a.to_nat(), b.to_nat()), pow(2, n)) := {
+        have res: BitVec::to_nat(a.resize(n).mul(b.resize(n))) = (a.to_nat() * b.to_nat()) % (2 ^ n) := {
             rw(BitVec::to_nat_mul_mod, BitVec::to_nat_of_nat_mod(n, _), BitVec::to_nat_of_nat_mod(n, _));
-            mul_mod(_, _, pow(2, n), below).symm
+            mul_mod(_, _, 2 ^ n, below).symm
         };
-        BitVec::resize_residue(n, m, fits, a.mul(b), _, mul(a.to_nat(), b.to_nat()), _, BitVec::to_nat_mul_mod(a, b), Refl(), res)
+        BitVec::resize_residue(n, m, fits, a.mul(b), _, a.to_nat() * b.to_nat(), _, BitVec::to_nat_mul_mod(a, b), Refl(), res)
     }
 
     theorem product32(x, y: Bits(32)): product_low(Size::b32, x, y) = x.mul(y) {
@@ -288,8 +287,8 @@ namespace Native {
 
     // The model rotates by `c % n`.
     theorem rotated({ n: ℕ }, a: Bits(n), c: ℕ, h: c < n): ShiftOp::apply(a, c, ShiftOp::ror) = a.rotr(c) {
-        have m: mod(c, n) = c := mod_of_lt(c, n, h);
-        have eq: a.shift_right(mod(c, n)).bor(a.shift_left(sub(n, mod(c, n)))) = a.shift_right(c).bor(a.shift_left(sub(n, c))) := {
+        have m: c % n = c := mod_of_lt(c, n, h);
+        have eq: a.shift_right(c % n).bor(a.shift_left(n - (c % n))) = a.shift_right(c).bor(a.shift_left(n - c)) := {
             rw(m);
             Refl()
         };
@@ -359,9 +358,9 @@ namespace Native {
         }
     }
 
-    fn narrower(v, w: Width) → Bool { leb(Succ(bits(v)), bits(w)) }
+    fn narrower(v, w: Width) → Bool { Nat::le_bool(Succ(bits(v)), bits(w)) }
 
-    theorem below_as_le(a, b: ℕ, h: leb(Succ(a), b) = false): b <= a {
+    theorem below_as_le(a, b: ℕ, h: Nat::le_bool(Succ(a), b) = false): b <= a {
         match below_or_ge(a, b) {
             Inl(g) => impossible_tf(leb_true(Succ(a), b, g).symm.trans(h)),
             Inr(g) => g,
@@ -467,7 +466,7 @@ namespace Native {
 
     // ## Bits as words
 
-    fn bit_word(b: Bool) → Bits(64) { BitVec::of_nat(of_bit(b)) }
+    fn bit_word(b: Bool) → Bits(64) { BitVec::of_nat(Nat::of_bit(b)) }
 
     theorem bit_low(w: Width, b: Bool): low_part(w, bit_word(b)) = word_of(b) {
         match (w, b) {
@@ -527,9 +526,7 @@ namespace Native {
         }
     }
 
-    theorem times_number(k: ℕ, x: Bits(64)):
-        BitVec::mul(BitVec::of_nat(k), x) = BitVec::of_nat(mul(k, BitVec::to_nat(x)))
-    {
+    theorem times_number(k: ℕ, x: Bits(64)): BitVec::mul(BitVec::of_nat(k), x) = BitVec::of_nat(k * BitVec::to_nat(x)) {
         have m := BitVec::of_nat_mul(64, k, BitVec::to_nat(x));
         rw(BitVec::of_nat_to_nat(x)) in m;
         m.symm

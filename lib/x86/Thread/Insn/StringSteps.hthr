@@ -3,7 +3,6 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::logic;
 import std::core::loop::{ chain, flip };
-import std::num::nat::{ mul };
 import std::num;
 import x86::Base::Address;
 import x86::Base::Bits;
@@ -104,9 +103,9 @@ theorem past_half(x, h: ℕ, g: x + h < h): Empty { by omega }
 
 theorem at_most'(n, h, t: ℕ, g: h < n → Empty, two: h + h <= t): n <= t { by omega }
 
-theorem two_halves: Le(pow(2, 47) + pow(2, 47), pow(2, 64)) { le_of_leb(_, _, Refl()) }
+theorem two_halves: 2 ^ 47 + 2 ^ 47 <= 2 ^ 64 { le_of_leb(_, _, Refl()) }
 
-theorem some_power: Le(1, pow(2, 47)) { le_of_leb(_, _, Refl()) }
+theorem some_power: 1 <= 2 ^ 47 { le_of_leb(_, _, Refl()) }
 
 namespace Strings {
     // ## What `Act::string` says
@@ -148,18 +147,18 @@ namespace Strings {
         own: Rights,
         sound: Rights::Sound(own),
         la: Linear, n: ℕ,
-        h: (j: ℕ) → Lt(j, n) → own.writes(la + bv(j, 64)),
-    ): Le(n, pow(2, 64)) {
+        h: (j: ℕ) → (j < n) → own.writes(la + bv(j, 64)),
+    ): n <= 2 ^ 64 {
         at_most'(
             n,
-            pow(2, 47),
-            pow(2, 64),
+            2 ^ 47,
+            2 ^ 64,
             λ long => {
-                have start: Lt(la.to_nat(), pow(2, 47)) :=
-                    eq_subst_r(λ (a: Linear) => Lt(a.to_nat(), pow(2, 47)), Linear::plus_zero(la), sound.low(la + bv(0, 64), Inl(Inr(h(0, le_trans(1, _, n, some_power, le_of_lt(_, n, long)))))));
-                have past: Lt(Bits::toNat(la + bv(pow(2, 47), 64)), pow(2, 47)) :=
-                    sound.low(la + bv(pow(2, 47), 64), Inl(Inr(h(pow(2, 47), long))));
-                past_half(la.to_nat(), pow(2, 47), eq_subst_r(λ (x: ℕ) => Lt(x, pow(2, 47)), Linear::toNat_plus(la, pow(2, 47), half'(_, _, _, start, two_halves)), past))
+                have start: la.to_nat() < 2 ^ 47 :=
+                    eq_subst_r(λ (a: Linear) => a.to_nat() < 2 ^ 47, Linear::plus_zero(la), sound.low(la + bv(0, 64), Inl(Inr(h(0, le_trans(1, _, n, some_power, le_of_lt(_, n, long)))))));
+                have past: Bits::toNat(la + bv(2 ^ 47, 64)) < 2 ^ 47 :=
+                    sound.low(la + bv(2 ^ 47, 64), Inl(Inr(h(2 ^ 47, long))));
+                past_half(la.to_nat(), 2 ^ 47, eq_subst_r(λ (x: ℕ) => x < 2 ^ 47, Linear::toNat_plus(la, 2 ^ 47, half'(_, _, _, start, two_halves)), past))
             },
             two_halves,
         )
@@ -168,17 +167,17 @@ namespace Strings {
     // Operands that are far enough from each other have no byte in common.
     theorem no_common(
         src, dst: Linear, n: ℕ,
-        small: Le(n, pow(2, 64)),
+        small: n <= 2 ^ 64,
         far: (ble(n, Bits::toNat(dst - src)) && ble(n, Bits::toNat(src - dst))) = true,
         i, j: ℕ,
-        hi: Lt(i, n),
-        hj: Lt(j, n),
+        hi: i < n,
+        hj: j < n,
         same: src + bv(i, 64) = dst + bv(j, 64),
     ): Empty {
         have at_src: Range::mk(src, n).Has(src + bv(i, 64)) :=
-            eq_subst_r(λ (k: ℕ) => Lt(k, n), Linear::between(src, i, lt_of_lt_of_le(i, n, _, hi, small)), hi);
+            eq_subst_r(λ (k: ℕ) => k < n, Linear::between(src, i, lt_of_lt_of_le(i, n, _, hi, small)), hi);
         have at_dst: Range::mk(dst, n).Has(src + bv(i, 64)) :=
-            eq_subst_r(λ (a: Linear) => Range::mk(dst, n).Has(a), same.symm, eq_subst_r(λ (k: ℕ) => Lt(k, n), Linear::between(dst, j, lt_of_lt_of_le(j, n, _, hj, small)), hj));
+            eq_subst_r(λ (a: Linear) => Range::mk(dst, n).Has(a), same.symm, eq_subst_r(λ (k: ℕ) => k < n, Linear::between(dst, j, lt_of_lt_of_le(j, n, _, hj, small)), hj));
         Range::apart(Range::mk(src, n), Range::mk(dst, n), le_of_leb(_, _, and_left(far)), le_of_leb(_, _, and_right(far)), src + bv(i, 64), at_src, at_dst)
     }
 
@@ -214,13 +213,13 @@ namespace Strings {
             Inl(flat) => {
                 have met: Meets(own, outcome(true).needs) :=
                     eq_subst_r(λ (b: Bool) => Meets(own, outcome(b).needs), flat, met);
-                have to: (i: ℕ) → Lt(i, n) → own.writes(v.gpr.rdi + bv(i, 64)) :=
-                    eq_subst_r(λ (n: ℕ) => (i: ℕ) → Lt(i, n) → own.writes(v.gpr.rdi + bv(i, 64)), span_is(sz, c), met.snd.fst);
-                have from: (i: ℕ) → Lt(i, n) → own.Readable(v.gpr.rsi + bv(i, 64)) :=
-                    eq_subst_r(λ (n: ℕ) => (i: ℕ) → Lt(i, n) → own.Readable(v.gpr.rsi + bv(i, 64)), span_is(sz, c), met.snd.snd.fst);
+                have to: (i: ℕ) → (i < n) → own.writes(v.gpr.rdi + bv(i, 64)) :=
+                    eq_subst_r(λ (n: ℕ) => (i: ℕ) → (i < n) → own.writes(v.gpr.rdi + bv(i, 64)), span_is(sz, c), met.snd.fst);
+                have from: (i: ℕ) → (i < n) → own.Readable(v.gpr.rsi + bv(i, 64)) :=
+                    eq_subst_r(λ (n: ℕ) => (i: ℕ) → (i < n) → own.Readable(v.gpr.rsi + bv(i, 64)), span_is(sz, c), met.snd.snd.fst);
                 have far: (ble(n, (v.gpr.rdi - v.gpr.rsi).to_nat()) && ble(n, (v.gpr.rsi - v.gpr.rdi).to_nat())) = true :=
                     eq_subst_r(λ (n: ℕ) => (ble(n, (v.gpr.rdi - v.gpr.rsi).to_nat()) && ble(n, (v.gpr.rsi - v.gpr.rdi).to_nat())) = true, span_is(sz, c), met.snd.snd.snd.fst);
-                have small: Le(n, pow(2, 64)) := small_operand(own, sound, v.gpr.rdi, n, to);
+                have small: n <= 2 ^ 64 := small_operand(own, sound, v.gpr.rdi, n, to);
                 Shown(ready = Ready(up = down(v.flags.df, met.fst), small = small, to = to, from = (flat, (from, no_common(v.gpr.rsi, v.gpr.rdi, n, small, far)))), view = map_eq(λ (b: Bool) => outcome(b).view, _, _, flat).trans(finish_is(op, sz, v)))
             },
             Inr(other) => {
@@ -239,8 +238,8 @@ namespace Strings {
     ): Shown(own, StringOp::stos(t), sz, v) {
         let op := StringOp::stos(t);
         let c := total(op, v);
-        have to: (i: ℕ) → Lt(i, c * sz.bytes()) → own.writes(v.gpr.rdi + bv(i, 64)) :=
-            eq_subst_r(λ (n: ℕ) => (i: ℕ) → Lt(i, n) → own.writes(v.gpr.rdi + bv(i, 64)), span_is(sz, c), met.snd.fst);
+        have to: (i: ℕ) → (i < c * sz.bytes()) → own.writes(v.gpr.rdi + bv(i, 64)) :=
+            eq_subst_r(λ (n: ℕ) => (i: ℕ) → (i < n) → own.writes(v.gpr.rdi + bv(i, 64)), span_is(sz, c), met.snd.fst);
         Shown(ready = Ready(up = down(v.flags.df, met.fst), small = small_operand(own, sound, v.gpr.rdi, c * sz.bytes(), to), to = to, from = ()), view = finish_is(op, sz, v))
     }
 
@@ -294,7 +293,7 @@ namespace Strings {
     theorem stops(
         { cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { end: Linear }, { d: ℕ }, { r: Regs },
         { m: Bytewise }, first: ℕ,
-        low: Le(first, d),
+        low: first <= d,
         h: Halts(cx, op, sz, v, end, d, r, m),
     ): Stops(Stage(op, sz, v, first), Later(op, sz, v, end, first), cx.env.start, r, m) {
         match h {
@@ -353,7 +352,7 @@ namespace Strings {
         ready: Ready(own, op, sz, v),
         then: Eventually(own, Q, finish(op, sz, v with { rip = v.rip + bv(bytes.length(), 64) })),
         k, first: ℕ,
-        enough: Le(total(op, v), first + k),
+        enough: total(op, v) <= first + k,
         w: View,
         stage: Stage(op, sz, v, first, w),
     ): Eventually(own, Q, w) {

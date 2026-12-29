@@ -193,7 +193,7 @@ theorem Lies::in_place<M: Remembers>(
 theorem VecAt::next_is(
     v: VecAt, step: ℕ,
     room: v.room.to_nat() = room_at(step),
-    small: room_at(step) + room_at(step) < pow(2, 64),
+    small: room_at(step) + room_at(step) < 2 ^ 64,
 ): v.next_room().to_nat() = room_at(Succ(step)) {
     rw(VecAt::next_room);
     match step {
@@ -203,7 +203,7 @@ theorem VecAt::next_is(
         },
         k + 1 => {
             have room: v.room.to_nat() = doubled(k) := room;
-            have small: doubled(k) + doubled(k) < pow(2, 64) := small;
+            have small: doubled(k) + doubled(k) < 2 ^ 64 := small;
             have some := doubled_some(k);
             if none: v.room = 0 {
                 false_elim(by omega)
@@ -407,13 +407,13 @@ theorem Lies::fits<M: Remembers>(
 
 theorem Lies::small<M: Remembers>(
     { s, h: M }, { v: VecAt }, { xs: List<u64> }, l: Lies(s, h, v, xs),
-): room_at(l.step) + room_at(l.step) < pow(2, 64) {
+): room_at(l.step) + room_at(l.step) < 2 ^ 64 {
     match l {
         Lies::mk(bs, step, now, _, _, items, _) => match step {
-            0 => le_of_leb(1, pow(2, 64), Refl()),
+            0 => le_of_leb(1, 2 ^ 64, Refl()),
             k + 1 => {
                 let b: InBlock(bs, v.start.to_nat(), doubled(k), xs) := items;
-                eq_subst_l(λ (n: ℕ) => n + n < pow(2, 64), b.long, M.bound(s, _, h, bs, now, _, _, b.here))
+                eq_subst_l(λ (n: ℕ) => n + n < 2 ^ 64, b.long, M.bound(s, _, h, bs, now, _, _, b.here))
             },
         },
     }

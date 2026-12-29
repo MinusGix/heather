@@ -226,7 +226,7 @@ namespace Native::Optimize {
     // Whether this is label number `n`.
     fn is_label(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)) → ℕ → Bool {
         match l {
-            here(_, _) => λ n => same(n, 0),
+            here(_, _) => λ n => Nat::eq_bool(n, 0),
             there(_, _, _, _) with (ih) => λ n => match n {
                 0 => false,
                 n + 1 => ih(n),

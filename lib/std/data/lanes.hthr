@@ -174,12 +174,12 @@ fn Words::sums_body(
     Widened::both(Widened::add(Gives::read(n, xs.len(), xs), 0), Widened::add(Gives::each(λ x => x * x, Gives::read(n, xs.len(), xs)), 0))
 }
 
-fn Words::sums_by(n: ℕ, some: 0 < n, xs: List<u64>, fits: xs.len() < pow(2, 64)) → u64 × u64 {
+fn Words::sums_by(n: ℕ, some: 0 < n, xs: List<u64>, fits: xs.len() < 2 ^ 64) → u64 × u64 {
     Words::sums_body(n, xs).run(some, fits)
 }
 
 theorem Words::sums_by_same(
-    n: ℕ, some: 0 < n, xs: List<u64>, fits: xs.len() < pow(2, 64),
+    n: ℕ, some: 0 < n, xs: List<u64>, fits: xs.len() < 2 ^ 64,
 ): Words::sums_by(n, some, xs, fits) = Words::sums(xs) {
     Loop::each_widened(some, xs, fits, Words::sums_body(n, xs))
 }
@@ -210,13 +210,13 @@ fn Bytes::copy_sum_by(
     xs: List<u8>,
     out: Buffer(u8, m),
     p: m <= xs.len(),
-    fits: m < pow(2, 64),
+    fits: m < 2 ^ 64,
 ) → Buffer(u8, m) × u8 {
     Bytes::copy_sum_body(n, m, xs, out, p).run(some, fits)
 }
 
 theorem Bytes::copy_sum_by_same(
-    n, m: ℕ, some: 0 < n, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < pow(2, 64),
+    n, m: ℕ, some: 0 < n, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < 2 ^ 64,
 ): Bytes::copy_sum_by(n, m, some, xs, out, p, fits) = Bytes::copy_sum(m, xs, out, p) {
     Loop::count_widened(some, fits, Bytes::copy_sum_body(n, m, xs, out, p)).symm
 }
@@ -230,7 +230,7 @@ fn Bytes::copy_until(
     xs: List<u8>,
     out: Buffer(u8, m),
     p: m <= xs.len(),
-    fits: m < pow(2, 64),
+    fits: m < 2 ^ 64,
     start: u64,
 ) → u64 × Buffer(u8, m) {
     let mut i := start;
@@ -255,7 +255,7 @@ fn Bytes::copy_until_by(
     xs: List<u8>,
     out: Buffer(u8, m),
     p: m <= xs.len(),
-    fits: m < pow(2, 64),
+    fits: m < 2 ^ 64,
 ) → u64 × Buffer(u8, m) {
     let s :=
         Lanes::rounds_while(n, m, some, fits, Bytes::goes(m, stop, xs, p), λ i there out => Lanes::store(out, i, Lanes::load(xs, i, n, le_trans(_, _, _, there, p)), there), 0, out);
@@ -263,7 +263,7 @@ fn Bytes::copy_until_by(
 }
 
 theorem Bytes::copy_until_by_same(
-    n, m: ℕ, some: 0 < n, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < pow(2, 64),
+    n, m: ℕ, some: 0 < n, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < 2 ^ 64,
 ): Bytes::copy_until_by(n, m, some, stop, xs, out, p, fits) = Bytes::copy_until(m, stop, xs, out, p, fits, 0) {
     let loop := Bytes::copy_until::loop(m, stop, xs, out, p, fits);
     Loop::while_widened(some, fits, loop, Refl(), λ i out => (i, out), Bytes::goes(m, stop, xs, p), Widened::write(Gives::read(n, m, xs, one = λ i h => lt_of_lt_of_le(_, _, _, h, p)), out), 0,

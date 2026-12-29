@@ -85,7 +85,7 @@ namespace SendAll {
     {
         rw(File::send_all);
         match File::send_some(out, [b, ..t]) {
-            (Ok(n), after) => in_turn(_, leb(n.to_nat(), [b, ..t].len()), _, _),
+            (Ok(n), after) => in_turn(_, Nat::le_bool(n.to_nat(), [b, ..t].len()), _, _),
             (Err(_), _) => Refl(),
         }
     }
@@ -173,7 +173,9 @@ namespace SendAll {
         }
     }
 
-    theorem no_error(k: Nat, h: (k = 0) ∨ (4095 < k)): leb(1, k).and(leb(k, 4095)) = false { by ground(h) }
+    theorem no_error(k: Nat, h: (k = 0) ∨ (4095 < k)): Nat::le_bool(1, k).and(Nat::le_bool(k, 4095)) = false {
+        by ground(h)
+    }
 
     // The errors are the highest numbers. So an answer below the length of a text isn't one.
     theorem not_an_error(

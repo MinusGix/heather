@@ -6,7 +6,7 @@ import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ div, mul, sub };
+import std::num::nat::{ div, sub };
 import std::data::bitvec::core;
 import std::data::bitvec::resize;
 import std::data::bitvec::sresize;
@@ -46,7 +46,7 @@ namespace Native {
 
     // The one signed division whose result doesn't fit.
     fn too_big({ n: ℕ }, x, y: BitVec(n)) → Bool {
-        x.eq_bit(BitVec::shift_left(BitVec::one, sub(n, 1))).and(y.eq_bit(BitVec::complement(BitVec::zero)))
+        x.eq_bit(BitVec::shift_left(BitVec::one, n - 1)).and(y.eq_bit(BitVec::complement(BitVec::zero)))
     }
 
     fn CanDivide({ n: ℕ }, sign: Sign, x, y: BitVec(n)) → Sort {
@@ -66,7 +66,7 @@ namespace Native {
     }
 
     theorem positive({ n: ℕ }, y: BitVec(n), h: y.eq_bit(BitVec::zero) = false): 0 < y.to_nat() {
-        not_zero(_, λ e => impossible_tf(Eq::trans(cong_args(same, e, BitVec::to_nat_zero(n)).trans(same_self(0)), h)))
+        not_zero(_, λ e => impossible_tf(Eq::trans(cong_args(Nat::eq_bool, e, BitVec::to_nat_zero(n)).trans(same_self(0)), h)))
     }
 
     // Division of longer words with the same numbers in them.
@@ -153,23 +153,23 @@ namespace Native {
         }
     }
 
-    theorem product_fits(a, b, m: ℕ, some: 0 < m, h: a < m, g: b < m): mul(a, b) < mul(m, m) {
-        le_trans(_, _, _, succ_mono_le(_, _, mul_le_mono_l(a, b, m, le_of_lt(_, _, g))), eq_subst_l(λ (k: ℕ) => k < mul(m, m), mul_comm(a, m), mul_lt_mono_l(m, a, m, some, h)))
+    theorem product_fits(a, b, m: ℕ, some: 0 < m, h: a < m, g: b < m): a * b < m * m {
+        le_trans(_, _, _, succ_mono_le(_, _, mul_le_mono_l(a, b, m, le_of_lt(_, _, g))), eq_subst_l(λ (k: ℕ) => k < m * m, mul_comm(a, m), mul_lt_mono_l(m, a, m, some, h)))
     }
 
     theorem product_whole({ n: ℕ }, x, y: Bits(n)):
-        BitVec::to_nat(long_product(x, y)) = mul(BitVec::to_nat(x), BitVec::to_nat(y))
+        BitVec::to_nat(long_product(x, y)) = BitVec::to_nat(x) * BitVec::to_nat(y)
     {
         have twice_: n + n = 2 * n := by omega;
         have le: n <= 2 * n := by omega;
         let same_ := λ (z: Bits(n)) => BitVec::resize_to_nat(n, 2 * n, le, z);
-        have small: mul(BitVec::to_nat(x), BitVec::to_nat(y)) < bv_limit(2 * n) :=
-            eq_subst_r(λ (k: ℕ) => mul(BitVec::to_nat(x), BitVec::to_nat(y)) < bv_limit(k), twice_, eq_subst_l(λ (k: ℕ) => mul(BitVec::to_nat(x), BitVec::to_nat(y)) < k, pow_add(2, n, n), product_fits(_, _, bv_limit(n), pow_two_pos(n), BitVec::to_nat_lt_pow(x), BitVec::to_nat_lt_pow(y))));
-        BitVec::to_nat_mul_mod(_, _).trans(cong_args(λ (a: ℕ) (b: ℕ) => mod(mul(a, b), bv_limit(2 * n)), same_(x), same_(y)).trans(mod_of_lt(_, _, small)))
+        have small: BitVec::to_nat(x) * BitVec::to_nat(y) < bv_limit(2 * n) :=
+            eq_subst_r(λ (k: ℕ) => BitVec::to_nat(x) * BitVec::to_nat(y) < bv_limit(k), twice_, eq_subst_l(λ (k: ℕ) => BitVec::to_nat(x) * BitVec::to_nat(y) < k, pow_add(2, n, n), product_fits(_, _, bv_limit(n), pow_two_pos(n), BitVec::to_nat_lt_pow(x), BitVec::to_nat_lt_pow(y))));
+        BitVec::to_nat_mul_mod(_, _).trans(cong_args(λ (a: ℕ) (b: ℕ) => (a * b) % bv_limit(2 * n), same_(x), same_(y)).trans(mod_of_lt(_, _, small)))
     }
 
     theorem upper_half({ n: ℕ }, x, y: Bits(n)): long_product(x, y).slice(n, n) = high_half(x, y) {
-        map_eq(λ (k: ℕ) => BitVec::of_nat(k, n := n), _, _, BitVec::to_nat_shift_right(2 * n, long_product(x, y), n).trans(map_eq(λ (k: ℕ) => div(k, pow(2, n)), _, _, product_whole(x, y))))
+        map_eq(λ (k: ℕ) => BitVec::of_nat(k, n := n), _, _, BitVec::to_nat_shift_right(2 * n, long_product(x, y), n).trans(map_eq(λ (k: ℕ) => k / (2 ^ n), _, _, product_whole(x, y))))
     }
 
     theorem product_high(size: Size, x, y: Bits(size.bits())):
@@ -195,8 +195,8 @@ namespace Native {
 
     // ## Sizes and signs of longer words
 
-    theorem copies_times(s: Bool, h, p: ℕ, e: h + of_bit(s) = s.select(p, 0)):
-        of_bit(s) = 0 ∧ mul(h, p) = 0 ∨ of_bit(s) = 1 ∧ mul(h, p) + p = mul(p, p)
+    theorem copies_times(s: Bool, h, p: ℕ, e: h + Nat::of_bit(s) = s.select(p, 0)):
+        Nat::of_bit(s) = 0 ∧ h * p = 0 ∨ Nat::of_bit(s) = 1 ∧ h * p + p = p * p
     {
         match s {
             true => {
@@ -213,13 +213,13 @@ namespace Native {
     }
 
     // What `append` holds, if nothing is lost.
-    theorem append_to_nat({ n: ℕ }, x, y: BitVec(n)): x.append(y).to_nat() = mul(x.to_nat(), bv_limit(n)) + y.to_nat() {
-        have a: mul(Succ(x.to_nat()), bv_limit(n)) <= mul(bv_limit(n), bv_limit(n)) :=
+    theorem append_to_nat({ n: ℕ }, x, y: BitVec(n)): x.append(y).to_nat() = x.to_nat() * bv_limit(n) + y.to_nat() {
+        have a: Succ(x.to_nat()) * bv_limit(n) <= bv_limit(n) * bv_limit(n) :=
             mul_le_mono_r(_, _, _, BitVec::to_nat_lt_pow(x));
-        have b: bv_limit(n) + mul(x.to_nat(), bv_limit(n)) = mul(Succ(x.to_nat()), bv_limit(n)) := Refl();
-        have c: bv_limit(n + n) = mul(bv_limit(n), bv_limit(n)) := pow_add(2, n, n);
+        have b: bv_limit(n) + x.to_nat() * bv_limit(n) = Succ(x.to_nat()) * bv_limit(n) := Refl();
+        have c: bv_limit(n + n) = bv_limit(n) * bv_limit(n) := pow_add(2, n, n);
         have d: y.to_nat() < bv_limit(n) := BitVec::to_nat_lt_pow(y);
-        have e: mul(x.to_nat(), bv_limit(n)) + y.to_nat() < bv_limit(n + n) := by omega;
+        have e: x.to_nat() * bv_limit(n) + y.to_nat() < bv_limit(n + n) := by omega;
         BitVec::to_nat_of_nat(n + n, _, e)
     }
 
@@ -229,9 +229,9 @@ namespace Native {
         have all: min(n, n) = n := min_eq_l(n, n, le_refl(n));
         have e: high = BitVec::tabulate(n, λ i => s) :=
             BvDecide::only_sign(n, x, min(n, n), by omega).trans(BitVec::repeat_bit_tabulate(n, s));
-        have f: BitVec::to_nat(high) + of_bit(s) = s.select(bv_limit(n), 0) :=
-            map_eq(λ (w: BitVec(n)) => w.to_nat() + of_bit(s), _, _, e).trans(BitVec::copies_to_nat(n, s));
-        have c: bv_limit(n + n) = mul(bv_limit(n), bv_limit(n)) := pow_add(2, n, n);
+        have f: BitVec::to_nat(high) + Nat::of_bit(s) = s.select(bv_limit(n), 0) :=
+            map_eq(λ (w: BitVec(n)) => w.to_nat() + Nat::of_bit(s), _, _, e).trans(BitVec::copies_to_nat(n, s));
+        have c: bv_limit(n + n) = bv_limit(n) * bv_limit(n) := pow_add(2, n, n);
         let g := copies_times(s, _, _, f);
         let h := append_to_nat(high, x);
         by omega
@@ -269,7 +269,7 @@ namespace Native {
     {
         match sign {
             unsigned =>
-                map_eq(λ (k: ℕ) => BitVec::of_nat(k, n := m), _, _, append_to_nat(BitVec::of_nat(0), x).trans(map_eq(λ (k: ℕ) => mul(k, bv_limit(n)) + x.to_nat(), _, _, zero_is(n)))),
+                map_eq(λ (k: ℕ) => BitVec::of_nat(k, n := m), _, _, append_to_nat(BitVec::of_nat(0), x).trans(map_eq(λ (k: ℕ) => k * bv_limit(n) + x.to_nat(), _, _, zero_is(n)))),
             signed => {
                 have fits: n <= n + n := by omega;
                 BitVec::magnitude_before_sresize(_, m, le).trans(map_eq(λ (w: BitVec(n + n)) => w.magnitude().resize(m), _, _, sign_above(x)).trans(map_eq(λ (w: BitVec(n + n)) => w.resize(m), _, _, BitVec::magnitude_sresize(x, n + n, fits)).trans(BitVec::resize_widened(n, n + n, fits, _, m))))
@@ -419,7 +419,7 @@ namespace Native {
         }
     }
 
-    theorem smaller_quotient(x, y: ℕ, some: 0 < x, more: 2 <= y): div(x, y) < x {
+    theorem smaller_quotient(x, y: ℕ, some: 0 < x, more: 2 <= y): x / y < x {
         div_lt_of_lt_mul(x, y, x, lt_cast(_, _, _, _, mul_comm(x, 1).trans(mul_left_one(x)), mul_comm(x, y), mul_lt_mono_l(x, 1, y, some, more)))
     }
 
@@ -445,7 +445,7 @@ namespace Native {
             Inr(h) => match bool_dec(y.eq_bit(BitVec::of_nat(1))) {
                 Inl(g) => or_second(_, _, or_second(_, _, g)),
                 Inr(g) =>
-                    or_first(_, _, leb_true(_, _, eq_subst_l(λ k => k < x.to_nat(), BitVec::to_nat_udiv(x, y, pos), smaller_quotient(_, _, positive(x, h), two_or_more(_, pos, λ e => impossible_tf(Eq::trans(cong_args(same, e, one).trans(same_self(1)), g))))))),
+                    or_first(_, _, leb_true(_, _, eq_subst_l(λ k => k < x.to_nat(), BitVec::to_nat_udiv(x, y, pos), smaller_quotient(_, _, positive(x, h), two_or_more(_, pos, λ e => impossible_tf(Eq::trans(cong_args(Nat::eq_bool, e, one).trans(same_self(1)), g))))))),
             },
         }
     }
@@ -468,7 +468,7 @@ namespace Native {
     theorem fits_signed(
         { n: ℕ }, c: Bool, q: BitVec(n), m: ℕ,
         le: n <= m,
-        h: q.to_nat() + q.to_nat() < bv_limit(n) + of_bit(c),
+        h: q.to_nat() + q.to_nat() < bv_limit(n) + Nat::of_bit(c),
     ): Sign::signed.overflows(n, Scalar::negateIf(c, q.resize(m))) = false {
         same_word(_, _, map_eq(λ (w: BitVec(n)) => w.sresize(m), _, _, cut_size(c, q, m, le)).trans(BitVec::sresize_signed(c, q, m, le, h)))
     }
@@ -481,7 +481,7 @@ namespace Native {
     }
 
     theorem lowest(n: ℕ, some: 0 < n):
-        BitVec::one(n := n).shift_left(sub(n, 1)).to_nat() + BitVec::one(n := n).shift_left(sub(n, 1)).to_nat() = bv_limit(n)
+        BitVec::one(n := n).shift_left(n - 1).to_nat() + BitVec::one(n := n).shift_left(n - 1).to_nat() = bv_limit(n)
     {
         match n generalizing (some) {
             0 => false_elim(below_zero(0, some)),
@@ -489,12 +489,12 @@ namespace Native {
                 have step: bv_limit(Succ(k)) = bv_limit(k) + bv_limit(k) := bv_limit_step(k);
                 have pos: 0 < bv_limit(k) := pow_two_pos(k);
                 have unit: BitVec::one(n := Succ(k)).to_nat() = 1 := BitVec::to_nat_of_nat(Succ(k), 1, by omega);
-                have e: mul(bv_limit(k), BitVec::one(n := Succ(k)).to_nat()) = bv_limit(k) := {
+                have e: bv_limit(k) * BitVec::one(n := Succ(k)).to_nat() = bv_limit(k) := {
                     rw(unit);
                     mul_comm(bv_limit(k), 1).trans(mul_left_one(_))
                 };
                 have v: BitVec::one(n := Succ(k)).shift_left(k).to_nat() = bv_limit(k) := BitVec::to_nat_shift_left(Succ(k), _, k, {
-                    have lt: mul(bv_limit(k), BitVec::one(n := Succ(k)).to_nat()) < bv_limit(Succ(k)) := by omega;
+                    have lt: bv_limit(k) * BitVec::one(n := Succ(k)).to_nat() < bv_limit(Succ(k)) := by omega;
                     lt
                 }).trans(e);
                 have r: BitVec::one(n := Succ(k)).shift_left(k).to_nat() + BitVec::one(n := Succ(k)).shift_left(k).to_nat() = bv_limit(Succ(k)) :=
@@ -504,7 +504,7 @@ namespace Native {
         }
     }
 
-    theorem same_or_mixed(a, b: Bool): of_bit(a) = of_bit(b) ∨ of_bit(a.xor(b)) = 1 {
+    theorem same_or_mixed(a, b: Bool): Nat::of_bit(a) = Nat::of_bit(b) ∨ Nat::of_bit(a.xor(b)) = 1 {
         match (a, b) {
             (true, true) => Inl(Refl()),
             (true, false) => Inr(Refl()),
@@ -523,7 +523,7 @@ namespace Native {
         le: x.magnitude().unsigned_lt_bit(q) = false,
         small: small_enough(x.magnitude(), y.magnitude(), q) = true,
         fits: too_big(x, y) = false,
-    ): q.to_nat() + q.to_nat() < bv_limit(n) + of_bit(x.sign_bit().xor(y.sign_bit())) {
+    ): q.to_nat() + q.to_nat() < bv_limit(n) + Nat::of_bit(x.sign_bit().xor(y.sign_bit())) {
         have two: 2 <= bv_limit(n) := two_values(n, some);
         let low := lowest(n, some);
         have ones: BitVec::zero(n := n).complement().to_nat() + (BitVec::zero(n := n).to_nat() + 1) = bv_limit(n) :=
@@ -560,16 +560,16 @@ namespace Native {
     ):
         Sign::signed.overflows(long_bits(wide), Scalar::negateIf(mixed_signs(Sign::signed, wide, x, y), q.resize(between_(wide)))) = false
     {
-        have bound: BitVec::to_nat(q) + BitVec::to_nat(q) < bv_limit(long_bits(wide)) + of_bit(mixed_signs(Sign::signed, wide, x, y)) := {
+        have bound: BitVec::to_nat(q) + BitVec::to_nat(q) < bv_limit(long_bits(wide)) + Nat::of_bit(mixed_signs(Sign::signed, wide, x, y)) := {
             rw(mixed_is(wide, x, y));
             quotient_bound(some_bits(wide), x, y, q, le, small, fits)
         };
         fits_signed(_, q, _, fits_between(wide), bound)
     }
 
-    theorem both_or_none(a, b: ℕ, h: a = b ∨ 0 < a ∧ 0 < b): same(a, 0) = same(b, 0) {
+    theorem both_or_none(a, b: ℕ, h: a = b ∨ 0 < a ∧ 0 < b): Nat::eq_bool(a, 0) = Nat::eq_bool(b, 0) {
         match h {
-            Inl(e) => map_eq(λ (k: ℕ) => same(k, 0), _, _, e),
+            Inl(e) => map_eq(λ (k: ℕ) => Nat::eq_bool(k, 0), _, _, e),
             Inr(⟨p, q⟩) => match (a, b) {
                 (0, _) => false_elim(below_zero(0, p)),
                 (_, 0) => false_elim(below_zero(0, q)),
@@ -583,7 +583,7 @@ namespace Native {
             Inl(h) => Inr(⟨by omega, h⟩),
             Inr(h) => Inl(by omega),
         };
-        have r: same(y.magnitude().to_nat(), BitVec::zero(n := n).to_nat()) = same(y.to_nat(), BitVec::zero(n := n).to_nat()) := {
+        have r: Nat::eq_bool(y.magnitude().to_nat(), BitVec::zero(n := n).to_nat()) = Nat::eq_bool(y.to_nat(), BitVec::zero(n := n).to_nat()) := {
             rw(BitVec::to_nat_zero(n));
             both_or_none(_, _, h)
         };

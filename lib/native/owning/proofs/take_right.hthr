@@ -184,7 +184,7 @@ namespace Native::Owning::InHeap {
             let asks := Asks(A.does_, A.asks, outs, ts, q)(e);
             let went :=
                 carry(λ (n: ℕ) => on(now_taken(C, wide, now1, n)) = Out::ok(two.first), _, _, env_size(e).symm, two.one);
-            let run := take_ends(C, D, A.K, wide, can.fst, s1, first.n, second.n, x, y, first.there, second.there, λ fit u m2 g s2 stayed => after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fit, λ n asks => carry(λ (n: Wanted) => n.count < pow(2, 64), _, _, asks, fit), now_taken(C, wide, now1, e.vals.size), two.first, went, u, m2, g, s2, stayed),
+            let run := take_ends(C, D, A.K, wide, can.fst, s1, first.n, second.n, x, y, first.there, second.there, λ fit u m2 g s2 stayed => after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fit, λ n asks => carry(λ (n: Wanted) => n.count < 2 ^ 64, _, _, asks, fit), now_taken(C, wide, now1, e.vals.size), two.first, went, u, m2, g, s2, stayed),
                 λ u m2 at_ v holds why => {
                     let after := now_taken(C, wide, now1, ts.size);
                     let w := with_found_ok(_, _, _, two.two);

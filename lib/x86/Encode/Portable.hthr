@@ -25,7 +25,7 @@ namespace Dialect {
         codeSize: d.mode.codeSize() = base.mode.codeSize(),
         vex: base.mode.hasVex() → d.mode.hasVex(),
         features: (f: Feature) → base.cpu.has(f) → d.cpu.has(f),
-        avx10: Le(base.cpu.avx10Version(), d.cpu.avx10Version()),
+        avx10: base.cpu.avx10Version() <= d.cpu.avx10Version(),
         apx: base.apxEnabled → d.apxEnabled,
     }
 }

@@ -9,21 +9,21 @@ theorem part_fits(a, k, len, n, p: ℕ, inside: k + len <= n, h: a + n <= p): (a
 
 theorem part_small(k, len, n, p: ℕ, inside: k + len <= n, h: n <= p): len <= p { by omega }
 
-theorem bit_inside(h, j, b, n: ℕ, half: n = mul(8, h), at: j < h, small: b < 8): mul(8, j) + b < n {
-    eq_subst_r(λ (x: ℕ) => mul(8, j) + b < x, (half).symm, byte_before(j, h, b, at, small))
+theorem bit_inside(h, j, b, n: ℕ, half: n = 8 * h, at: j < h, small: b < 8): 8 * j + b < n {
+    eq_subst_r(λ (x: ℕ) => 8 * j + b < x, (half).symm, byte_before(j, h, b, at, small))
 }
 
 theorem in_sum(i, m, n: ℕ, h: i < m): i < n + m { by omega }
 
-theorem upper_index(h, d, j: ℕ, at: h + d = j, b: ℕ): mul(8, j) + b = mul(8, h) + (mul(8, d) + b) {
-    eq_subst_r(λ (j: ℕ) => mul(8, j) + b = mul(8, h) + (mul(8, d) + b), at, byte_shift(h, d, b))
+theorem upper_index(h, d, j: ℕ, at: h + d = j, b: ℕ): 8 * j + b = 8 * h + (8 * d + b) {
+    eq_subst_r(λ (j: ℕ) => 8 * j + b = 8 * h + (8 * d + b), at, byte_shift(h, d, b))
 }
 
-theorem lane_index(h, i, j, b: ℕ): mul(mul(8, h), i) + (mul(8, j) + b) = mul(8, mul(h, i) + j) + b {
-    cong_fn(λ (x: ℕ) => x + (mul(8, j) + b), mul_assoc(8, h, i)).trans(byte_shift(mul(h, i), j, b).symm)
+theorem lane_index(h, i, j, b: ℕ): (8 * h) * i + (8 * j + b) = 8 * (h * i + j) + b {
+    cong_fn(λ (x: ℕ) => x + (8 * j + b), mul_assoc(8, h, i)).trans(byte_shift(h * i, j, b).symm)
 }
 
-theorem just_once(h: ℕ): mul(h, 1) = h { mul_comm(h, 1).trans(mul_left_one(h)) }
+theorem just_once(h: ℕ): h * 1 = h { mul_comm(h, 1).trans(mul_left_one(h)) }
 
 theorem lower_fits(h, t: ℕ, both: h + h = t): 0 + h <= t { by omega }
 

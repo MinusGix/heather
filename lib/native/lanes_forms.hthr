@@ -118,19 +118,22 @@ namespace Native::Form::lanes(n: Nat, w: Width) {
     }
 
     // All lanes by the same number of bits. Any other shift is done lane by lane, and so is the last one on 64 bits.
-    theorem shift_left(k: ℕ, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(k), bits(w))):
+    theorem shift_left(k: ℕ, x: Lanes<BitVec(bits(w)), n>, h: Nat::le_bool(Succ(k), bits(w))):
         Computes(Op::lanes(n, LaneOp::shift_lanes(Shift::left, k, w)), (x, ()), Lanes::each(shifted_left(k), x))
     {
         ((), Refl())
     }
 
-    theorem shift_right(k: ℕ, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(k), bits(w))):
+    theorem shift_right(k: ℕ, x: Lanes<BitVec(bits(w)), n>, h: Nat::le_bool(Succ(k), bits(w))):
         Computes(Op::lanes(n, LaneOp::shift_lanes(Shift::right, k, w)), (x, ()), Lanes::each(shifted_right(k), x))
     {
         ((), Refl())
     }
 
-    theorem signed_shift_right(k: ℕ, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(k), bits(w)), short: leb(bits(w), 32)):
+    theorem signed_shift_right(
+        k: ℕ, x: Lanes<BitVec(bits(w)), n>,
+        h: Nat::le_bool(Succ(k), bits(w)), short: Nat::le_bool(bits(w), 32),
+    ):
         Computes(Op::lanes(n, LaneOp::shift_lanes(Shift::signed_right, k, w)), (x, ()), Lanes::each(signed_shifted_right(k), x))
     {
         ((), Refl())
@@ -215,9 +218,10 @@ namespace Native::Form {
     }
 
     // One step after the other.
-    theorem lanes::much_longer(n: ℕ, w: Width, m: ℕ, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(bits(wider(w))), m)):
-        Lanes::each(resized(m), x) = Lanes::each(resized(m), Lanes::each(resized(bits(wider(w))), x))
-    {
+    theorem lanes::much_longer(
+        n: ℕ, w: Width, m: ℕ, x: Lanes<BitVec(bits(w)), n>,
+        h: Nat::le_bool(Succ(bits(wider(w))), m),
+    ): Lanes::each(resized(m), x) = Lanes::each(resized(m), Lanes::each(resized(bits(wider(w))), x)) {
         Lanes::apart::alike_one(_, _, λ a => resized_by(bits(w), bits(wider(w)), m, at_most_twice(w), a), x).trans(Lanes::apart::one_of_one(resized(m), resized(bits(wider(w))), x))
     }
 
@@ -232,26 +236,30 @@ namespace Native::Form {
 
     theorem lanes::longer_product(
         n: ℕ, u, v: Width, x: Lanes<BitVec(bits(u)), n>, y: Lanes<BitVec(bits(v)), n>,
-        h: leb(bits(u), 32), g: leb(bits(v), 32),
+        h: Nat::le_bool(bits(u), 32), g: Nat::le_bool(bits(v), 32),
     ):
         Lanes::both(long_times(u := u, v := v), x, y) = Lanes::both(low_times, Lanes::each(resized(64), x), Lanes::each(resized(64), y))
     {
         Lanes::apart::same_lanes(_, _, λ j k => Lanes::lane_both(long_times(u := u, v := v), x, y, j, k).trans(long_times_low(u, v, h, g, x.lane(j, k), y.lane(j, k)).trans(Lanes::lane_both(low_times, Lanes::each(resized(64), x), Lanes::each(resized(64), y), j, k).trans(cong_args(low_times, Lanes::lane_each(resized(64), x, j, k), Lanes::lane_each(resized(64), y, j, k))).symm)))
     }
 
-    theorem lanes::shorter(n: ℕ, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(Succ(bits(w)), bits(v))):
+    theorem lanes::shorter(n: ℕ, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: Nat::le_bool(Succ(bits(w)), bits(v))):
         Computes(Op::lanes(n, LaneOp::shorter_lanes(v, w)), (x, ()), Lanes::each(resized(bits(w)), x))
     {
         ((), Refl())
     }
 
-    theorem lanes::signed_shorter(n: ℕ, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(bits(w), bits(v))):
-        Lanes::each(signed_resized(bits(w)), x) = Lanes::each(resized(bits(w)), x)
-    {
+    theorem lanes::signed_shorter(
+        n: ℕ, v, w: Width, x: Lanes<BitVec(bits(v)), n>,
+        h: Nat::le_bool(bits(w), bits(v)),
+    ): Lanes::each(signed_resized(bits(w)), x) = Lanes::each(resized(bits(w)), x) {
         Lanes::apart::alike_one(_, _, signed_the_same(v, w, h), x)
     }
 
-    theorem lanes::signed_longer(n: ℕ, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(Succ(bits(v)), bits(w))):
+    theorem lanes::signed_longer(
+        n: ℕ, v, w: Width, x: Lanes<BitVec(bits(v)), n>,
+        h: Nat::le_bool(Succ(bits(v)), bits(w)),
+    ):
         Lanes::each(signed_resized(bits(w)), x) = Lanes::both(BitVec::sub, Lanes::both(BitVec::bxor, Lanes::each(resized(bits(w)), x), Lanes::all(n, sign_at(v, bits(w)))), Lanes::all(n, sign_at(v, bits(w))))
     {
         let c := sign_at(v, bits(w));
@@ -270,7 +278,7 @@ namespace Native::Form {
     // One lane as a word. Its number has to be known.
     theorem lanes::lane(
         n: ℕ, w: Width, x: Lanes<BitVec(bits(w)), n>, i: ℕ, less: i < n,
-        known: leb(Succ(i), n),
+        known: Nat::le_bool(Succ(i), n),
     ): Computes(Op::lanes(n, LaneOp::lane_at(i, w)), (x, ()), x.lane(i, less)) {
         ((), cong_fn(λ a => or_zero(a), at_nth(x.items, i, _)))
     }
@@ -335,14 +343,14 @@ namespace Native::Form::answers(n: Nat) {
     // One of them.
     theorem lane(
         x: Lanes<Bool, n>, i: ℕ, less: i < n,
-        known: leb(Succ(i), n), h: leb(n, 64),
+        known: Nat::le_bool(Succ(i), n), h: Nat::le_bool(n, 64),
     ): x.lane(i, less) = Lanes::bits(x, m := 64).bit_at(i) {
         have inside: Succ(i) <= 64 := le_trans(_, n, _, less, le_of_leb(_, _, h));
         Lanes::bits_at(x, i, inside).trans(Lanes::passes::of_lane(x, i, less)).symm
     }
 
     // One bit for each lane, the first one lowest.
-    theorem as_word(w: Width, x: Lanes<Bool, n>, h: leb(n, 64)):
+    theorem as_word(w: Width, x: Lanes<Bool, n>, h: Nat::le_bool(n, 64)):
         Computes(Op::lanes(n, LaneOp::lane_bits(w)), (x, ()), Lanes::bits(x, m := bits(w)))
     {
         ((), Refl())

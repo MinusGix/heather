@@ -97,7 +97,7 @@ namespace Every {
     theorem same_found<A>(t: Native::Table<A>, b: A, i: ℕ): same(t, b).get(i) = instead(b, t.get(i)) {
         if low: i < t.size {
             rw(Native::Table::get_there(same(t, b), i, low), Native::Table::get_there(t, i, low));
-            spine_found(t.spine, b, sub(t.size, Succ(i)))
+            spine_found(t.spine, b, t.size - Succ(i))
         } else {
             rw(Native::Table::get_above(same(t, b), i, by omega), Native::Table::get_above(t, i, by omega));
             Refl()
@@ -200,7 +200,7 @@ namespace Every {
         b: B,
     ): P(over(f, t, b)) {
         have low: i < t.size := Native::Table::get_below(t, i, a, h);
-        met_spine(P, f, keep, a, met, t.spine, sub(t.size, Succ(i)), Native::Table::get_there(t, i, low).symm.trans(h), b)
+        met_spine(P, f, keep, a, met, t.spine, t.size - Succ(i), Native::Table::get_there(t, i, low).symm.trans(h), b)
     }
 
     theorem kept<A, B>(

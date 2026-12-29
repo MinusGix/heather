@@ -39,7 +39,7 @@ import x86::Std::Nat;
 namespace StoreBuffering {
     // An Intel processor with no optional feature. It is too small to be `Config.Valid`.
     fn processor(i: Fin(2)) → CpuModel {
-        CpuModel(vendor = Vendor::intel, cpuid = λ leaf _ => if beq(leaf, 0) { CpuidResult(eax = bv(1, 32), ebx = Vendor::intel.signature(), ecx = bv(0, 32), edx = bv(0, 32)) } else if beq(leaf, 1) { CpuidResult(eax = bv(0, 32), ebx = bv(i.val * pow(2, 24), 32), ecx = bv(0, 32), edx = bv(0, 32)) } else { CpuidResult(eax = bv(0, 32), ebx = bv(0, 32), ecx = bv(0, 32), edx = bv(0, 32)) }, result = λ _ w _ => bv(0, w), lacksMsr = λ _ => false, features = λ _ => false, vmx = VmxSupport::absent)
+        CpuModel(vendor = Vendor::intel, cpuid = λ leaf _ => if beq(leaf, 0) { CpuidResult(eax = bv(1, 32), ebx = Vendor::intel.signature(), ecx = bv(0, 32), edx = bv(0, 32)) } else if beq(leaf, 1) { CpuidResult(eax = bv(0, 32), ebx = bv(i.val * 2 ^ 24, 32), ecx = bv(0, 32), edx = bv(0, 32)) } else { CpuidResult(eax = bv(0, 32), ebx = bv(0, 32), ecx = bv(0, 32), edx = bv(0, 32)) }, result = λ _ w _ => bv(0, w), lacksMsr = λ _ => false, features = λ _ => false, vmx = VmxSupport::absent)
     }
 
     fn config → Config(2) {

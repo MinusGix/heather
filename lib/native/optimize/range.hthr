@@ -37,11 +37,11 @@ namespace Native::Optimize {
     }
 
     // A test of two numbers, in the form that gives the proof.
-    theorem yes_le(a, b: ℕ, h: leb(a, b)): a <= b { le_of_leb(a, b, h) }
+    theorem yes_le(a, b: ℕ, h: Nat::le_bool(a, b)): a <= b { le_of_leb(a, b, h) }
 
     namespace Range {
         // Every number below `2 ^ n`.
-        fn all(n: ℕ) → Range { Range::mk(0, sub(pow(2, n), 1)) }
+        fn all(n: ℕ) → Range { Range::mk(0, (2 ^ n) - 1) }
 
         fn just(x: ℕ) → Range { Range::mk(x, x) }
 
@@ -50,13 +50,13 @@ namespace Native::Optimize {
         fn join(a, b: Range) → Range { Range::mk(min(a.lo, b.lo), max(a.hi, b.hi)) }
 
         // Whether there is only one number left.
-        fn single(r: Range) → Bool { same(r.lo, r.hi) }
+        fn single(r: Range) → Bool { Nat::eq_bool(r.lo, r.hi) }
 
         // If every number of the range fits in a word.
-        fn fit(n: ℕ, r: Range) → Range { one_of(leb(r.hi, sub(pow(2, n), 1)), r, all(n)) }
+        fn fit(n: ℕ, r: Range) → Range { one_of(Nat::le_bool(r.hi, (2 ^ n) - 1), r, all(n)) }
     }
 
-    theorem top_right(n: ℕ, x: BitVec(n)): x.to_nat() <= sub(pow(2, n), 1) { by omega }
+    theorem top_right(n: ℕ, x: BitVec(n)): x.to_nat() <= (2 ^ n) - 1 { by omega }
 
     theorem all_right(n: ℕ, x: BitVec(n)): Within(Range::all(n), x.to_nat()) { (nonneg(_), top_right(n, x)) }
 
@@ -81,22 +81,22 @@ namespace Native::Optimize {
 
     namespace Range {
         fn plus(n: ℕ, a, b: Range) → Range {
-            one_of(leb(a.hi + b.hi, sub(pow(2, n), 1)), Range::mk(a.lo + b.lo, a.hi + b.hi), one_of(leb(pow(2, n), a.lo + b.lo), Range::mk(sub(a.lo + b.lo, pow(2, n)), sub(a.hi + b.hi, pow(2, n))), all(n)))
+            one_of(Nat::le_bool(a.hi + b.hi, (2 ^ n) - 1), Range::mk(a.lo + b.lo, a.hi + b.hi), one_of(Nat::le_bool(2 ^ n, a.lo + b.lo), Range::mk((a.lo + b.lo) - (2 ^ n), (a.hi + b.hi) - (2 ^ n)), all(n)))
         }
 
         fn minus(n: ℕ, a, b: Range) → Range {
-            one_of(leb(b.hi, a.lo), Range::mk(sub(a.lo, b.hi), sub(a.hi, b.lo)), one_of(leb(Succ(a.hi), b.lo), Range::mk(sub(a.lo + pow(2, n), b.hi), sub(a.hi + pow(2, n), b.lo)), all(n)))
+            one_of(Nat::le_bool(b.hi, a.lo), Range::mk(a.lo - b.hi, a.hi - b.lo), one_of(Nat::le_bool(Succ(a.hi), b.lo), Range::mk((a.lo + 2 ^ n) - b.hi, (a.hi + 2 ^ n) - b.lo), all(n)))
         }
 
         fn times(n: ℕ, a, b: Range) → Range {
-            one_of(leb(mul(a.hi, b.hi), sub(pow(2, n), 1)), Range::mk(mul(a.lo, b.lo), mul(a.hi, b.hi)), all(n))
+            one_of(Nat::le_bool(a.hi * b.hi, (2 ^ n) - 1), Range::mk(a.lo * b.lo, a.hi * b.hi), all(n))
         }
 
         fn both(a, b: Range) → Range { Range::mk(0, min(a.hi, b.hi)) }
 
-        fn either(n: ℕ, a, b: Range) → Range { Range::mk(max(a.lo, b.lo), min(a.hi + b.hi, sub(pow(2, n), 1))) }
+        fn either(n: ℕ, a, b: Range) → Range { Range::mk(max(a.lo, b.lo), min(a.hi + b.hi, (2 ^ n) - 1)) }
 
-        fn differ(n: ℕ, a, b: Range) → Range { Range::mk(0, min(a.hi + b.hi, sub(pow(2, n), 1))) }
+        fn differ(n: ℕ, a, b: Range) → Range { Range::mk(0, min(a.hi + b.hi, (2 ^ n) - 1)) }
 
         fn arith(k: Arith, n: ℕ, a, b: Range) → Range {
             match k {
@@ -209,7 +209,7 @@ namespace Native::Optimize {
         l: y.to_nat() <= b.hi,
     ): Within(Range::either(n, a, b), (x | y).to_nat()) {
         let g: max(a.lo, b.lo) <= (x | y).to_nat() := by omega;
-        let h: (x | y).to_nat() <= min(a.hi + b.hi, sub(pow(2, n), 1)) := by omega;
+        let h: (x | y).to_nat() <= min(a.hi + b.hi, (2 ^ n) - 1) := by omega;
         (g, h)
     }
 
@@ -243,7 +243,7 @@ namespace Native::Optimize {
     ): Within(Range::differ(n, a, b), x.bxor(y).to_nat()) {
         let z := x.bxor(y);
         let g: z.to_nat() <= x.to_nat() + y.to_nat() := xor_le(n, x, y);
-        let h: z.to_nat() <= min(a.hi + b.hi, sub(pow(2, n), 1)) := by omega;
+        let h: z.to_nat() <= min(a.hi + b.hi, (2 ^ n) - 1) := by omega;
         (nonneg(_), h)
     }
 
@@ -267,7 +267,7 @@ namespace Native::Optimize {
     namespace Range {
         fn unary(k: Unary, n: ℕ, a: Range) → Range {
             match k {
-                flip_bits => Range::mk(sub(sub(pow(2, n), 1), a.hi), sub(sub(pow(2, n), 1), a.lo)),
+                flip_bits => Range::mk(((2 ^ n) - 1) - a.hi, ((2 ^ n) - 1) - a.lo),
                 negate => all(n),
                 count_ones => Range::mk(0, n),
                 leading_zeros => Range::mk(0, n),
@@ -276,9 +276,9 @@ namespace Native::Optimize {
         }
     }
 
-    theorem flipped(n: ℕ, x: BitVec(n)): x.to_nat() + x.complement().to_nat() = sub(pow(2, n), 1) {
+    theorem flipped(n: ℕ, x: BitVec(n)): x.to_nat() + x.complement().to_nat() = (2 ^ n) - 1 {
         let ones := BitVec::all_ones(n := n);
-        let a: ones.to_nat() + 1 = pow(2, n) := BitVec::to_nat_all_ones(n);
+        let a: ones.to_nat() + 1 = 2 ^ n := BitVec::to_nat_all_ones(n);
         let b := BitVec::to_nat_band_add_complement(n, ones, x);
         let c: (ones & x).to_nat() = x.to_nat() :=
             map_eq(λ (z: BitVec(n)) => z.to_nat(), _, _, BitVec::band_all_ones_l(n, x));
@@ -288,7 +288,7 @@ namespace Native::Optimize {
     }
 
     theorem flip_within(n, lo, hi: ℕ, x: BitVec(n), i: lo <= x.to_nat(), j: x.to_nat() <= hi):
-        Within(Range::mk(sub(sub(pow(2, n), 1), hi), sub(sub(pow(2, n), 1), lo)), x.complement().to_nat())
+        Within(Range::mk(((2 ^ n) - 1) - hi, ((2 ^ n) - 1) - lo), x.complement().to_nat())
     {
         let f := flipped(n, x);
         (by omega, by omega)
@@ -316,11 +316,11 @@ namespace Native::Optimize {
     // The count is tested first, so no large power is computed.
     namespace Range {
         fn left(n: ℕ, a, b: Range) → Range {
-            one_of(leb(b.hi, n), one_of(leb(mul(pow(2, b.hi), a.hi), sub(pow(2, n), 1)), Range::mk(mul(pow(2, b.lo), a.lo), mul(pow(2, b.hi), a.hi)), all(n)), all(n))
+            one_of(Nat::le_bool(b.hi, n), one_of(Nat::le_bool((2 ^ b.hi) * a.hi, (2 ^ n) - 1), Range::mk((2 ^ b.lo) * a.lo, (2 ^ b.hi) * a.hi), all(n)), all(n))
         }
 
         fn right(n: ℕ, a, b: Range) → Range {
-            one_of(leb(b.hi, n), Range::mk(div(a.lo, pow(2, b.hi)), div(a.hi, pow(2, b.lo))), Range::mk(0, a.hi))
+            one_of(Nat::le_bool(b.hi, n), Range::mk(a.lo / (2 ^ b.hi), a.hi / (2 ^ b.lo)), Range::mk(0, a.hi))
         }
 
         fn shift(k: Shift, n: ℕ, a, b: Range) → Range {
@@ -334,21 +334,21 @@ namespace Native::Optimize {
         // Where the second isn't zero.
         fn divide(k: Divide, n: ℕ, a, b: Range) → Range {
             match k {
-                quotient => Range::mk(div(a.lo, b.hi), div(a.hi, max(b.lo, 1))),
-                remainder => one_of(leb(Succ(a.hi), b.lo), a, Range::mk(0, min(a.hi, sub(b.hi, 1)))),
+                quotient => Range::mk(a.lo / b.hi, a.hi / max(b.lo, 1)),
+                remainder => one_of(Nat::le_bool(Succ(a.hi), b.lo), a, Range::mk(0, min(a.hi, b.hi - 1))),
                 signed_quotient => all(n),
                 signed_remainder => all(n),
             }
         }
     }
 
-    theorem powers(a, b: ℕ, h: a <= b): pow(2, a) <= pow(2, b) { pow_le_pow_r(2, a, b, by omega, h) }
+    theorem powers(a, b: ℕ, h: a <= b): 2 ^ a <= 2 ^ b { pow_le_pow_r(2, a, b, by omega, h) }
 
-    theorem div_le_div(a, b, c, d: ℕ, h: a <= b, g: d <= c, p: 0 < d): div(a, c) <= div(b, d) {
-        le_div_of_mul_le(b, d, div(a, c), p, {
+    theorem div_le_div(a, b, c, d: ℕ, h: a <= b, g: d <= c, p: 0 < d): a / c <= b / d {
+        le_div_of_mul_le(b, d, a / c, p, {
             let q := div_mul_add_mod(a, c);
-            let r := mul_le_mono_l(div(a, c), d, c, g);
-            let s := mul_comm(d, div(a, c));
+            let r := mul_le_mono_l(a / c, d, c, g);
+            let s := mul_comm(d, a / c);
             by omega
         })
     }
@@ -388,7 +388,7 @@ namespace Native::Optimize {
         j: Within(b, y),
     ): Within(Range::right(n, a, b), x.shift_right(y).to_nat()) {
         let P := λ (r: Range) => Within(r, x.shift_right(y).to_nat());
-        either_way(P, _, _, _, λ _ => carry(λ (m: ℕ) => Within(Range::mk(div(a.lo, pow(2, b.hi)), div(a.hi, pow(2, b.lo))), m), _, _, BitVec::to_nat_shift_right(n, x, y), (div_le_div(_, _, _, _, i.fst, powers(_, _, j.snd), pow_two_pos(_)), div_le_div(_, _, _, _, i.snd, powers(_, _, j.fst), pow_two_pos(_)))), λ _ => (nonneg(_), le_trans(_, _, _, Word::shift_right_known(n, x, y).left, i.snd)))
+        either_way(P, _, _, _, λ _ => carry(λ (m: ℕ) => Within(Range::mk(a.lo / (2 ^ b.hi), a.hi / (2 ^ b.lo)), m), _, _, BitVec::to_nat_shift_right(n, x, y), (div_le_div(_, _, _, _, i.fst, powers(_, _, j.snd), pow_two_pos(_)), div_le_div(_, _, _, _, i.snd, powers(_, _, j.fst), pow_two_pos(_)))), λ _ => (nonneg(_), le_trans(_, _, _, Word::shift_right_known(n, x, y).left, i.snd)))
     }
 
     theorem shift_within(
@@ -415,7 +415,7 @@ namespace Native::Optimize {
         j: Within(b, y.to_nat()),
         p: 0 < y.to_nat(),
     ): Within(Range::divide(Divide::quotient, n, a, b), x.udiv(y).to_nat()) {
-        carry(λ (m: ℕ) => Within(Range::mk(div(a.lo, b.hi), div(a.hi, max(b.lo, 1))), m), _, _, BitVec::to_nat_udiv(x, y, p).symm, (div_le_div(_, _, _, _, i.fst, j.snd, p), div_le_div(_, _, _, _, i.snd, max_le(_, _, _, j.fst, p), le_max_r(b.lo, 1))))
+        carry(λ (m: ℕ) => Within(Range::mk(a.lo / b.hi, a.hi / max(b.lo, 1)), m), _, _, BitVec::to_nat_udiv(x, y, p).symm, (div_le_div(_, _, _, _, i.fst, j.snd, p), div_le_div(_, _, _, _, i.snd, max_le(_, _, _, j.fst, p), le_max_r(b.lo, 1))))
     }
 
     theorem remainder_within(
@@ -440,7 +440,7 @@ namespace Native::Optimize {
             λ _ => {
                 let low := mod_lt(x.to_nat(), y.to_nat(), p);
                 let up := mod_le(x.to_nat(), y.to_nat());
-                let h: x.urem(y).to_nat() <= min(a.hi, sub(b.hi, 1)) := by omega;
+                let h: x.urem(y).to_nat() <= min(a.hi, b.hi - 1) := by omega;
                 (nonneg(_), h)
             },
         )

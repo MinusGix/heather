@@ -230,12 +230,12 @@ namespace Native::Optimize {
     }
 
     fn effect_of(known: List<Bool>, old, new: ToDo) → Effect {
-        match same(old.count, new.count) {
-            true => match some_marked(known) && same(old.sum, new.sum) {
+        match Nat::eq_bool(old.count, new.count) {
+            true => match some_marked(known) && Nat::eq_bool(old.sum, new.sum) {
                 true => Effect::reordered,
                 false => Effect::reshaped,
             },
-            false => match leb(new.count, old.count) {
+            false => match Nat::le_bool(new.count, old.count) {
                 true => Effect::shorter,
                 false => Effect::reshaped,
             },

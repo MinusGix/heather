@@ -144,7 +144,7 @@ namespace StandardDisk {
 
     theorem less(disk: StandardDisk): Answer::Less(left, disk, ask(disk)) {
         rw(ask, LinuxDisk::open);
-        match leb(4096, disk.page.len()) {
+        match Nat::le_bool(4096, disk.page.len()) {
             true =>
                 Answer::less_inside(thing = λ (disk: StandardDisk) => disk.raw.thing, from = disk, _, _, Thing::asked_less(disk.raw.thing, _)),
             false => (),
@@ -205,7 +205,7 @@ namespace OpenedFile {
     // The answers end. If there is none left, that is the end of the file.
     theorem less(file: OpenedFile): Received::Less(left, file, receive(file)) {
         rw(receive, LinuxDisk::read, LinuxDisk::read_into);
-        match leb(3, file.number.to_nat()) {
+        match Nat::le_bool(3, file.number.to_nat()) {
             false => (),
             true => match file {
                 OpenedFile::mk(LinuxDisk::mk(Thing::mk(answers, asked)), number, page) => match answers {

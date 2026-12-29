@@ -196,7 +196,7 @@ fn Series::settle(s: Series, b: SeriesBox, k, p, fuel: ℕ) → DyadicInterval {
 }
 
 fn Series::auto_by(lit: Rat → ℕ → DyadicInterval, s: Series, p: ℕ) → DyadicInterval {
-    Series::settle_by(lit, s, SeriesBox::of_by(lit, s, s.start, p), s.start, p, mul(p, 4))
+    Series::settle_by(lit, s, SeriesBox::of_by(lit, s, s.start, p), s.start, p, p * 4)
 }
 
 fn Series::enclose_auto(s: Series, p: ℕ) → DyadicInterval {
@@ -395,7 +395,7 @@ theorem Series::auto_by_has(
     law: RatEnclosure(lit),
     s: Series, p: ℕ,
 ): Series::auto_by(lit, s, p).has_real(s.real()) {
-    Series::settle_has(lit, law, s, SeriesBox::of_by(lit, s, s.start, p), s.start, p, mul(p, 4), le_refl(s.start), SeriesBox::of_has(lit, law, s, s.start, p))
+    Series::settle_has(lit, law, s, SeriesBox::of_by(lit, s, s.start, p), s.start, p, p * 4, le_refl(s.start), SeriesBox::of_has(lit, law, s, s.start, p))
 }
 
 theorem series_enclose_auto_has(

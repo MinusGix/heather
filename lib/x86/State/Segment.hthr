@@ -182,7 +182,7 @@ namespace Segment {
     fn contains(s: Segment, first, last: ℕ) → Bool {
         match s.kind {
             dataSegment(big, _, true) =>
-                blt(s.limit.to_nat(), first) && blt(last, if big { pow(2, 32) } else { pow(2, 16) }),
+                blt(s.limit.to_nat(), first) && blt(last, if big { 2 ^ 32 } else { 2 ^ 16 }),
             _ => ble(last, s.limit.to_nat()),
         }
     }

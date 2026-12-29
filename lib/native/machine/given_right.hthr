@@ -344,7 +344,7 @@ namespace Native {
     }
 
     theorem other_things(k: Lent, o: World, r: Linux::Request, j: Lent):
-        same(k.area(), j.area()) = false → o.ask(k.about(), r).thing(j.about()) = o.thing(j.about())
+        Nat::eq_bool(k.area(), j.area()) = false → o.ask(k.about(), r).thing(j.about()) = o.thing(j.about())
     {
         match k {
             Lent::output => match j {
@@ -405,14 +405,14 @@ namespace Native {
         }
     }
 
-    fn untouched(c: LinuxCall, l: ℕ) → Bool { way(within(l, changing_regs(c)), false, leb(Succ(l), 15)) }
+    fn untouched(c: LinuxCall, l: ℕ) → Bool { way(within(l, changing_regs(c)), false, Nat::le_bool(Succ(l), 15)) }
 
     // The registers after the call.
     fn after_call_regs(g: Gprs, c: LinuxCall, a: Linux::Reply, u: Spoilt) → Gprs {
         set_numbers(c, g) with { rax = a.word, rcx = u.rcx, r11 = u.r11 }
     }
 
-    theorem both_of(c: LinuxCall, l: ℕ, h: untouched(c, l)): leb(Succ(l), 15) {
+    theorem both_of(c: LinuxCall, l: ℕ, h: untouched(c, l)): Nat::le_bool(Succ(l), 15) {
         rw(untouched) in h;
         match within(l, changing_regs(c)) {
             true => impossible_ft(h),
@@ -464,7 +464,7 @@ namespace Native {
         // Nothing else changes than what its callers were told, and the memory that wasn't there before.
         grows: k = Lent::memory → Grows(A.at_),
         mem: (answer: Bits(64)) → (bytes: List<Byte>) → (a: Linear) → ((i: ℕ) → changing(c.summary().wrote)(i) = true → A.at_(i).Has(a) → False) → (k = Lent::memory → later_range.Has(a) → False) → mem_after(call, c, x, answer, bytes)(a) = x.mem(a),
-        others: (j: Lent) → changing(c.summary().wrote)(j.area()) = false → same(k.area(), j.area()) = false,
+        others: (j: Lent) → changing(c.summary().wrote)(j.area()) = false → Nat::eq_bool(k.area(), j.area()) = false,
         kept: ForEach(c.convention().kept.len(), λ j => untouched(c, nth_place(c.convention().kept)(j))),
         // It returns by its one way, with what `LinuxCall::answered` says.
         once: many_ways(c.ways()) = false,
@@ -538,7 +538,7 @@ namespace Native {
     theorem one_memory(
         k, j: Lent,
         a: k = Lent::memory, b: j = Lent::memory,
-        no: same(k.area(), j.area()) = false,
+        no: Nat::eq_bool(k.area(), j.area()) = false,
     ): False {
         rw(a, b) in no;
         impossible_tf(no)
@@ -810,8 +810,8 @@ namespace Native {
         InParts::mk(code_there(own, Target::usual, offers, _, compare, encoded_lines(_), read, a.fst), code_there(own, Target::usual, offers, _, jump, encoded_lines(_), read', b.fst), parts_there(own, offers, _, c, d.fst), code_there(own, Target::usual, offers, _, lines_of(LinuxCall::refusing), encoded_lines(_), Refl(), d.snd), λ sound => sound.low(_, Inr((_, d.snd.fst))))
     }
 
-    theorem large_or_not(n, m: ℕ): leb(n, m) = (! blt(m, n)) {
-        match is_: leb(n, m) {
+    theorem large_or_not(n, m: ℕ): Nat::le_bool(n, m) = (! blt(m, n)) {
+        match is_: Nat::le_bool(n, m) {
             true => {
                 have h: n <= m := le_of_leb(n, m, is_);
                 have b: blt(m, n) = false := leb_false(Succ(m), n, by omega);
@@ -906,7 +906,7 @@ namespace Native {
 
     // It is no memory.
     theorem Sink::no_memory(k: Sink, h: k.lent() = Lent::memory): False {
-        have no: same(k.lent().area(), Lent::memory.area()) = false := match k {
+        have no: Nat::eq_bool(k.lent().area(), Lent::memory.area()) = false := match k {
             output => Refl(),
             errors => Refl(),
         };
@@ -1391,7 +1391,7 @@ namespace Native {
         let first := both_true(_, _, next);
         let more := both_true(_, _, first.snd);
         let old := s.words.len();
-        let n := div(size.to_nat(), 8);
+        let n := size.to_nat() / 8;
         have room: old + n <= Space::most := le_of_leb(_, _, more.snd);
         have here: start = later_start.add(BitVec::of_nat(8 * old)) :=
             place_behind(start, old, same_sound(_, _, first.fst), old_bytes(room, Offsets::small_space));
@@ -1412,10 +1412,10 @@ namespace Native {
 
     theorem asks_pages_bounds(s: Space, start, size: BitVec(64), right: asks_pages(s, start, size)):
         (0 < start.to_nat())
-            ∧ (mod(start.to_nat(), 4096) = 0)
+            ∧ (start.to_nat() % 4096 = 0)
             ∧ (0 < size.to_nat())
-            ∧ (mod(size.to_nat(), 4096) = 0)
-            ∧ (start.to_nat() + size.to_nat() <= pow(2, 47) - 4096)
+            ∧ (size.to_nat() % 4096 = 0)
+            ∧ (start.to_nat() + size.to_nat() <= 2 ^ 47 - 4096)
     {
         let both_ := both_true(_, _, right);
         let first := both_true(_, _, both_.fst);
@@ -1423,14 +1423,14 @@ namespace Native {
         let aligned := both_true(_, _, both_.snd);
         let size_ok := both_true(_, _, aligned.snd);
         have begins: start.to_nat() = Space::first.to_nat() + 8 * s.words.len() := same_sound(_, _, first.fst);
-        have whole: size.to_nat() = 8 * div(size.to_nat(), 8) := same_sound(_, _, more.fst);
-        have room: s.words.len() + div(size.to_nat(), 8) <= Space::most := le_of_leb(_, _, more.snd);
+        have whole: size.to_nat() = 8 * (size.to_nat() / 8) := same_sound(_, _, more.fst);
+        have room: s.words.len() + size.to_nat() / 8 <= Space::most := le_of_leb(_, _, more.snd);
         have start_first: Space::first.to_nat() = 0x10_0000_0000 := Refl();
         have most_is: Space::most = 0x400_0000_0000 := Refl();
-        have upper: pow(2, 47) = 0x8000_0000_0000 := Refl();
-        have start_mod: mod(start.to_nat(), 4096) = 0 := same_sound(_, _, aligned.fst);
+        have upper: 2 ^ 47 = 0x8000_0000_0000 := Refl();
+        have start_mod: start.to_nat() % 4096 = 0 := same_sound(_, _, aligned.fst);
         have size_pos: 1 <= size.to_nat() := le_of_leb(_, _, size_ok.fst);
-        have size_mod: mod(size.to_nat(), 4096) = 0 := same_sound(_, _, size_ok.snd);
+        have size_mod: size.to_nat() % 4096 = 0 := same_sound(_, _, size_ok.snd);
         ⟨by omega, start_mod, by omega, size_mod, by omega⟩
     }
 

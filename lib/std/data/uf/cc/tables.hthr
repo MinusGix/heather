@@ -323,7 +323,7 @@ namespace UnionFind {
         apart: ¬(s.find(a) = s.find(b)),
     ): {
         let winner := s.union(a, b).find(a);
-        Moved(n, s.find(), s.union(a, b).find(), Bool::select(same(winner, s.find(a)), s.find(b), s.find(a)), winner)
+        Moved(n, s.find(), s.union(a, b).find(), if winner = s.find(a) { s.find(b) } else { s.find(a) }, winner)
     } {
         let after := s.union(a, b);
         let w := after.find(a);

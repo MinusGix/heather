@@ -124,7 +124,7 @@ namespace Native {
     // The optimizer writes `x - 1` as `x + 18446744073709551615`. So a large number is what is missing to `2 ^ n`.
     fn missing(n: ℕ, q: Balance) → Option<ℕ> {
         match q.parts {
-            [] => if leb(2 ^ (n - 1), q.plus - q.minus) { Some(2 ^ n - (q.plus - q.minus)) } else { None },
+            [] => if 2 ^ (n - 1) <= q.plus - q.minus { Some(2 ^ n - (q.plus - q.minus)) } else { None },
             [_, .._] => None,
         }
     }
@@ -307,7 +307,7 @@ namespace Native {
     // Nothing is open in it, and it is above 0.
     fn above_zero(p: Balance) → Bool {
         match p.parts {
-            [] => ! leb(p.plus, p.minus),
+            [] => ! Nat::le_bool(p.plus, p.minus),
             [_, .._] => false,
         }
     }
@@ -318,7 +318,7 @@ namespace Native {
         let ⟨parts, plus, minus⟩ := p;
         match parts {
             [] => λ h low => {
-                have above: (! leb(plus, minus)) = true := h;
+                have above: (! Nat::le_bool(plus, minus)) = true := h;
                 rw(leb_true(_, _, plainly_above(_, _, plus, minus, Refl(), Refl(), low))) in above;
                 impossible_ft(above)
             },

@@ -6,7 +6,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -286,7 +286,7 @@ namespace Places::Short {
                 side_when(
                     gives(g, b.snd),
                     λ (R: List<ℕ × ℕ>) => pick(R, q) = Some(l) → ∃ j: ℕ, ∃ a: ℕ, (arg(each(λ (b: ℕ × ℕ) => b.snd, [b, ..back]), j) = Some(a)) × gives(g, a) × (now(g.finish)(a) = l),
-                    λ yes h => match told_bool(same(q, d)) {
+                    λ yes h => match told_bool(Nat::eq_bool(q, d)) {
                         Inl(e) =>
                             ⟨0, ⟨b.snd, (Refl(), (yes, Option::some_inj(side_true(_, _, _, e).symm.trans(h))))⟩⟩,
                         Inr(no) => later(Succ(d), side_false(_, _, _, no).symm.trans(h)),
@@ -335,13 +335,13 @@ namespace Places::Short {
                 side_when(
                     gives(g, b.snd),
                     λ (R: List<ℕ × ℕ>) => pick(R, r) = Some(l) → pick(R, q) = Some(l) → r = q,
-                    λ yes h i => match told_bool(same(r, d)) {
-                        Inl(e) => match told_bool(same(q, d)) {
+                    λ yes h i => match told_bool(Nat::eq_bool(r, d)) {
+                        Inl(e) => match told_bool(Nat::eq_bool(q, d)) {
                             Inl(o) => Eq::trans(same_eq(_, _, e), same_eq(_, _, o)),
                             Inr(no) =>
                                 false_elim(only_(yes, Option::some_inj(side_true(_, _, _, e).symm.trans(h)), q, side_false(_, _, _, no).symm.trans(i))),
                         },
-                        Inr(other) => match told_bool(same(q, d)) {
+                        Inr(other) => match told_bool(Nat::eq_bool(q, d)) {
                             Inl(o) =>
                                 false_elim(only_(yes, Option::some_inj(side_true(_, _, _, o).symm.trans(i)), r, side_false(_, _, _, other).symm.trans(h))),
                             Inr(no) =>
@@ -563,7 +563,7 @@ namespace Places::Short {
                 let N := number_(x, m);
                 let O := number_(y, l);
                 let one :=
-                    or_right(_, _, not_true(_, λ e => false_elim(differ(Eq::trans(N.that, cong_fn(name(k), same_eq(_, _, e)).trans(O.that))))), every_one(n, λ j => same(N.i, j) || le_bit(is_from(h, t, was(name(k, N.i)), was(name(k, j))), is_from(k, p, name(k, N.i), name(k, j))), row(N.i, N.low).snd.fst, O.i, O.low));
+                    or_right(_, _, not_true(_, λ e => false_elim(differ(Eq::trans(N.that, cong_fn(name(k), same_eq(_, _, e)).trans(O.that))))), every_one(n, λ j => Nat::eq_bool(N.i, j) || le_bit(is_from(h, t, was(name(k, N.i)), was(name(k, j))), is_from(k, p, name(k, N.i), name(k, j))), row(N.i, N.low).snd.fst, O.i, O.low));
                 bit_over(_, _, along(λ (x: Name) => le_bit(is_from(h, t, was(x), was(y)), is_from(k, p, x, y)), N.that, along(λ (y: Name) => le_bit(is_from(h, t, was(name(k, N.i)), was(y)), is_from(k, p, name(k, N.i), y)), O.that, one)), yes)
             },
         )

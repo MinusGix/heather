@@ -28,7 +28,7 @@ import self::inside;
 struct Fixed(count: u64) {
     room: Room<Alone(count), count>,
     // More than any machine has. So a size in words can be doubled.
-    small: count.to_nat() <= pow(2, 52),
+    small: count.to_nat() <= 2 ^ 52,
 }
 
 namespace Fixed({ count: u64 }) {
@@ -36,7 +36,7 @@ namespace Fixed({ count: u64 }) {
         words: List<u64>,
         room: 512 * count.to_nat() <= words.len(),
         region: Region(count),
-        small: count.to_nat() <= pow(2, 52),
+        small: count.to_nat() <= 2 ^ 52,
     ) → Fixed(count) {
         Fixed::mk(Room::mk(Pages::new(words, room, region), Alone::mk()), small)
     }
@@ -121,9 +121,9 @@ theorem Fixed::Now::changed(
     t: Fixed::Now(count, s, log, h, bs), after: Own(count), b: ℕ, now: Option<List<u64>>,
     room: after.room = h2.room,
     heard: Heard(heap(count), t.was, log2, after),
-    right: ∀ c: ℕ, after.block(c) = (if same(c, b) { now } else { t.now.block(c) }),
+    right: ∀ c: ℕ, after.block(c) = (if c = b { now } else { t.now.block(c) }),
 ): Fixed::Now(count, s, log2, h2, bs.with (b, now)) {
-    Fixed::Now::mk(t.was, t.unused, after, t.first, room, heard, λ c => right(c).trans(cong_fn(λ (o: Option<List<u64>>) => if same(c, b) { now } else { o }, t.blocks(c))))
+    Fixed::Now::mk(t.was, t.unused, after, t.first, room, heard, λ c => right(c).trans(cong_fn(λ (o: Option<List<u64>>) => if c = b { now } else { o }, t.blocks(c))))
 }
 
 theorem Fixed::Now::had(
@@ -134,12 +134,7 @@ theorem Fixed::Now::had(
     t.blocks(b).trans(here)
 }
 
-theorem half_word(
-    n, all, count: ℕ,
-    low: n <= all,
-    is: all <= 512 * count,
-    small: count <= pow(2, 52),
-): n + n < pow(2, 64) {
+theorem half_word(n, all, count: ℕ, low: n <= all, is: all <= 512 * count, small: count <= 2 ^ 52): n + n < 2 ^ 64 {
     by omega
 }
 
@@ -209,7 +204,7 @@ fn Fixed::begins(
     words: List<u64>,
     room: 512 * count.to_nat() <= words.len(),
     region: Region(count),
-    small: count.to_nat() <= pow(2, 52),
+    small: count.to_nat() <= 2 ^ 52,
 ) → Fixed::Now(count, Fixed::new(words, room, region, small), [], Fixed::new(words, room, region, small), λ _ => None) {
     Fixed::Now::mk(new_own(words, room, region), new_unused(words, room, region), new_own(words, room, region), Refl(), Refl(), Heard::begins, λ _ => Refl())
 }

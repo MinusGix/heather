@@ -30,21 +30,21 @@ namespace Native::Optimize::Reciprocal {
     // ## Numbers
 
     // The error of the factor, times any `x`, stays below one step of the result.
-    theorem close_enough(e, x, n, k: ℕ, close: mul(e, 2 ^ n) <= 2 ^ k, small: x < 2 ^ n): mul(e, x) < 2 ^ k {
+    theorem close_enough(e, x, n, k: ℕ, close: e * (2 ^ n) <= 2 ^ k, small: x < 2 ^ n): e * x < 2 ^ k {
         match e {
             0 => pow_two_pos(k),
-            e + 1 => lt_of_lt_of_le(_, _, _, mul_lt_mono_l(Succ(e), x, pow(2, n), { by omega }, small), close),
+            e + 1 => lt_of_lt_of_le(_, _, _, mul_lt_mono_l(Succ(e), x, 2 ^ n, { by omega }, small), close),
         }
     }
 
     theorem quotient(
         x, d, m, n, k: ℕ,
         some: 0 < d,
-        low: 2 ^ k <= mul(m, d),
-        close: mul(sub(mul(m, d), 2 ^ k), 2 ^ n) <= 2 ^ k,
+        low: 2 ^ k <= m * d,
+        close: ((m * d) - (2 ^ k)) * (2 ^ n) <= 2 ^ k,
         small: x < 2 ^ n,
-    ): div(mul(x, m), 2 ^ k) = div(x, d) {
-        Reciprocal::by_mul(x, d, m, pow(2, k), some, low, close_enough(_, x, n, k, close, small))
+    ): (x * m) / (2 ^ k) = x / d {
+        Reciprocal::by_mul(x, d, m, 2 ^ k, some, low, close_enough(_, x, n, k, close, small))
     }
 
     // ## Words
@@ -55,28 +55,28 @@ namespace Native::Optimize::Reciprocal {
     // isn't less than `1 / d`, and not much more.
     struct Good(n, d, m, k: ℕ) {
         some: 0 < d,
-        low: 2 ^ k <= mul(m, d),
-        close: mul(sub(mul(m, d), 2 ^ k), 2 ^ n) <= 2 ^ k,
+        low: 2 ^ k <= m * d,
+        close: ((m * d) - (2 ^ k)) * (2 ^ n) <= 2 ^ k,
     }
 
-    theorem quotient_by(x, d, m, n, k: ℕ, g: Good(n, d, m, k), small: x < 2 ^ n): div(mul(x, m), 2 ^ k) = div(x, d) {
+    theorem quotient_by(x, d, m, n, k: ℕ, g: Good(n, d, m, k), small: x < 2 ^ n): (x * m) / (2 ^ k) = x / d {
         quotient(x, d, m, n, k, g.some, g.low, g.close, small)
     }
 
     theorem multiplied(
         { n: ℕ }, x: BitVec(n), m: BitVec(64),
         narrow: n <= 32,
-        fits: mul(2 ^ n, m.to_nat()) < 2 ^ 64,
-    ): (wide(x) * m).to_nat() = mul(x.to_nat(), m.to_nat()) {
+        fits: (2 ^ n) * m.to_nat() < 2 ^ 64,
+    ): (wide(x) * m).to_nat() = x.to_nat() * m.to_nat() {
         have same_x: wide(x).to_nat() = x.to_nat() :=
             BitVec::resize_to_nat(n, 64, le_trans(n, 32, 64, narrow, le_of_leb(32, 64, Refl())), x);
         let M := m.to_nat();
-        have most: mul(x.to_nat(), M) <= mul(pow(2, n), M) :=
-            mul_le_mono_r(M, x.to_nat(), pow(2, n), le_of_lt(x.to_nat(), pow(2, n), BitVec::to_nat_lt_pow(x)));
-        have below: mul(x.to_nat(), M) < pow(2, 64) :=
-            lt_of_lt_of_le(mul(x.to_nat(), M), Succ(mul(pow(2, n), M)), pow(2, 64), succ_mono_le(_, _, most), fits);
-        have wraps: mod(mul(wide(x).to_nat(), M), pow(2, 64)) = mul(x.to_nat(), M) :=
-            cong_fn(λ (x: ℕ) => mod(mul(x, M), pow(2, 64)), same_x).trans(mod_of_lt(mul(x.to_nat(), M), pow(2, 64), below));
+        have most: x.to_nat() * M <= (2 ^ n) * M :=
+            mul_le_mono_r(M, x.to_nat(), 2 ^ n, le_of_lt(x.to_nat(), 2 ^ n, BitVec::to_nat_lt_pow(x)));
+        have below: x.to_nat() * M < 2 ^ 64 :=
+            lt_of_lt_of_le(x.to_nat() * M, Succ((2 ^ n) * M), 2 ^ 64, succ_mono_le(_, _, most), fits);
+        have wraps: (wide(x).to_nat() * M) % (2 ^ 64) = x.to_nat() * M :=
+            cong_fn(λ (x: ℕ) => (x * M) % (2 ^ 64), same_x).trans(mod_of_lt(x.to_nat() * M, 2 ^ 64, below));
         BitVec::to_nat_mul_mod(wide(x), m).trans(wraps)
     }
 
@@ -84,23 +84,23 @@ namespace Native::Optimize::Reciprocal {
         { n: ℕ }, x, d: BitVec(n), q: BitVec(64),
         value: q.to_nat() = x.udiv(d).to_nat(),
     ): x.udiv(d) = q.resize(n) {
-        BitVec::to_nat_inj(value.symm.trans(BitVec::to_nat_of_nat(n, _, carry(λ (v: ℕ) => v < pow(2, n), _, _, value.symm, BitVec::to_nat_lt_pow(_))).symm))
+        BitVec::to_nat_inj(value.symm.trans(BitVec::to_nat_of_nat(n, _, carry(λ (v: ℕ) => v < (2 ^ n), _, _, value.symm, BitVec::to_nat_lt_pow(_))).symm))
     }
 
     theorem divided(
         { n: ℕ }, x, d: BitVec(n), m: BitVec(64), k: ℕ,
         narrow: n <= 32,
         g: Good(n, d.to_nat(), m.to_nat(), k),
-        fits: mul(2 ^ n, m.to_nat()) < 2 ^ 64,
+        fits: (2 ^ n) * m.to_nat() < 2 ^ 64,
     ): x.udiv(d) = ((wide(x) * m) >> k).resize(n) {
         have value: ((wide(x) * m) >> k).to_nat() = x.udiv(d).to_nat() :=
-            BitVec::to_nat_shift_right(64, _, k).trans(cong_fn(λ (p: ℕ) => div(p, pow(2, k)), multiplied(x, m, narrow, fits)).trans(quotient_by(x.to_nat(), d.to_nat(), m.to_nat(), n, k, g, BitVec::to_nat_lt_pow(x)).trans(BitVec::to_nat_udiv(x, d, g.some).symm)));
+            BitVec::to_nat_shift_right(64, _, k).trans(cong_fn(λ (p: ℕ) => p / (2 ^ k), multiplied(x, m, narrow, fits)).trans(quotient_by(x.to_nat(), d.to_nat(), m.to_nat(), n, k, g, BitVec::to_nat_lt_pow(x)).trans(BitVec::to_nat_udiv(x, d, g.some).symm)));
         cut_down(x, d, _, value)
     }
 
-    theorem and_more(a, c, k: ℕ, pos: 0 < k): div(a + mul(c, k), k) = div(a, k) + c {
-        have parts: mul(div(a, k) + c, k) + mod(a, k) = a + mul(c, k) := {
-            let both := add_mul_distr(div(a, k), c, k);
+    theorem and_more(a, c, k: ℕ, pos: 0 < k): (a + c * k) / k = a / k + c {
+        have parts: (a / k + c) * k + a % k = a + c * k := {
+            let both := add_mul_distr(a / k, c, k);
             let whole := div_mul_add_mod(a, k);
             by omega
         };
@@ -109,10 +109,10 @@ namespace Native::Optimize::Reciprocal {
 
     // `m` can have one bit too many for the product. Then `x` is multiplied by the rest of it,
     // `m - 2^n`, and added afterwards.
-    theorem parts(x, m, r, n: ℕ, h: m = r + 2 ^ n): div(mul(x, r), 2 ^ n) + x = div(mul(x, m), 2 ^ n) {
-        have split: mul(x, m) = mul(x, r) + mul(x, pow(2, n)) :=
-            cong_fn(mul(x), h).trans(mul_add_distr(x, r, pow(2, n)));
-        cong_fn(λ (v: ℕ) => div(v, pow(2, n)), split).trans(and_more(mul(x, r), x, pow(2, n), pow_two_pos(n))).symm
+    theorem parts(x, m, r, n: ℕ, h: m = r + 2 ^ n): (x * r) / (2 ^ n) + x = (x * m) / (2 ^ n) {
+        have split: x * m = x * r + x * (2 ^ n) :=
+            cong_fn(λ v => x * v, h).trans(mul_add_distr(x, r, 2 ^ n));
+        cong_fn(λ (v: ℕ) => v / (2 ^ n), split).trans(and_more(x * r, x, 2 ^ n, pow_two_pos(n))).symm
     }
 
     theorem divided_adding(
@@ -120,29 +120,29 @@ namespace Native::Optimize::Reciprocal {
         narrow: n <= 32,
         g: Good(n, d.to_nat(), m.to_nat(), k),
         rest: m.to_nat() = r.to_nat() + 2 ^ n,
-        fits: mul(2 ^ n, r.to_nat()) < 2 ^ 64,
+        fits: (2 ^ n) * r.to_nat() < 2 ^ 64,
         all: n + j = k,
     ): x.udiv(d) = ((((wide(x) * r) >> n) + wide(x)) >> j).resize(n) {
         have same_x: wide(x).to_nat() = x.to_nat() :=
             BitVec::resize_to_nat(n, 64, le_trans(n, 32, 64, narrow, le_of_leb(32, 64, Refl())), x);
-        have high: ((wide(x) * r) >> n).to_nat() = div(mul(x.to_nat(), r.to_nat()), pow(2, n)) :=
-            BitVec::to_nat_shift_right(64, _, n).trans(cong_fn(λ (p: ℕ) => div(p, pow(2, n)), multiplied(x, r, narrow, fits)));
-        have sum: ((wide(x) * r) >> n).to_nat() + wide(x).to_nat() = div(mul(x.to_nat(), m.to_nat()), pow(2, n)) :=
+        have high: ((wide(x) * r) >> n).to_nat() = (x.to_nat() * r.to_nat()) / (2 ^ n) :=
+            BitVec::to_nat_shift_right(64, _, n).trans(cong_fn(λ (p: ℕ) => p / (2 ^ n), multiplied(x, r, narrow, fits)));
+        have sum: ((wide(x) * r) >> n).to_nat() + wide(x).to_nat() = (x.to_nat() * m.to_nat()) / (2 ^ n) :=
             cong_args(λ (a, b: ℕ) => a + b, high, same_x).trans(parts(x.to_nat(), m.to_nat(), r.to_nat(), n, rest));
-        have small: div(mul(x.to_nat(), m.to_nat()), pow(2, n)) < Succ(m.to_nat()) := {
+        have small: (x.to_nat() * m.to_nat()) / (2 ^ n) < Succ(m.to_nat()) := {
             let most :=
-                mul_le_mono_r(m.to_nat(), x.to_nat(), pow(2, n), le_of_lt(x.to_nat(), pow(2, n), BitVec::to_nat_lt_pow(x)));
-            div_lt_of_lt_mul(_, pow(2, n), Succ(m.to_nat()), lt_of_lt_of_le(_, _, _, succ_mono_le(_, _, most), mul_lt_mono_l(pow(2, n), m.to_nat(), Succ(m.to_nat()), pow_two_pos(n), le_refl(_))))
+                mul_le_mono_r(m.to_nat(), x.to_nat(), 2 ^ n, le_of_lt(x.to_nat(), 2 ^ n, BitVec::to_nat_lt_pow(x)));
+            div_lt_of_lt_mul(_, 2 ^ n, Succ(m.to_nat()), lt_of_lt_of_le(_, _, _, succ_mono_le(_, _, most), mul_lt_mono_l(2 ^ n, m.to_nat(), Succ(m.to_nat()), pow_two_pos(n), le_refl(_))))
         };
         let T := ((wide(x) * r) >> n) + wide(x);
-        have whole: T.to_nat() = div(mul(x.to_nat(), m.to_nat()), pow(2, n)) := {
+        have whole: T.to_nat() = (x.to_nat() * m.to_nat()) / (2 ^ n) := {
             let word := BitVec::to_nat_lt_pow(m);
-            BitVec::to_nat_add_mod((wide(x) * r) >> n, wide(x)).trans(cong_fn(λ (v: ℕ) => mod(v, pow(2, 64)), sum).trans(mod_of_lt(_, _, lt_of_lt_of_le(_, _, _, small, word))))
+            BitVec::to_nat_add_mod((wide(x) * r) >> n, wide(x)).trans(cong_fn(λ (v: ℕ) => v % (2 ^ 64), sum).trans(mod_of_lt(_, _, lt_of_lt_of_le(_, _, _, small, word))))
         };
-        have twice: div(div(mul(x.to_nat(), m.to_nat()), pow(2, n)), pow(2, j)) = div(mul(x.to_nat(), m.to_nat()), pow(2, k)) :=
-            div_div(_, pow(2, n), pow(2, j), pow_two_pos(n), pow_two_pos(j)).trans(cong_fn(div(mul(x.to_nat(), m.to_nat())), pow_add(2, n, j).symm.trans(cong_fn(pow(2), all))));
+        have twice: ((x.to_nat() * m.to_nat()) / (2 ^ n)) / (2 ^ j) = (x.to_nat() * m.to_nat()) / (2 ^ k) :=
+            div_div(_, 2 ^ n, 2 ^ j, pow_two_pos(n), pow_two_pos(j)).trans(cong_fn(div(x.to_nat() * m.to_nat()), pow_add(2, n, j).symm.trans(cong_fn(pow(2), all))));
         have value: (T >> j).to_nat() = x.udiv(d).to_nat() :=
-            BitVec::to_nat_shift_right(64, T, j).trans(cong_fn(λ (v: ℕ) => div(v, pow(2, j)), whole).trans(twice.trans(quotient_by(x.to_nat(), d.to_nat(), m.to_nat(), n, k, g, BitVec::to_nat_lt_pow(x)).trans(BitVec::to_nat_udiv(x, d, g.some).symm))));
+            BitVec::to_nat_shift_right(64, T, j).trans(cong_fn(λ (v: ℕ) => v / (2 ^ j), whole).trans(twice.trans(quotient_by(x.to_nat(), d.to_nat(), m.to_nat(), n, k, g, BitVec::to_nat_lt_pow(x)).trans(BitVec::to_nat_udiv(x, d, g.some).symm))));
         cut_down(x, d, _, value)
     }
 
@@ -213,15 +213,17 @@ namespace Native::Optimize::Reciprocal {
     }
 
     fn below(a, b: ℕ) → Option<Shown(a < b)> {
-        sure(leb(Succ(a), b)).map(λ h => Shown::mk(le_of_leb(Succ(a), b, h.is)))
+        sure(Nat::le_bool(Succ(a), b)).map(λ h => Shown::mk(le_of_leb(Succ(a), b, h.is)))
     }
 
-    fn at_most(a, b: ℕ) → Option<Shown(a <= b)> { sure(leb(a, b)).map(λ h => Shown::mk(le_of_leb(a, b, h.is))) }
+    fn at_most(a, b: ℕ) → Option<Shown(a <= b)> {
+        sure(Nat::le_bool(a, b)).map(λ h => Shown::mk(le_of_leb(a, b, h.is)))
+    }
 
     fn is_good(n, d, m, k: ℕ) → Option<Shown(Good(n, d, m, k))> {
         let some <- below(0, d);
-        let low <- at_most(2 ^ k, mul(m, d));
-        let close <- at_most(mul(sub(mul(m, d), 2 ^ k), 2 ^ n), 2 ^ k);
+        let low <- at_most(2 ^ k, m * d);
+        let close <- at_most(((m * d) - (2 ^ k)) * (2 ^ n), 2 ^ k);
         Some(Shown::mk(Good::mk(some.is, low.is, close.is)))
     }
 
@@ -249,7 +251,7 @@ namespace Native::Optimize::Reciprocal {
     fn by_multiplying(w: Width, c: BitVec(bits(w)), m, k: BitVec(64)) → Option<Found(w, c)> {
         let narrow <- at_most(bits(w), 32);
         let inside <- sure(k.unsigned_lt_bit(BitVec::of_nat(64)));
-        let fits <- below(mul(2 ^ bits(w), m.to_nat()), 2 ^ 64);
+        let fits <- below((2 ^ bits(w)) * m.to_nat(), 2 ^ 64);
         let good <- is_good(bits(w), c.to_nat(), m.to_nat(), k.to_nat());
         Some(Found::mk(multiply(w, m, k), λ x _ => (((((shifted_allowed(w, m, k, _), inside.is), ()), ()), ()), found_as(x, c, _, divided(x, c, m, k.to_nat(), narrow.is, good.is, fits.is)))))
     }
@@ -259,18 +261,18 @@ namespace Native::Optimize::Reciprocal {
         let narrow <- at_most(bits(w), 32);
         let first <- sure(n.unsigned_lt_bit(BitVec::of_nat(64)));
         let second <- sure(j.unsigned_lt_bit(BitVec::of_nat(64)));
-        let fits <- below(mul(2 ^ bits(w), r.to_nat()), 2 ^ 64);
+        let fits <- below((2 ^ bits(w)) * r.to_nat(), 2 ^ 64);
         let good <- is_good(bits(w), c.to_nat(), m.to_nat(), bits(w) + j.to_nat());
-        let rest <- sure(same(m.to_nat(), r.to_nat() + 2 ^ bits(w)));
-        let whole <- sure(same(n.to_nat(), bits(w)));
+        let rest <- sure(Nat::eq_bool(m.to_nat(), r.to_nat() + 2 ^ bits(w)));
+        let whole <- sure(Nat::eq_bool(n.to_nat(), bits(w)));
         Some(Found::mk(multiply_add(w, r, n, j), λ x _ => (((((((((shifted_allowed(w, r, n, _), first.is), (((), ()), ())), ()), number_allowed(w, j, _)), second.is), ()), ()), ()), found_as(x, c, _, adding_at(x, c, r, n, j, divided_adding(x, c, m, r, _, j.to_nat(), narrow.is, good.is, same_sound(_, _, rest.is), fits.is, Refl()), same_sound(_, _, whole.is))))))
     }
 
     // `2^k / c`, rounded up.
-    fn factor(c, k: ℕ) → ℕ { div(2 ^ k + sub(c, 1), c) }
+    fn factor(c, k: ℕ) → ℕ { (2 ^ k + (c - 1)) / c }
 
     // How many bits `c` has.
-    fn size({ n: ℕ }, c: BitVec(n)) → ℕ { sub(n, c.clz().to_nat()) }
+    fn size({ n: ℕ }, c: BitVec(n)) → ℕ { n - c.clz().to_nat() }
 
     fn or_other<A>(a, b: Option<A>) → Option<A> {
         match a {
@@ -284,9 +286,9 @@ namespace Native::Optimize::Reciprocal {
     fn find(w: Width, c: BitVec(bits(w))) → Option<Found(w, c)> {
         let n := bits(w);
         let s := size(c);
-        let k := n + sub(s, 1);
+        let k := n + (s - 1);
         let m := factor(c.to_nat(), n + s);
-        or_other(by_multiplying(w, c, BitVec::of_nat(factor(c.to_nat(), k)), BitVec::of_nat(k)), or_other(by_multiplying(w, c, BitVec::of_nat(m), BitVec::of_nat(n + s)), by_adding(w, c, BitVec::of_nat(m), BitVec::of_nat(sub(m, 2 ^ n)), BitVec::of_nat(n), BitVec::of_nat(s))))
+        or_other(by_multiplying(w, c, BitVec::of_nat(factor(c.to_nat(), k)), BitVec::of_nat(k)), or_other(by_multiplying(w, c, BitVec::of_nat(m), BitVec::of_nat(n + s)), by_adding(w, c, BitVec::of_nat(m), BitVec::of_nat(m - (2 ^ n)), BitVec::of_nat(n), BitVec::of_nat(s))))
     }
 
     // The rule for a division, given what finds another expression for a constant.

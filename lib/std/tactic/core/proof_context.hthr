@@ -155,7 +155,7 @@ fn existential_predicate(h: Head, exists_name: ℕ) → Option<ℕ> {
     match h {
         HPi => None,
         HOther => None,
-        HGlobal(name, args) => match same(name, exists_name) {
+        HGlobal(name, args) => match Nat::eq_bool(name, exists_name) {
             false => None,
             true => match two_args(args) {
                 None => None,

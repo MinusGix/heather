@@ -17,7 +17,7 @@ import x86::Std::Option;
 
 namespace Series {
     // The number one, in fixed point.
-    fn unit → ℕ { pow(2, 160) }
+    fn unit → ℕ { 2 ^ 160 }
 
     // The series that starts at one and whose term `k + 1` is term `k` times `± x * p k / q k`.
     fn sum(negative: Bool, x: ℕ, p, q: ℕ → ℕ) → ℕ {
@@ -48,7 +48,7 @@ namespace Series {
         {
             let whole := (high / min(a, b)).log2();
             {
-                let low := min(a, b) * pow(2, whole);
+                let low := min(a, b) * 2 ^ whole;
                 {
                     let top := (whole * ln2 * (high + low)) + (2 * (high - low) * artanhOver(high - low, high + low));
                     Ieee::scale(Extended::one, ln2 * (high + low), Ieee::mul(Extended::format, y, FloatValue::finite(blt(a, b), top)))
@@ -105,7 +105,7 @@ namespace Series {
     }
 
     // A right angle as argument reduction has it: π is cut to 66 bits. SDM 1 8.3.8.
-    fn rightAngle → ℕ { (((pi * pow(2, 64)) / unit) * Extended::one) / pow(2, 65) }
+    fn rightAngle → ℕ { (((pi * 2 ^ 64) / unit) * Extended::one) / 2 ^ 65 }
 
     // The sine of `x / one` plus `turns` right angles, multiplied by `unit`. A tiny square is kept
     // above zero, so that the result falls on the right side of `x` or of one.
@@ -149,7 +149,7 @@ namespace Series {
     // Rounded to a full significand, `n` eighths are within `bound / 20` units of `x`, except where a
     // small error crosses a power of two.
     fn bounded(mode: RoundMode, negative: Bool, bound, x, eighth, n: ℕ) → Bool {
-        let grid := pow(2, Ieee::excess(Extended::format, n, 1));
+        let grid := 2 ^ Ieee::excess(Extended::format, n, 1);
         {
             let rounded := Extended::distance(Ieee::roundDiv(mode, negative, n, grid) * grid * eighth, x);
             blt(20 * min(rounded, Extended::distance(n * eighth, x) + (7 * eighth)), bound * 8 * eighth)
@@ -160,7 +160,7 @@ namespace Series {
     // significand, the quarter touches it and is not above the `best` one.
     fn close(x, eighth, best, n, slack: ℕ) → Bool {
         let gap := Extended::distance(n * eighth, x) - eighth;
-        if beq(x % (8 * eighth), 0) { beq(gap, 0) && ble(n, best) } else { blt(pow(2, 68) * gap, slack * x) }
+        if beq(x % (8 * eighth), 0) { beq(gap, 0) && ble(n, best) } else { blt(2 ^ 68 * gap, slack * x) }
     }
 
     // What a processor may compute in place of a number other than zero, before it rounds: the middle
@@ -168,9 +168,9 @@ namespace Series {
     fn near(mode: RoundMode, bound: ℕ, slack: Option<ℕ>, step: Int, v: ExactResult) → Option<ExactResult> {
         match v {
             ratio(s, a, b) => {
-                let shift := pow(2, b.log2() + 64);
+                let shift := 2 ^ (b.log2() + 64);
                 {
-                    let place := pow(2, Ieee::excess(Extended::format, a * shift, b));
+                    let place := 2 ^ Ieee::excess(Extended::format, a * shift, b);
                     {
                         let quarter := ((4 * a * shift) - Ieee::away(s, mode).to_nat()) / (b * place);
                         {

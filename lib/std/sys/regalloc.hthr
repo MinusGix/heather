@@ -46,7 +46,7 @@ struct Held {
 
 fn Held::entry(h: Held) → AllocEntry { AllocEntry { range: h.range, loc: Reg(h.reg) } }
 
-fn Held::ended(p: ℕ, h: Held) → Bool { leb(h.range.iv.hi + 1, p) }
+fn Held::ended(p: ℕ, h: Held) → Bool { Nat::le_bool(h.range.iv.hi + 1, p) }
 
 fn Held::lasts(p: ℕ, h: Held) → Bool { ! Held::ended(p, h) }
 
@@ -751,7 +751,7 @@ theorem regalloc_below(
 
 // # When registers are enough
 
-fn LiveRange::lives_at(p: ℕ, x: LiveRange) → Bool { leb(x.iv.lo, p) && leb(p, x.iv.hi) }
+fn LiveRange::lives_at(p: ℕ, x: LiveRange) → Bool { Nat::le_bool(x.iv.lo, p) && Nat::le_bool(p, x.iv.hi) }
 
 // How many values live at `p`.
 fn LiveRange::live(xs: List<LiveRange>, p: ℕ) → ℕ { xs.filter(LiveRange::lives_at(p)).len() }

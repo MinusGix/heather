@@ -35,7 +35,7 @@ namespace Hurwitz<K: CommRing> {
 
     // Leibniz's rule for the `n`th derivative of a product.
     fn mul(f, g: Hurwitz<K>) → Hurwitz<K> {
-        Hurwitz { coeff: λ n => K.binomial(n, Succ(n), λ i => f.coeff(i) * g.coeff(sub(n, i))) }
+        Hurwitz { coeff: λ n => K.binomial(n, Succ(n), λ i => f.coeff(i) * g.coeff(n - i)) }
     }
 
     theorem mul_zero_coeff(f, g: Hurwitz<K>): f.mul(g).coeff(0) ≈ f.coeff(0) * g.coeff(0) { by ring }
@@ -45,10 +45,10 @@ namespace Hurwitz<K: CommRing> {
     theorem mul_succ_coeff(f, g: Hurwitz<K>, n: ℕ):
         f.mul(g).coeff(Succ(n)) ≈ f.d().mul(g).coeff(n) + f.mul(g.d()).coeff(n)
     {
-        let h: ℕ → K := λ i => f.coeff(i) * g.coeff(sub(Succ(n), i));
+        let h: ℕ → K := λ i => f.coeff(i) * g.coeff(Succ(n) - i);
         have shift: K.binomial(n, Succ(n), h) ≈ f.mul(g.d()).coeff(n) := K.sum_congr(Succ(n), λ i hi => {
-            have step: sub(Succ(n), i) = Succ(sub(n, i)) := by omega;
-            have same: g.coeff(sub(Succ(n), i)) = g.coeff(Succ(sub(n, i))) := by rw(step);
+            have step: Succ(n) - i = Succ(n - i) := by omega;
+            have same: g.coeff(Succ(n) - i) = g.coeff(Succ(n - i)) := by rw(step);
             K.mul_congr(K.refl(_), K.mul_congr(K.refl(f.coeff(i)), K.same_of_eq(same)))
         });
         K.trans(K.pascal_row(n, h), K.add_congr(K.refl(_), shift))
@@ -60,7 +60,7 @@ namespace Hurwitz<K: CommRing> {
         hf: ∀ i <= n, f.coeff(i) ≈ f2.coeff(i),
         hg: ∀ i <= n, g.coeff(i) ≈ g2.coeff(i),
     ): f.mul(g).coeff(n) ≈ f2.mul(g2).coeff(n) {
-        K.sum_congr(Succ(n), λ i hi => K.mul_congr(K.refl(_), K.mul_congr(hf(i, by omega), hg(sub(n, i), sub_le(n, i)))))
+        K.sum_congr(Succ(n), λ i hi => K.mul_congr(K.refl(_), K.mul_congr(hf(i, by omega), hg(n - i, sub_le(n, i)))))
     }
 
     theorem add_mul_coeff(n: ℕ, f, g, h: Hurwitz<K>): f.add(g).mul(h).coeff(n) ≈ f.mul(h).coeff(n) + g.mul(h).coeff(n) {
@@ -269,7 +269,7 @@ namespace Hurwitz<K: CommRing> {
         hg: Vanishes(b, g),
     ): Vanishes(a + b, f * g) {
         λ n hn => K.sum_zero(Succ(n), λ i hi => {
-            let j := sub(n, i);
+            let j := n - i;
             have total: j + i = n := sub_add_cancel(i, n, by omega);
             match lt_or_ge(i, a) {
                 Inl(low) => by ring(hf(i, low)),
@@ -293,7 +293,7 @@ namespace Hurwitz<K: CommRing> {
 
     // From `u * f(0) ≈ 1`, the first `2^k` coefficients are right after `k` steps.
     theorem newton_inverse_error(k: ℕ, f: Hurwitz<K>, { u: K }, hu: u * f.coeff(0) ≈ 1):
-        Vanishes(pow(2, k), f.error(newton_inverse(k, f, constant(u))))
+        Vanishes(2 ^ k, f.error(newton_inverse(k, f, constant(u))))
     {
         match k {
             0 => λ n hn => match n {
@@ -306,9 +306,9 @@ namespace Hurwitz<K: CommRing> {
             },
             j + 1 with (ih) => {
                 let g := newton_inverse(j, f, constant(u));
-                have doubled: Vanishes(pow(2, j) + pow(2, j), f.error(f.newton_step(g))) :=
+                have doubled: Vanishes(2 ^ j + 2 ^ j, f.error(f.newton_step(g))) :=
                     vanishes_congr(Hurwitz::ring.symm(newton_step_error(f, g)), mul_vanishes(ih, ih));
-                have twice: pow(2, Succ(j)) = pow(2, j) + pow(2, j) := pow_two_succ_add(j);
+                have twice: 2 ^ Succ(j) = 2 ^ j + 2 ^ j := pow_two_succ_add(j);
                 λ n hn => doubled(n, by omega)
             },
         }

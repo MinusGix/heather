@@ -208,7 +208,7 @@ namespace SInt {
 
 // Arithmetic uses the same ring regardless of how the top bit is read.
 namespace SInt {
-    theorem reflects_lt({ n: ℕ }, a, b: SInt(n)): NatReflects::<a.Lt(b)>(a.lt_bit(b)) {
+    theorem reflects_lt({ n: ℕ }, a, b: SInt(n)): Reflects(a.Lt(b), a.lt_bit(b)) {
         BitVec::reflects_signed_lt(a.bits, b.bits)
     }
 
@@ -365,7 +365,7 @@ namespace SInt {
 }
 
 namespace SInt {
-    theorem reflects_le({ n: ℕ }, a, b: SInt(n)): NatReflects::<a.Le(b)>(a.le_bit(b)) {
+    theorem reflects_le({ n: ℕ }, a, b: SInt(n)): Reflects(a.Le(b), a.le_bit(b)) {
         BitVec::reflects_signed_le(a.bits, b.bits)
     }
 
@@ -492,7 +492,7 @@ namespace BitVec {
 }
 
 theorem bv_negative_test(z: Int, x, p: ℕ, h: z = 0, hi: x < p, b: Bool):
-    Int::le_bool(select(b, Int::sub_nat_nat(x, p), OfNat(x)).succ(), z) = b
+    Int::le_bool(Bool::select(b, Int::sub_nat_nat(x, p), OfNat(x)).succ(), z) = b
 {
     let f := λ (i: Int) => Int::le_bool(i.succ(), z);
     match b {
@@ -500,7 +500,7 @@ theorem bv_negative_test(z: Int, x, p: ℕ, h: z = 0, hi: x < p, b: Bool):
             let d := bv_magnitude(x, p);
             let e := map_eq(f, Int::sub_nat_nat(x, p), Int::neg_of_nat(d), bv_sub_negative(x, p, hi));
             let r := Int::le_bool_reflects(Int::neg_of_nat(d).succ(), 0);
-            e.trans(map_eq(Int::le_bool(Int::neg_of_nat(d).succ()), z, 0, h).trans(reflected_true(Int::le_bool(Int::neg_of_nat(d).succ(), 0), r, neg_of_nat_lt_zero(d, bv_difference_pos(x, p, hi)))))
+            e.trans(map_eq(Int::le_bool(Int::neg_of_nat(d).succ()), z, 0, h).trans(Reflects::eq_true(Int::le_bool(Int::neg_of_nat(d).succ(), 0), r, neg_of_nat_lt_zero(d, bv_difference_pos(x, p, hi)))))
         },
         false => map_eq(Int::le_bool(OfNat(x).succ()), z, 0, h),
     }

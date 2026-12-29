@@ -123,7 +123,7 @@ record At(d: Dialect, h: Head, m: Byte, t: TupleType, p: Spot, s: DecodeState, b
     tuple: s.tuple = t,
     fresh: ¬(p.stage = Stage::address) → s.address = None,
     modrm: Sum::<s.head.modrm = Some(m), (s.head.modrm = None) × (p.hasModrm() = false) × (p.stage = Stage::start → bs.head_opt().getD(m) = m)>,
-    room: Le(Parsed::headLength(h) + Prefixes::flag(s.head.modrm.isSome()) + p.spent + bs.length(), Head::maxLength),
+    room: Parsed::headLength(h) + Prefixes::flag(s.head.modrm.isSome()) + p.spent + bs.length() <= Head::maxLength,
 }
 
 record Yields<α>(w: Seen, m: DecodeM(α), p: Spot, Q: α → Spot → Sort) {
@@ -192,10 +192,10 @@ namespace At {
 
     theorem read_room(
         a, f, s, n, k, max: ℕ,
-        x: Le(a + f + s + n, max),
+        x: a + f + s + n <= max,
         none: f = 0,
         l: n = 1 + k,
-    ): Le(a + 1 + s + k, max) {
+    ): a + 1 + s + k <= max {
         by ground(x, none, l)
     }
 
@@ -205,7 +205,7 @@ namespace At {
         b: Byte, head: (s.head with { modrm = Some(b) }) = (h with { modrm = Some(b) }),
         seen: Some(b) = Some(m),
         fresh: ¬(p.sawModrm().stage = Stage::address) → s.address = None,
-        room: Le(Parsed::headLength(h) + Prefixes::flag(true) + p.spent + List::drop(bs, 1).length(), Head::maxLength),
+        room: Parsed::headLength(h) + Prefixes::flag(true) + p.spent + List::drop(bs, 1).length() <= Head::maxLength,
     ): At(d, h, m, t, p.sawModrm(), s with { head = s.head with { modrm = Some(b) } }, List::drop(bs, 1)) {
         At(dialect = x.dialect, head = head, tuple = x.tuple, fresh = fresh, modrm = Sum::inl(seen), room = room)
     }
@@ -242,7 +242,7 @@ namespace At {
                     let none: Prefixes::flag(s.head.modrm.isSome()) = 0 :=
                         Path::along(λ (o: Option<Byte>) => Prefixes::flag(o.isSome()), k.fst);
                     let long := read_length(bs, b, c);
-                    let room: Le(Parsed::headLength(h) + Prefixes::flag(true) + p.spent + List::drop(bs, 1).length(), Head::maxLength) :=
+                    let room: Parsed::headLength(h) + Prefixes::flag(true) + p.spent + List::drop(bs, 1).length() <= Head::maxLength :=
                         read_room(_, _, _, _, _, _, x.room, none, long);
                     let head: after.head = (h with { modrm = after.head.modrm }) :=
                         Path::along(λ (h: Head) => h with { modrm = Some(b) }, x.head);
@@ -396,11 +396,7 @@ namespace Yields {
     }
 
     // By hand.
-    theorem At_take_room(
-        a, f, s, n, b, k, max: ℕ,
-        x: Le(a + f + s + b, max),
-        l: b = n + k,
-    ): Le(a + f + (s + n) + k, max) {
+    theorem At_take_room(a, f, s, n, b, k, max: ℕ, x: a + f + s + b <= max, l: b = n + k): a + f + (s + n) + k <= max {
         by ground(x, l)
     }
 
@@ -449,7 +445,7 @@ namespace Yields {
 fn RegOk(w: Seen, r: RegField) → Sort { RegField::fits(w.d, w.h, r) × Within(r.number(), w.h.r) }
 
 fn VvvvOk(w: Seen, r: RegField) → Sort {
-    RegField::fits(w.d, w.h, r) × Le(Prefixes::bit4(r.number()), Prefixes::bit4(w.h.v4)) × (w.h.encoding = Encoding::legacy → (r.number() % 16) = 0) × (w.d.is64Bit() = false → Lt(r.number() % 16, 8)) × (r.needsRex() = false)
+    RegField::fits(w.d, w.h, r) × (Prefixes::bit4(r.number()) <= Prefixes::bit4(w.h.v4)) × (w.h.encoding = Encoding::legacy → (r.number() % 16) = 0) × (w.d.is64Bit() = false → r.number() % 16 < 8) × (r.needsRex() = false)
 }
 
 namespace Yields {
@@ -470,9 +466,9 @@ record RmOk(w: Seen, loose: Bool, size: Size16Up, x: RmField, n: ℕ) {
     base: Within(x.baseNumber(), w.h.b),
     index: Within(x.indexNumber(), w.h.x + w.h.x4),
     vector: (r: RegField) → x.vectorIndex() = Some(r) → VvvvOk(w, r),
-    short: Sigma(λ (rb: RmBytes) => (Yields::rmBytes(w.d.is64Bit(), size, λ x1 => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = x1), x) = Some(rb)) × Le(rb.rest.length(), n)),
+    short: Sigma(λ (rb: RmBytes) => (Yields::rmBytes(w.d.is64Bit(), size, λ x1 => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = x1), x) = Some(rb)) × (rb.rest.length() <= n)),
     kind: loose = false → x.bare() = false → beq(w.m.field(6, 2), 3) = x.isRegister(),
-    exact: loose = false → x.bare() = false → Sigma(λ (rb1: RmBytes) => (Yields::rmBytes(w.d.is64Bit(), size, λ x2 => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = w.m.field(6, 2), sib = x2 || beq(w.m.field(0, 3), 4)), x) = Some(rb1)) × Le(rb1.rest.length(), n) × (rb1.modBits = w.m.field(6, 2)) × (rb1.rm = w.m.field(0, 3))),
+    exact: loose = false → x.bare() = false → Sigma(λ (rb1: RmBytes) => (Yields::rmBytes(w.d.is64Bit(), size, λ x2 => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = w.m.field(6, 2), sib = x2 || beq(w.m.field(0, 3), 4)), x) = Some(rb1)) × (rb1.rest.length() <= n) × (rb1.modBits = w.m.field(6, 2)) × (rb1.rm = w.m.field(0, 3))),
 }
 
 namespace Yields {
@@ -517,7 +513,7 @@ record Ok(w: Seen, T: Slots, o: Operands, n: ℕ) {
     low: o.low = (w.h.opcode.to_nat() % T.align()),
     reg: (r1: RegField) → o.reg = Some(r1) → RegOk(w, r1),
     vvvv: (r2: RegField) → o.vvvv = Some(r2) → VvvvOk(w, r2),
-    rm: Sigma(λ (k: ℕ) => Le(k + o.imm.length(), n) × (x1: RmField) → o.rm = Some(x1) → RmOk(w, T.contains(Slots::Slot::loose), o.addressSize.getD(w.d.mode.codeSize()), x1, k)),
+    rm: Sigma(λ (k: ℕ) => (k + o.imm.length() <= n) × (x1: RmField) → o.rm = Some(x1) → RmOk(w, T.contains(Slots::Slot::loose), o.addressSize.getD(w.d.mode.codeSize()), x1, k)),
     length: (l: Length) → o.length = Some(l) → l.code() = Select::lengthOf(w.h, w.m),
     rounding: o.rounding.isSome() → w.h.evexB × (w.m.field(6, 2) = 3),
     mask: Sum::<¬(o.mask.getD(bv(0, 3)) = bv(0, 3)), o.zeroing > → w.h.encoding = Encoding::evex,
@@ -532,7 +528,7 @@ record Ok(w: Seen, T: Slots, o: Operands, n: ℕ) {
 
 // What the line must ensure.
 record Allows(w: Seen, T: Slots, p: Spot) {
-    length: T.contains(Slots::Slot::length) → Lt(Select::lengthOf(w.h, w.m), 3),
+    length: T.contains(Slots::Slot::length) → Select::lengthOf(w.h, w.m) < 3,
     vexOnly: T.contains(Slots::Slot::vexOnly) → ¬(w.h.encoding = Encoding::evex),
     modrm: T.contains(Slots::Slot::modrm) → ¬(p.stage = Stage::bare),
     early: T.contains(Slots::Slot::rm) → T.contains(Slots::Slot::modrm) → Yields::Early(p),
@@ -546,7 +542,7 @@ record Leaves(T: Slots, p, q: Spot) {
 }
 
 fn Arrives<α>(w: Seen, T: Slots, R: α → Operands → Sort, p: Spot, a: α, q: Spot) → Sort {
-    Sigma(λ (o: Operands) => Sigma(λ (n: ℕ) => R(a, o) × Only(T, o) × Ok(w, T, o, n) × Le(p.spent + n, q.spent) × Leaves(T, p, q)))
+    Sigma(λ (o: Operands) => Sigma(λ (n: ℕ) => R(a, o) × Only(T, o) × Ok(w, T, o, n) × (p.spent + n <= q.spent) × Leaves(T, p, q)))
 }
 
 // Whatever the reader yields is related by `R` to operands that can be written.
@@ -633,13 +629,13 @@ namespace RmOk {
         r: RmOk(w, l, s, x, n),
         f: l' = false → l = false,
         e: x.isMemory() → s = s',
-        k: Le(n, n'),
+        k: n <= n',
     ): RmOk(w, l', s', x, n') {
         let size: (h: Bool → Writing) → Yields::rmBytes(w.d.is64Bit(), s', h, x) = Yields::rmBytes(w.d.is64Bit(), s, h, x) :=
             λ h => Yields::resize(_, s, s', h, x, e);
-        let short: Sigma(λ (rb: RmBytes) => (Yields::rmBytes(w.d.is64Bit(), s', λ x1 => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = x1), x) = Some(rb)) × Le(rb.rest.length(), n')) :=
+        let short: Sigma(λ (rb: RmBytes) => (Yields::rmBytes(w.d.is64Bit(), s', λ x1 => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = x1), x) = Some(rb)) × (rb.rest.length() <= n')) :=
             (r.short.fst, (Path::then(size(_), r.short.snd.fst), le_trans(_, _, _, r.short.snd.snd, k)));
-        let exact: l' = false → x.bare() = false → Sigma(λ (rb1: RmBytes) => (Yields::rmBytes(w.d.is64Bit(), s', λ x2 => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = w.m.field(6, 2), sib = x2 || beq(w.m.field(0, 3), 4)), x) = Some(rb1)) × Le(rb1.rest.length(), n') × (rb1.modBits = w.m.field(6, 2)) × (rb1.rm = w.m.field(0, 3))) := λ a b => {
+        let exact: l' = false → x.bare() = false → Sigma(λ (rb1: RmBytes) => (Yields::rmBytes(w.d.is64Bit(), s', λ x2 => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = w.m.field(6, 2), sib = x2 || beq(w.m.field(0, 3), 4)), x) = Some(rb1)) × (rb1.rest.length() <= n') × (rb1.modBits = w.m.field(6, 2)) × (rb1.rm = w.m.field(0, 3))) := λ a b => {
             let y := r.exact(f(a), b);
             (y.fst, (Path::then(size(_), y.snd.fst), (le_trans(_, _, _, y.snd.snd.fst, k), y.snd.snd.snd)))
         };
@@ -869,9 +865,9 @@ namespace Ok {
 
     theorem merge_room(
         p, q, n, k: ℕ, a, b: List<Byte>,
-        x: Le(p + a.length(), n),
-        y: Le(q + b.length(), k),
-    ): Le((p + q) + (a ++ b).length(), n + k) {
+        x: p + a.length() <= n,
+        y: q + b.length() <= k,
+    ): (p + q) + (a ++ b).length() <= n + k {
         by ground(x, y, Feed::length_append(a, b))
     }
 
@@ -1020,7 +1016,7 @@ namespace Gives {
 
 namespace Yields {
     theorem evexOnly(w: Seen, e: ¬(w.h.encoding = Encoding::evex)):
-        (w.h.aaa = bv(0, 3)) × (w.h.z = false) × (w.h.evexB = false) × Lt(w.h.ll.to_nat(), 2)
+        (w.h.aaa = bv(0, 3)) × (w.h.z = false) × (w.h.evexB = false) × (w.h.ll.to_nat() < 2)
     {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, w.parsed.valid, Basics::eq_of_beq(w.h.aaa, bv(0, 3)), Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
@@ -1079,7 +1075,7 @@ namespace Ok {
             λ u => Basics::false_of_not(_, λ h => Ground::differ(Path::then(Path::back(u), widen_has(_, beq(e, Some(Encoding::vex)), Slots::widens_has(e, T, U, Slots::Slot::loose, k, h)))));
         let split: T.contains(Slots::Slot::split) → U.contains(Slots::Slot::split) :=
             λ h => widen_has(_, beq(e, Some(Encoding::vex)), Slots::widens_has(e, T, U, Slots::Slot::split, k, h));
-        let same: Le(x.rm.fst, x.rm.fst) := std::num::nat::le_refl(x.rm.fst);
+        let same: x.rm.fst <= x.rm.fst := std::num::nat::le_refl(x.rm.fst);
         Ok(
             size = x.size,
             addr = x.addr,

@@ -203,7 +203,8 @@ namespace Native::Bytes {
     ): (k: ℕ) → last_start(at_, n) = Some(k) → k <= end {
         match at_ {
             [] => λ k e => Option::none_ne_some(e),
-            [s, ..at_] with (ih) => one_before(last_start(at_, n), same(s.fst, n), s.snd, end, h.fst, ih(h.snd)),
+            [s, ..at_] with (ih) =>
+                one_before(last_start(at_, n), Nat::eq_bool(s.fst, n), s.snd, end, h.fst, ih(h.snd)),
         }
     }
 

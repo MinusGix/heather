@@ -16,7 +16,7 @@ import native::owning::memory_says;
 namespace Native::Owning::InHeap {
     // Routines that return don't ask for so much either.
     fn Few(D: Does, C: Comes) → Sort {
-        (f: Native::Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → (n: Wanted) → (w: Outside) → D(f, v, x) → C(f, v, n, w) → n.count < pow(2, 64)
+        (f: Native::Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → (n: Wanted) → (w: Outside) → D(f, v, x) → C(f, v, n, w) → n.count < 2 ^ 64
     }
 
     theorem op_few(o: Native::Op):
@@ -24,11 +24,11 @@ namespace Native::Owning::InHeap {
             → (n: Wanted)
             → native::op::Native::Fine(o)(v)
             → asks_here(o)(v)(n)
-            → n.count < pow(2, 64)
+            → n.count < 2 ^ 64
     {
         match o {
             owning(o) => match o {
-                take_block(_) => λ v n fine is => carry(λ (n: Wanted) => n.count < pow(2, 64), _, _, is, fine),
+                take_block(_) => λ v n fine is => carry(λ (n: Wanted) => n.count < 2 ^ 64, _, _, is, fine),
                 _ => λ _ _ _ no => false_elim(no),
             },
             _ => λ _ _ _ no => false_elim(no),
@@ -37,9 +37,9 @@ namespace Native::Owning::InHeap {
 
     theorem taken_few(
         b: Bool, { a, c, p, q: Sort }, { n: Wanted },
-        f: a → p → n.count < pow(2, 64),
-        g: c → q → n.count < pow(2, 64),
-    ): Taken(b, a, c) → Taken(b, p, q) → n.count < pow(2, 64) {
+        f: a → p → n.count < 2 ^ 64,
+        g: c → q → n.count < 2 ^ 64,
+    ): Taken(b, a, c) → Taken(b, p, q) → n.count < 2 ^ 64 {
         match b {
             true => f,
             false => g,
@@ -73,7 +73,7 @@ namespace Native::Owning::InHeap {
             → (w: Outside)
             → Native::Goes(D, outs, ts, c)(e, r)
             → Asks(D, C, outs, ts, c)(e, n, w)
-            → n.count < pow(2, 64)
+            → n.count < 2 ^ 64
     {
         match c {
             jump(_, _, _, _, _) => λ _ _ _ _ _ no => false_elim(no),
@@ -109,7 +109,7 @@ namespace Native::Owning::InHeap {
         match depth {
             0 => λ _ _ _ _ _ no _ => false_elim(no),
             d + 1 with (ih) => λ f v x n w => {
-                have body: (b: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnce(RunsTo(p, d), f, b, v, x) → AsksOnce(RunsTo(p, d), AsksTo(p, d), f, b, v, n, w) → n.count < pow(2, 64) := λ b => match b {
+                have body: (b: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnce(RunsTo(p, d), f, b, v, x) → AsksOnce(RunsTo(p, d), AsksTo(p, d), f, b, v, n, w) → n.count < 2 ^ 64 := λ b => match b {
                     None => λ _ no => false_elim(no),
                     Some(c) =>
                         code_few(RunsTo(p, d), AsksTo(p, d), runs_one_way(p, d), ih, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, n, w),
@@ -119,5 +119,5 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    theorem not_both(n: Wanted, few: n.count < pow(2, 64), many: Beyond(n)): Empty { by omega }
+    theorem not_both(n: Wanted, few: n.count < 2 ^ 64, many: Beyond(n)): Empty { by omega }
 }

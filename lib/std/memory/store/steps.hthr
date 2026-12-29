@@ -135,7 +135,7 @@ theorem Condition::second_fails(b: Bool, then: b = true → Bool):
     ¬(Condition::also(b, then)) → b = true → (∃ h: b = true, then(h) = false)
 {
     match b {
-        false => λ _ no => false_elim(clash(no)),
+        false => λ _ no => false_elim(impossible_ft(no)),
         true => λ stop _ => ⟨Refl(), Condition::is_false(_, stop)⟩,
     }
 }
@@ -207,7 +207,7 @@ namespace Rows({ n: u64 }) {
         have long: r.slots().len() = n.to_nat() := r.has_slots;
         have parts: ¬(r.home(i + 1, inside) = 0) ∧ r.home(i + 1, inside) <= i + 1 := match r.goes_back_or_not(i, inside) {
             Inl(yes) => yes.right,
-            Inr(no) => false_elim(clash(Eq::trans(no.left, back))),
+            Inr(no) => false_elim(impossible_ft(Eq::trans(no.left, back))),
         };
         have ⟨some, close⟩ := parts;
         let y := ((r.home(i + 1, inside).to_nat() - 1, r.key(i + 1, inside)), r.value(i + 1, inside));
@@ -238,7 +238,7 @@ namespace Rows({ n: u64 }) {
                 have low: i + 1 < n := by omega;
                 rw(-next, r.slot_at(i + 1, low, low, low));
                 match r.goes_back_or_not(i, low) {
-                    Inl(yes) => false_elim(clash(Eq::trans(stays(low), yes.left))),
+                    Inl(yes) => false_elim(impossible_ft(Eq::trans(stays(low), yes.left))),
                     Inr(⟨_, Inl(none)⟩) => Inl(Condition::taken(none)),
                     Inr(⟨_, Inr(far)⟩) => Inr(⟨_, entry_some(_, _, _, away_some(far)), home_far(far, next)⟩),
                 }

@@ -29,7 +29,7 @@ import std::num;
 
 // The thread's addresses are in the lower half, below 2^47, and it can't write its own code.
 record Rights::Sound(own: Rights) {
-    low: (la: Linear) → own.Owned(la) → Lt(la.to_nat(), pow(2, 47)),
+    low: (la: Linear) → own.Owned(la) → la.to_nat() < 2 ^ 47,
     fixedCode: (la: Linear) → own.writes(la) → own.code(la) = None,
 }
 
@@ -71,7 +71,7 @@ record Mapped(cpu: CpuModel, isRam: PAddr → Bool, own: Rights, r: Paging, f: F
 // Physical addresses that hold the thread's bytes, or its page tables.
 inductive Private(own: Rights, f: Frames, t: Tables, a: PAddr) {
     byte(la: Linear, owned: own.Owned(la), here: f.place(la) = a),
-    entry(b: PAddr, holds: t.Holds(b), from: Le(b, a), below: Lt(a, b + 8)),
+    entry(b: PAddr, holds: t.Holds(b), from: b <= a, below: a < b + 8),
 }
 
 // No byte is at a private address.
@@ -100,7 +100,7 @@ record EarlyRight(own: Rights, f: Frames, mem: Bytewise, x: ReadAhead) {
 record Placed(own: Rights, f: Frames, t: Tables) {
     sound: Rights::Sound(own),
     apart: Frames::Apart(own, f),
-    outside: (la: Linear, b: PAddr) → own.Owned(la) → t.Holds(b) → Le(b, f.place(la)) → Lt(f.place(la), b + 8) → Empty,
+    outside: (la: Linear, b: PAddr) → own.Owned(la) → t.Holds(b) → (b <= f.place(la)) → (f.place(la) < b + 8) → Empty,
     aligned: (a: PAddr) → t.Holds(a) → a % 8 = 0,
 }
 

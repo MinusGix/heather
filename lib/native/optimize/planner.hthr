@@ -36,7 +36,7 @@ namespace Native::Optimize {
     fn times(n: ℕ, xs: List<List<Arrival>>) → List<List<Arrival>> {
         match n {
             0 => xs.map(λ _ => []),
-            n + 1 with (ih) => one_of(same(n, 0), xs, added(xs)(ih)),
+            n + 1 with (ih) => one_of(Nat::eq_bool(n, 0), xs, added(xs)(ih)),
         }
     }
 
@@ -145,9 +145,9 @@ namespace Native::Optimize {
 
     // `base` is the number of places before the loop, and `inside` is about the others.
     fn holding_at(base: ℕ, inside: Table<Holding>, x: ℕ) → Option<Holding> {
-        match leb(Succ(x), base) {
+        match Nat::le_bool(Succ(x), base) {
             true => Some(Holding::before(x)),
-            false => inside.get(sub(x, base)),
+            false => inside.get(x - base),
         }
     }
 
@@ -281,7 +281,7 @@ namespace Native::Optimize {
     fn chosen(ks: List<ℕ>) → ℕ → List<ℕ> {
         match ks {
             [] => λ _ => [],
-            [k, .._] with (ih) => λ size => match leb(size + size, copies_enough) {
+            [k, .._] with (ih) => λ size => match Nat::le_bool(size + size, copies_enough) {
                 true => [k, ..ih(size + size)],
                 false => [],
             },
@@ -342,9 +342,9 @@ namespace Native::Optimize {
 
     fn compared(k: Compare, a, b: ℕ) → Option<ℕ> {
         match k {
-            equal => Some(bit_number(same(a, b))),
-            below => Some(bit_number(leb(Succ(a), b))),
-            at_most => Some(bit_number(leb(a, b))),
+            equal => Some(bit_number(Nat::eq_bool(a, b))),
+            below => Some(bit_number(Nat::le_bool(Succ(a), b))),
+            at_most => Some(bit_number(Nat::le_bool(a, b))),
             signed_below => None,
         }
     }
@@ -354,9 +354,9 @@ namespace Native::Optimize {
         match a {
             None => match b {
                 None => None,
-                Some(b) => one_of(same(b, ends), Some(ends), None),
+                Some(b) => one_of(Nat::eq_bool(b, ends), Some(ends), None),
             },
-            Some(a) => one_of(same(a, ends), Some(ends), b),
+            Some(a) => one_of(Nat::eq_bool(a, ends), Some(ends), b),
         }
     }
 
@@ -406,7 +406,7 @@ namespace Native::Optimize {
             [a, ..xs] => match xs {
                 [] => match o {
                     invert =>
-                        Made::mk(a.value.map(λ (v: ℕ) => sub(1, v)), a.ors, a.ands, a.halves.opposite(), [], 0, None),
+                        Made::mk(a.value.map(λ (v: ℕ) => 1 - v), a.ors, a.ands, a.halves.opposite(), [], 0, None),
                     random => Made::mk(a.value, 1, 1, Halves::random, [], 0, None),
                     _ => unknown_made,
                 },
@@ -462,7 +462,7 @@ namespace Native::Optimize {
             [m, ..ms] with (ih) => λ ns => match ns {
                 [] => [m, ..ms],
                 [n, ..ns] with (after) =>
-                    if same(m, n) { [m, ..ih(ns)] } else if leb(m, n) { [m, ..ih([n, ..ns])] } else { [n, ..after] },
+                    if m = n { [m, ..ih(ns)] } else if m <= n { [m, ..ih([n, ..ns])] } else { [n, ..after] },
             },
         }
     }
@@ -473,7 +473,7 @@ namespace Native::Optimize {
             Some(a) => match b {
                 None => None,
                 Some(b) =>
-                    if same(a.word, b.word) { Some(Asks::mk(a.word, a.width, merge_points(a.points)(b.points), false)) } else { None },
+                    if a.word = b.word { Some(Asks::mk(a.word, a.width, merge_points(a.points)(b.points), false)) } else { None },
             },
         }
     }
@@ -580,7 +580,7 @@ namespace Native::Optimize {
                     xor => Price::mk(xs, 1),
                     _ => {
                         let ns := not_known(known, xs);
-                        Price::mk(ns, one_of(same(ns.len(), 1), 0, 1))
+                        Price::mk(ns, one_of(Nat::eq_bool(ns.len(), 1), 0, 1))
                     },
                 },
                 _ => Price::mk(xs, 1),
@@ -606,7 +606,7 @@ namespace Native::Optimize {
         match steps {
             0 => λ _ => [],
             _ + 1 with (ih) =>
-                λ n => one_of(leb(run, n), Places::merge([n])(all_merged(made_at(known, n).args.map(ih))), []),
+                λ n => one_of(Nat::le_bool(run, n), Places::merge([n])(all_merged(made_at(known, n).args.map(ih))), []),
         }
     }
 
@@ -635,7 +635,7 @@ namespace Native::Optimize {
                     let second := used_by(known, run, enough_steps)(b);
                     match made_at(known, a).halves {
                         random => None,
-                        _ => one_of(leb(apart_enough, price_without(known, Places::merge(first)(after), second)), Some(alone), match ih(made_at(known, a).halves) {
+                        _ => one_of(Nat::le_bool(apart_enough, price_without(known, Places::merge(first)(after), second)), Some(alone), match ih(made_at(known, a).halves) {
                             None => None,
                             Some(inner) => one_of(inner.xor(alone), None, Some(alone)),
                         }),
@@ -661,7 +661,7 @@ namespace Native::Optimize {
     fn cases_before(k: ℕ, c: Option<Cases>) → Option<Cases> {
         match c {
             None => None,
-            Some(c) => one_of(leb(Succ(c.word), k), Some(c), None),
+            Some(c) => one_of(Nat::le_bool(Succ(c.word), k), Some(c), None),
         }
     }
 
@@ -709,7 +709,7 @@ namespace Native::Optimize {
         }
     }
 
-    fn some_fourths(ps: List<ℕ>) → List<ℕ> { one_of(leb(numbers_enough, ps.len()), fourths(ps)(4), []) }
+    fn some_fourths(ps: List<ℕ>) → List<ℕ> { one_of(Nat::le_bool(numbers_enough, ps.len()), fourths(ps)(4), []) }
 
     fn taken(ps: List<ℕ>) → ℕ → List<ℕ> × List<ℕ> {
         match ps {
@@ -742,7 +742,7 @@ namespace Native::Optimize {
             [] => λ _ => 0,
             [p, ..ps] with (ih) => λ from => match ps {
                 [] => 1,
-                [q, .._] => one_of(same(from, p) && same(q, p + 1), 0, 1) + ih(q),
+                [q, .._] => one_of(Nat::eq_bool(from, p) && Nat::eq_bool(q, p + 1), 0, 1) + ih(q),
             },
         }
     }
@@ -789,11 +789,11 @@ namespace Native::Optimize {
 
     // The test at place number `k`, with the questions of its tree before it if that is worth it.
     fn as_tree(k: ℕ, n: Notes, c: Cases, or_else: Notes) → Notes {
-        let each := leb(tree_enough, c.tests);
+        let each := Nat::le_bool(tree_enough, c.tests);
         let ps := one_of(each, without_first(c.points), some_fourths(c.points));
-        let more := one_of(each && c.exact, sub(open_leaves(c.points)(0), 1), ps.len());
+        let more := one_of(each && c.exact, (open_leaves(c.points)(0)) - 1, ps.len());
         let asked := middle_first(tree_most)(ps);
-        one_of(leb(1, ps.len()) && leb(ps.len(), tree_most) && leb(std::num::nat::mul(more, c.size), small_enough(true, false)), Notes::mk(Places::merge([c.word])(n.live), added(n.jumps)(times(more, c.jumps)), n.size + std::num::nat::mul(more, c.size) + ps.len(), true, λ after => asking(questions(c.width, c.word, asked)(k), answers(asked)(k), None, n.plan(after)), n.cases), or_else)
+        one_of(Nat::le_bool(1, ps.len()) && Nat::le_bool(ps.len(), tree_most) && Nat::le_bool(more * c.size, small_enough(true, false)), Notes::mk(Places::merge([c.word])(n.live), added(n.jumps)(times(more, c.jumps)), n.size + more * c.size + ps.len(), true, λ after => asking(questions(c.width, c.word, asked)(k), answers(asked)(k), None, n.plan(after)), n.cases), or_else)
     }
 
     // The first of these places with a test of one word.
@@ -818,7 +818,7 @@ namespace Native::Optimize {
     fn same_word(x: ℕ, c: Option<Cases>) → Option<Cases> {
         match c {
             None => None,
-            Some(c) => one_of(same(x, c.word), Some(c), None),
+            Some(c) => one_of(Nat::eq_bool(x, c.word), Some(c), None),
         }
     }
 
@@ -840,7 +840,7 @@ namespace Native::Optimize {
     fn is_word(x: ℕ, chain: Option<ℕ>) → Bool {
         match chain {
             None => false,
-            Some(y) => same(x, y),
+            Some(y) => Nat::eq_bool(x, y),
         }
     }
 
@@ -853,12 +853,12 @@ namespace Native::Optimize {
         match test.asks {
             None => n,
             Some(a) => {
-                let shared := leb(no.size, yes.size);
+                let shared := Nat::le_bool(no.size, yes.size);
                 let other := one_of(shared, no, yes);
                 let ps := some_fourths(a.points);
                 let more := ps.len();
                 let asked := middle_first(tree_most)(ps);
-                one_of(leb(1, more) && leb(more, tree_most) && (leb(std::num::nat::mul(more, other.size), 2) && same(one_of(shared, test.ors, test.ands), 1)), n with { live = Places::merge([a.word])(n.live), size = n.size + std::num::nat::mul(more, other.size) + more, jumps = added(n.jumps)(times(more, other.jumps)), plan = λ after => asking(questions(a.width, a.word, asked)(k), answers(asked)(k), Some(shared), n.plan(after)) }, n)
+                one_of(Nat::le_bool(1, more) && Nat::le_bool(more, tree_most) && (Nat::le_bool(more * other.size, 2) && Nat::eq_bool(one_of(shared, test.ors, test.ands), 1)), n with { live = Places::merge([a.word])(n.live), size = n.size + more * other.size + more, jumps = added(n.jumps)(times(more, other.jumps)), plan = λ after => asking(questions(a.width, a.word, asked)(k), answers(asked)(k), Some(shared), n.plan(after)) }, n)
             },
         }
     }
@@ -873,13 +873,15 @@ namespace Native::Optimize {
 
     // For a test `a && b`, the side for `false` is written twice if it is small: a jump, or little
     // more. For `a || b` it is the other side.
-    fn may_repeat(parts: ℕ, side: Notes) → Bool { leb(2, parts) && (leb(side.size, 2) && ! side.tests) }
+    fn may_repeat(parts: ℕ, side: Notes) → Bool {
+        Nat::le_bool(2, parts) && (Nat::le_bool(side.size, 2) && ! side.tests)
+    }
 
     fn copied_sides(c: ℕ, test: Made, yes, no: Notes) → Notes {
         let twice := (may_repeat(test.ors, yes), may_repeat(test.ands, no));
         let yeses := one_of(twice.fst, test.ors, 1);
         let noes := one_of(twice.snd, test.ands, 1);
-        Notes::mk(Places::merge([c])(Places::merge(yes.live)(no.live)), added(times(yeses, yes.jumps))(times(noes, no.jumps)), std::num::nat::mul(yeses, yes.size) + std::num::nat::mul(noes, no.size) + sub(yeses + noes, 1), true, λ after => Plan::sides(Places::shared(yes.live)(no.live), [], [], Apart::copies(twice.fst, twice.snd), yes.plan(after), no.plan(after)), cases_of(test.asks, yes, no))
+        Notes::mk(Places::merge([c])(Places::merge(yes.live)(no.live)), added(times(yeses, yes.jumps))(times(noes, no.jumps)), yeses * yes.size + noes * no.size + ((yeses + noes) - 1), true, λ after => Plan::sides(Places::shared(yes.live)(no.live), [], [], Apart::copies(twice.fst, twice.snd), yes.plan(after), no.plan(after)), cases_of(test.asks, yes, no))
     }
 
     // If that side is too large for it, it gets a label, where the second part costs enough.
@@ -898,7 +900,7 @@ namespace Native::Optimize {
         match test.value {
             None => both_sides(known, run, c, test, yes, no),
             Some(v) => {
-                let side := one_of(same(v, 0), no, yes);
+                let side := one_of(Nat::eq_bool(v, 0), no, yes);
                 Notes::mk(side.live, side.jumps, side.size, side.tests, λ after => Plan::sides([], [], [], Apart::copies(false, false), yes.plan(after), no.plan(after)), None)
             },
         }
@@ -947,12 +949,12 @@ namespace Native::Optimize {
     fn all_shorter(size: ℕ, xs: List<Copy>) → Bool {
         match xs {
             [] => true,
-            [x, .._] with (ih) => leb(Succ(x.then.size), size) && ih,
+            [x, .._] with (ih) => Nat::le_bool(Succ(x.then.size), size) && ih,
         }
     }
 
     // A jump that needs no label: what it brings leaves a jump, or little more.
-    fn stays_small(c: Copy) → Bool { some_known(c.from.values) && leb(c.then.size, 2) }
+    fn stays_small(c: Copy) → Bool { some_known(c.from.values) && Nat::le_bool(c.then.size, 2) }
 
     // The jumps that stay small, and the others.
     fn sorted(xs: List<Copy>) → List<Copy> × List<Copy> {
@@ -1044,7 +1046,7 @@ namespace Native::Optimize {
     fn cases_in_block(c: Option<Cases>, then: Notes, inline_: Bool) → Option<Cases> {
         c.map(λ (c: Cases) => {
             let n := one_of(inline_, to_first(c.jumps).len(), 1);
-            c with { size = c.size + std::num::nat::mul(n, then.size), jumps = added(to_others(c.jumps))(times(n, then.jumps)), exact = c.exact && (inline_ || same(then.size, 0)) }
+            c with { size = c.size + n * then.size, jumps = added(to_others(c.jumps))(times(n, then.jumps)), exact = c.exact && (inline_ || Nat::eq_bool(then.size, 0)) }
         })
     }
 
@@ -1064,7 +1066,7 @@ namespace Native::Optimize {
         let live := Places::below(k, usual.live);
         let all := Places::merge(first.live)(live);
         let jumps := to_others(first.jumps);
-        match leb(sizes(after_first(parts.snd)), small_enough(usual.tests, all_shorter(usual.size, parts.snd))) {
+        match Nat::le_bool(sizes(after_first(parts.snd)), small_enough(usual.tests, all_shorter(usual.size, parts.snd))) {
             true =>
                 Notes::mk(all, added(jumps)(jumps_after(copies)), first.size + sizes(copies), first.tests || usual.tests, λ after => Plan::inline(first.plan(Places::merge(after)(live)), usual.plan(after)), cases_in_block(first.cases, usual, true)),
             false =>
@@ -1076,7 +1078,7 @@ namespace Native::Optimize {
 
     fn steps_between(xs: List<Option<ℕ>>) → Option<ℕ> {
         match xs {
-            [Some(a), Some(b)] => Some(sub(b, a)),
+            [Some(a), Some(b)] => Some(b - a),
             _ => None,
         }
     }
@@ -1109,7 +1111,7 @@ namespace Native::Optimize {
         match n {
             None => None,
             Some(n) =>
-                one_of(same(jumps, 1) && (leb(1, n) && leb(std::num::nat::mul(n, size), copies_enough)), Some(n), None),
+                one_of(Nat::eq_bool(jumps, 1) && (Nat::le_bool(1, n) && Nat::le_bool(n * size, copies_enough)), Some(n), None),
         }
     }
 
@@ -1165,18 +1167,18 @@ namespace Native::Optimize {
         let again := to_first(body.jumps).len();
         match rounds_written(again, body.size, n) {
             Some(n) =>
-                Notes::mk(live, times(n + 1, jumps), std::num::nat::mul(n, body.size), body.tests, λ after => Plan::loop(us, outer, s.found, [], no_more(us), [], n + 1, 0, body.plan(after)), None),
+                Notes::mk(live, times(n + 1, jumps), n * body.size, body.tests, λ after => Plan::loop(us, outer, s.found, [], no_more(us), [], n + 1, 0, body.plan(after)), None),
             None => {
                 let splits := chosen(s.tests)(body.size);
-                let copies := pow(2, splits.len());
+                let copies := 2 ^ splits.len();
                 Notes::mk(
                     live,
                     times(copies, jumps),
-                    std::num::nat::mul(copies, body.size),
+                    copies * body.size,
                     false,
                     λ after => {
                         let around := Places::merge(after)(outer);
-                        Plan::loop(us, outer, s.found, splits, more(around, s.found), guesses, one_of(same(again, 0), 1, 0), 0, body.plan(around))
+                        Plan::loop(us, outer, s.found, splits, more(around, s.found), guesses, one_of(Nat::eq_bool(again, 0), 1, 0), 0, body.plan(around))
                     },
                     None,
                 )

@@ -121,7 +121,7 @@ namespace Native {
     fn part_area(all, r: Range) → ℕ → Range {
         λ i => match i {
             0 => all,
-            i + 1 => way(same(Succ(i), first_own), r, nowhere),
+            i + 1 => way(Nat::eq_bool(Succ(i), first_own), r, nowhere),
         }
     }
 
@@ -151,20 +151,20 @@ namespace Native {
                 0 => impossible_ft(Eq::trans(no, can)),
                 i + 1 => match j generalizing (other) {
                     0 =>
-                        buffer_or_none(λ (q: Range) => q.Apart(A.at_(0)), r, _, same(Succ(i), first_own), λ a in_ bad => far.areas(0)(a, bad, inside(a, in_)), λ a in_ _ => not_nowhere(a, in_)),
+                        buffer_or_none(λ (q: Range) => q.Apart(A.at_(0)), r, _, Nat::eq_bool(Succ(i), first_own), λ a in_ bad => far.areas(0)(a, bad, inside(a, in_)), λ a in_ _ => not_nowhere(a, in_)),
                     j + 1 =>
-                        one_apart(r, _, _, same(Succ(i), first_own), same(Succ(j), first_own), not_nowhere, not_nowhere, both_first(Succ(i), Succ(j), other)),
+                        one_apart(r, _, _, Nat::eq_bool(Succ(i), first_own), Nat::eq_bool(Succ(j), first_own), not_nowhere, not_nowhere, both_first(Succ(i), Succ(j), other)),
                 },
             },
             λ i => match i {
                 0 => read_more(f, r, sound, _, A.reads(0)),
                 i + 1 =>
-                    buffer_or_none(λ (q: Range) => CanRead(g, q), r, _, same(Succ(i), first_own), (λ a in_ => Inr(mine.fst(a, in_)), mine.snd), none_read),
+                    buffer_or_none(λ (q: Range) => CanRead(g, q), r, _, Nat::eq_bool(Succ(i), first_own), (λ a in_ => Inr(mine.fst(a, in_)), mine.snd), none_read),
             },
             λ i can => match i generalizing (can) {
                 0 => impossible_ft(Eq::trans(no.symm, can)),
                 i + 1 =>
-                    buffer_or_none(λ (q: Range) => CanWrite(g, q), r, _, same(Succ(i), first_own), mine, none_write),
+                    buffer_or_none(λ (q: Range) => CanWrite(g, q), r, _, Nat::eq_bool(Succ(i), first_own), mine, none_write),
             },
             A.constants,
             A.few,
@@ -248,9 +248,9 @@ namespace Native {
         g: Gprs, address: Linear, l: ℕ,
         small: l < 15, h: Spared(l),
     ): reg_words(turned_regs(g, address))(l) = reg_words(g)(l) {
-        have all: ForEach(15, λ l => same(l, 4) = false → same(l, 8) = false → reg_words(turned_regs(g, address))(l) = reg_words(g)(l)) :=
+        have all: ForEach(15, λ l => Nat::eq_bool(l, 4) = false → Nat::eq_bool(l, 8) = false → reg_words(turned_regs(g, address))(l) = reg_words(g)(l)) :=
             (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ no _ => impossible_tf(no), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ no => impossible_tf(no), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ _ => Refl(), (λ _ _ => Refl(), ())))))))))))))));
-        for_each(15, λ l => same(l, 4) = false → same(l, 8) = false → reg_words(turned_regs(g, address))(l) = reg_words(g)(l), all, l, small)(h.rdi, h.r11)
+        for_each(15, λ l => Nat::eq_bool(l, 4) = false → Nat::eq_bool(l, 8) = false → reg_words(turned_regs(g, address))(l) = reg_words(g)(l), all, l, small)(h.rdi, h.r11)
     }
 
     // The words of the thread at the routine.
@@ -547,9 +547,9 @@ namespace Native {
         e: Entrance, told: Summary,
         h: ToldRight(e, told),
         i: ℕ,
-        other: same(i, first_own) = false,
+        other: Nat::eq_bool(i, first_own) = false,
     ): changing(told.wrote)(i) = false {
-        not_true(_, λ on => impossible_tf(Eq::trans(map_eq(λ (i: ℕ) => same(i, first_own), _, _, h.only(i, on)).trans(same_self(first_own)), other)))
+        not_true(_, λ on => impossible_tf(Eq::trans(map_eq(λ (i: ℕ) => Nat::eq_bool(i, first_own), _, _, h.only(i, on)).trans(same_self(first_own)), other)))
     }
 
     // ## A call through the entrance
@@ -559,7 +559,7 @@ namespace Native {
         Layout::mk(λ _ => o.conv(e.inside()), λ _ => entrance_summary(e), λ _ => o.slots(e.inside()), o.start, o.constants, o.asks)
     }
 
-    theorem no_thing(k: Lent): same(k.area(), first_own) = false {
+    theorem no_thing(k: Lent): Nat::eq_bool(k.area(), first_own) = false {
         match k {
             output => Refl(),
             input => Refl(),

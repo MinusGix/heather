@@ -44,7 +44,7 @@ fn value(xs: List<ℕ>, s: Sum) → ℕ {
 theorem total_same(n: ℕ, f, g: ℕ → ℕ, h: ∀ i: ℕ, f(i) = g(i)): total(n, f) = total(n, g) {
     match n {
         0 => Refl(),
-        k + 1 => cong_args(add, total_same(k, f, g, h), h(k)),
+        k + 1 => cong_args(λ (u, v: ℕ) => u + v, total_same(k, f, g, h), h(k)),
     }
 }
 
@@ -88,7 +88,8 @@ theorem tidy_same(xs: List<ℕ>, s: Sum): value(xs, tidy(s)) = value(xs, s) {
     match s generalizing (xs) {
         number(n) => Refl(),
         letter(i) => Refl(),
-        plus(a, b) with (x, y) => chain(add_unless_zero_same(xs, tidy(a), tidy(b)), cong_args(add, x(xs), y(xs))),
+        plus(a, b) with (x, y) =>
+            chain(add_unless_zero_same(xs, tidy(a), tidy(b)), cong_args(λ (u, v: ℕ) => u + v, x(xs), y(xs))),
         sum(n, body) with (count, each) => chain(
             cong_fn(λ (m: ℕ) => total(m, λ i => value([i, ..xs], tidy(body))), count(xs)),
             total_same(value(xs, n), λ i => value([i, ..xs], tidy(body)), λ i => value([i, ..xs], body), λ i => each([i, ..xs])),

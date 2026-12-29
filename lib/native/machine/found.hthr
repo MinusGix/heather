@@ -281,7 +281,7 @@ namespace Native::Bytes {
     struct Takes(code, n: ℕ) {
         here: (size: Size) → (d: ℕ) → (v: Bits(size.bits())) → closed(constant_form(code, n, size, Field::rmReg(at_reg(size, d)), constant_bytes(size, v)), 1),
         there_: (size: Size) → (a: WhereAt) → (k: Bits(32)) → (v: Bits(size.bits())) → closed(constant_form(code, n, size, x86::Encode::Field::Field::mem(address_of(a, k)), constant_bytes(size, v)), 6),
-        small: leb(16, n) = false,
+        small: Nat::le_bool(16, n) = false,
     }
 
     theorem constant_written(code, n: ℕ, size: Size, d: ℕ, v: Bits(size.bits()), t: Takes(code, n)):

@@ -37,7 +37,7 @@ namespace Format8 {
             hf8 => {
                 let e := x.field(3, 4);
                 {
-                    let units := if beq(e, 0) { x.field(0, 3) } else { (8 + x.field(0, 3)) * pow(2, e - 1) };
+                    let units := if beq(e, 0) { x.field(0, 3) } else { (8 + x.field(0, 3)) * 2 ^ (e - 1) };
                     if blt(Format8::hf8.largest(), x.field(0, 7)) { Ieee::pack(Ieee::half, x.msb(), 0x7F80) } else { Ieee::round(Ieee::half, Mxcsr::initial, x.msb(), units * Ieee::one(Ieee::half), Ieee::one(Format8::hf8.fields())).value }
                 }
             },
@@ -69,7 +69,7 @@ namespace Format8 {
             let code: ℕ := match Ieee::unpack(Ieee::half, Mxcsr::initial, x) {
                 finite(_, u) => {
                     let shift := Ieee::excess(f.fields(), u, unit);
-                    min((shift * Ieee::smallestNormal(f.fields())) + divide(u, unit * pow(2, shift)), TooLarge::code(f, tooLarge))
+                    min((shift * Ieee::smallestNormal(f.fields())) + divide(u, unit * 2 ^ shift), TooLarge::code(f, tooLarge))
                 },
                 infinity(_) => TooLarge::code(f, tooLarge),
                 nan(_) => nanCode(x, f),

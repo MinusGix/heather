@@ -4,7 +4,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::owning::rules;
 import self::rules_right;
@@ -586,7 +586,7 @@ namespace Places {
                 go(_, Refl())
             },
             part(p, a, m) => {
-                let go: (x: Bool) → rooted(n, p) = x → (y: Bool) → same(m, 0) = y → Still(n, Cell::part(p, a, m), Bool::select(y || x, Cell::part(p, a, m), Cell::none)) := λ x h y e => match y {
+                let go: (x: Bool) → rooted(n, p) = x → (y: Bool) → Nat::eq_bool(m, 0) = y → Still(n, Cell::part(p, a, m), Bool::select(y || x, Cell::part(p, a, m), Cell::none)) := λ x h y e => match y {
                     // Without cells it has no places.
                     true => Still::same_(λ q g => false_elim(no_cells(m, g.witness, e, g.proof.fst))),
                     false => match x {

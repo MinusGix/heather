@@ -35,7 +35,7 @@ namespace Native {
 
     theorem in_rest(i, x: ℕ, xs: List<ℕ>, h: within(i, xs)): within(i, [x, ..xs]) {
         rw(within);
-        match same(x, i) {
+        match Nat::eq_bool(x, i) {
             true => Refl(),
             false => h,
         }
@@ -60,7 +60,7 @@ namespace Native {
             [x, ..xs] with (ih) => {
                 rw(within) in h;
                 rw(together);
-                match is_: same(x, i) {
+                match is_: Nat::eq_bool(x, i) {
                     true => match yes: within(x, ys) {
                         true => { rw(same_sound(x, i, is_)) in yes; in_together_right(i, xs, ys, yes) },
                         false => { rw(within, is_); Refl() },
@@ -93,13 +93,13 @@ namespace Native {
         h: within(i, [x, ..xs]),
     ): i < k {
         rw(within) in h;
-        match is_: same(x, i) {
+        match is_: Nat::eq_bool(x, i) {
             true => { rw(-same_sound(x, i, is_)); low_ },
             false => ih(h),
         }
     }
 
-    theorem not_leb(k, x: ℕ, h: leb(k, x) = false): x < k {
+    theorem not_leb(k, x: ℕ, h: Nat::le_bool(k, x) = false): x < k {
         match below_or_ge(x, k) {
             Inl(h) => h,
             Inr(g) => match not_le_of_leb(k, x, h, g) {},
@@ -111,7 +111,7 @@ namespace Native {
             [] => λ h => impossible_ft(h),
             [x, ..xs] with (ih) => λ h => {
                 rw(only_below) in h;
-                match small: leb(k, x) {
+                match small: Nat::le_bool(k, x) {
                     true => ih(h),
                     false => kept_small(k, x, i, only_below(k, xs), not_leb(k, x, small), ih, h),
                 }
@@ -126,7 +126,7 @@ namespace Native {
             0 => match (by omega: False) {},
             k + 1 with (ih) => {
                 rw(numbers_below, within);
-                match yes: same(k, i) {
+                match yes: Nat::eq_bool(k, i) {
                     true => Refl(),
                     false => ih(less_unless(i, k, h, λ e => { rw(-e, same_self(k)) in yes; impossible_tf(yes) })),
                 }
@@ -146,7 +146,7 @@ namespace Native {
         match xs {
             [] => Refl(),
             [x, ..xs] with (ih) => {
-                have first: way(leb(k, x), true, within(x, ys)) := match below_or_ge(x, k) {
+                have first: way(Nat::le_bool(k, x), true, within(x, ys)) := match below_or_ge(x, k) {
                     Inl(small) => { rw(leb_false(k, x, small)); h(x, small, { rw(within, same_self(x)); Refl() }) },
                     Inr(large) => { rw(leb_true(k, x, large)); Refl() },
                 };
@@ -311,7 +311,7 @@ namespace Native {
 
     theorem meets_other(names: Names, i, j: ℕ, h: within(i, near_of(names, j))): meets(names, i, j) {
         rw(meets, h);
-        match same(i, j) {
+        match Nat::eq_bool(i, j) {
             true => Refl(),
             false => match within(j, near_of(names, i)) {
                 true => Refl(),
@@ -444,7 +444,7 @@ namespace Native {
                     match meets(names, b, x) {
                         true => {
                             rw(way, within) in on;
-                            match is_: same(p, i) {
+                            match is_: Nat::eq_bool(p, i) {
                                 true => { rw(-same_sound(p, i, is_)); by omega },
                                 false => {
                                     have r := ih(Succ(p), n, i, on);

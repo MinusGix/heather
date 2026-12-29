@@ -162,7 +162,7 @@ namespace Extended {
             let traps: FloatException → Bool := λ x => r.raised.contains(x) && (! c.masked.get(x));
             {
                 let scaled: ℕ → ℕ → Rounded(80) := λ a b => roundInRange(c, operands, Ieee::scale(a, b, e));
-                if traps(FloatException::overflow) { rescaled(FloatException::overflow, Ieee::infinityCode(format), scaled(1, pow(2, 24576))) } else if traps(FloatException::underflow) { rescaled(FloatException::underflow, 0, scaled(pow(2, 24576), 1)) } else { r }
+                if traps(FloatException::overflow) { rescaled(FloatException::overflow, Ieee::infinityCode(format), scaled(1, 2 ^ 24576)) } else if traps(FloatException::underflow) { rescaled(FloatException::underflow, 0, scaled(2 ^ 24576, 1)) } else { r }
             }
         }
     }
@@ -201,14 +201,14 @@ namespace Extended {
 
     fn toSigned(n: ℕ, mode: RoundMode) → X87Value → Rounded(n) {
         let encode: Bool → ℕ → Option<Bits(n)> :=
-            λ s k => if ble(pow(2, n - 1) + s.to_nat(), k) { None } else { Some(if s { Bits::ofNat(n, k).neg() } else { Bits::ofNat(n, k) }) };
-        toWhole(mode, encode, Bits::ofNat(n, pow(2, n - 1)))
+            λ s k => if ble(2 ^ (n - 1) + s.to_nat(), k) { None } else { Some(if s { Bits::ofNat(n, k).neg() } else { Bits::ofNat(n, k) }) };
+        toWhole(mode, encode, Bits::ofNat(n, 2 ^ (n - 1)))
     }
 
     // Eighteen decimal digits and a sign. SDM 1 4.7.
     fn toDecimal(mode: RoundMode) → X87Value → Rounded(80) {
         let encode: Bool → ℕ → Option<Bits(80)> :=
-            λ s k => if ble(pow(10, 18), k) { None } else { Some(Bits::ofLanes(80, 4, λ i => Bits::ofNat(4, (k / pow(10, i)) % 10)).setBit(signBit, s)) };
+            λ s k => if ble(10 ^ 18, k) { None } else { Some(Bits::ofLanes(80, 4, λ i => Bits::ofNat(4, (k / 10 ^ i) % 10)).setBit(signBit, s)) };
         toWhole(mode, encode, indefinite)
     }
 
@@ -216,7 +216,7 @@ namespace Extended {
     fn scale(x, y: FloatValue) → ExactResult {
         match y {
             finite(down, k) => {
-                let factor := pow(2, min(k / one, pow(2, 17)));
+                let factor := 2 ^ min(k / one, 2 ^ 17);
                 if down { Ieee::scale(1, factor, Ieee::exactly(x)) } else { Ieee::scale(factor, 1, Ieee::exactly(x)) }
             },
             infinity(true) => Ieee::div(format, x, FloatValue::infinity(false)),
@@ -226,7 +226,7 @@ namespace Extended {
 
     fn significand(v: FloatValue) → ExactResult {
         match v {
-            finite(s, u) => ExactResult::ratio(s, u * one, pow(2, u.log2())),
+            finite(s, u) => ExactResult::ratio(s, u * one, 2 ^ u.log2()),
             _ => Ieee::exactly(v),
         }
     }

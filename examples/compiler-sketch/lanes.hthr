@@ -42,9 +42,9 @@ theorem hash_in_order: hash([1, 2]) ≠ hash([2, 1]) { λ h => by omega }
 // Adding floating point numbers is refused for the same reason. This is `1` and 2⁻²⁴ twice.
 fn plus(x, y: Float(binary32())) → Float(binary32()) { Float::add(binary32(), x, y, NearestEven) }
 
-fn one → Float(binary32()) { FFin(Finite::mk(false, pow(2, 23), 126, ())) }
+fn one → Float(binary32()) { FFin(Finite::mk(false, 2 ^ 23, 126, ())) }
 
-fn tiny → Float(binary32()) { FFin(Finite::mk(false, pow(2, 23), 102, ())) }
+fn tiny → Float(binary32()) { FFin(Finite::mk(false, 2 ^ 23, 102, ())) }
 
 fn magnitude(x: Float(binary32())) → ℕ {
     match x {
@@ -57,7 +57,7 @@ fn magnitude(x: Float(binary32())) → ℕ {
 // `1 + tiny` is rounded to `1`, and `tiny + tiny` isn't lost.
 theorem plus_in_order: plus(plus(one, tiny), tiny) ≠ plus(one, plus(tiny, tiny)) {
     λ h => {
-        have same: pow(2, 23) = pow(2, 23) + 1 := cong_fn(magnitude, h);
+        have same: 2 ^ 23 = 2 ^ 23 + 1 := cong_fn(magnitude, h);
         by omega
     }
 }

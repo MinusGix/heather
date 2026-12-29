@@ -3,7 +3,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::data::map::sorted;
 import native::table;
@@ -201,7 +201,7 @@ namespace Places::Short {
     }
 
     // The owners in which a place that was lent may lie.
-    theorem none_has(i: ℕ, js: List<ℕ>): all_of(js, λ h => ! same(h, i)) = ! has(js, i) {
+    theorem none_has(i: ℕ, js: List<ℕ>): all_of(js, λ h => ! Nat::eq_bool(h, i)) = ! has(js, i) {
         match js {
             [] => Refl(),
             [j, ..js] with (ih) => { rw(all_of, has, ih, not_two(_, _)); Refl() },
@@ -271,7 +271,7 @@ namespace Places::Short {
                 let f := facts(k, t);
                 let low: i < k := le;
                 let ih_ := ih(by omega);
-                have same_: every(count(c), λ j => lent_not_in(f, c, j, i)) = every(count(c), λ j => all_of(homes_of(k, t, c, j), λ h => ! same(h, i))) :=
+                have same_: every(count(c), λ j => lent_not_in(f, c, j, i)) = every(count(c), λ j => all_of(homes_of(k, t, c, j), λ h => ! Nat::eq_bool(h, i))) :=
                     every_same(_, _, _)(λ j _ => {
                         rw(lent_has(k, t, c, G, F, j, i, low), none_has(i, homes_of(k, t, c, j)));
                         Refl()

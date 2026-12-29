@@ -275,7 +275,7 @@ theorem Loop::count_work_le<S, K: OrderedRing>(
         S,
         K,
         _,
-        λ p => sub(n, p.fst),
+        λ p => n - p.fst,
         λ p => p.fst < n,
         λ p => Nat::le_decide,
         λ p h => (p.fst + 1, body(p.fst, p.snd, h)),

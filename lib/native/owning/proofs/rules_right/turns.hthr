@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -52,7 +52,7 @@ namespace Places {
                         p,
                         q,
                         h,
-                        λ e => impossible_tf(Eq::trans(same_self(i), cong_fn(same(i), root_of(
+                        λ e => impossible_tf(Eq::trans(same_self(i), cong_fn(Nat::eq_bool(i), root_of(
                             two.witness,
                             i,
                             j,
@@ -633,7 +633,7 @@ namespace Places {
         }
     }
 
-    theorem not_none(m: ℕ): same(m, 0) = false → 0 < m {
+    theorem not_none(m: ℕ): Nat::eq_bool(m, 0) = false → 0 < m {
         match m {
             0 => λ h => impossible_tf(h),
             m + 1 => λ _ => by omega,
@@ -652,7 +652,7 @@ namespace Places {
 
     // A slice that doesn't go in has cells, isn't a piece of one that was lent, and lies in no node that was.
     theorem part_lost(n: ℕ, ps: ℕ → Cell, q: Path, a, m: ℕ, h: into_part(n, ps, q, a, m) = Cell::none):
-        (same(m, 0) = false) × (inner_part(n, ps, q, a, m) = Cell::none) × (node_part(inner(n, ps, q), a, m) = Cell::none)
+        (Nat::eq_bool(m, 0) = false) × (inner_part(n, ps, q, a, m) = Cell::none) × (node_part(inner(n, ps, q), a, m) = Cell::none)
     {
         let w := or_else(inner_part(n, ps, q, a, m), node_part(inner(n, ps, q), a, m));
         let go: (b: Bool) → Bool::select(b, Cell::part(q, a, m), w) = Cell::none → (b = false) × (w = Cell::none) := λ b => match b {

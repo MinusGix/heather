@@ -115,7 +115,7 @@ struct NothingYet(h: Growing, ps: List<Piece>) {
 
 fn HasPieces(h: Growing, ps: List<Piece>) → Type { NothingYet(h, ps) ∨ Held(h.space.words, h.long.to_nat(), ps) }
 
-theorem words_long(h: Growing): h.space.words.len() < pow(2, 64) ∧ h.space.words.len() <= Space::most {
+theorem words_long(h: Growing): h.space.words.len() < 2 ^ 64 ∧ h.space.words.len() <= Space::most {
     have known := h.known;
     have small := h.small;
     ⟨by omega, by omega⟩

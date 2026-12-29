@@ -16,7 +16,7 @@ namespace Native::Optimize {
                 [x, ..xs] with (ih) => λ ys => match ys {
                     [] => [x, ..xs],
                     [y, ..ys] with (after) =>
-                        one_of(same(x, y), [x, ..ih(ys)], one_of(leb(x, y), [y, ..after], [x, ..ih([y, ..ys])])),
+                        one_of(Nat::eq_bool(x, y), [x, ..ih(ys)], one_of(Nat::le_bool(x, y), [y, ..after], [x, ..ih([y, ..ys])])),
                 },
             }
         }
@@ -28,7 +28,7 @@ namespace Native::Optimize {
                 [x, .._] with (ih) => λ ys => match ys {
                     [] => [],
                     [y, ..ys] with (after) =>
-                        one_of(same(x, y), [x, ..ih(ys)], one_of(leb(x, y), after, ih([y, ..ys]))),
+                        one_of(Nat::eq_bool(x, y), [x, ..ih(ys)], one_of(Nat::le_bool(x, y), after, ih([y, ..ys]))),
                 },
             }
         }
@@ -37,11 +37,11 @@ namespace Native::Optimize {
         fn below(k: ℕ, xs: List<ℕ>) → List<ℕ> {
             match xs {
                 [] => [],
-                [x, ..xs] with (ih) => one_of(leb(k, x), ih, [x, ..xs]),
+                [x, ..xs] with (ih) => one_of(Nat::le_bool(k, x), ih, [x, ..xs]),
             }
         }
 
-        fn has(n: ℕ, xs: List<ℕ>) → Bool { xs.any(λ x => same(n, x)) }
+        fn has(n: ℕ, xs: List<ℕ>) → Bool { xs.any(λ x => Nat::eq_bool(n, x)) }
 
         fn all_of(xs: List<ℕ>) → List<ℕ> {
             match xs {
@@ -82,7 +82,7 @@ namespace Native::Optimize {
                 [] => λ h => h,
                 [y, ..ys] with (after) => λ h => {
                     let P := λ (zs: List<ℕ>) => Places::has(n, zs) == true;
-                    one_of_is(P, same(x, y), _, _, or_mono_r(same(n, x), _, _, ih(ys), h), one_of_is(P, leb(x, y), _, _, Bool::or_true_iff.mpr(Inr(after(h))), or_mono_r(same(n, x), _, _, ih([y, ..ys]), h)))
+                    one_of_is(P, Nat::eq_bool(x, y), _, _, or_mono_r(Nat::eq_bool(n, x), _, _, ih(ys), h), one_of_is(P, Nat::le_bool(x, y), _, _, Bool::or_true_iff.mpr(Inr(after(h))), or_mono_r(Nat::eq_bool(n, x), _, _, ih([y, ..ys]), h)))
                 },
             },
         }
@@ -95,7 +95,7 @@ namespace Native::Optimize {
                 [] => λ h => impossible_ft(h),
                 [y, ..ys] with (after) => λ h => {
                     let P := λ (zs: List<ℕ>) => Places::has(n, zs) == true;
-                    one_of_true(P, same(x, y), _, _, λ q => carry(λ (z: ℕ) => P([z, ..Places::merge(xs)(ys)]), y, x, same_sound(x, y, q), or_mono_r(same(n, y), _, _, ih(ys), h)), one_of_is(P, leb(x, y), _, _, or_mono_r(same(n, y), _, _, after, h), Bool::or_true_iff.mpr(Inr(ih([y, ..ys], h)))))
+                    one_of_true(P, Nat::eq_bool(x, y), _, _, λ q => carry(λ (z: ℕ) => P([z, ..Places::merge(xs)(ys)]), y, x, same_sound(x, y, q), or_mono_r(Nat::eq_bool(n, y), _, _, ih(ys), h)), one_of_is(P, Nat::le_bool(x, y), _, _, or_mono_r(Nat::eq_bool(n, y), _, _, after, h), Bool::or_true_iff.mpr(Inr(ih([y, ..ys], h)))))
                 },
             },
         }
@@ -114,7 +114,7 @@ namespace Native::Optimize {
             [] => λ h => h,
             [x, ..xs] with (ih) => λ h => one_of_true(
                 λ (zs: List<ℕ>) => Places::has(n, zs),
-                leb(k, x),
+                Nat::le_bool(k, x),
                 _,
                 _,
                 λ q => match Bool::or_true_split(h) {

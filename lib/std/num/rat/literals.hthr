@@ -2,7 +2,7 @@
 import self::core;
 
 fn scaled(base: ℕ, positive: 1 <= base, mant: ℕ, exp: Int) → Rat {
-    Rat::mk(OfNat(mul(mant, pow(base, exp.pos_part()))), pow(base, exp.neg_part()).pred())
+    Rat::mk(OfNat(mant * (base ^ exp.pos_part())), (base ^ exp.neg_part()).pred())
 }
 
 struct Decimal {

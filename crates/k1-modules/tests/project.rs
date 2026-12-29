@@ -1494,7 +1494,7 @@ fn std_client(cache: &Cache) -> Build {
     std_project(cache, "client", "import std::std;
         fn combined() -> Pair<Option<Bool>, Bool> {
             let xs = Cons(units(), Nil);
-            Pair::swap(Pair::mk(default_selected(), Cons(same(xs.len(), 1), Nil).get(0)))
+            Pair::swap(Pair::mk(default_selected(), Cons(Nat::eq_bool(xs.len(), 1), Nil).get(0)))
         }
         theorem combined_ok(): combined().fst == Some(true) { Refl() }")
 }
@@ -2019,6 +2019,7 @@ fn names_that_the_elaborator_loads_are_in_the_library() {
     declared(&lib, &mut names);
     let missing: Vec<_> = heather_elab_v2_arena::Module::condition_names(|_| true).map(str::to_owned)
         .chain(heather_elab_v2_arena::Module::library_names())
+        .chain(heather_elab_v2_arena::Module::omega_bool_names().map(str::to_owned))
         .filter(|name| !names.contains(name) && !name.strip_suffix("::mk").is_some_and(|n| names.contains(n))).collect();
     assert_eq!(missing, [""; 0]);
     // These have their module in front. They may be constructors or fields, so

@@ -36,19 +36,19 @@ struct MonoHost {
 fn OpKey::eq(a, b: OpKey) → Bool {
     match a {
         KGlobal(x) => match b {
-            KGlobal(y) => same(x, y),
+            KGlobal(y) => Nat::eq_bool(x, y),
             KLocal(_) => false,
             KField(_) => false,
         },
         KLocal(x) => match b {
             KGlobal(_) => false,
-            KLocal(y) => same(x, y),
+            KLocal(y) => Nat::eq_bool(x, y),
             KField(_) => false,
         },
         KField(x) => match b {
             KGlobal(_) => false,
             KLocal(_) => false,
-            KField(y) => same(x, y),
+            KField(y) => Nat::eq_bool(x, y),
         },
     }
 }
@@ -109,7 +109,7 @@ namespace Mono {
             [] => [],
             [e, ..t] with (ih) => match e {
                 MonoOrder(_, _, _, _, _) => ih,
-                MonoRules(id, ls, ss) => Bool::select(same(k, id), from_laws(ls) ++ ih, ih),
+                MonoRules(id, ls, ss) => (if k = id { from_laws(ls) ++ ih } else { ih }),
                 MonoClass(_, _, _, _, _, _) => ih,
                 MonoClassRules(_, _, _) => ih,
                 MonoUnsub(_, _, _) => ih,
@@ -122,7 +122,7 @@ namespace Mono {
             [] => [],
             [e, ..t] with (ih) => match e {
                 MonoOrder(_, _, _, _, _) => ih,
-                MonoRules(id, ls, ss) => Bool::select(same(k, id), from_signs(ss) ++ ih, ih),
+                MonoRules(id, ls, ss) => (if k = id { from_signs(ss) ++ ih } else { ih }),
                 MonoClass(_, _, _, _, _, _) => ih,
                 MonoClassRules(_, _, _) => ih,
                 MonoUnsub(_, _, _) => ih,
@@ -148,7 +148,7 @@ namespace Mono {
     fn covers(moves, diffs: List<ℕ>) → Bool {
         match diffs {
             [] => true,
-            [d, ..t] with (ih) => Bool::and(moves.find(same(d)).is_some(), ih),
+            [d, ..t] with (ih) => Bool::and(moves.find(Nat::eq_bool(d)).is_some(), ih),
         }
     }
 
@@ -230,7 +230,7 @@ namespace MonoHost {
                 MonoOrder(_, _, _, _, _) => ih,
                 MonoRules(_, _, _) => ih,
                 MonoClass(_, _, _, _, _, _) => ih,
-                MonoClassRules(id, ls, ss) => Bool::select(same(k, id), h.class_laws(args, ls) ++ ih, ih),
+                MonoClassRules(id, ls, ss) => (if k = id { h.class_laws(args, ls) ++ ih } else { ih }),
                 MonoUnsub(_, _, _) => ih,
             },
         }
@@ -243,7 +243,7 @@ namespace MonoHost {
                 MonoOrder(_, _, _, _, _) => ih,
                 MonoRules(_, _, _) => ih,
                 MonoClass(_, _, _, _, _, _) => ih,
-                MonoClassRules(id, ls, ss) => Bool::select(same(k, id), h.class_signs(args, ss) ++ ih, ih),
+                MonoClassRules(id, ls, ss) => (if k = id { h.class_signs(args, ss) ++ ih } else { ih }),
                 MonoUnsub(_, _, _) => ih,
             },
         }
@@ -299,14 +299,14 @@ namespace MonoHost {
                 },
                 [x, ..xt] => match ys {
                     [] => false,
-                    [y, ..yt] => match same(x, y) {
+                    [y, ..yt] => match Nat::eq_bool(x, y) {
                         true => ih(xt, yt),
                         false => match h.call(x) {
                             None => Bool::and(h.defeq(x, y), ih(xt, yt)),
                             Some(a) => match h.call(y) {
                                 None => Bool::and(h.defeq(x, y), ih(xt, yt)),
                                 Some(b) =>
-                                    Bool::and(Bool::and(a.op.eq(b.op), same(a.args.len(), b.args.len())), ih(a.args ++ xt, b.args ++ yt)),
+                                    Bool::and(Bool::and(a.op.eq(b.op), Nat::eq_bool(a.args.len(), b.args.len())), ih(a.args ++ xt, b.args ++ yt)),
                             },
                         },
                     },
@@ -422,7 +422,7 @@ namespace MonoHost {
             None => fallback,
             Some(a) => match h.call(r) {
                 None => fallback,
-                Some(b) => match Bool::and(a.op.eq(b.op), same(a.args.len(), b.args.len())) {
+                Some(b) => match Bool::and(a.op.eq(b.op), Nat::eq_bool(a.args.len(), b.args.len())) {
                     false => match h.unsub(es, Bool::select(strict, m.lt, m.le), a, b, l, r) {
                         None => fallback,
                         Some(t) => Mono::or_else(prove(GoalInfo::mk(t, g.locals)), fallback),
@@ -503,11 +503,11 @@ namespace Mono {
     // Goal 0 is f(x) <= f(y). The selected law opens premise 3 (x <= y),
     // which the local context supplies at handle 7. One step cannot close it.
     fn sample_call(i: ℕ) → Option<MonoCall> {
-        Bool::select(same(i, 0), Some(MonoCall::mk(KGlobal(0), [1, 2])), Bool::select(same(i, 1), Some(MonoCall::mk(KGlobal(2), [4])), Bool::select(same(i, 2), Some(MonoCall::mk(KGlobal(2), [5])), None<MonoCall>)))
+        if i = 0 { Some(MonoCall::mk(KGlobal(0), [1, 2])) } else { if i = 1 { Some(MonoCall::mk(KGlobal(2), [4])) } else { if i = 2 { Some(MonoCall::mk(KGlobal(2), [5])) } else { None<MonoCall> } } }
     }
 
     fn sample_apply(g: GoalInfo, e: Expr, prove: GoalInfo → Option<Expr>) → Option<Expr> {
-        match same(g.target, 0) {
+        match Nat::eq_bool(g.target, 0) {
             false => None,
             true => match prove(GoalInfo::mk(3, g.locals)) {
                 None => None,
@@ -518,7 +518,7 @@ namespace Mono {
 
     fn sample(depth: ℕ) → Option<Expr> {
         let host :=
-            MonoHost::mk(sample_call, same, λ (x: Expr) => None<ℕ>, λ (x: Expr) => None<ℕ>, λ (i: ℕ) => Hd(i), λ (g: GoalInfo) => None<Opened>, sample_apply, λ (g: GoalInfo) => None<Expr>, λ (g: GoalInfo, p: PushLaws, b: Bool, fs: List<Given>, prove: GoalInfo → Option<Expr>) => None<Expr>);
+            MonoHost::mk(sample_call, Nat::eq_bool, λ (x: Expr) => None<ℕ>, λ (x: Expr) => None<ℕ>, λ (i: ℕ) => Hd(i), λ (g: GoalInfo) => None<Opened>, sample_apply, λ (g: GoalInfo) => None<Expr>, λ (g: GoalInfo, p: PushLaws, b: Bool, fs: List<Given>, prove: GoalInfo → Option<Expr>) => None<Expr>);
         host.tactic(GoalInfo::mk(0, [LocalInfo::mk(7, 3)]), depth, [MonoOrder(0, 1, 2, 3, None), MonoRules(0, [mono_law(false, 2, [0], 4)], [])])
     }
 

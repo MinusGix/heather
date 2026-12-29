@@ -157,7 +157,7 @@ namespace Native::Optimize::Report {
     fn use_shown(names: List<Text>, price: Op → ℕ, G: Graph(facts()), u: Use) → List<Hint> {
         let old := node_shown(names, G, u.old);
         let new := new_side(names, G, u.n, u.way);
-        one_of(same_text(old)(new), one_of(is_a_load(u.old.op), [hint(Kind::step, 0, old, b" doesn't need the stores before it")], []), [hint(Kind::step, worth(std::num::nat::sub(price(u.old.op), price_of(price, u.brings))), old, joined([b" is ", quoted(new)])) with { rule = u.rule }])
+        one_of(same_text(old)(new), one_of(is_a_load(u.old.op), [hint(Kind::step, 0, old, b" doesn't need the stores before it")], []), [hint(Kind::step, worth(price(u.old.op) - price_of(price, u.brings)), old, joined([b" is ", quoted(new)])) with { rule = u.rule }])
     }
 
     fn use_line(names: List<Text>, price: Op → ℕ, G: Graph(facts()), all: List<ℕ>, u: Use) → List<Hint> {
@@ -263,7 +263,7 @@ namespace Native::Optimize::Report {
     // A load or a store of `n` neighbours, in a loop. One at a time would be `n` rounds.
     fn wide(d: Did) → List<Hint> {
         let say :=
-            λ (n: ℕ, w: Width) => [hint(Kind::wide, std::num::nat::sub(n, 1), [], joined([b"the loop takes ", number_shown(n), one_of(same(bits(w), 8), b" bytes", b" words"), b" in a round"]))];
+            λ (n: ℕ, w: Width) => [hint(Kind::wide, n - 1, [], joined([b"the loop takes ", number_shown(n), one_of(Nat::eq_bool(bits(w), 8), b" bytes", b" words"), b" in a round"]))];
         match d.node.op {
             lanes(n, o) => match o {
                 load_lanes(w) => say(n, w),
@@ -277,7 +277,7 @@ namespace Native::Optimize::Report {
     fn is_news(h: Hint) → Bool {
         match h.kind {
             gone => h.data.not(),
-            wide => same(loops_deep(h), 0).not(),
+            wide => Nat::eq_bool(loops_deep(h), 0).not(),
             _ => true,
         }
     }
@@ -362,7 +362,7 @@ namespace Native::Optimize::Report {
             n + 1 => match n {
                 0 => [hint(Kind::around, 0, [], b"no round leads to another, so there is no loop")],
                 _ + 1 =>
-                    [hint(Kind::around, 2, [], joined([b"the loop has ", number_shown(n), one_of(leb(n, 1), b" round, which is written out", b" rounds, which are written out")]))],
+                    [hint(Kind::around, 2, [], joined([b"the loop has ", number_shown(n), one_of(Nat::le_bool(n, 1), b" round, which is written out", b" rounds, which are written out")]))],
             },
         }
     }
@@ -449,7 +449,7 @@ namespace Native::Optimize::Report {
     fn why_jump(a, b: Arm) → Text {
         match first_reason(a.why, b.why) {
             Some(x) => x,
-            None => match same(a.label, b.label) {
+            None => match Nat::eq_bool(a.label, b.label) {
                 false => b"the arms go on in different places",
                 true =>
                     joined([b"both arms would be computed, which is ", number_shown(a.ahead + b.ahead), b" cycles of work, and with the values to choose at most ", number_shown(choice_enough(true)), b" are worth it"]),
@@ -503,7 +503,7 @@ namespace Native::Optimize::Report {
             None => [],
             Some(x) => {
                 let n := plan.splits().len();
-                [hint(Kind::step, 2, class_shown(names, G, 4)(op_shown, number_in(to, x)), joined([b" is compared by size first, ", one_of(leb(n, 1), b"with one number", joined([b"with ", number_shown(n), b" numbers in halves"])), b", so fewer `==` are left"]))]
+                [hint(Kind::step, 2, class_shown(names, G, 4)(op_shown, number_in(to, x)), joined([b" is compared by size first, ", one_of(Nat::le_bool(n, 1), b"with one number", joined([b"with ", number_shown(n), b" numbers in halves"])), b", so fewer `==` are left"]))]
             },
         }
     }

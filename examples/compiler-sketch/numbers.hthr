@@ -89,7 +89,9 @@ theorem number_put(x: u64, n: ℕ, p: x.to_nat() = n): BitVec::of_nat(n, n := 64
 // The middle of any two words. The sum in between is never made, so nothing has to fit.
 fn middle(x, y: u64) → u64 { (x & y) + ((x ⊕ y) >> 1) }
 
-theorem bit_sums(a, b: Bool): of_bit(a.xor(b)) + (of_bit(a && b) + of_bit(a && b)) = of_bit(a) + of_bit(b) {
+theorem bit_sums(a, b: Bool):
+    Nat::of_bit(a.xor(b)) + (Nat::of_bit(a && b) + Nat::of_bit(a && b)) = Nat::of_bit(a) + Nat::of_bit(b)
+{
     match a {
         false => match b {
             false => Refl(),
@@ -119,7 +121,7 @@ theorem sum_of_bits(n: ℕ, x, y: BitVec(n)):
         BCons(k, b, t) with (ih) => {
             let u := y.tail_bits();
             let a := y.head_bit();
-            digits(t.bxor(u).to_nat(), t.band(u).to_nat(), t.to_nat(), u.to_nat(), of_bit(b.xor(a)), of_bit(b && a), of_bit(b), of_bit(a), y.to_nat(), ih(u), bit_sums(b, a), BitVec::read_cons(k, y))
+            digits(t.bxor(u).to_nat(), t.band(u).to_nat(), t.to_nat(), u.to_nat(), Nat::of_bit(b.xor(a)), Nat::of_bit(b && a), Nat::of_bit(b), Nat::of_bit(a), y.to_nat(), ih(u), bit_sums(b, a), BitVec::read_cons(k, y))
         },
     }
 }

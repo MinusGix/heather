@@ -40,7 +40,7 @@ namespace Native::Owning::Outline {
             seq(a, _) with (first, then) =>
                 λ s => first(s) × (t: Places::State) → Places::Runs(L, a)(s, None, t) → then(t),
             branch(r, _, _) with (yes, no) =>
-                λ s => (n: ℕ) → s.regs(r) = Places::Cell::num(n) → (same(n, 0) = false → yes(s)) × (same(n, 0) → no(s)),
+                λ s => (n: ℕ) → s.regs(r) = Places::Cell::num(n) → (Nat::eq_bool(n, 0) = false → yes(s)) × (Nat::eq_bool(n, 0) → no(s)),
             block(_) with (body) => body,
             repeat(b) with (body) => λ s => (t: Places::State) → Reached(Places::Runs(L, b), s, t) → body(t),
             _ => λ _ => Unit,

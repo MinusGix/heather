@@ -128,7 +128,7 @@ namespace Native {
         zeros: xs = List::replicate(r.count, 0),
         from: BitVec(64),
         stack: List<BitVec(8)>,
-        few: stack.len() < pow(2, 64),
+        few: stack.len() < 2 ^ 64,
         has: Arguments::words(from, stack) = texts,
         // The second row: the address, if it keeps one, and then zeros.
         second: List<BitVec(8)>,
@@ -381,13 +381,13 @@ namespace Native {
         sound: Rights::Sound(own),
         offers: Target::usual.Offered(own.features),
         writes: own.Writes(free_words(v, words)),
-        small: 8 * words < pow(2, 31),
+        small: 8 * words < 2 ^ 31,
     }
 
     struct LoadedConstants(own: Rights, o: Layout, base: Linear, v: View) {
         code: own.Holds(base, o.constants),
         text: Linux::Text(own, v.mem, base, o.constants),
-        few: o.constants.len() < pow(2, 64),
+        few: o.constants.len() < 2 ^ 64,
         before: Range::mk(base, o.constants.len()).Apart(later_range),
         no_code: (a: Linear) → later_range.Has(a) → own.code(a) = None,
     }

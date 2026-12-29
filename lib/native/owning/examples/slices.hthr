@@ -3,7 +3,7 @@
 // refused.
 import std::core;
 import std::num::nat;
-import std::num::nat::{ same, leb, sub };
+import std::num::nat::{ Nat::eq_bool, Nat::le_bool, sub };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -96,9 +96,9 @@ namespace Places {
             Code::op(Op::word(d, λ xs => f(at_or(xs, 0)(0), at_or(xs, 0)(1)), [x, y]))
         }
 
-        fn less(d, x, y: ℕ) → Code { on_two(λ a b => Bool::select(leb(Succ(a), b), 1, 0), d, x, y) }
+        fn less(d, x, y: ℕ) → Code { on_two(λ a b => (if a < b { 1 } else { 0 }), d, x, y) }
 
-        fn differ_(d, x, y: ℕ) → Code { on_two(λ a b => Bool::select(same(a, b), 0, 1), d, x, y) }
+        fn differ_(d, x, y: ℕ) → Code { on_two(λ a b => (if a = b { 0 } else { 1 }), d, x, y) }
 
         fn plus_(d, x: ℕ) → Code { Code::op(Op::word(d, λ xs => at_or(xs, 0)(0), [x])) }
 

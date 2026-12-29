@@ -33,7 +33,7 @@ register native checked_in::native;
 
 theorem bytes_in_words(
     ws: List<u64>, start, n: u64,
-    few: ws.len() <= pow(2, 60),
+    few: ws.len() <= 2 ^ 60,
     yes: inside(start, n, BitVec::of_nat(ws.len()) << 3),
 ): start.to_nat() + n.to_nat() <= Native::items_in(Native::w8, ws.len()) {
     have all := inside_is(yes);
@@ -42,7 +42,7 @@ theorem bytes_in_words(
 }
 
 // For C: what isn't there is 0.
-fn check_bytes(ws: List<u64>, start, n: u64, few: ws.len() <= pow(2, 60)) → u8 {
+fn check_bytes(ws: List<u64>, start, n: u64, few: ws.len() <= 2 ^ 60) → u8 {
     if yes: inside(start, n, BitVec::of_nat(ws.len()) << 3) { checked_in(ws, start, n, bytes_in_words(ws, start, n, few, yes)) } else { 0 }
 }
 

@@ -37,7 +37,7 @@ namespace BitVec {
     }
 }
 
-fn byte_width(k: ℕ) → ℕ { mul(k, 8) }
+fn byte_width(k: ℕ) → ℕ { k * 8 }
 
 namespace BitVec {
     fn bytes_le(k: ℕ, w: BitVec(byte_width(k))) → [BitVec(8); k] {
@@ -122,7 +122,7 @@ namespace BitVec {
 namespace BitVec {
     fn swap_full({ n: ℕ }, w: BitVec(n), k: ℕ) → BitVec(n) { byte_swap(k, w.resize(byte_width(k))).resize(n) }
 
-    fn swap_bytes({ n: ℕ }, w: BitVec(n)) → BitVec(n) { w.swap_full(div(n, 8)) }
+    fn swap_bytes({ n: ℕ }, w: BitVec(n)) → BitVec(n) { w.swap_full(n / 8) }
 
     theorem swap_full_exact(k: ℕ, w: BitVec(byte_width(k))): w.swap_full(k) = byte_swap(k, w) {
         let n := byte_width(k);
@@ -132,7 +132,7 @@ namespace BitVec {
     theorem swap_bytes_exact(k: ℕ, w: BitVec(byte_width(k))): w.swap_bytes() = byte_swap(k, w) {
         let n := byte_width(k);
         let h := div_mod_unique(n, 8, k, 0, plus_zero_right(n), nat_lift_le(0, 7, nonneg(7)));
-        map_eq(λ (j: ℕ) => w.swap_full(j), div(n, 8), k, h.left).trans(swap_full_exact(k, w))
+        map_eq(λ (j: ℕ) => w.swap_full(j), n / 8, k, h.left).trans(swap_full_exact(k, w))
     }
 
     theorem be_bytes(k: ℕ, w: BitVec(byte_width(k))): bytes_le(k, byte_swap(k, w)) = bytes_be(k, w) {

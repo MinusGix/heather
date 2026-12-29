@@ -53,7 +53,7 @@ namespace Native::Optimize {
         )
     }
 
-    fn range_more(a, b: Range) → Bool { leb(Succ(b.lo), a.lo) || leb(Succ(a.hi), b.hi) }
+    fn range_more(a, b: Range) → Bool { Nat::le_bool(Succ(b.lo), a.lo) || Nat::le_bool(Succ(a.hi), b.hi) }
 
     fn word_range_property() → Property {
         let About: Ty → Sort := λ t => match t {
@@ -221,7 +221,7 @@ namespace Native::Optimize {
 
         theorem exact_right(n: ℕ): Holds(exact(n), n) { (le_refl(n), le_refl(n)) }
 
-        fn more(a, b: Length) → Bool { leb(Succ(b.least), a.least) || new_some(a.most, b.most) }
+        fn more(a, b: Length) → Bool { Nat::le_bool(Succ(b.least), a.least) || new_some(a.most, b.most) }
     }
 
     fn buffer_length_property() → Property {

@@ -182,7 +182,7 @@ namespace Native {
     }
 
     // Two with the same name are the same.
-    theorem same_given(c, d: Given, h: same(c.name(), d.name())): c = d {
+    theorem same_given(c, d: Given, h: Nat::eq_bool(c.name(), d.name())): c = d {
         Option::some_inj(Eq::trans(Given::named_self(c), map_eq(Given::named, _, _, same_sound(_, _, h)).trans(Given::named_self(d))))
     }
 

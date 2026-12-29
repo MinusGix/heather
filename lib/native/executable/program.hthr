@@ -65,7 +65,7 @@ namespace Elf {
     // Everything is data and goes through registers, the processor can read the code, the buffers don't
     // overlap, and the function doesn't write to the tables of constants.
     fn can_call(start: ℕ, o: Native::Layout, g: Native::Routine, vs: Native::Vals(g.params)) → Bool {
-        only_data(g.params) && leb(Native::args_count(g), 6) && leb(Native::results_count(g), 9) && Native::well_encoded(Native::Target::usual, lines_for(start, g, vs)) && Native::pairs_apart(Native::word_at(words_for(g, vs)), Native::mixable(o, g)) && (! Native::within(0, o.sums(g).wrote))
+        only_data(g.params) && Nat::le_bool(Native::args_count(g), 6) && Nat::le_bool(Native::results_count(g), 9) && Native::well_encoded(Native::Target::usual, lines_for(start, g, vs)) && Native::pairs_apart(Native::word_at(words_for(g, vs)), Native::mixable(o, g)) && (! Native::within(0, o.sums(g).wrote))
     }
 
     fn call_file(

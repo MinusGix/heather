@@ -138,7 +138,7 @@ namespace Native::Owning::InHeap {
             [] => λ no => false_elim(no),
             [x, ..xs] with (ih) => λ m => match m {
                 Inl(here) => cong_fn(Places::has([x, ..xs]), here).trans(has_cons_here(x, xs)),
-                Inr(later) => cong_fn(λ (b: Bool) => same(x, c) || b, ih(later)).trans(or_true_(_)),
+                Inr(later) => cong_fn(λ (b: Bool) => Nat::eq_bool(x, c) || b, ih(later)).trans(or_true_(_)),
             },
         }
     }
@@ -206,7 +206,7 @@ namespace Native::Owning::InHeap {
     ): Going(bs, t, who, [start, size, ..ns], [Value::mk(block_ty(wide), slots), ..zs], [v, ..vs]) {
         have old: (c: ℕ) → Places::has(there_are(g.blocks), c) → ∃ u: ℕ, Places::has([v, ..vs], u) × (who(c) = Some(u)) := λ c in_ => {
             let u := g.named(c, in_);
-            ⟨u.witness, (cong_fn(λ (b: Bool) => same(v, u.witness) || b, u.proof.fst).trans(or_true_(_)), u.proof.snd)⟩
+            ⟨u.witness, (cong_fn(λ (b: Bool) => Nat::eq_bool(v, u.witness) || b, u.proof.fst).trans(or_true_(_)), u.proof.snd)⟩
         };
         have all_: (wide: Width) → (slots: List<Option<BitVec(bits(wide))>>) → OnlyThere(wide, who, v, at_, slots) → (c, u: ℕ) → Places::has([v, ..vs], u) → who(c) = Some(u) → Places::has(there_are([spot(wide, at_, slots), ..g.blocks]), c) := λ wide slots => match slots {
             [] => λ once c u in_ has_ => match in_cons(v, vs, u, in_) {
@@ -220,7 +220,7 @@ namespace Native::Owning::InHeap {
                     cong_fn(Places::has([at_.to_nat(), ..there_are(g.blocks)]), at2).trans(has_cons_here(_, _))
                 },
                 Inr(later) =>
-                    cong_fn(λ (b: Bool) => same(at_.to_nat(), c) || b, g.all_(c, u, later, has_)).trans(or_true_(_)),
+                    cong_fn(λ (b: Bool) => Nat::eq_bool(at_.to_nat(), c) || b, g.all_(c, u, later, has_)).trans(or_true_(_)),
             },
         };
         have both: (wide: Width) → (slots: List<Option<BitVec(bits(wide))>>) → HasName(wide, who, v, at_, slots) → ((c: ℕ) → Places::has(there_are([spot(wide, at_, slots), ..g.blocks]), c) → ∃ u: ℕ, Places::has([v, ..vs], u) × (who(c) = Some(u))) × NoDup(there_are([spot(wide, at_, slots), ..g.blocks])) := λ wide slots => match slots {
@@ -267,7 +267,7 @@ namespace Native::Owning::InHeap {
                 let u := g.named(c, in_);
                 ⟨u.witness, (
                     match b {
-                        true => cong_fn(λ (b: Bool) => same(v, u.witness) || b, u.proof.fst).trans(or_true_(_)),
+                        true => cong_fn(λ (b: Bool) => Nat::eq_bool(v, u.witness) || b, u.proof.fst).trans(or_true_(_)),
                         false => u.proof.fst,
                     },
                     u.proof.snd,
@@ -356,7 +356,7 @@ namespace Native::Owning::InHeap {
         in_: Places::has(vs, u),
     ): Places::has(Bool::select(b, [x, ..vs], vs), u) {
         match b {
-            true => cong_fn(λ (b: Bool) => same(x, u) || b, in_).trans(or_true_(_)),
+            true => cong_fn(λ (b: Bool) => Nat::eq_bool(x, u) || b, in_).trans(or_true_(_)),
             false => in_,
         }
     }

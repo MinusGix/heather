@@ -33,10 +33,10 @@ namespace BvDecide {
         match a {
             false => match b {
                 false => λ h => Refl(),
-                true => λ h => false_elim(clash(h)),
+                true => λ h => false_elim(impossible_ft(h)),
             },
             true => match b {
-                false => λ h => false_elim(clash(h)),
+                false => λ h => false_elim(impossible_ft(h)),
                 true => λ h => Refl(),
             },
         }
@@ -62,7 +62,7 @@ namespace BvDecide {
 
     fn agrees(a, b, c, z: Bool) → Bool { equal_bits(z, c && equal_bits(a, b)) }
 
-    fn picks(c, a, b, z: Bool) → Bool { equal_bits(z, select(c, a, b)) }
+    fn picks(c, a, b, z: Bool) → Bool { equal_bits(z, Bool::select(c, a, b)) }
 
     // The carry into each position, and whether two words agree below it.
     fn carry_at(f, g: ℕ → Bool, c: Bool, i: ℕ) → Bool {
@@ -154,7 +154,7 @@ namespace BvDecide {
         value: ℕ → ℕ → Bool, n: ℕ, x: BitVec(n), w: Wire,
         h: WordIs(value, n, x, w),
         k: ℕ,
-        inside: leb(Succ(k), n),
+        inside: Nat::le_bool(Succ(k), n),
     ): BitIs(value, x.bit_at(k), Spread(k, w)) {
         h(k, le_of_leb(Succ(k), n, inside))
     }
@@ -312,7 +312,7 @@ namespace BvDecide {
         less_is_borrow(n, x, y).trans(sub_read(n, x, y, false).right.trans(h(n)))
     }
 
-    theorem not_less(a, b: ℕ): leb(a, b) = ! leb(Succ(b), a) {
+    theorem not_less(a, b: ℕ): Nat::le_bool(a, b) = ! Nat::le_bool(Succ(b), a) {
         match lt_or_ge(b, a) {
             Inl(h) => by rw(leb_false(a, b, h), leb_true(Succ(b), a, h)),
             Inr(h) => by rw(leb_true(a, b, h), leb_false(Succ(b), a, nat_lift_le(a, b, h))),
@@ -396,14 +396,14 @@ namespace BvDecide {
 
     theorem outside_is(
         value: ℕ → ℕ → Bool, n: ℕ, x: BitVec(n), k: ℕ,
-        past: leb(n, k),
+        past: Nat::le_bool(n, k),
     ): BitIs(value, x.bit_at(k), nothing()) {
         BitVec::bit_at_ge(n, x, k, le_of_leb(n, k, past))
     }
 
     // Choices.
     theorem chosen_bit(n: ℕ, b: Bool, x, y: BitVec(n), i: ℕ):
-        select(b, x, y).bit_at(i) = select(b, x.bit_at(i), y.bit_at(i))
+        Bool::select(b, x, y).bit_at(i) = Bool::select(b, x.bit_at(i), y.bit_at(i))
     {
         match b {
             true => Refl(),
@@ -416,9 +416,9 @@ namespace BvDecide {
         hb: BitIs(value, b, wb),
         hx: WordIs(value, n, x, wx),
         hy: WordIs(value, n, y, wy),
-        hz: WordIs(value, n, select(b, x, y), wz),
+        hz: WordIs(value, n, Bool::select(b, x, y), wz),
     ): GateHolds(value, picks, n, Spread(0, wb), wx, wy, wz) {
-        λ i p => equal_bits_of(carried(value, wz, i), select(carried(value, wb, 0), carried(value, wx, i), carried(value, wy, i)), Eq::trans(hz(i, p), chosen_bit(n, b, x, y, i).trans(gate_inputs(λ (c, s, t: Bool) => select(c, s, t), b, carried(value, wb, 0), x.bit_at(i), carried(value, wx, i), y.bit_at(i), carried(value, wy, i), hb, hx(i, p), hy(i, p)))))
+        λ i p => equal_bits_of(carried(value, wz, i), Bool::select(carried(value, wb, 0), carried(value, wx, i), carried(value, wy, i)), Eq::trans(hz(i, p), chosen_bit(n, b, x, y, i).trans(gate_inputs(λ (c, s, t: Bool) => Bool::select(c, s, t), b, carried(value, wb, 0), x.bit_at(i), carried(value, wx, i), y.bit_at(i), carried(value, wy, i), hb, hx(i, p), hy(i, p)))))
     }
 
     theorem bit_choice_line(
@@ -426,9 +426,9 @@ namespace BvDecide {
         hb: BitIs(value, b, wb),
         hx: BitIs(value, x, wx),
         hy: BitIs(value, y, wy),
-        hz: BitIs(value, select(b, x, y), wz),
+        hz: BitIs(value, Bool::select(b, x, y), wz),
     ): GateHolds(value, picks, 1, wb, wx, wy, wz) {
-        first_only(λ (i: ℕ) => picks(carried(value, wb, i), carried(value, wx, i), carried(value, wy, i), carried(value, wz, i)), equal_bits_of(carried(value, wz, 0), select(carried(value, wb, 0), carried(value, wx, 0), carried(value, wy, 0)), Eq::trans(hz, gate_inputs(λ (c, s, t: Bool) => select(c, s, t), b, carried(value, wb, 0), x, carried(value, wx, 0), y, carried(value, wy, 0), hb, hx, hy))))
+        first_only(λ (i: ℕ) => picks(carried(value, wb, i), carried(value, wx, i), carried(value, wy, i), carried(value, wz, i)), equal_bits_of(carried(value, wz, 0), Bool::select(carried(value, wb, 0), carried(value, wx, 0), carried(value, wy, 0)), Eq::trans(hz, gate_inputs(λ (c, s, t: Bool) => Bool::select(c, s, t), b, carried(value, wb, 0), x, carried(value, wx, 0), y, carried(value, wy, 0), hb, hx, hy))))
     }
 
     theorem borrow_out_is(

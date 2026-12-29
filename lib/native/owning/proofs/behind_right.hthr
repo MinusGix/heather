@@ -3,7 +3,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::data::map::sorted;
 import native::table;
@@ -91,7 +91,7 @@ namespace Places::Short {
         match xs {
             [] => Refl(),
             [(who, says), .._] with (ih) =>
-                cong_fn(λ (js: List<ℕ>) => Bool::select(leb(k, who.val) || is_apart(says.back), js, put_number(who.val, js)), ih),
+                cong_fn(λ (js: List<ℕ>) => Bool::select(Nat::le_bool(k, who.val) || is_apart(says.back), js, put_number(who.val, js)), ih),
         }
     }
 

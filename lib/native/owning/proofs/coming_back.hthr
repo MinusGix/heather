@@ -592,7 +592,7 @@ namespace Native::Owning::Outline {
         }
     }
 
-    theorem later_way(w, i: ℕ): same(Succ(w) + i, w) = false {
+    theorem later_way(w, i: ℕ): Nat::eq_bool(Succ(w) + i, w) = false {
         Places::by_reg(Succ(w) + i, w, λ (b: Bool) => b = false, λ e => false_elim(not_the_first(w, i, e)), λ _ => Refl())
     }
 
@@ -716,20 +716,20 @@ namespace Native::Owning::Outline {
                                 have same_: bit_ = 1 := {
                                     have w_: Places::Cell::num(w + i) = Places::Cell::num(w) :=
                                         Eq::trans(number_, left.which);
-                                    cong_fn(λ (m: ℕ) => is_way(w)([m]), number_in(_, _, w_)).trans(Places::side_true(same(w, w), 1, 0, same_itself(w)))
+                                    cong_fn(λ (m: ℕ) => is_way(w)([m]), number_in(_, _, w_)).trans(Places::side_true(Nat::eq_bool(w, w), 1, 0, same_itself(w)))
                                 };
                                 let R :=
-                                    this(rs.fst)(vs, left, A.code, A.inner, p, tree, low2, λ i lt => res2(i, first_part(i, us.len(), _, lt)), later.fst(cong_fn(λ (m: ℕ) => same(m, 0), same_)), A.first);
-                                ReachesFrom::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (λ _ => R.runs, λ no => impossible_ft(cong_fn(λ (m: ℕ) => same(m, 0), same_).symm.trans(no))))⟩)⟩), arrives_first(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
+                                    this(rs.fst)(vs, left, A.code, A.inner, p, tree, low2, λ i lt => res2(i, first_part(i, us.len(), _, lt)), later.fst(cong_fn(λ (m: ℕ) => Nat::eq_bool(m, 0), same_)), A.first);
+                                ReachesFrom::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (λ _ => R.runs, λ no => impossible_ft(cong_fn(λ (m: ℕ) => Nat::eq_bool(m, 0), same_).symm.trans(no))))⟩)⟩), arrives_first(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
                             },
                             Inr(r2) => {
                                 have same_: bit_ = 0 := {
                                     let ⟨j, e⟩ := way_number(all, _, _, C.v, [o2, ..os])(Succ(w), Succ(pre) + us.len(), r2, left);
-                                    Eq::trans(cong_fn(λ (m: ℕ) => is_way(w)([m]), number_in(_, _, Eq::trans(number_, e))), Places::side_false(same(Succ(w) + j, w), 1, 0, later_way(w, j)))
+                                    Eq::trans(cong_fn(λ (m: ℕ) => is_way(w)([m]), number_in(_, _, Eq::trans(number_, e))), Places::side_false(Nat::eq_bool(Succ(w) + j, w), 1, 0, later_way(w, j)))
                                 };
                                 let R :=
-                                    ih(rs.snd, Succ(w), pre + us.len(), p, tree, low2, set_other(q.regs, Succ(free), _, free, λ e => not_next(free, e)).trans(tag), λ i lt => Places::along(λ (m: ℕ) => p.regs(m) = handed(C.S, n, C.v.regs(Succ(pre + us.len()) + i)), sum_there(Succ(Succ(free)), pre, us.len(), i), Places::along(λ (m: ℕ) => p.regs(from + (us.len() + i)) = handed(C.S, n, C.v.regs(m)), sum_here(pre, us.len(), i), res2(us.len() + i, second_part(i, us.len(), _, lt)))), r2, left, B.code, B.inner, later.snd(cong_fn(λ (m: ℕ) => same(m, 0), same_)), Places::along(λ (m: ℕ) => ways_on(ls, K, [o2, ..os])(routes(outs, [o2, ..os])(rs.snd), Succ(w), m, free) = Drawn::ok(B.code, B.inner), add_assoc(Succ(Succ(free)), pre, us.len()), B.first));
-                                ReachesFrom::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (λ no => impossible_tf(cong_fn(λ (m: ℕ) => same(m, 0), same_).symm.trans(no)), λ _ => R.runs))⟩)⟩), arrives_second(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
+                                    ih(rs.snd, Succ(w), pre + us.len(), p, tree, low2, set_other(q.regs, Succ(free), _, free, λ e => not_next(free, e)).trans(tag), λ i lt => Places::along(λ (m: ℕ) => p.regs(m) = handed(C.S, n, C.v.regs(Succ(pre + us.len()) + i)), sum_there(Succ(Succ(free)), pre, us.len(), i), Places::along(λ (m: ℕ) => p.regs(from + (us.len() + i)) = handed(C.S, n, C.v.regs(m)), sum_here(pre, us.len(), i), res2(us.len() + i, second_part(i, us.len(), _, lt)))), r2, left, B.code, B.inner, later.snd(cong_fn(λ (m: ℕ) => Nat::eq_bool(m, 0), same_)), Places::along(λ (m: ℕ) => ways_on(ls, K, [o2, ..os])(routes(outs, [o2, ..os])(rs.snd), Succ(w), m, free) = Drawn::ok(B.code, B.inner), add_assoc(Succ(Succ(free)), pre, us.len()), B.first));
+                                ReachesFrom::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (λ no => impossible_tf(cong_fn(λ (m: ℕ) => Nat::eq_bool(m, 0), same_).symm.trans(no)), λ _ => R.runs))⟩)⟩), arrives_second(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
                             },
                         })
                     },

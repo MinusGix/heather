@@ -227,7 +227,7 @@ namespace Yields {
 
     theorem vvvvNumber(
         { w: Seen }, { p: Spot }, { Q: ℕ → Spot → Sort },
-        k: (n: ℕ) → Lt(n, 32) → VvvvOk(w, RegField::vec(n)) → Q(n, p),
+        k: (n: ℕ) → (n < 32) → VvvvOk(w, RegField::vec(n)) → Q(n, p),
     ): Yields<_>(w, Field::vvvvNumber, p, Q) {
         Yields::bind(_, Yields::consume(_, Yields::bind(_, Yields::consume(_, Yields::bind(_, Yields::head(λ _ => Yields::bind(_, Yields::head(λ _ => Yields::map(_, Yields::long(k(_, VvvvOk::read(w).fst, VvvvOk::read(w).snd)))))))))))
     }
@@ -242,7 +242,7 @@ namespace Yields {
 
     theorem gpr(
         { w: Seen }, { p: Spot }, { m: DecodeM(ℕ) }, { Q: Gpr → Spot → Sort },
-        x: Yields<_>(w, m, p, λ n q => Lt(n, 32) × (g: Gpr) → g.number() = n → RegField::fits(w.d, w.h, Field::gpr(g)) → Q(g, q)),
+        x: Yields<_>(w, m, p, λ n q => (n < 32) × (g: Gpr) → g.number() = n → RegField::fits(w.d, w.h, Field::gpr(g)) → Q(g, q)),
     ): Yields<_>(w, x86::Decode::Field::Field::gpr(m), p, Q) {
         Yields::bind(_, Yields::mono(x, λ n _ tuple1 => {
             let pair := tuple1;
@@ -280,7 +280,7 @@ namespace Yields {
         found
     }
 
-    theorem byteRegs(d: Dialect, h: Head, n: ℕ, a: Lt(n, 32)):
+    theorem byteRegs(d: Dialect, h: Head, n: ℕ, a: n < 32):
         (Field::register(sz = Size::b8, Option::map(if h.rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }, Reg::high).getD(Reg::low(_, Gpr::ofNumber(n)))).number() = n) × RegField::fits(d, h, Field::register(sz = Size::b8, Option::map(if h.rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }, Reg::high).getD(Reg::low(_, Gpr::ofNumber(n)))))
     {
         let list: List<ℕ × HighByte> := [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)];
@@ -306,7 +306,7 @@ namespace Yields {
     // By hand.
     theorem register(
         { sz: Size }, { w: Seen }, { p: Spot }, { m: DecodeM(ℕ) }, { Q: Reg(sz) → Spot → Sort },
-        x: Yields<_>(w, m, p, λ n q => Lt(n, 32) × (g: Reg(sz)) → Field::register(sz = sz, g).number() = n → RegField::fits(w.d, w.h, Field::register(sz = sz, g)) → Q(g, q)),
+        x: Yields<_>(w, m, p, λ n q => (n < 32) × (g: Reg(sz)) → Field::register(sz = sz, g).number() = n → RegField::fits(w.d, w.h, Field::register(sz = sz, g)) → Q(g, q)),
     ): Yields<_>(w, x86::Decode::Field::Field::register(sz, m), p, Q) {
         match sz {
             b8 =>
@@ -434,8 +434,8 @@ namespace Yields {
 
     theorem signed(
         { w: Seen }, { p: Spot }, n, bits: ℕ, { Q: Bits(64) → Spot → Sort },
-        le: Le(bits, n),
-        le': Le(n, 64),
+        le: bits <= n,
+        le': n <= 64,
         k: (v: Bits(64), j: ℕ) → Gives(w, Slots::immSlots, Field::signed(bits, Bits::zext(n, v)), j) → Q(v, p.sawImm(j)),
     ): Yields<_>(w, DecodeM::parse(Parser::signed(bits)), p, Q) {
         GetsValue::constant(_, λ bs x e => {
@@ -486,13 +486,13 @@ namespace Written {
     theorem short<e>(
         { o: Option<RmBytes> }, bs, rest: List<Byte>, { a, b: ℕ },
         x: Written(o, bs, rest, e, a, b),
-    ): Sigma(λ (rb: RmBytes) => (o = Some(rb)) × Le(rb.rest.length(), bs.length() - rest.length())) {
+    ): Sigma(λ (rb: RmBytes) => (o = Some(rb)) × (rb.rest.length() <= bs.length() - rest.length())) {
         let pair := x;
         (pair.fst, (pair.snd.fst, by ground(List::length)))
     }
 
     theorem exact<e>({ o: Option<RmBytes> }, bs, rest: List<Byte>, { a, b: ℕ }, x: Written(o, bs, rest, e, a, b), k: e):
-        Sigma(λ (rb: RmBytes) => (o = Some(rb)) × Le(rb.rest.length(), bs.length() - rest.length()) × (rb.modBits = a) × (rb.rm = b))
+        Sigma(λ (rb: RmBytes) => (o = Some(rb)) × (rb.rest.length() <= bs.length() - rest.length()) × (rb.modBits = a) × (rb.rm = b))
     {
         let pair := x;
         (pair.fst, (pair.snd.fst, (by ground(List::length), pair.snd.snd.snd(k))))

@@ -178,7 +178,7 @@ namespace Native::Optimize {
         ks: Routes(os, g.ways),
         ups: Routes(os, f.ways),
     ) → Option<Places(us, f.params)> {
-        match same(g.name, f.name) {
+        match Nat::eq_bool(g.name, f.name) {
             false => None,
             true =>
                 typed_args(us, os, g.params, f.params, g.ways, f.ways, same_all(same_ty, g.params)(f.params), same_all(same_all(same_ty), g.ways)(f.ways), xs, ks, ups),
@@ -244,7 +244,7 @@ namespace Native::Optimize {
         did: D(g, read(g.params, d)(xs), x),
         leads: route(os, g.ways)(ks, x) = r,
     ): InsteadIf(D, f, us, d, os, ups, r, last_args(f, g, us, os, xs, ks, ups)) {
-        let go: (t: Bool) → same(g.name, f.name) = t → InsteadIf(D, f, us, d, os, ups, r, match t {
+        let go: (t: Bool) → Nat::eq_bool(g.name, f.name) = t → InsteadIf(D, f, us, d, os, ups, r, match t {
             false => None,
             true =>
                 typed_args(us, os, g.params, f.params, g.ways, f.ways, same_all(same_ty, g.params)(f.params), same_all(same_all(same_ty), g.ways)(f.ways), xs, ks, ups),

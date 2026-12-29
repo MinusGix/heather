@@ -34,8 +34,12 @@ namespace Native {
         }
     }
 
-    theorem both_first(i, j: ℕ, other: same(i, j) = false, is_i: same(i, first_own), is_j: same(j, first_own)): Empty {
+    theorem both_first(
+        i, j: ℕ,
+        other: Nat::eq_bool(i, j) = false,
+        is_i: Nat::eq_bool(i, first_own), is_j: Nat::eq_bool(j, first_own),
+    ): Empty {
         have e: i = j := Eq::trans(same_sound(_, _, is_i), same_sound(_, _, is_j));
-        impossible_tf(Eq::trans(map_eq(λ (i: ℕ) => same(i, j), _, _, e).trans(same_self(j)), other))
+        impossible_tf(Eq::trans(map_eq(λ (i: ℕ) => Nat::eq_bool(i, j), _, _, e).trans(same_self(j)), other))
     }
 }

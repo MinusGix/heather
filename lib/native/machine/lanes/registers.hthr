@@ -1,7 +1,7 @@
 // A value of lanes in registers: each register has its part of the lanes. Code for such a value writes one
 // register after another, and this file says what it leaves alone.
 // docs/native/vectors-in-the-source.md explains it.
-import std::num::nat::{ mul, sub };
+import std::num::nat::{ sub };
 import x86::Thread::LaneRegs;
 import native::machine::chosen;
 import native::machine::wide;
@@ -12,15 +12,15 @@ namespace Native::Spread {
     // `count` registers lie before word `d`.
     fn Low(r: Registers, count, d: ℕ) → Sort { ∀ q < count, Succ(register(r, q)) < d }
 
-    theorem last_one(q, count: ℕ, less: q < count): q <= sub(count, 1) {
+    theorem last_one(q, count: ℕ, less: q < count): q <= count - 1 {
         by omega
     }
 
     theorem low_right(r: Registers, count, d: ℕ, h: low_registers(r, count, d)): Low(r, count, d) {
         λ q less => {
-            have near: r.step * q <= r.step * sub(count, 1) :=
-                mul_le_mono_l(r.step, q, sub(count, 1), last_one(q, count, less));
-            have last: register(r, sub(count, 1)) + 2 <= d := le_of_leb(_, _, h);
+            have near: r.step * q <= r.step * (count - 1) :=
+                mul_le_mono_l(r.step, q, count - 1, last_one(q, count, less));
+            have last: register(r, count - 1) + 2 <= d := le_of_leb(_, _, h);
             by omega
         }
     }

@@ -31,7 +31,7 @@ fn NatMap<A> → Sort { ℕ → Option<A> }
 
 fn vacant<A>(i: ℕ) → Option<A> { None }
 
-fn put<A>(m: NatMap<A>, k: ℕ, x: A, i: ℕ) → Option<A> { Bool::select(same(i, k), Some(x), m(i)) }
+fn put<A>(m: NatMap<A>, k: ℕ, x: A, i: ℕ) → Option<A> { if i = k { Some(x) } else { m(i) } }
 
 // A relation on keys and stored values is preserved by a valid write.
 fn Valid<A>(p: ℕ → A → Sort, i: ℕ, o: Option<A>) → Sort {
@@ -48,10 +48,10 @@ priv theorem put_case<A>(
     old: Invariant(p, m),
     ok: p(k, x),
     i: ℕ, b: Bool,
-): same(i, k) = b → Valid(p, i, Bool::select(b, Some(x), m(i))) {
+): Nat::eq_bool(i, k) = b → Valid(p, i, Bool::select(b, Some(x), m(i))) {
     match b {
-        false => λ (h: same(i, k) = false) => old(i),
-        true => λ (h: same(i, k)) => { rw(same_sound(i, k, h)); ok },
+        false => λ (h: Nat::eq_bool(i, k) = false) => old(i),
+        true => λ (h: Nat::eq_bool(i, k)) => { rw(same_sound(i, k, h)); ok },
     }
 }
 
@@ -60,5 +60,5 @@ theorem put_ok<A>(
     old: Invariant(p, m),
     ok: p(k, x),
 ): Invariant(p, put(m, k, x)) {
-    λ (i: ℕ) => put_case(p, m, k, x, old, ok, i, same(i, k), Refl())
+    λ (i: ℕ) => put_case(p, m, k, x, old, ok, i, Nat::eq_bool(i, k), Refl())
 }

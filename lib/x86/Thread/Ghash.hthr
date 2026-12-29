@@ -8,7 +8,7 @@ import std::crypto::sha2_stream;
 import std::data::bitvec;
 import std::data::bitvec::polynomial;
 import std::num;
-import std::num::nat::{ mul, sub };
+import std::num::nat::{ sub };
 import std::tactic;
 import x86::Arith::Crypto::Polynomial;
 import x86::Arith::Lanes;
@@ -40,11 +40,11 @@ namespace Ghash {
     // Two vectors are the same if their four words are.
     theorem same_words(x, y: Bits(128), same: ∀ j < 4, x.lane(32, j) = y.lane(32, j)): x = y {
         BitVec::ext_bit_at(λ i h => {
-            let j := std::num::nat::div(i, 32);
-            let b := std::num::nat::mod(i, 32);
-            have parts: mul(j, 32) + b = i := std::num::nat::div_mul_add_mod(i, 32);
+            let j := (i / 32);
+            let b := (i % 32);
+            have parts: (j * 32) + b = i := std::num::nat::div_mul_add_mod(i, 32);
             have inside: b < 32 := by omega;
-            have place: i = mul(32, j) + b := by omega;
+            have place: i = 32 * j + b := by omega;
             have at: ∀ z: Bits(128), z.bit(i) = z.lane(32, j).bit(b) :=
                 λ z => Eq::trans(cong_fn(z.bit(), place), Lanes::lane_bit(z, 32, j, b, inside));
             Eq::trans(at(x), Eq::trans(cong_fn(λ w => w.bit(b), same(j, by omega)), at(y)))
@@ -52,7 +52,7 @@ namespace Ghash {
     }
 
     theorem half_is(x: Bits(128), i: ℕ): x.lane(64, i) = Gcm::half(x, i) {
-        BitVec::ext_bit_at(λ b h => Lanes::lane_bit(x, 64, i, b, h).trans(BitVec::bit_at_bits_from(128, 64, x, mul(64, i), b, h).symm))
+        BitVec::ext_bit_at(λ b h => Lanes::lane_bit(x, 64, i, b, h).trans(BitVec::bit_at_bits_from(128, 64, x, (64 * i), b, h).symm))
     }
 
     // # PCLMULQDQ
@@ -96,26 +96,26 @@ namespace Ghash {
 
     fn reversed(x: Bits(128)) → Bits(128) { Shuffle::shuffleBytes(x, mask) }
 
-    theorem reversed_byte(x: Bits(128), i: ℕ, h: i < 16): reversed(x).lane(8, i) = x.lane(8, sub(15, i)) {
-        let from := λ (i: ℕ) => std::num::nat::mod(mask.lane(8, i).to_nat(), 16);
+    theorem reversed_byte(x: Bits(128), i: ℕ, h: i < 16): reversed(x).lane(8, i) = x.lane(8, 15 - i) {
+        let from := λ (i: ℕ) => (mask.lane(8, i).to_nat()) % 16;
         have clear: ! Shuffle::laneSign(8, mask, i) = true :=
             BigEndian::every_is(16, λ i => Shuffle::laneSign(8, mask, i).not(), Refl(), i, h);
-        have index: from(i) = sub(15, i) :=
-            same_sound(_, _, BigEndian::every_is(16, λ i => same(from(i), sub(15, i)), Refl(), i, h));
-        BigEndian::chosen(x, mask, i, sub(15, i), h, clear, index)
+        have index: from(i) = 15 - i :=
+            same_sound(_, _, BigEndian::every_is(16, λ i => Nat::eq_bool(from(i), 15 - i), Refl(), i, h));
+        BigEndian::chosen(x, mask, i, 15 - i, h, clear, index)
     }
 
     // # A block of the standard
 
     theorem block_byte(xs: List<Byte>, sixteen: xs.len() = 16, i: ℕ, h: i < 16):
-        Bits::lane(Gcm::block(xs), 8, i) = xs.getD(sub(15, i), bv(0, 8))
+        Bits::lane(Gcm::block(xs), 8, i) = xs.getD(15 - i, bv(0, 8))
     {
-        BigEndian::number_byte(128, xs, i, sub(15, i), h, by omega)
+        BigEndian::number_byte(128, xs, i, 15 - i, h, by omega)
     }
 
     // Sixteen bytes that are loaded and then turned around are a block.
     theorem reversed_is(bs: List<Byte>, sixteen: bs.len() = 16): reversed(Bits::ofBytes(128, bs)) = Gcm::block(bs) {
-        Lanes::same_bytes(16, reversed(Bits::ofBytes(128, bs)), Gcm::block(bs), λ i h => reversed_byte(Bits::ofBytes(128, bs), i, h).trans(BigEndian::loaded_byte(bs, sub(15, i), by omega).trans(block_byte(bs, sixteen, i, h).symm)))
+        Lanes::same_bytes(16, reversed(Bits::ofBytes(128, bs)), Gcm::block(bs), λ i h => reversed_byte(Bits::ofBytes(128, bs), i, h).trans(BigEndian::loaded_byte(bs, 15 - i, by omega).trans(block_byte(bs, sixteen, i, h).symm)))
     }
 
     // # Many blocks in memory
@@ -133,7 +133,7 @@ namespace Ghash {
         same: ∀ a: Bits(128), f(a) = Gcm::times(a, h),
         m: Bytewise, la: Linear, n: ℕ, y: Bits(128),
     ):
-        hashed(f, m, la, n, y) = Sha2::pieces(16, n, BigEndian::bytes(m, la, mul(16, n))).foldl(λ y x => Gcm::times(y ⊕ Gcm::block(x), h), y)
+        hashed(f, m, la, n, y) = Sha2::pieces(16, n, BigEndian::bytes(m, la, 16 * n)).foldl(λ y x => Gcm::times(y ⊕ Gcm::block(x), h), y)
     {
         match n generalizing (la, y) {
             0 => Refl(),
@@ -141,28 +141,28 @@ namespace Ghash {
                 let next := la + bv(16, 64);
                 let from :=
                     λ (ps: List<List<Byte>>) (y: Bits(128)) => ps.foldl(λ y x => Gcm::times(y ⊕ Gcm::block(x), h), y);
-                have parts: BigEndian::bytes(m, la, mul(16, Succ(k))) = BigEndian::bytes(m, la, 16) ++ BigEndian::bytes(m, next, mul(16, k)) :=
-                    Eq::trans(cong_fn(BigEndian::bytes(m, la), by omega), BigEndian::bytes_add(m, la, 16, mul(16, k)));
-                have cut: Sha2::pieces(16, Succ(k), BigEndian::bytes(m, la, mul(16, Succ(k)))) = [BigEndian::bytes(m, la, 16), ..Sha2::pieces(16, k, BigEndian::bytes(m, next, mul(16, k)))] :=
+                have parts: BigEndian::bytes(m, la, 16 * Succ(k)) = BigEndian::bytes(m, la, 16) ++ BigEndian::bytes(m, next, 16 * k) :=
+                    Eq::trans(cong_fn(BigEndian::bytes(m, la), by omega), BigEndian::bytes_add(m, la, 16, 16 * k));
+                have cut: Sha2::pieces(16, Succ(k), BigEndian::bytes(m, la, 16 * Succ(k))) = [BigEndian::bytes(m, la, 16), ..Sha2::pieces(16, k, BigEndian::bytes(m, next, 16 * k))] :=
                     cong_fn(Sha2::pieces(16, Succ(k)), parts).trans(Sha2::pieces_head(16, k, BigEndian::bytes(m, la, 16), _, BigEndian::len_bytes(m, la, 16)));
                 have one: f(y ⊕ reversed(m.word(128, 16, la))) = Gcm::times(y ⊕ Gcm::block(BigEndian::bytes(m, la, 16)), h) :=
                     same(_).trans(cong_fn(λ b => Gcm::times(y ⊕ b, h), reversed_is(BigEndian::bytes(m, la, 16), BigEndian::len_bytes(m, la, 16))));
-                ih(next, _).trans(cong_fn(from(Sha2::pieces(16, k, BigEndian::bytes(m, next, mul(16, k)))), one).trans(cong_fn(λ ps => from(ps, y), cut).symm))
+                ih(next, _).trans(cong_fn(from(Sha2::pieces(16, k, BigEndian::bytes(m, next, 16 * k))), one).trans(cong_fn(λ ps => from(ps, y), cut).symm))
             },
         }
     }
 
     // If `key` is the hash key times `x`, that is GHASH.
     theorem ghash_is(m: Bytewise, la: Linear, n: ℕ, key, h: Bits(128), ready: key = Gcm::up(h)):
-        hashed(λ a => Gcm::reduced(a, key), m, la, n, 0) = Gcm::ghash(h, BigEndian::bytes(m, la, mul(16, n)))
+        hashed(λ a => Gcm::reduced(a, key), m, la, n, 0) = Gcm::ghash(h, BigEndian::bytes(m, la, 16 * n))
     {
         have product: ∀ a: Bits(128), Gcm::reduced(a, key) = Gcm::times(a, h) :=
             λ a => cong_fn(Gcm::reduced(a), ready).trans(Gcm::reduced_times(a, h));
-        have count: n = std::num::nat::div(BigEndian::bytes(m, la, mul(16, n)).len() + 15, 16) := {
-            have length: BigEndian::bytes(m, la, mul(16, n)).len() = mul(16, n) :=
-                BigEndian::len_bytes(m, la, mul(16, n));
+        have count: n = (BigEndian::bytes(m, la, 16 * n).len() + 15) / 16 := {
+            have length: BigEndian::bytes(m, la, 16 * n).len() = 16 * n :=
+                BigEndian::len_bytes(m, la, 16 * n);
             by omega
         };
-        hashed_is(_, h, product, m, la, n, 0).trans(cong_fn(λ k => Sha2::pieces(16, k, BigEndian::bytes(m, la, mul(16, n))).foldl(λ y x => Gcm::times(y ⊕ Gcm::block(x), h), 0), count))
+        hashed_is(_, h, product, m, la, n, 0).trans(cong_fn(λ k => Sha2::pieces(16, k, BigEndian::bytes(m, la, 16 * n)).foldl(λ y x => Gcm::times(y ⊕ Gcm::block(x), h), 0), count))
     }
 }

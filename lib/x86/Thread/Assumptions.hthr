@@ -66,10 +66,10 @@ record Undisturbed(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<
     stays: (t: ℕ, h: Home(n)) → runs(t) = Some(h) → Remains(h.processor, run.label(t)) → runs(t + 1) = Some(h),
     // The kernel handles it, and later the thread is back with the same view, perhaps on another
     // processor, in other frames and with other page tables.
-    returns: (t: ℕ, h: Home(n), v: View) → runs(t) = Some(h) → Shows(_, cfg, own, run.state(t), h, v) → EntersKernel(h.processor, run.label(t)) → Allowed(own, h.processor, run.label(t)) → Sigma(λ (u: ℕ) => (Lt(t, u) × (w: ℕ) → Lt(t, w) → Lt(w, u) → runs(w) = None) × Sigma(λ (g: Home(n)) => (runs(u) = Some(g)) × Shows(_, cfg, own, run.state(u), g, v) × (run.state(u).processors.get(g.processor).status = Status::ready))),
+    returns: (t: ℕ, h: Home(n), v: View) → runs(t) = Some(h) → Shows(_, cfg, own, run.state(t), h, v) → EntersKernel(h.processor, run.label(t)) → Allowed(own, h.processor, run.label(t)) → Sigma(λ (u: ℕ) => ((t < u) × (w: ℕ) → (t < w) → (w < u) → runs(w) = None) × Sigma(λ (g: Home(n)) => (runs(u) = Some(g)) × Shows(_, cfg, own, run.state(u), g, v) × (run.state(u).processors.get(g.processor).status = Status::ready))),
     // Interrupts and page faults don't stop an instruction forever: from some later time on, the kernel
     // is entered only after an instruction has completed.
-    settles: (t: ℕ) → Sigma(λ (u: ℕ) => Le(t, u) × (w: ℕ, h: Home(n)) → Le(u, w) → runs(w) = Some(h) → EntersKernel(h.processor, run.label(w)) → Sigma(λ (x: ℕ) => (Le(u, x) × Lt(x, w)) × Sigma(λ (g: Home(n)) => (runs(x) = Some(g)) × Completes(g.processor, run.label(x))))),
+    settles: (t: ℕ) → Sigma(λ (u: ℕ) => (t <= u) × (w: ℕ, h: Home(n)) → (u <= w) → runs(w) = Some(h) → EntersKernel(h.processor, run.label(w)) → Sigma(λ (x: ℕ) => ((u <= x) × (x < w)) × Sigma(λ (g: Home(n)) => (runs(x) = Some(g)) × Completes(g.processor, run.label(x))))),
     // Processors keep running.
     fair: Fair(n, run.state, run.label),
 }

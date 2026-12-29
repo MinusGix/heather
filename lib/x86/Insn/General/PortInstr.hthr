@@ -71,7 +71,7 @@ namespace Port {
     // no device. SDM 1 20.3, APM 1 3.8.2.1.
     fn parts(p: Port) → Sem(List<ℕ × Port>) {
         let split <- Sem::anyOf([(0, p.width)], [p.alignedParts(), List::map(List::range(p.bytes()), λ x => (x, Size32Down::b8))]);
-        let made <- Sem::anyOf(split, [List::filter(split, λ x => blt(p.number.to_nat() + x.fst, pow(2, 16)))]);
+        let made <- Sem::anyOf(split, [List::filter(split, λ x => blt(p.number.to_nat() + x.fst, 2 ^ 16))]);
         Sem::lift(Prog::permute(List::map(made, λ x => (x.fst, Port(number = p.number + Bits::ofNat(16, x.fst), width = x.snd)))))
     }
 

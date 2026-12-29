@@ -398,7 +398,7 @@ namespace Rows {
         }
     }
 
-    theorem high(n: ℕ, a: ¬(n = 0), b: Lt(n, 32), c: beq(n % 8, 0)): ¬(Form::upper(n) = 0) {
+    theorem high(n: ℕ, a: ¬(n = 0), b: n < 32, c: beq(n % 8, 0)): ¬(Form::upper(n) = 0) {
         by ground(Form::upper, Prefixes::bit3, Prefixes::bit4)
     }
 }
@@ -423,7 +423,7 @@ namespace Done {
     theorem withRax(
         { w: Seen }, { E: Slots }, { o: Operands }, s: Size16Up, r: Reg(s.size()),
         n: ¬(Field::register(sz = s.size(), r).number() = 0),
-        lt: Lt(Field::register(sz = s.size(), r).number(), 32),
+        lt: Field::register(sz = s.size(), r).number() < 32,
         h: Done(w, E, Form::op(0x90, [], [Field::opSize(s), Field::opcodeReg(sz = s.size(), r)]), o),
     ): Done(w, E, Exchange::exchangeWithRax(s.size(), RegMem::reg(r), Reg::low(_, Gpr::rax)), o) {
         let number: ℕ := Field::register(sz = s.size(), r).number();
@@ -449,7 +449,7 @@ namespace Rows {
         Members::all(f, y, h)
     }
 
-    theorem in_range(k, n, a: ℕ, lo: Le(a, k), hi: Lt(k, a + n)): Member<_>(k, List::range'(a, n)) {
+    theorem in_range(k, n, a: ℕ, lo: a <= k, hi: k < a + n): Member<_>(k, List::range'(a, n)) {
         match n {
             0 => by ground(List::range'),
             n + 1 =>
@@ -512,7 +512,7 @@ namespace Covers {
         read = Rows::xchgRead,
     ))
     {
-        Covers::gets(E = Slots::sizeSlots.seq(GetsParts::opcodeSlots.seq([])), λ w p => Gets::step(_, Undoes::opSize, λ s => Gets::bind(_, Gets::Row_numbered(λ r e => Gets::pure(_, Done::left(_, Done::withRax(s, r, λ q => Picks::notRax(p, n, Path::then(Path::back(e), q)), Path::carry(λ (z: ℕ) => Lt(z, 32), Path::back(e), GetsParts::joined(w.h.opcode, 0, w.h.b, w.parsed.tidy.b).fst), Done::entry([(0x90, Rows::variant(Encoding::legacy, []))], p, k))))), Refl()), Refl()), Row_xchg_allowed(us))
+        Covers::gets(E = Slots::sizeSlots.seq(GetsParts::opcodeSlots.seq([])), λ w p => Gets::step(_, Undoes::opSize, λ s => Gets::bind(_, Gets::Row_numbered(λ r e => Gets::pure(_, Done::left(_, Done::withRax(s, r, λ q => Picks::notRax(p, n, Path::then(Path::back(e), q)), Path::carry(λ (z: ℕ) => z < 32, Path::back(e), GetsParts::joined(w.h.opcode, 0, w.h.b, w.parsed.tidy.b).fst), Done::entry([(0x90, Rows::variant(Encoding::legacy, []))], p, k))))), Refl()), Refl()), Row_xchg_allowed(us))
     }
 }
 

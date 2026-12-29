@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::data::map::sorted;
 import std::finite::entries;
@@ -216,22 +216,22 @@ namespace Places::Short {
     // ### The owners
 
     priv theorem about_cut_entries(n, i: ℕ, xs: List<Rev<ℕ> × Says>):
-        about_entries(xs.filter(λ e => ! leb(n, e.fst.val)), i) = Bool::select(leb(n, i), quiet(), about_entries(xs, i))
+        about_entries(xs.filter(λ e => ! Nat::le_bool(n, e.fst.val)), i) = (if n <= i { quiet() } else { about_entries(xs, i) })
     {
         match xs {
-            [] => either_side(leb(n, i)).symm,
+            [] => either_side(Nat::le_bool(n, i)).symm,
             [(who, says), ..xs] with (ih) => match eq_dec(who.val, i) {
                 Inl(p) => {
                     rw(List::filter);
-                    match q: leb(n, who.val) {
+                    match q: Nat::le_bool(n, who.val) {
                         true => {
-                            have over: leb(n, i) = true := { rw(-p); q };
+                            have over: Nat::le_bool(n, i) = true := { rw(-p); q };
                             rw(over) in ih;
                             rw(over);
                             ih
                         },
                         false => {
-                            have low: leb(n, i) = false := { rw(-p); q };
+                            have low: Nat::le_bool(n, i) = false := { rw(-p); q };
                             rw(low) in ih;
                             rw(low, about_entries, ih);
                             Refl()
@@ -243,12 +243,12 @@ namespace Places::Short {
                         rw(of_other(who, says, i, not_same(who.val, i, no)));
                         Refl()
                     };
-                    have last: about_entries(xs.filter(λ e => ! leb(n, e.fst.val)), i) = Bool::select(leb(n, i), quiet(), about_entries([(who, says), ..xs], i)) := {
+                    have last: about_entries(xs.filter(λ e => ! Nat::le_bool(n, e.fst.val)), i) = (if n <= i { quiet() } else { about_entries([(who, says), ..xs], i) }) := {
                         rw(about_entries, past(about_entries(xs, i)));
                         ih
                     };
                     rw(List::filter);
-                    match leb(n, who.val) {
+                    match Nat::le_bool(n, who.val) {
                         true => last,
                         false => { rw(about_entries, past(_)); last },
                     }
@@ -257,7 +257,7 @@ namespace Places::Short {
         }
     }
 
-    theorem about_cut(n, i: ℕ, xs: NearMap): about(cut(n, xs), i) = Bool::select(leb(n, i), quiet(), about(xs, i)) {
+    theorem about_cut(n, i: ℕ, xs: NearMap): about(cut(n, xs), i) = (if n <= i { quiet() } else { about(xs, i) }) {
         about_cut_entries(n, i, xs.entries)
     }
 
@@ -535,7 +535,7 @@ namespace Places::Short {
     }
 
     // The new name `n` is `x` there.
-    fn and_now(named: ℕ → ℕ, n, x: ℕ) → ℕ → ℕ { λ i => Bool::select(same(n, i), x, named(i)) }
+    fn and_now(named: ℕ → ℕ, n, x: ℕ) → ℕ → ℕ { λ i => (if n = i { x } else { named(i) }) }
 
     fn Alone(k: ℕ, t: Rows) → Sort { (i: ℕ) → k <= i → Here(row_at(t, i)) → pair_of(t, i, i) = itself() }
 
@@ -787,12 +787,13 @@ namespace Places::Short {
             [] => λ h => match h {},
             [e, ..gave] with (ih) => λ h => {
                 rw(about, each, about_entries, near_entry, of_name, called);
-                match yes: same(e.fst, i) {
-                    true => allowed_left(_, _),
-                    false => allowed_more(quiet(), ih(match h {
-                        Inl(p) => match ne_of_same(_, _, yes)(p) {},
+                if yes: e.fst = i {
+                    allowed_left(_, _)
+                } else {
+                    allowed_more(quiet(), ih(match h {
+                        Inl(p) => match yes(p) {},
                         Inr(h) => h,
-                    })),
+                    }))
                 }
             },
         }

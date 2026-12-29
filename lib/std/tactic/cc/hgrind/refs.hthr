@@ -35,10 +35,10 @@ namespace HG {
 
     theorem ne_symm<A>(a, b: A, h: a = b → False): b = a → False { λ (e: b = a) => h(e) }
 
-    theorem same_true(a, b: ℕ, h: a = b): same(a, b) { rw(-h); same_self(a) }
+    theorem same_true(a, b: ℕ, h: a = b): Nat::eq_bool(a, b) { rw(-h); same_self(a) }
 
-    theorem same_false(a, b: ℕ, h: a = b → False): same(a, b) = false {
-        Bool::eq_false_of_not_true(same(a, b), λ (e: same(a, b)) => h(same_sound(a, b, e)))
+    theorem same_false(a, b: ℕ, h: a = b → False): Nat::eq_bool(a, b) = false {
+        Bool::eq_false_of_not_true(Nat::eq_bool(a, b), λ (e: Nat::eq_bool(a, b)) => h(same_sound(a, b, e)))
     }
 
     fn empty_ty() → Sort { False }
@@ -114,7 +114,7 @@ fn nat_list_eq(xs, ys: List<ℕ>) → Bool {
         },
         [a, ..ar] with (ih) => match ys {
             [] => false,
-            [b, ..br] => match same(a, b) {
+            [b, ..br] => match Nat::eq_bool(a, b) {
                 true => ih(br),
                 false => false,
             },
@@ -128,7 +128,7 @@ fn str_eq(a, b: List<ℕ>) → Bool { nat_list_eq(a, b) }
 fn chars_after_last_colon(cs, cur: List<ℕ>) → List<ℕ> {
     match cs generalizing (cur) {
         [] => HG::rev(cur),
-        [c, ..rest] with (ih) => match same(c, 58) {
+        [c, ..rest] with (ih) => match Nat::eq_bool(c, 58) {
             true => ih([]),
             false => ih([c, ..cur]),
         },
@@ -140,7 +140,7 @@ fn HG::short_suffix(s: List<ℕ>) → List<ℕ> { chars_after_last_colon(s, []) 
 fn HG::nat_in(xs: List<ℕ>, x: ℕ) → Bool {
     match xs {
         [] => false,
-        [y, ..rest] with (ih) => match same(y, x) {
+        [y, ..rest] with (ih) => match Nat::eq_bool(y, x) {
             true => true,
             false => ih,
         },
@@ -150,13 +150,13 @@ fn HG::nat_in(xs: List<ℕ>, x: ℕ) → Bool {
 // Step along an undirected edge: `fwd = true` means we traverse `u -> v`, `false` means `v -> u`.
 
 fn nat_max(a, b: ℕ) → ℕ {
-    match leb(a, b) {
+    match Nat::le_bool(a, b) {
         true => b,
         false => a,
     }
 }
 
-fn nat_lt_bool(a, b: ℕ) → Bool { leb(1 + a, b) }
+fn nat_lt_bool(a, b: ℕ) → Bool { Nat::le_bool(1 + a, b) }
 
 fn rep_of(reps: List<ℕ>, cid: ℕ) → ℕ {
     match reps.get(cid) {
@@ -224,7 +224,7 @@ namespace HG {
     }
 
     theorem nat_eq_dec(a, b: ℕ): (a = b) ∨ (a = b → False) {
-        match bool_dec(same(a, b)) {
+        match bool_dec(Nat::eq_bool(a, b)) {
             Inl(h) => Inl(same_sound(a, b, h)),
             Inr(h) => Inr(λ (p: a = b) => impossible_ft(h.symm.trans(same_true(a, b, p)))),
         }
@@ -401,11 +401,11 @@ namespace HG {
     fn is_op_field(s: List<ℕ>) → Bool {
         match s {
             [] => false,
-            [c, ..t] => same(c, 64),
+            [c, ..t] => Nat::eq_bool(c, 64),
         }
     }
 
-    fn op_digit_str(d: ℕ) → List<ℕ> { [plus(48, Bool::select(leb(d, 9), d, 9))] }
+    fn op_digit_str(d: ℕ) → List<ℕ> { [plus(48, if d <= 9 { d } else { 9 })] }
 
     fn op_name_digits(fuel, n: ℕ, acc: List<ℕ>) → List<ℕ> {
         match fuel generalizing (n, acc) {
@@ -509,7 +509,7 @@ fn HG::defeq_clean<S>(state: S, run: S → HGExpr → HGExpr → Bool × S, a, b
 
 // Natural order is reflected by leb. Strict order uses a successor on the left.
 namespace HG {
-    theorem nat_not_le_of_lt(a, b: ℕ): leb(1 + b, a) → leb(a, b) → False {
+    theorem nat_not_le_of_lt(a, b: ℕ): Nat::le_bool(1 + b, a) → Nat::le_bool(a, b) → False {
         match a generalizing (b) {
             0 => λ (h: false = true, g: true = true) => impossible_ft(h),
             i + 1 with (ih) => match b {
@@ -519,7 +519,7 @@ namespace HG {
         }
     }
 
-    theorem le_of_not_succ_le(s, b: ℕ): (leb(1 + s, b) → False) → leb(b, s) {
+    theorem le_of_not_succ_le(s, b: ℕ): (Nat::le_bool(1 + s, b) → False) → Nat::le_bool(b, s) {
         match s generalizing (b) {
             0 => match b {
                 0 => λ (h: false = true → False) => Refl(),
@@ -539,28 +539,28 @@ namespace HG {
         }
     }
 
-    theorem sub_add_cancel_of_nle_succ(s, b: ℕ): (leb(1 + s, b) → False) → plus(sub(s, b), b) = s {
+    theorem sub_add_cancel_of_nle_succ(s, b: ℕ): (Nat::le_bool(1 + s, b) → False) → plus(s - b, b) = s {
         match b generalizing (s) {
             0 => λ (h: false = true → False) => engine_plus_zero(s),
             j + 1 with (ih) => match s {
                 0 => λ (h: true = true → False) => false_elim(h(Refl())),
-                i + 1 => λ (h: leb(1 + i, j) → False) => {
-                    let d := sub(i, j);
+                i + 1 => λ (h: Nat::le_bool(1 + i, j) → False) => {
+                    let d := i - j;
                     plus_next(d, j).trans(cong_fn(λ (x: ℕ) => 1 + x, ih(i, h)))
                 },
             },
         }
     }
 
-    theorem le_dec_match_inl<A>(a, b: ℕ, t, e: A, h: leb(a, b)): Bool::select(leb(a, b), t, e) = t {
+    theorem le_dec_match_inl<A>(a, b: ℕ, t, e: A, h: Nat::le_bool(a, b)): (if a <= b { t } else { e }) = t {
         cong_fn(λ (p: Bool) => Bool::select(p, t, e), h)
     }
 
-    theorem le_dec_match_inr_nle<A>(a, b: ℕ, t, e: A, h: leb(a, b) → False): Bool::select(leb(a, b), t, e) = e {
-        cong_fn(λ (p: Bool) => Bool::select(p, t, e), Bool::eq_false_of_not_true(leb(a, b), h))
+    theorem le_dec_match_inr_nle<A>(a, b: ℕ, t, e: A, h: Nat::le_bool(a, b) → False): (if a <= b { t } else { e }) = e {
+        cong_fn(λ (p: Bool) => Bool::select(p, t, e), Bool::eq_false_of_not_true(Nat::le_bool(a, b), h))
     }
 
-    theorem le_dec_match_inr<A>(a, b: ℕ, t, e: A, h: leb(1 + b, a)): Bool::select(leb(a, b), t, e) = e {
+    theorem le_dec_match_inr<A>(a, b: ℕ, t, e: A, h: Nat::le_bool(1 + b, a)): (if a <= b { t } else { e }) = e {
         le_dec_match_inr_nle(a, b, t, e, nat_not_le_of_lt(a, b, h))
     }
 }
@@ -570,7 +570,7 @@ fn same_global(x, y: Option<ℕ>) → Bool {
         None => false,
         Some(i) => match y {
             None => false,
-            Some(j) => same(i, j),
+            Some(j) => Nat::eq_bool(i, j),
         },
     }
 }

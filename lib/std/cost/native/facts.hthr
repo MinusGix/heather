@@ -24,7 +24,9 @@ namespace Native {
 
     fn no_facts → Facts { Some([]) }
 
-    fn same_fact(x, y: Apart) → Bool { same(x.low, y.low) && same(x.high, y.high) && same(x.gap, y.gap) }
+    fn same_fact(x, y: Apart) → Bool {
+        Nat::eq_bool(x.low, y.low) && Nat::eq_bool(x.high, y.high) && Nat::eq_bool(x.gap, y.gap)
+    }
 
     fn among(xs: List<Apart>, x: Apart) → Bool {
         match xs {

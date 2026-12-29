@@ -246,7 +246,7 @@ theorem perm_occurrences<A>(
 
 theorem occurrences_head<A>(d: DecEq<A>, x: A, t: List<A>): occurrences(d, [x, ..t], x) = Succ(occurrences(d, t, x)) {
     let u := t.filter(d.eq_bit(x));
-    cong_fn(λ (b: Bool) => Bool::select(b, [x, ..u], u).len(), reflected_true(d.eq_bit(x, x), NatReflects::mk<(x = x)>(d.yes(x, x), d.no(x, x)), Refl()))
+    cong_fn(λ (b: Bool) => Bool::select(b, [x, ..u], u).len(), Reflects::eq_true(d.eq_bit(x, x), d.eq_reflects(x, x), Refl()))
 }
 
 theorem perm_update<A>(xs: List<A>, i: ℕ, x, v: A):

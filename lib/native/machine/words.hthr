@@ -149,7 +149,7 @@ namespace Native {
     fn move_for(ms: List<ℕ × Arg>, d: ℕ) → Option<Arg> {
         match ms {
             [] => None,
-            [m, .._] with (rest) => way(same(m.fst, d), Some(m.snd), rest),
+            [m, .._] with (rest) => way(Nat::eq_bool(m.fst, d), Some(m.snd), rest),
         }
     }
 
@@ -420,7 +420,7 @@ namespace Native {
     // A constant, or a word with a number below `n`.
     fn arg_below(a: Arg, n: ℕ) → Bool {
         match a {
-            at_(k) => leb(Succ(k), n),
+            at_(k) => Nat::le_bool(Succ(k), n),
             imm(_) => true,
         }
     }
@@ -434,7 +434,7 @@ namespace Native {
 
     fn owns(a: Arg, d: ℕ) → Bool {
         match a {
-            at_(l) => same(l, d),
+            at_(l) => Nat::eq_bool(l, d),
             imm(_) => false,
         }
     }

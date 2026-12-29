@@ -138,7 +138,7 @@ namespace Native::Owning::InHeap {
                                 Inl(here) =>
                                     cong_fn(Places::has([at_, ..there_are(blocks)]), here).trans(has_cons_here(_, _)),
                                 Inr(other) =>
-                                    cong_fn(λ (b: Bool) => same(at_, c) || b, ih(blocks, Succ(n), c, v, put_else(_, at_, Some(n), c, other).symm.trans(is))).trans(or_true_(_)),
+                                    cong_fn(λ (b: Bool) => Nat::eq_bool(at_, c) || b, ih(blocks, Succ(n), c, v, put_else(_, at_, Some(n), c, other).symm.trans(is))).trans(or_true_(_)),
                             },
                         },
                     },

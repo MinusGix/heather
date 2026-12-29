@@ -6,7 +6,7 @@
 import std::core;
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ div, mod, mul };
+import std::num::nat::{ div, mod };
 import std::data::bitvec::core;
 import std::data::bitvec::nat;
 import std::data::list::list;
@@ -72,7 +72,7 @@ namespace Native {
         have low_: ∀ i < items_of(w, ws, start, n).len(), start + i < items_in(w, ws.len()) :=
             λ i low => Offsets::start_below(start, n, _, i, there, eq_subst_l(λ (k: ℕ) => i < k, long, low));
         Lies::mk(
-            eq_subst_r(λ (k: ℕ) => bytes_of(w) * k < pow(2, 64), long, Offsets::later_part(_, _, _, _, run_bytes(w, there), h.small)),
+            eq_subst_r(λ (k: ℕ) => bytes_of(w) * k < 2 ^ 64, long, Offsets::later_part(_, _, _, _, run_bytes(w, there), h.small)),
             λ i low => eq_subst_r(λ (q: Range) => q.Inside(r), run_item(w, p, start, i), item_in_area(w, h, start + i, low_(i, low))),
             λ i low => Eq::trans(map_eq(λ (q: Range) => m.word(bits(w), bytes_of(w), q.start), _, _, run_item(w, p, start, i)), Eq::trans(there_nth(w, h, start + i, low_(i, low)), items_nth(w, ws, start, n, i, eq_subst_l(λ (k: ℕ) => i < k, long, low)).symm)),
         )

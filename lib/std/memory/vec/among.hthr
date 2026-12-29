@@ -203,7 +203,7 @@ fn Now::Result<M: Remembers>(
     PushAmong(s, log, bs, v, xs, x, r.fst, r.snd.fst, r.snd.snd)
 }
 
-theorem VecAt::more_room(v: VecAt, small: v.room.to_nat() + v.room.to_nat() < pow(2, 64)): v.room < v.next_room() {
+theorem VecAt::more_room(v: VecAt, small: v.room.to_nat() + v.room.to_nat() < 2 ^ 64): v.room < v.next_room() {
     rw(VecAt::next_room);
     if none: v.room = 0 {
         have zero: v.room.to_nat() = 0 := cong_fn(λ (x: u64) => x.to_nat(), none);
@@ -219,13 +219,13 @@ theorem In::small<M: Remembers>(
     now: M.Now(s, log, h, bs),
     { v: VecAt }, { xs: List<u64> },
     l: In(bs, v, xs),
-): v.room.to_nat() + v.room.to_nat() < pow(2, 64) {
+): v.room.to_nat() + v.room.to_nat() < 2 ^ 64 {
     if none: v.room = 0 {
         have zero: v.room.to_nat() = 0 := cong_fn(λ (x: u64) => x.to_nat(), none);
         by omega
     } else {
         let old := l.items.block(λ is => none(BitVec::to_nat_inj(is)));
-        eq_subst_l(λ (n: ℕ) => n + n < pow(2, 64), old.long, M.bound(s, _, h, bs, now, _, _, old.here))
+        eq_subst_l(λ (n: ℕ) => n + n < (2 ^ 64), old.long, M.bound(s, _, h, bs, now, _, _, old.here))
     }
 }
 

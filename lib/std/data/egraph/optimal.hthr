@@ -49,10 +49,10 @@ theorem EGraph::offer_bound_if<Op>(
     t: DataNatMap<EChoice<Op>>, i: ℕ, x, old: EChoice<Op>,
     hit: t.get(i) = Some(old),
     b: Bool,
-): leb(old.cost, x.cost) = b → EgAffordable(Bool::select(b, t, t.set(i, x)), i, x.cost) {
+): Nat::le_bool(old.cost, x.cost) = b → EgAffordable(Bool::select(b, t, t.set(i, x)), i, x.cost) {
     match b {
-        true => λ (h: leb(old.cost, x.cost)) => ⟨old, (hit, le_of_leb(old.cost, x.cost, h))⟩,
-        false => λ (h: leb(old.cost, x.cost) = false) => ⟨x, (t.get_set_same(i, x), le_refl(x.cost))⟩,
+        true => λ (h: Nat::le_bool(old.cost, x.cost)) => ⟨old, (hit, le_of_leb(old.cost, x.cost, h))⟩,
+        false => λ (h: Nat::le_bool(old.cost, x.cost) = false) => ⟨x, (t.get_set_same(i, x), le_refl(x.cost))⟩,
     }
 }
 
@@ -62,7 +62,7 @@ theorem EGraph::offer_bound_at<Op>(
     match o {
         None => λ (h: t.get(i) = None<EChoice<Op>>) => ⟨x, (t.get_set_same(i, x), le_refl(x.cost))⟩,
         Some(old) =>
-            λ (h: t.get(i) = Some(old)) => EGraph::offer_bound_if(t, i, x, old, h, leb(old.cost, x.cost), Refl()),
+            λ (h: t.get(i) = Some(old)) => EGraph::offer_bound_if(t, i, x, old, h, Nat::le_bool(old.cost, x.cost), Refl()),
     }
 }
 

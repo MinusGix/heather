@@ -428,9 +428,9 @@ namespace PutsConstant {
     theorem grid_back_bit(
         b: Byte, i, n, r: ℕ,
         e: BitVec::to_nat(b) = 16 * n + r,
-        k: (r / pow(2, i)) % 2 = ((16 * n + r) / pow(2, i)) % 2,
-    ): b.bit(i) = beq((r / pow(2, i)) % 2, 1) {
-        Path::then(Native::bit_number(b, i), Path::along(λ (q: ℕ) => beq(q, 1), Path::then(Path::along(λ (q: ℕ) => (q / pow(2, i)) % 2, e), Path::back(k))))
+        k: (r / 2 ^ i) % 2 = ((16 * n + r) / 2 ^ i) % 2,
+    ): b.bit(i) = beq((r / 2 ^ i) % 2, 1) {
+        Path::then(Native::bit_number(b, i), Path::along(λ (q: ℕ) => beq(q, 1), Path::then(Path::along(λ (q: ℕ) => (q / 2 ^ i) % 2, e), Path::back(k))))
     }
 
     theorem grid_back_rest(b: Byte, n, r: ℕ, e: BitVec::to_nat(b) = 16 * n + r):

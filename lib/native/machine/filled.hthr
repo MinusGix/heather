@@ -55,14 +55,14 @@ namespace Native {
     }
 
     // Byte `i` of those that Linux put at `p`.
-    theorem laid_at(m: Bytewise, p: Bits(64), n: ℕ, bytes: List<Byte>, i: ℕ, small: n < pow(2, 64), low: i < n):
+    theorem laid_at(m: Bytewise, p: Bits(64), n: ℕ, bytes: List<Byte>, i: ℕ, small: n < 2 ^ 64, low: i < n):
         Linux::overlay(m, p, n, bytes).word(8, 1, p.add(BitVec::of_nat(i))) = word_at(Linux::in_buffer(bytes, n), i)
     {
         let a := p.add(BitVec::of_nat(i));
         let all := Linux::overlay(m, p, n, bytes);
         have within_: Linux::Fills::within(p, n, a) := leb_true(_, _, Range::at(p, n, i, low));
         have place: Bits::toNat(a.sub(p)) = i :=
-            map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, Linux::offset(p, BitVec::of_nat(i))).trans(BitVec::to_nat_of_nat(64, i, lt_trans(i, n, pow(2, 64), low, small)));
+            map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, Linux::offset(p, BitVec::of_nat(i))).trans(BitVec::to_nat_of_nat(64, i, lt_trans(i, n, 2 ^ 64, low, small)));
         byte_word(all, a).trans(map_eq(λ (b: Bool) => if b { bytes.getD(Bits::toNat(a.sub(p)), BitVec::of_nat(0)) } else { m(a) }, _, _, within_).trans(map_eq(λ (k: ℕ) => bytes.getD(k, BitVec::of_nat(0)), _, _, place).trans(filled_at(bytes, n, i, low).symm)))
     }
 
@@ -76,7 +76,7 @@ namespace Native {
         h: Lies(Width::w8, m, r, p, xs),
     ): Lies(Width::w8, Linux::overlay(m, p, xs.len(), bytes), r, p, Linux::in_buffer(bytes, xs.len())) {
         have long := Linux::in_buffer_length(bytes, xs.len());
-        Lies::mk(eq_subst_l(λ (n: ℕ) => 1 * n < pow(2, 64), long, h.small), λ i low => h.inside(i, eq_subst_r(λ (n: ℕ) => i < n, long, low)), λ i low => {
+        Lies::mk(eq_subst_l(λ (n: ℕ) => 1 * n < 2 ^ 64, long, h.small), λ i low => h.inside(i, eq_subst_r(λ (n: ℕ) => i < n, long, low)), λ i low => {
             have here: i < xs.len() := eq_subst_r(λ (n: ℕ) => i < n, long, low);
             map_eq(λ (a: Linear) => Linux::overlay(m, p, xs.len(), bytes).word(8, 1, a), _, _, byte_item(p, i)).trans(laid_at(m, p, xs.len(), bytes, i, one_each(_, _, h.small), here))
         })
@@ -109,7 +109,7 @@ namespace Native {
         let all := Linux::overlay(m, q, most, bytes);
         have long := Linux::in_part_length(xs, at_, most, bytes, fits);
         have size: Linux::in_buffer(bytes, most).len() = most := Linux::in_buffer_length(bytes, most);
-        Lies::mk(eq_subst_l(λ (n: ℕ) => 1 * n < pow(2, 64), long, h.small), λ i low => h.inside(i, eq_subst_r(λ (n: ℕ) => i < n, long, low)), λ i low => {
+        Lies::mk(eq_subst_l(λ (n: ℕ) => 1 * n < 2 ^ 64, long, h.small), λ i low => h.inside(i, eq_subst_r(λ (n: ℕ) => i < n, long, low)), λ i low => {
             have here: i < xs.len() := eq_subst_r(λ (n: ℕ) => i < n, long, low);
             have small: xs.len() < 2 ^ 64 := one_each(_, _, h.small);
             have starts: at_ <= xs.len() := by omega;

@@ -21,7 +21,7 @@ struct EEncoding<Op> {
 fn encoded_head<Op>(hs: List<EHead<Op>>, eq: Op → Op → Bool, op: Op, arity: ℕ) → Option<ℕ> {
     match hs {
         [] => None,
-        [h, ..t] with (ih) => Bool::select(Bool::and(same(h.arity, arity), eq(h.op, op)), Some(h.id), ih),
+        [h, ..t] with (ih) => Bool::select(Bool::and(Nat::eq_bool(h.arity, arity), eq(h.op, op)), Some(h.id), ih),
     }
 }
 
@@ -217,4 +217,4 @@ theorem rewrite_facts_sample():
     Refl()
 }
 
-theorem encoded_head_arity(): encoded_head([EHead::mk(3, 0, 1)], same, 3, 1) = None<ℕ> { Refl() }
+theorem encoded_head_arity(): encoded_head([EHead::mk(3, 0, 1)], Nat::eq_bool, 3, 1) = None<ℕ> { Refl() }

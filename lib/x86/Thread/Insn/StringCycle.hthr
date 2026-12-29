@@ -3,7 +3,6 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::logic;
 import std::core::loop::{ chain, flip };
-import std::num::nat::{ mul };
 import std::num;
 import x86::Base::Address;
 import x86::Base::Bits;
@@ -123,8 +122,8 @@ namespace Strings {
     record Stage(op: StringOp, sz: Size, v: View, first: ℕ, w: View) {
         d: ℕ,
         m: Bytewise,
-        low: Le(first, d),
-        high: Le(d, total(op, v)),
+        low: first <= d,
+        high: d <= total(op, v),
         stops: MayStop(op, 0, d),
         half: Halfway(op, sz, v, d, m),
         is: w = partway(op, sz, v, d, m),

@@ -8,30 +8,30 @@ namespace Reciprocal {
     theorem by_mul(
         x, d, m, k: ℕ,
         positive: 0 < d,
-        low: k <= mul(m, d),
-        close: mul(sub(mul(m, d), k), x) < k,
-    ): std::num::nat::div(mul(x, m), k) = std::num::nat::div(x, d) {
-        have parts: m * d = k + sub(m * d, k) := by omega;
+        low: k <= (m * d),
+        close: (((m * d) - k) * x) < k,
+    ): ((x * m) / k) = (x / d) {
+        have parts: m * d = k + ((m * d) - k) := by omega;
         div_by_multiplying(parts, close)
     }
 
     // Use the full product before shifting. Truncating it to n bits first would
     // discard the high digits that encode the quotient.
-    fn shift(x, m, k: ℕ) → ℕ { shr(mul(x, m), k) }
+    fn shift(x, m, k: ℕ) → ℕ { Nat::shr(x * m, k) }
 
-    fn close(x, d, m, k: ℕ) → Sort { mul(sub(mul(m, d), pow(2, k)), x) < pow(2, k) }
+    fn close(x, d, m, k: ℕ) → Sort { ((m * d) - (2 ^ k)) * x < 2 ^ k }
 }
 
 // The reconstruction equation is valid even for a zero divisor. Read it
 // through the modular ring, then cancel the product from both sides.
 theorem word_quotient_parts(
     { n: ℕ }, a, d, q, r: BitVec(n),
-    h: mul(q.to_nat(), d.to_nat()) + r.to_nat() = a.to_nat(),
+    h: q.to_nat() * d.to_nat() + r.to_nat() = a.to_nat(),
 ): r.add(d.mul(q)) = a {
     let x := q.to_nat();
     let y := d.to_nat();
     let z := r.to_nat();
-    word_rep_equal(word_rep_add(word_rep(r), word_rep_mul(word_rep(d), word_rep(q))), word_rep(a), add_comm(z, mul(y, x)).trans(cong_fn(λ (v: ℕ) => v + z, mul_comm(y, x)).trans(h)))
+    word_rep_equal(word_rep_add(word_rep(r), word_rep_mul(word_rep(d), word_rep(q))), word_rep(a), add_comm(z, y * x).trans(cong_fn(λ (v: ℕ) => v + z, mul_comm(y, x)).trans(h)))
 }
 
 namespace BitVec {

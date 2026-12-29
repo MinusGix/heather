@@ -90,7 +90,7 @@ theorem past(x: [ℕ; 4], i: ℕ, low: i < 4): {0}(next(x))[i] = {0}(x[i] + 1) {
         join(n, ", ", |i| format!("b{i}")), join(n, " + ", |i| format!("(if b{i} {{ {} }} else {{ 0 }})", i + 1)))) },
     // The type of `s` is only known once the whole call is read.
     Case { import: "std/tactic/ground.hthr", ..case("ground, a hole around it", 4, |n| format!("record Has(m: Nat) {{ {} }}\ntheorem t(m: Nat, a: Has(m)): Has(m) {{ Has({}) }}",
-        join(n, ", ", |i| format!("f{i}: same(m, {i}) == true → {i} < {}", i + 1)), join(n, ", ", |i| format!("f{i} = λ s => a.f{i}(by ground(s))")))) },
+        join(n, ", ", |i| format!("f{i}: Nat::eq_bool(m, {i}) == true → {i} < {}", i + 1)), join(n, ", ", |i| format!("f{i} = λ s => a.f{i}(by ground(s))")))) },
     case("ring", 2, |n| format!("theorem t({}: Nat): {} == {} {{ by ring }}",
         join(n + 1, ", ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{}", n - i)))),
     Case { import: "std/tactic/arith/ring.hthr", ..case("ring, large numbers", 100, |n| format!("theorem t(k: Nat): (k + {n}) * (k + {n}) == k * k + {} * k + {} {{ by ring }}", 2 * n, n * n)) },
@@ -112,7 +112,7 @@ theorem past(x: [ℕ; 4], i: ℕ, low: i < 4): {0}(next(x))[i] = {0}(x[i] + 1) {
     case("evaluated recursion", 100, |n| format!("fn twice(n: Nat) → Nat {{ match n {{ Zero => 0, Succ(m) => Succ(Succ(twice(m))) }} }}\ntheorem t: twice({n}) == {} {{ Refl() }}", 2 * n)),
     // Each number is one more than the one before, and two comparisons read it.
     Case { import: "std/data/list/list.hthr", ..case("numbers of a range", 50, |n| format!("fn from(x, n: Nat) → List<Nat> {{ match n generalizing (x) {{ Zero => Nil, Succ(m) => Cons(x, from(Succ(x), m)) }} }}
-fn below(xs: List<Nat>) → Bool {{ match xs {{ Nil => true, Cons(x, ys) => leb(x, {n}) && leb(x, {n}) && below(ys) }} }}
+fn below(xs: List<Nat>) → Bool {{ match xs {{ Nil => true, Cons(x, ys) => Nat::le_bool(x, {n}) && Nat::le_bool(x, {n}) && below(ys) }} }}
 theorem t: below(from(0, {n})) == true {{ Refl() }}")) },
     case("nested calls", 20, |n| format!("fn f(x: Nat) → Nat {{ {}x{} }}", "Succ(".repeat(n), ")".repeat(n))),
     case("number patterns", 10, |n| format!("fn code(x: Nat) → Nat {{ match x {{ {}, _ => 0 }} }}", join(n, ", ", |i| format!("{i} => {}", n - i)))),

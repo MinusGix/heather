@@ -56,7 +56,7 @@ namespace Native::Owning::Blocks {
         p.with_native(number::native).with_native(digit::native).with_native(Native::write::native)
     }
 
-    fn plans2 → InHeap::Plans { λ n => Bool::select(same(n, 107), Some([]), plans(n)) }
+    fn plans2 → InHeap::Plans { λ n => (if n = 107 { Some([]) } else { plans(n) }) }
 
     fn code2 → Option<Code(primes_is.ways, Table::of_list(primes_is.params))> { typed(print_primes())(_, _) }
 

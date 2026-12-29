@@ -216,14 +216,14 @@ namespace Store {
     fn slot_read<V>(gen: ℕ, entry: SlotEntry<V>) → Option<V> {
         match entry {
             Vacant(g) => None,
-            Occupied(g, v) => Bool::select(same(g, gen), Some(v), None),
+            Occupied(g, v) => (if g = gen { Some(v) } else { None }),
         }
     }
 
     fn slot_write<V>(gen: ℕ, entry: SlotEntry<V>, v: V) → SlotEntry<V> {
         match entry {
             Vacant(g) => Vacant(g),
-            Occupied(g, old) => Bool::select(same(g, gen), Occupied(g, v), Occupied(g, old)),
+            Occupied(g, old) => (if g = gen { Occupied(g, v) } else { Occupied(g, old) }),
         }
     }
 

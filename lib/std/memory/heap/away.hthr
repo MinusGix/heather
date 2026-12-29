@@ -36,7 +36,7 @@ theorem le_refl_next({ a, b: ℕ }, past: a <= b): a < Succ(b) { by omega }
 namespace Pages({ count: u64 }) {
     // Is page `p` elsewhere? The table has a bit for it. After the last one there are none.
     fn away(s: Pages(count), p: ℕ) → Bool {
-        leb(Succ(p), 64 * rows(count).to_nat()) && s.has(table_end(count.to_nat()) + p / 64, p % 64)
+        Nat::le_bool(Succ(p), 64 * rows(count).to_nat()) && s.has(table_end(count.to_nat()) + p / 64, p % 64)
     }
 
     theorem away_bit(s: Pages(count), p: ℕ, low: p < 64 * rows(count).to_nat()):
@@ -198,7 +198,7 @@ theorem Fits::moves_on(
 
 // # What the table has
 
-fn begins_page(x: ℕ) → Bool { same(x % 512, 0) }
+fn begins_page(x: ℕ) → Bool { Nat::eq_bool(x % 512, 0) }
 
 // `live`, and each page that is elsewhere.
 fn over({ count: u64 }, s: Pages(count), live: Blocks) → Blocks {

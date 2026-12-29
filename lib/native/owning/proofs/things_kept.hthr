@@ -154,7 +154,7 @@ namespace Native::Owning::InHeap {
             Some(u) => match u {
                 thing(k) => match newest(now.things, k) {
                     None => false,
-                    Some(n) => same(n, v),
+                    Some(n) => Nat::eq_bool(n, v),
                 },
                 _ => true,
             },
@@ -174,7 +174,7 @@ namespace Native::Owning::InHeap {
             cong_fn(λ (o: Option<Ty>) => newest_is(o, now, v), ty).symm.trans(yes);
         have by_side: (o: Option<ℕ>) → newest(now.things, k) = o → (match o {
             None => false,
-            Some(n) => same(n, v),
+            Some(n) => Nat::eq_bool(n, v),
         }) = true → newest(now.things, k) = Some(v) := λ o => match o {
             None => λ _ no => impossible_tf(no.symm),
             Some(n) => λ is same_ => is.trans(cong_fn(λ (n: ℕ) => Some(n), same_sound(n, v, same_))),

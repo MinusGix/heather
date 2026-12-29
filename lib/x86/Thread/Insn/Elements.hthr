@@ -190,9 +190,9 @@ namespace Sees {
 
     theorem any<β>(
         { cx: Running }, { see: Seen }, { r: Regs }, { done: β → Sort }, bound: ℕ, f: ℕ → Sem(β),
-        each: (n: ℕ) → Le(n, bound) → Sees(cx, see, r, done, f(n)),
+        each: (n: ℕ) → (n <= bound) → Sees(cx, see, r, done, f(n)),
     ): Sees(cx, see, r, done, Sem::anyUpTo(bound).bind(f)) {
-        then(f, Sem::anyUpTo(bound), lift(Prog::anyUpTo(bound), Prog::looks_anyUpTo(done := λ n => Le(n, bound), bound, λ _ le => le)), each)
+        then(f, Sem::anyUpTo(bound), lift(Prog::anyUpTo(bound), Prog::looks_anyUpTo(done := λ n => n <= bound, bound, λ _ le => le)), each)
     }
 
     theorem raises<α>(
@@ -282,12 +282,12 @@ namespace Strings {
         source: Job::Reads(_, job(q, sz, word), cx.own, see, k),
         from: Allows(cx.own, AccessKind::read, at(q, sz, Gpr::rsi, k), sz.bytes()),
         to: Allows(cx.own, AccessKind::write, at(q, sz, Gpr::rdi, k), sz.bytes()),
-        alone: wide(op, sz).repeats() → (la: Linear) → reaches(cx.env.start, q, sz, k, la - at(q, sz, Gpr::rdi, k)) → cx.own.writes(la) × (j: ℕ) → Lt(j, sz.bytes()) → la = at(q, sz, Gpr::rsi, k) + bv(j, 64) → Empty,
+        alone: wide(op, sz).repeats() → (la: Linear) → reaches(cx.env.start, q, sz, k, la - at(q, sz, Gpr::rdi, k)) → cx.own.writes(la) × (j: ℕ) → (j < sz.bytes()) → la = at(q, sz, Gpr::rsi, k) + bv(j, 64) → Empty,
     }
 
     theorem allows_one(
         { own: Rights }, { kind: AccessKind }, { la: Linear }, { n: ℕ },
-        some: Lt(0, n),
+        some: 0 < n,
         h: Allows(own, kind, la, n),
     ): Allows(own, kind, la, 1) {
         Allows(fits = one_of(_, n, _, some, h.fits), each = λ j l => h.each(j, first_of(j, n, some, l)))
@@ -342,7 +342,7 @@ namespace Linear {
     theorem of_span(
         la: Linear, n: ℕ, a: Linear,
         h: Member<_>(a, la.span(n)),
-    ): Sigma(λ (j: ℕ) => Lt(j, n) × (a = la + bv(j, 64))) {
+    ): Sigma(λ (j: ℕ) => (j < n) × (a = la + bv(j, 64))) {
         match n {
             0 => Member::none(h),
             n + 1 => match Member::cases(h) {
@@ -362,8 +362,8 @@ theorem Frames::elsewhere(
     apart: Frames::Apart(own, f),
     src: Linear, n: ℕ, la: Linear,
     mine: own.Owned(la),
-    owned: (j: ℕ) → Lt(j, n) → own.Owned(src + bv(j, 64)),
-    other: (j: ℕ) → Lt(j, n) → la = src + bv(j, 64) → Empty,
+    owned: (j: ℕ) → (j < n) → own.Owned(src + bv(j, 64)),
+    other: (j: ℕ) → (j < n) → la = src + bv(j, 64) → Empty,
 ): List::map(src.span(n), f.place()).contains(f.place(la)) = false {
     List::contains_none(_, _, λ x i e => {
         let o := Member::of_map(f.place(), src.span(n), i);

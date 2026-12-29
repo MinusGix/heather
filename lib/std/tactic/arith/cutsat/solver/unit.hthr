@@ -12,7 +12,7 @@ fn has_tighter_unit_le(rows: List<Row>, v: ℕ, coeff, c: Int) → Bool {
         [] => false,
         [r, ..rest] with (ih) => match r.atom {
             CLe(q) => match q.terms {
-                [t] => match Bool::and(same(t.var, v), Bool::and(izero(engine_iadd(t.coeff, ineg(coeff))), ile(c, q.const))) {
+                [t] => match Bool::and(Nat::eq_bool(t.var, v), Bool::and(izero(engine_iadd(t.coeff, ineg(coeff))), ile(c, q.const))) {
                     true => true,
                     false => ih,
                 },
@@ -151,7 +151,7 @@ struct DvdCutOut {
 fn find_unit_term(ts: List<CTerm>) → Option<ℕ × Int> {
     match ts {
         [] => None,
-        [t, ..rest] with (ih) => match same(int_abs_nat(t.coeff), 1) {
+        [t, ..rest] with (ih) => match Nat::eq_bool(int_abs_nat(t.coeff), 1) {
             true => Some((t.var, t.coeff)),
             false => ih,
         },
@@ -178,7 +178,7 @@ fn has_dvd_poly(rows: List<Row>, d: ℕ, p: CPoly) → Bool {
     match rows {
         [] => false,
         [r, ..rest] with (ih) => match r.atom {
-            CDvd(d2, q) => match Bool::and(same(d2, d), Bool::or(is_zero(linear_add(p, linear_neg(q))), is_zero(linear_add(p, q)))) {
+            CDvd(d2, q) => match Bool::and(Nat::eq_bool(d2, d), Bool::or(is_zero(linear_add(p, linear_neg(q))), is_zero(linear_add(p, q)))) {
                 true => true,
                 false => ih,
             },
@@ -205,7 +205,7 @@ fn has_dvd_poly_mod(rows: List<Row>, d: ℕ, p: CPoly) → Bool {
     match rows {
         [] => false,
         [r, ..rest] with (ih) => match r.atom {
-            CDvd(d2, q) => match Bool::and(same(d2, d), Bool::or(is_zero(poly_mod_pos(d, linear_add(p, linear_neg(q)))), is_zero(poly_mod_pos(d, linear_add(p, q))))) {
+            CDvd(d2, q) => match Bool::and(Nat::eq_bool(d2, d), Bool::or(is_zero(poly_mod_pos(d, linear_add(p, linear_neg(q)))), is_zero(poly_mod_pos(d, linear_add(p, q))))) {
                 true => true,
                 false => ih,
             },
@@ -284,7 +284,7 @@ fn var_in_any_dvd(v: ℕ, rows: List<Row>) → Bool {
 fn find_unit_term_in_dvd(ts: List<CTerm>, all: List<Row>) → Option<ℕ × Int> {
     match ts {
         [] => None,
-        [t, ..rest] with (ih) => match Bool::and(same(int_abs_nat(t.coeff), 1), var_in_any_dvd(t.var, all)) {
+        [t, ..rest] with (ih) => match Bool::and(Nat::eq_bool(int_abs_nat(t.coeff), 1), var_in_any_dvd(t.var, all)) {
             true => Some((t.var, t.coeff)),
             false => ih,
         },
@@ -362,7 +362,7 @@ fn var_in_any_ne(v: ℕ, rows: List<Row>) → Bool {
 fn find_unit_term_in_dvd_no_ne(ts: List<CTerm>, all: List<Row>) → Option<ℕ × Int> {
     match ts {
         [] => None,
-        [t, ..rest] with (ih) => match Bool::and(same(int_abs_nat(t.coeff), 1), Bool::and(var_in_any_dvd(t.var, all), Bool::not(var_in_any_ne(t.var, all)))) {
+        [t, ..rest] with (ih) => match Bool::and(Nat::eq_bool(int_abs_nat(t.coeff), 1), Bool::and(var_in_any_dvd(t.var, all), Bool::not(var_in_any_ne(t.var, all)))) {
             true => Some((t.var, t.coeff)),
             false => ih,
         },
@@ -372,7 +372,7 @@ fn find_unit_term_in_dvd_no_ne(ts: List<CTerm>, all: List<Row>) → Option<ℕ �
 fn find_unit_term_no_ne(ts: List<CTerm>, all: List<Row>) → Option<ℕ × Int> {
     match ts {
         [] => None,
-        [t, ..rest] with (ih) => match Bool::and(same(int_abs_nat(t.coeff), 1), Bool::not(var_in_any_ne(t.var, all))) {
+        [t, ..rest] with (ih) => match Bool::and(Nat::eq_bool(int_abs_nat(t.coeff), 1), Bool::not(var_in_any_ne(t.var, all))) {
             true => Some((t.var, t.coeff)),
             false => ih,
         },
@@ -414,7 +414,7 @@ fn find_unit_eq_no_ne(scan: List<Row>, all: List<Row>) → Option<UnitEq> {
 fn var_in_other_eq(skip_id: ℕ, v: ℕ, rows: List<Row>) → Bool {
     match rows {
         [] => false,
-        [r, ..rest] with (ih) => match same(r.id, skip_id) {
+        [r, ..rest] with (ih) => match Nat::eq_bool(r.id, skip_id) {
             true => ih,
             false => match r.atom {
                 CEq(p) => match izero(poly_var_coeff(p.terms, v)) {
@@ -430,7 +430,7 @@ fn var_in_other_eq(skip_id: ℕ, v: ℕ, rows: List<Row>) → Bool {
 fn find_unit_term_in_other_eq(skip_id: ℕ, ts: List<CTerm>, all: List<Row>) → Option<ℕ × Int> {
     match ts {
         [] => None,
-        [t, ..rest] with (ih) => match Bool::and(same(int_abs_nat(t.coeff), 1), Bool::and(var_in_other_eq(skip_id, t.var, all), Bool::not(var_in_any_ne(t.var, all)))) {
+        [t, ..rest] with (ih) => match Bool::and(Nat::eq_bool(int_abs_nat(t.coeff), 1), Bool::and(var_in_other_eq(skip_id, t.var, all), Bool::not(var_in_any_ne(t.var, all)))) {
             true => Some((t.var, t.coeff)),
             false => ih,
         },
@@ -481,7 +481,7 @@ struct SubstOut {
 fn nat_in(xs: List<ℕ>, x: ℕ) → Bool {
     match xs {
         [] => false,
-        [y, ..rest] with (ih) => match same(y, x) {
+        [y, ..rest] with (ih) => match Nat::eq_bool(y, x) {
             true => true,
             false => ih,
         },
@@ -531,7 +531,7 @@ fn pick_best_var(vars: List<ℕ>, rows: List<Row>, best_v: ℕ, best_cost: ℕ) 
         [v, ..rest] with (ih) => {
             let pn := count_pos_neg(v, rows, 0, 0);
             let cost := times(pn.fst, pn.snd);
-            match leb(cost, best_cost) {
+            match Nat::le_bool(cost, best_cost) {
                 true => ih(v, cost),
                 false => ih(best_v, best_cost),
             }
@@ -648,7 +648,7 @@ fn find_or_blocking_eq(scan: List<Row>, all: List<Row>) → Option<Row> {
 fn subst_unit_eq(ue: UnitEq, rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: ℕ) → SubstOut {
     match rows generalizing (acc, steps_rev, nid) {
         [] => SubstOut::mk(engine_reverse<Row>(acc), steps_rev, nid),
-        [r, ..rest] with (ih) => match same(r.id, ue.row.id) {
+        [r, ..rest] with (ih) => match Nat::eq_bool(r.id, ue.row.id) {
             true => ih(acc, steps_rev, nid),
             false => match r.atom {
                 CLe(p) => {

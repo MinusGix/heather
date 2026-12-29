@@ -1,7 +1,6 @@
 // An operation on each lane of a value: one instruction for each register, and why it is right for the
 // operations of the source.
 // docs/native/vectors-in-the-source.md explains it.
-import std::num::nat::{ mul };
 import self::registers;
 
 namespace Native::Spread {
@@ -27,12 +26,12 @@ namespace Native::Spread {
         x, y: Bits(128), i: ℕ,
         less: i < 128,
     ): Lanes::zipLanes(64, f(64), x, y).bit(i) = g(x.bit(i), y.bit(i)) {
-        let j := std::num::nat::div(i, 64);
-        let b := std::num::nat::mod(i, 64);
-        have parts: mul(j, 64) + b = i := std::num::nat::div_mul_add_mod(i, 64);
+        let j := i / 64;
+        let b := i % 64;
+        have parts: j * 64 + b = i := std::num::nat::div_mul_add_mod(i, 64);
         have there: j < 128 / 64 := by omega;
         have inside: b < 64 := by omega;
-        have place: i = mul(64, j) + b := by omega;
+        have place: i = 64 * j + b := by omega;
         have lane: ∀ z: Bits(128), z.lane(64, j).bit(b) = z.bit(i) :=
             λ z => Eq::trans(Lanes::lane_bit(z, 64, j, b, inside), cong_fn(z.bit(), place));
         cong_fn(Lanes::zipLanes(64, f(64), x, y).bit(), place).trans(Lanes::bit_of(128, 64, λ i => f(64, x.lane(64, i), y.lane(64, i)), j, b, there, inside).trans(h(64, _, _, b).trans(cong_args(g, lane(x), lane(y)))))
@@ -178,7 +177,7 @@ namespace Native::Spread {
         Shows(n, l.bits(), p, count, Lanes::each(λ v => shifted(k, v, by_), x), from_(d), run_all(both_code(shifts(k, l, by_), a, a, d, count))(s))
     {
         λ q less => InLanes::same(both_code_makes(shifts(k, l, by_), a, a, d, count, s, free, free, q, less), λ j there => {
-            nth_map_some(x.items, λ v => shifted(k, v, by_), mul(q, p) + j, _, h(q, less)(j, there)).trans(cong_fn(λ v => Some(v), shifts_lane(k, l, by_, small, fits, _, _, j, by omega).symm))
+            nth_map_some(x.items, λ v => shifted(k, v, by_), q * p + j, _, h(q, less)(j, there)).trans(cong_fn(λ v => Some(v), shifts_lane(k, l, by_, small, fits, _, _, j, by omega).symm))
         })
     }
 }

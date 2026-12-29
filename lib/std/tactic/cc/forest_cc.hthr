@@ -13,12 +13,12 @@ namespace ForestCC {
     // The direction of the justification is independent of path traversal.
     fn direction(e: ProofEdge, a, b: ℕ, forward: Bool) → Bool {
         match forward {
-            true => Bool::and(same(e.u, a), same(e.v, b)),
-            false => Bool::and(same(e.dir, 1), Bool::and(same(e.u, b), same(e.v, a))),
+            true => Bool::and(Nat::eq_bool(e.u, a), Nat::eq_bool(e.v, b)),
+            false => Bool::and(Nat::eq_bool(e.dir, 1), Bool::and(Nat::eq_bool(e.u, b), Nat::eq_bool(e.v, a))),
         }
     }
 
-    fn oriented(e: ProofEdge, a, b: ℕ) → Bool { direction(e, a, b, same(e.dir, 0)) }
+    fn oriented(e: ProofEdge, a, b: ℕ) → Bool { direction(e, a, b, Nat::eq_bool(e.dir, 0)) }
 
     fn field(g: CCGraph, node, skip: ℕ) → Option<ℕ> {
         match skip generalizing (node) {
@@ -49,11 +49,11 @@ namespace ForestCC {
                     Some(b) => match b.ctor {
                         None => None,
                         Some(cb) => {
-                            let ctor := Bool::and(same(ca.ty, cb.ty), same(ca.tag, cb.tag));
-                            match Bool::and(ctor, Bool::and(same(ca.arity, cb.arity), leb(1 + idx, ca.arity))) {
+                            let ctor := Bool::and(Nat::eq_bool(ca.ty, cb.ty), Nat::eq_bool(ca.tag, cb.tag));
+                            match Bool::and(ctor, Bool::and(Nat::eq_bool(ca.arity, cb.arity), Nat::le_bool(1 + idx, ca.arity))) {
                                 false => None,
                                 true => {
-                                    let skip := sub(ca.arity, 1 + idx);
+                                    let skip := ca.arity - (1 + idx);
                                     match field(g, c1, skip) {
                                         None => None,
                                         Some(x) => match field(g, c2, skip) {
@@ -70,7 +70,7 @@ namespace ForestCC {
         }
     }
 
-    fn given(e: ProofEdge, h: HGEq) → Bool { Bool::and(same(e.arg_b, 0), oriented(e, h.lhs, h.rhs)) }
+    fn given(e: ProofEdge, h: HGEq) → Bool { Bool::and(Nat::eq_bool(e.arg_b, 0), oriented(e, h.lhs, h.rhs)) }
 
     fn apps(u: UnionFind, e: ProofEdge, a, b: HGNode) → Bool {
         match a.kind {
@@ -98,7 +98,7 @@ namespace ForestCC {
 
     fn ready(g: CCGraph, f: BacktrackUnionFind<ProofEdge>, e: ProofEdge) → Bool {
         let u := f.current.forest;
-        Bool::select(same(e.kind, 1), g.eqs.get(e.arg_a).is_some_and(given(e)), Bool::select(same(e.kind, 2), node_at(g, e.arg_a).is_some_and(check_apps(g, u, e)), Bool::and(same(e.kind, 3), check_inject(g, u, e))))
+        if e.kind = 1 { g.eqs.get(e.arg_a).is_some_and(given(e)) } else { if e.kind = 2 { node_at(g, e.arg_a).is_some_and(check_apps(g, u, e)) } else { Bool::and(Nat::eq_bool(e.kind, 3), check_inject(g, u, e)) } }
     }
 
     fn union(f: BacktrackUnionFind<ProofEdge>, e: ProofEdge) → BacktrackUnionFind<ProofEdge> { f.union(e.u, e.v, e) }
@@ -148,7 +148,7 @@ namespace ForestCC {
 
     fn index_with(join: ForestJoin, g: CCGraph, words: List<ℕ>) → Option<BacktrackUnionFind<ProofEdge>> {
         let es := parse_edges(words, []);
-        match same(mul(es.len(), 6), words.len()) {
+        match Nat::eq_bool(es.len() * 6, words.len()) {
             false => None,
             true => schedule_with(join, es.len(), g, es, BacktrackUnionFind::new<ProofEdge>(g.nodes.len())),
         }
@@ -176,7 +176,7 @@ namespace ForestCC {
         a, b, depth: ℕ,
     ) → Option<HGExpr> {
         match depth generalizing (a, b) {
-            0 => match same(a, b) {
+            0 => match Nat::eq_bool(a, b) {
                 true => replay_self(r, g, a),
                 false => None,
             },

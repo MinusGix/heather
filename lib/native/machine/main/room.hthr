@@ -4,11 +4,11 @@ namespace Native {
     // ## What the routine can touch
 
     // Where memory from Linux will start is said with an empty area.
-    fn no_bytes(i: ℕ) → Range { way(same(i, Lent::memory.area()), Range::mk(later_start, 0), nowhere) }
+    fn no_bytes(i: ℕ) → Range { way(Nat::eq_bool(i, Lent::memory.area()), Range::mk(later_start, 0), nowhere) }
 
     theorem not_no_bytes(i: ℕ, a: Linear, h: no_bytes(i).Has(a)): False {
         rw(no_bytes) in h;
-        match same(i, Lent::memory.area()) {
+        match Nat::eq_bool(i, Lent::memory.area()) {
             true => by omega,
             false => by omega,
         }
@@ -19,7 +19,7 @@ namespace Native {
         λ i => match i {
             0 => all,
             i + 1 =>
-                way(same(Succ(i), first_own), a, way(same(Succ(i), Succ(first_own)), b, way(same(Succ(i), Succ(Succ(first_own))), c, no_bytes(Succ(i))))),
+                way(Nat::eq_bool(Succ(i), first_own), a, way(Nat::eq_bool(Succ(i), Succ(first_own)), b, way(Nat::eq_bool(Succ(i), Succ(Succ(first_own))), c, no_bytes(Succ(i))))),
         }
     }
 
@@ -116,7 +116,12 @@ namespace Native {
                 apart_step(c, d, e, u, u', same_c, to_e(c), never_in(d, c, none_d), never_in(d, e, none_d))))
     }
 
-    theorem both_are(i, j, n: ℕ, other: same(i, j) = false, is_i: same(i, n), is_j: same(j, n)): False {
+    theorem both_are(
+        i, j, n: ℕ,
+        other: Nat::eq_bool(i, j) = false,
+        is_i: Nat::eq_bool(i, n),
+        is_j: Nat::eq_bool(j, n),
+    ): False {
         have e: i = j := same_sound(_, _, is_i).trans(same_sound(_, _, is_j).symm);
         rw(e, same_self(j)) in other;
         impossible_tf(other)
@@ -124,21 +129,22 @@ namespace Native {
 
     // The arguments are where the convention wants them, from word `i` on.
     fn args_places(args: Bool, v: Convention, i, p, q, s: ℕ) → Bool {
-        ! args || (same(nth_place(v.args)(i), p) && (same(nth_place(v.args)(Succ(i)), q) && same(nth_place(v.args)(Succ(Succ(i))), s)))
+        ! args || (Nat::eq_bool(nth_place(v.args)(i), p) && (Nat::eq_bool(nth_place(v.args)(Succ(i)), q) && Nat::eq_bool(nth_place(v.args)(Succ(Succ(i))), s)))
     }
 
     // The same for the stack behind two rows.
     fn stack_places(args: Bool, v: Convention) → Bool {
-        ! args || (same(nth_place(v.args)(4), 5) && same(nth_place(v.args)(5), 6))
+        ! args || (Nat::eq_bool(nth_place(v.args)(4), 5) && Nat::eq_bool(nth_place(v.args)(5), 6))
     }
 
     // Where the convention wants its memory and the arguments.
     fn first_places(r: Room, v: Convention) → Bool {
         match r.count {
             0 => args_places(r.args, v, 0, 4, 3, 2),
-            _ + 1 => (same(nth_place(v.args)(0), 4) && same(nth_place(v.args)(1), 3)) && match r.behind {
+            _ + 1 => (Nat::eq_bool(nth_place(v.args)(0), 4) && Nat::eq_bool(nth_place(v.args)(1), 3)) && match r.behind {
                 0 => args_places(r.args, v, 2, 2, 1, 5),
-                _ + 1 => (same(nth_place(v.args)(2), 2) && same(nth_place(v.args)(3), 1)) && stack_places(r.args, v),
+                _ + 1 =>
+                    (Nat::eq_bool(nth_place(v.args)(2), 2) && Nat::eq_bool(nth_place(v.args)(3), 1)) && stack_places(r.args, v),
             },
         }
     }
@@ -199,7 +205,7 @@ namespace Native {
     struct MemoryRegion(own: Rights, r: Room, words: ℕ, conv: Convention, v: View) {
         mine: Mine(own, v, words, Range::mk(room_start, r.bytes())),
         zeros: (a: Linear) → Range::mk(room_start, r.bytes()).Has(a) → v.mem(a) = 0,
-        small: r.bytes() < pow(2, 64),
+        small: r.bytes() < 2 ^ 64,
         // The part of the stack that calls use isn't where memory from Linux can come either.
         calls: free_words(v, words).Apart(later_range),
         passed: Passed(r, v),
@@ -209,7 +215,7 @@ namespace Native {
     struct ArgvStack(own: Rights, r: Room, words: ℕ, v: View, texts: List<List<Byte>>) {
         size: ℕ,
         mine: Mine(own, v, words, Range::mk(v.gpr.rsp, size)),
-        few: size < pow(2, 64),
+        few: size < 2 ^ 64,
         args: ArgsPassed(r, v, size),
         has: Arguments::words(v.gpr.rsp, bytes_at(v.mem, v.gpr.rsp, size)) = texts,
         separate: Range::mk(room_start, r.bytes()).Apart(Range::mk(v.gpr.rsp, size)),
@@ -218,7 +224,7 @@ namespace Native {
     struct SecondRow(own: Rights, r: Room, words: ℕ, v: View, stack_size: ℕ) {
         mine: Mine(own, v, words, second_range(r)),
         passed: SecondPassed(r, v),
-        small: r.second() < pow(2, 64),
+        small: r.second() < 2 ^ 64,
         kept: r.keeps_address() → Arguments::word(bytes_at(v.mem, second_start, r.second()), 0) = v.gpr.rsp,
         fits: r.address_size() <= r.second(),
         blank: (a: Linear) → blank_range(r).Has(a) → v.mem(a) = 0,
@@ -379,7 +385,7 @@ namespace Native {
     // The words of a call, seen from inside: argument `j` is in register `p`.
     theorem argument_word(
         { own: Rights }, f: Frame(own), n: ℕ, conv: Convention, regs: ℕ → Bits(64), m: Memory, j, p: ℕ,
-        is_: same(nth_place(conv.args)(j), p),
+        is_: Nat::eq_bool(nth_place(conv.args)(j), p),
         low: p < 15,
     ):
         entered(f, regs, m).at(nth_place(from_inside(n, conv).kept ++ from_inside(n, conv).args)(Succ(conv.kept.len()) + j)) = regs(p)
@@ -392,7 +398,7 @@ namespace Native {
     theorem buffer_shows(
         at_: ℕ → Range, w: Width, s: Mach, base, k: ℕ, p: Linear, n: ℕ,
         there: at_(k) = Range::mk(p, n * bytes_of(w)),
-        small: n * bytes_of(w) < pow(2, 64),
+        small: n * bytes_of(w) < 2 ^ 64,
         ptr: s.at(base) = p,
         count: s.at(base + 1) = BitVec::of_nat(n),
     ): BufShows(at_, w, Buf::mk(Arg::at_(base), Arg::at_(base + 1), k, 0), items_at(w, s.mem.bytes, p, n), s) {
@@ -444,7 +450,7 @@ namespace Native {
         zeros: (a: Linear) → Range::mk(room_start, r.bytes()).Has(a) → m(a) = 0,
         sp: Linear,
         size: ℕ,
-        few: size < pow(2, 64),
+        few: size < 2 ^ 64,
         has: Arguments::words(sp, bytes_at(m, sp, size)) = texts,
         kept: r.keeps_address() → Arguments::word(bytes_at(m, second_start, r.second()), 0) = sp,
         fits: r.address_size() <= r.second(),
@@ -491,7 +497,7 @@ namespace Native {
         at_: ℕ → Range, args: Bool, ks: List<Lent>,
         grows: CanGrow(ks, at_),
         s: Mach, base, k: ℕ, sp: Linear, size: ℕ,
-        few: size < pow(2, 64),
+        few: size < 2 ^ 64,
         there: at_(k) = Range::mk(sp, size),
         words: args = true → (s.at(base) = sp) × (s.at(base + 1) = sp) × (s.at((base + 1) + 1) = BitVec::of_nat(size)),
     ):
@@ -553,7 +559,7 @@ namespace Native {
         at_: ℕ → Range, args: Bool, ks: List<Lent>,
         grows: CanGrow(ks, at_),
         s: Mach, base, k: ℕ, sp: Linear, size: ℕ,
-        few: size < pow(2, 64),
+        few: size < 2 ^ 64,
         there: at_(k) = Range::mk(sp, size),
         words: args = true → (s.at(base) = sp) × (s.at(base + 1) = BitVec::of_nat(size)),
     ):
@@ -589,7 +595,7 @@ namespace Native {
         grows: CanGrow(ks, A.at_),
         { texts: List<List<Byte>> }, n: ℕ, conv: Convention, regs: ℕ → Bits(64), m: Memory,
         zeros: (a: Linear) → Range::mk(room_start, r.bytes()).Has(a) → m.bytes(a) = 0, sp: Linear, size: ℕ,
-        few: size < pow(2, 64), has: Arguments::words(sp, bytes_at(m.bytes, sp, size)) = texts,
+        few: size < 2 ^ 64, has: Arguments::words(sp, bytes_at(m.bytes, sp, size)) = texts,
         one: A.at_(first_own) = one_area(r, Range::mk(sp, size)),
         kept: r.keeps_address() → Arguments::word(bytes_at(m.bytes, second_start, r.second()), 0) = sp,
         fits: r.address_size() <= r.second(), blank: (a: Linear) → blank_range(r).Has(a) → m.bytes(a) = 0,
@@ -601,7 +607,7 @@ namespace Native {
         rcx: r.second() = 0 ∨ regs(1) = BitVec::of_nat(r.second()),
         args: ArgsIn(r, regs, sp, size),
         places: first_places(r, conv),
-        small: r.bytes() < pow(2, 64), second_small: r.second() < pow(2, 64),
+        small: r.bytes() < 2 ^ 64, second_small: r.second() < 2 ^ 64,
     ):
         GivenInside(A, n, conv, main_params(r, ks), main_given(r, ks, filled_from(r, m.bytes, zeros, sp, size, few, has, kept, fits, blank), m.world), entered(f, regs, m))
     {

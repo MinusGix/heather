@@ -421,7 +421,7 @@ namespace Native {
 
     // The registers and the slots when the routine starts.
     fn entered({ own: Rights }, f: Frame(own), regs: ℕ → Bits(64), m: Memory) → Mach {
-        Mach::mk(λ l => way(is_reg(l), regs(l), way(leb(first_wide, l), regs(l), m.bytes.word(64, 8, slot_at(f, sub(l, 15))))), m)
+        Mach::mk(λ l => way(is_reg(l), regs(l), way(Nat::le_bool(first_wide, l), regs(l), m.bytes.word(64, 8, slot_at(f, l - 15)))), m)
     }
 
     // The thread is at the first byte of a routine with `n` slots of its own. The caller left
@@ -442,7 +442,7 @@ namespace Native {
 
     theorem slot_first(j: ℕ): 15 <= 15 + j { by omega }
 
-    theorem slot_back(j: ℕ): sub(15 + j, 15) = j { by omega }
+    theorem slot_back(j: ℕ): (15 + j) - 15 = j { by omega }
 
     // A slot of the frame is what lies there.
     theorem entered_slot(
@@ -452,7 +452,7 @@ namespace Native {
         way_false(_, _, _, leb_false(Succ(15 + j), 15, below_next_le(15, 15 + j, slot_first(j)))).trans(way_false(_, _, _, leb_false(first_wide, 15 + j, slot_not_wide(j, f.slots, f.under, h, f.small))).trans(map_eq(λ (j: ℕ) => m.bytes.word(64, 8, slot_at(f, j)), _, _, slot_back(j))))
     }
 
-    theorem wide_not_reg(p: ℕ, h: pow(2, 32) <= p): 15 < Succ(p) { by omega }
+    theorem wide_not_reg(p: ℕ, h: 2 ^ 32 <= p): 15 < Succ(p) { by omega }
 
     // The second row is what the registers have.
     theorem entered_wide(
@@ -486,7 +486,7 @@ namespace Native {
 
     theorem tagged_clear(
         many: Bool, l, p: ℕ, t: Mach,
-        h: many = true → same(0, p) = false,
+        h: many = true → Nat::eq_bool(0, p) = false,
     ): tagged(many, l, t).at(p) = t.at(p) {
         match many {
             true => map_eq(λ (b: Bool) => way(b, way_number(l), t.at(p)), _, _, h(Refl())),
@@ -522,11 +522,11 @@ namespace Native {
 
     theorem up_not_zero(p, n: ℕ): 0 = p + Succ(n) → Empty { by omega }
 
-    theorem inside_clear(n, p: ℕ, h: same(0, p) = false): same(0, seen_inside(n, p)) = false {
-        match bool_dec(leb(15, p)) {
+    theorem inside_clear(n, p: ℕ, h: Nat::eq_bool(0, p) = false): Nat::eq_bool(0, seen_inside(n, p)) = false {
+        match bool_dec(Nat::le_bool(15, p)) {
             Inl(yes) =>
-                map_eq(λ (p: ℕ) => same(0, p), _, _, way_true(_, _, _, yes)).trans(chosen_not(0, p + Succ(n), up_not_zero(p, n))),
-            Inr(no) => map_eq(λ (p: ℕ) => same(0, p), _, _, way_false(_, _, _, no)).trans(h),
+                map_eq(λ (p: ℕ) => Nat::eq_bool(0, p), _, _, way_true(_, _, _, yes)).trans(chosen_not(0, p + Succ(n), up_not_zero(p, n))),
+            Inr(no) => map_eq(λ (p: ℕ) => Nat::eq_bool(0, p), _, _, way_false(_, _, _, no)).trans(h),
         }
     }
 

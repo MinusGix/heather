@@ -159,7 +159,7 @@ fn fmt_render(t: STerm, nested, ctors: Bool, args: List<List<ℕ>>) → List<ℕ
                 STypeArg(_, _) => p(true, false, []) ++ [44, 32],
                 _ => p(false, false, []) ++ [58, 58, 60],
             };
-            fmt_apply(t, fmt_cat([prefix, q(false, false, []), select(nested, [], [62])]), args)
+            fmt_apply(t, fmt_cat([prefix, q(false, false, []), Bool::select(nested, [], [62])]), args)
         },
         SLet(n, ty, _, _) with (p, q, r) => {
             let binding := match ty {

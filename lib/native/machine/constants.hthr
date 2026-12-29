@@ -5,7 +5,6 @@ import std::core;
 import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ mul };
 import std::data::bitvec::core;
 import std::data::list::list;
 import x86::Base::Bits;
@@ -97,7 +96,7 @@ namespace Native {
 
     // ## The bytes of an element
 
-    theorem times_none(n: ℕ): mul(n, 0) = 0 { by omega }
+    theorem times_none(n: ℕ): n * 0 = 0 { by omega }
 
     theorem table_size(w: Width, xs: List<BitVec(bits(w))>): table_bytes(w, xs).len() = bytes_of(w) * xs.len() {
         match xs {
@@ -107,11 +106,11 @@ namespace Native {
         }
     }
 
-    theorem next_element(n, i, j: ℕ): mul(n, Succ(i)) + j = n + (mul(n, i) + j) {
-        map_eq(λ (a: ℕ) => a + j, _, _, mul_succ(n, i)).trans(add_assoc(n, mul(n, i), j))
+    theorem next_element(n, i, j: ℕ): n * Succ(i) + j = n + (n * i + j) {
+        map_eq(λ (a: ℕ) => a + j, _, _, mul_succ(n, i)).trans(add_assoc(n, n * i, j))
     }
 
-    theorem first_element(n, j: ℕ): mul(n, 0) + j = j { map_eq(λ (a: ℕ) => a + j, _, _, times_none(n)).trans(Refl()) }
+    theorem first_element(n, j: ℕ): n * 0 + j = j { map_eq(λ (a: ℕ) => a + j, _, _, times_none(n)).trans(Refl()) }
 
     theorem table_byte(w: Width, xs: List<BitVec(bits(w))>):
         (i, j: ℕ)
@@ -160,7 +159,7 @@ namespace Native {
             [] => λ _ => true,
             [x, .._] with (rest) => λ ys => match ys {
                 [] => false,
-                [y, ..ys] => and_then(same(x.to_nat(), y.to_nat()), rest(ys)),
+                [y, ..ys] => and_then(Nat::eq_bool(x.to_nat(), y.to_nat()), rest(ys)),
             },
         }
     }

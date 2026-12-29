@@ -267,7 +267,7 @@ namespace Native::Bytes {
     }
 
     theorem stack_good(o: AluOp, n: ℕ, room: 8 * n < 2147483648): LinesGood(lines_of(stack_by(o, n))) {
-        match same(n, 0) {
+        match Nat::eq_bool(n, 0) {
             true => Refl(),
             false => line_good(_, stack_found(o, _, slots_near(n, room))),
         }
@@ -301,7 +301,7 @@ namespace Native::Bytes {
     theorem step_good(
         at_: Site, size, end, n: ℕ,
         near_: SiteNear(at_, size, end),
-        room: leb(Succ(8 * n), 2147483648),
+        room: Nat::le_bool(Succ(8 * n), 2147483648),
         k: ℕ, i: PlaceStep,
         h: StepThere(n, end)(i),
         ends: k + step_size(i) <= size,
@@ -318,7 +318,7 @@ namespace Native::Bytes {
     theorem test_good(
         n: ℕ, t: Test,
         h: test_ok(n, t),
-        room: leb(Succ(8 * n), 2147483648),
+        room: Nat::le_bool(Succ(8 * n), 2147483648),
     ): LinesGood(lines_of([compare_code(t)])) {
         line_good(_, compare_there(n, t, h, room))
     }
@@ -378,7 +378,7 @@ namespace Native::Bytes {
     theorem lines_good_whole(
         at_: Site, n, own, end: ℕ, flow: PlaceFlow, many: Bool, count: ℕ,
         near_: SiteNear(at_, starts_of(step_sizing(), ordered(flow))(code_size(lines_of(stack_by(AluOp::sub, n)))).end + code_size(all_lines(returns(n, many, count)(0))), end),
-        room: leb(Succ(8 * own), 2147483648),
+        room: Nat::le_bool(Succ(8 * own), 2147483648),
         le: n <= own,
         h: FlowThere(own, end, flow),
     ): LinesGood(whole_lines(at_, n, flow, many, count)) {
@@ -402,7 +402,7 @@ namespace Native::Bytes {
         conv: Routine → Convention, plan: Planned, v: Convention, params: List<Ty>, ways: Ways, picked: Picked, end: ℕ,
         words: WordsThere(end, picked.code),
         ok: finish_with(conv, plan, v, params, ways, picked).ok,
-        room: leb(Succ(8 * all_slots(finish_with(conv, plan, v, params, ways, picked).slots, v)), 2147483648),
+        room: Nat::le_bool(Succ(8 * all_slots(finish_with(conv, plan, v, params, ways, picked).slots, v)), 2147483648),
         at_: Site,
         near_: SiteNear(at_, routine_size(finish_with(conv, plan, v, params, ways, picked), ways), end),
     ): LinesGood(routine_lines(at_, finish_with(conv, plan, v, params, ways, picked), ways)) {

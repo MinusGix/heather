@@ -7,7 +7,7 @@ import std::core::loop::{ chain, flip };
 import std::crypto::gcm;
 import std::crypto::ghash;
 import std::num;
-import std::num::nat::{ mul, sub };
+import std::num::nat::{ sub };
 import std::tactic;
 import x86::Arith::Crypto::Polynomial;
 import x86::Arith::Lanes;
@@ -232,11 +232,11 @@ namespace GhashBlocks {
         v: View,
         g: Given(own, v),
         start: v.rip = base,
-    ): Eventually(own.using(features), Turning(v, base, sub(blocks(v), 1)), v) {
+    ): Eventually(own.using(features), Turning(v, base, blocks(v) - 1), v) {
         have some: 0 < blocks(v) := g.some;
-        have all: Succ(0) + sub(blocks(v), 1) = blocks(v) := by omega;
-        have whole: blocks(v) = Succ(sub(blocks(v), 1)) := by omega;
-        Program::run(own := own.using(features), base := base, lines := code, p, [20], Turning(v, base, sub(blocks(v), 1)), 0, v, Eq::trans(start, Linear::plus_zero(base)), λ us =>
+        have all: Succ(0) + (blocks(v) - 1) = blocks(v) := by omega;
+        have whole: blocks(v) = Succ(blocks(v) - 1) := by omega;
+        Program::run(own := own.using(features), base := base, lines := code, p, [20], Turning(v, base, blocks(v) - 1), 0, v, Eq::trans(start, Linear::plus_zero(base)), λ us =>
             (Rights::reading(v.gpr.rdi, 16, λ a at => Inr(g.state(a, at))), (Rights::reading(v.gpr.rsi, 16, g.key), (Rights::reading(v.gpr.rsi + bv(16, 64), 16, g.folding), (Rights::reading(v.gpr.rsi + bv(32, 64), 16, g.order),
                 Turning(i = 0, s = _, left = all, count = Bits::cleared(v.gpr.rax), place = Linear::plus_zero(v.gpr.rdx), key = Refl(), fold = Refl(), order = Refl(), hash = cong_fn(λ n => hash(v, v.gpr.rdx, n, load(v.mem, v.gpr.rdi)), whole.symm), at = Refl(), up = Eq::trans(Refl(), g.call.up)))))))
     }
@@ -268,7 +268,7 @@ namespace GhashBlocks {
         have back: after(v, x).word(64, 8, v.gpr.rsp) = v.returnTo() :=
             Bytewise::same_word(after(v, x), v.mem, 64, 8, v.gpr.rsp, Bytewise::write_elsewhere(v.mem, 16, v.gpr.rdi, x, v.top(), g.below));
         have stored: load(after(v, x), v.gpr.rdi) = x :=
-            Bytewise::word_written(v.mem, 128, 16, v.gpr.rdi, x, Refl(), le_of_leb(16, pow(2, 64), Refl()));
+            Bytewise::word_written(v.mem, 128, 16, v.gpr.rdi, x, Refl(), le_of_leb(16, 2 ^ 64, Refl()));
         // One block less, with the hash one further.
         have on: hash(v, s.rdx + bv(16, 64), k, x) = hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) :=
             cong_fn(hash(v, s.rdx + bv(16, 64), k), value).trans(h.hash);
@@ -276,7 +276,7 @@ namespace GhashBlocks {
             λ more => {
                 have some: Succ(i) < blocks(v) :=
                     turns_left(Succ(i), k, blocks(v), left, λ e => Compare::unequal(s.rax + bv(1, 64), v.gpr.rcx, Compare::negated(_, true, more), counted.trans(cong_fn(λ j => bv(j, 64), e).trans(BitVec::of_nat_to_nat(v.gpr.rcx)))));
-                have one_less: Succ(sub(k, 1)) = k := by omega;
+                have one_less: Succ(k - 1) = k := by omega;
                 Eventually::Around::turned(k - 1, turn_down(Succ(i), k, blocks(v), left, some), Turning(i = Succ(i), s = _, left = turn_kept(Succ(i), k, blocks(v), left, some), count = counted, place = cong_fn(λ p => p + bv(16, 64), h.place).trans(next_place(v.gpr.rdx, i)), key = h.key, fold = h.fold, order = h.order, hash = cong_fn(λ n => hash(v, s.rdx + bv(16, 64), n, x), one_less).trans(on), at = Refl(), up = Eq::trans(Refl(), h.up)))
             },
             λ end => {
@@ -285,7 +285,7 @@ namespace GhashBlocks {
                 have none: k = 0 := by omega;
                 have value: load(after(v, x), v.gpr.rdi) = hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) :=
                     stored.trans(cong_fn(λ n => hash(v, s.rdx + bv(16, 64), n, x), none).symm.trans(on));
-                (Rights::writing(v.gpr.rdi, 16, λ a at => g.state(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (a: Linear) => Lt(a.to_nat(), pow(2, 47)), back, g.call.lands),
+                (Rights::writing(v.gpr.rdi, 16, λ a at => g.state(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (a: Linear) => a.to_nat() < 2 ^ 47, back, g.call.lands),
                     Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), h.up)), hash = value, rest = λ a no => Bytewise::write_elsewhere(v.mem, 16, v.gpr.rdi, x, Range::mk(a, 1), λ b at here => no(eq_subst_r(λ (b: Linear) => target(v).Has(b), Range::only(a, b, here), at)), a, Range::itself(a)))))))
             },
         )))
@@ -302,14 +302,14 @@ namespace GhashBlocks {
         let mine := own.using(features);
         let Inv := Turning(v, base);
         let Q := Done(v);
-        Eventually::then(own := mine, P := Inv(sub(blocks(v), 1)), Q := Q, v := v, first(p, v, g, start), λ w h => Eventually::loop(own := mine, Inv, Q := Q, λ k w h => Eventually::along(own := mine, Q := Eventually::Around(Inv, Q, k), h.at, turn(p, v, g, k, w, h)), sub(blocks(v), 1), w, h))
+        Eventually::then(own := mine, P := Inv(blocks(v) - 1), Q := Q, v := v, first(p, v, g, start), λ w h => Eventually::loop(own := mine, Inv, Q := Q, λ k w h => Eventually::along(own := mine, Q := Eventually::Around(Inv, Q, k), h.at, turn(p, v, g, k, w, h)), blocks(v) - 1, w, h))
     }
 
     // ## In the words of the standard
 
     // If it starts at 0 and the key is ready, that is GHASH of the bytes in memory.
     theorem hashes(v: View, h: Bits(128), ready: key(v) = Gcm::up(h), start: load(v.mem, v.gpr.rdi) = 0):
-        hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) = Gcm::ghash(h, BigEndian::bytes(v.mem, v.gpr.rdx, mul(16, blocks(v))))
+        hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) = Gcm::ghash(h, BigEndian::bytes(v.mem, v.gpr.rdx, 16 * blocks(v)))
     {
         cong_fn(hash(v, v.gpr.rdx, blocks(v)), start).trans(Ghash::ghash_is(v.mem, v.gpr.rdx, blocks(v), key(v), h, ready))
     }

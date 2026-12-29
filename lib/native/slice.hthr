@@ -143,7 +143,7 @@ namespace Native {
         }
 
         // The item count fits in a 64-bit word.
-        theorem items_small({ w: Width }, sl: SpaceSlice(w)): sl.items().len() < pow(2, 64) {
+        theorem items_small({ w: Width }, sl: SpaceSlice(w)): sl.items().len() < 2 ^ 64 {
             have long := sl.items_len();
             by omega
         }
@@ -253,7 +253,7 @@ namespace Native {
             { w: Width },
             sl: SpaceSlice(w),
             off, count: u64,
-            no_wrap: sl.start.to_nat() + off.to_nat() < pow(2, 64),
+            no_wrap: sl.start.to_nat() + off.to_nat() < 2 ^ 64,
             fits: off.to_nat() + count.to_nat() <= sl.len.to_nat(),
         ) → SpaceSlice(w) {
             have bnd := sl.in_bounds;
@@ -273,7 +273,7 @@ namespace Native {
 
         // Reading a sub-slice equals taking the corresponding window of the outer slice's items.
         theorem items_sub(
-            { w: Width }, sl: SpaceSlice(w), off, count: u64, no_wrap: sl.start.to_nat() + off.to_nat() < pow(2, 64),
+            { w: Width }, sl: SpaceSlice(w), off, count: u64, no_wrap: sl.start.to_nat() + off.to_nat() < 2 ^ 64,
             fits: off.to_nat() + count.to_nat() <= sl.len.to_nat(),
         ): sl.sub(off, count, no_wrap, fits).items() = sl.items().window(off.to_nat(), off.to_nat() + count.to_nat()) {
             have start_is: (sl.start + off).to_nat() = sl.start.to_nat() + off.to_nat() := by omega;
@@ -348,7 +348,7 @@ namespace Native {
     theorem run_small(
         s: Space, item: Width, start, n: u64,
         there: s.has_run(item, start, n),
-    ): s.run(item, start, n).len() < pow(2, 64) {
+    ): s.run(item, start, n).len() < 2 ^ 64 {
         SpaceSlice::mk(s, start, n, there).items_small
     }
 }

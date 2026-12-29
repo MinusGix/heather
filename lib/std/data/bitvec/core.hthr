@@ -39,7 +39,7 @@ namespace BitVec {
     fn of_bool(b: Bool) → BitVec(1) { BCons(0, b, BNil) }
 
     // Count pairs of successors once, exposing both quotient and parity.
-    fn advance_digit(p: ℕ × Bool) → ℕ × Bool { select(p.snd, (Succ(p.fst), false), (p.fst, true)) }
+    fn advance_digit(p: ℕ × Bool) → ℕ × Bool { Bool::select(p.snd, (Succ(p.fst), false), (p.fst, true)) }
 
     fn digit(x: ℕ) → ℕ × Bool {
         match x {
@@ -62,7 +62,7 @@ namespace BitVec {
     fn to_nat({ n: ℕ }, x: BitVec(n)) → ℕ {
         match x {
             BNil => 0,
-            BCons(_, b, _) with (ih) => (ih + ih) + of_bit(b),
+            BCons(_, b, _) with (ih) => (ih + ih) + Nat::of_bit(b),
         }
     }
 
@@ -140,7 +140,7 @@ namespace BitVec {
     }
 
     fn widen_bits(w, n: ℕ, x: BitVec(n), s: Bool) → BitVec(w) {
-        tabulate(w, λ (i: ℕ) => select(leb(n, i), s, x.bit_at(i)))
+        tabulate(w, λ (i: ℕ) => Bool::select(Nat::le_bool(n, i), s, x.bit_at(i)))
     }
 
     fn sign_bit({ n: ℕ }, x: BitVec(n)) → Bool { x.bit_at(n.pred()) }
@@ -148,7 +148,7 @@ namespace BitVec {
     fn sresize({ n: ℕ }, x: BitVec(n), w: ℕ) → BitVec(w) { widen_bits(w, n, x, x.sign_bit()) }
 
     fn to_int({ n: ℕ }, x: BitVec(n)) → Int {
-        select(x.sign_bit(), Int::sub_nat_nat(x.to_nat(), pow(2, n)), OfNat(x.to_nat()))
+        Bool::select(x.sign_bit(), Int::sub_nat_nat(x.to_nat(), 2 ^ n), OfNat(x.to_nat()))
     }
 
     fn unsigned_le({ n: ℕ }, a, b: BitVec(n)) → Sort { a.to_nat() <= b.to_nat() }
@@ -159,15 +159,15 @@ namespace BitVec {
 
     fn signed_lt({ n: ℕ }, a, b: BitVec(n)) → Sort { a.to_int() < b.to_int() }
 
-    fn unsigned_lt_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { leb(Succ(a.to_nat()), b.to_nat()) }
+    fn unsigned_lt_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { Nat::le_bool(Succ(a.to_nat()), b.to_nat()) }
 
-    fn unsigned_le_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { leb(a.to_nat(), b.to_nat()) }
+    fn unsigned_le_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { Nat::le_bool(a.to_nat(), b.to_nat()) }
 
     fn signed_lt_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { Int::le_bool(a.to_int().succ(), b.to_int()) }
 
-    fn eq_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { same(a.to_nat(), b.to_nat()) }
+    fn eq_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { Nat::eq_bool(a.to_nat(), b.to_nat()) }
 
-    fn umin({ n: ℕ }, a, b: BitVec(n)) → BitVec(n) { select(a.unsigned_le_bit(b), a, b) }
+    fn umin({ n: ℕ }, a, b: BitVec(n)) → BitVec(n) { Bool::select(a.unsigned_le_bit(b), a, b) }
 
     fn shift_left_one({ n: ℕ }, x: BitVec(n)) → BitVec(n) {
         tabulate(n, λ (i: ℕ) => match i {
@@ -179,7 +179,7 @@ namespace BitVec {
     fn shift_right_one({ n: ℕ }, x: BitVec(n)) → BitVec(n) { tabulate(n, λ (i: ℕ) => x.bit_at(Succ(i))) }
 
     fn arithmetic_shift_right_one({ n: ℕ }, x: BitVec(n)) → BitVec(n) {
-        tabulate(n, λ (i: ℕ) => select(leb(n, Succ(i)), x.sign_bit(), x.bit_at(Succ(i))))
+        tabulate(n, λ (i: ℕ) => Bool::select(Nat::le_bool(n, Succ(i)), x.sign_bit(), x.bit_at(Succ(i))))
     }
 
     fn shift_left({ n: ℕ }, x: BitVec(n), count: ℕ) → BitVec(n) {
@@ -248,7 +248,7 @@ namespace BitVec {
 
     fn add_nat({ n: ℕ }, a: BitVec(n), offset: ℕ) → BitVec(n) { a.add(of_nat(offset)) }
 
-    fn mul({ n: ℕ }, a, b: BitVec(n)) → BitVec(n) { of_nat(std::num::nat::mul(a.to_nat(), b.to_nat())) }
+    fn mul({ n: ℕ }, a, b: BitVec(n)) → BitVec(n) { of_nat(a.to_nat() * b.to_nat()) }
 
     fn pow({ n: ℕ }, a: BitVec(n), k: ℕ) → BitVec(n) {
         match k {
@@ -286,7 +286,7 @@ namespace BitVec {
 
 // Here `pow` is the one on `Nat`.
 namespace Operator {
-    inst fn word_literal(implicit n: ℕ) → Literal<BitVec(n)> { Literal::mk(Some(pow(2, n)), λ k => BitVec::of_nat(k)) }
+    inst fn word_literal(implicit n: ℕ) → Literal<BitVec(n)> { Literal::mk(Some(2 ^ n), λ k => BitVec::of_nat(k)) }
 }
 
 namespace BitVec {
@@ -396,7 +396,7 @@ namespace BitVec {
     fn get({ n: ℕ }, x: BitVec(n), i: DataFin(n)) → Bool { x.bit_at(fin_to_nat(n, i)) }
 
     fn set_digit(x, y: ℕ, b, old: Bool) → Bool {
-        match same(x, y) {
+        match Nat::eq_bool(x, y) {
             true => b,
             false => old,
         }

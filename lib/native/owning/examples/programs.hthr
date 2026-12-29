@@ -2,7 +2,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -103,7 +103,7 @@ namespace Places::Short {
         match from {
             [] => false,
             [z, .._] with (ih) => match z {
-                own(j) => leb(n, j),
+                own(j) => Nat::le_bool(n, j),
                 name(_) => false,
             } || ih,
         }
@@ -112,7 +112,7 @@ namespace Places::Short {
     fn among(i: ℕ, xs: List<ℕ>) → Bool {
         match xs {
             [] => false,
-            [x, .._] with (ih) => same(i, x) || ih,
+            [x, .._] with (ih) => Nat::eq_bool(i, x) || ih,
         }
     }
 
@@ -127,7 +127,7 @@ namespace Places::Short {
         match near {
             [] => [],
             [(who, says), .._] with (ih) =>
-                Bool::select(leb(Succ(who.val), n), [(who, says), ..ih], Bool::select(leb(Succ(who.val), n + own), ih, [near_entry(who.val - own, says), ..ih])),
+                (if who.val < n { [(who, says), ..ih] } else { if who.val < n + own { ih } else { [near_entry(who.val - own, says), ..ih] } }),
         }
     }
 
@@ -136,10 +136,10 @@ namespace Places::Short {
     // What is left at the end for the caller: not the routine's own variables, and no reference to one
     // of them. Those in `returns` stay, whatever they are, and then the check says what is wrong.
     fn row_closed(n, own: ℕ, returns: List<ℕ>, t: Known, i: ℕ) → Row {
-        match row_at(t.rows, Bool::select(leb(Succ(i), n), i, i + own)) {
+        match row_at(t.rows, if i < n { i } else { i + own }) {
             gone(by) => Row::gone(by),
             here(use_, mine, a, near, from) => {
-                let asked := leb(Succ(i), n) || among(i, each(λ r => up(n, now(t)(r)), returns));
+                let asked := Nat::le_bool(Succ(i), n) || among(i, each(λ r => up(n, now(t)(r)), returns));
                 Bool::select(from_own(n, from) && ! asked, Row::gone(i), Row::here(use_, mine, a, near_closed(n, own, near), only_old(n, from)))
             },
         }
@@ -324,7 +324,7 @@ namespace Places::Short {
                 one_after([step(3, 1, 7), load(4, 3), Code::op(Op::word(
                     5,
                     λ xs => match xs {
-                        [a, ..xs] => Bool::select(same(a, at_or(xs, 0)(0)), 1, 0),
+                        [a, ..xs] => (if a = at_or(xs, 0)(0) { 1 } else { 0 }),
                         [] => 0,
                     },
                     [4, 0],
@@ -523,7 +523,7 @@ namespace Places::Short {
         Code::op(Op::word(
             d,
             λ xs => match xs {
-                [a, ..xs] => Bool::select(same(a, at_or(xs, 0)(0)), 1, 0),
+                [a, ..xs] => (if a = at_or(xs, 0)(0) { 1 } else { 0 }),
                 [] => 0,
             },
             [x, key],
@@ -1253,7 +1253,7 @@ namespace Places::Short {
 
     // Two `&` may be the same place. So the caller needn't know that they are apart.
     fn maybe_shared(p: Known, j: ℕ) → Known {
-        let twice := λ (i: ℕ) => near_entry(i, Says::mk(Know::apart, Know::apart, same(i, j), false, true));
+        let twice := λ (i: ℕ) => near_entry(i, Says::mk(Know::apart, Know::apart, Nat::eq_bool(i, j), false, true));
         match row_at(p.rows, j) {
             gone(_) => p,
             here(use_, mine, a, near, from) =>
@@ -1411,7 +1411,7 @@ namespace Places::Short {
     fn place_in(xs: List<ℕ>, j: ℕ) → ℕ {
         match xs {
             [] => 0,
-            [x, .._] with (ih) => Bool::select(same(x, j), 0, Succ(ih)),
+            [x, .._] with (ih) => (if x = j { 0 } else { Succ(ih) }),
         }
     }
 

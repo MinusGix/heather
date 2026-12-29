@@ -50,7 +50,7 @@ namespace Native {
     }
 
     // User code lies in the lower half of the addresses.
-    fn Low(la: Linear) → Sort { Lt(la.to_nat(), pow(2, 47)) }
+    fn Low(la: Linear) → Sort { la.to_nat() < 2 ^ 47 }
 
     // No jump sees that the flags aren't the same.
     fn Alike(f, g: Flags) → Sort { (c: Cond) → Cond::holds(f, c) = Cond::holds(g, c) }

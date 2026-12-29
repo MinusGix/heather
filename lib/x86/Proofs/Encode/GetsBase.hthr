@@ -171,11 +171,11 @@ namespace Yields {
 }
 
 namespace GetsBase {
-    theorem length_code(n: ℕ, a: Lt(n, 3)): [Length::v128, Length::v256].getD(n, Length::v512).code() = n {
+    theorem length_code(n: ℕ, a: n < 3): [Length::v128, Length::v256].getD(n, Length::v512).code() = n {
         by ground(Length::code)
     }
 
-    theorem vex_code(n: ℕ, a: Lt(n, 2)):
+    theorem vex_code(n: ℕ, a: n < 2):
         VexLength::length(if beq(n, 0) { VexLength::v128 } else { VexLength::v256 }).code() = n
     {
         by ground(VexLength::length, Length::code)
@@ -191,7 +191,7 @@ namespace GetsBase {
     }
 
     // By hand.
-    theorem guard_code(n: ℕ, a: Lt(n, 16)):
+    theorem guard_code(n: ℕ, a: n < 16):
         GeneralField::sourceCode(List::lookup(n, [(10, SourceCond::always), (11, SourceCond::never)]).getD(SourceCond::cond(Field::condOf(n)))) = Some(n)
     {
         Basics::eq_of_beq(_, _, Address::all_range(λ (k: ℕ) => beq(GeneralField::sourceCode(List::lookup(k, [(10, SourceCond::always), (11, SourceCond::never)]).getD(SourceCond::cond(Field::condOf(k)))), Some(k)), 16, 0, n, Refl(), by omega, a))
@@ -200,8 +200,8 @@ namespace GetsBase {
     // By hand.
     theorem guard_bits_zero(n: ℕ): 0 <= n { by omega }
 
-    theorem guard_bits(n: ℕ, a: Lt(n, 32), a': Bits(3)):
-        Lt((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + a'.to_nat(), 16) × (Bits::ofNat(3, (8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + a'.to_nat()) = a') × ((31 - ((16 * (((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + a'.to_nat()) / 8)) + ((8 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 3))) + (4 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 2))) + (2 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 1))) + Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 0))))) = n)
+    theorem guard_bits(n: ℕ, a: n < 32, a': Bits(3)):
+        ((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + a'.to_nat() < 16) × (Bits::ofNat(3, (8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + a'.to_nat()) = a') × ((31 - ((16 * (((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + a'.to_nat()) / 8)) + ((8 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 3))) + (4 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 2))) + (2 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 1))) + Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 0))))) = n)
     {
         let test: ℕ → Bits(3) → Bool :=
             λ n y => (blt(((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + y.to_nat()), 16) && (beq(Bits::ofNat(3, ((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + y.to_nat())), y) && beq((31 - ((16 * (((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + y.to_nat()) / 8)) + ((8 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 3))) + (4 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 2))) + (2 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 1))) + Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 0))))), n)));
@@ -223,7 +223,7 @@ namespace GetsBase {
 
     theorem locked_control(
         n: ℕ,
-        a: Lt(n, 8),
+        a: n < 8,
         c: ControlReg,
         a': List::lookup(n + 8, [
             (0, ControlReg::cr0),
@@ -839,8 +839,8 @@ namespace GetsBase {
     theorem lower(
         k, n, v: ℕ,
         e: k = n,
-        a: Lt(n, 32),
-        b: Le(Prefixes::bit4(n), Prefixes::bit4(v)),
+        a: n < 32,
+        b: Prefixes::bit4(n) <= Prefixes::bit4(v),
         c: beq(v, 0),
     ): blt(k, 16) {
         by ground(Prefixes::bit4)
@@ -1155,7 +1155,7 @@ namespace Undoes {
     }
 
     // By hand.
-    theorem offset({ w: Seen }, n: ℕ, le: Le(n, 64)):
+    theorem offset({ w: Seen }, n: ℕ, le: n <= 64):
         Undoes<_>(w, Slots::immSlots, DecodeM::parse(Parser::signed(n)), Field::signed(n = 64, n))
     {
         GetsBase::undo(λ p _ => Yields::signed(64, n, le, std::num::nat::le_refl(_), λ v j g => GetsBase::constant(Path::carry(λ (x: Bits(64)) => Gives(w, Slots::immSlots, Field::signed(n, x), j), Address::zext_self(64, v), g))))
@@ -1163,17 +1163,17 @@ namespace Undoes {
 }
 
 namespace GetsBase {
-    theorem zext_back(n, k: ℕ, le: Le(n, k), v: Bits(n)): Bits::zext(n, Bits::zext(k, v)) = v {
-        let lt: Lt(v.to_nat(), pow(2, k)) :=
+    theorem zext_back(n, k: ℕ, le: n <= k, v: Bits(n)): Bits::zext(n, Bits::zext(k, v)) = v {
+        let lt: v.to_nat() < 2 ^ k :=
             by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(v), Native::pow_le_pow_right(n = 2, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat), le), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat);
         Native::word_ext(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::mod_eq_of_lt(lt), Native::mod_eq_of_lt(Native::toNat_lt(v)), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat))
     }
 
-    theorem widths(sz: Size): Le(8, sz.bits()) × Le(sz.bits(), 64) { by ground(Size::bits) }
+    theorem widths(sz: Size): (8 <= sz.bits()) × (sz.bits() <= 64) { by ground(Size::bits) }
 }
 
 namespace Undoes {
-    theorem widened({ w: Seen }, { n: ℕ }, k: ℕ, le: Le(n, k)):
+    theorem widened({ w: Seen }, { n: ℕ }, k: ℕ, le: n <= k):
         Undoes<_>(w, Slots::immSlots, x86::Decode::Field::Field::unsigned(n), λ v => Field::narrowed(n, Bits::zext(k, v)))
     {
         GetsBase::undo(λ _ _ => Yields::map(_, Yields::unsigned(n, λ x _ => GetsBase::constant(Gives::narrowed(n, Path::along(Bits::zext(k), GetsBase::zext_back(n, k, le, Bits::zext(n, x))))))))

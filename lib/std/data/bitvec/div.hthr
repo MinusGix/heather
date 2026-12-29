@@ -5,56 +5,56 @@ theorem word_lt_trans(a, b, c: ℕ, h: a <= b, p: b < c): a < c { by omega }
 
 // Restore one binary digit per iteration, using the unified Nat long division.
 // For a positive divisor the width suffices even for the largest dividend.
-fn word_division(n, a, d: ℕ) → DivMod {
+fn word_division(n, a, d: ℕ) → Nat::DivMod {
     match d {
-        0 => DivMod::mk(ones(n), a),
-        k + 1 => ldiv_fuel(a, Succ(k), n),
+        0 => Nat::DivMod::mk(Nat::ones(n), a),
+        k + 1 => Nat::ldiv_fuel(a, Succ(k), n),
     }
 }
 
-theorem word_budget(n, a, k: ℕ, h: a < pow(2, n)): a < mul(Succ(k), pow(2, n)) {
-    lt_of_lt_of_le(a, pow(2, n), pow(2, n) + mul(k, pow(2, n)), h, le_add_l(pow(2, n), mul(k, pow(2, n))))
+theorem word_budget(n, a, k: ℕ, h: a < 2 ^ n): a < Succ(k) * (2 ^ n) {
+    lt_of_lt_of_le(a, 2 ^ n, 2 ^ n + k * (2 ^ n), h, le_add_l(2 ^ n, k * (2 ^ n)))
 }
 
-theorem word_division_spec(n, a, d: ℕ, h: a < pow(2, n)): Spec(a, d, word_division(n, a, d)) {
+theorem word_division_spec(n, a, d: ℕ, h: a < 2 ^ n): Nat::DivMod::Spec(a, d, word_division(n, a, d)) {
     match d {
-        0 => ⟨cong_fn(λ (x: ℕ) => x + a, mul_zero(ones(n))).trans(add_left_zero(a)), Inl(le_refl(0))⟩,
+        0 => ⟨cong_fn(λ (x: ℕ) => x + a, mul_zero(Nat::ones(n))).trans(add_left_zero(a)), Inl(le_refl(0))⟩,
         k + 1 => ldiv_fuel_bounded(n, a, Succ(k), word_budget(n, a, k, h)),
     }
 }
 
-theorem word_ones_lt(n: ℕ): ones(n) < pow(2, n) {
-    le_cast(Succ(ones(n)), Succ(ones(n)), Succ(ones(n)), pow(2, n), Refl(), ones_succ_pow(n), le_refl(Succ(ones(n))))
+theorem word_ones_lt(n: ℕ): Nat::ones(n) < 2 ^ n {
+    le_cast(Succ(Nat::ones(n)), Succ(Nat::ones(n)), Succ(Nat::ones(n)), 2 ^ n, Refl(), ones_succ_pow(n), le_refl(Succ(Nat::ones(n))))
 }
 
-theorem word_quot_bound(n, a, d: ℕ, h: a < pow(2, n)): quot(word_division(n, a, d)) < pow(2, n) {
+theorem word_quot_bound(n, a, d: ℕ, h: a < 2 ^ n): Nat::DivMod::quot(word_division(n, a, d)) < 2 ^ n {
     match d {
         0 => word_ones_lt(n),
         k + 1 =>
-            word_lt_trans(quot(word_division(n, a, Succ(k))), a, pow(2, n), le_trans(quot(word_division(n, a, Succ(k))), mul(quot(word_division(n, a, Succ(k))), Succ(k)), a, pos_factor(quot(word_division(n, a, Succ(k))), Succ(k), nat_lift_le(0, k, nonneg(k))), le_cast(mul(quot(word_division(n, a, Succ(k))), Succ(k)), mul(quot(word_division(n, a, Succ(k))), Succ(k)), mul(quot(word_division(n, a, Succ(k))), Succ(k)) + rem(word_division(n, a, Succ(k))), a, Refl(), word_division_spec(n, a, Succ(k), h).left, le_add_l(mul(quot(word_division(n, a, Succ(k))), Succ(k)), rem(word_division(n, a, Succ(k)))))), h),
+            word_lt_trans(Nat::DivMod::quot(word_division(n, a, Succ(k))), a, 2 ^ n, le_trans(Nat::DivMod::quot(word_division(n, a, Succ(k))), Nat::DivMod::quot(word_division(n, a, Succ(k))) * Succ(k), a, pos_factor(Nat::DivMod::quot(word_division(n, a, Succ(k))), Succ(k), nat_lift_le(0, k, nonneg(k))), le_cast(Nat::DivMod::quot(word_division(n, a, Succ(k))) * Succ(k), Nat::DivMod::quot(word_division(n, a, Succ(k))) * Succ(k), Nat::DivMod::quot(word_division(n, a, Succ(k))) * Succ(k) + Nat::DivMod::rem(word_division(n, a, Succ(k))), a, Refl(), word_division_spec(n, a, Succ(k), h).left, le_add_l(Nat::DivMod::quot(word_division(n, a, Succ(k))) * Succ(k), Nat::DivMod::rem(word_division(n, a, Succ(k)))))), h),
     }
 }
 
-theorem word_rem_bound(n, a, d: ℕ, h: a < pow(2, n)): rem(word_division(n, a, d)) < pow(2, n) {
-    word_lt_trans(rem(word_division(n, a, d)), a, pow(2, n), remainder_bound(mul(quot(word_division(n, a, d)), d), rem(word_division(n, a, d)), a, word_division_spec(n, a, d, h).left), h)
+theorem word_rem_bound(n, a, d: ℕ, h: a < 2 ^ n): Nat::DivMod::rem(word_division(n, a, d)) < 2 ^ n {
+    word_lt_trans(Nat::DivMod::rem(word_division(n, a, d)), a, 2 ^ n, remainder_bound(Nat::DivMod::quot(word_division(n, a, d)) * d, Nat::DivMod::rem(word_division(n, a, d)), a, word_division_spec(n, a, d, h).left), h)
 }
 
 theorem word_spec_transfer(
-    a, d: ℕ, s: DivMod,
-    h: Spec(a, d, s),
+    a, d: ℕ, s: Nat::DivMod,
+    h: Nat::DivMod::Spec(a, d, s),
     q, r: ℕ,
-    u: q = quot(s),
-    v: r = rem(s),
-): Spec(a, d, DivMod::mk(q, r)) {
+    u: q = Nat::DivMod::quot(s),
+    v: r = Nat::DivMod::rem(s),
+): Nat::DivMod::Spec(a, d, Nat::DivMod::mk(q, r)) {
     rw(v, u);
     h
 }
 
 namespace BitVec {
-    fn long_division({ n: ℕ }, a, d: BitVec(n)) → DivMod { word_division(n, a.to_nat(), d.to_nat()) }
+    fn long_division({ n: ℕ }, a, d: BitVec(n)) → Nat::DivMod { word_division(n, a.to_nat(), d.to_nat()) }
 
     fn udivrem({ n: ℕ }, a, d: BitVec(n)) → BitVec(n) × BitVec(n) {
-        (of_nat(quot(a.long_division(d))), of_nat(rem(a.long_division(d))))
+        (of_nat(Nat::DivMod::quot(a.long_division(d))), of_nat(Nat::DivMod::rem(a.long_division(d))))
     }
 
     fn udiv({ n: ℕ }, a, d: BitVec(n)) → BitVec(n) { a.udivrem(d).fst }
@@ -67,26 +67,28 @@ namespace BitVec {
     inst fn op_rem(implicit n: ℕ) → Operator::Rem<BitVec(n)> { Operator::Rem::mk(λ x y => x.urem(y)) }
 
     // Signed division truncates toward zero. Negation wraps at the minimum.
-    fn magnitude({ n: ℕ }, x: BitVec(n)) → BitVec(n) { select(x.sign_bit(), x.neg(), x) }
+    fn magnitude({ n: ℕ }, x: BitVec(n)) → BitVec(n) { Bool::select(x.sign_bit(), x.neg(), x) }
 
     fn sdiv({ n: ℕ }, a, d: BitVec(n)) → BitVec(n) {
         let q := a.magnitude().udiv(d.magnitude());
-        select(a.sign_bit().xor(d.sign_bit()), q.neg(), q)
+        Bool::select(a.sign_bit().xor(d.sign_bit()), q.neg(), q)
     }
 
     fn srem({ n: ℕ }, a, d: BitVec(n)) → BitVec(n) {
         let r := a.magnitude().urem(d.magnitude());
-        select(a.sign_bit(), r.neg(), r)
+        Bool::select(a.sign_bit(), r.neg(), r)
     }
 
-    theorem long_division_spec({ n: ℕ }, a, d: BitVec(n)): Spec(a.to_nat(), d.to_nat(), a.long_division(d)) {
+    theorem long_division_spec({ n: ℕ }, a, d: BitVec(n)):
+        Nat::DivMod::Spec(a.to_nat(), d.to_nat(), a.long_division(d))
+    {
         word_division_spec(n, a.to_nat(), d.to_nat(), to_nat_lt_pow(a))
     }
 
     theorem udivrem_spec({ n: ℕ }, a, d: BitVec(n)):
-        Spec(a.to_nat(), d.to_nat(), DivMod::mk(a.udiv(d).to_nat(), a.urem(d).to_nat()))
+        Nat::DivMod::Spec(a.to_nat(), d.to_nat(), Nat::DivMod::mk(a.udiv(d).to_nat(), a.urem(d).to_nat()))
     {
-        word_spec_transfer(a.to_nat(), d.to_nat(), a.long_division(d), long_division_spec(a, d), a.udiv(d).to_nat(), a.urem(d).to_nat(), to_nat_of_nat(n, quot(a.long_division(d)), word_quot_bound(n, a.to_nat(), d.to_nat(), to_nat_lt_pow(a))), to_nat_of_nat(n, rem(a.long_division(d)), word_rem_bound(n, a.to_nat(), d.to_nat(), to_nat_lt_pow(a))))
+        word_spec_transfer(a.to_nat(), d.to_nat(), a.long_division(d), long_division_spec(a, d), a.udiv(d).to_nat(), a.urem(d).to_nat(), to_nat_of_nat(n, Nat::DivMod::quot(a.long_division(d)), word_quot_bound(n, a.to_nat(), d.to_nat(), to_nat_lt_pow(a))), to_nat_of_nat(n, Nat::DivMod::rem(a.long_division(d)), word_rem_bound(n, a.to_nat(), d.to_nat(), to_nat_lt_pow(a))))
     }
 
     theorem to_nat_urem_le({ n: ℕ }, a, d: BitVec(n)): a.urem(d).to_nat() <= a.to_nat() {
@@ -98,26 +100,24 @@ namespace BitVec {
     }
 
     theorem urem_lt({ n: ℕ }, a, d: BitVec(n), p: 0 < d.to_nat()): a.urem(d).to_nat() < d.to_nat() {
-        spec_bound(a.to_nat(), d.to_nat(), DivMod::mk(a.udiv(d).to_nat(), a.urem(d).to_nat()), udivrem_spec(a, d), p)
+        spec_bound(a.to_nat(), d.to_nat(), Nat::DivMod::mk(a.udiv(d).to_nat(), a.urem(d).to_nat()), udivrem_spec(a, d), p)
     }
 
     theorem div_values({ n: ℕ }, a, d: BitVec(n), p: 0 < d.to_nat()):
-        div(a.to_nat(), d.to_nat()) = a.udiv(d).to_nat() ∧ mod(a.to_nat(), d.to_nat()) = a.urem(d).to_nat()
+        a.to_nat() / d.to_nat() = a.udiv(d).to_nat() ∧ a.to_nat() % d.to_nat() = a.urem(d).to_nat()
     {
         div_mod_unique(a.to_nat(), d.to_nat(), a.udiv(d).to_nat(), a.urem(d).to_nat(), udivrem_spec(a, d).left, urem_lt(a, d, p))
     }
 
-    theorem to_nat_udiv({ n: ℕ }, a, d: BitVec(n), p: 0 < d.to_nat()):
-        a.udiv(d).to_nat() = div(a.to_nat(), d.to_nat())
-    {
+    theorem to_nat_udiv({ n: ℕ }, a, d: BitVec(n), p: 0 < d.to_nat()): a.udiv(d).to_nat() = a.to_nat() / d.to_nat() {
         div_values(a, d, p).left.symm
     }
 }
 
 theorem word_succ_value(x, y, d: ℕ, h: x + 1 = d, p: Succ(y) = d): x = y { by omega }
 
-theorem word_ones_value(x, n: ℕ, h: x + 1 = pow(2, n), p: Succ(ones(n)) = pow(2, n)): x = ones(n) {
-    word_succ_value(x, ones(n), pow(2, n), h, p)
+theorem word_ones_value(x, n: ℕ, h: x + 1 = 2 ^ n, p: Succ(Nat::ones(n)) = 2 ^ n): x = Nat::ones(n) {
+    word_succ_value(x, Nat::ones(n), 2 ^ n, h, p)
 }
 
 namespace BitVec {
@@ -135,12 +135,12 @@ namespace BitVec {
         }
     }
 
-    theorem to_nat_urem({ n: ℕ }, a, d: BitVec(n)): a.urem(d).to_nat() = mod(a.to_nat(), d.to_nat()) {
+    theorem to_nat_urem({ n: ℕ }, a, d: BitVec(n)): a.urem(d).to_nat() = a.to_nat() % d.to_nat() {
         match lt_or_ge(0, d.to_nat()) {
             Inl(p) => div_values(a, d, p).right.symm,
             Inr(h) => {
                 let e := le_antisym(d.to_nat(), 0, h, nonneg(d.to_nat()));
-                to_nat_of_nat(n, rem(a.long_division(d)), word_rem_bound(n, a.to_nat(), d.to_nat(), to_nat_lt_pow(a))).trans(cong_fn(λ (v: ℕ) => rem(word_division(n, a.to_nat(), v)), e).trans(cong_fn(mod(a.to_nat()), e).trans(mod_zero(a.to_nat())).symm))
+                to_nat_of_nat(n, Nat::DivMod::rem(a.long_division(d)), word_rem_bound(n, a.to_nat(), d.to_nat(), to_nat_lt_pow(a))).trans(cong_fn(λ (v: ℕ) => Nat::DivMod::rem(word_division(n, a.to_nat(), v)), e).trans(cong_fn(mod(a.to_nat()), e).trans(mod_zero(a.to_nat())).symm))
             },
         }
     }
@@ -149,8 +149,8 @@ namespace BitVec {
         to_nat_inj(to_nat_urem(a, zero).trans(cong_fn(mod(a.to_nat()), to_nat_zero(n)).trans(mod_zero(a.to_nat()))))
     }
 
-    theorem udiv_zero_value({ n: ℕ }, a, d: BitVec(n), e: d.to_nat() = 0): a.udiv(d).to_nat() = ones(n) {
-        to_nat_of_nat(n, quot(a.long_division(d)), word_quot_bound(n, a.to_nat(), d.to_nat(), to_nat_lt_pow(a))).trans(cong_fn(λ (v: ℕ) => quot(word_division(n, a.to_nat(), v)), e))
+    theorem udiv_zero_value({ n: ℕ }, a, d: BitVec(n), e: d.to_nat() = 0): a.udiv(d).to_nat() = Nat::ones(n) {
+        to_nat_of_nat(n, Nat::DivMod::quot(a.long_division(d)), word_quot_bound(n, a.to_nat(), d.to_nat(), to_nat_lt_pow(a))).trans(cong_fn(λ (v: ℕ) => Nat::DivMod::quot(word_division(n, a.to_nat(), v)), e))
     }
 
     theorem udiv_zero({ n: ℕ }, a: BitVec(n)): a.udiv(zero) = all_ones {
@@ -178,8 +178,8 @@ theorem sign_fit_bound(x, y, h, p: ℕ, e: y + x = p, d: p = h + h, l: h <= x): 
 
 theorem sign_fit_lower(x, y, h, p: ℕ, e: y + x = p, d: p = h + h, l: x <= h): h <= y { by omega }
 
-theorem sign_fit_diff(x, p, z: ℕ, e: z = 0, l: 0 < x, h: x < p): mod(bv_diff(z, p, x), p) = sub(p, x) {
-    cong_fn(λ (v: ℕ) => mod(bv_diff(v, p, x), p), e).trans(mod_of_lt(sub(p, x), p, bv_difference_limit(x, p, l, h)))
+theorem sign_fit_diff(x, p, z: ℕ, e: z = 0, l: 0 < x, h: x < p): bv_diff(z, p, x) % p = p - x {
+    cong_fn(λ (v: ℕ) => bv_diff(v, p, x) % p, e).trans(mod_of_lt(p - x, p, bv_difference_limit(x, p, l, h)))
 }
 
 theorem sign_abs_cast(a: Int, s: Bool, x: ℕ, e: a = Int::of_sign(s, x)): a.nat_abs() = x {
@@ -204,11 +204,11 @@ namespace BitVec {
     }
 
     theorem magnitude_small(k: ℕ, x: BitVec(Succ(k)), p: x.to_nat() < bv_limit(k)): x.magnitude() = x {
-        map_eq(λ (b: Bool) => select(b, x.neg(), x), x.sign_bit(), false, sign_bit_small(k, x, p))
+        map_eq(λ (b: Bool) => Bool::select(b, x.neg(), x), x.sign_bit(), false, sign_bit_small(k, x, p))
     }
 
     theorem magnitude_large(k: ℕ, x: BitVec(Succ(k)), p: bv_limit(k) <= x.to_nat()): x.magnitude() = x.neg() {
-        map_eq(λ (b: Bool) => select(b, x.neg(), x), x.sign_bit(), true, sign_bit_large(k, x, p))
+        map_eq(λ (b: Bool) => Bool::select(b, x.neg(), x), x.sign_bit(), true, sign_bit_large(k, x, p))
     }
 
     theorem magnitude_high(k: ℕ, x: BitVec(Succ(k)), p: bv_limit(k) <= x.to_nat()):
@@ -249,15 +249,15 @@ namespace BitVec {
     }
 }
 
-theorem sign_zero_formula(x, p, z: ℕ, h: x = 0, e: z = 0, q: 0 < p): mod(bv_diff(z, p, x), p) = 0 {
-    cong_fn(λ (v: ℕ) => mod(v, p), cong_args(sub, cong_fn(λ (t: ℕ) => t + p, e), h)).trans(mod_self(p, q))
+theorem sign_zero_formula(x, p, z: ℕ, h: x = 0, e: z = 0, q: 0 < p): bv_diff(z, p, x) % p = 0 {
+    cong_fn(λ (v: ℕ) => v % p, cong_args(sub, cong_fn(λ (t: ℕ) => t + p, e), h)).trans(mod_self(p, q))
 }
 
-theorem sign_lower_value(x, p, h: ℕ, e: p = h + h, s: x <= h, hi: x < p): h <= sub(p, x) {
-    sign_fit_lower(x, sub(p, x), h, p, sub_add_cancel(x, p, le_of_lt(x, p, hi)), e, s)
+theorem sign_lower_value(x, p, h: ℕ, e: p = h + h, s: x <= h, hi: x < p): h <= p - x {
+    sign_fit_lower(x, p - x, h, p, sub_add_cancel(x, p, le_of_lt(x, p, hi)), e, s)
 }
 
-theorem sign_diff_invert(x, y, p: ℕ, h: x < p, e: y = sub(p, x)): sub(p, y) = x {
+theorem sign_diff_invert(x, y, p: ℕ, h: x < p, e: y = p - x): p - y = x {
     cong_fn(sub(p), e).trans(sub_sub_self(p, x, le_of_lt(x, p, h)))
 }
 
@@ -288,7 +288,7 @@ namespace BitVec {
     }
 
     theorem to_int_negate_when(k: ℕ, s: Bool, x: BitVec(Succ(k))):
-        SignedMagnitude(s, x.to_nat(), bv_limit(k)) → select(s, x.neg(), x).to_int() = Int::of_sign(s, x.to_nat())
+        SignedMagnitude(s, x.to_nat(), bv_limit(k)) → Bool::select(s, x.neg(), x).to_int() = Int::of_sign(s, x.to_nat())
     {
         match s {
             true => λ h => to_int_neg_le(k, x, h.left),
@@ -327,7 +327,7 @@ theorem sign_is_negative(s: Bool, x, h: ℕ, p: SignedMagnitude(s, x, h), e: h <
 theorem sign_quot_small(
     sa, sd: Bool, a, d, q, r, h: ℕ,
     fit: SignedMagnitude(sa, a, h),
-    sp: Spec(a, d, DivMod::mk(q, r)),
+    sp: Nat::DivMod::Spec(a, d, Nat::DivMod::mk(q, r)),
     pd: 0 < d, ph: 0 < h,
     away: Int::of_sign(sa, a) = Int::neg_of_nat(h) ∧ Int::of_sign(sd, d) = Int::neg_of_nat(1) → Empty,
     e: sa.xor(sd) = false,
@@ -346,7 +346,7 @@ theorem sign_quot_small(
 theorem sign_quot_fit(
     sa, sd: Bool, a, d, q, r, h: ℕ,
     fit: SignedMagnitude(sa, a, h),
-    sp: Spec(a, d, DivMod::mk(q, r)),
+    sp: Nat::DivMod::Spec(a, d, Nat::DivMod::mk(q, r)),
     pd: 0 < d, ph: 0 < h,
     away: Int::of_sign(sa, a) = Int::neg_of_nat(h) ∧ Int::of_sign(sd, d) = Int::neg_of_nat(1) → Empty,
 ): SignedMagnitude(sa.xor(sd), q, h) {
@@ -355,7 +355,7 @@ theorem sign_quot_fit(
 
 theorem sign_reconstruct(
     sa, sd: Bool, a, d, q, r: ℕ,
-    h: mul(q, d) + r = a,
+    h: q * d + r = a,
     x, y, z, t: Int,
     ea: x = Int::of_sign(sa, a),
     ed: y = Int::of_sign(sd, d),
@@ -451,7 +451,7 @@ namespace BitVec {
     }
 
     theorem long_division_by_zero({ n: ℕ }, a, d: BitVec(n), h: d.to_nat() = 0):
-        a.long_division(d) = DivMod::mk(ones(n), a.to_nat())
+        a.long_division(d) = Nat::DivMod::mk(Nat::ones(n), a.to_nat())
     {
         map_eq(word_division(n, a.to_nat()), d.to_nat(), 0, h)
     }
@@ -490,7 +490,7 @@ namespace BitVec {
     theorem snoc_false_to_nat({ n: ℕ }, x: BitVec(n)): x.snoc(false).to_nat() = x.to_nat() {
         match x {
             BNil => Refl(),
-            BCons(k, b, t) with (ih) => cong_fn(λ (v: ℕ) => v + v + of_bit(b), ih),
+            BCons(k, b, t) with (ih) => cong_fn(λ (v: ℕ) => v + v + Nat::of_bit(b), ih),
         }
     }
 

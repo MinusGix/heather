@@ -72,7 +72,7 @@ theorem hidden_with(
             with_other(blocks, b, o, 512 * q, λ is => {
                 rw(is) in page;
                 rw(is) in start;
-                clash(not(start).symm.trans(by rw(page, was)))
+                impossible_ft(not(start).symm.trans(by rw(page, was)))
             }),
             none,
         )⟩
@@ -845,7 +845,7 @@ theorem Whole::new<M: Moves, count: u64>(
     have right: Right(count, s, table_pages(count.to_nat()), λ _ => None) := Pages::new_right(words, room, region);
     have nothing := Pages::nothing_away(words, room, region);
     Whole {
-        tidy: Tidy::mk(Fits::mk(right, λ _ _ no => Option::none_ne_some(no), λ _ _ _ no => Option::none_ne_some(no), λ _ _ no => Option::none_ne_some(no)).alike(nothing, nothing), λ p low on => match clash(off(p, low).symm.trans(on)) {}, λ p low on => match clash(off(p, low).symm.trans(on)) {}),
+        tidy: Tidy::mk(Fits::mk(right, λ _ _ no => Option::none_ne_some(no), λ _ _ _ no => Option::none_ne_some(no), λ _ _ no => Option::none_ne_some(no)).alike(nothing, nothing), λ p low on => impossible_ft(off(p, low).symm.trans(on)), λ p low on => impossible_ft(off(p, low).symm.trans(on))),
         begin: begin,
         total: none.trans(sum_none(_, λ p => one(s.away(p)), λ p low => by rw(off(p, low))).symm),
         near: λ x _ => none_left(M.part(mover, x), none),

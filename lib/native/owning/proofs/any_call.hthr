@@ -120,7 +120,7 @@ namespace Native::Owning::InHeap {
             [x, ..xs] with (ih) => λ is => match in_cons(x, xs ++ ys, u, is) {
                 Inl(here) => Inl(cong_fn(Places::has([x, ..xs]), here).trans(has_cons_here(x, xs))),
                 Inr(later) => match ih(later) {
-                    Inl(in_) => Inl(cong_fn(λ (b: Bool) => same(x, u) || b, in_).trans(or_true_(_))),
+                    Inl(in_) => Inl(cong_fn(λ (b: Bool) => Nat::eq_bool(x, u) || b, in_).trans(or_true_(_))),
                     Inr(in_) => Inr(in_),
                 },
             },

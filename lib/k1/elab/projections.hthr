@@ -11,7 +11,7 @@ fn project_field(env: ElabEnv, base: ℕ, args: Ctx, receiver: Expr, field: List
             Some(offset) => {
                 let id := subtract(env.next, Succ(offset));
                 match rule_of(env.globals, id) {
-                    Projection(builder, arity, _) => match Bool::and(same(builder, Succ(base)), same(arity, size(args))) {
+                    Projection(builder, arity, _) => match Bool::and(Nat::eq_bool(builder, Succ(base)), Nat::eq_bool(arity, size(args))) {
                         false => None,
                         true => Some(App(apply_terms(Const(id, NoneL), args), receiver)),
                     },

@@ -19,7 +19,7 @@ theorem EGraph::offer_at_other<Op>(
 ): EGraph::offer_at(t, i, x, o).get(c) = t.get(c) {
     match o {
         None => t.get_set_other(i, x, c, ne),
-        Some(old) => EGraph::other_if(t, i, x, c, ne, leb(old.cost, x.cost)),
+        Some(old) => EGraph::other_if(t, i, x, c, ne, Nat::le_bool(old.cost, x.cost)),
     }
 }
 

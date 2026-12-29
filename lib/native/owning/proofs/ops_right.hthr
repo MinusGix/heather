@@ -176,7 +176,7 @@ namespace Native::Owning::InHeap {
         fits: LabelsFit(ls, e.vals, t),
         gets: GetsThere(outs, Native::Goes(A.does_, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(A.does_, A.asks, outs, ts, Code::set(outs, ts, o, xs, rest))(e)),
         fine: native::op::Native::Fine(o)(Native::read(native::op::Native::takes(o), e)(xs)),
-        few: (n: Wanted) → asks_here(o)(Native::read(native::op::Native::takes(o), e)(xs))(n) → n.count < pow(2, 64),
+        few: (n: Wanted) → asks_here(o)(Native::read(native::op::Native::takes(o), e)(xs))(n) → n.count < 2 ^ 64,
         next: Now, d: Raw,
         went: place(C, A.plans, A.mine, outs, ts.push(native::op::Native::gives(o)), rest)(ls, next) = Out::ok(d),
         u: Table<Value>, m2: X,

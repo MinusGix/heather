@@ -244,7 +244,7 @@ namespace Native::Owning {
 
     fn size(t: Thing) → ℕ {
         match t {
-            word(n, _) => div(n, 8),
+            word(n, _) => n / 8,
             ref(_, _) => 8,
             gap(n) => n,
             empty => 8,

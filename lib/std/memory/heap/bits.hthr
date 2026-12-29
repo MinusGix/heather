@@ -59,13 +59,13 @@ theorem first_bit(x: u64, some: ¬(x = 0)): x.trailing_zeros() < 64 ∧ x.bit_at
 
 // `omega` knows what `n / 64` is, and nothing about `n % 64`.
 theorem split_64(n: ℕ): n = 64 * (n / 64) + n % 64 ∧ n % 64 < 64 {
-    have parts: mul(n / 64, 64) + n % 64 = n := div_mul_add_mod(n, 64);
+    have parts: (n / 64) * 64 + n % 64 = n := div_mul_add_mod(n, 64);
     have low: n % 64 < 64 := mod_lt(n, 64, by omega);
     ⟨by omega, low⟩
 }
 
 theorem split_512(n: ℕ): n = 512 * (n / 512) + n % 512 ∧ n % 512 < 512 {
-    have parts: mul(n / 512, 512) + n % 512 = n := div_mul_add_mod(n, 512);
+    have parts: (n / 512) * 512 + n % 512 = n := div_mul_add_mod(n, 512);
     have low: n % 512 < 512 := mod_lt(n, 512, by omega);
     ⟨by omega, low⟩
 }

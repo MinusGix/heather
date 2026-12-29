@@ -10,7 +10,7 @@ inductive Answer<S>(block: S → ℕ → Option<List<u64>>, Took: S → ℕ → 
     yes(b: ℕ, found: List<u64>, after: S,
         size: found.len() = n,
         free: block(s, b) = None,
-        now: ∀ c: ℕ, block(after, c) = (if same(c, b) { Some(found) } else { block(s, c) }),
+        now: ∀ c: ℕ, block(after, c) = (if c = b { Some(found) } else { block(s, c) }),
         took: Took(s, n, after)),
 }
 
@@ -28,8 +28,8 @@ struct Heap<S> {
     take: (s: S) → (n: ℕ) → Answer(block, Took, Refused, s, n),
     give: S → ℕ → ℕ → S,
     store: S → ℕ → List<u64> → S,
-    gave: ∀ s: S, ∀ b: ℕ, ∀ old: List<u64>, block(s, b) = Some(old) → ∀ c: ℕ, block(give(s, b, old.len()), c) = (if same(c, b) { None } else { block(s, c) }),
-    stored: ∀ s: S, ∀ b: ℕ, ∀ old, xs: List<u64>, block(s, b) = Some(old) → xs.len() = old.len() → ∀ c: ℕ, block(store(s, b, xs), c) = (if same(c, b) { Some(xs) } else { block(s, c) }),
+    gave: ∀ s: S, ∀ b: ℕ, ∀ old: List<u64>, block(s, b) = Some(old) → ∀ c: ℕ, block(give(s, b, old.len()), c) = (if c = b { None } else { block(s, c) }),
+    stored: ∀ s: S, ∀ b: ℕ, ∀ old, xs: List<u64>, block(s, b) = Some(old) → xs.len() = old.len() → ∀ c: ℕ, block(store(s, b, xs), c) = (if c = b { Some(xs) } else { block(s, c) }),
 }
 
 // What a program asks its heap for.

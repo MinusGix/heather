@@ -160,7 +160,7 @@ theorem as_many_primes(limit: u64, a, b: Output): primes_below(limit, a).len() =
 fn no_output → Output { Output::mk(Thing { answers: [], asked: [] }) }
 
 // There are 95 of them.
-theorem counted: same(primes_below(500, no_output).len(), 95) { Eq::trans(Refl(), Refl()) }
+theorem counted: Nat::eq_bool(primes_below(500, no_output).len(), 95) { Eq::trans(Refl(), Refl()) }
 
 theorem ninety_five(out: Output): primes_below(500, out).len() = 95 {
     as_many_primes(500, out, no_output).trans(same_sound(_, _, counted))

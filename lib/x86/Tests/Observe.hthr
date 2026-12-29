@@ -159,7 +159,7 @@ namespace Page {
 
     fn byte(p: Page, a: ℕ) → ℕ {
         match List::find_opt(λ x => ble(x.at, a) && blt(a, x.at + x.length), p.runs) {
-            Some(x) => (x.value / pow(256, a - x.at)) % 256,
+            Some(x) => (x.value / 256 ^ (a - x.at)) % 256,
             None => p.fill,
         }
     }
@@ -169,8 +169,8 @@ namespace Page {
     fn slice(p: Page, a, length: ℕ) → ℕ {
         match List::find_opt(λ x => blt(a, x.at + x.length) && blt(x.at, a + length), p.runs) {
             Some(x) =>
-                if ble(x.at, a) && ble(a + length, x.at + x.length) { (x.value / pow(256, a - x.at)) % pow(256, length) } else { List::foldl(List::range(length).reverse(), λ v i => (v * 256) + p.byte(a + i), 0) },
-            None => p.fill * ((pow(256, length) - 1) / 255),
+                if ble(x.at, a) && ble(a + length, x.at + x.length) { (x.value / 256 ^ (a - x.at)) % 256 ^ length } else { List::foldl(List::range(length).reverse(), λ v i => (v * 256) + p.byte(a + i), 0) },
+            None => p.fill * ((256 ^ length - 1) / 255),
         }
     }
 
@@ -232,7 +232,7 @@ namespace Observe {
     // RIP, RFLAGS, MXCSR, the bases of FS and GS, from 21 the vector registers, then the mask
     // registers and the x87 state. A register that was not seen counts as 0.
     fn view(s: Scope, r: Regs) → List<ℕ> {
-        let vecs := List::map(List::range(s.vecs), λ n => r.vec.get(Bits::ofNat(5, n)).to_nat() % pow(2, s.vecBits));
+        let vecs := List::map(List::range(s.vecs), λ n => r.vec.get(Bits::ofNat(5, n)).to_nat() % 2 ^ s.vecBits);
         let masks := List::map(List::range(8), λ n => r.mask.get(KReg(number = Bits::ofNat(3, n))).to_nat());
         let x87 :=
             List::map(List::range(8), λ n => r.x87.reg.get(Bits::ofNat(3, n)).to_nat()) ++ [r.x87.shortTags().to_nat(), r.x87.statusWord().to_nat(), r.x87.control.toBits().to_nat(), r.x87.lastOpcode.to_nat(), r.x87.lastIp.to_nat(), r.x87.lastData.to_nat()];

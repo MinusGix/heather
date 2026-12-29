@@ -4,7 +4,6 @@ import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ mul };
 import std::data::bitvec::core;
 import std::data::bitvec::nat;
 import std::data::bitvec::resize;
@@ -91,11 +90,11 @@ namespace Native {
 
     struct Areas(own: Rights, f: Frame(own), may: ℕ → Bool) {
         at_: ℕ → Range,
-        apart: (i, j: ℕ) → same(i, j) = false → may(i) → at_(i).Apart(at_(j)),
+        apart: (i, j: ℕ) → Nat::eq_bool(i, j) = false → may(i) → at_(i).Apart(at_(j)),
         reads: (i: ℕ) → CanRead(f, at_(i)),
         writes: (i: ℕ) → may(i) → CanWrite(f, at_(i)),
         constants: List<BitVec(8)>,
-        few: constants.len() < pow(2, 64),
+        few: constants.len() < 2 ^ 64,
         full: at_(0).size = constants.len(),
         fixed: (a: Linear) → at_(0).Has(a) → own.writes(a) → Empty,
         clear: Grows(at_) → Clear(own, f, at_),
@@ -130,7 +129,7 @@ namespace Native {
 
     // The buffer `xs` starts at `p`, in the area `r`.
     struct Lies(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>) {
-        small: bytes_of(w) * xs.len() < pow(2, 64),
+        small: bytes_of(w) * xs.len() < 2 ^ 64,
         inside: ∀ i < xs.len(), element(w, p, i).Inside(r),
         words: ∀ i < xs.len(), m.word(bits(w), bytes_of(w), element(w, p, i).start) = word_at(xs, i),
     }
@@ -433,7 +432,7 @@ namespace Native {
 
     theorem same_offset(
         p: Linear, j, k: ℕ,
-        x: j < pow(2, 64), y: k < pow(2, 64),
+        x: j < 2 ^ 64, y: k < 2 ^ 64,
         h: p + BitVec::of_nat(j) = p + BitVec::of_nat(k),
     ): j = k {
         Eq::trans(Linear::between(p, j, x), map_eq(λ (a: Linear) => Bits::toNat(a.sub(p)), _, _, h).trans(Linear::between(p, k, y)))
@@ -445,9 +444,9 @@ namespace Native {
         y: j < n,
         p: a < bytes_of(w),
         q: b < bytes_of(w),
-        small: bytes_of(w) * n < pow(2, 64),
+        small: bytes_of(w) * n < 2 ^ 64,
     ):
-        (bytes_of(w) * i + a < pow(2, 64)) × (bytes_of(w) * j + b < pow(2, 64)) × (bytes_of(w) * i + a = bytes_of(w) * j + b → i = j)
+        (bytes_of(w) * i + a < 2 ^ 64) × (bytes_of(w) * j + b < 2 ^ 64) × (bytes_of(w) * i + a = bytes_of(w) * j + b → i = j)
     {
         match w {
             w8 => (by omega, (by omega, λ e => by omega)),
@@ -467,7 +466,7 @@ namespace Native {
         w: Width, p: Bits(64), i, j, n: ℕ,
         x: i < n,
         y: j < n,
-        small: bytes_of(w) * n < pow(2, 64),
+        small: bytes_of(w) * n < 2 ^ 64,
         no: i = j → Empty,
     ): element(w, p, i).Apart(element(w, p, j)) {
         λ a in_i in_j => {
@@ -531,7 +530,7 @@ namespace Native {
         below: i < xs.len(),
     ): Lies(w, m.write(bytes_of(w), element(w, p, i).start, v), r, p, xs.replace(i, v)) {
         let same_len := length_replace(xs, i, v);
-        Lies::mk(eq_subst_l(λ (n: ℕ) => bytes_of(w) * n < pow(2, 64), same_len, h.small), λ k low => h.inside(k, eq_subst_r(λ (n: ℕ) => k < n, same_len, low)), λ k low => put_here(w, m, r, p, xs, i, v, h, below, k, eq_subst_r(λ (n: ℕ) => k < n, same_len, low)))
+        Lies::mk(eq_subst_l(λ (n: ℕ) => bytes_of(w) * n < 2 ^ 64, same_len, h.small), λ k low => h.inside(k, eq_subst_r(λ (n: ℕ) => k < n, same_len, low)), λ k low => put_here(w, m, r, p, xs, i, v, h, below, k, eq_subst_r(λ (n: ℕ) => k < n, same_len, low)))
     }
 
     // ## Constants
@@ -563,7 +562,7 @@ namespace Native {
     // A table that is among bytes in memory, as a buffer.
     theorem table_lies(
         w: Width, xs: List<BitVec(bits(w))>, m: Bytewise, home: Linear, all: List<BitVec(8)>,
-        few: all.len() < pow(2, 64),
+        few: all.len() < 2 ^ 64,
         h: ∀ i < all.len(), m(constant_at(home, i)) = word_at(all, i),
         k: ℕ,
         at_: PartOf(table_bytes(w, xs), all, k),
@@ -659,12 +658,12 @@ namespace Native {
         h: Newer(now, now', areas),
         area, version: ℕ,
         old: version <= version_of(now, area),
-        fresh: same(version, version_of(now', area)),
-    ): (within(area, areas) = false) × same(version, version_of(now, area)) {
+        fresh: Nat::eq_bool(version, version_of(now', area)),
+    ): (within(area, areas) = false) × Nat::eq_bool(version, version_of(now, area)) {
         let v := same_sound(_, _, fresh);
         match bool_dec(within(area, areas)) {
             Inl(yes) => false_elim(too_new(_, _, _, h.more(area, yes), old, v)),
-            Inr(no) => (no, Eq::trans(map_eq(λ (k: ℕ) => same(version, k), _, _, h.same_(area, no)), fresh)),
+            Inr(no) => (no, Eq::trans(map_eq(λ (k: ℕ) => Nat::eq_bool(version, k), _, _, h.same_(area, no)), fresh)),
         }
     }
 
@@ -672,7 +671,7 @@ namespace Native {
         now, now': Versions, a: ℕ, areas: List<ℕ>,
         h: Newer(now, now', areas),
         i: ℕ, b: Bool,
-        e: same(a, i) = b,
+        e: Nat::eq_bool(a, i) = b,
     ):
         (way(b, true, within(i, areas)) = false → way(b, Succ(version_of(now', a)), version_of(now', i)) = version_of(now, i)) × (way(b, true, within(i, areas)) → version_of(now, i) < way(b, Succ(version_of(now', a)), version_of(now', i)))
     {
@@ -687,7 +686,7 @@ namespace Native {
         now, now': Versions, a: ℕ, areas: List<ℕ>,
         h: Newer(now, now', areas),
     ): Newer(now, bump(now', a), [a, ..areas]) {
-        Newer::mk(λ i => bump_step(now, now', a, areas, h, i, same(a, i), Refl()).fst, λ i => bump_step(now, now', a, areas, h, i, same(a, i), Refl()).snd)
+        Newer::mk(λ i => bump_step(now, now', a, areas, h, i, Nat::eq_bool(a, i), Refl()).fst, λ i => bump_step(now, now', a, areas, h, i, Nat::eq_bool(a, i), Refl()).snd)
     }
 
     theorem bump_all_newer(now: Versions, areas: List<ℕ>): Newer(now, bump_all(now, areas), areas) {
@@ -781,8 +780,9 @@ namespace Native {
         h: Stays(area, n, t, v, d, s),
     ): Stays(area, n, t, v, fresh_desc(now, d), s) {
         match d {
-            buffer(b) => or_changed_shown(area, n, t, v, b, s, h, same(b.version, version_of(now, b.area))),
-            thing(k, version) => or_gone_shown(area, n, t, v, _, s, h, same(version, version_of(now, k.area()))),
+            buffer(b) => or_changed_shown(area, n, t, v, b, s, h, Nat::eq_bool(b.version, version_of(now, b.area))),
+            thing(k, version) =>
+                or_gone_shown(area, n, t, v, _, s, h, Nat::eq_bool(version, version_of(now, k.area()))),
             _ => h,
         }
     }
@@ -810,7 +810,7 @@ namespace Native {
         common: who(Lent::memory.area()) = Lent::memory.area(),
     ): Stays(under(A, who), m, t, v, fresh_desc(now', d), s') {
         match d {
-            buffer(b) => match bool_dec(same(b.version, version_of(now', b.area))) {
+            buffer(b) => match bool_dec(Nat::eq_bool(b.version, version_of(now', b.area))) {
                 Inl(yes) => {
                     let g := still_older(now, now', areas, newer, b.area, b.version, old.fst, yes);
                     let was: Stays(under(A, who), n, t, v, Desc::buffer(b), s) :=
@@ -832,7 +832,7 @@ namespace Native {
                 λ at' k => shows_later(under(A, who), t, v, Desc::held(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
             changed(a) =>
                 λ at' k => shows_later(under(A, who), t, v, Desc::changed(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
-            thing(j, version) => match bool_dec(same(version, version_of(now', j.area()))) {
+            thing(j, version) => match bool_dec(Nat::eq_bool(version, version_of(now', j.area()))) {
                 Inl(yes) => {
                     let g := still_older(now, now', areas, newer, j.area(), version, old, yes);
                     have was: Stays(under(A, who), n, t, v, Desc::thing(j, version), s) :=
@@ -923,8 +923,8 @@ namespace Native {
         old: NotOld(next, now, d),
     ): NotOld(next, now, fresh_desc(now, d)) {
         match d {
-            buffer(b) => either_not_old(next, now, b, old, same(b.version, version_of(now, b.area))),
-            thing(k, version) => match bool_dec(same(version, version_of(now, k.area()))) {
+            buffer(b) => either_not_old(next, now, b, old, Nat::eq_bool(b.version, version_of(now, b.area))),
+            thing(k, version) => match bool_dec(Nat::eq_bool(version, version_of(now, k.area()))) {
                 Inl(yes) =>
                     eq_subst_l(λ (c: Bool) => NotOld(next, now, way(c, Desc::thing(k, version), Desc::gone)), yes, old),
                 Inr(no) =>

@@ -36,12 +36,12 @@ namespace Ratio {
     fn mulShort(x, y: Ratio) → Ratio { x.times(y).short() }
 
     // The magnitude is below `2 ^ -places`.
-    fn below(x: Ratio, places: ℕ) → Bool { blt(pow(2, places) * x.size(), x.bottom) }
+    fn below(x: Ratio, places: ℕ) → Bool { blt(2 ^ places * x.size(), x.bottom) }
 
     // The middle of the numbers that share `bits` bits after the leading one with `x`, which is
     // a result of `round`.
     fn centre(x: Ratio, bits: ℕ) → Ratio {
-        let width := pow(2, x.size().log2() - bits);
+        let width := 2 ^ (x.size().log2() - bits);
         Ratio::signed(x.negative(), ((2 * (x.size() / width)) + 1) * width, 2 * x.bottom)
     }
 

@@ -37,7 +37,7 @@ struct XorPeel {
 namespace XorFilter {
     fn zero8() → u8 { BitVec::zero(n := 8) }
 
-    fn u8_eq(x, y: u8) → Bool { same(x.to_nat(), y.to_nat()) }
+    fn u8_eq(x, y: u8) → Bool { Nat::eq_bool(x.to_nat(), y.to_nat()) }
 
     theorem u8_eq_self(x: u8): u8_eq(x, x) = true { same_self(x.to_nat()) }
 
@@ -143,18 +143,18 @@ namespace XorFilter {
     }
 
     // Concrete hypergraph peeling: repeatedly removes an edge that owns a degree-1 slot.
-    fn count_a(edges: List<XorEdge>, idx: ℕ) → ℕ { edges.count_if(λ (e: XorEdge) => same(e.i, idx)) }
+    fn count_a(edges: List<XorEdge>, idx: ℕ) → ℕ { edges.count_if(λ (e: XorEdge) => Nat::eq_bool(e.i, idx)) }
 
-    fn count_b(edges: List<XorEdge>, idx: ℕ) → ℕ { edges.count_if(λ (e: XorEdge) => same(e.j, idx)) }
+    fn count_b(edges: List<XorEdge>, idx: ℕ) → ℕ { edges.count_if(λ (e: XorEdge) => Nat::eq_bool(e.j, idx)) }
 
-    fn count_c(edges: List<XorEdge>, idx: ℕ) → ℕ { edges.count_if(λ (e: XorEdge) => same(e.k, idx)) }
+    fn count_c(edges: List<XorEdge>, idx: ℕ) → ℕ { edges.count_if(λ (e: XorEdge) => Nat::eq_bool(e.k, idx)) }
 
     fn peel_block(edges: List<XorEdge>, e: XorEdge) → Option<XorBlock> {
-        if same(count_a(edges, e.i), 1) = true {
+        if count_a(edges, e.i) = 1 {
             Some(BlockA)
-        } else if same(count_b(edges, e.j), 1) = true {
+        } else if count_b(edges, e.j) = 1 {
             Some(BlockB)
-        } else if same(count_c(edges, e.k), 1) = true {
+        } else if count_c(edges, e.k) = 1 {
             Some(BlockC)
         } else {
             None

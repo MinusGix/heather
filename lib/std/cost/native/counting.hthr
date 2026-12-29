@@ -116,7 +116,7 @@ namespace Native {
     fn step_of(next: Option<Step>, n: ℕ) → Option<Step> {
         match next {
             None => None,
-            Some(x) => if_some(same(x.from, n), Some(x)),
+            Some(x) => if_some(Nat::eq_bool(x.from, n), Some(x)),
         }
     }
 

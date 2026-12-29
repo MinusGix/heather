@@ -12,7 +12,7 @@ import std::data::bitvec::bits;
 import std::data::bitvec::polynomial;
 import std::data::bitvec::shift_nat;
 import std::num;
-import std::num::nat::{ mul, sub };
+import std::num::nat::{ sub };
 import std::tactic;
 import std::tactic::bv::wiring;
 import std::word;
@@ -179,7 +179,7 @@ namespace Gcm {
 
     // # By halves
 
-    fn half(a: BitVec(128), i: ℕ) → BitVec(64) { a.bits_from(mul(64, i)) }
+    fn half(a: BitVec(128), i: ℕ) → BitVec(64) { a.bits_from(64 * i) }
 
     fn wide(a: BitVec(64)) → BitVec(128) { a.resize(128) }
 
@@ -197,7 +197,7 @@ namespace Gcm {
     }
 
     // `w * x ^ k`, if nothing comes out at the top.
-    fn moved(w: BitVec(128), k, i: ℕ) → Bool { if k <= i { w.bit_at(sub(i, k)) } else { false } }
+    fn moved(w: BitVec(128), k, i: ℕ) → Bool { if k <= i { w.bit_at(i - k) } else { false } }
 
     theorem bit_of_ups(
         k: ℕ, w: BitVec(128),
@@ -210,7 +210,7 @@ namespace Gcm {
             k + 1 with (ih) => {
                 let before := ih(λ j far => room(j, by omega));
                 have none: ups(k, w).sign_bit() = false :=
-                    before(127, by omega).trans(if low: k <= 127 { room(sub(127, k), by omega) } else { Refl() });
+                    before(127, by omega).trans(if low: k <= 127 { room(127 - k, by omega) } else { Refl() });
                 Eq::trans(cong_fn(λ v => v.bit_at(i), Poly2::times_x_small(modulus, _, none)), Eq::trans(Poly2::bit_shifted(ups(k, w), i, h), match i {
                     0 => Refl(),
                     j + 1 => Eq::trans(before(j, by omega), if low: k <= j {
@@ -247,7 +247,7 @@ namespace Gcm {
         h: Halves(a, low, high),
     ): a = wide(low) ⊕ product(x64, wide(high)) {
         BitVec::ext_bit_at(λ i there => Eq::trans(BitVec::bit_at_bxor(128, _, _, i), Eq::trans(eq_congr(cong_fn(Bool::xor, wide_bit(low, i)), above(high, i, there)), if far: 64 <= i {
-            Eq::trans(eq_congr(cong_fn(Bool::xor, BitVec::bit_at_ge(64, low, i, far)), wide_bit(high, _)), Eq::trans(h.upper(sub(i, 64), by omega).symm, cong_fn(a.bit_at(), by omega)))
+            Eq::trans(eq_congr(cong_fn(Bool::xor, BitVec::bit_at_ge(64, low, i, far)), wide_bit(high, _)), Eq::trans(h.upper((i - 64), by omega).symm, cong_fn(a.bit_at(), by omega)))
         } else {
             Eq::trans(Bool::xor_false_r(_), h.lower(i, by omega))
         })))
@@ -260,12 +260,12 @@ namespace Gcm {
     theorem Halves::of_swapped(a: BitVec(128)): Halves(swapped(a), half(a, 1), half(a, 0)) {
         Halves(
             lower = λ i h => {
-                have inside: leb(Succ(i), 64) := leb_true(_, _, h);
-                BvDecide::concat_bit(64, 64, half(a, 1), half(a, 0), i).trans(cong_fn(λ c => c.select(half(a, 1).bit_at(i), half(a, 0).bit_at(sub(i, 64))), inside))
+                have inside: Nat::le_bool(Succ(i), 64) := leb_true(_, _, h);
+                BvDecide::concat_bit(64, 64, half(a, 1), half(a, 0), i).trans(cong_fn(λ c => c.select(half(a, 1).bit_at(i), half(a, 0).bit_at(i - 64)), inside))
             },
             upper = λ i h => {
-                have outside: leb(Succ(64 + i), 64) = false := leb_false(_, _, by omega);
-                Eq::trans(BvDecide::concat_bit(64, 64, half(a, 1), half(a, 0), 64 + i), Eq::trans(cong_fn(λ c => c.select(half(a, 1).bit_at(64 + i), half(a, 0).bit_at(sub(64 + i, 64))), outside), cong_fn(half(a, 0).bit_at(), by omega)))
+                have outside: Nat::le_bool(Succ(64 + i), 64) = false := leb_false(_, _, by omega);
+                Eq::trans(BvDecide::concat_bit(64, 64, half(a, 1), half(a, 0), 64 + i), Eq::trans(cong_fn(λ c => c.select(half(a, 1).bit_at(64 + i), half(a, 0).bit_at((64 + i) - 64)), outside), cong_fn(half(a, 0).bit_at(), by omega)))
             },
         )
     }

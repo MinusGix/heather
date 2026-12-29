@@ -471,7 +471,7 @@ namespace Native::Bytes {
         lasts: p.needs.all(Need::lasts),
         fits: (v: Vendor) → (all: Bool) → Fits(v, all, plain(p)),
         long_: Option::any(λ (x: Size16Up) => bne(x, Size16Up::b64), p.asz) = false,
-        room: leb(fixed_size(Form::head(least_of(Vendor::intel, false), plain(p))) + p.imm.length() + k, 13),
+        room: Nat::le_bool(fixed_size(Form::head(least_of(Vendor::intel, false), plain(p))) + p.imm.length() + k, 13),
         operands: ShortOperands(least_of(Vendor::intel, false), plain(p), k),
     }
 
@@ -520,12 +520,17 @@ namespace Native::Bytes {
         }
     }
 
-    theorem below_16(n: ℕ, h: leb(Succ(n), 16)): leb(16, n) = false { leb_false(_, _, le_of_leb(_, _, h)) }
+    theorem below_16(n: ℕ, h: Nat::le_bool(Succ(n), 16)): Nat::le_bool(16, n) = false {
+        leb_false(_, _, le_of_leb(_, _, h))
+    }
 
-    theorem number_small(g: Gpr, old: is_old_gpr(g)): leb(16, g.number()) = false { below_16(_, old) }
+    theorem number_small(g: Gpr, old: is_old_gpr(g)): Nat::le_bool(16, g.number()) = false { below_16(_, old) }
 
-    theorem larger_small(x, y: ℕ, f: leb(16, x) = false, g: leb(16, y) = false): leb(16, max(x, y)) = false {
-        match leb(x, y) {
+    theorem larger_small(
+        x, y: ℕ,
+        f: Nat::le_bool(16, x) = false, g: Nat::le_bool(16, y) = false,
+    ): Nat::le_bool(16, max(x, y)) = false {
+        match Nat::le_bool(x, y) {
             true => g,
             false => f,
         }
@@ -533,16 +538,16 @@ namespace Native::Bytes {
 
     theorem top_small(
         a, b, c: ℕ,
-        f: leb(16, a) = false, g: leb(16, b) = false, h: leb(16, c) = false,
-    ): leb(16, max(a, max(b, c))) = false {
+        f: Nat::le_bool(16, a) = false, g: Nat::le_bool(16, b) = false, h: Nat::le_bool(16, c) = false,
+    ): Nat::le_bool(16, max(a, max(b, c))) = false {
         larger_small(_, _, f, larger_small(_, _, g, h))
     }
 
     // A register that every form can name. Four of the byte registers need a prefix.
     struct RegisterThere(x: RegField) {
-        small: leb(16, x.number()) = false,
-        base: leb(16, RmField::reg(x).baseNumber()) = false,
-        index: leb(16, RmField::reg(x).indexNumber()) = false,
+        small: Nat::le_bool(16, x.number()) = false,
+        base: Nat::le_bool(16, RmField::reg(x).baseNumber()) = false,
+        index: Nat::le_bool(16, RmField::reg(x).indexNumber()) = false,
         fits: (d: Dialect) → (h: Head) → (x.needsRex() → h.rex) → RegField::fits(d, h, x),
     }
 
@@ -568,7 +573,7 @@ namespace Native::Bytes {
         }
     }
 
-    theorem plain_there(n: ℕ, small: leb(16, n) = false): RegisterThere(RegField::plain(n)) {
+    theorem plain_there(n: ℕ, small: Nat::le_bool(16, n) = false): RegisterThere(RegField::plain(n)) {
         RegisterThere::mk(small, small, Refl(), λ d h _ => Refl())
     }
 
@@ -663,7 +668,7 @@ namespace Native::Bytes {
         old: p.cs.contains(When::rex2) = false,
         conditions: (v: Vendor) → (all: Bool) → p.cs.all(Form::meets(least_of(v, all), plain(p))),
         needs: (v: Vendor) → (all: Bool) → p.needs.all(Form::grants(least_of(v, all), plain(p))),
-        room: leb(fixed_size(Form::head(least_of(Vendor::intel, false), plain(p))) + p.imm.length() + k, 13),
+        room: Nat::le_bool(fixed_size(Form::head(least_of(Vendor::intel, false), plain(p))) + p.imm.length() + k, 13),
     }
 
     // The operand is a register.
@@ -692,7 +697,7 @@ namespace Native::Bytes {
         have fits: ((v: Vendor) → (all: Bool) → Fits(v, all, plain(p))) := λ v all => {
             let d := least_of(v, all);
             let h := Form::head(d, plain(p));
-            have few: leb(16, top_of(plain(p))) = false := top_small(_, _, _, f.small, g.base, g.index);
+            have few: Nat::le_bool(16, top_of(plain(p))) = false := top_small(_, _, _, f.small, g.base, g.index);
             have first: RegField::fits(d, h, plain(p).reg()) :=
                 f.fits(d, h, λ n => or_second(_, _, first_or(_, _, or_second(_, _, n))));
             have second: RegField::fits(d, h, x) := g.fits(d, h, λ n => or_second(_, _, or_second(_, _, n)));
@@ -761,7 +766,7 @@ namespace Native::Bytes {
     }
 
     theorem base_there(a: WhereAt, h: OriginThere(a), c: Bits(32)):
-        leb(16, RmField::mem(origin_of(a), signed_far(c), false).baseNumber()) = false
+        Nat::le_bool(16, RmField::mem(origin_of(a), signed_far(c), false).baseNumber()) = false
     {
         match a {
             base(g) => number_small(g, h),
@@ -770,7 +775,7 @@ namespace Native::Bytes {
     }
 
     theorem index_there(a: WhereAt, h: OriginThere(a), c: Bits(32)):
-        leb(16, RmField::mem(origin_of(a), signed_far(c), false).indexNumber()) = false
+        Nat::le_bool(16, RmField::mem(origin_of(a), signed_far(c), false).indexNumber()) = false
     {
         match a {
             base(g) => Refl(),
@@ -811,7 +816,7 @@ namespace Native::Bytes {
         have fits: ((v: Vendor) → (all: Bool) → Fits(v, all, plain(p))) := λ v all => {
             let d := least_of(v, all);
             let h := Form::head(d, plain(p));
-            have few: leb(16, top_of(plain(p))) = false :=
+            have few: Nat::le_bool(16, top_of(plain(p))) = false :=
                 top_small(_, _, _, f.small, base_there(a, there, c), index_there(a, there, c));
             have first: RegField::fits(d, h, plain(p).reg()) :=
                 f.fits(d, h, λ n => or_second(_, _, first_or(_, _, or_second(_, _, n))));
@@ -847,7 +852,7 @@ namespace Native::Bytes {
     }
 
     fn closed(f: Form, k: ℕ) → Bool {
-        f.operands.needs.all(Need::lasts) && (beq(f.lengthBits(), bv(0, 2)) && ((! f.variant.conditions.contains(When::rex2)) && (leb(fixed_size(Form::head(least_of(Vendor::intel, false), f)) + f.operands.imm.length() + k, 13) && (on_each(least_of(Vendor::intel, false), f) && (on_each(least_of(Vendor::intel, true), f) && (on_each(least_of(Vendor::amd, false), f) && on_each(least_of(Vendor::amd, true), f)))))))
+        f.operands.needs.all(Need::lasts) && (beq(f.lengthBits(), bv(0, 2)) && ((! f.variant.conditions.contains(When::rex2)) && (Nat::le_bool(fixed_size(Form::head(least_of(Vendor::intel, false), f)) + f.operands.imm.length() + k, 13) && (on_each(least_of(Vendor::intel, false), f) && (on_each(least_of(Vendor::intel, true), f) && (on_each(least_of(Vendor::amd, false), f) && on_each(least_of(Vendor::amd, true), f)))))))
     }
 
     theorem closed_right(p: PartsOf, k: ℕ, h: closed(plain(p), k)): Closed(p, k) {
@@ -914,7 +919,7 @@ namespace Native::Bytes {
         have fits: ((v: Vendor) → (all: Bool) → Fits(v, all, plain(p))) := λ v all => {
             let d := least_of(v, all);
             let h := Form::head(d, plain(p));
-            have few: leb(16, top_of(plain(p))) = false := top_small(_, _, _, f.small, g.small, Refl());
+            have few: Nat::le_bool(16, top_of(plain(p))) = false := top_small(_, _, _, f.small, g.small, Refl());
             have first: RegField::fits(d, h, plain(p).reg()) :=
                 f.fits(d, h, λ n => or_second(_, _, first_or(_, _, or_second(_, _, n))));
             have second: RegField::fits(d, h, x) := g.fits(d, h, λ n => or_second(_, _, or_second(_, _, n)));

@@ -187,12 +187,9 @@ impl<'a> Printer<'a> {
     pub(crate) fn global(&mut self, id: u32) -> String {
         let text = match self.name(id) {
             Some(name) => self.m.spelling(id, &name, !name.contains("::") && self.scope.iter().any(|x| **x == *name)),
-            // Where a class has the sign `*`, a product is written `mul(a, b)`.
+            // Where a class has the sign `*`, a product is written `Mul(a, b)`.
             None => match self.m.arith_op(id) {
-                Some(op) => {
-                    let name = match op { "+" => "add", "*" => "mul", "<=" => "Le", _ => "Lt" };
-                    self.m.library("std::num::nat", name).map_or_else(|| format!("std::num::nat::{name}"), |id| self.m.spelling(id, name, self.scope.iter().any(|x| **x == *name)))
-                }
+                Some(op) => match op { "+" => "Add", "*" => "Mul", "<=" => "Le", _ => "Lt" }.into(),
                 None => format!("#{id}"),
             },
         };
@@ -544,6 +541,25 @@ impl<'a> Printer<'a> {
                 }
                 if !self.full && let Some(symbol) = self.m.symbol_of(id) && let Some(found) = self.notation(symbol, id, &args, known) { return found }
                 if let Some(found) = self.summed(id, &args, known) { return found }
+                if args.len() < 2 && let Some(op) = self.m.arith_op(id) {
+                    let kind = match op { "+" => Binary::Add, "*" => Binary::Mul, "<=" => Binary::Le, _ => Binary::Lt };
+                    let plain = self.m.designated(&kind).is_none();
+                    if args.is_empty() && known && plain { return (ATOM, self.write(format!("({op})"))) }
+                    let prim = match op { "+" => "Add", "*" => "Mul", "<=" => "Le", _ => "Lt" };
+                    let start = self.scope.len();
+                    let out = if let [x] = args[..] {
+                        let first = if plain { self.term(x, powers(op).1, true) } else { self.value(x, 0, true) };
+                        let y = self.bind(None, E::NAT, true);
+                        let body = if plain { format!("{first} {op} {y}") } else { format!("{prim}({first}, {y})") };
+                        format!("λ ({y}: Nat) => {body}")
+                    } else {
+                        let [x, y] = [0, 1].map(|_| self.bind(None, E::NAT, true));
+                        let body = if plain { format!("{x} {op} {y}") } else { format!("{prim}({x}, {y})") };
+                        format!("λ ({x}: Nat, {y}: Nat) => {body}")
+                    };
+                    self.scope.truncate(start);
+                    return (0, out)
+                }
                 (ATOM, self.call(id, ls, &args, known))
             }
             Lam(..) => self.redex(t, &args, known),

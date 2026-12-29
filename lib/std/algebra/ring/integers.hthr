@@ -51,14 +51,14 @@ namespace Semiring<K: Semiring> {
         }
     }
 
-    theorem of_nat_mul(m, n: ℕ): K.of_nat(mul(m, n)) ≈ K.of_nat(m) * K.of_nat(n) {
+    theorem of_nat_mul(m, n: ℕ): K.of_nat(m * n) ≈ K.of_nat(m) * K.of_nat(n) {
         let b := K.of_nat(n);
         match m {
             0 => K.trans(K.of_nat_zero, K.symm(K.trans(K.mul_congr(K.of_nat_zero, K.refl(b)), K.zero_mul(b)))),
             k + 1 with (ih) => {
                 let a := K.of_nat(k);
                 calc {
-                    K.of_nat(n + mul(k, n)) ≈ b + K.of_nat(mul(k, n)) := K.of_nat_add(n, mul(k, n)),
+                    K.of_nat(n + k * n) ≈ b + K.of_nat(k * n) := K.of_nat_add(n, k * n),
                     _ ≈ b + a * b := K.add_congr(K.refl(b), ih),
                     _ ≈ a * b + b := K.add_comm(b, a * b),
                     _ ≈ a * b + 1 * b := K.add_congr(K.refl(a * b), K.symm(K.one_mul(b))),
@@ -101,13 +101,13 @@ namespace Semiring<K: Semiring> {
         }
     }
 
-    theorem pow_mul(x: K, m, n: ℕ): x ^ mul(m, n) ≈ (x ^ n) ^ m {
+    theorem pow_mul(x: K, m, n: ℕ): x ^ (m * n) ≈ (x ^ n) ^ m {
         match m {
             0 => K.refl(1),
             k + 1 with (ih) => {
                 let b := x ^ n;
                 calc {
-                    x ^ (n + mul(k, n)) ≈ b * x ^ mul(k, n) := pow_add(x, n, mul(k, n)),
+                    x ^ (n + k * n) ≈ b * x ^ (k * n) := pow_add(x, n, k * n),
                     _ ≈ b * b ^ k := K.mul_congr(K.refl(b), ih),
                     _ ≈ b ^ k * b := K.symm(pow_comm(b, k)),
                 }
@@ -130,7 +130,7 @@ namespace Semiring<K: Semiring> {
     }
 
     theorem pow_periodic({ x: K }, { d: ℕ }, one: x ^ d ≈ 1, q, r: ℕ): x ^ (d * q + r) ≈ x ^ r {
-        have swap: d * q = mul(q, d) := mul_comm(d, q);
+        have swap: d * q = q * d := mul_comm(d, q);
         calc {
             x ^ (d * q + r) ≈ x ^ (d * q) * x ^ r := pow_add(x, d * q, r),
             _ ≈ (x ^ d) ^ q * x ^ r := K.mul_congr({ rw(swap); pow_mul(x, q, d) }, K.refl(x ^ r)),
@@ -233,9 +233,9 @@ namespace Ring<K: Ring> {
         }
     }
 
-    theorem count_mul(m, n: ℕ): K.count(mul(m, n)) ≈ K.count(m) * K.count(n) {
+    theorem count_mul(m, n: ℕ): K.count(m * n) ≈ K.count(m) * K.count(n) {
         calc {
-            K.count(mul(m, n)) ≈ K.of_nat(mul(m, n)) := K.count_eq(mul(m, n)),
+            K.count(m * n) ≈ K.of_nat(m * n) := K.count_eq(m * n),
             _ ≈ K.of_nat(m) * K.of_nat(n) := K.of_nat_mul(m, n),
             _ ≈ K.count(m) * K.count(n) := K.mul_congr(K.symm(K.count_eq(m)), K.symm(K.count_eq(n))),
         }
@@ -249,7 +249,7 @@ namespace Ring<K: Ring> {
                     let a := K.count(m);
                     let b := K.count(Succ(n));
                     calc {
-                        K.of_int(Int::neg_of_nat(mul(m, Succ(n)))) ≈ -K.count(mul(m, Succ(n))) := K.of_int_neg(OfNat(mul(m, Succ(n)))),
+                        K.of_int(Int::neg_of_nat(m * Succ(n))) ≈ -K.count(m * Succ(n)) := K.of_int_neg(OfNat(m * Succ(n))),
                         _ ≈ -(a * b) := K.neg_congr(K.count_mul(m, Succ(n))),
                         _ ≈ a * -b := K.symm(K.mul_neg(a, b)),
                     }
@@ -261,7 +261,7 @@ namespace Ring<K: Ring> {
                     OfNat(n) => {
                         let b := K.count(n);
                         calc {
-                            K.of_int(Int::neg_of_nat(mul(Succ(m), n))) ≈ -K.count(mul(Succ(m), n)) := K.of_int_neg(OfNat(mul(Succ(m), n))),
+                            K.of_int(Int::neg_of_nat(Succ(m) * n)) ≈ -K.count(Succ(m) * n) := K.of_int_neg(OfNat(Succ(m) * n)),
                             _ ≈ -(a * b) := K.neg_congr(K.count_mul(Succ(m), n)),
                             _ ≈ -a * b := K.symm(K.neg_mul(a, b)),
                         }
@@ -269,7 +269,7 @@ namespace Ring<K: Ring> {
                     NegSucc(n) => {
                         let b := K.count(Succ(n));
                         calc {
-                            K.count(mul(Succ(m), Succ(n))) ≈ a * b := K.count_mul(Succ(m), Succ(n)),
+                            K.count(Succ(m) * Succ(n)) ≈ a * b := K.count_mul(Succ(m), Succ(n)),
                             _ ≈ -(-(a * b)) := K.symm(K.neg_neg(a * b)),
                             _ ≈ -(a * -b) := K.neg_congr(K.symm(K.mul_neg(a, b))),
                             _ ≈ -a * -b := K.symm(K.neg_mul(a, -b)),

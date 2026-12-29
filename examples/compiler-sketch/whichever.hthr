@@ -11,7 +11,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same, leb, sub };
+import std::num::nat::{ Nat::eq_bool, Nat::le_bool, sub };
 import std::data::list::list;
 
 namespace Whichever {
@@ -145,7 +145,7 @@ namespace Whichever {
         }
     }
 
-    fn apart(p, q: Place) → Bool { ! same(p.owner, q.owner) || differ(p.path)(q.path) }
+    fn apart(p, q: Place) → Bool { ! Nat::eq_bool(p.owner, q.owner) || differ(p.path)(q.path) }
 
     // The one rule. A place may be used if it is apart from all that is gone.
     fn free(gone: List<Place>, p: Place) → Bool {
@@ -208,7 +208,7 @@ namespace Whichever {
     fn before(n: ℕ, gone: List<Place>) → List<Place> {
         match gone {
             [] => [],
-            [g, .._] with (ih) => match leb(Succ(g.owner), n) {
+            [g, .._] with (ih) => match Nat::le_bool(Succ(g.owner), n) {
                 true => [g, ..ih],
                 false => ih,
             },
@@ -222,7 +222,7 @@ namespace Whichever {
             word(_, xs) => λ env _ gone => when(all_of(xs, read(env, gone)), Some(gone)),
             node(x, y) => λ env _ gone => after(gives(env, gone, x), λ gone => gives(env, gone, y)),
             call(f, xs) =>
-                λ env _ gone => when(same(xs.len(), count(f)), after(give_args(env, xs)(takes(f), gone), λ gone => when(read_args(env, gone, xs)(takes(f)), Some(gone)))),
+                λ env _ gone => when(Nat::eq_bool(xs.len(), count(f)), after(give_args(env, xs)(takes(f), gone), λ gone => when(read_args(env, gone, xs)(takes(f)), Some(gone)))),
             bind(_, _) with (first, rest) =>
                 λ env n gone => after(first(env, n, gone), λ gone => after(rest([Place::mk(n, []), ..env], Succ(n), before(n, gone)), λ gone => Some(before(n, gone)))),
             branch(x, _, _) with (yes, no) =>
@@ -248,7 +248,7 @@ namespace Whichever {
     fn out_of(gone: List<Place>, i: ℕ) → Bool {
         match gone {
             [] => false,
-            [g, .._] with (ih) => same(g.owner, i) || ih,
+            [g, .._] with (ih) => Nat::eq_bool(g.owner, i) || ih,
         }
     }
 
@@ -327,7 +327,7 @@ namespace Whichever {
     }
 
     fn set<A>(f: ℕ → A, i: ℕ, a: A) → ℕ → A {
-        λ j => match same(j, i) {
+        λ j => match Nat::eq_bool(j, i) {
             true => a,
             false => f(j),
         }
@@ -455,7 +455,7 @@ namespace Whichever {
 
     // `mine` says which of the `n` owners may be taken from.
     fn take(env: List<Place>, n: ℕ, mine: ℕ → Bool, s: State, x: ℕ) → Option<Done> {
-        after(env.get(x), λ p => when(leb(Succ(p.owner), n) && mine(p.owner), after(whole(at(p.path)(s.own(p.owner))), λ t => Some(Done::mk(t, State::mk(set(s.own, p.owner, punch(p.path)(s.own(p.owner))), s.made, s.freed))))))
+        after(env.get(x), λ p => when(Nat::le_bool(Succ(p.owner), n) && mine(p.owner), after(whole(at(p.path)(s.own(p.owner))), λ t => Some(Done::mk(t, State::mk(set(s.own, p.owner, punch(p.path)(s.own(p.owner))), s.made, s.freed))))))
     }
 
     fn look_all(env: List<Place>, s: State, xs: List<ℕ>) → Option<List<Tree>> {
@@ -565,7 +565,7 @@ namespace Whichever {
             0 => λ _ _ _ => None,
             _ + 1 with (ih) => λ f mine ts => {
                 let n := P(f).count;
-                when(same(ts.len(), n), after(run(ih, takes, body_for(P, takes, f, mine))(owners_to(n), n, mine, State::mk(λ i => keep(value(ts, i)), 0, 0)), λ d => Some(Made::mk(d.value, d.state.made, d.state.freed + held(n, mine, d.state.own)))))
+                when(Nat::eq_bool(ts.len(), n), after(run(ih, takes, body_for(P, takes, f, mine))(owners_to(n), n, mine, State::mk(λ i => keep(value(ts, i)), 0, 0)), λ d => Some(Made::mk(d.value, d.state.made, d.state.freed + held(n, mine, d.state.own)))))
             },
         }
     }
@@ -613,7 +613,7 @@ namespace Whichever {
     fn merge() → Fun {
         Fun::mk(2, Code::open(0, Code::give(1), Code::open(3, Code::give(2), Code::bind(
             Code::word(
-                λ ns => match leb(Succ(at_or(ns, 0)(0)), at_or(ns, 0)(1)) {
+                λ ns => match Nat::le_bool(Succ(at_or(ns, 0)(0)), at_or(ns, 0)(1)) {
                     true => 1,
                     false => 0,
                 },

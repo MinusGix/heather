@@ -191,7 +191,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
         new: t.get(k).is_some() = false,
     ): Table::insert(t, k, v, h).snd.count = t.count + 1 {
         have cases: (∀ found: Bool, found = false → (if found { t.count } else { t.count + 1 }) = t.count + 1) := λ found => match found {
-            true => λ no => false_elim(clash(no)),
+            true => λ no => false_elim(impossible_ft(no)),
             false => λ _ => Refl(),
         };
         cases(_, new)
@@ -438,16 +438,7 @@ namespace HashMap<K: Hash + Compare, V> {
         Key::Step {
             kept: λ _ => Unit,
             value: λ a w => if a = k { v } else { w },
-            same: λ a w _ h => {
-                rw(get_insert(m, k, v, a));
-                if eq: a = k {
-                    rw(Condition::taken(eq), Condition::taken(eq));
-                    Refl()
-                } else {
-                    rw(Condition::skipped(eq), Condition::skipped(eq));
-                    h
-                }
-            },
+            same: λ a w _ h => { rw(get_insert(m, k, v, a)); if eq: a = k { Refl() } else { h } },
         }
     }
 

@@ -311,8 +311,8 @@ namespace Bounds {
 
     theorem before(a, k, b, l: ℕ, h: a + k <= b): SpanDisjoint(Span::mk(a, k), Span::mk(b, l)) {
         λ (x: ℕ, hx: Span::mk(a, k).has(x), hy: Span::mk(b, l).has(x)) => {
-            let u := Bool::and_true_parts(leb(a, x), leb(Succ(x), a + k), hx);
-            let v := Bool::and_true_parts(leb(b, x), leb(Succ(x), b + l), hy);
+            let u := Bool::and_true_parts(Nat::le_bool(a, x), Nat::le_bool(Succ(x), a + k), hx);
+            let v := Bool::and_true_parts(Nat::le_bool(b, x), Nat::le_bool(Succ(x), b + l), hy);
             let hi := le_of_leb(Succ(x), a + k, u.right);
             let lo := le_of_leb(b, x, v.left);
             gap(a + k, b, x, h, hi, lo)
@@ -356,7 +356,7 @@ namespace Numbering {
 }
 
 namespace Nat {
-    fn space() → Space<ℕ> { Space::mk(same, λ (x: ℕ, i: ℕ) => x + i) }
+    fn space() → Space<ℕ> { Space::mk(Nat::eq_bool, λ (x: ℕ, i: ℕ) => x + i) }
 
     theorem space_laws(): SpaceLaws<ℕ>(space()) { SpaceLaws::mk(same_self, same_sound) }
 
@@ -477,10 +477,10 @@ namespace Perm {
 
     fn code() → MemPerm { MemPerm::mk(true, false, true) }
 
-    fn below(cap: ℕ) → ℕ → MemPerm { λ (i: ℕ) => leb(Succ(i), cap).select(data(), none()) }
+    fn below(cap: ℕ) → ℕ → MemPerm { λ (i: ℕ) => Nat::le_bool(Succ(i), cap).select(data(), none()) }
 
     theorem below_data(cap, i: ℕ, inside: i < cap): below(cap, i) = data() {
-        Bool::picked_true(leb(Succ(i), cap), data(), none(), leb_true(Succ(i), cap, inside))
+        Bool::picked_true(Nat::le_bool(Succ(i), cap), data(), none(), leb_true(Succ(i), cap, inside))
     }
 }
 

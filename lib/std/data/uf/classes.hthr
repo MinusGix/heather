@@ -66,9 +66,9 @@ namespace UnionFind {
         h: UFParents(s.link(a, b).parent, value),
     ): UFParents(s.parent, value) ∧ value(a) = value(b) {
         have ⟨small_a, small_b⟩ := (⟨top_a.fst, top_b.fst⟩: a < s.n ∧ b < s.n);
-        match equal: same(a, b) {
+        match equal: Nat::eq_bool(a, b) {
             true => ⟨h, cong_fn(value, same_sound(a, b, equal))⟩,
-            false => match leb(Succ(UnionFind::read(s.rank, a)), UnionFind::read(s.rank, b)) {
+            false => match Nat::le_bool(Succ(UnionFind::read(s.rank, a)), UnionFind::read(s.rank, b)) {
                 true => unattach(top_a.snd, by omega, value, h),
                 false => {
                     let ⟨all, same⟩ := unattach(top_b.snd, by omega, value, h);
@@ -103,7 +103,7 @@ namespace UnionFind {
         let good := λ (t: UnionFind) => UFRoot(t, j) → UFRoot(s, j);
         have in_a: a < s.parent.len() := { rw(parents); top_a.fst };
         have in_b: b < s.parent.len() := { rw(parents); top_b.fst };
-        (either_branch(same(a, b), good, λ _ h => h, λ no => {
+        (either_branch(Nat::eq_bool(a, b), good, λ _ h => h, λ no => {
             have apart: ¬(a = b) := by ground(no, same_reflects(a, b));
             have linked: good(s.link_distinct(a, b)) :=
                 either_branch(_, good, λ _ h => (h.fst, attach_top(in_a, apart, j, h.snd)), λ _ h => (h.fst, attach_top(in_b, λ e => apart(e), j, h.snd)));
@@ -222,8 +222,8 @@ namespace UnionFind {
             Bool::and(s.inside(a), s.inside(b)),
             λ (t: UnionFind) => UFRoot(t, j) → UFRoot(s, j),
             λ yes h => {
-                let in_a := leb_reflects(Succ(a), s.n).yes(Bool::and_true_split(yes).left);
-                let in_b := leb_reflects(Succ(b), s.n).yes(Bool::and_true_split(yes).right);
+                let in_a := leb_reflects(Succ(a), s.n).left(Bool::and_true_split(yes).left);
+                let in_b := leb_reflects(Succ(b), s.n).left(Bool::and_true_split(yes).right);
                 let first := compress_keeps(forest, in_a);
                 let second := compress_keeps(first, in_b);
                 let stays := compress_top(first, in_b);
@@ -292,7 +292,7 @@ namespace UnionFind {
         ⟨λ yes => same_sound(_, _, Bool::and_true_split(yes).right), λ one => {
             have there_a: s.inside(a) := leb_true(Succ(a), s.n, in_a);
             have there_b: s.inside(b) := leb_true(Succ(b), s.n, in_b);
-            have all: Bool::and(Bool::and(s.inside(a), s.inside(b)), same(s.find(a), s.find(b))) := {
+            have all: Bool::and(Bool::and(s.inside(a), s.inside(b)), Nat::eq_bool(s.find(a), s.find(b))) := {
                 rw(there_a, there_b, one);
                 same_self(s.find(b))
             };

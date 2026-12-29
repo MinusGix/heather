@@ -219,8 +219,8 @@ namespace Native::Owning::InHeap {
         first: t.get(at_a) = Some(word_value(a)),
         second: t.get(at_b) = Some(word_value(b)),
         { yes, out: Raw }, { Q: End },
-        on: both_(a, b) < pow(2, 64) → (u: Table<Value>) → (m2: X) → Grows(t, u) → (s2: InStep(C, K.is_, was, given, now_taken(C, wide, now, vals.size), vals.push(Value::mk(block_ty(wide), unwritten(both_(a, b)))), u, m2)) → Stayed(now, now_taken(C, wide, now, vals.size), s.who, s2.who, s.bs, s2.bs, vals.size) → Ends(D, yes, u, Q),
-        off: (u: Table<Value>) → (m2: X) → (at_: u64) → TakenVals(C, K.is_, t, u, m2, a + b, false, at_) → K.is_.Holds(m2, s.bs) → pow(2, 64) <= both_(a, b) ∨ K.No(m2, Wanted::mk(wide, both_(a, b))) → Ends(D, out, u, Q),
+        on: both_(a, b) < 2 ^ 64 → (u: Table<Value>) → (m2: X) → Grows(t, u) → (s2: InStep(C, K.is_, was, given, now_taken(C, wide, now, vals.size), vals.push(Value::mk(block_ty(wide), unwritten(both_(a, b)))), u, m2)) → Stayed(now, now_taken(C, wide, now, vals.size), s.who, s2.who, s.bs, s2.bs, vals.size) → Ends(D, yes, u, Q),
+        off: (u: Table<Value>) → (m2: X) → (at_: u64) → TakenVals(C, K.is_, t, u, m2, a + b, false, at_) → K.is_.Holds(m2, s.bs) → 2 ^ 64 <= both_(a, b) ∨ K.No(m2, Wanted::mk(wide, both_(a, b))) → Ends(D, out, u, Q),
     ):
         Ends(D, Raw::set(sum_, [at_a, at_b], call_then(take_routine(C, wide), heap_and(C, now, [at_a, at_b]), [Ty::bit, w64_, ..C.moving], Raw::branch(now.size + 1, yes, out))), t, Q)
     {

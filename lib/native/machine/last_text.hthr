@@ -250,7 +250,7 @@ namespace LastText {
     struct Given(own: Rights, v: View, most: ℕ, texts: List<List<Byte>>) {
         all: Native::AllOnStack(v.mem, v.gpr.rsp, most, texts),
         reads: own.Reads(Range::mk(v.gpr.rsp, most)),
-        low: v.gpr.rsp.to_nat() + most <= pow(2, 47),
+        low: v.gpr.rsp.to_nat() + most <= 2 ^ 47,
     }
 
     // `k` texts are left, and the others end within `size` bytes.
@@ -335,8 +335,8 @@ namespace LastText {
         { own: Rights }, { base: Linear },
         pr: Program(own, base, code),
         v: View, size, end: ℕ, n: Bits(64), f: Flags,
-        small: v.gpr.rsp.to_nat() + size < pow(2, 64),
-        small': v.gpr.rsp.to_nat() + end < pow(2, 64),
+        small: v.gpr.rsp.to_nat() + size < 2 ^ 64,
+        small': v.gpr.rsp.to_nat() + end < 2 ^ 64,
     ):
         Eventually(own, Larger(v, base, size, end, v.gpr.rsp + bv(end, 64), n), sight(v, base, 23, v.gpr.rsp + bv(end, 64), bv(0, 64), v.gpr.rsp + bv(size, 64), n, f))
     {
@@ -375,9 +375,9 @@ namespace LastText {
         some_left(k, λ zero => impossible_ft(Eq::trans(h, map_eq(λ (x: Bits(64)) => beq(x, bv(0, 64)), _, _, one_fewer(k).trans(zero)).trans(Compare::same_zero(64)))))
     }
 
-    theorem no_more(k: ℕ, few: Succ(k) < pow(2, 64), h: beq(fewer(k), bv(0, 64))): k = 0 {
+    theorem no_more(k: ℕ, few: Succ(k) < 2 ^ 64, h: beq(fewer(k), bv(0, 64))): k = 0 {
         have same: fewer(k).to_nat() = Bits::toNat(bv(0, 64)) := same_sound(_, _, h);
-        have low: k < pow(2, 64) := by omega;
+        have low: k < 2 ^ 64 := by omega;
         Eq::trans(BitVec::to_nat_of_nat(64, k, low), map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, one_fewer(k).symm).trans(same))
     }
 
@@ -386,7 +386,7 @@ namespace LastText {
         { own: Rights }, { base: Linear },
         pr: Program(own, base, code),
         v: View, a, e: Bits(64), k: ℕ, f: Flags,
-        few: Succ(k) < pow(2, 64),
+        few: Succ(k) < 2 ^ 64,
     ):
         Eventually(own, λ w => Sigma(λ (f: Flags) => (k = 0 ∧ w = sight(v, base, 36, a, bv(0, 64), e, bv(k, 64), f)) ∨ (0 < k ∧ w = sight(v, base, 11, a, bv(0, 64), e, bv(k, 64), f))), sight(v, base, 31, a, bv(0, 64), e, bv(Succ(k), 64), f))
     {
@@ -416,7 +416,7 @@ namespace LastText {
         have low := g.low;
         have small := g.all.small;
         have inside: end <= most := one.ends;
-        have count: Succ(i) < pow(2, 64) := by omega;
+        have count: Succ(i) < 2 ^ 64 := by omega;
         have reads: own.Reads(Range::mk(sp + bv(one.off, 64), Succ(t.length()))) :=
             λ a at => g.reads(a, Range::part(sp, most, one.off, Succ(t.length()), inside, a, at));
         Eventually::then(loads(pr, v, most, texts, g, i, few, t, r.found, a, e, f), λ w h => Eventually::along(h.snd, Eventually::then(along_text(pr, v, e, n, sp + bv(one.off, 64), h.fst, t, one.text, reads), λ w h => {

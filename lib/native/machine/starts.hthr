@@ -28,8 +28,8 @@ namespace Native {
 
     // `end` is where the jump ends. One that goes back has a distance below zero.
     fn round_of(by_: Bits(64), end: ℕ, rest: List<Span_>) → List<Span_> {
-        let back := pow(2, 64) - BitVec::to_nat(by_);
-        way(leb(back, end), [Span_::mk(end - back, end), ..rest], rest)
+        let back := 2 ^ 64 - BitVec::to_nat(by_);
+        way(Nat::le_bool(back, end), [Span_::mk(end - back, end), ..rest], rest)
     }
 
     // One for each jump back. So a loop with two of them, at the ends of two arms, has two.
@@ -54,7 +54,7 @@ namespace Native {
     fn short_ones(rs: List<Span_>) → List<Span_> {
         match rs {
             [] => [],
-            [r, .._] with (rest) => way(leb(r.to, r.from + line_size), [r, ..rest], rest),
+            [r, .._] with (rest) => way(Nat::le_bool(r.to, r.from + line_size), [r, ..rest], rest),
         }
     }
 
@@ -63,7 +63,7 @@ namespace Native {
         match rs {
             [] => 0,
             [r, .._] with (rest) =>
-                way(leb(mod(n + r.from, line_size) + (r.to - r.from), line_size), rest, Succ(rest)),
+                way(Nat::le_bool((n + r.from) % line_size + (r.to - r.from), line_size), rest, Succ(rest)),
         }
     }
 
@@ -73,7 +73,7 @@ namespace Native {
             0 => λ _ best => best,
             n + 1 with (more) => λ least best => {
                 let cut := cut_by(rs, n);
-                way(same(cut, least), more(least, [n, ..best]), way(leb(cut, least), more(cut, [n]), more(least, best)))
+                way(Nat::eq_bool(cut, least), more(least, [n, ..best]), way(Nat::le_bool(cut, least), more(cut, [n]), more(least, best)))
             },
         }
     }
@@ -90,14 +90,14 @@ namespace Native {
         match goods {
             [] => line_size,
             [n, .._] with (rest) => {
-                let here := mod(n + (line_size - mod(at_, line_size)), line_size);
-                way(leb(here, rest), here, rest)
+                let here := (n + (line_size - at_ % line_size)) % line_size;
+                way(Nat::le_bool(here, rest), here, rest)
             },
         }
     }
 
     // How many bytes to leave out at `at_`, so that the routine starts at one of these places.
-    fn bytes_until(goods: List<ℕ>, at_: ℕ) → ℕ { mod(nearest(goods, at_), line_size) }
+    fn bytes_until(goods: List<ℕ>, at_: ℕ) → ℕ { nearest(goods, at_) % line_size }
 
     // *Example:* the loop of `sum` goes from 19 to 38. After 30 other bytes it would be in two lines, and 15 more
     // bring it to the start of the next one.

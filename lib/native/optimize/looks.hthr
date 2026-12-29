@@ -175,14 +175,14 @@ namespace Native::Optimize {
     fn looks_at(k: ℕ, ls: List<Look>) → List<Seen> {
         match ls {
             [] => [],
-            [l, .._] with (ih) => one_of(same(l.n, k), [Seen::below(k, l.s), ..ih], ih),
+            [l, .._] with (ih) => one_of(Nat::eq_bool(l.n, k), [Seen::below(k, l.s), ..ih], ih),
         }
     }
 
     fn looks_before(k: ℕ, ls: List<Look>) → List<Look> {
         match ls {
             [] => [],
-            [l, .._] with (ih) => one_of(same(l.n, k), ih, [Look::mk(l.n, Seen::below(k, l.s)), ..ih]),
+            [l, .._] with (ih) => one_of(Nat::eq_bool(l.n, k), ih, [Look::mk(l.n, Seen::below(k, l.s)), ..ih]),
         }
     }
 
@@ -216,7 +216,7 @@ namespace Native::Optimize {
                 let P :=
                     λ (xs: List<Look>, ss: List<Seen>) => Looks(to, old, new, xs) → ServesAll(old, new, m, w, ss) → Looks(to.push(m), g, new, [l, ..ls]);
                 let s := Seen::below(old.size, l.s);
-                let go: (b: Bool) → same(l.n, old.size) = b → P(one_of(b, looks_before(old.size, ls), [Look::mk(l.n, s), ..looks_before(old.size, ls)]), one_of(b, [s, ..looks_at(old.size, ls)], looks_at(old.size, ls))) := λ b => match b {
+                let go: (b: Bool) → Nat::eq_bool(l.n, old.size) = b → P(one_of(b, looks_before(old.size, ls), [Look::mk(l.n, s), ..looks_before(old.size, ls)]), one_of(b, [s, ..looks_at(old.size, ls)], looks_at(old.size, ls))) := λ b => match b {
                     true => λ q a c => (
                         λ x i => {
                             let e := same_sound(l.n, old.size, q);
@@ -236,7 +236,7 @@ namespace Native::Optimize {
                                 carry(λ (n: ℕ) => Serves(new, n, Sees(l.s, g), x), _, _, number_older(to, m, l.n, carry(λ (k: ℕ) => l.n < k, _, _, size, low)), r)
                             },
                             last(e) =>
-                                impossible_ft(Eq::trans(q, cong_fn(same(l.n), e.symm).trans(same_self(l.n)))),
+                                impossible_ft(Eq::trans(q, cong_fn(Nat::eq_bool(l.n), e.symm).trans(same_self(l.n)))),
                         },
                         ih(a.snd, c),
                     ),
@@ -470,7 +470,7 @@ namespace Native::Optimize {
                     let us: Vals(takes(Op::size(w))) := (r.witness, ());
                     let same_: compute(Op::size(w))(us) = compute(Op::size(w))(vs) :=
                         cong_fn(λ (n: ℕ) => BitVec::of_nat(n, n := 64), r.proof.snd.fst);
-                    ⟨us, AsGood::mk((r.proof.fst, ()), carry(λ (n: ℕ) => n < pow(2, 64), _, _, r.proof.snd.fst, fine), carry(λ (x: BitVec(64)) => NearAll(index, g, x, compute(Op::size(w))(vs), ss), _, _, same_, near_all_same(index, g, _, ss)))⟩
+                    ⟨us, AsGood::mk((r.proof.fst, ()), carry(λ (n: ℕ) => n < 2 ^ 64, _, _, r.proof.snd.fst, fine), carry(λ (x: BitVec(64)) => NearAll(index, g, x, compute(Op::size(w))(vs), ss), _, _, same_, near_all_same(index, g, _, ss)))⟩
                 },
                 _ => λ a _ => all_asked(Op::size(w), _, ss, to, g, h, vs, held, fine, a),
             },

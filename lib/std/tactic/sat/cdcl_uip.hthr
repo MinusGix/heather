@@ -31,7 +31,7 @@ namespace CDUip {
     fn highest(xs: List<ℕ>, levels: NatMap<ℕ>, best: ℕ) → ℕ {
         match xs generalizing (best) {
             [] => best,
-            [l, ..t] with (ih) => ih(Bool::select(leb(lit_level(levels, l), lit_level(levels, best)), best, l)),
+            [l, ..t] with (ih) => ih(if lit_level(levels, l) <= lit_level(levels, best) { best } else { l }),
         }
     }
 
@@ -40,7 +40,7 @@ namespace CDUip {
             [] => [],
             [l, ..t] => {
                 let x := highest(t, levels, l);
-                [x, ..xs.filter(λ (a: ℕ) => Bool::not(same(a, x)))]
+                [x, ..xs.filter(λ (a: ℕ) => Bool::not(Nat::eq_bool(a, x)))]
             },
         }
     }
@@ -54,20 +54,20 @@ namespace CDUip {
     }
 
     fn width(c: List<ℕ>, levels: NatMap<ℕ>, lvl: ℕ) → ℕ {
-        c.filter(λ (l: ℕ) => same(lit_level(levels, l), lvl)).len()
+        c.filter(λ (l: ℕ) => Nat::eq_bool(lit_level(levels, l), lvl)).len()
     }
 
     fn resolve_cut(q: CDCut, point: CDPoint, w: CDWatch) → Option<CDCut> {
         let pivot := cd_flip(point.lit);
-        match q.lits.find(same(pivot)).is_some() {
+        match q.lits.find(Nat::eq_bool(pivot)).is_some() {
             false => Some(q),
             true => match w.rows(point.reason) {
                 None => None,
-                Some(r) => match r.lits.find(same(point.lit)).is_some() {
+                Some(r) => match r.lits.find(Nat::eq_bool(point.lit)).is_some() {
                     false => None,
                     true => {
-                        let left := q.lits.filter(λ (l: ℕ) => Bool::not(same(l, pivot)));
-                        let right := r.lits.filter(λ (l: ℕ) => Bool::not(same(l, point.lit)));
+                        let left := q.lits.filter(λ (l: ℕ) => Bool::not(Nat::eq_bool(l, pivot)));
+                        let right := r.lits.filter(λ (l: ℕ) => Bool::not(Nat::eq_bool(l, point.lit)));
                         Some(CDCut::mk(cd_unique(left ++ right, vacant<Bool>), [point.reason, ..q.hints]))
                     },
                 },
@@ -80,7 +80,7 @@ namespace CDUip {
     fn cut(trail: List<CDPoint>, w: CDWatch, levels: NatMap<ℕ>, depth: ℕ, q: CDCut) → Option<CDCut> {
         match trail generalizing (q) {
             [] => Some(q),
-            [p, ..t] with (ih) => match Bool::and(Bool::not(same(depth, 0)), same(width(q.lits, levels, depth), 1)) {
+            [p, ..t] with (ih) => match Bool::and(Bool::not(Nat::eq_bool(depth, 0)), Nat::eq_bool(width(q.lits, levels, depth), 1)) {
                 true => Some(q),
                 false => match resolve_cut(q, p, w) {
                     None => None,
@@ -103,7 +103,7 @@ namespace CDUip {
             [l, ..t] => {
                 let rest := prefer(t, levels);
                 let tgt := target(rest, levels);
-                Bool::select(Bool::and(same(lit_level(levels, l), depth), leb(1 + tgt, depth)), CDAsserting(CDUip::mk(l, rest, tgt, q.hints)), CDBadCut)
+                Bool::select(Bool::and(Nat::eq_bool(lit_level(levels, l), depth), Nat::le_bool(1 + tgt, depth)), CDAsserting(CDUip::mk(l, rest, tgt, q.hints)), CDBadCut)
             },
         }
     }

@@ -151,7 +151,7 @@ namespace Sem {
 
     fn anyBoolIf(matters: Bool) → Sem(Bool) { if matters { anyBool } else { pure(false) } }
 
-    fn anyBits(n: ℕ) → Sem(Bits(n)) { pure(Bits::ofNat(n, (<- anyUpTo(pow(2, n) - 1)))) }
+    fn anyBits(n: ℕ) → Sem(Bits(n)) { pure(Bits::ofNat(n, (<- anyUpTo(2 ^ n - 1)))) }
 
     fn anyOf<α>(first: α, rest: List<α>) → Sem(α) { pure(rest.getD((<- anyUpTo(rest.length())), first)) }
 

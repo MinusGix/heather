@@ -28,15 +28,15 @@ namespace Lanes {
 
     theorem empty_below(i: ℕ, h: i < 0): Empty { by omega }
 
-    theorem none_there({ C: Sort }, i, w: ℕ, h: Lt(i, w * 0)): C {
-        false_elim(empty_below(i, eq_subst_r(λ (t: ℕ) => Lt(i, t), nothing(w), h)))
+    theorem none_there({ C: Sort }, i, w: ℕ, h: i < w * 0): C {
+        false_elim(empty_below(i, eq_subst_r(λ (t: ℕ) => i < t, nothing(w), h)))
     }
 
     // The first `s` lanes of `y` are those of `x`.
-    fn Begun({ n: ℕ }, w, s: ℕ, x, y: Bits(n)) → Sort { (i: ℕ) → Lt(i, w * s) → Lt(i, n) → y.bit(i) = x.bit(i) }
+    fn Begun({ n: ℕ }, w, s: ℕ, x, y: Bits(n)) → Sort { (i: ℕ) → (i < w * s) → (i < n) → y.bit(i) = x.bit(i) }
 
-    theorem next_lane(w, s, i, j: ℕ, e: w * s + j = i, h: Lt(i, w * Succ(s))): Lt(j, w) {
-        apart(w * s, j, i, w, e, eq_subst_r(λ (t: ℕ) => Lt(i, t), mul_succ(w, s).trans(add_comm(w, w * s)), h))
+    theorem next_lane(w, s, i, j: ℕ, e: w * s + j = i, h: i < w * Succ(s)): j < w {
+        apart(w * s, j, i, w, e, eq_subst_r(λ (t: ℕ) => i < t, mul_succ(w, s).trans(add_comm(w, w * s)), h))
     }
 
     theorem begun_next(
@@ -48,9 +48,9 @@ namespace Lanes {
             Inr(past) => {
                 let j := i - (w * s);
                 have e: w * s + j = i := split_at(w * s, i, past);
-                have small: Lt(j, w) := next_lane(w, s, i, j, e, below);
+                have small: j < w := next_lane(w, s, i, j, e, below);
                 have there: y.splice(w * s, x.lane(w, s)).bit(w * s + j) = x.bit(w * s + j) :=
-                    Bits::splice_in(y, w * s, x.lane(w, s), j, small, eq_subst_r(λ (t: ℕ) => Lt(t, n), e, in')).trans(Bits::slice_bit(x, w * s, w, j, small));
+                    Bits::splice_in(y, w * s, x.lane(w, s), j, small, eq_subst_r(λ (t: ℕ) => t < n, e, in')).trans(Bits::slice_bit(x, w * s, w, j, small));
                 eq_subst_r(λ (t: ℕ) => y.splice(w * s, x.lane(w, s)).bit(t) = x.bit(t), e, there)
             },
         }
@@ -70,7 +70,7 @@ namespace Lanes {
     theorem all({ n: ℕ }, w, k: ℕ, whole: w * k = n, old, x: Bits(n)):
         setLanes(old, List::map(List::range(k), λ i => (i, x.lane(w, i)))) = x
     {
-        BitVec::ext_bit_at(λ i h => begun_all(w, k, 0, x, old, λ i none _ => none_there(i, w, none), i, eq_subst_r(λ (t: ℕ) => Lt(i, w * t), from_zero(k), eq_subst_r(λ (t: ℕ) => Lt(i, t), whole, h)), h))
+        BitVec::ext_bit_at(λ i h => begun_all(w, k, 0, x, old, λ i none _ => none_there(i, w, none), i, eq_subst_r(λ (t: ℕ) => i < w * t, from_zero(k), eq_subst_r(λ (t: ℕ) => i < t, whole, h)), h))
     }
 
     // The lanes of a vector register make up the register.

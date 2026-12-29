@@ -720,7 +720,7 @@ priv theorem see_right(
     if yes: inside(b, n, h.long) {
         cong_fn(f, Eq::trans(Space::part_is(h.space, b, n), Eq::trans(List::part_part(h.space.words, b.to_nat(), n.to_nat(), ws.len(), less), cong_fn(λ (ys: List<u64>) => ys.take(n.to_nat()), t.words))))
     } else {
-        false_elim(clash(yes.trans(fits)))
+        false_elim(impossible_ft(yes.trans(fits)))
     }
 }
 
@@ -810,7 +810,7 @@ priv theorem same_with(
     same_: ∀ c: ℕ, as_(c) = bs(c),
     c: ℕ,
 ): (as_.with (b, now))(c) = (bs.with (b, now))(c) {
-    cong_fn(λ (o: Option<List<u64>>) => if same(c, b) { now } else { o }, same_(c))
+    cong_fn(λ (o: Option<List<u64>>) => if c = b { now } else { o }, same_(c))
 }
 
 // Whoever has a block has pieces.

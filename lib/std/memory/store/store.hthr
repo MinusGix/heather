@@ -34,7 +34,7 @@ struct Good<S>(H: Heap<S>, s0, heap: S, block: ℕ, q, count: u64) {
     here: H.block(heap, block) = Some(words),
     // Its block was free at the start, and all the others are as they were.
     free: H.block(s0, block) = None,
-    others: ∀ c: ℕ, same(c, block) = false → H.block(heap, c) = H.block(s0, c),
+    others: ∀ c: ℕ, Nat::eq_bool(c, block) = false → H.block(heap, c) = H.block(s0, c),
     size: q.to_nat() = power(level),
     some: 0 < q.to_nat(),
     fits: Fits(q),

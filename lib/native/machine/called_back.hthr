@@ -178,7 +178,7 @@ namespace Native {
 
     // ## Memory across the call
 
-    fn has_byte(r: Range, a: Linear) → Bool { leb(Succ(Bits::toNat(a.sub(r.start))), r.size) }
+    fn has_byte(r: Range, a: Linear) → Bool { Nat::le_bool(Succ(Bits::toNat(a.sub(r.start))), r.size) }
 
     // The caller's memory afterwards. What lies in its own part of the stack isn't
     // the program's, and counts as unchanged.
@@ -261,7 +261,7 @@ namespace Native {
         p: o = 8 * (u + j) + i,
         le: k <= j,
         room: Succ(n) <= u,
-        h: o < 8 * (sub(u, Succ(n)) + (Succ(n) + k)),
+        h: o < 8 * (u - Succ(n) + (Succ(n) + k)),
     ): Empty {
         by omega
     }
@@ -283,7 +283,7 @@ namespace Native {
     // The registers are as the callee left them. The first `k` slots had its arguments, and
     // have anything now. The others are as before the call.
     fn resumed({ own: Rights }, f: Frame(own), k: ℕ, s, t: Mach, now: Bytewise, m: Memory) → Mach {
-        Mach::mk(λ p => way(is_reg(p), t.at(p), way(leb(first_wide, p), t.at(p), way(leb(15 + k, p), s.at(p), now.word(64, 8, slot_at(f, sub(p, 15)))))), m)
+        Mach::mk(λ p => way(is_reg(p), t.at(p), way(Nat::le_bool(first_wide, p), t.at(p), way(Nat::le_bool(15 + k, p), s.at(p), now.word(64, 8, slot_at(f, p - 15))))), m)
     }
 
     theorem resumed_reg(
@@ -351,7 +351,7 @@ namespace Native {
     theorem found_at(p: ℕ, ps: List<ℕ>, h: within(p, ps)): FoundAt(p, ps) {
         match ps {
             [] => impossible_ft(h),
-            [q, ..ps] with (ih) => match bool_dec(same(q, p)) {
+            [q, ..ps] with (ih) => match bool_dec(Nat::eq_bool(q, p)) {
                 Inl(e) => FoundAt::mk(0, zero_below(ps.len()), same_sound(q, p, e)),
                 Inr(e) => {
                     let r := ih(map_eq(λ (b: Bool) => way(b, true, within(p, ps)), _, _, e).symm.trans(h));
@@ -395,7 +395,7 @@ namespace Native {
 
     theorem first_room(n, b, u: ℕ, h: Succ(n) + b <= u): Succ(n) <= u { by omega }
 
-    theorem rest_room(n, b, u: ℕ, h: Succ(n) + b <= u): b <= sub(u, Succ(n)) { by omega }
+    theorem rest_room(n, b, u: ℕ, h: Succ(n) + b <= u): b <= u - Succ(n) { by omega }
 
     theorem call_goes(base: Linear, here, k, to: ℕ):
         past_lines(after_bytes(after_bytes(base, here), k), [call_line(from_to(here + k, 5, to))]) + from_to(here + k, 5, to) = after_bytes(base, to)
@@ -414,7 +414,7 @@ namespace Native {
     theorem far_push(
         o, u, n, j, i, i': ℕ,
         p: o = 8 * (u + j) + i,
-        q: o = 8 * (sub(u, Succ(n)) + n) + i',
+        q: o = 8 * (u - Succ(n) + n) + i',
         small: i' < 8,
         room: Succ(n) <= u,
     ): Empty {
@@ -441,9 +441,9 @@ namespace Native {
 
     theorem seen_slot(n, i: ℕ): 15 + i + Succ(n) = 15 + (Succ(n) + i) { by omega }
 
-    theorem slot_small(p, k: ℕ, h: p < 15 + k, e: 15 <= p): sub(p, 15) < k { by omega }
+    theorem slot_small(p, k: ℕ, h: p < 15 + k, e: 15 <= p): p - 15 < k { by omega }
 
-    theorem slot_again(p: ℕ, e: 15 <= p): 15 + sub(p, 15) = p { by omega }
+    theorem slot_again(p: ℕ, e: 15 <= p): 15 + (p - 15) = p { by omega }
 
     theorem inner_slot(n, i, k: ℕ, h: i < k): Succ(n) + i < Succ(n) + k { by omega }
 
@@ -455,9 +455,9 @@ namespace Native {
         h: p < 15 + k,
     ): entered(inner(f, n, k, room, few), s.at, m).at(seen_inside(n, p)) = s.at(p) {
         let j := inner(f, n, k, room, few);
-        match bool_dec(leb(15, p)) {
+        match bool_dec(Nat::le_bool(15, p)) {
             Inl(q) => {
-                let i := sub(p, 15);
+                let i := p - 15;
                 have big: 15 <= p := le_of_leb(_, _, q);
                 have small: i < f.slots := lt_of_lt_of_le(_, _, _, slot_small(p, k, h, big), few);
                 have by_slot: entered(j, s.at, m).at(seen_inside(n, 15 + i)) = s.at(15 + i) :=
@@ -477,9 +477,9 @@ namespace Native {
         p: ℕ,
         h: p < 15 + k,
     ): resumed(f, k, s, t, w.mem, m).at(p) = t.at(seen_inside(n, p)) {
-        match bool_dec(leb(15, p)) {
+        match bool_dec(Nat::le_bool(15, p)) {
             Inl(q) => {
-                let i := sub(p, 15);
+                let i := p - 15;
                 have big: 15 <= p := le_of_leb(_, _, q);
                 have small: i < k := slot_small(p, k, h, big);
                 have by_slot: resumed(f, k, s, t, w.mem, m).at(15 + i) = t.at(seen_inside(n, 15 + i)) :=
@@ -609,10 +609,11 @@ namespace Native {
         p: ℕ,
         h: stays_put(v, p),
     ): resumed(f, v.over, s, t, now, m).at(p) = s.at(p) {
-        match bool_dec(leb(15, p)) {
+        match bool_dec(Nat::le_bool(15, p)) {
             Inl(q) => {
-                have put_: way(leb(first_wide, p), false, leb(15 + v.over, p)) := Eq::trans(way_true(_, _, _, q), h);
-                match bool_dec(leb(first_wide, p)) {
+                have put_: way(Nat::le_bool(first_wide, p), false, Nat::le_bool(15 + v.over, p)) :=
+                    Eq::trans(way_true(_, _, _, q), h);
+                match bool_dec(Nat::le_bool(first_wide, p)) {
                     Inl(wide) => impossible_ft(way_true(_, _, _, wide).symm.trans(put_)),
                     Inr(slot) =>
                         resumed_later(f, v.over, s, t, now, m, p, le_of_leb(_, _, way_false(_, _, _, slot).symm.trans(put_)), lt_of_not_le(p, first_wide, λ e => impossible_tf(Eq::trans(leb_true(_, _, e), slot)))),
@@ -757,7 +758,7 @@ namespace Native {
                                 );
                                 have q: Q(u) :=
                                     go.then(_, m, l, returned)(u, PlacesBack::mk(kept_places(f, v_, n, s, e, t, w.mem, m, λ p small => entered_reg(j, s.at, x_, p, small), came.kept), λ i _ => Refl(), Refl()));
-                                have slots: (∀ i < f.slots, w.mem.word(64, 8, slot_at(f, i)) = u.at(15 + i)) := λ i small => match bool_dec(leb(over, i)) {
+                                have slots: (∀ i < f.slots, w.mem.word(64, 8, slot_at(f, i)) = u.at(15 + i)) := λ i small => match bool_dec(Nat::le_bool(over, i)) {
                                     Inl(q) => {
                                         have later: over <= i := le_of_leb(_, _, q);
                                         chain(Bytewise::same_word(w.mem, v.mem, 64, 8, slot_at(f, i), λ a in_ => same_(a, λ bad => slot_apart(f, n, over, room, few, i, small, later, a, in_, bad), λ k _ _ bad => A.reads(who(nth_place(areas)(k))).snd(a, slot_inside(f, i, small, a, in_), bad), λ grows bad => A.clear(grows).frame(a, slot_inside(f, i, small, a, in_), bad))), chain(h.slots(i, small), flip(resumed_later(f, over, s, t, w.mem, m, 15 + i, more_slots_(over, i, later), slot_not_wide(i, f.slots, f.under, small, f.small)))))

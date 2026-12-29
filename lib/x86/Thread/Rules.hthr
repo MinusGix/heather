@@ -95,13 +95,13 @@ namespace Eventually {
     // Done, or at the head of the loop again with a smaller measure.
     inductive Around(Inv: ℕ → Views, Q: Views, k: ℕ, w: View) {
         left(got: Q(w)),
-        turned(j: ℕ, down: Lt(j, k), there: Inv(j)(w)),
+        turned(j: ℕ, down: j < k, there: Inv(j)(w)),
     }
 
     theorem around(
         { own: Rights }, Inv: ℕ → Views, { Q: Views }, k: ℕ, w: View,
         a: Around(Inv, Q, k, w),
-        rest: (j: ℕ) → Lt(j, k) → Inv(j)(w) → Eventually(own, Q, w),
+        rest: (j: ℕ) → (j < k) → Inv(j)(w) → Eventually(own, Q, w),
     ): Eventually(own, Q, w) {
         match a {
             left(x) => Eventually::now(w, x),
@@ -113,7 +113,7 @@ namespace Eventually {
         { own: Rights }, Inv: ℕ → Views, { Q: Views },
         turn: (k: ℕ, v: View) → Inv(k)(v) → Eventually(own, Around(Inv, Q, k), v),
         n, k: ℕ, v: View,
-        above: Lt(k, n),
+        above: k < n,
         start: Inv(k)(v),
     ): Eventually(own, Q, v) {
         match n {

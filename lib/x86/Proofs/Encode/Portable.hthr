@@ -822,8 +822,8 @@ namespace Somewhere {
         base: Dialect, g: Feature,
         same: base.cpu.avx10Version() = fuller(base, g).cpu.avx10Version(),
     ): Dialect::Extends(fuller(base, g), base) {
-        let least: Le(base.cpu.avx10Version(), fuller(base, g).cpu.avx10Version()) :=
-            Path::carry(λ (n: ℕ) => Le(base.cpu.avx10Version(), n), same, by ground());
+        let least: base.cpu.avx10Version() <= fuller(base, g).cpu.avx10Version() :=
+            Path::carry(λ (n: ℕ) => base.cpu.avx10Version() <= n, same, by ground());
         Dialect::Extends(codeSize = Refl(), vex = λ k => k, features = λ f k => fuller_has(beq(f, g), base.cpu.has(f), k), avx10 = least, apx = λ k => k)
     }
 

@@ -4,7 +4,7 @@ import std::core;
 import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ div, mod, mul };
+import std::num::nat::{ div, mod };
 import std::data::bitvec::core;
 import std::data::list::list;
 import std::data::list::words;
@@ -61,12 +61,12 @@ namespace Native {
         eq_subst_r(λ (k: Bits(64)) => k <= Owning::InHeap::last_in(w), Owning::InHeap::where_item(w, i).right, Owning::InHeap::number_is(w, i.to_nat(), 0).left)
     }
 
-    theorem few_per(w: Width, k: ℕ, low: k < Owning::InHeap::per(w)): k < pow(2, 64) {
-        have few: Owning::InHeap::per(w) <= pow(2, 64) := match w {
-            w8 => le_of_leb(8, pow(2, 64), Refl()),
-            w16 => le_of_leb(4, pow(2, 64), Refl()),
-            w32 => le_of_leb(2, pow(2, 64), Refl()),
-            w64 => le_of_leb(1, pow(2, 64), Refl()),
+    theorem few_per(w: Width, k: ℕ, low: k < Owning::InHeap::per(w)): k < 2 ^ 64 {
+        have few: Owning::InHeap::per(w) <= 2 ^ 64 := match w {
+            w8 => le_of_leb(8, 2 ^ 64, Refl()),
+            w16 => le_of_leb(4, 2 ^ 64, Refl()),
+            w32 => le_of_leb(2, 2 ^ 64, Refl()),
+            w64 => le_of_leb(1, 2 ^ 64, Refl()),
         };
         lt_of_lt_of_le(_, _, _, low, few)
     }
@@ -80,7 +80,7 @@ namespace Native {
     {
         let n := Owning::InHeap::per(w);
         have ⟨word_, rest_⟩ := Owning::InHeap::where_item(w, i);
-        have number: number_in_word(w, i) = mod(i.to_nat(), n) :=
+        have number: number_in_word(w, i) = i.to_nat() % n :=
             map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, rest_).trans(BitVec::to_nat_of_nat(64, _, few_per(w, _, mod_lt(i.to_nat(), n, some_per(w)))));
         have whole: i.to_nat() = word_of_item(w, i) * n + number_in_word(w, i) :=
             div_mul_add_mod(i.to_nat(), n).symm.trans(cong_args(λ (q: ℕ) (k: ℕ) => q * n + k, word_.symm, number.symm));
@@ -121,7 +121,7 @@ namespace Native {
         let m' := m.write(bytes_of(w), element(w, p, i.to_nat()).start, x);
         let y := Owning::InHeap::with_item(w, word_at(ws, q), in_its_word(w, i), x);
         have long: ws.replace(q, y).len() = ws.len() := length_replace(ws, q, y);
-        Lies::mk(eq_subst_l(λ (n: ℕ) => 8 * n < pow(2, 64), long.symm, h.small), λ j low => h.inside(j, eq_subst_l(λ (n: ℕ) => j < n, long, low)), λ j low => {
+        Lies::mk(eq_subst_l(λ (n: ℕ) => 8 * n < 2 ^ 64, long.symm, h.small), λ j low => h.inside(j, eq_subst_l(λ (n: ℕ) => j < n, long, low)), λ j low => {
             have low: j < ws.len() := eq_subst_l(λ (n: ℕ) => j < n, long, low);
             match eq_dec(j, q) {
                 Inl(e) => {

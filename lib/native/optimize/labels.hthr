@@ -341,7 +341,7 @@ namespace Native::Optimize {
             None => None,
             Some(x) => match b {
                 None => None,
-                Some(y) => one_of(same(x, y), Some(x), None),
+                Some(y) => one_of(Nat::eq_bool(x, y), Some(x), None),
             },
         }
     }
@@ -351,7 +351,7 @@ namespace Native::Optimize {
             None => (),
             Some(x) => match b {
                 None => (),
-                Some(y) => one_of_is(Perhaps(P), same(x, y), Some(x), None, i, ()),
+                Some(y) => one_of_is(Perhaps(P), Nat::eq_bool(x, y), Some(x), None, i, ()),
             },
         }
     }
@@ -362,7 +362,7 @@ namespace Native::Optimize {
             Some(x) => match b {
                 None => (),
                 Some(y) =>
-                    one_of_true(Perhaps(P), same(x, y), Some(x), None, λ q => carry(P, y, x, same_sound(x, y, q), i), ()),
+                    one_of_true(Perhaps(P), Nat::eq_bool(x, y), Some(x), None, λ q => carry(P, y, x, same_sound(x, y, q), i), ()),
             },
         }
     }

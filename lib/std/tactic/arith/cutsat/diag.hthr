@@ -277,14 +277,14 @@ namespace CutSatDiag {
     fn lookup_local_name(ls: List<SnapLocal>, id: ℕ) → Option<List<ℕ>> {
         match ls {
             [] => None,
-            [l, ..rest] with (ih) => Bool::select(same(l.id, id), Some(l.name), ih),
+            [l, ..rest] with (ih) => Bool::select(Nat::eq_bool(l.id, id), Some(l.name), ih),
         }
     }
 
     fn short_name_go(cs, cur: List<ℕ>) → List<ℕ> {
         match cs generalizing (cur) {
             [] => engine_reverse(cur),
-            [c, ..rest] with (ih) => ih(Bool::select(same(c, 58), [], [c, ..cur])),
+            [c, ..rest] with (ih) => ih(Bool::select(Nat::eq_bool(c, 58), [], [c, ..cur])),
         }
     }
 
@@ -325,7 +325,7 @@ namespace CutSatDiag {
     fn is_compound_node(s: EngineSnapInfo, i: ℕ) → Bool {
         match engine_binary(tag_of(s.headOf(i))) {
             None => false,
-            Some(_) => same(s.argsOf(i).len(), 2),
+            Some(_) => Nat::eq_bool(s.argsOf(i).len(), 2),
         }
     }
 
@@ -347,7 +347,7 @@ namespace CutSatDiag {
         }
     }
 
-    priv fn has_nat(xs: List<ℕ>, k: ℕ) → Bool { xs.find(same(k)).is_some() }
+    priv fn has_nat(xs: List<ℕ>, k: ℕ) → Bool { xs.find(Nat::eq_bool(k)).is_some() }
 
     // 16 zero/min, 17 one, 18 bv.of_nat, 19 Int.OfNat, 20 to_nat,
     // 21 to_int, 22 bv.neg, 23 int.neg, 24 all-ones/max, 25 word_of_nat.
@@ -355,11 +355,11 @@ namespace CutSatDiag {
         let short := short_name(name);
         let a := args.get(0).unwrap_or(0);
         let b := args.get(1).unwrap_or(0);
-        let one := same(args.len(), 1);
+        let one := Nat::eq_bool(args.len(), 1);
         match engine_binary(t) {
-            Some(op) => Bool::select(same(args.len(), 2), concat([arg(a), op, arg(b)]), short),
+            Some(op) => Bool::select(Nat::eq_bool(args.len(), 2), concat([arg(a), op, arg(b)]), short),
             None =>
-                Bool::select(same(t, 16), DiagText::zero(), Bool::select(same(t, 17), DiagText::one(), Bool::select(same(t, 18), Bool::select(one, Bool::select(literal(s.headOf(a)), pp(a), concat([DiagText::of_nat_open(), pp(a), DiagText::close()])), DiagText::of_nat()), Bool::select(same(t, 19), Bool::select(one, pp(a), DiagText::int_of_nat()), Bool::select(same(t, 20), Bool::select(one, arg(a) ++ DiagText::dot_nat(), DiagText::to_nat()), Bool::select(same(t, 21), Bool::select(one, arg(a) ++ DiagText::dot_int(), DiagText::to_int()), Bool::select(has_nat([22, 23], t), Bool::select(one, [45, ..arg(a)], DiagText::minus()), pp_call(short, args, pp)))))))),
+                Bool::select(Nat::eq_bool(t, 16), DiagText::zero(), Bool::select(Nat::eq_bool(t, 17), DiagText::one(), Bool::select(Nat::eq_bool(t, 18), Bool::select(one, Bool::select(literal(s.headOf(a)), pp(a), concat([DiagText::of_nat_open(), pp(a), DiagText::close()])), DiagText::of_nat()), Bool::select(Nat::eq_bool(t, 19), Bool::select(one, pp(a), DiagText::int_of_nat()), Bool::select(Nat::eq_bool(t, 20), Bool::select(one, arg(a) ++ DiagText::dot_nat(), DiagText::to_nat()), Bool::select(Nat::eq_bool(t, 21), Bool::select(one, arg(a) ++ DiagText::dot_int(), DiagText::to_int()), Bool::select(has_nat([22, 23], t), Bool::select(one, [45, ..arg(a)], DiagText::minus()), pp_call(short, args, pp)))))))),
         }
     }
 
@@ -394,7 +394,7 @@ namespace CutSatDiag {
             Some(i) => {
                 let t := tag_of(s.headOf(i));
                 let args := s.argsOf(i);
-                Bool::or(has_nat([16, 17, 24], t), Bool::and(same(t, 18), Bool::and(same(args.len(), 1), literal(s.headOf(args.get(0).unwrap_or(0))))))
+                Bool::or(has_nat([16, 17, 24], t), Bool::and(Nat::eq_bool(t, 18), Bool::and(Nat::eq_bool(args.len(), 1), literal(s.headOf(args.get(0).unwrap_or(0))))))
             },
         }
     }
@@ -514,7 +514,7 @@ namespace CutSatDiag {
     fn single_var_in(vars, ids: List<ℕ>) → Bool {
         match vars {
             [] => false,
-            [v, ..rest] => Bool::and(same(rest.len(), 0), has_nat(ids, v)),
+            [v, ..rest] => Bool::and(Nat::eq_bool(rest.len(), 0), has_nat(ids, v)),
         }
     }
 
@@ -561,7 +561,7 @@ namespace CutSatDiag {
                 None => ih(1 + i),
                 Some(_) => match eval_model_lookup(m, i) {
                     NegSucc(_) => false,
-                    OfNat(n) => Bool::and(leb(1 + n, pow_two(a.width)), ih(1 + i)),
+                    OfNat(n) => Bool::and(Nat::le_bool(1 + n, pow_two(a.width)), ih(1 + i)),
                 },
             },
         }

@@ -27,7 +27,7 @@ struct Arena(all: u64) {
     room: all.to_nat() <= words.len(),
     low: next <= all,
     // More than any machine has. So a size in words can be doubled.
-    small: all.to_nat() < pow(2, 63),
+    small: all.to_nat() < 2 ^ 63,
 }
 
 // Also a block of no words has a place of its own.
@@ -38,7 +38,7 @@ theorem still_low({ next, n, all: u64 }, low: next <= all, fits: n <= all - next
 theorem in_arena({ k, all: u64 }, { n: ℕ }, low: k < all, room: all.to_nat() <= n): k.to_nat() < n { by omega }
 
 namespace Arena({ all: u64 }) {
-    fn new(words: List<u64>, room: all.to_nat() <= words.len(), small: all.to_nat() < pow(2, 63)) → Arena(all) {
+    fn new(words: List<u64>, room: all.to_nat() <= words.len(), small: all.to_nat() < 2 ^ 63) → Arena(all) {
         Arena::mk(words, 0, room, by omega, small)
     }
 
@@ -373,7 +373,7 @@ fn Arena::begins(
     { all: u64 },
     words: List<u64>,
     room: all.to_nat() <= words.len(),
-    small: all.to_nat() < pow(2, 63),
+    small: all.to_nat() < 2 ^ 63,
 ) → Arena::Now(all, Arena::new(words, room, small), [], Arena::new(words, room, small), λ _ => None) {
     Arena::Now::mk(Refl(), Rows::mk(λ _ _ no => Option::none_ne_some(no), λ _ _ _ _ no => Option::none_ne_some(no)))
 }

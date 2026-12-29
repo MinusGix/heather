@@ -68,7 +68,7 @@ namespace Bits {
 
     // The word whose `w`-bit elements are `xs`, lowest first.
     fn ofList(n: ℕ, { w: ℕ }, xs: List<Bits(w)>) → Bits(n) {
-        ofNat(n, List::foldr(xs, λ x v => x.to_nat() + (pow(2, w) * v), 0))
+        ofNat(n, List::foldr(xs, λ x v => x.to_nat() + (2 ^ w * v), 0))
     }
 
     fn ofLanes(n, w: ℕ, f: ℕ → Bits(w)) → Bits(n) { ofList(n, List::map(List::range(n / w), f)) }

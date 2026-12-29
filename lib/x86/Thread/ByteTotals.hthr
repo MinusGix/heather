@@ -31,7 +31,7 @@ namespace ByteTotals {
     }
 
     theorem of_int_of_nat(n, s: ℕ): BitVec::bv_int(n, OfNat(s)) = bv(s, n) {
-        have small: BitVec::bv_int(n, OfNat(s)) = bv(s % pow(2, n), n) :=
+        have small: BitVec::bv_int(n, OfNat(s)) = bv(s % 2 ^ n, n) :=
             cong_fn(λ r => bv(r.nat_abs(), n), rest_of_nat(s, _, pow_two_pos(n)));
         small.trans(BitVec::of_nat_mod(n, s))
     }
@@ -149,7 +149,7 @@ namespace ByteTotals {
         n, j: ℕ,
         h: j < n,
         all: (8 * j) + 8 <= bytes.len(),
-        there: Lt(j, m / 64),
+        there: j < m / 64,
     ):
         group_totals(BitVec::word_add(64), 0, 8, n, bytes.map(λ v => v.resize(64))).get(j) = Some(Lanes::zipLanes(64, Packed::byteDistance(64), x, bv(0, m)).lane(64, j))
     {

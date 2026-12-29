@@ -1,6 +1,5 @@
 // Lanes of bits, as a comparison leaves them: all ones or all zeros in each lane. And whether one lane passes.
 // docs/native/vectors-in-the-source.md explains it.
-import std::num::nat::{ mul };
 import self::each;
 
 namespace Native::Spread {
@@ -66,22 +65,22 @@ namespace Native::Spread {
         i, r: ℕ,
         less: i < p,
         few: r < bytes_of(w),
-        room: mul(bytes_of(w), i) + r < 16,
-    ): byte_signs(a).bit(mul(bytes_of(w), i) + r) = f(i) {
-        Packed::signs_of(8, a, mul(bytes_of(w), i) + r, by omega, room).trans(Eq::trans(cong_fn(λ (y: Bits(8)) => y.msb(), Eq::trans(Lanes::inner(a, bits(w), 8, bytes_of(w), i, r, eight_bits(w), few), cong_fn(λ (y: Bits(bits(w))) => y.lane(8, r), h(i, less)))), filled_byte(w, f(i), r, few)))
+        room: bytes_of(w) * i + r < 16,
+    ): byte_signs(a).bit(bytes_of(w) * i + r) = f(i) {
+        Packed::signs_of(8, a, bytes_of(w) * i + r, by omega, room).trans(Eq::trans(cong_fn(λ (y: Bits(8)) => y.msb(), Eq::trans(Lanes::inner(a, bits(w), 8, bytes_of(w), i, r, eight_bits(w), few), cong_fn(λ (y: Bits(bits(w))) => y.lane(8, r), h(i, less)))), filled_byte(w, f(i), r, few)))
     }
 
     theorem still_below(k, m: ℕ, some: 0 < k, h: k + m <= 16): m + 0 < 16 { by omega }
 
-    theorem first_bit(k, i, n: ℕ, some: 0 < k, full: mul(k, n) = 16, there: i < n): mul(k, i) + 0 < 16 {
-        still_below(k, mul(k, i), some, eq_subst_r(λ (a: ℕ) => a <= 16, mul_succ(k, i), eq_subst_r(λ (b: ℕ) => mul(k, Succ(i)) <= b, full, mul_le_mono_l(k, Succ(i), n, there))))
+    theorem first_bit(k, i, n: ℕ, some: 0 < k, full: k * n = 16, there: i < n): k * i + 0 < 16 {
+        still_below(k, k * i, some, eq_subst_r(λ (a: ℕ) => a <= 16, mul_succ(k, i), eq_subst_r(λ (b: ℕ) => k * Succ(i) <= b, full, mul_le_mono_l(k, Succ(i), n, there))))
     }
 
-    theorem in_register(k, i, n, r: ℕ, h: mul(k, i) + r < mul(k, n)): i < n {
+    theorem in_register(k, i, n, r: ℕ, h: k * i + r < k * n): i < n {
         match lt_or_ge(i, n) {
             Inl(yes) => yes,
             Inr(past) => {
-                have back: mul(k, n) <= mul(k, i) := mul_le_mono_l(k, n, i, past);
+                have back: k * n <= k * i := mul_le_mono_l(k, n, i, past);
                 false_elim(by omega)
             },
         }
@@ -97,20 +96,20 @@ namespace Native::Spread {
     theorem none_full(
         w: Width, { f: ℕ → Bool }, { p: ℕ }, { a: Bits(128) },
         h: Flags(w, f, p, a),
-        full: mul(bytes_of(w), p) = 16,
+        full: bytes_of(w) * p = 16,
         none: ∀ j < p, f(j) = false,
     ): byte_signs(a) = bv(0, 64) {
         let k := bytes_of(w);
         BitVec::ext_bit_at(λ q less => Eq::trans(
             match lt_or_ge(q, 16) {
                 Inl(small) => {
-                    let i := std::num::nat::div(q, k);
-                    let r := std::num::nat::mod(q, k);
-                    have turned: mul(k, i) + r = q :=
+                    let i := q / k;
+                    let r := q % k;
+                    have turned: k * i + r = q :=
                         cong_fn(λ a => a + r, mul_comm(k, i)).trans(std::num::nat::div_mul_add_mod(q, k));
                     have few: r < k := std::num::nat::mod_lt(q, k, some_bytes(w));
                     have there: i < p := in_register(k, i, p, r, by omega);
-                    have room: mul(k, i) + r < 16 := eq_subst_l(λ (q: ℕ) => q < 16, turned, small);
+                    have room: k * i + r < 16 := eq_subst_l(λ (q: ℕ) => q < 16, turned, small);
                     cong_fn(byte_signs(a).bit(), turned.symm).trans(sign_of_lane(w, h, i, r, there, few, room).trans(none(i, there)))
                 },
                 Inr(past) => Packed::signs_none(8, a, q, less, past),
@@ -122,17 +121,17 @@ namespace Native::Spread {
     theorem one_full(
         w: Width, { f: ℕ → Bool }, { p: ℕ }, { a: Bits(128) },
         h: Flags(w, f, p, a),
-        full: mul(bytes_of(w), p) = 16,
+        full: bytes_of(w) * p = 16,
         i: ℕ,
         there: i < p,
         passes: f(i),
         zero: byte_signs(a) = bv(0, 64),
     ): Empty {
         let k := bytes_of(w);
-        have set: byte_signs(a).bit(mul(k, i) + 0) :=
+        have set: byte_signs(a).bit(k * i + 0) :=
             sign_of_lane(w, h, i, 0, there, some_bytes(w), first_bit(k, i, p, some_bytes(w), full, there)).trans(passes);
-        have clear: byte_signs(a).bit(mul(k, i) + 0) = false :=
-            cong_fn(λ (y: Bits(64)) => y.bit(mul(k, i) + 0), zero).trans(BitVec::bit_at_of_nat_zero(64, mul(k, i) + 0));
+        have clear: byte_signs(a).bit(k * i + 0) = false :=
+            cong_fn(λ (y: Bits(64)) => y.bit(k * i + 0), zero).trans(BitVec::bit_at_of_nat_zero(64, k * i + 0));
         impossible_tf(Eq::trans(set, clear))
     }
 
@@ -278,19 +277,19 @@ namespace Native::Spread {
 
     theorem in_value(
         q, more, p, j, n: ℕ,
-        whole: mul(Succ(more), p) = n,
+        whole: Succ(more) * p = n,
         less: q < Succ(more),
         small: j < p,
-    ): mul(q, p) + j < n {
-        have next: mul(Succ(q), p) <= mul(Succ(more), p) := mul_le_mono_r(p, Succ(q), Succ(more), less);
-        have one: mul(Succ(q), p) = p + mul(q, p) := Refl();
+    ): q * p + j < n {
+        have next: Succ(q) * p <= Succ(more) * p := mul_le_mono_r(p, Succ(q), Succ(more), less);
+        have one: Succ(q) * p = p + q * p := Refl();
         by omega
     }
 
-    theorem has_lanes(k, p: ℕ, full: mul(k, p) = 16): 0 < p {
+    theorem has_lanes(k, p: ℕ, full: k * p = 16): 0 < p {
         match p {
             0 => {
-                have none: mul(k, 0) = 0 := mul_zero(k);
+                have none: k * 0 = 0 := mul_zero(k);
                 false_elim(by omega)
             },
             p + 1 => { by omega },
@@ -299,14 +298,14 @@ namespace Native::Spread {
 
     theorem which_register(
         q, more, p, j, i, n: ℕ,
-        parts: mul(q, p) + j = i,
-        whole: mul(Succ(more), p) = n,
+        parts: q * p + j = i,
+        whole: Succ(more) * p = n,
         there: i < n,
     ): q < Succ(more) {
         match lt_or_ge(q, Succ(more)) {
             Inl(yes) => yes,
             Inr(past) => {
-                have back: mul(Succ(more), p) <= mul(q, p) := mul_le_mono_r(p, Succ(more), q, past);
+                have back: Succ(more) * p <= q * p := mul_le_mono_r(p, Succ(more), q, past);
                 false_elim(by omega)
             },
         }
@@ -332,22 +331,22 @@ namespace Native::Spread {
     theorem none_code_shows(
         w: Width, { n: ℕ }, { x: Lanes<Bool, n> }, a: Registers, more, p, d: ℕ, s: Mach,
         h: ShowsMasks(n, bits(w), p, Succ(more), x, a, s),
-        whole: mul(Succ(more), p) = n,
-        full: mul(bytes_of(w), p) = 16,
+        whole: Succ(more) * p = n,
+        full: bytes_of(w) * p = 16,
         room: p <= 128 / bits(w),
         low: Low(a, Succ(more), d),
     ): byte_signs(joined(a, more, d, s)).eq_bit(bv(0, 64)) = x.any().not() {
-        let F: ℕ → ℕ → Bool := λ q j => bit_in(x, mul(q, p) + j);
+        let F: ℕ → ℕ → Bool := λ q j => bit_in(x, q * p + j);
         have each_: ∀ q < Succ(more), Flags(w, F(q), p, both_at(s.at, register(a, q))) := λ q less j small => {
-            have inside: mul(q, p) + j < n := in_value(q, more, p, j, n, whole, less, small);
-            h(q, less)(j, small, inside).trans(cong_fn(Packed::filled(bits(w)), lane_is_bit(x, mul(q, p) + j, inside)))
+            have inside: q * p + j < n := in_value(q, more, p, j, n, whole, less, small);
+            h(q, less)(j, small, inside).trans(cong_fn(Packed::filled(bits(w)), lane_is_bit(x, q * p + j, inside)))
         };
         have all: Flags(w, on_top(F, more)(1)(F(0)), p, joined(a, more, d, s)) :=
             join_code_shows(w, F, a, p, Succ(more), room, more)(1, by omega, register(a, 0), d, low(0, by omega), low, F(0), s, each_(0, by omega), each_);
         match e: x.any() {
             false => {
                 have none: ∀ i: ℕ, bit_in(x, i) = false := λ i => no_bit(x, i, e);
-                cong_fn(λ (y: Bits(64)) => y.eq_bit(bv(0, 64)), none_full(w, all, full, λ j _ => on_top_empty(F, j, λ q => none(mul(q, p) + j), more)(1, F(0), none(mul(0, p) + j))))
+                cong_fn(λ (y: Bits(64)) => y.eq_bit(bv(0, 64)), none_full(w, all, full, λ j _ => on_top_empty(F, j, λ q => none(q * p + j), more)(1, F(0), none(0 * p + j))))
             },
             true => {
                 let ⟨b, m, bh⟩ := List::any_iff.mp(e);
@@ -356,9 +355,9 @@ namespace Native::Spread {
                 have there: i < n := eq_subst_r(λ (n: ℕ) => i < n, x.full, place.proof.fst);
                 have set: bit_in(x, i) := bit_of_nth(x, i, place.proof.snd).trans(bh);
                 have some: 0 < p := has_lanes(bytes_of(w), p, full);
-                let q := std::num::nat::div(i, p);
-                let j := std::num::nat::mod(i, p);
-                have parts: mul(q, p) + j = i := std::num::nat::div_mul_add_mod(i, p);
+                let q := i / p;
+                let j := i % p;
+                have parts: q * p + j = i := std::num::nat::div_mul_add_mod(i, p);
                 have small: j < p := std::num::nat::mod_lt(i, p, some);
                 have less: q < Succ(more) := which_register(q, more, p, j, i, n, parts, whole, there);
                 have passes: F(q, j) := cong_fn(bit_in(x), parts).trans(set);

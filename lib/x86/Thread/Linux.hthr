@@ -85,7 +85,7 @@ namespace Linux {
                     ∧ (word(g, start).to_nat() % 4096 = 0)
                     ∧ (0 < word(g, size).to_nat())
                     ∧ (word(g, size).to_nat() % 4096 = 0)
-                    ∧ (word(g, start).to_nat() + word(g, size).to_nat() <= pow(2, 47) - 4096),
+                    ∧ (word(g, start).to_nat() + word(g, size).to_nat() <= 2 ^ 47 - 4096),
             getfd => g.rsi = f_getfd,
             _ => Unit,
         }
@@ -95,10 +95,10 @@ namespace Linux {
     theorem Fills::fresh_not_errno(
         g: Gprs,
         meant: Fills::fresh(Gpr::rdi, Gpr::rsi).Meant(g),
-    ): g.rdi.to_nat() < pow(2, 64) - 4095 {
-        have fits: g.rdi.to_nat() + g.rsi.to_nat() <= pow(2, 47) - 4096 :=
+    ): g.rdi.to_nat() < 2 ^ 64 - 4095 {
+        have fits: g.rdi.to_nat() + g.rsi.to_nat() <= 2 ^ 47 - 4096 :=
             meant.right.right.right.right.right.right.right.right;
-        have high: pow(2, 47) - 4096 < pow(2, 64) - 4095 := le_of_leb(_, _, Refl());
+        have high: 2 ^ 47 - 4096 < 2 ^ 64 - 4095 := le_of_leb(_, _, Refl());
         by omega
     }
 

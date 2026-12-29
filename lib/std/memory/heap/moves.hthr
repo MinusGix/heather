@@ -53,7 +53,7 @@ theorem Added::whole_page(
             have closed: is_open(live, 16, b / 512) = false := no_open(count, first, live, l)(b / 512, a.page.right);
             have room: 1 <= places(live, 16, b / 512) := one_after(a.places_before);
             have open: is_open(live, 16, b / 512) = true := by rw(is_open, had, leb_true(1, _, room));
-            match clash(closed.symm.trans(open)) {}
+            impossible_ft(closed.symm.trans(open))
         },
     };
     ⟨at_zero(some, more), none, a.opened(none).room⟩
@@ -526,7 +526,7 @@ theorem hidden_less(
 ): Hidden(count, after, blocks) {
     λ q small on => if is: q = p {
         rw(is) in on;
-        match clash(off.symm.trans(on)) {}
+        impossible_ft(off.symm.trans(on))
     } else {
         h(q, small, others(q, is).symm.trans(on))
     }

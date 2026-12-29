@@ -19,12 +19,12 @@ import x86::Thread::Bytes;
 namespace Polynomial {
     // # Shifts
 
-    fn moved({ n: ℕ }, x: Bits(n), s, i: ℕ) → Bool { if s <= i { x.bit(sub(i, s)) } else { false } }
+    fn moved({ n: ℕ }, x: Bits(n), s, i: ℕ) → Bool { if s <= i { x.bit(i - s) } else { false } }
 
     theorem bit_moved({ n: ℕ }, x: Bits(n), s, i: ℕ, h: i < n): (x << s).bit(i) = moved(x, s, i) {
         if high: s <= i {
-            have split: s + (sub(i, s)) = i := by omega;
-            Eq::trans(cong_fn((x << s).bit(), split), Bits::shl_high(x, s, sub(i, s), by omega))
+            have split: s + (i - s) = i := by omega;
+            Eq::trans(cong_fn((x << s).bit(), split), Bits::shl_high(x, s, i - s, by omega))
         } else {
             Bits::shl_low(x, s, i, h, by omega)
         }
@@ -33,7 +33,7 @@ namespace Polynomial {
     theorem shift_add({ n: ℕ }, x, y: Bits(n), s: ℕ): (x ⊕ y) << s = (x << s) ⊕ (y << s) {
         BitVec::ext_bit_at(λ i h => {
             have both: moved(x ⊕ y, s, i) = moved(x, s, i).xor(moved(y, s, i)) :=
-                if high: s <= i { BitVec::bit_at_bxor(n, x, y, sub(i, s)) } else { Refl() };
+                if high: s <= i { BitVec::bit_at_bxor(n, x, y, i - s) } else { Refl() };
             bit_moved(_, s, i, h).trans(both.trans(BitVec::bit_at_bxor(n, _, _, i).trans(eq_congr(cong_fn(Bool::xor, bit_moved(x, s, i, h)), bit_moved(y, s, i, h))).symm))
         })
     }
@@ -49,13 +49,13 @@ namespace Polynomial {
         moved(x.shift_left_one(), s, i) = moved(x, Succ(s), i)
     {
         if high: s <= i {
-            have before: x.shift_left_one().bit_at(sub(i, s)) = one_lower(x, sub(i, s)) :=
-                Poly2::bit_shifted(x, sub(i, s), by omega);
+            have before: x.shift_left_one().bit_at(i - s) = one_lower(x, i - s) :=
+                Poly2::bit_shifted(x, i - s, by omega);
             if more: Succ(s) <= i {
-                have place: sub(i, s) = Succ(sub(i, Succ(s))) := by omega;
+                have place: i - s = Succ(i - Succ(s)) := by omega;
                 before.trans(cong_fn(one_lower(x), place))
             } else {
-                have place: sub(i, s) = 0 := by omega;
+                have place: i - s = 0 := by omega;
                 before.trans(cong_fn(one_lower(x), place))
             }
         } else if more: Succ(s) <= i {

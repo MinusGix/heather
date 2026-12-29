@@ -130,7 +130,7 @@ namespace Limbs {
     fn value({ n: ℕ }, ws: List<Bits(n)>) → ℕ {
         match ws {
             [] => 0,
-            [w, ..ws] => w.to_nat() + value(ws) * pow(2, n),
+            [w, ..ws] => w.to_nat() + value(ws) * 2 ^ n,
         }
     }
 
@@ -139,7 +139,7 @@ namespace Limbs {
 
     // MULX multiplies `b` by a word of memory, in this order.
     theorem times({ n: ℕ }, a, b: Bits(n)):
-        Product::low(b, a).to_nat() + Product::high(b, a).to_nat() * pow(2, n) = a.to_nat() * b.to_nat()
+        Product::low(b, a).to_nat() + Product::high(b, a).to_nat() * 2 ^ n = a.to_nat() * b.to_nat()
     {
         Product::parts(b, a).trans(mul_comm(b.to_nat(), a.to_nat()))
     }
@@ -155,18 +155,18 @@ namespace Limbs {
 
     fn over({ n: ℕ }, r, h: Bits(n), o: Bool) → Bool { Carry::flag(r, h, Carry::sum(r, h, o)) }
 
-    theorem word_is({ n: ℕ }, r, a, b, h: Bits(n), c, o: Bool, some: Lt(0, n)):
-        word(r, a, b, h, c, o).to_nat() + handed(Product::high(b, a), carry(r, a, b, h, c, o), over(r, h, o)) * pow(2, n) = r.to_nat() + a.to_nat() * b.to_nat() + handed(h, c, o)
+    theorem word_is({ n: ℕ }, r, a, b, h: Bits(n), c, o: Bool, some: 0 < n):
+        word(r, a, b, h, c, o).to_nat() + handed(Product::high(b, a), carry(r, a, b, h, c, o), over(r, h, o)) * 2 ^ n = r.to_nat() + a.to_nat() * b.to_nat() + handed(h, c, o)
     {
-        two_chains(pow(2, n), _, _, _, _, _, _, Carry::one(o), Carry::one(over(r, h, o)), Carry::one(c), Carry::one(carry(r, a, b, h, c, o)), h.to_nat(), times(a, b), Carry::adds(r, h, o, some), Carry::adds(Carry::sum(r, h, o), Product::low(b, a), c, some))
+        two_chains(2 ^ n, _, _, _, _, _, _, Carry::one(o), Carry::one(over(r, h, o)), Carry::one(c), Carry::one(carry(r, a, b, h, c, o)), h.to_nat(), times(a, b), Carry::adds(r, h, o, some), Carry::adds(Carry::sum(r, h, o), Product::low(b, a), c, some))
     }
 
     theorem word_fits(
         { n: ℕ }, r, a, b, h: Bits(n), c, o: Bool,
-        some: Lt(0, n),
-        k: handed(h, c, o) < pow(2, n),
-    ): handed(Product::high(b, a), carry(r, a, b, h, c, o), over(r, h, o)) < pow(2, n) {
-        fits(pow(2, n), _, _, _, _, _, _, word_is(r, a, b, h, c, o, some), BitVec::to_nat_lt_pow(r), BitVec::to_nat_lt_pow(a), BitVec::to_nat_lt_pow(b), k)
+        some: 0 < n,
+        k: handed(h, c, o) < 2 ^ n,
+    ): handed(Product::high(b, a), carry(r, a, b, h, c, o), over(r, h, o)) < 2 ^ n {
+        fits(2 ^ n, _, _, _, _, _, _, word_is(r, a, b, h, c, o, some), BitVec::to_nat_lt_pow(r), BitVec::to_nat_lt_pow(a), BitVec::to_nat_lt_pow(b), k)
     }
 
     // The last word takes both carries, and nothing is left over.
@@ -174,16 +174,16 @@ namespace Limbs {
 
     theorem last_is(
         { n: ℕ }, h: Bits(n), c, o: Bool,
-        some: Lt(0, n),
-        k: handed(h, c, o) < pow(2, n),
+        some: 0 < n,
+        k: handed(h, c, o) < 2 ^ n,
     ): last(h, c, o).to_nat() = handed(h, c, o) {
         let y := Carry::sum(h, bv(0, n), c);
         have none: Bits::toNat(bv(0, n)) = 0 := BitVec::to_nat_of_nat(n, 0, pow_two_pos(n));
-        have first: y.to_nat() + Carry::one(Carry::flag(h, bv(0, n), y)) * pow(2, n) = h.to_nat() + 0 + Carry::one(c) :=
-            eq_subst_r(λ (z: ℕ) => y.to_nat() + Carry::one(Carry::flag(h, bv(0, n), y)) * pow(2, n) = h.to_nat() + z + Carry::one(c), none, Carry::adds(h, bv(0, n), c, some));
-        have second: last(h, c, o).to_nat() + Carry::one(Carry::flag(y, bv(0, n), last(h, c, o))) * pow(2, n) = y.to_nat() + 0 + Carry::one(o) :=
-            eq_subst_r(λ (z: ℕ) => last(h, c, o).to_nat() + Carry::one(Carry::flag(y, bv(0, n), last(h, c, o))) * pow(2, n) = y.to_nat() + z + Carry::one(o), none, Carry::adds(y, bv(0, n), o, some));
-        no_wrap(pow(2, n), _, _, _, two_wraps(pow(2, n), _, _, _, _, _, _, _, first, second), k)
+        have first: y.to_nat() + Carry::one(Carry::flag(h, bv(0, n), y)) * 2 ^ n = h.to_nat() + 0 + Carry::one(c) :=
+            eq_subst_r(λ (z: ℕ) => y.to_nat() + Carry::one(Carry::flag(h, bv(0, n), y)) * 2 ^ n = h.to_nat() + z + Carry::one(c), none, Carry::adds(h, bv(0, n), c, some));
+        have second: last(h, c, o).to_nat() + Carry::one(Carry::flag(y, bv(0, n), last(h, c, o))) * 2 ^ n = y.to_nat() + 0 + Carry::one(o) :=
+            eq_subst_r(λ (z: ℕ) => last(h, c, o).to_nat() + Carry::one(Carry::flag(y, bv(0, n), last(h, c, o))) * 2 ^ n = y.to_nat() + z + Carry::one(o), none, Carry::adds(y, bv(0, n), o, some));
+        no_wrap(2 ^ n, _, _, _, two_wraps(2 ^ n, _, _, _, _, _, _, _, first, second), k)
     }
 
     // The words of a row above the lowest, and what is left over. Each word has its `r` and its `a`.
@@ -205,13 +205,13 @@ namespace Limbs {
 
     theorem row_is(
         { n: ℕ }, ps: List<Bits(n) × Bits(n)>, b, h: Bits(n), c, o: Bool,
-        some: Lt(0, n),
-        k: handed(h, c, o) < pow(2, n),
+        some: 0 < n,
+        k: handed(h, c, o) < 2 ^ n,
     ): value(row(ps, b, h, c, o)) = value(firsts(ps)) + value(seconds(ps)) * b.to_nat() + handed(h, c, o) {
         match ps {
             [] => plus_zero_right(last(h, c, o).to_nat()).trans(last_is(h, c, o, some, k)),
             [p, ..ps] =>
-                up(pow(2, n), _, _, _, _, b.to_nat(), _, _, _, _, word_is(p.fst, p.snd, b, h, c, o, some), row_is(ps, b, Product::high(b, p.snd), carry(p.fst, p.snd, b, h, c, o), over(p.fst, h, o), some, word_fits(p.fst, p.snd, b, h, c, o, some, k))),
+                up(2 ^ n, _, _, _, _, b.to_nat(), _, _, _, _, word_is(p.fst, p.snd, b, h, c, o, some), row_is(ps, b, Product::high(b, p.snd), carry(p.fst, p.snd, b, h, c, o), over(p.fst, h, o), some, word_fits(p.fst, p.snd, b, h, c, o, some, k))),
         }
     }
 
@@ -221,16 +221,16 @@ namespace Limbs {
         [x, ..row(ps, b, Product::high(b, a), Carry::flag(r, Product::low(b, a), x), false)]
     }
 
-    theorem whole_is({ n: ℕ }, r, a: Bits(n), ps: List<Bits(n) × Bits(n)>, b: Bits(n), some: Lt(0, n)):
+    theorem whole_is({ n: ℕ }, r, a: Bits(n), ps: List<Bits(n) × Bits(n)>, b: Bits(n), some: 0 < n):
         value(whole(r, a, ps, b)) = value([r, ..firsts(ps)]) + value([a, ..seconds(ps)]) * b.to_nat()
     {
         let x := Carry::sum(r, Product::low(b, a), false);
         let c := Carry::flag(r, Product::low(b, a), x);
-        have lowest: x.to_nat() + handed(Product::high(b, a), c, false) * pow(2, n) = r.to_nat() + a.to_nat() * b.to_nat() + 0 :=
-            two_chains(pow(2, n), _, _, _, r.to_nat(), _, _, 0, 0, 0, Carry::one(c), 0, times(a, b), nothing_yet(r.to_nat()), Carry::adds(r, Product::low(b, a), false, some));
-        have small: handed(Product::high(b, a), c, false) < pow(2, n) :=
-            fits(pow(2, n), _, _, _, _, _, 0, lowest, BitVec::to_nat_lt_pow(r), BitVec::to_nat_lt_pow(a), BitVec::to_nat_lt_pow(b), pow_two_pos(n));
-        up(pow(2, n), _, _, _, _, b.to_nat(), 0, _, _, _, lowest, row_is(ps, b, Product::high(b, a), c, false, some, small)).trans(plus_zero_right(_))
+        have lowest: x.to_nat() + handed(Product::high(b, a), c, false) * 2 ^ n = r.to_nat() + a.to_nat() * b.to_nat() + 0 :=
+            two_chains(2 ^ n, _, _, _, r.to_nat(), _, _, 0, 0, 0, Carry::one(c), 0, times(a, b), nothing_yet(r.to_nat()), Carry::adds(r, Product::low(b, a), false, some));
+        have small: handed(Product::high(b, a), c, false) < 2 ^ n :=
+            fits(2 ^ n, _, _, _, _, _, 0, lowest, BitVec::to_nat_lt_pow(r), BitVec::to_nat_lt_pow(a), BitVec::to_nat_lt_pow(b), pow_two_pos(n));
+        up(2 ^ n, _, _, _, _, b.to_nat(), 0, _, _, _, lowest, row_is(ps, b, Product::high(b, a), c, false, some, small)).trans(plus_zero_right(_))
     }
 }
 
@@ -277,7 +277,7 @@ namespace Bytewise {
         }
     }
 
-    theorem front(la: Linear, n, m: ℕ, h: Le(m, n)): Range::mk(la, m).Inside(Range::mk(la, n)) {
+    theorem front(la: Linear, n, m: ℕ, h: m <= n): Range::mk(la, m).Inside(Range::mk(la, n)) {
         λ _ x => lt_of_lt_of_le(_, m, n, x, h)
     }
 
@@ -307,20 +307,18 @@ namespace Bytewise {
 
     theorem on_eight(la: Linear): (la + bv(8, 64)) - la = bv(8, 64) { by bv_decide }
 
-    theorem eight_less(n: ℕ, h: Le(8 + n, pow(2, 64))): Le(n, 18446744073709551608) {
-        le_of_leb(n, 18446744073709551608, leb_true(8 + n, pow(2, 64), h))
+    theorem eight_less(n: ℕ, h: 8 + n <= 2 ^ 64): n <= 18446744073709551608 {
+        le_of_leb(n, 18446744073709551608, leb_true(8 + n, 2 ^ 64, h))
     }
 
-    theorem next_apart(la: Linear, n: ℕ, h: Le(8 + n, pow(2, 64))):
-        Range::mk(la + bv(8, 64), n).Apart(Range::mk(la, 8))
-    {
-        Range::apart(Range::mk(la + bv(8, 64), n), Range::mk(la, 8), eq_subst_r(λ (d: Linear) => Le(n, d.to_nat()), back_eight(la).symm, eight_less(n, h)), eq_subst_r(λ (d: Linear) => Le(8, d.to_nat()), on_eight(la).symm, le_refl(8)))
+    theorem next_apart(la: Linear, n: ℕ, h: 8 + n <= 2 ^ 64): Range::mk(la + bv(8, 64), n).Apart(Range::mk(la, 8)) {
+        Range::apart(Range::mk(la + bv(8, 64), n), Range::mk(la, 8), eq_subst_r(λ (d: Linear) => n <= d.to_nat(), back_eight(la).symm, eight_less(n, h)), eq_subst_r(λ (d: Linear) => 8 <= d.to_nat(), on_eight(la).symm, le_refl(8)))
     }
 
     // What was stored is there.
     theorem words_stored(
         m: Bytewise, la: Linear, k: ℕ, ws: List<Bits(64)>,
-        h: Le(sizeOf(ws), pow(2, 64)),
+        h: sizeOf(ws) <= 2 ^ 64,
     ): m.store(la, k, ws).words(la, k, ws.length()) = ws {
         match ws {
             [] => Refl(),
@@ -333,7 +331,7 @@ namespace Bytewise {
                     same_word(m'.store(la, 8 + k, ws), m', 64, 8, s, store_elsewhere(m', la, 8 + k, ws, Range::mk(s, 8), apart));
                 have first: m'.store(la, 8 + k, ws).word(64, 8, spot(la, k)) = w :=
                     Eq::trans(eq_subst_r(λ (t: Linear) => m'.store(la, 8 + k, ws).word(64, 8, t) = m'.word(64, 8, t), spot_is(la, k), later), word_kept(m, spot(la, k), w));
-                cong_args(λ (x: Bits(64), xs: List<Bits(64)>) => [x, ..xs], first, words_stored(m', la, 8 + k, ws, le_trans(sizeOf(ws), 8 + sizeOf(ws), pow(2, 64), le_more(sizeOf(ws)), h)))
+                cong_args(λ (x: Bits(64), xs: List<Bits(64)>) => [x, ..xs], first, words_stored(m', la, 8 + k, ws, le_trans(sizeOf(ws), 8 + sizeOf(ws), 2 ^ 64, le_more(sizeOf(ws)), h)))
             },
         }
     }

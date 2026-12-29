@@ -13,15 +13,15 @@ fn RobinHoodMap::slot_at<V>(m: RobinHoodMap<V>, i: ℕ) → Option<ℕ × V> { o
 
 fn RobinHoodMap::empty<V>(cap: ℕ) → RobinHoodMap<V> { RobinHoodMap::mk(List::replicate(cap, None<ℕ × V>)) }
 
-fn RobinHoodMap::home(cap, k: ℕ) → ℕ { mod(k, cap) }
+fn RobinHoodMap::home(cap, k: ℕ) → ℕ { k % cap }
 
-fn RobinHoodMap::slot(cap, start, step: ℕ) → ℕ { mod(start + step, cap) }
+fn RobinHoodMap::slot(cap, start, step: ℕ) → ℕ { (start + step) % cap }
 
-fn psl_dist(cap, home, idx: ℕ) → ℕ { Bool::select(leb(home, idx), sub(idx, home), sub(cap + idx, home)) }
+fn psl_dist(cap, home, idx: ℕ) → ℕ { if home <= idx { idx - home } else { (cap + idx) - home } }
 
 fn RobinHoodMap::distance(cap, key, idx: ℕ) → ℕ { psl_dist(cap, RobinHoodMap::home(cap, key), idx) }
 
-fn RobinHoodMap::next(cap, i: ℕ) → ℕ { mod(Succ(i), cap) }
+fn RobinHoodMap::next(cap, i: ℕ) → ℕ { Succ(i) % cap }
 
 fn RobinHoodMap::write<V>(m: RobinHoodMap<V>, i: ℕ, o: Option<ℕ × V>) → RobinHoodMap<V> {
     RobinHoodMap::mk(m.slots.update(i, λ _ => o))
@@ -31,7 +31,7 @@ fn RobinHoodMap::probe<V>(cap, k, i: ℕ, slot: Option<ℕ × V>, rest: Option<�
     match slot {
         None => None,
         Some(e) =>
-            Bool::select(same(k, e.fst), Some(i), Bool::select(leb(RobinHoodMap::distance(cap, k, i), RobinHoodMap::distance(cap, e.fst, i)), rest, None)),
+            (if k = e.fst { Some(i) } else { if RobinHoodMap::distance(cap, k, i) <= RobinHoodMap::distance(cap, e.fst, i) { rest } else { None } }),
     }
 }
 
@@ -59,7 +59,7 @@ fn RobinHoodMap::insert_loop<V>(m: RobinHoodMap<V>, e: ℕ × V, i, fuel: ℕ) �
         n + 1 with (ih) => match m.slot_at(i) {
             None => Some(m.write(i, Some(e))),
             Some(o) =>
-                Bool::select(same(e.fst, o.fst), Some(m.write(i, Some(e))), Bool::select(leb(RobinHoodMap::distance(m.cap(), e.fst, i), RobinHoodMap::distance(m.cap(), o.fst, i)), ih(m, e, RobinHoodMap::next(m.cap(), i)), ih(m.write(i, Some(e)), o, RobinHoodMap::next(m.cap(), i)))),
+                (if e.fst = o.fst { Some(m.write(i, Some(e))) } else { if RobinHoodMap::distance(m.cap(), e.fst, i) <= RobinHoodMap::distance(m.cap(), o.fst, i) { ih(m, e, RobinHoodMap::next(m.cap(), i)) } else { ih(m.write(i, Some(e)), o, RobinHoodMap::next(m.cap(), i)) } }),
         },
     }
 }
@@ -74,7 +74,7 @@ fn RobinHoodMap::shift<V>(m: RobinHoodMap<V>, gap, fuel: ℕ) → RobinHoodMap<V
         n + 1 with (ih) => match m.slot_at(RobinHoodMap::next(m.cap(), gap)) {
             None => m.write(gap, None),
             Some(e) =>
-                Bool::select(same(RobinHoodMap::distance(m.cap(), e.fst, RobinHoodMap::next(m.cap(), gap)), 0), m.write(gap, None), ih(m.write(gap, Some(e)), RobinHoodMap::next(m.cap(), gap))),
+                (if RobinHoodMap::distance(m.cap(), e.fst, RobinHoodMap::next(m.cap(), gap)) = 0 { m.write(gap, None) } else { ih(m.write(gap, Some(e)), RobinHoodMap::next(m.cap(), gap)) }),
         },
     }
 }
@@ -157,7 +157,7 @@ theorem RobinHoodMap::insert_empty<V>(n, k: ℕ, v: V):
             λ (s: Option<ℕ × V>) => match s {
                 None => Some(m.write(h, Some((k, v)))),
                 Some(o) =>
-                    Bool::select(same(k, o.fst), Some(m.write(h, Some((k, v)))), Bool::select(leb(RobinHoodMap::distance(m.cap(), k, h), RobinHoodMap::distance(m.cap(), o.fst, h)), m.insert_loop((k, v), RobinHoodMap::next(m.cap(), h), n), m.write(h, Some((k, v))).insert_loop(o, RobinHoodMap::next(m.cap(), h), n))),
+                    (if k = o.fst { Some(m.write(h, Some((k, v)))) } else { if RobinHoodMap::distance(m.cap(), k, h) <= RobinHoodMap::distance(m.cap(), o.fst, h) { m.insert_loop((k, v), RobinHoodMap::next(m.cap(), h), n) } else { m.write(h, Some((k, v))).insert_loop(o, RobinHoodMap::next(m.cap(), h), n) } }),
             },
             hslot,
         );
@@ -179,13 +179,13 @@ theorem RobinHoodMap::cap_insert_loop<V>(m, t: RobinHoodMap<V>, e: ℕ × V, i, 
                 rw(-eq);
                 m.cap_write(i, Some(e))
             },
-            Some(o) => match b1: same(e.fst, o.fst) {
+            Some(o) => match b1: Nat::eq_bool(e.fst, o.fst) {
                 true => λ h => {
                     have eq: m.write(i, Some(e)) = t := Option::some_inj(h);
                     rw(-eq);
                     m.cap_write(i, Some(e))
                 },
-                false => match b2: leb(RobinHoodMap::distance(m.cap(), e.fst, i), RobinHoodMap::distance(m.cap(), o.fst, i)) {
+                false => match b2: Nat::le_bool(RobinHoodMap::distance(m.cap(), e.fst, i), RobinHoodMap::distance(m.cap(), o.fst, i)) {
                     true => λ h => ih(m, e, RobinHoodMap::next(m.cap(), i), h),
                     false =>
                         λ h => ih(m.write(i, Some(e)), o, RobinHoodMap::next(m.cap(), i), h).trans(m.cap_write(i, Some(e))),
@@ -204,7 +204,7 @@ theorem RobinHoodMap::cap_shift<V>(m: RobinHoodMap<V>, gap, fuel: ℕ): m.shift(
         0 => m.cap_write(gap, None),
         n + 1 with (ih) => match cur: m.slot_at(RobinHoodMap::next(m.cap(), gap)) {
             None => m.cap_write(gap, None),
-            Some(e) => match b: same(RobinHoodMap::distance(m.cap(), e.fst, RobinHoodMap::next(m.cap(), gap)), 0) {
+            Some(e) => match b: Nat::eq_bool(RobinHoodMap::distance(m.cap(), e.fst, RobinHoodMap::next(m.cap(), gap)), 0) {
                 true => m.cap_write(gap, None),
                 false => ih(m.write(gap, Some(e)), RobinHoodMap::next(m.cap(), gap)).trans(m.cap_write(gap, Some(e))),
             },
@@ -298,8 +298,8 @@ theorem RobinHoodMap::probe_some<V>(
     match slot {
         None => Triv,
         Some(e) => {
-            let b := leb(RobinHoodMap::distance(m.cap(), k, i), RobinHoodMap::distance(m.cap(), e.fst, i));
-            m.hit_choose(k, i, same(k, e.fst), Bool::select(b, rest, None), λ (p: same(k, e.fst)) => (bound, Eq::trans(cong_fn(λ (s: Option<ℕ × V>) => s.map(λ (a: ℕ × V) => a.fst), eq), cong_fn(λ (x: ℕ) => Some(x), same_sound(k, e.fst, p)))), m.hit_guard(k, b, rest, later))
+            let b := Nat::le_bool(RobinHoodMap::distance(m.cap(), k, i), RobinHoodMap::distance(m.cap(), e.fst, i));
+            m.hit_choose(k, i, Nat::eq_bool(k, e.fst), Bool::select(b, rest, None), λ (p: Nat::eq_bool(k, e.fst)) => (bound, Eq::trans(cong_fn(λ (s: Option<ℕ × V>) => s.map(λ (a: ℕ × V) => a.fst), eq), cong_fn(λ (x: ℕ) => Some(x), same_sound(k, e.fst, p)))), m.hit_guard(k, b, rest, later))
         },
     }
 }
@@ -350,12 +350,12 @@ theorem RobinHoodMap::probe_complete<V>(
         Some(e) => {
             let d := RobinHoodMap::distance(cap, k, i);
             let u := RobinHoodMap::distance(cap, e.fst, i);
-            let f := λ (b: Bool) => Bool::select(b, Some(i), Bool::select(leb(d, u), rest, None));
+            let f := λ (b: Bool) => Bool::select(b, Some(i), if d <= u { rest } else { None });
             match path {
                 Inl(h) =>
-                    cong_fn(f, cong_fn(same(k), h.fst.symm).trans(same_self(k))).trans(cong_fn(λ (x: ℕ) => Some(x), h.snd)),
+                    cong_fn(f, cong_fn(Nat::eq_bool(k), h.fst.symm).trans(same_self(k))).trans(cong_fn(λ (x: ℕ) => Some(x), h.snd)),
                 Inr(h) =>
-                    cong_fn(f, Bool::eq_false_of_not_true(same(k, e.fst), λ (p: same(k, e.fst)) => h.fst(same_sound(k, e.fst, p)))).trans(cong_fn(λ (b: Bool) => Bool::select(b, rest, None), leb_true(d, u, h.snd.fst)).trans(later(h.snd.snd))),
+                    cong_fn(f, Bool::eq_false_of_not_true(Nat::eq_bool(k, e.fst), λ (p: Nat::eq_bool(k, e.fst)) => h.fst(same_sound(k, e.fst, p)))).trans(cong_fn(λ (b: Bool) => Bool::select(b, rest, None), leb_true(d, u, h.snd.fst)).trans(later(h.snd.snd))),
             }
         },
     }
@@ -479,5 +479,5 @@ instance<V> Operator::Index<RobinHoodMap<V>, ℕ, V> {
 }
 
 theorem psl_dist_self(cap, h: ℕ): psl_dist(cap, h, h) = 0 {
-    cong_fn(λ (b: Bool) => Bool::select(b, sub(h, h), sub(cap + h, h)), leb_refl(h)).trans(sub_self(h))
+    cong_fn(λ (b: Bool) => Bool::select(b, h - h, (cap + h) - h), leb_refl(h)).trans(sub_self(h))
 }

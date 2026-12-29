@@ -29,7 +29,7 @@ namespace Native::Optimize {
         fn add<A>(s: Shelf<A>, x: A) → (key: ℕ) → Shelf<A> {
             match s {
                 bare => λ k => Shelf::leaf(k, [x]),
-                leaf(l, xs) => λ k => match same(k, l) {
+                leaf(l, xs) => λ k => match Nat::eq_bool(k, l) {
                     true => Shelf::leaf(l, [x, ..xs]),
                     false => two(1000)(k, [x], l, xs),
                 },
@@ -43,7 +43,7 @@ namespace Native::Optimize {
         fn find<A>(s: Shelf<A>) → (key: ℕ) → List<A> {
             match s {
                 bare => λ _ => [],
-                leaf(l, xs) => λ k => match same(k, l) {
+                leaf(l, xs) => λ k => match Nat::eq_bool(k, l) {
                     true => xs,
                     false => [],
                 },

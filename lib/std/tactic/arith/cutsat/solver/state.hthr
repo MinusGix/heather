@@ -9,7 +9,7 @@ fn int_abs_nat(x: Int) → ℕ {
 
 fn int_is_pos(x: Int) → Bool {
     match x {
-        OfNat(n) => Bool::not(same(n, 0)),
+        OfNat(n) => Bool::not(Nat::eq_bool(n, 0)),
         NegSucc(_) => false,
     }
 }
@@ -43,7 +43,7 @@ fn terms_gcd(ts: List<CTerm>, acc: ℕ) → ℕ {
 fn poly_var_coeff(ts: List<CTerm>, v: ℕ) → Int {
     match ts {
         [] => OfNat(0),
-        [t, ..rest] with (ih) => match same(t.var, v) {
+        [t, ..rest] with (ih) => match Nat::eq_bool(t.var, v) {
             true => t.coeff,
             false => ih,
         },
@@ -53,7 +53,7 @@ fn poly_var_coeff(ts: List<CTerm>, v: ℕ) → Int {
 fn eval_model_lookup(m: List<ℕ × Int>, v: ℕ) → Int {
     match m {
         [] => OfNat(0),
-        [entry, ..rest] with (ih) => match same(entry.fst, v) {
+        [entry, ..rest] with (ih) => match Nat::eq_bool(entry.fst, v) {
             true => entry.snd,
             false => ih,
         },
@@ -162,7 +162,7 @@ fn terms_same_shape(ts1: List<CTerm>, ts2: List<CTerm>) → Bool {
         },
         [t1, ..r1] => match ts2 {
             [] => false,
-            [t2, ..r2] => match same(t1.var, t2.var) {
+            [t2, ..r2] => match Nat::eq_bool(t1.var, t2.var) {
                 false => false,
                 true => match r1 {
                     [] => match r2 {
@@ -182,7 +182,7 @@ fn terms_same_shape(ts1: List<CTerm>, ts2: List<CTerm>) → Bool {
 fn remove_row_id(id: ℕ, rows: List<Row>) → List<Row> {
     match rows {
         [] => [],
-        [r, ..rest] with (ih) => match same(r.id, id) {
+        [r, ..rest] with (ih) => match Nat::eq_bool(r.id, id) {
             true => ih,
             false => [r, ..ih],
         },
@@ -191,7 +191,7 @@ fn remove_row_id(id: ℕ, rows: List<Row>) → List<Row> {
 
 fn is_le_row(unitOnly: Bool, r: Row) → Bool {
     match r.atom {
-        CLe(p) => Bool::or(Bool::not(unitOnly), same(p.terms.len(), 1)),
+        CLe(p) => Bool::or(Bool::not(unitOnly), Nat::eq_bool(p.terms.len(), 1)),
         CEq(_) => false,
         CNe(_) => false,
         CDvd(_, _) => false,
@@ -257,7 +257,7 @@ fn find_dvd_clash_with(r1: Row, d: ℕ, p1: CPoly, scan: List<Row>, nid: ℕ) �
     match scan {
         [] => None,
         [r2, ..rest] with (ih) => match r2.atom {
-            CDvd(d2, p2) => match Bool::and(same(d2, d), terms_same_shape(p1.terms, p2.terms)) {
+            CDvd(d2, p2) => match Bool::and(Nat::eq_bool(d2, d), terms_same_shape(p1.terms, p2.terms)) {
                 false => ih,
                 true => {
                     let diff := linear_add(p1, linear_neg(p2));
@@ -337,30 +337,30 @@ fn cs_i64_sign() → ℕ { 9223372036854775808 }
 fn cs_coeff_max() → ℕ { 1073741823 }
 
 fn cs_i64_to_int(w: ℕ) → Int {
-    match leb(cs_i64_sign(), w) {
+    match Nat::le_bool(cs_i64_sign(), w) {
         false => OfNat(w),
-        true => NegSucc(sub(cs_u64_max(), w)),
+        true => NegSucc(cs_u64_max() - w),
     }
 }
 
 fn cs_decode_step(tag, out, a1, a2, a3, a4: ℕ) → Option<CStep> {
-    match same(tag, 1) {
+    match Nat::eq_bool(tag, 1) {
         true => Some(SCombLe(out, a1, a2, a3, a4)),
-        false => match same(tag, 2) {
+        false => match Nat::eq_bool(tag, 2) {
             true => Some(SSubstLe(out, a1, cs_i64_to_int(a2), a3)),
-            false => match same(tag, 3) {
+            false => match Nat::eq_bool(tag, 3) {
                 true => Some(SCombEq(out, cs_i64_to_int(a1), a2, cs_i64_to_int(a3), a4)),
-                false => match same(tag, 4) {
+                false => match Nat::eq_bool(tag, 4) {
                     true => Some(STightenLe(out, a1, a2)),
-                    false => match same(tag, 5) {
+                    false => match Nat::eq_bool(tag, 5) {
                         true => Some(SDivEq(out, a1, a2)),
-                        false => match same(tag, 6) {
+                        false => match Nat::eq_bool(tag, 6) {
                             true => Some(SAntiSym(out, a1, a2)),
-                            false => match same(tag, 9) {
+                            false => match Nat::eq_bool(tag, 9) {
                                 true => Some(SDvdCut(out, a1, a2)),
-                                false => match same(tag, 10) {
+                                false => match Nat::eq_bool(tag, 10) {
                                     true => {
-                                        let d: ℕ := match same(a1, 0) {
+                                        let d: ℕ := match Nat::eq_bool(a1, 0) {
                                             true => cs_u64_mod(),
                                             false => a1,
                                         };
@@ -393,7 +393,7 @@ fn decode_fuel(fuel: ℕ, ws: List<ℕ>, acc_rev: List<CStep>, max_id: ℕ) → 
                                 [a4, ..rest] => match cs_decode_step(tag, out, a1, a2, a3, a4) {
                                     None => None,
                                     Some(st) => {
-                                        let nxt := match leb(max_id, out) {
+                                        let nxt := match Nat::le_bool(max_id, out) {
                                             true => Succ(out),
                                             false => max_id,
                                         };
@@ -442,13 +442,13 @@ fn cs_decode_proof(rows: List<Row>, next_id, lk, la, lb: ℕ, steps_words: List<
             let steps_rev := decoded.fst;
             let nid := decoded.snd;
             let db0 := cs_rows_to_db(rows);
-            let leaf_opt: Option<CProof> := match same(lk, 1) {
+            let leaf_opt: Option<CProof> := match Nat::eq_bool(lk, 1) {
                 true => Some(wrap_steps_rev(steps_rev, PFalseLe(la))),
-                false => match same(lk, 2) {
+                false => match Nat::eq_bool(lk, 2) {
                     true => Some(wrap_steps_rev(steps_rev, PFalseEq(la))),
-                    false => match same(lk, 3) {
+                    false => match Nat::eq_bool(lk, 3) {
                         true => Some(wrap_steps_rev(steps_rev, PFalseDvd(la))),
-                        false => match same(lk, 4) {
+                        false => match Nat::eq_bool(lk, 4) {
                             true => match cs_replay_steps(db0, engine_reverse(steps_rev)) {
                                 None => None,
                                 Some(db1) => match get_CNe(db1, la) {
@@ -465,7 +465,7 @@ fn cs_decode_proof(rows: List<Row>, next_id, lk, la, lb: ℕ, steps_words: List<
                                     None => None,
                                 },
                             },
-                            false => match same(lk, 5) {
+                            false => match Nat::eq_bool(lk, 5) {
                                 true => match lb {
                                     dm + 1 => match dm {
                                         0 => None,
@@ -540,14 +540,14 @@ fn find_any_or(rows: List<Row>) → Option<Row> {
 
 fn cs_encode_coeff(c: Int) → Option<ℕ> {
     match c {
-        OfNat(n) => match leb(n, cs_coeff_max()) {
+        OfNat(n) => match Nat::le_bool(n, cs_coeff_max()) {
             true => Some(n),
             false => None,
         },
         NegSucc(m) => {
             let mag := Succ(m);
-            match leb(mag, cs_coeff_max()) {
-                true => Some(sub(cs_u64_mod(), mag)),
+            match Nat::le_bool(mag, cs_coeff_max()) {
+                true => Some(cs_u64_mod() - mag),
                 false => None,
             }
         },
@@ -556,18 +556,18 @@ fn cs_encode_coeff(c: Int) → Option<ℕ> {
 
 fn cs_encode_const(c: Int) → Option<ℕ × ℕ> {
     match c {
-        OfNat(n) => match leb(n, cs_u64_max()) {
+        OfNat(n) => match Nat::le_bool(n, cs_u64_max()) {
             true => Some((0, n)),
-            false => match same(n, cs_u64_mod()) {
+            false => match Nat::eq_bool(n, cs_u64_mod()) {
                 true => Some((3, 0)),
                 false => None,
             },
         },
         NegSucc(m) => {
             let mag := Succ(m);
-            match leb(mag, cs_u64_max()) {
+            match Nat::le_bool(mag, cs_u64_max()) {
                 true => Some((1, mag)),
-                false => match same(mag, cs_u64_mod()) {
+                false => match Nat::eq_bool(mag, cs_u64_mod()) {
                     true => Some((4, 0)),
                     false => None,
                 },
@@ -597,11 +597,11 @@ fn cs_push_row(n_vars: ℕ, r: Row, acc_rev: List<ℕ>) → Option<List<ℕ>> {
             Some(enc) => cs_push_coeffs(0, n_vars, p.terms, [enc.snd, enc.fst, 0, r.id, 2, ..acc_rev]),
         },
         CDvd(d, p) => {
-            let enc_d: Option<ℕ> := match same(d, cs_u64_mod()) {
+            let enc_d: Option<ℕ> := match Nat::eq_bool(d, cs_u64_mod()) {
                 true => Some(0),
                 false => match d {
                     0 => None,
-                    _ + 1 => match leb(d, cs_u64_max()) {
+                    _ + 1 => match Nat::le_bool(d, cs_u64_max()) {
                         true => Some(d),
                         false => None,
                     },

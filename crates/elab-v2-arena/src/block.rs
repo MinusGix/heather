@@ -110,7 +110,7 @@ impl Elab<'_, '_> {
     }
 
     pub(super) fn visible(&self, name: SymId) -> Option<usize> {
-        let id = self.lets.iter().rposition(|l| l.0 == Some(name))?;
+        let id = self.lets.iter().rposition(|l| l.0 == Some(name) && l.1 <= self.ctx.len())?;
         let depth = self.lets[id].1;
         (!self.ctx[depth..].iter().any(|x| x.0 == Some(name))).then_some(id)
     }

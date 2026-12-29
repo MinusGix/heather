@@ -513,8 +513,8 @@ namespace UnionFind {
             Bool::and(s.inside(a), s.inside(b)),
             λ (t: UnionFind) => ∃ root: ℕ → ℕ, Forest(t, root),
             λ yes => {
-                let in_a := leb_reflects(Succ(a), s.n).yes(Bool::and_true_split(yes).left);
-                let in_b := leb_reflects(Succ(b), s.n).yes(Bool::and_true_split(yes).right);
+                let in_a := leb_reflects(Succ(a), s.n).left(Bool::and_true_split(yes).left);
+                let in_b := leb_reflects(Succ(b), s.n).left(Bool::and_true_split(yes).right);
                 let first := compress_keeps(forest, in_a);
                 let second := compress_keeps(first, in_b);
                 let stays := compress_top(first, in_b);
@@ -691,9 +691,9 @@ namespace UnionFind {
             Bool::and(s.inside(a), s.inside(b)),
             λ k => k <= 2 * n.log2(),
             λ yes => {
-                have in_a: a < n := { rw(-size); leb_reflects(Succ(a), s.n).yes(Bool::and_true_split(yes).left) };
+                have in_a: a < n := { rw(-size); leb_reflects(Succ(a), s.n).left(Bool::and_true_split(yes).left) };
                 have in_b: b < n :=
-                    { rw(-size); leb_reflects(Succ(b), s.n).yes(Bool::and_true_split(yes).right) };
+                    { rw(-size); leb_reflects(Succ(b), s.n).left(Bool::and_true_split(yes).right) };
                 let first := find_steps(made, in_a);
                 let second := find_steps(Compress(_, s, made, a, in_a), in_b);
                 by omega

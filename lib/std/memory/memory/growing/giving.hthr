@@ -99,7 +99,7 @@ theorem Growing::give_to_right(
     have c: (b - start).to_nat() = b.to_nat() - p.start := by omega;
     have there: p.start + (b - start).to_nat() = b.to_nat() := by omega;
     rw(Growing::give_to);
-    Bool::if_both(is_piece(start, p.count, h.long), λ y => Growing::give_piece(h, start, p.count, b - start, n, piece_there(y)), λ _ => h, λ after => Without(h, ps, b.to_nat(), after), λ y => eq_subst_r(λ (m: ℕ) => Without(h, ps, m, Growing::give_piece(h, start, p.count, b - start, n, piece_there(y))), there, h.give_piece_right(ps, held, i, p, at, start, is, fits, b - start, n, ws, eq_subst_l(λ (m: ℕ) => p.heap.block(m) = Some(ws), c, had), size_is, piece_there(y))), λ no => false_elim(clash(Eq::trans(no, yes))))
+    Bool::if_both(is_piece(start, p.count, h.long), λ y => Growing::give_piece(h, start, p.count, b - start, n, piece_there(y)), λ _ => h, λ after => Without(h, ps, b.to_nat(), after), λ y => eq_subst_r(λ (m: ℕ) => Without(h, ps, m, Growing::give_piece(h, start, p.count, b - start, n, piece_there(y))), there, h.give_piece_right(ps, held, i, p, at, start, is, fits, b - start, n, ws, eq_subst_l(λ (m: ℕ) => p.heap.block(m) = Some(ws), c, had), size_is, piece_there(y))), λ no => false_elim(impossible_ft(Eq::trans(no, yes))))
 }
 
 // # Finding the piece

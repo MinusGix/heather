@@ -49,7 +49,7 @@ fn find_unit_ub(v: ℕ, unit_les: List<Row>, best: Option<ℕ × Int>) → Optio
         [] => best,
         [r, ..rest] with (ih) => match r.atom {
             CLe(p) => match p.terms {
-                [t] => match Bool::and(same(t.var, v), izero(engine_iadd(t.coeff, ineg(OfNat(1))))) {
+                [t] => match Bool::and(Nat::eq_bool(t.var, v), izero(engine_iadd(t.coeff, ineg(OfNat(1))))) {
                     false => ih(v, best),
                     true => {
                         let ub := ineg(p.const);
@@ -75,7 +75,7 @@ fn find_unit_nonneg(v: ℕ, unit_les: List<Row>) → Option<ℕ> {
         [] => None,
         [r, ..rest] with (ih) => match r.atom {
             CLe(p) => match p.terms {
-                [t] => match Bool::and(Bool::and(same(t.var, v), izero(engine_iadd(t.coeff, ineg(NegSucc(0))))), izero(p.const)) {
+                [t] => match Bool::and(Bool::and(Nat::eq_bool(t.var, v), izero(engine_iadd(t.coeff, ineg(NegSucc(0))))), izero(p.const)) {
                     true => Some(r.id),
                     false => ih(v),
                 },
@@ -176,7 +176,7 @@ fn non_unit_coeff_gcd(ts: List<CTerm>, acc: ℕ) → ℕ {
         [] => acc,
         [t, ..rest] with (ih) => {
             let a := int_abs_nat(t.coeff);
-            match leb(a, 1) {
+            match Nat::le_bool(a, 1) {
                 true => ih(acc),
                 false => ih(nat_gcd(acc, a)),
             }
@@ -218,7 +218,7 @@ fn try_eq_exact_mod_one(
                 true => DvdCutOut::mk(rows, steps_rev, nid, false),
                 false => {
                     let p_rem := comb(OfNat(1), p, NegSucc(0), linear_scale(q_poly, OfNat(g)));
-                    match Bool::and(Bool::and(Bool::not(is_zero(p_rem)), leb(p_rem.terms.len(), 2)), Bool::not(has_eq_poly(rows, p_rem))) {
+                    match Bool::and(Bool::and(Bool::not(is_zero(p_rem)), Nat::le_bool(p_rem.terms.len(), 2)), Bool::not(has_eq_poly(rows, p_rem))) {
                         false => DvdCutOut::mk(rows, steps_rev, nid, false),
                         true => {
                             let id_d0 := nid;
@@ -428,7 +428,7 @@ fn solve_expanded(ih: Retry, split_budget: ℕ, dcut: DvdCutOut) → SearchRes {
                 match der_cut.changed {
                     true => engine_after(ih, split_budget, der_cut.rows, der_cut.steps_rev, der_cut.next_id),
                     false => {
-                        let elim_opt: Option<Row × CStep> := match leb(count_dvds(exp.rows, 0), 24) {
+                        let elim_opt: Option<Row × CStep> := match Nat::le_bool(count_dvds(exp.rows, 0), 24) {
                             true => dvd_elim_step(exp.rows, exp.rows, exp.next_id),
                             false => None,
                         };
@@ -481,14 +481,14 @@ fn solve_divisibility(ih: Retry, split_budget: ℕ, norm: NormOut) → SearchRes
 
 fn cutsat_solve(fuel: ℕ, split_budget: ℕ, rows: List<Row>, nid: ℕ) → SearchRes {
     match fuel generalizing (split_budget, rows, nid) {
-        0 => match leb(rows.len(), 256) {
+        0 => match Nat::le_bool(rows.len(), 256) {
             false =>
                 Unknown([99, 117, 116, 115, 97, 116, 58, 32, 114, 111, 119, 32, 108, 105, 109, 105, 116, 32, 101, 120, 99, 101, 101, 100, 101, 100]),
             true =>
                 Unknown([99, 117, 116, 115, 97, 116, 58, 32, 115, 101, 97, 114, 99, 104, 32, 102, 117, 101, 108, 32, 101, 120, 104, 97, 117, 115, 116, 101, 100]),
         },
         fl + 1 with (ih) => {
-            match leb(rows.len(), 256) {
+            match Nat::le_bool(rows.len(), 256) {
                 false =>
                     Unknown([99, 117, 116, 115, 97, 116, 58, 32, 114, 111, 119, 32, 108, 105, 109, 105, 116, 32, 101, 120, 99, 101, 101, 100, 101, 100]),
                 true => {

@@ -92,7 +92,7 @@ fn local_types(s: SnapInfo) → List<ℕ> { s.locals.map(λ (l: LocalInfo) => l.
 fn id_matches(i: ℕ, g: Option<ℕ>) → Bool {
     match g {
         None => false,
-        Some(k) => same(i, k),
+        Some(k) => Nat::eq_bool(i, k),
     }
 }
 
@@ -110,7 +110,7 @@ fn is_global(h: SHead, g: Option<ℕ>) → Bool {
 
 fn is_ctor(h: SHead, ty: Option<ℕ>, c: ℕ) → Bool {
     match h {
-        SCtor(i, j) => Bool::and(id_matches(i, ty), same(j, c)),
+        SCtor(i, j) => Bool::and(id_matches(i, ty), Nat::eq_bool(j, c)),
         SGlobal(_) => false,
         SLocal(_) => false,
         SLit(_) => false,
@@ -174,7 +174,7 @@ fn empty_atoms() → AtomTable { AtomTable::mk([], [], 0) }
 fn atom_index_of(xs: List<ℕ>, x: ℕ) → Option<ℕ> {
     match xs {
         [] => None,
-        [y, ..t] with (ih) => match same(y, x) {
+        [y, ..t] with (ih) => match Nat::eq_bool(y, x) {
             true => Some(0),
             false => match ih {
                 Some(i) => Some(1 + i),

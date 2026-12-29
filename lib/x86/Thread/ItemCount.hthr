@@ -7,7 +7,7 @@ import std::word;
 theorem word_on(
     i: u64, k, n: ℕ,
     inside: i.to_nat() <= n,
-    few: k <= 8, whole: mul(4, n) < pow(2, 64),
+    few: k <= 8, whole: 4 * n < 2 ^ 64,
 ): (i + BitVec::of_nat(k)).to_nat() = i.to_nat() + k {
     by omega
 }

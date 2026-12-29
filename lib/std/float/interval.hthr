@@ -173,7 +173,7 @@ fn DyadicInterval::npow(I: DyadicInterval, n, p: ℕ) → DyadicInterval {
 
 fn DyadicInterval::pow_step(u: DyadicInterval, n: ℕ, r: DyadicInterval, p: ℕ) → DyadicInterval {
     let sq := r.mul(r, p);
-    select(leb(1 + (n.half() + n.half()), n), sq.mul(u, p), sq)
+    Bool::select(Nat::le_bool(1 + (n.half() + n.half()), n), sq.mul(u, p), sq)
 }
 
 fn DyadicInterval::pow_sq(I: DyadicInterval, n, fuel, p: ℕ) → DyadicInterval {
@@ -507,13 +507,13 @@ theorem DyadicInterval::pow_pick(
     lo: m <= n,
     hi: n <= m + 1,
     odd: Bool,
-): leb(1 + m, n) = odd → select(odd, s.mul(u, p), s).has(x ^ n) {
+): Nat::le_bool(1 + m, n) = odd → Bool::select(odd, s.mul(u, p), s).has(x ^ n) {
     match odd {
-        true => λ (e: leb(1 + m, n)) => {
+        true => λ (e: Nat::le_bool(1 + m, n)) => {
             rw(-le_antisym(1 + m, n, le_of_leb(1 + m, n, e), DyadicInterval::succ_bound(n, m, hi)));
             DyadicInterval::mul_has(s, u, p, x ^ m, x, g, h)
         },
-        false => λ (e: leb(1 + m, n) = false) => {
+        false => λ (e: Nat::le_bool(1 + m, n) = false) => {
             rw(-le_antisym(m, n, lo, nat_lower_le(n, m, lt_of_not_le(n, 1 + m, not_le_of_leb(1 + m, n, e)))));
             g
         },
@@ -527,7 +527,7 @@ theorem DyadicInterval::pow_step_has(
 ): u.pow_step(n, r, p).has(x ^ n) {
     let k := n.half();
     let y := x ^ k;
-    DyadicInterval::pow_pick(u, r.mul(r, p), p, x, k + k, n, h, DyadicInterval::has_respects(r.mul(r, p), y * y, x ^ (k + k), Rat::field.symm(Semiring::pow_add::<Rat>(x, k, k)), DyadicInterval::mul_has(r, r, p, y, y, g, g)), half_add_le(n), le_succ_half_add(n), leb(1 + (k + k), n), Refl())
+    DyadicInterval::pow_pick(u, r.mul(r, p), p, x, k + k, n, h, DyadicInterval::has_respects(r.mul(r, p), y * y, x ^ (k + k), Rat::field.symm(Semiring::pow_add::<Rat>(x, k, k)), DyadicInterval::mul_has(r, r, p, y, y, g, g)), half_add_le(n), le_succ_half_add(n), Nat::le_bool(1 + (k + k), n), Refl())
 }
 
 theorem DyadicInterval::pow_sq_has(

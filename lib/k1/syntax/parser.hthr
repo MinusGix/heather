@@ -505,7 +505,7 @@ fn read_atom(next: ReadMode → List<Token> → TermRead, ts: List<Token>) → T
 // Keep syntax-v2's binding powers. All binary operators except the
 // arrow resume at the original precedence after reading a tighter rhs.
 fn read_binary(next: ReadMode → List<Token> → TermRead, bp: ℕ, lhs: STerm, ts: List<Token>, power, op: ℕ) → TermRead {
-    match leb(bp, power) {
+    match Nat::le_bool(bp, power) {
         false => ReadTerm(lhs, ts),
         true =>
             after_term(next(Pratt(Succ(power)), bump_token(ts)), λ (rhs: STerm, rest: List<Token>) => next(Led(bp, SBinary(op, lhs, rhs)), rest)),
@@ -520,7 +520,7 @@ fn read_connective(
     leftBP, rightBP: ℕ,
     name: List<ℕ>,
 ) → TermRead {
-    match leb(bp, leftBP) {
+    match Nat::le_bool(bp, leftBP) {
         false => ReadTerm(lhs, ts),
         true => after_term(
             next(Pratt(rightBP), bump_token(ts)),
@@ -534,7 +534,7 @@ fn read_led(next: ReadMode → List<Token> → TermRead, bp: ℕ, lhs: STerm, ts
     let tail := bump_token(ts);
     match peek_token(ts) {
         LParen => after_term(next(Args(lhs), tail), λ (f: STerm, rest: List<Token>) => next(Led(bp, f), rest)),
-        EqEq => match leb(bp, 5) {
+        EqEq => match Nat::le_bool(bp, 5) {
             false => stop,
             true =>
                 after_term(next(Pratt(6), tail), λ (rhs: STerm, rest: List<Token>) => next(Led(bp, SEq(lhs, rhs)), rest)),
@@ -558,7 +558,7 @@ fn read_led(next: ReadMode → List<Token> → TermRead, bp: ℕ, lhs: STerm, ts
             NoAngles => read_binary(next, bp, lhs, ts, 5, 60),
             Angles(inner, rest) => finish_angles(next, bp, lhs, inner, rest),
         },
-        Assign => match leb(bp, 5) {
+        Assign => match Nat::le_bool(bp, 5) {
             false => stop,
             true =>
                 after_term(next(Pratt(6), tail), λ (rhs: STerm, rest: List<Token>) => next(Led(bp, SEq(lhs, rhs)), rest)),
@@ -573,7 +573,7 @@ fn read_led(next: ReadMode → List<Token> → TermRead, bp: ℕ, lhs: STerm, ts
         KConj => read_connective(next, bp, lhs, ts, 4, 4, [65, 110, 100]),
         KDisj => read_connective(next, bp, lhs, ts, 3, 3, [79, 114]),
         KIff => read_connective(next, bp, lhs, ts, 2, 3, [73, 102, 102]),
-        Arrow => match leb(bp, 1) {
+        Arrow => match Nat::le_bool(bp, 1) {
             false => stop,
             true =>
                 after_term(next(Pratt(1), tail), λ (rhs: STerm, rest: List<Token>) => ReadTerm(SPi([], lhs, rhs), rest)),

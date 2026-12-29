@@ -164,7 +164,7 @@ namespace Native::Owning::InHeap::FixedHeap {
 
     // # What the four do
 
-    fn Fits({ count: u64 }, h: Fixed(count)) → Sort { h.room.pages.words.len() < pow(2, 64) }
+    fn Fits({ count: u64 }, h: Fixed(count)) → Sort { h.room.pages.words.len() < 2 ^ 64 }
 
     fn steady(count: u64) → List<Native::Value> { [word_value(count)] }
 
@@ -213,7 +213,7 @@ namespace Native::Owning::InHeap::FixedHeap {
                 ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(block_give::native, q, give_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(n, ((), ())))⟩⟩,
             ⟩,
             λ h b i fits => ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(word::native, q, word_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ())))⟩⟩,
-            λ h b i x fits => ⟨eq_subst_r(λ (n: ℕ) => n < pow(2, 64), set_long(h, b, i, x).symm, fits), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(set_word::native, q, set_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ()))(x, ((), ())))⟩⟩⟩,
+            λ h b i x fits => ⟨eq_subst_r(λ (n: ℕ) => n < 2 ^ 64, set_long(h, b, i, x).symm, fits), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(set_word::native, q, set_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ()))(x, ((), ())))⟩⟩⟩,
         )
     }
 
@@ -254,7 +254,7 @@ namespace Native::Owning::InHeap::FixedHeap {
                 ⟨_, ⟨_, ((Refl(), Refl()), give_runs(h, b, n, fits))⟩⟩,
             ⟩,
             λ h b i fits => ⟨_, ⟨_, ((Refl(), Refl()), read_runs(h, b, i, fits))⟩⟩,
-            λ h b i x fits => ⟨eq_subst_r(λ (n: ℕ) => n < pow(2, 64), set_long(h, b, _, _).symm, fits), ⟨_, ⟨_, ((Refl(), Refl()), write_runs(h, b, i, x, fits))⟩⟩⟩,
+            λ h b i x fits => ⟨eq_subst_r(λ (n: ℕ) => n < 2 ^ 64, set_long(h, b, _, _).symm, fits), ⟨_, ⟨_, ((Refl(), Refl()), write_runs(h, b, i, x, fits))⟩⟩⟩,
         )
     }
 
