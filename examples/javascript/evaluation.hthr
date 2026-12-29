@@ -1,0 +1,95 @@
+// Denotations at an expression boundary. A throw keeps the state reached so far.
+import self::values;
+import std::core;
+
+struct Eval<S, A> {
+    run: S → (Result<A, Value> × S),
+}
+
+namespace Eval {
+    fn pure<S, A>(a: A) → Eval<S, A> { Eval::mk(λ s => (Ok(a), s)) }
+
+    fn bind<S, A, B>(e: Eval<S, A>, next: A → Eval<S, B>) → Eval<S, B> {
+        apply Eval::mk;
+        λ s => {
+            let (answer, after) := e.run(s);
+            match answer {
+                Ok(a) => next(a).run(after),
+                Err(v) => (Err(v), after),
+            }
+        }
+    }
+}
+
+fn Eval::map<S, A, B>(e: Eval<S, A>, f: A → B) → Eval<S, B> { e.bind(λ a => Eval::pure(f(a))) }
+
+// These operators only read references. Represent a reference by the action
+// of reading it, which may have effects or throw independently of evaluation.
+inductive ReferenceOrValue<S> {
+    Direct(v: Value),
+    Reference(read: Eval<S, Value>),
+}
+
+fn ReferenceOrValue::get_value<S>(x: ReferenceOrValue<S>) → Eval<S, Value> {
+    match x {
+        Direct(v) => Eval::pure(v),
+        Reference(read) => read,
+    }
+}
+
+fn Operand<S> → Sort { Eval<S, ReferenceOrValue<S>> }
+
+fn Operand::literal<S>(v: Value) → Operand<S> { Eval::pure(Direct(v)) }
+
+fn Operand::throwing<S>(error: Value) → Operand<S> { Eval::mk(λ s => (Err(error), s)) }
+
+fn Operand::read<S>(operand: Operand<S>) → Eval<S, Value> {
+    let ref <- operand;
+    ref.get_value()
+}
+
+fn Eval::as_operand<S>(e: Eval<S, Value>) → Operand<S> {
+    let v <- e;
+    Operand::literal(v)
+}
+
+theorem Eval::read_as_operand<S>(e: Eval<S, Value>, s: S): e.as_operand().read().run(s) = e.run(s) {
+    by ground(Eval::as_operand, Operand::read, Eval::bind, Operand::literal, ReferenceOrValue::get_value, Eval::pure)
+}
+
+// Collapse Evaluation followed by GetValue to one read, under any continuation.
+theorem Operand::bind_read<S, A>(arg: Operand<S>, k: Value → Eval<S, A>, s: S):
+    arg.bind(λ ref => ref.get_value().bind(k)).run(s) = arg.read().bind(k).run(s)
+{
+    by ground(Operand::read, Eval::bind)
+}
+
+// A strict binary operation reads the left operand and then the right.
+theorem Operand::both_step<S, A>(left, right: Operand<S>, k: Value → Value → Eval<S, A>, s: S):
+    {
+        let a <- left;
+        let v <- a.get_value();
+        let b <- right;
+        let w <- b.get_value();
+        k(v, w)
+    }.run(s) = {
+        let (x, t) := left.read().run(s);
+        match x {
+            Err(e) => (Err(e), t),
+            Ok(v) => {
+                let (y, u) := right.read().run(t);
+                match y {
+                    Err(e) => (Err(e), u),
+                    Ok(w) => k(v, w).run(u),
+                }
+            },
+        }
+    }
+{
+    have first := Operand::bind_read(left, λ v => right.bind(λ b => b.get_value().bind(k(v))), s);
+    rw(first, Eval::bind);
+    match left.read().run(s).fst {
+        Err(_) => Refl(),
+        Ok(v) => Operand::bind_read(right, k(v), left.read().run(s).snd),
+    }
+}

@@ -1,0 +1,89 @@
+// A client can apply any proved local rewrite throughout a tree of these operators.
+import self::algorithms;
+
+// A rewrite comes with a proof about every implementation of the inputs.
+struct ValueRewrite<A>(e: JSExpr<A>, host: Host) {
+    result: JSExpr<A>,
+    sound: ∀ S: Sort, ∀ input: A → Operand<S>, ∀ s: S, e.eval(host, input).run(s) = result.eval(host, input).run(s),
+}
+
+// A rule may read an operand and branch on the value. It cannot inspect the
+// reference or the state. Read returns a read's result, Take continues with it.
+inductive ReadRule<A> {
+    Yield(v: Value),
+    Read(arg: A),
+    Take(arg: A, next: Value → ReadRule<A>),
+    Branch(test: Bool, yes, no: ReadRule<A>),
+}
+
+fn ReadRule::interpret<A, S>(p: ReadRule<A>, input: A → Operand<S>) → Eval<S, Value> {
+    match p {
+        Yield(v) => Eval::pure(v),
+        Read(arg) => input(arg).read(),
+        Take(arg, _) with (next) => {
+            let ref <- input(arg);
+            let v <- ref.get_value();
+            next(v)
+        },
+        Branch(b, _, _) with (yes, no) => if b { yes } else { no },
+    }
+}
+
+// Pointwise agreement after GetValue suffices. No equality of functions
+// or of the underlying Reference Records is required.
+theorem ReadRule::congr<A, S>(
+    p: ReadRule<A>, x, y: A → Operand<S>,
+    same: ∀ i: A, ∀ s: S, x(i).read().run(s) = y(i).read().run(s),
+): ∀ s: S, p.interpret(x).run(s) = p.interpret(y).run(s) {
+    match p {
+        Yield(_) => λ s => Refl(),
+        Read(i) => same(i),
+        Branch(b, _, _) with (yes, no) => match b {
+            true => yes,
+            false => no,
+        },
+        Take(i, k) with (ih) => λ s => {
+            rw(ReadRule::interpret);
+            rw(Operand::bind_read(x(i), λ v => k(v).interpret(x), s));
+            rw(Operand::bind_read(y(i), λ v => k(v).interpret(y), s));
+            rw(Eval::bind, same(i, s));
+            match y(i).read().run(s).fst {
+                Err(_) => Refl(),
+                Ok(v) => ih(v, y(i).read().run(s).snd),
+            }
+        },
+    }
+}
+
+// One child before and after a rewrite, for a particular input assignment.
+struct ReadPair<S> {
+    before: Operand<S>,
+    after: Operand<S>,
+    agree: ∀ s: S, before.read().run(s) = after.read().run(s),
+}
+
+fn ValueRewrite::pair<A, S>(
+    { e: JSExpr<A> },
+    { host: Host },
+    r: ValueRewrite(e, host),
+    input: A → Operand<S>,
+) → ReadPair<S> {
+    ReadPair::mk(e.operand(host, input), r.result.operand(host, input), r.sound(S, input))
+}
+
+theorem ReadRule::respects<S>(rule: ReadRule<ReadPair<S>>, s: S):
+    rule.interpret(λ p => p.before).as_operand().read().run(s) = rule.interpret(λ p => p.after).as_operand().read().run(s)
+{
+    rw(Eval::read_as_operand, Eval::read_as_operand);
+    rule.congr(λ p => p.before, λ p => p.after, λ p => p.agree, s)
+}
+
+fn ValueRewrite::then<A>(
+    { e: JSExpr<A> },
+    { host: Host },
+    first: ValueRewrite(e, host),
+    rewrite: ∀ x: JSExpr<A>, ValueRewrite(x, host),
+) → ValueRewrite(e, host) {
+    let second := rewrite(first.result);
+    ValueRewrite::mk(second.result, λ S input s => Eq::trans(first.sound(S, input, s), second.sound(S, input, s)))
+}

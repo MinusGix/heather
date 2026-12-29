@@ -4,7 +4,7 @@ status: open
 labels: [elaboration,metaprogramming]
 area: language
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-29
 ---
 
 ```heather
@@ -35,3 +35,8 @@ A field that is data and whose type depends on an earlier one, such as `{ n: Nat
 ## Done when
 
 `Percent` above checks with both generators.
+
+## Log
+
+- 2026-12-29: The JavaScript model in `examples/javascript/values.hthr` needs the specification's identity on binary64 Numbers, including signed zero and a single NaN. With `import std::float::float;` and `import std::tactic::ground;`, `generate decidable_eq(Finite);` stops because `ok` mentions another field. `generate decidable_eq(Float);` also refuses a format value as a parameter. For now `JSNumber::fields_inj` uses `finite_ext` and `ftruth_unique` and gives the projection to `DecEq::along`. Deriving the instance for this family would let the example drop the separate `Fields` type and proof.
+- 2026-12-29: Confirmed both refusals on clean master `318cda327d7ef09b6e28eb423b968cdfd4d9985e`.

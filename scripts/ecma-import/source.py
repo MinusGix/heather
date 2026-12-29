@@ -1,0 +1,284 @@
+"""Read the selected flat clauses of the ECMA-262 source, before ecmarkup renders it."""
+from collections import Counter
+from dataclasses import dataclass, replace
+import hashlib
+from html import unescape
+import os
+from pathlib import Path
+import re
+from textwrap import dedent
+
+REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
+SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
+SNAPSHOT_SHA256 = "7242036df59714d114cbde64b37cfdf57d646024fdfe81ee25006abfd2e63e71"
+ROOT = Path(__file__).resolve().parents[2]
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
+DIRECTORY = ROOT / "examples/javascript"
+SNAPSHOT = DIRECTORY / "spec.html"
+OUTPUT = DIRECTORY / "algorithms.hthr"
+TRAVERSAL = DIRECTORY / "traversal.hthr"
+PARAMETER = re.compile(r"_[A-Za-z][A-Za-z0-9]*_")
+
+# Headers include the argument and return contracts. In an Evaluation clause
+# a grammar production, not its ordinal in the document, identifies a rule.
+NUMBER = "( _x_: a Number, _y_: a Number, ): a Boolean"
+VALUES = "( _x_: an ECMAScript language value, _y_: an ECMAScript language value, ): a Boolean"
+HEADERS = {
+    "sec-numeric-types-number-equal": f"Number::equal {NUMBER}",
+    "sec-numeric-types-number-sameValue": f"Number::sameValue {NUMBER}",
+    "sec-numeric-types-number-sameValueZero": f"Number::sameValueZero {NUMBER}",
+    "sec-numeric-types-bigint-equal": "BigInt::equal ( _x_: a BigInt, _y_: a BigInt, ): a Boolean",
+    "sec-toboolean": "ToBoolean ( _argument_: an ECMAScript language value, ): a Boolean",
+    "sec-sametype": f"SameType {VALUES}",
+    "sec-samevaluenonnumber": ("SameValueNonNumber ( _x_: an ECMAScript language value, but not a Number,"
+                              " _y_: an ECMAScript language value, but not a Number, ): a Boolean"),
+    "sec-samevalue": f"SameValue {VALUES}",
+    "sec-samevaluezero": f"SameValueZero {VALUES}",
+    "sec-isstrictlyequal": f"IsStrictlyEqual {VALUES}",
+    "sec-canonicalizekeyedcollectionkey": "CanonicalizeKeyedCollectionKey ( _key_: an ECMAScript language value, ): an ECMAScript language value",
+    "sec-object.is": "Object.is ( _value1_, _value2_ )",
+}
+PRODUCTIONS = {
+    "sec-void-operator-runtime-semantics-evaluation": {
+        "UnaryExpression : `void` UnaryExpression": "discard",
+    },
+    "sec-logical-not-operator-runtime-semantics-evaluation": {
+        "UnaryExpression : `!` UnaryExpression": "logical_not",
+    },
+    "sec-equality-operators-runtime-semantics-evaluation": {
+        # Known siblings outside this fragment. No definition is emitted for either.
+        "EqualityExpression : EqualityExpression `==` RelationalExpression": None,
+        "EqualityExpression : EqualityExpression `!=` RelationalExpression": None,
+        "EqualityExpression : EqualityExpression `===` RelationalExpression": "strict_eq",
+        "EqualityExpression : EqualityExpression `!==` RelationalExpression": "strict_ne",
+    },
+    "sec-binary-logical-operators-runtime-semantics-evaluation": {
+        "LogicalANDExpression : LogicalANDExpression `&&` BitwiseORExpression": "logical_and",
+        "LogicalORExpression : LogicalORExpression `||` LogicalANDExpression": "logical_or",
+        "CoalesceExpression : CoalesceExpressionHead `??` BitwiseORExpression": "coalesce",
+    },
+    "sec-conditional-operator-runtime-semantics-evaluation": {
+        "ConditionalExpression : ShortCircuitExpression `?` AssignmentExpression `:` AssignmentExpression": "conditional",
+    },
+    "sec-comma-operator-runtime-semantics-evaluation": {
+        "Expression : Expression `,` AssignmentExpression": "comma",
+    },
+}
+
+
+@dataclass(frozen=True)
+class Algorithm:
+    clause: str
+    production: str
+    steps: tuple[str, ...]
+    first_line: int
+    parameters: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def key(self):
+        return self.clause, self.production
+
+    @property
+    def label(self):
+        return " / ".join(filter(None, self.key))
+
+    @property
+    def name(self):
+        if self.production:
+            return "".join(re.findall(r"`([^`]+)`", self.production))
+        return HEADERS[self.clause].split()[0]
+
+    @property
+    def header(self):
+        if self.production:
+            return self.production
+        names = {canonical: actual for actual, canonical in self.parameters}
+        return PARAMETER.sub(lambda m: names[m[0]], HEADERS[self.clause])
+
+    def bind_parameters(self):
+        """The selected value algorithms have no local binders. Rename by position,
+        after matching corrections against the original spelling."""
+        if self.production:
+            return self
+        names = dict(self.parameters)
+
+        def resolve(match):
+            if match[0] not in names:
+                raise ValueError(f"{self.label}: undeclared parameter {match[0]}")
+            return names[match[0]]
+
+        return replace(self, steps=tuple(PARAMETER.sub(resolve, s) for s in self.steps))
+
+
+@dataclass(frozen=True)
+class Correction:
+    clause: str
+    production: str
+    before: str
+    after: str
+    reason: str
+
+
+# Reviewed differences from this edition. A correction edits exactly one
+# source step, before parsing, and never contains a fragment of Heather.
+CORRECTIONS: tuple[Correction, ...] = ()
+
+
+def correct(algorithms, corrections):
+    # Match every correction against the untouched source. Changing the order
+    # of the corrections must not change what any of them matches.
+    original = {a.key: a for a in algorithms}
+    edits = {}
+    for fix in corrections:
+        key = fix.clause, fix.production
+        rule = original.get(key)
+        if rule is None or rule.steps.count(fix.before) != 1:
+            raise ValueError(f"{key}: stale or ambiguous correction: {fix.before}")
+        indent = fix.before[:len(fix.before) - len(fix.before.lstrip(" "))]
+        if (not fix.reason.strip() or fix.reason.splitlines() != [fix.reason]
+                or fix.after.splitlines() != [fix.after] or fix.before == fix.after
+                or not fix.after.startswith(indent + "1. ")):
+            raise ValueError(f"{rule.label}: need a reason and a single changed step")
+        if (key, fix.before) in edits:
+            raise ValueError(f"{rule.label}: conflicting corrections for {fix.before}")
+        edits[key, fix.before] = fix.after
+    return [replace(a, steps=tuple(edits.get((a.key, s), s) for s in a.steps)) for a in algorithms]
+
+
+def clauses(text):
+    # Only leaf clauses with one-line tags are accepted. Match the closing
+    # tag at the opening indentation so nested notes cannot end a clause.
+    ids = "|".join(map(re.escape, HEADERS | PRODUCTIONS))
+    pattern = rf'^( *)<emu-clause id="({ids})"[^>\n]*>.*?^\1</emu-clause>$'
+    found = {}
+    for match in re.finditer(pattern, text, re.MULTILINE | re.DOTALL):
+        clause = match[2]
+        if clause in found or match[0].count("<emu-clause ") != 1:
+            raise ValueError(f"{clause}: duplicate or nested clause")
+        found[clause] = match[0]
+    missing = (HEADERS.keys() | PRODUCTIONS.keys()) - found.keys()
+    if missing:
+        raise ValueError(f"missing clauses: {', '.join(sorted(missing))}")
+    return found
+
+
+def extract(full_source: bytes):
+    if hashlib.sha256(full_source).hexdigest() != SPEC_SHA256:
+        raise ValueError(f"expected unmodified spec.html at tc39/ecma262@{REVISION}")
+    parts = clauses(full_source.decode("utf-8"))
+    notice = f"<!-- Excerpts from tc39/ecma262@{REVISION}, spec.html. © 2026 Ecma International. See LICENSE-ECMA. -->"
+    return notice + "\n" + "\n\n".join(parts.values()) + "\n"
+
+
+def pinned_snapshot(path=SNAPSHOT):
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != SNAPSHOT_SHA256:
+        raise ValueError("changed spec.html excerpt, verify against the full source with --source")
+    return data.decode("utf-8")
+
+
+def inventory(text):
+    """Lexical counts for planning. An algorithm block can cover many productions."""
+    blocks = re.findall(r"<emu-alg\b([^>]*)>(.*?)</emu-alg>", text, re.DOTALL)
+    bodies = [body for attrs, body in blocks if "example" not in attrs.split()]
+    return tally(bodies)
+
+
+def tally(bodies):
+    counts = Counter({"blocks": len(bodies)})
+    for body in bodies:
+        for first in re.findall(r"^ *1\. (?:\[[^]]+\] )?([^\s,:(]+)", body, re.MULTILINE):
+            counts["steps"] += 1
+            counts[first] += 1
+    return counts
+
+
+def read_algorithms(snapshot):
+    parts = clauses(snapshot)
+    algorithms = []
+    for clause in HEADERS | PRODUCTIONS:
+        text = parts[clause]
+        header = re.search(r"<h1>(.*?)</h1>", text, re.DOTALL)
+        actual = " ".join(header[1].split()) if header else ""
+        contract = HEADERS.get(clause, "Runtime Semantics: Evaluation")
+        names = PARAMETER.findall(actual)
+        if len(names) != len(set(names)) or PARAMETER.sub("_", actual) != PARAMETER.sub("_", contract):
+            raise ValueError(f"{clause}: unexpected signature")
+        params = tuple(zip(names, PARAMETER.findall(contract), strict=True))
+        expected = PRODUCTIONS.get(clause, {"": True})
+        seen = {}
+        # Consume every grammar and algorithm in the clause. Reject added
+        # alternatives, including those without a grammar or algorithm.
+        blocks = list(re.finditer(r"<emu-(grammar|alg)>(.*?)</emu-\1>", text, re.DOTALL))
+        if len(blocks) != len(re.findall(r"<emu-(?:grammar|alg)\b", text)):
+            raise ValueError(f"{clause}: unsupported grammar or algorithm markup")
+        production = ""
+        start = snapshot.index(text)
+        for block in blocks:
+            kind, body = block.groups()
+            if kind == "grammar":
+                if production:
+                    raise ValueError(f"{clause}: no algorithm for {production}")
+                production = unescape(body.strip())
+                continue
+            if production not in expected or production in seen:
+                raise ValueError(f"{clause}: unexpected or duplicate production {production!r}")
+            first = start + block.start(2) + len(body) - len(body.lstrip())
+            steps = tuple(dedent(body).strip("\n").splitlines())
+            seen[production] = Algorithm(clause, production, steps, 1 + snapshot.count("\n", 0, first), params)
+            production = ""
+        if production or seen.keys() != expected.keys():
+            raise ValueError(f"{clause}: missing algorithm for {production or expected.keys() - seen.keys()}")
+        for production, name in expected.items():
+            if name is not None:
+                algorithms.append(seen[production])
+    return algorithms
+
+
+@dataclass(frozen=True)
+class Step:
+    number: int
+    text: str
+    branch: tuple["Step", ...] = ()
+
+
+def parse(algorithm):
+    """Put inline and indented branches in the same form, retaining source line numbers."""
+    lines = algorithm.steps
+
+    def block(i, depth):
+        steps = []
+        prefix = "  " * depth
+        while i < len(lines) and lines[i].startswith(prefix):
+            line = lines[i].removeprefix(prefix)
+            i += 1
+            if match := re.fullmatch(r"1\. If (.+), return (.+?)(?:; otherwise,?|\. Otherwise,) return (.+)\.", line):
+                # A return ends this path. The alternative can follow it at
+                # the same level and both returns retain the same source line.
+                steps.append(Step(i, match[1], (Step(i, "Return " + match[2]),)))
+                steps.append(Step(i, "Return " + match[3]))
+            elif match := re.fullmatch(r"1\. If (.+), return (.+)\.", line):
+                steps.append(Step(i, match[1], (Step(i, "Return " + match[2]),)))
+            elif match := re.fullmatch(r"1\. (\[.+?\] )?If (.+), then", line):
+                start = i
+                nested, i = block(i, depth + 1)
+                if not nested:
+                    raise ValueError(f"{algorithm.label} step {start}: empty branch")
+                steps.append(Step(start, (match[1] or "") + match[2], nested))
+                if i < len(lines) and lines[i] == prefix + "1. Else,":
+                    alternative, i = block(i + 1, depth + 1)
+                    if (not alternative or not nested[-1].text.startswith("Return ")
+                            or not alternative[-1].text.startswith("Return ")
+                            or (i < len(lines) and lines[i].startswith(prefix))):
+                        raise ValueError(f"{algorithm.label} step {start}: expected two terminal branches")
+                    steps.extend(alternative)
+            elif match := re.fullmatch(r"1\. ((?:Let|Perform|Return|Assert:|NOTE:) .+)\.", line):
+                steps.append(Step(i, match[1]))
+            else:
+                raise ValueError(f"{algorithm.label} step {i}: unsupported step {line!r}")
+        return tuple(steps), i
+
+    steps, _ = block(0, 0)
+    if not steps:
+        raise ValueError(f"{algorithm.label}: empty algorithm")
+    return steps

@@ -1,0 +1,378 @@
+<!-- Excerpts from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html. © 2026 Ecma International. See LICENSE-ECMA. -->
+        <emu-clause id="sec-numeric-types-number-equal" type="numeric method">
+          <h1>
+            Number::equal (
+              _x_: a Number,
+              _y_: a Number,
+            ): a Boolean
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. If _x_ is *NaN*, return *false*.
+            1. If _y_ is *NaN*, return *false*.
+            1. If _x_ is _y_, return *true*.
+            1. If _x_ is *+0*<sub>𝔽</sub> and _y_ is *-0*<sub>𝔽</sub>, return *true*.
+            1. If _x_ is *-0*<sub>𝔽</sub> and _y_ is *+0*<sub>𝔽</sub>, return *true*.
+            1. Return *false*.
+          </emu-alg>
+        </emu-clause>
+
+        <emu-clause id="sec-numeric-types-number-sameValue" type="numeric method">
+          <h1>
+            Number::sameValue (
+              _x_: a Number,
+              _y_: a Number,
+            ): a Boolean
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. If _x_ is *NaN* and _y_ is *NaN*, return *true*.
+            1. If _x_ is *+0*<sub>𝔽</sub> and _y_ is *-0*<sub>𝔽</sub>, return *false*.
+            1. If _x_ is *-0*<sub>𝔽</sub> and _y_ is *+0*<sub>𝔽</sub>, return *false*.
+            1. If _x_ is _y_, return *true*.
+            1. Return *false*.
+          </emu-alg>
+        </emu-clause>
+
+        <emu-clause id="sec-numeric-types-number-sameValueZero" type="numeric method">
+          <h1>
+            Number::sameValueZero (
+              _x_: a Number,
+              _y_: a Number,
+            ): a Boolean
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. If _x_ is *NaN* and _y_ is *NaN*, return *true*.
+            1. If _x_ is *+0*<sub>𝔽</sub> and _y_ is *-0*<sub>𝔽</sub>, return *true*.
+            1. If _x_ is *-0*<sub>𝔽</sub> and _y_ is *+0*<sub>𝔽</sub>, return *true*.
+            1. If _x_ is _y_, return *true*.
+            1. Return *false*.
+          </emu-alg>
+        </emu-clause>
+
+        <emu-clause id="sec-numeric-types-bigint-equal" type="numeric method" oldids="sec-numeric-types-bigint-sameValue,sec-numeric-types-bigint-sameValueZero">
+          <h1>
+            BigInt::equal (
+              _x_: a BigInt,
+              _y_: a BigInt,
+            ): a Boolean
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. If ℝ(_x_) = ℝ(_y_), return *true*.
+            1. Return *false*.
+          </emu-alg>
+        </emu-clause>
+
+    <emu-clause id="sec-toboolean" oldids="table-toboolean-conversions,sec-IsHTMLDDA-internal-slot-to-boolean" type="abstract operation">
+      <h1>
+        ToBoolean (
+          _argument_: an ECMAScript language value,
+        ): a Boolean
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _argument_ to a value of type Boolean.</dd>
+      </dl>
+      <emu-alg>
+        1. If _argument_ is a Boolean, return _argument_.
+        1. If _argument_ is one of *undefined*, *null*, *+0*<sub>𝔽</sub>, *-0*<sub>𝔽</sub>, *NaN*, *0*<sub>ℤ</sub>, or the empty String, return *false*.
+        1. [id="step-to-boolean-web-compat-insertion-point", normative-optional] If the host is a web browser or otherwise supports <emu-xref href="#sec-IsHTMLDDA-internal-slot" title></emu-xref>, then
+          1. If _argument_ is an Object and _argument_ has an [[IsHTMLDDA]] internal slot, return *false*.
+        1. Return *true*.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-sametype" type="abstract operation">
+      <h1>
+        SameType (
+          _x_: an ECMAScript language value,
+          _y_: an ECMAScript language value,
+        ): a Boolean
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It determines whether or not the two arguments are the same type.</dd>
+      </dl>
+      <emu-alg>
+        1. If _x_ is *undefined* and _y_ is *undefined*, return *true*.
+        1. If _x_ is *null* and _y_ is *null*, return *true*.
+        1. If _x_ is a Boolean and _y_ is a Boolean, return *true*.
+        1. If _x_ is a Number and _y_ is a Number, return *true*.
+        1. If _x_ is a BigInt and _y_ is a BigInt, return *true*.
+        1. If _x_ is a Symbol and _y_ is a Symbol, return *true*.
+        1. If _x_ is a String and _y_ is a String, return *true*.
+        1. If _x_ is an Object and _y_ is an Object, return *true*.
+        1. Return *false*.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-samevalue" type="abstract operation">
+      <h1>
+        SameValue (
+          _x_: an ECMAScript language value,
+          _y_: an ECMAScript language value,
+        ): a Boolean
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It determines whether or not the two arguments are the same value.</dd>
+      </dl>
+      <emu-alg>
+        1. If SameType(_x_, _y_) is *false*, return *false*.
+        1. If _x_ is a Number, then
+          1. Return Number::sameValue(_x_, _y_).
+        1. Return SameValueNonNumber(_x_, _y_).
+      </emu-alg>
+      <emu-note>
+        <p>This algorithm differs from the IsStrictlyEqual Algorithm by treating all *NaN* values as equivalent and by differentiating *+0*<sub>𝔽</sub> from *-0*<sub>𝔽</sub>.</p>
+      </emu-note>
+    </emu-clause>
+
+    <emu-clause id="sec-samevaluezero" type="abstract operation">
+      <h1>
+        SameValueZero (
+          _x_: an ECMAScript language value,
+          _y_: an ECMAScript language value,
+        ): a Boolean
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It determines whether or not the two arguments are the same value (ignoring the difference between *+0*<sub>𝔽</sub> and *-0*<sub>𝔽</sub>).</dd>
+      </dl>
+      <emu-alg>
+        1. If SameType(_x_, _y_) is *false*, return *false*.
+        1. If _x_ is a Number, then
+          1. Return Number::sameValueZero(_x_, _y_).
+        1. Return SameValueNonNumber(_x_, _y_).
+      </emu-alg>
+      <emu-note>
+        <p>SameValueZero differs from SameValue only in that it treats *+0*<sub>𝔽</sub> and *-0*<sub>𝔽</sub> as equivalent.</p>
+      </emu-note>
+    </emu-clause>
+
+    <emu-clause id="sec-samevaluenonnumber" type="abstract operation" oldids="sec-samevaluenonnumeric">
+      <h1>
+        SameValueNonNumber (
+          _x_: an ECMAScript language value, but not a Number,
+          _y_: an ECMAScript language value, but not a Number,
+        ): a Boolean
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. Assert: SameType(_x_, _y_) is *true*.
+        1. If _x_ is either *undefined* or *null*, return *true*.
+        1. If _x_ is a BigInt, then
+          1. Return BigInt::equal(_x_, _y_).
+        1. If _x_ is a String, then
+          1. If _x_ and _y_ have the same length and the same code units in the same positions, return *true*.
+          1. Return *false*.
+        1. If _x_ is a Boolean, then
+          1. If _x_ and _y_ are both *true* or both *false*, return *true*.
+          1. Return *false*.
+        1. NOTE: All other ECMAScript language values are compared by identity.
+        1. If _x_ is _y_, return *true*.
+        1. Return *false*.
+      </emu-alg>
+      <emu-note>
+        For expository purposes, some cases are handled separately within this algorithm even if it is unnecessary to do so.
+      </emu-note>
+      <emu-note>
+        The specifics of what "_x_ is _y_" means are detailed in <emu-xref href="#sec-identity"></emu-xref>.
+      </emu-note>
+    </emu-clause>
+
+    <emu-clause id="sec-isstrictlyequal" type="abstract operation" oldids="sec-strict-equality-comparison">
+      <h1>
+        IsStrictlyEqual (
+          _x_: an ECMAScript language value,
+          _y_: an ECMAScript language value,
+        ): a Boolean
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It provides the semantics for the `===` operator.</dd>
+      </dl>
+      <emu-alg>
+        1. If SameType(_x_, _y_) is *false*, return *false*.
+        1. If _x_ is a Number, then
+          1. Return Number::equal(_x_, _y_).
+        1. Return SameValueNonNumber(_x_, _y_).
+      </emu-alg>
+      <emu-note>
+        <p>This algorithm differs from the SameValue Algorithm in its treatment of signed zeroes and NaNs.</p>
+      </emu-note>
+    </emu-clause>
+
+      <emu-clause id="sec-void-operator-runtime-semantics-evaluation" type="sdo">
+        <h1>Runtime Semantics: Evaluation</h1>
+        <emu-grammar>UnaryExpression : `void` UnaryExpression</emu-grammar>
+        <emu-alg>
+          1. Let _expr_ be ? Evaluation of |UnaryExpression|.
+          1. Perform ? GetValue(_expr_).
+          1. Return *undefined*.
+        </emu-alg>
+        <emu-note>
+          <p>GetValue must be called even though its value is not used because it may have observable side-effects.</p>
+        </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-logical-not-operator-runtime-semantics-evaluation" type="sdo">
+        <h1>Runtime Semantics: Evaluation</h1>
+        <emu-grammar>UnaryExpression : `!` UnaryExpression</emu-grammar>
+        <emu-alg>
+          1. Let _expr_ be ? Evaluation of |UnaryExpression|.
+          1. Let _oldValue_ be ToBoolean(? GetValue(_expr_)).
+          1. If _oldValue_ is *true*, return *false*.
+          1. Return *true*.
+        </emu-alg>
+      </emu-clause>
+
+    <emu-clause id="sec-equality-operators-runtime-semantics-evaluation" type="sdo">
+      <h1>Runtime Semantics: Evaluation</h1>
+      <emu-grammar>EqualityExpression : EqualityExpression `==` RelationalExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |EqualityExpression|.
+        1. Let _lVal_ be ? GetValue(_lRef_).
+        1. Let _rRef_ be ? Evaluation of |RelationalExpression|.
+        1. Let _rVal_ be ? GetValue(_rRef_).
+        1. Return ? IsLooselyEqual(_rVal_, _lVal_).
+      </emu-alg>
+      <emu-grammar>EqualityExpression : EqualityExpression `!=` RelationalExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |EqualityExpression|.
+        1. Let _lVal_ be ? GetValue(_lRef_).
+        1. Let _rRef_ be ? Evaluation of |RelationalExpression|.
+        1. Let _rVal_ be ? GetValue(_rRef_).
+        1. Let _r_ be ? IsLooselyEqual(_rVal_, _lVal_).
+        1. If _r_ is *true*, return *false*.
+        1. Return *true*.
+      </emu-alg>
+      <emu-grammar>EqualityExpression : EqualityExpression `===` RelationalExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |EqualityExpression|.
+        1. Let _lVal_ be ? GetValue(_lRef_).
+        1. Let _rRef_ be ? Evaluation of |RelationalExpression|.
+        1. Let _rVal_ be ? GetValue(_rRef_).
+        1. Return IsStrictlyEqual(_rVal_, _lVal_).
+      </emu-alg>
+      <emu-grammar>EqualityExpression : EqualityExpression `!==` RelationalExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |EqualityExpression|.
+        1. Let _lVal_ be ? GetValue(_lRef_).
+        1. Let _rRef_ be ? Evaluation of |RelationalExpression|.
+        1. Let _rVal_ be ? GetValue(_rRef_).
+        1. Let _r_ be IsStrictlyEqual(_rVal_, _lVal_).
+        1. If _r_ is *true*, return *false*.
+        1. Return *true*.
+      </emu-alg>
+      <emu-note>
+        <p>The equality operators maintain the following invariants:</p>
+        <ul>
+          <li>
+            `A != B` is equivalent to `!(A == B)`.
+          </li>
+          <li>
+            `A == B` is equivalent to `B == A`, except in the order of evaluation of `A` and `B`.
+          </li>
+        </ul>
+      </emu-note>
+      <emu-note>
+        <p>The equality operator is not always transitive. For example, there might be two distinct String objects, each representing the same String value; each String object would be considered equal to the String value by the `==` operator, but the two String objects would not be equal to each other. For example:</p>
+        <ul>
+          <li>
+            `new String("a") == "a"` and `"a" == new String("a")` are both *true*.
+          </li>
+          <li>
+            `new String("a") == new String("a")` is *false*.
+          </li>
+        </ul>
+      </emu-note>
+      <emu-note>
+        <p>Comparison of Strings uses a simple equality test on sequences of code unit values. There is no attempt to use the more complex, semantically oriented definitions of character or string equality and collating order defined in the Unicode specification. Therefore Strings values that are canonically equal according to the Unicode Standard could test as unequal. In effect this algorithm assumes that both Strings are already in normalized form.</p>
+      </emu-note>
+    </emu-clause>
+
+    <emu-clause id="sec-binary-logical-operators-runtime-semantics-evaluation" type="sdo">
+      <h1>Runtime Semantics: Evaluation</h1>
+      <emu-grammar>LogicalANDExpression : LogicalANDExpression `&amp;&amp;` BitwiseORExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |LogicalANDExpression|.
+        1. Let _lVal_ be ? GetValue(_lRef_).
+        1. If ToBoolean(_lVal_) is *false*, return _lVal_.
+        1. Let _rRef_ be ? Evaluation of |BitwiseORExpression|.
+        1. Return ? GetValue(_rRef_).
+      </emu-alg>
+      <emu-grammar>LogicalORExpression : LogicalORExpression `||` LogicalANDExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |LogicalORExpression|.
+        1. Let _lVal_ be ? GetValue(_lRef_).
+        1. If ToBoolean(_lVal_) is *true*, return _lVal_.
+        1. Let _rRef_ be ? Evaluation of |LogicalANDExpression|.
+        1. Return ? GetValue(_rRef_).
+      </emu-alg>
+      <emu-grammar>CoalesceExpression : CoalesceExpressionHead `??` BitwiseORExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |CoalesceExpressionHead|.
+        1. Let _lVal_ be ? GetValue(_lRef_).
+        1. If _lVal_ is neither *undefined* nor *null*, return _lVal_.
+        1. Let _rRef_ be ? Evaluation of |BitwiseORExpression|.
+        1. Return ? GetValue(_rRef_).
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-conditional-operator-runtime-semantics-evaluation" type="sdo">
+      <h1>Runtime Semantics: Evaluation</h1>
+      <emu-grammar>ConditionalExpression : ShortCircuitExpression `?` AssignmentExpression `:` AssignmentExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |ShortCircuitExpression|.
+        1. Let _lVal_ be ToBoolean(? GetValue(_lRef_)).
+        1. If _lVal_ is *true*, then
+          1. Let _trueRef_ be ? Evaluation of the first |AssignmentExpression|.
+          1. Return ? GetValue(_trueRef_).
+        1. Let _falseRef_ be ? Evaluation of the second |AssignmentExpression|.
+        1. Return ? GetValue(_falseRef_).
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-comma-operator-runtime-semantics-evaluation" type="sdo">
+      <h1>Runtime Semantics: Evaluation</h1>
+      <emu-grammar>Expression : Expression `,` AssignmentExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |Expression|.
+        1. Perform ? GetValue(_lRef_).
+        1. Let _rRef_ be ? Evaluation of |AssignmentExpression|.
+        1. Return ? GetValue(_rRef_).
+      </emu-alg>
+      <emu-note>
+        <p>GetValue must be called even though its value is not used because it may have observable side-effects.</p>
+      </emu-note>
+    </emu-clause>
+
+      <emu-clause id="sec-object.is" type="built-in function">
+        <h1>Object.is ( _value1_, _value2_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. Return SameValue(_value1_, _value2_).
+        </emu-alg>
+      </emu-clause>
+
+    <emu-clause id="sec-canonicalizekeyedcollectionkey" type="abstract operation">
+      <h1>
+        CanonicalizeKeyedCollectionKey (
+          _key_: an ECMAScript language value,
+        ): an ECMAScript language value
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. If _key_ is *-0*<sub>𝔽</sub>, return *+0*<sub>𝔽</sub>.
+        1. Return _key_.
+      </emu-alg>
+    </emu-clause>

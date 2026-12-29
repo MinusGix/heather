@@ -1,0 +1,367 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::evaluation;
+
+// ECMA-262 #sec-numeric-types-number-equal
+fn JSNumber::equal(x, y: JSNumber) → Bool {
+    if x == JSNumber::nan {
+        return false;
+    }
+    if y == JSNumber::nan {
+        return false;
+    }
+    if x == y {
+        return true;
+    }
+    if x == JSNumber::zero(false) && y == JSNumber::zero(true) {
+        return true;
+    }
+    if x == JSNumber::zero(true) && y == JSNumber::zero(false) {
+        return true;
+    }
+    false
+}
+
+// ECMA-262 #sec-numeric-types-number-sameValue
+fn JSNumber::same_value(x, y: JSNumber) → Bool {
+    if x == JSNumber::nan && y == JSNumber::nan {
+        return true;
+    }
+    if x == JSNumber::zero(false) && y == JSNumber::zero(true) {
+        return false;
+    }
+    if x == JSNumber::zero(true) && y == JSNumber::zero(false) {
+        return false;
+    }
+    if x == y {
+        return true;
+    }
+    false
+}
+
+// ECMA-262 #sec-numeric-types-number-sameValueZero
+fn JSNumber::same_value_zero(x, y: JSNumber) → Bool {
+    if x == JSNumber::nan && y == JSNumber::nan {
+        return true;
+    }
+    if x == JSNumber::zero(false) && y == JSNumber::zero(true) {
+        return true;
+    }
+    if x == JSNumber::zero(true) && y == JSNumber::zero(false) {
+        return true;
+    }
+    if x == y {
+        return true;
+    }
+    false
+}
+
+// ECMA-262 #sec-numeric-types-bigint-equal
+fn bigint_equal(x, y: ℤ) → Bool { x == y }
+
+// ECMA-262 #sec-toboolean
+fn Host::to_boolean(host: Host, argument: Value) → Bool {
+    if let Boolean(b) := argument {
+        return b;
+    }
+    if argument = Undefined {
+        return false;
+    }
+    if argument = Null {
+        return false;
+    }
+    if argument = Number(JSNumber::zero(false)) {
+        return false;
+    }
+    if argument = Number(JSNumber::zero(true)) {
+        return false;
+    }
+    if argument = Number(JSNumber::nan) {
+        return false;
+    }
+    if argument = BigInt(0) {
+        return false;
+    }
+    if argument = Value::string([]) {
+        return false;
+    }
+    if let Web(has_slot) := host {
+        if let Object(id) := argument {
+            if has_slot(id) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+// ECMA-262 #sec-sametype
+fn Value::same_type(x, y: Value) → Bool {
+    match (x, y) {
+        (Undefined, Undefined) => true,
+        (Null, Null) => true,
+        (Boolean(_), Boolean(_)) => true,
+        (Number(_), Number(_)) => true,
+        (BigInt(_), BigInt(_)) => true,
+        (Symbol(_), Symbol(_)) => true,
+        (Str(_), Str(_)) => true,
+        (Object(_), Object(_)) => true,
+        _ => false,
+    }
+}
+
+// ECMA-262 #sec-samevaluenonnumber
+fn Value::same_value_non_number(
+    x, y: Value,
+    same: ∥x.same_type(y)∥,
+    nx: ∥x.non_number()∥ := by decide,
+    ny: ∥y.non_number()∥ := by decide,
+) → Bool {
+    match (x, y) {
+        (Undefined, _) => true,
+        (Null, _) => true,
+        (BigInt(a), BigInt(b)) => bigint_equal(a, b),
+        (Str(a), Str(b)) => a == b,
+        (Boolean(a), Boolean(b)) => a == b,
+        _ => x == y,
+    }
+}
+
+// Shared by SameValue, SameValueZero and IsStrictlyEqual.
+fn Value::compare(x, y: Value, numbers: JSNumber → JSNumber → Bool) → Bool {
+    if same: x.same_type(y) {
+        match (x, y) {
+            (Number(a), Number(b)) => numbers(a, b),
+            (Number(_), _) => impossible_ft(same),
+            (_, Number(_)) => impossible_ft(same),
+            (a, b) => a.same_value_non_number(b, same),
+        }
+    } else {
+        false
+    }
+}
+
+// ECMA-262 #sec-samevalue
+fn Value::same_value(x, y: Value) → Bool { x.compare(y, JSNumber::same_value) }
+
+// ECMA-262 #sec-samevaluezero
+fn Value::same_value_zero(x, y: Value) → Bool { x.compare(y, JSNumber::same_value_zero) }
+
+// ECMA-262 #sec-isstrictlyequal
+fn Value::is_strictly_equal(x, y: Value) → Bool { x.compare(y, JSNumber::equal) }
+
+// ECMA-262 #sec-canonicalizekeyedcollectionkey
+fn Value::canonicalize_keyed_collection_key(key: Value) → Value {
+    if key == Number(JSNumber::zero(true)) {
+        return Number(JSNumber::zero(false));
+    }
+    key
+}
+
+// ECMA-262 #sec-object.is
+fn Value::object_is(x, y: Value) → Bool { x.same_value(y) }
+
+// ECMA-262 #sec-void-operator-runtime-semantics-evaluation
+// UnaryExpression : `void` UnaryExpression
+fn Operand::discard<S>(arg: Operand<S>) → Eval<S, Value> {
+    let expr <- arg;
+    <- expr.get_value();
+    Eval::pure(Undefined)
+}
+
+// ECMA-262 #sec-logical-not-operator-runtime-semantics-evaluation
+// UnaryExpression : `!` UnaryExpression
+fn Host::logical_not<S>(host: Host, arg: Operand<S>) → Eval<S, Value> {
+    let expr <- arg;
+    let old_value := host.to_boolean((<- expr.get_value()));
+    if old_value {
+        Eval::pure(Boolean(false))
+    } else {
+        Eval::pure(Boolean(true))
+    }
+}
+
+// ECMA-262 #sec-equality-operators-runtime-semantics-evaluation
+// EqualityExpression : EqualityExpression `===` RelationalExpression
+fn Operand::strict_eq<S>(left, right: Operand<S>) → Eval<S, Value> {
+    let l_ref <- left;
+    let l_val <- l_ref.get_value();
+    let r_ref <- right;
+    let r_val <- r_ref.get_value();
+    Eval::pure(Boolean(r_val.is_strictly_equal(l_val)))
+}
+
+// ECMA-262 #sec-equality-operators-runtime-semantics-evaluation
+// EqualityExpression : EqualityExpression `!==` RelationalExpression
+fn Operand::strict_ne<S>(left, right: Operand<S>) → Eval<S, Value> {
+    let l_ref <- left;
+    let l_val <- l_ref.get_value();
+    let r_ref <- right;
+    let r_val <- r_ref.get_value();
+    let r := r_val.is_strictly_equal(l_val);
+    if r {
+        Eval::pure(Boolean(false))
+    } else {
+        Eval::pure(Boolean(true))
+    }
+}
+
+// ECMA-262 #sec-binary-logical-operators-runtime-semantics-evaluation
+// LogicalANDExpression : LogicalANDExpression `&&` BitwiseORExpression
+fn Host::logical_and<S>(host: Host, left, right: Operand<S>) → Eval<S, Value> {
+    let l_ref <- left;
+    let l_val <- l_ref.get_value();
+    if ! host.to_boolean(l_val) {
+        Eval::pure(l_val)
+    } else {
+        let r_ref <- right;
+        r_ref.get_value()
+    }
+}
+
+// ECMA-262 #sec-binary-logical-operators-runtime-semantics-evaluation
+// LogicalORExpression : LogicalORExpression `||` LogicalANDExpression
+fn Host::logical_or<S>(host: Host, left, right: Operand<S>) → Eval<S, Value> {
+    let l_ref <- left;
+    let l_val <- l_ref.get_value();
+    if host.to_boolean(l_val) {
+        Eval::pure(l_val)
+    } else {
+        let r_ref <- right;
+        r_ref.get_value()
+    }
+}
+
+// ECMA-262 #sec-binary-logical-operators-runtime-semantics-evaluation
+// CoalesceExpression : CoalesceExpressionHead `??` BitwiseORExpression
+fn Operand::coalesce<S>(left, right: Operand<S>) → Eval<S, Value> {
+    let l_ref <- left;
+    let l_val <- l_ref.get_value();
+    if ! (l_val == Undefined || l_val == Null) {
+        Eval::pure(l_val)
+    } else {
+        let r_ref <- right;
+        r_ref.get_value()
+    }
+}
+
+// ECMA-262 #sec-conditional-operator-runtime-semantics-evaluation
+// ConditionalExpression : ShortCircuitExpression `?` AssignmentExpression `:` AssignmentExpression
+fn Host::conditional<S>(host: Host, condition, yes, no: Operand<S>) → Eval<S, Value> {
+    let l_ref <- condition;
+    let l_val := host.to_boolean((<- l_ref.get_value()));
+    if l_val {
+        let true_ref <- yes;
+        true_ref.get_value()
+    } else {
+        let false_ref <- no;
+        false_ref.get_value()
+    }
+}
+
+// ECMA-262 #sec-comma-operator-runtime-semantics-evaluation
+// Expression : Expression `,` AssignmentExpression
+fn Operand::comma<S>(left, right: Operand<S>) → Eval<S, Value> {
+    let l_ref <- left;
+    <- l_ref.get_value();
+    let r_ref <- right;
+    r_ref.get_value()
+}
+
+// Expression trees with caller-supplied inputs and literal values.
+inductive JSExpr<A> {
+    Input(key: A),
+    Literal(v: Value),
+    Discard(arg: JSExpr<A>),
+    LogicalNot(arg: JSExpr<A>),
+    StrictEq(left: JSExpr<A>, right: JSExpr<A>),
+    StrictNe(left: JSExpr<A>, right: JSExpr<A>),
+    LogicalAnd(left: JSExpr<A>, right: JSExpr<A>),
+    LogicalOr(left: JSExpr<A>, right: JSExpr<A>),
+    Coalesce(left: JSExpr<A>, right: JSExpr<A>),
+    Conditional(condition: JSExpr<A>, yes: JSExpr<A>, no: JSExpr<A>),
+    Comma(left: JSExpr<A>, right: JSExpr<A>),
+}
+
+fn JSExpr::operand<A, S>(e: JSExpr<A>, host: Host, input: A → Operand<S>) → Operand<S> {
+    match e {
+        Input(key) => input(key),
+        Literal(v) => Operand::literal(v),
+        Discard(_) with (arg) => arg.discard().as_operand(),
+        LogicalNot(_) with (arg) => host.logical_not(arg).as_operand(),
+        StrictEq(_, _) with (left, right) => left.strict_eq(right).as_operand(),
+        StrictNe(_, _) with (left, right) => left.strict_ne(right).as_operand(),
+        LogicalAnd(_, _) with (left, right) => host.logical_and(left, right).as_operand(),
+        LogicalOr(_, _) with (left, right) => host.logical_or(left, right).as_operand(),
+        Coalesce(_, _) with (left, right) => left.coalesce(right).as_operand(),
+        Conditional(_, _, _) with (condition, yes, no) => host.conditional(condition, yes, no).as_operand(),
+        Comma(_, _) with (left, right) => left.comma(right).as_operand(),
+    }
+}
+
+fn JSExpr::eval<A, S>(e: JSExpr<A>, host: Host, input: A → Operand<S>) → Eval<S, Value> {
+    e.operand(host, input).read()
+}
+
+theorem JSExpr::discard_operand<A, S>(a: JSExpr<A>, host: Host, input: A → Operand<S>):
+    Discard(a).operand(host, input) =
+    a.operand(host, input).discard().as_operand()
+{
+    Refl()
+}
+
+theorem JSExpr::logical_not_operand<A, S>(a: JSExpr<A>, host: Host, input: A → Operand<S>):
+    LogicalNot(a).operand(host, input) =
+    host.logical_not(a.operand(host, input)).as_operand()
+{
+    Refl()
+}
+
+theorem JSExpr::strict_eq_operand<A, S>(a, b: JSExpr<A>, host: Host, input: A → Operand<S>):
+    StrictEq(a, b).operand(host, input) =
+    a.operand(host, input).strict_eq(b.operand(host, input)).as_operand()
+{
+    Refl()
+}
+
+theorem JSExpr::strict_ne_operand<A, S>(a, b: JSExpr<A>, host: Host, input: A → Operand<S>):
+    StrictNe(a, b).operand(host, input) =
+    a.operand(host, input).strict_ne(b.operand(host, input)).as_operand()
+{
+    Refl()
+}
+
+theorem JSExpr::logical_and_operand<A, S>(a, b: JSExpr<A>, host: Host, input: A → Operand<S>):
+    LogicalAnd(a, b).operand(host, input) =
+    host.logical_and(a.operand(host, input), b.operand(host, input)).as_operand()
+{
+    Refl()
+}
+
+theorem JSExpr::logical_or_operand<A, S>(a, b: JSExpr<A>, host: Host, input: A → Operand<S>):
+    LogicalOr(a, b).operand(host, input) =
+    host.logical_or(a.operand(host, input), b.operand(host, input)).as_operand()
+{
+    Refl()
+}
+
+theorem JSExpr::coalesce_operand<A, S>(a, b: JSExpr<A>, host: Host, input: A → Operand<S>):
+    Coalesce(a, b).operand(host, input) =
+    a.operand(host, input).coalesce(b.operand(host, input)).as_operand()
+{
+    Refl()
+}
+
+theorem JSExpr::conditional_operand<A, S>(a, b, c: JSExpr<A>, host: Host, input: A → Operand<S>):
+    Conditional(a, b, c).operand(host, input) =
+    host.conditional(a.operand(host, input), b.operand(host, input), c.operand(host, input)).as_operand()
+{
+    Refl()
+}
+
+theorem JSExpr::comma_operand<A, S>(a, b: JSExpr<A>, host: Host, input: A → Operand<S>):
+    Comma(a, b).operand(host, input) =
+    a.operand(host, input).comma(b.operand(host, input)).as_operand()
+{
+    Refl()
+}

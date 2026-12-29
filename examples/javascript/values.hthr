@@ -1,0 +1,85 @@
+// The eight ECMAScript language types. Objects and symbols are opaque identities.
+import std::float::float;
+import std::data::bitvec::nat;
+import std::data::list::equal;
+import std::tactic::ground;
+
+// One NaN and distinct signed zeros. Identity here is the spec's "is", even
+// when that disagrees with JavaScript's ===.
+fn JSNumber → Sort { Float(binary64()) }
+
+namespace JSNumber {
+    fn zero(negative: Bool) → JSNumber { FFin(fzero(binary64(), negative)) }
+
+    fn nan → JSNumber { NaN(()) }
+
+    // workaround: [[generated-equality-with-a-proof-field]]. The proof of
+    // canonical form doesn't take part in the comparison.
+    inductive Fields {
+        Digits(negative: Bool, magnitude: ℕ, exponent: ℕ),
+        Infinity(negative: Bool),
+        NotANumber,
+    }
+
+    generate decidable_eq(Fields);
+
+    fn fields(n: JSNumber) → Fields {
+        match n {
+            FFin(f) => Digits(f.neg, f.mag, f.bexp),
+            Inf(s, _) => Infinity(s),
+            NaN(_) => NotANumber,
+        }
+    }
+
+    theorem fields_inj(x, y: JSNumber, h: fields(x) = fields(y)): x = y {
+        match (x, y) {
+            (FFin(a), FFin(b)) => {
+                have same: a = b :=
+                    finite_ext(binary64(), a, b, by ground(fields), by ground(fields), by ground(fields));
+                by rw(same)
+            },
+            (Inf(a, p), Inf(b, q)) => {
+                have same: a = b := by ground(fields);
+                by rw(same, ftruth_unique(true, p, q))
+            },
+            (NaN(p), NaN(q)) => by rw(ftruth_unique(true, p, q)),
+            _ => by ground(fields),
+        }
+    }
+
+    inst fn dec_eq → DecEq<JSNumber> { DecEq::along(fields, fields_inj) }
+}
+
+// Even a lone surrogate is a valid code unit. The spec caps the length at 2^53 - 1.
+fn JSString → Sort { Restricted<List<u16>>(λ units => units.len() < 2 ^ 53) }
+
+inductive Value {
+    Undefined,
+    Null,
+    Boolean(b: Bool),
+    Number(n: JSNumber),
+    BigInt(n: ℤ),
+    Str(units: JSString),
+    Symbol(id: ℕ),
+    Object(id: ℕ),
+}
+
+generate decidable_eq(Value);
+
+fn Value::string(units: List<u16>, short: ∥units.len() < 2 ^ 53∥ := by omega) → Value {
+    Str(Restricted::mk(units, short))
+}
+
+// A host that opts in to the web rule specifies which object identities have
+// the [[IsHTMLDDA]] internal slot. It is stable across evaluations.
+inductive Host {
+    Standard,
+    Web(has_slot: ℕ → Bool),
+}
+
+fn Value::non_number(x: Value) → Bool {
+    match x {
+        Number(_) => false,
+        _ => true,
+    }
+}

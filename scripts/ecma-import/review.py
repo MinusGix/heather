@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Check a proposed spec.html against the released functions without changing the pin."""
+import argparse
+from dataclasses import replace
+from difflib import unified_diff
+import hashlib
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+from source import (CORRECTIONS, DIRECTORY, REVISION, ROOT, TARGET, clauses, correct,
+                    pinned_snapshot, read_algorithms)
+from translate import WEB_HOST, WEB_LABEL, emit, generate, verify
+
+
+INSERTION = "step-to-boolean-web-compat-insertion-point"
+ANNEX = "sec-IsHTMLDDA-internal-slot-to-boolean"
+NOTE = (f'1. [id="{INSERTION}"] NOTE: This step is replaced in section '
+        f'<emu-xref href="#{ANNEX}"></emu-xref>.')
+WEB_SCOPE = ("The ECMAScript language syntax and semantics defined in this annex are required when the "
+             "ECMAScript host is a web browser. The content of this annex is normative but optional if "
+             "the ECMAScript host is not a web browser.")
+
+
+def web_replacement(rule, text):
+    """The 2025 edition puts the optional web step in Annex B. Check the
+    link in both directions and read its actual body under our host guard."""
+    target = f'replaces-step="{INSERTION}"'
+    if NOTE not in rule.steps and target not in text:
+        return rule
+    if rule.steps.count(NOTE) != 1 or text.count(target) != 1:
+        raise ValueError("expected exactly one ToBoolean insertion point and replacement")
+    web = re.search(r'^<emu-annex id="sec-additional-ecmascript-features-for-web-browsers" '
+                    r'namespace="annexB" normative>.*?^</emu-annex>$', text, re.M | re.S)
+    if not web or f"<p>{WEB_SCOPE}</p>" not in web[0] or text.count(f'<emu-annex id="{ANNEX}"') != 1:
+        raise ValueError("missing normative web annex")
+    match = re.search(rf'<emu-annex id="{ANNEX}">\s*<h1>Changes to ToBoolean</h1>\s*'
+                      rf'<p>The following step replaces step <emu-xref href="#{INSERTION}"></emu-xref> '
+                      rf'of ToBoolean:</p>\s*<emu-alg {target}>\s*(1\. [^\n]+)\s*</emu-alg>\s*</emu-annex>',
+                      web[0])
+    if not match:
+        raise ValueError("unrecognized ToBoolean replacement in Annex B")
+    i = rule.steps.index(NOTE)
+    expanded = (f"1. {WEB_LABEL} If {WEB_HOST}, then", "  " + match[1])
+    return replace(rule, steps=rule.steps[:i] + expanded + rule.steps[i + 1:])
+
+
+def agreement(candidate, corrections=CORRECTIONS, *, show_links=False):
+    """One obligation per rule. Calls in both bodies refer to the released operations."""
+    digest = hashlib.sha256(candidate).hexdigest()
+    parts = [f"""// Candidate spec.html SHA-256 {digest} against tc39/ecma262@{REVISION}.
+// Derived from ECMA-262. © Ecma International. See examples/javascript/LICENSE-ECMA.
+import algorithms;"""]
+    text = candidate.decode("utf-8")
+    for rule in correct(read_algorithms(text), corrections):
+        if rule.name == "ToBoolean":
+            resolved = web_replacement(rule, text)
+            if show_links and resolved != rule:
+                print(f"#{ANNEX} replaces #{INSERTION} under the optional web rule")
+                print(resolved.steps[rule.steps.index(NOTE) + 1])
+            rule = resolved
+        definition, form = emit(rule)
+        # The emitter chooses the name from our table. Rename only the
+        # definition, keeping the dependencies fixed for this comparison.
+        name = re.match(r"fn ([\w:]+)", definition)[1]
+        alias = "candidate_" + name.replace("::", "_")
+        parts.append(f"// {rule.label}\n" + definition.replace("fn " + name, "fn " + alias, 1))
+        # The older ?? tests the opposite condition and swaps the branches.
+        # Split on the actual read, then on nullishness. This still has to
+        # prove every result and final state equal for arbitrary operands.
+        if rule.name == "??" and any(" is either " in line for line in rule.steps):
+            parts.append(f"""theorem {alias}_agrees<S>(left, right: Operand<S>, s: S):
+    {alias}(left, right).run(s) = {name}(left, right).run(s)
+{{
+    rw({alias}, {name}, Operand::bind_read, Operand::bind_read, Eval::bind, Eval::bind);
+    match left.read().run(s).fst {{
+        Err(_) => Refl(),
+        Ok(v) => match Value.eq_bit(v, Undefined) || Value.eq_bit(v, Null) {{
+            _ => Refl(),
+        }},
+    }}
+}}""")
+        else:
+            params = "<S>" if form else ""
+            parts.append(f"theorem {alias}_agrees{params}: {alias}{params} = {name}{params} {{ Refl() }}")
+    return "\n\n".join(parts) + "\n"
+
+
+def review(candidate, diff):
+    released = pinned_snapshot()
+    rules = read_algorithms(released)
+    verify(generate(rules, CORRECTIONS))
+    before = clauses(released)
+    after = clauses(candidate.decode("utf-8"))
+    changed = [k for k in before if before[k] != after[k]]
+    print(f"{len(changed)} of {len(before)} selected clauses changed, including prose.")
+    for clause in changed:
+        if diff:
+            for line in unified_diff(before[clause].splitlines(), after[clause].splitlines(),
+                                     "release/" + clause, "candidate/" + clause, lineterm=""):
+                print(line)
+        else:
+            print(f"  {clause}")
+
+    text = agreement(candidate, show_links=diff)
+    path = TARGET / "ecma/review.hthr"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    print(f"Checking {path} against the pinned model.", flush=True)
+    subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
+                    "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
+    print(f"All {len(rules)} translated bodies agree. Review the surrounding text separately.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("candidate", type=Path, help="local candidate spec.html")
+    parser.add_argument("--diff", action="store_true", help="show full differences in the selected clauses")
+    try:
+        args = parser.parse_args()
+        review(args.candidate.read_bytes(), args.diff)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

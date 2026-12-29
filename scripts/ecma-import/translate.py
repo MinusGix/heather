@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+"""Translate an explicitly selected fragment of ECMA-262 to ordinary Heather."""
+import argparse
+from pathlib import Path
+import re
+import sys
+
+from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, direct, traversal
+from source import (CORRECTIONS, OUTPUT, PRODUCTIONS, REVISION, SNAPSHOT, TRAVERSAL,
+                    correct, extract, inventory, parse, pinned_snapshot, read_algorithms, tally)
+
+BOOL = {"*true*": "true", "*false*": "false"}
+NUMBERS = {"*NaN*": "JSNumber::nan", "*+0*<sub>𝔽</sub>": "JSNumber::zero(false)",
+           "*-0*<sub>𝔽</sub>": "JSNumber::zero(true)"}
+VALUES = {"*null*": "Null", "*undefined*": "Undefined", "*0*<sub>ℤ</sub>": "BigInt(0)",
+          "the empty String": "Value::string([])", **{k: f"Number({v})" for k, v in NUMBERS.items()}}
+METHODS = {"Number::equal": "JSNumber::equal", "Number::sameValue": "JSNumber::same_value",
+           "Number::sameValueZero": "JSNumber::same_value_zero"}
+COMPARISONS = {"SameValue": "same_value", "SameValueZero": "same_value_zero",
+               "IsStrictlyEqual": "is_strictly_equal"}
+WEB_LABEL = '[id="step-to-boolean-web-compat-insertion-point", normative-optional]'
+WEB_HOST = ('the host is a web browser or otherwise supports '
+            '<emu-xref href="#sec-IsHTMLDDA-internal-slot" title></emu-xref>')
+HAS_SLOT = "_argument_ is an Object and _argument_ has an [[IsHTMLDDA]] internal slot"
+TAGS = {"*undefined*": "Undefined", "*null*": "Null", "a Boolean": "Boolean(_)",
+        "a Number": "Number(_)", "a BigInt": "BigInt(_)", "a Symbol": "Symbol(_)",
+        "a String": "Str(_)", "an Object": "Object(_)"}
+
+
+def lookup(table, name):
+    if name not in table:
+        raise ValueError(f"unsupported term {name!r}")
+    return table[name]
+
+
+def returned(steps):
+    if len(steps) != 1 or steps[0].branch or not steps[0].text.startswith("Return "):
+        raise ValueError("expected a single return")
+    return steps[0].text.removeprefix("Return ")
+
+
+def same_type(steps):
+    arms = []
+    for step in steps[:-1]:
+        match = re.fullmatch(r"_x_ is (.+) and _y_ is (.+)", step.text)
+        if not match:
+            raise ValueError(f"step {step.number}: expected two type tests")
+        left, right = (lookup(TAGS, t) for t in match.groups())
+        arms.append(f"    ({left}, {right}) => {lookup(BOOL, returned(step.branch))},")
+    arms.append(f"    _ => {lookup(BOOL, returned(steps[-1:]))},")
+    return definition("Value::same_type(x, y: Value) → Bool", ["match (x, y) {", *arms, "}"])
+
+
+def predicate(steps, test, code):
+    # If P, return true. Return false.
+    if (len(steps) != 2 or steps[0].text != test or returned(steps[0].branch) != "*true*"
+            or returned(steps[1:]) != "*false*"):
+        raise ValueError(f"expected Boolean test {test!r}")
+    return code
+
+
+def boolean_equality(steps):
+    """Recognize either a joint predicate or a decision table for two Booleans."""
+    if len(steps) == 2:
+        return predicate(steps, "_x_ and _y_ are both *true* or both *false*", "a == b")
+    matches = set()
+    for step in steps[:-1]:
+        case = re.fullmatch(r"_x_ is (\*\w+\*) and _y_ is (\*\w+\*)", step.text)
+        if not case or returned(step.branch) != "*true*":
+            raise ValueError(f"step {step.number}: expected Boolean pair test")
+        matches.add(tuple(lookup(BOOL, term) for term in case.groups()))
+    if matches != {("true", "true"), ("false", "false")} or returned(steps[-1:]) != "*false*":
+        raise ValueError("Boolean tests do not describe equality")
+    return "a == b"
+
+
+def non_number(steps):
+    # Carry the signature restrictions and the Assert into the Heather
+    # signature. Case splits are valid under exactly these hypotheses.
+    if not steps or steps[0].text != "Assert: SameType(_x_, _y_) is *true*" or steps[0].branch:
+        raise ValueError("expected the SameType assertion")
+    if (len(steps) < 4 or steps[-3].branch
+            or steps[-3].text != "NOTE: All other ECMAScript language values are compared by identity"):
+        raise ValueError("expected the identity rule")
+    arms = []
+    for step in steps[1:-3]:
+        if step.text in ("_x_ is either *undefined* or *null*", "_x_ is either *null* or *undefined*"):
+            result = lookup(BOOL, returned(step.branch))
+            arms.extend([f"    (Undefined, _) => {result},", f"    (Null, _) => {result},"])
+        elif step.text == "_x_ is a BigInt" and returned(step.branch) == "BigInt::equal(_x_, _y_)":
+            arms.append("    (BigInt(a), BigInt(b)) => bigint_equal(a, b),")
+        elif step.text == "_x_ is a String":
+            test = "_x_ and _y_ have the same length and the same code units in the same positions"
+            arms.append(f"    (Str(a), Str(b)) => {predicate(step.branch, test, 'a == b')},")
+        elif step.text == "_x_ is a Boolean":
+            arms.append(f"    (Boolean(a), Boolean(b)) => {boolean_equality(step.branch)},")
+        else:
+            raise ValueError(f"step {step.number}: unsupported case {step.text!r}")
+    arms.append(f"    _ => {predicate(steps[-2:], '_x_ is _y_', 'x == y')},")
+    head = """Value::same_value_non_number(
+    x, y: Value,
+    same: ∥x.same_type(y)∥,
+    nx: ∥x.non_number()∥ := by decide,
+    ny: ∥y.non_number()∥ := by decide,
+) → Bool"""
+    return definition(head, ["match (x, y) {", *arms, "}"])
+
+
+# A common body for the three comparisons. Heather checks that a mixed
+# Number case really is impossible, and checks all three proofs on the call.
+DISPATCH = """fn Value::compare(x, y: Value, numbers: JSNumber → JSNumber → Bool) → Bool {
+    if same: x.same_type(y) {
+        match (x, y) {
+            (Number(a), Number(b)) => numbers(a, b),
+            (Number(_), _) => impossible_ft(same),
+            (_, Number(_)) => impossible_ft(same),
+            (a, b) => a.same_value_non_number(b, same),
+        }
+    } else {
+        false
+    }
+}"""
+
+
+def comparison(steps):
+    if (len(steps) != 3 or steps[0].text != "SameType(_x_, _y_) is *false*"
+            or returned(steps[0].branch) != "*false*" or steps[1].text != "_x_ is a Number"
+            or returned(steps[2:]) != "SameValueNonNumber(_x_, _y_)"):
+        raise ValueError("expected the SameType / Number / SameValueNonNumber dispatch")
+    call = returned(steps[1].branch)
+    method = lookup({k + "(_x_, _y_)": v for k, v in METHODS.items()}, call)
+    return f"x.compare(y, {method})"
+
+
+def pure(name, steps):
+    if name == "BigInt::equal":
+        eq = predicate(steps, "ℝ(_x_) = ℝ(_y_)", "x == y")
+        return f"fn bigint_equal(x, y: ℤ) → Bool {{ {eq} }}"
+    if name == "SameType":
+        return same_type(steps)
+    if name == "SameValueNonNumber":
+        return non_number(steps)
+    if name in COMPARISONS:
+        return f"fn Value::{COMPARISONS[name]}(x, y: Value) → Bool {{ {comparison(steps)} }}"
+    if name == "Object.is":
+        call = lookup({k + "(_value1_, _value2_)": v for k, v in COMPARISONS.items()}, returned(steps))
+        return f"fn Value::object_is(x, y: Value) → Bool {{ x.{call}(y) }}"
+    if name in METHODS:
+        head = f"{METHODS[name]}(x, y: JSNumber) → Bool"
+        tests = NUMBERS | {"_x_": "x", "_y_": "y"}
+        results = BOOL
+    elif name == "ToBoolean":
+        head = "Host::to_boolean(host: Host, argument: Value) → Bool"
+        tests = VALUES | {"_argument_": "argument"}
+        results = BOOL
+    elif name == "CanonicalizeKeyedCollectionKey":
+        head = "Value::canonicalize_keyed_collection_key(key: Value) → Value"
+        tests = results = VALUES | {"_key_": "key"}
+    else:
+        raise ValueError(f"unknown operation {name}")
+    body = []
+    for step in steps[:-1]:
+        cond = step.text
+        if not step.branch:
+            raise ValueError(f"step {step.number}: expected a guarded return, got {cond!r}")
+        if name == "ToBoolean" and cond == "_argument_ is a Boolean" and returned(step.branch) == "_argument_":
+            body.extend(["if let Boolean(b) := argument {", "    return b;", "}"])
+        elif name == "ToBoolean" and cond.startswith("_argument_ is one of "):
+            items, last = cond.removeprefix("_argument_ is one of ").rsplit(", or ", 1)
+            result = lookup(BOOL, returned(step.branch))
+            for item in [*items.split(", "), last]:
+                body.extend([f"if argument = {lookup(VALUES, item)} {{", f"    return {result};", "}"])
+        elif name == "ToBoolean" and cond == f"{WEB_LABEL} {WEB_HOST}":
+            if len(step.branch) != 1 or step.branch[0].text != HAS_SLOT:
+                raise ValueError("unknown normative-optional web rule")
+            result = lookup(BOOL, returned(step.branch[0].branch))
+            body.extend(["if let Web(has_slot) := host {", "    if let Object(id) := argument {",
+                         "        if has_slot(id) {", f"            return {result};", "        }", "    }", "}"])
+        else:
+            terms = []
+            for test in cond.split(" and "):
+                lhs, sep, rhs = test.partition(" is ")
+                if not sep:
+                    raise ValueError(f"step {step.number}: unsupported test {test!r}")
+                terms.append(f"{lookup(tests, lhs)} == {lookup(tests, rhs)}")
+            body.extend([f"if {' && '.join(terms)} {{", f"    return {lookup(results, returned(step.branch))};", "}"])
+    body.append(lookup(results, returned(steps[-1:])))
+    return definition(head, body)
+
+
+def definition(head, lines):
+    return "fn " + head + " {\n" + "".join(f"    {line}\n" for line in lines) + "}"
+
+
+def operands(production):
+    # Repeated nonterminals are distinguished by occurrence, as in a ? b : c.
+    terms = [word for word in production.split(" : ")[1].split() if not word.startswith("`")]
+    names = {1: ["arg"], 2: ["left", "right"], 3: ["condition", "yes", "no"]}[len(terms)]
+    positions = {}
+    for i, term in enumerate(terms):
+        ordinal = ""
+        if terms.count(term) > 1:
+            ordinal = ["the first ", "the second "][terms[:i].count(term)]
+        positions[f"{ordinal}|{term}|"] = names[i]
+    return positions
+
+
+def expression(algorithm, steps):
+    """Resolve each occurrence and distinguish Evaluation, reads and pure terms."""
+    args = operands(algorithm.production)
+    name = PRODUCTIONS[algorithm.clause][algorithm.production]
+    uses_host = False
+
+    def block(steps, scope):
+        def var(token, kind):
+            actual = lookup(scope, token)
+            if actual.kind != kind:
+                raise ValueError(f"{token} is a {actual.kind}, expected {kind}")
+            return actual.code
+
+        def term(text):
+            nonlocal uses_host
+            if text in BOOL:
+                return Pure(BOOL[text], "bool")
+            if text in VALUES:
+                return Pure(VALUES[text], "value")
+            if text in scope:
+                return scope[text]
+            if text.startswith("? Evaluation of "):
+                return Evaluate(lookup(args, text.removeprefix("? Evaluation of ")))
+            if m := re.fullmatch(r"\? GetValue\((_.+_)\)", text):
+                return GetValue(var(m[1], "reference or value"))
+            if m := re.fullmatch(r"ToBoolean\((.+)\)", text):
+                uses_host = True
+                arg = term(m[1])
+                if arg.kind != "value":
+                    raise ValueError(f"expected a value in {text}")
+                if isinstance(arg, GetValue):
+                    return GetValue(arg.reference, to_boolean=True)
+                return Pure(f"host.to_boolean({arg.code})", "bool")
+            if m := re.fullmatch(r"IsStrictlyEqual\((_.+_), (_.+_)\)", text):
+                lhs, rhs = (var(token, "value") for token in m.groups())
+                return Pure(f"{lhs}.is_strictly_equal({rhs})", "bool")
+            raise ValueError(f"unsupported expression {text!r}")
+
+        def guard(text):
+            if m := re.fullmatch(r"(_.+_) is either (.+) or (.+)", text):
+                x = var(m[1], "value")
+                return f"{x} == {lookup(VALUES, m[2])} || {x} == {lookup(VALUES, m[3])}"
+            if m := re.fullmatch(r"(_.+_) is neither (.+) nor (.+)", text):
+                x = var(m[1], "value")
+                return f"! ({x} == {lookup(VALUES, m[2])} || {x} == {lookup(VALUES, m[3])})"
+            test, sep, bit = text.rpartition(" is ")
+            if not sep:
+                raise ValueError(f"unsupported guard {text!r}")
+            expr = term(test)
+            if not isinstance(expr, Pure) or expr.kind != "bool":
+                raise ValueError(f"expected a pure Boolean test in {text}")
+            return expr.code if lookup(BOOL, bit) == "true" else f"! {expr.code}"
+
+        body = []
+        for i, step in enumerate(steps):
+            text = step.text
+            rest = steps[i + 1:]
+            try:
+                if step.branch:
+                    body.append(Branch(step.number, guard(text), block(step.branch, scope.copy()), block(rest, scope.copy())))
+                    return tuple(body)
+                if m := re.fullmatch(r"Let (_[a-zA-Z]+_) be (.+)", text):
+                    local = re.sub(r"[A-Z]", lambda m: "_" + m[0].lower(), m[1][1:-1])
+                    if m[1] in scope or local in args.values() or local in ("host", "s"):
+                        raise ValueError(f"duplicate binding {local}")
+                    expr = term(m[2])
+                    scope[m[1]] = Pure(local, expr.kind)
+                    body.append(Bind(step.number, local, expr))
+                elif text.startswith("Perform "):
+                    expr = term(text.removeprefix("Perform "))
+                    if not isinstance(expr, GetValue) or expr.to_boolean:
+                        raise ValueError("expected a read action")
+                    body.append(Bind(step.number, None, expr))
+                elif text.startswith("Return ") and not rest:
+                    expr = term(text.removeprefix("Return "))
+                    if expr.kind == "reference or value":
+                        raise ValueError("cannot return a reference")
+                    if isinstance(expr, GetValue) and expr.to_boolean:
+                        raise ValueError("unexpected conversion of a read in a return")
+                    body.append(Return(step.number, expr))
+                    return tuple(body)
+                else:
+                    raise ValueError(f"unexpected step {text!r}")
+            except ValueError as err:
+                raise ValueError(f"step {step.number}: {err}") from err
+        raise ValueError("missing return")
+
+    body = block(steps, {})
+    form = Form(name, tuple(args.values()), uses_host, body)
+    owner = "Host" if form.host else "Operand"
+    code = definition(f"{owner}::{name}<S>({form.parameters('Operand<S>')}) → Eval<S, Value>", direct(body))
+    return code, form
+
+
+def syntax(forms):
+    """Keep a constructor, an interpreter clause and its rewrite rule together."""
+    variants = ["    Input(key: A),", "    Literal(v: Value),"]
+    arms = ["    Input(key) => input(key),", "    Literal(v) => Operand::literal(v),"]
+    equations = []
+    for form in forms:
+        names = form.operands
+        method = form.name
+        variant = form.variant
+        fields = ", ".join(f"{name}: JSExpr<A>" for name in names)
+        variants.append(f"    {variant}({fields}),")
+        args = ", ".join(names)
+        ignored = ", ".join("_" for _ in names)
+        arms.append(f"    {variant}({ignored}) with ({args}) => {form.call(names)},")
+        variables = ["a", "b", "c"][:len(names)]
+        inputs = ", ".join(variables)
+        action = form.call([f"{v}.operand(host, input)" for v in variables])
+        equations.append(f"""theorem JSExpr::{method}_operand<A, S>({inputs}: JSExpr<A>, host: Host, input: A → Operand<S>):
+    {variant}({inputs}).operand(host, input) =
+    {action}
+{{
+    Refl()
+}}""")
+    tree = "\n".join(["// Expression trees with caller-supplied inputs and literal values.",
+                      "inductive JSExpr<A> {", *variants, "}"])
+    head = "JSExpr::operand<A, S>(e: JSExpr<A>, host: Host, input: A → Operand<S>) → Operand<S>"
+    interpreter = definition(head, ["match e {", *arms, "}"])
+    evaluate = """fn JSExpr::eval<A, S>(e: JSExpr<A>, host: Host, input: A → Operand<S>) → Eval<S, Value> {
+    e.operand(host, input).read()
+}"""
+    return "\n\n".join([tree, interpreter, evaluate, *equations])
+
+
+def translate(snapshot, corrections=CORRECTIONS):
+    return generate(read_algorithms(snapshot), corrections)[OUTPUT]
+
+
+def emit(algorithm):
+    steps = parse(algorithm.bind_parameters())
+    try:
+        if algorithm.production:
+            return expression(algorithm, steps)
+        return pure(algorithm.name, steps), None
+    except ValueError as err:
+        raise ValueError(f"{algorithm.label}: {err}") from err
+
+
+def generate(algorithms, corrections):
+    parts = [f"""// Translated from tc39/ecma262@{REVISION}, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::evaluation;"""]
+    dispatch = False
+    forms = []
+    for algorithm in correct(algorithms, corrections):
+        code, form = emit(algorithm)
+        if form:
+            forms.append(form)
+        if algorithm.name in COMPARISONS and not dispatch:
+            parts.append("// Shared by SameValue, SameValueZero and IsStrictlyEqual.\n" + DISPATCH)
+            dispatch = True
+        notes = [f"// ECMA-262 #{algorithm.clause}"]
+        if algorithm.production:
+            notes.append(f"// {algorithm.production}")
+        for fix in corrections:
+            if (fix.clause, fix.production) == algorithm.key:
+                notes.append(f"// Correction: {fix.reason}")
+        parts.append("\n".join(notes + [code]))
+    if forms:
+        parts.append(syntax(forms))
+    return {OUTPUT: "\n\n".join(parts) + "\n", TRAVERSAL: traversal(forms)}
+
+
+def verify(files):
+    for path, text in files.items():
+        if path.read_bytes() != text.encode("utf-8"):
+            raise ValueError(f"{path.name} is stale, review the source and regenerate with --write")
+
+
+def explain(name, algorithms, corrections, generated):
+    matches = [a for a in algorithms if a.name == name]
+    if len(matches) != 1:
+        names = ", ".join(repr(a.name) for a in algorithms)
+        raise ValueError(f"expected a unique selected operation or operator, choose from {names}")
+    original, = matches
+    edits = [fix for fix in corrections if (fix.clause, fix.production) == original.key]
+    updated, = correct([original], edits)
+    body, form = emit(updated)
+    lines = [f"#{original.clause}", original.header, "", SNAPSHOT.name]
+    for i, (before, after) in enumerate(zip(original.steps, updated.steps), original.first_line):
+        lines.append(f"{i:3} | {before}")
+        if before != after:
+            reason = next(fix.reason for fix in edits if fix.before == before)
+            lines.extend([f"    + {after}", f"      {reason}"])
+    snippets = [(OUTPUT, body)]
+    if name in COMPARISONS:
+        snippets.insert(0, (OUTPUT, DISPATCH))
+    if form:
+        snippets.append((TRAVERSAL, form.congruence()))
+    for path, code in snippets:
+        number = generated[path].count("\n", 0, generated[path].index(code)) + 1
+        lines.extend(["", f"{path.name}:{number}", code])
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, help="use the full upstream spec.html at the pinned revision")
+    parser.add_argument("--inventory", action="store_true",
+                        help="count algorithm blocks and numbered lines by first word, excluding examples")
+    parser.add_argument("--show", metavar="RULE", help="show source steps and generated code for e.g. '??' or Object.is")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="verify the checked-in files (default)")
+    mode.add_argument("--write", action="store_true", help="regenerate files instead of checking them")
+    args = parser.parse_args()
+    if args.source:
+        raw = args.source.read_bytes()
+        snapshot = extract(raw)
+    else:
+        snapshot = pinned_snapshot()
+    algorithms = read_algorithms(snapshot)
+    generated = generate(algorithms, CORRECTIONS)
+    report = explain(args.show, algorithms, CORRECTIONS, generated) if args.show is not None else None
+    if args.source:
+        generated[SNAPSHOT] = snapshot
+    if args.write:
+        for path, text in generated.items():
+            path.write_text(text, encoding="utf-8")
+    else:
+        verify(generated)
+    print(f"ECMA-262 {REVISION[:12]}: {len(algorithms)} algorithms, {len(CORRECTIONS)} corrections")
+    if report:
+        print(report)
+    if args.inventory:
+        selected = tally(["\n".join(a.steps) for a in algorithms])
+        total = inventory(raw.decode("utf-8") if args.source else snapshot)
+        label = "full source" if args.source else "excerpt"
+        print(f"{'source form':<16} {'selected':>8} {label:>12}")
+        for tag in ["blocks", "steps", "Let", "If", "Return", "Set", "Perform", "Assert",
+                    "Else", "For", "Repeat", "NOTE", "Append", "Throw", "Suspend"]:
+            print(f"{tag:<16} {selected[tag]:>8} {total[tag]:>12}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))

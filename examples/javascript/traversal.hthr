@@ -1,0 +1,239 @@
+// Derived from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::contexts;
+
+// Each read tree must interpret to the generated operator on both sets of operands.
+
+theorem ReadPair::discard<S>(arg: ReadPair<S>, s: S):
+    arg.before.discard().as_operand().read().run(s) =
+    arg.after.discard().as_operand().read().run(s)
+{
+    ReadRule::respects(
+        Take(arg, λ _ => {
+            Yield(Undefined)
+        }),
+        s,
+    )
+}
+
+theorem ReadPair::logical_not<S>(host: Host, arg: ReadPair<S>, s: S):
+    host.logical_not(arg.before).as_operand().read().run(s) =
+    host.logical_not(arg.after).as_operand().read().run(s)
+{
+    ReadRule::respects(
+        Take(arg, λ read2 => {
+            let old_value := host.to_boolean(read2);
+            Branch(old_value, Yield(Boolean(false)), Yield(Boolean(true)))
+        }),
+        s,
+    )
+}
+
+theorem ReadPair::strict_eq<S>(left, right: ReadPair<S>, s: S):
+    left.before.strict_eq(right.before).as_operand().read().run(s) =
+    left.after.strict_eq(right.after).as_operand().read().run(s)
+{
+    ReadRule::respects(
+        Take(left, λ l_val => {
+            Take(right, λ r_val => {
+                Yield(Boolean(r_val.is_strictly_equal(l_val)))
+            })
+        }),
+        s,
+    )
+}
+
+theorem ReadPair::strict_ne<S>(left, right: ReadPair<S>, s: S):
+    left.before.strict_ne(right.before).as_operand().read().run(s) =
+    left.after.strict_ne(right.after).as_operand().read().run(s)
+{
+    ReadRule::respects(
+        Take(left, λ l_val => {
+            Take(right, λ r_val => {
+                let r := r_val.is_strictly_equal(l_val);
+                Branch(r, Yield(Boolean(false)), Yield(Boolean(true)))
+            })
+        }),
+        s,
+    )
+}
+
+theorem ReadPair::logical_and<S>(host: Host, left, right: ReadPair<S>, s: S):
+    host.logical_and(left.before, right.before).as_operand().read().run(s) =
+    host.logical_and(left.after, right.after).as_operand().read().run(s)
+{
+    ReadRule::respects(
+        Take(left, λ l_val => {
+            Branch(! host.to_boolean(l_val), Yield(l_val), Read(right))
+        }),
+        s,
+    )
+}
+
+theorem ReadPair::logical_or<S>(host: Host, left, right: ReadPair<S>, s: S):
+    host.logical_or(left.before, right.before).as_operand().read().run(s) =
+    host.logical_or(left.after, right.after).as_operand().read().run(s)
+{
+    ReadRule::respects(
+        Take(left, λ l_val => {
+            Branch(host.to_boolean(l_val), Yield(l_val), Read(right))
+        }),
+        s,
+    )
+}
+
+theorem ReadPair::coalesce<S>(left, right: ReadPair<S>, s: S):
+    left.before.coalesce(right.before).as_operand().read().run(s) =
+    left.after.coalesce(right.after).as_operand().read().run(s)
+{
+    ReadRule::respects(
+        Take(left, λ l_val => {
+            Branch(! (l_val == Undefined || l_val == Null), Yield(l_val), Read(right))
+        }),
+        s,
+    )
+}
+
+theorem ReadPair::conditional<S>(host: Host, condition, yes, no: ReadPair<S>, s: S):
+    host.conditional(condition.before, yes.before, no.before).as_operand().read().run(s) =
+    host.conditional(condition.after, yes.after, no.after).as_operand().read().run(s)
+{
+    ReadRule::respects(
+        Take(condition, λ read2 => {
+            let l_val := host.to_boolean(read2);
+            Branch(l_val, Read(yes), Read(no))
+        }),
+        s,
+    )
+}
+
+theorem ReadPair::comma<S>(left, right: ReadPair<S>, s: S):
+    left.before.comma(right.before).as_operand().read().run(s) =
+    left.after.comma(right.after).as_operand().read().run(s)
+{
+    ReadRule::respects(
+        Take(left, λ _ => {
+            Read(right)
+        }),
+        s,
+    )
+}
+
+fn ValueRewrite::discard<A>(
+    { x: JSExpr<A> },
+    { host: Host },
+    a: ValueRewrite(x, host),
+) → ValueRewrite(Discard(x), host) {
+    ValueRewrite::mk(Discard(a.result), λ S input s => {
+        ReadPair::discard(a.pair(input), s)
+    })
+}
+
+fn ValueRewrite::logical_not<A>(
+    { x: JSExpr<A> },
+    { host: Host },
+    a: ValueRewrite(x, host),
+) → ValueRewrite(LogicalNot(x), host) {
+    ValueRewrite::mk(LogicalNot(a.result), λ S input s => {
+        ReadPair::logical_not(host, a.pair(input), s)
+    })
+}
+
+fn ValueRewrite::strict_eq<A>(
+    { x, y: JSExpr<A> },
+    { host: Host },
+    a: ValueRewrite(x, host),
+    b: ValueRewrite(y, host),
+) → ValueRewrite(StrictEq(x, y), host) {
+    ValueRewrite::mk(StrictEq(a.result, b.result), λ S input s => {
+        ReadPair::strict_eq(a.pair(input), b.pair(input), s)
+    })
+}
+
+fn ValueRewrite::strict_ne<A>(
+    { x, y: JSExpr<A> },
+    { host: Host },
+    a: ValueRewrite(x, host),
+    b: ValueRewrite(y, host),
+) → ValueRewrite(StrictNe(x, y), host) {
+    ValueRewrite::mk(StrictNe(a.result, b.result), λ S input s => {
+        ReadPair::strict_ne(a.pair(input), b.pair(input), s)
+    })
+}
+
+fn ValueRewrite::logical_and<A>(
+    { x, y: JSExpr<A> },
+    { host: Host },
+    a: ValueRewrite(x, host),
+    b: ValueRewrite(y, host),
+) → ValueRewrite(LogicalAnd(x, y), host) {
+    ValueRewrite::mk(LogicalAnd(a.result, b.result), λ S input s => {
+        ReadPair::logical_and(host, a.pair(input), b.pair(input), s)
+    })
+}
+
+fn ValueRewrite::logical_or<A>(
+    { x, y: JSExpr<A> },
+    { host: Host },
+    a: ValueRewrite(x, host),
+    b: ValueRewrite(y, host),
+) → ValueRewrite(LogicalOr(x, y), host) {
+    ValueRewrite::mk(LogicalOr(a.result, b.result), λ S input s => {
+        ReadPair::logical_or(host, a.pair(input), b.pair(input), s)
+    })
+}
+
+fn ValueRewrite::coalesce<A>(
+    { x, y: JSExpr<A> },
+    { host: Host },
+    a: ValueRewrite(x, host),
+    b: ValueRewrite(y, host),
+) → ValueRewrite(Coalesce(x, y), host) {
+    ValueRewrite::mk(Coalesce(a.result, b.result), λ S input s => {
+        ReadPair::coalesce(a.pair(input), b.pair(input), s)
+    })
+}
+
+fn ValueRewrite::conditional<A>(
+    { x, y, z: JSExpr<A> },
+    { host: Host },
+    a: ValueRewrite(x, host),
+    b: ValueRewrite(y, host),
+    c: ValueRewrite(z, host),
+) → ValueRewrite(Conditional(x, y, z), host) {
+    ValueRewrite::mk(Conditional(a.result, b.result, c.result), λ S input s => {
+        ReadPair::conditional(host, a.pair(input), b.pair(input), c.pair(input), s)
+    })
+}
+
+fn ValueRewrite::comma<A>(
+    { x, y: JSExpr<A> },
+    { host: Host },
+    a: ValueRewrite(x, host),
+    b: ValueRewrite(y, host),
+) → ValueRewrite(Comma(x, y), host) {
+    ValueRewrite::mk(Comma(a.result, b.result), λ S input s => {
+        ReadPair::comma(a.pair(input), b.pair(input), s)
+    })
+}
+
+// Apply a local rewrite at every node, from the leaves to the root.
+fn JSExpr::everywhere<A>(
+    e: JSExpr<A>,
+    host: Host,
+    rewrite: ∀ x: JSExpr<A>, ValueRewrite(x, host),
+) → ValueRewrite(e, host) {
+    match e {
+        Input(_) => rewrite(e),
+        Literal(_) => rewrite(e),
+        Discard(_) with (a) => ValueRewrite::discard(a).then(rewrite),
+        LogicalNot(_) with (a) => ValueRewrite::logical_not(a).then(rewrite),
+        StrictEq(_, _) with (a, b) => ValueRewrite::strict_eq(a, b).then(rewrite),
+        StrictNe(_, _) with (a, b) => ValueRewrite::strict_ne(a, b).then(rewrite),
+        LogicalAnd(_, _) with (a, b) => ValueRewrite::logical_and(a, b).then(rewrite),
+        LogicalOr(_, _) with (a, b) => ValueRewrite::logical_or(a, b).then(rewrite),
+        Coalesce(_, _) with (a, b) => ValueRewrite::coalesce(a, b).then(rewrite),
+        Conditional(_, _, _) with (a, b, c) => ValueRewrite::conditional(a, b, c).then(rewrite),
+        Comma(_, _) with (a, b) => ValueRewrite::comma(a, b).then(rewrite),
+    }
+}
