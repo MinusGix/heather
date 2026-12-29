@@ -1,0 +1,135 @@
+"""Audit the selected calls and estimate the work to add a named operation.
+
+Plans follow only calls that ESMeta resolves by name. Keep dynamic calls,
+unparsed prose and assertions of normal completion visible at their callers.
+"""
+from collections import Counter, deque
+from dataclasses import dataclass, field
+
+from structured import require, unwrap
+
+
+@dataclass(frozen=True)
+class Call:
+    name: str
+    argc: int
+    marker: str
+
+
+@dataclass
+class Calls:
+    named: list[Call] = field(default_factory=list)
+    other: Counter = field(default_factory=Counter)
+    prose: list[str] = field(default_factory=list)
+    assertions: int = 0
+
+
+def scan(body):
+    calls = Calls()
+
+    def visit(node, marker=""):
+        if isinstance(node, list):
+            for item in node:
+                visit(item)
+        elif isinstance(node, dict):
+            for key, data in node.items():
+                if key == "ReturnIfAbruptExpression":
+                    require(type(data["check"]) is bool, "expected a ? or ! marker")
+                    if not data["check"]:
+                        calls.assertions += 1
+                    visit(data["expr"], "?" if data["check"] else "!")
+                    continue
+                if key in ("InvokeAbstractOperationExpression", "InvokeNumericMethodExpression"):
+                    base = data["base"] + "::" if key == "InvokeNumericMethodExpression" else ""
+                    calls.named.append(Call(base + data["name"], len(data["args"]), marker))
+                elif key == "InvokeSyntaxDirectedOperationExpression":
+                    calls.other[marker + data["name"]] += 1
+                elif key.startswith("Invoke"):
+                    calls.other[key] += 1
+                elif key == "YetExpression":
+                    calls.prose.append(data["str"])
+                elif key == "YetStep":
+                    unwrap(data["expr"], "YetExpression")
+                elif key.startswith("Yet"):
+                    calls.other[key] += 1
+                # A marker guards only the immediate expression, never its arguments.
+                # An unparsed outer condition can still contain parsed substeps.
+                visit(data)
+
+    visit(body)
+    return calls
+
+
+def operation_name(head):
+    if "AbstractOperationHead" in head:
+        return unwrap(head, "AbstractOperationHead")["name"]
+    if "NumericMethodHead" in head:
+        method = unwrap(head, "NumericMethodHead")
+        return method["baseTy"].removeprefix("a ") + "::" + method["name"]
+    return None
+
+
+def signature(head):
+    """Rebuild a selected value algorithm's header from its formal parameters."""
+    kind, = head
+    op = head[kind]
+    params = [unwrap(p, "Param") for p in op["params"]]
+    require(all(p["kind"] == {"Normal": {}} for p in params), "unexpected parameter kind")
+    if kind == "BuiltinHead":
+        path = unwrap(op["path"], "NormalAccess")
+        name = unwrap(path["base"], "Base")["name"] + "." + path["name"]
+        require(op["retTy"] == "unknown" and all(p["ty"] == "unknown" for p in params),
+                "unexpected explicit type in built-in")
+        return name + " ( " + ", ".join(f"_{p['name']}_" for p in params) + " )"
+    name = operation_name(head)
+    require(name and not op.get("isHostDefined"), "expected a defined operation")
+    args = "".join(f"_{p['name']}_: {p['ty']}, " for p in params)
+    return f"{name} ( {args}): {op['retTy']}"
+
+
+def audit(algorithm, calls, arities):
+    """No inferred effect handler or implicit dependency outside the selection."""
+    for site in calls.named:
+        if site.name == "GetValue" and algorithm.production:
+            require(site.marker == "?" and site.argc == 1, "expected ? GetValue with one argument")
+        else:
+            require(site.name in arities, f"unmodeled dependency {site.name}")
+            require(not site.marker and site.argc == arities[site.name],
+                    f"unexpected arity or completion marker on {site.name}")
+    for name in calls.other:
+        require(algorithm.production and name == "?Evaluation", f"unexpected call or node {name}")
+    require(not calls.assertions, "unexpected ! assertion of normal completion")
+
+
+def plan(root, operations, modeled):
+    """Breadth first, one line per reachable name, including recursive callers once."""
+    require(root in operations, f"no abstract operation or numeric method named {root!r}")
+    pending = deque([root])
+    seen = set()
+    reuse = set()
+    lines = []
+    while pending:
+        name = pending.popleft()
+        if name in seen:
+            continue
+        seen.add(name)
+        if name not in operations:
+            lines.append(f"  {name}: no named body")
+            continue
+        calls = scan(operations[name])
+        named = set()
+        for call in calls.named:
+            named.add(call.marker + call.name)
+            if call.name in modeled and call.name != root:
+                reuse.add(call.name)
+            else:
+                pending.append(call.name)
+        notes = [f"{n} × {kind}" for kind, n in sorted(calls.other.items())]
+        if calls.prose:
+            notes.append(f"{len(calls.prose)} unparsed")
+        if calls.assertions:
+            notes.append(f"{calls.assertions} × !")
+        suffix = f" [{', '.join(notes)}]" if notes else ""
+        lines.append(f"  {name} → {', '.join(sorted(named)) or '∅'}{suffix}")
+    return "\n".join([f"{root}: {len(seen)} names including root, following named calls only",
+                      *lines, f"  Already modeled: {', '.join(sorted(reuse)) or '∅'}"])

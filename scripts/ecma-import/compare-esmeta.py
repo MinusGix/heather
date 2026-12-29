@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Audit ESMeta extract -extract:log for the pinned source, before any corrections."""
+import argparse
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from textwrap import dedent
+
+from dependencies import audit, operation_name, plan, scan, signature
+from source import (CORRECTIONS, DIRECTORY, REVISION, ROOT, TARGET, parse, pinned_snapshot,
+                    read_algorithms)
+from structured import require, witness
+from translate import generate, verify
+from value_steps import value_steps
+
+
+def compare(directory, roots):
+    summary = (directory / "summary").read_text(encoding="utf-8")
+    if not re.match(rf"^- version: {REVISION}(?:\s|$)", summary):
+        raise ValueError(f"expected ESMeta logs for tc39/ecma262@{REVISION}")
+    algorithms = read_algorithms(pinned_snapshot())
+    verify(generate(algorithms, CORRECTIONS))
+    # Syntax-directed operation names in ESMeta are numbered. Match the raw
+    # step sequence instead, requiring a unique match in this edition.
+    by_steps = defaultdict(list)
+    operations = {}
+    selected = {a.steps for a in algorithms}
+    for file in sorted((directory / "algos-json").glob("*.json")):
+        obj = json.loads(file.read_text(encoding="utf-8"))["Algorithm"]
+        name = operation_name(obj["head"])
+        if name is not None:
+            require(name not in operations, f"duplicate operation {name}")
+            operations[name] = obj["body"]
+        steps = tuple(dedent(obj["code"]).strip("\n").splitlines())
+        if steps in selected:
+            by_steps[steps].append((file.stem, obj))
+
+    arities = {a.name: len(a.parameters) for a in algorithms if not a.production}
+    grammar = (directory / "grammar").read_text(encoding="utf-8")
+    values = 0
+    sites = Counter()
+    proofs = []
+    for algorithm in algorithms:
+        matches = by_steps[algorithm.steps]
+        if len(matches) != 1:
+            raise ValueError(f"{algorithm.label}: {len(matches)} matches in ESMeta")
+        name, parsed = matches[0]
+        try:
+            calls = scan(parsed["body"])
+            audit(algorithm, calls, arities)
+            sites.update(site.marker + site.name for site in calls.named)
+            sites.update(calls.other)
+            if algorithm.production:
+                require(not calls.prose, "unparsed Evaluation steps")
+                proofs.append(witness(algorithm, parsed, grammar))
+            else:
+                require(signature(parsed["head"]) == algorithm.header, "signature mismatch")
+                steps, reviewed = value_steps(algorithm.name, parsed["body"])
+                # Both readers now feed the very same Heather generator. Require
+                # identical branches, parameters, tests and source step numbers.
+                require(steps == parse(algorithm), "different step trees from JSON and ecmarkup")
+                require(len(reviewed) == len(calls.prose), "unreviewed prose")
+                if reviewed:
+                    print(f"{name}: reviewed prose for {', '.join(reviewed)}")
+                values += 1
+        except (KeyError, ValueError, TypeError) as err:
+            raise ValueError(f"{name}: cannot read structured algorithm: {err}") from err
+
+    print(f"{len(algorithms)} source bodies matched. {values} identical value signatures and step trees.")
+    print(f"{len(proofs)} Evaluation targets matched their grammar productions.")
+    print(f"{sites.total()} calls audited: " + ", ".join(f"{k} × {n}" for k, n in sorted(sites.items())))
+    for name in roots:
+        print(plan(name, operations, arities))
+
+    # Independently check the trees translated from JSON, on arbitrary operands.
+    path = TARGET / "ecma/esmeta.hthr"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("import contexts;\n\n" + "\n\n".join(proofs) + "\n", encoding="utf-8")
+    subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
+                    "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
+    print(f"{len(proofs)} structured Evaluation bodies provably agree with the generated operators.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path, help="ESMeta logs/extract directory")
+    parser.add_argument("--plan", metavar="NAME", action="append", default=[],
+                        help="trace dependencies of an abstract operation or numeric method")
+    try:
+        args = parser.parse_args()
+        compare(args.directory, args.plan)
+    except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

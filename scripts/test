@@ -164,6 +164,8 @@ if [[ $scope == full || $scope == checks || $scope == library ]]; then
     rm -rf "$CARGO_TARGET_DIR/k1-cache"
     exit 1
   fi
+  step='ECMA-262 importer'
+  python3 scripts/ecma-import/test.py
   step=
   if [[ $scope == library ]]; then exit; fi
   if [[ $scope == checks ]]; then
