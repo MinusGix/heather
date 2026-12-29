@@ -11,13 +11,14 @@ import source_map
 from assignment import RIGHT, assignment
 from bindings import binding
 from conversions import conversion
+from instances import instance_operation
 from objects import ordinary
 from private_ops import private_operation
 from property_access import property_access
 from references import delete, reference
 from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, direct, traversal
-from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CONVERSION_HEADERS, CONVERSIONS, CORRECTIONS,
-                    DELETE, MAKE_PRIVATE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDINARY, OUTPUT,
+from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVERSION_HEADERS, CONVERSIONS, CORRECTIONS,
+                    DELETE, INSTANCES, MAKE_PRIVATE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDINARY, OUTPUT,
                     PRIVATE_ELEMENTS, PRIVATE_HEADERS, PRIVATE_LOOKUP, PRODUCTIONS, PROPERTY_ACCESS,
                     RECEIVERS, REFERENCE_HEADERS, REFERENCES, RELATIONAL, RESOLVE, REVISION, SNAPSHOT,
                     SUPER, SUPER_ACCESS, THIS_HEADERS, TRAVERSAL, TYPEOF, correct, extract, inventory, locate_edits,
@@ -368,6 +369,8 @@ def emit(algorithm):
             return assignment(algorithm, VALUES).emit(), None
         if algorithm.clause in PRIVATE_HEADERS:
             return private_operation(algorithm), None
+        if algorithm.clause in CLASS_HEADERS:
+            return instance_operation(algorithm), None
         if algorithm.clause in OBJECT_HEADERS:
             return ordinary(algorithm), None
         if algorithm.clause in CONVERSION_HEADERS:
@@ -395,6 +398,8 @@ def destination(algorithm):
         return BINDINGS
     if algorithm.clause in PRIVATE_HEADERS:
         return PRIVATE_ELEMENTS
+    if algorithm.clause in CLASS_HEADERS:
+        return INSTANCES
     if algorithm.clause in OBJECT_HEADERS:
         return ORDINARY
     if algorithm.clause in CONVERSION_HEADERS:
@@ -414,7 +419,7 @@ def generate(algorithms, corrections):
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (SUPER_ACCESS, "super_scope"),
               (PRIVATE_ELEMENTS, "private_data"), (PRIVATE_LOOKUP, "private_data"),
-              (PROPERTY_ACCESS, "private_scope"))}
+              (PROPERTY_ACCESS, "private_scope"), (INSTANCES, "class_data"))}
     parts = files[OUTPUT]
     dispatch = False
     assignment_rhs = False

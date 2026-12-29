@@ -1,0 +1,33 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::class_data;
+
+// ECMA-262 #sec-createdatapropertyorthrow
+fn Ordinary::create_or_throw<S>(
+    objects: Ordinary<S>,
+    ops: PropertyOps<S>,
+    obj: ℕ,
+    key: PropertyKey,
+    value: Value,
+) → Eval<S, Unit> {
+    let success <- objects.create_data_property(obj, key, value);
+    if success { Eval::pure(()) } else { ops.error(TypeError) }
+}
+
+// ECMA-262 #sec-definefield
+fn ClassRuntime::define_field<X>(rt: ClassRuntime<X>, obj: ℕ, field: ClassField) → Eval<PrivateHeap<X>, Unit> {
+    let value <- match field.initializer {
+        Some(id) => rt.vm.call(Object(id), Object(obj), None),
+        None => Eval::pure(Undefined),
+    };
+    match field.name {
+        PrivateKey(key) => rt.host.field_add(rt.vm.ops, obj, key, value),
+        PublicKey(key) => rt.objects.create_or_throw(rt.vm.ops, obj, key, value),
+    }
+}
+
+// ECMA-262 #sec-initializeinstanceelements
+fn ClassRuntime::initialize<X>(rt: ClassRuntime<X>, obj: ℕ, ctor: ClassElements) → Eval<PrivateHeap<X>, Unit> {
+    <- Eval::for_each(ctor.methods, λ m => rt.host.member_add(rt.vm.ops, obj, m.key, m.member));
+    Eval::for_each(ctor.fields, rt.define_field(obj))
+}

@@ -31,7 +31,7 @@ from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
 from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
-                    PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
+                    INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
                     read_algorithms, tally)
 from structured import witness
@@ -175,11 +175,11 @@ class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, CONVERSIONS,
-                                        PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS})
+                                        INSTANCES, PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 83)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 86)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -227,8 +227,32 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (92, 575))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (83, 507, 26))
+        self.assertEqual((full["blocks"], full["steps"]), (95, 597))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (86, 529, 27))
+
+    def test_instance_slots_loops_and_initializer(self):
+        for before, after in [
+                ("an ECMAScript function object or ~empty~", "an Object or ~empty~"),
+                ("a Private Name, a String, or a Symbol", "a String or a Symbol"),
+                ("a List of ClassFieldDefinition Records", "a List of PrivateElements"),
+                ("_constructor_.[[Fields]]", "_constructor_.[[PrivateMethods]]"),
+                ("_fieldRecord_.[[Name]]", "_fieldRecord_.[[Initializer]]"),
+                ("? Call(_initializer_, _receiver_)", "? Call(_receiver_, _initializer_)"),
+                ("_initValue_ be *undefined*", "_initValue_ be *null*"),
+                ("_fieldName_ is a Private Name", "_fieldName_ is not a Private Name"),
+                ("PrivateFieldAdd(_receiver_, _fieldName_", "PrivateFieldAdd(_receiver_, _initializer_"),
+                ("_method_ of _methods_", "_O_ of _methods_"),
+                ("_fieldRecord_ of _fields_", "_fieldRecord_ of _fields_ in reverse List order"),
+                ("? DefineField(_O_, _fieldRecord_)", "! DefineField(_O_, _fieldRecord_)"),
+                ("? CreateDataProperty(_O_, _P_, _V_)", "? CreateDataProperty(_O_, _P_, _O_)")]:
+            with self.subTest(change=after):
+                self.assertIn(before, SNAPSHOT)
+                with self.assertRaises(ValueError):
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+        init = next(a for a in read_algorithms(SNAPSHOT) if a.name == "InitializeInstanceElements")
+        swapped = init.steps[3:6] + init.steps[:3] + init.steps[6:]
+        with self.assertRaisesRegex(ValueError, "step"):
+            emit(replace(init, steps=swapped))
 
     def test_private_elements_check_the_name_kind_owner_and_argument_list(self):
         for before, after in [
@@ -785,8 +809,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 83, "steps": 507, "tests": 199, "assertions": 26, "calls": 246,
-            "propagate": 153, "normal": 2, "refinements": 70, "from_assertions": 7,
+            "rules": 86, "steps": 529, "tests": 203, "assertions": 27, "calls": 252,
+            "propagate": 159, "normal": 2, "refinements": 73, "from_assertions": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -907,6 +931,11 @@ class SourceMap(unittest.TestCase):
         check("GetValue", "IsPrivateReference(_V_)", "IsSuperReference(_V_)", "cannot refine")
         check("MakeSuperPropertyReference", "is a Function Environment Record", "is an Environment Record", "cannot refine")
         check("Call", "IsCallable(_F_) is *false*", "IsCallable(_F_) is *true*", "cannot refine")
+        check("PrivateGet", "If _entry_ is ~empty~", "If _entry_ is not ~empty~", "cannot read")
+        check("DefineField", "_initializer_ is not ~empty~", "_initializer_ is ~empty~", "cannot refine")
+        check("DefineField", "Let _initValue_ be *undefined*", "Let _v_ be *undefined*", "unbound")
+        check("DefineField", "is a Private Name", "is a property key", "cannot refine")
+        check("InitializeInstanceElements", "[[PrivateMethods]]", "[[Fields]]", "list of PrivateElement")
         check("ToPropertyKey", "a Symbol", "a Number", "non-Symbol primitive")
         check("ToPropertyKey", "! ToString", "? ToString", "normal completion")
         check("ToPropertyKey", "ToString(_key_)", "ToString(_argument_)", "normal completion")
@@ -923,6 +952,12 @@ def marked(check, expr):
 
 
 class Dependencies(unittest.TestCase):
+    def test_structured_reverse_iteration_is_rejected(self):
+        loop = {"ForEachStep": {"ty": "a Private Element", "forward": False}}
+        block = {"BlockStep": {"block": {"StepBlock": {"steps": [{"SubStep": {"directive": None, "step": loop}}]}}}}
+        with self.assertRaisesRegex(ValueError, "forward iteration"):
+            reference_steps(block)
+
     def test_reference_nodes_preserve_the_target_name_and_marker(self):
         field = {"Access": {"base": {"Variable": {"name": "V", "nt": None}}, "name": "ReferencedName",
                             "kind": {"Field": {}}, "form": {"Dot": {}}}}
@@ -1383,6 +1418,22 @@ class Check(unittest.TestCase):
         check = self.check("reference_laws.hthr")
         self.assertNotEqual(check.returncode, 0)
         self.assertIn("fetch", check.stdout)
+
+    def test_public_field_refusal_can_be_corrected_at_the_exact_step(self):
+        rule = next(r for r in read_algorithms(SNAPSHOT) if r.name == "CreateDataPropertyOrThrow")
+        original = rule.steps[1]
+        bug = original.replace("TypeError", "RangeError")
+        changed = change_step(rule, 2, bug)
+        self.assertIn("ops.error(RangeError)", generate(read_algorithms(changed), ())[INSTANCES])
+        path = self.directory / "review.hthr"
+        path.write_text(agreement(changed.encode()), encoding="utf-8")
+        result = self.check(path.name)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("candidate_Ordinary_create_or_throw", result.stdout)
+        fix = Correction(rule.clause, "", bug, original, "Restore the public field failure kind", path=(2,))
+        path.write_text(agreement(changed.encode(), (fix,)), encoding="utf-8")
+        result = self.check(path.name)
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_private_method_refusal_is_translated_and_compared_in_heather(self):
         before = "If _entry_.[[Kind]] is ~method~, throw a *TypeError*"

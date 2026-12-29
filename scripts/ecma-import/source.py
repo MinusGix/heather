@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "a91cfbee06f2dd89c1e1af13e85840f1e60b6723c02559fe52088614d57d92a4"
+SNAPSHOT_SHA256 = "e02180d3e0f50c10b9bec71a4e32f71287a8cdc4d9401560cbfe77af77d6885b"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -25,6 +25,7 @@ CONVERSIONS = DIRECTORY / "conversions.hthr"
 PRIVATE_ELEMENTS = DIRECTORY / "private_elements.hthr"
 PRIVATE_LOOKUP = DIRECTORY / "private_lookup.hthr"
 PROPERTY_ACCESS = DIRECTORY / "property_access.hthr"
+INSTANCES = DIRECTORY / "instances.hthr"
 PARAMETER = re.compile(r"_[A-Za-z][A-Za-z0-9]*_")
 
 # Headers include the argument and return contracts. In an Evaluation clause
@@ -45,6 +46,13 @@ PROPERTY = "_O_: an Object, _P_: a property key, "
 ASSIGNED = "_V_: an ECMAScript language value, "
 RECEIVER = "_Receiver_: an ECMAScript language value, "
 MAY_THROW = "): either a normal completion containing a Boolean or a throw completion"
+INITIALIZE = "sec-initializeinstanceelements"
+CLASS_HEADERS = {
+    "sec-createdatapropertyorthrow": f"CreateDataPropertyOrThrow ( {PROPERTY}{ASSIGNED}{UNUSED}",
+    "sec-definefield": f"DefineField ( _receiver_: an Object, _fieldRecord_: a ClassFieldDefinition Record, {UNUSED}",
+    INITIALIZE: ("InitializeInstanceElements ( _O_: an Object, _constructor_: an ECMAScript function object "
+                 f"or a built-in function object, {UNUSED}"),
+}
 OBJECT_HEADERS = {
     "sec-ordinaryhasproperty": f"OrdinaryHasProperty ( {PROPERTY}{MAY_THROW}",
     "sec-createdataproperty": f"CreateDataProperty ( {PROPERTY}{ASSIGNED}{MAY_THROW}",
@@ -149,6 +157,7 @@ HEADERS = {
     "sec-object.is": "Object.is ( _value1_, _value2_ )",
     **OBJECT_HEADERS,
     **PRIVATE_HEADERS,
+    **CLASS_HEADERS,
     RESOLVE: ("ResolvePrivateIdentifier ( _privateEnv_: a PrivateEnvironment Record, "
               "_identifier_: a String, ): a Private Name"),
     MAKE_PRIVATE: f"MakePrivateReference ( {BASE}_privateIdentifier_: a String, ): a Reference Record",
@@ -326,23 +335,50 @@ def correct(algorithms, corrections):
 
 
 PRIVATE_TABLE = "sec-privateelement-specification-type"
+CLASS_TABLE = "sec-classfielddefinition-record-specification-type"
+FUNCTION_TABLE = "table-internal-slots-of-ecmascript-function-objects"
+
+
+def table(text, name):
+    found = re.findall(rf'^ *<emu-table id="{re.escape(name)}"[^>]*>.*?</emu-table>', text, re.M | re.S)
+    if len(found) != 1:
+        raise ValueError(f"expected one {name}")
+    return found[0]
+
+
+def rows(text, name, columns):
+    body = table(text, name)
+    result = []
+    for row in re.findall(r"<tr>(.*?)</tr>", body, re.S):
+        cells = [" ".join(s.split()) for s in re.findall(r"<td>(.*?)</td>", row, re.S)]
+        if cells:
+            if len(cells) != columns:
+                raise ValueError(f"expected {columns} columns in {name}")
+            result.append(cells[:-1])
+    if body.count("<td") != columns * len(result):
+        raise ValueError(f"unexpected cell in {name}")
+    return result
+
+
+def class_fields(text):
+    section = clauses(text, {CLASS_TABLE: None})[CLASS_TABLE]
+    if rows(section, "table-classfielddefinition-fields", 3) != [
+        ["[[Name]]", "a Private Name, a String, or a Symbol"],
+        ["[[Initializer]]", "an ECMAScript function object or ~empty~"],
+    ]:
+        raise ValueError("unexpected ClassFieldDefinition fields")
+    slots = {"[[Fields]]": "a List of ClassFieldDefinition Records", "[[PrivateMethods]]": "a List of PrivateElements"}
+    selected = [(field, ty) for field, ty in rows(text, FUNCTION_TABLE, 3) if field in slots]
+    if sorted(selected) != sorted(slots.items()):
+        raise ValueError("unexpected class instance slots")
 
 
 def private_fields(text):
     """Tie both spellings of the accessor fields to the edition's type table."""
     section = clauses(text, {PRIVATE_TABLE: None})[PRIVATE_TABLE]
-    tables = re.findall(r'<emu-table id="table-privateelement-fields"[^>]*>(.*?)</emu-table>', section, re.S)
-    if len(tables) != 1:
-        raise ValueError("expected the PrivateElement fields table")
-    rows = []
-    for row in re.findall(r"<tr>(.*?)</tr>", tables[0], re.S):
-        cells = [" ".join(s.split()) for s in re.findall(r"<td>(.*?)</td>", row, re.S)]
-        if cells:
-            if len(cells) != 4:
-                raise ValueError("expected four columns for PrivateElement fields")
-            rows.append(cells[:3])
+    fields = rows(section, "table-privateelement-fields", 4)
     for get, put in (("Get", "Set"), ("Getter", "Setter")):
-        if rows == [
+        if fields == [
             ["[[Key]]", "All", "a Private Name"],
             ["[[Kind]]", "All", "~field~, ~method~, or ~accessor~"],
             ["[[Value]]", "~field~ and ~method~", "an ECMAScript language value"],
@@ -353,7 +389,7 @@ def private_fields(text):
     raise ValueError("unexpected PrivateElement fields")
 
 
-def clauses(text, wanted=HEADERS | PRODUCTIONS | {PRIVATE_TABLE: None}):
+def clauses(text, wanted=HEADERS | PRODUCTIONS | {PRIVATE_TABLE: None, CLASS_TABLE: None}):
     # A lookahead finds both parent and child without consuming the
     # child. Require the closing tag at the opening indentation.
     ids = "|".join(map(re.escape, wanted))
@@ -376,10 +412,13 @@ def clauses(text, wanted=HEADERS | PRODUCTIONS | {PRIVATE_TABLE: None}):
 def extract(full_source: bytes):
     if hashlib.sha256(full_source).hexdigest() != SPEC_SHA256:
         raise ValueError(f"expected unmodified spec.html at tc39/ecma262@{REVISION}")
-    parts = clauses(full_source.decode("utf-8"))
+    text = full_source.decode("utf-8")
+    parts = clauses(text)
     notice = f"<!-- Excerpts from tc39/ecma262@{REVISION}, spec.html. © 2026 Ecma International. See LICENSE-ECMA. -->"
     nested = {child for children in CHILDREN.values() for child in children}
-    return notice + "\n" + "\n\n".join(v for k, v in parts.items() if k not in nested) + "\n"
+    excerpt = [v for k, v in parts.items() if k not in nested]
+    excerpt.append(table(text, FUNCTION_TABLE))
+    return notice + "\n" + "\n\n".join(excerpt) + "\n"
 
 
 def pinned_snapshot(path=SNAPSHOT):
@@ -409,6 +448,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
     wanted = headers | productions
     parts = clauses(snapshot, wanted)
     fields = private_fields(snapshot) if headers.keys() & PRIVATE_HEADERS.keys() else {}
+    if headers.keys() & CLASS_HEADERS.keys():
+        class_fields(snapshot)
     algorithms = []
     for clause in wanted:
         text = parts[clause]

@@ -35,8 +35,10 @@ translated `GetValue`, `PutValue`, assignment operators, `PrivateGet` and
 `PrivateSet`. They quantify over the heap, possible public operations,
 callbacks and error allocator. `Calls::stamp` models the field installation
 and result of the example's right operand. It invokes the actual
-`PrivateFieldAdd` translation. Deriving that action from class syntax and
-constructor evaluation is still work to do.
+`PrivateFieldAdd` translation. The [initialization proofs](../../examples/javascript/instance_laws.hthr)
+also derive the effect of the right operand from the constructor's lists
+of fields and methods. The caller still supplies the object returned by
+the superclass, the lists themselves and the initializer body.
 
 - `PrivateMethods::simple` and `logical` give the complete schedules,
   including all state changes and throws. A property name never supplies
@@ -49,6 +51,59 @@ constructor evaluation is still work to do.
 - `Calls::keep_method` shows how logical assignment can succeed even
   though the target is a read-only method. It returns the method and
   leaves the entire heap unchanged when the branch keeps the old value.
+
+## What survives a failed constructor?
+
+```js
+class Mixed extends Base {
+  #x;
+  y;
+  static has(obj) { return #x in obj; }
+}
+const sealed = Object.preventExtensions({});
+try { new Mixed(sealed); } catch (err) { console.log(err instanceof TypeError); } // true
+Mixed.has(sealed)        // true
+Object.hasOwn(sealed, "y") // false
+```
+
+The constructor failed, yet `sealed` gained a private field. Reversing the
+field declarations would leave the object unbranded. A second attempt
+in the original order fails on the duplicate before trying to add `y`.
+
+The [class rules](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L6799-L6843)
+first install the private methods and accessors. They then process the
+public and private fields together, in order. The [reader](../../scripts/ecma-import/instances.py)
+checks the two forward loops and the call with an omitted argument list.
+The source excerpt includes the field record table and the table of
+ECMAScript function slots. Their types constrain the list elements,
+field names and optional initializer. The [model](../../examples/javascript/class_data.hthr)
+accepts just the two constructor lists. It does not yet derive them from
+a class declaration or run a general constructor body.
+
+```sh
+scripts/ecma-import/translate.py --show InitializeInstanceElements
+scripts/ecma-import/translate.py --show DefineField
+target/release/heather check examples/javascript/instance_laws.hthr
+```
+
+- `Eval::for_each_append` proves by induction that a loop can be split
+  after any prefix. A throw keeps all effects through the failing step.
+- `duplicate_method` permits any successful prefix of methods. A duplicate
+  at the next step prevents every field initializer from running.
+- `duplicate_field` checks for a duplicate **after** the initializer runs.
+  Even a reentrant installation during the initializer counts. If the
+  initializer itself throws, `initializer_throws` preserves that exact
+  throw and state, for either kind of field.
+- `partial_install` gives the exact heap passed to the TypeError allocator
+  in the example. It assumes an absent public property on a non-extensible
+  ordinary object and an allowed, absent private name. As elsewhere,
+  claims about the heap after allocation require an allocator that
+  preserves the relevant entries.
+- `initialize_during_assignment` extends the opening example to any
+  normally returning initializer. It invokes the callable on the receiver
+  with zero arguments and installs the field in the resulting heap.
+  If that name is fresh there and the host allows it, the simple assignment
+  writes its replacement value and returns it.
 
 ## How does a spelling become a key?
 

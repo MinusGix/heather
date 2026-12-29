@@ -30,6 +30,10 @@ SLOTS = {
     "ReferencedName": ("Reference", "Value|PrivateName"),
     "Strict": ("Reference", "Boolean"),
     "Key": ("PrivateElement", "PrivateName"),
+    "Name": ("ClassField", "Key|PrivateName"),
+    "Initializer": ("ClassField", "Function|Empty"),
+    "PrivateMethods": ("Function", "List<PrivateElement>"),
+    "Fields": ("Function", "List<ClassField>"),
     "Names": ("PrivateEnvironment", "List<PrivateName>"),
     "OuterPrivateEnvironment": ("PrivateEnvironment", "PrivateEnvironment|Null"),
     "Description": ("PrivateName", "String"),
@@ -159,6 +163,7 @@ def guard(text):
 # Narrow only conditions in this fragment with a known interpretation.
 # The statement readers still check the complete spelling of every test.
 TYPE_TESTS = {
+    "a Private Name": "PrivateName",
     "a Number": "Number", "a BigInt": "BigInt", "an Object": "Object", "a Boolean": "Boolean",
     "a String": "String", "a Symbol": "Symbol", "a property key": "Key", "a Reference Record": "Reference",
     "an Environment Record": "Environment", "a Function Environment Record": "FunctionEnvironment",
@@ -187,13 +192,22 @@ class Flow:
         return Flow(self.declared.copy(), self.facts.copy(), self.same.copy())
 
     def fact(self, text, catalog):
+        # A slot's type is available only on the right kind of record.
+        # A nonempty intersection with a declared union is insufficient
+        # when the receiver can still be absent on the current path.
+        if m := re.fullmatch(rf"({VAR})\.\[\[(\w+)\]\]", text):
+            if m[2] in SLOTS:
+                receiver, _ = SLOTS[m[2]]
+                owner, _ = self.fact(m[1], catalog)
+                if not members(owner) <= members(receiver):
+                    raise ValueError(f"cannot read {text} on {owner}, expected {receiver}")
         if text in self.facts:
             return self.facts[text]
         return infer(text, self.declared, catalog), frozenset()
 
     def check(self, arg, catalog):
+        ty, why = self.fact(arg["text"], catalog)
         if arg["refine"]:
-            ty, why = self.fact(arg["text"], catalog)
             if not members(ty) <= members(arg["expected"]):
                 raise ValueError(f"cannot refine {arg['text']} from {ty} to {arg['expected']}")
             arg.update(refined=ty, evidence=sorted(why))
@@ -323,12 +337,14 @@ def check_rule(rule, catalog):
                 sites.append((site, data))
             result[path] = test, sites
             if path in blocks:
-                if m := re.fullmatch(rf"For each (element|Private Name) ({VAR}) of ({VAR}), do", text):
-                    element = "String" if m[1] == "element" else "PrivateName"
-                    argument(m[3], f"List<{element}>", flow.declared, catalog)
+                if m := re.fullmatch(rf"For each (element|Private Name|PrivateElement) ({VAR}) of ({VAR}), do", text):
+                    collection = infer(m[3], flow.declared, catalog)
+                    item = re.fullmatch(r"List<([A-Za-z]+)>", collection)
+                    if not item or (m[1] != "element" and item[1] != m[1].replace(" ", "")):
+                        raise ValueError(f"expected a list of {m[1]}, found {collection}")
                     if m[2] in yes.declared:
                         raise ValueError(f"duplicate loop variable {m[2]}")
-                    yes.declared[m[2]] = element
+                    yes.declared[m[2]] = item[1]
                     block(path, yes)
                 elif text == "Repeat,":
                     block(path, yes)

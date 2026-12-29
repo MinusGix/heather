@@ -315,6 +315,51 @@
       </emu-table>
     </emu-clause>
 
+    <emu-clause id="sec-classfielddefinition-record-specification-type">
+      <h1>The ClassFieldDefinition Record Specification Type</h1>
+      <p>The ClassFieldDefinition type is a Record used in the specification of class fields.</p>
+      <p>Values of the ClassFieldDefinition type are Record values whose fields are defined by <emu-xref href="#table-classfielddefinition-fields"></emu-xref>. Such values are referred to as <dfn variants="ClassFieldDefinition Record">ClassFieldDefinition Records</dfn>.</p>
+      <emu-table id="table-classfielddefinition-fields" caption="ClassFieldDefinition Record Fields">
+        <table>
+          <thead>
+            <tr>
+              <th>
+                Field Name
+              </th>
+              <th>
+                Value
+              </th>
+              <th>
+                Meaning
+              </th>
+            </tr>
+          </thead>
+          <tr>
+            <td>
+              [[Name]]
+            </td>
+            <td>
+              a Private Name, a String, or a Symbol
+            </td>
+            <td>
+              The name of the field.
+            </td>
+          </tr>
+          <tr>
+            <td>
+              [[Initializer]]
+            </td>
+            <td>
+              an ECMAScript function object or ~empty~
+            </td>
+            <td>
+              The initializer of the field, if any.
+            </td>
+          </tr>
+        </table>
+      </emu-table>
+    </emu-clause>
+
     <emu-clause id="sec-toprimitive" type="abstract operation" oldids="table-9">
       <h1>
         ToPrimitive (
@@ -670,6 +715,28 @@
       </emu-note>
     </emu-clause>
 
+    <emu-clause id="sec-createdatapropertyorthrow" type="abstract operation">
+      <h1>
+        CreateDataPropertyOrThrow (
+          _O_: an Object,
+          _P_: a property key,
+          _V_: an ECMAScript language value,
+        ): either a normal completion containing ~unused~ or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to create a new own property of an object. It throws a *TypeError* exception if the requested property update cannot be performed.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _success_ be ? CreateDataProperty(_O_, _P_, _V_).
+        1. If _success_ is *false*, throw a *TypeError* exception.
+        1. Return ~unused~.
+      </emu-alg>
+      <emu-note>
+        <p>This abstract operation creates a property whose attributes are set to the same defaults used for properties created by the ECMAScript language assignment operator. Normally, the property will not already exist. If it does exist and is not configurable or if _O_ is not extensible, [[DefineOwnProperty]] will return *false* causing this operation to throw a *TypeError* exception.</p>
+      </emu-note>
+    </emu-clause>
+
     <emu-clause id="sec-getmethod" type="abstract operation">
       <h1>
         GetMethod (
@@ -825,6 +892,51 @@
           1. If _entry_.[[Set]] is *undefined*, throw a *TypeError* exception.
           1. Let _setter_ be _entry_.[[Set]].
           1. Perform ? Call(_setter_, _O_, « _value_ »).
+        1. Return ~unused~.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-definefield" type="abstract operation">
+      <h1>
+        DefineField (
+          _receiver_: an Object,
+          _fieldRecord_: a ClassFieldDefinition Record,
+        ): either a normal completion containing ~unused~ or a throw completion
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. Let _fieldName_ be _fieldRecord_.[[Name]].
+        1. Let _initializer_ be _fieldRecord_.[[Initializer]].
+        1. If _initializer_ is not ~empty~, then
+          1. Let _initValue_ be ? Call(_initializer_, _receiver_).
+        1. Else,
+          1. Let _initValue_ be *undefined*.
+        1. If _fieldName_ is a Private Name, then
+          1. Perform ? PrivateFieldAdd(_receiver_, _fieldName_, _initValue_).
+        1. Else,
+          1. Assert: _fieldName_ is a property key.
+          1. Perform ? CreateDataPropertyOrThrow(_receiver_, _fieldName_, _initValue_).
+        1. Return ~unused~.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-initializeinstanceelements" type="abstract operation">
+      <h1>
+        InitializeInstanceElements (
+          _O_: an Object,
+          _constructor_: an ECMAScript function object or a built-in function object,
+        ): either a normal completion containing ~unused~ or a throw completion
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. Let _methods_ be _constructor_.[[PrivateMethods]].
+        1. For each PrivateElement _method_ of _methods_, do
+          1. Perform ? PrivateMethodOrAccessorAdd(_O_, _method_).
+        1. Let _fields_ be _constructor_.[[Fields]].
+        1. For each element _fieldRecord_ of _fields_, do
+          1. Perform ? DefineField(_O_, _fieldRecord_).
         1. Return ~unused~.
       </emu-alg>
     </emu-clause>
@@ -1706,3 +1818,186 @@
         1. Return _key_.
       </emu-alg>
     </emu-clause>
+
+    <emu-table id="table-internal-slots-of-ecmascript-function-objects" caption="Internal Slots of ECMAScript Function Objects" oldids="table-27">
+      <table>
+        <thead>
+          <tr>
+            <th>
+              Internal Slot
+            </th>
+            <th>
+              Type
+            </th>
+            <th>
+              Description
+            </th>
+          </tr>
+        </thead>
+        <tr>
+          <td>
+            [[Environment]]
+          </td>
+          <td>
+            an Environment Record
+          </td>
+          <td>
+            The Environment Record that the function was closed over. Used as the outer environment when evaluating the code of the function.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            [[PrivateEnvironment]]
+          </td>
+          <td>
+            a PrivateEnvironment Record or *null*
+          </td>
+          <td>
+            The PrivateEnvironment Record for Private Names that the function was closed over. *null* if this function is not syntactically contained within a class. Used as the outer PrivateEnvironment for inner classes when evaluating the code of the function.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            [[FormalParameters]]
+          </td>
+          <td>
+            a Parse Node
+          </td>
+          <td>
+            The root parse node of the source text that defines the function's formal parameter list.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            [[ECMAScriptCode]]
+          </td>
+          <td>
+            a Parse Node
+          </td>
+          <td>
+            The root parse node of the source text that defines the function's body.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            [[ConstructorKind]]
+          </td>
+          <td>
+            ~base~ or ~derived~
+          </td>
+          <td>
+            Whether or not the function is a derived class constructor.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            [[Realm]]
+          </td>
+          <td>
+            a Realm Record
+          </td>
+          <td>
+            The realm in which the function was created and which provides any intrinsic objects that are accessed when evaluating the function.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            [[ScriptOrModule]]
+          </td>
+          <td>
+            a Script Record or a Module Record
+          </td>
+          <td>
+            The script or module in which the function was created.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            [[ThisMode]]
+          </td>
+          <td>
+            ~lexical~, ~strict~, or ~global~
+          </td>
+          <td>
+            Defines how `this` references are interpreted within the formal parameters and code body of the function. ~lexical~ means that `this` refers to the *this* value of a lexically enclosing function. ~strict~ means that the *this* value is used exactly as provided by an invocation of the function. ~global~ means that a *this* value of *undefined* or *null* is interpreted as a reference to the global object, and any other *this* value is first passed to ToObject.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            [[Strict]]
+          </td>
+          <td>
+            a Boolean
+          </td>
+          <td>
+            *true* if this is a strict function, *false* if this is a non-strict function.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            [[HomeObject]]
+          </td>
+          <td>
+            an Object
+          </td>
+          <td>
+            If the function uses `super`, this is the object whose [[GetPrototypeOf]] provides the object where `super` property lookups begin.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            [[SourceText]]
+          </td>
+          <td>
+            a sequence of Unicode code points
+          </td>
+          <td>
+            The <emu-xref href="#sec-source-text">source text</emu-xref> that defines the function.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            [[Fields]]
+          </td>
+          <td>
+            a List of ClassFieldDefinition Records
+          </td>
+          <td>
+            If the function is a class, this is a list of Records representing the non-static fields and corresponding initializers of the class.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            [[PrivateMethods]]
+          </td>
+          <td>
+            a List of PrivateElements
+          </td>
+          <td>
+            If the function is a class, this is a list representing the non-static private methods and accessors of the class.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            [[ClassFieldInitializerName]]
+          </td>
+          <td>
+            a String, a Symbol, a Private Name, or ~empty~
+          </td>
+          <td>
+            If the function is created as the initializer of a class field, the name to use for NamedEvaluation of the field; ~empty~ otherwise.
+          </td>
+        </tr>
+        <tr>
+          <td>
+            [[IsClassConstructor]]
+          </td>
+          <td>
+            a Boolean
+          </td>
+          <td>
+            Indicates whether the function is a class constructor. (If *true*, invoking the function's [[Call]] will immediately throw a *TypeError* exception.)
+          </td>
+        </tr>
+      </table>
+    </emu-table>

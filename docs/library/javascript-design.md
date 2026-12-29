@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 83 algorithms from the
+The experiment takes 86 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 The importer also generates a tree of expressions, an interpreter and
 a proof that we can rewrite inside each of these operators. A small
@@ -121,9 +121,9 @@ full pinned input to check the excerpt, its upstream line numbers and
 the declarations together.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 507 numbered steps and indexes 173 conditions and 26 assertions.
+the 529 numbered steps and indexes 176 conditions and 27 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 246 sites. Of these calls 153
+input types and completion markers at 252 sites. Of these calls 159
 propagate an abrupt completion with `?`. The two `!` sites require an
 individual explanation of normal completion.
 
@@ -135,7 +135,7 @@ individual explanation of normal completion.
   its prototype query as a pure function. `MethodScope::base_cases`
   covers the possible results when a method binds `super`.
 
-At 70 arguments or receivers, the declared input is too broad. The
+At 73 arguments or receivers, the declared input is too broad. The
 checker follows the true and false edges of type tests, discards paths
 that returned or threw, and keeps names bound on every path that reaches
 a join. For every narrowing, the index gives the required type and the
@@ -147,6 +147,9 @@ and a smaller domain for deletion, respectively. The remaining three
 concern private environments. The [lookup laws](javascript-private.md#how-does-a-spelling-become-a-key)
 prove that a visible declaration implies a nonempty scope chain, including
 on a recursive call that steps past a frame without a matching name.
+In `DefineField`, either branch of the initializer test must supply a
+value. A second test then separates the two kinds of name. The public
+branch is already known to have a property key before the assertion.
 
 The index is a review aid. It records the expected Boolean type of each
 condition or assertion. The individual readers still recognize the
@@ -195,6 +198,7 @@ and produce a perfectly well-typed definition.
 | `PrivateElementFind`, `PrivateFieldAdd`, `PrivateMethodOrAccessorAdd`, `PrivateGet`, `PrivateSet` | [Install, read and update private elements](javascript-private.md), including the HTML host check |
 | `GetValue`, `PutValue`, `HasProperty`, `Get`, `Set` | Operations on references and objects, including the key update, strict errors and sloppy global writes |
 | `EvaluatePropertyAccessWithExpressionKey`, `EvaluatePropertyAccessWithIdentifierKey` | Form the reference for `a[b]` or `a.b` |
+| `InitializeInstanceElements`, `DefineField`, `CreateDataPropertyOrThrow` | [Install methods then fields](javascript-private.md#what-survives-a-failed-constructor), preserving effects up to the first failure |
 | `ResolvePrivateIdentifier` and `MakePrivateReference` | Search for the nearest private declaration and form a strict reference |
 | Evaluation of `[i]`, `.x` and `.#x` after a member or call expression | Read the base before evaluating the index or choosing a private key |
 | Evaluation of `in` and `#x in` | Convert a public key after checking the right operand, or test the private list directly |
@@ -987,13 +991,13 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 71 selected clauses, 56 changed. Several variables were renamed,
+Of 75 selected clauses, 59 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
 The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
-the field table of that edition. All 83 rules agreed, including the additional
+the field table of that edition. All 86 rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1025,7 +1029,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 38 clauses. Eight changes deserve particular care.
+changed 39 clauses. Nine changes deserve particular care.
 
 - `ToBoolean` and `typeof` refer to replacements in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
@@ -1061,12 +1065,16 @@ changed 38 clauses. Eight changes deserve particular care.
   checks the argument and result columns, all eight rows, the five wrapper
   constructors and their internal slot names before comparing them with
   the 2026 steps. Row order has no significance.
+- `InitializeInstanceElements` takes only an ECMAScript function object.
+  The 2026 edition also accepts a built-in function object. The proof
+  compares the two lists projected from the common domain. The review
+  reports the narrower signature and checks the types of the slots.
 - `=` has a different domain. The 2025 early error rejects non-simple
   targets other than patterns. In 2026 a non-strict call expression can
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The 82 other comparisons have no such restriction.
+  patterns. The 84 other comparisons have no such restriction.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -1095,22 +1103,22 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-83 blocks and 507 lines. Block, line, production and operation counts
+86 blocks and 529 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 159 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 171 | 2,935 | Generalize the refinements and branch joins |
-| Return | 108 | 2,599 | Completion Records, including empty values |
+| Let | 166 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 174 | 2,935 | Generalize the refinements and branch joins |
+| Return | 111 | 2,599 | Completion Records, including empty values |
 | Set | 7 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 2 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
-| Perform | 13 | 822 | Operations that can call back into user code |
-| Assert | 26 | 595 | Derive preconditions and show the undischarged ones at their call sites |
-| Else | 10 | 533 | Generalize the branch join from named evaluation |
-| For and Repeat | 3 | 390 | Invariants, measures and possible divergence |
+| Perform | 17 | 822 | Operations that can call back into user code |
+| Assert | 27 | 595 | Derive preconditions and show the undischarged ones at their call sites |
+| Else | 12 | 533 | Generalize the branch join from named evaluation |
+| For and Repeat | 5 | 390 | Invariants, measures and possible divergence |
 
 **How much can an existing specification parser do?**
 [TC39's workflow for this edition](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/.github/workflows/esmeta-installer/action.yml)
@@ -1121,7 +1129,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 83 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 86 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All thirteen signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -1151,7 +1159,7 @@ key for a state update. Dynamic method calls retain the base,
 effect annotation, arguments and completion marker.
 
 The [reference reader](../../scripts/ecma-import/reference_tree.py)
-recovers the numbered lines of thirty-nine more algorithms from structured
+recovers the numbered lines of forty-two more algorithms from structured
 nodes. It compares the field being updated, error kinds, inline
 conditions and the record literal including `[[ThisValue]]`. ESMeta
 orders the union of Reference Record and language value differently
@@ -1162,7 +1170,9 @@ requires the exact sentences checked by the source reader and reports
 that dependency. The conditions testing for a web browser in both
 private additions are also unparsed. The reader checks the exact test
 and walks the parsed block containing the host call. It provides no
-second reading of the prose.
+second reading of the prose. Both class initialization loops are
+structured. The comparison checks their direction, element type,
+list, variables, calls and completion markers.
 
 For all nine read-only Evaluation rules there is also an independent way to
 derive the read trees.
@@ -1215,7 +1225,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 246 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 252 call
 sites in the selected trees. Of those, 21 call modeled value algorithms.
 The read-only and logical rules contain 23 pairs of `? Evaluation` and
 `? GetValue`, three writes and four syntax and name operations per
@@ -1232,7 +1242,7 @@ including `! GetPrototypeOf` and two `IsStrict` calls. The five private
 element operations add four lookups, two host checks and two calls to
 accessor functions. Private reference formation and recursive resolution
 add two calls. The property access productions add 24, and the two kinds
-of membership add eleven.
+of membership add eleven. Instance initialization and its helpers add six.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 

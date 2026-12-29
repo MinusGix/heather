@@ -1,0 +1,42 @@
+// The part of a constructor consumed by InitializeInstanceElements.
+// Private methods and accessors share one list. The other list retains
+// the source order of public and private fields.
+import self::private_locations;
+
+struct PrivateDeclaration {
+    key: PrivateName,
+    member: PrivateMember,
+}
+
+inductive ClassKey {
+    PublicKey(key: PropertyKey),
+    PrivateKey(key: PrivateName),
+}
+
+struct ClassField {
+    name: ClassKey,
+    initializer: Option<ℕ>,
+}
+
+struct ClassElements {
+    methods: List<PrivateDeclaration>,
+    fields: List<ClassField>,
+}
+
+struct ClassRuntime<X> {
+    vm: Calls<PrivateHeap<X>>,
+    host: PrivateHost,
+    objects: Ordinary<PrivateHeap<X>>,
+}
+
+// Forward iteration with ? on each step. A throw retains the state
+// already reached and suppresses every later effect.
+fn Eval::for_each<S, A>(items: List<A>, step: A → Eval<S, Unit>) → Eval<S, Unit> {
+    match items {
+        [] => Eval::pure(()),
+        [head, .._] with (rest) => {
+            <- step(head);
+            rest
+        },
+    }
+}

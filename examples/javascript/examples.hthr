@@ -7,6 +7,7 @@ import self::key_observations;
 import self::super_observations;
 import self::scope_observations;
 import self::property_laws;
+import self::instance_laws;
 
 inductive Event {
     Evaluate(id: ℕ),

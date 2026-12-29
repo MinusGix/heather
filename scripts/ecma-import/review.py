@@ -12,7 +12,7 @@ import sys
 import draft
 from assignment import assignment
 from conversions import expand_table
-from source import (CORRECTIONS, DATE, DIRECTORY, REVISION, ROOT, TARGET, TYPEOF, Correction, clauses, correct,
+from source import (CORRECTIONS, DATE, DIRECTORY, HEADERS, INITIALIZE, REVISION, ROOT, TARGET, TYPEOF, Correction, clauses, correct,
                     pinned_snapshot, read_algorithms)
 from translate import VALUES, WEB_HOST, WEB_LABEL, emit, generate, verify
 from type_queries import TYPE_LABEL
@@ -142,16 +142,24 @@ def agreement(candidate, corrections=CORRECTIONS, *, show_links=False, restricti
 import algorithms;
 import ordinary;
 import private_elements;
+import instances;
 import property_access;
 import bindings;
 import super_access;
 import conversions;
 import references;"""]
     text = candidate.decode("utf-8")
+    headers = HEADERS
     if digest == ES2025:
         corrections = (*corrections, CALL_METHOD)
         text = expand_table(text)
-    rules = read_algorithms(text)
+        # The projection to the two lists is the same on shared inputs.
+        headers = {**HEADERS, INITIALIZE: HEADERS[INITIALIZE].replace(" or a built-in function object", "")}
+        note = "For InitializeInstanceElements, the earlier constructor must be an ECMAScript function object."
+        if restrictions is not None:
+            restrictions.append(note)
+        parts.append("// " + note)
+    rules = read_algorithms(text, headers=headers)
     needs_validation = any(r.clause == DATE and "ValidateStringOption" in "\n".join(r.steps) for r in rules)
     helper = None
     if needs_validation:

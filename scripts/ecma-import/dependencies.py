@@ -125,7 +125,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     require(name and not op.get("isHostDefined"), "expected a defined operation")
     def parameter_type(p):
         object_rule = ("sec-" + name.lower() in OBJECT_HEADERS
-                       or name in ("Get", "Set", "HasProperty", "GetV", "GetMethod"))
+                       or name in ("Get", "Set", "HasProperty", "GetV", "GetMethod", "CreateDataPropertyOrThrow"))
         if object_rule and p["ty"] == "a Symbol or a String":
             return "a property key"
         if name in ("GetValue", "PutValue") and p["ty"] == "an ECMAScript language value or a Reference Record":
@@ -134,6 +134,11 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             return "~string~ or ~number~"
         if name == "PrivateMethodOrAccessorAdd" and p["ty"] == "a Private Element":
             return "a PrivateElement"
+        if name == "DefineField" and p["ty"] == "a Class Field Definition Record":
+            return "a ClassFieldDefinition Record"
+        if (name == "InitializeInstanceElements"
+                and p["ty"] == "a Builtin Function Object or an E C M A Script Function Object"):
+            return "an ECMAScript function object or a built-in function object"
         if name == "ResolvePrivateIdentifier" and p["ty"] == "a Private Environment Record":
             return "a PrivateEnvironment Record"
         return p["ty"]
@@ -187,6 +192,12 @@ def audit(algorithm, calls, arities):
         extra["HostEnsureCanAddPrivateElement"] = ("?", 1)
     if algorithm.name in ("PrivateGet", "PrivateSet"):
         extra["Call"] = ("?", 2 if algorithm.name == "PrivateGet" else 3)
+    if algorithm.name == "CreateDataPropertyOrThrow":
+        extra["CreateDataProperty"] = ("?", 3)
+    if algorithm.name == "DefineField":
+        extra.update({"Call": ("?", 2), "PrivateFieldAdd": ("?", 3), "CreateDataPropertyOrThrow": ("?", 3)})
+    if algorithm.name == "InitializeInstanceElements":
+        extra.update({"PrivateMethodOrAccessorAdd": ("?", 2), "DefineField": ("?", 2)})
     if algorithm.name == "GetV":
         extra["ToObject"] = ("?", 1)
     if algorithm.name == "GetMethod":

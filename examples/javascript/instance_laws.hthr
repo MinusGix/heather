@@ -1,0 +1,236 @@
+// Prefix laws for initialization. The state on a throw is the one
+// reached at failure, even when an earlier step just installed a field.
+import self::instances;
+import self::private_assignment;
+import self::call_laws;
+
+namespace Eval {
+    theorem bind_err<S, A, B>(
+        { e: Eval<S, A> }, { s, t: S }, { v: Value },
+        thrown: e.run(s) = (Err(v), t),
+        next: A → Eval<S, B>,
+    ): e.bind(next).run(s) = (Err(v), t) {
+        rw(bind, thrown);
+        Refl()
+    }
+
+    theorem for_each_append<S, A>(xs, ys: List<A>, step: A → Eval<S, Unit>):
+        ∀ s: S, for_each(xs ++ ys, step).run(s) = for_each(xs, step).bind(λ _ => for_each(ys, step)).run(s)
+    {
+        match xs {
+            [] => λ _ => Refl(),
+            [a, ..tail] with (ih) => λ s => {
+                let rest := λ (_: Unit) => for_each(tail, step);
+                let last := λ (_: Unit) => for_each(ys, step);
+                have split := sequence(step(a), rest, last, s);
+                have prefix := then_eq(
+                    step(a), λ _ => for_each(tail ++ ys, step), λ _ => for_each(tail, step).bind(last), s,
+                    λ _ t => ih(t),
+                );
+                prefix.trans(split)
+            },
+        }
+    }
+
+    theorem stop_second<S, A>(
+        step: A → Eval<S, Unit>, first, second: A, rest: List<A>, s, t, u: S, ex: Value,
+        done: step(first).run(s) = (Ok(()), t),
+        fail: step(second).run(t) = (Err(ex), u),
+    ): for_each([first, second, ..rest], step).run(s) = (Err(ex), u) {
+        have tail: for_each([second, ..rest], step).run(t) = (Err(ex), u) := { rw(for_each, bind, fail); Refl() };
+        have next: for_each([first, second, ..rest], step).run(s) = for_each([second, ..rest], step).run(t) := {
+            rw(for_each, bind, done);
+            Refl()
+        };
+        next.trans(tail)
+    }
+
+    theorem for_each_continue<S, A>(
+        xs, ys: List<A>, step: A → Eval<S, Unit>, s, t: S,
+        done: for_each(xs, step).run(s) = (Ok(()), t),
+    ): for_each(xs ++ ys, step).run(s) = for_each(ys, step).run(t) {
+        rw(for_each_append(xs, ys, step, s));
+        bind_ok(done, λ _ => for_each(ys, step))
+    }
+
+    theorem for_each_stop<S, A>(
+        xs, ys: List<A>, step: A → Eval<S, Unit>, s, t: S, ex: Value,
+        failed: for_each(xs, step).run(s) = (Err(ex), t),
+    ): for_each(xs ++ ys, step).run(s) = (Err(ex), t) {
+        rw(for_each_append(xs, ys, step, s));
+        bind_err(failed, λ _ => for_each(ys, step))
+    }
+}
+
+namespace ClassRuntime {
+    fn declare<X>(rt: ClassRuntime<X>, obj: ℕ, m: PrivateDeclaration) → Eval<PrivateHeap<X>, Unit> {
+        rt.host.member_add(rt.vm.ops, obj, m.key, m.member)
+    }
+
+    // The failing method can follow any successfully installed prefix.
+    // No other method or field is processed after the duplicate.
+    theorem duplicate_method<X>(
+        rt: ClassRuntime<X>, obj: ℕ, before, rest: List<PrivateDeclaration>, m: PrivateDeclaration,
+        fields: List<ClassField>, old: PrivateElement, s, t: PrivateHeap<X>,
+        done: Eval::for_each(before, rt.declare(obj)).run(s) = (Ok(()), t),
+        found: PrivateHeap::lookup(t, obj, m.key) = Some(old),
+    ): rt.initialize(obj, ClassElements::mk(before ++ [m, ..rest], fields)).run(s) =
+        rt.vm.ops.error(TypeError).run(t)
+    {
+        let step := rt.declare(obj);
+        let e := PrivateElement::mk(m.key, Behavior(m.member));
+        have bad: step(m).run(t) = rt.vm.ops.error(TypeError).run(t) :=
+            rt.host.duplicate(rt.vm.ops, obj, e, old, t, found);
+        have fail: Eval::for_each(before ++ [m, ..rest], step).run(s) = rt.vm.ops.error(TypeError).run(t) := {
+            rw(Eval::for_each_continue(before, [m, ..rest], step, s, t, done), Eval::for_each, Eval::bind, bad);
+            Refl()
+        };
+        rw(initialize, Eval::bind, fail);
+        Refl()
+    }
+
+    theorem start_fields<X>(
+        rt: ClassRuntime<X>, obj: ℕ, methods: List<PrivateDeclaration>, fields: List<ClassField>, s, t: PrivateHeap<X>,
+        done: Eval::for_each(methods, rt.declare(obj)).run(s) = (Ok(()), t),
+    ):
+        rt.initialize(obj, ClassElements::mk(methods, fields)).run(s) = Eval::for_each(fields, rt.define_field(obj)).run(t)
+    {
+        Eval::bind_ok(done, λ _ => Eval::for_each(fields, rt.define_field(obj)))
+    }
+
+    // Call the initializer with the original receiver and zero actual
+    // arguments. The resulting heap (including reentrant writes) is
+    // the one on which the field addition is attempted.
+    theorem private_initializer<X>(
+        rt: ClassRuntime<X>, obj, id: ℕ, key: PrivateName, value: Value, s, t: PrivateHeap<X>,
+        valid: ∥rt.vm.has_call(id)∥,
+        done: rt.vm.invoke(id, valid, Object(obj), []).run(s) = (Ok(value), t),
+    ): rt.define_field(obj, ClassField::mk(PrivateKey(key), Some(id))).run(s) =
+        rt.host.field_add(rt.vm.ops, obj, key, value).run(t)
+    {
+        have called: rt.vm.call(Object(id), Object(obj), None).run(s) = (Ok(value), t) := {
+            rw(Calls::absent_arguments, Calls::dispatch(rt.vm, id, Object(obj), [], valid));
+            done
+        };
+        Eval::bind_ok(called, λ v => rt.host.field_add(rt.vm.ops, obj, key, v))
+    }
+
+    theorem duplicate_field<X>(
+        rt: ClassRuntime<X>, obj, id: ℕ, key: PrivateName, value: Value, old: PrivateElement, rest: List<ClassField>,
+        s, t: PrivateHeap<X>, valid: ∥rt.vm.has_call(id)∥,
+        done: rt.vm.invoke(id, valid, Object(obj), []).run(s) = (Ok(value), t),
+        found: PrivateHeap::lookup(t, obj, key) = Some(old),
+    ): rt.initialize(obj, ClassElements::mk([], [ClassField::mk(PrivateKey(key), Some(id)), ..rest])).run(s) =
+        rt.vm.ops.error(TypeError).run(t)
+    {
+        let field := ClassField::mk(PrivateKey(key), Some(id));
+        let e := PrivateElement::mk(key, PrivateField(value));
+        have fail: rt.define_field(obj, field).run(s) = rt.vm.ops.error(TypeError).run(t) :=
+            rt.private_initializer(obj, id, key, value, s, t, valid, done)
+            .trans(rt.host.duplicate(rt.vm.ops, obj, e, old, t, found));
+        rw(start_fields(rt, obj, [], [field, ..rest], s, s, Refl()), Eval::for_each, Eval::bind, fail);
+        Refl()
+    }
+
+    theorem initializer_throws<X>(
+        rt: ClassRuntime<X>, obj, id: ℕ, key: ClassKey, rest: List<ClassField>, ex: Value, s, t: PrivateHeap<X>,
+        valid: ∥rt.vm.has_call(id)∥,
+        raised: rt.vm.invoke(id, valid, Object(obj), []).run(s) = (Err(ex), t),
+    ): rt.initialize(obj, ClassElements::mk([], [ClassField::mk(key, Some(id)), ..rest])).run(s) = (Err(ex), t) {
+        let field := ClassField::mk(key, Some(id));
+        have called: rt.vm.call(Object(id), Object(obj), None).run(s) = (Err(ex), t) := {
+            rw(Calls::absent_arguments, Calls::dispatch(rt.vm, id, Object(obj), [], valid));
+            raised
+        };
+        have fail: rt.define_field(obj, field).run(s) = (Err(ex), t) := {
+            rw(define_field, Eval::bind, called);
+            Refl()
+        };
+        rw(start_fields(rt, obj, [], [field, ..rest], s, s, Refl()), Eval::for_each, Eval::bind, fail);
+        Refl()
+    }
+
+    // Non-extensibility only rules out the new public property. A
+    // setter on the prototype would have no effect here either.
+    theorem public_refused<X>(
+        rt: ClassRuntime<X>, obj: ℕ, key: PropertyKey, s: PrivateHeap<X>, call: Accessor<PrivateState<X>>,
+        ordinary: rt.objects = ObjectHeap::ordinary(call),
+        closed: s.extensible(obj) = false,
+        missing: s.own(obj, key) = None,
+    ): rt.define_field(obj, ClassField::mk(PublicKey(key), None)).run(s) = rt.vm.ops.error(TypeError).run(s) {
+        have refused: rt.objects.create_data_property(obj, key, Undefined).run(s) = (Ok(false), s) := {
+            have absent: ObjectHeap::define(obj, key, NewData(Undefined, true, true, true)).run(s) = (Ok(false), s) := {
+                rw(ObjectHeap::define, missing, closed);
+                Refl()
+            };
+            rw(ordinary);
+            absent
+        };
+        have finish: rt.objects.create_or_throw(rt.vm.ops, obj, key, Undefined).run(s) =
+            rt.vm.ops.error(TypeError).run(s) := { rw(Ordinary::create_or_throw, Eval::bind, refused); Refl() };
+        finish
+    }
+
+    theorem partial_install<X>(
+        rt: ClassRuntime<X>, obj: ℕ, key: PrivateName, prop: PropertyKey, rest: List<ClassField>, s: PrivateHeap<X>,
+        call: Accessor<PrivateState<X>>,
+        ordinary: rt.objects = ObjectHeap::ordinary(call),
+        allowed: rt.host.denies(obj) = false,
+        empty: PrivateHeap::lookup(s, obj, key) = None,
+        closed: s.extensible(obj) = false,
+        missing: s.own(obj, prop) = None,
+    ): {
+        let fields := [ClassField::mk(PrivateKey(key), None), ClassField::mk(PublicKey(prop), None), ..rest];
+        let after := PrivateHeap::add(s, obj, PrivateElement::mk(key, PrivateField(Undefined)));
+        rt.initialize(obj, ClassElements::mk([], fields)).run(s) = rt.vm.ops.error(TypeError).run(after)
+    } {
+        let e := PrivateElement::mk(key, PrivateField(Undefined));
+        let after := PrivateHeap::add(s, obj, e);
+        let first := ClassField::mk(PrivateKey(key), None);
+        let second := ClassField::mk(PublicKey(prop), None);
+        have add: rt.define_field(obj, first).run(s) = (Ok(()), after) :=
+            rt.host.fresh(rt.vm.ops, obj, e, s, allowed, empty);
+        have fail := rt.public_refused(obj, prop, after, call, ordinary, closed, missing);
+        have begin := rt.start_fields(obj, [], [first, second, ..rest], s, s, Refl());
+        begin.trans(Eval::stop_second(rt.define_field(obj), first, second, rest, s, after, _, _, add, fail))
+    }
+
+    // obj.#x = (new Stamp(obj), v) can initialize a previously unbranded
+    // receiver on the RHS and immediately overwrite the new field.
+    theorem initialize_during_assignment<X>(
+        rt: ClassRuntime<X>, obj, id: ℕ, key: PrivateName, value, v: Value, s, t: PrivateHeap<X>,
+        valid: ∥rt.vm.has_call(id)∥,
+        done: rt.vm.invoke(id, valid, Object(obj), []).run(s) = (Ok(value), t),
+        allowed: rt.host.denies(obj) = false,
+        fresh: PrivateHeap::lookup(t, obj, key) = None,
+    ): {
+        let left := rt.vm.methods(key).left(obj);
+        let ctor := ClassElements::mk([], [ClassField::mk(PrivateKey(key), Some(id))]);
+        let right := Expression(rt.initialize(obj, ctor).map(λ _ => v).as_operand());
+        let after := PrivateHeap::add(t, obj, PrivateElement::mk(key, PrivateField(value)));
+        rt.vm.ops.simple_assign(Single(left, false), right).run(s) = (Ok(v), PrivateHeap::change(after, obj, key, v))
+    } {
+        let field := ClassField::mk(PrivateKey(key), Some(id));
+        let e := PrivateElement::mk(key, PrivateField(value));
+        let after := PrivateHeap::add(t, obj, e);
+        let ctor := ClassElements::mk([], [field]);
+        let init := rt.initialize(obj, ctor);
+        let right := Expression(init.map(λ _ => v).as_operand());
+        have define: rt.define_field(obj, field).run(s) = (Ok(()), after) :=
+            rt.private_initializer(obj, id, key, value, s, t, valid, done)
+            .trans(rt.host.fresh(rt.vm.ops, obj, e, t, allowed, fresh));
+        have initialized: init.run(s) = (Ok(()), after) := {
+            rw(start_fields(rt, obj, [], [field], s, s, Refl()), Eval::for_each, Eval::bind, define);
+            Refl()
+        };
+        have read: right.for_target(None).run(s) = (Ok(v), after) :=
+            init.map(λ _ => v).read_as_operand(s).trans({ rw(Eval::map, Eval::bind, initialized); Refl() });
+        have put: rt.vm.methods(key).set(obj, v).run(after) = (Ok(()), PrivateHeap::change(after, obj, key, v)) :=
+            rt.vm.put_field(obj, key, value, v, after, PrivateHeap::added(t, obj, e, fresh));
+        have result: rt.vm.methods(key).write(obj, right).run(s) = (Ok(v), PrivateHeap::change(after, obj, key, v)) := {
+            rw(PrivateMethods::write, Eval::bind, read);
+            Eval::bind_ok(put, λ _ => Eval::pure(v))
+        };
+        rt.vm.methods(key).simple(rt.vm.ops, obj, right, s).trans(result)
+    }
+}
