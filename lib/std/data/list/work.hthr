@@ -34,13 +34,13 @@ theorem Ends::perm<A>(
     h: Ends(less, xs),
     p: Perm(A, xs, ys),
 ): Ends(less, ys) {
-    AccIntro(ys, λ zs l => match perm_picks(l.done, ys, xs, perm_sym(p), l.rest, l.taken) {
+    AccIntro(ys, λ zs l => match Perm::picks(l.done, ys, xs, Perm::sym(p), l.rest, l.taken) {
         ⟨rest, (taken, same)⟩ => Acc::below(h, zs, Replaced {
             done: l.done,
             rest: rest,
             new: l.new,
             taken: taken,
-            left: perm_trans(zs, l.new ++ l.rest, l.new ++ rest, l.left, perm_append_r(l.new, l.rest, rest, same)),
+            left: Perm::trans(zs, l.new ++ l.rest, l.new ++ rest, l.left, Perm::append_r(l.new, l.rest, rest, same)),
             smaller: l.smaller
         }),
     })
@@ -67,17 +67,17 @@ theorem Ends::one<A>({ less: A → A → Sort }, x: A, h: Acc(less, x)):
 {
     match h {
         AccIntro(x, _) with (smaller) => λ rest g => match g {
-            AccIntro(rest, below) with (ih) => AccIntro([x, ..rest], λ zs l => match pick_view(l.done, [x, ..rest], l.rest, l.taken) {
+            AccIntro(rest, below) with (ih) => AccIntro([x, ..rest], λ zs l => match Picks::view(l.done, [x, ..rest], l.rest, l.taken) {
                 Inl((is_x, is_rest)) => {
                     let all: ∀ y ∈ l.new, less(y, x) := λ y m => eq_subst_r(λ d => less(y, d), is_x, l.smaller(y, m));
                     let ends := Ends::many(x, smaller, rest, AccIntro(rest, below), l.new, all);
-                    Ends::perm(ends, perm_sym(eq_subst_r(λ r => Perm(A, zs, l.new ++ r), is_rest, l.left)))
+                    Ends::perm(ends, Perm::sym(eq_subst_r(λ r => Perm(A, zs, l.new ++ r), is_rest, l.left)))
                 },
                 Inr(⟨more, (taken, is_rest)⟩) => {
                     let less_left :=
-                        Replaced { done: l.done, rest: more, new: l.new, taken: taken, left: perm_refl(l.new ++ more), smaller: l.smaller };
-                    let to_front := perm_trans([x, ..l.new ++ more], l.new ++ [x, ..more], zs, perm_middle(x, l.new, more),
-                        perm_sym(eq_subst_r(λ r => Perm(A, zs, l.new ++ r), is_rest, l.left)));
+                        Replaced { done: l.done, rest: more, new: l.new, taken: taken, left: Perm::refl(l.new ++ more), smaller: l.smaller };
+                    let to_front := Perm::trans([x, ..l.new ++ more], l.new ++ [x, ..more], zs, Perm::middle(x, l.new, more),
+                        Perm::sym(eq_subst_r(λ r => Perm(A, zs, l.new ++ r), is_rest, l.left)));
                     Ends::perm(ih(l.new ++ more, less_left), to_front)
                 },
             }),
@@ -87,7 +87,7 @@ theorem Ends::one<A>({ less: A → A → Sort }, x: A, h: Acc(less, x)):
 
 theorem Ends::all<A>({ less: A → A → Sort }, all: WellFounded(less), xs: List<A>): Ends(less, xs) {
     match xs {
-        [] => AccIntro([], λ _ l => false_elim(pick_view(l.done, [], l.rest, l.taken))),
+        [] => AccIntro([], λ _ l => false_elim(Picks::view(l.done, [], l.rest, l.taken))),
         [x, ..rest] => Ends::one(x, all(x), rest, Ends::all(all, rest)),
     }
 }
@@ -111,7 +111,7 @@ theorem Work::next<A: Descent>(
     new: List<A>, x: A, rest: List<A>,
     all: ∀ y ∈ new, A.less(y, x),
 ): Work::mk(new ++ rest).less(Work::mk([x, ..rest])) {
-    Replaced { done: x, rest: rest, new: new, taken: PickHead(rest), left: perm_refl(new ++ rest), smaller: all }
+    Replaced { done: x, rest: rest, new: new, taken: PickHead(rest), left: Perm::refl(new ++ rest), smaller: all }
 }
 
 // Or at the end, as in a queue.
@@ -119,7 +119,7 @@ theorem Work::later<A: Descent>(
     new: List<A>, x: A, rest: List<A>,
     all: ∀ y ∈ new, A.less(y, x),
 ): Work::mk(rest ++ new).less(Work::mk([x, ..rest])) {
-    Replaced { done: x, rest: rest, new: new, taken: PickHead(rest), left: perm_append_comm(rest, new), smaller: all }
+    Replaced { done: x, rest: rest, new: new, taken: PickHead(rest), left: Perm::append_comm(rest, new), smaller: all }
 }
 
 // Or nothing is left of it.

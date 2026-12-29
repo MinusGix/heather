@@ -20,7 +20,7 @@ namespace Native::Spread {
         λ q less => {
             have near: r.step * q <= r.step * (count - 1) :=
                 mul_le_mono_l(r.step, q, count - 1, last_one(q, count, less));
-            have last: register(r, count - 1) + 2 <= d := le_of_leb(_, _, h);
+            have last: register(r, count - 1) + 2 <= d := le_of_leb(h);
             by omega
         }
     }
@@ -28,7 +28,7 @@ namespace Native::Spread {
     theorem low_from(a, count, d: ℕ, h: a + 2 * count <= d): Low(from_(a), count, d) { λ q less => by omega }
 
     theorem low_more({ r: Registers }, { count, d, e: ℕ }, h: Low(r, count, d), le: d <= e): Low(r, count, e) {
-        λ q less => lt_of_lt_of_le(_, d, e, h(q, less), le)
+        λ q less => lt_of_lt_of_le(h(q, less), le)
     }
 
     theorem one_less(k, d: ℕ, h: Succ(k) < d): k < d { by omega }
@@ -78,7 +78,7 @@ namespace Native::Spread {
         h: Made(own, f, n, xs, m, s),
         g: Made(own, f, m, ys, k, run_all(xs)(s)),
     ): Made(own, f, n, xs ++ ys, k, s) {
-        Made::mk(fine_append(f, xs, ys)(s, h.fine, g.fine), le_trans(_, _, _, h.le, g.le), eq_subst_l(Before(n, s), run_append(xs, ys)(s), Before::mk(λ k less => g.before.words(k, le_trans(_, _, _, less, h.le)).trans(h.before.words(k, less)), g.before.mem.trans(h.before.mem))))
+        Made::mk(fine_append(f, xs, ys)(s, h.fine, g.fine), le_trans(h.le, g.le), eq_subst_l(Before(n, s), run_append(xs, ys)(s), Before::mk(λ k less => g.before.words(k, le_trans(less, h.le)).trans(h.before.words(k, less)), g.before.mem.trans(h.before.mem))))
     }
 
     theorem made_more(
@@ -86,7 +86,7 @@ namespace Native::Spread {
         h: Made(own, f, n, is_, m, s),
         le: m <= k,
     ): Made(own, f, n, is_, k, s) {
-        Made::mk(h.fine, le_trans(_, _, _, h.le, le), h.before)
+        Made::mk(h.fine, le_trans(h.le, le), h.before)
     }
 
     // One new value of 128 bits.

@@ -279,11 +279,11 @@ namespace Native::Owning::InHeap {
     // The program of the source, as if there were always memory. And the one that Linux starts: `code` is what the compiler made of
     // its routines.
     fn MainOn::old(m: MainOn, olds: List<Part>, code: Compiled) → Standalone {
-        Standalone { parts: olds, code: code, name: m.main, room: m.room, lent: m.ks, status: true }
+        Standalone { parts: olds, code: code, name: m.main, room: m.room, lent: m.ks, status: true, stack: StackMode::system }
     }
 
-    fn MainOn::program(m: MainOn, parts: List<Part>, code: Compiled) → Standalone {
-        Standalone { parts: parts, code: code, name: m.name, room: m.room, lent: with_memory(m.ks), status: true }
+    fn MainOn::program(m: MainOn, parts: List<Part>, code: Compiled, stack: StackMode) → Standalone {
+        Standalone { parts: parts, code: code, name: m.name, room: m.room, lent: with_memory(m.ks), status: true, stack: stack }
     }
 
     // What Linux will answer to requests for memory.
@@ -356,18 +356,19 @@ namespace Native::Owning::InHeap {
         m: MainOn,
         { olds, parts: List<Part> },
         code: Compiled,
+        { stack: StackMode },
         main: m.old(olds, code).Main(),
-    ) → m.program(parts, code).Promise() {
+    ) → m.program(parts, code, stack).Promise() {
         λ words o r => EndsOn(m, olds, words, o, Inl(main(words, o)), r)
     }
 
     // **And it keeps that,** with any arguments and wherever they lie. `Standalone::made_so` says it about the file.
     theorem keeps_on_linux(
-        { m: MainOn }, { G: Plans }, { olds, parts: List<Part> }, code: Compiled,
+        { m: MainOn }, { G: Plans }, { olds, parts: List<Part> }, code: Compiled, { stack: StackMode },
         t: OnLinux(m, G, olds, parts),
         main: m.old(olds, code).Main(),
         does: m.old(olds, code).Does(main),
-    ): m.program(parts, code).Keeps(m.promise(code, main)) {
+    ): m.program(parts, code, stack).Keeps(m.promise(code, main, stack := stack)) {
         Standalone::Keeps::mk(same_part(m.room, m.name, m.ks, parts, t.entry.is_part(t.wf.own)), λ o words filled => {
             have ⟨y, ret, ends⟩ :=
                 in_room(Returns(program_of(olds)), λ linux after f v _ => RanOutOn(program_of(olds), f, v, linux, after), program_of(parts), m.main, m.name, m.ks, m.at_, m.room, λ linux before lent x ran => runs_on_linux(t, linux, before, lent, x, ran), filled, o, Inl(main(words, o)), does.returns(o, words, filled));

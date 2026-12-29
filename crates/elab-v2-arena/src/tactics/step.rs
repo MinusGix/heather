@@ -65,10 +65,18 @@ enum Slot { Old(usize), New(usize), Same(usize), Instance }
 /// whole, and `parts` has one for each `Slot::Same`.
 struct Ready { id: u32, theorem: Local, at: usize, arity: usize, slots: Vec<Slot>, types: Vec<(usize, Local)>, instances: Vec<Local>, about: Same, parts: Vec<Same> }
 
+/// The equivalence relation `rw` walks along: either a `Setoid<A>` instance or
+/// universe-polymorphic `Iff` (which spans arbitrary universes via `iff_{refl,sym,trans}`).
+#[derive(Clone, Copy, PartialEq)]
+enum Equiv {
+    Setoid(Local, Local),
+    Iff,
+}
+
 /// The `≈` that a term changes along, in the context of the term. Each part of
 /// a call can have another, as `c` in `f(a, c)` with `f: A → B → A`.
 #[derive(Clone, Copy, PartialEq)]
-struct Same { setoid: (Local, Local), by_rule: bool }
+struct Same { equiv: Equiv, by_rule: bool }
 
 /// Read `f(x) ≈ f(y)` because of `x ≈ y`, if there is nothing else to it.
 /// Tells too which arguments are types.
@@ -120,10 +128,10 @@ struct Walk {
     /// The hypotheses that could be laws, the nearest first.
     given_laws: Vec<usize>,
     laws: std::sync::Arc<Congruences>,
-    /// The `≈` of the rule.
-    setoid: (Local, Local),
+    /// The `≈` or `↔` of the rule.
+    equiv: Equiv,
     rule: Rule,
-    /// Whether that `≈` is `↔`.
+    /// Whether that equivalence is `↔`.
     statements: bool,
     /// The rule while it fits no place outside of the binders. Below each binder it is read again.
     open: Option<Open>,
@@ -262,7 +270,7 @@ impl Elab<'_, '_> {
             return Ok(self.tried(|el| el.with_rules(args, None, goal, d))?.ok())
         }
         let Some((relation, ..)) = self.sides(goal)? else { return Ok(None) };
-        match self.setoid_of(relation) {
+        match self.equiv_of(relation) {
             Ok(_) => self.with_rules(args, None, goal, d).map(Some),
             Err(e) if e.is_resource_error() => Err(e),
             Err(_) => Ok(None),
@@ -272,9 +280,8 @@ impl Elab<'_, '_> {
     fn closed(&mut self, goal: Local) -> Result<Local> {
         if let S::Id(ty, x, y) = self.a.get(goal) && self.tried(|el| el.equate(x, y))?.is_ok() { return self.a.put(S::Refl(ty, x)) }
         if let Some((relation, x, y)) = self.sides(goal)? && self.same(x, y)? {
-            let setoid = self.setoid_of(relation)?;
-            let refl = self.class_field(setoid, "refl")?.0;
-            return self.a.put(S::App(refl, x))
+            let equiv = self.equiv_of(relation)?;
+            return self.equiv_refl(equiv, x)
         }
         Err(err(format!("after `rw` this is left to prove. Write `rw(…);` and then its proof\n  {}", self.format_local(goal, self.ctx.len()))))
     }
@@ -308,6 +315,8 @@ impl Elab<'_, '_> {
 
     fn restated_now(&mut self, first: &Node<Arg>, start: Local, given: Option<Local>, d: usize) -> Result<(Local, Local, Local)> {
         self.resolve_known()?;
+        self.settle_inferred()?;
+        self.link_universes()?;
         let start = self.a.zonk(start)?;
         let mut start = self.a.beta(start)?;
         let mut goal = start;
@@ -412,8 +421,8 @@ impl Elab<'_, '_> {
             let motive = self.a.put(S::Lam(ty, motive))?;
             return Ok((next, hole, self.a.put(S::J(motive, hole, path))?))
         }
-        let setoid = self.setoid_of(rule.relation)?;
-        let mut walk = self.walk(rule, setoid, given, d)?;
+        let equiv = self.equiv_of(rule.relation)?;
+        let mut walk = self.walk(rule, equiv, given, d)?;
         loop {
             if let Some(found) = self.statement(&mut walk, goal, d)? { return Ok(found) }
             let inside = self.a.unfold(self.module, goal)?;
@@ -442,8 +451,8 @@ impl Elab<'_, '_> {
         let Some(call) = call else { return Ok(None) };
         let (relation, _) = self.global(self.library(LOGIC, "Iff")?, None)?;
         self.undoing(|found| !matches!(found, Ok(Some(_))), |el| {
-            let setoid = el.setoid_of(relation)?;
-            let mut walk = el.walk(Rule { relation, from: start, to: start, proof: start, equation: None }, setoid, given, d)?;
+            let equiv = el.equiv_of(relation)?;
+            let mut walk = el.walk(Rule { relation, from: start, to: start, proof: start, equation: None }, equiv, given, d)?;
             walk.open = Some(Open { source: i, reverse, call, read_at: el.ctx.len() });
             Ok(el.statement(&mut walk, start, d)?.filter(|_| walk.changed))
         })?
@@ -451,11 +460,13 @@ impl Elab<'_, '_> {
 
     fn is_iff(&self, x: Local) -> bool { matches!(self.a.head_of(x), S::Global(id, _) if self.module.library(LOGIC, "Iff") == Some(id)) }
 
-    fn walk(&mut self, rule: Rule, setoid: (Local, Local), given: Option<Local>, d: usize) -> Result<Walk> {
-        let claim = self.a.apply(rule.relation, &[rule.from, rule.to])?;
-        let claim = self.a.whnf(self.module, claim, d)?;
-        let statements = self.is_iff(claim);
-        Ok(Walk { statements, open: None, changed: false, given_laws: self.given_congruences()?, laws: self.module.congruences()?, setoid, rule, base: self.ctx.len(), given, stuck: None, unproved: None,
+    fn walk(&mut self, rule: Rule, equiv: Equiv, given: Option<Local>, d: usize) -> Result<Walk> {
+        let statements = matches!(equiv, Equiv::Iff) || {
+            let claim = self.a.apply(rule.relation, &[rule.from, rule.to])?;
+            let claim = self.a.whnf(self.module, claim, d)?;
+            self.is_iff(claim)
+        };
+        Ok(Walk { statements, open: None, changed: false, given_laws: self.given_congruences()?, laws: self.module.congruences()?, equiv, rule, base: self.ctx.len(), given, stuck: None, unproved: None,
             parts: HashMap::default(), old_terms: self.a.term_count(), ready: vec![] })
     }
 
@@ -889,7 +900,7 @@ impl Elab<'_, '_> {
             let sides = self.sides(ty)?;
             if let Some((relation, ..)) = sides {
                 // `≈` by its name is known, whatever the type turns out to be.
-                let known = matches!(self.a.get(ty), S::Id(..)) || self.named_setoid(relation).is_some() || match self.setoid_of(relation) {
+                let known = matches!(self.a.get(ty), S::Id(..)) || self.named_setoid(relation).is_some() || match self.equiv_of(relation) {
                     Err(e) if e.is_resource_error() => return Err(e),
                     other => other.is_ok(),
                 };
@@ -960,7 +971,7 @@ impl Elab<'_, '_> {
             let relation = self.a.zonk(relation)?;
             proof = match equation {
                 Some(own) => self.turn_equation(own, &Rule { relation, from: to, to: from, proof, equation })?,
-                None => { let setoid = self.setoid_of(relation)?; self.turn(setoid, to, from, proof)? }
+                None => { let equiv = self.equiv_of(relation)?; self.equiv_symm(equiv, to, from, proof)? }
             };
         }
         Ok(Some(Rule { relation: self.a.zonk(relation)?, from: self.a.zonk(from)?, to: self.a.zonk(to)?, proof: self.a.zonk(proof)?, equation: equation.map(|t| self.a.zonk(t)).transpose()? }))
@@ -980,7 +991,7 @@ impl Elab<'_, '_> {
                 && (args.len() == 4 || (args.len() == 5 && matches!(self.a.get(args[4]), S::Refl(..))))
         }).collect();
         if ifs.is_empty() { return Ok(None) }
-        if self.module.library(BOOL, "decide_bit_of").is_none() || self.module.library(BOOL, "decide_bit_of_not").is_none() {
+        if self.module.library(BOOL, "Decide::bit_of").is_none() || self.module.library(BOOL, "Decide::bit_of_not").is_none() {
             return Ok(None)
         }
         let bool_ty = self.global(bool_id, None)?.0;
@@ -1007,7 +1018,7 @@ impl Elab<'_, '_> {
                 };
                 let Some((claim, decision)) = decided else { continue };
                 let decide_ty = self.decided((claim, claim))?.1;
-                for (lemma, lit) in [("decide_bit_of", true), ("decide_bit_of_not", false)] {
+                for (lemma, lit) in [("Decide::bit_of", true), ("Decide::bit_of_not", false)] {
                     let matched = self.tried(|el| {
                         let (e, _) = el.known_call(BOOL, lemma, &[(decision, decide_ty), (proof, written)])?;
                         ensure(el.a.unsolved(proof)? == 0 && el.a.unsolved(e)? == 0, "open condition")?;
@@ -1197,9 +1208,52 @@ impl Elab<'_, '_> {
         Ok(laws)
     }
 
-    fn turn(&mut self, setoid: (Local, Local), x: Local, y: Local, proof: Local) -> Result<Local> {
-        let law = self.class_field(setoid, "symm")?.0;
-        self.a.apply(law, &[x, y, proof])
+    fn equiv_of(&mut self, relation: Local) -> Result<Equiv> {
+        if self.is_iff(relation) && self.module.library(SETOID, "Setoid::statements").is_some() {
+            return Ok(Equiv::Iff)
+        }
+        self.setoid_of(relation).map(|(a, b)| Equiv::Setoid(a, b))
+    }
+
+    fn iff_call(&mut self, name: &str, types: &[Local], args: &[Local]) -> Result<Local> {
+        let (f, mut ty) = self.global(self.library(LOGIC, name)?, None)?;
+        for &t in types {
+            let S::Pi(dom, rest) = self.a.get(ty) else { return Err(err(format!("rw: {name}"))) };
+            self.same_universe(t, dom, 0)?;
+            ty = self.a.sub(rest, t)?;
+        }
+        let all: Vec<_> = types.iter().chain(args).copied().collect();
+        self.a.apply(f, &all)
+    }
+
+    fn equiv_refl(&mut self, equiv: Equiv, x: Local) -> Result<Local> {
+        match equiv {
+            Equiv::Setoid(a, b) => {
+                let refl = self.class_field((a, b), "refl")?.0;
+                self.a.put(S::App(refl, x))
+            }
+            Equiv::Iff => self.iff_call("iff_refl", &[x], &[]),
+        }
+    }
+
+    fn equiv_symm(&mut self, equiv: Equiv, x: Local, y: Local, proof: Local) -> Result<Local> {
+        match equiv {
+            Equiv::Setoid(a, b) => {
+                let law = self.class_field((a, b), "symm")?.0;
+                self.a.apply(law, &[x, y, proof])
+            }
+            Equiv::Iff => self.iff_call("iff_sym", &[x, y], &[proof]),
+        }
+    }
+
+    fn equiv_trans(&mut self, equiv: Equiv, x: Local, y: Local, z: Local, h1: Local, h2: Local) -> Result<Local> {
+        match equiv {
+            Equiv::Setoid(a, b) => {
+                let trans = self.class_field((a, b), "trans")?.0;
+                self.a.apply(trans, &[x, y, z, h1, h2])
+            }
+            Equiv::Iff => self.iff_call("iff_trans", &[x, y, z], &[h1, h2]),
+        }
     }
 
     /// What could change a term. Hypotheses come first.
@@ -1228,9 +1282,9 @@ impl Elab<'_, '_> {
         }
         // The statement is itself a value, whose `≈` is `↔`.
         let (iff, _) = self.global(self.library(LOGIC, "Iff")?, None)?;
-        let setoid = if walk.statements { walk.setoid } else { self.setoid_of(iff)? };
+        let equiv = if walk.statements { walk.equiv } else { self.equiv_of(iff)? };
         walk.stuck = None;
-        let Some((next, proof)) = self.value(walk, Same { setoid, by_rule: walk.statements }, goal, d)? else { return Ok(None) };
+        let Some((next, proof)) = self.value(walk, Same { equiv, by_rule: walk.statements }, goal, d)? else { return Ok(None) };
         let hole = match walk.given { Some(p) => p, None => self.a.fresh(self.ctx, next)? };
         // The whole can be in another universe than its parts, as `∀ x: K, P` is.
         let claim = self.neutral_type(proof, d)?;
@@ -1282,18 +1336,20 @@ impl Elab<'_, '_> {
         {
             let Some((x2, hx)) = self.value(walk, same, x, d + 1)? else { return Ok(None) };
             let Some((y2, hy)) = self.value(walk, same, y, d + 1)? else { return Ok(None) };
-            let next = self.a.apply(relation, &[x2, y2])?;
-            let trans = self.class_field(same.setoid, "trans")?.0;
+            let next = match same.equiv {
+                Equiv::Iff => self.iff_call("Iff", &[x2, y2], &[])?,
+                Equiv::Setoid(..) => self.a.apply(relation, &[x2, y2])?,
+            };
             if let Some(p) = walk.given {
-                let hx = self.turn(same.setoid, x, x2, hx)?;
-                let right = self.a.apply(trans, &[x, y, y2, p, hy])?;
-                let all = self.a.apply(trans, &[x2, x, y2, hx, right])?;
+                let hx = self.equiv_symm(same.equiv, x, x2, hx)?;
+                let right = self.equiv_trans(same.equiv, x, y, y2, p, hy)?;
+                let all = self.equiv_trans(same.equiv, x2, x, y2, hx, right)?;
                 return Ok(Some((next, p, all)))
             }
             let hole = self.a.fresh(self.ctx, next)?;
-            let hy = self.turn(same.setoid, y, y2, hy)?;
-            let right = self.a.apply(trans, &[x2, y2, y, hole, hy])?;
-            let all = self.a.apply(trans, &[x, x2, y, hx, right])?;
+            let hy = self.equiv_symm(same.equiv, y, y2, hy)?;
+            let right = self.equiv_trans(same.equiv, x2, y2, y, hole, hy)?;
+            let all = self.equiv_trans(same.equiv, x, x2, y, hx, right)?;
             return Ok(Some((next, hole, all)))
         }
         for law in self.laws_about(walk, goal, true)? {
@@ -1309,16 +1365,22 @@ impl Elab<'_, '_> {
         Ok(None)
     }
 
-    /// Which `≈` this relation is, if it is one.
+    /// Which `≈` or `↔` this relation is, if it is one.
     fn same_as(&mut self, walk: &Walk, relation: Local) -> Result<Option<Same>> {
+        if matches!(walk.equiv, Equiv::Iff) && self.is_iff(relation) {
+            return Ok(Some(Same { equiv: Equiv::Iff, by_rule: true }))
+        }
         let by = (self.ctx.len() - walk.base) as u32;
         let own = self.a.shift(walk.rule.relation, by)?;
         if self.same(relation, own)? {
-            let (x, ty) = walk.setoid;
-            return Ok(Some(Same { setoid: (self.a.shift(x, by)?, self.a.shift(ty, by)?), by_rule: true }))
+            let equiv = match walk.equiv {
+                Equiv::Setoid(x, ty) => Equiv::Setoid(self.a.shift(x, by)?, self.a.shift(ty, by)?),
+                Equiv::Iff => Equiv::Iff,
+            };
+            return Ok(Some(Same { equiv, by_rule: true }))
         }
-        match self.setoid_of(relation) {
-            Ok(setoid) => Ok(Some(Same { setoid, by_rule: false })),
+        match self.equiv_of(relation) {
+            Ok(equiv) => Ok(Some(Same { equiv, by_rule: false })),
             Err(e) if e.is_resource_error() => Err(e),
             Err(_) => Ok(None),
         }
@@ -1357,8 +1419,7 @@ impl Elab<'_, '_> {
             self.calls_under_a_binder((head, count), x)?
         } else { self.has_old(walk, x, 0)? };
         if !has {
-            let refl = self.class_field(same.setoid, "refl")?.0;
-            return Ok(Some((x, self.a.put(S::App(refl, x))?)))
+            return Ok(Some((x, self.equiv_refl(same.equiv, x)?)))
         }
         for law in self.laws_about(walk, x, false)? {
             let ready = walk.ready.len();
@@ -1372,8 +1433,7 @@ impl Elab<'_, '_> {
         if !walk.statements && self.along_iff(same, x)? && let Some(found) = self.both_ways(walk, x, d)? { return Ok(Some(found)) }
         // Below another binder there can be a place that the rule fits.
         if walk.open.is_some() {
-            let refl = self.class_field(same.setoid, "refl")?.0;
-            return Ok(Some((x, self.a.put(S::App(refl, x))?)))
+            return Ok(Some((x, self.equiv_refl(same.equiv, x)?)))
         }
         if walk.stuck.is_none() { walk.stuck = Some(self.format_local(x, self.ctx.len())); }
         Ok(None)
@@ -1386,8 +1446,7 @@ impl Elab<'_, '_> {
             Err(_) => return Ok(false),
             Ok(_) => {}
         }
-        let (iff, _) = self.global(self.library(LOGIC, "Iff")?, None)?;
-        self.is_same(same, iff)
+        Ok(matches!(same.equiv, Equiv::Iff))
     }
 
     /// Whether the old value is in a term, which is `depth` binders further in.
@@ -1447,6 +1506,9 @@ impl Elab<'_, '_> {
 
     /// Find the instances of such a theorem for this function.
     fn ready(&mut self, walk: &Walk, id: u32, about: Same, x: Local) -> Result<Option<Ready>> {
+        // Rewriting a sub-proposition along `↔` can change its universe (e.g. `(∀ a: K, …) ↔ R`),
+        // so `direct` must not reuse the old connective's universe arguments; `by_law` handles it.
+        if matches!(about.equiv, Equiv::Iff) { return Ok(None) }
         let shape = self.module.db.borrow().export(self.module.db.borrow().decl_type(id)?)?;
         let Some((slots, types)) = slots(&shape) else { return Ok(None) };
         let args = self.a.head_args(x).1;
@@ -1478,10 +1540,15 @@ impl Elab<'_, '_> {
         Ok(Some(Ready { id, theorem, at: self.ctx.len(), arity: args.len(), slots, types, instances, about, parts }))
     }
 
-    /// Whether this relation is that `≈`.
+    /// Whether this relation is that `≈` or `↔`.
     fn is_same(&mut self, same: Same, relation: Local) -> Result<bool> {
-        let own = self.class_field(same.setoid, "same")?.0;
-        self.same(own, relation)
+        match same.equiv {
+            Equiv::Iff => Ok(self.is_iff(relation)),
+            Equiv::Setoid(a, b) => {
+                let own = self.class_field((a, b), "same")?.0;
+                self.same(own, relation)
+            }
+        }
     }
 
     /// Use a registered theorem at this term. What it says of the parts is
@@ -1635,7 +1702,7 @@ impl Elab<'_, '_> {
         let Some((value, mut p)) = self.value(walk, same, x, d + 1)? else { return Ok(None) };
         self.equate(new, value)?;
         if back {
-            p = self.turn(same.setoid, x, value, p)?;
+            p = self.equiv_symm(same.equiv, x, value, p)?;
         }
         Ok(Some(p))
     }

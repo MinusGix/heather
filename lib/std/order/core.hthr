@@ -110,6 +110,14 @@ class Max<A: PartialOrder> {
 }
 
 namespace Max<K: PartialOrder + Max> {
+    fn of(x, y: K) → K { K.max(x, y) }
+
+    theorem le_left(x, y: K): x <= K.max(x, y) { K.le_max_left(x, y) }
+
+    theorem le_right(x, y: K): y <= K.max(x, y) { K.le_max_right(x, y) }
+
+    theorem le({ x, y, z: K }, hx: x <= z, hy: y <= z): K.max(x, y) <= z { K.max_le(hx, hy) }
+
     theorem max_eq_right({ x, y: K }, h: x <= y): K.max(x, y) ≈ y {
         K.le_antisymm(K.max_le(h, K.le_refl(y)), K.le_max_right(x, y))
     }
@@ -134,6 +142,14 @@ class Min<A: PartialOrder> {
 }
 
 namespace Min<K: PartialOrder + Min> {
+    fn of(x, y: K) → K { K.min(x, y) }
+
+    theorem le_left(x, y: K): K.min(x, y) <= x { K.min_le_left(x, y) }
+
+    theorem le_right(x, y: K): K.min(x, y) <= y { K.min_le_right(x, y) }
+
+    theorem le({ x, y, z: K }, hx: z <= x, hy: z <= y): z <= K.min(x, y) { K.le_min(hx, hy) }
+
     theorem min_eq_left({ x, y: K }, h: x <= y): K.min(x, y) ≈ x {
         K.le_antisymm(K.min_le_left(x, y), K.le_min(K.le_refl(x), h))
     }

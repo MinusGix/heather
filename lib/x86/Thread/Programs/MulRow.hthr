@@ -108,13 +108,13 @@ namespace MulRow {
         start: v.rip = base,
     ): Eventually(own.using(features), Done(v), v) {
         let mine := own.using(features);
-        let first := λ (la: Linear) => Bytewise::front(la, 32, 8, le_of_leb(8, 32, Refl()));
+        let first := λ (la: Linear) => Bytewise::front(la, 32, 8, le_of_leb(Refl()));
         have load: (k: ℕ) → Nat::le_bool(k + 8, 32) → Need::Met(mine, Need::reads(v.gpr.rdi + bv(k, 64), 8)) :=
-            λ k h => Rights::reading(v.gpr.rdi + bv(k, 64), 8, λ a at => Inr(g.r(a, Range::part(v.gpr.rdi, 32, k, 8, le_of_leb(k + 8, 32, h), a, at))));
+            λ k h => Rights::reading(v.gpr.rdi + bv(k, 64), 8, λ a at => Inr(g.r(a, Range::part(v.gpr.rdi, 32, k, 8, le_of_leb(h), a, at))));
         have take: (k: ℕ) → Nat::le_bool(k + 8, 32) → Need::Met(mine, Need::reads(v.gpr.rsi + bv(k, 64), 8)) :=
-            λ k h => Rights::reading(v.gpr.rsi + bv(k, 64), 8, λ a at => g.a(a, Range::part(v.gpr.rsi, 32, k, 8, le_of_leb(k + 8, 32, h), a, at)));
+            λ k h => Rights::reading(v.gpr.rsi + bv(k, 64), 8, λ a at => g.a(a, Range::part(v.gpr.rsi, 32, k, 8, le_of_leb(h), a, at)));
         have put: (k: ℕ) → Nat::le_bool(k + 8, 32) → Need::Met(mine, Need::writes(v.gpr.rdi + bv(k, 64), 8)) :=
-            λ k h => Rights::writing(v.gpr.rdi + bv(k, 64), 8, λ a at => g.r(a, Range::part(v.gpr.rdi, 32, k, 8, le_of_leb(k + 8, 32, h), a, at)));
+            λ k h => Rights::writing(v.gpr.rdi + bv(k, 64), 8, λ a at => g.r(a, Range::part(v.gpr.rdi, 32, k, 8, le_of_leb(h), a, at)));
         have load0: Need::Met(mine, Need::reads(v.gpr.rdi, 8)) :=
             Rights::reading(v.gpr.rdi, 8, λ a at => Inr(g.r(a, first(v.gpr.rdi, a, at))));
         have take0: Need::Met(mine, Need::reads(v.gpr.rsi, 8)) :=
@@ -124,7 +124,7 @@ namespace MulRow {
         have back: after(v).word(64, 8, v.gpr.rsp) = v.returnTo() :=
             Bytewise::same_word(after(v), v.mem, 64, 8, v.gpr.rsp, elsewhere(v, v.top(), g.below));
         have sum: Limbs::value(after(v).words(v.gpr.rdi, 0, 4) ++ List::drop(answer(v), 4)) = Limbs::value(v.mem.words(v.gpr.rdi, 0, 4)) + Limbs::value(v.mem.words(v.gpr.rsi, 0, 4)) * v.gpr.rdx.to_nat() :=
-            map_eq(λ (ws: List<Bits(64)>) => Limbs::value(ws ++ List::drop(answer(v), 4)), _, _, Bytewise::words_stored(v.mem, v.gpr.rdi, 0, List::take(answer(v), 4), le_of_leb(32, 2 ^ 64, Refl()))).trans(Limbs::whole_is(r(v, 0), a(v, 0), [(r(v, 8), a(v, 8)), (r(v, 16), a(v, 16)), (r(v, 24), a(v, 24))], v.gpr.rdx, le_of_leb(1, 64, Refl())));
+            cong_fn(λ (ws: List<Bits(64)>) => Limbs::value(ws ++ List::drop(answer(v), 4)), Bytewise::words_stored(v.mem, v.gpr.rdi, 0, List::take(answer(v), 4), le_of_leb(Refl()))).trans(Limbs::whole_is(r(v, 0), a(v, 0), [(r(v, 8), a(v, 8)), (r(v, 16), a(v, 16)), (r(v, 24), a(v, 24))], v.gpr.rdx, le_of_leb(Refl())));
         Program::run(own := mine, base := base, lines := code, p, [], Done(v), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => (load0, (load(8, Refl()), (load(16, Refl()), (load(24, Refl()), (take0, (take(8, Refl()), (take(16, Refl()), (take(24, Refl()), (put0, (put(8, Refl()), (put(16, Refl()), (put(24, Refl()), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (x: Linear) => x.to_nat() < 2 ^ 47, back, g.call.lands), Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), g.call.up)), sum = sum, rest = λ a no => elsewhere(v, Range::mk(a, 1), λ x in' at => no(eq_subst_r(λ (y: Linear) => target(v).Has(y), Range::only(a, x, at), in')), a, Range::itself(a))))))))))))))))))
     }
 }

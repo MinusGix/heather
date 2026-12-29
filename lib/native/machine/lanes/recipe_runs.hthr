@@ -73,8 +73,8 @@ namespace Native::Spread {
             Low(input_in(have_, d, count, x), count, step_base(d, count, i))
         {
             match x {
-                given(j) => low_more(low(j, le_of_leb(_, _, ok)), base_after(d, count, i)),
-                from_step(j) => λ q less => step_before(d, count, i, j, q, le_of_leb(_, _, ok), less),
+                given(j) => low_more(low(j, le_of_leb(ok)), base_after(d, count, i)),
+                from_step(j) => λ q less => step_before(d, count, i, j, q, le_of_leb(ok), less),
             }
         }
 
@@ -108,8 +108,8 @@ namespace Native::Spread {
             both_at(s.at, register(input_in(have_, d, count, x), q)) = input_value(u(q), old(q), x)
         {
             match x {
-                given(j) => h.given_(q, less, j, le_of_leb(_, _, ok)),
-                from_step(j) => h.steps(q, less, j, le_of_leb(_, _, ok)),
+                given(j) => h.given_(q, less, j, le_of_leb(ok)),
+                from_step(j) => h.steps(q, less, j, le_of_leb(ok)),
             }
         }
 
@@ -166,7 +166,7 @@ namespace Native::Spread {
                     λ q less j there => same_both(e, low_more(low(j, there), base_after(d, count, i))(q, less)).trans(h.given_(q, less, j, there)),
                     λ q less j under => match e_: Nat::eq_bool(j, i) {
                         true => {
-                            have here: j = i := same_sound(j, i, e_);
+                            have here: j = i := same_sound(e_);
                             eq_subst_l(λ (j: ℕ) => both_at(s1.at, step_base(d, count, j) + 2 * q) = step_value(t, input_value(u(q), old(q))), here, made_at(r, q, less).trans(step_gives(h, t, now.fst, q, less)))
                         },
                         false => {

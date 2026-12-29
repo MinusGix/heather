@@ -167,10 +167,10 @@ namespace Comparison {
             Integer(_) => Refl(),
             Binary(x) => match x {
                 FFin(f) => {
-                    let a := fval(binary64(), f);
+                    let a := fval(binary64, f);
                     let z := JSNumber::zero(false);
                     floating(AsNumber(FFin(f)).order(AsNumber(z)),
-                        ordered(a, fval(binary64(), Finite::zero(binary64(), false))))
+                        ordered(a, fval(binary64, Finite::zero(binary64, false))))
                 },
                 Inf(s, _) => match s {
                     _ => Refl(),

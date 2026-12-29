@@ -43,6 +43,12 @@ impl Missing {
         let named = |text: &str| text.split('<').next().unwrap().trim().rsplit("::").next() == Some(class);
         if let Some((_, text)) = self.instances.iter().find(|(known, text)| named(text) && fit(&known[1..], key)) { self.meet(text) }
     }
+
+    pub fn merge_met(&mut self, other: Self) {
+        if let Some(met) = other.met.into_inner() {
+            self.met.get_mut().get_or_insert(met);
+        }
+    }
 }
 
 impl Module {

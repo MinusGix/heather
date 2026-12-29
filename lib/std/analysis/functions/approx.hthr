@@ -80,7 +80,7 @@ theorem CReal::same_of_none({ x, y: CReal }, h: |x - y| <= 0): x ≈ y { by lina
 namespace Approx {
     // The approximations are a real number themselves, whose operations a program can run.
     fn real({ x: CReal }, way: Approx(x)) → CReal {
-        CReal { at: way.at, regular: λ m n => Rat::abs_iff(_, _).mp(CReal::of_rat::near_of(way.near(m).ends(way.near(n), CReal::of_rat::add(_, _)))) }
+        CReal { at: way.at, regular: λ m n => Rat::abs_iff.mp(CReal::of_rat::near_of(way.near(m).ends(way.near(n), CReal::of_rat::add(_, _)))) }
     }
 
     theorem same({ x: CReal }, way: Approx(x)): x ≈ way.real() {
@@ -189,7 +189,7 @@ theorem CReal::pow_four(m: ℕ): 4 ^ m * CReal::of_rat(Rat::inv_pow2(m + m)) ≈
 }
 
 theorem CReal::of_rat::le_ceil(q: Rat): CReal::of_rat(q) <= CReal::field.of_nat(Rat::abs_ceil(q)) {
-    by linarith(CReal::of_rat::le(Rat::abs_iff(q, _).mpr(Rat::abs_le_abs_ceil(q)).right), CReal::of_rat::of_nat(Rat::abs_ceil(q)))
+    by linarith(CReal::of_rat::le(Rat::abs_iff.mpr(Rat::abs_le_abs_ceil(q)).right), CReal::of_rat::of_nat(Rat::abs_ceil(q)))
 }
 
 theorem CReal::pow2_le_one(n: ℕ): CReal::of_rat(Rat::inv_pow2(n)) <= 1 {

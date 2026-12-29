@@ -127,6 +127,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let mut names = Published::default();
         let mut pending: Vec<_> = self.ast.roots.iter().map(|&id| (String::new(), id)).collect();
         while let Some((scope, id)) = pending.pop() {
+            if self.ast.is_test(id) { continue }
             let (header, constructors) = match &self.ast[id].kind.item {
                 Item::Namespace(n, items) => {
                     let scope = format!("{scope}{}::", self.ast[n.kind]);
@@ -225,9 +226,13 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 LBrace if namespace => braces += 1,
                 RBrace if namespace && braces == 0 => break,
                 RBrace if namespace => braces -= 1,
-                Ident if braces == 0 && (self.is_modifier() || matches!(self.word(),
-                    "class" | "instance" | "section" | "export" | "def" | "designation" |
-                    "record" | "generate" | "prop")) => break,
+                Ident if braces == 0 && (
+                    self.is_modifier() && (self.word() != "test"
+                        || self.ast.tokens.get(self.pos.0 as usize + 1).is_some_and(|t| t.kind == Theorem))
+                    || matches!(self.word(),
+                        "class" | "instance" | "section" | "export" | "def" | "designation" |
+                        "record" | "generate" | "prop")
+                ) => break,
                 Import | Inst | Fn | Theorem | Axiom | Inductive |
                 Coinductive | Struct | Mutual | Namespace => {
                     if braces == 0 { break; }

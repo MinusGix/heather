@@ -42,8 +42,8 @@ fn attempt<A, H: Memory>(h: &mut H, f: Unit → A) → Option<A> {
     got
 }
 
-theorem yes_or_no<A>(
-    P: Option<A> → Sort, b: Bool, a: A,
+theorem yes_or_no.[v]<A>(
+    P: Option<A> → Sort(v), b: Bool, a: A,
     yes: P(Some(a)),
     no: P(None),
 ): P(if b { Some(a) } else { None }) {
@@ -363,14 +363,14 @@ theorem round_good<N: Net, H: Memory>(start, s: Server<N, H>, g: Good(start, s))
     let before := told(start.store.get(), s.log);
     have ⟨fits, holds⟩ := answer_right(s.store, s.heap, request);
     Good::mk(
-        map_eq(λ (n: N) => N.send(N.next(n).snd, answer.fst), _, _, g.talked),
+        cong_fn(λ (n: N) => N.send(N.next(n).snd, answer.fst), g.talked),
         ⟨fits_same(s.store.get(), before, g.holds, request, answer.fst)(fits), g.fits⟩,
         λ j => chain(holds(j), after_same(s.store.get(), before, g.holds, request, answer.fst, j)),
     )
 }
 
 theorem begins_good<N: Net, H: Memory>(s: Server<N, H>, new: s.log = []): Good(s, s) {
-    Good::mk(map_eq(talked(s.net), _, _, flip(new)), eq_subst_l(AllFit(s.store.get()), new, ()), λ j => map_eq(λ (l: List<Request × Reply>) => told(s.store.get(), l)(j), _, _, flip(new)))
+    Good::mk(cong_fn(talked(s.net), flip(new)), eq_subst_l(AllFit(s.store.get()), new, ()), λ j => cong_fn(λ (l: List<Request × Reply>) => told(s.store.get(), l)(j), flip(new)))
 }
 
 fn rounds<N: Net, H: Memory>(n: ℕ, s: Server<N, H>) → Server<N, H> {
@@ -385,8 +385,8 @@ theorem server_good<N: Net, H: Memory>(n: ℕ, start: Server<N, H>, new: start.l
     Good(start, rounds(n, start)) ∧ (rounds(n, start).log.len() = n)
 {
     match n {
-        0 => ⟨begins_good(start, new), map_eq(λ (l: List<Request × Reply>) => l.len(), _, _, new)⟩,
-        n + 1 with (ih) => ⟨round_good(_, _, ih.left), map_eq(λ (n: ℕ) => 1 + n, _, _, ih.right)⟩,
+        0 => ⟨begins_good(start, new), cong_fn(λ (l: List<Request × Reply>) => l.len(), new)⟩,
+        n + 1 with (ih) => ⟨round_good(_, _, ih.left), cong_fn(λ (n: ℕ) => 1 + n, ih.right)⟩,
     }
 }
 

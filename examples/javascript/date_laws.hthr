@@ -6,8 +6,8 @@ fn Hint::invalid(v: Value) → Sort {
     ∀ h: Option<Hint>, v ≠ Hint::argument(h)
 }
 
-theorem Hint::each(
-    v: Value, P: Value → Sort,
+theorem Hint::each.[u](
+    v: Value, P: Value → Sort(u),
     ok: ∀ h: Option<Hint>, P(Hint::argument(h)),
     other: invalid(v) → P(v),
 ): P(v) {

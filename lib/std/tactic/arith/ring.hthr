@@ -332,7 +332,7 @@ namespace RingMono<K: CommRing>({ xs: List<K> }) {
                 let z := power(RingExpr::atom(i, xs), b);
                 have both: power(RingExpr::atom(i, xs), a + b) * same.value(xs) ≈ (x * u) * (z * v) :=
                     K.trans(K.mul_congr(power_add(_, a, b), hs), mul_mul_comm(x, z, u, v));
-                K.trans(both, K.same_of_eq(map_eq(λ k => (x * u) * (power(RingExpr::atom(k, xs), b) * v), i, j, ij)))
+                K.trans(both, K.same_of_eq(cong_fn(λ k => (x * u) * (power(RingExpr::atom(k, xs), b) * v), ij)))
             },
             RMore => K.trans(K.mul_congr(K.refl(y), hm), mul_left_comm(y, x * u, v)),
         }
@@ -410,7 +410,7 @@ namespace RingPoly<K: CommRing>({ xs: List<K> }) {
             RLess => K.trans(K.add_congr(K.refl(x), hl), K.symm(K.add_assoc(x, u, y + v))),
             RSame => {
                 have mn: m = n := mn;
-                K.trans(value_same(c, d, m, hs), K.same_of_eq(map_eq(λ k => (x + u) + (K.of_int(d) * k.value(xs) + v), m, n, mn)))
+                K.trans(value_same(c, d, m, hs), K.same_of_eq(cong_fn(λ k => (x + u) + (K.of_int(d) * k.value(xs) + v), mn)))
             },
             RMore => K.trans(K.add_congr(K.refl(y), hm), K.add_left_comm(y, x + u, v)),
         }

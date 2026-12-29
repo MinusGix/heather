@@ -45,7 +45,7 @@ namespace BitVec {
         q: y < modulus(n),
         h: of_nat(x, n := n) = of_nat(y, n := n),
     ): x = y {
-        to_nat_of_nat(n, x, p).symm.trans(map_eq(λ (v: BitVec(n)) => v.to_nat(), of_nat(x), of_nat(y), h).trans(to_nat_of_nat(n, y, q)))
+        to_nat_of_nat(n, x, p).symm.trans(cong_fn(λ (v: BitVec(n)) => v.to_nat(), h).trans(to_nat_of_nat(n, y, q)))
     }
 
     theorem to_nat_le_max_value({ n: ℕ }, x: BitVec(n)): x.to_nat() <= max_value(n := n).to_nat() {
@@ -221,7 +221,7 @@ namespace BitVec {
 
 // At the sign threshold the unsigned magnitude is the half modulus.
 // Above it, subtracting the full modulus leaves a magnitude at most half.
-theorem word_diff_eq(a, m: ℕ, h: a < m): bv_magnitude(a, m) + a = m { sub_add_cancel(a, m, le_of_lt(a, m, h)) }
+theorem word_diff_eq(a, m: ℕ, h: a < m): BitVec::neg_magnitude(a, m) + a = m { sub_add_cancel(a, m, le_of_lt(h)) }
 
 theorem word_negative_size(d, x, p, m: ℕ, h: p <= x, e: d + x = m, t: m = p + p): d <= p { by omega }
 
@@ -243,11 +243,11 @@ namespace BitVec {
         let m := 2 ^ Succ(k);
         match nat_le_dec(p, a) {
             Inl(h) => {
-                let d := bv_magnitude(a, m);
+                let d := neg_magnitude(a, m);
                 have e: OfNat(d) <= OfNat(p) :=
                     word_negative_size(d, a, p, m, h, word_diff_eq(a, m, to_nat_lt_pow(x)), pow_two_succ_add(k));
                 let q :=
-                    to_int_eq_of_sign_true(Succ(k), x, sign_bit_large(k, x, h)).trans(bv_sub_negative(a, m, to_nat_lt_pow(x)));
+                    to_int_eq_of_sign_true(Succ(k), x, sign_bit_large(k, x, h)).trans(sub_negative(a, m, to_nat_lt_pow(x)));
                 have low: -OfNat(p) <= -OfNat(d) := by linarith;
                 have high: -OfNat(d) < OfNat(p) := by linarith(neg_of_nat_le_zero(d), (pow_two_pos(k): 0 < OfNat(p)));
                 rw(q);
@@ -292,9 +292,9 @@ namespace SInt {
         let h := word_half_fits(p, m, pow_two_pos(k), pow_two_succ_add(k));
         let e := BitVec::to_nat_of_nat(Succ(k), p, h);
         let s := BitVec::sign_bit_large(k, x, le_cast(p, p, p, x.to_nat(), Refl(), (e).symm, le_refl(p)));
-        let d := bv_magnitude(p, m);
+        let d := BitVec::neg_magnitude(p, m);
         let r := word_half_diff(d, p, m, word_diff_eq(p, m, h), pow_two_succ_add(k));
-        BitVec::to_int_eq_of_sign_true(Succ(k), x, s).trans(map_eq(λ (v: ℕ) => Int::sub_nat_nat(v, m), x.to_nat(), p, e).trans(bv_sub_negative(p, m, h).trans(map_eq(Int::neg_of_nat, d, p, r))))
+        BitVec::to_int_eq_of_sign_true(Succ(k), x, s).trans(cong_fn(λ (v: ℕ) => Int::sub_nat_nat(v, m), e).trans(BitVec::sub_negative(p, m, h).trans(cong_fn(Int::neg_of_nat, r))))
     }
 
     theorem max_value_to_int(k: ℕ): max_value(n := Succ(k)).to_int() = OfNat(Nat::ones(k)) {
@@ -304,7 +304,7 @@ namespace SInt {
         let x := BitVec::of_nat(a, n := Succ(k));
         let h := le_cast(Succ(a), Succ(a), Succ(a), p, Refl(), ones_succ_pow(k), le_refl(Succ(a)));
         let e :=
-            BitVec::to_nat_of_nat(Succ(k), a, lt_trans(a, p, m, h, word_half_fits(p, m, pow_two_pos(k), pow_two_succ_add(k))));
+            BitVec::to_nat_of_nat(Succ(k), a, lt_trans(h, word_half_fits(p, m, pow_two_pos(k), pow_two_succ_add(k))));
         let s := BitVec::sign_bit_small(k, x, eq_subst_l(λ (v: ℕ) => v < p, e, h));
         BitVec::to_int_eq_of_sign_false(Succ(k), x, s).trans(cong_ofnat(x.to_nat(), a, e))
     }

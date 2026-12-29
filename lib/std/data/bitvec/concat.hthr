@@ -72,7 +72,7 @@ namespace BitVec {
         match k generalizing (v) {
             0 => Refl(),
             j + 1 with (ih) =>
-                ih(high_bits(v)).trans(map_eq(λ (x: ℕ) => of_nat(x, n := m), discard_digits(j, high_bits(v)), high_bits(discard_digits(j, v)), discard_digits_step(j, v))),
+                ih(high_bits(v)).trans(cong_fn(λ (x: ℕ) => of_nat(x, n := m), discard_digits_step(j, v))),
         }
     }
 
@@ -84,6 +84,6 @@ namespace BitVec {
     }
 
     theorem drop_low_byte_of_nat(m, v: ℕ): drop_low(8, m, of_nat(v, n := 8 + m)) = of_nat(Nat::shr(v, 8), n := m) {
-        drop_low_of_nat(8, m, v).trans(map_eq(λ (x: ℕ) => of_nat(x, n := m), discard_digits(8, v), Nat::shr(v, 8), discard_digits_shr(8, v)))
+        drop_low_of_nat(8, m, v).trans(cong_fn(λ (x: ℕ) => of_nat(x, n := m), discard_digits_shr(8, v)))
     }
 }

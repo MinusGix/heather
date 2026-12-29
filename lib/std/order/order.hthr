@@ -11,7 +11,7 @@ class Relation::PartialOrder<A>(r: A → A → Sort) extends Relation::Preorder<
 class Relation::LinearOrder<A>(r: A → A → Sort) extends Relation::PartialOrder<A>(r) as partial, Total<A>(r) as total {}
 
 inst fn Relation::LinearOrder::nat → Relation::LinearOrder<ℕ>(λ (a, b: ℕ) => a <= b) {
-    Relation::LinearOrder { rel_refl: le_refl, rel_trans: le_trans, rel_antisym: le_antisym, rel_total: le_total }
+    Relation::LinearOrder { rel_refl: le_refl, rel_trans: @le_trans, rel_antisym: @le_antisym, rel_total: le_total }
 }
 
 inst fn Relation::LinearOrder::int → Relation::LinearOrder<Int>(Int::Le) {

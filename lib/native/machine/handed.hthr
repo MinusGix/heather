@@ -60,8 +60,8 @@ namespace Native {
     ): BitVec::to_nat(span_size(words, s)) = n * bytes_of(s.width) {
         let b := bytes_of(s.width);
         have product: span_size(words, s) = BitVec::of_nat(n * b) :=
-            map_eq(λ (x: Bits(64)) => x.mul(BitVec::of_nat(b)), _, _, count).trans(BitVec::of_nat_mul(64, n, b).symm);
-        map_eq(λ (x: Bits(64)) => BitVec::to_nat(x), _, _, product).trans(BitVec::to_nat_of_nat(64, n * b, eq_subst_r(λ (m: ℕ) => m < 2 ^ 64, mul_comm(b, n), small)))
+            cong_fn(λ (x: Bits(64)) => x.mul(BitVec::of_nat(b)), count).trans(BitVec::of_nat_mul(64, n, b).symm);
+        cong_fn(λ (x: Bits(64)) => BitVec::to_nat(x), product).trans(BitVec::to_nat_of_nat(64, n * b, eq_subst_r(λ (m: ℕ) => m < 2 ^ 64, mul_comm(b, n), small)))
     }
 
     theorem lies_exactly(
@@ -84,7 +84,7 @@ namespace Native {
         { a, n: ℕ },
         e: a = c + n,
     ): s.at(a) = words(n) {
-        map_eq(s.at, _, _, e).trans(h(n))
+        cong_fn(s.at, e).trans(h(n))
     }
 
     theorem span_exact(
@@ -279,7 +279,7 @@ namespace Native {
     theorem handed_words({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: ℕ → Bits(64), m: Bytewise):
         Handed(passed(f, o, g, regs, m), Succ(o.conv(g).kept.len()), found_words(f, o, g, regs, m))
     {
-        λ i => map_eq(entered(f, regs, bare(m)).at, _, _, argument_inside(o.slots(g), o.conv(g), i))
+        λ i => cong_fn(entered(f, regs, bare(m)).at, argument_inside(o.slots(g), o.conv(g), i))
     }
 
     theorem handed_inside(
@@ -349,7 +349,7 @@ namespace Native {
         { vs: Vals(g.params) }, { to: Linear }, { regs: ℕ → Bits(64) }, { x: View },
         h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem),
     ): GivenInside(exact_areas(h, apart), o.slots(g), o.conv(g), g.params, vs, entered(f, regs, bare(x.mem))) {
-        given_exactly(h.areas, exact_areas(h, apart), h.never, handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ(o.conv(g).kept.len()), 0, first_own, no_step(_), λ i m is_ => map_eq(exact_areas(h, apart).at_, _, _, is_), h.given)
+        given_exactly(h.areas, exact_areas(h, apart), h.never, handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ(o.conv(g).kept.len()), 0, first_own, no_step(_), λ i m is_ => cong_fn(exact_areas(h, apart).at_, is_), h.given)
     }
 
     theorem exact_arrived(
@@ -389,7 +389,7 @@ namespace Native {
         none: mixable(o, g) = [],
         regs: ℕ → Bits(64), m: Bytewise,
     ): HandedSeparate(f, o, g, regs, m) {
-        found_separate(f, o, g, regs, m, map_eq(pairs_apart(passed(f, o, g, regs, m)), _, _, none))
+        found_separate(f, o, g, regs, m, cong_fn(pairs_apart(passed(f, o, g, regs, m)), none))
     }
 
     theorem handles_plainly(
@@ -437,7 +437,7 @@ namespace Native {
         match n {
             0 => λ _ _ _ _ => (),
             _ + 1 with (ih) =>
-                λ at_ c areas h => (Eq::trans(map_eq(s.at, _, _, no_step(c)), h(0)), ih(λ i => at_(Succ(i)), c + 1, _, λ i => map_eq(s.at, _, _, word_after(c, i)).trans(h(Succ(i))))),
+                λ at_ c areas h => (Eq::trans(cong_fn(s.at, no_step(c)), h(0)), ih(λ i => at_(Succ(i)), c + 1, _, λ i => cong_fn(s.at, word_after(c, i)).trans(h(Succ(i))))),
         }
     }
 

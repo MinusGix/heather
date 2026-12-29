@@ -218,8 +218,8 @@ namespace TrieMap<A: Route, V: Type> {
     fn starting_with(m: TrieMap<List<A>, V>, xs: List<A>) → TrieMap<List<A>, V> {
         TrieMap {
             trie: m.trie.below(xs.path()),
-            pruned: squash_map(m.pruned, λ h => Trie::pruned_below(xs.path(), h)),
-            in_place: squash_map(m.in_place, λ h p e found => {
+            pruned: Squash::map(m.pruned, λ h => Trie::pruned_below(xs.path(), h)),
+            in_place: Squash::map(m.in_place, λ h p e found => {
                 let ⟨r, at⟩ := Trie::below_starts(m.trie, xs.path(), p, e, found);
                 rw(at) in found;
                 rw(at);

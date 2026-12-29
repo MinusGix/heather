@@ -524,8 +524,7 @@ fn bytes<'a>(data: &mut &'a [u8]) -> Result<&'a [u8]> {
 pub(super) fn text<'a>(data: &mut &'a [u8]) -> Result<&'a str> { std::str::from_utf8(bytes(data)?).map_err(invalid) }
 fn string(data: &mut &[u8]) -> Result<String> { text(data).map(str::to_owned) }
 
-fn registry_header(header: &mut Vec<u8>, imports: &registry_cache::Imports, registry_hash: Hash, reads: &RegistryReads) {
-    header.extend(registry_hash);
+fn reads_header(header: &mut Vec<u8>, imports: &registry_cache::Imports, reads: &RegistryReads) {
     for keys in [&reads.classes, &reads.tables] {
         header.extend((keys.len() as u32).to_le_bytes());
         for key in keys { field(header, key.as_bytes()) }
@@ -533,13 +532,23 @@ fn registry_header(header: &mut Vec<u8>, imports: &registry_cache::Imports, regi
     header.extend(digest(&imports.stamp(reads)));
 }
 
-fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Imports) -> Result<(RegistryDelta, RegistryReads, Hash)> {
-    let expected = hash(data)?;
+fn read_reads(data: &mut &[u8], imports: &registry_cache::Imports) -> Result<RegistryReads> {
     let mut reads = RegistryReads::default();
     for keys in [&mut reads.classes, &mut reads.tables] {
         for _ in 0..number(data)? { keys.insert(string(data)?); }
     }
     if digest(&imports.stamp(&reads)) != hash(data)? { return Err(invalid("registry dependency changed")) }
+    Ok(reads)
+}
+
+fn registry_header(header: &mut Vec<u8>, imports: &registry_cache::Imports, registry_hash: Hash, reads: &RegistryReads) {
+    header.extend(registry_hash);
+    reads_header(header, imports, reads);
+}
+
+fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Imports) -> Result<(RegistryDelta, RegistryReads, Hash)> {
+    let expected = hash(data)?;
+    let reads = read_reads(data, imports)?;
     let delta = if expected == [0; 32] {
         write_delta(&delta_path(path, expected), &[])?;
         RegistryDelta::default()
@@ -666,35 +675,50 @@ fn compact(compiled: &mut Compiled, imports: usize) -> Result<()> {
 
 /// `context` is all that the module depends on whatever it asks for, and `forwarded` what
 /// its imports offer. With `whole`, it depends on all of that.
-pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, (context, forwarded, whole): (Vec<u8>, Vec<u8>, bool),
+#[allow(clippy::type_complexity)]
+pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
+    (context, forwarded, whole, test_context, check_tests): (Vec<u8>, Vec<u8>, bool, Option<(Vec<u8>, bool)>, bool),
     (contents, scope): (&Contents<'_>, Option<&Symbols>), (dependencies, imports, targets): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>),
-    compile: impl FnOnce(&[Symbol], &RegistryView) -> Result<(Compiled, Module)>)
-    -> Result<(Segment, bool)>
+    compile: impl FnOnce(&[Symbol], &RegistryView, bool) -> Result<(Compiled, Module)>)
+    -> Result<(Segment, bool, bool)>
 {
     let slots = contents.names;
     let reading = trace::phase("read cache");
     let seen = Seen::new(contents, scope, &imports.view);
-    // Local names are already bound by the token hash. The interface starts
-    // with the same context.
+    // Local names are already bound by the non-test token hash. The visible interface
+    // never depends on `test theorem`s so importers' keys and `Offer` stay identical.
     let mut visible = Sha256::new();
     visible.update(&context);
-    let mut input = visible.clone();
-    if whole { input.update(&forwarded); }
-    input.update(&unit.tokens);
+    let mut input_notest = visible.clone();
+    if whole { input_notest.update(&forwarded); }
+    input_notest.update(&unit.tokens);
+    let key_notest = input_notest.finish();
+    let path_of = |key: Hash| {
+        let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        dir.join(format!("{hex}.k1s"))
+    };
+    let path_notest = path_of(key_notest);
+    let withtest = test_context.map(|(extra, whole_with_tests)| {
+        let mut input = visible.clone();
+        if whole || whole_with_tests { input.update(&forwarded); }
+        input.update(&unit.tokens);
+        input.update(b"with-tests/v1");
+        input.update(&extra);
+        let key = input.finish();
+        (key, path_of(key))
+    });
     visible.update(&forwarded);
     drop((context, forwarded));
-    let key = input.finish();
-    let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
-    let path = dir.join(format!("{hex}.k1s"));
     // What a data type is, by the names in it.
     let target = |of: &str, own: Option<Hash>| targets.get(of).copied().or(own).ok_or_else(|| invalid("missing derivation target"));
     // With `fresh`, it was just checked with these imports.
-    let open = |mut file: File, fresh: Option<&[u32]>| -> Result<_> {
+    let open = |mut file: File, path: &Path, key: Hash, has_test_reads: bool, fresh: Option<&[u32]>| -> Result<_> {
         let bytes = read_segment(&mut file)?;
         let db = store::Segment::open(&bytes).map_err(invalid)?;
         let (actual, mut data) = module_header(&db)?;
         if actual != key { return Err(invalid("module header")) }
-        let (delta, registry_reads, registry_hash) = read_registry(&mut data, &path, &imports)?;
+        let (delta, registry_reads, registry_hash) = read_registry(&mut data, path, &imports)?;
+        if has_test_reads { let _ = read_reads(&mut data, &imports)?; }
         let record = seen::Record::read(&mut data)?;
         let loaded = seen.again(&record).or_else(|e| {
             // Whatever is wrong with the record, the module is correct. It's checked again
@@ -775,18 +799,37 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, (context, for
             { return Err(invalid("stale derivation")) }
         }
         let phase = slots.iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
-        Ok(Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone().into(),
+        Ok(Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.to_path_buf(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone().into(),
             imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), rests: OnceLock::new(), numbers: OnceLock::new(), slots: numbered, visible: all, phase, rows, blocks, learned, warnings, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() })
     };
-    let read = |path: &Path| open(File::open(path)?, None);
-    let kept = if trace::rechecks(name) { Err(invalid("watched")) } else { read(&path).or_else(|_| read(&older(&path))) };
-    if let Ok(mut seg) = kept {
+    let try_open = |p: &Path, k: Hash, has_test_reads: bool| {
+        let one = |fp: &Path| open(File::open(fp)?, p, k, has_test_reads, None);
+        one(p).or_else(|_| one(&older(p)))
+    };
+    let kept = if trace::rechecks(name) {
+        Err(invalid("watched"))
+    } else if let Some((key_wt, ref path_wt)) = withtest {
+        if check_tests {
+            try_open(path_wt, key_wt, true).map(|seg| (seg, true))
+        } else {
+            try_open(path_wt, key_wt, true).map(|seg| (seg, true))
+                .or_else(|_| try_open(&path_notest, key_notest, false).map(|seg| (seg, false)))
+        }
+    } else {
+        try_open(&path_notest, key_notest, false).map(|seg| (seg, true))
+    };
+    if let Ok((mut seg, tests_checked)) = kept {
         seg.registry_view = imports.view;
-        return Ok((seg, false))
+        return Ok((seg, false, tests_checked))
     }
     drop(reading);
-    let (mut compiled, module) = compile(slots, &imports.view)?;
+    let (key, path, has_test_reads, tests_checked) = match &withtest {
+        Some((k, p)) if check_tests => (*k, p.as_path(), true, true),
+        Some(_) => (key_notest, path_notest.as_path(), false, false),
+        None => (key_notest, path_notest.as_path(), false, true),
+    };
+    let (mut compiled, module) = compile(slots, &imports.view, has_test_reads)?;
     let _writing = trace::phase("write cache");
     let (schema, all) = expand(unit, &compiled.layout, name, slots)?;
     let rows = contents.own(&module, &all, &schema)?;
@@ -805,6 +848,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, (context, for
     }
     let (registry_hash, delta) = encode_delta(&compiled.delta)?;
     registry_header(&mut header, &imports, registry_hash, &compiled.reads);
+    if has_test_reads { reads_header(&mut header, &imports, &compiled.test_reads); }
     seen.note(&mut header, &loaded, &compiled.asked);
     header.extend(learned);
     header.extend(compiled.layout);
@@ -812,14 +856,14 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, (context, for
     drop(parts);
     // Publish the dependency first. Validate our own inode even if another
     // builder immediately replaces this key with a different slot layout.
-    write_delta(&delta_path(&path, registry_hash), &delta)?;
-    if fs::read(&path).is_ok_and(|old| old != bytes) { let _ = fs::rename(&path, older(&path)); }
-    let file = publish(&path, &bytes)?;
+    write_delta(&delta_path(path, registry_hash), &delta)?;
+    if fs::read(path).is_ok_and(|old| old != bytes) { let _ = fs::rename(path, older(path)); }
+    let file = publish(path, &bytes)?;
     drop(bytes);
-    let mut segment = open(file, Some(&loaded))?;
+    let mut segment = open(file, path, key, has_test_reads, Some(&loaded))?;
     segment.registry_view = imports.view;
     (segment.hydrated, segment.restarts) = (loaded.len(), compiled.restarts);
-    Ok((segment, true))
+    Ok((segment, true, tests_checked))
 }
 
 /// Checked declarations of a whole project in one slot numbering.

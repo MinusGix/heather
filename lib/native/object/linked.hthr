@@ -215,7 +215,7 @@ namespace Elf {
     theorem length_same(xs: List<u8>): xs.length() = xs.len() {
         match xs {
             [] => Refl(),
-            [_, .._] with (ih) => map_eq(λ (n: ℕ) => Succ(n), _, _, ih),
+            [_, .._] with (ih) => cong_fn(λ (n: ℕ) => Succ(n), ih),
         }
     }
 
@@ -229,7 +229,7 @@ namespace Elf {
         la.add(BitVec::of_nat(n)).to_nat() = BitVec::to_nat(la) + n
     {
         have gap: 2 ^ 47 <= 2 ^ 64 := Nat::large_power(47, 64, Refl());
-        BitVec::to_nat_add_mod(la, BitVec::of_nat(n)).trans(map_eq(λ (m: ℕ) => (BitVec::to_nat(la) + m) % 2 ^ 64, _, _, BitVec::to_nat_of_nat(64, n, second_small(_, _, _, _, h, gap))).trans(mod_of_lt(_, _, lt_of_lt_of_le(_, _, _, h, gap))))
+        BitVec::to_nat_add_mod(la, BitVec::of_nat(n)).trans(cong_fn(λ (m: ℕ) => (BitVec::to_nat(la) + m) % 2 ^ 64, BitVec::to_nat_of_nat(64, n, second_small(_, _, _, _, h, gap))).trans(mod_of_lt(_, _, lt_of_lt_of_le(h, gap))))
     }
 
     theorem loaded_parts(
@@ -267,7 +267,7 @@ namespace Elf {
         have is_: l.object = object_of(code, inside, fs) :=
             Option::some_inj(Eq::trans(l.says, object_reads(code, inside, fs, file, written)));
         have there: Loaded(own, l.place(2), code) :=
-            code_loaded_plain(l, 2, Section::mk(text_name, Use::code, 64, code, 0), map_eq(λ (o: Object) => numbered(o.sections, 2), _, _, is_), Refl(), map_eq(λ (o: Object) => relas_for(o, 2), _, _, is_));
+            code_loaded_plain(l, 2, Section::mk(text_name, Use::code, 64, code, 0), cong_fn(λ (o: Object) => numbered(o.sections, 2), is_), Refl(), cong_fn(λ (o: Object) => relas_for(o, 2), is_));
         CodeThere::mk(there, λ f in_ => l.symbols(symbol_of(f), eq_subst_l(λ (o: Object) => Mem(symbol_of(f), o.symbols), is_, mem_map(f, fs, symbol_of, in_))))
     }
 
@@ -328,14 +328,14 @@ namespace Elf {
     theorem below_top(a, i, n, top: ℕ, h: i < n, g: a + n < top): a + i < top { by omega }
 
     theorem only_past(a, i: ℕ): (a + i) - a = i {
-        map_eq(λ (n: ℕ) => n - a, _, _, add_comm(a, i)).trans(add_sub_cancel(i, a))
+        cong_fn(λ (n: ℕ) => n - a, add_comm(a, i)).trans(add_sub_cancel(i, a))
     }
 
     theorem loaded_at(
         la: Linear, code: List<u8>,
         room: BitVec::to_nat(la) + code.len() < 2 ^ 47,
     ): Loaded(rights_at(la, code), la, code) {
-        Loaded::mk(λ _ is_ => is_, eq_subst_r(λ (a: Linear) => rights_at(la, code).Holds(a, code), Linear::plus_zero(la), holds_from(rights_at(la, code), la, code)(0, λ i below => map_eq(λ (n: ℕ) => code.get(n), _, _, map_eq(λ (n: ℕ) => n - BitVec::to_nat(la), _, _, place_number(la, i, below_top(_, _, _, _, below, room))).trans(only_past(_, i))))), room)
+        Loaded::mk(λ _ is_ => is_, eq_subst_r(λ (a: Linear) => rights_at(la, code).Holds(a, code), Linear::plus_zero(la), holds_from(rights_at(la, code), la, code)(0, λ i below => cong_fn(λ (n: ℕ) => code.get(n), cong_fn(λ (n: ℕ) => n - BitVec::to_nat(la), place_number(la, i, below_top(_, _, _, _, below, room))).trans(only_past(_, i))))), room)
     }
 
     fn address_in(la: Linear, symbols: List<Symbol>) → List<u8> → Linear {
@@ -367,11 +367,11 @@ namespace Elf {
                 let t := both(_, _, h);
                 match in_ {
                     Inl(same_) =>
-                        eq_subst_l(λ (y: Symbol) => address_in(la, [z, ..ys])(y.name) = la.add(BitVec::of_nat(y.value)), same_, map_eq(λ (b: Bool) => if b { la.add(BitVec::of_nat(z.value)) } else { address_in(la, ys)(z.name) }, _, _, name_eq_self(z.name))),
+                        eq_subst_l(λ (y: Symbol) => address_in(la, [z, ..ys])(y.name) = la.add(BitVec::of_nat(y.value)), same_, cong_fn(λ (b: Bool) => if b { la.add(BitVec::of_nat(z.value)) } else { address_in(la, ys)(z.name) }, name_eq_self(z.name))),
                     Inr(later) => {
                         have diff: name_dec_eq.eq_bit(z.name, y.name) = false :=
                             List::any_false_iff.mp(not_true(_, t.fst))(y.name, mem_map(y, ys, λ s => s.name, later));
-                        map_eq(λ (b: Bool) => if b { la.add(BitVec::of_nat(z.value)) } else { address_in(la, ys)(y.name) }, _, _, diff).trans(ih(t.snd, y, later))
+                        cong_fn(λ (b: Bool) => if b { la.add(BitVec::of_nat(z.value)) } else { address_in(la, ys)(y.name) }, diff).trans(ih(t.snd, y, later))
                     },
                 }
             },
@@ -389,7 +389,7 @@ namespace Elf {
     }
 
     theorem loaded_not(k: ℕ, t: Section, code: List<u8>, no: t.use_ = Use::none): LoadedOnly(k, Some(t), code) {
-        λ s is_ ld => not_loaded(s.use_, map_eq(λ (s: Section) => s.use_, _, _, Option::some_inj(is_).symm).trans(no), ld)(_)
+        λ s is_ ld => not_loaded(s.use_, cong_fn(λ (s: Section) => s.use_, Option::some_inj(is_).symm).trans(no), ld)(_)
     }
 
     theorem code_section(code, table, names: List<u8>, k: ℕ):
@@ -400,7 +400,7 @@ namespace Elf {
             1 => loaded_not(1, _, _, Refl()),
             2 => λ s is_ _ => {
                 have eq := Option::some_inj(is_);
-                (Refl(), map_eq(λ (s: Section) => s.use_, _, _, eq), map_eq(λ (s: Section) => s.content, _, _, eq), map_eq(λ (s: Section) => s.align, _, _, eq))
+                (Refl(), cong_fn(λ (s: Section) => s.use_, eq), cong_fn(λ (s: Section) => s.content, eq), cong_fn(λ (s: Section) => s.align, eq))
             },
             3 => loaded_not(3, _, _, Refl()),
             4 => loaded_not(4, _, _, Refl()),
@@ -487,11 +487,11 @@ namespace Elf {
     fn in_range_bit(la: Linear, size: ℕ, a: Linear) → Bool { blt(BitVec::to_nat(a - la), size) }
 
     theorem in_range_true(la: Linear, n: ℕ, a: Linear, h: Range::mk(la, n).Has(a)): in_range_bit(la, n, a) = true {
-        leb_true(_, _, h)
+        leb_true(h)
     }
 
     theorem in_range_has(la: Linear, n: ℕ, a: Linear, h: in_range_bit(la, n, a) = true): Range::mk(la, n).Has(a) {
-        le_of_leb(_, _, h)
+        le_of_leb(h)
     }
 
     theorem in_range_false_of_apart(
@@ -512,7 +512,7 @@ namespace Elf {
     ): BitVec::to_nat(a) = BitVec::to_nat(la) + BitVec::to_nat(a - la) {
         let k := BitVec::to_nat(a - la);
         have small: BitVec::to_nat(la) + k < 2 ^ 47 := by omega;
-        map_eq(BitVec::to_nat, _, _, Linear::reach(la, a).symm).trans(place_number(la, k, small))
+        cong_fn(BitVec::to_nat, Linear::reach(la, a).symm).trans(place_number(la, k, small))
     }
 
     theorem range_has_low(
@@ -578,7 +578,7 @@ namespace Elf {
                     true => range_has_low(text_la, live.len(), a, r_text, in_range_has(text_la, live.len(), a, t)),
                     false => {
                         have none_eq: (if in_range_bit(text_la, live.len(), a) { live.get(BitVec::to_nat(a - text_la)) } else { None }) = None :=
-                            map_eq(λ (x: Bool) => if x { live.get(BitVec::to_nat(a - text_la)) } else { None }, _, _, t);
+                            cong_fn(λ (x: Bool) => if x { live.get(BitVec::to_nat(a - text_la)) } else { None }, t);
                         false_elim(Option::none_ne_some(none_eq.symm.trans(h)))
                     },
                 },
@@ -590,7 +590,7 @@ namespace Elf {
                     Inr(wb) =>
                         in_range_false_of_apart(bss_la, text_la, bss_size, live.len(), a, Range::swap(_, _, ap_tb), in_range_has(bss_la, bss_size, a, wb)),
                 };
-                map_eq(λ (x: Bool) => if x { live.get(BitVec::to_nat(a - text_la)) } else { None }, _, _, not_t)
+                cong_fn(λ (x: Bool) => if x { live.get(BitVec::to_nat(a - text_la)) } else { None }, not_t)
             },
         )
     }
@@ -605,18 +605,18 @@ namespace Elf {
         let own := multi_rights(text_la, live, rodata_la, rodata_size, data_la, data_size, bss_la, bss_size);
         have each: ∀ i < live.len(), own.code(text_la.add(BitVec::of_nat(0 + i))) = live.get(i) := λ i below => {
             have step0: text_la.add(BitVec::of_nat(0 + i)) = text_la.add(BitVec::of_nat(i)) :=
-                map_eq(λ (k: ℕ) => text_la.add(BitVec::of_nat(k)), _, _, by omega);
+                cong_fn(λ (k: ℕ) => text_la.add(BitVec::of_nat(k)), by omega);
             have diff: BitVec::to_nat(text_la.add(BitVec::of_nat(i)) - text_la) = i := {
                 have sub_eq: text_la.add(BitVec::of_nat(i)) - text_la = BitVec::of_nat(i) :=
-                    map_eq(λ (x: Linear) => x - text_la, _, _, BitVec::add_comm(text_la, BitVec::of_nat(i))).trans(BitVec::add_sub_cancel(BitVec::of_nat(i), text_la));
+                    cong_fn(λ (x: Linear) => x - text_la, BitVec::add_comm(text_la, BitVec::of_nat(i))).trans(BitVec::add_sub_cancel(BitVec::of_nat(i), text_la));
                 have gap: 2 ^ 47 <= 2 ^ 64 := Nat::large_power(47, 64, Refl());
-                map_eq(BitVec::to_nat, _, _, sub_eq).trans(BitVec::to_nat_of_nat(64, i, second_small(_, _, _, _, below_top(_, _, _, _, below, r_text), gap)))
+                cong_fn(BitVec::to_nat, sub_eq).trans(BitVec::to_nat_of_nat(64, i, second_small(_, _, _, _, below_top(_, _, _, _, below, r_text), gap)))
             };
             have in_t: in_range_bit(text_la, live.len(), text_la.add(BitVec::of_nat(i))) = true :=
-                map_eq(λ (k: ℕ) => blt(k, live.len()), _, _, diff).trans(leb_true(_, _, below));
+                cong_fn(λ (k: ℕ) => blt(k, live.len()), diff).trans(leb_true(below));
             have at_i: own.code(text_la.add(BitVec::of_nat(i))) = live.get(i) :=
-                map_eq(λ (x: Bool) => if x { live.get(BitVec::to_nat(text_la.add(BitVec::of_nat(i)) - text_la)) } else { None }, _, _, in_t).trans(map_eq(λ (k: ℕ) => live.get(k), _, _, diff));
-            map_eq(own.code, _, _, step0).trans(at_i)
+                cong_fn(λ (x: Bool) => if x { live.get(BitVec::to_nat(text_la.add(BitVec::of_nat(i)) - text_la)) } else { None }, in_t).trans(cong_fn(λ (k: ℕ) => live.get(k), diff));
+            cong_fn(own.code, step0).trans(at_i)
         };
         Loaded::mk(λ _ is_ => is_, eq_subst_r(λ (a: Linear) => own.Holds(a, live), Linear::plus_zero(text_la), holds_from(own, text_la, live)(0, each)), r_text)
     }
@@ -640,7 +640,7 @@ namespace Elf {
             },
             λ a h => {
                 have nt := in_range_false_of_apart(rodata_la, text_la, rodata_size, live.len(), a, ap_rt, h);
-                map_eq(λ (x: Bool) => if x { live.get(BitVec::to_nat(a - text_la)) } else { None }, _, _, nt)
+                cong_fn(λ (x: Bool) => if x { live.get(BitVec::to_nat(a - text_la)) } else { None }, nt)
             },
             r_ro,
         )
@@ -659,7 +659,7 @@ namespace Elf {
             λ a h => Bool::or_true_iff.mpr(Inl(in_range_true(data_la, data_size, a, h))),
             λ a h => {
                 have nt := in_range_false_of_apart(data_la, text_la, data_size, live.len(), a, ap_dt, h);
-                map_eq(λ (x: Bool) => if x { live.get(BitVec::to_nat(a - text_la)) } else { None }, _, _, nt)
+                cong_fn(λ (x: Bool) => if x { live.get(BitVec::to_nat(a - text_la)) } else { None }, nt)
             },
             r_data,
         )
@@ -678,7 +678,7 @@ namespace Elf {
             λ a h => Bool::or_true_iff.mpr(Inr(in_range_true(bss_la, bss_size, a, h))),
             λ a h => {
                 have nt := in_range_false_of_apart(bss_la, text_la, bss_size, live.len(), a, ap_bt, h);
-                map_eq(λ (x: Bool) => if x { live.get(BitVec::to_nat(a - text_la)) } else { None }, _, _, nt)
+                cong_fn(λ (x: Bool) => if x { live.get(BitVec::to_nat(a - text_la)) } else { None }, nt)
             },
             r_bss,
         )
@@ -733,7 +733,7 @@ namespace Elf {
                             Symbol::mk(zn, zw, zsec, zval, zsz) => match zsec {
                                 0 => (),
                                 k + 1 =>
-                                    map_eq(λ (b: Bool) => if b { text_la.add(BitVec::of_nat(zval)) } else { extended_address(text_la, ext_addr, ys)(zn) }, _, _, name_eq_self(zn)),
+                                    cong_fn(λ (b: Bool) => if b { text_la.add(BitVec::of_nat(zval)) } else { extended_address(text_la, ext_addr, ys)(zn) }, name_eq_self(zn)),
                             },
                         },
                     ),
@@ -744,7 +744,7 @@ namespace Elf {
                         match y generalizing (diff, sub) {
                             Symbol::mk(yn, yw, ysec, yval, ysz) => match ysec generalizing (sub) {
                                 0 => (),
-                                k + 1 => map_eq(
+                                k + 1 => cong_fn(
                                     λ (b: Bool) => if b {
                                         match z.section {
                                             0 => ext_addr(yn),
@@ -753,8 +753,6 @@ namespace Elf {
                                     } else {
                                         extended_address(text_la, ext_addr, ys)(yn)
                                     },
-                                    _,
-                                    _,
                                     diff,
                                 ).trans(sub),
                             },
@@ -772,11 +770,11 @@ namespace Elf {
         match Mem::append.mp(in_) {
             Inl(in_fs) => {
                 let ⟨f, _, eq⟩ := Mem::map.mp(in_fs);
-                Inr(map_eq(λ (s: Symbol) => s.section, _, _, eq.symm))
+                Inr(cong_fn(λ (s: Symbol) => s.section, eq.symm))
             },
             Inr(in_ex) => {
                 let ⟨x, _, eq⟩ := Mem::map.mp(in_ex);
-                Inl(map_eq(λ (s: Symbol) => s.section, _, _, eq.symm))
+                Inl(cong_fn(λ (s: Symbol) => s.section, eq.symm))
             },
         }
     }
@@ -860,42 +858,42 @@ namespace Elf {
                 0 => false_elim(Option::none_ne_some(is_)),
                 1 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::none = Use::code := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::none = Use::code := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 2 => {
                     have eq := Option::some_inj(is_);
-                    have c_eq: spec.code = s.content := map_eq(λ (x: Section) => x.content, _, _, eq);
+                    have c_eq: spec.code = s.content := cong_fn(λ (x: Section) => x.content, eq);
                     ⟨live, eq_subst_r(λ (raw: List<u8>) => Patched(raw, live, text_la, spec.relas, sym_addr(obj, pl, addr)), c_eq, patched), ld_text⟩
                 },
                 3 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::rodata = Use::code := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::rodata = Use::code := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 4 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::data = Use::code := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::data = Use::code := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 5 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::data = Use::code := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::data = Use::code := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 6 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::none = Use::code := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::none = Use::code := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 7 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::none = Use::code := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::none = Use::code := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 8 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::none = Use::code := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::none = Use::code := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 _ => false_elim(Option::none_ne_some(is_)),
@@ -904,12 +902,12 @@ namespace Elf {
                 0 => false_elim(Option::none_ne_some(is_)),
                 1 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::none = Use::rodata := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::none = Use::rodata := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 2 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::code = Use::rodata := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::code = Use::rodata := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 3 => {
@@ -918,27 +916,27 @@ namespace Elf {
                 },
                 4 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::data = Use::rodata := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::data = Use::rodata := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 5 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::data = Use::rodata := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::data = Use::rodata := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 6 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::none = Use::rodata := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::none = Use::rodata := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 7 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::none = Use::rodata := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::none = Use::rodata := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 8 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::none = Use::rodata := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::none = Use::rodata := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 _ => false_elim(Option::none_ne_some(is_)),
@@ -947,17 +945,17 @@ namespace Elf {
                 0 => false_elim(Option::none_ne_some(is_)),
                 1 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::none = Use::data := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::none = Use::data := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 2 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::code = Use::data := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::code = Use::data := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 3 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::rodata = Use::data := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::rodata = Use::data := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 4 => {
@@ -970,17 +968,17 @@ namespace Elf {
                 },
                 6 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::none = Use::data := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::none = Use::data := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 7 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::none = Use::data := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::none = Use::data := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 8 => {
                     have eq := Option::some_inj(is_);
-                    have u: Use::none = Use::data := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    have u: Use::none = Use::data := cong_fn(λ (x: Section) => x.use_, eq).trans(use_);
                     by ground(u)
                 },
                 _ => false_elim(Option::none_ne_some(is_)),
@@ -989,7 +987,7 @@ namespace Elf {
                 0 => false_elim(Option::none_ne_some(is_)),
                 1 => {
                     have eq := Option::some_inj(is_);
-                    not_loaded(s.use_, map_eq(λ (x: Section) => x.use_, _, _, eq.symm), ld)(_)
+                    not_loaded(s.use_, cong_fn(λ (x: Section) => x.use_, eq.symm), ld)(_)
                 },
                 2 =>
                     Inr(eq_subst_r(λ (x: Section) => BitVec::to_nat(text_la) % x.align = 0, Option::some_inj(is_), al_text)),
@@ -1001,15 +999,15 @@ namespace Elf {
                     Inr(eq_subst_r(λ (x: Section) => BitVec::to_nat(bss_la) % x.align = 0, Option::some_inj(is_), al_bss)),
                 6 => {
                     have eq := Option::some_inj(is_);
-                    not_loaded(s.use_, map_eq(λ (x: Section) => x.use_, _, _, eq.symm), ld)(_)
+                    not_loaded(s.use_, cong_fn(λ (x: Section) => x.use_, eq.symm), ld)(_)
                 },
                 7 => {
                     have eq := Option::some_inj(is_);
-                    not_loaded(s.use_, map_eq(λ (x: Section) => x.use_, _, _, eq.symm), ld)(_)
+                    not_loaded(s.use_, cong_fn(λ (x: Section) => x.use_, eq.symm), ld)(_)
                 },
                 8 => {
                     have eq := Option::some_inj(is_);
-                    not_loaded(s.use_, map_eq(λ (x: Section) => x.use_, _, _, eq.symm), ld)(_)
+                    not_loaded(s.use_, cong_fn(λ (x: Section) => x.use_, eq.symm), ld)(_)
                 },
                 _ => false_elim(Option::none_ne_some(is_)),
             },
@@ -1017,21 +1015,21 @@ namespace Elf {
                 have loaded_range: (m: ℕ) → (u: Section) → numbered(obj.sections, m) = Some(u) → u.use_.is_loaded() = true → (m = 2) × (Range::mk(pl(m), u.size()) = Range::mk(text_la, spec.code.len() + 0)) ∨ (m = 3) × (Range::mk(pl(m), u.size()) = Range::mk(rodata_la, spec.rodata.len() + 0)) ∨ (m = 4) × (Range::mk(pl(m), u.size()) = Range::mk(data_la, spec.data.len() + 0)) ∨ (m = 5) × (Range::mk(pl(m), u.size()) = Range::mk(bss_la, spec.bss_size)) := λ m u is_m ld_m => match m generalizing (is_m) {
                     0 => false_elim(Option::none_ne_some(is_m)),
                     1 =>
-                        not_loaded(u.use_, map_eq(λ (x: Section) => x.use_, _, _, Option::some_inj(is_m).symm), ld_m)(_),
+                        not_loaded(u.use_, cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_m).symm), ld_m)(_),
                     2 =>
-                        Inl((Refl(), map_eq(λ (x: Section) => Range::mk(text_la, x.size()), _, _, Option::some_inj(is_m).symm))),
+                        Inl((Refl(), cong_fn(λ (x: Section) => Range::mk(text_la, x.size()), Option::some_inj(is_m).symm))),
                     3 =>
-                        Inr(Inl((Refl(), map_eq(λ (x: Section) => Range::mk(rodata_la, x.size()), _, _, Option::some_inj(is_m).symm)))),
+                        Inr(Inl((Refl(), cong_fn(λ (x: Section) => Range::mk(rodata_la, x.size()), Option::some_inj(is_m).symm)))),
                     4 =>
-                        Inr(Inr(Inl((Refl(), map_eq(λ (x: Section) => Range::mk(data_la, x.size()), _, _, Option::some_inj(is_m).symm))))),
+                        Inr(Inr(Inl((Refl(), cong_fn(λ (x: Section) => Range::mk(data_la, x.size()), Option::some_inj(is_m).symm))))),
                     5 =>
-                        Inr(Inr(Inr((Refl(), map_eq(λ (x: Section) => Range::mk(bss_la, x.size()), _, _, Option::some_inj(is_m).symm))))),
+                        Inr(Inr(Inr((Refl(), cong_fn(λ (x: Section) => Range::mk(bss_la, x.size()), Option::some_inj(is_m).symm))))),
                     6 =>
-                        not_loaded(u.use_, map_eq(λ (x: Section) => x.use_, _, _, Option::some_inj(is_m).symm), ld_m)(_),
+                        not_loaded(u.use_, cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_m).symm), ld_m)(_),
                     7 =>
-                        not_loaded(u.use_, map_eq(λ (x: Section) => x.use_, _, _, Option::some_inj(is_m).symm), ld_m)(_),
+                        not_loaded(u.use_, cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_m).symm), ld_m)(_),
                     8 =>
-                        not_loaded(u.use_, map_eq(λ (x: Section) => x.use_, _, _, Option::some_inj(is_m).symm), ld_m)(_),
+                        not_loaded(u.use_, cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_m).symm), ld_m)(_),
                     _ => false_elim(Option::none_ne_some(is_m)),
                 };
                 match loaded_range(j, s, is_j, ld_j) {
@@ -1075,6 +1073,550 @@ namespace Elf {
             },
             λ y in_ => {
                 have h := extended_address_of(text_la, ext_addr, extended_global_symbols(spec))(differ, y, in_);
+                have sec_is := extended_symbol_section(spec.fs, spec.externs, y, in_);
+                match y generalizing (h, sec_is) {
+                    Symbol::mk(yn, yw, ysec, yval, ysz) => match ysec generalizing (h, sec_is) {
+                        0 => (),
+                        k + 1 => match sec_is {
+                            Inl(z) => false_elim(by omega),
+                            Inr(two) => eq_subst_r(λ (m: ℕ) => addr(yn) = pl(m).add(BitVec::of_nat(yval)), two.symm, h),
+                        },
+                    },
+                }
+            },
+        )
+    }
+
+    // ## Multi-section code and `.rodata` in memory
+
+    // Where `.rodata` of an extended file starts. Section 3 has it.
+    fn Linked::rodata(
+        { file: List<u8> },
+        { own: Rights },
+        { address: List<u8> → Linear },
+        l: Linked(file, own, address),
+    ) → Linear {
+        l.place(3)
+    }
+
+    // The code and `.rodata` of an extended file are in memory: `live` is `spec.code` patched by
+    // `spec.relas` with section symbol 2 (`.rodata`) resolving to `rodata`, `.rodata` is read-only
+    // and disjoint from `.text`, and each exported function sits at `base + f.start`.
+    struct CodeThereExtended(own: Rights, address: List<u8> → Linear, base, rodata: Linear, spec: ExtendedSpec) {
+        live: List<u8>,
+        resolve: ℕ → Option<Linear>,
+        rodata_sym: resolve(2) = Some(rodata),
+        patched: Patched(spec.code, live, base, spec.relas, resolve),
+        there: Loaded(own, base, live),
+        rodata_sec: ReadOnlySection(own, rodata, spec.rodata.len()),
+        apart: Range::mk(base, spec.code.len()).Apart(Range::mk(rodata, spec.rodata.len())),
+        at_: (f: Named) → Mem(f, spec.fs) → address(f.name) = base.add(BitVec::of_nat(f.start)),
+    }
+
+    theorem code_there_extended(
+        { spec: ExtendedSpec }, { file: List<u8> },
+        written: object_extended(spec) = Some(file),
+        { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address),
+    ): CodeThereExtended(own, address, l.code(), l.rodata(), spec) {
+        have is_: l.object = extended_object_of(spec) :=
+            Option::some_inj(Eq::trans(l.says, object_extended_reads(spec, file, written)));
+        let ⟨live, patched0, loaded⟩ :=
+            l.loaded_code(2, Section::mk(text_name, Use::code, 64, spec.code, 0), cong_fn(λ (o: Object) => numbered(o.sections, 2), is_), Refl());
+        have patched: Patched(spec.code, live, l.place(2), spec.relas, sym_addr(extended_object_of(spec), l.place, address)) :=
+            eq_subst_r(λ (o: Object) => Patched(spec.code, live, l.place(2), relas_for(o, 2), sym_addr(o, l.place, address)), is_, patched0);
+        have ro_sym: sym_addr(extended_object_of(spec), l.place, address, 2) = Some(l.place(3)) :=
+            cong_fn(Some, Linear::plus_zero(l.place(3)));
+        have ro0: ReadOnlySection(own, l.place(3), spec.rodata.len() + 0) :=
+            l.loaded_rodata(3, Section::mk(rodata_name, Use::rodata, 16, spec.rodata, 0), cong_fn(λ (o: Object) => numbered(o.sections, 3), is_), Refl());
+        have ro: ReadOnlySection(own, l.place(3), spec.rodata.len()) :=
+            eq_subst_r(λ (n: ℕ) => ReadOnlySection(own, l.place(3), n), add_zero_nat(spec.rodata.len()), ro0);
+        have ap0: Range::mk(l.place(2), spec.code.len() + 0).Apart(Range::mk(l.place(3), spec.rodata.len() + 0)) :=
+            l.apart(2, 3, Section::mk(text_name, Use::code, 64, spec.code, 0), Section::mk(rodata_name, Use::rodata, 16, spec.rodata, 0), λ eq => by omega, cong_fn(λ (o: Object) => numbered(o.sections, 2), is_), cong_fn(λ (o: Object) => numbered(o.sections, 3), is_), Refl(), Refl());
+        have ap: Range::mk(l.place(2), spec.code.len()).Apart(Range::mk(l.place(3), spec.rodata.len())) :=
+            eq_subst_r(λ (n: ℕ) => Range::mk(l.place(2), spec.code.len()).Apart(Range::mk(l.place(3), n)), add_zero_nat(spec.rodata.len()), eq_subst_r(λ (n: ℕ) => Range::mk(l.place(2), n).Apart(Range::mk(l.place(3), spec.rodata.len() + 0)), add_zero_nat(spec.code.len()), ap0));
+        CodeThereExtended::mk(live, sym_addr(extended_object_of(spec), l.place, address), ro_sym, patched, loaded, ro, ap, λ f in_ => l.symbols(symbol_of(f), eq_subst_l(λ (o: Object) => Mem(symbol_of(f), o.symbols), is_, Mem::append.mpr(Inl(mem_map(f, spec.fs, symbol_of, in_))))))
+    }
+
+    // ## Compositional `Patched` slicing
+
+    fn RelasBelow(n: ℕ, rs: List<Rela>) → Sort { (r: Rela) → Mem(r, rs) → r.offset + r.kind.width() <= n }
+
+    fn RelasFrom(n: ℕ, rs: List<Rela>) → Sort { (r: Rela) → Mem(r, rs) → n <= r.offset }
+
+    fn unshift_rela(delta: ℕ, r: Rela) → Rela { Rela::mk(r.offset - delta, r.symbol, r.kind, r.addend) }
+
+    fn unshift_relas(delta: ℕ, rs: List<Rela>) → List<Rela> { rs.map(unshift_rela(delta)) }
+
+    theorem unshift_relas_append(delta: ℕ, xs, ys: List<Rela>):
+        unshift_relas(delta, xs ++ ys) = unshift_relas(delta, xs) ++ unshift_relas(delta, ys)
+    {
+        map_append(xs, ys, unshift_rela(delta))
+    }
+
+    theorem unshift_relas_add(a, b: ℕ, rs: List<Rela>):
+        unshift_relas(b, unshift_relas(a, rs)) = unshift_relas(a + b, rs)
+    {
+        match rs {
+            [] => Refl(),
+            [r, ..rs] with (ih) => {
+                have off_eq: (r.offset - a) - b = r.offset - (a + b) := by omega;
+                cong_args(λ (x: Rela) (xs: List<Rela>) => [x, ..xs], cong_fn(λ (k: ℕ) => Rela::mk(k, r.symbol, r.kind, r.addend), off_eq), ih)
+            },
+        }
+    }
+
+    theorem in_any_rela_append(i: ℕ, xs, ys: List<Rela>):
+        in_any_rela(i, xs ++ ys) = (in_any_rela(i, xs) || in_any_rela(i, ys))
+    {
+        match xs {
+            [] => Refl(),
+            [r, ..xs] with (ih) =>
+                cong_fn(λ (b: Bool) => in_rela(i, r) || b, ih).trans(Bool::or_assoc(in_rela(i, r), in_any_rela(i, xs), in_any_rela(i, ys)).symm),
+        }
+    }
+
+    theorem in_any_rela_false_of_from(i, n: ℕ, ry: List<Rela>): i < n → RelasFrom(n, ry) → in_any_rela(i, ry) = false {
+        match ry {
+            [] => λ _ _ => Refl(),
+            [r, ..ry] with (ih) => λ lt from => {
+                have ge: n <= r.offset := from(r, Inl(Refl()));
+                have hd: Nat::le_bool(r.offset, i) = false := leb_false(by omega);
+                have r_f: in_rela(i, r) = false :=
+                    cong_fn(λ (b: Bool) => b && Nat::le_bool(Succ(i), r.offset + r.kind.width()), hd);
+                have tl: in_any_rela(i, ry) = false := ih(lt, λ s in_s => from(s, Inr(in_s)));
+                cong_fn(λ (b: Bool) => b || in_any_rela(i, ry), r_f).trans(tl)
+            },
+        }
+    }
+
+    theorem in_any_rela_false_of_below(i, n: ℕ, rx: List<Rela>):
+        n <= i → RelasBelow(n, rx) → in_any_rela(i, rx) = false
+    {
+        match rx {
+            [] => λ _ _ => Refl(),
+            [r, ..rx] with (ih) => λ ge below => {
+                have le: r.offset + r.kind.width() <= n := below(r, Inl(Refl()));
+                have hi: Nat::le_bool(Succ(i), r.offset + r.kind.width()) = false :=
+                    leb_false(by omega);
+                have and_f: (Nat::le_bool(r.offset, i) && false) = false := match Nat::le_bool(r.offset, i) {
+                    true => Refl(),
+                    false => Refl(),
+                };
+                have r_f: in_rela(i, r) = false :=
+                    cong_fn(λ (b: Bool) => Nat::le_bool(r.offset, i) && b, hi).trans(and_f);
+                have tl: in_any_rela(i, rx) = false := ih(ge, λ s in_s => below(s, Inr(in_s)));
+                cong_fn(λ (b: Bool) => b || in_any_rela(i, rx), r_f).trans(tl)
+            },
+        }
+    }
+
+    theorem leb_shift_eq(a, b, n: ℕ, ge: n <= a): Nat::le_bool(a, n + b) = Nat::le_bool(a - n, b) {
+        match h: Nat::le_bool(a, n + b) {
+            true => {
+                have le: a <= n + b := le_of_leb(h);
+                leb_true((by omega: a - n <= b)).symm
+            },
+            false => {
+                have lt: n + b < a := match lt_or_ge(n + b, a) {
+                    Inl(lt) => lt,
+                    Inr(le) => false_elim(impossible_ft(h.symm.trans(leb_true(le)))),
+                };
+                leb_false((by omega: b < a - n)).symm
+            },
+        }
+    }
+
+    theorem leb_shift_right_eq(a, b, n: ℕ, ge: n <= b): Nat::le_bool(n + a, b) = Nat::le_bool(a, b - n) {
+        match h: Nat::le_bool(n + a, b) {
+            true => {
+                have le: n + a <= b := le_of_leb(h);
+                leb_true((by omega: a <= b - n)).symm
+            },
+            false => {
+                have lt: b < n + a := match lt_or_ge(b, n + a) {
+                    Inl(lt) => lt,
+                    Inr(le) => false_elim(impossible_ft(h.symm.trans(leb_true(le)))),
+                };
+                leb_false((by omega: b - n < a)).symm
+            },
+        }
+    }
+
+    theorem in_any_rela_unshift(i, n: ℕ, ry: List<Rela>):
+        RelasFrom(n, ry) → in_any_rela(n + i, ry) = in_any_rela(i, unshift_relas(n, ry))
+    {
+        match ry {
+            [] => λ _ => Refl(),
+            [r, ..ry] with (ih) => λ from => {
+                have ge: n <= r.offset := from(r, Inl(Refl()));
+                have lo_eq: Nat::le_bool(r.offset, n + i) = Nat::le_bool(r.offset - n, i) :=
+                    leb_shift_eq(r.offset, i, n, ge);
+                have hi1: Succ(n + i) = n + Succ(i) := by omega;
+                have hi2: (r.offset + r.kind.width()) - n = (r.offset - n) + r.kind.width() := by omega;
+                have hi_eq: Nat::le_bool(Succ(n + i), r.offset + r.kind.width()) = Nat::le_bool(Succ(i), (r.offset - n) + r.kind.width()) :=
+                    cong_fn(λ (k: ℕ) => Nat::le_bool(k, r.offset + r.kind.width()), hi1).trans(leb_shift_right_eq(Succ(i), r.offset + r.kind.width(), n, by omega).trans(cong_fn(λ (k: ℕ) => Nat::le_bool(Succ(i), k), hi2)));
+                have hd: in_rela(n + i, r) = in_rela(i, unshift_rela(n, r)) :=
+                    cong_args(λ (a, b: Bool) => a && b, lo_eq, hi_eq);
+                cong_args(λ (a, b: Bool) => a || b, hd, ih(λ s in_s => from(s, Inr(in_s))))
+            },
+        }
+    }
+
+    theorem slice_take<A>(
+        xs: List<A>, n, off, w: ℕ, ys: List<A>,
+        h: xs.slice(off, w) = Some(ys),
+        le: off + w <= n,
+        n_le: n <= xs.len(),
+    ): xs.take(n).slice(off, w) = Some(ys) {
+        let s := List::slice_some(xs, off, w, ys, h);
+        have tlen: xs.take(n).len() = n := len_take(xs, n, n_le);
+        have fit: Nat::le_bool(off + w, xs.take(n).len()) = true :=
+            eq_subst_r(λ (k: ℕ) => Nat::le_bool(off + w, k) = true, tlen.symm, leb_true(le));
+        have inner: xs.take(n).drop(off).take(w) = ys := {
+            rw(drop_take(xs, n, off), take_take(xs.drop(off), n - off, w, by omega));
+            s.right.symm
+        };
+        Option::bind_guard(Nat::le_bool(off + w, xs.take(n).len()), _, fit).trans(cong_fn(Some<List<A>>, inner))
+    }
+
+    theorem slice_drop<A>(
+        xs: List<A>, n, off, w: ℕ, ys: List<A>,
+        h: xs.slice(off, w) = Some(ys),
+        ge: n <= off,
+    ): xs.drop(n).slice(off - n, w) = Some(ys) {
+        let s := List::slice_some(xs, off, w, ys, h);
+        have dlen: xs.drop(n).len() = xs.len() - n := len_drop(xs, n);
+        have fit: Nat::le_bool((off - n) + w, xs.drop(n).len()) = true :=
+            eq_subst_r(λ (k: ℕ) => Nat::le_bool((off - n) + w, k) = true, dlen.symm, leb_true((by omega: (off - n) + w <= xs.len() - n)));
+        have off_eq: n + (off - n) = off := by omega;
+        have inner: xs.drop(n).drop(off - n).take(w) = ys := { rw(drop_drop(xs, n, off - n), off_eq); s.right.symm };
+        Option::bind_guard(Nat::le_bool((off - n) + w, xs.drop(n).len()), _, fit).trans(cong_fn(Some<List<A>>, inner))
+    }
+
+    struct PatchedSplit(xs, ys, live: List<u8>, base: Linear, rx, ry: List<Rela>, resolve: ℕ → Option<Linear>) {
+        live_x: List<u8>,
+        live_y: List<u8>,
+        eq: live = live_x ++ live_y,
+        left: Patched(xs, live_x, base, rx, resolve),
+        right: Patched(ys, live_y, base.add(BitVec::of_nat(xs.len())), unshift_relas(xs.len(), ry), resolve),
+    }
+
+    theorem patched_split(
+        xs, ys, live: List<u8>, base: Linear, rx, ry: List<Rela>, resolve: ℕ → Option<Linear>,
+        p: Patched(xs ++ ys, live, base, rx ++ ry, resolve),
+        below: RelasBelow(xs.len(), rx),
+        from: RelasFrom(xs.len(), ry),
+    ): PatchedSplit(xs, ys, live, base, rx, ry, resolve) {
+        let n := xs.len();
+        let lx := live.take(n);
+        let ly := live.drop(n);
+        have len_live: live.len() = n + ys.len() := p.same_len.trans(len_append(xs, ys));
+        have len_lx: lx.len() = n := len_take(live, n, by omega);
+        have sub_eq: live.len() - n = ys.len() := by omega;
+        have len_ly: ly.len() = ys.len() := len_drop(live, n).trans(sub_eq);
+        have left_p: Patched(xs, lx, base, rx, resolve) := Patched::mk(
+            len_lx,
+            λ i lt out => {
+                have out_all: in_any_rela(i, rx ++ ry) = false :=
+                    in_any_rela_append(i, rx, ry).trans(cong_args(λ (a, b: Bool) => a || b, out, in_any_rela_false_of_from(i, n, ry, lt, from)));
+                nth_of_take(live, n, i, lt).trans(p.untouched(i, by omega, out_all).trans(nth_append_lt(xs, ys, i, lt)))
+            },
+            λ r in_r => {
+                let ⟨s, res, fits, sl⟩ := p.applied(r, Mem::append.mpr(Inl(in_r)));
+                ⟨s, res, fits, slice_take(live, n, r.offset, r.kind.width(), _, sl, below(r, in_r), by omega)⟩
+            },
+        );
+        have right_p: Patched(ys, ly, base.add(BitVec::of_nat(n)), unshift_relas(n, ry), resolve) := Patched::mk(
+            len_ly,
+            λ i lt out => {
+                have out_y: in_any_rela(n + i, ry) = false := in_any_rela_unshift(i, n, ry, from).trans(out);
+                have out_all: in_any_rela(n + i, rx ++ ry) = false :=
+                    in_any_rela_append(n + i, rx, ry).trans(cong_args(λ (a, b: Bool) => a || b, in_any_rela_false_of_below(n + i, n, rx, by omega, below), out_y));
+                nth_from(live, n, i).trans(p.untouched(n + i, by omega, out_all).trans(nth_append_r(xs, ys, i)))
+            },
+            λ r' in_r' => {
+                let ⟨r, in_r, eq_r⟩ := Mem::map.mp(in_r');
+                let ⟨s, res, fits, sl⟩ := p.applied(r, Mem::append.mpr(Inr(in_r)));
+                have ge: n <= r.offset := from(r, in_r);
+                have off_sum: n + (r.offset - n) = r.offset := by omega;
+                have p_eq: base.add(BitVec::of_nat(n)).add(BitVec::of_nat(r.offset - n)) = base.add(BitVec::of_nat(r.offset)) :=
+                    Linear::plus_plus(base, n, r.offset - n).trans(cong_fn(λ (k: ℕ) => base.add(BitVec::of_nat(k)), off_sum));
+                have fits': RelocFits(r.kind, base.add(BitVec::of_nat(n)).add(BitVec::of_nat(r.offset - n)), s, r.addend) :=
+                    eq_subst_r(λ (a: Linear) => RelocFits(r.kind, a, s, r.addend), p_eq.symm, fits);
+                have sl': ly.slice(r.offset - n, r.kind.width()) = Some(reloc_bytes(r.kind, base.add(BitVec::of_nat(n)).add(BitVec::of_nat(r.offset - n)), s, r.addend)) :=
+                    eq_subst_r(λ (a: Linear) => ly.slice(r.offset - n, r.kind.width()) = Some(reloc_bytes(r.kind, a, s, r.addend)), p_eq.symm, slice_drop(live, n, r.offset, r.kind.width(), _, sl, ge));
+                eq_subst_r(λ (u: Rela) => ∃ s: Linear, (resolve(u.symbol) = Some(s)) × RelocFits(u.kind, base.add(BitVec::of_nat(n)).add(BitVec::of_nat(u.offset)), s, u.addend) × (ly.slice(u.offset, u.kind.width()) = Some(reloc_bytes(u.kind, base.add(BitVec::of_nat(n)).add(BitVec::of_nat(u.offset)), s, u.addend))), eq_r, ⟨s, res, fits', sl'⟩)
+            },
+        );
+        PatchedSplit::mk(lx, ly, take_append_drop(live, n).symm, left_p, right_p)
+    }
+
+    // ## Constructing `Linked` for an extended object with empty `.data`, `.bss`, and externs
+
+    theorem empty_writable_section(own: Rights): WritableSection(own, BitVec::of_nat(0), 0) {
+        WritableSection::mk(
+            λ _ h => false_elim(by omega),
+            λ _ h => false_elim(by omega),
+            λ _ h => false_elim(by omega),
+            le_of_leb(Refl()),
+        )
+    }
+
+    theorem empty_range_apart_l(la: Linear, r: Range): Range::mk(la, 0).Apart(r) {
+        λ _ h _ => false_elim(by omega)
+    }
+
+    theorem empty_range_apart_r(r: Range, la: Linear): r.Apart(Range::mk(la, 0)) {
+        λ _ _ h => false_elim(by omega)
+    }
+
+    // Any multi-section object with empty `.data`, `.bss`, and externs can be linked under any
+    // sound `own` that holds patched `.text` and read-only `.rodata` (e.g. a Linux executable).
+    fn linked_there_extended(
+        { spec: ExtendedSpec },
+        { file: List<u8> },
+        written: object_extended(spec) = Some(file),
+        no_data: spec.data = [],
+        no_bss: spec.bss_size = 0,
+        no_ext: spec.externs = [],
+        { own: Rights },
+        sound: Rights::Sound(own),
+        text_la, rodata_la: Linear,
+        live: List<u8>,
+        patched: Patched(spec.code, live, text_la, spec.relas, sym_addr(extended_object_of(spec), extended_place(text_la, rodata_la, BitVec::of_nat(0), BitVec::of_nat(0)), extended_address(text_la, λ _ => text_la, extended_global_symbols(spec)))),
+        there: Loaded(own, text_la, live),
+        rodata_sec: ReadOnlySection(own, rodata_la, spec.rodata.len()),
+        al_text: BitVec::to_nat(text_la) % 64 = 0,
+        al_ro: BitVec::to_nat(rodata_la) % 16 = 0,
+        ap_tr: Range::mk(text_la, spec.code.len()).Apart(Range::mk(rodata_la, spec.rodata.len())),
+    ) → Linked(file, own, extended_address(text_la, λ _ => text_la, extended_global_symbols(spec))) {
+        let obj := extended_object_of(spec);
+        let z := BitVec::of_nat(0, n := 64);
+        let pl := extended_place(text_la, rodata_la, z, z);
+        let addr := extended_address(text_la, λ _ => text_la, extended_global_symbols(spec));
+        let w := when_written(_, _, _, written);
+        let differ := can_write_extended_parts(spec, w.fst).differ;
+        have ld_ro: ReadOnlySection(own, rodata_la, spec.rodata.len() + 0) :=
+            eq_subst_r(λ (n: ℕ) => ReadOnlySection(own, rodata_la, n), add_zero_nat(spec.rodata.len()).symm, rodata_sec);
+        have data_sz: spec.data.len() + 0 = 0 := cong_fn(λ (xs: List<u8>) => xs.len() + 0, no_data);
+        have ld_data: WritableSection(own, z, spec.data.len() + 0) :=
+            eq_subst_r(λ (n: ℕ) => WritableSection(own, z, n), data_sz.symm, empty_writable_section(own));
+        have ld_bss: WritableSection(own, z, spec.bss_size) :=
+            eq_subst_r(λ (n: ℕ) => WritableSection(own, z, n), no_bss.symm, empty_writable_section(own));
+        have ap_tr0: Range::mk(text_la, spec.code.len() + 0).Apart(Range::mk(rodata_la, spec.rodata.len() + 0)) :=
+            eq_subst_r(λ (n: ℕ) => Range::mk(text_la, spec.code.len() + 0).Apart(Range::mk(rodata_la, n)), add_zero_nat(spec.rodata.len()).symm, eq_subst_r(λ (n: ℕ) => Range::mk(text_la, n).Apart(Range::mk(rodata_la, spec.rodata.len())), add_zero_nat(spec.code.len()).symm, ap_tr));
+        have ap_td0: Range::mk(text_la, spec.code.len() + 0).Apart(Range::mk(z, spec.data.len() + 0)) :=
+            eq_subst_r(λ (n: ℕ) => Range::mk(text_la, spec.code.len() + 0).Apart(Range::mk(z, n)), data_sz.symm, empty_range_apart_r(_, z));
+        have ap_tb0: Range::mk(text_la, spec.code.len() + 0).Apart(Range::mk(z, spec.bss_size)) :=
+            eq_subst_r(λ (n: ℕ) => Range::mk(text_la, spec.code.len() + 0).Apart(Range::mk(z, n)), no_bss.symm, empty_range_apart_r(_, z));
+        have ap_rd0: Range::mk(rodata_la, spec.rodata.len() + 0).Apart(Range::mk(z, spec.data.len() + 0)) :=
+            eq_subst_r(λ (n: ℕ) => Range::mk(rodata_la, spec.rodata.len() + 0).Apart(Range::mk(z, n)), data_sz.symm, empty_range_apart_r(_, z));
+        have ap_rb0: Range::mk(rodata_la, spec.rodata.len() + 0).Apart(Range::mk(z, spec.bss_size)) :=
+            eq_subst_r(λ (n: ℕ) => Range::mk(rodata_la, spec.rodata.len() + 0).Apart(Range::mk(z, n)), no_bss.symm, empty_range_apart_r(_, z));
+        have ap_db0: Range::mk(z, spec.data.len() + 0).Apart(Range::mk(z, spec.bss_size)) :=
+            eq_subst_r(λ (n: ℕ) => Range::mk(z, spec.data.len() + 0).Apart(Range::mk(z, n)), no_bss.symm, empty_range_apart_r(_, z));
+        Linked::mk(
+            obj,
+            object_extended_reads(spec, file, written),
+            sound,
+            pl,
+            λ k s is_ use_ => match k generalizing (is_) {
+                0 => false_elim(Option::none_ne_some(is_)),
+                1 => {
+                    have u: Use::none = Use::code :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                2 => {
+                    have c_eq: spec.code = s.content :=
+                        cong_fn(λ (x: Section) => x.content, Option::some_inj(is_));
+                    ⟨live, eq_subst_r(λ (raw: List<u8>) => Patched(raw, live, text_la, spec.relas, sym_addr(obj, pl, addr)), c_eq, patched), there⟩
+                },
+                3 => {
+                    have u: Use::rodata = Use::code :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                4 => {
+                    have u: Use::data = Use::code :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                5 => {
+                    have u: Use::data = Use::code :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                6 => {
+                    have u: Use::none = Use::code :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                7 => {
+                    have u: Use::none = Use::code :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                8 => {
+                    have u: Use::none = Use::code :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                _ => false_elim(Option::none_ne_some(is_)),
+            },
+            λ k s is_ use_ => match k generalizing (is_) {
+                0 => false_elim(Option::none_ne_some(is_)),
+                1 => {
+                    have u: Use::none = Use::rodata :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                2 => {
+                    have u: Use::code = Use::rodata :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                3 =>
+                    eq_subst_r(λ (x: Section) => ReadOnlySection(own, rodata_la, x.size()), Option::some_inj(is_), ld_ro),
+                4 => {
+                    have u: Use::data = Use::rodata :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                5 => {
+                    have u: Use::data = Use::rodata :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                6 => {
+                    have u: Use::none = Use::rodata :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                7 => {
+                    have u: Use::none = Use::rodata :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                8 => {
+                    have u: Use::none = Use::rodata :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                _ => false_elim(Option::none_ne_some(is_)),
+            },
+            λ k s is_ use_ => match k generalizing (is_) {
+                0 => false_elim(Option::none_ne_some(is_)),
+                1 => {
+                    have u: Use::none = Use::data :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                2 => {
+                    have u: Use::code = Use::data :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                3 => {
+                    have u: Use::rodata = Use::data :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                4 => eq_subst_r(λ (x: Section) => WritableSection(own, z, x.size()), Option::some_inj(is_), ld_data),
+                5 => eq_subst_r(λ (x: Section) => WritableSection(own, z, x.size()), Option::some_inj(is_), ld_bss),
+                6 => {
+                    have u: Use::none = Use::data :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                7 => {
+                    have u: Use::none = Use::data :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                8 => {
+                    have u: Use::none = Use::data :=
+                        cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_)).trans(use_);
+                    by ground(u)
+                },
+                _ => false_elim(Option::none_ne_some(is_)),
+            },
+            λ k s is_ ld => match k generalizing (is_) {
+                0 => false_elim(Option::none_ne_some(is_)),
+                1 => not_loaded(s.use_, cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_).symm), ld)(_),
+                2 =>
+                    Inr(eq_subst_r(λ (x: Section) => BitVec::to_nat(text_la) % x.align = 0, Option::some_inj(is_), al_text)),
+                3 =>
+                    Inr(eq_subst_r(λ (x: Section) => BitVec::to_nat(rodata_la) % x.align = 0, Option::some_inj(is_), al_ro)),
+                4 => Inr(eq_subst_r(λ (x: Section) => BitVec::to_nat(z) % x.align = 0, Option::some_inj(is_), Refl())),
+                5 => Inr(eq_subst_r(λ (x: Section) => BitVec::to_nat(z) % x.align = 0, Option::some_inj(is_), Refl())),
+                6 => not_loaded(s.use_, cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_).symm), ld)(_),
+                7 => not_loaded(s.use_, cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_).symm), ld)(_),
+                8 => not_loaded(s.use_, cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_).symm), ld)(_),
+                _ => false_elim(Option::none_ne_some(is_)),
+            },
+            λ j k s t ne is_j is_k ld_j ld_k => {
+                have loaded_range: (m: ℕ) → (u: Section) → numbered(obj.sections, m) = Some(u) → u.use_.is_loaded() = true → (m = 2) × (Range::mk(pl(m), u.size()) = Range::mk(text_la, spec.code.len() + 0)) ∨ (m = 3) × (Range::mk(pl(m), u.size()) = Range::mk(rodata_la, spec.rodata.len() + 0)) ∨ (m = 4) × (Range::mk(pl(m), u.size()) = Range::mk(z, spec.data.len() + 0)) ∨ (m = 5) × (Range::mk(pl(m), u.size()) = Range::mk(z, spec.bss_size)) := λ m u is_m ld_m => match m generalizing (is_m) {
+                    0 => false_elim(Option::none_ne_some(is_m)),
+                    1 =>
+                        not_loaded(u.use_, cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_m).symm), ld_m)(_),
+                    2 =>
+                        Inl((Refl(), cong_fn(λ (x: Section) => Range::mk(text_la, x.size()), Option::some_inj(is_m).symm))),
+                    3 =>
+                        Inr(Inl((Refl(), cong_fn(λ (x: Section) => Range::mk(rodata_la, x.size()), Option::some_inj(is_m).symm)))),
+                    4 =>
+                        Inr(Inr(Inl((Refl(), cong_fn(λ (x: Section) => Range::mk(z, x.size()), Option::some_inj(is_m).symm))))),
+                    5 =>
+                        Inr(Inr(Inr((Refl(), cong_fn(λ (x: Section) => Range::mk(z, x.size()), Option::some_inj(is_m).symm))))),
+                    6 =>
+                        not_loaded(u.use_, cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_m).symm), ld_m)(_),
+                    7 =>
+                        not_loaded(u.use_, cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_m).symm), ld_m)(_),
+                    8 =>
+                        not_loaded(u.use_, cong_fn(λ (x: Section) => x.use_, Option::some_inj(is_m).symm), ld_m)(_),
+                    _ => false_elim(Option::none_ne_some(is_m)),
+                };
+                match loaded_range(j, s, is_j, ld_j) {
+                    Inl((j2, rj)) => match loaded_range(k, t, is_k, ld_k) {
+                        Inl((k2, _)) => false_elim(ne(j2.trans(k2.symm))),
+                        Inr(Inl((_, rk))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(text_la, spec.code.len() + 0).Apart(b), rk.symm, ap_tr0)),
+                        Inr(Inr(Inl((_, rk)))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(text_la, spec.code.len() + 0).Apart(b), rk.symm, ap_td0)),
+                        Inr(Inr(Inr((_, rk)))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(text_la, spec.code.len() + 0).Apart(b), rk.symm, ap_tb0)),
+                    },
+                    Inr(Inl((j3, rj))) => match loaded_range(k, t, is_k, ld_k) {
+                        Inl((_, rk)) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(rodata_la, spec.rodata.len() + 0).Apart(b), rk.symm, Range::swap(_, _, ap_tr0))),
+                        Inr(Inl((k3, _))) => false_elim(ne(j3.trans(k3.symm))),
+                        Inr(Inr(Inl((_, rk)))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(rodata_la, spec.rodata.len() + 0).Apart(b), rk.symm, ap_rd0)),
+                        Inr(Inr(Inr((_, rk)))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(rodata_la, spec.rodata.len() + 0).Apart(b), rk.symm, ap_rb0)),
+                    },
+                    Inr(Inr(Inl((j4, rj)))) => match loaded_range(k, t, is_k, ld_k) {
+                        Inl((_, rk)) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(z, spec.data.len() + 0).Apart(b), rk.symm, Range::swap(_, _, ap_td0))),
+                        Inr(Inl((_, rk))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(z, spec.data.len() + 0).Apart(b), rk.symm, Range::swap(_, _, ap_rd0))),
+                        Inr(Inr(Inl((k4, _)))) => false_elim(ne(j4.trans(k4.symm))),
+                        Inr(Inr(Inr((_, rk)))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(z, spec.data.len() + 0).Apart(b), rk.symm, ap_db0)),
+                    },
+                    Inr(Inr(Inr((j5, rj)))) => match loaded_range(k, t, is_k, ld_k) {
+                        Inl((_, rk)) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(z, spec.bss_size).Apart(b), rk.symm, Range::swap(_, _, ap_tb0))),
+                        Inr(Inl((_, rk))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(z, spec.bss_size).Apart(b), rk.symm, Range::swap(_, _, ap_rb0))),
+                        Inr(Inr(Inl((_, rk)))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(z, spec.bss_size).Apart(b), rk.symm, Range::swap(_, _, ap_db0))),
+                        Inr(Inr(Inr((k5, _)))) => false_elim(ne(j5.trans(k5.symm))),
+                    },
+                }
+            },
+            λ y in_ => {
+                have h := extended_address_of(text_la, λ _ => text_la, extended_global_symbols(spec))(differ, y, in_);
                 have sec_is := extended_symbol_section(spec.fs, spec.externs, y, in_);
                 match y generalizing (h, sec_is) {
                     Symbol::mk(yn, yw, ysec, yval, ysz) => match ysec generalizing (h, sec_is) {

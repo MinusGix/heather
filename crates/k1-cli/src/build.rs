@@ -43,9 +43,9 @@ pub fn run(flags: &[&str]) -> Result<(), String> {
     let flags: Vec<_> = flags.iter().map(|&f| if f.starts_with("--report=") { "--report" } else { f }).collect();
     let args = Args::parse(
         &flags,
-        &["--report", "--json", "--timings"],
+        &["--report", "--json", "--timings", "--pie"],
         &[
-            "--export", "--obj", "--header", "--out", "--proof", "--root", "--cache", "--without", "--profile", "--processor",
+            "--export", "--obj", "--header", "--out", "--stack", "--proof", "--root", "--cache", "--without", "--profile", "--processor",
         ],
     )
     .map_err(|e| help::hint("build", &e))?;
@@ -61,13 +61,19 @@ fn all(args: &Args, named: Option<&str>) -> Result<(), String> {
         (_, _, Some(name)) => Reporting::One(name),
         _ => Reporting::Short,
     };
+    let stack = match args.get("--stack") {
+        None | Some("system") => native::program::StackMode::System,
+        Some("segment") => native::program::StackMode::Segment,
+        Some(other) => return Err(help::hint("build", &format!("unknown --stack `{other}`: expected `system` or `segment`"))),
+    };
+    let options = native::program::Options { stack, pie: args.has("--pie") };
     // What is said about an object file or about a program makes no sense for the other.
     let only = |options: &[&str], needs: &str| match options.iter().find(|option| args.has(option)) {
         Some(option) => Err(format!("{option} is for {needs}")),
         None => Ok(()),
     };
     let object = || only(&["--obj", "--header", "--report", "--json"], "an object file, and no function is exported. Name one with --export");
-    let program = || only(&["--out"], "a program, which `fn main` becomes if nothing is exported");
+    let program = || only(&["--out", "--stack", "--pie"], "a program, which `fn main` becomes if nothing is exported");
     // Without a file, build what the project has.
     if args.paths.is_empty() && args.get("--root").is_none() {
         let project = project::current().map_err(|e| if e == project::NO_PROJECT {
@@ -103,7 +109,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
         }
         if has_main {
             let file = files::label(&target.join(&project.name));
-            build_program(&workspace, &roots, &main_of(&main), args.get("--out").unwrap_or(&file), args.get("--proof"), report == Reporting::Json)?
+            build_program(&workspace, &roots, &main_of(&main), args.get("--out").unwrap_or(&file), args.get("--proof"), options, report == Reporting::Json)?
         }
         return Ok(())
     }
@@ -124,7 +130,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
             }
             None => stem.into(),
         };
-        return build_program(&workspace, roots, &main_of(Path::new(path)), args.get("--out").unwrap_or(&file), args.get("--proof"), false)
+        return build_program(&workspace, roots, &main_of(Path::new(path)), args.get("--out").unwrap_or(&file), args.get("--proof"), options, false)
     }
     program()?;
     let obj = args.get("--obj").ok_or("missing --obj")?;
@@ -143,10 +149,10 @@ pub(super) fn main_of(path: &Path) -> Export<'static> {
     Export { entry: path.into(), name: "main", prefix: "", refuse: Box::new(move |message: &str| format!("{label}: {message}")) }
 }
 
-fn build_program(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, out: &str, proof: Option<&str>, quiet: bool) -> Result<(), String> {
+fn build_program(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, out: &str, proof: Option<&str>, options: native::program::Options, quiet: bool) -> Result<(), String> {
     let written: Vec<_> = [Some(out), proof].into_iter().flatten().collect();
     check_targets(&written, &files::discover_all(&[main.entry.as_path()], roots.clone())?)?;
-    let made = native::program::make(workspace, roots, main, proof.is_some())?;
+    let made = native::program::make(workspace, roots, main, proof.is_some(), options)?;
     let program = Stage::write(out, &made.file)?;
     #[cfg(unix)]
     fs::set_permissions(program.file(), std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| format!("{out}: {e}"))?;

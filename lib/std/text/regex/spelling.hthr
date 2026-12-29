@@ -85,7 +85,7 @@ namespace Spelling {
 
     // The same, for a spelling with more in front.
     fn Read::after<A>({ cs, more: List<ℕ> }, r: Read<A>(cs), longer: cs.len() < more.len()) → Read<A>(more) {
-        Read { got: r.got, rest: r.rest, shorter: lt_trans(_, _, _, r.shorter, longer) }
+        Read { got: r.got, rest: r.rest, shorter: lt_trans(r.shorter, longer) }
     }
 
     // One character of a class.

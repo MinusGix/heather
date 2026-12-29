@@ -339,7 +339,7 @@ namespace Native::Optimize::Standard {
         }
     }
 
-    rule theorem at_most_self(w: Width, x: BitVec(bits(w))): x.unsigned_le_bit(x) { leb_true(_, _, le_refl(_)) }
+    rule theorem at_most_self(w: Width, x: BitVec(bits(w))): x.unsigned_le_bit(x) { leb_true(le_refl(_)) }
 
     rule theorem below_self(w: Width, x: BitVec(bits(w))): x.unsigned_lt_bit(x) = false {
         Reflects::eq_false(_, leb_reflects(Succ(x.to_nat()), x.to_nat()), by omega)
@@ -479,7 +479,7 @@ namespace Native::Optimize::Standard {
 
     // Steps that keep a value below another.
     rule theorem next_at_most(w: Width, x, z: BitVec(bits(w)), h: x < z): (x + 1).unsigned_le_bit(z) {
-        leb_true(_, _, next_low(bits(w), x, z, h))
+        leb_true(next_low(bits(w), x, z, h))
     }
 
     rule theorem at_most_sums(
@@ -488,7 +488,7 @@ namespace Native::Optimize::Standard {
         hx: x <= 0 - 1 - c,
         hy: y <= 0 - 1 - c,
     ): (x + c).unsigned_le_bit(y + c) = x.unsigned_le_bit(y) {
-        same_yes(_, _, λ l => leb_true(_, _, sums_at_most_back(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l))), λ l => leb_true(_, _, sums_at_most(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l))))
+        same_yes(_, _, λ l => leb_true(sums_at_most_back(bits(w), x, y, c, hx, hy, le_of_leb(l))), λ l => leb_true(sums_at_most(bits(w), x, y, c, hx, hy, le_of_leb(l))))
     }
 
     rule theorem below_sums(
@@ -497,7 +497,7 @@ namespace Native::Optimize::Standard {
         hx: x <= 0 - 1 - c,
         hy: y <= 0 - 1 - c,
     ): (x + c).unsigned_lt_bit(y + c) = x.unsigned_lt_bit(y) {
-        same_yes(_, _, λ l => leb_true(_, _, sums_below_back(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l))), λ l => leb_true(_, _, sums_below(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l))))
+        same_yes(_, _, λ l => leb_true(sums_below_back(bits(w), x, y, c, hx, hy, le_of_leb(l))), λ l => leb_true(sums_below(bits(w), x, y, c, hx, hy, le_of_leb(l))))
     }
 
     rule theorem at_most_differences(
@@ -506,7 +506,7 @@ namespace Native::Optimize::Standard {
         hx: 0 - c <= x,
         hy: 0 - c <= y,
     ): (x + c).unsigned_le_bit(y + c) = x.unsigned_le_bit(y) {
-        same_yes(_, _, λ l => leb_true(_, _, differences_at_most_back(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l))), λ l => leb_true(_, _, differences_at_most(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l))))
+        same_yes(_, _, λ l => leb_true(differences_at_most_back(bits(w), x, y, c, some, hx, hy, le_of_leb(l))), λ l => leb_true(differences_at_most(bits(w), x, y, c, some, hx, hy, le_of_leb(l))))
     }
 
     rule theorem below_differences(
@@ -515,7 +515,7 @@ namespace Native::Optimize::Standard {
         hx: 0 - c <= x,
         hy: 0 - c <= y,
     ): (x + c).unsigned_lt_bit(y + c) = x.unsigned_lt_bit(y) {
-        same_yes(_, _, λ l => leb_true(_, _, differences_below_back(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l))), λ l => leb_true(_, _, differences_below(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l))))
+        same_yes(_, _, λ l => leb_true(differences_below_back(bits(w), x, y, c, some, hx, hy, le_of_leb(l))), λ l => leb_true(differences_below(bits(w), x, y, c, some, hx, hy, le_of_leb(l))))
     }
 
     rule theorem at_most_more(
@@ -524,7 +524,7 @@ namespace Native::Optimize::Standard {
         h: x <= y,
         hy: y <= 0 - 1 - c,
     ): x.unsigned_le_bit(y + c) {
-        leb_true(_, _, at_most_grown(bits(w), x, y, c, h, hy))
+        leb_true(at_most_grown(bits(w), x, y, c, h, hy))
     }
 
     rule theorem fewer_at_most(
@@ -534,7 +534,7 @@ namespace Native::Optimize::Standard {
         some: ¬c = 0,
         hx: 0 - c <= x,
     ): (x + c).unsigned_le_bit(y) {
-        leb_true(_, _, shrunk_at_most(bits(w), x, y, c, h, some, hx))
+        leb_true(shrunk_at_most(bits(w), x, y, c, h, some, hx))
     }
 
     rule theorem shifted_at_most(
@@ -542,7 +542,7 @@ namespace Native::Optimize::Standard {
         hk: k.to_nat() < bits(w),
         b: x <= z,
     ): (x >> k.to_nat()).unsigned_le_bit(z) {
-        leb_true(_, _, le_trans(_, _, _, shifted_low(bits(w), x, _), b))
+        leb_true(le_trans(shifted_low(bits(w), x, _), b))
     }
 
     // A place in the middle of two, as a binary search has it. It is below what the upper one
@@ -553,12 +553,12 @@ namespace Native::Optimize::Standard {
         h: x < y,
         b: y <= z,
     ): (x + ((y - x) >> k.to_nat())).unsigned_le_bit(z) {
-        leb_true(_, _, le_trans(_, _, _, middle_low(bits(w), x, y, _, h), b))
+        leb_true(le_trans(middle_low(bits(w), x, y, _, h), b))
     }
 
     // The test that a step doesn't wrap, and what it says about the next value.
     rule theorem step_below(w: Width, x, y, z: BitVec(bits(w)), h: x < z - y, b: y < z): (y + x).unsigned_lt_bit(z) {
-        leb_true(_, _, step_low(bits(w), x, y, z, h, b))
+        leb_true(step_low(bits(w), x, y, z, h, b))
     }
 
     rule theorem step_at_most(
@@ -566,7 +566,7 @@ namespace Native::Optimize::Standard {
         h: x <= z - y,
         b: y <= z,
     ): (y + x).unsigned_le_bit(z) {
-        leb_true(_, _, step_high(bits(w), x, y, z, h, b))
+        leb_true(step_high(bits(w), x, y, z, h, b))
     }
 
     rule theorem below_the_rest(
@@ -574,7 +574,7 @@ namespace Native::Optimize::Standard {
         h: x <= z,
         b: y <= z,
     ): x.unsigned_lt_bit(z - y) = y.unsigned_lt_bit(z - x) {
-        same_yes(_, _, λ l => leb_true(_, _, rest_below(bits(w), x, y, z, h, b, le_of_leb(_, _, l))), λ l => leb_true(_, _, rest_below(bits(w), y, x, z, b, h, le_of_leb(_, _, l))))
+        same_yes(_, _, λ l => leb_true(rest_below(bits(w), x, y, z, h, b, le_of_leb(l))), λ l => leb_true(rest_below(bits(w), y, x, z, b, h, le_of_leb(l))))
     }
 
     rule theorem at_most_the_rest(
@@ -582,7 +582,7 @@ namespace Native::Optimize::Standard {
         h: x <= z,
         b: y <= z,
     ): x.unsigned_le_bit(z - y) = y.unsigned_le_bit(z - x) {
-        same_yes(_, _, λ l => leb_true(_, _, rest_at_most(bits(w), x, y, z, h, b, le_of_leb(_, _, l))), λ l => leb_true(_, _, rest_at_most(bits(w), y, x, z, b, h, le_of_leb(_, _, l))))
+        same_yes(_, _, λ l => leb_true(rest_at_most(bits(w), x, y, z, h, b, le_of_leb(l))), λ l => leb_true(rest_at_most(bits(w), y, x, z, b, h, le_of_leb(l))))
     }
 
     rule theorem signed_below(

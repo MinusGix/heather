@@ -64,12 +64,12 @@ namespace ForestCC {
         match forward {
             true => λ (h: Bool::and(Nat::eq_bool(e.u, a), Nat::eq_bool(e.v, b))) => {
                 let p := IncrementalCC::both_true(Nat::eq_bool(e.u, a), Nat::eq_bool(e.v, b), h);
-                cong_fn(den, same_sound(e.u, a, p.fst)).trans(eq.trans(cong_fn(den, same_sound(e.v, b, p.snd)).symm))
+                cong_fn(den, same_sound(p.fst)).trans(eq.trans(cong_fn(den, same_sound(p.snd)).symm))
             },
             false => λ (h: Bool::and(Nat::eq_bool(e.dir, 1), Bool::and(Nat::eq_bool(e.u, b), Nat::eq_bool(e.v, a)))) => {
                 let p :=
                     IncrementalCC::both_true(Nat::eq_bool(e.u, b), Nat::eq_bool(e.v, a), IncrementalCC::both_true(Nat::eq_bool(e.dir, 1), Bool::and(Nat::eq_bool(e.u, b), Nat::eq_bool(e.v, a)), h).snd);
-                cong_fn(den, same_sound(e.u, b, p.fst)).trans(eq.symm.trans(cong_fn(den, same_sound(e.v, a, p.snd)).symm))
+                cong_fn(den, same_sound(p.fst)).trans(eq.symm.trans(cong_fn(den, same_sound(p.snd)).symm))
             },
         }
     }

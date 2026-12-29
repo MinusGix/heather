@@ -33,34 +33,34 @@ namespace Collections {
     }
 
     theorem size_binade(
-        n, b: ℕ, in_range: b <= binary64().span,
-        bin: fbinade_of(binary64(), Succ(n), 0) = b,
-        scaled: count_of(binary64(), Succ(n), 0) = ftop(binary64()),
+        n, b: ℕ, in_range: b <= binary64.span,
+        bin: fbinade_of(binary64, Succ(n), 0) = b,
+        scaled: count_of(binary64, Succ(n), 0) = ftop(binary64),
     ):
         size(Succ(n)) =
-        Number(FFin(JSNumber::normal(binary64(), false, fhalf(binary64()), b, le_refl(_), max_mag_bounds(binary64()).left, in_range)))
+        Number(FFin(JSNumber::normal(binary64, false, fhalf(binary64), b, le_refl(_), max_mag_bounds(binary64).left, in_range)))
     {
-        let f := binary64();
+        let f := binary64;
         let st := false || lost_of(f, Succ(n), 0);
         have h := cong_args(λ (k, m: ℕ) => round_cell(f, NearestEven, k, m, st), bin, scaled);
         cong_fn(Value::Number, h.trans(full_cell(f, b, st, in_range)))
     }
 
     theorem one: size(1) = Number(JSNumber::one) {
-        let f := binary64();
+        let f := binary64;
         have scaled := count_scale(f, 1, 53, Refl(), Refl()).trans(mul_left_one(2 ^ 53));
         size_binade(0, 1022, by omega, Refl(), scaled)
     }
 
-    theorem second_bound: 1023 <= binary64().span { by omega }
+    theorem second_bound: 1023 <= binary64.span { by omega }
 
     fn second → Value {
-        let f := binary64();
+        let f := binary64;
         Number(FFin(JSNumber::normal(f, false, fhalf(f), 1023, le_refl(fhalf(f)), max_mag_bounds(f).left, second_bound)))
     }
 
     theorem two: size(2) = second {
-        let f := binary64();
+        let f := binary64;
         have scaled := count_scale(f, 2, 52, Refl(), Refl()).trans(mul_comm(2, 2 ^ 52))
             .trans(mul_two(2 ^ 52)).trans(top_double(f).symm);
         size_binade(1, 1023, second_bound, Refl(), scaled)

@@ -106,7 +106,7 @@ theorem all_whole(files: List<Found>, texts: List<Text>, readable: Files::texts(
                     have same: texts = [file.text, ..others] := by ground(Files::texts, readable, one, more);
                     let ⟨whole, shown, said⟩ := all_whole(rest, others, more);
                     rw(same);
-                    ⟨by ground(one, whole, List::all, Found::is_whole, Option::is_none), map_eq(λ t => file.text ++ t, _, _, shown), by ground(one, said, Found::complaint, List::flat_map, List::flatten, List::map)⟩
+                    ⟨by ground(one, whole, List::all, Found::is_whole, Option::is_none), cong_fn(λ t => file.text ++ t, shown), by ground(one, said, Found::complaint, List::flat_map, List::flatten, List::map)⟩
                 },
             },
         },

@@ -154,7 +154,7 @@ namespace Pages({ count: u64 }) {
         a: Kept(count, end, s, t),
         more: end <= to,
     ): Kept(count, to, s, t) {
-        Kept::mk(a.long, λ i far => a.words(i, le_trans(_, _, _, more, far)))
+        Kept::mk(a.long, λ i far => a.words(i, le_trans(more, far)))
     }
 
     theorem put_kept(

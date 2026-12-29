@@ -186,7 +186,7 @@ namespace Native::Owning::Outline {
             Eq::trans(pushed_size(xs)(a.is_), Eq::trans(cong_fn(λ (n: ℕ) => n + xs.len(), sh.as_many), Eq::trans(cong_fn(λ (n: ℕ) => ts.size + n, each_many(us)(m.is_)), size))),
             λ n high => {
                 let up := far_up(ts.size, us.len(), n, eq_subst_l(λ (m: ℕ) => m <= n, size, high));
-                is_(n).trans(Places::side_false(Nat::le_bool(Succ(n), ts.size), _, _, leb_false(_, _, just_above(ts.size, n, up.fst))).trans(none_there(us)(vs, n - ts.size, up.snd)))
+                is_(n).trans(Places::side_false(Nat::le_bool(Succ(n), ts.size), _, _, leb_false(just_above(ts.size, n, up.fst))).trans(none_there(us)(vs, n - ts.size, up.snd)))
             },
             λ n v h => {
                 have in_ := is_(n).symm.trans(h);
@@ -405,7 +405,7 @@ namespace Native::Owning::Outline {
             [x, ..xs] with (ih) => {
                 let on: (b: Bool) → Nat::eq_bool(x, n) = b → (b || Places::has(xs, n)) = true → Places::has(if x < size { [x, ..below(size, xs)] } else { below(size, xs) }, n) := λ b => match b {
                     true => λ e _ => {
-                        have eq := same_sound(x, n, e);
+                        have eq := same_sound(e);
                         have lt: x < size := by omega;
                         rw(Condition::taken(lt));
                         cong_fn(λ (b: Bool) => b || Places::has(below(size, xs), n), e)

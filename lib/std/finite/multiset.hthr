@@ -101,7 +101,7 @@ namespace Multiset<A: Compare> {
 
     fn size(m: Multiset<A>) → ℕ { m.elems.len() }
 
-    theorem size_of(xs: List<A>): of(xs).size() = xs.len() { perm_len(xs, xs.sort(), List::perm_sort(xs)).symm }
+    theorem size_of(xs: List<A>): of(xs).size() = xs.len() { Perm::len(xs, xs.sort(), List::perm_sort(xs)).symm }
 
     theorem size_add(m, n: Multiset<A>): (m + n).size() = m.size() + n.size() {
         rw(size_of(m.elems ++ n.elems));
@@ -123,7 +123,7 @@ fn Multiset::image<A: Compare, B: Compare>(m: Multiset<A>, f: A → B) → Multi
 theorem Multiset::image_of<A: Compare, B: Compare>(xs: List<A>, f: A → B):
     Multiset::of(xs).image(f) = Multiset::of(xs.map(f))
 {
-    Multiset::of_perm(perm_map(xs.sort(), f, xs, perm_sym(List::perm_sort(xs))))
+    Multiset::of_perm(Perm::map(xs.sort(), f, xs, Perm::sym(List::perm_sort(xs))))
 }
 
 // The laws.
@@ -168,7 +168,7 @@ namespace Multiset<A: Compare> {
     }
 
     theorem le_antisymm({ m, n: Multiset<A> }, h: m <= n, g: n <= m): m = n {
-        ext(λ a => le_antisym(m.count(a), n.count(a), h(a), g(a)))
+        ext(λ a => le_antisym(h(a), g(a)))
     }
 
     instance Exact<Multiset<A>> { eq_of_same := λ m n h => h }
@@ -176,7 +176,7 @@ namespace Multiset<A: Compare> {
     instance PartialOrder<Multiset<A>> {
         le := le,
         le_refl := λ m a => le_refl(m.count(a)),
-        le_trans := λ m n k h g a => le_trans(m.count(a), n.count(a), k.count(a), h(a), g(a)),
+        le_trans := λ m n k h g a => le_trans(h(a), g(a)),
         le_of_same := λ m n h a => {
             have same: m = n := h;
             rw(same);

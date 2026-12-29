@@ -510,7 +510,7 @@ theorem GrewFrom::weaken(
     low_k: k2 <= k1,
     low_d: d2 <= d1,
 ): GrewFrom(a, b, k2, d2) {
-    GrewFrom::mk(g.reqs, g.went, g.words, le_trans(k2, k1, _, low_k, g.calls), le_trans(d2, d1, _, low_d, g.refusals), g.frontier)
+    GrewFrom::mk(g.reqs, g.went, g.words, le_trans(low_k, g.calls), le_trans(low_d, g.refusals), g.frontier)
 }
 
 theorem GrewFrom::later({ a, b: Growing }, { k, d: ℕ }, g: GrewFrom(a, b, k, d)): Later(a.space.linux, b.space.linux) {

@@ -27,7 +27,7 @@ theorem primes_below_30: sieve(30) = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29] { Refl
 priv theorem mem_strike(p, x: ℕ, xs: List<ℕ>): Mem(x, strike(p, xs)) ↔ Mem(x, xs) ∧ ¬(p ∣ x) {
     ⟨λ m => ⟨mem_filter(xs, x, _, m), ?apart⟩, λ h => mem_filter_of(xs, x, _, h.left, ?kept)⟩;
     ?apart := Condition::yes(Condition::not(Nat::eq_decide), mem_filter_holds(xs, x, _, m));
-    ?kept := decide_bit_of(Condition::not(Nat::eq_decide), h.right);
+    ?kept := Decide::bit_of(Condition::not(Nat::eq_decide), h.right);
 }
 
 // What is left at each step: rising numbers from `2` up to `n - 1`, and with each one
@@ -43,7 +43,7 @@ namespace Unstruck {
     theorem first({ n, p: ℕ }, { rest: List<ℕ> }, h: Unstruck(n, [p, ..rest]), m: ℕ, g: Mem(m, [p, ..rest])): p <= m {
         match g {
             Inl(same) => by omega,
-            Inr(later) => le_of_lt(p, m, h.rising.fst(m, later)),
+            Inr(later) => le_of_lt(h.rising.fst(m, later)),
         }
     }
 

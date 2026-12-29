@@ -137,7 +137,7 @@ namespace Native {
         }
 
         theorem lower_is(x: u64): lower(x).to_nat() = x.to_nat() % 4294967296 {
-            BitVec::resize_to_nat(32, 64, le_of_leb(_, _, Refl()), x.resize(32)).trans(BitVec::to_nat_of_nat_mod(32, x.to_nat()))
+            BitVec::resize_to_nat(32, 64, le_of_leb(Refl()), x.resize(32)).trans(BitVec::to_nat_of_nat_mod(32, x.to_nat()))
         }
 
         theorem upper_small(x: u64): upper(x).to_nat() <= 4294967295 {
@@ -249,7 +249,7 @@ namespace Native {
             ts.low(c).to_nat() = halves(lower, ts) + c % 4294967296
         {
             have down: joined(lower, ts).to_nat() = halves(lower, ts) :=
-                joined_is(lower, 4294967295, le_of_leb(_, _, Refl()), lower_small, ts)(light);
+                joined_is(lower, 4294967295, le_of_leb(Refl()), lower_small, ts)(light);
             have fits: halves(lower, ts) + c % 4294967296 + 0 < 2 ^ 64 := low_fits(ts, c, light);
             Eq::trans(and_known_is(joined(lower, ts), _, by omega), cong_fn(λ (n: ℕ) => n + c % 4294967296, down))
         }
@@ -258,7 +258,7 @@ namespace Native {
             ts.top(c).to_nat() = halves(upper, ts) + c / 4294967296 + upper(ts.low(c)).to_nat()
         {
             have up: joined(upper, ts).to_nat() = halves(upper, ts) :=
-                joined_is(upper, 4294967295, le_of_leb(_, _, Refl()), upper_small, ts)(light);
+                joined_is(upper, 4294967295, le_of_leb(Refl()), upper_small, ts)(light);
             have fits: halves(upper, ts) + c / 4294967296 + upper(ts.low(c)).to_nat() < 2 ^ 64 :=
                 high_fits(ts, c, h, light);
             have most: and_known(joined(upper, ts), c / 4294967296).to_nat() = joined(upper, ts).to_nat() + c / 4294967296 :=
@@ -311,8 +311,8 @@ namespace Native {
 
         theorem moved(a, b, c, d: ℕ, h: a + d = b + c): Nat::le_bool(a, c) = Nat::le_bool(b, d) {
             match below_or_ge(c, a) {
-                Inl(low) => leb_false(a, c, low).trans(leb_false(b, d, by omega).symm),
-                Inr(high) => leb_true(a, c, high).trans(leb_true(b, d, by omega).symm),
+                Inl(low) => leb_false(low).trans(leb_false((by omega: d < b)).symm),
+                Inr(high) => leb_true(high).trans(leb_true((by omega: b <= d)).symm),
             }
         }
 
@@ -355,10 +355,10 @@ namespace Native {
             };
             match below_or_ge(h, g) {
                 Inl(less) =>
-                    cong_fn(over, leb_true(Succ(h), g, less)).trans(leb_true(a, b, digits_below(p, h, g, l, m, a, b, less, hl, ha, hb)).symm),
-                Inr(rest) => cong_fn(over, leb_false(Succ(h), g, by omega)).trans(match below_or_ge(g, h) {
+                    cong_fn(over, leb_true(less)).trans(leb_true(digits_below(p, h, g, l, m, a, b, less, hl, ha, hb)).symm),
+                Inr(rest) => cong_fn(over, leb_false((by omega: g < Succ(h)))).trans(match below_or_ge(g, h) {
                     Inl(above) =>
-                        cong_fn(even, same_no(h, g, above)).trans(leb_false(a, b, digits_above(p, h, g, l, m, a, b, above, hm, ha, hb)).symm),
+                        cong_fn(even, same_no(h, g, above)).trans(leb_false(digits_above(p, h, g, l, m, a, b, above, hm, ha, hb)).symm),
                     Inr(other) => {
                         have is: h = g := by omega;
                         have sides: h * Succ(p) = g * Succ(p) := cong_fn(λ (n: ℕ) => n * Succ(p), is);

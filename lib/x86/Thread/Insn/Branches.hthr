@@ -104,7 +104,7 @@ namespace Follows {
         have low: Low(la) := Low::of_nat(la, h);
         have half: InHalf(la, 1) :=
             InHalf(first = low, last = eq_subst_r(λ (a: Linear) => Low(a), Linear::plus_zero(la), low));
-        map_eq(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Prog::ret(((), x.snd))), _, _, InHalf::address(env, q, Seg::cs, Refl(), la, 1, AccessKind::execute, half))
+        cong_fn(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Prog::ret(((), x.snd))), InHalf::address(env, q, Seg::cs, Refl(), la, 1, AccessKind::execute, half))
     }
 
     theorem from_target(
@@ -128,7 +128,7 @@ namespace Follows {
     theorem set_rip(cx: Running, { b: Bool }, la: Linear):
         Follows(cx, b, b, Sem::modifyRegs(λ r => r with { rip = la }), λ _ => setRip(la))
     {
-        λ v p s m w same clean _ => (Undefined::some, Good(value = Refl(), regs = working_at(v with { rip = la }, p with { rip = la }, w.switches, registers_at(v with { rip = la }, p with { rip = la }, user_at(p with { rip = la }, map_eq(λ (q: Regs) => q with { rip = la }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), w.regs.gpr, w.regs.flags, Refl(), w.regs.vec, w.regs.kept)), mem = same, clean = clean))
+        λ v p s m w same clean _ => (Undefined::some, Good(value = Refl(), regs = working_at(v with { rip = la }, p with { rip = la }, w.switches, registers_at(v with { rip = la }, p with { rip = la }, user_at(p with { rip = la }, cong_fn(λ (q: Regs) => q with { rip = la }, w.regs.user.switches), w.regs.user.host), w.regs.gpr, w.regs.flags, Refl(), w.regs.vec, w.regs.kept)), mem = same, clean = clean))
     }
 
     theorem fence(cx: Running, { b: Bool }, f: Fence): Follows(cx, b, b, Access::fence(f), λ _ => Act::pure(())) {
@@ -201,7 +201,7 @@ namespace Follows {
         let first := Sem::whenShown(Choice::badCallChecksStack, Stack::stackSlot(64, 1).void());
         let early := Stack::checkTarget(la).beforeFault(first);
         have checks: Follows(cx, false, false, early, λ _ => Act::need(Need::lands(la))) :=
-            from_target(cx := cx, b := false, early, la, λ low env q => map_eq(λ (t: Prog<Unit × Regs>) => Sem::beforeFault(λ _ _ => t, first)(env, Regs::asUser(q)), _, Prog::ret(((), Regs::asUser(q))), target_ok(la, low, env, q)));
+            from_target(cx := cx, b := false, early, la, λ low env q => cong_fn(λ (t: Prog<Unit × Regs>) => Sem::beforeFault(λ _ _ => t, first)(env, Regs::asUser(q)), target_ok(la, low, env, q)));
         have skips: Follows(cx, false, false, Sem::pure(()), λ _ => Act::need(Need::lands(la))) :=
             from_target(cx := cx, b := false, Sem::pure(()), la, λ _ _ _ => Refl());
         λ v => shown(cx := cx, a := false, b := false, Choice::badCallPushes, λ c => Sem::when(! c, early), λ _ => Act::need(Need::lands(la)), v, λ c => match c {
@@ -227,7 +227,7 @@ namespace Follows {
             have pushes: From(cx, false, true, v, plain(v.rip), λ _ => long) :=
                 then(cx := cx, a := false, b := false, c := true, guard(la), λ _ => Stack::pushValue(v.rip), Act::need(Need::lands(la)), λ _ _ => Act::push(Size::b64, v.rip), guarded(cx, la), λ _ => push_value(cx, Size::b64, v.rip))(v);
             have tree: Branch::pushReturn(Size::b64, shadowed, guard(la))(cx.env, Regs::asUser(q)) = plain(v.rip)(cx.env, Regs::asUser(q)) :=
-                no_shadow(shadowed, cx.env, q).trans(map_eq(λ (pc: Linear) => plain(pc)(cx.env, Regs::asUser(q)), _, _, here));
+                no_shadow(shadowed, cx.env, q).trans(cong_fn(λ (pc: Linear) => plain(pc)(cx.env, Regs::asUser(q)), here));
             eq_subst_r(λ (t: Prog<Unit × Regs>) => Attains(cx, true, v, λ _ => long, t, s, m), tree, pushes(Regs::asUser(q), s, m, w, same, clean))
         })
     }

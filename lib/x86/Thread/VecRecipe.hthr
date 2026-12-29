@@ -184,7 +184,7 @@ namespace Operands {
 theorem Operands::applied_is({ n: ℕ }, f: VecFn, old, left, right: Bits(n)):
     Made::by (Operands::applied(f, n, n), (old, (left, (right, ())))) = f(n, old, left, right)
 {
-    Made::is(Operands::applied(f, n, n), (old, (left, (right, ())))).trans(map_eq(λ (x: Bits(n)) => f(n, old, left, x), _, _, BitVec::of_nat_to_nat(right)))
+    Made::is(Operands::applied(f, n, n), (old, (left, (right, ())))).trans(cong_fn(λ (x: Bits(n)) => f(n, old, left, x), BitVec::of_nat_to_nat(right)))
 }
 
 namespace OrMmx {

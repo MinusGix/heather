@@ -362,7 +362,7 @@ namespace Native::Optimize {
             Some(x) => match b {
                 None => (),
                 Some(y) =>
-                    one_of_true(Perhaps(P), Nat::eq_bool(x, y), Some(x), None, λ q => carry(P, y, x, same_sound(x, y, q), i), ()),
+                    one_of_true(Perhaps(P), Nat::eq_bool(x, y), Some(x), None, λ q => carry(P, y, x, same_sound(q), i), ()),
             },
         }
     }

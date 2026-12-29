@@ -139,7 +139,7 @@ namespace Native {
                     true => Refl(),
                     false => false_elim(impossible_ft(eq_subst_r(λ (b: Bool) => (b || false) = true, b, has))),
                 };
-                map_eq(λ (b: Bool) => b || Target::usual.features().contains(f), _, _, is_sys)
+                cong_fn(λ (b: Bool) => b || Target::usual.features().contains(f), is_sys)
             },
             reserve_base_right,
         )
@@ -250,7 +250,7 @@ namespace Native {
     }
 
     theorem ok_limit_did(x: Bits(64), ok: blt(x.to_nat(), ok_limit.to_nat())): Answer::of(x) = Answer::did(x) {
-        have low: x.to_nat() < ok_limit.to_nat() := le_of_leb(_, _, ok);
+        have low: x.to_nat() < ok_limit.to_nat() := le_of_leb(ok);
         have lim := ok_limit_to_nat;
         have far: (Bits::toNat(x.neg()) = 0) ∨ (4095 < Bits::toNat(x.neg())) := match BitVec::to_nat_neg_cases(x) {
             Inl(zero) => Inl(zero.left),
@@ -385,7 +385,7 @@ namespace Native {
         same_mem: v.mem = mem,
     ): Eventually(own, AfterProbe(base, k, sp, mem, v.gpr.rax), v) {
         have lea_at: ((base + bv(37, 64)) + bv(7, 64)) + bv(44, 64) = base + bv(88, 64) :=
-            map_eq(λ (a: Linear) => a + bv(44, 64), _, _, Linear::plus_plus(base, 37, 7)).trans(Linear::plus_plus(base, 44, 44));
+            cong_fn(λ (a: Linear) => a + bv(44, 64), Linear::plus_plus(base, 37, 7)).trans(Linear::plus_plus(base, 44, 44));
         x86::Thread::Program::Program::run(own := own, base := base, lines := reserve_code, p, [52, 65], AfterProbe(base, k, sp, mem, v.gpr.rax), 17, v, at, λ us => (λ taken => AfterProbe::open_already(Compare::below64(v.gpr.rax, ok_limit).symm.trans(taken), AtNext(rip = Refl(), rbx = rbx, rsp = rsp, mem = same_mem)), λ not_taken => AfterProbe::closed(Compare::below64(v.gpr.rax, ok_limit).symm.trans(not_taken), AtOpen(rip = Refl(), rax = Refl(), rdi = Refl(), rsi = lea_at, rdx = Refl(), rbx = rbx, rsp = rsp, mem = same_mem))))
     }
 
@@ -399,7 +399,7 @@ namespace Native {
         same_mem: v.mem = mem,
     ): Eventually(own, AfterOpen(base, k, sp, mem, v.gpr.rax), v) {
         have lea_at: ((base + bv(37, 64)) + bv(7, 64)) + bv(44, 64) = base + bv(88, 64) :=
-            map_eq(λ (a: Linear) => a + bv(44, 64), _, _, Linear::plus_plus(base, 37, 7)).trans(Linear::plus_plus(base, 44, 44));
+            cong_fn(λ (a: Linear) => a + bv(44, 64), Linear::plus_plus(base, 37, 7)).trans(Linear::plus_plus(base, 44, 44));
         x86::Thread::Program::Program::run(own := own, base := base, lines := reserve_code, p, [52, 65, 86], AfterOpen(base, k, sp, mem, v.gpr.rax), 54, v, at, λ us => (λ sig => AfterOpen::retry(Compare::equal(v.gpr.rax, eintr_word, sig), AtOpen(rip = Refl(), rax = Refl(), rdi = Refl(), rsi = lea_at, rdx = Refl(), rbx = rbx, rsp = rsp, mem = same_mem)), λ not_sig => {
             have not_eintr: ¬(v.gpr.rax = eintr_word) := Compare::unequal(v.gpr.rax, eintr_word, not_sig);
             (
@@ -435,7 +435,7 @@ namespace Native {
         at: AtNext(base, k, sp, mem, v),
     ): Eventually(own, AtProbe(base, Succ(k), sp, mem), v) {
         have next_rbx: v.gpr.rbx + bv(1, 64) = bv(Succ(k), 64) :=
-            map_eq(λ (x: Bits(64)) => x + bv(1, 64), _, _, at.rbx).trans(inc_small(k, by omega));
+            cong_fn(λ (x: Bits(64)) => x + bv(1, 64), at.rbx).trans(inc_small(k, by omega));
         have below3: blt((v.gpr.rbx + bv(1, 64)).to_nat(), bv(3, 64).to_nat()) = true := {
             rw(next_rbx);
             match k {
@@ -455,7 +455,7 @@ namespace Native {
         at: AtNext(base, 2, sp, mem, v),
     ): Eventually(own, AtDone(base, sp, mem), v) {
         have next_rbx: v.gpr.rbx + bv(1, 64) = bv(3, 64) :=
-            map_eq(λ (x: Bits(64)) => x + bv(1, 64), _, _, at.rbx);
+            cong_fn(λ (x: Bits(64)) => x + bv(1, 64), at.rbx);
         have not_below3: blt((v.gpr.rbx + bv(1, 64)).to_nat(), bv(3, 64).to_nat()) = false := { rw(next_rbx); Refl() };
         x86::Thread::Program::Program::run(own := own, base := base, lines := reserve_code, p, [15, 90], AtDone(base, sp, mem), 65, v, at.rip, λ us => (λ taken => false_elim(impossible_tf(taken.symm.trans(Compare::below64(v.gpr.rbx + bv(1, 64), bv(3, 64)).trans(not_below3)))), λ _ => (low, AtDone(rip = Refl(), rsp = at.rsp, mem = at.mem))))
     }
@@ -512,7 +512,7 @@ namespace Native {
     }
 
     theorem ReserveInv::standing({ o0, o: World }, inv: ReserveInv(3, o0, o)): Standing(o) {
-        Standing::mk(inv.low(0, le_of_leb(1, 3, Refl())), inv.low(1, le_of_leb(2, 3, Refl())), inv.low(2, le_refl(3)), inv.sorts, ge_of_eq(inv.count), λ x large => map_eq(About::together, _, _, inv.high(x, large)))
+        Standing::mk(inv.low(0, le_of_leb(Refl())), inv.low(1, le_of_leb(Refl())), inv.low(2, le_refl(3)), inv.sorts, ge_of_eq(inv.count), λ x large => cong_fn(About::together, inv.high(x, large)))
     }
 
     theorem ReserveInv::same_numbers(
@@ -522,13 +522,13 @@ namespace Native {
         no_gain: Linux::gained(r, Thing::ask(o.thing(About::startup), r).fst.word) = [],
     ): ReserveInv(k, o0, o.ask(About::startup, r)) {
         ReserveInv(
-            sorts = map_eq(λ (n: Numbers) => n.sorts, _, _, same_n).trans(inv.sorts),
-            count = map_eq(λ (n: Numbers) => n.count, _, _, same_n).trans(inv.count),
-            low = λ j lt => map_eq(λ (n: Numbers) => n.file(bv(j, 64)), _, _, same_n).trans(inv.low(j, lt)),
+            sorts = cong_fn(λ (n: Numbers) => n.sorts, same_n).trans(inv.sorts),
+            count = cong_fn(λ (n: Numbers) => n.count, same_n).trans(inv.count),
+            low = λ j lt => cong_fn(λ (n: Numbers) => n.file(bv(j, 64)), same_n).trans(inv.low(j, lt)),
             mid = λ j lt => eq_subst_l(λ (n: Numbers) => n.file(bv(j, 64)) = None ∨ n.file(bv(j, 64)) = Some(j), same_n, inv.mid(j, lt)),
-            high = λ x large => map_eq(λ (n: Numbers) => n.file(x), _, _, same_n).trans(inv.high(x, large)),
-            given = map_eq(λ (xs: List<Range>) => xs ++ o.given, _, _, no_gain).trans(inv.given),
-            others = λ i other => map_eq(λ (b: Bool) => if b { Thing::ask(o.thing(About::startup), r).snd } else { o.thing(i) }, _, _, other).trans(inv.others(i, other)),
+            high = λ x large => cong_fn(λ (n: Numbers) => n.file(x), same_n).trans(inv.high(x, large)),
+            given = cong_fn(λ (xs: List<Range>) => xs ++ o.given, no_gain).trans(inv.given),
+            others = λ i other => cong_fn(λ (b: Bool) => if b { Thing::ask(o.thing(About::startup), r).snd } else { o.thing(i) }, other).trans(inv.others(i, other)),
         )
     }
 
@@ -568,7 +568,7 @@ namespace Native {
             count = base.count,
             low = λ j lt => if eq: j = k {
                 rw(eq);
-                map_eq(λ (n: Numbers) => n.file(bv(k, 64)), _, _, World::numbers_after(o, About::startup, r, a, rest, has)).trans(is_some)
+                cong_fn(λ (n: Numbers) => n.file(bv(k, 64)), World::numbers_after(o, About::startup, r, a, rest, has)).trans(is_some)
             } else {
                 base.low(j, lt_of_lt_succ_neq(lt, eq))
             },
@@ -590,41 +590,41 @@ namespace Native {
         have did_eq: Answer::of(a.word) = Answer::did(bv(k, 64)) := { rw(eq); small_fd_did(k, small) };
         have lt3: blt(a.word.to_nat(), 3) = true := { rw(eq); small_fd_lt3(k, small) };
         have to_k: a.word.to_nat() = k :=
-            map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, eq).trans(small_fd_to_nat(k, small));
+            cong_fn(λ (x: Bits(64)) => x.to_nat(), eq).trans(small_fd_to_nat(k, small));
         have after_n: o.ask(About::startup, r).numbers = Numbers::mk(λ x => if beq(x, a.word) { Some(a.word.to_nat()) } else { o.numbers.file(x) }, o.numbers.count, o.numbers.sorts) := {
             have step := World::numbers_after(o, About::startup, r, a, rest, has);
             rw(Numbers::after, reserve_req, Linux::Request::reserve_fd, Numbers::is_reserve_fd, did_eq, lt3) in step;
             step
         };
         have file_at: (x: Bits(64)) → o.ask(About::startup, r).numbers.file(x) = (if beq(x, bv(k, 64)) { Some(k) } else { o.numbers.file(x) }) := λ x => {
-            have f := map_eq(λ (n: Numbers) => n.file(x), _, _, after_n);
+            have f := cong_fn(λ (n: Numbers) => n.file(x), after_n);
             rw(eq, small_fd_to_nat(k, small)) in f;
             f
         };
         ReserveInv(
-            sorts = map_eq(λ (n: Numbers) => n.sorts, _, _, after_n).trans(inv.sorts),
-            count = map_eq(λ (n: Numbers) => n.count, _, _, after_n).trans(inv.count),
+            sorts = cong_fn(λ (n: Numbers) => n.sorts, after_n).trans(inv.sorts),
+            count = cong_fn(λ (n: Numbers) => n.count, after_n).trans(inv.count),
             low = λ j lt => {
                 have f := file_at(bv(j, 64));
                 match is: beq(bv(j, 64), bv(k, 64)) {
                     true => {
                         have jk: j = k := {
                             have eq_b := same_bits(bv(j, 64), bv(k, 64), is);
-                            have eq_n := map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, eq_b);
+                            have eq_n := cong_fn(λ (x: Bits(64)) => x.to_nat(), eq_b);
                             rw(small_fd_to_nat(j, lt_of_lt_succ_lt(lt, small)), small_fd_to_nat(k, small)) in eq_n;
                             eq_n
                         };
                         rw(jk) in f;
                         rw(jk) in is;
                         rw(jk);
-                        f.trans(map_eq(λ (b: Bool) => if b { Some(k) } else { o.numbers.file(bv(k, 64)) }, _, _, is))
+                        f.trans(cong_fn(λ (b: Bool) => if b { Some(k) } else { o.numbers.file(bv(k, 64)) }, is))
                     },
                     false => {
                         have neq: ¬(j = k) := λ jk => {
                             rw(jk) in is;
                             impossible_ft(is.symm.trans(small_fd_beq_self(k, small)))
                         };
-                        f.trans(map_eq(λ (b: Bool) => if b { Some(k) } else { o.numbers.file(bv(j, 64)) }, _, _, is).trans(inv.low(j, lt_of_lt_succ_neq(lt, neq))))
+                        f.trans(cong_fn(λ (b: Bool) => if b { Some(k) } else { o.numbers.file(bv(j, 64)) }, is).trans(inv.low(j, lt_of_lt_succ_neq(lt, neq))))
                     },
                 }
             },
@@ -634,20 +634,20 @@ namespace Native {
                     true => {
                         have jk: j = k := {
                             have eq_b := same_bits(bv(j, 64), bv(k, 64), is);
-                            have eq_n := map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, eq_b);
+                            have eq_n := cong_fn(λ (x: Bits(64)) => x.to_nat(), eq_b);
                             rw(small_fd_to_nat(j, lt), small_fd_to_nat(k, small)) in eq_n;
                             eq_n
                         };
                         rw(jk) in f;
                         rw(jk) in is;
                         rw(jk);
-                        Inr(f.trans(map_eq(λ (b: Bool) => if b { Some(k) } else { o.numbers.file(bv(k, 64)) }, _, _, is)))
+                        Inr(f.trans(cong_fn(λ (b: Bool) => if b { Some(k) } else { o.numbers.file(bv(k, 64)) }, is)))
                     },
                     false => match inv.mid(j, lt) {
                         Inl(no) =>
-                            Inl(f.trans(map_eq(λ (b: Bool) => if b { Some(k) } else { o.numbers.file(bv(j, 64)) }, _, _, is).trans(no))),
+                            Inl(f.trans(cong_fn(λ (b: Bool) => if b { Some(k) } else { o.numbers.file(bv(j, 64)) }, is).trans(no))),
                         Inr(yes) =>
-                            Inr(f.trans(map_eq(λ (b: Bool) => if b { Some(k) } else { o.numbers.file(bv(j, 64)) }, _, _, is).trans(yes))),
+                            Inr(f.trans(cong_fn(λ (b: Bool) => if b { Some(k) } else { o.numbers.file(bv(j, 64)) }, is).trans(yes))),
                     },
                 }
             },
@@ -656,15 +656,15 @@ namespace Native {
                 have not_k: beq(x, bv(k, 64)) = false := match is: beq(x, bv(k, 64)) {
                     true => {
                         have eq_b := same_bits(x, bv(k, 64), is);
-                        have eq_n := map_eq(λ (y: Bits(64)) => y.to_nat(), _, _, eq_b).trans(small_fd_to_nat(k, small));
+                        have eq_n := cong_fn(λ (y: Bits(64)) => y.to_nat(), eq_b).trans(small_fd_to_nat(k, small));
                         false_elim(not_ge_and_lt(large, eq_n, small))
                     },
                     false => Refl(),
                 };
-                f.trans(map_eq(λ (b: Bool) => if b { Some(k) } else { o.numbers.file(x) }, _, _, not_k).trans(inv.high(x, large)))
+                f.trans(cong_fn(λ (b: Bool) => if b { Some(k) } else { o.numbers.file(x) }, not_k).trans(inv.high(x, large)))
             },
             given = inv.given,
-            others = λ i other => map_eq(λ (b: Bool) => if b { Thing::ask(o.thing(About::startup), r).snd } else { o.thing(i) }, _, _, other).trans(inv.others(i, other)),
+            others = λ i other => cong_fn(λ (b: Bool) => if b { Thing::ask(o.thing(About::startup), r).snd } else { o.thing(i) }, other).trans(inv.others(i, other)),
         )
     }
 
@@ -698,21 +698,21 @@ namespace Native {
         { k: ℕ }, { init: InitialFds }, { answers: About → List<Linux::Reply> }, { o: World },
         inv: ReserveInv(k, World::start_with(init, About::together, answers), o),
     ): SameOtherAsked(o) {
-        λ i other => map_eq(λ (t: Thing) => t.asked, _, _, inv.others(i, other))
+        λ i other => cong_fn(λ (t: Thing) => t.asked, inv.others(i, other))
     }
 
     theorem ask_startup_asked(
         o: World, r: Linux::Request, acc: List<Linux::Request>,
         is: o.thing(About::startup).asked = acc,
     ): o.ask(About::startup, r).thing(About::startup).asked = acc ++ [r] {
-        World::one_more(o, About::startup, r, About::startup).trans(map_eq(λ (l: List<Linux::Request>) => l ++ [r], _, _, is))
+        World::one_more(o, About::startup, r, About::startup).trans(cong_fn(λ (l: List<Linux::Request>) => l ++ [r], is))
     }
 
     theorem ask_startup_other(
         o: World, r: Linux::Request,
         q: SameOtherAsked(o),
     ): SameOtherAsked(o.ask(About::startup, r)) {
-        λ i other => World::one_more(o, About::startup, r, i).trans(map_eq(λ (b: Bool) => o.thing(i).asked ++ (if b { [r] } else { [] }), _, _, other).trans(append_nil(_).trans(q(i, other))))
+        λ i other => World::one_more(o, About::startup, r, i).trans(cong_fn(λ (b: Bool) => o.thing(i).asked ++ (if b { [r] } else { [] }), other).trans(append_nil(_).trans(q(i, other))))
     }
 
     // `o` exited with status 126 after failing reservation with startup calls `asked`.
@@ -735,8 +735,8 @@ namespace Native {
         let ex := Linux::Request::exit(bv(126, 64));
         Proceeds::exits(Linux::Exiting(here = reserve_call_at(p, w, Inr(Inr(at.rip))), number = at.rax, status = at.rdi), λ _ => on_fail(o.ask(About::process, ex), FailedWorld(
             startup = World::one_more(o, About::process, ex, About::startup).trans(append_nil(_).trans(s_is)),
-            process = World::one_more(o, About::process, ex, About::process).trans(map_eq(λ (l: List<Linux::Request>) => l ++ [ex], _, _, other_empty(About::process, Refl()))),
-            rest = λ i no_s no_p => World::one_more(o, About::process, ex, i).trans(map_eq(λ (b: Bool) => o.thing(i).asked ++ (if b { [ex] } else { [] }), _, _, no_p).trans(append_nil(_).trans(other_empty(i, no_s)))),
+            process = World::one_more(o, About::process, ex, About::process).trans(cong_fn(λ (l: List<Linux::Request>) => l ++ [ex], other_empty(About::process, Refl()))),
+            rest = λ i no_s no_p => World::one_more(o, About::process, ex, i).trans(cong_fn(λ (b: Bool) => o.thing(i).asked ++ (if b { [ex] } else { [] }), no_p).trans(append_nil(_).trans(other_empty(i, no_s)))),
         )))
     }
 
@@ -865,8 +865,8 @@ namespace Native {
                     have eq_a: x = a := cons_inj(got.symm.trans(has_ans)).fst;
                     let w' := Linux::behind(w, Linux::Service::open, x, u);
                     have rip': w'.rip = base + bv(54, 64) :=
-                        map_eq(λ (q: Linear) => q + bv(2, 64), _, _, at.rip).trans(Linear::plus_plus(base, 52, 2));
-                    have rax': w'.gpr.rax = a.word := map_eq(λ (r: Linux::Reply) => r.word, _, _, eq_a);
+                        cong_fn(λ (q: Linear) => q + bv(2, 64), at.rip).trans(Linear::plus_plus(base, 52, 2));
+                    have rax': w'.gpr.rax = a.word := cong_fn(λ (r: Linux::Reply) => r.word, eq_a);
                     Proceeds::runs(o.ask(About::startup, reserve_req), w', AfterOpen(base, k, sp, mem, w'.gpr.rax), reserve_after_open(k, sp, mem, p, w', rip', at.rbx, at.rsp, at.mem), open_after_step(k, sp, mem, small, p, a, rest, o, acc, inv, has_ans, has_ask, cont, λ o1 inv1 ans1 ask1 c1 w2 at2 => ih(o1, acc ++ [reserve_req], inv1, ans1, ask1, c1, w2, at2), w', rax'))
                 })
             },
@@ -904,8 +904,8 @@ namespace Native {
                 have ask1: o1.thing(About::startup).asked = acc ++ [req] := ask_startup_asked(o, req, acc, has_ask);
                 let w' := Linux::behind(w, Linux::Service::getfd, x, u);
                 have rip': w'.rip = base + bv(17, 64) :=
-                    map_eq(λ (q: Linear) => q + bv(2, 64), _, _, at.rip).trans(Linear::plus_plus(base, 15, 2));
-                have rax': w'.gpr.rax = a.word := map_eq(λ (r: Linux::Reply) => r.word, _, _, eq_a);
+                    cong_fn(λ (q: Linear) => q + bv(2, 64), at.rip).trans(Linear::plus_plus(base, 15, 2));
+                have rax': w'.gpr.rax = a.word := cong_fn(λ (r: Linux::Reply) => r.word, eq_a);
                 have free_a: o.numbers.Free(req, a) :=
                     eq_subst_r(λ (r: Linux::Reply) => o.numbers.Free(req, r), eq_a, free);
                 Proceeds::runs(o1, w', AfterProbe(base, k, sp, mem, w'.gpr.rax), reserve_after_probe(k, sp, mem, p, w', rip', at.rbx, at.rsp, at.mem), λ w2 next => match next {
@@ -960,7 +960,7 @@ namespace Native {
                 0,
                 v.gpr.rsp,
                 v.mem,
-                le_of_leb(1, 3, Refl()),
+                le_of_leb(Refl()),
                 p,
                 slash,
                 xs0,
@@ -971,12 +971,12 @@ namespace Native {
                 Refl(),
                 λ asked0 eq0 => on_wait(asked0, { rw(startup_sim, startup_from, eq0); Refl() }),
                 λ asked0 eq0 => on_fail(asked0, { rw(startup_sim, startup_from, eq0); Refl() }),
-                λ acc1 rest1 eq0 o1 w1 inv1 ans1 ask1 at_n0 => Proceeds::runs(o1, w1, AtProbe(base, 1, v.gpr.rsp, v.mem), reserve_next_loop(0, v.gpr.rsp, v.mem, le_of_leb(1, 2, Refl()), p, w1, at_n0), λ w1' at1 => {
+                λ acc1 rest1 eq0 o1 w1 inv1 ans1 ask1 at_n0 => Proceeds::runs(o1, w1, AtProbe(base, 1, v.gpr.rsp, v.mem), reserve_next_loop(0, v.gpr.rsp, v.mem, le_of_leb(Refl()), p, w1, at_n0), λ w1' at1 => {
                     reserve_one(
                         1,
                         v.gpr.rsp,
                         v.mem,
-                        le_of_leb(2, 3, Refl()),
+                        le_of_leb(Refl()),
                         p,
                         slash,
                         rest1,

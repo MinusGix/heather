@@ -92,7 +92,7 @@ theorem Value::strict_iff(x, y: Value):
     ⟨
         λ h => {
             have parts := Bool::and_true_split(h);
-            ⟨Value::keys_iff(x, y).mp(parts.left), bit.right(Bool::not_true_split(_, parts.right))⟩
+            ⟨Value::keys_iff(x, y).mp(parts.left), bit.right(Bool::not_true_split(parts.right))⟩
         },
         λ h => Bool::and_true_of(_, _, Value::keys_iff(x, y).mpr(h.left),
             Bool::not_true_iff(_).mpr(Reflects::eq_false(_, bit, h.right))),

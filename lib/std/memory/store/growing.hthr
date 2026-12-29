@@ -138,7 +138,7 @@ theorem other_block(
     there: at(b) = Some(xs),
 ): Nat::eq_bool(b, a) = false ∧ Nat::eq_bool(a, b) = false {
     have not := apart(at, free, there);
-    ⟨not_true(_, λ e => not(same_sound(b, a, e))), not_true(_, λ e => not(same_sound(a, b, e)))⟩
+    ⟨Bool::eq_false_of_not_true(λ e => not(same_sound(e))), Bool::eq_false_of_not_true(λ e => not(same_sound(e)))⟩
 }
 
 theorem same_words(
@@ -202,7 +202,7 @@ theorem others_stay<S>(
 ): H.block(H.give(H.store(after, b, words), a, n), c) = H.block(s0, c) {
     rw(-size, H.gave(H.store(after, b, words), a, old, kept, c));
     match is: Nat::eq_bool(c, a) {
-        true => Eq::trans(gone.symm, cong_fn(λ (c: ℕ) => H.block(s0, c), same_sound(c, a, is))),
+        true => Eq::trans(gone.symm, cong_fn(λ (c: ℕ) => H.block(s0, c), same_sound(is))),
         false =>
             written_past(H, after, b, words, here, wrote, c, not).trans(now(c).trans(not_same(not, _, _).trans(before(c, is)))),
     }
@@ -279,7 +279,7 @@ fn Store::moved<S>(
     have old: Holds(7 * s.q, 4 * s.q, (3 * s.q).to_nat(), from, s.map()) :=
         s.good.holds(from, rows_are(H, after, s.block, still, s.good.long, s.good.fits));
     have holds :=
-        poured_holds(from, found, long, fits, still_some(s.good.fits, s.good.some), old, le_trans(_, _, _, s.holds.size_fits, le_of_lt(_, _, s.good.fits.more(fits, s.good.some))));
+        poured_holds(from, found, long, fits, still_some(s.good.fits, s.good.some), old, le_trans(s.holds.size_fits, le_of_lt(s.good.fits.more(fits, s.good.some))));
     have grew: Heard(H, s0, grown(Succ(s.good.level)), H.give(copied, s.block, (21 * s.q).to_nat())) :=
         heard_grown(s.good.heard, got, here, wrote, both.left, s.good.long, same_words(fits, s.good.fits.next_power(s.good.size)), same_words(s.good.fits, s.good.size));
     Store {
@@ -402,20 +402,28 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     }
 
     theorem is_full(s: Store(H, s0), k: u64, no: ¬(s.has_room(k))): (3 * s.q).to_nat() = s.map().size() {
-        have full := no_room(not_true(_, no)).left;
+        have full := no_room(Bool::eq_false_of_not_true(no)).left;
         full_so(s.good.counted, full, s.holds.size_fits)
     }
 
     theorem not_there(s: Store(H, s0), k: u64, no: ¬(s.has_room(k))): s.map().get(k) = None {
-        Eq::trans(s.get_right(k), none_of(_, no_room(not_true(_, no)).right))
+        Eq::trans(s.get_right(k), none_of(_, no_room(Bool::eq_false_of_not_true(no)).right))
     }
+}
 
-    // `set` does what a finite map does, or the table is stuck and as it was.
-    // A key that is there already needs no room.
-    fn SetRight(s: Store(H, s0), k, v: u64, after: Reply × Store(H, s0)) → Sort {
-        (after.fst = Reply::done(s.map().get(k)) ∧ after.snd.map() = s.map().insert(k, v)) ∨ (after.fst = Reply::busy ∧ (after.snd = s) ∧ s.map().get(k) = None ∧ s.Stuck())
-    }
+// `set` does what a finite map does, or the table is stuck and as it was.
+// A key that is there already needs no room.
+fn Store::SetRight.[u]<S: Sort(u)>(
+    { H: Heap<S> },
+    { s0: S },
+    s: Store(H, s0),
+    k, v: u64,
+    after: Reply × Store(H, s0),
+) → Sort(u) {
+    (after.fst = Reply::done(s.map().get(k)) ∧ after.snd.map() = s.map().insert(k, v)) ∨ (after.fst = Reply::busy ∧ (after.snd = s) ∧ s.map().get(k) = None ∧ s.Stuck())
+}
 
+namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     theorem did(
         s: Store(H, s0), k, v: u64, p: Option<u64> × Store(H, s0),
         right: p.fst = s.map().get(k) ∧ p.snd.map() = s.map().insert(k, v),
@@ -459,7 +467,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     // Then every block is as it was at the start: the table keeps nothing.
     theorem close_right(s: Store(H, s0), c: ℕ): H.block(s.close(), c) = H.block(s0, c) {
         have given: H.block(H.give(s.heap, s.block, s.good.words.len()), c) = H.block(s0, c) := H.gave(s.heap, s.block, s.good.words, s.good.here, c).trans(match is: Nat::eq_bool(c, s.block) {
-            true => Eq::trans(s.good.free.symm, cong_fn(λ (c: ℕ) => H.block(s0, c), same_sound(c, s.block, is))),
+            true => Eq::trans(s.good.free.symm, cong_fn(λ (c: ℕ) => H.block(s0, c), @same_sound(c, s.block, is))),
             false => s.good.others(c, is),
         });
         eq_subst_r(λ (n: ℕ) => H.block(H.give(s.heap, s.block, n), c) = H.block(s0, c), s.good.long, given)

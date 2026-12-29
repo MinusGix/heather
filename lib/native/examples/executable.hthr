@@ -10,6 +10,8 @@ import native::object::constants;
 import native::object::format;
 import native::object::write;
 import native::executable::format;
+import native::elf::parse;
+import native::elf::bridge;
 
 namespace Elf::ExecutableExamples {
     // `mov eax, 60; xor edi, edi; syscall` (exits cleanly with status 0).
@@ -179,4 +181,170 @@ namespace Elf::ExecutableExamples {
     fn small_bss_file → List<u8> { Elf::separated_bytes(small_bss_written) }
 
     theorem small_bss_read: Elf::read_program(small_bss_file) = Some(small_bss_written.separated_program()) { Refl() }
+
+    // ## Static PIE executables (`Elf::pie_file`, `Elf::read_pie_program`, `Elf::pie_file_parse_elf`)
+
+    fn pie_entry → ℕ { 0x1000 }
+
+    // 1. 0-BSS static PIE (`relas = []`).
+    fn pie0_written → Elf::Written {
+        Elf::Written::mk(pie_entry, [Elf::Stored::mk(pie_entry, Elf::May::run, tiny_code, 0)])
+    }
+
+    fn pie0_file → List<u8> { Elf::pie_bytes(pie0_written, []) }
+
+    theorem pie0_written_ok: Elf::pie_file(pie0_written, []) = Some(pie0_file) { Refl() }
+
+    // Page 0 holds header + 4 phdrs + 2 dyn entries + zero padding (4096 bytes), followed by 9 bytes of code.
+    theorem pie0_size: pie0_file.len() = 4105 { Refl() }
+
+    // Program headers: `PT_GNU_STACK` (RW), `PT_DYNAMIC` (PF_R at 288, 32 bytes), `PF_R` header
+    // at relative vaddr `0` (`p_offset = 0`, 320 bytes), and `PF_R | PF_X` code at `0x1000`.
+    theorem pie0_phdrs:
+        Bytes::read_rows(segment_widths, 4)(pie0_file.drop(EHDR_SIZE)) = Some([
+            (PT_GNU_STACK, (PF_R + PF_W, (0, (0, (0, (0, (0, (0, ())))))))),
+            (PT_DYNAMIC, (PF_R, (288, (288, (288, (32, (32, (8, ())))))))),
+            (PT_LOAD, (PF_R, (0, (0, (0, (320, (320, (4096, ())))))))),
+            (PT_LOAD, (PF_R + PF_X, (0x1000, (0x1000, (0x1000, (9, (9, (4096, ())))))))),
+        ])
+    {
+        Refl()
+    }
+
+    theorem pie0_read: Elf::read_pie_program(pie0_file) = Some(pie0_written.pie_program([])) { Refl() }
+
+    theorem pie0_parse_elf:
+        ∃ raw: Elf::Raw::RawElf, Elf::Raw::parse_elf(pie0_file) = Some(raw) ∧ Elf::PieStartable::program(pie0_file, raw) = Some(pie0_written.pie_program([])) ∧ raw.is_shared_or_pie() = true ∧ raw.has_nx_stack() = true ∧ raw.wx_clean() = true
+    {
+        Elf::pie_file_parse_elf(pie0_written, [], pie0_file, pie0_written_ok)
+    }
+
+    // 2. 1-BSS static PIE (`relas = []`, 64 KiB BSS adding 0 bytes on disk).
+    fn pie1_written → Elf::Written {
+        Elf::Written::mk(pie_entry, [
+            Elf::Stored::mk(pie_entry, Elf::May::run, tiny_code, 0),
+            Elf::Stored::mk(0x2000, Elf::May::write, [], 65536),
+        ])
+    }
+
+    fn pie1_file → List<u8> { Elf::pie_bytes(pie1_written, []) }
+
+    theorem pie1_written_ok: Elf::pie_file(pie1_written, []) = Some(pie1_file) { Refl() }
+
+    theorem pie1_size: pie1_file.len() = 4105 { Refl() }
+
+    theorem pie1_read: Elf::read_pie_program(pie1_file) = Some(pie1_written.pie_program([])) {
+        Elf::pie_reads(pie1_written, [], pie1_file, pie1_written_ok)
+    }
+
+    theorem pie1_parse_elf:
+        ∃ raw: Elf::Raw::RawElf, Elf::Raw::parse_elf(pie1_file) = Some(raw) ∧ Elf::PieStartable::program(pie1_file, raw) = Some(pie1_written.pie_program([])) ∧ raw.is_shared_or_pie() = true ∧ raw.has_nx_stack() = true ∧ raw.wx_clean() = true
+    {
+        Elf::pie_file_parse_elf(pie1_written, [], pie1_file, pie1_written_ok)
+    }
+
+    // 3. 2-BSS static PIE (`relas = []`, two separate writable BSS segments).
+    fn pie2_written → Elf::Written {
+        Elf::Written::mk(pie_entry, [
+            Elf::Stored::mk(pie_entry, Elf::May::run, tiny_code, 0),
+            Elf::Stored::mk(0x2000, Elf::May::write, [], 4096),
+            Elf::Stored::mk(0x4000, Elf::May::write, [], 65536),
+        ])
+    }
+
+    fn pie2_file → List<u8> { Elf::pie_bytes(pie2_written, []) }
+
+    theorem pie2_written_ok: Elf::pie_file(pie2_written, []) = Some(pie2_file) { Refl() }
+
+    theorem pie2_size: pie2_file.len() = 4105 { Refl() }
+
+    theorem pie2_read: Elf::read_pie_program(pie2_file) = Some(pie2_written.pie_program([])) {
+        Elf::pie_reads(pie2_written, [], pie2_file, pie2_written_ok)
+    }
+
+    theorem pie2_parse_elf:
+        ∃ raw: Elf::Raw::RawElf, Elf::Raw::parse_elf(pie2_file) = Some(raw) ∧ Elf::PieStartable::program(pie2_file, raw) = Some(pie2_written.pie_program([])) ∧ raw.is_shared_or_pie() = true ∧ raw.has_nx_stack() = true ∧ raw.wx_clean() = true
+    {
+        Elf::pie_file_parse_elf(pie2_written, [], pie2_file, pie2_written_ok)
+    }
+
+    // 4. Non-empty `R_X86_64_RELATIVE` static PIE targeting a writable data/BSS segment at `0x2000`.
+    fn pie_data_vaddr → ℕ { 0x2000 }
+
+    fn pie_rela_written → Elf::Written {
+        Elf::Written::mk(pie_entry, [
+            Elf::Stored::mk(pie_entry, Elf::May::run, tiny_code, 0),
+            Elf::Stored::mk(pie_data_vaddr, Elf::May::write, [], 64),
+        ])
+    }
+
+    fn pie_relas → List<Elf::RelativeReloc> { [Elf::RelativeReloc::mk(pie_data_vaddr, 0x1000)] }
+
+    fn pie_rela_file → List<u8> { Elf::pie_bytes(pie_rela_written, pie_relas) }
+
+    theorem pie_rela_written_ok: Elf::pie_file(pie_rela_written, pie_relas) = Some(pie_rela_file) { Refl() }
+
+    theorem pie_rela_read: Elf::read_pie_program(pie_rela_file) = Some(pie_rela_written.pie_program(pie_relas)) {
+        Refl()
+    }
+
+    theorem pie_rela_parse_elf:
+        ∃ raw: Elf::Raw::RawElf, Elf::Raw::parse_elf(pie_rela_file) = Some(raw) ∧ Elf::PieStartable::program(pie_rela_file, raw) = Some(pie_rela_written.pie_program(pie_relas)) ∧ raw.is_shared_or_pie() = true ∧ raw.has_nx_stack() = true ∧ raw.wx_clean() = true
+    {
+        Elf::pie_file_parse_elf(pie_rela_written, pie_relas, pie_rela_file, pie_rela_written_ok)
+    }
+
+    fn pie_relas2 → List<Elf::RelativeReloc> {
+        [Elf::RelativeReloc::mk(pie_data_vaddr, 0x1000), Elf::RelativeReloc::mk(pie_data_vaddr + 8, 0x1004)]
+    }
+
+    fn pie_rela2_file → List<u8> { Elf::pie_bytes(pie_rela_written, pie_relas2) }
+
+    theorem pie_rela2_written_ok: Elf::pie_file(pie_rela_written, pie_relas2) = Some(pie_rela2_file) { Refl() }
+
+    theorem pie_rela2_read: Elf::read_pie_program(pie_rela2_file) = Some(pie_rela_written.pie_program(pie_relas2)) {
+        Refl()
+    }
+
+    // ## Refused malformed static PIE files
+
+    // Clearing `DF_1_PIE` (`0x08000000`, byte 299 in `pie0_file`'s `DT_FLAGS_1` entry at 288..304).
+    theorem pie_missing_df_1_pie: Elf::read_pie_program(with_byte(pie0_file, 299, 0)) = None { Refl() }
+
+    // Corrupting `DT_RELAENT` from 24 to 16 (dyn entry 3 at 392..408, `d_val` low byte at 400).
+    theorem pie_bad_dt_relaent: Elf::read_pie_program(with_byte(pie_rela_file, 400, 16)) = None { Refl() }
+
+    // Non-`R_X86_64_RELATIVE` relocation type (`R_X86_64_64 = 1`, rela entry at 424..448, `r_type` at 432).
+    theorem pie_non_relative_rtype: Elf::read_pie_program(with_byte(pie_rela_file, 432, 1)) = None { Refl() }
+
+    // Non-zero `r_sym` (`1`, rela entry at 424..448, `r_sym` at 436).
+    theorem pie_nonzero_rsym: Elf::read_pie_program(with_byte(pie_rela_file, 436, 1)) = None { Refl() }
+
+    // Relocation targeting read-only `PF_R` header segment (`r_offset = 0x0000`, byte 425 changed from 0x20 to 0x00).
+    theorem pie_reloc_in_ro_segment: Elf::read_pie_program(with_byte(pie_rela_file, 425, 0x00)) = None { Refl() }
+
+    // Relocation targeting executable `PF_R | PF_X` code segment (`r_offset = 0x1000`, byte 425 changed from 0x20 to 0x10).
+    theorem pie_reloc_in_rx_segment: Elf::read_pie_program(with_byte(pie_rela_file, 425, 0x10)) = None { Refl() }
+
+    // Overlapping 8-byte relocation slots (`[0x2000..0x2008)` vs `[0x2004..0x200c)`, second `r_offset` byte 448).
+    theorem pie_overlapping_relas_read: Elf::read_pie_program(with_byte(pie_rela2_file, 448, 4)) = None { Refl() }
+
+    theorem pie_overlapping_relas_write:
+        Elf::pie_file(pie_rela_written, [Elf::RelativeReloc::mk(pie_data_vaddr, 0x1000), Elf::RelativeReloc::mk(pie_data_vaddr + 4, 0x1000)]) = None
+    {
+        Refl()
+    }
+
+    // W^X: RWX (`PF_R | PF_W | PF_X = 7`) on code `PT_LOAD` (phdr 3 at 232..288, `p_flags` at 236).
+    theorem pie_rwx_segment: Elf::read_pie_program(with_byte(pie0_file, 236, 7)) = None { Refl() }
+
+    // Entry point outside `PF_R | PF_X` (past end of code at `0x1009`, and inside `PF_R` header at `0x0000`).
+    theorem pie_entry_past_end: Elf::read_pie_program(with_byte(pie0_file, 24, 9)) = None { Refl() }
+
+    theorem pie_entry_in_ro_header: Elf::read_pie_program(with_byte(pie0_file, 25, 0)) = None { Refl() }
+
+    // `ET_EXEC` executables are rejected by `Elf::read_pie_program`.
+    theorem pie_rejects_et_exec_tiny: Elf::read_pie_program(tiny_file) = None { Refl() }
+
+    theorem pie_rejects_et_exec_sep: Elf::read_pie_program(sep_file) = None { Refl() }
 }

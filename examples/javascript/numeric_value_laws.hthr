@@ -3,7 +3,7 @@ import self::rounding_laws;
 import self::numeric_value;
 
 namespace NumericText {
-    theorem rounded_sign(policy: Policy, c: Coefficient): SignIs(binary64(), round_mv_result(policy, c), false) {
+    theorem rounded_sign(policy: Policy, c: Coefficient): SignIs(binary64, round_mv_result(policy, c), false) {
         rw(round_mv_result);
         match Nat::le_bool(c.digits.len(), precision) {
             true => binary_sign(decimal(c)),
@@ -11,7 +11,7 @@ namespace NumericText {
         }
     }
 
-    theorem unsigned_sign(policy: Policy, p: Prefix): SignIs(binary64(), unsigned_value(policy, p), false) {
+    theorem unsigned_sign(policy: Policy, p: Prefix): SignIs(binary64, unsigned_value(policy, p), false) {
         rw(unsigned_value);
         match p.infinite {
             true => Refl(),
@@ -22,16 +22,16 @@ namespace NumericText {
         }
     }
 
-    theorem value_sign(policy: Policy, p: Prefix): SignIs(binary64(), string_numeric_value(policy, p), p.negative) {
+    theorem value_sign(policy: Policy, p: Prefix): SignIs(binary64, string_numeric_value(policy, p), p.negative) {
         have pos := unsigned_sign(policy, p);
         rw(string_numeric_value);
         match p.negative {
             false => pos,
-            true => negate_positive_sign(binary64(), unsigned_value(policy, p), pos),
+            true => negate_positive_sign(binary64, unsigned_value(policy, p), pos),
         }
     }
 
-    theorem no_nan(policy: Policy, p: Prefix): is_nan(binary64(), string_numeric_value(policy, p)) = false {
+    theorem no_nan(policy: Policy, p: Prefix): Float::is_nan(binary64, string_numeric_value(policy, p)) = false {
         have sign := value_sign(policy, p);
         match string_numeric_value(policy, p) {
             NaN(_) => match sign {},
@@ -44,7 +44,7 @@ namespace NumericText {
         short: c.digits.len() <= 20,
         policy: Policy,
     ): round_mv_result(policy, c) = binary(decimal(c)) {
-        have within := leb_true(c.digits.len(), precision, short);
+        have within := leb_true(short);
         rw(round_mv_result, within);
         Refl()
     }
@@ -55,7 +55,7 @@ namespace NumericText {
             Increment => binary(increment(discard(c, c.digits.len() - 20))),
         }
     {
-        have outside := leb_false(c.digits.len(), precision, long);
+        have outside := leb_false(long);
         rw(round_mv_result, outside);
         match policy(c) {
             _ => Refl(),
@@ -96,7 +96,7 @@ namespace NumericText {
         let ds := drop_leading(p.digits);
         let c := normalize(p.digits, scale(p));
         have width: c.digits.len() <= 20 :=
-            le_trans(_, _, _, trailing_len(ds), le_trans(_, _, _, leading_len(p.digits), short));
+            le_trans(trailing_len(ds), le_trans(leading_len(p.digits), short));
         have same := independent_iff(c).mpr(Inl(width))(a, b);
         rw(string_numeric_value, unsigned_value, same);
         Refl()
@@ -107,7 +107,7 @@ namespace NumericText {
     {
         have test: Nat::eq_bool(p.radix, 10) = false := match h: Nat::eq_bool(p.radix, 10) {
             false => Refl(),
-            true => match ne(same_sound(p.radix, 10, h)) {},
+            true => match ne(same_sound(h)) {},
         };
         rw(string_numeric_value, unsigned_value, test);
         Refl()

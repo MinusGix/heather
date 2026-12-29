@@ -75,8 +75,7 @@ namespace ObjectHeap {
             [p, ..tail] with (ih) => λ current next bound => {
                 have suffix := heap.prototypes.consistent(current, p, tail, next);
                 have higher := heap.prototypes.higher(obj, p, tail, suffix, bound);
-                have neq: Nat::eq_bool(p, obj) = false := Bool::eq_false_of_not_true(Nat::eq_bool(p, obj),
-                    λ h => higher.left(same_sound(p, obj, h)));
+                have neq: Nat::eq_bool(p, obj) = false := Bool::eq_false_of_not_true(λ h => higher.left(same_sound(h)));
                 have frame := heap.remove_frame(obj, key, p, key, { rw(neq); Refl() });
                 rw(first, frame);
                 match heap.own(p, key) {

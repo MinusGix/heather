@@ -137,7 +137,7 @@ Equality is `=`, the loosest relation, so `x && True = x` is
 tighter than `&&`/`||`, so `b == b' ' || b == b'\t'` is a disjunction of
 two tests. A relation among the operands of `&&`, `||` or `!`, or written
 where a `Bool` is expected (`fn is_nl(b: u8) → Bool { b == b'\n' }`), is
-its decision, `decide_bit<…>()`. `!=` is the ASCII spelling of `≠`
+its decision, `Decide<…>.bit`. `!=` is the ASCII spelling of `≠`
 (`a != b` is `¬(a = b)`, decided the same way in a `Bool` position), and
 `>`/`>=` are not comparison operators. `x += e` is `x := x + e`, for each
 operator listed with `:=` (`^` is a power, so xor's is `⊕=`). Comments start with `//`.

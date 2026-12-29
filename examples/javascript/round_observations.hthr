@@ -90,7 +90,7 @@ namespace NumericProbe {
         }
     }
 
-    theorem negate(n: JSNumber): JSNumber::fields(Float::neg(binary64(), n)) = flip(JSNumber::fields(n)) {
+    theorem negate(n: JSNumber): JSNumber::fields(Float::neg(binary64, n)) = flip(JSNumber::fields(n)) {
         match n {
             FFin(_) => Refl(),
             Inf(_, _) => Refl(),

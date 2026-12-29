@@ -10,7 +10,7 @@ fn log_frac_box(a, b, p: ℕ) → DyadicInterval {
     let m := atanh_m(r.a, r.b);
     match nat_le_dec(x + x, 1 + m) {
         Inl(h) =>
-            atanh2(r.a, r.b, h).enclose_auto(p).add(DyadicInterval::of_int(r.e).mul(ln2_series().enclose_auto(p), p), p),
+            atanh2(r.a, r.b, h).enclose_auto(p).add(DyadicInterval::of_int(r.e).mul(ln2_series.enclose_auto(p), p), p),
         Inr(_) => Whole,
     }
 }

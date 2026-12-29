@@ -24,10 +24,10 @@ import self::owning::packed::{ Native::Owning::InHeap::item_else, Native::Owning
 namespace Native {
     theorem some_per(w: Width): 0 < Owning::InHeap::per(w) {
         match w {
-            w8 => le_of_leb(1, 8, Refl()),
-            w16 => le_of_leb(1, 4, Refl()),
-            w32 => le_of_leb(1, 2, Refl()),
-            w64 => le_of_leb(1, 1, Refl()),
+            w8 => le_of_leb(Refl()),
+            w16 => le_of_leb(Refl()),
+            w32 => le_of_leb(Refl()),
+            w64 => le_of_leb(Refl()),
         }
     }
 

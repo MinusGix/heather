@@ -29,7 +29,7 @@ theorem List::lookup_without<K: Compare, V>(xs: List<K × V>, k, a: K):
 theorem List::keys_without<K: Compare, V>(xs: List<K × V>, k: K):
     xs.without(k).keys() = xs.keys().filter(λ a => if a = k { false } else { true })
 {
-    filter_map(xs, _, _)
+    filter_map(xs, λ (e: K × V) => e.fst, _).symm
 }
 
 // The keys from left to right, each one larger than the ones before.
@@ -141,7 +141,7 @@ namespace InOrder<K: Compare, V: Type> {
                 have before: e.fst < k := split(h).right.left(e.fst, Inl(Refl()));
                 if le: a <= e.fst {
                     have low: a < k := K.lt_of_le_of_lt(le, before);
-                    have before_k: K.le_decide(a, k).bit := decide_bit_of(K.le_decide(a, k), K.le_of_lt(low));
+                    have before_k: K.le_decide(a, k).bit := Decide::bit_of(K.le_decide(a, k), K.le_of_lt(low));
                     by ground(List::put, ih(h.snd), le, K.ne_of_lt(low), before_k, K.eq_bit(a, k))
                 } else {
                     by ground(List::put, ih(h.snd), le, K.eq_bit(a, e.fst), K.le_refl(e.fst))

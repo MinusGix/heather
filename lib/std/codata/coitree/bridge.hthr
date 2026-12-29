@@ -92,7 +92,7 @@ theorem CoTree::of_tree_refined<R>(E: Events, t: ITree<R>(E)):
 
 // A bind with one depth budget is bounded by the ordinary finite bind
 // where each side gets that much depth independently.
-theorem ITree::bind_depth_below<A, B>(E: Events, t: ITree<A>(E), h: A → CoTree<B>(E), n: ℕ):
+theorem ITree::bind_depth_below<A: Type, B>(E: Events, t: ITree<A>(E), h: A → CoTree<B>(E), n: ℕ):
     ITree::Below(E, ITree::bind_depth(E, t, CoTree::layers(E, h), n), ITree::bind(E, t, λ r => CoTree::approx(E, n, h(r))))
 {
     match t generalizing (n) {

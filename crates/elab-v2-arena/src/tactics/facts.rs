@@ -701,7 +701,7 @@ impl Problem<'_> {
             }
             BitShape::Literal(_) => Ok(false),
             BitShape::Decided(claim, dec, lvl) => {
-                let name = if yes { "decide_bit_true" } else { "decide_bit_false" };
+                let name = if yes { "Decide::bit_true" } else { "Decide::bit_false" };
                 let Some(id) = self.module.library("std::core::bool", name) else { return Ok(false) };
                 let reflected_proof = self.at_level(id, &lvl).apps([claim.clone(), dec, proof.clone()]);
                 let reflected_claim = if yes { claim } else { Pi(claim, Empty(L::zero()).expr()).expr() };
@@ -1319,13 +1319,13 @@ impl Elab<'_, '_> {
                         return eq_true_of_not_false(self.module, signature, bit, Lam(hyp, absurd).expr())
                             .ok_or_else(|| err("omega: missing Bool recursor"))
                     }
-                    let id = self.module.library("std::core::bool", "decide_bit_of")
-                        .ok_or_else(|| err("omega: missing decide_bit_of"))?;
+                    let id = self.module.library("std::core::bool", "Decide::bit_of")
+                        .ok_or_else(|| err("omega: missing Decide::bit_of"))?;
                     let p = self.solve_goal(&claim, rules, signature, domains, depth)?;
                     Ok(self.const_at(id, &lvl).apps([claim, dec, p]))
                 } else {
-                    let id = self.module.library("std::core::bool", "decide_bit_of_not")
-                        .ok_or_else(|| err("omega: missing decide_bit_of_not"))?;
+                    let id = self.module.library("std::core::bool", "Decide::bit_of_not")
+                        .ok_or_else(|| err("omega: missing Decide::bit_of_not"))?;
                     let neg = Pi(claim.clone(), Empty(L::zero()).expr()).expr();
                     let np = self.solve_goal(&neg, rules, signature, domains, depth)?;
                     Ok(self.const_at(id, &lvl).apps([claim, dec, np]))

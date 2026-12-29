@@ -103,8 +103,8 @@ namespace JSNumber {
         }
     }
 
-    theorem finite_equal(a, b: Finite(binary64())): equal(FFin(a), FFin(b)) ↔ Finite::Same(binary64(), a, b) {
-        let f := binary64();
+    theorem finite_equal(a, b: Finite(binary64)): equal(FFin(a), FFin(b)) ↔ Finite::Same(binary64, a, b) {
+        let f := binary64;
         have zero_case: ∀ p, q: Bool,
             equal(zero(p), zero(q)) := λ p q => match p {
                 _ => match q {
@@ -139,7 +139,7 @@ namespace JSNumber {
     theorem tie_iff(x, y: JSNumber): AsNumber(x).order(AsNumber(y)) = Equal ↔ equal(x, y) {
         match (x, y) {
             (FFin(a), FFin(b)) => {
-                let t := Numeric::tie_iff(fval(binary64(), a), fval(binary64(), b));
+                let t := Numeric::tie_iff(fval(binary64, a), fval(binary64, b));
                 let e := finite_equal(a, b);
                 ⟨λ h => e.mpr(t.mp(h)), λ h => t.mpr(e.mp(h))⟩
             },

@@ -16,14 +16,6 @@ theorem equal_sound(a, b: Bool): equal(a, b) → a = b {
     }
 }
 
-// `n` consecutive natural numbers starting from `i`.
-fn count_from(i, n: ℕ) → List<ℕ> {
-    match n generalizing (i) {
-        0 => [],
-        k + 1 with (ih) => [i, ..ih(1 + i)],
-    }
-}
-
 // Persistent maps as functions. Updating shadows one key without changing
 // the snapshots stored at lower decision levels. Referenced by name (`NatMap`)
 // by `bool_taut` registration and the live CutSat harness.
@@ -51,7 +43,7 @@ priv theorem put_case<A>(
 ): Nat::eq_bool(i, k) = b → Valid(p, i, Bool::select(b, Some(x), m(i))) {
     match b {
         false => λ (h: Nat::eq_bool(i, k) = false) => old(i),
-        true => λ (h: Nat::eq_bool(i, k)) => { rw(same_sound(i, k, h)); ok },
+        true => λ (h: Nat::eq_bool(i, k)) => { rw(same_sound(h)); ok },
     }
 }
 

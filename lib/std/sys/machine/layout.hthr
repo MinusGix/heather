@@ -62,7 +62,7 @@ namespace Layout {
     theorem extend_end(l, next: Layout): l.extend(next).size = l.offset_of(next) + next.size { Refl() }
 
     theorem extend_first_inside(l, next: Layout): l.size <= l.extend(next).size {
-        le_trans(l.size, l.offset_of(next), l.extend(next).size, offset_of_ge(l, next), le_add_l(l.offset_of(next), next.size))
+        le_trans(offset_of_ge(l, next), le_add_l(l.offset_of(next), next.size))
     }
 
     theorem extend_log_l(l, next: Layout): l.align_log <= l.extend(next).align_log {
@@ -205,7 +205,7 @@ namespace Layout {
         match items generalizing (start) {
             [] => le_refl(start.size),
             [item, ..rest] with (ih) =>
-                le_trans(start.size, start.extend(item).size, start.extend(item).then_all(rest).size, extend_first_inside(start, item), ih(start.extend(item))),
+                le_trans(extend_first_inside(start, item), ih(start.extend(item))),
         }
     }
 
@@ -213,7 +213,7 @@ namespace Layout {
         match items generalizing (start) {
             [] => le_refl(start.align_log),
             [item, ..rest] with (ih) =>
-                le_trans(start.align_log, start.extend(item).align_log, start.extend(item).then_all(rest).align_log, extend_log_l(start, item), ih(start.extend(item))),
+                le_trans(extend_log_l(start, item), ih(start.extend(item))),
         }
     }
 
@@ -223,7 +223,7 @@ namespace Layout {
         match items generalizing (start) {
             [] => λ (h: f.end() <= start.size) => Triv,
             [item, ..rest] with (ih) =>
-                λ (h: f.end() <= start.size) => ⟨Inl(le_trans(f.end(), start.size, start.offset_of(item), h, offset_of_ge(start, item))), ih(start.extend(item), le_trans(f.end(), start.size, start.extend(item).size, h, extend_first_inside(start, item)))⟩,
+                λ (h: f.end() <= start.size) => ⟨Inl(le_trans(h, offset_of_ge(start, item))), ih(start.extend(item), le_trans(h, extend_first_inside(start, item)))⟩,
         }
     }
 
@@ -237,8 +237,8 @@ namespace Layout {
             [item, ..rest] with (ih) => λ (h: start.extend(item).then_all(rest).size <= whole.size, g: start.extend(item).then_all(rest).align_log <= whole.align_log) => {
                 let next := start.extend(item);
                 let full := next.then_all(rest);
-                let log := le_trans(next.align_log, full.align_log, whole.align_log, then_all_log_ge(next, rest), g);
-                ⟨⟨le_trans(next.size, full.size, whole.size, then_all_size_ge(next, rest), h), offset_of_aligned(start, item), le_trans(item.align_log, next.align_log, whole.align_log, extend_log_r(start, item), log)⟩, fields_after_apart(next, rest, Field::mk(start.offset_of(item), item), le_refl(next.size)), ih(next, h, g)⟩
+                let log := le_trans(then_all_log_ge(next, rest), g);
+                ⟨⟨le_trans(then_all_size_ge(next, rest), h), offset_of_aligned(start, item), le_trans(extend_log_r(start, item), log)⟩, fields_after_apart(next, rest, Field::mk(start.offset_of(item), item), le_refl(next.size)), ih(next, h, g)⟩
             },
         }
     }
@@ -280,8 +280,8 @@ namespace Field {
 
     theorem apart_of_bit(f, g: Field, bit: f.apart_bit(g)): f.Apart(g) {
         match Bool::or_true_split(bit) {
-            Inl(before) => Inl(le_of_leb(f.end(), g.offset, before)),
-            Inr(after) => Inr(le_of_leb(g.end(), f.offset, after)),
+            Inl(before) => Inl(le_of_leb(before)),
+            Inr(after) => Inr(le_of_leb(after)),
         }
     }
 
@@ -300,7 +300,7 @@ namespace Field {
         let log := Nat::le_bool(f.layout.align_log, whole.align_log);
         let parts := Bool::and_true_split(bit);
         let rest := Bool::and_true_split(parts.right);
-        ⟨le_of_leb(f.end(), whole.size, parts.left), le_antisym(r, 0, le_of_leb(r, 0, rest.left), nonneg(r)), le_of_leb(f.layout.align_log, whole.align_log, rest.right)⟩
+        ⟨le_of_leb(parts.left), le_antisym(le_of_leb(rest.left), nonneg(r)), le_of_leb(rest.right)⟩
     }
 }
 

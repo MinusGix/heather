@@ -18,15 +18,15 @@ namespace JSNumber {
         exp: bexp <= F.span,
     ) → Finite(F) {
         have top :=
-            le_trans(Succ(mag), Succ(max_mag(F)), ftop(F), nat_lift_le(mag, max_mag(F), below), max_mag_bounds(F).right);
-        have lo := Bool::is_true_of_eq(Nat::le_bool(fhalf(F), mag), leb_true(fhalf(F), mag, above));
+            le_trans(nat_lift_le(mag, max_mag(F), below), max_mag_bounds(F).right);
+        have lo := Bool::is_true_of_eq(Nat::le_bool(fhalf(F), mag), leb_true(above));
         have enough := for_r(Nat::eq_bool(bexp, 0), Nat::le_bool(fhalf(F), mag), lo);
         have ok := canonical_intro(F, mag, bexp, top, exp, enough, below);
         Finite::mk(neg, mag, bexp, ok)
     }
 
-    fn unit → Finite(binary64()) {
-        let f := binary64();
+    fn unit → Finite(binary64) {
+        let f := binary64;
         normal(f, false, fhalf(f), 1022, le_refl(fhalf(f)), max_mag_bounds(f).left, by omega)
     }
 
@@ -42,8 +42,8 @@ namespace JSNumber {
         cong_fn(λ (v: ℕ) => OfNat(v), equal)
     }
 
-    theorem unit_value: fval(binary64(), unit) ≈ Rat::of_int(OfNat(1)) {
-        have repr: fdyadic(binary64(), unit) = Dyadic::mk(OfNat(2 ^ 52), NegSucc(51)) := Refl();
+    theorem unit_value: fval(binary64, unit) ≈ Rat::of_int(OfNat(1)) {
+        have repr: fdyadic(binary64, unit) = Dyadic::mk(OfNat(2 ^ 52), NegSucc(51)) := Refl();
         rw(fval, repr);
         balance(51)
     }

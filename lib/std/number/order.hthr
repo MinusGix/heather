@@ -50,7 +50,7 @@ namespace Mod::order {
     theorem computes: (2: Mod(7)).order() = 3 { Refl() }
 
     theorem first({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): First(λ k => x ^ k = 1, 1, x.order()) {
-        first_from_first(_, 1, totient(n), totient(n), totient_pos(pos), by omega, decide_bit_of(Mod::decide, euler(h)))
+        first_from_first(_, 1, totient(n), totient(n), totient_pos(pos), by omega, Decide::bit_of(Mod::decide, euler(h)))
     }
 
     theorem pos({ n: ℕ }, p: 0 < n, { x: Mod(n) }, h: Invertible(x)): 0 < x.order() { first(p, h).low }
@@ -72,7 +72,7 @@ namespace Mod::order {
             have none: r = 0 := if none: r = 0 {
                 none
             } else {
-                have least: d <= r := first(p, h).least(r, by omega, decide_bit_of(Mod::decide, same));
+                have least: d <= r := first(p, h).least(r, by omega, Decide::bit_of(Mod::decide, same));
                 by omega
             };
             Divides::of(q, by omega)

@@ -7,8 +7,8 @@ import self::core;
 
 namespace Lanes::apart({ n: Nat }) {
     // What holds of lanes that are given one by one holds of any.
-    theorem by_lanes<A>(
-        P: Lanes<A, n> → Type,
+    theorem by_lanes.[v]<A>(
+        P: Lanes<A, n> → Sort(v),
         one_by_one: ∀ value: (j: ℕ) → j < n → A, P(of(n, value)),
     ): ∀ x: Lanes<A, n>, P(x) {
         λ x => eq_subst_r(P, of_lanes(x), one_by_one(_))

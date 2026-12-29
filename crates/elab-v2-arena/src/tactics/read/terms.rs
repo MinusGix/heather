@@ -38,7 +38,7 @@ const PLACES: Listed = &[
 /// The names for a goal `Guard(…)`. Without them there is no such goal.
 const GUARD: Listed = &[
     ("native::guard", &["GuardCode", "GuardCode::mk", "all_yes", "first_yes", "later_yes", "not_yes"]),
-    ("std::core::bool", &["Bool::and", "decide_bit_of", "decide_bit_true"]),
+    ("std::core::bool", &["Bool::and", "Decide::bit_of", "Decide::bit_true"]),
     ("std::core::logic", &["Exists", "Exists::mk"]),
 ];
 

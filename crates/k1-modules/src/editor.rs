@@ -140,9 +140,9 @@ struct Start {
 }
 
 impl Start {
-    fn of<'r>(text: &str, ast: &s::Ast<'_>, runs: impl Iterator<Item = (&'r str, &'r Vec<String>)>, view: &RegistryView, scope: Option<Symbols>) -> Self {
+    fn of<'r>(text: &str, ast: &s::Ast<'_>, runs: impl Iterator<Item = (&'r str, &'r Vec<String>)>, view: &RegistryView, scope: Option<Symbols>, skip_spans: &[s::Span]) -> Self {
         Self {
-            needs: lazy::Needs::of(text, ast, &implied_by(ast, runs), view),
+            needs: lazy::Needs::of(text, ast, &implied_by(text, ast, runs, skip_spans), view, skip_spans),
             scope,
             shadowed: BTreeSet::new(),
             derives: ast.roots.iter().any(|&root| {
@@ -181,6 +181,7 @@ struct CachedRoot {
     raw_hash: Hash,
     sig_hash: Hash,
     is_theorem: bool,
+    is_test: bool,
     stmt_known: Option<(u16, Expr)>,
     stmt_hash: Option<Hash>,
     failed: bool,
@@ -433,7 +434,7 @@ pub fn collect_file_info_in_opened(
     let res = (|| -> Result<_> {
         let index = lazy::Index::new(&deps, &slots, scope.as_ref(), &view)?;
         Ok(index
-            .within_text(module_name, text, &ast, own.iter().map(String::as_str), None, |_, m, load| {
+            .within_text(module_name, text, &ast, own.iter().map(String::as_str), &[], None, |_, m, load| {
                 collect_walk_info(text, &ast, &roots_list, &infos, m, load, symbols_only, stop)
             })?
             .value)
@@ -559,7 +560,7 @@ impl PinnedUpstream {
         let project = self.project()?;
         let (slots, deps) = import_plan(&self.order, &project, &self.build.modules)?;
         let index = lazy::Index::new(&deps, &slots, scope, &self.view)?;
-        Ok(index.within_text(&self.module_name, text, ast, rows.iter().map(String::as_str), fork, run)?.value)
+        Ok(index.within_text(&self.module_name, text, ast, rows.iter().map(String::as_str), &[], fork, run)?.value)
     }
 }
 
@@ -752,6 +753,7 @@ impl EditorSession {
         if stop.asked() { return Ok(()) }
 
         let own = all_names(&ast, &roots);
+        errors.extend(duplicate_test_names(&ast, &roots));
         let mut hidden = vec![];
         let (scope, _) = visibility_of(&names, &filters, &spans, &own.iter().map(String::as_str).collect(), &upstream.build.modules, &upstream.slots, &mut hidden);
         errors.extend(hidden.into_iter().map(|(span, message)| Diagnostic::error(span, message)));
@@ -760,7 +762,7 @@ impl EditorSession {
         ast.roots.clone_from(&roots);
         let runs = upstream.runs.iter().map(|(name, tactics)| (name.as_str(), tactics));
         let shadowed = own.iter().filter(|name| upstream.slot_names.contains(*name)).cloned().collect();
-        let start = Arc::new(Start { shadowed, skip: skip.clone(), ..Start::of(text, &ast, runs, &upstream.view, scope) });
+        let start = Arc::new(Start { shadowed, skip: skip.clone(), ..Start::of(text, &ast, runs, &upstream.view, scope, &[]) });
         let infos: Vec<_> = roots.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
         let old = self.state.clone().filter(|old| old.start == start);
         let plan = old.as_deref().and_then(|old| Resume::plan(old, &infos));
@@ -828,6 +830,30 @@ fn all_names(ast: &s::Ast<'_>, roots: &[s::DeclId]) -> Vec<String> {
     roots.iter().flat_map(|&root| { let (scope, id) = leaf(ast, root); declared_names(ast, &scope, id) }).collect()
 }
 
+fn duplicate_test_names(ast: &s::Ast<'_>, roots: &[s::DeclId]) -> Vec<Diagnostic> {
+    let mut later: HashMap<String, usize> = HashMap::default();
+    for (i, &root) in roots.iter().enumerate() {
+        let (scope, id) = leaf(ast, root);
+        for name in declared_names(ast, &scope, id) {
+            later.entry(name).and_modify(|at| *at = (*at).max(i)).or_insert(i);
+        }
+    }
+    let mut seen_tests = HashSet::default();
+    let mut found = Vec::new();
+    for (i, &root) in roots.iter().enumerate() {
+        let (scope, id) = leaf(ast, root);
+        if ast.is_test(id) && let Item::Theorem(h, ..) = &ast[id].kind.item {
+            let full = format!("{scope}{}", ast[h.name.kind]);
+            let dup_test = !seen_tests.insert(full.clone());
+            let dup_later = later.get(&full).is_some_and(|&at| at > i);
+            if dup_test || dup_later {
+                found.push(Diagnostic::error(h.name.span, format!("`{full}` is already declared in this module")));
+            }
+        }
+    }
+    found
+}
+
 /// All that is wrong with a module.
 pub(super) struct Mistakes {
     pub errors: Vec<Diagnostic>,
@@ -838,16 +864,28 @@ pub(super) struct Mistakes {
 /// Go over a module that failed as an editor does, to find every error in it.
 /// All that it imports is there. What can't be read, or what can't be imported,
 /// comes alone: the names that are missing for that reason are no errors.
-pub(super) fn every_error(name: &str, project: &Project<'_>, done: &impl Finished) -> Result<Mistakes> {
+pub(super) fn every_error(name: &str, project: &Project<'_>, done: &impl Finished, check_tests: bool) -> Result<Mistakes> {
     let file = &project.0[name];
     let text = file.source;
     let mut ast = scoped_ast(text);
     let refused = file.refused.iter().map(|(span, message)| Diagnostic::error(*span, message));
     let mut errors: Vec<_> = refused.collect();
     for e in misread(text, &ast) { if !errors.iter().any(|old| old.span == e.span) { errors.push(e) } }
-    let (roots, filters) = without_imports(&mut ast, &mut errors);
+    let (mut roots, filters) = without_imports(&mut ast, &mut errors);
     errors.sort_by_key(|e| (e.span.start, e.span.end));
     if !errors.is_empty() { return Ok(Mistakes { errors, left_out: vec![] }) }
+
+    let mut skip_spans = Vec::new();
+    if !check_tests {
+        roots.retain(|&root| {
+            let id = leaf(&ast, root).1;
+            if ast.is_test(id) {
+                skip_spans.push(ast[id].span);
+                false
+            } else { true }
+        });
+        skip_spans.sort_unstable_by_key(|s| s.start);
+    }
 
     let spans: Vec<_> = file.unit.get().ok_or_else(|| invalid("not parsed"))?.import_spans.clone();
     let filters: Vec<_> = filters.into_values().collect();
@@ -862,10 +900,10 @@ pub(super) fn every_error(name: &str, project: &Project<'_>, done: &impl Finishe
     }
     ast.roots.clone_from(&roots);
     let runs = deps.iter().flat_map(|d| &d.unit.runs).map(|(name, tactics)| (*name, tactics));
-    let start = Arc::new(Start::of(text, &ast, runs, &view, scope));
+    let start = Arc::new(Start::of(text, &ast, runs, &view, scope, &skip_spans));
     let infos: Vec<_> = roots.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
     let index = lazy::Index::new(&deps, &slots, start.scope.as_ref(), &view)?;
-    let (outcome, follows) = index.within_text(name, text, &ast, own.iter().map(String::as_str), None, |_, m, load| {
+    let (outcome, follows) = index.within_text(name, text, &ast, own.iter().map(String::as_str), &skip_spans, None, |_, m, load| {
         let mut walk = Walk::new(text, &ast, &roots, &infos, m, load, Stop::default());
         let outcome = walk.check(&start, None, None, &mut |_| {}, &|_| {})?;
         Ok((outcome, walk.follows))
@@ -901,12 +939,15 @@ impl<'a> Resume<'a> {
     fn plan(old: &'a FileState, new: &[RootInfo]) -> Option<Self> {
         let first = first_change(&old.roots, new);
         let from = old.checkpoints.iter().rfind(|cp| cp.root <= if old.start.needs.grind { 0 } else { first })?;
-        let proof_only = old.start.proofs_are_private() && old.roots.len() == new.len() && first < new.len()
+        let proof_only = old.roots.len() == new.len() && first < new.len()
             && old.roots[first + 1..].iter().zip(&new[first + 1..]).all(|(old, new)| unchanged(old, new))
             && {
                 let (was, now) = (&old.roots[first], &new[first]);
-                was.is_theorem && now.is_theorem && was.sig_hash == now.sig_hash && was.stmt_hash.is_some()
-                    && was.slot_delta == 1 && !was.loaded_changed
+                let test_edit = was.is_test && now.is_test && was.slot_delta == 0 && !was.loaded_changed;
+                let proof_edit = old.start.proofs_are_private() && was.is_theorem && now.is_theorem
+                    && was.sig_hash == now.sig_hash && was.stmt_hash.is_some()
+                    && was.slot_delta == 1 && !was.loaded_changed;
+                (test_edit || proof_edit)
                     && !old.start.skip.contains(&was.token_hash) && !old.start.skip.contains(&now.token_hash)
             };
         Some(Self { old, from, first, proof_only })
@@ -921,6 +962,7 @@ struct RootInfo {
     raw_hash: Hash,
     sig_hash: Hash,
     is_theorem: bool,
+    is_test: bool,
 }
 
 struct Outcome {
@@ -974,6 +1016,7 @@ impl<'w> Walk<'w> {
 
     /// Go over a root whose errors are known, or don't matter.
     fn pass_by(&mut self, i: usize, old: Option<&CachedRoot>, start: &Start) -> Result<()> {
+        if self.infos[i].is_test { return Ok(()) }
         let stop = self.stop.clone();
         self.bool_taut |= self.infos[i].name == "bool_taut";
         if start.skip.contains(&self.infos[i].token_hash) { return self.leave_out(i).map(drop) }
@@ -990,6 +1033,7 @@ impl<'w> Walk<'w> {
     /// Go on without a root that failed. Those after it can still use what a
     /// theorem says.
     fn leave_out(&mut self, i: usize) -> Result<Vec<Checked>> {
+        if self.infos[i].is_test { return Ok(vec![]) }
         let id = self.id(i);
         if matches!(self.work[id].kind.item, Item::Theorem(..)) {
             state(&mut self.work, id, None);
@@ -1045,11 +1089,13 @@ impl<'w> Walk<'w> {
             let others: Vec<_> = root.diagnostics.iter().map(|d| d.0).filter(|&j| j < i).collect();
             state.roots.push(root);
             for j in others { state.roots[j].pointed_at = true; }
-            // Nothing after an edited proof can depend on it, as long as the
-            // theorem says the same.
+            // Nothing after an edited proof or `test theorem` can depend on it,
+            // as long as a regular theorem still says the same.
             if let Some(plan) = plan && plan.proof_only && i == plan.first
                 && let (old, new) = (&plan.old.roots[i], &state.roots[i])
-                && new.slot_delta == 1 && !new.loaded_changed && new.stmt_hash.is_some() && new.stmt_hash == old.stmt_hash
+                && !new.loaded_changed
+                && (new.is_test && old.is_test && new.slot_delta == 0
+                    || new.slot_delta == 1 && new.stmt_hash.is_some() && new.stmt_hash == old.stmt_hash)
             {
                 self.keep(&mut state.roots, &mut diagnostics, plan.old, i + 1..self.roots.len());
                 state.checkpoints.extend(plan.old.checkpoints.iter().filter(|cp| cp.root > i).cloned());
@@ -1118,7 +1164,7 @@ impl<'w> Walk<'w> {
         let (stmt_known, stmt_hash) = if info.is_theorem && slot_delta == 1 { statement(self.m, &batch) } else { (None, None) };
         Ok(Some(CachedRoot {
             token_hash: info.token_hash, raw_hash: info.raw_hash, sig_hash: info.sig_hash, is_theorem: info.is_theorem,
-            stmt_known, stmt_hash, slot_delta,
+            is_test: info.is_test, stmt_known, stmt_hash, slot_delta,
             failed,
             loaded_changed: self.load.slots() != loaded.as_slice(),
             diagnostics: found.into_iter().chain(said).map(|d| {
@@ -1194,13 +1240,14 @@ impl RootInfo {
         let (scope, id) = leaf(ast, root);
         let span = ast[root].span;
         let token_hash = root_hash(text, ast, &scope, span);
+        let is_test = ast.is_test(id);
         let (is_theorem, sig_hash) = match &ast[id].kind.item {
-            Item::Theorem(_, ty, _) if !ast[id].kind.instance =>
+            Item::Theorem(_, ty, _) if !ast[id].kind.instance && !is_test =>
                 (true, root_hash(text, ast, &scope, s::Span { start: span.start, end: ast[*ty].span.end.max(span.start) })),
             _ => (false, token_hash),
         };
         let name = decl_display_name(ast, &scope, id);
-        Self { scope, name, span, token_hash, raw_hash: digest(text[span].as_bytes()), sig_hash, is_theorem }
+        Self { scope, name, span, token_hash, raw_hash: digest(text[span].as_bytes()), sig_hash, is_theorem, is_test }
     }
 }
 
@@ -1254,6 +1301,7 @@ fn instance_type(ast: &s::Ast<'_>, id: s::DeclId) -> Option<s::ExprId> {
 /// The names that a declaration adds. A [Unit] has the same ones as its rows,
 /// but only if the whole text is without errors.
 fn declared_names(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> Vec<String> {
+    if ast.is_test(id) { return vec![] }
     let decl = &ast[id].kind;
     if let Some(req) = generated(ast, id) { return vec![req.name()] }
     let names = match &decl.item {

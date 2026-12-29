@@ -47,7 +47,7 @@ namespace Native {
     }
 
     theorem differ_back(a, b: ℕ, h: Nat::eq_bool(a, b) = false): Nat::eq_bool(b, a) = false {
-        not_true(_, λ e => { rw(same_sound(b, a, e), same_self(a)) in h; impossible_tf(h) })
+        not_true(_, λ e => { rw(same_sound(e), same_self(a)) in h; impossible_tf(h) })
     }
 
     theorem way_way(a, b, c: Bool): way(a, true, way(b, true, c)) = way(way(a, true, b), true, c) {
@@ -190,12 +190,12 @@ namespace Native {
     theorem past_by(k, j: ℕ): (k + j) - k = j { by omega }
 
     theorem renamed_old(who: ℕ → ℕ, k: ℕ, sent: List<ℕ>, i: ℕ, h: i < k): renamed(who, k, sent)(i) = who(i) {
-        rw(renamed, leb_false(k, i, h));
+        rw(renamed, leb_false(h));
         Refl()
     }
 
     theorem renamed_new(who: ℕ → ℕ, k: ℕ, sent: List<ℕ>, j: ℕ): renamed(who, k, sent)(k + j) = who(nth_place(sent)(j)) {
-        rw(renamed, leb_true(k, k + j, by omega), past_by(k, j));
+        rw(renamed, leb_true((by omega: k <= k + j)), past_by(k, j));
         Refl()
     }
 
@@ -208,10 +208,10 @@ namespace Native {
                 let b := both_sides(_, _, h);
                 λ i on small => match yes: Nat::eq_bool(x, i) {
                     true => {
-                        have e := same_sound(x, i, yes);
+                        have e := same_sound(yes);
                         rw(-e);
                         rw(-e) in small;
-                        neither_or(_, _, leb_false(k, x, small), b.fst)
+                        neither_or(_, _, leb_false(small), b.fst)
                     },
                     false => ih(b.snd)(i, on, small),
                 }
@@ -411,7 +411,7 @@ namespace Native {
                     Inr(p) => {
                         have diff: Nat::eq_bool(i - k, j - k) = false := not_true(_, λ e => {
                             have eq_ij: i = j := {
-                                have eq_sub := same_sound(_, _, e);
+                                have eq_sub := same_sound(e);
                                 rw(-q.fst, -p.fst, eq_sub);
                                 Refl()
                             };
@@ -434,7 +434,7 @@ namespace Native {
 
     theorem not_later(q, i: ℕ, h: i < q): Nat::eq_bool(q, i) = false {
         not_true(_, λ e => {
-            have eq := same_sound(q, i, e);
+            have eq := same_sound(e);
             by omega
         })
     }
@@ -488,7 +488,7 @@ namespace Native {
         match xs {
             [] => impossible_ft(h),
             [x, ..rest] with (ih) => match yes: Nat::eq_bool(x, b) {
-                true => { rw(same_sound(x, b, yes), moved_up, List::map, within, same_self(k + b)); Refl() },
+                true => { rw(@same_sound(x, b, yes), moved_up, List::map, within, same_self(k + b)); Refl() },
                 false => in_right(k + b, [k + x], moved_up(k, rest), ih(h)),
             },
         }
@@ -505,7 +505,7 @@ namespace Native {
             [] => λ bad => impossible_ft(bad),
             [x, ..rest] with (ih) => λ h => match yes: Nat::eq_bool(x, r) {
                 true => {
-                    rw(same_sound(x, r, yes));
+                    rw(@same_sound(x, r, yes));
                     in_left(i, contacts(names, nth_place(areas)(r)), all_contacts(names, areas, rest), on)
                 },
                 false =>
@@ -526,7 +526,7 @@ namespace Native {
                 match yes: Nat::eq_bool(z, y) {
                     true => {
                         have g := two.fst;
-                        rw(same_sound(z, y, yes), no) in g;
+                        rw(same_sound(yes), no) in g;
                         g
                     },
                     false => ih(two.snd, on),
@@ -553,7 +553,7 @@ namespace Native {
                 match yes: Nat::eq_bool(z, x) {
                     true => {
                         have first := two.fst;
-                        rw(same_sound(z, x, yes)) in first;
+                        rw(same_sound(yes)) in first;
                         some_meets_right(names, areas, x, y, no, ys)(first, there)
                     },
                     false => ih(two.snd, on),
@@ -790,7 +790,7 @@ namespace Native {
         ih: within(j, xs) = within(j, ys),
         low_: x < k,
     ): within(j, way(Nat::le_bool(k, x), xs, [x, ..xs])) = within(j, [x, ..ys]) {
-        rw(leb_false(k, x, low_), way, within, ih);
+        rw(leb_false(low_), way, within, ih);
         Refl()
     }
 
@@ -800,7 +800,7 @@ namespace Native {
         h: j < k,
         up: k <= x,
     ): within(j, way(Nat::le_bool(k, x), xs, [x, ..xs])) = within(j, [x, ..ys]) {
-        rw(leb_true(k, x, up), ih, within, not_later(x, j, by omega));
+        rw(leb_true(up), ih, within, not_later(x, j, by omega));
         Refl()
     }
 

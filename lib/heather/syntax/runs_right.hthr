@@ -80,7 +80,7 @@ namespace Automaton {
         rw(whole) in one;
         match Bool::or_true_iff.mp(one) {
             Inl(far) => {
-                have far := std::num::nat::le_of_leb(_, _, far);
+                have far := std::num::nat::le_of_leb(far);
                 false_elim(by omega)
             },
             Inr(right) => right,
@@ -114,7 +114,7 @@ namespace Automaton {
     ): table[(s.resize(64) << 6 | (k & 63).resize(64): u64)] = to {
         table_at(table, _, inside, {
             have lengths: ∀ row ∈ rows, row.len() = 64 :=
-                λ row there => std::num::nat::same_sound(_, _, List::all_iff.mp(each, row, there));
+                λ row there => std::num::nat::same_sound(List::all_iff.mp(each, row, there));
             rw(is, place_is(s, k, small));
             nth_flatten(rows, lengths, s.to_nat(), row, here, k.to_nat(), small).trans(leads)
         })
@@ -164,8 +164,8 @@ namespace Automaton {
                                         have ⟨three, listed⟩ := Bool::and_true_iff.mp(kind);
                                         have ⟨two, k_small⟩ := Bool::and_true_iff.mp(three);
                                         have ⟨ascii, c_small⟩ := Bool::and_true_iff.mp(two);
-                                        have c_small: c.to_nat() < 64 := std::num::nat::le_of_leb(_, _, c_small);
-                                        have k_small: k.to_nat() < 64 := std::num::nat::le_of_leb(_, _, k_small);
+                                        have c_small: c.to_nat() < 64 := std::num::nat::le_of_leb(c_small);
+                                        have k_small: k.to_nat() < 64 := std::num::nat::le_of_leb(k_small);
                                         have ⟨same_rule, all⟩ := Bool::and_true_iff.mp(row);
                                         have one :=
                                             List::all_iff.mp(all, (column: c, first: f, run_column: k), kind_among(run_kinds, c, f, k, listed));
@@ -196,7 +196,7 @@ namespace Automaton {
                                                     rw(step_goes, run_goes, begins, ends, run_ends);
                                                     ⟨Condition::yes(DecEq::decides, same_rule).symm, goes, λ some => match Bool::or_true_iff.mp(ascii) {
                                                         Inl(small) => {
-                                                            have small := std::num::nat::le_of_leb(_, _, small);
+                                                            have small := std::num::nat::le_of_leb(small);
                                                             by omega
                                                         },
                                                         Inr(last) => match Bool::or_true_iff.mp(only_ascii) {
@@ -249,15 +249,15 @@ namespace Automaton {
                         have ⟨three, no_format⟩ := Bool::and_true_iff.mp(goes);
                         have ⟨two, no_end⟩ := Bool::and_true_iff.mp(three);
                         have ⟨new, few⟩ := Bool::and_true_iff.mp(two);
-                        have few := std::num::nat::le_of_leb(_, _, few);
+                        have few := std::num::nat::le_of_leb(few);
                         rw(-same) in no_end;
                         rw(-same) in no_format;
                         Inr(Inr(⟨ascii(stops), few, Condition::yes(DecEq::decides, new), stays, Condition::yes(Condition::not(DecEq::decides), no_end), Condition::yes(Condition::not(DecEq::decides), no_format)⟩))
                     } else {
                         rw(Condition::skipped(stays)) in goes;
                         have ⟨many, is⟩ := Bool::and_true_iff.mp(goes);
-                        have many := std::num::nat::le_of_leb(_, _, many);
-                        have low := std::num::nat::le_of_leb(_, _, low);
+                        have many := std::num::nat::le_of_leb(many);
+                        have low := std::num::nat::le_of_leb(low);
                         Inr(Inl(⟨ascii(stops), low, many, Condition::yes(DecEq::decides, is)⟩))
                     }
                 },
@@ -395,11 +395,11 @@ namespace Automaton {
             List::all_iff.mp(quiet_with_nothing_open, rule.to_nat(), List::mem_range(256, rule.to_nat()).mpr(by omega));
         match Bool::or_true_iff.mp(one) {
             Inl(is) => {
-                have is: rule.to_nat() = 31 := std::num::nat::same_sound(_, _, is);
+                have is: rule.to_nat() = 31 := std::num::nat::same_sound(is);
                 false_elim(no_format(by omega))
             },
             Inr(empty) => {
-                have empty := std::num::nat::same_sound(_, _, empty);
+                have empty := std::num::nat::same_sound(empty);
                 match kind_at(rule.to_nat()).then_in([]) {
                     [] => Refl(),
                     [_, .._] => by ground(empty),
@@ -627,7 +627,7 @@ namespace Automaton {
     theorem first_is_few(byte: u8): first_table[byte] <= 66 {
         have ⟨state, there⟩ := nth_present(first, byte.to_nat(), by omega);
         have few: state.to_nat() <= 66 :=
-            std::num::nat::le_of_leb(_, _, List::all_iff.mp(firsts_are_few, state, nth_mem(there)));
+            std::num::nat::le_of_leb(List::all_iff.mp(firsts_are_few, state, nth_mem(there)));
         rw(table_at(first_table, byte.to_nat(), _, there));
         by omega
     }
@@ -636,9 +636,9 @@ namespace Automaton {
         have ⟨k, k_there⟩ := nth_present(run_column, byte.to_nat(), by omega);
         have ⟨row, row_there⟩ := nth_present(run_rows, 0, by omega);
         have low: k.to_nat() < 64 :=
-            std::num::nat::le_of_leb(_, _, List::all_iff.mp(run_columns_are_low, k, nth_mem(k_there)));
+            std::num::nat::le_of_leb(List::all_iff.mp(run_columns_are_low, k, nth_mem(k_there)));
         have long: row.len() = 64 :=
-            std::num::nat::same_sound(_, _, List::all_iff.mp(run_rows_have_64, row, nth_mem(row_there)));
+            std::num::nat::same_sound(List::all_iff.mp(run_rows_have_64, row, nth_mem(row_there)));
         have ⟨next, next_there⟩ := nth_present(row, k.to_nat(), by omega);
         have first: run_rows.take(1).get(0) = Some(row) := row_there;
         have zero :=

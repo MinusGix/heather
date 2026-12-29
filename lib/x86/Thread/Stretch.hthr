@@ -132,7 +132,7 @@ namespace Label {
     {
         match e {
             commit(entry, r) => match entry {
-                instruction => (r, (Refl(), Bool::not_true_split(_, h))),
+                instruction => (r, (Refl(), Bool::not_true_split(h))),
                 _ => impossible_ft(h),
             },
             _ => impossible_ft(h),
@@ -144,7 +144,7 @@ namespace Label {
             processor(k, e) => {
                 let ⟨same, event⟩ := Bool::and_true_split(h);
                 let it := leaves_event(event);
-                (it.fst, (map_eq(λ (k: Fin(n)) => Label::processor(k, e), _, _, same_fin(same)).trans(map_eq(Label::processor(j), _, _, it.snd.fst)), it.snd.snd))
+                (it.fst, (cong_fn(λ (k: Fin(n)) => Label::processor(k, e), same_fin(same)).trans(cong_fn(Label::processor(j), it.snd.fst)), it.snd.snd))
             },
             _ => impossible_ft(h),
         }
@@ -152,7 +152,7 @@ namespace Label {
 
     theorem leaves_so({ n: ℕ }, { j: Fin(n) }, { l: Label(n) }, h: LeavesUser(j, l)): leaves(j, l) {
         have user: ProcessorEvent::commit(EntryPoint::instruction, h.fst).leaves() :=
-            map_eq(Bool::not, _, _, h.snd.snd);
+            cong_fn(Bool::not, h.snd.snd);
         have same: beq(j, j) := std::num::nat::same_self(j.val);
         rw(h.snd.fst);
         rw(leaves, same);
@@ -295,7 +295,7 @@ namespace BetweenCalls {
             true => Inl(same_nat(_, _, is)),
             false => {
                 let ⟨still, no⟩ := Bool::and_true_split(h);
-                Inr(⟨still, Bool::not_true_split(_, no)⟩)
+                Inr(⟨still, Bool::not_true_split(no)⟩)
             },
         }
     }
@@ -324,9 +324,9 @@ namespace BetweenCalls {
         h: calm.still(s, t),
     ): calm.gone(t) = calm.gone(s) {
         match t {
-            0 => map_eq(calm.gone, _, _, same_nat(_, _, h)),
+            0 => cong_fn(calm.gone, same_nat(_, _, h)),
             t + 1 with (before) => match calm.still_before(h) {
-                Inl(is) => map_eq(calm.gone, _, _, is),
+                Inl(is) => cong_fn(calm.gone, is),
                 Inr(both) => {
                     have one: calm.gone(Succ(t)) = calm.gone(t) :=
                         eq_subst_l(λ (u: ℕ) => calm.gone(u) = calm.gone(t), (by omega: Succ(t) = t + 1), calm.kept(t, calm.calls_not(both.right)));
@@ -472,7 +472,7 @@ namespace BetweenCalls {
                     have before: x < w := done.snd.fst.snd;
                     let g := done.snd.snd.fst;
                     let ⟨there, completes⟩ := done.snd.snd.snd;
-                    (x, ((since, before), (g, (calm.in_stretch(calm.still_through(s, x, w, le_trans(_, _, _, after_s, since), le_of_lt(_, _, before), here), there), completes))))
+                    (x, ((since, before), (g, (calm.in_stretch(calm.still_through(s, x, w, le_trans(after_s, since), le_of_lt(before), here), there), completes))))
                 }))
             },
             fair = calm.fair,

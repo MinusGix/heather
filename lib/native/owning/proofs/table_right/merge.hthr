@@ -389,7 +389,7 @@ namespace Places::Short {
     theorem or_low(x, k: ℕ, a: Know, h: (Nat::le_bool(Succ(x), k) || is_apart(a)) = true): x < k ∨ a = Know::apart {
         match below_or_ge(x, k) {
             Inl(low) => Inl(low),
-            Inr(over) => Inr(is_apart_(a, or_right(_, _, leb_false(Succ(x), k, by omega), h))),
+            Inr(over) => Inr(is_apart_(a, or_right(_, _, leb_false(by omega), h))),
         }
     }
 
@@ -550,7 +550,7 @@ namespace Places::Short {
             let owners := and_parts_(_, _, low.fst);
             let a := and_parts_(_, _, low.snd);
             let two := and_parts_(_, _, a.fst);
-            go(le_of_leb(_, _, owners.fst), le_of_leb(_, _, owners.snd), there_here(_)(two.fst), there_here(_)(two.snd), not_not(_)(a.snd))
+            go(le_of_leb(owners.fst), le_of_leb(owners.snd), there_here(_)(two.fst), there_here(_)(two.snd), not_not(_)(a.snd))
         }
     }
 
@@ -664,7 +664,7 @@ namespace Places::Short {
 
     theorem is_that_reg(d: ℕ, x: Name): is_reg(d, x) → x = Name::reg(d) {
         match x {
-            reg(r) => λ h => { rw(same_sound(r, d, h)); Refl() },
+            reg(r) => λ h => { rw(same_sound(h)); Refl() },
             root(_) => λ h => impossible_ft(h),
         }
     }
@@ -745,7 +745,7 @@ namespace Places::Short {
                 let one := was(i, low, h);
                 let two := was(j, low2, l);
                 have sp: (two_owners(k, i, j) && (two_there(t, i, j) && ! pair_of(t, i, j).both)) = true := {
-                    rw(two_owners, two_there, leb_true(_, _, low), leb_true(_, _, low2), here_there(_, one.snd), here_there(_, two.snd), -E.old(i, j, one.fst, two.fst, h, l), b);
+                    rw(two_owners, two_there, leb_true(low), leb_true(low2), here_there(_, one.snd), here_there(_, two.snd), -E.old(i, j, one.fst, two.fst, h, l), b);
                     Refl()
                 };
                 split(i, j, sp)

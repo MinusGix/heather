@@ -136,13 +136,11 @@ namespace Native {
         parts: List<Part>, f: Routine, there: ℕ → A, other: A, c: Native::Code(f.ways, Table::of_list(f.params)),
         found: program_of(parts)(f) = Some(c),
     ): by_part(parts, f, there, other) = there(part_number(parts)(f)) {
-        map_eq(
+        cong_fn(
             λ (o: Option<Native::Code(f.ways, Table::of_list(f.params))>) => match o {
                 None => other,
                 Some(_) => there(part_number(parts)(f)),
             },
-            _,
-            _,
             found,
         )
     }
@@ -151,13 +149,11 @@ namespace Native {
         parts: List<Part>, f: Routine, there: ℕ → A, other: A,
         none: program_of(parts)(f) = None,
     ): by_part(parts, f, there, other) = other {
-        map_eq(
+        cong_fn(
             λ (o: Option<Native::Code(f.ways, Table::of_list(f.params))>) => match o {
                 None => other,
                 Some(_) => there(part_number(parts)(f)),
             },
-            _,
-            _,
             none,
         )
     }
@@ -176,7 +172,7 @@ namespace Native {
     theorem stranger_call<A>(
         c: Given, call: Given → A, entrance: Entrance → A, other: A,
     ): stranger(c.routine(), call, entrance, other) = call(c) {
-        map_eq(
+        cong_fn(
             λ (o: Option<Given>) => match o {
                 Some(c) => call(c),
                 None => match entrance_of(c.routine()) {
@@ -184,20 +180,16 @@ namespace Native {
                     None => other,
                 },
             },
-            _,
-            _,
             given_of_self(c),
         )
     }
 
     theorem not_given(f: Routine, none: native::given::Native::given(f) = None): given_of(f) = None {
-        map_eq(
+        cong_fn(
             λ (o: Option<Vals(f.params) → Option<Left(f.ways)>>) => match o {
                 None => None,
                 Some(_) => Given::named(f.name),
             },
-            _,
-            _,
             none,
         )
     }
@@ -209,7 +201,7 @@ namespace Native {
         is_: entrance_of(f) = Some(e),
         call: Given → A, entrance: Entrance → A, other: A,
     ): stranger(f, call, entrance, other) = entrance(e) {
-        map_eq(
+        cong_fn(
             λ (o: Option<Given>) => match o {
                 Some(c) => call(c),
                 None => match entrance_of(f) {
@@ -217,16 +209,12 @@ namespace Native {
                     None => other,
                 },
             },
-            _,
-            _,
             not_given(f, none),
-        ).trans(map_eq(
+        ).trans(cong_fn(
             λ (o: Option<Entrance>) => match o {
                 Some(e) => entrance(e),
                 None => other,
             },
-            _,
-            _,
             is_,
         ))
     }
@@ -471,7 +459,7 @@ namespace Native {
         match ms {
             [] => λ _ => [],
             [m, .._] with (rest) =>
-                λ at_ => routine_lines(Site::mk(at_, to), m.done, m.f.ways) ++ rest(at_ + built_size(m)),
+                λ at_ => routine_lines(Site::inline(at_, to), m.done, m.f.ways) ++ rest(at_ + built_size(m)),
         }
     }
 
@@ -577,7 +565,7 @@ namespace Native {
                     Inl(yes) =>
                         eq_subst_r(λ (e: Entrance) => entrance_ok(o, parts, e), same_entrance_is(x, e, yes), two.fst),
                     Inr(no) =>
-                        ih(two.snd, map_eq(λ (b: Bool) => b || has_entrance(e, es), _, _, no).symm.trans(in_)),
+                        ih(two.snd, cong_fn(λ (b: Bool) => b || has_entrance(e, es), no).symm.trans(in_)),
                 }
             },
         }

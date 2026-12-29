@@ -43,6 +43,12 @@ struct Image {
     parts: List<Part>,
 }
 
+// A part relocated uniformly by an ASLR load bias.
+fn Part::shifted(self: Part, bias: ℕ) → Part { Part::mk(self.start + bias, self.use, self.bytes) }
+
+// An image relocated uniformly by an ASLR load bias (static PIE).
+fn Image::shifted(self: Image, bias: ℕ) → Image { Image::mk(self.entry + bias, self.parts.map(λ p => p.shifted(bias))) }
+
 // The stack that Linux gives it. It starts at `low`, and RSP points `below` bytes further at first. What is above
 // that comes from Linux: the arguments and the environment.
 struct Stack {
@@ -112,7 +118,7 @@ theorem crossed({ a, b: ℕ }, h: a <= b, g: b < a): Empty { by omega }
 
 theorem from_start(a, i: ℕ): a <= a + i { by omega }
 
-theorem back(a, i: ℕ): (a + i) - a = i { map_eq(λ (n: ℕ) => n - a, _, _, add_comm(a, i)).trans(add_sub_cancel(i, a)) }
+theorem back(a, i: ℕ): (a + i) - a = i { cong_fn(λ (n: ℕ) => n - a, add_comm(a, i)).trans(add_sub_cancel(i, a)) }
 
 theorem before_end({ a, start, n: ℕ }, h: start <= a, g: a - start < n): a < start + n {
     have whole: start + (a - start) = a := le_add(start, a, h);
@@ -131,11 +137,11 @@ theorem get_opt_inside<A>(xs: List<A>, i: ℕ, x: A, h: xs.get_opt(i) = Some(x))
 
 theorem Parts::ends_low(parts: List<Part>, from: ℕ, h: Parts::ordered(parts, from)): from <= 0x8000_0000_0000 {
     match parts generalizing (from, h) {
-        [] => le_of_leb(_, _, h),
+        [] => le_of_leb(h),
         [p, .._] with (ih) => {
             let ⟨starts, more⟩ := Bool::and_true_split(h);
             have ends := ih(p.start + p.bytes.length(), more);
-            have starts := le_of_leb(_, _, starts);
+            have starts := le_of_leb(starts);
             through(starts, ends)
         },
     }
@@ -145,7 +151,7 @@ theorem Part::inside(p: Part, a: ℕ, b: Byte, h: p.at(a) = Some(b)): p.start <=
     rw(Part::at) in h;
     if from: ble(p.start, a) {
         rw(from) in h;
-        have from := le_of_leb(_, _, from);
+        have from := le_of_leb(from);
         ⟨from, before_end(from, get_opt_inside(p.bytes, a - p.start, b, h))⟩
     } else {
         rw(from) in h;
@@ -157,9 +163,9 @@ theorem Part::inside(p: Part, a: ℕ, b: Byte, h: p.at(a) = Some(b)): p.start <=
 theorem Part::byte_at(p: Part, i: ℕ): p.at(p.start + i) = p.bytes.get_opt(i) {
     rw(Part::at);
     if from: ble(p.start, p.start + i) {
-        map_eq(λ (i: ℕ) => p.bytes.get_opt(i), _, _, back(p.start, i))
+        cong_fn(λ (i: ℕ) => p.bytes.get_opt(i), back(p.start, i))
     } else {
-        impossible_tf(Eq::trans(leb_true(_, _, from_start(p.start, i)), from))
+        impossible_tf(Eq::trans(leb_true(from_start(p.start, i)), from))
     }
 }
 
@@ -172,12 +178,12 @@ theorem Parts::between(
         [] => false_elim(none_some(h)),
         [p, ..parts] with (ih) => {
             let ⟨starts, more⟩ := Bool::and_true_split(ordered);
-            have starts := le_of_leb(_, _, starts);
+            have starts := le_of_leb(starts);
             rw(Parts::at) in h;
             match here: p.at(a) {
                 Some(b) => {
                     let ⟨after, before⟩ := Part::inside(p, a, b, here);
-                    ⟨le_trans(_, _, _, starts, after), lt_of_lt_of_le(_, _, _, before, Parts::ends_low(parts, _, more))⟩
+                    ⟨le_trans(starts, after), lt_of_lt_of_le(before, Parts::ends_low(parts, _, more))⟩
                 },
                 None => {
                     let ⟨after, before⟩ := ih(p.start + p.bytes.length(), more, h);
@@ -229,7 +235,7 @@ theorem Parts::has(
 }
 
 theorem small_address({ a: ℕ }, h: a < 0x8000_0000_0000): Bits::toNat(bv(a, 64)) = a {
-    BitVec::to_nat_of_nat(64, a, lt_of_lt_of_le(_, _, _, h, le_of_leb(0x8000_0000_0000, 2 ^ 64, Refl())))
+    BitVec::to_nat_of_nat(64, a, lt_of_lt_of_le(h, le_of_leb(Refl())))
 }
 
 theorem before_top({ first, i, n, end: ℕ }, h: i < n, k: first + n <= end): first + i < end { by omega }
@@ -247,7 +253,7 @@ theorem Range::place(
     have inside: i < n := inside;
     have before: first + i < end := before_top(inside, to);
     have here: la.to_nat() = first + i :=
-        Eq::trans(map_eq(λ (a: Linear) => a.to_nat(), _, _, Eq::trans(Linear::reach(bv(first, 64), la), BitVec::of_nat_add(64, first, i).symm)), small_address(lt_of_lt_of_le(_, _, _, before, ends)));
+        Eq::trans(cong_fn(λ (a: Linear) => a.to_nat(), Eq::trans(Linear::reach(bv(first, 64), la), BitVec::of_nat_add(64, first, i).symm)), small_address(lt_of_lt_of_le(before, ends)));
     ⟨eq_subst_l(λ (a: ℕ) => first <= a, here, from_start(first, i)), eq_subst_l(λ (a: ℕ) => a < end, here, before)⟩
 }
 
@@ -262,8 +268,8 @@ theorem Image::byte_at(
     have here := Parts::has(image.parts, 0, ordered, p, one, i, b, h);
     let ⟨_, before⟩ := Parts::between(image.parts, 0, _, _, ordered, here);
     have sum: Bits::toNat(bv(p.start, 64) + bv(i, 64)) = p.start + i :=
-        Eq::trans(map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, BitVec::of_nat_add(64, p.start, i)), small_address(before));
-    map_eq(Parts::at(image.parts), _, _, sum).trans(here)
+        Eq::trans(cong_fn(λ (x: Bits(64)) => x.to_nat(), BitVec::of_nat_add(64, p.start, i)), small_address(before));
+    cong_fn(Parts::at(image.parts), sum).trans(here)
 }
 
 // The stack isn't where a part of the file is.
@@ -283,7 +289,7 @@ theorem Parts::before(
             let ⟨ends, more⟩ := Bool::and_true_split(all);
             rw(Parts::at) in h;
             match here: p.at(a) {
-                Some(b) => lt_of_lt_of_le(_, _, _, Part::inside(p, a, b, here).right, le_of_leb(_, _, ends)),
+                Some(b) => lt_of_lt_of_le(Part::inside(p, a, b, here).right, le_of_leb(ends)),
                 None => ih(more, h),
             }
         },
@@ -315,7 +321,7 @@ theorem Image::apart(image: Image, stack: Stack, ends: image.ends_by(stack.low))
         match here: image.at(la) {
             None => Refl(),
             Some(x) =>
-                false_elim(crossed(le_of_leb(_, _, after), Parts::before(image.parts, stack.low, _, x, ends, here))),
+                false_elim(crossed(le_of_leb(after), Parts::before(image.parts, stack.low, _, x, ends, here))),
         }
     }
 }
@@ -336,7 +342,7 @@ theorem Stack::covers_low(
     h: stack.covers(la),
 ): la.to_nat() < (2 ^ 47) {
     let ⟨_, before⟩ := Bool::and_true_split(h);
-    lt_of_lt_of_le(_, _, _, le_of_leb(_, _, before), ends)
+    lt_of_lt_of_le(le_of_leb(before), ends)
 }
 
 // The rights of a program are as `Rights::Sound` wants them, because of what they are.
@@ -389,8 +395,8 @@ theorem Rights::holds(
         [] => (),
         [b, ..bytes] with (ih) => {
             have first: own.code(la) = Some(b) :=
-                Eq::trans(map_eq(own.code, _, _, Linear::plus_zero(la)), h(0, b, Refl()));
-            (first, ih(la + bv(1, 64), λ i c is => map_eq(own.code, _, _, Linear::step(la, i)).trans(h(Succ(i), c, is))))
+                Eq::trans(cong_fn(own.code, Linear::plus_zero(la)), h(0, b, Refl()));
+            (first, ih(la + bv(1, 64), λ i c is => cong_fn(own.code, Linear::step(la, i)).trans(h(Succ(i), c, is))))
         },
     }
 }
@@ -488,4 +494,126 @@ theorem Code::placed_in(
             (both.fst, ih(la + bv(l.size(), 64), both.snd))
         },
     }
+}
+
+// # Shifted images (static PIE relocation bias)
+
+theorem Part::shifted_zero(p: Part): p.shifted(0) = p {
+    match p {
+        Part::mk(start, use, bytes) => cong_fn(λ (n: ℕ) => Part::mk(n, use, bytes), by omega),
+    }
+}
+
+theorem Parts::shifted_zero(parts: List<Part>): parts.map(λ p => p.shifted(0)) = parts {
+    match parts {
+        [] => Refl(),
+        [p, .._] with (ih) => cong_args(Cons<Part>, Part::shifted_zero(p), ih),
+    }
+}
+
+theorem Image::shifted_zero(image: Image): image.shifted(0) = image {
+    match image {
+        Image::mk(entry, parts) => cong_args(Image::mk, by omega, Parts::shifted_zero(parts)),
+    }
+}
+
+theorem Part::shifted_at(p: Part, bias, a: ℕ): p.shifted(bias).at(a + bias) = p.at(a) {
+    rw(Part::shifted, Part::at);
+    if h: ble(p.start, a) {
+        have le_orig: p.start <= a := le_of_leb(h);
+        have h_sh: ble(p.start + bias, a + bias) = true := leb_true(by omega);
+        have sub_eq: (a + bias) - (p.start + bias) = a - p.start := by omega;
+        rw(h_sh, sub_eq);
+        Refl()
+    } else {
+        have gt_orig: a < p.start := match lt_or_ge(a, p.start) {
+            Inl(lt) => lt,
+            Inr(ge) => false_elim(impossible_tf(Eq::trans(leb_true(ge), h))),
+        };
+        have h_sh: ble(p.start + bias, a + bias) = false := leb_false(by omega);
+        rw(h_sh);
+        Refl()
+    }
+}
+
+theorem Parts::shifted_at(parts: List<Part>, bias, a: ℕ):
+    Parts::at(parts.map(λ p => p.shifted(bias)), a + bias) = Parts::at(parts, a)
+{
+    match parts {
+        [] => Refl(),
+        [p, .._] with (ih) => {
+            rw(List::map, Parts::at, Part::shifted_at(p, bias, a));
+            match p.at(a) {
+                Some(_) => Refl(),
+                None => ih,
+            }
+        },
+    }
+}
+
+theorem Parts::ordered_mono(
+    parts: List<Part>, a, b: ℕ,
+    le: a <= b,
+    h: Parts::ordered(parts, b),
+): Parts::ordered(parts, a) {
+    match parts generalizing (a, b, le, h) {
+        [] => {
+            have hb: b <= 0x8000_0000_0000 := le_of_leb(h);
+            leb_true(by omega)
+        },
+        [p, .._] => {
+            let ⟨starts, more⟩ := Bool::and_true_split(h);
+            have hb: b <= p.start := le_of_leb(starts);
+            both_true(leb_true(by omega), more)
+        },
+    }
+}
+
+theorem Parts::shifted_ordered_of(
+    parts: List<Part>, from, limit, bias: ℕ, ordered: Parts::ordered(parts, from),
+    low: from <= limit,
+    ends: parts.all(λ p => ble(p.start + p.bytes.length(), limit)),
+    fits: limit + bias <= 0x8000_0000_0000,
+): Parts::ordered(parts.map(λ p => p.shifted(bias)), from + bias) {
+    match parts generalizing (from, ordered, low, ends) {
+        [] => leb_true(by omega),
+        [p, ..rest] with (ih) => {
+            let ⟨starts, more_ord⟩ := Bool::and_true_split(ordered);
+            let ⟨p_end, more_ends⟩ := Bool::and_true_split(ends);
+            have h_starts: from <= p.start := le_of_leb(starts);
+            have h_end: p.start + p.bytes.length() <= limit := le_of_leb(p_end);
+            have next_ord := ih(p.start + p.bytes.length(), more_ord, h_end, more_ends);
+            have sum_eq: (p.start + p.bytes.length()) + bias = (p.start + bias) + p.bytes.length() := by omega;
+            both_true(leb_true(by omega), eq_subst_l(λ (k: ℕ) => Parts::ordered(rest.map(λ q => q.shifted(bias)), k), sum_eq, next_ord))
+        },
+    }
+}
+
+theorem Image::shifted_ordered_of(
+    image: Image, limit, bias: ℕ, ordered: image.ordered(),
+    ends: image.ends_by(limit),
+    fits: limit + bias <= 0x8000_0000_0000,
+): image.shifted(bias).ordered() {
+    Parts::ordered_mono(image.parts.map(λ p => p.shifted(bias)), 0, 0 + bias, by omega, Parts::shifted_ordered_of(image.parts, 0, limit, bias, ordered, by omega, ends, fits))
+}
+
+theorem Parts::shifted_ends_by(
+    parts: List<Part>, limit, bias: ℕ,
+    ends: parts.all(λ p => ble(p.start + p.bytes.length(), limit)),
+): parts.map(λ p => p.shifted(bias)).all(λ p => ble(p.start + p.bytes.length(), limit + bias)) {
+    match parts generalizing (ends) {
+        [] => Refl(),
+        [p, .._] with (ih) => {
+            let ⟨p_end, more⟩ := Bool::and_true_split(ends);
+            have h_end: p.start + p.bytes.length() <= limit := le_of_leb(p_end);
+            both_true(leb_true(by omega), ih(more))
+        },
+    }
+}
+
+theorem Image::shifted_ends_by(
+    image: Image, limit, bias: ℕ,
+    ends: image.ends_by(limit),
+): image.shifted(bias).ends_by(limit + bias) {
+    Parts::shifted_ends_by(image.parts, limit, bias, ends)
 }

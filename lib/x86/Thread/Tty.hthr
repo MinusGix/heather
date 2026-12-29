@@ -99,7 +99,7 @@ namespace Tty {
                 let n := n.to_nat();
                 have length: a.text(n).len() = n := SendAll::len_is(a.text(n)).trans(Linux::firsts_length(a.bytes, n));
                 rw(In::given);
-                if few: n <= In::room { le_trans(_, _, _, le_of_same(length), few) } else { () }
+                if few: n <= In::room { le_trans(le_of_same(length), few) } else { () }
             },
             Answer::interrupted => (),
             Answer::failed(_) => (),

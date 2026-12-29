@@ -130,7 +130,7 @@ namespace Native {
                 },
                 l + 1 => match r generalizing (h) {
                     Inl(_) => match h {},
-                    Inr(r') => map_eq(λ (j: ℕ) => Succ(j), _, _, ih(r', l, o, h)),
+                    Inr(r') => cong_fn(λ (j: ℕ) => Succ(j), ih(r', l, o, h)),
                 },
             },
         }
@@ -328,7 +328,7 @@ namespace Native {
     ): WorldWrote(may, only_below(next, ws), a, b) {
         WorldWrote::mk(
             λ k out => {
-                rw(below_out(next, k.area(), ws, lt_of_lt_of_le(_, _, _, lent_area(k), all))) in out;
+                rw(below_out(next, k.area(), ws, lt_of_lt_of_le(lent_area(k), all))) in out;
                 h.things(k, out)
             },
             h.outside,
@@ -648,7 +648,7 @@ namespace Native {
         old: ThingOld(now, d),
     ): ThingOld(now', d) {
         match d {
-            thing(k, _) => le_trans(_, _, _, old, later(k.area())),
+            thing(k, _) => le_trans(old, later(k.area())),
             _ => (),
         }
     }
@@ -676,7 +676,7 @@ namespace Native {
                 before(under) =>
                     eq_subst_r(λ (o: Option<Desc>) => ThingOld(now, or_gone(o)), Table::get_older(ds, d, k, under).symm.trans(p), before(k)),
                 last(at_end) =>
-                    eq_subst_r(λ (d: Desc) => ThingOld(now, d), Option::some_inj(Eq::trans(map_eq(λ (k: ℕ) => ds.push(d).get(k), _, _, at_end).trans(Table::get_newest(ds, d)), p)), old),
+                    eq_subst_r(λ (d: Desc) => ThingOld(now, d), Option::some_inj(Eq::trans(cong_fn(λ (k: ℕ) => ds.push(d).get(k), at_end).trans(Table::get_newest(ds, d)), p)), old),
             },
         };
         by_(_, Refl())
@@ -691,14 +691,14 @@ namespace Native {
     ): WorldRel(ts.push(t), ds.push(d), now, push(e, v), o) {
         let sizes: ds.size = e.vals.size := Eq::trans(h.size, env_size(e));
         WorldRel::mk(
-            map_eq(λ (n: ℕ) => n + 1, _, _, h.size),
+            cong_fn(λ (n: ℕ) => n + 1, h.size),
             λ k w p => match split(k, e.vals.size, Table::get_below(e.vals.push(Value::mk(t, v)), k, w, p)) {
                 before(lt) =>
                     eq_subst_l(λ (q: Option<Desc>) => WorldShows(w.ty)(w.val)(fresh_desc(now, or_gone(q)))(o), Table::get_older(ds, d, k, eq_subst_l(λ (n: ℕ) => k < n, sizes, lt)), h.shows(k, w, Table::get_older(e.vals, Value::mk(t, v), k, lt).symm.trans(p))),
                 last(at_end) => {
                     let is_ :=
                         Option::some_inj(Table::get_newest(e.vals, Value::mk(t, v)).symm.trans(eq_subst_r(λ (k: ℕ) => e.vals.push(Value::mk(t, v)).get(k) = Some(w), at_end, p)));
-                    eq_subst_r(λ (w: Value) => WorldShows(w.ty)(w.val)(desc_at(ds.push(d), now, k))(o), is_, eq_subst_l(λ (q: Option<Desc>) => WorldShows(t)(v)(fresh_desc(now, or_gone(q)))(o), Eq::trans(map_eq(λ (k: ℕ) => ds.push(d).get(k), _, _, Eq::trans(at_end, sizes)), Table::get_newest(ds, d)), world_shown_fresh(t, v, d, now, o, new)))
+                    eq_subst_r(λ (w: Value) => WorldShows(w.ty)(w.val)(desc_at(ds.push(d), now, k))(o), is_, eq_subst_l(λ (q: Option<Desc>) => WorldShows(t)(v)(fresh_desc(now, or_gone(q)))(o), Eq::trans(cong_fn(λ (k: ℕ) => ds.push(d).get(k), Eq::trans(at_end, sizes)), Table::get_newest(ds, d)), world_shown_fresh(t, v, d, now, o, new)))
                 },
             },
             λ k => thing_old_pushed(now, ds, d, old, h.older, k),
@@ -933,7 +933,7 @@ namespace Native {
             logic(_) => ((), ()),
             invert => {
                 have inv: ((d: Desc) → WorldShows(Ty::bit)(v.fst)(d)(e_o) → WorldShows(Ty::bit)(v.fst.not())(invert_desc(d))(e_o) × ThingOld(now, invert_desc(d))) := λ d h0 => match d generalizing (h0) {
-                    known(_) => (map_eq(Bool::not, _, _, h0), ()),
+                    known(_) => (cong_fn(Bool::not, h0), ()),
                     _ => ((), ()),
                 };
                 inv(at_(0), h.fst)
@@ -1008,11 +1008,11 @@ namespace Native {
                 let b := both_true(_, _, ok);
                 match eq_: Nat::eq_bool(i, k.area()) {
                     true => {
-                        have eq_i: i = k.area() := same_sound(i, k.area(), eq_);
+                        have eq_i: i = k.area() := same_sound(eq_);
                         have at_i: nth_place(numbered(areas))(i) = k.area() :=
-                            map_eq(nth_place(numbered(areas)), _, _, eq_i).trans(lent_numbered(k, areas));
+                            cong_fn(nth_place(numbered(areas)), eq_i).trans(lent_numbered(k, areas));
                         have low_k: Nat::le_bool(few, k.area()) = false :=
-                            leb_false(few, k.area(), lt_of_lt_of_le(_, _, _, lent_area(k), all));
+                            leb_false(lt_of_lt_of_le(lent_area(k), all));
                         have ok_k: may_through(few, may, names, k.area()) :=
                             eq_subst_r(λ (j: ℕ) => may_through(few, may, names, j), at_i, b.fst);
                         have head_ok: way(Nat::le_bool(few, k.area()), true, may(k.area())) :=
@@ -1038,9 +1038,9 @@ namespace Native {
                     neither(_, _, within_append(k.area(), contacts(names, nth_place(numbered(areas))(i)), all_contacts(names, numbered(areas), rest)).symm.trans(out));
                 match eq_: Nat::eq_bool(i, k.area()) {
                     true => {
-                        have eq_i: i = k.area() := same_sound(i, k.area(), eq_);
+                        have eq_i: i = k.area() := same_sound(eq_);
                         have at_i: nth_place(numbered(areas))(i) = k.area() :=
-                            map_eq(nth_place(numbered(areas)), _, _, eq_i).trans(lent_numbered(k, areas));
+                            cong_fn(nth_place(numbered(areas)), eq_i).trans(lent_numbered(k, areas));
                         have head: within(k.area(), contacts(names, k.area())) = false :=
                             eq_subst_r(λ (j: ℕ) => within(k.area(), contacts(names, j)) = false, at_i, two.fst);
                         rw(contacts, within, same_self(k.area())) in head;
@@ -1321,7 +1321,7 @@ namespace Native {
                 let b := good_two(a, if_seen(x, mark, _), ok.ok, ok.fits);
                 let wrote := only_below(k, areas_in(mark));
                 let later := bump_all(now, wrote);
-                let all_k := le_trans(_, _, _, all_few, first);
+                let all_k := le_trans(all_few, first);
                 match g {
                     ⟨y, gy⟩ => match one(ahead, m, k, names, ds, now, with_way(Way::mk(n, k, to), ways), e, y, o, b.fst, first, h, gy.fst) {
                         ⟨p1, r1⟩ => match r1 {
@@ -1334,7 +1334,7 @@ namespace Native {
                                         let h' :=
                                             world_rel_params(later, p1, us)(ts, ds, n, own_areas(us)(k), e, v, world_rel_later(h, later, wrote, bump_all_newer(now, wrote), p1, w1_below), pair1.fst);
                                         let res2 :=
-                                            world_seen_right(x, mark, w1, _, b.snd, λ fine => two(ahead, m, next, to, push_params(us, later)(ds, n, own_areas(us)(k)), later, ways, push_vals(us)(ts, e, v), r, p1, fine, le_trans(_, _, _, first, more_k), h', gy.snd));
+                                            world_seen_right(x, mark, w1, _, b.snd, λ fine => two(ahead, m, next, to, push_params(us, later)(ds, n, own_areas(us)(k)), later, ways, push_vals(us)(ts, e, v), r, p1, fine, le_trans(first, more_k), h', gy.snd));
                                         ⟨res2.witness, res2.proof.witness, (res2.proof.proof.fst, world_wrote_second(marks_out(a.wrote))(_, _, world_wrote_through(mark, w1, marks_below(k, _), _, world_wrote_inner(k, all_k, _)(_, res2.proof.proof.snd))))⟩
                                     },
                                     Inr(_) => match pair1.fst {},
@@ -1364,11 +1364,11 @@ namespace Native {
                 let to := names_with(names, k, look.fst);
                 let wrote := only_below(k, wrote_of(exit_to(look.snd)(0)));
                 let later := bump_all(now, wrote);
-                let all_k := le_trans(_, _, _, all_few, first);
+                let all_k := le_trans(all_few, first);
                 let vw :=
                     world_send_vals(us)(read(us, e)(begin_), at_, n, m, o, world_args_shown(h, us)(begin_), b.fst);
                 let res :=
-                    goes_world_rounds(k, all_k, ds, now, n, wrote, _, all_within_right(_, _, t.snd), e, o, h, _, λ v x u h_u q => again_(ahead_in(ts.size, body), m, next, to, push_params(us, later)(ds, n, own_), later, with_way(Way::mk(n, k, to), ways), push_vals(us)(ts, e, v), x, u, Good::mk(b.snd, d.snd), le_trans(_, _, _, first, more_k), h_u, q), read(us, e)(begin_), r, g)(o, world_wrote_none(may, wrote, o), vw);
+                    goes_world_rounds(k, all_k, ds, now, n, wrote, _, all_within_right(_, _, t.snd), e, o, h, _, λ v x u h_u q => again_(ahead_in(ts.size, body), m, next, to, push_params(us, later)(ds, n, own_), later, with_way(Way::mk(n, k, to), ways), push_vals(us)(ts, e, v), x, u, Good::mk(b.snd, d.snd), le_trans(first, more_k), h_u, q), read(us, e)(begin_), r, g)(o, world_wrote_none(may, wrote, o), vw);
                 ⟨res.witness, res.proof.snd⟩
             },
             call(outs, ts, callee, xs, ls) => λ ahead n k names ds now ways e r o ok first h g => {

@@ -29,15 +29,16 @@ namespace NumericText {
         have different := ne_of_same(c, 48, nz);
         match h: Nat::le_bool(48, c) {
             true => {
-                have low := le_of_leb(48, c, h);
+                have low: 48 <= c := le_of_leb(h);
                 have higher: 49 <= c := by omega;
-                have next: Nat::le_bool(49, c) = true := leb_true(49, c, higher);
+                have next: Nat::le_bool(49, c) = true := leb_true(higher);
                 rw(next);
                 Refl()
             },
             false => {
-                have low := not_le_of_leb(48, c, h);
-                have next := leb_false(49, c, by omega);
+                have low: ¬(48 <= c) := not_le_of_leb(h);
+                have below: c < 49 := by omega;
+                have next := leb_false(below);
                 rw(next);
                 Refl()
             },
@@ -49,19 +50,19 @@ namespace NumericText {
         match 55296 <= c.value && c.value <= 57343 {
             true => Refl(),
             false => match h: Nat::eq_bool(c.value, 43) {
-                true => { rw(same_sound(c.value, 43, h)); Refl() },
+                true => { rw(same_sound(h)); Refl() },
                 false => match h: Nat::eq_bool(c.value, 45) {
-                    true => { rw(same_sound(c.value, 45, h)); Refl() },
+                    true => { rw(same_sound(h)); Refl() },
                     false => match h: Nat::eq_bool(c.value, 46) {
-                        true => { rw(same_sound(c.value, 46, h)); Refl() },
+                        true => { rw(same_sound(h)); Refl() },
                         false => match h: Nat::eq_bool(c.value, 48) {
-                            true => { rw(same_sound(c.value, 48, h)); Refl() },
+                            true => { rw(same_sound(h)); Refl() },
                             false => {
                                 rw(digit_test(c.value, h));
                                 match 49 <= c.value && c.value <= 57 {
                                     true => Refl(),
                                     false => match h: Nat::eq_bool(c.value, 73) {
-                                        true => { rw(same_sound(c.value, 73, h)); Refl() },
+                                        true => { rw(same_sound(h)); Refl() },
                                         false => match white(c.value) {
                                             _ => Refl(),
                                         },

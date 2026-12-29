@@ -166,7 +166,7 @@ theorem full_so(
 
 theorem twenty_one: BitVec::of_nat<64>(21).to_nat() = 21 { by omega }
 
-theorem large_word: 86017 <= 2 ^ 64 { le_of_leb(_, _, Refl()) }
+theorem large_word: 86017 <= 2 ^ 64 { le_of_leb(Refl()) }
 
 theorem not_so_large({ x, all: ℕ }, p: all <= 21 * x, large: 86017 <= all, small: x <= 4096): Empty { by omega }
 

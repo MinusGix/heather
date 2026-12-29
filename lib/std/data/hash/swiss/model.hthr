@@ -638,7 +638,7 @@ namespace Commit {
         let code_v := if b = 128 { if 1 < e { 2 } else { 3 } } else { 1 };
         let f := code(n, e, b, room);
         have bound: i < Slot::eight_times(c.len()) := { rw(Slot::eight_times); by omega };
-        have not3: ¬(code_v = 3) := decide_bit_false(Nat::eq_decide, f.writes);
+        have not3: ¬(code_v = 3) := Decide::bit_false(Nat::eq_decide, f.writes);
         rw(fresh_write, Condition::taken(bound), Condition::skipped(not3));
         CommitInsertSpec::mk(
             SwissTable::insert_fresh_valid(m, p, laws, c, s, n, e, k, a, g, l, code_v, v, no, h, q, av, path, f),

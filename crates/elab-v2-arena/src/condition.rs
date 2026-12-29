@@ -90,7 +90,7 @@ impl Module {
             "Decide", "Decide::bool_dec", "Decide::eq_dec",
             "Bool::IsTrue", "Bool::not", "Bool::and", "Bool::or", "Bool::is_true_of_eq",
             "impossible_ft", "impossible_tf", "eq_true_of_is_true", "eq_false_of_not_is_true",
-            "decide_bit_true", "decide_bit_false", "decide_bit_of", "decide_bit_of_not",
+            "Decide::bit_true", "Decide::bit_false", "Decide::bit_of", "Decide::bit_of_not",
             "Bool::and_true_split", "Bool::and_true_of", "Bool::and_false_split",
             "Bool::or_true_split", "Bool::or_false_split", "Bool::or_false_of",
             "Bool::not_true_split", "Bool::not_false_split", "Bool::eq_false_of_not_true",
@@ -1217,34 +1217,48 @@ impl Elab<'_, '_> {
     /// With a `change`, what comes after the new term still has its type.
     #[allow(clippy::type_complexity)]
     pub(super) fn replaced(&mut self, x: E, old: E, change: Option<Change>, with: &mut dyn FnMut(&mut Self, E, Option<E>) -> Result<E>, d: usize) -> Result<E> {
+        self.replaced_in(x, old, change, with, &mut HashMap::default(), d)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn replaced_in(&mut self, x: E, old: E, change: Option<Change>, with: &mut dyn FnMut(&mut Self, E, Option<E>) -> Result<E>, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
         self.a.tick(d)?;
         let node = self.a.get(x);
-        let node = match node {
-            Lam(..) | Pi(..) | Sigma(..) => return Ok(x),
+        let y = match node {
+            Lam(..) | Pi(..) | Sigma(..) => x,
             App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.same_scrutinee(b, old, d)? =>
-                return with(self, f, Some(change.map_or(refl, |c| c.same))),
-            App(f, b) if self.splits_on(f) && self.same_scrutinee(b, old, d)? => return with(self, f, None),
-            App(f, a) => {
-                let f2 = self.replaced(f, old, change, with, d + 1)?;
-                let mut a2 = self.replaced(a, old, change, with, d + 1)?;
-                if let Some(change) = change && f2 != f && (a2 == a || matches!(self.a.get(a2), Refl(..))) {
-                    a2 = self.along_with([f, f2], [a, a2], old, change, d + 1)?;
-                }
-                App(f2, a2)
-            }
-            node => node.map(|child, _| self.replaced(child, old, change, with, d + 1))?,
-        };
-        Ok(match node {
-            Fst(p) if let Pair(_, a, _) = self.a.get(p) => a,
-            Snd(p) if let Pair(_, _, b) = self.a.get(p) => b,
+                with(self, f, Some(change.map_or(refl, |c| c.same)))?,
+            App(f, b) if self.splits_on(f) && self.same_scrutinee(b, old, d)? => with(self, f, None)?,
             node => {
-                let y = self.a.put(node)?;
-                if y == x { return Ok(x) }
-                if let App(f, _) = node && matches!(self.a.get(f), Lam(..)) { return self.a.beta(y) }
-                let part = matches!(node, App(..)) && matches!(self.a.head_of(y), Global(id, _) if self.module.observations.contains_key(&id));
-                if part { self.a.plain_step(self.module, y, d)?.unwrap_or(y) } else { y }
+                let node = match node {
+                    App(f, a) => {
+                        let f2 = self.replaced_in(f, old, change, with, memo, d + 1)?;
+                        let mut a2 = self.replaced_in(a, old, change, with, memo, d + 1)?;
+                        if let Some(change) = change && f2 != f && (a2 == a || matches!(self.a.get(a2), Refl(..))) {
+                            a2 = self.along_with([f, f2], [a, a2], old, change, d + 1)?;
+                        }
+                        App(f2, a2)
+                    }
+                    node => node.map(|child, _| self.replaced_in(child, old, change, with, memo, d + 1))?,
+                };
+                match node {
+                    Fst(p) if let Pair(_, a, _) = self.a.get(p) => a,
+                    Snd(p) if let Pair(_, _, b) = self.a.get(p) => b,
+                    node => {
+                        let y = self.a.put(node)?;
+                        if y == x { x }
+                        else if let App(f, _) = node && matches!(self.a.get(f), Lam(..)) { self.a.beta(y)? }
+                        else {
+                            let part = matches!(node, App(..)) && matches!(self.a.head_of(y), Global(id, _) if self.module.observations.contains_key(&id));
+                            if part { self.a.plain_step(self.module, y, d)?.unwrap_or(y) } else { y }
+                        }
+                    }
+                }
             }
-        })
+        };
+        memo.insert(x, y);
+        Ok(y)
     }
 
     /// The eliminator on the new value, with the equation if its arms take one.

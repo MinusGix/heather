@@ -46,7 +46,7 @@ theorem wrap_le(m, n: ℕ): wrap(m, n) <= n {
 }
 
 theorem increment_exact(m, x: ℕ, h: Succ(x) < m): increment(m, x) = Succ(x) {
-    cong_fn(λ (b: Bool) => Bool::select(b, 0, Succ(x)), Bool::eq_false_of_not_true(Nat::eq_bool(Succ(x), m), λ (e: Nat::eq_bool(Succ(x), m)) => below_distinct(Succ(x), m, h, same_sound(Succ(x), m, e))))
+    cong_fn(λ (b: Bool) => Bool::select(b, 0, Succ(x)), Bool::eq_false_of_not_true(λ (e: Nat::eq_bool(Succ(x), m)) => below_distinct(Succ(x), m, h, same_sound(e))))
 }
 
 theorem wrap_exact(m, n: ℕ): n < m → wrap(m, n) = n {
@@ -100,10 +100,10 @@ theorem len_eq_put_at<A>(
 
 theorem written<A>(xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥): xs.replace(i, v).get(i) = Some(v) {
     match xs generalizing (i, h) {
-        [] => false_elim(UnsquashEmpty(squash_map(h, below_empty(i)))),
+        [] => false_elim(UnsquashEmpty(Squash::map(h, below_empty(i)))),
         [x, ..t] with (ih) => match i {
             0 => Refl(),
-            j + 1 => ih(j, squash_map(h, below_tail(j, t.len()))),
+            j + 1 => ih(j, Squash::map(h, below_tail(j, t.len()))),
         },
     }
 }
@@ -143,11 +143,11 @@ struct Element<A>(xs: List<A>, i: ℕ) {
 
 fn read_index<A>(xs: List<A>, i: ℕ, h: ∥i < xs.len()∥) → Element<A>(xs, i) {
     match xs generalizing (i, h) {
-        [] => false_elim(UnsquashEmpty(squash_map(h, below_empty(i)))),
+        [] => false_elim(UnsquashEmpty(Squash::map(h, below_empty(i)))),
         [x, ..t] with (ih) => match i {
             0 => Element::mk(x, Refl()),
             j + 1 => {
-                have low: ∥j < t.len()∥ := squash_map(h, below_tail(j, t.len()));
+                have low: ∥j < t.len()∥ := Squash::map(h, below_tail(j, t.len()));
                 Element::mk(ih(j, low).val, ih(j, low).found)
             },
         },
@@ -157,11 +157,11 @@ fn read_index<A>(xs: List<A>, i: ℕ, h: ∥i < xs.len()∥) → Element<A>(xs, 
 fn at<A>(xs: List<A>, i: ℕ, h: ∥i < xs.len()∥) → A { read_index(xs, i, h).val }
 
 // `xs[i]` and `xs[i] := v`, for a number or a word `i`.
-inst fn List::index<A: Sort, I: Sort>(inst p: Operator::Position<I>) → Operator::Index<List<A>, I, A> {
+inst fn List::index<A, I: Sort>(inst p: Operator::Position<I>) → Operator::Index<List<A>, I, A> {
     Operator::Index::mk(λ xs i => p.position(i) < xs.len(), λ xs i h => at(xs, p.position(i), h))
 }
 
-inst fn List::store<A: Sort, I: Sort>(inst p: Operator::Position<I>) → Operator::Store<List<A>, I, A> {
+inst fn List::store<A, I: Sort>(inst p: Operator::Position<I>) → Operator::Store<List<A>, I, A> {
     Operator::Store::mk(λ xs i => p.position(i) < xs.len(), λ xs i v h => put_at(xs, p.position(i), v, h))
 }
 

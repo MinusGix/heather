@@ -107,7 +107,7 @@ theorem unique_factorization(
 ): Perm(ℕ, xs, ys) {
     match xs {
         [] => match ys {
-            [] => perm_refl([]),
+            [] => Perm::refl([]),
             [q, ..rest] => {
                 have prime: Prime(q) := right(q, mem_head(q, rest));
                 have large: 2 <= q := prime.large;
@@ -124,8 +124,8 @@ theorem unique_factorization(
             };
             have ⟨q, hq⟩ := prime.divides_product(ys, divides);
             have here: Mem(p, ys) := { rw(prime.same_of_divides(right(q, hq.left), hq.right)); hq.left };
-            have ⟨others, picked⟩ := picks_of_mem(p, ys, here);
-            have order: Perm(ℕ, [p, ..others], ys) := perm_of_picks(p, ys, others, picked);
+            have ⟨others, picked⟩ := Picks::of_mem(p, ys, here);
+            have order: Perm(ℕ, [p, ..others], ys) := Perm::of_picks(p, ys, others, picked);
             have parts: p * rest.prod(λ x => x) = p * others.prod(λ x => x) := calc {
                 p * rest.prod(λ x => x) = ys.prod(λ x => x) := same,
                 _ = [p, ..others].prod(λ x => x) := by rw(List::prod_perm(order, λ x => x)),
@@ -133,9 +133,9 @@ theorem unique_factorization(
             };
             have tail: Perm(ℕ, rest, others) :=
                 unique_factorization(rest, others, ?l, ?r, Nat::mul_cancel(prime.pos, parts));
-            perm_trans(_, _, _, perm_cons(p, rest, others, tail), order);
+            Perm::trans(_, _, _, Perm::cons(p, rest, others, tail), order);
             ?l := λ q h => left(q, mem_cons(q, p, rest, h));
-            ?r := λ q h => right(q, picks_mem_rest(p, q, ys, others, picked, h));
+            ?r := λ q h => right(q, Picks::mem_rest(p, q, ys, others, picked, h));
         },
     }
 }

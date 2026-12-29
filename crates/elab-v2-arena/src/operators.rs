@@ -117,8 +117,15 @@ impl Elab<'_, '_> {
     }
 
     fn instance_in_from(&mut self, home: &str, class: &str, args: &[E]) -> Result<Option<(E, E, Vec<u32>)>> {
+        self.instance_in_from_levels(home, class, None, args)
+    }
+
+    fn instance_in_from_levels(&mut self, home: &str, class: &str, levels: Option<u32>, args: &[E]) -> Result<Option<(E, E, Vec<u32>)>> {
         let Some(id) = self.module.library(home, &format!("Operator::{class}")) else { return Ok(None) };
-        let ls = self.a.levels.fresh_args(self.module.arity(id))?;
+        let ls = match levels {
+            Some(ls) if self.a.levels.args(ls).len() == self.module.arity(id) as usize => ls,
+            _ => self.a.levels.fresh_args(self.module.arity(id))?,
+        };
         let head = self.a.put(Global(id, ls))?;
         let goal = self.a.apply(head, args)?;
         // A type can have an instance in it that is still to be found, such as
@@ -519,23 +526,42 @@ impl Elab<'_, '_> {
     fn access(&mut self, class: &str, names: [&str; 2], xs: (E, E), at: Index, i: Index, d: usize) -> Result<(Access, E)> {
         if !self.pending.is_empty() { self.resolve_known()?; }
         let (i, index) = if self.only_numbers(i) { (self.check(i, E::NAT, d)?, E::NAT) } else { self.infer(i, d)? };
-        let sort = self.a.put(Sort(0))?;
+        let level = self.a.levels.fresh(None)?;
+        let sort = self.a.put(Sort(level))?;
         let item = self.implicit(sort)?;
         let (carrier, index) = (self.a.zonk(xs.1)?, self.a.zonk(index)?);
-        let Some(found) = self.operator_instance(class, &[carrier, index, item])? else {
+        let c_level = match self.carrier_level(carrier, d) {
+            Ok(l) => l,
+            Err(e) if e.is_resource_error() => return Err(e),
+            Err(_) => self.a.levels.fresh(None)?,
+        };
+        let i_level = if index == E::NAT { 0 } else {
+            match self.carrier_level(index, d) {
+                Ok(l) => l,
+                Err(e) if e.is_resource_error() => return Err(e),
+                Err(_) => self.a.levels.fresh(None)?,
+            }
+        };
+        let ls = self.a.levels.list(vec![c_level, i_level, level])?;
+        let Some((inst, goal, _)) = self.instance_in_from_levels(HOME, class, Some(ls), &[carrier, index, item])? else {
             if self.module.library(HOME, "Operator::Index").is_none() {
                 return Err(tactics::err(format!("`xs[i]` needs `{HOME}`. Add `import std::word;`")))
             }
             let [xs, i] = [carrier, index].map(|t| self.format_local(t, self.ctx.len()));
             return Err(tactics::err(format!("`{xs}` has no elements by a `{i}`. Give it some with an instance of `Operator::{class}`")).at(self.ast[at].span))
         };
+        let found = (inst, goal);
+        let item = self.a.zonk(item)?;
+        if !self.a.levels.is_closed(level)? && let Ok(actual) = self.carrier_level(item, d) {
+            self.a.levels.unify(level, actual)?;
+        }
         let mut parts = [E::NAT; 2];
         for (part, name) in parts.iter_mut().zip(names) {
             let f = self.revealed(found, name, d)?;
             let x = self.a.apply(f, &[xs.0, i])?;
             *part = self.a.beta(x)?;
         }
-        Ok((Access { item: self.a.zonk(item)?, bound: parts[0], run: parts[1] }, i))
+        Ok((Access { item, bound: parts[0], run: parts[1] }, i))
     }
 
     /// `xs[i]`.

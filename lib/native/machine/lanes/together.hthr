@@ -126,37 +126,37 @@ namespace Native::Spread {
     {
         match w {
             w8 => λ u less => match u {
-                0 => (Refl(), le_of_leb(_, _, Refl())),
+                0 => (Refl(), le_of_leb(Refl())),
                 u + 1 => match u {
-                    0 => (Refl(), le_of_leb(_, _, Refl())),
+                    0 => (Refl(), le_of_leb(Refl())),
                     u + 1 => match u {
-                        0 => (Refl(), le_of_leb(_, _, Refl())),
+                        0 => (Refl(), le_of_leb(Refl())),
                         u + 1 => match u {
-                            0 => (Refl(), le_of_leb(_, _, Refl())),
+                            0 => (Refl(), le_of_leb(Refl())),
                             u + 1 => false_elim(by omega),
                         },
                     },
                 },
             },
             w16 => λ u less => match u {
-                0 => (Refl(), le_of_leb(_, _, Refl())),
+                0 => (Refl(), le_of_leb(Refl())),
                 u + 1 => match u {
-                    0 => (Refl(), le_of_leb(_, _, Refl())),
+                    0 => (Refl(), le_of_leb(Refl())),
                     u + 1 => match u {
-                        0 => (Refl(), le_of_leb(_, _, Refl())),
+                        0 => (Refl(), le_of_leb(Refl())),
                         u + 1 => false_elim(by omega),
                     },
                 },
             },
             w32 => λ u less => match u {
-                0 => (Refl(), le_of_leb(_, _, Refl())),
+                0 => (Refl(), le_of_leb(Refl())),
                 u + 1 => match u {
-                    0 => (Refl(), le_of_leb(_, _, Refl())),
+                    0 => (Refl(), le_of_leb(Refl())),
                     u + 1 => false_elim(by omega),
                 },
             },
             w64 => λ u less => match u {
-                0 => (Refl(), le_of_leb(_, _, Refl())),
+                0 => (Refl(), le_of_leb(Refl())),
                 u + 1 => false_elim(by omega),
             },
         }
@@ -378,10 +378,10 @@ namespace Native::Spread {
 
     theorem full_register(w: Width): doubled(steps(w)) <= 128 / bits(w) {
         match w {
-            w8 => le_of_leb(_, _, Refl()),
-            w16 => le_of_leb(_, _, Refl()),
-            w32 => le_of_leb(_, _, Refl()),
-            w64 => le_of_leb(_, _, Refl()),
+            w8 => le_of_leb(Refl()),
+            w16 => le_of_leb(Refl()),
+            w32 => le_of_leb(Refl()),
+            w64 => le_of_leb(Refl()),
         }
     }
 

@@ -65,8 +65,8 @@ def specialize(tests, x, y, a, b):
             branches.append(f"            if {pred} {{\n                return {result};\n            }}")
     if any(t in KINDS[:3] for t in (a, b)):
         raise ValueError(f"non-finite pair reaches ℝ: {a}, {b}")
-    lhs = "Rat::of_int(a)" if a == "bigint" else "fval(binary64(), a)"
-    rhs = "Rat::of_int(b)" if b == "bigint" else "fval(binary64(), b)"
+    lhs = "Rat::of_int(a)" if a == "bigint" else "fval(binary64, a)"
+    rhs = "Rat::of_int(b)" if b == "bigint" else "fval(binary64, b)"
     final = f"Some(Rat::lt_bool({lhs}, {rhs}))"
     if not branches:
         return final

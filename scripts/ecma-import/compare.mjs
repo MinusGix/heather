@@ -41,7 +41,7 @@ function literal(value, id) {
       if (exponent && fraction <= 1n) {
         return `Sample::power(${negative}, ${exponent - 1}, ${fraction === 1n})`;
       }
-      if (value === Number.MAX_VALUE) return "Number(FFin(max_finite(binary64())))";
+      if (value === Number.MAX_VALUE) return "Number(FFin(max_finite(binary64)))";
       const mag = exponent ? fraction + (1n << 52n) : fraction;
       return `Number(FFin(Finite::mk(${negative}, ${mag}, ${exponent ? exponent - 1 : 0}, ())))`;
     }

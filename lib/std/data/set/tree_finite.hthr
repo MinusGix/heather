@@ -126,7 +126,7 @@ theorem SetTree::image_identity<A>(xs: SetTree<A>): TreeSame(SetTree::image(λ (
     FiniteSets::image_identity(SetTree::union<A>, SetTree::operations<A>, SetTree::finite_sets<A>, xs)
 }
 
-theorem SetTree::image_composition<A, B, C>(f: A → B, g: B → C, xs: SetTree<A>):
+theorem SetTree::image_composition<A, B: Type, C>(f: A → B, g: B → C, xs: SetTree<A>):
     TreeSame(SetTree::image(g, SetTree::image(f, xs)), SetTree::image(λ (a: A) => g(f(a)), xs))
 {
     let l := enumerate_tree(xs);

@@ -165,7 +165,7 @@ theorem Option::map_split<A, B>(o: Option<A>, f: A → B, b: B):
 }
 
 fn Option::checked<P, T>(d: Decide<P>, f: P → T) → Option<T> {
-    Bool::branch<Option<T>>(d.bit, λ e => Some(f(decide_true(d, e))), λ e => None, d.bit, Refl())
+    Bool::branch<Option<T>>(d.bit, λ e => Some(f(Decide::bit_true(d, e))), λ e => None, d.bit, Refl())
 }
 
 fn Bool::then<A>(ok: Bool, next: Option<A>) → Option<A> {

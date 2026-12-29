@@ -48,11 +48,11 @@ theorem little_bit(
 theorem byte_after(bytes: List<u8>, m, i: ℕ): laid_at(bytes.drop(m), i) = laid_at(bytes, m + i) {
     match m generalizing (bytes) {
         0 =>
-            map_eq(λ (bs: List<u8>) => laid_at(bs, i), _, _, drop_zero(bytes)).trans(map_eq(laid_at(bytes), _, _, (by omega: i = 0 + i))),
+            cong_fn(λ (bs: List<u8>) => laid_at(bs, i), drop_zero(bytes)).trans(cong_fn(laid_at(bytes), (by omega: i = 0 + i))),
         m + 1 with (later) => match bytes {
             [] => Refl(),
             [first, ..rest] =>
-                later(rest).trans(map_eq(laid_at([first, ..rest]), _, _, (by omega: Succ(m + i) = Succ(m) + i))),
+                later(rest).trans(cong_fn(laid_at([first, ..rest]), (by omega: Succ(m + i) = Succ(m) + i))),
         },
     }
 }
@@ -63,11 +63,11 @@ theorem nth_words_of(n: ℕ, bytes: List<u8>, j: ℕ, low: j < n):
     match n generalizing (bytes, j, low) {
         0 => false_elim((by omega: Empty)),
         n + 1 with (later) => match j {
-            0 => map_eq(λ (bs: List<u8>) => Some(little(bs, 8)), _, _, drop_zero(bytes)),
+            0 => cong_fn(λ (bs: List<u8>) => Some(little(bs, 8)), drop_zero(bytes)),
             j + 1 => {
                 have moved: bytes.drop(8).drop(8 * j) = bytes.drop(8 * Succ(j)) :=
-                    drop_drop(bytes, 8, 8 * j).trans(map_eq(bytes.drop(), _, _, (by omega: 8 + 8 * j = 8 * Succ(j))));
-                later(bytes.drop(8), j, by omega).trans(map_eq(λ (bs: List<u8>) => Some(little(bs, 8)), _, _, moved))
+                    drop_drop(bytes, 8, 8 * j).trans(cong_fn(bytes.drop(), (by omega: 8 + 8 * j = 8 * Succ(j))));
+                later(bytes.drop(8), j, by omega).trans(cong_fn(λ (bs: List<u8>) => Some(little(bs, 8)), moved))
             },
         },
     }

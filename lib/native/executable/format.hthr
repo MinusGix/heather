@@ -9,11 +9,12 @@
 // and from what Linux adds for the stack.
 // docs/native/elf-design.md and docs/native/compiler-design.md, section 12, explain the design.
 import std::core;
-import std::core::loop::{ chain, flip, map_eq };
+import std::core::loop::{ chain, flip };
 import std::core::option;
 import std::num;
 import std::num::nat;
 import std::num::nat::{ same_self };
+import std::num::span;
 import std::data::bytes;
 import std::data::list::list;
 import std::data::list::window;
@@ -32,6 +33,13 @@ namespace Elf {
     fn May::is_run(m: May) → Bool {
         match m {
             run => true,
+            _ => false,
+        }
+    }
+
+    fn May::is_write(m: May) → Bool {
+        match m {
+            write => true,
             _ => false,
         }
     }
@@ -64,7 +72,7 @@ namespace Elf {
         match zeros {
             0 => by omega,
             zeros + 1 =>
-                len_append(bytes, _).trans(map_eq(λ (n: ℕ) => bytes.len() + n, _, _, len_replicate(Succ(zeros), (0: u8)))),
+                len_append(bytes, _).trans(cong_fn(λ (n: ℕ) => bytes.len() + n, len_replicate(Succ(zeros), (0: u8)))),
         }
     }
 
@@ -177,7 +185,7 @@ namespace Elf {
         match ss {
             [] => Refl(),
             [s, .._] with (ih) =>
-                cong_args(λ (a, b: Bool) => a || b, map_eq(λ (n: ℕ) => s.may.is_run() && Nat::le_bool(s.address, entry) && Nat::le_bool(Succ(entry), s.address + n), _, _, with_zeros_length(s.bytes, s.zeros)), ih),
+                cong_args(λ (a, b: Bool) => a || b, cong_fn(λ (n: ℕ) => s.may.is_run() && Nat::le_bool(s.address, entry) && Nat::le_bool(Succ(entry), s.address + n), with_zeros_length(s.bytes, s.zeros)), ih),
         }
     }
 
@@ -303,7 +311,7 @@ namespace Elf {
     {
         have row_eq: program_header_row(entry, Succ(n)) = (EI_MAG0, (EI_MAG1, (EI_MAG2, (EI_MAG3, (ELFCLASS64, (ELFDATA2LSB, (EV_CURRENT, (ELFOSABI_NONE, (ET_EXEC, (EM_X86_64, (EV_CURRENT, (entry, (EHDR_SIZE, (0, (0, (EHDR_SIZE, (PHDR_SIZE, (Succ(n), (0, (0, (0, ()))))))))))))))))))))) :=
             Refl();
-        map_eq(program_header, _, _, row_eq).trans(program_header_ok(entry, n, few))
+        cong_fn(program_header, row_eq).trans(program_header_ok(entry, n, few))
     }
 
     theorem zeros_left(n, m: ℕ): (n + m) - n = m { by omega }
@@ -311,7 +319,7 @@ namespace Elf {
     theorem enough_room(n, m: ℕ): n <= n + m { by omega }
 
     theorem nothing_there(file: List<u8>): List::slice(file, 0, 0) = Some([]) {
-        passed(Nat::le_bool(0 + 0, file.len()), _, leb_true(_, _, enough_room(0, file.len()))).trans(map_eq(λ (xs: List<u8>) => Some(xs), _, _, take_zero(file.drop(0))))
+        passed(Nat::le_bool(0 + 0, file.len()), _, leb_true(enough_room(0, file.len()))).trans(cong_fn(λ (xs: List<u8>) => Some(xs), take_zero(file.drop(0))))
     }
 
     // Its bytes are in the file where its row says.
@@ -331,10 +339,10 @@ namespace Elf {
     ):
         read_segment(front ++ s.bytes ++ rest, end, (PT_LOAD, (may_number(s.may), (s.place_of(front.len()), (s.address, (s.address, (s.bytes.len(), (s.size(), (align, ()))))))))) = Some(s.segment())
     {
-        have fits := leb_true(_, _, enough_room(s.bytes.len(), s.zeros));
+        have fits := leb_true(enough_room(s.bytes.len(), s.zeros));
         have sizes: (Nat::eq_bool(PT_LOAD, PT_LOAD) && Nat::le_bool(s.bytes.len(), s.size()) && Nat::eq_bool(align, page)) = true :=
             by rw(fits, align_ok);
-        passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(s.may)).trans(found(_, _, _, bytes_there(s.bytes, front, rest, s.address, s.may, s.zeros)).trans(map_eq(λ (z: ℕ) => Some(Segment::mk(s.address, s.may, with_zeros(s.bytes, z))), _, _, zeros_left(s.bytes.len(), s.zeros))))))
+        passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(s.may)).trans(found(_, _, _, bytes_there(s.bytes, front, rest, s.address, s.may, s.zeros)).trans(cong_fn(λ (z: ℕ) => Some(Segment::mk(s.address, s.may, with_zeros(s.bytes, z))), zeros_left(s.bytes.len(), s.zeros))))))
     }
 
     theorem segment_read(
@@ -343,7 +351,7 @@ namespace Elf {
     ): read_segment(front ++ s.bytes ++ rest, end, segment_row(s, s.place_of(front.len()))) = Some(s.segment()) {
         have row_eq: segment_row(s, s.place_of(front.len())) = (PT_LOAD, (may_number(s.may), (s.place_of(front.len()), (s.address, (s.address, (s.bytes.len(), (s.size(), (page, ())))))))) :=
             Refl();
-        map_eq(read_segment(front ++ s.bytes ++ rest, end), _, _, row_eq).trans(segment_read_at(s, end, front, rest, page, same_self(page), placed))
+        cong_fn(read_segment(front ++ s.bytes ++ rest, end), row_eq).trans(segment_read_at(s, end, front, rest, page, same_self(page), placed))
     }
 
     theorem segments_read(ss: List<Stored>):
@@ -373,7 +381,7 @@ namespace Elf {
     theorem segment_rows_count(ss: List<Stored>): (at_: ℕ) → segment_rows(ss)(at_).len() = ss.len() {
         match ss {
             [] => λ _ => Refl(),
-            [s, .._] with (ih) => λ at_ => map_eq(λ (k: ℕ) => Succ(k), _, _, ih(at_ + s.bytes.len())),
+            [s, .._] with (ih) => λ at_ => cong_fn(λ (k: ℕ) => Succ(k), ih(at_ + s.bytes.len())),
         }
     }
 
@@ -392,13 +400,13 @@ namespace Elf {
     }
 
     theorem table_count(ss: List<Stored>): table_of(ss).len() = Succ(ss.len()) {
-        map_eq(λ (k: ℕ) => Succ(k), _, _, segment_rows_count(ss)(_))
+        cong_fn(λ (k: ℕ) => Succ(k), segment_rows_count(ss)(_))
     }
 
     theorem table_size(ss: List<Stored>):
         Bytes::write_rows(segment_widths, table_of(ss)).len() = Succ(ss.len()) * PHDR_SIZE
     {
-        Bytes::rows_len(segment_widths, table_of(ss)).trans(map_eq(λ (k: ℕ) => k * PHDR_SIZE, _, _, table_count(ss)))
+        Bytes::rows_len(segment_widths, table_of(ss)).trans(cong_fn(λ (k: ℕ) => k * PHDR_SIZE, table_count(ss)))
     }
 
     theorem table_there(ss: List<Stored>, fits: Bytes::rows_fit(segment_widths, table_of(ss))):
@@ -429,7 +437,7 @@ namespace Elf {
     {
         have def_eq: table_of(ss) = [(PT_GNU_STACK, (PF_R + PF_W, (0, (0, (0, (0, (0, (0, ())))))))), ..segment_rows(ss)(before_segments(ss.len()))] :=
             Refl();
-        map_eq(after_stack, _, _, def_eq).trans(after_stack_ok(PT_GNU_STACK, _, same_self(PT_GNU_STACK)))
+        cong_fn(after_stack, def_eq).trans(after_stack_ok(PT_GNU_STACK, _, same_self(PT_GNU_STACK)))
     }
 
     // What `can_store` tests, one by one.
@@ -457,7 +465,7 @@ namespace Elf {
     {
         have def_eq: written_bytes(w) = Bytes::write_row(header_widths)(program_header_row(w.entry, Succ(w.parts.len()))) ++ (Bytes::write_rows(segment_widths, table_of(w.parts)) ++ segment_bytes(w.parts)) :=
             Refl();
-        map_eq(Bytes::read_row(header_widths), _, _, def_eq).trans(Bytes::row_read(header_widths)(program_header_row(w.entry, Succ(w.parts.len())), _, fits))
+        cong_fn(Bytes::read_row(header_widths), def_eq).trans(Bytes::row_read(header_widths)(program_header_row(w.entry, Succ(w.parts.len())), _, fits))
     }
 
     theorem written_segments(w: Written, placed: all_placed(w.parts)(before_segments(w.parts.len()), 0) = true):
@@ -482,13 +490,13 @@ namespace Elf {
         written: written_file(w) = Some(file),
     ): read_program(file) = Some(w.program()) {
         let made := when_written(_, _, _, written);
-        Eq::trans(map_eq(read_program, _, _, made.snd), written_there(w, can_store_parts(w, made.fst)))
+        Eq::trans(cong_fn(read_program, made.snd), written_there(w, can_store_parts(w, made.fst)))
     }
 
     theorem same_segments(ss: List<Segment>): ss.map(Segment::stored).map(Stored::segment) = ss {
         match ss {
             [] => Refl(),
-            [s, .._] with (ih) => map_eq(λ (ss: List<Segment>) => [s, ..ss], _, _, ih),
+            [s, .._] with (ih) => cong_fn(λ (ss: List<Segment>) => [s, ..ss], ih),
         }
     }
 
@@ -496,7 +504,7 @@ namespace Elf {
         p: Program, file: List<u8>,
         written: program_file(p) = Some(file),
     ): read_program(file) = Some(p) {
-        written_reads(p.written(), file, written).trans(map_eq(λ (ss: List<Segment>) => Some(Program::mk(p.entry, ss)), _, _, same_segments(p.segments)))
+        written_reads(p.written(), file, written).trans(cong_fn(λ (ss: List<Segment>) => Some(Program::mk(p.entry, ss)), same_segments(p.segments)))
     }
 
     // ## Page-separated writing
@@ -606,18 +614,18 @@ namespace Elf {
     {
         match ss {
             [] => λ _ => Refl(),
-            [s, .._] with (ih) => λ at_ => map_eq(λ (k: ℕ) => Succ(k), _, _, ih(s.separated_next(at_))),
+            [s, .._] with (ih) => λ at_ => cong_fn(λ (k: ℕ) => Succ(k), ih(s.separated_next(at_))),
         }
     }
 
     theorem separated_table_count(ss: List<Stored>): separated_table_of(ss).len() = Succ(Succ(ss.len())) {
-        map_eq(λ (k: ℕ) => Succ(Succ(k)), _, _, separated_segment_rows_count(ss)(_))
+        cong_fn(λ (k: ℕ) => Succ(Succ(k)), separated_segment_rows_count(ss)(_))
     }
 
     theorem separated_table_size(ss: List<Stored>):
         Bytes::write_rows(segment_widths, separated_table_of(ss)).len() = Succ(Succ(ss.len())) * PHDR_SIZE
     {
-        Bytes::rows_len(segment_widths, separated_table_of(ss)).trans(map_eq(λ (k: ℕ) => k * PHDR_SIZE, _, _, separated_table_count(ss)))
+        Bytes::rows_len(segment_widths, separated_table_of(ss)).trans(cong_fn(λ (k: ℕ) => k * PHDR_SIZE, separated_table_count(ss)))
     }
 
     theorem separated_header_len(w: Written): separated_header(w).len() = EHDR_SIZE + (2 + w.parts.len()) * PHDR_SIZE {
@@ -654,7 +662,7 @@ namespace Elf {
             eq_subst_r(λ (k: ℕ) => List::slice(header ++ rest, 0, k) = Some(header), hlen, List::slice_middle([], header, rest));
         have sliced: List::slice(header ++ rest, at_, size) = Some(header) :=
             eq_subst_l(λ (k: ℕ) => List::slice(header ++ rest, k, size) = Some(header), at_z, sliced0);
-        passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(May::read)).trans(found(_, _, _, sliced).trans(map_eq(λ (z: ℕ) => Some(Segment::mk(addr, May::read, with_zeros(header, z))), _, _, sub_self(size))))))
+        passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(May::read)).trans(found(_, _, _, sliced).trans(cong_fn(λ (z: ℕ) => Some(Segment::mk(addr, May::read, with_zeros(header, z))), sub_self(size))))))
     }
 
     theorem header_segment_read(
@@ -664,7 +672,7 @@ namespace Elf {
     ): read_segment(header ++ rest, 0, header_segment_row(count)) = Some(Segment::mk(header_at, May::read, header)) {
         have row_eq: header_segment_row(count) = (PT_LOAD, (may_number(May::read), (0, (header_at, (header_at, (separated_header_size(count), (separated_header_size(count), (page, ())))))))) :=
             Refl();
-        map_eq(read_segment(header ++ rest, 0), _, _, row_eq).trans(header_segment_read_at(header, rest, 0, 0, header_at, separated_header_size(count), page, Refl(), hlen, same_self(page), placed))
+        cong_fn(read_segment(header ++ rest, 0), row_eq).trans(header_segment_read_at(header, rest, 0, 0, header_at, separated_header_size(count), page, Refl(), hlen, same_self(page), placed))
     }
 
     theorem separated_segments_read(ss: List<Stored>):
@@ -734,7 +742,7 @@ namespace Elf {
     {
         have def_eq: separated_table_of(ss) = [(PT_GNU_STACK, (PF_R + PF_W, (0, (0, (0, (0, (0, (0, ())))))))), header_segment_row(ss.len()), ..separated_segment_rows(ss)(separated_header_size(ss.len()))] :=
             Refl();
-        map_eq(after_stack, _, _, def_eq).trans(after_stack_ok(PT_GNU_STACK, _, same_self(PT_GNU_STACK)))
+        cong_fn(after_stack, def_eq).trans(after_stack_ok(PT_GNU_STACK, _, same_self(PT_GNU_STACK)))
     }
 
     struct CanStoreSeparated(w: Written) {
@@ -766,7 +774,7 @@ namespace Elf {
         let table := Bytes::write_rows(segment_widths, separated_table_of(w.parts));
         let rest := separated_segment_bytes(w.parts)(separated_header_size(w.parts.len()));
         have split: separated_bytes(w) = ehdr ++ (table ++ rest) := append_assoc(ehdr, table, rest);
-        map_eq(Bytes::read_row(header_widths), _, _, split).trans(Bytes::row_read(header_widths)(row, table ++ rest, fits))
+        cong_fn(Bytes::read_row(header_widths), split).trans(Bytes::row_read(header_widths)(row, table ++ rest, fits))
     }
 
     theorem read_segments_cons(
@@ -803,7 +811,7 @@ namespace Elf {
     {
         let rest := separated_segment_bytes(w.parts)(separated_header_size(w.parts.len()));
         have def_eq: separated_bytes(w) = separated_header(w) ++ rest := Refl();
-        map_eq(λ (f: List<u8>) => read_segments(f, [header_segment_row(w.parts.len()), ..separated_segment_rows(w.parts)(separated_header_size(w.parts.len()))])(0), _, _, def_eq).trans(separated_all_segments_at(w, header_at, header_segment_read(separated_header(w), rest, w.parts.len(), separated_header_len(w), header_placed), placed))
+        cong_fn(λ (f: List<u8>) => read_segments(f, [header_segment_row(w.parts.len()), ..separated_segment_rows(w.parts)(separated_header_size(w.parts.len()))])(0), def_eq).trans(separated_all_segments_at(w, header_at, header_segment_read(separated_header(w), rest, w.parts.len(), separated_header_len(w), header_placed), placed))
     }
 
     theorem separated_there(w: Written, ok: CanStoreSeparated(w)):
@@ -823,7 +831,7 @@ namespace Elf {
         written: separated_file(w) = Some(file),
     ): read_program(file) = Some(w.separated_program()) {
         let made := when_written(_, _, _, written);
-        Eq::trans(map_eq(read_program, _, _, made.snd), separated_there(w, can_store_separated_parts(w, made.fst)))
+        Eq::trans(cong_fn(read_program, made.snd), separated_there(w, can_store_separated_parts(w, made.fst)))
     }
 
     theorem separated_program_reads(
@@ -835,6 +843,937 @@ namespace Elf {
     theorem separated_program_segments(p: Program):
         p.written().separated_program() = Program::mk(p.entry, [Segment::mk(header_at, May::read, separated_header(p.written())), ..p.segments])
     {
-        map_eq(λ (ss: List<Segment>) => Program::mk(p.entry, [Segment::mk(header_at, May::read, separated_header(p.written())), ..ss]), _, _, same_segments(p.segments))
+        cong_fn(λ (ss: List<Segment>) => Program::mk(p.entry, [Segment::mk(header_at, May::read, separated_header(p.written())), ..ss]), same_segments(p.segments))
+    }
+
+    // ## Static PIE executables (`ET_DYN` + `PT_DYNAMIC` + `DF_1_PIE` + `R_X86_64_RELATIVE`)
+
+    // One `R_X86_64_RELATIVE` relocation entry (`r_offset`, `r_addend`, `r_sym = 0`).
+    struct RelativeReloc {
+        offset: ℕ,
+        addend: ℕ,
+    }
+
+    // Decoded `PT_DYNAMIC` metadata of a static PIE executable.
+    struct DynInfo {
+        pie: Bool,
+        relas: List<RelativeReloc>,
+    }
+
+    // What a static PIE file puts in memory before the loader applies its ASLR load bias.
+    struct PieProgram {
+        entry: ℕ,
+        segments: List<Segment>,
+        dynamic: DynInfo,
+    }
+
+    fn PieProgram::as_program(self: PieProgram) → Program { Program::mk(self.entry, self.segments) }
+
+    // ### Reading a static PIE
+
+    fn pie_program_header(row: Bytes::Row(header_widths)) → Option<ℕ × ℕ> {
+        let (m0, m1, m2, m3, class, order, version, system, kind, machine, version', entry, segments, sections, flags, size, segment_size, segment_count, section_size, count, names, _) := row;
+        <- Option::guard(Nat::eq_bool(m0, EI_MAG0) && Nat::eq_bool(m1, EI_MAG1) && Nat::eq_bool(m2, EI_MAG2) && Nat::eq_bool(m3, EI_MAG3) && Nat::eq_bool(class, ELFCLASS64) && Nat::eq_bool(order, ELFDATA2LSB) && Nat::eq_bool(version, EV_CURRENT) && Nat::eq_bool(system, ELFOSABI_NONE));
+        <- Option::guard(Nat::eq_bool(kind, ET_DYN) && Nat::eq_bool(machine, EM_X86_64) && Nat::eq_bool(version', EV_CURRENT) && Nat::eq_bool(segments, EHDR_SIZE) && Nat::eq_bool(sections, 0) && Nat::eq_bool(flags, 0));
+        <- Option::guard(Nat::eq_bool(size, EHDR_SIZE) && Nat::eq_bool(segment_size, PHDR_SIZE) && Nat::le_bool(segment_count, MAX_PHDRS) && Nat::eq_bool(section_size, 0) && Nat::eq_bool(count, 0) && Nat::eq_bool(names, 0));
+        Some((entry, segment_count))
+    }
+
+    // Split off `phdr[1]` (`PT_DYNAMIC`) after `PT_GNU_STACK`, checking its header fields.
+    fn split_dynamic(
+        rows: List<Bytes::Row(segment_widths)>,
+    ) → Option<Bytes::Row(segment_widths) × List<Bytes::Row(segment_widths)>> {
+        match rows {
+            [] => None,
+            [row, ..more] => {
+                let (kind, flags, _, _, _, filesz, memsz, align, _) := row;
+                <- Option::guard(Nat::eq_bool(kind, PT_DYNAMIC) && (Nat::eq_bool(flags, PF_R) || Nat::eq_bool(flags, PF_R + PF_W)) && Nat::eq_bool(filesz, memsz) && Nat::eq_bool(filesz % DYN_SIZE, 0) && Nat::eq_bool(align, 8));
+                Some((row, more))
+            },
+        }
+    }
+
+    // Like `well_placed`, without `MIN_VADDR <= address`, so the first `PT_LOAD` of a PIE
+    // sits at relative virtual address `0` (`p_offset = 0`).
+    fn well_placed_pie(at_, address, size, end: ℕ) → Bool {
+        Nat::eq_bool(at_ % page, address % page) && Nat::le_bool(next_page(end), address / page) && Nat::le_bool(address + size + page, 2 ^ 47)
+    }
+
+    fn read_pie_segment(file: List<u8>, end: ℕ, row: Bytes::Row(segment_widths)) → Option<Segment> {
+        let (kind, flags, at_, address, _, size, room, align, _) := row;
+        <- Option::guard(Nat::eq_bool(kind, PT_LOAD) && Nat::le_bool(size, room) && Nat::eq_bool(align, page));
+        <- Option::guard(well_placed_pie(at_, address, room, end));
+        let may <- may_of(flags);
+        let bytes <- List::slice(file, at_, size);
+        Some(Segment::mk(address, may, with_zeros(bytes, room - size)))
+    }
+
+    fn read_pie_segments(file: List<u8>, rows: List<Bytes::Row(segment_widths)>) → ℕ → Option<List<Segment>> {
+        match rows {
+            [] => λ _ => Some([]),
+            [row, .._] with (more) => λ end => {
+                let segment <- read_pie_segment(file, end, row);
+                let segments <- more(segment.address + segment.content.len());
+                Some([segment, ..segments])
+            },
+        }
+    }
+
+    // Translate virtual range `[vaddr, vaddr + size)` to its file offset inside a `PT_LOAD`
+    // segment's file-backed range `[p_vaddr, p_vaddr + p_filesz)`.
+    fn vaddr_to_file_offset(rows: List<Bytes::Row(segment_widths)>, vaddr, size: ℕ) → Option<ℕ> {
+        match rows {
+            [] => None,
+            [row, .._] with (more) => {
+                let (_, _, p_offset, p_vaddr, _, p_filesz, _, _, _) := row;
+                if Nat::le_bool(p_vaddr, vaddr) && Nat::le_bool(vaddr + size, p_vaddr + p_filesz) {
+                    Some(p_offset + (vaddr - p_vaddr))
+                } else {
+                    more
+                }
+            },
+        }
+    }
+
+    // True iff the 8-byte relocation slot `[offset, offset + 8)` lies inside a writable
+    // (`May::write`) segment.
+    fn reloc_in_writable(offset: ℕ, ss: List<Segment>) → Bool {
+        match ss {
+            [] => false,
+            [s, .._] with (more) =>
+                (s.may.is_write() && Nat::le_bool(s.address, offset) && Nat::le_bool(offset + 8, s.address + s.content.len())) || more,
+        }
+    }
+
+    // Same check over `Stored` segments, using `Stored::size` so BSS tails are not materialized.
+    fn reloc_in_writable_stored(offset: ℕ, ss: List<Stored>) → Bool {
+        match ss {
+            [] => false,
+            [s, .._] with (more) =>
+                (s.may.is_write() && Nat::le_bool(s.address, offset) && Nat::le_bool(offset + 8, s.address + s.size())) || more,
+        }
+    }
+
+    fn all_relocs_in_writable_stored(rs: List<RelativeReloc>, ss: List<Stored>) → Bool {
+        match rs {
+            [] => true,
+            [r, .._] with (more) => reloc_in_writable_stored(r.offset, ss) && more,
+        }
+    }
+
+    theorem reloc_in_writable_map(offset: ℕ, ss: List<Stored>):
+        reloc_in_writable(offset, ss.map(Stored::segment)) = reloc_in_writable_stored(offset, ss)
+    {
+        match ss {
+            [] => Refl(),
+            [s, .._] with (ih) =>
+                cong_args(λ (a, b: Bool) => a || b, cong_fn(λ (n: ℕ) => s.may.is_write() && Nat::le_bool(s.address, offset) && Nat::le_bool(offset + 8, s.address + n), with_zeros_length(s.bytes, s.zeros)), ih),
+        }
+    }
+
+    fn relative_apart_from(r: RelativeReloc, rs: List<RelativeReloc>) → Bool {
+        match rs {
+            [] => true,
+            [s, .._] with (more) => Nat::apart(r.offset, 8, s.offset, 8) && more,
+        }
+    }
+
+    fn relative_relas_disjoint(rs: List<RelativeReloc>) → Bool {
+        match rs {
+            [] => true,
+            [r, ..rs] with (more) => relative_apart_from(r, rs) && more,
+        }
+    }
+
+    fn read_relative_rela(segments: List<Segment>, row: Bytes::Row(rela_widths)) → Option<RelativeReloc> {
+        let (offset, typ, sym, addend, _) := row;
+        <- Option::guard(Nat::eq_bool(typ, R_X86_64_RELATIVE) && Nat::eq_bool(sym, 0) && reloc_in_writable(offset, segments));
+        Some(RelativeReloc::mk(offset, addend))
+    }
+
+    fn read_relative_relas(segments: List<Segment>, rows: List<Bytes::Row(rela_widths)>) → Option<List<RelativeReloc>> {
+        match rows {
+            [] => Some([]),
+            [row, .._] with (more) => {
+                let rel <- read_relative_rela(segments, row);
+                let rest <- more;
+                Some([rel, ..rest])
+            },
+        }
+    }
+
+    struct DynScan {
+        has_pie: Bool,
+        rela: Option<ℕ>,
+        relasz: Option<ℕ>,
+        relaent: Option<ℕ>,
+    }
+
+    fn empty_dyn_scan → DynScan { DynScan::mk(false, None, None, None) }
+
+    // Decode `Elf64_Dyn` rows up to `DT_NULL`, accepting `DT_FLAGS_1 = DF_1_PIE` and optional
+    // `DT_RELA` / `DT_RELASZ` / `DT_RELAENT` (each at most once, no unknown tags).
+    fn scan_dynamic(rows: List<Bytes::Row(dyn_widths)>, st: DynScan) → Option<DynScan> {
+        match rows generalizing (st) {
+            [] => None,
+            [row, .._] with (more) => {
+                let (tag, val, _) := row;
+                if Nat::eq_bool(tag, DT_NULL) {
+                    <- Option::guard(Nat::eq_bool(val, 0));
+                    Some(st)
+                } else if Nat::eq_bool(tag, DT_RELA) {
+                    match st.rela {
+                        Some(_) => None,
+                        None => more(st with { rela = Some(val) }),
+                    }
+                } else if Nat::eq_bool(tag, DT_RELASZ) {
+                    match st.relasz {
+                        Some(_) => None,
+                        None => more(st with { relasz = Some(val) }),
+                    }
+                } else if Nat::eq_bool(tag, DT_RELAENT) {
+                    match st.relaent {
+                        Some(_) => None,
+                        None => more(st with { relaent = Some(val) }),
+                    }
+                } else if Nat::eq_bool(tag, DT_FLAGS_1) {
+                    <- Option::guard(! st.has_pie && Nat::eq_bool(val, DF_1_PIE));
+                    more(st with { has_pie = true })
+                } else {
+                    None
+                }
+            },
+        }
+    }
+
+    fn read_dynamic_relas(
+        file: List<u8>,
+        load_rows: List<Bytes::Row(segment_widths)>,
+        segments: List<Segment>,
+        st: DynScan,
+    ) → Option<DynInfo> {
+        <- Option::guard(st.has_pie);
+        match (st.rela, st.relasz, st.relaent) {
+            (None, None, None) => Some(DynInfo::mk(true, [])),
+            (Some(rela_vaddr), Some(rela_sz), Some(rela_ent)) => {
+                <- Option::guard(Nat::eq_bool(rela_ent, RELA_SIZE) && Nat::le_bool(1, rela_sz) && Nat::eq_bool(rela_sz % RELA_SIZE, 0));
+                let rela_off <- vaddr_to_file_offset(load_rows, rela_vaddr, rela_sz);
+                let rela_bytes <- file.slice(rela_off, rela_sz);
+                let rela_rows <- Bytes::read_rows(rela_widths, rela_sz / RELA_SIZE)(rela_bytes);
+                let relas <- read_relative_relas(segments, rela_rows);
+                <- Option::guard(relative_relas_disjoint(relas));
+                Some(DynInfo::mk(true, relas))
+            },
+            _ => None,
+        }
+    }
+
+    fn read_dynamic(
+        file: List<u8>,
+        dyn_row: Bytes::Row(segment_widths),
+        load_rows: List<Bytes::Row(segment_widths)>,
+        segments: List<Segment>,
+    ) → Option<DynInfo> {
+        let (_, _, dyn_off, dyn_vaddr, _, dyn_sz, _, _, _) := dyn_row;
+        let mapped_off <- vaddr_to_file_offset(load_rows, dyn_vaddr, dyn_sz);
+        <- Option::guard(Nat::eq_bool(mapped_off, dyn_off));
+        let dyn_bytes <- file.slice(dyn_off, dyn_sz);
+        let dyn_rows <- Bytes::read_rows(dyn_widths, dyn_sz / DYN_SIZE)(dyn_bytes);
+        let st <- scan_dynamic(dyn_rows, empty_dyn_scan);
+        read_dynamic_relas(file, load_rows, segments, st)
+    }
+
+    // What a static PIE file says, if it follows the format.
+    fn read_pie_program(file: List<u8>) → Option<PieProgram> {
+        let first <- Bytes::read_row(header_widths)(file);
+        let header <- pie_program_header(first.fst);
+        let rows <- Bytes::read_rows(segment_widths, header.snd)(first.snd);
+        let rows <- after_stack(rows);
+        let split <- split_dynamic(rows);
+        let segments <- read_pie_segments(file, split.snd)(0);
+        let dynamic <- read_dynamic(file, split.fst, split.snd, segments);
+        <- Option::guard(entry_in_segments(header.fst, segments));
+        Some(PieProgram::mk(header.fst, segments, dynamic))
+    }
+
+    // ### Writing a static PIE
+
+    // Offset of the `Elf64_Dyn` table right after `Elf64_Ehdr` and `3 + count` program headers
+    // (`PT_GNU_STACK`, `PT_DYNAMIC`, the `PF_R` header `PT_LOAD`, and `count` user `PT_LOAD`s).
+    fn pie_dyn_offset(count: ℕ) → ℕ { EHDR_SIZE + Succ(Succ(Succ(count))) * PHDR_SIZE }
+
+    fn pie_dyn_size(relas: List<RelativeReloc>) → ℕ {
+        match relas {
+            [] => 2 * DYN_SIZE,
+            [_, .._] => 5 * DYN_SIZE,
+        }
+    }
+
+    fn pie_rela_offset(count: ℕ, relas: List<RelativeReloc>) → ℕ {
+        pie_dyn_offset(count) + pie_dyn_size(relas)
+    }
+
+    fn pie_header_size(count: ℕ, relas: List<RelativeReloc>) → ℕ {
+        pie_rela_offset(count, relas) + relas.len() * RELA_SIZE
+    }
+
+    fn pie_dyn_rows(count: ℕ, relas: List<RelativeReloc>) → List<Bytes::Row(dyn_widths)> {
+        match relas {
+            [] => [(DT_FLAGS_1, (DF_1_PIE, ())), (DT_NULL, (0, ()))],
+            [_, .._] => {
+                let rela_off := pie_dyn_offset(count) + 5 * DYN_SIZE;
+                [
+                    (DT_FLAGS_1, (DF_1_PIE, ())),
+                    (DT_RELA, (rela_off, ())),
+                    (DT_RELASZ, (relas.len() * RELA_SIZE, ())),
+                    (DT_RELAENT, (RELA_SIZE, ())),
+                    (DT_NULL, (0, ())),
+                ]
+            },
+        }
+    }
+
+    fn pie_rela_row(r: RelativeReloc) → Bytes::Row(rela_widths) {
+        (r.offset, (R_X86_64_RELATIVE, (0, (r.addend, ()))))
+    }
+
+    fn pie_rela_rows(relas: List<RelativeReloc>) → List<Bytes::Row(rela_widths)> {
+        relas.map(pie_rela_row)
+    }
+
+    fn pie_header_row(entry, count: ℕ) → Bytes::Row(header_widths) {
+        (EI_MAG0, (EI_MAG1, (EI_MAG2, (EI_MAG3, (ELFCLASS64, (ELFDATA2LSB, (EV_CURRENT, (ELFOSABI_NONE, (ET_DYN, (EM_X86_64, (EV_CURRENT, (entry, (EHDR_SIZE, (0, (0, (EHDR_SIZE, (PHDR_SIZE, (count, (0, (0, (0, ())))))))))))))))))))))
+    }
+
+    fn pie_dynamic_row(count: ℕ, relas: List<RelativeReloc>) → Bytes::Row(segment_widths) {
+        let off := pie_dyn_offset(count);
+        let sz := pie_dyn_size(relas);
+        (PT_DYNAMIC, (PF_R, (off, (off, (off, (sz, (sz, (8, ()))))))))
+    }
+
+    fn pie_header_segment_row(count: ℕ, relas: List<RelativeReloc>) → Bytes::Row(segment_widths) {
+        let size := pie_header_size(count, relas);
+        (PT_LOAD, (may_number(May::read), (0, (0, (0, (size, (size, (page, ()))))))))
+    }
+
+    fn pie_all_placed(ss: List<Stored>) → (at_, end: ℕ) → Bool {
+        match ss {
+            [] => λ _ _ => true,
+            [s, .._] with (more) =>
+                λ at_ end => well_placed_pie(s.separated_place_of(at_), s.address, s.size(), end) && more(s.separated_next(at_), s.address + s.size()),
+        }
+    }
+
+    fn pie_table_of(ss: List<Stored>, relas: List<RelativeReloc>) → List<Bytes::Row(segment_widths)> {
+        let n := ss.len();
+        [
+            stack_row,
+            pie_dynamic_row(n, relas),
+            pie_header_segment_row(n, relas),
+            ..separated_segment_rows(ss)(pie_header_size(n, relas))
+        ]
+    }
+
+    fn pie_header(w: Written, relas: List<RelativeReloc>) → List<u8> {
+        let n := w.parts.len();
+        Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(n))))) ++ Bytes::write_rows(segment_widths, pie_table_of(w.parts, relas)) ++ Bytes::write_rows(dyn_widths, pie_dyn_rows(n, relas)) ++ Bytes::write_rows(rela_widths, pie_rela_rows(relas))
+    }
+
+    fn pie_bytes(w: Written, relas: List<RelativeReloc>) → List<u8> {
+        pie_header(w, relas) ++ separated_segment_bytes(w.parts)(pie_header_size(w.parts.len(), relas))
+    }
+
+    fn Written::pie_program(w: Written, relas: List<RelativeReloc>) → PieProgram {
+        PieProgram::mk(w.entry, [Segment::mk(0, May::read, pie_header(w, relas)), ..w.parts.map(Stored::segment)], DynInfo::mk(true, relas))
+    }
+
+    fn can_store_pie(w: Written, relas: List<RelativeReloc>) → Bool {
+        let n := w.parts.len();
+        let hlen := pie_header_size(n, relas);
+        Nat::le_bool(n, 997) && Nat::le_bool(hlen, page) && entry_in_stored(w.entry, w.parts) && well_placed_pie(0, 0, hlen, 0) && pie_all_placed(w.parts)(hlen, hlen) && all_relocs_in_writable_stored(relas, w.parts) && relative_relas_disjoint(relas) && Bytes::rows_fit(rela_widths, pie_rela_rows(relas)) && Bytes::rows_fit(dyn_widths, pie_dyn_rows(n, relas)) && Bytes::rows_fit(segment_widths, pie_table_of(w.parts, relas)) && Bytes::row_fits(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(n)))))
+    }
+
+    fn pie_file(w: Written, relas: List<RelativeReloc>) → Option<List<u8>> {
+        if can_store_pie(w, relas) { Some(pie_bytes(w, relas)) } else { None }
+    }
+
+    // ### What the format says about a static PIE file (`k1` replayable)
+
+    theorem pie_program_header_ok(entry, n: ℕ, few: Nat::le_bool(n, 997)):
+        pie_program_header((EI_MAG0, (EI_MAG1, (EI_MAG2, (EI_MAG3, (ELFCLASS64, (ELFDATA2LSB, (EV_CURRENT, (ELFOSABI_NONE, (ET_DYN, (EM_X86_64, (EV_CURRENT, (entry, (EHDR_SIZE, (0, (0, (EHDR_SIZE, (PHDR_SIZE, (Succ(Succ(Succ(n))), (0, (0, (0, ())))))))))))))))))))))) = Some((entry, Succ(Succ(Succ(n)))))
+    {
+        have ok: (true && true && Nat::le_bool(n, 997) && true && true && true) = true := by rw(few);
+        passed(_, _, ok)
+    }
+
+    theorem pie_header_starts(entry, n: ℕ, few: Nat::le_bool(n, 997)):
+        pie_program_header(pie_header_row(entry, Succ(Succ(Succ(n))))) = Some((entry, Succ(Succ(Succ(n)))))
+    {
+        have row_eq: pie_header_row(entry, Succ(Succ(Succ(n)))) = (EI_MAG0, (EI_MAG1, (EI_MAG2, (EI_MAG3, (ELFCLASS64, (ELFDATA2LSB, (EV_CURRENT, (ELFOSABI_NONE, (ET_DYN, (EM_X86_64, (EV_CURRENT, (entry, (EHDR_SIZE, (0, (0, (EHDR_SIZE, (PHDR_SIZE, (Succ(Succ(Succ(n))), (0, (0, (0, ()))))))))))))))))))))) :=
+            Refl();
+        cong_fn(pie_program_header, row_eq).trans(pie_program_header_ok(entry, n, few))
+    }
+
+    theorem pie_table_count(ss: List<Stored>, relas: List<RelativeReloc>):
+        pie_table_of(ss, relas).len() = Succ(Succ(Succ(ss.len())))
+    {
+        cong_fn(λ (k: ℕ) => Succ(Succ(Succ(k))), separated_segment_rows_count(ss)(_))
+    }
+
+    theorem pie_table_size(ss: List<Stored>, relas: List<RelativeReloc>):
+        Bytes::write_rows(segment_widths, pie_table_of(ss, relas)).len() = Succ(Succ(Succ(ss.len()))) * PHDR_SIZE
+    {
+        Bytes::rows_len(segment_widths, pie_table_of(ss, relas)).trans(cong_fn(λ (k: ℕ) => k * PHDR_SIZE, pie_table_count(ss, relas)))
+    }
+
+    theorem pie_dyn_bytes_len(count: ℕ, relas: List<RelativeReloc>):
+        Bytes::write_rows(dyn_widths, pie_dyn_rows(count, relas)).len() = pie_dyn_size(relas)
+    {
+        match relas {
+            [] => Bytes::rows_len(dyn_widths, pie_dyn_rows(count, [])),
+            [r, ..rs] => Bytes::rows_len(dyn_widths, pie_dyn_rows(count, [r, ..rs])),
+        }
+    }
+
+    theorem pie_rela_bytes_len(relas: List<RelativeReloc>):
+        Bytes::write_rows(rela_widths, pie_rela_rows(relas)).len() = relas.len() * RELA_SIZE
+    {
+        Bytes::rows_len(rela_widths, pie_rela_rows(relas)).trans(cong_fn(λ (k: ℕ) => k * RELA_SIZE, len_map(relas, pie_rela_row)))
+    }
+
+    theorem pie_ehdr_table_len(w: Written, relas: List<RelativeReloc>):
+        (Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(w.parts.len()))))) ++ Bytes::write_rows(segment_widths, pie_table_of(w.parts, relas))).len() = pie_dyn_offset(w.parts.len())
+    {
+        table_end(_, _, _, _, Bytes::row_len(header_widths)(_), pie_table_size(w.parts, relas))
+    }
+
+    theorem pie_prefix_before_rela_len(w: Written, relas: List<RelativeReloc>):
+        ((Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(w.parts.len()))))) ++ Bytes::write_rows(segment_widths, pie_table_of(w.parts, relas))) ++ Bytes::write_rows(dyn_widths, pie_dyn_rows(w.parts.len(), relas))).len() = pie_rela_offset(w.parts.len(), relas)
+    {
+        table_end(_, _, _, _, pie_ehdr_table_len(w, relas), pie_dyn_bytes_len(w.parts.len(), relas))
+    }
+
+    theorem pie_header_len(w: Written, relas: List<RelativeReloc>):
+        pie_header(w, relas).len() = pie_header_size(w.parts.len(), relas)
+    {
+        let n := w.parts.len();
+        let ehdr := Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(n)))));
+        let phdrs := Bytes::write_rows(segment_widths, pie_table_of(w.parts, relas));
+        let dyns := Bytes::write_rows(dyn_widths, pie_dyn_rows(n, relas));
+        let relab := Bytes::write_rows(rela_widths, pie_rela_rows(relas));
+        have l1: (dyns ++ relab).len() = pie_dyn_size(relas) + relas.len() * RELA_SIZE :=
+            table_end(dyns, relab, _, _, pie_dyn_bytes_len(n, relas), pie_rela_bytes_len(relas));
+        have l2: (phdrs ++ (dyns ++ relab)).len() = Succ(Succ(Succ(n))) * PHDR_SIZE + (pie_dyn_size(relas) + relas.len() * RELA_SIZE) :=
+            table_end(phdrs, dyns ++ relab, _, _, pie_table_size(w.parts, relas), l1);
+        have l3: pie_header(w, relas).len() = EHDR_SIZE + (Succ(Succ(Succ(n))) * PHDR_SIZE + (pie_dyn_size(relas) + relas.len() * RELA_SIZE)) :=
+            table_end(ehdr, phdrs ++ (dyns ++ relab), _, _, Bytes::row_len(header_widths)(_), l2);
+        have assoc: EHDR_SIZE + (Succ(Succ(Succ(n))) * PHDR_SIZE + (pie_dyn_size(relas) + relas.len() * RELA_SIZE)) = pie_header_size(n, relas) :=
+            add_assoc(EHDR_SIZE, Succ(Succ(Succ(n))) * PHDR_SIZE, pie_dyn_size(relas) + relas.len() * RELA_SIZE).symm.trans(add_assoc(pie_dyn_offset(n), pie_dyn_size(relas), relas.len() * RELA_SIZE).symm);
+        l3.trans(assoc)
+    }
+
+    theorem pie_header_fits(w: Written, few: w.parts.len() <= 68): pie_header(w, []).len() <= page {
+        have hlen := pie_header_len(w, []);
+        have bound: pie_header_size(w.parts.len(), []) <= page := {
+            have h1: Succ(Succ(Succ(w.parts.len()))) <= 71 :=
+                add_le_mono_l(3, w.parts.len(), 68, few);
+            have h2: Succ(Succ(Succ(w.parts.len()))) * PHDR_SIZE <= 71 * PHDR_SIZE :=
+                mul_le_mono(Succ(Succ(Succ(w.parts.len()))), 71, PHDR_SIZE, PHDR_SIZE, h1, le_refl(PHDR_SIZE));
+            have h3: EHDR_SIZE + Succ(Succ(Succ(w.parts.len()))) * PHDR_SIZE <= EHDR_SIZE + 71 * PHDR_SIZE :=
+                add_le_mono_l(EHDR_SIZE, _, _, h2);
+            have h4: pie_header_size(w.parts.len(), []) <= (EHDR_SIZE + 71 * PHDR_SIZE) + 2 * DYN_SIZE + 0 :=
+                add_le_mono_r(0, _, _, add_le_mono_r(2 * DYN_SIZE, _, _, h3));
+            le_trans(h4, le_of_leb(Refl()))
+        };
+        eq_subst_l(λ (m: ℕ) => m <= page, hlen, bound)
+    }
+
+    theorem pie_segment_read_at(
+        s: Stored, end: ℕ, front, rest: List<u8>, align: ℕ,
+        align_ok: Nat::eq_bool(align, page) = true,
+        placed: well_placed_pie(s.place_of(front.len()), s.address, s.size(), end),
+    ):
+        read_pie_segment(front ++ s.bytes ++ rest, end, (PT_LOAD, (may_number(s.may), (s.place_of(front.len()), (s.address, (s.address, (s.bytes.len(), (s.size(), (align, ()))))))))) = Some(s.segment())
+    {
+        have fits := leb_true(enough_room(s.bytes.len(), s.zeros));
+        have sizes: (Nat::eq_bool(PT_LOAD, PT_LOAD) && Nat::le_bool(s.bytes.len(), s.size()) && Nat::eq_bool(align, page)) = true :=
+            by rw(fits, align_ok);
+        passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(s.may)).trans(found(_, _, _, bytes_there(s.bytes, front, rest, s.address, s.may, s.zeros)).trans(cong_fn(λ (z: ℕ) => Some(Segment::mk(s.address, s.may, with_zeros(s.bytes, z))), zeros_left(s.bytes.len(), s.zeros))))))
+    }
+
+    theorem pie_segment_read(
+        s: Stored, end: ℕ, front, rest: List<u8>,
+        placed: well_placed_pie(s.place_of(front.len()), s.address, s.size(), end),
+    ): read_pie_segment(front ++ s.bytes ++ rest, end, segment_row(s, s.place_of(front.len()))) = Some(s.segment()) {
+        have row_eq: segment_row(s, s.place_of(front.len())) = (PT_LOAD, (may_number(s.may), (s.place_of(front.len()), (s.address, (s.address, (s.bytes.len(), (s.size(), (page, ())))))))) :=
+            Refl();
+        cong_fn(read_pie_segment(front ++ s.bytes ++ rest, end), row_eq).trans(pie_segment_read_at(s, end, front, rest, page, same_self(page), placed))
+    }
+
+    theorem pie_header_segment_read_at(
+        header, rest: List<u8>, at_, end, addr, size, align: ℕ,
+        at_z: at_ = 0,
+        hlen: header.len() = size,
+        align_ok: Nat::eq_bool(align, page) = true,
+        placed: well_placed_pie(at_, addr, size, end),
+    ):
+        read_pie_segment(header ++ rest, end, (PT_LOAD, (may_number(May::read), (at_, (addr, (addr, (size, (size, (align, ()))))))))) = Some(Segment::mk(addr, May::read, header))
+    {
+        have fits := leb_refl(size);
+        have sizes: (Nat::eq_bool(PT_LOAD, PT_LOAD) && Nat::le_bool(size, size) && Nat::eq_bool(align, page)) = true :=
+            by rw(fits, align_ok);
+        have sliced0: List::slice(header ++ rest, 0, size) = Some(header) :=
+            eq_subst_r(λ (k: ℕ) => List::slice(header ++ rest, 0, k) = Some(header), hlen, List::slice_middle([], header, rest));
+        have sliced: List::slice(header ++ rest, at_, size) = Some(header) :=
+            eq_subst_l(λ (k: ℕ) => List::slice(header ++ rest, k, size) = Some(header), at_z, sliced0);
+        passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(May::read)).trans(found(_, _, _, sliced).trans(cong_fn(λ (z: ℕ) => Some(Segment::mk(addr, May::read, with_zeros(header, z))), sub_self(size))))))
+    }
+
+    theorem pie_header_segment_read(
+        header, rest: List<u8>, count: ℕ, relas: List<RelativeReloc>,
+        hlen: header.len() = pie_header_size(count, relas),
+        placed: well_placed_pie(0, 0, pie_header_size(count, relas), 0),
+    ):
+        read_pie_segment(header ++ rest, 0, pie_header_segment_row(count, relas)) = Some(Segment::mk(0, May::read, header))
+    {
+        have row_eq: pie_header_segment_row(count, relas) = (PT_LOAD, (may_number(May::read), (0, (0, (0, (pie_header_size(count, relas), (pie_header_size(count, relas), (page, ())))))))) :=
+            Refl();
+        cong_fn(read_pie_segment(header ++ rest, 0), row_eq).trans(pie_header_segment_read_at(header, rest, 0, 0, 0, pie_header_size(count, relas), page, Refl(), hlen, same_self(page), placed))
+    }
+
+    theorem pie_segments_read(ss: List<Stored>):
+        (front: List<u8>)
+            → (at_, end: ℕ)
+            → front.len() = at_
+            → pie_all_placed(ss)(at_, end) = true
+            → read_pie_segments(front ++ separated_segment_bytes(ss)(at_), separated_segment_rows(ss)(at_))(end) = Some(ss.map(Stored::segment))
+    {
+        match ss {
+            [] => λ _ _ _ _ _ => Refl(),
+            [s, ..ss] with (ih) => λ front at_ end there placed => match s {
+                Stored::mk(address, may, bytes, zeros) => match bytes {
+                    [] => {
+                        let s0 := Stored::mk(address, may, [], zeros);
+                        let rest := separated_segment_bytes(ss)(at_);
+                        let t := both(_, _, placed);
+                        have first: read_pie_segment(front ++ rest, end, segment_row(s0, 0)) = Some(s0.segment()) :=
+                            pie_segment_read(s0, end, front, rest, t.fst);
+                        have others: read_pie_segments(front ++ rest, separated_segment_rows(ss)(at_))(address + s0.size()) = Some(ss.map(Stored::segment)) :=
+                            ih(front, at_, address + s0.size(), there, t.snd);
+                        have others: read_pie_segments(front ++ rest, separated_segment_rows(ss)(at_))(address + s0.segment().content.len()) = Some(ss.map(Stored::segment)) :=
+                            eq_subst_l(λ (n: ℕ) => read_pie_segments(front ++ rest, separated_segment_rows(ss)(at_))(address + n) = Some(ss.map(Stored::segment)), with_zeros_length([], zeros), others);
+                        found(_, _, _, first).trans(found(_, _, _, others))
+                    },
+                    [b, ..bs] => {
+                        let s1 := Stored::mk(address, may, [b, ..bs], zeros);
+                        let pad := List::replicate(pad_to_page(at_), (0: u8));
+                        let rest := separated_segment_bytes(ss)(align_page(at_) + s1.bytes.len());
+                        let front' := front ++ pad;
+                        let file := front ++ (pad ++ s1.bytes ++ rest);
+                        let t := both(_, _, placed);
+                        have front'_len: front'.len() = align_page(at_) :=
+                            len_append(front, pad).trans(sums(_, _, _, _, there, len_replicate(pad_to_page(at_), (0: u8))));
+                        have file_eq: file = front' ++ s1.bytes ++ rest :=
+                            append_assoc(front, pad, s1.bytes ++ rest).symm;
+                        have first': read_pie_segment(front' ++ s1.bytes ++ rest, end, segment_row(s1, align_page(at_))) = Some(s1.segment()) :=
+                            eq_subst_r(λ (k: ℕ) => read_pie_segment(front' ++ s1.bytes ++ rest, end, segment_row(s1, k)) = Some(s1.segment()), front'_len, pie_segment_read(s1, end, front', rest, eq_subst_l(λ (k: ℕ) => well_placed_pie(k, address, s1.size(), end), front'_len, t.fst)));
+                        have first: read_pie_segment(file, end, segment_row(s1, align_page(at_))) = Some(s1.segment()) :=
+                            eq_subst_l(λ (f: List<u8>) => read_pie_segment(f, end, segment_row(s1, align_page(at_))) = Some(s1.segment()), file_eq, first');
+                        have next_len: (front' ++ s1.bytes).len() = align_page(at_) + s1.bytes.len() :=
+                            len_append(front', s1.bytes).trans(sums(_, _, _, _, front'_len, Refl()));
+                        have file_eq2: (front' ++ s1.bytes) ++ rest = file :=
+                            append_assoc(front', s1.bytes, rest).trans(file_eq.symm);
+                        have others: read_pie_segments(file, separated_segment_rows(ss)(align_page(at_) + s1.bytes.len()))(address + s1.size()) = Some(ss.map(Stored::segment)) :=
+                            eq_subst_r(λ (f: List<u8>) => read_pie_segments(f, separated_segment_rows(ss)(align_page(at_) + s1.bytes.len()))(address + s1.size()) = Some(ss.map(Stored::segment)), file_eq2, ih(front' ++ s1.bytes, _, _, next_len, t.snd));
+                        have others: read_pie_segments(file, separated_segment_rows(ss)(align_page(at_) + s1.bytes.len()))(address + s1.segment().content.len()) = Some(ss.map(Stored::segment)) :=
+                            eq_subst_l(λ (n: ℕ) => read_pie_segments(file, separated_segment_rows(ss)(align_page(at_) + s1.bytes.len()))(address + n) = Some(ss.map(Stored::segment)), with_zeros_length([b, ..bs], zeros), others);
+                        found(_, _, _, first).trans(found(_, _, _, others))
+                    },
+                },
+            },
+        }
+    }
+
+    theorem read_pie_segments_cons(
+        file: List<u8>, row: Bytes::Row(segment_widths), rows: List<Bytes::Row(segment_widths)>, end: ℕ, seg: Segment,
+        segs: List<Segment>,
+        first: read_pie_segment(file, end, row) = Some(seg),
+        others: read_pie_segments(file, rows)(seg.address + seg.content.len()) = Some(segs),
+    ): read_pie_segments(file, [row, ..rows])(end) = Some([seg, ..segs]) {
+        found(_, _, _, first).trans(found(_, _, _, others))
+    }
+
+    theorem pie_all_segments(
+        w: Written, relas: List<RelativeReloc>,
+        header_placed: well_placed_pie(0, 0, pie_header_size(w.parts.len(), relas), 0) = true,
+        placed: pie_all_placed(w.parts)(pie_header_size(w.parts.len(), relas), pie_header_size(w.parts.len(), relas)) = true,
+    ):
+        read_pie_segments(pie_bytes(w, relas), [pie_header_segment_row(w.parts.len(), relas), ..separated_segment_rows(w.parts)(pie_header_size(w.parts.len(), relas))])(0) = Some([Segment::mk(0, May::read, pie_header(w, relas)), ..w.parts.map(Stored::segment)])
+    {
+        let n := w.parts.len();
+        let hlen := pie_header_size(n, relas);
+        let rest := separated_segment_bytes(w.parts)(hlen);
+        let file := pie_header(w, relas) ++ rest;
+        have h_len := pie_header_len(w, relas);
+        have first := pie_header_segment_read(pie_header(w, relas), rest, n, relas, h_len, header_placed);
+        have others0: read_pie_segments(file, separated_segment_rows(w.parts)(hlen))(hlen) = Some(w.parts.map(Stored::segment)) :=
+            pie_segments_read(w.parts)(pie_header(w, relas), hlen, hlen, h_len, placed);
+        have others: read_pie_segments(file, separated_segment_rows(w.parts)(hlen))(0 + pie_header(w, relas).len()) = Some(w.parts.map(Stored::segment)) :=
+            eq_subst_l(λ (k: ℕ) => read_pie_segments(file, separated_segment_rows(w.parts)(hlen))(k) = Some(w.parts.map(Stored::segment)), h_len, others0);
+        read_pie_segments_cons(file, pie_header_segment_row(n, relas), separated_segment_rows(w.parts)(hlen), 0, Segment::mk(0, May::read, pie_header(w, relas)), w.parts.map(Stored::segment), first, others)
+    }
+
+    theorem pie_table_there(
+        ss: List<Stored>, relas: List<RelativeReloc>, rest: List<u8>,
+        fits: Bytes::rows_fit(segment_widths, pie_table_of(ss, relas)),
+    ):
+        Bytes::read_rows(segment_widths, Succ(Succ(Succ(ss.len()))))(Bytes::write_rows(segment_widths, pie_table_of(ss, relas)) ++ rest) = Some(pie_table_of(ss, relas))
+    {
+        eq_subst_r(λ (k: ℕ) => Bytes::read_rows(segment_widths, k)(Bytes::write_rows(segment_widths, pie_table_of(ss, relas)) ++ rest) = Some(pie_table_of(ss, relas)), pie_table_count(ss, relas), Bytes::rows_read(segment_widths, pie_table_of(ss, relas), rest)(fits))
+    }
+
+    theorem pie_stack_first(ss: List<Stored>, relas: List<RelativeReloc>):
+        after_stack(pie_table_of(ss, relas)) = Some([pie_dynamic_row(ss.len(), relas), pie_header_segment_row(ss.len(), relas), ..separated_segment_rows(ss)(pie_header_size(ss.len(), relas))])
+    {
+        have def_eq: pie_table_of(ss, relas) = [(PT_GNU_STACK, (PF_R + PF_W, (0, (0, (0, (0, (0, (0, ())))))))), pie_dynamic_row(ss.len(), relas), pie_header_segment_row(ss.len(), relas), ..separated_segment_rows(ss)(pie_header_size(ss.len(), relas))] :=
+            Refl();
+        cong_fn(after_stack, def_eq).trans(after_stack_ok(PT_GNU_STACK, _, same_self(PT_GNU_STACK)))
+    }
+
+    theorem whole_dyn_rows(n, size: ℕ, h: size = n * DYN_SIZE): (size / DYN_SIZE = n) × (size % DYN_SIZE = 0) {
+        let u :=
+            div_mod_unique(size, DYN_SIZE, n, 0, plus_zero_right(n * DYN_SIZE).trans(h.symm), le_of_leb(Refl()));
+        (u.left, u.right)
+    }
+
+    theorem pie_split_dynamic_at(off, sz: ℕ, more: List<Bytes::Row(segment_widths)>, h_mod: sz % DYN_SIZE = 0):
+        split_dynamic([(PT_DYNAMIC, (PF_R, (off, (off, (off, (sz, (sz, (8, ())))))))), ..more]) = Some(((PT_DYNAMIC, (PF_R, (off, (off, (off, (sz, (sz, (8, ())))))))), more))
+    {
+        have eq_sz: Nat::eq_bool(sz, sz) = true := same_self(sz);
+        have eq_mod: Nat::eq_bool(sz % DYN_SIZE, 0) = true := by rw(h_mod);
+        have ok: (Nat::eq_bool(PT_DYNAMIC, PT_DYNAMIC) && (Nat::eq_bool(PF_R, PF_R) || Nat::eq_bool(PF_R, PF_R + PF_W)) && Nat::eq_bool(sz, sz) && Nat::eq_bool(sz % DYN_SIZE, 0) && Nat::eq_bool(8, 8)) = true :=
+            by rw(eq_sz, eq_mod);
+        passed(_, _, ok)
+    }
+
+    theorem pie_split_dynamic_ok(count: ℕ, relas: List<RelativeReloc>, more: List<Bytes::Row(segment_widths)>):
+        split_dynamic([pie_dynamic_row(count, relas), ..more]) = Some((pie_dynamic_row(count, relas), more))
+    {
+        match relas {
+            [] =>
+                pie_split_dynamic_at(pie_dyn_offset(count), 2 * DYN_SIZE, more, whole_dyn_rows(2, 2 * DYN_SIZE, Refl()).snd),
+            [_, .._] =>
+                pie_split_dynamic_at(pie_dyn_offset(count), 5 * DYN_SIZE, more, whole_dyn_rows(5, 5 * DYN_SIZE, Refl()).snd),
+        }
+    }
+
+    theorem dt_flags_1_ne_null: Nat::eq_bool(DT_FLAGS_1, DT_NULL) = false { Refl() }
+
+    theorem dt_flags_1_ne_rela: Nat::eq_bool(DT_FLAGS_1, DT_RELA) = false { Refl() }
+
+    theorem dt_flags_1_ne_relasz: Nat::eq_bool(DT_FLAGS_1, DT_RELASZ) = false { Refl() }
+
+    theorem dt_flags_1_ne_relaent: Nat::eq_bool(DT_FLAGS_1, DT_RELAENT) = false { Refl() }
+
+    theorem scan_dynamic_flags1_step(
+        tag, val: ℕ, more: List<Bytes::Row(dyn_widths)>,
+        ne0: Nat::eq_bool(tag, DT_NULL) = false, ne7: Nat::eq_bool(tag, DT_RELA) = false,
+        ne8: Nat::eq_bool(tag, DT_RELASZ) = false, ne9: Nat::eq_bool(tag, DT_RELAENT) = false,
+        eq_f1: Nat::eq_bool(tag, DT_FLAGS_1) = true, eq_pie: Nat::eq_bool(val, DF_1_PIE) = true,
+    ):
+        scan_dynamic([(tag, (val, ())), ..more], empty_dyn_scan) = scan_dynamic(more, DynScan::mk(true, None, None, None))
+    {
+        rw(scan_dynamic, empty_dyn_scan, ne0, ne7, ne8, ne9, eq_f1, eq_pie);
+        Refl()
+    }
+
+    fn pie_dyn_scan(count: ℕ, relas: List<RelativeReloc>) → DynScan {
+        match relas {
+            [] => DynScan::mk(true, None, None, None),
+            [_, .._] =>
+                DynScan::mk(true, Some(pie_dyn_offset(count) + 5 * DYN_SIZE), Some(relas.len() * RELA_SIZE), Some(RELA_SIZE)),
+        }
+    }
+
+    theorem scan_pie_dynamic(count: ℕ, relas: List<RelativeReloc>):
+        scan_dynamic(pie_dyn_rows(count, relas), empty_dyn_scan) = Some(pie_dyn_scan(count, relas))
+    {
+        match relas {
+            [] =>
+                scan_dynamic_flags1_step(DT_FLAGS_1, DF_1_PIE, [(DT_NULL, (0, ()))], dt_flags_1_ne_null, dt_flags_1_ne_rela, dt_flags_1_ne_relasz, dt_flags_1_ne_relaent, same_self(DT_FLAGS_1), same_self(DF_1_PIE)),
+            [r, ..rs] =>
+                scan_dynamic_flags1_step(DT_FLAGS_1, DF_1_PIE, [(DT_RELA, (pie_dyn_offset(count) + 5 * DYN_SIZE, ())), (DT_RELASZ, (Succ(rs.len()) * RELA_SIZE, ())), (DT_RELAENT, (RELA_SIZE, ())), (DT_NULL, (0, ()))], dt_flags_1_ne_null, dt_flags_1_ne_rela, dt_flags_1_ne_relasz, dt_flags_1_ne_relaent, same_self(DT_FLAGS_1), same_self(DF_1_PIE)),
+        }
+    }
+
+    theorem vaddr_to_file_offset_zero_head(
+        size, vaddr, len: ℕ, more: List<Bytes::Row(segment_widths)>,
+        fits: vaddr + len <= size,
+    ):
+        vaddr_to_file_offset([(PT_LOAD, (may_number(May::read), (0, (0, (0, (size, (size, (page, ())))))))), ..more], vaddr, len) = Some(vaddr)
+    {
+        have h2: Nat::le_bool(vaddr + len, size) = true := leb_true(fits);
+        have z: vaddr - 0 = vaddr := by omega;
+        rw(vaddr_to_file_offset, h2, z);
+        Refl()
+    }
+
+    theorem read_relative_relas_ok(
+        rs: List<RelativeReloc>, header_seg: Segment, ss: List<Stored>,
+        h_ro: header_seg.may.is_write() = false,
+        ok: all_relocs_in_writable_stored(rs, ss) = true,
+    ): read_relative_relas([header_seg, ..ss.map(Stored::segment)], pie_rela_rows(rs)) = Some(rs) {
+        match rs generalizing (ok) {
+            [] => Refl(),
+            [r, ..rs] with (ih) => {
+                let t := both(_, _, ok);
+                have in_w: reloc_in_writable(r.offset, [header_seg, ..ss.map(Stored::segment)]) = true := {
+                    rw(reloc_in_writable, h_ro);
+                    reloc_in_writable_map(r.offset, ss).trans(t.fst)
+                };
+                have one: read_relative_rela([header_seg, ..ss.map(Stored::segment)], pie_rela_row(r)) = Some(r) := {
+                    have g: (Nat::eq_bool(R_X86_64_RELATIVE, R_X86_64_RELATIVE) && Nat::eq_bool(0, 0) && reloc_in_writable(r.offset, [header_seg, ..ss.map(Stored::segment)])) = true :=
+                        by rw(in_w);
+                    passed(_, _, g)
+                };
+                found(_, _, _, one).trans(found(_, _, _, ih(t.snd)))
+            },
+        }
+    }
+
+    theorem pie_bytes_split_dyn(w: Written, relas: List<RelativeReloc>):
+        pie_bytes(w, relas)
+        = (Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(w.parts.len()))))) ++ Bytes::write_rows(segment_widths, pie_table_of(w.parts, relas))) ++ Bytes::write_rows(dyn_widths, pie_dyn_rows(w.parts.len(), relas)) ++ (Bytes::write_rows(rela_widths, pie_rela_rows(relas)) ++ separated_segment_bytes(w.parts)(pie_header_size(w.parts.len(), relas)))
+    {
+        let n := w.parts.len();
+        let ehdr := Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(n)))));
+        let phdrs := Bytes::write_rows(segment_widths, pie_table_of(w.parts, relas));
+        let dyns := Bytes::write_rows(dyn_widths, pie_dyn_rows(n, relas));
+        let relab := Bytes::write_rows(rela_widths, pie_rela_rows(relas));
+        let segs := separated_segment_bytes(w.parts)(pie_header_size(n, relas));
+        have s1: (ehdr ++ (phdrs ++ (dyns ++ relab))) ++ segs = ehdr ++ ((phdrs ++ (dyns ++ relab)) ++ segs) :=
+            append_assoc(ehdr, phdrs ++ (dyns ++ relab), segs);
+        have s2: (phdrs ++ (dyns ++ relab)) ++ segs = phdrs ++ ((dyns ++ relab) ++ segs) :=
+            append_assoc(phdrs, dyns ++ relab, segs);
+        have s3: (dyns ++ relab) ++ segs = dyns ++ (relab ++ segs) := append_assoc(dyns, relab, segs);
+        have s4: ehdr ++ (phdrs ++ (dyns ++ (relab ++ segs))) = (ehdr ++ phdrs) ++ (dyns ++ (relab ++ segs)) :=
+            append_assoc(ehdr, phdrs, dyns ++ (relab ++ segs)).symm;
+        s1.trans(cong_fn(λ (xs: List<u8>) => ehdr ++ xs, s2.trans(cong_fn(λ (xs: List<u8>) => phdrs ++ xs, s3)))).trans(s4)
+    }
+
+    theorem pie_bytes_split_rela(w: Written, relas: List<RelativeReloc>):
+        pie_bytes(w, relas)
+        = ((Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(w.parts.len()))))) ++ Bytes::write_rows(segment_widths, pie_table_of(w.parts, relas))) ++ Bytes::write_rows(dyn_widths, pie_dyn_rows(w.parts.len(), relas))) ++ Bytes::write_rows(rela_widths, pie_rela_rows(relas)) ++ separated_segment_bytes(w.parts)(pie_header_size(w.parts.len(), relas))
+    {
+        let n := w.parts.len();
+        let ehdr := Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(n)))));
+        let phdrs := Bytes::write_rows(segment_widths, pie_table_of(w.parts, relas));
+        let dyns := Bytes::write_rows(dyn_widths, pie_dyn_rows(n, relas));
+        let relab := Bytes::write_rows(rela_widths, pie_rela_rows(relas));
+        let segs := separated_segment_bytes(w.parts)(pie_header_size(n, relas));
+        pie_bytes_split_dyn(w, relas).trans(append_assoc(ehdr ++ phdrs, dyns, relab ++ segs).symm)
+    }
+
+    theorem pie_dyn_slice(w: Written, relas: List<RelativeReloc>):
+        pie_bytes(w, relas).slice(pie_dyn_offset(w.parts.len()), pie_dyn_size(relas)) = Some(Bytes::write_rows(dyn_widths, pie_dyn_rows(w.parts.len(), relas)))
+    {
+        let n := w.parts.len();
+        let pre :=
+            Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(n))))) ++ Bytes::write_rows(segment_widths, pie_table_of(w.parts, relas));
+        let dyns := Bytes::write_rows(dyn_widths, pie_dyn_rows(n, relas));
+        let post :=
+            Bytes::write_rows(rela_widths, pie_rela_rows(relas)) ++ separated_segment_bytes(w.parts)(pie_header_size(n, relas));
+        have sm := List::slice_middle(pre, dyns, post);
+        have lp := pie_ehdr_table_len(w, relas);
+        have ld := pie_dyn_bytes_len(n, relas);
+        have sp := pie_bytes_split_dyn(w, relas);
+        rw(-sp, lp, ld) in sm;
+        sm
+    }
+
+    theorem pie_rela_slice(w: Written, relas: List<RelativeReloc>):
+        pie_bytes(w, relas).slice(pie_rela_offset(w.parts.len(), relas), relas.len() * RELA_SIZE) = Some(Bytes::write_rows(rela_widths, pie_rela_rows(relas)))
+    {
+        let n := w.parts.len();
+        let pre :=
+            (Bytes::write_row(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(n))))) ++ Bytes::write_rows(segment_widths, pie_table_of(w.parts, relas))) ++ Bytes::write_rows(dyn_widths, pie_dyn_rows(n, relas));
+        let relab := Bytes::write_rows(rela_widths, pie_rela_rows(relas));
+        let post := separated_segment_bytes(w.parts)(pie_header_size(n, relas));
+        have sm := List::slice_middle(pre, relab, post);
+        have lp := pie_prefix_before_rela_len(w, relas);
+        have lr := pie_rela_bytes_len(relas);
+        have sp := pie_bytes_split_rela(w, relas);
+        rw(-sp, lp, lr) in sm;
+        sm
+    }
+
+    theorem pie_dyn_rows_read(
+        count: ℕ, relas: List<RelativeReloc>,
+        fits: Bytes::rows_fit(dyn_widths, pie_dyn_rows(count, relas)),
+    ):
+        Bytes::read_rows(dyn_widths, pie_dyn_size(relas) / DYN_SIZE)(Bytes::write_rows(dyn_widths, pie_dyn_rows(count, relas))) = Some(pie_dyn_rows(count, relas))
+    {
+        match relas generalizing (fits) {
+            [] =>
+                rows_read_all(dyn_widths, pie_dyn_rows(count, []), 2 * DYN_SIZE / DYN_SIZE, fits, whole_dyn_rows(2, 2 * DYN_SIZE, Refl()).fst),
+            [r, ..rs] =>
+                rows_read_all(dyn_widths, pie_dyn_rows(count, [r, ..rs]), 5 * DYN_SIZE / DYN_SIZE, fits, whole_dyn_rows(5, 5 * DYN_SIZE, Refl()).fst),
+        }
+    }
+
+    theorem read_dynamic_steps(
+        file, dyn_bytes: List<u8>,
+        kind, flags, dyn_off, dyn_vaddr, dyn_paddr, dyn_sz, dyn_memsz, dyn_align, mapped_off: ℕ,
+        load_rows: List<Bytes::Row(segment_widths)>, segments: List<Segment>, dyn_rows: List<Bytes::Row(dyn_widths)>,
+        st: DynScan, info: DynInfo,
+        h_off: vaddr_to_file_offset(load_rows, dyn_vaddr, dyn_sz) = Some(mapped_off),
+        h_eq: Nat::eq_bool(mapped_off, dyn_off) = true,
+        h_sl: file.slice(dyn_off, dyn_sz) = Some(dyn_bytes),
+        h_rows: Bytes::read_rows(dyn_widths, dyn_sz / DYN_SIZE)(dyn_bytes) = Some(dyn_rows),
+        h_scan: scan_dynamic(dyn_rows, empty_dyn_scan) = Some(st),
+        h_relas: read_dynamic_relas(file, load_rows, segments, st) = Some(info),
+    ):
+        read_dynamic(file, (kind, (flags, (dyn_off, (dyn_vaddr, (dyn_paddr, (dyn_sz, (dyn_memsz, (dyn_align, ())))))))), load_rows, segments) = Some(info)
+    {
+        found(_, _, _, h_off).trans(passed(_, _, h_eq).trans(found(_, _, _, h_sl).trans(found(_, _, _, h_rows).trans(found(_, _, _, h_scan).trans(h_relas)))))
+    }
+
+    theorem pie_dynamic_read(
+        w: Written, relas: List<RelativeReloc>,
+        relocs_ok: all_relocs_in_writable_stored(relas, w.parts) = true,
+        disjoint: relative_relas_disjoint(relas) = true,
+        rela_fits: Bytes::rows_fit(rela_widths, pie_rela_rows(relas)) = true,
+        dyn_fits: Bytes::rows_fit(dyn_widths, pie_dyn_rows(w.parts.len(), relas)) = true,
+    ):
+        read_dynamic(pie_bytes(w, relas), pie_dynamic_row(w.parts.len(), relas), [pie_header_segment_row(w.parts.len(), relas), ..separated_segment_rows(w.parts)(pie_header_size(w.parts.len(), relas))], [Segment::mk(0, May::read, pie_header(w, relas)), ..w.parts.map(Stored::segment)]) = Some(DynInfo::mk(true, relas))
+    {
+        let n := w.parts.len();
+        let file := pie_bytes(w, relas);
+        let load_rows :=
+            [pie_header_segment_row(n, relas), ..separated_segment_rows(w.parts)(pie_header_size(n, relas))];
+        let segs := [Segment::mk(0, May::read, pie_header(w, relas)), ..w.parts.map(Stored::segment)];
+        have off_ok: vaddr_to_file_offset(load_rows, pie_dyn_offset(n), pie_dyn_size(relas)) = Some(pie_dyn_offset(n)) :=
+            vaddr_to_file_offset_zero_head(pie_header_size(n, relas), pie_dyn_offset(n), pie_dyn_size(relas), _, enough_room(pie_rela_offset(n, relas), relas.len() * RELA_SIZE));
+        have eq_off: Nat::eq_bool(pie_dyn_offset(n), pie_dyn_offset(n)) = true := same_self(pie_dyn_offset(n));
+        have step2: read_dynamic_relas(file, load_rows, segs, pie_dyn_scan(n, relas)) = Some(DynInfo::mk(true, relas)) :=
+            match relas generalizing (relocs_ok, disjoint, rela_fits, dyn_fits) {
+                [] => Refl(),
+                [r, ..rs] => {
+                    let rs1 := [r, ..rs];
+                    let rela_off := pie_dyn_offset(n) + 5 * DYN_SIZE;
+                    let rela_sz := rs1.len() * RELA_SIZE;
+                    let whole := whole_rela_rows(rs1.len(), rela_sz, Refl());
+                    have sz_pos: Nat::le_bool(1, rela_sz) = true := Refl();
+                    have g1: (Nat::eq_bool(RELA_SIZE, RELA_SIZE) && Nat::le_bool(1, rela_sz) && Nat::eq_bool(rela_sz % RELA_SIZE, 0)) = true :=
+                        by rw(sz_pos, whole.snd);
+                    have v_ok: vaddr_to_file_offset([pie_header_segment_row(n, rs1), ..separated_segment_rows(w.parts)(pie_header_size(n, rs1))], rela_off, rela_sz) = Some(rela_off) :=
+                        vaddr_to_file_offset_zero_head(pie_header_size(n, rs1), rela_off, rela_sz, _, le_refl(pie_header_size(n, rs1)));
+                    have sl_ok: pie_bytes(w, rs1).slice(rela_off, rela_sz) = Some(Bytes::write_rows(rela_widths, pie_rela_rows(rs1))) :=
+                        pie_rela_slice(w, rs1);
+                    have rows_ok: Bytes::read_rows(rela_widths, rela_sz / RELA_SIZE)(Bytes::write_rows(rela_widths, pie_rela_rows(rs1))) = Some(pie_rela_rows(rs1)) :=
+                        rows_read_all(rela_widths, pie_rela_rows(rs1), rela_sz / RELA_SIZE, rela_fits, whole.fst.trans(len_map(rs1, pie_rela_row).symm));
+                    have rels_ok :=
+                        read_relative_relas_ok(rs1, Segment::mk(0, May::read, pie_header(w, rs1)), w.parts, Refl(), relocs_ok);
+                    passed(_, _, g1).trans(found(_, _, _, v_ok).trans(found(_, _, _, sl_ok).trans(found(_, _, _, rows_ok).trans(found(_, _, _, rels_ok).trans(passed(_, _, disjoint))))))
+                },
+            };
+        have row_eq: pie_dynamic_row(n, relas) = (PT_DYNAMIC, (PF_R, (pie_dyn_offset(n), (pie_dyn_offset(n), (pie_dyn_offset(n), (pie_dyn_size(relas), (pie_dyn_size(relas), (8, ())))))))) :=
+            Refl();
+        cong_fn(λ (r: Bytes::Row(segment_widths)) => read_dynamic(file, r, load_rows, segs), row_eq).trans(read_dynamic_steps(file, Bytes::write_rows(dyn_widths, pie_dyn_rows(n, relas)), PT_DYNAMIC, PF_R, pie_dyn_offset(n), pie_dyn_offset(n), pie_dyn_offset(n), pie_dyn_size(relas), pie_dyn_size(relas), 8, pie_dyn_offset(n), load_rows, segs, pie_dyn_rows(n, relas), pie_dyn_scan(n, relas), DynInfo::mk(true, relas), off_ok, eq_off, pie_dyn_slice(w, relas), pie_dyn_rows_read(n, relas, dyn_fits), scan_pie_dynamic(n, relas), step2))
+    }
+
+    theorem pie_ehdr(
+        w: Written, relas: List<RelativeReloc>,
+        fits: Bytes::row_fits(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(w.parts.len()))))) = true,
+    ):
+        Bytes::read_row(header_widths)(pie_bytes(w, relas))
+        = Some((pie_header_row(w.entry, Succ(Succ(Succ(w.parts.len())))), Bytes::write_rows(segment_widths, pie_table_of(w.parts, relas)) ++ (Bytes::write_rows(dyn_widths, pie_dyn_rows(w.parts.len(), relas)) ++ Bytes::write_rows(rela_widths, pie_rela_rows(relas)) ++ separated_segment_bytes(w.parts)(pie_header_size(w.parts.len(), relas)))))
+    {
+        let n := w.parts.len();
+        let row := pie_header_row(w.entry, Succ(Succ(Succ(n))));
+        let ehdr := Bytes::write_row(header_widths)(row);
+        let phdrs := Bytes::write_rows(segment_widths, pie_table_of(w.parts, relas));
+        let dyns := Bytes::write_rows(dyn_widths, pie_dyn_rows(n, relas));
+        let relab := Bytes::write_rows(rela_widths, pie_rela_rows(relas));
+        let segs := separated_segment_bytes(w.parts)(pie_header_size(n, relas));
+        have s1: pie_bytes(w, relas) = ehdr ++ ((phdrs ++ (dyns ++ relab)) ++ segs) :=
+            append_assoc(ehdr, phdrs ++ (dyns ++ relab), segs);
+        have s2: (phdrs ++ (dyns ++ relab)) ++ segs = phdrs ++ ((dyns ++ relab) ++ segs) :=
+            append_assoc(phdrs, dyns ++ relab, segs);
+        have s3: (dyns ++ relab) ++ segs = dyns ++ (relab ++ segs) := append_assoc(dyns, relab, segs);
+        have split: pie_bytes(w, relas) = ehdr ++ (phdrs ++ (dyns ++ (relab ++ segs))) :=
+            s1.trans(cong_fn(λ (xs: List<u8>) => ehdr ++ xs, s2.trans(cong_fn(λ (xs: List<u8>) => phdrs ++ xs, s3))));
+        cong_fn(Bytes::read_row(header_widths), split).trans(Bytes::row_read(header_widths)(row, phdrs ++ (dyns ++ (relab ++ segs)), fits))
+    }
+
+    theorem pie_program_steps(
+        file, rest: List<u8>, row: Bytes::Row(header_widths), entry, count: ℕ,
+        all, after_s: List<Bytes::Row(segment_widths)>, dyn_row: Bytes::Row(segment_widths),
+        load_rows: List<Bytes::Row(segment_widths)>, segments: List<Segment>, dynamic: DynInfo,
+        h: Bytes::read_row(header_widths)(file) = Some((row, rest)),
+        h': pie_program_header(row) = Some((entry, count)),
+        g: Bytes::read_rows(segment_widths, count)(rest) = Some(all),
+        g': after_stack(all) = Some(after_s),
+        d: split_dynamic(after_s) = Some((dyn_row, load_rows)),
+        k: read_pie_segments(file, load_rows)(0) = Some(segments),
+        dy: read_dynamic(file, dyn_row, load_rows, segments) = Some(dynamic),
+        e: entry_in_segments(entry, segments) = true,
+    ): read_pie_program(file) = Some(PieProgram::mk(entry, segments, dynamic)) {
+        found(_, _, _, h).trans(found(_, _, _, h').trans(found(_, _, _, g).trans(found(_, _, _, g').trans(found(_, _, _, d).trans(found(_, _, _, k).trans(found(_, _, _, dy).trans(passed(_, _, e))))))))
+    }
+
+    struct CanStorePie(w: Written, relas: List<RelativeReloc>) {
+        few: Nat::le_bool(w.parts.len(), 997),
+        fits_page: Nat::le_bool(pie_header_size(w.parts.len(), relas), page),
+        entry: entry_in_stored(w.entry, w.parts) = true,
+        header_placed: well_placed_pie(0, 0, pie_header_size(w.parts.len(), relas), 0) = true,
+        placed: pie_all_placed(w.parts)(pie_header_size(w.parts.len(), relas), pie_header_size(w.parts.len(), relas)) = true,
+        relocs: all_relocs_in_writable_stored(relas, w.parts) = true,
+        disjoint: relative_relas_disjoint(relas) = true,
+        rela_rows: Bytes::rows_fit(rela_widths, pie_rela_rows(relas)),
+        dyn_rows: Bytes::rows_fit(dyn_widths, pie_dyn_rows(w.parts.len(), relas)),
+        table: Bytes::rows_fit(segment_widths, pie_table_of(w.parts, relas)),
+        header: Bytes::row_fits(header_widths)(pie_header_row(w.entry, Succ(Succ(Succ(w.parts.len()))))) = true,
+    }
+
+    theorem can_store_pie_parts(
+        w: Written, relas: List<RelativeReloc>,
+        h: can_store_pie(w, relas),
+    ): CanStorePie(w, relas) {
+        let a1 := both(_, _, h);
+        let a2 := both(_, _, a1.fst);
+        let a3 := both(_, _, a2.fst);
+        let a4 := both(_, _, a3.fst);
+        let a5 := both(_, _, a4.fst);
+        let a6 := both(_, _, a5.fst);
+        let a7 := both(_, _, a6.fst);
+        let a8 := both(_, _, a7.fst);
+        let a9 := both(_, _, a8.fst);
+        let a10 := both(_, _, a9.fst);
+        CanStorePie::mk(a10.fst, a10.snd, a9.snd, a8.snd, a7.snd, a6.snd, a5.snd, a4.snd, a3.snd, a2.snd, a1.snd)
+    }
+
+    theorem pie_there(w: Written, relas: List<RelativeReloc>, ok: CanStorePie(w, relas)):
+        read_pie_program(pie_bytes(w, relas)) = Some(w.pie_program(relas))
+    {
+        let n := w.parts.len();
+        let row := pie_header_row(w.entry, Succ(Succ(Succ(n))));
+        let table := Bytes::write_rows(segment_widths, pie_table_of(w.parts, relas));
+        let after_phdrs :=
+            Bytes::write_rows(dyn_widths, pie_dyn_rows(n, relas)) ++ Bytes::write_rows(rela_widths, pie_rela_rows(relas)) ++ separated_segment_bytes(w.parts)(pie_header_size(n, relas));
+        let load_rows :=
+            [pie_header_segment_row(n, relas), ..separated_segment_rows(w.parts)(pie_header_size(n, relas))];
+        let segs := [Segment::mk(0, May::read, pie_header(w, relas)), ..w.parts.map(Stored::segment)];
+        pie_program_steps(pie_bytes(w, relas), table ++ after_phdrs, row, w.entry, Succ(Succ(Succ(n))), pie_table_of(w.parts, relas), [pie_dynamic_row(n, relas), ..load_rows], pie_dynamic_row(n, relas), load_rows, segs, DynInfo::mk(true, relas), pie_ehdr(w, relas, ok.header), pie_header_starts(w.entry, n, ok.few), pie_table_there(w.parts, relas, after_phdrs, ok.table), pie_stack_first(w.parts, relas), pie_split_dynamic_ok(n, relas, load_rows), pie_all_segments(w, relas, ok.header_placed, ok.placed), pie_dynamic_read(w, relas, ok.relocs, ok.disjoint, ok.rela_rows, ok.dyn_rows), entry_in_map(w.entry, w.parts).trans(ok.entry))
+    }
+
+    // The static PIE format says of a file written by `pie_file` that it is the PIE program
+    // that was written, with `DF_1_PIE` and its exact `R_X86_64_RELATIVE` relocation table.
+    theorem pie_reads(
+        w: Written, relas: List<RelativeReloc>, file: List<u8>,
+        written: pie_file(w, relas) = Some(file),
+    ): read_pie_program(file) = Some(w.pie_program(relas)) {
+        let made := when_written(_, _, _, written);
+        Eq::trans(cong_fn(read_pie_program, made.snd), pie_there(w, relas, can_store_pie_parts(w, relas, made.fst)))
     }
 }

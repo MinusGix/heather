@@ -130,9 +130,9 @@ fn CReal::of_rat as ↑(q: Rat) → CReal { CReal::mk(λ _ => q, creal_fixed_reg
 
 fn CReal::of_nat(n: ℕ) → CReal { CReal::of_rat(Rat::of_nat(n)) }
 
-fn CReal::zero() → CReal { CReal::of_rat(0) }
+fn CReal::zero → CReal { CReal::of_rat(0) }
 
-fn CReal::one() → CReal { CReal::of_rat(1) }
+fn CReal::one → CReal { CReal::of_rat(1) }
 
 fn CReal::bound(x: CReal) → ℕ { Rat::abs_ceil(x.at(0)) + 2 }
 
@@ -241,7 +241,7 @@ priv fn cmul_data(x, y: CReal) → CProductData(x, y) {
 
 // On a tail separated from zero the reciprocal has Lipschitz constant
 // (k+1)^2. The initial segment need never be inspected.
-fn CReal::away_of_apart(x: CReal, h: CReal::Apart(x, CReal::zero())) → CReal::Away(x) {
+fn CReal::away_of_apart(x: CReal, h: CReal::Apart(x, CReal::zero)) → CReal::Away(x) {
     match h {
         Inl(p) =>
             CReal::Away::mk(p.k, p.start, λ j u => Rat::le_abs_of_add_le_zero(x.at(j), Rat::inv_succ(p.k), p.persists(j, u))),
@@ -280,7 +280,7 @@ fn CReal::inv_away(x: CReal, w: CReal::Away(x)) → CReal {
     CReal::mk(λ i => x.at(i + Rat::abs_ceil(Rat::of_nat(Succ(w.k) * Succ(w.k))).width() + w.start).recip(), cinv_away_regular(x, w))
 }
 
-fn CReal::inv(x: CReal, h: CReal::Apart(x, CReal::zero())) → CReal { x.inv_away(x.away_of_apart(h)) }
+fn CReal::inv(x: CReal, h: CReal::Apart(x, CReal::zero)) → CReal { x.inv_away(x.away_of_apart(h)) }
 
 // Resampling later terms preserves the represented number.
 priv theorem cresample_regular(x: CReal, f: ℕ → ℕ, p: CReal::Later(f), m, n: ℕ):
@@ -517,7 +517,7 @@ namespace CReal {
     }
 
     priv theorem lt_trans_raw(x, y, z: CReal, h: Lt(x, y), g: Lt(y, z)): Lt(x, z) {
-        Gap::mk(h.k, h.start + g.start, λ n p => Rat::field.le_trans(h.persists(n, le_trans(h.start, h.start + g.start, n, le_add_l(h.start, g.start), p)), Order::le_of_lt::<Rat>(lt_sample_raw(y, z, g, n, le_trans(g.start, h.start + g.start, n, le_add_r(h.start, g.start), p)))))
+        Gap::mk(h.k, h.start + g.start, λ n p => Rat::field.le_trans(h.persists(n, le_trans(le_add_l(h.start, g.start), p)), Order::le_of_lt::<Rat>(lt_sample_raw(y, z, g, n, le_trans(le_add_r(h.start, g.start), p)))))
     }
 
     priv theorem of_rat_lt_raw(x, y: Rat, h: x < y): Lt(of_rat(x), of_rat(y)) {
@@ -525,7 +525,7 @@ namespace CReal {
         Gap::mk(d.den(), 0, λ n _ => by linarith(Rat::small_step(d, by linarith)))
     }
 
-    priv theorem zero_lt_one_raw: Lt(zero(), one()) { of_rat_lt_raw(0, 1, by linarith) }
+    priv theorem zero_lt_one_raw: Lt(zero, one) { of_rat_lt_raw(0, 1, by linarith) }
 
     priv theorem cfar_bound(x: CReal, m, n, i: ℕ, h: n <= i): (x.at(m) - x.at(i)).abs() <= errsum(m, n) {
         by linarith(x.regular(m, i), Rat::inv_pow2_antitone(n, i, h))
@@ -649,12 +649,12 @@ namespace CReal {
         same_of_terms_raw(add(x, y), add(y, x), λ _ => by ring)
     }
 
-    priv theorem add_neg_raw(x: CReal): Same(add(x, neg(x)), zero()) {
-        same_of_terms_raw(add(x, neg(x)), zero(), λ _ => by ring)
+    priv theorem add_neg_raw(x: CReal): Same(add(x, neg(x)), zero) {
+        same_of_terms_raw(add(x, neg(x)), zero, λ _ => by ring)
     }
 
-    priv theorem zero_add_raw(x: CReal): Same(add(zero(), x), x) {
-        same_step_raw(add(zero(), x), x, λ _ => by ring)
+    priv theorem zero_add_raw(x: CReal): Same(add(zero, x), x) {
+        same_step_raw(add(zero, x), x, λ _ => by ring)
     }
 
     priv theorem add_assoc_raw(x, y, z: CReal): Same(add(add(x, y), z), add(x, add(y, z))) {
@@ -667,8 +667,8 @@ namespace CReal {
         Gap::mk(h.k, h.start, λ n p => by linarith(h.persists(Succ(n), le_succ_r(h.start, n, p))))
     }
 
-    priv theorem of_nat_succ_raw(n: ℕ): Same(of_nat(Succ(n)), add(of_nat(n), one())) {
-        same_of_terms_raw(of_nat(Succ(n)), add(of_nat(n), one()), λ _ => Rat::of_nat_succ(n))
+    priv theorem of_nat_succ_raw(n: ℕ): Same(of_nat(Succ(n)), add(of_nat(n), one)) {
+        same_of_terms_raw(of_nat(Succ(n)), add(of_nat(n), one), λ _ => Rat::of_nat_succ(n))
     }
 
     // Product laws (parameterized over precision witnesses `CProductData`).
@@ -719,20 +719,20 @@ namespace CReal {
         same_later_raw(p.value, z, λ i => Succ(i) + p.shift, λ i => cmul_index_ge(i, p.shift), λ n => Rat::field.trans(p.law(n), h(Succ(n) + p.shift)))
     }
 
-    priv theorem mul_one_raw(x: CReal): Same(mul(x, one()), x) {
-        cproduct_id(x, one(), x, cmul_data(x, one()), λ _ => by ring)
+    priv theorem mul_one_raw(x: CReal): Same(mul(x, one), x) {
+        cproduct_id(x, one, x, cmul_data(x, one), λ _ => by ring)
     }
 
-    priv theorem one_mul_raw(x: CReal): Same(mul(one(), x), x) {
-        cproduct_id(one(), x, x, cmul_data(one(), x), λ _ => by ring)
+    priv theorem one_mul_raw(x: CReal): Same(mul(one, x), x) {
+        cproduct_id(one, x, x, cmul_data(one, x), λ _ => by ring)
     }
 
-    priv theorem mul_zero_raw(x: CReal): Same(mul(x, zero()), zero()) {
-        cproduct_id(x, zero(), zero(), cmul_data(x, zero()), λ _ => by ring)
+    priv theorem mul_zero_raw(x: CReal): Same(mul(x, zero), zero) {
+        cproduct_id(x, zero, zero, cmul_data(x, zero), λ _ => by ring)
     }
 
-    priv theorem zero_mul_raw(x: CReal): Same(mul(zero(), x), zero()) {
-        cproduct_id(zero(), x, zero(), cmul_data(zero(), x), λ _ => by ring)
+    priv theorem zero_mul_raw(x: CReal): Same(mul(zero, x), zero) {
+        cproduct_id(zero, x, zero, cmul_data(zero, x), λ _ => by ring)
     }
 
     priv theorem cproduct_match(
@@ -765,7 +765,7 @@ namespace CReal {
     priv theorem cjump_later(c: ℕ): Later(cjump(c)) { λ n => cmul_index_ge(n, c) }
 
     priv theorem cjump_twice(a, b: ℕ): Later(λ n => cjump(a, cjump(b, n))) {
-        λ n => le_trans(n, cjump(b, n), cjump(a, cjump(b, n)), cjump_later(b, n), cjump_later(a, cjump(b, n)))
+        λ n => le_trans(cjump_later(b, n), cjump_later(a, cjump(b, n)))
     }
 
     priv theorem cjump_comm(a, b, n: ℕ): Succ(Succ(n) + a) + b = Succ(Succ(n) + b) + a { by omega }
@@ -850,14 +850,11 @@ namespace CReal {
         cproduct_sum(x, add(y, z), p.value, q.value, u, v, a, b, r, t, e, resample_same_raw(add(y, z), f, h), resample_same_raw(p.value, cjump(q.shift), cjump_later(q.shift)), resample_same_raw(q.value, cjump(p.shift), cjump_later(p.shift)), cdistr_terms(x, y, z, p, q))
     }
 
-    priv theorem cpositive_sample(x: CReal, h: Lt(zero(), x), i: ℕ, e: h.start <= i): Rat::inv_succ(h.k) <= x.at(i) {
+    priv theorem cpositive_sample(x: CReal, h: Lt(zero, x), i: ℕ, e: h.start <= i): Rat::inv_succ(h.k) <= x.at(i) {
         by linarith(h.persists(i, e))
     }
 
-    priv theorem mul_pos_raw(
-        x, y: CReal, p: CProductData(x, y),
-        h: Lt(zero(), x), g: Lt(zero(), y),
-    ): Lt(zero(), p.value) {
+    priv theorem mul_pos_raw(x, y: CReal, p: CProductData(x, y), h: Lt(zero, x), g: Lt(zero, y)): Lt(zero, p.value) {
         let a := Rat::inv_succ(h.k);
         let b := Rat::inv_succ(g.k);
         let t := a * b;
@@ -866,9 +863,9 @@ namespace CReal {
             Order::le_of_lt::<Rat>(Rat::small_step(t, Rat::field.mul_pos(Rat::inv_succ_pos(h.k), Rat::inv_succ_pos(g.k))));
         Gap::mk(t.den(), s, λ n e => {
             let i := cjump(p.shift, n);
-            let v := le_trans(s, n, i, e, cjump_later(p.shift, n));
-            let l := cpositive_sample(x, h, i, le_trans(h.start, s, i, le_add_l(h.start, g.start), v));
-            let r := cpositive_sample(y, g, i, le_trans(g.start, s, i, le_add_r(h.start, g.start), v));
+            let v := le_trans(e, cjump_later(p.shift, n));
+            let l := cpositive_sample(x, h, i, le_trans(le_add_l(h.start, g.start), v));
+            let r := cpositive_sample(y, g, i, le_trans(le_add_r(h.start, g.start), v));
             have h1: a * b <= x.at(i) * b :=
                 OrderedRing::mul_le::<Rat>(l, Order::le_of_lt::<Rat>(Rat::inv_succ_pos(g.k)));
             have h2: b * x.at(i) <= y.at(i) * x.at(i) :=
@@ -881,7 +878,7 @@ namespace CReal {
 
     // From some place on, the approximations of `x * y` are above `1 / (j + 1)` and
     // those of `x` between `0` and a fixed number. So those of `y` keep a distance from `0`.
-    priv theorem pos_of_mul_pos_raw({ x, y: CReal }, hx: Lt(zero(), x), h: Lt(zero(), mul(x, y))): Lt(zero(), y) {
+    priv theorem pos_of_mul_pos_raw({ x, y: CReal }, hx: Lt(zero, x), h: Lt(zero, mul(x, y))): Lt(zero, y) {
         let p := cmul_data(x, y);
         have ⟨l, bound_l⟩ := (⟨Rat::abs_ceil(x.at(0)) + 1, by omega⟩: ∃ l: ℕ, x.bound() = Succ(l));
         Gap::mk(l * Succ(h.k) + h.k, hx.start + (h.start + p.shift) + 1, λ i hi => {
@@ -893,7 +890,7 @@ namespace CReal {
             have product: p.value.at(n) ≈ x.at(i) * y.at(i) := { rw(-at_i); p.law(n) };
             have high: Rat::inv_succ(h.k) <= x.at(i) * y.at(i) :=
                 by linarith(product, cpositive_sample(p.value, h, n, by omega));
-            have low: 0 < x.at(i) := lt_sample_raw(zero(), x, hx, i, by omega);
+            have low: 0 < x.at(i) := lt_sample_raw(zero, x, hx, i, by omega);
             have hres: Rat::inv_succ(l * Succ(h.k) + h.k) <= y.at(i) :=
                 Rat::le_of_mul_le_bounded(x.at(i), y.at(i), h.k, l, low, below, high);
             (by linarith(hres): 0 + Rat::inv_succ(l * Succ(h.k) + h.k) <= y.at(i))
@@ -907,11 +904,11 @@ namespace CReal {
         q: CProductData(u, y),
         e: Same(u, x),
         h: ∀ i: ℕ, u.at(i) * y.at(i) ≈ 1,
-    ): Same(p.value, one()) {
-        same_trans_raw(p.value, q.value, one(), cproduct_respects(x, u, y, y, p, q, same_sym_raw(u, x, e), same_refl_raw(y)), cproduct_id(u, y, one(), q, h))
+    ): Same(p.value, one) {
+        same_trans_raw(p.value, q.value, one, cproduct_respects(x, u, y, y, p, q, same_sym_raw(u, x, e), same_refl_raw(y)), cproduct_id(u, y, one, q, h))
     }
 
-    priv theorem mul_inv_away_raw(x: CReal, w: Away(x), p: CProductData(x, x.inv_away(w))): Same(p.value, one()) {
+    priv theorem mul_inv_away_raw(x: CReal, w: Away(x), p: CProductData(x, x.inv_away(w))): Same(p.value, one) {
         let c := Rat::abs_ceil(Rat::of_nat(Succ(w.k) * Succ(w.k))).width();
         let s := w.start;
         let y := x.inv_away(w);
@@ -933,18 +930,18 @@ namespace CReal {
         same_trans_raw(_, _, _, mul_comm_raw(add(x, y), z), same_trans_raw(_, _, _, mul_add_total(z, x, y), add_respects_raw(_, _, _, _, mul_comm_raw(z, x), mul_comm_raw(z, y))))
     }
 
-    priv theorem mul_pos_total(x, y: CReal, hx: Lt(zero(), x), hy: Lt(zero(), y)): Lt(zero(), mul(x, y)) {
+    priv theorem mul_pos_total(x, y: CReal, hx: Lt(zero, x), hy: Lt(zero, y)): Lt(zero, mul(x, y)) {
         mul_pos_raw(x, y, cmul_data(x, y), hx, hy)
     }
 
-    priv theorem mul_inv_total(x: CReal, h: Apart(x, zero())): Same(mul(x, inv(x, h)), one()) {
+    priv theorem mul_inv_total(x: CReal, h: Apart(x, zero)): Same(mul(x, inv(x, h)), one) {
         mul_inv_away_raw(x, x.away_of_apart(h), cmul_data(x, inv(x, h)))
     }
 
-    priv theorem mul_apart_left_raw({ x, y: CReal }, h: Apart(mul(x, y), zero())): Apart(x, zero()) {
+    priv theorem mul_apart_left_raw({ x, y: CReal }, h: Apart(mul(x, y), zero)): Apart(x, zero) {
         let R: OrderedRing<CReal> := OrderedRing {
-            zero: zero(),
-            one: one(),
+            zero: zero,
+            one: one,
             add: add,
             neg: neg,
             mul: mul,
@@ -955,7 +952,7 @@ namespace CReal {
             symm: λ a b p => same_sym_raw(a, b, p),
             trans: λ a b c p q => same_trans_raw(a, b, c, p, q),
             of_nat: of_nat,
-            of_nat_zero: same_refl_raw(zero()),
+            of_nat_zero: same_refl_raw(zero),
             of_nat_succ: of_nat_succ_raw,
             add_congr: λ a a2 b b2 p q => add_respects_raw(a, a2, b, b2, p, q),
             add_assoc: add_assoc_raw,
@@ -987,7 +984,7 @@ namespace CReal {
             pos_of_mul_pos: λ a b ha p => pos_of_mul_pos_raw(ha, p),
         };
         let u := mul(y, inv(mul(x, y), h));
-        have prod_one: Same(mul(x, u), one()) :=
+        have prod_one: Same(mul(x, u), one) :=
             R.trans(R.symm(R.mul_assoc(x, y, inv(mul(x, y), h))), mul_inv_total(mul(x, y), h));
         OrderedRing::apart_of_unit::<CReal, R>(prod_one)
     }
@@ -1010,8 +1007,8 @@ namespace CReal {
 
 inst fn CReal::field → OrderedField<CReal> {
     OrderedField {
-        zero: CReal::zero(),
-        one: CReal::one(),
+        zero: CReal::zero,
+        one: CReal::one,
         add: CReal::add,
         neg: CReal::neg,
         mul: CReal::mul,
@@ -1024,7 +1021,7 @@ inst fn CReal::field → OrderedField<CReal> {
         symm: λ x y h => CReal::same_sym_raw(x, y, h),
         trans: λ x y z h g => CReal::same_trans_raw(x, y, z, h, g),
         of_nat: CReal::of_nat,
-        of_nat_zero: CReal::same_refl_raw(CReal::zero()),
+        of_nat_zero: CReal::same_refl_raw(CReal::zero),
         of_nat_succ: CReal::of_nat_succ_raw,
         add_congr: λ x x2 y y2 h g => CReal::add_respects_raw(x, x2, y, y2, h, g),
         add_assoc: CReal::add_assoc_raw,
@@ -1173,18 +1170,18 @@ namespace CReal {
         Rat::dist_le_of_le_add(Rat::inv_pow2(m), Rat::inv_pow2(n), errsum(m, n), by linarith(Rat::inv_pow2_nonneg(n)), by linarith(Rat::inv_pow2_nonneg(m)))
     }
 
-    priv fn cunit_seq() → CReal { CReal::mk(Rat::inv_pow2, cunit_dist) }
+    priv fn cunit_seq → CReal { CReal::mk(Rat::inv_pow2, cunit_dist) }
 
-    priv theorem cunit_zero(): Same(cunit_seq(), zero()) {
-        same_of_bishop_raw(cunit_seq(), zero(), λ m n => {
+    priv theorem cunit_zero: Same(cunit_seq, zero) {
+        same_of_bishop_raw(cunit_seq, zero, λ m n => {
             have eq: (Rat::inv_pow2(m) - 0).abs() ≈ Rat::inv_pow2(m) :=
                 Rat::field.trans(Rat::abs_congr((by ring: Rat::inv_pow2(m) - 0 ≈ Rat::inv_pow2(m))), Rat::abs_of_nonneg(Rat::inv_pow2(m), Rat::inv_pow2_nonneg(m)));
             by linarith(eq, Rat::inv_pow2_nonneg(n))
         })
     }
 
-    priv theorem cunit_add_same(x: CReal): Same(add(x, cunit_seq()), x) {
-        same_trans_raw(add(x, cunit_seq()), add(cunit_seq(), x), x, add_comm_raw(x, cunit_seq()), same_trans_raw(add(cunit_seq(), x), add(zero(), x), x, add_respects_raw(cunit_seq(), zero(), x, x, cunit_zero, same_refl_raw(x)), zero_add_raw(x)))
+    priv theorem cunit_add_same(x: CReal): Same(add(x, cunit_seq), x) {
+        same_trans_raw(add(x, cunit_seq), add(cunit_seq, x), x, add_comm_raw(x, cunit_seq), same_trans_raw(add(cunit_seq, x), add(zero, x), x, add_respects_raw(cunit_seq, zero, x, x, cunit_zero, same_refl_raw(x)), zero_add_raw(x)))
     }
 
     priv theorem le_of_terms_raw(x, y: CReal, h: (n: ℕ) → x.at(n) <= y.at(n)): Le(x, y) {
@@ -1193,21 +1190,21 @@ namespace CReal {
 
     priv theorem csquare_bounds_aux(
         x, y: CReal,
-        q: CProductData(add(x, cunit_seq().step()), add(x, cunit_seq().step())),
+        q: CProductData(add(x, cunit_seq.step()), add(x, cunit_seq.step())),
         p: CProductData(x, x), f: ℕ → ℕ,
         h: Later(f),
         bounds: ∀ n: ℕ, RootBounds(x.at(n), y.at(f(n)), Rat::inv_pow2(Succ(n))),
     ): Same(p.value, y) {
-        let u := add(x, cunit_seq().step());
+        let u := add(x, cunit_seq.step());
         let a := λ (n: ℕ) => f(cjump(p.shift, n));
         let b := λ (n: ℕ) => f(Succ(cjump(q.shift, n)));
-        let ha := λ (n: ℕ) => le_trans(n, cjump(p.shift, n), a(n), cjump_later(p.shift, n), h(cjump(p.shift, n)));
+        let ha := λ (n: ℕ) => le_trans(cjump_later(p.shift, n), h(cjump(p.shift, n)));
         let hb :=
-            λ (n: ℕ) => le_trans(n, cjump(q.shift, n), b(n), cjump_later(q.shift, n), le_trans(cjump(q.shift, n), Succ(cjump(q.shift, n)), b(n), cnext(cjump(q.shift, n)), h(Succ(cjump(q.shift, n)))));
+            λ (n: ℕ) => le_trans(cjump_later(q.shift, n), le_trans(cnext(cjump(q.shift, n)), h(Succ(cjump(q.shift, n)))));
         let l := y.resample(a, ha);
         let r := y.resample(b, hb);
         let eu :=
-            same_trans_raw(u, add(x, cunit_seq()), x, add_respects_raw(x, x, cunit_seq().step(), cunit_seq(), same_refl_raw(x), step_same_raw(cunit_seq())), cunit_add_same(x));
+            same_trans_raw(u, add(x, cunit_seq), x, add_respects_raw(x, x, cunit_seq.step(), cunit_seq, same_refl_raw(x), step_same_raw(cunit_seq)), cunit_add_same(x));
         let lo :=
             le_of_terms_raw(p.value, l, λ n => Order::le_congr::<Rat>(bounds(cjump(p.shift, n)).left, Rat::field.symm(p.law(n)), Rat::field.refl(l.at(n))));
         let hi :=
@@ -1220,7 +1217,7 @@ namespace CReal {
         h: Later(f),
         bounds: ∀ n: ℕ, RootBounds(x.at(n), y.at(f(n)), Rat::inv_pow2(Succ(n))),
     ): x * x ≈ y {
-        let u := add(x, cunit_seq().step());
+        let u := add(x, cunit_seq.step());
         csquare_bounds_aux(x, y, cmul_data(u, u), cmul_data(x, x), f, h, bounds)
     }
 

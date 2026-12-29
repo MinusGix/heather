@@ -212,7 +212,7 @@ fn turn<S, R, T, Q>(m: S → ℕ, s: S, put: S → T, out: R → Q, p: Pass<S, R
     }
 }
 
-theorem along<A>(P: A → Sort, { a, b: A }, p: a = b, h: P(a)): P(b) { eq_subst_l(P, flip(p), h) }
+theorem along.[v]<A>(P: A → Sort(v), { a, b: A }, p: a = b, h: P(a)): P(b) { eq_subst_l(P, flip(p), h) }
 
 theorem loop_rounds<S, R, T, Q>(
     l: Loop<S, R>, put: S → T, out: R → Q, round: T → T ∨ Q → Sort,
@@ -332,7 +332,7 @@ fn split(c: Bool) → c = true ∨ c = false {
 fn Word → Sort { BitVec(64) }
 
 theorem below_means(a, b: Word, h: below_bit(64, a, b)): a.to_nat() < b.to_nat() {
-    le_of_leb(1 + a.to_nat(), b.to_nat(), h)
+    le_of_leb(h)
 }
 
 theorem room(i, n, m: ℕ, h: i < n, g: n < m): i + 1 < m { by omega }
@@ -444,7 +444,7 @@ theorem find_round(xs: List<BitVec(8)>, n: Word, c: BitVec(8), fits: n.to_nat() 
 {
     match split(below_bit(64, i, n)) {
         Inr(h) => ((), take_no(_, _, _, h, Refl())),
-        Inl(h) => ((), take_yes(_, _, _, h, (le_trans(_, _, _, below_means(i, n, h), fits), ((), match split(hit(xs, c, i)) {
+        Inl(h) => ((), take_yes(_, _, _, h, (le_trans(below_means(i, n, h), fits), ((), match split(hit(xs, c, i)) {
             Inl(g) => take_yes(_, _, _, g, Refl()),
             Inr(g) => take_no(_, _, _, g, ((), ((), Refl()))),
         })))),

@@ -646,11 +646,20 @@ impl Arena {
     /// hole that is a function.
     pub(crate) fn hole_scope(&self, m: MetaId) -> usize { self.slots[m.index() as usize].scope }
     pub(crate) fn hole_count(&self) -> usize { self.slots.len() }
-    /// The type and the value of a hole that has one.
-    pub(crate) fn hole(&mut self, m: usize) -> Result<Option<(ExprId, ExprId)>> {
+    /// The type and the value of a solved type hole whose universe is still open.
+    pub(crate) fn open_sort_hole(&mut self, m: usize) -> Result<Option<(ExprId, ExprId)>> {
         let Some(value) = self.slots[m].solution else { return Ok(None) };
-        let ty = self.slots[m].ty;
-        Ok(Some((self.zonk(ty)?, self.zonk(value)?)))
+        let mut cod = self.slots[m].ty;
+        loop {
+            cod = self.solved(cod);
+            match self.get(cod) {
+                Pi(_, b) => cod = b,
+                Sort(level) if !self.levels.is_closed(level)? => {
+                    return Ok(Some((self.zonk(self.slots[m].ty)?, self.zonk(value)?)));
+                }
+                _ => return Ok(None),
+            }
+        }
     }
     /// How many equations wait for a hole.
     pub(crate) fn open_count(&self) -> usize { self.waiting.len() - self.retired.len() }

@@ -236,7 +236,7 @@ namespace Store {
         invalid: ¬s.check(k),
         c: Bool, e: s.check(k) = c,
     ): s.bump_checked_by(k, c, e) = s {
-        cong_fn(λ (b: Bool) => Bool::select(b, Store::mk(s.slots.update(k.index, bump_slot)), s), e.symm.trans(Bool::eq_false_of_not_true(s.check(k), invalid)))
+        cong_fn(λ (b: Bool) => Bool::select(b, Store::mk(s.slots.update(k.index, bump_slot)), s), e.symm.trans(Bool::eq_false_of_not_true(invalid)))
     }
 
     theorem bump_checked_invalid(s: Store<GraphNode>, k: Key, invalid: ¬s.check(k)): s.bump_checked(k) = s {

@@ -65,7 +65,7 @@ namespace Native {
         p: arg_value(s, b) = later_start,
         q: arg_value(s, i) = k,
     ): Range::mk(at_address(s, place_in(w, b, i)), size_of(w).bytes()) = element(w, later_start, k.to_nat()) {
-        same_range(w, b, i, s, k.to_nat(), map_eq(λ (x: Bits(64)) => BitVec::to_nat(x), _, _, q)).trans(map_eq(λ (a: Linear) => element(w, a, k.to_nat()), _, _, p))
+        same_range(w, b, i, s, k.to_nat(), cong_fn(λ (x: Bits(64)) => BitVec::to_nat(x), q)).trans(cong_fn(λ (a: Linear) => element(w, a, k.to_nat()), p))
     }
 
     theorem peek_right(
@@ -81,7 +81,7 @@ namespace Native {
         OpMem(f, WordOp::load(size_of(w), place_in(w, b, i)), s) × (low_part(w, op_value(WordOp::load(size_of(w), place_in(w, b, i)), s)) = item_at(w, v.words, k))
     {
         let e := space_place(w, b, i, s, k, p, q);
-        (Inr(eq_subst_l(λ (r: Range) => Later(own, f, s.mem.world, r), e, word_later(A, grows, clear, h, word_of_item(w, k), below, _, item_inside(w, later_start, k)))), loaded(w, s.mem.bytes, _).trans(map_eq(λ (r: Range) => s.mem.bytes.word(bits(w), bytes_of(w), r.start), _, _, e).trans(item_there(w, h.there, k, below))))
+        (Inr(eq_subst_l(λ (r: Range) => Later(own, f, s.mem.world, r), e, word_later(A, grows, clear, h, word_of_item(w, k), below, _, item_inside(w, later_start, k)))), loaded(w, s.mem.bytes, _).trans(cong_fn(λ (r: Range) => s.mem.bytes.word(bits(w), bytes_of(w), r.start), e).trans(item_there(w, h.there, k, below))))
     }
 
     // Nothing else changes: no buffer, no other thing, and nothing on the stack.
@@ -96,7 +96,7 @@ namespace Native {
     ): Wrote(own, f, may, A, who, next, ws, m, m.write(n, la, x)) {
         let m' := m.write(n, la, x);
         have out_: ((a: Linear) → (CameLater(m.world, a) → Empty) → m'.bytes(a) = m.bytes(a)) :=
-            λ a out => Bytewise::write_out(m.bytes, n, la, x, a, not_true(_, λ yes => out(in_(a, le_of_leb(_, _, yes)))));
+            λ a out => Bytewise::write_out(m.bytes, n, la, x, a, not_true(_, λ yes => out(in_(a, le_of_leb(yes)))));
         have mine: may(six) := eq_subst_r(λ (i: ℕ) => may(i), common, can);
         have other_: ((k: Lent) → (k = Lent::memory → Empty) → KeptThing(A.at_, k, m, m')) :=
             λ k no => KeptThing::mk(Refl(), λ _ => Refl(), λ is_ => false_elim(no(is_)), λ _ had => had);
@@ -132,7 +132,7 @@ namespace Native {
     ):
         s.mem.write(size_of(w).bytes(), at_address(s, r), Act::low(size_of(w), arg_value(s, x))) = s.mem.write(bytes_of(w), q.start, y)
     {
-        map_eq(λ (m: Bytewise) => Memory::mk(m, s.mem.world), _, _, stored(w, s.mem.bytes, _, arg_value(s, x)).trans(cong_args(λ (r: Range) (y: BitVec(bits(w))) => s.mem.bytes.write(bytes_of(w), r.start, y), e, new)))
+        cong_fn(λ (m: Bytewise) => Memory::mk(m, s.mem.world), stored(w, s.mem.bytes, _, arg_value(s, x)).trans(cong_args(λ (r: Range) (y: BitVec(bits(w))) => s.mem.bytes.write(bytes_of(w), r.start, y), e, new)))
     }
 
     theorem poke_right(
@@ -150,7 +150,7 @@ namespace Native {
     ):
         ChosenRight(own, f, may, A, who, next, n, now, store_to(ok, w, place_in(w, b, i), x, memory_after(now, touch), n, touch(six)), Ty::thing(Lent::memory), Space { words: put_item(w, v.words, k, y), linux: v.linux }, s)
     {
-        have grows: Grows(A.at_) := map_eq(λ (i: ℕ) => A.at_(i).start, _, _, stores.common).symm.trans(h.grows);
+        have grows: Grows(A.at_) := cong_fn(λ (i: ℕ) => A.at_(i).start, stores.common).symm.trans(h.grows);
         let e := space_place(w, b, i, s, k, p, q);
         let part := item_inside(w, later_start, k);
         have after: s.mem.write(size_of(w).bytes(), at_address(s, place_in(w, b, i)), Act::low(size_of(w), arg_value(s, x))) = s.mem.write(bytes_of(w), element(w, later_start, k.to_nat()).start, y) :=
@@ -169,10 +169,10 @@ namespace Native {
     ):
         OpMem(f, WordOp::load(size_of(w), place_in(w, b.ptr, i)), s) × (low_part(w, op_value(WordOp::load(size_of(w), place_in(w, b.ptr, i)), s)) = item_at(w, ws, k))
     {
-        let e := same_range(w, b.ptr, i, s, k.to_nat(), map_eq(λ (x: Bits(64)) => BitVec::to_nat(x), _, _, q));
+        let e := same_range(w, b.ptr, i, s, k.to_nat(), cong_fn(λ (x: Bits(64)) => BitVec::to_nat(x), q));
         let inside :=
             λ (a: Linear) (in_: element(w, arg_value(s, b.ptr), k.to_nat()).Has(a)) => h.lies.inside(word_of_item(w, k), below, a, item_inside(w, _, k, a, in_));
-        (Inl(eq_subst_l(λ (r: Range) => CanRead(f, r), e, read_part(f, _, A.at_(who(b.area)), inside, A.reads(who(b.area))))), loaded(w, s.mem.bytes, _).trans(map_eq(λ (r: Range) => s.mem.bytes.word(bits(w), bytes_of(w), r.start), _, _, e).trans(item_there(w, h.lies, k, below))))
+        (Inl(eq_subst_l(λ (r: Range) => CanRead(f, r), e, read_part(f, _, A.at_(who(b.area)), inside, A.reads(who(b.area))))), loaded(w, s.mem.bytes, _).trans(cong_fn(λ (r: Range) => s.mem.bytes.word(bits(w), bytes_of(w), r.start), e).trans(item_there(w, h.lies, k, below))))
     }
 
     theorem store_item_right(
@@ -193,7 +193,7 @@ namespace Native {
     {
         let here := h(s.at, λ _ _ => Refl());
         let area := A.at_(who(b.area));
-        let e := same_range(w, b.ptr, i, s, k.to_nat(), map_eq(λ (x: Bits(64)) => BitVec::to_nat(x), _, _, q));
+        let e := same_range(w, b.ptr, i, s, k.to_nat(), cong_fn(λ (x: Bits(64)) => BitVec::to_nat(x), q));
         let inside :=
             λ (a: Linear) (in_: element(w, arg_value(s, b.ptr), k.to_nat()).Has(a)) => here.lies.inside(word_of_item(w, k), below, a, item_inside(w, _, k, a, in_));
         have after: s.mem.write(size_of(w).bytes(), at_address(s, place_in(w, b.ptr, i)), Act::low(size_of(w), arg_value(s, x))) = s.mem.write(bytes_of(w), element(w, arg_value(s, b.ptr), k.to_nat()).start, y) :=
@@ -203,7 +203,7 @@ namespace Native {
             λ at' g => {
                 let there := h(at', g);
                 have same_len: put_item(w, ws, k, y).len() = ws.len() := length_replace;
-                BufShows::mk(Eq::trans(there.size, map_eq(λ (k: ℕ) => BitVec::of_nat(k), _, _, same_len.symm)), eq_subst_l(λ (m: Memory) => Lies(Width::w64, m.bytes, area, arg_value(Mach::mk(at', m), b.ptr), put_item(w, ws, k, y)), after, eq_subst_l(λ (p: Bits(64)) => Lies(Width::w64, s.mem.bytes.write(bytes_of(w), element(w, arg_value(s, b.ptr), k.to_nat()).start, y), area, p, put_item(w, ws, k, y)), arg_kept(b.ptr, n, ptr, s, at', _, g).symm, item_put_there(w, here.lies, k, y, below))))
+                BufShows::mk(Eq::trans(there.size, cong_fn(λ (k: ℕ) => BitVec::of_nat(k), same_len.symm)), eq_subst_l(λ (m: Memory) => Lies(Width::w64, m.bytes, area, arg_value(Mach::mk(at', m), b.ptr), put_item(w, ws, k, y)), after, eq_subst_l(λ (p: Bits(64)) => Lies(Width::w64, s.mem.bytes.write(bytes_of(w), element(w, arg_value(s, b.ptr), k.to_nat()).start, y), area, p, put_item(w, ws, k, y)), arg_kept(b.ptr, n, ptr, s, at', _, g).symm, item_put_there(w, here.lies, k, y, below))))
             },
             (le_refl(_), low),
         )

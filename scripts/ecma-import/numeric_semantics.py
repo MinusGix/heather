@@ -204,12 +204,12 @@ namespace NumericText {{
         if p.radix == 10 {{
             return round_mv_result(policy, normalize(p.digits, scale(p)));
         }}
-        round_hex(binary64(), NearestEven, magnitude(p.radix, p.digits), OfNat(0))
+        round_hex(binary64, NearestEven, magnitude(p.radix, p.digits), OfNat(0))
     }}
 
     fn string_numeric_value(policy: Policy, p: Prefix) → JSNumber {{
         let a := unsigned_value(policy, p);
-        if p.negative {{ Float::neg(binary64(), a) }} else {{ a }}
+        if p.negative {{ Float::neg(binary64, a) }} else {{ a }}
     }}
 }}
 """

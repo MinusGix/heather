@@ -30,9 +30,9 @@ namespace Members {
         }
     }
 
-    fn Parts<A>(x: A, xs: List<A>) → Sort {
+    fn Parts.[u]<A: Sort(u)>(x: A, xs: List<A>) → Sort(u) {
         match xs {
-            [] => Bottom,
+            [] => Empty.[u],
             [y, ..ys] => Sum::<(x = y), Member<_>(x, ys)>,
         }
     }
@@ -143,7 +143,7 @@ namespace Members {
         }
     }
 
-    fn split(b: Bool, { C: Sort }, yes: b = true → C, no: b = false → C) → C {
+    fn split<C>(b: Bool, yes: b = true → C, no: b = false → C) → C {
         match b generalizing (yes, no) {
             true => yes(Refl()),
             false => no(Refl()),

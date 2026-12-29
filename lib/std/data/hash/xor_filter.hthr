@@ -42,7 +42,7 @@ namespace XorFilter {
     theorem u8_eq_self(x: u8): u8_eq(x, x) = true { same_self(x.to_nat()) }
 
     theorem u8_eq_sound(x, y: u8, h: u8_eq(x, y)): x = y {
-        BitVec::to_nat_inj(same_sound(x.to_nat(), y.to_nat(), h))
+        BitVec::to_nat_inj(same_sound(h))
     }
 
     fn block_read(xs: List<u8>, idx: ℕ) → u8 { Option::unwrap_or(xs.get(idx), zero8()) }

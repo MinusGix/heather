@@ -4,13 +4,13 @@ import std::data::list::facts;
 
 namespace NumericText {
     theorem scaled_sign(base: ℕ, valid: 1 <= base, lg, m: ℕ, e: ℤ):
-        SignIs(binary64(), round_scaled(binary64(), NearestEven, base, valid, lg, m, e), false)
+        SignIs(binary64, round_scaled(binary64, NearestEven, base, valid, lg, m, e), false)
     {
-        Round::quot_at_sign(binary64(), NearestEven, false, m * Nat::pow_sq(base, e.pos_part()),
-            Nat::pow_sq(base, e.neg_part()), OfNat(0), scaled_shift(binary64(), lg, m, e))
+        Round::quot_at_sign(binary64, NearestEven, false, m * Nat::pow_sq(base, e.pos_part()),
+            Nat::pow_sq(base, e.neg_part()), OfNat(0), scaled_shift(binary64, lg, m, e))
     }
 
-    theorem binary_sign(d: Decimal): SignIs(binary64(), binary(d), false) {
+    theorem binary_sign(d: Decimal): SignIs(binary64, binary(d), false) {
         rw(binary);
         match classify(d) {
             ZeroCoefficient(_) => Refl(),
@@ -292,7 +292,7 @@ namespace NumericText {
     theorem scale_strict(a, b: ℕ, e: ℤ, lt: a < b): scaled(10, ten_positive, a, e) < scaled(10, ten_positive, b, e) {
         let k := 10 ^ e.pos_part() * Succ((10 ^ e.neg_part()).pred());
         have step := mul_lt_mono_l(k, a, b, mul_pos(_, _, pow_pos(10, e.pos_part(), ten_positive),
-            le_of_leb(1, _, Refl())), lt);
+            le_of_leb(Refl())), lt);
         have same: ∀ n: ℕ, k * n = n * 10 ^ e.pos_part() * Succ((10 ^ e.neg_part()).pred()) := λ n => {
             rw(mul_comm(k, n), mul_assoc);
             Refl()

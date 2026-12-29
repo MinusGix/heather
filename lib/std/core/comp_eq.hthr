@@ -99,7 +99,7 @@ namespace CompEq {
 
     // Recover an explicit equality proof from a squashed one via `CompEq`.
     fn recover<A: CompEq>({ a, b: A }, q: ∥a = b∥) → a = b {
-        extract_some(A.eq_opt(a, b), squash_map(q, is_some_of_eq))
+        extract_some(A.eq_opt(a, b), Squash::map(q, is_some_of_eq))
     }
 
     // ## Concrete comparison functions

@@ -281,7 +281,7 @@ namespace Places::Short {
                     false => {
                         have os: Bool::select(! false, [i, ..lent_owners(k, t, c, i)], lent_owners(k, t, c, i)) = [i, ..lent_owners(k, t, c, i)] :=
                             Refl();
-                        rw(lent_owners, is_home, -same_, os, used_names, name, leb_true(_, _, low), ih_);
+                        rw(lent_owners, is_home, -same_, os, used_names, name, leb_true(low), ih_);
                         Refl()
                     },
                 }
@@ -620,7 +620,7 @@ namespace Places::Short {
                         },
                         λ i low => {
                             have fr := from_right(G, R, i, n, G.owners(i, low), h);
-                            rw(name, leb_true(_, _, low)) in fr;
+                            rw(name, leb_true(low)) in fr;
                             rw(fr, below_stored_says(k, t, i, n));
                             Refl()
                         },
@@ -932,7 +932,7 @@ namespace Places::Short {
                 rw(e) in dh;
                 there_here(_)(at_new(n0, up(m, l), λ a => there(row_at(end, a)), _).symm.trans(dh))
             };
-        let end_owner: ∀ j < m, name(m, j) = Name::root(j) := λ j low => { rw(name, leb_true(_, _, low)); Refl() };
+        let end_owner: ∀ j < m, name(m, j) = Name::root(j) := λ j low => { rw(name, leb_true(low)); Refl() };
         let mine_w: ∀ i < n0, D.named(i) = i → is_mine(row_at(v, i)) → is_mine(row_at(w, i)) := λ i low e h => {
             have dm := D.reads.mine(i, h);
             rw(e) in dm;

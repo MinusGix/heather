@@ -258,7 +258,7 @@ theorem Slots_Slot_back(x: Slots::Slot): Slots_Slot_at(x.position()) = x {
 }
 
 theorem Slots_Slot_sound(a, b: Slots::Slot, h: beq(a, b)): a = b {
-    by ground(Slots_Slot_back(a), Slots_Slot_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Slots_Slot_back(a), Slots_Slot_back(b), same_sound(h))
 }
 
 theorem Slots_Slot_same(a: Slots::Slot): beq(a, a) { same_refl(a.position()) }

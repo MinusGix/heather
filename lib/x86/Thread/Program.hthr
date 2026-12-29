@@ -104,7 +104,7 @@ namespace Path {
                     have held: own.Holds(w.rip, l.bytes) :=
                         eq_subst_r(λ (a: Linear) => own.Holds(a, l.bytes), here, set.placed.fst);
                     have ends: w.rip + bv(n, 64) = base + bv(k + n, 64) :=
-                        map_eq(λ (a: Linear) => a + bv(n, 64), _, _, here).trans(Linear::plus_plus(base, k, n));
+                        cong_fn(λ (a: Linear) => a + bv(n, 64), here).trans(Linear::plus_plus(base, k, n));
                     line(own, sound, base, lines, stops, Q, More, more, k + n, rest, w, l, Around::mk(whole, Code::Set::mk(set.right.snd, placed), AsmLine::HereWith::mk(set.right.fst, held), ends), λ u us => h(u.first(us)))
                 },
             },

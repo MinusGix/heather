@@ -8,7 +8,7 @@ theorem IncrementalCC::both_true(a, b: Bool): Bool::and(a, b) → (a = true) × 
 }
 
 theorem UnionFind::connected_sound(f: UnionFind, a, b: ℕ, h: f.connected(a, b)): f.find(a) = f.find(b) {
-    same_sound(f.find(a), f.find(b), IncrementalCC::both_true(Bool::and(f.inside(a), f.inside(b)), Nat::eq_bool(f.find(a), f.find(b)), h).snd)
+    same_sound(IncrementalCC::both_true(Bool::and(f.inside(a), f.inside(b)), Nat::eq_bool(f.find(a), f.find(b)), h).snd)
 }
 
 fn CCRespects<A>(f: UnionFind, den: ℕ → A) → Sort { ∀ a: ℕ, ∀ b: ℕ, f.connected(a, b) → den(a) = den(b) }

@@ -130,7 +130,7 @@ namespace LooseSpec {
             Succ(k) with (ih) => λ x y h s => {
                 have le := nat_lower_le(rank(x, y), k, h);
                 have same: Below(f, g, rank(x, y)) :=
-                    λ a b less => ih(a, b, le_trans(Succ(rank(a, b)), rank(x, y), k, less, le));
+                    λ a b less => ih(a, b, le_trans(less, le));
                 have eq := run_congr(program(x, y), rank(x, y), f, g, s, same);
                 rw(first(x, y, s), second(x, y, s)) in eq;
                 complete_inj(f(x, y, s), g(x, y, s), eq)

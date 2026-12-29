@@ -66,8 +66,8 @@ namespace Strings {
         let x := q.gpr.get(g);
         let d := bv(k * sz.bytes(), 64);
         have is: Bits::zext(64, x) + Scalar::negateIf(q.flags.df, d) = x + d :=
-            map_eq(λ (b: Bool) => Bits::zext(64, x) + Scalar::negateIf(b, d), _, _, up).trans(map_eq(λ (x: Bits(64)) => x + d, _, _, same_width(x)));
-        map_eq(λ (x: Bits(64)) => Prog::ret((x, Regs::asUser(q))), _, _, is)
+            cong_fn(λ (b: Bool) => Bits::zext(64, x) + Scalar::negateIf(b, d), up).trans(cong_fn(λ (x: Bits(64)) => x + d, same_width(x)));
+        cong_fn(λ (x: Bits(64)) => Prog::ret((x, Regs::asUser(q))), is)
     }
 }
 
@@ -85,8 +85,8 @@ namespace Prog {
         let user := Regs::asUser(q);
         let place := cx.frames.place();
         have plain: Access::locate(seg, la, n, kind)(cx.env, user) = Physical::locate(la, n, Access::ofUser(kind)).bind(λ l => Prog::ret((l, user))) :=
-            map_eq(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::locatePages(x.fst, n, kind)(cx.env, x.snd)), _, Prog::ret((la, user)), InHalf::aligned(cx.env, q, seg, zero, la, n, kind, Follows::in_half(cx, kind, la, n, some_bytes(sz), allows)));
-        eq_subst_r(λ (t: Prog<Loc × Regs>) => Looks(cx.own, place, see, PageFault(cx.own), λ x => x = (List::map(la.span(n), place), user), t), plain, looks_then(λ l => Prog::ret((l, user)), Physical::locate(la, n, Access::ofUser(kind)), looks_locate(own := cx.own, f := cx.frames, see := see, kind, la, n, some_bytes(sz), few_bytes(sz), allows), λ l e => map_eq(λ (l: Loc) => (l, user), _, _, e)))
+            cong_fn(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::locatePages(x.fst, n, kind)(cx.env, x.snd)), InHalf::aligned(cx.env, q, seg, zero, la, n, kind, Follows::in_half(cx, kind, la, n, some_bytes(sz), allows)));
+        eq_subst_r(λ (t: Prog<Loc × Regs>) => Looks(cx.own, place, see, PageFault(cx.own), λ x => x = (List::map(la.span(n), place), user), t), plain, looks_then(λ l => Prog::ret((l, user)), Physical::locate(la, n, Access::ofUser(kind)), looks_locate(own := cx.own, f := cx.frames, see := see, kind, la, n, some_bytes(sz), few_bytes(sz), allows), λ l e => cong_fn(λ (l: Loc) => (l, user), e)))
     }
 
     theorem looks_source(
@@ -261,13 +261,11 @@ namespace Strings {
     {
         let left := count(q) - k;
         let bytes: ℕ → Bits(64) := λ count => Bits::ofNat(64, min(128, count * sz.bytes()));
-        map_eq(
+        cong_fn(
             λ (df: Bool) => {
                 let below := if df { left - 1 } else { count(env.start) - left };
                 Prog::ret(((distance + bytes(below)).ult(bytes(below) + bytes(count(env.start) - below)), Regs::asUser(q)))
             },
-            _,
-            _,
             up,
         )
     }
@@ -441,7 +439,7 @@ namespace Sees {
         { cx: Running }, { see: Seen }, { r: Regs }, m: Sem(Loc), loc: Loc,
         h: Prog::Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ x => x = (loc, r), m(cx.env, r)),
     ): Sees(cx, see, r, λ l => l = loc, m) {
-        Prog::looks_mono(λ _ e => (map_eq(λ (x: Loc × Regs) => x.fst, _, _, e), map_eq(λ (x: Loc × Regs) => x.snd, _, _, e)), m(cx.env, r), h)
+        Prog::looks_mono(λ _ e => (cong_fn(λ (x: Loc × Regs) => x.fst, e), cong_fn(λ (x: Loc × Regs) => x.snd, e)), m(cx.env, r), h)
     }
 
     theorem copy_source(

@@ -288,8 +288,8 @@ namespace Native {
         match here: Nat::eq_bool(page.number, x.number) {
             false => right(far, p, h),
             true => {
-                rw(same_sound(page.number, x.number, here)) in all;
-                rw(same_sound(page.number, x.number, here)) in limits;
+                rw(@same_sound(page.number, x.number, here)) in all;
+                rw(@same_sound(page.number, x.number, here)) in limits;
                 whole(match Bool::or_true_split(h) {
                     Inl(entry) => one_leads_right(env, x, rest, _, right(far), page.entries, all, entry),
                     Inr(limit) =>
@@ -306,14 +306,14 @@ namespace Native {
             [] => λ _ p _ => {
                 let ⟨parts, plus, minus⟩ := p;
                 match parts {
-                    [] => λ h => plainly_low(_, _, _, _, Refl(), Refl(), le_of_leb(_, _, h)),
+                    [] => λ h => plainly_low(_, _, _, _, Refl(), Refl(), le_of_leb(h)),
                     [_, .._] => λ no => impossible_ft(no),
                 }
             },
             [page, ..rest] with (ih) => λ far p all => {
                 let ⟨parts, plus, minus⟩ := p;
                 match parts {
-                    [] => λ h => plainly_low(_, _, _, _, Refl(), Refl(), le_of_leb(_, _, h)),
+                    [] => λ h => plainly_low(_, _, _, _, Refl(), Refl(), le_of_leb(h)),
                     [x, ..others] =>
                         λ h => on_page_right(env, page, x, Balance { parts: others, plus: plus, minus: minus }, is_low(rest), far, _, λ far q => ih(far, q, all.right.right), all.left, all.right.left, λ low => taken_in(_, _, _, _, _, _, low), h),
                 }
@@ -550,7 +550,7 @@ namespace Native {
                         false =>
                             Page::cons_true(env, Page { number: n, entries: [], limits: [] }, e, h, (), (), [page, ..older], all),
                         true => {
-                            rw(-(same_number(_, _, le_of_leb(_, _, not_newer), le_of_leb(_, _, not_older)))) in h;
+                            rw(-(same_number(_, _, le_of_leb(not_newer), le_of_leb(not_older)))) in h;
                             Page::cons_true(env, page, e, h, all.left, all.right.left, older, all.right.right)
                         },
                     },
@@ -680,7 +680,7 @@ namespace Native {
                     false => ih(all.right.right),
                     true => {
                         have entries := all.left;
-                        rw(same_sound(_, _, here)) in entries;
+                        rw(@same_sound(_, _, here)) in entries;
                         entries
                     },
                 }

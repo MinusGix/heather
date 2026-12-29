@@ -99,7 +99,7 @@ namespace Native::Owning::InHeap {
             [x, .._] with (ih) => λ all G small => {
                 have ⟨head, rest⟩ := Bool::and_true_split(all);
                 ih(rest, λ n => (if n = x.f.name { plan_for(G, x) } else { G(n) }), λ n takes has => match e: Nat::eq_bool(n, x.f.name) {
-                    true => { rw(same_sound(n, x.f.name, e)); Bool::not_true_split(_, head) },
+                    true => { rw(same_sound(e)); Bool::not_true_split(head) },
                     false => small(n, takes, has),
                 })
             },
@@ -249,7 +249,7 @@ namespace Native::Owning::InHeap {
 
     // Its room has zeros at first, and `Succ(k)` words. `code` is what the compiler made of its routines.
     fn program_with(m: MainThere, G: Plans, olds: List<Part>, k: ℕ, code: Compiled) → Standalone {
-        Standalone { parts: memory_parts(m, G, olds), code: code, name: m.name, room: Room::mk(Width::w64, Succ(k), m.args, 0), lent: m.ks, status: true }
+        Standalone { parts: memory_parts(m, G, olds), code: code, name: m.name, room: Room::mk(Width::w64, Succ(k), m.args, 0), lent: m.ks, status: true, stack: StackMode::system }
     }
 
     // What has to be known of the old `main`: what it does with the arguments `texts` and the things of the program, `main(texts, o)`.
@@ -325,7 +325,7 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    theorem empty_stack: (Nil::<u8>).len() < 2 ^ 64 { le_of_leb(1, 2 ^ 64, Refl()) }
+    theorem empty_stack: (Nil::<u8>).len() < 2 ^ 64 { le_of_leb(Refl()) }
 
     // What the new program does. It is a function of the things of the program, since the room is zeros.
     fn new_main(

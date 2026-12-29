@@ -58,9 +58,9 @@ namespace AsmLine {
             true => match b {
                 true =>
                     eq_subst_r(λ (c: Bool) => 2 <= version(x, c, d), first(Refl()), eq_subst_r(λ (d: Bool) => 2 <= version(x, true, d), more(Refl()).symm, le_max_r(x, 2))),
-                false => le_of_leb(0, version(x, c, d), Refl()),
+                false => le_of_leb(Refl()),
             },
-            false => le_of_leb(0, version(x, c, d), Refl()),
+            false => le_of_leb(Refl()),
         }
     }
 
@@ -78,7 +78,7 @@ namespace AsmLine {
 
     theorem encoded_right(features: List<Feature>, l: AsmLine, h: encoded(features, l)): RightWith(features, l) {
         let both := Bool::and_true_split(h);
-        RightWith(some = le_of_leb(1, l.size(), both.left), decodes = λ cpu apx has => RoundTrip::portableEncodingsDecode(Portable::baseline(Mode::long64, features), _, l.instr, l.bytes, extends(features, cpu, apx, has), List::member_of(l.bytes, _, both.right)))
+        RightWith(some = le_of_leb(both.left), decodes = λ cpu apx has => RoundTrip::portableEncodingsDecode(Portable::baseline(Mode::long64, features), _, l.instr, l.bytes, extends(features, cpu, apx, has), List::member_of(l.bytes, _, both.right)))
     }
 }
 
@@ -91,7 +91,7 @@ namespace Code {
         match lines {
             [] => (),
             [l, ..rest] =>
-                (AsmLine::encoded_right(features, l, map_eq(headOr(false), _, _, h)), encoded(features, rest, map_eq(others, _, _, h))),
+                (AsmLine::encoded_right(features, l, cong_fn(headOr(false), h)), encoded(features, rest, cong_fn(others, h))),
         }
     }
 }

@@ -125,7 +125,7 @@ namespace Native {
             0 => each_always(n.how)(most, _, λ v b x h => match h {}),
             d + 1 with (so_far) => {
                 let clock := clock_in(p, all, others, d);
-                each_from(n.how)(most, _, _, λ v b a x => once_at_most(p, RunsTo(all, d), clock, others, n.routine, linked.found, v, x, b, λ h => le_trans(_, _, _, within(p, clock, h, a.says, a.holds), a.bound)), account(all, linked, others, d, so_far))
+                each_from(n.how)(most, _, _, λ v b a x => once_at_most(p, RunsTo(all, d), clock, others, n.routine, linked.found, v, x, b, λ h => le_trans(within(p, clock, h, a.says, a.holds), a.bound)), account(all, linked, others, d, so_far))
             },
         }
     }

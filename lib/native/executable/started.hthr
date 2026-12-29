@@ -27,6 +27,7 @@ namespace Elf {
         runs: s.may = May::run → Loaded(own, s.start(), s.content),
         writes: s.may = May::write → own.Writes(s.range()),
         fixed: (s.may = May::write → Empty) → (a: Linear) → s.range().Has(a) → own.writes(a) → Empty,
+        no_exec: (s.may = May::run → Empty) → (a: Linear) → s.range().Has(a) → own.code(a) = None,
     }
 
     // This is an assumption about Linux: it follows the format. `x` is what the first thread has

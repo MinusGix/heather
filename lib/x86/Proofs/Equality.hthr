@@ -33,7 +33,7 @@ theorem Size_back(x: Size): Size_at(x.position()) = x {
 }
 
 theorem Size_sound(a, b: Size, h: beq(a, b)): a = b {
-    by ground(Size_back(a), Size_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Size_back(a), Size_back(b), same_sound(h))
 }
 
 theorem Size_same(a: Size): beq(a, a) { same_refl(a.position()) }
@@ -54,7 +54,7 @@ theorem Size16Up_back(x: Size16Up): Size16Up_at(x.position()) = x {
 }
 
 theorem Size16Up_sound(a, b: Size16Up, h: beq(a, b)): a = b {
-    by ground(Size16Up_back(a), Size16Up_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Size16Up_back(a), Size16Up_back(b), same_sound(h))
 }
 
 theorem Size16Up_same(a: Size16Up): beq(a, a) { same_refl(a.position()) }
@@ -74,7 +74,7 @@ theorem Size32Up_back(x: Size32Up): Size32Up_at(x.position()) = x {
 }
 
 theorem Size32Up_sound(a, b: Size32Up, h: beq(a, b)): a = b {
-    by ground(Size32Up_back(a), Size32Up_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Size32Up_back(a), Size32Up_back(b), same_sound(h))
 }
 
 theorem Size32Up_same(a: Size32Up): beq(a, a) { same_refl(a.position()) }
@@ -94,7 +94,7 @@ theorem Size16To32_back(x: Size16To32): Size16To32_at(x.position()) = x {
 }
 
 theorem Size16To32_sound(a, b: Size16To32, h: beq(a, b)): a = b {
-    by ground(Size16To32_back(a), Size16To32_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Size16To32_back(a), Size16To32_back(b), same_sound(h))
 }
 
 theorem Size16To32_same(a: Size16To32): beq(a, a) { same_refl(a.position()) }
@@ -118,7 +118,7 @@ theorem CpuidReg_back(x: CpuidReg): CpuidReg_at(x.position()) = x {
 }
 
 theorem CpuidReg_sound(a, b: CpuidReg, h: beq(a, b)): a = b {
-    by ground(CpuidReg_back(a), CpuidReg_back(b), same_sound(a.position(), b.position(), h))
+    by ground(CpuidReg_back(a), CpuidReg_back(b), same_sound(h))
 }
 
 theorem CpuidReg_same(a: CpuidReg): beq(a, a) { same_refl(a.position()) }
@@ -147,7 +147,7 @@ theorem Vendor_back(x: Vendor): Vendor_at(x.position()) = x {
 }
 
 theorem Vendor_sound(a, b: Vendor, h: beq(a, b)): a = b {
-    by ground(Vendor_back(a), Vendor_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Vendor_back(a), Vendor_back(b), same_sound(h))
 }
 
 theorem Vendor_same(a: Vendor): beq(a, a) { same_refl(a.position()) }
@@ -168,7 +168,7 @@ theorem Tracker_back(x: Tracker): Tracker_at(x.position()) = x {
 }
 
 theorem Tracker_sound(a, b: Tracker, h: beq(a, b)): a = b {
-    by ground(Tracker_back(a), Tracker_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Tracker_back(a), Tracker_back(b), same_sound(h))
 }
 
 theorem Tracker_same(a: Tracker): beq(a, a) { same_refl(a.position()) }
@@ -192,7 +192,7 @@ theorem BreakpointKind_back(x: BreakpointKind): BreakpointKind_at(x.position()) 
 }
 
 theorem BreakpointKind_sound(a, b: BreakpointKind, h: beq(a, b)): a = b {
-    by ground(BreakpointKind_back(a), BreakpointKind_back(b), same_sound(a.position(), b.position(), h))
+    by ground(BreakpointKind_back(a), BreakpointKind_back(b), same_sound(h))
 }
 
 theorem BreakpointKind_same(a: BreakpointKind): beq(a, a) { same_refl(a.position()) }
@@ -227,7 +227,7 @@ theorem FloatException_back(x: FloatException): FloatException_at(x.position()) 
 }
 
 theorem FloatException_sound(a, b: FloatException, h: beq(a, b)): a = b {
-    by ground(FloatException_back(a), FloatException_back(b), same_sound(a.position(), b.position(), h))
+    by ground(FloatException_back(a), FloatException_back(b), same_sound(h))
 }
 
 theorem FloatException_same(a: FloatException): beq(a, a) { same_refl(a.position()) }
@@ -251,7 +251,7 @@ theorem RoundMode_back(x: RoundMode): RoundMode_at(x.position()) = x {
 }
 
 theorem RoundMode_sound(a, b: RoundMode, h: beq(a, b)): a = b {
-    by ground(RoundMode_back(a), RoundMode_back(b), same_sound(a.position(), b.position(), h))
+    by ground(RoundMode_back(a), RoundMode_back(b), same_sound(h))
 }
 
 theorem RoundMode_same(a: RoundMode): beq(a, a) { same_refl(a.position()) }
@@ -275,7 +275,7 @@ theorem CodeSize_back(x: CodeSize): CodeSize_at(x.position()) = x {
 }
 
 theorem CodeSize_sound(a, b: CodeSize, h: beq(a, b)): a = b {
-    by ground(CodeSize_back(a), CodeSize_back(b), same_sound(a.position(), b.position(), h))
+    by ground(CodeSize_back(a), CodeSize_back(b), same_sound(h))
 }
 
 theorem CodeSize_same(a: CodeSize): beq(a, a) { same_refl(a.position()) }
@@ -327,7 +327,7 @@ theorem Gpr_back(x: Gpr): Gpr_at(x.position()) = x {
 }
 
 theorem Gpr_sound(a, b: Gpr, h: beq(a, b)): a = b {
-    by ground(Gpr_back(a), Gpr_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Gpr_back(a), Gpr_back(b), same_sound(h))
 }
 
 theorem Gpr_same(a: Gpr): beq(a, a) { same_refl(a.position()) }
@@ -360,7 +360,7 @@ theorem Seg_back(x: Seg): Seg_at(x.position()) = x {
 }
 
 theorem Seg_sound(a, b: Seg, h: beq(a, b)): a = b {
-    by ground(Seg_back(a), Seg_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Seg_back(a), Seg_back(b), same_sound(h))
 }
 
 theorem Seg_same(a: Seg): beq(a, a) { same_refl(a.position()) }
@@ -389,7 +389,7 @@ theorem Mode_back(x: Mode): Mode_at(x.position()) = x {
 }
 
 theorem Mode_sound(a, b: Mode, h: beq(a, b)): a = b {
-    by ground(Mode_back(a), Mode_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Mode_back(a), Mode_back(b), same_sound(h))
 }
 
 theorem Mode_same(a: Mode): beq(a, a) { same_refl(a.position()) }
@@ -409,7 +409,7 @@ theorem Lock_back(x: Lock): Lock_at(x.position()) = x {
 }
 
 theorem Lock_sound(a, b: Lock, h: beq(a, b)): a = b {
-    by ground(Lock_back(a), Lock_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Lock_back(a), Lock_back(b), same_sound(h))
 }
 
 theorem Lock_same(a: Lock): beq(a, a) { same_refl(a.position()) }
@@ -430,7 +430,7 @@ theorem Rep_back(x: Rep): Rep_at(x.position()) = x {
 }
 
 theorem Rep_sound(a, b: Rep, h: beq(a, b)): a = b {
-    by ground(Rep_back(a), Rep_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Rep_back(a), Rep_back(b), same_sound(h))
 }
 
 theorem Rep_same(a: Rep): beq(a, a) { same_refl(a.position()) }
@@ -451,7 +451,7 @@ theorem Encoding_back(x: Encoding): Encoding_at(x.position()) = x {
 }
 
 theorem Encoding_sound(a, b: Encoding, h: beq(a, b)): a = b {
-    by ground(Encoding_back(a), Encoding_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Encoding_back(a), Encoding_back(b), same_sound(h))
 }
 
 theorem Encoding_same(a: Encoding): beq(a, a) { same_refl(a.position()) }
@@ -472,7 +472,7 @@ theorem Length_back(x: Length): Length_at(x.position()) = x {
 }
 
 theorem Length_sound(a, b: Length, h: beq(a, b)): a = b {
-    by ground(Length_back(a), Length_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Length_back(a), Length_back(b), same_sound(h))
 }
 
 theorem Length_same(a: Length): beq(a, a) { same_refl(a.position()) }
@@ -496,7 +496,7 @@ theorem MandatoryPrefix_back(x: MandatoryPrefix): MandatoryPrefix_at(x.position(
 }
 
 theorem MandatoryPrefix_sound(a, b: MandatoryPrefix, h: beq(a, b)): a = b {
-    by ground(MandatoryPrefix_back(a), MandatoryPrefix_back(b), same_sound(a.position(), b.position(), h))
+    by ground(MandatoryPrefix_back(a), MandatoryPrefix_back(b), same_sound(h))
 }
 
 theorem MandatoryPrefix_same(a: MandatoryPrefix): beq(a, a) { same_refl(a.position()) }
@@ -524,7 +524,7 @@ theorem PrefixField_back(x: PrefixField): PrefixField_at(x.position()) = x {
 }
 
 theorem PrefixField_sound(a, b: PrefixField, h: beq(a, b)): a = b {
-    by ground(PrefixField_back(a), PrefixField_back(b), same_sound(a.position(), b.position(), h))
+    by ground(PrefixField_back(a), PrefixField_back(b), same_sound(h))
 }
 
 theorem PrefixField_same(a: PrefixField): beq(a, a) { same_refl(a.position()) }
@@ -553,7 +553,7 @@ theorem Tracking_back(x: Tracking): Tracking_at(x.position()) = x {
 }
 
 theorem Tracking_sound(a, b: Tracking, h: beq(a, b)): a = b {
-    by ground(Tracking_back(a), Tracking_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Tracking_back(a), Tracking_back(b), same_sound(h))
 }
 
 theorem Tracking_same(a: Tracking): beq(a, a) { same_refl(a.position()) }
@@ -577,7 +577,7 @@ theorem SaveOp_back(x: SaveOp): SaveOp_at(x.position()) = x {
 }
 
 theorem SaveOp_sound(a, b: SaveOp, h: beq(a, b)): a = b {
-    by ground(SaveOp_back(a), SaveOp_back(b), same_sound(a.position(), b.position(), h))
+    by ground(SaveOp_back(a), SaveOp_back(b), same_sound(h))
 }
 
 theorem SaveOp_same(a: SaveOp): beq(a, a) { same_refl(a.position()) }
@@ -597,7 +597,7 @@ theorem RestoreOp_back(x: RestoreOp): RestoreOp_at(x.position()) = x {
 }
 
 theorem RestoreOp_sound(a, b: RestoreOp, h: beq(a, b)): a = b {
-    by ground(RestoreOp_back(a), RestoreOp_back(b), same_sound(a.position(), b.position(), h))
+    by ground(RestoreOp_back(a), RestoreOp_back(b), same_sound(h))
 }
 
 theorem RestoreOp_same(a: RestoreOp): beq(a, a) { same_refl(a.position()) }
@@ -620,7 +620,7 @@ theorem WBit_back(x: WBit): WBit_at(x.position()) = x {
 }
 
 theorem WBit_sound(a, b: WBit, h: beq(a, b)): a = b {
-    by ground(WBit_back(a), WBit_back(b), same_sound(a.position(), b.position(), h))
+    by ground(WBit_back(a), WBit_back(b), same_sound(h))
 }
 
 theorem WBit_same(a: WBit): beq(a, a) { same_refl(a.position()) }

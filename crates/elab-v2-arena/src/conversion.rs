@@ -22,12 +22,30 @@ impl Arena {
         match self.get(original) {
             App(..) | Global(..) | Fst(_) | Snd(_) | ElimNat(..) | J(..) | ElimSquash(..) | UnsquashEmpty(_) => {
                 if let Some(found) = self.head_found(original) { return Ok(found) }
-                let found = self.reduce_head(module, original, d).or_else(|e| match &*e.message {
-                    "depth" => self.ask_head(module, original)?.ok_or(e),
+                let key = match self.head_of(original) {
+                    Global(id, ls) if ls != 0 && matches!(module.definitions.get(id as usize), Some(Some(_))) => {
+                        let cs = self.levels.canonical_args(ls)?;
+                        if cs == ls { original } else {
+                            let (_, args) = self.head_args(original);
+                            let head = self.put(Global(id, cs))?;
+                            self.apply(head, &args)?
+                        }
+                    }
+                    _ => original,
+                };
+                if key != original && let Some(found) = self.head_found(key) {
+                    let result = if found == key { original } else { found };
+                    self.remember_head(original, result);
+                    return Ok(result);
+                }
+                let found = self.reduce_head(module, key, d).or_else(|e| match &*e.message {
+                    "depth" => self.ask_head(module, key)?.ok_or(e),
                     _ => Err(e),
                 })?;
-                self.remember_head(original, found);
-                Ok(found)
+                self.remember_head(key, found);
+                let result = if found == key { original } else { found };
+                if key != original { self.remember_head(original, result); }
+                Ok(result)
             }
             _ => Ok(original),
         }

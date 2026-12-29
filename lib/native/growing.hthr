@@ -375,7 +375,7 @@ theorem next_page_aligned(
     have start_mod: Space::address(h.long).to_nat() % 4096 = 0 := by omega;
     have size_pos: 1 <= (4096 * count).to_nat() := by omega;
     have size_mod: ((4096 * count).to_nat()) % 4096 = 0 := by omega;
-    rw(Native::page_aligned, start_mod, size_mod, leb_true(_, _, size_pos));
+    rw(Native::page_aligned, start_mod, size_mod, leb_true(size_pos));
     Refl()
 }
 
@@ -392,7 +392,7 @@ theorem comes_behind(
     };
     have eq_size: Nat::eq_bool((4096 * count).to_nat(), 8 * (((4096 * count).to_nat()) / 8)) :=
         by rw(-words.right, same_self);
-    rw(Native::asks_pages, Native::comes_next, start, eq_size, same_self, leb_true(_, _, room), next_page_aligned(h, count, aligned, some, few));
+    rw(Native::asks_pages, Native::comes_next, start, eq_size, same_self, leb_true(room), next_page_aligned(h, count, aligned, some, few));
     Refl()
 }
 

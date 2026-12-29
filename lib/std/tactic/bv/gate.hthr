@@ -85,9 +85,9 @@ namespace BvDecide {
         Means(P, value, s, b) → Means(P, value, flipped(s), ! b)
     {
         match s {
-            Known(c) => λ h => map_eq(Bool::not, b, c, h),
+            Known(c) => λ h => cong_fn(Bool::not, h),
             Reads(f, v) =>
-                λ h => map_eq(Bool::not, b, f.xor(flat(P, value, v)), h).trans(not_xor(f, flat(P, value, v))),
+                λ h => cong_fn(Bool::not, h).trans(not_xor(f, flat(P, value, v))),
             Outside => λ h => Triv,
         }
     }
@@ -316,7 +316,7 @@ namespace BvDecide {
         match t {
             false => λ e => Triv,
             true =>
-                λ e r => missed_read(f, b, flat(P, value, v), a, m, map_eq(flat(P, value), v, l.index, same_reflects(l.index, v).left(e).symm).trans(picked_literal(P, value, l, f.xor(b), r))),
+                λ e r => missed_read(f, b, flat(P, value, v), a, m, cong_fn(flat(P, value), same_reflects(l.index, v).left(e).symm).trans(picked_literal(P, value, l, f.xor(b), r))),
         }
     }
 
@@ -364,14 +364,14 @@ namespace BvDecide {
         P: Problem, value: ℕ → ℕ → Bool, s, t: Literals(P),
         r: AllFalse(P, value, s.bor(t)),
     ): AllFalse(P, value, s) {
-        λ i h => r(i, BitVec::bit_at_bor(P.vars + P.vars, s, t, i).trans(map_eq(λ (b: Bool) => b || t.bit_at(i), s.bit_at(i), true, h)))
+        λ i h => r(i, BitVec::bit_at_bor(P.vars + P.vars, s, t, i).trans(cong_fn(λ (b: Bool) => b || t.bit_at(i), h)))
     }
 
     theorem right_part(
         P: Problem, value: ℕ → ℕ → Bool, s, t: Literals(P),
         r: AllFalse(P, value, s.bor(t)),
     ): AllFalse(P, value, t) {
-        λ i h => r(i, BitVec::bit_at_bor(P.vars + P.vars, s, t, i).trans(map_eq(s.bit_at(i).or(), t.bit_at(i), true, h).trans(Bool::or_true_iff.mpr(Inr(Refl())))))
+        λ i h => r(i, BitVec::bit_at_bor(P.vars + P.vars, s, t, i).trans(cong_fn(s.bit_at(i).or(), h).trans(Bool::or_true_iff.mpr(Inr(Refl())))))
     }
 
     theorem union_sound(P: Problem, value: ℕ → ℕ → Bool, x, y: Option<Literals(P)>, A, B: Sort):
@@ -466,7 +466,7 @@ namespace BvDecide {
         a, b, c, d: Variable(P),
         other: Clause(P),
     ) → Clause(P) {
-        clause_or(P, instance_set(P, s, n, u, i, a, b, c, d), instance_sound(P, s, n, u, i, a, b, c, d, le_of_leb(Succ(i), s.count, h)), other)
+        clause_or(P, instance_set(P, s, n, u, i, a, b, c, d), instance_sound(P, s, n, u, i, a, b, c, d, le_of_leb(h)), other)
     }
 
     // A variable is true or false. This is the clause to fall back on.

@@ -1,0 +1,66 @@
+// v0.1 dogfooding: core, order, word, data, and text via top-level facades only.
+import std::std;
+import std::core;
+import std::order;
+import std::text;
+import std::word;
+
+// 1. Implicit parameters eliminate `_`-spam on core Nat/Bool/Setoid lemmas.
+theorem nat_chain({ a, b, c: ℕ }, h1: a < b, h2: b <= c): a <= c { le_of_lt(lt_of_lt_of_le(h1, h2)) }
+
+theorem nat_squeeze({ a, b: ℕ }, h1: a <= b, h2: b <= a): a = b { le_antisym(h1, h2) }
+
+theorem bool_split_demo({ b: Bool }, h: ¬(b == true)): b == false { Bool::eq_false_of_not_true(h) }
+
+theorem bool_true_demo({ b: Bool }, h: ¬(b == false)): b == true { Bool::eq_true_of_not_false(h) }
+
+theorem setoid_symm_demo<A: Setoid>({ x, y: A }, h: x ≈ y): y ≈ x { A.symm(h) }
+
+// 2. Namespaced Wave 5 APIs: Decide::*, Squash::*, Perm::*, BitVec::*, SInt::*, Int::*.
+theorem squash_demo<A>(x: A): Squash(A) { Squash::mk(x) }
+
+theorem int_nat_roundtrip(z: Int, h: 0 <= z): OfNat(z.to_nat()) = z { Int::of_nat_to_nat(z, h) }
+
+theorem bitvec_roundtrip({ n: ℕ }, x: BitVec(n)): BitVec::of_nat(x.to_nat(), n := n) = x { BitVec::of_nat_to_nat(x) }
+
+theorem decide_true_demo<P>(d: Decide<P>, h: d.bit == true): P { Decide::bit_true(d, h) }
+
+// 3. Universe-polymorphic ergonomics: Type + Class bound and inferred inductive sort.
+inductive Boxed<A> {
+    Wrap(value: A),
+}
+
+fn identity_in<A: Setoid>(x: A) → A { x }
+
+theorem boxed_same<A: Setoid>(x: A): identity_in(x) ≈ x { A.refl(x) }
+
+// 4. Unified Order / Compare / List::sort / SortedVec / BitSet from std::std + std::order.
+theorem sort_preserves_count(xs: List<ℕ>, x: ℕ): xs.sort().count(x) = xs.count(x) { List::count_sort(xs, x) }
+
+theorem sort_is_perm(xs: List<ℕ>): Perm(ℕ, xs, xs.sort()) { List::perm_sort(xs) }
+
+// 5. Ephemeral `test theorem` checks across Show, BitVec/SInt, BitSet, and List::sort.
+test theorem show_numbers:
+    f"{42},{NegSucc(2)},{Rat::mk(OfNat(3), 1)},{SInt::of_int(NegSucc(0), n := 8)},{true}"
+    = b"42,-3,3/2,-1,true"
+{
+    Refl()
+}
+
+test theorem sort_nats: [4, 1, 3, 2].sort() = [1, 2, 3, 4] { Refl() }
+
+test theorem sint_add_and_sdiv:
+    let a: i8 := SInt::of_int(NegSucc(0));
+    let b: i8 := SInt::of_nat(5);
+    SInt::add(a, b) = SInt::of_nat(4) ∧ BitVec::sdiv(BitVec::of_int(NegSucc(5), n := 8), BitVec::of_nat(2, n := 8)) = BitVec::of_int(NegSucc(2), n := 8)
+{
+    ⟨Refl(), Refl()⟩
+}
+
+test theorem bitset_ops:
+    let s := BitSet::empty().insert(2).insert(7);
+    let t := BitSet::empty().insert(7).insert(9);
+    (7 ∈ (s ∩ t)) = true ∧ (2 ∈ (s ∩ t)) = false ∧ (2 ∈ (s ∖ t)) = true
+{
+    ⟨Refl(), ⟨Refl(), Refl()⟩⟩
+}

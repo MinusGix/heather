@@ -125,9 +125,17 @@ fn a_c_program_links_and_calls_proved_code() {
     let bytes: Vec<_> = proof[start..end].match_indices("\\x").map(|(i, _)| start + i + 2).collect();
     let object: Vec<_> = bytes.iter().map(|&i| u8::from_str_radix(&proof[i..i + 2], 16).unwrap()).collect();
     assert_eq!(object, fs::read(at.0.join("found.o")).unwrap());
-    // `sum` is the first symbol for others, after `object[172]` rows, and would start one byte later.
-    let byte = bytes[384 + 24 * usize::from(object[172]) + 8];
-    let later = u8::from_str_radix(&proof[byte..byte + 2], 16).unwrap() + 1;
+    // `sum` is the first global symbol (`sh_info` in `SHT_SYMTAB`), and would start one byte later.
+    let e_shoff = u64::from_le_bytes(object[40..48].try_into().unwrap()) as usize;
+    let e_shentsize = u16::from_le_bytes(object[58..60].try_into().unwrap()) as usize;
+    let e_shnum = u16::from_le_bytes(object[60..62].try_into().unwrap()) as usize;
+    let symtab = (0..e_shnum).map(|i| e_shoff + i * e_shentsize)
+        .find(|&sh| u32::from_le_bytes(object[sh + 4..sh + 8].try_into().unwrap()) == 2)
+        .expect("SHT_SYMTAB");
+    let sym_off = u64::from_le_bytes(object[symtab + 24..symtab + 32].try_into().unwrap()) as usize;
+    let first_global = u32::from_le_bytes(object[symtab + 44..symtab + 48].try_into().unwrap()) as usize;
+    let byte = bytes[sym_off + 24 * first_global + 8];
+    let later = u8::from_str_radix(&proof[byte..byte + 2], 16).unwrap().wrapping_add(1);
     at.write("wrong.hthr", &format!("{}{later:02x}{}", &proof[..byte], &proof[byte + 2..]));
     let (good, said) = at.heather(&["check", "wrong.hthr"]);
     assert!(!good && said.contains("theorem file_right: "), "{said}");
@@ -598,7 +606,7 @@ theorem high(b: Bool): 1 <= rank(b) ↔ b = true {
     match b { true => ⟨λ _ => Refl(), λ _ => le_refl(1)⟩, false => ⟨λ h => { by omega }, λ h => impossible_ft(h)⟩ }
 }
 fn slowly<P>(d: Decide<P>) → Decide<P> {
-    Decide::along(⟨λ h => Condition::yes(d, (high(d.bit)).mp(h)), λ h => (high(d.bit)).mpr(decide_bit_of(d, h))⟩, Nat::le_decide(m = 1, n = rank(d.bit)))
+    Decide::along(⟨λ h => Condition::yes(d, (high(d.bit)).mp(h)), λ h => (high(d.bit)).mpr(Decide::bit_of(d, h))⟩, Nat::le_decide(m = 1, n = rank(d.bit)))
 }
 inst fn slow_equal({ a, b: Bool }) → Decide<a = b> { slowly(Decide::eq_dec) }
 inst fn slow_less({ n: Nat }, { a, b: BitVec(n) }) → Decide<a < b> { slowly(Nat::le_decide) }
@@ -1228,16 +1236,70 @@ fn buffers_and_tables_that_are_chosen_when_the_program_runs() {
     at.write("caller.c", CHOSEN_CALLER);
     let exports = ["pick", "first_of", "down", "or_small", "at", "odd"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "chosen.hthr", "--obj", "chosen.o", "--header", "chosen.h"], &exports[..]].concat());
-    // The table is there once, for all three functions. Zeros follow it, and not where an instruction has the same three bytes.
-    let count = fs::read(at.0.join("chosen.o")).unwrap().windows(5).filter(|w| *w == [5, 6, 255, 0, 0]).count();
-    assert_eq!(count, 1);
-    // `odd` tests its precondition first, and its own code has another name.
+    let obj = fs::read(at.0.join("chosen.o")).unwrap();
+    // Parse ELF64 section headers to inspect `.text` and `.rodata` directly.
+    let e_shoff = u64::from_le_bytes(obj[40..48].try_into().unwrap()) as usize;
+    let e_shentsize = u16::from_le_bytes(obj[58..60].try_into().unwrap()) as usize;
+    let e_shnum = u16::from_le_bytes(obj[60..62].try_into().unwrap()) as usize;
+    let e_shstrndx = u16::from_le_bytes(obj[62..64].try_into().unwrap()) as usize;
+    let strtab_sh = e_shoff + e_shstrndx * e_shentsize;
+    let strtab_off = u64::from_le_bytes(obj[strtab_sh + 24..strtab_sh + 32].try_into().unwrap()) as usize;
+    let strtab_sz = u64::from_le_bytes(obj[strtab_sh + 32..strtab_sh + 40].try_into().unwrap()) as usize;
+    let shstrtab = &obj[strtab_off..strtab_off + strtab_sz];
+    let sec_info = |want: &str| {
+        (0..e_shnum).map(|i| e_shoff + i * e_shentsize).find_map(|sh| {
+            let name_off = u32::from_le_bytes(obj[sh..sh + 4].try_into().unwrap()) as usize;
+            let name_end = shstrtab[name_off..].iter().position(|&b| b == 0).unwrap();
+            let name = std::str::from_utf8(&shstrtab[name_off..name_off + name_end]).unwrap();
+            (name == want).then(|| {
+                let sh_type = u32::from_le_bytes(obj[sh + 4..sh + 8].try_into().unwrap());
+                let sh_flags = u64::from_le_bytes(obj[sh + 8..sh + 16].try_into().unwrap());
+                let sh_offset = u64::from_le_bytes(obj[sh + 24..sh + 32].try_into().unwrap()) as usize;
+                let sh_size = u64::from_le_bytes(obj[sh + 32..sh + 40].try_into().unwrap()) as usize;
+                (sh_type, sh_flags, &obj[sh_offset..sh_offset + sh_size])
+            })
+        }).unwrap_or_else(|| panic!("missing section {want}"))
+    };
+    let (ro_type, ro_flags, rodata) = sec_info(".rodata");
+    assert_eq!(ro_type, 1, ".rodata must be SHT_PROGBITS");
+    assert_eq!(ro_flags, 2, ".rodata must have SHF_ALLOC only (no W, no X)");
+    let (_, _, text) = sec_info(".text");
+    // The deduplicated table lives in `.rodata`, never in `.text`.
+    assert_eq!(rodata.windows(5).filter(|w| *w == [5, 6, 255, 0, 0]).count(), 1);
+    assert_eq!(text.windows(5).filter(|w| *w == [5, 6, 255, 0, 0]).count(), 0);
+    // Inspect with `readelf -S -r -s -W` to verify standard ELF tooling agrees.
+    let readelf = Command::new("readelf").args(["-S", "-r", "-s", "-W", "chosen.o"]).current_dir(&at.0).output().unwrap();
+    assert!(readelf.status.success(), "{}", String::from_utf8_lossy(&readelf.stderr));
+    let info = String::from_utf8_lossy(&readelf.stdout);
+    assert!(info.contains(".rodata") && info.contains(".rela.text"), "{info}");
+    assert!(info.contains("R_X86_64_PC32") && info.contains(".rodata"), "{info}");
+    // `odd` tests its precondition first, and its own code has another name; `tables` lives in `.rodata` (`r`).
     let names = at.symbols("chosen.o");
-    assert!(["T odd", "t chosen::odd", "t chosen::odd::preconditions", "t tables"].iter().all(|name| names.iter().any(|n| n == name)), "{names:?}");
-    for level in ["-O0", "-O2"] {
-        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "chosen.o", "-o", "caller"]);
+    assert!(["T odd", "t chosen::odd", "t chosen::odd::preconditions", "r tables"].iter().all(|name| names.iter().any(|n| n == name)), "{names:?}");
+    assert!(!names.iter().any(|n| n == "t tables"), "tables should be in .rodata, not .text: {names:?}");
+    for (level, layout) in [("-O0", "-no-pie"), ("-O2", "-no-pie"), ("-O2", "-pie"), ("-O2", "-static")] {
+        let place = if layout == "-pie" { "-fPIE" } else { "-fno-pie" };
+        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, place, layout, "-Wl,--fatal-warnings", "caller.c", "chosen.o", "-o", "caller"]);
         at.run("./caller", &[]);
     }
+    // `heather run` also patches `.rodata` relocations into its `PF_R` `.rodata` segment and can return slices from it.
+    let xdg = at.0.join("xdg");
+    fs::create_dir(&xdg).unwrap();
+    std::os::unix::fs::symlink(fs::canonicalize(format!("{ROOT}/target/k1-cache")).unwrap(), xdg.join("heather")).unwrap();
+    let run_fn = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_heather"))
+            .arg("run")
+            .args(args)
+            .env("HEATHER_LIB_DIR", format!("{ROOT}/lib"))
+            .env("XDG_CACHE_HOME", &xdg)
+            .current_dir(&at.0)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(run_fn(&["chosen.hthr::at", "2"]), "255\n");
+    assert_eq!(run_fn(&["chosen.hthr::or_small", "1,2", "true"]), "[5, 6, 255]\n");
 }
 
 /// Each routine is compiled by itself and sees only its own tables. `both` finds the short one at the start
@@ -1360,6 +1422,7 @@ fn obj_bytes → ℕ {{\n\
         64,\n\
         [Elf::Rela::mk(3, 2, Elf::RelaKind::pc32, 0xffff_ffff_ffff_fffc)],\n\
         [],\n\
+        [],\n\
         [Elf::Named::mk(b\"get_const\", Elf::What::function, 0, 8)],\n\
         [],\n\
     )) {{\n\
@@ -1464,3 +1527,301 @@ int main(void) {\n\
     });
 }
 
+/// Frames up to 4096 bytes (`n <= 512` slots) emit a single `sub rsp` with no probe; larger
+/// frames (`n > 512`) step down 4096 bytes at a time, probing `or byte ptr [rsp], 0`
+/// (`80 0c 24 00`) after each decrement and after any non-zero remainder. Proves end-to-end
+/// correctness via `compile_with` + `compiled_there`/`answers_there`, verifies exact prologue
+/// machine code with `objdump -d`, and links and runs against C on both the main thread and
+/// a freshly created pthread stack (including a 7-argument function reading its stack argument
+/// across an 8200-byte probed frame).
+#[test]
+fn a_large_frame_probes_every_stack_page() {
+    heather_k1::nesting::deep(|| {
+        let at = Place::new("large-frame");
+        let source = r#"import std::core;
+import std::num::nat;
+import std::word;
+import native::answer;
+import native::native;
+import native::forms;
+import native::program;
+import native::machine::convention;
+import native::machine::plan;
+import native::machine::routine;
+import native::machine::parts;
+import native::machine::program;
+import native::machine::compiled;
+import native::machine::target;
+import native::machine::called_back;
+import native::machine::given;
+import native::object::format;
+import native::object::write;
+
+fn f_512(x, y: u64) → u64 { x * 3 + y + 1 }
+fn f_520(x, y: u64) → u64 { x * 5 + y + 2 }
+fn f_1024(x, y: u64) → u64 { x * 7 + y + 3 }
+fn f_1025(a, b, c, d, e, f, g: u64) → u64 { a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 }
+
+fn f_512::native → native::native::Native(f_512) { by read }
+fn f_520::native → native::native::Native(f_520) { by read }
+fn f_1024::native → native::native::Native(f_1024) { by read }
+fn f_1025::native → native::native::Native(f_1025) { by read }
+
+namespace Native {
+    fn extra_slots(f: Routine) → ℕ {
+        if f.name == f_512::native.routine.name {
+            512
+        } else if f.name == f_520::native.routine.name {
+            520
+        } else if f.name == f_1024::native.routine.name {
+            1024
+        } else {
+            1025
+        }
+    }
+
+    fn wide_plan(conv: Routine → Convention, x: Part, picked: Picked) → Planned {
+        let e := edges_for(conv(x.f), x.f.params);
+        let u := from_inside(plenty, conv(x.f));
+        let ends := known_last(u, e, x.f.ways);
+        let up := flow_over(conv, picked.code);
+        let p :=
+            plan_flow(up, conv, picked.code)(λ l => Live::mk(wanted(ends(l)), [])).given_(ends).plan(known_first(u, e));
+        let own := plan_slots(p)(up) + extra_slots(x.f);
+        Planned::mk(own, lowered(own, p))
+    }
+
+    fn all_parts → List<Part> {
+        [part(f_512::native), part(f_520::native), part(f_1024::native), part(f_1025::native)]
+    }
+
+    theorem compiles:
+        compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts).ok
+    {
+        Refl()
+    }
+
+    theorem compiled_answers(
+        plans: Part → Picked → Planned, parts: List<Part>, f: Routine,
+        found: IsPart(parts, f),
+        ok: compile_with(Target::usual, usual_convention, plans, parts).ok,
+        none: no_recursion(compile_with(Target::usual, usual_convention, plans, parts), parts, f),
+        vs: Vals(f.params), r: Left(f.ways),
+        h: Returns(program_of(parts))(f, vs, r),
+    ):
+        Answers(compile_with(Target::usual, usual_convention, plans, parts), room(compile_with(Target::usual, usual_convention, plans, parts), levels(parts))(f), f, vs, r)
+    {
+        let c := compile_with(Target::usual, usual_convention, plans, parts);
+        λ own base sound l => answers_there(own, base, base, c.layout, parts, parts_answer(own, base, base, c.layout, plans, parts, compiled_there(Target::usual, usual_convention, plans, parts, usual_known, ok, own, base, sound, l)), f, found, none, vs, r, h)
+    }
+
+    theorem f_512_right(x, y: u64):
+        Answers(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), room(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), levels(all_parts))(f_512::native.routine), f_512::native.routine, (x, (y, ())), Inl((f_512(x, y), ())))
+    {
+        compiled_answers(wide_plan(usual_convention), all_parts, f_512::native.routine, ⟨_, Refl()⟩, compiles, Refl(), (x, (y, ())), Inl((f_512(x, y), ())), runs(f_512::native, program_of(all_parts), link(f_512::native, program_of(all_parts), Refl(), ()))(x, ((), ()), y, ((), ())))
+    }
+
+    theorem f_520_right(x, y: u64):
+        Answers(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), room(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), levels(all_parts))(f_520::native.routine), f_520::native.routine, (x, (y, ())), Inl((f_520(x, y), ())))
+    {
+        compiled_answers(wide_plan(usual_convention), all_parts, f_520::native.routine, ⟨_, Refl()⟩, compiles, Refl(), (x, (y, ())), Inl((f_520(x, y), ())), runs(f_520::native, program_of(all_parts), link(f_520::native, program_of(all_parts), Refl(), ()))(x, ((), ()), y, ((), ())))
+    }
+
+    theorem f_1024_right(x, y: u64):
+        Answers(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), room(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), levels(all_parts))(f_1024::native.routine), f_1024::native.routine, (x, (y, ())), Inl((f_1024(x, y), ())))
+    {
+        compiled_answers(wide_plan(usual_convention), all_parts, f_1024::native.routine, ⟨_, Refl()⟩, compiles, Refl(), (x, (y, ())), Inl((f_1024(x, y), ())), runs(f_1024::native, program_of(all_parts), link(f_1024::native, program_of(all_parts), Refl(), ()))(x, ((), ()), y, ((), ())))
+    }
+
+    theorem f_1025_right(a, b, c, d, e, f, g: u64):
+        Answers(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), room(compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts), levels(all_parts))(f_1025::native.routine), f_1025::native.routine, (a, (b, (c, (d, (e, (f, (g, ()))))))), Inl((f_1025(a, b, c, d, e, f, g), ())))
+    {
+        compiled_answers(wide_plan(usual_convention), all_parts, f_1025::native.routine, ⟨_, Refl()⟩, compiles, Refl(), (a, (b, (c, (d, (e, (f, (g, ()))))))), Inl((f_1025(a, b, c, d, e, f, g), ())), runs(f_1025::native, program_of(all_parts), link(f_1025::native, program_of(all_parts), Refl(), ()))(a, ((), ()), b, ((), ()), c, ((), ()), d, ((), ()), e, ((), ()), f, ((), ()), g, ((), ())))
+    }
+
+    fn obj_bytes → ℕ {
+        let c := compile_with(Target::usual, usual_convention, wide_plan(usual_convention), all_parts);
+        let s0 := c.layout.start(f_512::native.routine);
+        let s1 := c.layout.start(f_520::native.routine);
+        let s2 := c.layout.start(f_1024::native.routine);
+        let s3 := c.layout.start(f_1025::native.routine);
+        let end := c.bytes.len();
+        answer(match Elf::object(c.bytes, [], [
+            Elf::Named::mk(b"f_512", Elf::What::function, s0, s1 - s0),
+            Elf::Named::mk(b"f_520", Elf::What::function, s1, s2 - s1),
+            Elf::Named::mk(b"f_1024", Elf::What::function, s2, s3 - s2),
+            Elf::Named::mk(b"f_1025", Elf::What::function, s3, end - s3),
+        ]) {
+            None => [],
+            Some(bytes) => bytes,
+        })
+    }
+}
+"#;
+        at.write("large_frame.hthr", source);
+        let checked = at.beside(&["check", "large_frame.hthr"]);
+        assert!(checked.contains("large_frame.hthr: checked "), "{checked}");
+
+        let emit_imports = "import std::core;\nimport large_frame;\n";
+        let emit_full = format!("{emit_imports}\nfn emit → ℕ {{ Native::obj_bytes }}\n");
+        at.write("emit_large.hthr", emit_imports);
+        let own_cache = at.0.join("cache");
+        fs::create_dir(&own_cache).unwrap();
+        let lib = std::path::Path::new(ROOT).join("lib");
+        let cache = std::path::Path::new(ROOT).join("target/k1-cache");
+        let roots = heather_k1_modules::files::Roots::new(&at.0, &Ok(lib)).unwrap();
+        let entry = roots.start().join("emit_large.hthr");
+        let sources = heather_k1_modules::files::discover_all(&[entry.as_path()], roots).unwrap();
+        let module_name = sources.iter().find(|s| s.path == entry).unwrap().name.clone();
+        let caches = heather_k1_modules::Caches { own: &own_cache, library: &cache };
+        let opened = heather_k1_modules::open_files(caches, &sources).unwrap();
+        let bytes = opened.with_client(&module_name, |client| {
+            let mut elab = client.elaborate(&emit_full)?;
+            let (words, _steps) = elab
+                .number(0, 100_000_000)
+                .map_err(|e| std::io::Error::other(format!("number evaluation failed: {e:?}")))?
+                .ok_or_else(|| std::io::Error::other("obj_bytes did not evaluate to a Nat"))?;
+            let mut bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            while bytes.last() == Some(&0) {
+                bytes.pop();
+            }
+            assert_eq!(bytes.pop(), Some(1), "missing leading sentinel byte from Native::answer");
+            bytes.reverse();
+            Ok(bytes)
+        }).unwrap();
+        fs::write(at.0.join("large_frame.o"), &bytes).unwrap();
+
+        let dis_out = Command::new("objdump").args(["-d", "large_frame.o"]).current_dir(&at.0).output().unwrap();
+        assert!(dis_out.status.success(), "objdump -d failed: {}", String::from_utf8_lossy(&dis_out.stderr));
+        let disasm = String::from_utf8(dis_out.stdout).unwrap();
+        let fn_disasm = |name: &str| -> (Vec<u8>, Vec<String>) {
+            let header = format!("<{name}>:");
+            let mut code = Vec::new();
+            let mut insns = Vec::new();
+            for line in disasm.lines().skip_while(|l| !l.ends_with(&header)).skip(1) {
+                if line.trim().is_empty() || line.ends_with(">:") {
+                    break;
+                }
+                let mut cols = line.split('\t');
+                cols.next();
+                if let Some(hex) = cols.next() {
+                    for b in hex.split_whitespace() {
+                        code.push(u8::from_str_radix(b, 16).unwrap());
+                    }
+                }
+                if let Some(insn) = cols.next() {
+                    insns.push(insn.split_whitespace().collect::<Vec<_>>().join(" "));
+                }
+            }
+            assert!(!code.is_empty(), "missing {header} in:\n{disasm}");
+            (code, insns)
+        };
+
+        const SUB_PAGE: &[u8] = &[0x48, 0x81, 0xec, 0x00, 0x10, 0x00, 0x00];
+        const SUB_64: &[u8] = &[0x48, 0x83, 0xec, 0x40];
+        const SUB_8: &[u8] = &[0x48, 0x83, 0xec, 0x08];
+        const PROBE: &[u8] = &[0x80, 0x0c, 0x24, 0x00];
+
+        // Exact 4096-byte boundary (512 slots): single `sub`, zero probes.
+        let (b512, i512) = fn_disasm("f_512");
+        let l512: Vec<&str> = i512.iter().map(String::as_str).collect();
+        assert!(b512.starts_with(SUB_PAGE), "f_512 prologue bytes: {b512:02x?}\n{disasm}");
+        assert!(!b512.windows(PROBE.len()).any(|w| w == PROBE), "unexpected probe in f_512\n{disasm}");
+        assert!(l512.starts_with(&["sub $0x1000,%rsp"]) && !l512.iter().any(|i| i.starts_with("orb ")) && l512.contains(&"add $0x1000,%rsp"), "{disasm}");
+
+        // 4160 bytes (520 slots = 1 page + 64 bytes): two sub+probe pairs, single epilogue add.
+        let (b520, i520) = fn_disasm("f_520");
+        let l520: Vec<&str> = i520.iter().map(String::as_str).collect();
+        assert!(b520.starts_with(&[SUB_PAGE, PROBE, SUB_64, PROBE].concat()), "f_520 prologue bytes: {b520:02x?}\n{disasm}");
+        assert!(l520.starts_with(&["sub $0x1000,%rsp", "orb $0x0,(%rsp)", "sub $0x40,%rsp", "orb $0x0,(%rsp)"]) && l520.contains(&"add $0x1040,%rsp"), "{disasm}");
+
+        // 8192 bytes (1024 slots = 2 exact pages, zero remainder): two sub+probe pairs.
+        let (b1024, i1024) = fn_disasm("f_1024");
+        let l1024: Vec<&str> = i1024.iter().map(String::as_str).collect();
+        assert!(b1024.starts_with(&[SUB_PAGE, PROBE, SUB_PAGE, PROBE].concat()), "f_1024 prologue bytes: {b1024:02x?}\n{disasm}");
+        assert!(l1024.starts_with(&["sub $0x1000,%rsp", "orb $0x0,(%rsp)", "sub $0x1000,%rsp", "orb $0x0,(%rsp)"]) && l1024.contains(&"add $0x2000,%rsp"), "{disasm}");
+
+        // 8200 bytes (1025 slots = 2 pages + 8 bytes, 7 args with 7th on caller's stack): three sub+probe pairs.
+        let (b1025, i1025) = fn_disasm("f_1025");
+        let l1025: Vec<&str> = i1025.iter().map(String::as_str).collect();
+        assert!(b1025.starts_with(&[SUB_PAGE, PROBE, SUB_PAGE, PROBE, SUB_8, PROBE].concat()), "f_1025 prologue bytes: {b1025:02x?}\n{disasm}");
+        assert!(l1025.starts_with(&["sub $0x1000,%rsp", "orb $0x0,(%rsp)", "sub $0x1000,%rsp", "orb $0x0,(%rsp)", "sub $0x8,%rsp", "orb $0x0,(%rsp)"]) && l1025.contains(&"add $0x2008,%rsp"), "{disasm}");
+
+        at.write(
+            "caller.c",
+            r#"#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+
+extern uint64_t f_512(uint64_t x, uint64_t y);
+extern uint64_t f_520(uint64_t x, uint64_t y);
+extern uint64_t f_1024(uint64_t x, uint64_t y);
+extern uint64_t f_1025(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g);
+
+static int check_all(void) {
+    const uint64_t xs[] = {0, 1, 7, 42, 0x123456789abcdef0ULL, UINT64_MAX};
+    const uint64_t ys[] = {0, 2, 19, 99, 0xfedcba9876543210ULL, UINT64_MAX - 5};
+    for (size_t i = 0; i < sizeof(xs) / sizeof(xs[0]); i++) {
+        uint64_t x = xs[i], y = ys[i];
+        if (f_512(x, y) != x * 3 + y + 1) return 1;
+        if (f_520(x, y) != x * 5 + y + 2) return 2;
+        if (f_1024(x, y) != x * 7 + y + 3) return 3;
+        uint64_t a = x, b = y, c = x + 3, d = y + 5, e = x ^ y, f = x + y, g = y * 13 + 17;
+        uint64_t want = a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7;
+        if (f_1025(a, b, c, d, e, f, g) != want) return 4;
+    }
+    return 0;
+}
+
+static void *thread_entry(void *arg) {
+    int *rc = (int *)arg;
+    *rc = check_all();
+    return NULL;
+}
+
+int main(void) {
+    int rc = check_all();
+    if (rc != 0) {
+        printf("main thread failed: %d\n", rc);
+        return rc;
+    }
+    pthread_t th;
+    int trc = -1;
+    if (pthread_create(&th, NULL, thread_entry, &trc) != 0) {
+        printf("pthread_create failed\n");
+        return 10;
+    }
+    if (pthread_join(th, NULL) != 0) {
+        printf("pthread_join failed\n");
+        return 11;
+    }
+    if (trc != 0) {
+        printf("fresh thread failed: %d\n", trc);
+        return 20 + trc;
+    }
+    return 0;
+}
+"#,
+        );
+        for (place, layout) in [("-fno-pie", "-no-pie"), ("-fPIE", "-pie"), ("-fno-pie", "-static")] {
+            at.run(
+                "cc",
+                &[
+                    "-std=c99",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-pthread",
+                    place,
+                    layout,
+                    "-Wl,--fatal-warnings",
+                    "caller.c",
+                    "large_frame.o",
+                    "-o",
+                    "caller",
+                ],
+            );
+            at.run("./caller", &[]);
+        }
+    });
+}

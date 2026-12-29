@@ -454,7 +454,7 @@ namespace Native::Optimize {
                     Some(parity_of(r.lo)),
                     None,
                     λ t => {
-                        have hi_eq: r.lo = r.hi := same_sound(r.lo, r.hi, t);
+                        have hi_eq: r.lo = r.hi := same_sound(t);
                         have lo_le: r.lo <= x := w.fst;
                         have hi_ge: x <= r.hi := w.snd;
                         have x_eq: x = r.lo := by omega;

@@ -21,7 +21,7 @@ fn JSNumber::less_than(x, y: JSNumber) → Option<Bool> {
             if x == JSNumber::zero(true) && y == JSNumber::zero(false) {
                 return Some(false);
             }
-            Some(Rat::lt_bool(fval(binary64(), a), fval(binary64(), b)))
+            Some(Rat::lt_bool(fval(binary64, a), fval(binary64, b)))
         },
     }
 }
@@ -72,8 +72,8 @@ fn Numeric::less_than(x, y: Numeric) → Option<Bool> {
         (AsBigInt(a), AsNumber(Inf(false, _))) => Some(true),
         (AsNumber(Inf(true, _)), AsBigInt(b)) => Some(true),
         (AsBigInt(a), AsNumber(Inf(true, _))) => Some(false),
-        (AsNumber(FFin(a)), AsBigInt(b)) => Some(Rat::lt_bool(fval(binary64(), a), Rat::of_int(b))),
-        (AsBigInt(a), AsNumber(FFin(b))) => Some(Rat::lt_bool(Rat::of_int(a), fval(binary64(), b))),
+        (AsNumber(FFin(a)), AsBigInt(b)) => Some(Rat::lt_bool(fval(binary64, a), Rat::of_int(b))),
+        (AsBigInt(a), AsNumber(FFin(b))) => Some(Rat::lt_bool(Rat::of_int(a), fval(binary64, b))),
     }
 }
 

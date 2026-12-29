@@ -59,7 +59,7 @@ namespace Native::Owning::Outline {
                         let ⟨c, h⟩ := one;
                         let t := Places::State::mk(Places::set(s.regs, to, c), s.tree);
                         let rest :=
-                            ih(Succ(to), xs, vs.snd, t, le_next(le), λ n low => set_above(s.regs, to, c, n, lt_of_lt_of_le(n, size, to, low, le)).trans(old(n, low)), args.snd, fine.snd);
+                            ih(Succ(to), xs, vs.snd, t, le_next(le), λ n low => set_above(s.regs, to, c, n, lt_of_lt_of_le(low, le)).trans(old(n, low)), args.snd, fine.snd);
                         Passes::mk(
                             rest.regs,
                             ⟨t, (h.fst, rest.runs)⟩,
@@ -165,7 +165,7 @@ namespace Native::Owning::Outline {
             [_, .._] with (ih) => (
                 match h.fst {
                     Inl(l) => Inl(l),
-                    Inr(two) => Inr((le_trans(_, _, _, a, two.fst), two.snd)),
+                    Inr(two) => Inr((le_trans(a, two.fst), two.snd)),
                 },
                 ih(h.snd),
             ),
@@ -331,7 +331,7 @@ namespace Native::Owning::Outline {
                         taken_right(S, sh, x, free, _, O.one, p, s, le, old, at_.fst, ok.fst, there_.fst, O.taken);
                     let t := Places::State::mk(T.regs, s.tree);
                     let R :=
-                        ih(Places::Short::tail(ways), Places::Short::tail(hows), Succ(free), ps, O.more, t, le_next(le), λ n low => T.low(n, lt_of_lt_of_le(n, size, free, low, le)).trans(old(n, low)), at_.snd, ok.snd, there_.snd, O.rest_);
+                        ih(Places::Short::tail(ways), Places::Short::tail(hows), Succ(free), ps, O.more, t, le_next(le), λ n low => T.low(n, lt_of_lt_of_le(low, le)).trans(old(n, low)), at_.snd, ok.snd, there_.snd, O.rest_);
                     Places::along(λ (l: Lent) => LendsSo(L, l, size, free, [x, ..refs], [p, ..ps], ways, hows, s), O.all_, LendsSo::mk(R.regs, through_both(L, O.one.fst, O.more.code)(s, t, _, T.runs, R.runs), (R.low(O.one.snd, lent_low(size, free, O.one.snd, le, T.where_)).trans(T.place), R.places), (in_here(size, free, refs.len(), O.one.snd, T.where_), all_in_up(O.more.regs, size, free, refs.len(), R.in_)), λ n low => R.low(n, still_less(n, free, low)).trans(T.low(n, low)), (O.same_, R.same_)))
                 },
             },
@@ -470,14 +470,14 @@ namespace Native::Owning::Outline {
             named(i, y) => {
                 let two := Places::and_parts_(_, _, is_yes(_, _, ok));
                 let more := Places::and_parts_(_, _, two.snd);
-                have low: j < refs.len() := le_of_leb(_, _, more.fst);
+                have low: j < refs.len() := le_of_leb(more.fst);
                 let it: Right(Is::named(i, y), v, g, s.regs(x)) :=
                     Places::along(λ (i: Is) => Right(i, v, g, s.regs(x)), e, sh.values(x, v, is_));
                 let ⟨p, h⟩ := it;
                 let ⟨q, lent_⟩ := nth_place(g, refs)(ps, j, low, at_, some);
                 have p_: p = Some(q) :=
-                    same_place(g, _, p, Some(q), Places::along(λ (n: ℕ) => PlaceAt(g, n, p), same_sound(_, _, more.snd), h.fst), lent_);
-                (h.snd.trans(cong_fn(λ (p: Place) => p.map(λ _ => [i]), p_).trans(cong_fn(λ (i: ℕ) => Some([i]), same_sound(i, j, two.fst)))), there_(j, low))
+                    same_place(g, _, p, Some(q), Places::along(λ (n: ℕ) => PlaceAt(g, n, p), same_sound(more.snd), h.fst), lent_);
+                (h.snd.trans(cong_fn(λ (p: Place) => p.map(λ _ => [i]), p_).trans(cong_fn(λ (i: ℕ) => Some([i]), same_sound(two.fst)))), there_(j, low))
             },
             _ => Option::none_ne_some(ok.symm),
         }

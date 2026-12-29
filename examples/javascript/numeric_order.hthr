@@ -15,7 +15,7 @@ namespace Numeric {
             AsNumber(NaN(_)) => Missing,
             AsNumber(Inf(true, _)) => MinusInfinity,
             AsNumber(Inf(false, _)) => PlusInfinity,
-            AsNumber(FFin(f)) => FiniteValue(fval(binary64(), f)),
+            AsNumber(FFin(f)) => FiniteValue(fval(binary64, f)),
             AsBigInt(z) => FiniteValue(Rat::of_int(z)),
         }
     }
@@ -68,21 +68,21 @@ namespace Numeric {
         }
     }
 
-    theorem finite_order(a, b: Finite(binary64())):
-        JSNumber::less_than(FFin(a), FFin(b)) = Some(Rat::lt_bool(fval(binary64(), a), fval(binary64(), b)))
+    theorem finite_order(a, b: Finite(binary64)):
+        JSNumber::less_than(FFin(a), FFin(b)) = Some(Rat::lt_bool(fval(binary64, a), fval(binary64, b)))
     {
         rw(JSNumber::less_than);
         if h: (FFin(a): JSNumber) == FFin(b) {
             have eq: a = b := by ground(h);
             by rw(eq, same_not_less)
         } else if z: (FFin(a): JSNumber) == JSNumber::zero(false) && FFin(b) == JSNumber::zero(true) {
-            have x: a = Finite::zero(binary64(), false) := by ground(z, JSNumber::zero);
-            have y: b = Finite::zero(binary64(), true) := by ground(z, JSNumber::zero);
+            have x: a = Finite::zero(binary64, false) := by ground(z, JSNumber::zero);
+            have y: b = Finite::zero(binary64, true) := by ground(z, JSNumber::zero);
             rw(x, y);
             Refl()
         } else if z: (FFin(a): JSNumber) == JSNumber::zero(true) && FFin(b) == JSNumber::zero(false) {
-            have x: a = Finite::zero(binary64(), true) := by ground(z, JSNumber::zero);
-            have y: b = Finite::zero(binary64(), false) := by ground(z, JSNumber::zero);
+            have x: a = Finite::zero(binary64, true) := by ground(z, JSNumber::zero);
+            have y: b = Finite::zero(binary64, false) := by ground(z, JSNumber::zero);
             rw(x, y);
             Refl()
         } else {
@@ -100,8 +100,8 @@ namespace Numeric {
             },
             (AsNumber(a), AsNumber(b)) => match (a, b) {
                 (FFin(f), FFin(g)) => {
-                    let x := fval(binary64(), f);
-                    let y := fval(binary64(), g);
+                    let x := fval(binary64, f);
+                    let y := fval(binary64, g);
                     finite_order(f, g).trans(JSOrder::tests_result(x.lt_bool(y), y.lt_bool(x)).symm)
                 },
                 (Inf(s, _), Inf(t, _)) => match (s, t) {
@@ -117,7 +117,7 @@ namespace Numeric {
             },
             (AsNumber(n), AsBigInt(k)) => match n {
                 FFin(f) => {
-                    let a := fval(binary64(), f);
+                    let a := fval(binary64, f);
                     let b := Rat::of_int(k);
                     JSOrder::tests_result(a.lt_bool(b), b.lt_bool(a)).symm
                 },
@@ -129,7 +129,7 @@ namespace Numeric {
             (AsBigInt(k), AsNumber(n)) => match n {
                 FFin(f) => {
                     let a := Rat::of_int(k);
-                    let b := fval(binary64(), f);
+                    let b := fval(binary64, f);
                     JSOrder::tests_result(a.lt_bool(b), b.lt_bool(a)).symm
                 },
                 Inf(s, _) => match s {

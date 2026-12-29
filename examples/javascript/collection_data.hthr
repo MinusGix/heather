@@ -91,5 +91,5 @@ namespace Collections {
         Eval::modify(λ h => h.put_set(id, rows))
     }
 
-    fn size(n: ℕ) → Value { Number(round_dyadic(binary64(), NearestEven, Dyadic::mk(OfNat(n), 0))) }
+    fn size(n: ℕ) → Value { Number(round_dyadic(binary64, NearestEven, Dyadic::mk(OfNat(n), 0))) }
 }

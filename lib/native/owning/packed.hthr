@@ -7,7 +7,7 @@ import std::data::list::tabulate;
 import std::data::list::words;
 import std::data::bitvec::core;
 import std::tactic::bv_decide;
-import std::memory::heap::bits::{ not_true };
+import std::memory::heap::bits;
 import native::value;
 import self::item_in_word;
 
@@ -80,7 +80,7 @@ namespace Native::Owning::InHeap {
     theorem ones_low(w: Width): ∀ t < bits(w), all_ones(w).bit_at(t) {
         match w {
             _ =>
-                λ t low => BitVec::bit_at_low_mask(64, bits(w), t, by omega).trans(leb_true(Succ(t), bits(w), by omega)),
+                λ t low => BitVec::bit_at_low_mask(64, bits(w), t, by omega).trans(leb_true(by omega)),
         }
     }
 
@@ -89,7 +89,7 @@ namespace Native::Owning::InHeap {
     theorem ones_high(w: Width): ∀ t: ℕ, bits(w) <= t → all_ones(w).bit_at(t) = false {
         match w {
             _ => λ t high => if low: t < 64 {
-                BitVec::bit_at_low_mask(64, bits(w), t, low).trans(not_true(_, λ e => not_below(le_of_leb(Succ(t), bits(w), e), high)))
+                BitVec::bit_at_low_mask(64, bits(w), t, low).trans(Bool::eq_false_of_not_true(λ e => not_below(le_of_leb(e), high)))
             } else {
                 BitVec::bit_at_ge(64, _, t, by omega)
             },

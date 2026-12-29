@@ -77,7 +77,7 @@ namespace Deque<A> {
     theorem to_list_push_front(d: Deque<A>, x: A): d.push_front(x).to_list() = [x, ..d.to_list()] { Refl() }
 
     theorem to_list_push_back(d: Deque<A>, x: A): d.push_back(x).to_list() = d.to_list() ++ [x] {
-        append_assoc(d.front, d.back.rev(), [x])
+        append_assoc(d.front, d.back.rev(), [x]).symm
     }
 
     theorem size_to_list(d: Deque<A>): d.to_list().len() = d.size() {

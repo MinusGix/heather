@@ -34,7 +34,7 @@ theorem some_of_none<A>(n: ℕ, f: ℕ → Option<A>): (∀ i < n, f(i) = None) 
     }
 }
 
-fn NoneOf<A>(n: ℕ, f: ℕ → Option<A>) → Type { ∀ i < n, f(i) = None }
+fn NoneOf.[u]<A: Sort(u)>(n: ℕ, f: ℕ → Option<A>) → Sort(u) { ∀ i < n, f(i) = None }
 
 struct OneOf<A>(n: ℕ, f: ℕ → Option<A>) {
     at: ℕ,
@@ -273,7 +273,7 @@ struct Opened(count, first: ℕ, live, after: Blocks, c: ℕ) {
 theorem is_same(c: ℕ): is_class(Some(c), c) { same_self(c) }
 
 theorem is_other(c, k: ℕ, other: ¬(k = c)): is_class(Some(c), k) = false {
-    not_true(_, λ e => other(same_sound(c, k, e)))
+    Bool::eq_false_of_not_true(λ e => other(same_sound(e)))
 }
 
 // What is counted for a page, once its kind is known.
@@ -298,7 +298,7 @@ theorem free_at(
     o: Option<ℕ>,
     is: kind(live, p) = o,
 ): is_free(first, live, p) = o.is_none() {
-    by rw(is_free, leb_true(first, p, low), is)
+    by rw(is_free, leb_true(low), is)
 }
 
 theorem places_same(
@@ -401,7 +401,7 @@ theorem with_here(live: Blocks, b: ℕ, now: Option<u64>): with (live, b, now)(b
 }
 
 theorem with_other(live: Blocks, b: ℕ, now: Option<u64>, x: ℕ, other: ¬(x = b)): with (live, b, now)(x) = live(x) {
-    by rw(with, not_true(_, λ e => other(same_sound(x, b, e))))
+    by rw(with, Bool::eq_false_of_not_true(λ e => other(same_sound(e))))
 }
 
 namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n: u64 }) {
@@ -477,7 +477,7 @@ theorem Added::given(
 
 theorem begins_parts(c, j: ℕ, at: begins(c, j)): j % size(c) = 0 ∧ j + size(c) <= 512 {
     have ⟨whole, room⟩ := Bool::and_true_split(at);
-    ⟨same_sound(_, _, whole), le_of_leb(_, _, room)⟩
+    ⟨same_sound(whole), le_of_leb(room)⟩
 }
 
 theorem step_sum(

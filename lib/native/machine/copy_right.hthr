@@ -84,11 +84,11 @@ namespace Native {
 
     theorem smaller_is(a, b: ℕ): Smaller(smaller(a, b), a, b) {
         match is_: ble(a, b) {
-            true => Smaller::mk(le_refl(a), le_of_leb(a, b, is_), λ i h _ => h),
+            true => Smaller::mk(le_refl(a), le_of_leb(is_), λ i h _ => h),
             false => {
                 have less: b < a := match lt_or_ge(b, a) {
                     Inl(h) => h,
-                    Inr(h) => impossible_tf(leb_true(a, b, h).symm.trans(is_)),
+                    Inr(h) => impossible_tf(leb_true(h).symm.trans(is_)),
                 };
                 Smaller::mk(by omega, le_refl(b), λ i h low => false_elim(by omega))
             },
@@ -101,13 +101,13 @@ namespace Native {
         a: Linear,
         h: Range::mk(p, n).Has(a),
     ): Range::mk(p, m).Has(a) {
-        lt_of_lt_of_le(_, _, _, h, le)
+        lt_of_lt_of_le(h, le)
     }
 
     // ## The bytes
 
     theorem place_of_item(p: BitVec(64), i: ℕ): p.add(BitVec::of_nat(1 * i)) = p.add(BitVec::of_nat(i)) {
-        map_eq(λ (n: ℕ) => p.add(BitVec::of_nat(n)), _, _, (by omega: 1 * i = i))
+        cong_fn(λ (n: ℕ) => p.add(BitVec::of_nat(n)), (by omega: 1 * i = i))
     }
 
     theorem item_byte(
@@ -116,7 +116,7 @@ namespace Native {
         i: ℕ,
         low: i < xs.len(),
     ): m(p.add(BitVec::of_nat(i))) = word_at(xs, i) {
-        map_eq(m, _, _, place_of_item(p, i).symm).trans(Eq::trans(byte_word(m, _), h.words(i, low)))
+        cong_fn(m, place_of_item(p, i).symm).trans(Eq::trans(byte_word(m, _), h.words(i, low)))
     }
 
     theorem lies_copied(
@@ -132,21 +132,21 @@ namespace Native {
             let all := m.copy(p, q, n);
             have place: a.sub(p) = BitVec::of_nat(i) := Linux::offset(p, BitVec::of_nat(i));
             have count: Bits::toNat(a.sub(p)) = i :=
-                map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, place).trans(BitVec::to_nat_of_nat(64, i, lt_trans(i, to.len(), 2 ^ 64, small, one_each(_, _, h.small))));
+                cong_fn(λ (x: Bits(64)) => x.to_nat(), place).trans(BitVec::to_nat_of_nat(64, i, lt_trans(small, one_each(_, _, h.small))));
             have byte: all(a) = word_at(std::data::list::copied::copied(to, from), i) := match lt_or_ge(i, n) {
                 Inl(copies) => {
-                    have some: i < from.len() := lt_of_lt_of_le(_, _, _, copies, size.first);
-                    Eq::trans(Bytewise::copy_inside(m, p, q, n, a, eq_subst_l(λ (k: ℕ) => k < n, count, copies)), Eq::trans(map_eq(λ (d: Linear) => m(q.add(d)), _, _, place), Eq::trans(item_byte(m, r', q, from, g, i, some), map_eq(native::op::Native::or_zero, _, _, copied_at(to, from, i, small, some)))))
+                    have some: i < from.len() := lt_of_lt_of_le(copies, size.first);
+                    Eq::trans(Bytewise::copy_inside(m, p, q, n, a, eq_subst_l(λ (k: ℕ) => k < n, count, copies)), Eq::trans(cong_fn(λ (d: Linear) => m(q.add(d)), place), Eq::trans(item_byte(m, r', q, from, g, i, some), cong_fn(native::op::Native::or_zero, copied_at(to, from, i, small, some)))))
                 },
                 Inr(stays) => {
                     have no: Range::mk(p, n).Has(a) → Empty := λ in_ => {
                         have low: i < n := eq_subst_r(λ (k: ℕ) => k < n, count, in_);
                         by omega
                     };
-                    Eq::trans(Bytewise::copy_outside(m, p, q, n, a, no), Eq::trans(item_byte(m, r, p, to, h, i, small), map_eq(native::op::Native::or_zero, _, _, copied_past(to, from, i, size.past(i, stays, small)))))
+                    Eq::trans(Bytewise::copy_outside(m, p, q, n, a, no), Eq::trans(item_byte(m, r, p, to, h, i, small), cong_fn(native::op::Native::or_zero, copied_past(to, from, i, size.past(i, stays, small)))))
                 },
             };
-            map_eq(λ (a: Linear) => all.word(8, 1, a), _, _, place_of_item(p, i)).trans(byte_word(all, a).trans(byte))
+            cong_fn(λ (a: Linear) => all.word(8, 1, a), place_of_item(p, i)).trans(byte_word(all, a).trans(byte))
         })
     }
 
@@ -168,14 +168,14 @@ namespace Native {
     ): Two(own, f, A, x, vs.fst, vs.snd.fst) {
         let to := given.fst;
         let from := given.snd.fst;
-        have rdi: x.gpr.rdi = regs(4) := reg(4, le_of_leb(_, _, Refl()));
-        have rsi: x.gpr.rsi = regs(3) := reg(3, le_of_leb(_, _, Refl()));
-        have rdx: x.gpr.rdx = BitVec::of_nat(vs.fst.len()) := reg(2, le_of_leb(_, _, Refl())).trans(to.size);
-        have rcx: x.gpr.rcx = BitVec::of_nat(vs.snd.fst.len()) := reg(1, le_of_leb(_, _, Refl())).trans(from.size);
+        have rdi: x.gpr.rdi = regs(4) := reg(4, le_of_leb(Refl()));
+        have rsi: x.gpr.rsi = regs(3) := reg(3, le_of_leb(Refl()));
+        have rdx: x.gpr.rdx = BitVec::of_nat(vs.fst.len()) := reg(2, le_of_leb(Refl())).trans(to.size);
+        have rcx: x.gpr.rcx = BitVec::of_nat(vs.snd.fst.len()) := reg(1, le_of_leb(Refl())).trans(from.size);
         have a: x.gpr.rcx.to_nat() = vs.snd.fst.len() :=
-            map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, rcx).trans(BitVec::to_nat_of_nat(64, _, one_each(_, _, from.lies.small)));
+            cong_fn(λ (x: Bits(64)) => x.to_nat(), rcx).trans(BitVec::to_nat_of_nat(64, _, one_each(_, _, from.lies.small)));
         have b: x.gpr.rdx.to_nat() = vs.fst.len() :=
-            map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, rdx).trans(BitVec::to_nat_of_nat(64, _, one_each(_, _, to.lies.small)));
+            cong_fn(λ (x: Bits(64)) => x.to_nat(), rdx).trans(BitVec::to_nat_of_nat(64, _, one_each(_, _, to.lies.small)));
         have count: CopyOver::count(x) = smaller(vs.snd.fst.len(), vs.fst.len()) :=
             CopyOver::count_is(x).trans(cong_args(smaller, a, b));
         Two::mk(eq_subst_l(λ (p: Bits(64)) => Lies(Width::w8, x.mem, A.at_(first_own), p, vs.fst), rdi, to.lies), eq_subst_l(λ (p: Bits(64)) => Lies(Width::w8, x.mem, A.at_(Succ(first_own)), p, vs.snd.fst), rsi, from.lies), rdx, eq_subst_l(λ (n: ℕ) => Smaller(n, vs.snd.fst.len(), vs.fst.len()), count, smaller_is(_, _)))
@@ -209,7 +209,7 @@ namespace Native {
             first_inside(_, _, _, from, two.from_, n, two.size.first);
         have top: ((a: Linear) → x.top().Has(a) → frame_range(f).Has(a)) :=
             λ a in_ => slot_inside(f, 0, own_, a, eq_subst_l(λ (p: Linear) => Range::mk(p, 8).Has(a), sp, in_));
-        have home: x.returnTo() = back_to := Eq::trans(map_eq(λ (p: Linear) => x.mem.word(64, 8, p), _, _, sp), back);
+        have home: x.returnTo() = back_to := Eq::trans(cong_fn(λ (p: Linear) => x.mem.word(64, 8, p), sp), back);
         CopyOver::Given::mk(λ a in_ => Inr(f.writes(a, top(a, in_))), eq_subst_l(λ (p: Linear) => Low(p), home, low), λ a in_ => A.reads(Succ(first_own)).fst(a, from_in(a, in_)), λ a in_ => A.writes(first_own, Refl()).fst(a, to_in(a, in_)), λ a in_ to_ => A.apart(first_own, Succ(first_own), Refl(), Refl())(a, to_in(a, to_), from_in(a, in_)), λ a in_ to_ => A.writes(first_own, Refl()).snd(a, top(a, in_), to_in(a, to_)))
     }
 
@@ -225,7 +225,7 @@ namespace Native {
         home: x.returnTo() = to,
         d: CopyOver::Done(x, z),
     ): native::machine::called::Native::Back(copied_view(x), z, to) {
-        native::machine::called::Native::Back::mk(map_eq(all_regs, _, _, d.gpr), map_eq(λ (g: Gprs) => g.rsp, _, _, d.gpr), d.rip.trans(home), d.mem, d.kept, d.vec, d.up)
+        native::machine::called::Native::Back::mk(cong_fn(all_regs, d.gpr), cong_fn(λ (g: Gprs) => g.rsp, d.gpr), d.rip.trans(home), d.mem, d.kept, d.vec, d.up)
     }
 
     // Where the code is, there is the program that `works` is about.
@@ -243,13 +243,13 @@ namespace Native {
     theorem copy_serves(
         own: Rights,
         offers: Target::usual.Offered(own.features),
-        start: ℕ, all: List<BitVec(8)>, asks: Bool, words: ℕ, base: Linear,
+        start: ℕ, all: List<BitVec(8)>, asks: Bool, words: ℕ, base, home: Linear,
         there: own.Holds(after_bytes(base, start), Given::copy.bytes()),
         vs: Vals(Given::copy.params()),
     ):
-        Serves(own, alone_layout(Given::copy, start, all, asks), words, base, after_bytes(base, start), Given::copy.routine(), vs, Inl((std::data::list::copied::copied(vs.fst, vs.snd.fst), ())))
+        Serves(own, alone_layout(Given::copy, start, all, asks), words, home, after_bytes(base, start), Given::copy.routine(), vs, Inl((std::data::list::copied::copied(vs.fst, vs.snd.fst), ())))
     {
-        λ f may_ slots enough A home to regs o x arr given clear => {
+        λ f may_ slots enough A has to regs o x arr given clear => {
             let la := after_bytes(base, start);
             let n := CopyOver::count(x);
             let g := copied_regs(x);
@@ -260,9 +260,9 @@ namespace Native {
             have reg: (∀ l < 15, reg_words(x.gpr)(l) = regs(l)) :=
                 λ l below => some_same(_, _, Eq::trans(reg_words_right(x.gpr, l, below), arr.regs(l, below)));
             have two: Two(own, f, A, x, vs.fst, vs.snd.fst) := two_there(f, A, vs, regs, o, x, reg, given);
-            have own_: 0 < f.slots := eq_subst_l(λ (n: ℕ) => 0 < n, slots, le_of_leb(1, 1, Refl()));
+            have own_: 0 < f.slots := eq_subst_l(λ (n: ℕ) => 0 < n, slots, le_of_leb(Refl()));
             have home_: x.returnTo() = to :=
-                Eq::trans(map_eq(λ (p: Linear) => x.mem.word(64, 8, p), _, _, arr.sp), arr.back);
+                Eq::trans(cong_fn(λ (p: Linear) => x.mem.word(64, 8, p), arr.sp), arr.back);
             Arrives::runs(s, x, ⟨(CopyOver::after(x)) with { flags = x.flags with { df = false } }, CopyOver::Done::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())⟩, CopyOver::works(copy_there(own, f.sound, offers, la, there), x, may_copy(f, A, x, vs.fst, vs.snd.fst, two, own_, to, arr.sp, arr.back, arr.to_low), arr.at_), λ z d => {
                 have home': Home(own, f, 0, t, to, z) :=
                     came_home(f, to, v, z, g, Memory::mk(m, o), copy_back(x, z, to, home_, d), Refl(), Refl(), arr.sp, arr.kept, Refl());
@@ -271,14 +271,14 @@ namespace Native {
                 have kept: (∀ l < 15, reg_words(g)(l) = reg_words(x.gpr)(l) → t.at(seen_inside(0, l)) = s.at(seen_inside(0, l))) :=
                     λ l below e => eq_subst_l(λ (p: ℕ) => t.at(p) = s.at(p), inside_same(l, below), Eq::trans(same_(l, below), Eq::trans(e, Eq::trans(reg(l, below), entered_reg(f, regs, Memory::mk(x.mem, o), l, below)))));
                 have long: t.at(2) = BitVec::of_nat(std::data::list::copied::copied(vs.fst, vs.snd.fst).len()) :=
-                    same_(2, le_of_leb(_, _, Refl())).trans(two.long.trans(map_eq(λ (n: ℕ) => BitVec::of_nat(n), _, _, copied_length(vs.fst, vs.snd.fst).symm)));
+                    same_(2, le_of_leb(Refl())).trans(two.long.trans(cong_fn(λ (n: ℕ) => BitVec::of_nat(n), copied_length(vs.fst, vs.snd.fst).symm)));
                 have shown: Lies(Width::w8, m, A.at_(first_own), t.at(0), std::data::list::copied::copied(vs.fst, vs.snd.fst)) :=
-                    eq_subst_r(λ (p: Bits(64)) => Lies(Width::w8, m, A.at_(first_own), p, std::data::list::copied::copied(vs.fst, vs.snd.fst)), same_(0, le_of_leb(_, _, Refl())), lies_copied(x.mem, _, _, _, _, vs.fst, vs.snd.fst, n, two.to_, two.from_, two.size));
+                    eq_subst_r(λ (p: Bits(64)) => Lies(Width::w8, m, A.at_(first_own), p, std::data::list::copied::copied(vs.fst, vs.snd.fst)), same_(0, le_of_leb(Refl())), lies_copied(x.mem, _, _, _, _, vs.fst, vs.snd.fst, n, two.to_, two.from_, two.size));
                 have keep: ((l: ℕ) → Nat::le_bool(Succ(l), 15) → reg_words(g)(l) = reg_words(x.gpr)(l) → t.at(seen_inside(0, l)) = s.at(seen_inside(0, l))) :=
-                    λ l below => kept(l, le_of_leb(_, _, below));
+                    λ l below => kept(l, le_of_leb(below));
                 have elsewhere :=
                     λ (a: Linear) (no: (i: ℕ) → changing(Given::copy.summary().wrote)(i) = true → A.at_(i).Has(a) → Empty) => Bytewise::copy_outside(x.mem, x.gpr.rdi, x.gpr.rsi, n, a, λ in_ => no(first_own, Refl(), first_inside(_, _, _, vs.fst, two.to_, n, two.size.second, a, in_)));
-                Walk::there(o, z, ⟨t, (Refl(), ⟨0, Came::mk(home', renamed(λ i => i, 9, [first_own]), AsTold::mk([Maybe::mk([first_own], [])], Refl(), first_back(9, le_of_leb(_, _, Refl()), le_of_leb(_, _, Refl()), Refl())), (BufShows::mk(long, shown), ()), λ many => impossible_ft(many), λ j below => for_each(10, λ j => t.at(seen_inside(0, nth_place([5, 6, 7, 8, 9, 10, 11, 12, 13, 14])(j))) = s.at(seen_inside(0, nth_place([5, 6, 7, 8, 9, 10, 11, 12, 13, 14])(j))), (keep(5, Refl(), Refl()), (keep(6, Refl(), Refl()), (keep(7, Refl(), Refl()), (keep(8, Refl(), Refl()), (keep(9, Refl(), Refl()), (keep(10, Refl(), Refl()), (keep(11, Refl(), Refl()), (keep(12, Refl(), Refl()), (keep(13, Refl(), Refl()), (keep(14, Refl(), Refl()), ())))))))))), j, below), OnlyMay::mk(λ a no _ => elsewhere(a, no), λ _ _ => KeptThing::mk(Refl(), λ _ => Refl(), λ _ grows a in_ => elsewhere(a, λ i _ bad => ClearGiven::not_readable(clear(grows), a, in_, A.reads(i).fst(a, bad))), λ _ had => had), λ _ _ => Refl(), earlier_self(o), λ _ had => had, λ cl => cl))⟩)⟩)
+                Walk::there(o, z, ⟨t, (Refl(), ⟨0, Came::mk(home', renamed(λ i => i, 9, [first_own]), AsTold::mk([Maybe::mk([first_own], [])], Refl(), first_back(9, le_of_leb(Refl()), le_of_leb(Refl()), Refl())), (BufShows::mk(long, shown), ()), λ many => impossible_ft(many), λ j below => for_each(10, λ j => t.at(seen_inside(0, nth_place([5, 6, 7, 8, 9, 10, 11, 12, 13, 14])(j))) = s.at(seen_inside(0, nth_place([5, 6, 7, 8, 9, 10, 11, 12, 13, 14])(j))), (keep(5, Refl(), Refl()), (keep(6, Refl(), Refl()), (keep(7, Refl(), Refl()), (keep(8, Refl(), Refl()), (keep(9, Refl(), Refl()), (keep(10, Refl(), Refl()), (keep(11, Refl(), Refl()), (keep(12, Refl(), Refl()), (keep(13, Refl(), Refl()), (keep(14, Refl(), Refl()), ())))))))))), j, below), OnlyMay::mk(λ a no _ => elsewhere(a, no), λ _ _ => KeptThing::mk(Refl(), λ _ => Refl(), λ _ grows a in_ => elsewhere(a, λ i _ bad => ClearGiven::not_readable(clear(grows), a, in_, A.reads(i).fst(a, bad))), λ _ had => had), λ _ _ => Refl(), earlier_self(o), λ _ had => had, λ cl => cl))⟩)⟩)
             })
         }
     }

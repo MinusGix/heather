@@ -73,7 +73,7 @@ namespace JSNumber {
     ): ∃ r: ℕ, k.nat_abs() = r * 2 ^ Succ(j) {
         rw(pow_add) in big;
         match n {
-            FFin(f) => finite_spacing(binary64(), f, k, j, integer_iff(f, k).mp(equal), big),
+            FFin(f) => finite_spacing(binary64, f, k, j, integer_iff(f, k).mp(equal), big),
             _ => impossible_ft(equal),
         }
     }
@@ -102,7 +102,7 @@ namespace JSNumber {
 theorem Calls::no_number<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, n: JSNumber):
     vm.loosely_equal(host, symbol, policy, Number(n), BigInt(OfNat(Succ(2 ^ 53)))) = Eval::pure(false)
 {
-    have no := Bool::eq_false_of_not_true(_, JSNumber::next_missing(n));
+    have no := Bool::eq_false_of_not_true(JSNumber::next_missing(n));
     cong_fn(λ (b: Bool) => Eval::pure<S>(b), no)
 }
 

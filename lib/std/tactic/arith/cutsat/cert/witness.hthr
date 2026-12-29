@@ -162,7 +162,7 @@ theorem restore_step(q, r, m: ℕ, b: Bool):
 {
     match b {
         true =>
-            λ (h: Nat::eq_bool(Succ(r), m)) => cong_fn(λ (j: ℕ) => plus(j, times(q, m)), same_sound(Succ(r), m, h)),
+            λ (h: Nat::eq_bool(Succ(r), m)) => cong_fn(λ (j: ℕ) => plus(j, times(q, m)), same_sound(h)),
         false => λ (h: Nat::eq_bool(Succ(r), m) = false) => Refl(),
     }
 }
@@ -273,7 +273,7 @@ theorem catom_int_mod_dvd(
 
 fn exact_division(x: Int, dm: ℕ, h: divides(dm, x)) → ModWitness(Succ(dm), x, OfNat(0)) {
     let r := residue(x, dm);
-    let g := cong_fn(λ (n: ℕ) => OfNat(n), same_sound(r, 0, h));
+    let g := cong_fn(λ (n: ℕ) => OfNat(n), same_sound(h));
     move_mod(Succ(dm), x, OfNat(0), x, OfNat(r), Refl(), g, divide_int(x, dm))
 }
 
@@ -415,7 +415,7 @@ theorem int_add_lt_mono_l(a, b, c: Int, h: ile(b, a) = false): ile(engine_iadd(c
     let y := engine_iadd(c, a);
     let z := engine_iadd(b, ineg(a));
     let g := add_assoc_int(c, a, z).trans(cong_fn(engine_iadd(c), restore_difference(a, b)));
-    Bool::eq_false_of_not_true(ile(x, y), λ (p: ile(x, y)) => impossible_ft(h.symm.trans(le_of_sub(b, a, transport_le(z, engine_iadd(x, ineg(y)), difference_eq(x, y, z, g), int_sub_le_zero(x, y, p))))))
+    Bool::eq_false_of_not_true(λ (p: ile(x, y)) => impossible_ft(h.symm.trans(le_of_sub(b, a, transport_le(z, engine_iadd(x, ineg(y)), difference_eq(x, y, z, g), int_sub_le_zero(x, y, p))))))
 }
 
 theorem unscale_nonpos(k, x: Int): ile(k, OfNat(0)) = false → ile(engine_imul(k, x), OfNat(0)) → ile(x, OfNat(0)) {

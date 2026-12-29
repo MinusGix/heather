@@ -43,7 +43,7 @@ namespace Path {
         h: (us: ℕ → Undefined) → Jump(own, lines, stops, base, Q, More(us), to, w),
     ): Need::Met(own, Need::lands(la)) × Eventually(own, Q, w.at(la)) {
         let r := jump(own, sound, base, lines, whole, stops, Q, More, more, to, w, h);
-        (eq_subst_r(λ (a: Linear) => a.to_nat() < 2 ^ 47, there, r.fst), Eventually::along(own := own, Q := Q, map_eq(w.at(), _, _, there), r.snd))
+        (eq_subst_r(λ (a: Linear) => a.to_nat() < 2 ^ 47, there, r.fst), Eventually::along(own := own, Q := Q, cong_fn(w.at(), there), r.snd))
     }
 
     fn hopTo(by': Bits(64)) → Act(Unit) { Act::rip.bind(λ pc => Act::jump(pc + by')) }
@@ -69,7 +69,7 @@ namespace Path {
                 ((r.fst, ()), r.snd)
             },
             false =>
-                λ e => ((), Eventually::along(own := own, Q := Q, map_eq(v.at(), _, _, a.ends), onward(own, stops, base, Q, More, more, end, rest, a.rest, v, λ us => h(us).snd(e)))),
+                λ e => ((), Eventually::along(own := own, Q := Q, cong_fn(v.at(), a.ends), onward(own, stops, base, Q, More, more, end, rest, a.rest, v, λ us => h(us).snd(e)))),
         };
         AsmLine::step_with(own := own, sound, Q := Q, v, l, a.here, λ u => either(Cond::holds(v.flags, cond), Refl()))
     }

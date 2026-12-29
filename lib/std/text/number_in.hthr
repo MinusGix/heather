@@ -202,7 +202,7 @@ priv theorem same_beginnings(n: ℕ): ∀ s, t: Text, (∀ j < n, s.get(j) = t.g
                     have first := Option::some_inj(all(0, by omega));
                     have later: ∀ j < n, s.get(j) = t.get(j) := λ j low => all(Succ(j), by omega);
                     have rests := rest(s, t, later);
-                    Eq::trans(map_eq(λ c => [c, ..s.take(n)], _, _, first), map_eq(λ rest => [d, ..rest], _, _, rests))
+                    Eq::trans(cong_fn(λ c => [c, ..s.take(n)], first), cong_fn(λ rest => [d, ..rest], rests))
                 },
             },
         },

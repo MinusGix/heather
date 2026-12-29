@@ -77,6 +77,6 @@ namespace MulAdd {
         let second :=
             Double::after_is(FloatOp::add, Encoding::legacy, x2, c, product, product, Double::on(FloatOp::mul, c, Double::of(a), b), d, first);
         // `map_eq` compares the registers. The numbers in them would be compared bit by bit.
-        Program::run(own := mine, base := base, lines := code, p, [], Done(v), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => (g.masked, (g.masked, (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Done(returned = HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = g.call.up), result = map_eq(Double::of, _, sum, Refl()).trans(second), memory = Refl()))))))
+        Program::run(own := mine, base := base, lines := code, p, [], Done(v), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => (g.masked, (g.masked, (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Done(returned = HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = g.call.up), result = cong_fn(Double::of, Refl()).trans(second), memory = Refl()))))))
     }
 }

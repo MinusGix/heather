@@ -42,16 +42,16 @@ namespace Native {
 
     theorem item_some_bytes(w: Width): 0 < bytes_of(w) {
         match w {
-            w8 => le_of_leb(1, 1, Refl()),
-            w16 => le_of_leb(1, 2, Refl()),
-            w32 => le_of_leb(1, 4, Refl()),
-            w64 => le_of_leb(1, 8, Refl()),
+            w8 => le_of_leb(Refl()),
+            w16 => le_of_leb(Refl()),
+            w32 => le_of_leb(Refl()),
+            w64 => le_of_leb(Refl()),
         }
     }
 
     // All items of the words together take the bytes of the words.
     theorem all_bytes(w: Width, n: ℕ): bytes_of(w) * items_in(w, n) = 8 * n {
-        mul_assoc(bytes_of(w), Owning::InHeap::per(w), n).symm.trans(map_eq(λ (k: ℕ) => k * n, _, _, per_word(w)))
+        mul_assoc(bytes_of(w), Owning::InHeap::per(w), n).symm.trans(cong_fn(λ (k: ℕ) => k * n, per_word(w)))
     }
 
     theorem run_bytes(
@@ -77,9 +77,9 @@ namespace Native {
         have ⟨word_, rest_⟩ := Owning::InHeap::where_item(w, BitVec::of_nat(i));
         have is_: (BitVec::of_nat(i): u64).to_nat() = i := BitVec::to_nat_of_nat(64, i, small);
         have q: word_of_item(w, BitVec::of_nat(i)) = i / Owning::InHeap::per(w) :=
-            Eq::trans(word_, map_eq(λ (i: ℕ) => i / Owning::InHeap::per(w), _, _, is_));
+            Eq::trans(word_, cong_fn(λ (i: ℕ) => i / Owning::InHeap::per(w), is_));
         have k: in_its_word(w, BitVec::of_nat(i)) = BitVec::of_nat(i % Owning::InHeap::per(w)) :=
-            Eq::trans(rest_, map_eq(λ (i: ℕ) => BitVec::of_nat(i % Owning::InHeap::per(w)), _, _, is_));
+            Eq::trans(rest_, cong_fn(λ (i: ℕ) => BitVec::of_nat(i % Owning::InHeap::per(w)), is_));
         cong_args(λ (q: ℕ) (k: u64) => Owning::InHeap::item_in(w, word_at(ws, q), k), q, k)
     }
 
@@ -90,7 +90,7 @@ namespace Native {
     ): has_item(w, ws, BitVec::of_nat(i)) {
         have ⟨word_, _⟩ := Owning::InHeap::where_item(w, BitVec::of_nat(i));
         have is_: (BitVec::of_nat(i): u64).to_nat() = i := BitVec::to_nat_of_nat(64, i, small);
-        eq_subst_r(λ (q: ℕ) => q < ws.len(), Eq::trans(word_, map_eq(λ (i: ℕ) => i / Owning::InHeap::per(w), _, _, is_)), word_inside(w, i, ws.len(), low))
+        eq_subst_r(λ (q: ℕ) => q < ws.len(), Eq::trans(word_, cong_fn(λ (i: ℕ) => i / Owning::InHeap::per(w), is_)), word_inside(w, i, ws.len(), low))
     }
 
     theorem there_nth(
@@ -101,7 +101,7 @@ namespace Native {
     ): m.word(bits(w), bytes_of(w), element(w, p, i).start) = item_nth(w, ws, i) {
         have small := few_items(w, i, _, low, h.small);
         have is_: (BitVec::of_nat(i): u64).to_nat() = i := BitVec::to_nat_of_nat(64, i, small);
-        Eq::trans(map_eq(λ (i: ℕ) => m.word(bits(w), bytes_of(w), element(w, p, i).start), _, _, is_.symm), Eq::trans(item_there(w, h, BitVec::of_nat(i), has_nth(w, ws, i, small, low)), item_nth_is(w, ws, i, small)))
+        Eq::trans(cong_fn(λ (i: ℕ) => m.word(bits(w), bytes_of(w), element(w, p, i).start), is_.symm), Eq::trans(item_there(w, h, BitVec::of_nat(i), has_nth(w, ws, i, small, low)), item_nth_is(w, ws, i, small)))
     }
 
     theorem item_in_memory(w: Width, i, all: ℕ, low: i < items_in(w, all)):
@@ -115,8 +115,8 @@ namespace Native {
         item_place(w, element(Width::w64, later_start, j).start, k) = element(w, later_start, Owning::InHeap::per(w) * j + k).start
     {
         have bytes_: 8 * j + bytes_of(w) * k = bytes_of(w) * (Owning::InHeap::per(w) * j + k) :=
-            Eq::trans(map_eq(λ (x: ℕ) => x + bytes_of(w) * k, _, _, Eq::trans(map_eq(λ (e: ℕ) => e * j, _, _, per_word(w).symm), mul_assoc(bytes_of(w), Owning::InHeap::per(w), j))), mul_add_distr(bytes_of(w), Owning::InHeap::per(w) * j, k).symm);
-        Eq::trans(Linear::plus_plus(later_start, 8 * j, bytes_of(w) * k), map_eq(λ (x: ℕ) => later_start.add(BitVec::of_nat(x)), _, _, bytes_))
+            Eq::trans(cong_fn(λ (x: ℕ) => x + bytes_of(w) * k, Eq::trans(cong_fn(λ (e: ℕ) => e * j, per_word(w).symm), mul_assoc(bytes_of(w), Owning::InHeap::per(w), j))), mul_add_distr(bytes_of(w), Owning::InHeap::per(w) * j, k).symm);
+        Eq::trans(Linear::plus_plus(later_start, 8 * j, bytes_of(w) * k), cong_fn(λ (x: ℕ) => later_start.add(BitVec::of_nat(x)), bytes_))
     }
 
     // ## The run is a buffer
@@ -124,7 +124,7 @@ namespace Native {
     theorem run_place(w: Width, start, i: ℕ):
         element(w, part_start(w, start), i).start = element(w, later_start, start + i).start
     {
-        Eq::trans(Linear::plus_plus(later_start, bytes_of(w) * start, bytes_of(w) * i), map_eq(λ (x: ℕ) => later_start.add(BitVec::of_nat(x)), _, _, mul_add_distr(bytes_of(w), start, i).symm))
+        Eq::trans(Linear::plus_plus(later_start, bytes_of(w) * start, bytes_of(w) * i), cong_fn(λ (x: ℕ) => later_start.add(BitVec::of_nat(x)), mul_add_distr(bytes_of(w), start, i).symm))
     }
 
     theorem run_lies(
@@ -144,7 +144,7 @@ namespace Native {
             },
             λ i low => {
                 have low: i < n := eq_subst_l(λ (k: ℕ) => i < k, long, low);
-                Eq::trans(map_eq(λ (a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, run_place(w, start, i)), Eq::trans(there_nth(w, h, start + i, Offsets::start_below(start, n, _, i, there, low)), items_nth(w, ws, start, n, i, low).symm))
+                Eq::trans(cong_fn(λ (a: Linear) => m.word(bits(w), bytes_of(w), a), run_place(w, start, i)), Eq::trans(there_nth(w, h, start + i, Offsets::start_below(start, n, _, i, there, low)), items_nth(w, ws, start, n, i, low).symm))
             },
         )
     }
@@ -165,9 +165,9 @@ namespace Native {
         have in_: ∀ i < n, ∀ j < bytes_of(w), Bits::toNat(p.add(BitVec::of_nat(bytes_of(w) * i)).add(BitVec::of_nat(j)).sub(r.start)) < bytes_of(w) * n :=
             λ i low j small => eq_subst_l(λ (k: ℕ) => Bits::toNat(p.add(BitVec::of_nat(bytes_of(w) * i)).add(BitVec::of_nat(j)).sub(r.start)) < k, size, h.inside(i, eq_subst_r(λ (k: ℕ) => i < k, long, low), _, Range::at(p.add(BitVec::of_nat(bytes_of(w) * i)), bytes_of(w), j, small)));
         have first: Bits::toNat(p.sub(r.start)) < bytes_of(w) * n :=
-            eq_subst_l(λ (a: Linear) => Bits::toNat(a.sub(r.start)) < bytes_of(w) * n, Eq::trans(Linear::plus_zero(_), Eq::trans(map_eq(λ (k: ℕ) => p.add(BitVec::of_nat(k)), _, _, mul_zero(bytes_of(w))), Linear::plus_zero(p))), in_(0, some, 0, item_some_bytes(w)));
+            eq_subst_l(λ (a: Linear) => Bits::toNat(a.sub(r.start)) < bytes_of(w) * n, Eq::trans(Linear::plus_zero(_), Eq::trans(cong_fn(λ (k: ℕ) => p.add(BitVec::of_nat(k)), mul_zero(bytes_of(w))), Linear::plus_zero(p))), in_(0, some, 0, item_some_bytes(w)));
         have last: Bits::toNat(p.add(BitVec::of_nat(Offsets::past(bytes_of(w) * n, 1))).sub(r.start)) < bytes_of(w) * n :=
-            eq_subst_l(λ (a: Linear) => Bits::toNat(a.sub(r.start)) < bytes_of(w) * n, Eq::trans(Linear::plus_plus(p, bytes_of(w) * Offsets::past(n, 1), Offsets::past(bytes_of(w), 1)), map_eq(λ (k: ℕ) => p.add(BitVec::of_nat(k)), _, _, last_is)), in_(_, last_low, _, in_item));
+            eq_subst_l(λ (a: Linear) => Bits::toNat(a.sub(r.start)) < bytes_of(w) * n, Eq::trans(Linear::plus_plus(p, bytes_of(w) * Offsets::past(n, 1), Offsets::past(bytes_of(w), 1)), cong_fn(λ (k: ℕ) => p.add(BitVec::of_nat(k)), last_is)), in_(_, last_low, _, in_item));
         Offsets::no_slack_bytes(p, r.start, bytes_of(w) * n, some_, few, first, last)
     }
 
@@ -200,14 +200,14 @@ namespace Native {
         let per := Owning::InHeap::per(w);
         word_items(w, _, _, λ k small => {
             let i := per * j + k;
-            have ⟨q, r⟩ := div_mod_unique(i, per, j, k, map_eq(λ (x: ℕ) => x + k, _, _, mul_comm(j, per)), small);
+            have ⟨q, r⟩ := div_mod_unique(i, per, j, k, cong_fn(λ (x: ℕ) => x + k, mul_comm(j, per)), small);
             have number: (BitVec::of_nat(k): u64).to_nat() = k := BitVec::to_nat_of_nat(64, k, few_per(w, k, small));
             have last: (BitVec::of_nat(k): u64) <= Owning::InHeap::last_in(w) :=
                 eq_subst_l(λ (k: ℕ) => (BitVec::of_nat(k): u64) <= Owning::InHeap::last_in(w), mod_of_lt(k, per, small), Owning::InHeap::number_is(w, k, 0).left);
             have inside: i < items_in(w, ys.len()) := Offsets::item_of_word(per, j, k, ys.len(), small, low);
             have here: item_place(w, element(Width::w64, later_start, j).start, (BitVec::of_nat(k): u64).to_nat()) = element(w, later_start, i).start :=
-                Eq::trans(map_eq(item_place(w, element(Width::w64, later_start, j).start), _, _, number), place_of(w, j, k));
-            Eq::trans(item_loaded(w, m, element(Width::w64, later_start, j).start, BitVec::of_nat(k), last).symm, Eq::trans(map_eq(λ (a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, here), Eq::trans(each(i, inside), cong_args(λ (q: ℕ) (k: ℕ) => Owning::InHeap::item_in(w, word_at(ys, q), BitVec::of_nat(k)), q, r))))
+                Eq::trans(cong_fn(item_place(w, element(Width::w64, later_start, j).start), number), place_of(w, j, k));
+            Eq::trans(item_loaded(w, m, element(Width::w64, later_start, j).start, BitVec::of_nat(k), last).symm, Eq::trans(cong_fn(λ (a: Linear) => m.word(bits(w), bytes_of(w), a), here), Eq::trans(each(i, inside), cong_args(λ (q: ℕ) (k: ℕ) => Owning::InHeap::item_in(w, word_at(ys, q), BitVec::of_nat(k)), q, r))))
         })
     }
 
@@ -244,8 +244,8 @@ namespace Native {
                         have begin_: p = part_start(w, start) :=
                             run_begins(w, m', the_part(w, start, n), n, Refl(), some, Offsets::in_space_60(_, _, ws.len(), Space::most, run_bytes(w, there), few, Offsets::small_space), p, xs, long, now);
                         have at_: element(w, later_start, i).start = element(w, p, j).start :=
-                            Eq::trans(map_eq(λ (k: ℕ) => element(w, later_start, k).start, _, _, split), Eq::trans(run_place(w, start, j).symm, map_eq(λ (q: Linear) => element(w, q, j).start, _, _, begin_.symm)));
-                        Eq::trans(map_eq(λ (a: Linear) => m'.word(bits(w), bytes_of(w), a), _, _, at_), Eq::trans(now.words(j, small), Eq::trans(inside_put(w, xs)(ws, start, j, there_, small).symm, map_eq(item_nth(w, ys), _, _, split.symm))))
+                            Eq::trans(cong_fn(λ (k: ℕ) => element(w, later_start, k).start, split), Eq::trans(run_place(w, start, j).symm, cong_fn(λ (q: Linear) => element(w, q, j).start, begin_.symm)));
+                        Eq::trans(cong_fn(λ (a: Linear) => m'.word(bits(w), bytes_of(w), a), at_), Eq::trans(now.words(j, small), Eq::trans(inside_put(w, xs)(ws, start, j, there_, small).symm, cong_fn(item_nth(w, ys), split.symm))))
                     },
                     Inr(behind) => around(λ both => Offsets::not_there(both, Inr(behind))),
                 },

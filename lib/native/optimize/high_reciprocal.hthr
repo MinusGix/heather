@@ -31,9 +31,9 @@ namespace Native::Optimize::Reciprocal {
 
     theorem high_value({ n: ℕ }, x, y: BitVec(n)): high_half(x, y).to_nat() = (x.to_nat() * y.to_nat()) / (2 ^ n) {
         have most: x.to_nat() * y.to_nat() <= (2 ^ n) * y.to_nat() :=
-            mul_le_mono_r(y.to_nat(), x.to_nat(), 2 ^ n, le_of_lt(_, _, BitVec::to_nat_lt_pow(x)));
+            mul_le_mono_r(y.to_nat(), x.to_nat(), 2 ^ n, le_of_lt(BitVec::to_nat_lt_pow(x)));
         have all: x.to_nat() * y.to_nat() < (2 ^ n) * (2 ^ n) :=
-            lt_of_lt_of_le(_, Succ((2 ^ n) * y.to_nat()), _, succ_mono_le(_, _, most), mul_lt_mono_l(2 ^ n, y.to_nat(), 2 ^ n, pow_two_pos(n), BitVec::to_nat_lt_pow(y)));
+            lt_of_lt_of_le(succ_mono_le(_, _, most), mul_lt_mono_l(2 ^ n, y.to_nat(), 2 ^ n, pow_two_pos(n), BitVec::to_nat_lt_pow(y)));
         have fits: (x.to_nat() * y.to_nat()) / (2 ^ n) < 2 ^ n :=
             div_lt_of_lt_mul(_, 2 ^ n, 2 ^ n, all);
         BitVec::to_nat_of_nat(n, (x.to_nat() * y.to_nat()) / (2 ^ n), fits)
@@ -78,11 +78,11 @@ namespace Native::Optimize::Reciprocal {
         let t := high_half(x, r);
         have is_t: t.to_nat() = (X * r.to_nat()) / (2 ^ n) := high_value(x, r);
         have t_most: t.to_nat() <= X := {
-            let most := mul_le_mono_l(X, r.to_nat(), 2 ^ n, le_of_lt(_, _, BitVec::to_nat_lt_pow(r)));
+            let most := mul_le_mono_l(X, r.to_nat(), 2 ^ n, le_of_lt(BitVec::to_nat_lt_pow(r)));
             have next: X * (2 ^ n) < (2 ^ n) * Succ(X) :=
                 carry(λ (v: ℕ) => v < (2 ^ n) * Succ(X), _, _, mul_comm(2 ^ n, X), mul_lt_mono_l(2 ^ n, X, Succ(X), pow_two_pos(n), le_refl(_)));
             have below: (X * r.to_nat()) / (2 ^ n) < Succ(X) :=
-                div_lt_of_lt_mul(_, 2 ^ n, Succ(X), lt_of_lt_of_le(_, Succ(X * (2 ^ n)), _, succ_mono_le(_, _, most), next));
+                div_lt_of_lt_mul(_, 2 ^ n, Succ(X), lt_of_lt_of_le(succ_mono_le(_, _, most), next));
             by omega
         };
         // Twice the half, without the bit that is lost.
@@ -95,7 +95,7 @@ namespace Native::Optimize::Reciprocal {
             cong_fn(λ (v: ℕ) => v + X, is_t).trans(parts(X, M, r.to_nat(), n, Refl()));
         have short: (t.to_nat() + X) / 2 < 2 ^ n := {
             let small := BitVec::to_nat_lt_pow(x);
-            lt_of_lt_of_le(_, Succ(X), _, div_lt_of_lt_mul(_, 2, Succ(X), { by omega }), small)
+            lt_of_lt_of_le(div_lt_of_lt_mul(_, 2, Succ(X), { by omega }), small)
         };
         have sum: (((x - t) >> one.to_nat()) + t).to_nat() = (X * M) / (2 ^ (n + 1)) := {
             let whole := cong_args(λ (a, b: ℕ) => a + b, half, Refl()).trans(both);
@@ -166,7 +166,7 @@ namespace Native::Optimize::Reciprocal {
         let whole <- sure(Nat::eq_bool(amount.to_nat() + l, 64));
         let two <- sure(Nat::eq_bool(c.to_nat(), (2 ^ amount.to_nat()) * rest));
         let good <- is_good(l, rest, m.to_nat(), 64 + j.to_nat());
-        Some(Found::mk(high(amount, m, j), λ x _ => (high_allowed(amount, m, j, _, first.is, second.is), found_as(x, c, _, divided_high(x, c, m, amount.to_nat(), l, rest, j.to_nat(), same_sound(_, _, whole.is), same_sound(_, _, two.is), some.is, good.is)))))
+        Some(Found::mk(high(amount, m, j), λ x _ => (high_allowed(amount, m, j, _, first.is, second.is), found_as(x, c, _, divided_high(x, c, m, amount.to_nat(), l, rest, j.to_nat(), same_sound(whole.is), same_sound(two.is), some.is, good.is)))))
     }
 
     fn by_halving(c, r, j: BitVec(64)) → Option<Found(Width::w64, c)> {

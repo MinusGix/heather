@@ -182,10 +182,10 @@ instance<A, S>({ body: A → S → S }) Loop::Each<A, S>(Loop::each(body), body)
 
 // A claim about what was read, and no longer about the elements. `world` is what changes on the way, as one finds it in
 // the variables, and `step` what a round reads from it.
-theorem Loop::reads<A, B, D, S>(
+theorem Loop::reads.[q]<A, B, D, S>(
     l: Loop<List<A> × S, S>, { body: A → S → S },
     inst each: Loop::Each(l, body),
-    world: S → D, step: D → A → B × D, Keeps: List<B> → S → Sort, xs: List<A>, s: S, { Q: S → Sort },
+    world: S → D, step: D → A → B × D, Keeps: List<B> → S → Sort, xs: List<A>, s: S, { Q: S → Sort(q) },
     start: Keeps([], s) := by ground,
     round: ∀ read: List<B>, ∀ x: A, ∀ now: S, Keeps(read, now) → {
         let (b, after) := step(world(now), x);

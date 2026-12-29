@@ -290,9 +290,9 @@ def guards(rows):
         positive: Nat::le_bool(1, radix) = true,
     ): Nat::le_bool(Succ(c - offset), radix) = true {
         have bound := test.right;
-        have limit := le_of_leb(Succ(hi), offset + radix, within);
-        have nonzero := le_of_leb(1, radix, positive);
-        leb_true(Succ(c - offset), radix, by omega)
+        have limit := le_of_leb(within);
+        have nonzero := le_of_leb(positive);
+        leb_true(by omega)
     }
 """.splitlines())
     return lines

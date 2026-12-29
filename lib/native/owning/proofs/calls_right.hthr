@@ -105,7 +105,7 @@ namespace Places::Short {
             }),
             λ i j low less h b no => {
                 have eq: (two_owners(k, i, j) && (two_there(t, i, j) && ! pair_of(t, i, j).both)) = true := {
-                    rw(two_owners, two_there, leb_true(_, _, low), leb_true(_, _, less), here_there(_, F.was(i, h)), here_there(_, F.was(j, b)), -F.near(i, j, h, b), no);
+                    rw(two_owners, two_there, leb_true(low), leb_true(less), here_there(_, F.was(i, h)), here_there(_, F.was(j, b)), -F.near(i, j, h, b), no);
                     Refl()
                 };
                 eq
@@ -474,14 +474,11 @@ namespace Places::Short {
 
     // Side by side with `n + l`, whatever is chosen there.
     theorem at_new<A>(n, l: ℕ, f: ℕ → A, d: A): (if n <= n + l { f(n + l - n) } else { d }) = f(l) {
-        rw(leb_true(n, n + l, by omega), back_down(n, l));
+        rw(leb_true((by omega: n <= n + l)), back_down(n, l));
         Refl()
     }
 
-    theorem at_old<A>(n, a: ℕ, low: a < n, x, d: A): (if n <= a { x } else { d }) = d {
-        rw(leb_false(n, a, low));
-        Refl()
-    }
+    theorem at_old<A>(n, a: ℕ, low: a < n, x, d: A): (if n <= a { x } else { d }) = d { rw(leb_false(low)); Refl() }
 
     theorem says_new(w, end: Rows, x: ℕ → Row, l, a: ℕ, low: a < w.size):
         beside_results(w, end, x).says(w.size + l)(a) = about(near_of(x(l)), a)
@@ -666,7 +663,7 @@ namespace Places::Short {
                     entered_right(k, v, Use::none, usable(x(l)), is_mine(x(l)), kind_in(x(l)), xs, from_of(x(l)), G);
                 let there_ := fresh.fst.snd;
                 let low_n: (i: ℕ) → V.here_(i) → n <= i → Here(row_at(end, i - n)) := λ i h o => {
-                    rw(beside_results, leb_true(n, i, o)) in h;
+                    rw(beside_results, leb_true(o)) in h;
                     there_here(_)(h)
                 };
                 let paired: (y: ℕ) → (n + l = y → False) → V.here_(y) → V.says(y)(n + l) = flipped(V.says(n + l)(y)) := λ y no h => match below_or_ge(y, n) {
@@ -943,10 +940,10 @@ namespace Places::Short {
             })),
             λ y => match y {
                 reg(b) => λ n e g => {
-                    let over: k <= n := le_of_leb(_, _, reg_over(k, b, n, Option::some_inj(e)));
+                    let over: k <= n := le_of_leb(reg_over(k, b, n, Option::some_inj(e)));
                     le_through(_, k, λ i => Bool::select(not_in(f, a, i), Know::apart, f.know(Name::root(i), Name::reg(b))))(λ i low => each_(i, _, _, λ no => {
                         have lb := less(i, n, in_(i, low, no)).back;
-                        rw(below_says, stored_says, stored_back, leb_true(k, n, over), know_(i, low, Name::reg(b), n, e, g)) in lb;
+                        rw(below_says, stored_says, stored_back, leb_true(over), know_(i, low, Name::reg(b), n, e, g)) in lb;
                         lb
                     }))
                 },
@@ -961,7 +958,7 @@ namespace Places::Short {
                                 true => Refl(),
                                 false => {
                                     have sp0: (two_owners(k, n, i) && (two_there(t, n, i) && ! pair_of(t, n, i).both)) = true := {
-                                        rw(two_owners, two_there, leb_true(_, _, own), leb_true(_, _, low), here_there(_, g), here_there(_, G.owners(i, low)), both_ways(G, n, i, g, G.owners(i, low)), not_);
+                                        rw(two_owners, two_there, leb_true(own), leb_true(low), here_there(_, g), here_there(_, G.owners(i, low)), both_ways(G, n, i, g, G.owners(i, low)), not_);
                                         Refl()
                                     };
                                     have sp: f.split(x, i) = true := { rw(two.fst); sp0 };
@@ -970,7 +967,7 @@ namespace Places::Short {
                                 },
                             };
                             have lb := less(i, n, in_(i, low, no.fst)).back;
-                            rw(below_says, stored_says, stored_back, leb_false(k, n, own), both) in lb;
+                            rw(below_says, stored_says, stored_back, leb_false(own), both) in lb;
                             lb
                         },
                     })
@@ -1284,7 +1281,7 @@ namespace Places::Short {
             Refl()
         };
         let both_: (i, j: ℕ) → i < m → Here(row_at(v, i)) → Here(row_at(v, j)) → pair_of(v, i, j).both := λ i j low h g => match eq_dec(i, j) {
-            Inl(p) => { rw(-p, own(i, h), leb_true(_, _, low)); Refl() },
+            Inl(p) => { rw(-p, own(i, h), leb_true(low)); Refl() },
             Inr(no) => { rw(two(i, j, no, h, g)); Refl() },
         };
         Believed::mk(
@@ -1309,7 +1306,7 @@ namespace Places::Short {
                     eq
                 },
             ),
-            λ i big h => { rw(own(i, h), alone(i, big, was(i, h)), leb_false(Succ(i), m, by omega)); Refl() },
+            λ i big h => { rw(own(i, h), alone(i, big, was(i, h)), leb_false((by omega: m < Succ(i)))); Refl() },
             was,
             there_,
             λ i h => row(i, h).mine,
@@ -1864,7 +1861,7 @@ namespace Places::Short {
                 _,
                 {
                     have sp1: (two_owners(k, i, j) && (two_there(t, i, j) && ! pair_of(t, i, j).both)) = true := {
-                        rw(two_owners, two_there, leb_true(_, _, low), leb_true(_, _, less), here_there(_, W.was(i, p)), here_there(_, W.was(j, q)), not_t);
+                        rw(two_owners, two_there, leb_true(low), leb_true(less), here_there(_, W.was(i, p)), here_there(_, W.was(j, q)), not_t);
                         Refl()
                     };
                     sp1
@@ -1890,7 +1887,7 @@ namespace Places::Short {
                                     false => match no_(A.vague_.both(o, e, own, mine_, x, y, no)) {},
                                 };
                                 have sp2: (two_owners(m, o, e) && (two_there(end, o, e) && ! pair_of(end, o, e).both)) = true := {
-                                    rw(two_owners, two_there, leb_true(_, _, own), leb_true(_, _, mine_), here_there(_, x), here_there(_, y), not_true(_, no_));
+                                    rw(two_owners, two_there, leb_true(own), leb_true(mine_), here_there(_, x), here_there(_, y), not_true(_, no_));
                                     Refl()
                                 };
                                 rw(all);

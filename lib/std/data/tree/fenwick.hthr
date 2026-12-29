@@ -375,7 +375,7 @@ namespace FenwickTree<A: AddCommMonoid> {
         before: n <= i,
     ): t.add(i, d).prefix(n) = t.prefix(n) {
         rw(prefix_of_add(t, i, n, d));
-        sum_after(t.slots, i, d, min(n, t.size()), le_trans(_, _, _, min_le_l(n, t.size()), before))
+        sum_after(t.slots, i, d, min(n, t.size()), le_trans(min_le_l(n, t.size()), before))
     }
 
     theorem slot_zeros(size, j: ℕ): slot(List::replicate<A>(size, 0), j) = 0 {

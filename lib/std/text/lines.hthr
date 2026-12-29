@@ -186,7 +186,7 @@ namespace Line {
         ?start := ⟨by omega, by omega⟩;
         ?keeps := λ i more so_far => {
             have ⟨after, _⟩ := Bool::and_true_iff.mp(Condition::also_left(more));
-            have after := le_of_leb(_, _, after);
+            have after := le_of_leb(after);
             have less: (i - 1).to_nat() = i.to_nat() - 1 := by omega;
             have other := BitVec::ne_of_eq_bit(_, _, _, data_flip_yes(_, Condition::also_right(more)));
             if on: from.to_nat() + before.len() < i.to_nat() {
@@ -213,7 +213,7 @@ namespace Line {
                 have there := same(before.len() + j, by omega);
                 rw(at_.symm, nth_append_r(before, line, j), at_nth(xs, (i - 1).to_nat(), by omega)) in there;
                 have ⟨_, ten⟩ :=
-                    Condition::also_fails(stops, Bool::and_true_iff.mpr(⟨leb_true(_, _, by omega), leb_true(_, _, by omega)⟩));
+                    Condition::also_fails(stops, Bool::and_true_iff.mpr(⟨leb_true(by omega), leb_true(by omega)⟩));
                 have ten := BitVec::eq_of_eq_bit(_, _, _, data_flip_no(_, ten));
                 false_elim(one(j, by omega, there.symm.trans(cong_fn(λ c => Some(c), ten))))
             } else {
@@ -282,7 +282,7 @@ namespace Line {
         ?start := ⟨on, Inl(less)⟩;
         ?keeps := λ j more so_far => {
             have ⟨after, inside⟩ := so_far;
-            have within: j.to_nat() < n.to_nat() := le_of_leb(_, _, Condition::also_left(more));
+            have within: j.to_nat() < n.to_nat() := le_of_leb(Condition::also_left(more));
             have other := BitVec::ne_of_eq_bit(_, _, _, data_flip_yes(_, Condition::also_right(more)));
             have next: (j + 1).to_nat() = j.to_nat() + 1 := by omega;
             have before_stop: j.to_nat() < end := match inside {
@@ -313,7 +313,7 @@ namespace Line {
             have ⟨after, inside⟩ := so_far;
             if more: j < n {
                 have next: (j + 1).to_nat() = j.to_nat() + 1 := by omega;
-                have ⟨_, ten⟩ := Condition::also_fails(stops, leb_true(_, _, more));
+                have ⟨_, ten⟩ := Condition::also_fails(stops, leb_true(more));
                 have ten := BitVec::eq_of_eq_bit(_, _, _, data_flip_no(_, ten));
                 rw(next);
                 match inside {

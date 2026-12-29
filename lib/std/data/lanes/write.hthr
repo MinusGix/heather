@@ -8,7 +8,7 @@ import super::list::written;
 import self::core;
 
 namespace Lanes {
-    theorem room({ n, m, i: ℕ }, { A: Sort }, x: Lanes<A, n>, there: i + n <= m): i + x.items.len() <= m {
+    theorem room<A>({ n, m, i: ℕ }, x: Lanes<A, n>, there: i + n <= m): i + x.items.len() <= m {
         have full: x.items.len() = n := x.full;
         by omega
     }
@@ -27,7 +27,7 @@ namespace Lanes {
 
     // Writes them to the places from `i` on.
     fn store<A>({ n, m: ℕ }, out: Buffer(A, m), i: ℕ, x: Lanes<A, n>, there: i + n <= m) → Buffer(A, m) {
-        have inside: i + n <= out.items.len() := le_trans(_, _, _, there, out.room);
+        have inside: i + n <= out.items.len() := le_trans(there, out.room);
         Buffer::mk(put(out.items, i, x, inside), eq_subst_l(λ k => m <= k, len_put(out.items, i, x, inside), out.room))
     }
 
@@ -40,7 +40,7 @@ namespace Lanes {
 
     // The lanes that are there now.
     fn present<A>(n: ℕ, { m: ℕ }, out: Buffer(A, m), i: ℕ, there: i + n <= m) → Lanes<A, n> {
-        load(out.items, i, n, le_trans(_, _, _, there, out.room))
+        load(out.items, i, n, le_trans(there, out.room))
     }
 
     // `out[i] := value(i, out[i])` for all places.
@@ -65,7 +65,7 @@ namespace Lanes {
     theorem present_gives<A>(n: ℕ, { m: ℕ }, b: Buffer(A, m)):
         Gives(n, m, λ i h => Buffer::get(m, b, i, h), λ i there => present(n, b, i, there))
     {
-        λ i j there h less => nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less).trans(at_nth(b.items, i + j, _))
+        λ i j there h less => nth_load(b.items, i, n, le_trans(there, b.room), j, less).trans(at_nth(b.items, i + j, _))
     }
 
     // `block` gives the values, whatever there is now.

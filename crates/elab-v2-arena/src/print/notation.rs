@@ -164,7 +164,7 @@ impl<'a> Printer<'a> {
         let &body = self.m.definitions.get(id as usize)?.as_ref()?;
         let arity = self.m.arity(id);
         let ls = self.pattern_levels(arity)?;
-        let mut body = self.a.import(self.m, body, ls, 0).ok()?;
+        let mut body = self.a.import_raw(self.m, body, ls, 0).ok()?;
         let mut params = 0;
         while let Lam(_, inner) = self.a.get(body) { body = inner; params += 1; }
         Some((arity, params, body))
@@ -371,11 +371,9 @@ impl<'a> Printer<'a> {
             && self.types.get(&at).is_some_and(|&x| self.a.shift(x, (own - at) as u32) == Ok(ty)))
     }
 
-    /// Whether `xs[i]` would have another type than this term. An instance is
-    /// for the lowest universe, and `xs: List<Byte>` has no `BitVec(8)`.
+    /// Whether `xs[i]` would have another type than this term (e.g. `xs: List<Byte>` has no `BitVec(8)`).
     pub(crate) fn has_other_items(&mut self, t: E, xs: E) -> bool {
-        let (Global(_, ls), given) = self.a.head_args(t) else { return true };
-        if self.a.levels.args(ls).to_vec().into_iter().any(|l| self.a.levels.tactic_level(l).is_ok_and(|l| l != k::LevelExpr::zero())) { return true }
+        let (Global(..), given) = self.a.head_args(t) else { return true };
         let Some(ty) = self.plain_type(xs) else { return false };
         let of = self.a.head_args(ty).1;
         of.iter().any(|&x| matches!(self.a.head_of(x), Global(id, _) if self.m.names_type(id)

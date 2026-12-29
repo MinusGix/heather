@@ -12,7 +12,7 @@ import std::text::string;
 // `why` can be a string, a pair, a list, or a `Part`. Anything else is shown as the
 // number that it computes to, or as it was written. Three pieces are a pair in a pair:
 // `("row ", (n, " is missing"))`.
-fn OrSay<A: Sort>(P: Sort, why: A) → Sort { P }
+fn OrSay<A>(P: Sort, why: A) → Sort { P }
 
 // A piece of the message of a solver, which knows its unknowns by their place in a list.
 // `entry(xs, i)` shows what was written for unknown `i`.

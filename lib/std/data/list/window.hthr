@@ -158,7 +158,7 @@ theorem List::slice_some<A>(
     h: xs.slice(at_, size) = Some(ys),
 ): at_ + size <= xs.len() ∧ ys = xs.drop(at_).take(size) {
     let g := Option::bind_guard_some(_, _, ys, h);
-    ⟨le_of_leb(at_ + size, xs.len(), g.left), Option::some_inj(g.right).symm⟩
+    ⟨le_of_leb(g.left), Option::some_inj(g.right).symm⟩
 }
 
 theorem List::slice_len<A>(xs: List<A>, at_, size: ℕ, ys: List<A>, h: xs.slice(at_, size) = Some(ys)): ys.len() = size {
@@ -177,5 +177,5 @@ theorem List::slice_middle<A>(before, mid, after: List<A>):
         rw(window_drop_prefix(before, mid ++ after));
         take_append_len(mid, after)
     };
-    Option::bind_guard(Nat::le_bool(before.len() + mid.len(), file.len()), _, leb_true(_, _, fit)).trans(cong_fn(Some<List<A>>, inner))
+    Option::bind_guard(Nat::le_bool(before.len() + mid.len(), file.len()), _, leb_true(fit)).trans(cong_fn(Some<List<A>>, inner))
 }

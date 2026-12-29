@@ -275,7 +275,7 @@ namespace SysCall {
         Some(t) => Regs::withTracker(landed(p, cs, ss, watched, ssp), t),
     }) {
         have others: (g: Gpr) → (beq(g, Gpr::rcx) = false) → (beq(g, Gpr::r11) = false) → (p.gpr.set(Gpr::rcx, p.rip).set(Gpr::r11, Regs::rflags(p)).get(g) = p.gpr.get(g)) :=
-            λ g c r => map_eq(λ (b: Bool) => if b { Regs::rflags(p) } else { if beq(g, Gpr::rcx) { p.rip } else { p.gpr.get(g) } }, _, _, r).trans(map_eq(λ (b: Bool) => if b { p.rip } else { p.gpr.get(g) }, _, _, c));
+            λ g c r => cong_fn(λ (b: Bool) => if b { Regs::rflags(p) } else { if beq(g, Gpr::rcx) { p.rip } else { p.gpr.get(g) } }, r).trans(cong_fn(λ (b: Bool) => if b { p.rip } else { p.gpr.get(g) }, c));
         match t {
             None => Enters(ring = Refl(), gpr = others, back = Refl(), vec = Refl(), kept = Refl(), trap = trap),
             Some(_) => Enters(ring = Refl(), gpr = others, back = Refl(), vec = Refl(), kept = Refl(), trap = trap),
@@ -290,7 +290,7 @@ namespace SysCall {
             Bits::flags_leave(8, by omega, _, bv(0, 64), Refl(), Refl());
         have all: Regs::rflags(r).bit(8) = false :=
             Eq::trans(BitVec::bit_at_bor(64, r.flags.toBits(), r.systemFlags.toBits(), 8), by ground(flags, others));
-        BitVec::bit_at_band(64, Regs::rflags(r), q.fmask.complement(), 8).trans(map_eq(λ (b: Bool) => b && Bits::bit(q.fmask.complement(), 8), _, _, all))
+        BitVec::bit_at_band(64, Regs::rflags(r), q.fmask.complement(), 8).trans(cong_fn(λ (b: Bool) => b && Bits::bit(q.fmask.complement(), 8), all))
     }
 
     fn last(p: Regs, ss: Segment) → Sem(Unit) {
@@ -318,10 +318,10 @@ namespace SysCall {
     ): Stack::checkTarget(la)(env, Regs::asUser(q)) = Prog::ret(((), Regs::asUser(q))) {
         let r := Regs::asUser(q);
         have all: Segmentation::canonicalRange(r, la, 1) :=
-            map_eq(λ (b: Bool) => b && Segmentation::canonical(r, Segmentation::lastByte(la, 1)), _, _, fits).trans(eq_subst_r(λ (a: Linear) => Segmentation::canonical(r, a), Linear::plus_zero(la), fits));
+            cong_fn(λ (b: Bool) => b && Segmentation::canonical(r, Segmentation::lastByte(la, 1)), fits).trans(eq_subst_r(λ (a: Linear) => Segmentation::canonical(r, a), Linear::plus_zero(la), fits));
         have linear: Segmentation::linear(r, Seg::cs, la, 1, AccessKind::execute) = Prog::ret(la) :=
-            map_eq(λ (a: Linear) => Segmentation::checked(r, Seg::cs, a, 1), _, _, InHalf::start(q, Seg::cs, Refl(), la)).trans(map_eq(λ (b: Bool) => if b { Prog::ret(la) } else { Segmentation::refuse(Seg::cs) }, _, _, all));
-        map_eq(λ (t: Prog<Linear>) => Prog::bind(t.bind(λ a => Prog::ret((a, r))), λ x => InHalf::rest(r, Seg::cs, la, 1, AccessKind::execute, x.fst)(env, x.snd)).bind(λ x => Prog::ret(((), x.snd))), _, _, linear)
+            cong_fn(λ (a: Linear) => Segmentation::checked(r, Seg::cs, a, 1), InHalf::start(q, Seg::cs, Refl(), la)).trans(cong_fn(λ (b: Bool) => if b { Prog::ret(la) } else { Segmentation::refuse(Seg::cs) }, all));
+        cong_fn(λ (t: Prog<Linear>) => Prog::bind(t.bind(λ a => Prog::ret((a, r))), λ x => InHalf::rest(r, Seg::cs, la, 1, AccessKind::execute, x.fst)(env, x.snd)).bind(λ x => Prog::ret(((), x.snd))), linear)
     }
 
     theorem fast_target(
@@ -359,7 +359,7 @@ namespace SysCall {
         Sets(env, KernelEntry::syscallLongMode, Regs::asUser(q), Enters(Regs::asUser(q)))
     {
         let p := Regs::asUser(q);
-        have fine: (! Segmentation::canonical(p, q.lstar)) = false := map_eq(λ (b: Bool) => ! b, _, _, fits);
+        have fine: (! Segmentation::canonical(p, q.lstar)) = false := cong_fn(λ (b: Bool) => ! b, fits);
         have rest: Sets(env, onward(p, ! Segmentation::canonical(p, q.lstar)), p, Enters(p)) :=
             eq_subst_r(λ (bad: Bool) => Sets(env, onward(p, bad), p, Enters(p)), fine, runs_onward(env, q));
         and_then(P := Enters(p), env, KernelEntry::checkFastTarget(q.lstar), λ _ => onward(p, ! Segmentation::canonical(p, q.lstar)), p, fast_target(P := λ r => Sets(env, onward(p, ! Segmentation::canonical(p, q.lstar)), r, Enters(p)), env, q, q.lstar, fits, rest))
@@ -414,7 +414,7 @@ namespace SysCall {
         kept: Regs::kept(p') = Regs::kept(p),
         h: Enters(p', r),
     ): Enters(p, r) {
-        Enters(trap = h.trap, p := p, r := r, ring = h.ring, gpr = λ g c d => h.gpr(g, c, d).trans(map_eq(λ (t: Table<Gpr, Bits(64)>) => t.get(g), _, _, gpr)), back = h.back.trans(rip), vec = h.vec.trans(vec), kept = h.kept.trans(kept))
+        Enters(trap = h.trap, p := p, r := r, ring = h.ring, gpr = λ g c d => h.gpr(g, c, d).trans(cong_fn(λ (t: Table<Gpr, Bits(64)>) => t.get(g), gpr)), back = h.back.trans(rip), vec = h.vec.trans(vec), kept = h.kept.trans(kept))
     }
 
     // The instruction once it is fetched, from a user's registers. No debugger watches it, no jump is

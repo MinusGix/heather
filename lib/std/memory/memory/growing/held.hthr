@@ -267,7 +267,7 @@ theorem piece_yes(
     there: start.to_nat() + (512 * count).to_nat() <= long.to_nat(),
 ): is_piece(start, count, long) {
     rw(is_piece);
-    all_three(leb_true(_, _, some), leb_true(_, _, few), inside_yes(there))
+    all_three(leb_true(some), leb_true(few), inside_yes(there))
 }
 
 theorem few_pages(

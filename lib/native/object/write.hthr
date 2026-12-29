@@ -1,7 +1,7 @@
 // Writing an object file, and what the format says about the file that is written.
 // docs/native/elf-design.md and docs/native/compiler-design.md, section 12, explain it.
 import std::core;
-import std::core::loop::{ chain, flip, map_eq };
+import std::core::loop::{ chain, flip };
 import std::num;
 import std::num::nat;
 import std::num::pow2;
@@ -18,7 +18,7 @@ namespace Elf {
     // ## Small proof helpers
 
     theorem found<A, B>(o: Option<A>, next: A → Option<B>, a: A, h: o = Some(a)): Option::bind(o, next) = next(a) {
-        map_eq(λ (o: Option<A>) => Option::bind(o, next), _, _, h)
+        cong_fn(λ (o: Option<A>) => Option::bind(o, next), h)
     }
 
     theorem passed<B>(ok: Bool, next: Unit → Option<B>, h: ok = true):
@@ -137,7 +137,7 @@ namespace Elf {
         read_part_payload(front ++ content ++ rest, name, kind, use_, front.len(), content.len() + 0, link, info, align, row) = Some(Part::mk(name, kind, use_, link, info, align, row, content, 0))
     {
         have sliced: (front ++ content ++ rest).slice(front.len(), content.len() + 0) = Some(content) :=
-            map_eq(λ (n: ℕ) => (front ++ content ++ rest).slice(front.len(), n), _, _, add_zero_nat(content.len())).trans(List::slice_middle(front, content, rest));
+            cong_fn(λ (n: ℕ) => (front ++ content ++ rest).slice(front.len(), n), add_zero_nat(content.len())).trans(List::slice_middle(front, content, rest));
         match kind generalizing (not_nb) {
             bytes => found(_, _, _, sliced),
             symbols => found(_, _, _, sliced),
@@ -163,19 +163,19 @@ namespace Elf {
                     eq_subst_r(λ (c: List<u8>) => read_part_payload(front ++ c ++ rest, name, Kind::nobits, use_, front.len(), c.len() + zeros, link, info, align, row) = Some(Part::mk(name, Kind::nobits, use_, link, info, align, row, c, zeros)), c_eq.symm, res)
                 },
                 bytes => {
-                    have z_eq: zeros = 0 := same_sound(zeros, 0, pl);
+                    have z_eq: zeros = 0 := same_sound(pl);
                     eq_subst_r(λ (z: ℕ) => read_part_payload(front ++ content ++ rest, name, Kind::bytes, use_, front.len(), content.len() + z, link, info, align, row) = Some(Part::mk(name, Kind::bytes, use_, link, info, align, row, content, z)), z_eq.symm, part_payload_read_file(name, Kind::bytes, use_, link, info, align, row, content, front, rest, Refl()))
                 },
                 symbols => {
-                    have z_eq: zeros = 0 := same_sound(zeros, 0, pl);
+                    have z_eq: zeros = 0 := same_sound(pl);
                     eq_subst_r(λ (z: ℕ) => read_part_payload(front ++ content ++ rest, name, Kind::symbols, use_, front.len(), content.len() + z, link, info, align, row) = Some(Part::mk(name, Kind::symbols, use_, link, info, align, row, content, z)), z_eq.symm, part_payload_read_file(name, Kind::symbols, use_, link, info, align, row, content, front, rest, Refl()))
                 },
                 names => {
-                    have z_eq: zeros = 0 := same_sound(zeros, 0, pl);
+                    have z_eq: zeros = 0 := same_sound(pl);
                     eq_subst_r(λ (z: ℕ) => read_part_payload(front ++ content ++ rest, name, Kind::names, use_, front.len(), content.len() + z, link, info, align, row) = Some(Part::mk(name, Kind::names, use_, link, info, align, row, content, z)), z_eq.symm, part_payload_read_file(name, Kind::names, use_, link, info, align, row, content, front, rest, Refl()))
                 },
                 rela => {
-                    have z_eq: zeros = 0 := same_sound(zeros, 0, pl);
+                    have z_eq: zeros = 0 := same_sound(pl);
                     eq_subst_r(λ (z: ℕ) => read_part_payload(front ++ content ++ rest, name, Kind::rela, use_, front.len(), content.len() + z, link, info, align, row) = Some(Part::mk(name, Kind::rela, use_, link, info, align, row, content, z)), z_eq.symm, part_payload_read_file(name, Kind::rela, use_, link, info, align, row, content, front, rest, Refl()))
                 },
             },
@@ -222,12 +222,12 @@ namespace Elf {
             Part::mk(name, kind, use_, link, info, align, row, content, zeros) => {
                 have z0: zeros = 0 := match kind generalizing (ok, not_nb) {
                     nobits => false_elim(impossible_ft(not_nb.symm)),
-                    bytes => same_sound(zeros, 0, both(_, _, ok).snd),
-                    symbols => same_sound(zeros, 0, both(_, _, ok).snd),
-                    names => same_sound(zeros, 0, both(_, _, ok).snd),
-                    rela => same_sound(zeros, 0, both(_, _, ok).snd),
+                    bytes => same_sound(both(_, _, ok).snd),
+                    symbols => same_sound(both(_, _, ok).snd),
+                    names => same_sound(both(_, _, ok).snd),
+                    rela => same_sound(both(_, _, ok).snd),
                 };
-                map_eq(λ (z: ℕ) => content.len() + z, _, _, z0).trans(add_zero_nat(content.len()))
+                cong_fn(λ (z: ℕ) => content.len() + z, z0).trans(add_zero_nat(content.len()))
             },
         }
     }
@@ -248,9 +248,9 @@ namespace Elf {
         have first: read_part(file, part_row(p, at_)) = Some(p) :=
             eq_subst_r(λ (k: ℕ) => read_part(file, part_row(p, k)) = Some(p), there, part_read(p, front, contents(ps), p_ok));
         have at_same: at_ + p.content.len() = at_ :=
-            map_eq(λ (c: List<u8>) => at_ + c.len(), _, _, c_eq).trans(add_zero_nat(at_));
+            cong_fn(λ (c: List<u8>) => at_ + c.len(), c_eq).trans(add_zero_nat(at_));
         have file_same: file = front ++ contents(ps) :=
-            map_eq(λ (c: List<u8>) => front ++ c ++ contents(ps), _, _, c_eq);
+            cong_fn(λ (c: List<u8>) => front ++ c ++ contents(ps), c_eq);
         have others: read_parts(file, sh_start, sh_size, part_rows(ps)(at_ + p.content.len()))(end) = Some(ps) :=
             eq_subst_r(λ (f: List<u8>) => read_parts(f, sh_start, sh_size, part_rows(ps)(at_ + p.content.len()))(end) = Some(ps), file_same.symm, eq_subst_r(λ (k: ℕ) => read_parts(front ++ contents(ps), sh_start, sh_size, part_rows(ps)(k))(end) = Some(ps), at_same.symm, ih(front, end, at_, after, past, there)));
         have body: Option::bind(read_part(file, part_row(p, at_)), λ part => Option::bind(read_parts(file, sh_start, sh_size, part_rows(ps)(at_ + p.content.len()))(end), λ parts => Some([part, ..parts]))) = Some([p, ..ps]) :=
@@ -272,7 +272,7 @@ namespace Elf {
         let file := front ++ p.content ++ contents(ps);
         have sz: p.size() = p.content.len() := part_non_nobits_size(p, p_ok, not_nb);
         have guard_ok: (Nat::le_bool(end, at_) && Nat::apart(at_, p.size(), sh_start, sh_size)) = true := {
-            have g1 := leb_true(end, at_, after);
+            have g1 := leb_true(after);
             have g2 := Nat::apart_right(at_, p.size(), sh_start, sh_size, past);
             by ground(g1, g2)
         };
@@ -337,7 +337,7 @@ namespace Elf {
     theorem part_rows_count(parts: List<Part>): (at_: ℕ) → part_rows(parts)(at_).len() = parts.len() {
         match parts {
             [] => λ _ => Refl(),
-            [p, .._] with (ih) => λ at_ => map_eq(λ (k: ℕ) => Succ(k), _, _, ih(at_ + p.content.len())),
+            [p, .._] with (ih) => λ at_ => cong_fn(λ (k: ℕ) => Succ(k), ih(at_ + p.content.len())),
         }
     }
 
@@ -370,7 +370,7 @@ namespace Elf {
     ):
         Bytes::read_rows(section_widths, count)((header ++ Bytes::write_rows(section_widths, rows) ++ rest).drop(n)) = Some(rows)
     {
-        map_eq(Bytes::read_rows(section_widths, count), _, _, drop_front(header, _, n, at_header)).trans(eq_subst_r(λ (k: ℕ) => Bytes::read_rows(section_widths, k)(Bytes::write_rows(section_widths, rows) ++ rest) = Some(rows), counted, Bytes::rows_read(section_widths, rows, rest)(fits)))
+        cong_fn(Bytes::read_rows(section_widths, count), drop_front(header, _, n, at_header)).trans(eq_subst_r(λ (k: ℕ) => Bytes::read_rows(section_widths, k)(Bytes::write_rows(section_widths, rows) ++ rest) = Some(rows), counted, Bytes::rows_read(section_widths, rows, rest)(fits)))
     }
 
     theorem contents_read(
@@ -386,13 +386,13 @@ namespace Elf {
     }
 
     theorem front_count(parts: List<Part>): front_rows(parts).len() = Succ(parts.len()) {
-        map_eq(λ (k: ℕ) => Succ(k), _, _, part_rows_count(parts)(_))
+        cong_fn(λ (k: ℕ) => Succ(k), part_rows_count(parts)(_))
     }
 
     theorem front_size(parts: List<Part>):
         Bytes::write_rows(section_widths, front_rows(parts)).len() = Succ(parts.len()) * SHDR_SIZE
     {
-        Bytes::rows_len(section_widths, front_rows(parts)).trans(map_eq(λ (k: ℕ) => k * SHDR_SIZE, _, _, front_count(parts)))
+        Bytes::rows_len(section_widths, front_rows(parts)).trans(cong_fn(λ (k: ℕ) => k * SHDR_SIZE, front_count(parts)))
     }
 
     theorem header_size(count, names: ℕ): Bytes::write_row(header_widths)(header_row(count, names)).len() = EHDR_SIZE {
@@ -400,7 +400,7 @@ namespace Elf {
     }
 
     theorem mod_64_8: EHDR_SIZE % 8 = 0 {
-        div_mod_unique(EHDR_SIZE, 8, 8, 0, Refl(), le_of_leb(1, 8, Refl())).right
+        div_mod_unique(EHDR_SIZE, 8, 8, 0, Refl(), le_of_leb(Refl())).right
     }
 
     theorem header_of_ok(sections, count, names: ℕ, ge: Nat::le_bool(EHDR_SIZE, sections) = true, al: sections % 8 = 0):
@@ -415,7 +415,7 @@ namespace Elf {
     {
         have row_eq: header_row(count, names) = (EI_MAG0, (EI_MAG1, (EI_MAG2, (EI_MAG3, (ELFCLASS64, (ELFDATA2LSB, (EV_CURRENT, (ELFOSABI_NONE, (ET_REL, (EM_X86_64, (EV_CURRENT, (0, (0, (EHDR_SIZE, (0, (EHDR_SIZE, (0, (0, (SHDR_SIZE, (count, (names, ()))))))))))))))))))))) :=
             Refl();
-        map_eq(header_of, _, _, row_eq).trans(header_of_ok(EHDR_SIZE, count, names, leb_refl(EHDR_SIZE), mod_64_8))
+        cong_fn(header_of, row_eq).trans(header_of_ok(EHDR_SIZE, count, names, leb_refl(EHDR_SIZE), mod_64_8))
     }
 
     theorem file_header(
@@ -426,7 +426,7 @@ namespace Elf {
     {
         have def_eq: file_of(names, parts) = Bytes::write_row(header_widths)(header_row(Succ(parts.len()), names)) ++ (Bytes::write_rows(section_widths, front_rows(parts)) ++ contents(parts)) :=
             Refl();
-        map_eq(Bytes::read_row(header_widths), _, _, def_eq).trans(Bytes::row_read(header_widths)(header_row(Succ(parts.len()), names), _, h))
+        cong_fn(Bytes::read_row(header_widths), def_eq).trans(Bytes::row_read(header_widths)(header_row(Succ(parts.len()), names), _, h))
     }
 
     theorem file_table(names: ℕ, parts: List<Part>, h: Bytes::rows_fit(section_widths, front_rows(parts))):
@@ -434,7 +434,7 @@ namespace Elf {
     {
         have def_eq: file_of(names, parts) = Bytes::write_row(header_widths)(header_row(Succ(parts.len()), names)) ++ (Bytes::write_rows(section_widths, front_rows(parts)) ++ contents(parts)) :=
             Refl();
-        map_eq(Bytes::read_rows(section_widths, Succ(parts.len())), _, _, cong_args(List::drop, def_eq, Refl())).trans(table_read(Bytes::write_row(header_widths)(header_row(Succ(parts.len()), names)), contents(parts), front_rows(parts), Succ(parts.len()), EHDR_SIZE, header_size(_, _), front_count(parts), h))
+        cong_fn(Bytes::read_rows(section_widths, Succ(parts.len())), cong_args(List::drop, def_eq, Refl())).trans(table_read(Bytes::write_row(header_widths)(header_row(Succ(parts.len()), names)), contents(parts), front_rows(parts), Succ(parts.len()), EHDR_SIZE, header_size(_, _), front_count(parts), h))
     }
 
     theorem file_none(parts: List<Part>):
@@ -456,7 +456,7 @@ namespace Elf {
         have total: file_of(names, parts).len() = EHDR_SIZE + (Succ(parts.len()) * SHDR_SIZE + contents(parts).len()) :=
             l1.trans(sums(_, _, _, _, h_len, l2.trans(sums(_, _, _, _, t_len, Refl()))));
         rw(total);
-        leb_true(_, _, add_le_inside(EHDR_SIZE, Succ(parts.len()) * SHDR_SIZE, contents(parts).len()))
+        leb_true(add_le_inside(EHDR_SIZE, Succ(parts.len()) * SHDR_SIZE, contents(parts).len()))
     }
 
     theorem file_parts(names: ℕ, parts: List<Part>, ok: all_valid(parts) = true):
@@ -528,19 +528,28 @@ namespace Elf {
         }
     }
 
-    // The first name is at `name`.
-    fn symbol_rows(shared: Bool, fs: List<Named>) → ℕ → List<Bytes::Row(symbol_widths)> {
+    // The first name is at `name`, in section `sec`.
+    fn symbol_rows_in(shared: Bool, sec: ℕ, fs: List<Named>) → ℕ → List<Bytes::Row(symbol_widths)> {
         match fs {
             [] => λ _ => [],
             [f, .._] with (more) =>
-                λ name => [(name, (what_number(shared, f.what), (STV_DEFAULT, (2, (f.start, (f.size, ())))))), ..more(name + Succ(f.name.len()))],
+                λ name => [(name, (what_number(shared, f.what), (STV_DEFAULT, (sec, (f.start, (f.size, ())))))), ..more(name + Succ(f.name.len()))],
         }
     }
 
-    // What the format says about one. The code is in section 2.
-    fn symbol_of(f: Named) → Symbol { Symbol::mk(f.name, f.what, 2, f.start, f.size) }
+    fn symbol_of_in(sec: ℕ, f: Named) → Symbol { Symbol::mk(f.name, f.what, sec, f.start, f.size) }
 
-    fn symbols_of(fs: List<Named>) → List<Symbol> { fs.map(symbol_of) }
+    fn symbols_of_in(sec: ℕ, fs: List<Named>) → List<Symbol> { fs.map(symbol_of_in(sec)) }
+
+    // The first name is at `name`.
+    fn symbol_rows(shared: Bool, fs: List<Named>) → ℕ → List<Bytes::Row(symbol_widths)> {
+        symbol_rows_in(shared, 2, fs)
+    }
+
+    // What the format says about one. The code is in section 2.
+    fn symbol_of(f: Named) → Symbol { symbol_of_in(2, f) }
+
+    fn symbols_of(fs: List<Named>) → List<Symbol> { symbols_of_in(2, fs) }
 
     // Standard ELF section names, shared between the string table and section descriptors.
     fn symtab_name → List<u8> { b".symtab" }
@@ -648,7 +657,7 @@ namespace Elf {
     }
 
     theorem byte_zero: Nat::eq_bool(BitVec::of_nat(0, n := 8).to_nat(), 0) = true {
-        by rw(BitVec::to_nat_of_nat(8, 0, le_of_leb(1, 256, Refl())))
+        by rw(BitVec::to_nat_of_nat(8, 0, le_of_leb(Refl())))
     }
 
     theorem cstr_cons(
@@ -662,19 +671,19 @@ namespace Elf {
     }
 
     theorem symtab_is_cstr: Bytes::is_cstr(symtab_name) = true {
-        map_eq(Bytes::is_cstr, symtab_name, b".symtab", Refl()).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(115, by omega, by omega, _, cstr_cons(121, by omega, by omega, _, cstr_cons(109, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(97, by omega, by omega, _, cstr_cons(98, by omega, by omega, [], Refl()))))))))
+        cong_fn(Bytes::is_cstr, (Refl(): symtab_name = b".symtab")).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(115, by omega, by omega, _, cstr_cons(121, by omega, by omega, _, cstr_cons(109, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(97, by omega, by omega, _, cstr_cons(98, by omega, by omega, [], Refl()))))))))
     }
 
     theorem text_is_cstr: Bytes::is_cstr(text_name) = true {
-        map_eq(Bytes::is_cstr, text_name, b".text", Refl()).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(101, by omega, by omega, _, cstr_cons(120, by omega, by omega, _, cstr_cons(116, by omega, by omega, [], Refl()))))))
+        cong_fn(Bytes::is_cstr, (Refl(): text_name = b".text")).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(101, by omega, by omega, _, cstr_cons(120, by omega, by omega, _, cstr_cons(116, by omega, by omega, [], Refl()))))))
     }
 
     theorem strtab_is_cstr: Bytes::is_cstr(strtab_name) = true {
-        map_eq(Bytes::is_cstr, strtab_name, b".strtab", Refl()).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(115, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(114, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(97, by omega, by omega, _, cstr_cons(98, by omega, by omega, [], Refl()))))))))
+        cong_fn(Bytes::is_cstr, (Refl(): strtab_name = b".strtab")).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(115, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(114, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(97, by omega, by omega, _, cstr_cons(98, by omega, by omega, [], Refl()))))))))
     }
 
     theorem stack_is_cstr: Bytes::is_cstr(stack_name) = true {
-        map_eq(Bytes::is_cstr, stack_name, b".note.GNU-stack", Refl()).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(110, by omega, by omega, _, cstr_cons(111, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(101, by omega, by omega, _, cstr_cons(46, by omega, by omega, _, cstr_cons(71, by omega, by omega, _, cstr_cons(78, by omega, by omega, _, cstr_cons(85, by omega, by omega, _, cstr_cons(45, by omega, by omega, _, cstr_cons(115, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(97, by omega, by omega, _, cstr_cons(99, by omega, by omega, _, cstr_cons(107, by omega, by omega, [], Refl()))))))))))))))))
+        cong_fn(Bytes::is_cstr, (Refl(): stack_name = b".note.GNU-stack")).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(110, by omega, by omega, _, cstr_cons(111, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(101, by omega, by omega, _, cstr_cons(46, by omega, by omega, _, cstr_cons(71, by omega, by omega, _, cstr_cons(78, by omega, by omega, _, cstr_cons(85, by omega, by omega, _, cstr_cons(45, by omega, by omega, _, cstr_cons(115, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(97, by omega, by omega, _, cstr_cons(99, by omega, by omega, _, cstr_cons(107, by omega, by omega, [], Refl()))))))))))))))))
     }
 
     theorem file_names_starts_zero(inside, fs: List<Named>): starts_zero(file_names(inside, fs)) = true {
@@ -709,18 +718,18 @@ namespace Elf {
     }
 
     theorem parts_of_valid(code: List<u8>, inside, fs: List<Named>): all_valid(parts_of(code, inside, fs)) = true {
-        have a8: valid_align(8) = true := map_eq(valid_align, 8, 2 ^ 3, Refl()).trans(valid_align_pow(3));
-        have a64: valid_align(64) = true := map_eq(valid_align, 64, 2 ^ 6, Refl()).trans(valid_align_pow(6));
-        have a1: valid_align(1) = true := map_eq(valid_align, 1, 2 ^ 0, Refl()).trans(valid_align_pow(0));
+        have a8: valid_align(8) = true := cong_fn(valid_align, (Refl(): 8 = 2 ^ 3)).trans(valid_align_pow(3));
+        have a64: valid_align(64) = true := cong_fn(valid_align, (Refl(): 64 = 2 ^ 6)).trans(valid_align_pow(6));
+        have a1: valid_align(1) = true := cong_fn(valid_align, (Refl(): 1 = 2 ^ 0)).trans(valid_align_pow(0));
         have p1 :=
-            map_eq(Part::valid, symbol_part(inside, fs), Part::mk(1, Kind::symbols, Use::none, 3, Succ(inside.len()), 8, SYM_SIZE, Bytes::write_rows(symbol_widths, table_rows(inside, fs)), 0), Refl()).trans(valid_part_of(1, Kind::symbols, Use::none, 3, Succ(inside.len()), 8, SYM_SIZE, _, 0, a8, Refl(), Refl()));
+            cong_fn(Part::valid, (Refl(): symbol_part(inside, fs) = Part::mk(1, Kind::symbols, Use::none, 3, Succ(inside.len()), 8, SYM_SIZE, Bytes::write_rows(symbol_widths, table_rows(inside, fs)), 0))).trans(valid_part_of(1, Kind::symbols, Use::none, 3, Succ(inside.len()), 8, SYM_SIZE, _, 0, a8, Refl(), Refl()));
         have p2 :=
-            map_eq(Part::valid, code_part(code), Part::mk(9, Kind::bytes, Use::code, 0, 0, 64, 0, code, 0), Refl()).trans(valid_part_of(9, Kind::bytes, Use::code, 0, 0, 64, 0, code, 0, a64, Refl(), Refl()));
+            cong_fn(Part::valid, (Refl(): code_part(code) = Part::mk(9, Kind::bytes, Use::code, 0, 0, 64, 0, code, 0))).trans(valid_part_of(9, Kind::bytes, Use::code, 0, 0, 64, 0, code, 0, a64, Refl(), Refl()));
         have p3 := valid_part_of(15, Kind::names, Use::none, 0, 0, 1, 0, file_names(inside, fs), 0, a1, Refl(), Refl());
         have p4 := valid_part_of(23, Kind::bytes, Use::none, 0, 0, 1, 0, [], 0, a1, Refl(), Refl());
         have def_eq: parts_of(code, inside, fs) = [symbol_part(inside, fs), code_part(code), Part::mk(15, Kind::names, Use::none, 0, 0, 1, 0, file_names(inside, fs), 0), Part::mk(23, Kind::bytes, Use::none, 0, 0, 1, 0, [], 0)] :=
             Refl();
-        map_eq(all_valid, _, _, def_eq).trans(all_valid_cons(_, _, p1, all_valid_cons(_, _, p2, all_valid_cons(_, _, p3, all_valid_cons(_, _, p4, Refl())))))
+        cong_fn(all_valid, def_eq).trans(all_valid_cons(_, _, p1, all_valid_cons(_, _, p2, all_valid_cons(_, _, p3, all_valid_cons(_, _, p4, Refl())))))
     }
 
     theorem drop_nil<A>(n: ℕ): ([]: List<A>).drop(n) = [] {
@@ -740,10 +749,10 @@ namespace Elf {
     theorem drop_add<A>(a: ℕ): (b: ℕ) → (xs: List<A>) → xs.drop(a + b) = xs.drop(a).drop(b) {
         match a {
             0 =>
-                λ b xs => map_eq(λ (k: ℕ) => xs.drop(k), 0 + b, b, by omega).trans(map_eq(λ (ys: List<A>) => ys.drop(b), xs, xs.drop(0), drop_zero(xs).symm)),
+                λ b xs => cong_fn(λ (k: ℕ) => xs.drop(k), (by omega: 0 + b = b)).trans(cong_fn(λ (ys: List<A>) => ys.drop(b), drop_zero(xs).symm)),
             a + 1 with (ih) => λ b xs => {
                 have step: xs.drop(Succ(a) + b) = xs.drop(Succ(a + b)) :=
-                    map_eq(λ (k: ℕ) => xs.drop(k), Succ(a) + b, Succ(a + b), by omega);
+                    cong_fn(λ (k: ℕ) => xs.drop(k), (by omega: Succ(a) + b = Succ(a + b)));
                 step.trans(match xs {
                     [] => drop_nil(b).symm,
                     [_, ..xs] => ih(b, xs),
@@ -757,7 +766,7 @@ namespace Elf {
         h: xs.drop(k) = name ++ [0, ..rest],
         len_eq: (name ++ [0]).len() = n,
     ): xs.drop(k + n) = rest {
-        drop_add(k)(n, xs).trans(map_eq(λ (ys: List<u8>) => ys.drop(n), _, _, h.trans(append_assoc(name, [0], rest).symm)).trans(drop_front(name ++ [0], rest, n, len_eq)))
+        drop_add(k)(n, xs).trans(cong_fn(λ (ys: List<u8>) => ys.drop(n), h.trans(append_assoc(name, [0], rest).symm)).trans(drop_front(name ++ [0], rest, n, len_eq)))
     }
 
     theorem sections_read_from(
@@ -766,7 +775,7 @@ namespace Elf {
         n3: Bytes::read_cstr(names.drop(15)) = Some(strtab_name),
         n4: Bytes::read_cstr(names.drop(23)) = Some(stack_name),
     ): read_sections(names, parts_of(code, inside, fs)) = Some(object_of(code, inside, fs).sections) {
-        found(_, _, _, n1).trans(map_eq(λ (o: Option<List<Section>>) => Option::bind(o, λ sections => Some([Section::mk(symtab_name, Use::none, 8, Bytes::write_rows(symbol_widths, table_rows(inside, fs)), 0), ..sections])), _, _, found(_, _, _, n2).trans(map_eq(λ (o: Option<List<Section>>) => Option::bind(o, λ sections => Some([Section::mk(text_name, Use::code, 64, code, 0), ..sections])), _, _, found(_, _, _, n3).trans(map_eq(λ (o: Option<List<Section>>) => Option::bind(o, λ sections => Some([Section::mk(strtab_name, Use::none, 1, file_names(inside, fs), 0), ..sections])), _, _, found(_, _, _, n4)))))))
+        found(_, _, _, n1).trans(cong_fn(λ (o: Option<List<Section>>) => Option::bind(o, λ sections => Some([Section::mk(symtab_name, Use::none, 8, Bytes::write_rows(symbol_widths, table_rows(inside, fs)), 0), ..sections])), found(_, _, _, n2).trans(cong_fn(λ (o: Option<List<Section>>) => Option::bind(o, λ sections => Some([Section::mk(text_name, Use::code, 64, code, 0), ..sections])), found(_, _, _, n3).trans(cong_fn(λ (o: Option<List<Section>>) => Option::bind(o, λ sections => Some([Section::mk(strtab_name, Use::none, 1, file_names(inside, fs), 0), ..sections])), found(_, _, _, n4)))))))
     }
 
     theorem sections_read_tail(code, tail: List<u8>, inside, fs: List<Named>):
@@ -781,13 +790,13 @@ namespace Elf {
         have d4: (section_names ++ tail).drop(23) = stack_name ++ [0, ..tail] :=
             drop_cstr_next(section_names ++ tail, strtab_name, section_names_tail3 ++ tail, 15, 8, d3, Refl()).trans(append_assoc(stack_name, [0], tail));
         have n1: Bytes::read_cstr((section_names ++ tail).drop(1)) = Some(symtab_name) :=
-            map_eq(Bytes::read_cstr, _, _, d1).trans(Bytes::read_write_cstr(symtab_name, section_names_tail1 ++ tail)(symtab_is_cstr));
+            cong_fn(Bytes::read_cstr, d1).trans(Bytes::read_write_cstr(symtab_name, section_names_tail1 ++ tail)(symtab_is_cstr));
         have n2: Bytes::read_cstr((section_names ++ tail).drop(9)) = Some(text_name) :=
-            map_eq(Bytes::read_cstr, _, _, d2).trans(Bytes::read_write_cstr(text_name, section_names_tail2 ++ tail)(text_is_cstr));
+            cong_fn(Bytes::read_cstr, d2).trans(Bytes::read_write_cstr(text_name, section_names_tail2 ++ tail)(text_is_cstr));
         have n3: Bytes::read_cstr((section_names ++ tail).drop(15)) = Some(strtab_name) :=
-            map_eq(Bytes::read_cstr, _, _, d3).trans(Bytes::read_write_cstr(strtab_name, section_names_tail3 ++ tail)(strtab_is_cstr));
+            cong_fn(Bytes::read_cstr, d3).trans(Bytes::read_write_cstr(strtab_name, section_names_tail3 ++ tail)(strtab_is_cstr));
         have n4: Bytes::read_cstr((section_names ++ tail).drop(23)) = Some(stack_name) :=
-            map_eq(Bytes::read_cstr, _, _, d4).trans(Bytes::read_write_cstr(stack_name, tail)(stack_is_cstr));
+            cong_fn(Bytes::read_cstr, d4).trans(Bytes::read_write_cstr(stack_name, tail)(stack_is_cstr));
         sections_read_from(section_names ++ tail, code, inside, fs, n1, n2, n3, n4)
     }
 
@@ -799,13 +808,15 @@ namespace Elf {
     }
 
     theorem symbol_body_read(
-        shared: Bool, name: List<u8>, what: What, start, size: ℕ, parts: List<Part>, part: Part,
+        shared: Bool, name: List<u8>, what: What, k, start, size: ℕ, parts: List<Part>, part: Part,
         plain_what: what.is_plain() = true,
-        section: numbered(parts, 2) = Some(part),
+        section: numbered(parts, Succ(k)) = Some(part),
         room: Nat::le_bool(start + size, part.size()) = true,
         loaded: part.use_.is_loaded() = true,
         named_if: shared = true → non_empty(name) = true,
-    ): read_symbol_body(shared, name, what, 2, start, size, parts) = Some(Symbol::mk(name, what, 2, start, size)) {
+    ):
+        read_symbol_body(shared, name, what, Succ(k), start, size, parts) = Some(Symbol::mk(name, what, Succ(k), start, size))
+    {
         match shared generalizing (named_if) {
             false => found(_, _, _, section).trans(match what generalizing (plain_what) {
                 notype => false_elim(impossible_ft(plain_what)),
@@ -823,20 +834,20 @@ namespace Elf {
     }
 
     theorem symbol_read(
-        shared: Bool, f: Named, names, more: List<u8>, parts: List<Part>, part: Part, name: ℕ,
+        shared: Bool, k: ℕ, f: Named, names, more: List<u8>, parts: List<Part>, part: Part, name: ℕ,
         at_name: names.drop(name) = f.name ++ [0, ..more],
         plain: Bytes::is_cstr(f.name) = true,
         plain_what: f.what.is_plain() = true,
-        section: numbered(parts, 2) = Some(part),
+        section: numbered(parts, Succ(k)) = Some(part),
         room: Nat::le_bool(f.start + f.size, part.size()) = true,
         loaded: part.use_.is_loaded() = true,
         named_if: shared = true → non_empty(f.name) = true,
     ):
-        read_symbol(shared, names, parts, (name, (what_number(shared, f.what), (STV_DEFAULT, (2, (f.start, (f.size, ()))))))) = Some(symbol_of(f))
+        read_symbol(shared, names, parts, (name, (what_number(shared, f.what), (STV_DEFAULT, (Succ(k), (f.start, (f.size, ()))))))) = Some(symbol_of_in(Succ(k), f))
     {
-        have cstr_ok := map_eq(Bytes::read_cstr, _, _, at_name).trans(Bytes::read_write_cstr(f.name, more)(plain));
+        have cstr_ok := cong_fn(Bytes::read_cstr, at_name).trans(Bytes::read_write_cstr(f.name, more)(plain));
         have w_ok := what_read(shared, f.what, plain_what);
-        found(_, _, _, cstr_ok).trans(found(_, _, _, w_ok).trans(symbol_body_read(shared, f.name, f.what, f.start, f.size, parts, part, plain_what, section, room, loaded, named_if)))
+        found(_, _, _, cstr_ok).trans(found(_, _, _, w_ok).trans(symbol_body_read(shared, f.name, f.what, k, f.start, f.size, parts, part, plain_what, section, room, loaded, named_if)))
     }
 
     // From a function to the next: its name and the zero after it are now before it.
@@ -844,7 +855,7 @@ namespace Elf {
         front, name, more, names: List<u8>,
         h: names = front ++ name ++ [0, ..more],
     ): names = (front ++ name ++ [0]) ++ more {
-        Eq::trans(h, append_assoc(front, name ++ [0], more).trans(map_eq(front.append(), _, _, append_assoc(name, [0], more))))
+        Eq::trans(h, append_assoc(front, name ++ [0], more).trans(cong_fn(front.append(), append_assoc(name, [0], more))))
     }
 
     theorem one_more(n, a, b: ℕ, h: a = n + 1, g: b = n): a = Succ(b) { by omega }
@@ -857,8 +868,8 @@ namespace Elf {
 
     // `rest` are the names of others.
     theorem symbols_read(
-        shared: Bool, fs: List<Named>, names, rest: List<u8>, parts: List<Part>, part: Part,
-        section: numbered(parts, 2) = Some(part),
+        shared: Bool, k: ℕ, fs: List<Named>, names, rest: List<u8>, parts: List<Part>, part: Part,
+        section: numbered(parts, Succ(k)) = Some(part),
         loaded: part.use_.is_loaded() = true, no_zeros: part.zeros = 0,
     ):
         (front: List<u8>)
@@ -868,10 +879,10 @@ namespace Elf {
             → all_right(fs, part.content.len()) = true
             → all_plain(fs) = true
             → (shared = true → all_named(fs) = true)
-            → read_symbols(shared, names, parts, symbol_rows(shared, fs)(name)) = Some(symbols_of(fs))
+            → read_symbols(shared, names, parts, symbol_rows_in(shared, Succ(k), fs)(name)) = Some(symbols_of_in(Succ(k), fs))
     {
         have sz_eq: part.size() = part.content.len() :=
-            map_eq(λ (z: ℕ) => part.content.len() + z, _, _, no_zeros).trans(add_zero_nat(part.content.len()));
+            cong_fn(λ (z: ℕ) => part.content.len() + z, no_zeros).trans(add_zero_nat(part.content.len()));
         match fs {
             [] => λ _ _ _ _ _ _ _ => Refl(),
             [f, ..fs] with (ih) => λ front name names_are at_name right plain named => {
@@ -880,16 +891,16 @@ namespace Elf {
                 let u := both(_, _, t.fst);
                 let pl := both(_, _, plain);
                 have there: names = front ++ f.name ++ [0, ..more] :=
-                    names_are.trans(map_eq(front.append(), _, _, append_assoc(f.name, [0, ..all_names(fs)], rest)));
+                    names_are.trans(cong_fn(front.append(), append_assoc(f.name, [0, ..all_names(fs)], rest)));
                 have at_: names.drop(name) = f.name ++ [0, ..more] :=
-                    map_eq(λ (xs: List<u8>) => xs.drop(name), _, _, there).trans(drop_front(front, _, name, at_name));
+                    cong_fn(λ (xs: List<u8>) => xs.drop(name), there).trans(drop_front(front, _, name, at_name));
                 have room: Nat::le_bool(f.start + f.size, part.size()) = true :=
                     eq_subst_r(λ (n: ℕ) => Nat::le_bool(f.start + f.size, n) = true, sz_eq.symm, u.snd);
                 have head_named: shared = true → non_empty(f.name) = true := λ s => both(_, _, named(s)).fst;
                 have tail_named: shared = true → all_named(fs) = true := λ s => both(_, _, named(s)).snd;
-                have one: read_symbol(shared, names, parts, (name, (what_number(shared, f.what), (STV_DEFAULT, (2, (f.start, (f.size, ()))))))) = Some(symbol_of(f)) :=
-                    symbol_read(shared, f, names, more, parts, part, name, at_, u.fst, pl.fst, section, room, loaded, head_named);
-                have others: read_symbols(shared, names, parts, symbol_rows(shared, fs)(name + Succ(f.name.len()))) = Some(symbols_of(fs)) :=
+                have one: read_symbol(shared, names, parts, (name, (what_number(shared, f.what), (STV_DEFAULT, (Succ(k), (f.start, (f.size, ()))))))) = Some(symbol_of_in(Succ(k), f)) :=
+                    symbol_read(shared, k, f, names, more, parts, part, name, at_, u.fst, pl.fst, section, room, loaded, head_named);
+                have others: read_symbols(shared, names, parts, symbol_rows_in(shared, Succ(k), fs)(name + Succ(f.name.len()))) = Some(symbols_of_in(Succ(k), fs)) :=
                     ih(front ++ f.name ++ [0], _, name_after(front, f.name, more, names, there), name_length(front, f.name, name, at_name), t.snd, pl.snd, tail_named);
                 found(_, _, _, one).trans(found(_, _, _, others))
             },
@@ -906,7 +917,7 @@ namespace Elf {
 
     theorem whole_rows(n, size: ℕ, h: size = n * SYM_SIZE): (size / SYM_SIZE = n) × (size % SYM_SIZE = 0) {
         let u :=
-            div_mod_unique(size, SYM_SIZE, n, 0, plus_zero_right(n * SYM_SIZE).trans(h.symm), le_of_leb(1, SYM_SIZE, Refl()));
+            div_mod_unique(size, SYM_SIZE, n, 0, plus_zero_right(n * SYM_SIZE).trans(h.symm), le_of_leb(Refl()));
         (u.left, u.right)
     }
 
@@ -915,7 +926,7 @@ namespace Elf {
         h: Bytes::rows_fit(widths, rows),
         g: count = rows.len(),
     ): Bytes::read_rows(widths, count)(Bytes::write_rows(widths, rows)) = Some(rows) {
-        map_eq(λ (k: ℕ) => Bytes::read_rows(widths, k)(Bytes::write_rows(widths, rows)), _, _, g).trans(Eq::trans(map_eq(λ (xs: List<u8>) => Bytes::read_rows(widths, rows.len())(xs), _, _, append_nil(Bytes::write_rows(widths, rows))), Bytes::rows_read(widths, rows, [])(h)))
+        cong_fn(λ (k: ℕ) => Bytes::read_rows(widths, k)(Bytes::write_rows(widths, rows)), g).trans(Eq::trans(cong_fn(λ (xs: List<u8>) => Bytes::read_rows(widths, rows.len())(xs), append_nil(Bytes::write_rows(widths, rows))), Bytes::rows_read(widths, rows, [])(h)))
     }
 
     theorem before_both(a, b, c: ℕ, h: c = a + b): a <= c { by omega }
@@ -935,22 +946,22 @@ namespace Elf {
     ): read_table(parts, table) = Some((inside, symbols)) {
         have good: (Nat::eq_bool(table.row, SYM_SIZE) && Nat::eq_bool(table.content.len() % SYM_SIZE, 0)) = true :=
             by rw(row, whole);
-        have first: without_none(table.info) = Some(own.len()) := map_eq(without_none, _, _, info);
+        have first: without_none(table.info) = Some(own.len()) := cong_fn(without_none, info);
         have room: Nat::le_bool(own.len(), (own ++ others).len()) :=
-            leb_true(_, _, before_both(_, _, _, len_append(own, others)));
+            leb_true(before_both(_, _, _, len_append(own, others)));
         have own_read: read_symbols(false, names, parts, (own ++ others).take(own.len())) = Some(inside) :=
-            map_eq(read_symbols(false, names, parts), _, _, take_append_len(own, others)).trans(k);
+            cong_fn(read_symbols(false, names, parts), take_append_len(own, others)).trans(k);
         have others_read: read_symbols(true, names, parts, (own ++ others).drop(own.len())) = Some(symbols) :=
-            map_eq(read_symbols(true, names, parts), _, _, window_drop_prefix(own, others)).trans(k');
+            cong_fn(read_symbols(true, names, parts), window_drop_prefix(own, others)).trans(k');
         passed(_, _, good).trans(found(_, _, _, h).trans(found(_, _, _, g).trans(found(_, _, _, g').trans(found(_, _, _, first).trans(passed(_, _, room).trans(found(_, _, _, own_read).trans(found(_, _, _, others_read).trans(passed(_, _, differ)))))))))
     }
 
-    theorem symbol_rows_count(shared: Bool, fs: List<Named>):
-        (name: ℕ) → symbol_rows(shared, fs)(name).len() = fs.len()
+    theorem symbol_rows_in_count(shared: Bool, sec: ℕ, fs: List<Named>):
+        (name: ℕ) → symbol_rows_in(shared, sec, fs)(name).len() = fs.len()
     {
         match fs {
             [] => λ _ => Refl(),
-            [f, .._] with (ih) => λ name => map_eq(λ (k: ℕ) => Succ(k), _, _, ih(name + Succ(f.name.len()))),
+            [f, .._] with (ih) => λ name => cong_fn(λ (k: ℕ) => Succ(k), ih(name + Succ(f.name.len()))),
         }
     }
 
@@ -961,7 +972,7 @@ namespace Elf {
     ):
         read_symbols(false, file_names(inside, fs), parts_of(code, inside, fs), symbol_rows(false, inside)(39)) = Some(symbols_of(inside))
     {
-        symbols_read(false, inside, file_names(inside, fs), all_names(fs), parts_of(code, inside, fs), code_part(code), Refl(), Refl(), Refl())(section_names, 39, Refl(), Refl(), right, plain, λ bad => false_elim(impossible_ft(bad)))
+        symbols_read(false, 1, inside, file_names(inside, fs), all_names(fs), parts_of(code, inside, fs), code_part(code), Refl(), Refl(), Refl())(section_names, 39, Refl(), Refl(), right, plain, λ bad => false_elim(impossible_ft(bad)))
     }
 
     theorem shared_read(
@@ -972,8 +983,8 @@ namespace Elf {
         read_symbols(true, file_names(inside, fs), parts_of(code, inside, fs), symbol_rows(true, fs)(39 + all_names(inside).len())) = Some(symbols_of(fs))
     {
         have names: file_names(inside, fs) = (section_names ++ all_names(inside)) ++ all_names(fs) ++ [] :=
-            Eq::trans(append_assoc(section_names, all_names(inside), all_names(fs)), map_eq((section_names ++ all_names(inside)).append(), _, _, append_nil(all_names(fs))));
-        symbols_read(true, fs, file_names(inside, fs), [], parts_of(code, inside, fs), code_part(code), Refl(), Refl(), Refl())(section_names ++ all_names(inside), _, names, len_append(section_names, all_names(inside)), right, plain, λ _ => named)
+            Eq::trans(append_assoc(section_names, all_names(inside), all_names(fs)), cong_fn((section_names ++ all_names(inside)).append(), append_nil(all_names(fs))));
+        symbols_read(true, 1, fs, file_names(inside, fs), [], parts_of(code, inside, fs), code_part(code), Refl(), Refl(), Refl())(section_names ++ all_names(inside), _, names, len_append(section_names, all_names(inside)), right, plain, λ _ => named)
     }
 
     theorem object_table(
@@ -986,7 +997,7 @@ namespace Elf {
     ): read_table(parts_of(code, inside, fs), symbol_part(inside, fs)) = Some((symbols_of(inside), symbols_of(fs))) {
         let rows := table_rows(inside, fs);
         let w := whole_rows(rows.len(), Bytes::write_rows(symbol_widths, rows).len(), symbol_table_size(rows));
-        table_steps(parts_of(code, inside, fs), symbol_part(inside, fs), file_names(inside, fs), rows, symbol_rows(false, inside)(39), symbol_rows(true, fs)(39 + all_names(inside).len()), symbols_of(inside), symbols_of(fs), Refl(), map_eq(λ (k: ℕ) => Succ(k), _, _, symbol_rows_count(false, inside)(39)), w.snd, file_names_in(code, inside, fs), rows_read_all(symbol_widths, rows, _, fits, w.fst), Refl(), inside_read(code, inside, fs, right, plain), shared_read(code, inside, fs, right', plain', named), differ)
+        table_steps(parts_of(code, inside, fs), symbol_part(inside, fs), file_names(inside, fs), rows, symbol_rows(false, inside)(39), symbol_rows(true, fs)(39 + all_names(inside).len()), symbols_of(inside), symbols_of(fs), Refl(), cong_fn(λ (k: ℕ) => Succ(k), symbol_rows_in_count(false, 2, inside)(39)), w.snd, file_names_in(code, inside, fs), rows_read_all(symbol_widths, rows, _, fits, w.fst), Refl(), inside_read(code, inside, fs, right, plain), shared_read(code, inside, fs, right', plain', named), differ)
     }
 
     theorem object_steps(
@@ -1041,7 +1052,7 @@ namespace Elf {
         h: object(code, inside, fs) = Some(file),
     ): read(file) = Some(object_of(code, inside, fs)) {
         let w := when_written(_, _, _, h);
-        Eq::trans(map_eq(read, _, _, w.snd), read_whole(code, inside, fs, w.fst))
+        Eq::trans(cong_fn(read, w.snd), read_whole(code, inside, fs, w.fst))
     }
 
     // ## Multi-section relocatable objects (`.text`, `.rodata`, `.data`, `.bss`, `.rela.text`)
@@ -1085,6 +1096,7 @@ namespace Elf {
         bss_size: ℕ,
         relas: List<Rela>,
         inside: List<Named>,
+        rodata_inside: List<Named>,
         fs: List<Named>,
         externs: List<List<u8>>,
     }
@@ -1119,7 +1131,7 @@ namespace Elf {
     }
 
     fn extended_file_names(spec: ExtendedSpec) → List<u8> {
-        extended_section_names ++ all_names(spec.inside) ++ all_names(spec.fs) ++ all_extern_names(spec.externs)
+        extended_section_names ++ all_names(spec.inside) ++ all_names(spec.rodata_inside) ++ all_names(spec.fs) ++ all_extern_names(spec.externs)
     }
 
     // Local `STT_SECTION` rows for `.text` (section 2), `.rodata` (3), `.data` (4), `.bss` (5).
@@ -1154,11 +1166,12 @@ namespace Elf {
     fn extern_symbols(xs: List<List<u8>>) → List<Symbol> { xs.map(extern_symbol_of) }
 
     fn extended_own_rows(spec: ExtendedSpec) → List<Bytes::Row(symbol_widths)> {
-        section_symbol_rows ++ symbol_rows(false, spec.inside)(69)
+        section_symbol_rows ++ symbol_rows(false, spec.inside)(69) ++ symbol_rows_in(false, 3, spec.rodata_inside)(69 + all_names(spec.inside).len())
     }
 
     fn extended_shared_rows(spec: ExtendedSpec) → List<Bytes::Row(symbol_widths)> {
-        symbol_rows(true, spec.fs)(69 + all_names(spec.inside).len()) ++ extern_symbol_rows(spec.externs)((69 + all_names(spec.inside).len()) + all_names(spec.fs).len())
+        let fs_off := (69 + all_names(spec.inside).len()) + all_names(spec.rodata_inside).len();
+        symbol_rows(true, spec.fs)(fs_off) ++ extern_symbol_rows(spec.externs)(fs_off + all_names(spec.fs).len())
     }
 
     fn extended_table_rows(spec: ExtendedSpec) → List<Bytes::Row(symbol_widths)> {
@@ -1166,8 +1179,10 @@ namespace Elf {
     }
 
     fn extended_symbol_part(spec: ExtendedSpec) → Part {
-        Part::mk(1, Kind::symbols, Use::none, 7, 5 + spec.inside.len(), 8, SYM_SIZE, Bytes::write_rows(symbol_widths, extended_table_rows(spec)), 0)
+        Part::mk(1, Kind::symbols, Use::none, 7, 5 + (spec.inside.len() + spec.rodata_inside.len()), 8, SYM_SIZE, Bytes::write_rows(symbol_widths, extended_table_rows(spec)), 0)
     }
+
+    fn rodata_part(rodata: List<u8>) → Part { Part::mk(15, Kind::bytes, Use::rodata, 0, 0, 16, 0, rodata, 0) }
 
     fn extended_rela_part(spec: ExtendedSpec) → Part {
         Part::mk(34, Kind::rela, Use::none, 1, 2, 8, RELA_SIZE, Bytes::write_rows(rela_widths, rela_rows(spec.relas)), 0)
@@ -1177,7 +1192,7 @@ namespace Elf {
         [
             extended_symbol_part(spec),
             code_part(spec.code),
-            Part::mk(15, Kind::bytes, Use::rodata, 0, 0, 16, 0, spec.rodata, 0),
+            rodata_part(spec.rodata),
             Part::mk(23, Kind::bytes, Use::data, 0, 0, 8, 0, spec.data, 0),
             Part::mk(29, Kind::nobits, Use::data, 0, 0, 8, 0, [], spec.bss_size),
             extended_rela_part(spec),
@@ -1188,7 +1203,9 @@ namespace Elf {
 
     fn extended_file_of(spec: ExtendedSpec) → List<u8> { file_of(7, extended_parts_of(spec)) }
 
-    fn extended_local_symbols(spec: ExtendedSpec) → List<Symbol> { section_symbols ++ symbols_of(spec.inside) }
+    fn extended_local_symbols(spec: ExtendedSpec) → List<Symbol> {
+        section_symbols ++ symbols_of(spec.inside) ++ symbols_of_in(3, spec.rodata_inside)
+    }
 
     fn extended_global_symbols(spec: ExtendedSpec) → List<Symbol> {
         symbols_of(spec.fs) ++ extern_symbols(spec.externs)
@@ -1230,11 +1247,11 @@ namespace Elf {
     }
 
     fn extended_total_syms(spec: ExtendedSpec) → ℕ {
-        (4 + spec.inside.len()) + (spec.fs.len() + spec.externs.len())
+        (4 + (spec.inside.len() + spec.rodata_inside.len())) + (spec.fs.len() + spec.externs.len())
     }
 
     fn can_write_extended(spec: ExtendedSpec) → Bool {
-        all_right(spec.inside, spec.code.len()) && all_right(spec.fs, spec.code.len()) && all_plain(spec.inside) && all_plain(spec.fs) && all_named(spec.fs) && all_externs_ok(spec.externs) && all_differ(extended_global_symbols(spec).map(λ s => s.name)) && all_relas_ok(extended_total_syms(spec), spec.code.len(), spec.relas) && relas_disjoint(spec.relas) && Bytes::rows_fit(rela_widths, rela_rows(spec.relas)) && Bytes::rows_fit(symbol_widths, extended_table_rows(spec)) && file_fits(7, extended_parts_of(spec))
+        all_right(spec.inside, spec.code.len()) && all_right(spec.rodata_inside, spec.rodata.len()) && all_right(spec.fs, spec.code.len()) && all_plain(spec.inside) && all_plain(spec.rodata_inside) && all_plain(spec.fs) && all_named(spec.fs) && all_externs_ok(spec.externs) && all_differ(extended_global_symbols(spec).map(λ s => s.name)) && all_relas_ok(extended_total_syms(spec), spec.code.len(), spec.relas) && relas_disjoint(spec.relas) && Bytes::rows_fit(rela_widths, rela_rows(spec.relas)) && Bytes::rows_fit(symbol_widths, extended_table_rows(spec)) && file_fits(7, extended_parts_of(spec))
     }
 
     // Write a multi-section relocatable ELF64 object file with `.rodata`, `.data`, `.bss`
@@ -1246,19 +1263,19 @@ namespace Elf {
     // ## What the format says about an extended object file
 
     theorem rodata_is_cstr: Bytes::is_cstr(rodata_name) = true {
-        map_eq(Bytes::is_cstr, rodata_name, b".rodata", Refl()).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(114, by omega, by omega, _, cstr_cons(111, by omega, by omega, _, cstr_cons(100, by omega, by omega, _, cstr_cons(97, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(97, by omega, by omega, [], Refl()))))))))
+        cong_fn(Bytes::is_cstr, (Refl(): rodata_name = b".rodata")).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(114, by omega, by omega, _, cstr_cons(111, by omega, by omega, _, cstr_cons(100, by omega, by omega, _, cstr_cons(97, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(97, by omega, by omega, [], Refl()))))))))
     }
 
     theorem data_is_cstr: Bytes::is_cstr(data_name) = true {
-        map_eq(Bytes::is_cstr, data_name, b".data", Refl()).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(100, by omega, by omega, _, cstr_cons(97, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(97, by omega, by omega, [], Refl()))))))
+        cong_fn(Bytes::is_cstr, (Refl(): data_name = b".data")).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(100, by omega, by omega, _, cstr_cons(97, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(97, by omega, by omega, [], Refl()))))))
     }
 
     theorem bss_is_cstr: Bytes::is_cstr(bss_name) = true {
-        map_eq(Bytes::is_cstr, bss_name, b".bss", Refl()).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(98, by omega, by omega, _, cstr_cons(115, by omega, by omega, _, cstr_cons(115, by omega, by omega, [], Refl())))))
+        cong_fn(Bytes::is_cstr, (Refl(): bss_name = b".bss")).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(98, by omega, by omega, _, cstr_cons(115, by omega, by omega, _, cstr_cons(115, by omega, by omega, [], Refl())))))
     }
 
     theorem rela_text_is_cstr: Bytes::is_cstr(rela_text_name) = true {
-        map_eq(Bytes::is_cstr, rela_text_name, b".rela.text", Refl()).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(114, by omega, by omega, _, cstr_cons(101, by omega, by omega, _, cstr_cons(108, by omega, by omega, _, cstr_cons(97, by omega, by omega, _, cstr_cons(46, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(101, by omega, by omega, _, cstr_cons(120, by omega, by omega, _, cstr_cons(116, by omega, by omega, [], Refl())))))))))))
+        cong_fn(Bytes::is_cstr, (Refl(): rela_text_name = b".rela.text")).trans(cstr_cons(46, by omega, by omega, _, cstr_cons(114, by omega, by omega, _, cstr_cons(101, by omega, by omega, _, cstr_cons(108, by omega, by omega, _, cstr_cons(97, by omega, by omega, _, cstr_cons(46, by omega, by omega, _, cstr_cons(116, by omega, by omega, _, cstr_cons(101, by omega, by omega, _, cstr_cons(120, by omega, by omega, _, cstr_cons(116, by omega, by omega, [], Refl())))))))))))
     }
 
     theorem read_cstr_zero(rest: List<u8>): Bytes::read_cstr([BitVec::of_nat(0, n := 8), ..rest]) = Some([]) {
@@ -1276,25 +1293,26 @@ namespace Elf {
     }
 
     theorem extended_parts_valid(spec: ExtendedSpec): all_valid(extended_parts_of(spec)) = true {
-        have a8: valid_align(8) = true := map_eq(valid_align, 8, 2 ^ 3, Refl()).trans(valid_align_pow(3));
-        have a16: valid_align(16) = true := map_eq(valid_align, 16, 2 ^ 4, Refl()).trans(valid_align_pow(4));
-        have a64: valid_align(64) = true := map_eq(valid_align, 64, 2 ^ 6, Refl()).trans(valid_align_pow(6));
-        have a1: valid_align(1) = true := map_eq(valid_align, 1, 2 ^ 0, Refl()).trans(valid_align_pow(0));
+        have a8: valid_align(8) = true := cong_fn(valid_align, (Refl(): 8 = 2 ^ 3)).trans(valid_align_pow(3));
+        have a16: valid_align(16) = true := cong_fn(valid_align, (Refl(): 16 = 2 ^ 4)).trans(valid_align_pow(4));
+        have a64: valid_align(64) = true := cong_fn(valid_align, (Refl(): 64 = 2 ^ 6)).trans(valid_align_pow(6));
+        have a1: valid_align(1) = true := cong_fn(valid_align, (Refl(): 1 = 2 ^ 0)).trans(valid_align_pow(0));
         have p1 :=
-            map_eq(Part::valid, extended_symbol_part(spec), Part::mk(1, Kind::symbols, Use::none, 7, 5 + spec.inside.len(), 8, SYM_SIZE, Bytes::write_rows(symbol_widths, extended_table_rows(spec)), 0), Refl()).trans(valid_part_of(1, Kind::symbols, Use::none, 7, 5 + spec.inside.len(), 8, SYM_SIZE, _, 0, a8, Refl(), Refl()));
+            cong_fn(Part::valid, (Refl(): extended_symbol_part(spec) = Part::mk(1, Kind::symbols, Use::none, 7, 5 + (spec.inside.len() + spec.rodata_inside.len()), 8, SYM_SIZE, Bytes::write_rows(symbol_widths, extended_table_rows(spec)), 0))).trans(valid_part_of(1, Kind::symbols, Use::none, 7, 5 + (spec.inside.len() + spec.rodata_inside.len()), 8, SYM_SIZE, _, 0, a8, Refl(), Refl()));
         have p2 :=
-            map_eq(Part::valid, code_part(spec.code), Part::mk(9, Kind::bytes, Use::code, 0, 0, 64, 0, spec.code, 0), Refl()).trans(valid_part_of(9, Kind::bytes, Use::code, 0, 0, 64, 0, spec.code, 0, a64, Refl(), Refl()));
-        have p3 := valid_part_of(15, Kind::bytes, Use::rodata, 0, 0, 16, 0, spec.rodata, 0, a16, Refl(), Refl());
+            cong_fn(Part::valid, (Refl(): code_part(spec.code) = Part::mk(9, Kind::bytes, Use::code, 0, 0, 64, 0, spec.code, 0))).trans(valid_part_of(9, Kind::bytes, Use::code, 0, 0, 64, 0, spec.code, 0, a64, Refl(), Refl()));
+        have p3 :=
+            cong_fn(Part::valid, (Refl(): rodata_part(spec.rodata) = Part::mk(15, Kind::bytes, Use::rodata, 0, 0, 16, 0, spec.rodata, 0))).trans(valid_part_of(15, Kind::bytes, Use::rodata, 0, 0, 16, 0, spec.rodata, 0, a16, Refl(), Refl()));
         have p4 := valid_part_of(23, Kind::bytes, Use::data, 0, 0, 8, 0, spec.data, 0, a8, Refl(), Refl());
         have p5 := valid_part_of(29, Kind::nobits, Use::data, 0, 0, 8, 0, [], spec.bss_size, a8, Refl(), Refl());
         have p6 :=
-            map_eq(Part::valid, extended_rela_part(spec), Part::mk(34, Kind::rela, Use::none, 1, 2, 8, RELA_SIZE, Bytes::write_rows(rela_widths, rela_rows(spec.relas)), 0), Refl()).trans(valid_part_of(34, Kind::rela, Use::none, 1, 2, 8, RELA_SIZE, _, 0, a8, Refl(), Refl()));
+            cong_fn(Part::valid, (Refl(): extended_rela_part(spec) = Part::mk(34, Kind::rela, Use::none, 1, 2, 8, RELA_SIZE, Bytes::write_rows(rela_widths, rela_rows(spec.relas)), 0))).trans(valid_part_of(34, Kind::rela, Use::none, 1, 2, 8, RELA_SIZE, _, 0, a8, Refl(), Refl()));
         have p7 :=
             valid_part_of(45, Kind::names, Use::none, 0, 0, 1, 0, extended_file_names(spec), 0, a1, Refl(), Refl());
         have p8 := valid_part_of(53, Kind::bytes, Use::none, 0, 0, 1, 0, [], 0, a1, Refl(), Refl());
-        have def_eq: extended_parts_of(spec) = [extended_symbol_part(spec), code_part(spec.code), Part::mk(15, Kind::bytes, Use::rodata, 0, 0, 16, 0, spec.rodata, 0), Part::mk(23, Kind::bytes, Use::data, 0, 0, 8, 0, spec.data, 0), Part::mk(29, Kind::nobits, Use::data, 0, 0, 8, 0, [], spec.bss_size), extended_rela_part(spec), Part::mk(45, Kind::names, Use::none, 0, 0, 1, 0, extended_file_names(spec), 0), Part::mk(53, Kind::bytes, Use::none, 0, 0, 1, 0, [], 0)] :=
+        have def_eq: extended_parts_of(spec) = [extended_symbol_part(spec), code_part(spec.code), rodata_part(spec.rodata), Part::mk(23, Kind::bytes, Use::data, 0, 0, 8, 0, spec.data, 0), Part::mk(29, Kind::nobits, Use::data, 0, 0, 8, 0, [], spec.bss_size), extended_rela_part(spec), Part::mk(45, Kind::names, Use::none, 0, 0, 1, 0, extended_file_names(spec), 0), Part::mk(53, Kind::bytes, Use::none, 0, 0, 1, 0, [], 0)] :=
             Refl();
-        map_eq(all_valid, _, _, def_eq).trans(all_valid_cons(_, _, p1, all_valid_cons(_, _, p2, all_valid_cons(_, _, p3, all_valid_cons(_, _, p4, all_valid_cons(_, _, p5, all_valid_cons(_, _, p6, all_valid_cons(_, _, p7, all_valid_cons(_, _, p8, Refl())))))))))
+        cong_fn(all_valid, def_eq).trans(all_valid_cons(_, _, p1, all_valid_cons(_, _, p2, all_valid_cons(_, _, p3, all_valid_cons(_, _, p4, all_valid_cons(_, _, p5, all_valid_cons(_, _, p6, all_valid_cons(_, _, p7, all_valid_cons(_, _, p8, Refl())))))))))
     }
 
     theorem extended_sections_read_from(
@@ -1316,9 +1334,9 @@ namespace Elf {
             found(_, _, _, n5).trans(found(_, _, _, r6));
         have r4: read_sections(names, [Part::mk(23, Kind::bytes, Use::data, 0, 0, 8, 0, spec.data, 0), Part::mk(29, Kind::nobits, Use::data, 0, 0, 8, 0, [], spec.bss_size), extended_rela_part(spec), Part::mk(45, Kind::names, Use::none, 0, 0, 1, 0, extended_file_names(spec), 0), Part::mk(53, Kind::bytes, Use::none, 0, 0, 1, 0, [], 0)]) = Some([Section::mk(data_name, Use::data, 8, spec.data, 0), Section::mk(bss_name, Use::data, 8, [], spec.bss_size), Section::mk(rela_text_name, Use::none, 8, Bytes::write_rows(rela_widths, rela_rows(spec.relas)), 0), Section::mk(strtab_name, Use::none, 1, extended_file_names(spec), 0), Section::mk(stack_name, Use::none, 1, [], 0)]) :=
             found(_, _, _, n4).trans(found(_, _, _, r5));
-        have r3: read_sections(names, [Part::mk(15, Kind::bytes, Use::rodata, 0, 0, 16, 0, spec.rodata, 0), Part::mk(23, Kind::bytes, Use::data, 0, 0, 8, 0, spec.data, 0), Part::mk(29, Kind::nobits, Use::data, 0, 0, 8, 0, [], spec.bss_size), extended_rela_part(spec), Part::mk(45, Kind::names, Use::none, 0, 0, 1, 0, extended_file_names(spec), 0), Part::mk(53, Kind::bytes, Use::none, 0, 0, 1, 0, [], 0)]) = Some([Section::mk(rodata_name, Use::rodata, 16, spec.rodata, 0), Section::mk(data_name, Use::data, 8, spec.data, 0), Section::mk(bss_name, Use::data, 8, [], spec.bss_size), Section::mk(rela_text_name, Use::none, 8, Bytes::write_rows(rela_widths, rela_rows(spec.relas)), 0), Section::mk(strtab_name, Use::none, 1, extended_file_names(spec), 0), Section::mk(stack_name, Use::none, 1, [], 0)]) :=
+        have r3: read_sections(names, [rodata_part(spec.rodata), Part::mk(23, Kind::bytes, Use::data, 0, 0, 8, 0, spec.data, 0), Part::mk(29, Kind::nobits, Use::data, 0, 0, 8, 0, [], spec.bss_size), extended_rela_part(spec), Part::mk(45, Kind::names, Use::none, 0, 0, 1, 0, extended_file_names(spec), 0), Part::mk(53, Kind::bytes, Use::none, 0, 0, 1, 0, [], 0)]) = Some([Section::mk(rodata_name, Use::rodata, 16, spec.rodata, 0), Section::mk(data_name, Use::data, 8, spec.data, 0), Section::mk(bss_name, Use::data, 8, [], spec.bss_size), Section::mk(rela_text_name, Use::none, 8, Bytes::write_rows(rela_widths, rela_rows(spec.relas)), 0), Section::mk(strtab_name, Use::none, 1, extended_file_names(spec), 0), Section::mk(stack_name, Use::none, 1, [], 0)]) :=
             found(_, _, _, n3).trans(found(_, _, _, r4));
-        have r2: read_sections(names, [code_part(spec.code), Part::mk(15, Kind::bytes, Use::rodata, 0, 0, 16, 0, spec.rodata, 0), Part::mk(23, Kind::bytes, Use::data, 0, 0, 8, 0, spec.data, 0), Part::mk(29, Kind::nobits, Use::data, 0, 0, 8, 0, [], spec.bss_size), extended_rela_part(spec), Part::mk(45, Kind::names, Use::none, 0, 0, 1, 0, extended_file_names(spec), 0), Part::mk(53, Kind::bytes, Use::none, 0, 0, 1, 0, [], 0)]) = Some([Section::mk(text_name, Use::code, 64, spec.code, 0), Section::mk(rodata_name, Use::rodata, 16, spec.rodata, 0), Section::mk(data_name, Use::data, 8, spec.data, 0), Section::mk(bss_name, Use::data, 8, [], spec.bss_size), Section::mk(rela_text_name, Use::none, 8, Bytes::write_rows(rela_widths, rela_rows(spec.relas)), 0), Section::mk(strtab_name, Use::none, 1, extended_file_names(spec), 0), Section::mk(stack_name, Use::none, 1, [], 0)]) :=
+        have r2: read_sections(names, [code_part(spec.code), rodata_part(spec.rodata), Part::mk(23, Kind::bytes, Use::data, 0, 0, 8, 0, spec.data, 0), Part::mk(29, Kind::nobits, Use::data, 0, 0, 8, 0, [], spec.bss_size), extended_rela_part(spec), Part::mk(45, Kind::names, Use::none, 0, 0, 1, 0, extended_file_names(spec), 0), Part::mk(53, Kind::bytes, Use::none, 0, 0, 1, 0, [], 0)]) = Some([Section::mk(text_name, Use::code, 64, spec.code, 0), Section::mk(rodata_name, Use::rodata, 16, spec.rodata, 0), Section::mk(data_name, Use::data, 8, spec.data, 0), Section::mk(bss_name, Use::data, 8, [], spec.bss_size), Section::mk(rela_text_name, Use::none, 8, Bytes::write_rows(rela_widths, rela_rows(spec.relas)), 0), Section::mk(strtab_name, Use::none, 1, extended_file_names(spec), 0), Section::mk(stack_name, Use::none, 1, [], 0)]) :=
             found(_, _, _, n2).trans(found(_, _, _, r3));
         found(_, _, _, n1).trans(found(_, _, _, r2))
     }
@@ -1343,29 +1361,30 @@ namespace Elf {
         have d8: (extended_section_names ++ tail).drop(53) = stack_name ++ [0, ..tail] :=
             drop_cstr_next(extended_section_names ++ tail, strtab_name, ext_names_tail7 ++ tail, 45, 8, d7, Refl()).trans(append_assoc(stack_name, [0], tail));
         have n1 :=
-            map_eq(Bytes::read_cstr, _, _, d1).trans(Bytes::read_write_cstr(symtab_name, ext_names_tail1 ++ tail)(symtab_is_cstr));
+            cong_fn(Bytes::read_cstr, d1).trans(Bytes::read_write_cstr(symtab_name, ext_names_tail1 ++ tail)(symtab_is_cstr));
         have n2 :=
-            map_eq(Bytes::read_cstr, _, _, d2).trans(Bytes::read_write_cstr(text_name, ext_names_tail2 ++ tail)(text_is_cstr));
+            cong_fn(Bytes::read_cstr, d2).trans(Bytes::read_write_cstr(text_name, ext_names_tail2 ++ tail)(text_is_cstr));
         have n3 :=
-            map_eq(Bytes::read_cstr, _, _, d3).trans(Bytes::read_write_cstr(rodata_name, ext_names_tail3 ++ tail)(rodata_is_cstr));
+            cong_fn(Bytes::read_cstr, d3).trans(Bytes::read_write_cstr(rodata_name, ext_names_tail3 ++ tail)(rodata_is_cstr));
         have n4 :=
-            map_eq(Bytes::read_cstr, _, _, d4).trans(Bytes::read_write_cstr(data_name, ext_names_tail4 ++ tail)(data_is_cstr));
+            cong_fn(Bytes::read_cstr, d4).trans(Bytes::read_write_cstr(data_name, ext_names_tail4 ++ tail)(data_is_cstr));
         have n5 :=
-            map_eq(Bytes::read_cstr, _, _, d5).trans(Bytes::read_write_cstr(bss_name, ext_names_tail5 ++ tail)(bss_is_cstr));
+            cong_fn(Bytes::read_cstr, d5).trans(Bytes::read_write_cstr(bss_name, ext_names_tail5 ++ tail)(bss_is_cstr));
         have n6 :=
-            map_eq(Bytes::read_cstr, _, _, d6).trans(Bytes::read_write_cstr(rela_text_name, ext_names_tail6 ++ tail)(rela_text_is_cstr));
+            cong_fn(Bytes::read_cstr, d6).trans(Bytes::read_write_cstr(rela_text_name, ext_names_tail6 ++ tail)(rela_text_is_cstr));
         have n7 :=
-            map_eq(Bytes::read_cstr, _, _, d7).trans(Bytes::read_write_cstr(strtab_name, ext_names_tail7 ++ tail)(strtab_is_cstr));
-        have n8 := map_eq(Bytes::read_cstr, _, _, d8).trans(Bytes::read_write_cstr(stack_name, tail)(stack_is_cstr));
+            cong_fn(Bytes::read_cstr, d7).trans(Bytes::read_write_cstr(strtab_name, ext_names_tail7 ++ tail)(strtab_is_cstr));
+        have n8 := cong_fn(Bytes::read_cstr, d8).trans(Bytes::read_write_cstr(stack_name, tail)(stack_is_cstr));
         extended_sections_read_from(extended_section_names ++ tail, spec, n1, n2, n3, n4, n5, n6, n7, n8)
     }
 
     theorem extended_sections_read(spec: ExtendedSpec):
         read_sections(extended_file_names(spec), extended_parts_of(spec)) = Some(extended_sections_of(spec))
     {
-        have def_eq: extended_file_names(spec) = extended_section_names ++ (all_names(spec.inside) ++ (all_names(spec.fs) ++ all_extern_names(spec.externs))) :=
-            Refl();
-        cong_args(read_sections, def_eq, Refl()).trans(extended_sections_read_tail(all_names(spec.inside) ++ (all_names(spec.fs) ++ all_extern_names(spec.externs)), spec))
+        let tail :=
+            all_names(spec.inside) ++ (all_names(spec.rodata_inside) ++ (all_names(spec.fs) ++ all_extern_names(spec.externs)));
+        have def_eq: extended_file_names(spec) = extended_section_names ++ tail := Refl();
+        cong_args(read_sections, def_eq, Refl()).trans(extended_sections_read_tail(tail, spec))
     }
 
     theorem bind_some_inv<A, B>(
@@ -1402,7 +1421,7 @@ namespace Elf {
         read_symbols(false, extended_file_names(spec), extended_parts_of(spec), section_symbol_rows) = Some(section_symbols)
     {
         have z: Bytes::read_cstr(extended_file_names(spec).drop(0)) = Some([]) :=
-            read_cstr_zero(ext_names_tail0 ++ all_names(spec.inside) ++ all_names(spec.fs) ++ all_extern_names(spec.externs));
+            read_cstr_zero(ext_names_tail0 ++ all_names(spec.inside) ++ all_names(spec.rodata_inside) ++ all_names(spec.fs) ++ all_extern_names(spec.externs));
         have s5: read_symbol(false, extended_file_names(spec), extended_parts_of(spec), (0, (st_info(STB_LOCAL, STT_SECTION), (STV_DEFAULT, (5, (0, (0, ()))))))) = Some(Symbol::mk([], What::section, 5, 0, 0)) :=
             found(_, _, _, z);
         have s4: read_symbol(false, extended_file_names(spec), extended_parts_of(spec), (0, (st_info(STB_LOCAL, STT_SECTION), (STV_DEFAULT, (4, (0, (0, ()))))))) = Some(Symbol::mk([], What::section, 4, 0, 0)) :=
@@ -1421,7 +1440,7 @@ namespace Elf {
     ):
         read_symbol(true, names, parts, (name, (st_info(STB_GLOBAL, STT_NOTYPE), (STV_DEFAULT, (SHN_UNDEF, (0, (0, ()))))))) = Some(extern_symbol_of(x))
     {
-        have cstr_ok := map_eq(Bytes::read_cstr, _, _, at_name).trans(Bytes::read_write_cstr(x, more)(plain));
+        have cstr_ok := cong_fn(Bytes::read_cstr, at_name).trans(Bytes::read_write_cstr(x, more)(plain));
         found(_, _, _, cstr_ok).trans(passed(_, _, ne))
     }
 
@@ -1440,9 +1459,9 @@ namespace Elf {
                 let t := both(_, _, ok);
                 let u := both(_, _, t.fst);
                 have there: names = front ++ x ++ [0, ..more] :=
-                    names_are.trans(map_eq(front.append(), _, _, append_assoc(x, [0, ..all_extern_names(xs)], rest)));
+                    names_are.trans(cong_fn(front.append(), append_assoc(x, [0, ..all_extern_names(xs)], rest)));
                 have at_: names.drop(name) = x ++ [0, ..more] :=
-                    map_eq(λ (bs: List<u8>) => bs.drop(name), _, _, there).trans(drop_front(front, _, name, at_name));
+                    cong_fn(λ (bs: List<u8>) => bs.drop(name), there).trans(drop_front(front, _, name, at_name));
                 have one := extern_symbol_read(x, names, more, parts, name, at_, u.fst, u.snd);
                 have others :=
                     ih(front ++ x ++ [0], _, name_after(front, x, more, names, there), name_length(front, x, name, at_name), t.snd);
@@ -1454,12 +1473,21 @@ namespace Elf {
     theorem extended_inside_read(
         spec: ExtendedSpec,
         right: all_right(spec.inside, spec.code.len()), plain: all_plain(spec.inside),
+        right_ro: all_right(spec.rodata_inside, spec.rodata.len()), plain_ro: all_plain(spec.rodata_inside),
     ):
         read_symbols(false, extended_file_names(spec), extended_parts_of(spec), extended_own_rows(spec)) = Some(extended_local_symbols(spec))
     {
-        have tail: read_symbols(false, extended_file_names(spec), extended_parts_of(spec), symbol_rows(false, spec.inside)(69)) = Some(symbols_of(spec.inside)) :=
-            symbols_read(false, spec.inside, extended_file_names(spec), all_names(spec.fs) ++ all_extern_names(spec.externs), extended_parts_of(spec), code_part(spec.code), Refl(), Refl(), Refl())(extended_section_names, 69, Refl(), Refl(), right, plain, λ bad => false_elim(impossible_ft(bad)));
-        read_symbols_append(false, extended_file_names(spec), extended_parts_of(spec), section_symbol_rows, symbol_rows(false, spec.inside)(69))(section_symbols, symbols_of(spec.inside), section_symbols_read(spec), tail)
+        let p1 := extended_section_names ++ all_names(spec.inside);
+        let tail_after_ro := all_names(spec.fs) ++ all_extern_names(spec.externs);
+        have text_tail: read_symbols(false, extended_file_names(spec), extended_parts_of(spec), symbol_rows(false, spec.inside)(69)) = Some(symbols_of(spec.inside)) :=
+            symbols_read(false, 1, spec.inside, extended_file_names(spec), all_names(spec.rodata_inside) ++ tail_after_ro, extended_parts_of(spec), code_part(spec.code), Refl(), Refl(), Refl())(extended_section_names, 69, Refl(), Refl(), right, plain, λ bad => false_elim(impossible_ft(bad)));
+        have names1: extended_file_names(spec) = p1 ++ all_names(spec.rodata_inside) ++ tail_after_ro :=
+            append_assoc(extended_section_names, all_names(spec.inside), all_names(spec.rodata_inside) ++ tail_after_ro).symm;
+        have ro_tail: read_symbols(false, extended_file_names(spec), extended_parts_of(spec), symbol_rows_in(false, 3, spec.rodata_inside)(69 + all_names(spec.inside).len())) = Some(symbols_of_in(3, spec.rodata_inside)) :=
+            symbols_read(false, 2, spec.rodata_inside, extended_file_names(spec), tail_after_ro, extended_parts_of(spec), rodata_part(spec.rodata), Refl(), Refl(), Refl())(p1, _, names1, len_append(extended_section_names, all_names(spec.inside)), right_ro, plain_ro, λ bad => false_elim(impossible_ft(bad)));
+        have both_tail :=
+            read_symbols_append(false, extended_file_names(spec), extended_parts_of(spec), symbol_rows(false, spec.inside)(69), symbol_rows_in(false, 3, spec.rodata_inside)(69 + all_names(spec.inside).len()))(symbols_of(spec.inside), symbols_of_in(3, spec.rodata_inside), text_tail, ro_tail);
+        read_symbols_append(false, extended_file_names(spec), extended_parts_of(spec), section_symbol_rows, symbol_rows(false, spec.inside)(69) ++ symbol_rows_in(false, 3, spec.rodata_inside)(69 + all_names(spec.inside).len()))(section_symbols, symbols_of(spec.inside) ++ symbols_of_in(3, spec.rodata_inside), section_symbols_read(spec), both_tail)
     }
 
     theorem extended_shared_read(
@@ -1470,28 +1498,39 @@ namespace Elf {
         read_symbols(true, extended_file_names(spec), extended_parts_of(spec), extended_shared_rows(spec)) = Some(extended_global_symbols(spec))
     {
         let p1 := extended_section_names ++ all_names(spec.inside);
-        let p2 := p1 ++ all_names(spec.fs);
-        have names1: extended_file_names(spec) = p1 ++ all_names(spec.fs) ++ all_extern_names(spec.externs) :=
-            append_assoc(extended_section_names, all_names(spec.inside), all_names(spec.fs) ++ all_extern_names(spec.externs)).symm;
-        have fs_read: read_symbols(true, extended_file_names(spec), extended_parts_of(spec), symbol_rows(true, spec.fs)(69 + all_names(spec.inside).len())) = Some(symbols_of(spec.fs)) :=
-            symbols_read(true, spec.fs, extended_file_names(spec), all_extern_names(spec.externs), extended_parts_of(spec), code_part(spec.code), Refl(), Refl(), Refl())(p1, _, names1, len_append(extended_section_names, all_names(spec.inside)), right, plain, λ _ => named);
-        have names2: extended_file_names(spec) = p2 ++ all_extern_names(spec.externs) ++ [] :=
-            names1.trans(append_assoc(p1, all_names(spec.fs), all_extern_names(spec.externs)).symm.trans(map_eq(p2.append(), _, _, append_nil(all_extern_names(spec.externs)).symm)));
-        have p2_len: p2.len() = (69 + all_names(spec.inside).len()) + all_names(spec.fs).len() :=
-            len_append(p1, all_names(spec.fs)).trans(sums(_, _, _, _, len_append(extended_section_names, all_names(spec.inside)), Refl()));
-        have ext_read: read_symbols(true, extended_file_names(spec), extended_parts_of(spec), extern_symbol_rows(spec.externs)((69 + all_names(spec.inside).len()) + all_names(spec.fs).len())) = Some(extern_symbols(spec.externs)) :=
-            externs_read(spec.externs, extended_file_names(spec), [], extended_parts_of(spec))(p2, _, names2, p2_len, exts);
-        read_symbols_append(true, extended_file_names(spec), extended_parts_of(spec), symbol_rows(true, spec.fs)(69 + all_names(spec.inside).len()), extern_symbol_rows(spec.externs)((69 + all_names(spec.inside).len()) + all_names(spec.fs).len()))(symbols_of(spec.fs), extern_symbols(spec.externs), fs_read, ext_read)
+        let p2 := p1 ++ all_names(spec.rodata_inside);
+        let p3 := p2 ++ all_names(spec.fs);
+        let fs_off := (69 + all_names(spec.inside).len()) + all_names(spec.rodata_inside).len();
+        have names1: extended_file_names(spec) = p1 ++ all_names(spec.rodata_inside) ++ (all_names(spec.fs) ++ all_extern_names(spec.externs)) :=
+            append_assoc(extended_section_names, all_names(spec.inside), all_names(spec.rodata_inside) ++ all_names(spec.fs) ++ all_extern_names(spec.externs)).symm;
+        have names2: extended_file_names(spec) = p2 ++ all_names(spec.fs) ++ all_extern_names(spec.externs) :=
+            names1.trans(append_assoc(p1, all_names(spec.rodata_inside), all_names(spec.fs) ++ all_extern_names(spec.externs)).symm);
+        have p2_len: p2.len() = fs_off :=
+            len_append(p1, all_names(spec.rodata_inside)).trans(sums(_, _, _, _, len_append(extended_section_names, all_names(spec.inside)), Refl()));
+        have fs_read: read_symbols(true, extended_file_names(spec), extended_parts_of(spec), symbol_rows(true, spec.fs)(fs_off)) = Some(symbols_of(spec.fs)) :=
+            symbols_read(true, 1, spec.fs, extended_file_names(spec), all_extern_names(spec.externs), extended_parts_of(spec), code_part(spec.code), Refl(), Refl(), Refl())(p2, _, names2, p2_len, right, plain, λ _ => named);
+        have names3: extended_file_names(spec) = p3 ++ all_extern_names(spec.externs) ++ [] :=
+            names2.trans(append_assoc(p2, all_names(spec.fs), all_extern_names(spec.externs)).symm.trans(cong_fn(p3.append(), append_nil(all_extern_names(spec.externs)).symm)));
+        have p3_len: p3.len() = fs_off + all_names(spec.fs).len() :=
+            len_append(p2, all_names(spec.fs)).trans(sums(_, _, _, _, p2_len, Refl()));
+        have ext_read: read_symbols(true, extended_file_names(spec), extended_parts_of(spec), extern_symbol_rows(spec.externs)(fs_off + all_names(spec.fs).len())) = Some(extern_symbols(spec.externs)) :=
+            externs_read(spec.externs, extended_file_names(spec), [], extended_parts_of(spec))(p3, _, names3, p3_len, exts);
+        read_symbols_append(true, extended_file_names(spec), extended_parts_of(spec), symbol_rows(true, spec.fs)(fs_off), extern_symbol_rows(spec.externs)(fs_off + all_names(spec.fs).len()))(symbols_of(spec.fs), extern_symbols(spec.externs), fs_read, ext_read)
     }
 
-    theorem extended_own_count(spec: ExtendedSpec): extended_own_rows(spec).len() = 4 + spec.inside.len() {
-        len_append(section_symbol_rows, symbol_rows(false, spec.inside)(69)).trans(sums(_, _, _, _, Refl(), symbol_rows_count(false, spec.inside)(69)))
+    theorem extended_own_count(spec: ExtendedSpec):
+        extended_own_rows(spec).len() = 4 + (spec.inside.len() + spec.rodata_inside.len())
+    {
+        have tail_len: (symbol_rows(false, spec.inside)(69) ++ symbol_rows_in(false, 3, spec.rodata_inside)(69 + all_names(spec.inside).len())).len() = spec.inside.len() + spec.rodata_inside.len() :=
+            len_append(symbol_rows(false, spec.inside)(69), symbol_rows_in(false, 3, spec.rodata_inside)(69 + all_names(spec.inside).len())).trans(sums(_, _, _, _, symbol_rows_in_count(false, 2, spec.inside)(69), symbol_rows_in_count(false, 3, spec.rodata_inside)(69 + all_names(spec.inside).len())));
+        len_append(section_symbol_rows, symbol_rows(false, spec.inside)(69) ++ symbol_rows_in(false, 3, spec.rodata_inside)(69 + all_names(spec.inside).len())).trans(sums(_, _, _, _, Refl(), tail_len))
     }
 
     theorem extended_object_table(
         spec: ExtendedSpec,
-        right: all_right(spec.inside, spec.code.len()), right': all_right(spec.fs, spec.code.len()),
-        plain: all_plain(spec.inside), plain': all_plain(spec.fs), named: all_named(spec.fs),
+        right: all_right(spec.inside, spec.code.len()), right_ro: all_right(spec.rodata_inside, spec.rodata.len()),
+        right': all_right(spec.fs, spec.code.len()), plain: all_plain(spec.inside),
+        plain_ro: all_plain(spec.rodata_inside), plain': all_plain(spec.fs), named: all_named(spec.fs),
         exts: all_externs_ok(spec.externs), fits: Bytes::rows_fit(symbol_widths, extended_table_rows(spec)),
         differ: all_differ(extended_global_symbols(spec).map(λ s => s.name)),
     ):
@@ -1499,9 +1538,9 @@ namespace Elf {
     {
         let rows := extended_table_rows(spec);
         let w := whole_rows(rows.len(), Bytes::write_rows(symbol_widths, rows).len(), symbol_table_size(rows));
-        have info_eq: 5 + spec.inside.len() = Succ(extended_own_rows(spec).len()) :=
-            map_eq(λ (k: ℕ) => Succ(k), _, _, extended_own_count(spec).symm);
-        table_steps(extended_parts_of(spec), extended_symbol_part(spec), extended_file_names(spec), rows, extended_own_rows(spec), extended_shared_rows(spec), extended_local_symbols(spec), extended_global_symbols(spec), Refl(), info_eq, w.snd, extended_file_names_in(spec), rows_read_all(symbol_widths, rows, _, fits, w.fst), Refl(), extended_inside_read(spec, right, plain), extended_shared_read(spec, right', plain', named, exts), differ)
+        have info_eq: 5 + (spec.inside.len() + spec.rodata_inside.len()) = Succ(extended_own_rows(spec).len()) :=
+            cong_fn(λ (k: ℕ) => Succ(k), extended_own_count(spec).symm);
+        table_steps(extended_parts_of(spec), extended_symbol_part(spec), extended_file_names(spec), rows, extended_own_rows(spec), extended_shared_rows(spec), extended_local_symbols(spec), extended_global_symbols(spec), Refl(), info_eq, w.snd, extended_file_names_in(spec), rows_read_all(symbol_widths, rows, _, fits, w.fst), Refl(), extended_inside_read(spec, right, plain, right_ro, plain_ro), extended_shared_read(spec, right', plain', named, exts), differ)
     }
 
     theorem rela_table_size(rows: List<Bytes::Row(rela_widths)>):
@@ -1512,7 +1551,7 @@ namespace Elf {
 
     theorem whole_rela_rows(n, size: ℕ, h: size = n * RELA_SIZE): (size / RELA_SIZE = n) × (size % RELA_SIZE = 0) {
         let u :=
-            div_mod_unique(size, RELA_SIZE, n, 0, plus_zero_right(n * RELA_SIZE).trans(h.symm), le_of_leb(1, RELA_SIZE, Refl()));
+            div_mod_unique(size, RELA_SIZE, n, 0, plus_zero_right(n * RELA_SIZE).trans(h.symm), le_of_leb(Refl()));
         (u.left, u.right)
     }
 
@@ -1534,10 +1573,12 @@ namespace Elf {
     theorem extended_total_syms_eq(spec: ExtendedSpec):
         extended_local_symbols(spec).len() + extended_global_symbols(spec).len() = extended_total_syms(spec)
     {
-        have l1: extended_local_symbols(spec).len() = 4 + spec.inside.len() :=
-            len_append(section_symbols, symbols_of(spec.inside)).trans(sums(_, _, _, _, Refl(), len_map(spec.inside, symbol_of)));
+        have l_in: (symbols_of(spec.inside) ++ symbols_of_in(3, spec.rodata_inside)).len() = spec.inside.len() + spec.rodata_inside.len() :=
+            len_append(symbols_of(spec.inside), symbols_of_in(3, spec.rodata_inside)).trans(sums(_, _, _, _, len_map(spec.inside, symbol_of_in(2)), len_map(spec.rodata_inside, symbol_of_in(3))));
+        have l1: extended_local_symbols(spec).len() = 4 + (spec.inside.len() + spec.rodata_inside.len()) :=
+            len_append(section_symbols, symbols_of(spec.inside) ++ symbols_of_in(3, spec.rodata_inside)).trans(sums(_, _, _, _, Refl(), l_in));
         have l2: extended_global_symbols(spec).len() = spec.fs.len() + spec.externs.len() :=
-            len_append(symbols_of(spec.fs), extern_symbols(spec.externs)).trans(sums(_, _, _, _, len_map(spec.fs, symbol_of), len_map(spec.externs, extern_symbol_of)));
+            len_append(symbols_of(spec.fs), extern_symbols(spec.externs)).trans(sums(_, _, _, _, len_map(spec.fs, symbol_of_in(2)), len_map(spec.externs, extern_symbol_of)));
         sums(_, _, _, _, l1, l2)
     }
 
@@ -1564,8 +1605,10 @@ namespace Elf {
 
     struct CanWriteExtended(spec: ExtendedSpec) {
         own: all_right(spec.inside, spec.code.len()),
+        own_ro: all_right(spec.rodata_inside, spec.rodata.len()),
         shared: all_right(spec.fs, spec.code.len()),
         plain_own: all_plain(spec.inside),
+        plain_ro: all_plain(spec.rodata_inside),
         plain_shared: all_plain(spec.fs),
         named: all_named(spec.fs),
         exts: all_externs_ok(spec.externs),
@@ -1587,9 +1630,11 @@ namespace Elf {
         let (a7, exts) := both(_, _, a6);
         let (a8, named) := both(_, _, a7);
         let (a9, plain_shared) := both(_, _, a8);
-        let (a10, plain_own) := both(_, _, a9);
-        let (own, shared) := both(_, _, a10);
-        CanWriteExtended::mk(own, shared, plain_own, plain_shared, named, exts, differ, relas_ok, relas_disjoint, rela_rows, sym_rows, file)
+        let (a10, plain_ro) := both(_, _, a9);
+        let (a11, plain_own) := both(_, _, a10);
+        let (a12, shared) := both(_, _, a11);
+        let (own, own_ro) := both(_, _, a12);
+        CanWriteExtended::mk(own, own_ro, shared, plain_own, plain_ro, plain_shared, named, exts, differ, relas_ok, relas_disjoint, rela_rows, sym_rows, file)
     }
 
     theorem extended_only_symtab(spec: ExtendedSpec):
@@ -1600,31 +1645,22 @@ namespace Elf {
 
     theorem extended_read_object(
         spec: ExtendedSpec,
-        own: all_right(spec.inside, spec.code.len()), shared: all_right(spec.fs, spec.code.len()),
-        plain_own: all_plain(spec.inside), plain_shared: all_plain(spec.fs), named: all_named(spec.fs),
+        own: all_right(spec.inside, spec.code.len()), own_ro: all_right(spec.rodata_inside, spec.rodata.len()),
+        shared: all_right(spec.fs, spec.code.len()), plain_own: all_plain(spec.inside),
+        plain_ro: all_plain(spec.rodata_inside), plain_shared: all_plain(spec.fs), named: all_named(spec.fs),
         exts: all_externs_ok(spec.externs), differ: all_differ(extended_global_symbols(spec).map(λ s => s.name)),
         relas_ok: all_relas_ok(extended_total_syms(spec), spec.code.len(), spec.relas),
         relas_disjoint: relas_disjoint(spec.relas), rela_rows: Bytes::rows_fit(rela_widths, rela_rows(spec.relas)),
         sym_rows: Bytes::rows_fit(symbol_widths, extended_table_rows(spec)),
     ): read_object(7, extended_parts_of(spec)) = Some(extended_object_of(spec)) {
-        object_steps(7, extended_parts_of(spec), extended_file_names(spec), 1, extended_symbol_part(spec), extended_sections_of(spec), extended_local_symbols(spec), extended_global_symbols(spec), [RelaSection::mk(2, spec.relas)], extended_file_names_in(spec), extended_sections_read(spec), extended_only_symtab(spec), extended_object_table(spec, own, shared, plain_own, plain_shared, named, exts, sym_rows, differ), extended_rela_read(spec, relas_ok, relas_disjoint, rela_rows), Refl())
+        object_steps(7, extended_parts_of(spec), extended_file_names(spec), 1, extended_symbol_part(spec), extended_sections_of(spec), extended_local_symbols(spec), extended_global_symbols(spec), [RelaSection::mk(2, spec.relas)], extended_file_names_in(spec), extended_sections_read(spec), extended_only_symtab(spec), extended_object_table(spec, own, own_ro, shared, plain_own, plain_ro, plain_shared, named, exts, sym_rows, differ), extended_rela_read(spec, relas_ok, relas_disjoint, rela_rows), Refl())
     }
 
     theorem read_whole_extended(spec: ExtendedSpec, h: can_write_extended(spec)):
         read(file_of(7, extended_parts_of(spec))) = Some(extended_object_of(spec))
     {
-        let (a1, file) := both(_, _, h);
-        let (a2, sym_rows) := both(_, _, a1);
-        let (a3, rela_rows) := both(_, _, a2);
-        let (a4, relas_disjoint) := both(_, _, a3);
-        let (a5, relas_ok) := both(_, _, a4);
-        let (a6, differ) := both(_, _, a5);
-        let (a7, exts) := both(_, _, a6);
-        let (a8, named) := both(_, _, a7);
-        let (a9, plain_shared) := both(_, _, a8);
-        let (a10, plain_own) := both(_, _, a9);
-        let (own, shared) := both(_, _, a10);
-        file_read(7, extended_parts_of(spec), file, extended_parts_valid(spec)).trans(extended_read_object(spec, own, shared, plain_own, plain_shared, named, exts, differ, relas_ok, relas_disjoint, rela_rows, sym_rows))
+        let p := can_write_extended_parts(spec, h);
+        file_read(7, extended_parts_of(spec), p.file, extended_parts_valid(spec)).trans(extended_read_object(spec, p.own, p.own_ro, p.shared, p.plain_own, p.plain_ro, p.plain_shared, p.named, p.exts, p.differ, p.relas_ok, p.relas_disjoint, p.rela_rows, p.sym_rows))
     }
 
     // **The format says that a multi-section extended object file has these sections, symbols, and
@@ -1634,6 +1670,6 @@ namespace Elf {
         h: object_extended(spec) = Some(file),
     ): read(file) = Some(extended_object_of(spec)) {
         let w := when_written(_, _, _, h);
-        Eq::trans(map_eq(read, _, _, w.snd), read_whole_extended(spec, w.fst))
+        Eq::trans(cong_fn(read, w.snd), read_whole_extended(spec, w.fst))
     }
 }

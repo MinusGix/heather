@@ -87,7 +87,7 @@ theorem Stage_back(x: Stage): Stage_at(x.position()) = x {
 }
 
 theorem Stage_sound(a, b: Stage, h: beq(a, b)): a = b {
-    by ground(Stage_back(a), Stage_back(b), same_sound(a.position(), b.position(), h))
+    by ground(Stage_back(a), Stage_back(b), same_sound(h))
 }
 
 theorem Stage_same(a: Stage): beq(a, a) { same_refl(a.position()) }
@@ -634,10 +634,10 @@ namespace RmOk {
         let size: (h: Bool → Writing) → Yields::rmBytes(w.d.is64Bit(), s', h, x) = Yields::rmBytes(w.d.is64Bit(), s, h, x) :=
             λ h => Yields::resize(_, s, s', h, x, e);
         let short: Sigma(λ (rb: RmBytes) => (Yields::rmBytes(w.d.is64Bit(), s', λ x1 => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = x1), x) = Some(rb)) × (rb.rest.length() <= n')) :=
-            (r.short.fst, (Path::then(size(_), r.short.snd.fst), le_trans(_, _, _, r.short.snd.snd, k)));
+            (r.short.fst, (Path::then(size(_), r.short.snd.fst), le_trans(r.short.snd.snd, k)));
         let exact: l' = false → x.bare() = false → Sigma(λ (rb1: RmBytes) => (Yields::rmBytes(w.d.is64Bit(), s', λ x2 => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = w.m.field(6, 2), sib = x2 || beq(w.m.field(0, 3), 4)), x) = Some(rb1)) × (rb1.rest.length() <= n') × (rb1.modBits = w.m.field(6, 2)) × (rb1.rm = w.m.field(0, 3))) := λ a b => {
             let y := r.exact(f(a), b);
-            (y.fst, (Path::then(size(_), y.snd.fst), (le_trans(_, _, _, y.snd.snd.fst, k), y.snd.snd.snd)))
+            (y.fst, (Path::then(size(_), y.snd.fst), (le_trans(y.snd.snd.fst, k), y.snd.snd.snd)))
         };
         RmOk(fits = r.fits, base = r.base, index = r.index, vector = r.vector, short = short, kind = λ a => r.kind(f(a)), exact = exact)
     }
@@ -966,7 +966,7 @@ namespace Ok {
             low = e,
             reg = λ _ => Feed::none_ne,
             vvvv = λ _ => Feed::none_ne,
-            rm = (0, (le_of_leb(0, n, Refl()), λ _ => Feed::none_ne)),
+            rm = (0, (le_of_leb(Refl()), λ _ => Feed::none_ne)),
             length = λ _ => Feed::none_ne,
             rounding = λ a => false_elim(Ground::differ(a)),
             mask = λ a => match a {

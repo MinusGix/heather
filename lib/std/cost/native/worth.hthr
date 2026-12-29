@@ -129,7 +129,7 @@ namespace Native {
                 rw(last);
                 le_refl(_)
             } else {
-                le_trans(_, _, _, ih(by omega), le_add_l(_, _))
+                le_trans(ih(by omega), le_add_l(_, _))
             },
         }
     }
@@ -160,7 +160,7 @@ namespace Native {
             true => match none2 {
                 true => sum_up(λ i => total_mono(_, _, _, _, g(i), h), most),
                 false =>
-                    le_trans(_, _, _, sum_up(λ i => total_mono(_, _, _, _, first(i), h), most), sum_further(λ i => total(once2, value(i)(more(again2, last2))), most, Succ(most), le_add_r(1, most))),
+                    le_trans(sum_up(λ i => total_mono(_, _, _, _, first(i), h), most), sum_further(λ i => total(once2, value(i)(more(again2, last2))), most, Succ(most), le_add_r(1, most))),
             },
             false => match none2 {
                 true => {
@@ -251,7 +251,7 @@ namespace Native {
             block(_, _, _, _, _) with (first, then) =>
                 λ x y u v h g => ⟨first(_, _, _, _, h.left, g.left), then(_, _, _, _, h.right, g.right)⟩,
             repeat(_, _, _, _, _) with (body) =>
-                λ x y u v h g => ⟨⟨max_le(_, _, _, le_trans(_, _, _, h.left.left, le_max_l(_, _)), le_trans(_, _, _, g.left.left, le_max_r(_, _))), body(_, _, _, _, h.left.right, g.left.right)⟩, body(_, _, _, _, h.right, g.right)⟩,
+                λ x y u v h g => ⟨⟨max_le(_, _, _, le_trans(h.left.left, le_max_l(_, _)), le_trans(g.left.left, le_max_r(_, _))), body(_, _, _, _, h.left.right, g.left.right)⟩, body(_, _, _, _, h.right, g.right)⟩,
             call(_, _, _, _, _) => λ x y u v h g so => match Bool::or_true_split(so) {
                 Inl(is) => Bool::or_true_iff.mpr(Inl(h(is))),
                 Inr(is) => Bool::or_true_iff.mpr(Inr(g(is))),
@@ -276,7 +276,7 @@ namespace Native {
             repeat(_, _, _, _, _) with (body) => λ x y h none => {
                 let split := Bool::and_true_split(none);
                 let round := Bool::and_true_split(split.left);
-                let dear := same_sound(_, _, round.left);
+                let dear := same_sound(round.left);
                 let cheap := h.left.left;
                 have cheap: x.fst.once = 0 := by omega;
                 Bool::and_true_iff.mpr(⟨
@@ -315,7 +315,7 @@ namespace Native {
             repeat(outs, ts, us, _, b) with (body) => λ x none K m => {
                 let split := Bool::and_true_split(none);
                 let round := Bool::and_true_split(split.left);
-                let once := same_sound(_, _, round.left);
+                let once := same_sound(round.left);
                 match m {
                     rounds(most, _, m) =>
                         both_nothing(_, _, rounds_nothing(most, _, _, once, body(_, round.right, K, m)), body(_, split.right, K, m)),
@@ -350,7 +350,7 @@ namespace Native {
                     let more := under_dearer(_, _, b)(y.fst.loops, y.snd);
                     rounds_sum_mono(
                         most, _, _, _, dearer_loops(_, _, b), _, _, _, _, without_under(_, _, b)(_, _, h.right), h.left.left, λ i => body(_, _, again, End, m(i)),
-                        λ i => le_trans(_, _, _, body(_, _, again, End, m(i)), body(_, _, more.left, End, m(i))), λ i => body(_, _, dearer_under(_, _, b)(_, _, _, _, again, h.right), End, m(i)),
+                        λ i => le_trans(body(_, _, again, End, m(i)), body(_, _, more.left, End, m(i))), λ i => body(_, _, dearer_under(_, _, b)(_, _, _, _, again, h.right), End, m(i)),
                     )
                 },
             },

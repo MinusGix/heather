@@ -82,7 +82,7 @@ impl Questions {
         let guards = more.contains(&OBJECT[0]);
         let head = format!("import native::native::{{ Native }};\n{}{}", if guards { "import native::guard::{ Guard };\n" } else { "" }, imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
         imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
-        files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, refused: vec![] });
+        files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, entry: false, refused: vec![] });
         let exports = modules.iter().zip(exports).map(|(module, e)| format!("{module}::{}", e.name)).collect();
         Ok(Self { files, modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
     }
@@ -379,7 +379,7 @@ impl Questions {
             // A question says no more than what the code depends on. Then its answer is still
             // known after other parts of the program have changed, and in other programs.
             let tables = if r.whole { "Some(tables)" } else { "None" };
-            declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, {tables}, doors, [{}], {}, {}) }}\n", before.join(", "), r.guard, r.part);
+            declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, {}, {tables}, doors, [{}], {}, {}) }}\n", code.inline_tables, before.join(", "), r.guard, r.part);
         }
         let mut trial = ask(client, "compile a routine", &self.question(&declarations))?;
         let most: Vec<_> = routines.iter().enumerate().map(|(i, r)| {

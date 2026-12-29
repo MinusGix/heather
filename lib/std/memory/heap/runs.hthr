@@ -519,7 +519,7 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                 have ⟨last, enough⟩ := last_page(b, n.to_nat(), long.large);
                 have ⟨low, _⟩ := f.right.lie.inside(b, m, there);
                 have ⟨_, high⟩ := f.right.lie.inside(_, 512, long.pages(_, last));
-                ⟨low, le_trans(_, _, _, enough, high)⟩
+                ⟨low, le_trans(enough, high)⟩
             },
         }
     }

@@ -13,7 +13,7 @@ namespace Kernel {
         }
     }
 
-    theorem kernel_le_true(a, b: ℕ, h: a <= b): le(a, b) { by rw(kernel_le_leb(a, b), leb_true(a, b, h)) }
+    theorem kernel_le_true(a, b: ℕ, h: a <= b): le(a, b) { by rw(kernel_le_leb(a, b), leb_true(h)) }
 
     theorem larger_max(a, b: ℕ): larger(a, b) = max(a, b) {
         cong_fn(λ (x: Bool) => Bool::select(x, b, a), kernel_le_leb(a, b))
@@ -26,7 +26,7 @@ namespace Kernel {
     theorem level_refl(a: LevelExpr, v: ℕ → ℕ): LevelLe(a, a, v) { le_refl(level_eval(a, v)) }
 
     theorem level_trans(a, b, c: LevelExpr, v: ℕ → ℕ, ab: LevelLe(a, b, v), bc: LevelLe(b, c, v)): LevelLe(a, c, v) {
-        le_trans(level_eval(a, v), level_eval(b, v), level_eval(c, v), ab, bc)
+        le_trans(ab, bc)
     }
 
     theorem level_max_left(a, b: LevelExpr, v: ℕ → ℕ): LevelLe(a, Max(a, b), v) {
@@ -239,7 +239,7 @@ namespace Kernel {
     }
 
     theorem shift_above_add(d, i, a, b: ℕ, h: d <= i): shift(Var(plus(i, a)), b, d) = Var(plus(i, plus(a, b))) {
-        trans(shift_var(b, d, plus(i, a)), Var(plus(plus(i, a), b)), Var(plus(i, plus(a, b))), shift_above(d, plus(i, a), b, kernel_le_true(d, plus(i, a), le_trans(d, i, plus(i, a), h, kernel_plus_le(i, a)))), cong_fn(Var, kernel_plus_assoc(i, a, b)))
+        trans(shift_var(b, d, plus(i, a)), Var(plus(plus(i, a), b)), Var(plus(i, plus(a, b))), shift_above(d, plus(i, a), b, kernel_le_true(d, plus(i, a), le_trans(h, kernel_plus_le(i, a)))), cong_fn(Var, kernel_plus_assoc(i, a, b)))
     }
 
     theorem kernel_le_false(d, i: ℕ, h: d <= i → Empty): le(d, i) = false {
@@ -310,7 +310,7 @@ namespace Kernel {
     }
 
     theorem subst_bound(arg: Expr, d, i: ℕ, h: i < d): subst_var(arg, d, i) = Var(i) {
-        by rw(Reflects::eq_false(Nat::eq_bool(d, i), same_reflects(d, i), ne_of_gt(d, i, h)), kernel_le_true(i, d, le_of_lt(i, d, h)))
+        by rw(Reflects::eq_false(Nat::eq_bool(d, i), same_reflects(d, i), ne_of_gt(d, i, h)), kernel_le_true(i, d, le_of_lt(h)))
     }
 
     theorem subst_closed_at(e, arg: Expr, d: ℕ, h: ClosedAt(e, d)):

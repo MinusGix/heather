@@ -142,7 +142,7 @@ namespace Native {
             match same_name: Nat::eq_bool(r.name, f.name) {
                 false => same_case(f),
                 true => {
-                    have eq_name: r.name = f.name := same_sound(_, _, same_name);
+                    have eq_name: r.name = f.name := same_sound(same_name);
                     J(
                         λ (fn_: ℕ, _: r.name = fn_) => P(
                             Routine::mk(fn_, f.params, f.ways),
@@ -277,7 +277,7 @@ namespace Native {
         { p: Prices }, { f: Routine }, { c: Body(f) }, { v: Vals(f.params) }, { most: ℕ },
         a: Account(p, f, c, v, most),
     ): Takes(p, f, c, v, most) {
-        λ D clock r h => le_trans(_, _, _, within(p, clock, h, a.says, a.holds(D, clock)), a.bound)
+        λ D clock r h => le_trans(within(p, clock, h, a.says, a.holds(D, clock)), a.bound)
     }
 
     theorem each_from.[u, w]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)):
@@ -341,7 +341,7 @@ namespace Native {
         h: n.time_le(p, less),
         le: Smaller(n.how)(less, most),
     ): n.time_le(p, most) {
-        each_smaller(n.how)(less, most, _, λ v m k le fits D clock r run => le_trans(_, _, _, fits(D, clock, r, run), le), le, h)
+        each_smaller(n.how)(less, most, _, λ v m k le fits D clock r run => le_trans(fits(D, clock, r, run), le), le, h)
     }
 
     // ## A bound that is worked out
@@ -396,5 +396,5 @@ namespace Native {
 
     // What the code tests is a bit.
     // workaround: [[omega-closes-arbitrary-goal-by-contradiction]]. `up_goes_on` could take the bit.
-    theorem is_below({ a, b: u64 }, on: a.unsigned_lt_bit(b)): a < b { le_of_leb(_, _, on) }
+    theorem is_below({ a, b: u64 }, on: a.unsigned_lt_bit(b)): a < b { le_of_leb(on) }
 }

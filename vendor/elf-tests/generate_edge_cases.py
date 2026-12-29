@@ -113,6 +113,34 @@ def pack_shdr(
     )
 
 
+def pack_sym(
+    *,
+    st_name=0,
+    st_info=0,
+    st_other=0,
+    st_shndx=0,
+    st_value=0,
+    st_size=0,
+):
+    return struct.pack(
+        "<IBBHQQ",
+        st_name,
+        st_info,
+        st_other,
+        st_shndx,
+        st_value,
+        st_size,
+    )
+
+
+def pack_rela(*, r_offset=0, r_sym=0, r_type=0, r_addend=0):
+    return struct.pack("<QIIq", r_offset, r_type, r_sym, r_addend)
+
+
+def pack_dyn(*, d_tag=0, d_val=0):
+    return struct.pack("<QQ", d_tag, d_val)
+
+
 def write_fixture(subdir, name, data):
     path = os.path.join(ROOT, "synthetic", subdir, name)
     with open(path, "wb") as f:
@@ -432,6 +460,89 @@ def build_malformed_fixtures(minimal_exec):
         ),
     ]
 
+    deep_cases = [
+        (
+            "bad_deep_symtab_size.bin",
+            pack_ehdr(e_type=1, e_shoff=64, e_shentsize=64, e_shnum=3, e_shstrndx=0)
+            + pack_shdr()
+            + pack_shdr(sh_type=2, sh_offset=256, sh_size=24, sh_link=2, sh_info=1, sh_addralign=8, sh_entsize=16)
+            + pack_shdr(sh_type=3, sh_offset=280, sh_size=1, sh_addralign=1)
+            + b"\x00" * 24
+            + b"\x00",
+            16,
+            "SHT_SYMTAB has sh_entsize=16 < 24 (base-valid, deep ERR_BAD_SYMTAB_SIZE)",
+        ),
+        (
+            "bad_deep_symtab_link.bin",
+            pack_ehdr(e_type=1, e_shoff=64, e_shentsize=64, e_shnum=3, e_shstrndx=0)
+            + pack_shdr()
+            + pack_shdr(sh_type=2, sh_offset=256, sh_size=24, sh_link=2, sh_info=1, sh_addralign=8, sh_entsize=24)
+            + pack_shdr(sh_type=1, sh_offset=280, sh_size=1, sh_addralign=1)
+            + pack_sym()
+            + b"\x00",
+            17,
+            "SHT_SYMTAB sh_link=2 points to SHT_PROGBITS instead of SHT_STRTAB (base-valid, deep ERR_BAD_SYMTAB_LINK)",
+        ),
+        (
+            "bad_deep_sym_name.bin",
+            pack_ehdr(e_type=1, e_shoff=64, e_shentsize=64, e_shnum=3, e_shstrndx=0)
+            + pack_shdr()
+            + pack_shdr(sh_type=2, sh_offset=256, sh_size=48, sh_link=2, sh_info=1, sh_addralign=8, sh_entsize=24)
+            + pack_shdr(sh_type=3, sh_offset=304, sh_size=4, sh_addralign=1)
+            + pack_sym(st_name=0)
+            + pack_sym(st_name=1, st_info=0x12)
+            + b"\x00abc",
+            18,
+            "SHT_SYMTAB symbol st_name=1 is not NUL-terminated inside linked SHT_STRTAB (base-valid, deep ERR_BAD_SYM_NAME)",
+        ),
+        (
+            "bad_deep_rela_size.bin",
+            pack_ehdr(e_type=1, e_shoff=64, e_shentsize=64, e_shnum=3, e_shstrndx=0)
+            + pack_shdr()
+            + pack_shdr(sh_type=1, sh_offset=256, sh_size=len(TINY_CODE), sh_addralign=16)
+            + pack_shdr(sh_type=4, sh_offset=256 + len(TINY_CODE), sh_size=20, sh_link=0, sh_info=1, sh_addralign=8, sh_entsize=24)
+            + TINY_CODE
+            + b"\x00" * 20,
+            19,
+            "SHT_RELA has sh_size=20 not divisible by sh_entsize=24 (base-valid, deep ERR_BAD_RELA_SIZE)",
+        ),
+        (
+            "bad_deep_rela_link.bin",
+            pack_ehdr(e_type=1, e_shoff=64, e_shentsize=64, e_shnum=3, e_shstrndx=0)
+            + pack_shdr()
+            + pack_shdr(sh_type=1, sh_offset=256, sh_size=len(TINY_CODE), sh_addralign=16)
+            + pack_shdr(sh_type=4, sh_offset=256 + len(TINY_CODE), sh_size=24, sh_link=1, sh_info=1, sh_addralign=8, sh_entsize=24)
+            + TINY_CODE
+            + pack_rela(),
+            20,
+            "SHT_RELA sh_link=1 points to SHT_PROGBITS instead of SHT_SYMTAB/SHT_DYNSYM (base-valid, deep ERR_BAD_RELA_LINK)",
+        ),
+        (
+            "bad_deep_rela_sym.bin",
+            pack_ehdr(e_type=1, e_shoff=64, e_shentsize=64, e_shnum=5, e_shstrndx=0)
+            + pack_shdr()
+            + pack_shdr(sh_type=1, sh_offset=384, sh_size=len(TINY_CODE), sh_addralign=16)
+            + pack_shdr(sh_type=3, sh_offset=384 + len(TINY_CODE), sh_size=5, sh_addralign=1)
+            + pack_shdr(sh_type=2, sh_offset=384 + len(TINY_CODE) + 5, sh_size=48, sh_link=2, sh_info=1, sh_addralign=8, sh_entsize=24)
+            + pack_shdr(sh_type=4, sh_offset=384 + len(TINY_CODE) + 5 + 48, sh_size=24, sh_link=3, sh_info=1, sh_addralign=8, sh_entsize=24)
+            + TINY_CODE
+            + b"\x00foo\x00"
+            + pack_sym(st_name=0)
+            + pack_sym(st_name=1, st_info=0x12)
+            + pack_rela(r_offset=0, r_sym=5, r_type=2, r_addend=0),
+            21,
+            "SHT_RELA entry references symbol index 5 >= symtab count 2 (base-valid, deep ERR_BAD_RELA_SYM)",
+        ),
+        (
+            "bad_deep_dynamic.bin",
+            pack_ehdr(e_type=3, e_phoff=64, e_phentsize=56, e_phnum=1, e_shnum=0)
+            + pack_phdr(p_type=2, p_flags=6, p_offset=120, p_vaddr=0x1078, p_paddr=0x1078, p_filesz=20, p_memsz=20, p_align=8)
+            + b"\x00" * 20,
+            22,
+            "PT_DYNAMIC has p_filesz=20 not divisible by 16 (base-valid, deep ERR_BAD_DYNAMIC)",
+        ),
+    ]
+
     records = []
     for name, data, err, notes in cases:
         records.append({
@@ -440,6 +551,21 @@ def build_malformed_fixtures(minimal_exec):
             "license": "MIT OR Apache-2.0",
             "expected_valid": False,
             "expected_error": err,
+            "expected_deep_error": err,
+            "expected_e_type": None,
+            "expected_e_machine": None,
+            "expected_phnum": None,
+            "expected_shnum": None,
+            "notes": notes,
+        })
+    for name, data, deep_err, notes in deep_cases:
+        records.append({
+            "path": write_fixture("malformed", name, data),
+            "origin": "synthetic (generate_edge_cases.py)",
+            "license": "MIT OR Apache-2.0",
+            "expected_valid": False,
+            "expected_error": 0,
+            "expected_deep_error": deep_err,
             "expected_e_type": None,
             "expected_e_machine": None,
             "expected_phnum": None,
@@ -489,6 +615,7 @@ def build_upstream_records():
             "license": lic,
             "expected_valid": valid,
             "expected_error": err,
+            "expected_deep_error": err,
             "expected_e_type": e_type,
             "expected_e_machine": e_machine,
             "expected_phnum": e_phnum,
@@ -500,6 +627,8 @@ def build_upstream_records():
 
 def main():
     valid_records, minimal_exec = build_valid_fixtures()
+    for rec in valid_records:
+        rec["expected_deep_error"] = 0
     malformed_records = build_malformed_fixtures(minimal_exec)
     upstream_records = build_upstream_records()
 
@@ -522,6 +651,13 @@ def main():
             "13": "ERR_BAD_PHDR_OOB",
             "14": "ERR_BAD_SHDR_ALIGN",
             "15": "ERR_BAD_SHDR_OOB",
+            "16": "ERR_BAD_SYMTAB_SIZE",
+            "17": "ERR_BAD_SYMTAB_LINK",
+            "18": "ERR_BAD_SYM_NAME",
+            "19": "ERR_BAD_RELA_SIZE",
+            "20": "ERR_BAD_RELA_LINK",
+            "21": "ERR_BAD_RELA_SYM",
+            "22": "ERR_BAD_DYNAMIC",
         },
         "fixtures": upstream_records + valid_records + malformed_records,
     }

@@ -330,7 +330,7 @@ namespace Gcm {
     // # Examples
 
     // The test cases of McGrew and Viega, who designed GCM. NIST uses them as well.
-    fn hex(n, value: ℕ) → List<u8> { Sha2::be_bytes(value, n) }
+    priv fn hex(n, value: ℕ) → List<u8> { Sha2::be_bytes(value, n) }
 
     theorem by_table(
         { nk: ℕ }, { key: Buffer(u8, 4 * nk) }, { t: ℕ }, { iv, p, a: List<u8> }, { out: List<u8> × List<u8> },
@@ -339,48 +339,48 @@ namespace Gcm {
         encrypt_same(_, _, λ x => cong_fn(λ s => block(s.bytes()), Aes::table_encrypt_is(nk, key, _).symm), t, iv, p, a).trans(computed)
     }
 
-    theorem example_1:
+    test theorem example_1:
         aes_encrypt(4, Aes::hex(16, 0), 16, hex(12, 0), [], []) = ([], hex(16, 0x58e2fccefa7e3061367f1d57a4e7455a))
     {
         by_table(Refl())
     }
 
-    theorem example_2:
+    test theorem example_2:
         aes_encrypt(4, Aes::hex(16, 0), 16, hex(12, 0), hex(16, 0), []) = (hex(16, 0x0388dace60b6a392f328c2b971b2fe78), hex(16, 0xab6e47d42cec13bdf53a67b21257bddf))
     {
         by_table(Refl())
     }
 
     // A message of 60 bytes with 20 bytes that stay readable.
-    fn example_key → Buffer(u8, 16) { Aes::hex(16, 0xfeffe9928665731c6d6a8f9467308308) }
+    priv fn example_key → Buffer(u8, 16) { Aes::hex(16, 0xfeffe9928665731c6d6a8f9467308308) }
 
-    fn message → List<u8> {
+    priv fn message → List<u8> {
         hex(60, 0xd9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39)
     }
 
-    fn readable → List<u8> { hex(20, 0xfeedfacedeadbeeffeedfacedeadbeefabaddad2) }
+    priv fn readable → List<u8> { hex(20, 0xfeedfacedeadbeeffeedfacedeadbeefabaddad2) }
 
-    theorem example_4:
+    test theorem example_4:
         aes_encrypt(4, example_key, 16, hex(12, 0xcafebabefacedbaddecaf888), message, readable) = (hex(60, 0x42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091), hex(16, 0x5bc94fbc3221a5db94fae95ae7121a47))
     {
         by_table(Refl())
     }
 
     // An initialization vector that isn't 12 bytes long
-    theorem example_5:
+    test theorem example_5:
         aes_encrypt(4, example_key, 16, hex(8, 0xcafebabefacedbad), message, readable) = (hex(60, 0x61353b4c2806934a777ff51fa22a4755699b2a714fcdc6f83766e5f97b6c742373806900e49f24b22b097544d4896b424989b5e1ebac0f07c23f4598), hex(16, 0x3612d2e79e3b0785561be14aaca2fccb))
     {
         by_table(Refl())
     }
 
     // Longer keys
-    theorem example_8:
+    test theorem example_8:
         aes_encrypt(6, Aes::hex(24, 0), 16, hex(12, 0), hex(16, 0), []) = (hex(16, 0x98e7247c07f0fe411c267e4384b0f600), hex(16, 0x2ff58d80033927ab8ef4d4587514f0fb))
     {
         by_table(Refl())
     }
 
-    theorem example_14:
+    test theorem example_14:
         aes_encrypt(8, Aes::hex(32, 0), 16, hex(12, 0), hex(16, 0), []) = (hex(16, 0xcea7403d4d606b6e074ec5d3baf39d18), hex(16, 0xd0d1c8a799996bf0265b98b5d48ab919))
     {
         by_table(Refl())

@@ -345,7 +345,7 @@ namespace Address {
     theorem zext_zext(n: ℕ, le: n <= 64, v: Bits(n)): Bits::zext(n, Bits::zext(64, v)) = v {
         let small: v.to_nat() < 2 ^ n := Native::toNat_lt(v);
         let lt: v.to_nat() < 2 ^ 64 :=
-            std::num::nat::lt_of_lt_of_le(_, _, _, small, Native::pow_le_pow_right(n = 2, by ground(), le));
+            std::num::nat::lt_of_lt_of_le(small, Native::pow_le_pow_right(n = 2, by ground(), le));
         Native::word_ext(_, _, by ground(Native::toNat_ofNat, Native::mod_eq_of_lt(lt), Native::mod_eq_of_lt(small), Bits::zext, Bits::toNat))
     }
 
@@ -363,7 +363,7 @@ namespace Address {
         let len: pair.fst.length() = (n / 8) := pair.snd.snd.fst;
         let le: 8 * pair.fst.length() <= n := Path::carry(λ (z: ℕ) => 8 * z <= n, Path::back(len), by ground());
         let lt: V % 2 ^ 64 < 2 ^ n :=
-            unsigned_complete_lt(_, _, _, std::num::nat::mod_le(V, 2 ^ 64), std::num::nat::lt_of_lt_of_le(_, _, _, valueOf_lt(pair.fst), Native::pow_le_pow_right(n = 2, by ground(), le)));
+            unsigned_complete_lt(_, _, _, std::num::nat::mod_le(V, 2 ^ 64), std::num::nat::lt_of_lt_of_le(valueOf_lt(pair.fst), Native::pow_le_pow_right(n = 2, by ground(), le)));
         let v := Bits::ofBytes(64, pair.fst);
         let num: v.to_nat() = (V % 2 ^ 64) := Native::toNat_ofNat(64, V);
         let lt': v.to_nat() < 2 ^ n := Path::carry(λ (z: ℕ) => z < 2 ^ n, Path::back(num), lt);
@@ -1076,7 +1076,7 @@ namespace Address {
     }
 
     theorem short_back_low(b: Byte): Bits::sext(64, b).to_nat() % 2 ^ 8 = b.to_nat() {
-        Path::then(Path::back(Native::toNat_ofNat(8, Bits::sext(64, b).to_nat())), Path::along(λ (z: Byte) => z.to_nat(), Path::then(Path::back(zext_self(8, Bits::zext(8, Bits::sext(64, b)))), zext_sext(8, 8, le_of_leb(8, 8, Refl()), le_of_leb(8, 64, Refl()), b))))
+        Path::then(Path::back(Native::toNat_ofNat(8, Bits::sext(64, b).to_nat())), Path::along(λ (z: Byte) => z.to_nat(), Path::then(Path::back(zext_self(8, Bits::zext(8, Bits::sext(64, b)))), zext_sext(8, 8, le_of_leb(Refl()), le_of_leb(Refl()), b))))
     }
 
     theorem short_back_word(j, c: ℕ, hc: 2 ^ j = c, le: j <= 56, b: Byte):
@@ -1128,8 +1128,8 @@ namespace Address {
         scales.all(λ c => List::range(256).all(λ n => beq(Prefixes::byte((Bits::sext(64, Prefixes::byte(n)) * Bits::ofNat(64, c)).to_nat() / c), Prefixes::byte(n))))
     {
         short_back_eight(λ (c: ℕ) => List::range(256).all(λ n => beq(Prefixes::byte((Bits::sext(64, Prefixes::byte(n)) * Bits::ofNat(64, c)).to_nat() / c), Prefixes::byte(n))),
-            short_back_scale(0, 1, Refl(), le_of_leb(0, 56, Refl())), short_back_scale(1, 2, Refl(), le_of_leb(1, 56, Refl())), short_back_scale(2, 4, Refl(), le_of_leb(2, 56, Refl())), short_back_scale(3, 8, Refl(), le_of_leb(3, 56, Refl())),
-            short_back_scale(4, 16, Refl(), le_of_leb(4, 56, Refl())), short_back_scale(5, 32, Refl(), le_of_leb(5, 56, Refl())), short_back_scale(6, 64, Refl(), le_of_leb(6, 56, Refl())), short_back_scale(7, 128, Refl(), le_of_leb(7, 56, Refl())))
+            short_back_scale(0, 1, Refl(), le_of_leb(Refl())), short_back_scale(1, 2, Refl(), le_of_leb(Refl())), short_back_scale(2, 4, Refl(), le_of_leb(Refl())), short_back_scale(3, 8, Refl(), le_of_leb(Refl())),
+            short_back_scale(4, 16, Refl(), le_of_leb(Refl())), short_back_scale(5, 32, Refl(), le_of_leb(Refl())), short_back_scale(6, 64, Refl(), le_of_leb(Refl())), short_back_scale(7, 128, Refl(), le_of_leb(Refl())))
     }
 
     // By hand.
@@ -1676,7 +1676,7 @@ fn Written16(s: DecodeState, bs, rest: List<Byte>, m: Byte, n: ℕ, A: ModrmAddr
 
 namespace Address {
     // By hand.
-    theorem based16_lt(x: ℕ, h: ble(Succ(x), 8)): x < 8 { le_of_leb(Succ(x), 8, h) }
+    theorem based16_lt(x: ℕ, h: ble(Succ(x), 8)): x < 8 { le_of_leb(h) }
 
     theorem based16_none(n: ℕ, h: Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(n)))))))) < 8): Empty { by ground() }
 
@@ -1794,7 +1794,7 @@ namespace Address {
                     Path::carry(λ (c: Bool) => A = parts(false, if c { None } else { bases(rm) }, [6, 7, 6, 7].get_opt(rm), Scale::x1, A.disp), nb, pair.snd));
                 let read: run(DecodeM::displacement(true, 16), s, bs) = Some(((A.disp, s'), rest)) :=
                     Path::carry(λ (c: Bool) => run(DecodeM::displacement(c, 16), s, bs) = Some(((A.disp, s'), rest)), nb, pair.fst);
-                Path::carry(P, Path::back(q), (Refl(), (le_of_leb(1, 8, Refl()), (le_of_leb(1, 8, Refl()), λ how _ => Written::weaken(bs, _, bs, rest, f, 6, rm, baseless_complete(s, bs, m, A.disp, s', rest, hm, 16, le_of_leb(16, 64, Refl()), zero, read, 6, []), le_refl(bs.length()), λ _ => ((), Path::back(six)))))))
+                Path::carry(P, Path::back(q), (Refl(), (le_of_leb(Refl()), (le_of_leb(Refl()), λ how _ => Written::weaken(bs, _, bs, rest, f, 6, rm, baseless_complete(s, bs, m, A.disp, s', rest, hm, 16, le_of_leb(Refl()), zero, read, 6, []), le_refl(bs.length()), λ _ => ((), Path::back(six)))))))
             },
             λ nb => {
                 let q: A = parts(false, bases(rm), [6, 7, 6, 7].get_opt(rm), Scale::x1, A.disp) :=
@@ -1874,7 +1874,7 @@ namespace Address {
                     Path::carry(λ (c: Bool) => run(DecodeM::displacement(c, 32), s, bs) = Some(((A.disp, s'), rest)), nb, pair.fst);
                 let same: bytes(A) = Address::baseless(5, [], 32, A.disp) :=
                     Path::then(Path::along(bytes, Path::then(pair.snd, Path::along(at, nb))), absolute32(long, how, s.head.x4, A.scale, A.disp, sib));
-                Path::carry(P, Path::back(same), Written::weaken(bs, _, bs, rest, f, 5, rm, baseless_complete(s, bs, m, A.disp, s', rest, hm, 32, le_of_leb(32, 64, Refl()), Basics::eq_of_beq(f, 0, Basics::and_left(_, beq(rm, 5), nb)), read, 5, []), le_refl(bs.length()), λ _ => ((), Path::back(Basics::eq_of_beq(rm, 5, Basics::and_right(beq(f, 0), _, nb))))))
+                Path::carry(P, Path::back(same), Written::weaken(bs, _, bs, rest, f, 5, rm, baseless_complete(s, bs, m, A.disp, s', rest, hm, 32, le_of_leb(Refl()), Basics::eq_of_beq(f, 0, Basics::and_left(_, beq(rm, 5), nb)), read, 5, []), le_refl(bs.length()), λ _ => ((), Path::back(Basics::eq_of_beq(rm, 5, Basics::and_right(beq(f, 0), _, nb))))))
             },
             λ nb => {
                 let read: run(DecodeM::displacement(false, 32), s, bs) = Some(((A.disp, s'), rest)) :=

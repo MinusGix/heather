@@ -138,7 +138,7 @@ namespace PriorityQueue<K: Compare, P: Compare> {
         PriorityQueue {
             priorities: q.priorities.insert(k, p),
             line: leave(q.line, k, q.get(k)).insert((p, k), Triv),
-            agree: squash_map(q.agree, λ h => agree_insert(h, k, p)),
+            agree: Squash::map(q.agree, λ h => agree_insert(h, k, p)),
         }
     }
 
@@ -151,7 +151,7 @@ namespace PriorityQueue<K: Compare, P: Compare> {
     }
 
     fn remove(q: PriorityQueue<K, P>, k: K) → PriorityQueue<K, P> {
-        PriorityQueue { priorities: q.priorities.remove(k), line: leave(q.line, k, q.get(k)), agree: squash_map(q.agree, λ h => agree_remove(h, k)) }
+        PriorityQueue { priorities: q.priorities.remove(k), line: leave(q.line, k, q.get(k)), agree: Squash::map(q.agree, λ h => agree_remove(h, k)) }
     }
 
     // The smallest priority, and the key that has it.
@@ -199,8 +199,8 @@ fn Option::is_dec<A>(o: Option<A>, x: A, dec: ∀ a: A, a = x ∨ ¬(a = x)) →
 namespace PriorityQueue<K: Compare, P: Compare> {
     theorem agreed(q: PriorityQueue<K, P>): Agree(q.priorities, q.line) {
         λ k p => ⟨
-            λ there => Squash::recover_with(squash_map(q.agree, λ h => h(k, p).mp(there)), q.get(k).is_dec(p, λ a => P.eq_decide(a, p).dec)),
-            λ found => Squash::recover_with(squash_map(q.agree, λ h => h(k, p).mpr(found)), q.line.get((p, k)).is_dec(Triv, λ _ => Inl(Refl()))),
+            λ there => Squash::recover_with(Squash::map(q.agree, λ h => h(k, p).mp(there)), q.get(k).is_dec(p, λ a => P.eq_decide(a, p).dec)),
+            λ found => Squash::recover_with(Squash::map(q.agree, λ h => h(k, p).mpr(found)), q.line.get((p, k)).is_dec(Triv, λ _ => Inl(Refl()))),
         ⟩
     }
 

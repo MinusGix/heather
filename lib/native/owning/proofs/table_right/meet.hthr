@@ -262,12 +262,12 @@ namespace Places::Short {
     }
 
     theorem cut_low(n, i: ℕ, xs: NearMap, h: i < n): about(cut(n, xs), i) = about(xs, i) {
-        rw(about_cut(n, i, xs), leb_false(n, i, h));
+        rw(about_cut(n, i, xs), leb_false(h));
         Refl()
     }
 
     theorem cut_over(n, i: ℕ, xs: NearMap, h: n <= i): about(cut(n, xs), i) = quiet() {
-        rw(about_cut(n, i, xs), leb_true(n, i, h));
+        rw(about_cut(n, i, xs), leb_true(h));
         Refl()
     }
 
@@ -1274,7 +1274,7 @@ namespace Places::Short {
                     impossible_tf(sb)
                 });
                 have sp: (two_owners(k, i, j) && (two_there(u, i, j) && ! pair_of(u, i, j).both)) = true := {
-                    rw(two_owners, two_there, leb_true(_, _, a), leb_true(_, _, b), here_there(_, c), here_there(_, d), nb);
+                    rw(two_owners, two_there, leb_true(a), leb_true(b), here_there(_, c), here_there(_, d), nb);
                     Refl()
                 };
                 sp

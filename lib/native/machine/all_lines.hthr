@@ -229,7 +229,7 @@ namespace Native::Bytes {
     theorem later_ends(at_: List<ℕ × ℕ>, end, top: ℕ, h: StartsIn(at_, end), le: end <= top): StartsIn(at_, top) {
         match at_ {
             [] => (),
-            [_, .._] with (ih) => (le_trans(_, _, _, h.fst, le), ih(h.snd)),
+            [_, .._] with (ih) => (le_trans(h.fst, le), ih(h.snd)),
         }
     }
 
@@ -271,7 +271,7 @@ namespace Native::Bytes {
     }
 
     theorem in_room(n, top: ℕ, r: Room(top), h: n <= top): n < 2147483648 {
-        le_trans(Succ(n), Succ(top), 2147483648, nat_lift_le(n, top, h), r.small)
+        le_trans(nat_lift_le(n, top, h), r.small)
     }
 
     theorem jump_good(k, to, top: ℕ, r: Room(top), a: k + 5 <= top, b: to <= top): LinesGood([jump_to(k, to)]) {
@@ -294,9 +294,25 @@ namespace Native::Bytes {
 
     theorem first_six(k, top: ℕ, h: k + 11 <= top): k + 6 <= top { by omega }
 
+    // Per-offset facts for the instructions of a piece and of a row list.
+    fn PieceAt<I, C>(Q: ℕ → I → Sort, z: Sizing<I, C>, is_: List<I>) → ℕ → Sort {
+        match is_ {
+            [] => λ _ => Unit,
+            [i, .._] with (rest) => λ k => Q(k, i) × rest(k + z.ins(i)),
+        }
+    }
+
+    fn RowsAt<I, C>(Q: ℕ → I → Sort, z: Sizing<I, C>, rows: List<Row<I, C>>) → ℕ → Sort {
+        match rows {
+            [] => λ _ => Unit,
+            [r, ..more] with (rest) =>
+                λ k => PieceAt(Q, z, r.piece.ins)(k) × rest(k + piece_size(z, r.piece.ins, r.piece.last, next_of(more))),
+        }
+    }
+
     // What the lines of an instruction and of a test need.
-    struct Codes<I, C>(z: Coding<I, C>, P: I → Sort, T: C → Sort, top: ℕ) {
-        ins: (k: ℕ) → (i: I) → P(i) → k + z.size.ins(i) <= top → LinesGood(z.lines(k, i)),
+    struct Codes<I, C>(z: Coding<I, C>, P: I → Sort, Q: ℕ → I → Sort, T: C → Sort, top: ℕ) {
+        ins: (k: ℕ) → (i: I) → P(i) → Q(k, i) → k + z.size.ins(i) <= top → LinesGood(z.lines(k, i)),
         test: (c: C) → T(c) → LinesGood(z.test(c)),
     }
 
@@ -317,9 +333,9 @@ namespace Native::Bytes {
     }
 
     theorem last_good<I, C>(
-        z: Coding<I, C>, P: I → Sort, T: C → Sort, top: ℕ,
+        z: Coding<I, C>, P: I → Sort, Q: ℕ → I → Sort, T: C → Sort, top: ℕ,
         r: Room(top),
-        codes: Codes(z, P, T, top),
+        codes: Codes(z, P, Q, T, top),
         e: Onward<C>,
         h: LastAll(T, e),
         k: ℕ, at_: Goto → ℕ, next: Goto,
@@ -337,53 +353,64 @@ namespace Native::Bytes {
     }
 
     theorem piece_good<I, C>(
-        z: Coding<I, C>, P: I → Sort, T: C → Sort, top: ℕ,
+        z: Coding<I, C>, P: I → Sort, Q: ℕ → I → Sort, T: C → Sort, top: ℕ,
         r: Room(top),
-        codes: Codes(z, P, T, top),
+        codes: Codes(z, P, Q, T, top),
         is_: List<I>, e: Onward<C>,
         h: LastAll(T, e),
         all: Each(P, is_),
         at_: Goto → ℕ, next: Goto,
         goes: (g: Goto) → at_(g) <= top,
-    ): (k: ℕ) → k + piece_size(z.size, is_, e, next) <= top → LinesGood(piece_lines(z, is_, e)(k, at_, next)) {
+    ):
+        (k: ℕ)
+            → PieceAt(Q, z.size, is_)(k)
+            → k + piece_size(z.size, is_, e, next) <= top
+            → LinesGood(piece_lines(z, is_, e)(k, at_, next))
+    {
         match is_ {
-            [] => λ k ends => last_good(z, P, T, top, r, codes, e, h, k, at_, next, ends, goes),
-            [i, ..is'] with (ih) => λ k ends => {
+            [] => λ k _ ends => last_good(z, P, Q, T, top, r, codes, e, h, k, at_, next, ends, goes),
+            [i, ..is'] with (ih) => λ k q ends => {
                 have rest: k + z.size.ins(i) + piece_size(z.size, is', e, next) <= top :=
                     eq_subst_r(λ (n: ℕ) => n <= top, add_assoc_r(k, z.size.ins(i), piece_size(z.size, is', e, next)), ends);
-                good_append(_, _, codes.ins(k, i, all.fst, past_start(_, _, _, rest)), ih(all.snd, _, rest))
+                good_append(_, _, codes.ins(k, i, all.fst, q.fst, past_start(_, _, _, rest)), ih(all.snd, _, q.snd, rest))
             },
         }
     }
 
     theorem rows_good<I, C>(
-        z: Coding<I, C>, P: I → Sort, T: C → Sort, top: ℕ, r: Room(top),
-        codes: Codes(z, P, T, top),
+        z: Coding<I, C>, P: I → Sort, Q: ℕ → I → Sort, T: C → Sort, top: ℕ, r: Room(top),
+        codes: Codes(z, P, Q, T, top),
         rows: List<Row<I, C>>,
         all: Each(λ (r: Row<I, C>) => RowAll(P, T, r), rows),
         at_: Goto → ℕ,
         goes: (g: Goto) → at_(g) <= top,
-    ): (k: ℕ) → starts_of(z.size, rows)(k).end <= top → LinesGood(rows_lines(z, rows)(k, at_)) {
+    ):
+        (k: ℕ)
+            → RowsAt(Q, z.size, rows)(k)
+            → starts_of(z.size, rows)(k).end <= top
+            → LinesGood(rows_lines(z, rows)(k, at_))
+    {
         match rows {
-            [] => λ _ _ => Refl(),
+            [] => λ _ _ _ => Refl(),
             [row, ..more] with (ih) =>
-                λ k ends => good_append(_, _, piece_good(z, P, T, top, r, codes, _, _, all.fst.snd, all.fst.fst, at_, _, goes, k, le_trans(_, _, _, starts_before(z.size, more, _).first, ends)), ih(all.snd, _, ends)),
+                λ k q ends => good_append(_, _, piece_good(z, P, Q, T, top, r, codes, _, _, all.fst.snd, all.fst.fst, at_, _, goes, k, q.fst, le_trans(starts_before(z.size, more, _).first, ends)), ih(all.snd, _, q.snd, ends)),
         }
     }
 
     // **The layout adds nothing but jumps that work.**
     theorem flow_good<I, C>(
-        z: Coding<I, C>, P: I → Sort, T: C → Sort, top: ℕ,
+        z: Coding<I, C>, P: I → Sort, Q: ℕ → I → Sort, T: C → Sort, top: ℕ,
         r: Room(top),
-        codes: Codes(z, P, T, top),
+        codes: Codes(z, P, Q, T, top),
         f: Native::Flow<I, C>,
         all: FlowAll(P, T, f),
         order: List<ℕ>, k: ℕ, out: ℕ → ℕ,
+        at_step: RowsAt(Q, z.size, rows_of(f, order))(k),
         ends: starts_of(z.size, rows_of(f, order))(k).end <= top,
         outs: (l: ℕ) → out(l) <= top,
     ): LinesGood(stand(z, rows_of(f, order), starts_of(z.size, rows_of(f, order))(k), out, k)) {
         let rows := rows_of(f, order);
         let s := starts_before(z.size, rows, k);
-        rows_good(z, P, T, top, r, codes, rows, rows_all(P, T, f, all, order), _, goes_before(_, out, top, later_ends(_, _, top, s.all, ends), outs), k, ends)
+        rows_good(z, P, Q, T, top, r, codes, rows, rows_all(P, T, f, all, order), _, goes_before(_, out, top, later_ends(_, _, top, s.all, ends), outs), k, at_step, ends)
     }
 }

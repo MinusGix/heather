@@ -71,9 +71,9 @@ fn halves(lo, hi: ℕ) → Method<ℕ, Bool, ℕ> decreases hi - lo {
 // The answers for the key that belongs at place `k`: the elements before `k` go before it.
 fn belongs_at(k: ℕ) → ℕ → Bool { λ i => Nat::le_bool(Succ(i), k) }
 
-theorem goes_before(i, k: ℕ, h: i < k): belongs_at(k)(i) = true { leb_true(_, _, h) }
+theorem goes_before(i, k: ℕ, h: i < k): belongs_at(k)(i) = true { leb_true(h) }
 
-theorem goes_after(i, k: ℕ, h: k <= i): belongs_at(k)(i) = false { leb_false(_, _, by omega) }
+theorem goes_after(i, k: ℕ, h: k <= i): belongs_at(k)(i) = false { leb_false(by omega) }
 
 // What holds after a question and its answer.
 theorem next_question(
@@ -105,7 +105,7 @@ theorem places_le(m: Method<ℕ, Bool, ℕ>):
         },
         ask(i, then) with (ih) => λ q a b h => match q {
             0 => match lt_or_ge(a, b) {
-                Inr(empty) => le_trans(_, _, _, empty, le_add_l(a, 1)),
+                Inr(empty) => le_trans(empty, le_add_l(a, 1)),
                 Inl(some) => {
                     let ⟨_, no⟩ := h(a, le_refl(a), some);
                     false_elim(below_zero(_, no))

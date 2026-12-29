@@ -255,15 +255,15 @@ namespace Native {
         ): compare(k, p, q).means(env, as_number(Ty::bit)(compare_of(k, x, y))) {
             match k {
                 below =>
-                    bit_means(_, _, x.unsigned_lt_bit(y), λ is => ⟨at_most_holds(worth_plus(h, worth_just(env, 1)), g, one_apart(_, _, le_of_leb(_, _, is))), ()⟩, λ is => ⟨at_most_holds(g, h, no_less(_, _, not_le_of_leb(_, _, is))), ()⟩),
+                    bit_means(_, _, x.unsigned_lt_bit(y), λ is => ⟨at_most_holds(worth_plus(h, worth_just(env, 1)), g, one_apart(_, _, le_of_leb(is))), ()⟩, λ is => ⟨at_most_holds(g, h, no_less(_, _, not_le_of_leb(is))), ()⟩),
                 at_most =>
-                    bit_means(_, _, x.unsigned_le_bit(y), λ is => ⟨at_most_holds(h, g, le_of_leb(_, _, is)), ()⟩, λ is => ⟨at_most_holds(worth_plus(g, worth_just(env, 1)), h, not_at_most(_, _, not_le_of_leb(_, _, is))), ()⟩),
+                    bit_means(_, _, x.unsigned_le_bit(y), λ is => ⟨at_most_holds(h, g, le_of_leb(is)), ()⟩, λ is => ⟨at_most_holds(worth_plus(g, worth_just(env, 1)), h, not_at_most(_, _, not_le_of_leb(is))), ()⟩),
                 equal => bit_means(
                     _,
                     _,
                     x.eq_bit(y),
                     λ is => {
-                        have same: x.to_nat() = y.to_nat() := same_sound(_, _, is);
+                        have same: x.to_nat() = y.to_nat() := same_sound(is);
                         ⟨at_most_holds(h, g, at_most_itself(same.symm)), ⟨at_most_holds(g, h, at_most_itself(same)), ()⟩⟩
                     },
                     λ _ => (),
@@ -319,7 +319,7 @@ namespace Native {
         match parts {
             [] => λ h low => {
                 have above: (! Nat::le_bool(plus, minus)) = true := h;
-                rw(leb_true(_, _, plainly_above(_, _, plus, minus, Refl(), Refl(), low))) in above;
+                rw(leb_true(plainly_above(_, _, plus, minus, Refl(), Refl(), low))) in above;
                 impossible_ft(above)
             },
             [_, .._] => λ no => impossible_ft(no),

@@ -46,7 +46,7 @@ fn While::in_words<S, R, Q, T>(
     same: ∀ r: R, ∀ h: P(w.means(r)), next(r, h) = w.put(after(w.means(r), h)),
 ) → Loop<R, T> {
     Loop::repeat(λ r => m(w.means(r)), λ r => P(w.means(r)), λ r => test(w.means(r)), next,
-        λ r h => eq_subst_r(λ s => m(s) < m(w.means(r)), flip(chain(map_eq(w.means, _, _, same(r, h)), w.back(after(w.means(r), h), round(w.means(r), w.small(r), h)))), less(w.means(r), h)), λ r => v.put(result(w.means(r))))
+        λ r h => eq_subst_r(λ s => m(s) < m(w.means(r)), flip(chain(cong_fn(w.means, same(r, h)), w.back(after(w.means(r), h), round(w.means(r), w.small(r), h)))), less(w.means(r), h)), λ r => v.put(result(w.means(r))))
 }
 
 // **The same loop,** if it begins with something small.
@@ -68,12 +68,12 @@ theorem While::runs_in_words<S, R, Q, T>(
         have one: l.run(s) = Condition::choose(test(s), λ h => l.run(after(s, h)), result(s)) :=
             Loop::repeat_unfold(m, P, test, after, less, result, l, Refl(), s);
         have kept: ∀ h: P(s), after(s, h) = w.means(next(r, h)) :=
-            λ h => flip(chain(map_eq(w.means, _, _, same(r, h)), w.back(after(s, h), round(s, w.small(r), h))));
-        chain(map_eq(v.put, _, _, one), chain(choose_bit_map(test(s), v.put, λ h => l.run(after(s, h)), result(s), test(s).bit)(Refl()), Condition::choose_same(test(s), _, _, _, _, λ h => map_eq(λ s => v.put(l.run(s)), _, _, kept(h)), λ _ => Refl())))
+            λ h => flip(chain(cong_fn(w.means, same(r, h)), w.back(after(s, h), round(s, w.small(r), h))));
+        chain(cong_fn(v.put, one), chain(choose_bit_map(test(s), v.put, λ h => l.run(after(s, h)), result(s), test(s).bit)(Refl()), Condition::choose_same(test(s), _, _, _, _, λ h => cong_fn(λ s => v.put(l.run(s)), kept(h)), λ _ => Refl())))
     });
     have last: v.Small(l.run(s)) :=
         Loop::repeat_rule(l, Refl(), w.Small, v.Small, λ s h small => round(s, small, h), λ s stop small => end(s, small, stop), s, start);
-    chain(flip(v.back(_, last)), map_eq(v.means, _, _, chain(map_eq(λ s => v.put(l.run(s)), _, _, flip(w.back(s, start))), each(w.put(s)))))
+    chain(flip(v.back(_, last)), cong_fn(v.means, chain(cong_fn(λ s => v.put(l.run(s)), flip(w.back(s, start))), each(w.put(s)))))
 }
 
 // # One operation at a time
@@ -83,7 +83,7 @@ theorem sum_put(m, n: ℕ): BitVec::of_nat(m + n, n := 64) = BitVec::add(BitVec:
 }
 
 theorem number_put(x: u64, n: ℕ, p: x.to_nat() = n): BitVec::of_nat(n, n := 64) = x {
-    chain(map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := 64), _, _, flip(p)), BitVec::of_nat_to_nat(x))
+    chain(cong_fn(λ (n: ℕ) => BitVec::of_nat(n, n := 64), flip(p)), BitVec::of_nat_to_nat(x))
 }
 
 // The middle of any two words. The sum in between is never made, so nothing has to fit.
@@ -157,7 +157,7 @@ theorem in_the_arms(b: Bool, lo, hi: u64): (if b { (middle(lo, hi) + 1, hi) } el
     have high := flip(BitVec::of_nat_to_nat(hi));
     match b {
         true =>
-            cong_args(λ (x, y: u64) => ((x, y): Sigma(λ (_: u64) => u64)), chain(map_eq(λ (x: u64) => x + 1, _, _, mid), flip(sum_put(_, 1))), high),
+            cong_args(λ (x, y: u64) => ((x, y): Sigma(λ (_: u64) => u64)), chain(cong_fn(λ (x: u64) => x + 1, mid), flip(sum_put(_, 1))), high),
         false => cong_args(λ (x, y: u64) => ((x, y): Sigma(λ (_: u64) => u64)), low, mid),
     }
 }

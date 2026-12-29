@@ -258,7 +258,11 @@ impl Module {
         self.elaborated(ast, root, accept, scratch).or_else(|e| {
             if !e.is_lost() || ast[root].kind.instance || decreases::measure_for(ast, root).is_some()
                 || !matches!(ast[root].kind.item, Item::Fn(..) | Item::Theorem(..)) { return Err(e) }
-            self.with_measure(ast, root, accept, scratch, Some(e))
+            if Self::is_test(ast, root) {
+                self.run_isolated(|m| m.with_measure(ast, root, &mut |_| {}, scratch, Some(e)))
+            } else {
+                self.with_measure(ast, root, accept, scratch, Some(e))
+            }
         })
     }
 }

@@ -13,7 +13,7 @@ namespace Sample {
     }
 
     theorem room(f: Format, bits: 1 <= f.frac): 2 <= fhalf(f) {
-        le_trans(2, Succ(f.frac), fhalf(f), nat_lift_le(1, f.frac, bits), lt_two_pow(f.frac))
+        le_trans(nat_lift_le(1, f.frac, bits), lt_two_pow(f.frac))
     }
 
     // The first two significands at an exponent. A format with at least
@@ -53,13 +53,13 @@ namespace Sample {
     }
 
     fn power(negative: Bool, bexp: ℕ, next: Bool, valid: bexp <= 2045 := by omega) → Value {
-        Number(edge(binary64(), negative, bexp, next, valid, Refl(), by omega))
+        Number(edge(binary64, negative, bexp, next, valid, Refl(), by omega))
     }
 
     theorem power_next(negative: Bool, bexp: ℕ, valid: bexp <= 2045 := by omega):
         power(negative, bexp, false, valid) ≠ power(negative, bexp, true, valid)
     {
-        λ e => neighbors(binary64(), negative, bexp, valid, Refl(), by omega)(cong_fn(
+        λ e => neighbors(binary64, negative, bexp, valid, Refl(), by omega)(cong_fn(
             λ (v: Value) => match v {
                 Number(n) => n,
                 _ => JSNumber::nan,

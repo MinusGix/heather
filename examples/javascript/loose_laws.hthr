@@ -202,16 +202,14 @@ namespace Calls {
 }
 
 namespace JSNumber {
-    theorem integer_iff(f: Finite(binary64()), z: ℤ):
-        equals_integer(FFin(f), z) ↔ fval(binary64(), f) ≈ Rat::of_int(z)
-    {
-        let x := fval(binary64(), f);
+    theorem integer_iff(f: Finite(binary64), z: ℤ): equals_integer(FFin(f), z) ↔ fval(binary64, f) ≈ Rat::of_int(z) {
+        let x := fval(binary64, f);
         let y := Rat::of_int(z);
         ⟨Rat::same_of_bool(x, y), λ h => Reflects::eq_true(_, Int::eq_bool_reflects(x.cross(y), y.cross(x)), h)⟩
     }
 
     theorem at_most_one(
-        f: Finite(binary64()), a, b: ℤ,
+        f: Finite(binary64), a, b: ℤ,
         x: equals_integer(FFin(f), a),
         y: equals_integer(FFin(f), b),
     ): a = b {
@@ -223,6 +221,6 @@ namespace JSNumber {
     theorem one_integer: equals_integer(one, 1) { integer_iff(unit, 1).mpr(unit_value) }
 
     theorem zero_integer(sign: Bool): equals_integer(zero(sign), 0) {
-        integer_iff(Finite::zero(binary64(), sign), 0).mpr(fzero_dyadic(binary64(), sign))
+        integer_iff(Finite::zero(binary64, sign), 0).mpr(fzero_dyadic(binary64, sign))
     }
 }

@@ -484,10 +484,10 @@ namespace Native::Bytes {
         have two: Form::head(d, f).rex2 = false := { rw(Form::head, it.few, it.old); Refl() };
         let o := h.operands.bytes;
         have size: whole(d, f, o).length() <= 15 :=
-            whole_size(d, f, o, Refl(), no_prefix(d, p, it.usual_seg, h.long_), two, k, le_of_leb(_, _, h.room), h.operands.small);
+            whole_size(d, f, o, Refl(), no_prefix(d, p, it.usual_seg, h.long_), two, k, le_of_leb(h.room), h.operands.small);
         have there: Form::bytes(0, d, f).isSome() := {
             have ok_len: ble(((Prefixes::headBytes(Form::head(d, f)) ++ o) ++ f.operands.imm).length(), Head::maxLength) = true :=
-                leb_true(_, _, size);
+                leb_true(size);
             rw(Form::bytes, h.operands.is_, Option::bind, valid(Vendor::intel, false), ok_len);
             Refl()
         };
@@ -521,7 +521,7 @@ namespace Native::Bytes {
     }
 
     theorem below_16(n: ℕ, h: Nat::le_bool(Succ(n), 16)): Nat::le_bool(16, n) = false {
-        leb_false(_, _, le_of_leb(_, _, h))
+        leb_false(le_of_leb(h))
     }
 
     theorem number_small(g: Gpr, old: is_old_gpr(g)): Nat::le_bool(16, g.number()) = false { below_16(_, old) }

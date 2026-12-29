@@ -300,7 +300,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
     }
 
     pub(super) fn is_modifier(&self) -> bool {
-        matches!(self.word(), "priv" | "spec" | "interface" | "rule")
+        matches!(self.word(), "priv" | "spec" | "interface" | "rule" | "test")
     }
 
 }

@@ -625,6 +625,7 @@ impl Module {
         let mut el = Elab::new(ast, self, arena, ctx, children);
         let (ret, measure, by, callback, body) = el.run_and_harvest(|el| {
             let (ret, measure, lends) = el.measured_header(h, theorem, ret_expr, Some(measure_expr))?;
+            if theorem { el.module.stating(|| el.a.levels.generalize())?; }
             let (measure, by) = measure.ok_or(NO_MEASURE)?;
             if el.module.record_info { el.note_header(h, ret); }
             let k = h.params.len();
@@ -647,6 +648,7 @@ impl Module {
         let k = h.params.len();
 
         let universes = el.a.levels.generalize()?;
+        if theorem { el.a.settle_proof(ret)?; }
         let mut found = std::mem::take(&mut el.loops);
         let loops = if theorem { vec![] } else { el.module.named_loops(ast, h, &el.module.qualified(ast[h.name.kind]), body_expr, &mut found, el.a)? };
         // From here on each loop is its name.
@@ -709,6 +711,7 @@ impl<'a> Elab<'a, '_> {
             })).transpose()?;
             self.resolve()?;
             self.all_filled()?;
+            if theorem { self.link_universes()?; }
             let measure = match measure { Some((x, Some(by))) => Some((x, Some(self.closed_order(by)?))), measure => measure };
             Ok((ret, measure, lends))
         })
@@ -731,6 +734,7 @@ impl<'a> Elab<'a, '_> {
         let body = match changing { Some(x) => x, None => self.check_body(body, expected, &h.params, lends)? };
         self.resolve()?;
         self.all_filled()?;
+        self.link_universes()?;
         ensure(!self.module.has_holes(), crate::HAS_HOLE)?;
         Ok(body)
     }

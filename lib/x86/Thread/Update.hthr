@@ -119,7 +119,7 @@ namespace Follows {
             covered_from(cx := cx, a := false, b := true, v, ReadWrite::locateMem(a, n, AccessKind::write).bind(code), λ _ => long, λ _ => Act::storeBack(sz, a, la, x, old), λ _ => covers(long(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), Refl(), λ met => eq_subst_r(λ (at: Linear) => Meets(cx.own, Act::address(a)(v).needs ++ [Need::writes(at, n), Need::writes(la, n)]), here, twice(Act::address(a)(v).needs, Need::writes(la, n), met))), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, code, λ _ => put(la), λ la' e => eq_subst_r(λ (at: Linear) => From(cx, false, true, Act::address(a)(v).view, code(List::map(at.span(n), cx.frames.place())), λ _ => put(la)), here.trans(e.symm), store(la)(Act::address(a)(v).view))))
         };
         have once: From(cx, false, true, v, code(loc), λ _ => Act::storeBack(sz, a, la, x, old)) :=
-            covered_from(cx := cx, a := false, b := true, v, code(loc), λ _ => put(la), λ _ => Act::storeBack(sz, a, la, x, old), λ _ => covers(put(la)(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), map_eq(λ (w: View) => put(la)(w).view, _, _, address_view(a, v)), λ met => each_append(Act::address(a)(v).needs, _, met).snd), store(la)(v));
+            covered_from(cx := cx, a := false, b := true, v, code(loc), λ _ => put(la), λ _ => Act::storeBack(sz, a, la, x, old), λ _ => covers(put(la)(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), cong_fn(λ (w: View) => put(la)(w).view, address_view(a, v)), λ met => each_append(Act::address(a)(v).needs, _, met).snd), store(la)(v));
         shown(cx := cx, a := false, b := true, Choice::rmwTranslatesTwice, λ b => Sem::bind(if b { ReadWrite::locateMem(a, n, AccessKind::write) } else { Sem::pure(loc) }, code), λ _ => Act::storeBack(sz, a, la, x, old), v, λ b => match b {
             true => again,
             false => once,
@@ -167,9 +167,9 @@ namespace Follows {
             let v' := Act::address(a)(v).view;
             let at := Act::address(a)(v).value;
             have same: v' = v := address_view(a, v);
-            covered_from(cx := cx, a := false, b := true, v, loadThenStoreAt(n, bits, a, f), λ _ => long, λ _ => Act::updateMem(sz, a, f), λ _ => covers(long(v), Act::updateMem(sz, a, f)(v), Refl(), map_eq(λ (w: View) => Act::store(sz, at, f(v'.mem.word(bits, n, at)))(w).view, _, _, address_view(a, v')), λ met => again_needs(Act::address(a)(v).needs, Act::address(a)(v').needs, Need::reads(at, n), Need::writes(at, n), map_eq(λ (w: View) => Act::address(a)(w).needs, _, _, same), met)), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, body, does, λ la here => {
+            covered_from(cx := cx, a := false, b := true, v, loadThenStoreAt(n, bits, a, f), λ _ => long, λ _ => Act::updateMem(sz, a, f), λ _ => covers(long(v), Act::updateMem(sz, a, f)(v), Refl(), cong_fn(λ (w: View) => Act::store(sz, at, f(v'.mem.word(bits, n, at)))(w).view, address_view(a, v')), λ met => again_needs(Act::address(a)(v).needs, Act::address(a)(v').needs, Need::reads(at, n), Need::writes(at, n), cong_fn(λ (w: View) => Act::address(a)(w).needs, same), met)), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, body, does, λ la here => {
                 have again: la = Act::address(a)(v').value :=
-                    Eq::trans(here, map_eq(λ (w: View) => Act::address(a)(w).value, _, _, same));
+                    Eq::trans(here, cong_fn(λ (w: View) => Act::address(a)(w).value, same));
                 let loc := List::map(la.span(n), place);
                 then_from(cx := cx, a := false, b := false, c := true, Access::load(bits, loc), write(loc), Act::load(sz, la), λ old _ => Act::storeBack(sz, a, la, f(old), old), v', loaded(cx, sz, la)(v'), λ old _ => store_back(cx, sz, a, v', la, again, f(old), old))
             }))
@@ -238,7 +238,7 @@ namespace Follows {
             have post: cx.again(c.view with { flags = f }) :=
                 eq_subst_r(λ (f: Flags) => cx.again(c.view with { flags = f }), now, keeps(k.fst, c.view, c.post));
             have regs: View::Registers(c.view with { flags = f }, s' with { flags = f }) :=
-                registers_at(c.view with { flags = f }, s' with { flags = f }, user_at(s' with { flags = f }, map_eq(λ (q: Regs) => q with { flags = f }, s', Regs::asUser(s'), c.regs.user.switches), c.regs.user.host), c.regs.gpr, Refl(), c.regs.rip, c.regs.vec, c.regs.kept);
+                registers_at(c.view with { flags = f }, s' with { flags = f }, user_at(s' with { flags = f }, cong_fn(λ (q: Regs) => q with { flags = f }, c.regs.user.switches), c.regs.user.host), c.regs.gpr, Refl(), c.regs.rip, c.regs.vec, c.regs.kept);
             have again: Ends(cx.again, cx.env.start, s' with { flags = f }, m') :=
                 ends_at(cx.again, cx.env.start, s' with { flags = f }, m', c.view with { flags = f }, c.switches, regs, c.mem, post);
             (Refl(), Refused(la = refused.la, kind = refused.kind, cause = refused.cause, what = refused.what, may = refused.may, again = again))

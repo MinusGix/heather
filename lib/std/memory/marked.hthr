@@ -133,7 +133,7 @@ theorem Marked::get_take_out<A, n: ℕ>(s: Marked<A, n>, i: ℕ, full: s.slots.W
 } { rw(Marked::get_is_look, s.get_is_look(j)); s.slots.look_take(i, full, j) }
 
 // What `take` gives and leaves.
-fn Marked::Took<A, n: ℕ>(s: Marked<A, n>, i: ℕ, r: Option<A> × Marked<A, n>) → Sort {
+fn Marked::Took.[u]<A: Sort(u), n: ℕ>(s: Marked<A, n>, i: ℕ, r: Option<A> × Marked<A, n>) → Sort(u) {
     r.fst = s.get(i) ∧ (∀ j: ℕ, r.snd.get(j) = if j = i { None } else { s.get(j) })
 }
 

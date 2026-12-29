@@ -3,7 +3,7 @@ import self::numbers;
 
 fn JSNumber::equals_integer(number: JSNumber, k: ℤ) → Bool {
     match number {
-        FFin(f) => Rat::same_bool(fval(binary64(), f), Rat::of_int(k)),
+        FFin(f) => Rat::same_bool(fval(binary64, f), Rat::of_int(k)),
         _ => false,
     }
 }

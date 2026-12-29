@@ -102,10 +102,10 @@ theorem nearest_away_mono(
             Inr(lt) => false_elim(by linarith),
             Inl(e) => match Rat::le_total(0, x) {
                 Inl(h) =>
-                    by linarith(Rat::abs_of_nonneg(u, faithful_nonneg(F, x, f, h, p)), Rat::abs_of_nonneg(v, faithful_nonneg(F, y, g, Rat::field.le_trans(h, xy), q)), b.right(f, nearest_respects(F, x, y, e, f, a.left))),
+                    (by linarith(Rat::abs_of_nonneg(u, faithful_nonneg(F, x, f, h, p)), Rat::abs_of_nonneg(v, faithful_nonneg(F, y, g, Rat::field.le_trans(h, xy), q)), b.right(f, nearest_respects(F, x, y, e, f, a.left))): u <= v),
                 Inr(h) => {
                     have k: y <= 0 := by linarith(e, h);
-                    by linarith(Rat::abs_of_nonpos(v, faithful_nonpos(F, y, g, k, q)), Rat::abs_of_nonpos(u, faithful_nonpos(F, x, f, h, p)), a.right(g, nearest_respects(F, y, x, Rat::field.symm(e), g, b.left)))
+                    (by linarith(Rat::abs_of_nonpos(v, faithful_nonpos(F, y, g, k, q)), Rat::abs_of_nonpos(u, faithful_nonpos(F, x, f, h, p)), a.right(g, nearest_respects(F, y, x, Rat::field.symm(e), g, b.left))): u <= v)
                 },
             },
         },
@@ -284,7 +284,7 @@ theorem rounds_mono(
     xy: x <= y,
     lt: m = NearestEven → x < y,
     r, s: Float(F),
-): RoundsTo(F, m, x, r) → RoundsTo(F, m, y, s) → float_Le(F, r, s) {
+): RoundsTo(F, m, x, r) → RoundsTo(F, m, y, s) → Float::Le(F, r, s) {
     match r {
         NaN(_) => λ (a: Empty) => false_elim(a),
         FFin(f) => λ (a: RoundsTo(F, m, x, FFin(f))) => match s {
@@ -315,7 +315,7 @@ theorem rounds_mono(
 }
 
 theorem rounds_mono_lt(F: Format, m: Mode, x, y: Rat, xy: x < y, r, s: Float(F)):
-    RoundsTo(F, m, x, r) → RoundsTo(F, m, y, s) → float_Le(F, r, s)
+    RoundsTo(F, m, x, r) → RoundsTo(F, m, y, s) → Float::Le(F, r, s)
 {
     rounds_mono(F, m, x, y, Order::le_of_lt::<Rat>(xy), λ (e: m = NearestEven) => xy, r, s)
 }
@@ -333,7 +333,7 @@ theorem inf_sign_antisymm(n, k: Bool): n = true ∨ k = false → k = true ∨ n
     }
 }
 
-theorem float_le_antisymm(F: Format, r, s: Float(F)): float_Le(F, r, s) → float_Le(F, s, r) → float_Same(F, r, s) {
+theorem float_le_antisymm(F: Format, r, s: Float(F)): Float::Le(F, r, s) → Float::Le(F, s, r) → Float::Same(F, r, s) {
     match r {
         NaN(_) => λ (a: Empty) => false_elim(a),
         FFin(f) => match s {
@@ -355,13 +355,13 @@ theorem rounds_unique_non_even(
     x: Rat, r, s: Float(F),
     a: RoundsTo(F, m, x, r),
     b: RoundsTo(F, m, x, s),
-): float_Same(F, r, s) {
+): Float::Same(F, r, s) {
     let lt := λ (e: m = NearestEven) => false_elim::<x < x>(no(e));
     float_le_antisymm(F, r, s, rounds_mono(F, m, x, x, Rat::field.le_refl(x), lt, r, s, a, b), rounds_mono(F, m, x, x, Rat::field.le_refl(x), lt, s, r, b, a))
 }
 
 theorem rounds_exact_unique(F: Format, m: Mode, f: Finite(F), r: Float(F)):
-    RoundsTo(F, m, fval(F, f), r) → float_Same(F, r, FFin(f))
+    RoundsTo(F, m, fval(F, f), r) → Float::Same(F, r, FFin(f))
 {
     let x := fval(F, f);
     let h := rounds_exact(F, m, f);
@@ -647,11 +647,11 @@ theorem Eft::canonical_ok(
     let high := Nat::le_bool(m, max_mag(F)) || Nat::le_bool(Succ(b), F.span);
     let h: (Bool::IsTrue(high)) := match lt_or_ge(b, F.span) {
         Inl(p) =>
-            for_r(Nat::le_bool(m, max_mag(F)), Nat::le_bool(Succ(b), F.span), Bool::is_true_of_eq(Nat::le_bool(Succ(b), F.span), leb_true(Succ(b), F.span, p))),
+            for_r(Nat::le_bool(m, max_mag(F)), Nat::le_bool(Succ(b), F.span), Bool::is_true_of_eq(Nat::le_bool(Succ(b), F.span), leb_true(p))),
         Inr(p) =>
-            for_l(Nat::le_bool(m, max_mag(F)), Nat::le_bool(Succ(b), F.span), Bool::is_true_of_eq(Nat::le_bool(m, max_mag(F)), leb_true(m, max_mag(F), Eft::cut_bound(m, F.cut, ftop(F), cut(p))))),
+            for_l(Nat::le_bool(m, max_mag(F)), Nat::le_bool(Succ(b), F.span), Bool::is_true_of_eq(Nat::le_bool(m, max_mag(F)), leb_true(Eft::cut_bound(m, F.cut, ftop(F), cut(p))))),
     };
-    fand(Nat::le_bool(Succ(m), ftop(F)), Nat::le_bool(b, F.span) && (low && high), Bool::is_true_of_eq(Nat::le_bool(Succ(m), ftop(F)), leb_true(Succ(m), ftop(F), mt)), fand(Nat::le_bool(b, F.span), low && high, Bool::is_true_of_eq(Nat::le_bool(b, F.span), leb_true(b, F.span, bs)), fand(low, high, lo, h)))
+    fand(Nat::le_bool(Succ(m), ftop(F)), Nat::le_bool(b, F.span) && (low && high), Bool::is_true_of_eq(Nat::le_bool(Succ(m), ftop(F)), leb_true(mt)), fand(Nat::le_bool(b, F.span), low && high, Bool::is_true_of_eq(Nat::le_bool(b, F.span), leb_true(bs)), fand(low, high, lo, h)))
 }
 
 fn HRep(F: Format, z: Int) → Sort { ∃ f: Finite(F), Finite::half_grid(F, f) = z }
@@ -682,11 +682,11 @@ theorem Eft::normalize(F: Format, b: ℕ):
         0 => λ m mt bs cut => Eft::at(F, m, 0, Eft::canonical_ok(F, m, 0, mt, bs, Triv, cut)),
         k + 1 with (ih) => λ m mt bs cut => match lt_or_ge(m, fhalf(F)) {
             Inr(normal) =>
-                Eft::at(F, m, Succ(k), Eft::canonical_ok(F, m, Succ(k), mt, bs, for_r(Nat::eq_bool(Succ(k), 0), Nat::le_bool(fhalf(F), m), Bool::is_true_of_eq(Nat::le_bool(fhalf(F), m), leb_true(fhalf(F), m, normal))), cut)),
+                Eft::at(F, m, Succ(k), Eft::canonical_ok(F, m, Succ(k), mt, bs, for_r(Nat::eq_bool(Succ(k), 0), Nat::le_bool(fhalf(F), m), Bool::is_true_of_eq(Nat::le_bool(fhalf(F), m), leb_true(normal))), cut)),
             Inl(small) => {
                 let p := pow(2, Succ(k));
                 let e := mul_swap(m, 2, p).trans(mul_assoc(m, p, 2));
-                Eft::reindex(F, OfNat((m * 2) * p), OfNat(m * (p * 2)), cong_of(OfNat, (m * 2) * p, m * (p * 2), e), ih(m * 2, Eft::double(m, fhalf(F), ftop(F), small, top_double(F), mul_two(m)), le_of_lt(k, F.span, bs), λ h => false_elim(Eft::drop(k, F.span, bs, h))))
+                Eft::reindex(F, OfNat((m * 2) * p), OfNat(m * (p * 2)), cong_of(OfNat, (m * 2) * p, m * (p * 2), e), ih(m * 2, Eft::double(m, fhalf(F), ftop(F), small, top_double(F), mul_two(m)), le_of_lt(bs), λ h => false_elim(Eft::drop(k, F.span, bs, h))))
             },
         },
     }
@@ -709,7 +709,7 @@ theorem rep_below(
     let bounds := canonical_elim(F, g.mag, g.bexp, g.ok);
     let small :=
         Eft::factor_le(k, g.mag, p, pow_two_pos(Succ(g.bexp)), le_cast(h, k * p, finite_units(F, g) * 2, g.mag * p, hk, mul_assoc(g.mag, pow(2, g.bexp), 2), le));
-    Eft::reindex(F, OfNat(k * p), OfNat(h), cong_of(OfNat, k * p, h, (hk).symm), Eft::normalize(F, g.bexp, k, le_trans(Succ(k), Succ(g.mag), ftop(F), nat_lift_le(k, g.mag, small), bounds.left), bounds.right.left, λ top => Eft::room(g.mag, k, F.cut, ftop(F), small, bounds.right.right.right(top))))
+    Eft::reindex(F, OfNat(k * p), OfNat(h), cong_of(OfNat, k * p, h, (hk).symm), Eft::normalize(F, g.bexp, k, le_trans(nat_lift_le(k, g.mag, small), bounds.left), bounds.right.left, λ top => Eft::room(g.mag, k, F.cut, ftop(F), small, bounds.right.right.right(top))))
 }
 
 theorem rep_grid_nonneg(
@@ -982,7 +982,7 @@ theorem Eft::mag_lt(F: Format, s, g: Finite(F), fine: s.bexp < g.bexp): Eft::mag
         lt_cast(a * s.mag, u, a * t, fhalf(F) * pow(2, Succ(s.bexp)), mul_comm(a, s.mag), mul_comm(a, t).trans(fbinade_top(F.frac, s.bexp)), mul_lt_mono_l(a, s.mag, t, pow_two_pos(s.bexp), canonical_elim(F, s.mag, s.bexp, s.ok).left));
     let r :=
         mul_le_mono(fhalf(F), g.mag, pow(2, Succ(s.bexp)), pow(2, g.bexp), low, pow_le_pow_r(2, Succ(s.bexp), g.bexp, two_positive, fine));
-    lt_cast(2 * u, u * 2, 2 * v, v * 2, mul_comm(2, u), mul_comm(2, v), mul_lt_mono_l(2, u, v, two_positive, le_trans(Succ(u), fhalf(F) * pow(2, Succ(s.bexp)), v, l, r)))
+    lt_cast(2 * u, u * 2, 2 * v, v * 2, mul_comm(2, u), mul_comm(2, v), mul_lt_mono_l(2, u, v, two_positive, le_trans(l, r)))
 }
 
 theorem Eft::mag_rep(F: Format, g: Finite(F)): HRep(F, Eft::mag(F, g)) { ⟨g with { sign = false }, Refl()⟩ }
@@ -1270,7 +1270,7 @@ theorem Eft::fit(
     bound: OfNat(m * pow(2, Succ(c))) <= Finite::half_grid(F, max_finite(F)),
 ): HRep(F, OfNat(m * pow(2, Succ(c)))) {
     match lt_or_ge(c, F.span) {
-        Inl(p) => Eft::normalize(F, c, m, fit, le_of_lt(c, F.span, p), λ h => false_elim(Eft::drop(c, F.span, p, h))),
+        Inl(p) => Eft::normalize(F, c, m, fit, le_of_lt(p), λ h => false_elim(Eft::drop(c, F.span, p, h))),
         Inr(p) =>
             rep_grid_nonneg(F, max_finite(F), OfNat(m * pow(2, Succ(c))), Eft::coarsen(m, c, F.span, p), nonneg(m * pow(2, Succ(c))), bound),
     }
@@ -1281,10 +1281,10 @@ theorem Eft::div_bound(u, v, t: ℕ, hu: u < t, hv: v < t, pt: 0 < t): div(u * v
     let q := div(k, t);
     let a :=
         le_cast(q * t, q * t, q * t + mod(k, t), k, Refl(), div_mul_add_mod(k, t), le_add_l(q * t, mod(k, t)));
-    let b := mul_le_mono_l(u, v, t, le_of_lt(v, t, hv));
+    let b := mul_le_mono_l(u, v, t, le_of_lt(hv));
     let c :=
         lt_cast(t * u, u * t, t * t, t * t, mul_comm(t, u), Refl(), mul_lt_mono_l(t, u, t, pt, hu));
-    lt_of_mul_lt_mul_r(q, t, t, le_trans(Succ(q * t), Succ(u * t), t * t, nat_lift_le(q * t, u * t, le_trans(q * t, k, u * t, a, b)), c))
+    lt_of_mul_lt_mul_r(q, t, t, le_trans(nat_lift_le(q * t, u * t, le_trans(a, b)), c))
 }
 
 theorem Eft::truncate(
@@ -1600,8 +1600,8 @@ theorem Eft::half_rep(
     let h := cong_ofnat(k + k, n * 2, p).trans(half_grid_of_nonneg(F, f, nn).symm);
     let ok := canonical_elim(F, f.mag, b, f.ok);
     let low := le_cast(Succ(c), Succ(c), Succ(c), b, Refl(), pred_recover(b, pos), le_refl(Succ(c)));
-    let fine := le_trans(Succ(c), b, F.span, low, ok.right.left);
-    ⟨OfNat(k), Eft::normalize(F, c, f.mag, ok.left, le_of_lt(c, F.span, fine), λ q => false_elim(Eft::drop(c, F.span, fine, q))), h⟩
+    let fine := le_trans(low, ok.right.left);
+    ⟨OfNat(k), Eft::normalize(F, c, f.mag, ok.left, le_of_lt(fine), λ q => false_elim(Eft::drop(c, F.span, fine, q))), h⟩
 }
 
 theorem Eft::half_normal(
@@ -1636,7 +1636,7 @@ theorem Eft::half_low(
     nn: 0 <= a,
     le: a <= x + x,
 ): a <= s + s {
-    let gx := J(λ b q => OnGrid(b, x), grid, le_antisym(0, f.bexp, fzero_le(f.bexp), low));
+    let gx := J(λ b q => OnGrid(b, x), grid, le_antisym(fzero_le(f.bexp), low));
     let cap := Eft::mag(F, f);
     have e: a = cap := fe.symm.trans(half_grid_of_nonneg(F, f, p));
     have nx: 0 <= x := by linarith;

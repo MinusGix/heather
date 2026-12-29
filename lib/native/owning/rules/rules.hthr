@@ -491,7 +491,7 @@ namespace Places {
 
     theorem told(a, b: ℕ): Told(a, b, Nat::eq_bool(a, b)) {
         let go: (c: Bool) → Nat::eq_bool(a, b) = c → Told(a, b, c) := λ c => match c {
-            true => λ h => Told::equal(same_sound(a, b, h)),
+            true => λ h => Told::equal(same_sound(h)),
             false => λ h => Told::different(ne_of_same(a, b, h)),
         };
         go(Nat::eq_bool(a, b), Refl())

@@ -8,7 +8,7 @@ inductive When<T, P> {
 fn When::val<T, P>(w: When<T, P>, holds: Squash(P)) → T {
     match w {
         Present(value, _) => value,
-        Absent(fails) => false_elim(UnsquashEmpty(squash_map(holds, fails))),
+        Absent(fails) => false_elim(UnsquashEmpty(Squash::map(holds, fails))),
     }
 }
 
@@ -63,8 +63,8 @@ fn When::and_then<T, U, P, Q>(w: When<T, P>, k: T → P → When<U, Q>, back: Q 
 
 fn When::of_bit<P, T>(d: Decide<P>, f: P → T, bit: Bool) → d.bit = bit → When<T, P> {
     match bit {
-        true => λ e => Present(f(decide_true(d, e)), decide_true(d, e)),
-        false => λ e => Absent(decide_false(d, e)),
+        true => λ e => Present(f(Decide::bit_true(d, e)), Decide::bit_true(d, e)),
+        false => λ e => Absent(Decide::bit_false(d, e)),
     }
 }
 
@@ -72,20 +72,20 @@ fn When::of<P, T>(d: Decide<P>, f: P → T) → When<T, P> { When::of_bit(d, f, 
 
 theorem When::of_unfold<P, T>(d: Decide<P>, f: P → T): When::of(d, f) = When::of_bit(d, f, d.bit, Refl()) { Refl() }
 
-theorem When::of_bit_cases<P, T>(
-    d: Decide<P>, f: P → T, M: When<T, P> → Sort,
+theorem When::of_bit_cases.[v]<P, T>(
+    d: Decide<P>, f: P → T, M: When<T, P> → Sort(v),
     yes: (h: P) → M(Present(f(h), h)),
     no: (n: ¬P) → M(Absent<T, P>(n)),
     bit: Bool,
 ): (e: d.bit = bit) → M(When::of_bit(d, f, bit, e)) {
     match bit {
-        true => λ e => yes(decide_true(d, e)),
-        false => λ e => no(decide_false(d, e)),
+        true => λ e => yes(Decide::bit_true(d, e)),
+        false => λ e => no(Decide::bit_false(d, e)),
     }
 }
 
-theorem When::of_cases<P, T>(
-    d: Decide<P>, f: P → T, M: When<T, P> → Sort,
+theorem When::of_cases.[v]<P, T>(
+    d: Decide<P>, f: P → T, M: When<T, P> → Sort(v),
     yes: (h: P) → M(Present(f(h), h)),
     no: (n: ¬P) → M(Absent<T, P>(n)),
 ): M(When::of(d, f)) {
@@ -103,7 +103,7 @@ theorem When::val_present<T, P>(value: T, holds: P, h: Squash(P)): Present<T, P>
 theorem When::map_val<T, U, P>(w: When<T, P>, f: T → U, h: Squash(P)): w.map(f).val(h) = f(w.val(h)) {
     match w {
         Present(_, _) => Refl(),
-        Absent(fails) => false_elim(UnsquashEmpty(squash_map(h, fails))),
+        Absent(fails) => false_elim(UnsquashEmpty(Squash::map(h, fails))),
     }
 }
 
@@ -173,7 +173,7 @@ theorem When::of_val<P, T>(
 theorem When::of_squashed_val<P, T>(d: Decide<P>, f: Squash(P) → T, h: Squash(P)):
     When::val<T, P>(When::of<P, T>(d, λ p => f(Squash::mk(p))), h) = f(h)
 {
-    When::of_cases<P, T>(d, λ p => f(Squash::mk(p)), λ w => w.val(h) = f(h), λ p => J(λ (x: Squash(P), q: Squash::mk(p) = x) => f(Squash::mk(p)) = f(x), Refl(), squash_unique(Squash::mk(p), h)), λ n => false_elim(UnsquashEmpty(squash_map(h, n))))
+    When::of_cases<P, T>(d, λ p => f(Squash::mk(p)), λ w => w.val(h) = f(h), λ p => J(λ (x: Squash(P), q: Squash::mk(p) = x) => f(Squash::mk(p)) = f(x), Refl(), Squash::unique(Squash::mk(p), h)), λ n => false_elim(UnsquashEmpty(Squash::map(h, n))))
 }
 
 theorem When::of_option<P, T>(
@@ -212,11 +212,11 @@ theorem When::from_option_val_eq<T>(
 }
 
 theorem When::restate_val<T, P, Q>(w: When<T, P>, to: Q → P, from: P → Q):
-    (h: Squash(Q)) → When::restate<T, P, Q>(w, to, from).val(h) = w.val(squash_map(h, to))
+    (h: Squash(Q)) → When::restate<T, P, Q>(w, to, from).val(h) = w.val(Squash::map(h, to))
 {
     match w {
         Present(v, p) => λ h => Refl(v),
-        Absent(n) => λ h => false_elim(UnsquashEmpty(squash_map(h, λ (q: Q) => n(to(q))))),
+        Absent(n) => λ h => false_elim(UnsquashEmpty(Squash::map(h, λ (q: Q) => n(to(q))))),
     }
 }
 

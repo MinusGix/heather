@@ -63,8 +63,8 @@ namespace Linux {
         match n generalizing (bytes) {
             0 => Refl(),
             _ + 1 with (rest) => match bytes {
-                [] => map_eq(λ (k: ℕ) => Succ(k), _, _, rest([])),
-                [_, ..bytes] => map_eq(λ (k: ℕ) => Succ(k), _, _, rest(bytes)),
+                [] => cong_fn(λ (k: ℕ) => Succ(k), rest([])),
+                [_, ..bytes] => cong_fn(λ (k: ℕ) => Succ(k), rest(bytes)),
             },
         }
     }

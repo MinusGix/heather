@@ -63,7 +63,7 @@ fn Asked::of<T>(
 ) → Line::Less(left, shown, got) → Asked<T>(left, terminal) {
     match got {
         (Ok(line), after) => match line {
-            Some(line) => λ less => Asked::typed(line, after, lt_of_lt_of_le(_, _, _, less, quiet)),
+            Some(line) => λ less => Asked::typed(line, after, lt_of_lt_of_le(less, quiet)),
             None => λ _ => Asked::gone(after),
         },
         (Err(why), after) => λ _ => Asked::failed(why, after),
@@ -262,7 +262,7 @@ theorem ask_less<T: Terminal>(terminal: T, question: Text): Line::Less(T.left, t
                 (Err(_), _) => (),
                 (Ok(line), after) => match line {
                     None => (),
-                    Some(_) => lt_of_lt_of_le(_, _, _, less, quiet),
+                    Some(_) => lt_of_lt_of_le(less, quiet),
                 },
             };
             it

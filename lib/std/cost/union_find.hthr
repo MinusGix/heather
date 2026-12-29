@@ -286,7 +286,7 @@ namespace UnionFind {
                     },
                     Inr(rises) => {
                         rw(steps_up(m, not_top(rises)), walk_up(m, not_top(rises)));
-                        le_trans(_, walk_steps(m, s.parent, UnionFind::read(s.parent, i)) + UnionFind::read(s.rank, UnionFind::read(s.parent, i)), _, by omega, ih(_, edge.fst))
+                        le_trans(by omega, ih(_, edge.fst))
                     },
                 }
             },
@@ -303,7 +303,7 @@ namespace UnionFind {
         let high: s.steps(i) + UnionFind::read(s.rank, i) <= UnionFind::read(s.rank, s.find(i)) :=
             steps_rank(forest.ranked, s.n, i, inside);
         let large := forest.large(_, s.find_is_root(i, forest.ranked, inside));
-        let less := Nat::lt_of_two_pow(lt_of_le_lt(_, _, _, large, Nat::lt_two_pow_log2(_)));
+        let less := Nat::lt_of_two_pow(lt_of_le_lt(large, Nat::lt_two_pow_log2(_)));
         by omega
     }
 
@@ -313,7 +313,7 @@ namespace UnionFind {
         { i: ℕ },
         inside: i < s.n,
     ): s.steps(i) <= s.n.log2() {
-        le_trans(_, _, _, steps_le_log2_members(forest, inside), Nat::log2_mono(members_le(root, _, s.n)))
+        le_trans(steps_le_log2_members(forest, inside), Nat::log2_mono(members_le(root, _, s.n)))
     }
 
     // Shortening the path from `i` makes no new roots, and no root ends.
@@ -332,7 +332,7 @@ namespace UnionFind {
             rw(-h);
             same_self(j)
         };
-        ⟨λ h => (h.fst, same_sound(_, _, same_bit(h.fst).trans(bit(_, h.snd)))), λ h => (h.fst, same_sound(_, _, Eq::trans(same_bit(h.fst), bit(_, h.snd))))⟩
+        ⟨λ h => (h.fst, same_sound(same_bit(h.fst).trans(bit(_, h.snd)))), λ h => (h.fst, same_sound(Eq::trans(same_bit(h.fst), bit(_, h.snd))))⟩
     }
 
     theorem compress_finds(
@@ -394,7 +394,7 @@ namespace UnionFind {
         let b_stays: joined(root, a, b, b) = b :=
             joined_other(root, λ e => apart(Eq::trans(e, forest.top(b, top_b)))).trans(forest.top(b, top_b));
         let enough: 2 ^ UnionFind::read(ranks, b) <= members(joined(root, a, b), b, s.n) :=
-            le_trans(_, _, _, small, by omega);
+            le_trans(small, by omega);
         have large: ∀ i: ℕ, UFRoot(s, i) → ¬(i = a) → 2 ^ UnionFind::read(ranks, i) <= members(joined(root, a, b), i, s.n) := λ i h not_a => match eq_dec(i, b) {
             Inl(same) => { rw(same); enough },
             Inr(other) => { rw(others(i, other), members_elsewhere(root, not_a, other, s.n)); forest.large(i, h) },
@@ -412,7 +412,7 @@ namespace UnionFind {
                     Inl(stays) => Inl(stays),
                     Inr(rises) => Inr({
                         rw(others(i, λ e => not_top(rises)({ rw(e); top_b.snd })));
-                        lt_of_lt_of_le(_, _, _, rises, more(_))
+                        lt_of_lt_of_le(rises, more(_))
                     }),
                 })
             },
@@ -421,7 +421,7 @@ namespace UnionFind {
             ranked: (edges, λ i h => match eq_dec(i, b) {
                 Inl(same) => {
                     rw(same);
-                    le_of_lt(_, _, lt_of_lt_of_le(_, _, _, lt_two_pow(_), le_trans(_, _, _, enough, members_le(_, b, s.n))))
+                    le_of_lt(lt_of_lt_of_le(lt_two_pow(_), le_trans(enough, members_le(_, b, s.n))))
                 },
                 Inr(other) => { rw(others(i, other)); forest.ranked.snd(i, h) },
             }),
@@ -723,11 +723,11 @@ namespace UnionFind {
         }
     }
 
-    fn eight → UnionFind { UnionFind::new(8).unions([(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (4, 6), (0, 4)]) }
+    priv fn eight → UnionFind { UnionFind::new(8).unions([(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (4, 6), (0, 4)]) }
 
     // The tree at the top of this file. `find` climbs from 7 to 0 in three steps,
     // and `log₂ 8` is 3. When it also shortens the path, one step is left.
-    theorem eight_elements:
+    test theorem eight_elements:
         eight.parent = [0, 0, 0, 2, 0, 4, 4, 6]
             ∧ eight.rank = [3, 0, 1, 0, 2, 0, 1, 0]
             ∧ eight.find(7) = 0

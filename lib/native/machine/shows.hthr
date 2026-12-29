@@ -374,11 +374,11 @@ namespace Native {
     ): Lent::Lies(area', k)(v)(m') {
         match k {
             memory => false_elim(never(h.grows)),
-            output => map_eq(λ (o: World) => o.thing(About::output), _, _, world).trans(h),
-            input => map_eq(λ (o: World) => o.thing(About::input), _, _, world).trans(h),
-            errors => map_eq(λ (o: World) => o.thing(About::errors), _, _, world).trans(h),
-            disk => map_eq(λ (o: World) => o.thing(About::disk), _, _, world).trans(h),
-            clock => map_eq(λ (o: World) => o.thing(About::clock), _, _, world).trans(h),
+            output => cong_fn(λ (o: World) => o.thing(About::output), world).trans(h),
+            input => cong_fn(λ (o: World) => o.thing(About::input), world).trans(h),
+            errors => cong_fn(λ (o: World) => o.thing(About::errors), world).trans(h),
+            disk => cong_fn(λ (o: World) => o.thing(About::disk), world).trans(h),
+            clock => cong_fn(λ (o: World) => o.thing(About::clock), world).trans(h),
         }
     }
 
@@ -451,7 +451,7 @@ namespace Native {
         x: j < 2 ^ 64, y: k < 2 ^ 64,
         h: p + BitVec::of_nat(j) = p + BitVec::of_nat(k),
     ): j = k {
-        Eq::trans(Linear::between(p, j, x), map_eq(λ (a: Linear) => Bits::toNat(a.sub(p)), _, _, h).trans(Linear::between(p, k, y)))
+        Eq::trans(Linear::between(p, j, x), cong_fn(λ (a: Linear) => Bits::toNat(a.sub(p)), h).trans(Linear::between(p, k, y)))
     }
 
     theorem index_from(
@@ -496,14 +496,14 @@ namespace Native {
         { n: ℕ }, xs: List<BitVec(n)>, i: ℕ, v: BitVec(n),
         h: i < xs.len(),
     ): word_at(xs.replace(i, v), i) = v {
-        map_eq(or_zero::<n>, _, _, nth_update_here(xs, i, λ _ => v, at(xs, i, h), read_index(xs, i, h).found))
+        cong_fn(or_zero::<n>, nth_update_here(xs, i, λ _ => v, at(xs, i, h), read_index(xs, i, h).found))
     }
 
     theorem word_at_other(
         { n: ℕ }, xs: List<BitVec(n)>, i, k: ℕ, v: BitVec(n),
         no: k = i → Empty,
     ): word_at(xs.replace(i, v), k) = word_at(xs, k) {
-        map_eq(or_zero::<n>, _, _, nth_update_other(xs, i, λ _ => v, k, no))
+        cong_fn(or_zero::<n>, nth_update_other(xs, i, λ _ => v, k, no))
     }
 
     theorem put_here(
@@ -603,7 +603,7 @@ namespace Native {
                     byte_below(w, i, j, xs.len(), below, small);
                 have goes: element(w, constant_at(home, k), i).start.add(BitVec::of_nat(j)) = constant_at(home, k + (bytes_of(w) * i + j)) :=
                     joined_offset(constant_at(home, k), bytes_of(w) * i, j).trans(joined_offset(home, k, bytes_of(w) * i + j));
-                map_eq(m, _, _, goes).trans(h(k + (bytes_of(w) * i + j), part_below(k, _, _, n, inside, fits)).trans(at_.same_(bytes_of(w) * i + j, eq_subst_l(λ (a: ℕ) => bytes_of(w) * i + j < a, size, inside)).trans(table_byte(w, xs)(i, j, below, small))))
+                cong_fn(m, goes).trans(h(k + (bytes_of(w) * i + j), part_below(k, _, _, n, inside, fits)).trans(at_.same_(bytes_of(w) * i + j, eq_subst_l(λ (a: ℕ) => bytes_of(w) * i + j < a, size, inside)).trans(table_byte(w, xs)(i, j, below, small))))
             },
         ))
     }
@@ -677,10 +677,10 @@ namespace Native {
         old: version <= version_of(now, area),
         fresh: Nat::eq_bool(version, version_of(now', area)),
     ): (within(area, areas) = false) × Nat::eq_bool(version, version_of(now, area)) {
-        let v := same_sound(_, _, fresh);
+        let v := same_sound(fresh);
         match bool_dec(within(area, areas)) {
             Inl(yes) => false_elim(too_new(_, _, _, h.more(area, yes), old, v)),
-            Inr(no) => (no, Eq::trans(map_eq(λ (k: ℕ) => Nat::eq_bool(version, k), _, _, h.same_(area, no)), fresh)),
+            Inr(no) => (no, Eq::trans(cong_fn(λ (k: ℕ) => Nat::eq_bool(version, k), h.same_(area, no)), fresh)),
         }
     }
 
@@ -694,7 +694,7 @@ namespace Native {
     {
         match b {
             true =>
-                (λ bad => impossible_tf(bad), λ _ => eq_subst_r(λ (i: ℕ) => version_of(now, i) < Succ(version_of(now', a)), same_sound(a, i, e), below_next_le(_, _, newer_le(now, now', areas, h, a)))),
+                (λ bad => impossible_tf(bad), λ _ => eq_subst_r(λ (i: ℕ) => version_of(now, i) < Succ(version_of(now', a)), same_sound(e), below_next_le(_, _, newer_le(now, now', areas, h, a)))),
             false => (h.same_(i), h.more(i)),
         }
     }
@@ -716,7 +716,7 @@ namespace Native {
     // ## Later
 
     theorem below_less(n, m: ℕ, a, b: ℕ → Bits(64), le: n <= m, h: Below(m, a, b)): Below(n, a, b) {
-        λ k low => h(k, lt_of_lt_of_le(k, n, m, low, le))
+        λ k low => h(k, lt_of_lt_of_le(low, le))
     }
 
     theorem below_then(n: ℕ, a, b, c: ℕ → Bits(64), h: Below(n, a, b), g: Below(n, b, c)): Below(n, a, c) {
@@ -807,7 +807,7 @@ namespace Native {
     theorem held_in(o: Option<Value>, t: Ty, v: Val(t), h: val_of(o, t) = Some(v)): o = Some(Value::mk(t, v)) {
         match o {
             None => Option::none_ne_some(h),
-            Some(w) => map_eq(λ (w: Value) => Some(w), _, _, held_value(w, t, v, h)),
+            Some(w) => cong_fn(λ (w: Value) => Some(w), held_value(w, t, v, h)),
         }
     }
 
@@ -874,8 +874,8 @@ namespace Native {
         old: NotOld(next, now, d),
     ): NotOld(next', now', d) {
         match d {
-            buffer(b) => (le_trans(_, _, _, old.fst, later(b.area)), lt_of_lt_of_le(_, _, _, old.snd, more)),
-            thing(k, _) => le_trans(_, _, _, old, later(k.area())),
+            buffer(b) => (le_trans(old.fst, later(b.area)), lt_of_lt_of_le(old.snd, more)),
+            thing(k, _) => le_trans(old, later(k.area())),
             _ => (),
         }
     }
@@ -917,7 +917,7 @@ namespace Native {
             },
             thing(j) => match d {
                 thing(_, _) =>
-                    (h.fst, Lent::lies_renamed(area, area', map_eq(λ (r: Range) => r.start, _, _, same_(_, lt_of_lt_of_le(_, _, _, lent_area(Lent::memory), some))), j, v, s.mem, h.snd)),
+                    (h.fst, Lent::lies_renamed(area, area', cong_fn(λ (r: Range) => r.start, same_(_, lt_of_lt_of_le(lent_area(Lent::memory), some))), j, v, s.mem, h.snd)),
                 _ => h,
             },
             lanes(_, _) => h,
@@ -960,7 +960,7 @@ namespace Native {
         more: next <= next',
         same_: SameBelow(next, who, who'),
     ): Rel(own, f, may, A, who', next', n, ts, ds, now, e, s) {
-        Rel::mk(h.size, λ k v p at' below => shows_renamed(under(A, who), under(A, who'), v.ty, v.val, desc_at(ds, now, k), _, next, now, fresh_not_old(next, now, _, h.older(k)), λ i small => map_eq(A.at_, _, _, same_(i, small)), h.common.some, h.shows(k, v, p)(at', below)), λ k => older_later(next, next', more, now, now, λ i => le_refl(_), _, h.older(k)), h.stocked, Common::mk(le_trans(_, _, _, h.common.some, more), same_(_, lt_of_lt_of_le(_, _, _, lent_area(Lent::memory), h.common.some)).trans(h.common.memory)), h.clear)
+        Rel::mk(h.size, λ k v p at' below => shows_renamed(under(A, who), under(A, who'), v.ty, v.val, desc_at(ds, now, k), _, next, now, fresh_not_old(next, now, _, h.older(k)), λ i small => cong_fn(A.at_, same_(i, small)), h.common.some, h.shows(k, v, p)(at', below)), λ k => older_later(next, next', more, now, now, λ i => le_refl(_), _, h.older(k)), h.stocked, Common::mk(le_trans(h.common.some, more), same_(_, lt_of_lt_of_le(lent_area(Lent::memory), h.common.some)).trans(h.common.memory)), h.clear)
     }
 
     theorem old_pushed(
@@ -975,7 +975,7 @@ namespace Native {
                 before(under) =>
                     eq_subst_r(λ (o: Option<Desc>) => NotOld(next, now, or_gone(o)), Table::get_older(ds, d, k, under).symm.trans(p), before(k)),
                 last(at_end) =>
-                    eq_subst_r(λ (d: Desc) => NotOld(next, now, d), Option::some_inj(Eq::trans(map_eq(λ (k: ℕ) => ds.push(d).get(k), _, _, at_end).trans(Table::get_newest(ds, d)), p)), old),
+                    eq_subst_r(λ (d: Desc) => NotOld(next, now, d), Option::some_inj(Eq::trans(cong_fn(λ (k: ℕ) => ds.push(d).get(k), at_end).trans(Table::get_newest(ds, d)), p)), old),
             },
         };
         by_(_, Refl())
@@ -992,14 +992,14 @@ namespace Native {
     ): Rel(own, f, may, A, who, next, n, ts.push(t), ds.push(d), now, push(e, v), s) {
         let sizes: ds.size = e.vals.size := Eq::trans(h.size, env_size(e));
         Rel::mk(
-            map_eq(λ (n: ℕ) => n + 1, _, _, h.size),
+            cong_fn(λ (n: ℕ) => n + 1, h.size),
             λ k w p => match split(k, e.vals.size, Table::get_below(e.vals.push(Value::mk(t, v)), k, w, p)) {
                 before(lt) =>
                     eq_subst_l(λ (o: Option<Desc>) => Stays(under(A, who), n, w.ty, w.val, fresh_desc(now, or_gone(o)), s), Table::get_older(ds, d, k, eq_subst_l(λ (n: ℕ) => k < n, sizes, lt)), h.shows(k, w, Table::get_older(e.vals, Value::mk(t, v), k, lt).symm.trans(p))),
                 last(at_end) => {
                     let is_ :=
                         Option::some_inj(Table::get_newest(e.vals, Value::mk(t, v)).symm.trans(eq_subst_r(λ (k: ℕ) => e.vals.push(Value::mk(t, v)).get(k) = Some(w), at_end, p)));
-                    eq_subst_r(λ (w: Value) => Stays(under(A, who), n, w.ty, w.val, desc_at(ds.push(d), now, k), s), is_, eq_subst_l(λ (o: Option<Desc>) => Stays(under(A, who), n, t, v, fresh_desc(now, or_gone(o)), s), Eq::trans(map_eq(λ (k: ℕ) => ds.push(d).get(k), _, _, Eq::trans(at_end, sizes)), Table::get_newest(ds, d)), shown_fresh(under(A, who), n, t, v, d, now, s, new)))
+                    eq_subst_r(λ (w: Value) => Stays(under(A, who), n, w.ty, w.val, desc_at(ds.push(d), now, k), s), is_, eq_subst_l(λ (o: Option<Desc>) => Stays(under(A, who), n, t, v, fresh_desc(now, or_gone(o)), s), Eq::trans(cong_fn(λ (k: ℕ) => ds.push(d).get(k), Eq::trans(at_end, sizes)), Table::get_newest(ds, d)), shown_fresh(under(A, who), n, t, v, d, now, s, new)))
                 },
             },
             λ k => old_pushed(next, now, ds, d, old, h.older, k),

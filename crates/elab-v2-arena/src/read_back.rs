@@ -101,6 +101,7 @@ impl Module {
         el.a.finish_statement(self)?;
         el.resolve()?;
         el.all_filled()?;
+        el.link_universes()?;
         for (_, ty) in std::mem::take(el.ctx).into_iter().rev() { found = el.a.put(Pi(ty, found))?; }
         a.levels.generalize()?;
         a.finish()?;

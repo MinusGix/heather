@@ -2,11 +2,17 @@
 // function returns to the output, and ends.
 // docs/native/compiler-design.md, section 12, explains it.
 import std::core;
+import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
+import std::num::nat::{ sub };
+import std::num::facts;
 import std::data::bitvec::core;
+import std::data::bytes;
 import std::data::list::list;
+import std::data::list::mem;
 import std::data::list::window;
+import std::tactic::ground;
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Std::BitVec;
@@ -14,12 +20,15 @@ import x86::Thread::Tree;
 import native::value;
 import native::op;
 import native::program;
+import native::object::format;
 import native::object::write;
+import native::object::linked;
 import native::machine::called_back;
 import native::machine::convention;
 import native::machine::encoded;
 import native::machine::handed;
 import native::machine::names;
+import native::machine::place;
 import native::machine::separate;
 import native::machine::target;
 import self::arguments;
@@ -31,7 +40,9 @@ namespace Elf {
 
     // First comes the read-only ELF header at `0x40_0000`, then on the next page what the
     // program may write to (`0x40_1000`): room for the registers that the function leaves, and
-    // its buffers. Then comes the code at `0x1_0000_0000`. All addresses are fixed constants.
+    // its buffers. Then comes the code at `0x1_0000_0000`, and then read-only constants
+    // (`.rodata`) at `0x1_4000_0000` (1 GiB past `.text`, well within `±2 GiB` for PC32).
+    // All addresses are fixed constants.
     fn data_at → ℕ { 0x40_1000 }
 
     fn home → Linear { BitVec::of_nat(data_at) }
@@ -47,6 +58,18 @@ namespace Elf {
 
     fn text_at → ℕ { 0x1_0000_0000 }
 
+    fn rodata_at → ℕ { 0x1_4000_0000 }
+
+    fn rodata_home → Linear { BitVec::of_nat(rodata_at) }
+
+    // Keep the `.rodata` `PT_LOAD` non-empty even when a function has no constant tables.
+    fn rodata_content(tables: List<u8>) → List<u8> {
+        match tables {
+            [] => [0],
+            [_, .._] => tables,
+        }
+    }
+
     // ## Alignment of the object's `.text`
 
     // Zero bytes after `n` to reach the next 64-byte boundary.
@@ -58,19 +81,253 @@ namespace Elf {
     }
 
     theorem pad_to_64_aligned(n: ℕ): (n + pad_to_64(n)) % 64 = 0 {
-        have lt: n % 64 < 64 := mod_lt(n, 64, le_of_leb(1, 64, Refl()));
+        have lt: n % 64 < 64 := mod_lt(n, 64, le_of_leb(Refl()));
         have eq: (n / 64) * 64 + n % 64 = n := div_mul_add_mod(n, 64);
         match r: n % 64 {
             0 => {
                 have sum: (n / 64) * 64 + 0 = n + 0 := by omega;
-                div_mod_unique(n + 0, 64, n / 64, 0, sum, le_of_leb(1, 64, Refl())).right
+                div_mod_unique(n + 0, 64, n / 64, 0, sum, le_of_leb(Refl())).right
             },
             k + 1 => {
                 have step: Succ(n / 64) * 64 = (n / 64) * 64 + 64 := by omega;
                 have sum: Succ(n / 64) * 64 + 0 = n + (64 - Succ(k)) := by omega;
-                div_mod_unique(n + (64 - Succ(k)), 64, Succ(n / 64), 0, sum, le_of_leb(1, 64, Refl())).right
+                div_mod_unique(n + (64 - Succ(k)), 64, Succ(n / 64), 0, sum, le_of_leb(Refl())).right
             },
         }
+    }
+
+    // ## Concrete `SHT_RELA` patching for `.rodata` (`R_X86_64_PC32`, section symbol 2)
+
+    fn fits_signed32_bool(d: Linear) → Bool {
+        Nat::le_bool(Succ(d.to_nat()), 0x8000_0000) || Nat::le_bool(0xffff_ffff_8000_0000, d.to_nat())
+    }
+
+    theorem fits_signed32_of_bool(d: Linear, h: fits_signed32_bool(d) = true): FitsSigned32(d) {
+        match a: Nat::le_bool(Succ(d.to_nat()), 0x8000_0000) {
+            true => Inl(le_of_leb(a)),
+            false =>
+                Inr(le_of_leb(eq_subst_r(λ (b: Bool) => (b || Nat::le_bool(0xffff_ffff_8000_0000, d.to_nat())) = true, a, h))),
+        }
+    }
+
+    fn rela_apart(a, b: Rela) → Bool {
+        Nat::le_bool(a.offset + a.kind.width(), b.offset) || Nat::le_bool(b.offset + b.kind.width(), a.offset)
+    }
+
+    fn rela_apart_from(r: Rela, rs: List<Rela>) → Bool {
+        match rs {
+            [] => true,
+            [s, .._] with (rest) => rela_apart(r, s) && rest,
+        }
+    }
+
+    fn relas_disjoint(rs: List<Rela>) → Bool {
+        match rs {
+            [] => true,
+            [r, ..rest] with (more) => rela_apart_from(r, rest) && more,
+        }
+    }
+
+    fn patch_one(bs: List<u8>, text_la, rodata_la: Linear, r: Rela) → Option<List<u8>> {
+        match r.kind {
+            pc32 => {
+                let p := text_la.add(BitVec::of_nat(r.offset));
+                let val := reloc_value(RelaKind::pc32, p, rodata_la, r.addend);
+                if Nat::eq_bool(r.symbol, 2) && Nat::le_bool(r.offset + 4, bs.len()) && fits_signed32_bool(val) {
+                    Some(bs.put_window(r.offset, reloc_bytes(RelaKind::pc32, p, rodata_la, r.addend)))
+                } else {
+                    None
+                }
+            },
+            _ => None,
+        }
+    }
+
+    fn patch_loop(text_la, rodata_la: Linear, rs: List<Rela>) → List<u8> → Option<List<u8>> {
+        match rs {
+            [] => λ bs => Some(bs),
+            [r, .._] with (more) => λ bs => {
+                let bs' <- patch_one(bs, text_la, rodata_la, r);
+                more(bs')
+            },
+        }
+    }
+
+    fn patch_bytes(raw: List<u8>, text_la, rodata_la: Linear, relas: List<Rela>) → Option<List<u8>> {
+        if relas_disjoint(relas) { patch_loop(text_la, rodata_la, relas)(raw) } else { None }
+    }
+
+    theorem in_rela_false_of_apart(
+        r, s: Rela, i: ℕ,
+        ap: rela_apart(r, s) = true,
+        lo: r.offset <= i,
+        hi: i < r.offset + r.kind.width(),
+    ): in_rela(i, s) = false {
+        match a: Nat::le_bool(r.offset + r.kind.width(), s.offset) {
+            true => {
+                have le: r.offset + r.kind.width() <= s.offset := le_of_leb(a);
+                have l1: Nat::le_bool(s.offset, i) = false := leb_false(by omega);
+                cong_fn(λ (b: Bool) => b && Nat::le_bool(Succ(i), s.offset + s.kind.width()), l1)
+            },
+            false => {
+                have b_true: Nat::le_bool(s.offset + s.kind.width(), r.offset) = true :=
+                    eq_subst_r(λ (b: Bool) => (b || Nat::le_bool(s.offset + s.kind.width(), r.offset)) = true, a, ap);
+                have le: s.offset + s.kind.width() <= r.offset := le_of_leb(b_true);
+                have l2: Nat::le_bool(Succ(i), s.offset + s.kind.width()) = false :=
+                    leb_false(by omega);
+                have and_f: (Nat::le_bool(s.offset, i) && false) = false := match Nat::le_bool(s.offset, i) {
+                    true => Refl(),
+                    false => Refl(),
+                };
+                cong_fn(λ (b: Bool) => Nat::le_bool(s.offset, i) && b, l2).trans(and_f)
+            },
+        }
+    }
+
+    theorem in_any_rela_false_of_apart(r: Rela, rs: List<Rela>):
+        rela_apart_from(r, rs) = true
+            → (i: ℕ)
+            → r.offset <= i
+            → i < r.offset + r.kind.width()
+            → in_any_rela(i, rs) = false
+    {
+        match rs {
+            [] => λ _ _ _ _ => Refl(),
+            [s, ..rest] with (ih) => λ ap i lo hi => {
+                let p := both(_, _, ap);
+                have hd: in_rela(i, s) = false := in_rela_false_of_apart(r, s, i, p.fst, lo, hi);
+                have tl: in_any_rela(i, rest) = false := ih(p.snd, i, lo, hi);
+                cong_args(λ (a, b: Bool) => a || b, hd, tl)
+            },
+        }
+    }
+
+    theorem option_bind_some_inv<A, B>(
+        o: Option<A>, f: A → Option<B>, b: B,
+        h: Option::bind(o, f) = Some(b),
+    ): ∃ a: A, (o = Some(a)) × (f(a) = Some(b)) {
+        match o generalizing (h) {
+            None => false_elim(Option::none_ne_some(h)),
+            Some(a) => ⟨a, (Refl(), h)⟩,
+        }
+    }
+
+    theorem not_in_rela_cases(i: ℕ, r: Rela, h: in_rela(i, r) = false): i < r.offset ∨ r.offset + r.kind.width() <= i {
+        match lt_or_ge(i, r.offset) {
+            Inl(lt) => Inl(lt),
+            Inr(ge) => match lt_or_ge(i, r.offset + r.kind.width()) {
+                Inl(lt2) => {
+                    have t1: Nat::le_bool(r.offset, i) = true := leb_true(ge);
+                    have t2: Nat::le_bool(Succ(i), r.offset + r.kind.width()) = true :=
+                        leb_true(lt2);
+                    have is_t: in_rela(i, r) = true := cong_args(λ (a, b: Bool) => a && b, t1, t2);
+                    false_elim(impossible_ft(h.symm.trans(is_t)))
+                },
+                Inr(ge2) => Inr(ge2),
+            },
+        }
+    }
+
+    theorem or_false_parts(a, b: Bool, h: (a || b) = false): (a = false) × (b = false) { by ground(h) }
+
+    theorem if_some_inv<A>(
+        b: Bool, o: Option<A>, a: A,
+        h: (if b { o } else { None }) = Some(a),
+    ): (b = true) × (o = Some(a)) {
+        match b generalizing (h) {
+            true => (Refl(), h),
+            false => false_elim(Option::none_ne_some(h)),
+        }
+    }
+
+    theorem patch_loop_patched(
+        text_la, rodata_la: Linear, resolve: ℕ → Option<Linear>,
+        ro_sym: resolve(2) = Some(rodata_la),
+        rs: List<Rela>,
+    ):
+        relas_disjoint(rs) = true
+            → (raw, live: List<u8>)
+            → patch_loop(text_la, rodata_la, rs)(raw) = Some(live)
+            → Patched(raw, live, text_la, rs, resolve)
+    {
+        match rs {
+            [] => λ _ raw live h =>
+                eq_subst_r(λ (bs: List<u8>) => Patched(raw, bs, text_la, [], resolve), Option::some_inj(h), patched_nil_refl(raw, text_la, resolve)),
+            [r, ..rest] with (ih) => λ disj raw live h => {
+                have d := both(_, _, disj);
+                let ⟨mid, p1, p2⟩ := option_bind_some_inv(patch_one(raw, text_la, rodata_la, r), patch_loop(text_la, rodata_la, rest), live, h);
+                match r generalizing (d, p1) {
+                    Rela::mk(off, sym, kind, add) => match kind generalizing (d, p1) {
+                        abs64 => false_elim(Option::none_ne_some(p1)),
+                        plt32 => false_elim(Option::none_ne_some(p1)),
+                        pc32 => {
+                            let r0 := Rela::mk(off, sym, RelaKind::pc32, add);
+                            let p_la := text_la.add(BitVec::of_nat(off));
+                            let val := reloc_value(RelaKind::pc32, p_la, rodata_la, add);
+                            let rb := reloc_bytes(RelaKind::pc32, p_la, rodata_la, add);
+                            let cond :=
+                                Nat::eq_bool(sym, 2) && Nat::le_bool(off + 4, raw.len()) && fits_signed32_bool(val);
+                            let ci := if_some_inv(cond, Some(raw.put_window(off, rb)), mid, p1);
+                            have mid_eq: raw.put_window(off, rb) = mid := Option::some_inj(ci.snd);
+                            let c_ab := both(_, _, ci.fst);
+                            let c_a := both(_, _, c_ab.fst);
+                            have sym2: sym = 2 := same_sound(c_a.fst);
+                            have fit_raw: off + 4 <= raw.len() := le_of_leb(c_a.snd);
+                            have fits32: FitsSigned32(val) := fits_signed32_of_bool(val, c_ab.snd);
+                            have rb_len: rb.len() = 4 := Bytes::write_le_len(4)(val.to_nat());
+                            have drop_len: raw.drop(off).len() = raw.len() - off := len_drop(raw, off);
+                            have len_mid: mid.len() = raw.len() :=
+                                cong_fn(λ (bs: List<u8>) => bs.len(), mid_eq.symm).trans(len_put_window(raw, off, rb, by omega));
+                            have pr: Patched(mid, live, text_la, rest, resolve) := ih(d.snd, mid, live, p2);
+                            have len_live: live.len() = raw.len() := pr.same_len.trans(len_mid);
+                            Patched::mk(
+                                len_live,
+                                λ i lt out => {
+                                    let o := or_false_parts(in_rela(i, r0), in_any_rela(i, rest), out);
+                                    have u_rest: live.get(i) = mid.get(i) := pr.untouched(i, by omega, o.snd);
+                                    have u_mid: mid.get(i) = raw.get(i) := cong_fn(λ (bs: List<u8>) => bs.get(i), mid_eq.symm).trans(match not_in_rela_cases(i, r0, o.fst) {
+                                        Inl(lt_off) => nth_put_window_before(raw, off, rb, i, by omega, lt_off),
+                                        Inr(ge_end) => nth_put_window_after(raw, off, rb, i, by omega, by omega),
+                                    });
+                                    u_rest.trans(u_mid)
+                                },
+                                λ q in_q => match in_q {
+                                    Inr(in_rest) => pr.applied(q, in_rest),
+                                    Inl(eq_q) => {
+                                        have res_sym: resolve(sym) = Some(rodata_la) :=
+                                            cong_fn(resolve, sym2).trans(ro_sym);
+                                        have take_eq: live.drop(off).take(4) = rb := {
+                                            have d_len: live.drop(off).len() = live.len() - off := len_drop(live, off);
+                                            have t_len: live.drop(off).take(4).len() = 4 :=
+                                                len_take(live.drop(off), 4, by omega);
+                                            list_eq_of_get(live.drop(off).take(4), rb, t_len.trans(rb_len.symm), λ j lt_j => {
+                                                have out_rest: in_any_rela(off + j, rest) = false :=
+                                                    in_any_rela_false_of_apart(r0, rest)(d.fst, off + j, by omega, by omega);
+                                                nth_of_take(live.drop(off), 4, j, by omega).trans(nth_from(live, off, j).trans(pr.untouched(off + j, by omega, out_rest).trans(cong_fn(λ (bs: List<u8>) => bs.get(off + j), mid_eq.symm).trans(nth_put_window(raw, off, rb, j, by omega, lt_j)))))
+                                            })
+                                        };
+                                        have fit_sl: Nat::le_bool(off + 4, live.len()) = true :=
+                                            leb_true(by omega);
+                                        have sl: live.slice(off, 4) = Some(rb) :=
+                                            Option::bind_guard(Nat::le_bool(off + 4, live.len()), _, fit_sl).trans(cong_fn(Some<List<u8>>, take_eq));
+                                        eq_subst_r(λ (u: Rela) => ∃ s: Linear, (resolve(u.symbol) = Some(s)) × RelocFits(u.kind, text_la.add(BitVec::of_nat(u.offset)), s, u.addend) × (live.slice(u.offset, u.kind.width()) = Some(reloc_bytes(u.kind, text_la.add(BitVec::of_nat(u.offset)), s, u.addend))), eq_q.symm, ⟨rodata_la, res_sym, fits32, sl⟩)
+                                    },
+                                },
+                            )
+                        },
+                    },
+                }
+            },
+        }
+    }
+
+    theorem patch_bytes_patched(
+        raw, live: List<u8>, text_la, rodata_la: Linear, relas: List<Rela>, resolve: ℕ → Option<Linear>,
+        ro_sym: resolve(2) = Some(rodata_la),
+        h: patch_bytes(raw, text_la, rodata_la, relas) = Some(live),
+    ): Patched(raw, live, text_la, relas, resolve) {
+        let ci := if_some_inv(relas_disjoint(relas), patch_loop(text_la, rodata_la, relas)(raw), live, h);
+        patch_loop_patched(text_la, rodata_la, resolve, ro_sym, relas)(ci.fst, raw, live, ci.snd)
     }
 
     // ## The program
@@ -88,6 +345,11 @@ namespace Elf {
     // on a 64-byte boundary (honoring its declared `sh_addralign = 64`).
     fn pad_for(g: Native::Routine, vs: Native::Vals(g.params)) → ℕ {
         pad_to_64(text_at + stub_size(g, vs))
+    }
+
+    // Where the object's `.text` starts in the executable.
+    fn text_code_at(g: Native::Routine, vs: Native::Vals(g.params)) → Linear {
+        Native::after_bytes(BitVec::of_nat(text_at), stub_size(g, vs) + pad_for(g, vs))
     }
 
     fn lines_for(start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)) → List<AsmLine> {
@@ -112,10 +374,11 @@ namespace Elf {
         Native::bytes_of_lines(lines_for(start, g, vs)) ++ List::replicate(pad_for(g, vs), 0)
     }
 
-    // `code` has the function at `start`, starting on a 64-byte boundary after `lead_for`.
-    fn call_of(code: List<u8>, start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)) → Program {
+    // `live_code` has the relocated function at `start`, starting on a 64-byte boundary after
+    // `lead_for`, with `.rodata` mapped read-only at `rodata_at`.
+    fn call_of(live_code, tables: List<u8>, start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)) → Program {
         let data := data_of(g, vs);
-        Program::mk(text_at, [Segment::mk(data_at, May::write, data), Segment::mk(text_at, May::run, lead_for(start, g, vs) ++ code)])
+        Program::mk(text_at, [Segment::mk(data_at, May::write, data), Segment::mk(text_at, May::run, lead_for(start, g, vs) ++ live_code), Segment::mk(rodata_at, May::read, rodata_content(tables))])
     }
 
     // Everything is data and goes through registers, the processor can read the code, the buffers don't
@@ -125,12 +388,18 @@ namespace Elf {
     }
 
     fn call_file(
-        code: List<u8>,
+        raw_code, tables: List<u8>,
+        relas: List<Rela>,
         start: ℕ,
         o: Native::Layout,
         g: Native::Routine,
         vs: Native::Vals(g.params),
     ) → Option<List<u8>> {
-        if can_call(start, o, g, vs) { separated_program_file(call_of(code, start, g, vs)) } else { None }
+        if can_call(start, o, g, vs) {
+            let live <- patch_bytes(raw_code, text_code_at(g, vs), rodata_home, relas);
+            separated_program_file(call_of(live, tables, start, g, vs))
+        } else {
+            None
+        }
     }
 }

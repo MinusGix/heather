@@ -391,7 +391,7 @@ namespace Places {
                 root(i) => {
                     rw(g);
                     match e: Nat::eq_bool(i, j) {
-                        true => { rw(same_sound(i, j, e)); not_below_self([j]) },
+                        true => { rw(same_sound(e)); not_below_self([j]) },
                         false => singles(j, i, λ eq => {
                             have h: Nat::eq_bool(j, j) = false := by rw(eq, e);
                             impossible_tf(same_self(j).symm.trans(h))
@@ -447,7 +447,7 @@ namespace Places {
         }
     }
 
-    theorem same_eq(a, b: ℕ, h: Nat::eq_bool(a, b)): a = b { same_sound(a, b, h) }
+    theorem same_eq(a, b: ℕ, h: Nat::eq_bool(a, b)): a = b { same_sound(h) }
 
     theorem not_below(k: Know, p, q: Path): ! is_nothing(k) = true → Fact(k, p, q) → ¬Below(p, q) {
         match k {

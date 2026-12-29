@@ -91,7 +91,7 @@ theorem DyadicInterval::pad_has(
 }
 
 // Keep the interval multiplier abstract while certifying the enclosure.
-// The executable boxes use interval_mul, whose law is checked_mul().
+// The executable boxes use interval_mul, whose law is checked_mul.
 fn exp_rat_enclosed(
     op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval,
     law: MulEnclosure(op),

@@ -10,15 +10,15 @@ import std::tactic::ground;
 
 // One NaN and distinct signed zeros. Identity here is the spec's "is", even
 // when that disagrees with JavaScript's ===.
-fn JSNumber → Sort { Float(binary64()) }
+fn JSNumber → Sort { Float(binary64) }
 
 namespace JSNumber {
-    fn zero(negative: Bool) → JSNumber { FFin(Finite::zero(binary64(), negative)) }
+    fn zero(negative: Bool) → JSNumber { FFin(Finite::zero(binary64, negative)) }
 
     fn nan → JSNumber { NaN(()) }
 
-    // workaround: [[generated-equality-with-a-proof-field]]. The proof of
-    // canonical form doesn't take part in the comparison.
+    // Observable fields for the rounding probes. The proof of canonical
+    // form doesn't take part in the comparison.
     inductive Fields {
         Digits(negative: Bool, magnitude: ℕ, exponent: ℕ),
         Infinity(negative: Bool),
@@ -39,7 +39,7 @@ namespace JSNumber {
         match (x, y) {
             (FFin(a), FFin(b)) => {
                 have same: a = b :=
-                    finite_ext(binary64(), a, b, by ground(fields), by ground(fields), by ground(fields));
+                    finite_ext(binary64, a, b, by ground(fields), by ground(fields), by ground(fields));
                 by rw(same)
             },
             (Inf(a, p), Inf(b, q)) => {
@@ -50,8 +50,6 @@ namespace JSNumber {
             _ => by ground(fields),
         }
     }
-
-    inst fn dec_eq → DecEq<JSNumber> { DecEq::along(fields, fields_inj) }
 }
 
 // Even a lone surrogate is a valid code unit. The spec caps the length at 2^53 - 1.
@@ -102,7 +100,7 @@ fn JSString::encode(cs: List<Char>) → ∥cs.all(λ c => c.code < 128)∥ → L
         [] => λ _ => [],
         [c, ..rest] with (ih) => λ valid => {
             have bounds := Bool::and_true_iff.mp(valid);
-            have ascii: c.code < 128 := le_of_leb(Succ(c.code), 128, bounds.left);
+            have ascii: c.code < 128 := le_of_leb(bounds.left);
             [Restricted::mk(c.code, by omega), ..ih(bounds.right)]
         },
     }

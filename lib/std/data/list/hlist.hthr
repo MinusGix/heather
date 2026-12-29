@@ -83,8 +83,8 @@ namespace HList {
             is_there(j: In(rest, u)),
         }
 
-        fn view<A>({ xs: List<A> }, { u: A }, j: In(xs, u)) → match xs {
-            [] => Unit,
+        fn view.[u]<A: Sort(u)>({ xs: List<A> }, { u: A }, j: In(xs, u)) → match xs {
+            [] => Unit.[u],
             [a, ..rest] => View(a, rest, u),
         } {
             match j {
@@ -93,9 +93,9 @@ namespace HList {
             }
         }
 
-        fn IndexView<A>(xs: List<A>, u: A) → In(xs, u) → Sort {
+        fn IndexView.[u]<A: Sort(u)>(xs: List<A>, u: A) → In(xs, u) → Sort(u) {
             match xs {
-                [] => λ _ => Unit,
+                [] => λ _ => Unit.[u],
                 [a, ..rest] => λ j => (v: View(a, rest, u)) → view(j) = v → j.index() = match v {
                     is_here(_) => 0,
                     is_there(j2) => Succ(j2.index()),
@@ -507,10 +507,10 @@ namespace HList {
         }
     }
 
-    fn GetView<A>(F: A → Sort, xs: List<A>, u: A) → In(xs, u) → Sort {
+    fn GetView.[u]<A: Sort(u)>(F: A → Sort, xs: List<A>, x: A) → In(xs, x) → Sort(u) {
         match xs {
-            [] => λ _ => Unit,
-            [a, ..rest] => λ j => (vs: HList(F, [a, ..rest])) → (v: In::View(a, rest, u)) → In::view(j) = v → get(j, vs) = match v {
+            [] => λ _ => Unit.[u],
+            [a, ..rest] => λ j => (vs: HList(F, [a, ..rest])) → (v: In::View(a, rest, x)) → In::view(j) = v → get(j, vs) = match v {
                 is_here(eq) => J(λ (b: A, _: a = b) => F(b), vs.fst, eq),
                 is_there(j2) => get(j2, vs.snd),
             },

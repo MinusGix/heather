@@ -103,9 +103,9 @@ theorem past_half(x, h: ℕ, g: x + h < h): Empty { by omega }
 
 theorem at_most'(n, h, t: ℕ, g: h < n → Empty, two: h + h <= t): n <= t { by omega }
 
-theorem two_halves: 2 ^ 47 + 2 ^ 47 <= 2 ^ 64 { le_of_leb(_, _, Refl()) }
+theorem two_halves: 2 ^ 47 + 2 ^ 47 <= 2 ^ 64 { le_of_leb(Refl()) }
 
-theorem some_power: 1 <= 2 ^ 47 { le_of_leb(_, _, Refl()) }
+theorem some_power: 1 <= 2 ^ 47 { le_of_leb(Refl()) }
 
 namespace Strings {
     // ## What `Act::string` says
@@ -126,7 +126,7 @@ namespace Strings {
     }
 
     theorem none_left(x: Bits(64)): bv(0, 64) = bv(x.to_nat() - x.to_nat(), 64) {
-        map_eq(λ (n: ℕ) => bv(n, 64), _, _, sub_self(x.to_nat()))
+        cong_fn(λ (n: ℕ) => bv(n, 64), sub_self(x.to_nat()))
     }
 
     theorem left_is(t: Times, x: Bits(64)): Act::timesLeft(t, x) = left(t, x, Act::times(t, x)) {
@@ -139,7 +139,7 @@ namespace Strings {
     theorem finish_is(op: StringOp, sz: Size, v: View):
         finish_at(op, sz, v, Act::span(sz, total(op, v)), Act::timesLeft(times(op), v.gpr.rcx)) = finish(op, sz, v)
     {
-        map_eq(λ (n: ℕ) => finish_at(op, sz, v, n, Act::timesLeft(times(op), v.gpr.rcx)), _, _, span_is(sz, total(op, v))).trans(map_eq(λ (x: Bits(64)) => finish_at(op, sz, v, total(op, v) * sz.bytes(), x), _, _, left_is(times(op), v.gpr.rcx)))
+        cong_fn(λ (n: ℕ) => finish_at(op, sz, v, n, Act::timesLeft(times(op), v.gpr.rcx)), span_is(sz, total(op, v))).trans(cong_fn(λ (x: Bits(64)) => finish_at(op, sz, v, total(op, v) * sz.bytes(), x), left_is(times(op), v.gpr.rcx)))
     }
 
     // An operand that the thread may write is in the lower half.
@@ -155,7 +155,7 @@ namespace Strings {
             2 ^ 64,
             λ long => {
                 have start: la.to_nat() < 2 ^ 47 :=
-                    eq_subst_r(λ (a: Linear) => a.to_nat() < 2 ^ 47, Linear::plus_zero(la), sound.low(la + bv(0, 64), Inl(Inr(h(0, le_trans(1, _, n, some_power, le_of_lt(_, n, long)))))));
+                    eq_subst_r(λ (a: Linear) => a.to_nat() < 2 ^ 47, Linear::plus_zero(la), sound.low(la + bv(0, 64), Inl(Inr(h(0, le_trans(some_power, le_of_lt(long)))))));
                 have past: Bits::toNat(la + bv(2 ^ 47, 64)) < 2 ^ 47 :=
                     sound.low(la + bv(2 ^ 47, 64), Inl(Inr(h(2 ^ 47, long))));
                 past_half(la.to_nat(), 2 ^ 47, eq_subst_r(λ (x: ℕ) => x < 2 ^ 47, Linear::toNat_plus(la, 2 ^ 47, half'(_, _, _, start, two_halves)), past))
@@ -175,10 +175,10 @@ namespace Strings {
         same: src + bv(i, 64) = dst + bv(j, 64),
     ): Empty {
         have at_src: Range::mk(src, n).Has(src + bv(i, 64)) :=
-            eq_subst_r(λ (k: ℕ) => k < n, Linear::between(src, i, lt_of_lt_of_le(i, n, _, hi, small)), hi);
+            eq_subst_r(λ (k: ℕ) => k < n, Linear::between(src, i, lt_of_lt_of_le(hi, small)), hi);
         have at_dst: Range::mk(dst, n).Has(src + bv(i, 64)) :=
-            eq_subst_r(λ (a: Linear) => Range::mk(dst, n).Has(a), same.symm, eq_subst_r(λ (k: ℕ) => k < n, Linear::between(dst, j, lt_of_lt_of_le(j, n, _, hj, small)), hj));
-        Range::apart(Range::mk(src, n), Range::mk(dst, n), le_of_leb(_, _, and_left(far)), le_of_leb(_, _, and_right(far)), src + bv(i, 64), at_src, at_dst)
+            eq_subst_r(λ (a: Linear) => Range::mk(dst, n).Has(a), same.symm, eq_subst_r(λ (k: ℕ) => k < n, Linear::between(dst, j, lt_of_lt_of_le(hj, small)), hj));
+        Range::apart(Range::mk(src, n), Range::mk(dst, n), le_of_leb(and_left(far)), le_of_leb(and_right(far)), src + bv(i, 64), at_src, at_dst)
     }
 
     theorem down(b: Bool, h: (! b) = true): b = false {
@@ -220,7 +220,7 @@ namespace Strings {
                 have far: (ble(n, (v.gpr.rdi - v.gpr.rsi).to_nat()) && ble(n, (v.gpr.rsi - v.gpr.rdi).to_nat())) = true :=
                     eq_subst_r(λ (n: ℕ) => (ble(n, (v.gpr.rdi - v.gpr.rsi).to_nat()) && ble(n, (v.gpr.rsi - v.gpr.rdi).to_nat())) = true, span_is(sz, c), met.snd.snd.snd.fst);
                 have small: n <= 2 ^ 64 := small_operand(own, sound, v.gpr.rdi, n, to);
-                Shown(ready = Ready(up = down(v.flags.df, met.fst), small = small, to = to, from = (flat, (from, no_common(v.gpr.rsi, v.gpr.rdi, n, small, far)))), view = map_eq(λ (b: Bool) => outcome(b).view, _, _, flat).trans(finish_is(op, sz, v)))
+                Shown(ready = Ready(up = down(v.flags.df, met.fst), small = small, to = to, from = (flat, (from, no_common(v.gpr.rsi, v.gpr.rdi, n, small, far)))), view = cong_fn(λ (b: Bool) => outcome(b).view, flat).trans(finish_is(op, sz, v)))
             },
             Inr(other) => {
                 have met: Meets(own, outcome(false).needs) :=
@@ -307,8 +307,8 @@ namespace Strings {
                     Inl(more) =>
                         Stops::ends(Follows::ends_at(Later(op, sz, v, end, first), cx.env.start, r, m, w, regs.switches, regs.regs, λ _ => Refl(), Inr((counts, Stage(d = d', m = m, low = more, high = most, stops = Inl(counts), half = half, is = Refl()))))),
                     Inr(still) => {
-                        let flags := new(le_antisym(d', d, le_trans(d', first, d, still, low), low'));
-                        Stops::stalls(flags.fst, flags.snd, Follows::ends_at(Stage(op, sz, v, first), cx.env.start, r, m, w, regs.switches, regs.regs, λ _ => Refl(), Stage(d = d', m = m, low = le_trans(first, d, d', low, low'), high = most, stops = Inl(counts), half = half, is = Refl())))
+                        let flags := new(le_antisym(le_trans(still, low), low'));
+                        Stops::stalls(flags.fst, flags.snd, Follows::ends_at(Stage(op, sz, v, first), cx.env.start, r, m, w, regs.switches, regs.regs, λ _ => Refl(), Stage(d = d', m = m, low = le_trans(low, low'), high = most, stops = Inl(counts), half = half, is = Refl())))
                     },
                 }
             },
@@ -335,7 +335,7 @@ namespace Strings {
             let code := Cycle::cycleWithin(Follows::every);
             let bad := λ (e: Exception, r': Regs, m: Bytewise) => Refused(own, I, r, e, r', m);
             have run: Runs(cx, op, sz, v, d) :=
-                Runs(apart = apart, ready = ready, resumes = λ d' m' low high stops half => Stage(d = d', m = m', low = le_trans(first, d, d', stage.low, low), high = high, stops = may_stop_on(op, d, d', stage.stops, stops), half = half, is = Refl()), began = Follows::working_mem(cx, partway(op, sz, v, d, stage.m), r, Follows::working_at(cx := cx, partway(op, sz, v, d, stage.m), r, Refl(), regs), v.mem).regs, fits = stage.high);
+                Runs(apart = apart, ready = ready, resumes = λ d' m' low high stops half => Stage(d = d', m = m', low = le_trans(stage.low, low), high = high, stops = may_stop_on(op, d, d', stage.stops, stops), half = half, is = Refl()), began = Follows::working_mem(cx, partway(op, sz, v, d, stage.m), r, Follows::working_at(cx := cx, partway(op, sz, v, d, stage.m), r, Refl(), regs), v.mem).regs, fits = stage.high);
             have halts: Reaches(cx, End(cx, op, sz, v, end, d), code, r, r, stage.m) :=
                 cycle_halts(cx := cx, op, sz, v, d, stage.m, bytes, run, stage.stops, stage.half, decodes, here);
             eq_subst_r(λ (t: Prog<Regs>) => Prog::Runs(own, f.place(), λ r' _ m => Stops(I, K, r, r', m), bad, t, r, stage.m), InstrAt::plain_isa(cpu, r, regs.user), Prog::runs_bind(own := own, λ (x: Unit × Regs) => Prog::ret(x.snd), code(cx.env, r), r, stage.m, Prog::runs_mono(own := own, λ x _ m h => stops(cx := cx, first, stage.low, h), λ _ _ _ h => h, code(cx.env, r), r, stage.m, halts)))
@@ -387,7 +387,7 @@ namespace Strings {
         };
         let at := λ (c, si, di: Bits(64)) => v with { gpr = v.gpr with { rcx = c, rsi = si, rdi = di } };
         have is: v = partway(op, sz, v, 0, v.mem) :=
-            map_eq(λ (x: Bits(64)) => at(x, v.gpr.rsi, v.gpr.rdi), _, _, none_done(times(op), v.gpr.rcx)).trans(map_eq(λ (x: Bits(64)) => at(left(times(op), v.gpr.rcx, 0), x, v.gpr.rdi), _, _, pointer(loads(op), v.gpr.rsi)).trans(map_eq(λ (x: Bits(64)) => at(left(times(op), v.gpr.rcx, 0), if loads(op) { v.gpr.rsi + bv(0 * sz.bytes(), 64) } else { v.gpr.rsi }, x), _, _, pointer(true, v.gpr.rdi))));
+            cong_fn(λ (x: Bits(64)) => at(x, v.gpr.rsi, v.gpr.rdi), none_done(times(op), v.gpr.rcx)).trans(cong_fn(λ (x: Bits(64)) => at(left(times(op), v.gpr.rcx, 0), x, v.gpr.rdi), pointer(loads(op), v.gpr.rsi)).trans(cong_fn(λ (x: Bits(64)) => at(left(times(op), v.gpr.rcx, 0), if loads(op) { v.gpr.rsi + bv(0 * sz.bytes(), 64) } else { v.gpr.rsi }, x), pointer(true, v.gpr.rdi))));
         Stage(d = 0, m = v.mem, low = le_refl(0), high = zero_at_most(total(op, v)), stops = Inr(Refl()), half = halfway_start(op, sz, v), is = is)
     }
 

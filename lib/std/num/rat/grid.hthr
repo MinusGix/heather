@@ -147,7 +147,7 @@ namespace Rat {
     }
 
     theorem ceil_width(x: Rat, n, b: ℕ, h: x <= Rat::of_nat(n), p: n < 2 ^ b): x <= Rat::of_nat(2 ^ b) {
-        Rat::field.le_trans(h, OrderedRing::of_nat_le::<Rat>(le_of_lt(n, 2 ^ b, p)))
+        Rat::field.le_trans(h, OrderedRing::of_nat_le::<Rat>(le_of_lt(p)))
     }
 
     theorem scaled_small(
@@ -330,7 +330,7 @@ namespace Rat {
         small: r < Succ(d),
         root: Nat::IsRoot(q, k),
     ): RootBounds(frac(k, j), frac(a, d), inv_succ(j)) {
-        grid_step(a, d, j, k, le_trans((k * k) * Succ(d), q * Succ(d), a * (Succ(j) * Succ(j)), mul_le_mono_r(Succ(d), k * k, q, root.left), le_cast(q * Succ(d), q * Succ(d), q * Succ(d) + r, a * (Succ(j) * Succ(j)), Refl(), parts, le_add_l(q * Succ(d), r))), lt_cast(q * Succ(d) + r, a * (Succ(j) * Succ(j)), (Succ(k) * Succ(k)) * Succ(d) + 0, (Succ(k) * Succ(k)) * Succ(d), parts, plus_zero_right((Succ(k) * Succ(k)) * Succ(d)), scaled_lt(q, Succ(k) * Succ(k), r, 0, Succ(d), root.right, small)))
+        grid_step(a, d, j, k, le_trans(mul_le_mono_r(Succ(d), k * k, q, root.left), le_cast(q * Succ(d), q * Succ(d), q * Succ(d) + r, a * (Succ(j) * Succ(j)), Refl(), parts, le_add_l(q * Succ(d), r))), lt_cast(q * Succ(d) + r, a * (Succ(j) * Succ(j)), (Succ(k) * Succ(k)) * Succ(d) + 0, (Succ(k) * Succ(k)) * Succ(d), parts, plus_zero_right((Succ(k) * Succ(k)) * Succ(d)), scaled_lt(q, Succ(k) * Succ(k), r, 0, Succ(d), root.right, small)))
     }
 
     priv theorem grid_pos(d: ℕ): 0 < Succ(d) { by omega }

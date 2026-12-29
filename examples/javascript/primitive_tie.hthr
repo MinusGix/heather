@@ -55,7 +55,7 @@ namespace Numeric {
             },
             FFin(a) => {
                 apply JSOrder::tied_by;
-                let t := tie_iff(fval(binary64(), a), Rat::of_int(k));
+                let t := tie_iff(fval(binary64, a), Rat::of_int(k));
                 let e := JSNumber::integer_iff(a, k);
                 ⟨λ h => e.mpr(t.mp(h)), λ h => t.mpr(e.mp(h))⟩
             },
@@ -67,15 +67,15 @@ namespace Numeric {
         mixed(x, k)
     }
 
-    priv fn boolean_finite(b: Bool) → Finite(binary64()) {
-        if b { JSNumber::unit } else { Finite::zero(binary64(), false) }
+    priv fn boolean_finite(b: Bool) → Finite(binary64) {
+        if b { JSNumber::unit } else { Finite::zero(binary64, false) }
     }
 
     priv fn bit(b: Bool) → ℤ { if b { 1 } else { 0 } }
 
-    priv theorem boolean_value(b: Bool): fval(binary64(), boolean_finite(b)) ≈ Rat::of_int(bit(b)) {
+    priv theorem boolean_value(b: Bool): fval(binary64, boolean_finite(b)) ≈ Rat::of_int(bit(b)) {
         match b {
-            false => fzero_dyadic(binary64(), false),
+            false => fzero_dyadic(binary64, false),
             true => JSNumber::unit_value,
         }
     }
@@ -88,7 +88,7 @@ namespace Numeric {
         };
         rw(rep(a), rep(b));
         apply JSOrder::tied_by;
-        let t := tie_iff(fval(binary64(), boolean_finite(a)), fval(binary64(), boolean_finite(b)));
+        let t := tie_iff(fval(binary64, boolean_finite(a)), fval(binary64, boolean_finite(b)));
         ⟨
             λ h => {
                 have same: bit(a) = bit(b) :=

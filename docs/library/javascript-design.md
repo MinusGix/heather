@@ -368,7 +368,7 @@ for a value-only descriptor using the imported `SameValue`.
 [Values](../../examples/javascript/values.hthr) provide the meaning of
 the specification's primitive nouns and its identity test.
 
-- `JSNumber` uses [`Float(binary64())`](../../lib/std/float/float.hthr)
+- `JSNumber` uses [`Float(binary64)`](../../lib/std/float/float.hthr)
   with one NaN, two infinities and distinct signed zeros. BigInts use `ℤ`.
   The spec's “is” compares identities. JavaScript `===` has its own rule.
 - A string is a list of 16-bit code units of length below 2⁵³. A lone
@@ -1471,9 +1471,10 @@ observable events and permitted scheduling choices.
 No kernel change was needed. Three concrete costs showed up.
 
 - [Deriving equality for proof-carrying records](../../issues/generated-equality-with-a-proof-field.md)
-  would simplify binary64 identity. `Finite` carries a proof of canonical
-  representation and `Float` takes a format value. For now, `JSNumber`
-  projects to ordinary fields and proves injectivity for `DecEq::along`.
+  still needs a general solution. `Finite` carries a proof of canonical
+  representation. The standard library now supplies `Float::dec_eq`
+  through `DecEq::along`, so `JSNumber` uses that instance directly.
+  The rounding probes still expose the sign, magnitude and exponent.
 - [Rewriting a nested call](../../issues/rw-misses-a-nested-call-in-a-projection.md)
   can require the proof author to repeat the entire operand. In
   `double_not` the rule `Host::not_step` matches once we supply its

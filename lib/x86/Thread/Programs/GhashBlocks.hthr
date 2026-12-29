@@ -268,7 +268,7 @@ namespace GhashBlocks {
         have back: after(v, x).word(64, 8, v.gpr.rsp) = v.returnTo() :=
             Bytewise::same_word(after(v, x), v.mem, 64, 8, v.gpr.rsp, Bytewise::write_elsewhere(v.mem, 16, v.gpr.rdi, x, v.top(), g.below));
         have stored: load(after(v, x), v.gpr.rdi) = x :=
-            Bytewise::word_written(v.mem, 128, 16, v.gpr.rdi, x, Refl(), le_of_leb(16, 2 ^ 64, Refl()));
+            Bytewise::word_written(v.mem, 128, 16, v.gpr.rdi, x, Refl(), le_of_leb(Refl()));
         // One block less, with the hash one further.
         have on: hash(v, s.rdx + bv(16, 64), k, x) = hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) :=
             cong_fn(hash(v, s.rdx + bv(16, 64), k), value).trans(h.hash);

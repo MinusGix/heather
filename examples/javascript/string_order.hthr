@@ -20,7 +20,7 @@ namespace JSString {
         a, b: CodeUnit, xs, ys: List<CodeUnit>,
         h: a.value < b.value,
     ): units_less([a, ..xs], [b, ..ys]) = true {
-        rw(units_less, leb_true(Succ(a.value), b.value, h));
+        rw(units_less, leb_true(h));
         Refl()
     }
 
@@ -28,13 +28,15 @@ namespace JSString {
         a, b: CodeUnit, xs, ys: List<CodeUnit>,
         h: b.value < a.value,
     ): units_less([a, ..xs], [b, ..ys]) = false {
-        have down := leb_false(Succ(a.value), b.value, by omega);
-        rw(units_less, down, leb_true(Succ(b.value), a.value, h));
+        have below: b.value < Succ(a.value) := by omega;
+        have down := leb_false(below);
+        rw(units_less, down, leb_true(h));
         Refl()
     }
 
     theorem skip(a: CodeUnit, xs, ys: List<CodeUnit>): units_less([a, ..xs], [a, ..ys]) = units_less(xs, ys) {
-        have same := leb_false(Succ(a.value), a.value, by omega);
+        have below: a.value < Succ(a.value) := by omega;
+        have same := leb_false(below);
         rw(units_less, same);
         Refl()
     }

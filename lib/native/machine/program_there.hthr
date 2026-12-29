@@ -127,16 +127,29 @@ namespace Native::Bytes {
 
     // ## Each routine
 
-    theorem build_good(
+    theorem build_good_at(
         conv: Routine → Convention, sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Planned,
         x: Part,
         ok: build(conv, sums, all, plans, x).ok,
         at_: Site,
-        near_: SiteNear(at_, built_size(build(conv, sums, all, plans, x)), all.len()),
+        near_: SiteAt(at_, built_size(build(conv, sums, all, plans, x))),
+        consts: RowsAt(ConstNear(at_), step_sizing(), ordered(build(conv, sums, all, plans, x).done.flow))(code_size(lines_of(stack_alloc(build(conv, sums, all, plans, x).done.slots)))),
     ): LinesGood(routine_lines(at_, build(conv, sums, all, plans, x).done, x.f.ways)) {
         let b := both_true(_, _, ok);
         let picked := pick_code(conv, sums, all, x);
-        routine_good(conv, plans(x, picked), conv(x.f), x.f.params, x.f.ways, picked, all.len(), select_all_there(sums, changing(sums(x.f).wrote), sums(x.f).back, all, edges_for(conv(x.f), x.f.params), x.f.params, x.f.ways, x.code), b.fst, both_true(_, _, b.snd).snd, at_, near_)
+        routine_good_at(conv, plans(x, picked), conv(x.f), x.f.params, x.f.ways, picked, all.len(), select_all_there(sums, changing(sums(x.f).wrote), sums(x.f).back, all, edges_for(conv(x.f), x.f.params), x.f.params, x.f.ways, x.code), b.fst, both_true(_, _, b.snd).snd, at_, near_, consts)
+    }
+
+    theorem build_good(
+        conv: Routine → Convention, sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Planned,
+        x: Part,
+        ok: build(conv, sums, all, plans, x).ok,
+        here: ℕ, to: Routine → ℕ,
+        near_: SiteNear(Site::inline(here, to), built_size(build(conv, sums, all, plans, x)), all.len()),
+    ): LinesGood(routine_lines(Site::inline(here, to), build(conv, sums, all, plans, x).done, x.f.ways)) {
+        let b := both_true(_, _, ok);
+        let picked := pick_code(conv, sums, all, x);
+        routine_good(conv, plans(x, picked), conv(x.f), x.f.params, x.f.ways, picked, all.len(), select_all_there(sums, changing(sums(x.f).wrote), sums(x.f).back, all, edges_for(conv(x.f), x.f.params), x.f.params, x.f.ways, x.code), b.fst, both_true(_, _, b.snd).snd, here, to, near_)
     }
 
     theorem in_order(at_, a, b, m: ℕ, h: at_ + (a + b) < m): (at_ + a < m) × (at_ + a + b < m) {
@@ -160,7 +173,7 @@ namespace Native::Bytes {
             [x, ..parts] with (ih) => λ at_ ok small => {
                 let b := both_true(_, _, ok);
                 let s := in_order(at_, _, _, 2147483648, small);
-                good_append(_, _, build_good(conv, sums, all, plans, x, b.fst, Site::mk(at_, to), SiteNear::mk(s.fst, goes, constants)), ih(_, b.snd, s.snd))
+                good_append(_, _, build_good(conv, sums, all, plans, x, b.fst, at_, to, SiteNear::mk(s.fst, goes, constants)), ih(_, b.snd, s.snd))
             },
         }
     }
@@ -174,7 +187,7 @@ namespace Native::Bytes {
     theorem lengths_same(xs: List<BitVec(8)>): xs.length() = xs.len() {
         match xs {
             [] => Refl(),
-            [_, .._] with (ih) => map_eq(λ (n: ℕ) => Succ(n), _, _, ih),
+            [_, .._] with (ih) => cong_fn(λ (n: ℕ) => Succ(n), ih),
         }
     }
 
@@ -246,7 +259,7 @@ namespace Native::Bytes {
         let at_ := first + sizes_of(ms);
         let calls := given_bytes(cs).length();
         have room: Succ(first + (sizes_of(ms) + (calls + entrances_size(es)))) <= 2147483648 :=
-            le_of_leb(_, _, small);
+            le_of_leb(small);
         let far :=
             λ (n: ℕ) (h: n <= at_ + (calls + entrances_size(es))) => up_to(n, first, sizes_of(ms), _, _, room, h);
         by_part_all(λ (n: ℕ) => n < 2147483648, parts, f, start_from(ms)(first), start_outside(parts, at_, f), λ i => up_first(_, first, sizes_of(ms), _, _, room, starts_inside(ms)(first, i)), stranger_all(λ (n: ℕ) => n < 2147483648, f, λ _ => given_start(cs)(at_, f.name), entrance_start(es)(at_ + calls), at_, λ _ => far(_, in_first(_, at_, calls, given_inside(cs)(at_, f.name), _)), λ e => far(_, in_last(_, at_, calls, _, entrance_inside(es)(at_ + calls, e))), far(at_, start_or_more(at_, _))))
@@ -259,7 +272,7 @@ namespace Native::Bytes {
     ):
         LinesGood(entrances_code(layout_of(conv, sums, all, parts, parts.map(build(conv, sums, all, plans))).start, entrances_in(parts))((in_front(all).length() + sizes_of(parts.map(build(conv, sums, all, plans)))) + given_bytes(given_calls(parts)).length()))
     {
-        entrances_good(_, starts_small(conv, plans, parts, sums, all, small), entrances_in(parts))(_, last_of_all(_, _, _, _, _, le_of_leb(_, _, small)))
+        entrances_good(_, starts_small(conv, plans, parts, sums, all, small), entrances_in(parts))(_, last_of_all(_, _, _, _, _, le_of_leb(small)))
     }
 
     // **What the compiler wrote is what the encoder says.**
@@ -273,7 +286,7 @@ namespace Native::Bytes {
     {
         let ms := parts.map(build(conv, sums, all, plans));
         let first := in_front(all).length();
-        let p := in_program(first, sizes_of(ms), _, _, le_of_leb(_, _, small));
+        let p := in_program(first, sizes_of(ms), _, _, le_of_leb(small));
         have good: LinesGood(lines_from(layout_of(conv, sums, all, parts, ms).start, ms)(first)) :=
             lines_from_good(conv, sums, all, plans, _, starts_small(conv, plans, parts, sums, all, small), constants_first(all, _, p.snd), parts)(first, built, p.fst);
         match target {

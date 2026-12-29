@@ -101,7 +101,7 @@ theorem new_box_right(
     end: u64, mem: Buffer(u64, end.to_nat()), top, x: u64,
 ): NewBoxRight(mem, top, x, new_box(end, mem, top, x)) {
     if h: top < end {
-        have fits: top.to_nat() < mem.items.len() := lt_of_lt_of_le(_, _, _, h, mem.room);
+        have fits: top.to_nat() < mem.items.len() := lt_of_lt_of_le(h, mem.room);
         ⟨stored_here(mem.items, top.to_nat(), x, fits), Refl(), h, next_word(end, top, h), λ i low => stored_elsewhere(mem.items, top.to_nat(), i.to_nat(), x, fits, low)⟩
     } else {
         ⟨Refl(), Refl(), by omega⟩

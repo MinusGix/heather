@@ -149,7 +149,7 @@ theorem scale_zero_lost(m, u: ℕ): ScaleLost(0, m * pow(2, u), Nat::le_bool(1, 
 }
 
 theorem scale_compare(a, b, c, d: ℕ, p: a = c, q: b = d, lo: a <= b): ScaleLost(a, b, ! Nat::le_bool(d, c)) {
-    ⟨λ (h: ! Nat::le_bool(d, c) = false) => le_antisym(a, b, lo, le_cast(d, b, c, a, q, p, le_of_leb(d, c, Bool::not_false_split(Nat::le_bool(d, c), h)))), λ (h: ! Nat::le_bool(d, c) = true) => lt_of_not_le(a, b, λ (r: b <= a) => not_le_of_leb(d, c, Bool::not_true_split(Nat::le_bool(d, c), h), le_cast(b, d, a, c, q, p, r)))⟩
+    ⟨λ (h: ! Nat::le_bool(d, c) = false) => le_antisym(lo, le_cast(d, b, c, a, q, p, le_of_leb(Bool::not_false_split(h)))), λ (h: ! Nat::le_bool(d, c) = true) => lt_of_not_le(a, b, λ (r: b <= a) => not_le_of_leb(Bool::not_true_split(h), le_cast(b, d, a, c, q, p, r)))⟩
 }
 
 theorem scale_pow(m, u: ℕ): m * pow(2, u) = m * Nat::pow_sq(2, u) {
@@ -190,7 +190,7 @@ theorem scale2_fits(m, u, dn, p: ℕ, room: m.width() + u <= p + dn): scale2(m, 
     let lim := pow(2, p) * d;
     let h :=
         le_cast(pow(2, m.width() + u), w * s, pow(2, p + dn), lim, pow_add(2, m.width(), u), pow_add(2, p, dn), pow_le_pow_r(2, m.width() + u, p + dn, two_positive, room));
-    lt_of_mul_lt_mul_r(n, pow(2, p), d, scale_room(n * d, m * s, lim, s, scale2_spec(m, u, dn).left, le_trans(Succ(m) * s, w * s, lim, mul_le_mono_r(s, Succ(m), w, lt_pow_width(m)), h), pow_two_pos(u)))
+    lt_of_mul_lt_mul_r(n, pow(2, p), d, scale_room(n * d, m * s, lim, s, scale2_spec(m, u, dn).left, le_trans(mul_le_mono_r(s, Succ(m), w, lt_pow_width(m)), h), pow_two_pos(u)))
 }
 
 theorem scale_double_bound(a, b, c: ℕ, h: a + a <= b + b, g: b < c): a < c { by omega }
@@ -213,7 +213,7 @@ theorem scale2_normal(m, u, dn, p: ℕ, pos: 0 < m, at: m.width() + u = Succ(p) 
 theorem shr_cell(h, j, a: ℕ, lo: a * pow(2, j) <= h, hi: h < Succ(a) * pow(2, j)): Nat::shr(h, j) = a {
     let p := pow(2, j);
     let q := Nat::shr(h, j);
-    le_antisym(q, a, nat_lower_le(q, a, lt_of_mul_lt_mul_r(q, Succ(a), p, le_trans(Succ(q * p), Succ(h), Succ(a) * p, nat_lift_le(q * p, h, shr_mul_le(j, h)), hi))), nat_lower_le(a, q, lt_of_mul_lt_mul_r(a, Succ(q), p, le_trans(Succ(a * p), Succ(h), Succ(q) * p, nat_lift_le(a * p, h, lo), lt_succ_shr_mul(j, h)))))
+    le_antisym(nat_lower_le(q, a, lt_of_mul_lt_mul_r(q, Succ(a), p, le_trans(nat_lift_le(q * p, h, shr_mul_le(j, h)), hi))), nat_lower_le(a, q, lt_of_mul_lt_mul_r(a, Succ(q), p, le_trans(nat_lift_le(a * p, h, lo), lt_succ_shr_mul(j, h)))))
 }
 
 theorem half_cell(n: ℕ): n.half() + n.half() <= n ∧ n <= n.half() + n.half() + 1 {
@@ -304,7 +304,7 @@ fn PosOpt(F: Format, o: Option<Finite(F)>) → Sort {
     }
 }
 
-theorem sign_false(): false = false { Refl() }
+theorem sign_false: false = false { Refl() }
 
 theorem checked_pos(
     F: Format, m, b: ℕ, h: Bool::IsTrue(canonical(F, m, b)) ∨ (Bool::IsTrue(canonical(F, m, b)) → Empty),
@@ -680,7 +680,7 @@ theorem Quot::fast_brackets(
     let b := Quot::den(d, s);
     let k := Quot::bits(F);
     let c := e - s;
-    let hi := lt_of_not_le(a, b * Nat::pow_sq(2, k), not_le_of_leb(b * Nat::pow_sq(2, k), a, fits));
+    let hi := lt_of_not_le(a, b * Nat::pow_sq(2, k), not_le_of_leb(fits));
     let bound := lt_cast(a, a, b * Nat::pow_sq(2, k), b * pow(2, k), Refl(), scale_pow(b, k).symm, hi);
     signed_quot_brackets(x, neg, a, b, c, g - OfNat(s.neg_part()), Quot::den_pos(d, s, dp), Nat::ldiv_fuel(a, b, k), ldiv_fuel_bounded(k, a, b, bound), signed_quot_scaled(x, neg, n, d, e, g, s, c, by ring, h))
 }
@@ -754,7 +754,7 @@ theorem GridCell::pos_le(s: Int): s <= OfNat(s.pos_part()) {
 }
 
 theorem GridCell::zero_scale(u, d, p: ℕ): scale2(0, u, d) < pow(2, p) {
-    lt_of_mul_lt_mul_r(scale2(0, u, d), pow(2, p), pow(2, d), le_trans(Succ(scale2(0, u, d) * pow(2, d)), 1, pow(2, p) * pow(2, d), nat_lift_le(scale2(0, u, d) * pow(2, d), 0, scale2_spec(0, u, d).left), mul_pos(pow(2, p), pow(2, d), pow_two_pos(p), pow_two_pos(d))))
+    lt_of_mul_lt_mul_r(scale2(0, u, d), pow(2, p), pow(2, d), le_trans(nat_lift_le(scale2(0, u, d) * pow(2, d), 0, scale2_spec(0, u, d).left), mul_pos(pow(2, p), pow(2, d), pow_two_pos(p), pow_two_pos(d))))
 }
 
 theorem Round::count_fits(F: Format, m: ℕ, e: Int): count_of(F, m, e) < pow(2, Succ(fprec(F))) {

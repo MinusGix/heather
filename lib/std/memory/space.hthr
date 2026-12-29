@@ -56,7 +56,7 @@ fn words_of(bytes: List<u8>, n: ℕ) → List<u64> {
 theorem words_of_len(bytes: List<u8>, n: ℕ): words_of(bytes, n).len() = n {
     match n generalizing (bytes) {
         0 => Refl(),
-        _ + 1 with (same) => map_eq(λ (k: ℕ) => Succ(k), _, _, same(_)),
+        _ + 1 with (same) => cong_fn(λ (k: ℕ) => Succ(k), same(_)),
     }
 }
 

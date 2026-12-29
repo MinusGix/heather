@@ -366,7 +366,7 @@ theorem refuted(
     cs: List<List<ℕ>>, steps: List<Step>,
     ok: check(formula_of(cs), steps),
 ): (v: ℕ → Bool) → all_true(cs, v) = false {
-    λ (v: ℕ → Bool) => Bool::eq_false_of_not_true(all_true(cs, v), λ (yes: all_true(cs, v)) => check_sound(formula_of(cs), v, steps, holds_formula_from(cs, v, 1, vacant<List<ℕ>>, holds_empty(v), yes), ok))
+    λ (v: ℕ → Bool) => Bool::eq_false_of_not_true(λ (yes: all_true(cs, v)) => check_sound(formula_of(cs), v, steps, holds_formula_from(cs, v, 1, vacant<List<ℕ>>, holds_empty(v), yes), ok))
 }
 
 // Staged replay checks every addition in a prefix, including those after
@@ -569,7 +569,7 @@ theorem reaches_keep(
 }
 
 theorem reaches_refutes(cs: List<List<ℕ>>, r: Reaches(vacant<List<ℕ>>, cs)): (v: ℕ → Bool) → all_true(cs, v) = false {
-    λ (v: ℕ → Bool) => Bool::eq_false_of_not_true(all_true(cs, v), r(v, holds_empty(v)))
+    λ (v: ℕ → Bool) => Bool::eq_false_of_not_true(r(v, holds_empty(v)))
 }
 
 theorem reaches_true(): true = true { Refl() }
@@ -689,7 +689,7 @@ theorem hinted_conflict_sound(
     d: List<ℕ>, a: NatMap<Bool>, v: ℕ → Bool,
     ag: Agrees(a, v),
 ): hinted(d, a, None) = HConflict → clause_true(d, v) = false {
-    λ (eq: hinted(d, a, None) = HConflict) => Bool::eq_false_of_not_true(clause_true(d, v), λ (yes: clause_true(d, v)) => {
+    λ (eq: hinted(d, a, None) = HConflict) => Bool::eq_false_of_not_true(λ (yes: clause_true(d, v)) => {
         have hs: explains(hinted(d, a, None), v) := classify_sound(d, a, v, ag, yes);
         rw(eq) in hs;
         impossible_ft(hs)

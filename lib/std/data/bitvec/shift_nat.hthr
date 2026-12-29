@@ -43,13 +43,13 @@ namespace BitVec {
     }
 }
 
-theorem shift_index_next(k, i: ℕ): k + Succ(i) = Succ(k) + i { by omega }
-
-theorem shift_index_end(k: ℕ): k + 0 = k { by omega }
-
-theorem shift_read_cong(n: ℕ, x: BitVec(n), i, j: ℕ, p: i = j): x.bit_at(i) = x.bit_at(j) { by rw(p) }
+priv theorem shift_index_next(k, i: ℕ): k + Succ(i) = Succ(k) + i { by omega }
 
 namespace BitVec {
+    theorem index_end(k: ℕ): k + 0 = k { by omega }
+
+    theorem bit_at_cong(n: ℕ, x: BitVec(n), i, j: ℕ, p: i = j): x.bit_at(i) = x.bit_at(j) { by rw(p) }
+
     theorem bit_at_shift_right_step(n: ℕ, x: BitVec(n), i: ℕ): x.shift_right_one().bit_at(i) = x.bit_at(Succ(i)) {
         match lt_or_ge(i, n) {
             Inl(p) => bit_at_shift_right_one(n, x, i, p),
@@ -61,12 +61,12 @@ namespace BitVec {
         match k generalizing (i) {
             0 => Refl(),
             j + 1 with (ih) =>
-                bit_at_shift_right_step(n, x.shift_right(j), i).trans(ih(Succ(i)).trans(shift_read_cong(n, x, j + Succ(i), Succ(j) + i, shift_index_next(j, i)))),
+                bit_at_shift_right_step(n, x.shift_right(j), i).trans(ih(Succ(i)).trans(bit_at_cong(n, x, j + Succ(i), Succ(j) + i, shift_index_next(j, i)))),
         }
     }
 
     theorem low_bit_shift_right(n: ℕ, x: BitVec(n), k: ℕ): x.shift_right(k).bit_at(0) = x.bit_at(k) {
-        bit_at_shift_right(n, x, k, 0).trans(shift_read_cong(n, x, k + 0, k, shift_index_end(k)))
+        bit_at_shift_right(n, x, k, 0).trans(bit_at_cong(n, x, k + 0, k, index_end(k)))
     }
 }
 
@@ -93,12 +93,8 @@ namespace BitVec {
             j + 1 with (ih) => to_nat_shift_right_one(n, x.shift_right(j)).trans(cong_fn(Nat::half, ih)),
         }
     }
-}
 
-fn shift_quotient(x, k: ℕ) → ℕ { x / (2 ^ k) }
-
-namespace BitVec {
-    theorem to_nat_shift_right(n: ℕ, x: BitVec(n), k: ℕ): x.shift_right(k).to_nat() = shift_quotient(x.to_nat(), k) {
+    theorem to_nat_shift_right(n: ℕ, x: BitVec(n), k: ℕ): x.shift_right(k).to_nat() = x.to_nat() / (2 ^ k) {
         to_nat_shift_right_shr(n, x, k).trans(shr_eq_div(x.to_nat(), k))
     }
 
@@ -107,7 +103,7 @@ namespace BitVec {
         match n generalizing (v) {
             0 => Refl(),
             k + 1 with (ih) =>
-                map_eq(BCons(k, odd_bit(v)), tabulate(k, λ (i: ℕ) => of_nat(high_bits(v), n := Succ(k)).bit_at(i)), of_nat(high_bits(v), n := k), ih(high_bits(v))),
+                cong_fn(BCons(k, odd_bit(v)), ih(high_bits(v))),
         }
     }
 
@@ -119,8 +115,8 @@ namespace BitVec {
                 let q := of_nat(a, n := Succ(k));
                 let d := BCons(k, false, of_nat(v, n := k));
                 let h :=
-                    cong_args(BCons(k), odd_bit_cons(v, false), map_eq(λ (u: ℕ) => of_nat(u, n := k), high_bits(a), v, high_bits_cons(v, false)));
-                map_eq(BCons(k, false), tabulate(k, λ (i: ℕ) => of_nat(v, n := Succ(k)).bit_at(i)), of_nat(v, n := k), init_of_nat(k, v)).trans(Eq::trans(h, map_eq(λ (u: ℕ) => of_nat(u, n := Succ(k)), a, v + v, shift_index_end(v + v))))
+                    cong_args(BCons(k), odd_bit_cons(v, false), cong_fn(λ (u: ℕ) => of_nat(u, n := k), high_bits_cons(v, false)));
+                cong_fn(BCons(k, false), init_of_nat(k, v)).trans(Eq::trans(h, cong_fn(λ (u: ℕ) => of_nat(u, n := Succ(k)), index_end(v + v))))
             },
         }
     }
@@ -128,18 +124,18 @@ namespace BitVec {
     theorem shift_left_eq_of_nat(n: ℕ, x: BitVec(n), k: ℕ): x.shift_left(k) = of_nat(doubled(x.to_nat(), k), n := n) {
         match k {
             0 =>
-                Eq::trans(of_nat_to_nat(x), map_eq(λ (v: ℕ) => of_nat(v, n := n), x.to_nat(), doubled(x.to_nat(), 0), mul_left_one(x.to_nat()).symm)),
+                Eq::trans(of_nat_to_nat(x), cong_fn(λ (v: ℕ) => of_nat(v, n := n), mul_left_one(x.to_nat()).symm)),
             j + 1 with (ih) => {
                 let a := doubled(x.to_nat(), j);
                 let b := doubled(x.to_nat(), Succ(j));
                 let y := of_nat(a, n := n);
-                map_eq(λ (v: BitVec(n)) => v.shift_left_one(), x.shift_left(j), y, ih).trans(shift_left_one_of_nat(n, a).trans(map_eq(λ (v: ℕ) => of_nat(v, n := n), a + a, b, doubled_succ(x.to_nat(), j).symm)))
+                cong_fn(λ (v: BitVec(n)) => v.shift_left_one(), ih).trans(shift_left_one_of_nat(n, a).trans(cong_fn(λ (v: ℕ) => of_nat(v, n := n), doubled_succ(x.to_nat(), j).symm)))
             },
         }
     }
 
     theorem to_nat_shift_left_mod(n: ℕ, x: BitVec(n), k: ℕ): x.shift_left(k).to_nat() = doubled(x.to_nat(), k) % 2 ^ n {
-        map_eq(λ (v: BitVec(n)) => v.to_nat(), x.shift_left(k), of_nat(doubled(x.to_nat(), k), n := n), shift_left_eq_of_nat(n, x, k)).trans(to_nat_of_nat_mod(n, doubled(x.to_nat(), k)))
+        cong_fn(λ (v: BitVec(n)) => v.to_nat(), shift_left_eq_of_nat(n, x, k)).trans(to_nat_of_nat_mod(n, doubled(x.to_nat(), k)))
     }
 
     theorem to_nat_shift_left(
@@ -151,11 +147,11 @@ namespace BitVec {
 }
 
 // A logical shift discards exactly the low k digits.
-theorem shift_lower(v, q, r: ℕ, h: q + r = v): q <= v { by omega }
+priv theorem shift_lower(v, q, r: ℕ, h: q + r = v): q <= v { by omega }
 
-theorem shift_upper(v, q, r, p: ℕ, h: q + r = v, hr: r < p): v < q + p { by omega }
+priv theorem shift_upper(v, q, r, p: ℕ, h: q + r = v, hr: r < p): v < q + p { by omega }
 
-theorem shift_offset(k, n, i: ℕ, h: Succ(k) + i < n): k + i < n { by omega }
+priv theorem shift_offset(k, n, i: ℕ, h: Succ(k) + i < n): k + i < n { by omega }
 
 namespace BitVec {
     theorem shift_right_parts(n: ℕ, x: BitVec(n), k: ℕ):
@@ -163,7 +159,7 @@ namespace BitVec {
     {
         let p := 2 ^ k;
         let v := x.to_nat();
-        cong_fn(λ (q: ℕ) => doubled(q, k) + v % p, to_nat_shift_right(n, x, k)).trans(cong_fn(λ (z: ℕ) => z + v % p, mul_comm(p, shift_quotient(v, k))).trans(div_mul_add_mod(v, p)))
+        cong_fn(λ (q: ℕ) => doubled(q, k) + v % p, to_nat_shift_right(n, x, k)).trans(cong_fn(λ (z: ℕ) => z + v % p, mul_comm(p, v / p)).trans(div_mul_add_mod(v, p)))
     }
 
     theorem to_nat_shift_right_le(n: ℕ, x: BitVec(n), k: ℕ): doubled(x.shift_right(k).to_nat(), k) <= x.to_nat() {

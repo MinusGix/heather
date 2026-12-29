@@ -11,7 +11,7 @@ import std::data::set::span;
 // Prefixes use the standard vector representation. The length check supplies
 // exactly the evidence needed to package xs.take(n) without a padding value.
 fn List::prefix_yes<A>(xs: List<A>, n: ℕ, e: Nat::le_bool(n, xs.len())) → Option<[A; n]> {
-    Some(Array::of(xs.take(n), len_take(xs, n, le_of_leb(n, xs.len(), e))))
+    Some(Array::of(xs.take(n), len_take(xs, n, le_of_leb(e))))
 }
 
 fn List::prefix<A>(xs: List<A>, n: ℕ) → Option<[A; n]> {
@@ -23,12 +23,12 @@ theorem List::prefix_pack<A>(
     h: n <= xs.len(),
     e: xs.take(n) = v.value,
 ): xs.prefix(n) = Some(v) {
-    let p := leb_true(n, xs.len(), h);
-    Bool::taken_true(Nat::le_bool(n, xs.len()), xs.prefix_yes(n), λ (q: Nat::le_bool(n, xs.len()) = false) => None, p).trans(cong_fn(Some<[A; n]>, Array::value_inj(Array::of(xs.take(n), len_take(xs, n, le_of_leb(n, xs.len(), p))), v, e)))
+    let p := leb_true(h);
+    Bool::taken_true(Nat::le_bool(n, xs.len()), xs.prefix_yes(n), λ (q: Nat::le_bool(n, xs.len()) = false) => None, p).trans(cong_fn(Some<[A; n]>, Array::value_inj(Array::of(xs.take(n), len_take(xs, n, le_of_leb(p))), v, e)))
 }
 
 theorem List::prefix_past<A>(xs: List<A>, n: ℕ, h: xs.len() < n): xs.prefix(n) = None<[A; n]> {
-    Bool::taken_false(Nat::le_bool(n, xs.len()), xs.prefix_yes(n), λ (q: Nat::le_bool(n, xs.len()) = false) => None, leb_false(n, xs.len(), h))
+    Bool::taken_false(Nat::le_bool(n, xs.len()), xs.prefix_yes(n), λ (q: Nat::le_bool(n, xs.len()) = false) => None, leb_false(h))
 }
 
 theorem List::prefix_below<A>(n: ℕ, xs: List<A>, v: [A; n], h: xs.prefix(n) = Some(v)): n <= xs.len() {
@@ -84,7 +84,7 @@ theorem List::agree_fits<A>(
     match lt_or_ge(ys.len(), n) {
         Inr(fits) => fits,
         Inl(p) => {
-            let a := nth_present(xs, ys.len(), lt_of_lt_of_le(ys.len(), n, xs.len(), p, h));
+            let a := nth_present(xs, ys.len(), lt_of_lt_of_le(p, h));
             Option::none_ne_some(nth_past_end(ys, ys.len(), le_refl(ys.len())).symm.trans(Eq::trans(agree(ys.len(), p), a.proof)))
         },
     }
@@ -93,7 +93,7 @@ theorem List::agree_fits<A>(
 theorem List::prefix_ext<A>(n: ℕ, xs, ys: List<A>, agree: ∀ k < n, xs.get(k) = ys.get(k)): xs.prefix(n) = ys.prefix(n) {
     match lt_or_ge(xs.len(), n) {
         Inl(p) =>
-            List::prefix_past(xs, n, p).trans(List::prefix_past(ys, n, lt_of_not_le(ys.len(), n, λ (h: n <= ys.len()) => not_le_of_leb(n, xs.len(), leb_false(n, xs.len(), p), List::agree_fits(n, ys, xs, h, λ (k: ℕ, hk: k < n) => agree(k, hk))))).symm),
+            List::prefix_past(xs, n, p).trans(List::prefix_past(ys, n, lt_of_not_le(ys.len(), n, λ (h: n <= ys.len()) => not_le_of_leb(leb_false(p), List::agree_fits(n, ys, xs, h, λ (k: ℕ, hk: k < n) => agree(k, hk))))).symm),
         Inr(h) => {
             let g := List::agree_fits(n, xs, ys, h, agree);
             let v := Array::of(ys.take(n), len_take(ys, n, g));
@@ -109,12 +109,12 @@ theorem List::prefix_ext<A>(n: ℕ, xs, ys: List<A>, agree: ∀ k < n, xs.get(k)
 
 // Numeric facts used by the footprint proofs.
 theorem Span::covers(s: Span, k: ℕ, lo: s.base <= k, hi: k < s.base + s.len): s.has(k) {
-    Bool::and_true_of(Nat::le_bool(s.base, k), Nat::le_bool(Succ(k), s.base + s.len), leb_true(s.base, k, lo), leb_true(Succ(k), s.base + s.len, hi))
+    Bool::and_true_of(Nat::le_bool(s.base, k), Nat::le_bool(Succ(k), s.base + s.len), leb_true(lo), leb_true(hi))
 }
 
 theorem Span::bounds(s: Span, k: ℕ, h: s.has(k)): s.base <= k ∧ k < s.base + s.len {
     let e := Bool::and_true_split(h);
-    ⟨le_of_leb(s.base, k, e.left), le_of_leb(Succ(k), s.base + s.len, e.right)⟩
+    ⟨le_of_leb(e.left), le_of_leb(e.right)⟩
 }
 
 theorem run_offset(k, lo: ℕ): lo <= k → lo + (k - lo) = k { λ _ => by omega }
@@ -170,7 +170,7 @@ theorem List::put_window_out<A>(
 }
 
 // A footprint controls reads, writes and preservation outside the span.
-fn List::Agree<A>(xs, ys: List<A>, s: Span) → Sort { (k: ℕ) → s.has(k) → xs.get(k) = ys.get(k) }
+fn List::Agree.[u]<A: Sort(u)>(xs, ys: List<A>, s: Span) → Sort(u) { (k: ℕ) → s.has(k) → xs.get(k) = ys.get(k) }
 
 struct PathIn<A, V>(p: Path<List<A>, V>, span: Span) {
     shape: (xs: List<A>) → (v: V) → p.set(xs, v).len() = xs.len(),
@@ -248,19 +248,19 @@ theorem List::put_run_fits<A>(
     xs: List<A>, lo, n: ℕ, v: [A; n],
     fits: lo + n <= xs.len(),
 ): xs.put_run(lo, n, v) = xs.put_window(lo, v.value) {
-    Bool::picked_true(Nat::le_bool(lo + n, xs.len()), xs.put_window(lo, v.value), xs, leb_true(lo + n, xs.len(), fits))
+    Bool::picked_true(Nat::le_bool(lo + n, xs.len()), xs.put_window(lo, v.value), xs, leb_true(fits))
 }
 
 theorem List::put_run_past<A>(xs: List<A>, lo, n: ℕ, v: [A; n], past: xs.len() < lo + n): xs.put_run(lo, n, v) = xs {
-    Bool::picked_false(Nat::le_bool(lo + n, xs.len()), xs.put_window(lo, v.value), xs, leb_false(lo + n, xs.len(), past))
+    Bool::picked_false(Nat::le_bool(lo + n, xs.len()), xs.put_window(lo, v.value), xs, leb_false(past))
 }
 
 theorem List::run_fits<A>(xs: List<A>, lo, n: ℕ, fits: lo + n <= xs.len()): xs.run(lo, n) = xs.drop(lo).prefix(n) {
-    Bool::picked_true(Nat::le_bool(lo + n, xs.len()), xs.drop(lo).prefix(n), None, leb_true(lo + n, xs.len(), fits))
+    Bool::picked_true(Nat::le_bool(lo + n, xs.len()), xs.drop(lo).prefix(n), None, leb_true(fits))
 }
 
 theorem List::run_past<A>(xs: List<A>, lo, n: ℕ, past: xs.len() < lo + n): xs.run(lo, n) = None<[A; n]> {
-    Bool::picked_false(Nat::le_bool(lo + n, xs.len()), xs.drop(lo).prefix(n), None, leb_false(lo + n, xs.len(), past))
+    Bool::picked_false(Nat::le_bool(lo + n, xs.len()), xs.drop(lo).prefix(n), None, leb_false(past))
 }
 
 theorem Path::window_valid_fits<A>(lo, n: ℕ, xs: List<A>, valid: Path::window<A>(lo, n).Valid(xs)): lo + n <= xs.len() {
@@ -333,7 +333,7 @@ theorem List::put_window_twice<A>(
     let f := xs.take(lo);
     let r := xs.drop(lo).drop(ys.len());
     let a := ys ++ r;
-    let front := len_take(xs, lo, le_trans(lo, ys.len() + lo, xs.len(), le_add_r(ys.len(), lo), fits));
+    let front := len_take(xs, lo, le_trans(le_add_r(ys.len(), lo), fits));
     let tw := cong_fn(w.take(), front.symm).trans(take_append_len(f, a));
     let dw := cong_fn(w.drop(), front.symm).trans(window_drop_prefix(f, a));
     let skip :=

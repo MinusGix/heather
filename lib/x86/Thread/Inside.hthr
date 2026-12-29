@@ -99,7 +99,7 @@ namespace Within {
             [x, ..rest] => {
                 have either: (c: Bool) → beq(a, x.fst) = c → (if c { x.snd } else { b }) = b := λ c => match c {
                     true =>
-                        λ e => impossible_ft(Eq::trans(closed, map_eq(own.writes, _, _, same_word(e)).trans(h.fst))),
+                        λ e => impossible_ft(Eq::trans(closed, cong_fn(own.writes, same_word(e)).trans(h.fst))),
                     false => λ _ => Refl(),
                 };
                 others(own, a, closed, rest, if beq(a, x.fst) { x.snd } else { b }, h.snd).trans(either(beq(a, x.fst), Refl()))

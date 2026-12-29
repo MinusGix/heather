@@ -445,7 +445,7 @@ namespace Native::Owning::Outline {
                 [] => λ h => impossible_ft(h),
                 [y, ..ys] => λ h => {
                     let two := Places::and_parts_(_, _, h);
-                    cong_cons(same_sound(x, y, two.fst), ih(ys, two.snd))
+                    cong_cons(same_sound(two.fst), ih(ys, two.snd))
                 },
             },
         }

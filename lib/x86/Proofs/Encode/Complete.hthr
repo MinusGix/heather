@@ -967,7 +967,7 @@ namespace Fits {
     {
         let Fine :=
             λ (y: RmField, o: Option<RmField>) => RegField::fits(w.d, w.h, y.register()) × Within(y.baseNumber(), w.h.b) × Within(y.indexNumber(), w.h.x + w.h.x4) × ((r: RegField) → y.vectorIndex() = Some(r) → VvvvOk(w, r)) × (y.base() = o.bind(RmField::base)) × (y.isMemory() = Option::any(RmField::isMemory, o));
-        let low := Address::within_low(0, le_of_leb(1, 8, Refl()));
+        let low := Address::within_low(0, le_of_leb(Refl()));
         match rm_cases(f) {
             inl(e) => {
                 let x := k.ok.rm.snd.snd(_, e);

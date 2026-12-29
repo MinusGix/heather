@@ -43,9 +43,9 @@ namespace Places::Short {
 
     theorem number_of(k, i: ℕ): number(k, name(k, i)) = Some(i) {
         match below_or_ge(i, k) {
-            Inl(low) => cong_fn(number(k), side_true(_, _, _, leb_true(_, _, low))).trans(owner_number(k, i, low)),
+            Inl(low) => cong_fn(number(k), side_true(_, _, _, leb_true(low))).trans(owner_number(k, i, low)),
             Inr(over) =>
-                cong_fn(number(k), side_false(_, _, _, leb_false(_, _, below_succ_(_, _, over)))).trans(cong_fn(λ (n: ℕ) => Some(n), up_down(k, i, over))),
+                cong_fn(number(k), side_false(_, _, _, leb_false(below_succ_(_, _, over)))).trans(cong_fn(λ (n: ℕ) => Some(n), up_down(k, i, over))),
         }
     }
 
@@ -129,7 +129,7 @@ namespace Places::Short {
         clear_names(facts(k, t), x, y, λ q => apart_yes(_, _, read_pair(k, t, y, x, j, i, g, e, l, h), when_over(k, i, reg_big(k, x, i, e, q), a)), λ q => apart_yes(_, _, Eq::trans(read_pair(k, t, x, y, i, j, e, g, h, l), pair_back(G, j, i, l, h)), when_over(k, j, reg_big(k, y, j, g, q), b)), λ n m p q => {
             let one := root_number(k, n, i)(cong_fn(number(k), p.symm).trans(e));
             let two := root_number(k, m, j)(cong_fn(number(k), q.symm).trans(g));
-            along(λ (n: ℕ) => facts(k, t).split(n, m), one.fst.symm, along(λ (m: ℕ) => facts(k, t).split(i, m), two.fst.symm, and_true(_, _, and_true(_, _, leb_true(_, _, along(λ (n: ℕ) => n < k, one.fst, one.snd)), leb_true(_, _, along(λ (n: ℕ) => n < k, two.fst, two.snd))), and_true(_, _, and_true(_, _, here_there(_, h), here_there(_, l)), cong_fn(Bool::not, both_ways(G, i, j, h, l).trans(c))))))
+            along(λ (n: ℕ) => facts(k, t).split(n, m), one.fst.symm, along(λ (m: ℕ) => facts(k, t).split(i, m), two.fst.symm, and_true(_, _, and_true(_, _, leb_true(along(λ (n: ℕ) => n < k, one.fst, one.snd)), leb_true(along(λ (n: ℕ) => n < k, two.fst, two.snd))), and_true(_, _, and_true(_, _, here_there(_, h), here_there(_, l)), cong_fn(Bool::not, both_ways(G, i, j, h, l).trans(c))))))
         })
     }
 
@@ -384,7 +384,7 @@ namespace Places::Short {
         match xs {
             [] => Refl(),
             [x, ..xs] with (ih) =>
-                on_either(Nat::le_bool(Succ(x), n), λ (ys: List<ℕ>) => has(ys, m) = (Nat::eq_bool(n, m) || has([x, ..xs], m)), Refl(), side_when(Nat::eq_bool(x, n), λ (ys: List<ℕ>) => has(ys, m) = (Nat::eq_bool(n, m) || has([x, ..xs], m)), λ q => along(λ (y: ℕ) => has([x, ..xs], m) = (Nat::eq_bool(y, m) || has([x, ..xs], m)), same_sound(_, _, q), or_again(_, _)), λ _ => cong_fn(Nat::eq_bool(x, m).or(), ih).trans(or_turns(_, _, _)))),
+                on_either(Nat::le_bool(Succ(x), n), λ (ys: List<ℕ>) => has(ys, m) = (Nat::eq_bool(n, m) || has([x, ..xs], m)), Refl(), side_when(Nat::eq_bool(x, n), λ (ys: List<ℕ>) => has(ys, m) = (Nat::eq_bool(n, m) || has([x, ..xs], m)), λ q => along(λ (y: ℕ) => has([x, ..xs], m) = (Nat::eq_bool(y, m) || has([x, ..xs], m)), same_sound(q), or_again(_, _)), λ _ => cong_fn(Nat::eq_bool(x, m).or(), ih).trans(or_turns(_, _, _)))),
         }
     }
 
@@ -395,7 +395,7 @@ namespace Places::Short {
                 reg(a) =>
                     cong_fn(Nat::eq_bool(q, a).or(), ih).trans(has_put(up(k, a), numbers(k, far), up(k, q)).trans(cong_fn(λ (b: Bool) => b || has(numbers(k, far), up(k, q)), same_up(k, a, q).trans(same_swaps_(a, q)))).symm),
                 root(j) =>
-                    ih.trans(side_when(Nat::le_bool(Succ(j), k), λ (o: Option<ℕ>) => has(from_arg(o, numbers(k, far), λ i => put_number(i, numbers(k, far))), up(k, q)) = has(numbers(k, far), up(k, q)), λ low => has_put(j, numbers(k, far), up(k, q)).trans(cong_fn(λ (b: Bool) => b || has(numbers(k, far), up(k, q)), not_same(_, _, low_ne(j, k, _, le_of_leb(_, _, low), owners_first(k, q))))), λ _ => Refl()).symm),
+                    ih.trans(side_when(Nat::le_bool(Succ(j), k), λ (o: Option<ℕ>) => has(from_arg(o, numbers(k, far), λ i => put_number(i, numbers(k, far))), up(k, q)) = has(numbers(k, far), up(k, q)), λ low => has_put(j, numbers(k, far), up(k, q)).trans(cong_fn(λ (b: Bool) => b || has(numbers(k, far), up(k, q)), not_same(_, _, low_ne(j, k, _, le_of_leb(low), owners_first(k, q))))), λ _ => Refl()).symm),
             },
         }
     }
@@ -412,10 +412,10 @@ namespace Places::Short {
     {
         match below_or_ge(n, k) {
             Inl(low) =>
-                cong_fn(shown(far), side_true(_, _, _, leb_true(_, _, low))).trans(shown_root(n, far).trans(cong_fn(λ (b: Bool) => b && has(numbers(k, far), n), leb_false(k, n, low)).symm)),
+                cong_fn(shown(far), side_true(_, _, _, leb_true(low))).trans(shown_root(n, far).trans(cong_fn(λ (b: Bool) => b && has(numbers(k, far), n), leb_false(low)).symm)),
             Inr(over) => {
                 let n_is := up_down(k, n, over);
-                Eq::trans(along(λ (m: ℕ) => shown(far, name(k, n)) = has(numbers(k, far), m), n_is, along(λ (x: Name) => shown(far, x) = has(numbers(k, far), up(k, down(k)(n))), side_false(_, _, _, leb_false(_, _, below_succ_(_, _, over))).symm, shown_reg(k, down(k)(n), far))), cong_fn(λ (b: Bool) => b && has(numbers(k, far), n), leb_true(_, _, over)))
+                Eq::trans(along(λ (m: ℕ) => shown(far, name(k, n)) = has(numbers(k, far), m), n_is, along(λ (x: Name) => shown(far, x) = has(numbers(k, far), up(k, down(k)(n))), side_false(_, _, _, leb_false(below_succ_(_, _, over))).symm, shown_reg(k, down(k)(n), far))), cong_fn(λ (b: Bool) => b && has(numbers(k, far), n), leb_true(over)))
             },
         }
     }
@@ -649,7 +649,7 @@ namespace Places::Short {
             Inl(yes) => or_left_(_, _, along(λ (a: Kind) => only_reads(a), kind_, yes)),
             Inr(no) => {
                 let l := here_there(_, G.owners(j, low));
-                let low := leb_true(_, _, low);
+                let low := leb_true(low);
                 or_right_(_, _, and_true(_, _, and_true(_, _, low, low), and_true(_, _, and_true(_, _, l, l), cong_fn(Bool::not, cong_fn(λ (s: Says) => s.both, near_.symm).trans(none_both(j, near_of(row_at(v, j)))(or_right(_, _, no, h)))))))
             },
         })
@@ -670,7 +670,7 @@ namespace Places::Short {
         let U := used_right(k, t, up(k, r), Use::read, G, h);
         let S := used(f, kinds(k, t), T, Name::reg(r), Use::read);
         let V: Turns(k, v, S) := turn_use_reg(r, Use::read, G, h, R, kinds_right(k, t), f, weaker_self(f));
-        let root_: ∀ j < k, name(k, j) = Name::root(j) := λ j low => side_true(_, _, _, leb_true(_, _, low));
+        let root_: ∀ j < k, name(k, j) = Name::root(j) := λ j low => side_true(_, _, _, leb_true(low));
         let in_v: ∀ j < k, Here(row_at(v, j)) := U.good.owners;
         let know_: (j: ℕ) → (low: j < k) → f.know(Name::reg(r), Name::root(j)) = about(near_of(row_at(t, up(k, r))), j).to :=
             λ j low => read_pair(k, t, Name::reg(r), Name::root(j), up(k, r), j, Refl(), owner_number(k, j, low), h, G.owners(j, low));
@@ -959,8 +959,8 @@ namespace Places::Short {
             next_turn(k, f, after(k, f, Op::store_ref(r, x)), kinds(k, t), kinds(k, after_op(k, t, Op::store_ref(r, x))), T, Op::store_ref(r, x));
         let not_reg: (i: ℕ) → k <= i → Listed(js, i) → Empty := λ i big l => not_over(_, _, low(i, l), big);
         let reg_: (i: ℕ) → k <= i → name(k, i) = Name::reg(down(k)(i)) :=
-            λ i big => side_false(_, _, _, leb_false(_, _, below_succ_(_, _, big)));
-        let root_: ∀ i < k, name(k, i) = Name::root(i) := λ i less => side_true(_, _, _, leb_true(_, _, less));
+            λ i big => side_false(_, _, _, leb_false(below_succ_(_, _, big)));
+        let root_: ∀ i < k, name(k, i) = Name::root(i) := λ i less => side_true(_, _, _, leb_true(less));
         Turns::mk(
             λ i m => match below_or_ge(i, k) {
                 Inr(big) =>

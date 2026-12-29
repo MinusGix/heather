@@ -75,7 +75,7 @@ import x86::Virt::Svm::Branch;
 
 theorem runs_plainly(q: Regs, host: q.virt.inGuest() = false): Regs::runsPlainly(Regs::asUser(q)) {
     let off := q.virt.isBare() && q.virt.gif && (! q.cr4.vmxe) && (! q.efer.svme);
-    map_eq(λ (g: Bool) => (off || ((! g) && true)) && (! ((! q.virt.gif) && false)), _, _, host).trans(map_eq(λ (b: Bool) => b && (! ((! q.virt.gif) && false)), _, _, or_true(off)).trans(map_eq(λ (b: Bool) => ! b, _, _, and_false(! q.virt.gif))))
+    cong_fn(λ (g: Bool) => (off || ((! g) && true)) && (! ((! q.virt.gif) && false)), host).trans(cong_fn(λ (b: Bool) => b && (! ((! q.virt.gif) && false)), or_true(off)).trans(cong_fn(λ (b: Bool) => ! b, and_false(! q.virt.gif))))
 }
 
 namespace Follows {
@@ -216,7 +216,7 @@ namespace View {
         h: View::Alike(a, b),
         regs: View::Registers(a, r),
     ): View::Registers(b, r) {
-        Follows::registers_at(b, r, regs.user, λ g x at => regs.gpr(g, x, map_eq(λ (v: Gprs) => v.get(g), _, _, h.gpr).trans(at)), regs.flags.trans(h.flags), regs.rip.trans(h.rip), eq_subst_r(λ (w: Vecs) => Vecs::Are(r.vec, w), h.vec, regs.vec), regs.kept.trans(h.kept))
+        Follows::registers_at(b, r, regs.user, λ g x at => regs.gpr(g, x, cong_fn(λ (v: Gprs) => v.get(g), h.gpr).trans(at)), regs.flags.trans(h.flags), regs.rip.trans(h.rip), eq_subst_r(λ (w: Vecs) => Vecs::Are(r.vec, w), h.vec, regs.vec), regs.kept.trans(h.kept))
     }
 }
 
@@ -234,7 +234,7 @@ namespace InstrAt {
     {
         have plainly: Regs::runsPlainly(r) :=
             eq_subst_r(λ (r: Regs) => Regs::runsPlainly(r), user.switches, runs_plainly(r, user.host));
-        map_eq(λ (b: Bool) => if b { Cycle::cycleWithin(Follows::every).run(cpu, r) } else { guestCase(cpu, r) }, _, _, plainly)
+        cong_fn(λ (b: Bool) => if b { Cycle::cycleWithin(Follows::every).run(cpu, r) } else { guestCase(cpu, r) }, plainly)
     }
 
     theorem runs(

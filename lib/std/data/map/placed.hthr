@@ -18,7 +18,7 @@ namespace Trie<K: Route, V: Type> {
 
     // Paths can be compared, so a map doesn't have to keep the proof.
     theorem in_place_recover({ t: Trie<K × V> }, h: ∥t.InPlace()∥): t.InPlace() {
-        λ p e found => Squash::recover_with(squash_map(h, λ i => i(p, e, found)), if same: K.path(e.fst) = p { Inl(same) } else { Inr(same) })
+        λ p e found => Squash::recover_with(Squash::map(h, λ i => i(p, e, found)), if same: K.path(e.fst) = p { Inl(same) } else { Inr(same) })
     }
 
     theorem in_place_leaf: InPlace(leaf<K × V>) { λ p e h => Option::none_ne_some(Eq::trans(get_leaf(p), h)) }

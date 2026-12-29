@@ -452,7 +452,7 @@ namespace Native::CAbi {
     {
         have lay := padded_pair_layout(a, b);
         have le16: Nat::le_bool(struct_layout(padded_pair_fields(a, b)).size, 16) = true :=
-            leb_true(struct_layout(padded_pair_fields(a, b)).size, 16, lay.right.right.right.right.right.right.right.right);
+            leb_true(lay.right.right.right.right.right.right.right.right);
         have cls: classify_struct_fields(padded_pair_fields(a, b), 0, SysVClass::no_class, SysVClass::no_class)
             = (SysVClass::integer, SysVClass::integer) := match a {
                 bool_ => classify_second_scalar(b),
@@ -656,10 +656,8 @@ namespace Native::CAbi {
         have cr: classify_return(CType::struct_ref(name), Some(CStructDecl::mk(name, tagged_union_fields(ms))))
             = (if bytes_eq(name, name) { classify_struct_return(tagged_union_fields(ms)) } else { ReturnLowering::hidden_sret }) := Refl();
         cr.trans(
-            map_eq(
+            cong_fn(
                 λ (b: Bool) => if b { classify_struct_return(tagged_union_fields(ms)) } else { ReturnLowering::hidden_sret },
-                _,
-                _,
                 bytes_eq_refl(name),
             ).trans(sr),
         )

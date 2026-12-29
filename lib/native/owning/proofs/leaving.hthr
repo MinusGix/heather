@@ -80,7 +80,7 @@ namespace Native::Owning::InHeap {
                 [] => λ no => impossible_tf(no.symm),
                 [y, ..ys] => λ is => {
                     let both := and_both(Nat::eq_bool(x, y), same_numbers(xs)(ys), is);
-                    rw(same_sound(x, y, both.fst), ih(ys, both.snd));
+                    rw(same_sound(both.fst), ih(ys, both.snd));
                     Refl()
                 },
             },

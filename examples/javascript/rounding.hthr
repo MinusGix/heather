@@ -49,7 +49,7 @@ namespace NumericText {
     theorem power_bound(k, n: ℕ, h: n <= 3 * k): 2 ^ n <= 10 ^ k {
         have bound := pow_le_pow_r(2, n, 3 * k, two_positive, h);
         rw(pow_mul) in bound;
-        le_trans(2 ^ n, 8 ^ k, 10 ^ k, bound, octal(k))
+        le_trans(bound, octal(k))
     }
 
     theorem overflow(m, exp: ℕ, nonzero: 0 < m, large: 400 <= exp): 2 ^ 1024 <= m * 10 ^ exp {
@@ -63,7 +63,7 @@ namespace NumericText {
         have bound := power_bound(exp, 1075 + m.width(), by omega);
         rw(pow_add) in bound;
         rw(mul_comm(m, 2 ^ 1075));
-        le_trans(_, _, _, mul_lt_mono_l(2 ^ 1075, m, 2 ^ m.width(), pow_two_pos(1075), lt_pow_width(m)), bound)
+        le_trans(mul_lt_mono_l(2 ^ 1075, m, 2 ^ m.width(), pow_two_pos(1075), lt_pow_width(m)), bound)
     }
 
     // A string exponent has no fixed size. Do not allocate 10^exp to
@@ -77,7 +77,7 @@ namespace NumericText {
 
     fn classify(d: Decimal) → Range(d) {
         match h: Nat::eq_bool(d.mant, 0) {
-            true => ZeroCoefficient(same_sound(d.mant, 0, h)),
+            true => ZeroCoefficient(same_sound(h)),
             false => match e: d.exp {
                 OfNat(n) => if large: 400 <= n {
                     have nz := ne_of_same(d.mant, 0, h);
@@ -101,7 +101,7 @@ namespace NumericText {
             ZeroCoefficient(_) => JSNumber::zero(false),
             Above(_, _) => Inf(false, ()),
             Below(_, _) => JSNumber::zero(false),
-            Round(_, _) => round_decimal(binary64(), NearestEven, d),
+            Round(_, _) => round_decimal(binary64, NearestEven, d),
         }
     }
 

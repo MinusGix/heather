@@ -57,14 +57,14 @@ theorem Option::unwrap_some<A>({ o: Option<A> }, { x: A }, h: o.is_some(), is: o
 // Extract the value using a squashed proof `∥o.is_some()∥` (no runtime proof stored).
 fn Option::here<A>(o: Option<A>, h: ∥o.is_some()∥) → A {
     match o generalizing (h) {
-        None => false_elim(UnsquashEmpty(squash_map(h, impossible_ft))),
+        None => false_elim(UnsquashEmpty(Squash::map(h, impossible_ft))),
         Some(v) => v,
     }
 }
 
 theorem Option::here_is<A>(o: Option<A>, h: ∥o.is_some()∥): o = Some(o.here(h)) {
     match o generalizing (h) {
-        None => false_elim(UnsquashEmpty(squash_map(h, impossible_ft))),
+        None => false_elim(UnsquashEmpty(Squash::map(h, impossible_ft))),
         Some(_) => Refl(),
     }
 }

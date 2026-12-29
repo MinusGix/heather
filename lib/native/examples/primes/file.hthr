@@ -129,7 +129,7 @@ namespace Native {
     theorem main_on_comes(xs: List<u64>, long: xs.len() = 8192, o: World):
         Comes(xs, o, main_on(xs, long, Output::mk(o.thing(About::output)), Errors::mk(o.thing(About::errors))))
     {
-        have small: xs.len() < 2 ^ 64 := { rw(long); le_of_leb(8193, 2 ^ 64, Refl()) };
+        have small: xs.len() < 2 ^ 64 := { rw(long); le_of_leb(Refl()) };
         runs(main_on::native, program, has_main_on)(xs, (small, ()), long, Output::mk(o.thing(About::output)), ((), ()), Errors::mk(o.thing(About::errors)), ((), ()))
     }
 

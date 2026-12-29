@@ -214,7 +214,7 @@ namespace Rows({ n: u64 }, { homes, room: Nat }) {
             λ (i: u64) => i.to_nat() + t.slots.to_go(p, i.to_nat()) = all,
             λ (i: u64) => i.to_nat() = all,
             λ i on so_far => r.seek_goes(t, same, i, h, k, home, all, so_far, _, Condition::also_right(on)),
-            λ i stop so_far => r.seek_ends(t, same, i, h, k, home, all, so_far, _, _, stop, λ less => decide_bit_of(Nat::le_decide, less), λ _ _ => r.before_again(t, same, i, h, k, home, _, _)),
+            λ i stop so_far => r.seek_ends(t, same, i, h, k, home, all, so_far, _, _, stop, λ less => Decide::bit_of(Nat::le_decide, less), λ _ _ => r.before_again(t, same, i, h, k, home, _, _)),
             h - 1, cong_fn(λ (j: ℕ) => j + t.slots.to_go(p, j), one_back(h, home)),
         ).trans(t.slots.seek_finds(p).symm)
     }

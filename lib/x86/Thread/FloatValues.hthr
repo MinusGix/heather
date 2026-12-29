@@ -64,7 +64,7 @@ namespace Lanes {
         h: j < k,
         room: w * k <= n,
     ): setLanes(y, List::range(k).zip(List::map(List::range(k), f))).lane(w, j) = f(j) {
-        BitVec::ext_bit_at(λ i small => Bits::slice_bit(setLanes(y, List::range(k).zip(List::map(List::range(k), f))), w * j, w, i, small).trans(filled_all(w, k, 0, f, y, λ j i none _ _ => false_elim(empty_below(j, none)), j, i, eq_subst_r(λ (t: ℕ) => j < t, from_zero(k), h), small, lt_of_lt_of_le(w * j + i, w * k, n, before_lane(w, j, k, i, h, small), room))))
+        BitVec::ext_bit_at(λ i small => Bits::slice_bit(setLanes(y, List::range(k).zip(List::map(List::range(k), f))), w * j, w, i, small).trans(filled_all(w, k, 0, f, y, λ j i none _ _ => false_elim(empty_below(j, none)), j, i, eq_subst_r(λ (t: ℕ) => j < t, from_zero(k), h), small, lt_of_lt_of_le(before_lane(w, j, k, i, h, small), room))))
     }
 
     // What reads the lowest lane as a number takes it from the bottom of the register.
@@ -72,8 +72,8 @@ namespace Lanes {
         { n: ℕ }, w: ℕ, x: Bits(w), y: Bits(n),
         room: w <= n,
     ): Bits::zext(w, setLanes(y, [(0, x)])) = x {
-        have start: y.splice(w * 0, x) = y.splice(0, x) := map_eq(λ (t: ℕ) => y.splice(t, x), _, _, nothing(w));
-        eq_subst_r(λ (z: Bits(n)) => Bits::zext(w, z) = x, start, BitVec::ext_bit_at(λ i small => Bits::zext_bit(w, y.splice(0, x), i, small).trans(map_eq(y.splice(0, x).bit(), _, _, from_zero(i)).trans(Bits::splice_in(y, 0, x, i, small, eq_subst_r(λ (t: ℕ) => t < n, from_zero(i), lt_of_lt_of_le(i, w, n, small, room)))))))
+        have start: y.splice(w * 0, x) = y.splice(0, x) := cong_fn(λ (t: ℕ) => y.splice(t, x), nothing(w));
+        eq_subst_r(λ (z: Bits(n)) => Bits::zext(w, z) = x, start, BitVec::ext_bit_at(λ i small => Bits::zext_bit(w, y.splice(0, x), i, small).trans(cong_fn(y.splice(0, x).bit(), from_zero(i)).trans(Bits::splice_in(y, 0, x, i, small, eq_subst_r(λ (t: ℕ) => t < n, from_zero(i), lt_of_lt_of_le(small, room)))))))
     }
 }
 
@@ -84,7 +84,7 @@ namespace FloatLanes {
         each: Words(widths) → Bits(k) → Mxcsr → ℕ → FloatResult(w), c: Mxcsr, y: Bits(k), t: Words(widths),
         room: w <= n,
     ): Bits::zext(w, Made::by (widths := [k, ..widths], result([0], rest, each, c), (y, t))) = each(t, y, c, 0).value {
-        map_eq(λ (z: Bits(n)) => Bits::zext(w, z), _, _, Made::is(widths := [k, ..widths], result([0], rest, each, c), (y, t))).trans(Lanes::lowest_set(w, each(t, y, c, 0).value, rest(t), room))
+        cong_fn(λ (z: Bits(n)) => Bits::zext(w, z), Made::is(widths := [k, ..widths], result([0], rest, each, c), (y, t))).trans(Lanes::lowest_set(w, each(t, y, c, 0).value, rest(t), room))
     }
 
     // Number `j` of those that a packed instruction computed.
@@ -96,14 +96,14 @@ namespace FloatLanes {
     ):
         Made::by (widths := [k, ..widths], result(List::range(count), rest, each, c), (y, t)).lane(w, j) = each(t, y, c, j).value
     {
-        map_eq(λ (z: Bits(n)) => z.lane(w, j), _, _, Made::is(widths := [k, ..widths], result(List::range(count), rest, each, c), (y, t))).trans(Lanes::lane_set(w, count, λ i => each(t, y, c, i).value, rest(t), j, h, room))
+        cong_fn(λ (z: Bits(n)) => z.lane(w, j), Made::is(widths := [k, ..widths], result(List::range(count), rest, each, c), (y, t))).trans(Lanes::lane_set(w, count, λ i => each(t, y, c, i).value, rest(t), j, h, room))
     }
 }
 
 namespace FloatAsk {
     theorem lowest_room(sz: Size): sz.bits() <= 128 {
         match sz {
-            _ => le_of_leb(_, 128, Refl()),
+            _ => le_of_leb(Refl()),
         }
     }
 
@@ -116,7 +116,7 @@ namespace FloatAsk {
         Bits::zext(sz.bits(), FloatAsk::lowest(sz, wide, f, e, right).value(c, y, (old, (x, (rest, ()))))) = f.at(0, c, old, x, y).value
     {
         let a := FloatAsk::lowest(sz, wide, f, e, right);
-        FloatLanes::lowest(widths := a.widths, a.rest, a.each, c, y, (old, (x, (rest, ()))), lowest_room(sz)).trans(map_eq(λ (y: Bits(sz.bits())) => f.at(0, c, old, x, y).value, _, _, BitVec::of_nat_to_nat(y)))
+        FloatLanes::lowest(widths := a.widths, a.rest, a.each, c, y, (old, (x, (rest, ()))), lowest_room(sz)).trans(cong_fn(λ (y: Bits(sz.bits())) => f.at(0, c, old, x, y).value, BitVec::of_nat_to_nat(y)))
     }
 
     // Number `j` of a register after a packed instruction.
@@ -185,7 +185,7 @@ namespace Double {
         op: FloatOp, e: Encoding, right: VecMem, c: Mxcsr, r, left: Bits(128), x, y: Bits(64),
         h: of(left) = x,
     ): of(after(op, e, right, c, r, left, y)) = on(op, c, x, y) {
-        FloatAsk::lowest_value(Size::b64, Refl(), Lanewise::arith(op, SsePrecision::double), e, right, c, of(r), of(left), y, left).trans(FloatOp::computed(Precision::double, op, c, of(r), of(left), y).trans(map_eq(λ (x: Bits(64)) => on(op, c, x, y), _, _, h)))
+        FloatAsk::lowest_value(Size::b64, Refl(), Lanewise::arith(op, SsePrecision::double), e, right, c, of(r), of(left), y, left).trans(FloatOp::computed(Precision::double, op, c, of(r), of(left), y).trans(cong_fn(λ (x: Bits(64)) => on(op, c, x, y), h)))
     }
 }
 

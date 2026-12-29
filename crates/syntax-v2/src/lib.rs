@@ -144,6 +144,21 @@ impl Ast<'_> {
     }
 }
 
+impl<'s> Ast<'s> {
+    /// The modifier keyword written before `id` (`priv`, `spec`, `interface`, `rule`, `test`).
+    pub fn modifier(&self, id: DeclId) -> Option<&'s str> {
+        self.syntax.iter().find_map(|item| match item {
+            Surface::Modifier(root, name) if *root == id => Some(self[name.kind]),
+            _ => None,
+        })
+    }
+
+    /// Whether `id` is a `test theorem` declaration.
+    pub fn is_test(&self, id: DeclId) -> bool {
+        self.modifier(id) == Some("test")
+    }
+}
+
 /// `?name: T := value;`
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fill {

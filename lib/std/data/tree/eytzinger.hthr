@@ -268,7 +268,7 @@ namespace Places {
         have inside: Included(places(n, 0), n.range()) :=
             λ p there => List::mem_range(n, p).mpr(parent(n, 0, p, there).left);
         have whole: Included(n.range(), places(n, 0)) := λ p there => all(n, p, List::mem_range(n, p).mp(there));
-        perm_len(_, _, nodup_perm(places(n, 0), n.range(), once(n, 0), List::nodup_range(n), inside, whole)).trans(len_range(n))
+        Perm::len(_, _, nodup_perm(places(n, 0), n.range(), once(n, 0), List::nodup_range(n), inside, whole)).trans(len_range(n))
     }
 }
 
@@ -335,7 +335,7 @@ namespace List<A: Type> {
             [] => Refl(),
             [p, .._] with (ih) => match xs.get(p) {
                 None => ih,
-                Some(x) => map_eq(λ rest => [x, ..rest], _, _, ih),
+                Some(x) => cong_fn(λ rest => [x, ..rest], ih),
             },
         }
     }
@@ -486,7 +486,7 @@ namespace Eytzinger<A: Compare> {
                             step.trans(Condition::skipped(le).trans(right(best, above)));
                         have all: (low ++ [item, ..high]).first_at_least(x) = high.first_at_least(x) :=
                             split.trans(Condition::skipped(le));
-                        goes.trans(map_eq(λ found => found.or(best), _, _, all).symm)
+                        goes.trans(cong_fn(λ found => found.or(best), all).symm)
                     }
                 }
             },
@@ -539,7 +539,7 @@ namespace Eytzinger<A: Compare> {
     theorem has_of(xs: List<A>, x: A): of(xs).has(x) ↔ Mem(x, xs) {
         have there := has_iff(of(xs), x);
         rw(in_order_of(xs)) in there;
-        ⟨λ yes => perm_mem(perm_sym(List::perm_sort(xs)), there.mp(yes)), λ here => there.mpr(perm_mem(List::perm_sort(xs), here))⟩
+        ⟨λ yes => Perm::mem(Perm::sym(List::perm_sort(xs)), there.mp(yes)), λ here => there.mpr(Perm::mem(List::perm_sort(xs), here))⟩
     }
 }
 

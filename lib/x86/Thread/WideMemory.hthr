@@ -157,12 +157,12 @@ namespace Halved {
     theorem length(l: Length): Halved(l.bits()) {
         match l {
             _ =>
-                Halved(whole = Refl(), some = le_of_leb(1, _, Refl()), wide = le_of_leb(_, 4096, Refl()), half = Refl(), same = Refl(), someHalf = le_of_leb(1, _, Refl()), wideHalf = le_of_leb(_, 4096, Refl()), both = Refl(), sum = Refl()),
+                Halved(whole = Refl(), some = le_of_leb(Refl()), wide = le_of_leb(Refl()), half = Refl(), same = Refl(), someHalf = le_of_leb(Refl()), wideHalf = le_of_leb(Refl()), both = Refl(), sum = Refl()),
         }
     }
 
     theorem quadword(): Halved(64) {
-        Halved(whole = Refl(), some = le_of_leb(1, _, Refl()), wide = le_of_leb(_, 4096, Refl()), half = Refl(), same = Refl(), someHalf = le_of_leb(1, _, Refl()), wideHalf = le_of_leb(_, 4096, Refl()), both = Refl(), sum = Refl())
+        Halved(whole = Refl(), some = le_of_leb(Refl()), wide = le_of_leb(Refl()), half = Refl(), same = Refl(), someHalf = le_of_leb(Refl()), wideHalf = le_of_leb(Refl()), both = Refl(), sum = Refl())
     }
 }
 
@@ -209,7 +209,7 @@ namespace Points {
         let r := Regs::asUser(q);
         let base := AddrOrigin::value(r, a.origin);
         have start: base + a.disp = la :=
-            full(a.addressSize, h.size, base + a.disp).symm.trans(map_eq(λ (t: Prog<Linear × Regs>) => given(t, la), _, _, h.at));
+            full(a.addressSize, h.size, base + a.disp).symm.trans(cong_fn(λ (t: Prog<Linear × Regs>) => given(t, la), h.at));
         have assoc: (base + a.disp) + bv(k, 64) = base + (a.disp + bv(k, 64)) :=
             BitVec::add_assoc(base, a.disp, bv(k, 64));
         have moved: Bits::zext(64, Bits::zext(a.width(), base + (a.disp + bv(k, 64)))) = la + bv(k, 64) :=
@@ -230,7 +230,7 @@ namespace Prog {
     ):
         ReadWrite::readWide(atomicity, n, a)(env, Regs::asUser(q)) = Physical::loadLinear(env.cpu, atomicity, Access::ofUser(AccessKind::read), la, n).bind(λ x => Prog::ret((x, Regs::asUser(q))))
     {
-        map_eq(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::loadAt(atomicity, a.seg, x.fst, n)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), p.at).trans(map_eq(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::loadLinear(atomicity, x.fst, n)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), InHalf::aligned(env, q, a.seg, p.zero, la, n / 8, AccessKind::read, low)))
+        cong_fn(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::loadAt(atomicity, a.seg, x.fst, n)(env, x.snd)), p.at).trans(cong_fn(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::loadLinear(atomicity, x.fst, n)(env, x.snd)), InHalf::aligned(env, q, a.seg, p.zero, la, n / 8, AccessKind::read, low)))
     }
 
     theorem writeWide_is(
@@ -241,7 +241,7 @@ namespace Prog {
     ):
         ReadWrite::writeWide(atomicity, kind, a, v)(env, Regs::asUser(q)) = Physical::storeLinear(env.cpu, atomicity, kind, Access::ofUser(AccessKind::write), la, v).bind(λ x => Prog::ret((x, Regs::asUser(q))))
     {
-        map_eq(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::storeAt(atomicity, kind, a.seg, x.fst, v)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), p.at).trans(map_eq(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::storeLinear(atomicity, kind, x.fst, v)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), InHalf::aligned(env, q, a.seg, p.zero, la, n / 8, AccessKind::write, low)))
+        cong_fn(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::storeAt(atomicity, kind, a.seg, x.fst, v)(env, x.snd)), p.at).trans(cong_fn(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::storeLinear(atomicity, kind, x.fst, v)(env, x.snd)), InHalf::aligned(env, q, a.seg, p.zero, la, n / 8, AccessKind::write, low)))
     }
 
     theorem locateMem_is(
@@ -251,7 +251,7 @@ namespace Prog {
     ):
         ReadWrite::locateMem(a, n, kind)(env, Regs::asUser(q)) = Physical::locate(la, n, Access::ofUser(kind)).bind(λ l => Prog::ret((l, Regs::asUser(q))))
     {
-        map_eq(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::locate(a.seg, x.fst, n, kind)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), p.at).trans(map_eq(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::locatePages(x.fst, n, kind)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), InHalf::aligned(env, q, a.seg, p.zero, la, n, kind, low)))
+        cong_fn(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::locate(a.seg, x.fst, n, kind)(env, x.snd)), p.at).trans(cong_fn(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::locatePages(x.fst, n, kind)(env, x.snd)), InHalf::aligned(env, q, a.seg, p.zero, la, n, kind, low)))
     }
 
     theorem looks_readWide(
@@ -480,7 +480,7 @@ namespace Prog {
         let see := Seen(mem = m, sure = λ _ => False);
         let place := f.place();
         have small: n <= 2 ^ 64 :=
-            le_trans(n, 4096, 2 ^ 64, Halved::length(l).wide, le_of_leb(4096, _, Refl()));
+            le_trans(Halved::length(l).wide, le_of_leb(Refl()));
         fills_all(own := own, place := place, see := see, want := want, λ _ no => false_elim(no), r, λ x m' e k => { rw(same_pair(x, ((), Regs::asUser(q)), Refl(), e)); onDone(m', k) }, onFault, _, fills_mono(λ x wrote k => (k.fst, written_full(m, la, n, v, wrote, k.snd)), λ _ e => e, _, [], fills_storeUnmasked(own := own, f := f, see := see, want := want, atomicity, StoreKind::plain, v, Halved::length(l), p, low, allows, wants_write(m, la, n, v, small), [])))
     }
 }

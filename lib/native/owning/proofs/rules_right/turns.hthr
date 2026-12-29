@@ -554,7 +554,7 @@ namespace Places {
         match xs {
             [] => λ h => impossible_ft(h),
             [x, ..xs] with (ih) => λ h => match Bool::or_true_split(h) {
-                Inl(yes) => ⟨0, cong_fn(λ (x: ℕ) => Some(x), same_sound(x, r, yes))⟩,
+                Inl(yes) => ⟨0, cong_fn(λ (x: ℕ) => Some(x), same_sound(yes))⟩,
                 Inr(more) => {
                     let ⟨j, is_⟩ := ih(more);
                     ⟨Succ(j), is_⟩
@@ -611,7 +611,7 @@ namespace Places {
     }
 
     theorem part_self(q: Path, a, m: ℕ): is_part(Cell::part(q, a, m), q, a, m) {
-        and_true(_, _, eq_path_self(q), and_true(_, _, leb_true(a, a, by omega), leb_true(a + m, a + m, by omega)))
+        and_true(_, _, eq_path_self(q), and_true(_, _, leb_true(by omega), leb_true(by omega)))
     }
 
     theorem inner_part_some(n: ℕ, ps: ℕ → Cell, q: Path, a, m, j: ℕ):

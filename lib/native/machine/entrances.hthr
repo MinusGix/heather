@@ -132,7 +132,7 @@ namespace Native {
             [] => impossible_ft(h),
             [_, ..more] => {
                 let two := both_true(_, _, h);
-                (same_sound(_, _, two.fst), spared_all(more, two.snd))
+                (same_sound(two.fst), spared_all(more, two.snd))
             },
         }
     }
@@ -158,7 +158,7 @@ namespace Native {
             [x, .._] with (ih) => {
                 let two := both_true(_, _, h);
                 λ a in_ => match bool_dec(Nat::eq_bool(x, a)) {
-                    Inl(yes) => Eq::trans(same_sound(_, _, yes), same_sound(_, _, two.fst)),
+                    Inl(yes) => Eq::trans(same_sound(yes), same_sound(two.fst)),
                     Inr(no) => ih(two.snd)(a, way_false(_, _, _, no).symm.trans(in_)),
                 }
             },
@@ -237,7 +237,7 @@ namespace Native {
             λ i on => match bool_dec(e.changes()) {
                 Inl(yes) => yes,
                 Inr(no) =>
-                    false_elim(some_there(told.wrote, i, on, map_eq(λ (b: Bool) => b || nothing_in(told.wrote), _, _, no).symm.trans(b.fst))),
+                    false_elim(some_there(told.wrote, i, on, cong_fn(λ (b: Bool) => b || nothing_in(told.wrote), no).symm.trans(b.fst))),
             },
             λ l homes on is_ a' in_ => first_only(nth_maybe(homes)(0).near, ways_right(e.ways)(told.back, b.snd, l, homes, on, is_))(a', in_),
         )
@@ -267,7 +267,7 @@ namespace Native {
         let x := both_true(_, _, h);
         let y := both_true(_, _, x.snd);
         let z := both_true(_, _, y.snd);
-        cong_args(λ (i: Width × ℕ) (us: List<Ty> × Ways) => Entrance::mk(i.fst, i.snd, us.fst, us.snd), cong_args(λ (i: Width) (n: ℕ) => (i, n), same_from(_, x.fst), same_sound(_, _, y.fst)), cong_args(λ (r: List<Ty>) (w: Ways) => (r, w), same_from(_, z.fst), same_from(_, z.snd)))
+        cong_args(λ (i: Width × ℕ) (us: List<Ty> × Ways) => Entrance::mk(i.fst, i.snd, us.fst, us.snd), cong_args(λ (i: Width) (n: ℕ) => (i, n), same_from(_, x.fst), same_sound(y.fst)), cong_args(λ (r: List<Ty>) (w: Ways) => (r, w), same_from(_, z.fst), same_from(_, z.snd)))
     }
 
     fn has_entrance(e: Entrance, es: List<Entrance>) → Bool {
@@ -325,14 +325,14 @@ namespace Native {
     theorem entrance_parts(item: Width, la: Linear, by_: Bits(64)):
         past_lines(la, entrance_lines(item, by_)) = after_bytes(after_bytes(la, 14), 5)
     {
-        past_size(la, entrance_lines(item, by_)).trans(map_eq(after_bytes(la), _, _, entrance_sized(item, by_)).trans(after_two(la, 14, 5).symm))
+        past_size(la, entrance_lines(item, by_)).trans(cong_fn(after_bytes(la), entrance_sized(item, by_)).trans(after_two(la, 14, 5).symm))
     }
 
     // Where it is, it jumps to the routine.
     theorem entrance_goes(item: Width, base: Linear, at_, to: ℕ):
         past_lines(after_bytes(base, at_), entrance_lines(item, jump_from(at_, to))) + jump_from(at_, to) = after_bytes(base, to)
     {
-        map_eq(λ (a: Linear) => a.add(jump_from(at_, to)), _, _, entrance_parts(item, _, _).trans(map_eq(λ (a: Linear) => after_bytes(a, 5), _, _, after_two(base, at_, 14)))).trans(jump_there(base, at_ + 14, 5, to))
+        cong_fn(λ (a: Linear) => a.add(jump_from(at_, to)), entrance_parts(item, _, _).trans(cong_fn(λ (a: Linear) => after_bytes(a, 5), after_two(base, at_, 14)))).trans(jump_there(base, at_ + 14, 5, to))
     }
 
     // The code of one of them is where the layout says.
@@ -353,14 +353,14 @@ namespace Native {
                     Inl(yes) =>
                         eq_subst_l(λ (b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(e.item, jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(e.inside())))), yes, eq_subst_r(λ (e: Entrance) => Lines(own, after_bytes(base, at_), entrance_lines(e.item, jump_from(at_, to(e.inside())))), same_entrance_is(x, e, yes), two.fst)),
                     Inr(no) =>
-                        eq_subst_l(λ (b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(e.item, jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(e.inside())))), no, ih(map_eq(λ (b: Bool) => b || has_entrance(e, es), _, _, no).symm.trans(in_))(at_ + entrance_size, eq_subst_r(λ (a: Linear) => Lines(own, a, entrances_code(to, es)(at_ + entrance_size)), after_two(base, at_, entrance_size), two.snd))),
+                        eq_subst_l(λ (b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(e.item, jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(e.inside())))), no, ih(cong_fn(λ (b: Bool) => b || has_entrance(e, es), no).symm.trans(in_))(at_ + entrance_size, eq_subst_r(λ (a: Linear) => Lines(own, a, entrances_code(to, es)(at_ + entrance_size)), after_two(base, at_, entrance_size), two.snd))),
                 }
             },
         }
     }
 
     theorem some_same_<A>({ a: A }, { o: Option<a = a> }, h: o = Some(Refl())): both_same(o) {
-        map_eq(λ (o: Option<a = a>) => both_same(o), _, _, h)
+        cong_fn(λ (o: Option<a = a>) => both_same(o), h)
     }
 
     theorem same_entrance_self(e: Entrance): same_entrance(e, e) {
@@ -436,7 +436,7 @@ namespace Native {
     theorem count_goes_up(us: List<Ty>): (n: ℕ) → n <= after_params(us)(n) {
         match us {
             [] => λ n => le_refl(n),
-            [u, .._] with (ih) => λ n => le_trans(_, _, _, more_words(n, words_in(u)), ih(n + words_in(u))),
+            [u, .._] with (ih) => λ n => le_trans(more_words(n, words_in(u)), ih(n + words_in(u))),
         }
     }
 
@@ -445,7 +445,7 @@ namespace Native {
         match us {
             [] => λ n => le_refl(n),
             [u, ..us] with (ih) => match u {
-                buffer(_) => λ n => le_trans(_, _, _, none_or_more(n, 2), count_goes_up(us)(n + 2)),
+                buffer(_) => λ n => le_trans(none_or_more(n, 2), count_goes_up(us)(n + 2)),
                 word(w) => λ n => ih(n + 1),
                 bit => λ n => ih(n + 1),
                 thing(_) => λ n => ih(n + 0),
@@ -459,7 +459,7 @@ namespace Native {
 
     theorem not_above(b, a: ℕ, h: Nat::le_bool(Succ(b), a) = false): a <= b {
         match lt_or_ge(b, a) {
-            Inl(lower) => impossible_tf(Eq::trans(leb_true(_, _, lower), h)),
+            Inl(lower) => impossible_tf(Eq::trans(leb_true(lower), h)),
             Inr(upper) => upper,
         }
     }
@@ -473,7 +473,7 @@ namespace Native {
 
     theorem larger_second(a, b: ℕ): b <= larger_of(a, b) {
         match on: Nat::le_bool(Succ(b), a) {
-            true => eq_subst_l(λ (t: Bool) => b <= way(t, a, b), on, below_that(b, a, le_of_leb(_, _, on))),
+            true => eq_subst_l(λ (t: Bool) => b <= way(t, a, b), on, below_that(b, a, le_of_leb(on))),
             false => eq_subst_l(λ (t: Bool) => b <= way(t, a, b), on, le_refl(b)),
         }
     }
@@ -488,9 +488,9 @@ namespace Native {
     theorem larger_both(a, b, c, d: ℕ, h: a <= c, g: b <= d): larger_of(b, a) <= larger_of(d, c) {
         match bool_dec(Nat::le_bool(Succ(a), b)) {
             Inl(_) =>
-                larger_least(_, _, _, le_trans(_, _, _, g, larger_first(d, c)), le_trans(_, _, _, h, larger_second(d, c))),
+                larger_least(_, _, _, le_trans(g, larger_first(d, c)), le_trans(h, larger_second(d, c))),
             Inr(_) =>
-                larger_least(_, _, _, le_trans(_, _, _, g, larger_first(d, c)), le_trans(_, _, _, h, larger_second(d, c))),
+                larger_least(_, _, _, le_trans(g, larger_first(d, c)), le_trans(h, larger_second(d, c))),
         }
     }
 

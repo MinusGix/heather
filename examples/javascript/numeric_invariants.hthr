@@ -21,8 +21,8 @@ namespace NumericText {
         same: (Nat::eq_bool(base(r), 0) || Nat::eq_bool(base(r), base(q))) = true,
     ): base(r) = 0 ∨ base(r) = p.radix {
         match Bool::or_true_iff.mp(same) {
-            Inl(stop) => Inl(same_sound(base(r), 0, stop)),
-            Inr(eq) => { rw(same_sound(base(r), base(q), eq)); legal.mode },
+            Inl(stop) => Inl(same_sound(stop)),
+            Inr(eq) => { rw(same_sound(eq)); legal.mode },
         }
     }
 
@@ -32,20 +32,20 @@ namespace NumericText {
         d: ℕ,
         ok: Nat::le_bool(Succ(d), base(q)) = true,
     ): digits_in(p.radix, [d, ..p.digits]) = true {
-        have bound: d < base(q) := le_of_leb(Succ(d), base(q), ok);
+        have bound: d < base(q) := le_of_leb(ok);
         have fit: d < p.radix := match legal.mode {
             Inl(none) => by omega,
             Inr(fixed) => by omega,
         };
-        Bool::and_true_iff.mpr(And::mk(leb_true(Succ(d), p.radix, fit), legal.digits))
+        Bool::and_true_iff.mpr(And::mk(leb_true(fit), legal.digits))
     }
 
     theorem other_base(n: ℕ, ok: (n == 2 || n == 8 || n == 16) = true): n = 2 ∨ n = 8 ∨ n = 16 {
         match Bool::or_true_iff.mp(ok) {
-            Inr(x) => Inr(Inr(same_sound(n, 16, x))),
+            Inr(x) => Inr(Inr(same_sound(x))),
             Inl(either) => match Bool::or_true_iff.mp(either) {
-                Inl(x) => Inl(same_sound(n, 2, x)),
-                Inr(x) => Inr(Inl(same_sound(n, 8, x))),
+                Inl(x) => Inl(same_sound(x)),
+                Inr(x) => Inr(Inl(same_sound(x))),
             },
         }
     }
@@ -71,13 +71,13 @@ namespace NumericText {
                 have pair := Bool::and_true_iff.mp(ok);
                 have facts := Bool::and_true_iff.mp(pair.left);
                 have sign := legal.sign(Bool::not_true_iff(signed(q)).mp(facts.right));
-                Legal::mk(Inr(same_sound(base(r), n, pair.right)), λ _ => sign,
+                Legal::mk(Inr(same_sound(pair.right)), λ _ => sign,
                     Inr(And::mk(other_base(n, facts.left), sign)), Refl())
             },
             Minus => {
                 have pair := Bool::and_true_iff.mp(ok);
                 have facts := Bool::and_true_iff.mp(pair.left);
-                have ten := same_sound(base(q), 10, facts.left);
+                have ten := same_sound(facts.left);
                 have fixed: p.radix = 10 := match legal.mode {
                     Inl(_) => by ground,
                     Inr(eq) => eq.symm.trans(ten),
@@ -190,7 +190,7 @@ namespace NumericText {
             [] => λ _ => le_refl(1),
             [d, ..rest] with (ih) => λ valid => {
                 have pair: Nat::le_bool(Succ(d), b) = true ∧ digits_in(b, rest) = true := Bool::and_true_iff.mp(valid);
-                have digit := le_of_leb(Succ(d), b, pair.left);
+                have digit := le_of_leb(pair.left);
                 have next := mul_le_mono_r(b, Succ(magnitude(b, rest)), b ^ rest.len(), ih(pair.right));
                 rw(mul_succ_left) in next;
                 have last: magnitude(b, rest) * b + d < b ^ rest.len() * b := by omega;

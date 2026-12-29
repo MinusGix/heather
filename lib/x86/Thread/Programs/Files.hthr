@@ -104,7 +104,7 @@ namespace Elf {
     }
 
     theorem all_of_it(n, size, room: ℕ, is: n = size, fits: size <= room): n + (room - size) = room {
-        map_eq(λ (n: ℕ) => n + (room - size), _, _, is).trans(le_add(size, room, fits))
+        cong_fn(λ (n: ℕ) => n + (room - size), is).trans(le_add(size, room, fits))
     }
 
     theorem segment_behind(
@@ -119,12 +119,12 @@ namespace Elf {
         let ⟨sizes, _⟩ := Bool::and_true_split(first.fst);
         let ⟨_, sizes⟩ := Bool::and_true_split(sizes);
         have long: with_zeros(content.fst, room - size).len() = room :=
-            with_zeros_length(content.fst, room - size).trans(all_of_it(_, size, room, size_of(file, _, _, content.fst, content.snd.fst), le_of_leb(_, _, sizes)));
+            with_zeros_length(content.fst, room - size).trans(all_of_it(_, size, room, size_of(file, _, _, content.fst, content.snd.fst), le_of_leb(sizes)));
         let ⟨there, low⟩ := Bool::and_true_split(placed.fst);
         let ⟨there, _⟩ := Bool::and_true_split(there);
         let ⟨_, after⟩ := Bool::and_true_split(there);
-        have after := pages(_, _, le_of_leb(_, _, after));
-        have low := le_of_leb(_, _, low);
+        have after := pages(_, _, le_of_leb(after));
+        have low := le_of_leb(low);
         eq_subst_r(λ (s: Segment) => Behind(end, s), some_is(_, _, content.snd.snd), Behind(after = after, low = eq_subst_l(λ (n: ℕ) => address + n + 4096 <= 2 ^ 47, long, low)))
     }
 
@@ -134,7 +134,7 @@ namespace Elf {
     {
         match rows {
             [] =>
-                λ end low segments h => eq_subst_r(λ (segments: List<Segment>) => Parts::ordered(segments.map(Part::of), end), some_is(_, _, h), leb_true(_, _, low)),
+                λ end low segments h => eq_subst_r(λ (segments: List<Segment>) => Parts::ordered(segments.map(Part::of), end), some_is(_, _, h), leb_true(low)),
             [row, ..rows] with (ih) => λ end low segments h => {
                 let first := bound(_, _, segments, h);
                 let later := bound(_, _, segments, first.snd.snd);
@@ -142,7 +142,7 @@ namespace Elf {
                 have behind := segment_behind(file, end, row, s, first.snd.fst);
                 have more := ih(s.address + s.content.len(), room_after(_, _, _, behind.low), later.fst, later.snd.fst);
                 have made: Parts::ordered(Cons(s, later.fst).map(Part::of), end) :=
-                    both_true(leb_true(_, _, behind.after), eq_subst_l(λ (n: ℕ) => Parts::ordered(later.fst.map(Part::of), s.address + n), length_same(s.content), more));
+                    both_true(leb_true(behind.after), eq_subst_l(λ (n: ℕ) => Parts::ordered(later.fst.map(Part::of), s.address + n), length_same(s.content), more));
                 eq_subst_r(λ (segments: List<Segment>) => Parts::ordered(segments.map(Part::of), end), some_is(_, _, later.snd.snd), made)
             },
         }
@@ -159,7 +159,7 @@ namespace Elf {
         let segments := bound(_, _, program, rows.snd.snd);
         let entry_ok := checked(_, _, program, segments.snd.snd);
         have ordered :=
-            segments_behind(file, rows.fst, 0, le_of_leb(0, 2 ^ 47, Refl()), segments.fst, segments.snd.fst);
+            segments_behind(file, rows.fst, 0, le_of_leb(Refl()), segments.fst, segments.snd.fst);
         eq_subst_r(λ (program: Program) => Image::of(program).ordered(), some_is(_, _, entry_ok.snd), ordered)
     }
 
@@ -269,12 +269,12 @@ namespace Elf {
             λ a inside => image.reads(stack, features, a, _, here(program, ordered, s, one, a, inside).there),
             λ i before => {
                 let (b, is) := has_nth(s.content, i, before);
-                Eq::trans(is, map_eq(λ (b: Byte) => Some(b), _, _, there(_, _, b, image.byte_at(ordered, part, one', i, b, same_nth(s.content, i).trans(is)))))
+                Eq::trans(is, cong_fn(λ (b: Byte) => Some(b), there(_, _, b, image.byte_at(ordered, part, one', i, b, same_nth(s.content, i).trans(is)))))
             },
-            λ run => Loaded::mk(offers, image.runs(stack, features, ordered, apart, part, one', map_eq(Use::of, _, _, run)), eq_subst_l(λ (n: ℕ) => n + s.content.len() < 2 ^ 47, number, page_below(_, _, _, low))),
+            λ run => Loaded::mk(offers, image.runs(stack, features, ordered, apart, part, one', cong_fn(Use::of, run)), eq_subst_l(λ (n: ℕ) => n + s.content.len() < 2 ^ 47, number, page_below(_, _, _, low))),
             λ write => λ a inside => {
                 let h := here(program, ordered, s, one, a, inside);
-                image.writes(stack, features, a, h.byte, h.there.trans(map_eq(λ (m: May) => Some((Use::of(m), h.byte)), _, _, write)))
+                image.writes(stack, features, a, h.byte, h.there.trans(cong_fn(λ (m: May) => Some((Use::of(m), h.byte)), write)))
             },
             λ no a inside writes => {
                 let h := here(program, ordered, s, one, a, inside);
@@ -288,6 +288,22 @@ namespace Elf {
                             read => impossible_ft(writes),
                             run => impossible_ft(writes),
                             write => no(kind),
+                        }
+                    },
+                }
+            },
+            λ no a inside => {
+                let h := here(program, ordered, s, one, a, inside);
+                have there := h.there;
+                rw(Image::rights);
+                match on: stack.covers(a) {
+                    true => Refl(),
+                    false => {
+                        rw(there);
+                        match kind: s.may {
+                            read => Refl(),
+                            write => Refl(),
+                            run => false_elim(no(kind)),
                         }
                     },
                 }
@@ -315,7 +331,7 @@ namespace Elf {
             begins.entry,
             λ s one => mapped(program, ordered, features, offers, stack, begins.apart, v.mem, begins.parts, s, one, program_low(file, program, says, s, one)),
             low,
-            map_eq(λ (a: Linear) => a.add(bv(8 * room, 64)), _, _, BitVec::sub_eq_add_neg(v.gpr.rsp, bv(8 * room, 64)).symm).trans(BitVec::sub_add_cancel(v.gpr.rsp, bv(8 * room, 64))),
+            cong_fn(λ (a: Linear) => a.add(bv(8 * room, 64)), BitVec::sub_eq_add_neg(v.gpr.rsp, bv(8 * room, 64)).symm).trans(BitVec::sub_add_cancel(v.gpr.rsp, bv(8 * room, 64))),
             begins.room(8 * room, le_refl(_)),
             λ s one a below inside => none_some(Eq::trans(begins.apart(a, stack.under(a, begins.below(8 * room, le_refl(_), a, below))), here(program, ordered, s, one, a, inside).there)),
         )
@@ -334,6 +350,21 @@ record Elf::Is(file: List<u8>, image: Image) {
     program: Elf::Program,
     says: Elf::read_program(file) = Some(program),
     same: Image::of(program) = image,
+}
+
+// The file is a zero-relocation static PIE executable (`ET_DYN` + `PT_DYNAMIC` + `DF_1_PIE`)
+// whose pre-relocation image is `image`.
+fn Elf::IsPie(file: List<u8>, image: Image) → Sort {
+    ∃ p: Elf::PieProgram, Elf::read_pie_program(file) = Some(p) ∧ p.dynamic.pie = true ∧ p.dynamic.relas = [] ∧ Image::of(p.as_program()) = image
+}
+
+theorem Elf::IsPie::of(
+    file: List<u8>, p: Elf::PieProgram, image: Image,
+    says: Elf::read_pie_program(file) = Some(p),
+    pie: p.dynamic.pie = true, no_relas: p.dynamic.relas = [],
+    same: Image::of(p.as_program()) = image,
+): Elf::IsPie(file, image) {
+    ⟨p, says, pie, no_relas, same⟩
 }
 
 fn Hello::file → List<u8> { Elf::program_bytes(Elf::one_part(Hello::code.bytes() ++ Hello::text)) }

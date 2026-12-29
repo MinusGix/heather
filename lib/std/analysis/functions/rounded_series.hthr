@@ -137,7 +137,7 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
             sum: b.sum + b.term,
             off: Succ(grown),
             total: b.total + b.off,
-            near_term: Bound::rounded_product(b = Rat::of_nat(grown), e = Rat::of_nat(Succ(grown)), Rat::inv_pow2_nonneg(p), b.near_term, Rat::abs_iff(_, _).mpr(Rat::abs_le_abs_ceil(_)), Rat::round_near(_, 0), Rat::of_nat_succ(_)),
+            near_term: Bound::rounded_product(b = Rat::of_nat(grown), e = Rat::of_nat(Succ(grown)), Rat::inv_pow2_nonneg(p), b.near_term, Rat::abs_iff.mpr(Rat::abs_le_abs_ceil(_)), Rat::round_near(_, 0), Rat::of_nat_succ(_)),
             near_sum: Bound::rounded_sum(c = Rat::of_nat(b.total), d = Rat::of_nat(b.off), e = Rat::of_nat(b.total + b.off), b.near_sum, b.near_term, Semiring::of_nat_add<Rat>(_, _)),
         }
     }
@@ -154,7 +154,7 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
     {
         let last := Rat::abs_ceil(b.term) + b.off;
         have term: s.term(b.count).abs() <= Rat::of_nat(last) * Rat::inv_pow2(p) :=
-            Rat::abs_iff(_, _).mp(Bound::rounded_last(e = Rat::of_nat(last), b.near_term, Rat::abs_iff(_, _).mpr(Rat::abs_le_abs_ceil(b.term)), Rat::inv_pow2_nonneg(p), Semiring::of_nat_add<Rat>(_, _)));
+            Rat::abs_iff.mp(Bound::rounded_last(e = Rat::of_nat(last), b.near_term, Rat::abs_iff.mpr(Rat::abs_le_abs_ceil(b.term)), Rat::inv_pow2_nonneg(p), Semiring::of_nat_add<Rat>(_, _)));
         have count: Rat::of_nat(last + last + b.total) ≈ Rat::of_nat(last) + Rat::of_nat(last) + Rat::of_nat(b.total) :=
             by ring(Semiring::of_nat_add<Rat>(last + last, b.total), Semiring::of_nat_add<Rat>(last, last));
         have ⟨high, low⟩ := Bound::rounded_ends(e = Rat::of_nat(b.error()), b.near_sum, term, count);

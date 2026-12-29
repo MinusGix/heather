@@ -452,8 +452,8 @@ namespace Native::Owning::Outline {
             S,
             runs,
             λ n low => {
-                have wide: n < size + us.len() := lt_of_lt_of_le(n, size, _, low, first_le(size, us.len()));
-                have wider_: n < free := lt_of_lt_of_le(n, size + us.len(), _, wide, first_le(_, _));
+                have wide: n < size + us.len() := lt_of_lt_of_le(low, first_le(size, us.len()));
+                have wider_: n < free := lt_of_lt_of_le(wide, first_le(_, _));
                 cong_fn(λ (o: Option<ℕ>) => Places::from_arg(o, R.regs(n), λ l => Places::outward(S, Places::without_own(Places::count(c), v).regs(l))), not_picked_low(free, n, total(f.ways), wider_)).trans(R.low(n, wide).trans(P.low(n, low)))
             },
             reg(free, 0, picked_first(free, total(f.ways))),

@@ -115,7 +115,7 @@ namespace ProofTree<R> {
     ): Walk(t.path(a, b, rest), a, c) {
         match t generalizing (a, b, c, rest, h, in_a, in_b, more) {
             UfLeaf(i) => {
-                have same: a = b := Eq::trans(same_sound(i, a, in_a), same_sound(i, b, in_b));
+                have same: a = b := Eq::trans(same_sound(in_a), same_sound(in_b));
                 rw(same);
                 more
             },
@@ -451,9 +451,9 @@ namespace UfImage<R> {
                 have at_i: UnionFind::new(n).find(i) = i := UnionFind::new_find(n, i, in_i);
                 have at_j: UnionFind::new(n).find(j) = j := UnionFind::new_find(n, j, in_j);
                 rw(at_i, at_j);
-                ⟨λ yes => same_sound(i, j, yes), λ e => { rw(e); same_self(j) }⟩
+                ⟨λ yes => same_sound(yes), λ e => { rw(e); same_self(j) }⟩
             },
-            below: λ i j in_i => { rw(proof_new<R>(in_i)); λ yes => { rw(-(same_sound(i, j, yes))); in_i } },
+            below: λ i j in_i => { rw(proof_new<R>(in_i)); λ yes => { rw(-(same_sound(yes))); in_i } },
             links: λ _ none => match none {},
         }
     }
@@ -515,7 +515,7 @@ namespace UfImage<R> {
                 },
                 (Inr(new_i), Inl(low_j)) => {
                     rw(new_i, proof_push_new(right), old(j, low_j), alone);
-                    ⟨λ has => match ne_of_lt(_, _, low_j, same_sound(n, j, has)) {}, λ same => match apart(j, low_j, same) {}⟩
+                    ⟨λ has => match ne_of_lt(_, _, low_j, same_sound(has)) {}, λ same => match apart(j, low_j, same) {}⟩
                 },
                 (Inr(new_i), Inr(new_j)) => {
                     rw(new_i, new_j, proof_push_new(right));
@@ -524,10 +524,7 @@ namespace UfImage<R> {
             },
             below: λ i j in_i => match cases(i, in_i) {
                 Inl(low) => { rw(proof_push_old(right, low)); λ has => le_succ_r(_, _, right.below(i, j, low, has)) },
-                Inr(new) => {
-                    rw(new, proof_push_new(right));
-                    λ has => { rw(-(same_sound(n, j, has))); le_refl(Succ(n)) }
-                },
+                Inr(new) => { rw(new, proof_push_new(right)); λ has => { rw(-(same_sound(has))); le_refl(Succ(n)) } },
             },
             links: λ e m => {
                 let ⟨in_a, in_b, same⟩ := right.links(e, m);
@@ -600,8 +597,8 @@ theorem buf_right_union<R>(
     have size: f.n = n := UnionFind::made_forest(right.made).left;
     have low_a: a < f.n := { rw(size); in_a };
     have low_b: b < f.n := { rw(size); in_b };
-    have there_a: f.inside(a) := leb_true(Succ(a), f.n, low_a);
-    have there_b: f.inside(b) := leb_true(Succ(b), f.n, low_b);
+    have there_a: f.inside(a) := leb_true(low_a);
+    have there_b: f.inside(b) := leb_true(low_b);
     let one := UnionFind::connected_iff(f, low_a, low_b);
     match yes: Bool::and(Bool::and(f.inside(a), f.inside(b)), Bool::not(f.connected(a, b))) {
         true => UfImage::right_join(right, reason, in_a, in_b, λ same => {

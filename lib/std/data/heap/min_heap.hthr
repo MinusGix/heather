@@ -36,8 +36,8 @@ namespace MinHeap<A: Compare> {
     fn merge(h, k: MinHeap<A>) → MinHeap<A> {
         MinHeap {
             tree: h.tree.merge(k.tree),
-            ordered: squash_bind(h.ordered, λ a => squash_map(k.ordered, λ b => HeapTree::ordered_merge(a, b))),
-            leaning: squash_bind(h.leaning, λ a => squash_map(k.leaning, λ b => HeapTree::leaning_merge(a, b))),
+            ordered: Squash::bind(h.ordered, λ a => Squash::map(k.ordered, λ b => HeapTree::ordered_merge(a, b))),
+            leaning: Squash::bind(h.leaning, λ a => Squash::map(k.leaning, λ b => HeapTree::leaning_merge(a, b))),
         }
     }
 
@@ -49,8 +49,8 @@ namespace MinHeap<A: Compare> {
     fn rest(h: MinHeap<A>) → MinHeap<A> {
         MinHeap {
             tree: h.tree.rest(),
-            ordered: squash_map(h.ordered, λ a => HeapTree::ordered_rest(a)),
-            leaning: squash_map(h.leaning, λ a => HeapTree::leaning_rest(a)),
+            ordered: Squash::map(h.ordered, λ a => HeapTree::ordered_rest(a)),
+            leaning: Squash::map(h.leaning, λ a => HeapTree::leaning_rest(a)),
         }
     }
 
@@ -137,7 +137,7 @@ namespace MinHeap<A: Compare> {
         a: A,
         there: 0 < h.items().count(a),
     ): x <= a {
-        Squash::recover_with(squash_map(h.ordered, λ o => HeapTree::top_least(t := h.tree, o, first, a, there)), A.le_decide(x, a).dec)
+        Squash::recover_with(Squash::map(h.ordered, λ o => HeapTree::top_least(t := h.tree, o, first, a, there)), A.le_decide(x, a).dec)
     }
 
     theorem has_first({ h: MinHeap<A> }, { x: A }, first: h.first() = Some(x)): 0 < h.items().count(x) {

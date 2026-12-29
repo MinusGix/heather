@@ -38,10 +38,10 @@ namespace Places {
                     true => λ h => {
                         let two := and_parts_(_, _, h);
                         let low := and_parts_(_, _, two.snd);
-                        OwnOr::mine(j, le_of_leb(_, _, low.fst), le_of_leb(_, _, low.snd), cong_fn(λ (c: Path) => [j, ..c], eq_path_sound(c, [], two.fst)))
+                        OwnOr::mine(j, le_of_leb(low.fst), le_of_leb(low.snd), cong_fn(λ (c: Path) => [j, ..c], eq_path_sound(c, [], two.fst)))
                     },
                     false =>
-                        λ h => OwnOr::other(λ i over low e => impossible_tf(along(λ (c: Path) => is_own_cell(n, own, c), e.symm, and_true(_, _, leb_true(_, _, over), leb_true(_, _, low))).symm.trans(h))),
+                        λ h => OwnOr::other(λ i over low e => impossible_tf(along(λ (c: Path) => is_own_cell(n, own, c), e.symm, and_true(_, _, leb_true(over), leb_true(low))).symm.trans(h))),
                 };
                 go(_, Refl())
             },
@@ -49,7 +49,7 @@ namespace Places {
     }
 
     theorem own_yes(n, own, j: ℕ, over: n <= j, low: j < n + own): is_own_cell(n, own, [j]) {
-        and_true(_, _, leb_true(_, _, over), leb_true(_, _, low))
+        and_true(_, _, leb_true(over), leb_true(low))
     }
 
     theorem by_own(
@@ -67,7 +67,7 @@ namespace Places {
     theorem past(n, j: ℕ, over: n <= j, low: j < n): Empty { by omega }
 
     theorem own_no(n, own, j: ℕ, low: j < n): is_own_cell(n, own, [j]) = false {
-        not_true(_, λ yes => past(n, j, le_of_leb(_, _, and_parts_(_, _, and_parts_(_, _, yes).snd).fst), low))
+        not_true(_, λ yes => past(n, j, le_of_leb(and_parts_(_, _, and_parts_(_, _, yes).snd).fst), low))
     }
 
     // What was there before isn't one of them.
@@ -120,7 +120,7 @@ namespace Places {
     }
 
     theorem clear_at(m: Memory, b: ℕ, a: Adr, no: a.block = b → Empty): take(m, b).at(a) = m.at(a) {
-        side_false(_, Word::num(0), m.at(a), not_true(_, λ yes => no(same_sound(_, _, yes))))
+        side_false(_, Word::num(0), m.at(a), not_true(_, λ yes => no(same_sound(yes))))
     }
 
     theorem below_more(i, n, own: ℕ, h: i < n): i < n + own { by omega }
@@ -328,10 +328,10 @@ namespace Places {
                 λ _ _ _ _ => Refl(),
                 λ j there => match seen_own(n, own, b, s.tree, at_, [j], there) {
                     other(there, _, lies) =>
-                        Eq::trans(side_true(_, _, _, leb_true(_, _, l.shape.no_more(j, there))), Eq::trans(w.state.roots(j, there), lies)),
+                        Eq::trans(side_true(_, _, _, leb_true(l.shape.no_more(j, there))), Eq::trans(w.state.roots(j, there), lies)),
                     mine(i, over, _, is_, _, lies) => {
                         let e := same_head(is_);
-                        Eq::trans(side_false(_, _, _, not_true(_, λ yes => past(n, j, along(λ (i: ℕ) => n <= i, e, over), le_of_leb(_, _, yes)))), Eq::trans(cong_fn(λ (i: ℕ) => Adr::mk(b, i), e), lies))
+                        Eq::trans(side_false(_, _, _, not_true(_, λ yes => past(n, j, along(λ (i: ℕ) => n <= i, e, over), le_of_leb(yes)))), Eq::trans(cong_fn(λ (i: ℕ) => Adr::mk(b, i), e), lies))
                     },
                 },
                 λ _ h => h,
@@ -524,7 +524,7 @@ namespace Places {
                 λ c i h => r.layout.row(c, i, see(c, _, h, ()).snd),
                 λ c h => {
                     let two := there(c, h);
-                    and_true(_, _, cong_fn(Bool::not, not_true(_, λ yes => clear(c, two.fst, two.snd, same_sound(_, _, yes)))), r.layout.used(c, two.snd))
+                    and_true(_, _, cong_fn(Bool::not, not_true(_, λ yes => clear(c, two.fst, two.snd, same_sound(yes)))), r.layout.used(c, two.snd))
                 },
                 λ c d h g => r.layout.apart(c, d, there(c, h).snd, there(d, g).snd),
                 λ c i h d g => r.layout.own(c, i, see(c, _, h, ()).snd, d, there(d, g).snd),
@@ -733,7 +733,7 @@ namespace Places {
                 λ j there => {
                     // The owner's cell is still where it was.
                     let two := root(j, there);
-                    side_true(_, m.roots(j), Adr::mk(b, j), leb_true(_, _, two.fst)).symm.trans(Eq::trans(K.roots(j), w.state.roots(j, two.snd)))
+                    side_true(_, m.roots(j), Adr::mk(b, j), leb_true(two.fst)).symm.trans(Eq::trans(K.roots(j), w.state.roots(j, two.snd)))
                 },
                 λ j there => {
                     let two := root(j, there);
@@ -809,7 +809,7 @@ namespace Places {
                         foreign(c, loose, there).snd(i, node, same_block(was(own, b, l, [0, ..c], l.shape.down(c, i, node, 0, zero_least(i))).lies).symm.trans(e))
                     }),
                 });
-                ((and_true(_, _, cong_fn(Bool::not, not_true(_, λ yes => no(same_sound(_, _, yes)))), k.fst.fst), k.fst.snd.trans(clear_at(m.mem, b, a, no))), λ c loose there => {
+                ((and_true(_, _, cong_fn(Bool::not, not_true(_, λ yes => no(same_sound(yes)))), k.fst.fst), k.fst.snd.trans(clear_at(m.mem, b, a, no))), λ c loose there => {
                     let o := callers(v.tree, c, there);
                     let far := k.snd(c, loose, λ g => there(o.holds.trans(g)));
                     (far.fst, λ i node => far.snd(i, o.holds.symm.trans(node)))

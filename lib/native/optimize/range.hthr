@@ -37,7 +37,7 @@ namespace Native::Optimize {
     }
 
     // A test of two numbers, in the form that gives the proof.
-    theorem yes_le(a, b: ℕ, h: Nat::le_bool(a, b)): a <= b { le_of_leb(a, b, h) }
+    theorem yes_le(a, b: ℕ, h: Nat::le_bool(a, b)): a <= b { le_of_leb(h) }
 
     namespace Range {
         // Every number below `2 ^ n`.
@@ -69,9 +69,9 @@ namespace Native::Optimize {
     theorem join_right(a, b: Range, x: ℕ): Within(a, x) ∨ Within(b, x) → Within(a.join(b), x) {
         λ i => match i {
             Inl(i) =>
-                (le_trans(_, _, _, min_le_l(a.lo, b.lo), i.fst), le_trans(_, _, _, i.snd, le_max_l(a.hi, b.hi))),
+                (le_trans(min_le_l(a.lo, b.lo), i.fst), le_trans(i.snd, le_max_l(a.hi, b.hi))),
             Inr(i) =>
-                (le_trans(_, _, _, min_le_r(a.lo, b.lo), i.fst), le_trans(_, _, _, i.snd, le_max_r(a.hi, b.hi))),
+                (le_trans(min_le_r(a.lo, b.lo), i.fst), le_trans(i.snd, le_max_r(a.hi, b.hi))),
         }
     }
 
@@ -281,9 +281,9 @@ namespace Native::Optimize {
         let a: ones.to_nat() + 1 = 2 ^ n := BitVec::to_nat_all_ones(n);
         let b := BitVec::to_nat_band_add_complement(n, ones, x);
         let c: (ones & x).to_nat() = x.to_nat() :=
-            map_eq(λ (z: BitVec(n)) => z.to_nat(), _, _, BitVec::band_all_ones_l(n, x));
+            cong_fn(λ (z: BitVec(n)) => z.to_nat(), BitVec::band_all_ones_l(n, x));
         let d: (ones & x.complement()).to_nat() = x.complement().to_nat() :=
-            map_eq(λ (z: BitVec(n)) => z.to_nat(), _, _, BitVec::band_all_ones_l(n, x.complement()));
+            cong_fn(λ (z: BitVec(n)) => z.to_nat(), BitVec::band_all_ones_l(n, x.complement()));
         by omega
     }
 
@@ -388,7 +388,7 @@ namespace Native::Optimize {
         j: Within(b, y),
     ): Within(Range::right(n, a, b), x.shift_right(y).to_nat()) {
         let P := λ (r: Range) => Within(r, x.shift_right(y).to_nat());
-        either_way(P, _, _, _, λ _ => carry(λ (m: ℕ) => Within(Range::mk(a.lo / (2 ^ b.hi), a.hi / (2 ^ b.lo)), m), _, _, BitVec::to_nat_shift_right(n, x, y), (div_le_div(_, _, _, _, i.fst, powers(_, _, j.snd), pow_two_pos(_)), div_le_div(_, _, _, _, i.snd, powers(_, _, j.fst), pow_two_pos(_)))), λ _ => (nonneg(_), le_trans(_, _, _, BitVec::shift_right_known(n, x, y).left, i.snd)))
+        either_way(P, _, _, _, λ _ => carry(λ (m: ℕ) => Within(Range::mk(a.lo / (2 ^ b.hi), a.hi / (2 ^ b.lo)), m), _, _, BitVec::to_nat_shift_right(n, x, y), (div_le_div(_, _, _, _, i.fst, powers(_, _, j.snd), pow_two_pos(_)), div_le_div(_, _, _, _, i.snd, powers(_, _, j.fst), pow_two_pos(_)))), λ _ => (nonneg(_), le_trans(BitVec::shift_right_known(n, x, y).left, i.snd)))
     }
 
     theorem shift_within(
@@ -434,7 +434,7 @@ namespace Native::Optimize {
             _,
             λ t => {
                 let less :=
-                    mod_of_lt(x.to_nat(), y.to_nat(), le_trans(_, _, _, nat_lift_le(_, _, i.snd), le_trans(_, _, _, yes_le(_, _, t), j.fst)));
+                    mod_of_lt(x.to_nat(), y.to_nat(), le_trans(nat_lift_le(_, _, i.snd), le_trans(yes_le(_, _, t), j.fst)));
                 carry(λ (m: ℕ) => Within(a, m), _, _, e.trans(less), i)
             },
             λ _ => {

@@ -15,7 +15,7 @@ namespace NumericProbe {
     }
 
     theorem conversions(s: JSString, policy: NumericText::Policy):
-        observe(s) = Observation::mk(! is_nan(binary64(), s.to_number(policy)), s.to_bigint())
+        observe(s) = Observation::mk(! Float::is_nan(binary64, s.to_number(policy)), s.to_bigint())
     {
         rw(observe, JSString::to_number);
         match NumericText::pick(s, NumericText::for_number) {

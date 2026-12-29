@@ -338,7 +338,7 @@ theorem Walking::ends<S>(
     let ⟨a, here, ends⟩ := h;
     have yes: ∀ row: u64, ∀ x: Answer<S>, (row = 0 ↔ x = Yes) → x = Answer::is(b) → ((row == 0): Bool) = b := λ row x zero is => match b {
         true => by ground(zero, is, Answer::is),
-        false => Bool::eq_false_of_not_true(_, λ h => {
+        false => Bool::eq_false_of_not_true(λ h => {
             have there: row = 0 := by ground(h);
             have yes := zero.mp(there);
             have no: x = No := is;

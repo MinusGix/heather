@@ -284,7 +284,7 @@ namespace Running {
                     same_image(λ entry => ProcessorEvent::commit(entry, r), Status::same_entry(h.status, now));
                 match runs_as(entry, Prog::ret(r), now) {
                     asks(a) =>
-                        Turn::asked(r, is, Asks(view = a.view, entered = a.entered, data = λ la may => map_eq(λ (m: Memory<Fin(n)>) => seenAt(m, j, f, la), _, _, served).trans(h.backed.holding.data(la, may).trans(a.mem(la))), holds = a.holds)),
+                        Turn::asked(r, is, Asks(view = a.view, entered = a.entered, data = λ la may => cong_fn(λ (m: Memory<Fin(n)>) => seenAt(m, j, f, la), served).trans(h.backed.holding.data(la, may).trans(a.mem(la))), holds = a.holds)),
                     stops(ends(e)) =>
                         Turn::finished(r, is, ended(c, c', h.start, h.backed, served, Refl(), Refl(), h.switches, e), Refl(), e.regs.user),
                     stops(stalls(fresh, resumes, e)) =>

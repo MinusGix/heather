@@ -62,7 +62,7 @@ namespace Native {
                 rw(together);
                 match is_: Nat::eq_bool(x, i) {
                     true => match yes: within(x, ys) {
-                        true => { rw(same_sound(x, i, is_)) in yes; in_together_right(i, xs, ys, yes) },
+                        true => { rw(same_sound(is_)) in yes; in_together_right(i, xs, ys, yes) },
                         false => { rw(within, is_); Refl() },
                     },
                     false => {
@@ -94,7 +94,7 @@ namespace Native {
     ): i < k {
         rw(within) in h;
         match is_: Nat::eq_bool(x, i) {
-            true => { rw(-same_sound(x, i, is_)); low_ },
+            true => { rw(-same_sound(is_)); low_ },
             false => ih(h),
         }
     }
@@ -102,7 +102,7 @@ namespace Native {
     theorem not_leb(k, x: ℕ, h: Nat::le_bool(k, x) = false): x < k {
         match below_or_ge(x, k) {
             Inl(h) => h,
-            Inr(g) => match not_le_of_leb(k, x, h, g) {},
+            Inr(g) => match not_le_of_leb(h, g) {},
         }
     }
 
@@ -147,8 +147,8 @@ namespace Native {
             [] => Refl(),
             [x, ..xs] with (ih) => {
                 have first: way(Nat::le_bool(k, x), true, within(x, ys)) := match below_or_ge(x, k) {
-                    Inl(small) => { rw(leb_false(k, x, small)); h(x, small, { rw(within, same_self(x)); Refl() }) },
-                    Inr(large) => { rw(leb_true(k, x, large)); Refl() },
+                    Inl(small) => { rw(leb_false(small)); h(x, small, { rw(within, same_self(x)); Refl() }) },
+                    Inr(large) => { rw(leb_true(large)); Refl() },
                 };
                 both_hold(_, _, first, ih(λ i small on => h(i, small, in_rest(i, x, xs, on))))
             },
@@ -165,7 +165,7 @@ namespace Native {
                 [] => λ bad => impossible_ft(bad),
                 [y, ..ys] => λ h => {
                     let b := both_true(_, _, h);
-                    rw(same_sound(x, y, b.fst), ih(ys, b.snd));
+                    rw(same_sound(b.fst), ih(ys, b.snd));
                     Refl()
                 },
             },
@@ -445,7 +445,7 @@ namespace Native {
                         true => {
                             rw(way, within) in on;
                             match is_: Nat::eq_bool(p, i) {
-                                true => { rw(-same_sound(p, i, is_)); by omega },
+                                true => { rw(-same_sound(is_)); by omega },
                                 false => {
                                     have r := ih(Succ(p), n, i, on);
                                     by omega
