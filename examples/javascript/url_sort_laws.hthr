@@ -1,0 +1,99 @@
+// Stable sort is a canonical representative for all getAll queries.
+import self::url_methods;
+
+namespace SearchParams {
+    fn SameValues(xs, ys: Rows) → Sort {
+        ∀ name: WebIDL::USVString, get_all(xs, name) = get_all(ys, name)
+    }
+
+    theorem selected(name: WebIDL::USVString, row: Row):
+        Stable::select(key, Infra::key(name), row) = has_name(name, row)
+    {
+        have h := Stable::hit(key, Infra::key(name), row);
+        have e: key(row) = Infra::key(name) ↔ row.name = name :=
+            ⟨Infra::key_inj(row.name, name), λ eq => { rw(key, eq); Refl() }⟩;
+        by ground(matches(name, row))
+    }
+
+    theorem kept(xs: Rows, name: WebIDL::USVString):
+        Stable::group(key, xs, Infra::key(name)) = xs.filter(has_name(name))
+    {
+        match xs {
+            [] => Refl(),
+            [r, ..t] with (ih) => {
+                rw(Stable::group) in ih;
+                rw(Stable::group, List::filter, selected, ih);
+                Refl()
+            },
+        }
+    }
+
+    theorem unchanged(xs: Rows, name: WebIDL::USVString): get_all(sort(xs), name) = get_all(xs, name) {
+        rw(get_all, sort, -kept, Stable::stable, kept);
+        Refl()
+    }
+
+    theorem rebuild(name: WebIDL::USVString, row: Row, found: has_name(name, row)): Row::mk(name, row.value) = row {
+        rw(-(matches(name, row).mp(found)));
+        match row {
+            Row::mk(_, _) => Refl(),
+        }
+    }
+
+    theorem named(xs: Rows, name: WebIDL::USVString):
+        get_all(xs, name).map(λ value => Row::mk(name, value)) = xs.filter(has_name(name))
+    {
+        match xs {
+            [] => Refl(),
+            [r, ..t] with (ih) => {
+                rw(get_all) in ih;
+                if hit: has_name(name, r) {
+                    rw(get_all, List::filter, hit);
+                    cong_cons(rebuild(name, r, hit), ih)
+                } else {
+                    rw(get_all, List::filter, hit);
+                    ih
+                }
+            },
+        }
+    }
+
+    theorem groups(xs, ys: Rows, h: SameValues(xs, ys)): Stable::Same(key, xs, ys) {
+        apply Stable::enough;
+        λ row => {
+            have pick: key(row) = Infra::key(row.name) := Refl();
+            rw(pick, kept(xs, row.name), kept(ys, row.name),
+                -named(xs, row.name), -named(ys, row.name), h(row.name));
+            Refl()
+        }
+    }
+
+    // Infra's three sorting requirements, phrased over the input and output.
+    fn Specification(xs, ys: Rows) → Sort {
+        Perm(Row, xs, ys) ∧ SortedBy(key, ys) ∧ Stable::Same(key, ys, xs)
+    }
+
+    theorem satisfies(xs: Rows): Specification(xs, sort(xs)) {
+        ⟨List::perm_sort_by(xs, key), ⟨List::sorted_sort_by(xs, key), Stable::stable(key, xs)⟩⟩
+    }
+
+    theorem determines(xs, ys: Rows, ok: Specification(xs, ys)): ys = sort(xs) {
+        Stable::unique(key, ys, sort(xs), ok.right.left, List::sorted_sort_by(xs, key),
+            λ k => ok.right.right(k).trans(Stable::stable(key, xs, k).symm))
+    }
+
+    theorem complete(xs, ys: Rows): sort(xs) = sort(ys) ↔ SameValues(xs, ys) {
+        ⟨λ e name => { rw(-unchanged(xs, name), -unchanged(ys, name), e); Refl() }, λ h => {
+            have all: SameValues(sort(xs), sort(ys)) := λ name => {
+                rw(unchanged(xs, name), unchanged(ys, name));
+                h(name)
+            };
+            Stable::unique(key, sort(xs), sort(ys), List::sorted_sort_by(xs, key),
+                List::sorted_sort_by(ys, key), groups(sort(xs), sort(ys), all))
+        }⟩
+    }
+
+    theorem idempotent(xs: Rows): sort(sort(xs)) = sort(xs) {
+        complete(sort(xs), xs).mpr(unchanged(xs))
+    }
+}

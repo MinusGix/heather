@@ -1,0 +1,140 @@
+// Infra sorting preserves every group of ties, including duplicate values.
+import std::order::sorted;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace Stable<A: Sort, K: Compare> {
+    fn select(key: A → K, k: K) → A → Bool { λ x => K.eq_decide(key(x), k).bit }
+
+    fn group(key: A → K, xs: List<A>, k: K) → List<A> { xs.filter(select(key, k)) }
+
+    theorem hit(key: A → K, k: K, x: A): select(key, k, x) ↔ key(x) = k {
+        by ground(select, K.eq_bit(key(x), k))
+    }
+
+    theorem insert(key: A → K, x: A, xs: List<A>, k: K):
+        group(key, xs.insert_by(key, x), k) = group(key, [x, ..xs], k)
+    {
+        match xs {
+            [] => Refl(),
+            [y, ..ys] with (ih) => match K.le_or_lt(key(x), key(y)) {
+                Inl(le) => { rw(List::insert_by_le(key, le)); Refl() },
+                Inr(lt) => {
+                    have diff: ¬(key(y) = key(x)) := λ e => K.lt_irrefl(key(x), { rw(e) in lt; lt });
+                    rw(List::insert_by_gt(key, lt));
+                    by ground(group, ih, hit(key, k, x), hit(key, k, y))
+                },
+            },
+        }
+    }
+
+    theorem stable(key: A → K, xs: List<A>, k: K): group(key, xs.sort_by(key), k) = group(key, xs, k) {
+        match xs {
+            [] => Refl(),
+            [x, ..t] with (ih) => { rw(List::sort_by, insert); by ground(group, ih) },
+        }
+    }
+
+    fn Same(key: A → K, xs, ys: List<A>) → Sort {
+        ∀ k: K, group(key, xs, k) = group(key, ys, k)
+    }
+
+    theorem head(key: A → K, x: A, xs, ys: List<A>, eq: Same(key, [x, ..xs], ys)): x ∈ ys {
+        apply mem_filter(ys, x, select(key, key(x)));
+        have e := eq(key(x));
+        rw(group) in e;
+        rw(-e);
+        mem_filter_of([x, ..xs], x, select(key, key(x)), mem_head(x, xs), hit(key, key(x), x).mpr(Refl()))
+    }
+
+    theorem first(
+        key: A → K, x, y: A, xs, ys: List<A>,
+        l: SortedBy(key, [x, ..xs]),
+        r: SortedBy(key, [y, ..ys]),
+        eq: Same(key, [x, ..xs], [y, ..ys]),
+    ): x = y {
+        have e: key(x) = key(y) := K.eq_of_le(
+            SortedBy::head_le(l, head(key, y, ys, [x, ..xs], λ k => eq(k).symm)),
+            SortedBy::head_le(r, head(key, x, xs, [y, ..ys], eq)),
+        );
+        have left := hit(key, key(y), x).mpr(e);
+        have right := hit(key, key(y), y).mpr(Refl());
+        have both: [x, ..group(key, xs, key(y))] = [y, ..group(key, ys, key(y))] := {
+            have h := eq(key(y));
+            rw(group, List::filter, left, right) in h;
+            h
+        };
+        cons_inj(both).fst
+    }
+
+    theorem cancel(key: A → K, x: A, xs, ys: List<A>, eq: Same(key, [x, ..xs], [x, ..ys])): Same(key, xs, ys) {
+        λ k => {
+            have h := eq(k);
+            if yes: select(key, k, x) {
+                rw(group, List::filter, yes) in h;
+                cons_inj(h).snd
+            } else {
+                rw(group, List::filter, yes) in h;
+                h
+            }
+        }
+    }
+
+    theorem unique(key: A → K, xs: List<A>): ∀ ys: List<A>,
+        SortedBy(key, xs) → SortedBy(key, ys) → Same(key, xs, ys) → xs = ys
+    {
+        match xs {
+            [] => λ ys _ _ eq => match ys generalizing (eq) {
+                [] => Refl(),
+                [y, ..t] => match head(key, y, t, [], λ k => eq(k).symm) {},
+            },
+            [x, ..t] with (ih) => λ ys l r eq => match ys generalizing (r, eq) {
+                [] => match head(key, x, t, [], eq) {},
+                [y, ..u] => {
+                    have same := first(key, x, y, t, u, l, r, eq);
+                    rw(-same) in eq;
+                    rw(-same) in r;
+                    cong_cons(same, ih(u, l.snd, r.snd, cancel(key, x, t, u, eq)))
+                },
+            },
+        }
+    }
+
+    // An unattained key has an empty group on both sides. It therefore
+    // suffices to test keys of actual elements, even for an infinite K.
+    theorem attained(key: A → K, xs: List<A>, k: K, x: A, t: List<A>, h: group(key, xs, k) = [x, ..t]): key(x) = k {
+        rw(group) in h;
+        hit(key, k, x).mp(mem_filter_holds(xs, x, select(key, k), { rw(h); mem_head(x, t) }))
+    }
+
+    theorem choose(
+        key: A → K, xs, ys: List<A>,
+        test: ∀ x: A, group(key, xs, key(x)) = group(key, ys, key(x)),
+        k: K, l, r: List<A>,
+        left: group(key, xs, k) = l,
+        right: group(key, ys, k) = r,
+    ): l = r {
+        match l generalizing (left) {
+            [] => match r generalizing (right) {
+                [] => Refl(),
+                [y, ..t] => {
+                    have h := test(y);
+                    rw(attained(key, ys, k, y, t, right), left, right) in h;
+                    h
+                },
+            },
+            [x, ..t] => {
+                have h := test(x);
+                rw(attained(key, xs, k, x, t, left), left, right) in h;
+                h
+            },
+        }
+    }
+
+    theorem enough(
+        key: A → K, xs, ys: List<A>,
+        test: ∀ x: A, group(key, xs, key(x)) = group(key, ys, key(x)),
+    ): Same(key, xs, ys) {
+        λ k => choose(key, xs, ys, test, k, _, _, Refl(), Refl())
+    }
+}

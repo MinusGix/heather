@@ -21,6 +21,7 @@ import self::visit_steps;
 import self::cursor;
 import self::replacement;
 import self::unicode_observations;
+import self::url_arguments;
 
 inductive Event {
     Evaluate(id: ℕ),

@@ -1,0 +1,65 @@
+// A complete set of observations for finite sequences of converted
+// URL operations. Entry enumeration is deliberately a separate observer.
+import self::url_calls;
+import self::url_laws;
+
+namespace SearchParams {
+    theorem advance(action: Action, xs, ys: Rows, h: SameValues(xs, ys)):
+        execute(action, xs).fst = execute(action, ys).fst ∧ SameValues(execute(action, xs).snd, execute(action, ys).snd)
+    {
+        match action {
+            DoAppend(n, v) => ⟨Refl(), λ k => {
+                rw(execute, appended(xs, n, v, k), appended(ys, n, v, k), h(k));
+                Refl()
+            }⟩,
+            DoDelete(n, v) => ⟨Refl(), delete_same(xs, ys, n, v, h)⟩,
+            DoGet(n) => ⟨{ by rw(execute, first_value(xs, n), first_value(ys, n), h(n)) }, h⟩,
+            DoGetAll(n) => ⟨{ by rw(execute, h(n)) }, h⟩,
+            DoHas(n, v) => ⟨{ by rw(execute, found(xs, n, v), found(ys, n, v), h(n)) }, h⟩,
+            DoSet(n, v) => ⟨Refl(), set_same(xs, ys, n, v, h)⟩,
+            DoSortNames => ⟨Refl(), λ k => { rw(execute, unchanged(xs, k), unchanged(ys, k)); h(k) }⟩,
+        }
+    }
+
+    // Include size at every prefix. Each returned list contains one answer
+    // per operation, in order, and a final size even for the empty program.
+    fn Trace → Sort { List<ℕ × Reply> × ℕ }
+
+    fn run(actions: List<Action>) → Rows → Trace {
+        match actions {
+            [] => λ rows => ([], size(rows)),
+            [a, ..t] with (rest) => λ rows => {
+                let result := execute(a, rows);
+                let more := rest(result.snd);
+                ([(size(rows), result.fst), ..more.fst], more.snd)
+            },
+        }
+    }
+
+    theorem preserves(actions: List<Action>): ∀ xs, ys: Rows, SameValues(xs, ys) → run(actions, xs) = run(actions, ys) {
+        match actions {
+            [] => λ xs ys h => { rw(run, equal_size(xs, ys, h)); Refl() },
+            [a, ..t] with (ih) => λ xs ys h => {
+                have agree := advance(a, xs, ys, h);
+                have later := ih(execute(a, xs).snd, execute(a, ys).snd, agree.right);
+                by rw(run, agree.left, later, equal_size(xs, ys, h))
+            },
+        }
+    }
+
+    fn indistinguishable(xs, ys: Rows) → Sort {
+        ∀ actions: List<Action>, run(actions, xs) = run(actions, ys)
+    }
+
+    theorem all_tests(xs, ys: Rows): indistinguishable(xs, ys) ↔ sort(xs) = sort(ys) {
+        ⟨
+            λ h => complete(xs, ys).mpr(λ n => {
+                have trace := h([DoGetAll(n)]);
+                have head := cons_inj(cong_fn(λ p => p.fst, trace)).fst;
+                have eq: Values(get_all(xs, n)) = Values(get_all(ys, n)) := cong_fn(λ p => p.snd, head);
+                by ground
+            }),
+            λ h tests => preserves(tests, xs, ys, complete(xs, ys).mp(h)),
+        ⟩
+    }
+}

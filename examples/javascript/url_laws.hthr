@@ -1,0 +1,229 @@
+import self::url_sort_laws;
+
+namespace SearchParams {
+    theorem count(xs: Rows): size(xs) = size(sort(xs)) {
+        Perm::len(xs, sort(xs), satisfies(xs).left)
+    }
+
+    theorem equal_size(xs, ys: Rows, h: SameValues(xs, ys)): size(xs) = size(ys) {
+        rw(count(xs), count(ys), complete(xs, ys).mpr(h));
+        Refl()
+    }
+
+    theorem cons(r: Row, t: Rows, n: WebIDL::USVString):
+        get_all([r, ..t], n) = if has_name(n, r) { [r.value, ..get_all(t, n)] } else { get_all(t, n) }
+    {
+        if yes: has_name(n, r) { rw(get_all, List::filter, yes); Refl() } else { rw(get_all, List::filter, yes); Refl() }
+    }
+
+    theorem first_value(xs: Rows, n: WebIDL::USVString): get(xs, n) = get_all(xs, n).head() {
+        match xs {
+            [] => Refl(),
+            [r, ..t] with (ih) => {
+                if yes: has_name(n, r) { rw(get, List::find, cons, yes); Refl() } else { rw(get, List::find, cons, yes); ih }
+            },
+        }
+    }
+
+    fn includes(v: Option<WebIDL::USVString>, values: List<WebIDL::USVString>) → Bool {
+        match v {
+            None => values.any(λ _ => true),
+            Some(value) => values.any(λ x => x == value),
+        }
+    }
+
+    fn accepts(v: Option<WebIDL::USVString>, x: WebIDL::USVString) → Bool {
+        match v {
+            None => true,
+            Some(y) => x == y,
+        }
+    }
+
+    fn chosen(n: WebIDL::USVString, v: Option<WebIDL::USVString>, r: Row) → Bool {
+        match v {
+            None => has_name(n, r),
+            Some(y) => has_pair(n, y, r),
+        }
+    }
+
+    theorem decision(
+        n: WebIDL::USVString, v: Option<WebIDL::USVString>, r: Row,
+    ): chosen(n, v, r) = (has_name(n, r) && accepts(v, r.value)) {
+        match v {
+            None => if h: has_name(n, r) { rw(chosen, h); Refl() } else { rw(chosen, h); Refl() },
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem has_step(
+        r: Row, t: Rows, n: WebIDL::USVString, v: Option<WebIDL::USVString>,
+    ): has([r, ..t], n, v) = (chosen(n, v, r) || has(t, n, v)) {
+        match v {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem delete_step(r: Row, t: Rows, n: WebIDL::USVString, v: Option<WebIDL::USVString>):
+        delete([r, ..t], n, v) =
+        if ! chosen(n, v, r) { [r, ..delete(t, n, v)] } else { delete(t, n, v) }
+    {
+        match v {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem includes_step(
+        x: WebIDL::USVString, xs: List<WebIDL::USVString>, v: Option<WebIDL::USVString>,
+    ): includes(v, [x, ..xs]) = (accepts(v, x) || includes(v, xs)) {
+        match v {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem found(
+        xs: Rows, n: WebIDL::USVString, v: Option<WebIDL::USVString>,
+    ): has(xs, n, v) = includes(v, get_all(xs, n)) {
+        match xs {
+            [] => match v {
+                None => Refl(),
+                Some(_) => Refl(),
+            },
+            [r, ..t] with (ih) => {
+                rw(has_step, decision, ih, cons);
+                if h: has_name(n, r) { rw(includes_step); Refl() } else { Refl() }
+            },
+        }
+    }
+
+    theorem appended(xs: Rows, n, v, k: WebIDL::USVString):
+        get_all(append(xs, n, v), k) = get_all(xs, k) ++ get_all([Row::mk(n, v)], k)
+    {
+        rw(append, get_all, filter_append, map_append);
+        Refl()
+    }
+
+    fn without(v: Option<WebIDL::USVString>, vs: List<WebIDL::USVString>) → List<WebIDL::USVString> {
+        match v {
+            None => [],
+            Some(value) => vs.filter(λ x => ! (x == value)),
+        }
+    }
+
+    theorem without_step(x: WebIDL::USVString, xs: List<WebIDL::USVString>, v: Option<WebIDL::USVString>):
+        without(v, [x, ..xs]) =
+        if ! accepts(v, x) { [x, ..without(v, xs)] } else { without(v, xs) }
+    {
+        match v {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem removed(
+        xs: Rows, n: WebIDL::USVString, v: Option<WebIDL::USVString>,
+    ): get_all(delete(xs, n, v), n) = without(v, get_all(xs, n)) {
+        match xs {
+            [] => match v {
+                None => Refl(),
+                Some(_) => Refl(),
+            },
+            [r, ..t] with (ih) => {
+                rw(delete_step, decision, cons(r, t, n));
+                if h: has_name(n, r) {
+                    rw(without_step);
+                    if ok: accepts(v, r.value) { ih } else { rw(cons, h, ih); Refl() }
+                } else {
+                    rw(cons, h);
+                    ih
+                }
+            },
+        }
+    }
+
+    theorem exclusive(n, k: WebIDL::USVString, r: Row, diff: ¬(n = k)): ¬(has_name(n, r) ∧ has_name(k, r)) {
+        λ both => diff(matches(n, r).mp(both.left).symm.trans(matches(k, r).mp(both.right)))
+    }
+
+    theorem other_delete(
+        xs: Rows, n: WebIDL::USVString, v: Option<WebIDL::USVString>, k: WebIDL::USVString,
+        diff: ¬(n = k),
+    ): get_all(delete(xs, n, v), k) = get_all(xs, k) {
+        match xs {
+            [] => match v {
+                None => Refl(),
+                Some(_) => Refl(),
+            },
+            [r, ..t] with (ih) => {
+                rw(delete_step, cons(r, t, k));
+                if yes: chosen(n, v, r) {
+                    have n_hit: has_name(n, r) := { rw(decision) in yes; by ground };
+                    have no: ¬has_name(k, r) := λ h => exclusive(n, k, r, diff, ⟨n_hit, h⟩);
+                    rw(Bool::eq_false_of_not_true(no));
+                    ih
+                } else {
+                    rw(cons, ih);
+                    Refl()
+                }
+            },
+        }
+    }
+
+    theorem replaced(xs: Rows, n, v: WebIDL::USVString): get_all(set(xs, n, v), n) = [v] {
+        have hit := matches(n, Row::mk(n, v)).mpr(Refl());
+        match xs {
+            [] => { rw(set, cons, hit); Refl() },
+            [r, ..t] with (ih) => {
+                if found: has_name(n, r) { rw(cons, hit, removed); Refl() } else { rw(cons, found); ih }
+            },
+        }
+    }
+
+    theorem other_set(
+        xs: Rows, n, v, k: WebIDL::USVString,
+        diff: ¬(n = k),
+    ): get_all(set(xs, n, v), k) = get_all(xs, k) {
+        have miss: ¬has_name(k, Row::mk(n, v)) := λ h => diff(matches(k, Row::mk(n, v)).mp(h));
+        match xs {
+            [] => { rw(set, cons, Bool::eq_false_of_not_true(miss)); Refl() },
+            [r, ..t] with (ih) => {
+                if found: has_name(n, r) {
+                    have other := other_delete(t, n, None, k, diff);
+                    have no: ¬has_name(k, r) := λ h => exclusive(n, k, r, diff, ⟨found, h⟩);
+                    rw(cons(Row::mk(n, v), delete(t, n, None), k), cons(r, t, k),
+                        Bool::eq_false_of_not_true(miss), Bool::eq_false_of_not_true(no));
+                    other
+                } else {
+                    rw(cons, cons(r, t, k), ih);
+                    Refl()
+                }
+            },
+        }
+    }
+
+    theorem set_same(
+        xs, ys: Rows, n, v: WebIDL::USVString,
+        h: SameValues(xs, ys),
+    ): SameValues(set(xs, n, v), set(ys, n, v)) {
+        λ k => if eq: n = k {
+            by rw(eq, replaced(xs, k, v), replaced(ys, k, v))
+        } else {
+            rw(other_set(xs, n, v, k, eq), other_set(ys, n, v, k, eq));
+            h(k)
+        }
+    }
+
+    theorem delete_same(
+        xs, ys: Rows, n: WebIDL::USVString, v: Option<WebIDL::USVString>,
+        h: SameValues(xs, ys),
+    ): SameValues(delete(xs, n, v), delete(ys, n, v)) {
+        λ k => if eq: n = k {
+            by rw(eq, removed(xs, k, v), removed(ys, k, v), h(k))
+        } else {
+            rw(other_delete(xs, n, v, k, eq), other_delete(ys, n, v, k, eq));
+            h(k)
+        }
+    }
+}

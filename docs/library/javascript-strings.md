@@ -14,7 +14,8 @@ p.getAll("\uFFFD");                 // ["first", "second"]
 takes names of type `USVString`. The first key contains a lone leading
 surrogate. Conversion replaces it with U+FFFD, which is already the only
 character in the second key. The proof here covers the conversion of the
-keys. It requires no assumptions about parsing URLs.
+keys. The [URLSearchParams example](javascript-url.md) proves the
+observation through the generated methods themselves.
 
 ## How many keys collapse to this one?
 

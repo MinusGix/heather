@@ -1,0 +1,204 @@
+{
+  "url": {
+    "source": "https://github.com/whatwg/url/blob/a08ef586d5425254f5555838ab91ef80445b5843/url.bs",
+    "sha256": "9fc1b9a9856e604f4c0ed0c8dba47b7fa3f475ff7f7833c9e8bd1a4664f6d823",
+    "facts": {
+      "interface": [
+        4025,
+        4042
+      ],
+      "slots": [
+        4079,
+        4086
+      ],
+      "update": [
+        4122,
+        4128
+      ],
+      "pairs": [
+        4262,
+        4263
+      ],
+      "initial": [
+        "empty",
+        "null"
+      ],
+      "detachedUpdate": "return",
+      "iterable": [
+        "name",
+        "value"
+      ],
+      "argumentType": "USVString",
+      "rules": {
+        "size": {
+          "lines": [
+            4153,
+            4155
+          ],
+          "result": "unsigned long",
+          "params": [],
+          "steps": [
+            "length"
+          ]
+        },
+        "append": {
+          "lines": [
+            4158,
+            4167
+          ],
+          "result": "undefined",
+          "params": [
+            "name",
+            "value"
+          ],
+          "steps": [
+            "append name value",
+            "update"
+          ]
+        },
+        "delete": {
+          "lines": [
+            4170,
+            4183
+          ],
+          "result": "undefined",
+          "params": [
+            "name",
+            "optional value"
+          ],
+          "steps": [
+            "given: remove all by name value",
+            "else: remove all by name",
+            "update"
+          ]
+        },
+        "get": {
+          "lines": [
+            4186,
+            4189
+          ],
+          "result": "USVString?",
+          "params": [
+            "name"
+          ],
+          "steps": [
+            "first value by name or null"
+          ]
+        },
+        "getAll": {
+          "lines": [
+            4192,
+            4195
+          ],
+          "result": "sequence<USVString>",
+          "params": [
+            "name"
+          ],
+          "steps": [
+            "all values by name in order"
+          ]
+        },
+        "has": {
+          "lines": [
+            4198,
+            4210
+          ],
+          "result": "boolean",
+          "params": [
+            "name",
+            "optional value"
+          ],
+          "steps": [
+            "given: exists by name value",
+            "missing: exists by name",
+            "false"
+          ]
+        },
+        "set": {
+          "lines": [
+            4213,
+            4226
+          ],
+          "result": "undefined",
+          "params": [
+            "name",
+            "value"
+          ],
+          "steps": [
+            "replace first by name and remove rest",
+            "else: append name value",
+            "update"
+          ]
+        },
+        "sort": {
+          "lines": [
+            4249,
+            4258
+          ],
+          "result": "undefined",
+          "params": [],
+          "steps": [
+            "ascending by name code units",
+            "update"
+          ]
+        }
+      }
+    }
+  },
+  "infra": {
+    "source": "https://github.com/whatwg/infra/blob/c2d734035beca82816ad108e94051b6b2047c539/infra.bs",
+    "sha256": "0499ed047fd209471b6f0f703bb693f4295ca7871a31591352297b4f87eda351",
+    "facts": {
+      "prefix": [
+        1253,
+        1278
+      ],
+      "less": [
+        1335,
+        1351
+      ],
+      "sort": [
+        1927,
+        1932
+      ],
+      "compare": [
+        "proper prefix",
+        "first unequal unit"
+      ],
+      "requires": [
+        "permutation",
+        "nondecreasing",
+        "stable ties"
+      ]
+    }
+  },
+  "webidl": {
+    "source": "https://github.com/whatwg/webidl/blob/fac975b6f6c86c94723696d68ab12e367d42091b/index.bs",
+    "sha256": "8674b86b9f0e04b8c374f9cba9cc7f109b1580aa82ef9cab6fbb634778ecb812",
+    "facts": {
+      "size": [
+        5945,
+        5949
+      ],
+      "unsignedBits": 32,
+      "effective": [
+        3220,
+        3257
+      ],
+      "resolution": [
+        11559,
+        11813
+      ],
+      "arity": [
+        "all trailing optional prefixes",
+        "clip to maximum",
+        "TypeError if no entry"
+      ],
+      "convert": [
+        "left to right",
+        "optional undefined is missing",
+        "omit trailing optional"
+      ]
+    }
+  }
+}

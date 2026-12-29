@@ -1,0 +1,50 @@
+// Compare Infra's UTF-16 sort keys with the ECMAScript String comparison.
+import self::string_order;
+import self::web_string_laws;
+import std::order::orders;
+import std::order::sorted;
+import std::data::list::flatten;
+
+namespace Infra {
+    fn codes(xs: List<CodeUnit>) → List<ℕ> { xs.map(λ u => u.value) }
+
+    fn key(x: WebIDL::USVString) → List<ℕ> { codes(WebIDL::to_js(x).value) }
+
+    theorem lex(xs: List<CodeUnit>): ∀ ys: List<CodeUnit>, codes(xs) < codes(ys) ↔ JSString::units_less(xs, ys) {
+        match xs {
+            [] => λ ys => match ys {
+                [] => ⟨λ h => match h {}, λ h => false_elim(impossible_ft(h))⟩,
+                [_, .._] => ⟨λ _ => Refl(), λ _ => Triv⟩,
+            },
+            [a, ..l] with (ih) => λ ys => match ys {
+                [] => ⟨λ h => match h {}, λ h => false_elim(impossible_ft(h))⟩,
+                [b, ..r] => ⟨
+                    λ h => match h {
+                        Inl(lt) => JSString::before(a, b, l, r, lt),
+                        Inr(⟨e, rest⟩) => { rw(finite_repr(2 ^ 16).inj(a, b, e), JSString::skip); ih(r).mp(rest) },
+                    },
+                    λ h => match lt_trichotomy(a.value, b.value) {
+                        Inl(lt) => Inl(lt),
+                        Inr(Inl(e)) => {
+                            rw(finite_repr(2 ^ 16).inj(a, b, e), JSString::skip) in h;
+                            Inr(⟨e, ih(r).mpr(h)⟩)
+                        },
+                        Inr(Inr(gt)) => false_elim(impossible_ft(JSString::after(a, b, l, r, gt).symm.trans(h))),
+                    },
+                ⟩,
+            },
+        }
+    }
+
+    theorem comparison(x, y: WebIDL::USVString): key(x) < key(y) ↔ WebIDL::to_js(x).less_than(WebIDL::to_js(y)) {
+        lex(WebIDL::to_js(x).value, WebIDL::to_js(y).value)
+    }
+
+    theorem key_inj(x, y: WebIDL::USVString, h: key(x) = key(y)): x = y {
+        have e: WebIDL::to_js(x).value = WebIDL::to_js(y).value := @List::map_injective(
+            CodeUnit, ℕ, λ u => u.value, finite_repr(2 ^ 16).inj, WebIDL::to_js(x).value, WebIDL::to_js(y).value, h,
+        );
+        have same: WebIDL::to_js(x) = WebIDL::to_js(y) := project_inj(_, _, _, e);
+        by rw(-WebIDL::section(x), -WebIDL::section(y), same)
+    }
+}

@@ -1,0 +1,141 @@
+// No purity assumptions about either argument. In particular, t and u
+// may hold completely different parameter lists from the initial s.
+import self::url_context;
+import self::replacement;
+
+namespace SearchParams {
+    theorem short<S>(vm: Calls<Store<S>>, symbol: ℕ, digits: DecimalFormat, name: Value, s: Store<S>):
+        dispatch(vm, symbol, digits, Set, [name]).run(s) = vm.ops.error<Store<S>, Reply>(TypeError).run(s)
+    {
+        Refl()
+    }
+
+    theorem after<S>(
+        vm: Calls<Store<S>>, symbol: ℕ, digits: DecimalFormat, a, b: Value, extra: List<Value>, s, t, u: Store<S>,
+        n, v: WebIDL::USVString,
+        first: WebIDL::usv_string(vm, symbol, digits, a).run(s) = (Ok(n), t),
+        second: WebIDL::usv_string(vm, symbol, digits, b).run(t) = (Ok(v), u),
+    ):
+        dispatch(vm, symbol, digits, Append, [a, b, ..extra]).run(s) =
+        (Ok(Done), u with { rows = append(u.rows, n, v) })
+    {
+        have bound: prepare(vm, symbol, digits, Append, [a, b, ..extra]).run(s) = (Ok(DoAppend(n, v)), u) := {
+            have ready: WebIDL::usv_string(vm, symbol, digits, b).bind(λ w => Eval::pure(DoAppend(n, w))).run(t)
+                = (Ok(DoAppend(n, v)), u) := { rw(Eval::bind, second); Refl() };
+            rw(prepare, Eval::bind, first);
+            ready
+        };
+        rw(dispatch, Eval::bind, bound);
+        Refl()
+    }
+
+    theorem abrupt<S>(
+        vm: Calls<Store<S>>, symbol: ℕ, digits: DecimalFormat, a, b, error: Value, extra: List<Value>,
+        s, t, u: Store<S>, n: WebIDL::USVString,
+        first: WebIDL::usv_string(vm, symbol, digits, a).run(s) = (Ok(n), t),
+        second: WebIDL::usv_string(vm, symbol, digits, b).run(t) = (Err(error), u),
+    ): dispatch(vm, symbol, digits, Set, [a, b, ..extra]).run(s) = (Err(error), u) {
+        have failed: prepare(vm, symbol, digits, Set, [a, b, ..extra]).run(s) = (Err(error), u) := {
+            have stopped: WebIDL::usv_string(vm, symbol, digits, b).bind(λ w => Eval::pure(DoSet(n, w))).run(t)
+                = (Err(error), u) := { rw(Eval::bind, second); Refl() };
+            rw(prepare, Eval::bind, first);
+            stopped
+        };
+        rw(dispatch, Eval::bind, failed);
+        Refl()
+    }
+
+    theorem omitted<S>(
+        vm: Calls<Store<S>>, symbol: ℕ, digits: DecimalFormat, a: Value, extra: List<Value>, s: Store<S>,
+    ):
+        dispatch(vm, symbol, digits, Delete, [a, Undefined, ..extra]).run(s) =
+        dispatch(vm, symbol, digits, Delete, [a]).run(s)
+    {
+        Refl()
+    }
+
+    theorem required<S>(vm: Calls<Store<S>>, symbol: ℕ, digits: DecimalFormat, a: Value, s: Store<S>):
+        dispatch(vm, symbol, digits, Set, [a, Undefined]).run(s) =
+        dispatch(vm, symbol, digits, Set, [a, Str(JSString::ascii("undefined"))]).run(s)
+    {
+        Refl()
+    }
+
+    theorem noticed(xs: Rows, n, v, k: WebIDL::USVString):
+        get_all(append(xs, n, v), k) = get_all(xs, k) ++ [v] ↔ n = k
+    {
+        rw(appended, cons);
+        if same: has_name(k, Row::mk(n, v)) {
+            ⟨λ _ => matches(k, Row::mk(n, v)).mp(same), λ _ => Refl()⟩
+        } else {
+            ⟨
+                λ e => {
+                    have len := cong_fn(λ us => us.len(), e);
+                    rw(len_append, len_append) in len;
+                    false_elim(by omega)
+                },
+                λ eq => false_elim(impossible_ft(same.symm.trans(matches(k, Row::mk(n, v)).mpr(eq)))),
+            ⟩
+        }
+    }
+
+    fn query<S>(
+        vm: Calls<Store<S>>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        name, value, probe: JSString,
+    ) → Eval<Store<S>, Reply> {
+        let _ <- dispatch(vm, symbol, digits, Append, [Str(name), Str(value)]);
+        dispatch(vm, symbol, digits, GetAll, [Str(probe)])
+    }
+
+    theorem outcome<S>(
+        vm: Calls<Store<S>>, symbol: ℕ, digits: DecimalFormat, name, value, probe: JSString, s: Store<S>,
+    ):
+        query(vm, symbol, digits, name, value, probe).run(s).fst =
+        Ok(Values(get_all(append(s.rows, WebIDL::scalar_string(name), WebIDL::scalar_string(value)),
+            WebIDL::scalar_string(probe))))
+    {
+        Refl()
+    }
+
+    theorem replies(xs, ys: List<WebIDL::USVString>): Ok<Reply, Value>(Values(xs)) = Ok(Values(ys)) ↔ xs = ys {
+        by ground
+    }
+
+    // The query sees the newly appended value exactly when repair
+    // identifies the two names, even when earlier matches exist.
+    theorem collision<S>(
+        vm: Calls<Store<S>>, symbol: ℕ, digits: DecimalFormat, name, value, probe: JSString, s: Store<S>,
+    ):
+        query(vm, symbol, digits, name, value, probe).run(s).fst =
+        Ok(Values(get_all(s.rows, WebIDL::scalar_string(probe)) ++ [WebIDL::scalar_string(value)]))
+            ↔ UTF16::clean(name) = UTF16::clean(probe)
+    {
+        have obs := replies(
+            get_all(append(s.rows, WebIDL::scalar_string(name), WebIDL::scalar_string(value)),
+                WebIDL::scalar_string(probe)),
+            get_all(s.rows, WebIDL::scalar_string(probe)) ++ [WebIDL::scalar_string(value)],
+        );
+        have change := noticed(s.rows, WebIDL::scalar_string(name), WebIDL::scalar_string(value),
+            WebIDL::scalar_string(probe));
+        have names := WebIDL::same(name, probe);
+        have result := outcome(vm, symbol, digits, name, value, probe, s);
+        ⟨λ e => names.mp(change.mp(obs.mp(result.symm.trans(e)))),
+            λ h => result.trans(obs.mpr(change.mpr(names.mpr(h))))⟩
+    }
+
+    theorem replacement_keys<S>(
+        vm: Calls<Store<S>>, symbol: ℕ, digits: DecimalFormat, name, value: JSString, s: Store<S>,
+    ):
+        query(vm, symbol, digits, name, value, Replacement::single(UTF16::substitute)).run(s).fst =
+        Ok(Values(get_all(s.rows, Replacement::result) ++ [WebIDL::scalar_string(value)]))
+            ↔ ∃ i: Fin(2049), Replacement::input(i) = name
+    {
+        let probe := Replacement::single(UTF16::substitute);
+        have iff := collision(vm, symbol, digits, name, value, probe, s);
+        have convert := WebIDL::same(name, probe);
+        have all := Replacement::exhaustive(name);
+        ⟨λ e => all.mp(convert.mpr(iff.mp(e))), λ h => iff.mpr(convert.mp(all.mpr(h)))⟩
+    }
+}

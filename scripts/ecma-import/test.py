@@ -43,6 +43,8 @@ import web_probes
 import web_source
 import web_strings
 import usv_reader
+import url_methods
+import url_reader
 from assignment_probes import ASSIGNMENTS, Case, cases, observation
 from probe_results import classify
 from shell_tests import LOGICAL, WITH, includes, inputs, modes, test_source
@@ -1090,6 +1092,63 @@ def invoke(name, *args):
 
 def marked(check, expr):
     return {"ReturnIfAbruptExpression": {"check": check, "expr": expr}}
+
+
+class URLMethods(unittest.TestCase):
+    def test_pinned_list_operations_and_bindings(self):
+        text = url_methods.snapshot()
+        verify(url_methods.generate(text))
+        rules = url_methods.rules(text)
+        self.assertEqual(len(rules), 8)
+        self.assertEqual(rules["set"]["params"], ["name", "value"])
+        self.assertEqual(rules["delete"]["params"], ["name", "optional value"])
+        self.assertEqual(sum(rule["steps"][-1] == "update" for rule in rules.values()), 4)
+        with self.assertRaisesRegex(ValueError, "unmodified"):
+            url_reader.extract({"url": b""})
+        for name, rule in rules.items():
+            for step in range(len(rule["steps"])):
+                source = json.loads(text)
+                del source["url"]["facts"]["rules"][name]["steps"][step]
+                with self.subTest(name=name, step=step), self.assertRaises(ValueError):
+                    url_methods.generate(json.dumps(source))
+
+    def test_branches_and_argument_types_are_not_interchangeable(self):
+        for spec, path, wrong in [
+                ("url", ("initial",), ["empty", "attached"]),
+                ("url", ("detachedUpdate",), "serialize"),
+                ("url", ("iterable",), ["value", "name"]),
+                ("url", ("argumentType",), "DOMString"),
+                ("url", ("rules", "set", "params"), ["value", "name"]),
+                ("url", ("rules", "has", "params"), ["name", "value"]),
+                ("url", ("rules", "getAll", "result"), "USVString?"),
+                ("webidl", ("arity",), ["truncate"]),
+                ("webidl", ("convert",), ["right to left"]),
+                ("webidl", ("unsignedBits",), 16),
+                ("infra", ("compare",), ["code points"]),
+                ("infra", ("requires",), ["permutation", "nondecreasing"])]:
+            data = json.loads(url_methods.snapshot())
+            record = data[spec]["facts"]
+            for key in path[:-1]:
+                record = record[key]
+            record[path[-1]] = wrong
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                url_methods.generate(json.dumps(data))
+
+    def test_source_steps_and_nesting(self):
+        source = ("<p>The <dfn method for=URLSearchParams><code>append(name, value)</code></dfn> "
+                  "method steps are:\n<ol><li>Append (name, value) to this's list.\n<li>Update this.</ol></div>")
+        args = ["name", "value"]
+        self.assertEqual(url_reader.algorithm(source, "append", args), ([1, 3], ["append name value", "update"]))
+        for bad in [source.replace("Append (name, value)", "Append (value, name)"),
+                    source.replace("Update", "Update and clear"), source + source,
+                    source.replace("append(name, value)", "append(value, name)")]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                url_reader.algorithm(bad, "append", args)
+        text = "    1.  If unreachable:\n        1.  Return.\n    1.  Done.</div>"
+        for indent, expected in [("        ", ["If unreachable:", "Done."]),
+                                 ("    ", ["If unreachable:", "Return.", "Done."])]:
+            _, steps = url_reader.numbered(text.replace("        ", indent), "    1.  If", "</div>")
+            self.assertEqual(list(url_reader.reached(steps, {"If unreachable:"})), expected)
 
 
 class Unicode(unittest.TestCase):
@@ -2414,6 +2473,25 @@ class Check(unittest.TestCase):
              TARGET / "k1-cache", "--root", self.directory, self.directory / file], cwd=ROOT, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
+
+    def test_query_errors_are_well_typed_but_break_the_proofs(self):
+        for file, old, wrong, law in [
+                (url_methods.OUTPUT, "delete(t, name, None)", "t", "url_laws.hthr"),
+                (url_methods.OUTPUT, "rows.sort_by(key)", "rows.rev().sort_by(key)", "url_sort_laws.hthr"),
+                (url_methods.CALLS, "            Some(Undefined) => Eval::pure(None),\n", "", "url_arguments.hthr")]:
+            with self.subTest(file=file, law=law):
+                path = self.directory / file.name
+                source = file.read_text()
+                self.assertEqual(source.count(old), 1)
+                path.write_text(source.replace(old, wrong))
+                valid = self.check(path.name)
+                self.assertEqual(valid.returncode, 0, valid.stdout)
+                failed = self.check(law)
+                self.assertNotEqual(failed.returncode, 0, failed.stdout)
+                self.assertIn(law + ":", failed.stdout)
+                path.write_text(source)
+        restored = self.check("url_arguments.hthr")
+        self.assertEqual(restored.returncode, 0, restored.stdout)
 
     def test_wrong_replacement_preserves_length_but_breaks_infra(self):
         # Still a well-typed and length-preserving repair to a scalar value.

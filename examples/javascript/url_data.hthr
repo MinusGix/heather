@@ -1,0 +1,26 @@
+// Typed inputs are reachable USVStrings. A query here has no associated URL.
+import self::url_order;
+import self::stable_sort;
+
+namespace SearchParams {
+    struct Row {
+        name: WebIDL::USVString,
+        value: WebIDL::USVString,
+    }
+
+    generate decidable_eq(Row);
+
+    fn Rows → Sort { List<Row> }
+
+    fn has_name(name: WebIDL::USVString, row: Row) → Bool { row.name == name }
+
+    fn has_pair(name, value: WebIDL::USVString, row: Row) → Bool { has_name(name, row) && row.value == value }
+
+    fn key(row: Row) → List<ℕ> { Infra::key(row.name) }
+
+    theorem same<A: DecEq>(x, y: A): (x == y: Bool) ↔ x = y {
+        reflects_true_iff(_, A.eq_reflects(x, y))
+    }
+
+    theorem matches(name: WebIDL::USVString, row: Row): has_name(name, row) ↔ row.name = name { same(row.name, name) }
+}
