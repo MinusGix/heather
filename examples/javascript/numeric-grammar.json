@@ -256,5 +256,98 @@
     "17152": "The MV of <emu-grammar>OctalDigits :: OctalDigits NumericLiteralSeparator OctalDigit</emu-grammar> is (the MV of |OctalDigits| × 8) plus the MV of |OctalDigit|.",
     "17167": "The MV of <emu-grammar>HexDigits :: HexDigits HexDigit</emu-grammar> is (the MV of |HexDigits| × 16) plus the MV of |HexDigit|.",
     "17170": "The MV of <emu-grammar>HexDigits :: HexDigits NumericLiteralSeparator HexDigit</emu-grammar> is (the MV of |HexDigits| × 16) plus the MV of |HexDigit|."
+  },
+  "semantics": {
+    "MV": {
+      "5602": "The MV of <emu-grammar>StringIntegerLiteral ::: StrWhiteSpace?</emu-grammar> is 0.",
+      "5605": "The MV of <emu-grammar>StringIntegerLiteral ::: StrWhiteSpace? StrIntegerLiteral StrWhiteSpace?</emu-grammar> is the MV of |StrIntegerLiteral|.",
+      "17089": "The MV of <emu-grammar>ExponentPart :: ExponentIndicator SignedInteger</emu-grammar> is the MV of |SignedInteger|.",
+      "17092": "The MV of <emu-grammar>SignedInteger :: `-` DecimalDigits</emu-grammar> is the negative of the MV of |DecimalDigits|."
+    },
+    "StringNumericValue": [
+      {
+        "target": "StringNumericLiteral ::: StrWhiteSpace?",
+        "line": 5200,
+        "steps": [
+          "1. Return *+0*<sub>𝔽</sub>."
+        ]
+      },
+      {
+        "target": "StringNumericLiteral ::: StrWhiteSpace? StrNumericLiteral StrWhiteSpace?",
+        "line": 5204,
+        "steps": [
+          "1. Return the StringNumericValue of |StrNumericLiteral|."
+        ]
+      },
+      {
+        "target": "StrNumericLiteral ::: NonDecimalIntegerLiteral",
+        "line": 5208,
+        "steps": [
+          "1. Return 𝔽(MV of |NonDecimalIntegerLiteral|)."
+        ]
+      },
+      {
+        "target": "StrDecimalLiteral ::: `-` StrUnsignedDecimalLiteral",
+        "line": 5212,
+        "steps": [
+          "1. Let _a_ be the StringNumericValue of |StrUnsignedDecimalLiteral|.",
+          "1. If _a_ is *+0*<sub>𝔽</sub>, return *-0*<sub>𝔽</sub>.",
+          "1. Return -_a_."
+        ]
+      },
+      {
+        "target": "StrUnsignedDecimalLiteral ::: `Infinity`",
+        "line": 5218,
+        "steps": [
+          "1. Return *+∞*<sub>𝔽</sub>."
+        ]
+      },
+      {
+        "target": "StrUnsignedDecimalLiteral ::: DecimalDigits `.` DecimalDigits? ExponentPart?",
+        "line": 5222,
+        "steps": [
+          "1. Let _a_ be the MV of the first |DecimalDigits|.",
+          "1. If the second |DecimalDigits| is present, then",
+          "  1. Let _b_ be the MV of the second |DecimalDigits|.",
+          "  1. Let _n_ be the number of code points in the second |DecimalDigits|.",
+          "1. Else,",
+          "  1. Let _b_ be 0.",
+          "  1. Let _n_ be 0.",
+          "1. If |ExponentPart| is present, let _e_ be the MV of |ExponentPart|; else let _e_ be 0.",
+          "1. Return RoundMVResult((_a_ + (_b_ × 10<sup>-_n_</sup>)) × 10<sup>_e_</sup>)."
+        ]
+      },
+      {
+        "target": "StrUnsignedDecimalLiteral ::: `.` DecimalDigits ExponentPart?",
+        "line": 5234,
+        "steps": [
+          "1. Let _b_ be the MV of |DecimalDigits|.",
+          "1. If |ExponentPart| is present, let _e_ be the MV of |ExponentPart|; else let _e_ be 0.",
+          "1. Let _n_ be the number of code points in |DecimalDigits|.",
+          "1. Return RoundMVResult(_b_ × 10<sup>_e_ - _n_</sup>)."
+        ]
+      },
+      {
+        "target": "StrUnsignedDecimalLiteral ::: DecimalDigits ExponentPart?",
+        "line": 5241,
+        "steps": [
+          "1. Let _a_ be the MV of |DecimalDigits|.",
+          "1. If |ExponentPart| is present, let _e_ be the MV of |ExponentPart|; else let _e_ be 0.",
+          "1. Return RoundMVResult(_a_ × 10<sup>_e_</sup>)."
+        ]
+      }
+    ],
+    "RoundMVResult": {
+      "line": 5249,
+      "header": "RoundMVResult ( _n_: a mathematical value, ): a Number",
+      "description": "It converts _n_ to a Number in an implementation-defined manner. For the purposes of this abstract operation, a digit is significant if it is not zero or there is a non-zero digit to its left and there is a non-zero digit to its right. For the purposes of this abstract operation, \"the mathematical value denoted by\" a representation of a mathematical value is the inverse of \"the decimal representation of\" a mathematical value.",
+      "steps": [
+        "1. If the decimal representation of _n_ has 20 or fewer significant digits, return 𝔽(_n_).",
+        "1. Let _option1_ be the mathematical value denoted by the result of replacing each significant digit in the decimal representation of _n_ after the 20th with a 0 digit.",
+        "1. Let _option2_ be the mathematical value denoted by the result of replacing each significant digit in the decimal representation of _n_ after the 20th with a 0 digit and then incrementing it at the 20th position (with carrying as necessary).",
+        "1. Let _chosen_ be an implementation-defined choice of either _option1_ or _option2_.",
+        "1. Return 𝔽(_chosen_)."
+      ]
+    }
   }
 }

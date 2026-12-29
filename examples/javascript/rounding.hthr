@@ -1,0 +1,116 @@
+// The scanner stores the units digit first. Drop the leading zeros at
+// the end of that list, then absorb the trailing zeros into the exponent.
+import self::numeric_invariants;
+import std::float::literal;
+
+namespace NumericText {
+    fn drop_leading(ds: List<ℕ>) → List<ℕ> {
+        match ds {
+            [] => [],
+            [d, .._] with (rest) => if d == 0 && rest == [] { [] } else { [d, ..rest] },
+        }
+    }
+
+    fn drop_trailing(ds: List<ℕ>) → List<ℕ> {
+        match ds {
+            [] => [],
+            [d, ..rest] with (tail) => if d == 0 { tail } else { [d, ..rest] },
+        }
+    }
+
+    struct Coefficient {
+        digits: List<ℕ>,
+        exponent: ℤ,
+    }
+
+    fn normalize(ds: List<ℕ>, e: ℤ) → Coefficient {
+        let significant := drop_leading(ds);
+        let digits := drop_trailing(significant);
+        let omitted := significant.len() - digits.len();
+        Coefficient::mk(digits, e + OfNat(omitted))
+    }
+
+    fn decimal(c: Coefficient) → Decimal { Decimal::mk(magnitude(10, c.digits), c.exponent) }
+
+    fn discard(c: Coefficient, k: ℕ) → Decimal {
+        Decimal::mk(magnitude(10, c.digits.drop(k)), c.exponent + OfNat(k))
+    }
+
+    fn increment(d: Decimal) → Decimal { Decimal::mk(Succ(d.mant), d.exp) }
+
+    // Three binary places per decimal place give a lower bound on the power of ten.
+    theorem octal(k: ℕ): 8 ^ k <= 10 ^ k {
+        match k {
+            0 => le_refl(1),
+            Succ(n) with (ih) => mul_le_mono(8 ^ n, 10 ^ n, 8, 10, ih, by omega),
+        }
+    }
+
+    theorem power_bound(k, n: ℕ, h: n <= 3 * k): 2 ^ n <= 10 ^ k {
+        have bound := pow_le_pow_r(2, n, 3 * k, two_positive, h);
+        rw(pow_mul) in bound;
+        le_trans(2 ^ n, 8 ^ k, 10 ^ k, bound, octal(k))
+    }
+
+    theorem overflow(m, exp: ℕ, nonzero: 0 < m, large: 400 <= exp): 2 ^ 1024 <= m * 10 ^ exp {
+        have bound := power_bound(exp, 1024, by omega);
+        have enough := mul_le_mono(1, m, 2 ^ 1024, 10 ^ exp, nonzero, bound);
+        rw(mul_left_one) in enough;
+        enough
+    }
+
+    theorem underflow(m, exp: ℕ, small: 400 + m.width() <= exp): m * 2 ^ 1075 < 10 ^ exp {
+        have bound := power_bound(exp, 1075 + m.width(), by omega);
+        rw(pow_add) in bound;
+        rw(mul_comm(m, 2 ^ 1075));
+        le_trans(_, _, _, mul_lt_mono_l(2 ^ 1075, m, 2 ^ m.width(), pow_two_pos(1075), lt_pow_width(m)), bound)
+    }
+
+    // A string exponent has no fixed size. Do not allocate 10^exp to
+    // handle an input such as "1e99999999".
+    inductive Range(d: Decimal) {
+        ZeroCoefficient(z: d.mant = 0),
+        Above(span: 2 ^ 1024 <= d.mant * 10 ^ d.exp.pos_part(), whole: d.exp.neg_part() = 0),
+        Below(span: d.mant * 2 ^ 1075 < 10 ^ d.exp.neg_part(), fraction: d.exp.pos_part() = 0),
+        Round(up: d.exp.pos_part() < 400, down: d.exp.neg_part() < 400 + d.mant.width()),
+    }
+
+    fn classify(d: Decimal) → Range(d) {
+        match h: Nat::eq_bool(d.mant, 0) {
+            true => ZeroCoefficient(same_sound(d.mant, 0, h)),
+            false => match e: d.exp {
+                OfNat(n) => if large: 400 <= n {
+                    have nz := ne_of_same(d.mant, 0, h);
+                    have upper := overflow(d.mant, n, by omega, large);
+                    Above({ rw(e); upper }, { rw(e); Refl() })
+                } else {
+                    Round({ rw(e); by omega }, { rw(e); by omega })
+                },
+                NegSucc(n) => if small: 400 + d.mant.width() <= Succ(n) {
+                    have lower := underflow(d.mant, Succ(n), small);
+                    Below({ rw(e); lower }, { rw(e); Refl() })
+                } else {
+                    Round({ rw(e); by omega }, { rw(e); by omega })
+                },
+            },
+        }
+    }
+
+    fn binary(d: Decimal) → JSNumber {
+        match classify(d) {
+            ZeroCoefficient(_) => JSNumber::zero(false),
+            Above(_, _) => Inf(false, ()),
+            Below(_, _) => JSNumber::zero(false),
+            Round(_, _) => round_decimal(binary64(), NearestEven, d),
+        }
+    }
+
+    inductive Direction {
+        Truncate,
+        Increment,
+    }
+
+    // The implementation may choose separately for different mathematical
+    // values. It sees only the normalized unsigned value.
+    fn Policy → Sort { Coefficient → Direction }
+}

@@ -15,6 +15,8 @@ import nonextensible
 import numeric_automaton
 import numeric_grammar
 import numeric_probes
+import numeric_semantics
+import numeric_tree
 import private_probes
 import probe_results
 import scope_probes
@@ -1259,6 +1261,38 @@ class NumericGrammarTests(unittest.TestCase):
         row[ord("0")] = row[ord("0")][0], numeric_automaton.Move("WholeDigit", 1)
         with self.assertRaisesRegex(ValueError, "different digit actions"):
             numeric_automaton.check_quotient(states, smaller)
+
+    def test_rounding_chooses_only_at_one_consistent_digit_position(self):
+        generated = numeric_semantics.generate(self.data)
+        verify({numeric_semantics.VALUES: generated})
+        self.assertEqual(len(numeric_semantics.plans(self.data)), 17)
+        for old, new in (("20 or fewer", "19 or fewer"), ("the 20th", "the 21st"),
+                         ("with carrying", "without carrying"), ("non-zero digit to its left", "digit to its left"),
+                         ("_option1_ or _option2_", "_option2_ or _option2_")):
+            with self.subTest(change=new), self.assertRaisesRegex(ValueError, "RoundMVResult"):
+                numeric_semantics.generate(json.loads(self.raw.replace(old, new, 1)))
+        steps = self.data["semantics"]["RoundMVResult"]["steps"]
+        steps[:] = [line.replace("20 or fewer", "21 or fewer").replace("20th", "21st") for line in steps]
+        other = numeric_semantics.generate(self.data)
+        self.assertEqual(other, generated.replace("→ ℕ { 20 }", "→ ℕ { 21 }"))
+        self.assertNotEqual(other, generated)
+
+    def test_check_each_mv_and_numeric_rule(self):
+        for old, new in (("the negative of the MV", "the MV"),
+                         ("_e_ - _n_", "_e_ + _n_"), ("second |DecimalDigits|", "first |DecimalDigits|"),
+                         ("*-0*<sub>", "*+0*<sub>"), ("1. Else,", "1. Else if true,")):
+            with self.subTest(change=new), self.assertRaisesRegex(ValueError, "MV|StringNumericValue"):
+                numeric_semantics.generate(json.loads(self.raw.replace(old, new, 1)))
+        self.data["semantics"]["StringNumericValue"].pop()
+        with self.assertRaisesRegex(ValueError, "missing"):
+            numeric_semantics.generate(self.data)
+
+    def test_structured_numeric_rules_keep_sign_and_reject_unknown_prose(self):
+        value = lambda x: {"ReturnStep": {"expr": {"NumberLiteral": {"double": x}}}}
+        self.assertEqual(numeric_tree.value_steps(value(-0.0)), ["1. Return *-0*<sub>𝔽</sub>."])
+        self.assertNotEqual(numeric_tree.value_steps(value(-0.0)), numeric_tree.value_steps(value(0.0)))
+        with self.assertRaisesRegex(ValueError, "unsupported numeric step"):
+            numeric_tree.value_steps({"YetStep": {"expr": {"YetExpression": {"str": "Return 0.", "block": None}}}})
 
     def test_numeric_accepting_paths_cover_every_transition(self):
         states, spaces = numeric_grammar.compile_grammar(self.data)

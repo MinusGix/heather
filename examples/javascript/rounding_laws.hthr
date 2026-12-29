@@ -1,0 +1,352 @@
+// Decimal normalization and the interval before binary64 rounding.
+import self::rounding;
+import std::data::list::facts;
+
+namespace NumericText {
+    theorem scaled_sign(base: ℕ, valid: 1 <= base, lg, m: ℕ, e: ℤ):
+        SignIs(binary64(), round_scaled(binary64(), NearestEven, base, valid, lg, m, e), false)
+    {
+        Round::quot_at_sign(binary64(), NearestEven, false, m * Nat::pow_sq(base, e.pos_part()),
+            Nat::pow_sq(base, e.neg_part()), OfNat(0), scaled_shift(binary64(), lg, m, e))
+    }
+
+    theorem binary_sign(d: Decimal): SignIs(binary64(), binary(d), false) {
+        rw(binary);
+        match classify(d) {
+            ZeroCoefficient(_) => Refl(),
+            Above(_, _) => Refl(),
+            Below(_, _) => Refl(),
+            Round(_, _) => scaled_sign(10, ten_positive, 217706, d.mant, d.exp),
+        }
+    }
+
+    theorem leading_value(ds: List<ℕ>): magnitude(10, drop_leading(ds)) = magnitude(10, ds) {
+        match ds {
+            [] => Refl(),
+            [d, ..rest] with (ih) => {
+                rw(drop_leading, magnitude, ih.symm);
+                match d {
+                    0 => match drop_leading(rest) {
+                        _ => Refl(),
+                    },
+                    Succ(_) => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem leading_len(ds: List<ℕ>): drop_leading(ds).len() <= ds.len() {
+        match ds {
+            [] => by omega,
+            [d, ..rest] with (ih) => {
+                rw(drop_leading, len_cons);
+                match d == 0 && drop_leading(rest) == [] {
+                    true => by omega,
+                    false => { rw(len_cons); by omega },
+                }
+            },
+        }
+    }
+
+    theorem trailing_len(ds: List<ℕ>): drop_trailing(ds).len() <= ds.len() {
+        match ds {
+            [] => by omega,
+            [d, ..rest] with (ih) => {
+                rw(drop_trailing, len_cons);
+                match Nat::eq_bool(d, 0) {
+                    true => by omega,
+                    false => { rw(len_cons); by omega },
+                }
+            },
+        }
+    }
+
+    theorem trailing_value(ds: List<ℕ>):
+        magnitude(10, ds) = magnitude(10, drop_trailing(ds)) * 10 ^ (ds.len() - drop_trailing(ds).len())
+    {
+        match ds {
+            [] => Refl(),
+            [d, ..rest] with (ih) => match d {
+                0 => {
+                    have bound := trailing_len(rest);
+                    have next: [0, ..rest].len() - drop_trailing(rest).len() =
+                        Succ(rest.len() - drop_trailing(rest).len()) := { rw(len_cons); by omega };
+                    have left: magnitude(10, [0, ..rest]) = magnitude(10, rest) * 10 := add_comm(_, 0);
+                    rw(left, ih, mul_assoc, drop_trailing, next);
+                    Refl()
+                },
+                Succ(k) => {
+                    rw(drop_trailing);
+                    have same: [Succ(k), ..rest].len() - [Succ(k), ..rest].len() = 0 := by omega;
+                    rw(same, pow_zero, mul_comm, mul_left_one);
+                    Refl()
+                },
+            },
+        }
+    }
+
+    theorem balance(e: ℤ, k: ℕ):
+        k + e.pos_part() + (e + OfNat(k)).neg_part() = (e + OfNat(k)).pos_part() + e.neg_part()
+    {
+        Int::of_nat_inj(_, _, by ring(Dyadic::parts(e), Dyadic::parts(e + OfNat(k))))
+    }
+
+    theorem cross(m, p, q: ℕ): (m * 10 ^ p) * Succ((10 ^ q).pred()) = m * 10 ^ (p + q) {
+        rw(pred_recover(10 ^ q, pow_pos(10, q, ten_positive)), pow_add, mul_assoc);
+        Refl()
+    }
+
+    theorem shift_value(m: ℕ, e: ℤ, k: ℕ):
+        scaled(10, ten_positive, m * 10 ^ k, e) ≈ scaled(10, ten_positive, m, e + OfNat(k))
+    {
+        let f := e + OfNat(k);
+        have same: ((m * 10 ^ k) * 10 ^ e.pos_part()) * Succ((10 ^ f.neg_part()).pred()) =
+            (m * 10 ^ f.pos_part()) * Succ((10 ^ e.neg_part()).pred()) := {
+                rw(mul_assoc(m, 10 ^ k, 10 ^ e.pos_part()), pow_add(10, k, e.pos_part()).symm, cross, cross, balance(e, k));
+                Refl()
+            };
+        cong_fn(λ (n: ℕ) => OfNat(n), same)
+    }
+
+    theorem normalize_value(ds: List<ℕ>, e: ℤ):
+        scaled(10, ten_positive, magnitude(10, ds), e) ≈ decimal_rat(decimal(normalize(ds, e)))
+    {
+        rw(leading_value(ds).symm, trailing_value(drop_leading(ds)));
+        shift_value(_, _, _)
+    }
+
+    theorem leading_fixed(ds: List<ℕ>): drop_leading(drop_leading(ds)) = drop_leading(ds) {
+        match ds {
+            [] => Refl(),
+            [d, ..rest] with (ih) => {
+                rw(drop_leading);
+                match h: d == 0 && drop_leading(rest) == [] {
+                    true => Refl(),
+                    false => { rw(drop_leading, ih, h); Refl() },
+                }
+            },
+        }
+    }
+
+    priv theorem tail_eq(a, b: List<ℕ>, eq: [0, ..a] = [0, ..b]): a = b { by ground }
+
+    theorem trim_fixed(ds: List<ℕ>):
+        drop_leading(ds) = ds
+            → drop_leading(drop_trailing(ds)) = drop_trailing(ds)
+                ∧ drop_trailing(drop_trailing(ds)) = drop_trailing(ds)
+    {
+        match ds {
+            [] => λ _ => And::mk(Refl(), Refl()),
+            [d, ..rest] with (ih) => λ fixed => {
+                rw(drop_trailing);
+                match d {
+                    0 => {
+                        rw(drop_leading) in fixed;
+                        match h: 0 == 0 && drop_leading(rest) == [] {
+                            true => by ground,
+                            false => { rw(h) in fixed; ih(tail_eq(drop_leading(rest), rest, fixed)) },
+                        }
+                    },
+                    Succ(k) => And::mk(fixed, Refl()),
+                }
+            },
+        }
+    }
+
+    theorem idempotent(ds: List<ℕ>, e: ℤ):
+        normalize(normalize(ds, e).digits, normalize(ds, e).exponent) = normalize(ds, e)
+    {
+        let c := normalize(ds, e);
+        have both: drop_leading(c.digits) = c.digits ∧ drop_trailing(c.digits) = c.digits :=
+            trim_fixed(drop_leading(ds), leading_fixed(ds));
+        have zero: c.digits.len() - c.digits.len() = 0 := by omega;
+        have step: normalize(c.digits, c.exponent) = c := {
+            rw(normalize, both.left, both.right, zero, Int::add_zero);
+            Refl()
+        };
+        step
+    }
+
+    theorem leading_digits(ds: List<ℕ>): digits_in(10, ds) = true → digits_in(10, drop_leading(ds)) = true {
+        match ds {
+            [] => λ _ => Refl(),
+            [d, ..rest] with (ih) => λ ok => {
+                have both: Nat::le_bool(Succ(d), 10) = true ∧ digits_in(10, rest) = true := Bool::and_true_iff.mp(ok);
+                rw(drop_leading);
+                match d == 0 && drop_leading(rest) == [] {
+                    true => Refl(),
+                    false => Bool::and_true_iff.mpr(And::mk(both.left, ih(both.right))),
+                }
+            },
+        }
+    }
+
+    theorem trailing_digits(ds: List<ℕ>): digits_in(10, ds) = true → digits_in(10, drop_trailing(ds)) = true {
+        match ds {
+            [] => λ _ => Refl(),
+            [d, ..rest] with (ih) => λ ok => {
+                rw(drop_trailing);
+                match Nat::eq_bool(d, 0) {
+                    true => ih(Bool::and_true_iff.mp(ok).right),
+                    false => ok,
+                }
+            },
+        }
+    }
+
+    theorem place_value(b: ℕ, low, high: List<ℕ>):
+        magnitude(b, low ++ high) = magnitude(b, high) * (b ^ low.len()) + magnitude(b, low)
+    {
+        match low {
+            [] => { rw(len_nil, pow_zero, mul_comm, mul_left_one); add_comm(0, magnitude(b, high)) },
+            [d, ..rest] with (ih) => {
+                have value: magnitude(b, [d, ..rest] ++ high) = magnitude(b, rest ++ high) * b + d := Refl();
+                rw(value, ih, add_mul_distr, mul_assoc, add_assoc);
+                Refl()
+            },
+        }
+    }
+
+    theorem prefix_in(b: ℕ, ds: List<ℕ>): ∀ n: ℕ, digits_in(b, ds) = true → digits_in(b, ds.take(n)) = true {
+        match ds {
+            [] => λ n _ => match n {
+                _ => Refl(),
+            },
+            [d, ..rest] with (ih) => λ n ok => match n {
+                0 => Refl(),
+                Succ(k) => {
+                    have pair: Nat::le_bool(Succ(d), b) = true ∧ digits_in(b, rest) = true := Bool::and_true_iff.mp(ok);
+                    Bool::and_true_iff.mpr(And::mk(pair.left, ih(k, pair.right)))
+                },
+            },
+        }
+    }
+
+    fn low_nonzero(ds: List<ℕ>) → Sort {
+        match ds {
+            [] => Unit,
+            [d, .._] => 0 < d,
+        }
+    }
+
+    theorem first_digit(ds: List<ℕ>): low_nonzero(drop_trailing(ds)) {
+        match ds {
+            [] => (),
+            [d, .._] with (ih) => {
+                rw(drop_trailing);
+                match d {
+                    0 => ih,
+                    Succ(k) => { have pos: 0 < Succ(k) := by omega; pos },
+                }
+            },
+        }
+    }
+
+    theorem low_positive(
+        ds: List<ℕ>, k: ℕ,
+        low: low_nonzero(ds), long: 0 < k,
+        enough: k <= ds.len(),
+    ): 0 < magnitude(10, ds.take(k)) {
+        match ds {
+            [] => by omega,
+            [d, ..rest] => match k {
+                0 => by omega,
+                Succ(n) => {
+                    have pos: 0 < d := low;
+                    have result: 0 < magnitude(10, rest.take(n)) * 10 + d := by omega;
+                    result
+                },
+            },
+        }
+    }
+
+    theorem between(
+        c: Coefficient, k: ℕ,
+        long: 0 < k,
+        enough: k <= c.digits.len(),
+        valid: digits_in(10, c.digits) = true, low: low_nonzero(c.digits),
+    ): discard(c, k).mant * 10 ^ k < decimal(c).mant ∧ decimal(c).mant < increment(discard(c, k)).mant * 10 ^ k {
+        let ds := c.digits;
+        let front := ds.take(k);
+        let a := magnitude(10, ds.drop(k));
+        let b := magnitude(10, front);
+        have width: front.len() = k := len_take(ds, k, enough);
+        have parts := take_append_rest(ds, k);
+        rw(width) in parts;
+        have sum: magnitude(10, ds) = a * 10 ^ k + b := {
+            have place := place_value(10, front, ds.drop(k));
+            rw(width, parts) in place;
+            place
+        };
+        have left: 0 < b := low_positive(ds, k, low, long, enough);
+        have right: b < 10 ^ k := {
+            have bound := magnitude_bound(10, front, prefix_in(10, ds, k, valid));
+            rw(width) in bound;
+            bound
+        };
+        have small: a * 10 ^ k < magnitude(10, ds) := by omega;
+        have large: magnitude(10, ds) < 10 ^ k + a * 10 ^ k := by omega;
+        And::mk(small, large)
+    }
+
+    theorem scale_strict(a, b: ℕ, e: ℤ, lt: a < b): scaled(10, ten_positive, a, e) < scaled(10, ten_positive, b, e) {
+        let k := 10 ^ e.pos_part() * Succ((10 ^ e.neg_part()).pred());
+        have step := mul_lt_mono_l(k, a, b, mul_pos(_, _, pow_pos(10, e.pos_part(), ten_positive),
+            le_of_leb(1, _, Refl())), lt);
+        have same: ∀ n: ℕ, k * n = n * 10 ^ e.pos_part() * Succ((10 ^ e.neg_part()).pred()) := λ n => {
+            rw(mul_comm(k, n), mul_assoc);
+            Refl()
+        };
+        rw(same(a), same(b)) in step;
+        step
+    }
+
+    theorem interval(
+        c: Coefficient, k: ℕ,
+        long: 0 < k,
+        enough: k <= c.digits.len(),
+        valid: digits_in(10, c.digits) = true, low: low_nonzero(c.digits),
+    ):
+        decimal_rat(discard(c, k)) < decimal_rat(decimal(c))
+            ∧ decimal_rat(decimal(c)) < decimal_rat(increment(discard(c, k)))
+    {
+        have split := between(c, k, long, enough, valid, low);
+        let a := discard(c, k).mant;
+        let b := decimal(c).mant;
+        let d := Succ(a);
+        let e := c.exponent;
+        have left := scale_strict(a * 10 ^ k, b, e, split.left);
+        have right := scale_strict(b, d * 10 ^ k, e, split.right);
+        have exact := Rat::field.refl(decimal_rat(decimal(c)));
+        And::mk(Rat::field.lt_congr(left, shift_value(a, e, k), exact),
+            Rat::field.lt_congr(right, exact, shift_value(d, e, k)))
+    }
+
+    // On an actual long decimal, the two allowed values strictly
+    // enclose the exact magnitude prior to the binary64 conversion.
+    theorem bracket(
+        text: JSString, p: Prefix,
+        ok: pick(text, for_number) = Some(p),
+        decimal_base: p.radix = 10,
+        c: Coefficient,
+        parsed: normalize(p.digits, scale(p)) = c,
+        long: 20 < c.digits.len(),
+    ):
+        decimal_rat(discard(c, c.digits.len() - 20)) < decimal_rat(Decimal::mk(magnitude(10, p.digits), scale(p)))
+            ∧ decimal_rat(Decimal::mk(magnitude(10, p.digits), scale(p))) < decimal_rat(increment(discard(c, c.digits.len() - 20)))
+    {
+        have digits := correct_digits(text, for_number, p, ok).right;
+        rw(decimal_base) in digits;
+        have valid: digits_in(10, c.digits) = true := {
+            rw(parsed.symm);
+            trailing_digits(_, leading_digits(p.digits, digits))
+        };
+        have first: low_nonzero(c.digits) := { rw(parsed.symm); first_digit(drop_leading(p.digits)) };
+        let k := c.digits.len() - 20;
+        have bounds := interval(c, k, by omega, by omega, valid, first);
+        have exact := normalize_value(p.digits, scale(p));
+        rw(parsed) in exact;
+        And::mk(Rat::field.lt_congr(bounds.left, Rat::field.refl(_), Rat::field.symm(exact)),
+            Rat::field.lt_congr(bounds.right, Rat::field.symm(exact), Rat::field.refl(_)))
+    }
+}

@@ -143,3 +143,82 @@ QuickJS, SpiderMonkey 128, Node 24 and 26, Chromium 156 and Firefox
 153 each returned the same 35 values for both one-unit conversions
 and agreed with all 310 targeted observations. The observations
 include short inputs shared with the sweep.
+
+## From digits to a binary64 value
+
+The [value reader](../../scripts/ecma-import/numeric_semantics.py) checks
+the eight `StringNumericValue` bodies, the integer and exponent MV rules
+and the five steps of `RoundMVResult`. It works on the same pinned excerpt
+as the scanner. The optional [ESMeta reader](../../scripts/ecma-import/numeric_tree.py)
+reconstructs the expressions, signs, ordinals and presence checks of all
+17 targets after expanding optional symbols. ESMeta leaves the first
+four rounding steps in prose. The reader checks the text of each of
+those steps. The final conversion is a structured expression.
+
+[`string_numeric_value`](../../examples/javascript/numeric_value.hthr)
+takes the record from a successful Number parse. The scanner has
+already concatenated the whole and fractional digits. If the two
+parts have values `a` and `b` and there are `n` fractional digits,
+their concatenation has value `a × 10ⁿ + b`. Applying exponent
+`e − n` implements the formula in the rule with a decimal point.
+The other two decimal forms omit one part. Binary, octal and hex
+integers go directly to binary64. They have no decimal digit cutoff.
+
+For a decimal, [normalization](../../examples/javascript/rounding.hthr)
+removes leading and trailing zeros and adds the number of trailing zeros
+to the exponent. This gives `"002.300"` and `"23e-1"` the same coefficient
+and exponent. A zero coefficient always yields positive zero before the
+outer sign is applied. The negative production negates the rounded
+value, including zero and infinity.
+
+### Where an implementation has a choice
+
+[RoundMVResult](https://tc39.es/ecma262/2026/#sec-roundmvresult)
+requires one conversion for at most 20 significant digits. For longer
+inputs it permits **two candidates**. Keep the first 20 significant
+digits, shifting the exponent to compensate. The second candidate adds
+one to the retained integer, so it carries through any final nines.
+
+For example the decimal `1.00000000000000011102` lies between the two
+candidates `1.0000000000000001110` and `1.0000000000000001111`.
+They straddle the binary64 midpoint `1 + 2⁻⁵³`. Rounding the lower one
+gives 1. Rounding the upper gives the next larger binary64 number.
+A single expected engine answer would impose an extra requirement.
+
+The policy has type `Coefficient → Direction`. It sees only the
+normalized unsigned value, before the minus sign. It can select
+`Truncate` or `Increment`. It cannot supply an arbitrary float.
+The reader checks the cutoff against both instructions for replacing
+digits and the position at which to carry.
+
+### What survives rounding?
+
+* [`normalize_value` and `idempotent`](../../examples/javascript/rounding_laws.hthr)
+  show that normalization preserves the exact rational and that
+  normalizing again changes neither digits nor exponent.
+  `bracket` proves that the two candidates for a long parsed decimal
+  strictly enclose its exact magnitude before rounding.
+* [`independent_iff`](../../examples/javascript/numeric_value_laws.hthr)
+  characterizes agreement for **all** policies. Either the normalized
+  coefficient has at most 20 digits or both candidates round to
+  identical Numbers. `ordinary_nondecimal` proves policy independence
+  for any other radix. `value_sign` and `no_nan` hold for every policy.
+* Even a short string can ask for a vast power of ten. `classify`
+  must prove an early overflow has magnitude at least 2¹⁰²⁴ or an
+  early underflow has magnitude below 2⁻¹⁰⁷⁵. These conservative tests
+  avoid constructing a power such as `10^99999999`. The usual cases
+  use the standard library's [rounding functions](../../lib/std/float/literal.hthr)
+  with ties to even. The proofs here establish the bounds and sign.
+  They do not prove the general correctness of those library functions.
+
+```sh
+scripts/ecma-import/numeric_grammar.py
+target/release/heather check examples/javascript/numeric_value_laws.hthr
+```
+
+The symbolic laws replay in both Rust kernels and Lean. Direct
+normalization of a closed binary64 quotient can cost much more.
+For instance on the conversion of 1, the arena checker finishes the
+finiteness test by reduction while the reference kernel reaches its
+ordinary per-declaration limit. That calculation is excluded from
+the portable proof files above.

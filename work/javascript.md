@@ -60,6 +60,8 @@ The [private comparisons](../docs/library/javascript-private.md#what-do-actual-c
 
 Each generated digit now has a proof of its radix bound. `correct_digits` excludes signs on binary, octal and hex literals. `nondecimal_is_integer` recovers an identical integer parse whenever the Number parser accepts one of those bases. Four invalid mutations fail to check.
 
+[Decimal conversion](../docs/library/javascript-numbers.md#from-digits-to-a-binary64-value) uses all eight StringNumericValue rules and checks 17 ESMeta targets. The proof brackets the exact rational between both permitted candidates for long decimals. `independent_iff` characterizes agreement for all choices. The laws for sign, zero and extreme exponents also replay in both Rust kernels and Lean.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 

@@ -365,6 +365,10 @@ the specification's primitive nouns and its identity test.
   strings now avoids building and decoding 16 bits per character.
   The [numeric string scanner](javascript-numbers.md) operates directly
   on these units. Its transition proofs relate the two numeric grammars.
+  The [value rules](javascript-numbers.md#from-digits-to-a-binary64-value)
+  expose the two choices allowed for long decimals and prove when they
+  give identical Numbers. The scanner and its value rules are counted
+  separately from the algorithms in the source map.
 - Object and Symbol identities are separate tags carrying natural numbers.
   An identity says nothing about allocation, properties or a symbol's
   description. `Standard` declines the optional web rule. `Web(has_slot)`

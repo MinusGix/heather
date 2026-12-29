@@ -1,0 +1,157 @@
+// Which parts of the result can depend on the implementation?
+import self::rounding_laws;
+import self::numeric_value;
+
+namespace NumericText {
+    theorem rounded_sign(policy: Policy, c: Coefficient): SignIs(binary64(), round_mv_result(policy, c), false) {
+        rw(round_mv_result);
+        match Nat::le_bool(c.digits.len(), precision) {
+            true => binary_sign(decimal(c)),
+            false => binary_sign(_),
+        }
+    }
+
+    theorem unsigned_sign(policy: Policy, p: Prefix): SignIs(binary64(), unsigned_value(policy, p), false) {
+        rw(unsigned_value);
+        match p.infinite {
+            true => Refl(),
+            false => match Nat::eq_bool(p.radix, 10) {
+                true => rounded_sign(policy, normalize(p.digits, scale(p))),
+                false => scaled_sign(2, two_positive, 65536, magnitude(p.radix, p.digits), OfNat(0)),
+            },
+        }
+    }
+
+    theorem value_sign(policy: Policy, p: Prefix): SignIs(binary64(), string_numeric_value(policy, p), p.negative) {
+        have pos := unsigned_sign(policy, p);
+        rw(string_numeric_value);
+        match p.negative {
+            false => pos,
+            true => negate_positive_sign(binary64(), unsigned_value(policy, p), pos),
+        }
+    }
+
+    theorem no_nan(policy: Policy, p: Prefix): is_nan(binary64(), string_numeric_value(policy, p)) = false {
+        have sign := value_sign(policy, p);
+        match string_numeric_value(policy, p) {
+            NaN(_) => match sign {},
+            _ => Refl(),
+        }
+    }
+
+    theorem exact_input(
+        c: Coefficient,
+        short: c.digits.len() <= 20,
+        policy: Policy,
+    ): round_mv_result(policy, c) = binary(decimal(c)) {
+        have within := leb_true(c.digits.len(), precision, short);
+        rw(round_mv_result, within);
+        Refl()
+    }
+
+    theorem long_input(c: Coefficient, long: 20 < c.digits.len(), policy: Policy):
+        round_mv_result(policy, c) = match policy(c) {
+            Truncate => binary(discard(c, c.digits.len() - 20)),
+            Increment => binary(increment(discard(c, c.digits.len() - 20))),
+        }
+    {
+        have outside := leb_false(c.digits.len(), precision, long);
+        rw(round_mv_result, outside);
+        match policy(c) {
+            _ => Refl(),
+        }
+    }
+
+    theorem independent_iff(c: Coefficient):
+        (∀ a: Policy, ∀ b: Policy, round_mv_result(a, c) = round_mv_result(b, c))
+            ↔ (c.digits.len() <= 20
+                ∨ binary(discard(c, c.digits.len() - 20)) = binary(increment(discard(c, c.digits.len() - 20))))
+    {
+        match nat_le_dec(c.digits.len(), 20) {
+            Inl(short) => ⟨λ _ => Inl(short), λ _ a b =>
+                exact_input(c, short, a).trans(exact_input(c, short, b).symm)⟩,
+            Inr(no) => {
+                have long: 20 < c.digits.len() := by omega;
+                let a: Policy := λ _ => Truncate;
+                let b: Policy := λ _ => Increment;
+                ⟨λ all => Inr(long_input(c, long, a).symm.trans(all(a, b)).trans(long_input(c, long, b))),
+                    λ ok x y => match ok {
+                        Inl(short) => match no(short) {},
+                        Inr(same) => {
+                            rw(long_input(c, long, x), long_input(c, long, y));
+                            match (x(c), y(c)) {
+                                (Truncate, Increment) => same,
+                                (Increment, Truncate) => same.symm,
+                                _ => Refl(),
+                            }
+                        },
+                    }⟩
+            },
+        }
+    }
+
+    theorem short_digits(p: Prefix, short: p.digits.len() <= 20, a, b: Policy):
+        string_numeric_value(a, p) = string_numeric_value(b, p)
+    {
+        let ds := drop_leading(p.digits);
+        let c := normalize(p.digits, scale(p));
+        have width: c.digits.len() <= 20 :=
+            le_trans(_, _, _, trailing_len(ds), le_trans(_, _, _, leading_len(p.digits), short));
+        have same := independent_iff(c).mpr(Inl(width))(a, b);
+        rw(string_numeric_value, unsigned_value, same);
+        Refl()
+    }
+
+    theorem ordinary_nondecimal(p: Prefix, ne: p.radix ≠ 10, a, b: Policy):
+        string_numeric_value(a, p) = string_numeric_value(b, p)
+    {
+        have test: Nat::eq_bool(p.radix, 10) = false := match h: Nat::eq_bool(p.radix, 10) {
+            false => Refl(),
+            true => match ne(same_sound(p.radix, 10, h)) {},
+        };
+        rw(string_numeric_value, unsigned_value, test);
+        Refl()
+    }
+
+    theorem empty_value(policy: Policy): string_numeric_value(policy, start) = JSNumber::zero(false) { Refl() }
+
+    theorem zero_minus(policy: Policy):
+        string_numeric_value(policy, start with { negative = true, digits = [0] }) = JSNumber::zero(true)
+    {
+        Refl()
+    }
+
+    theorem huge(m, n: ℕ, positive: 0 < m, large: 400 <= n): binary(Decimal::mk(m, OfNat(n))) = Inf(false, ()) {
+        rw(binary);
+        match classify(Decimal::mk(m, OfNat(n))) {
+            ZeroCoefficient(z) => { have bad: Empty := by omega; match bad {} },
+            Above(_, _) => Refl(),
+            Below(_, fraction) => { have bad: Empty := by omega; match bad {} },
+            Round(up, _) => { have bad: Empty := by omega; match bad {} },
+        }
+    }
+
+    theorem tiny(m, n: ℕ, small: 400 + m.width() <= Succ(n)):
+        binary(Decimal::mk(m, NegSucc(n))) = JSNumber::zero(false)
+    {
+        rw(binary);
+        match classify(Decimal::mk(m, NegSucc(n))) {
+            ZeroCoefficient(_) => Refl(),
+            Below(_, _) => Refl(),
+            Above(_, whole) => { have bad: Empty := by omega; match bad {} },
+            Round(_, down) => { have bad: Empty := by omega; match bad {} },
+        }
+    }
+
+    theorem exponent_cliffs(policy: Policy):
+        string_numeric_value(policy, start with { digits = [1], exponent = 400 }) = Inf(false, ())
+            ∧ string_numeric_value(policy, start with { negative = true, digits = [1], down = true, exponent = 500 }) =
+        JSNumber::zero(true)
+    {
+        And::mk(Refl(), Refl())
+    }
+
+    theorem only_two_significant: normalize([0, 0, 3, 2, 0, 0], NegSucc(3)) = Coefficient::mk([3, 2], NegSucc(1)) {
+        Refl()
+    }
+}

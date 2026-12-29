@@ -1,0 +1,45 @@
+// Value rules from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/numeric_grammar.py --write.
+import self::rounding;
+
+namespace NumericText {
+    // ECMA-262 #sec-roundmvresult L5249, specialized to the unsigned decimal input from StringNumericValue.
+    fn precision → ℕ { 20 }
+
+    fn round_mv_result(policy: Policy, c: Coefficient) → JSNumber {
+        if c.digits.len() <= precision {
+            return binary(decimal(c));
+        }
+        let option1 := discard(c, c.digits.len() - precision);
+        let option2 := increment(option1);
+        let chosen := match policy(c) {
+            Truncate => option1,
+            Increment => option2,
+        };
+        binary(chosen)
+    }
+
+    // ECMA-262 #sec-runtime-semantics-stringnumericvalue
+    // L5200 StringNumericLiteral ::: StrWhiteSpace?
+    // L5204 StringNumericLiteral ::: StrWhiteSpace? StrNumericLiteral StrWhiteSpace?
+    // L5208 StrNumericLiteral ::: NonDecimalIntegerLiteral
+    // L5212 StrDecimalLiteral ::: `-` StrUnsignedDecimalLiteral
+    // L5218 StrUnsignedDecimalLiteral ::: `Infinity`
+    // L5222 StrUnsignedDecimalLiteral ::: DecimalDigits `.` DecimalDigits? ExponentPart?
+    // L5234 StrUnsignedDecimalLiteral ::: `.` DecimalDigits ExponentPart?
+    // L5241 StrUnsignedDecimalLiteral ::: DecimalDigits ExponentPart?
+    fn unsigned_value(policy: Policy, p: Prefix) → JSNumber {
+        if p.infinite {
+            return Inf(false, ());
+        }
+        if p.radix == 10 {
+            return round_mv_result(policy, normalize(p.digits, scale(p)));
+        }
+        round_hex(binary64(), NearestEven, magnitude(p.radix, p.digits), OfNat(0))
+    }
+
+    fn string_numeric_value(policy: Policy, p: Prefix) → JSNumber {
+        let a := unsigned_value(policy, p);
+        if p.negative { Float::neg(binary64(), a) } else { a }
+    }
+}

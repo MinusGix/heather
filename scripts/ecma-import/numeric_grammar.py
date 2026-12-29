@@ -8,13 +8,14 @@ from pathlib import Path
 import re
 import sys
 
+import numeric_semantics
 from source import DIRECTORY, REVISION, SPEC_SHA256, table
 from translate import verify
 
 UCD = "243a758f24ad7d9a900235c580d3ac97de8668e8"
 UCD_SHA256 = "d62e5bab70ca74f099343f71224fa051cb1fdd61a1ab45c0488c44cfc0b6102e"
 GRAMMAR = DIRECTORY / "numeric-grammar.json"
-PIN = "c0f0679ef5b4fc1adb9fdfb9d3dcc32bfef9ba16ba8788ef4b5abfee0248dc24"
+PIN = "519f2ef6a70e02f127ab31d35684d94a5b6424d0bbcd4c87827f7d9023127a23"
 OUTPUT = DIRECTORY / "numeric_grammar.hthr"
 
 CLAUSES = ("white-space", "line-terminators", "literals-numeric-literals",
@@ -121,7 +122,8 @@ def extract(source, unicode):
             mv[i] = line.strip()
     data = {"ecma262": REVISION, "unicode": UCD, "notice": "© 2026 Ecma International. © 2025 Unicode®, Inc. "
             "See LICENSE-ECMA and LICENSE-UNICODE.", "Space_Separator": space,
-            "whitespace": whitespace(text), "productions": reachable(grammar(text)), "MV": mv}
+            "whitespace": whitespace(text), "productions": reachable(grammar(text)), "MV": mv,
+            "semantics": numeric_semantics.capture(text)}
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
 
 
@@ -236,6 +238,8 @@ def generate(text):
 
 
 def compare_grammar(text, directory):
+    import numeric_tree
+
     summary = (directory / "summary").read_text(encoding="utf-8")
     if not re.match(rf"^- version: {REVISION}(?:\s|$)", summary):
         raise ValueError(f"expected ESMeta logs for tc39/ecma262@{REVISION}")
@@ -250,6 +254,7 @@ def compare_grammar(text, directory):
         for key in ("header", "alternatives"):
             if extracted.get(name, {}).get(key) != rule[key]:
                 raise ValueError(f"{name}: different {key} in ESMeta")
+    numeric_tree.compare(data, directory)
     data["productions"] = extracted
     if generate(text) != generate(json.dumps(data)):
         raise ValueError("ESMeta produces a different scanner")
@@ -263,7 +268,7 @@ def main():
     parser.add_argument("--source", type=Path, help="ECMA-262 2026 spec.html (requires --unicode)")
     parser.add_argument("--unicode", type=Path, help="Unicode 17.0.0 DerivedGeneralCategory.txt")
     parser.add_argument("--esmeta", type=Path, help="also check ESMeta logs/extract")
-    parser.add_argument("--write", action="store_true", help="regenerate the scanner")
+    parser.add_argument("--write", action="store_true", help="regenerate the scanner and value rules")
     args = parser.parse_args()
     if bool(args.source) != bool(args.unicode):
         parser.error("supply --source and --unicode together")
@@ -272,7 +277,7 @@ def main():
         output = generate(text)
         if args.esmeta:
             compare_grammar(text, args.esmeta)
-        files = {GRAMMAR: text, OUTPUT: output}
+        files = {GRAMMAR: text, OUTPUT: output, numeric_semantics.VALUES: numeric_semantics.generate(json.loads(text))}
         if args.write:
             for path, body in files.items():
                 path.write_text(body, encoding="utf-8")
