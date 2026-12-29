@@ -5,7 +5,7 @@ import std::core::bool::{ impossible_ft };
 import std::core::loop::{ chain, flip };
 import std::data::bitvec::resize;
 import std::data::bitvec::ring::{ WordRep, word_rep, word_rep_add, word_rep_const, word_rep_equal };
-import std::data::bitvec::signed::{ bv_add_eq };
+import std::data::bitvec::signed::{ BitVec::add_eq };
 import std::num;
 import std::num::nat::{ div, mod };
 import x86::Arith::Scalar;
@@ -54,7 +54,7 @@ namespace Carry {
     theorem sum_is({ n: ℕ }, a, b: BitVec(n), c: Bool): sum(a, b, c) = a.add_bits(b, c) {
         let whole := a.to_nat() + b.to_nat() + Nat::of_bit(c);
         have bits: WordRep(a.add_bits(b, c), whole) :=
-            bv_add_eq(_, 2 ^ n, Nat::of_bit(a.carry_out(b, c)), whole, BitVec::to_nat_lt_pow(a.add_bits(b, c)), BitVec::to_nat_add_bits(a, b, c).trans(plus_zero_right(whole).symm));
+            BitVec::add_eq(_, 2 ^ n, Nat::of_bit(a.carry_out(b, c)), whole, BitVec::to_nat_lt_pow(a.add_bits(b, c)), BitVec::to_nat_add_bits(a, b, c).trans(plus_zero_right(whole).symm));
         have words: WordRep(sum(a, b, c), whole) := word_rep_add(word_rep_add(word_rep(a), word_rep(b)), match c {
             true => word_rep_const(n, 1),
             false => word_rep_const(n, 0),

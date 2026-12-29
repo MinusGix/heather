@@ -673,13 +673,15 @@ namespace Memory {
         refused_from_some(k, m, allowed, a, 0, x, h)
     }
 
-    fn get_le<A>(m: Memory<A, BitVec(8)>, a: A, k: ℕ) → BitVec(byte_width(k)) { BitVec::of_bytes_le(m.get_span(a, k)) }
+    fn get_le<A>(m: Memory<A, BitVec(8)>, a: A, k: ℕ) → BitVec(BitVec::byte_width(k)) {
+        BitVec::of_bytes_le(m.get_span(a, k))
+    }
 
-    fn set_le<A>(m: Memory<A, BitVec(8)>, a: A, k: ℕ, w: BitVec(byte_width(k))) → Memory<A, BitVec(8)> {
+    fn set_le<A>(m: Memory<A, BitVec(8)>, a: A, k: ℕ, w: BitVec(BitVec::byte_width(k))) → Memory<A, BitVec(8)> {
         m.set_span(a, BitVec::bytes_le(k, w))
     }
 
-    fn read_le<A>(m: Memory<A, BitVec(8)>, a: A, k: ℕ) → Result<BitVec(byte_width(k)), Fault<A>> {
+    fn read_le<A>(m: Memory<A, BitVec(8)>, a: A, k: ℕ) → Result<BitVec(BitVec::byte_width(k)), Fault<A>> {
         m.read_span(a, k).map(λ (v: [BitVec(8); k]) => BitVec::of_bytes_le(v))
     }
 
@@ -687,7 +689,7 @@ namespace Memory {
         m: Memory<A, BitVec(8)>,
         a: A,
         k: ℕ,
-        w: BitVec(byte_width(k)),
+        w: BitVec(BitVec::byte_width(k)),
     ) → Result<Memory<A, BitVec(8)>, Fault<A>> {
         m.write_span(a, BitVec::bytes_le(k, w))
     }
@@ -695,20 +697,22 @@ namespace Memory {
     theorem get_set_le<A>(
         m: Memory<A, BitVec(8)>,
         laws: SpaceLaws<A>(m.space),
-        a: A, k: ℕ, w: BitVec(byte_width(k)),
+        a: A, k: ℕ, w: BitVec(BitVec::byte_width(k)),
         distinct: m.space.Distinct(a, k),
     ): m.set_le(a, k, w).get_le(a, k) = w {
         let v := BitVec::bytes_le(k, w);
         cong_fn(λ (u: [BitVec(8); k]) => BitVec::of_bytes_le(u), get_set_span(m, laws, a, v, distinct)).trans(BitVec::of_bytes_le_bytes_le(k, w))
     }
 
-    fn get_be<A>(m: Memory<A, BitVec(8)>, a: A, k: ℕ) → BitVec(byte_width(k)) { BitVec::of_bytes_be(m.get_span(a, k)) }
+    fn get_be<A>(m: Memory<A, BitVec(8)>, a: A, k: ℕ) → BitVec(BitVec::byte_width(k)) {
+        BitVec::of_bytes_be(m.get_span(a, k))
+    }
 
-    fn set_be<A>(m: Memory<A, BitVec(8)>, a: A, k: ℕ, w: BitVec(byte_width(k))) → Memory<A, BitVec(8)> {
+    fn set_be<A>(m: Memory<A, BitVec(8)>, a: A, k: ℕ, w: BitVec(BitVec::byte_width(k))) → Memory<A, BitVec(8)> {
         m.set_span(a, BitVec::bytes_be(k, w))
     }
 
-    fn read_be<A>(m: Memory<A, BitVec(8)>, a: A, k: ℕ) → Result<BitVec(byte_width(k)), Fault<A>> {
+    fn read_be<A>(m: Memory<A, BitVec(8)>, a: A, k: ℕ) → Result<BitVec(BitVec::byte_width(k)), Fault<A>> {
         m.read_span(a, k).map(λ (v: [BitVec(8); k]) => BitVec::of_bytes_be(v))
     }
 
@@ -716,7 +720,7 @@ namespace Memory {
         m: Memory<A, BitVec(8)>,
         a: A,
         k: ℕ,
-        w: BitVec(byte_width(k)),
+        w: BitVec(BitVec::byte_width(k)),
     ) → Result<Memory<A, BitVec(8)>, Fault<A>> {
         m.write_span(a, BitVec::bytes_be(k, w))
     }
@@ -724,7 +728,7 @@ namespace Memory {
     theorem get_set_be<A>(
         m: Memory<A, BitVec(8)>,
         laws: SpaceLaws<A>(m.space),
-        a: A, k: ℕ, w: BitVec(byte_width(k)),
+        a: A, k: ℕ, w: BitVec(BitVec::byte_width(k)),
         distinct: m.space.Distinct(a, k),
     ): m.set_be(a, k, w).get_be(a, k) = w {
         let v := BitVec::bytes_be(k, w);
@@ -739,7 +743,7 @@ namespace Memory {
     }
 
     theorem write_le_allowed<A>(
-        m: Memory<A, BitVec(8)>, a: A, k: ℕ, w: BitVec(byte_width(k)),
+        m: Memory<A, BitVec(8)>, a: A, k: ℕ, w: BitVec(BitVec::byte_width(k)),
         all: m.Allows(Perm::writes, a, k),
     ): m.write_le(a, k, w) = Ok(m.set_le(a, k, w)) {
         write_span_allowed(m, a, BitVec::bytes_le(k, w), all)
@@ -748,7 +752,7 @@ namespace Memory {
     theorem read_write_le<A>(
         m: Memory<A, BitVec(8)>,
         laws: SpaceLaws<A>(m.space),
-        a: A, k: ℕ, w: BitVec(byte_width(k)),
+        a: A, k: ℕ, w: BitVec(BitVec::byte_width(k)),
         distinct: m.space.Distinct(a, k),
         readable: m.Allows(Perm::reads, a, k),
         writable: m.Allows(Perm::writes, a, k),
@@ -756,7 +760,7 @@ namespace Memory {
         let after := m.set_le(a, k, w);
         let first :=
             cong_fn(λ (r: Result<Memory<A, BitVec(8)>, Fault<A>>) => r.bind(λ (n: Memory<A, BitVec(8)>) => n.read_le(a, k)), write_le_allowed(m, a, k, w, writable));
-        first.trans(read_le_allowed(after, a, k, readable).trans(cong_fn(Ok<BitVec(byte_width(k)), Fault<A>>, get_set_le(m, laws, a, k, w, distinct))))
+        first.trans(read_le_allowed(after, a, k, readable).trans(cong_fn(Ok<BitVec(BitVec::byte_width(k)), Fault<A>>, get_set_le(m, laws, a, k, w, distinct))))
     }
 }
 

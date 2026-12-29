@@ -132,11 +132,11 @@ namespace BitVec {
 
 fn overflow_weight(n: ℕ, b: Bool) → ℕ { (2 ^ n) * Nat::of_bit(b) }
 
-theorem overflow_step(n: ℕ, b: Bool): overflow_weight(Succ(n), b) = overflow_weight(n, b) + overflow_weight(n, b) {
+priv theorem overflow_step(n: ℕ, b: Bool): overflow_weight(Succ(n), b) = overflow_weight(n, b) + overflow_weight(n, b) {
     cong_fn(λ (v: ℕ) => v * Nat::of_bit(b), pow_two_succ_add(n)).trans(add_mul_distr(2 ^ n, 2 ^ n, Nat::of_bit(b)))
 }
 
-theorem carry_weight_step(
+priv theorem carry_weight_step(
     x, y, z, w, a, b, c, d, e, v, q: ℕ,
     hy: v = y + y + b,
     hd: d + e + e = a + b + c,
@@ -146,7 +146,7 @@ theorem carry_weight_step(
     by omega
 }
 
-theorem borrow_weight_step(
+priv theorem borrow_weight_step(
     x, y, z, w, a, b, c, d, e, v, q: ℕ,
     hy: v = y + y + b,
     hd: d + b + c = a + e + e,
@@ -156,9 +156,9 @@ theorem borrow_weight_step(
     by omega
 }
 
-theorem carry_weight_nil(y, c, w: ℕ, hy: y = 0, hw: w = c): 0 + w = 0 + y + c { by omega }
+priv theorem carry_weight_nil(y, c, w: ℕ, hy: y = 0, hw: w = c): 0 + w = 0 + y + c { by omega }
 
-theorem borrow_weight_nil(y, c, w: ℕ, hy: y = 0, hw: w = c): 0 + y + c = 0 + w { by omega }
+priv theorem borrow_weight_nil(y, c, w: ℕ, hy: y = 0, hw: w = c): 0 + y + c = 0 + w { by omega }
 
 namespace BitVec {
     theorem read_cons(k: ℕ, v: BitVec(Succ(k))):
@@ -337,17 +337,17 @@ namespace BitVec {
 }
 
 // The final carry or borrow is exactly the missing multiple of 2^n.
-theorem carry_clear(z, v, w, p: ℕ, h: z + w = v, a: z < p, b: w = 0, q: p <= v): Empty { by omega }
+priv theorem carry_clear(z, v, w, p: ℕ, h: z + w = v, a: z < p, b: w = 0, q: p <= v): Empty { by omega }
 
-theorem carry_set(z, v, w, p: ℕ, h: z + w = v, b: w = p): p <= v { by omega }
+priv theorem carry_set(z, v, w, p: ℕ, h: z + w = v, b: w = p): p <= v { by omega }
 
-theorem borrow_clear(z, x, v, w: ℕ, h: z + v = x + w, b: w = 0, q: x < v): Empty { by omega }
+priv theorem borrow_clear(z, x, v, w: ℕ, h: z + v = x + w, b: w = 0, q: x < v): Empty { by omega }
 
-theorem borrow_set(z, x, v, w, p: ℕ, h: z + v = x + w, a: z < p, b: w = p): x < v { by omega }
+priv theorem borrow_set(z, x, v, w, p: ℕ, h: z + v = x + w, a: z < p, b: w = p): x < v { by omega }
 
-theorem flag_weight(p: ℕ): p * 1 = p { mul_comm(p, 1).trans(mul_left_one(p)) }
+priv theorem flag_weight(p: ℕ): p * 1 = p { mul_comm(p, 1).trans(mul_left_one(p)) }
 
-theorem carry_threshold(z, v, p: ℕ, a: z < p, b: Bool): z + p * Nat::of_bit(b) = v → b = true ↔ p <= v {
+priv theorem carry_threshold(z, v, p: ℕ, a: z < p, b: Bool): z + p * Nat::of_bit(b) = v → b = true ↔ p <= v {
     match b {
         false =>
             λ h => Iff::mk::<(false = true), p <= v>(λ q => impossible_ft(q), λ q => false_elim(carry_clear(z, v, p * 0, p, h, a, mul_zero(p), q))),
@@ -356,7 +356,7 @@ theorem carry_threshold(z, v, p: ℕ, a: z < p, b: Bool): z + p * Nat::of_bit(b)
     }
 }
 
-theorem borrow_threshold(z, x, v, p: ℕ, a: z < p, b: Bool): z + v = x + p * Nat::of_bit(b) → b = true ↔ x < v {
+priv theorem borrow_threshold(z, x, v, p: ℕ, a: z < p, b: Bool): z + v = x + p * Nat::of_bit(b) → b = true ↔ x < v {
     match b {
         false =>
             λ h => Iff::mk::<(false = true), x < v>(λ q => impossible_ft(q), λ q => false_elim(borrow_clear(z, x, v, p * 0, h, mul_zero(p), q))),
@@ -404,11 +404,11 @@ namespace BitVec {
     }
 
     theorem carry_add_bit_true_iff(n: ℕ, x, y: BitVec(n)): x.carry_add_bit(y) ↔ x.carry_add(y) {
-        carry_threshold(x.add(y).to_nat(), x.to_nat() + y.to_nat(), 2 ^ n, to_nat_lt_pow(x.add(y)), x.carry_add_bit(y), to_nat_add_bits(x, y, false).trans(shift_index_end(x.to_nat() + y.to_nat())))
+        carry_threshold(x.add(y).to_nat(), x.to_nat() + y.to_nat(), 2 ^ n, to_nat_lt_pow(x.add(y)), x.carry_add_bit(y), to_nat_add_bits(x, y, false).trans(index_end(x.to_nat() + y.to_nat())))
     }
 
     theorem borrow_sub_bit_true_iff(n: ℕ, x, y: BitVec(n)): x.borrow_sub_bit(y) ↔ x.borrow_sub(y) {
-        borrow_threshold(x.sub(y).to_nat(), x.to_nat(), y.to_nat(), 2 ^ n, to_nat_lt_pow(x.sub(y)), x.borrow_sub_bit(y), shift_index_end(x.sub(y).to_nat() + y.to_nat()).symm.trans(to_nat_sub_bits(x, y, false)))
+        borrow_threshold(x.sub(y).to_nat(), x.to_nat(), y.to_nat(), 2 ^ n, to_nat_lt_pow(x.sub(y)), x.borrow_sub_bit(y), index_end(x.sub(y).to_nat() + y.to_nat()).symm.trans(to_nat_sub_bits(x, y, false)))
     }
 }
 
@@ -680,7 +680,7 @@ namespace BitVec {
         let j := (i - k);
         let e := le_add(k, i, p);
         let q := lt_congr_iff(k + j, i, n, n, e, Refl()).mpr(h);
-        shift_read_cong(n, x.shift_left(k), i, k + j, (e).symm).trans(bit_at_shift_left_add(n, x, k, j, q))
+        bit_at_cong(n, x.shift_left(k), i, k + j, (e).symm).trans(bit_at_shift_left_add(n, x, k, j, q))
     }
 
     theorem shift_right_shift_left(n, k: ℕ, x: BitVec(n)):
@@ -704,7 +704,7 @@ namespace BitVec {
                     let d := leb_false(Succ(i), k, nat_lift_le(k, i, p));
                     let e := bit_at_shift_left_ge(n, y, k, i, h, p);
                     let f := bit_at_shift_right(n, x, k, (i - k));
-                    let g := shift_read_cong(n, x, k + (i - k), i, le_add(k, i, p));
+                    let g := bit_at_cong(n, x, k + (i - k), i, le_add(k, i, p));
                     have u: ! false = true := Refl();
                     let j := Bool::and_true_r(x.bit_at(i));
                     by rw(a, b, c, d, e, f, g, u, j)
@@ -723,11 +723,11 @@ namespace BitVec {
 }
 
 // Complementary masks partition a word without carries.
-theorem mask_partition_step(a, b, c, i, j, k: ℕ, p: a + b = c, q: i + j = k): a + a + i + (b + b + j) = c + c + k {
+priv theorem mask_partition_step(a, b, c, i, j, k: ℕ, p: a + b = c, q: i + j = k): a + a + i + (b + b + j) = c + c + k {
     by omega
 }
 
-theorem mask_remainder(a, b, c, r: ℕ, p: a + b = c, q: b + r = c): a = r { by omega }
+priv theorem mask_remainder(a, b, c, r: ℕ, p: a + b = c, q: b + r = c): a = r { by omega }
 
 namespace BitVec {
     theorem of_bit_and_split(a, b: Bool): Nat::of_bit(a && b) + Nat::of_bit(a && ! b) = Nat::of_bit(a) {
@@ -777,7 +777,7 @@ namespace BitVec {
     }
 }
 
-theorem mask_sum_step(
+priv theorem mask_sum_step(
     a, b, c, d, i, j, k, l, v: ℕ,
     p: a + b = c + d,
     q: i + j = k + l,

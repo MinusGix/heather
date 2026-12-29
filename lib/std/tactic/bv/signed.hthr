@@ -11,7 +11,7 @@ namespace BvDecide {
     theorem difference_next(p, x, d, e: ℕ, a: d + x = p, b: e + Succ(x) = p): d = Succ(e) { by omega }
 
     theorem negative_form(x, p: ℕ, h: x < p): Int::sub_nat_nat(x, p) = NegSucc(p - Succ(x)) {
-        bv_sub_negative(x, p, h).trans(map_eq(Int::neg_of_nat, p - x, Succ(p - Succ(x)), difference_next(p, x, p - x, p - Succ(x), sub_add_cancel(x, p, le_of_lt(x, p, h)), sub_add_cancel(Succ(x), p, h))))
+        BitVec::sub_negative(x, p, h).trans(map_eq(Int::neg_of_nat, p - x, Succ(p - Succ(x)), difference_next(p, x, p - x, p - Succ(x), sub_add_cancel(x, p, le_of_lt(x, p, h)), sub_add_cancel(Succ(x), p, h))))
     }
 
     fn int_less(a, b: Int) → Bool { Int::le_bool(a.succ(), b) }

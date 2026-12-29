@@ -223,7 +223,7 @@ namespace PackedReprEntry {
 }
 
 namespace Stored {
-    fn of_word_repr_le<T>(k: ℕ, r: WordRepr<T>(byte_width(k))) → Stored<T> {
+    fn of_word_repr_le<T>(k: ℕ, r: WordRepr<T>(BitVec::byte_width(k))) → Stored<T> {
         le_bytes(k).map(r.decode, r.encode, r.roundtrip)
     }
 
@@ -233,19 +233,19 @@ namespace Stored {
 
     fn of_u64_repr_le<T>(r: WordRepr<T>(64)) → Stored<T> { of_word_repr_le(8, r).aligned(3) }
 
-    theorem get_of_word_repr_le<T>(k: ℕ, r: WordRepr<T>(byte_width(k)), bytes: List<BitVec(8)>, at: ℕ):
+    theorem get_of_word_repr_le<T>(k: ℕ, r: WordRepr<T>(BitVec::byte_width(k)), bytes: List<BitVec(8)>, at: ℕ):
         of_word_repr_le(k, r).get(bytes, at) = r.decode(le_bytes(k).get(bytes, at))
     {
         Refl()
     }
 
-    theorem put_of_word_repr_le<T>(k: ℕ, r: WordRepr<T>(byte_width(k)), bytes: List<BitVec(8)>, at: ℕ, x: T):
+    theorem put_of_word_repr_le<T>(k: ℕ, r: WordRepr<T>(BitVec::byte_width(k)), bytes: List<BitVec(8)>, at: ℕ, x: T):
         of_word_repr_le(k, r).put(bytes, at, x) = le_bytes(k).put(bytes, at, r.encode(x))
     {
         Refl()
     }
 
-    fn of_word_repr_be<T>(k: ℕ, r: WordRepr<T>(byte_width(k))) → Stored<T> {
+    fn of_word_repr_be<T>(k: ℕ, r: WordRepr<T>(BitVec::byte_width(k))) → Stored<T> {
         be_bytes(k).map(r.decode, r.encode, r.roundtrip)
     }
 
@@ -255,13 +255,13 @@ namespace Stored {
 
     fn of_u64_repr_be<T>(r: WordRepr<T>(64)) → Stored<T> { of_word_repr_be(8, r).aligned(3) }
 
-    theorem get_of_word_repr_be<T>(k: ℕ, r: WordRepr<T>(byte_width(k)), bytes: List<BitVec(8)>, at: ℕ):
+    theorem get_of_word_repr_be<T>(k: ℕ, r: WordRepr<T>(BitVec::byte_width(k)), bytes: List<BitVec(8)>, at: ℕ):
         of_word_repr_be(k, r).get(bytes, at) = r.decode(be_bytes(k).get(bytes, at))
     {
         Refl()
     }
 
-    theorem put_of_word_repr_be<T>(k: ℕ, r: WordRepr<T>(byte_width(k)), bytes: List<BitVec(8)>, at: ℕ, x: T):
+    theorem put_of_word_repr_be<T>(k: ℕ, r: WordRepr<T>(BitVec::byte_width(k)), bytes: List<BitVec(8)>, at: ℕ, x: T):
         of_word_repr_be(k, r).put(bytes, at, x) = be_bytes(k).put(bytes, at, r.encode(x))
     {
         Refl()
@@ -270,7 +270,7 @@ namespace Stored {
     fn of_u8_repr<T>(r: WordRepr<T>(8)) → Stored<T> { of_word_repr_le(1, r) }
 
     theorem exact_of_word_repr_be<T>(
-        k: ℕ, r: WordRepr<T>(byte_width(k)),
+        k: ℕ, r: WordRepr<T>(BitVec::byte_width(k)),
         exact: r.Exact(),
     ): of_word_repr_be(k, r).Exact() {
         λ bytes sized => cong_fn(be_bytes(k).write, exact(be_bytes(k).read(bytes))).trans(exact_be_bytes(k, bytes, sized))

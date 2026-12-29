@@ -226,7 +226,7 @@ namespace BitVec {
                 to_int_eq_of_sign_false(m, y, same_).trans(cong_fn(λ (k: ℕ) => OfNat(k), (by omega: y.to_nat() = x.to_nat())).trans(to_int_eq_of_sign_false(n, x, e).symm)),
             true => {
                 have known: y.to_nat() + 2 ^ n = x.to_nat() + 2 ^ m := sizes;
-                to_int_eq_of_sign_true(m, y, same_).trans(bv_sub_negative(_, _, small')).trans(cong_fn(Int::neg_of_nat, (by omega: 2 ^ m - y.to_nat() = 2 ^ n - x.to_nat())).trans(to_int_eq_of_sign_true(n, x, e).trans(bv_sub_negative(_, _, small)).symm))
+                to_int_eq_of_sign_true(m, y, same_).trans(sub_negative(_, _, small')).trans(cong_fn(Int::neg_of_nat, (by omega: 2 ^ m - y.to_nat() = 2 ^ n - x.to_nat())).trans(to_int_eq_of_sign_true(n, x, e).trans(sub_negative(_, _, small)).symm))
             },
         }
     }

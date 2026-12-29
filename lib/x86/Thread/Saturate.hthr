@@ -32,7 +32,7 @@ namespace Saturate {
                 let n := m - Succ(x.to_nat());
                 have less: n < m := by omega;
                 have number: x.to_int() = NegSucc(n) :=
-                    BitVec::to_int_eq_of_sign_true(Succ(k), x, e).trans(bv_sub_negative(_, _, small).trans(cong_fn(Int::neg_of_nat, (by omega: m - x.to_nat() = Succ(n)))));
+                    BitVec::to_int_eq_of_sign_true(Succ(k), x, e).trans(BitVec::sub_negative(_, _, small).trans(cong_fn(Int::neg_of_nat, (by omega: m - x.to_nat() = Succ(n)))));
                 cong_fn(BitVec::bv_int(Succ(k)), number).trans(cong_fn(λ (r: Int) => bv(r.nat_abs(), Succ(k)), rest_of_negative(n, m, less)).trans(cong_fn(λ (v: ℕ) => bv(v, Succ(k)), (by omega: m - Succ(n) = x.to_nat())).trans(BitVec::of_nat_to_nat(x))))
             },
         }

@@ -80,7 +80,7 @@ namespace BitVec {
     }
 
     theorem udiv_of_lt({ n: ℕ }, a, d: BitVec(n), h: a.to_nat() < d.to_nat()): a.udiv(d) = zero {
-        zero_of_to_nat(a.udiv(d), to_nat_udiv(a, d, bv_pos(a.to_nat(), d.to_nat(), h)).trans(div_of_lt(a.to_nat(), d.to_nat(), h)))
+        zero_of_to_nat(a.udiv(d), to_nat_udiv(a, d, pos(a.to_nat(), d.to_nat(), h)).trans(div_of_lt(a.to_nat(), d.to_nat(), h)))
     }
 
     theorem urem_of_lt({ n: ℕ }, a, d: BitVec(n), h: a.to_nat() < d.to_nat()): a.urem(d) = a {

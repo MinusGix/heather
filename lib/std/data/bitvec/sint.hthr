@@ -485,7 +485,7 @@ namespace BitVec {
         let d := neg_to_nat(x, lt_cast(0, 0, m, x.to_nat(), Refl(), (e).symm, pos));
         let l :=
             sign_lower_value(x.to_nat(), q, p, pow_two_succ_add(k), le_cast(m, x.to_nat(), p, p, (e).symm, Refl(), h), to_nat_lt_pow(x));
-        sign_bit_large(k, x.neg(), le_cast(p, p, bv_magnitude(x.to_nat(), q), x.neg().to_nat(), Refl(), (d).symm, l))
+        sign_bit_large(k, x.neg(), le_cast(p, p, neg_magnitude(x.to_nat(), q), x.neg().to_nat(), Refl(), (d).symm, l))
     }
 }
 
@@ -495,10 +495,10 @@ theorem bv_negative_test(z: Int, x, p: ℕ, h: z = 0, hi: x < p, b: Bool):
     let f := λ (i: Int) => Int::le_bool(i.succ(), z);
     match b {
         true => {
-            let d := bv_magnitude(x, p);
-            let e := map_eq(f, Int::sub_nat_nat(x, p), Int::neg_of_nat(d), bv_sub_negative(x, p, hi));
+            let d := BitVec::neg_magnitude(x, p);
+            let e := map_eq(f, Int::sub_nat_nat(x, p), Int::neg_of_nat(d), BitVec::sub_negative(x, p, hi));
             let r := Int::le_bool_reflects(Int::neg_of_nat(d).succ(), 0);
-            e.trans(map_eq(Int::le_bool(Int::neg_of_nat(d).succ()), z, 0, h).trans(Reflects::eq_true(Int::le_bool(Int::neg_of_nat(d).succ(), 0), r, neg_of_nat_lt_zero(d, bv_difference_pos(x, p, hi)))))
+            e.trans(map_eq(Int::le_bool(Int::neg_of_nat(d).succ()), z, 0, h).trans(Reflects::eq_true(Int::le_bool(Int::neg_of_nat(d).succ(), 0), r, neg_of_nat_lt_zero(d, BitVec::difference_pos(x, p, hi)))))
         },
         false => map_eq(Int::le_bool(OfNat(x).succ()), z, 0, h),
     }

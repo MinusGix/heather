@@ -4,20 +4,6 @@ import std::num::nat;
 
 // Count from the low end of the word. An empty tail contributes no
 // significant digits until the first set bit is encountered.
-fn trailing_step(b: Bool, t: ℕ) → ℕ {
-    match b {
-        true => 0,
-        false => Succ(t),
-    }
-}
-
-fn length_step(b: Bool, t: ℕ) → ℕ {
-    match t {
-        0 => Nat::of_bit(b),
-        j + 1 => Succ(Succ(j)),
-    }
-}
-
 theorem of_bit_le_one(b: Bool): Nat::of_bit(b) <= 1 {
     match b {
         true => le_refl(1),
@@ -25,25 +11,39 @@ theorem of_bit_le_one(b: Bool): Nat::of_bit(b) <= 1 {
     }
 }
 
-theorem trailing_step_le(b: Bool, t, k: ℕ, h: t <= k): trailing_step(b, t) <= Succ(k) {
-    match b {
-        true => nonneg(Succ(k)),
-        false => nat_lift_le(t, k, h),
-    }
-}
-
-theorem length_step_le(b: Bool, t, k: ℕ): t <= k → length_step(b, t) <= Succ(k) {
-    match t {
-        0 => λ h => le_trans(Nat::of_bit(b), 1, Succ(k), of_bit_le_one(b), nat_lift_le(0, k, h)),
-        j + 1 => λ h => nat_lift_le(Succ(j), k, h),
-    }
-}
-
-theorem ones_step_le(b: Bool, t, k: ℕ, h: t <= k): Nat::of_bit(b) + t <= Succ(k) {
-    add_le_mono(Nat::of_bit(b), 1, t, k, of_bit_le_one(b), h)
-}
-
 namespace BitVec {
+    fn trailing_step(b: Bool, t: ℕ) → ℕ {
+        match b {
+            true => 0,
+            false => Succ(t),
+        }
+    }
+
+    fn length_step(b: Bool, t: ℕ) → ℕ {
+        match t {
+            0 => Nat::of_bit(b),
+            j + 1 => Succ(Succ(j)),
+        }
+    }
+
+    priv theorem trailing_step_le(b: Bool, t, k: ℕ, h: t <= k): trailing_step(b, t) <= Succ(k) {
+        match b {
+            true => nonneg(Succ(k)),
+            false => nat_lift_le(t, k, h),
+        }
+    }
+
+    priv theorem length_step_le(b: Bool, t, k: ℕ): t <= k → length_step(b, t) <= Succ(k) {
+        match t {
+            0 => λ h => le_trans(Nat::of_bit(b), 1, Succ(k), of_bit_le_one(b), nat_lift_le(0, k, h)),
+            j + 1 => λ h => nat_lift_le(Succ(j), k, h),
+        }
+    }
+
+    priv theorem ones_step_le(b: Bool, t, k: ℕ, h: t <= k): Nat::of_bit(b) + t <= Succ(k) {
+        add_le_mono(Nat::of_bit(b), 1, t, k, of_bit_le_one(b), h)
+    }
+
     fn trailing_zeros({ n: ℕ }, x: BitVec(n)) → ℕ {
         match x {
             BNil => 0,
@@ -163,28 +163,28 @@ namespace BitVec {
 
 // One unit of fuel reads one low digit, ignoring higher digits when
 // fuel runs out. These definitions operate directly on natural numbers.
-fn trailing_zeros_in(fuel, v: ℕ) → ℕ {
-    match fuel generalizing (v) {
-        0 => 0,
-        k + 1 with (ih) => trailing_step(BitVec::odd_bit(v), ih(BitVec::high_bits(v))),
-    }
-}
-
-fn bit_length_in(fuel, v: ℕ) → ℕ {
-    match fuel generalizing (v) {
-        0 => 0,
-        k + 1 with (ih) => length_step(BitVec::odd_bit(v), ih(BitVec::high_bits(v))),
-    }
-}
-
-fn count_ones_in(fuel, v: ℕ) → ℕ {
-    match fuel generalizing (v) {
-        0 => 0,
-        k + 1 with (ih) => Nat::of_bit(BitVec::odd_bit(v)) + ih(BitVec::high_bits(v)),
-    }
-}
-
 namespace BitVec {
+    fn trailing_zeros_in(fuel, v: ℕ) → ℕ {
+        match fuel generalizing (v) {
+            0 => 0,
+            k + 1 with (ih) => trailing_step(odd_bit(v), ih(high_bits(v))),
+        }
+    }
+
+    fn bit_length_in(fuel, v: ℕ) → ℕ {
+        match fuel generalizing (v) {
+            0 => 0,
+            k + 1 with (ih) => length_step(odd_bit(v), ih(high_bits(v))),
+        }
+    }
+
+    fn count_ones_in(fuel, v: ℕ) → ℕ {
+        match fuel generalizing (v) {
+            0 => 0,
+            k + 1 with (ih) => Nat::of_bit(odd_bit(v)) + ih(high_bits(v)),
+        }
+    }
+
     theorem trailing_zeros_of_nat(n, v: ℕ): of_nat(v, n := n).trailing_zeros() = trailing_zeros_in(n, v) {
         match n generalizing (v) {
             0 => Refl(),
@@ -237,51 +237,49 @@ namespace BitVec {
     {
         popcount_to_nat(zero_extend(extra, x)).trans(count_ones_zero_extend(n, extra, x).trans(popcount_to_nat(x).symm))
     }
-}
 
-theorem bit_length_in_zero(fuel: ℕ): bit_length_in(fuel, 0) = 0 {
-    match fuel {
-        0 => Refl(),
-        k + 1 with (ih) => cong_fn(length_step(false), ih),
+    priv theorem bit_length_in_zero(fuel: ℕ): bit_length_in(fuel, 0) = 0 {
+        match fuel {
+            0 => Refl(),
+            k + 1 with (ih) => cong_fn(length_step(false), ih),
+        }
     }
-}
 
-theorem count_ones_in_zero(fuel: ℕ): count_ones_in(fuel, 0) = 0 {
-    match fuel {
-        0 => Refl(),
-        k + 1 with (ih) => ih,
+    priv theorem count_ones_in_zero(fuel: ℕ): count_ones_in(fuel, 0) = 0 {
+        match fuel {
+            0 => Refl(),
+            k + 1 with (ih) => ih,
+        }
     }
-}
 
-// The first set bit is at the trailing count, unless the word is zero.
-theorem trailing_full(b: Bool, t, k: ℕ): trailing_step(b, t) = Succ(k) → b = false {
-    match b {
-        true => λ h => false_elim(succ_ne_zero(k, (h).symm)),
-        false => λ h => Refl(),
+    // The first set bit is at the trailing count, unless the word is zero.
+    priv theorem trailing_full(b: Bool, t, k: ℕ): trailing_step(b, t) = Succ(k) → b = false {
+        match b {
+            true => λ h => false_elim(succ_ne_zero(k, (h).symm)),
+            false => λ h => Refl(),
+        }
     }
-}
 
-theorem length_empty(t: ℕ, b: Bool): length_step(b, t) = 0 → t = 0 {
-    match t {
-        0 => λ h => Refl(),
-        k + 1 => λ h => false_elim(succ_ne_zero(Succ(k), h)),
+    priv theorem length_empty(t: ℕ, b: Bool): length_step(b, t) = 0 → t = 0 {
+        match t {
+            0 => λ h => Refl(),
+            k + 1 => λ h => false_elim(succ_ne_zero(Succ(k), h)),
+        }
     }
-}
 
-theorem digit_empty(b: Bool): Nat::of_bit(b) = 0 → b = false {
-    match b {
-        true => λ h => false_elim(succ_ne_zero(0, h)),
-        false => λ h => Refl(),
+    priv theorem digit_empty(b: Bool): Nat::of_bit(b) = 0 → b = false {
+        match b {
+            true => λ h => false_elim(succ_ne_zero(0, h)),
+            false => λ h => Refl(),
+        }
     }
-}
 
-theorem leading_full(n, len: ℕ, bound: len <= n, h: n - len = n): len = 0 {
-    sub_sub_self(n, len, bound).symm.trans(cong_fn(sub(n), h).trans(sub_self(n)))
-}
+    priv theorem leading_full(n, len: ℕ, bound: len <= n, h: n - len = n): len = 0 {
+        sub_sub_self(n, len, bound).symm.trans(cong_fn(λ (k: ℕ) => n - k, h).trans(sub_self(n)))
+    }
 
-theorem ones_empty(a, b: ℕ, h: a + b = 0): a = 0 { by omega }
+    priv theorem ones_empty(a, b: ℕ, h: a + b = 0): a = 0 { by omega }
 
-namespace BitVec {
     theorem eq_zero_of_trailing_zeros(n: ℕ, x: BitVec(n)): x.trailing_zeros() = n → x = zero(n := n) {
         match x {
             BNil => λ h => Refl(),

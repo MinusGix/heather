@@ -413,7 +413,7 @@ namespace Sha2 {
 
 // A k-byte register spells its most significant byte first.
 namespace Sha2 {
-    fn spelling(k: ℕ, w: BitVec(byte_width(k))) → List<BitVec(8)> { BitVec::bytes_be(k, w).value }
+    fn spelling(k: ℕ, w: BitVec(BitVec::byte_width(k))) → List<BitVec(8)> { BitVec::bytes_be(k, w).value }
 
     // Keep doubled folded at the call site. Converting mul(2 ^ 8, y)
     // there can unfold 256 additions in the uncached checker.
@@ -447,11 +447,11 @@ namespace Sha2 {
         be_step(xs, lo, hi.to_nat(), ih).trans(split_value(n, lo, hi, w, h))
     }
 
-    theorem be_value_spelling(k: ℕ, w: BitVec(byte_width(k))): be_value(spelling(k, w)) = w.to_nat() {
+    theorem be_value_spelling(k: ℕ, w: BitVec(BitVec::byte_width(k))): be_value(spelling(k, w)) = w.to_nat() {
         match k {
             0 => map_eq(λ (x: BitVec(0)) => x.to_nat(), BNil, w, BitVec::rebuild_eq(w)),
             j + 1 with (ih) => {
-                let n := byte_width(j);
+                let n := BitVec::byte_width(j);
                 let lo := BitVec::take_low(8, n, w);
                 let hi := BitVec::drop_low(8, n, w);
                 join_value(n, lo, hi, w, spelling(j, hi), ih(hi), BitVec::concat_take_drop(8, n, w))
@@ -459,22 +459,22 @@ namespace Sha2 {
         }
     }
 
-    theorem word_of_spelled(k: ℕ, w: BitVec(byte_width(k))):
-        BitVec::of_nat(be_value(spelling(k, w)), n := byte_width(k)) = w
+    theorem word_of_spelled(k: ℕ, w: BitVec(BitVec::byte_width(k))):
+        BitVec::of_nat(be_value(spelling(k, w)), n := BitVec::byte_width(k)) = w
     {
-        cong_fn(λ (x: ℕ) => BitVec::of_nat(x, n := byte_width(k)), be_value_spelling(k, w)).trans(BitVec::of_nat_to_nat(w))
+        cong_fn(λ (x: ℕ) => BitVec::of_nat(x, n := BitVec::byte_width(k)), be_value_spelling(k, w)).trans(BitVec::of_nat_to_nat(w))
     }
 }
 
 namespace Sha2 {
-    fn spelled(k: ℕ, ws: List<BitVec(byte_width(k))>) → List<BitVec(8)> {
+    fn spelled(k: ℕ, ws: List<BitVec(BitVec::byte_width(k))>) → List<BitVec(8)> {
         match ws {
             [] => [],
             [w, ..t] with (ih) => spelling(k, w) ++ ih,
         }
     }
 
-    theorem len_spelled(k: ℕ, ws: List<BitVec(byte_width(k))>): spelled(k, ws).len() = k * ws.len() {
+    theorem len_spelled(k: ℕ, ws: List<BitVec(BitVec::byte_width(k))>): spelled(k, ws).len() = k * ws.len() {
         match ws {
             [] => mul_zero(k).symm,
             [w, ..t] with (ih) =>
@@ -482,9 +482,9 @@ namespace Sha2 {
         }
     }
 
-    fn parse_piece(k: ℕ, xs: List<BitVec(8)>) → BitVec(byte_width(k)) { BitVec::of_nat(be_value(xs)) }
+    fn parse_piece(k: ℕ, xs: List<BitVec(8)>) → BitVec(BitVec::byte_width(k)) { BitVec::of_nat(be_value(xs)) }
 
-    theorem pieces_spelled(k: ℕ, ws: List<BitVec(byte_width(k))>):
+    theorem pieces_spelled(k: ℕ, ws: List<BitVec(BitVec::byte_width(k))>):
         pieces(k, ws.len(), spelled(k, ws)).map(parse_piece(k)) = ws
     {
         match ws {
@@ -513,7 +513,7 @@ namespace Sha2 {
         map_eq(λ (xs: [BitVec(8); k]) => parse_piece(k, xs.value), v, BitVec::bytes_be(k, w), h).trans(word_of_spelled(k, w))
     }
 
-    theorem spelling_update(k: ℕ, w: BitVec(byte_width(k)), r: ℕ, b: BitVec(8)):
+    theorem spelling_update(k: ℕ, w: BitVec(BitVec::byte_width(k)), r: ℕ, b: BitVec(8)):
         spelling(k, BitVec::with_byte_be(k, w, r, b)) = BitVec::bytes_be(k, w).put(r, b).value
     {
         let v := BitVec::bytes_be(k, w).put(r, b);

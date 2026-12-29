@@ -37,9 +37,9 @@ namespace BitVec {
     }
 }
 
-fn byte_width(k: ℕ) → ℕ { k * 8 }
-
 namespace BitVec {
+    fn byte_width(k: ℕ) → ℕ { k * 8 }
+
     fn bytes_le(k: ℕ, w: BitVec(byte_width(k))) → [BitVec(8); k] {
         match k generalizing (w) {
             0 => Array::empty,
