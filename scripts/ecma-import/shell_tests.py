@@ -1,14 +1,16 @@
-"""Run pinned Test262 assignment scripts on a script shell.
+"""Run pinned Test262 assignment and typeof scripts on a script shell.
 
 A fresh process per file and mode isolates globals. The hash covers the
 ordered file names, harness and test bodies before any file is executed.
 """
+import argparse
 from collections import defaultdict
 import hashlib
 import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 from source import TARGET
@@ -17,11 +19,17 @@ REVISION = "3bdf15a6e251c469fea90cc613486b84272785a7"
 LOGICAL = "test/language/expressions/logical-assignment"
 SIMPLE = "test/language/expressions/assignment"
 ANNEX = "test/annexB/language/expressions/logical-assignment"
+TYPEOF = "test/language/expressions/typeof"
+WEB_TYPEOF = "test/annexB/language/expressions/typeof"
 PINS = {
     LOGICAL: "7d2e875def8df27d91577923d3187042e8cac9a7fca27a1e4bd56104b7e70a66",
     SIMPLE: "ee634783f211641faa1e87d85561f7c7d666b58c30973ac0181ae9ee652a392b",
     ANNEX: "84d0a37cf6bd000093444c959d85679a8121ccfb07d7a6968f0c45d9855f3aa9",
+    TYPEOF: "5d95d5e840542e3c793ef1f7018131acdedcc909ecaf0ddd53b17dbcdc025300",
+    WEB_TYPEOF: "83c17e3448ab9e489417efb3953a66da32a13605687c059fc76526d37e6c54f6",
 }
+LABELS = {LOGICAL: "logical assignment", SIMPLE: "simple assignment", ANNEX: "Annex B logical assignment",
+          TYPEOF: "typeof", WEB_TYPEOF: "Annex B typeof"}
 # Use the shell's own IsHTMLDDA object, if it provides one. A JS object
 # with a valueOf or toString method would not have the required behaviour.
 WEB = """var $262 = {IsHTMLDDA: createIsHTMLDDA()};"""
@@ -44,7 +52,7 @@ def inputs(root, folder):
     # Shells run files as scripts, Node usually wraps a file in a module.
     # Install the harness as a global script in both cases.
     scripts = {name: "(0, eval)(" + json.dumps(code) + ");\n" for name, code in zip(helpers, data)}
-    if folder == ANNEX:
+    if folder in (ANNEX, WEB_TYPEOF):
         scripts["web"] = "(0, eval)(" + json.dumps(WEB) + ");\n"
     return scripts, dict(zip((p.name for p in tests), data[len(helpers):], strict=True))
 
@@ -107,14 +115,29 @@ def run_group(engine, folder, scripts, tests):
                 if result != "ok":
                     failed[name, result].append("strict" if strict else "sloppy")
     failures = sum(map(len, failed.values()))
-    label = {ANNEX: "Annex B", SIMPLE: "simple assignment", LOGICAL: "logical assignment"}[folder]
+    label = LABELS[folder]
     print(f"{engine} Test262 {label}: {count - failures}/{count} runs passed across {len(tests)} files", flush=True)
     for (name, message), variants in failed.items():
         print(f"  FAIL {name} ({', '.join(variants)}): {message}", flush=True)
     return failures
 
 
-def run_tests(engine, root, web=False):
-    folders = [ANNEX] if web else [LOGICAL, SIMPLE]
+def run_tests(engine, root, folders=(LOGICAL, SIMPLE)):
     groups = [(folder, *inputs(root, folder)) for folder in folders]
     return sum(run_group(engine, *group) for group in groups)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path, help=f"Test262 checkout at {REVISION}")
+    parser.add_argument("--engine", default="node", help="script shell (default node)")
+    parser.add_argument("--group", required=True, choices=["assignment", "typeof"])
+    parser.add_argument("--annex-b", action="store_true", help="include tests requiring createIsHTMLDDA")
+    args = parser.parse_args()
+    core, web = ((LOGICAL, SIMPLE), ANNEX) if args.group == "assignment" else ((TYPEOF,), WEB_TYPEOF)
+    try:
+        TARGET.mkdir(parents=True, exist_ok=True)
+        if run_tests(args.engine, args.root, (*core, web) if args.annex_b else core):
+            sys.exit("Test262 failures above.")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

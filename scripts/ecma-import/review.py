@@ -10,15 +10,33 @@ import subprocess
 import sys
 
 from assignment import assignment
-from source import (CORRECTIONS, DIRECTORY, REVISION, ROOT, TARGET, clauses, correct,
+from source import (CORRECTIONS, DIRECTORY, REVISION, ROOT, TARGET, TYPEOF, Correction, clauses, correct,
                     pinned_snapshot, read_algorithms)
 from translate import VALUES, WEB_HOST, WEB_LABEL, emit, generate, verify
+from type_queries import TYPE_LABEL
 
 
 INSERTION = "step-to-boolean-web-compat-insertion-point"
 ANNEX = "sec-IsHTMLDDA-internal-slot-to-boolean"
 NOTE = (f'1. [id="{INSERTION}"] NOTE: This step is replaced in section '
         f'<emu-xref href="#{ANNEX}"></emu-xref>.')
+TYPE_INSERTION = "step-typeof-web-compat-insertion-point"
+TYPE_ANNEX = "sec-IsHTMLDDA-internal-slot-typeof"
+TYPE_NOTE = NOTE.replace(INSERTION, TYPE_INSERTION).replace(ANNEX, TYPE_ANNEX)
+WEB_RULES = {
+    "ToBoolean": (INSERTION, ANNEX, NOTE, WEB_LABEL, "ToBoolean", "ToBoolean"),
+    "typeof": (TYPE_INSERTION, TYPE_ANNEX, TYPE_NOTE, TYPE_LABEL, "the `typeof` Operator",
+               f'<emu-xref href="#{TYPEOF}">the evaluation semantics for `typeof`</emu-xref>'),
+}
+# Only the unmodified 2025 edition. A changed candidate needs its own
+# review. Never treat an internal slot and a method as interchangeable.
+ES2025 = "525626fffc5737ad2eab8898f36e2a29189ada2d31316cc5beffeea1b4122321"
+CALL_METHOD = Correction(
+    TYPEOF, "UnaryExpression : `typeof` UnaryExpression",
+    '1. If _val_ has a [[Call]] internal slot, return *"function"*.',
+    '1. If _val_ has a [[Call]] internal method, return *"function"*.',
+    "TC39 editorial correction to typeof, https://github.com/tc39/ecma262/commit/3881d95ddf96b719cd9ad9d7d606cb21f17d3f00",
+)
 WEB_SCOPE = ("The ECMAScript language syntax and semantics defined in this annex are required when the "
              "ECMAScript host is a web browser. The content of this annex is normative but optional if "
              "the ECMAScript host is not a web browser.")
@@ -50,23 +68,24 @@ def simple_only(rule, text):
 def web_replacement(rule, text):
     """The 2025 edition puts the optional web step in Annex B. Check the
     link in both directions and read its actual body under our host guard."""
-    target = f'replaces-step="{INSERTION}"'
-    if NOTE not in rule.steps and target not in text:
+    insertion, annex, note, label, title, subject = WEB_RULES[rule.name]
+    target = f'replaces-step="{insertion}"'
+    if note not in rule.steps and target not in text:
         return rule
-    if rule.steps.count(NOTE) != 1 or text.count(target) != 1:
-        raise ValueError("expected exactly one ToBoolean insertion point and replacement")
+    if rule.steps.count(note) != 1 or text.count(target) != 1:
+        raise ValueError(f"expected exactly one {rule.name} insertion point and replacement")
     web = re.search(r'^<emu-annex id="sec-additional-ecmascript-features-for-web-browsers" '
                     r'namespace="annexB" normative>.*?^</emu-annex>$', text, re.M | re.S)
-    if not web or f"<p>{WEB_SCOPE}</p>" not in web[0] or text.count(f'<emu-annex id="{ANNEX}"') != 1:
+    if not web or f"<p>{WEB_SCOPE}</p>" not in web[0] or text.count(f'<emu-annex id="{annex}"') != 1:
         raise ValueError("missing normative web annex")
-    match = re.search(rf'<emu-annex id="{ANNEX}">\s*<h1>Changes to ToBoolean</h1>\s*'
-                      rf'<p>The following step replaces step <emu-xref href="#{INSERTION}"></emu-xref> '
-                      rf'of ToBoolean:</p>\s*<emu-alg {target}>\s*(1\. [^\n]+)\s*</emu-alg>\s*</emu-annex>',
+    match = re.search(rf'<emu-annex id="{annex}">\s*<h1>Changes to {re.escape(title)}</h1>\s*'
+                      rf'<p>The following step replaces step <emu-xref href="#{insertion}"></emu-xref> '
+                      rf'of {re.escape(subject)}:</p>\s*<emu-alg {target}>\s*(1\. [^\n]+)\s*</emu-alg>\s*</emu-annex>',
                       web[0])
     if not match:
-        raise ValueError("unrecognized ToBoolean replacement in Annex B")
-    i = rule.steps.index(NOTE)
-    expanded = (f"1. {WEB_LABEL} If {WEB_HOST}, then", "  " + match[1])
+        raise ValueError(f"unrecognized {rule.name} replacement in Annex B")
+    i = rule.steps.index(note)
+    expanded = (f"1. {label} If {WEB_HOST}, then", "  " + match[1])
     return replace(rule, steps=rule.steps[:i] + expanded + rule.steps[i + 1:])
 
 
@@ -80,12 +99,18 @@ import ordinary;
 import bindings;
 import references;"""]
     text = candidate.decode("utf-8")
+    if digest == ES2025:
+        corrections = (*corrections, CALL_METHOD)
     for rule in correct(read_algorithms(text), corrections):
-        if rule.name == "ToBoolean":
+        for fix in corrections:
+            if rule.key == (fix.clause, fix.production):
+                parts.append(f"// Correction: {fix.reason}\n// - {fix.before}\n// + {fix.after}")
+        if rule.name in WEB_RULES:
             resolved = web_replacement(rule, text)
             if show_links and resolved != rule:
-                print(f"#{ANNEX} replaces #{INSERTION} under the optional web rule")
-                print(resolved.steps[rule.steps.index(NOTE) + 1])
+                insertion, annex, note, *_ = WEB_RULES[rule.name]
+                print(f"#{annex} replaces #{insertion} under the optional web rule")
+                print(resolved.steps[rule.steps.index(note) + 1])
             rule = resolved
         earlier = simple_only(rule, text)
         if earlier:
@@ -155,6 +180,9 @@ def review(candidate, diff):
 
     restrictions = []
     text = agreement(candidate, show_links=diff, restrictions=restrictions)
+    for line in text.splitlines():
+        if line.startswith("// Correction: "):
+            print(line[3:])
     path = TARGET / "ecma/review.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")

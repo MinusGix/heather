@@ -15,9 +15,10 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from references import ENV_LINK
 from source import (ASSIGNMENT, BINDING_HEADERS, CORRECTIONS, DIRECTORY, OBJECT_HEADERS, REFERENCE_HEADERS, REVISION,
-                    ROOT, TARGET, parse, pinned_snapshot, read_algorithms)
+                    ROOT, TARGET, TYPEOF, parse, pinned_snapshot, read_algorithms)
 from structured import require, witness
 from translate import generate, verify
+from type_tree import TYPEOF_WEB, typeof_witness
 from value_steps import value_steps
 
 
@@ -58,6 +59,11 @@ def compare(directory, roots):
             sites.update(site.marker + site.name for site in calls.named)
             sites.update(calls.other)
             if algorithm.production:
+                if algorithm.clause == TYPEOF:
+                    require(calls.prose == [TYPEOF_WEB], "unexpected unparsed typeof steps")
+                    proofs.append(typeof_witness(algorithm, parsed, grammar))
+                    print(f"{name}: reviewed prose for Host::Web")
+                    continue
                 require(not calls.prose, "unparsed Evaluation steps")
                 reader = assignment_witness if algorithm.clause == ASSIGNMENT else witness
                 proofs.append(reader(algorithm, parsed, grammar))

@@ -55,10 +55,15 @@ def condition(node):
         return f"{condition(data['left'])} and {condition(data['right'])}"
     if kind == "BinaryCondition" and data["op"] == {"Eq": {}}:
         return f"{term(data['left'])} = {term(data['right'])}"
-    require(data.get("negation") is False, f"unexpected condition {kind}")
     if kind == "TypeCheckCondition":
+        require(type(data.get("negation")) is bool, "expected a polarity")
         ty, = data["ty"]
-        return f"{term(data['expr'])} is {ty}"
+        polarity = " is not " if data["negation"] else " is "
+        return term(data["expr"]) + polarity + ty
+    require(data.get("negation") is False, f"unexpected condition {kind}")
+    if kind == "HasFieldCondition" and data["form"] == {"InternalMethod": {}} and data["tyOpt"] is None:
+        field, = data["field"]
+        return f"_{variable(data['ref'])}_ has a [[{unwrap(field, 'FieldLiteral')['name']}]] internal method"
     if kind == "HasFieldCondition" and data["form"] == {"InternalSlot": {}} and data["tyOpt"] is None:
         field, = data["field"]
         return f"_{variable(data['ref'])}_ has an [[{unwrap(field, 'FieldLiteral')['name']}]] internal slot"

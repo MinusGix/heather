@@ -6,11 +6,13 @@ reviewed: 2026-12-29
 A reader can take a real ECMA-262 rule through regeneration, correct a bad step without editing generated code, and prove a law that accounts for both results and side effects.
 
 ## Evidence
-The [design and feature list](../docs/library/javascript-design.md) follow 46 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The release needs no correction.
+The [design and feature list](../docs/library/javascript-design.md) follow 48 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The release needs no correction.
 
 `ShortCircuit::write_back_iff` characterizes an unconditional store. `PropertyOps::one_key` and `simple_key` distinguish when a computed key is converted. The [assignment comparison](../docs/library/javascript-assignments.md) found 28 distinct disagreements across 220 inputs per engine. Both Rust kernels replayed the 220 matching equations.
 
 `ObjectHeap::has_find`, `get_find` and `set_find` reduce delegation to first-descriptor search on finite ordinary prototype chains. `deleted_binding` proves the strict error and sloppy outcomes for a property that disappears from an object environment during the right operand. `bound_logical` preserves the chosen binding across arbitrary getter and right operand effects.
+
+`PropertyOps::comma_unbound` shows why removing `null,` from `typeof (null, x)` can change a throw into a string. `Value::type_undefined` characterizes that string for an already obtained value. The review of the pinned 2025 edition applies TC39's real editorial correction of the test for the internal call method. The 2026 pin remains untouched.
 
 ## Remaining
 The caller supplies conversion of non-key values, private methods, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
@@ -19,6 +21,6 @@ The caller supplies conversion of non-key values, private methods, non-object en
 Try concrete key conversion with `--plan ToPropertyKey`. Exercise the binding laws on changes to `Symbol.unscopables` and compare the runs with Test262. For automatic import, carry a source span and an explicit type for each test and call.
 
 ## Handoff
-Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 33 operation signatures and step trees, 13 grammar targets and 152 call sites. The independent JSON translation of all 13 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 46 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
+Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 34 operation signatures and step trees, 14 grammar targets and 155 call sites. The independent JSON translation of all 14 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 48 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
 
-Both Rust kernels and the checker in Lean accepted the 40-rule model together with 2,604 Node and Test262 equations, 220 assignment equations, ESMeta proofs and draft comparisons. See [[generated-equality-with-a-proof-field]] and [[rw-misses-a-nested-call-in-a-projection]] for two proof-writing limitations.
+Both Rust kernels and the checker in Lean accepted the 46-rule model together with 2,604 Node and Test262 equations, 220 assignment equations, ESMeta proofs and draft comparisons. See [[generated-equality-with-a-proof-field]] and [[rw-misses-a-nested-call-in-a-projection]] for two proof-writing limitations.

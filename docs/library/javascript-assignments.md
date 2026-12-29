@@ -113,7 +113,7 @@ missed the ReferenceError for a strict write after deletion in
 `S11.13.1_A5_T*.js` and `S11.13.1_A6_T*.js` cases where a binding appears
 or disappears during the right operand.
 
-The [runner](../../scripts/ecma-import/assignment_tests.py) checks a hash
+The [runner](../../scripts/ecma-import/shell_tests.py) checks a hash
 covering the file names, bodies and harness at Test262 revision
 `3bdf15a6e251c469fea90cc613486b84272785a7`. It takes the 81 immediate
 `*.js` files in `logical-assignment` and the 109 in `assignment`, excluding

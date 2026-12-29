@@ -6,7 +6,7 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 
-from assignment_tests import shell
+from shell_tests import shell
 from source import DIRECTORY, ROOT, TARGET
 
 

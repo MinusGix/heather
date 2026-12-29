@@ -119,6 +119,39 @@ for (const [i, x] of samples.entries()) {
   }
 }
 
+// Reflect.apply checks IsCallable before touching the argument list.
+// The throwing length getter makes that check observable without ever
+// invoking the target. Even a revoked proxy retains its callability.
+function isCallable(value) {
+  const reached = {};
+  try {
+    Reflect.apply(value, null, { get length() { throw reached; } });
+  } catch (error) {
+    if (error === reached) return true;
+    if (error instanceof TypeError) return false;
+    throw error;
+  }
+  throw new Error("expected the callable check or the length getter to throw");
+}
+
+const revoked = Proxy.revocable(() => {}, {});
+revoked.revoke();
+const objects = [
+  [function f() {}, true], [() => {}, true], [class C {}, true],
+  [function* g() {}, true], [Array.bind(null), true], [revoked.proxy, true],
+  [new Proxy({}, {}), false], [{ [Symbol.toStringTag]: "Function" }, false],
+];
+const queries = samples.map((x, i) => [x, `v${i}`, false]);
+for (const [x, callable] of objects) {
+  queries.push([x, `Object(${queries.length})`, callable]);
+}
+for (const [i, [x, value, callable]] of queries.entries()) {
+  const load = `Eval::pure(Immediate(${value}))`;
+  expect(`type_${i}<S>(ops: PropertyOps<S>, s: S)`,
+    `(${value}.is_callable(λ _ => ${callable}), ops.type_of(Standard, λ _ => ${callable}, ${load}).run(s))`,
+    `(${isCallable(x)}, (Ok(TypeName::${typeof x}), s))`);
+}
+
 // Each operation runs with ordinary operands, and then with a throw at
 // every evaluation and read site, including ones JS should never reach.
 const operations = [

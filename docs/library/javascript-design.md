@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 46 algorithms from the
+The experiment takes 48 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 The importer also generates a tree of expressions, an interpreter and
 a proof that we can rewrite inside each of these operators. A small
@@ -104,6 +104,7 @@ and produce a perfectly well-typed definition.
 | `Number::equal`, `Number::sameValue`, `Number::sameValueZero`, `BigInt::equal` | Comparisons on the numeric payloads |
 | `SameType`, `SameValueNonNumber`, `SameValue`, `SameValueZero`, `IsStrictlyEqual` | Comparisons on all eight language types, with proof arguments for the restricted operation |
 | `ToBoolean`, `CanonicalizeKeyedCollectionKey`, `Object.is` | Truthiness for a given host, key normalization and the result of the built-in on two values |
+| `IsCallable` and Evaluation of `typeof` | Test for a `[[Call]]` internal method, distinguish an unresolvable reference and apply the optional web rule |
 | Evaluation of `void`, `!`, `===`, `!==`, `&&`, `\|\|`, `??`, `?:` and `,` | An action on an arbitrary state type `S` |
 | Evaluation of `&&=`, `\|\|=` and `??=` | A read that returns the reference to use on a possible write, and a branch for named evaluation |
 | Evaluation of `=` | A single target or assignment pattern, including the optional web case |
@@ -270,6 +271,27 @@ This models what these nine operators can observe through
 projects to that simpler interface. `Object.is` here
 is the result of the specified built-in, independent of any lookup or
 replacement of the global property.
+
+### Why does `typeof` need a different operand?
+
+Consider removing the pure left side of `typeof (null, x)`. For an
+unbound `x`, the original throws a ReferenceError and `typeof x` returns
+`"undefined"`. The comma forces a read. The [proof of `comma_unbound`](../../examples/javascript/type_laws.hthr)
+is by reduction through the generated algorithms. A generic value rewrite
+cannot cross this boundary. `PropertyOps::type_of` receives a target so
+it can test `IsUnresolvableReference` **before** calling `GetValue`.
+A reference to a binding whose read throws still propagates the throw.
+This covers the effect of a temporal dead zone when supplied by the
+environment.
+
+For an already obtained value, `type_of_value` relates the generated
+algorithm to a table. `Value::type_undefined` says that the answer is
+`"undefined"` exactly for `undefined` and host objects marked with
+`[[IsHTMLDDA]]`. It uses a discriminator on the actual strings. Only
+`"undefined"` has nine code units. `JSString::ascii_codes` proves that
+constructing the result literals preserves every code unit. A separate
+predicate on object identities tells both algorithms about `[[Call]]`.
+A marked object can be callable.
 
 ## A simplifier that returns its proof
 
@@ -613,21 +635,28 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught two kinds of change in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Twenty-seven of 40 selected clauses changed. Several variables were renamed,
+Twenty-nine of 42 selected clauses changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
 The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
-the accessor fields. All 46 candidate functions agreed. Changing `null` to `+0` in the test
+the accessor fields. All 48 candidate functions agreed. Changing `null` to `+0` in the test
 above instead breaks the agreement proof for `??`.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 25 clauses. Four changes deserve particular care.
+changed 26 clauses. Five changes deserve particular care.
 
-- `ToBoolean` refers to a replacement in Annex B. The review tool checks
+- `ToBoolean` and `typeof` refer to replacements in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
   and that the host condition applies. It translates the linked step
   under the web guard. Omitting the annex is an error.
+- The 2025 `typeof` calls `[[Call]]` an internal slot.
+  [TC39 corrected this to “internal method”](https://github.com/tc39/ecma262/commit/3881d95ddf96b719cd9ad9d7d606cb21f17d3f00).
+  The comparison applies that one-step correction only for the full
+  SHA-256 of the pinned 2025 candidate. It prints the reason and records
+  the old and new lines in the comparison file. The same wording on an
+  unreviewed candidate stops translation. The 2026 reader requires an
+  internal method.
 - `??` tests for a nullish value and puts the right operand in the first
   branch. The 2026 rule tests for a non-nullish value and returns the
   left value first. The comparison proves equal runs for arbitrary
@@ -644,7 +673,7 @@ changed 25 clauses. Four changes deserve particular care.
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The 45 other comparisons have no such restriction.
+  patterns. The 47 other comparisons have no such restriction.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -673,18 +702,18 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-46 blocks and 274 lines. Block, line, production and operation counts
+48 blocks and 293 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 84 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 98 | 2,935 | Generalize the refinements and branch joins |
-| Return | 65 | 2,599 | Completion Records, including empty values |
-| Set | 3 | 947 | Extend local updates and Reference Record edits to heap writes |
+| Let | 85 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 112 | 2,935 | Generalize the refinements and branch joins |
+| Return | 67 | 2,599 | Completion Records, including empty values |
+| Set | 4 | 947 | Extend local updates and Reference Record edits to heap writes |
 | Perform | 10 | 822 | Operations that can call back into user code |
-| Assert | 7 | 595 | Derive preconditions and show the undischarged ones at their call sites |
+| Assert | 8 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 4 | 533 | Generalize the branch join from named evaluation |
 | For and Repeat | 0 | 390 | Invariants, measures and possible divergence |
 
@@ -697,16 +726,16 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 46 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 48 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
-signs of zero even though Python compares them equal. All twelve signatures
+signs of zero even though Python compares them equal. All thirteen signatures
 and step trees match the ecmarkup reader, down to branch structure,
 argument order and line numbers. The two readers share a Heather code
 generator. This checks the parsing of those rules, leaving their
 translation into Heather for separate review.
 
-Three `YetStep` nodes needed manual interpretation. They cover the optional
-web condition in `ToBoolean` and the String and Boolean predicates in
+Four `YetStep` nodes encode the optional web conditions in `ToBoolean`
+and `typeof` and the String and Boolean predicates in
 `SameValueNonNumber`. A pretty-printer can reproduce text that the parser
 didn't understand. The structured reader accepts only the exact reviewed
 sentences in their own operations and reports which interpretations it
@@ -739,12 +768,15 @@ the reference just bound. It takes the branch tests, calls and operand
 positions from the tree. The original source lines identify which rule
 to compare. They do not supply this second translation's control flow.
 
-The comparison writes `target/ecma/esmeta.hthr` and checks thirteen theorems.
+The comparison writes `target/ecma/esmeta.hthr` and checks fourteen theorems.
 Nine say that interpreting the corresponding `ReadRule` yields the same
 action as the direct translation, for arbitrary operands. The [four
-others](../../scripts/ecma-import/assignment_tree.py) construct the
-branches of simple and logical assignment directly from the parsed nodes. They check
-the target name, the write, and the result after the branches rejoin.
+assignment proofs](../../scripts/ecma-import/assignment_tree.py) construct the
+branches of simple and logical assignment directly from the parsed nodes.
+They check the target name, the write, and the result after the branches
+rejoin. The [`typeof` comparison](../../scripts/ecma-import/type_tree.py)
+checks the exceptional reference case, the type table, the host step
+and the callability test.
 As a deliberate error, swapping just the two `AssignmentExpression`
 ordinals in a copy of ESMeta's conditional tree made the `?:` agreement
 proof fail. The original source text was unchanged.
@@ -764,14 +796,15 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 152 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 155 call
 sites in the selected trees. Of those, 21 call modeled value algorithms.
 The read-only and logical rules contain 23 pairs of `? Evaluation` and
 `? GetValue`, three writes and four syntax and name operations per
 logical assignment. Simple assignment adds 12 sites. The object rules
 add 21 sites including twelve dynamic method calls. The reference rules
 add 28, including seven dynamic calls. The binding rules add ten, of
-which the call to `HasBinding` is dynamic.
+which the call to `HasBinding` is dynamic. `typeof` adds three, including
+the reference test.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 
@@ -784,12 +817,12 @@ method calls and `!` assertions at the operation that uses them.
 
 | Starting point | Names reached, including the starting point | Some work outside this count |
 |---|---:|---|
-| `IsLooselyEqual` | 15 | Prove the 12 assertions of normal completion in this body. Model calls into user code and the grammar used to convert strings. |
-| `GetValue` | 14 | Provide a particular environment or private name. Implement the conversion to a property key. |
-| `PutValue` | 15 | Check a concrete global object and implement private writes. |
+| `IsLooselyEqual` | 14 | Prove the 12 assertions of normal completion in this body. Model calls into user code and the grammar used to convert strings. |
+| `GetValue` | 13 | Provide a particular environment or private name. Implement the conversion to a property key. |
+| `PutValue` | 14 | Check a concrete global object and implement private writes. |
 
-For example, `IsLooselyEqual` reuses `SameType`, `IsStrictlyEqual` and `Get`, so
-they do not contribute to the 15. It calls itself with converted arguments.
+For example, `IsLooselyEqual` reuses `SameType`, `IsStrictlyEqual`,
+`IsCallable` and `Get`, so they do not contribute to the 14. It calls itself with converted arguments.
 One path reaches `ToPrimitive`, then `GetMethod`, then `GetV` and finally
 an internal method on an object. The plan stops at that dynamic call.
 An operation can also use an implicit construct or contain opaque prose.
@@ -800,11 +833,14 @@ Treat these counts as a way to explore the work, never a claim of closure.
 For an independent behavioural check, run
 `node scripts/ecma-import/compare.mjs` after building Heather. The
 [driver](../../scripts/ecma-import/compare.mjs) turns real Node results
-into 2,432 closed equations over 32 values. It uses `===`, `Object.is`,
+into 2,472 equations. It uses `===`, `Object.is`,
 `Array.prototype.includes` and keys observed in `Set`. For each operator
 it runs the generated tree interpreter against calls and getter reads
-with a throw at each possible site in turn. Node exercises the standard
-host. The web case has a separate Heather proof.
+with a throw at each possible site in turn over 32 values. The `typeof`
+and `IsCallable` checks add eight object cases including a class and
+a revoked callable proxy. A throwing `length` getter on the argument
+list of `Reflect.apply` makes the callability test observable without
+calling the target. Node exercises the standard host.
 
 The [observation proofs](../../examples/javascript/observations.hthr)
 avoid expanding a large number one successor at a time. They establish
@@ -825,11 +861,21 @@ The [adapter](../../scripts/ecma-import/test262.mjs) checks the hashes of
 the harness and 17 `Object.is` test files together before running them.
 Node runs the harness and prepares the two arguments for each assertion.
 Heather checks the result against the expected Boolean. The 86 assertions
-in each of strict and non-strict mode add 172 equations, for 2,604 in
+in each of strict and non-strict mode add 172 equations, for 2,644 in
 total. The four files about `length`, `name`, property attributes and
 construction are outside this model. These checks sample engine behaviour.
 They leave the JavaScript source to Node and the translation itself subject
 to review.
+
+To run the 16 `typeof` files directly on a shell, use
+
+```sh
+python3 scripts/ecma-import/shell_tests.py /path/to/test262 --group typeof --engine node
+```
+
+All four [tested shells](javascript-assignments.md) passed 32 runs each.
+Use `--engine js128 --annex-b` to include the two additional runs with
+SpiderMonkey's `createIsHTMLDDA()`. Both passed.
 
 The optional tools keep their generated theorems in `target/ecma`. To
 inspect or replay a comparison, use the same commands as for the model.

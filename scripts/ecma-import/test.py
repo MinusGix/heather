@@ -7,12 +7,13 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from assignment_probes import Case, cases, classify, observation
-from assignment_tests import LOGICAL, inputs, modes, test_source
+from shell_tests import LOGICAL, inputs, modes, test_source
 from assignment_tree import guard as assignment_guard
 from dependencies import Call, audit, operation_name, plan, scan, signature
 from object_tree import object_steps
 from reference_tree import reference_steps
-from review import ANNEX, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, WEB_SCOPE, agreement, web_replacement
+from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
+                    TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
 from source import (ASSIGNMENT, BINDINGS, CORRECTIONS, DIRECTORY, ORDINARY, OUTPUT, REFERENCES, ROOT, TARGET,
                     TRAVERSAL, Correction, Step, correct, extract, inventory, pinned_snapshot, read_algorithms, tally)
 from structured import witness
@@ -59,7 +60,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 46)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 48)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -82,6 +83,9 @@ class Import(unittest.TestCase):
                 if algorithm.clause == ASSIGNMENT:
                     self.assertIn("fn RightHand::for_target", view)
                     self.assertNotIn("traversal.hthr:", view)
+                elif algorithm.name == "typeof":
+                    self.assertIn("fn PropertyOps::type_of", view)
+                    self.assertNotIn("traversal.hthr:", view)
                 elif algorithm.production:
                     number, proof = view.rsplit("traversal.hthr:", 1)[1].split("\n", 1)
                     self.assertEqual(code[TRAVERSAL].splitlines()[int(number) - 1], proof.splitlines()[0])
@@ -96,8 +100,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (49, 296))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (46, 274, 7))
+        self.assertEqual((full["blocks"], full["steps"]), (51, 315))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (48, 293, 8))
 
     def test_reordering_productions_preserves_names_and_corrections(self):
         left = BROKEN.index("\n      <emu-grammar>LogicalANDExpression")
@@ -337,6 +341,46 @@ class Import(unittest.TestCase):
         for bad in ["", text * 2, text.replace(WEB_SCOPE, "Informative."), text.replace("Changes to", "Other")]:
             with self.assertRaises(ValueError):
                 web_replacement(earlier, bad)
+
+    def test_typeof_internal_method_correction_is_scoped_to_the_older_step(self):
+        rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "typeof")
+        older = replace(rule, steps=(*rule.steps[:-4], TYPE_NOTE, CALL_METHOD.before, rule.steps[-1]))
+        annex = f"""<emu-annex id="sec-additional-ecmascript-features-for-web-browsers" namespace="annexB" normative>
+  <p>{WEB_SCOPE}</p>
+  <emu-annex id="{TYPE_ANNEX}">
+    <h1>Changes to the `typeof` Operator</h1>
+    <p>The following step replaces step <emu-xref href="#{TYPE_INSERTION}"></emu-xref> of <emu-xref href="#{rule.clause}">the evaluation semantics for `typeof`</emu-xref>:</p>
+    <emu-alg replaces-step="{TYPE_INSERTION}">
+      {rule.steps[-3]}
+    </emu-alg>
+  </emu-annex>
+</emu-annex>"""
+        with self.assertRaisesRegex(ValueError, "internal method"):
+            emit(web_replacement(older, annex))
+        repaired, = correct([older], [CALL_METHOD])
+        self.assertEqual(web_replacement(repaired, annex), rule)
+        with self.assertRaisesRegex(ValueError, "unrecognized typeof"):
+            web_replacement(repaired, annex.replace(rule.clause, "another-rule"))
+        with self.assertRaisesRegex(ValueError, "stale"):
+            correct([rule], [CALL_METHOD])
+        # A change to arbitrary candidate bytes must never enable the overlay.
+        candidate = SNAPSHOT.replace(CALL_METHOD.after, CALL_METHOD.before)
+        with self.assertRaisesRegex(ValueError, "internal method"):
+            agreement(candidate.encode())
+
+    def test_typeof_checks_the_read_and_discharges_the_object_assertion(self):
+        rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "typeof")
+        renamed = replace(rule, steps=tuple(s.replace("_val_", "_argument_") for s in rule.steps))
+        self.assertEqual(emit(rule), emit(renamed))
+        for old, bad in [
+                ("? Evaluation", "! Evaluation"), ("IsUnresolvableReference", "IsPropertyReference"),
+                ("? GetValue(_val_)", "! GetValue(_val_)"), ("is a Boolean", "is a BigInt"),
+                ("an Object.", "a Number."), ("[[IsHTMLDDA]]", "[[Call]]"),
+                ('*"undefined"*', '*"unrecognized"*')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                emit(replace(rule, steps=tuple(s.replace(old, bad) for s in rule.steps)))
+        with self.assertRaisesRegex(ValueError, "unjustified"):
+            emit(replace(rule, steps=rule.steps[:4] + rule.steps[5:]))
 
     def test_missing_or_duplicate_clause(self):
         with self.assertRaisesRegex(ValueError, "missing clauses: sec-toboolean"):
@@ -647,6 +691,17 @@ class Check(unittest.TestCase):
         result = self.check(path.name)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("candidate_Ordinary_set_with_own_descriptor", result.stdout)
+        self.assertIn("`Refl()` proves an equality only", result.stdout)
+
+    def test_callable_host_objects_do_not_bypass_the_web_rule(self):
+        self.file.write_bytes(OUTPUT.read_bytes())
+        path = self.directory / "review.hthr"
+        before = 'has an [[IsHTMLDDA]] internal slot, return *"undefined"*.'
+        changed = SNAPSHOT.replace(before, before.replace("undefined", "function"))
+        path.write_text(agreement(changed.encode()), encoding="utf-8")
+        result = self.check(path.name)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("candidate_PropertyOps_type_of", result.stdout)
         self.assertIn("`Refl()` proves an equality only", result.stdout)
 
     def test_strict_assignment_must_notice_a_disappearing_binding(self):

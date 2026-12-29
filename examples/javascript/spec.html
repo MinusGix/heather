@@ -221,6 +221,23 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-iscallable" type="abstract operation">
+      <h1>
+        IsCallable (
+          _argument_: an ECMAScript language value,
+        ): a Boolean
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It determines if _argument_ is a callable function with a [[Call]] internal method.</dd>
+      </dl>
+      <emu-alg>
+        1. If _argument_ is not an Object, return *false*.
+        1. If _argument_ has a [[Call]] internal method, return *true*.
+        1. Return *false*.
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-sametype" type="abstract operation">
       <h1>
         SameType (
@@ -655,6 +672,29 @@
         <emu-note>
           <p>GetValue must be called even though its value is not used because it may have observable side-effects.</p>
         </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-typeof-operator-runtime-semantics-evaluation" oldids="table-typeof-operator-results,sec-IsHTMLDDA-internal-slot-typeof" type="sdo">
+        <h1>Runtime Semantics: Evaluation</h1>
+        <emu-grammar>UnaryExpression : `typeof` UnaryExpression</emu-grammar>
+        <emu-alg>
+          1. Let _val_ be ? Evaluation of |UnaryExpression|.
+          1. If _val_ is a Reference Record, then
+            1. If IsUnresolvableReference(_val_) is *true*, return *"undefined"*.
+          1. Set _val_ to ? GetValue(_val_).
+          1. If _val_ is *undefined*, return *"undefined"*.
+          1. If _val_ is *null*, return *"object"*.
+          1. If _val_ is a String, return *"string"*.
+          1. If _val_ is a Symbol, return *"symbol"*.
+          1. If _val_ is a Boolean, return *"boolean"*.
+          1. If _val_ is a Number, return *"number"*.
+          1. If _val_ is a BigInt, return *"bigint"*.
+          1. Assert: _val_ is an Object.
+          1. [id="step-typeof-web-compat-insertion-point", normative-optional] If the host is a web browser or otherwise supports <emu-xref href="#sec-IsHTMLDDA-internal-slot" title></emu-xref>, then
+            1. If _val_ has an [[IsHTMLDDA]] internal slot, return *"undefined"*.
+          1. If _val_ has a [[Call]] internal method, return *"function"*.
+          1. Return *"object"*.
+        </emu-alg>
       </emu-clause>
 
       <emu-clause id="sec-logical-not-operator-runtime-semantics-evaluation" type="sdo">

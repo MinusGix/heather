@@ -95,6 +95,14 @@ fn Host::to_boolean(host: Host, argument: Value) → Bool {
     true
 }
 
+// ECMA-262 #sec-iscallable
+fn Value::is_callable(argument: Value, has_call: ℕ → Bool) → Bool {
+    match argument {
+        Object(id) => has_call(id),
+        _ => false,
+    }
+}
+
 // ECMA-262 #sec-sametype
 fn Value::same_type(x, y: Value) → Bool {
     match (x, y) {

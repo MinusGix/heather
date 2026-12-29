@@ -2,6 +2,8 @@
 import std::float::float;
 import std::data::bitvec::nat;
 import std::data::list::equal;
+import std::text::string;
+import std::data::list::mem;
 import std::tactic::ground;
 
 // One NaN and distinct signed zeros. Identity here is the spec's "is", even
@@ -53,6 +55,40 @@ namespace JSNumber {
 // Even a lone surrogate is a valid code unit. The spec caps the length at 2^53 - 1.
 fn JSString → Sort { Restricted<List<u16>>(λ units => units.len() < 2 ^ 53) }
 
+// Names and fixed results from the specification use ASCII. This
+// constructor never truncates a code point or admits a surrogate.
+fn JSString::ascii(
+    text: String,
+    valid: ∥text.chars.all(λ c => c.code < 128)∥ := by decide,
+    short: ∥text.len() < 2 ^ 53∥ := by omega,
+) → JSString {
+    let encode := λ (c: Char) => BitVec::of_nat<16>(c.code);
+    apply Restricted::mk(text.chars.map(encode));
+    rw(len_map);
+    short
+}
+
+theorem JSString::ascii_units(cs: List<Char>):
+    cs.all(λ c => c.code < 128) → cs.map(λ c => BitVec::of_nat<16>(c.code)).map(BitVec::to_nat) = cs.map(λ c => c.code)
+{
+    match cs {
+        [] => λ _ => Refl(),
+        [c, ..rest] with (ih) => λ valid => {
+            have bounds := Bool::and_true_iff.mp(valid);
+            have ascii: c.code < 128 := le_of_leb(Succ(c.code), 128, bounds.left);
+            have head := BitVec::to_nat_of_nat(16, c.code, by omega);
+            have tail := ih(bounds.right);
+            by rw(List::map, List::map, head, tail)
+        },
+    }
+}
+
+theorem JSString::ascii_codes(
+    text: String, valid: ∥text.chars.all(λ c => c.code < 128)∥, short: ∥text.len() < 2 ^ 53∥,
+): ascii(text, valid, short).value.map(BitVec::to_nat) = text.chars.map(λ c => c.code) {
+    ascii_units(text.chars, valid)
+}
+
 inductive Value {
     Undefined,
     Null,
@@ -82,4 +118,22 @@ fn Value::non_number(x: Value) → Bool {
         Number(_) => false,
         _ => true,
     }
+}
+
+namespace TypeName {
+    fn undefined → Value { Str(JSString::ascii("undefined")) }
+
+    fn object → Value { Str(JSString::ascii("object")) }
+
+    fn string → Value { Str(JSString::ascii("string")) }
+
+    fn symbol → Value { Str(JSString::ascii("symbol")) }
+
+    fn boolean → Value { Str(JSString::ascii("boolean")) }
+
+    fn number → Value { Str(JSString::ascii("number")) }
+
+    fn bigint → Value { Str(JSString::ascii("bigint")) }
+
+    fn function → Value { Str(JSString::ascii("function")) }
 }

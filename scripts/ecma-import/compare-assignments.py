@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from assignment_probes import OUT, cases, check, classify, equations, observe
-from assignment_tests import run_tests
+from shell_tests import ANNEX, LOGICAL, SIMPLE, run_tests
 from source import ROOT, TARGET
 
 
@@ -55,9 +55,8 @@ def main():
     failures = compare(engines, args.replay)
     if args.test262:
         for engine in engines:
-            failures += run_tests(engine, args.test262)
-            if args.annex_b:
-                failures += run_tests(engine, args.test262, web=True)
+            groups = (LOGICAL, SIMPLE, ANNEX) if args.annex_b else (LOGICAL, SIMPLE)
+            failures += run_tests(engine, args.test262, groups)
     if failures:
         sys.exit("Engine disagreements or Test262 failures above.")
 

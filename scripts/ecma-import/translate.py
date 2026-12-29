@@ -11,8 +11,9 @@ from objects import ordinary
 from references import reference
 from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, direct, traversal
 from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CORRECTIONS, OBJECT_HEADERS, ORDINARY, OUTPUT, PRODUCTIONS,
-                    REFERENCE_HEADERS, REFERENCES, REVISION, SNAPSHOT, TRAVERSAL, correct, extract, inventory, parse,
+                    REFERENCE_HEADERS, REFERENCES, REVISION, SNAPSHOT, TRAVERSAL, TYPEOF, correct, extract, inventory, parse,
                     pinned_snapshot, read_algorithms, tally)
+from type_queries import callable_test, type_of
 
 BOOL = {"*true*": "true", "*false*": "false"}
 NUMBERS = {"*NaN*": "JSNumber::nan", "*+0*<sub>𝔽</sub>": "JSNumber::zero(false)",
@@ -343,6 +344,10 @@ def translate(snapshot, corrections=CORRECTIONS):
 
 def emit(algorithm):
     try:
+        if algorithm.clause == TYPEOF:
+            return type_of(algorithm, TAGS, WEB_HOST), None
+        if algorithm.name == "IsCallable":
+            return callable_test(algorithm), None
         if algorithm.clause == ASSIGNMENT:
             return assignment(algorithm, VALUES).emit(), None
         if algorithm.clause in OBJECT_HEADERS:
@@ -362,7 +367,7 @@ def emit(algorithm):
 def destination(algorithm):
     if algorithm.clause in OBJECT_HEADERS:
         return ORDINARY
-    if algorithm.clause in REFERENCE_HEADERS:
+    if algorithm.clause in REFERENCE_HEADERS or algorithm.clause == TYPEOF:
         return REFERENCES
     if algorithm.clause in BINDING_HEADERS:
         return BINDINGS

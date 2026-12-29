@@ -1,0 +1,132 @@
+// typeof can inspect a Reference Record before GetValue. A leaf of
+// JSExpr would discard this distinction.
+import self::binding_laws;
+
+fn Host::marked(host: Host, value: Value) → Bool {
+    match value {
+        Object(id) => match host {
+            Standard => false,
+            Web(slot) => slot(id),
+        },
+        _ => false,
+    }
+}
+
+fn Value::type_name(value: Value, host: Host, has_call: ℕ → Bool) → Value {
+    match value {
+        Undefined => TypeName::undefined,
+        Null => TypeName::object,
+        Boolean(_) => TypeName::boolean,
+        Number(_) => TypeName::number,
+        BigInt(_) => TypeName::bigint,
+        Str(_) => TypeName::string,
+        Symbol(_) => TypeName::symbol,
+        Object(_) => if host.marked(value) {
+            TypeName::undefined
+        } else if value.is_callable(has_call) {
+            TypeName::function
+        } else {
+            TypeName::object
+        },
+    }
+}
+
+namespace PropertyOps {
+    theorem type_of_value<S>(ops: PropertyOps<S>, host: Host, has_call: ℕ → Bool, value: Value, s: S):
+        ops.type_of(host, has_call, Eval::pure(Immediate(value))).run(s) =
+        (Ok(value.type_name(host, has_call)), s)
+    {
+        match value {
+            Object(id) =>
+                by ground(type_of, get_value, Eval::bind, Eval::pure, Value::type_name, Host::marked, Value::is_callable),
+            _ => Refl(),
+        }
+    }
+
+    theorem unbound_type<S>(
+        ops: PropertyOps<S>, host: Host, has_call: ℕ → Bool, name: JSString, strict: Bool, global: S → ℕ, s: S,
+    ):
+        ops.type_of(host, has_call, Eval::pure(Located(Unresolvable(global, name, strict)))).run(s) =
+        (Ok(TypeName::undefined), s)
+    {
+        Refl()
+    }
+
+    // For a binding whose read throws, the exception escapes typeof.
+    theorem binding_throw<S>(
+        ops: PropertyOps<S>, host: Host, has_call: ℕ → Bool, env: EnvironmentMethods<S>, name: JSString, strict: Bool,
+        error: Value, s, t: S,
+        failed: env.get_binding_value(name, strict).run(s) = (Err(error), t),
+    ): ops.type_of(host, has_call, Eval::pure(Located(Binding(env, name, strict)))).run(s) = (Err(error), t) {
+        by ground(type_of, get_value, RefRecord::is_unresolvable, Eval::bind, Eval::pure)
+    }
+}
+
+// Only "undefined" has nine code units among the eight typeof strings.
+fn TypeName::nine(v: Value) → Bool {
+    match v {
+        Str(s) => s.value.len() == 9,
+        _ => false,
+    }
+}
+
+theorem TypeName::object_test(marked, callable: Bool):
+    nine(if marked { undefined } else if callable { function } else { object }) = marked
+{
+    match (marked, callable) {
+        _ => Refl(),
+    }
+}
+
+theorem Value::type_nine(v: Value, host: Host, has_call: ℕ → Bool):
+    TypeName::nine(v.type_name(host, has_call)) = (v == Undefined || host.marked(v))
+{
+    match v {
+        Object(id) => TypeName::object_test(host.marked(Object(id)), has_call(id)),
+        _ => Refl(),
+    }
+}
+
+theorem Value::marked_type(
+    v: Value, host: Host, has_call: ℕ → Bool,
+    marked: host.marked(v) = true,
+): v.type_name(host, has_call) = TypeName::undefined {
+    match v {
+        Object(id) => by rw(type_name, marked),
+        _ => false_elim(impossible_ft(marked)),
+    }
+}
+
+theorem Value::type_undefined(v: Value, host: Host, has_call: ℕ → Bool):
+    v.type_name(host, has_call) = TypeName::undefined ↔ v = Undefined ∨ host.marked(v)
+{
+    ⟨
+        λ same => {
+            have nine: (v == Undefined || host.marked(v)) = true :=
+                v.type_nine(host, has_call).symm.trans(cong_fn(TypeName::nine, same));
+            match Bool::or_true_split(nine) {
+                Inl(eq) => Inl(Value.eq_reflects(v, Undefined).left(eq)),
+                Inr(marked) => Inr(marked),
+            }
+        },
+        λ either => match either {
+            Inl(eq) => by rw(eq),
+            Inr(h) => v.marked_type(host, has_call, h),
+        },
+    ⟩
+}
+
+// Removing the comma in typeof (null, x) can suppress a ReferenceError.
+// The left operand has no effects, but the comma forces a read of x.
+theorem PropertyOps::comma_unbound<S>(
+    ops: PropertyOps<S>, host: Host, has_call: ℕ → Bool, name: JSString, strict: Bool, global: S → ℕ, s: S,
+):
+    {
+        let x := Target::identifier([], name, strict, global);
+        let comma := Operand::literal(Null).comma(ops.assignments().operand(x));
+        ops.type_of(host, has_call, x.evaluate).run(s) = (Ok(TypeName::undefined), s)
+            ∧ ops.type_of(host, has_call, comma.map(Immediate)).run(s) = ops.error(ReferenceError).run(s)
+    }
+{
+    ⟨Refl(), Refl()⟩
+}

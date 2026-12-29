@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "1d400229b5c329c5833b7f96263f803c66f9c4874461bf89a55a8eeb07744343"
+SNAPSHOT_SHA256 = "48e80b1d3d02991cac58c0e5dbdc0f2654650d2ada0d6a8fe0e95356c344d0d5"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -81,6 +81,7 @@ HEADERS = {
     "sec-numeric-types-number-sameValueZero": f"Number::sameValueZero {NUMBER}",
     "sec-numeric-types-bigint-equal": "BigInt::equal ( _x_: a BigInt, _y_: a BigInt, ): a Boolean",
     "sec-toboolean": "ToBoolean ( _argument_: an ECMAScript language value, ): a Boolean",
+    "sec-iscallable": "IsCallable ( _argument_: an ECMAScript language value, ): a Boolean",
     "sec-sametype": f"SameType {VALUES}",
     "sec-samevaluenonnumber": ("SameValueNonNumber ( _x_: an ECMAScript language value, but not a Number,"
                               " _y_: an ECMAScript language value, but not a Number, ): a Boolean"),
@@ -94,7 +95,9 @@ HEADERS = {
     **BINDING_HEADERS,
 }
 ASSIGNMENT = "sec-assignment-operators-runtime-semantics-evaluation"
+TYPEOF = "sec-typeof-operator-runtime-semantics-evaluation"
 PRODUCTIONS = {
+    TYPEOF: {"UnaryExpression : `typeof` UnaryExpression": "type_of"},
     "sec-void-operator-runtime-semantics-evaluation": {
         "UnaryExpression : `void` UnaryExpression": "discard",
     },

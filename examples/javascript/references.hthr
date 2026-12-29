@@ -144,3 +144,45 @@ fn RefRecord::computed<S>(
 fn RefRecord::named<S>(base: Value, name: JSString, strict: Bool) → RefRecord<S, PropertyName<S>> {
     Public(Property::mk(base, Key(StringKey(name)), strict, None))
 }
+
+// ECMA-262 #sec-typeof-operator-runtime-semantics-evaluation
+// UnaryExpression : `typeof` UnaryExpression
+fn PropertyOps::type_of<S>(
+    ops: PropertyOps<S>,
+    host: Host,
+    has_call: ℕ → Bool,
+    operand: Eval<S, Target<S, PropertyName<S>>>,
+) → Eval<S, Value> {
+    let target <- operand;
+    let unresolved := match target {
+        Immediate(_) => false,
+        Located(ref) => ref.is_unresolvable(),
+    };
+    if unresolved {
+        return Eval::pure(TypeName::undefined);
+    }
+    let read <- ops.get_value(target);
+    match read.value {
+        Undefined => Eval::pure(TypeName::undefined),
+        Null => Eval::pure(TypeName::object),
+        Str(_) => Eval::pure(TypeName::string),
+        Symbol(_) => Eval::pure(TypeName::symbol),
+        Boolean(_) => Eval::pure(TypeName::boolean),
+        Number(_) => Eval::pure(TypeName::number),
+        BigInt(_) => Eval::pure(TypeName::bigint),
+        Object(id) => {
+            let legacy := match host {
+                Standard => false,
+                Web(marked) => marked(id),
+            };
+            if legacy {
+                return Eval::pure(TypeName::undefined);
+            }
+            if has_call(id) {
+                Eval::pure(TypeName::function)
+            } else {
+                Eval::pure(TypeName::object)
+            }
+        },
+    }
+}
