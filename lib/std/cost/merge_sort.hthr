@@ -274,20 +274,20 @@ theorem merge_sort_is_sort<A: Compare>(xs: List<A>): merge_sort(λ x => x, xs) =
     List::sort_unique(perm_merge_sort(λ x => x, xs), sorted_merge_sort(λ x => x, xs))
 }
 
-struct Person {
+priv struct Person {
     age: ℕ,
     name: List<u8>,
 }
 
 // By age. Ada stays before Cem, and Ben before Dora.
-theorem by_age: merge_sort(λ p => p.age, [Person { age: 30, name: b"Ada" }, Person { age: 25, name: b"Ben" }, Person { age: 30, name: b"Cem" }, Person { age: 25, name: b"Dora" }]) =
+test theorem by_age: merge_sort(λ p => p.age, [Person { age: 30, name: b"Ada" }, Person { age: 25, name: b"Ben" }, Person { age: 30, name: b"Cem" }, Person { age: 25, name: b"Dora" }]) =
     [Person { age: 25, name: b"Ben" }, Person { age: 25, name: b"Dora" }, Person { age: 30, name: b"Ada" }, Person { age: 30, name: b"Cem" }]
 {
     Refl()
 }
 
 // Ten cards are sorted with 23 comparisons. The bound says at most 10 * 4 = 40.
-theorem ten_cards: {
+test theorem ten_cards: {
     let cards := [5, 2, 8, 1, 9, 3, 7, 4, 6, 0];
     merge_sort(λ n => n, cards) = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] ∧ merge_sort::comparisons(λ n => n, cards) = 23
 } {

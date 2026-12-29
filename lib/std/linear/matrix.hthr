@@ -534,12 +534,12 @@ instance<K: Ring, n: ℕ> Ring<Matrix<K, n, n>> {
 
 // # Examples
 
-fn Matrix::example_left → Matrix<ℕ, 2, 3> { [[1, 2, 3], [4, 5, 6]] }
+priv fn Matrix::example_left → Matrix<ℕ, 2, 3> { [[1, 2, 3], [4, 5, 6]] }
 
 fn Matrix::example_right → Matrix<ℕ, 3, 2> { [[1, 2], [3, 4], [5, 6]] }
 
 // It should be `Refl()`. workaround: [[refl-before-a-default-proof-is-found]].
-theorem Matrix::example_product: Matrix::example_left * Matrix::example_right = [[22, 28], [49, 64]] {
+test theorem Matrix::example_product: Matrix::example_left * Matrix::example_right = [[22, 28], [49, 64]] {
     Refl(Matrix::example_left * Matrix::example_right)
 }
 
@@ -548,6 +548,6 @@ fn Matrix::example_roads → Matrix<ℕ, 3, 3> { [[0, 1, 1], [1, 0, 1], [1, 0, 0
 
 // `roads ^ k` counts the ways of `k` steps. So there are two of three steps from 0 to 1, and none from 2 to 1.
 // `len_ways` in paths.hthr proves it for every graph.
-theorem Matrix::example_three_steps: Matrix::example_roads ^ 3 = [[1, 2, 2], [2, 1, 2], [2, 0, 1]] {
+test theorem Matrix::example_three_steps: Matrix::example_roads ^ 3 = [[1, 2, 2], [2, 1, 2], [2, 0, 1]] {
     Refl(Matrix::example_roads ^ 3)
 }

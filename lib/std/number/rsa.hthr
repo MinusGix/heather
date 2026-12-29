@@ -51,7 +51,7 @@ namespace SecretKey {
     }
 
     // `n` is `3233`, much too small for a secret.
-    fn example() → SecretKey {
+    priv fn example() → SecretKey {
         SecretKey {
             p: 61,
             q: 53,
@@ -64,9 +64,9 @@ namespace SecretKey {
         }
     }
 
-    theorem example_sent: example().public().encrypt(65) = 2790 { Refl() }
+    test theorem example_sent: example().public().encrypt(65) = 2790 { Refl() }
 
-    theorem example_back(message: Mod(3233)): example().decrypt(example().public().encrypt(message)) = message {
+    test theorem example_back(message: Mod(3233)): example().decrypt(example().public().encrypt(message)) = message {
         example().decrypt_encrypt(message)
     }
 }
