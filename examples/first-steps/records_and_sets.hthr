@@ -1,0 +1,63 @@
+// Records, orders, sets, formatting, and ephemeral `test theorem` checks.
+import std::core;
+import std::data;
+import std::order;
+import std::text;
+
+struct Task {
+    priority: ℕ,
+    id: ℕ,
+}
+
+fn Task::key(t: Task) → ℕ × ℕ { (t.priority, t.id) }
+
+theorem Task::key_inj(a, b: Task): a.key() = b.key() → a = b {
+    match (a, b) {
+        (Task::mk(p1, i1), Task::mk(p2, i2)) => λ h => {
+            have hp: p1 = p2 := cong_fn(λ (p: ℕ × ℕ) => p.fst, h);
+            have hi: i1 = i2 := cong_fn(λ (p: ℕ × ℕ) => p.snd, h);
+            by rw(hp, hi)
+        },
+    }
+}
+
+inst fn Task::setoid → Setoid<Task> { Setoid::eq }
+
+inst fn Task::order → Order<Task> { Order::along(Task::key, Task::key_inj, λ _ _ h => h) }
+
+inst fn Task::compare → Compare<Task> { Compare::along(Task::key, Task::key_inj, λ _ _ h => h) }
+
+fn Task::show(t: Task) → Text { f"#{t.id}(p={t.priority})" }
+
+instance Show<Task> {
+    shown := Task::show,
+}
+
+// Keep a sorted deduplicated queue of tasks using `SortedVec`.
+fn queue(tasks: List<Task>) → SortedVec<Task> { SortedVec::of(tasks) }
+
+theorem queue_keeps(tasks: List<Task>, t: Task): t ∈ queue(tasks).items ↔ t ∈ tasks { SortedVec::mem_of(tasks, t) }
+
+// Track completed task IDs in a `BitSet`, using standard set notation.
+fn completed(ids: List<ℕ>) → BitSet { ids.foldr(λ id s => s.insert(id), BitSet::empty()) }
+
+theorem union_has_either(a, b: BitSet, id: ℕ): (a ∪ b).has(id) = (a.has(id) || b.has(id)) {
+    BitSet::has_union(a, b, id)
+}
+
+// Ephemeral inline checks: verified when checking this file directly, skipped on import.
+test theorem queue_order:
+    queue([Task { priority: 2, id: 10 }, Task { priority: 1, id: 5 }, Task { priority: 2, id: 3 }]).items
+    = [Task { priority: 1, id: 5 }, Task { priority: 2, id: 3 }, Task { priority: 2, id: 10 }]
+{
+    Refl()
+}
+
+test theorem completed_membership:
+    let done := completed([3, 10]) ∪ completed([5]);
+    (3 ∈ done) = true ∧ (5 ∈ done) = true ∧ (7 ∈ done) = false
+{
+    ⟨Refl(), ⟨Refl(), Refl()⟩⟩
+}
+
+test theorem task_format: f"{Task { priority: 1, id: 5 }}" = b"#5(p=1)" { Refl() }

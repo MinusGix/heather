@@ -1,0 +1,54 @@
+// v0.1 dogfooding: num, analysis, float, linear, and graph via top-level facades only.
+import std::num;
+import std::analysis;
+import std::float;
+import std::linear;
+import std::graph;
+
+// 1. CReal via std::analysis (OrderedField, Max, Min) — zero `()` instances.
+theorem creal_max_ge(x, y: CReal): x <= Max::of(x, y) ∧ y <= Max::of(x, y) {
+    ⟨Max::le_left(x, y), Max::le_right(x, y)⟩
+}
+
+theorem creal_min_le(x, y: CReal): Min::of(x, y) <= x ∧ Min::of(x, y) <= y {
+    ⟨Min::le_left(x, y), Min::le_right(x, y)⟩
+}
+
+theorem creal_add_comm_op(x, y: CReal): x + y ≈ y + x { by ring }
+
+// 2. Dyadic & Float via std::float — OrderedRing<Dyadic>, Max/Min<Dyadic>, Operator::Neg<Finite/Float>.
+theorem dyadic_comm(x, y: Dyadic): x + y ≈ y + x { by ring }
+
+theorem dyadic_max_ge(x, y: Dyadic): x <= Max::of(x, y) { Max::le_left(x, y) }
+
+theorem dyadic_min_le(x, y: Dyadic): Min::of(x, y) <= y { Min::le_right(x, y) }
+
+theorem finite_neg_involutive(F: Format, x: Finite(F)): -(-x) = x { fneg_neg(F, x) }
+
+// 3. Matrix & Alternating via std::linear (no collision with array_dense::Alternating).
+theorem matrix_det_is_alternating<K: CommRing, n: ℕ>: Alternating<K, n, n>(Matrix::det) {
+    Matrix::det_alternating
+}
+
+theorem matrix_assoc_book<K: Semiring>(
+    { m, n, p, q: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, C: Matrix<K, p, q>,
+): A * B * C ≈ A * (B * C) {
+    Matrix::mul_assoc(A, B, C)
+}
+
+// 4. Graph::Search via std::graph (no collision with Fintype::Search).
+theorem graph_topological_is_search<V: Compare>(g: Graph<V>): Search(g, [], g.nodes.elems, g.topological_order()) {
+    g.searched_all
+}
+
+// 5. Concrete checks as ephemeral `test theorem`s.
+test theorem matrix_2x2_det:
+    let M: Matrix<Int, 2, 2> := [[OfNat(3), OfNat(2)], [OfNat(1), OfNat(4)]];
+    M.det() = OfNat(10)
+{
+    Refl()
+}
+
+test theorem float_e2m1_neg_zero: -Round::exact(e2m1, NearestEven, dzero, true) = FFin(fzero(e2m1, false)) {
+    Refl()
+}
