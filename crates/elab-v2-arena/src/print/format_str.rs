@@ -353,8 +353,8 @@ impl<'a> Printer<'a> {
             let ty = m.arena().decl_type(id).ok()?;
             let arity = m.arity(id);
             let Some(ls) = self.pattern_levels(arity) else { continue };
-            let mut body = self.a.import(m, body, ls, 0).ok()?;
-            let mut result = self.a.import(m, ty, ls, 0).ok()?;
+            let mut body = self.a.import_raw(m, body, ls, 0).ok()?;
+            let mut result = self.a.import_raw(m, ty, ls, 0).ok()?;
             let mut params = 0;
             while let (Lam(_, inner), Pi(_, rest)) = (self.a.get(body), self.a.get(result)) { (body, result) = (inner, rest); params += 1; }
             let (Global(ctor, _), fields) = self.a.head_args(body) else { continue };

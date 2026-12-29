@@ -104,23 +104,31 @@ impl Levels {
     }
     pub fn generation(&self) -> u64 { self.generation }
     pub fn canonical(&mut self, a: u32) -> Result<u32> {
-        if a < 2 { return Ok(a) }
+        if a < 2 || self.trail.is_empty() { return Ok(a) }
+        let l = &self.exprs[a as usize];
+        if l.const_only() || l.offsets().iter().all(|&(p, _)| self.slots.get(p as usize).is_none_or(|s| s.value.is_none())) {
+            return Ok(a);
+        }
         let l = self.resolve(a)?;
         self.put(l)
     }
     pub fn canonical_args(&mut self, id: u32) -> Result<u32> {
-        if id == 0 { return Ok(0) }
+        if id == 0 || self.trail.is_empty() { return Ok(id) }
         let n = self.args(id).len();
-        let mut out = Vec::with_capacity(n);
-        let mut changed = false;
+        let mut out: Option<Vec<u32>> = None;
         for i in 0..n {
             let l = self.args(id)[i];
             let c = self.canonical(l)?;
-            changed |= c != l;
-            out.push(c);
+            if c != l {
+                out.get_or_insert_with(|| self.args(id)[..i].to_vec()).push(c);
+            } else if let Some(out) = &mut out {
+                out.push(c);
+            }
         }
-        if !changed { return Ok(id) }
-        self.list(out)
+        match out {
+            None => Ok(id),
+            Some(out) => self.list(out),
+        }
     }
     pub fn rec(&mut self, id: u32, args: u32, result: u32) -> Result<solve::Node> {
         let mut ls = self.args(args).to_vec();
@@ -134,6 +142,7 @@ impl Levels {
         self.list(args)
     }
     pub fn unify_args(&mut self, a: u32, b: u32) -> Result<()> {
+        if a == b { return Ok(()); }
         let n = self.args(a).len();
         ensure(n == self.args(b).len(), "universe arity mismatch")?;
         for i in 0..n { self.unify(self.args(a)[i], self.args(b)[i])?; }
@@ -141,6 +150,7 @@ impl Levels {
     }
     /// Like `unify_args`, but without filling any hole.
     pub fn agree(&mut self, a: u32, b: u32) -> Result<()> {
+        if a == b { return Ok(()); }
         let n = self.args(a).len();
         ensure(n == self.args(b).len(), "universe arity mismatch")?;
         for i in 0..n {
@@ -397,6 +407,7 @@ impl Levels {
     }
     /// Whether nothing in `a` is left to choose.
     pub fn is_closed(&mut self, a: u32) -> Result<bool> {
+        if a < 2 { return Ok(true); }
         Ok(self.resolve(a)?.offsets().iter().all(|&(p, _)| (p as usize) < self.rigid))
     }
     pub fn tactic_params(&self) -> u16 { self.slots.len() as u16 }
@@ -421,6 +432,7 @@ impl Levels {
         self.generation += 1;
     }
     pub fn unify(&mut self, a: u32, b: u32) -> Result<()> {
+        if a == b { return Ok(()); }
         let mut before = self.trail.len();
         if !self.solve(a, b)? {
             self.pending.push((a, b));

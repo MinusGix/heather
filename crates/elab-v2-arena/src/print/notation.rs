@@ -164,7 +164,7 @@ impl<'a> Printer<'a> {
         let &body = self.m.definitions.get(id as usize)?.as_ref()?;
         let arity = self.m.arity(id);
         let ls = self.pattern_levels(arity)?;
-        let mut body = self.a.import(self.m, body, ls, 0).ok()?;
+        let mut body = self.a.import_raw(self.m, body, ls, 0).ok()?;
         let mut params = 0;
         while let Lam(_, inner) = self.a.get(body) { body = inner; params += 1; }
         Some((arity, params, body))
