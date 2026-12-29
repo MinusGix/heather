@@ -1,0 +1,45 @@
+// Complete descriptors are the outcomes of [[GetOwnProperty]]. A missing
+// property is None. An accessor can exist even when neither method does.
+import self::evaluation;
+
+inductive PropertyKey {
+    StringKey(name: JSString),
+    SymbolKey(id: ℕ),
+}
+
+generate decidable_eq(PropertyKey);
+
+fn PropertyKey::value(key: PropertyKey) → Value {
+    match key {
+        StringKey(s) => Str(s),
+        SymbolKey(id) => Symbol(id),
+    }
+}
+
+inductive OwnProperty {
+    DataProperty(value: Value, writable, enumerable, configurable: Bool),
+    AccessorProperty(getter, setter: Option<ℕ>, enumerable, configurable: Bool),
+}
+
+generate decidable_eq(OwnProperty);
+
+// The two shapes sent to [[DefineOwnProperty]] by OrdinarySet. A full
+// descriptor and a value-only edit have different attribute semantics.
+inductive DataChange {
+    NewData(value: Value, writable, enumerable, configurable: Bool),
+    ValueOnly(value: Value),
+}
+
+// A parent delegates both operations with the original receiver.
+struct InternalMethods<S> {
+    get: PropertyKey → Value → Eval<S, Value>,
+    set: PropertyKey → Value → Value → Eval<S, Bool>,
+}
+
+// Each method may return abruptly. An ordinary chain below makes own
+// lookups pure. User-supplied accessors can still run arbitrary effects.
+struct Ordinary<S> {
+    own: ℕ → PropertyKey → Eval<S, Option<OwnProperty>>,
+    define: ℕ → PropertyKey → DataChange → Eval<S, Bool>,
+    call: ℕ → Value → List<Value> → Eval<S, Value>,
+}

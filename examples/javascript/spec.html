@@ -210,6 +210,107 @@
       </emu-note>
     </emu-clause>
 
+    <emu-clause id="sec-createdataproperty" type="abstract operation">
+      <h1>
+        CreateDataProperty (
+          _O_: an Object,
+          _P_: a property key,
+          _V_: an ECMAScript language value,
+        ): either a normal completion containing a Boolean or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to create a new own property of an object.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _newDesc_ be the PropertyDescriptor { [[Value]]: _V_, [[Writable]]: *true*, [[Enumerable]]: *true*, [[Configurable]]: *true* }.
+        1. Return ? <emu-meta effects="user-code">_O_.[[DefineOwnProperty]](_P_, _newDesc_)</emu-meta>.
+      </emu-alg>
+      <emu-note>
+        <p>This abstract operation creates a property whose attributes are set to the same defaults used for properties created by the ECMAScript language assignment operator. Normally, the property will not already exist. If it does exist and is not configurable or if _O_ is not extensible, [[DefineOwnProperty]] will return *false*.</p>
+      </emu-note>
+    </emu-clause>
+
+      <emu-clause id="sec-ordinaryget" type="abstract operation">
+        <h1>
+          OrdinaryGet (
+            _O_: an Object,
+            _P_: a property key,
+            _Receiver_: an ECMAScript language value,
+          ): either a normal completion containing an ECMAScript language value or a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+
+        <emu-alg>
+          1. Let _desc_ be ? <emu-meta effects="user-code">_O_.[[GetOwnProperty]](_P_)</emu-meta>.
+          1. If _desc_ is *undefined*, then
+            1. Let _parent_ be ? <emu-meta effects="user-code">_O_.[[GetPrototypeOf]]()</emu-meta>.
+            1. If _parent_ is *null*, return *undefined*.
+            1. Return ? <emu-meta effects="user-code">_parent_.[[Get]](_P_, _Receiver_)</emu-meta>.
+          1. If IsDataDescriptor(_desc_) is *true*, return _desc_.[[Value]].
+          1. Assert: IsAccessorDescriptor(_desc_) is *true*.
+          1. Let _getter_ be _desc_.[[Get]].
+          1. If _getter_ is *undefined*, return *undefined*.
+          1. Return ? Call(_getter_, _Receiver_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-ordinaryset" type="abstract operation">
+        <h1>
+          OrdinarySet (
+            _O_: an Object,
+            _P_: a property key,
+            _V_: an ECMAScript language value,
+            _Receiver_: an ECMAScript language value,
+          ): either a normal completion containing a Boolean or a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+
+        <emu-alg>
+          1. Let _ownDesc_ be ? <emu-meta effects="user-code">_O_.[[GetOwnProperty]](_P_)</emu-meta>.
+          1. Return ? OrdinarySetWithOwnDescriptor(_O_, _P_, _V_, _Receiver_, _ownDesc_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-ordinarysetwithowndescriptor" type="abstract operation">
+        <h1>
+          OrdinarySetWithOwnDescriptor (
+            _O_: an Object,
+            _P_: a property key,
+            _V_: an ECMAScript language value,
+            _Receiver_: an ECMAScript language value,
+            _ownDesc_: a Property Descriptor or *undefined*,
+          ): either a normal completion containing a Boolean or a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+
+        <emu-alg>
+          1. If _ownDesc_ is *undefined*, then
+            1. Let _parent_ be ? <emu-meta effects="user-code">_O_.[[GetPrototypeOf]]()</emu-meta>.
+            1. If _parent_ is not *null*, return ? <emu-meta effects="user-code">_parent_.[[Set]](_P_, _V_, _Receiver_)</emu-meta>.
+            1. Set _ownDesc_ to the PropertyDescriptor { [[Value]]: *undefined*, [[Writable]]: *true*, [[Enumerable]]: *true*, [[Configurable]]: *true* }.
+          1. If IsDataDescriptor(_ownDesc_) is *true*, then
+            1. If _ownDesc_.[[Writable]] is *false*, return *false*.
+            1. If _Receiver_ is not an Object, return *false*.
+            1. Let _existingDescriptor_ be ? <emu-meta effects="user-code">_Receiver_.[[GetOwnProperty]](_P_)</emu-meta>.
+            1. If _existingDescriptor_ is *undefined*, then
+              1. Assert: _Receiver_ does not currently have a property _P_.
+              1. Return ? CreateDataProperty(_Receiver_, _P_, _V_).
+            1. If IsAccessorDescriptor(_existingDescriptor_) is *true*, return *false*.
+            1. If _existingDescriptor_.[[Writable]] is *false*, return *false*.
+            1. Let _valueDesc_ be the PropertyDescriptor { [[Value]]: _V_ }.
+            1. Return ? <emu-meta effects="user-code">_Receiver_.[[DefineOwnProperty]](_P_, _valueDesc_)</emu-meta>.
+          1. Assert: IsAccessorDescriptor(_ownDesc_) is *true*.
+          1. Let _setter_ be _ownDesc_.[[Set]].
+          1. If _setter_ is *undefined*, return *false*.
+          1. Perform ? Call(_setter_, _Receiver_, « _V_ »).
+          1. Return *true*.
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause id="sec-void-operator-runtime-semantics-evaluation" type="sdo">
         <h1>Runtime Semantics: Evaluation</h1>
         <emu-grammar>UnaryExpression : `void` UnaryExpression</emu-grammar>

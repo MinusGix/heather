@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 24 algorithms from the
+The experiment takes 28 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 The importer also generates a tree of expressions, an interpreter and
 a proof that we can rewrite inside each of these operators. A small
@@ -55,8 +55,9 @@ The first check regenerates the Heather text in memory from a pinned
 It shows the numbered lines in the excerpt alongside the generated
 function and the corresponding theorem about rewriting its operands.
 The repeated `1.` markers are literal ecmarkup.
-Use `--show '?:'` to see how repeated operands are distinguished
-or `--show SameValue` to include the common numeric dispatch.
+Use `--show '?:'` to see how repeated operands are distinguished,
+`--show SameValue` to include the common numeric dispatch, or
+`--show OrdinarySetWithOwnDescriptor` to follow a write.
 The second checks the model and client proofs. Start reading at
 [examples.hthr](../../examples/javascript/examples.hthr).
 `observations.hthr` adds lemmas for the optional engine comparison.
@@ -105,6 +106,7 @@ and produce a perfectly well-typed definition.
 | `ToBoolean`, `CanonicalizeKeyedCollectionKey`, `Object.is` | Truthiness for a given host, key normalization and the result of the built-in on two values |
 | Evaluation of `void`, `!`, `===`, `!==`, `&&`, `\|\|`, `??`, `?:` and `,` | An action on an arbitrary state type `S` |
 | Evaluation of `&&=`, `\|\|=` and `??=` | A read that returns the reference to use on a possible write, and a branch for named evaluation |
+| `OrdinaryGet`, `OrdinarySet`, `OrdinarySetWithOwnDescriptor`, `CreateDataProperty` | Read and write complete data or accessor properties, including inherited ones |
 
 The importer selects a leaf clause by its ID and checks the heading.
 Value parameters are bound by position. A change to a type or the
@@ -161,6 +163,38 @@ that tests `SameType`, handles the Number case and supplies the proofs.
 The mixed Number branches close by contradiction. A test deliberately
 makes a Number match an Object. Heather then rejects the purported
 contradiction.
+
+### Following a property through a prototype
+
+Run `scripts/ecma-import/translate.py --show OrdinaryGet`. The
+[generated method](../../examples/javascript/ordinary.hthr) checks the
+object's own descriptor. A missing property forces a suspended prototype
+lookup and passes the **original receiver** to the parent's getter.
+An accessor without a getter returns `undefined` immediately, even if the
+parent has a getter. These two ways of reading `undefined` can have
+different effects.
+
+On a write, a writable data property on a parent leads to a second
+descriptor lookup on the receiver. A present writable data property
+there gets a value-only edit, preserving its attributes. A missing one
+leads to `CreateDataProperty` with all three flags set. A setter instead
+runs with the receiver as `this`. Every `?` can stop the operation.
+
+The [translator](../../scripts/ecma-import/objects.py) gives each
+binding a type. An absent descriptor, a present descriptor, and its
+data and accessor cases allow different projections. A field access
+before the necessary test stops generation. For the assertion that a
+property is missing, it checks that the preceding lookup returned
+`undefined` on this very object and key with no intervening effect.
+The assertion depends on the contract of that lookup. These are checks
+in the translator. Heather also checks the resulting pattern matches.
+
+The [interface](../../examples/javascript/descriptors.hthr) represents a
+property key by a String or Symbol and a complete descriptor by one of
+two constructors. It gives `[[DefineOwnProperty]]` exactly the two
+shapes of update used here. The caller supplies own lookup, definition,
+the prototype computation and invocation of user code. It can run the
+generated rules against different implementations of those operations.
 
 ## What we write by hand
 
@@ -419,15 +453,16 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught two kinds of change in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Seven of 19 selected clauses changed. Several variables were renamed,
+Eleven of 23 selected clauses changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
-All 24 candidate functions agreed. Changing `null` to `+0` in the test
+The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
+the accessor fields. All 28 candidate functions agreed. Changing `null` to `+0` in the test
 above instead breaks the agreement proof for `??`.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed eight clauses. Two changes deserve particular care.
+changed twelve clauses. Three changes deserve particular care.
 
 - `ToBoolean` refers to a replacement in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
@@ -440,6 +475,10 @@ changed eight clauses. Two changes deserve particular care.
   whether the value is nullish. Both Rust kernels and the checker
   in Lean accepted the original 21 comparisons. The assignment rules
   also agree by reduction.
+- `OrdinarySetWithOwnDescriptor` reverses the receiver presence test and
+  uses an explicit `Else`. Both spellings produce the same match on an
+  optional descriptor. The importer tests also change a setter argument
+  to `undefined` and check that Heather rejects the agreement proof.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -468,18 +507,18 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-24 blocks and 138 lines. Block, line, production and operation counts
+28 blocks and 172 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 45 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 52 | 2,935 | A condition language, branch joins and refinements |
-| Return | 31 | 2,599 | Completion Records, including empty values |
-| Set | 0 | 947 | Distinguish local updates, Reference Record edits and heap writes |
-| Perform | 5 | 822 | Operations that can call back into user code |
-| Assert | 1 | 595 | Derive preconditions and show the undischarged ones at their call sites |
+| Let | 54 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 65 | 2,935 | Generalize the refinements and branch joins |
+| Return | 38 | 2,599 | Completion Records, including empty values |
+| Set | 1 | 947 | Distinguish local updates, Reference Record edits and heap writes |
+| Perform | 6 | 822 | Operations that can call back into user code |
+| Assert | 4 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 3 | 533 | Generalize the branch join from named evaluation. |
 | For and Repeat | 0 | 390 | Invariants, measures and possible divergence |
 
@@ -492,7 +531,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 24 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 28 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All twelve signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -506,6 +545,13 @@ web condition in `ToBoolean` and the String and Boolean predicates in
 didn't understand. The structured reader accepts only the exact reviewed
 sentences in their own operations and reports which interpretations it
 used. It still walks the parsed block under the web condition.
+
+The [object reader](../../scripts/ecma-import/object_tree.py) compares
+four more signatures and step trees. ESMeta expands `a property key`
+to `a Symbol or a String`. It leaves the assertion of absence in
+`OrdinarySetWithOwnDescriptor` as prose. We check the exact sentence,
+then use the lookup check above. Dynamic method calls retain the base,
+effect annotation, arguments and completion marker.
 
 For all nine read-only Evaluation rules there is also an independent way to
 derive the read trees.
@@ -544,11 +590,12 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 81 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 99 call
 sites in the selected trees. Of those, 20 call modeled value algorithms.
-There are 23 pairs of `? Evaluation` and `? GetValue`. The remaining 15
-are the three writes and the four syntax and name operations for each
-assignment. The readers check argument counts and completion markers.
+There are 23 pairs of `? Evaluation` and `? GetValue`, three writes and
+four syntax and name operations for each assignment. The object rules
+add 18 sites including nine dynamic method calls.
+The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 
 Use `--plan NAME` for an abstract operation or numeric method. It follows

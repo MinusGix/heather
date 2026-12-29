@@ -11,7 +11,8 @@ from textwrap import dedent
 
 from assignment_tree import assignment_witness
 from dependencies import audit, operation_name, plan, scan, signature
-from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, REVISION, ROOT, TARGET, parse, pinned_snapshot,
+from object_tree import object_steps
+from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, OBJECT_HEADERS, REVISION, ROOT, TARGET, parse, pinned_snapshot,
                     read_algorithms)
 from structured import require, witness
 from translate import generate, verify
@@ -60,7 +61,8 @@ def compare(directory, roots):
                 proofs.append(reader(algorithm, parsed, grammar))
             else:
                 require(signature(parsed["head"]) == algorithm.header, "signature mismatch")
-                steps, reviewed = value_steps(algorithm.name, parsed["body"])
+                reader = object_steps if algorithm.clause in OBJECT_HEADERS else value_steps
+                steps, reviewed = reader(algorithm.name, parsed["body"])
                 # Both readers now feed the very same Heather generator. Require
                 # identical branches, parameters, tests and source step numbers.
                 require(steps == parse(algorithm), "different step trees from JSON and ecmarkup")
@@ -71,7 +73,7 @@ def compare(directory, roots):
         except (KeyError, ValueError, TypeError) as err:
             raise ValueError(f"{name}: cannot read structured algorithm: {err}") from err
 
-    print(f"{len(algorithms)} source bodies matched. {values} identical value signatures and step trees.")
+    print(f"{len(algorithms)} source bodies matched. {values} identical operation signatures and step trees.")
     print(f"{len(proofs)} Evaluation targets matched their grammar productions.")
     print(f"{sites.total()} calls audited: " + ", ".join(f"{k} × {n}" for k, n in sorted(sites.items())))
     for name in roots:

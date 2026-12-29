@@ -6,9 +6,10 @@ import re
 import sys
 
 from assignment import RIGHT, assignment
+from objects import ordinary
 from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, direct, traversal
-from source import (ASSIGNMENT, CORRECTIONS, OUTPUT, PRODUCTIONS, REVISION, SNAPSHOT, TRAVERSAL,
-                    correct, extract, inventory, parse, pinned_snapshot, read_algorithms, tally)
+from source import (ASSIGNMENT, CORRECTIONS, OBJECT_HEADERS, ORDINARY, OUTPUT, PRODUCTIONS, REVISION,
+                    SNAPSHOT, TRAVERSAL, correct, extract, inventory, parse, pinned_snapshot, read_algorithms, tally)
 
 BOOL = {"*true*": "true", "*false*": "false"}
 NUMBERS = {"*NaN*": "JSNumber::nan", "*+0*<sub>𝔽</sub>": "JSNumber::zero(false)",
@@ -341,6 +342,8 @@ def emit(algorithm):
     try:
         if algorithm.clause == ASSIGNMENT:
             return assignment(algorithm, VALUES).emit(), None
+        if algorithm.clause in OBJECT_HEADERS:
+            return ordinary(algorithm), None
         steps = parse(algorithm.bind_parameters())
         if algorithm.production:
             return expression(algorithm, steps)
@@ -350,9 +353,11 @@ def emit(algorithm):
 
 
 def generate(algorithms, corrections):
-    parts = [f"""// Translated from tc39/ecma262@{REVISION}, spec.html.
+    notice = f"""// Translated from tc39/ecma262@{REVISION}, spec.html.
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
-import self::places;"""]
+"""
+    parts = [notice + "import self::places;"]
+    objects = [notice + "import self::descriptors;"]
     dispatch = False
     assignment_rhs = False
     forms = []
@@ -372,10 +377,12 @@ import self::places;"""]
         for fix in corrections:
             if (fix.clause, fix.production) == algorithm.key:
                 notes.append(f"// Correction: {fix.reason}")
-        parts.append("\n".join(notes + [code]))
+        target = objects if algorithm.clause in OBJECT_HEADERS else parts
+        target.append("\n".join(notes + [code]))
     if forms:
         parts.append(syntax(forms))
-    return {OUTPUT: "\n\n".join(parts) + "\n", TRAVERSAL: traversal(forms)}
+    return {OUTPUT: "\n\n".join(parts) + "\n", TRAVERSAL: traversal(forms),
+            ORDINARY: "\n\n".join(objects) + "\n"}
 
 
 def verify(files):
@@ -399,7 +406,7 @@ def explain(name, algorithms, corrections, generated):
         if before != after:
             reason = next(fix.reason for fix in edits if fix.before == before)
             lines.extend([f"    + {after}", f"      {reason}"])
-    snippets = [(OUTPUT, body)]
+    snippets = [(ORDINARY if original.clause in OBJECT_HEADERS else OUTPUT, body)]
     if name in COMPARISONS:
         snippets.insert(0, (OUTPUT, DISPATCH))
     if original.clause == ASSIGNMENT:

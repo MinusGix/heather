@@ -8,9 +8,10 @@ import unittest
 
 from assignment_tree import guard as assignment_guard
 from dependencies import Call, audit, plan, scan, signature
+from object_tree import object_steps
 from review import ANNEX, INSERTION, NOTE, WEB_SCOPE, agreement, web_replacement
-from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, OUTPUT, ROOT, TARGET, TRAVERSAL, Correction, Step,
-                    correct, extract, inventory, pinned_snapshot, read_algorithms, tally)
+from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, OBJECT_HEADERS, ORDINARY, OUTPUT, ROOT, TARGET,
+                    TRAVERSAL, Correction, Step, correct, extract, inventory, pinned_snapshot, read_algorithms, tally)
 from structured import witness
 from translate import emit, explain, generate, translate, verify
 from value_steps import term, value_steps
@@ -51,11 +52,11 @@ EARLIER_BRANCH = SNAPSHOT.replace(
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL})
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 24)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 28)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -72,8 +73,9 @@ class Import(unittest.TestCase):
                 for number, step in enumerate(algorithm.steps, algorithm.first_line):
                     self.assertTrue(SNAPSHOT.splitlines()[number - 1].endswith(step))
                     self.assertIn(f"{number:3} | {step}", view)
-                number, body = view.rsplit("algorithms.hthr:", 1)[1].split("\n", 1)
-                self.assertEqual(code[OUTPUT].splitlines()[int(number) - 1], body.splitlines()[0])
+                output = ORDINARY if algorithm.clause in OBJECT_HEADERS else OUTPUT
+                number, body = view.rsplit(output.name + ":", 1)[1].split("\n", 1)
+                self.assertEqual(code[output].splitlines()[int(number) - 1], body.splitlines()[0])
                 if algorithm.clause == ASSIGNMENT:
                     self.assertIn("fn RightHand::for_target", view)
                     self.assertNotIn("traversal.hthr:", view)
@@ -91,8 +93,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (28, 176))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (24, 138, 1))
+        self.assertEqual((full["blocks"], full["steps"]), (32, 210))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (28, 172, 4))
 
     def test_reordering_productions_preserves_names_and_corrections(self):
         left = BROKEN.index("\n      <emu-grammar>LogicalANDExpression")
@@ -150,6 +152,45 @@ class Import(unittest.TestCase):
                     emit(replace(rule, steps=tuple(steps)))
         with self.assertRaisesRegex(ValueError, "extra step"):
             emit(replace(rule, steps=rule.steps + rule.steps[-1:]))
+
+    def test_descriptor_refinement_requires_the_right_evidence_and_effects(self):
+        for before, after in [
+                ("If _desc_ is *undefined*", "If _desc_ is *null*"),
+                ("IsDataDescriptor(_desc_)", "IsAccessorDescriptor(_desc_)"),
+                ("Assert: IsAccessorDescriptor(_desc_)", "Assert: IsAccessorDescriptor(_parent_)"),
+                ("If _getter_ is *undefined*", "If _getter_ is not *undefined*"),
+                ("? Call(_getter_", "! Call(_getter_"),
+                ("? Call(_setter_", "Call(_setter_"),
+                ("_parent_.[[Get]](_P_, _Receiver_)", "_parent_.[[Get]](_Receiver_, _P_)"),
+                ("_Receiver_.[[GetOwnProperty]](_P_)", "_O_.[[GetOwnProperty]](_P_)"),
+                ("_Receiver_ does not currently", "_O_ does not currently"),
+                ("Set _ownDesc_ to", "Set _parent_ to"),
+                ("[[Writable]]: *true*", "[[Writable]]: _V_"),
+                ("[[Enumerable]]: *true*", "[[Writable]]: *false*"),
+                ("_P_, _valueDesc_)", "_P_, _existingDescriptor_)"),
+                ('effects="user-code"', 'effects="unknown"')]:
+            with self.subTest(before=before):
+                self.assertIn(before, SNAPSHOT)
+                with self.assertRaisesRegex(ValueError, "step"):
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+
+    def test_intervening_effect_invalidates_an_earlier_lookup(self):
+        rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "OrdinarySetWithOwnDescriptor")
+        edit = "  1. Perform ? CreateDataProperty(_Receiver_, _P_, _V_)."
+        for i in (8, 9):
+            with self.assertRaisesRegex(ValueError, "unjustified assertion"):
+                steps = rule.steps[:i] + ("  " * (i - 8) + edit,) + rule.steps[i:]
+                emit(replace(rule, steps=steps))
+
+    def test_descriptor_literals_and_call_arguments_come_from_the_source(self):
+        renamed = SNAPSHOT.replace("_Receiver_", "_thisValue_").replace("_desc_", "_propertyDesc_")
+        self.assertEqual(generate(read_algorithms(renamed), ())[ORDINARY], ORDINARY.read_text())
+        changed = renamed.replace("[[Enumerable]]: *true*", "[[Enumerable]]: *false*")
+        changed = changed.replace("« _V_ »", "« *undefined* »")
+        translated = generate(read_algorithms(changed), ())[ORDINARY]
+        self.assertIn("NewData(value, true, false, true)", translated)
+        self.assertIn("DataProperty(Undefined, true, false, true)", translated)
+        self.assertIn("vm.call(f, receiver, [Undefined])", translated)
 
     def test_correction_does_not_cross_from_coalesce_to_assignment(self):
         both = SNAPSHOT.replace(FIX.after, FIX.before)
@@ -256,6 +297,26 @@ def marked(check, expr):
 
 
 class Dependencies(unittest.TestCase):
+    def test_structured_receiver_lookup_and_assertion(self):
+        obj = {"Variable": {"name": "O", "nt": None}}
+        key = {"Variable": {"name": "P", "nt": None}}
+        field = {"Access": {"base": obj, "name": "GetOwnProperty", "kind": {"Field": {}}, "form": {"Dot": {}}}}
+        method = {"access": field, "args": [{"ReferenceExpression": {"ref": key}}],
+                  "tag": {"AfterCall": {"c": "effects"}}}
+        read = {"InvokeMethodExpression": method}
+        step = {"LetStep": {"variable": {"Variable": {"name": "desc", "nt": None}}, "expr": marked(True, read)}}
+        expected = 'Let _desc_ be ? <emu-meta effects="user-code">_O_.[[GetOwnProperty]](_P_)</emu-meta>'
+        self.assertEqual(object_steps("OrdinaryGet", step), ((Step(1, expected),), []))
+        method["tag"] = {"None": {}}
+        with self.assertRaisesRegex(ValueError, "effect tag"):
+            object_steps("OrdinaryGet", step)
+        prose = {"YetExpression": {"str": "_Receiver_ does not currently have a property _P_", "block": None}}
+        step = {"AssertStep": {"cond": {"ExpressionCondition": {"expr": prose}}}}
+        self.assertEqual(len(object_steps("OrdinarySetWithOwnDescriptor", step)[1]), 1)
+        prose["YetExpression"]["str"] = "_Receiver_ is extensible"
+        with self.assertRaisesRegex(ValueError, "unreviewed"):
+            object_steps("OrdinarySetWithOwnDescriptor", step)
+
     def test_assignment_calls_and_guard_come_from_the_structured_body(self):
         rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "||=")
         var = {"ReferenceExpression": {"ref": {"Variable": {"name": "old", "nt": None}}}}
@@ -380,7 +441,7 @@ class Check(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name)
         self.file = self.directory / OUTPUT.name
-        for file in ["evaluation.hthr", "values.hthr", "places.hthr"]:
+        for file in ["evaluation.hthr", "values.hthr", "places.hthr", "descriptors.hthr", ORDINARY.name]:
             shutil.copy(DIRECTORY / file, self.directory)
 
     def check(self, file):
@@ -402,6 +463,16 @@ class Check(unittest.TestCase):
         result = self.check(path.name)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("candidate_Operand_coalesce", result.stdout)
+        self.assertIn("`Refl()` proves an equality only", result.stdout)
+
+    def test_candidate_cannot_change_a_setter_argument(self):
+        self.file.write_bytes(OUTPUT.read_bytes())
+        path = self.directory / "review.hthr"
+        changed = SNAPSHOT.replace("« _V_ »", "« *undefined* »")
+        path.write_text(agreement(changed.encode()), encoding="utf-8")
+        result = self.check(path.name)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("candidate_Ordinary_set_with_own_descriptor", result.stdout)
         self.assertIn("`Refl()` proves an equality only", result.stdout)
 
     def test_the_type_guard_must_discharge_the_generated_proof(self):

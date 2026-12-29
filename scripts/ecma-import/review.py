@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, REVISION, ROOT, TARGET, clauses, correct,
+from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, OBJECT_HEADERS, REVISION, ROOT, TARGET, clauses, correct,
                     pinned_snapshot, read_algorithms)
 from translate import WEB_HOST, WEB_LABEL, emit, generate, verify
 
@@ -51,7 +51,8 @@ def agreement(candidate, corrections=CORRECTIONS, *, show_links=False):
     digest = hashlib.sha256(candidate).hexdigest()
     parts = [f"""// Candidate spec.html SHA-256 {digest} against tc39/ecma262@{REVISION}.
 // Derived from ECMA-262. © Ecma International. See examples/javascript/LICENSE-ECMA.
-import algorithms;"""]
+import algorithms;
+import ordinary;"""]
     text = candidate.decode("utf-8")
     for rule in correct(read_algorithms(text), corrections):
         if rule.name == "ToBoolean":
@@ -82,7 +83,8 @@ import algorithms;"""]
     }}
 }}""")
         else:
-            params = "<S, R, K>" if rule.clause == ASSIGNMENT else "<S>" if form else ""
+            generic = form or rule.clause in OBJECT_HEADERS
+            params = "<S, R, K>" if rule.clause == ASSIGNMENT else "<S>" if generic else ""
             parts.append(f"theorem {alias}_agrees{params}: {alias}{params} = {name}{params} {{ Refl() }}")
     return "\n\n".join(parts) + "\n"
 

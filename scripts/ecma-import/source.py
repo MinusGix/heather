@@ -10,19 +10,32 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "a7263253d6b1ceded7dea121cc7b7f5df199c6c56a2dbae9842b1abf23ee70d4"
+SNAPSHOT_SHA256 = "d66e9910009c7f9d27007e2d130b829ef2566bda276a024c6d27e655ee34d7de"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
 SNAPSHOT = DIRECTORY / "spec.html"
 OUTPUT = DIRECTORY / "algorithms.hthr"
 TRAVERSAL = DIRECTORY / "traversal.hthr"
+ORDINARY = DIRECTORY / "ordinary.hthr"
 PARAMETER = re.compile(r"_[A-Za-z][A-Za-z0-9]*_")
 
 # Headers include the argument and return contracts. In an Evaluation clause
 # a grammar production, not its ordinal in the document, identifies a rule.
 NUMBER = "( _x_: a Number, _y_: a Number, ): a Boolean"
 VALUES = "( _x_: an ECMAScript language value, _y_: an ECMAScript language value, ): a Boolean"
+PROPERTY = "_O_: an Object, _P_: a property key, "
+ASSIGNED = "_V_: an ECMAScript language value, "
+RECEIVER = "_Receiver_: an ECMAScript language value, "
+MAY_THROW = "): either a normal completion containing a Boolean or a throw completion"
+OBJECT_HEADERS = {
+    "sec-createdataproperty": f"CreateDataProperty ( {PROPERTY}{ASSIGNED}{MAY_THROW}",
+    "sec-ordinaryget": (f"OrdinaryGet ( {PROPERTY}{RECEIVER}): either a normal completion containing "
+                        "an ECMAScript language value or a throw completion"),
+    "sec-ordinarysetwithowndescriptor": (f"OrdinarySetWithOwnDescriptor ( {PROPERTY}{ASSIGNED}{RECEIVER}"
+                                        f"_ownDesc_: a Property Descriptor or *undefined*, {MAY_THROW}"),
+    "sec-ordinaryset": f"OrdinarySet ( {PROPERTY}{ASSIGNED}{RECEIVER}{MAY_THROW}",
+}
 HEADERS = {
     "sec-numeric-types-number-equal": f"Number::equal {NUMBER}",
     "sec-numeric-types-number-sameValue": f"Number::sameValue {NUMBER}",
@@ -37,6 +50,7 @@ HEADERS = {
     "sec-isstrictlyequal": f"IsStrictlyEqual {VALUES}",
     "sec-canonicalizekeyedcollectionkey": "CanonicalizeKeyedCollectionKey ( _key_: an ECMAScript language value, ): an ECMAScript language value",
     "sec-object.is": "Object.is ( _value1_, _value2_ )",
+    **OBJECT_HEADERS,
 }
 ASSIGNMENT = "sec-assignment-operators-runtime-semantics-evaluation"
 PRODUCTIONS = {
@@ -275,12 +289,15 @@ def parse(algorithm):
                 steps.append(Step(start, (match[1] or "") + match[2], nested))
                 if i < len(lines) and lines[i] == prefix + "1. Else,":
                     alternative, i = block(i + 1, depth + 1)
+                    # In the earlier OrdinarySetWithOwnDescriptor the last
+                    # step sets the descriptor before the outer block resumes.
+                    exits = ("Return ", "Set ") if algorithm.clause in OBJECT_HEADERS else ("Return ",)
                     if (not alternative or not nested[-1].text.startswith("Return ")
-                            or not alternative[-1].text.startswith("Return ")
+                            or not alternative[-1].text.startswith(exits)
                             or (i < len(lines) and lines[i].startswith(prefix))):
                         raise ValueError(f"{algorithm.label} step {start}: expected two terminal branches")
                     steps.extend(alternative)
-            elif match := re.fullmatch(r"1\. ((?:Let|Perform|Return|Assert:|NOTE:) .+)\.", line):
+            elif match := re.fullmatch(r"1\. ((?:Let|Perform|Return|Set|Assert:|NOTE:) .+)\.", line):
                 steps.append(Step(i, match[1]))
             else:
                 raise ValueError(f"{algorithm.label} step {i}: unsupported step {line!r}")

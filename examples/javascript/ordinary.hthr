@@ -1,0 +1,101 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::descriptors;
+
+// ECMA-262 #sec-createdataproperty
+fn Ordinary::create_data_property<S>(vm: Ordinary<S>, obj: ℕ, key: PropertyKey, value: Value) → Eval<S, Bool> {
+    let change := NewData(value, true, true, true);
+    vm.define(obj, key, change)
+}
+
+// ECMA-262 #sec-ordinaryget
+fn Ordinary::get<S>(
+    vm: Ordinary<S>,
+    obj: ℕ,
+    key: PropertyKey,
+    receiver: Value,
+    prototype: Eval<S, Option<InternalMethods<S>>>,
+) → Eval<S, Value> {
+    let own <- vm.own(obj, key);
+    match own {
+        None => {
+            let parent <- prototype;
+            match parent {
+                None => Eval::pure(Undefined),
+                Some(p) => p.get(key, receiver),
+            }
+        },
+        Some(desc) => match desc {
+            DataProperty(desc_value, _, _, _) => Eval::pure(desc_value),
+            AccessorProperty(desc_get, _, _, _) => match desc_get {
+                None => Eval::pure(Undefined),
+                Some(f) => vm.call(f, receiver, []),
+            },
+        },
+    }
+}
+
+// ECMA-262 #sec-ordinarysetwithowndescriptor
+fn Ordinary::set_with_own_descriptor<S>(
+    vm: Ordinary<S>,
+    key: PropertyKey,
+    value, receiver: Value,
+    own_desc: Option<OwnProperty>,
+    prototype: Eval<S, Option<InternalMethods<S>>>,
+) → Eval<S, Bool> {
+    let apply_desc: OwnProperty → Eval<S, Bool> := λ desc => match desc {
+        DataProperty(_, desc_writable, _, _) => {
+            if ! desc_writable {
+                return Eval::pure(false);
+            }
+            match receiver {
+                Object(id) => {
+                    let existing <- vm.own(id, key);
+                    match existing {
+                        None => vm.create_data_property(id, key, value),
+                        Some(current) => match current {
+                            DataProperty(_, current_writable, _, _) => {
+                                if ! current_writable {
+                                    return Eval::pure(false);
+                                }
+                                let change := ValueOnly(value);
+                                vm.define(id, key, change)
+                            },
+                            AccessorProperty(_, _, _, _) => Eval::pure(false),
+                        },
+                    }
+                },
+                _ => Eval::pure(false),
+            }
+        },
+        AccessorProperty(_, desc_set, _, _) => match desc_set {
+            None => Eval::pure(false),
+            Some(f) => {
+                <- vm.call(f, receiver, [value]);
+                Eval::pure(true)
+            },
+        },
+    };
+    match own_desc {
+        None => {
+            let parent <- prototype;
+            match parent {
+                None => apply_desc(DataProperty(Undefined, true, true, true)),
+                Some(p) => p.set(key, value, receiver),
+            }
+        },
+        Some(desc) => apply_desc(desc),
+    }
+}
+
+// ECMA-262 #sec-ordinaryset
+fn Ordinary::set<S>(
+    vm: Ordinary<S>,
+    obj: ℕ,
+    key: PropertyKey,
+    value, receiver: Value,
+    prototype: Eval<S, Option<InternalMethods<S>>>,
+) → Eval<S, Bool> {
+    let own <- vm.own(obj, key);
+    vm.set_with_own_descriptor(key, value, receiver, own, prototype)
+}

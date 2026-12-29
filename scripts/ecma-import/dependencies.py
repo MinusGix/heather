@@ -6,7 +6,7 @@ unparsed prose and assertions of normal completion visible at their callers.
 from collections import Counter, deque
 from dataclasses import dataclass, field
 
-from source import ASSIGNMENT
+from source import ASSIGNMENT, OBJECT_HEADERS
 from structured import require, unwrap
 
 
@@ -71,7 +71,7 @@ def operation_name(head):
 
 
 def signature(head):
-    """Rebuild a selected value algorithm's header from its formal parameters."""
+    """Rebuild a selected algorithm's header from its formal parameters."""
     kind, = head
     op = head[kind]
     params = [unwrap(p, "Param") for p in op["params"]]
@@ -84,7 +84,12 @@ def signature(head):
         return name + " ( " + ", ".join(f"_{p['name']}_" for p in params) + " )"
     name = operation_name(head)
     require(name and not op.get("isHostDefined"), "expected a defined operation")
-    args = "".join(f"_{p['name']}_: {p['ty']}, " for p in params)
+    def parameter_type(p):
+        if "sec-" + name.lower() in OBJECT_HEADERS and p["ty"] == "a Symbol or a String":
+            return "a property key"
+        return p["ty"]
+
+    args = "".join(f"_{p['name']}_: {parameter_type(p)}, " for p in params)
     return f"{name} ( {args}): {op['retTy']}"
 
 
@@ -98,6 +103,15 @@ def audit(algorithm, calls, arities):
     if algorithm.clause == ASSIGNMENT:
         extra.update({"PutValue": ("?", 2), "IsAnonymousFunctionDefinition": ("", 1)})
         syntax.update({"?NamedEvaluation", "IsIdentifierRef", "StringValue"})
+    if algorithm.clause in OBJECT_HEADERS:
+        # The structured reader separately requires the effect tag and
+        # checks each dynamic method's receiver, marker and arguments.
+        syntax.add("InvokeMethodExpression")
+        extra.update({"IsAccessorDescriptor": ("", 1), "IsDataDescriptor": ("", 1),
+                      "Call": ("?", 2 if algorithm.name == "OrdinaryGet" else 3)})
+        for op in ("CreateDataProperty", "OrdinarySetWithOwnDescriptor"):
+            if op in arities:
+                extra[op] = ("?", arities[op])
     for site in calls.named:
         if site.name in extra:
             marker, argc = extra[site.name]

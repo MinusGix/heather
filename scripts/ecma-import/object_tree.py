@@ -1,0 +1,87 @@
+"""Recover ordinary-object steps from ESMeta nodes, including dynamic calls."""
+from itertools import count
+
+from source import Step
+from structured import block, checked, operation, require, unwrap, variable
+from value_steps import term
+
+
+def access(node):
+    field = unwrap(node, "Access")
+    require(field["kind"] == {"Field": {}} and field["form"] == {"Dot": {}}, "expected a field")
+    return f"_{variable(field['base'])}_.[[{field['name']}]]"
+
+
+def expression(node):
+    kind, = node
+    data = node[kind]
+    if kind == "ReferenceExpression" and "Access" in data["ref"]:
+        return access(data["ref"])
+    if kind == "ReturnIfAbruptExpression":
+        return "? " + expression(checked(node))
+    if kind == "InvokeMethodExpression":
+        require(data["tag"] == {"AfterCall": {"c": "effects"}}, "missing effect tag")
+        args = ", ".join(map(expression, data["args"]))
+        return f'<emu-meta effects="user-code">{access(data["access"])}({args})</emu-meta>'
+    if kind == "InvokeAbstractOperationExpression":
+        name, args = operation(node)
+        return name + "(" + ", ".join(map(expression, args)) + ")"
+    if kind == "ListExpression":
+        items = unwrap(data["form"], "LiteralSyntax")["entries"]
+        return "« " + ", ".join(map(expression, items)) + " »"
+    if kind == "RecordExpression":
+        require(data["tname"] == "PropertyDescriptor" and data["form"] == {"SyntaxLiteral": {"prefix": "the"}},
+                "expected a descriptor literal")
+        fields = [f"[[{unwrap(key, 'FieldLiteral')['name']}]]: {expression(value)}" for key, value in data["fields"]]
+        return "the PropertyDescriptor { " + ", ".join(fields) + " }"
+    return term(node)
+
+
+def condition(node):
+    kind, = node
+    data = node[kind]
+    require(type(data["negation"]) is bool, "expected a polarity")
+    verb = " is not " if data["negation"] else " is "
+    if kind == "IsAreCondition":
+        left, = data["left"]
+        right, = data["right"]
+        return expression(left) + verb + expression(right)
+    if kind == "TypeCheckCondition":
+        ty, = data["ty"]
+        return expression(data["expr"]) + verb + ty
+    raise ValueError(f"unsupported condition {kind}")
+
+
+def object_steps(name, body):
+    numbers = count(1)
+    reviewed = []
+
+    def steps(nodes):
+        return tuple(step(n, next(numbers)) for n in nodes)
+
+    def step(node, i):
+        kind, = node
+        data = node[kind]
+        if kind == "IfStep":
+            require(data["elseStep"] is None, "unexpected else")
+            then = data["thenStep"]
+            branch = steps(block(then)) if "BlockStep" in then else (step(then, i),)
+            return Step(i, condition(data["cond"]), branch)
+        if kind == "AssertStep":
+            test = data["cond"]
+            if name == "OrdinarySetWithOwnDescriptor" and "ExpressionCondition" in test:
+                prose = unwrap(unwrap(test, "ExpressionCondition")["expr"], "YetExpression")
+                require(prose == {"str": "_Receiver_ does not currently have a property _P_", "block": None},
+                        "unreviewed assertion")
+                reviewed.append("absence from the receiver lookup")
+                return Step(i, "Assert: " + prose["str"])
+            return Step(i, "Assert: " + condition(test))
+        if kind == "LetStep":
+            return Step(i, f"Let _{variable(data['variable'])}_ be " + expression(data["expr"]))
+        if kind == "SetStep":
+            return Step(i, f"Set _{variable(data['ref'])}_ to " + expression(data["expr"]))
+        if kind in ("ReturnStep", "PerformStep"):
+            return Step(i, kind.removesuffix("Step") + " " + expression(data["expr"]))
+        raise ValueError(f"step {i}: unsupported {kind}")
+
+    return steps(block(body)), reviewed
