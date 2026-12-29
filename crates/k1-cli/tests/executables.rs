@@ -675,3 +675,291 @@ fn main(args: List<Text>, disk: &mut StandardDisk, out: &mut impl Write) → Res
     assert!(!good && said.contains("--stack is for a program"), "{said}");
 }
 
+fn assert_static_pie_elf(elf: &[u8], expected_bss_vaddrs: &[u64]) {
+    const ET_DYN: u16 = 3;
+    const PT_LOAD: u32 = 1;
+    const PT_DYNAMIC: u32 = 2;
+    const PT_INTERP: u32 = 3;
+    const PT_GNU_STACK: u32 = 0x6474_e551;
+    const PF_X: u32 = 1;
+    const PF_W: u32 = 2;
+    const PF_R: u32 = 4;
+    const DT_NULL: u64 = 0;
+    const DT_FLAGS_1: u64 = 0x6fff_fffb;
+    const DF_1_PIE: u64 = 0x0800_0000;
+
+    let u16_at = |at| u16::from_le_bytes(elf[at..at + 2].try_into().unwrap());
+    let u32_at = |at| u32::from_le_bytes(elf[at..at + 4].try_into().unwrap());
+    let u64_at = |at| u64::from_le_bytes(elf[at..at + 8].try_into().unwrap());
+
+    assert_eq!(&elf[..4], b"\x7fELF");
+    assert_eq!(u16_at(16), ET_DYN, "e_type must be ET_DYN (3) for static PIE");
+    assert_eq!(u64_at(24), 0x1000, "e_entry must be 0x1000 for static PIE");
+    let phoff = usize::try_from(u64_at(32)).unwrap();
+    let phentsize = usize::from(u16_at(54));
+    let phnum = usize::from(u16_at(56));
+    assert_eq!((phoff, phentsize), (64, 56));
+    assert_eq!(phnum, 4 + expected_bss_vaddrs.len(), "expected GNU_STACK + DYNAMIC + hdr LOAD + code LOAD + {} BSS LOADs", expected_bss_vaddrs.len());
+
+    let phdr = |i: usize| {
+        let base = phoff + i * phentsize;
+        (u32_at(base), u32_at(base + 4), u64_at(base + 8), u64_at(base + 16), u64_at(base + 32), u64_at(base + 40), u64_at(base + 48))
+    };
+    // phdr[0]: PT_GNU_STACK RW (non-executable)
+    assert_eq!(phdr(0), (PT_GNU_STACK, PF_R | PF_W, 0, 0, 0, 0, 0));
+    // phdr[1]: PT_DYNAMIC PF_R pointing at the 32-byte Elf64_Dyn table immediately after phdrs
+    let dyn_off = (64 + phnum * 56) as u64;
+    assert_eq!(phdr(1), (PT_DYNAMIC, PF_R, dyn_off, dyn_off, 32, 32, 8));
+    let dyn_at = usize::try_from(dyn_off).unwrap();
+    assert_eq!((u64_at(dyn_at), u64_at(dyn_at + 8)), (DT_FLAGS_1, DF_1_PIE), "missing DT_FLAGS_1 = DF_1_PIE");
+    assert_eq!((u64_at(dyn_at + 16), u64_at(dyn_at + 24)), (DT_NULL, 0), "missing DT_NULL terminator");
+    // phdr[2]: PF_R header PT_LOAD at p_offset = 0, p_vaddr = 0
+    let hdr_len = dyn_off + 32;
+    assert_eq!(phdr(2), (PT_LOAD, PF_R, 0, 0, hdr_len, hdr_len, 4096));
+    // phdr[3]: PF_R | PF_X executable code PT_LOAD at p_offset = 0x1000, p_vaddr = 0x1000
+    let (c_type, c_flags, c_off, c_vaddr, c_filesz, c_memsz, c_align) = phdr(3);
+    assert_eq!((c_type, c_flags, c_off, c_vaddr, c_align), (PT_LOAD, PF_R | PF_X, 0x1000, 0x1000, 4096));
+    assert!(c_filesz > 0 && c_filesz == c_memsz);
+
+    // Zero PT_INTERP and W^X clean across all phdrs.
+    for i in 0..phnum {
+        let (p_type, p_flags, ..) = phdr(i);
+        assert_ne!(p_type, PT_INTERP, "static PIE must not have PT_INTERP");
+        if p_type == PT_LOAD {
+            assert_ne!(p_flags & (PF_W | PF_X), PF_W | PF_X, "phdr[{i}] violates W^X");
+        }
+    }
+    // Check each zero-file-byte BSS PT_LOAD matches expected vaddrs in order.
+    let mut bss_vaddrs = Vec::new();
+    for i in 4..phnum {
+        let (p_type, p_flags, p_off, p_vaddr, p_filesz, p_memsz, p_align) = phdr(i);
+        assert_eq!((p_type, p_flags, p_off, p_filesz, p_align), (PT_LOAD, PF_R | PF_W, 0, 0, 4096));
+        assert!(p_memsz > 0 && p_vaddr % 4096 == 0, "bad BSS phdr[{i}]: vaddr={p_vaddr:#x}, memsz={p_memsz:#x}");
+        bss_vaddrs.push(p_vaddr);
+    }
+    assert_eq!(bss_vaddrs, expected_bss_vaddrs);
+}
+
+fn assert_pie_external_tools(path: &std::path::Path) {
+    let file_out = Command::new("file").arg(path).output().unwrap();
+    assert!(file_out.status.success(), "file failed: {}", String::from_utf8_lossy(&file_out.stderr));
+    let file_desc = String::from_utf8(file_out.stdout).unwrap();
+    assert!(
+        file_desc.contains("pie executable") && file_desc.contains("static-pie linked") && !file_desc.contains("interpreter"),
+        "unexpected `file` output: {file_desc}",
+    );
+
+    let ehdr = Command::new("readelf").args(["-h"]).arg(path).output().unwrap();
+    assert!(ehdr.status.success(), "readelf -h failed: {}", String::from_utf8_lossy(&ehdr.stderr));
+    let ehdr_s = String::from_utf8(ehdr.stdout).unwrap();
+    assert!(ehdr_s.contains("Type:") && ehdr_s.contains("DYN"), "{ehdr_s}");
+    assert!(ehdr_s.contains("Entry point address:") && ehdr_s.contains("0x1000"), "{ehdr_s}");
+
+    let phdrs = Command::new("readelf").args(["-lW"]).arg(path).output().unwrap();
+    assert!(phdrs.status.success(), "readelf -lW failed: {}", String::from_utf8_lossy(&phdrs.stderr));
+    let phdrs_s = String::from_utf8(phdrs.stdout).unwrap();
+    assert!(phdrs_s.lines().any(|l| l.contains("GNU_STACK") && l.contains("RW") && !l.contains("RWE")), "{phdrs_s}");
+    assert!(phdrs_s.lines().any(|l| l.contains("DYNAMIC") && l.contains(" R ")), "{phdrs_s}");
+    assert!(phdrs_s.lines().any(|l| l.contains("LOAD") && l.contains("0x000000 0x0000000000000000") && l.contains(" R ")), "{phdrs_s}");
+    assert!(phdrs_s.lines().any(|l| l.contains("LOAD") && l.contains("0x001000 0x0000000000001000") && l.contains(" R E ")), "{phdrs_s}");
+    assert!(!phdrs_s.contains("INTERP"), "static PIE must have no INTERP:\n{phdrs_s}");
+
+    let dyn_out = Command::new("readelf").args(["-dW"]).arg(path).output().unwrap();
+    assert!(dyn_out.status.success(), "readelf -dW failed: {}", String::from_utf8_lossy(&dyn_out.stderr));
+    let dyn_s = String::from_utf8(dyn_out.stdout).unwrap();
+    assert!(dyn_s.contains("FLAGS_1") && dyn_s.contains("PIE"), "{dyn_s}");
+    assert!(dyn_s.contains("(NULL)"), "{dyn_s}");
+
+    let rel_out = Command::new("readelf").args(["-rW"]).arg(path).output().unwrap();
+    assert!(rel_out.status.success(), "readelf -rW failed: {}", String::from_utf8_lossy(&rel_out.stderr));
+    let rel_s = String::from_utf8(rel_out.stdout).unwrap();
+    assert!(rel_s.contains("no relocations"), "static PIE should have zero relocations:\n{rel_s}");
+}
+
+/// `--pie` emits zero-relocation static PIE (`ET_DYN` + `DF_1_PIE`, no `PT_INTERP`) across 0-BSS,
+/// 1-BSS, and 2-BSS + args + disk shapes, composes orthogonally with `--stack segment`, proves
+/// `MadePie` for arbitrary valid page-aligned ASLR load bias, and rejects tampering.
+#[test]
+fn static_pie_executables_cover_all_bss_shapes_and_segment_stack() {
+    let at = Place::new("static-pie");
+
+    // 1. 0-BSS (`Output` + `Errors`).
+    at.write("prints.hthr", PRINTS);
+    at.beside(&["build", "prints.hthr", "--pie", "--out", "prints_pie", "--proof", "proof0.hthr"]);
+    at.beside(&["check", "proof0.hthr"]);
+    let proof0 = at.read("proof0.hthr");
+    assert!(proof0.contains("theorem passes: whole.pie_passes(file) = true"), "{proof0}");
+    assert!(proof0.contains("theorem made: whole.MadePie(main, file)"), "{proof0}");
+    at.write("wrong0.hthr", &proof0.replacen("\\x7f\\x45", "\\x7f\\x46", 1));
+    let (good, said) = at.heather(&["check", "wrong0.hthr"]);
+    assert!(!good, "tampered 0-BSS PIE proof must fail:\n{said}");
+    let pie0 = fs::read(at.0.join("prints_pie")).unwrap();
+    assert_static_pie_elf(&pie0, &[]);
+    assert_pie_external_tools(&at.0.join("prints_pie"));
+    let out = Command::new(at.0.join("prints_pie")).env_clear().output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(200), &b"...HELLO\nend\n"[..], &b"hello\n"[..]));
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    assert_eq!(Command::new(at.0.join("prints_pie")).env_clear().stdout(full).stderr(Stdio::piped()).output().unwrap().status.code(), Some(28));
+
+    // Cache separation: non-PIE build of the same source must produce ET_EXEC (distinct bytes).
+    at.beside(&["build", "prints.hthr", "--out", "prints_exec"]);
+    let exec0 = fs::read(at.0.join("prints_exec")).unwrap();
+    assert_page_separated_elf(&exec0);
+    assert_ne!(pie0, exec0, "--pie and non-PIE must not collide in cache");
+
+    // 2. 1-BSS (`Input` + `Output` + `Errors`, 64 KiB BSS at 0x10000000).
+    at.write("passes.hthr", PASSES);
+    at.beside(&["build", "passes.hthr", "--pie", "--out", "passes_pie", "--proof", "proof1.hthr"]);
+    at.beside(&["check", "proof1.hthr"]);
+    assert!(at.read("proof1.hthr").contains("theorem made: whole.MadePie(main, file)"));
+    assert_static_pie_elf(&fs::read(at.0.join("passes_pie")).unwrap(), &[0x1000_0000]);
+    assert_pie_external_tools(&at.0.join("passes_pie"));
+    let payload: Vec<u8> = (0..50_000u32).map(|i| (i * 37 % 251) as u8).collect();
+    fs::write(at.0.join("payload"), &payload).unwrap();
+    let out = Command::new(at.0.join("passes_pie")).stdin(fs::File::open(at.0.join("payload")).unwrap()).output().unwrap();
+    assert_eq!((out.status.code(), &out.stdout, &*out.stderr), (Some(0), &payload, &b""[..]));
+
+    // 3. 2-BSS + `args` + `StandardDisk` + buffered `Write` (BSS at 0x0ff00000 and 0x10000000).
+    at.write("app.hthr", r#"import std::std;
+import std::world;
+import std::world::disk;
+import std::world::files;
+import std::world::copy;
+
+fn main(args: List<Text>, disk: &mut StandardDisk, out: &mut impl Write) → Result<Unit, Error> {
+    for a in args {
+        out.write(f"arg:{a}\n")?;
+    }
+    let mut file := disk.open(b"note.txt")?;
+    let copied := copy(&mut file, &mut out);
+    disk.close(file);
+    match copied {
+        Ok(_) => Ok(()),
+        Err(CopyError::reading(why)) => Err(why),
+        Err(CopyError::writing(why)) => Err(why),
+    }
+}
+"#);
+    at.write("note.txt", "from disk under static PIE\n");
+    at.beside(&["build", "app.hthr", "--pie", "--out", "app_pie", "--proof", "proof2.hthr"]);
+    at.beside(&["check", "proof2.hthr"]);
+    let proof2 = at.read("proof2.hthr");
+    assert!(proof2.contains("theorem made: whole.MadePie(main, file)"), "{proof2}");
+    at.write("wrong2.hthr", &proof2.replacen("\\x7f\\x45", "\\x7f\\x46", 1));
+    let (good, said) = at.heather(&["check", "wrong2.hthr"]);
+    assert!(!good, "tampered 2-BSS PIE proof must fail:\n{said}");
+    let pie2 = fs::read(at.0.join("app_pie")).unwrap();
+    assert_static_pie_elf(&pie2, &[0x0ff0_0000, 0x1000_0000]);
+    assert_pie_external_tools(&at.0.join("app_pie"));
+    let expected = "arg:alpha\narg:\narg:beta gamma\nfrom disk under static PIE\n";
+    let out = Command::new(at.0.join("app_pie")).current_dir(&at.0).args(["alpha", "", "beta gamma"]).output().unwrap();
+    assert_eq!((out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap()), (Some(0), expected.into(), String::new()));
+    // Also exercise `_start` fd-reservation under closed stdin (`0<&-`) in static PIE mode.
+    let closed = Command::new("sh").current_dir(&at.0).args(["-c", "exec ./app_pie alpha '' 'beta gamma' 0<&-"]).output().unwrap();
+    assert_eq!((closed.status.code(), String::from_utf8(closed.stdout).unwrap(), String::from_utf8(closed.stderr).unwrap()), (Some(0), expected.into(), String::new()));
+
+    // 4. Orthogonal composition: `--pie --stack segment` (2-BSS + compact BSS stack at 0x10110000,
+    //    1 MiB past the 64 KiB BSS segment at 0x10000000 so Linux `binfmt_elf` `ET_DYN`
+    //    `total_mapping_size` stays ~257 MiB under `RLIMIT_AS`).
+    at.beside(&["build", "app.hthr", "--pie", "--stack", "segment", "--out", "app_pie_seg", "--proof", "proof_seg.hthr"]);
+    at.beside(&["check", "proof_seg.hthr"]);
+    let proof_seg = at.read("proof_seg.hthr");
+    assert!(proof_seg.contains("Native::StackMode::segment"), "{proof_seg}");
+    assert!(proof_seg.contains("theorem made: whole.MadePie(main, file)"), "{proof_seg}");
+    at.write("check_pie_room.hthr", "import proof_seg;\n\ntheorem zero_pie_room: Proof::whole.pie_file().room = 0 { Refl() }\n");
+    at.beside(&["check", "check_pie_room.hthr"]);
+    at.write("wrong_seg.hthr", &proof_seg.replacen("Native::StackMode::segment", "Native::StackMode::system", 1));
+    let (good, said) = at.heather(&["check", "wrong_seg.hthr"]);
+    assert!(!good, "switching stack mode in PIE proof must fail:\n{said}");
+    let pie_seg = fs::read(at.0.join("app_pie_seg")).unwrap();
+    assert_ne!(pie_seg, pie2, "--pie --stack segment must not collide with --pie in cache");
+    assert_static_pie_elf(&pie_seg, &[0x0ff0_0000, 0x1000_0000, 0x1011_0000]);
+    assert_pie_external_tools(&at.0.join("app_pie_seg"));
+    for kb in [64, 16] {
+        let limited = Command::new("env")
+            .current_dir(&at.0)
+            .args(["-i", "sh", "-c", &format!("ulimit -s {kb} && exec ./app_pie_seg alpha '' 'beta gamma'")])
+            .output()
+            .unwrap();
+        assert_eq!(
+            (limited.status.code(), String::from_utf8(limited.stdout).unwrap(), String::from_utf8(limited.stderr).unwrap()),
+            (Some(0), expected.into(), String::new()),
+            "--pie --stack segment failed under ulimit -s {kb}",
+        );
+    }
+
+    // 5. CLI rejection: `--pie` combined with `--export`.
+    at.write("lib.hthr", &format!("{IMPORTS}fn inc(x: u8) → u8 {{ x + 1 }}\n"));
+    let (good, said) = at.heather(&["build", "lib.hthr", "--export", "inc", "--obj", "lib.o", "--pie"]);
+    assert!(!good && said.contains("--pie is for a program"), "{said}");
+}
+
+/// Real Linux ASLR verification: a Heather `--pie` binary prints `/proc/self/maps` across 5 runs.
+/// On every run, the read-only header page (`r--p`) and executable code page (`r-xp`) are loaded at
+/// a page-aligned relocated base `hdr != 0x400000` with `code - hdr == 0x1000`; when Linux ASLR is
+/// enabled (`/proc/sys/kernel/randomize_va_space != 0`), at least two distinct load bases occur.
+#[test]
+fn static_pie_randomizes_load_address_under_linux_aslr() {
+    let at = Place::new("pie-aslr");
+    at.write("show_maps.hthr", r#"import std::std;
+import std::world::disk;
+import std::world::files;
+import std::world::output;
+import std::world::copy;
+import std::world::error;
+
+fn main(disk: &mut StandardDisk, out: &mut Output) → Result<Unit, Error> {
+    let mut file := disk.open(b"/proc/self/maps")?;
+    let copied := copy(&mut file, &mut out);
+    disk.close(file);
+    match copied {
+        Ok(_) => Ok(()),
+        Err(CopyError::reading(why)) => Err(why),
+        Err(CopyError::writing(why)) => Err(why),
+    }
+}
+"#);
+    at.beside(&["build", "show_maps.hthr", "--pie", "--out", "show_maps", "--proof", "maps_proof.hthr"]);
+    at.beside(&["check", "maps_proof.hthr"]);
+    assert_static_pie_elf(&fs::read(at.0.join("show_maps")).unwrap(), &[0x1000_0000]);
+
+    let mut bases = std::collections::BTreeSet::new();
+    let mut observed = Vec::new();
+    for run_idx in 0..5 {
+        let out = Command::new(at.0.join("show_maps")).output().unwrap();
+        assert!(out.status.success(), "run {run_idx} failed: {} {}", out.status, String::from_utf8_lossy(&out.stderr));
+        let maps = String::from_utf8(out.stdout).unwrap();
+        let mut hdr_vaddr: Option<u64> = None;
+        let mut code_vaddr: Option<u64> = None;
+        for line in maps.lines() {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            if cols.len() < 6 || !cols[5].ends_with("/show_maps") {
+                continue;
+            }
+            let start_hex = cols[0].split('-').next().unwrap();
+            let start = u64::from_str_radix(start_hex, 16).unwrap();
+            let perms = cols[1];
+            let file_off = u64::from_str_radix(cols[2], 16).unwrap();
+            if perms == "r--p" && file_off == 0 {
+                hdr_vaddr = Some(start);
+            } else if perms == "r-xp" && file_off == 0x1000 {
+                code_vaddr = Some(start);
+            }
+        }
+        let hdr = hdr_vaddr.unwrap_or_else(|| panic!("run {run_idx}: missing r--p header mapping in:\n{maps}"));
+        let code = code_vaddr.unwrap_or_else(|| panic!("run {run_idx}: missing r-xp code mapping in:\n{maps}"));
+        assert_eq!(code - hdr, 0x1000, "run {run_idx}: expected code - hdr == 0x1000, got hdr={hdr:#x} code={code:#x}");
+        assert_eq!(hdr % 4096, 0, "run {run_idx}: hdr {hdr:#x} not page-aligned");
+        assert_ne!(hdr, 0x40_0000, "run {run_idx}: PIE must not load at fixed ET_EXEC 0x400000");
+        bases.insert(hdr);
+        observed.push((hdr, code));
+    }
+    eprintln!("static PIE ASLR bases (hdr, code): {observed:x?}");
+    if let Ok(aslr) = fs::read_to_string("/proc/sys/kernel/randomize_va_space")
+        && aslr.trim() != "0"
+    {
+        assert!(bases.len() >= 2, "Linux ASLR enabled (randomize_va_space={}) but all 5 runs loaded at same base: {observed:x?}", aslr.trim());
+    }
+}
+
+

@@ -33,12 +33,16 @@ import x86::Thread::View::{ View };
 import self::encoded;
 import self::last_text;
 import self::offsets;
+import self::place;
 import self::room;
 import self::stack;
+import self::x86;
 
 namespace Native {
     // From R8, where the texts end, to the registers of a call. Memory comes first there, if `main` has some.
-    fn hands_over(r: Room) → List<AsmLine> {
+    // `pc` is the file-relative address of the 7-byte RIP-relative `lea rdx, [rip + disp32]` instruction
+    // when both rows are present (9 bytes into `hands_over`).
+    fn hands_over(pc: ℕ, r: Room) → List<AsmLine> {
         match r.count {
             0 =>
                 [asm([0x48, 0x89, 0xE7], Asm::mov(Size::b64, Gpr::rdi, Gpr::rsp)), asm([0x48, 0x89, 0xE6], Asm::mov(Size::b64, Gpr::rsi, Gpr::rsp)), asm([0x4C, 0x89, 0xC2], Asm::mov(Size::b64, Gpr::rdx, Gpr::r8)), asm([0x48, 0x29, 0xE2], Asm::alu(AluOp::sub, Size::b64, Gpr::rdx, Gpr::rsp))],
@@ -47,27 +51,39 @@ namespace Native {
                     [asm([0x48, 0x89, 0xE2], Asm::mov(Size::b64, Gpr::rdx, Gpr::rsp)), asm([0x48, 0x89, 0xE1], Asm::mov(Size::b64, Gpr::rcx, Gpr::rsp)), asm([0x49, 0x29, 0xE0], Asm::alu(AluOp::sub, Size::b64, Gpr::r8, Gpr::rsp))],
                 // The address of the stack goes to the beginning of the second row.
                 _ + 1 => [
-                    asm([0x4D, 0x89, 0xC1], Asm::mov(Size::b64, Gpr::r9, Gpr::r8)), asm([0x49, 0x29, 0xE1], Asm::alu(AluOp::sub, Size::b64, Gpr::r9, Gpr::rsp)), asm([0x49, 0x89, 0xE0], Asm::mov(Size::b64, Gpr::r8, Gpr::rsp)),
-                    asm([0xBA, 0x00, 0x00, 0xF0, 0x0F], Asm::movImm(Size::b32, Gpr::rdx, second_at)), asm([0x48, 0x89, 0x22], Asm::store(Size::b64, Asm::at(Gpr::rdx), Gpr::rsp)),
+                    asm([0x4D, 0x89, 0xC1], Asm::mov(Size::b64, Gpr::r9, Gpr::r8)),
+                    asm([0x49, 0x29, 0xE1], Asm::alu(AluOp::sub, Size::b64, Gpr::r9, Gpr::rsp)),
+                    asm([0x49, 0x89, 0xE0], Asm::mov(Size::b64, Gpr::r8, Gpr::rsp)),
+                    address_line(2, from_to(pc, 7, second_at)),
+                    asm([0x48, 0x89, 0x22], Asm::store(Size::b64, Asm::at(Gpr::rdx), Gpr::rsp)),
                 ],
             },
         }
     }
 
-    theorem hands_right(r: Room): Code::RightWith(LastText::features, hands_over(r)) {
+    theorem hands_right(
+        pc: ℕ, r: Room,
+        lea_ok: AsmLine::RightWith(LastText::features, address_line(2, from_to(pc, 7, second_at))),
+    ): Code::RightWith(LastText::features, hands_over(pc, r)) {
         match r {
             Room::mk(_, count, _, behind) => match count {
-                0 => Code::encoded(LastText::features, hands_over(Room::mk(Width::w8, 0, true, 0)), Refl()),
+                0 => Code::encoded(LastText::features, hands_over(0, Room::mk(Width::w8, 0, true, 0)), Refl()),
                 _ + 1 => match behind {
-                    0 => Code::encoded(LastText::features, hands_over(Room::mk(Width::w8, 1, true, 0)), Refl()),
-                    _ + 1 => Code::encoded(LastText::features, hands_over(Room::mk(Width::w8, 1, true, 1)), Refl()),
+                    0 => Code::encoded(LastText::features, hands_over(0, Room::mk(Width::w8, 1, true, 0)), Refl()),
+                    _ + 1 => {
+                        let pre :=
+                            Code::encoded(LastText::features, [asm([0x4D, 0x89, 0xC1], Asm::mov(Size::b64, Gpr::r9, Gpr::r8)), asm([0x49, 0x29, 0xE1], Asm::alu(AluOp::sub, Size::b64, Gpr::r9, Gpr::rsp)), asm([0x49, 0x89, 0xE0], Asm::mov(Size::b64, Gpr::r8, Gpr::rsp))], Refl());
+                        let post :=
+                            AsmLine::encoded_right(LastText::features, asm([0x48, 0x89, 0x22], Asm::store(Size::b64, Asm::at(Gpr::rdx), Gpr::rsp)), Refl());
+                        (pre.fst, (pre.snd.fst, (pre.snd.snd.fst, (lea_ok, (post, ())))))
+                    },
                 },
             },
         }
     }
 
     // The code in front of everything else.
-    fn arguments_code(r: Room) → List<AsmLine> { if r.args { LastText::code ++ hands_over(r) } else { [] } }
+    fn arguments_code(pc: ℕ, r: Room) → List<AsmLine> { if r.args { LastText::code ++ hands_over(pc, r) } else { [] } }
 
     // Whether the address of the stack is in the second row.
     fn Room::keeps_address(r: Room) → Bool {
@@ -82,67 +98,107 @@ namespace Native {
 
     fn Room::blank_size(r: Room) → ℕ { Offsets::past(r.second(), r.address_size()) }
 
-    fn blank_range(r: Room) → Range { Range::mk(second_start + bv(r.address_size(), 64), r.blank_size()) }
+    fn blank_range(bias: ℕ, r: Room) → Range {
+        Range::mk(second_start(bias) + bv(r.address_size(), 64), r.blank_size())
+    }
 
-    fn address_range → Range { Range::mk(second_start, 8) }
+    fn address_range(bias: ℕ) → Range { Range::mk(second_start(bias), 8) }
 
-    fn CanKeep(own: Rights, r: Room) → Sort { r.keeps_address() → own.Writes(address_range) }
+    fn CanKeep(own: Rights, bias: ℕ, r: Room) → Sort { r.keeps_address() → own.Writes(address_range(bias)) }
 
     // The memory with that address in it.
-    fn with_address(r: Room, v: View) → Bytewise {
-        if r.keeps_address() { v.mem.write(8, second_start, v.gpr.rsp) } else { v.mem }
+    fn with_address(bias: ℕ, r: Room, v: View) → Bytewise {
+        if r.keeps_address() { v.mem.write(8, second_start(bias), v.gpr.rsp) } else { v.mem }
     }
 
     // Behind that code. The first `size` bytes from the stack pointer on have all texts.
-    record Searched(r: Room, v: View, most: ℕ, texts: List<List<Byte>>, there: Linear, w: View) {
+    record Searched(bias: ℕ, r: Room, v: View, most: ℕ, texts: List<List<Byte>>, there: Linear, w: View) {
         size: ℕ,
         fits: size <= most,
         all: AllOnStack(v.mem, v.gpr.rsp, size, texts),
         rip: w.rip = there,
         sp: w.gpr.rsp = v.gpr.rsp,
-        mem: w.mem = with_address(r, v),
+        mem: w.mem = with_address(bias, r, v),
         passed: ArgsPassed(r, w, v.gpr.rsp, size),
     }
 
     theorem taken_back(sp, n: Bits(64)): (sp + n) - sp = n { by bv_decide }
 
-    // Where the store goes, as the processor works it out.
-    theorem kept_at:
-        Act::moved(Bits::zext(64, bv(second_at, Size::b32.bits())), Asm::at(Gpr::rdx).disp) = second_start
-    {
-        Refl()
-    }
-
     theorem hands_run(
-        { own: Rights }, { base: Linear }, width: Width, count, behind: ℕ,
-        pr: x86::Thread::Program::Program(own, base, hands_over(Room::mk(width, count, true, behind))),
-        can: CanKeep(own, Room::mk(width, count, true, behind)),
+        { own: Rights }, { base: Linear }, bias, pc: ℕ, width: Width, count, behind: ℕ,
+        at_pc: base + bv(9, 64) = after_bytes(bv(bias, 64), pc),
+        pr: x86::Thread::Program::Program(own, base, hands_over(pc, Room::mk(width, count, true, behind))),
+        can: CanKeep(own, bias, Room::mk(width, count, true, behind)),
         v, w: View, n: ℕ,
         start: w.rip = base,
         sp: w.gpr.rsp = v.gpr.rsp,
         mem: w.mem = v.mem,
         end_: w.gpr.r8 = w.gpr.rsp + bv(n, 64),
     ):
-        Eventually(own, λ x => (x.rip = base + bv(Code::bytes(hands_over(Room::mk(width, count, true, behind))).length(), 64)) × (x.gpr.rsp = v.gpr.rsp) × (x.mem = with_address(Room::mk(width, count, true, behind), v)) × ArgsPassed(Room::mk(width, count, true, behind), x, v.gpr.rsp, n), w)
+        Eventually(own, λ x => (x.rip = base + bv(Code::bytes(hands_over(pc, Room::mk(width, count, true, behind))).length(), 64)) × (x.gpr.rsp = v.gpr.rsp) × (x.mem = with_address(bias, Room::mk(width, count, true, behind), v)) × ArgsPassed(Room::mk(width, count, true, behind), x, v.gpr.rsp, n), w)
     {
         have size: w.gpr.r8 - w.gpr.rsp = bv(n, 64) :=
             map_eq(λ (x: Bits(64)) => x - w.gpr.rsp, _, _, end_).trans(taken_back(w.gpr.rsp, bv(n, 64)));
         match count {
             0 =>
-                x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, 0, true, behind)), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (Refl(), (sp, (mem, (sp, (sp, size)))))),
+                x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(pc, Room::mk(width, 0, true, behind)), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (Refl(), (sp, (mem, (sp, (sp, size)))))),
             k + 1 => match behind {
                 0 =>
-                    x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, Succ(k), true, 0)), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (Refl(), (sp, (mem, (sp, (sp, size)))))),
-                j + 1 =>
-                    x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, Succ(k), true, Succ(j))), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (λ i small => can(Refl())(second_start + bv(i, 64), Range::at(second_start, 8, i, small)), (Refl(), (sp, (map_eq(λ (m: Bytewise) => m.write(8, second_start, w.gpr.rsp), _, _, mem).trans(map_eq(λ (sp: Bits(64)) => v.mem.write(8, second_start, sp), _, _, sp)), (sp, size)))))),
+                    x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(pc, Room::mk(width, Succ(k), true, 0)), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (Refl(), (sp, (mem, (sp, (sp, size)))))),
+                j + 1 => {
+                    have addr:
+                        Act::moved(Act::low(Size16Up::b64.size(), Act::moved((base + bv(9, 64)) + bv(7, 64), from_to(pc, 7, second_at))), Asm::at(Gpr::rdx).disp) = second_start(bias)
+                        :=
+                        Does::moved_is(_, _).trans(Linear::plus_zero(_).trans(rip_lea_target(bias, pc, second_at, base + bv(9, 64), at_pc)));
+                    x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(pc, Room::mk(width, Succ(k), true, Succ(j))), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (
+                        λ i small =>
+                            eq_subst_l(λ (a: Linear) => own.writes(a + bv(i, 64)), addr, can(Refl())(second_start(bias) + bv(i, 64), Range::at(second_start(bias), 8, i, small))),
+                        (Refl(), (sp, (
+                            eq_subst_l(λ (a: Linear) => w.mem.write(8, a, w.gpr.rsp) = v.mem.write(8, second_start(bias), v.gpr.rsp), addr, {
+                                rw(mem, sp);
+                                Refl()
+                            }),
+                            (sp, size),
+                        ))),
+                    ))
+                },
             },
         }
     }
 
-    fn arguments_size(r: Room) → ℕ { Code::bytes(arguments_code(r)).length() }
+    fn arguments_size(r: Room) → ℕ { Code::bytes(arguments_code(0, r)).length() }
 
-    theorem no_address(width: Width, count, behind: ℕ, v: View):
-        with_address(Room::mk(width, count, false, behind), v) = v.mem
+    theorem hands_over_len(pc: ℕ, r: Room):
+        Code::bytes(hands_over(pc, r)).length() = Code::bytes(hands_over(0, r)).length()
+    {
+        match r {
+            Room::mk(_, count, _, behind) => match count {
+                0 => Refl(),
+                _ + 1 => match behind {
+                    0 => Refl(),
+                    _ + 1 => Refl(),
+                },
+            },
+        }
+    }
+
+    theorem arguments_code_len(pc: ℕ, r: Room): Code::bytes(arguments_code(pc, r)).length() = arguments_size(r) {
+        match r {
+            Room::mk(_, count, args, behind) => match args {
+                false => Refl(),
+                true => match count {
+                    0 => Refl(),
+                    _ + 1 => match behind {
+                        0 => Refl(),
+                        _ + 1 => Refl(),
+                    },
+                },
+            },
+        }
+    }
+
+    theorem no_address(bias: ℕ, width: Width, count, behind: ℕ, v: View):
+        with_address(bias, Room::mk(width, count, false, behind), v) = v.mem
     {
         match count {
             0 => Refl(),
@@ -154,8 +210,8 @@ namespace Native {
     }
 
     theorem hands_lands(
-        { own: Rights }, { base: Linear }, r: Room,
-        p: x86::Thread::Program::Program(own, base, hands_over(r)),
+        { own: Rights }, { base: Linear }, pc: ℕ, r: Room,
+        p: x86::Thread::Program::Program(own, base, hands_over(pc, r)),
     ): Bits::toNat(base) < 2 ^ 47 {
         have h: Bits::toNat(base + bv(0, 64)) < 2 ^ 47 := match r generalizing (p) {
             Room::mk(_, count, _, behind) => match count generalizing (p) {
@@ -171,34 +227,39 @@ namespace Native {
 
     // **From the first instruction to the end of this code.** `texts` are the words of `argv` (possibly empty).
     theorem search_runs(
-        { own: Rights }, { base: Linear }, r: Room,
+        { own: Rights }, { base: Linear }, bias, pc: ℕ, r: Room,
+        at_pc: base + bv(50, 64) = after_bytes(bv(bias, 64), pc),
         sound: Rights::Sound(own), first: Code::RightWith(own.features, LastText::code),
-        second: Code::RightWith(own.features, hands_over(r)),
-        held: own.Holds(base, Code::bytes(arguments_code(r))),
-        can: CanKeep(own, r),
+        second: Code::RightWith(own.features, hands_over(pc, r)),
+        held: own.Holds(base, Code::bytes(arguments_code(pc, r))),
+        can: CanKeep(own, bias, r),
         v: View,
         start: v.rip = base,
         most: ℕ, texts: List<List<Byte>>,
         g: LastText::Given(own, v, most, texts),
-    ): Eventually(own, Searched(r, v, most, texts, base + bv(arguments_size(r), 64)), v) {
+    ): Eventually(own, Searched(bias, r, v, most, texts, base + bv(arguments_size(r), 64)), v) {
         match r {
             Room::mk(width, count, args, behind) => match args {
                 false =>
-                    Eventually::now(v, Searched(size = most, fits = le_refl(_), all = g.all, rip = start.trans(Linear::plus_zero(base).symm), sp = Refl(), mem = no_address(width, count, behind, v).symm, passed = ())),
+                    Eventually::now(v, Searched(size = most, fits = le_refl(_), all = g.all, rip = start.trans(Linear::plus_zero(base).symm), sp = Refl(), mem = no_address(bias, width, count, behind, v).symm, passed = ())),
                 true => {
                     let r := Room::mk(width, count, true, behind);
-                    let two := held_parts(own, LastText::code.bytes(), Code::bytes(hands_over(r)))(base, held);
+                    let two := held_parts(own, LastText::code.bytes(), Code::bytes(hands_over(pc, r)))(base, held);
                     have one: x86::Thread::Program::Program(own, base, LastText::code) :=
-                        x86::Thread::Program::Program(sound = sound, right = first, placed = Code::placed_in(own, base, LastText::code, Code::bytes(hands_over(r)), held));
-                    have next: x86::Thread::Program::Program(own, base + bv(41, 64), hands_over(r)) :=
-                        x86::Thread::Program::Program(sound = sound, right = second, placed = Code::placed_in(own, base + bv(41, 64), hands_over(r), [], eq_subst_r(λ (bytes: List<Byte>) => own.Holds(base + bv(41, 64), bytes), append_nil(Code::bytes(hands_over(r))), two.snd)));
-                    Eventually::then(LastText::finds(one, v, start, hands_lands(r, next), most, texts, g), λ w f => {
+                        x86::Thread::Program::Program(sound = sound, right = first, placed = Code::placed_in(own, base, LastText::code, Code::bytes(hands_over(pc, r)), held));
+                    have next: x86::Thread::Program::Program(own, base + bv(41, 64), hands_over(pc, r)) :=
+                        x86::Thread::Program::Program(sound = sound, right = second, placed = Code::placed_in(own, base + bv(41, 64), hands_over(pc, r), [], eq_subst_r(λ (bytes: List<Byte>) => own.Holds(base + bv(41, 64), bytes), append_nil(Code::bytes(hands_over(pc, r))), two.snd)));
+                    have next_pc: (base + bv(41, 64)) + bv(9, 64) = after_bytes(bv(bias, 64), pc) :=
+                        Linear::plus_plus(base, 41, 9).trans(at_pc);
+                    have len_eq: Code::bytes(hands_over(pc, r)).length() = Code::bytes(hands_over(0, r)).length() :=
+                        hands_over_len(pc, r);
+                    Eventually::then(LastText::finds(one, v, start, hands_lands(pc, r, next), most, texts, g), λ w f => {
                         have rip: w.rip = base + bv(41, 64) := map_eq(λ (w: View) => w.rip, _, _, f.at_);
                         have sp: w.gpr.rsp = v.gpr.rsp := map_eq(λ (w: View) => w.gpr.rsp, _, _, f.at_);
                         have mem: w.mem = v.mem := map_eq(λ (w: View) => w.mem, _, _, f.at_);
                         have end_: w.gpr.r8 = w.gpr.rsp + bv(f.size, 64) :=
                             map_eq(λ (w: View) => w.gpr.r8, _, _, f.at_).trans(map_eq(λ (sp: Linear) => sp + bv(f.size, 64), _, _, sp.symm));
-                        Eventually::weaken(hands_run(width, count, behind, next, can, v, w, f.size, rip, sp, mem, end_), λ x h => Searched(size = f.size, fits = f.fits, all = f.all, rip = h.fst.trans(Linear::plus_plus(base, 41, Code::bytes(hands_over(r)).length())), sp = h.snd.fst, mem = h.snd.snd.fst, passed = h.snd.snd.snd))
+                        Eventually::weaken(hands_run(bias, pc, width, count, behind, next_pc, next, can, v, w, f.size, rip, sp, mem, end_), λ x h => Searched(size = f.size, fits = f.fits, all = f.all, rip = h.fst.trans(Linear::plus_plus(base, 41, Code::bytes(hands_over(pc, r)).length())).trans(map_eq(λ (n: ℕ) => base + bv(41 + n, 64), _, _, len_eq)), sp = h.snd.fst, mem = h.snd.snd.fst, passed = h.snd.snd.snd))
                     })
                 },
             },

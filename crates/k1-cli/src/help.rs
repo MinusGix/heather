@@ -121,6 +121,9 @@ functions that heather.toml lists to target/<name>.o, with a C header:
   --stack <mode>     Where the program's call stack lives: `system` (default,
                      the kernel stack) or `segment` (a dedicated zero-file-byte
                      BSS segment, independent of `RLIMIT_STACK`)
+  --pie              Write a zero-relocation static PIE executable (`ET_DYN` +
+                     `DF_1_PIE`, no dynamic interpreter), proved for any valid
+                     ASLR load bias
   --export <fn>      Function to export to C. Repeat for several
   --obj <file>       Object file to write, for Linux on x86-64
   --header <file>    Also write a C header

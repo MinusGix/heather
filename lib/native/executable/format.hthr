@@ -1272,6 +1272,22 @@ namespace Elf {
         l3.trans(assoc)
     }
 
+    theorem pie_header_fits(w: Written, few: w.parts.len() <= 68): pie_header(w, []).len() <= page {
+        have hlen := pie_header_len(w, []);
+        have bound: pie_header_size(w.parts.len(), []) <= page := {
+            have h1: Succ(Succ(Succ(w.parts.len()))) <= 71 :=
+                add_le_mono_l(3, w.parts.len(), 68, few);
+            have h2: Succ(Succ(Succ(w.parts.len()))) * PHDR_SIZE <= 71 * PHDR_SIZE :=
+                mul_le_mono(Succ(Succ(Succ(w.parts.len()))), 71, PHDR_SIZE, PHDR_SIZE, h1, le_refl(PHDR_SIZE));
+            have h3: EHDR_SIZE + Succ(Succ(Succ(w.parts.len()))) * PHDR_SIZE <= EHDR_SIZE + 71 * PHDR_SIZE :=
+                add_le_mono_l(EHDR_SIZE, _, _, h2);
+            have h4: pie_header_size(w.parts.len(), []) <= (EHDR_SIZE + 71 * PHDR_SIZE) + 2 * DYN_SIZE + 0 :=
+                add_le_mono_r(0, _, _, add_le_mono_r(2 * DYN_SIZE, _, _, h3));
+            le_trans(_, _, _, h4, le_of_leb(_, _, Refl()))
+        };
+        eq_subst_l(λ (m: ℕ) => m <= page, hlen, bound)
+    }
+
     theorem pie_segment_read_at(
         s: Stored, end: ℕ, front, rest: List<u8>, align: ℕ,
         align_ok: Nat::eq_bool(align, page) = true,

@@ -4,7 +4,7 @@
 //! that needs it gets the memory (`new_part_of` in lib/native/owning/program_on_linux.hthr), and the program starts with
 //! it. The proof says: it does what `main` says, or Linux gave no more memory, and then it says `out of memory`
 //! (lib/native/promised.hthr).
-use super::{program::{Lent, Program, Shape, StackMode}, *};
+use super::{program::{Lent, Options, Program, Shape, StackMode}, *};
 
 /// What such a program is made with, and what the proof is about.
 pub(super) const MEMORY: [&[&str]; 3] = [&["native", "room_vec"], &["native", "owning", "program_on_linux"], &["native", "owning", "asked"]];
@@ -63,8 +63,13 @@ struct Steps {
     uses: Vec<bool>,
 }
 
+fn whole_def(questions: &Questions, code: &Code, stack: StackMode) -> String {
+    format!("{rules}\n{}    // The program: all its routines, and what Linux lends it.
+    fn whole → Native::Standalone {{ there.program(Native::routines(all), all.compiled(), {}) }}\n\n", routines(code), stack.written(), rules = questions.rules)
+}
+
 /// Compile a program that needs memory. `None` if it doesn't need any.
-pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function: &mut Compiled<'_>, shape: &Shape, code: &mut Code, stack: StackMode) -> io::Result<Option<Program>> {
+pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function: &mut Compiled<'_>, shape: &Shape, code: &mut Code, options: Options) -> io::Result<Option<Program>> {
     let refuse = |why: &str| refusal(main, why);
     let Some(steps) = steps(questions, client, main, function, code)? else { return Ok(None) };
     questions.has_memory.set(true);
@@ -96,9 +101,9 @@ pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>
     questions.front(client, code, &all)?;
     questions.compile(client, exports, code, all)?;
 
-    let whole = format!("{rules}\n{}    // The program: all its routines, and what Linux lends it.
-    fn whole → Native::Standalone {{ there.program(Native::routines(all), all.compiled(), {}) }}\n\n", routines(code), stack.written(), rules = questions.rules);
-    let mut trial = ask(client, "compile the program", &questions.question(&format!("{whole}    fn outcome → Nat {{ whole.outcome() }}\n")))?;
+    let whole = whole_def(questions, code, options.stack);
+    let outcome = if options.pie { "whole.pie_outcome()" } else { "whole.outcome()" };
+    let mut trial = ask(client, "compile the program", &questions.question(&format!("{whole}    fn outcome → Nat {{ {outcome} }}\n")))?;
     let last = trial.len() - 1;
     let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {
         [1, file @ ..] if !file.is_empty() => file.to_vec(),
@@ -106,7 +111,7 @@ pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>
         [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
         _ => return Err(refuse("the compiler gave no answer")),
     };
-    let proof = proof(questions, &format!("{}{whole}", questions.natives.borrow()), function, shape, code, &steps, &file);
+    let proof = proof(questions, function, shape, code, &steps, &file, options);
     ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
     Ok(Some(Program { file, proof: questions.alone(proof) }))
 }
@@ -199,7 +204,8 @@ fn definitions(steps: &Steps, shape: &Shape, code: &Code, start: u64) -> String 
 }
 
 /// The module that says what the file is.
-fn proof(questions: &Questions, whole: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, steps: &Steps, file: &[u8]) -> String {
+fn proof(questions: &Questions, main: &Compiled<'_>, shape: &Shape, code: &Code, steps: &Steps, file: &[u8], options: Options) -> String {
+    let whole = format!("{}{}", questions.natives.borrow(), whole_def(questions, code, options.stack));
     let source = program::said_of(main, shape, "old", "source", "source_does");
     let place = |part: &str, number: Option<u64>| code.routines.iter().position(|r| r.part == part || number.is_some() && r.number == number).expect("compiled");
     let at = |c: usize| place(&code.called[c].part(), code.called[c].number);
@@ -222,6 +228,11 @@ fn proof(questions: &Questions, whole: &str, main: &Compiled<'_>, shape: &Shape,
             format!("whole.keeps_less({HERE}::keeps_on_linux(all.compiled(), tests, source, source_does), λ words o r kept => {HERE}::all_or_refused(source(words, o), _, r, kept))"))
     } else {
         (format!("{HERE}::EndsOn(there, olds, words, o, Inl(source(words, o)), r)"), format!("{HERE}::keeps_on_linux(all.compiled(), tests, source, source_does)"))
+    };
+    let (passes, made_ty, made_call) = if options.pie {
+        ("pie_passes", "MadePieSo", "made_pie_so")
+    } else {
+        ("passes", "MadeSo", "made_so")
     };
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
@@ -267,10 +278,10 @@ namespace Proof {{
     fn file → List<u8> {{ {} }}
 
     // This is the file with it.
-    theorem passes: whole.passes(file) = true {{ chain(Refl(), Refl()) }}
+    theorem passes: whole.{passes}(file) = true {{ chain(Refl(), Refl()) }}
 
     // Whoever starts the file gets something that keeps the promise.
-    theorem made: whole.MadeSo(promise, file) {{ whole.made_so(right, promise, keeps, file, passes) }}
+    theorem made: whole.{made_ty}(promise, file) {{ whole.{made_call}(right, promise, keeps, file, passes) }}
 }}
 ", questions.head, numbers(heap), there(heap), numbers(items), there(items), numbers(&steps.olds), place("start_part", None), literal(file))
 }
