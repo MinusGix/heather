@@ -1,1 +1,20 @@
-[]
+[
+  {
+    "commit": "2962f3826ae54482bbd15a3236407f27ba95d09c",
+    "date": "2026-12-29T06:37:42Z",
+    "failed": 5,
+    "summary": "Four failures with scripts/test --isolate on a clean checkout (products a_product_of_numbers_computes, symbols parameters_have_symbols, sets what_the_signs_refuse and k1_in_k1 core_in_order), plus scripts/test --lints in lazy.rs. Upstream b54799630 addressed the last two."
+  },
+  {
+    "commit": "318cda327d7ef09b6e28eb423b968cdfd4d9985e",
+    "date": "2026-12-29T06:37:57Z",
+    "failed": 3,
+    "summary": "Ran scripts/test --isolate heather-k1-cli on a clean checkout for products a_product_of_numbers_computes, symbols parameters_have_symbols (retired mul and add) and sets what_the_signs_refuse (the inner sum prints n instead of y). The isolated heather-k1-corpus k1_in_k1 core_in_order test now passes."
+  },
+  {
+    "commit": "318cda327d7ef09b6e28eb423b968cdfd4d9985e",
+    "date": "2026-12-29T07:05:00Z",
+    "failed": 1,
+    "summary": "Toolchain only. On a clean checkout, scripts/test --isolate heather-k1-cli elf_corpus proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains failed to link sample.c with -static using the clang bundled with Lean 4.19.0. Passed with Debian clang 19.1.7 first on PATH."
+  }
+]
