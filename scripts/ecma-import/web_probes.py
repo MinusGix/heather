@@ -131,7 +131,7 @@ def annex_b(root):
                 raise ValueError(f"unhandled Test262 includes in {name}")
             for strict in modes(source):
                 label = f"{folder}/{name} ({'strict' if strict else 'sloppy'})"
-                scripts[label] = harness + test_source(source, strict)
+                scripts[label] = test_source(source, strict, harness=harness)
     return scripts
 
 

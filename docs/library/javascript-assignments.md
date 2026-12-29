@@ -123,10 +123,13 @@ The [runner](../../scripts/ecma-import/shell_tests.py) checks a hash
 covering the file names, bodies and harness at Test262 revision
 `3bdf15a6e251c469fea90cc613486b84272785a7`. It takes the 81 immediate
 `*.js` files in `logical-assignment` and the 109 in `assignment`, excluding
-the destructuring subdirectory. It runs each file and mode in a new
-process via indirect eval, including the parse-negative cases. This is
-a small harness for this pinned set. These counts are shell results,
-not translations of the tests to Heather. To add the three Annex B files
+the destructuring subdirectory. It runs each file and mode in a fresh
+process. Positive cases run as global scripts, using `node:vm` for Node.
+The runner checks that a top-level `var` creates a non-deletable property
+of the global object. An indirect eval could silently change this result.
+It uses eval to catch expected parse errors, with `$DONOTEVALUATE` to
+distinguish execution. These counts measure shell behavior on this
+pinned set. To add the three Annex B files
 on a shell with the real host hook, use
 
 ```sh
@@ -134,3 +137,37 @@ scripts/ecma-import/compare-assignments.py --engine js128 --test262 /path/to/tes
 ```
 
 SpiderMonkey passed all six Annex B runs with `createIsHTMLDDA()`.
+
+## Deleting a property or a binding
+
+Two more groups at the same Test262 revision exercise these operations
+directly. Each command checks the hash of the additional inputs and
+harness files before running any test. The second group supplies the two
+helpers for observing proxy operations in the order requested by each file.
+
+```sh
+python3 scripts/ecma-import/shell_tests.py /path/to/test262 --group delete --engine qjs
+python3 scripts/ecma-import/shell_tests.py /path/to/test262 --group with --engine js128
+```
+
+| Engine | `delete`, 69 files | `with`, 181 files |
+|---|---:|---:|
+| QuickJS 2025-04-26 | 103/103 | 182/182 |
+| SpiderMonkey 128.14 | 101/103 | 171/182 |
+| Node 24.22.3 | 101/103 | 174/182 |
+| Node 26.15.1 | 101/103 | 174/182 |
+
+The deletion failures distinguish two stages of `delete super[key]`.
+SpiderMonkey ran a throwing conversion during the
+[computed super test](https://github.com/tc39/test262/blob/3bdf15a6e251c469fea90cc613486b84272785a7/test/language/expressions/delete/super-property-topropertykey.js).
+Both Node builds ran the index expression while
+[`this` was still uninitialized](https://github.com/tc39/test262/blob/3bdf15a6e251c469fea90cc613486b84272785a7/test/language/expressions/delete/super-property-uninitialized-this.js).
+Each file ran in both strict and sloppy mode. In either case the
+expected result was a ReferenceError before the observable action.
+
+The `with` tests include proxy call sequences, assignment through a
+disappearing binding, statement completion values and typed arrays.
+Only a subset of that behavior is covered by the
+[binding proofs](javascript-design.md#what-survives-deletion). The
+runner reports each failed file and mode and exits nonzero when there
+are discrepancies.

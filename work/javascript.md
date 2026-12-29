@@ -28,6 +28,8 @@ The four shells agreed on all 287 proxy and Date traces. Both Rust kernels accep
 
 `delete_twice` proves idempotence and `delete_reveals` reduces any successful ordinary deletion to lookup on the original ancestors. `read_after_delete` identifies the inherited getter and its receiver. `DeleteTarget::identifier_agrees` and `computed_agrees` justify the smaller domain after early errors. `delete_null_computed` distinguishes evaluating a key from converting its value.
 
+The pinned Test262 runner now checks global script semantics before scoring a shell. The [delete and with groups](../docs/library/javascript-assignments.md#deleting-a-property-or-a-binding) distinguish early access to the key from early conversion of its value and exercise name resolution through proxies.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, private methods, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 

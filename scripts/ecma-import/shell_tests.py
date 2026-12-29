@@ -23,6 +23,13 @@ TYPEOF = "test/language/expressions/typeof"
 WEB_TYPEOF = "test/annexB/language/expressions/typeof"
 DATE = "test/built-ins/Date/prototype/Symbol.toPrimitive"
 ACCESS = "test/language/expressions/property-accessors"
+DELETE = "test/language/expressions/delete"
+WITH = "test/language/statements/with"
+HELPERS = {
+    SIMPLE: ("propertyHelper.js",),
+    DATE: ("propertyHelper.js",),
+    WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
+}
 PINS = {
     LOGICAL: "7d2e875def8df27d91577923d3187042e8cac9a7fca27a1e4bd56104b7e70a66",
     SIMPLE: "ee634783f211641faa1e87d85561f7c7d666b58c30973ac0181ae9ee652a392b",
@@ -31,11 +38,15 @@ PINS = {
     WEB_TYPEOF: "83c17e3448ab9e489417efb3953a66da32a13605687c059fc76526d37e6c54f6",
     DATE: "af2beaaef0d975d00ba652ef226b6a2c8062efc3781d2288a108568f2e8a5631",
     ACCESS: "673f12f5ab0d2069eb84b78936df4331a8569da7a5cdf1c053acb731666edb50",
+    DELETE: "c0616133ba0ea94d65a0bd432605fe89483277ef9355e6891143ccd203ff2927",
+    WITH: "df0a1a6788641e4bf979bc60f1a9974a3c4f39fe2f23553f9dcf7b0dd2c300d5",
 }
 LABELS = {LOGICAL: "logical assignment", SIMPLE: "simple assignment", ANNEX: "Annex B logical assignment",
           TYPEOF: "typeof", WEB_TYPEOF: "Annex B typeof",
-          DATE: "Date.prototype[Symbol.toPrimitive]", ACCESS: "property accessors"}
-GROUPS = {"assignment": (LOGICAL, SIMPLE), "typeof": (TYPEOF,), "keys": (DATE, ACCESS)}
+          DATE: "Date.prototype[Symbol.toPrimitive]", ACCESS: "property accessors",
+          DELETE: "delete", WITH: "with"}
+GROUPS = {"assignment": (LOGICAL, SIMPLE), "typeof": (TYPEOF,), "keys": (DATE, ACCESS),
+          "delete": (DELETE,), "with": (WITH,)}
 ANNEX_GROUPS = {"assignment": ANNEX, "typeof": WEB_TYPEOF}
 # Use the shell's own IsHTMLDDA object, if it provides one. A JS object
 # with a valueOf or toString method would not have the required behaviour.
@@ -44,9 +55,7 @@ WEB = """var $262 = {IsHTMLDDA: createIsHTMLDDA()};"""
 
 def inputs(root, folder):
     tests = sorted((root / folder).glob("*.js"))
-    helpers = ["sta.js", "assert.js"]
-    if folder in (SIMPLE, DATE):
-        helpers.append("propertyHelper.js")
+    helpers = ["sta.js", "assert.js", *HELPERS.get(folder, ())]
     paths = [root / "harness" / name for name in helpers] + tests
     digest = hashlib.sha256()
     data = []
@@ -56,8 +65,7 @@ def inputs(root, folder):
         data.append(raw.decode("utf-8"))
     if digest.hexdigest() != PINS[folder]:
         raise ValueError(f"expected unmodified {folder} and harness files at Test262 {REVISION}")
-    # Shells run files as scripts, Node usually wraps a file in a module.
-    # Install the harness as a global script in both cases.
+    # Keep the harness in global scope and outside a strict test body.
     scripts = {name: "(0, eval)(" + json.dumps(code) + ");\n" for name, code in zip(helpers, data)}
     if folder in (ANNEX, WEB_TYPEOF):
         scripts["web"] = "(0, eval)(" + json.dumps(WEB) + ");\n"
@@ -71,23 +79,27 @@ def shell(engine, file):
     return r.stdout.strip()
 
 
-def test_source(source, strict):
-    """The only negatives in this selection are parse-time SyntaxErrors.
+def test_source(source, strict, *, node=False, harness=""):
+    """Run positive tests as Scripts. Eval would make a global var deletable.
+
+    Use indirect eval to observe the SyntaxError in a parse-negative test.
     $DONOTEVALUATE would throw a different value if execution started.
-    An indirect eval keeps the harness out of the test's strict scope.
     """
     negative = "negative:\n  phase: parse\n  type: SyntaxError" in source
     if ("negative:" in source) != negative or (negative and "$DONOTEVALUATE();" not in source):
         raise ValueError("unrecognized negative test")
-    program = json.dumps(('"use strict";\n' if strict else "") + source)
-    return f"""
+    directive = '"use strict";\n' if strict else ""
+    if not negative:
+        program = directive + harness + source + '\n;(typeof print === "function" ? print : console.log)("ok");\n'
+        return f'require("node:vm").runInThisContext({json.dumps(program)});\n' if node else program
+    return harness + f"""
 (function () {{
   const write = typeof print === "function" ? print : console.log;
   try {{
-    (0, eval)({program});
-    write({"'expected a parse error'" if negative else "'ok'"});
+    (0, eval)({json.dumps(directive + source)});
+    write("expected a parse error");
   }} catch (error) {{
-    write({"error instanceof SyntaxError ? 'ok' : " if negative else ""}String(error));
+    write(error instanceof SyntaxError ? "ok" : String(error));
   }}
 }})();
 """
@@ -104,20 +116,56 @@ def modes(source):
     return [False, True]
 
 
+def script_mode(engine, directory):
+    # Don't infer a shell's capabilities from the executable's filename.
+    probe = Path(directory) / "script-mode.js"
+    probe.write_text("""
+const write = typeof print === "function" ? print : console.log;
+if (typeof process === "object" && process.versions && process.versions.node && typeof require === "function") write("node");
+else if (this === globalThis) write("script");
+""", encoding="utf-8")
+    mode = shell(engine, probe)
+    if mode not in ("node", "script"):
+        raise ValueError(f"no script runner for {engine}")
+    node = mode == "node"
+    # Both indirect eval and a module wrapper can silently give a test
+    # different deletion semantics. Check our runner before scoring it.
+    check = "var scriptGlobal = 1; if (this !== globalThis || this.scriptGlobal !== 1 || delete scriptGlobal) throw 0;"
+    probe.write_text(test_source(check, False, node=node), encoding="utf-8")
+    if shell(engine, probe) != "ok":
+        raise ValueError(f"global variable check failed for {engine}")
+    return node
+
+
+def includes(source, scripts, folder):
+    lines = re.findall(r"^includes: (.+)$", source, re.M)
+    if not lines:
+        return ""
+    if len(lines) != 1 or not re.fullmatch(r"\[[\w.]+(?:, [\w.]+)*\]", lines[0]):
+        raise ValueError(f"unrecognized includes {lines}")
+    names = lines[0][1:-1].split(", ")
+    if len(set(names)) != len(names) or not set(names) <= set(HELPERS.get(folder, ())):
+        raise ValueError(f"unrecognized helpers {names}")
+    return "".join(scripts[name] for name in names)
+
+
 def run_group(engine, folder, scripts, tests):
     harness = scripts["sta.js"] + scripts["assert.js"] + scripts.get("web", "")
     failed = defaultdict(list)
     count = 0
     with TemporaryDirectory(dir=TARGET) as directory:
+        node = script_mode(engine, directory)
         for name, source in tests.items():
-            includes = re.findall(r"^includes: (.+)$", source, re.M)
-            if includes not in ([], ["[propertyHelper.js]"]):
-                raise ValueError(f"unrecognized harness options in {name}")
-            extra = scripts["propertyHelper.js"] if includes else ""
+            extra = includes(source, scripts, folder)
             for strict in modes(source):
                 path = Path(directory) / name
-                path.write_text(harness + extra + test_source(source, strict), encoding="utf-8")
-                result = shell(engine, path)
+                path.write_text(test_source(source, strict, node=node, harness=harness + extra), encoding="utf-8")
+                r = subprocess.run([engine, str(path)], capture_output=True, text=True, timeout=20)
+                if r.returncode < 0:
+                    raise ValueError(f"{engine} received signal {-r.returncode} in {name}")
+                result = r.stdout.strip()
+                if r.returncode:
+                    result = f"exit {r.returncode}: " + (r.stderr or r.stdout)[-600:].strip()
                 count += 1
                 if result != "ok":
                     failed[name, result].append("strict" if strict else "sloppy")

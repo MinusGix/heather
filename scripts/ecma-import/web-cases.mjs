@@ -104,7 +104,10 @@ function run({ assignments, tests }) {
   const answers = tests.map(source => fresh(realm => {
     let result;
     realm.print = text => { result = text; };
-    realm.eval(source);
+    realm.addEventListener("error", event => { result = event.message; });
+    const script = realm.document.createElement("script");
+    script.text = source;
+    realm.document.body.append(script);
     if (typeof result !== "string") throw new Error("no Test262 result");
     return result;
   }));

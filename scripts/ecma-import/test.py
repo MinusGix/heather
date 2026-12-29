@@ -14,7 +14,7 @@ import web_probes
 import web_source
 from assignment_probes import ASSIGNMENTS, Case, cases, observation
 from probe_results import classify
-from shell_tests import LOGICAL, inputs, modes, test_source
+from shell_tests import LOGICAL, WITH, includes, inputs, modes, test_source
 from assignment_tree import guard as assignment_guard
 from conversions import WRAPPERS, expand_table
 from dependencies import Call, Calls, audit, operation_name, plan, scan, signature
@@ -897,6 +897,25 @@ class AssignmentTests(unittest.TestCase):
                 (root / "harness" / name).write_text("throw 0;")
             with self.assertRaisesRegex(ValueError, "unmodified"):
                 inputs(root, LOGICAL)
+
+    def test_global_script_and_only_pinned_helpers(self):
+        code = "var x = 1;\nif (delete x) throw 0;"
+        script = test_source(code, False)
+        self.assertTrue(script.startswith(code))
+        self.assertNotIn("eval", script)
+        node = test_source(code, False, node=True)
+        self.assertIn("runInThisContext", node)
+        self.assertNotIn("eval", node)
+        self.assertTrue(test_source("let y;", True, harness="helper();\n").startswith('"use strict";\nhelper();\n'))
+        helpers = {"compareArray.js": "compare;", "proxyTrapsHelper.js": "proxy;"}
+        include = "includes: [compareArray.js, proxyTrapsHelper.js]"
+        self.assertEqual(includes(include, helpers, WITH), "compare;proxy;")
+        for line in (include + "\n" + include, "includes: [compareArray.js, compareArray.js]",
+                     "includes: [missing.js]", "includes: [../compareArray.js]"):
+            with self.assertRaises(ValueError):
+                includes(line, helpers, WITH)
+        with self.assertRaises(ValueError):
+            includes(include, helpers, LOGICAL)
 
     def test_replay_the_matching_subset_without_accepting_a_second_conversion(self):
         case = Case("??=", "ChangeKey", None, False)
