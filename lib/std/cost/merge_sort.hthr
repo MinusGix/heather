@@ -138,12 +138,12 @@ theorem merge_sort_comparisons<A, K: Compare>(key: A → K, xs: List<A>): merge_
 theorem perm_merge<A, K: Compare>(key: A → K, xs, ys: List<A>): Perm(A, xs ++ ys, merge(key, xs, ys)) decreases xs.len() + ys.len() {
     rw(merge);
     match (xs, ys) {
-        ([], _) => perm_refl(ys),
-        ([x, ..more], []) => perm_eq(_, _, append_nil([x, ..more])),
+        ([], _) => Perm::refl(ys),
+        ([x, ..more], []) => Perm::of_eq(_, _, append_nil([x, ..more])),
         ([x, ..more], [y, ..rest]) => if first: key(x) <= key(y) {
-            perm_cons(x, _, _, perm_merge(key, more, [y, ..rest]))
+            Perm::cons(x, _, _, perm_merge(key, more, [y, ..rest]))
         } else {
-            perm_trans(_, _, _, perm_sym(perm_middle(y, [x, ..more], rest)), perm_cons(y, _, _, perm_merge(key, [x, ..more], rest)))
+            Perm::trans(_, _, _, Perm::sym(Perm::middle(y, [x, ..more], rest)), Perm::cons(y, _, _, perm_merge(key, [x, ..more], rest)))
         },
     }
 }
@@ -151,13 +151,13 @@ theorem perm_merge<A, K: Compare>(key: A → K, xs, ys: List<A>): Perm(A, xs ++ 
 theorem perm_merge_sort<A, K: Compare>(key: A → K, xs: List<A>): Perm(A, xs, merge_sort(key, xs)) decreases xs.len() {
     rw(merge_sort);
     if few: xs.len() < 2 {
-        perm_refl(xs)
+        Perm::refl(xs)
     } else {
         let half := xs.len() / 2;
-        have halves := perm_eq(_, _, take_append_drop(xs, half).symm);
+        have halves := Perm::of_eq(_, _, take_append_drop(xs, half).symm);
         have sorted :=
-            perm_append(_, _, _, _, perm_merge_sort(key, xs.take(half)), perm_merge_sort(key, xs.drop(half)));
-        perm_trans(_, _, _, halves, perm_trans(_, _, _, sorted, perm_merge(key, _, _)))
+            Perm::append(_, _, _, _, perm_merge_sort(key, xs.take(half)), perm_merge_sort(key, xs.drop(half)));
+        Perm::trans(_, _, _, halves, Perm::trans(_, _, _, sorted, perm_merge(key, _, _)))
     }
 }
 
@@ -166,7 +166,7 @@ theorem perm_merge_sort<A, K: Compare>(key: A → K, xs: List<A>): Perm(A, xs, m
 fn InOrder<A, K: Compare>(key: A → K, xs: List<A>) → Sort { Pairwise(xs, λ x y => key(x) <= key(y)) }
 
 theorem mem_merge<A, K: Compare>(key: A → K, xs, ys: List<A>, z: A): z ∈ merge(key, xs, ys) → z ∈ xs ∨ z ∈ ys {
-    λ here => mem_append(xs, ys, z)(perm_mem(perm_sym(perm_merge(key, xs, ys)))(here))
+    λ here => mem_append(xs, ys, z)(Perm::mem(Perm::sym(perm_merge(key, xs, ys)))(here))
 }
 
 theorem InOrder::first<A, K: Compare>(

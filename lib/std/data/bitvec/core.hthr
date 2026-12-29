@@ -393,7 +393,7 @@ namespace BitVec {
         }
     }
 
-    fn get({ n: ℕ }, x: BitVec(n), i: DataFin(n)) → Bool { x.bit_at(fin_to_nat(n, i)) }
+    fn get({ n: ℕ }, x: BitVec(n), i: DataFin(n)) → Bool { x.bit_at(DataFin::to_nat(n, i)) }
 
     fn set_digit(x, y: ℕ, b, old: Bool) → Bool {
         match Nat::eq_bool(x, y) {
@@ -403,7 +403,7 @@ namespace BitVec {
     }
 
     fn set({ n: ℕ }, x: BitVec(n), i: DataFin(n), b: Bool) → BitVec(n) {
-        tabulate(n, λ (j: ℕ) => set_digit(j, fin_to_nat(n, i), b, x.bit_at(j)))
+        tabulate(n, λ (j: ℕ) => set_digit(j, DataFin::to_nat(n, i), b, x.bit_at(j)))
     }
 
     theorem set_digit_self(k: ℕ, b, old: Bool): set_digit(k, k, b, old) = b {
@@ -418,8 +418,8 @@ namespace BitVec {
     }
 
     theorem get_set_same({ n: ℕ }, x: BitVec(n), i: DataFin(n), b: Bool): x.set(i, b).get(i) = b {
-        let k := fin_to_nat(n, i);
-        bit_at_tabulate(n, λ (j: ℕ) => set_digit(j, k, b, x.bit_at(j)), k, fin_to_nat_lt(n, i)).trans(set_digit_self(k, b, x.bit_at(k)))
+        let k := DataFin::to_nat(n, i);
+        bit_at_tabulate(n, λ (j: ℕ) => set_digit(j, k, b, x.bit_at(j)), k, DataFin::to_nat_lt(n, i)).trans(set_digit_self(k, b, x.bit_at(k)))
     }
 
     fn init({ n: ℕ }, x: BitVec(Succ(n))) → BitVec(n) {

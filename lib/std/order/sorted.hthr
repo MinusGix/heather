@@ -186,9 +186,9 @@ namespace List<A: Compare> {
 
     theorem perm_insert(xs: List<A>, x: A): Perm(A, [x, ..xs], xs.insert(x)) {
         match xs {
-            [] => perm_refl([x]),
+            [] => Perm::refl([x]),
             [y, ..t] with (ih) => match A.le_or_lt(x, y) {
-                Inl(le) => { rw(insert_le(le, t)); perm_refl([x, y, ..t]) },
+                Inl(le) => { rw(insert_le(le, t)); Perm::refl([x, y, ..t]) },
                 Inr(lt) => {
                     rw(insert_gt(lt, t));
                     PTrans([x, y, ..t], [y, x, ..t], [y, ..t.insert(x)], PSwap(x, y, t), PCons(y, [x, ..t], t.insert(x), ih))
@@ -219,7 +219,7 @@ namespace List<A: Compare> {
             rw(count_sort, count_sort);
             same(a)
         });
-        PTrans(xs, xs.sort(), ys, perm_sort(xs), { rw(e); perm_sym(perm_sort(ys)) })
+        PTrans(xs, xs.sort(), ys, perm_sort(xs), { rw(e); Perm::sym(perm_sort(ys)) })
     }
 
     fn eq_dec(xs, ys: List<A>) → xs = ys ∨ ¬(xs = ys) {
@@ -240,7 +240,7 @@ namespace Sorted<A: Compare> {
     fn dec(xs: List<A>) → Sorted(xs) ∨ ¬Sorted(xs) {
         match List::eq_dec(xs.sort(), xs) {
             Inl(e) => Inl({ rw(-e); List::sorted_sort(xs) }),
-            Inr(no) => Inr(λ h => no(List::sort_unique(perm_refl(xs), h))),
+            Inr(no) => Inr(λ h => no(List::sort_unique(Perm::refl(xs), h))),
         }
     }
 
@@ -348,9 +348,9 @@ namespace List<A, K: Compare> {
 
     theorem perm_insert_by(xs: List<A>, key: A → K, x: A): Perm(A, [x, ..xs], xs.insert_by(key, x)) {
         match xs {
-            [] => perm_refl([x]),
+            [] => Perm::refl([x]),
             [y, ..t] with (ih) => match K.le_or_lt(key(x), key(y)) {
-                Inl(le) => { rw(insert_by_le(key, le)); perm_refl([x, y, ..t]) },
+                Inl(le) => { rw(insert_by_le(key, le)); Perm::refl([x, y, ..t]) },
                 Inr(lt) => {
                     rw(insert_by_gt(key, lt));
                     PTrans([x, y, ..t], [y, x, ..t], [y, ..t.insert_by(key, x)], PSwap(x, y, t), PCons(y, [x, ..t], t.insert_by(key, x), ih))
