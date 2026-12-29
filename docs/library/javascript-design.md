@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 21 algorithms from the
+The experiment takes 24 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 The importer also generates a tree of expressions, an interpreter and
 a proof that we can rewrite inside each of these operators. A small
@@ -35,7 +35,7 @@ see [how to correct a rule](#correcting-a-rule-without-forking-the-model)
 and [how to review another edition](#reviewing-another-edition).
 The [feature list](#features-to-build-in-dependency-order) starts with
 the two main gaps in this experiment, understanding more specification
-steps and representing references that can be written to.
+steps and giving the writable references a concrete store.
 
 ## Try it
 
@@ -57,7 +57,7 @@ function and the corresponding theorem about rewriting its operands.
 The repeated `1.` markers are literal ecmarkup.
 Use `--show '?:'` to see how repeated operands are distinguished
 or `--show SameValue` to include the common numeric dispatch.
-The second checks all ten Heather files. Start reading at
+The second checks the model and client proofs. Start reading at
 [examples.hthr](../../examples/javascript/examples.hthr).
 `observations.hthr` adds lemmas for the optional engine comparison.
 Replay checks the proof terms with the small reference kernel.
@@ -104,6 +104,7 @@ and produce a perfectly well-typed definition.
 | `SameType`, `SameValueNonNumber`, `SameValue`, `SameValueZero`, `IsStrictlyEqual` | Comparisons on all eight language types, with proof arguments for the restricted operation |
 | `ToBoolean`, `CanonicalizeKeyedCollectionKey`, `Object.is` | Truthiness for a given host, key normalization and the result of the built-in on two values |
 | Evaluation of `void`, `!`, `===`, `!==`, `&&`, `\|\|`, `??`, `?:` and `,` | An action on an arbitrary state type `S` |
+| Evaluation of `&&=`, `\|\|=` and `??=` | A read that returns the reference to use on a possible write, and a branch for named evaluation |
 
 The importer selects a leaf clause by its ID and checks the heading.
 Value parameters are bound by position. A change to a type or the
@@ -274,8 +275,52 @@ the outer negation after the `&&` disappears.
 ```
 
 The argument would break down for an operator that writes through a
-reference. Keeping the read-only operators explicit makes adding such
-a constructor an obligation to revisit the traversal.
+reference. Logical assignment instead has a separate rule for its
+right operand. See [how the write is checked](#keeping-the-reference-through-a-write).
+
+## Keeping the reference through a write
+
+Run `scripts/ecma-import/translate.py --show '??='`. Follow `_lRef_`
+from `Evaluation` to `GetValue` and then `PutValue`. A read can update
+the Reference Record. In `obj[key] ??= rhs()` the conversion of `key`
+to a property key can call user code. Reading a second time or converting
+the key again after `rhs()` could pick a different property.
+
+[`AssignmentOps<S, R, K>`](../../examples/javascript/places.hthr) gives
+`GetValue` an input reference of type `R`. It returns the value and the
+updated reference of type `K`. Only `K` can be passed to the write. A
+thrown exception still ends execution at the state where it occurred.
+The same left expression can supply a read to the earlier interpreter.
+`AssignmentOps::read` proves that this projection preserves the value,
+throw and final state.
+
+The [assignment reader](../../scripts/ecma-import/assignment.py) checks
+that both arms of the specification's `If` bind the same local. For
+`f ??= function() {}` the anonymous function receives the name `f`
+during creation. For `obj.f ??= function() {}` this rule supplies no
+name. The caller supplies the syntax classification and the action of
+creating the function. `RightHand::identifier` and `RightHand::property`
+check how that action is used. Ordinary `=` and arithmetic assignments
+remain outside the selection.
+
+The [assignment laws](../../examples/javascript/assignment_laws.hthr)
+give two tests for an optimization.
+
+- `assign_step` compares each generated operator with the decision
+  already used by the corresponding read-only operator. `write_step`
+  accounts for the remaining effects. Changing `||=` to `??=` is valid for
+  all right sides under exactly the same condition as for `||` and `??`.
+- Suppose we keep the original reference and the correct name inference
+  but always write back the selected value. `write_back_iff` says exactly
+  what must hold. When the old value is kept, writing that value must
+  succeed and leave the state unchanged. A setter can invalidate either
+  condition. A source expansion such as `obj.p = obj.p ?? rhs()` has
+  additional obligations because it evaluates the target twice.
+
+`ValueRewrite::in_assignment` applies the certified simplifier to
+an ordinary right operand, including one that changes the state or
+throws. `Probe::nested_assignment` uses it. The theorem leaves the target
+and the syntax-dependent named evaluation intact.
 
 ## Proving a law once
 
@@ -364,7 +409,7 @@ scripts/ecma-import/review.py /path/to/candidate/spec.html --diff
 ```
 
 The [review tool](../../scripts/ecma-import/review.py) shows changes in
-the selected clauses, including notes and the two excluded productions.
+the selected clauses, including notes and excluded productions.
 It leaves the release files untouched. It writes each candidate body
 under a fresh name in `target/ecma/review.hthr` and asks Heather to prove
 agreement with the release. Calls refer to the same released operations
@@ -374,15 +419,15 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught two kinds of change in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Six of 18 selected clauses changed. Several variables were renamed,
+Seven of 19 selected clauses changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
-All 21 candidate functions agreed. Changing `null` to `+0` in the test
+All 24 candidate functions agreed. Changing `null` to `+0` in the test
 above instead breaks the agreement proof for `??`.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed seven clauses. Two changes deserve particular care.
+changed eight clauses. Two changes deserve particular care.
 
 - `ToBoolean` refers to a replacement in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
@@ -393,7 +438,8 @@ changed seven clauses. Two changes deserve particular care.
   left value first. The comparison proves equal runs for arbitrary
   operands and initial states. It splits on the left read and then on
   whether the value is nullish. Both Rust kernels and the checker
-  in Lean accepted all 21 comparisons.
+  in Lean accepted the original 21 comparisons. The assignment rules
+  also agree by reduction.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -422,19 +468,19 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-21 blocks and 105 lines. Block, line, production and operation counts
+24 blocks and 138 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 27 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 46 | 2,935 | A condition language, branch joins and refinements |
-| Return | 28 | 2,599 | Completion Records, including empty values |
+| Let | 45 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 52 | 2,935 | A condition language, branch joins and refinements |
+| Return | 31 | 2,599 | Completion Records, including empty values |
 | Set | 0 | 947 | Distinguish local updates, Reference Record edits and heap writes |
-| Perform | 2 | 822 | Operations that can call back into user code |
+| Perform | 5 | 822 | Operations that can call back into user code |
 | Assert | 1 | 595 | Derive preconditions and show the undischarged ones at their call sites |
-| Else | 0 | 533 | The review reader handles two terminal branches. Joining scopes after them is still open. |
+| Else | 3 | 533 | Generalize the branch join from named evaluation. |
 | For and Repeat | 0 | 390 | Invariants, measures and possible divergence |
 
 **How much can an existing specification parser do?**
@@ -446,7 +492,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 21 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 24 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All twelve signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -461,7 +507,7 @@ didn't understand. The structured reader accepts only the exact reviewed
 sentences in their own operations and reports which interpretations it
 used. It still walks the parsed block under the web condition.
 
-For all nine Evaluation rules there is also an independent way to
+For all nine read-only Evaluation rules there is also an independent way to
 derive the read trees.
 [The structured reader](../../scripts/ecma-import/structured.py) walks
 ESMeta's JSON nodes directly. It looks up each numbered alternative
@@ -473,9 +519,12 @@ the reference just bound. It takes the branch tests, calls and operand
 positions from the tree. The original source lines identify which rule
 to compare. They do not supply this second translation's control flow.
 
-The comparison writes `target/ecma/esmeta.hthr` and checks nine theorems.
-Each says that interpreting the corresponding `ReadRule` yields the same
-action as the direct translation, for arbitrary operands. All nine check.
+The comparison writes `target/ecma/esmeta.hthr` and checks twelve theorems.
+Nine say that interpreting the corresponding `ReadRule` yields the same
+action as the direct translation, for arbitrary operands. The [three
+others](../../scripts/ecma-import/assignment_tree.py) construct the two
+arms of logical assignment directly from the parsed nodes. They check
+the target name, the write, and the result after the branches rejoin.
 As a deliberate error, swapping just the two `AssignmentExpression`
 ordinals in a copy of ESMeta's conditional tree made the `?:` agreement
 proof fail. The original source text was unchanged.
@@ -495,11 +544,12 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 52 call
-sites in the selected trees. Of those, 18 call modeled value algorithms.
-It checks the names, argument counts and completion markers. The other
-34 form 17 pairs of `? Evaluation` and `? GetValue`. Each pair reads a
-caller-supplied operand. An unknown dependency fails the audit.
+The [call audit](../../scripts/ecma-import/dependencies.py) found 81 call
+sites in the selected trees. Of those, 20 call modeled value algorithms.
+There are 23 pairs of `? Evaluation` and `? GetValue`. The remaining 15
+are the three writes and the four syntax and name operations for each
+assignment. The readers check argument counts and completion markers.
+An unknown dependency fails the audit.
 
 Use `--plan NAME` for an abstract operation or numeric method. It follows
 named calls, stops at operations we have already modeled and visits
@@ -586,16 +636,16 @@ That narrows the translation question to the mapping from prose to steps.
 [JSCert and JSRef](https://github.com/jscert/jscert/blob/891828c11308350836cdb8e832e4d00ed3019d9c/coq/JsCorrectness.v)
 are a useful precedent for relating an interpreter to rules.
 
-**2. Real references, then logical assignment.** Start with a store of
+**2. Concrete instances of logical assignment.** Start with a store of
 ordinary data properties keyed by identity and property key. Give a
 Reference Record a base, name, receiver and strictness. Prove the
 read-only projection agrees with `Operand::read`. Expand to environment
 bindings, descriptors, accessors, prototypes and exceptional reads and
 writes. Keep the reference when evaluating `base().p ??= rhs()`. Prove
 one evaluation of `base`, one getter, and a setter only when the read
-succeeds with a nullish value and the right side succeeds. Include the
-named-evaluation path for anonymous functions before accepting the
-whole production. A throwing setter must preserve earlier effects.
+succeeds with a nullish value and the right side succeeds. A throwing
+setter must preserve earlier effects. Test that the property-key
+conversion runs once, even if the right side changes its result.
 
 **3. Calls, iteration and control flow.** Add execution contexts, lexical
 environments and fresh identities. Model normal, throw, return, break and

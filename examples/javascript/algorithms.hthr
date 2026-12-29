@@ -1,6 +1,6 @@
 // Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
-import self::evaluation;
+import self::places;
 
 // ECMA-262 #sec-numeric-types-number-equal
 fn JSNumber::equal(x, y: JSNumber) → Bool {
@@ -266,6 +266,70 @@ fn Operand::comma<S>(left, right: Operand<S>) → Eval<S, Value> {
     <- l_ref.get_value();
     let r_ref <- right;
     r_ref.get_value()
+}
+
+// Shared by the three logical assignments.
+fn RightHand::for_target<S>(right: RightHand<S>, identifier: Option<JSString>) → Eval<S, Value> {
+    match (right, identifier) {
+        (Anonymous(make), Some(name)) => make(Some(name)).map(Object),
+        _ => right.operand().read(),
+    }
+}
+
+// ECMA-262 #sec-assignment-operators-runtime-semantics-evaluation
+// AssignmentExpression : LeftHandSideExpression `&&=` AssignmentExpression
+fn AssignmentOps::and_assign<S, R, K>(
+    ops: AssignmentOps<S, R, K>,
+    host: Host,
+    left: LeftHand<S, R>,
+    right: RightHand<S>,
+) → Eval<S, Value> {
+    let l_ref <- left.evaluate;
+    let read <- ops.get_value(l_ref);
+    if ! host.to_boolean(read.value) {
+        Eval::pure(read.value)
+    } else {
+        let r_val <- right.for_target(left.identifier);
+        <- ops.put_value(read.reference, r_val);
+        Eval::pure(r_val)
+    }
+}
+
+// ECMA-262 #sec-assignment-operators-runtime-semantics-evaluation
+// AssignmentExpression : LeftHandSideExpression `||=` AssignmentExpression
+fn AssignmentOps::or_assign<S, R, K>(
+    ops: AssignmentOps<S, R, K>,
+    host: Host,
+    left: LeftHand<S, R>,
+    right: RightHand<S>,
+) → Eval<S, Value> {
+    let l_ref <- left.evaluate;
+    let read <- ops.get_value(l_ref);
+    if host.to_boolean(read.value) {
+        Eval::pure(read.value)
+    } else {
+        let r_val <- right.for_target(left.identifier);
+        <- ops.put_value(read.reference, r_val);
+        Eval::pure(r_val)
+    }
+}
+
+// ECMA-262 #sec-assignment-operators-runtime-semantics-evaluation
+// AssignmentExpression : LeftHandSideExpression `??=` AssignmentExpression
+fn AssignmentOps::coalesce_assign<S, R, K>(
+    ops: AssignmentOps<S, R, K>,
+    left: LeftHand<S, R>,
+    right: RightHand<S>,
+) → Eval<S, Value> {
+    let l_ref <- left.evaluate;
+    let read <- ops.get_value(l_ref);
+    if ! (read.value == Undefined || read.value == Null) {
+        Eval::pure(read.value)
+    } else {
+        let r_val <- right.for_target(left.identifier);
+        <- ops.put_value(read.reference, r_val);
+        Eval::pure(r_val)
+    }
 }
 
 // Expression trees with caller-supplied inputs and literal values.

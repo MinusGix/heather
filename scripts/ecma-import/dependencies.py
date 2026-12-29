@@ -6,6 +6,7 @@ unparsed prose and assertions of normal completion visible at their callers.
 from collections import Counter, deque
 from dataclasses import dataclass, field
 
+from source import ASSIGNMENT
 from structured import require, unwrap
 
 
@@ -89,15 +90,25 @@ def signature(head):
 
 def audit(algorithm, calls, arities):
     """No inferred effect handler or implicit dependency outside the selection."""
+    extra = {}
+    syntax = set()
+    if algorithm.production:
+        extra["GetValue"] = ("?", 1)
+        syntax.add("?Evaluation")
+    if algorithm.clause == ASSIGNMENT:
+        extra.update({"PutValue": ("?", 2), "IsAnonymousFunctionDefinition": ("", 1)})
+        syntax.update({"?NamedEvaluation", "IsIdentifierRef", "StringValue"})
     for site in calls.named:
-        if site.name == "GetValue" and algorithm.production:
-            require(site.marker == "?" and site.argc == 1, "expected ? GetValue with one argument")
+        if site.name in extra:
+            marker, argc = extra[site.name]
+            require((site.marker, site.argc) == (marker, argc),
+                    f"expected {marker} {site.name} with {argc} argument(s)")
         else:
             require(site.name in arities, f"unmodeled dependency {site.name}")
             require(not site.marker and site.argc == arities[site.name],
                     f"unexpected arity or completion marker on {site.name}")
     for name in calls.other:
-        require(algorithm.production and name == "?Evaluation", f"unexpected call or node {name}")
+        require(name in syntax, f"unexpected call or node {name}")
     require(not calls.assertions, "unexpected ! assertion of normal completion")
 
 

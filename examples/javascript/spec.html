@@ -341,6 +341,107 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-assignment-operators-runtime-semantics-evaluation" type="sdo">
+      <h1>Runtime Semantics: Evaluation</h1>
+      <emu-grammar>AssignmentExpression : LeftHandSideExpression `=` AssignmentExpression</emu-grammar>
+      <emu-alg>
+        1. If |LeftHandSideExpression| is neither an |ObjectLiteral| nor an |ArrayLiteral|, then
+          1. Let _lRef_ be ? Evaluation of |LeftHandSideExpression|.
+          1. If the AssignmentTargetType of |LeftHandSideExpression| is ~web-compat~, throw a *ReferenceError* exception.
+          1. If IsAnonymousFunctionDefinition(|AssignmentExpression|) is *true* and IsIdentifierRef of |LeftHandSideExpression| is *true*, then
+            1. Let _lhs_ be the StringValue of |LeftHandSideExpression|.
+            1. Let _rVal_ be ? NamedEvaluation of |AssignmentExpression| with argument _lhs_.
+          1. Else,
+            1. Let _rRef_ be ? Evaluation of |AssignmentExpression|.
+            1. Let _rVal_ be ? GetValue(_rRef_).
+          1. [id="step-assignmentexpression-evaluation-simple-putvalue"] Perform ? PutValue(_lRef_, _rVal_).
+          1. Return _rVal_.
+        1. Let _assignmentPattern_ be the |AssignmentPattern| that is covered by |LeftHandSideExpression|.
+        1. Let _rRef_ be ? Evaluation of |AssignmentExpression|.
+        1. Let _rVal_ be ? GetValue(_rRef_).
+        1. Perform ? DestructuringAssignmentEvaluation of _assignmentPattern_ with argument _rVal_.
+        1. Return _rVal_.
+      </emu-alg>
+      <emu-grammar>AssignmentExpression : LeftHandSideExpression AssignmentOperator AssignmentExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |LeftHandSideExpression|.
+        1. If the AssignmentTargetType of |LeftHandSideExpression| is ~web-compat~, throw a *ReferenceError* exception.
+        1. [id="step-assignmentexpression-evaluation-compound-getvalue"] Let _lVal_ be ? GetValue(_lRef_).
+        1. Let _rRef_ be ? Evaluation of |AssignmentExpression|.
+        1. Let _rVal_ be ? GetValue(_rRef_).
+        1. Let _assignmentOpText_ be the source text matched by |AssignmentOperator|.
+        1. Let _opText_ be the sequence of Unicode code points associated with _assignmentOpText_ in the following table:
+          <figure>
+            <!-- emu-format ignore -->
+            <table class="lightweight-table">
+              <thead>
+                <tr><th> _assignmentOpText_ </th><th> _opText_       </th></tr>
+              </thead>
+              <tr><td> `**=`              </td><td> `**`           </td></tr>
+              <tr><td> `*=`               </td><td> `*`            </td></tr>
+              <tr><td> `/=`               </td><td> `/`            </td></tr>
+              <tr><td> `%=`               </td><td> `%`            </td></tr>
+              <tr><td> `+=`               </td><td> `+`            </td></tr>
+              <tr><td> `-=`               </td><td> `-`            </td></tr>
+              <tr><td> `&lt;&lt;=`        </td><td> `&lt;&lt;`     </td></tr>
+              <tr><td> `&gt;&gt;=`        </td><td> `&gt;&gt;`     </td></tr>
+              <tr><td> `&gt;&gt;&gt;=`    </td><td> `&gt;&gt;&gt;` </td></tr>
+              <tr><td> `&amp;=`           </td><td> `&amp;`        </td></tr>
+              <tr><td> `^=`               </td><td> `^`            </td></tr>
+              <tr><td> `|=`               </td><td> `|`            </td></tr>
+            </table>
+          </figure>
+        1. Let _r_ be ? ApplyStringOrNumericBinaryOperator(_lVal_, _opText_, _rVal_).
+        1. [id="step-assignmentexpression-evaluation-compound-putvalue"] Perform ? PutValue(_lRef_, _r_).
+        1. Return _r_.
+      </emu-alg>
+      <emu-grammar>AssignmentExpression : LeftHandSideExpression `&amp;&amp;=` AssignmentExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |LeftHandSideExpression|.
+        1. [id="step-assignmentexpression-evaluation-lgcl-and-getvalue"] Let _lVal_ be ? GetValue(_lRef_).
+        1. If ToBoolean(_lVal_) is *false*, return _lVal_.
+        1. If IsAnonymousFunctionDefinition(|AssignmentExpression|) is *true* and IsIdentifierRef of |LeftHandSideExpression| is *true*, then
+          1. Let _lhs_ be the StringValue of |LeftHandSideExpression|.
+          1. Let _rVal_ be ? NamedEvaluation of |AssignmentExpression| with argument _lhs_.
+        1. Else,
+          1. Let _rRef_ be ? Evaluation of |AssignmentExpression|.
+          1. Let _rVal_ be ? GetValue(_rRef_).
+        1. [id="step-assignmentexpression-evaluation-lgcl-and-putvalue"] Perform ? PutValue(_lRef_, _rVal_).
+        1. Return _rVal_.
+      </emu-alg>
+      <emu-grammar>AssignmentExpression : LeftHandSideExpression `||=` AssignmentExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |LeftHandSideExpression|.
+        1. [id="step-assignmentexpression-evaluation-lgcl-or-getvalue"] Let _lVal_ be ? GetValue(_lRef_).
+        1. If ToBoolean(_lVal_) is *true*, return _lVal_.
+        1. If IsAnonymousFunctionDefinition(|AssignmentExpression|) is *true* and IsIdentifierRef of |LeftHandSideExpression| is *true*, then
+          1. Let _lhs_ be the StringValue of |LeftHandSideExpression|.
+          1. Let _rVal_ be ? NamedEvaluation of |AssignmentExpression| with argument _lhs_.
+        1. Else,
+          1. Let _rRef_ be ? Evaluation of |AssignmentExpression|.
+          1. Let _rVal_ be ? GetValue(_rRef_).
+        1. [id="step-assignmentexpression-evaluation-lgcl-or-putvalue"] Perform ? PutValue(_lRef_, _rVal_).
+        1. Return _rVal_.
+      </emu-alg>
+      <emu-grammar>AssignmentExpression : LeftHandSideExpression `??=` AssignmentExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |LeftHandSideExpression|.
+        1. [id="step-assignmentexpression-evaluation-lgcl-nullish-getvalue"] Let _lVal_ be ? GetValue(_lRef_).
+        1. If _lVal_ is neither *undefined* nor *null*, return _lVal_.
+        1. If IsAnonymousFunctionDefinition(|AssignmentExpression|) is *true* and IsIdentifierRef of |LeftHandSideExpression| is *true*, then
+          1. Let _lhs_ be the StringValue of |LeftHandSideExpression|.
+          1. Let _rVal_ be ? NamedEvaluation of |AssignmentExpression| with argument _lhs_.
+        1. Else,
+          1. Let _rRef_ be ? Evaluation of |AssignmentExpression|.
+          1. Let _rVal_ be ? GetValue(_rRef_).
+        1. [id="step-assignmentexpression-evaluation-lgcl-nullish-putvalue"] Perform ? PutValue(_lRef_, _rVal_).
+        1. Return _rVal_.
+      </emu-alg>
+      <emu-note>
+        <p>When this expression occurs within strict mode code, it is a runtime error if _lRef_ in step <emu-xref href="#step-assignmentexpression-evaluation-simple-putvalue"></emu-xref>, <emu-xref href="#step-assignmentexpression-evaluation-compound-getvalue"></emu-xref>, <emu-xref href="#step-assignmentexpression-evaluation-lgcl-and-getvalue"></emu-xref>, <emu-xref href="#step-assignmentexpression-evaluation-lgcl-or-getvalue"></emu-xref>, <emu-xref href="#step-assignmentexpression-evaluation-lgcl-nullish-getvalue"></emu-xref> is an unresolvable reference. If it is, a *ReferenceError* exception is thrown. Additionally, it is a runtime error if the _lRef_ in step <emu-xref href="#step-assignmentexpression-evaluation-compound-putvalue"></emu-xref>, <emu-xref href="#step-assignmentexpression-evaluation-lgcl-and-putvalue"></emu-xref>, <emu-xref href="#step-assignmentexpression-evaluation-lgcl-or-putvalue"></emu-xref>, <emu-xref href="#step-assignmentexpression-evaluation-lgcl-nullish-putvalue"></emu-xref> is a reference to a data property with the attribute value { [[Writable]]: *false* }, to an accessor property with the attribute value { [[Set]]: *undefined* }, or to a non-existent property of an object for which the IsExtensible predicate returns the value *false*. In these cases a *TypeError* exception is thrown.</p>
+      </emu-note>
+    </emu-clause>
+
     <emu-clause id="sec-comma-operator-runtime-semantics-evaluation" type="sdo">
       <h1>Runtime Semantics: Evaluation</h1>
       <emu-grammar>Expression : Expression `,` AssignmentExpression</emu-grammar>

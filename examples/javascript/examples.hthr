@@ -1,5 +1,6 @@
 // Observable examples and a client of the general rewrite laws.
 import self::simplify;
+import self::assignment_laws;
 
 inductive Event {
     Evaluate(id: ℕ),
@@ -144,5 +145,15 @@ namespace Probe {
         have same := nested.simplify(Standard).sound(S, input, s);
         rw(nested_result) in same;
         same
+    }
+
+    // The same simplification on the right of ??=, including a throwing setter.
+    theorem nested_assignment<S, R, K>(ops: AssignmentOps<S, R, K>, left: LeftHand<S, R>, input: ℕ → Operand<S>, s: S):
+        ops.coalesce_assign(left, Expression(nested.operand(Standard, input))).run(s)
+        = ops.coalesce_assign(left, Expression(StrictNe(Input(1), Input(3)).operand(Standard, input))).run(s)
+    {
+        have law := nested.simplify(Standard).in_assignment(ShortCircuit::Coalesce, ops, left, input, s);
+        rw(nested_result) in law;
+        law
     }
 }

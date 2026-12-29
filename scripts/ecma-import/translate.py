@@ -5,8 +5,9 @@ from pathlib import Path
 import re
 import sys
 
+from assignment import RIGHT, assignment
 from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, direct, traversal
-from source import (CORRECTIONS, OUTPUT, PRODUCTIONS, REVISION, SNAPSHOT, TRAVERSAL,
+from source import (ASSIGNMENT, CORRECTIONS, OUTPUT, PRODUCTIONS, REVISION, SNAPSHOT, TRAVERSAL,
                     correct, extract, inventory, parse, pinned_snapshot, read_algorithms, tally)
 
 BOOL = {"*true*": "true", "*false*": "false"}
@@ -337,8 +338,10 @@ def translate(snapshot, corrections=CORRECTIONS):
 
 
 def emit(algorithm):
-    steps = parse(algorithm.bind_parameters())
     try:
+        if algorithm.clause == ASSIGNMENT:
+            return assignment(algorithm, VALUES).emit(), None
+        steps = parse(algorithm.bind_parameters())
         if algorithm.production:
             return expression(algorithm, steps)
         return pure(algorithm.name, steps), None
@@ -349,8 +352,9 @@ def emit(algorithm):
 def generate(algorithms, corrections):
     parts = [f"""// Translated from tc39/ecma262@{REVISION}, spec.html.
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
-import self::evaluation;"""]
+import self::places;"""]
     dispatch = False
+    assignment_rhs = False
     forms = []
     for algorithm in correct(algorithms, corrections):
         code, form = emit(algorithm)
@@ -359,6 +363,9 @@ import self::evaluation;"""]
         if algorithm.name in COMPARISONS and not dispatch:
             parts.append("// Shared by SameValue, SameValueZero and IsStrictlyEqual.\n" + DISPATCH)
             dispatch = True
+        if algorithm.clause == ASSIGNMENT and not assignment_rhs:
+            parts.append("// Shared by the three logical assignments.\n" + RIGHT)
+            assignment_rhs = True
         notes = [f"// ECMA-262 #{algorithm.clause}"]
         if algorithm.production:
             notes.append(f"// {algorithm.production}")
@@ -395,6 +402,8 @@ def explain(name, algorithms, corrections, generated):
     snippets = [(OUTPUT, body)]
     if name in COMPARISONS:
         snippets.insert(0, (OUTPUT, DISPATCH))
+    if original.clause == ASSIGNMENT:
+        snippets.insert(0, (OUTPUT, RIGHT))
     if form:
         snippets.append((TRAVERSAL, form.congruence()))
     for path, code in snippets:

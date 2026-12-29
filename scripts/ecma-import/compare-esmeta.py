@@ -9,8 +9,9 @@ import subprocess
 import sys
 from textwrap import dedent
 
+from assignment_tree import assignment_witness
 from dependencies import audit, operation_name, plan, scan, signature
-from source import (CORRECTIONS, DIRECTORY, REVISION, ROOT, TARGET, parse, pinned_snapshot,
+from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, REVISION, ROOT, TARGET, parse, pinned_snapshot,
                     read_algorithms)
 from structured import require, witness
 from translate import generate, verify
@@ -55,7 +56,8 @@ def compare(directory, roots):
             sites.update(calls.other)
             if algorithm.production:
                 require(not calls.prose, "unparsed Evaluation steps")
-                proofs.append(witness(algorithm, parsed, grammar))
+                reader = assignment_witness if algorithm.clause == ASSIGNMENT else witness
+                proofs.append(reader(algorithm, parsed, grammar))
             else:
                 require(signature(parsed["head"]) == algorithm.header, "signature mismatch")
                 steps, reviewed = value_steps(algorithm.name, parsed["body"])

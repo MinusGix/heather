@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "7242036df59714d114cbde64b37cfdf57d646024fdfe81ee25006abfd2e63e71"
+SNAPSHOT_SHA256 = "a7263253d6b1ceded7dea121cc7b7f5df199c6c56a2dbae9842b1abf23ee70d4"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -38,6 +38,7 @@ HEADERS = {
     "sec-canonicalizekeyedcollectionkey": "CanonicalizeKeyedCollectionKey ( _key_: an ECMAScript language value, ): an ECMAScript language value",
     "sec-object.is": "Object.is ( _value1_, _value2_ )",
 }
+ASSIGNMENT = "sec-assignment-operators-runtime-semantics-evaluation"
 PRODUCTIONS = {
     "sec-void-operator-runtime-semantics-evaluation": {
         "UnaryExpression : `void` UnaryExpression": "discard",
@@ -62,6 +63,13 @@ PRODUCTIONS = {
     },
     "sec-comma-operator-runtime-semantics-evaluation": {
         "Expression : Expression `,` AssignmentExpression": "comma",
+    },
+    ASSIGNMENT: {
+        "AssignmentExpression : LeftHandSideExpression `=` AssignmentExpression": None,
+        "AssignmentExpression : LeftHandSideExpression AssignmentOperator AssignmentExpression": None,
+        "AssignmentExpression : LeftHandSideExpression `&&=` AssignmentExpression": "and_assign",
+        "AssignmentExpression : LeftHandSideExpression `||=` AssignmentExpression": "or_assign",
+        "AssignmentExpression : LeftHandSideExpression `??=` AssignmentExpression": "coalesce_assign",
     },
 }
 

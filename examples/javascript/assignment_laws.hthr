@@ -1,0 +1,252 @@
+// Which effects are permitted at each step of a logical assignment?
+import self::operators;
+import self::contexts;
+
+theorem Eval::sequence<S, A, B, C>(x: Eval<S, A>, f: A → Eval<S, B>, g: B → Eval<S, C>, s: S):
+    x.bind(λ a => f(a).bind(g)).run(s) = x.bind(f).bind(g).run(s)
+{
+    by ground(Eval::bind)
+}
+
+namespace AssignmentOps {
+    fn fetch<S, R, K>(ops: AssignmentOps<S, R, K>, left: LeftHand<S, R>) → Eval<S, ReadBack<K>> {
+        left.evaluate.bind(ops.get_value)
+    }
+
+    // GetValue has the same observable behaviour in a value context.
+    theorem read<S, R, K>(ops: AssignmentOps<S, R, K>, left: LeftHand<S, R>, s: S):
+        ops.operand(left).read().run(s) = ops.fetch(left).map(λ read => read.value).run(s)
+    {
+        by ground(AssignmentOps::operand, Operand::read, fetch, Eval::bind, Eval::pure, ReferenceOrValue::get_value, Eval::map)
+    }
+
+    // A setter can throw. Its normal return value is immaterial.
+    fn store<S, R, K>(ops: AssignmentOps<S, R, K>, ref: K, value: Value) → Eval<S, Value> {
+        <- ops.put_value(ref, value);
+        Eval::pure(value)
+    }
+
+    fn write_right<S, R, K>(
+        ops: AssignmentOps<S, R, K>,
+        ref: K,
+        identifier: Option<JSString>,
+        right: RightHand<S>,
+    ) → Eval<S, Value> {
+        let value <- right.for_target(identifier);
+        ops.store(ref, value)
+    }
+
+    theorem write_step<S, R, K>(
+        ops: AssignmentOps<S, R, K>, ref: K, identifier: Option<JSString>, right: RightHand<S>, s: S,
+    ):
+        ops.write_right(ref, identifier, right).run(s) = {
+            let (answer, t) := right.for_target(identifier).run(s);
+            match answer {
+                Err(e) => (Err(e), t),
+                Ok(v) => {
+                    let (outcome, u) := ops.put_value(ref, v).run(t);
+                    match outcome {
+                        Err(e) => (Err(e), u),
+                        Ok(_) => (Ok(v), u),
+                    }
+                },
+            }
+        }
+    {
+        by ground(write_right, store, Eval::bind, Eval::pure)
+    }
+}
+
+namespace ShortCircuit {
+    fn assign<S, R, K>(
+        op: ShortCircuit,
+        host: Host,
+        ops: AssignmentOps<S, R, K>,
+        left: LeftHand<S, R>,
+        right: RightHand<S>,
+    ) → Eval<S, Value> {
+        match op {
+            AndAlso => ops.and_assign(host, left, right),
+            OrElse => ops.or_assign(host, left, right),
+            Coalesce => ops.coalesce_assign(left, right),
+        }
+    }
+
+    // An independent check of the generated guards against the read-only operators.
+    theorem assign_step<S, R, K>(
+        op: ShortCircuit, host: Host, ops: AssignmentOps<S, R, K>, left: LeftHand<S, R>, right: RightHand<S>, s: S,
+    ):
+        op.assign(host, ops, left, right).run(s) = {
+            let (answer, t) := ops.fetch(left).run(s);
+            match answer {
+                Err(e) => (Err(e), t),
+                Ok(read) => if op.keeps(host, read.value) {
+                    (Ok(read.value), t)
+                } else {
+                    ops.write_right(read.reference, left.identifier, right).run(t)
+                },
+            }
+        }
+    {
+        let next := λ (read: ReadBack<K>) => if op.keeps(host, read.value) {
+            Eval::pure(read.value)
+        } else {
+            ops.write_right(read.reference, left.identifier, right)
+        };
+        have run: op.assign(host, ops, left, right).run(s) = ops.fetch(left).bind(next).run(s) := match op {
+            _ => by Eval::sequence,
+        };
+        rw(run, Eval::bind);
+        match ops.fetch(left).run(s).fst {
+            Err(_) => Refl(),
+            Ok(read) => match op.keeps(host, read.value) {
+                _ => Refl(),
+            },
+        }
+    }
+}
+
+namespace ShortCircuit {
+    // A throwing right operand distinguishes different decisions, even
+    // if a write itself would fail. The failure of the write comes later.
+    theorem same_assignments<S, R, K>(
+        first, second: ShortCircuit, host: Host, ops: AssignmentOps<S, R, K>, left: LeftHand<S, R>, s: S,
+        { read: ReadBack<K> }, { after: S },
+        success: ops.fetch(left).run(s) = (Ok(read), after),
+    ):
+        (∀ right: RightHand<S>, first.assign(host, ops, left, right).run(s) = second.assign(host, ops, left, right).run(s))
+            ↔ first.keeps(host, read.value) = second.keeps(host, read.value)
+    {
+        ⟨
+            λ same => {
+                have witness := same(Expression(Operand::throwing(Null)));
+                rw(assign_step, assign_step, success) in witness;
+                match (first.keeps(host, read.value), second.keeps(host, read.value)) {
+                    (true, true) => Refl(),
+                    (false, false) => Refl(),
+                    _ =>
+                        by ground(witness, AssignmentOps::write_step, RightHand::for_target, RightHand::operand, Operand::throwing, Operand::read, Eval::bind),
+                }
+            },
+            λ same right => by rw(assign_step, assign_step, success, same),
+        ⟩
+    }
+
+    // The ordinary RHS is a value context, even when it affects the
+    // destination of the pending write by replacing a descriptor.
+    theorem rewrite_right<S, R, K>(
+        op: ShortCircuit, host: Host, ops: AssignmentOps<S, R, K>, left: LeftHand<S, R>, a, b: Operand<S>,
+        same: a.ReadEq(b),
+        s: S,
+    ): op.assign(host, ops, left, Expression(a)).run(s) = op.assign(host, ops, left, Expression(b)).run(s) {
+        rw(assign_step, assign_step);
+        match ops.fetch(left).run(s).fst {
+            Err(_) => Refl(),
+            Ok(read) => {
+                have writes: ∀ t: S,
+                    ops.write_right(read.reference, left.identifier, Expression(a)).run(t)
+                    = ops.write_right(read.reference, left.identifier, Expression(b)).run(t) := λ t => {
+                        rw(ops.write_step(read.reference, left.identifier, Expression(a), t));
+                        rw(ops.write_step(read.reference, left.identifier, Expression(b), t));
+                        have rhs: Expression(a).for_target(left.identifier).run(t) = Expression(b).for_target(left.identifier).run(t) :=
+                            same(t);
+                        by rw(rhs)
+                    };
+                by rw(writes(ops.fetch(left).run(s).snd))
+            },
+        }
+    }
+}
+
+// The same criterion permits changing || to ?? and ||= to ??=.
+theorem Host::or_coalesce_assign_iff<S, R, K>(
+    host: Host, ops: AssignmentOps<S, R, K>, left: LeftHand<S, R>, s: S, { read: ReadBack<K> }, { after: S },
+    success: ops.fetch(left).run(s) = (Ok(read), after),
+):
+    (∀ right: RightHand<S>, ops.or_assign(host, left, right).run(s) = ops.coalesce_assign(left, right).run(s))
+        ↔ read.value.nullish() ∨ host.to_boolean(read.value)
+{
+    have read_left: ops.operand(left).read().run(s) = (Ok(read.value), after) := {
+        rw(AssignmentOps::read, Eval::map, Eval::bind, success);
+        Refl()
+    };
+    have by_value := ShortCircuit::same_rights(OrElse, Coalesce, host, ops.operand(left), s, read_left);
+    have by_ref := ShortCircuit::same_assignments(OrElse, Coalesce, host, ops, left, s, success);
+    Iff::trans(by_ref, Iff::trans(Iff::symm(by_value), host.or_coalesce_iff(ops.operand(left), s, read_left)))
+}
+
+// An optimizer might unconditionally write back the selected value. Give
+// it the benefit of the original reference and the same name inference.
+fn ShortCircuit::write_back<S, R, K>(
+    op: ShortCircuit,
+    host: Host,
+    ops: AssignmentOps<S, R, K>,
+    left: LeftHand<S, R>,
+    right: RightHand<S>,
+) → Eval<S, Value> {
+    let read <- ops.fetch(left);
+    if op.keeps(host, read.value) {
+        ops.store(read.reference, read.value)
+    } else {
+        ops.write_right(read.reference, left.identifier, right)
+    }
+}
+
+theorem AssignmentOps::store_inert<S, R, K>(ops: AssignmentOps<S, R, K>, ref: K, v: Value, t: S):
+    ops.store(ref, v).run(t) = (Ok(v), t) ↔ ops.put_value(ref, v).run(t) = (Ok(()), t)
+{
+    rw(AssignmentOps::store, Eval::bind);
+    match ops.put_value(ref, v).run(t) {
+        (Ok(unit), _) => {
+            have one: unit = () := Refl();
+            by ground(Eval::pure, one)
+        },
+        (Err(_), _) => by ground,
+    }
+}
+
+// The extra write must succeed and leave the state unchanged. A frozen
+// property can refute the first requirement, a logging setter the second.
+theorem ShortCircuit::write_back_iff<S, R, K>(
+    op: ShortCircuit, host: Host, ops: AssignmentOps<S, R, K>, left: LeftHand<S, R>, right: RightHand<S>, s: S,
+    { read: ReadBack<K> }, { after: S },
+    success: ops.fetch(left).run(s) = (Ok(read), after),
+):
+    op.write_back(host, ops, left, right).run(s) = op.assign(host, ops, left, right).run(s)
+        ↔ (op.keeps(host, read.value) → ops.put_value(read.reference, read.value).run(after) = (Ok(()), after))
+{
+    rw(ShortCircuit::write_back, Eval::bind, success);
+    rw(ShortCircuit::assign_step, success);
+    if h: op.keeps(host, read.value) {
+        have inert := ops.store_inert(read.reference, read.value, after);
+        ⟨λ same _ => inert.mp(same), λ put => inert.mpr(put(h))⟩
+    } else {
+        ⟨λ _ keep => false_elim(impossible_ft(keep)), λ _ => Refl()⟩
+    }
+}
+
+// The function or class is created with the identifier's name. Creation
+// may have effects before it returns the object or throws.
+theorem RightHand::identifier<S>(make: Option<JSString> → Eval<S, ℕ>, name: JSString):
+    Anonymous(make).for_target(Some(name)) = make(Some(name)).map(Object)
+{
+    Refl()
+}
+
+theorem RightHand::property<S>(make: Option<JSString> → Eval<S, ℕ>, s: S):
+    Anonymous(make).for_target(None).run(s) = make(None).map(Object).run(s)
+{
+    Eval::read_as_operand(make(None).map(Object), s)
+}
+
+// Use a certified rewrite on an ordinary RHS. The target cannot be
+// rewritten using this evidence since the write can distinguish references.
+theorem ValueRewrite::in_assignment<A, S, R, K>(
+    { e: JSExpr<A> }, { host: Host }, change: ValueRewrite(e, host), op: ShortCircuit, ops: AssignmentOps<S, R, K>,
+    left: LeftHand<S, R>, input: A → Operand<S>, s: S,
+):
+    op.assign(host, ops, left, Expression(e.operand(host, input))).run(s)
+    = op.assign(host, ops, left, Expression(change.result.operand(host, input))).run(s)
+{
+    op.rewrite_right(host, ops, left, e.operand(host, input), change.result.operand(host, input), change.sound(S, input), s)
+}

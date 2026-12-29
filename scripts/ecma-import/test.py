@@ -6,9 +6,10 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from assignment_tree import guard as assignment_guard
 from dependencies import Call, audit, plan, scan, signature
 from review import ANNEX, INSERTION, NOTE, WEB_SCOPE, agreement, web_replacement
-from source import (CORRECTIONS, DIRECTORY, OUTPUT, ROOT, TARGET, TRAVERSAL, Correction, Step,
+from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, OUTPUT, ROOT, TARGET, TRAVERSAL, Correction, Step,
                     correct, extract, inventory, pinned_snapshot, read_algorithms, tally)
 from structured import witness
 from translate import emit, explain, generate, translate, verify
@@ -23,7 +24,19 @@ FIX = Correction(
     "1. If _lVal_ is neither *undefined* nor *null*, return _lVal_.",
     "Test mutation. Zero must suppress the right operand.",
 )
-BROKEN = SNAPSHOT.replace(FIX.after, FIX.before)
+
+
+def change_step(rule, number, text):
+    """Mutate the intended production, even in the presence of identical siblings."""
+    lines = SNAPSHOT.splitlines(keepends=True)
+    line = rule.first_line + number - 2
+    original = rule.steps[number - 1]
+    assert lines[line].endswith(original + "\n")
+    lines[line] = lines[line].replace(original, text)
+    return "".join(lines)
+
+
+BROKEN = change_step(next(a for a in read_algorithms(SNAPSHOT) if a.name == "??"), 3, FIX.before)
 EARLIER_BRANCH = SNAPSHOT.replace(
     FIX.after + "\n        1. Let _rRef_ be ? Evaluation of |BitwiseORExpression|.\n"
     "        1. Return ? GetValue(_rRef_).",
@@ -42,7 +55,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 21)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 24)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -61,7 +74,10 @@ class Import(unittest.TestCase):
                     self.assertIn(f"{number:3} | {step}", view)
                 number, body = view.rsplit("algorithms.hthr:", 1)[1].split("\n", 1)
                 self.assertEqual(code[OUTPUT].splitlines()[int(number) - 1], body.splitlines()[0])
-                if algorithm.production:
+                if algorithm.clause == ASSIGNMENT:
+                    self.assertIn("fn RightHand::for_target", view)
+                    self.assertNotIn("traversal.hthr:", view)
+                elif algorithm.production:
                     number, proof = view.rsplit("traversal.hthr:", 1)[1].split("\n", 1)
                     self.assertEqual(code[TRAVERSAL].splitlines()[int(number) - 1], proof.splitlines()[0])
         self.assertIn("fn Value::compare(", explain("SameValue", algorithms, (), code))
@@ -72,11 +88,11 @@ class Import(unittest.TestCase):
         self.assertIn("    + " + FIX.after, repaired)
         self.assertIn(FIX.reason, repaired)
 
-    def test_inventory_distinguishes_the_two_excluded_productions_and_examples(self):
+    def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (23, 117))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (21, 105, 1))
+        self.assertEqual((full["blocks"], full["steps"]), (28, 176))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (24, 138, 1))
 
     def test_reordering_productions_preserves_names_and_corrections(self):
         left = BROKEN.index("\n      <emu-grammar>LogicalANDExpression")
@@ -88,7 +104,8 @@ class Import(unittest.TestCase):
     def test_only_paired_evaluation_and_read_can_be_lifted(self):
         # Both variables are in scope and have the right type. Re-reading
         # the left reference cannot be represented by reading each child.
-        stale = SNAPSHOT.replace("Let _rVal_ be ? GetValue(_rRef_).", "Let _rVal_ be ? GetValue(_lRef_).")
+        rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "===")
+        stale = change_step(rule, 4, "1. Let _rVal_ be ? GetValue(_lRef_).")
         with self.assertRaisesRegex(ValueError, "strict_eq step 3: .*GetValue of its result"):
             translate(stale)
         missing = SNAPSHOT.replace("          1. Perform ? GetValue(_expr_).\n", "")
@@ -105,6 +122,41 @@ class Import(unittest.TestCase):
             translate(SNAPSHOT.replace("_argument_:", "_arg_:"))
         with self.assertRaisesRegex(ValueError, "unexpected signature"):
             translate(SNAPSHOT.replace("_y_:", "_x_:"))
+
+    def test_assignment_binds_both_branches_and_tracks_the_read_reference(self):
+        rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "??=")
+        renamed = tuple(step.replace("_lRef_", "_leftRef_").replace("_rVal_", "_rightValue_") for step in rule.steps)
+        self.assertEqual(emit(replace(rule, steps=renamed)), emit(rule))
+        for i, before, after in [
+            (0, "LeftHandSideExpression", "AssignmentExpression"),
+            (1, "? GetValue", "! GetValue"),
+            (1, "id=", "normative-optional, id="),
+            (2, "return _lVal_", "return _lRef_"),
+            (3, " and ", " or "),
+            (4, "LeftHandSideExpression", "AssignmentExpression"),
+            (5, "_lhs_", "_lVal_"),
+            (5, "_rVal_", "_other_"),
+            (7, "_rRef_", "_lRef_"),
+            (8, "GetValue(_rRef_)", "GetValue(_lRef_)"),
+            (9, "PutValue(_lRef_, _rVal_)", "PutValue(_rRef_, _rVal_)"),
+            (9, "Perform ? PutValue", "Perform ! PutValue"),
+            (10, "_rVal_", "_lVal_"),
+        ]:
+            with self.subTest(step=i + 1, change=after):
+                steps = list(rule.steps)
+                self.assertIn(before, steps[i])
+                steps[i] = steps[i].replace(before, after)
+                with self.assertRaisesRegex(ValueError, "sec-assignment-operators"):
+                    emit(replace(rule, steps=tuple(steps)))
+        with self.assertRaisesRegex(ValueError, "extra step"):
+            emit(replace(rule, steps=rule.steps + rule.steps[-1:]))
+
+    def test_correction_does_not_cross_from_coalesce_to_assignment(self):
+        both = SNAPSHOT.replace(FIX.after, FIX.before)
+        repaired = translate(both, [FIX])
+        self.assertIn("l_val == Null", repaired)
+        self.assertIn("read.value == Number(JSNumber::zero(false))", repaired)
+        self.assertEqual(repaired.count(FIX.reason), 1)
 
     def test_a_pair_of_boolean_guards_must_describe_equality(self):
         joint = "If _x_ and _y_ are both *true* or both *false*, return *true*."
@@ -204,6 +256,25 @@ def marked(check, expr):
 
 
 class Dependencies(unittest.TestCase):
+    def test_assignment_calls_and_guard_come_from_the_structured_body(self):
+        rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "||=")
+        var = {"ReferenceExpression": {"ref": {"Variable": {"name": "old", "nt": None}}}}
+        pred = {"left": [invoke("ToBoolean", var)], "right": [{"FalseLiteral": {}}], "negation": False}
+        node = {"IsAreCondition": pred}
+        self.assertEqual(assignment_guard(node, "old"), ("! host.to_boolean(read.value)", True))
+        with self.assertRaises(ValueError):
+            assignment_guard(node, "other")
+        pred.update(left=[var], right=[{"UndefinedLiteral": {}}, {"NullLiteral": {}}], negation=True)
+        self.assertEqual(assignment_guard(node, "old"), ("! (read.value == Undefined || read.value == Null)", False))
+        write = invoke("PutValue", var, var)
+        audit(rule, scan(marked(True, write)), {})
+        for bad in [write, marked(False, write), marked(True, invoke("PutValue", var))]:
+            with self.assertRaises(ValueError):
+                audit(rule, scan(bad), {})
+        read_only = next(a for a in read_algorithms(SNAPSHOT) if a.name == "||")
+        with self.assertRaises(ValueError):
+            audit(read_only, scan(marked(True, write)), {})
+
     def test_structured_evaluation_uses_the_grammar_target_and_the_exact_read(self):
         rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "void")
         grammar = """UnaryExpression[Yield, Await] :
@@ -309,7 +380,7 @@ class Check(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name)
         self.file = self.directory / OUTPUT.name
-        for file in ["evaluation.hthr", "values.hthr"]:
+        for file in ["evaluation.hthr", "values.hthr", "places.hthr"]:
             shutil.copy(DIRECTORY / file, self.directory)
 
     def check(self, file):
@@ -349,6 +420,22 @@ class Check(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("`Refl()` proves an equality only", result.stdout)
         self.assertIn("LogicalOr(a, b).operand", result.stdout)
+
+    def test_assignment_schedule_catches_a_well_typed_wrong_guard(self):
+        for file in ["operators.hthr", "equality.hthr", "contexts.hthr", "assignment_laws.hthr"]:
+            shutil.copy(DIRECTORY / file, self.directory)
+        rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "??=")
+        only_assignment = change_step(rule, 3, FIX.before)
+        wrong = translate(only_assignment)
+        self.file.write_text(wrong, encoding="utf-8")
+        self.assertEqual(self.check(self.file.name).returncode, 0)
+        result = self.check("assignment_laws.hthr")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Coalesce.assign(host, ops, left, right)", result.stdout)
+        self.assertIn("Coalesce.keeps(host, read.value)", result.stdout)
+        corrected = translate(only_assignment, [replace(FIX, clause=rule.clause, production=rule.production)])
+        self.file.write_text(corrected, encoding="utf-8")
+        self.assertEqual(self.check("assignment_laws.hthr").returncode, 0)
 
     def test_the_generated_congruence_rejects_swapped_branches(self):
         for file in ["algorithms.hthr", "contexts.hthr"]:

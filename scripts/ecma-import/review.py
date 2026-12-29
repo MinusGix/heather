@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-from source import (CORRECTIONS, DIRECTORY, REVISION, ROOT, TARGET, clauses, correct,
+from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, REVISION, ROOT, TARGET, clauses, correct,
                     pinned_snapshot, read_algorithms)
 from translate import WEB_HOST, WEB_LABEL, emit, generate, verify
 
@@ -82,7 +82,7 @@ import algorithms;"""]
     }}
 }}""")
         else:
-            params = "<S>" if form else ""
+            params = "<S, R, K>" if rule.clause == ASSIGNMENT else "<S>" if form else ""
             parts.append(f"theorem {alias}_agrees{params}: {alias}{params} = {name}{params} {{ Refl() }}")
     return "\n\n".join(parts) + "\n"
 

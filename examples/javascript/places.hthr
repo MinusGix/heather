@@ -1,0 +1,41 @@
+// An assignment keeps a location across the evaluation of its right operand.
+import self::evaluation;
+
+// GetValue can change [[ReferencedName]] from a value to a property key.
+// R is the original reference, K the reference after that read.
+struct ReadBack<K> {
+    value: Value,
+    reference: K,
+}
+
+struct AssignmentOps<S, R, K> {
+    get_value: R → Eval<S, ReadBack<K>>,
+    put_value: K → Value → Eval<S, Unit>,
+}
+
+// The name comes from the syntax of the target, even if name resolution
+// uses an object environment. A property spelling like obj.x has no name here.
+struct LeftHand<S, R> {
+    evaluate: Eval<S, R>,
+    identifier: Option<JSString>,
+}
+
+// An anonymous definition allocates a function or class object. When the
+// specification calls NamedEvaluation, supply the name during creation.
+inductive RightHand<S> {
+    Expression(action: Operand<S>),
+    Anonymous(make: Option<JSString> → Eval<S, ℕ>),
+}
+
+fn RightHand::operand<S>(rhs: RightHand<S>) → Operand<S> {
+    match rhs {
+        Expression(action) => action,
+        Anonymous(make) => make(None).map(Object).as_operand(),
+    }
+}
+
+// Forget the ability to write when an enclosing expression just needs a read.
+fn AssignmentOps::operand<S, R, K>(ops: AssignmentOps<S, R, K>, left: LeftHand<S, R>) → Operand<S> {
+    let ref <- left.evaluate;
+    Eval::pure(Reference(ops.get_value(ref).map(λ read => read.value)))
+}

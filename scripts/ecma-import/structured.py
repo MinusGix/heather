@@ -40,18 +40,21 @@ def checked(expr):
     return call["expr"]
 
 
-def block(node):
+def block(node, *, anchors=False):
     if "BlockStep" not in node:
         return [node]
-    return substeps(unwrap(node, "BlockStep")["block"])
+    return substeps(unwrap(node, "BlockStep")["block"], anchors=anchors)
 
 
-def substeps(body):
+def substeps(body, *, anchors=False):
     steps = unwrap(body, "StepBlock")["steps"]
     result = []
     for item in steps:
         sub = unwrap(item, "SubStep")
-        require(sub["directive"] is None, "unsupported directive")
+        if sub["directive"] is not None:
+            directive = unwrap(sub["directive"], "Directive")
+            require(anchors and directive["name"] == "id" and len(directive["values"]) == 1
+                    and re.fullmatch(r"[a-z0-9-]+", directive["values"][0]), "unsupported directive")
         result.append(sub["step"])
     return result
 
