@@ -209,29 +209,30 @@ namespace Native {
     }
 
     struct ArgvStack(own: Rights, r: Room, words: ℕ, v: View, texts: List<List<Byte>>) {
+        base: Linear,
         size: ℕ,
-        mine: Mine(own, v, words, Range::mk(v.gpr.rsp, size)),
+        mine: Mine(own, v, words, Range::mk(base, size)),
         few: size < 2 ^ 64,
-        args: ArgsPassed(r, v, size),
-        has: Arguments::words(v.gpr.rsp, bytes_at(v.mem, v.gpr.rsp, size)) = texts,
-        separate: Range::mk(room_start, r.bytes()).Apart(Range::mk(v.gpr.rsp, size)),
+        args: ArgsPassed(r, v, base, size),
+        has: Arguments::words(base, bytes_at(v.mem, base, size)) = texts,
+        separate: Range::mk(room_start, r.bytes()).Apart(Range::mk(base, size)),
     }
 
-    struct SecondRow(own: Rights, r: Room, words: ℕ, v: View, stack_size: ℕ) {
+    struct SecondRow(own: Rights, r: Room, words: ℕ, v: View, argv_base: Linear, stack_size: ℕ) {
         mine: Mine(own, v, words, second_range(r)),
         passed: SecondPassed(r, v),
         small: r.second() < 2 ^ 64,
-        kept: r.keeps_address() → Arguments::word(bytes_at(v.mem, second_start, r.second()), 0) = v.gpr.rsp,
+        kept: r.keeps_address() → Arguments::word(bytes_at(v.mem, second_start, r.second()), 0) = argv_base,
         fits: r.address_size() <= r.second(),
         blank: (a: Linear) → blank_range(r).Has(a) → v.mem(a) = 0,
         apart_first: Range::mk(room_start, r.bytes()).Apart(second_range(r)),
-        apart_stack: second_range(r).Apart(Range::mk(v.gpr.rsp, stack_size)),
+        apart_stack: second_range(r).Apart(Range::mk(argv_base, stack_size)),
     }
 
     struct RoomFor(own: Rights, r: Room, words: ℕ, conv: Convention, v: View, texts: List<List<Byte>>) {
         region: MemoryRegion(own, r, words, conv, v),
         argv: ArgvStack(own, r, words, v, texts),
-        second: SecondRow(own, r, words, v, argv.size),
+        second: SecondRow(own, r, words, v, argv.base, argv.size),
     }
 
     theorem one_mine(
@@ -320,7 +321,7 @@ namespace Native {
     ) → Areas(own, main_frame(h), may) {
         let fr := main_frame(h);
         let all := Range::mk(base, o.constants.len());
-        let stack := Range::mk(v.gpr.rsp, b.argv.size);
+        let stack := Range::mk(b.argv.base, b.argv.size);
         let one := one_area(r, stack);
         let other := other_area(r, stack);
         let mine1 := one_mine(r, b.region.mine, b.argv.mine);
@@ -763,15 +764,15 @@ namespace Native {
     }
 
     theorem args_in(
-        r: Room, v: View, regs: ℕ → Bits(64), size: ℕ,
+        r: Room, v: View, regs: ℕ → Bits(64), argv_base: Linear, size: ℕ,
         rdi: regs(4) = v.gpr.rdi,
         rsi: regs(3) = v.gpr.rsi,
         rdx: regs(2) = v.gpr.rdx,
         rcx: regs(1) = v.gpr.rcx,
         r8: regs(5) = v.gpr.r8,
         r9: regs(6) = v.gpr.r9,
-        h: ArgsPassed(r, v, size),
-    ): ArgsIn(r, regs, v.gpr.rsp, size) {
+        h: ArgsPassed(r, v, argv_base, size),
+    ): ArgsIn(r, regs, argv_base, size) {
         match r {
             Room::mk(_, count, args, behind) => match args {
                 false => (),
@@ -840,20 +841,21 @@ namespace Native {
                 rw(-down) in bad;
                 mine.apart(a, slot_inside(fr, n, le_refl(_), a, bad), in_)
             })));
-        have same: bytes_at(x.mem, v.gpr.rsp, b.argv.size) = bytes_at(v.mem, v.gpr.rsp, b.argv.size) :=
-            bytes_same(x.mem, v.mem, b.argv.size)(v.gpr.rsp, as_it_was(_, b.argv.mine));
-        have has: Arguments::words(v.gpr.rsp, bytes_at(x.mem, v.gpr.rsp, b.argv.size)) = texts :=
+        have same: bytes_at(x.mem, b.argv.base, b.argv.size) = bytes_at(v.mem, b.argv.base, b.argv.size) :=
+            bytes_same(x.mem, v.mem, b.argv.size)(b.argv.base, as_it_was(_, b.argv.mine));
+        have has: Arguments::words(b.argv.base, bytes_at(x.mem, b.argv.base, b.argv.size)) = texts :=
             { rw(same); b.argv.has };
         have still: (a: Linear) → Range::mk(room_start, r.bytes()).Has(a) → x.mem(a) = 0 :=
             λ a in_ => as_it_was(_, b.region.mine, a, in_).trans(b.region.zeros(a, in_));
-        have kept: r.keeps_address() → Arguments::word(bytes_at(x.mem, second_start, r.second()), 0) = v.gpr.rsp :=
+        have kept: r.keeps_address() → Arguments::word(bytes_at(x.mem, second_start, r.second()), 0) = b.argv.base :=
             λ on => { rw(bytes_same(x.mem, v.mem, r.second())(second_start, as_it_was(_, b.second.mine))); b.second.kept(on) };
         have blank_inside: blank_range(r).Inside(second_range(r)) := blank_in_second(r, b.second.fits);
         have blank: (a: Linear) → blank_range(r).Has(a) → x.mem(a) = 0 :=
             λ a in_ => as_it_was(_, b.second.mine, a, blank_inside(a, in_)).trans(b.second.blank(a, in_));
-        let filled := filled_from(r, x.mem, still, v.gpr.rsp, b.argv.size, b.argv.few, has, kept, b.second.fits, blank);
+        let filled :=
+            filled_from(r, x.mem, still, b.argv.base, b.argv.size, b.argv.few, has, kept, b.second.fits, blank);
         have given: GivenInside(A, n, o.conv(f), f.params, main_given(r, ks, filled, world), entered(fr, words_, Memory::mk(x.mem, world))) :=
-            main_finds(fr, A, r, ks, can_grow(ks, A.at_, Refl()), n, o.conv(f), words_, Memory::mk(x.mem, world), still, v.gpr.rsp, b.argv.size, b.argv.few, has, Refl(), kept, b.second.fits, blank, Refl(), Refl(), word_from(low(4, by omega), passed_is(r, v, b.region.passed).left), word_from(low(3, by omega), passed_is(r, v, b.region.passed).right), word_from(low(2, by omega), second_is(r, v, b.second.passed).left), word_from(low(1, by omega), second_is(r, v, b.second.passed).right), args_in(r, v, words_, b.argv.size, low(4, by omega), low(3, by omega), low(2, by omega), low(1, by omega), low(5, by omega), low(6, by omega), b.argv.args), b.region.places, b.region.small, b.second.small);
+            main_finds(fr, A, r, ks, can_grow(ks, A.at_, Refl()), n, o.conv(f), words_, Memory::mk(x.mem, world), still, b.argv.base, b.argv.size, b.argv.few, has, Refl(), kept, b.second.fits, blank, Refl(), Refl(), word_from(low(4, by omega), passed_is(r, v, b.region.passed).left), word_from(low(3, by omega), passed_is(r, v, b.region.passed).right), word_from(low(2, by omega), second_is(r, v, b.second.passed).left), word_from(low(1, by omega), second_is(r, v, b.second.passed).right), args_in(r, v, words_, b.argv.base, b.argv.size, low(4, by omega), low(3, by omega), low(2, by omega), low(1, by omega), low(5, by omega), low(6, by omega), b.argv.args), b.region.places, b.region.small, b.second.small);
         have slots: fr.slots = all_slots(n, o.conv(f)) := { rw(main_frame, all_slots, h.stub.plain); by omega };
         let after := after(filled);
         let fits := fits(filled);

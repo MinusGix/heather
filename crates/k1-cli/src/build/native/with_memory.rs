@@ -4,7 +4,7 @@
 //! that needs it gets the memory (`new_part_of` in lib/native/owning/program_on_linux.hthr), and the program starts with
 //! it. The proof says: it does what `main` says, or Linux gave no more memory, and then it says `out of memory`
 //! (lib/native/promised.hthr).
-use super::{program::{Lent, Program, Shape}, *};
+use super::{program::{Lent, Program, Shape, StackMode}, *};
 
 /// What such a program is made with, and what the proof is about.
 pub(super) const MEMORY: [&[&str]; 3] = [&["native", "room_vec"], &["native", "owning", "program_on_linux"], &["native", "owning", "asked"]];
@@ -64,7 +64,7 @@ struct Steps {
 }
 
 /// Compile a program that needs memory. `None` if it doesn't need any.
-pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function: &mut Compiled<'_>, shape: &Shape, code: &mut Code) -> io::Result<Option<Program>> {
+pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function: &mut Compiled<'_>, shape: &Shape, code: &mut Code, stack: StackMode) -> io::Result<Option<Program>> {
     let refuse = |why: &str| refusal(main, why);
     let Some(steps) = steps(questions, client, main, function, code)? else { return Ok(None) };
     questions.has_memory.set(true);
@@ -97,7 +97,7 @@ pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>
     questions.compile(client, exports, code, all)?;
 
     let whole = format!("{rules}\n{}    // The program: all its routines, and what Linux lends it.
-    fn whole → Native::Standalone {{ there.program(Native::routines(all), all.compiled()) }}\n\n", routines(code), rules = questions.rules);
+    fn whole → Native::Standalone {{ there.program(Native::routines(all), all.compiled(), {}) }}\n\n", routines(code), stack.written(), rules = questions.rules);
     let mut trial = ask(client, "compile the program", &questions.question(&format!("{whole}    fn outcome → Nat {{ whole.outcome() }}\n")))?;
     let last = trial.len() - 1;
     let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {

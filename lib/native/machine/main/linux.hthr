@@ -260,7 +260,7 @@ namespace Native {
             rip = s.rip,
             sp = s.sp.trans(sp),
             mem = s.mem.trans(with_address_same(r, v, w, sp, mem)),
-            passed = s.passed,
+            passed = { rw(-sp); s.passed },
         )
     }
 
@@ -272,8 +272,8 @@ namespace Native {
     theorem main_works_so(
         c: Compiled,
         tables: TablesFirst(c),
-        below, name: ℕ, r: Room, ks: List<Lent>, status: Bool,
-        fine: main_ok(c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status),
+        below, name: ℕ, r: Room, ks: List<Lent>, status: Bool, mode: StackMode,
+        fine: main_ok(c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode),
         keeps: keeps_rest(ks, changing((c).layout.sums(main_routine(name, r, ks, status)).wrote)),
         command: Command, Stopped: (About → List<Linux::Reply>) → World → Sort,
         asked_only: (answers: About → List<Linux::Reply>) → (o1, o2: World) → ((i: About) → o1.thing(i) = o2.thing(i)) → Stopped(answers, o1) → Stopped(answers, o2),
@@ -283,15 +283,16 @@ namespace Native {
         on_wait: reserves_fds(ks) = true → (answers: About → List<Linux::Reply>) → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → SameOtherAsked(o') → Stopped(answers, o'),
         on_fail: reserves_fds(ks) = true → (answers: About → List<Linux::Reply>) → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::failed(asked) → (o': World) → FailedWorld(asked, o') → Stopped(answers, o'),
     ):
-        main_program(c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status).Works(command, About::together, Stopped)
+        main_program(c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode).Works(command, About::together, Stopped)
     {
         λ init stack v begins given => {
             let res := reserves_fds(ks);
             let f := main_routine(name, r, ks, status);
+            let top := stack_top(c, below, f);
             let o_std := World::start(About::together, given);
             let o_init := World::start_with(init, About::together, given);
-            let fine_ := main_fine(_, below, r, res, f, status, fine);
-            let b := main_begins(c, tables, below, r, res, f, status, fine_, begins);
+            let fine_ := main_fine(_, below, r, res, f, status, mode, fine);
+            let b := main_begins(c, tables, below, r, res, f, status, mode, fine_, begins);
             let start := b.snd;
             let la := bv(code_start(r, res), 64);
             have behind: bv(search_start(res), 64) + bv(arguments_size(r), 64) = la := {
@@ -302,8 +303,8 @@ namespace Native {
                 true => {
                     let res_part := start.reserves_part(on);
                     let entry_ := bv(main_start, 64);
-                    have prog_res: x86::Thread::Program::Program(main_program(c, below, r, res, f, status).rights(stack), entry_, reserve_code) :=
-                        x86::Thread::Program::Program(sound = start.sound, right = reserve_right, placed = Code::placed_in(main_program(c, below, r, res, f, status).rights(stack), entry_, reserve_code, [], {
+                    have prog_res: x86::Thread::Program::Program(main_program(c, below, r, res, f, status, mode).rights(stack), entry_, reserve_code) :=
+                        x86::Thread::Program::Program(sound = start.sound, right = reserve_right, placed = Code::placed_in(main_program(c, below, r, res, f, status, mode).rights(stack), entry_, reserve_code, [], {
                             rw(append_nil(Code::bytes(reserve_code)));
                             res_part.fst
                         }));
@@ -327,9 +328,9 @@ namespace Native {
                             let Q :=
                                 λ (u: View) => Searched(r, w4, stack.above, command.words(), bv(search_start(res), 64) + bv(arguments_size(r), 64), u);
                             have w4_at: w4.rip = bv(search_start(res), 64) := at4.rip.trans(done_is_search);
-                            Proceeds::runs(o', w4, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, start.can, w4, w4_at, stack.above, command.words(), given_same_view(v, w4, stack.above, command.words(), at4.rsp, at4.mem, start.given)), λ u found => Proceeds::runs(o', u, λ w => WithRoom(r, u, w, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, start.second, u, _, found.rip.trans(behind), start.first), λ w ready => {
+                            Proceeds::runs(o', w4, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, start.can, w4, w4_at, stack.above, command.words(), given_same_view(v, w4, stack.above, command.words(), at4.rsp, at4.mem, start.given)), λ u found => Proceeds::runs(o', u, λ w0 => WithRoom(r, u, w0, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, start.second, u, _, found.rip.trans(behind), start.first), λ w0 ready => Proceeds::runs(o', w0, λ w => SwitchedStack(mode, top, w0, w, past_lines(past_lines(la, lines_of(setup(r))), lines_of(switch_stack(mode, top)))), switch_runs(_, start.sound, mode, top, w0, _, ready.rip, start.switch), λ w switched => {
                                 let g :=
-                                    start.begins(u, searched_same_view(r, v, w4, stack.above, command.words(), _, u, at4.rsp, at4.mem, found), w, ready);
+                                    start.begins(u, searched_same_view(r, v, w4, stack.above, command.words(), _, u, at4.rsp, at4.mem, found), w0, ready, w, switched);
                                 have same_lent: (k: Lent) → o'.thing(k.about()) = o_std.thing(k.about()) :=
                                     λ k => others'(k.about(), lent_not_startup(k));
                                 main_walks_so(
@@ -347,7 +348,7 @@ namespace Native {
                                     },
                                     fits(given, o', λ _ => ⟨asked, (ok_eq, ask')⟩, λ bad => impossible_tf(bad), others'),
                                 )
-                            }))
+                            })))
                         },
                     )
                 },
@@ -359,8 +360,8 @@ namespace Native {
                     };
                     let Q :=
                         λ (u: View) => Searched(r, v, stack.above, command.words(), bv(search_start(res), 64) + bv(arguments_size(r), 64), u);
-                    Proceeds::runs(o_init, v, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, start.can, v, entry_is_search, stack.above, command.words(), start.given), λ u found => Proceeds::runs(o_init, u, λ w => WithRoom(r, u, w, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, start.second, u, _, found.rip.trans(behind), start.first), λ w ready => {
-                        let g := start.begins(u, found, w, ready);
+                    Proceeds::runs(o_init, v, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, start.can, v, entry_is_search, stack.above, command.words(), start.given), λ u found => Proceeds::runs(o_init, u, λ w0 => WithRoom(r, u, w0, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, start.second, u, _, found.rip.trans(behind), start.first), λ w0 ready => Proceeds::runs(o_init, w0, λ w => SwitchedStack(mode, top, w0, w, past_lines(past_lines(la, lines_of(setup(r))), lines_of(switch_stack(mode, top)))), switch_runs(_, start.sound, mode, top, w0, _, ready.rip, start.switch), λ w switched => {
+                        let g := start.begins(u, found, w0, ready, w, switched);
                         main_walks_from(
                             g.fst,
                             g.snd,
@@ -378,7 +379,7 @@ namespace Native {
                             λ _ p e => { rw(rest_kept(e, keeps, About::disk, on)); Refl() },
                             λ _ p e => { rw(e.others(About::startup, startup_unlent)); Refl() },
                         )
-                    }))
+                    })))
                 },
             }
         }

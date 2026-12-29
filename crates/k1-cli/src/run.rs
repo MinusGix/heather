@@ -24,7 +24,7 @@ pub fn program(file: Option<&str>) -> Result<(), String> {
     if !program::there(&source) {
         return Err((main.refuse)("this file has no `fn main`, so there is no program to start.\nTo call another function, name it, as in `heather run main::sum 10,20,12`"))
     }
-    let made = program::make(&Workspace::new(None, work.cache())?, &work.roots, &main, false)?;
+    let made = program::make(&Workspace::new(None, work.cache())?, &work.roots, &main, false, program::StackMode::System)?;
     start::program(&made.file)
 }
 

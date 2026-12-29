@@ -101,7 +101,7 @@ namespace Native {
         rip: w.rip = there,
         sp: w.gpr.rsp = v.gpr.rsp,
         mem: w.mem = with_address(r, v),
-        passed: ArgsPassed(r, w, size),
+        passed: ArgsPassed(r, w, v.gpr.rsp, size),
     }
 
     theorem taken_back(sp, n: Bits(64)): (sp + n) - sp = n { by bv_decide }
@@ -123,18 +123,18 @@ namespace Native {
         mem: w.mem = v.mem,
         end_: w.gpr.r8 = w.gpr.rsp + bv(n, 64),
     ):
-        Eventually(own, λ x => (x.rip = base + bv(Code::bytes(hands_over(Room::mk(width, count, true, behind))).length(), 64)) × (x.gpr.rsp = v.gpr.rsp) × (x.mem = with_address(Room::mk(width, count, true, behind), v)) × ArgsPassed(Room::mk(width, count, true, behind), x, n), w)
+        Eventually(own, λ x => (x.rip = base + bv(Code::bytes(hands_over(Room::mk(width, count, true, behind))).length(), 64)) × (x.gpr.rsp = v.gpr.rsp) × (x.mem = with_address(Room::mk(width, count, true, behind), v)) × ArgsPassed(Room::mk(width, count, true, behind), x, v.gpr.rsp, n), w)
     {
         have size: w.gpr.r8 - w.gpr.rsp = bv(n, 64) :=
             map_eq(λ (x: Bits(64)) => x - w.gpr.rsp, _, _, end_).trans(taken_back(w.gpr.rsp, bv(n, 64)));
         match count {
             0 =>
-                x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, 0, true, behind)), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (Refl(), (sp, (mem, (Refl(), (Refl(), size)))))),
+                x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, 0, true, behind)), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (Refl(), (sp, (mem, (sp, (sp, size)))))),
             k + 1 => match behind {
                 0 =>
-                    x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, Succ(k), true, 0)), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (Refl(), (sp, (mem, (Refl(), (Refl(), size)))))),
+                    x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, Succ(k), true, 0)), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (Refl(), (sp, (mem, (sp, (sp, size)))))),
                 j + 1 =>
-                    x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, Succ(k), true, Succ(j))), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (λ i small => can(Refl())(second_start + bv(i, 64), Range::at(second_start, 8, i, small)), (Refl(), (sp, (map_eq(λ (m: Bytewise) => m.write(8, second_start, w.gpr.rsp), _, _, mem).trans(map_eq(λ (sp: Bits(64)) => v.mem.write(8, second_start, sp), _, _, sp)), (Refl(), size)))))),
+                    x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, Succ(k), true, Succ(j))), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (λ i small => can(Refl())(second_start + bv(i, 64), Range::at(second_start, 8, i, small)), (Refl(), (sp, (map_eq(λ (m: Bytewise) => m.write(8, second_start, w.gpr.rsp), _, _, mem).trans(map_eq(λ (sp: Bits(64)) => v.mem.write(8, second_start, sp), _, _, sp)), (sp, size)))))),
             },
         }
     }

@@ -80,6 +80,7 @@ namespace Native::Standalone {
             self.room,
             self.lent,
             self.status,
+            self.stack,
             t.snd.snd.fst,
             t.snd.snd.snd,
             command,

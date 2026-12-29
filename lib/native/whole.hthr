@@ -50,12 +50,20 @@ namespace Native {
         room: Room,
         lent: List<Lent>,
         status: Bool,
+        stack: StackMode,
     }
 
     theorem only_zeros(n: ℕ): Elf::with_zeros([], n) = List::replicate(n, 0) {
         match n {
             0 => Refl(),
             _ + 1 => Refl(),
+        }
+    }
+
+    theorem list_map_append<A, B>(f: A → B, xs, ys: List<A>): (xs ++ ys).map(f) = xs.map(f) ++ ys.map(f) {
+        match xs {
+            [] => Refl(),
+            [x, .._] with (ih) => map_eq(λ (zs: List<B>) => [f(x), ..zs], _, _, ih),
         }
     }
 
@@ -77,6 +85,23 @@ namespace Native {
         }
     }
 
+    theorem stack_is(mode: StackMode, sz: ℕ):
+        stack_stored(mode, sz).map(Elf::Stored::segment).map(Part::of) = stack_part(mode, sz)
+    {
+        match mode {
+            system => Refl(),
+            segment =>
+                map_eq(λ (bytes: List<u8>) => [x86::Thread::Image::Part { start: stack_at, use: Use::write, bytes: bytes }], _, _, only_zeros(sz)),
+        }
+    }
+
+    theorem data_parts_is(r: Room, mode: StackMode, sz: ℕ):
+        (room_stored(r) ++ stack_stored(mode, sz)).map(Elf::Stored::segment).map(Part::of) = room_part(r) ++ stack_part(mode, sz)
+    {
+        rw(list_map_append(Elf::Stored::segment, room_stored(r), stack_stored(mode, sz)), list_map_append(Part::of, room_stored(r).map(Elf::Stored::segment), stack_stored(mode, sz).map(Elf::Stored::segment)), room_is(r), stack_is(mode, sz));
+        Refl()
+    }
+
     namespace Standalone {
         fn routine(self: Standalone) → Routine { main_routine(self.name, self.room, self.lent, self.status) }
 
@@ -93,7 +118,7 @@ namespace Native {
             lent: List<Lent>,
             status: Bool,
         ) → Standalone {
-            Standalone { parts: parts, code: compile_native(target, rules, parts), name: name, room: room, lent: lent, status: status }
+            Standalone { parts: parts, code: compile_native(target, rules, parts), name: name, room: room, lent: lent, status: status, stack: StackMode::system }
         }
 
         theorem in_one_right(
@@ -109,13 +134,13 @@ namespace Native {
         fn reserves(self: Standalone) → Bool { reserves_fds(self.lent) }
 
         fn file(self: Standalone) → Executable {
-            main_program(self.code, self.below(), self.room, self.reserves(), self.routine(), self.status)
+            main_program(self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack)
         }
 
         // What is tested, once for each program. Without recursion that is enough stack for
         // everything that it is ever asked to write.
         fn ok(self: Standalone) → Bool {
-            self.code.ok && no_recursion(self.code, self.parts, self.routine()) && main_ok(self.code, self.below(), self.room, self.reserves(), self.routine(), self.status) && keeps_rest(self.lent, changing(self.code.layout.sums(self.routine()).wrote))
+            self.code.ok && no_recursion(self.code, self.parts, self.routine()) && main_ok(self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack) && keeps_rest(self.lent, changing(self.code.layout.sums(self.routine()).wrote))
         }
 
         theorem all_of_it(a, b, c, d: Bool, h: (a && b && c && d) = true):
@@ -184,6 +209,7 @@ namespace Native {
                 self.room,
                 self.lent,
                 self.status,
+                self.stack,
                 t.snd.snd.fst,
                 t.snd.snd.snd,
                 command,
@@ -217,7 +243,7 @@ namespace Native {
         // A page-separated file: the read-only ELF header at `0x400000`, the executable code
         // segment at `0x401000`, and any zero-filled memory segments taking zero file bytes.
         fn contents(self: Standalone) → Elf::Written {
-            main_written(self.code, self.room, self.reserves(), self.routine(), self.status)
+            main_written(self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack)
         }
 
         fn elf(self: Standalone) → Option<List<u8>> { Elf::separated_file(self.contents()) }
@@ -227,7 +253,7 @@ namespace Native {
             self: Standalone, bytes: List<u8>,
             written: self.elf() = Some(bytes),
         ): Elf::Is(bytes, self.file().image) {
-            Elf::Is(program = self.contents().separated_program(), says = Elf::separated_reads(self.contents(), bytes, written), same = map_eq(λ (ps: List<x86::Thread::Image::Part>) => Image { entry: main_start, parts: [header_part(self.code, self.room, self.reserves(), self.routine(), self.status), main_part(self.code, self.room, self.reserves(), self.routine(), self.status), ..ps] }, _, _, room_is(self.room)))
+            Elf::Is(program = self.contents().separated_program(), says = Elf::separated_reads(self.contents(), bytes, written), same = map_eq(λ (ps: List<x86::Thread::Image::Part>) => Image { entry: main_start, parts: [header_part(self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), main_part(self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), ..ps] }, _, _, data_parts_is(self.room, self.stack, stack_bytes(self.code, self.below(), self.routine()))))
         }
 
         fn trouble(self: Standalone) → List<u8> {

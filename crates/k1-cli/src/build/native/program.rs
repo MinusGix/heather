@@ -175,6 +175,25 @@ impl Shape {
 
 fn nested(all: Vec<String>, open: &str, close: &str, none: &str) -> String { all.into_iter().rev().reduce(|rest, one| format!("{open}{one}, {rest}{close}")).unwrap_or_else(|| none.into()) }
 
+/// Where the program's call stack lives at runtime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StackMode {
+    /// Use the kernel-provided stack from `execve` (default).
+    System,
+    /// Place the call stack in a dedicated `PF_R | PF_W` BSS `PT_LOAD` segment at `0x0E_0000_0000`.
+    Segment,
+}
+
+impl StackMode {
+    /// As `Native::StackMode` in Heather.
+    pub(super) fn written(self) -> &'static str {
+        match self {
+            Self::System => "Native::StackMode::system",
+            Self::Segment => "Native::StackMode::segment",
+        }
+    }
+}
+
 /// The file, and the proof about it.
 pub(crate) struct Program { pub file: Vec<u8>, pub proof: String }
 
@@ -192,18 +211,18 @@ pub(crate) fn there(source: &str) -> bool {
 }
 
 /// Compile `main` with all that it calls, and have the kernel check the proof about it.
-pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, keep_proof: bool) -> Result<Program, String> {
+pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, keep_proof: bool, stack: StackMode) -> Result<Program, String> {
     let exports = std::slice::from_ref(main);
     // A `main` that isn't lent the memory doesn't wait for the proofs about it.
     let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
     let blocks = with_memory::has_blocks(roots, main);
     let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).chain(with_memory::MEMORY.into_iter().filter(|_| blocks)).collect();
-    let [file, proof] = once(workspace, exports, &format!("program {keep_proof}"), |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice),
-        |questions| anew(workspace, main, questions, blocks).map(|made| [made.file, made.proof.into()]))?;
+    let [file, proof] = once(workspace, exports, &format!("program {keep_proof} {stack:?}"), |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice),
+        |questions| anew(workspace, main, questions, blocks, stack).map(|made| [made.file, made.proof.into()]))?;
     Ok(Program { file, proof: String::from_utf8(proof).map_err(|_| "what the cache has of this program isn't text")? })
 }
 
-fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) -> Result<Questions, String>, blocks: bool) -> Result<Program, String> {
+fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) -> Result<Questions, String>, blocks: bool, stack: StackMode) -> Result<Program, String> {
     let exports = std::slice::from_ref(main);
     let probe = |questions: &Questions| -> Option<String> {
         let module = &questions.modules[0];
@@ -221,7 +240,7 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
         // A `main` that calls itself has native code of its own already.
         let known = natives(&function, &code);
         if *questions.natives.borrow() != known { questions.begin(client, known)?; }
-        if blocks && let Some(program) = with_memory::make(questions, client, main, &mut function, &shape, &mut code)? { return Ok(program) }
+        if blocks && let Some(program) = with_memory::make(questions, client, main, &mut function, &shape, &mut code, stack)? { return Ok(program) }
         let functions = [function];
         questions.compile_all(client, exports, &functions, &mut code).map_err(|e| {
             let e = e.to_string();
@@ -240,8 +259,9 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
             room: {},
             lent: [{}],
             status: {},
+            stack: {},
         }}
-    }}\n\n", routines(&code), shape.room(), names.join(", "), shape.status, rules = questions.rules);
+    }}\n\n", routines(&code), shape.room(), names.join(", "), shape.status, stack.written(), rules = questions.rules);
         let mut trial = ask(client, "compile the program", &questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome() }}\n")))?;
         let last = trial.len() - 1;
         let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {

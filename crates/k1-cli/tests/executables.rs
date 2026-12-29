@@ -554,3 +554,124 @@ fn wrong_requests_are_refused() {
     // Whatever goes wrong, the files that are there stay.
     assert_eq!((at.read("f.hthr"), at.read("f.o")), (source, "saved".into()));
 }
+
+/// `--stack segment` places the call stack in a dedicated zero-file-byte `PF_R | PF_W` BSS `PT_LOAD`
+/// segment at `0x0e00000000` with a large unmapped guard gap below it, switches `RSP` in `_start`
+/// after reading kernel `argv`, and proves `Executable.room = 0` so `RLIMIT_STACK` is never needed
+/// for program frames.
+#[test]
+fn segment_stack_runs_under_small_ulimit_s_with_args_and_disk() {
+    let at = Place::new("stack-segment");
+    at.write("app.hthr", r#"import std::std;
+import std::world;
+import std::world::disk;
+import std::world::files;
+import std::world::copy;
+
+fn main(args: List<Text>, disk: &mut StandardDisk, out: &mut impl Write) → Result<Unit, Error> {
+    for a in args {
+        out.write(f"arg:{a}\n")?;
+    }
+    let mut file := disk.open(b"note.txt")?;
+    let copied := copy(&mut file, &mut out);
+    disk.close(file);
+    match copied {
+        Ok(_) => Ok(()),
+        Err(CopyError::reading(why)) => Err(why),
+        Err(CopyError::writing(why)) => Err(why),
+    }
+}
+"#);
+    at.write("note.txt", "from disk under segment stack\n");
+
+    // Build with `--stack segment` and verify the standalone proof.
+    at.beside(&["build", "app.hthr", "--stack", "segment", "--out", "app_seg", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr"]);
+    let proof = at.read("proof.hthr");
+    assert!(proof.contains("Native::StackMode::segment"), "{proof}");
+    assert!(proof.contains("theorem made: whole.Made(main, file)"), "{proof}");
+
+    // Prove directly in the kernel that `Executable.room = 0` (vacuous `RLIMIT_STACK` requirement).
+    at.write("check_room.hthr", "import proof;\n\ntheorem zero_room: Proof::whole.file().room = 0 { Refl() }\n");
+    at.beside(&["check", "check_room.hthr"]);
+
+    // Tampering with the proof (switching stack mode or corrupting a byte) must be rejected.
+    at.write("wrong_mode.hthr", &proof.replacen("Native::StackMode::segment", "Native::StackMode::system", 1));
+    let (good, said) = at.heather(&["check", "wrong_mode.hthr"]);
+    assert!(!good, "switching stack mode in proof should fail:\n{said}");
+    at.write("wrong_byte.hthr", &proof.replacen("\\x7f\\x45", "\\x7f\\x46", 1));
+    let (good, said) = at.heather(&["check", "wrong_byte.hthr"]);
+    assert!(!good, "corrupting ELF magic in proof should fail:\n{said}");
+
+    // Verify raw ELF program headers: W^X, page separation, and BSS stack at 0x0e00000000.
+    let seg_elf = fs::read(at.0.join("app_seg")).unwrap();
+    assert_page_separated_elf(&seg_elf);
+    let u16_at = |elf: &[u8], at: usize| u16::from_le_bytes(elf[at..at + 2].try_into().unwrap());
+    let u32_at = |elf: &[u8], at: usize| u32::from_le_bytes(elf[at..at + 4].try_into().unwrap());
+    let u64_at = |elf: &[u8], at: usize| u64::from_le_bytes(elf[at..at + 8].try_into().unwrap());
+    let phdrs = |elf: &[u8]| {
+        let phoff = usize::try_from(u64_at(elf, 32)).unwrap();
+        let phentsize = usize::from(u16_at(elf, 54));
+        let phnum = usize::from(u16_at(elf, 56));
+        (0..phnum)
+            .map(|i| {
+                let b = phoff + i * phentsize;
+                (u32_at(elf, b), u32_at(elf, b + 4), u64_at(elf, b + 8), u64_at(elf, b + 16), u64_at(elf, b + 32), u64_at(elf, b + 40), u64_at(elf, b + 48))
+            })
+            .collect::<Vec<_>>()
+    };
+    let seg_phdrs = phdrs(&seg_elf);
+    let stack_phdr = seg_phdrs.iter().copied().find(|p| p.3 == 0x0e_0000_0000).expect("missing BSS stack PT_LOAD at 0x0e00000000");
+    // PT_LOAD = 1, PF_R | PF_W = 6, p_offset = 0, p_vaddr = 0x0e00000000, p_filesz = 0, p_memsz >= 4096 page-aligned
+    assert_eq!((stack_phdr.0, stack_phdr.1, stack_phdr.2, stack_phdr.3, stack_phdr.4, stack_phdr.6), (1, 6, 0, 0x0e_0000_0000, 0, 4096));
+    assert!(stack_phdr.5 >= 4096 && stack_phdr.5 % 4096 == 0, "bad stack memsz: {:#x}", stack_phdr.5);
+    assert!(stack_phdr.3 + stack_phdr.5 < 0x10_0000_0000, "stack segment must sit below Growing mmap heap at 0x1000000000");
+    // Large unmapped guard gap directly below 0x0e00000000 (> 23 GiB after room_at + room <= 0x0810000000).
+    let highest_below = seg_phdrs.iter().filter(|p| p.0 == 1 && p.3 < 0x0e_0000_0000).map(|p| p.3 + p.5).max().unwrap();
+    assert!(highest_below <= 0x08_1000_0000, "expected >23 GiB unmapped guard gap below stack segment, got highest end {highest_below:#x}");
+
+    // Also inspect via `readelf -lW`.
+    let readelf = Command::new("readelf").args(["-lW"]).arg(at.0.join("app_seg")).output().unwrap();
+    assert!(readelf.status.success(), "readelf failed: {}", String::from_utf8_lossy(&readelf.stderr));
+    let listing = String::from_utf8(readelf.stdout).unwrap();
+    assert!(listing.lines().any(|l| l.contains("GNU_STACK") && l.contains("RW") && !l.contains("RWE")), "{listing}");
+    assert!(listing.lines().any(|l| l.contains("LOAD") && l.contains("0x0000000000400000") && l.contains(" R ")), "{listing}");
+    assert!(listing.lines().any(|l| l.contains("LOAD") && l.contains("0x0000000000401000") && l.contains(" R E ")), "{listing}");
+    let stack_line = listing.lines().find(|l| l.contains("LOAD") && l.contains("0x0000000e00000000")).expect("readelf missing 0x0e00000000 LOAD");
+    assert!(stack_line.contains("0x000000") && stack_line.contains(" RW ") && !stack_line.contains("RWE"), "{stack_line}");
+
+    // Execute normally and under tiny `ulimit -s` (64 KiB and 16 KiB) with real arguments + disk I/O.
+    let expected = "arg:alpha\narg:\narg:beta gamma\nfrom disk under segment stack\n";
+    let normal = Command::new(at.0.join("app_seg")).current_dir(&at.0).args(["alpha", "", "beta gamma"]).output().unwrap();
+    assert_eq!((normal.status.code(), String::from_utf8(normal.stdout).unwrap(), String::from_utf8(normal.stderr).unwrap()), (Some(0), expected.into(), String::new()));
+    for kb in [64, 16] {
+        let limited = Command::new("env")
+            .current_dir(&at.0)
+            .args(["-i", "sh", "-c", &format!("ulimit -s {kb} && exec ./app_seg alpha '' 'beta gamma'")])
+            .output()
+            .unwrap();
+        assert_eq!(
+            (limited.status.code(), String::from_utf8(limited.stdout).unwrap(), String::from_utf8(limited.stderr).unwrap()),
+            (Some(0), expected.into(), String::new()),
+            "failed under ulimit -s {kb}",
+        );
+    }
+
+    // Default (`--stack` omitted) and `--stack system` are byte-identical, distinct from `--stack segment`,
+    // and have no `0x0e00000000` stack segment (also checks cache key separation).
+    at.beside(&["build", "app.hthr", "--out", "app_default"]);
+    at.beside(&["build", "app.hthr", "--stack", "system", "--out", "app_sys"]);
+    let default_elf = fs::read(at.0.join("app_default")).unwrap();
+    let sys_elf = fs::read(at.0.join("app_sys")).unwrap();
+    assert_eq!(default_elf, sys_elf, "omitted --stack and --stack system must be byte-identical");
+    assert_ne!(sys_elf, seg_elf, "--stack system and --stack segment must not collide in cache");
+    assert!(phdrs(&sys_elf).iter().all(|p| p.3 != 0x0e_0000_0000), "--stack system must not emit 0x0e00000000 segment");
+
+    // CLI rejections: invalid stack mode and `--stack` combined with `--export`.
+    let (good, said) = at.heather(&["build", "app.hthr", "--stack", "bogus"]);
+    assert!(!good && said.contains("unknown --stack `bogus`"), "{said}");
+    at.write("lib.hthr", &format!("{IMPORTS}fn inc(x: u8) → u8 {{ x + 1 }}\n"));
+    let (good, said) = at.heather(&["build", "lib.hthr", "--export", "inc", "--obj", "lib.o", "--stack", "segment"]);
+    assert!(!good && said.contains("--stack is for a program"), "{said}");
+}
+

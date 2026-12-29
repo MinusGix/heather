@@ -118,6 +118,9 @@ functions that heather.toml lists to target/<name>.o, with a C header:
   exports = [\"main::sum\"]
 
   --out <file>       Program to write (default: the name of the file)
+  --stack <mode>     Where the program's call stack lives: `system` (default,
+                     the kernel stack) or `segment` (a dedicated zero-file-byte
+                     BSS segment, independent of `RLIMIT_STACK`)
   --export <fn>      Function to export to C. Repeat for several
   --obj <file>       Object file to write, for Linux on x86-64
   --header <file>    Also write a C header
