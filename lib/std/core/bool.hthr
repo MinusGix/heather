@@ -436,17 +436,17 @@ theorem Bool::not_false_iff(a: Bool): Bool::not(a) == false ↔ a == true {
 
 theorem Bool::not_false_split({ a: Bool }, h: Bool::not(a) == false): a == true { Bool::not_false_iff(a).mp(h) }
 
-theorem Bool::eq_false_of_not_true({ b: Bool }, n: ¬(b == true)): b == false {
+theorem Bool::eq_false_of_not_true({ b: Bool }): ¬(b == true) → b == false {
     match b {
-        false => Refl(),
-        true => false_elim(n(Refl(true))),
+        false => λ _ => Refl(),
+        true => λ n => false_elim(n(Refl(true))),
     }
 }
 
-theorem Bool::eq_true_of_not_false({ b: Bool }, n: ¬(b == false)): b == true {
+theorem Bool::eq_true_of_not_false({ b: Bool }): ¬(b == false) → b == true {
     match b {
-        true => Refl(),
-        false => false_elim(n(Refl(false))),
+        true => λ _ => Refl(),
+        false => λ n => false_elim(n(Refl(false))),
     }
 }
 
