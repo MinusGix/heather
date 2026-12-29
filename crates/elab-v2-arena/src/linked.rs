@@ -71,11 +71,18 @@ impl Module {
     pub(super) fn head_name(&self, head: instance::Head) -> String {
         match head {
             instance::Head::Global(id) => self.head_names.borrow_mut().entry(id)
-                .or_insert_with(|| self.global_name(id)).clone(),
+                .or_insert_with(|| self.nat_head_name(id).unwrap_or_else(|| self.global_name(id))).clone(),
+            instance::Head::Fst(id) => format!(".0:{}", self.head_name(instance::Head::Global(id))),
             instance::Head::Nat => "Nat".into(),
             instance::Head::Literal(n) => n.to_string(),
             instance::Head::Any => "_".into(),
         }
+    }
+
+    pub(super) fn nat_head_name(&self, id: u32) -> Option<String> {
+        let base = self.tactics.as_ref()?.omega.as_ref()?.add;
+        let offset = id.checked_sub(base)?;
+        ((offset as usize) < heather_k1_nat::BLOCK_LEN).then(|| format!("#nat/{offset}"))
     }
 
     pub(super) fn register_entry(&mut self, ast: &s::Ast<'_>, root: s::DeclId, table: s::Name, path: &[s::Name]) -> Result<()> {

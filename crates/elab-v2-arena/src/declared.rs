@@ -44,6 +44,43 @@ impl Meaning {
     }
 }
 
+/// Closed/ground operator meaning stored independent of arena node IDs so it
+/// survives solver rollbacks within a declaration.
+#[derive(Clone)]
+pub(super) struct CachedMeaning {
+    pub f: k::Expr,
+    pub ty: k::Expr,
+    pub field: Option<(u32, usize)>,
+    pub by: Vec<u32>,
+}
+
+/// Cached numeric literal upper bound for a closed/ground carrier type.
+#[derive(Clone)]
+pub(super) enum LiteralLimit {
+    Unlimited,
+    Unknown,
+    Bound(Vec<u64>),
+}
+
+/// Declaration-local cache for closed/ground operator and literal lookups when
+/// no local instances or operator shadows are in scope.
+#[derive(Default)]
+pub(super) struct OpCache {
+    pub declared: HashMap<(String, Option<String>, k::Expr), Option<CachedMeaning>>,
+    pub meanings: HashMap<(String, k::Expr), Option<CachedMeaning>>,
+    pub limits: HashMap<k::Expr, LiteralLimit>,
+    pub operator_methods: HashMap<(String, String, k::Expr), Option<k::Expr>>,
+}
+
+impl OpCache {
+    pub(super) fn clear(&mut self) {
+        self.declared.clear();
+        self.meanings.clear();
+        self.limits.clear();
+        self.operator_methods.clear();
+    }
+}
+
 impl Module {
     /// The operator that a field written `as op` has, and how many values it takes.
     pub(super) fn field_operator<'a>(&self, op: &'a str, field: &FieldDecl) -> (&'a str, usize) {
@@ -258,9 +295,46 @@ impl Elab<'_, '_> {
         Ok(None)
     }
 
+    /// Export a closed, ground, level-closed term for declaration-local operator caching.
+    pub(super) fn closed_term(&mut self, x: E) -> Result<Option<k::Expr>> {
+        let x = self.a.zonk(x)?;
+        if let Global(id, 0) = self.a.get(x) { return Ok(Some(k::Node::Const(id, vec![]).expr())) }
+        if !self.a.is_closed(x) || !self.a.is_ground(x) { return Ok(None) }
+        if !self.a.knows_levels(x)? { return Ok(None) }
+        if self.a.parts(x, 256)?.is_none() { return Ok(None) }
+        match self.a.kernel_expr(x, &mut HashMap::default(), 0) {
+            Ok(expr) => Ok(Some(expr)),
+            Err(e) if e.is_resource_error() => Err(e),
+            Err(_) => Ok(None),
+        }
+    }
+
+    fn cache_meaning(&mut self, m: &Meaning) -> Result<Option<CachedMeaning>> {
+        let Some(f) = self.closed_term(m.f)? else { return Ok(None) };
+        let Some(ty) = self.closed_term(m.ty)? else { return Ok(None) };
+        Ok(Some(CachedMeaning { f, ty, field: m.field, by: m.by.clone() }))
+    }
+
+    fn restore_meaning(&mut self, m: &CachedMeaning) -> Result<Meaning> {
+        let mut memo = HashMap::default();
+        let f = self.a.proof(self.module, &m.f, &mut memo, 0)?;
+        let ty = self.a.proof(self.module, &m.ty, &mut memo, 0)?;
+        Ok(Meaning { f, ty, field: m.field, by: m.by.clone() })
+    }
+
+    fn has_class_in_ctx(&self) -> bool {
+        self.ctx.iter().any(|&(_, ty)| matches!(self.a.head_of(ty), Global(id, _) if self.module.families.get(&id).is_some_and(|f| f.class)))
+    }
+
     // From an instance. The result is the function that the instance names, so
     // `x + y` on `Rat` is `radd(x, y)`, as if it had been written that way.
     fn declared_instance(&mut self, op: &str, carrier: E, unless: Option<&str>) -> Result<Option<Meaning>> {
+        let cache_key = if self.locals.is_empty() && !self.module.lacks_import() {
+            self.closed_term(carrier)?.map(|ck| (op.to_owned(), unless.map(str::to_owned), ck))
+        } else { None };
+        if let Some(ref key) = cache_key && let Some(cached) = self.a.questions.operators.declared.get(key).cloned() {
+            return cached.as_ref().map(|m| self.restore_meaning(m)).transpose()
+        }
         let mut classes: Vec<_> = self.module.operator_classes.iter()
             .filter(|id| self.module.knows(**id))
             .filter_map(|id| {
@@ -275,7 +349,7 @@ impl Elab<'_, '_> {
             let levels = match self.module.arity(id) {
                 0 => vec![],
                 1 => vec![self.carrier_level(carrier, 0)?],
-                _ => continue,
+                _ => { self.a.rollback(mark); continue }
             };
             let ls = self.a.levels.list(levels)?;
             let (value, ty, by) = match self.instance_at(id, ls, carrier) {
@@ -284,7 +358,10 @@ impl Elab<'_, '_> {
                 Err(_) => { self.a.rollback(mark); continue }
             };
             let says = |f: &nominal::Family| f.operators.iter().any(|o| Some(&*o.0) == unless);
-            if unless.is_some() && (says(&self.module.families[&id]) || self.a.inherited(self.module, value, ty, |_, f| says(f))?.is_some()) { continue }
+            if unless.is_some() && (says(&self.module.families[&id]) || self.a.inherited(self.module, value, ty, |_, f| says(f))?.is_some()) {
+                self.a.rollback(mark);
+                continue
+            }
             let name = self.module.families[&id].projections[field].clone();
             let (mut f, ty) = self.project(value, ty, &name)?;
             let built = self.a.whnf(self.module, value, 0)?;
@@ -293,7 +370,22 @@ impl Elab<'_, '_> {
                 && let Some(&given) = args.get(self.module.families[&id].params.len() + field)
                 && matches!(self.a.head_of(given), Global(..)) { f = given; }
             let new = Meaning { f, ty, field: Some((id, field)), by };
-            found = Some(match found { None => new, Some(old) => self.one_meaning(op, carrier, old, new)? });
+            found = Some(match found {
+                None => new,
+                Some(old) => {
+                    let (chosen, kept_old) = self.pick_meaning(op, carrier, old, new)?;
+                    if kept_old && (cache_key.is_some() || self.a.knows_levels(carrier)?) { self.a.rollback(mark); }
+                    chosen
+                }
+            });
+        }
+        if let Some(key) = cache_key && !self.module.lacks_import() {
+            match &found {
+                None => { self.a.questions.operators.declared.insert(key, None); }
+                Some(m) => if let Some(cached) = self.cache_meaning(m)? {
+                    self.a.questions.operators.declared.insert(key, Some(cached));
+                }
+            }
         }
         Ok(found)
     }
@@ -302,14 +394,22 @@ impl Elab<'_, '_> {
     /// this file declares. Others have to be the same, as with two instances
     /// of one class, and then it is the older one.
     pub(super) fn one_meaning(&mut self, op: &str, carrier: E, x: Meaning, y: Meaning) -> Result<Meaning> {
-        if !x.is_instance() || self.of_this_file(&x) && !self.of_this_file(&y) { return Ok(x) }
-        if !y.is_instance() || self.of_this_file(&y) && !self.of_this_file(&x) { return Ok(y) }
-        self.same_meaning(op, carrier, x, y)
+        self.pick_meaning(op, carrier, x, y).map(|(m, _)| m)
+    }
+
+    fn pick_meaning(&mut self, op: &str, carrier: E, x: Meaning, y: Meaning) -> Result<(Meaning, bool)> {
+        if !x.is_instance() || self.of_this_file(&x) && !self.of_this_file(&y) { return Ok((x, true)) }
+        if !y.is_instance() || self.of_this_file(&y) && !self.of_this_file(&x) { return Ok((y, false)) }
+        self.same_meaning_pick(op, carrier, x, y)
     }
 
     fn of_this_file(&self, x: &Meaning) -> bool { x.by.first().is_some_and(|&id| self.module.names.own(id)) }
 
     fn same_meaning(&mut self, op: &str, carrier: E, x: Meaning, y: Meaning) -> Result<Meaning> {
+        self.same_meaning_pick(op, carrier, x, y).map(|(m, _)| m)
+    }
+
+    fn same_meaning_pick(&mut self, op: &str, carrier: E, x: Meaning, y: Meaning) -> Result<(Meaning, bool)> {
         let (a, b) = (&x.by, &y.by);
         if !self.a.equal_within(self.module, x.f, y.f) {
             let ty = self.format_local(carrier, self.ctx.len());
@@ -320,7 +420,7 @@ impl Elab<'_, '_> {
             });
             return Err(instance::two_meanings(format!("`{}` has two meanings on `{ty}`, {a} and {b}, and they aren't equal by computing", spelled(op))))
         }
-        Ok(if self.module.age_of(b) < self.module.age_of(a) { y } else { x })
+        Ok(if self.module.age_of(b) < self.module.age_of(a) { (y, false) } else { (x, true) })
     }
 
     // An instance of a class for a type, once what the class needs is found.
@@ -346,17 +446,45 @@ impl Elab<'_, '_> {
     /// What an operator is at a type: from a class that declares it, or from the
     /// class that `std::num::operators` has for it.
     pub(super) fn meaning_of(&mut self, op: &str, carrier: E, d: usize) -> Result<Option<Meaning>> {
+        let cache_key = if self.locals.is_empty() && self.signs.is_empty() && self.symbols.is_empty()
+            && !self.has_class_in_ctx() && !self.module.lacks_import()
+        {
+            self.closed_term(carrier)?.map(|ck| (op.to_owned(), ck))
+        } else { None };
+        if let Some(ref key) = cache_key && let Some(cached) = self.a.questions.operators.meanings.get(key).cloned() {
+            return cached.as_ref().map(|m| self.restore_meaning(m)).transpose()
+        }
         let mut found = self.declared_by(op, carrier)?;
         if found.as_ref().is_some_and(|m| !m.is_instance()) { return Ok(found) }
-        let Some((class, method)) = operators::meaning(op) else { return Ok(found) };
-        if let Some((instance, class, by)) = self.operator_instance_from(class, &[carrier])? {
-            let (f, ty) = self.project(instance, class, method)?;
-            let usual = Meaning::from((self.opened(f, d)?, ty), by);
-            found = Some(match found { None => usual, Some(declared) => self.one_meaning(op, carrier, declared, usual)? });
+        if let Some((class, method)) = operators::meaning(op) {
+            let mark = self.a.mark();
+            if let Some((instance, class, by)) = self.operator_instance_from(class, &[carrier])? {
+                let (f, ty) = self.project(instance, class, method)?;
+                let usual = Meaning::from((self.opened(f, d)?, ty), by);
+                found = Some(match found {
+                    None => usual,
+                    Some(declared) => {
+                        let (chosen, kept_declared) = self.pick_meaning(op, carrier, declared, usual)?;
+                        if kept_declared && (cache_key.is_some() || (self.a.is_ground(carrier) && self.a.knows_levels(carrier)?)) {
+                            self.a.rollback(mark);
+                        }
+                        chosen
+                    }
+                });
+            }
+            if op == "-" && let Some(made) = self.subtraction(carrier)? {
+                found = Some(self.own_or_made(op, carrier, found, made)?);
+            }
         }
-        if op != "-" { return Ok(found) }
-        let Some(made) = self.subtraction(carrier)? else { return Ok(found) };
-        self.own_or_made(op, carrier, found, made).map(Some)
+        if let Some(key) = cache_key && !self.module.lacks_import() {
+            match &found {
+                None => { self.a.questions.operators.meanings.insert(key, None); }
+                Some(m) => if let Some(cached) = self.cache_meaning(m)? {
+                    self.a.questions.operators.meanings.insert(key, Some(cached));
+                }
+            }
+        }
+        Ok(found)
     }
 
     /// `made` is `x + -y`, `x * y⁻¹`, or a function for every type of a class.

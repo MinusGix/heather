@@ -13,6 +13,7 @@ export import std::data::bitvec::resize;
 export import std::data::bitvec::div;
 export import std::data::bitvec::facts;
 export import std::data::bitvec::sresize;
+export import std::data::bitvec::sint;
 export import std::data::bitvec::natural;
 export import std::data::bitvec::loop;
 export import std::data::list::words;
