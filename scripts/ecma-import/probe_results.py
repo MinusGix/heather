@@ -88,6 +88,25 @@ def classify(probe, rows, directory=OUT):
     return rejected
 
 
+def prove(probe, agreed, proofs, replay):
+    OUT.mkdir(parents=True, exist_ok=True)
+    path = OUT / f"{probe.name}.hthr"
+    equations(probe, path, agreed, proofs)
+    if agreed:
+        wire = OUT / f"{probe.name}.k1"
+        run = check(path, wire if replay else None)
+        if run.returncode:
+            raise ValueError(run.stdout[:1600])
+        print(f"Heather accepted {len(agreed)} equations in {path}.", flush=True)
+    if agreed and replay:
+        # Budget the whole process, leaving the kernel's per-proof fuel unchanged.
+        env = os.environ.copy()
+        env.setdefault("CPU_SECONDS", "600")
+        for options in (["--arena"], []):
+            subprocess.run(["scripts/capped", TARGET / "release/heather", "replay", "--json", *options, wire],
+                           cwd=ROOT, check=True, env=env)
+
+
 def compare(probe, inputs, observations, replay, predict=None):
     """Match the same ordered inputs across engines.
 
@@ -113,28 +132,14 @@ def compare(probe, inputs, observations, replay, predict=None):
         rejected = classify(probe, results)
         agreed = [r for r in results if r not in rejected]
         proofs = []
-    path = OUT / f"{probe.name}.hthr"
-    equations(probe, path, agreed, proofs)
-    if agreed:
-        wire = OUT / f"{probe.name}.k1"
-        run = check(path, wire if replay else None)
-        if run.returncode:
-            raise ValueError(run.stdout[:1600])
-        print(f"Heather accepted {len(agreed)} equations in {path}.", flush=True)
-        if predict:
-            uncovered = sum(row not in results for row in agreed)
-            print(f"Proved {len(proofs)} distinct differences. Inputs with no matching engine: {uncovered}.", flush=True)
+    prove(probe, agreed, proofs, replay)
+    if predict:
+        uncovered = sum(row not in results for row in agreed)
+        print(f"Proved {len(proofs)} distinct differences. Inputs with no matching engine: {uncovered}.", flush=True)
     for engine in observations:
         misses = [row for row, group in results.items() if engine in group and row in rejected]
         print(f"{engine}: {len(inputs) - len(misses)}/{len(inputs)} observations agree", flush=True)
         for case, actual in misses:
             print(f"  FAIL {case}: {actual}")
     equations(probe, OUT / f"{probe.prefix}-disagreements.hthr", [r for r in results if r in rejected])
-    if agreed and replay:
-        # Budget the whole process, leaving the kernel's per-proof fuel unchanged.
-        env = os.environ.copy()
-        env.setdefault("CPU_SECONDS", "600")
-        for options in (["--arena"], []):
-            subprocess.run(["scripts/capped", TARGET / "release/heather", "replay", "--json", *options, wire],
-                           cwd=ROOT, check=True, env=env)
     return len(rejected)

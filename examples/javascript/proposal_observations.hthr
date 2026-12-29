@@ -1,0 +1,327 @@
+// One fixture for the released and proposed rules. Compare the same
+// action on identical fresh heaps, including the effects of trap lookup.
+import self::proposal_laws;
+
+namespace StageProbe {
+    inductive Handler {
+        Plain,
+        AlreadyRevoked,
+        Missing,
+        NullTrap,
+        NotCallable,
+        GetThrows,
+        CallThrows,
+        Honest,
+        AlwaysTrue,
+        AlwaysFalse,
+        Truthy,
+        Falsy,
+        CloseTrue,
+        CloseFalse,
+        RevokeGet,
+        RevokeCall,
+    }
+
+    inductive Action {
+        AskObject,
+        AskReflect,
+        Methods,
+        Fields,
+        Both,
+        Uninitialized,
+    }
+
+    inductive Effect {
+        Once,
+        Twice,
+        CloseFirst,
+        CloseSecond,
+        FailFirst,
+        FailSecond,
+    }
+
+    struct Input {
+        handler: Handler,
+        open: Bool,
+        action: Action,
+        effect: Effect,
+    }
+
+    inductive Event {
+        Lookup(key: PropertyKey, receiver: Value),
+        Trap(receiver: Value, args: List<Value>),
+        Init(index: ℕ, receiver: Value),
+        Again,
+    }
+
+    generate decidable_eq(Event);
+
+    struct State {
+        events: List<Event>,
+        errors: List<Allocation>,
+        revoked: Bool,
+    }
+
+    fn Heap → Sort { PrivateHeap<State> }
+
+    // Target 0, proxy 1, handler 2, trap 3. Functions 4 and 5 are
+    // initializers. The private method and getter are 6 and 7.
+    fn receiver(h: Handler) → ℕ {
+        match h {
+            Plain => 0,
+            _ => 1,
+        }
+    }
+
+    fn initial(input: Input) → Heap {
+        let revoked := match input.handler {
+            AlreadyRevoked => true,
+            _ => false,
+        };
+        let heap := PrivateHeap::empty(State::mk([], [], revoked));
+        heap with { extensible = λ obj => if obj == 0 { input.open } else { true } }
+    }
+
+    fn change(s: Heap, state: State) → Heap {
+        s with { extra = s.extra with { extra = state } }
+    }
+
+    fn mark(event: Event) → Eval<Heap, Unit> {
+        Eval::modify(λ s => {
+            let st := s.extra.extra;
+            change(s, st with { events = st.events ++ [event] })
+        })
+    }
+
+    fn allocate(kind: Allocation, s: Heap) → ℕ × Heap {
+        let st := s.extra.extra;
+        (10 + st.errors.len(), change(s, st with { errors = st.errors ++ [kind] }))
+    }
+
+    fn revoke → Eval<Heap, Unit> {
+        Eval::modify(λ s => change(s, s.extra.extra with { revoked = true }))
+    }
+
+    fn close → Eval<Heap, Unit> {
+        Eval::modify(λ s => s with { extensible = λ obj => if obj == 0 { false } else { s.extensible(obj) } })
+    }
+
+    fn fail → Eval<Heap, Value> { Eval::mk(λ s => (Err(Null), s)) }
+
+    // The handler is itself a proxy that logs all property reads.
+    fn get(h: Handler, key: PropertyKey, r: Value) → Eval<Heap, Value> {
+        <- mark(Lookup(key, r));
+        match h {
+            GetThrows => fail,
+            Missing => Eval::pure(Undefined),
+            NullTrap => Eval::pure(Null),
+            NotCallable => Eval::pure(Boolean(true)),
+            RevokeGet => { <- revoke; Eval::pure(Object(3)) },
+            _ => Eval::pure(Object(3)),
+        }
+    }
+
+    fn honest → Eval<Heap, Value> { ObjectHeap::is_extensible(0).map(Boolean) }
+
+    fn trap(h: Handler, r: Value, args: List<Value>) → Eval<Heap, Value> {
+        <- mark(Trap(r, args));
+        match h {
+            CallThrows => fail,
+            AlwaysTrue => Eval::pure(Boolean(true)),
+            AlwaysFalse => Eval::pure(Boolean(false)),
+            Truthy => Eval::pure(Object(0)),
+            Falsy => Eval::pure(Null),
+            CloseTrue => { <- close; Eval::pure(Boolean(true)) },
+            CloseFalse => { <- close; Eval::pure(Boolean(false)) },
+            RevokeCall => { <- revoke; honest },
+            _ => honest,
+        }
+    }
+
+    fn initializer(effect: Effect, index: ℕ, r: Value) → Eval<Heap, Value> {
+        <- mark(Init(index, r));
+        let v := Eval::pure(r);
+        match effect {
+            CloseFirst => if index == 0 { <- close; v } else { v },
+            CloseSecond => if index == 1 { <- close; v } else { v },
+            FailFirst => if index == 0 { fail } else { v },
+            FailSecond => if index == 1 { fail } else { v },
+            _ => v,
+        }
+    }
+
+    fn invoke(input: Input, id: ℕ, r: Value, args: List<Value>) → Eval<Heap, Value> {
+        if id == 3 { trap(input.handler, r, args) } else if id == 4 { initializer(input.effect, 0, r) } else if id == 5 { initializer(input.effect, 1, r) } else { Eval::pure(Undefined) }
+    }
+
+    fn runtime(input: Input) → Proposed<State> {
+        let call := invoke(input);
+        let ops := ObjectHeap::properties(call, allocate);
+        let access := ops with {
+            get = λ obj key r => if obj == 2 { get(input.handler, key, r) } else { ops.get(obj, key, r) },
+        };
+        let vm := Calls::mk(access, λ id => 3 <= id && id <= 7, λ id _ => call(id));
+        let ordinary := ClassRuntime::mk(vm, OutsideBrowser, ObjectHeap::ordinary(call));
+        let status := λ (s: Heap) => if s.extra.extra.revoked { Revoked } else { Live(ProxyLink::mk(0, 2)) };
+        Proposed::mk(ordinary, Extensibility::with_proxy(Extensibility::ordinary, vm, Standard, 1, status))
+    }
+
+    fn m → PrivateName { PrivateName::mk(JSString::ascii("#m"), 0) }
+
+    fn g → PrivateName { PrivateName::mk(JSString::ascii("#g"), 1) }
+
+    fn x → PrivateName { PrivateName::mk(JSString::ascii("#x"), 2) }
+
+    fn y → PrivateName { PrivateName::mk(JSString::ascii("#y"), 3) }
+
+    fn methods → List<PrivateDeclaration> {
+        [
+            PrivateDeclaration::mk(m, PrivateMethod(Object(6))),
+            PrivateDeclaration::mk(g, PrivateAccessor(Some(7), None)),
+        ]
+    }
+
+    fn fx → ClassField { ClassField::mk(PrivateKey(x), Some(4)) }
+
+    fn fy → ClassField { ClassField::mk(PrivateKey(y), Some(5)) }
+
+    fn fields → List<ClassField> { [fx, fy] }
+
+    fn stamp(rt: Proposed<State>, proposed: Bool, obj: ℕ, ctor: ClassElements) → Eval<Heap, Value> {
+        <- if proposed { rt.initialize(obj, ctor) } else { rt.base.initialize(obj, ctor) };
+        Eval::pure(Object(obj))
+    }
+
+    fn action(rt: Proposed<State>, proposed: Bool, input: Input) → Eval<Heap, Value> {
+        let obj := receiver(input.handler);
+        let install := stamp(rt, proposed, obj);
+        match input.action {
+            AskObject => rt.methods.object_value(Object(obj)).map(Boolean),
+            AskReflect => rt.methods.reflect_value(rt.base.vm.ops, Object(obj)).map(Boolean),
+            Methods => install(ClassElements::mk(methods, [])),
+            Fields => install(ClassElements::mk([], fields)),
+            Both => install(ClassElements::mk(methods, fields)),
+            Uninitialized => install(ClassElements::mk([], [ClassField::mk(PrivateKey(x), None)])),
+        }
+    }
+
+    struct Observation {
+        result: Result<Value, Value>,
+        events: List<Event>,
+        errors: List<Allocation>,
+        open: Bool,
+        revoked: Bool,
+        names: List<Bool>,
+    }
+
+    generate decidable_eq(Observation);
+
+    fn report(input: Input, pair: Result<Value, Value> × Heap) → Observation {
+        let (result, heap) := pair;
+        let st := heap.extra.extra;
+        let present := λ (name: PrivateName) => PrivateHeap::lookup(heap, receiver(input.handler), name).is_some();
+        Observation::mk(result, st.events, st.errors, heap.extensible(0), st.revoked,
+            [present(m), present(g), present(x), present(y)])
+    }
+
+    fn follow(proposed: Bool, input: Input, first: Result<Value, Value> × Heap) → Observation {
+        match input.effect {
+            Twice => match first.fst {
+                Ok(_) => report(input, mark(Again).bind(λ _ => action(runtime(input), proposed, input)).run(first.snd)),
+                Err(_) => report(input, first),
+            },
+            _ => report(input, first),
+        }
+    }
+
+    fn observe(proposed: Bool, input: Input) → Observation {
+        follow(proposed, input, action(runtime(input), proposed, input).run(initial(input)))
+    }
+
+    fn lookup → Event { Lookup(StringKey(JSString::ascii("isExtensible")), Object(2)) }
+
+    fn call → Event { Trap(Object(2), [Object(0)]) }
+
+    // A counterexample to lifting initialize_success to proxies. Both
+    // constructors succeed. Only the proposed one revokes its receiver.
+    theorem revoked_on_return:
+        observe(true, Input::mk(RevokeGet, true, Methods, Once)) =
+        Observation::mk(Ok(Object(1)), [lookup, call], [], true, true, [true, true, false, false])
+    {
+        Refl()
+    }
+
+    theorem still_live:
+        observe(false, Input::mk(RevokeGet, true, Methods, Once)) =
+        Observation::mk(Ok(Object(1)), [], [], true, false, [true, true, false, false])
+    {
+        Refl()
+    }
+
+    theorem revoked_between_checks:
+        observe(true, Input::mk(RevokeGet, true, Both, Once)) =
+        Observation::mk(Err(Object(10)), [lookup, call, Init(0, Object(1))],
+            [TypeError], true, true, [true, true, false, false])
+    {
+        Refl()
+    }
+
+    // Cut a trace at a successful method batch or field and continue
+    // from a concrete heap. Each prefix has to establish the whole heap.
+    theorem start_fields(
+        rt: Proposed<State>, obj: ℕ, fs: List<ClassField>, s, t, u: PrivateHeap<State>,
+        allowed: rt.admit(obj, TypeError).run(s) = (Ok(()), t),
+        done: rt.members(obj, methods).run(t) = (Ok(()), u),
+    ): rt.initialize(obj, ClassElements::mk(methods, fs)).run(s) =
+        Eval::for_each(fs, rt.define_field(obj)).run(u)
+    {
+        let first := PrivateDeclaration::mk(m, PrivateMethod(Object(6)));
+        let second := PrivateDeclaration::mk(g, PrivateAccessor(Some(7), None));
+        have prefix := rt.begin_batch(obj, first, [second], fs, s, t, allowed);
+        rw(methods) in done;
+        rw(methods, prefix, Eval::bind, done);
+        Refl()
+    }
+
+    theorem next_field(
+        rt: Proposed<State>, obj: ℕ, f: ClassField, fs: List<ClassField>, s, t: PrivateHeap<State>,
+        first: rt.define_field(obj, f).run(s) = (Ok(()), t),
+    ): Eval::for_each([f, ..fs], rt.define_field(obj)).run(s) =
+        Eval::for_each(fs, rt.define_field(obj)).run(t)
+    {
+        rw(Eval::for_each, Eval::bind, first);
+        Refl()
+    }
+
+    fn return_receiver(input: Input, answer: Result<Unit, Value> × Heap) → Result<Value, Value> × Heap {
+        match answer.fst {
+            Ok(_) => (Ok(Object(receiver(input.handler))), answer.snd),
+            Err(ex) => (Err(ex), answer.snd),
+        }
+    }
+
+    theorem resume(
+        c: Input, ms: List<PrivateDeclaration>, fs, rest: List<ClassField>, u: Heap,
+        is_stamp: action(runtime(c), true, c) = stamp(runtime(c), true, receiver(c.handler), ClassElements::mk(ms, fs)),
+        prefix: runtime(c).initialize(receiver(c.handler), ClassElements::mk(ms, fs)).run(initial(c)) =
+            Eval::for_each(rest, runtime(c).define_field(receiver(c.handler))).run(u),
+    ): observe(true, c) = follow(true, c, return_receiver(c,
+        Eval::for_each(rest, runtime(c).define_field(receiver(c.handler))).run(u)))
+    {
+        rw(observe, is_stamp, stamp, Eval::bind, prefix);
+        Refl()
+    }
+
+    fn with_methods(c: Input, s: Heap) → Heap {
+        let obj := receiver(c.handler);
+        let first := PrivateElement::mk(m, Behavior(PrivateMethod(Object(6))));
+        let second := PrivateElement::mk(g, Behavior(PrivateAccessor(Some(7), None)));
+        PrivateHeap::replace(PrivateHeap::replace(s, obj, [first]), obj, [first, second])
+    }
+
+    fn with_field(c: Input, s: Heap, key: PrivateName, events: List<Event>, revoked: Bool) → Heap {
+        let obj := receiver(c.handler);
+        let st := change(s, State::mk(events, [], revoked));
+        PrivateHeap::add(st, obj, PrivateElement::mk(key, PrivateField(Object(obj))))
+    }
+}

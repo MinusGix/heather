@@ -442,3 +442,64 @@ separate the impact of the proposal from existing errors.
   method and field lists and effectful initializers. The two runs use
   the same supplied callbacks. A proxy can run user code during an extra
   check, so this last claim needs the ordinary receiver restriction.
+
+### Can both constructors succeed and leave different heaps?
+
+Yes, if the receiver is a proxy. This example revokes the proxy in the
+getter for the trap. Reading the property succeeds and the current
+invocation still has its original target.
+
+```js
+const pair = Proxy.revocable({}, {
+  get isExtensible() {
+    pair.revoke()
+    return Reflect.isExtensible
+  }
+})
+class Give { constructor() { return pair.proxy } }
+class Stamp extends Give {
+  #m() {}
+  get #g() {}
+}
+new Stamp()
+```
+
+In the released model no query runs and the proxy stays live. Under the
+proposal the method and the getter share a single query. Both are
+installed, and the proxy ends up revoked. Add a private field and the
+second check sees the revocation, **after** the initializer runs.
+[`revoked_on_return`, `still_live` and `revoked_between_checks`](../../examples/javascript/proposal_observations.hthr)
+prove these outcomes for a handler that logs the same lookup and calls.
+
+```sh
+scripts/ecma-import/compare-stage.py --engine node --replay
+```
+
+The [257 programs](../../scripts/ecma-import/stage-cases.js) execute
+unchanged on each engine. They include direct calls to
+`Object.isExtensible` and `Reflect.isExtensible` as controls. The handler
+can report the wrong answer, throw, close the target or revoke its
+proxy. A second stamp uses the very same identity and names. We observe
+the return or throw, the order and arguments of calls, the target's final
+extensibility, revocation and which names remain on the receiver.
+
+| Agreement on the same 257 inputs | Per engine |
+| --- | ---: |
+| Both sets of rules | 89 |
+| Only the 2026 rules | 168 |
+| Only the proposal | 0 |
+| Neither | 0 |
+
+QuickJS, SpiderMonkey 128, Node 24 and 26, Chromium 156 and Firefox 153
+gave the same counts. Pass `--chromium` and `--firefox` with the paths
+to their executables using the [browser setup](javascript-web.md).
+A result matching neither model makes the command fail.
+
+The [predictor](../../scripts/ecma-import/stage_probes.py) supplies
+candidate traces for both models. Heather checks all 514 equations in
+`target/ecma/stages.hthr`, even when no engine implements an outcome.
+For each of the 168 distinct outcomes on either side it also checks an
+inequality against the other side. Longer executions use a checkpoint
+after each successful batch or field. The proof verifies the entire
+intermediate heap, including the private element list, before using it.
+The mapping of engine data to these observations is still external.

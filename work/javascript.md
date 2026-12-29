@@ -52,11 +52,13 @@ The [private comparisons](../docs/library/javascript-private.md#what-do-actual-c
 
 [The proposed instance checks](../docs/library/javascript-private.md#what-would-change-under-the-stage-3-proposal) are a separate translation of three edited algorithms and their unchanged caller. A successful proposed run on an ordinary object preserves the entire result of the released initialization. The post-initializer agreement law gives an exact test for a private field.
 
+[Side-by-side comparison](../docs/library/javascript-private.md#can-both-constructors-succeed-and-leave-different-heaps) shows why the ordinary receiver matters. A proxy can revoke itself during trap lookup even when both constructors succeed. All six engines agreed with 2026 in all 257 programs. On 168, the proposed behavior differs. Both Rust kernels and Lean accepted all 5,569 entries including 514 predictions and 336 inequalities.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 
 ## Resume
-Use `--plan ToString` to follow the numeric formatting dependencies. Use `--uses ToString` and `--source-map` to trace the existing dependencies. Generate Heather witnesses for branch refinements and compare class field initialization and private assignment with engines.
+Use `--plan ToString` to follow the numeric formatting dependencies. Use `--uses ToString` and `--source-map` to trace the existing dependencies. Generate Heather witnesses for branch refinements and check which assertions of normal completion hold for loose equality.
 
 ## Handoff
 Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 68 operation signatures and step trees, 25 grammar targets and 262 call sites. The independent JSON translation of all 25 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 93 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.

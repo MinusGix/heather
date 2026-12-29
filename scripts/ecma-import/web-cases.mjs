@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 
 const { default: puppeteer } = createRequire(resolve("target/ecma/browser/package.json"))("puppeteer-core");
 
-function run({ assignments, tests, privateCases, privateSource }) {
+function run({ assignments, tests, cases, source }) {
   function fresh(f) {
     const frame = document.createElement("iframe");
     document.body.append(frame);
@@ -17,9 +17,8 @@ function run({ assignments, tests, privateCases, privateSource }) {
     }
   }
 
-  if (privateCases) {
-    const observations = privateCases.map(input => fresh(realm =>
-      realm.Function(privateSource + "\nreturn privateCase;")()(input)));
+  if (cases) {
+    const observations = cases.map(input => fresh(realm => realm.Function(source)()(input)));
     return { observations };
   }
 
@@ -130,7 +129,11 @@ try {
   let batch = "";
   for await (const chunk of process.stdin.setEncoding("utf8")) batch += chunk;
   const inputs = JSON.parse(batch);
-  if (inputs.privateCases) inputs.privateSource = readFileSync(new URL("private-cases.js", import.meta.url), "utf8");
+  if (inputs.cases) {
+    const name = inputs.fixture;
+    if (!["private", "stage"].includes(name)) throw new Error("Unknown fixture");
+    inputs.source = readFileSync(new URL(name + "-cases.js", import.meta.url), "utf8") + "\nreturn " + name + "Case;";
+  }
   const observations = await page.evaluate(run, inputs);
   console.log(JSON.stringify({ version: await browser.version(), ...observations }));
 } finally {

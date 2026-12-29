@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from probe_results import compare
 from shell_tests import ANNEX_GROUPS, GROUPS, run_tests, shell
-from source import TARGET
+from source import ROOT, TARGET
 
 
 def observe(engine, prefix, inputs, decode):
@@ -25,6 +25,18 @@ output(JSON.stringify({batch}.map({prefix}Case)));
     if not isinstance(results, list) or len(results) != len(inputs):
         raise ValueError(f"{engine}: expected one result per input")
     return list(map(decode, results))
+
+
+def browser(engine, path, prefix, inputs, decode):
+    batch = json.dumps({"fixture": prefix, "cases": [case.input() for case in inputs]})
+    script = Path(__file__).with_name("web-cases.mjs")
+    result = subprocess.run(["node", script, engine, path.resolve()], cwd=ROOT, input=batch,
+                            check=True, text=True, stdout=subprocess.PIPE, timeout=180)
+    data = json.loads(result.stdout)
+    rows = data["observations"]
+    if not isinstance(rows, list) or len(rows) != len(inputs):
+        raise ValueError(f"{engine}: expected one result per input")
+    return data["version"], list(map(decode, rows))
 
 
 def run(description, probe, inputs, decode, group, *, predict=None, fixture=None):

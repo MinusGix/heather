@@ -1,27 +1,15 @@
 #!/usr/bin/env python3
 """Check private names and class initialization on script shells and optional offline browsers."""
 import argparse
-import json
 from pathlib import Path
 import subprocess
 import sys
 
 from private_probes import PLATFORM, PRIVATE, browser_cases, cases, observation, prediction
 from probe_results import compare
-from shell_probes import observe
+from shell_probes import browser, observe
 from shell_tests import GROUPS, run_tests
-from source import ROOT, TARGET
-
-
-def browser(engine, path, rows):
-    batch = json.dumps({"privateCases": [case.input() for case in rows]})
-    script = Path(__file__).with_name("web-cases.mjs")
-    result = subprocess.run(["node", script, engine, path.resolve()], cwd=ROOT, input=batch,
-                            check=True, text=True, stdout=subprocess.PIPE, timeout=180)
-    data = json.loads(result.stdout)
-    if len(data["observations"]) != len(rows):
-        raise ValueError("incomplete browser results")
-    return data["version"], list(map(observation, data["observations"]))
+from source import TARGET
 
 
 def main():
@@ -42,7 +30,7 @@ def main():
     platform = {}
     for engine, path in [("chrome", args.chromium), ("firefox", args.firefox)]:
         if path:
-            version, answers = browser(engine, path, samples + extra)
+            version, answers = browser(engine, path, PRIVATE.prefix, samples + extra, observation)
             observations[version] = answers[:len(samples)]
             platform[version] = answers[len(samples):]
     failures = compare(PRIVATE, samples, observations, args.replay, prediction)

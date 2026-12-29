@@ -16,6 +16,7 @@ import private_probes
 import probe_results
 import scope_probes
 import source_map
+import stage_probes
 import super_probes
 import web
 import web_probes
@@ -1237,6 +1238,56 @@ class PrivateTests(unittest.TestCase):
 
 
 class ProposalTests(unittest.TestCase):
+    def test_invented_intermediate_heap_cannot_justify_an_answer(self):
+        case = stage_probes.Case("Honest", True, "Both", "Twice", proposed=True)
+        probe = replace(stage_probes.STAGES, certificate=stage_probes.certificate)
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "stamp.hthr"
+            probe_results.equations(probe, path, [(case, stage_probes.prediction(case))])
+            result = probe_results.check(path)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            text = path.read_text(encoding="utf-8")
+            # Preserve the claimed observation. Only change the revocation
+            # bit on the intermediate state for the first field.
+            row = next(line for line in text.splitlines() if "let after_x" in line)
+            self.assertIn(", false);", row)
+            path.write_text(text.replace(row, row.replace(", false);", ", true);")), encoding="utf-8")
+            self.assertNotEqual(probe_results.check(path).returncode, 0)
+
+    def test_both_models_see_the_same_program(self):
+        cases = list(stage_probes.cases())
+        self.assertEqual(len(cases), 257)
+        self.assertEqual(len({tuple(c.input()) for c in cases}), len(cases))
+        different = []
+        for case in cases:
+            proposed = replace(case, proposed=True)
+            self.assertEqual(case.input(), proposed.input())
+            self.assertNotEqual(case.term(), proposed.term())
+            if stage_probes.prediction(case) != stage_probes.prediction(proposed):
+                different.append(case)
+        self.assertFalse(any(case.action in stage_probes.QUERIES for case in different))
+        self.assertEqual(len(different), 168)
+        for bad in (["Init", True, "target"], ["Lookup", "get", "handler"], ["Trap", "proxy", 1]):
+            with self.assertRaises(ValueError):
+                stage_probes.event(bad)
+
+    def test_disagreement_checks_the_trace_and_surviving_names(self):
+        # The result alone cannot distinguish these three TypeErrors.
+        case = stage_probes.Case("RevokeGet", True, "Both", proposed=True)
+        lookup = ["Lookup", "isExtensible", "handler"]
+        trap = ["Trap", "handler", ["target"]]
+        init = ["Init", 0, "proxy"]
+        names = [True, True, False, False]
+
+        def row(events, bits):
+            return case, stage_probes.observation(["TypeError", events, True, True, bits])
+
+        agreed = row([lookup, trap, init], names)
+        self.assertEqual(agreed[1], stage_probes.prediction(case))
+        wrong = [row([lookup, trap], names), row([lookup, trap, init], [False] * 4)]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            self.assertEqual(classify(stage_probes.STAGES, [agreed, *wrong], Path(tmp)), set(wrong))
+
     def test_instance_projection_and_edits(self):
         edits = []
         text = nonextensible.pinned()
