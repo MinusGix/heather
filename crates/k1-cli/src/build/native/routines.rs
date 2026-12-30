@@ -265,13 +265,13 @@ pub(super) fn choosing<T>(
     probe: impl Fn(&Questions) -> Option<String>,
     attempt: impl Fn(&Questions, &Client<'_>) -> io::Result<T>,
 ) -> Result<T, String> {
-    let mut q = questions(&Choice::default())?;
-    let memory = Memory::of(&workspace.own, &q);
+    let base_q = questions(&Choice::default())?;
+    let memory = Memory::of(&workspace.own, &base_q);
     let mut choice = memory.read().unwrap_or_default();
     let mut probed = choice.settled;
     let mut rewrote = false;
-    if !choice.chosen.is_empty() { q = questions(&choice)? }
-    q.choice.settled = choice.settled;
+    let mut q = base_q.with_choice(&choice);
+    let base = base_q.open_base(workspace)?;
     let mut last: Option<(String, Stuck)> = None;
     // An attempt that ends early doesn't find out all types.
     let mut given = BTreeSet::new();
@@ -283,7 +283,7 @@ pub(super) fn choosing<T>(
             probed = true;
             if let Some(probe_decls) = probe(&q) {
                 enum Probed<T> { Done(T), Split(Choice, Vec<ReachableCall>), Err(String) }
-                let outcome = q.ask_checked(workspace, |client| {
+                let outcome = q.ask_on(workspace, &base, |client| {
                     if let Ok(trial) = ask_native(client, "find routines", &q.question(&probe_decls)) {
                         let mut found: Vec<ReachableCall> = Vec::new();
                         let mut seen_paths: HashSet<String> = HashSet::default();
@@ -319,14 +319,14 @@ pub(super) fn choosing<T>(
                         discovered = found;
                         choice = upfront;
                         rewrote = true;
-                        q = questions(&choice)?;
+                        q = base_q.with_choice(&choice);
                         continue;
                     }
                     Ok(Ok(Probed::Err(why))) => {
                         if !handle_failure(&mut q, &mut choice, &mut probed, &mut rewrote, &mut last, &mut given, &discovered_mods, why)? {
                             continue;
                         }
-                        q = questions(&choice)?;
+                        q = base_q.with_choice(&choice);
                         continue;
                     }
                     Ok(Err(_)) => unreachable!("probe runs with no chosen units"),
@@ -335,7 +335,7 @@ pub(super) fn choosing<T>(
             }
         }
 
-        let why = match q.ask_checked(workspace, |client| attempt(&q, client)) {
+        let why = match q.ask_on(workspace, &base, |client| attempt(&q, client)) {
             Ok(Ok(made)) => {
                 if rewrote || last.is_some() { memory.write(&choice) }
                 return Ok(made);
@@ -357,14 +357,14 @@ pub(super) fn choosing<T>(
                     }
                     rewrote = true;
                 }
-                q = questions(&choice)?;
+                q = base_q.with_choice(&choice);
                 continue;
             }
             Err(why) => why,
         };
 
         handle_failure(&mut q, &mut choice, &mut probed, &mut rewrote, &mut last, &mut given, &discovered_mods, why)?;
-        q = questions(&choice)?;
+        q = base_q.with_choice(&choice);
     }
 }
 

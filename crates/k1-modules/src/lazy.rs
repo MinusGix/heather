@@ -744,6 +744,21 @@ impl Opened<'_> {
     }
 }
 
+impl Extended<'_, '_, '_> {
+    /// Ask questions in a module from the extended layer, reusing all base segments.
+    pub fn with_client<T>(&self, name: &str, run: impl FnOnce(&Client<'_>) -> Result<T>) -> Result<T> {
+        let seg = self.build.modules.get(name).ok_or_else(|| invalid("missing client"))?;
+        let original = &self.project[name];
+        if original.filters.iter().any(|f| f.export) { return Err(invalid("expected non-exporting client")) }
+        let projects = LayeredProject { base: Some(&self.base.project), extra: &self.project };
+        let modules = LayeredModules { base: Some(&self.base.build.modules), extra: &self.build.modules };
+        let (slots, deps) = import_plan(&seg.dependencies, &projects, &modules)?;
+        if slots != seg.imported() { return Err(invalid("stale import plan")) }
+        let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
+        run(&Client { name: name.to_owned(), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
+    }
+}
+
 /// A library whose statements can be printed and elaborated again.
 pub struct Statements<'a> {
     build: &'a Build,
@@ -1381,6 +1396,54 @@ mod tests {
             assert_eq!(elab.constructors_of(red), None);
             Ok(())
         }).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn opened_extend_reuses_base_and_matches_open_files() {
+        let dir = std::env::temp_dir().join(format!("k1-extend-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let src = |name: &str, text: &str, imports: &[&str]| files::Source {
+            path: PathBuf::from(name),
+            text: text.into(),
+            name: name.into(),
+            imports: imports.iter().map(|s| (*s).into()).collect(),
+            library: false,
+            entry: false,
+            refused: vec![],
+        };
+        let base_files = [
+            src("a", "fn two → Nat { 2 }", &[]),
+            src("b", "import a; fn four → Nat { two + two }", &["a"]),
+        ];
+        let extra1 = [
+            src("u1", "import b; fn eight → Nat { four + four }", &["b"]),
+            src("q", "import b; import u1;", &["b", "u1"]),
+        ];
+        let extra2 = [
+            src("u2", "import a; fn six → Nat { two + two + two }", &["a"]),
+            src("q", "import b; import u2;", &["b", "u2"]),
+        ];
+        let base = open_files(&dir, &base_files).unwrap();
+        let ext1 = base.extend(&dir, &extra1).unwrap();
+        ext1.with_client("q", |client| {
+            let elab = client.elaborate("import b; import u1; theorem ok: eight + four == 12 { Refl() }")?;
+            assert!(elab.find("ok").is_some());
+            Ok(())
+        }).unwrap();
+        // Extending again with different virtual modules reuses `base` without re-opening `a`/`b`.
+        let ext2 = base.extend(&dir, &extra2).unwrap();
+        ext2.with_client("q", |client| {
+            let elab = client.elaborate("import b; import u2; theorem ok: six + four == 10 { Refl() }")?;
+            assert!(elab.find("ok").is_some());
+            Ok(())
+        }).unwrap();
+        // Failing extra module reports its failure cleanly without corrupting `base`.
+        let bad = [src("u_bad", "import a; fn oops → Nat { missing_name }", &["a"])];
+        let err = base.extend(&dir, &bad).err().expect("expected error");
+        let found = failures(err).unwrap();
+        assert_eq!(found.failed_files(), ["u_bad"]);
         fs::remove_dir_all(dir).unwrap();
     }
 }

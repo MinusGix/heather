@@ -864,11 +864,10 @@ pub(super) struct Mistakes {
 /// Go over a module that failed as an editor does, to find every error in it.
 /// All that it imports is there. What can't be read, or what can't be imported,
 /// comes alone: the names that are missing for that reason are no errors.
-pub(super) fn every_error(name: &str, project: &Project<'_>, done: &impl Finished, check_tests: bool) -> Result<Mistakes> {
-    let file = &project.0[name];
-    let text = file.source;
+pub(super) fn every_error(name: &str, project: &impl Sources, done: &impl Finished, check_tests: bool) -> Result<Mistakes> {
+    let text = project.source(name);
     let mut ast = scoped_ast(text);
-    let refused = file.refused.iter().map(|(span, message)| Diagnostic::error(*span, message));
+    let refused = project.refused(name).iter().map(|(span, message)| Diagnostic::error(*span, message));
     let mut errors: Vec<_> = refused.collect();
     for e in misread(text, &ast) { if !errors.iter().any(|old| old.span == e.span) { errors.push(e) } }
     let (mut roots, filters) = without_imports(&mut ast, &mut errors);
@@ -887,14 +886,15 @@ pub(super) fn every_error(name: &str, project: &Project<'_>, done: &impl Finishe
         skip_spans.sort_unstable_by_key(|s| s.start);
     }
 
-    let spans: Vec<_> = file.unit.get().ok_or_else(|| invalid("not parsed"))?.import_spans.clone();
+    let spans: Vec<_> = project.unit_opt(name).ok_or_else(|| invalid("not parsed"))?.import_spans.clone();
     let filters: Vec<_> = filters.into_values().collect();
-    let order = import_order(&file.imports, done);
+    let imports = project.imports(name);
+    let order = import_order(imports, done);
     let (slots, deps) = import_plan(&order, project, done)?;
     let (_, view) = registry_cache::registered(&order, done, &slots)?;
     let own = all_names(&ast, &roots);
     let mut hidden = vec![];
-    let (scope, _) = visibility_of(&file.imports, &filters, &spans, &own.iter().map(String::as_str).collect(), done, &slots, &mut hidden);
+    let (scope, _) = visibility_of(imports, &filters, &spans, &own.iter().map(String::as_str).collect(), done, &slots, &mut hidden);
     if !hidden.is_empty() {
         return Ok(Mistakes { errors: hidden.into_iter().map(|(span, message)| Diagnostic::error(span, message)).collect(), left_out: vec![] })
     }

@@ -4,6 +4,12 @@ use super::*;
 /// compiler in the library.
 pub(super) struct Questions {
     pub(super) files: Vec<files::Source>,
+    /// Number of base (non-virtual) files at the prefix of `files`.
+    base_count: usize,
+    /// Imports of `QUESTIONS` before any chosen routine units are appended.
+    base_imports: Vec<String>,
+    /// Whether `native::guard::{ Guard }` is imported in `QUESTIONS`.
+    guards: bool,
     /// The module of each function.
     pub(super) modules: Vec<String>,
     /// The modules that got a name here, and what their files are called.
@@ -34,6 +40,37 @@ pub(super) struct Questions {
 
 /// Whether a module can be named in an `import`. A file called `by` or `a b` can't.
 pub(super) fn importable(name: &str) -> bool { name.split("::").all(valid) && parse_file(&format!("import {name};")).errors.is_empty() }
+
+fn attach_choice(files: &mut Vec<files::Source>, base_imports: &[String], guards: bool, choice: &Choice) -> String {
+    let mut imports = base_imports.to_vec();
+    if !choice.chosen.is_empty() {
+        for unit in routines::units(files, &choice.chosen) {
+            imports.push(unit.name.clone());
+            files.push(unit);
+        }
+    }
+    let head = format!("import native::native::{{ Native }};\n{}{}", if guards { "import native::guard::{ Guard };\n" } else { "" }, imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
+    imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
+    files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, entry: false, refused: vec![] });
+    head
+}
+
+fn check_axioms(files: &[files::Source], build: &heather_k1_modules::Build) -> Result<(), String> {
+    // The proof would be worth as much as the axiom.
+    for file in files {
+        if let Some(name) = build.declared.get(&file.name).and_then(|d| d.axioms.first()) {
+            return Err(format!("{} has the axiom `{name}`, and code whose proof may rest on one is never made.\nProve it, or move the function to a file that doesn't import this one", files::label(&file.path)))
+        }
+        let kernel_axioms = build.modules.get(&file.name).map_or_else(
+            || build.declared.get(&file.name).map_or(0, |d| d.kernel_axioms),
+            |seg| seg.kernel_axioms(),
+        );
+        if kernel_axioms > 0 {
+            return Err(format!("{} has {kernel_axioms} kernel axiom(s), and code whose proof may rest on one is never made", files::label(&file.path)))
+        }
+    }
+    Ok(())
+}
 
 impl Questions {
     pub(super) fn new(roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>, choice: &Choice) -> Result<Self, String> {
@@ -68,23 +105,41 @@ impl Questions {
         };
         let modules = exports.iter().map(|e| module(&e.entry)).collect::<Result<Vec<_>, _>>()?;
         let compiler: Vec<_> = library().map(|m| m.join("::")).collect();
-        let mut imports = compiler.clone();
-        for (_, name) in own_names { if !imports.contains(&name) { imports.push(name) } }
+        let mut base_imports = compiler.clone();
+        for (_, name) in own_names { if !base_imports.contains(&name) { base_imports.push(name) } }
         // A file with `register native` can have code that these functions call, and
         // the optimizer uses each `rule theorem`.
-        for f in &files { if ["register native", "rule theorem"].iter().any(|s| f.text.contains(s)) && importable(&f.name) && !imports.contains(&f.name) { imports.push(f.name.clone()) } }
-        if !choice.chosen.is_empty() {
-            for unit in routines::units(&files, &choice.chosen) {
-                imports.push(unit.name.clone());
-                files.push(unit);
-            }
-        }
+        for f in &files { if ["register native", "rule theorem"].iter().any(|s| f.text.contains(s)) && importable(&f.name) && !base_imports.contains(&f.name) { base_imports.push(f.name.clone()) } }
+        let base_count = files.len();
         let guards = more.contains(&OBJECT[0]);
-        let head = format!("import native::native::{{ Native }};\n{}{}", if guards { "import native::guard::{ Guard };\n" } else { "" }, imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
-        imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
-        files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, entry: false, refused: vec![] });
+        let head = attach_choice(&mut files, &base_imports, guards, choice);
         let exports = modules.iter().zip(exports).map(|(module, e)| format!("{module}::{}", e.name)).collect();
-        Ok(Self { files, modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
+        Ok(Self { files, base_count, base_imports, guards, modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
+    }
+
+    /// Build a copy with a different routine choice without re-reading base files from disk.
+    pub(super) fn with_choice(&self, choice: &Choice) -> Self {
+        let mut files = self.files[..self.base_count].to_vec();
+        let head = attach_choice(&mut files, &self.base_imports, self.guards, choice);
+        Self {
+            files,
+            base_count: self.base_count,
+            base_imports: self.base_imports.clone(),
+            guards: self.guards,
+            modules: self.modules.clone(),
+            unnamed: self.unnamed.clone(),
+            head,
+            natives: RefCell::default(),
+            rules: self.rules.clone(),
+            compiler: self.compiler.clone(),
+            exports: self.exports.clone(),
+            choice: choice.clone(),
+            has_memory: Cell::new(false),
+            main_fits: Cell::new(false),
+            opened: Cell::new(false),
+            stuck: RefCell::new(None),
+            given: RefCell::default(),
+        }
     }
 
     /// The name of a declaration as someone knows it who wrote its file.
@@ -106,17 +161,71 @@ impl Questions {
         Some(digest(&all))
     }
 
-    /// Ask with the compiler and the functions at hand. Returns `Ok(Err(failed_units))` if
-    /// `workspace.open` failed exclusively on generated `chosen_routines::u_*` unit modules.
-    pub(super) fn ask_checked<T>(&self, workspace: &Workspace, answer: impl FnOnce(&Client<'_>) -> io::Result<T>) -> Result<Result<T, Vec<String>>, String> {
-        // Most of these files are the proof that the compiler is right.
-        if heather_k1_modules::unchecked(workspace.caches(), &self.files) > 100 {
-            eprintln!("Checking the compiler, which is a part of the library, before its first use. This takes a minute or more, once.");
+    /// Base (compiler + library + user) files without generated `chosen_routines::u_*` or `QUESTIONS`.
+    pub(super) fn base_files(&self) -> &[files::Source] { &self.files[..self.base_count] }
+
+    /// The compiler and library subset of `base_files` in topological import order.
+    fn shared_library_files(&self) -> Vec<files::Source> {
+        let base = self.base_files();
+        let mut wanted: heather_k1::hash::HashSet<&str> = self.compiler.iter().map(String::as_str).collect();
+        for file in base {
+            if file.library { wanted.insert(file.name.as_str()); }
         }
-        // The program ends soon after this, and taking all terms apart takes a while.
+        // `base` is in topological import order, so one reverse pass closes transitive imports.
+        let mut keep = vec![false; base.len()];
+        for (i, file) in base.iter().enumerate().rev() {
+            if wanted.contains(file.name.as_str()) {
+                keep[i] = true;
+                for dep in &file.imports { wanted.insert(dep.as_str()); }
+            }
+        }
+        base.iter().zip(keep).filter(|&(_, k)| k).map(|(f, _)| f.clone()).collect()
+    }
+
+    /// Open all base (compiler + library + user) modules once, serializing first-time
+    /// checking of the compiler across concurrent `heather build` processes.
+    pub(super) fn open_base<'a>(&'a self, workspace: &Workspace) -> Result<heather_k1_modules::Opened<'a>, String> {
+        let shared = self.shared_library_files();
+        if heather_k1_modules::unchecked(workspace.caches(), &shared) > 0 {
+            // Coordinate concurrent first builds so only one checks the compiler while the rest wait.
+            let _guard = heather_k1_modules::lock_library(&workspace.library).map_err(|e| e.to_string())?;
+            let remaining = heather_k1_modules::unchecked(workspace.caches(), &shared);
+            if remaining > 100 {
+                eprintln!("Checking the compiler, which is a part of the library, before its first use. This takes a minute or more, once.");
+            }
+            if remaining > 0 {
+                let opening = trace::phase("open the library");
+                match workspace.check(&shared, false)? {
+                    Ok(_) => {}
+                    Err(found) => return Err(found.without(QUESTIONS).report()),
+                }
+                drop(opening);
+            }
+        }
         let opening = trace::phase("open the library");
-        let built = match workspace.open_checked(&self.files) {
-            Ok(Ok(built)) => built,
+        let base = self.base_files();
+        let opened = match workspace.open_checked(base)? {
+            Ok(opened) => opened,
+            Err(found) => return Err(found.without(QUESTIONS).report()),
+        };
+        drop(opening);
+        check_axioms(base, &opened)?;
+        Ok(opened)
+    }
+
+    /// Ask with an already-opened base build, opening only the generated `chosen_routines::u_*`
+    /// units and `QUESTIONS` for this round. Returns `Ok(Err(failed_units))` if extending failed
+    /// exclusively on generated `chosen_routines::u_*` unit modules.
+    pub(super) fn ask_on<T>(
+        &self,
+        workspace: &Workspace,
+        base: &heather_k1_modules::Opened<'_>,
+        answer: impl FnOnce(&Client<'_>) -> io::Result<T>,
+    ) -> Result<Result<T, Vec<String>>, String> {
+        let extra = &self.files[self.base_count..];
+        let opening = trace::phase("open the library");
+        let extended = match workspace.extend_checked(base, extra) {
+            Ok(Ok(extended)) => extended,
             Ok(Err(found)) => {
                 if !self.choice.chosen.is_empty() {
                     let failed: Vec<String> = found.failed_files().into_iter().map(str::to_owned).collect();
@@ -130,20 +239,8 @@ impl Questions {
         };
         drop(opening);
         self.opened.set(true);
-        // The proof would be worth as much as the axiom.
-        for file in &self.files {
-            if let Some(name) = built.declared.get(&file.name).and_then(|d| d.axioms.first()) {
-                return Err(format!("{} has the axiom `{name}`, and code whose proof may rest on one is never made.\nProve it, or move the function to a file that doesn't import this one", files::label(&file.path)))
-            }
-            let kernel_axioms = built.modules.get(&file.name).map_or_else(
-                || built.declared.get(&file.name).map_or(0, |d| d.kernel_axioms),
-                |seg| seg.kernel_axioms(),
-            );
-            if kernel_axioms > 0 {
-                return Err(format!("{} has {kernel_axioms} kernel axiom(s), and code whose proof may rest on one is never made", files::label(&file.path)))
-            }
-        }
-        built.with_client(QUESTIONS, answer).map(Ok).map_err(|e| e.to_string())
+        check_axioms(extra, &extended)?;
+        extended.with_client(QUESTIONS, answer).map(Ok).map_err(|e| e.to_string())
     }
 
     /// A proof that needs no virtual modules of this build: all chosen routines are inlined into

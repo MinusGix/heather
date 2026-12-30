@@ -5,7 +5,7 @@
 //! a long chain of imports is not left for the end. The outcome does not
 //! depend on timing: failing modules are reported in the order of
 //! `Build::batches`. Whoever wants only one gets the first of them.
-use super::{editor, failures::Failures, trace, Refusal, Build, Crew, Hash, Project, Segment, build_one, folder::Folders, invalid, receipt::{self, Offer, Receipt}, render};
+use super::{editor, failures::Failures, trace, Refusal, Build, Crew, Hash, LayeredModules, LayeredProject, Modules, Project, Segment, build_one, folder::Folders, invalid, receipt::{self, Offer, Receipt}, render};
 use heather_k1::hash::HashMap;
 use std::{collections::{BTreeMap, BTreeSet}, io::Result, ops::Index, panic,
     sync::{OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, thread, time::{Duration, Instant}};
@@ -72,9 +72,15 @@ impl Index<&str> for Done<'_> {
 /// unless there is one already.
 type Checked = (Segment, bool, Option<Receipt>);
 
+enum Dep<'p> {
+    Local(usize),
+    Base(&'p str, Offer),
+}
+
 /// The modules in an order that lists imports first, and how far each is.
 struct Graph<'p> {
     order: Vec<&'p str>,
+    all_imports: Vec<Vec<Dep<'p>>>,
     imports: Vec<Vec<usize>>,
     users: Vec<Vec<usize>>,
     /// Text that waits for a module, along the longest chain of its users.
@@ -92,10 +98,26 @@ struct Graph<'p> {
 }
 
 impl<'p> Graph<'p> {
-    fn new(batches: &[Vec<String>], project: &'p Project<'_>, mut receipts: HashMap<&'p str, (Hash, Option<Receipt>)>) -> Self {
+    fn new(batches: &[Vec<String>], project: &'p Project<'_>, base_offers: Option<&'p BTreeMap<String, Offer>>, mut receipts: HashMap<&'p str, (Hash, Option<Receipt>)>) -> Self {
         let order: Vec<&str> = batches.iter().flatten().map(|name| project.0.get_key_value(name).unwrap().0.as_str()).collect();
         let place: BTreeMap<_, _> = order.iter().enumerate().map(|(i, name)| (*name, i)).collect();
-        let imports: Vec<Vec<_>> = order.iter().map(|name| project.0[*name].imports.iter().map(|dep| place[dep.as_str()]).collect()).collect();
+        let mut all_imports = Vec::with_capacity(order.len());
+        let mut imports = Vec::with_capacity(order.len());
+        for &name in &order {
+            let mut all = Vec::new();
+            let mut local = Vec::new();
+            for dep in &project.0[name].imports {
+                if let Some(&idx) = place.get(dep.as_str()) {
+                    all.push(Dep::Local(idx));
+                    local.push(idx);
+                } else {
+                    let offer = base_offers.expect("base offers")[dep.as_str()];
+                    all.push(Dep::Base(dep.as_str(), offer));
+                }
+            }
+            all_imports.push(all);
+            imports.push(local);
+        }
         let mut users = vec![Vec::new(); order.len()];
         // `project` is sorted, so each list is in the order of names.
         for name in project.0.keys() {
@@ -108,12 +130,15 @@ impl<'p> Graph<'p> {
         }
         let n = order.len();
         let receipts = order.iter().map(|name| receipts.remove(name).expect("every text was read")).collect();
-        Self { unsettled: imports.iter().map(Vec::len).collect(), order, imports, users, behind, receipts, offers: vec![None; n],
+        Self { unsettled: imports.iter().map(Vec::len).collect(), order, all_imports, imports, users, behind, receipts, offers: vec![None; n],
             wanted: vec![false; n], missing: vec![0; n], opened: vec![false; n], ready: BTreeSet::new() }
     }
 
     fn offered(&self, i: usize) -> Vec<(&'p str, Offer)> {
-        self.imports[i].iter().map(|&dep| (self.order[dep], self.offers[dep].expect("settled first"))).collect()
+        self.all_imports[i].iter().map(|dep| match *dep {
+            Dep::Local(idx) => (self.order[idx], self.offers[idx].expect("settled first")),
+            Dep::Base(name, offer) => (name, offer),
+        }).collect()
     }
 
     /// All imports of these have said what they offer. Those with a receipt
@@ -171,15 +196,19 @@ impl<'p> Graph<'p> {
 /// Check every module of `build.batches`, which lists imports first, except
 /// those with a receipt that nothing changed needs, unless `all` are wanted.
 /// With `every`, go on after a module that failed, and find all errors in it.
-pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Folders,
-    receipts: HashMap<&'p str, (Hash, Option<Receipt>)>, all: bool, every: bool) -> Result<()>
+#[allow(clippy::type_complexity)]
+pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
+    base: Option<(&'p Project<'_>, &'p Modules, &'p BTreeMap<String, Offer>)>, folders: &Folders,
+    receipts: HashMap<&'p str, (Hash, Option<Receipt>)>, all: bool, every: bool) -> Result<BTreeMap<String, Offer>>
 {
-    let mut graph = Graph::new(&build.batches, project, receipts);
+    let mut graph = Graph::new(&build.batches, project, base.map(|b| b.2), receipts);
     graph.consider((0..graph.order.len()).filter(|&i| graph.imports[i].is_empty()).collect());
     if all { for i in 0..graph.order.len() { graph.want(i) } }
     let crew = Crew::new(width());
     let width = crew.width;
     let done = Done(graph.order.iter().map(|name| (*name, OnceLock::new())).collect());
+    let projects = LayeredProject { base: base.map(|b| b.0), extra: project };
+    let layered = LayeredModules { base: base.map(|b| b.1), extra: &done };
     let mut failed: BTreeMap<usize, (std::io::Error, Option<editor::Mistakes>)> = BTreeMap::new();
     let (checked, times) = (&mut build.checked, &mut build.times);
     thread::scope(|scope| {
@@ -189,7 +218,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
             while running < width && let Some((_, i)) = graph.ready.pop_first() {
                 // Only an earlier module could still change what is reported.
                 if !every && failed.keys().next().is_some_and(|first| i > *first) { continue }
-                let (name, send, done, busy) = (graph.order[i], send.clone(), &done, crew.at_work());
+                let (name, send, projects, layered, busy) = (graph.order[i], send.clone(), &projects, &layered, crew.at_work());
                 let crew = &crew;
                 let imports = graph.offers[i].is_none().then(|| graph.offered(i));
                 let text = graph.receipts[i].0;
@@ -199,7 +228,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
                     let work = panic::AssertUnwindSafe(|| {
                         let declared = &project.0[name].parse()?.declared;
                         let folder = folders.of(&project.0[name]);
-                        let (segment, checked, tests_checked) = build_one(crew, name, project, done, &folder.segments)?;
+                        let (segment, checked, tests_checked) = build_one(crew, name, projects, layered, &folder.segments)?;
                         let receipt = imports.map(|imports| {
                             let _phase = trace::phase("write receipts");
                             let offer = Offer::of(&segment, declared, &imports);
@@ -213,7 +242,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
                     let outcome = outcome.map_err(|e| {
                         let _phase = trace::phase("find every error");
                         let storage = e.get_ref().is_some_and(|e| e.downcast_ref::<Refusal>().is_some_and(|r| r.storage));
-                        let found = || editor::every_error(name, project, done, project.0[name].entry).ok();
+                        let found = || editor::every_error(name, projects, layered, project.0[name].entry).ok();
                         let found = if every && !storage { panic::catch_unwind(panic::AssertUnwindSafe(found)).ok().flatten() } else { None };
                         (e, found)
                     });
@@ -239,7 +268,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
             if new { checked.insert(graph.order[i].to_owned()); }
         }
     });
-    if !every && let Some((i, (e, _))) = failed.pop_first() { return Err(render(graph.order[i], e, project)) }
+    if !every && let Some((i, (e, _))) = failed.pop_first() { return Err(render(graph.order[i], e, &projects)) }
     if !failed.is_empty() {
         let mut all = Failures::default();
         for (i, name) in graph.order.iter().enumerate() {
@@ -249,7 +278,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
                 Some((e, found)) => {
                     // That search goes over the module on one thread, and does not encode segments for storage.
                     let alone = found.is_some() && e.get_ref().is_some_and(|e| e.downcast_ref::<Refusal>().is_some_and(|r| !r.storage));
-                    all.join(Failures::one(&file.label, render(name, e, project).to_string(), alone))
+                    all.join(Failures::one(&file.label, render(name, e, &projects).to_string(), alone))
                 }
                 None if graph.offers[i].is_none() => all.wait(&file.label),
                 None => {}
@@ -263,7 +292,8 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
         .map(|(name, (_, receipt))| ((*name).to_owned(), receipt.expect("every module is settled").declared)).collect();
     build.modules = done.0.into_iter()
         .filter_map(|(name, segment)| Some((name.to_owned(), segment.into_inner()?))).collect();
-    Ok(())
+    Ok(graph.order.iter().zip(graph.offers)
+        .map(|(name, offer)| ((*name).to_owned(), offer.expect("every module is settled"))).collect())
 }
 
 impl Build {

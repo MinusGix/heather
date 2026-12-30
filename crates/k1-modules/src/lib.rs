@@ -15,7 +15,7 @@ mod failures;
 pub use failures::{Failures, failures};
 pub mod files;
 mod folder;
-pub use folder::folder;
+pub use folder::{LibraryLock, folder, lock_library};
 mod nominal;
 mod lazy;
 mod answers;
@@ -155,12 +155,12 @@ fn refuse_storage(span: s::Span, message: impl Into<String>) -> io::Error {
 fn rejected(e: heather_elab_v2_arena::Error) -> io::Error { refuse(e.span, e.to_string()) }
 
 // Callers print the result as is, with the location first when there is one.
-fn render(name: &str, e: io::Error, project: &Project<'_>) -> io::Error {
+fn render(name: &str, e: io::Error, project: &impl Sources) -> io::Error {
     if e.get_ref().is_some_and(|e| e.is::<Placed>()) { return e }
     let at = |unit: &Unit<'_>, r: &Refusal| files::diagnostic(&unit.label, unit.source, r.span, &r.message);
     let message = match e.get_ref().and_then(|e| e.downcast_ref::<Refusal>()) {
-        Some(r) => at(&project[name], r),
-        None => format!("{}: error: cannot build module: {e}", project.0[name].label),
+        Some(r) => at(project.unit(name), r),
+        None => format!("{}: error: cannot build module: {e}", project.label(name)),
     };
     io::Error::new(e.kind(), message)
 }
@@ -1120,6 +1120,63 @@ impl<'a> FromIterator<(String, Unit<'a>)> for Project<'a> {
     }
 }
 
+trait Sources: Sync {
+    fn label(&self, name: &str) -> &str;
+    fn entry(&self, name: &str) -> bool;
+    fn source(&self, name: &str) -> &str;
+    fn imports(&self, name: &str) -> &[String];
+    fn refused(&self, name: &str) -> &[(s::Span, String)];
+    fn unit_opt(&self, name: &str) -> Option<&Unit<'_>>;
+    fn unit(&self, name: &str) -> &Unit<'_> {
+        self.unit_opt(name).expect("a module is parsed before its users")
+    }
+}
+impl Sources for Project<'_> {
+    fn label(&self, name: &str) -> &str { &self.0[name].label }
+    fn entry(&self, name: &str) -> bool { self.0[name].entry }
+    fn source(&self, name: &str) -> &str { self.0[name].source }
+    fn imports(&self, name: &str) -> &[String] { &self.0[name].imports }
+    fn refused(&self, name: &str) -> &[(s::Span, String)] { self.0[name].refused }
+    fn unit_opt(&self, name: &str) -> Option<&Unit<'_>> { self.0[name].unit.get() }
+}
+
+struct LayeredProject<'b, 'a, 'e> {
+    base: Option<&'b Project<'a>>,
+    extra: &'b Project<'e>,
+}
+impl Sources for LayeredProject<'_, '_, '_> {
+    fn label(&self, name: &str) -> &str {
+        self.extra.0.get(name).map_or_else(|| self.base.expect("known module").label(name), |f| f.label.as_str())
+    }
+    fn entry(&self, name: &str) -> bool {
+        self.extra.0.get(name).map_or_else(|| self.base.expect("known module").entry(name), |f| f.entry)
+    }
+    fn source(&self, name: &str) -> &str {
+        self.extra.0.get(name).map_or_else(|| self.base.expect("known module").source(name), |f| f.source)
+    }
+    fn imports(&self, name: &str) -> &[String] {
+        self.extra.0.get(name).map_or_else(|| self.base.expect("known module").imports(name), |f| f.imports.as_slice())
+    }
+    fn refused(&self, name: &str) -> &[(s::Span, String)] {
+        self.extra.0.get(name).map_or_else(|| self.base.expect("known module").refused(name), |f| f.refused)
+    }
+    fn unit_opt(&self, name: &str) -> Option<&Unit<'_>> {
+        self.extra.0.get(name).map_or_else(|| self.base.expect("known module").unit_opt(name), |f| f.unit.get())
+    }
+}
+
+struct LayeredModules<'b, M: Finished> {
+    base: Option<&'b Modules>,
+    extra: &'b M,
+}
+impl<M: Finished> std::ops::Index<&str> for LayeredModules<'_, M> {
+    type Output = Segment;
+    fn index(&self, name: &str) -> &Segment {
+        if let Some(base) = self.base && let Some(seg) = base.get(name) { return seg }
+        &self.extra[name]
+    }
+}
+
 // Selecting a carrier also selects its constructors and own members.
 // Use the origin block even when the selection crosses another facade.
 fn select_family(done: &impl Finished, sym: &Symbol, selected: &mut Symbols) {
@@ -1242,13 +1299,13 @@ fn behind(deps: &[Import<'_>]) -> Arc<HashMap<String, Arc<[String]>>> {
     Arc::new(deps.iter().map(|dep| (dep.segment.name.clone(), dep.segment.dependencies.clone())).collect())
 }
 
-fn import_plan<'a>(order: &[String], project: &'a Project<'_>, done: &'a impl Finished)
+fn import_plan<'a>(order: &[String], project: &'a impl Sources, done: &'a impl Finished)
     -> Result<(Vec<Symbol>, Vec<Import<'a>>)>
 {
     let mut slots = Vec::new();
     let mut deps = Vec::new();
     for module in order {
-        imports(&project[module.as_str()], &done[module.as_str()], &mut deps);
+        imports(project.unit(module.as_str()), &done[module.as_str()], &mut deps);
     }
     deps.sort_by_key(|part| part.phase);
     let mut helpers = BTreeSet::new();
@@ -1267,10 +1324,10 @@ fn import_plan<'a>(order: &[String], project: &'a Project<'_>, done: &'a impl Fi
 
 /// Check one module, or find it in the cache. Tells whether it was checked
 /// and whether its `test theorem`s were verified (always true when none exist).
-fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finished, dir: &Path) -> Result<(Segment, bool, bool)> {
+fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finished, dir: &Path) -> Result<(Segment, bool, bool)> {
     let planning = trace::phase("plan imports");
-    let check_tests = project.0[name].entry;
-    let unit = &project[name];
+    let check_tests = project.entry(name);
+    let unit = project.unit(name);
     let order = import_order(&unit.imports, done);
     // Declaration flags record the local tactic installations seen so far.
     let mut context = KEY.to_vec();
@@ -1396,11 +1453,45 @@ fn parse_unit<'a>(label: &str, source: &'a str) -> Result<Unit<'a>> {
 }
 
 /// A build with the texts that it was made from.
-pub struct Opened<'a> { build: Build, project: Project<'a> }
+pub struct Opened<'a> {
+    build: Build,
+    project: Project<'a>,
+    offers: BTreeMap<String, receipt::Offer>,
+}
 
 impl std::ops::Deref for Opened<'_> {
     type Target = Build;
     fn deref(&self) -> &Build { &self.build }
+}
+
+/// Extra modules opened on top of an already-opened [`Opened`] build without
+/// re-parsing, re-reading, or re-planning the base modules.
+pub struct Extended<'b, 'a, 'e> {
+    base: &'b Opened<'a>,
+    build: Build,
+    project: Project<'e>,
+}
+
+impl std::ops::Deref for Extended<'_, '_, '_> {
+    type Target = Build;
+    fn deref(&self) -> &Build { &self.build }
+}
+
+impl<'a> Opened<'a> {
+    /// Open additional modules (such as generated virtual units) on top of
+    /// `self`, reusing its checked segments, parsed texts, and receipt offers.
+    /// Modules in `extra` must not collide with `self` and may import only
+    /// modules in `self` or other modules in `extra`.
+    pub fn extend<'b, 'c, 'e>(&'b self, caches: impl Into<Caches<'c>>, extra: &'e [files::Source]) -> Result<Extended<'b, 'a, 'e>> {
+        let extra_project = project(extra)?;
+        for name in extra_project.0.keys() {
+            if self.project.0.contains_key(name) {
+                return Err(invalid(("duplicate module", name)))
+            }
+        }
+        let (build, _) = build_project_on(caches.into(), &extra_project, Some(self), true, true)?;
+        Ok(Extended { base: self, build, project: extra_project })
+    }
 }
 
 /// Build a complete source snapshot. Publish only after joining a batch.
@@ -1414,7 +1505,8 @@ pub fn open<'a>(cache: &Path, sources: &[(&str, &'a str)]) -> Result<Opened<'a>>
         let file = File { label: name.to_owned(), library: false, entry: true, source, imports, refused: &[], unit: OnceLock::new() };
         if project.0.insert(name.into(), file).is_some() { return Err(invalid(("duplicate", name))) }
     }
-    Ok(Opened { build: build_project(cache.into(), &project, true, false)?, project })
+    let (build, offers) = build_project_on(cache.into(), &project, None, true, false)?;
+    Ok(Opened { build, project, offers })
 }
 
 /// Build the reachable flat and nominal declarations with persistent K1DB segments.
@@ -1462,13 +1554,14 @@ pub fn build_files<'a>(caches: impl Into<Caches<'a>>, files: &[files::Source]) -
 /// The same, to ask questions with.
 pub fn open_files<'a, 's>(caches: impl Into<Caches<'a>>, files: &'s [files::Source]) -> Result<Opened<'s>> {
     let project = project(files)?;
-    Ok(Opened { build: build_project(caches.into(), &project, true, true)?, project })
+    let (build, offers) = build_project_on(caches.into(), &project, None, true, true)?;
+    Ok(Opened { build, project, offers })
 }
 
 /// As `build_files`, but `modules` leaves out those that an earlier check
 /// found correct, unless a changed one needs their declarations.
 pub fn check_files<'a>(caches: impl Into<Caches<'a>>, files: &[files::Source]) -> Result<Build> {
-    build_project(caches.into(), &project(files)?, false, true)
+    Ok(build_project_on(caches.into(), &project(files)?, None, false, true)?.0)
 }
 
 fn project(files: &[files::Source]) -> Result<Project<'_>> {
@@ -1483,16 +1576,27 @@ fn project(files: &[files::Source]) -> Result<Project<'_>> {
 }
 
 fn build_project(caches: Caches<'_>, project: &Project<'_>, all: bool, every: bool) -> Result<Build> {
+    Ok(build_project_on(caches, project, None, all, every)?.0)
+}
+
+fn build_project_on(caches: Caches<'_>, project: &Project<'_>, base: Option<&Opened<'_>>, all: bool, every: bool)
+    -> Result<(Build, BTreeMap<String, receipt::Offer>)>
+{
     let mut pending = BTreeMap::new();
     let mut users: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut ready = Vec::new();
     for (name, file) in &project.0 {
-        if file.imports.is_empty() { ready.push(name.clone()) }
-        pending.insert(name.as_str(), file.imports.len());
+        let mut local_deps = 0usize;
         for dep in &file.imports {
-            if !project.0.contains_key(dep) { return Err(invalid((name, "missing import", dep))) }
-            users.entry(dep).or_default().push(name);
+            if project.0.contains_key(dep) {
+                local_deps += 1;
+                users.entry(dep).or_default().push(name);
+            } else if base.is_none_or(|b| !b.build.modules.contains_key(dep)) {
+                return Err(invalid((name, "missing import", dep)))
+            }
         }
+        if local_deps == 0 { ready.push(name.clone()) }
+        pending.insert(name.as_str(), local_deps);
     }
     let mut result = Build::default();
     while !ready.is_empty() {
@@ -1536,9 +1640,9 @@ fn build_project(caches: Caches<'_>, project: &Project<'_>, all: bool, every: bo
         let first = result.batches.iter().flatten().find_map(|name| failed.iter().position(|(n, _)| n == name));
         return Err(failed.swap_remove(first.unwrap()).1)
     }
-    schedule::run(&mut result, project, &folders, receipts, all, every)?;
+    let offers = schedule::run(&mut result, project, base.map(|b| (&b.project, &b.build.modules, &b.offers)), &folders, receipts, all, every)?;
     result._folders = Some(folders);
-    Ok(result)
+    Ok((result, offers))
 }
 
 #[test]
