@@ -162,7 +162,7 @@ pub enum Checked {
 }
 impl Checked {
     /// How many slots it takes.
-    pub(crate) fn width(&self) -> usize {
+    pub fn width(&self) -> usize {
         match self {
             Checked::Term(_) => 1,
             Checked::Coind(b) => 2 + b.fields.len(),

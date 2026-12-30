@@ -71,6 +71,107 @@ enum Target<'a> {
 
 type Prereqs = (Vec<(String, bool)>, Vec<(String, bool)>, bool);
 pub(super) type SkipDepMods = (Vec<(String, u16)>, Vec<(u16, u16)>, Vec<String>);
+pub(super) type AgePairList<'a> = (Vec<(&'a str, &'a str)>, Vec<&'a str>);
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum RawArg {
+    None,
+    Var,
+    Nat,
+    Const(u32),
+    Other,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum RawHypDom {
+    Any,
+    Const(u32, RawArg),
+}
+
+pub(super) fn collect_arena_binder_doms(
+    arena: &k1_arena::Arena,
+    roots: &[k1_arena::ExprId],
+    visited: &mut [bool],
+    out: &mut Vec<RawHypDom>,
+) {
+    use k1_arena::{ExprId, Tag};
+    let head_and_first = |mut e: ExprId| -> (ExprId, Option<ExprId>) {
+        let mut first = None;
+        while let Some(n) = arena.view(e) {
+            if n.tag != Tag::App { break }
+            let mut kids = n.children();
+            e = kids.next().unwrap();
+            first = Some(kids.next().unwrap());
+        }
+        (e, first)
+    };
+    let mut record_dom = |mut dom: ExprId| {
+        loop {
+            while let Some(n) = arena.view(dom) {
+                if n.tag != Tag::Pi { break }
+                dom = n.children().nth(1).unwrap();
+            }
+            let (head, first_arg) = head_and_first(dom);
+            let Some(hn) = arena.view(head) else { return };
+            match hn.tag {
+                Tag::Lam => {
+                    dom = hn.children().nth(1).unwrap();
+                    continue
+                }
+                Tag::Const => {
+                    let cid = hn.operands[0];
+                    let arg = match first_arg {
+                        None => RawArg::None,
+                        Some(arg0) => {
+                            let (ah, af) = head_and_first(arg0);
+                            match arena.view(ah).map(|n| (n.tag, n.operands[0])) {
+                                Some((Tag::Var, _)) if af.is_none() => RawArg::Var,
+                                Some((Tag::Nat, _)) => RawArg::Nat,
+                                Some((Tag::Const, aid)) => RawArg::Const(aid),
+                                _ => RawArg::Other,
+                            }
+                        }
+                    };
+                    out.push(RawHypDom::Const(cid, arg));
+                    return
+                }
+                Tag::Var
+                | Tag::Sort
+                | Tag::Nat
+                | Tag::Unit
+                | Tag::Empty
+                | Tag::Id
+                | Tag::SEq
+                | Tag::SEmpty
+                | Tag::Squash
+                | Tag::Sigma => return,
+                _ => {
+                    out.push(RawHypDom::Any);
+                    return
+                }
+            }
+        }
+    };
+    let mut stack: Vec<ExprId> = roots.to_vec();
+    while let Some(e) = stack.pop() {
+        let idx = e.index();
+        if idx >= visited.len() || visited[idx] { continue }
+        visited[idx] = true;
+        let Some(n) = arena.view(e) else { continue };
+        if matches!(n.tag, Tag::Pi | Tag::Lam | Tag::Sigma) {
+            let mut kids = n.children();
+            let dom = kids.next().unwrap();
+            let cod = kids.next().unwrap();
+            record_dom(dom);
+            stack.push(dom);
+            stack.push(cod);
+        } else {
+            for child in n.children() {
+                stack.push(child);
+            }
+        }
+    }
+}
 
 fn head_and_args(mut e: &k::Expr) -> (&k::Expr, Vec<&k::Expr>) {
     let mut args = Vec::new();
@@ -80,11 +181,6 @@ fn head_and_args(mut e: &k::Expr) -> (&k::Expr, Vec<&k::Expr>) {
     }
     args.reverse();
     (e, args)
-}
-
-fn returns_sort(mut e: &k::Expr) -> bool {
-    while let k::Node::Pi(_, cod) = &**e { e = cod; }
-    matches!(&**e, k::Node::Sort(_))
 }
 
 fn analyze_instance_ty(
@@ -98,7 +194,7 @@ fn analyze_instance_ty(
         local > start && nominal::layout(block).is_some_and(|(_, width)| local < start + width)
     });
     let learned = seg.learned.get(&local);
-    let mut cur = &seg.declarations()[local].ty;
+    let Ok(mut cur) = seg.row_ty(local) else { return (Vec::new(), Vec::new(), true) };
     let mut binders: Vec<(&k::Expr, u32)> = Vec::new();
     while let k::Node::Pi(dom, cod) = &**cur {
         binders.push((dom, binders.len() as u32));
@@ -300,25 +396,46 @@ impl<'a> Imports<'a> {
         Ok(found)
     }
 
-    /// Whether a reducible definition `ty`/`body` (in uncompacted `self.slots` numbering)
+    /// Whether a reducible definition `ty`/`body` in `arena` (in uncompacted `self.slots` numbering)
     /// returns `Sort` and its body head could unfold to a class.
-    pub fn may_return_class(&self, ty: &k::Expr, mut body: &k::Expr) -> bool {
-        if !returns_sort(ty) { return false }
+    pub fn may_return_class_arena(
+        &self,
+        arena: &k1_arena::Arena,
+        mut ty: k1_arena::ExprId,
+        mut body: k1_arena::ExprId,
+    ) -> bool {
+        use k1_arena::Tag;
+        while let Some(n) = arena.view(ty) {
+            if n.tag != Tag::Pi { break }
+            ty = n.children().nth(1).unwrap();
+        }
+        if !arena.view(ty).is_some_and(|n| n.tag == Tag::Sort) { return false }
         loop {
-            while let k::Node::Lam(_, inner) | k::Node::Pi(_, inner) = &**body { body = inner; }
-            let (head, _) = head_and_args(body);
-            match &**head {
-                k::Node::Lam(_, inner) => { body = inner; continue }
-                k::Node::Sort(_)
-                | k::Node::Nat
-                | k::Node::Unit(_)
-                | k::Node::Empty(_)
-                | k::Node::Id(..)
-                | k::Node::SEq(..)
-                | k::Node::SEmpty(_)
-                | k::Node::Squash(_)
-                | k::Node::Sigma(..) => return false,
-                k::Node::Const(cid, _) => return match self.slots.get(*cid as usize) {
+            while let Some(n) = arena.view(body) {
+                if !matches!(n.tag, Tag::Lam | Tag::Pi) { break }
+                body = n.children().nth(1).unwrap();
+            }
+            let mut head = body;
+            while let Some(n) = arena.view(head) {
+                if n.tag != Tag::App { break }
+                head = n.children().next().unwrap();
+            }
+            let Some(hn) = arena.view(head) else { return true };
+            match hn.tag {
+                Tag::Lam => {
+                    body = hn.children().nth(1).unwrap();
+                    continue
+                }
+                Tag::Sort
+                | Tag::Nat
+                | Tag::Unit
+                | Tag::Empty
+                | Tag::Id
+                | Tag::SEq
+                | Tag::SEmpty
+                | Tag::Squash
+                | Tag::Sigma => return false,
+                Tag::Const => return match self.slots.get(hn.operands[0] as usize) {
                     Some(sym) => !self.nominal_types.contains(sym) || self.known_classes.contains(sym.name.as_str()),
                     None => true,
                 },
@@ -328,132 +445,150 @@ impl<'a> Imports<'a> {
     }
 
     /// Collect all class hypotheses that can enter `self.ctx` via binders (`Pi`/`Lam`/`Sigma`)
-    /// in the module's elaborated declarations and learned defaults, using uncompacted `self.slots`.
-    /// Entries are `"Class\0"` (`WildOnly`), `"Class\0Head"` (`Rigid`), `"Class\0*"` (`Any`),
-    /// `"@mod"` (reducible type alias in `mod`), or `"*"` (computed binder domain).
-    pub fn collect_local_hyps(
+    /// from local `arena` roots, pre-collected remote binder domains, and `learned` defaults,
+    /// using uncompacted `self.slots`.
+    pub fn collect_local_hyps_arena(
         &self,
-        decls: &[(k::Decl, Option<k::Decl>)],
+        arena: &k1_arena::Arena,
+        local_roots: &[k1_arena::ExprId],
+        remote_doms: &[RawHypDom],
         learned: &BTreeMap<usize, super::Learned>,
     ) -> Vec<String> {
-        let mut visited: HashSet<*const k::Node> = HashSet::default();
         let mut out: BTreeSet<String> = BTreeSet::new();
-        let mut record_dom = |mut dom: &k::Expr| {
-            loop {
-                while let k::Node::Pi(_, cod) = &**dom { dom = cod; }
-                let (head, args) = head_and_args(dom);
-                match &**head {
-                    k::Node::Lam(_, body) => { dom = body; continue }
-                    k::Node::Const(cid, _) => {
-                        let Some(sym) = self.slots.get(*cid as usize) else { return };
-                        if self.known_classes.contains(sym.name.as_str()) {
-                            let arg_tag = match args.first() {
-                                None => "*",
-                                Some(arg0) => {
-                                    let (ah, aargs) = head_and_args(arg0);
-                                    match &**ah {
-                                        k::Node::Var(_) if aargs.is_empty() => "",
-                                        k::Node::Nat => "Nat",
-                                        k::Node::Const(aid, _) => match self.slots.get(*aid as usize) {
-                                            Some(asym) if self.is_rigid_head(&asym.name) => asym.name.as_str(),
-                                            _ => "*",
-                                        },
-                                        _ => "*",
-                                    }
-                                }
-                            };
-                            out.insert(format!("{}\0{arg_tag}", sym.name));
-                        } else if self.reducible_type_aliases.contains(sym) {
-                            out.insert(format!("@{}", sym.module));
-                        }
-                        return
-                    }
-                    k::Node::Var(_)
-                    | k::Node::Sort(_)
-                    | k::Node::Nat
-                    | k::Node::Unit(_)
-                    | k::Node::Empty(_)
-                    | k::Node::Id(..)
-                    | k::Node::SEq(..)
-                    | k::Node::SEmpty(_)
-                    | k::Node::Squash(_)
-                    | k::Node::Sigma(..) => return,
-                    _ => {
-                        out.insert("*".to_owned());
-                        return
+        let mut doms = Vec::new();
+        if !local_roots.is_empty() {
+            let mut visited = vec![false; arena.nodes().len()];
+            collect_arena_binder_doms(arena, local_roots, &mut visited, &mut doms);
+        }
+        for dom in doms.iter().chain(remote_doms) {
+            match *dom {
+                RawHypDom::Any => { out.insert("*".to_owned()); }
+                RawHypDom::Const(cid, arg) => {
+                    let Some(sym) = self.slots.get(cid as usize) else { continue };
+                    if self.known_classes.contains(sym.name.as_str()) {
+                        let arg_tag = match arg {
+                            RawArg::None => "*",
+                            RawArg::Var => "",
+                            RawArg::Nat => "Nat",
+                            RawArg::Const(aid) => match self.slots.get(aid as usize) {
+                                Some(asym) if self.is_rigid_head(&asym.name) => asym.name.as_str(),
+                                _ => "*",
+                            },
+                            RawArg::Other => "*",
+                        };
+                        out.insert(format!("{}\0{arg_tag}", sym.name));
+                    } else if self.reducible_type_aliases.contains(sym) {
+                        out.insert(format!("@{}", sym.module));
                     }
                 }
-            }
-        };
-        let mut walk_expr = |root: &k::Expr| {
-            let mut stack = vec![root];
-            while let Some(e) = stack.pop() {
-                if !visited.insert(std::ptr::from_ref(&**e)) { continue }
-                match &**e {
-                    k::Node::Pi(dom, cod) | k::Node::Lam(dom, cod) | k::Node::Sigma(dom, cod) => {
-                        record_dom(dom);
-                        stack.push(dom);
-                        stack.push(cod);
-                    }
-                    k::Node::App(a, b)
-                    | k::Node::ElimEmpty(a, b)
-                    | k::Node::Refl(a, b)
-                    | k::Node::SRefl(a, b)
-                    | k::Node::ElimSEmpty(a, b)
-                    | k::Node::MkSquash(a, b) => {
-                        stack.push(a);
-                        stack.push(b);
-                    }
-                    k::Node::Pair(a, b, c)
-                    | k::Node::Id(a, b, c)
-                    | k::Node::J(a, b, c)
-                    | k::Node::SEq(a, b, c)
-                    | k::Node::ElimSquash(a, b, c) => {
-                        stack.push(a);
-                        stack.push(b);
-                        stack.push(c);
-                    }
-                    k::Node::ElimNat(a, b, c, d) => {
-                        stack.push(a);
-                        stack.push(b);
-                        stack.push(c);
-                        stack.push(d);
-                    }
-                    k::Node::Fst(a)
-                    | k::Node::Snd(a)
-                    | k::Node::Squash(a)
-                    | k::Node::UnsquashEmpty(a)
-                    | k::Node::Succ(a) => stack.push(a),
-                    k::Node::Var(_)
-                    | k::Node::Const(..)
-                    | k::Node::Sort(_)
-                    | k::Node::Unit(_)
-                    | k::Node::Triv(_)
-                    | k::Node::Empty(_)
-                    | k::Node::SEmpty(_)
-                    | k::Node::Nat
-                    | k::Node::Zero
-                    | k::Node::NatLit(_)
-                    | k::Node::NatBig(_) => {}
-                }
-            }
-        };
-        for (decl, block) in decls {
-            match decl {
-                k::Decl::Axiom { ty, .. } => walk_expr(ty),
-                k::Decl::Def { ty, body, .. } => {
-                    walk_expr(ty);
-                    walk_expr(body);
-                }
-                _ => {}
-            }
-            if let Some(b) = block {
-                let _ = nominal::visit_exprs(b, |e| walk_expr(e));
             }
         }
-        for l in learned.values() {
-            for (_, d) in &l.defaults {
-                if let super::LeftOut::Value(x) = d { walk_expr(x); }
+        if learned.values().any(|l| l.defaults.iter().any(|(_, d)| matches!(d, super::LeftOut::Value(_)))) {
+            let mut visited: HashSet<*const k::Node> = HashSet::default();
+            let mut record_dom = |mut dom: &k::Expr| {
+                loop {
+                    while let k::Node::Pi(_, cod) = &**dom { dom = cod; }
+                    let (head, args) = head_and_args(dom);
+                    match &**head {
+                        k::Node::Lam(_, body) => { dom = body; continue }
+                        k::Node::Const(cid, _) => {
+                            let Some(sym) = self.slots.get(*cid as usize) else { return };
+                            if self.known_classes.contains(sym.name.as_str()) {
+                                let arg_tag = match args.first() {
+                                    None => "*",
+                                    Some(arg0) => {
+                                        let (ah, aargs) = head_and_args(arg0);
+                                        match &**ah {
+                                            k::Node::Var(_) if aargs.is_empty() => "",
+                                            k::Node::Nat => "Nat",
+                                            k::Node::Const(aid, _) => match self.slots.get(*aid as usize) {
+                                                Some(asym) if self.is_rigid_head(&asym.name) => asym.name.as_str(),
+                                                _ => "*",
+                                            },
+                                            _ => "*",
+                                        }
+                                    }
+                                };
+                                out.insert(format!("{}\0{arg_tag}", sym.name));
+                            } else if self.reducible_type_aliases.contains(sym) {
+                                out.insert(format!("@{}", sym.module));
+                            }
+                            return
+                        }
+                        k::Node::Var(_)
+                        | k::Node::Sort(_)
+                        | k::Node::Nat
+                        | k::Node::Unit(_)
+                        | k::Node::Empty(_)
+                        | k::Node::Id(..)
+                        | k::Node::SEq(..)
+                        | k::Node::SEmpty(_)
+                        | k::Node::Squash(_)
+                        | k::Node::Sigma(..) => return,
+                        _ => {
+                            out.insert("*".to_owned());
+                            return
+                        }
+                    }
+                }
+            };
+            let mut walk_expr = |root: &k::Expr| {
+                let mut stack = vec![root];
+                while let Some(e) = stack.pop() {
+                    if !visited.insert(std::ptr::from_ref(&**e)) { continue }
+                    match &**e {
+                        k::Node::Pi(dom, cod) | k::Node::Lam(dom, cod) | k::Node::Sigma(dom, cod) => {
+                            record_dom(dom);
+                            stack.push(dom);
+                            stack.push(cod);
+                        }
+                        k::Node::App(a, b)
+                        | k::Node::ElimEmpty(a, b)
+                        | k::Node::Refl(a, b)
+                        | k::Node::SRefl(a, b)
+                        | k::Node::ElimSEmpty(a, b)
+                        | k::Node::MkSquash(a, b) => {
+                            stack.push(a);
+                            stack.push(b);
+                        }
+                        k::Node::Pair(a, b, c)
+                        | k::Node::Id(a, b, c)
+                        | k::Node::J(a, b, c)
+                        | k::Node::SEq(a, b, c)
+                        | k::Node::ElimSquash(a, b, c) => {
+                            stack.push(a);
+                            stack.push(b);
+                            stack.push(c);
+                        }
+                        k::Node::ElimNat(a, b, c, d) => {
+                            stack.push(a);
+                            stack.push(b);
+                            stack.push(c);
+                            stack.push(d);
+                        }
+                        k::Node::Fst(a)
+                        | k::Node::Snd(a)
+                        | k::Node::Squash(a)
+                        | k::Node::UnsquashEmpty(a)
+                        | k::Node::Succ(a) => stack.push(a),
+                        k::Node::Var(_)
+                        | k::Node::Const(..)
+                        | k::Node::Sort(_)
+                        | k::Node::Unit(_)
+                        | k::Node::Triv(_)
+                        | k::Node::Empty(_)
+                        | k::Node::SEmpty(_)
+                        | k::Node::Nat
+                        | k::Node::Zero
+                        | k::Node::NatLit(_)
+                        | k::Node::NatBig(_) => {}
+                    }
+                }
+            };
+            for l in learned.values() {
+                for (_, d) in &l.defaults {
+                    if let super::LeftOut::Value(x) = d { walk_expr(x); }
+                }
             }
         }
         out.into_iter().collect()
@@ -870,23 +1005,17 @@ impl<'a> Imports<'a> {
         (pairs.into_iter().collect(), brings_dst.into_iter().collect())
     }
 
-    /// Compact age-pair and `brings` metadata for receipt-level skipping:
-    /// returns `(age_mods, age_pairs, brings_dst)` where `age_mods` holds `(module, dep_count)`
-    /// and `age_pairs` indexes into `age_mods`.
-    pub fn skip_dep_mods(
+    /// Compact age-pair and `brings` metadata for receipt-level skipping from
+    /// precomputed `(age_pairs, brings_dst)` for `reads` (and optional `test_reads`).
+    pub fn skip_dep_mods_from(
         &self,
-        reads: &RegistryReads,
-        test_reads: Option<&RegistryReads>,
-        loaded: &[u32],
-        local_hyps: Option<&[String]>,
+        reads_pairs: Vec<(&'a str, &'a str)>,
+        reads_brings: Vec<&'a str>,
+        test_pairs: Option<AgePairList<'a>>,
     ) -> SkipDepMods {
-        let (mut pair_set, mut brings_set): (BTreeSet<(&'a str, &'a str)>, BTreeSet<&'a str>) = {
-            let (p, b) = self.age_pairs_and_brings(reads, loaded, local_hyps);
-            (p.into_iter().collect(), b.into_iter().collect())
-        };
-        if let Some(tr) = test_reads && (!tr.classes.is_empty() || !tr.tables.is_empty()) {
-            // Test proofs are not emitted into the segment, so use conservative `None` for `test_reads`.
-            let (p, b) = self.age_pairs_and_brings(tr, loaded, None);
+        let (mut pair_set, mut brings_set): (BTreeSet<(&'a str, &'a str)>, BTreeSet<&'a str>) =
+            (reads_pairs.into_iter().collect(), reads_brings.into_iter().collect());
+        if let Some((p, b)) = test_pairs {
             pair_set.extend(p);
             brings_set.extend(b);
         }
@@ -913,19 +1042,18 @@ impl<'a> Imports<'a> {
         (age_mods, age_pairs, brings_dst)
     }
 
-    /// Stamp registry reads together with the exact relative age bit for each competing
-    /// instance/notation module pair and the `names.brings(src, dst)` reachability matrix
+    /// Stamp registry reads together with precomputed `(age_pairs, brings_dst)`
     /// for loaded modules and searched classes.
-    pub fn stamp_with_brings(
+    pub fn stamp_with_pairs(
         &self,
         reads: &RegistryReads,
         loaded: &[u32],
-        local_hyps: Option<&[String]>,
+        age_pairs: &[(&'a str, &'a str)],
+        brings_dst: &[&'a str],
     ) -> Vec<u8> {
         let mut bytes = self.stamp(reads);
-        let (age_pairs, brings_dst) = self.age_pairs_and_brings(reads, loaded, local_hyps);
         bytes.extend((age_pairs.len() as u32).to_le_bytes());
-        for &(a, b) in &age_pairs {
+        for &(a, b) in age_pairs {
             field(&mut bytes, a.as_bytes());
             field(&mut bytes, b.as_bytes());
             bytes.push((self.age_key(a) < self.age_key(b)).into());
@@ -962,6 +1090,20 @@ impl<'a> Imports<'a> {
             }
         }
         bytes
+    }
+
+    /// Stamp registry reads together with the exact relative age bit for each competing
+    /// instance/notation module pair and the `names.brings(src, dst)` reachability matrix,
+    /// returning the stamped bytes alongside `(age_pairs, brings_dst)` for reuse.
+    pub fn stamp_with_brings(
+        &self,
+        reads: &RegistryReads,
+        loaded: &[u32],
+        local_hyps: Option<&[String]>,
+    ) -> (Vec<u8>, Vec<(&'a str, &'a str)>, Vec<&'a str>) {
+        let (age_pairs, brings_dst) = self.age_pairs_and_brings(reads, loaded, local_hyps);
+        let bytes = self.stamp_with_pairs(reads, loaded, &age_pairs, &brings_dst);
+        (bytes, age_pairs, brings_dst)
     }
 }
 

@@ -12,11 +12,18 @@ mod convert;
 mod replay;
 #[path = "wire.rs"]
 mod wire;
+#[path = "wire_v2.rs"]
+mod wire_v2;
 pub use replay::{Doubting, check_decls_doubting, replay, replay_doubting, replay_with_interning};
+pub use wire_v2::{WireDecl, WireV2Encoder, parse_axiom_wire_arity, remap_wire_v2_slots};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
 pub struct ExprId(u32);
+impl ExprId {
+    #[inline]
+    pub fn index(self) -> usize { self.0 as usize }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
 pub struct LevelId(u32);

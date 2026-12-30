@@ -89,10 +89,16 @@ impl<'a> Seen<'a> {
     }
 
     /// Write down what a module loaded and asked for. All that an answer can be was
-    /// loaded, so its place among those says which one it is.
-    pub fn note(&self, header: &mut Vec<u8>, loaded: &[u32], asked: &BTreeSet<Arc<str>>) {
+    /// loaded, so its place among those says which one it is. Returns `true` iff
+    /// the written record is guaranteed to verify cleanly under [`Self::again`].
+    pub fn note(&self, header: &mut Vec<u8>, loaded: &[u32], asked: &BTreeSet<Arc<str>>) -> bool {
+        let mut ok = loaded.is_sorted_by(|a, b| a < b);
         header.extend((loaded.len() as u32).to_le_bytes());
-        for &slot in loaded { header.extend(self.contents.names[slot as usize].code().to_le_bytes()) }
+        for &slot in loaded {
+            let sym = self.contents.names[slot as usize];
+            if ok && Symbol::by_code(sym.code()) != Some(sym) { ok = false; }
+            header.extend(sym.code().to_le_bytes());
+        }
         header.extend(self.loaded(loaded));
         header.extend((asked.len() as u32).to_le_bytes());
         for name in asked {
@@ -100,8 +106,15 @@ impl<'a> Seen<'a> {
             let answer = self.answer(name);
             header.extend((answer.len() as u32).to_le_bytes());
             // One that isn't there would never be the same again, and so the module is checked again.
-            for slot in answer { header.extend(loaded.binary_search(&slot).map_or(u32::MAX, |i| i as u32).to_le_bytes()) }
+            for slot in answer {
+                let idx = match loaded.binary_search(&slot) {
+                    Ok(i) => i as u32,
+                    Err(_) => { ok = false; u32::MAX }
+                };
+                header.extend(idx.to_le_bytes());
+            }
         }
+        ok
     }
 
     /// The slots that these declarations have now, if everything that was

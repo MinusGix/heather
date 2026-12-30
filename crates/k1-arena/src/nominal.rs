@@ -173,6 +173,13 @@ impl Arena {
             .map(|e| e.ty)
             .ok_or(Error::Unknown(id))
     }
+    /// The committed universe parameter count of declaration `id`.
+    pub fn decl_params(&self, id: u32) -> Result<u16> {
+        self.prefix
+            .get(id as usize)
+            .map(|e| e.params)
+            .ok_or(Error::Unknown(id))
+    }
 }
 
 impl Checker<'_> {

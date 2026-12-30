@@ -398,8 +398,9 @@ impl<'a> Index<'a> {
         }
         let mut touched: BTreeSet<_> = std::mem::take(&mut first.touched).into_iter().collect();
         for (other, mine) in others.into_iter().zip(1..).filter(|_| agreed) {
+            let mut enc = k1_arena::WireV2Encoder::new();
             for ((rows, owner), all) in other.value.roots.into_iter().zip(&owners).zip(&mut first.value.roots) {
-                if *owner == mine { *all = rows }
+                if *owner == mine { *all = encode_remote_root(&other.module, &mut enc, rows)?; }
             }
             for ((said, owner), all) in other.value.warnings.into_iter().zip(&owners).zip(&mut first.value.warnings) {
                 if *owner == mine { *all = said }
@@ -713,13 +714,13 @@ struct Kept {
     /// Those that this module has already passed `Contents::check` for.
     compared: Vec<bool>,
     /// The declarations that are there: their names and text, and what came out.
-    begun: Vec<(Text, Output)>,
+    begun: Vec<(Text, RootRows)>,
 }
 
 impl Kept {
     /// Verify any import slots in `module` not already in `before`, and record
     /// every slot now present in `module` as compared.
-    fn checked(index: &Index<'_>, start: Start, module: Module, slots: Vec<bool>, before: &[bool], begun: Vec<(Text, Output)>) -> Result<Self> {
+    fn checked(index: &Index<'_>, start: Start, module: Module, slots: Vec<bool>, before: &[bool], begun: Vec<(Text, RootRows)>) -> Result<Self> {
         Contents::new(index.deps, index.slots).check(&module, before)?;
         let compared = {
             let arena = module.arena();
@@ -810,7 +811,7 @@ impl Statements<'_> {
         let run = |_, m: &mut Module, load: &mut dyn Load| {
             let mut ast = unit.ast();
             let roots = std::mem::take(&mut ast.roots);
-            let mut rows = seg.declarations().iter().peekable();
+            let mut rows = seg.declarations().iter().enumerate().peekable();
             let mut found = vec![];
             for part in &parts {
                 for i in part.roots.clone() {
@@ -818,26 +819,28 @@ impl Statements<'_> {
                     ast.roots.push(roots[i]);
                     let width = unit.widths[i];
                     let mut installs = false;
-                    if width != 0 { while rows.next_if(|sig| sig.name.starts_with('#')).is_some() { installs = true; } }
+                    if width != 0 { while rows.next_if(|(_, sig)| sig.name.starts_with('#')).is_some() { installs = true; } }
                     // Proofs take most of the time and don't matter here,
                     // unless the arithmetic of later statements comes from them.
                     let mut sig = None;
                     let mut seen = 0;
                     while seen < width {
                         let next_sig = rows.next();
-                        if next_sig.is_some_and(|s| !is_lifted(&s.name)) {
+                        if next_sig.is_some_and(|(_, s)| !is_lifted(&s.name)) {
                             seen += 1;
                             sig = next_sig;
                         }
                     }
-                    if width == 1 && !installs && let Some(sig) = sig { state_checked(&mut ast, 0, sig); }
+                    if width == 1 && !installs && let Some((row_idx, sig)) = sig {
+                        state_checked(&mut ast, 0, sig, seg.row_ty(row_idx)?);
+                    }
                     let stated = width == 1 && states(&ast, roots[i]);
                     attempt(m, load, |m| elaborate(m, &mut ast))?;
                     ast.roots.clear();
                     if !stated { continue }
                     let id = m.len() as u32 - 1;
                     let back = attempt(m, load, |m| m.read_back(id, &leaf(&ast, roots[i]).0).map_err(rejected))?;
-                    found.push((sig.unwrap().name.clone(), back));
+                    found.push((sig.unwrap().1.name.clone(), back));
                 }
             }
             Ok(found)
@@ -886,7 +889,8 @@ impl Client<'_> {
 
     fn elaborated(&self, unit: &Unit<'_>, out: Compiled, module: Module) -> Result<Elaborated<'_>> {
         let (rows, names) = storage::expand(unit, &out.layout, &self.name, self.index.slots)?;
-        Ok(Elaborated { output: out.output, module, client: self, rows, names, contents: OnceCell::new() })
+        let output = export_roots(&module, &out.roots)?;
+        Ok(Elaborated { output, module, client: self, rows, names, contents: OnceCell::new() })
     }
 
     fn unit<'s>(&self, source: &'s str) -> Result<Unit<'s>> {
@@ -1178,10 +1182,12 @@ mod tests {
             let first = refused(&one);
             assert!(first.contains("swap(color5)"), "{first}");
             for source in [&good, &again, &uses] {
-                let alone = find(&one, source)?.0;
+                let (alone, alone_m) = find(&one, source)?;
+                let alone_out = export_roots(&alone_m, &alone.roots)?;
                 for _ in 0..20 {
-                    let found = find(&many, source)?.0;
-                    assert_eq!((&found.output, &found.layout, &found.delta), (&alone.output, &alone.layout, &alone.delta));
+                    let (found, found_m) = find(&many, source)?;
+                    let found_out = export_roots(&found_m, &found.roots)?;
+                    assert_eq!((&found_out, &found.layout, &found.delta), (&alone_out, &alone.layout, &alone.delta));
                     assert_eq!((&found.reads, &found.touched), (&alone.reads, &alone.touched));
                     assert_eq!(found.restarts, 0, "the walkers found different statements");
                     let found = refused(&many);
@@ -1216,7 +1222,7 @@ mod tests {
             "fn a → Nat { three }",
         ].map(|q| format!("import base; {q}"));
         let build = open(&dir, &[("base", base), ("client", "import base;")]).unwrap();
-        let ask = |client: &Client<'_>, q: &str| client.compile(&client.unit(q).unwrap()).map(|(found, _)| (found.output, found.layout)).map_err(|e| e.to_string());
+        let ask = |client: &Client<'_>, q: &str| client.compile(&client.unit(q).unwrap()).and_then(|(found, m)| Ok((export_roots(&m, &found.roots)?, found.layout))).map_err(|e| e.to_string());
         let alone = questions.each_ref().map(|q| build.with_client("client", |client| Ok(ask(client, q))).unwrap());
         assert_eq!(alone.each_ref().map(|found| found.is_ok()), [true, true, true, false, true, true, false, true]);
         for order in [[0, 1, 2, 3, 4, 5, 6, 7], [7, 6, 5, 4, 3, 2, 1, 0], [3, 6, 1, 5, 0, 4, 2, 7]] {
@@ -1247,7 +1253,7 @@ mod tests {
         let two = "import base; inst fn named_two() → Named<Color> { Named { name: λ _ => 2 } }";
         let imports = "import base; import one; import two;";
         let build = open(&dir, &[("base", base), ("one", one), ("two", two), ("client", imports)]).unwrap();
-        let ask = |client: &Client<'_>, q: &str| client.compile(&client.unit(&format!("{imports} {q}")).unwrap()).map(|(found, _)| found.output).map_err(|e| e.to_string());
+        let ask = |client: &Client<'_>, q: &str| client.compile(&client.unit(&format!("{imports} {q}")).unwrap()).and_then(|(found, m)| export_roots(&m, &found.roots)).map_err(|e| e.to_string());
         let used = "fn a → Nat { Red.name() }";
         let alone = build.with_client("client", |client| Ok(ask(client, used))).unwrap().unwrap_err();
         assert!(alone.contains("named_one") && alone.contains("named_two"), "{alone}");

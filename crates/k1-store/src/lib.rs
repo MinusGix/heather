@@ -1,12 +1,13 @@
-//! K1DB v1. All integers little endian. Header: magic, u32 version, count,
+//! K1DB v2. All integers little endian. Header: magic, u32 version, count,
 //! file length, u64 directory checksum. Dense zero-based IDs index rows of
 //! three absolute u32 offsets (interface, body, end), u16 kind and flags,
-//! then two u64 FNV-1a content hashes (interface, body). Payloads are packed
+//! then two u64 content hashes (interface, body). Payloads are packed
 //! in ID order. Checksums detect corruption, never establish trust.
 #![forbid(unsafe_code)]
 
 const HEADER: usize = 24;
 const ROW: usize = 32;
+const VERSION: u32 = 2;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -23,10 +24,67 @@ pub struct Decl<'a> {
     pub body: &'a [u8],
 }
 
+pub fn checksum(bytes: &[u8]) -> u64 {
+    hash(bytes)
+}
+
 fn hash(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf29ce484222325, |h, &b| {
-        (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
-    })
+    const P1: u64 = 0x9e37_79b1_85eb_ca87;
+    const P2: u64 = 0xc2b2_ae3d_27d4_eb4f;
+    const P3: u64 = 0x1656_67b1_9e37_79f9;
+    const P4: u64 = 0x85eb_ca77_c2b2_ae63;
+    const P5: u64 = 0x27d4_eb2f_1656_67c5;
+    #[inline(always)]
+    fn round(acc: u64, lane: u64) -> u64 {
+        acc.wrapping_add(lane.wrapping_mul(P2))
+            .rotate_left(31)
+            .wrapping_mul(P1)
+    }
+    #[inline(always)]
+    fn read_u64(b: &[u8]) -> u64 {
+        u64::from_le_bytes(b.try_into().unwrap())
+    }
+    let (chunks, mut rest) = bytes.as_chunks::<32>();
+    let mut h = if !chunks.is_empty() {
+        let mut v1 = P1.wrapping_add(P2);
+        let mut v2 = P2;
+        let mut v3 = 0u64;
+        let mut v4 = 0u64.wrapping_sub(P1);
+        for c in chunks {
+            v1 = round(v1, read_u64(&c[0..8]));
+            v2 = round(v2, read_u64(&c[8..16]));
+            v3 = round(v3, read_u64(&c[16..24]));
+            v4 = round(v4, read_u64(&c[24..32]));
+        }
+        let mut acc = v1
+            .rotate_left(1)
+            .wrapping_add(v2.rotate_left(7))
+            .wrapping_add(v3.rotate_left(12))
+            .wrapping_add(v4.rotate_left(18));
+        for v in [v1, v2, v3, v4] {
+            acc ^= round(0, v);
+            acc = acc.wrapping_mul(P1).wrapping_add(P4);
+        }
+        acc
+    } else {
+        P5
+    };
+    h = h.wrapping_add(bytes.len() as u64);
+    while rest.len() >= 8 {
+        let (w, tail) = rest.split_at(8);
+        h ^= round(0, read_u64(w));
+        h = h.rotate_left(27).wrapping_mul(P1).wrapping_add(P4);
+        rest = tail;
+    }
+    for &b in rest {
+        h ^= u64::from(b).wrapping_mul(P5);
+        h = h.rotate_left(11).wrapping_mul(P1);
+    }
+    h ^= h >> 33;
+    h = h.wrapping_mul(P2);
+    h ^= h >> 29;
+    h = h.wrapping_mul(P3);
+    h ^ (h >> 32)
 }
 
 fn directory_end(count: usize) -> Option<usize> {
@@ -52,7 +110,7 @@ pub fn encode_with_refs(decls: &[Decl<'_>]) -> Result<(Vec<u8>, Vec<Option<BodyR
     let mut out = Vec::new();
     out.try_reserve_exact(len).map_err(|_| Error::TooLarge)?;
     out.extend(b"K1DB");
-    out.extend(1u32.to_le_bytes());
+    out.extend(VERSION.to_le_bytes());
     out.extend((decls.len() as u32).to_le_bytes());
     out.extend(size.to_le_bytes());
     out.resize(HEADER, 0);
@@ -103,7 +161,7 @@ pub struct Segment<'a> {
 impl<'a> Segment<'a> {
     /// Validate all ranges and directory metadata without touching payloads.
     pub fn open(bytes: &'a [u8]) -> Result<Self, Error> {
-        if bytes.len() < HEADER || &bytes[..4] != b"K1DB" || offset(bytes, 4) != 1 {
+        if bytes.len() < HEADER || &bytes[..4] != b"K1DB" || offset(bytes, 4) != VERSION as usize {
             return Err(Error::Header);
         }
         let mut next = directory_end(offset(bytes, 8)).ok_or(Error::Bounds)?;

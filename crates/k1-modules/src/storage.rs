@@ -7,6 +7,7 @@ use std::{fs::File, io::{Cursor, Read, Seek, Write}, path::PathBuf,
 struct Body {
     location: Option<store::BodyRef>,
     signature: std::ops::Range<usize>,
+    ty: OnceLock<Expr>,
     decoded: OnceLock<Decl>,
     // For importers: the checked wire bytes, and the constants that occur in
     // the declaration without its body, and in the body.
@@ -156,6 +157,18 @@ impl Segment {
         Ok(Some(b.decoded.get_or_init(|| decl)))
     }
 
+    /// The committed type of local declaration `i`, decoded lazily from the
+    /// packed wire signature buffer.
+    pub fn row_ty(&self, i: usize) -> Result<&Expr> {
+        let b = self.bodies.get(i).ok_or_else(|| invalid(("not local", i)))?;
+        if let Some(ty) = b.ty.get() { return Ok(ty) }
+        let ds = wire::decode(&self.signatures[b.signature.clone()]).map_err(invalid)?;
+        let Some(Decl::Axiom { ty, .. }) = ds.into_iter().next() else {
+            return Err(invalid("signature"))
+        };
+        Ok(b.ty.get_or_init(|| ty))
+    }
+
     /// The signature of a flat row, as wire bytes.
     pub(super) fn signature_bytes(&self, i: usize) -> &[u8] { &self.signatures[self.bodies[i].signature.clone()] }
 
@@ -206,9 +219,10 @@ impl Segment {
         let names = self.numbers.get_or_init(|| names_hash(&self.slots));
         if Some(value_hash(bytes, names)) != sig.unfolding.or(sig.proof) { return Err(invalid("body signature")) }
         let decl = decode_one(bytes)?;
+        let expected_ty = self.row_ty(i)?;
         match &decl {
             Decl::Def { univ_params, ty, reducible, .. }
-                if *univ_params == sig.univ_params && *ty == sig.ty && *reducible == sig.reducible() => {}
+                if *univ_params == sig.univ_params && *ty == *expected_ty && *reducible == sig.reducible() => {}
             _ => return Err(invalid("body signature")),
         }
         Ok(decl)
@@ -396,7 +410,7 @@ fn too_deep(unit: &Unit<'_>, rows: &[Row], i: usize) -> std::io::Error {
 
 const CLASS_ALIAS_FLAG: u16 = 4;
 
-/// Encoded row bytes alongside already-decoded metadata for in-memory Segment construction.
+/// Encoded row bytes alongside metadata for in-memory Segment construction.
 #[derive(Debug)]
 struct EncodedPart {
     kind: u16,
@@ -404,20 +418,87 @@ struct EncodedPart {
     sig_offset: usize,
     stored: Vec<u8>,
     univ_params: u16,
-    ty: Expr,
     value: Hash,
     block: Option<Decl>,
     may_be_class_alias: bool,
 }
 
-/// All rows after the header.
-#[cfg(test)]
-fn encode(decls: Output, names: &Hash, rows: &[Row], contents: &[Hash], unit: &Unit<'_>) -> Result<Vec<EncodedPart>> {
-    encode_with_slot(&decls, names, rows, contents, unit, None, &mut Ok)
+fn push_field_roots(fields: &[k1_arena::check::FieldDecl], out: &mut Vec<k1_arena::ExprId>) {
+    for f in fields {
+        match f {
+            k1_arena::check::FieldDecl::Plain(t) => out.push(*t),
+            k1_arena::check::FieldDecl::Rec { tele, indices, .. } => {
+                out.extend_from_slice(tele);
+                out.extend_from_slice(indices);
+            }
+        }
+    }
 }
 
-fn encode_with_slot(
-    decls: &Output,
+fn collect_local_hyps_roots(
+    module: &Module,
+    roots: &[RootRows],
+) -> Result<(Vec<k1_arena::ExprId>, Vec<registry_cache::RawHypDom>)> {
+    let arena = module.arena();
+    let mut local_roots = Vec::new();
+    let mut remote_doms = Vec::new();
+    for root in roots {
+        match root {
+            RootRows::Local { start, batch } => {
+                let mut id = *start as u32;
+                for item in batch {
+                    match item {
+                        heather_elab_v2_arena::Checked::Term(t) => {
+                            match t.decl {
+                                k1_arena::check::Decl::Axiom(ty) => local_roots.push(ty),
+                                k1_arena::check::Decl::Def(ty, body)
+                                | k1_arena::check::Decl::Theorem(ty, body) => {
+                                    local_roots.push(ty);
+                                    local_roots.push(body);
+                                }
+                            }
+                            id += 1;
+                        }
+                        heather_elab_v2_arena::Checked::Block(b) => {
+                            let width = item.width();
+                            for k in 0..width {
+                                local_roots.push(arena.decl_type(id + k as u32).map_err(invalid)?);
+                            }
+                            local_roots.extend_from_slice(&b.params);
+                            for m in &b.members {
+                                local_roots.extend_from_slice(&m.indices);
+                                for c in &m.ctors {
+                                    push_field_roots(&c.fields, &mut local_roots);
+                                    local_roots.extend_from_slice(&c.result_indices);
+                                }
+                            }
+                            id += width as u32;
+                        }
+                        heather_elab_v2_arena::Checked::Coind(b) => {
+                            let width = item.width();
+                            for k in 0..width {
+                                local_roots.push(arena.decl_type(id + k as u32).map_err(invalid)?);
+                            }
+                            local_roots.extend_from_slice(&b.params);
+                            local_roots.extend_from_slice(&b.indices);
+                            push_field_roots(&b.fields, &mut local_roots);
+                            id += width as u32;
+                        }
+                    }
+                }
+            }
+            RootRows::Remote { binder_doms, .. } => {
+                remote_doms.extend_from_slice(binder_doms);
+            }
+        }
+    }
+    Ok((local_roots, remote_doms))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_from_arena(
+    module: &Module,
+    roots: &[RootRows],
     names: &Hash,
     rows: &[Row],
     contents: &[Hash],
@@ -425,67 +506,251 @@ fn encode_with_slot(
     imports: Option<&registry_cache::Imports>,
     place: &mut impl FnMut(u32) -> k::Result<u32>,
 ) -> Result<Vec<EncodedPart>> {
-    if decls.len() != rows.len() || contents.len() != rows.len() { return Err(invalid("declaration count")) }
-    let mut parts = Vec::with_capacity(decls.len());
-    let mut memo = HashMap::default();
+    let total: usize = roots.iter().map(RootRows::len).sum();
+    if total != rows.len() || contents.len() != rows.len() { return Err(invalid("declaration count")) }
+    let arena = module.arena();
+    let mut enc = k1_arena::WireV2Encoder::new();
+    let mut parts = Vec::with_capacity(rows.len());
     let mut block_end = 0usize;
-    for (i, (((d, block), (_, tag, facts)), content)) in decls.iter().zip(rows).zip(contents).enumerate() {
-        if (i < block_end) != (*tag == nominal::GENERATED) {
-            return Err(invalid("declaration kind"))
-        }
-        match (d, block, *tag) {
-            (Decl::Def { .. }, None, 1 | 2 | MODULE_OPAQUE) => {}
-            (Decl::Axiom { .. }, None, 0 | nominal::GENERATED) => {}
-            (Decl::Axiom { .. }, Some(b @ Decl::IndBlock(_)), nominal::IND)
-            | (Decl::Axiom { .. }, Some(b @ Decl::CoInd(_)), nominal::COIND) => {
-                let (kind, width) = nominal::layout(b).ok_or_else(|| invalid("block"))?;
-                if kind != *tag || width == 0 || width > rows.len() - i {
-                    return Err(invalid("block layout"))
+    let mut i = 0usize;
+    for root in roots {
+        match root {
+            RootRows::Local { start, batch } => {
+                let mut id = *start as u32;
+                for item in batch {
+                    match item {
+                        heather_elab_v2_arena::Checked::Term(t) => {
+                            let (_, tag, facts) = &rows[i];
+                            let content = &contents[i];
+                            if (i < block_end) != (*tag == nominal::GENERATED) {
+                                return Err(invalid("declaration kind"))
+                            }
+                            let univ_params = arena.decl_params(id).map_err(invalid)?;
+                            match t.decl {
+                                k1_arena::check::Decl::Def(ty, body)
+                                | k1_arena::check::Decl::Theorem(ty, body) => {
+                                    if !matches!(*tag, 1 | 2 | MODULE_OPAQUE) {
+                                        return Err(invalid("declaration kind"))
+                                    }
+                                    let is_def = matches!(t.decl, k1_arena::check::Decl::Def(..));
+                                    let reducible = is_def && *tag != MODULE_OPAQUE;
+                                    let may_be_class_alias = *tag == 1
+                                        && imports.is_some_and(|imp| imp.may_return_class_arena(&arena, ty, body));
+                                    let stored = enc.encode(
+                                        &arena,
+                                        &[k1_arena::WireDecl::Def { univ_params, ty, body, reducible }],
+                                        true,
+                                        place,
+                                    ).map_err(|e| match e {
+                                        k::Error::Wire | k::Error::Depth => too_deep(unit, rows, i),
+                                        e => invalid(e),
+                                    })?;
+                                    let value = value_hash(&stored, names);
+                                    let mut interface = Vec::with_capacity(128);
+                                    interface.extend(facts);
+                                    interface.extend(content);
+                                    interface.extend(value);
+                                    let sig_offset = interface.len();
+                                    enc.encode_into(
+                                        &arena,
+                                        &[k1_arena::WireDecl::Axiom { univ_params, ty }],
+                                        true,
+                                        place,
+                                        &mut interface,
+                                    ).map_err(|e| match e {
+                                        k::Error::Wire | k::Error::Depth => too_deep(unit, rows, i),
+                                        e => invalid(e),
+                                    })?;
+                                    parts.push(EncodedPart {
+                                        kind: u16::from(*tag), interface, sig_offset, stored,
+                                        univ_params, value, block: None, may_be_class_alias,
+                                    });
+                                }
+                                k1_arena::check::Decl::Axiom(ty) => {
+                                    if !matches!(*tag, 0 | nominal::GENERATED) {
+                                        return Err(invalid("declaration kind"))
+                                    }
+                                    let mut interface = Vec::with_capacity(128);
+                                    interface.extend(facts);
+                                    interface.extend(content);
+                                    let sig_offset = interface.len();
+                                    enc.encode_into(
+                                        &arena,
+                                        &[k1_arena::WireDecl::Axiom { univ_params, ty }],
+                                        true,
+                                        place,
+                                        &mut interface,
+                                    ).map_err(|e| match e {
+                                        k::Error::Wire | k::Error::Depth => too_deep(unit, rows, i),
+                                        e => invalid(e),
+                                    })?;
+                                    parts.push(EncodedPart {
+                                        kind: u16::from(*tag), interface, sig_offset, stored: Vec::new(),
+                                        univ_params, value: [0; 32], block: None, may_be_class_alias: false,
+                                    });
+                                }
+                            }
+                            id += 1;
+                            i += 1;
+                        }
+                        heather_elab_v2_arena::Checked::Block(b) => {
+                            let width = item.width();
+                            let (_, head_tag, _) = &rows[i];
+                            if (i < block_end) != (*head_tag == nominal::GENERATED) {
+                                return Err(invalid("declaration kind"))
+                            }
+                            if *head_tag != nominal::IND || width == 0 || width > rows.len() - i {
+                                return Err(invalid("block layout"))
+                            }
+                            block_end = i + width;
+                            for k in 0..width {
+                                let r = i + k;
+                                let did = id + k as u32;
+                                let (_, tag, facts) = &rows[r];
+                                let content = &contents[r];
+                                if k > 0 && *tag != nominal::GENERATED {
+                                    return Err(invalid("declaration kind"))
+                                }
+                                let univ_params = arena.decl_params(did).map_err(invalid)?;
+                                let ty = arena.decl_type(did).map_err(invalid)?;
+                                let mut interface = Vec::with_capacity(128);
+                                interface.extend(facts);
+                                interface.extend(content);
+                                let sig_offset = interface.len();
+                                let block = if k == 0 {
+                                    enc.encode_into(
+                                        &arena,
+                                        &[k1_arena::WireDecl::Axiom { univ_params, ty }, k1_arena::WireDecl::Ind(b)],
+                                        true,
+                                        place,
+                                        &mut interface,
+                                    ).map_err(|e| match e {
+                                        k::Error::Wire | k::Error::Depth => too_deep(unit, rows, r),
+                                        e => invalid(e),
+                                    })?;
+                                    let mut ds = wire::decode(&interface[sig_offset..]).map_err(invalid)?;
+                                    if ds.len() != 2 { return Err(invalid("block")) }
+                                    Some(ds.pop().unwrap())
+                                } else {
+                                    enc.encode_into(
+                                        &arena,
+                                        &[k1_arena::WireDecl::Axiom { univ_params, ty }],
+                                        true,
+                                        place,
+                                        &mut interface,
+                                    ).map_err(|e| match e {
+                                        k::Error::Wire | k::Error::Depth => too_deep(unit, rows, r),
+                                        e => invalid(e),
+                                    })?;
+                                    None
+                                };
+                                parts.push(EncodedPart {
+                                    kind: u16::from(*tag), interface, sig_offset, stored: Vec::new(),
+                                    univ_params, value: [0; 32], block, may_be_class_alias: false,
+                                });
+                            }
+                            id += width as u32;
+                            i += width;
+                        }
+                        heather_elab_v2_arena::Checked::Coind(b) => {
+                            let width = item.width();
+                            let (_, head_tag, _) = &rows[i];
+                            if (i < block_end) != (*head_tag == nominal::GENERATED) {
+                                return Err(invalid("declaration kind"))
+                            }
+                            if *head_tag != nominal::COIND || width == 0 || width > rows.len() - i {
+                                return Err(invalid("block layout"))
+                            }
+                            block_end = i + width;
+                            for k in 0..width {
+                                let r = i + k;
+                                let did = id + k as u32;
+                                let (_, tag, facts) = &rows[r];
+                                let content = &contents[r];
+                                if k > 0 && *tag != nominal::GENERATED {
+                                    return Err(invalid("declaration kind"))
+                                }
+                                let univ_params = arena.decl_params(did).map_err(invalid)?;
+                                let ty = arena.decl_type(did).map_err(invalid)?;
+                                let mut interface = Vec::with_capacity(128);
+                                interface.extend(facts);
+                                interface.extend(content);
+                                let sig_offset = interface.len();
+                                let block = if k == 0 {
+                                    enc.encode_into(
+                                        &arena,
+                                        &[k1_arena::WireDecl::Axiom { univ_params, ty }, k1_arena::WireDecl::CoInd(b)],
+                                        true,
+                                        place,
+                                        &mut interface,
+                                    ).map_err(|e| match e {
+                                        k::Error::Wire | k::Error::Depth => too_deep(unit, rows, r),
+                                        e => invalid(e),
+                                    })?;
+                                    let mut ds = wire::decode(&interface[sig_offset..]).map_err(invalid)?;
+                                    if ds.len() != 2 { return Err(invalid("block")) }
+                                    Some(ds.pop().unwrap())
+                                } else {
+                                    enc.encode_into(
+                                        &arena,
+                                        &[k1_arena::WireDecl::Axiom { univ_params, ty }],
+                                        true,
+                                        place,
+                                        &mut interface,
+                                    ).map_err(|e| match e {
+                                        k::Error::Wire | k::Error::Depth => too_deep(unit, rows, r),
+                                        e => invalid(e),
+                                    })?;
+                                    None
+                                };
+                                parts.push(EncodedPart {
+                                    kind: u16::from(*tag), interface, sig_offset, stored: Vec::new(),
+                                    univ_params, value: [0; 32], block, may_be_class_alias: false,
+                                });
+                            }
+                            id += width as u32;
+                            i += width;
+                        }
+                    }
                 }
-                block_end = i + width;
             }
-            _ => return Err(invalid("declaration kind")),
+            RootRows::Remote { rows: rrows, .. } => {
+                for rrow in rrows {
+                    let (_, tag, facts) = &rows[i];
+                    let content = &contents[i];
+                    if (i < block_end) != (*tag == nominal::GENERATED) {
+                        return Err(invalid("declaration kind"))
+                    }
+                    if rrow.too_deep { return Err(too_deep(unit, rows, i)) }
+                    match (rrow.tag, rrow.body_bytes.is_some(), *tag) {
+                        (0, false, 0 | nominal::GENERATED) | (1, true, 1) | (2, true, 2) => {}
+                        _ => return Err(invalid("declaration kind")),
+                    }
+                    let mut sig_bytes = rrow.sig_bytes.clone();
+                    k1_arena::remap_wire_v2_slots(&mut sig_bytes, place).map_err(invalid)?;
+                    let (stored, value) = if let Some(body) = &rrow.body_bytes {
+                        let mut stored = body.clone();
+                        k1_arena::remap_wire_v2_slots(&mut stored, place).map_err(invalid)?;
+                        let value = value_hash(&stored, names);
+                        (stored, value)
+                    } else {
+                        (Vec::new(), [0; 32])
+                    };
+                    let mut interface = Vec::with_capacity(64 + if stored.is_empty() { 0 } else { 32 } + sig_bytes.len());
+                    interface.extend(facts);
+                    interface.extend(content);
+                    if !stored.is_empty() { interface.extend(value); }
+                    let sig_offset = interface.len();
+                    interface.extend_from_slice(&sig_bytes);
+                    parts.push(EncodedPart {
+                        kind: u16::from(*tag), interface, sig_offset, stored,
+                        univ_params: rrow.univ_params, value, block: None,
+                        may_be_class_alias: rrow.tag == 1,
+                    });
+                    i += 1;
+                }
+            }
         }
-        let may_be_class_alias = match d {
-            Decl::Def { ty, body, .. } if *tag == 1 => {
-                imports.is_some_and(|imp| imp.may_return_class(ty, body))
-            }
-            _ => false,
-        };
-        let (ty, arity, stored) = match d {
-            Decl::Def { ty, body, univ_params, reducible } => {
-                let to_encode = Decl::Def {
-                    univ_params: *univ_params,
-                    ty: ty.clone(),
-                    body: body.clone(),
-                    reducible: *reducible && *tag != MODULE_OPAQUE,
-                };
-                let stored = wire::encode_remapped(std::slice::from_ref(&to_encode), place).map_err(|e| match e {
-                    k::Error::Wire | k::Error::Depth => too_deep(unit, rows, i),
-                    e => invalid(e),
-                })?;
-                (ty, *univ_params, stored)
-            }
-            Decl::Axiom { ty, univ_params } => (ty, *univ_params, Vec::new()),
-            _ => return Err(invalid("unsupported declaration")),
-        };
-        let has_value = !stored.is_empty();
-        let value = if has_value { value_hash(&stored, names) } else { [0; 32] };
-        let ty = remap_with(ty, &mut memo, place)?;
-        let block = block.as_ref().map(|b| nominal::map(b, |e| remap_with(e, &mut memo, place))).transpose()?;
-        let mut interface = Vec::with_capacity(128);
-        interface.extend(facts);
-        interface.extend(content);
-        if has_value { interface.extend(value); }
-        let sig_offset = interface.len();
-        let sig = Decl::Axiom { ty: ty.clone(), univ_params: arity };
-        let mut envelope = vec![sig];
-        if let Some(b) = &block { envelope.push(b.clone()); }
-        interface.extend(wire::encode(&envelope).map_err(|e| match e {
-            k::Error::Wire | k::Error::Depth => too_deep(unit, rows, i),
-            e => invalid(e),
-        })?);
-        parts.push(EncodedPart { kind: u16::from(*tag), interface, sig_offset, stored, univ_params: arity, ty, value, block, may_be_class_alias });
     }
     Ok(parts)
 }
@@ -597,13 +862,15 @@ fn known_as_in<'a>(module: &str, visible: &'a [Symbol], scope: Option<&Symbols>,
     named().find(|s| s.module == module).or_else(|| named().find(|s| scope.is_none_or(|scope| scope.contains(s))))
 }
 
-fn reads_header(
+type AgePairList<'a> = (Vec<(&'a str, &'a str)>, Vec<&'a str>);
+
+fn reads_header<'a>(
     header: &mut Vec<u8>,
-    imports: &registry_cache::Imports,
+    imports: &registry_cache::Imports<'a>,
     reads: &RegistryReads,
     loaded: &[u32],
     local_hyps: Option<&[String]>,
-) {
+) -> AgePairList<'a> {
     for keys in [&reads.classes, &reads.tables] {
         header.extend((keys.len() as u32).to_le_bytes());
         for key in keys { field(header, key.as_bytes()) }
@@ -616,14 +883,17 @@ fn reads_header(
             for h in hyps { field(header, h.as_bytes()) }
         }
     }
-    header.extend(digest(&imports.stamp_with_brings(reads, loaded, local_hyps)));
+    let (stamped, age_pairs, brings_dst) = imports.stamp_with_brings(reads, loaded, local_hyps);
+    header.extend(digest(&stamped));
+    (age_pairs, brings_dst)
 }
 
-fn read_reads(
+#[allow(clippy::type_complexity)]
+fn read_reads<'a>(
     data: &mut &[u8],
-    imports: &registry_cache::Imports,
+    imports: &registry_cache::Imports<'a>,
     loaded: &[u32],
-) -> Result<(RegistryReads, Option<Vec<String>>)> {
+) -> Result<(RegistryReads, Option<Vec<String>>, AgePairList<'a>)> {
     let mut reads = RegistryReads::default();
     for keys in [&mut reads.classes, &mut reads.tables] {
         for _ in 0..number(data)? { keys.insert(string(data)?); }
@@ -638,10 +908,11 @@ fn read_reads(
         }
         _ => return Err(invalid("local hyps flag")),
     };
-    if digest(&imports.stamp_with_brings(&reads, loaded, local_hyps.as_deref())) != hash(data)? {
+    let (stamped, age_pairs, brings_dst) = imports.stamp_with_brings(&reads, loaded, local_hyps.as_deref());
+    if digest(&stamped) != hash(data)? {
         return Err(invalid("registry dependency changed"))
     }
-    Ok((reads, local_hyps))
+    Ok((reads, local_hyps, (age_pairs, brings_dst)))
 }
 
 fn load_delta_checked(path: &Path, expected: Hash) -> Result<RegistryDelta> {
@@ -654,7 +925,7 @@ fn load_delta_checked(path: &Path, expected: Hash) -> Result<RegistryDelta> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_receipt_meta(
+fn build_receipt_meta<'a>(
     name: &str,
     unit: &Unit<'_>,
     phase: u8,
@@ -667,10 +938,10 @@ fn build_receipt_meta(
     delta: &RegistryDelta,
     registry_reads: &RegistryReads,
     test_reads: Option<&RegistryReads>,
-    local_hyps: Option<&[String]>,
-    imports: &registry_cache::Imports,
+    reads_age: AgePairList<'a>,
+    test_age: Option<AgePairList<'a>>,
+    imports: &registry_cache::Imports<'a>,
     targets: &BTreeMap<String, Hash>,
-    loaded: &[u32],
     asked: Vec<String>,
     eligible: bool,
     selection_names: &[String],
@@ -826,7 +1097,7 @@ fn build_receipt_meta(
             reads_tables.extend(tr.tables.iter().cloned());
         }
         let (age_mods, age_pairs, brings_dst) =
-            imports.skip_dep_mods(registry_reads, test_reads, loaded, local_hyps);
+            imports.skip_dep_mods_from(reads_age.0, reads_age.1, test_age);
         let has_glob_export = unit.filters.iter().any(|f| f.export && f.selection.is_none());
         let glob_bloom = if has_glob_export {
             receipt::bloom_build(visible.iter().filter(|s| !s.name.starts_with(['#', '$'])).map(|s| s.name.as_str()))
@@ -880,10 +1151,10 @@ fn params_bytes(params: &[(s::Mode, String)]) -> Vec<u8> {
     bytes
 }
 
-fn write_learned(header: &mut Vec<u8>, all: &BTreeMap<usize, Learned>, rows: &Output) -> Result<()> {
+fn write_learned(header: &mut Vec<u8>, all: &BTreeMap<usize, Learned>, arities: &[u16]) -> Result<()> {
     header.extend((all.len() as u32).to_le_bytes());
     for (&row, learned) in all {
-        let (Decl::Axiom { univ_params, .. } | Decl::Def { univ_params, .. }) = rows[row].0 else { return Err(invalid("unsupported declaration")) };
+        let &univ_params = arities.get(row).ok_or_else(|| invalid("unsupported declaration"))?;
         header.extend((row as u32).to_le_bytes());
         header.extend(params_bytes(&learned.params));
         header.extend((learned.defaults.len() as u32).to_le_bytes());
@@ -1031,8 +1302,13 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         let registry_hash = hash(&mut data)?;
         let record = seen::Record::read(&mut data)?;
         let loaded = seen.again(&record)?;
-        let (registry_reads, local_hyps) = read_reads(&mut data, &imports, &loaded)?;
-        let test_reads = if has_test_reads { Some(read_reads(&mut data, &imports, &loaded)?.0) } else { None };
+        let (registry_reads, _local_hyps, reads_age) = read_reads(&mut data, &imports, &loaded)?;
+        let (test_reads, test_age) = if has_test_reads {
+            let (tr, _, ta) = read_reads(&mut data, &imports, &loaded)?;
+            (Some(tr), Some(ta))
+        } else {
+            (None, None)
+        };
         let delta = load_delta_checked(path, registry_hash)?;
         let learned = read_learned(&mut data)?;
         let warnings = read_warnings(&mut data)?;
@@ -1068,8 +1344,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             if (i < block_end) != (*tag == nominal::GENERATED) {
                 return Err(invalid("block width"))
             }
-            let mut envelope = wire::decode(data).map_err(invalid)?;
-            if matches!(*tag, nominal::IND | nominal::COIND) {
+            let (univ_params, ty_cell) = if matches!(*tag, nominal::IND | nominal::COIND) {
+                let mut envelope = wire::decode(data).map_err(invalid)?;
                 let block = envelope.pop().ok_or_else(|| invalid("missing block"))?;
                 let (kind, width) = nominal::layout(&block).ok_or_else(|| invalid("block"))?;
                 if kind != *tag || width == 0 || width > schema.len() - i {
@@ -1077,10 +1353,13 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
                 }
                 block_end = i + width;
                 blocks.insert(i, block);
-            }
-            if envelope.len() != 1 { return Err(invalid("signature count")) }
-            let Decl::Axiom { ty, univ_params } = envelope.pop().unwrap()
-                else { return Err(invalid("signature")) };
+                if envelope.len() != 1 { return Err(invalid("signature count")) }
+                let Decl::Axiom { ty, univ_params } = envelope.pop().unwrap()
+                    else { return Err(invalid("signature")) };
+                (univ_params, OnceLock::from(ty))
+            } else {
+                (k1_arena::parse_axiom_wire_arity(data).map_err(invalid)?, OnceLock::new())
+            };
             let learned_by = learned.get(&i).map(|l| learned_hash(l, &numbered, univ_params)).transpose()?;
             let interface = digest(&[&facts[..], &content, learned_by.as_ref().map_or(&[], |l| &l[..])].concat());
             if !instance_ids.contains(&(loaded.len() + i)) {
@@ -1088,13 +1367,13 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
                 exported.update(name.as_bytes());
                 exported.update(&interface);
             }
-            rows.push(Signature { name: name.clone(), univ_params, ty, content, interface,
+            rows.push(Signature { name: name.clone(), univ_params, content, interface,
                 unfolding: (*tag == 1).then_some(value), proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(value),
                 module_opaque: *tag == MODULE_OPAQUE, axiom: *tag == 0, may_be_class_alias });
             let start = signatures.len();
-            if i >= block_end { signatures.extend_from_slice(data) }
+            signatures.extend_from_slice(data);
             let signature = start..signatures.len();
-            bodies.push(Body { location, signature, decoded: OnceLock::new(), bytes: OnceLock::new(), constants: Default::default(), written: OnceLock::new() });
+            bodies.push(Body { location, signature, ty: ty_cell, decoded: OnceLock::new(), bytes: OnceLock::new(), constants: Default::default(), written: OnceLock::new() });
         }
         // Check the sidecar against the actual target, even on a warm hit.
         // The module key also pins the complete source and import interfaces.
@@ -1103,8 +1382,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         let eligible = !whole && (!has_test_reads || !whole_with_tests);
         let (own, skip) = build_receipt_meta(
             name, unit, phase, &dependencies, &rows, &numbered, &all, scope,
-            registry_hash, &delta, &registry_reads, test_reads.as_ref(), local_hyps.as_deref(),
-            &imports, &targets, &loaded, if eligible { record.asked_names() } else { Vec::new() },
+            registry_hash, &delta, &registry_reads, test_reads.as_ref(), reads_age, test_age,
+            &imports, &targets, if eligible { record.asked_names() } else { Vec::new() },
             eligible, &selection_names,
         )?;
         Ok(Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.to_path_buf(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone().into(),
@@ -1141,19 +1420,23 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let _writing = trace::phase("write cache");
     let (schema, all) = expand(unit, &compiled.layout, name, slots)?;
     let content_hashes = contents.own(&module, &all, &schema)?;
-    drop(module);
-    let local_hyps = imports.collect_local_hyps(&compiled.output, &compiled.learned);
+    let (local_roots, remote_doms) = collect_local_hyps_roots(&module, &compiled.roots)?;
+    let local_hyps = {
+        let arena = module.arena();
+        imports.collect_local_hyps_arena(&arena, &local_roots, &remote_doms, &compiled.learned)
+    };
     let places = compact_metadata(&mut compiled, slots.len())?;
     let loaded: Vec<_> = compiled.touched.iter().map(|&slot| slot as u32).collect();
     let numbered: Vec<_> = compiled.touched.iter().map(|&slot| slots[slot]).chain(all[slots.len()..].iter().copied()).collect();
     let names = names_hash(&numbered);
     let mut learned_bytes = Vec::new();
-    write_learned(&mut learned_bytes, &compiled.learned, &compiled.output)?;
+    write_learned(&mut learned_bytes, &compiled.learned, &compiled.arities)?;
     write_warnings(&mut learned_bytes, &compiled.warnings);
     let (first, count) = (slots.len() as u32, places.len() as u32);
     let mut place = |id: u32| if id >= first { Ok(id - first + count) } else { places.get(&id).copied().ok_or(k::Error::Unknown(id)) };
-    let parts = encode_with_slot(&compiled.output, &names, &schema, &content_hashes, unit, Some(&imports), &mut place)?;
-    drop(compiled.output);
+    let parts = encode_from_arena(&module, &compiled.roots, &names, &schema, &content_hashes, unit, Some(&imports), &mut place)?;
+    drop(module);
+    drop(compiled.roots);
     let mut header = key.to_vec();
     // The elaborator can say what it derived something for only with the numbers of this build.
     for row in compiled.delta.entries.iter_mut().filter(|row| row.table.starts_with("derive::")) {
@@ -1162,25 +1445,22 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let (registry_hash, delta_bytes) = encode_delta(&compiled.delta)?;
     // Keep `registry_hash` immediately after `key` for `prune_registry_sidecars`.
     header.extend(registry_hash);
-    let seen_start = header.len();
-    seen.note(&mut header, &loaded, &compiled.asked);
-    {
-        let mut seen_data = &header[seen_start..];
-        if seen::Record::read(&mut seen_data).and_then(|r| seen.again(&r)).is_err() {
-            // Whatever is wrong with the record, the module is correct. It's checked again
-            // next time, and `scripts/test` looks for this name in the profile.
-            let _refused = trace::phase_of("not kept", name);
-        }
+    if !seen.note(&mut header, &loaded, &compiled.asked) {
+        // Whatever is wrong with the record, the module is correct. It's checked again
+        // next time, and `scripts/test` looks for this name in the profile.
+        let _refused = trace::phase_of("not kept", name);
     }
-    reads_header(&mut header, &imports, &compiled.reads, &loaded, Some(&local_hyps));
-    if has_test_reads { reads_header(&mut header, &imports, &compiled.test_reads, &loaded, None); }
+    let reads_age = reads_header(&mut header, &imports, &compiled.reads, &loaded, Some(&local_hyps));
+    let test_age = has_test_reads.then(|| reads_header(&mut header, &imports, &compiled.test_reads, &loaded, None));
     header.extend(learned_bytes);
     header.extend(compiled.layout);
     let (bytes, refs) = join_with_refs(&header, &parts, &schema)?;
     // Publish the dependency first. Keep our own inode even if another
     // builder immediately replaces this key with a different slot layout.
     write_delta(&delta_path(path, registry_hash), &delta_bytes)?;
-    if fs::read(path).is_ok_and(|old| old != bytes) { let _ = fs::rename(path, older(path)); }
+    if fs::metadata(path).is_ok_and(|m| m.len() != bytes.len() as u64 || fs::read(path).is_ok_and(|old| old != bytes)) {
+        let _ = fs::rename(path, older(path));
+    }
     let file = publish(path, &bytes)?;
     drop(bytes);
 
@@ -1192,7 +1472,6 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let mut rows = Vec::with_capacity(schema.len());
     let mut signatures = Vec::new();
     let mut blocks = BTreeMap::new();
-    let mut block_end = 0usize;
     let mut bodies = Vec::with_capacity(schema.len());
     for (i, (((row_name, tag, facts), content), (part, location))) in schema
         .iter()
@@ -1201,8 +1480,6 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         .enumerate()
     {
         if let Some(block) = part.block {
-            let (_, width) = nominal::layout(&block).ok_or_else(|| invalid("block"))?;
-            block_end = i + width;
             blocks.insert(i, block);
         }
         let learned_by = compiled.learned.get(&i).map(|l| learned_hash(l, &numbered, part.univ_params)).transpose()?;
@@ -1215,7 +1492,6 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         rows.push(Signature {
             name: row_name.clone(),
             univ_params: part.univ_params,
-            ty: part.ty,
             content,
             interface,
             unfolding: (*tag == 1).then_some(part.value),
@@ -1225,12 +1501,12 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             may_be_class_alias: part.may_be_class_alias,
         });
         let start = signatures.len();
-        if i >= block_end { signatures.extend_from_slice(&part.interface[part.sig_offset..]) }
+        signatures.extend_from_slice(&part.interface[part.sig_offset..]);
         let signature = start..signatures.len();
         // Retain reducible definition bytes in memory so downstream importers in the
         // same build skip disk seeks and body re-decoding; drop opaque proof bytes.
         let cached_bytes = if *tag == 1 { OnceLock::from(part.stored) } else { OnceLock::new() };
-        bodies.push(Body { location, signature, decoded: OnceLock::new(), bytes: cached_bytes, constants: Default::default(), written: OnceLock::new() });
+        bodies.push(Body { location, signature, ty: OnceLock::new(), decoded: OnceLock::new(), bytes: cached_bytes, constants: Default::default(), written: OnceLock::new() });
     }
     verify_derives(&rows, &compiled.delta, &numbered)?;
     let phase = slots.iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
@@ -1239,8 +1515,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let (own, skip) = build_receipt_meta(
         name, unit, phase, &dependencies, &rows, &numbered, &all, scope,
         registry_hash, &compiled.delta, &compiled.reads,
-        has_test_reads.then_some(&compiled.test_reads), Some(&local_hyps),
-        &imports, &targets, &loaded, asked, eligible, &selection_names,
+        has_test_reads.then_some(&compiled.test_reads), reads_age, test_age,
+        &imports, &targets, asked, eligible, &selection_names,
     )?;
     let segment = Segment {
         name: name.into(),
@@ -1333,6 +1609,8 @@ impl Linked {
 
 struct ReplayRow<'a> {
     module: &'a str,
+    owner: &'a Segment,
+    row_start: usize,
     block: Option<&'a Decl>,
     rows: &'a [Signature],
     signature: &'a [u8],
@@ -1370,8 +1648,9 @@ impl ReplayRow<'_> {
         mut matches: impl FnMut(u32, u16, &Expr) -> Result<bool>) -> Result<std::ops::Range<u32>>
     {
         if ids.len() != self.rows.len() { return Err(invalid("block width")) }
-        for (id, sig) in ids.clone().zip(self.rows) {
-            if !matches(id, sig.univ_params, &self.link(&sig.ty)?)? {
+        for (offset, (id, sig)) in ids.clone().zip(self.rows).enumerate() {
+            let ty = self.owner.row_ty(self.row_start + offset)?;
+            if !matches(id, sig.univ_params, &self.link(ty)?)? {
                 return Err(invalid(("generated signature", &sig.name)))
             }
         }
@@ -1613,7 +1892,7 @@ impl Build {
                 }
                 let signature = &owner.signatures[body.signature.clone()];
                 let rows = &owner.rows[i..i + width];
-                let id = add(ReplayRow { module: name, block, rows, signature, body: bytes.as_deref(), slots: &slots, identity })
+                let id = add(ReplayRow { module: name, owner, row_start: i, block, rows, signature, body: bytes.as_deref(), slots: &slots, identity })
                     .map_err(|e| invalid((name, &sig.name, e)))?;
                 if id != (next..next + width as u32) { return Err(invalid("declaration order")) }
                 next = id.end;
@@ -1714,14 +1993,16 @@ mod tests {
     fn encode_rejects_axiom_for_non_axiom_tag() {
         let unit = Unit::parse("fn one -> Nat { 1 }").unwrap();
         let names = names_hash(&[]);
-        let ax = Decl::Axiom { univ_params: 0, ty: Node::Nat.expr() };
+        let mut module = Module::with_interning(true);
+        let mut ast = scoped_ast("axiom one: Nat;");
+        let root = elaborate(&mut module, &mut ast).unwrap();
         for tag in [1u8, 2, MODULE_OPAQUE, nominal::IND, nominal::COIND, nominal::GENERATED] {
             let rows = vec![("one".to_owned(), tag, [0; 32])];
-            let err = encode(vec![(ax.clone(), None)], &names, &rows, &[[0; 32]], &unit).unwrap_err();
+            let err = encode_from_arena(&module, std::slice::from_ref(&root), &names, &rows, &[[0; 32]], &unit, None, &mut Ok).unwrap_err();
             assert!(err.to_string().contains("declaration kind"), "tag {tag}: {err}");
         }
         let rows = vec![("one".to_owned(), 0, [0; 32])];
-        assert!(encode(vec![(ax, None)], &names, &rows, &[[0; 32]], &unit).is_ok());
+        assert!(encode_from_arena(&module, &[root], &names, &rows, &[[0; 32]], &unit, None, &mut Ok).is_ok());
     }
 
     #[test]
