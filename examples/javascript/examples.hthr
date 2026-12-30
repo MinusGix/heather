@@ -24,6 +24,7 @@ import self::access_observations;
 import self::draft_size_laws;
 import self::index_format;
 import self::safe_count;
+import self::note_laws;
 import self::replacement;
 import self::unicode_observations;
 import self::url_arguments;

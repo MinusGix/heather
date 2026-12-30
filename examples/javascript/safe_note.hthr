@@ -1,0 +1,36 @@
+// Informative notes in sec-number.issafeinteger, sec-number.max_safe_integer and sec-number.min_safe_integer.
+// tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd and @db75a09a00ea648ad4e66657162e7b43f21922f8.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/safe_notes.py --write.
+import self::all_integers;
+
+namespace SafeNote::Release {
+    fn Defined(n: ℤ) → Sort { SafeInteger::Unique(n) }
+
+    fn Above → Sort { ∀ k: ℕ, 2 ^ 53 <= k → SafeInteger::Shared(OfNat(k)) }
+
+    fn Below → Sort { ∀ k: ℕ, 2 ^ 53 <= k → SafeInteger::Shared(-OfNat(k)) }
+}
+
+namespace SafeNote::Draft {
+    fn Defined(n: ℤ) → Sort { n.nat_abs() < 2 ^ 53 }
+
+    fn Guarantee → Sort { ∀ n: ℤ, Defined(n) → SafeInteger::Unique(n) }
+
+    fn Above → Sort { ∃ k: ℕ, 2 ^ 53 <= k ∧ SafeInteger::Shared(OfNat(k)) }
+
+    fn Below → Sort { ∃ k: ℕ, 2 ^ 53 <= k ∧ SafeInteger::Shared(-OfNat(k)) }
+}
+
+namespace SafeNote {
+    // Both integers round to the Number with mathematical value x.
+    fn Example(x, y: ℤ) → Sort {
+        ∃ f: Finite(binary64), fval(binary64, f) ≈ Rat::of_int(x)
+            ∧ SafeInteger::NumberFor(x, FFin(f))
+            ∧ SafeInteger::NumberFor(y, FFin(f))
+    }
+
+    fn Examples → Sort {
+        Example(OfNat(2 ^ 53), OfNat(Succ(2 ^ 53)))
+            ∧ Example(-OfNat(2 ^ 53), -OfNat(Succ(2 ^ 53)))
+    }
+}

@@ -15,6 +15,7 @@ import numeric_grammar
 import unicode_model
 import index_model
 import index_format
+import safe_notes
 from assignment import assignment
 from conversions import expand_coercible, expand_table
 from source import ARRAY_AT, INDEX_BUILTINS, STRING_BUILTINS, ARGUMENT, VALUE_RESULT
@@ -194,6 +195,12 @@ import references;"""]
     text = candidate.decode("utf-8")
     numeric_grammar.compare_candidate(text, full=full)
     index_format.compare_candidate(text, full=full)
+    edition = safe_notes.compare_candidate(text, full=full)
+    if edition:
+        old = safe_notes.read(safe_notes.snapshot(safe_notes.RELEASE))
+        new = safe_notes.read(safe_notes.snapshot(safe_notes.DRAFT))
+        verify({safe_notes.OUTPUT: safe_notes.generate(old, new)})
+        parts.append(f"// The three safe integer notes match the {edition}.\nimport note_laws;")
     headers = HEADERS
     if digest == ES2025:
         text = expand_coercible(expand_table(text))
@@ -324,7 +331,7 @@ def review(candidate, diff):
     text = agreement(candidate, show_links=diff, restrictions=restrictions, full=True)
     print("Numeric grammar, whitespace, MV and StringNumericValue agree at the pinned Unicode tables.")
     for line in text.splitlines():
-        if line.startswith("// Correction: "):
+        if line.startswith(("// Correction: ", "// The three safe integer notes ")):
             print(line[3:])
     path = TARGET / "ecma/review.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)

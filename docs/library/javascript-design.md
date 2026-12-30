@@ -1281,6 +1281,10 @@ input classes and keeps the integer symbolic. The generated proof
 checks the result against the ecmarkup translation on **every** Value.
 This comparison shares the representation of an integer and its range
 test, which have [their own proofs](javascript-safe-integers.md).
+The [reader for informative notes](../../scripts/ecma-import/safe_notes.py)
+translates the rounding claims separately. A change in quantifier can
+change a theorem even when the algorithm has no edits. See the
+[edition comparison](javascript-safe-integers.md#checking-the-notes-as-claims).
 
 All 117 operation step trees matched. Of the 117 normalized signatures,
 113 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,

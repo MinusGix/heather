@@ -1,0 +1,74 @@
+// Check the propositions from the prose without rewriting the
+// algorithm, the examples or either edition's assertions.
+import self::safe_note;
+
+namespace SafeNote {
+    priv theorem exact(x, y: ℤ, small: x.nat_abs() <= 2 ^ 53, both: SafeInteger::Together(x, y)): Example(x, y) {
+        have ⟨f, value⟩ := SafeInteger::represent(x, small);
+        have ⟨r, a, b⟩ := both;
+        have first: SafeInteger::NumberFor(x, FFin(f)) :=
+            ⟨fval(binary64, f), value, rounds_exact(binary64, NearestEven, f)⟩;
+        have eq := SafeInteger::determinate(x, r, FFin(f), a, first);
+        match r {
+            FFin(g) => ⟨g, Rat::field.trans(eq, value), a, b⟩,
+            Inf(_, _) => false_elim(eq),
+            NaN(_) => false_elim(eq),
+        }
+    }
+
+    priv theorem opposite(x, y: ℤ, both: SafeInteger::Together(x, y)): SafeInteger::Together(-x, -y) {
+        have ⟨r, a, b⟩ := both;
+        ⟨Float::neg(binary64, r), SafeInteger::negative(x, r, a), SafeInteger::negative(y, r, b)⟩
+    }
+
+    // The illustrative equalities survived the correction.
+    theorem examples: Examples {
+        have neg: (-OfNat(2 ^ 53)).nat_abs() <= 2 ^ 53 := { rw(nat_abs_neg); le_refl(2 ^ 53) };
+        have pair := SafeInteger::at_limit;
+        ⟨exact(_, _, le_refl(2 ^ 53), pair), exact(_, _, neg, opposite(_, _, pair))⟩
+    }
+
+    theorem release:
+        ¬(∀ n: ℤ, Number(SafeInteger::from_integer(n)).is_safe_integer() ↔ Release::Defined(n))
+            ∧ ¬Release::Above
+            ∧ ¬Release::Below
+    {
+        let k := SafeInteger::example(0);
+        have large: 2 ^ 53 <= k := SafeInteger::outside(0);
+        have pair := SafeInteger::family(0, pow_two_pos(51));
+        ⟨
+            λ criterion => {
+                have yes := criterion(OfNat(k)).mpr(pair.left);
+                have small := SafeInteger::safe_result(OfNat(k), _, SafeInteger::total(OfNat(k))).mp(yes);
+                lt_irrefl(k, lt_of_lt_of_le(small, large))
+            },
+            λ above => SafeInteger::exclusive(_, pair.left, above(k, large)),
+            λ below => SafeInteger::exclusive(_, pair.right, below(k, large)),
+        ⟩
+    }
+
+    priv theorem neighbors(n: ℕ, pair: SafeInteger::Together(OfNat(n), OfNat(Succ(n)))):
+        SafeInteger::Shared(OfNat(n)) ∧ SafeInteger::Shared(-OfNat(n))
+    {
+        have different: ¬(Succ(n) = n) := λ eq => lt_irrefl(n, by omega);
+        have ne := ofnat_ne(Succ(n), n, different);
+        have neg: ¬(-OfNat(Succ(n)) = -OfNat(n)) := λ eq => {
+            have equal := cong_fn(Int::nat_abs, eq);
+            rw(nat_abs_neg, nat_abs_neg) in equal;
+            different(equal)
+        };
+        ⟨⟨OfNat(Succ(n)), ne, pair⟩, ⟨-OfNat(Succ(n)), neg, opposite(_, _, pair)⟩⟩
+    }
+
+    theorem draft:
+        (∀ n: ℤ, Number(SafeInteger::from_integer(n)).is_safe_integer() ↔ Draft::Defined(n))
+            ∧ Draft::Guarantee
+            ∧ Draft::Above
+            ∧ Draft::Below
+    {
+        have both := neighbors(_, SafeInteger::at_limit);
+        ⟨λ n => SafeInteger::safe_result(n, _, SafeInteger::total(n)),
+            λ n small => SafeInteger::unique_bounded(n, small),
+            ⟨2 ^ 53, le_refl(_), both.left⟩, ⟨2 ^ 53, le_refl(_), both.right⟩⟩
+    }
+}

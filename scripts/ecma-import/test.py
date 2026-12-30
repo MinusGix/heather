@@ -13,6 +13,7 @@ import collection_probes
 import unicode_model
 import unicode_tree
 import index_format
+import safe_notes
 import predicate_model
 import predicate_tree
 import visit_model
@@ -2030,6 +2031,62 @@ class Dependencies(unittest.TestCase):
             signature(head)
 
 
+class SafeNoteTests(unittest.TestCase):
+    def setUp(self):
+        self.release = safe_notes.snapshot(safe_notes.RELEASE)
+        self.draft = safe_notes.snapshot(safe_notes.DRAFT)
+
+    def test_check_definitions_and_limits(self):
+        old, new = map(safe_notes.read, (self.release, self.draft))
+        self.assertEqual(old, safe_notes.Notes(None, 53, True))
+        self.assertEqual(new, safe_notes.Notes(53, 53, False))
+        verify({safe_notes.OUTPUT: safe_notes.generate(old, new)})
+        self.assertEqual(safe_notes.compare_candidate(self.release), "release")
+        self.assertEqual(safe_notes.compare_candidate(self.draft), "draft")
+        self.assertEqual(clauses(self.release, [safe_notes.DEFINITION]), clauses(SNAPSHOT, [safe_notes.DEFINITION]))
+        with self.assertRaisesRegex(ValueError, "expected spec.html"):
+            safe_notes.snapshot(safe_notes.DRAFT, self.release.encode())
+
+    def test_definition_and_quantifiers_cannot_change_silently(self):
+        for raw, before, after in (
+                (self.release, "if and only if", "if"),
+                (self.release, "every integer greater", "an integer greater"),
+                (self.release, "is shared with", "may be shared with"),
+                (self.draft, "at most", "less than"),
+                (self.draft, "at most 2<sup>53", "at most 2<sup>52"),
+                (self.draft, "is not the Number value", "is the Number value"),
+                (self.draft, "integer less", "integer greater"),
+                (self.draft, "may be shared", "is shared"),
+                (self.draft, "<emu-note>", "<emu-note><p>Extra</p></emu-note><emu-note>")):
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                safe_notes.compare_candidate(raw.replace(before, after, 1))
+        changed = SNAPSHOT.replace("if and only if the Number value for _n_", "unless _n_")
+        with self.assertRaisesRegex(ValueError, "safe integer definition"):
+            agreement(changed.encode())
+
+    def test_constants_and_collision_examples_are_checked(self):
+        for before, after in (
+                ("<h1>Number.MAX_SAFE_INTEGER", "<h1>Number.MIN_SAFE_INTEGER"),
+                ("-9007199254740991", "9007199254740991"),
+                ("*9007199254740991*", "*9007199254740990*"),
+                ("𝔽(2<sup>53", "𝔽(2<sup>54"),
+                ("-9007199254740993", "-9007199254740994"),
+                ("*9007199254740992*", "*9007199254740994*")):
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                safe_notes.read(self.release.replace(before, after, 1))
+
+    def test_review_rejects_partial_updates(self):
+        before, after = (clauses(text, [safe_notes.DEFINITION])[safe_notes.DEFINITION]
+                         for text in (self.release, self.draft))
+        mixed = self.release.replace(before, after)
+        with self.assertRaisesRegex(ValueError, "unreviewed combination"):
+            safe_notes.compare_candidate(mixed)
+        with self.assertRaisesRegex(ValueError, "missing clauses"):
+            safe_notes.compare_candidate(SNAPSHOT, full=True)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            safe_notes.read(self.draft + self.draft)
+
+
 class NumberPredicateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -2928,6 +2985,10 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_strengthening_may_to_every_breaks_the_draft_proof(self):
+        self.reject_mutation(safe_notes.OUTPUT, "∃ k: ℕ, 2 ^ 53 <= k ∧ SafeInteger::Shared(OfNat(k))",
+                             "∀ k: ℕ, 2 ^ 53 <= k → SafeInteger::Shared(OfNat(k))", "note_laws.hthr")
 
     def test_typed_number_predicate_error(self):
         self.reject_mutation(PREDICATES, "in_range(z, 53)", "in_range(z, 52)", "predicate_laws.hthr")

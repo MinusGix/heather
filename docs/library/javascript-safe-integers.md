@@ -122,6 +122,46 @@ The proof uses Heather's [binary64 rounding theorem](../../lib/std/float/round/r
 for this step. It does not model the general `Number` constructor or the
 evaluation of JavaScript source.
 
+## Checking the notes as claims
+
+[`safe_notes.py`](../../scripts/ecma-import/safe_notes.py) reads the
+[release](../../examples/javascript/safe-integers.html) and
+[draft](../../examples/javascript/draft-safe-integers.html) excerpts.
+It checks the signs, decimal literals, exponents and both example
+calculations against the two property values. The pinned grammar
+recognizes the definition and the words that quantify the collision
+claim. It translates “every” as universal and “may” as existential on
+the indicated side of the boundary. In each case the text gives a
+specific witness. Other wording needs review.
+
+The generated [statements](../../examples/javascript/safe_note.hthr)
+live separately from the handwritten [proofs](../../examples/javascript/note_laws.hthr).
+Reading the notes adds no assumption to the model and does not change
+the algorithm count.
+
+| Claim | 2025 and 2026 | Draft after #4130 |
+|---|---|---|
+| Definition agrees with `Number.isSafeInteger` on every converted integer | Refuted | Proved |
+| Every safe integer has a unique rounded value among integers | Proved | Proved |
+| Collisions beyond each bound | “Every” refuted | “May” proved by example |
+| ±2⁵³ and ±(2⁵³ + 1) round to ±2⁵³, respectively | Proved | Proved |
+
+`SafeNote::release` proves three negations. `SafeNote::draft` proves
+the new definition, guarantee and two possibility claims.
+`SafeNote::examples` verifies the shared examples down to the value of
+the result. Strengthening a generated existential to a universal is a
+well-typed edit that breaks the draft proof. The importer tests check
+this independently of the wording checks.
+
+```sh
+scripts/ecma-import/safe_notes.py
+target/release/heather check examples/javascript/note_laws.hthr
+```
+
+Pass `--source` and `--draft` with the corresponding full `spec.html`
+files to re-extract both excerpts. A full `review.py` comparison also
+checks the three notes and reports the edition they match.
+
 ## Two routes from the specification
 
 The [generated methods](../../examples/javascript/number_predicates.hthr)
