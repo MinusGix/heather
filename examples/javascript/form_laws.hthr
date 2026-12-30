@@ -1,0 +1,92 @@
+// Equal serialized lists contain the same entries in the same order,
+// including repeated keys and empty strings.
+import self::url_form;
+import self::percent_laws;
+import self::byte_inverse;
+
+namespace SearchParams {
+    theorem field_unique(
+        a, b: WebIDL::USVString, s, t: List<ℕ>,
+        left: URLBytes::read(s) = None, right: URLBytes::read(t) = None,
+        eq: field(a) ++ s = field(b) ++ t,
+    ): a = b ∧ s = t {
+        let xs := Encoding::values(Encoding::encode(a.value));
+        let ys := Encoding::values(Encoding::encode(b.value));
+        have split := URLBytes::split(xs, ys, s, t, left, right, eq);
+        have equal := Encoding::unique(a.value, b.value, split.left);
+        ⟨project_inj(_, _, _, equal), split.right⟩
+    }
+
+    theorem stop(rows: Rows): URLBytes::read(following(rows, serialize(rows))) = None {
+        match rows {
+            [] => Refl(),
+            [r, ..t] => Refl(),
+        }
+    }
+
+    theorem row_equal(x, y: Row, key: x.name = y.name, val: x.value = y.value): x = y {
+        cong_args(Row::mk, key, val)
+    }
+
+    theorem not_empty(r: Row, t: Rows): ¬(serialize([r, ..t]) = []) {
+        λ eq => {
+            let suffix := following(t, serialize(t));
+            have raw: field(r.name) ++ [0x3d, ..field(r.value) ++ suffix] = [] := {
+                rw(serialize, entry, append_assoc) in eq;
+                eq
+            };
+            have apart := URLBytes::split(Encoding::values(Encoding::encode(r.name.value)), [],
+                [0x3d, ..field(r.value) ++ suffix], [], Refl(), Refl(), raw);
+            nil_ne_cons(apart.right.symm)
+        }
+    }
+
+    theorem suffix(
+        xs, ys: Rows,
+        eq: following(xs, serialize(xs)) = following(ys, serialize(ys)),
+    ): serialize(xs) = serialize(ys) {
+        match xs {
+            [] => match ys {
+                [] => Refl(),
+                [y, ..u] => false_elim(nil_ne_cons(eq)),
+            },
+            [x, ..t] => match ys {
+                [] => false_elim(nil_ne_cons(eq.symm)),
+                [y, ..u] => cons_inj(eq).snd,
+            },
+        }
+    }
+
+    theorem split_row(
+        r, s: Row, xs, ys: Rows,
+        eq: serialize([r, ..xs]) = serialize([s, ..ys]),
+    ): r = s ∧ serialize(xs) = serialize(ys) {
+        let a := following(xs, serialize(xs));
+        let b := following(ys, serialize(ys));
+        rw(serialize, entry, append_assoc, append_assoc) in eq;
+        have head := field_unique(r.name, s.name, [0x3d, ..field(r.value) ++ a], [0x3d, ..field(s.value) ++ b],
+            Refl(), Refl(), eq);
+        have rest := field_unique(r.value, s.value, a, b, stop(xs), stop(ys), cons_inj(head.right).snd);
+        ⟨row_equal(r, s, head.left, rest.left), suffix(xs, ys, rest.right)⟩
+    }
+
+    theorem recovered(xs, ys: Rows, eq: serialize(xs) = serialize(ys)): xs = ys {
+        match xs generalizing (ys, eq) {
+            [] => match ys {
+                [] => Refl(),
+                [s, ..t] => false_elim(not_empty(s, t, eq.symm)),
+            },
+            [r, ..t] with (ih) => match ys {
+                [] => false_elim(not_empty(r, t, eq)),
+                [s, ..u] => {
+                    have both := split_row(r, s, t, u, eq);
+                    cong_cons(both.left, ih(u, both.right))
+                },
+            },
+        }
+    }
+
+    theorem serialized_iff(xs, ys: Rows): serialize(xs) = serialize(ys) ↔ xs = ys {
+        ⟨recovered(xs, ys), cong_fn(serialize)⟩
+    }
+}

@@ -31,8 +31,10 @@ still tell the difference. The state is an existing **detached**
 `URLSearchParams`, whose associated URL is null. The URL standard's
 update algorithm returns immediately in this case. The model starts
 after the platform receiver checks and ends at the IDL reply. It does
-not model creation of the JavaScript array for a sequence, URL parsing,
-form serialization, or synchronization with a linked URL.
+not model creation of the JavaScript array for a sequence or general
+URL parsing. The [serialization proof](javascript-url-encoding.md)
+extends the list model to form encoding and synchronization with an
+attached opaque URL.
 
 ## Three standards to one typed call
 
@@ -199,4 +201,5 @@ In this table each `␠` stands for one literal space.
 Both browsers keep all four spaces on input. Firefox also drops them
 when the query disappears and there is no fragment. The standard
 encodes the last space before `?` or `#` and leaves the path alone
-when the associated query changes.
+when the associated query changes. The [opaque path model](javascript-url-encoding.md)
+checks both reads, including the state before deletion.

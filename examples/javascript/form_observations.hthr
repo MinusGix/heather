@@ -1,0 +1,37 @@
+// Carry the same UTF-16 scan and byte certificate used by TextEncoder
+// through URLSearchParams stringification.
+import self::encoding_observations;
+import self::url_form;
+import self::percent_observations;
+
+namespace UnicodeTrace {
+    fn argument(xs: List<CodeUnit>, short: ∥xs.len() < 2 ^ 53∥ := by omega) → WebIDL::USVString {
+        WebIDL::scalar_string(JSString::units(xs, short))
+    }
+
+    theorem as_bytes(xs: List<CodeUnit>, short: ∥xs.len() < 2 ^ 53∥):
+        SearchParams::field(argument(xs, short)) = URLBytes::field(EncoderTrace::observe(xs, 0).encoded)
+    {
+        Refl()
+    }
+
+    theorem tuple_field(
+        a, b: WebIDL::USVString, s, t: List<ℕ>,
+        name: SearchParams::field(a) = s,
+        value: SearchParams::field(b) = t,
+    ): SearchParams::entry(SearchParams::Row::mk(a, b)) = s ++ [0x3d, ..t] {
+        rw(-name, -value);
+        Refl()
+    }
+
+    theorem more(
+        { r: SearchParams::Row }, { t: SearchParams::Rows }, { head, tail: List<ℕ> },
+        key: SearchParams::entry(r) = head,
+        rest: SearchParams::serialize(t) = tail,
+    ): SearchParams::serialize([r, ..t]) = head ++ SearchParams::following(t, tail) {
+        rw(-key, -rest);
+        Refl()
+    }
+
+    theorem none: SearchParams::serialize([]) = [] { Refl() }
+}

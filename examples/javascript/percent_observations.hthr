@@ -1,0 +1,54 @@
+// Give the checker explicit quotient and remainder witnesses for each
+// escaping byte. Avoid evaluating division during conversion.
+import self::url_percent;
+
+namespace URLBytes {
+    theorem hex(x, q, r: ℕ, step: q * 16 + r = x, small: r < 16): triplet(x) = [0x25, digit(q), digit(r)] {
+        have d := div_mod_unique(x, 16, q, r, step, small);
+        rw(triplet, d.left, d.right);
+        Refl()
+    }
+
+    theorem escaped_form(
+        x, q, r: ℕ,
+        not_space: ¬(x == 0x20: Bool), must: ¬literal(x),
+        step: q * 16 + r = x,
+        small: r < 16,
+    ): form(x) = [0x25, digit(q), digit(r)] {
+        rw(form, Bool::eq_false_of_not_true(not_space), Bool::eq_false_of_not_true(must));
+        hex(x, q, r, step, small)
+    }
+
+    theorem escaped_path(
+        x, q, r: ℕ,
+        must: x <= 0x1f ∨ 0x7e < x,
+        step: q * 16 + r = x,
+        small: r < 16,
+    ): c0(x) = [0x25, digit(q), digit(r)] {
+        rw(c0);
+        if yes: x <= 0x1f || 0x7e < x { hex(x, q, r, step, small) } else { false_elim(yes(must)) }
+    }
+
+    theorem field_more(
+        { x: ℕ }, { a, t, b: List<ℕ> },
+        first: form(x) = a,
+        rest: field(t) = b,
+    ): field([x, ..t]) = a ++ b {
+        rw(field, first, rest);
+        Refl()
+    }
+
+    theorem field_end: field([]) = [] { Refl() }
+
+    theorem c0_more(
+        { x: ℕ }, { a, t, b: List<ℕ> },
+        first: c0(x) = a,
+        rest: t.map(c0).flatten() = b,
+    ): [x, ..t].map(c0).flatten() = a ++ b {
+        have h: [x, ..t].map(c0).flatten() = c0(x) ++ t.map(c0).flatten() := Refl();
+        rw(h, first, rest);
+        Refl()
+    }
+
+    theorem c0_end: [].map(c0).flatten() = [] { Refl() }
+}

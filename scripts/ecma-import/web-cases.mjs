@@ -131,7 +131,7 @@ try {
   const inputs = JSON.parse(batch);
   if (inputs.cases) {
     const name = inputs.fixture;
-    if (!["private", "stage", "numeric", "round", "key", "collection", "unicode", "encoding"].includes(name)) throw new Error("Unknown fixture");
+    if (!["private", "stage", "numeric", "round", "key", "collection", "unicode", "encoding", "opaque", "form"].includes(name)) throw new Error("Unknown fixture");
     inputs.source = readFileSync(new URL(name + "-cases.js", import.meta.url), "utf8") + "\nreturn " + name + "Case;";
   }
   const observations = await page.evaluate(run, inputs);

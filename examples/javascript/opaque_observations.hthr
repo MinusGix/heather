@@ -1,0 +1,82 @@
+// The two observations are .pathname immediately after parsing, then
+// .pathname after deleting a name from the associated URLSearchParams.
+// Quantify over all query and fragment contents and decoded parameter lists.
+import self::url_associated;
+import self::percent_ascii;
+import self::encoding_observations;
+import self::percent_observations;
+
+namespace PathTrace {
+    struct View {
+        before: List<ℕ>,
+        after: List<ℕ>,
+    }
+
+    generate decidable_eq(View);
+
+    fn path(cs: List<Char>) → List<ℕ> { Opaque::scan(cs).path }
+
+    fn observe(cs: List<Char>, u: Opaque::Url, rows: SearchParams::Rows, name: WebIDL::USVString) → View {
+        let parsed := u with { path = path(cs) };
+        let now := SearchParams::sync(parsed, SearchParams::delete(rows, name, None));
+        View::mk(Opaque::pathname(parsed), Opaque::pathname(now))
+    }
+
+    theorem both(
+        cs: List<Char>, u: Opaque::Url, rows: SearchParams::Rows, name: WebIDL::USVString, codes: List<ℕ>,
+        value: path(cs) = codes,
+    ): observe(cs, u, rows, name) = View::mk(codes, codes) {
+        rw(-value);
+        Refl()
+    }
+
+    fn ordinary(c: Char) → Bool { ! (c.code == 0x3f || c.code == 0x23 || c.code == 0x20) }
+
+    theorem start(c: Char, t: List<Char>, ok: ordinary(c)): path([c, ..t]) = URLBytes::scalar(c) ++ path(t) {
+        rw(path, Opaque::scan, Opaque::step);
+        if c.code == 0x3f { false_elim(by ground(ordinary)) } else if c.code == 0x23 { false_elim(by ground(ordinary)) } else if c.code == 0x20 { false_elim(by ground(ordinary)) } else { Refl() }
+    }
+
+    theorem byte(
+        c: Char, t: List<Char>,
+        ok: ordinary(c), small: c.code < 0x80,
+    ): path([c, ..t]) = URLBytes::c0(c.code) ++ path(t) {
+        rw(start(c, t, ok), URLBytes::formula, Encoding::digits);
+        if yes: c.code < 0x80 {
+            have step: [c.code].map(URLBytes::c0).flatten() = URLBytes::c0(c.code) :=
+                append_nil(URLBytes::c0(c.code));
+            rw(step);
+            Refl()
+        } else {
+            false_elim(yes(small))
+        }
+    }
+
+    theorem literal(
+        c: Char, t: List<Char>,
+        ok: ordinary(c), lo: 0x20 < c.code, hi: c.code <= 0x7e,
+    ): path([c, ..t]) = [c.code, ..path(t)] {
+        rw(byte(c, t, ok, by omega), URLBytes::c0);
+        if bad: c.code <= 0x1f || 0x7e < c.code {
+            have a: ¬(c.code <= 0x1f) := by omega;
+            have b: ¬(0x7e < c.code) := by omega;
+            false_elim(by ground)
+        } else {
+            Refl()
+        }
+    }
+
+    theorem encoded(
+        c: Char, t: List<Char>,
+        ok: ordinary(c), not_surrogate: ¬(0xd800 <= c.code ∧ c.code < 0xe000),
+        { w: ℕ }, { bs, output: List<ℕ> },
+        bytes: EncoderTrace::item(c.code) = EncoderTrace::Part::mk(w, bs),
+        ascii: bs.map(URLBytes::c0).flatten() = output,
+    ): path([c, ..t]) = output ++ path(t) {
+        have h: EncoderTrace::item(c.code).bytes = bs := cong_fn(λ z => z.bytes, bytes);
+        rw(EncoderTrace::item, EncoderTrace::same(c.code, not_surrogate)) in h;
+        have digits: Encoding::digits(c.code) = bs := h;
+        rw(start(c, t, ok), URLBytes::formula, digits, ascii);
+        Refl()
+    }
+}

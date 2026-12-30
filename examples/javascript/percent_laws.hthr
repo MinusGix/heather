@@ -1,0 +1,110 @@
+// A left inverse on the image of a form field. A raw '=' or '&' ends
+// the field. This reader makes no claim about malformed escapes.
+import self::url_percent;
+
+namespace URLBytes {
+    fn undigit(x: ℕ) → ℕ { if x < 0x41 { x - 0x30 } else { x - 0x37 } }
+
+    theorem inverse(x: ℕ): undigit(digit(x)) = x {
+        rw(digit);
+        if x < 10 {
+            rw(undigit);
+            if 0x30 + x < 0x41 { by omega } else { false_elim(by omega) }
+        } else {
+            rw(undigit);
+            if 0x37 + x < 0x41 { false_elim(by omega) } else { by omega }
+        }
+    }
+
+    fn read(bs: List<ℕ>) → Option<ℕ × List<ℕ>> {
+        match bs {
+            [] => None,
+            [x, ..t] => {
+                if x == 0x26 || x == 0x3d {
+                    None
+                } else if x == 0x2b {
+                    Some((0x20, t))
+                } else if x == 0x25 {
+                    match t {
+                        [] => None,
+                        [a, ..s] => match s {
+                            [] => None,
+                            [b, ..r] => Some((undigit(a) * 16 + undigit(b), r)),
+                        },
+                    }
+                } else {
+                    Some((x, t))
+                }
+            },
+        }
+    }
+
+    theorem restore(x: ℕ, t: List<ℕ>): read(triplet(x) ++ t) = Some((x, t)) {
+        have raw: read(triplet(x) ++ t) = Some((undigit(digit(x / 16)) * 16 + undigit(digit(x % 16)), t)) := Refl();
+        rw(inverse, inverse, div_mul_add_mod) in raw;
+        raw
+    }
+
+    theorem excludes(x, y: ℕ, yes: literal(x), no: ¬literal(y)): ¬(x == y: Bool) {
+        λ h => {
+            have same: x = y := by ground;
+            rw(same) in yes;
+            no(yes)
+        }
+    }
+
+    theorem direct(x: ℕ, t: List<ℕ>, allowed: literal(x)): read([x, ..t]) = Some((x, t)) {
+        have a := excludes(x, 0x26, allowed, by decide);
+        have b := excludes(x, 0x3d, allowed, by decide);
+        have c := excludes(x, 0x2b, allowed, by decide);
+        have d := excludes(x, 0x25, allowed, by decide);
+        have stop: (x == 0x26 || x == 0x3d) = false := by ground;
+        rw(read, stop, Bool::eq_false_of_not_true(c), Bool::eq_false_of_not_true(d));
+        Refl()
+    }
+
+    theorem front(x: ℕ, t: List<ℕ>): read(form(x) ++ t) = Some((x, t)) {
+        rw(form);
+        if space: x == 0x20 {
+            have eq: x = 0x20 := by ground;
+            rw(eq);
+            Refl()
+        } else if allowed: literal(x) {
+            direct(x, t, allowed)
+        } else {
+            restore(x, t)
+        }
+    }
+
+    theorem first(x: ℕ, xs, tail: List<ℕ>): read(field([x, ..xs]) ++ tail) = Some((x, field(xs) ++ tail)) {
+        rw(field, append_assoc);
+        front(x, field(xs) ++ tail)
+    }
+
+    theorem split(
+        xs, ys, s, t: List<ℕ>,
+        left: read(s) = None, right: read(t) = None,
+        same: field(xs) ++ s = field(ys) ++ t,
+    ): xs = ys ∧ s = t {
+        match xs generalizing (ys, same) {
+            [] => match ys {
+                [] => ⟨Refl(), same⟩,
+                [y, ..u] => {
+                    have bad := left.symm.trans(cong_fn(read, same)).trans(first(y, u, t));
+                    false_elim(Option::none_ne_some(bad))
+                },
+            },
+            [x, ..r] with (ih) => match ys {
+                [] => {
+                    have bad := right.symm.trans(cong_fn(read, same.symm)).trans(first(x, r, s));
+                    false_elim(Option::none_ne_some(bad))
+                },
+                [y, ..u] => {
+                    have pair := Option::some_inj(first(x, r, s).symm.trans(cong_fn(read, same)).trans(first(y, u, t)));
+                    have rest := ih(u, cong_fn(λ p => p.snd, pair));
+                    ⟨cong_cons(cong_fn(λ p => p.fst, pair), rest.left), rest.right⟩
+                },
+            },
+        }
+    }
+}

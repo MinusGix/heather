@@ -47,6 +47,11 @@ import encoding_probes
 import encoding_reader
 import text_encoder
 import web_steps
+import form_probes
+import opaque_model
+import opaque_probes
+import opaque_reader
+import url_sets
 import url_methods
 import url_reader
 from assignment_probes import ASSIGNMENTS, Case, cases, observation
@@ -1160,6 +1165,67 @@ class TextEncoder(unittest.TestCase):
         changed = text_encoder.generate(json.dumps(data))
         self.assertIn("bytes(word(c), 3, 0xf1)", changed[text_encoder.ENCODER])
         self.assertIn("{ 3 } else { 1 }", changed[text_encoder.BUFFER])
+
+
+class URLBytes(unittest.TestCase):
+    def test_reproduce_path_and_form(self):
+        text = opaque_model.snapshot()
+        verify(opaque_model.generate(text))
+        url, infra, alpha, keep = opaque_model.rules(text)
+        self.assertEqual(len(alpha), 62)
+        self.assertEqual(set(keep) - set(alpha), set(map(ord, "*-._")))
+        self.assertEqual(infra["controls"]["last"], 31)
+        self.assertEqual(url["state"]["final"], "%20")
+        with self.assertRaisesRegex(ValueError, "unmodified"):
+            opaque_reader.extract({"url": b"", "infra": b"", "encoding": b""})
+
+    def test_code_labels_and_ranges(self):
+        self.assertEqual(url_sets.points("U+0020 SPACE, and U+002A (*) to U+002C (,), inclusive"),
+                         [32, 42, 43, 44])
+        for bad in ("U+002A (+)", "U+002A (*) or U+002B (+)", "U+002A (*) to U+002B (+)",
+                    "U+002B (+) to U+002A (*), inclusive", "U+002A (*), U+002A (*)",
+                    "U+0100 (Ā)", "U+002A (*)!"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                url_sets.points(bad)
+
+    def test_changes_in_definitions_and_steps(self):
+        for key, field, wrong in (("state", "beforeQuery", 35), ("state", "final", "+"),
+                                  ("percent", "hex", "lower"), ("escaped", "inside", "copy"),
+                                  ("serialize", "order", "value then name"), ("serialize", "join", 42),
+                                  ("update", "field", "path"), ("update", "empty", "string")):
+            data = json.loads(opaque_model.snapshot())
+            data["url"]["facts"][key][field] = wrong
+            with self.subTest(key=key, field=field), self.assertRaises(ValueError):
+                opaque_model.generate(json.dumps(data))
+        for key, field, value in (("path", "extends", "C0 control"), ("component", "add", [])):
+            data = json.loads(opaque_model.snapshot())
+            data["url"]["facts"]["sets"][key][field] = value
+            with self.subTest(key=key, field=field), self.assertRaises(ValueError):
+                opaque_model.generate(json.dumps(data))
+        data = json.loads(opaque_model.snapshot())
+        data["url"]["facts"]["serialize"]["join"] = 33
+        self.assertIn("[0x21, ..output]", opaque_model.generate(json.dumps(data))[opaque_model.FORM_DATA])
+
+    def test_opaque_and_form_cases(self):
+        paths = list(opaque_probes.cases())
+        self.assertEqual(len(set(paths)), 56)
+        for suffix in ("?test", "?test#test"):
+            case = opaque_probes.Case("space", 4, suffix)
+            self.assertIn(case, paths)
+            self.assertEqual(opaque_probes.path(case), "space   %20")
+        self.assertEqual(opaque_probes.path(opaque_probes.Case("🚀", 0, "?")), "%F0%9F%9A%80")
+        rows = list(form_probes.cases())
+        self.assertEqual(len(rows), 249)
+        self.assertEqual(len(set(rows)), len(rows))
+        self.assertEqual(form_probes.component(tuple(map(ord, " +*~-%"))), "+%2B*%7E-%25")
+        self.assertEqual(form_probes.component((0xd800,)), "%EF%BF%BD")
+        self.assertEqual(form_probes.predict(form_probes.Case((((), ()), ((), ())))),
+                         form_probes.observation("=&="))
+        for bad in (None, False, 0, ["x"], [{"a": "b"}, "y"]):
+            with self.assertRaises(ValueError):
+                form_probes.observation(bad)
+            with self.assertRaises(ValueError):
+                opaque_probes.observation(bad)
 
 
 class URLMethods(unittest.TestCase):
@@ -2553,6 +2619,18 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_url_encoding_errors_are_well_typed_but_break_the_proofs(self):
+        for file, old, wrong, law in [
+                (opaque_model.PERCENT, "[0x2b]", "[0x25]", "percent_laws.hthr"),
+                (opaque_model.OPAQUE, "if delimit(t)", "if ! delimit(t)", "opaque_laws.hthr"),
+                (opaque_model.FORM_DATA, "field(r.name)", "field(r.value)", "form_laws.hthr"),
+                (opaque_model.OPAQUE, "query = value", "query = url.query", "url_associated.hthr")]:
+            with self.subTest(file=file, law=law):
+                self.reject_mutation(file, old, wrong, law)
+        for file in ("url_associated.hthr", "percent_ascii.hthr"):
+            restored = self.check(file)
+            self.assertEqual(restored.returncode, 0, restored.stdout)
 
     def test_encoder_errors_are_well_typed_but_break_the_proofs(self):
         for file, old, wrong, law in [

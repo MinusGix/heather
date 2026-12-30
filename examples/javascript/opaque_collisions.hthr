@@ -1,0 +1,120 @@
+// The last raw space before a state change and a literal "%20" give
+// the same path. Only the first of them increments the error count.
+import self::opaque_laws;
+import self::percent_ascii;
+
+namespace Opaque {
+    fn put(x: ℕ, r: Segment) → Segment { Segment::mk([x, ..r.path], r.errors, r.stop) }
+
+    theorem plain(c: Char, lo: 0x20 < c.code, hi: c.code <= 0x7e): URLBytes::scalar(c) = [c.code] {
+        rw(URLBytes::formula, Encoding::digits);
+        if c.code < 0x80 {
+            have h: [c.code].map(URLBytes::c0).flatten() = URLBytes::c0(c.code) :=
+                append_nil(URLBytes::c0(c.code));
+            rw(h, URLBytes::c0);
+            if bad: c.code <= 0x1f || 0x7e < c.code { false_elim(by ground) } else { Refl() }
+        } else {
+            false_elim(by omega)
+        }
+    }
+
+    theorem visible_step(
+        c: Char, t: List<Char>, r: Segment,
+        lo: 0x20 < c.code, hi: c.code <= 0x7e, other: c.code ≠ 0x3f, hash: c.code ≠ 0x23,
+        valid: (if c.code == 0x25 { escape(t) } else { url_point(c) }) = true,
+    ): step(c, t, r) = put(c.code, r) {
+        rw(step);
+        if c.code == 0x3f { false_elim(by ground) } else if c.code == 0x23 { false_elim(by ground) } else if c.code == 0x20 { false_elim(by ground) } else { rw(plain(c, lo, hi), valid); Refl() }
+    }
+
+    theorem letter(
+        c: Char, t: List<Char>,
+        lo: 0x20 < c.code, hi: c.code <= 0x7e, other: c.code ≠ 0x3f, hash: c.code ≠ 0x23, pct: c.code ≠ 0x25,
+        valid: url_point(c),
+    ): scan([c, ..t]) = put(c.code, scan(t)) {
+        apply visible_step(c, t, scan(t), lo, hi, other, hash);
+        if c.code == 0x25 { false_elim(by ground) } else { valid }
+    }
+
+    theorem one_step(c: Char, t: List<Char>): scan([c, ..t]) = step(c, t, scan(t)) { Refl() }
+
+    theorem mark(t: List<Char>, r: Segment): step('%', ['2', '0', ..t], r) = put(0x25, r) {
+        visible_step('%', ['2', '0', ..t], r, by omega, by omega, by decide, by decide, Refl())
+    }
+
+    theorem escaped(t: List<Char>):
+        scan(['%', '2', '0', ..t]) = Segment::mk([0x25, 0x32, 0x30, ..scan(t).path], scan(t).errors, scan(t).stop)
+    {
+        rw(one_step, mark, letter('2', _, by omega, by omega, by decide, by decide, by decide, by decide),
+            letter('0', _, by omega, by omega, by decide, by decide, by decide, by decide));
+        Refl()
+    }
+
+    fn printed(n: ℕ, t: List<Char>) → List<Char> { List::replicate(n, ' ') ++ ['%', '2', '0', ..t] }
+
+    theorem keep(t: List<Char>, r: Segment, other: delimit(t) = false): step(' ', t, r) = prepend(r) {
+        have h: step(' ', t, r) =
+            Segment::mk((if delimit(t) { [0x25, 0x32, 0x30] } else { [0x20] }) ++ r.path, Succ(r.errors), r.stop)
+            := Refl();
+        rw(h, other);
+        Refl()
+    }
+
+    theorem longer(n: ℕ, t: List<Char>): scan(printed(Succ(n), t)) = prepend(scan(printed(n, t))) {
+        have no: delimit(printed(n, t)) = false := match n {
+            0 => Refl(),
+            Succ(i) => Refl(),
+        };
+        have more: printed(Succ(n), t) = [' ', ..printed(n, t)] := Refl();
+        rw(more, one_step, keep(_, _, no));
+        Refl()
+    }
+
+    theorem percent(n: ℕ, t: List<Char>): scan(printed(n, t)) =
+        Segment::mk(List::replicate(n, 0x20) ++ [0x25, 0x32, 0x30, ..scan(t).path], scan(t).errors + n, scan(t).stop)
+    {
+        match n {
+            0 => {
+                have z: scan(t).errors + 0 = scan(t).errors := by omega;
+                rw(z);
+                escaped(t)
+            },
+            Succ(i) with (ih) => {
+                have s: scan(t).errors + Succ(i) = Succ(scan(t).errors + i) := by omega;
+                rw(longer, ih, s);
+                Refl()
+            },
+        }
+    }
+
+    fn word(t: List<Char>) → List<Char> { ['s', 'p', 'a', 'c', 'e', ..t] }
+
+    fn prefix(z: Segment) → Segment {
+        Segment::mk([0x73, 0x70, 0x61, 0x63, 0x65, ..z.path], z.errors, z.stop)
+    }
+
+    theorem start_word(t: List<Char>): scan(word(t)) = prefix(scan(t)) {
+        rw(word, letter('s', _, by omega, by omega, by decide, by decide, by decide, by decide),
+            letter('p', _, by omega, by omega, by decide, by decide, by decide, by decide),
+            letter('a', _, by omega, by omega, by decide, by decide, by decide, by decide),
+            letter('c', _, by omega, by omega, by decide, by decide, by decide, by decide),
+            letter('e', _, by omega, by omega, by decide, by decide, by decide, by decide));
+        Refl()
+    }
+
+    fn report(z: Segment) → Segment { z with { errors = Succ(z.errors) } }
+
+    theorem collision_query(n: ℕ, t: List<Char>):
+        scan(word(run(n, ['?', ..t]))) = report(scan(word(printed(n, ['?', ..t]))))
+    {
+        rw(start_word, start_word, query, percent);
+        Refl()
+    }
+
+    theorem collision_fragment(n: ℕ, t: List<Char>):
+        scan(word(run(n, ['#', ..t]))) = report(scan(word(printed(n, ['#', ..t]))))
+    {
+        rw(start_word, start_word, fragment, percent);
+        Refl()
+    }
+}

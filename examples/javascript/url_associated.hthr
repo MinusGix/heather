@@ -1,0 +1,51 @@
+import self::form_laws;
+import self::opaque_laws;
+import self::url_context;
+
+namespace Opaque {
+    theorem recover(url: Url, bytes: List<ℕ>): update(url, bytes).query.unwrap_or([]) = bytes {
+        match bytes {
+            [] => Refl(),
+            [x, ..t] => Refl(),
+        }
+    }
+
+    theorem same(u, v: Url, bytes: List<ℕ>): update(u, bytes).query = update(v, bytes).query {
+        Refl()
+    }
+}
+
+namespace SearchParams {
+    theorem query_iff(u, v: Opaque::Url, xs, ys: Rows): sync(u, xs).query = sync(v, ys).query ↔ xs = ys {
+        ⟨
+            λ h => {
+                have raw := cong_fn(λ (q: Option<List<ℕ>>) => q.unwrap_or(([]: List<ℕ>)), h);
+                recovered(xs, ys, Opaque::recover(u, serialize(xs)).symm.trans(raw).trans(Opaque::recover(v, serialize(ys))))
+            },
+            λ h => { rw(h); Opaque::same(u, v, serialize(ys)) },
+        ⟩
+    }
+
+    theorem cleared(u: Opaque::Url, xs: Rows): sync(u, xs).query = None ↔ xs = [] {
+        query_iff(u, u, xs, [])
+    }
+
+    theorem after_sort(u, v: Opaque::Url, xs, ys: Rows):
+        sync(u, sort(xs)).query = sync(v, sort(ys)).query ↔ indistinguishable(xs, ys)
+    {
+        query_iff(u, v, sort(xs), sort(ys)).trans(all_tests(xs, ys).symm)
+    }
+
+    theorem last_pair(n, v: WebIDL::USVString): delete([Row::mk(n, v)], n, None) = [] {
+        have hit: chosen(n, None, Row::mk(n, v)) := matches(n, Row::mk(n, v)).mpr(Refl());
+        rw(delete_step, hit);
+        Refl()
+    }
+
+    theorem deleted(u: Opaque::Url, n, v: WebIDL::USVString):
+        sync(u, delete([Row::mk(n, v)], n, None)) = Opaque::Url::mk(u.path, None, u.fragment)
+    {
+        rw(last_pair);
+        Refl()
+    }
+}

@@ -1,0 +1,278 @@
+{
+  "url": {
+    "source": "https://github.com/whatwg/url/blob/a08ef586d5425254f5555838ab91ef80445b5843/url.bs",
+    "sha256": "9fc1b9a9856e604f4c0ed0c8dba47b7fa3f475ff7f7833c9e8bd1a4664f6d823",
+    "facts": {
+      "points": {
+        "lines": [
+          2196,
+          2220
+        ],
+        "punctuation": [
+          33,
+          36,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          58,
+          59,
+          61,
+          63,
+          64,
+          95,
+          126
+        ],
+        "unicode": [
+          160,
+          1114109
+        ]
+      },
+      "sets": {
+        "c0": {
+          "lines": [
+            472,
+            474
+          ],
+          "above": 126
+        },
+        "query": {
+          "lines": [
+            480,
+            482
+          ],
+          "extends": "C0 control",
+          "add": [
+            32,
+            34,
+            35,
+            60,
+            62
+          ]
+        },
+        "path": {
+          "lines": [
+            490,
+            492
+          ],
+          "extends": "query",
+          "add": [
+            63,
+            94,
+            96,
+            123,
+            125
+          ]
+        },
+        "userinfo": {
+          "lines": [
+            494,
+            496
+          ],
+          "extends": "path",
+          "add": [
+            47,
+            58,
+            59,
+            61,
+            64,
+            91,
+            92,
+            93,
+            124
+          ]
+        },
+        "component": {
+          "lines": [
+            498,
+            500
+          ],
+          "extends": "userinfo",
+          "add": [
+            36,
+            37,
+            38,
+            43,
+            44
+          ]
+        },
+        "application/x-www-form-urlencoded": {
+          "lines": [
+            509,
+            511
+          ],
+          "extends": "component",
+          "add": [
+            33,
+            39,
+            40,
+            41,
+            126
+          ]
+        },
+        "exceptionNote": {
+          "lines": [
+            513,
+            515
+          ],
+          "besidesAlphanumerics": [
+            42,
+            45,
+            46,
+            95
+          ]
+        }
+      },
+      "state": {
+        "lines": [
+          3034,
+          3071
+        ],
+        "final": "%20",
+        "invalid": "report and append",
+        "set": "c0",
+        "query": 63,
+        "fragment": 35,
+        "space": 32,
+        "beforeQuery": 63,
+        "beforeFragment": 35,
+        "literal": 32
+      },
+      "percent": {
+        "lines": [
+          409,
+          412
+        ],
+        "scalar": [
+          590,
+          594
+        ],
+        "mark": 37,
+        "hex": "upper",
+        "digits": 2
+      },
+      "escaped": {
+        "lines": [
+          518,
+          580
+        ],
+        "spaceAsPlus": "application/x-www-form-urlencoded",
+        "outside": "copy",
+        "inside": "percent-encode",
+        "space": 32,
+        "plus": 43
+      },
+      "serialize": {
+        "lines": [
+          3548,
+          3583
+        ],
+        "stringifier": [
+          4265,
+          4266
+        ],
+        "default": "UTF-8",
+        "order": "name then value",
+        "join": 38,
+        "equals": 61
+      },
+      "path": {
+        "lines": [
+          3253,
+          3270
+        ],
+        "getter": [
+          3935,
+          3937
+        ],
+        "opaque": "return path"
+      },
+      "update": {
+        "lines": [
+          4122,
+          4137
+        ],
+        "detached": "return",
+        "field": "query",
+        "empty": "null"
+      }
+    }
+  },
+  "encoding": {
+    "source": "https://github.com/whatwg/encoding/blob/12e5ae955f719d0cbb597547af9e1c68b28db923/encoding.bs",
+    "sha256": "124274a16bb908a441d8191e6bb657206bde0b60369eb12a049be46395903ef7",
+    "facts": {
+      "output": [
+        819,
+        828
+      ],
+      "encodeOrFail": [
+        1241,
+        1256
+      ],
+      "utf8": "unchanged",
+      "mode": "fatal"
+    }
+  },
+  "infra": {
+    "source": "https://github.com/whatwg/infra/blob/c2d734035beca82816ad108e94051b6b2047c539/infra.bs",
+    "sha256": "0499ed047fd209471b6f0f703bb693f4295ca7871a31591352297b4f87eda351",
+    "facts": {
+      "ascii": {
+        "lines": [
+          1143,
+          1163
+        ],
+        "digit": [
+          48,
+          57
+        ],
+        "alpha": [
+          [
+            65,
+            90
+          ],
+          [
+            97,
+            122
+          ]
+        ],
+        "hex": [
+          [
+            65,
+            70
+          ],
+          [
+            97,
+            102
+          ]
+        ]
+      },
+      "controls": {
+        "lines": [
+          1134,
+          1135
+        ],
+        "last": 31
+      },
+      "noncharacters": {
+        "lines": [
+          1103,
+          1107
+        ],
+        "range": [
+          64976,
+          65007
+        ],
+        "planeSize": 65536,
+        "firstEnd": 65534
+      }
+    }
+  }
+}

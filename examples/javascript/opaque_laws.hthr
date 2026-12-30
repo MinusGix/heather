@@ -1,0 +1,37 @@
+import self::opaque_path;
+
+namespace Opaque {
+    fn run(n: ℕ, t: List<Char>) → List<Char> { List::replicate(Succ(n), ' ') ++ t }
+
+    fn prepend(r: Segment) → Segment { Segment::mk([0x20, ..r.path], Succ(r.errors), r.stop) }
+
+    theorem more(n: ℕ, t: List<Char>): scan(run(Succ(n), t)) = prepend(scan(run(n, t))) { Refl() }
+
+    theorem spaces(
+        n: ℕ, t: List<Char>, transition: Stop,
+        one: scan([' ', ..t]) = Segment::mk([0x25, 0x32, 0x30], 1, transition),
+    ): scan(run(n, t)) = Segment::mk(List::replicate(n, 0x20) ++ [0x25, 0x32, 0x30], Succ(n), transition) {
+        match n {
+            0 => one,
+            Succ(i) with (ih) => { rw(more, ih); Refl() },
+        }
+    }
+
+    theorem query(n: ℕ, t: List<Char>):
+        scan(run(n, ['?', ..t])) = Segment::mk(List::replicate(n, 0x20) ++ [0x25, 0x32, 0x30], Succ(n), Query(t))
+    {
+        spaces(n, ['?', ..t], Query(t), Refl())
+    }
+
+    theorem fragment(n: ℕ, t: List<Char>):
+        scan(run(n, ['#', ..t])) = Segment::mk(List::replicate(n, 0x20) ++ [0x25, 0x32, 0x30], Succ(n), Fragment(t))
+    {
+        spaces(n, ['#', ..t], Fragment(t), Refl())
+    }
+
+    theorem unchanged(url: Url, bytes: List<ℕ>):
+        pathname(update(url, bytes)) = pathname(url) ∧ update(url, bytes).fragment = url.fragment
+    {
+        ⟨Refl(), Refl()⟩
+    }
+}
