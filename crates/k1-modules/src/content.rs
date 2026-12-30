@@ -44,7 +44,12 @@ fn hashes(bytes: &[u8], width: usize) -> impl Iterator<Item = Hash> {
 
 impl<'a> Contents<'a> {
     pub fn new(deps: &[Import<'a>], names: &'a [Symbol]) -> Self {
-        let rows: Vec<_> = deps.iter().flat_map(|dep| dep.rows.iter().map(|&local| Row { segment: dep.segment, local })).collect();
+        let mut rows = Vec::with_capacity(names.len());
+        for dep in deps {
+            for local in dep.rows.iter() {
+                rows.push(Row { segment: dep.segment, local });
+            }
+        }
         assert_eq!(rows.len(), names.len());
         Self { names, rows }
     }

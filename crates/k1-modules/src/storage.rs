@@ -16,6 +16,37 @@ struct Body {
     written: OnceLock<Box<[u8]>>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RawInstBinder {
+    pub head: Option<&'static str>,
+    pub is_must: bool,
+    pub same_arg: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PhasePart {
+    pub roots: std::ops::Range<usize>,
+    pub rows: std::ops::Range<usize>,
+    pub phase: u8,
+}
+
+pub(super) type InstBinderSlot = OnceLock<Option<Box<[RawInstBinder]>>>;
+
+/// Precomputed per-segment intrinsic metadata, computed once at segment creation
+/// so every downstream importer avoids rescanning declarations or re-parsing names.
+#[derive(Debug)]
+pub(super) struct SegmentMeta {
+    pub has_helpers: bool,
+    pub phase_parts: Box<[PhasePart]>,
+    /// For each own row when `!has_helpers`: `(root, group_first_local, group_width)`.
+    pub row_groups: Box<[(u32, u32, u32)]>,
+    pub nominal_heads: Box<[(&'static str, Symbol)]>,
+    pub reducible_heads: Box<[&'static str]>,
+    pub reducible_class_aliases: Box<[Symbol]>,
+    /// One lazy cell per entry in `registry_delta.instances`.
+    pub instance_binders: Box<[InstBinderSlot]>,
+}
+
 #[derive(Debug)]
 pub struct Segment {
     pub(super) name: String,
@@ -33,7 +64,7 @@ pub struct Segment {
     pub registry_reads: RegistryReads,
     /// Deduplicated transitive imports in this segment's slot numbering.
     /// With the numbers that [Self::visible] takes.
-    pub registry_view: RegistryView,
+    pub registry_view: Arc<RegistryView>,
     file: Mutex<File>,
     pub(super) dependencies: Arc<[String]>,
     imports: Vec<String>,
@@ -42,8 +73,6 @@ pub struct Segment {
     slots: Vec<Symbol>,
     /// All that it could use, in the order of this build, and then its own.
     pub(super) visible: Vec<Symbol>,
-    /// What arithmetic its imports install. See `imports` in `lib.rs`.
-    pub(super) phase: u8,
     pub(super) hidden: Symbols,
     pub(super) scope: Option<Symbols>,
     public: OnceLock<Symbols>,
@@ -60,6 +89,7 @@ pub struct Segment {
     // Packed one-axiom envelopes for direct replay, independent of Signature.ty.
     signatures: Vec<u8>,
     bodies: Vec<Body>,
+    pub(super) meta: SegmentMeta,
     pub(super) own: receipt::OwnSurface,
     pub(super) skip: Option<receipt::SkipInfo>,
 }
@@ -70,6 +100,14 @@ impl Segment {
     }
     pub(super) fn local_symbol(&self, i: usize) -> &Symbol {
         &self.slots[self.slots.len() - self.rows.len() + i]
+    }
+    pub(super) fn own_symbols(&self) -> &[Symbol] {
+        &self.slots[self.slots.len() - self.rows.len()..]
+    }
+    pub(super) fn raw_instance_binders(&self, inst_idx: usize) -> Option<&[RawInstBinder]> {
+        self.meta.instance_binders[inst_idx]
+            .get_or_init(|| registry_cache::extract_raw_inst_binders(self, inst_idx))
+            .as_deref()
     }
     /// What a full name in its registrations is about.
     pub(super) fn known_as(&self, name: &str) -> Option<&Symbol> {
@@ -1236,19 +1274,103 @@ fn compact_metadata(compiled: &mut Compiled, imports: usize) -> Result<HashMap<u
     Ok(places)
 }
 
+fn build_segment_meta(
+    unit: &Unit<'_>,
+    rows: &[Signature],
+    own_syms: &[Symbol],
+    blocks: &BTreeMap<usize, Decl>,
+    init_phase: u8,
+    instance_binders: Box<[InstBinderSlot]>,
+) -> SegmentMeta {
+    let has_helpers = own_syms.iter().any(|s| s.is_helper());
+    let mut phase_parts = Vec::new();
+    let mut cur_phase = init_phase;
+    let mut row = 0usize;
+    let mut first_root = 0usize;
+    let mut start_row = 0usize;
+    for (root, &width) in unit.widths.iter().enumerate() {
+        let mut new_phase = cur_phase;
+        let before = row;
+        while width != 0 && own_syms[row].is_helper() {
+            new_phase = new_phase.max(own_syms[row].phase());
+            row += 1;
+        }
+        if new_phase != cur_phase {
+            if first_root != root {
+                phase_parts.push(PhasePart { roots: first_root..root, rows: start_row..before, phase: cur_phase });
+            }
+            first_root = root;
+            start_row = before;
+            cur_phase = new_phase;
+        }
+        let mut seen = 0usize;
+        while seen < width {
+            if !own_syms[row].is_lifted() { seen += 1; }
+            row += 1;
+        }
+    }
+    phase_parts.push(PhasePart { roots: first_root..unit.widths.len(), rows: start_row..row, phase: cur_phase });
+
+    let mut row_groups = Vec::new();
+    if !has_helpers {
+        row_groups.reserve(rows.len());
+        let mut local = 0usize;
+        for (root, &width) in unit.widths.iter().enumerate() {
+            if width == 0 { continue }
+            let group_start = local;
+            let mut seen = 0usize;
+            while seen < width {
+                if !own_syms[local].is_lifted() { seen += 1; }
+                local += 1;
+            }
+            let group_width = (local - group_start) as u32;
+            for _ in group_start..local {
+                row_groups.push((root as u32, group_start as u32, group_width));
+            }
+        }
+    }
+
+    let mut nominal_heads = Vec::with_capacity(blocks.len());
+    let mut reducible_seen = HashSet::default();
+    let mut reducible_heads = Vec::new();
+    let mut reducible_class_aliases = Vec::new();
+    for (i, (sig, &sym)) in rows.iter().zip(own_syms).enumerate() {
+        if blocks.contains_key(&i) {
+            nominal_heads.push((sym.text(), sym));
+        } else if sig.reducible() {
+            if reducible_seen.insert(sym.text()) {
+                reducible_heads.push(sym.text());
+            }
+            if sig.may_be_class_alias {
+                reducible_class_aliases.push(sym);
+            }
+        }
+    }
+
+    SegmentMeta {
+        has_helpers,
+        phase_parts: phase_parts.into_boxed_slice(),
+        row_groups: row_groups.into_boxed_slice(),
+        nominal_heads: nominal_heads.into_boxed_slice(),
+        reducible_heads: reducible_heads.into_boxed_slice(),
+        reducible_class_aliases: reducible_class_aliases.into_boxed_slice(),
+        instance_binders,
+    }
+}
+
 /// `context` is all that the module depends on whatever it asks for, and `forwarded` what
 /// its imports offer. With `whole`, it depends on all of that plus `whole_behind`.
 #[allow(clippy::type_complexity)]
 pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     (context, forwarded, whole_behind, whole, test_context, check_tests): (Vec<u8>, Vec<u8>, Vec<u8>, bool, Option<(Vec<u8>, bool)>, bool),
-    (contents, scope, selection_names): (&Contents<'_>, Option<&Symbols>, Vec<String>),
-    (dependencies, imports, targets): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>),
-    compile: impl FnOnce(&[Symbol], &RegistryView, bool) -> Result<(Compiled, Module)>)
+    (contents, slot_ids, scope, selection_names): (&Contents<'_>, Arc<Slots>, Option<&Symbols>, Vec<String>),
+    (dependencies, imports, targets, import_phase): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>, u8),
+    compile: impl FnOnce(&[Symbol], &Arc<Slots>, &Arc<RegistryView>, bool) -> Result<(Compiled, Module)>)
     -> Result<(Segment, bool, bool)>
 {
     let slots = contents.names;
     let reading = trace::phase("read cache");
-    let seen = Seen::new(contents, scope, &imports.view);
+    let seen = Seen::new(contents, Arc::clone(&slot_ids), scope, &imports.view);
     // Local names are already bound by the non-test token hash. The visible interface
     // never depends on `test theorem`s so importers' keys and `Offer` stay identical.
     let mut visible = Sha256::new();
@@ -1378,7 +1500,9 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         // Check the sidecar against the actual target, even on a warm hit.
         // The module key also pins the complete source and import interfaces.
         verify_derives(&rows, &delta, &numbered)?;
-        let phase = slots.iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
+        let phase = import_phase;
+        let instance_binders: Box<[_]> = (0..delta.instances.len()).map(|_| OnceLock::new()).collect();
+        let meta = build_segment_meta(unit, &rows, &numbered[loaded.len()..], &blocks, phase, instance_binders);
         let eligible = !whole && (!has_test_reads || !whole_with_tests);
         let (own, skip) = build_receipt_meta(
             name, unit, phase, &dependencies, &rows, &numbered, &all, scope,
@@ -1387,8 +1511,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             eligible, &selection_names,
         )?;
         Ok(Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.to_path_buf(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone().into(),
-            imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), rests: OnceLock::new(), numbers: OnceLock::new(), slots: numbered, visible: all, phase, rows, blocks, learned, warnings, interface: exported.finish(), signatures,
-            bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default(), own, skip })
+            imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), rests: OnceLock::new(), numbers: OnceLock::new(), slots: numbered, visible: all, rows, blocks, learned, warnings, interface: exported.finish(), signatures,
+            bodies, meta, registry_delta: delta, registry_reads, registry_view: Arc::new(RegistryView::default()), own, skip })
     };
     let try_open = |p: &Path, k: Hash, has_test_reads: bool| {
         let one = |fp: &Path| open(File::open(fp)?, p, k, has_test_reads);
@@ -1416,7 +1540,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         Some(_) => (key_notest, path_notest.as_path(), false, false),
         None => (key_notest, path_notest.as_path(), false, true),
     };
-    let (mut compiled, module) = compile(slots, &imports.view, has_test_reads)?;
+    let (mut compiled, module) = compile(slots, &slot_ids, &imports.view, has_test_reads)?;
     let _writing = trace::phase("write cache");
     let (schema, all) = expand(unit, &compiled.layout, name, slots)?;
     let content_hashes = contents.own(&module, &all, &schema)?;
@@ -1428,6 +1552,17 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let places = compact_metadata(&mut compiled, slots.len())?;
     let loaded: Vec<_> = compiled.touched.iter().map(|&slot| slot as u32).collect();
     let numbered: Vec<_> = compiled.touched.iter().map(|&slot| slots[slot]).chain(all[slots.len()..].iter().copied()).collect();
+    let instance_binders: Box<[_]> = if compiled.delta.instances.is_empty() {
+        Box::new([])
+    } else {
+        let arena = module.arena();
+        compiled.delta.instances.iter().map(|row| {
+            let extracted = registry_cache::extract_raw_inst_binders_arena(
+                &arena, &all, &schema, &compiled.learned, slots.len(), loaded.len(), row,
+            );
+            OnceLock::from(extracted)
+        }).collect()
+    };
     let names = names_hash(&numbered);
     let mut learned_bytes = Vec::new();
     write_learned(&mut learned_bytes, &compiled.learned, &compiled.arities)?;
@@ -1509,7 +1644,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         bodies.push(Body { location, signature, ty: OnceLock::new(), decoded: OnceLock::new(), bytes: cached_bytes, constants: Default::default(), written: OnceLock::new() });
     }
     verify_derives(&rows, &compiled.delta, &numbered)?;
-    let phase = slots.iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
+    let phase = import_phase;
+    let meta = build_segment_meta(unit, &rows, &numbered[loaded.len()..], &blocks, phase, instance_binders);
     let eligible = !whole && (!has_test_reads || !whole_with_tests);
     let asked = if eligible { compiled.asked.iter().map(|s| s.to_string()).collect() } else { Vec::new() };
     let (own, skip) = build_receipt_meta(
@@ -1536,7 +1672,6 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         numbers: OnceLock::from(names),
         slots: numbered,
         visible: all,
-        phase,
         rows,
         blocks,
         learned: compiled.learned,
@@ -1544,6 +1679,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         interface: exported.finish(),
         signatures,
         bodies,
+        meta,
         registry_delta: compiled.delta,
         registry_reads: compiled.reads,
         registry_view: imports.view,

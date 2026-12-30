@@ -18,50 +18,93 @@ struct Row {
     width: usize,
 }
 
+/// Flat CSR storage of `(required_name_slot_groups, decl_id)` without
+/// per-entry `Vec<Vec<u32>>` heap allocations.
+struct MentionTable {
+    slots: Vec<u32>,
+    groups: Vec<(u32, u32)>,
+    entries: Vec<(u32, u32, u32)>,
+}
+
+impl MentionTable {
+    fn new() -> Self {
+        Self { slots: Vec::new(), groups: Vec::new(), entries: Vec::new() }
+    }
+
+    fn is_empty(&self) -> bool { self.entries.is_empty() }
+
+    fn each_matching(&self, loaded: impl Fn(u32) -> bool, mut found: impl FnMut(u32)) {
+        for &(gs, ge, id) in &self.entries {
+            if self.groups[gs as usize..ge as usize].iter().all(|&(ss, se)| {
+                self.slots[ss as usize..se as usize].iter().any(|&s| loaded(s))
+            }) {
+                found(id);
+            }
+        }
+    }
+
+    fn each_matching_unloaded(&self, loaded: &[bool], out: &mut Vec<usize>) {
+        for &(gs, ge, id) in &self.entries {
+            if loaded[id as usize] { continue }
+            if self.groups[gs as usize..ge as usize].iter().all(|&(ss, se)| {
+                self.slots[ss as usize..se as usize].iter().any(|&s| loaded[s as usize])
+            }) {
+                out.push(id as usize);
+            }
+        }
+    }
+}
+
 /// What the elaborator can ask for while it runs.
 struct Catalog {
-    ids: Slots,
+    ids: Arc<Slots>,
     /// The first slot with a name, and for each slot the next one with its name.
     names: HashMap<&'static str, u32>,
     next: Vec<u32>,
     access: Vec<Access>,
-    instances: HashMap<String, Vec<(Vec<String>, u32)>>,
+    view: Arc<RegistryView>,
     /// Theorems for `omega`, with the slots that each name in its term can mean.
-    facts: Vec<Mentions>,
-}
-
-/// The slots that each of some names can mean, and the declaration they are for.
-type Mentions = (Vec<Vec<u32>>, u32);
-
-fn applies((names, _): &Mentions, loaded: impl Fn(u32) -> bool) -> bool {
-    names.iter().all(|slots| slots.iter().any(|&s| loaded(s)))
+    facts: MentionTable,
 }
 
 const END: u32 = u32::MAX;
 
 impl Catalog {
-    fn new(slots: &[Symbol], scope: Option<&Symbols>, private: &[bool], view: &RegistryView) -> Self {
-        let ids = Slots::of(slots);
-        let mut names = HashMap::default();
+    fn new(slots: &[Symbol], ids: Arc<Slots>, scope: Option<&Symbols>, private: &[bool], view: Arc<RegistryView>) -> Self {
+        let mut names = HashMap::with_capacity_and_hasher(slots.len(), Default::default());
         let mut next = vec![END; slots.len()];
         for (i, s) in slots.iter().enumerate().rev() {
-            if s.name.starts_with('#') || is_lifted(&s.name) { continue }
+            if s.is_helper() || s.is_lifted() { continue }
             next[i] = names.insert(s.text(), i as u32).unwrap_or(END);
         }
         let access = slots.iter().zip(private).map(|(s, &private)| access(scope.is_none_or(|scope| scope.contains(s)), private)).collect();
-        let instances = view.all_instances().iter().map(|(class, rows)|
-            (class.clone(), rows.iter().map(|r| (r.heads.clone(), r.decl_id)).collect())).collect();
-        let mut catalog = Self { ids, names, next, access, instances, facts: vec![] };
-        catalog.facts = view.table("omega").iter().filter_map(|row| {
-            Some((row.fact()?.0.map(|name| catalog.meanings(name)).collect(), row.decl_id))
-        }).collect();
+        let mut catalog = Self { ids, names, next, access, view, facts: MentionTable::new() };
+        let omega = catalog.view.table("omega");
+        if !omega.is_empty() {
+            let mut table = MentionTable::new();
+            let mut cache: HashMap<&str, (u32, u32)> = HashMap::default();
+            for row in omega {
+                let Some((fact_names, _)) = row.fact() else { continue };
+                let gs = table.groups.len() as u32;
+                for name in fact_names {
+                    let range = catalog.intern_meanings(name, &mut cache, &mut table.slots);
+                    table.groups.push(range);
+                }
+                let ge = table.groups.len() as u32;
+                table.entries.push((gs, ge, row.decl_id));
+            }
+            catalog.facts = table;
+        }
         catalog
     }
 
-    fn meanings(&self, name: &str) -> Vec<u32> {
-        let mut slots = vec![];
-        self.each(name, &mut |id| slots.push(id));
-        slots
+    fn intern_meanings<'n>(&self, name: &'n str, cache: &mut HashMap<&'n str, (u32, u32)>, out: &mut Vec<u32>) -> (u32, u32) {
+        if let Some(&range) = cache.get(name) { return range }
+        let start = out.len() as u32;
+        self.each(name, &mut |id| out.push(id));
+        let range = (start, out.len() as u32);
+        cache.insert(name, range);
+        range
     }
 
     // Slots for a source name, including a full module path to one of them.
@@ -85,17 +128,28 @@ impl Imports for Catalog {
     }
 
     fn instances(&self, key: &[String], found: &mut dyn FnMut(u32)) {
-        for (heads, id) in self.instances.get(&key[0]).into_iter().flatten() {
-            if heads.len() == key.len() - 1 && heads.iter().zip(&key[1..]).all(|(a, b)| a == "_" || b == "_" || a == b) { found(*id) }
+        for row in self.view.instances(&key[0]) {
+            if row.heads.len() == key.len() - 1
+                && row.heads.iter().zip(&key[1..]).all(|(a, b)| a == "_" || b == "_" || a == b)
+            {
+                found(row.decl_id);
+            }
         }
     }
 
     fn classes_with(&self, member: &str, found: &mut dyn FnMut(u32)) {
-        for class in self.instances.keys() { self.named(&format!("{class}::{member}"), found) }
+        let mut buf = String::new();
+        for class in self.view.all_instances().keys() {
+            buf.clear();
+            buf.push_str(class);
+            buf.push_str("::");
+            buf.push_str(member);
+            self.named(&buf, found);
+        }
     }
 
     fn facts(&self, loaded: &dyn Fn(u32) -> bool, found: &mut dyn FnMut(u32)) {
-        self.facts.iter().filter(|fact| applies(fact, loaded)).for_each(|(_, id)| found(*id))
+        self.facts.each_matching(loaded, found);
     }
 
     fn has_facts(&self) -> bool { !self.facts.is_empty() }
@@ -108,7 +162,7 @@ pub(super) struct Index<'a> {
     slots: &'a [Symbol],
     helpers: Vec<usize>,
     behind: Arc<HashMap<String, Arc<[String]>>>,
-    view: &'a RegistryView,
+    view: &'a Arc<RegistryView>,
     // Importers may use different tactics with one name. Keep every candidate
     // so the elaborator can report the ambiguity where the name is used.
     tactics: HashMap<&'a str, Vec<&'a RegistryRow>>,
@@ -116,7 +170,7 @@ pub(super) struct Index<'a> {
     rows: Vec<Row>,
     catalog: Arc<Catalog>,
     /// Instances, with their class and the types that they are for.
-    instances: Vec<Mentions>,
+    instances: MentionTable,
     /// Cached mapping from each dependency segment's local slot IDs to global slot IDs.
     part_slots: Vec<OnceLock<Vec<u32>>>,
 }
@@ -274,16 +328,34 @@ pub(super) struct Found<T> {
 }
 
 impl<'a> Index<'a> {
-    pub(super) fn new(deps: &'a [Import<'a>], slots: &'a [Symbol],
-        scope: Option<&'a Symbols>, view: &'a RegistryView) -> Result<Self>
+    pub(super) fn new(deps: &'a [Import<'a>], slots: &'a [Symbol], slot_ids: Arc<Slots>,
+        scope: Option<&'a Symbols>, view: &'a Arc<RegistryView>) -> Result<Self>
     {
         let mut rows = Vec::with_capacity(slots.len());
         for (part, dep) in deps.iter().enumerate() {
-            let mut locals = dep.rows.iter().copied().peekable();
+            if !dep.segment.meta.has_helpers
+                && dep.segment.meta.row_groups.len() == dep.segment.declarations().len()
+                && let ImportRows::Range(ref range) = dep.rows
+            {
+                let base = rows.len();
+                let start = range.start;
+                for local in range.clone() {
+                    let (root, group_start, width) = dep.segment.meta.row_groups[local];
+                    rows.push(Row {
+                        part,
+                        root: root as usize,
+                        local,
+                        first: base + (group_start as usize - start),
+                        width: width as usize,
+                    });
+                }
+                continue
+            }
+            let mut locals = dep.rows.iter().peekable();
             for root in dep.roots.clone() {
                 let width = dep.unit.widths[root];
                 if width == 0 { continue }
-                while let Some(&local) = locals.peek().filter(|&&i| dep.segment.declarations()[i].name.starts_with('#')) {
+                while let Some(&local) = locals.peek().filter(|&&i| dep.segment.local_symbol(i).is_helper()) {
                     let first = rows.len();
                     let prefix = dep.segment.declarations()[local].name.split_once('/').unwrap().0;
                     while let Some(local) = locals.next_if(|&i| dep.segment.declarations()[i].name.starts_with(prefix)) {
@@ -296,7 +368,7 @@ impl<'a> Index<'a> {
                 let mut seen = 0;
                 while seen < width {
                     let Some(local) = locals.next() else { return Err(invalid("import boundary")) };
-                    if !is_lifted(&dep.segment.declarations()[local].name) { seen += 1; }
+                    if !dep.segment.local_symbol(local).is_lifted() { seen += 1; }
                     rows.push(Row { part, root, local, first, width: 0 });
                 }
                 let count = rows.len() - first;
@@ -327,13 +399,29 @@ impl<'a> Index<'a> {
                 return Err(invalid("invalid registered target"))
             }
         }
-        let helpers = slots.iter().enumerate().filter_map(|(i, s)| s.name.starts_with('#').then_some(i)).collect();
-        let catalog = Arc::new(Catalog::new(slots, scope, &private_slots(deps), view));
-        let instances = catalog.instances.iter().flat_map(|(class, rows)| rows.iter().map(|(heads, id)| {
-            // A type that no import declares is always there.
-            let types = heads.iter().filter(|head| *head != "_").map(|head| catalog.meanings(head)).filter(|slots| !slots.is_empty());
-            (std::iter::once(catalog.meanings(class)).chain(types).collect(), *id)
-        })).collect();
+        let helpers = slots.iter().enumerate().filter_map(|(i, s)| s.is_helper().then_some(i)).collect();
+        let catalog = Arc::new(Catalog::new(slots, slot_ids, scope, &private_slots(deps), Arc::clone(view)));
+        let mut instances = MentionTable::new();
+        {
+            let mut cache: HashMap<&str, (u32, u32)> = HashMap::default();
+            for (class, class_rows) in view.all_instances() {
+                let class_range = catalog.intern_meanings(class, &mut cache, &mut instances.slots);
+                for row in class_rows {
+                    let gs = instances.groups.len() as u32;
+                    instances.groups.push(class_range);
+                    // A type that no import declares is always there.
+                    for head in &row.heads {
+                        if head == "_" { continue }
+                        let range = catalog.intern_meanings(head, &mut cache, &mut instances.slots);
+                        if range.0 != range.1 {
+                            instances.groups.push(range);
+                        }
+                    }
+                    let ge = instances.groups.len() as u32;
+                    instances.entries.push((gs, ge, row.decl_id));
+                }
+            }
+        }
         let part_slots = (0..deps.len()).map(|_| OnceLock::new()).collect();
         Ok(Self { deps, slots, rows, instances, catalog, helpers, behind: behind(deps), tactics, rules, view, part_slots })
     }
@@ -379,7 +467,7 @@ impl<'a> Index<'a> {
         };
         let together = !mentioned(unit.source, &ast, skip_spans).iter().chain(&implied).any(|name| *name == "grind" || self.tactics.contains_key(name))
             && !ast.decls.iter().any(|d| matches!(d.kind.item, Item::Register(table, _) if ast[table.kind] == "tactic"))
-            && (self.slots.iter().any(|s| phase_of(&s.name) == 1) || !uses_tactics);
+            && (self.slots.iter().any(|s| s.phase() == 1) || !uses_tactics);
         let theorems: Vec<_> = ast.roots.iter().enumerate()
             .map(|(i, &root)| {
                 let id = leaf(&ast, root).1;
@@ -432,7 +520,7 @@ impl<'a> Index<'a> {
     fn likely(&self, names: &HashSet<&str>) -> impl Iterator<Item = usize> {
         let words: HashSet<&str> = names.iter().flat_map(|name| name.split("::")).collect();
         self.slots.iter().enumerate().filter(move |&(i, slot)| self.catalog.access[i] != Access::Private
-            && slot.name.rsplit_once("::").is_some_and(|(space, last)| words.contains(last) && words.contains(space.rsplit("::").next().unwrap())))
+            && slot.member_parts().is_some_and(|(space_last, last)| words.contains(last) && words.contains(space_last)))
             .map(|(i, _)| i)
     }
 
@@ -593,8 +681,10 @@ impl<'i, 'a> Loaded<'i, 'a> {
         loop {
             let Some(i) = round.pop() else {
                 if pending.is_empty() {
-                    let facts = index.catalog.facts.iter().filter(|_| self.facts);
-                    pending.extend(index.instances.iter().chain(facts).filter(|x| !self.slots[x.1 as usize] && applies(x, |i| self.slots[i as usize])).map(|x| x.1 as usize));
+                    index.instances.each_matching_unloaded(&self.slots, &mut pending);
+                    if self.facts {
+                        index.catalog.facts.each_matching_unloaded(&self.slots, &mut pending);
+                    }
                     if pending.is_empty() { break }
                 }
                 round = std::mem::take(&mut pending);
@@ -604,7 +694,7 @@ impl<'i, 'a> Loaded<'i, 'a> {
                 continue
             };
             let r = index.rows[i];
-            if index.slots[i].name.starts_with('#') { pending.extend(&index.helpers); continue }
+            if index.slots[i].is_helper() { pending.extend(&index.helpers); continue }
             if i == r.first { pending.extend(r.first + 1..r.first + r.width); } else { pending.push(r.first); }
             let seg = index.deps[r.part].segment;
             // A block mentions everything that its generated rows do.
@@ -667,7 +757,7 @@ impl<'i, 'a> Loaded<'i, 'a> {
     /// Whether these can come after others. Helpers change what `+` means, and
     /// the order of rules matters.
     fn can_wait(&self, slots: &[usize]) -> bool {
-        !slots.iter().any(|&i| self.index.slots[i].name.starts_with('#')) && self.rules(slots).next().is_none()
+        !slots.iter().any(|&i| self.index.slots[i].is_helper()) && self.rules(slots).next().is_none()
     }
 }
 
@@ -750,7 +840,7 @@ impl Opened<'_> {
         if original.filters.iter().any(|f| f.export) { return Err(invalid("expected non-exporting client")) }
         let (slots, deps) = import_plan(&seg.dependencies, &self.project, &self.modules)?;
         if slots != seg.imported() { return Err(invalid("stale import plan")) }
-        let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
+        let index = Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), &seg.registry_view)?;
         run(&Client { name: name.to_owned(), warn_unary: self.project.entry(name), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
     }
 }
@@ -765,7 +855,7 @@ impl Extended<'_, '_, '_> {
         let modules = LayeredModules { base: Some(&self.base.build.modules), extra: &self.build.modules };
         let (slots, deps) = import_plan(&seg.dependencies, &projects, &modules)?;
         if slots != seg.imported() { return Err(invalid("stale import plan")) }
-        let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
+        let index = Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), &seg.registry_view)?;
         run(&Client { name: name.to_owned(), warn_unary: projects.entry(name), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
     }
 }
@@ -845,7 +935,7 @@ impl Statements<'_> {
             }
             Ok(found)
         };
-        Ok(Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?.within(name, unit, false, None, run)?.value)
+        Ok(Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), &seg.registry_view)?.within(name, unit, false, None, run)?.value)
     }
 }
 
@@ -1287,8 +1377,8 @@ mod tests {
             assert_eq!(find(index, same), None);
 
             // `small` says `four = 3` where it is used, which isn't so.
-            let mut mixed = Index::new(index.deps, index.slots, None, index.view)?;
-            let ids = &mut Arc::get_mut(&mut mixed.catalog).unwrap().ids;
+            let mut mixed = Index::new(index.deps, index.slots, Arc::new(Slots::of(index.slots)), None, index.view)?;
+            let ids = Arc::get_mut(&mut Arc::get_mut(&mut mixed.catalog).unwrap().ids).unwrap();
             let [three, four] = ["three", "four"].map(|name| Symbol::new("base", name));
             let (a, b) = (ids.get(&three).unwrap(), ids.get(&four).unwrap());
             ids.set(&three, b);
@@ -1325,8 +1415,8 @@ mod tests {
 
             // Build an uncompared module where `small` says `four = 3`, just as in
             // `imports_are_what_was_checked`, and place it in `kept` with `compared` unset.
-            let mut mixed = Index::new(client.index.deps, client.index.slots, None, client.index.view)?;
-            let ids = &mut Arc::get_mut(&mut mixed.catalog).unwrap().ids;
+            let mut mixed = Index::new(client.index.deps, client.index.slots, Arc::new(Slots::of(client.index.slots)), None, client.index.view)?;
+            let ids = Arc::get_mut(&mut Arc::get_mut(&mut mixed.catalog).unwrap().ids).unwrap();
             let [three, four] = ["three", "four"].map(|name| Symbol::new("base", name));
             let (a, b) = (ids.get(&three).unwrap(), ids.get(&four).unwrap());
             ids.set(&three, b);

@@ -1,8 +1,9 @@
 //! Import-scoped registry dependencies for the segment cache.
 use heather_k1::hash::{HashMap, HashSet};
 use super::registry::*;
-use super::{Finished, Hash, Module, Segment, Slots, Symbol, digest, field, invalid, k, nominal, s, symbol};
-use std::{collections::{BTreeMap, BTreeSet}, io::Result};
+use super::storage::RawInstBinder;
+use super::{Finished, Hash, Learned, Module, Row, Segment, Slots, Symbol, digest, field, invalid, k, nominal, s, symbol};
+use std::{cell::RefCell, collections::{BTreeMap, BTreeSet}, io::Result, sync::Arc};
 
 /// Built-in `Operator::*` class names paired with the `as ...` designation ops they can compete with.
 const OPERATOR_CLASS_OPS: [(&str, &str); 13] = [
@@ -26,40 +27,42 @@ const RELATION_OPS: [&str; 7] = ["as <", "as <=", "as ≈", "as #", "as ∣", "a
 
 struct InstInfo<'a> {
     owner: &'a str,
-    heads: Vec<String>,
+    heads: &'a [String],
     /// Prerequisite classes guaranteed to be solved via `Mode::Inst` (`(class, same_first_arg)`).
-    must_prereqs: Vec<(String, bool)>,
+    must_prereqs: Vec<(&'static str, bool)>,
     /// All prerequisite classes that may be solved as subgoals (`(class, same_first_arg)`).
-    may_prereqs: Vec<(String, bool)>,
+    may_prereqs: Vec<(&'static str, bool)>,
     /// Conservative fallback when a `Mode::Inst` binder has a non-Const or reducible head.
     may_any: bool,
 }
 
 pub(super) struct Imports<'a> {
-    pub view: RegistryView,
+    pub view: Arc<RegistryView>,
     slots: &'a [Symbol],
-    /// The instances of each class, and what they are.
-    classes: BTreeMap<String, (RegistryDelta, Vec<u8>)>,
-    /// Modules owning at least one instance of each class.
-    class_owners: BTreeMap<String, BTreeSet<&'a str>>,
-    /// Per-class instance descriptors for exact reachability and head-compatibility analysis.
-    class_instances: BTreeMap<String, Vec<InstInfo<'a>>>,
+    /// Instances per class in canonical module-name order, indexed into `seg.registry_delta.instances`.
+    inst_by_class: HashMap<&'a str, Vec<(&'a Segment, usize)>>,
+    /// Lazily computed `class_hash` entries (populated only for classes in `reads.classes`).
+    class_hash_cache: RefCell<HashMap<String, Option<Hash>>>,
+    /// Lazily computed `table_hash` entries (populated only for tables in `reads.tables` or `LAWS`).
+    table_hash_cache: RefCell<HashMap<String, Option<Hash>>>,
     /// Modules declaring each nominal type/class name.
-    class_decl_mods: HashMap<String, Vec<&'a str>>,
+    class_decl_mods: HashMap<&'static str, Vec<&'a str>>,
     /// Known class names (from instances, designations, and instance prerequisites).
-    known_classes: HashSet<String>,
+    known_classes: HashSet<&'a str>,
     /// Nominal `Ind`/`CoInd` block heads (used to recognize non-class data/prop constructors).
     nominal_types: HashSet<Symbol>,
+    /// Reducible declaration names across `order`.
+    reducible_heads: HashSet<&'static str>,
     /// Reducible `Sort`-returning definitions whose body may unfold to a class.
     reducible_type_aliases: HashSet<Symbol>,
     /// Type names known to be nominal (`Ind`/`CoInd`) and never defined as reducible aliases in `order`.
-    rigid_heads: HashSet<String>,
+    rigid_heads: HashSet<&'static str>,
     /// Transitive dependencies of every module in `order` (including empty-delta modules).
     deps_of: HashMap<&'a str, &'a [String]>,
     /// Notation functions (`fn f as op`) mapped to the designation `op` strings they declare.
-    notations: HashMap<Symbol, Vec<String>>,
+    notations: HashMap<Symbol, Vec<&'a str>>,
     /// Classes that declare an `as op` operator, keyed by `op`.
-    op_classes: BTreeMap<String, BTreeSet<String>>,
+    op_classes: BTreeMap<&'a str, BTreeSet<&'a str>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -69,7 +72,6 @@ enum Target<'a> {
     Any,
 }
 
-type Prereqs = (Vec<(String, bool)>, Vec<(String, bool)>, bool);
 pub(super) type SkipDepMods = (Vec<(String, u16)>, Vec<(u16, u16)>, Vec<String>);
 pub(super) type AgePairList<'a> = (Vec<(&'a str, &'a str)>, Vec<&'a str>);
 
@@ -183,18 +185,16 @@ fn head_and_args(mut e: &k::Expr) -> (&k::Expr, Vec<&k::Expr>) {
     (e, args)
 }
 
-fn analyze_instance_ty(
-    seg: &Segment,
-    local: usize,
-    has_heads: bool,
-    known_classes: &HashSet<String>,
-    reducible_heads: &HashSet<&str>,
-) -> Prereqs {
+/// Extract importer-independent binder descriptors for one instance directly from
+/// a segment's lazily decoded `row_ty` (cached once per segment instance).
+pub(super) fn extract_raw_inst_binders(seg: &Segment, inst_idx: usize) -> Option<Box<[RawInstBinder]>> {
+    let row = seg.registry_delta.instances.get(inst_idx)?;
+    let local = (row.decl_id as usize).checked_sub(seg.import_count())?;
     let is_parent_proj = seg.blocks.range(..=local).next_back().is_some_and(|(&start, block)| {
         local > start && nominal::layout(block).is_some_and(|(_, width)| local < start + width)
     });
     let learned = seg.learned.get(&local);
-    let Ok(mut cur) = seg.row_ty(local) else { return (Vec::new(), Vec::new(), true) };
+    let mut cur = seg.row_ty(local).ok()?;
     let mut binders: Vec<(&k::Expr, u32)> = Vec::new();
     while let k::Node::Pi(dom, cod) = &**cur {
         binders.push((dom, binders.len() as u32));
@@ -202,7 +202,7 @@ fn analyze_instance_ty(
     }
     let total = binders.len() as u32;
     let (_, ret_args) = head_and_args(cur);
-    let ret_level = if has_heads {
+    let ret_level = if !row.heads.is_empty() {
         match ret_args.first().map(|e| &***e) {
             Some(k::Node::Var(v)) => total.checked_sub(1 + *v),
             _ => None,
@@ -210,9 +210,7 @@ fn analyze_instance_ty(
     } else {
         None
     };
-    let mut must_prereqs = Vec::new();
-    let mut may_prereqs = Vec::new();
-    let mut may_any = false;
+    let mut out = Vec::with_capacity(binders.len());
     for (bi, &(mut dom, depth)) in binders.iter().enumerate() {
         let mut inner_depth = 0u32;
         while let k::Node::Pi(_, cod) = &**dom {
@@ -227,56 +225,106 @@ fn analyze_instance_ty(
                 Some(k::Node::Var(v)) => (depth + inner_depth).checked_sub(1 + *v) == ret_level,
                 _ => false,
             };
-        match &**head {
-            k::Node::Const(cid, _) => {
-                let Some(sym) = seg.symbol(*cid) else {
-                    if is_must { may_any = true; }
-                    continue
-                };
-                if is_must {
-                    if reducible_heads.contains(sym.name.as_str()) {
-                        may_any = true;
-                    } else {
-                        let entry = (sym.name.to_string(), same_arg);
-                        must_prereqs.push(entry.clone());
-                        may_prereqs.push(entry);
-                    }
-                } else if known_classes.contains(sym.name.as_str()) {
-                    may_prereqs.push((sym.name.to_string(), same_arg));
-                }
-            }
-            _ => {
-                if is_must { may_any = true; }
-            }
-        }
+        let head = match &**head {
+            k::Node::Const(cid, _) => seg.symbol(*cid).map(|sym| sym.text()),
+            _ => None,
+        };
+        out.push(RawInstBinder { head, is_must, same_arg });
     }
-    (must_prereqs, may_prereqs, may_any)
+    Some(out.into_boxed_slice())
 }
 
-/// What these modules register, in the numbering of `slots`, by module and as
-/// one view.
-pub(super) fn registered<'a>(order: &[String], done: &'a impl Finished, slots: &[Symbol])
-    -> Result<(Vec<(&'a super::Segment, RegistryDelta)>, RegistryView)>
+/// Same as [`extract_raw_inst_binders`], walking the checking `Arena` directly during
+/// cold segment materialization so `row_ty` never needs wire decoding.
+pub(super) fn extract_raw_inst_binders_arena(
+    arena: &k1_arena::Arena,
+    all: &[Symbol],
+    schema: &[Row],
+    learned_map: &BTreeMap<usize, Learned>,
+    import_len: usize,
+    loaded_len: usize,
+    row: &InstanceRow,
+) -> Option<Box<[RawInstBinder]>> {
+    use k1_arena::{ExprId, Tag};
+    let local = (row.decl_id as usize).checked_sub(loaded_len)?;
+    let is_parent_proj = schema.get(local)?.1 == nominal::GENERATED;
+    let learned = learned_map.get(&local);
+    let mut cur = arena.decl_type((import_len + local) as u32).ok()?;
+    let head_and_first = |mut e: ExprId| -> (ExprId, Option<ExprId>) {
+        let mut first = None;
+        while let Some(n) = arena.view(e) {
+            if n.tag != Tag::App { break }
+            let mut kids = n.children();
+            e = kids.next().unwrap();
+            first = Some(kids.next().unwrap());
+        }
+        (e, first)
+    };
+    let mut binders: Vec<(ExprId, u32)> = Vec::new();
+    while let Some(n) = arena.view(cur) {
+        if n.tag != Tag::Pi { break }
+        let mut kids = n.children();
+        let dom = kids.next().unwrap();
+        let cod = kids.next().unwrap();
+        binders.push((dom, binders.len() as u32));
+        cur = cod;
+    }
+    let total = binders.len() as u32;
+    let (_, first_ret_arg) = head_and_first(cur);
+    let ret_level = if !row.heads.is_empty() {
+        first_ret_arg
+            .and_then(|a| arena.view(a))
+            .filter(|n| n.tag == Tag::Var)
+            .and_then(|n| total.checked_sub(1 + n.operands[0]))
+    } else {
+        None
+    };
+    let mut out = Vec::with_capacity(binders.len());
+    for (bi, &(mut dom, depth)) in binders.iter().enumerate() {
+        let mut inner_depth = 0u32;
+        while let Some(n) = arena.view(dom) {
+            if n.tag != Tag::Pi { break }
+            inner_depth += 1;
+            dom = n.children().nth(1).unwrap();
+        }
+        let (head, first_arg) = head_and_first(dom);
+        let is_must = (is_parent_proj && bi + 1 == binders.len())
+            || learned.is_some_and(|l| l.params.get(bi).is_some_and(|(m, _)| *m == s::Mode::Inst));
+        let same_arg = ret_level.is_some()
+            && first_arg
+                .and_then(|a| arena.view(a))
+                .filter(|n| n.tag == Tag::Var)
+                .is_some_and(|n| (depth + inner_depth).checked_sub(1 + n.operands[0]) == ret_level);
+        let head = arena
+            .view(head)
+            .filter(|n| n.tag == Tag::Const)
+            .and_then(|n| all.get(n.operands[0] as usize))
+            .map(|sym| sym.text());
+        out.push(RawInstBinder { head, is_must, same_arg });
+    }
+    Some(out.into_boxed_slice())
+}
+
+/// What these modules register, in the numbering of `slots`, returning the
+/// non-empty-delta segments and one shared merged view.
+pub(super) fn registered<'a>(order: &[String], done: &'a impl Finished, ids: &Slots)
+    -> Result<(Vec<&'a super::Segment>, Arc<RegistryView>)>
 {
-    let mut deltas = Vec::new();
-    let mut ids = None;
+    let mut segs: Vec<&'a super::Segment> = Vec::new();
+    let mut raw_deltas: Vec<&'a RegistryDelta> = Vec::new();
     for name in order {
         let seg = &done[name.as_str()];
         if seg.registry_delta.is_empty() { continue }
-        let ids = ids.get_or_insert_with(|| Slots::of(slots));
-        let relocate = |id| {
-            let sym = seg.symbol(id).ok_or_else(|| invalid("registry slot"))?;
-            ids.get(sym).ok_or_else(|| invalid("registry import"))
-        };
-        let mut delta = seg.registry_delta.clone();
-        for row in &mut delta.entries { row.decl_id = relocate(row.decl_id)? }
-        for row in &mut delta.instances { row.decl_id = relocate(row.decl_id)? }
-        deltas.push((seg, delta));
+        segs.push(seg);
+        raw_deltas.push(&seg.registry_delta);
     }
-    let view = RegistryView::merge(&deltas.iter().map(|d| &d.1).collect::<Vec<_>>());
+    let view = RegistryView::merge_relocated(&raw_deltas, |idx, id| {
+        let sym = segs[idx].symbol(id).ok_or_else(|| invalid("registry slot"))?;
+        ids.get(sym).ok_or_else(|| invalid("registry import"))
+    })?;
     // Two classes can have one name, so ask for the class and not for the row.
     let mut links: HashMap<&str, (&Symbol, &DesignationRow)> = HashMap::default();
-    for (seg, _) in &deltas {
+    for &seg in &segs {
         for row in seg.registry_delta.designations.iter().filter(|r| matches!(Module::linked_operator(r), Some((_, false)))) {
             let class = seg.known_as(&row.class_sym).ok_or_else(|| invalid("unknown designation class"))?;
             let (old, first) = *links.entry(&row.op).or_insert((class, row));
@@ -286,99 +334,77 @@ pub(super) fn registered<'a>(order: &[String], done: &'a impl Finished, slots: &
             }
         }
     }
-    Ok((deltas, view))
+    Ok((segs, Arc::new(view)))
 }
 
 impl<'a> Imports<'a> {
     /// Adds what every module depends on, whatever it asks for: the operators that
     /// its imports link, and the rules that nobody says they read.
-    pub fn collect(order: &[String], done: &'a impl Finished, slots: &'a [Symbol], context: &mut Vec<u8>) -> Result<Self> {
+    pub fn collect(order: &[String], done: &'a impl Finished, slots: &'a [Symbol], slot_ids: &Slots, context: &mut Vec<u8>) -> Result<Self> {
         let mut deps_of: HashMap<&'a str, &'a [String]> = HashMap::with_capacity_and_hasher(order.len(), Default::default());
-        let mut nominal_heads: HashSet<&'a str> = HashSet::default();
+        let mut nominal_heads: HashSet<&'static str> = HashSet::default();
         let mut nominal_types: HashSet<Symbol> = HashSet::default();
-        let mut reducible_heads: HashSet<&'a str> = HashSet::default();
+        let mut reducible_heads: HashSet<&'static str> = HashSet::default();
         let mut reducible_type_aliases: HashSet<Symbol> = HashSet::default();
-        let mut class_decl_mods: HashMap<String, Vec<&'a str>> = HashMap::default();
+        let mut class_decl_mods: HashMap<&'static str, Vec<&'a str>> = HashMap::default();
         for name in order {
             let seg = &done[name.as_str()];
             deps_of.insert(seg.name.as_str(), &seg.dependencies);
-            for (i, row) in seg.declarations().iter().enumerate() {
-                if seg.blocks.contains_key(&i) {
-                    nominal_heads.insert(row.name.as_str());
-                    nominal_types.insert(symbol(&seg.name, &row.name));
-                    class_decl_mods.entry(row.name.clone()).or_default().push(seg.name.as_str());
-                } else if row.reducible() {
-                    reducible_heads.insert(row.name.as_str());
-                    if row.may_be_class_alias {
-                        reducible_type_aliases.insert(symbol(&seg.name, &row.name));
+            for &(head_name, sym) in &seg.meta.nominal_heads {
+                nominal_heads.insert(head_name);
+                nominal_types.insert(sym);
+                class_decl_mods.entry(head_name).or_default().push(seg.name.as_str());
+            }
+            for &head_name in &seg.meta.reducible_heads {
+                reducible_heads.insert(head_name);
+            }
+            for &sym in &seg.meta.reducible_class_aliases {
+                reducible_type_aliases.insert(sym);
+            }
+        }
+        let rigid_heads: HashSet<&'static str> = nominal_heads.into_iter()
+            .filter(|h| !reducible_heads.contains(h))
+            .collect();
+        let (mut segs, view) = registered(order, done, slot_ids)?;
+        // Sort canonically by module name so `class_hash` never shifts when an unrelated
+        // import changes a module's dependency count; competing age order is stamped separately.
+        segs.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut known_classes: HashSet<&'a str> = HashSet::default();
+        let mut inst_by_class: HashMap<&'a str, Vec<(&'a Segment, usize)>> = HashMap::default();
+        let mut notations = HashMap::<Symbol, Vec<&'a str>>::default();
+        let mut op_classes = BTreeMap::<&'a str, BTreeSet<&'a str>>::new();
+        let mut designations = Vec::new();
+        for &seg in &segs {
+            for (inst_idx, row) in seg.registry_delta.instances.iter().enumerate() {
+                if row.decl_id as usize >= seg.import_count() {
+                    // Validated locally; keep exact error on corrupt delta.
+                } else {
+                    return Err(invalid("nonlocal instance"))
+                }
+                known_classes.insert(row.class_sym.as_str());
+                inst_by_class.entry(row.class_sym.as_str()).or_default().push((seg, inst_idx));
+                if let Some(binders) = seg.raw_instance_binders(inst_idx) {
+                    for b in binders {
+                        if b.is_must && let Some(h) = b.head && !reducible_heads.contains(h) {
+                            known_classes.insert(h);
+                        }
                     }
                 }
             }
-        }
-        let rigid_heads: HashSet<String> = nominal_heads.into_iter()
-            .filter(|h| !reducible_heads.contains(h))
-            .map(str::to_owned)
-            .collect();
-        let (mut deltas, view) = registered(order, done, slots)?;
-        // Sort canonically by module name so `class_hash` never shifts when an unrelated
-        // import changes a module's dependency count; competing age order is stamped separately.
-        deltas.sort_by(|(a, _), (b, _)| a.name.cmp(&b.name));
-        let mut known_classes: HashSet<String> = HashSet::default();
-        for (_, delta) in &deltas {
-            for row in &delta.instances { known_classes.insert(row.class_sym.clone()); }
-            for row in &delta.designations {
-                if Module::declares(row) && row.class_sym != row.method_sym {
-                    known_classes.insert(row.class_sym.clone());
-                }
-            }
-        }
-        for (_, builtin) in OPERATOR_CLASS_OPS { known_classes.insert(builtin.to_owned()); }
-        let mut classes = BTreeMap::<String, (RegistryDelta, Vec<u8>)>::new();
-        let mut class_owners = BTreeMap::<String, BTreeSet<&'a str>>::new();
-        let mut class_instances = BTreeMap::<String, Vec<InstInfo<'a>>>::new();
-        let mut notations = HashMap::<Symbol, Vec<String>>::default();
-        let mut op_classes = BTreeMap::<String, BTreeSet<String>>::new();
-        let mut designations = Vec::new();
-        let mut extra_classes: Vec<String> = Vec::new();
-        for (seg, delta) in &deltas {
-            for (row, own) in delta.instances.iter().zip(&seg.registry_delta.instances) {
-                let sym = &slots[row.decl_id as usize];
-                let local = (own.decl_id as usize).checked_sub(seg.import_count())
-                    .ok_or_else(|| invalid("nonlocal instance"))?;
-                let sig = &seg.declarations()[local];
-                let (must_prereqs, may_prereqs, may_any) =
-                    analyze_instance_ty(seg, local, !row.heads.is_empty(), &known_classes, &reducible_heads);
-                for (dep, _) in &must_prereqs { extra_classes.push(dep.clone()); }
-                class_owners.entry(row.class_sym.clone()).or_default().insert(seg.name.as_str());
-                class_instances.entry(row.class_sym.clone()).or_default().push(InstInfo {
-                    owner: seg.name.as_str(),
-                    heads: row.heads.clone(),
-                    must_prereqs,
-                    may_prereqs,
-                    may_any,
-                });
-                // Tie order, types and reducible bodies matter even when head keys agree.
-                let (rows, bytes) = classes.entry(row.class_sym.clone()).or_default();
-                // The view uses replay IDs. Take class-local ordinals instead so
-                // an earlier unrelated instance cannot perturb a queried class.
-                rows.instances.push(InstanceRow { decl_id: rows.instances.len() as u32, ..row.clone() });
-                field(bytes, sym.module.as_bytes());
-                field(bytes, sym.name.as_bytes());
-                bytes.extend(sig.interface);
-            }
-            for row in &delta.designations {
+            for row in &seg.registry_delta.designations {
                 let class_mod = seg.known_as(&row.class_sym).map_or("", |class| class.module.as_str());
                 designations.push((row.op.as_str(), row.method_sym.as_str(), row.class_sym.as_str(), class_mod));
                 if Module::declares(row) {
                     if row.class_sym == row.method_sym {
-                        notations.entry(symbol(&seg.name, &row.class_sym)).or_default().push(row.op.clone());
+                        notations.entry(symbol(&seg.name, &row.class_sym)).or_default().push(row.op.as_str());
                     } else {
-                        op_classes.entry(row.op.clone()).or_default().insert(row.class_sym.clone());
+                        known_classes.insert(row.class_sym.as_str());
+                        op_classes.entry(row.op.as_str()).or_default().insert(row.class_sym.as_str());
                     }
                 }
             }
         }
-        known_classes.extend(extra_classes);
+        for (_, builtin) in OPERATOR_CLASS_OPS { known_classes.insert(builtin); }
         // Canonical designation order so changing a module's dependency count never perturbs `context`.
         designations.sort_unstable();
         for (op, method_sym, class_sym, class_mod) in designations {
@@ -388,8 +414,20 @@ impl<'a> Imports<'a> {
             field(context, class_mod.as_bytes());
         }
         let found = Self {
-            view, slots, classes, class_owners, class_instances, class_decl_mods,
-            known_classes, nominal_types, reducible_type_aliases, rigid_heads, deps_of, notations, op_classes,
+            view,
+            slots,
+            inst_by_class,
+            class_hash_cache: RefCell::new(HashMap::default()),
+            table_hash_cache: RefCell::new(HashMap::default()),
+            class_decl_mods,
+            known_classes,
+            nominal_types,
+            reducible_heads,
+            reducible_type_aliases,
+            rigid_heads,
+            deps_of,
+            notations,
+            op_classes,
         };
         for table in LAWS { context.extend(found.table_hash(table).unwrap_or_default()) }
         context.push((!found.view.table("omega").is_empty()).into());
@@ -594,25 +632,95 @@ impl<'a> Imports<'a> {
         out.into_iter().collect()
     }
 
-    /// Most modules use the instances of a few classes.
+    /// Most modules use the instances of a few classes. Compute and cache on demand.
     fn class_hash(&self, class: &str) -> Option<Hash> {
-        let (rows, bytes) = self.classes.get(class)?;
-        Some(digest(&[rows.class_hashes()[class].as_slice(), bytes].concat()))
+        if let Some(&cached) = self.class_hash_cache.borrow().get(class) {
+            return cached;
+        }
+        let found = self.inst_by_class.get(class).map(|list| {
+            let mut rows = RegistryDelta::default();
+            let mut bytes = Vec::with_capacity(list.len() * 64);
+            for &(seg, inst_idx) in list {
+                let row = &seg.registry_delta.instances[inst_idx];
+                let local = row.decl_id as usize - seg.import_count();
+                let sig = &seg.declarations()[local];
+                let sym = seg.local_symbol(local);
+                // The view uses replay IDs. Take class-local ordinals instead so
+                // an earlier unrelated instance cannot perturb a queried class.
+                rows.instances.push(InstanceRow { decl_id: rows.instances.len() as u32, ..row.clone() });
+                field(&mut bytes, sym.module.as_bytes());
+                field(&mut bytes, sym.name.as_bytes());
+                bytes.extend(sig.interface);
+            }
+            digest(&[rows.class_hashes()[class].as_slice(), &bytes].concat())
+        });
+        self.class_hash_cache.borrow_mut().insert(class.to_owned(), found);
+        found
     }
 
     /// The rows of a table with the names of what they are about. A slot is another number
     /// as soon as a module before it has one more declaration.
     fn table_hash(&self, table: &str) -> Option<Hash> {
-        let rows = self.view.table(table);
-        if rows.is_empty() { return None }
-        let mut bytes = vec![];
-        for row in rows {
-            let sym = &self.slots[row.decl_id as usize];
-            for text in [&row.head, &sym.module, &sym.name] { field(&mut bytes, text.as_bytes()) }
-            bytes.extend(row.priority.to_le_bytes());
-            bytes.extend(row.payload_hash);
+        if let Some(&cached) = self.table_hash_cache.borrow().get(table) {
+            return cached;
         }
-        Some(digest(&bytes))
+        let rows = self.view.table(table);
+        let found = if rows.is_empty() {
+            None
+        } else {
+            let mut bytes = vec![];
+            for row in rows {
+                let sym = &self.slots[row.decl_id as usize];
+                for text in [&row.head, &sym.module, &sym.name] { field(&mut bytes, text.as_bytes()) }
+                bytes.extend(row.priority.to_le_bytes());
+                bytes.extend(row.payload_hash);
+            }
+            Some(digest(&bytes))
+        };
+        self.table_hash_cache.borrow_mut().insert(table.to_owned(), found);
+        found
+    }
+
+    /// Build `InstInfo` descriptors for one queried class from pre-extracted segment binders.
+    fn build_class_instances(&self, list: &[(&'a Segment, usize)]) -> Vec<InstInfo<'a>> {
+        let mut out = Vec::with_capacity(list.len());
+        for &(seg, inst_idx) in list {
+            let row = &seg.registry_delta.instances[inst_idx];
+            let mut must_prereqs = Vec::new();
+            let mut may_prereqs = Vec::new();
+            let mut may_any = false;
+            if let Some(binders) = seg.raw_instance_binders(inst_idx) {
+                for b in binders {
+                    match b.head {
+                        Some(head) => {
+                            if b.is_must {
+                                if self.reducible_heads.contains(head) {
+                                    may_any = true;
+                                } else {
+                                    must_prereqs.push((head, b.same_arg));
+                                    may_prereqs.push((head, b.same_arg));
+                                }
+                            } else if self.known_classes.contains(head) {
+                                may_prereqs.push((head, b.same_arg));
+                            }
+                        }
+                        None => {
+                            if b.is_must { may_any = true; }
+                        }
+                    }
+                }
+            } else {
+                may_any = true;
+            }
+            out.push(InstInfo {
+                owner: seg.name.as_str(),
+                heads: &row.heads,
+                must_prereqs,
+                may_prereqs,
+                may_any,
+            });
+        }
+        out
     }
 
     /// What a module found that read these.
@@ -675,15 +783,18 @@ impl<'a> Imports<'a> {
         local_hyps: Option<&[String]>,
     ) -> (Vec<(&'a str, &'a str)>, Vec<&'a str>) {
         let mut class_mods: BTreeSet<&'a str> = BTreeSet::new();
+        let mut class_instances: HashMap<&str, Vec<InstInfo<'a>>> =
+            HashMap::with_capacity_and_hasher(reads.classes.len(), Default::default());
         let mut rigid_in_reads: Vec<&str> = Vec::new();
         {
             let mut seen_rigid: HashSet<&str> = HashSet::default();
             for class in &reads.classes {
-                if let Some(owners) = self.class_owners.get(class) {
-                    class_mods.extend(owners.iter().copied());
-                }
-                if let Some(insts) = self.class_instances.get(class) {
-                    for inst in insts {
+                if let Some(list) = self.inst_by_class.get(class.as_str()) {
+                    for &(seg, _) in list {
+                        class_mods.insert(seg.name.as_str());
+                    }
+                    let insts = self.build_class_instances(list);
+                    for inst in &insts {
                         if let Some(h) = inst.heads.first()
                             && h != "_"
                             && self.is_rigid_head(h)
@@ -692,6 +803,7 @@ impl<'a> Imports<'a> {
                             rigid_in_reads.push(h.as_str());
                         }
                     }
+                    class_instances.insert(class.as_str(), insts);
                 }
             }
         }
@@ -711,11 +823,11 @@ impl<'a> Imports<'a> {
 
         // 1. Within a single searched class: competing compatible instances.
         for class in &reads.classes {
-            let Some(insts) = self.class_instances.get(class) else { continue };
+            let Some(insts) = class_instances.get(class.as_str()) else { continue };
             for i in 0..insts.len() {
                 for j in i + 1..insts.len() {
-                    if self.heads_compat(&insts[i].heads, &insts[j].heads) {
-                        if let Some(h) = self.unified_head(&insts[i].heads, &insts[j].heads) {
+                    if self.heads_compat(insts[i].heads, insts[j].heads) {
+                        if let Some(h) = self.unified_head(insts[i].heads, insts[j].heads) {
                             competing.push((class.as_str(), i, class.as_str(), j, Target::Rigid(h)));
                         } else {
                             competing.push((class.as_str(), i, class.as_str(), j, Target::WildOnly));
@@ -730,15 +842,15 @@ impl<'a> Imports<'a> {
 
         // 2. Across searched classes sharing an operator (`declared.rs`) or relation (`about_relations`).
         let mut by_op: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        for (op, classes) in &self.op_classes {
-            for c in classes {
-                if reads.classes.contains(c) && self.class_instances.contains_key(c) {
-                    by_op.entry(op.as_str()).or_default().push(c.as_str());
+        for (&op, classes) in &self.op_classes {
+            for &c in classes {
+                if class_instances.contains_key(c) {
+                    by_op.entry(op).or_default().push(c);
                 }
             }
         }
         for (builtin_op, builtin_class) in OPERATOR_CLASS_OPS {
-            if reads.classes.contains(builtin_class) && self.class_instances.contains_key(builtin_class) {
+            if class_instances.contains_key(builtin_class) {
                 let list = by_op.entry(builtin_op).or_default();
                 if !list.contains(&builtin_class) { list.push(builtin_class); }
             }
@@ -746,7 +858,7 @@ impl<'a> Imports<'a> {
         for classes in by_op.values() {
             for i in 0..classes.len() {
                 for j in i + 1..classes.len() {
-                    let (Some(a), Some(b)) = (self.class_instances.get(classes[i]), self.class_instances.get(classes[j])) else { continue };
+                    let (Some(a), Some(b)) = (class_instances.get(classes[i]), class_instances.get(classes[j])) else { continue };
                     for (ia, inst_a) in a.iter().enumerate() {
                         for (ib, inst_b) in b.iter().enumerate() {
                             let compat = match (inst_a.heads.first(), inst_b.heads.first()) {
@@ -754,7 +866,7 @@ impl<'a> Imports<'a> {
                                 _ => true,
                             };
                             if compat {
-                                if let Some(h) = self.unified_head(&inst_a.heads, &inst_b.heads) {
+                                if let Some(h) = self.unified_head(inst_a.heads, inst_b.heads) {
                                     competing.push((classes[i], ia, classes[j], ib, Target::Rigid(h)));
                                 } else {
                                     competing.push((classes[i], ia, classes[j], ib, Target::WildOnly));
@@ -777,7 +889,7 @@ impl<'a> Imports<'a> {
         }
         for i in 0..rel_classes.len() {
             for j in i + 1..rel_classes.len() {
-                let (Some(a), Some(b)) = (self.class_instances.get(rel_classes[i]), self.class_instances.get(rel_classes[j])) else { continue };
+                let (Some(a), Some(b)) = (class_instances.get(rel_classes[i]), class_instances.get(rel_classes[j])) else { continue };
                 for (ia, inst_a) in a.iter().enumerate() {
                     for (ib, inst_b) in b.iter().enumerate() {
                         let compat = match (inst_a.heads.first(), inst_b.heads.first()) {
@@ -785,7 +897,7 @@ impl<'a> Imports<'a> {
                             _ => true,
                         };
                         if compat {
-                            if let Some(h) = self.unified_head(&inst_a.heads, &inst_b.heads) {
+                            if let Some(h) = self.unified_head(inst_a.heads, inst_b.heads) {
                                 competing.push((rel_classes[i], ia, rel_classes[j], ib, Target::Rigid(h)));
                             } else {
                                 competing.push((rel_classes[i], ia, rel_classes[j], ib, Target::WildOnly));
@@ -809,8 +921,8 @@ impl<'a> Imports<'a> {
             if sym.module == "#tactics" { continue }
             if let Some(ops) = self.notations.get(sym) {
                 brings_dst.insert(sym.module.as_str());
-                for op in ops {
-                    op_groups.entry(op.as_str()).or_default().insert(sym.module.as_str());
+                for &op in ops {
+                    op_groups.entry(op).or_default().insert(sym.module.as_str());
                 }
             }
         }
@@ -824,15 +936,14 @@ impl<'a> Imports<'a> {
             }
             let mut op_cls: Vec<&str> = Vec::new();
             if let Some(classes) = self.op_classes.get(op) {
-                for c in classes {
-                    if reads.classes.contains(c) && self.class_instances.contains_key(c) {
-                        op_cls.push(c.as_str());
+                for &c in classes {
+                    if class_instances.contains_key(c) {
+                        op_cls.push(c);
                     }
                 }
             }
             for (builtin_op, builtin_class) in OPERATOR_CLASS_OPS {
-                if builtin_op == op && reads.classes.contains(builtin_class)
-                    && self.class_instances.contains_key(builtin_class)
+                if builtin_op == op && class_instances.contains_key(builtin_class)
                     && !op_cls.contains(&builtin_class)
                 {
                     op_cls.push(builtin_class);
@@ -901,13 +1012,12 @@ impl<'a> Imports<'a> {
                 }
             }
             while let Some((c, t)) = stack.pop() {
-                if !reads.classes.contains(c) { continue }
-                let Some(insts) = self.class_instances.get(c) else { continue };
+                let Some(insts) = class_instances.get(c) else { continue };
                 for inst in insts {
                     if !self.matches_target(inst, t) { continue }
-                    for (dep, same) in inst.must_prereqs.iter().chain(&inst.may_prereqs) {
-                        let sub = if *same { t } else { Target::Any };
-                        let q = (dep.as_str(), sub);
+                    for &(dep, same) in inst.must_prereqs.iter().chain(&inst.may_prereqs) {
+                        let sub = if same { t } else { Target::Any };
+                        let q = (dep, sub);
                         if seen_q.insert(q) {
                             queries.push(q);
                             stack.push(q);
@@ -926,19 +1036,18 @@ impl<'a> Imports<'a> {
             loop {
                 let mut changed = false;
                 for &(c, t) in &queries {
-                    if !reads.classes.contains(c) { continue }
-                    let Some(insts) = self.class_instances.get(c) else { continue };
+                    let Some(insts) = class_instances.get(c) else { continue };
                     for inst in insts {
                         if !self.matches_target(inst, t) { continue }
-                        let alive = inst.must_prereqs.iter().all(|(dep, same)| {
-                            let sub = if *same { t } else { Target::Any };
-                            state.get(&(dep.as_str(), sub)).is_some_and(Option::is_some)
+                        let alive = inst.must_prereqs.iter().all(|&(dep, same)| {
+                            let sub = if same { t } else { Target::Any };
+                            state.get(&(dep, sub)).is_some_and(Option::is_some)
                         });
                         if !alive { continue }
                         let mut add: Vec<&'a str> = vec![inst.owner];
-                        for (dep, same) in &inst.may_prereqs {
-                            let sub = if *same { t } else { Target::Any };
-                            if let Some(Some(mods)) = state.get(&(dep.as_str(), sub)) {
+                        for &(dep, same) in &inst.may_prereqs {
+                            let sub = if same { t } else { Target::Any };
+                            if let Some(Some(mods)) = state.get(&(dep, sub)) {
                                 add.extend(mods.iter().copied());
                             }
                         }
@@ -960,16 +1069,16 @@ impl<'a> Imports<'a> {
             }
 
             let inst_reach = |inst: &InstInfo<'a>, t: Target<'_>| -> Option<BTreeSet<&'a str>> {
-                let alive = inst.must_prereqs.iter().all(|(dep, same)| {
-                    let sub = if *same { t } else { Target::Any };
-                    state.get(&(dep.as_str(), sub)).is_some_and(Option::is_some)
+                let alive = inst.must_prereqs.iter().all(|&(dep, same)| {
+                    let sub = if same { t } else { Target::Any };
+                    state.get(&(dep, sub)).is_some_and(Option::is_some)
                 });
                 if !alive { return None }
                 let mut mods = BTreeSet::new();
                 mods.insert(inst.owner);
-                for (dep, same) in &inst.may_prereqs {
-                    let sub = if *same { t } else { Target::Any };
-                    if let Some(Some(sub_mods)) = state.get(&(dep.as_str(), sub)) {
+                for &(dep, same) in &inst.may_prereqs {
+                    let sub = if same { t } else { Target::Any };
+                    if let Some(Some(sub_mods)) = state.get(&(dep, sub)) {
                         mods.extend(sub_mods.iter().copied());
                     }
                 }
@@ -981,8 +1090,8 @@ impl<'a> Imports<'a> {
 
             // `max(A) < max(B)` depends ONLY on cross-comparisons `(a, b) ∈ A × B`.
             for &(c1, i1, c2, i2, t) in &competing {
-                let inst1 = &self.class_instances[c1][i1];
-                let inst2 = &self.class_instances[c2][i2];
+                let inst1 = &class_instances[c1][i1];
+                let inst2 = &class_instances[c2][i2];
                 if let (Some(m1), Some(m2)) = (inst_reach(inst1, t), inst_reach(inst2, t)) {
                     for &a in &m1 {
                         for &b in &m2 {

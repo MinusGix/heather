@@ -884,17 +884,56 @@ fn encode_remote_root(m: &Module, enc: &mut k1_arena::WireV2Encoder, root: RootR
     Ok(RootRows::Remote { rows, binder_doms })
 }
 
+enum ImportRows {
+    Range(std::ops::Range<usize>),
+    Sparse(Vec<usize>),
+}
+
+impl ImportRows {
+    fn len(&self) -> usize {
+        match self {
+            Self::Range(r) => r.len(),
+            Self::Sparse(v) => v.len(),
+        }
+    }
+
+    fn is_empty(&self) -> bool { self.len() == 0 }
+
+    fn iter(&self) -> ImportRowsIter<'_> {
+        match self {
+            Self::Range(r) => ImportRowsIter::Range(r.clone()),
+            Self::Sparse(v) => ImportRowsIter::Sparse(v.iter()),
+        }
+    }
+}
+
+enum ImportRowsIter<'a> {
+    Range(std::ops::Range<usize>),
+    Sparse(std::slice::Iter<'a, usize>),
+}
+
+impl Iterator for ImportRowsIter<'_> {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        match self {
+            Self::Range(r) => r.next(),
+            Self::Sparse(it) => it.next().copied(),
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Self::Range(r) => r.size_hint(),
+            Self::Sparse(it) => it.size_hint(),
+        }
+    }
+}
+
 struct Import<'a> {
     unit: &'a Unit<'a>,
     segment: &'a Segment,
     roots: std::ops::Range<usize>,
-    rows: Vec<usize>,
+    rows: ImportRows,
     phase: u8,
-}
-impl Import<'_> {
-    fn new<'a>(unit: &'a Unit<'a>, segment: &'a Segment, roots: std::ops::Range<usize>, rows: std::ops::Range<usize>, phase: u8) -> Import<'a> {
-        Import { unit, segment, roots, rows: rows.collect(), phase }
-    }
 }
 
 // Before `#nat/0` is installed, + elaborates to structural recursion.
@@ -903,37 +942,17 @@ impl Import<'_> {
 pub(crate) fn is_lifted(name: &str) -> bool { name.contains("#proof/") }
 
 fn imports<'a>(unit: &'a Unit<'a>, segment: &'a Segment, plan: &mut Vec<Import<'a>>) {
-    let mut phase = segment.phase;
-    let mut row = 0;
-    let mut first = 0;
-    let mut start = 0;
-    for (root, &width) in unit.widths.iter().enumerate() {
-        let mut new = phase;
-        let before = row;
-        while width != 0 && segment.declarations()[row].name.starts_with('#') {
-            new = new.max(phase_of(&segment.declarations()[row].name));
-            row += 1;
-        }
-        if new != phase {
-            if first != root {
-                plan.push(Import::new(unit, segment, first..root, start..before, phase));
-            }
-            first = root;
-            start = before;
-            phase = new;
-        }
-        let mut seen = 0;
-        while seen < width {
-            if !is_lifted(&segment.declarations()[row].name) { seen += 1; }
-            row += 1;
-        }
+    for part in &segment.meta.phase_parts {
+        plan.push(Import {
+            unit,
+            segment,
+            roots: part.roots.clone(),
+            rows: ImportRows::Range(part.rows.clone()),
+            phase: part.phase,
+        });
     }
-    plan.push(Import::new(unit, segment, first..unit.widths.len(), start..row, phase));
 }
 
-fn phase_of(name: &str) -> u8 {
-    if name.starts_with("#nat/") { 1 } else { 0 }
-}
 
 /// What one pass over a module found, by its roots. A walker that left early
 /// has fewer.
@@ -979,10 +998,18 @@ fn access(open: bool, private: bool) -> Access {
 
 // Aligned with the slots of the import plan.
 fn private_slots(deps: &[Import<'_>]) -> Vec<bool> {
-    deps.iter().flat_map(|dep| dep.rows.iter().map(|&i| {
-        let name = &dep.segment.declarations()[i].name;
-        dep.segment.private.contains(name) || is_lifted(name)
-    })).collect()
+    let total: usize = deps.iter().map(|d| d.rows.len()).sum();
+    let mut out = Vec::with_capacity(total);
+    for dep in deps {
+        let seg = dep.segment;
+        let has_priv = !seg.private.is_empty();
+        let own = seg.own_symbols();
+        for i in dep.rows.iter() {
+            let sym = own[i];
+            out.push(sym.is_lifted() || (has_priv && seg.private.contains(&sym.name)));
+        }
+    }
+    out
 }
 
 /// The class of an operator, as the module that linked it meant it. `named`
@@ -1564,27 +1591,62 @@ fn behind(deps: &[Import<'_>]) -> Arc<HashMap<String, Arc<[String]>>> {
     Arc::new(deps.iter().map(|dep| (dep.segment.name.clone(), dep.segment.dependencies.clone())).collect())
 }
 
-fn import_plan<'a>(order: &[String], project: &'a impl Sources, done: &'a impl Finished)
-    -> Result<(Vec<Symbol>, Vec<Import<'a>>)>
+struct ImportPlan<'a> {
+    slots: Vec<Symbol>,
+    deps: Vec<Import<'a>>,
+    helpers: Vec<Symbol>,
+    phase: u8,
+}
+
+fn import_plan_full<'a>(order: &[String], project: &'a impl Sources, done: &'a impl Finished)
+    -> Result<ImportPlan<'a>>
 {
-    let mut slots = Vec::new();
-    let mut deps = Vec::new();
+    let mut deps = Vec::with_capacity(order.len());
+    let mut cap = 0usize;
     for module in order {
-        imports(project.unit(module.as_str()), &done[module.as_str()], &mut deps);
+        let seg = &done[module.as_str()];
+        cap += seg.declarations().len();
+        imports(project.unit(module.as_str()), seg, &mut deps);
     }
     deps.sort_by_key(|part| part.phase);
-    let mut helpers = BTreeSet::new();
+    let mut slots = Vec::with_capacity(cap);
+    let mut seen_helpers = HashSet::default();
+    let mut helper_syms = Vec::new();
+    let mut max_phase = 0u8;
     // Use the same deduplicated row sequence for compilation and cache hits.
     for part in &mut deps {
         let seg = part.segment;
-        part.rows.retain(|&i| {
-            let name = &seg.declarations()[i].name;
-            !name.starts_with('#') || helpers.insert(name)
-        });
-        slots.extend(part.rows.iter().map(|&i| *seg.local_symbol(i)));
+        let own = seg.own_symbols();
+        if !seg.meta.has_helpers {
+            if let ImportRows::Range(ref range) = part.rows {
+                slots.extend_from_slice(&own[range.clone()]);
+            } else {
+                for i in part.rows.iter() { slots.push(own[i]); }
+            }
+        } else {
+            let mut kept = Vec::with_capacity(part.rows.len());
+            for i in part.rows.iter() {
+                let sym = own[i];
+                if sym.is_helper() {
+                    if !seen_helpers.insert(sym.text()) { continue }
+                    helper_syms.push(sym);
+                    max_phase = max_phase.max(sym.phase());
+                }
+                kept.push(i);
+                slots.push(sym);
+            }
+            part.rows = ImportRows::Sparse(kept);
+        }
     }
     u32::try_from(slots.len()).map_err(invalid)?;
-    Ok((slots, deps))
+    Ok(ImportPlan { slots, deps, helpers: helper_syms, phase: max_phase })
+}
+
+fn import_plan<'a>(order: &[String], project: &'a impl Sources, done: &'a impl Finished)
+    -> Result<(Vec<Symbol>, Vec<Import<'a>>)>
+{
+    let plan = import_plan_full(order, project, done)?;
+    Ok((plan.slots, plan.deps))
 }
 
 /// Check one module, or find it in the cache. Tells whether it was checked
@@ -1606,10 +1668,10 @@ fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finish
         }
         field(&mut context, dep.as_bytes());
     }
-    let (slots, deps) = import_plan(&order, project, done)?;
+    let ImportPlan { slots, deps, helpers: helper_syms, phase: import_phase } = import_plan_full(&order, project, done)?;
     // The arithmetic that is installed decides what `+` is made of.
-    for s in slots.iter().filter(|s| s.name.starts_with('#')) { field(&mut context, s.name.as_bytes()) }
-    context.push(slots.iter().map(|s| phase_of(&s.name)).max().unwrap_or(0));
+    for s in &helper_syms { field(&mut context, s.name.as_bytes()) }
+    context.push(import_phase);
     let mut forwarded = Vec::new();
     for dep in &unit.imports { forwarded.extend(done[dep.as_str()].interface()); }
     // Imported names are available only after planning the dependency slots.
@@ -1620,7 +1682,8 @@ fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finish
         resolved.label.clone_from(&unit.label);
         &resolved
     } else { unit };
-    let registry = registry_cache::Imports::collect(&order, done, &slots, &mut context)?;
+    let slot_ids = Arc::new(Slots::of(&slots));
+    let registry = registry_cache::Imports::collect(&order, done, &slots, &slot_ids, &mut context)?;
     // The tactics that non-test declarations can run, also by calls that don't mention them.
     // Kept independent of `test theorem`s so `Segment::interface` / `Offer` never shift on test edits.
     let non_test_symbols: HashSet<&str> = unit.non_test_symbols.iter().copied().chain(["/"]).collect();
@@ -1633,11 +1696,11 @@ fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finish
     // An opaque proof can acquire an assumption without changing its type.
     // Live producers audit the original proof closure, so a project with
     // axioms must also pin the opaque inputs to that audit.
-    let deps_have_axioms = deps.iter().any(|d| d.segment.kernel_axioms() > 0);
-    if !tactics.is_empty() && deps_have_axioms {
+    let deps_have_axioms = || deps.iter().any(|d| d.segment.kernel_axioms() > 0);
+    if !tactics.is_empty() && deps_have_axioms() {
         field(&mut context, b"live-assumptions/v1");
         for part in &deps {
-            for &i in &part.rows {
+            for i in part.rows.iter() {
                 if let Some(proof) = part.segment.declarations()[i].proof { context.extend(proof); }
             }
         }
@@ -1650,10 +1713,10 @@ fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finish
         let all_tactics: BTreeSet<_> = registry.view.table("tactic").iter().filter_map(|row| row.tactic()?.1.rsplit("::").next()).filter(|name| all_runs(name)).collect();
         for name in all_implied.iter().chain(&all_tactics) { field(&mut extra, name.as_bytes()) }
         let whole_with_tests = all_runs("grind") || !all_tactics.is_empty();
-        if !all_tactics.is_empty() && tactics.is_empty() && deps_have_axioms {
+        if !all_tactics.is_empty() && tactics.is_empty() && deps_have_axioms() {
             field(&mut extra, b"live-assumptions/v1");
             for part in &deps {
-                for &i in &part.rows {
+                for i in part.rows.iter() {
                     if let Some(proof) = part.segment.declarations()[i].proof { extra.extend(proof); }
                 }
             }
@@ -1689,11 +1752,11 @@ fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finish
     let (mut seg, checked, tests_checked) = storage::materialize(
         dir, name, unit,
         (context, forwarded, whole_behind, whole, test_context, check_tests),
-        (&Contents::new(&deps, &slots), scope.as_ref(), selection_names),
-        (order, registry, targets),
-        |slots, view, with_tests| {
+        (&Contents::new(&deps, &slots), slot_ids, scope.as_ref(), selection_names),
+        (order, registry, targets, import_phase),
+        |slots, slot_ids, view, with_tests| {
             let indexing = trace::phase("index imports");
-            let index = lazy::Index::new(&deps, slots, scope.as_ref(), view)?;
+            let index = lazy::Index::new(&deps, slots, Arc::clone(slot_ids), scope.as_ref(), view)?;
             drop(indexing);
             index.compile(crew, name, unit, with_tests)
         },
