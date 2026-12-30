@@ -1,0 +1,90 @@
+// The linker moved the jump target. Build the native loader and entry
+// proofs at this actual target rather than assuming an arbitrary service
+// for the find_byte symbol.
+export import self::entry;
+import examples::c::direct::paired;
+import examples::c::direct::search::{ find_byte };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+
+namespace C::Object::Caller {
+    struct Replacement(file: List<Byte>, id: ℕ, spec: Elf::ExtendedSpec) {
+        closed: Direct::Image::Closed(file, spec),
+        length: spec.code.len() = 378,
+        entry: (a: Linear) → Direct::Image::addresses(spec, a, b"find_byte") = a + bv(366, 64),
+        certified: Direct::Certified(file, id, 5),
+    }
+
+    theorem jump_to(b: Build, v: View): tail(b, Search::lanes, v) = base(v) + bv(366, 64) {
+        Linear::plus_plus(v.rip, 64, 366).symm
+    }
+
+    theorem search(
+        { file: List<Byte> }, { id: ℕ }, { spec: Elf::ExtendedSpec },
+        body: Replacement(file, id, spec),
+        { own: Rights }, b: Build, v: View, h: Input(own, v),
+        room: RoomForSearch(own, v, h),
+        sound: Rights::Sound(own),
+        held: own.Holds(base(v), spec.code),
+        z: View,
+        at: Visit(own, v, h, tail(b, Search::lanes, v), z),
+    ): Eventually(own, Result(own, v, h, scratch(v)), z) {
+        let a := base(v);
+        let addresses := Direct::Image::addresses(spec, a);
+        have fits: a.to_nat() + spec.code.len() < 2 ^ 47 := { rw(body.length); room.low };
+        have loaded: Elf::Loaded(own, a, spec.code) := Elf::Loaded::mk(room.cpu, held, fits);
+        let linked := Direct::Image::load(body.closed, sound, a, loaded, room.aligned);
+        let xs := h.data.xs;
+        let c := sought(v);
+        let f := layout(room, sound);
+        have length := h.size;
+        have small: xs.len() < 2 ^ 64 := by omega;
+        have issued: Direct::Entry(own, f, id, 5, linked.rodata(), addresses(b"find_byte"), xs, c, z) := {
+            have matches: addresses(b"find_byte") = tail(b, Search::lanes, v) :=
+                body.entry(a).trans(jump_to(b, v).symm);
+            rw(matches);
+            enter(at, sound, room, id, linked.rodata())
+        };
+        have run := Direct::returns(file, id, 5, body.certified, own, addresses, linked, xs, small, c, f, z, issued);
+        Eventually::weaken(own := own, P := Direct::Post(z, scratch(v), find_byte(xs, c)),
+            Q := Result(own, v, h, scratch(v)), v := z, run, λ w post => {
+                have answer: Query::mk(xs, v.gpr.rdx, c).Answer(w.gpr.rax) := {
+                    rw(post.answer);
+                    Direct::agrees(xs, v.gpr.rdx, c, length)
+                };
+                at.complete(scratch(v), room.clear, w, post.returned, answer, post.memory)
+            })
+    }
+
+    struct Changed(b: Build, caller, copy, file, shared: List<Byte>, id: ℕ, spec: Elf::ExtendedSpec) {
+        checked: Match(b, Search::lanes, caller, copy, shared, spec.code),
+        replacement: Replacement(file, id, spec),
+        correct: (own: Rights) → (v: View) → Rights::Sound(own)
+            → Transfer::Loaded(own, v.rip, library(shared, b, Search::lanes))
+            → (h: Input(own, v)) → RoomForSearch(own, v, h) → Eventually(own, Result(own, v, h, scratch(v)), v),
+    }
+
+    theorem replace(
+        b: Build, caller, copy, file, shared: List<Byte>, id: ℕ, spec: Elf::ExtendedSpec,
+        checked: Match(b, Search::lanes, caller, copy, shared, spec.code),
+        body: Replacement(file, id, spec),
+    ): Changed(b, caller, copy, file, shared, id, spec) {
+        ⟨checked, body, λ own v sound loaded h room => {
+            have parts := placed(v.rip, sound, checked, loaded);
+            have held: own.Holds(base(v), spec.code) := match b {
+                gcc => parts.snd,
+                clang => parts.snd,
+            };
+            let pc := tail(b, Search::lanes, v);
+            have low: tail(b, Search::lanes, v).to_nat() < 2 ^ 47 := {
+                rw(jump_to(b, v));
+                Elf::range_has_low(base(v), 378, _, room.low, Range::at(base(v), 378, 366, by omega))
+            };
+            have first := to_search(b, Search::lanes, v, h, parts.fst, low);
+            Eventually::then(own := own, P := Visit(own, v, h, pc), Q := Result(own, v, h, scratch(v)), v := v,
+                first, search(body, b, v, h, room, sound, held))
+        }⟩
+    }
+}

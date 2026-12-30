@@ -45,4 +45,20 @@ namespace C::Store::ReadBack {
         have same := equivalent(space, dst, src, n, c, before, after, answer);
         ⟨λ source => same.mp(source.caller), λ newer => from_run(same.mpr(newer))⟩
     }
+
+    // Compare two successful refinements through the same source call.
+    // The copy is deterministic, the resulting view is unique, and the
+    // search on that view has just one answer.
+    theorem unique(
+        { space: Space }, { dst, src: Pointer }, { n: u64 }, { c: u8 }, { before, m, p: Cells }, { i, j: u64 },
+        left: SourceRun(space, dst, src, n, c, before, m, i),
+        right: SourceRun(space, dst, src, n, c, before, p, j),
+    ): m = p ∧ i = j {
+        have ⟨copy, bytes, view, read⟩ := unpack(left.caller);
+        have b := unpack(right.caller);
+        have same: m = p := ok_inj(Copy::code.unique(space, Copy::arguments(dst, src, n), before, copy, b.copied));
+        rw(same) in view;
+        rw(view.unique(b.view)) in read;
+        ⟨same, ok_inj(Imported::find_byte.unique((b.bytes, n, c, ()), read, b.searched))⟩
+    }
 }

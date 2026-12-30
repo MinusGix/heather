@@ -1,0 +1,79 @@
+// Build the native calling convention's argument proof out of a
+// concrete System V call. The one buffer is read only. It may start
+// in the middle of a larger allocation.
+export import self::returns;
+import native::machine::ins;
+import native::machine::x86;
+import native::machine::row;
+import native::machine::given_right;
+import native::machine::landed;
+import native::op;
+import std::core::bool::{ impossible_ft };
+import x86::Base::Size;
+import x86::Thread::Act;
+import x86::Thread::View::{ View };
+
+namespace C::Direct::Arguments {
+    fn buffer(z: View) → Range { Range::mk(z.gpr.rdi, z.gpr.rsi.to_nat()) }
+
+    // The native compiler reserves 0 for constants and 1..6 for
+    // external resources. The first C buffer has area number 7.
+    fn area(home: Linear, z: View) → ℕ → Range {
+        λ i => match i {
+            0 => Range::mk(home, 0),
+            7 => buffer(z),
+            _ => native::machine::callee::Native::nowhere,
+        }
+    }
+
+    theorem empty({ own: Rights }, f: Native::Frame(own), a: Linear): Native::CanRead(f, Range::mk(a, 0)) {
+        (λ x hit => false_elim(no_index(_, hit)), λ x inside hit => no_index(_, hit))
+    }
+
+    fn areas(
+        { own: Rights },
+        f: Native::Frame(own),
+        z: View,
+        home: Linear,
+        read: Native::CanRead(f, buffer(z)),
+    ) → Native::Areas(own, f, λ _ => false) {
+        Native::Areas::mk(
+            area(home, z),
+            λ i j ne writes => false_elim(impossible_ft(writes)),
+            λ i => match i {
+                0 => empty(f, home),
+                7 => read,
+                _ => empty(f, bv(0, 64)),
+            },
+            λ i writes => false_elim(impossible_ft(writes)),
+            [],
+            by omega,
+            Refl(),
+            λ a hit _ => no_index(_, hit),
+        )
+    }
+
+    fn registers(z: View) → ℕ → Linear { Native::with_row(Native::reg_words(z.gpr), z) }
+
+    theorem word(z: View, j: ℕ, small: j < 15): Native::all_regs(z.gpr).get(j) = Some(registers(z)(j)) {
+        Native::reg_words_right(z.gpr, j, small).trans(cong_fn(Some, Native::below_row(Native::reg_words(z.gpr), z, j, small).symm))
+    }
+
+    theorem lies(
+        z: View, xs: List<Byte>,
+        length: z.gpr.rsi.to_nat() = xs.len(),
+        contents: (i: ℕ) → i < z.gpr.rsi.to_nat() → xs.get(i) = Some(z.mem(z.gpr.rdi + bv(i, 64))),
+    ): Native::Lies(Native::Width::w8, z.mem, buffer(z), z.gpr.rdi, xs) {
+        have limit := BitVec::to_nat_lt_pow(z.gpr.rsi);
+        have inside: (i: ℕ) → i < xs.len() → Range::mk(z.gpr.rdi + bv(1 * i, 64), 1).Inside(buffer(z)) :=
+            λ i hit => Range::byte(z.gpr.rdi, z.gpr.rsi.to_nat(), 1 * i, by omega);
+        have words: (i: ℕ) → i < xs.len() → z.mem.word(8, 1, z.gpr.rdi + bv(1 * i, 64)) = Native::word_at(xs, i) :=
+            λ i hit => {
+                have same: 1 * i = i := by omega;
+                have byte := contents(i, by omega);
+                rw(same, Bytewise::one_byte, Native::word_at, byte);
+                Refl()
+            };
+        Native::Lies::mk(by omega, inside, words)
+    }
+}

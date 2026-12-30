@@ -1,0 +1,53 @@
+// Reuse the compiler's proof for a closed object whose text is
+// included verbatim in a larger image. All other loadable sections
+// of this object have size zero.
+export import self::enter;
+export import native::object::write;
+import native::object::format;
+import native::machine::place;
+import x86::Thread::Shows;
+
+namespace C::Direct::Image {
+    fn addresses(spec: Elf::ExtendedSpec, base: Linear) → List<u8> → Linear {
+        Elf::extended_address(base, λ _ => base, Elf::extended_global_symbols(spec))
+    }
+
+    struct Closed(file: List<u8>, spec: Elf::ExtendedSpec) {
+        written: Elf::object_extended(spec) = Some(file),
+        data: spec.data = [],
+        bss: spec.bss_size = 0,
+        externs: spec.externs = [],
+        ro: spec.rodata = [],
+        plain: spec.relas = [],
+    }
+
+    theorem empty(own: Rights): Elf::ReadOnlySection(own, bv(0, 64), 0) {
+        Elf::ReadOnlySection::mk(λ _ h => false_elim(no_index(_, h)),
+            λ _ h => false_elim(no_index(_, h)), λ _ h => false_elim(no_index(_, h)), by omega)
+    }
+
+    theorem load(
+        { file: List<u8> }, { spec: Elf::ExtendedSpec },
+        closed: Closed(file, spec),
+        { own: Rights },
+        sound: Rights::Sound(own),
+        base: Linear,
+        loaded: Elf::Loaded(own, base, spec.code),
+        aligned: base.to_nat() % 64 = 0,
+    ): Elf::Linked(file, own, addresses(spec, base)) {
+        let zero := bv(0, 64);
+        let where_ := Elf::extended_place(base, zero, zero, zero);
+        let resolve := Elf::sym_addr(Elf::extended_object_of(spec), where_, addresses(spec, base));
+        have patched: Elf::Patched(spec.code, spec.code, base, spec.relas, resolve) := {
+            rw(closed.plain);
+            Elf::patched_nil_refl(spec.code, base, resolve)
+        };
+        have ro: Elf::ReadOnlySection(own, zero, spec.rodata.len()) := { rw(closed.ro); empty(own) };
+        have disjoint: Range::mk(base, spec.code.len()).Apart(Range::mk(zero, spec.rodata.len())) := {
+            rw(closed.ro);
+            Elf::empty_range_apart_r(_, zero)
+        };
+        Elf::linked_there_extended(closed.written, closed.data, closed.bss, closed.externs,
+            sound, base, zero, spec.code, patched, loaded, ro, aligned, Refl(), disjoint)
+    }
+}

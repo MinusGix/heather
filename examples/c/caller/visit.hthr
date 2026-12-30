@@ -29,7 +29,7 @@ namespace C::Object::Caller {
             λ a away => copy.returned.memory(a).trans(
                 Bytewise::copy_outside(first.mem, v.gpr.rdi, v.gpr.rsi, n, a, away)
             );
-        have intact: w.mem.Agree(first.mem, frame(sp)) := λ a at => unchanged(a, h.protected(a, at));
+        have intact: w.mem.Agree(first.mem, frame(sp)) := λ a at => unchanged(a, h.separate(_, h.clear, a, at));
         have saved := Stack::after(sp, v.mem, w.mem, x(b, v), y(b, v), v.gpr.rbx, resume(b, v), intact);
         have r := View::resumes(staged(b, v), resume(b, v), destination(b, v), w, copy.returned.returned);
         ⟨ready(b, v, w, tail(b, s, v), r, saved), copy.after, copy.source, copy.written,

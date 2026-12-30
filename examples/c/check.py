@@ -647,6 +647,34 @@ def exercise_link(tmp, name, cc, label):
     print(cc, shared.name, out.strip(), flush=True)
 
 
+def replace_search(tmp, copies):
+    """Relink just the search and check the same caller against the entire new image."""
+    terms = [
+        "import self::direct;", "import self::proof_find_byte;", "import self::callers;", "import self::copies;",
+        "import examples::c::caller::machine;", "import native::native;", "import native::object::guarded;",
+        "namespace C::Object::Caller {",
+        "    fn spec → Elf::ExtendedSpec { Native::file_spec(Proof::all, Proof::exports) }",
+        "    fn id → ℕ { Proof::find_byte::native.routine.name }",
+        "    theorem lanes: Replacement(Proof::file, id, spec) {",
+        "        Replacement::mk(Direct::Image::Closed::mk(Proof::written.written, Refl(), Refl(), Refl(),",
+        "            Refl(), Refl()), Refl(), λ a => Refl(), Direct::generated)",
+        "    }",
+    ]
+    for name, _ in compilers():
+        shared = link_caller(tmp, name, copies[name, "sysv"], tmp / "find_byte.o", "lanes")
+        args = (f"Build::{name}, {name}_caller, Transfer::copy_{name}_sysv, "
+                f"Proof::file, {name}_lanes, id, spec")
+        terms.extend([
+            bytes_term(name + "_lanes", shared.read_bytes()),
+            f"    theorem {name}_changed: Changed({args}) {{",
+            f"        replace({args}, Match::mk(Refl(), Refl(), Refl()), lanes)",
+            "    }",
+        ])
+    path = tmp / "replaced.hthr"
+    path.write_text("\n".join([*terms, "}", ""]))
+    check(path, wire=tmp / "replaced.k1", seconds=1800, arena_fuel=3_000_000_000)
+
+
 def run_windows(exe, data=None, expected=None):
     # Use a configured Wine installation on this Linux host. The executable
     # is a normal PE file, linked with MinGW's startup code and CRT.
@@ -733,6 +761,8 @@ def direct(tmp, originals):
 
 def native(tmp, verified, copies, libraries):
     direct(tmp, verified)
+    if verified:
+        replace_search(tmp, copies)
     directory = BENCH / "checksum"
     proof = tmp / "proof_checksum.hthr"
     heather("build", directory / "checksum.hthr", "--export", "checksum", "--cache", CACHE,
@@ -751,6 +781,7 @@ def native(tmp, verified, copies, libraries):
         original = verified[compiler].name if compiler in verified else "c_find.o"
         if compiler in verified:
             exercise_link(tmp, compiler, cc, "original")
+            exercise_link(tmp, compiler, cc, "lanes")
         readback(tmp, cc, [tmp / original, tmp / "find_byte.o"],
                  proved=copies.get((compiler, "sysv")), extra=compiler == "clang", shared=libraries.get(compiler))
         for search in (original, "find_byte.o"):

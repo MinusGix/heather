@@ -9,10 +9,6 @@ import x86::Thread::View::{ View };
 import x86::Thread::Steps::{ Eventually };
 
 namespace C::Object::Caller {
-    fn Clear(own: Rights, v: View, h: Input(own, v), extra: Range) → Sort {
-        (p: Store::Address) → Transfer::Live(h.data.space, p) → extra.Has(h.data.layout.at(p)) → Empty
-    }
-
     struct Result(own: Rights, v: View, h: Input(own, v), extra: Range, w: View) {
         returned: HasReturned(v, w),
         after: Store::Cells,

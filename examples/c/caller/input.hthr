@@ -16,21 +16,22 @@ namespace C::Object::Caller {
             → Empty,
     }
 
+    fn Clear(own: Rights, v: View, h: Input(own, v), extra: Range) → Sort {
+        (p: Store::Address) → Transfer::Live(h.data.space, p) → extra.Has(h.data.layout.at(p)) → Empty
+    }
+
     namespace Input({ own: Rights }, { v: View }, h: Input(own, v)) {
         // Every destination address belongs to a live allocation, even
         // if its contents were uninitialized before the call.
-        theorem protected: frame(v.gpr.rsp).Apart(written(v)) {
+        theorem separate(extra: Range, clear: Clear(own, v, h, extra)): extra.Apart(written(v)) {
             let d := h.data;
             have dst: v.gpr.rdi = d.layout.at(d.dst) := d.to;
             λ a at hit => {
                 let i := Bits::toNat(a - d.layout.at(d.dst));
                 have in_range: Range::mk(d.layout.at(d.dst), v.gpr.rdx.to_nat()).Has(a) := { rw(-dst); hit };
                 have live := Transfer::live_at(d.valid.to, i, in_range);
-                have stack: frame(v.gpr.rsp).Has(d.layout.at(Store::offset(d.dst, i))) := {
-                    rw(d.layout.recover(d.dst, a));
-                    at
-                };
-                h.clear(_, live, stack)
+                have stack: extra.Has(d.layout.at(Store::offset(d.dst, i))) := { rw(d.layout.recover(d.dst, a)); at };
+                clear(_, live, stack)
             }
         }
 
@@ -44,7 +45,7 @@ namespace C::Object::Caller {
                 stack_kept(b, v, d.layout.at(a), h.clear(a, live)).trans(d.began(a, live, x, has));
             ⟨d.space, d.layout, d.before, d.dst, d.src, d.xs, d.valid, before, d.to, d.from,
                 called(b, s, v, p, h.room, d.call.up), d.reads, d.writes,
-                λ a at => h.protected(a, Stack::four_in(v.gpr.rsp, a, at))⟩
+                λ a at => h.separate(_, h.clear, a, Stack::four_in(v.gpr.rsp, a, at))⟩
         }
     }
 }

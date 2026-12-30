@@ -1,0 +1,33 @@
+// Both kinds of library can be used with the machine model. The
+// rights and the undisturbed execution hypotheses are inherited from
+// the existing thread-to-machine theorem.
+export import self::compare;
+export import self::replace;
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Thread::Assumptions;
+import x86::Thread::Inside;
+import x86::Thread::Shows;
+import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Caller {
+    theorem on_machine(
+        { n: ℕ }, { cfg: Config(n) }, { own, all: Rights },
+        sub: Rights::Within(own, all),
+        { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) },
+        { t: ℕ }, { v: View }, { h: Input(own, v) }, { extra: Range },
+        at: Stands(n, cfg, all, run, calm, t, v),
+        checked: Eventually(own, Result(own, v, h, extra), v),
+    ): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, Result(own, v, h, extra)), t) {
+        let post := Result(own, v, h, extra);
+        one_thread(cfg, all, run, calm, Eventually::Keeping(own, v.mem, post), t, at.home, v, at.runs, at.ready, at.shows,
+            Eventually::inside(own := own, all := all, sub, Q := post, v := v, checked))
+    }
+}

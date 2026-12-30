@@ -1,0 +1,39 @@
+// The original and the relinked caller can run in different processes.
+// Compare their observations through the same C allocation identities,
+// even when all the concrete addresses and register contents differ.
+export import self::result;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Caller {
+    struct SameCall(
+        a, b: Rights, v, u: View, h: Input(a, v), k: Input(b, u),
+    ) {
+        space: h.data.space = k.data.space,
+        dst: h.data.dst = k.data.dst,
+        src: h.data.src = k.data.src,
+        count: v.gpr.rdx = u.gpr.rdx,
+        byte: sought(v) = sought(u),
+        before: h.data.before = k.data.before,
+    }
+
+    theorem agree(
+        { a, b: Rights }, { v, u: View }, { h: Input(a, v) }, { k: Input(b, u) }, { extra, other: Range },
+        { w, z: View },
+        same: SameCall(a, b, v, u, h, k),
+        left: Result(a, v, h, extra, w), right: Result(b, u, k, other, z),
+    ): w.gpr.rax = z.gpr.rax
+        ∧ left.after = right.after
+        ∧ ((p: Store::Address) → Transfer::Live(h.data.space, p) → (x: Byte) → left.after(p) = Some(x)
+            → w.mem(h.data.layout.at(p)) = z.mem(k.data.layout.at(p)))
+    {
+        have source := left.source;
+        rw(same.space, same.dst, same.src, same.count, same.byte, same.before) in source;
+        have equal := Store::ReadBack::unique(source, right.source);
+        ⟨equal.right, equal.left, λ p live x here => {
+            have seen := left.live(p, live, x, here);
+            rw(same.space) in live;
+            rw(equal.left) in here;
+            seen.trans(right.live(p, live, x, here).symm)
+        }⟩
+    }
+}
