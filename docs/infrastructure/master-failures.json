@@ -34,5 +34,11 @@
     "date": "2026-12-30T04:33:09Z",
     "failed": 1,
     "summary": "scripts/test -p heather-k1-corpus --test k1_in_k1 core_in_order. 0 passed. Cumulative slot counts at bool were 259 and 261."
+  },
+  {
+    "commit": "8f47c229e31014e7cb79ef444e9b673fa21b0dc3",
+    "date": "2026-12-30T04:49:15Z",
+    "failed": 1,
+    "summary": "scripts/test -p heather-k1-cli --test race programs_in_bench_give_the_answers_of_c. 0 passed. kruskal::kruskal_lists needs a buffer as it was before a change or may alias an argument."
   }
 ]
