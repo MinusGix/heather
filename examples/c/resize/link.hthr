@@ -1,0 +1,28 @@
+// Link direct calls to the loaded bodies. Unresolved direct references
+// have no semantics. The two leaves call only allocator members.
+export import self::library;
+import std::core::option;
+
+namespace C::Resize::Library::Linked(h: Store::Dynamic::Hooks) {
+    fn leaves → Links { Links::mk(h, None, None) }
+
+    fn allocate(s: Store::Dynamic::Thread, n: u64) → Option<Store::Dynamic::Answer> {
+        leaves(h).function(malloc.body, s, (Some(n), ()))
+    }
+
+    fn release(s: Store::Dynamic::Thread, p: Store::Pointer) → Option<Store::Dynamic::Thread> {
+        leaves(h).procedure(free.body, s, (Some(p), None, ()))
+    }
+
+    fn with_free → Links { Links::mk(h, Some(release(h)), None) }
+
+    fn change(s: Store::Dynamic::Thread, p: Store::Pointer, n: u64) → Option<Store::Dynamic::Answer> {
+        with_free(h).function(realloc.body, s, (Some(p), Some(n), ()))
+    }
+
+    fn callers → Links { Links::mk(h, Some(release(h)), Some(change(h))) }
+
+    fn change_or_free(s: Store::Dynamic::Thread, p: Store::Pointer, n: u64) → Option<Store::Dynamic::Answer> {
+        callers(h).function(reallocf.body, s, (Some(p), Some(n), None, ()))
+    }
+}

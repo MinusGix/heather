@@ -1,0 +1,36 @@
+// The leaves place few restrictions on callbacks. A positive malloc
+// forwards its result, including failure. A returning free can change
+// the caller's error code arbitrarily and the wrapper restores it.
+export import self::link;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Resize::Library::Linked {
+    theorem zero(
+        h: Store::Dynamic::Hooks, s: Store::Dynamic::Thread, n: u64,
+        empty: Store::Dynamic::positive(n) = false,
+    ): allocate(h, s, n) = Some(Store::Dynamic::Answer::mk(s, None)) {
+        by ground(allocate, leaves, malloc, size, Links::function, Links::run,
+            Links::act, Links::eval, enabled, test, empty)
+    }
+
+    theorem request(
+        h: Store::Dynamic::Hooks, s: Store::Dynamic::Thread, n: u64,
+        positive: Store::Dynamic::positive(n) = true,
+        answer: Store::Dynamic::Answer,
+        result: h.malloc(s, n) = Some(answer),
+    ): allocate(h, s, n) = Some(answer) {
+        by ground(allocate, leaves, malloc, size, Links::function, Links::run,
+            Links::act, Links::eval, enabled, test, positive, result)
+    }
+
+    theorem restore(
+        h: Store::Dynamic::Hooks, s: Store::Dynamic::Thread, p: Store::Pointer,
+        valid: Store::Pointers::valid(s.pool.space, p) = true,
+        t: Store::Dynamic::Thread,
+        result: h.free(s, p) = Some(t),
+    ): release(h, s, p) = Some(t with { error = s.error }) {
+        by ground(release, leaves, free, ptr, Links::procedure, Links::run, Links::act,
+            Links::free_call, enabled, get, valid, result)
+    }
+}

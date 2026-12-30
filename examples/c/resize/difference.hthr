@@ -1,0 +1,46 @@
+// Two real wrappers with almost identical types and behavior. At any
+// positive request that fails, an old allocation is a distinguishing
+// observation. No dereference of a stale pointer is needed.
+export import self::outcomes;
+import std::core::option;
+import std::num::nat;
+
+namespace C::Store::Dynamic {
+    struct Split(h: Hooks, s: Thread, id: ℕ, old, n: u64, e: u32) {
+        first: Answer,
+        second: Answer,
+        ran: Both(h, s, base(id), n, first, second),
+        first_null: first.value = None,
+        second_null: second.value = None,
+        error: first.state.error = e ∧ second.state.error = e,
+        retained: first.state.pool = s.pool,
+        lost: second.state.pool.space(id) = None,
+        different: first.state.pool.space(id) ≠ second.state.pool.space(id),
+        reads: (i: ℕ) → i < old.to_nat() → (x: u8) → s.pool.cells((id, i)) = Pointers::Cell::byte(x)
+            → (encode: Pointer → u64)
+            → load(first.state.pool.space, Pointers::project(encode, first.state.pool.cells), base(id), 0, i) = Ok(x),
+        stale: (after: Pool) → Advance(second.state.pool, after) → (offset: ℕ) →
+            Pointers::valid(after.space, Some((id, offset))) = false,
+    }
+
+    namespace Policy(a: Policy) {
+        theorem split(
+            s: Thread,
+            bound: s.pool.Bounded(),
+            id: ℕ, old, n: u64, e: u32,
+            owns: s.pool.Owns(id, old),
+            pos: positive(n) = true,
+            denied: a.realloc(s, base(id), n) = Choice::mk(false, e),
+        ): Split(a.hooks(), s, id, old, n, e) {
+            have input: s.pool.Accepts(base(id)) := ⟨Refl(), old, owns⟩;
+            let t := failure(s, base(id), n, e);
+            have ran := a.fails(s, base(id), n, input, pos, e, denied);
+            have gone := s.pool.retired((id, 0));
+            Split::mk(Answer::mk(t, None), Answer::mk(released(t, base(id)), None),
+                ran, Refl(), Refl(), ⟨Refl(), Refl()⟩, Refl(), gone,
+                λ equal => Option::none_ne_some(gone.symm.trans(equal.symm).trans(owns.left)),
+                λ i low x data encode => s.pool.preserved_byte(id, old, owns, i, low, x, data, encode),
+                λ after later => later.stale(id, s.pool.earlier(bound, id, old, owns), gone))
+        }
+    }
+}

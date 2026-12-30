@@ -1,0 +1,75 @@
+// A straight-line C fragment with guarded statements. Indices are
+// resolved lexically. Only void pointers, size_t and int are needed,
+// and a saved int only ever passes unchanged to or from errno.
+export import self::hooks;
+export import std::data::list::hlist;
+import std::core::option;
+
+namespace C::Resize {
+    inductive Type {
+        ptr,
+        size,
+        integer,
+    }
+
+    fn Value(t: Type) → Sort {
+        match t {
+            ptr => Store::Pointer,
+            size => u64,
+            integer => u32,
+        }
+    }
+
+    fn Local(t: Type) → Sort { Option(Value(t)) }
+
+    fn Locals(ts: List<Type>) → Sort { HList(Local, ts) }
+
+    fn Ptr(ts: List<Type>) → Sort { HList::In(ts, Type::ptr) }
+
+    fn Size(ts: List<Type>) → Sort { HList::In(ts, Type::size) }
+
+    fn IntSlot(ts: List<Type>) → Sort { HList::In(ts, Type::integer) }
+
+    // A local call is resolved in the lexical linkage environment.
+    // A member call uses the caller's installed allocator.
+    inductive Dispatch {
+        direct,
+        member,
+    }
+
+    struct Links {
+        hooks: Store::Dynamic::Hooks,
+        release: Option<Store::Dynamic::Thread → Store::Pointer → Option<Store::Dynamic::Thread>>,
+        resize: Option<Store::Dynamic::Thread → Store::Pointer → u64 → Option<Store::Dynamic::Answer>>,
+    }
+
+    inductive Test(ts: List<Type>) {
+        positive(n: Size(ts)),
+        null(p: Ptr(ts)),
+    }
+
+    inductive Expression(ts: List<Type>) {
+        null,
+        ref(p: Ptr(ts)),
+        malloc(n: Size(ts)),
+        resize(route: Dispatch, p: Ptr(ts), n: Size(ts)),
+    }
+
+    inductive Action(ts: List<Type>) {
+        set(p: Ptr(ts), x: Expression(ts)),
+        ret(x: Expression(ts)),
+        free(route: Dispatch, p: Ptr(ts)),
+        save(slot: IntSlot(ts)),
+        restore(slot: IntSlot(ts)),
+    }
+
+    struct Clause(ts: List<Type>) {
+        guards: List<Test(ts)>,
+        body: Action(ts),
+    }
+
+    inductive Exit {
+        fall(s: Store::Dynamic::Thread),
+        returned(result: Store::Dynamic::Answer),
+    }
+}

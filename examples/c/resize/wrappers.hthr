@@ -1,0 +1,58 @@
+// Evaluate the actual branches before choosing an allocator policy.
+// The nested tests in reallocf are both necessary. Once an object has
+// been released, evaluating its old pointer argument again is illegal.
+export import self::leaves;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Resize::Library::Linked::At(h: Store::Dynamic::Hooks, s: Store::Dynamic::Thread, p: Store::Pointer, n: u64,
+    valid: Store::Pointers::valid(s.pool.space, p) = true) {
+    theorem forwards(
+        positive: Store::Dynamic::positive(n) = true,
+        answer: Store::Dynamic::Answer,
+        result: h.realloc(s, p, n) = Some(answer),
+    ): change(h, s, p, n) = Some(answer) {
+        by ground(change, with_free, realloc, ptr, size, Links::function, Links::run, Links::act,
+            Links::eval, Links::resize_call, enabled, test, get, positive, valid, result)
+    }
+
+    theorem zero_frees(
+        empty: Store::Dynamic::positive(n) = false,
+        t: Store::Dynamic::Thread,
+        done: release(h, s, p) = Some(t),
+    ): change(h, s, p, n) = Some(Store::Dynamic::Answer::mk(t, None)) {
+        by ground(change, with_free, realloc, ptr, size, Links::function, Links::run, Links::act,
+            Links::eval, Links::free_call, enabled, test, get, empty, valid, done)
+    }
+
+    theorem zero_once(
+        empty: Store::Dynamic::positive(n) = false,
+        t: Store::Dynamic::Thread,
+        done: change(h, s, p, n) = Some(Store::Dynamic::Answer::mk(t, None)),
+    ): change_or_free(h, s, p, n) = Some(Store::Dynamic::Answer::mk(t, None)) {
+        by ground(change_or_free, callers, reallocf, ptr, size, Links::function, Links::run,
+            Links::act, Links::eval, Links::resize_call, enabled, test, get, empty, valid, done,
+            Store::Pointers::valid)
+    }
+
+    theorem success(
+        t: Store::Dynamic::Thread, a: Store::Address,
+        done: change(h, s, p, n) = Some(Store::Dynamic::Answer::mk(t, Some(a))),
+        live: Store::Pointers::valid(t.pool.space, Some(a)) = true,
+    ): change_or_free(h, s, p, n) = Some(Store::Dynamic::Answer::mk(t, Some(a))) {
+        by ground(change_or_free, callers, reallocf, ptr, size, Links::function, Links::run,
+            Links::act, Links::eval, Links::resize_call, enabled, test, get, valid, done, live)
+    }
+
+    theorem failure(
+        positive: Store::Dynamic::positive(n) = true,
+        t, u: Store::Dynamic::Thread,
+        done: change(h, s, p, n) = Some(Store::Dynamic::Answer::mk(t, None)),
+        still_live: Store::Pointers::valid(t.pool.space, p) = true,
+        freed: release(h, t, p) = Some(u),
+    ): change_or_free(h, s, p, n) = Some(Store::Dynamic::Answer::mk(u, None)) {
+        by ground(change_or_free, callers, reallocf, ptr, size, Links::function, Links::run,
+            Links::act, Links::eval, Links::resize_call, Links::free_call, enabled, test, get,
+            valid, done, positive, still_live, freed, Store::Pointers::valid)
+    }
+}

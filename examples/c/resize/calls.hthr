@@ -1,0 +1,86 @@
+// Reading a pointer is itself checked, including a test against null.
+// A saved pointer to a released block is indeterminate in this fragment.
+export import self::terms;
+import std::core::option;
+
+namespace C::Resize {
+    fn get({ ts: List<Type> }, s: Store::Dynamic::Thread, env: Locals(ts), at: Ptr(ts)) → Option<Store::Pointer> {
+        let p <- HList::get(F := Local, at, env);
+        <- Option::guard(Store::Pointers::valid(s.pool.space, p));
+        Some(p)
+    }
+
+    fn test({ ts: List<Type> }, s: Store::Dynamic::Thread, env: Locals(ts), x: Test(ts)) → Option<Bool> {
+        match x {
+            positive(n) => {
+                let v <- HList::get(F := Local, n, env);
+                Some(Store::Dynamic::positive(v))
+            },
+            null(p) => {
+                let v <- get(s, env, p);
+                Some(v.is_none())
+            },
+        }
+    }
+
+    fn enabled({ ts: List<Type> }, s: Store::Dynamic::Thread, env: Locals(ts), guards: List<Test(ts)>) → Option<Bool> {
+        match guards {
+            [] => Some(true),
+            [t, .._] with (more) => {
+                let take <- test(s, env, t);
+                if take { more } else { Some(false) }
+            },
+        }
+    }
+
+    namespace Links(link: Links) {
+        fn resize_call(
+            d: Dispatch,
+            s: Store::Dynamic::Thread,
+            p: Store::Pointer,
+            n: u64,
+        ) → Option<Store::Dynamic::Answer> {
+            match d {
+                member => link.hooks.realloc(s, p, n),
+                direct => {
+                    let f <- link.resize;
+                    f(s, p, n)
+                },
+            }
+        }
+
+        fn free_call(d: Dispatch, s: Store::Dynamic::Thread, p: Store::Pointer) → Option<Store::Dynamic::Thread> {
+            match d {
+                member => link.hooks.free(s, p),
+                direct => {
+                    let f <- link.release;
+                    f(s, p)
+                },
+            }
+        }
+
+        fn eval(
+            { ts: List<Type> },
+            s: Store::Dynamic::Thread,
+            env: Locals(ts),
+            x: Expression(ts),
+        ) → Option<Store::Dynamic::Answer> {
+            match x {
+                null => Some(Store::Dynamic::Answer::mk(s, None)),
+                ref(at) => {
+                    let p <- get(s, env, at);
+                    Some(Store::Dynamic::Answer::mk(s, p))
+                },
+                malloc(at) => {
+                    let n <- HList::get(F := Local, at, env);
+                    link.hooks.malloc(s, n)
+                },
+                resize(d, i, j) => {
+                    let p <- get(s, env, i);
+                    let n <- HList::get(F := Local, j, env);
+                    link.resize_call(d, s, p, n)
+                },
+            }
+        }
+    }
+}

@@ -1,0 +1,72 @@
+// The body is a sequence of statements. Consecutive if guards on
+// one statement are tested from left to right, stopping at the first
+// false one. A return discards the remaining statements.
+export import self::calls;
+import std::core::option;
+
+namespace C::Resize {
+    fn Continuation(ts: List<Type>) → Sort {
+        Store::Dynamic::Thread → Locals(ts) → Option<Exit>
+    }
+
+    namespace Links(link: Links) {
+        fn act({ ts: List<Type> }, a: Action(ts), next: Continuation(ts)) → Continuation(ts) {
+            λ s env => match a {
+                set(i, x) => {
+                    let v <- link.eval(s, env, x);
+                    next(v.state, HList::set(F := Local, i, env, Some(v.value)))
+                },
+                ret(x) => {
+                    let v <- link.eval(s, env, x);
+                    Some(Exit::returned(v))
+                },
+                free(d, i) => {
+                    let p <- get(s, env, i);
+                    let t <- link.free_call(d, s, p);
+                    next(t, env)
+                },
+                save(i) => next(s, HList::set(F := Local, i, env, Some(s.error))),
+                restore(i) => {
+                    let e <- HList::get(F := Local, i, env);
+                    next(s with { error = e }, env)
+                },
+            }
+        }
+
+        fn run({ ts: List<Type> }, steps: List<Clause(ts)>) → Continuation(ts) {
+            match steps {
+                [] => λ s _ => Some(Exit::fall(s)),
+                [clause, .._] with (rest) => λ s env => {
+                    let yes <- enabled(s, env, clause.guards);
+                    if yes { link.act(clause.body, rest, s, env) } else { rest(s, env) }
+                },
+            }
+        }
+
+        fn procedure(
+            { ts: List<Type> },
+            steps: List<Clause(ts)>,
+            s: Store::Dynamic::Thread,
+            env: Locals(ts),
+        ) → Option<Store::Dynamic::Thread> {
+            let exit <- link.run(steps, s, env);
+            match exit {
+                fall(t) => Some(t),
+                returned(_) => None,
+            }
+        }
+
+        fn function(
+            { ts: List<Type> },
+            steps: List<Clause(ts)>,
+            s: Store::Dynamic::Thread,
+            env: Locals(ts),
+        ) → Option<Store::Dynamic::Answer> {
+            let exit <- link.run(steps, s, env);
+            match exit {
+                fall(_) => None,
+                returned(a) => Some(a),
+            }
+        }
+    }
+}

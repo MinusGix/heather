@@ -1,0 +1,89 @@
+// Parse complete definitions after preprocessing. Accept declarations
+// at the start of the block and unbraced nested if statements. A call
+// must resolve by its name, dispatch mechanism and parameter types.
+export import self::scope;
+import std::core::option;
+
+namespace C::Source::Allocator {
+    fn guard(vars: Resize::Bindings) → Parser<Text, Resize::Test(types(vars))> {
+        let n := access(vars, Resize::Type::size);
+        let p := access(vars, Resize::Type::ptr);
+        let pos := n.before(symbol(b">")).before(symbol(b"0")).map(λ i => Resize::Test::positive(i));
+        let absent := p.before(symbol(b"==")).before(null).map(λ i => Resize::Test::null(i));
+        symbol(b"if").then(grouped(pos.or(absent)))
+    }
+
+    fn site(table, field, direct: Text) → Parser<Text, Resize::Dispatch> {
+        let cb := member(table, field).map(λ _ => Resize::Dispatch::member);
+        cb.or(symbol(direct).map(λ _ => Resize::Dispatch::direct))
+    }
+
+    fn expression(g: Resize::Symbols, vars: Resize::Bindings) → Parser<Text, Resize::Expression(types(vars))> {
+        let n := access(vars, Resize::Type::size);
+        let p := access(vars, Resize::Type::ptr);
+        let malloc := member(g.table, g.malloc).then(grouped(n)).map(λ i => Resize::Expression::malloc(i));
+        let resize: Parser<Text, Resize::Expression(types(vars))> := {
+            let route <- site(g.table, g.realloc, g.resize);
+            let i <- symbol(b"(").then(p);
+            let j <- symbol(b",").then(n).before(symbol(b")"));
+            Parser::pure(Resize::Expression::resize(route, i, j))
+        };
+        malloc.attempt().or(resize).or(null.map(λ _ => Resize::Expression::null))
+            .or(p.map(λ i => Resize::Expression::ref(i)))
+    }
+
+    fn action(g: Resize::Symbols, vars: Resize::Bindings, returns: Bool) → Parser<Text, Resize::Action(types(vars))> {
+        let p := access(vars, Resize::Type::ptr);
+        let e := access(vars, Resize::Type::integer);
+        let rhs := expression(g, vars);
+        let result: Parser<Text, Resize::Action(types(vars))> :=
+            if returns {
+                symbol(b"return").then(rhs).map(λ x => Resize::Action::ret(x))
+            } else {
+                Parser::fail("a statement of a void procedure")
+            };
+        let call: Parser<Text, Resize::Action(types(vars))> := {
+            let route <- site(g.table, g.free, g.release);
+            let i <- grouped(p);
+            Parser::pure(Resize::Action::free(route, i))
+        };
+        let set: Parser<Text, Resize::Action(types(vars))> := {
+            let i <- p.before(symbol(b"="));
+            let x <- rhs;
+            Parser::pure(Resize::Action::set(i, x))
+        };
+        let save := e.before(symbol(b"=")).before(errno(g.error)).map(λ i => Resize::Action::save(i));
+        let restore := errno(g.error).then(symbol(b"=")).then(e).map(λ i => Resize::Action::restore(i));
+        result.or(call).or(set).or(save).or(restore)
+    }
+
+    fn clause(g: Resize::Symbols, vars: Resize::Bindings, returns: Bool) → Parser<Text, Resize::Clause(types(vars))> {
+        let tests <- guard(vars).many();
+        let op <- action(g, vars, returns).before(symbol(b";"));
+        Parser::pure(Resize::Clause::mk(tests, op))
+    }
+
+    fn definition(g: Resize::Symbols, expected: Text) → Parser<Text, Resize::Definition> {
+        let star <- symbol(b"void").then(symbol(b"*").optional());
+        let id <- name(standard);
+        let args <- grouped(variable.separated(symbol(b",")));
+        let locals <- symbol(b"{").then(variable.before(symbol(b";")).many());
+        let vars := args ++ locals;
+        if id == expected && g.valid(vars) {
+            let body <- clause(g, vars, star.is_some()).many().before(symbol(b"}"));
+            Parser::pure(Resize::Definition::mk(star.is_some(), args, locals, body))
+        } else {
+            Parser::fail("a matching definition with non-shadowing bindings")
+        }
+    }
+
+    fn read(g: Resize::Symbols, id, input: Text) → Option<Resize::Definition> {
+        match tokens.whole(input) {
+            Err(_) => None,
+            Ok(ts) => match definition(g, id).whole(ts) {
+                Err(_) => None,
+                Ok(program) => Some(program),
+            },
+        }
+    }
+}

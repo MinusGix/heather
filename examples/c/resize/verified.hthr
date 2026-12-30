@@ -1,0 +1,39 @@
+// One result per recorded translation unit. Each checked read yields
+// the actual program invoked in the corresponding execution theorem.
+export import self::difference;
+import std::core::option;
+
+namespace C::Store::Dynamic {
+    struct Checked(q: Resize::Library::Texts) {
+        parsed: Resize::Library::Imported(q),
+        no_request: (h: Hooks) → (s: Thread) → (n: u64) → positive(n) = false
+            → Resize::Library::Linked::allocate(h, s, n) = Some(Answer::mk(s, None)),
+        allocate: (a: Policy) → (s: Thread) → (n: u64) → positive(n) = true
+            → Resize::Library::Linked::allocate(a.hooks(), s, n) =
+            Some(ask(s, None, n, Event::malloc(n), a.malloc(s, n))),
+        free: (a: Policy) → (s: Thread) → (p: Pointer) → s.pool.Accepts(p)
+            → Resize::Library::Linked::release(a.hooks(), s, p) = Some(released(s, p)),
+        zero: (a: Policy) → (s: Thread) → (p: Pointer) → (n: u64) → s.pool.Accepts(p)
+            → positive(n) = false
+            → Both(a.hooks(), s, p, n, Answer::mk(released(s, p), None), Answer::mk(released(s, p), None)),
+        success: (a: Policy) → (s: Thread) → (p: Pointer) → (n: u64) → s.pool.Accepts(p)
+            → positive(n) = true
+            → (e: u32) → a.realloc(s, p, n) = Choice::mk(true, e)
+                → Both(a.hooks(), s, p, n, Dynamic::success(s, p, n, e), Dynamic::success(s, p, n, e)),
+        failure: (a: Policy) → (s: Thread) → (p: Pointer) → (n: u64) → s.pool.Accepts(p)
+            → positive(n) = true
+            → (e: u32) → a.realloc(s, p, n) = Choice::mk(false, e)
+                → Both(a.hooks(), s, p, n, Answer::mk(Dynamic::failure(s, p, n, e), None),
+                    Answer::mk(released(Dynamic::failure(s, p, n, e), p), None)),
+        split: (a: Policy) → (s: Thread) → s.pool.Bounded() → (id: ℕ) → (old, n: u64) → (e: u32)
+            → s.pool.Owns(id, old)
+                → positive(n) = true
+                → a.realloc(s, base(id), n) = Choice::mk(false, e)
+                → Split(a.hooks(), s, id, old, n, e),
+    }
+
+    theorem check(q: Resize::Library::Texts, parsed: Resize::Library::Imported(q)): Checked(q) {
+        Checked::mk(parsed, Resize::Library::Linked::zero, Policy::give, Policy::release, Policy::zero,
+            Policy::succeeds, Policy::fails, Policy::split)
+    }
+}

@@ -1,0 +1,66 @@
+// Proposed typed terms for the four definitions in libuv 1.52.1.
+// The input check below requires reading each complete definition,
+// including return and parameter types, locals, guards and call targets.
+export import self::read;
+import std::core::option;
+
+namespace C::Resize::Library {
+    fn names(error: Source::Text) → Symbols {
+        Symbols::mk(b"uv__allocator", b"local_malloc", b"local_realloc", b"local_free",
+            b"uv__realloc", b"uv__free", error)
+    }
+
+    fn size → Source::Text × Type { (b"size", Type::size) }
+
+    fn ptr → Source::Text × Type { (b"ptr", Type::ptr) }
+
+    fn malloc → Definition {
+        Definition::mk(true, [size], [], [
+            Clause::mk([Test::positive(HList::In::of_get(0))],
+                Action::ret(Expression::malloc(HList::In::of_get(0)))),
+            Clause::mk([], Action::ret(Expression::null)),
+        ])
+    }
+
+    fn free → Definition {
+        Definition::mk(false, [ptr], [(b"saved_errno", Type::integer)], [
+            Clause::mk([], Action::save(HList::In::of_get(1))),
+            Clause::mk([], Action::free(Dispatch::member, HList::In::of_get(0))),
+            Clause::mk([], Action::restore(HList::In::of_get(1))),
+        ])
+    }
+
+    fn realloc → Definition {
+        Definition::mk(true, [ptr, size], [], [
+            Clause::mk([Test::positive(HList::In::of_get(1))],
+                Action::ret(Expression::resize(Dispatch::member, HList::In::of_get(0), HList::In::of_get(1)))),
+            Clause::mk([], Action::free(Dispatch::direct, HList::In::of_get(0))),
+            Clause::mk([], Action::ret(Expression::null)),
+        ])
+    }
+
+    fn reallocf → Definition {
+        Definition::mk(true, [ptr, size], [(b"newptr", Type::ptr)], [
+            Clause::mk([], Action::set(HList::In::of_get(2),
+                Expression::resize(Dispatch::direct, HList::In::of_get(0), HList::In::of_get(1)))),
+            Clause::mk([Test::null(HList::In::of_get(2)), Test::positive(HList::In::of_get(1))],
+                Action::free(Dispatch::direct, HList::In::of_get(0))),
+            Clause::mk([], Action::ret(Expression::ref(HList::In::of_get(2)))),
+        ])
+    }
+
+    struct Texts {
+        getter: Source::Text,
+        allocate: Source::Text,
+        release: Source::Text,
+        resize: Source::Text,
+        resizef: Source::Text,
+    }
+
+    struct Imported(q: Texts) {
+        allocate: Source::Allocator::read(names(q.getter), b"uv__malloc", q.allocate) = Some(malloc),
+        release: Source::Allocator::read(names(q.getter), b"uv__free", q.release) = Some(free),
+        resize: Source::Allocator::read(names(q.getter), b"uv__realloc", q.resize) = Some(realloc),
+        resizef: Source::Allocator::read(names(q.getter), b"uv__reallocf", q.resizef) = Some(reallocf),
+    }
+}

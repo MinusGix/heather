@@ -1,0 +1,82 @@
+// A small typed reader. The surrounding translation unit provides
+// the names and signatures of the installed hooks, direct callees and
+// the getter for the thread-local errno slot.
+export import self::execute;
+export import examples::c::source::bindings;
+import std::core::option;
+
+namespace C::Resize {
+    fn Bindings → Sort { List<Source::Text × Type> }
+
+    struct Symbols {
+        table: Source::Text,
+        malloc: Source::Text,
+        realloc: Source::Text,
+        free: Source::Text,
+        resize: Source::Text,
+        release: Source::Text,
+        error: Source::Text,
+    }
+
+    fn Symbols::valid(names: Symbols, vars: Bindings) → Bool {
+        Source::distinct([names.table, names.resize, names.release, names.error, ..vars.map(λ v => v.fst)])
+            && Source::distinct([names.malloc, names.realloc, names.free])
+    }
+
+    struct Definition {
+        pointer_result: Bool,
+        params: Bindings,
+        locals: Bindings,
+        body: List<Clause(Source::types(params ++ locals))>,
+    }
+
+    fn same(a, b: Type) → Option<a = b> {
+        match a generalizing (b) {
+            ptr => match b {
+                ptr => Some(Refl()),
+                _ => None,
+            },
+            size => match b {
+                size => Some(Refl()),
+                _ => None,
+            },
+            integer => match b {
+                integer => Some(Refl()),
+                _ => None,
+            },
+        }
+    }
+
+    fn select(vars: Bindings, t: Type, name: Source::Text) → Option<HList::In(Source::types(vars), t)> {
+        let pos <- Source::locate(vars, name);
+        let eq <- same(pos.kind, t);
+        Some(J(λ y _ => HList::In(Source::types(vars), y), pos.slot, eq))
+    }
+}
+
+namespace C::Source::Allocator {
+    fn access(vars: Resize::Bindings, t: Resize::Type) → Parser<Text, HList::In(types(vars), t)> {
+        Parser::recognize(Resize::select(vars, t), "a declared variable of the required type")
+    }
+
+    fn void_ptr → Parser<Text, Text> { symbol(b"void").then(symbol(b"*")) }
+
+    fn variable → Parser<Text, Text × Resize::Type> {
+        let ptr := void_ptr.map(λ _ => Resize::Type::ptr);
+        let size := symbol(b"size_t").map(λ _ => Resize::Type::size);
+        let integer := symbol(b"int").map(λ _ => Resize::Type::integer);
+        let kind <- ptr.or(size).or(integer);
+        let id <- name(standard);
+        Parser::pure((id, kind))
+    }
+
+    fn null → Parser<Text, Text> { grouped(grouped(void_ptr).then(symbol(b"0"))) }
+
+    fn errno(id: Text) → Parser<Text, Text> {
+        grouped(symbol(b"*").then(symbol(id)).then(symbol(b"(")).then(symbol(b")")))
+    }
+
+    fn member(table, field: Text) → Parser<Text, Text> {
+        symbol(table).then(symbol(b".")).then(symbol(field))
+    }
+}

@@ -1,0 +1,90 @@
+// Specialize the evaluated wrappers to a permitted allocator. The
+// result includes errno and the exact callbacks issued, in reverse order.
+export import self::wrappers;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::Dynamic {
+    fn failure(s: Thread, p: Pointer, n: u64, error: u32) → Thread {
+        Thread::mk(s.pool, error, [Event::realloc(p, n), ..s.log])
+    }
+
+    fn success(s: Thread, p: Pointer, n: u64, error: u32) → Answer {
+        Answer::mk(Thread::mk(s.pool.resized(p, n), error, [Event::realloc(p, n), ..s.log]), base(s.pool.next))
+    }
+
+    fn released(s: Thread, p: Pointer) → Thread { dispose(s, p, s.error) }
+
+    struct Both(h: Hooks, s: Thread, p: Pointer, n: u64, x, y: Answer) {
+        change: Resize::Library::Linked::change(h, s, p, n) = Some(x),
+        cleanup: Resize::Library::Linked::change_or_free(h, s, p, n) = Some(y),
+    }
+
+    namespace Policy(a: Policy) {
+        theorem give(s: Thread, n: u64, pos: positive(n) = true):
+            Resize::Library::Linked::allocate(a.hooks(), s, n) =
+            Some(ask(s, None, n, Event::malloc(n), a.malloc(s, n)))
+        {
+            Resize::Library::Linked::request(a.hooks(), s, n, pos, _, by ground(hooks, pos))
+        }
+
+        theorem release(s: Thread, p: Pointer, input: s.pool.Accepts(p)):
+            Resize::Library::Linked::release(a.hooks(), s, p) = Some(released(s, p))
+        {
+            have owned := eligible(s.pool, p, input);
+            Resize::Library::Linked::restore(a.hooks(), s, p, s.pool.accepted(p, input),
+                dispose(s, p, a.free(s, p)), by ground(hooks, owned))
+        }
+
+        theorem zero(s: Thread, p: Pointer, n: u64, input: s.pool.Accepts(p), empty: positive(n) = false):
+            Both(a.hooks(), s, p, n, Answer::mk(released(s, p), None), Answer::mk(released(s, p), None))
+        {
+            have valid := s.pool.accepted(p, input);
+            have ran := Resize::Library::Linked::At::zero_frees(a.hooks(), s, p, n, valid, empty, released(s, p),
+                a.release(s, p, input));
+            ⟨ran, Resize::Library::Linked::At::zero_once(a.hooks(), s, p, n, valid, empty, released(s, p), ran)⟩
+        }
+
+        theorem forward(s: Thread, p: Pointer, n: u64, input: s.pool.Accepts(p), pos: positive(n) = true):
+            Resize::Library::Linked::change(a.hooks(), s, p, n) =
+            Some(ask(s, p, n, Event::realloc(p, n), a.realloc(s, p, n)))
+        {
+            have owned := eligible(s.pool, p, input);
+            Resize::Library::Linked::At::forwards(a.hooks(), s, p, n, s.pool.accepted(p, input), pos, _,
+                by ground(hooks, pos, owned))
+        }
+
+        theorem succeeds(
+            s: Thread, p: Pointer, n: u64,
+            input: s.pool.Accepts(p),
+            pos: positive(n) = true,
+            e: u32,
+            yes: a.realloc(s, p, n) = Choice::mk(true, e),
+        ): Both(a.hooks(), s, p, n, success(s, p, n, e), success(s, p, n, e)) {
+            have ran := a.forward(s, p, n, input, pos);
+            rw(yes) in ran;
+            let t := success(s, p, n, e).state;
+            have live: t.pool.Accepts(base(s.pool.next)) := ⟨Refl(), n, s.pool.active(p, n)⟩;
+            ⟨ran, Resize::Library::Linked::At::success(a.hooks(), s, p, n, s.pool.accepted(p, input),
+                t, (s.pool.next, 0), ran, t.pool.accepted(base(s.pool.next), live))⟩
+        }
+
+        theorem fails(
+            s: Thread, p: Pointer, n: u64,
+            input: s.pool.Accepts(p),
+            pos: positive(n) = true,
+            e: u32,
+            no: a.realloc(s, p, n) = Choice::mk(false, e),
+        ):
+            Both(a.hooks(), s, p, n,
+                Answer::mk(failure(s, p, n, e), None), Answer::mk(released(failure(s, p, n, e), p), None))
+        {
+            have ran := a.forward(s, p, n, input, pos);
+            rw(no) in ran;
+            let t := failure(s, p, n, e);
+            have valid := s.pool.accepted(p, input);
+            ⟨ran, Resize::Library::Linked::At::failure(a.hooks(), s, p, n, valid, pos,
+                t, released(t, p), ran, valid, a.release(t, p, input))⟩
+        }
+    }
+}
