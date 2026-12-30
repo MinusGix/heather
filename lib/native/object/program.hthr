@@ -67,17 +67,15 @@ namespace Native {
         each: AllMade(Optimize::in_program(rules, routines(all)), all.given, all.entrances, layout_in(true, all), all.placed),
         ok: all.compiled().ok,
     ): Compiles(all.compiled(), routines(all)) {
-        let o := layout_in(true, all);
-        let parts := routines(all);
         let t := both_true(_, _, ok);
         let more := both_true(_, _, t.snd);
-        Compiles::mk(λ f found none vs r goes own base home live resolve sound ro_sym patched h => {
+        Compiles::mk(λ depth f found vs r goes own base home live resolve sound ro_sym patched h => {
             have low: Low(base) := low_before(own, sound, base, live, h.there, h.low);
             have small_live: Succ(live.len()) <= 2 ^ 31 :=
                 eq_subst_l(λ (n: ℕ) => Succ(n) <= 2 ^ 31, patched.same_len, le_of_leb(more.fst));
             have there: Elf::Loaded(own, base, live) :=
                 Elf::Loaded::mk(h.offers, h.there, ends_low(base, live.len(), low, small_live, eq_subst_r(λ (n: ℕ) => Low(after_bytes(base, n)), Elf::length_same(live), h.low)));
-            answers_there(own, base, home, o, parts, file_answers_reloc(own, base, home, all, live, resolve, ro_sym, FileFits::mk(rules, each, t.fst, more.snd), patched, there), f, found, none, vs, r, goes)
+            file_answers_reloc(own, base, home, all, live, resolve, ro_sym, FileFits::mk(rules, each, t.fst, more.snd), patched, there)(depth, f, found, vs, r, goes)
         })
     }
 }

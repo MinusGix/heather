@@ -1895,4 +1895,54 @@ namespace Native {
     {
         main_begins_with(pie, bias, no_bias, header_part(pie, c, below, r, reserves, f, status, mode), c, below, r, reserves, f, status, mode, fine, begins, ordered)
     }
+
+    priv theorem all_small_words(
+        call, places: Bool, end, start, len, w1, w2, count, over: ℕ, writes: Bool,
+        h: all_small(call, places, end, start, len, w1, count, over, writes),
+        w2_ok: Nat::le_bool(Succ(w2), 2 ^ 31) = true,
+    ): all_small(call, places, end, start, len, w2, count, over, writes) {
+        rw(all_small) in h;
+        rw(all_small);
+        by ground(h, w2_ok)
+    }
+
+    // Under `StackMode::system`, every emitted byte and address in `main_ok` is independent of
+    // `below`; only the 2 GiB stack-frame bound `8 * main_words(c, below, f) < 2^31` depends on it.
+    theorem main_ok_system_below(
+        pie: Bool, c: Compiled, b1, b2: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool,
+        h: main_ok(pie, c, b1, r, reserves, f, status, StackMode::system),
+        small: 8 * main_words(c, b2, f) < 2 ^ 31,
+    ): main_ok(pie, c, b2, r, reserves, f, status, StackMode::system) {
+        let two := both_true(_, _, h);
+        let pat_rest := both_true(_, _, two.snd);
+        let st_rest := both_true(_, _, pat_rest.snd);
+        have as_ :=
+            all_small_words(_, _, _, _, _, _, 8 * main_words(c, b2, f), _, _, _, st_rest.snd, leb_true(small));
+        and_both(two.fst, and_both(pat_rest.fst, and_both(st_rest.fst, as_)))
+    }
+
+    // Under `StackMode::system`, `main_program_with(...).image` and `.features` are identical for
+    // every `below`, so changing `Executable.room` only requires showing the new room fits in
+    // `stack.below`.
+    theorem begins_system_below(
+        pie: Bool, bias: ℕ, hdr: x86::Thread::Image::Part, c: Compiled, b1, b2: ℕ, r: Room, reserves: Bool, f: Routine,
+        status: Bool, { command: Command }, { stack: Stack }, { v: View },
+        begins: Linux::Begins(main_program_with(pie, hdr, c, b1, r, reserves, f, status, StackMode::system).at(bias), command, stack, v),
+        enough: 8 * main_words(c, b2, f) <= stack.below,
+    ):
+        Linux::Begins(main_program_with(pie, hdr, c, b2, r, reserves, f, status, StackMode::system).at(bias), command, stack, v)
+    {
+        Linux::Begins(
+            entry = begins.entry,
+            parts = begins.parts,
+            apart = begins.apart,
+            ends = begins.ends,
+            enough = enough,
+            top = begins.top,
+            even = begins.even,
+            count = begins.count,
+            words = begins.words,
+            settings = begins.settings,
+        )
+    }
 }

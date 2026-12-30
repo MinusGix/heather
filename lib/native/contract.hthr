@@ -339,31 +339,36 @@ namespace Native::Contract {
         let words := standalone_stack_words(s);
         let need_bytes := standalone_stack_bytes(s);
         let seg_bytes := standalone_segment_stack_bytes(s);
-        let stack_mode_stmt := match stack {
-            system =>
-                b"StackMode::system (OS stack; Executable.room = "
-                ++ need_bytes.decimal()
-                ++ b" bytes)",
-            segment => {
-                let guard_desc := if pie { b">= 1 MiB" } else { b"> 23 GiB" };
-                let bias_note := if pie { b"+bias" } else { b"" };
-                b"StackMode::segment (self-allocated PF_R|PF_W BSS stack "
-                    ++ seg_bytes.decimal()
-                    ++ b" bytes @ "
-                    ++ hex(stack_base(pie, s.room))
-                    ++ bias_note
-                    ++ b" with "
-                    ++ guard_desc
-                    ++ b" unmapped guard gap; Executable.room = 0, independent of RLIMIT_STACK)"
+        let stack_stmt := match s.stack_below() {
+            Some(_) => {
+                let stack_mode_stmt := match stack {
+                    system =>
+                        b"StackMode::system (OS stack; Executable.room = "
+                        ++ need_bytes.decimal()
+                        ++ b" bytes)",
+                    segment => {
+                        let guard_desc := if pie { b">= 1 MiB" } else { b"> 23 GiB" };
+                        let bias_note := if pie { b"+bias" } else { b"" };
+                        b"StackMode::segment (self-allocated PF_R|PF_W BSS stack "
+                            ++ seg_bytes.decimal()
+                            ++ b" bytes @ "
+                            ++ hex(stack_base(pie, s.room))
+                            ++ bias_note
+                            ++ b" with "
+                            ++ guard_desc
+                            ++ b" unmapped guard gap; Executable.room = 0, independent of RLIMIT_STACK)"
+                    },
+                };
+                stack_mode_stmt
+                    ++ b"; proved call-depth bound "
+                    ++ need_bytes.decimal()
+                    ++ b" bytes ("
+                    ++ words.decimal()
+                    ++ b" words); routine frames > 4096 bytes emit page-by-page `or byte ptr [rsp], 0` stack probes."
             },
+            None =>
+                b"StackMode::system (OS stack; recursive, call-stack depth depends on runtime inputs/replies); routine frames > 4096 bytes emit page-by-page `or byte ptr [rsp], 0` stack probes.",
         };
-        let stack_stmt :=
-            stack_mode_stmt
-            ++ b"; proved call-depth bound "
-            ++ need_bytes.decimal()
-            ++ b" bytes ("
-            ++ words.decimal()
-            ++ b" words); routine frames > 4096 bytes emit page-by-page `or byte ptr [rsp], 0` stack probes.";
         let argv_note := if s.room.args { b"argv read from initial stack" } else { b"argv unused" };
         let fd_note := if s.reserves() {
             b"90-byte _start prologue reserves closed fds 0/1/2 via fcntl(F_GETFD) + openat(\"/\", O_PATH|O_CLOEXEC) (exit 126 on failure)"
@@ -419,15 +424,24 @@ namespace Native::Contract {
         ];
         let pie_presumed := if pie { [] } else { [standalone_load_addr_clause(s, stack)] };
         let stack_presumed := match stack {
-            system => [
-                Clause::mk(
-                    Basis::presumed,
-                    b"system-stack",
-                    b"OS provides at least "
-                        ++ need_bytes.decimal()
-                        ++ b" bytes of usable stack below initial RSP within RLIMIT_STACK (eliminated by --stack segment).",
-                ),
-            ],
+            system => match s.stack_below() {
+                Some(_) => [
+                    Clause::mk(
+                        Basis::presumed,
+                        b"system-stack",
+                        b"OS provides at least "
+                            ++ need_bytes.decimal()
+                            ++ b" bytes of usable stack below initial RSP within RLIMIT_STACK (eliminated by --stack segment).",
+                    ),
+                ],
+                None => [
+                    Clause::mk(
+                        Basis::presumed,
+                        b"system-stack",
+                        b"OS provides sufficient usable stack below initial RSP within RLIMIT_STACK for runtime recursion depth (< 2 GiB).",
+                    ),
+                ],
+            },
             segment => [],
         };
         Contract::mk(target_label, base_clauses ++ pie_presumed ++ stack_presumed)
@@ -444,7 +458,10 @@ namespace Native::Contract {
         let fmt := if pie { b"elf64-x86-64-pie" } else { b"elf64-x86-64-exec" };
         let need_bytes := standalone_stack_bytes(s);
         let stack_val := match stack {
-            system => b"system(" ++ need_bytes.decimal() ++ b")",
+            system => match s.stack_below() {
+                Some(_) => b"system(" ++ need_bytes.decimal() ++ b")",
+                None => b"system(recursive)",
+            },
             segment =>
                 b"segment("
                 ++ standalone_segment_stack_bytes(s).decimal()
