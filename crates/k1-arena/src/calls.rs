@@ -52,7 +52,7 @@ impl Checker<'_> {
                 if self.alike(l, r)? { return Ok(None); }
                 continue;
             }
-            match (&p, &q) {
+            let congruent = match (&p, &q) {
                 (Some(Head::Const(p)), Some(Head::Const(q)))
                     if p.id == q.id && p.ls == q.ls && p.args.len() == q.args.len()
                         && (self.is_def(p.id)
@@ -60,19 +60,16 @@ impl Checker<'_> {
                                 && (self.is_elim_reducible(p.id)
                                     || (before_eta && self.is_reducible(p.id))))) =>
                 {
-                    if self.try_congruence(l, r, |k| k.same_spines(p, q))? {
-                        return Ok(None);
-                    }
+                    self.try_congruence(l, r, |k| k.same_spines(p, q))?
                 }
                 (Some(Head::ElimNat(el, xl)), Some(Head::ElimNat(er, xr)))
                     if self.open.is_none() && xl.len() == xr.len() =>
                 {
-                    if self.try_congruence(l, r, |k| k.same_elim_nat(*el, xl, *er, xr))? {
-                        return Ok(None);
-                    }
+                    self.try_congruence(l, r, |k| k.same_elim_nat(*el, xl, *er, xr))?
                 }
-                _ => {}
-            }
+                _ => false,
+            };
+            if congruent { return Ok(None); }
             let (Some(p), Some(q)) = (p, q) else { break };
             if self.open.is_some() && (self.written_hole(l)? || self.written_hole(r)?) { break; }
             let (dp, dq) = (
