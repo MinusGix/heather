@@ -190,6 +190,16 @@ impl Needs {
         if measured { Module::condition_names(|t| tokens.contains(t)).for_each(&mut add); }
         // What a function that lends returns.
         if tokens.contains("mut") { Module::condition_names(|t| t == "mut").for_each(&mut add); }
+        // `extern C fn` with `&mut List<uN>` synthesizes a length-preservation theorem over `List::len` and `Pair`.
+        if tokens.contains("extern") && tokens.contains("mut") {
+            for name in [
+                "std::data::list::core::List",
+                "std::data::list::core::List::len",
+                "std::core::pair::Pair",
+                "std::core::pair::Pair::fst",
+                "std::core::pair::Pair::snd",
+            ] { add(name); }
+        }
         // `if x = y` on `Nat` uses `Nat::eq_decide`, which pulls in `#nat/0`.
         let if_eq = tokens.contains("if") && ["=", "==", "!="].iter().any(|t| tokens.contains(t));
         let uses_tactics = if skip_spans.is_empty() {
@@ -546,10 +556,12 @@ impl<'a> Index<'a> {
                 }
                 let learned = seg.learned.get(&local);
                 let left = r.width - j;
-                // After a measured function come `f#agrees` and `f_eq`; after an opaque function comes `f_eq`.
+                // After a measured function come `f#agrees` and `f_eq`; after an opaque function comes `f_eq`;
+                // after a length-preserving `extern C fn` with `&mut List<uN>` comes `f_len` (no `_eq`).
                 let (main, eq_offset) = match kind {
                     TermsKind::Plain => (left == 1, None),
                     TermsKind::Opaque => (left == 2, Some(1)),
+                    TermsKind::ExternLen => (left == 2, None),
                     TermsKind::Measured => (left == 3, Some(2)),
                 };
                 let equation = eq_offset.filter(|_| main && sig.reducible());
@@ -557,7 +569,7 @@ impl<'a> Index<'a> {
                     Form { equation, ..form.clone() }
                 } else if left == 1 {
                     Form { lends: None, notation: None, called: None, opaque: false, ..form.clone() }
-                } else if *kind == TermsKind::Opaque && left == 3 {
+                } else if matches!(kind, TermsKind::Opaque | TermsKind::ExternLen) && left == 3 {
                     Form { private: true, ..Form::default() }
                 } else {
                     // Only a loop has parameters there.
@@ -987,6 +999,14 @@ impl Elaborated<'_> {
         match self.output.get(i)? { (Decl::Def { body, .. }, _) => Some(body), _ => None }
     }
 
+    /// The elaborated type of declaration `i`, if it is a definition or axiom.
+    pub fn decl_ty(&self, i: usize) -> Option<&Expr> {
+        match self.output.get(i)? {
+            (Decl::Def { ty, .. } | Decl::Axiom { ty, .. }, _) => Some(ty),
+            _ => None,
+        }
+    }
+
     /// The generic functions that are called by the functions in the type of declaration `i`, such as `f` in
     /// `Native(f)`, each with its types (`Module::given_types`).
     pub fn given_types(&self, i: usize, program: &dyn Fn(&str) -> bool) -> std::collections::BTreeSet<String> {
@@ -1041,8 +1061,48 @@ impl Elaborated<'_> {
         self.inductive_constructors(head_id(&reduced)?)
     }
 
-    /// Unqualified constructor names if `id` is an inductive family (imported or local).
-    fn inductive_constructors(&self, id: u32) -> Option<Vec<String>> {
+    /// For a closed inductive type `expr` (unfolding aliases), return per-constructor field types
+    /// printed as qualified Heather source (`None` for a field that depends on an earlier field).
+    pub fn constructor_field_types(&self, expr: &Expr) -> Option<Vec<Vec<Option<String>>>> {
+        let reduced = {
+            let (head, _) = expr.spine();
+            if let Node::Const(id, _) = &**head && self.inductive_info(*id).is_some() {
+                expr.clone()
+            } else {
+                let mut arena = self.module.arena().copy();
+                arena.evaluate(0, &[], expr, &mut k::Fuel::new(1_000_000)).ok()?
+            }
+        };
+        let (head, args) = reduced.spine();
+        let Node::Const(ind_id, levels) = &**head else { return None };
+        let (first_ctor, ctor_count, num_params) = self.inductive_info(*ind_id)?;
+        if args.len() < num_params { return None }
+        let arena = self.module.arena();
+        let mut fuel = k::Fuel::new(1_000_000);
+        let mut out = Vec::with_capacity(ctor_count);
+        for ctor_slot in first_ctor..first_ctor + ctor_count {
+            let ctor_ty = arena.export(arena.decl_type(ctor_slot as u32).ok()?).ok()?;
+            let mut ty = fuel.levels(&ctor_ty, levels).ok()?;
+            for arg in &args[..num_params] {
+                let Node::Pi(_, body) = &*ty else { return None };
+                ty = fuel.sub(body, arg).ok()?;
+            }
+            let mut fields = Vec::new();
+            while let Node::Pi(dom, body) = &*ty {
+                if dom.loose_bvars() == 0 {
+                    fields.push(self.module.in_source(dom));
+                } else {
+                    fields.push(None);
+                }
+                ty = body.clone();
+            }
+            out.push(fields);
+        }
+        Some(out)
+    }
+
+    /// `(first_ctor_slot, ctor_count, num_params)` if `id` is an inductive family (imported or local).
+    fn inductive_info(&self, id: u32) -> Option<(usize, usize, usize)> {
         let idx = id as usize;
         let imports = self.client.index.slots.len();
         let (block_start, member, block) = if idx < imports {
@@ -1064,7 +1124,13 @@ impl Elaborated<'_> {
         let decl = b.members.get(member)?;
         let before: usize = b.members[..member].iter().map(|m| m.ctors.len()).sum();
         let first_ctor = block_start + b.members.len() + before;
-        (first_ctor..first_ctor + decl.ctors.len())
+        Some((first_ctor, decl.ctors.len(), b.params.len()))
+    }
+
+    /// Unqualified constructor names if `id` is an inductive family (imported or local).
+    fn inductive_constructors(&self, id: u32) -> Option<Vec<String>> {
+        let (first_ctor, ctor_count, _) = self.inductive_info(id)?;
+        (first_ctor..first_ctor + ctor_count)
             .map(|slot| Some(self.names.get(slot)?.name.rsplit("::").next()?.to_owned()))
             .collect()
     }

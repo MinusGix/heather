@@ -269,7 +269,7 @@ impl Filter {
 
 /// Shape of a non-block, non-mutual declaration's emitted rows.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TermsKind { Plain, Opaque, Measured }
+enum TermsKind { Plain, Opaque, Measured, ExternLen }
 
 /// How to import a root from its checked declarations.
 enum Shape {
@@ -647,8 +647,12 @@ impl<'a> Unit<'a> {
             let loops = rows.len() - before;
             let tactics: Vec<_> = given(h).into_iter().filter_map(|x| Some(default_tactic(&ast, x)?.to_owned())).collect();
             if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
-            let kind = if measured { TermsKind::Measured } else if opaque { TermsKind::Opaque } else { TermsKind::Plain };
-            forms.insert(widths.len(), Shape::Terms(form_of(h, is_fn, lends, decl.kind.instance, hidden, opaque), kind));
+            let extern_len = extern_fn.is_some() && lends.is_some();
+            let kind = if measured { TermsKind::Measured }
+                else if opaque { TermsKind::Opaque }
+                else if extern_len { TermsKind::ExternLen }
+                else { TermsKind::Plain };
+            forms.insert(widths.len(), Shape::Terms(form_of(h, is_fn, lends, decl.kind.instance, hidden, opaque || extern_len), kind));
             if measured {
                 if hidden || tag == MODULE_OPAQUE {
                     private.insert(format!("{name}#step"));
@@ -668,6 +672,13 @@ impl<'a> Unit<'a> {
                 rows.push((format!("{name}#def"), 2, facts));
                 rows.push((name.clone(), tag, facts));
                 rows.push((format!("{name}_eq"), 2, facts));
+            } else if extern_len {
+                private.insert(format!("{name}#raw"));
+                if hidden { private.insert(format!("{name}_len")); }
+                widths.push(loops + 3);
+                rows.push((format!("{name}#raw"), 0, facts));
+                rows.push((name.clone(), 1, facts));
+                rows.push((format!("{name}_len"), 2, facts));
             } else {
                 widths.push(loops + 1);
                 rows.push((name, tag, facts));

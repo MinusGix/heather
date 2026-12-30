@@ -967,6 +967,12 @@ namespace Native {
         }
     }
 
+    theorem small_of_len_eq(w: Width, xs, ys: List<BitVec(bits(w))>):
+        xs.len() = ys.len() → small(Ty::buffer(w))(ys) → small(Ty::buffer(w))(xs)
+    {
+        λ eq h => eq_subst_r(λ (n: ℕ) => n < 2 ^ 64, eq, h)
+    }
+
     fn KeepsOne(f: Routine, d: Vals(f.params) → Option<Left(f.ways)>) → Sort {
         (v: Vals(f.params)) → small_all(f.params)(v) → if_answered(small_left(f.ways), d(v))
     }

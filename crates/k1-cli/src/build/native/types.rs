@@ -56,10 +56,24 @@ pub(super) enum DirectNeed {
 pub(super) struct ExternCDecl {
     /// Canonical Heather path, e.g. `main::c_add`.
     pub(super) path: String,
+    /// Defining module name, e.g. `main`.
+    pub(super) module: String,
+    /// Enclosing namespace scope prefix (with trailing `::` when non-empty).
+    pub(super) scope: String,
     /// External ELF `SHN_UNDEF` C symbol name (function name or `as "sym"`).
     pub(super) symbol: String,
+    /// Normalized source signature (without trailing `;`).
+    pub(super) signature: String,
+    /// Return type source text from the AST.
+    pub(super) ret_ty: String,
+    /// Per-parameter inner type source texts (with `&mut` stripped).
+    pub(super) param_tys: Vec<String>,
+    /// Whether the declaration is public (visible to `Proof`).
+    pub(super) public: bool,
     /// Deterministic routine number matching `Reader::named(id, "")`.
     pub(super) number: u64,
+    /// Source parameter indices declared with `&mut` (0-based).
+    pub(super) mut_param_indices: Vec<usize>,
 }
 
 /// A function that other files can call, with its place in the code.
@@ -288,6 +302,63 @@ pub(super) struct ResolvedExtern {
     pub(super) requested: String,
 }
 
+/// One synthesized `GuardCode` routine validating a refined return struct or enum way payload.
+#[derive(Clone)]
+pub(super) struct ForeignRetGuard {
+    /// Synthesized declaration prefix in `Proof`, e.g. `ext_ret_0` or `ext_way_0_1`.
+    pub(super) prefix: String,
+    /// Heather source declarations (`fn {prefix} ...`, `fn {prefix}::native ...`, `fn {prefix}::guard ...`).
+    pub(super) decls: String,
+    /// Native code callees referenced by `{prefix}::guard`.
+    pub(super) calls: Vec<usize>,
+    /// Routine expression passed to `Native::ForeignWrap`: `Native::guard_of({prefix}::guard.name, {prefix}::native.routine)`.
+    pub(super) routine_expr: String,
+}
+
+/// Local `.text` `Native::ForeignWrap` specification for one imported `extern C fn`.
+#[derive(Clone, Default)]
+pub(super) struct ForeignWrapSpec {
+    pub(super) c_ret_words: usize,
+    pub(super) check_rax_bit: bool,
+    pub(super) tag_bound: Option<usize>,
+    pub(super) check_rdx_bit: bool,
+    pub(super) bit_rdx_ways: Vec<usize>,
+    pub(super) ret_guard: Option<ForeignRetGuard>,
+    pub(super) way_guards: Vec<(usize, ForeignRetGuard)>,
+    pub(super) mut_bufs: Vec<usize>,
+}
+
+impl ForeignWrapSpec {
+    pub(super) fn needed(&self) -> bool {
+        self.check_rax_bit
+            || self.tag_bound.is_some()
+            || self.check_rdx_bit
+            || !self.bit_rdx_ways.is_empty()
+            || self.ret_guard.is_some()
+            || !self.way_guards.is_empty()
+            || !self.mut_bufs.is_empty()
+    }
+
+    pub(super) fn ret_guards(&self) -> impl Iterator<Item = &ForeignRetGuard> {
+        self.ret_guard.iter().chain(self.way_guards.iter().map(|(_, g)| g))
+    }
+
+    pub(super) fn written(&self, routine_expr: &str) -> String {
+        let tag_bound = self.tag_bound.map_or("None".into(), |k| format!("Some({k})"));
+        let ret_guard = self.ret_guard.as_ref().map_or("None".into(), |g| format!("Some({})", g.routine_expr));
+        let way_guards: Vec<String> = self.way_guards.iter().map(|(k, g)| format!("({k}, {})", g.routine_expr)).collect();
+        format!(
+            "Native::ForeignWrap::mk({routine_expr}, {}, {}, {tag_bound}, {}, {:?}, {ret_guard}, [{}], {:?})",
+            self.c_ret_words,
+            self.check_rax_bit,
+            self.check_rdx_bit,
+            self.bit_rdx_ways,
+            way_guards.join(", "),
+            self.mut_bufs,
+        )
+    }
+}
+
 /// Origin of an external symbol imported by an object file.
 pub(super) enum ExternKind {
     /// A Heather function imported via `--extern <fn>[=<sym>]`.
@@ -305,6 +376,18 @@ pub(super) enum ExternKind {
         spec_idx: usize,
         /// Position inside `Proof::foreigns`.
         foreign_idx: usize,
+        /// Normalized source signature (for CLI/header/Rust/contract assumption reporting).
+        signature: String,
+        /// Parameter ABI types from `HasForeign`'s `Routine`.
+        params: Vec<Type>,
+        /// Return ABI ways from `HasForeign`'s `Routine`.
+        ways: Vec<Vec<Type>>,
+        /// Optional local `.text` wrapper stub specification (post-call return checks / `&mut` buffers).
+        wrap: Option<Box<ForeignWrapSpec>>,
+        /// Human-readable post-call return checks enforced at runtime (`ud2` on violation).
+        return_checks: Vec<String>,
+        /// Human-readable return refinements that could not be runtime-tested.
+        untested_returns: Vec<String>,
     },
 }
 
@@ -322,6 +405,20 @@ pub(super) struct ExternInfo {
 impl ExternInfo {
     pub(super) fn is_c(&self) -> bool { matches!(self.kind, ExternKind::C { .. }) }
 
+    pub(super) fn wrap(&self) -> Option<&ForeignWrapSpec> {
+        match &self.kind {
+            ExternKind::C { wrap, .. } => wrap.as_deref(),
+            ExternKind::Heather { .. } => None,
+        }
+    }
+
+    pub(super) fn routine_expr(&self) -> String {
+        match self.kind {
+            ExternKind::Heather { .. } => format!("extern_{}::native.routine", self.index),
+            ExternKind::C { foreign_idx, .. } => format!("Native::ForeignSpec::at(foreigns, {foreign_idx}).routine"),
+        }
+    }
+
     pub(super) fn part(&self) -> Option<String> {
         match self.kind {
             ExternKind::Heather { .. } => Some(format!("Native::part(extern_{}::native)", self.index)),
@@ -336,21 +433,25 @@ impl ExternInfo {
     pub(super) fn written(&self) -> String {
         let one = |b: &Maybe| format!("Native::Maybe::mk({:?}, {:?})", b.near, b.twins);
         let back: Vec<_> = self.back.iter().map(|way| way.as_ref().map_or("None".into(), |all| format!("Some([{}])", all.iter().map(one).collect::<Vec<_>>().join(", ")))).collect();
-        let routine_expr = match self.kind {
-            ExternKind::Heather { .. } => format!("extern_{}::native.routine", self.index),
-            ExternKind::C { foreign_idx, .. } => format!("Native::ForeignSpec::at(foreigns, {foreign_idx}).routine"),
-        };
+        let routine_expr = self.routine_expr();
         format!("Native::Extern::mk({}, {routine_expr}, {:?}, [{}])", short_literal(&self.symbol), self.wrote, back.join(", "))
     }
 
     /// Declarations placed in `Proof` for this external routine.
     pub(super) fn native_decls(&self) -> String {
-        let ExternKind::Heather { term, native_expr, open_len, .. } = &self.kind else { return String::new() };
-        let i = self.index;
-        format!(
-            "    // External routine `{}` (ELF symbol `{}`).\n    fn extern_{i}::native → Native({term}) {{ {native_expr} }}\n\n    fn extern_{i}::guard → Guard(extern_{i}::native) {{ by read }}\n\n    theorem extern_{i}::all_open: Native::AllOpen(extern_{i}::native.how)(extern_{i}::guard.open) {{ {} }}\n\n",
-            self.path, self.symbol, Self::all_open_proof(*open_len),
-        )
+        match &self.kind {
+            ExternKind::Heather { term, native_expr, open_len, .. } => {
+                let i = self.index;
+                format!(
+                    "    // External routine `{}` (ELF symbol `{}`).\n    fn extern_{i}::native → Native({term}) {{ {native_expr} }}\n\n    fn extern_{i}::guard → Guard(extern_{i}::native) {{ by read }}\n\n    theorem extern_{i}::all_open: Native::AllOpen(extern_{i}::native.how)(extern_{i}::guard.open) {{ {} }}\n\n",
+                    self.path, self.symbol, Self::all_open_proof(*open_len),
+                )
+            }
+            ExternKind::C { wrap: Some(w), .. } => {
+                w.ret_guards().map(|g| g.decls.as_str()).collect()
+            }
+            ExternKind::C { wrap: None, .. } => String::new(),
+        }
     }
 }
 
@@ -437,6 +538,14 @@ impl Code {
         self.externs.iter().any(ExternInfo::is_c)
     }
 
+    pub(super) fn has_wraps(&self) -> bool {
+        self.externs.iter().any(|e| e.wrap().is_some())
+    }
+
+    pub(super) fn wrap_indices(&self) -> Vec<usize> {
+        self.externs.iter().filter(|e| e.wrap().is_some()).map(|e| e.index).collect()
+    }
+
     pub(super) fn foreigns_def(&self) -> String {
         let mut specs: Vec<(usize, String)> = self.externs.iter().filter_map(|e| match &e.kind {
             ExternKind::C { owner_expr, spec_idx, foreign_idx, .. } => {
@@ -456,6 +565,66 @@ impl Code {
     pub(super) fn externs_def(&self) -> String {
         let items: Vec<_> = self.externs.iter().map(ExternInfo::written).collect();
         format!("    // External routines imported via `SHN_UNDEF` + `R_X86_64_PLT32`.\n    fn externs → List<Native::Extern> {{ [{}] }}\n\n", items.join(", "))
+    }
+
+    pub(super) fn wraps_def(&self) -> String {
+        let items: Vec<String> = self.externs.iter().filter_map(|e| {
+            let w = e.wrap()?;
+            Some(w.written(&e.routine_expr()))
+        }).collect();
+        if items.is_empty() { return String::new() }
+        format!("    // Local `.text` C-FFI wrapper stubs (post-call return checks and `&mut` buffer preservation).\n    fn wraps → List<Native::ForeignWrap> {{ [{}] }}\n\n", items.join(", "))
+    }
+
+    pub(super) fn foreign_docs_def(&self) -> String {
+        let mut docs: Vec<(usize, String)> = self.externs.iter().filter_map(|e| {
+            let ExternKind::C { foreign_idx, signature, return_checks, untested_returns, .. } = &e.kind else { return None };
+            let mutates = !e.wrote.is_empty();
+            let chks: Vec<String> = return_checks.iter().map(|s| text_literal(s)).collect();
+            let unts: Vec<String> = untested_returns.iter().map(|s| text_literal(s)).collect();
+            Some((
+                *foreign_idx,
+                format!(
+                    "Native::Header::ForeignDoc::mk({}, {}, {}, {mutates}, [{}], [{}])",
+                    short_literal(&e.symbol),
+                    short_literal(&e.path),
+                    text_literal(signature),
+                    chks.join(", "),
+                    unts.join(", "),
+                ),
+            ))
+        }).collect();
+        if docs.is_empty() { return String::new() }
+        docs.sort_by_key(|(idx, _)| *idx);
+        let items: Vec<String> = docs.into_iter().map(|(_, s)| s).collect();
+        format!(
+            "    // External C assumption metadata surfaced in headers, Rust bindings, and contracts.\n    fn foreign_docs → List<Native::Header::ForeignDoc> {{ [{}] }}\n\n",
+            items.join(", "),
+        )
+    }
+
+    pub(super) fn foreign_report_notes(&self) -> [String; 2] {
+        let mut c_exts: Vec<(usize, &ExternInfo)> = self.externs.iter().filter_map(|e| match &e.kind {
+            ExternKind::C { foreign_idx, .. } => Some((*foreign_idx, e)),
+            ExternKind::Heather { .. } => None,
+        }).collect();
+        c_exts.sort_by_key(|(idx, _)| *idx);
+        let (mut tested, mut assumed) = (String::new(), String::new());
+        for (_, e) in c_exts {
+            let ExternKind::C { signature, return_checks, untested_returns, .. } = &e.kind else { continue };
+            if !return_checks.is_empty() {
+                tested += &format!("\n  {} (`{}`): {}", e.symbol, e.path, return_checks.join("; "));
+            }
+            let mut parts: Vec<String> = vec![
+                "obeys System V AMD64 ABI, terminates, leaves caller memory untouched outside its `&mut` buffers, and satisfies its Heather axiom".into(),
+            ];
+            if !e.wrote.is_empty() {
+                parts.push("mutates `&mut` buffer(s) in place preserving length".into());
+            }
+            parts.extend(untested_returns.iter().cloned());
+            assumed += &format!("\n  {} (`{signature}`): {}", e.symbol, parts.join("; "));
+        }
+        [tested, assumed]
     }
 }
 

@@ -757,11 +757,17 @@ impl Module {
         let name = if anonymous && let Some(target) = self.generating { format!("{}::show", self.global_name(target)).into() }
             else if anonymous { format!("$instance{}", self.len()).into() }
             else { self.qualified(ast[h.name.kind]) };
+        let extern_len = extern_fn.is_some()
+            && matches!(item, Item::Axiom(..))
+            && Lends::of(ast, &h.params, t).is_some();
         if self.written.get_mut().is_none() {
             self.fresh(&name).map_err(|e| e.at(h.name.span))?;
             if opaque {
                 self.fresh(&format!("{name}#def")).map_err(|e| e.at(h.name.span))?;
                 self.fresh(&format!("{name}_eq")).map_err(|e| e.at(h.name.span))?;
+            } else if extern_len {
+                self.fresh(&format!("{name}#raw")).map_err(|e| e.at(h.name.span))?;
+                self.fresh(&format!("{name}_len")).map_err(|e| e.at(h.name.span))?;
             }
         }
         arena.levels.bind(ast, &[h])?;
@@ -947,6 +953,103 @@ impl Module {
                 }
                 body = Some(b_lifted);
             }
+            let extern_len_def = if extern_len {
+                let lends_ref = lends.as_ref().expect("extern_len implies lends");
+                if univ_params != 0
+                    || h.params.iter().any(|p| p.kind.generic || !matches!(p.kind.mode, Mode::Explicit | Mode::Mut))
+                    || ctx.len() != h.params.len()
+                {
+                    return Err(Box::<Error>::from(
+                        "an `extern C fn` with `&mut` cannot be generic or have implicit parameters",
+                    ).at(h.name.span));
+                }
+                let list_id = self.library("std::data::list::core", "List");
+                let list_len_id = self.library("std::data::list::core", "List::len");
+                let bv_id = self.library("std::data::bitvec::core", "BitVec");
+                let mut lent_elems: Vec<(usize, k1_arena::ExprId)> = Vec::new();
+                for (j, param) in h.params.iter().enumerate() {
+                    if lend::marked(ast, param.kind.ty).is_none() { continue }
+                    let pty = arena.zonk(ctx[j].1)?;
+                    let pty_w = arena.whnf(self, pty, 0)?;
+                    let (head, args) = arena.head_args(pty_w);
+                    let elem_raw = match (head, args.as_slice()) {
+                        (solve::Node::Global(g, _), [elem]) if Some(g) == list_id => *elem,
+                        _ => {
+                            return Err(Box::<Error>::from(
+                                "an `extern C fn` `&mut` parameter must be `&mut List<u8>`, `&mut List<u16>`, `&mut List<u32>`, or `&mut List<u64>`",
+                            ).at(param.span));
+                        }
+                    };
+                    let elem_w = arena.whnf(self, elem_raw, 0)?;
+                    let (ehead, eargs) = arena.head_args(elem_w);
+                    let width_ok = match (ehead, eargs.as_slice()) {
+                        (solve::Node::Global(g, _), [w]) if Some(g) == bv_id => {
+                            let (mut n, mut acc) = (*w, 0u64);
+                            loop {
+                                n = arena.whnf(self, n, 0)?;
+                                match arena.get(n) {
+                                    solve::Node::Zero => break Some(acc),
+                                    solve::Node::Lit(k) => break acc.checked_add(k),
+                                    solve::Node::Succ(m) if acc < 128 => { acc += 1; n = m; }
+                                    _ => break None,
+                                }
+                            }
+                            .is_some_and(|bits| matches!(bits, 8 | 16 | 32 | 64))
+                        }
+                        _ => false,
+                    };
+                    if !width_ok {
+                        return Err(Box::<Error>::from(
+                            "an `extern C fn` `&mut` parameter must be `&mut List<u8>`, `&mut List<u16>`, `&mut List<u32>`, or `&mut List<u64>`",
+                        ).at(param.span));
+                    }
+                    let elem_src = if arena.is_closed(elem_raw) { elem_raw } else { elem_w };
+                    let elem_db = arena.export(self, elem_src, memo, 0)?;
+                    lent_elems.push((j, elem_db));
+                }
+                let list_len = list_len_id.ok_or_else(|| {
+                    Box::<Error>::from("`List::len` is required for `extern C fn` with `&mut List<uN>`").at(h.name.span)
+                })?;
+                let needs_pair = lends_ref.answers() || lent_elems.len() >= 2;
+                let pair_ids = if needs_pair {
+                    let pair = self.library("std::core::pair", "Pair").ok_or_else(|| {
+                        Box::<Error>::from("`Pair` is required for `extern C fn` with `&mut List<uN>`").at(h.name.span)
+                    })?;
+                    let proj = |field: &str| -> Option<u32> {
+                        self.families
+                            .get(&pair)?
+                            .projections
+                            .iter()
+                            .position(|p| p.rsplit("::").next() == Some(field))
+                            .map(|i| pair + 2 + i as u32)
+                    };
+                    let fst = proj("fst").ok_or_else(|| {
+                        Box::<Error>::from("`Pair::fst` is required for `extern C fn` with `&mut List<uN>`").at(h.name.span)
+                    })?;
+                    let snd = proj("snd").ok_or_else(|| {
+                        Box::<Error>::from("`Pair::snd` is required for `extern C fn` with `&mut List<uN>`").at(h.name.span)
+                    })?;
+                    Some(PairConstIds {
+                        pair: (pair, self.arity(pair)),
+                        fst: (fst, self.arity(fst)),
+                        snd: (snd, self.arity(snd)),
+                    })
+                } else {
+                    None
+                };
+                let ids = ExternLenIds {
+                    list_len: (list_len, self.arity(list_len)),
+                    pair: pair_ids,
+                };
+                let answers = lends_ref.answers();
+                let db = self.db.get_mut();
+                let f_var = db.var(doms.len() as u32)?;
+                let len_pres_open = build_extern_len_ty(db, &doms, raw_ty, answers, &lent_elems, &ids, f_var)?;
+                let sigma_ty = db.make(k1_arena::Tag::Sigma, &[ty, len_pres_open])?;
+                Some((Decl::Axiom(sigma_ty), raw_ty, doms.clone(), answers, lent_elems, ids))
+            } else {
+                None
+            };
             let opaque_def = if opaque {
                 let rb = raw_body.expect("opaque fn body");
                 let b = body.expect("opaque fn body");
@@ -969,23 +1072,25 @@ impl Module {
             } else {
                 None
             };
-            Ok((ty, body, defaults, before, lifted_meta, loop_meta, opaque_def))
+            Ok((ty, body, defaults, before, lifted_meta, loop_meta, opaque_def, extern_len_def))
         })();
-        let (ty, body, defaults, before, lifted_meta, loop_meta, opaque_def) = match if self.has_holes() { Err(HAS_HOLE.into()) } else { inputs } {
+        let (ty, body, defaults, before, lifted_meta, loop_meta, opaque_def, extern_len_def) = match if self.has_holes() { Err(HAS_HOLE.into()) } else { inputs } {
             Ok(tuple) => tuple,
             Err(e) => {
                 self.db.get_mut().rewind(cp).expect("unpublished inputs");
                 return Err(e);
             }
         };
-        let (decl, opaque_parts) = match opaque_def {
-            Some((def_decl, raw_ty, raw_body, doms)) => (def_decl, Some((raw_ty, raw_body, doms))),
-            None => (
+        let (decl, opaque_parts, extern_len_parts) = match (opaque_def, extern_len_def) {
+            (Some((def_decl, raw_ty, raw_body, doms)), _) => (def_decl, Some((raw_ty, raw_body, doms)), None),
+            (None, Some((raw_decl, raw_ty, doms, answers, lent_elems, ids))) => (raw_decl, None, Some((raw_ty, doms, answers, lent_elems, ids))),
+            (None, None) => (
                 match body {
                     Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
                     Some(b) => Decl::Theorem(ty, b),
                     None => Decl::Axiom(ty),
                 },
+                None,
                 None,
             ),
         };
@@ -1024,6 +1129,45 @@ impl Module {
         drop(checking);
         self.count_opened("declarations");
         let id = id.map_err(kernel_err)?;
+        if let Some((raw_ty, doms, answers, lent_elems, ids)) = extern_len_parts {
+            let (f_decl, len_decl) = (|| -> k::Result<(Decl, Decl)> {
+                let db = self.db.get_mut();
+                let raw_ref = db.constant(id, &[])?;
+                let fst = db.make(k1_arena::Tag::Fst, &[raw_ref])?;
+                let f_decl = Decl::Def(ty, fst);
+                let f_id = db.add(0, f_decl, GAS)?;
+                let f_ref = db.constant(f_id, &[])?;
+                let len_ty = build_extern_len_ty(db, &doms, raw_ty, answers, &lent_elems, &ids, f_ref)?;
+                let snd = db.make(k1_arena::Tag::Snd, &[raw_ref])?;
+                let len_decl = Decl::Theorem(len_ty, snd);
+                let len_id = db.add(0, len_decl, GAS)?;
+                debug_assert_eq!(f_id, id + 1);
+                debug_assert_eq!(len_id, id + 2);
+                Ok((f_decl, len_decl))
+            })().map_err(|e| Error::kernel(e, REJECTED).at(ast[t].span))?;
+            let (raw_id, f_id, len_id) = (id, id + 1, id + 2);
+            self.count = len_id as usize + 1;
+            let modes = decreases::modes(ast, h);
+            self.register(&format!("{name}#raw"), raw_id, vec![]);
+            self.private.insert(raw_id);
+            self.register(&name, f_id, modes.clone());
+            if let Some((_, symbol)) = extern_fn {
+                let sym = match symbol {
+                    Some(sym) => s::extern_symbol_str(ast[sym.kind]).expect("validated extern symbol"),
+                    None => ast[h.name.kind],
+                };
+                self.mark_extern_c(&name, sym, f_id);
+            }
+            self.declare_notation(ast, h, f_id)?;
+            if !defaults.is_empty() { self.defaults.insert(f_id, defaults); }
+            if let Some(lends) = lends { self.lends.insert(f_id, lends); }
+            self.called.insert(f_id, Called::of(ast, h));
+            self.register(&format!("{name}_len"), len_id, modes);
+            accept(checked);
+            accept(Checked::Term(CheckedTerm { decl: f_decl, univ_params: 0 }));
+            accept(Checked::Term(CheckedTerm { decl: len_decl, univ_params: 0 }));
+            return Ok(());
+        }
         if let Some((raw_ty, raw_body, doms)) = opaque_parts {
             let (f_decl, eq_decl) = (|| -> k::Result<(Decl, Decl)> {
                 let db = self.db.get_mut();
@@ -1414,4 +1558,103 @@ impl Module {
         Ok(())
     }
 }
+
+struct PairConstIds {
+    pair: (u32, u16),
+    fst: (u32, u16),
+    snd: (u32, u16),
+}
+
+struct ExternLenIds {
+    list_len: (u32, u16),
+    pair: Option<PairConstIds>,
+}
+
+fn build_extern_len_ty(
+    db: &mut k1_arena::Arena,
+    doms: &[k1_arena::ExprId],
+    raw_ty: k1_arena::ExprId,
+    answers: bool,
+    lent_elems: &[(usize, k1_arena::ExprId)],
+    ids: &ExternLenIds,
+    f_head: k1_arena::ExprId,
+) -> k::Result<k1_arena::ExprId> {
+    let const_z = |db: &mut k1_arena::Arena, (cid, arity): (u32, u16)| -> k::Result<k1_arena::ExprId> {
+        let mut lvls = Vec::with_capacity(arity as usize);
+        if arity != 0 {
+            let z = db.intern_level(&k::LevelExpr::zero())?;
+            lvls.resize(arity as usize, z);
+        }
+        db.constant(cid, &lvls)
+    };
+    let app2 = |db: &mut k1_arena::Arena, f: k1_arena::ExprId, a: k1_arena::ExprId, b: k1_arena::ExprId| -> k::Result<k1_arena::ExprId> {
+        let fa = db.make(k1_arena::Tag::App, &[f, a])?;
+        db.make(k1_arena::Tag::App, &[fa, b])
+    };
+    let app3 = |db: &mut k1_arena::Arena, f: k1_arena::ExprId, a: k1_arena::ExprId, b: k1_arena::ExprId, c: k1_arena::ExprId| -> k::Result<k1_arena::ExprId> {
+        let fab = app2(db, f, a, b)?;
+        db.make(k1_arena::Tag::App, &[fab, c])
+    };
+    let peel_pair = |db: &k1_arena::Arena, expr: k1_arena::ExprId| -> k::Result<(k1_arena::ExprId, k1_arena::ExprId)> {
+        let outer = db.view(expr).filter(|n| n.tag == k1_arena::Tag::App).ok_or(k::Error::Expected("Pair"))?;
+        let mut oit = outer.children();
+        let (left, b_ty) = (oit.next().unwrap(), oit.next().unwrap());
+        let inner = db.view(left).filter(|n| n.tag == k1_arena::Tag::App).ok_or(k::Error::Expected("Pair"))?;
+        let mut iit = inner.children();
+        let (_, a_ty) = (iit.next().unwrap(), iit.next().unwrap());
+        Ok((a_ty, b_ty))
+    };
+
+    let k = doms.len();
+    let mut call_val = f_head;
+    for j in 0..k {
+        let v = db.var((k - 1 - j) as u32)?;
+        call_val = db.make(k1_arena::Tag::App, &[call_val, v])?;
+    }
+    let list_len_c = const_z(db, ids.list_len)?;
+    let pair_cs = match &ids.pair {
+        Some(p) => Some((const_z(db, p.pair)?, const_z(db, p.fst)?, const_z(db, p.snd)?)),
+        None => None,
+    };
+
+    let (mut cur_val, mut cur_ty) = (call_val, raw_ty);
+    if answers {
+        let (_, _, snd_c) = pair_cs.expect("Pair ids when answers");
+        let (a_ty, b_ty) = peel_pair(db, cur_ty)?;
+        cur_val = app3(db, snd_c, a_ty, b_ty, cur_val)?;
+        cur_ty = b_ty;
+    }
+
+    let nat_ty = db.make(k1_arena::Tag::Nat, &[])?;
+    let mut eqs = Vec::with_capacity(lent_elems.len());
+    for (r, &(param_j, elem_db)) in lent_elems.iter().enumerate() {
+        let out_buf = if r + 1 < lent_elems.len() {
+            let (_, fst_c, snd_c) = pair_cs.expect("Pair ids for multiple lent params");
+            let (a_ty, b_ty) = peel_pair(db, cur_ty)?;
+            let fst = app3(db, fst_c, a_ty, b_ty, cur_val)?;
+            cur_val = app3(db, snd_c, a_ty, b_ty, cur_val)?;
+            cur_ty = b_ty;
+            fst
+        } else {
+            cur_val
+        };
+        let in_buf = db.var((k - 1 - param_j) as u32)?;
+        let out_len = app2(db, list_len_c, elem_db, out_buf)?;
+        let in_len = app2(db, list_len_c, elem_db, in_buf)?;
+        eqs.push(db.make(k1_arena::Tag::Id, &[nat_ty, out_len, in_len])?);
+    }
+
+    let mut prop = eqs.pop().expect("at least one lent param");
+    if !eqs.is_empty() {
+        let (pair_c, _, _) = pair_cs.expect("Pair ids for conjunction");
+        for eq in eqs.into_iter().rev() {
+            prop = app2(db, pair_c, eq, prop)?;
+        }
+    }
+    for &dom in doms.iter().rev() {
+        prop = db.make(k1_arena::Tag::Pi, &[dom, prop])?;
+    }
+    Ok(prop)
+}
+
 

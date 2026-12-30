@@ -22,7 +22,7 @@ const PLACES: Listed = &[
     ("native::read", &["small", "small_all", "small_held", "has_more", "Small", "Reads", "Computes", "read_jump", "read_set", "read_block", "read_split", "or_shared", "shared", "read_shared",
         "read_if", "read_loop", "read_call", "read_same", "computes_same", "step_same", "with_small", "never", "read_never", "read_other",
         "whole_one", "whole_node", "whole_none", "whole_more", "filled", "alike_one", "alike_node", "alike_none", "alike_more", "valued",
-        "small_left_of_plain", "ForeignSpec", "ForeignSpec::mk", "ForeignEnv", "ForeignEnv::fe", "ReadsOn", "read_jump_on", "read_set_on",
+        "small_left_of_plain", "small_of_len_eq", "ForeignSpec", "ForeignSpec::mk", "ForeignEnv", "ForeignEnv::fe", "ReadsOn", "read_jump_on", "read_set_on",
         "read_block_on", "read_split_on", "read_shared_on", "read_if_on", "read_loop_on", "read_call_on", "read_same_on", "with_small_on",
         "read_never_on", "read_other_on"]),
     ("native::native", &["NativeCode", "NativeCode::mk", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right",
@@ -114,7 +114,7 @@ pub(super) enum Width { W8, W16, W32, W64 }
 impl Width {
     pub const ALL: [Self; 4] = [Self::W8, Self::W16, Self::W32, Self::W64];
     pub fn bits(self) -> u64 { 8 << self as u32 }
-    fn name(self) -> &'static str { ["Width::w8", "Width::w16", "Width::w32", "Width::w64"][self as usize] }
+    pub(super) fn name(self) -> &'static str { ["Width::w8", "Width::w16", "Width::w32", "Width::w64"][self as usize] }
 }
 
 /// Types and values, with the proofs that no place is empty and that the values

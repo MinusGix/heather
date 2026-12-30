@@ -736,29 +736,62 @@ impl Reader<'_, '_, '_> {
         }
         let shape = self.shape(a)?;
         self.nothing_lost(&shape)?;
+        let lends = self.t.el.module.lends.get(&id).cloned();
+        let lent_indices: Vec<usize> = match &lends {
+            Some(l) => (0..shape.params.len()).filter(|&i| l.lent(i)).collect(),
+            None => vec![],
+        };
+        let mut_count = lent_indices.len();
         for &u in &shape.us {
             if !matches!(u, Ty::Word(_) | Ty::Bit | Ty::Buffer(_)) {
-                return self.refuse(f, "an `extern C fn` parameter must be a C ABI scalar (`u8`/`u16`/`u32`/`u64`/`Bool`), read-only `List<uN>`, `Unit`, or plain struct of those");
+                return self.refuse(f, "an `extern C fn` parameter must be a C ABI scalar (`u8`/`u16`/`u32`/`u64`/`Bool`), `List<uN>` (read-only or `&mut`), `Unit`, or plain struct of those");
             }
         }
         if shape.ways.is_empty() {
             return self.refuse(f, "an `extern C fn` cannot have an uninhabited return type");
         }
-        for way in &shape.ways {
-            for &u in way {
-                if !matches!(u, Ty::Word(_) | Ty::Bit) {
-                    return self.refuse(f, "an `extern C fn` return type must consist of C ABI scalars (`u8`/`u16`/`u32`/`u64`/`Bool`), `Unit`, or plain structs/enums of those (no returned `List<uN>`)");
+        let c_ret_count = if mut_count == 0 {
+            for way in &shape.ways {
+                for &u in way {
+                    if !matches!(u, Ty::Word(_) | Ty::Bit) {
+                        return self.refuse(f, "an `extern C fn` return type must consist of C ABI scalars (`u8`/`u16`/`u32`/`u64`/`Bool`), `Unit`, or plain structs/enums of those (no returned `List<uN>`)");
+                    }
                 }
             }
-        }
-        let ret_words = if shape.ways.len() == 1 {
-            shape.ways[0].len()
+            let ret_words = if shape.ways.len() == 1 {
+                shape.ways[0].len()
+            } else {
+                1 + shape.ways.iter().map(|w| w.len()).max().unwrap_or(0)
+            };
+            if ret_words > 2 {
+                return self.refuse(f, "an `extern C fn` can return at most 2 machine words in registers under the SysV AMD64 C ABI");
+            }
+            0
         } else {
-            1 + shape.ways.iter().map(|w| w.len()).max().unwrap_or(0)
+            if shape.ways.len() != 1 || shape.ways[0].len() < mut_count {
+                return self.refuse(f, "an `extern C fn` with `&mut` parameters must have a single-way C ABI return type (scalars, `Bool`, `Unit`, or plain structs of those)");
+            }
+            let c_ret_count = shape.ways[0].len() - mut_count;
+            let (c_ret_tys, trail_tys) = shape.ways[0].split_at(c_ret_count);
+            for &u in c_ret_tys {
+                if !matches!(u, Ty::Word(_) | Ty::Bit) {
+                    return self.refuse(f, "an `extern C fn` return type must consist of C ABI scalars (`u8`/`u16`/`u32`/`u64`/`Bool`), `Unit`, or plain structs of those (no returned `List<uN>`)");
+                }
+            }
+            if c_ret_tys.len() > 2 {
+                return self.refuse(f, "an `extern C fn` can return at most 2 machine words in registers under the SysV AMD64 C ABI");
+            }
+            if c_ret_tys.len() + 2 * mut_count > 9 {
+                return self.refuse(f, "an `extern C fn` with `&mut List<uN>` parameters exceeds Heather's 9-register return limit");
+            }
+            for (r, &param_idx) in lent_indices.iter().enumerate() {
+                let param_ok = matches!(shape.uses[param_idx].as_slice(), [Ty::Buffer(w)] if trail_tys[r] == Ty::Buffer(*w));
+                if !param_ok {
+                    return self.refuse(f, "an `extern C fn` `&mut` parameter must be `&mut List<u8>`, `&mut List<u16>`, `&mut List<u32>`, or `&mut List<u64>`");
+                }
+            }
+            c_ret_count
         };
-        if ret_words > 2 {
-            return self.refuse(f, "an `extern C fn` can return at most 2 machine words in registers under the SysV AMD64 C ABI");
-        }
 
         // Reconstruct the Heather arguments from `v: Vals(shape.us)` so `does(v) = Some(out(f(args...)))`.
         self.t.ctx.clear();
@@ -792,11 +825,75 @@ impl Reader<'_, '_, '_> {
         let us_list = self.t.tys(&shape.us)?;
         let small_ty = self.t.call("small_all", &[us_list, v])?;
         self.t.ctx.push(small_ty);
-        let left_val1 = self.t.shift(left_val, 1)?;
-        let bool_ty = self.t.global_id(self.boolean)?;
-        let yes = self.bit(true)?;
-        let plain_refl = self.t.refl(bool_ty, yes)?;
-        let keeps_body = self.t.call("small_left_of_plain", &[dest.ways, plain_refl, left_val1])?;
+        let keeps_body = if mut_count == 0 {
+            let left_val1 = self.t.shift(left_val, 1)?;
+            let bool_ty = self.t.global_id(self.boolean)?;
+            let yes = self.bit(true)?;
+            let plain_refl = self.t.refl(bool_ty, yes)?;
+            self.t.call("small_left_of_plain", &[dest.ways, plain_refl, left_val1])?
+        } else {
+            let v1 = self.t.var(1)?;
+            let h = self.t.var(0)?;
+            let in_parts = self.unpaired(&shape.us, v1)?;
+            let terms1: Vec<Local> = terms.iter().map(|&t| self.t.shift(t, 1)).collect::<Result<Vec<_>>>()?;
+            let call_val1 = self.t.shift(call_val, 1)?;
+            let result_ty1 = self.t.shift(result_ty, 1)?;
+            let out_parts: Vec<Local> = self.parts(result_ty1, call_val1)?.into_iter().map(|p| p.0).collect();
+            let way = &shape.ways[0];
+            let f_len = self.t.global_id(id + 1)?;
+            let len_proof = self.t.apply(f_len, &terms1)?;
+            let eqs: Vec<Local> = if mut_count == 1 {
+                vec![len_proof]
+            } else {
+                let list_len_id = self.t.known("List::len")?;
+                let list_len = self.t.global_id(list_len_id)?;
+                let mut eq_tys = Vec::with_capacity(mut_count);
+                for (r, &param_idx) in lent_indices.iter().enumerate() {
+                    let Ty::Buffer(w) = way[c_ret_count + r] else { unreachable!() };
+                    let elem_ty = self.t.word_type(w)?;
+                    let out_len = self.t.apply(list_len, &[elem_ty, out_parts[c_ret_count + r]])?;
+                    let in_len = self.t.apply(list_len, &[elem_ty, terms1[param_idx]])?;
+                    eq_tys.push(self.t.put(N::Id(Local::NAT, out_len, in_len))?);
+                }
+                let mut tails = vec![eq_tys[mut_count - 1]; mut_count];
+                for r in (0..mut_count - 1).rev() {
+                    tails[r] = self.t.call("Pair", &[eq_tys[r], tails[r + 1]])?;
+                }
+                let mut cur = len_proof;
+                let mut out_eqs = Vec::with_capacity(mut_count);
+                for r in 0..mut_count {
+                    if r + 1 < mut_count {
+                        out_eqs.push(self.t.call("Pair::fst", &[eq_tys[r], tails[r + 1], cur])?);
+                        cur = self.t.call("Pair::snd", &[eq_tys[r], tails[r + 1], cur])?;
+                    } else {
+                        out_eqs.push(cur);
+                    }
+                }
+                out_eqs
+            };
+            let mut proofs = Vec::with_capacity(way.len());
+            for _ in 0..c_ret_count {
+                proofs.push(self.t.put(N::Triv(0))?);
+            }
+            for (r, &param_idx) in lent_indices.iter().enumerate() {
+                let in_flat: usize = shape.uses[..param_idx].iter().map(|u| u.len()).sum();
+                let mut in_small = h;
+                for j in 0..=in_flat {
+                    let (a, b) = (self.small(shape.us[j], in_parts[j])?, self.small_all(&shape.us[j + 1..], &in_parts[j + 1..])?);
+                    in_small = self.t.call(if j == in_flat { "Pair::fst" } else { "Pair::snd" }, &[a, b, in_small])?;
+                }
+                let Ty::Buffer(w) = way[c_ret_count + r] else { unreachable!() };
+                let w_term = self.t.global(w.name())?;
+                proofs.push(self.t.call("small_of_len_eq", &[w_term, out_parts[c_ret_count + r], in_parts[in_flat], eqs[r], in_small])?);
+            }
+            let mut packed = self.t.put(N::Triv(0))?;
+            for i in (0..way.len()).rev() {
+                let a = self.small(way[i], out_parts[i])?;
+                let b = self.small_all(&way[i + 1..], &out_parts[i + 1..])?;
+                packed = self.t.call("Pair::mk", &[a, b, proofs[i], packed])?;
+            }
+            packed
+        };
         let keeps = self.t.leave(keeps_body)?;
 
         // `does: (v: Vals(params)) → Option<Left(ways)>`
