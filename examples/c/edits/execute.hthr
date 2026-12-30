@@ -18,7 +18,7 @@ namespace C::Object::Fast {
     theorem turn(
         { own: Rights }, l: Layout, t: Target, v: View, xs: List<Byte>,
         p: Program(own, v.rip, l.code(t)),
-        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        g: Prefix(own, v, t.pointer(v), t.query(v, xs)),
         k: ℕ, w: View,
         h: Before(l, t, v, v.rip, t.query(v, xs), k, w),
     ): Eventually(own, Again(l, t, v, v.rip, t.query(v, xs), k), w) {
@@ -32,7 +32,7 @@ namespace C::Object::Fast {
     theorem works(
         { own: Rights }, l: Layout, t: Target, v: View, xs: List<Byte>,
         p: Program(own, v.rip, l.code(t)),
-        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        g: Prefix(own, v, t.pointer(v), t.query(v, xs)),
     ): Eventually(own, Searched(t, v, t.query(v, xs)), v) {
         let q := t.query(v, xs);
         let inv := Before(l, t, v, v.rip, q);

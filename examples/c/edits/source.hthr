@@ -1,85 +1,57 @@
-// Returning n on the first match changes the answer. The edited C
-// still visits bytes, so there is a real premise on the input length.
-export import self::imported;
-export import examples::c::contract::search;
-import examples::c::loaded;
-import examples::c::search;
-import bench::programs::find_byte::find_byte;
-import std::core::relation::transition;
-import std::tactic::ground;
+// A requirement on the *actual* source, for every result or fault of
+// the original search. The two-instruction case changes any success to
+// n but keeps every fault. It cannot license a read on an invalid input.
+export import examples::c::first::wrong;
+export import examples::c::contract::compare;
+import std::core::result;
 
-namespace C::WrongExit {
-    fn at(pc: ℕ, i: u64) → State(Imported::wrong_exit.sig) {
-        State::running(pc, (Some(i), ()))
+namespace C::Edit {
+    fn outcome(scans: Bool, n: u64, out: Result<u64, Fault>) → Result<u64, Fault> {
+        match scans {
+            true => out,
+            false => First::change(n, out),
+        }
     }
 
-    theorem read(xs: List<u8>, n: u64, c: u8, fits: n.to_nat() <= xs.len(), i: u64, inside: i < n):
-        Imported::wrong_exit.Step((xs, n, c, ()), at(2, i), at(if i < n && xs[i] != c { 3 } else { 4 }, i))
-    {
-        have low: i.unsigned_lt_bit(n) = true := leb_true(inside);
-        have byte: xs.get(i.to_nat()) = Some(xs[i]) := at_nth(xs, i.to_nat(), by omega);
-        have promoted := BitVec::resize_eq_bit(8, 32, by omega, xs[i], c);
-        by ground(Function::Step, Function::next, at, Imported::wrong_exit, Test::eval, Test::evaluate, Expr::eval, Expr::evaluate, Scope::fixed, low, byte, promoted)
+    fn Says(src: Contract::Input, xs: List<u8>, n: u64, c: u8, out: Result<u64, Fault>) → Sort {
+        ∃ stmt: Statement(Imported::find_byte.sig), ∃ closed: stmt.closed() = true,
+            src.Analyzes(Imported::find_byte.sig, stmt, closed) ∧ First::Only(stmt, xs, n, c, out)
     }
 
-    theorem check(xs: List<u8>, n: u64, c: u8, i: u64, inside: i < n):
-        Imported::wrong_exit.Step((xs, n, c, ()), at(1, i), at(2, i))
-    {
-        have low: i.unsigned_lt_bit(n) = true := leb_true(inside);
-        by ground(Function::Step, Function::next, at, Imported::wrong_exit, Test::eval, Test::evaluate, low)
+    fn Source(scans: Bool, src: Contract::Input) → Sort {
+        (xs: List<u8>) → (n: u64) → (c: u8) → (out: Result<u64, Fault>) →
+            Imported::find_byte.Ends(First::args(xs, n, c), out) → Says(src, xs, n, c, outcome(scans, n, out))
     }
 
-    theorem bound(xs: List<u8>, n: u64, c: u8): Imported::wrong_exit.Step((xs, n, c, ()), at(1, n), at(5, n)) {
-        have high: n.unsigned_lt_bit(n) = false := leb_false(by omega);
-        by ground(Function::Step, Function::next, at, Imported::wrong_exit, Test::eval, Test::evaluate, high)
+    theorem original(
+        src: Contract::Input,
+        read: src.TreeAt(Imported::find_byte.sig, First::form.original()),
+    ): Source(true, src) {
+        have ⟨closed, parsed⟩ := src.checked(Imported::find_byte.sig, First::form.original(), read);
+        λ xs n c out ran => ⟨First::form.original(), closed, parsed, First::transfer(xs, n, c, out, ran).left⟩
     }
 
-    theorem length(
-        xs: List<u8>, n: u64, c: u8,
-        fits: n.to_nat() <= xs.len(),
-    ): Imported::wrong_exit.Ends((xs, n, c, ()), Ok(n)) {
+    theorem early(
+        src: Contract::Input,
+        read: src.TreeAt(Imported::find_byte.sig, First::form.changed()),
+    ): Source(true, src) {
+        have ⟨closed, parsed⟩ := src.checked(Imported::find_byte.sig, First::form.changed(), read);
+        λ xs n c out ran => ⟨First::form.changed(), closed, parsed, First::transfer(xs, n, c, out, ran).right⟩
+    }
+
+    theorem wrong(src: Contract::Input, read: src.Reads(Imported::wrong_exit)): Source(false, src) {
         let f := Imported::wrong_exit;
-        let args: Args(f.sig) := (xs, n, c, ());
-        apply Loop::repeat_rule(find_byte::loop(xs, n, c, fits), Refl(),
-            λ i => f.Reaches(args, at(1, i)) ∧ i.to_nat() <= n.to_nat(), λ _ => f.Ends(args, Ok(n)));
-        ?start := ⟨f.ran(args, 1), by omega⟩;
-        ?keeps := λ i test before => {
-            have inside: i < n := Condition::yes(Nat::le_decide, Condition::also_left(test));
-            have step := read(xs, n, c, fits, i, inside);
-            rw(test) in step;
-            have next := before.left.step(at(2, i), check(xs, n, c, i, inside));
-            have inc := next.step(at(3, i), step);
-            ⟨inc.step(at(1, i + 1)), by omega⟩
-        };
-        ?done := λ i stop before => {
-            if inside: i < n {
-                have step := read(xs, n, c, fits, i, inside);
-                rw(Bool::eq_false_of_not_true(stop)) in step;
-                have next := before.left.step(at(2, i), check(xs, n, c, i, inside));
-                have ret := next.step(at(4, i), step);
-                ret.step(State::stopped(Ok(n)))
-            } else {
-                have le := before.right;
-                have high: i = n := BitVec::to_nat_inj(by omega);
-                rw(high) in before;
-                have ret := before.left.step(at(5, n), bound(xs, n, c));
-                ret.step(State::stopped(Ok(n)))
-            }
-        };
-    }
-
-    fn Length(src: Contract::Input) → Sort {
-        (xs: List<u8>) → (n: u64) → (c: u8) → n.to_nat() <= xs.len()
-            → src.Only(Imported::wrong_exit.sig, (), (xs, n, c, ()), n)
-    }
-
-    theorem always(src: Contract::Input, got: src.Reads(Imported::wrong_exit)): Length(src) {
-        λ xs n c fits => src.leaf(Imported::wrong_exit, got, (), (xs, n, c, ()), n, length(xs, n, c, fits))
-    }
-
-    // A short input can reach the read before either return, despite
-    // there being no load from xs in the optimized machine code.
-    theorem short: Imported::wrong_exit.Ends(([], 1, 65, ()), Err(Fault::outside(0, 0))) {
-        Imported::wrong_exit.by_execution(([], 1, 65, ()), 3)
+        have ⟨stmt, closed, parsed, code⟩ := Source::Reading::origin(src.types, [], src.name, src.bytes, f, read);
+        λ xs n c out ran => {
+            let a := First::args(xs, n, c);
+            let result := First::change(n, out);
+            have wrong := First::Wrong::follows(xs, n, c, out, ran);
+            have linked := Flow::link(f, (), a, result, wrong);
+            let same := Contract::run_as(f, stmt, closed, code, (), a);
+            ⟨stmt, closed, parsed, λ other => ⟨
+                λ h => f.linked_unique((), a, same(other).mp(h), linked),
+                λ eq => { rw(eq); same(result).mpr(linked) },
+            ⟩⟩
+        }
     }
 }

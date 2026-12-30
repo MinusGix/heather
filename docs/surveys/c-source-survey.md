@@ -8,7 +8,7 @@ is runnable. The [proposal](../../work/design-c.md) leaves the priority of
 | --- | --- |
 | Pick a language version | [Profiles](#which-c-to-target) and [compiler acceptance](#what-worked-on-unchanged-sources) |
 | Use an existing semantics | [CompCert and Rocq](#what-to-reuse), [Cerberus and CN](#an-executable-comparison-for-the-difficult-cases) and [other systems](#other-targets-worth-borrowing-from) |
-| Import or replace a function | [The short example](../../examples/c/README.md#load-a-function), [carry a proof through a source edit](#a-different-loop-and-a-real-counterexample), [the build](#getting-from-a-checkout-to-a-theorem) and [the replacement rule](#what-a-replacement-theorem-should-mean) |
+| Import or replace a function | [The short example](../../examples/c/README.md#load-a-function), [carry a proof through a source edit](#a-different-loop-and-a-real-counterexample), [how many bytes are required](#when-do-the-searches-have-a-result), [the build](#getting-from-a-checkout-to-a-theorem) and [the replacement rule](#what-a-replacement-theorem-should-mean) |
 | Compare the emitted code | [zlib](c-zlib-functions.md), [the linked client](c-zlib-migration.md), [libuv on Windows](#can-a-correct-getter-give-a-different-answer), [SQLite](c-sqlite-frames.md) and [libuv through glibc](c-libuv-errno.md) |
 | Decide what to implement | [Wishlist and tests](#where-heather-needs-work), [trusted inputs](#what-was-checked-and-what-is-still-trusted) and [replay costs](#replay-measurements) |
 
@@ -2082,6 +2082,46 @@ links used a MinGW caller and CRT under Wine. These twelve executions
 check the concrete observation. The [original machine proofs](#from-an-actual-object-to-the-search-result)
 only cover the unedited search at `-Os`. We extended them as follows.
 
+### When do the searches have a result?
+
+Consider a finite, available prefix `xs` of stable, initialized bytes,
+a 64-bit unsigned bound `n` and an eight-bit needle `c`. All three
+sources have **exactly the same condition for a successful read-only
+execution** in the model.
+
+- There are at least `n` available bytes, **or**
+- a byte equal to `c` occurs at an available index strictly below `n`.
+
+The [scan rule](../../examples/c/first/domain.hthr) proves this by
+induction on the distance to the bound. Each step has to supply
+the actual graph transition for a match, a miss or the first
+unavailable byte. It records that every earlier byte missed. A
+nonmatching step advances strictly without wrapping. On success
+the first two programs return the least matching index below `n`,
+or `n` if there is none. [The changed return](../../examples/c/first/wrong.hthr)
+always yields `n` on this domain. On every other input, each source
+execution reaches `Fault::outside(0, xs.len())`. This diagnostic is
+part of the model. It places no requirement on the behavior of a
+C binary after undefined behavior.
+
+[The statement proof](../../examples/c/first/statements.hthr)
+checks the original loop against the imported instructions and
+transfers both success and fault to the early return. The proof
+for the mistaken edit checks that graph separately. Both K1 kernels
+finished all **4,459 entries** in the import of `first::wrong`.
+This includes the rule, the particular programs and their classification.
+It starts at typed programs. The additional proofs that read
+expanded C text and follow machine instructions use the arena.
+
+The [machine invariant](../../examples/c/object/prefix.hthr)
+gives this distinction a use. A caller can provide read permission
+and matching memory contents only through an early match, including
+the matching byte. If execution got beyond that prefix, its history
+would say that this very byte missed. For the usual call with `n`
+readable bytes, a [short proof](../../examples/c/object/call.hthr)
+immediately supplies the more general premise. The machine still
+needs its code, return address and the other call conditions.
+
 ### Did the compiler preserve the edit?
 
 An incorrect edit can be compiled correctly. Consider the three
@@ -2132,9 +2172,8 @@ The only other way to return is to advance `i` to `n`. The
 imported graph, including its loads and promotions, to establish this
 for every readable prefix. The [machine proof](../../examples/c/edits/execute.hthr)
 needs no readable input array on this path. Dropping the read is
-legal here. It would be wrong to infer that the C accepts a short
-buffer. The graph on an empty array and `n = 1` reaches a modeled
-bounds fault. Ordinary nonvolatile loads on readable, stable memory
+legal here. It does not enlarge the source domain. On an empty
+array with `n = 1` the graph reaches a modeled bounds fault. Ordinary nonvolatile loads on readable, stable memory
 have no other observable effect in this fragment.
 
 For each literal ELF or COFF object, [`Case::Checked`](../../examples/c/edits/file.hthr)
@@ -2169,6 +2208,15 @@ in 93,184 calls per object**. The two correct versions had no
 disagreements. Each changed return disagreed precisely 903 times,
 7,224 in 2,236,416 calls overall. These are expected discrepancies
 against the *old requirement*. No compiler error was observed.
+
+Another 48 calls test the boundary. Passing `NULL` and zero
+length gave 0 on every object. With just `{65, 0, 255}`, bound
+`SIZE_MAX` and needle 255, the two correct versions returned 2.
+The mistaken edit returned `SIZE_MAX`. These calls are specific
+to this function and its ordinary pointer parameter. No array
+size is imposed by its declaration. The search stops before
+forming an invalid address. The tests did **not** pass either
+argument combination to `memchr`.
 
 ### Checking the actual text in Heather
 

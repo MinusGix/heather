@@ -11,12 +11,12 @@ namespace C::Object::Fast {
 
     theorem clang_step(
         { own: Rights }, t: Target, v: View, xs: List<Byte>,
-        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        g: Prefix(own, v, t.pointer(v), t.query(v, xs)),
         k, i: ℕ, f: Flags,
         up: f.df = false,
         left: i + k = t.query(v, xs).n.to_nat(),
         inside: i < t.query(v, xs).n.to_nat(),
-        at: t.query(v, xs).At(bv(i, 64)),
+        at: History(t.query(v, xs), bv(i, 64)),
     ): Program::Leads(own, v.rip, llvm(t), [16], Again(Layout::clang, t, v, v.rip, t.query(v, xs), k), 16,
         Layout::clang.point(t, v, v.rip, bv(i, 64), f))
     {
@@ -28,7 +28,7 @@ namespace C::Object::Fast {
                 let here := p + bv(i, 64);
                 let byte := v.mem.word(8, 1, here);
                 λ us => (
-                    Rights::reading(here, 1, λ a h => g.reads(a, Range::byte(p, q.n.to_nat(), i, inside, a, h))),
+                    Rights::reading(here, 1, g.allowed(i, at, inside)),
                     (
                         λ found => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Searched::mk(
                             Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl()),
@@ -43,7 +43,7 @@ namespace C::Object::Fast {
                                         l.at(Target::sysv, v, v.rip, Bits::count_up(i)), up, next)),
                                 λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Searched::mk(
                                     Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl()),
-                                    Clang::ran_out(q, i, next, end),
+                                    Clang::ran_out(q, i, next.reached, end),
                                 )))),
                             )
                         },
@@ -57,7 +57,7 @@ namespace C::Object::Fast {
                 let here := p + bv(i, 64);
                 let byte := v.mem.word(8, 1, here);
                 λ us => (
-                    Rights::reading(here, 1, λ a h => g.reads(a, Range::byte(p, q.n.to_nat(), i, inside, a, h))),
+                    Rights::reading(here, 1, g.allowed(i, at, inside)),
                     (
                         λ found => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Searched::mk(
                             Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl()),
@@ -72,7 +72,7 @@ namespace C::Object::Fast {
                                         l.at(Target::windows, v, v.rip, Bits::count_up(i)), up, next)),
                                 λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Searched::mk(
                                     Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl()),
-                                    Clang::ran_out(q, i, next, end),
+                                    Clang::ran_out(q, i, next.reached, end),
                                 )))),
                             )
                         },
@@ -86,12 +86,12 @@ namespace C::Object::Fast {
     // left unspecified by the prologue are read on this path.
     theorem gcc_step(
         { own: Rights }, split: Bool, t: Target, v: View, xs: List<Byte>,
-        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        g: Prefix(own, v, t.pointer(v), t.query(v, xs)),
         k, i: ℕ, f: Flags,
         up: f.df = false,
         left: i + k = t.query(v, xs).n.to_nat(),
         inside: i < t.query(v, xs).n.to_nat(),
-        at: t.query(v, xs).At(bv(i, 64)),
+        at: History(t.query(v, xs), bv(i, 64)),
     ): Program::Leads(own, v.rip, gnu(t, false), [25], Again(Layout::gcc(split), t, v, v.rip, t.query(v, xs), k), 25,
         Layout::gcc(split).point(t, v, v.rip, bv(i, 64), f))
     {
@@ -103,7 +103,7 @@ namespace C::Object::Fast {
                 let here := p + bv(i, 64);
                 let byte := v.mem.word(8, 1, here);
                 λ us => (
-                    Rights::reading(here, 1, λ a h => g.reads(a, Range::byte(p, q.n.to_nat(), i, inside, a, h))),
+                    Rights::reading(here, 1, g.allowed(i, at, inside)),
                     (
                         λ miss => {
                             have next :=
@@ -112,7 +112,7 @@ namespace C::Object::Fast {
                             (
                                 λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Searched::mk(
                                     Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl()),
-                                    Clang::ran_out(q, i, next, flipped(_, true, end)),
+                                    Clang::ran_out(q, i, next.reached, flipped(_, true, end)),
                                 )))),
                                 λ more => Eventually::Around::turned(k - 1, turn_down(i, k, q.n.to_nat(), left, inside),
                                     Before::mk(Succ(i), _, rest, Clang::keep_going(i, k - 1, q.n, rest, flipped(_, false, more)),
@@ -133,7 +133,7 @@ namespace C::Object::Fast {
                 let here := p + bv(i, 64);
                 let byte := v.mem.word(8, 1, here);
                 λ us => (
-                    Rights::reading(here, 1, λ a h => g.reads(a, Range::byte(p, q.n.to_nat(), i, inside, a, h))),
+                    Rights::reading(here, 1, g.allowed(i, at, inside)),
                     (
                         λ miss => {
                             have next :=
@@ -142,7 +142,7 @@ namespace C::Object::Fast {
                             (
                                 λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Searched::mk(
                                     Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl()),
-                                    Clang::ran_out(q, i, next, flipped(_, true, end)),
+                                    Clang::ran_out(q, i, next.reached, flipped(_, true, end)),
                                 )))),
                                 λ more => Eventually::Around::turned(k - 1, turn_down(i, k, q.n.to_nat(), left, inside),
                                     Before::mk(Succ(i), _, rest, Clang::keep_going(i, k - 1, q.n, rest, flipped(_, false, more)),
@@ -161,12 +161,12 @@ namespace C::Object::Fast {
 
     theorem step(
         { own: Rights }, l: Layout, t: Target, v: View, xs: List<Byte>,
-        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        g: Prefix(own, v, t.pointer(v), t.query(v, xs)),
         k, i: ℕ, f: Flags,
         up: f.df = false,
         left: i + k = t.query(v, xs).n.to_nat(),
         inside: i < t.query(v, xs).n.to_nat(),
-        at: t.query(v, xs).At(bv(i, 64)),
+        at: History(t.query(v, xs), bv(i, 64)),
     ): Program::Leads(own, v.rip, l.code(t), [l.load()], Again(l, t, v, v.rip, t.query(v, xs), k), l.load(),
         l.point(t, v, v.rip, bv(i, 64), f))
     {

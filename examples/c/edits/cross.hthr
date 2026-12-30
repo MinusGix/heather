@@ -16,7 +16,7 @@ namespace C::Object::Fast::Case {
         abi: a.target = b.target,
         same: a.plan.searches() = b.plan.searches(),
     ): using(a, b).Checked() {
-        have source: Requirement(b.plan.searches(), a.src) := { rw(-same); left.source };
+        have source: Edit::Source(b.plan.searches(), a.src) := { rw(-same); left.source };
         have object: a.target.text(b.file) = Some(b.plan.lines(a.target).bytes() ++ right.padding) := {
             rw(abi);
             right.object
@@ -29,11 +29,13 @@ namespace C::Object::Fast::Case {
     theorem same_value(
         a, b: Case,
         same: a.plan.searches() = b.plan.searches(),
-        q: Query, fits: q.Fits(), v, w, x, y: View,
-        left: a.Agrees(v, q, fits, w),
-        right: b.Agrees(x, q, fits, y),
+        q: Query, v, w, x, y: View,
+        left: a.Agrees(v, q, w),
+        right: b.Agrees(x, q, y),
     ): w.gpr.rax = y.gpr.rax {
-        have eq := cong_fn(λ c => expected(c, q, fits), same);
+        have index := q.same(left.original, right.original);
+        have eq: expected(a.plan.searches(), q, left.index) = expected(b.plan.searches(), q, right.index) :=
+            by rw(same, index);
         left.machine.value_ok.trans(eq).trans(right.machine.value_ok.symm)
     }
 }

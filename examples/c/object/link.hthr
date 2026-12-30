@@ -83,8 +83,8 @@ namespace C::Object {
         let q := t.query(v, xs);
         have p := placed(b, t, file, padding, checked, loaded, sound);
         have runs: Eventually(own, Done(v, q), v) := match b {
-            gcc => Gcc::works(t, p, v, xs, g, entry),
-            clang => Clang::works(t, p, v, xs, g, entry),
+            gcc => Gcc::works(t, p, v, xs, g.prefix(), entry),
+            clang => Clang::works(t, p, v, xs, g.prefix(), entry),
         };
         Eventually::weaken(own := own, P := Done(v, q), Q := ResultOfCall(v, q, g.fits), v := v, runs,
             λ w d => ResultOfCall::mk(d, Search::first(q.xs, q.n, q.c, g.fits, w.gpr.rax, d.answer),

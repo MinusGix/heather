@@ -67,7 +67,7 @@ namespace C::Object::Fast {
         inside: i < q.n.to_nat(),
         position: w = l.point(t, v, base, bv(i, 64), flags),
         up: flags.df = false,
-        source: q.At(bv(i, 64)),
+        source: History(q, bv(i, 64)),
     }
 
     fn Started(l: Layout, t: Target, v: View, base: Linear, q: Query, w: View) → Sort {

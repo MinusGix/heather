@@ -1,6 +1,6 @@
 // The parts of the call that these leaf functions need. They touch neither
 // vector registers nor the stack beyond reading the return address.
-export import self::program;
+export import self::prefix;
 
 namespace C::Object {
     struct Given(own: Rights, v: View, p: Linear, q: Query) {
@@ -38,36 +38,18 @@ namespace C::Object {
         may_load: must_read = true → i < q.n.to_nat(),
         position: w = head(v, base, offset, bv(i, 64), flags),
         up: flags.df = false,
-        source: q.At(bv(i, 64)),
+        source: History(q, bv(i, 64)),
     }
 
-    namespace Given({ own: Rights }, { v: View }, { p: Linear }, { q: Query }, g: Given(own, v, p, q)) {
-        theorem byte(i: ℕ, inside: i < q.n.to_nat()):
-            q.xs.get(bv(i, 64).to_nat()) = Some(v.mem.word(8, 1, p + bv(i, 64)))
-        {
-            have fit: bv(i, 64).to_nat() = i := Bits::small(i, q.n, by omega);
-            rw(fit, Bytewise::one_byte(v.mem, p + bv(i, 64)));
-            g.contents(i, inside)
-        }
-
-        theorem hit(
-            i: ℕ,
-            at: q.At(bv(i, 64)), inside: i < q.n.to_nat(), same: v.mem.word(8, 1, p + bv(i, 64)) = q.c,
-        ): q.Answer(bv(i, 64)) {
-            have here := g.byte(i, inside);
-            rw(same) in here;
-            have fit: bv(i, 64).to_nat() = i := Bits::small(i, q.n, by omega);
-            q.hit(bv(i, 64), at, by omega, here)
-        }
-
-        theorem miss(
-            i: ℕ,
-            at: q.At(bv(i, 64)), inside: i < q.n.to_nat(), other: ¬(v.mem.word(8, 1, p + bv(i, 64)) = q.c),
-        ): q.At(bv(Succ(i), 64)) {
-            have fit: bv(i, 64).to_nat() = i := Bits::small(i, q.n, by omega);
-            have step := q.miss(bv(i, 64), at, by omega, _, g.byte(i, inside), other);
-            rw(-Bits::count_up(i));
-            step
-        }
+    // A client that already supplies the whole range discharges
+    // the more general obligation without looking for an early hit.
+    fn Given::prefix(
+        { own: Rights },
+        { v: View },
+        { p: Linear },
+        { q: Query },
+        g: Given(own, v, p, q),
+    ) → Prefix(own, v, p, q) {
+        Prefix::mk(g.call, q.n.to_nat(), g.fits, Inl(le_refl(q.n.to_nat())), g.reads, g.contents)
     }
 }

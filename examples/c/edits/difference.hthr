@@ -1,46 +1,32 @@
-// Characterize *all* inputs on which the original and the wrong edit
-// disagree. A comparison restricted to misses will never detect the edit.
+// The early return and the wrong return disagree on precisely the
+// queries with a match. There is no need to assume all n bytes exist.
 export import self::result;
-import bench::programs::find_in_lanes::find_in_lanes;
-import std::data::lanes;
-import std::core::bool::{ impossible_ft };
 
 namespace C::Object::Fast {
-    fn Hit(q: Query, fits: q.Fits()) → Sort {
-        ∃ i: ℕ, ∃ h: i < q.n.to_nat(), is(q.xs, q.n.to_nat(), q.c, fits)(i, h)
-    }
+    fn Hit(q: Query) → Sort { ∃ j: u64, j < q.n ∧ First::Match(q.xs, q.c, j) }
 
-    theorem first(
+    theorem differs(
         p: Plan,
         scans: p.searches() = true,
-        q: Query, fits: q.Fits(),
-    ): Found(q.xs, q.n, q.c, fits, p.answer(q, fits)) {
-        match p {
-            small(_) => find_in_lanes_finds(q.xs, q.n, q.c, fits),
-            fast(_) => find_in_lanes_finds(q.xs, q.n, q.c, fits),
-            copy => false_elim(impossible_ft(scans)),
-        }
-    }
-
-    theorem differs(p: Plan, scans: p.searches() = true, q: Query, fits: q.Fits()):
-        ¬(p.answer(q, fits) = Plan::copy.answer(q, fits)) ↔ Hit(q, fits)
-    {
-        let value := p.answer(q, fits);
-        have found := first(p, scans, q, fits);
+        q: Query, i: u64,
+        found: First::At(q.n, First::Match(q.xs, q.c), i),
+    ): ¬(p.answer(q, i) = Plan::copy.answer(q, i)) ↔ Hit(q) {
+        have correct: expected(p.searches(), q, i) = i := { rw(scans); Refl() };
+        have within := found.left;
         ⟨
             λ other => {
-                have within := found.within;
-                if inside: value.to_nat() < q.n.to_nat() {
-                    ⟨value.to_nat(), inside, found.here(inside)⟩
+                if inside: i < q.n {
+                    ⟨i, inside, found.right.right(inside)⟩
                 } else {
-                    have same: value = q.n := BitVec::to_nat_inj(by omega);
-                    false_elim(other(same))
+                    have same: i = q.n := BitVec::to_nat_inj(by omega);
+                    false_elim(other(correct.trans(same)))
                 }
             },
             λ hit same => {
-                have ⟨i, h, equal⟩ := hit;
-                have earlier: i < value.to_nat() := { rw(same); h };
-                impossible_ft(Eq::trans(found.before(i, h, by omega, earlier), equal))
+                have ⟨j, h, equal⟩ := hit;
+                have done: i = q.n := correct.symm.trans(same);
+                have earlier: j < i := { rw(done); h };
+                found.right.left(j, earlier, equal)
             },
         ⟩
     }

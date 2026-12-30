@@ -26,8 +26,11 @@ namespace C::Object::Fast {
 
         // The object returns to its caller. Its answer is the unique
         // successful outcome of the actual parsed statement tree.
-        struct Agrees(c: Case, v: View, q: Query, fits: q.Fits(), w: View) {
-            machine: Returns(c.target, v, c.plan.answer(q, fits), w),
+        struct Agrees(c: Case, v: View, q: Query, w: View) {
+            index: u64,
+            first: First::At(q.n, First::Match(q.xs, q.c), index),
+            original: q.Answer(index),
+            machine: Returns(c.target, v, c.plan.answer(q, index), w),
             source: c.src.Only(Imported::find_byte.sig, (), (q.xs, q.n, q.c, ()), w.gpr.rax),
         }
     }
@@ -52,13 +55,20 @@ namespace C::Object::Fast {
             { own: Rights }, v: View, xs: List<Byte>,
             sound: Rights::Sound(own),
             loaded: Loaded(own, v.rip, c.target, c.file),
-            g: Given(own, v, c.target.pointer(v), c.target.query(v, xs)),
-        ): Eventually(own, c.Agrees(v, c.target.query(v, xs), g.fits), v) {
+            g: Prefix(own, v, c.target.pointer(v), c.target.query(v, xs)),
+        ): Eventually(own, c.Agrees(v, c.target.query(v, xs)), v) {
             let q := c.target.query(v, xs);
             have pg := c.place(checked, sound, loaded);
-            have ran := run(c.plan, c.target, v, xs, pg, g);
-            Eventually::weaken(own := own, P := Returns(c.target, v, c.plan.answer(q, g.fits)), Q := c.Agrees(v, q, g.fits),
-                v := v, ran, λ w r => Agrees::mk(r, { rw(r.value_ok); c.plan.allows(c.src, checked.source, q, g.fits) }))
+            match First::original(q.xs, q.n, q.c).classify {
+                Inr(bad) => false_elim(bad.left(g.safe)),
+                Inl(good) => {
+                    have ⟨i, earliest, _, result⟩ := good.right;
+                    have ran := run(c.plan, c.target, v, xs, pg, g, i, result);
+                    Eventually::weaken(own := own, P := Returns(c.target, v, c.plan.answer(q, i)),
+                        Q := c.Agrees(v, q), v := v, ran, λ w r => Agrees::mk(i, earliest, result, r,
+                            { rw(r.value_ok); c.plan.allows(c.src, checked.source, q, i, result) }))
+                },
+            }
         }
     }
 }

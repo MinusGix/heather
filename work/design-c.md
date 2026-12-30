@@ -23,7 +23,10 @@ The [object comparison](../docs/surveys/c-source-survey.md#did-the-compiler-pres
 establishes precisely when the answers differ. GCC and Clang both
 eliminated the loop in the incorrect edit. This preserves that edit
 on readable prefixes. Each correct edit can also use the other
-compiler's original object on the same ABI.
+compiler's original object on the same ABI. [Both kernels](../examples/c/first/domain.hthr)
+check the exact source domain from typed programs. The machine
+proof requires readable input through the first match or up to the
+bound. It handles a three-byte array with a match and `n = SIZE_MAX`.
 
 We checked [84 of 1,910 definitions across twelve zlib builds](../docs/surveys/c-zlib-functions.md),
 including the actual bytes of a setter and two observers. Replacing a
@@ -52,7 +55,8 @@ general read-only importer. We need a broader account of integer
 conversions, the lifetime of objects and the effects of calls. The
 Windows experiments use Clang, MinGW and Wine. Try Microsoft's compiler
 with its headers on a Windows builder. The independent small kernel
-can check the graphs but runs out on particular proofs. The existing
+can check the graphs and the three search outcomes but runs
+out on the full reader. The existing
 `--extern` path expects a private calling contract. A general C import
 needs correct stack alignment at the call site. The zlib leaf proof
 only justifies its specific instructions. With [a 16-byte-aligned local](../docs/surveys/c-zlib-migration.md#what-if-the-callee-needs-stack-alignment)

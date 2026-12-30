@@ -6,9 +6,29 @@ export import self::source;
 import examples::c::object::gcc;
 import examples::c::object::clang;
 import examples::c::loaded;
-import bench::programs::find_in_lanes::find_in_lanes;
+import std::tactic::ground;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::View::{ View };
+
+namespace C::Object {
+    theorem Prefix::safe(
+        { own: Rights }, { v: View }, { p: Linear }, { q: Query },
+        g: Prefix(own, v, p, q),
+    ): First::Safe(q.xs, q.n, q.c) {
+        match g.enough {
+            Inl(covers_all) => Inl(le_trans(covers_all, g.fits)),
+            Inr(early_witness) => {
+                have ⟨j, is_inside, _, got_needle⟩ := early_witness;
+                Inr(⟨j, is_inside, got_needle⟩)
+            },
+        }
+    }
+
+    theorem Query::same(q: Query, { i, j: u64 }, a: q.Answer(i), b: q.Answer(j)): i = j {
+        have same := Imported::find_byte.unique((q.xs, q.n, q.c, ()), a, b);
+        by ground(same)
+    }
+}
 
 namespace C::Object::Fast {
     inductive Plan {
@@ -24,16 +44,9 @@ namespace C::Object::Fast {
         }
     }
 
-    fn Requirement(scans: Bool, src: Contract::Input) → Sort {
+    fn expected(scans: Bool, q: Query, i: u64) → u64 {
         match scans {
-            true => Contract::First(src),
-            false => WrongExit::Length(src),
-        }
-    }
-
-    fn expected(scans: Bool, q: Query, fits: q.Fits()) → u64 {
-        match scans {
-            true => find_in_lanes(q.xs, q.n, q.c, fits),
+            true => i,
             false => q.n,
         }
     }
@@ -55,17 +68,20 @@ namespace C::Object::Fast {
             }
         }
 
-        fn answer(q: Query, fits: q.Fits()) → u64 { expected(p.searches(), q, fits) }
+        fn answer(q: Query, i: u64) → u64 { expected(p.searches(), q, i) }
 
-        fn Source(src: Contract::Input) → Sort { Requirement(p.searches(), src) }
+        fn Source(src: Contract::Input) → Sort { Edit::Source(p.searches(), src) }
 
-        theorem allows(src: Contract::Input, claim: p.Source(src), q: Query, fits: q.Fits()):
-            src.Only(Imported::find_byte.sig, (), (q.xs, q.n, q.c, ()), p.answer(q, fits))
-        {
+        theorem allows(
+            src: Contract::Input,
+            claim: p.Source(src),
+            q: Query, i: u64,
+            ran: q.Answer(i),
+        ): src.Only(Imported::find_byte.sig, (), (q.xs, q.n, q.c, ()), p.answer(q, i)) {
             match p {
-                copy => claim(q.xs, q.n, q.c, fits),
-                small(_) => claim(q.xs, q.n, q.c, fits).left,
-                fast(_) => claim(q.xs, q.n, q.c, fits).left,
+                copy => claim(q.xs, q.n, q.c, Ok(i), ran),
+                small(_) => claim(q.xs, q.n, q.c, Ok(i), ran),
+                fast(_) => claim(q.xs, q.n, q.c, Ok(i), ran),
             }
         }
     }
@@ -73,7 +89,7 @@ namespace C::Object::Fast {
     theorem smaller(
         { own: Rights }, b: Build, t: Target, v: View, xs: List<Byte>,
         pg: Program(own, v.rip, b.lines(t)),
-        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        g: Prefix(own, v, t.pointer(v), t.query(v, xs)),
     ): Eventually(own, Searched(t, v, t.query(v, xs)), v) {
         let q := t.query(v, xs);
         have proof: Eventually(own, Done(v, q), v) := match b {
@@ -90,23 +106,25 @@ namespace C::Object::Fast {
     }
 
     theorem searched(
-        { own: Rights }, t: Target, v: View, q: Query, fits: q.Fits(),
+        { own: Rights }, t: Target, v: View, q: Query, i: u64,
+        result: q.Answer(i),
         ran: Eventually(own, Searched(t, v, q), v),
-    ): Eventually(own, Returns(t, v, find_in_lanes(q.xs, q.n, q.c, fits)), v) {
-        let post := Returns(t, v, find_in_lanes(q.xs, q.n, q.c, fits));
-        Eventually::weaken(own := own, P := Searched(t, v, q), Q := post, v := v, ran,
-            λ w h => Returns::mk(h.frame, q.matches(w.gpr.rax, fits, h.answer)))
+    ): Eventually(own, Returns(t, v, i), v) {
+        Eventually::weaken(own := own, P := Searched(t, v, q), Q := Returns(t, v, i), v := v, ran,
+            λ w h => Returns::mk(h.frame, q.same(h.answer, result)))
     }
 
     theorem run(
         { own: Rights }, p: Plan, t: Target, v: View, xs: List<Byte>,
         pg: Program(own, v.rip, p.lines(t)),
-        g: Given(own, v, t.pointer(v), t.query(v, xs)),
-    ): Eventually(own, Returns(t, v, p.answer(t.query(v, xs), g.fits)), v) {
+        g: Prefix(own, v, t.pointer(v), t.query(v, xs)),
+        i: u64,
+        result: t.query(v, xs).Answer(i),
+    ): Eventually(own, Returns(t, v, p.answer(t.query(v, xs), i)), v) {
         let q := t.query(v, xs);
         match p {
-            small(b) => searched(t, v, q, g.fits, smaller(b, t, v, xs, pg, g)),
-            fast(l) => searched(t, v, q, g.fits, works(l, t, v, xs, pg, g)),
+            small(b) => searched(t, v, q, i, result, smaller(b, t, v, xs, pg, g)),
+            fast(l) => searched(t, v, q, i, result, works(l, t, v, xs, pg, g)),
             copy => Eventually::weaken(own := own, P := Copied(t, v, q.n), Q := Returns(t, v, q.n), v := v,
                 copies(t, v, xs, pg, g.call), λ w h => Returns::mk(h.frame, h.answer)),
         }

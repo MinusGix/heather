@@ -1,0 +1,78 @@
+// The array need only be available up to and including a match, or
+// up to the bound if nothing matches. The count passed in the length
+// register can be larger than the readable region.
+export import self::program;
+import examples::c::first::proof;
+import std::core::option;
+
+namespace C::Object {
+    struct Prefix(own: Rights, v: View, p: Linear, q: Query) {
+        call: Called(own, v),
+        count: ℕ,
+        fits: count <= q.xs.len(),
+        enough: q.n.to_nat() <= count ∨ ∃ j: u64, j < q.n ∧ j.to_nat() < count ∧ q.xs.get(j.to_nat()) = Some(q.c),
+        reads: own.Reads(Range::mk(p, count)),
+        contents: (i: ℕ) → i < count → q.xs.get(i) = Some(v.mem(p + bv(i, 64))),
+    }
+
+    struct History(q: Query, i: u64) {
+        reached: q.At(i),
+        earlier: First::Before(First::Match(q.xs, q.c), i),
+    }
+
+    theorem Query::begin(q: Query): History(q, 0) {
+        History::mk(q.initial, λ j low => false_elim(by omega))
+    }
+
+    namespace Prefix({ own: Rights }, { v: View }, { p: Linear }, { q: Query }, g: Prefix(own, v, p, q)) {
+        theorem within(i: ℕ, at: History(q, bv(i, 64)), inside: i < q.n.to_nat()): i < g.count {
+            match g.enough {
+                Inl(covers_all) => by omega,
+                Inr(early_witness) => {
+                    have ⟨j, _, before, equal⟩ := early_witness;
+                    have fit: bv(i, 64).to_nat() = i := Bits::small(i, q.n, by omega);
+                    have no: ¬(j < bv(i, 64)) := λ low => at.earlier(j, low, equal);
+                    by omega
+                },
+            }
+        }
+
+        theorem allowed(
+            i: ℕ,
+            at: History(q, bv(i, 64)), inside: i < q.n.to_nat(),
+        ): own.Reads(Range::mk(p + bv(i, 64), 1)) {
+            λ a h => g.reads(a, Range::byte(p, g.count, i, g.within(i, at, inside), a, h))
+        }
+
+        theorem byte(i: ℕ, at: History(q, bv(i, 64)), inside: i < q.n.to_nat()):
+            q.xs.get(bv(i, 64).to_nat()) = Some(v.mem.word(8, 1, p + bv(i, 64)))
+        {
+            have fit: bv(i, 64).to_nat() = i := Bits::small(i, q.n, by omega);
+            rw(fit, Bytewise::one_byte(v.mem, p + bv(i, 64)));
+            g.contents(i, g.within(i, at, inside))
+        }
+
+        theorem hit(
+            i: ℕ,
+            at: History(q, bv(i, 64)), inside: i < q.n.to_nat(), same: v.mem.word(8, 1, p + bv(i, 64)) = q.c,
+        ): q.Answer(bv(i, 64)) {
+            have here := g.byte(i, at, inside);
+            rw(same) in here;
+            have fit: bv(i, 64).to_nat() = i := Bits::small(i, q.n, by omega);
+            q.hit(bv(i, 64), at.reached, by omega, here)
+        }
+
+        theorem miss(
+            i: ℕ,
+            at: History(q, bv(i, 64)), inside: i < q.n.to_nat(), other: ¬(v.mem.word(8, 1, p + bv(i, 64)) = q.c),
+        ): History(q, bv(Succ(i), 64)) {
+            have fit: bv(i, 64).to_nat() = i := Bits::small(i, q.n, by omega);
+            have here := g.byte(i, at, inside);
+            have step := q.miss(bv(i, 64), at.reached, by omega, _, here, other);
+            have more := First::next(q.n, First::Match(q.xs, q.c), bv(i, 64), by omega, at.earlier,
+                λ hit => other(Option::some_inj(here.symm.trans(hit))));
+            rw(-Bits::count_up(i));
+            History::mk(step, more)
+        }
+    }
+}

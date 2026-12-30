@@ -158,6 +158,29 @@ the unfinished entries. The same wire files at `cd1ee0a88` also serve
 as inputs for the source part of a callback experiment. For larger
 machine proofs see [the arena results](../docs/surveys/c-source-survey.md#replay-measurements).
 
+## First match and the first invalid read
+
+A proof on the very same imported `find_byte` graph now finishes
+in both kernels. Use the [small reproduction](../examples/c/README.md#check-the-machine-code-for-each-version)
+with `import examples::c::first::wrong;` after `750278b28` and the
+addition of `First::Wrong::follows`. Both replays check 4,459 entries
+with no axioms or dependencies on unfinished entries.
+
+[The instruction proofs](../examples/c/first/tests.hthr) use separate
+rules for the operands. [The induction](../examples/c/first/rule.hthr)
+counts down to the bound and retains the fact that all earlier
+positions missed. [The classification](../examples/c/first/domain.hthr)
+supplies the first successful index or the first out-of-bounds read.
+[The transfer](../examples/c/first/statements.hthr) gives both
+executions of the original and the edited statement trees. The
+[changed return](../examples/c/first/wrong.hthr) has a separate
+transition proof.
+
+This separates the cost of proving a property of the imported loop
+from that of computing with the parser or comparing the loop to the
+vector library. The earlier benchmark still tests those dependencies.
+No checker, proof budget or imported instruction changed for this result.
+
 ## Done when
 
 Compare the conversion costs on the first unfinished goals. Determine how

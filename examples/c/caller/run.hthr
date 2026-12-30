@@ -58,8 +58,8 @@ namespace C::Object::Caller {
         Eventually::then(own := own, P := Visit(own, v, h, pc), Q := post, v := v, reached, λ z at => {
             let q := Target::sysv.query(z, h.data.xs);
             have ran: Eventually(own, Done(z, q), z) := match b {
-                gcc => Gcc::works(Target::sysv, find, z, h.data.xs, at.given, at.ready.entry),
-                clang => Clang::works(Target::sysv, find, z, h.data.xs, at.given, at.ready.entry),
+                gcc => Gcc::works(Target::sysv, find, z, h.data.xs, at.given.prefix(), at.ready.entry),
+                clang => Clang::works(Target::sysv, find, z, h.data.xs, at.given.prefix(), at.ready.entry),
             };
             Eventually::weaken(own := own, P := Done(z, q), Q := post, v := z, ran, at.original)
         })

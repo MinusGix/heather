@@ -28,6 +28,11 @@ int main(void) {
             }
         }
     }
-    printf("%u %u %u\n", calls, wrong_first, wrong_length);
+    // There is no minimum array size in the prototype. Both calls
+    // below stop before a missing byte could be accessed.
+    const uint8_t early[] = {65, 0, 255};
+    size_t empty = find_byte(NULL, 0, 65);
+    size_t short_input = find_byte(early, SIZE_MAX, 255);
+    printf("%u %u %u %zu %zu\n", calls, wrong_first, wrong_length, empty, short_input);
     return 0;
 }

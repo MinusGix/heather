@@ -25,9 +25,9 @@ import examples::c::loaded;
 import std::core::option;
 """
 TERMS = {
-    "old": "Contract::search(old, Refl())",
-    "new": "kept",
-    "wrong": "WrongExit::always(wrong, Refl())",
+    "old": "Edit::original(old, Refl())",
+    "new": "Edit::early(new, Refl())",
+    "wrong": "Edit::wrong(wrong, Refl())",
 }
 
 
@@ -135,8 +135,10 @@ def trial(folder, driver, abi, side, digest):
     total = 256 * sum(3**n for n in range(6))
     hits = 3 * sum(3**n - 2**n for n in range(6))
     expected = [total, hits, 0] if side == "wrong" else [total, 0, hits]
+    expected.extend([0, 2**64 - 1 if side == "wrong" else 2])
     require(list(map(int, observed)) == expected, (folder, observed, expected))
     return dict(calls=total, different_from_first=expected[1], different_from_length=expected[2],
+                empty=expected[3], early_with_max_length=expected[4],
                 executable_sha256=read.sha256(binary.read_bytes()), caller_sha256=read.sha256(main.read_bytes()))
 
 
@@ -155,10 +157,11 @@ def group(out, sources, build, opt, driver):
             facts["trial"] = trial(folder / side, driver, abi, side, facts["object_sha256"])
         facts["plan"] = plan(compiler, opt, side)
         cases[side] = facts
-    claims.extend([SPLIT, KEEP_SEARCH, *files, """    theorem changed_answers(q: Query, fits: q.Fits()):
-        ¬(new_case.plan.answer(q, fits) = wrong_case.plan.answer(q, fits)) ↔ Hit(q, fits)
+    claims.extend([SPLIT, KEEP_SEARCH, *files, """    theorem changed_answers(
+        q: Query, i: u64, at: First::At(q.n, First::Match(q.xs, q.c), i),
+    ): ¬(new_case.plan.answer(q, i) = wrong_case.plan.answer(q, i)) ↔ Hit(q)
     {
-        differs(new_case.plan, Refl(), q, fits)
+        differs(new_case.plan, Refl(), q, i, at)
     }
 }"""])
     counts = [facts["trial"]["different_from_first"] for facts in cases.values() if "trial" in facts]

@@ -15,7 +15,7 @@ namespace C::Object::Fast {
 
     theorem enter(
         { own: Rights }, l: Layout, t: Target, v: View, xs: List<Byte>,
-        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        g: Prefix(own, v, t.pointer(v), t.query(v, xs)),
     ): Program::Leads(own, v.rip, l.code(t), [l.load()], Started(l, t, v, v.rip, t.query(v, xs)), 0, v) {
         match l {
             clang => match t {
@@ -27,7 +27,7 @@ namespace C::Object::Fast {
                             Clang::zero(q, v.gpr.rax, end),
                         )))),
                         λ more => Inr(Before::mk(0, _, Refl(), Clang::positive(q.n, more),
-                            Layout::clang.at(Target::sysv, v, v.rip, Bits::cleared(v.gpr.rax)), g.call.up, q.initial)),
+                            Layout::clang.at(Target::sysv, v, v.rip, Bits::cleared(v.gpr.rax)), g.call.up, q.begin)),
                     )
                 },
                 windows => {
@@ -38,7 +38,7 @@ namespace C::Object::Fast {
                             Clang::zero(q, v.gpr.rax, end),
                         )))),
                         λ more => Inr(Before::mk(0, _, Refl(), Clang::positive(q.n, more),
-                            Layout::clang.at(Target::windows, v, v.rip, Bits::cleared(v.gpr.rax)), g.call.up, q.initial)),
+                            Layout::clang.at(Target::windows, v, v.rip, Bits::cleared(v.gpr.rax)), g.call.up, q.begin)),
                     )
                 },
             },
@@ -48,7 +48,7 @@ namespace C::Object::Fast {
                         let q := Target::sysv.query(v, xs);
                         λ us => (
                             λ more => Inr(Before::mk(0, _, Refl(), Clang::positive(q.n, Compare::negated(_, true, more)),
-                                Layout::gcc(false).at(Target::sysv, v, v.rip, Bits::cleared(v.gpr.rcx)), g.call.up, q.initial)),
+                                Layout::gcc(false).at(Target::sysv, v, v.rip, Bits::cleared(v.gpr.rcx)), g.call.up, q.begin)),
                             λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Inl(Searched::mk(
                                 Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl(), Refl()),
                                 empty(q, Compare::negated(_, false, end)),
@@ -63,7 +63,7 @@ namespace C::Object::Fast {
                                 empty(q, end),
                             )))),
                             λ more => Inr(Before::mk(0, _, Refl(), Clang::positive(q.n, more),
-                                Layout::gcc(true).at(Target::sysv, v, v.rip, Bits::cleared(v.gpr.rcx)), g.call.up, q.initial)),
+                                Layout::gcc(true).at(Target::sysv, v, v.rip, Bits::cleared(v.gpr.rcx)), g.call.up, q.begin)),
                         )
                     },
                 },
@@ -72,7 +72,7 @@ namespace C::Object::Fast {
                         let q := Target::windows.query(v, xs);
                         λ us => (
                             λ more => Inr(Before::mk(0, _, Refl(), Clang::positive(q.n, Compare::negated(_, true, more)),
-                                Layout::gcc(false).at(Target::windows, v, v.rip, Bits::cleared(v.gpr.r9)), g.call.up, q.initial)),
+                                Layout::gcc(false).at(Target::windows, v, v.rip, Bits::cleared(v.gpr.r9)), g.call.up, q.begin)),
                             λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Inl(Searched::mk(
                                 Frame::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl(), Refl()),
                                 empty(q, Compare::negated(_, false, end)),
@@ -87,7 +87,7 @@ namespace C::Object::Fast {
                                 empty(q, end),
                             )))),
                             λ more => Inr(Before::mk(0, _, Refl(), Clang::positive(q.n, more),
-                                Layout::gcc(true).at(Target::windows, v, v.rip, Bits::cleared(v.gpr.r9)), g.call.up, q.initial)),
+                                Layout::gcc(true).at(Target::windows, v, v.rip, Bits::cleared(v.gpr.r9)), g.call.up, q.begin)),
                         )
                     },
                 },

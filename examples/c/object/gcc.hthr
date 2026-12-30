@@ -1,6 +1,8 @@
 // GCC tests the length at byte 2. Each pass through the back edge
 // executes one iteration of the imported while loop.
 import self::call;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
 import std::core::bool::{ impossible_ft };
 
 namespace C::Object::Gcc {
@@ -17,11 +19,11 @@ namespace C::Object::Gcc {
         { own: Rights }, { base: Linear }, t: Target,
         program: Program(own, base, code(t)),
         v: View, xs: List<Byte>,
-        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        g: Prefix(own, v, t.pointer(v), t.query(v, xs)),
         k, i: ℕ, f: Flags,
         up: f.df = false,
         left: i + k = t.query(v, xs).n.to_nat(),
-        at: t.query(v, xs).At(bv(i, 64)),
+        at: History(t.query(v, xs), bv(i, 64)),
     ): Eventually(own, Eventually::Around(LoopAt(v, base, t.query(v, xs), 2, false), Done(v, t.query(v, xs)), k),
         head(v, base, 2, bv(i, 64), f))
     {
@@ -35,11 +37,11 @@ namespace C::Object::Gcc {
                 let again := Eventually::Around(LoopAt(v, base, q, 2, false), Done(v, q), k);
                 Program::run(own := own, base := base, lines := code(Target::sysv), program, [2], again, 2, head(v, base, 2, x, f), Refl(), λ us => (
                     λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
-                        Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), q.last(x, at, Compare::equal(x, q.n, end)))
+                        Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), q.last(x, at.reached, Compare::equal(x, q.n, end)))
                     ))),
                     λ more => {
                         have inside := next_byte(i, k, q.n, left, more);
-                        (Rights::reading(here, 1, λ a h => g.reads(a, Range::byte(p, q.n.to_nat(), i, inside, a, h))), (
+                        (Rights::reading(here, 1, g.allowed(i, at, inside)), (
                             λ found => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
                                 Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), g.hit(i, at, inside, Compare::equal(byte, q.c, found)))
                             ))),
@@ -59,11 +61,11 @@ namespace C::Object::Gcc {
                 let again := Eventually::Around(LoopAt(v, base, q, 2, false), Done(v, q), k);
                 Program::run(own := own, base := base, lines := code(Target::windows), program, [2], again, 2, head(v, base, 2, x, f), Refl(), λ us => (
                     λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
-                        Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), q.last(x, at, Compare::equal(x, q.n, end)))
+                        Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), q.last(x, at.reached, Compare::equal(x, q.n, end)))
                     ))),
                     λ more => {
                         have inside := next_byte(i, k, q.n, left, more);
-                        (Rights::reading(here, 1, λ a h => g.reads(a, Range::byte(p, q.n.to_nat(), i, inside, a, h))), (
+                        (Rights::reading(here, 1, g.allowed(i, at, inside)), (
                             λ found => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
                                 Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), g.hit(i, at, inside, Compare::equal(byte, q.c, found)))
                             ))),
@@ -94,13 +96,13 @@ namespace C::Object::Gcc {
                 let q := Target::sysv.query(v, xs);
                 Program::run(own := own, base := base, lines := code(Target::sysv), program, [2],
                     LoopAt(v, base, q, 2, false, q.n.to_nat()), 0, v, place,
-                    λ us => LoopAt::mk(0, _, Refl(), λ no => impossible_ft(no), head_at(v, base, 2, Bits::cleared(v.gpr.rax)), up, q.initial))
+                    λ us => LoopAt::mk(0, _, Refl(), λ no => impossible_ft(no), head_at(v, base, 2, Bits::cleared(v.gpr.rax)), up, q.begin))
             },
             windows => {
                 let q := Target::windows.query(v, xs);
                 Program::run(own := own, base := base, lines := code(Target::windows), program, [2],
                     LoopAt(v, base, q, 2, false, q.n.to_nat()), 0, v, place,
-                    λ us => LoopAt::mk(0, _, Refl(), λ no => impossible_ft(no), head_at(v, base, 2, Bits::cleared(v.gpr.rax)), up, q.initial))
+                    λ us => LoopAt::mk(0, _, Refl(), λ no => impossible_ft(no), head_at(v, base, 2, Bits::cleared(v.gpr.rax)), up, q.begin))
             },
         }
     }
@@ -109,7 +111,7 @@ namespace C::Object::Gcc {
         { own: Rights }, { base: Linear }, t: Target,
         program: Program(own, base, code(t)),
         v: View, xs: List<Byte>,
-        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        g: Prefix(own, v, t.pointer(v), t.query(v, xs)),
         entry: v.rip = base,
     ): Eventually(own, Done(v, t.query(v, xs)), v) {
         let q := t.query(v, xs);

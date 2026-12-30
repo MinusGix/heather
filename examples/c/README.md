@@ -344,9 +344,36 @@ connects a return in the x86 model to the unique result of those
 parsed statements on a readable prefix. [`Case::on_machine`](edits/machine.hthr)
 states the loading and execution requirements. The `for_…` theorems
 pair an edited definition with **the other compiler's original object**
-on the same ABI. The wrong edit has its own proof that it always
-returns the length. [`differs`](edits/difference.hthr) says precisely
-when this loses the original guarantee.
+on the same ABI. On every input where the search can legally finish
+the wrong edit returns the length. [`differs`](edits/difference.hthr)
+says precisely when this loses the original guarantee.
+
+Look at the [read requirement](object/prefix.hthr). The caller
+can supply all `n` bytes, or just enough to reach a match. The
+harness tests `NULL` with zero length and `{65, 0, 255}` with needle
+255 and length `SIZE_MAX`. Neither case reads beyond the available
+bytes in the source. The second one distinguishes the two answers
+with only three bytes. The proof also covers source inputs which
+would attempt a missing read. No behavior of the compiled code is
+required on those inputs.
+
+To see the [typed proof of all outcomes](first/domain.hthr)
+without a C compiler, replay it in both kernels. The import below
+includes [the graph for the changed return](first/wrong.hthr) and
+the proofs about both original and edited statements.
+
+```sh
+printf 'import examples::c::first::wrong;\n' > target/search-outcomes.hthr
+target/release/heather check --root . --cache target/k1-cache \
+  --wire-out target/search-outcomes.k1 target/search-outcomes.hthr
+target/release/heather replay --arena --json target/search-outcomes.k1
+target/release/heather replay --json target/search-outcomes.k1
+```
+
+Each replay checked 4,459 entries with zero axioms, unfinished
+or dependent entries. This starts at the typed programs. The
+larger `edits.py` experiment checks the connection to the expanded
+C and executable instructions with the arena kernel.
 
 `--controls` also tries a different source, object, predicted layout
 and ABI, one at a time. Each has to fail in the intended declaration.

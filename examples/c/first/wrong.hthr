@@ -92,5 +92,31 @@ namespace C::First {
                 Inr(bad) => Inr(bad),
             }
         }
+
+        // Over the entire input space, only a successful result can
+        // change. In particular the change cannot remove a source fault.
+        theorem follows(
+            xs: List<u8>, n: u64, c: u8, out: Result<u64, Fault>,
+            ran: Imported::find_byte.Ends(args(xs, n, c), out),
+        ): Imported::wrong_exit.Ends(args(xs, n, c), change(n, out)) {
+            let f := Imported::find_byte;
+            match original(xs, n, c).classify {
+                Inl(good) => {
+                    have ⟨i, _, _, result⟩ := good.right;
+                    rw(f.unique(args(xs, n, c), ran, result));
+                    match exact(xs, n, c) {
+                        Inl(y) => y.right,
+                        Inr(no) => false_elim(no.left(good.left)),
+                    }
+                },
+                Inr(bad) => {
+                    rw(f.unique(args(xs, n, c), ran, bad.right));
+                    match exact(xs, n, c) {
+                        Inl(yes) => false_elim(bad.left(yes.left)),
+                        Inr(h) => h.right,
+                    }
+                },
+            }
+        }
     }
 }
