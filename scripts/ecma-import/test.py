@@ -5075,6 +5075,11 @@ class Check(unittest.TestCase):
         good = self.check(path.name)
         self.assertEqual(good.returncode, 0, good.stdout)
         for before, after in (("Q3, WholeDigit(0)", "Q3, WholeDigit(10)"),
+                              ("Q3, WholeDigit(0)", "Q3, WholeDigit(1)"),
+                              ("WholeDigit(c - 48)", "WholeDigit(c - 49)"),
+                              ("FractionDigit(c - 48)", "FractionDigit(c - 47)"),
+                              ("ExponentDigit(c - 48)", "ExponentDigit(c - 49)"),
+                              ("seen: c == 45", "seen: c == 44"),
                               ("Q8, Radix(2)", "Q8, Radix(8)"),
                               ("Q1, Minus", "Q3, Minus"),
                               ("c, 49, 57, 48, 10", "c, 49, 58, 48, 10")):

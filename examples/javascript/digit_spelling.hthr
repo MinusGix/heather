@@ -1,0 +1,72 @@
+// With no spare code units, each transition has to contribute either
+// the initial '-' or a decimal digit to the parsed magnitude.
+import self::integer_length;
+
+namespace NumericText {
+    fn printed(p: Prefix) → List<ℕ> {
+        (if p.negative { [45] } else { [] }) ++ p.digits.map(λ d => 48 + d).rev()
+    }
+
+    fn Fresh(q: Phase, p: Prefix) → Sort {
+        (q = Q0 → p = start) ∧ p.radix = 10
+    }
+
+    priv theorem advanced(q: Phase, p: Prefix, seen: Started(q), ten: p.radix = 10): Fresh(q, p) {
+        ⟨λ eq => { rw(eq) in seen; false_elim(seen) }, ten⟩
+    }
+
+    priv theorem append_code(
+        p: Prefix, c, d: ℕ,
+        ten: p.radix = 10,
+        fits: digits_in(p.radix, [d, ..p.digits]) = true,
+        code: DigitAt(c, d),
+    ): printed(update(p, WholeDigit(d))) = printed(p) ++ [c] {
+        have ok: Nat::le_bool(Succ(d), p.radix) = true ∧ digits_in(p.radix, p.digits) = true :=
+            Bool::and_true_iff.mp(fits);
+        have small: d < p.radix := le_of_leb(ok.left);
+        have eq: c = 48 + d := match code {
+            Inl(good) => good.right,
+            Inr(bad) => {
+                have large := bad.left;
+                false_elim(by omega)
+            },
+        };
+        rw(eq, printed, update, map_cons, List::rev, append_assoc);
+        Refl()
+    }
+
+    theorem productive(
+        q, r: Phase, p: Prefix, c: ℕ, a: Action,
+        initial: Fresh(q, p),
+        valid: Legal(r, update(p, a)),
+        code: Written(q, r, c, a),
+        full: cost(update(p, a)) = Succ(cost(p)),
+    ): Fresh(r, update(p, a)) ∧ printed(update(p, a)) = printed(p) ++ [c] {
+        match a {
+            Minus => {
+                have mark: q = Q0 ∧ Started(r) ∧ c = 45 := code;
+                have begin := initial.left(mark.left);
+                have sign := mark.right.right;
+                rw(begin, sign);
+                ⟨advanced(_, _, mark.right.left, Refl()), Refl()⟩
+            },
+            Radix(_) => {
+                let k := if p.negative { 1 } else { 0 };
+                have impossible: k = Succ(p.digits.len() + k) := full;
+                false_elim(by omega)
+            },
+            WholeDigit(d) => {
+                have mark: Started(r) ∧ DigitAt(c, d) := code;
+                ⟨advanced(_, _, mark.left, initial.right), append_code(p, c, d, initial.right, valid.digits, mark.right)⟩
+            },
+            FractionDigit(d) => {
+                have mark: Started(r) ∧ DigitAt(c, d) := code;
+                ⟨advanced(_, _, mark.left, initial.right), append_code(p, c, d, initial.right, valid.digits, mark.right)⟩
+            },
+            _ => {
+                have impossible: cost(p) = Succ(cost(p)) := full;
+                false_elim(by omega)
+            },
+        }
+    }
+}

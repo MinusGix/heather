@@ -178,12 +178,71 @@ namespace NumericText {
         leb_true(by omega)
     }
 
-    struct Arc(q: Phase) {
+    // A bound alone cannot distinguish two digits of the same radix.
+    // Check the payload against the code unit consumed on this edge.
+    fn DigitAt(c, d: ℕ) → Sort {
+        (d < 10 ∧ c = 48 + d) ∨ (10 <= d ∧ d < 16 ∧ (c = 55 + d ∨ c = 87 + d))
+    }
+
+    fn Alphabet(lo, hi, offset: ℕ) → Sort {
+        (offset = 48 ∧ 48 <= lo ∧ hi <= 57)
+            ∨ ((offset = 55 ∨ offset = 87) ∧ offset + 10 <= lo ∧ hi <= offset + 15)
+    }
+
+    theorem marked_digit(
+        c, lo, hi, offset: ℕ,
+        test: lo <= c ∧ c <= hi,
+        region: Alphabet(lo, hi, offset),
+    ): DigitAt(c, c - offset) {
+        have a := test.left;
+        have b := test.right;
+        match region {
+            Inl(dec) => {
+                have low := dec.right.left;
+                have high := dec.right.right;
+                rw(dec.left);
+                Inl(⟨by omega, by omega⟩)
+            },
+            Inr(hex) => {
+                have low := hex.right.left;
+                have high := hex.right.right;
+                have code: c = offset + (c - offset) := by omega;
+                have letter: c = 55 + (c - offset) ∨ c = 87 + (c - offset) := match hex.left {
+                    Inl(eq) => Inl({ rw(-eq); code }),
+                    Inr(eq) => Inr({ rw(-eq); code }),
+                };
+                Inr(⟨by omega, by omega, letter⟩)
+            },
+        }
+    }
+
+    theorem one_digit(c, k, d: ℕ, seen: c = k, alphabet: DigitAt(k, d)): DigitAt(c, d) { rw(seen); alphabet }
+
+    fn Started(q: Phase) → Sort {
+        match q {
+            Q0 => Empty,
+            _ => Unit,
+        }
+    }
+
+    fn Written(q, next: Phase, c: ℕ, a: Action) → Sort {
+        match a {
+            Minus => q = Q0 ∧ Started(next) ∧ c = 45,
+            WholeDigit(d) => Started(next) ∧ DigitAt(c, d),
+            FractionDigit(d) => Started(next) ∧ DigitAt(c, d),
+            ExponentDigit(d) => DigitAt(c, d),
+            ExponentMinus => c = 45,
+            _ => Unit,
+        }
+    }
+
+    struct Arc(q: Phase, c: ℕ) {
         next: Phase,
         action: Action,
         preserves: (! live(next) || live(q) && integral(action)) = true,
         compatible: follows(q, next, action) = true,
         fits: digit_fits(q, action) = true,
+        written: Written(q, next, c, action),
     }
 
     fn white(c: ℕ) → Bool {
@@ -251,239 +310,239 @@ namespace NumericText {
 
     // Every terminal is a BMP scalar. Neither an unpaired surrogate
     // nor a pair denoting a supplementary code point can match.
-    fn step(q: Phase, c: ℕ) → Option<Arc(q)> {
+    fn step(q: Phase, c: ℕ) → Option<Arc(q, c)> {
         if 55296 <= c && c <= 57343 {
             return None;
         }
         match q {
             Q0 => {
                 if c == 43 {
-                    return Some(Arc::mk(Q1, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q1, Skip, Refl(), Refl(), Refl(), Triv));
                 }
-                if c == 45 {
-                    return Some(Arc::mk(Q1, Minus, Refl(), Refl(), Refl()));
+                if seen: c == 45 {
+                    return Some(Arc::mk(Q1, Minus, Refl(), Refl(), Refl(), ⟨Refl(), Triv, seen⟩));
                 }
                 if c == 46 {
-                    return Some(Arc::mk(Q2, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q2, Skip, Refl(), Refl(), Refl(), Triv));
                 }
-                if c == 48 {
-                    return Some(Arc::mk(Q3, WholeDigit(0), Refl(), Refl(), Refl()));
+                if seen: c == 48 {
+                    return Some(Arc::mk(Q3, WholeDigit(0), Refl(), Refl(), Refl(), ⟨Triv, one_digit(c, 48, 0, seen, by decide)⟩));
                 }
                 if digit: 49 <= c && c <= 57 {
-                    return Some(Arc::mk(Q4, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 49, 57, 48, 10, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q4, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 49, 57, 48, 10, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 49, 57, 48, digit, by decide)⟩));
                 }
                 if c == 73 {
-                    return Some(Arc::mk(Q5, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q5, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 if white(c) {
-                    return Some(Arc::mk(Q0, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q0, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q1 => {
                 if c == 46 {
-                    return Some(Arc::mk(Q2, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q2, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 if digit: 48 <= c && c <= 57 {
-                    return Some(Arc::mk(Q4, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q4, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 48, 57, 48, digit, by decide)⟩));
                 }
                 if c == 73 {
-                    return Some(Arc::mk(Q5, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q5, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q2 => {
                 if digit: 48 <= c && c <= 57 {
-                    return Some(Arc::mk(Q6, FractionDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q6, FractionDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 48, 57, 48, digit, by decide)⟩));
                 }
                 None
             },
             Q3 => {
                 if c == 46 {
-                    return Some(Arc::mk(Q6, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q6, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 if digit: 48 <= c && c <= 57 {
-                    return Some(Arc::mk(Q4, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q4, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 48, 57, 48, digit, by decide)⟩));
                 }
                 if c == 66 || c == 98 {
-                    return Some(Arc::mk(Q8, Radix(2), Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q8, Radix(2), Refl(), Refl(), Refl(), Triv));
                 }
                 if c == 69 || c == 101 {
-                    return Some(Arc::mk(Q9, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q9, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 if c == 79 || c == 111 {
-                    return Some(Arc::mk(Q10, Radix(8), Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q10, Radix(8), Refl(), Refl(), Refl(), Triv));
                 }
                 if c == 88 || c == 120 {
-                    return Some(Arc::mk(Q11, Radix(16), Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q11, Radix(16), Refl(), Refl(), Refl(), Triv));
                 }
                 if white(c) {
-                    return Some(Arc::mk(Q7, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q7, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q4 => {
                 if c == 46 {
-                    return Some(Arc::mk(Q6, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q6, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 if digit: 48 <= c && c <= 57 {
-                    return Some(Arc::mk(Q4, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q4, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 48, 57, 48, digit, by decide)⟩));
                 }
                 if c == 69 || c == 101 {
-                    return Some(Arc::mk(Q9, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q9, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 if white(c) {
-                    return Some(Arc::mk(Q7, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q7, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q5 => {
                 if c == 110 {
-                    return Some(Arc::mk(Q12, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q12, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q6 => {
                 if digit: 48 <= c && c <= 57 {
-                    return Some(Arc::mk(Q6, FractionDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q6, FractionDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 48, 57, 48, digit, by decide)⟩));
                 }
                 if c == 69 || c == 101 {
-                    return Some(Arc::mk(Q9, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q9, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 if white(c) {
-                    return Some(Arc::mk(Q13, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q13, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q7 => {
                 if white(c) {
-                    return Some(Arc::mk(Q7, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q7, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q8 => {
                 if digit: 48 <= c && c <= 49 {
-                    return Some(Arc::mk(Q14, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 49, 48, 2, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q14, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 49, 48, 2, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 48, 49, 48, digit, by decide)⟩));
                 }
                 None
             },
             Q9 => {
                 if c == 43 {
-                    return Some(Arc::mk(Q15, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q15, Skip, Refl(), Refl(), Refl(), Triv));
                 }
-                if c == 45 {
-                    return Some(Arc::mk(Q15, ExponentMinus, Refl(), Refl(), Refl()));
+                if seen: c == 45 {
+                    return Some(Arc::mk(Q15, ExponentMinus, Refl(), Refl(), Refl(), seen));
                 }
                 if digit: 48 <= c && c <= 57 {
-                    return Some(Arc::mk(Q16, ExponentDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q16, ExponentDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl()), marked_digit(c, 48, 57, 48, digit, by decide)));
                 }
                 None
             },
             Q10 => {
                 if digit: 48 <= c && c <= 55 {
-                    return Some(Arc::mk(Q17, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 55, 48, 8, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q17, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 55, 48, 8, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 48, 55, 48, digit, by decide)⟩));
                 }
                 None
             },
             Q11 => {
                 if digit: 48 <= c && c <= 57 {
-                    return Some(Arc::mk(Q18, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 16, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q18, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 16, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 48, 57, 48, digit, by decide)⟩));
                 }
                 if digit: 65 <= c && c <= 70 {
-                    return Some(Arc::mk(Q18, WholeDigit(c - 55), Refl(), Refl(), interval_digit(c, 65, 70, 55, 16, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q18, WholeDigit(c - 55), Refl(), Refl(), interval_digit(c, 65, 70, 55, 16, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 65, 70, 55, digit, by decide)⟩));
                 }
                 if digit: 97 <= c && c <= 102 {
-                    return Some(Arc::mk(Q18, WholeDigit(c - 87), Refl(), Refl(), interval_digit(c, 97, 102, 87, 16, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q18, WholeDigit(c - 87), Refl(), Refl(), interval_digit(c, 97, 102, 87, 16, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 97, 102, 87, digit, by decide)⟩));
                 }
                 None
             },
             Q12 => {
                 if c == 102 {
-                    return Some(Arc::mk(Q19, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q19, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q13 => {
                 if white(c) {
-                    return Some(Arc::mk(Q13, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q13, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q14 => {
                 if digit: 48 <= c && c <= 49 {
-                    return Some(Arc::mk(Q14, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 49, 48, 2, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q14, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 49, 48, 2, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 48, 49, 48, digit, by decide)⟩));
                 }
                 if white(c) {
-                    return Some(Arc::mk(Q7, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q7, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q15 => {
                 if digit: 48 <= c && c <= 57 {
-                    return Some(Arc::mk(Q16, ExponentDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q16, ExponentDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl()), marked_digit(c, 48, 57, 48, digit, by decide)));
                 }
                 None
             },
             Q16 => {
                 if digit: 48 <= c && c <= 57 {
-                    return Some(Arc::mk(Q16, ExponentDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q16, ExponentDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 10, digit, Refl(), Refl()), marked_digit(c, 48, 57, 48, digit, by decide)));
                 }
                 if white(c) {
-                    return Some(Arc::mk(Q13, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q13, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q17 => {
                 if digit: 48 <= c && c <= 55 {
-                    return Some(Arc::mk(Q17, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 55, 48, 8, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q17, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 55, 48, 8, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 48, 55, 48, digit, by decide)⟩));
                 }
                 if white(c) {
-                    return Some(Arc::mk(Q7, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q7, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q18 => {
                 if digit: 48 <= c && c <= 57 {
-                    return Some(Arc::mk(Q18, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 16, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q18, WholeDigit(c - 48), Refl(), Refl(), interval_digit(c, 48, 57, 48, 16, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 48, 57, 48, digit, by decide)⟩));
                 }
                 if digit: 65 <= c && c <= 70 {
-                    return Some(Arc::mk(Q18, WholeDigit(c - 55), Refl(), Refl(), interval_digit(c, 65, 70, 55, 16, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q18, WholeDigit(c - 55), Refl(), Refl(), interval_digit(c, 65, 70, 55, 16, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 65, 70, 55, digit, by decide)⟩));
                 }
                 if digit: 97 <= c && c <= 102 {
-                    return Some(Arc::mk(Q18, WholeDigit(c - 87), Refl(), Refl(), interval_digit(c, 97, 102, 87, 16, digit, Refl(), Refl())));
+                    return Some(Arc::mk(Q18, WholeDigit(c - 87), Refl(), Refl(), interval_digit(c, 97, 102, 87, 16, digit, Refl(), Refl()), ⟨Triv, marked_digit(c, 97, 102, 87, digit, by decide)⟩));
                 }
                 if white(c) {
-                    return Some(Arc::mk(Q7, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q7, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q19 => {
                 if c == 105 {
-                    return Some(Arc::mk(Q20, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q20, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q20 => {
                 if c == 110 {
-                    return Some(Arc::mk(Q21, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q21, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q21 => {
                 if c == 105 {
-                    return Some(Arc::mk(Q22, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q22, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q22 => {
                 if c == 116 {
-                    return Some(Arc::mk(Q23, Skip, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q23, Skip, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },
             Q23 => {
                 if c == 121 {
-                    return Some(Arc::mk(Q13, Infinite, Refl(), Refl(), Refl()));
+                    return Some(Arc::mk(Q13, Infinite, Refl(), Refl(), Refl(), Triv));
                 }
                 None
             },

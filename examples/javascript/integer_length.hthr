@@ -9,7 +9,7 @@ namespace NumericText {
         p.digits.len() + if p.negative { 1 } else { 0 }
     }
 
-    priv theorem weighs(p: Prefix, a: Action): cost(update(p, a)) <= Succ(cost(p)) {
+    theorem weighs(p: Prefix, a: Action): cost(update(p, a)) <= Succ(cost(p)) {
         match a {
             Minus => {
                 let k := if p.negative { 1 } else { 0 };
@@ -24,14 +24,14 @@ namespace NumericText {
         }
     }
 
-    priv fn within(r: Option<Phase × Prefix>, n: ℕ) → Sort {
+    fn within(r: Option<Phase × Prefix>, n: ℕ) → Sort {
         match r {
             None => Unit,
             Some((_, p)) => cost(p) <= n,
         }
     }
 
-    priv theorem count(xs: List<CodeUnit>): (q: Phase, p: Prefix) → within(scan(xs, q, p), xs.len() + cost(p)) {
+    theorem count(xs: List<CodeUnit>): (q: Phase, p: Prefix) → within(scan(xs, q, p), xs.len() + cost(p)) {
         match xs {
             [] => λ q p => le_refl(cost(p)),
             [c, ..rest] with (ih) => λ q p => {
@@ -113,7 +113,7 @@ namespace NumericText {
         lt_of_lt_of_le(low, le_trans(base, hi))
     }
 
-    priv theorem decimal_bound: 10 ^ 9 <= 2 ^ 30 {
+    theorem decimal_bound: 10 ^ 9 <= 2 ^ 30 {
         have bound := DecimalWindow::raise(10 ^ 3, 2 ^ 10, 3, by decide);
         rw(-pow_mul, -pow_mul) in bound;
         bound

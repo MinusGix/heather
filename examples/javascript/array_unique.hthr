@@ -1,0 +1,25 @@
+// The two independent minima single out the actual UTF-16 string.
+import self::array_shortest;
+import self::integer_spelling;
+
+namespace ArrayTrial {
+    theorem unique(s: JSString, p: NumericText::Policy):
+        (Distinguishes(s, p)
+            ∧ s.value.len() <= input.value.len()
+            ∧ (∃ z: ℤ, s.to_bigint() = Some(z) ∧ z.nat_abs() <= target.nat_abs()))
+            ↔ s = input
+    {
+        ⟨
+            λ both => {
+                have ⟨z, hit, close⟩ := both.right.right;
+                have same := closest(s, p, z, hit, close).mp(both.left);
+                rw(same) in hit;
+                have low: 10 ^ 9 <= Succ(index) := le_succ_r(_, _, le_trans(NumericText::decimal_bound, floor));
+                have tiny: input.value.len() <= 9 + 2 := { rw(length); le_refl(_) };
+                NumericText::unique_negative(s, input, index, 9, hit, bigint,
+                    low, le_trans(both.right.left, tiny), tiny)
+            },
+            λ eq => { rw(eq); ⟨twelve(p), le_refl(_), ⟨target, bigint, le_refl(_)⟩⟩ },
+        ⟩
+    }
+}

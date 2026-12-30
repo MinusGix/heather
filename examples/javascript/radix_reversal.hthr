@@ -27,14 +27,21 @@ namespace NumericText {
         low: 0 < d, high: d < 10,
     ): scan([c, ..tail], Q0, p) = scan(tail, Q4, update(p, WholeDigit(d))) {
         have a := different(43, c.value, by omega);
-        have b := different(45, c.value, by omega);
         have e := different(46, c.value, by omega);
-        have z := different(48, c.value, by omega);
         have ok: 49 <= c.value ∧ c.value <= 57 := ⟨by omega, by omega⟩;
         have sub: c.value - 48 = d := by omega;
         have start: scan([c, ..tail], Q0, p) = scan(tail, Q4, update(p, WholeDigit(c.value - 48))) := {
-            rw(scan, step, outside(c.value, by omega), a, b, e, z);
-            if yes: 49 <= c.value && c.value <= 57 { Refl() } else { false_elim(yes(ok)) }
+            rw(scan, step, outside(c.value, by omega), a);
+            if b: c.value == 45 {
+                false_elim(by omega)
+            } else {
+                rw(e);
+                if z: c.value == 48 {
+                    false_elim(by omega)
+                } else {
+                    if yes: 49 <= c.value && c.value <= 57 { Refl() } else { false_elim(yes(ok)) }
+                }
+            }
         };
         rw(sub) in start;
         start

@@ -220,7 +220,21 @@ def show_row(row, base):
             limit = 10 if kind == "ExponentDigit" else base
             test = "digit: " + test
             proof = f"interval_digit(c, {codes[0]}, {codes[-1]}, {offset}, {limit}, digit, Refl(), Refl())"
-        yield f"                if {test} {{\n                    return Some(Arc::mk(Q{dest}, {action}, Refl(), Refl(), {proof}));\n                }}"
+        written = "Triv"
+        if kind.endswith("Digit"):
+            if len(codes) == 1:
+                test = "seen: " + test
+                written = f"one_digit(c, {codes[0]}, {codes[0] - offset}, seen, by decide)"
+            else:
+                written = f"marked_digit(c, {codes[0]}, {codes[-1]}, {offset}, digit, by decide)"
+            if kind != "ExponentDigit":
+                written = f"⟨Triv, {written}⟩"
+        elif kind in ("Minus", "ExponentMinus"):
+            test = "seen: " + test
+            written = "⟨Refl(), Triv, seen⟩" if kind == "Minus" else "seen"
+        yield (f"                if {test} {{\n"
+               f"                    return Some(Arc::mk(Q{dest}, {action}, Refl(), Refl(), {proof}, {written}));\n"
+               "                }")
 
 
 def can_reach_integer(rows):
@@ -294,6 +308,64 @@ def guards(rows):
         have nonzero := le_of_leb(positive);
         leb_true(by omega)
     }
+
+    // A bound alone cannot distinguish two digits of the same radix.
+    // Check the payload against the code unit consumed on this edge.
+    fn DigitAt(c, d: ℕ) → Sort {
+        (d < 10 ∧ c = 48 + d) ∨ (10 <= d ∧ d < 16 ∧ (c = 55 + d ∨ c = 87 + d))
+    }
+
+    fn Alphabet(lo, hi, offset: ℕ) → Sort {
+        (offset = 48 ∧ 48 <= lo ∧ hi <= 57)
+            ∨ ((offset = 55 ∨ offset = 87) ∧ offset + 10 <= lo ∧ hi <= offset + 15)
+    }
+
+    theorem marked_digit(
+        c, lo, hi, offset: ℕ,
+        test: lo <= c ∧ c <= hi,
+        region: Alphabet(lo, hi, offset),
+    ): DigitAt(c, c - offset) {
+        have a := test.left;
+        have b := test.right;
+        match region {
+            Inl(dec) => {
+                have low := dec.right.left;
+                have high := dec.right.right;
+                rw(dec.left);
+                Inl(⟨by omega, by omega⟩)
+            },
+            Inr(hex) => {
+                have low := hex.right.left;
+                have high := hex.right.right;
+                have code: c = offset + (c - offset) := by omega;
+                have letter: c = 55 + (c - offset) ∨ c = 87 + (c - offset) := match hex.left {
+                    Inl(eq) => Inl({ rw(-eq); code }),
+                    Inr(eq) => Inr({ rw(-eq); code }),
+                };
+                Inr(⟨by omega, by omega, letter⟩)
+            },
+        }
+    }
+
+    theorem one_digit(c, k, d: ℕ, seen: c = k, alphabet: DigitAt(k, d)): DigitAt(c, d) { rw(seen); alphabet }
+
+    fn Started(q: Phase) → Sort {
+        match q {
+            Q0 => Empty,
+            _ => Unit,
+        }
+    }
+
+    fn Written(q, next: Phase, c: ℕ, a: Action) → Sort {
+        match a {
+            Minus => q = Q0 ∧ Started(next) ∧ c = 45,
+            WholeDigit(d) => Started(next) ∧ DigitAt(c, d),
+            FractionDigit(d) => Started(next) ∧ DigitAt(c, d),
+            ExponentDigit(d) => DigitAt(c, d),
+            ExponentMinus => c = 45,
+            _ => Unit,
+        }
+    }
 """.splitlines())
     return lines
 
@@ -319,9 +391,10 @@ def emit(rows, white):
     lines += ["        }", "    }", "", "    fn integral(a: Action) → Bool {", "        match a {",
               "            WholeDigit(_) => true,", "            Radix(_) => true,", "            Minus => true,",
               "            Skip => true,", "            _ => false,", "        }", "    }", "",
-              *guards(rows), "", "    struct Arc(q: Phase) {", "        next: Phase,", "        action: Action,",
+              *guards(rows), "", "    struct Arc(q: Phase, c: ℕ) {", "        next: Phase,", "        action: Action,",
               "        preserves: (! live(next) || live(q) && integral(action)) = true,",
-              "        compatible: follows(q, next, action) = true,", "        fits: digit_fits(q, action) = true,", "    }",
+              "        compatible: follows(q, next, action) = true,", "        fits: digit_fits(q, action) = true,",
+              "        written: Written(q, next, c, action),", "    }",
               "", "    fn white(c: ℕ) → Bool {"]
     for a, b in ranges(white):
         lines.append(f"        if {condition(a, b)} {{\n            return true;\n        }}")
@@ -331,7 +404,7 @@ def emit(rows, white):
     lines += ["        }", "    }", "",
               "    // Every terminal is a BMP scalar. Neither an unpaired surrogate",
               "    // nor a pair denoting a supplementary code point can match.",
-              "    fn step(q: Phase, c: ℕ) → Option<Arc(q)> {",
+              "    fn step(q: Phase, c: ℕ) → Option<Arc(q, c)> {",
               "        if 55296 <= c && c <= 57343 {", "            return None;", "        }",
               "        match q {"]
     for i, ((_, row), (base, _)) in enumerate(zip(rows, labels(rows), strict=True)):

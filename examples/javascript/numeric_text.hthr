@@ -85,7 +85,7 @@ namespace NumericText {
     }
 
     theorem live_step(
-        q: Phase, arc: Arc(q),
+        q: Phase, { c: ℕ }, arc: Arc(q, c),
         next: live(arc.next) = true,
     ): live(q) = true ∧ integral(arc.action) = true {
         have valid := arc.preserves;

@@ -97,6 +97,8 @@ read(Float64Array, text)     // -4295033089
 ```
 
 **Eleven UTF-16 code units suffice, and no shorter string works.**
+The literal `"-4295033089"` is the **only** spelling that minimizes
+both length and absolute BigInt value while separating all twelve views.
 The same example minimizes the absolute value given by
 `StringToBigInt`. Among integers of that magnitude only the negative
 one works. The proofs allow every ECMAScript numeric rounding policy.
@@ -152,6 +154,16 @@ Using a string lets the BigInt and Number paths both succeed.
   when a minus sign is present. The latter give a magnitude below
   `2^30`. See `ArrayTrial::shortest` and `closest` in
   [array_shortest.hthr](../../examples/javascript/array_shortest.hthr).
+* [Equality in the length bound](../../examples/javascript/integer_spelling.hthr)
+  forces every scanner step to contribute a digit or the initial
+  minus. No room remains for leading zeros, surrounding whitespace
+  or a radix prefix. The [digit evidence](../../examples/javascript/digit_spelling.hthr)
+  relates a digit to the code unit actually consumed. It catches
+  mistakes even if the substituted digit still fits the radix.
+  `NumericText::unique_negative` applies to any negative BigInt of
+  at least `n + 1` decimal digits given at most `n + 2` code units.
+  [ArrayTrial::unique](../../examples/javascript/array_unique.hthr)
+  combines this result with both bounds, for every decimal policy.
 
 ### What was checked
 
@@ -174,7 +186,7 @@ experiment checks the storage path separately from the projection
 theorem.
 
 ```sh
-target/release/heather check examples/javascript/array_shortest.hthr
+target/release/heather check examples/javascript/array_unique.hthr
 python3 scripts/ecma-import/test.py -k ElementProbeTests
 python3 scripts/ecma-import/compare-elements.py --engine node
 ```

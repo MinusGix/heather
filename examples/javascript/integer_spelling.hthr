@@ -1,0 +1,130 @@
+// Equality in the length bound determines every code unit, even when
+// the grammar also permits signs, whitespace, separators between
+// mantissa and exponent, or non-decimal prefixes.
+import self::digit_spelling;
+
+namespace NumericText {
+    priv theorem tight(xs: List<CodeUnit>, r: Phase, out: Prefix):
+        ∀ q: Phase, ∀ p: Prefix, Fresh(q, p)
+            → Legal(q, p)
+            → scan(xs, q, p) = Some((r, out))
+            → cost(out) = xs.len() + cost(p)
+            → printed(out) = printed(p) ++ xs.map(λ u => u.value)
+    {
+        match xs {
+            [] => λ q p _ _ hit _ => {
+                have eq: out = p := by ground(hit, scan);
+                rw(eq, map_nil, append_nil);
+                Refl()
+            },
+            [c, ..rest] with (ih) => λ q p initial legal hit full => {
+                rw(scan) in hit;
+                match step(q, c.value) {
+                    None => by ground(hit),
+                    Some(arc) => {
+                        let next := update(p, arc.action);
+                        have amount := count(rest, arc.next, next);
+                        have step_hit: scan(rest, arc.next, next) = Some((r, out)) := hit;
+                        rw(step_hit) in amount;
+                        have end: cost(out) <= rest.len() + cost(next) := amount;
+                        have begin: cost(next) <= Succ(cost(p)) := weighs(p, arc.action);
+                        have exact: cost(out) = Succ(rest.len()) + cost(p) := full;
+                        have grew: cost(next) = Succ(cost(p)) := by omega;
+                        have continues: cost(out) = rest.len() + cost(next) := by omega;
+                        have valid := legal_step(q, arc.next, p, legal, arc.action, arc.compatible, arc.fits);
+                        have mark := productive(q, arc.next, p, c.value, arc.action, initial, valid, arc.written, grew);
+                        have tail := ih(arc.next, next, mark.left, valid, hit, continues);
+                        rw(tail, mark.right, append_assoc, map_cons);
+                        Refl()
+                    },
+                }
+            },
+        }
+    }
+
+    theorem spelling(
+        s: JSString, p: Prefix, goal: Phase → Bool,
+        ok: pick(s, goal) = Some(p),
+        full: cost(p) = s.value.len(),
+    ): printed(p) = s.value.map(λ u => u.value) {
+        rw(pick) in ok;
+        match hit: parse(s) {
+            None => by ground(ok),
+            Some((q, x)) => match goal(q) {
+                false => by ground(ok),
+                true => {
+                    have same: x = p := by ground(ok);
+                    rw(same) in hit;
+                    have len: cost(p) = s.value.len() + cost(start) := {
+                        have z: cost(start) = 0 := Refl();
+                        rw(z);
+                        by omega
+                    };
+                    tight(s.value, q, p, Q0, start, ⟨λ _ => Refl(), Refl()⟩,
+                        Legal::mk(Inr(Refl()), λ _ => Refl(), Inl(Refl()), Refl()), hit, len)
+                },
+            },
+        }
+    }
+
+    priv theorem full_negative(
+        s: JSString, p: Prefix, i, n: ℕ,
+        hit: pick(s, for_integer) = Some(p),
+        value: mv(p) = NegSucc(i),
+        low: 10 ^ n <= Succ(i),
+        short: s.value.len() <= n + 2,
+    ):
+        p.negative = true
+            ∧ p.digits.len() = Succ(n)
+            ∧ digits_in(10, p.digits) = true
+            ∧ magnitude(10, p.digits) = Succ(i)
+            ∧ printed(p) = s.value.map(λ u => u.value)
+    {
+        have ok := correct_digits(s, for_integer, p, hit);
+        have shape := negative_decimal(p, i, ok.left, value);
+        have digits := ok.right;
+        rw(shape.right.left) in digits;
+        have bound := magnitude_bound(10, p.digits, digits);
+        rw(shape.right.right) in bound;
+        have count := length_bound(s, p, for_integer, hit);
+        have sign: cost(p) = p.digits.len() + 1 := { rw(cost, shape.left); Refl() };
+        have lower: n < p.digits.len() := {
+            if cuts: p.digits.len() <= n {
+                have top := pow_le_pow_r(10, _, n, by omega, cuts);
+                false_elim(by omega)
+            } else {
+                by omega
+            }
+        };
+        ⟨shape.left, by omega, digits, shape.right.right, spelling(s, p, for_integer, hit, by omega)⟩
+    }
+
+    priv theorem same_units(xs, ys: List<CodeUnit>, eq: xs.map(λ u => u.value) = ys.map(λ u => u.value)): xs = ys {
+        let unit := λ (n: ℕ) => CodeUnit::of_bits(BitVec::of_nat(n));
+        have e := cong_fn(λ (us: List<ℕ>) => us.map(unit), eq);
+        rw(map_map, map_map(ys, λ u => u.value, unit)) in e;
+        have a := map_ext(xs, λ u => CodeUnit::of_bits(u.bits()), λ u => u, CodeUnit::unit_back);
+        have b := map_ext(ys, λ u => CodeUnit::of_bits(u.bits()), λ u => u, CodeUnit::unit_back);
+        a.trans(map_id(xs)).symm.trans(e.trans(b.trans(map_id(ys))))
+    }
+
+    // There is room for the minus and n + 1 digits, with none to spare.
+    theorem unique_negative(
+        s, t: JSString, i, n: ℕ,
+        a: s.to_bigint() = Some(NegSucc(i)),
+        b: t.to_bigint() = Some(NegSucc(i)),
+        low: 10 ^ n <= Succ(i),
+        small: s.value.len() <= n + 2,
+        tiny: t.value.len() <= n + 2,
+    ): s = t {
+        have ⟨p, x, v⟩ := integer_prefix(s, NegSucc(i), a);
+        have ⟨q, y, w⟩ := integer_prefix(t, NegSucc(i), b);
+        have ⟨ps, pn, pd, pv, pc⟩ := full_negative(s, p, i, n, x, v, low, small);
+        have ⟨qs, qn, qd, qv, qc⟩ := full_negative(t, q, i, n, y, w, low, tiny);
+        have same := JSRadix::agree(10, p.digits, q.digits, pn.trans(qn.symm), pd, qd, pv.trans(qv.symm));
+        apply project_inj;
+        apply same_units;
+        rw(-pc, -qc, printed, ps, qs, same);
+        Refl()
+    }
+}
