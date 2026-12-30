@@ -1,0 +1,80 @@
+// The real allocation handler is reached without assuming even
+// a return from that handler. The call preserves the original
+// pointer and has saved the error value read by the getter.
+export import self::provider;
+import x86::Thread::Asm;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Fetch;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Low;
+import x86::Thread::Memory;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import std::data::bitvec::ring;
+import std::core::option;
+
+namespace C::TLS {
+    struct AtFree(c: Errno::Request, y: View) {
+        resumed: View,
+        first: Errno::First(c, resumed),
+        call: Errno::Callback(c, resumed, y),
+        value: c.build().value(y) = c.value,
+        destination: c.build().destination(y) = c.initial,
+    }
+
+    namespace Runtime({ c: Errno::Request }, { s: Errno::Site }, { l: PLT }, { r: Routine },
+        { bias, lib: Linear }, e: Runtime(c, s, l, r, bias, lib)) {
+        theorem saved(w: View, a: Errno::First(c, w), y: View, call: Errno::Callback(c, w, y)): AtFree(c, y) {
+            let k := c.build();
+            let pc := k.after(c.entry.rip);
+            let to := c.form.handler(c.entry.rip, w);
+            have equal := call.visit.state.registers;
+            have value: k.value(y) = k.value(c.invoke(w)) := { rw(Errno::Build::value, equal); Refl() };
+            have same: k.destination(y) = k.destination(c.invoke(w)) := {
+                rw(Errno::Build::destination, equal);
+                Refl()
+            };
+            ⟨w, a, call,
+                value.trans(k.save_error(w, pc, to)).trans({ rw(a.found.location); a.found.read }),
+                same.trans(k.save_slot(w, pc, to, e.linux)).trans(a.found.location)⟩
+        }
+
+        theorem get(
+            k: Linked(l), h: Measured(r), sound: Rights::Sound(c.own), m: Errno::Match(c.form, s),
+            start: Errno::Entry(c, s, bias),
+        ): Eventually(c.own, Errno::First(c), c.entry) {
+            have i := start.input(m, sound);
+            Eventually::then(own := c.own, v := c.entry,
+                P := Errno::Visit(c, c.run(), c.target()), Q := Errno::First(c), i.getter, λ x call => {
+                    have link := e.bound(x, call, call.target.trans(start.target(m)));
+                    have run := link.lookup(k, h, sound, call.call);
+                    Eventually::weaken(own := c.own, v := x, P := Relay::Reached(exit(x, pointer(x, lib, r))),
+                        Q := Errno::First(c), run, λ w done => {
+                            have ret := returned_to(done, call.call, c.build(), c.entry.gpr.rsp);
+                            have mem: w.mem = x.mem := done.memory;
+                            have out: Errno::Lookup(c, s, bias, x, w) :=
+                                ⟨ret, { rw(done.registers); e.result(x, call) },
+                                    { rw(mem); λ _ _ => Refl() }, { rw(mem); λ _ _ => Refl() }⟩;
+                            ⟨ret.from(call.state), start.found(m, call, out)⟩
+                        })
+                })
+        }
+
+        theorem dispatch(
+            k: Linked(l), h: Measured(r), sound: Rights::Sound(c.own), m: Errno::Match(c.form, s),
+            start: Errno::Entry(c, s, bias),
+        ): Eventually(c.own, AtFree(c), c.entry) {
+            Eventually::then(own := c.own, v := c.entry, P := Errno::First(c), Q := AtFree(c),
+                e.get(k, h, sound, m, start), λ w a =>
+                Eventually::weaken(own := c.own, v := w, P := Errno::Callback(c, w), Q := AtFree(c),
+                    a.callback(start.input(m, sound)), e.saved(w, a)))
+        }
+    }
+}

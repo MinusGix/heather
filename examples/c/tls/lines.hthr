@@ -1,0 +1,69 @@
+// Use the three instruction boundaries in the actual routine.
+export import self::routine;
+import x86::Thread::Asm;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Fetch;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Low;
+import x86::Thread::Memory;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import std::data::bitvec::ring;
+import std::core::option;
+
+namespace C::TLS {
+    fn loaded(v: View, n: ℕ) → View {
+        v with { rip = v.rip + bv(7, 64), gpr = v.gpr with { rax = Errno::word(v.mem, slot(v.rip, n)) } }
+    }
+
+    fn exit(v: View, a: Linear) → View {
+        v with { rip = v.returnTo(), gpr = v.gpr with { rax = a, rsp = v.gpr.rsp + bv(8, 64) } }
+    }
+
+    theorem first(
+        { own: Rights }, v: View, n: ℕ,
+        p: Program(own, v.rip, code(n)),
+        read: own.Reads(Relay::slot(slot(v.rip, n))),
+    ): Eventually(own, Relay::Reached(loaded(v, n)), v) {
+        have here: AsmLine::HereWith(own, v, fetch(n)) :=
+            AsmLine::HereWith::mk(p.right.fst, p.placed.fst);
+        let need := Rights::reading(own := own, _, 8, read);
+        AsmLine::step_with(own := own, p.sound, Q := Relay::Reached(loaded(v, n)), v, fetch(n), here,
+            λ _ => ((need, ()), Eventually::now(_, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩)))
+    }
+
+    theorem second(
+        { own: Rights }, v: View, n: ℕ,
+        p: Program(own, v.rip, code(n)),
+        w: View,
+        h: Relay::Reached(loaded(v, n), w),
+        low: Low(v.kept.fsBase),
+        read: own.Reads(Relay::slot(v.kept.fsBase)),
+    ): Eventually(own, Relay::Reached(sum(w)), w) {
+        have here: AsmLine::HereWith(own, w, add) :=
+            AsmLine::HereWith::mk(p.right.snd.fst, { rw(h.rip); p.placed.snd.fst });
+        have kept: w.kept = v.kept := h.kept;
+        addition(own, p.sound, w, here, { rw(kept); low }, { rw(kept); read })
+    }
+
+    theorem third(
+        { own: Rights }, v: View, n: ℕ,
+        p: Program(own, v.rip, code(n)),
+        w: View,
+        at: w.rip = v.rip + bv(7, 64) + bv(9, 64),
+        called: Called(own, w),
+    ): Eventually(own, Relay::Reached(exit(w, w.gpr.rax)), w) {
+        have here: AsmLine::HereWith(own, w, ret) :=
+            AsmLine::HereWith::mk(p.right.snd.snd.fst, { rw(at); p.placed.snd.snd.fst });
+        let read := Rights::reading(own := own, w.gpr.rsp, 8, called.readable);
+        AsmLine::step_with(own := own, p.sound, Q := Relay::Reached(exit(w, w.gpr.rax)), w, ret, here,
+            λ _ => ((read, (called.lands, ())), Eventually::now(_, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩)))
+    }
+}

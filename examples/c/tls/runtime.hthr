@@ -1,0 +1,71 @@
+// The loaded PLT word, TLS offset and thread word must survive
+// the wrapper's own pushes. State the needed separation at entry.
+export import self::bound;
+import x86::Thread::Asm;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Fetch;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Low;
+import x86::Thread::Memory;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import std::data::bitvec::ring;
+import std::core::option;
+
+namespace C::TLS {
+    struct Runtime(c: Errno::Request, s: Errno::Site, l: PLT, r: Routine, bias, lib: Linear) {
+        linux: c.build().windows() = false,
+        link: s.getter = l.entry,
+        plt: c.own.Holds(bias + bv(l.entry, 64), l.bytes),
+        got: c.own.Reads(Relay::slot(bias + bv(l.got, 64))),
+        resolved: Errno::word(c.entry.mem, bias + bv(l.got, 64)) = lib + bv(r.entry, 64),
+        lands: (lib + bv(r.entry, 64)).to_nat() < 2 ^ 47,
+        code: c.own.Holds(lib + bv(r.entry, 64), r.bytes),
+        offset: c.own.Reads(Relay::slot(lib + bv(r.cell, 64))),
+        low: Low(c.entry.kept.fsBase),
+        thread: c.own.Reads(Relay::slot(c.entry.kept.fsBase)),
+        lookup: pointer(c.entry, lib, r) = c.initial,
+        first: Errno::Clear(c.build(), c.entry.gpr.rsp, Relay::slot(bias + bv(l.got, 64))),
+        second: Errno::Clear(c.build(), c.entry.gpr.rsp, Relay::slot(lib + bv(r.cell, 64))),
+        third: Errno::Clear(c.build(), c.entry.gpr.rsp, Relay::slot(c.entry.kept.fsBase)),
+    }
+
+    theorem intact(
+        { c: Errno::Request }, { x: View },
+        call: Errno::Visit(c, c.run(), c.target(), x),
+        p: Linear,
+        clear: Errno::Clear(c.build(), c.entry.gpr.rsp, Relay::slot(p)),
+    ): Errno::word(x.mem, p) = Errno::word(c.entry.mem, p) {
+        rw(call.state.memory);
+        Bytewise::same_word(_, _, 64, 8, p, c.form.keeps(c.entry, _, clear))
+    }
+
+    namespace Runtime({ c: Errno::Request }, { s: Errno::Site }, { l: PLT }, { r: Routine },
+        { bias, lib: Linear }, e: Runtime(c, s, l, r, bias, lib)) {
+        theorem bound(
+            x: View,
+            call: Errno::Visit(c, c.run(), c.target(), x), at: x.rip = s.target(bias, c),
+        ): Bound(l, r, c.own, x, bias, lib) {
+            have pc: x.rip = bias + bv(l.entry, 64) := {
+                rw(Errno::Site::target, e.linux, Errno::Site::symbol, e.link) in at;
+                at
+            };
+            have kept: x.kept = c.entry.kept := call.state.kept;
+            ⟨⟨pc, { rw(pc); e.plt }, e.got, intact(call, _, e.first).trans(e.resolved), e.lands⟩,
+                e.code, e.offset, { rw(kept); e.low }, { rw(kept); e.thread }⟩
+        }
+
+        theorem result(x: View, call: Errno::Visit(c, c.run(), c.target(), x)): pointer(x, lib, r) = c.initial {
+            have kept: x.kept = c.entry.kept := call.state.kept;
+            rw(pointer, kept, intact(call, _, e.second), intact(call, _, e.third));
+            e.lookup
+        }
+    }
+}

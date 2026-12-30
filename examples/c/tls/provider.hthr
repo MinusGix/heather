@@ -1,0 +1,78 @@
+// Discharge the first provider with the executable PLT and glibc
+// bytes. No contract about the implementation of the getter is
+// necessary once the loader and thread conditions hold.
+export import self::runtime;
+import x86::Thread::Asm;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Fetch;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Low;
+import x86::Thread::Memory;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import std::data::bitvec::ring;
+import std::core::option;
+import std::core::bool;
+
+namespace C::TLS {
+    theorem returned_to(
+        { x, w: View }, { a: Linear },
+        h: Relay::Reached(exit(x, a), w),
+        { own: Rights },
+        call: Called(own, x),
+        k: Errno::Build, sp: Linear,
+    ): Errno::Returned(k, sp, x, w) {
+        have mem: w.mem = x.mem := h.memory;
+        ⟨⟨⟨h.rip, h.rsp, h.saved, h.kept, h.up.trans(call.up)⟩,
+            λ _ => { rw(h.registers); Refl() }, λ _ => { rw(h.registers); Refl() },
+            λ _ _ _ => { rw(h.vectors); Refl() }⟩,
+            { rw(mem); λ _ _ => Refl() }⟩
+    }
+
+    fn Allocator(c: Errno::Request, a: Errno::Argument) → Sort(1) {
+        (w: View) → Errno::First(c, w) → (y: View) → Errno::Callback(c, w, y)
+            → c.build().abi().first(y) = a.bits()
+            → a.thread.pool.Accepts(a.p)
+            → (a.p ≠ None → a.bits() ≠ 0)
+            → a.layout.RepresentsPointers(a.thread.pool.cells, y.mem)
+            → Eventually(c.own, λ t => c.Returned(y, t) ∧ Object::Transfer::Keeps(a.survivors(), y.mem, t.mem), y)
+    }
+
+    namespace Runtime({ c: Errno::Request }, { s: Errno::Site }, { l: PLT }, { r: Routine },
+        { bias, lib: Linear }, e: Runtime(c, s, l, r, bias, lib)) {
+        theorem provider(
+            k: Linked(l), h: Measured(r), sound: Rights::Sound(c.own),
+            a: Errno::Argument, x: View,
+            call: Errno::Visit(c, c.run(), c.target(), x), at: x.rip = s.target(bias, c),
+        ):
+            Eventually(c.own, λ w => Errno::Lookup(c, s, bias, x, w) ∧ Object::Transfer::Keeps(a.layout, x.mem, w.mem), x)
+        {
+            have run := e.bound(x, call, at).lookup(k, h, sound, call.call);
+            have location := e.result(x, call);
+            Eventually::weaken(own := c.own, v := x, P := Relay::Reached(exit(x, pointer(x, lib, r))),
+                Q := λ w => Errno::Lookup(c, s, bias, x, w) ∧ Object::Transfer::Keeps(a.layout, x.mem, w.mem),
+                run, λ w done => {
+                    have mem: w.mem = x.mem := done.memory;
+                    have addr: w.gpr.rax = c.initial := { rw(done.registers); location };
+                    ⟨⟨returned_to(done, call.call, c.build(), c.entry.gpr.rsp), addr,
+                        { rw(mem); λ _ _ => Refl() }, { rw(mem); λ _ _ => Refl() }⟩,
+                        { rw(mem); λ _ _ => Refl() }⟩
+                })
+        }
+
+        theorem external(
+            k: Linked(l), h: Measured(r), sound: Rights::Sound(c.own),
+            a: Errno::Argument,
+            free: Allocator(c, a),
+        ): Errno::External(c, a, s, bias) {
+            ⟨e.provider(k, h, sound, a), free, λ win => impossible_tf(win.symm.trans(e.linux))⟩
+        }
+    }
+}

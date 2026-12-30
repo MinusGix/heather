@@ -1,0 +1,73 @@
+// Jump through the client's resolved PLT slot. Reuse the exact
+// indirect jump and displacement rule from the calloc example.
+export import self::result;
+export import examples::c::install::linkage;
+import x86::Thread::Asm;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Fetch;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Low;
+import x86::Thread::Memory;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import std::data::bitvec::ring;
+import std::core::option;
+
+namespace C::TLS {
+    struct PLT {
+        entry: ℕ,
+        got: ℕ,
+        delta: ℕ,
+        bytes: List<Byte>,
+    }
+
+    struct Linked(l: PLT) {
+        equal: l.bytes = Install::Zeroed::indirect(l.delta).bytes,
+        read: AsmLine::Right(Install::Zeroed::indirect(l.delta)),
+        target: Install::Zeroed::cell(bv(l.entry, 64), l.delta) = bv(l.got, 64),
+    }
+
+    fn jumped(v: View, target: Linear) → View { v with { rip = target } }
+
+    struct Resolved(l: PLT, own: Rights, v: View, bias, target: Linear) {
+        at: v.rip = bias + bv(l.entry, 64),
+        here: own.Holds(v.rip, l.bytes),
+        reads: own.Reads(Relay::slot(bias + bv(l.got, 64))),
+        points: Errno::word(v.mem, bias + bv(l.got, 64)) = target,
+        low: target.to_nat() < 2 ^ 47,
+    }
+
+    namespace Linked({ l: PLT }, k: Linked(l)) {
+        theorem cell(v: View, bias: Linear, at: v.rip = bias + bv(l.entry, 64)):
+            Install::Zeroed::cell(v.rip, l.delta) = bias + bv(l.got, 64)
+        {
+            rw(at, Install::Zeroed::adjusted, k.target);
+            Refl()
+        }
+
+        theorem jump(
+            { own: Rights }, { v: View }, { bias, target: Linear },
+            sound: Rights::Sound(own),
+            h: Resolved(l, own, v, bias, target),
+        ): Eventually(own, Relay::Reached(jumped(v, target)), v) {
+            let line := Install::Zeroed::indirect(l.delta);
+            let a := Install::Zeroed::cell(v.rip, l.delta);
+            have same := k.cell(v, bias, h.at);
+            have to: Errno::word(v.mem, a) = target := { rw(same); h.points };
+            have lands: Errno::word(v.mem, a).to_nat() < 2 ^ 47 := { rw(to); h.low };
+            have need := Rights::reading(own := own, a, 8, { rw(same); h.reads });
+            have here: AsmLine::HereWith(own, v, line) := AsmLine::HereWith::mk(
+                AsmLine::RightWith::of(own.features, line, k.read), { rw(-k.equal); h.here },
+            );
+            AsmLine::step_with(own := own, sound, Q := Relay::Reached(jumped(v, target)), v, line, here,
+                λ _ => ((need, (lands, ())), Eventually::now(_, ⟨to, Refl(), Refl(), Refl(), Refl(), Refl()⟩)))
+        }
+    }
+}

@@ -1,0 +1,55 @@
+// The middle instruction of the measured glibc getter reads
+// eight bytes at FS.base. The value used in the sum comes from
+// memory. Nothing here assumes the thread pointer points to itself.
+export import self::alu;
+export import examples::c::errno::certificate;
+import x86::Thread::Asm;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Fetch;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Low;
+import x86::Thread::Memory;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import std::data::bitvec::ring;
+import std::core::option;
+
+namespace C::TLS {
+    fn fs → Address {
+        Address(seg = Seg::fs, origin = AddrOrigin::regs(None, None), disp = 0, addressSize = Size16Up::b64)
+    }
+
+    fn add → AsmLine {
+        asm([0x64, 0x48, 0x03, 0x04, 0x25, 0, 0, 0, 0], Asm::aluLoad(AluOp::add, Size::b64, Gpr::rax, fs))
+    }
+
+    fn sum(v: View) → View {
+        let tp := Errno::word(v.mem, v.kept.fsBase);
+        v with { rip = v.rip + bv(9, 64), gpr = v.gpr with { rax = v.gpr.rax + tp } }
+    }
+
+    theorem addition(
+        own: Rights,
+        sound: Rights::Sound(own),
+        v: View,
+        here: AsmLine::HereWith(own, v, add),
+        low: Low(v.kept.fsBase),
+        reads: own.Reads(Relay::slot(v.kept.fsBase)),
+    ): Eventually(own, Relay::Reached(sum(v)), v) {
+        let x := action(AluOp::add, Size::b64, Gpr::rax, fs, v.kept.fsBase);
+        have ok: InHalf(bv(0, 64), 8) := InHalf::mk(Refl(), Refl());
+        have body: Follows::Body(v, add.instr, add.bytes, x) :=
+            λ cx => arithmetic(cx, Follows::advanced(v, 9), AluOp::add, Size::b64, Gpr::rax, fs,
+                v.kept.fsBase, BitVec::add_zero(v.kept.fsBase), low, ok);
+        have access := Rights::reading(own := own, v.kept.fsBase, 8, reads);
+        Follows::execute(own, sound, v, add.instr, add.bytes, here.right.decodes, here.held, x, body,
+            λ _ => (access, ()), Relay::Reached(sum(v)), λ _ => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩)
+    }
+}

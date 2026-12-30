@@ -1,0 +1,56 @@
+// Compose three independently checked code ranges. The prefix
+// reaches free with no allocator premise. Full return then depends
+// on that handler alone, with the same heap relation as before.
+export import self::dispatch_free;
+import x86::Thread::Asm;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Fetch;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Low;
+import x86::Thread::Memory;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import std::data::bitvec::ring;
+import std::core::option;
+
+namespace C::TLS {
+    struct Certificate(q: Resize::Library::Texts, f: Errno::Form, s: Errno::Site, l: PLT, r: Routine) {
+        original: Errno::Certificate(q, f, s),
+        linux: f.build.windows() = false,
+        link: s.getter = l.entry,
+        plt: Linked(l),
+        libc: Measured(r),
+        prefix: (c: Errno::Request) → c.form = f → (bias, lib: Linear)
+            → Errno::Entry(c, s, bias)
+                → Runtime(c, s, l, r, bias, lib)
+                → Rights::Sound(c.own)
+                → Eventually(c.own, AtFree(c), c.entry),
+        compare: (c: Errno::Request) → c.form = f → (bias, lib: Linear)
+            → Errno::Entry(c, s, bias)
+                → Runtime(c, s, l, r, bias, lib)
+                → Rights::Sound(c.own)
+                → (a: Errno::Argument) → Errno::Related(c, a)
+                    → Allocator(c, a)
+                    → (policy: Store::Dynamic::Policy) → Eventually(c.own, Errno::Compared(c, a, policy), c.entry),
+    }
+
+    theorem issue(
+        q: Resize::Library::Texts, f: Errno::Form, s: Errno::Site, l: PLT, r: Routine,
+        original: Errno::Certificate(q, f, s),
+        linux: f.build.windows() = false,
+        link: s.getter = l.entry,
+        k: Linked(l), h: Measured(r),
+    ): Certificate(q, f, s, l, r) {
+        ⟨original, linux, link, k, h,
+            λ c same _ _ start loader sound => loader.dispatch(k, h, sound, { rw(same); original.linked }, start),
+            λ c same bias _ start loader sound a related free =>
+            original.compare(c, same, a, bias, start, sound, related, loader.external(k, h, sound, a, free))⟩
+    }
+}

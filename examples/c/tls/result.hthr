@@ -1,0 +1,73 @@
+// Compose the three steps. The flags modified by ADD are
+// caller-clobbered, except that the direction flag is preserved.
+export import self::lines;
+import x86::Thread::Asm;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Fetch;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Low;
+import x86::Thread::Memory;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import std::data::bitvec::ring;
+import std::core::option;
+
+namespace C::TLS {
+    theorem trans({ v, w, z: View }, a: Relay::Reached(v, w), b: Relay::Reached(w, z)): Relay::Reached(v, z) {
+        ⟨b.rip.trans(a.rip), b.registers.trans(a.registers), b.memory.trans(a.memory),
+            b.up.trans(a.up), b.kept.trans(a.kept), b.vectors.trans(a.vectors)⟩
+    }
+
+    theorem added({ v, w: View }, h: Relay::Reached(v, w)): Relay::Reached(sum(v), sum(w)) {
+        rw(sum);
+        ⟨{ rw(h.rip); Refl() }, { rw(h.registers, h.memory, h.kept); Refl() }, h.memory, h.up, h.kept, h.vectors⟩
+    }
+
+    fn answer(v: View, n: ℕ) → Linear {
+        Errno::word(v.mem, slot(v.rip, n)) + Errno::word(v.mem, v.kept.fsBase)
+    }
+
+    theorem returned(
+        { v: View }, n: ℕ, { w: View },
+        h: Relay::Reached(sum(loaded(v, n)), w),
+    ): Relay::Reached(exit(v, answer(v, n)), exit(w, w.gpr.rax)) {
+        rw(exit);
+        ⟨h.back, { rw(h.registers); Refl() }, h.memory, h.up, h.kept, h.vectors⟩
+    }
+
+    theorem finish(
+        { own: Rights }, v: View, n: ℕ,
+        p: Program(own, v.rip, code(n)),
+        caller: Called(own, v),
+        w: View,
+        h: Relay::Reached(sum(loaded(v, n)), w),
+    ): Eventually(own, Relay::Reached(exit(v, answer(v, n))), w) {
+        have call: Called(own, w) := ⟨{ rw(View::top, h.rsp); caller.readable },
+            { rw(h.back); caller.lands }, h.up.trans(caller.up)⟩;
+        Eventually::weaken(own := own, v := w, P := Relay::Reached(exit(w, w.gpr.rax)),
+            Q := Relay::Reached(exit(v, answer(v, n))), third(v, n, p, w, h.rip, call),
+            λ _ done => trans(returned(n, h), done))
+    }
+
+    theorem run(
+        { own: Rights }, v: View, n: ℕ,
+        p: Program(own, v.rip, code(n)),
+        caller: Called(own, v),
+        low: Low(v.kept.fsBase),
+        cell: own.Reads(Relay::slot(slot(v.rip, n))),
+        thread: own.Reads(Relay::slot(v.kept.fsBase)),
+    ): Eventually(own, Relay::Reached(exit(v, answer(v, n))), v) {
+        let done := Relay::Reached(exit(v, answer(v, n)));
+        Eventually::then(own := own, v := v, P := Relay::Reached(loaded(v, n)), Q := done, first(v, n, p, cell),
+            λ w h => Eventually::then(own := own, v := w, P := Relay::Reached(sum(w)), Q := done,
+                second(v, n, p, w, h, low, thread),
+                λ z r => finish(v, n, p, caller, z, trans(added(h), r))))
+    }
+}
