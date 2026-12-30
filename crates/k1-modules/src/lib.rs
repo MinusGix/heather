@@ -115,6 +115,7 @@ pub struct Signature {
     pub proof: Option<Hash>,
     module_opaque: bool,
     axiom: bool,
+    may_be_class_alias: bool,
 }
 
 impl Signature {
@@ -1227,15 +1228,20 @@ fn select_family(done: &impl Finished, sym: &Symbol, selected: &mut Symbols) {
 // An explicit facade forwards only its export edges. Union paths by
 // original symbol so a direct import can widen a diamond's selected view.
 fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
-    -> Result<(Option<Symbols>, Symbols)>
+    -> Result<(Option<Symbols>, Symbols, Vec<String>)>
 {
     let own: HashSet<&str> = unit.rows.iter().map(|r| r.0.as_str()).collect();
     let mut errors = Vec::new();
-    let out = visibility_of(&unit.imports, &unit.filters, &unit.import_spans, &own, done, slots, &mut errors);
+    let mut selected = BTreeSet::new();
+    let track = unit.filters.iter().any(|f| f.selection.is_some());
+    let (scope, hidden) = visibility_inner(
+        &unit.imports, &unit.filters, &unit.import_spans, &own, done, slots,
+        &mut errors, track.then_some(&mut selected),
+    );
     if let Some((span, msg)) = errors.into_iter().next() {
         return Err(refuse(span, msg));
     }
-    Ok(out)
+    Ok((scope, hidden, selected.into_iter().collect()))
 }
 
 fn visibility_of(
@@ -1246,6 +1252,20 @@ fn visibility_of(
     done: &impl Finished,
     slots: &[Symbol],
     errors: &mut Vec<(s::Span, String)>,
+) -> (Option<Symbols>, Symbols) {
+    visibility_inner(imports, filters, import_spans, own, done, slots, errors, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn visibility_inner(
+    imports: &[String],
+    filters: &[Filter],
+    import_spans: &[s::Span],
+    own: &HashSet<&str>,
+    done: &impl Finished,
+    slots: &[Symbol],
+    errors: &mut Vec<(s::Span, String)>,
+    mut chosen_names: Option<&mut BTreeSet<String>>,
 ) -> (Option<Symbols>, Symbols) {
     let facade = filters.iter().any(|f| f.export);
     let source = |s: &&Symbol| !s.name.starts_with(['#', '$']);
@@ -1263,6 +1283,9 @@ fn visibility_of(
         let parent = &done[dep.as_str()];
         let mut found = Symbols::new();
         let all = if let Some(names) = &filter.selection {
+            if let Some(out) = chosen_names.as_deref_mut() {
+                out.extend(names.iter().cloned());
+            }
             let mut missing = names.clone();
             for sym in parent.visible.iter().filter(|s| names.contains(&s.name) && parent.public().contains(s)) {
                 missing.remove(&sym.name);
@@ -1288,7 +1311,12 @@ fn visibility_of(
     // Selecting a name settles which module supplies it here.
     if !chosen.is_empty() {
         let mut selected = Names::default();
-        for sym in chosen.list() { selected.insert(&sym); }
+        for sym in chosen.list() {
+            if let Some(out) = chosen_names.as_deref_mut() {
+                out.insert(sym.name.to_string());
+            }
+            selected.insert(&sym);
+        }
         let lost = scope.list().into_iter().filter(|s| selected.contains(s) && !chosen.contains(s)).collect();
         scope.remove(&lost);
         hidden.add(&lost);
@@ -1368,10 +1396,6 @@ fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finish
         field(&mut context, dep.as_bytes());
     }
     let (slots, deps) = import_plan(&order, project, done)?;
-    // What each module rests on decides which of two equal instances is taken.
-    let mut behind: Vec<_> = order.iter().map(|dep| (dep, done[dep.as_str()].rests())).collect();
-    behind.sort_unstable();
-    for (dep, rests) in behind { field(&mut context, dep.as_bytes()); context.extend(rests); }
     // The arithmetic that is installed decides what `+` is made of.
     for s in slots.iter().filter(|s| s.name.starts_with('#')) { field(&mut context, s.name.as_bytes()) }
     context.push(slots.iter().map(|s| phase_of(&s.name)).max().unwrap_or(0));
@@ -1425,9 +1449,17 @@ fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finish
         }
         (extra, whole_with_tests)
     });
-    let (scope, mut hidden) = visibility(unit, done, &slots)?;
+    // Only `whole` (`grind`/custom tactics) modules depend on the entire dependency graph structure.
+    let mut whole_behind = Vec::new();
+    if whole || test_context.as_ref().is_some_and(|t| t.1) {
+        let mut behind: Vec<_> = order.iter().map(|dep| (dep, done[dep.as_str()].rests())).collect();
+        behind.sort_unstable();
+        for (dep, rests) in behind { field(&mut whole_behind, dep.as_bytes()); whole_behind.extend(rests); }
+    }
+    let (scope, mut hidden, mut selection_names) = visibility(unit, done, &slots)?;
     let mut targets = BTreeMap::new();
     for req in &unit.derives {
+        selection_names.push(req.target.clone());
         if unit.rows.iter().any(|row| row.0 == req.target) { continue }
         if let Some(sym) = slots.iter().find(|s| s.name == req.target
             && scope.as_ref().is_none_or(|open| open.contains(s))) {
@@ -1438,11 +1470,15 @@ fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finish
             targets.insert(req.target.clone(), hash);
         }
     }
+    if !unit.derives.is_empty() {
+        selection_names.sort_unstable();
+        selection_names.dedup();
+    }
     drop(planning);
     let (mut seg, checked, tests_checked) = storage::materialize(
         dir, name, unit,
-        (context, forwarded, whole, test_context, check_tests),
-        (&Contents::new(&deps, &slots), scope.as_ref()),
+        (context, forwarded, whole_behind, whole, test_context, check_tests),
+        (&Contents::new(&deps, &slots), scope.as_ref(), selection_names),
         (order, registry, targets),
         |slots, view, with_tests| {
             let indexing = trace::phase("index imports");
@@ -1646,12 +1682,15 @@ fn build_project_on(caches: Caches<'_>, project: &Project<'_>, base: Option<&Ope
         let _job = trace::job("parse", || (*name).clone());
         let reading = trace::phase("read receipts");
         let text = digest(file.source.as_bytes());
-        let old = if trace::rechecks(name) { None } else { Receipt::read(&folders.of(file).receipts, name) }
-            .filter(|old| old.text == text && (!file.entry || old.tests_checked));
+        let raw = if trace::rechecks(name) { None } else { Receipt::read(&folders.of(file).receipts, name) };
+        let (old, previous) = match raw {
+            Some(r) if r.text == text && (!file.entry || r.tests_checked) => (Some(r), None),
+            other => (None, other),
+        };
         drop(reading);
         // A worker of `schedule::run` finds an error here once more.
         if all || old.is_none() { file.parse().map(drop).or_else(|e| if every { Ok(()) } else { Err(e) })?; }
-        Ok((name.as_str(), (text, old)))
+        Ok((name.as_str(), (text, old, previous)))
     });
     let mut receipts = HashMap::default();
     let mut failed = Vec::new();

@@ -171,11 +171,11 @@ fn k1db_rows_and_wrong_source_recovery() {
     let bytes = fs::read(path).unwrap();
     let db = heather_k1_store::Segment::open(&bytes).unwrap();
     assert_eq!(db.len(), 3);
-    // The key, that it read no registrations, that it loaded nothing, that it asked
-    // whether an import has another `Nat`, that nobody learned anything, and no warnings.
+    // The key, the registry hash, that it loaded nothing, that it asked whether
+    // an import has another `Nat`, that it read no registrations, that nobody learned anything, and no warnings.
     let header = db.get(0).unwrap().interface().unwrap().to_vec();
-    assert_eq!(header.len(), 32 + (32 + 4 + 4 + 32) + (4 + 32) + (4 + 8 + 3 + 4) + 4 + 4);
-    assert_eq!(header[32 + 72 + 36..][..4 + 8 + 3], *b"\x01\0\0\0\x03\0\0\0\0\0\0\0Nat");
+    assert_eq!(header.len(), 32 + 32 + (4 + 32) + (4 + 8 + 3 + 4) + (4 + 4 + 1 + 4 + 32) + 4 + 4);
+    assert_eq!(header[32 + 32 + 36..][..4 + 8 + 3], *b"\x01\0\0\0\x03\0\0\0\0\0\0\0Nat");
     assert!(db.get(1).unwrap().body().unwrap().is_empty());
     assert!(!db.get(2).unwrap().body().unwrap().is_empty());
 
@@ -694,16 +694,17 @@ fn tactic_cache_rejects_corrupt_counts() {
         let mut header = rows[0].interface.to_vec();
         match case {
             0 => {
-                // After the key, what it read, what it loaded, what it asked for, two counts
-                // and the first offset comes the producer width.
+                // After the key, registry hash, what it loaded, what it asked for, what it read,
+                // two counts and the first offset comes the producer width.
                 let number = |at: usize| u32::from_le_bytes(header[at..][..4].try_into().unwrap()) as usize;
-                let mut width = 32 + 32 + 4 + 4 + 32 + 4 + 32;
+                let mut width = 32 + 32 + 4 + 32;
                 let asked = number(width);
                 width += 4;
                 for _ in 0..asked {
                     width += 8 + number(width);
                     width += 4 + 4 * number(width);
                 }
+                width += 4 + 4 + 1 + 4 + 32;
                 width += 4 + 4 + 4;
                 assert_eq!(header[width], 60);
                 header[width] -= 1;

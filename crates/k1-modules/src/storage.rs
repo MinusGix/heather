@@ -59,6 +59,8 @@ pub struct Segment {
     // Packed one-axiom envelopes for direct replay, independent of Signature.ty.
     signatures: Vec<u8>,
     bodies: Vec<Body>,
+    pub(super) own: receipt::OwnSurface,
+    pub(super) skip: Option<receipt::SkipInfo>,
 }
 
 impl Segment {
@@ -70,8 +72,7 @@ impl Segment {
     }
     /// What a full name in its registrations is about.
     pub(super) fn known_as(&self, name: &str) -> Option<&Symbol> {
-        let named = || self.visible.iter().filter(|s| s.name == name);
-        named().find(|s| s.module == self.name).or_else(|| named().find(|s| self.scope.as_ref().is_none_or(|scope| scope.contains(s))))
+        known_as_in(&self.name, &self.visible, self.scope.as_ref(), name)
     }
     pub(super) fn import_count(&self) -> usize { self.slots.len() - self.rows.len() }
     /// All that it could import.
@@ -80,31 +81,6 @@ impl Segment {
     pub(super) fn width(&self, i: usize) -> usize { self.blocks.get(&i).and_then(nominal::layout).map_or(1, |(_, width)| width) }
     /// What an importer had for this row, once one was compared with its content.
     pub(super) fn written(&self, i: usize) -> &OnceLock<Box<[u8]>> { &self.bodies[i].written }
-    /// Everything here that importers see, except for its proofs and for what
-    /// its own imports offer.
-    pub(super) fn outline(&self) -> Vec<u8> {
-        let mut bytes = self.interface.to_vec();
-        let symbols = |bytes: &mut Vec<u8>, found: &Symbols| {
-            let mut found = found.list();
-            found.sort_unstable();
-            bytes.extend((found.len() as u64).to_le_bytes());
-            for sym in found {
-                field(bytes, sym.module.as_bytes());
-                field(bytes, sym.name.as_bytes());
-            }
-        };
-        symbols(&mut bytes, &self.hidden);
-        bytes.push(self.scope.is_some().into());
-        if let Some(scope) = &self.scope { symbols(&mut bytes, scope) }
-        bytes.extend(self.registry_hash);
-        // The interface leaves out instances, which only some importers use.
-        for row in &self.rows {
-            field(&mut bytes, row.name.as_bytes());
-            bytes.extend(row.interface);
-        }
-        for name in self.dependencies.iter() { field(&mut bytes, name.as_bytes()) }
-        bytes
-    }
     /// One hash for the modules behind it, in whatever order.
     pub(super) fn rests(&self) -> Hash {
         *self.rests.get_or_init(|| {
@@ -418,6 +394,8 @@ fn too_deep(unit: &Unit<'_>, rows: &[Row], i: usize) -> std::io::Error {
     root.map_or_else(|| invalid(&message), |r| refuse_storage(ast[leaf(&ast, ast.roots[r]).1].span, message.as_str()))
 }
 
+const CLASS_ALIAS_FLAG: u16 = 4;
+
 /// Encoded row bytes alongside already-decoded metadata for in-memory Segment construction.
 #[derive(Debug)]
 struct EncodedPart {
@@ -429,12 +407,13 @@ struct EncodedPart {
     ty: Expr,
     value: Hash,
     block: Option<Decl>,
+    may_be_class_alias: bool,
 }
 
 /// All rows after the header.
 #[cfg(test)]
 fn encode(decls: Output, names: &Hash, rows: &[Row], contents: &[Hash], unit: &Unit<'_>) -> Result<Vec<EncodedPart>> {
-    encode_with_slot(&decls, names, rows, contents, unit, &mut Ok)
+    encode_with_slot(&decls, names, rows, contents, unit, None, &mut Ok)
 }
 
 fn encode_with_slot(
@@ -443,6 +422,7 @@ fn encode_with_slot(
     rows: &[Row],
     contents: &[Hash],
     unit: &Unit<'_>,
+    imports: Option<&registry_cache::Imports>,
     place: &mut impl FnMut(u32) -> k::Result<u32>,
 ) -> Result<Vec<EncodedPart>> {
     if decls.len() != rows.len() || contents.len() != rows.len() { return Err(invalid("declaration count")) }
@@ -466,6 +446,12 @@ fn encode_with_slot(
             }
             _ => return Err(invalid("declaration kind")),
         }
+        let may_be_class_alias = match d {
+            Decl::Def { ty, body, .. } if *tag == 1 => {
+                imports.is_some_and(|imp| imp.may_return_class(ty, body))
+            }
+            _ => false,
+        };
         let (ty, arity, stored) = match d {
             Decl::Def { ty, body, univ_params, reducible } => {
                 let to_encode = Decl::Def {
@@ -499,7 +485,7 @@ fn encode_with_slot(
             k::Error::Wire | k::Error::Depth => too_deep(unit, rows, i),
             e => invalid(e),
         })?);
-        parts.push(EncodedPart { kind: u16::from(*tag), interface, sig_offset, stored, univ_params: arity, ty, value, block });
+        parts.push(EncodedPart { kind: u16::from(*tag), interface, sig_offset, stored, univ_params: arity, ty, value, block, may_be_class_alias });
     }
     Ok(parts)
 }
@@ -508,7 +494,10 @@ fn join_with_refs(header: &[u8], parts: &[EncodedPart], rows: &[Row]) -> Result<
     let mut entries = Vec::with_capacity(parts.len() + 1);
     entries.push(store::Decl { kind: MODULE, flags: 0, interface: header, body: &[] });
     entries.extend(parts.iter().zip(helper_flags(rows)).map(|(part, flags)| store::Decl {
-        kind: part.kind, flags, interface: &part.interface, body: &part.stored,
+        kind: part.kind,
+        flags: flags | if part.may_be_class_alias { CLASS_ALIAS_FLAG } else { 0 },
+        interface: &part.interface,
+        body: &part.stored,
     }));
     store::encode_with_refs(&entries).map_err(invalid)
 }
@@ -603,38 +592,263 @@ fn bytes<'a>(data: &mut &'a [u8]) -> Result<&'a [u8]> {
 pub(super) fn text<'a>(data: &mut &'a [u8]) -> Result<&'a str> { std::str::from_utf8(bytes(data)?).map_err(invalid) }
 fn string(data: &mut &[u8]) -> Result<String> { text(data).map(str::to_owned) }
 
-fn reads_header(header: &mut Vec<u8>, imports: &registry_cache::Imports, reads: &RegistryReads) {
+fn known_as_in<'a>(module: &str, visible: &'a [Symbol], scope: Option<&Symbols>, name: &str) -> Option<&'a Symbol> {
+    let named = || visible.iter().filter(|s| s.name == name);
+    named().find(|s| s.module == module).or_else(|| named().find(|s| scope.is_none_or(|scope| scope.contains(s))))
+}
+
+fn reads_header(
+    header: &mut Vec<u8>,
+    imports: &registry_cache::Imports,
+    reads: &RegistryReads,
+    loaded: &[u32],
+    local_hyps: Option<&[String]>,
+) {
     for keys in [&reads.classes, &reads.tables] {
         header.extend((keys.len() as u32).to_le_bytes());
         for key in keys { field(header, key.as_bytes()) }
     }
-    header.extend(digest(&imports.stamp(reads)));
+    match local_hyps {
+        None => header.push(0),
+        Some(hyps) => {
+            header.push(1);
+            header.extend((hyps.len() as u32).to_le_bytes());
+            for h in hyps { field(header, h.as_bytes()) }
+        }
+    }
+    header.extend(digest(&imports.stamp_with_brings(reads, loaded, local_hyps)));
 }
 
-fn read_reads(data: &mut &[u8], imports: &registry_cache::Imports) -> Result<RegistryReads> {
+fn read_reads(
+    data: &mut &[u8],
+    imports: &registry_cache::Imports,
+    loaded: &[u32],
+) -> Result<(RegistryReads, Option<Vec<String>>)> {
     let mut reads = RegistryReads::default();
     for keys in [&mut reads.classes, &mut reads.tables] {
         for _ in 0..number(data)? { keys.insert(string(data)?); }
     }
-    if digest(&imports.stamp(&reads)) != hash(data)? { return Err(invalid("registry dependency changed")) }
-    Ok(reads)
-}
-
-fn registry_header(header: &mut Vec<u8>, imports: &registry_cache::Imports, registry_hash: Hash, reads: &RegistryReads) {
-    header.extend(registry_hash);
-    reads_header(header, imports, reads);
-}
-
-fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Imports) -> Result<(RegistryDelta, RegistryReads, Hash)> {
-    let expected = hash(data)?;
-    let reads = read_reads(data, imports)?;
-    let delta = if expected == [0; 32] {
-        write_delta(&delta_path(path, expected), &[])?;
-        RegistryDelta::default()
-    } else {
-        load_delta(&delta_path(path, expected), expected)?
+    let local_hyps = match take(data, 1)?[0] {
+        0 => None,
+        1 => {
+            let n = number(data)? as usize;
+            let mut hyps = Vec::with_capacity(n);
+            for _ in 0..n { hyps.push(string(data)?); }
+            Some(hyps)
+        }
+        _ => return Err(invalid("local hyps flag")),
     };
-    Ok((delta, reads, expected))
+    if digest(&imports.stamp_with_brings(&reads, loaded, local_hyps.as_deref())) != hash(data)? {
+        return Err(invalid("registry dependency changed"))
+    }
+    Ok((reads, local_hyps))
+}
+
+fn load_delta_checked(path: &Path, expected: Hash) -> Result<RegistryDelta> {
+    if expected == [0; 32] {
+        write_delta(&delta_path(path, expected), &[])?;
+        Ok(RegistryDelta::default())
+    } else {
+        load_delta(&delta_path(path, expected), expected)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_receipt_meta(
+    name: &str,
+    unit: &Unit<'_>,
+    phase: u8,
+    dependencies: &[String],
+    rows: &[Signature],
+    numbered: &[Symbol],
+    visible: &[Symbol],
+    scope: Option<&Symbols>,
+    registry_hash: Hash,
+    delta: &RegistryDelta,
+    registry_reads: &RegistryReads,
+    test_reads: Option<&RegistryReads>,
+    local_hyps: Option<&[String]>,
+    imports: &registry_cache::Imports,
+    targets: &BTreeMap<String, Hash>,
+    loaded: &[u32],
+    asked: Vec<String>,
+    eligible: bool,
+    selection_names: &[String],
+) -> Result<(receipt::OwnSurface, Option<receipt::SkipInfo>)> {
+    let mut fbytes = Vec::new();
+    for (dep, filter) in unit.imports.iter().zip(&unit.filters) {
+        if !filter.export && filter.selection.is_none() { continue }
+        field(&mut fbytes, dep.as_bytes());
+        fbytes.extend([filter.export as u8, filter.selection.is_some() as u8]);
+        if let Some(names) = &filter.selection {
+            fbytes.extend((names.len() as u64).to_le_bytes());
+            for n in names { field(&mut fbytes, n.as_bytes()); }
+        }
+    }
+    let filters_hash = if fbytes.is_empty() { [0; 32] } else { digest(&fbytes) };
+    let has_facade = unit.filters.iter().any(|f| f.export);
+
+    let mut helpers_bytes = Vec::new();
+    for row in rows {
+        if row.name.starts_with('#') { field(&mut helpers_bytes, row.name.as_bytes()); }
+    }
+    let helpers_hash = if helpers_bytes.is_empty() { [0; 32] } else { digest(&helpers_bytes) };
+
+    let designations_hash = if delta.designations.is_empty() {
+        [0; 32]
+    } else {
+        let mut desigs: Vec<_> = delta.designations.iter().map(|r| {
+            let class_mod = known_as_in(name, visible, scope, &r.class_sym).map_or("", |s| s.module.as_str());
+            (r.op.as_str(), r.method_sym.as_str(), r.class_sym.as_str(), class_mod)
+        }).collect();
+        desigs.sort_unstable();
+        let mut bytes = Vec::new();
+        for (op, m, c, cm) in desigs {
+            for s in [op, m, c, cm] { field(&mut bytes, s.as_bytes()); }
+        }
+        digest(&bytes)
+    };
+
+    let mut laws_bytes = Vec::new();
+    let mut by_table: BTreeMap<&str, Vec<&RegistryRow>> = BTreeMap::new();
+    for row in &delta.entries {
+        by_table.entry(row.table.as_str()).or_default().push(row);
+        if registry::LAWS.contains(&row.table.as_str()) || matches!(row.table.as_str(), "tactic" | "omega") {
+            let sym = numbered.get(row.decl_id as usize).ok_or_else(|| invalid("registry slot"))?;
+            for s in [&row.table, &row.head, &sym.module, &sym.name] { field(&mut laws_bytes, s.as_bytes()); }
+            laws_bytes.extend(row.priority.to_le_bytes());
+            laws_bytes.extend(row.payload_hash);
+        }
+    }
+    let laws_hash = if laws_bytes.is_empty() { [0; 32] } else { digest(&laws_bytes) };
+
+    let runs_hash = if unit.runs.is_empty() {
+        [0; 32]
+    } else {
+        let mut runs: Vec<_> = unit.runs.iter().collect();
+        runs.sort_unstable();
+        let mut bytes = Vec::new();
+        for (sym_name, tactics) in runs {
+            field(&mut bytes, sym_name.as_bytes());
+            bytes.extend((tactics.len() as u32).to_le_bytes());
+            for t in tactics { field(&mut bytes, t.as_bytes()); }
+        }
+        digest(&bytes)
+    };
+
+    let mut by_class: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+    let import_count = numbered.len() - rows.len();
+    for row in &delta.instances {
+        let local = (row.decl_id as usize).checked_sub(import_count).ok_or_else(|| invalid("nonlocal instance"))?;
+        let sig = &rows[local];
+        let out = by_class.entry(row.class_sym.as_str()).or_default();
+        out.extend((row.heads.len() as u32).to_le_bytes());
+        for h in &row.heads { field(out, h.as_bytes()); }
+        out.extend(row.priority.to_le_bytes());
+        out.extend(row.specificity.to_le_bytes());
+        field(out, sig.name.as_bytes());
+        out.extend(sig.interface);
+    }
+    let instance_classes: Vec<(String, Hash)> = by_class.into_iter().map(|(c, b)| (c.to_owned(), digest(&b))).collect();
+
+    let mut tables = Vec::with_capacity(by_table.len());
+    for (tbl, entries) in by_table {
+        let mut bytes = Vec::new();
+        for row in entries {
+            let sym = numbered.get(row.decl_id as usize).ok_or_else(|| invalid("registry slot"))?;
+            for s in [&row.head, &sym.module, &sym.name] { field(&mut bytes, s.as_bytes()); }
+            bytes.extend(row.priority.to_le_bytes());
+            bytes.extend(row.payload_hash);
+        }
+        tables.push((tbl.to_owned(), digest(&bytes)));
+    }
+
+    let mut outline_bytes = Vec::with_capacity(256);
+    field(&mut outline_bytes, name.as_bytes());
+    outline_bytes.extend(filters_hash);
+    outline_bytes.extend((unit.private.len() as u32).to_le_bytes());
+    for p in &unit.private { field(&mut outline_bytes, p.as_bytes()); }
+    outline_bytes.extend(registry_hash);
+    outline_bytes.push(phase);
+    outline_bytes.extend(runs_hash);
+    outline_bytes.extend(digest(&imports.stamp(registry_reads)));
+    outline_bytes.extend((targets.len() as u32).to_le_bytes());
+    for (k, h) in targets {
+        field(&mut outline_bytes, k.as_bytes());
+        outline_bytes.extend(h);
+    }
+    let mut proofs_bytes = Vec::with_capacity(rows.len() * 33);
+    let mut own_rows = Vec::with_capacity(rows.len());
+    outline_bytes.extend((rows.len() as u32).to_le_bytes());
+    for row in rows {
+        field(&mut outline_bytes, row.name.as_bytes());
+        outline_bytes.extend(row.interface);
+        outline_bytes.push(((row.axiom as u8) << 2) | ((row.reducible() as u8) << 1) | (row.module_opaque as u8));
+        proofs_bytes.push(row.proof.is_some().into());
+        proofs_bytes.extend(row.proof.unwrap_or_default());
+        own_rows.push((row.name.clone(), row.interface, unit.private.contains(&row.name)));
+    }
+
+    let own = receipt::OwnSurface {
+        own_outline: digest(&outline_bytes),
+        own_proofs: digest(&proofs_bytes),
+        filters_hash,
+        has_facade,
+        phase,
+        dependencies: dependencies.to_vec(),
+        rows: own_rows,
+        helpers_hash,
+        designations_hash,
+        laws_hash,
+        runs_hash,
+        instance_classes,
+        tables,
+    };
+
+    let skip = eligible.then(|| {
+        let mut loaded_mods_set: BTreeSet<&str> = BTreeSet::new();
+        for sym in &numbered[..import_count] {
+            if sym.module == "#tactics" { continue }
+            loaded_mods_set.insert(sym.module.as_str());
+        }
+        let loaded_mods: Vec<String> = loaded_mods_set.into_iter().map(str::to_owned).collect();
+        let loaded_bloom = receipt::bloom_build_pairs(
+            numbered[..import_count].iter()
+                .filter(|s| s.module != "#tactics")
+                .map(|s| (s.module.as_str(), s.name.as_str())),
+        );
+        let asked_has_member = asked.iter().any(|s| s.starts_with(heather_elab_v2_arena::MEMBER));
+        let asked_bloom = receipt::bloom_build(asked.iter().map(String::as_str));
+        let mut reads_classes: BTreeSet<String> = registry_reads.classes.iter().cloned().collect();
+        let mut reads_tables: BTreeSet<String> = registry_reads.tables.iter().cloned().collect();
+        if let Some(tr) = test_reads {
+            reads_classes.extend(tr.classes.iter().cloned());
+            reads_tables.extend(tr.tables.iter().cloned());
+        }
+        let (age_mods, age_pairs, brings_dst) =
+            imports.skip_dep_mods(registry_reads, test_reads, loaded, local_hyps);
+        let has_glob_export = unit.filters.iter().any(|f| f.export && f.selection.is_none());
+        let glob_bloom = if has_glob_export {
+            receipt::bloom_build(visible.iter().filter(|s| !s.name.starts_with(['#', '$'])).map(|s| s.name.as_str()))
+        } else {
+            Vec::new()
+        };
+        receipt::SkipInfo {
+            loaded_mods,
+            loaded_bloom,
+            asked_bloom,
+            asked_has_member,
+            reads_classes: reads_classes.into_iter().collect(),
+            reads_tables: reads_tables.into_iter().collect(),
+            age_mods,
+            age_pairs,
+            brings_dst,
+            selection_names: selection_names.to_vec(),
+            glob_bloom,
+        }
+    });
+
+    Ok((own, skip))
 }
 
 fn relearn(learned: &Learned, mut term: impl FnMut(&Expr) -> Result<Expr>) -> Result<Learned> {
@@ -752,11 +966,12 @@ fn compact_metadata(compiled: &mut Compiled, imports: usize) -> Result<HashMap<u
 }
 
 /// `context` is all that the module depends on whatever it asks for, and `forwarded` what
-/// its imports offer. With `whole`, it depends on all of that.
+/// its imports offer. With `whole`, it depends on all of that plus `whole_behind`.
 #[allow(clippy::type_complexity)]
 pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
-    (context, forwarded, whole, test_context, check_tests): (Vec<u8>, Vec<u8>, bool, Option<(Vec<u8>, bool)>, bool),
-    (contents, scope): (&Contents<'_>, Option<&Symbols>), (dependencies, imports, targets): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>),
+    (context, forwarded, whole_behind, whole, test_context, check_tests): (Vec<u8>, Vec<u8>, Vec<u8>, bool, Option<(Vec<u8>, bool)>, bool),
+    (contents, scope, selection_names): (&Contents<'_>, Option<&Symbols>, Vec<String>),
+    (dependencies, imports, targets): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>),
     compile: impl FnOnce(&[Symbol], &RegistryView, bool) -> Result<(Compiled, Module)>)
     -> Result<(Segment, bool, bool)>
 {
@@ -768,7 +983,10 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let mut visible = Sha256::new();
     visible.update(&context);
     let mut input_notest = visible.clone();
-    if whole { input_notest.update(&forwarded); }
+    if whole {
+        input_notest.update(&forwarded);
+        input_notest.update(&whole_behind);
+    }
     input_notest.update(&unit.tokens);
     let key_notest = input_notest.finish();
     let path_of = |key: Hash| {
@@ -776,9 +994,13 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         dir.join(format!("{hex}.k1s"))
     };
     let path_notest = path_of(key_notest);
+    let whole_with_tests = test_context.as_ref().is_some_and(|t| t.1);
     let withtest = test_context.map(|(extra, whole_with_tests)| {
         let mut input = visible.clone();
-        if whole || whole_with_tests { input.update(&forwarded); }
+        if whole || whole_with_tests {
+            input.update(&forwarded);
+            input.update(&whole_behind);
+        }
         input.update(&unit.tokens);
         input.update(b"with-tests/v1");
         input.update(&extra);
@@ -786,7 +1008,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         (key, path_of(key))
     });
     visible.update(&forwarded);
-    drop((context, forwarded));
+    drop((context, forwarded, whole_behind));
     // What a data type is, by the names in it.
     let target = |of: &str, own: Option<Hash>| targets.get(of).copied().or(own).ok_or_else(|| invalid("missing derivation target"));
     let verify_derives = |rows: &[Signature], delta: &RegistryDelta, numbered: &[Symbol]| -> Result<()> {
@@ -806,10 +1028,12 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         let db = store::Segment::open(&bytes).map_err(invalid)?;
         let (actual, mut data) = module_header(&db)?;
         if actual != key { return Err(invalid("module header")) }
-        let (delta, registry_reads, registry_hash) = read_registry(&mut data, path, &imports)?;
-        if has_test_reads { let _ = read_reads(&mut data, &imports)?; }
+        let registry_hash = hash(&mut data)?;
         let record = seen::Record::read(&mut data)?;
         let loaded = seen.again(&record)?;
+        let (registry_reads, local_hyps) = read_reads(&mut data, &imports, &loaded)?;
+        let test_reads = if has_test_reads { Some(read_reads(&mut data, &imports, &loaded)?.0) } else { None };
+        let delta = load_delta_checked(path, registry_hash)?;
         let learned = read_learned(&mut data)?;
         let warnings = read_warnings(&mut data)?;
         if heather_elab_v2_arena::strict() && !warnings.is_empty() { return Err(invalid("checked for `scripts/respell`")) }
@@ -828,9 +1052,10 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         for (i, ((name, tag, facts), flags)) in schema.iter().zip(helper_flags(&schema)).enumerate() {
             let entry = db.get(i + 1).unwrap();
             let mut data = entry.interface().map_err(invalid)?;
-            if entry.kind != u16::from(*tag) || entry.flags != flags || hash(&mut data)? != *facts {
+            if entry.kind != u16::from(*tag) || (entry.flags & !CLASS_ALIAS_FLAG) != flags || hash(&mut data)? != *facts {
                 return Err(invalid("frontend facts"))
             }
+            let may_be_class_alias = (entry.flags & CLASS_ALIAS_FLAG) != 0;
             if !matches!(*tag, 0 | 1 | 2 | MODULE_OPAQUE | nominal::IND | nominal::COIND | nominal::GENERATED) {
                 return Err(invalid("declaration kind"))
             }
@@ -865,7 +1090,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             }
             rows.push(Signature { name: name.clone(), univ_params, ty, content, interface,
                 unfolding: (*tag == 1).then_some(value), proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(value),
-                module_opaque: *tag == MODULE_OPAQUE, axiom: *tag == 0 });
+                module_opaque: *tag == MODULE_OPAQUE, axiom: *tag == 0, may_be_class_alias });
             let start = signatures.len();
             if i >= block_end { signatures.extend_from_slice(data) }
             let signature = start..signatures.len();
@@ -875,9 +1100,16 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         // The module key also pins the complete source and import interfaces.
         verify_derives(&rows, &delta, &numbered)?;
         let phase = slots.iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
+        let eligible = !whole && (!has_test_reads || !whole_with_tests);
+        let (own, skip) = build_receipt_meta(
+            name, unit, phase, &dependencies, &rows, &numbered, &all, scope,
+            registry_hash, &delta, &registry_reads, test_reads.as_ref(), local_hyps.as_deref(),
+            &imports, &targets, &loaded, if eligible { record.asked_names() } else { Vec::new() },
+            eligible, &selection_names,
+        )?;
         Ok(Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.to_path_buf(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone().into(),
             imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), rests: OnceLock::new(), numbers: OnceLock::new(), slots: numbered, visible: all, phase, rows, blocks, learned, warnings, interface: exported.finish(), signatures,
-            bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() })
+            bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default(), own, skip })
     };
     let try_open = |p: &Path, k: Hash, has_test_reads: bool| {
         let one = |fp: &Path| open(File::open(fp)?, p, k, has_test_reads);
@@ -910,6 +1142,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let (schema, all) = expand(unit, &compiled.layout, name, slots)?;
     let content_hashes = contents.own(&module, &all, &schema)?;
     drop(module);
+    let local_hyps = imports.collect_local_hyps(&compiled.output, &compiled.learned);
     let places = compact_metadata(&mut compiled, slots.len())?;
     let loaded: Vec<_> = compiled.touched.iter().map(|&slot| slot as u32).collect();
     let numbered: Vec<_> = compiled.touched.iter().map(|&slot| slots[slot]).chain(all[slots.len()..].iter().copied()).collect();
@@ -919,7 +1152,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     write_warnings(&mut learned_bytes, &compiled.warnings);
     let (first, count) = (slots.len() as u32, places.len() as u32);
     let mut place = |id: u32| if id >= first { Ok(id - first + count) } else { places.get(&id).copied().ok_or(k::Error::Unknown(id)) };
-    let parts = encode_with_slot(&compiled.output, &names, &schema, &content_hashes, unit, &mut place)?;
+    let parts = encode_with_slot(&compiled.output, &names, &schema, &content_hashes, unit, Some(&imports), &mut place)?;
     drop(compiled.output);
     let mut header = key.to_vec();
     // The elaborator can say what it derived something for only with the numbers of this build.
@@ -927,8 +1160,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         row.payload_hash = target(&row.head, schema.iter().position(|own| own.0 == row.head).map(|i| content_hashes[i]))?;
     }
     let (registry_hash, delta_bytes) = encode_delta(&compiled.delta)?;
-    registry_header(&mut header, &imports, registry_hash, &compiled.reads);
-    if has_test_reads { reads_header(&mut header, &imports, &compiled.test_reads); }
+    // Keep `registry_hash` immediately after `key` for `prune_registry_sidecars`.
+    header.extend(registry_hash);
     let seen_start = header.len();
     seen.note(&mut header, &loaded, &compiled.asked);
     {
@@ -939,6 +1172,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             let _refused = trace::phase_of("not kept", name);
         }
     }
+    reads_header(&mut header, &imports, &compiled.reads, &loaded, Some(&local_hyps));
+    if has_test_reads { reads_header(&mut header, &imports, &compiled.test_reads, &loaded, None); }
     header.extend(learned_bytes);
     header.extend(compiled.layout);
     let (bytes, refs) = join_with_refs(&header, &parts, &schema)?;
@@ -987,6 +1222,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(part.value),
             module_opaque: *tag == MODULE_OPAQUE,
             axiom: *tag == 0,
+            may_be_class_alias: part.may_be_class_alias,
         });
         let start = signatures.len();
         if i >= block_end { signatures.extend_from_slice(&part.interface[part.sig_offset..]) }
@@ -998,6 +1234,14 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     }
     verify_derives(&rows, &compiled.delta, &numbered)?;
     let phase = slots.iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
+    let eligible = !whole && (!has_test_reads || !whole_with_tests);
+    let asked = if eligible { compiled.asked.iter().map(|s| s.to_string()).collect() } else { Vec::new() };
+    let (own, skip) = build_receipt_meta(
+        name, unit, phase, &dependencies, &rows, &numbered, &all, scope,
+        registry_hash, &compiled.delta, &compiled.reads,
+        has_test_reads.then_some(&compiled.test_reads), Some(&local_hyps),
+        &imports, &targets, &loaded, asked, eligible, &selection_names,
+    )?;
     let segment = Segment {
         name: name.into(),
         private: unit.private.clone(),
@@ -1027,6 +1271,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         registry_delta: compiled.delta,
         registry_reads: compiled.reads,
         registry_view: imports.view,
+        own,
+        skip,
     };
     Ok((segment, true, tests_checked))
 }
