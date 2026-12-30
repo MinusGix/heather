@@ -39,9 +39,15 @@ def environment(types):
     return f"[{extra}..Source::standard]" if extra else "Source::standard"
 
 
+def types_for(detail):
+    if "type_source" in detail:
+        return f'Header::{detail["function"]}.types()'
+    return environment(detail["typedefs"].items())
+
+
 def subject(detail):
     name = detail["function"]
-    env = environment(detail["typedefs"].items())
+    env = types_for(detail)
     return (f"    fn Subject::{name} → Contract::Input {{\n"
             f'        Contract::Input::mk({env}, b"{name}", Expanded::{name})\n    }}')
 

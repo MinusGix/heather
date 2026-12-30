@@ -573,6 +573,22 @@ unsigned forward(const unsigned *p) {
             interpret(test, outcome)
 
 
+def check_headers(receipt, expanded):
+    """Every quoted typedef must precede its use in this exact expansion."""
+    for entry in [receipt, *receipt.get("dependencies", {}).values()]:
+        limit = entry.get("with_prototypes", entry["definition"])[0]
+        info = entry["type_source"]
+        expected = "lp64" if receipt["target"].endswith("-linux-gnu") else "llp64"
+        require(info["model"] == expected, info)
+        last = 0
+        for d in info["declarations"]:
+            start, end = d["span"]
+            text = expanded[start:end]
+            require(last <= start < end <= limit, d)
+            require(text == d["text"].encode("ascii") and sha256(text) == d["sha256"], d)
+            last = end
+
+
 def loaded(tmp, unit, name, mode, generated, expanded):
     """Automatic mode selection must reproduce both the explicit import and its input."""
     out = tmp / ("load_" + name)
@@ -583,6 +599,7 @@ def loaded(tmp, unit, name, mode, generated, expanded):
     require(receipt["mode"] == mode and receipt["status"] == "import checked", receipt)
     require(receipt["checked"]["arena"]["entries"] > 0, receipt)
     require((out / "expanded.i").read_bytes() == expanded, "different preprocessed input")
+    check_headers(receipt, expanded)
     require((out / "loaded.hthr").read_bytes() == generated, "different import")
     require(sha256((out / "loaded.k1").read_bytes()) == receipt["wire_sha256"], receipt)
     again = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
@@ -596,6 +613,7 @@ def prove(tmp, unit, name, contract, *flags):
     subprocess.run([sys.executable, HERE / "read.py", unit, name, *flags,
                     "--prove-as", contract, "--load", out], check=True)
     data = json.loads((out / "receipt.json").read_text())
+    check_headers(data, (out / "expanded.i").read_bytes())
     require(data["function"] == name and data["status"] == "contract checked", data)
     require(data["contract"]["name"] == contract and data["checked"]["arena"]["entries"] > 0, data)
     require(data["wire_sha256"] == sha256((out / "loaded.k1").read_bytes()), data)
@@ -621,6 +639,8 @@ length locate(const octet *start, length end, octet key) {
     path.write_text(text)
     data = prove(tmp, path, "locate", "find_byte", "--target", "windows")
     require(data["typedefs"] == {"length": 64, "octet": 8}, data)
+    types = {d["name"]: d["type"] for d in data["type_source"]["declarations"]}
+    require(types == {"length": "unsigned long long", "octet": "unsigned char"}, types)
     opposite = tmp / "opposite.c"
     opposite.write_text(text.replace("locate", "find_byte").replace("!=", "=="))
     cmd = [sys.executable, HERE / "read.py", opposite, "find_byte", "--load"]
@@ -711,7 +731,7 @@ def independent(tmp):
     dest = tmp / "bad_typedef"
     run = subprocess.run([sys.executable, HERE / "read.py", other, "identity", "--load", dest],
                          text=True, capture_output=True)
-    require(run.returncode != 0 and "Parsed::identity" in run.stderr, run.stderr)
+    require(run.returncode != 0 and "Header::identity" in run.stderr and "Typedef::resolve" in run.stderr, run.stderr)
     require(json.loads((dest / "receipt.json").read_text())["status"] == "unchecked", run.stderr)
     tree, expanded = translation_unit(other)
     detail = {}
@@ -723,6 +743,21 @@ def independent(tmp):
     require(failed.returncode == 1 and all("Parsed::" + name in failed.stderr
                                           for name in (*changes, "identity")), failed.stderr)
     print("Refused a changed operator, binding, cast and typedef", flush=True)
+
+    # Both base types have 64 bits on LP64. A saved certificate for the
+    # former typedef must fail even though the arithmetic graph still fits.
+    other.write_text("typedef unsigned long base;\ntypedef base count;\ncount echo(count x) { return x; }\n")
+    generated = subprocess.check_output([sys.executable, HERE / "read.py", other, "echo", "--source-proof"])
+    old = b"typedef unsigned long base;"
+    require(generated.count(old) == 1, "missing base typedef")
+    before, after = tmp / "chain.hthr", tmp / "changed_type.hthr"
+    before.write_bytes(generated)
+    check(before)
+    after.write_bytes(generated.replace(old, b"typedef unsigned long long base;"))
+    failed = subprocess.run(["scripts/capped", HEATHER, "check", "--root", ".", "--cache", CACHE, after],
+                            capture_output=True, text=True, timeout=180)
+    require(failed.returncode == 1 and "Typedef::resolve" in failed.stderr, failed.stderr)
+    print("Refused a changed typedef of the same width", flush=True)
 
 
 def memory_controls(tmp):
@@ -1307,7 +1342,8 @@ def main():
                                   for unit in sorted(HERE.glob("*.hthr"))))
         check(claims, wire=tmp / "claims.k1", seconds=600)
         text = tmp / "definitions.hthr"
-        text.write_text("import examples::c::source::relink;\nimport examples::c::source::rejections;\n")
+        text.write_text("import examples::c::source::relink;\nimport examples::c::source::rejections;\n"
+                        "import examples::c::source::typedef_tests;\n")
         check(text, wire=tmp / "definitions.k1", seconds=600)
         store = tmp / "store.hthr"
         store.write_text("import examples::c::store::controls;\nimport examples::c::store::replace;\n")
