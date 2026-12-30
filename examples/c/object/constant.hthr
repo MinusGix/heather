@@ -1,0 +1,53 @@
+// Check any closed 32-bit function with no parameters whose object
+// returns an immediate in EAX. The C expression may be arbitrarily
+// different from the literal in the instruction.
+export import examples::c::contract::result;
+export import examples::c::zobject::immediate;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::data::list::list;
+import std::core::bool;
+import std::core::result;
+
+namespace C::Object::Constant {
+    fn signature(locals: List<ℕ>) → Signature { Signature::mk([], locals, 32, []) }
+
+    fn Agrees(q: Contract::Input, locals: List<ℕ>, n: ℕ, v, w: View) → Sort {
+        ZObject::Returned(v, ZObject::answer(n), w)
+            ∧ q.Only(signature(locals), (), (), Bits::zext(32, w.gpr.rax))
+    }
+
+    struct Certificate(file: List<Byte>, t: Target, q: Contract::Input, locals: List<ℕ>, n: ℕ) {
+        c: q.Only(signature(locals), (), (), bv(n, 32)),
+        present: ZObject::Contains(t, file, q.name, ZObject::immediate(n).bytes()),
+        correct: (own: Rights) → Rights::Sound(own) → (v: View) → own.Holds(v.rip, ZObject::immediate(n).bytes())
+            → Called(own, v)
+            → Eventually(own, Agrees(q, locals, n, v), v),
+    }
+
+    theorem issue(
+        file: List<Byte>, t: Target, q: Contract::Input, locals: List<ℕ>, n: ℕ,
+        body: List<Instruction(signature(locals))>,
+        got: q.Reads(Function::mk(signature(locals), body)),
+        steps: ℕ,
+        done: Function::mk(signature(locals), body).run((), steps) = State::stopped(Ok(bv(n, 32))),
+        found: ZObject::Contains(t, file, q.name, ZObject::immediate(n).bytes()),
+        right: Code::RightWith([], ZObject::immediate(n)),
+    ): Certificate(file, t, q, locals, n) {
+        let f := Function::mk(signature(locals), body);
+        let lines := ZObject::immediate(n);
+        have c := q.leaf(f, got, (), (), bv(n, 32), f.by_execution((), steps, done));
+        Certificate::mk(c, found, λ own sound v loaded call => {
+            have p := CPU::basic(own, sound, v.rip, lines, right, loaded);
+            have ran := ZObject::moved(n, p, v, call, Refl());
+            Eventually::weaken(own := own, P := ZObject::Returned(v, ZObject::answer(n)),
+                Q := Agrees(q, locals, n, v), v := v, ran, λ w h => {
+                    have eq := cong_fn(Bits::zext(32), h.result).trans(Bits::low32(bv(n, 32)));
+                    ⟨h, j(eq.symm, λ x _ => q.Only(signature(locals), (), (), x), c)⟩
+                })
+        })
+    }
+}

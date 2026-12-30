@@ -18,9 +18,9 @@ namespace C::Object::Symbol {
         }
     }
 
-    // Limit the accepted relocation format to one RELA section and
-    // four-byte PC32 and PLT32 records. Validate the table link as well.
-    fn patches(file: List<u8>, e: Elf::Raw::RawElf, index, length: ℕ) → Option<List<Elf::Raw::Rela>> {
+    // Limit the accepted relocation format to one RELA section.
+    // Validate the table link as well. The caller must check each type.
+    fn relocations(file: List<u8>, e: Elf::Raw::RawElf, index: ℕ) → Option<List<Elf::Raw::Rela>> {
         let sections := e.shdrs.fold_filter(λ s => ((s.sh_type == 9) || (s.sh_type == Elf::Raw::SHT_RELA))
             && (s.sh_info == index));
         match sections {
@@ -28,12 +28,17 @@ namespace C::Object::Symbol {
             [r] => {
                 let tab <- e.shdrs.get(r.sh_link);
                 <- Option::guard((tab.sh_type == Elf::Raw::SHT_SYMTAB) && (r.sh_entsize == 24));
-                let rows <- Elf::Raw::parse_rela(file, r);
-                <- Option::guard(rows.all(λ x => ((x.r_type == 2) || (x.r_type == 4)) && (x.r_offset + 4 <= length)));
-                Some(rows)
+                Elf::Raw::parse_rela(file, r)
             },
             _ => None,
         }
+    }
+
+    // Accept only four-byte PC32 and PLT32 records here.
+    fn patches(file: List<u8>, e: Elf::Raw::RawElf, index, length: ℕ) → Option<List<Elf::Raw::Rela>> {
+        let rows <- relocations(file, e, index);
+        <- Option::guard(rows.all(λ x => ((x.r_type == 2) || (x.r_type == 4)) && (x.r_offset + 4 <= length)));
+        Some(rows)
     }
 
     // A separate answer for a five-byte transfer requiring resolution.

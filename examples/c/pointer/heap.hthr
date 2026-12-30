@@ -1,0 +1,107 @@
+// A void pointer has an allocation identity and an offset, or is
+// null. Store eight indexed fragments, as distinct from ordinary
+// bytes. Representation in the machine depends on the chosen layout.
+export import examples::c::store::assign;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::Pointers {
+    inductive Cell {
+        unknown,
+        byte(x: u8),
+        part(p: Pointer, i: ℕ),
+    }
+
+    fn Heap → Sort { Address → Cell }
+
+    // The void pointer is copied, never dereferenced. Allow one past.
+    fn valid(space: Space, p: Pointer) → Bool {
+        match p {
+            None => true,
+            Some(a) => formed(space, a, 0),
+        }
+    }
+
+    fn Holds(mem: Heap, a: Address, p: Pointer) → Sort {
+        (i: ℕ) → i < 8 → mem(offset(a, i)) = Cell::part(p, i)
+    }
+
+    fn assign(mem: Heap, a: Address, p: Pointer) → Heap {
+        λ b => {
+            let i := b.snd - a.snd;
+            if i < 8 {
+                if b = offset(a, i) { Cell::part(p, i) } else { mem(b) }
+            } else {
+                mem(b)
+            }
+        }
+    }
+
+    theorem placed(mem: Heap, a: Address, p: Pointer): Holds(assign(mem, a, p), a, p) {
+        λ i inside => {
+            have eq: offset(a, i).snd - a.snd = i := { rw(offset); by omega };
+            rw(assign, eq);
+            by ground(inside)
+        }
+    }
+
+    theorem unique(
+        { mem: Heap }, { a: Address }, { p, q: Pointer },
+        got: Holds(mem, a, p),
+        other: Holds(mem, a, q),
+    ): p = q {
+        have same := got(0, by omega).symm.trans(other(0, by omega));
+        by ground(same)
+    }
+
+    theorem frame(
+        mem: Heap, a: Address, p: Pointer, b: Address,
+        outside: Outside(a, 8, b),
+    ): assign(mem, a, p)(b) = mem(b) {
+        let i := b.snd - a.snd;
+        rw(assign);
+        if h: i < 8 {
+            have other: (if b = offset(a, i) { Cell::part(p, i) } else { mem(b) }) = mem(b) :=
+                Condition::skipped(outside(i, h));
+            rw(other);
+            by ground(h)
+        } else {
+            by ground(h)
+        }
+    }
+
+    theorem preserves(
+        mem: Heap, a, b: Address, p, q: Pointer,
+        other: Apart(b, a, 8),
+        got: Holds(mem, b, q),
+    ): Holds(assign(mem, a, p), b, q) {
+        λ i inside => frame(mem, a, p, offset(b, i), other(i, inside)).trans(got(i, inside))
+    }
+
+    // An untyped byte store loses the evidence for a typed load, even
+    // when the new byte happens to be the old byte's representation.
+    theorem torn(
+        mem: Heap, a: Address, i: ℕ,
+        inside: i < 8,
+        p: Pointer, x: u8,
+        got: Holds(λ b => if b = offset(a, i) { Cell::byte(x) } else { mem(b) }, a, p),
+    ): False {
+        have same := got(i, inside);
+        by ground(same)
+    }
+
+    // A new allocation can reuse the address but gets a fresh identity.
+    theorem expired(space: Space, a: Address, gone: space(a.fst) = None): valid(space, Some(a)) = false {
+        by ground(valid, formed, gone)
+    }
+
+    theorem stale(
+        mem: Heap, a, old: Address, space: Space,
+        gone: space(old.fst) = None,
+        p: Pointer,
+        got: Holds(assign(mem, a, Some(old)), a, p),
+    ): valid(space, p) = false {
+        rw(unique(got, placed(mem, a, Some(old))));
+        expired(space, old, gone)
+    }
+}

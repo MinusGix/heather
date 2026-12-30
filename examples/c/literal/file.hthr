@@ -1,0 +1,105 @@
+// A source definition, its relocatable object, and the chosen link.
+// The symbol and string in the object must be connected by the right
+// relocation. Record the exact linked instruction and data bytes too.
+export import self::heap;
+export import self::object;
+export import self::machine;
+export import examples::c::transfer::layout;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::core::bool;
+import std::core::result;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Literal {
+    struct Image {
+        link: Link,
+        instructions: List<Byte>,
+        data: List<Byte>,
+    }
+
+    fn relocated(t: Object::Target, file: List<Byte>, q: Input, d: Definition) → Option<Relocation::Place> {
+        match t {
+            sysv => Relocation::elf(file, q.name, d.array()),
+            windows => Relocation::coff(file, q.name, d.array()),
+        }
+    }
+
+    struct Loaded(
+        own: Rights, v: View, bias: Linear, image: Image, space: Store::Space, mem: Store::Cells,
+        id: ℕ, d: Definition, layout: Object::Transfer::Layout(space),
+    ) {
+        call: Called(own, v),
+        static: d.Static(id, space, mem),
+        represents: layout.Represents(mem, v.mem),
+        start_at: v.rip = bias + bv(image.link.entry, 64),
+        fetch: own.Holds(v.rip, image.instructions),
+        literal_at: layout.at(start(id)) = bias + bv(image.link.dest, 64),
+        nonnull: layout.at(start(id)) ≠ 0,
+        readable: own.Reads(Range::mk(layout.at(start(id)), d.array().len())),
+    }
+
+    struct Agrees(
+        own: Rights, v: View, q: Input, space: Store::Space, mem: Store::Cells, id: ℕ,
+        d: Definition, layout: Object::Transfer::Layout(space), w: View,
+    ) {
+        back: ZObject::Returned(v, layout.at(start(id)), w),
+        source: (p: Store::Pointer) → (after: Store::Cells)
+            → (q.Returns(id, space, mem, p, after) ↔ (p = Some(start(id)) ∧ after = mem)),
+        nonnull: w.gpr.rax ≠ 0,
+        readable: own.Reads(Range::mk(w.gpr.rax, d.array().len())),
+        contents: (i: ℕ) → i < d.array().len() → (x: Byte) → d.array().get(i) = Some(x)
+            → Store::load(space, mem, Some(start(id)), 0, i) = Ok(x)
+                ∧ w.mem(w.gpr.rax + bv(i, 64)) = x,
+    }
+
+    struct Certificate(file: List<Byte>, t: Object::Target, q: Input, d: Definition, image: Image) {
+        parsed: q.read() = Some(d),
+        selected: relocated(t, file, q, d).is_some() = true,
+        valid: image.link.valid() = true,
+        code: image.instructions = image.link.code().bytes(),
+        data: image.data = d.array(),
+        correct: (own: Rights) → Rights::Sound(own) → (v: View) → (bias: Linear)
+            → (space: Store::Space) → (mem: Store::Cells) → (id: ℕ)
+            → (layout: Object::Transfer::Layout(space))
+            → Loaded(own, v, bias, image, space, mem, id, d, layout)
+                → Eventually(own, Agrees(own, v, q, space, mem, id, d, layout), v),
+    }
+
+    theorem issue(
+        file: List<Byte>, t: Object::Target, q: Input, d: Definition, image: Image,
+        parsed: q.read() = Some(d),
+        selected: relocated(t, file, q, d).is_some() = true,
+        valid: image.link.valid() = true,
+        code: image.instructions = image.link.code().bytes(),
+        data: image.data = d.array(),
+        right: Code::RightWith([], image.link.code()),
+    ): Certificate(file, t, q, d, image) {
+        Certificate::mk(parsed, selected, valid, code, data, λ own sound v bias space mem id layout h => {
+            let l := image.link;
+            have forward: l.entry + 7 <= l.dest := le_of_leb(Bool::and_true_split(valid).left);
+            have fetched := h.fetch;
+            rw(code) in fetched;
+            have program := CPU::basic(own, sound, v.rip, l.code(), right, fetched);
+            have ran := l.run(bias, v, h.call, program, h.start_at, forward);
+            have result := h.literal_at;
+            have pointer: Eventually(own, ZObject::Returned(v, layout.at(start(id))), v) := { rw(result); ran };
+            Eventually::weaken(own := own, P := ZObject::Returned(v, layout.at(start(id))),
+                Q := Agrees(own, v, q, space, mem, id, d, layout), v := v, pointer, λ w back => {
+                    have address := back.result;
+                    Agrees::mk(back, h.static.only(q, parsed), { rw(address); h.nonnull },
+                        { rw(address); h.readable }, λ i less x byte => {
+                            have live := Object::Transfer::live_at(h.static.range, i, less);
+                            have at :=
+                                h.represents(Store::offset(start(id), i), live, x, h.static.init(i, less).trans(byte));
+                            rw(layout.index(start(id), i)) in at;
+                            ⟨h.static.read(i, less, x, byte), { rw(back.memory, address); at }⟩
+                        })
+                })
+        })
+    }
+}

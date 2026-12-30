@@ -1,0 +1,88 @@
+// The same bytes can denote a stale pointer, a live pointer or a
+// partially overwritten value. They do not determine the source result.
+import self::calls;
+import self::bytes;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Accessor::Controls {
+    fn sample → Input {
+        Input::mk(b"typedef struct rec R;", b"struct rec { void *slot;",
+            b"void *read(const R *a) { return a->slot; }",
+            b"void update(R *b, void *y) { b->slot = y; }")
+    }
+
+    fn names → Pair { Pair::mk(b"rec", b"R", b"slot", b"read", b"update") }
+
+    theorem parsed: sample.read() = Some(names) { Refl() }
+
+    theorem other_field: (sample with { getter = b"void *read(const R *a) { return a->other; }" }).read() = None {
+        Refl()
+    }
+
+    theorem different_value: (sample with { setter = b"void update(R *b, void *y) { b->slot = b; }" }).read() = None {
+        Refl()
+    }
+
+    theorem duplicate: (sample with { setter = b"void update(R *b, void *b) { b->slot = b; }" }).read() = None {
+        Refl()
+    }
+
+    theorem later: (sample with { prefix = b"struct rec { int before; void *slot;" }).read() = None {
+        Refl()
+    }
+
+    fn record_size → Shape { Shape::mk(16, 8, by omega) }
+
+    theorem nonzero_offset: record_size.matches([16, 8, 8, 8, 8, 8, 8]) = false { Refl() }
+
+    fn space → Store::Space { λ i => if i == 1 { Some(Store::Block::mk(16, true)) } else { None } }
+
+    fn blank → Store::Pointers::Heap { λ _ => Store::Pointers::Cell::unknown }
+
+    fn a → Store::Address { (1, 0) }
+
+    fn one_past → Store::Pointer { Some((1, 16)) }
+
+    theorem write_first:
+        sample.Sets(names.set, record_size, space, blank, a, one_past, Store::Pointers::assign(blank, a, one_past))
+    {
+        ⟨names, parsed, Refl(), ⟨Store::Block::mk(16, true), Refl(), by omega, Refl()⟩, Refl(), Refl()⟩
+    }
+
+    theorem copy_without_read:
+        sample.Gets(names.get, record_size, space, Store::Pointers::assign(blank, a, one_past), a, one_past,
+            Store::Pointers::assign(blank, a, one_past))
+            ∧ Store::access(space, one_past, 1, 0, false) = Err(Fault::outside(1, 0))
+    {
+        ⟨sample.read_back(names, record_size, space, blank, a, one_past, _, parsed, write_first).left, Refl()⟩
+    }
+
+    fn old → Store::Pointer { Some((0, 0)) }
+
+    // A single exposed address before and after a lifetime change.
+    fn reuse(p: Store::Pointer) → u64 {
+        match p {
+            None => 0,
+            Some(q) => BitVec::of_nat(4096 + q.snd),
+        }
+    }
+
+    theorem identical_bits:
+        Store::integer(Store::Pointers::project(reuse, Store::Pointers::assign(blank, a, old)), a, 8) = Some(4096)
+            ∧ Store::integer(Store::Pointers::project(reuse, Store::Pointers::assign(blank, a, Some(a))), a, 8) = Some(4096)
+            ∧ Store::Pointers::valid(space, old) = false
+            ∧ Store::Pointers::valid(space, Some(a)) = true
+    {
+        ⟨Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    theorem no_revival(
+        p: Store::Pointer, after: Store::Pointers::Heap,
+        read: sample.Gets(names.get, record_size, space, Store::Pointers::assign(blank, a, old), a, p, after),
+    ): False {
+        have ⟨_, _, _, _, got, valid, _⟩ := read;
+        have stale := Store::Pointers::stale(blank, a, (0, 0), space, Refl(), p, got);
+        by ground(valid, stale)
+    }
+}

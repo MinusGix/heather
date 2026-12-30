@@ -1,0 +1,78 @@
+// C17 6.4.5. Read a return of one or more plain narrow string
+// literals. Keep whitespace inside the quotes. Reject escapes, prefixes
+// and non-ASCII bytes until there is a character set model.
+export import examples::c::source::expressions;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Literal {
+    struct Definition {
+        id: Source::Text,
+        first: Source::Text,
+        more: List<Source::Text>,
+    }
+
+    // Concatenation precedes the addition of a single terminating zero.
+    fn Definition::string(d: Definition) → Source::Text { d.more.foldl(λ xs ys => xs ++ ys, d.first) }
+
+    fn Definition::array(d: Definition) → Source::Text { d.string() ++ [0] }
+
+    fn gap → Parser<u8, List<u8>> {
+        Source::line_marker.attempt().or(Parser::one_of(BitVec::is_space, "space")).many().quiet()
+    }
+
+    fn word(s: Source::Text) → Parser<u8, Unit> {
+        let got <- Source::token.before(gap);
+        if got == s { Parser::pure(()) } else { Parser::fail("expected keyword or punctuation") }
+    }
+
+    fn quoted → Parser<u8, Source::Text> {
+        let quote: Parser<u8, u8> := Parser::exact(34, "quote");
+        let plain: Parser<u8, u8> := Parser::one_of(λ c =>
+            32 <= c && c <= 126 && c != 34 && c != 92 && c != 63, "plain character");
+        quote.then(plain.many()).before(quote).before(gap)
+    }
+
+    fn definition → Parser<u8, Definition> {
+        let _ <- gap.then(word(b"const")).then(word(b"char")).then(word(b"*"));
+        let id <- Source::token.before(gap);
+        let _ <- word(b"(").then(word(b"void")).then(word(b")"));
+        let _ <- word(b"{").then(word(b"return"));
+        let first <- quoted;
+        let more <- quoted.many();
+        let _ <- word(b";").then(word(b"}"));
+        Parser::pure(Definition::mk(id, first, more))
+    }
+
+    struct Input {
+        name: Source::Text,
+        bytes: Source::Text,
+    }
+
+    fn Input::read(q: Input) → Option<Definition> {
+        match definition.whole(q.bytes) {
+            Err(_) => None,
+            Ok(d) => match Source::name([]).whole([d.id]) {
+                Err(_) => None,
+                Ok(id) => if id == q.name { Some(d) } else { None },
+            },
+        }
+    }
+
+    fn example(text: Source::Text) → Option<Source::Text> {
+        Input::mk(b"f", text).read().map(Definition::array)
+    }
+
+    theorem adjacent: example(b"const char*f(void){return \"a \" \"b\"\" c\";}") = Some(b"a b c" ++ [0]) { Refl() }
+
+    theorem empty: example(b"const char*f(void){return \"\";}") = Some([0]) { Refl() }
+
+    theorem escaped: example(b"const char*f(void){return \"a\\0b\";}") = None { Refl() }
+
+    theorem wide: example(b"const char*f(void){return L\"a\";}") = None { Refl() }
+
+    theorem mutable: example(b"char*f(void){return \"a\";}") = None { Refl() }
+
+    theorem trailing: example(b"const char*f(void){return \"a\";} int g;") = None { Refl() }
+}

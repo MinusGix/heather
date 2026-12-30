@@ -1,0 +1,59 @@
+// Obtain access to and representation of a whole pointer from the
+// same per-byte representation relation as the other memory examples.
+export import self::bytes;
+export import examples::c::transfer::assign;
+import std::core::option;
+
+namespace C::Object::Transfer::Layout({ space: Store::Space }, layout: Layout(space)) {
+    fn encode(p: Store::Pointer) → u64 {
+        match p {
+            None => 0,
+            Some(a) => layout.at(a),
+        }
+    }
+
+    fn RepresentsPointers(mem: Store::Pointers::Heap, m: Bytewise) → Sort {
+        layout.Represents(Store::Pointers::project(layout.encode, mem), m)
+    }
+
+    theorem read_pointer(
+        mem: Store::Pointers::Heap, m: Bytewise, a: Store::Address, p: Store::Pointer,
+        live: Store::Region(space, a, 8, false),
+        repr: layout.RepresentsPointers(mem, m),
+        stored: Store::Pointers::Holds(mem, a, p),
+    ): m.word(64, 8, layout.at(a)) = layout.encode(p) {
+        have n := layout.little(Store::Pointers::project(layout.encode, mem), m, repr,
+            a, 8, layout.encode(p).to_nat(), live, Store::Pointers::word(layout.encode, mem, a, p, stored));
+        cong_fn(λ x => BitVec::of_nat(x, n := 64), n).trans(BitVec::of_nat_to_nat(layout.encode(p)))
+    }
+
+    theorem write_pointer(
+        mem: Store::Pointers::Heap, m: Bytewise, a: Store::Address, p: Store::Pointer,
+        live: Store::Region(space, a, 8, true),
+        repr: layout.RepresentsPointers(mem, m),
+    ): layout.RepresentsPointers(Store::Pointers::assign(mem, a, p), m.write(8, layout.at(a), layout.encode(p))) {
+        let raw := Store::Pointers::project(layout.encode, mem);
+        have written := layout.assign(raw, m, a, 8, layout.encode(p), live, repr);
+        λ b valid x has => written(b, valid, x, Store::Pointers::as_bytes(layout.encode, mem, a, p, b).symm.trans(has))
+    }
+
+    // Reusing the same address for a different live allocation does
+    // not make a stored fragment for an expired allocation valid.
+    theorem reused(
+        mem: Store::Pointers::Heap, a, old, next: Store::Address,
+        gone: space(old.fst) = None, fresh: Live(space, next),
+        reused: layout.at(old) = layout.at(next),
+        p: Store::Pointer,
+        got: Store::Pointers::Holds(Store::Pointers::assign(mem, a, Some(old)), a, p),
+    ): layout.encode(p) = layout.encode(Some(next)) ∧ p ≠ Some(next) ∧ Store::Pointers::valid(space, p) = false {
+        have eq := Store::Pointers::unique(got, Store::Pointers::placed(mem, a, Some(old)));
+        have ⟨block, alive, _⟩ := fresh;
+        have different: Some(old) ≠ Some(next) := λ same => {
+            have equal := Option::some_inj(same);
+            have names: old.fst = next.fst := cong_fn(λ (q: Store::Address) => q.fst, equal);
+            Option::none_ne_some(gone.symm.trans(cong_fn(space, names)).trans(alive))
+        };
+        ⟨cong_fn(layout.encode, eq).trans(reused),
+            λ h => different(eq.symm.trans(h)), Store::Pointers::stale(mem, a, old, space, gone, p, got)⟩
+    }
+}

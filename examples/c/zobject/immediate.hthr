@@ -1,0 +1,44 @@
+// A leaf can return a constant using one immediate move followed by
+// return. Parameterize the value, and check its encoding in each file.
+export import self::platform;
+export import examples::c::object::features;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Asm;
+import x86::Syntax::Instr;
+import x86::State::Regs;
+import std::word;
+
+namespace C::ZObject {
+    struct Returned(v: View, answer: u64, w: View) {
+        back: HasReturned(v, w),
+        result: w.gpr.rax = answer,
+        memory: w.mem = v.mem,
+        vectors: w.vec = v.vec,
+        registers: w.gpr = v.gpr with { rax = w.gpr.rax, rcx = w.gpr.rcx, rdx = w.gpr.rdx, rsp = w.gpr.rsp },
+    }
+
+    fn immediate(n: ℕ) → Code {
+        [
+            asm([0xb8, n % 256, (n / 256) % 256, (n / 65536) % 256, (n / 16777216) % 256],
+                Asm::movImm(Size::b32, Gpr::rax, n)),
+            asm([0xc3], Asm::ret),
+        ]
+    }
+
+    fn answer(n: ℕ) → u64 { Bits::zext(64, bv(n, 32)) }
+
+    theorem moved(
+        n: ℕ, { own: Rights }, { base: Linear },
+        p: Program(own, base, immediate(n)),
+        v: View,
+        g: Called(own, v),
+        start: v.rip = base,
+    ): Eventually(own, Returned(v, answer(n)), v) {
+        Program::run(own := own, base := base, lines := immediate(n), p, [], Returned(v, answer(n)),
+            0, v, start.trans(Linear::plus_zero(base).symm), λ us =>
+            (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Returned::mk(
+                HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), Refl(), Refl(), Refl(), Refl(),
+            ))))
+    }
+}

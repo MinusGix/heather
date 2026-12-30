@@ -18,28 +18,9 @@ import x86::Syntax::Instr;
 import x86::State::Regs;
 
 namespace C::ZObject {
-    fn limit → Code {
-        [
-            asm([0xb8, 0xff, 0xff, 0xff, 0x7f], Asm::movImm(Size::b32, Gpr::rax, 2147483647)),
-            asm([0xc3], Asm::ret),
-        ]
-    }
+    fn limit → Code { immediate(2147483647) }
 
     theorem limit_right: Code::RightWith(features, limit) { Code::encoded(features, limit, Refl()) }
-
-    theorem by_constant(
-        { own: Rights }, { base: Linear },
-        p: Program(own, base, limit),
-        v: View,
-        g: Called(own, v),
-        start: v.rip = base,
-    ): Eventually(own, Returned(v, 2147483647), v) {
-        Program::run(own := own, base := base, lines := limit, p, [], Returned(v, 2147483647),
-            0, v, start.trans(Linear::plus_zero(base).symm), λ us =>
-            (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Returned::mk(
-                HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), Refl(), Refl(), Refl(), Refl(),
-            ))))
-    }
 
     inductive Role {
         size,
@@ -104,15 +85,15 @@ namespace C::ZObject {
         ): Eventually(own, Returned(v, role.meaning(cc.target()).result(cc.target().first(v))), v) {
             match cc {
                 gnu(order) => match role {
-                    int_limit => by_constant(p, v, g, start),
+                    int_limit => moved(2147483647, p, v, g, start),
                     _ => by_gcc(order, p, v, g, start),
                 },
                 llvm => match role {
-                    int_limit => by_constant(p, v, g, start),
+                    int_limit => moved(2147483647, p, v, g, start),
                     _ => by_clang(p, v, g, start),
                 },
                 mingw => match role {
-                    int_limit => by_constant(p, v, g, start),
+                    int_limit => moved(2147483647, p, v, g, start),
                     wrapper => Windows::by_small(p, v, g, start),
                     size => Windows::by_wide(p, v, g, start),
                 },

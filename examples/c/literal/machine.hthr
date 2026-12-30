@@ -1,0 +1,67 @@
+// On a forward link the displacement takes the next instruction
+// address to the literal. It is independent of the load bias.
+export import examples::c::zobject::immediate;
+import x86::Thread::Pieces;
+import x86::Thread::Operands;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Asm;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import std::word;
+
+namespace C::Literal {
+    struct Link {
+        entry: ℕ,
+        dest: ℕ,
+    }
+
+    namespace Link(l: Link) {
+        fn displacement → ℕ { l.dest - (l.entry + 7) }
+
+        fn valid → Bool { (l.entry + 7 <= l.dest) && ((l.displacement() < 2 ^ 31) && (l.dest < 2 ^ 64)) }
+
+        fn code → Code {
+            let n := l.displacement();
+            let addr := Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(n, 64), addressSize = Size16Up::b64);
+            [
+                asm([0x48, 0x8d, 0x05, n % 256, (n / 256) % 256, (n / 65536) % 256, (n / 16777216) % 256],
+                    Instr::move(Move::lea(Size16Up::b64, Gpr::rax, addr))),
+                asm([0xc3], Asm::ret),
+            ]
+        }
+
+        theorem address(
+            bias, rip: Linear,
+            start: rip = bias + bv(l.entry, 64),
+            forward: l.entry + 7 <= l.dest,
+        ): Act::moved(rip + bv(7, 64), bv(l.displacement(), 64)) = bias + bv(l.dest, 64) {
+            have delta: l.entry + 7 + (l.dest - (l.entry + 7)) = l.dest := by omega;
+            rw(start);
+            Follows::moved_sum(bias + bv(l.entry, 64) + bv(7, 64), bv(l.displacement(), 64)).symm.trans(
+                cong_fn(λ (x: Linear) => x + bv(l.displacement(), 64), Linear::plus_plus(bias, l.entry, 7)).trans(
+                    Linear::plus_plus(bias, l.entry + 7, l.displacement()).trans(
+                        cong_fn(λ j => bias + bv(j, 64), delta)
+                    )
+                )
+            )
+        }
+
+        theorem run(
+            { own: Rights }, bias: Linear, v: View,
+            g: Called(own, v),
+            p: Program(own, v.rip, l.code()),
+            start: v.rip = bias + bv(l.entry, 64),
+            forward: l.entry + 7 <= l.dest,
+        ): Eventually(own, ZObject::Returned(v, bias + bv(l.dest, 64)), v) {
+            Program::run(own := own, base := v.rip, lines := l.code(), p, [],
+                ZObject::Returned(v, bias + bv(l.dest, 64)), 0, v, Linear::plus_zero(v.rip).symm,
+                λ us => (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, ZObject::Returned::mk(
+                    HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up),
+                    l.address(bias, v.rip, start, forward), Refl(), Refl(), Refl(),
+                ))))
+        }
+    }
+}

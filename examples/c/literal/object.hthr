@@ -1,0 +1,122 @@
+// The two relocatable formats make different promises. In ELF the
+// relocation names a local string symbol. In these COFF files it names
+// the .rdata section, with the addend in the instruction itself.
+import examples::c::object::files;
+import examples::c::object::symbol;
+import examples::c::object::resolve;
+import native::elf::parse;
+import std::word;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::window;
+import std::data::list::mem;
+
+namespace C::Literal::Relocation {
+    struct Place {
+        section: ℕ,
+        offset: ℕ,
+    }
+
+    fn base → List<u8> { [0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3] }
+
+    // Inspect a whole ELF function, including any relocation which
+    // overlaps it. Other code in the same section may use REX_GOTPCRELX.
+    // Keep a full instruction's distance from possible relaxation there.
+    fn elf(file, name, expected: List<u8>) → Option<Place> {
+        let e <- Elf::Raw::parse_elf(file);
+        <- Option::guard(e.is_relocatable() && (e.header.e_machine == Elf::Raw::EM_X86_64) && (0 < name.len()));
+        let entry <- Object::Resolve::export_name(file, e, Elf::Raw::SHT_SYMTAB, name);
+        let text <- Object::Resolve::section(file, e, entry.st_shndx);
+        let body <- Elf::Raw::RawElf::section_bytes(file, text);
+        let start := entry.st_value;
+        let insns <- body.slice(start, entry.st_size);
+        <- Option::guard(insns == base);
+        let patches <- Object::Symbol::relocations(file, e, entry.st_shndx);
+        <- Option::guard(patches.all(λ r => (r.r_offset + 4 <= text.sh_size)
+            && ((r.r_type == 2) || (r.r_type == 4) || ((r.r_type == 42)
+                && ((r.r_offset + 4 <= start) || (start + 8 + 15 <= r.r_offset))))));
+        let fix <- Object::Symbol::single(patches.fold_filter(λ r =>
+            (start < r.r_offset + 4) && (r.r_offset < start + 8)));
+        // R_X86_64_PC32 uses S + A - P. A = -4 measured from the
+        // relocation field gives the offset from the next instruction.
+        <- Option::guard((fix.r_type == 2) && (fix.r_offset == start + 3)
+            && (fix.r_addend == 18446744073709551612));
+        let tab <- Object::Symbol::single(e.shdrs.fold_filter(λ s => s.sh_type == Elf::Raw::SHT_SYMTAB));
+        let symbols <- Elf::Raw::parse_symtab(file, tab);
+        let dest <- symbols.get(fix.r_sym);
+        <- Option::guard((dest.bind() == Elf::Raw::STB_LOCAL) && (0 < dest.st_shndx)
+            && (((dest.sym_type() == 0) && (dest.st_size == 0))
+                || ((dest.sym_type() == Elf::Raw::STT_OBJECT) && (dest.st_size == expected.len()))));
+        let data <- e.shdrs.get(dest.st_shndx);
+        let label <- e.section_name(file, data);
+        <- Option::guard((data.sh_type == Elf::Raw::SHT_PROGBITS) && (data.sh_flags == 0x32)
+            && (data.sh_entsize == 1) && (label == b".rodata.str1.1"));
+        let mods <- Object::Symbol::relocations(file, e, dest.st_shndx);
+        <- Option::guard(mods.len() == 0);
+        let bytes <- Elf::Raw::RawElf::section_bytes(file, data);
+        let string <- bytes.slice(dest.st_value, expected.len());
+        <- Option::guard(string == expected);
+        Some(Place::mk(dest.st_shndx, dest.st_value))
+    }
+
+    // The symbol index counts auxiliary records, which cannot
+    // themselves be a relocation target. Recognize a static section
+    // symbol named ".rdata" with offset zero.
+    fn section_number(rows: List<Bytes::Row(Object::Coff::symbol)>, n, skip: ℕ) → Option<ℕ> {
+        match rows generalizing (n, skip) {
+            [] => None,
+            [row, .._] with (rest) => {
+                let (a, b, value, section, kind, storage, aux, _) := row;
+                match n {
+                    0 => if (skip == 0) && (a == 0x6164722e) && (b == 0x6174)
+                        && (value == 0) && (kind == 0) && (storage == 3) && (aux == 1) {
+                            Some(section)
+                        } else {
+                            None
+                        },
+                    k + 1 => match skip {
+                        0 => rest(k, aux),
+                        j + 1 => rest(k, j),
+                    },
+                }
+            },
+        }
+    }
+
+    fn coff(file, name, expected: List<u8>) → Option<Place> {
+        let loc <- Object::Coff::locate(file, name);
+        let code <- loc.bytes.slice(loc.start, 8);
+        <- Option::guard(code == base);
+        // IMAGE_REL_AMD64_REL32. The addend is zero in the input bytes.
+        <- Option::guard(loc.patches.all(λ row => {
+            let (at, ix, kind, _) := row;
+            (kind == 4) && (ix < loc.symbols) && (at + 4 <= loc.bytes.len())
+        }));
+        let fix <- Object::Symbol::single(loc.patches.fold_filter(λ row => {
+            let (at, _, _, _) := row;
+            (loc.start < at + 4) && (at < loc.start + 8)
+        }));
+        let (at, index, _, _) := fix;
+        <- Option::guard(at == loc.start + 3);
+        let section <- section_number(loc.entries, index, 0);
+        <- Option::guard(0 < section);
+        let row <- loc.sections.get(section - 1);
+        let (label, _, _, size, pos, rel, _, count, _, flags, _) := row;
+        // Readable initialized data, no COMDAT, no extended relocations.
+        <- Option::guard((label == 0x61746164722e) && (flags / 0x20000000 == 2) && (flags % 0x10000 == 0x40)
+                && ((flags / 0x1000000) % 2 == 0) && (20 + loc.sections.len() * 40 <= pos)
+            && (pos + size <= loc.table_offset) && (expected.len() <= size));
+        <- Option::guard((count == 0) || ((pos + size <= rel) && (rel + 10 * count <= loc.table_offset)));
+        let mods <- Bytes::read_rows(Object::Coff::relocation, count)(file.drop(rel));
+        // The same data section can also contain a table of pointers.
+        <- Option::guard(mods.all(λ patch => {
+            let (place, ix, kind, _) := patch;
+            (kind == 1) && (ix < loc.symbols) && (expected.len() <= place) && (place + 8 <= size)
+        }));
+        let string <- file.slice(pos, expected.len());
+        <- Option::guard(string == expected);
+        Some(Place::mk(section, 0))
+    }
+}

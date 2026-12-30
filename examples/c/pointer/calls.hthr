@@ -1,0 +1,66 @@
+// Each judgment includes a complete read of the expanded definitions.
+// A live record need not contain a valid pointer until a getter runs.
+export import self::source;
+import std::core::option;
+
+namespace C::Accessor::Input(q: Input) {
+    fn Gets(
+        name: Source::Text,
+        s: Shape,
+        space: Store::Space,
+        mem: Store::Pointers::Heap,
+        a: Store::Address,
+        p: Store::Pointer,
+        after: Store::Pointers::Heap,
+    ) → Sort {
+        ∃ d: Pair, q.read() = Some(d)
+            ∧ d.get = name
+            ∧ Store::Region(space, a, s.size, false)
+            ∧ Store::Pointers::Holds(mem, a, p)
+            ∧ Store::Pointers::valid(space, p) = true
+            ∧ after = mem
+    }
+
+    fn Sets(
+        name: Source::Text,
+        s: Shape,
+        space: Store::Space,
+        mem: Store::Pointers::Heap,
+        a: Store::Address,
+        p: Store::Pointer,
+        after: Store::Pointers::Heap,
+    ) → Sort {
+        ∃ d: Pair, q.read() = Some(d)
+            ∧ d.set = name
+            ∧ Store::Region(space, a, s.size, true)
+            ∧ Store::Pointers::valid(space, p) = true
+            ∧ after = Store::Pointers::assign(mem, a, p)
+    }
+
+    theorem only(
+        name: Source::Text, s: Shape, space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address,
+        p, other: Store::Pointer, after: Store::Pointers::Heap,
+        stored: Store::Pointers::Holds(mem, a, p),
+        call: q.Gets(name, s, space, mem, a, other, after),
+    ): other = p ∧ after = mem {
+        have ⟨d, _, _, _, read, _, same⟩ := call;
+        ⟨Store::Pointers::unique(read, stored), same⟩
+    }
+
+    theorem read_back(
+        d: Pair, s: Shape, space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, p: Store::Pointer,
+        after: Store::Pointers::Heap,
+        parsed: q.read() = Some(d),
+        call: q.Sets(d.set, s, space, mem, a, p, after),
+    ):
+        q.Gets(d.get, s, space, after, a, p, after)
+            ∧ ((x: Store::Address) → Store::Outside(a, 8, x) → after(x) = mem(x))
+    {
+        have ⟨d', _, _, region, good, wrote⟩ := call;
+        have room: Store::Region(space, a, s.size, false) :=
+            ⟨region.block, region.live, region.fits, Refl()⟩;
+        have now: Store::Pointers::Holds(after, a, p) := { rw(wrote); Store::Pointers::placed(mem, a, p) };
+        ⟨⟨d, parsed, Refl(), room, now, good, Refl()⟩,
+            λ x outside => { rw(wrote); Store::Pointers::frame(mem, a, p, x, outside) }⟩
+    }
+}

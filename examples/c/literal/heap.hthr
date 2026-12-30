@@ -1,0 +1,100 @@
+// Static initialization is separate from calling the function. Its
+// one literal has a stable allocation identity. The return performs
+// array-to-pointer conversion, with no allocation or store on the call.
+export import self::source;
+export import examples::c::store::view;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Literal {
+    fn start(id: ℕ) → Store::Address { (id, 0) }
+
+    fn Definition::size(d: Definition) → u64 { BitVec::of_nat(d.array().len()) }
+
+    struct Definition::Static(d: Definition, id: ℕ, space: Store::Space, mem: Store::Cells) {
+        extent: d.size().to_nat() = d.array().len(),
+        live: space(id) = Some(Store::Block::mk(d.size(), false)),
+        init: Store::Contains(mem, start(id), d.array(), d.array().len()),
+    }
+
+    namespace Definition(d: Definition) {
+        // Install at a fresh identity. Other blocks keep both their
+        // permissions and their contents, including uninitialized cells.
+        theorem initialize(
+            space: Store::Space, mem: Store::Cells, id: ℕ,
+            fresh: space(id) = None,
+            small: d.array().len() < 2 ^ 64,
+        ): ∃ now: Store::Space, ∃ cells: Store::Cells, d.Static(id, now, cells)
+            ∧ ((a: Store::Address) → (b: Store::Block) → space(a.fst) = Some(b)
+                → now(a.fst) = Some(b) ∧ cells(a) = mem(a))
+        {
+            let now: Store::Space := λ i => if i = id { Some(Store::Block::mk(d.size(), false)) } else { space(i) };
+            let cells: Store::Cells := λ a => if a.fst = id { d.array().get(a.snd) } else { mem(a) };
+            have init: d.Static(id, now, cells) := ⟨BitVec::to_nat_of_nat(64, _, small),
+                Condition::taken(Refl(id)), λ i _ => {
+                    have at: Store::offset(start(id), i) = (id, i) := Refl();
+                    rw(at);
+                    Condition::taken(Refl(id))
+                }⟩;
+            ⟨now, cells, init, λ a b h => {
+                have other: a.fst ≠ id := λ e => { rw(e, fresh) in h; Option::none_ne_some(h) };
+                ⟨Eq::trans(Condition::skipped(other), h), Condition::skipped(other)⟩
+            }⟩
+        }
+    }
+
+    fn Input::Returns(
+        q: Input,
+        id: ℕ,
+        space: Store::Space,
+        mem: Store::Cells,
+        p: Store::Pointer,
+        after: Store::Cells,
+    ) → Sort {
+        ∃ d: Definition, q.read() = Some(d)
+            ∧ d.Static(id, space, mem)
+            ∧ p = Some(start(id))
+            ∧ after = mem
+    }
+
+    namespace Definition::Static({ d: Definition }, { id: ℕ }, { space: Store::Space },
+        { mem: Store::Cells }, h: d.Static(id, space, mem)) {
+        theorem range: Store::Region(space, start(id), d.array().len(), false) {
+            have size := h.extent;
+            ⟨Store::Block::mk(d.size(), false), h.live, by omega, Refl()⟩
+        }
+
+        theorem read(
+            i: ℕ,
+            inside: i < d.array().len(),
+            x: u8,
+            byte: d.array().get(i) = Some(x),
+        ): Store::load(space, mem, Some(start(id)), 0, i) = Ok(x) {
+            Store::read_byte(h.range, mem, 0, i, inside, x, h.init(i, inside).trans(byte))
+        }
+
+        theorem terminator: Store::load(space, mem, Some(start(id)), 0, d.string().len()) = Ok(0) {
+            have size: d.array().len() = d.string().len() + 1 := len_append(d.string(), [0]);
+            have last := nth_append_r(d.string(), [0], 0);
+            rw(add_comm(d.string().len(), 0)) in last;
+            h.read(d.string().len(), by omega, 0, last)
+        }
+
+        theorem protected(i: ℕ, inside: i < d.array().len(), x: u8):
+            Store::store(space, mem, Some(start(id)), 0, i, x) = Err(Fault::read_only(0, i))
+        {
+            have extent := h.extent;
+            have room: 0 + i < d.size().to_nat() := by omega;
+            by ground(Store::store, Store::access, start, h.live, room)
+        }
+
+        theorem only(
+            q: Input,
+            parsed: q.read() = Some(d),
+            p: Store::Pointer, after: Store::Cells,
+        ): q.Returns(id, space, mem, p, after) ↔ (p = Some(start(id)) ∧ after = mem) {
+            ⟨λ r => { have ⟨_, _, _, e⟩ := r; e }, λ e => ⟨d, parsed, h, e⟩⟩
+        }
+    }
+}

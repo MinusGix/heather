@@ -3,6 +3,10 @@ export import self::program;
 import x86::Syntax::Instr;
 import x86::Thread::Fetch;
 export import x86::Thread::Features;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import std::core::bool;
+import std::data::list::list;
 
 namespace C::CPU(features: List<Feature>) {
     fn Supports(own: Rights) → Sort { (f: Feature) → features.contains(f) → own.features.contains(f) }
@@ -28,5 +32,20 @@ namespace C::CPU(features: List<Feature>) {
                 decodes = also_decodes(features, own, supports, l.bytes, l.instr, h.fst.decodes)),
                 also_right(features, own, supports, rest, h.snd)),
         }
+    }
+}
+
+namespace C::CPU {
+    theorem basic(
+        own: Rights,
+        sound: Rights::Sound(own),
+        at: Linear, lines: Code,
+        right: Code::RightWith([], lines),
+        held: own.Holds(at, lines.bytes()),
+    ): Program(own, at, lines) {
+        have cpu: Supports([], own) := λ _ h => impossible_ft(h);
+        have ok := also_right([], own, cpu, lines, right);
+        have loaded: own.Holds(at, lines.bytes() ++ []) := { rw(append_nil); held };
+        Program::mk(sound, ok, Code::placed_in(own, at, lines, [], loaded))
     }
 }

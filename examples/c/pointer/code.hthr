@@ -1,0 +1,100 @@
+// The record pointer is always the first argument. All registers
+// except RSP survive a setter. A getter also writes RAX.
+export import examples::c::zobject::immediate;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Asm;
+import x86::Thread::Ranges;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import std::word;
+
+namespace C::Accessor {
+    fn second(t: Object::Target, v: View) → u64 {
+        match t {
+            sysv => v.gpr.rsi,
+            windows => v.gpr.rdx,
+        }
+    }
+
+    fn load(t: Object::Target) → Code {
+        let move := match t {
+            sysv => asm([0x48, 0x8b, 0x07], Asm::load(Size::b64, Gpr::rax, Asm::at(Gpr::rdi))),
+            windows => asm([0x48, 0x8b, 0x01], Asm::load(Size::b64, Gpr::rax, Asm::at(Gpr::rcx))),
+        };
+        [move, asm([0xc3], Asm::ret)]
+    }
+
+    fn store(t: Object::Target) → Code {
+        let move := match t {
+            sysv => asm([0x48, 0x89, 0x37], Asm::store(Size::b64, Asm::at(Gpr::rdi), Gpr::rsi)),
+            windows => asm([0x48, 0x89, 0x11], Asm::store(Size::b64, Asm::at(Gpr::rcx), Gpr::rdx)),
+        };
+        [move, asm([0xc3], Asm::ret)]
+    }
+
+    struct Loaded(v: View, a: Linear, w: View) {
+        back: HasReturned(v, w),
+        got: w.gpr.rax = v.mem.word(64, 8, a),
+        memory: w.mem = v.mem,
+        vectors: w.vec = v.vec,
+        registers: w.gpr = v.gpr with { rax = w.gpr.rax, rsp = w.gpr.rsp },
+    }
+
+    struct Stored(v: View, a, x: Linear, w: View) {
+        back: HasReturned(v, w),
+        memory: w.mem = v.mem.write(8, a, x),
+        vectors: w.vec = v.vec,
+        registers: w.gpr = v.gpr with { rsp = w.gpr.rsp },
+    }
+
+    theorem read(
+        { own: Rights }, { v: View }, t: Object::Target,
+        prog: Program(own, v.rip, load(t)),
+        g: Called(own, v),
+        access: own.Reads(Range::mk(t.pointer(v), 8)),
+    ): Eventually(own, Loaded(v, t.pointer(v)), v) {
+        let stack := Rights::reading(v.gpr.rsp, 8, g.readable);
+        match t generalizing (prog, access) {
+            sysv => Program::run(own := own, base := v.rip, lines := load(Object::Target::sysv),
+                prog, [], Loaded(v, v.gpr.rdi), 0, v, Linear::plus_zero(v.rip).symm,
+                λ us => (Rights::reading(v.gpr.rdi, 8, access), (stack, (g.lands,
+                    Loaded::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up),
+                        Refl(), Refl(), Refl(), Refl()))))),
+            windows => Program::run(own := own, base := v.rip, lines := load(Object::Target::windows),
+                prog, [], Loaded(v, v.gpr.rcx), 0, v, Linear::plus_zero(v.rip).symm,
+                λ us => (Rights::reading(v.gpr.rcx, 8, access), (stack, (g.lands,
+                    Loaded::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up),
+                        Refl(), Refl(), Refl(), Refl()))))),
+        }
+    }
+
+    theorem write(
+        { own: Rights }, { v: View }, t: Object::Target,
+        prog: Program(own, v.rip, store(t)),
+        g: Called(own, v),
+        access: own.Writes(Range::mk(t.pointer(v), 8)),
+        apart: Range::mk(t.pointer(v), 8).Apart(v.top()),
+    ): Eventually(own, Stored(v, t.pointer(v), second(t, v)), v) {
+        let stack := Rights::reading(v.gpr.rsp, 8, g.readable);
+        have back: v.mem.write(8, t.pointer(v), second(t, v)).word(64, 8, v.gpr.rsp) = v.returnTo() :=
+            Bytewise::same_word(_, _, 64, 8, v.gpr.rsp, Bytewise::write_elsewhere(v.mem, 8, t.pointer(v),
+                second(t, v), v.top(), apart));
+        have lands: v.mem.write(8, t.pointer(v), second(t, v)).word(64, 8, v.gpr.rsp).to_nat() < 2 ^ 47 := {
+            rw(back);
+            g.lands
+        };
+        match t generalizing (prog, access, apart, back, lands) {
+            sysv => Program::run(own := own, base := v.rip, lines := store(Object::Target::sysv),
+                prog, [], Stored(v, v.gpr.rdi, v.gpr.rsi), 0, v, Linear::plus_zero(v.rip).symm,
+                λ us => (Rights::writing(v.gpr.rdi, 8, access), (stack, (lands,
+                    Stored::mk(HasReturned::mk(back, Refl(), Refl(), Refl(), g.up), Refl(), Refl(), Refl()))))),
+            windows => Program::run(own := own, base := v.rip, lines := store(Object::Target::windows),
+                prog, [], Stored(v, v.gpr.rcx, v.gpr.rdx), 0, v, Linear::plus_zero(v.rip).symm,
+                λ us => (Rights::writing(v.gpr.rcx, 8, access), (stack, (lands,
+                    Stored::mk(HasReturned::mk(back, Refl(), Refl(), Refl(), g.up), Refl(), Refl(), Refl()))))),
+        }
+    }
+}

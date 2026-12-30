@@ -1,0 +1,59 @@
+// Project a typed heap to the existing byte model. Null and a
+// pointer that happens to have a particular numeric value are still
+// different source values. The representation is a separate argument.
+export import self::heap;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::Pointers {
+    fn project(encode: Pointer → u64, mem: Heap) → Cells {
+        λ b => match mem(b) {
+            unknown => None,
+            byte(x) => Some(x),
+            part(p, i) => Some(digit(encode(p).to_nat(), i)),
+        }
+    }
+
+    theorem word(
+        encode: Pointer → u64, mem: Heap, a: Address, p: Pointer,
+        stored: Holds(mem, a, p),
+    ): little(project(encode, mem), a, 8) = Some(encode(p).to_nat()) {
+        read_digits(project(encode, mem), a, 8, encode(p).to_nat(),
+            BitVec::to_nat_lt_pow(encode(p)), λ i inside => { rw(project, stored(i, inside)); Refl() })
+    }
+
+    theorem as_bytes(encode: Pointer → u64, mem: Heap, a: Address, p: Pointer, b: Address):
+        project(encode, assign(mem, a, p))(b) = Store::assign(project(encode, mem), a, 8, encode(p))(b)
+    {
+        let i := b.snd - a.snd;
+        have outside: Outside(a, 8, b) → project(encode, assign(mem, a, p))(b)
+            = Store::assign(project(encode, mem), a, 8, encode(p))(b) := λ different => {
+                rw(Store::untouched(project(encode, mem), a, 8, encode(p), b, different));
+                rw(project, frame(mem, a, p, b, different));
+                Refl()
+            };
+        if inside: i < 8 {
+            if same: b = offset(a, i) {
+                have eq: project(encode, assign(mem, a, p))(offset(a, i)) =
+                    Store::assign(project(encode, mem), a, 8, encode(p))(offset(a, i)) := {
+                        rw(project, placed(mem, a, p, i, inside));
+                        Store::placed(project(encode, mem), a, 8, encode(p), i, inside).symm
+                    };
+                cong_fn(project(encode, assign(mem, a, p)), same).trans(eq).trans(
+                    cong_fn(Store::assign(project(encode, mem), a, 8, encode(p)), same.symm)
+                )
+            } else {
+                outside(λ j _ at => {
+                    have pos: b.snd = a.snd + j := cong_fn(λ (q: Address) => q.snd, at);
+                    have eq: j = i := by omega;
+                    same(at.trans(cong_fn(offset(a), eq)))
+                })
+            }
+        } else {
+            outside(λ j less at => {
+                have pos: b.snd = a.snd + j := cong_fn(λ (q: Address) => q.snd, at);
+                inside(by omega)
+            })
+        }
+    }
+}

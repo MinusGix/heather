@@ -1,0 +1,59 @@
+// A getter in a different object may be called through an alias after
+// the setter returns. The caller may change other memory, e.g. the
+// return slot. Only the live allocations in the model must be stable.
+export import self::file;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Shows;
+import x86::Thread::Image;
+import x86::Thread::Fetch;
+import std::core::option;
+
+namespace C::Accessor {
+    theorem zero(
+        { q: Input }, { d: Pair }, { s: Shape }, { space: Store::Space }, { mem: Store::Pointers::Heap },
+        { a: Store::Address }, { p: Store::Pointer }, { layout: Object::Transfer::Layout(space) }, { v, w: View },
+        value: Value(space, layout, p),
+        h: ReadBack(q, d, s, space, mem, a, p, layout, v, w),
+    ): w.gpr.rax = 0 ↔ p = None {
+        have bits := h.right.left;
+        ⟨λ eq => value.null(bits.symm.trans(eq)), λ null => { rw(bits, null); Refl() }⟩
+    }
+
+    theorem Certificate::after_set(
+        { file: List<Byte> }, { t: Object::Target }, { q: Input }, { d: Pair }, { s: Shape }, { probe: List<ℕ> },
+        getter: Certificate(file, t, q, d, s, probe),
+        { space: Store::Space }, { mem: Store::Pointers::Heap }, { a: Store::Address }, { p: Store::Pointer },
+        { layout: Object::Transfer::Layout(space) }, { v, w: View }, { address: Linear }, { setter: Input },
+        at: At(space, mem, a, s, true, layout, v, address),
+        valid: Value(space, layout, p),
+        changed: Written(setter, d, s, space, mem, a, p, layout, v, w),
+        b: Store::Address,
+        live: Object::Transfer::Live(space, b),
+        alias: layout.at(b) = address,
+        own: Rights,
+        sound: Rights::Sound(own),
+        next: View,
+        stable: (x: Store::Address) → Object::Transfer::Live(space, x) → next.mem(layout.at(x)) = w.mem(layout.at(x)),
+        call: Called(own, next),
+        loaded: own.Holds(next.rip, load(t).bytes()),
+        arg: t.pointer(next) = layout.at(b),
+        reads: own.Reads(Range::mk(t.pointer(next), 8)),
+    ): b = a ∧ Eventually(own, ReadBack(q, d, s, space, Store::Pointers::assign(mem, a, p), b, p, layout, next), next) {
+        have here: Object::Transfer::Live(space, a) := {
+            have fits := at.record.fits;
+            have size := s.room;
+            ⟨at.record.block, at.record.live, by omega⟩
+        };
+        have same := layout.distinct(b, a, live, here, alias.trans(at.here.symm));
+        let after := Store::Pointers::assign(mem, a, p);
+        have loc := arg.trans(alias);
+        have ⟨_, _, bytes, got, _⟩ := changed;
+        have ⟨_, _, _, region, stored, _, _⟩ := got;
+        have ready: At(space, after, a, s, false, layout, next, t.pointer(next)) :=
+            ⟨region, λ x ok y has => stable(x, ok).trans(bytes(x, ok, y, has)), at.here.trans(loc.symm),
+                { rw(loc); at.nonnull }, { rw(loc); at.aligned }, { rw(loc); at.extent }⟩;
+        have ran := getter.get(space, after, a, p, layout, valid, own, sound, next, call, loaded, ready, stored, reads);
+        ⟨same, { rw(same); ran }⟩
+    }
+}

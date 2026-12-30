@@ -1,0 +1,153 @@
+// One certificate binds a pair of C definitions to a pair of symbols
+// in the same relocatable object. Both run on a shared typed heap.
+// No rule interprets an arbitrary numerical address as a C pointer.
+export import self::calls;
+export import self::code;
+export import self::layout;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Accessor {
+    struct Certificate(file: List<Byte>, t: Object::Target, q: Input, d: Pair, s: Shape, probe: List<ℕ>) {
+        parsed: q.read() = Some(d),
+        measured: s.matches(probe) = true,
+        getter: ZObject::Contains(t, file, d.get, load(t).bytes()),
+        setter: ZObject::Contains(t, file, d.set, store(t).bytes()),
+        load_ok: Code::RightWith([], load(t)),
+        store_ok: Code::RightWith([], store(t)),
+    }
+
+    struct At(
+        space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, s: Shape, write: Bool,
+        layout: Object::Transfer::Layout(space), v: View, address: Linear,
+    ) {
+        record: Store::Region(space, a, s.size, write),
+        bytes: layout.RepresentsPointers(mem, v.mem),
+        here: layout.at(a) = address,
+        nonnull: address ≠ 0,
+        aligned: address.to_nat() % s.align = 0,
+        extent: address.to_nat() + s.size <= 2 ^ 64,
+    }
+
+    theorem At::first(
+        { space: Store::Space }, { mem: Store::Pointers::Heap }, { a: Store::Address }, { s: Shape }, { write: Bool },
+        { layout: Object::Transfer::Layout(space) }, { v: View }, { address: Linear },
+        at: At(space, mem, a, s, write, layout, v, address),
+    ): Store::Region(space, a, 8, write) {
+        have fits := at.record.fits;
+        have size := s.room;
+        ⟨at.record.block, at.record.live, by omega, at.record.permitted⟩
+    }
+
+    // The argument to the setter, or the value originally in the
+    // getter's field. Neither call needs read access to the pointee.
+    struct Value(space: Store::Space, layout: Object::Transfer::Layout(space), p: Store::Pointer) {
+        permitted: Store::Pointers::valid(space, p) = true,
+        null: layout.encode(p) = 0 → p = None,
+    }
+
+    fn ReadBack(
+        q: Input,
+        d: Pair,
+        s: Shape,
+        space: Store::Space,
+        mem: Store::Pointers::Heap,
+        a: Store::Address,
+        p: Store::Pointer,
+        layout: Object::Transfer::Layout(space),
+        v, w: View,
+    ) → Sort {
+        Loaded(v, layout.at(a), w)
+            ∧ w.gpr.rax = layout.encode(p)
+            ∧ ((x: Store::Pointer) → (after: Store::Pointers::Heap)
+                → (q.Gets(d.get, s, space, mem, a, x, after) ↔ (x = p ∧ after = mem)))
+    }
+
+    fn Written(
+        q: Input,
+        d: Pair,
+        s: Shape,
+        space: Store::Space,
+        mem: Store::Pointers::Heap,
+        a: Store::Address,
+        p: Store::Pointer,
+        layout: Object::Transfer::Layout(space),
+        v, w: View,
+    ) → Sort {
+        let after := Store::Pointers::assign(mem, a, p);
+        Stored(v, layout.at(a), layout.encode(p), w)
+            ∧ q.Sets(d.set, s, space, mem, a, p, after)
+            ∧ layout.RepresentsPointers(after, w.mem)
+            ∧ q.Gets(d.get, s, space, after, a, p, after)
+            ∧ ((b: Store::Address) → Store::Outside(a, 8, b) → after(b) = mem(b))
+    }
+
+    namespace Certificate(
+        { file: List<Byte> }, { t: Object::Target }, { q: Input }, { d: Pair }, { s: Shape }, { probe: List<ℕ> },
+        proof: Certificate(file, t, q, d, s, probe),
+    ) {
+        theorem get(
+            space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, p: Store::Pointer,
+            layout: Object::Transfer::Layout(space),
+            valid: Value(space, layout, p),
+            own: Rights,
+            sound: Rights::Sound(own),
+            v: View,
+            call: Called(own, v),
+            loaded: own.Holds(v.rip, load(t).bytes()),
+            at: At(space, mem, a, s, false, layout, v, t.pointer(v)),
+            stored: Store::Pointers::Holds(mem, a, p),
+            reads: own.Reads(Range::mk(t.pointer(v), 8)),
+        ): Eventually(own, ReadBack(q, d, s, space, mem, a, p, layout, v), v) {
+            have program := CPU::basic(own, sound, v.rip, load(t), proof.load_ok, loaded);
+            have ran := read(own := own, v := v, t, program, call, reads);
+            have got := layout.read_pointer(mem, v.mem, a, p, at.first, at.bytes, stored);
+            Eventually::weaken(own := own, P := Loaded(v, t.pointer(v)),
+                Q := ReadBack(q, d, s, space, mem, a, p, layout, v), v := v, ran, λ w h => {
+                    have body: Loaded(v, layout.at(a), w) := { rw(at.here); h };
+                    ⟨body, body.got.trans(got), λ x after => ⟨q.only(d.get, s, space, mem, a, p, x, after, stored),
+                        λ pair => {
+                            have same: Store::Pointers::Holds(mem, a, x) := { rw(pair.left); stored };
+                            have good: Store::Pointers::valid(space, x) = true := { rw(pair.left); valid.permitted };
+                            ⟨d, proof.parsed, Refl(), at.record, same, good, pair.right⟩
+                        }⟩⟩
+                })
+        }
+
+        theorem set(
+            space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, p: Store::Pointer,
+            layout: Object::Transfer::Layout(space),
+            valid: Value(space, layout, p),
+            own: Rights,
+            sound: Rights::Sound(own),
+            v: View,
+            call: Called(own, v),
+            loaded: own.Holds(v.rip, store(t).bytes()),
+            at: At(space, mem, a, s, true, layout, v, t.pointer(v)),
+            arg: layout.encode(p) = second(t, v),
+            writes: own.Writes(Range::mk(t.pointer(v), 8)),
+            apart: Range::mk(t.pointer(v), 8).Apart(v.top()),
+        ): Eventually(own, Written(q, d, s, space, mem, a, p, layout, v), v) {
+            have program := CPU::basic(own, sound, v.rip, store(t), proof.store_ok, loaded);
+            have ran := write(own := own, v := v, t, program, call, writes, apart);
+            let after := Store::Pointers::assign(mem, a, p);
+            have source: q.Sets(d.set, s, space, mem, a, p, after) :=
+                ⟨d, proof.parsed, Refl(), at.record, valid.permitted, Refl()⟩;
+            have next := q.read_back(d, s, space, mem, a, p, after, proof.parsed, source);
+            Eventually::weaken(own := own, P := Stored(v, t.pointer(v), second(t, v)),
+                Q := Written(q, d, s, space, mem, a, p, layout, v), v := v, ran, λ w h => {
+                    have body: Stored(v, layout.at(a), layout.encode(p), w) := { rw(at.here, arg); h };
+                    have kept: layout.RepresentsPointers(after, w.mem) := {
+                        rw(body.memory);
+                        layout.write_pointer(mem, v.mem, a, p, at.first, at.bytes)
+                    };
+                    ⟨body, source, kept, next.left, next.right⟩
+                })
+        }
+    }
+}

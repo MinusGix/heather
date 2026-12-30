@@ -1,0 +1,86 @@
+// Parse a typedef, the prefix of its struct through the first member,
+// and complete get and set functions. The compiler supplies the extent
+// and alignment of the whole struct. The rest of it can vary by target.
+export import self::heap;
+export import examples::c::record::declaration;
+import examples::c::source::expressions;
+import std::core::option;
+import std::data::list::equal;
+
+namespace C::Accessor {
+    struct Input {
+        declaration: Source::Text,
+        prefix: Source::Text,
+        getter: Source::Text,
+        setter: Source::Text,
+    }
+
+    struct Pair {
+        tag: Source::Text,
+        type_name: Source::Text,
+        member: Source::Text,
+        get: Source::Text,
+        set: Source::Text,
+    }
+
+    fn typedef_name → Parser<Source::Text, Source::Text × Source::Text> {
+        let _ <- Source::symbol(b"typedef").then(Source::symbol(b"struct"));
+        let tag <- Source::name([]);
+        let alias <- Source::name([]).before(Source::symbol(b";"));
+        Parser::pure((tag, alias))
+    }
+
+    fn first(tag: Source::Text) → Parser<Source::Text, Source::Text> {
+        let _ <- Source::symbol(b"struct").then(Source::symbol(tag)).then(Source::symbol(b"{"));
+        let _ <- Source::symbol(b"void").then(Source::symbol(b"*"));
+        Source::name([]).before(Source::symbol(b";"))
+    }
+
+    fn getter(t, field: Source::Text) → Parser<Source::Text, Source::Text> {
+        let _ <- Source::symbol(b"void").then(Source::symbol(b"*"));
+        let id <- Source::name([]).before(Source::symbol(b"("));
+        let _ <- Source::symbol(b"const").then(Source::symbol(t)).then(Source::symbol(b"*"));
+        let self <- Source::name([]).before(Source::symbol(b")"));
+        let _ <- Source::symbol(b"{").then(Source::symbol(b"return"));
+        let _ <- Source::symbol(self).then(Source::symbol(b"->")).then(Source::symbol(field));
+        let _ <- Source::symbol(b";").then(Source::symbol(b"}"));
+        Parser::pure(id)
+    }
+
+    fn setter(t, field: Source::Text) → Parser<Source::Text, Source::Text> {
+        let id <- Source::symbol(b"void").then(Source::name([])).before(Source::symbol(b"("));
+        let _ <- Source::symbol(t).then(Source::symbol(b"*"));
+        let self <- Source::name([]).before(Source::symbol(b","));
+        let _ <- Source::symbol(b"void").then(Source::symbol(b"*"));
+        let x <- Source::name([]).before(Source::symbol(b")"));
+        let _ <- Source::symbol(b"{").then(Source::symbol(self)).then(Source::symbol(b"->"));
+        let _ <- Source::symbol(field).then(Source::symbol(b"=")).then(Source::symbol(x));
+        let _ <- Source::symbol(b";").then(Source::symbol(b"}"));
+        if self == x { Parser::fail("duplicate parameter") } else { Parser::pure(id) }
+    }
+
+    fn Input::read(q: Input) → Option<Pair> {
+        let ty <- Record::read(typedef_name, q.declaration);
+        let m <- Record::read(first(ty.fst), q.prefix);
+        let get <- Record::read(getter(ty.snd, m), q.getter);
+        let set <- Record::read(setter(ty.snd, m), q.setter);
+        if get == set || get == ty.snd || set == ty.snd {
+            None
+        } else {
+            Some(Pair::mk(ty.fst, ty.snd, m, get, set))
+        }
+    }
+
+    struct Shape {
+        size: ℕ,
+        align: ℕ,
+        room: 8 <= size,
+    }
+
+    // sizeof(T), _Alignof(T), offsetof(T, field), sizeof(field),
+    // sizeof(void *), _Alignof(void *), CHAR_BIT.
+    fn Shape::matches(s: Shape, probe: List<ℕ>) → Bool {
+        8 <= s.align && s.align % 8 == 0 && s.size % s.align == 0
+            && probe == [s.size, s.align, 0, 8, 8, 8, 8]
+    }
+}
