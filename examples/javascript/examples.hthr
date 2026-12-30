@@ -28,6 +28,8 @@ import self::note_laws;
 import self::integer_observations;
 import self::receiver_examples;
 import self::realm_laws;
+import self::creation_store;
+import self::number_function;
 import self::replacement;
 import self::unicode_observations;
 import self::url_arguments;

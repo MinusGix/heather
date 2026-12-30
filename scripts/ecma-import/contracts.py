@@ -12,7 +12,7 @@ from call_sites import calls
 from source import DIRECTORY, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "7628508e603c57f9291c181e4c78f4e23f565fef9f2010610838f1c0ca193c8f"
+PIN = "82ef056f02c53853320b11c3701794cf3c3f79da45d8058f10ab4280bca1f35f"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -88,6 +88,9 @@ def pinned(path=PATH):
 # discharge a refinement (e.g. a Value passed to Number::equal).
 TYPES = {
     "an internal slot name": "SlotName",
+    "an Object or *null*": "Object|Null",
+    "a List of names of internal slots": "List<SlotName>",
+    "a List of internal slot names": "List<SlotName>",
     "a List of either ECMAScript language values or ~empty~": "List<SetCell>",
     "a code unit": "CodeUnit", "a code point": "CodePoint", "a Unicode code point": "CodePoint",
     "a sequence of Unicode code points": "List<CodePoint>", "a List of code points": "List<CodePoint>",

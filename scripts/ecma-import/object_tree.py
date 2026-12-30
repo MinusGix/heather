@@ -108,6 +108,11 @@ def expression(node):
         return name + "(" + ", ".join(map(argument, args)) + ")"
     if kind == "InvokeNumericMethodExpression":
         return f"{data['base']}::{data['name']}(" + ", ".join(map(expression, data["args"])) + ")"
+    if kind == "ListConcatExpression":
+        left, right = data["exprs"]
+        return f"the list-concatenation of {expression(left)} and {expression(right)}"
+    if kind == "NewTargetLiteral" and data == {}:
+        return "NewTarget"
     if kind == "ListExpression":
         if data["form"] == {"EmptyList": {"isNewUsed": True, "typeDesc": None}}:
             return "a new empty List"
@@ -147,6 +152,10 @@ def condition(node):
         token = {"Eq": "=", "LessThan": "&lt;", "GreaterThan": ">"}[op]
         return f"{expression(data['left'])} {token} {expression(data['right'])}"
     if kind == "ContainsCondition":
+        if "Expr" in data["target"]:
+            require(data["negation"] is False, "negated membership test")
+            item = unwrap(data["target"], "Expr")["expr"]
+            return f"{expression(data['list'])} contains {expression(item)}"
         target = unwrap(data["target"], "SuchThat")
         require(data["negation"] is False and target["tyOpt"] == "a Private Element", "expected private entry search")
         name = variable(target["x"])
@@ -205,7 +214,7 @@ def object_steps(name, body):
             return Step(i, condition(data["cond"]), branch)
         if kind == "AssertStep":
             test = data["cond"]
-            if name in ("GetPrototypeFromConstructor", "OrdinaryCreateFromConstructor"):
+            if name == "GetPrototypeFromConstructor":
                 prose = unwrap(unwrap(test, "ExpressionCondition")["expr"], "YetExpression")
                 require(prose["block"] is None, "nested steps in the intrinsic assertion")
                 reviewed.append("intrinsic prototype name")

@@ -1,0 +1,200 @@
+// Constructing a wrapper cannot run a prototype getter before
+// completing the conversion. A plain call never reads a prototype.
+import self::constructors;
+import self::creation_laws;
+import self::realm_laws;
+import self::unbox_laws;
+
+namespace Calls {
+    theorem missing<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy,
+        s: CreationHeap<X>,
+    ): vm.number_constructor(realms, None, symbol, p, None).run(s) = (Ok(Number(JSNumber::zero(false))), s) {
+        Refl()
+    }
+
+    theorem explicit_undefined<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy,
+        s: CreationHeap<X>,
+    ): vm.number_constructor(realms, None, symbol, p, Some(Undefined)).run(s) = (Ok(Number(JSNumber::nan)), s) {
+        Refl()
+    }
+
+    theorem on_bigint<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy,
+        s: CreationHeap<X>, n: ℤ,
+    ): vm.number_constructor(realms, None, symbol, p, Some(BigInt(n))).run(s) =
+        (Ok(Number(SafeInteger::from_integer(n))), s)
+    {
+        Refl()
+    }
+
+    theorem on_number<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy,
+        s: CreationHeap<X>, n: JSNumber,
+    ): vm.number_constructor(realms, None, symbol, p, Some(Number(n))).run(s) = (Ok(Number(n)), s) {
+        Refl()
+    }
+
+    theorem numeric_abrupt<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, target: Option<ℕ>, symbol: ℕ,
+        p: NumericText::Policy, v, e: Value, s, t: CreationHeap<X>,
+        bad: vm.to_numeric(symbol, p, v).run(s) = (Err(e), t),
+    ): vm.number_constructor(realms, target, symbol, p, Some(v)).run(s) = (Err(e), t) {
+        rw(number_constructor, Eval::bind, number_input, Eval::bind, bad);
+        Refl()
+    }
+
+    theorem prototype_abrupt<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, ctor, symbol: ℕ, p: NumericText::Policy,
+        v: Option<Value>, n: JSNumber, e: Value, s, t, u: CreationHeap<X>,
+        converted: vm.number_input(symbol, p, v).run(s) = (Ok(n), t),
+        bad: realms.get_prototype_from_constructor(vm.ops, ctor, NumberProto).run(t) = (Err(e), u),
+    ): vm.number_constructor(realms, Some(ctor), symbol, p, v).run(s) = (Err(e), u) {
+        have error := realms.allocation_abrupt(vm.ops, ctor, NumberProto, Some([NumberDataName]), t, u, e, bad);
+        rw(number_constructor, Eval::bind, converted);
+        @Eval::bind_err(CreationHeap<X>, ℕ, Value, realms.ordinary_create_from_constructor(vm.ops, ctor, NumberProto, Some([NumberDataName])), t, u, e, error, λ id =>
+            Eval::mk(λ x => (Ok(Object(id)), x.initialize(id, NumberDataName, Number(n)))))
+    }
+
+    theorem number_created<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, ctor, symbol: ℕ, p: NumericText::Policy,
+        v: Option<Value>, n: JSNumber, parent: ℕ, s, t, u: CreationHeap<X>,
+        converted: vm.number_input(symbol, p, v).run(s) = (Ok(n), t),
+        got: realms.get_prototype_from_constructor(vm.ops, ctor, NumberProto).run(t) = (Ok(parent), u),
+    ): vm.number_constructor(realms, Some(ctor), symbol, p, v).run(s) =
+        (Ok(Object(u.next)), u.finish(CreationHeap::ready(Some(parent), [NumberDataName]), NumberDataName, Number(n)))
+    {
+        have step := realms.allocated(vm.ops, ctor, NumberProto, [NumberDataName], t, u, parent, got);
+        rw(number_constructor, Eval::bind, converted);
+        @Eval::bind_ok(CreationHeap<X>, ℕ, Value, realms.ordinary_create_from_constructor(vm.ops, ctor, NumberProto, Some([NumberDataName])), t,
+            u.insert(CreationHeap::ready(Some(parent), [NumberDataName])), u.next, step, λ id =>
+            Eval::mk(λ x => (Ok(Object(id)), x.initialize(id, NumberDataName, Number(n)))))
+    }
+}
+
+namespace PropertyOps {
+    theorem plain_boolean<X>(
+        ops: PropertyOps<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, host: Host, v: Value, s: CreationHeap<X>,
+    ): ops.boolean_constructor(realms, None, host, v).run(s) = (Ok(Boolean(host.to_boolean(v))), s) {
+        Refl()
+    }
+
+    theorem boolean_abrupt<X>(
+        ops: PropertyOps<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, ctor: ℕ, host: Host, v, e: Value,
+        s, t: CreationHeap<X>,
+        bad: realms.get_prototype_from_constructor(ops, ctor, BooleanProto).run(s) = (Err(e), t),
+    ): ops.boolean_constructor(realms, Some(ctor), host, v).run(s) = (Err(e), t) {
+        have error := realms.allocation_abrupt(ops, ctor, BooleanProto, Some([BooleanDataName]), s, t, e, bad);
+        rw(boolean_constructor, Eval::bind, error);
+        Refl()
+    }
+
+    theorem boolean_created<X>(
+        ops: PropertyOps<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, ctor: ℕ, host: Host, v: Value, parent: ℕ,
+        s, t: CreationHeap<X>,
+        got: realms.get_prototype_from_constructor(ops, ctor, BooleanProto).run(s) = (Ok(parent), t),
+    ): ops.boolean_constructor(realms, Some(ctor), host, v).run(s) =
+        (Ok(Object(t.next)), t.finish(CreationHeap::ready(Some(parent), [BooleanDataName]), BooleanDataName,
+            Boolean(host.to_boolean(v))))
+    {
+        have step := realms.allocated(ops, ctor, BooleanProto, [BooleanDataName], s, t, parent, got);
+        rw(boolean_constructor, Eval::bind, step);
+        Refl()
+    }
+}
+
+namespace CreationHeap {
+    theorem number_slot<X>(
+        s: CreationHeap<X>, parent: ℕ, n: JSNumber, ambient: X → ℕ → PrimitiveSlots,
+    ): s.finish(ready(Some(parent), [NumberDataName]), NumberDataName, Number(n)).slots(s.next, ambient) =
+        PrimitiveSlots::allocated(WrapNumber(n))
+    {
+        rw(slots, written);
+        Refl()
+    }
+
+    theorem unbox_number<X>(
+        ops: PropertyOps<CreationHeap<X>>, ambient: X → ℕ → PrimitiveSlots, parent: ℕ, n: JSNumber, s: CreationHeap<X>,
+    ): receiver(ops, ambient).number_value_of(Object(s.next)).run(
+        s.finish(ready(Some(parent), [NumberDataName]), NumberDataName, Number(n))
+    ) =
+        (Ok(Number(n)), s.finish(ready(Some(parent), [NumberDataName]), NumberDataName, Number(n)))
+    {
+        let end := s.finish(ready(Some(parent), [NumberDataName]), NumberDataName, Number(n));
+        have data: receiver(ops, ambient).slots(end, s.next) = PrimitiveSlots::allocated(WrapNumber(n)) :=
+            number_slot(s, parent, n, ambient);
+        have read := Brand::object(NumberBrand, receiver(ops, ambient), s.next, end);
+        read.trans(by rw(data))
+    }
+
+    theorem boolean_slot<X>(
+        s: CreationHeap<X>, parent: ℕ, b: Bool, ambient: X → ℕ → PrimitiveSlots,
+    ): s.finish(ready(Some(parent), [BooleanDataName]), BooleanDataName, Boolean(b)).slots(s.next, ambient) =
+        PrimitiveSlots::allocated(WrapBoolean(b))
+    {
+        rw(slots, written);
+        Refl()
+    }
+
+    theorem unbox_boolean<X>(
+        ops: PropertyOps<CreationHeap<X>>, ambient: X → ℕ → PrimitiveSlots, parent: ℕ, b: Bool, s: CreationHeap<X>,
+    ): receiver(ops, ambient).boolean_value_of(Object(s.next)).run(
+        s.finish(ready(Some(parent), [BooleanDataName]), BooleanDataName, Boolean(b))
+    ) =
+        (Ok(Boolean(b)), s.finish(ready(Some(parent), [BooleanDataName]), BooleanDataName, Boolean(b)))
+    {
+        let end := s.finish(ready(Some(parent), [BooleanDataName]), BooleanDataName, Boolean(b));
+        have data: receiver(ops, ambient).slots(end, s.next) = PrimitiveSlots::allocated(WrapBoolean(b)) :=
+            boolean_slot(s, parent, b, ambient);
+        have read := Brand::object(BooleanBrand, receiver(ops, ambient), s.next, end);
+        read.trans(by rw(data))
+    }
+}
+
+// The receiver does not need access to the getter, its result's
+// properties, the original conversion method or its effects.
+theorem Calls::number_roundtrip<X>(
+    vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, ctor, symbol: ℕ, p: NumericText::Policy,
+    v: Option<Value>, n: JSNumber, parent: ℕ, s, t, u: CreationHeap<X>, ambient: X → ℕ → PrimitiveSlots,
+    converted: vm.number_input(symbol, p, v).run(s) = (Ok(n), t),
+    got: realms.get_prototype_from_constructor(vm.ops, ctor, NumberProto).run(t) = (Ok(parent), u),
+): vm.number_constructor(realms, Some(ctor), symbol, p, v).bind(
+    λ x => CreationHeap::receiver(vm.ops, ambient).number_value_of(x)
+).run(s) =
+    (Ok(Number(n)), u.finish(CreationHeap::ready(Some(parent), [NumberDataName]), NumberDataName, Number(n)))
+{
+    have created := vm.number_created(realms, ctor, symbol, p, v, n, parent, s, t, u, converted, got);
+    rw(Eval::bind, created);
+    CreationHeap::unbox_number(vm.ops, ambient, parent, n, u)
+}
+
+theorem PropertyOps::boolean_roundtrip<X>(
+    ops: PropertyOps<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, ctor: ℕ, host: Host, v: Value, parent: ℕ,
+    s, t: CreationHeap<X>, ambient: X → ℕ → PrimitiveSlots,
+    got: realms.get_prototype_from_constructor(ops, ctor, BooleanProto).run(s) = (Ok(parent), t),
+): ops.boolean_constructor(realms, Some(ctor), host, v).bind(
+    λ x => CreationHeap::receiver(ops, ambient).boolean_value_of(x)
+).run(s) =
+    (Ok(Boolean(host.to_boolean(v))), t.finish(CreationHeap::ready(Some(parent), [BooleanDataName]), BooleanDataName,
+        Boolean(host.to_boolean(v))))
+{
+    have created := ops.boolean_created(realms, ctor, host, v, parent, s, t, got);
+    rw(Eval::bind, created);
+    CreationHeap::unbox_boolean(ops, ambient, parent, host.to_boolean(v), t)
+}
+
+theorem PropertyOps::truthy_wrapper<X>(
+    ops: PropertyOps<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, ctor: ℕ, v: Value, parent: ℕ,
+    s, t: CreationHeap<X>,
+    got: realms.get_prototype_from_constructor(ops, ctor, BooleanProto).run(s) = (Ok(parent), t),
+): ops.boolean_constructor(realms, Some(ctor), Standard, v).bind(
+    ops.boolean_constructor(realms, None, Standard)
+).run(s) =
+    (Ok(Boolean(true)), t.finish(CreationHeap::ready(Some(parent), [BooleanDataName]), BooleanDataName,
+        Boolean(Standard.to_boolean(v))))
+{
+    have created := ops.boolean_created(realms, ctor, Standard, v, parent, s, t, got);
+    rw(Eval::bind, created);
+    Refl()
+}

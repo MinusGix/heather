@@ -106,7 +106,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     kind, = head
     op = head[kind]
     params = [unwrap(p, "Param") for p in op["params"]]
-    optional = {"Call": 2, "ToPrimitive": 1}.get(op.get("name"))
+    optional = {"Call": 2, "ToPrimitive": 1, "OrdinaryObjectCreate": 1, "OrdinaryCreateFromConstructor": 2}.get(op.get("name"))
     if kind == "BuiltinHead" and "Getter" not in op["path"] and builtin_path(op["path"]) in (
             "Set.prototype.forEach", "Map.prototype.forEach"):
         require(len(params) == 2, "expected callback and optional receiver")
@@ -191,6 +191,9 @@ def check_header(algorithm, header, *, strict=False):
     """Keep even reviewed discrepancies out of the matched signature count."""
     if header == algorithm.header:
         return None
+    if (not strict and algorithm.name == "MakeBasicObject"
+            and header == algorithm.header.replace("a List of internal slot names", "a List of Strings")):
+        return "ESMeta gives a List of Strings. Requiring internal slot names as in ECMA-262."
     if (not strict and algorithm.clause == TO_INTEGER
             and header == algorithm.header.replace(INTEGER_RANGE + ",", "an integer")):
         return "ESMeta result type omits both infinities. Using the ECMA-262 header and checking both returns."
@@ -308,6 +311,12 @@ def audit(algorithm, calls, arities):
             extra["PrivateGet"] = ("?", 2)
         else:
             extra.update({"PrivateSet": ("?", 3), "Set": ("?", 4), "GetGlobalObject": ("", 0)})
+    if algorithm.name in ("Number", "Boolean"):
+        extra["OrdinaryCreateFromConstructor"] = ("?", 3)
+        if algorithm.name == "Number":
+            extra["ToNumeric"] = ("?", 1)
+    if algorithm.name == "OrdinaryCreateFromConstructor":
+        extra["GetPrototypeFromConstructor"] = ("?", 2)
     if algorithm.name == "GetFunctionRealm":
         extra.update({"GetFunctionRealm": ("?", 1), "ValidateNonRevokedProxy": ("?", 1)})
     if algorithm.name == "GetPrototypeFromConstructor":

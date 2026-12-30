@@ -1122,6 +1122,34 @@
       </emu-note>
     </emu-clause>
 
+    <emu-clause id="sec-makebasicobject" type="abstract operation">
+      <h1>
+        MakeBasicObject (
+          _internalSlotsList_: a List of internal slot names,
+        ): an Object
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is the source of all ECMAScript objects that are created algorithmically, including both ordinary objects and exotic objects. It factors out common steps used in creating all objects, and centralizes object creation.</dd>
+      </dl>
+
+      <emu-alg>
+        1. Set _internalSlotsList_ to the list-concatenation of _internalSlotsList_ and « [[PrivateElements]] ».
+        1. Let _obj_ be a newly created object with an internal slot for each name in _internalSlotsList_.
+        1. NOTE: As described in <emu-xref href="#sec-object-internal-methods-and-internal-slots" title></emu-xref>, the initial value of each such internal slot is *undefined* unless specified otherwise.
+        1. Set _obj_.[[PrivateElements]] to a new empty List.
+        1. Set _obj_'s essential internal methods to the default ordinary object definitions specified in <emu-xref href="#sec-ordinary-object-internal-methods-and-internal-slots"></emu-xref>.
+        1. Assert: If the caller will not be overriding both _obj_'s [[GetPrototypeOf]] and [[SetPrototypeOf]] essential internal methods, then _internalSlotsList_ contains [[Prototype]].
+        1. Assert: If the caller will not be overriding all of _obj_'s [[SetPrototypeOf]], [[IsExtensible]], and [[PreventExtensions]] essential internal methods, then _internalSlotsList_ contains [[Extensible]].
+        1. If _internalSlotsList_ contains [[Extensible]], set _obj_.[[Extensible]] to *true*.
+        1. Return _obj_.
+      </emu-alg>
+
+      <emu-note>
+        <p>Within this specification, exotic objects are created in abstract operations such as ArrayCreate and BoundFunctionCreate by first calling MakeBasicObject to obtain a basic, foundational object, and then overriding some or all of that object's internal methods. In order to encapsulate exotic object creation, the object's essential internal methods are never modified outside those operations.</p>
+      </emu-note>
+    </emu-clause>
+
     <emu-clause id="sec-get-o-p" type="abstract operation">
       <h1>
         Get (
@@ -1821,6 +1849,51 @@
           1. Return *false*.
         </emu-alg>
       </emu-clause>
+
+    <emu-clause id="sec-ordinaryobjectcreate" type="abstract operation" oldids="sec-objectcreate">
+      <h1>
+        OrdinaryObjectCreate (
+          _proto_: an Object or *null*,
+          optional _additionalInternalSlotsList_: a List of names of internal slots,
+        ): an Object
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to specify the runtime creation of new ordinary objects. _additionalInternalSlotsList_ contains the names of additional internal slots that must be defined as part of the object, beyond [[Prototype]] and [[Extensible]]. If _additionalInternalSlotsList_ is not provided, a new empty List is used.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _internalSlotsList_ be « [[Prototype]], [[Extensible]] ».
+        1. If _additionalInternalSlotsList_ is present, set _internalSlotsList_ to the list-concatenation of _internalSlotsList_ and _additionalInternalSlotsList_.
+        1. Let _O_ be MakeBasicObject(_internalSlotsList_).
+        1. Set _O_.[[Prototype]] to _proto_.
+        1. Return _O_.
+      </emu-alg>
+
+      <emu-note>
+        <p>Although OrdinaryObjectCreate does little more than call MakeBasicObject, its use communicates the intention to create an ordinary object, and not an exotic one. Thus, within this specification, it is not called by any algorithm that subsequently modifies the internal methods of the object in ways that would make the result non-ordinary. Operations that create exotic objects invoke MakeBasicObject directly.</p>
+      </emu-note>
+    </emu-clause>
+
+    <emu-clause id="sec-ordinarycreatefromconstructor" type="abstract operation">
+      <h1>
+        OrdinaryCreateFromConstructor (
+          _constructor_: a function object,
+          _intrinsicDefaultProto_: a String,
+          optional _internalSlotsList_: a List of names of internal slots,
+        ): either a normal completion containing an Object or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It creates an ordinary object whose [[Prototype]] value is retrieved from a constructor's *"prototype"* property, if it exists. Otherwise the intrinsic named by _intrinsicDefaultProto_ is used for [[Prototype]]. _internalSlotsList_ contains the names of additional internal slots that must be defined as part of the object. If _internalSlotsList_ is not provided, a new empty List is used.</dd>
+      </dl>
+      <emu-alg>
+        1. Assert: _intrinsicDefaultProto_ is this specification's name of an intrinsic object. The corresponding object must be an intrinsic that is intended to be used as the [[Prototype]] value of an object.
+        1. Let _proto_ be ? GetPrototypeFromConstructor(_constructor_, _intrinsicDefaultProto_).
+        1. If _internalSlotsList_ is present, let _slotsList_ be _internalSlotsList_.
+        1. Else, let _slotsList_ be a new empty List.
+        1. Return OrdinaryObjectCreate(_proto_, _slotsList_).
+      </emu-alg>
+    </emu-clause>
 
     <emu-clause id="sec-getprototypefromconstructor" type="abstract operation">
       <h1>
@@ -2542,6 +2615,18 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-boolean-constructor-boolean-value" type="built-in function">
+        <h1>Boolean ( _value_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _b_ be ToBoolean(_value_).
+          1. If NewTarget is *undefined*, return _b_.
+          1. Let _O_ be ? OrdinaryCreateFromConstructor(NewTarget, *"%Boolean.prototype%"*, « [[BooleanData]] »).
+          1. Set _O_.[[BooleanData]] to _b_.
+          1. Return _O_.
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause id="sec-boolean.prototype.tostring" type="built-in function">
         <h1>Boolean.prototype.toString ( )</h1>
         <p>This method performs the following steps when called:</p>
@@ -2616,6 +2701,23 @@
         </emu-note>
         <p>This property has the attributes { [[Writable]]: *false*, [[Enumerable]]: *false*, [[Configurable]]: *true* }.</p>
         <p>The value of the *"name"* property of this method is *"[Symbol.toPrimitive]"*.</p>
+      </emu-clause>
+
+      <emu-clause id="sec-number-constructor-number-value" type="built-in function">
+        <h1>Number ( _value_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. If _value_ is present, then
+            1. Let _prim_ be ? ToNumeric(_value_).
+            1. If _prim_ is a BigInt, let _n_ be 𝔽(ℝ(_prim_)).
+            1. Else, let _n_ be _prim_.
+          1. Else,
+            1. Let _n_ be *+0*<sub>𝔽</sub>.
+          1. If NewTarget is *undefined*, return _n_.
+          1. Let _O_ be ? OrdinaryCreateFromConstructor(NewTarget, *"%Number.prototype%"*, « [[NumberData]] »).
+          1. Set _O_.[[NumberData]] to _n_.
+          1. Return _O_.
+        </emu-alg>
       </emu-clause>
 
       <emu-clause id="sec-number.isfinite" type="built-in function">

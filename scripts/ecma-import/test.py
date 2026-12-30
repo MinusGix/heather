@@ -73,7 +73,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import REALMS, REALM_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
+from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
 from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
@@ -221,11 +221,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 163)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 168)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -276,8 +276,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (175, 1066))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (163, 1010, 45))
+        self.assertEqual((full["blocks"], full["steps"]), (180, 1100))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (168, 1044, 48))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -914,6 +914,62 @@ class SourceMap(unittest.TestCase):
             with self.subTest(line=line), self.assertRaises(ValueError):
                 emit(replace(chain, steps=tuple(steps)))
 
+    def test_ordinary_creation_reads_the_source_flags_and_slot_order(self):
+        basic = self.named["MakeBasicObject"]
+        closed = replace(basic, steps=tuple(s.replace("*true*", "*false*") for s in basic.steps))
+        self.assertIn("Data(Boolean(false))", emit(closed)[0])
+        create = self.named["OrdinaryObjectCreate"]
+        reorder = replace(create, steps=tuple(s.replace("[[Prototype]], [[Extensible]]",
+                                                        "[[Extensible]], [[Prototype]]") for s in create.steps))
+        self.assertIn("[ExtensibleName, PrototypeName, ..extra]", emit(reorder)[0])
+        for rule, old, new in [
+            (basic, "[[PrivateElements]]", "[[Prototype]]"),
+            (basic, "each name", "some name"),
+            (basic, "not be overriding", "be overriding"),
+            (basic, "default ordinary", "default exotic"),
+            (create, "[[Prototype]],", "[[Extensible]],"),
+            (create, "to _proto_", "to *null*"),
+            (self.named["OrdinaryCreateFromConstructor"], "? GetPrototype", "! GetPrototype"),
+            (self.named["OrdinaryCreateFromConstructor"], "let _slotsList_", "let _proto_"),
+        ]:
+            changed = tuple(s.replace(old, new) for s in rule.steps)
+            self.assertNotEqual(changed, rule.steps)
+            with self.subTest(rule=rule.name, old=old), self.assertRaises(ValueError):
+                emit(replace(rule, steps=changed))
+
+    def test_constructor_slot_and_new_target_are_checked_along_both_paths(self):
+        for name, path in [("Number", 4), ("Boolean", 3)]:
+            rule = self.named[name]
+            _, ((_, data),) = check_rule(rule, self.interfaces)[path,]
+            target, proto, slots = data["arguments"]
+            self.assertEqual((target["refined"], target["evidence"]), ("Function", [(path - 1,)]))
+            self.assertEqual(proto["text"], f'*"%{name}.prototype%"*')
+            self.assertEqual(slots["expected"], "List<SlotName>")
+            self.assertEqual(slots["items"][0]["text"], f"[[{name}Data]]")
+            for old, new in [("NewTarget is", "_value_ is"), (f"« [[{name}Data]] »", "« [[StringData]] »"),
+                              (f"« [[{name}Data]] »", "« [[Unknown]] »"), (f"« [[{name}Data]] »", "« *true* »")]:
+                steps = tuple(s.replace(old, new) for s in rule.steps)
+                with self.subTest(name=name, old=old, new=new), self.assertRaises(ValueError):
+                    check_rule(replace(rule, steps=steps), self.interfaces)
+
+    def test_number_conversion_joins_and_allocation_sequence(self):
+        rule = self.named["Number"]
+        for old, new in [("? ToNumeric", "! ToNumeric"), ("a BigInt", "a Number"), ("_n_", "_prim_"),
+                         ("? OrdinaryCreate", "! OrdinaryCreate"), ("%Number.", "%Boolean."),
+                         ("to _n_", "to _prim_"), ("Return _O_", "Return _n_")]:
+            steps = tuple(s.replace(old, new) for s in rule.steps)
+            self.assertNotEqual(steps, rule.steps)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                emit(replace(rule, steps=steps))
+        wrong = tuple(s.replace("a BigInt", "a Number") for s in rule.steps)
+        with self.assertRaisesRegex(ValueError, "BigInt branch"):
+            check_rule(replace(rule, steps=wrong), self.interfaces)
+        draft_else = replace(rule, steps=tuple(s.replace("Else, let", "Otherwise, let") for s in rule.steps))
+        self.assertEqual(emit(rule), emit(draft_else))
+        self.assertEqual(check_rule(rule, self.interfaces), check_rule(draft_else, self.interfaces))
+        default = replace(rule, steps=tuple(s.replace("*+0*", "*-0*") for s in rule.steps))
+        self.assertIn("JSNumber::zero(true)", emit(default)[0])
+
     def test_constructor_get_and_fallback_branches(self):
         proto = self.named["GetPrototypeFromConstructor"]
         alternate = (proto.steps[0], proto.steps[1], '1. If _proto_ is an Object, return _proto_.',
@@ -960,8 +1016,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 163, "steps": 1010, "tests": 352, "assertions": 45, "calls": 421,
-            "propagate": 267, "normal": 13, "refinements": 108, "from_assertions": 8, "suppressed": 3,
+            "rules": 168, "steps": 1044, "tests": 362, "assertions": 48, "calls": 428,
+            "propagate": 271, "normal": 13, "refinements": 110, "from_assertions": 8, "suppressed": 3,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -3171,6 +3227,16 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_ordinary_creation_requires_an_open_object_with_private_elements(self):
+        self.reject_mutation(CREATION, "ExtensibleName, Data(Boolean(true))",
+                             "ExtensibleName, Data(Boolean(false))", "creation_laws.hthr")
+        self.reject_mutation(CREATION, "PrivateElementsName, Privates([])",
+                             "PrivateElementsName, Data(Undefined)", "creation_laws.hthr")
+
+    def test_constructor_proofs_check_sign_and_prototype_selection(self):
+        self.reject_mutation(CONSTRUCTORS, "JSNumber::zero(false)", "JSNumber::zero(true)", "constructor_laws.hthr")
+        self.reject_mutation(CONSTRUCTORS, "NumberProto", "BooleanProto", "constructor_laws.hthr")
 
     def test_wrong_constructor_key_breaks_prototype_lookup(self):
         self.reject_mutation(REALMS, 'ascii("prototype")', 'ascii("constructor")', "realm_laws.hthr")

@@ -12,7 +12,7 @@ import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls
 from contracts import TYPES
-from source import (ARRAY_AT, PREDICATE_HEADERS, UNBOX_BUILTINS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
+from source import (ARRAY_AT, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
                     INTERNAL_RECEIVERS, numbered)
 
 # Proxy and callable are overlapping classes. Keep their intersection
@@ -39,6 +39,7 @@ DATA_SLOTS = {"MapData": "List<MapEntry>", "SetData": "List<SetCell>"}
 SLOTS = {
     **{k: ("Object", v) for k, v in (DATA_SLOTS | PRIMITIVE_DATA).items()},
     "Base": ("Reference", "Value|Environment|Unresolvable"),
+    "Prototype": ("Object", "Object|Null"), "Extensible": ("Object", "Boolean"),
     "BoundTargetFunction": ("Function", "Function"), "Realm": ("Function", "Realm"),
     "ThisValue": ("Reference", "Value|Empty"),
     "ReferencedName": ("Reference", "Value|PrivateName"),
@@ -64,8 +65,10 @@ SLOTS = {
     "FunctionObject": ("FunctionEnvironment", "Function"),
     "HomeObject": ("Function", "Object|Undefined"),
 }
+SLOT_NAMES = set(DATA_SLOTS) | set(PRIMITIVE_DATA) | {"PrivateElements", "Extensible", "Prototype"}
 CONSTANTS = {
-    **{"[[" + k + "]]": "SlotName" for k in DATA_SLOTS},
+    **{"[[" + k + "]]": "SlotName" for k in SLOT_NAMES},
+    "*+0*<sub>𝔽</sub>": "Number", "*-0*<sub>𝔽</sub>": "Number",
     "the empty String": "String", "a new empty List": "List<CodePoint>",
     "0": "Index", "~empty~": "Empty",
     "|StringNumericLiteral|": "GrammarGoal", "|StringIntegerLiteral|": "GrammarGoal",
@@ -135,9 +138,20 @@ def infer(expr, variables, catalog):
         argument(m[1], "Realm", variables, catalog)
         argument(m[2], "String", variables, catalog)
         return "Object"
+    if m := re.fullmatch(rf"a newly created object with an internal slot for each name in ({VAR})", expr):
+        argument(m[1], "List<SlotName>", variables, catalog)
+        return "Object"
+    if m := re.fullmatch(rf"the list-concatenation of ({VAR}) and (.+)", expr):
+        for part in m.groups():
+            if argument(part, "List<SlotName>", variables, catalog)["refine"]:
+                raise ValueError("expected two lists of slot names")
+        return "List<SlotName>"
     if expr in CONSTANTS:
         return CONSTANTS[expr]
-    if re.fullmatch(VAR, expr):
+    if m := re.fullmatch(rf"𝔽\(ℝ\(({VAR})\)\)", expr):
+        argument(m[1], "BigInt", variables, catalog)
+        return "Number"
+    if re.fullmatch(VAR, expr) or expr == "NewTarget":
         if expr not in variables:
             raise ValueError(f"unbound name {expr}")
         return variables[expr]
@@ -160,6 +174,11 @@ def infer(expr, variables, catalog):
     if expr.startswith("the PropertyDescriptor { ") and expr.endswith(" }"):
         return "Descriptor"
     if expr.startswith("« ") and expr.endswith(" »"):
+        if re.fullmatch(r"« \[\[\w+\]\](?:, \[\[\w+\]\])* »", expr):
+            names = re.findall(r"\[\[(\w+)\]\]", expr)
+            if any(name not in SLOT_NAMES for name in names):
+                raise ValueError(f"unknown internal slot in {expr}")
+            return "List<SlotName>"
         items = [argument(item, "Value", variables, catalog) for item in expr[2:-2].split(", ")]
         return "List<String>" if all(a["inferred"] == "String" for a in items) else "List<Value>"
     if sites := calls(expr):
@@ -176,13 +195,15 @@ def infer(expr, variables, catalog):
 def initial(rule, catalog):
     if rule.production:
         return {}
-    if rule.clause in (COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | UNBOX_BUILTINS) or rule.name in (
+    if rule.clause in (COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
             "Array.prototype.at", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
     else:
         types = catalog[rule.name].inputs
     bindings = {name: ty for (name, _), ty in zip(rule.parameters, types, strict=True)}
+    if rule.clause in CONSTRUCTOR_HEADERS:
+        bindings["NewTarget"] = "Function|Undefined"
     if rule.clause in INTERNAL_RECEIVERS:
         bindings[rule.receiver] = TYPES[INTERNAL_RECEIVERS[rule.clause]]
     elif rule.receiver:
@@ -223,7 +244,7 @@ def check_site(rule, site, variables, catalog):
 
 def guard(text):
     if text.startswith(("If ", "Else if ")):
-        match = re.match(r"(?:If |Else if )(.+?), (?:then$|(?:return|throw|set) )", text)
+        match = re.match(r"(?:If |Else if )(.+?), (?:then$|(?:return|throw|set|let) )", text)
         if not match:
             raise ValueError(f"unsupported test {text!r}")
         return "condition", match[1]
@@ -299,6 +320,11 @@ class Flow:
                 raise ValueError(f"missing RequireInternalSlot for {text}")
             if not members(owner) <= members(receiver):
                 raise ValueError(f"cannot read {text} on {owner}, expected {receiver}")
+        if m := re.fullmatch(rf"𝔽\(ℝ\(({VAR})\)\)", text):
+            ty, why = self.fact(m[1], catalog)
+            if ty != "BigInt":
+                raise ValueError("expected the BigInt branch before numeric conversion")
+            return "Number", why
         if m := size.NUMBER.fullmatch(text):
             ty, why = self.fact(m[1], catalog)
             if ty != "Index" or m[1] not in self.bounds:
@@ -313,7 +339,8 @@ class Flow:
         if text.startswith("« ") and text.endswith(" »"):
             # A list literal's outer type can conceal a possibly empty
             # field. Check its elements in the same branch as the call.
-            arg["items"] = [argument(x, "Value", self.declared, catalog) for x in text[2:-2].split(", ")]
+            element = "SlotName" if arg["expected"] == "List<SlotName>" else "Value"
+            arg["items"] = [argument(x, element, self.declared, catalog) for x in text[2:-2].split(", ")]
             for item in arg["items"]:
                 self.check(item, catalog)
         ty, why = self.fact(text, catalog)
@@ -381,19 +408,32 @@ class Flow:
                 raise ValueError(f"missing bound on {m[1]} for {m[2]}")
             self.declared[name] = "UnitValue"
             return
-        ty, why = self.fact(expr, catalog)
+        if not new and expr == "a new empty List":
+            ty = infer(name, self.declared, catalog)
+            if not ty.startswith("List<") or "|" in ty:
+                raise ValueError(f"expected a list at {name}")
+            why = frozenset()
+        else:
+            ty, why = self.fact(expr, catalog)
         if new:
             if name in self.declared:
                 raise ValueError(f"duplicate binding {name}")
             self.declared[name] = infer(expr, self.declared, catalog)
         else:
             self.paired.discard(name.split(".", 1)[0])
+            if (slot := re.fullmatch(rf"{VAR}\.\[\[(\w+)\]\]", name)):
+                if slot[1] in PRIMITIVE_DATA and name not in self.facts:
+                    raise ValueError(f"missing creation of {name}")
             expected = infer(name, self.declared, catalog)
             if not members(ty) <= members(expected):
                 raise ValueError(f"assignment of {ty} to {name}: expected {expected}")
             if (name in self.same or any(k.startswith(name + ".") for k in self.facts)
                     or name in self.lengths or name in self.lengths.values() or name in self.bounds):
                 raise ValueError(f"unhandled update of related bindings for {name}")
+        if expr.startswith("? OrdinaryCreateFromConstructor("):
+            (site,) = calls(expr)
+            if len(site.args) == 3 and (slot := re.fullmatch(r"« \[\[([A-Za-z]+)\]\] »", site.args[2])):
+                self.facts[f"{name}.[[{slot[1]}]]"] = "Undefined", frozenset((path,))
         if expr.startswith("? ToPrimitive("):
             # The translated operation has a stronger codomain than its
             # ecmarkup header. No successful path returns an object.
@@ -464,6 +504,8 @@ class Flow:
                     after |= members("Object")
                 self.facts[other] = describe(members(ty) & after), why | reason | {linked, path}
 
+        if condition == "NewTarget is *undefined*":
+            narrow("NewTarget", "Undefined", truth)
         if truth and (m := re.fullmatch(rf"({VAR}) is a bound function exotic object", condition)):
             narrow(m[1], "PlainFunction", True)
             self.facts[m[1] + ".[[BoundTargetFunction]]"] = "Function", frozenset((path,))
@@ -554,6 +596,9 @@ def check_rule(rule, catalog):
     result = {}
     for path, raw in numbered(rule):
         text = re.sub(r"^ *1\. (?:\[[^]]+\] )?", "", raw)
+        # The draft spells the inline alternative of the Number conversion
+        # “Otherwise”. It joins the same preceding branch as “Else”.
+        text = re.sub(r"^Otherwise, let ", "Else, let ", text)
         blocks.setdefault(path[:-1], []).append((path, text, raw))
 
     def block(parent, flow):
@@ -634,6 +679,26 @@ def check_rule(rule, catalog):
                         flow.assume(condition, False, path, catalog)
                 else:
                     raise ValueError(f"unsupported block {text!r}")
+            elif m := re.fullmatch(rf"If .+, let ({VAR}) be (.+)\.", text):
+                yes.assign(m[1], m[2], catalog, path, new=True)
+                alternatives.append(yes)
+                flow.assume(condition, False, path, catalog)
+            elif m := re.fullmatch(rf"Else, let ({VAR}) be (.+)\.", text):
+                if len(alternatives) != 1 or m[1] not in alternatives[0].declared:
+                    raise ValueError(f"missing binding for {m[1]} on the first branch")
+                if m[2] == "a new empty List":
+                    ty = alternatives[0].declared[m[1]]
+                    if m[1] in flow.declared or not ty.startswith("List<") or "|" in ty:
+                        raise ValueError("expected a fresh list binding")
+                    flow.declared[m[1]] = ty
+                else:
+                    flow.assign(m[1], m[2], catalog, path, new=True)
+                flow = join([*alternatives, flow])
+                alternatives = []
+            elif m := re.fullmatch(rf"If .+, set ({LOCATION}) to (.+)\.", text):
+                yes.assign(m[1], m[2], catalog, path, new=False)
+                flow.assume(condition, False, path, catalog)
+                flow = join([yes, flow])
             elif m := REQUIRE_SLOT.fullmatch(text):
                 flow.assume(m[1] + " is an Object", True, path, catalog)
                 flow.facts[m[1] + ".[[" + m[2] + "]]"] = DATA_SLOTS[m[2]], frozenset((path,))

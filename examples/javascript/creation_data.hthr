@@ -1,0 +1,88 @@
+// MakeBasicObject, specialized to ordinary callers. No essential
+// methods are overridden, so both conditional assertions apply.
+import self::realms;
+import self::primitive_slots;
+import self::private_data;
+import std::data::list::mem;
+
+inductive SlotName {
+    PrototypeName,
+    ExtensibleName,
+    PrivateElementsName,
+    BooleanDataName,
+    NumberDataName,
+    StringDataName,
+    BigIntDataName,
+    SymbolDataName,
+    ExtraName(name: ℕ),
+}
+
+generate decidable_eq(SlotName);
+
+fn SlotName::present(key: SlotName, names: List<SlotName>) → Bool {
+    names.any(λ name => name == key)
+}
+
+struct OrdinaryLayout {
+    names: List<SlotName>,
+    prototype: ∥PrototypeName.present(names)∥,
+    extensible: ∥ExtensibleName.present(names)∥,
+}
+
+inductive SlotValue {
+    Data(v: Value),
+    Privates(elements: List<PrivateElement>),
+}
+
+// A fresh object has no own properties. Keep the shape separate
+// from the contents: an absent slot differs from one holding undefined.
+struct NewOrdinary {
+    names: List<SlotName>,
+    field: SlotName → SlotValue,
+}
+
+namespace NewOrdinary {
+    fn read(obj: NewOrdinary, key: SlotName) → Option<SlotValue> {
+        if key.present(obj.names) { Some(obj.field(key)) } else { None }
+    }
+
+    fn set(obj: NewOrdinary, key: SlotName, value: SlotValue) → NewOrdinary {
+        obj with { field = λ name => if name == key { value } else { obj.field(name) } }
+    }
+}
+
+// Identities below next are reserved for existing objects. The
+// parameter X carries ambient state, including any prior allocations.
+struct CreationHeap<X> {
+    next: ℕ,
+    created: ℕ → Option<NewOrdinary>,
+    ambient: X,
+}
+
+namespace CreationHeap {
+    fn start<X>(first: ℕ, x: X) → CreationHeap<X> { CreationHeap::mk(first, λ _ => None, x) }
+
+    fn insert<X>(s: CreationHeap<X>, obj: NewOrdinary) → CreationHeap<X> {
+        s with {
+            next = Succ(s.next),
+            created = λ i => if i == s.next { Some(obj) } else { s.created(i) },
+        }
+    }
+
+    fn publish<X>(obj: NewOrdinary) → Eval<CreationHeap<X>, ℕ> {
+        Eval::mk(λ s => (Ok(s.next), s.insert(obj)))
+    }
+
+    fn initialize<X>(s: CreationHeap<X>, id: ℕ, key: SlotName, value: Value) → CreationHeap<X> {
+        s with {
+            created = λ i => if i == id {
+                match s.created(i) {
+                    Some(obj) => Some(obj.set(key, Data(value))),
+                    None => None,
+                }
+            } else {
+                s.created(i)
+            },
+        }
+    }
+}

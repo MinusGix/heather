@@ -1,0 +1,193 @@
+// Presence is established by the ordinary caller. Appending private
+// elements cannot remove either of the required slots.
+import self::creation;
+
+namespace OrdinaryLayout {
+    fn expanded(layout: OrdinaryLayout) → List<SlotName> { layout.names ++ [PrivateElementsName] }
+
+    theorem retain(
+        layout: OrdinaryLayout, k: SlotName, present: ∥k.present(layout.names)∥,
+    ): k.present(layout.expanded()) {
+        rw(SlotName::present, expanded, List::any_append);
+        by ground(SlotName::present)
+    }
+
+    theorem private_present(layout: OrdinaryLayout): PrivateElementsName.present(layout.expanded()) {
+        rw(SlotName::present, expanded, List::any_append);
+        have h: PrivateElementsName.present([PrivateElementsName]) := Refl();
+        by ground(SlotName::present)
+    }
+
+    theorem shape(layout: OrdinaryLayout):
+        layout.make_basic_object() = NewOrdinary::mk(layout.expanded(), λ _ => Data(Undefined))
+        .set(PrivateElementsName, Privates([])).set(ExtensibleName, Data(Boolean(true)))
+    {
+        have h := retain(layout, ExtensibleName, layout.extensible);
+        rw(expanded) in h;
+        rw(make_basic_object, h);
+        Refl()
+    }
+
+    theorem basic(layout: OrdinaryLayout):
+        layout.make_basic_object().read(PrototypeName) = Some(Data(Undefined))
+            ∧ layout.make_basic_object().read(ExtensibleName) = Some(Data(Boolean(true)))
+            ∧ layout.make_basic_object().read(PrivateElementsName) = Some(Privates([]))
+    {
+        rw(shape);
+        ⟨
+            { rw(NewOrdinary::read, NewOrdinary::set, retain(layout, PrototypeName, layout.prototype)); Refl() },
+                { rw(NewOrdinary::read, NewOrdinary::set, retain(layout, ExtensibleName, layout.extensible)); Refl() },
+                { rw(NewOrdinary::read, NewOrdinary::set, private_present(layout)); Refl() },
+        ⟩
+    }
+}
+
+namespace CreationHeap {
+    fn ready(parent: Option<ℕ>, extra: List<SlotName>) → NewOrdinary {
+        let proto := match parent {
+            Some(id) => Object(id),
+            None => Null,
+        };
+        let names := [PrototypeName, ExtensibleName, ..extra] ++ [PrivateElementsName];
+        NewOrdinary::mk(names, λ _ => Data(Undefined))
+            .set(PrivateElementsName, Privates([]))
+            .set(ExtensibleName, Data(Boolean(true)))
+            .set(PrototypeName, Data(proto))
+    }
+
+    theorem create<X>(s: CreationHeap<X>, parent: Option<ℕ>, extra: List<SlotName>):
+        ordinary_object_create(parent, Some(extra)).run(s) = (Ok(s.next), s.insert(ready(parent, extra)))
+    {
+        Refl()
+    }
+
+    theorem omitted<X>(parent: Option<ℕ>):
+        ordinary_object_create<X>(parent, None) = ordinary_object_create<X>(parent, Some([]))
+    {
+        Refl()
+    }
+
+    theorem prototype(parent: ℕ, extra: List<SlotName>):
+        ready(Some(parent), extra).read(PrototypeName) = Some(Data(Object(parent)))
+    {
+        Refl()
+    }
+
+    theorem bare(extra: List<SlotName>): ready(None, extra).read(PrototypeName) = Some(Data(Null)) {
+        Refl()
+    }
+
+    // A declared but uninitialized slot holds undefined. The
+    // absence of an undeclared slot is observably different.
+    theorem number_pending(parent: Option<ℕ>):
+        ready(parent, [NumberDataName]).read(NumberDataName) = Some(Data(Undefined))
+            ∧ ready(parent, [NumberDataName]).read(BooleanDataName) = None
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem boolean_pending(parent: Option<ℕ>):
+        ready(parent, [BooleanDataName]).read(BooleanDataName) = Some(Data(Undefined))
+            ∧ ready(parent, [BooleanDataName]).read(NumberDataName) = None
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem starts_open(parent: Option<ℕ>, extra: List<SlotName>):
+        ready(parent, extra).read(ExtensibleName) = Some(Data(Boolean(true)))
+    {
+        Refl()
+    }
+
+    theorem current<X>(s: CreationHeap<X>, o: NewOrdinary): s.insert(o).created(s.next) = Some(o) {
+        by ground(insert)
+    }
+
+    theorem previous<X>(
+        s: CreationHeap<X>, o: NewOrdinary, i: ℕ,
+        before: i < s.next,
+    ): s.insert(o).created(i) = s.created(i) {
+        have neq: i ≠ s.next := by omega;
+        by ground(insert)
+    }
+
+    fn Fresh<X>(s: CreationHeap<X>) → Sort { ∀ i: ℕ, s.next <= i → s.created(i) = None }
+
+    theorem initial<X>(id: ℕ, x: X): Fresh(start(id, x)) { λ _ _ => Refl() }
+
+    theorem advance<X>(s: CreationHeap<X>, o: NewOrdinary, h: Fresh(s)): Fresh(s.insert(o)) {
+        λ i lt => {
+            have large: Succ(s.next) <= i := lt;
+            have neq: i ≠ s.next := by omega;
+            have old := h(i, by omega);
+            by ground(insert)
+        }
+    }
+
+    theorem starts_empty(parent: Option<ℕ>, extra: List<SlotName>):
+        ready(parent, extra).read(PrivateElementsName) = Some(Privates([]))
+    {
+        let layout := OrdinaryLayout::mk([PrototypeName, ExtensibleName, ..extra], by decide, by decide);
+        have h := OrdinaryLayout::private_present(layout);
+        have present: PrivateElementsName.present(ready(parent, extra).names) := h;
+        rw(NewOrdinary::read, present);
+        Refl()
+    }
+
+    // Initialize the new object. No callback can intervene between
+    // allocation and the caller's slot write.
+    fn finish<X>(s: CreationHeap<X>, o: NewOrdinary, key: SlotName, v: Value) → CreationHeap<X> {
+        s.insert(o).initialize(s.next, key, v)
+    }
+
+    theorem written<X>(s: CreationHeap<X>, o: NewOrdinary, key: SlotName, v: Value):
+        s.finish(o, key, v).created(s.next) = Some(o.set(key, Data(v)))
+    {
+        rw(finish, initialize, current);
+        by ground
+    }
+
+    theorem preserve<X>(
+        s: CreationHeap<X>, o: NewOrdinary, key: SlotName, v: Value, i: ℕ,
+        before: i < s.next,
+    ): s.finish(o, key, v).created(i) = s.created(i) {
+        have neq: i ≠ s.next := by omega;
+        have old := previous(s, o, i, before);
+        by ground(finish, initialize)
+    }
+
+    theorem still_fresh<X>(
+        s: CreationHeap<X>, o: NewOrdinary, key: SlotName, v: Value,
+        h: Fresh(s),
+    ): Fresh(s.finish(o, key, v)) {
+        λ i lt => {
+            have large: Succ(s.next) <= i := lt;
+            have neq: i ≠ s.next := by omega;
+            have old := advance(s, o, h, i, lt);
+            by ground(finish, initialize)
+        }
+    }
+}
+
+namespace Realms {
+    theorem allocated<X>(
+        world: Realms<CreationHeap<X>>, ops: PropertyOps<CreationHeap<X>>, ctor: ℕ, name: IntrinsicProto,
+        extra: List<SlotName>, s, t: CreationHeap<X>, parent: ℕ,
+        got: world.get_prototype_from_constructor(ops, ctor, name).run(s) = (Ok(parent), t),
+    ):
+        world.ordinary_create_from_constructor(ops, ctor, name, Some(extra)).run(s) =
+        (Ok(t.next), t.insert(CreationHeap::ready(Some(parent), extra)))
+    {
+        rw(ordinary_create_from_constructor, Eval::bind, got);
+        CreationHeap::create(t, Some(parent), extra)
+    }
+
+    theorem allocation_abrupt<X>(
+        world: Realms<CreationHeap<X>>, ops: PropertyOps<CreationHeap<X>>, ctor: ℕ, name: IntrinsicProto,
+        extra: Option<List<SlotName>>, s, t: CreationHeap<X>, e: Value,
+        failed: world.get_prototype_from_constructor(ops, ctor, name).run(s) = (Err(e), t),
+    ): world.ordinary_create_from_constructor(ops, ctor, name, extra).run(s) = (Err(e), t) {
+        rw(ordinary_create_from_constructor, Eval::bind, failed);
+        Refl()
+    }
+}

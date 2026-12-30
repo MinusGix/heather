@@ -1,0 +1,11 @@
+// The BigInt branch of Number(value) rounds an exact dyadic value.
+// Its correctness for all integers is proved in total_integer.hthr.
+import self::values;
+import std::float::round::at;
+
+namespace SafeInteger {
+    fn from_integer(z: ℤ) → JSNumber {
+        let d := Dyadic::of_int(z);
+        round_at(binary64, NearestEven, d.sign_or(false), d.mant.nat_abs(), d.exp, false)
+    }
+}

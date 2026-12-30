@@ -1,0 +1,58 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::constructor_data;
+
+// ECMA-262 #sec-number-constructor-number-value
+fn Calls::number_input<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    value: Option<Value>,
+) → Eval<S, JSNumber> {
+    match value {
+        Some(arg) => {
+            let prim <- vm.to_numeric(symbol, policy, arg);
+            match prim {
+                AsBigInt(z) => Eval::pure(SafeInteger::from_integer(z)),
+                AsNumber(n) => Eval::pure(n),
+            }
+        },
+        None => Eval::pure(JSNumber::zero(false)),
+    }
+}
+
+fn Calls::number_constructor<X>(
+    vm: Calls<CreationHeap<X>>,
+    realms: Realms<CreationHeap<X>>,
+    new_target: Option<ℕ>,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    value: Option<Value>,
+) → Eval<CreationHeap<X>, Value> {
+    let data <- vm.number_input(symbol, policy, value);
+    match new_target {
+        None => Eval::pure(Number(data)),
+        Some(ctor) => {
+            let id <- realms.ordinary_create_from_constructor(vm.ops, ctor, NumberProto, Some([NumberDataName]));
+            Eval::mk(λ s => (Ok(Object(id)), s.initialize(id, NumberDataName, Number(data))))
+        },
+    }
+}
+
+// ECMA-262 #sec-boolean-constructor-boolean-value
+fn PropertyOps::boolean_constructor<X>(
+    ops: PropertyOps<CreationHeap<X>>,
+    realms: Realms<CreationHeap<X>>,
+    new_target: Option<ℕ>,
+    host: Host,
+    value: Value,
+) → Eval<CreationHeap<X>, Value> {
+    let data := host.to_boolean(value);
+    match new_target {
+        None => Eval::pure(Boolean(data)),
+        Some(ctor) => {
+            let id <- realms.ordinary_create_from_constructor(ops, ctor, BooleanProto, Some([BooleanDataName]));
+            Eval::mk(λ s => (Ok(Object(id)), s.initialize(id, BooleanDataName, Boolean(data))))
+        },
+    }
+}

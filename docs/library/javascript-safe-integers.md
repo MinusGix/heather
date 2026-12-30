@@ -117,10 +117,14 @@ The first expression gives B, while the second gives B + 2.
   positive cases, then the next 2⁵¹ give the negative cases. Each
   disagreement has exactly one index.
 
-Here `Number(n)` means the mathematical integer-to-Number conversion.
-The proof uses Heather's [binary64 rounding theorem](../../lib/std/float/round/real.hthr)
-for this step. It does not model the general `Number` constructor or the
-evaluation of JavaScript source.
+[`IntegerRounding::bridge`](../../examples/javascript/number_function.hthr)
+connects this calculation to the translated `Number` function for every
+BigInt, without any assumption about its size. It calls `Number` on the
+input and both neighbors, applies the four predicates and compares
+the outputs using `===`. These calls leave the state unchanged. The
+conversion uses Heather's [binary64 rounding theorem](../../lib/std/float/round/real.hthr).
+The argument values are supplied directly. Parsing source code is outside
+this result.
 
 ## When conversion stops being finite
 

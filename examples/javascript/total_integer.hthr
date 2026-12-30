@@ -1,14 +1,10 @@
 // The concrete dyadic rounder supplies a witness even when the
 // input is too large for a finite binary64 value.
+import self::integer_value;
 import self::safe_roundtrip;
 import std::float::round::real;
 
 namespace SafeInteger {
-    fn from_integer(z: ℤ) → JSNumber {
-        let d := Dyadic::of_int(z);
-        round_at(binary64, NearestEven, d.sign_or(false), d.mant.nat_abs(), d.exp, false)
-    }
-
     theorem total(z: ℤ): NumberFor(z, from_integer(z)) {
         let d := Dyadic::of_int(z);
         have ev := Round::dyadic_of_at(binary64, Round::at_correct(binary64), NearestEven, d);

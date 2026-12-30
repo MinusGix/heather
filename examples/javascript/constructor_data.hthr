@@ -1,0 +1,44 @@
+// Project initialized slots from freshly created ordinary objects.
+// A write to the Number slot does not confer any other receiver brand.
+import self::creation;
+import self::integer_value;
+import self::order;
+import self::unbox;
+
+fn NewOrdinary::primitive_slots(o: NewOrdinary) → PrimitiveSlots {
+    PrimitiveSlots::mk(
+        match o.read(BooleanDataName) {
+            Some(Data(Boolean(x))) => Some(x),
+            _ => None,
+        },
+        match o.read(NumberDataName) {
+            Some(Data(Number(x))) => Some(x),
+            _ => None,
+        },
+        match o.read(BigIntDataName) {
+            Some(Data(BigInt(x))) => Some(x),
+            _ => None,
+        },
+        match o.read(StringDataName) {
+            Some(Data(Str(x))) => Some(x),
+            _ => None,
+        },
+        match o.read(SymbolDataName) {
+            Some(Data(Symbol(x))) => Some(x),
+            _ => None,
+        },
+    )
+}
+
+namespace CreationHeap {
+    fn slots<X>(s: CreationHeap<X>, id: ℕ, ambient: X → ℕ → PrimitiveSlots) → PrimitiveSlots {
+        match s.created(id) {
+            Some(o) => o.primitive_slots(),
+            None => ambient(s.ambient, id),
+        }
+    }
+
+    fn receiver<X>(ops: PropertyOps<CreationHeap<X>>, ambient: X → ℕ → PrimitiveSlots) → Receiver<CreationHeap<X>> {
+        Receiver::mk(ops, λ s id => s.slots(id, ambient))
+    }
+}

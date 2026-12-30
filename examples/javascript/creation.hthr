@@ -1,0 +1,49 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::creation_data;
+
+// ECMA-262 #sec-makebasicobject
+fn OrdinaryLayout::make_basic_object(layout: OrdinaryLayout) → NewOrdinary {
+    let names := layout.names ++ [PrivateElementsName];
+    let obj := NewOrdinary::mk(names, λ _ => Data(Undefined));
+    let empty := obj.set(PrivateElementsName, Privates([]));
+    if ExtensibleName.present(names) {
+        empty.set(ExtensibleName, Data(Boolean(true)))
+    } else {
+        empty
+    }
+}
+
+// ECMA-262 #sec-ordinaryobjectcreate
+fn CreationHeap::ordinary_object_create<X>(
+    proto: Option<ℕ>,
+    additional: Option<List<SlotName>>,
+) → Eval<CreationHeap<X>, ℕ> {
+    let extra := match additional {
+        None => [],
+        Some(names) => names,
+    };
+    let layout := OrdinaryLayout::mk([PrototypeName, ExtensibleName, ..extra], by decide, by decide);
+    let obj := layout.make_basic_object();
+    let parent := match proto {
+        None => Null,
+        Some(id) => Object(id),
+    };
+    CreationHeap::publish(obj.set(PrototypeName, Data(parent)))
+}
+
+// ECMA-262 #sec-ordinarycreatefromconstructor
+fn Realms::ordinary_create_from_constructor<X>(
+    realms: Realms<CreationHeap<X>>,
+    ops: PropertyOps<CreationHeap<X>>,
+    ctor: ℕ,
+    default: IntrinsicProto,
+    names: Option<List<SlotName>>,
+) → Eval<CreationHeap<X>, ℕ> {
+    let proto <- realms.get_prototype_from_constructor(ops, ctor, default);
+    let slots := match names {
+        Some(xs) => xs,
+        None => [],
+    };
+    CreationHeap::ordinary_object_create(Some(proto), Some(slots))
+}

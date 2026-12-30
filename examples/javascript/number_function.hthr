@@ -1,0 +1,40 @@
+// Connect the mathematical rounding classification to actual calls
+// of Number. All three calls use BigInt arguments. Neither the numeric
+// string policy nor any property method can affect the result.
+import self::constructor_laws;
+import self::integer_observations;
+import self::safe_count;
+
+namespace IntegerRounding {
+    fn calls<X>(
+        vm: Calls<CreationHeap<X>>,
+        realms: Realms<CreationHeap<X>>,
+        symbol: ℕ,
+        p: NumericText::Policy,
+        n: ℤ,
+    ) → Eval<CreationHeap<X>, ResultBits> {
+        let v <- vm.number_constructor(realms, None, symbol, p, Some(BigInt(n)));
+        let left <- vm.number_constructor(realms, None, symbol, p, Some(BigInt(n.pred())));
+        let right <- vm.number_constructor(realms, None, symbol, p, Some(BigInt(n.succ())));
+        Eval::pure(ResultBits::mk(v.is_finite(), v.is_integer(), v.is_nan(), v.is_safe_integer(),
+            left.is_strictly_equal(v) || v.is_strictly_equal(right)))
+    }
+
+    theorem bridge<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy, n: ℤ,
+        s: CreationHeap<X>,
+    ): calls(vm, realms, symbol, p, n).run(s) = (Ok(observe(n)), s) {
+        Refl()
+    }
+
+    theorem called_sample<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy,
+        s: CreationHeap<X>, w: Window, k, r: ℕ, neg: Bool,
+        block: k < 4, pos: r < 4,
+    ): calls(vm, realms, symbol, p, signed(neg, magnitude(w, k, r))).run(s) =
+        (Ok(ResultBits::mk(stays(w), stays(w), false, small(w), ! (small(w) || single(w, r)))), s)
+    {
+        have h := bridge(vm, realms, symbol, p, signed(neg, magnitude(w, k, r)), s);
+        h.trans(by rw(sample(w, k, r, neg, block, pos)))
+    }
+}

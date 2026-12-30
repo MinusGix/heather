@@ -1,0 +1,171 @@
+// Install a freshly initialized ordinary object in the property store.
+// Existing paths are finite and consistent. A new identity cannot have
+// been a prototype, even if other objects refer to the chosen parent.
+import self::creation_laws;
+import self::store_laws;
+
+namespace Prototypes {
+    fn Available(p: Prototypes, child: ℕ) → Sort {
+        ∀ i, j: ℕ, ∀ rest: List<ℕ>, p.parents(i) = [j, ..rest] → j ≠ child
+    }
+
+    fn ancestry(p: Prototypes, parent: Option<ℕ>) → List<ℕ> {
+        match parent {
+            None => [],
+            Some(id) => [id, ..p.parents(id)],
+        }
+    }
+
+    priv theorem first(
+        p: Prototypes, parent: Option<ℕ>, i: ℕ, rest: List<ℕ>,
+        eq: p.ancestry(parent) = [i, ..rest],
+    ): parent = Some(i) ∧ p.parents(i) = rest {
+        match parent {
+            None => by ground(ancestry),
+            Some(id) => by ground(ancestry),
+        }
+    }
+
+    fn extend(
+        p: Prototypes,
+        child: ℕ,
+        parent: Option<ℕ>,
+        fresh: p.Available(child),
+        distinct: parent ≠ Some(child),
+    ) → Prototypes {
+        let path := λ (i: ℕ) => if i == child { p.ancestry(parent) } else { p.parents(i) };
+        apply Prototypes::mk(path);
+        λ i j rest next => {
+            if h: i = child {
+                have top: p.ancestry(parent) = [j, ..rest] := by ground(path);
+                have ⟨eq, suffix⟩ := first(p, parent, j, rest, top);
+                by ground(path)
+            } else {
+                have step: p.parents(i) = [j, ..rest] := by ground(path);
+                have other := fresh(i, j, rest, step);
+                have suffix := p.consistent(i, j, rest, step);
+                by ground(path)
+            }
+        }
+    }
+}
+
+// A proof that the concrete internal slots agree with the metadata
+// used for ordinary property access. No default for malformed slots.
+struct Published {
+    object: NewOrdinary,
+    parent: Option<ℕ>,
+    extensible: Bool,
+    prototype: object.read(PrototypeName) = Some(Data(
+        match parent {
+            None => Null,
+            Some(id) => Object(id),
+        }
+    )),
+    open_slot: object.read(ExtensibleName) = Some(Data(Boolean(extensible))),
+}
+
+namespace Published {
+    fn fresh(parent: Option<ℕ>, extra: List<SlotName>) → Published {
+        Published::mk(CreationHeap::ready(parent, extra), parent, true, Refl(), Refl())
+    }
+
+    fn number(parent: ℕ, n: JSNumber) → Published {
+        let obj := CreationHeap::ready(Some(parent), [NumberDataName]).set(NumberDataName, Data(Number(n)));
+        Published::mk(obj, Some(parent), true, Refl(), Refl())
+    }
+
+    fn boolean(parent: ℕ, b: Bool) → Published {
+        let obj := CreationHeap::ready(Some(parent), [BooleanDataName]).set(BooleanDataName, Data(Boolean(b)));
+        Published::mk(obj, Some(parent), true, Refl(), Refl())
+    }
+
+    fn mount<X>(
+        data: Published,
+        heap: ObjectHeap<X>,
+        child: ℕ,
+        free: heap.prototypes.Available(child),
+        other: data.parent ≠ Some(child),
+    ) → ObjectHeap<X> {
+        ObjectHeap::mk(
+            λ i key => if i == child { None } else { heap.own(i, key) },
+            λ i => if i == child { data.extensible } else { heap.extensible(i) },
+            heap.prototypes.extend(child, data.parent, free, other),
+            heap.extra,
+        )
+    }
+
+    theorem mounted<X>(
+        data: Published, heap: ObjectHeap<X>, child: ℕ, free: heap.prototypes.Available(child),
+        other: data.parent ≠ Some(child), key: PropertyKey,
+    ): let end := data.mount(heap, child, free, other);
+        end.own(child, key) = None
+            ∧ end.extensible(child) = data.extensible
+            ∧ end.prototypes.parents(child) = heap.prototypes.ancestry(data.parent)
+    {
+        by ground(mount, Prototypes::extend)
+    }
+
+    theorem old<X>(
+        data: Published, heap: ObjectHeap<X>, child: ℕ, free: heap.prototypes.Available(child),
+        other: data.parent ≠ Some(child), key: PropertyKey, i: ℕ,
+        before: i ≠ child,
+    ): let end := data.mount(heap, child, free, other);
+        end.own(i, key) = heap.own(i, key)
+            ∧ end.extensible(i) = heap.extensible(i)
+            ∧ end.prototypes.parents(i) = heap.prototypes.parents(i)
+    {
+        by ground(mount, Prototypes::extend)
+    }
+
+    // The first access delegates to the chosen parent, preserving the
+    // newly allocated receiver even if an inherited getter runs code.
+    theorem inherited_get<X>(
+        data: Published, heap: ObjectHeap<X>, child: ℕ, free: heap.prototypes.Available(child),
+        other: data.parent ≠ Some(child), parent: ℕ,
+        chosen: data.parent = Some(parent),
+        key: PropertyKey, call: Accessor<X>,
+    ): let end := data.mount(heap, child, free, other);
+        ObjectHeap::get(call, child, key, Object(child)).run(end) =
+        ObjectHeap::get(call, parent, key, Object(child)).run(end)
+    {
+        let end := data.mount(heap, child, free, other);
+        have ⟨empty, _, chain⟩ := data.mounted(heap, child, free, other, key);
+        have step: end.prototypes.parents(child) = [parent, ..heap.prototypes.parents(parent)] :=
+            chain.trans(by rw(chosen));
+        have same := end.inherited(child, parent, heap.prototypes.parents(parent), key, step, empty);
+        have a := end.get_find(call, child, key, Object(child));
+        have b := end.get_find(call, parent, key, Object(child));
+        rw(same) in a;
+        a.trans(b.symm)
+    }
+
+    theorem root_get<X>(
+        data: Published, heap: ObjectHeap<X>, child: ℕ, free: heap.prototypes.Available(child),
+        other: data.parent ≠ Some(child),
+        chosen: data.parent = None,
+        key: PropertyKey, call: Accessor<X>,
+    ): let end := data.mount(heap, child, free, other);
+        ObjectHeap::get(call, child, key, Object(child)).run(end) = (Ok(Undefined), end)
+    {
+        let end := data.mount(heap, child, free, other);
+        have ⟨empty, _, chain⟩ := data.mounted(heap, child, free, other, key);
+        have step: end.prototypes.parents(child) = [] := chain.trans(by rw(chosen));
+        have none: end.find(child, key) = None := by rw(ObjectHeap::find, step, ObjectHeap::first, empty);
+        end.get_find(call, child, key, Object(child)).trans(by rw(none))
+    }
+
+    theorem number_view<X>(s: CreationHeap<X>, parent: ℕ, n: JSNumber):
+        s.finish(CreationHeap::ready(Some(parent), [NumberDataName]), NumberDataName, Number(n)).created(s.next)
+        = Some(number(parent, n).object)
+    {
+        s.written(_, NumberDataName, Number(n))
+    }
+
+    theorem boolean_view<X>(s: CreationHeap<X>, parent: ℕ, b: Bool):
+        s.finish(CreationHeap::ready(Some(parent), [BooleanDataName]), BooleanDataName, Boolean(b)).created(s.next)
+        = Some(boolean(parent, b).object)
+    {
+        s.written(_, BooleanDataName, Boolean(b))
+    }
+}
