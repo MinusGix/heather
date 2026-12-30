@@ -125,7 +125,16 @@ namespace Elf::Raw {
 
     fn SHN_UNDEF → ℕ { 0 }
 
+    fn SHN_LORESERVE → ℕ { 0xff00 }
+
     fn SHN_XINDEX → ℕ { 0xffff }
+
+    // Section header flags (`sh_flags`).
+    fn SHF_WRITE → ℕ { 1 }
+
+    fn SHF_ALLOC → ℕ { 2 }
+
+    fn SHF_EXECINSTR → ℕ { 4 }
 
     // Program header permission flags (`p_flags`).
     fn PF_X → ℕ { 1 }
@@ -406,6 +415,11 @@ namespace Elf::Raw {
     // True iff no `PT_LOAD` segment is simultaneously writable (`PF_W`) and executable (`PF_X`).
     fn RawElf::wx_clean(e: RawElf) → Bool {
         e.phdrs.all(λ p => ! (Nat::eq_bool(p.p_type, PT_LOAD) && Nat::eq_bool(p.p_flags % 4, PF_W + PF_X)))
+    }
+
+    // True iff the file declares a `PT_INTERP` program header.
+    fn RawElf::has_interp(e: RawElf) → Bool {
+        e.phdrs.any(λ p => Nat::eq_bool(p.p_type, PT_INTERP))
     }
 
     // ## Structural theorems (`k1` small-kernel replayable)
@@ -1094,6 +1108,239 @@ namespace Elf::Raw {
         let sections <- map_opt(parse_deep_section(file, raw), raw.shdrs);
         let segments <- map_opt(parse_deep_segment(file), raw.phdrs);
         Some(DeepElf::mk(raw, sections, segments))
+    }
+
+    // ## Layer 2 query helpers (`DeepElf` posture and `func_bytes`)
+
+    fn eq_bytes(a, b: List<u8>) → Bool {
+        match a generalizing (b) {
+            [] => match b {
+                [] => true,
+                [_, .._] => false,
+            },
+            [x, ..xs] => match b {
+                [] => false,
+                [y, ..ys] => Nat::eq_bool(x.to_nat(), y.to_nat()) && eq_bytes(xs, ys),
+            },
+        }
+    }
+
+    fn find_deep_pt_dynamic(segs: List<DeepSegment>) → Option<List<Dyn>> {
+        match segs {
+            [] => None,
+            [seg, .._] with (more) => match seg {
+                DeepSegment::Dynamic(ds) => Some(ds),
+                _ => more,
+            },
+        }
+    }
+
+    fn find_deep_sht_dynamic(secs: List<DeepSection>) → Option<List<Dyn>> {
+        match secs {
+            [] => None,
+            [sec, .._] with (more) => match sec {
+                DeepSection::Dynamic(ds) => Some(ds),
+                _ => more,
+            },
+        }
+    }
+
+    // Dynamic entries of `d` (preferring the first `PT_DYNAMIC` segment, falling back to the
+    // first `SHT_DYNAMIC` section), truncated after the first `DT_NULL` sentinel
+    // (matching `RawElf::dynamic_entries` and `readelf -d`).
+    fn DeepElf::dynamic_entries(d: DeepElf) → List<Dyn> {
+        match find_deep_pt_dynamic(d.segments) {
+            Some(ds) => dyn_until_null(ds),
+            None => match find_deep_sht_dynamic(d.sections) {
+                Some(ds) => dyn_until_null(ds),
+                None => [],
+            },
+        }
+    }
+
+    fn dyn_is_pie_flag(ent: Dyn) → Bool {
+        Nat::eq_bool(ent.d_tag, DT_FLAGS_1) && Nat::eq_bool((ent.d_val / DF_1_PIE) % 2, 1)
+    }
+
+    // True iff `d` is a static PIE executable: `e_type = ET_DYN`, no `PT_INTERP` segment, and
+    // a dynamic entry (before `DT_NULL`) with `d_tag = DT_FLAGS_1` and the `DF_1_PIE` bit set.
+    fn DeepElf::is_static_pie(d: DeepElf) → Bool {
+        Nat::eq_bool(d.raw.header.e_type, ET_DYN)
+                && ! d.raw.has_interp()
+            && d.dynamic_entries().any(dyn_is_pie_flag)
+    }
+
+    fn has_sht_note_section(secs: List<DeepSection>) → Bool {
+        secs.any(λ sec => match sec {
+            DeepSection::Notes(_) => true,
+            _ => false,
+        })
+    }
+
+    fn note_is_heather(note: Elf::Note) → Bool { eq_bytes(note.name, Elf::Note::HEATHER_NOTE_NAME) }
+
+    fn deep_section_has_heather_note(sec: DeepSection) → Bool {
+        match sec {
+            DeepSection::Notes(ns) => ns.any(note_is_heather),
+            _ => false,
+        }
+    }
+
+    fn deep_segment_has_heather_note(seg: DeepSegment) → Bool {
+        match seg {
+            DeepSegment::Notes(ns) => ns.any(note_is_heather),
+            _ => false,
+        }
+    }
+
+    // True iff any note in `SHT_NOTE` sections (or `PT_NOTE` segments when there are no
+    // `SHT_NOTE` sections, matching `count_notes_u64` / `readelf -n`) has owner name
+    // `Elf::Note::HEATHER_NOTE_NAME` (`b"HEATHER\0"`).
+    fn DeepElf::has_heather_note(d: DeepElf) → Bool {
+        if has_sht_note_section(d.sections) {
+            d.sections.any(deep_section_has_heather_note)
+        } else {
+            d.segments.any(deep_segment_has_heather_note)
+        }
+    }
+
+    fn relas_overlap_range(relas: List<Rela>, lo, hi: ℕ) → Bool {
+        relas.any(λ r => Nat::le_bool(lo, r.r_offset) && Nat::le_bool(Succ(r.r_offset), hi))
+    }
+
+    fn section_has_rela_in_range(shdrs: List<Shdr>, secs: List<DeepSection>, sec_idx, lo, hi: ℕ) → Bool {
+        match shdrs generalizing (secs) {
+            [] => false,
+            [s, .._] with (ih) => match secs {
+                [] => false,
+                [ds, ..ds_rest] => (match ds {
+                    DeepSection::Rela(relas) =>
+                        Nat::eq_bool(s.sh_type, SHT_RELA)
+                                && Nat::eq_bool(s.sh_info, sec_idx)
+                            && relas_overlap_range(relas, lo, hi),
+                    _ => false,
+                }) || ih(ds_rest),
+            },
+        }
+    }
+
+    fn find_symtab_shndx(shdrs: List<Shdr>, secs: List<DeepSection>, symtab_idx: ℕ) → Option<List<ℕ>> {
+        match shdrs generalizing (secs) {
+            [] => None,
+            [s, .._] with (ih) => match secs {
+                [] => None,
+                [ds, ..ds_rest] => match ds {
+                    DeepSection::SymtabShndx(shndxs) =>
+                        if Nat::eq_bool(s.sh_type, SHT_SYMTAB_SHNDX) && Nat::eq_bool(s.sh_link, symtab_idx) {
+                            Some(shndxs)
+                        } else {
+                            ih(ds_rest)
+                        },
+                    _ => ih(ds_rest),
+                },
+            },
+        }
+    }
+
+    fn resolve_sym_shndx(sym: Sym, sym_idx: ℕ, shndxs: Option<List<ℕ>>) → Option<ℕ> {
+        if Nat::eq_bool(sym.st_shndx, SHN_UNDEF) {
+            None
+        } else if Nat::eq_bool(sym.st_shndx, SHN_XINDEX) {
+            let tbl <- shndxs;
+            let idx <- tbl.get(sym_idx);
+            <- Option::guard(! Nat::eq_bool(idx, SHN_UNDEF));
+            Some(idx)
+        } else if Nat::le_bool(SHN_LORESERVE, sym.st_shndx) {
+            None
+        } else {
+            Some(sym.st_shndx)
+        }
+    }
+
+    fn is_exec_alloc_section(s: Shdr) → Bool {
+        ! Nat::eq_bool(s.sh_type, SHT_NULL)
+                    && ! Nat::eq_bool(s.sh_type, SHT_NOBITS)
+                && Nat::eq_bool((s.sh_flags / SHF_ALLOC) % 2, 1)
+            && Nat::eq_bool((s.sh_flags / SHF_EXECINSTR) % 2, 1)
+    }
+
+    fn try_func_sym_bytes(
+        file: List<u8>,
+        d: DeepElf,
+        symtab_shdr: Shdr,
+        shndxs: Option<List<ℕ>>,
+        sym_name: List<u8>,
+        sym_idx: ℕ,
+        sym: Sym,
+    ) → Option<List<u8>> {
+        <- Option::guard(Nat::eq_bool(sym.sym_type(), STT_FUNC));
+        let nm <- d.raw.sym_name(file, symtab_shdr, sym);
+        <- Option::guard(eq_bytes(nm, sym_name));
+        let sec_idx <- resolve_sym_shndx(sym, sym_idx, shndxs);
+        let sec <- d.raw.shdrs.get(sec_idx);
+        <- Option::guard(is_exec_alloc_section(sec));
+        let sec_bytes <- RawElf::section_bytes(file, sec);
+        let slice <- sec_bytes.slice(sym.st_value, sym.st_size);
+        <- Option::guard(! section_has_rela_in_range(d.raw.shdrs, d.sections, sec_idx, sym.st_value, sym.st_value + sym.st_size));
+        Some(slice)
+    }
+
+    fn find_func_bytes_in_syms(
+        file: List<u8>,
+        d: DeepElf,
+        symtab_shdr: Shdr,
+        shndxs: Option<List<ℕ>>,
+        sym_name: List<u8>,
+        sym_idx: ℕ,
+        syms: List<Sym>,
+    ) → Option<List<u8>> {
+        match syms generalizing (sym_idx) {
+            [] => None,
+            [sym, .._] with (ih) => match try_func_sym_bytes(file, d, symtab_shdr, shndxs, sym_name, sym_idx, sym) {
+                Some(bs) => Some(bs),
+                None => ih(Succ(sym_idx)),
+            },
+        }
+    }
+
+    fn find_func_bytes_in_sections(
+        file: List<u8>,
+        d: DeepElf,
+        sym_name: List<u8>,
+        sec_idx: ℕ,
+        shdrs: List<Shdr>,
+        secs: List<DeepSection>,
+    ) → Option<List<u8>> {
+        match shdrs generalizing (sec_idx, secs) {
+            [] => None,
+            [s, .._] with (ih) => match secs {
+                [] => None,
+                [ds, ..ds_rest] => {
+                    let hit := if Nat::eq_bool(s.sh_type, SHT_SYMTAB) {
+                        match ds {
+                            DeepSection::Symtab(syms) => {
+                                let shndxs := find_symtab_shndx(d.raw.shdrs, d.sections, sec_idx);
+                                find_func_bytes_in_syms(file, d, s, shndxs, sym_name, 0, syms)
+                            },
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    match hit {
+                        Some(bs) => Some(bs),
+                        None => ih(Succ(sec_idx), ds_rest),
+                    }
+                },
+            },
+        }
+    }
+
+    // Extract the exact machine-code bytes of a defined, relocation-free `STT_FUNC` symbol
+    // named `sym_name` from an `SHT_SYMTAB` section of a deep-valid ELF64 file.
+    fn func_bytes(file: List<u8>, sym_name: List<u8>) → Option<List<u8>> {
+        let d <- parse_elf_deep(file);
+        find_func_bytes_in_sections(file, d, sym_name, 0, d.raw.shdrs, d.sections)
     }
 
     // ## Layer 2 structural theorems (`k1` small-kernel replayable)
@@ -2864,6 +3111,590 @@ namespace Elf::Raw {
             0
         } else {
             count_groups_in_u64(file, n, BitVec::zero, fits, zero_plus_fits(n, by omega))
+        }
+    }
+
+    // ## Native-compilable `u64` security and posture queries
+
+    fn wx_clean_phdrs_u64(file: List<u8>, n, phoff, phentsize, phnum: u64, fits: n.to_nat() <= file.len()) → u64 {
+        if phnum == 0 {
+            1
+        } else if h_sz: phentsize.to_nat() < 56 {
+            0
+        } else {
+            have ge: 56 <= phentsize.to_nat() := by omega;
+            Loop::count_by(
+                BitVec::op_count,
+                phnum,
+                λ _ (st: u64 × u64) _ => if st.snd == 0 {
+                    st
+                } else if h1: st.fst <= n {
+                    if h2: phentsize <= n - st.fst {
+                        have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
+                            step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
+                        let p_type := read_u32_le(file, n, st.fst, fits, by omega);
+                        let p_flags := read_u32_le(file, n, st.fst + 4, fits, by omega);
+                        if p_type == 1 && (p_flags & 3) == 3 { (st.fst, 0) } else { (st.fst + phentsize, 1) }
+                    } else {
+                        (st.fst, 0)
+                    }
+                } else {
+                    (st.fst, 0)
+                },
+            ).run((BitVec::of_nat(0), (phoff, 1))).snd
+        }
+    }
+
+    fn wx_clean_in_u64(
+        file: List<u8>,
+        n, hdr_off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok_hdr: hdr_off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        wx_clean_phdrs_u64(
+            file,
+            n,
+            read_u64_le(file, n, hdr_off + 32, fits, by omega),
+            read_u16_le(file, n, hdr_off + 54, fits, by omega),
+            read_u16_le(file, n, hdr_off + 56, fits, by omega),
+            fits,
+        )
+    }
+
+    // Returns `1` iff `file` is structurally valid ELF64 and every `PT_LOAD` segment has
+    // `(p_flags & (PF_W | PF_X)) != (PF_W | PF_X)`, else `0`.
+    fn wx_clean_u64(file: List<u8>) → u64 {
+        let n: u64 := BitVec::of_nat(file.len());
+        have fits: n.to_nat() <= file.len() := of_nat_to_nat_le(64, file.len());
+        if validate_elf64_buf(file, n, fits) != 0 {
+            0
+        } else if h_lt: n.to_nat() < 64 {
+            0
+        } else {
+            wx_clean_in_u64(file, n, BitVec::zero, fits, zero_plus_fits(n, by omega))
+        }
+    }
+
+    fn has_nx_stack_phdrs_u64(file: List<u8>, n, phoff, phentsize, phnum: u64, fits: n.to_nat() <= file.len()) → u64 {
+        if phnum == 0 {
+            0
+        } else if h_sz: phentsize.to_nat() < 56 {
+            0
+        } else {
+            have ge: 56 <= phentsize.to_nat() := by omega;
+            Loop::count_by(
+                BitVec::op_count,
+                phnum,
+                λ _ (st: u64 × u64) _ => if st.snd != 0 {
+                    st
+                } else if h1: st.fst <= n {
+                    if h2: phentsize <= n - st.fst {
+                        have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
+                            step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
+                        let p_type := read_u32_le(file, n, st.fst, fits, by omega);
+                        let p_flags := read_u32_le(file, n, st.fst + 4, fits, by omega);
+                        if p_type == 0x6474e551 && (p_flags & 1) == 0 {
+                            (st.fst + phentsize, 1)
+                        } else {
+                            (st.fst + phentsize, 0)
+                        }
+                    } else {
+                        st
+                    }
+                } else {
+                    st
+                },
+            ).run((BitVec::of_nat(0), (phoff, 0))).snd
+        }
+    }
+
+    fn has_nx_stack_in_u64(
+        file: List<u8>,
+        n, hdr_off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok_hdr: hdr_off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        has_nx_stack_phdrs_u64(
+            file,
+            n,
+            read_u64_le(file, n, hdr_off + 32, fits, by omega),
+            read_u16_le(file, n, hdr_off + 54, fits, by omega),
+            read_u16_le(file, n, hdr_off + 56, fits, by omega),
+            fits,
+        )
+    }
+
+    // Returns `1` iff `file` is structurally valid ELF64 and declares a non-executable
+    // `PT_GNU_STACK` (`PF_X` clear), else `0`.
+    fn has_nx_stack_u64(file: List<u8>) → u64 {
+        let n: u64 := BitVec::of_nat(file.len());
+        have fits: n.to_nat() <= file.len() := of_nat_to_nat_le(64, file.len());
+        if validate_elf64_buf(file, n, fits) != 0 {
+            0
+        } else if h_lt: n.to_nat() < 64 {
+            0
+        } else {
+            has_nx_stack_in_u64(file, n, BitVec::zero, fits, zero_plus_fits(n, by omega))
+        }
+    }
+
+    fn has_interp_phdrs_u64(file: List<u8>, n, phoff, phentsize, phnum: u64, fits: n.to_nat() <= file.len()) → u64 {
+        if phnum == 0 {
+            0
+        } else if h_sz: phentsize.to_nat() < 56 {
+            0
+        } else {
+            have ge: 56 <= phentsize.to_nat() := by omega;
+            Loop::count_by(
+                BitVec::op_count,
+                phnum,
+                λ _ (st: u64 × u64) _ => if st.snd != 0 {
+                    st
+                } else if h1: st.fst <= n {
+                    if h2: phentsize <= n - st.fst {
+                        have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
+                            step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
+                        let p_type := read_u32_le(file, n, st.fst, fits, by omega);
+                        if p_type == 3 { (st.fst + phentsize, 1) } else { (st.fst + phentsize, 0) }
+                    } else {
+                        st
+                    }
+                } else {
+                    st
+                },
+            ).run((BitVec::of_nat(0), (phoff, 0))).snd
+        }
+    }
+
+    fn has_interp_in_u64(
+        file: List<u8>,
+        n, hdr_off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok_hdr: hdr_off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        has_interp_phdrs_u64(
+            file,
+            n,
+            read_u64_le(file, n, hdr_off + 32, fits, by omega),
+            read_u16_le(file, n, hdr_off + 54, fits, by omega),
+            read_u16_le(file, n, hdr_off + 56, fits, by omega),
+            fits,
+        )
+    }
+
+    // Returns `1` iff `file` is structurally valid ELF64 and declares a `PT_INTERP` segment, else `0`.
+    fn has_interp_u64(file: List<u8>) → u64 {
+        let n: u64 := BitVec::of_nat(file.len());
+        have fits: n.to_nat() <= file.len() := of_nat_to_nat_le(64, file.len());
+        if validate_elf64_buf(file, n, fits) != 0 {
+            0
+        } else if h_lt: n.to_nat() < 64 {
+            0
+        } else {
+            has_interp_in_u64(file, n, BitVec::zero, fits, zero_plus_fits(n, by omega))
+        }
+    }
+
+    theorem dyn_tag_fits(off, n: u64, ok: off.to_nat() + 16 <= n.to_nat()): off.to_nat() + 8 <= n.to_nat() {
+        by omega
+    }
+
+    theorem dyn_val_fits(off, n: u64, ok: off.to_nat() + 16 <= n.to_nat()): (off + 8).to_nat() + 8 <= n.to_nat() {
+        by omega
+    }
+
+    // Scan `max_count` `Elf64_Dyn` entries starting at `off` (stride `entsize`), stopping at
+    // the first `DT_NULL`. Returns `1` iff a `DT_FLAGS_1` entry with `DF_1_PIE` set appears
+    // before any `DT_NULL`, else `0`.
+    fn dyn_table_has_pie_u64(file: List<u8>, n, off, entsize, max_count: u64, fits: n.to_nat() <= file.len()) → u64 {
+        if max_count == 0 {
+            0
+        } else if h_sz: entsize.to_nat() < 16 {
+            0
+        } else {
+            have ge: 16 <= entsize.to_nat() := ge_of_not_lt_nat(entsize.to_nat(), 16, 16, h_sz, Refl());
+            let st := Loop::count_by(
+                BitVec::op_count,
+                max_count,
+                λ _ (st: u64 × u64) _ => if st.snd != 0 {
+                    st
+                } else if h1: st.fst <= n {
+                    if h2: entsize <= n - st.fst {
+                        have ok16: st.fst.to_nat() + 16 <= n.to_nat() :=
+                            step_range_fits(st.fst, entsize, n, 16, ge, h1, h2);
+                        let tag := read_u64_le(file, n, st.fst, fits, dyn_tag_fits(st.fst, n, ok16));
+                        if tag == 0 {
+                            (st.fst + entsize, 1)
+                        } else if tag == 0x6ffffffb {
+                            let val := read_u64_le(file, n, st.fst + 8, fits, dyn_val_fits(st.fst, n, ok16));
+                            if (val & 0x08000000) != 0 { (st.fst + entsize, 2) } else { (st.fst + entsize, 0) }
+                        } else {
+                            (st.fst + entsize, 0)
+                        }
+                    } else {
+                        (st.fst, 1)
+                    }
+                } else {
+                    (st.fst, 1)
+                },
+            ).run((BitVec::of_nat(0), (off, 0))).snd;
+            if st == 2 { 1 } else { 0 }
+        }
+    }
+
+    // Returns `0` if no `PT_DYNAMIC` segment exists, `1` if the first `PT_DYNAMIC` segment
+    // lacks `DF_1_PIE`, or `2` if the first `PT_DYNAMIC` segment has `DF_1_PIE`.
+    fn pt_dynamic_has_pie_status_u64(
+        file: List<u8>,
+        n, phoff, phentsize, phnum: u64,
+        fits: n.to_nat() <= file.len(),
+    ) → u64 {
+        if phnum == 0 {
+            0
+        } else if h_sz: phentsize.to_nat() < 56 {
+            0
+        } else {
+            have ge: 56 <= phentsize.to_nat() := by omega;
+            Loop::count_by(
+                BitVec::op_count,
+                phnum,
+                λ _ (st: u64 × u64) _ => if st.snd != 0 {
+                    st
+                } else if h1: st.fst <= n {
+                    if h2: phentsize <= n - st.fst {
+                        have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
+                            step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
+                        let p_type := read_u32_le(file, n, st.fst, fits, by omega);
+                        if p_type == 2 {
+                            let p_off := read_u64_le(file, n, st.fst + 8, fits, by omega);
+                            let p_filesz := read_u64_le(file, n, st.fst + 32, fits, by omega);
+                            (st.fst + phentsize, dyn_table_has_pie_u64(file, n, p_off, 16, p_filesz / 16, fits) + 1)
+                        } else {
+                            (st.fst + phentsize, 0)
+                        }
+                    } else {
+                        st
+                    }
+                } else {
+                    st
+                },
+            ).run((BitVec::of_nat(0), (phoff, 0))).snd
+        }
+    }
+
+    // Returns `0` if no `SHT_DYNAMIC` section exists, `1` if the first `SHT_DYNAMIC` section
+    // lacks `DF_1_PIE`, or `2` if the first `SHT_DYNAMIC` section has `DF_1_PIE`.
+    fn sht_dynamic_has_pie_status_u64(
+        file: List<u8>,
+        n, shoff, shentsize, shnum: u64,
+        fits: n.to_nat() <= file.len(),
+    ) → u64 {
+        if shnum == 0 {
+            0
+        } else if h_sz: shentsize.to_nat() < 64 {
+            0
+        } else {
+            have ge: 64 <= shentsize.to_nat() := by omega;
+            Loop::count_by(
+                BitVec::op_count,
+                shnum,
+                λ _ (st: u64 × u64) _ => if st.snd != 0 {
+                    st
+                } else if h1: st.fst <= n {
+                    if h2: shentsize <= n - st.fst {
+                        have ok64: st.fst.to_nat() + 64 <= n.to_nat() :=
+                            step_range_fits(st.fst, shentsize, n, 64, ge, h1, h2);
+                        let sh_type := read_u32_le(file, n, st.fst + 4, fits, by omega);
+                        if sh_type == 6 {
+                            let sh_off := read_u64_le(file, n, st.fst + 24, fits, by omega);
+                            let sh_size := read_u64_le(file, n, st.fst + 32, fits, by omega);
+                            let sh_entsize := read_u64_le(file, n, st.fst + 56, fits, by omega);
+                            let hit := if 16 <= sh_entsize {
+                                dyn_table_has_pie_u64(file, n, sh_off, sh_entsize, sh_size / sh_entsize, fits)
+                            } else {
+                                0
+                            };
+                            (st.fst + shentsize, hit + 1)
+                        } else {
+                            (st.fst + shentsize, 0)
+                        }
+                    } else {
+                        st
+                    }
+                } else {
+                    st
+                },
+            ).run((BitVec::of_nat(0), (shoff, 0))).snd
+        }
+    }
+
+    fn is_static_pie_in_u64(
+        file: List<u8>,
+        n, hdr_off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok_hdr: hdr_off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        let e_type := read_u16_le(file, n, hdr_off + 16, fits, by omega);
+        if e_type != 3 {
+            0
+        } else if has_interp_in_u64(file, n, hdr_off, fits, ok_hdr) != 0 {
+            0
+        } else {
+            let phoff := read_u64_le(file, n, hdr_off + 32, fits, by omega);
+            let phentsize := read_u16_le(file, n, hdr_off + 54, fits, by omega);
+            let phnum := read_u16_le(file, n, hdr_off + 56, fits, by omega);
+            let pt := pt_dynamic_has_pie_status_u64(file, n, phoff, phentsize, phnum, fits);
+            if pt != 0 {
+                if pt == 2 { 1 } else { 0 }
+            } else {
+                let shoff := read_u64_le(file, n, hdr_off + 40, fits, by omega);
+                let shentsize := read_u16_le(file, n, hdr_off + 58, fits, by omega);
+                let shnum := read_u16_le(file, n, hdr_off + 60, fits, by omega);
+                if sht_dynamic_has_pie_status_u64(file, n, shoff, shentsize, shnum, fits) == 2 { 1 } else { 0 }
+            }
+        }
+    }
+
+    // Returns `1` iff `file` is deep-valid ELF64, `e_type = ET_DYN`, has no `PT_INTERP`, and
+    // declares `DF_1_PIE` in `DT_FLAGS_1` before `DT_NULL` (`PT_DYNAMIC` preferred over `SHT_DYNAMIC`).
+    fn is_static_pie_u64(file: List<u8>) → u64 {
+        let n: u64 := BitVec::of_nat(file.len());
+        have fits: n.to_nat() <= file.len() := of_nat_to_nat_le(64, file.len());
+        if validate_elf64_deep_buf(file, n, fits) != 0 {
+            0
+        } else if h_lt: n.to_nat() < 64 {
+            0
+        } else {
+            is_static_pie_in_u64(file, n, BitVec::zero, fits, zero_plus_fits(n, by omega))
+        }
+    }
+
+    theorem note_name8_fits(
+        pos, end, n: u64,
+        h_end: end <= n,
+        h1: pos <= end,
+        h2: (20: u64) <= end - pos,
+    ): (pos + 12).to_nat() + 8 <= n.to_nat() {
+        by omega
+    }
+
+    // Check whether the 8 bytes at `off` equal `b"HEATHER\0"`.
+    fn is_heather_name_at_u64(
+        file: List<u8>,
+        n, off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + 8 <= n.to_nat(),
+    ) → Bool {
+        file[off] == 0x48
+                                    && file[off + 1] == 0x45
+                                && file[off + 2] == 0x41
+                            && file[off + 3] == 0x54
+                        && file[off + 4] == 0x48
+                    && file[off + 5] == 0x45
+                && file[off + 6] == 0x52
+            && file[off + 7] == 0x00
+    }
+
+    // Returns `1` iff some ELF64 note record in `[off, off + sz)` (decoded with gABI alignment
+    // `raw_align`) has `n_namesz == 8` and owner name `b"HEATHER\0"`, else `0`.
+    fn note_region_has_heather_u64(file: List<u8>, n, off, sz, raw_align: u64, fits: n.to_nat() <= file.len()) → u64 {
+        if h1: off <= n {
+            if h2: sz <= n - off {
+                let end := off + sz;
+                have h_end: end <= n := end_le_n(off, sz, n, h1, h2);
+                let steps := sz / 12 + 1;
+                Loop::count_by(
+                    BitVec::op_count,
+                    steps,
+                    λ _ (st: u64 × u64) _ => if st.snd != 0 || st.fst == end {
+                        st
+                    } else if p1: st.fst <= end {
+                        let rem := end - st.fst;
+                        if p2: 12 <= rem {
+                            let namesz :=
+                                read_u32_le(file, n, st.fst, fits, note_namesz_fits(st.fst, end, n, h_end, p1, p2));
+                            let descsz :=
+                                read_u32_le(file, n, st.fst + 4, fits, note_descsz_fits(st.fst, end, n, h_end, p1, p2));
+                            let next := note_step_u64(raw_align, namesz, descsz);
+                            if next <= rem {
+                                let hit: u64 := if namesz == 8 {
+                                    if p20: 20 <= rem {
+                                        if is_heather_name_at_u64(file, n, st.fst + 12, fits, note_name8_fits(st.fst, end, n, h_end, p1, p20)) {
+                                            1
+                                        } else {
+                                            0
+                                        }
+                                    } else {
+                                        0
+                                    }
+                                } else {
+                                    0
+                                };
+                                (st.fst + next, hit)
+                            } else {
+                                (end, 0)
+                            }
+                        } else {
+                            (end, 0)
+                        }
+                    } else {
+                        (end, 0)
+                    },
+                ).run((BitVec::of_nat(0), (off, 0))).snd
+            } else {
+                0
+            }
+        } else {
+            0
+        }
+    }
+
+    theorem phdr_type_fits(off, n: u64, ok: off.to_nat() + 56 <= n.to_nat()): off.to_nat() + 4 <= n.to_nat() {
+        by omega
+    }
+
+    theorem phdr_add_fits(
+        off, n: u64, c, w: ℕ,
+        ok: off.to_nat() + 56 <= n.to_nat(),
+        cw: Nat::le_bool(c + w, 56) = true,
+    ): (off + BitVec::of_nat(c, n := 64)).to_nat() + w <= n.to_nat() {
+        have hcw: c + w <= 56 := le_of_leb(cw);
+        by omega
+    }
+
+    // Returns `0` if no `SHT_NOTE` section exists, `1` if at least one `SHT_NOTE` section exists
+    // with no `"HEATHER\0"` note, or `2` if some `SHT_NOTE` section contains a `"HEATHER\0"` note.
+    fn sht_notes_has_heather_status_u64(
+        file: List<u8>,
+        n, shoff, shentsize, shnum: u64,
+        fits: n.to_nat() <= file.len(),
+    ) → u64 {
+        if shnum == 0 {
+            0
+        } else if h_sz: shentsize.to_nat() < 64 {
+            0
+        } else {
+            have ge: 64 <= shentsize.to_nat() := ge_of_not_lt_nat(shentsize.to_nat(), 64, 64, h_sz, Refl());
+            Loop::count_by(
+                BitVec::op_count,
+                shnum,
+                λ _ (st: u64 × u64) _ => if st.snd == 2 {
+                    st
+                } else if h1: st.fst <= n {
+                    if h2: shentsize <= n - st.fst {
+                        have ok64: st.fst.to_nat() + 64 <= n.to_nat() :=
+                            step_range_fits(st.fst, shentsize, n, 64, ge, h1, h2);
+                        let sh_type :=
+                            read_u32_le(file, n, st.fst + 4, fits, off_add_fits(st.fst, n, 4, 4, ok64, Refl()));
+                        if sh_type == 7 {
+                            let sh_off :=
+                                read_u64_le(file, n, st.fst + 24, fits, off_add_fits(st.fst, n, 24, 8, ok64, Refl()));
+                            let sh_size :=
+                                read_u64_le(file, n, st.fst + 32, fits, off_add_fits(st.fst, n, 32, 8, ok64, Refl()));
+                            let sh_align :=
+                                read_u64_le(file, n, st.fst + 48, fits, off_add_fits(st.fst, n, 48, 8, ok64, Refl()));
+                            if note_region_has_heather_u64(file, n, sh_off, sh_size, sh_align, fits) != 0 {
+                                (st.fst + shentsize, 2)
+                            } else {
+                                (st.fst + shentsize, 1)
+                            }
+                        } else {
+                            (st.fst + shentsize, st.snd)
+                        }
+                    } else {
+                        st
+                    }
+                } else {
+                    st
+                },
+            ).run((BitVec::of_nat(0), (shoff, 0))).snd
+        }
+    }
+
+    // Returns `1` iff some `PT_NOTE` segment (with `ld.lld` 8→4 alignment fallback) contains a
+    // `"HEATHER\0"` note, else `0`.
+    fn pt_notes_has_heather_u64(
+        file: List<u8>,
+        n, phoff, phentsize, phnum: u64,
+        fits: n.to_nat() <= file.len(),
+    ) → u64 {
+        if phnum == 0 {
+            0
+        } else if h_sz: phentsize.to_nat() < 56 {
+            0
+        } else {
+            have ge: 56 <= phentsize.to_nat() := ge_of_not_lt_nat(phentsize.to_nat(), 56, 56, h_sz, Refl());
+            Loop::count_by(
+                BitVec::op_count,
+                phnum,
+                λ _ (st: u64 × u64) _ => if st.snd != 0 {
+                    st
+                } else if h1: st.fst <= n {
+                    if h2: phentsize <= n - st.fst {
+                        have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
+                            step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
+                        let p_type := read_u32_le(file, n, st.fst, fits, phdr_type_fits(st.fst, n, ok56));
+                        if p_type == 4 {
+                            let p_off :=
+                                read_u64_le(file, n, st.fst + 8, fits, phdr_add_fits(st.fst, n, 8, 8, ok56, Refl()));
+                            let p_filesz :=
+                                read_u64_le(file, n, st.fst + 32, fits, phdr_add_fits(st.fst, n, 32, 8, ok56, Refl()));
+                            let p_align :=
+                                read_u64_le(file, n, st.fst + 48, fits, phdr_add_fits(st.fst, n, 48, 8, ok56, Refl()));
+                            let eff_align: u64 := if p_align == 8 && check_note_region_u64(file, n, p_off, p_filesz, p_align, fits) != 0 {
+                                4
+                            } else {
+                                p_align
+                            };
+                            if note_region_has_heather_u64(file, n, p_off, p_filesz, eff_align, fits) != 0 {
+                                (st.fst + phentsize, 1)
+                            } else {
+                                (st.fst + phentsize, 0)
+                            }
+                        } else {
+                            (st.fst + phentsize, 0)
+                        }
+                    } else {
+                        st
+                    }
+                } else {
+                    st
+                },
+            ).run((BitVec::of_nat(0), (phoff, 0))).snd
+        }
+    }
+
+    fn has_heather_note_in_u64(
+        file: List<u8>,
+        n, hdr_off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok_hdr: hdr_off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        let shoff := read_u64_le(file, n, hdr_off + 40, fits, by omega);
+        let shentsize := read_u16_le(file, n, hdr_off + 58, fits, by omega);
+        let shnum := read_u16_le(file, n, hdr_off + 60, fits, by omega);
+        let sht := sht_notes_has_heather_status_u64(file, n, shoff, shentsize, shnum, fits);
+        if sht != 0 {
+            if sht == 2 { 1 } else { 0 }
+        } else {
+            let phoff := read_u64_le(file, n, hdr_off + 32, fits, by omega);
+            let phentsize := read_u16_le(file, n, hdr_off + 54, fits, by omega);
+            let phnum := read_u16_le(file, n, hdr_off + 56, fits, by omega);
+            pt_notes_has_heather_u64(file, n, phoff, phentsize, phnum, fits)
+        }
+    }
+
+    // Returns `1` iff `file` is deep-valid ELF64 and contains a `"HEATHER\0"` note in its
+    // `SHT_NOTE` sections (or `PT_NOTE` segments when no `SHT_NOTE` sections exist), else `0`.
+    fn has_heather_note_u64(file: List<u8>) → u64 {
+        let n: u64 := BitVec::of_nat(file.len());
+        have fits: n.to_nat() <= file.len() := of_nat_to_nat_le(64, file.len());
+        if validate_elf64_deep_buf(file, n, fits) != 0 {
+            0
+        } else if h_lt: n.to_nat() < 64 {
+            0
+        } else {
+            has_heather_note_in_u64(file, n, BitVec::zero, fits, zero_plus_fits(n, by omega))
         }
     }
 }
