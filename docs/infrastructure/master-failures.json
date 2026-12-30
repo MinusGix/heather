@@ -76,5 +76,11 @@
     "date": "2026-12-30T12:22:53Z",
     "failed": 2,
     "summary": "Two standalone cached checks on clean master accepted a stale proof of f(x) == x after changing f(x) to Succ(x) and checking base alone. One added an unrelated definition next. The other imported base through an unchanged middle module. Both fresh checks rejected the proof. The same issue accounts for the BigInt signed threshold mutation test on the JavaScript branch. See partial-check-receipt."
+  },
+  {
+    "commit": "89a28c84b94662509efc8ab8b4d810ef774fde97",
+    "date": "2026-12-30T13:24:08Z",
+    "failed": 1,
+    "summary": "One incomplete binary on clean master. With a cold library cache, scripts/test -p heather-k1-modules --test remembered ended in SIGKILL during the native case with 0 completed and 0 assertion failures. In the JavaScript branch workspace run the same binary stopped later, after native and std. The x86 and K1 case passed in isolation."
   }
 ]
