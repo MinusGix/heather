@@ -259,6 +259,7 @@ fn shifts_in_the_small_kernel() {
 fn elf_format_in_the_small_kernel() {
     heather_k1::nesting::deep(|| {
         let modules = [
+            "native/elf/note",
             "native/elf/parse",
             "native/elf/bridge",
             "native/object/constants",
@@ -272,7 +273,8 @@ fn elf_format_in_the_small_kernel() {
         ];
         let build = build(&modules, &[]);
         for (area, names) in [
-            ("native::elf::parse", "Elf::Raw::parse_elf_phdr_count Elf::Raw::parse_elf_shdr_count Elf::Raw::parse_elf_phdrs_valid Elf::Raw::parse_elf_shdrs_valid Elf::Raw::parse_write_header Elf::Raw::parse_write_sym Elf::Raw::parse_write_rela Elf::Raw::parse_write_dyn Elf::Raw::parse_symtab_len Elf::Raw::parse_rela_len Elf::Raw::parse_dynamic_section_len Elf::Raw::parse_dynamic_segment_len"),
+            ("native::elf::note", "Elf::Note::write_note_len Elf::Note::write_notes_len Elf::Note::read_write_note Elf::Note::read_write_notes"),
+            ("native::elf::parse", "Elf::Raw::parse_elf_phdr_count Elf::Raw::parse_elf_shdr_count Elf::Raw::parse_elf_phdrs_valid Elf::Raw::parse_elf_shdrs_valid Elf::Raw::parse_write_header Elf::Raw::parse_write_sym Elf::Raw::parse_write_rela Elf::Raw::parse_write_dyn Elf::Raw::parse_symtab_len Elf::Raw::parse_rela_len Elf::Raw::parse_dynamic_section_len Elf::Raw::parse_dynamic_segment_len Elf::Raw::parse_symtab_shndx_len Elf::Raw::parse_section_group_len"),
             ("native::elf::bridge", "Elf::read_eq_parse_elf_linkable Elf::read_program_eq_parse_elf_startable Elf::read_pie_program_eq_parse_elf_pie_startable Elf::object_extended_parse_elf Elf::separated_file_parse_elf Elf::pie_file_parse_elf"),
             ("native::object::write", "Elf::object_reads Elf::object_extended_reads"),
             ("native::executable::format", "Elf::written_reads Elf::program_reads Elf::separated_reads Elf::separated_program_reads Elf::pie_reads"),

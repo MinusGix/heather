@@ -795,9 +795,36 @@ namespace Elf {
         }
     }
 
+    theorem after_zero_shstr_xindex_ok(
+        e_shstrndx, k: ℕ, rows, tail: List<Bytes::Row(section_widths)>,
+        hz: Bytes::after_zero(section_widths, rows) = Some(tail),
+    ): Elf::Raw::shstr_xindex_ok(e_shstrndx, Succ(k), rows.map(Elf::Raw::shdr_of_row)) = true {
+        match rows generalizing (hz) {
+            [] => Option::none_ne_some(hz),
+            [r0, ..more] => {
+                let g := Option::bind_guard_some(_, _, tail, hz);
+                have z: Bytes::all_zero(section_widths)(r0) = true := g.left;
+                match r0 generalizing (z) {
+                    (_, (_, (_, (_, (_, (_, (sh_link, (_, (_, (_, Triv)))))))))) => {
+                        have b0 := Bool::and_true_split(z);
+                        have b1 := Bool::and_true_split(b0.right);
+                        have b2 := Bool::and_true_split(b1.right);
+                        have b3 := Bool::and_true_split(b2.right);
+                        have b4 := Bool::and_true_split(b3.right);
+                        have b5 := Bool::and_true_split(b4.right);
+                        have b6 := Bool::and_true_split(b5.right);
+                        have l0: sh_link = 0 := same_sound(b6.left);
+                        rw(l0);
+                        Refl()
+                    },
+                }
+            },
+        }
+    }
+
     theorem parse_shdrs_succ(file: List<u8>, h: Elf::Raw::Header, k: ℕ, eq: h.e_shnum = Succ(k)):
         Elf::Raw::parse_shdrs(file, h)
-        = Option::guard(Nat::le_bool(Elf::Raw::SHDR_SIZE, h.e_shentsize) && Nat::le_bool(h.e_shoff + Succ(k) * h.e_shentsize, file.len())).bind(λ _ => Elf::Raw::read_strided_rows(Elf::Raw::shdr_widths, h.e_shentsize - Elf::Raw::SHDR_SIZE, Succ(k))(file.drop(h.e_shoff)).bind(λ rows => Option::guard(rows.map(Elf::Raw::shdr_of_row).all(Elf::Raw::shdr_valid(file.len()))).bind(λ _ => Some(rows.map(Elf::Raw::shdr_of_row)))))
+        = Option::guard(Nat::le_bool(Elf::Raw::SHDR_SIZE, h.e_shentsize) && Nat::le_bool(h.e_shoff + Succ(k) * h.e_shentsize, file.len())).bind(λ _ => Elf::Raw::read_strided_rows(Elf::Raw::shdr_widths, h.e_shentsize - Elf::Raw::SHDR_SIZE, Succ(k))(file.drop(h.e_shoff)).bind(λ rows => Option::guard(rows.map(Elf::Raw::shdr_of_row).all(Elf::Raw::shdr_valid(file.len())) && Elf::Raw::shstr_xindex_ok(h.e_shstrndx, Succ(k), rows.map(Elf::Raw::shdr_of_row))).bind(λ _ => Some(rows.map(Elf::Raw::shdr_of_row)))))
     {
         match h generalizing (eq) {
             Elf::Raw::Header::mk(_, _, _, _, _, _, _, _, _, _, _, _, _, _) => { rw(eq); Refl() },
@@ -942,8 +969,12 @@ namespace Elf {
                 let ⟨p_str, h_num, _⟩ := Option::bind_split(numbered(parts, shstr), _, _, h_names);
                 have shstr_le: shstr <= parts.len() := numbered_some_le(parts, shstr, p_str, h_num);
                 have le_s: Nat::le_bool(Succ(shstr), shnum) = true := leb_true(by omega);
-                have str_ok: (Nat::eq_bool(shstr, Elf::Raw::SHN_UNDEF) || Nat::le_bool(Succ(shstr), shnum)) = true :=
+                have str_ok_ab: (Nat::eq_bool(shstr, Elf::Raw::SHN_UNDEF) || Nat::le_bool(Succ(shstr), shnum)) = true :=
                     or_true_r(_, _, le_s);
+                have str_ok: (Nat::eq_bool(shstr, Elf::Raw::SHN_UNDEF) || Nat::le_bool(Succ(shstr), shnum) || (Nat::eq_bool(shstr, Elf::Raw::SHN_XINDEX) && Nat::le_bool(1, shnum))) = true := {
+                    rw(str_ok_ab);
+                    Refl()
+                };
                 have all_ok :=
                     Bool::and_true_of(_, _, Bool::and_true_of(_, _, Bool::and_true_of(_, _, magic_ok, ident_ok), size_ok), str_ok);
                 have raw_some: Elf::Raw::header_of_row(row) = Some(Elf::Raw::Header::mk(osabi, abiver, et, em, entry, phoff, shoff, flags, ehsize, phent, phnum, shent, shnum, shstr)) := {
@@ -1085,7 +1116,7 @@ namespace Elf {
                                                 };
                                                 have shdrs_at_rows:
                                                     Elf::Raw::parse_shdrs(file, hdr)
-                                                    = Bytes::read_rows(section_widths, Succ(k))(file.drop(hdr.e_shoff)).bind(λ rows => Option::guard(rows.map(Elf::Raw::shdr_of_row).all(Elf::Raw::shdr_valid(file.len()))).bind(λ _ => Some(rows.map(Elf::Raw::shdr_of_row))))
+                                                    = Bytes::read_rows(section_widths, Succ(k))(file.drop(hdr.e_shoff)).bind(λ rows => Option::guard(rows.map(Elf::Raw::shdr_of_row).all(Elf::Raw::shdr_valid(file.len())) && Elf::Raw::shstr_xindex_ok(hdr.e_shstrndx, Succ(k), rows.map(Elf::Raw::shdr_of_row))).bind(λ _ => Some(rows.map(Elf::Raw::shdr_of_row))))
                                                     := { rw(h_sh_step, g_true, guard_true_bind, strided_eq); Refl() };
                                                 match h_rows: Bytes::read_rows(section_widths, Succ(k))(file.drop(hdr.e_shoff)) {
                                                     None => {
@@ -1095,9 +1126,9 @@ namespace Elf {
                                                         Refl()
                                                     },
                                                     Some(rows) => {
-                                                        have shdrs_at_val: Elf::Raw::parse_shdrs(file, hdr) = Option::guard(rows.map(Elf::Raw::shdr_of_row).all(Elf::Raw::shdr_valid(file.len()))).bind(λ _ => Some(rows.map(Elf::Raw::shdr_of_row))) :=
+                                                        have shdrs_at_val: Elf::Raw::parse_shdrs(file, hdr) = Option::guard(rows.map(Elf::Raw::shdr_of_row).all(Elf::Raw::shdr_valid(file.len())) && Elf::Raw::shstr_xindex_ok(hdr.e_shstrndx, Succ(k), rows.map(Elf::Raw::shdr_of_row))).bind(λ _ => Some(rows.map(Elf::Raw::shdr_of_row))) :=
                                                             shdrs_at_rows;
-                                                        match h_val: rows.map(Elf::Raw::shdr_of_row).all(Elf::Raw::shdr_valid(file.len())) {
+                                                        match h_val: rows.map(Elf::Raw::shdr_of_row).all(Elf::Raw::shdr_valid(file.len())) && Elf::Raw::shstr_xindex_ok(hdr.e_shstrndx, Succ(k), rows.map(Elf::Raw::shdr_of_row)) {
                                                             true => {
                                                                 have h_shdrs: Elf::Raw::parse_shdrs(file, hdr) = Some(rows.map(Elf::Raw::shdr_of_row)) :=
                                                                     shdrs_at_val;
@@ -1129,7 +1160,9 @@ namespace Elf {
                                                                         let ⟨parts, h_rp, _⟩ := Option::bind_split(_, _, _, h_after_az);
                                                                         have all_v :=
                                                                             after_zero_parts_valid(file, hdr.e_shoff, Succ(k) * SHDR_SIZE, rows, rows', parts, h_az, h_rp);
-                                                                        false_elim(impossible_ft(h_val.symm.trans(all_v)))
+                                                                        have x_ok :=
+                                                                            after_zero_shstr_xindex_ok(hdr.e_shstrndx, k, rows, rows', h_az);
+                                                                        false_elim(impossible_ft(h_val.symm.trans(Bool::and_true_of(_, _, all_v, x_ok))))
                                                                     },
                                                                 };
                                                                 lhs.trans(rhs.symm)
@@ -1358,7 +1391,7 @@ namespace Elf {
                 have eh_is_64: ehsize = EHDR_SIZE := same_sound(c1.left);
                 have size_ok: Nat::le_bool(Elf::Raw::EHDR_SIZE, ehsize) = true := { rw(eh_is_64); Refl() };
                 have shstr0: shstr = 0 := same_sound(c5.right);
-                have str_ok: (Nat::eq_bool(shstr, Elf::Raw::SHN_UNDEF) || Nat::le_bool(Succ(shstr), shnum)) = true := {
+                have str_ok: (Nat::eq_bool(shstr, Elf::Raw::SHN_UNDEF) || Nat::le_bool(Succ(shstr), shnum) || (Nat::eq_bool(shstr, Elf::Raw::SHN_XINDEX) && Nat::le_bool(1, shnum))) = true := {
                     rw(shstr0);
                     Refl()
                 };
@@ -1924,7 +1957,7 @@ namespace Elf {
                 have eh_is_64: ehsize = EHDR_SIZE := same_sound(c1.left);
                 have size_ok: Nat::le_bool(Elf::Raw::EHDR_SIZE, ehsize) = true := { rw(eh_is_64); Refl() };
                 have shstr0: shstr = 0 := same_sound(c5.right);
-                have str_ok: (Nat::eq_bool(shstr, Elf::Raw::SHN_UNDEF) || Nat::le_bool(Succ(shstr), shnum)) = true := {
+                have str_ok: (Nat::eq_bool(shstr, Elf::Raw::SHN_UNDEF) || Nat::le_bool(Succ(shstr), shnum) || (Nat::eq_bool(shstr, Elf::Raw::SHN_XINDEX) && Nat::le_bool(1, shnum))) = true := {
                     rw(shstr0);
                     Refl()
                 };
