@@ -13,6 +13,7 @@ from read import invoke, sha256
 SOURCE = "77a095249d0ff54053f435a7cc28daade68f8e67ad6f7ac95105901edce7fdf8"
 WRAPPERS = ("uv__malloc", "uv__free", "uv__realloc", "uv__reallocf")
 INSTALL = "uv_replace_allocator"
+ZEROED = re.compile(rb"^static void \*zeroed\([^;{}]*\)\s*\{.*?^\}", re.M | re.S)
 # Only locate candidates in GCC's expansion. Confirm the source filename
 # and declaration line against -aux-info, then use the reader in Heather.
 BODY = re.compile(rb"(?:void\*?|int) (?P<name>uv__(?:malloc|free|reallocf?)|uv_replace_allocator)"
@@ -50,6 +51,14 @@ def load(b, dest, profile):
     measured = observations(dest, unit, expanded, probe, 7)
     invalid = -4071 if profile == "mingw" else -22
     require(measured["values"] == [32, 8, 0, 8, 16, 24, invalid % 2**32], "unexpected slots or UV_EINVAL")
+    obj_probe = dest / "measured.o"
+    raw = dest / "null.bin"
+    invoke(["objcopy", "--only-section=.hnull", "-O", "binary", obj_probe, raw])
+    nulls = raw.read_bytes()
+    require(nulls == bytes(32), "expected four all-zero null function pointers")
+    require(b"RELOCATION RECORDS" not in invoke(["objdump", "-r", "-j", ".hnull", obj_probe]),
+            "unexpected relocation on a null pointer")
+    measured["nulls"] = nulls.hex()
     return {"driver": b.name, "profile": profile, "inventory": str(inventory),
             "inventory_sha256": sha256(inventory.read_bytes()), "unit": str(source), "source_sha256": SOURCE,
             "build": unit["build"], "preprocess": unit["preprocess"], "expansion_sha256": sha256(expanded),
@@ -77,22 +86,50 @@ def symbols(image):
     return address, names
 
 
+def binding(image, slot, windows):
+    if windows:
+        table = invoke(["nm", "--defined-only", "-P", image.path]).splitlines()
+        hits = [int(c[2], 16) for line in table if (c := line.split())[:2] == [b"__imp_calloc", b"I"]]
+    else:
+        table = invoke(["objdump", "-R", image.path]).splitlines()
+        hits = [int(c[0], 16) for line in table if len(c := line.split()) == 3
+                and c[1] == b"R_X86_64_GLOB_DAT" and c[2].split(b"@")[0] == b"calloc"]
+    require(hits == [slot], "expected the unique calloc import slot")
+    sections = [flags for start, end, _, flags in image.sections if start <= slot and slot + 8 <= end]
+    require(len(sections) == 1 and {b"ALLOC", b"LOAD", b"DATA"} <= sections[0], "unexpected import section")
+
+
 def run(b, dest, profile):
     dest.mkdir()
     row = load(b, dest, profile)
     client = FILES / "client.c"
     path = dest / ("client" + b.suffix)
-    command = list(map(str, [b.cc, *b.flags, "-O2", "-std=gnu11", "-I", b.source / "include", "-I", b.source / "src",
-                             "-Wall", "-Wextra", "-Werror", client, b.library, *b.link, *b.libraries, "-o", path]))
+    inputs = list(map(str, [b.cc, *b.flags, "-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror"]))
+    expand = inputs + ["-I", str(b.source / "include"), "-I", str(b.source / "src"), "-E", str(client)]
+    expanded = invoke(expand)
+    pre = dest / "client.i"
+    pre.write_bytes(expanded)
+    fn, = ZEROED.finditer(expanded)
+    (dest / "zeroed.i").write_bytes(fn.group())
+    # Feed the observed expansion itself to the compiler. Leave the
+    # target flags in place and omit the preprocessor definitions.
+    command = [x for x in inputs if not x.startswith("-D")]
+    command += list(map(str, [pre, b.library, *b.link, *b.libraries, "-o", path]))
     invoke(command)
     require(sha256(b.library.read_bytes()) == row["archive_sha256"], "changed archive")
     execute = [*b.runner, str(path)]
     image = Image(path, profile)
     result = invoke(execute)
-    require(len(result.splitlines()) == 20, "unexpected trial count")
+    rows = result.splitlines()
+    require(len(rows) == 36, "unexpected trial count")
+    expected = -4071 if profile == "mingw" else -22
+    require(rows[:15] == [f"switch {mask} {expected} 8 M null".encode() for mask in range(1, 16)]
+            and rows[-1] == b"switch 0 0 17 - zeroed", "unexpected registration results")
     (dest / "trials.txt").write_bytes(result)
     address, names = symbols(image)
     handler = image.address("allocate")
+    replacement = image.address("zeroed")
+    require(handler != replacement, "indistinguishable allocation entries")
     entry = image.address("uv__malloc")
     windows = profile == "mingw"
     length = (15 if windows else 14) if b.clang else 19
@@ -102,8 +139,21 @@ def run(b, dest, profile):
     require(relative >= 0 and entry + i + 4 + relative == address, "unexpected malloc destination")
     setter = image.address(INSTALL)
     start, body = image.block(setter, 101 if b.clang else 62, b"CODE")
+    entry_at, new = image.block(replacement, 13, b"CODE")
+    landing = image.address("calloc" if windows else "calloc@plt")
+    jump = int.from_bytes(new[-4:], "little", signed=True)
+    require(replacement + len(new) + jump == landing, "expected a tail jump to calloc")
+    stub_at, stub = image.block(landing, 6, b"CODE")
+    cell = int.from_bytes(stub[-4:], "little", signed=True)
+    slot = landing + len(stub) + cell
+    binding(image, slot, windows)
+    alternate = {"range": fn.span(), "sha256": sha256(fn.group()), "preprocess": expand,
+                 "expansion_sha256": sha256(expanded), "offset": entry_at, "bytes": new.hex(),
+                 "delta": jump, "landing": landing, "stub": stub.hex(), "stub_offset": stub_at,
+                 "cell": cell, "slot": slot}
     row.update(client_sha256=sha256(client.read_bytes()), command=command, execute=execute,
                trials_sha256=sha256(result), binary=image.identity(), entry=entry, offset=offset,
                bytes=code.hex(), relative=relative, address=address, symbols=names, handler=handler,
+               replacement=replacement, zeroed=alternate,
                setter={"entry": setter, "offset": start, "bytes": body.hex()})
     return row

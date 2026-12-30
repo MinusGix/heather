@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Exercise libuv's allocator wrappers, using a trusted libuv.py build and its inventory.
 
-The source proof links the four C bodies. The machine proof follows
-uv__malloc to the return or the entry of the installed callback.
+The source proof links the four C bodies. The machine proofs follow
+registration, a subsequent allocation and the new callback to the
+pointer read from the calloc import slot.
 """
 
 import argparse
@@ -14,7 +15,8 @@ from check import literal
 from k1 import ROOT, check, require
 from libuv import Build
 from read import sha256, source_text
-from resize_build import WRAPPERS, run
+from registration import certificate, client_source
+from resize_build import INSTALL, WRAPPERS, run
 
 
 def tag(row):
@@ -80,10 +82,18 @@ def module(rows, out, machine):
     return "\n\n".join(body) + "\n}\n"
 
 
-def prove(rows, out, name, machine):
+def registration(rows, out):
+    body = ["import examples::c::install::exercise;\nimport x86::Thread::Encoded;",
+            module(rows, out, True), "namespace C::Install::Machine {"]
+    for row in rows:
+        body += certificate(tag(row), row, source(out, row, INSTALL), client_source(out / row["driver"], row))
+    return "\n\n".join(body) + "\n}\n"
+
+
+def prove(out, name, text):
     path = out / (name + ".hthr")
     wire = path.with_suffix(".k1")
-    path.write_text(module(rows, out, machine))
+    path.write_text(text)
     result = check(path, wire=wire, seconds=1200, arena_fuel=2_000_000_000)
     result.update(module_sha256=sha256(path.read_bytes()), wire_sha256=sha256(wire.read_bytes()))
     return result
@@ -96,7 +106,7 @@ def main():
     cli.add_argument("--out", required=True, type=Path, help="new output directory")
     cli.add_argument("--windows", action="store_true", help="use MinGW-w64 and Wine")
     cli.add_argument("--sysroot", type=Path, help="x86_64-w64-mingw32 sysroot for Windows Clang")
-    cli.add_argument("--prove", action="store_true", help="run both Heather checks and arena replays")
+    cli.add_argument("--prove", action="store_true", help="run Heather checks and arena replays")
     opt = cli.parse_args()
     if Path.cwd() != ROOT:
         cli.error("run from the Heather repository root")
@@ -114,8 +124,9 @@ def main():
             print(tag(row), "16 registration cases and 20 resize trials passed, slot", hex(row["address"]), flush=True)
         result = {"rows": rows}
         if opt.prove:
-            result["source"] = prove(rows, out, "observed", False)
-            result["machine"] = prove(rows, out, "dispatch", True)
+            result["source"] = prove(out, "observed", module(rows, out, False))
+            result["machine"] = prove(out, "dispatch", module(rows, out, True))
+            result["registration"] = prove(out, "registration", registration(rows, out))
         (out / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
     except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as error:
         cli.error(str(error))

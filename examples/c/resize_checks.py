@@ -1,29 +1,65 @@
-"""Prove the effects of three source edits and a jump to the adjacent callback."""
+"""Check edited C definitions and changed instructions against the libuv experiment."""
 
 import argparse
 import json
 from pathlib import Path
 import subprocess
 
-from k1 import ROOT, check, require
+from k1 import ROOT, require
 from read import sha256, source_text
-from resize import module, source, tag
+from registration import client_source, placement, site
+from resize import module, prove, registration, source, tag
+from resize_build import INSTALL
 from check import literal
+
+
+def replace(data, old, new):
+    require(data.count(old) == 1, f"expected one change to {old!r}")
+    return data.replace(old, new)
 
 
 def edits(folder, row):
     free = source(folder, row, "uv__free")
     caller = source(folder, row, "uv__reallocf")
 
-    def replace(data, old, new):
-        require(data.count(old) == 1, f"expected one change to {old!r}")
-        return data.replace(old, new)
-
     restore = next(line for line in free.splitlines() if b" = saved_errno;" in line)
     return [
         source_text("forget", replace(free, restore, b"")),
         source_text("bypass", replace(caller, b"newptr = uv__realloc(", b"newptr = uv__allocator.local_realloc(")),
         source_text("unguarded", replace(caller, b"    if (size > 0)", b"")),
+    ]
+
+
+def setter_edits(folder, row):
+    key = tag(row)
+    original = source(folder, row, INSTALL)
+    client = client_source(folder / row["driver"], row)
+    guard = replace(original, b" || free_func == ((void*)0)", b"")
+    store = replace(original, b"uv__allocator.local_free = free_func;", b"")
+    wrong = replace(original, b".local_free = free_func;", b".local_free = malloc_func;")
+    changed = replace(client, b"calloc(1, n)", b"calloc(1, 1)")
+    args = ", ".join("Expanded::" + name for name in (key, "guard", "store", "wrong", key + "_client", "changed"))
+    # Change one shuffle control byte, retaining the real displacement
+    # and every byte in both the failure and update paths.
+    s = row["setter"]
+    code = replace(bytes.fromhex(s["bytes"]), bytes.fromhex("0fc6c2dd"), bytes.fromhex("0fc6c288"))
+    linked = site(s["entry"], row["address"], code.hex())
+    return [
+        "import examples::c::install::changes;\nimport x86::Thread::View::{ View };",
+        registration([row], folder), "namespace C::Install::Machine {",
+        source_text("guard", guard), source_text("store", store),
+        source_text("wrong", wrong), source_text("changed", changed),
+        f"    theorem effects: Control::Effects({args}) {{\n"
+        f"        Control::compare({args}, {key}_proof.parsed, Refl(), Refl(), Refl(), {key}_client.parsed, Refl())\n    }}",
+        "    fn edited(address: Linear) → Example::Load {\n"
+        f"        let setter := {key}_site with {{ linked = {linked} }};\n"
+        f"        let pair := {key}_pair with {{ site = setter }};\n"
+        f"        Example::Load::mk(pair, {key}_link, address)\n    }}",
+        "    theorem changed_result(address: Linear, seed: View, old: Raw):\n"
+        f"        Control::mismatch(Expanded::{key}, edited(address), seed, old) {{\n"
+        f"        Control::witness(Expanded::{key}, {key}_proof.parsed, edited(address),\n"
+        f"            {placement()}, Refl(), Code::encoded(features, {key}.packed(0x88), Refl()), Refl(), seed, old)\n    }}",
+        "}\n",
     ]
 
 
@@ -58,10 +94,13 @@ def controls(folder, out):
         "        reject(trial, changed, ⟨Refl(), Refl(),\n"
         "            Code::decoded(trial.code(), Refl(), λ _ _ => Refl(), λ _ _ => Refl())⟩, Refl())\n    }", "}\n",
     ]
-    path = out / "controls.hthr"
-    path.write_text("\n\n".join(body))
-    check(path, wire=out / "controls.k1", seconds=1200, arena_fuel=2_000_000_000)
+    proofs = {"resize": prove(out, "controls", "\n\n".join(body))}
     print("Proved three distinct source effects and the redirect to the next slot.", flush=True)
+    whole = registration(result["rows"], folder)
+    require(sha256(whole.encode()) == result["registration"]["module_sha256"], "unrecognized registration input")
+    proofs["registration"] = prove(out, "changes", "\n\n".join(setter_edits(folder, row)))
+    (out / "receipt.json").write_text(json.dumps(proofs, indent=2) + "\n")
+    print("Checked three registration edits, changed calloc arguments and the one-byte shuffle edit.", flush=True)
 
 
 def main():
