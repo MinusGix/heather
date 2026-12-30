@@ -1,43 +1,19 @@
 {
  "commit": "89a28c84b94662509efc8ab8b4d810ef774fde97",
- "date": "2026-12-30T08:39:03Z",
+ "date": "2026-12-30T09:59:50Z",
  "master": true,
- "state": "running",
- "phase": "suite",
- "suite": null,
- "failed": null,
+ "state": "green",
+ "phase": "done",
+ "suite": "== suite: 1545 passed, 0 failed, 11 ignored ==",
+ "failed": 0,
  "failed_targets": [],
  "failures": [],
- "lints": null,
+ "lints": "passed",
  "reason": null,
  "last_green": {
-  "commit": "6c936e66503c9e8ecf7a9d164c00217a9f8f107e",
-  "date": "2026-12-25T09:28:40Z",
-  "suite": "== suite: 1415 passed, 0 failed, 12 ignored =="
+  "commit": "89a28c84b94662509efc8ab8b4d810ef774fde97",
+  "date": "2026-12-30T09:59:50Z",
+  "suite": "== suite: 1545 passed, 0 failed, 11 ignored =="
  },
- "last_failure": {
-  "commit": "48f9dc492bef7ac1e45c6b8c46fb15901ebe7222",
-  "date": "2026-12-29T09:45:27Z",
-  "master": true,
-  "state": "red",
-  "phase": "search",
-  "suite": "== suite: 1475 passed, 2 failed, 11 ignored ==",
-  "failed": 2,
-  "failed_targets": [
-   "crates/k1-cli/tests/library.rs",
-   "crates/k1-modules/tests/read_back.rs"
-  ],
-  "failures": [
-   {
-    "command": "-p heather-k1-cli --test library",
-    "test": "the_rest_of_std_in_the_small_kernel"
-   },
-   {
-    "command": "-p heather-k1-modules --test read_back",
-    "test": "native_reads_back"
-   }
-  ],
-  "lints": "passed",
-  "reason": null
- }
+ "last_failure": null
 }
