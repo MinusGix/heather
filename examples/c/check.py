@@ -426,25 +426,62 @@ def objects(tmp, windows):
     return native_objects
 
 
+def direct(tmp, originals):
+    """Specialize the compiler proof to the three arguments of the existing C function."""
+    heather("build", HERE / "direct/search.hthr", "--root", ".", "--export", "find_byte", "--cache", CACHE,
+            "--obj", tmp / "find_byte.o", "--header", tmp / "find_byte.h", "--proof", tmp / "proof_find_byte.hthr",
+            seconds=1200)
+    # The current export needs five words below the return address. Pin this
+    # as part of the call contract and check the exact files the C build uses.
+    actual = literal((tmp / "find_byte.o").read_bytes())
+    header = literal((tmp / "find_byte.h").read_bytes())
+    prefix = "::".join(tmp.relative_to(ROOT).parts)
+    imports = [f"import {prefix}::proof_find_byte;", "import examples::c::direct::call;",
+               "import native::native;", "import native::machine::handed;", "import native::object::exported;"]
+    claims = [
+        f"    theorem bytes: Proof::file = {actual} {{ Refl() }}",
+        f"    theorem header: Proof::header = {header} {{ Refl() }}",
+        "    theorem generated: Certified(Proof::file, Proof::find_byte::native.routine.name, 5) {",
+        "        λ own address linked xs small c =>",
+        "            Proof::find_byte::exported(own, address, linked).serves(xs, (small, ()), c, ((), ()))",
+        "    }",
+    ]
+    if originals:
+        imports.extend([f"import {prefix}::objects;", "import examples::c::object::link;",
+                        "import examples::c::direct::paired;"])
+        for name in originals:
+            claims.extend([
+                f"    theorem {name}_same: Interchangeable(Object::{name}_sysv, Proof::file,",
+                "        Proof::find_byte::native.routine.name, 5) {",
+                f"        pair(Object::Build::{name}, _, _, _, _, Object::{name}_sysv_recognized, generated)",
+                "    }",
+            ])
+    proof = tmp / "direct.hthr"
+    proof.write_text("\n".join([*imports, "namespace C::Direct {", *claims, "}", ""]))
+    check(proof, wire=tmp / "direct.k1", seconds=1800, arena_fuel=2_000_000_000)
+
+
 def native(tmp, verified):
-    for name in ("find_in_lanes", "checksum"):
-        directory = BENCH / name
-        proof = tmp / ("proof_" + name + ".hthr")
-        heather("build", directory / (name + ".hthr"), "--export", name, "--cache", CACHE,
-                "--obj", tmp / (name + ".o"), "--header", tmp / (name + ".h"), "--proof", proof,
-                seconds=1200)
-        check(proof, root=directory, seconds=1200)
+    direct(tmp, verified)
+    directory = BENCH / "checksum"
+    proof = tmp / "proof_checksum.hthr"
+    heather("build", directory / "checksum.hthr", "--export", "checksum", "--cache", CACHE,
+            "--obj", tmp / "checksum.o", "--header", tmp / "checksum.h", "--proof", proof,
+            seconds=1200)
+    check(proof, root=directory, seconds=1200)
     for compiler, cc in compilers():
-        for name, path in (("caller", HERE / "caller.c"), ("adapter", HERE / "adapter.c"),
-                           ("c_find", source("find_byte")), ("c_sum", source("checksum"))):
+        for name, path in (("caller", HERE / "caller.c"), ("c_find", source("find_byte")),
+                           ("c_sum", source("checksum"))):
             if name == "c_find" and compiler in verified:
                 continue
+            # Check both generated prototypes against the caller's existing declarations.
+            headers = ["-include", tmp / "find_byte.h", "-include", tmp / "checksum.h"] if name == "caller" else []
             subprocess.run([cc, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", "-pedantic-errors",
-                            "-I", tmp, "-c", path, "-o", tmp / (name + ".o")], check=True)
+                            *headers, "-c", path, "-o", tmp / (name + ".o")], check=True)
         original = verified[compiler].name if compiler in verified else "c_find.o"
-        for search in ([original], ["adapter.o", "find_in_lanes.o"]):
+        for search in (original, "find_byte.o"):
             for total in ("c_sum.o", "checksum.o"):
-                objs = ["caller.o", *search, total]
+                objs = ["caller.o", search, total]
                 exe = tmp / "test_caller"
                 subprocess.run([cc, *(tmp / f for f in objs), "-o", exe], check=True)
                 output = subprocess.check_output([exe], text=True, timeout=30)

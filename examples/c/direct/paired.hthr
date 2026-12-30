@@ -1,0 +1,66 @@
+// Original and replacement need not live at the same addresses or in the
+// same process. Relate the two calls by the bytes and the byte sought.
+export import self::returns;
+import self::search::{ find_byte };
+import examples::c::object::link;
+import examples::c::source::bench;
+import examples::c::source::results;
+import examples::c::loaded;
+import examples::c::search;
+import x86::Base::Size;
+import x86::Thread::Act;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::tactic::ground;
+
+namespace C::Direct {
+    theorem agrees(xs: List<u8>, n: u64, c: u8, length: n.to_nat() = xs.len()):
+        Imported::find_byte.Ends((xs, n, c, ()), Ok(find_byte(xs, c)))
+    {
+        have bound: n = (BitVec::of_nat(xs.len()): u64) := by omega;
+        rw(bound, find_byte);
+        apply Search::vectorized;
+    }
+
+    // Each call returns normally, reinstates this caller's stack and
+    // saved registers, and leaves every byte outside the frame alone.
+    struct Pair(left, right: Rights, v, w: View, frame: Range, xs: List<u8>, result: u64) {
+        source: Source::Returns(b"find_byte", Expanded::find_byte, Imported::find_byte.sig,
+            (xs, v.gpr.rsi, Act::low(Size::b8, v.gpr.rdx), ()), result),
+        original: Eventually(left, Post(v, frame, result), v),
+        replacement: Eventually(right, Post(w, frame, result), w),
+    }
+
+    fn Interchangeable(original, replacement: List<u8>, id, below: ℕ) → Sort(1) {
+        (left: Rights) → Rights::Sound(left) → (v: View) → Object::Loaded(left, v.rip, Object::Target::sysv, original)
+            → (xs: List<u8>) → v.gpr.rsi.to_nat() = xs.len()
+                → Object::Given(left, v, v.gpr.rdi, Object::Target::sysv.query(v, xs))
+                → (right: Rights) → (address: List<u8> → Linear) → (l: Elf::Linked(replacement, right, address)) →
+            (f: Native::Frame(right)) → (w: View) →
+            Entry(right, f, id, below, l.rodata(), address(b"find_byte"), xs, Act::low(Size::b8, v.gpr.rdx), w)
+                → Pair(left, right, v, w, Native::frame_range(f), xs, find_byte(xs, Act::low(Size::b8, v.gpr.rdx)))
+    }
+
+    theorem same_answer({ a, b: u64 }, eq: Ok<u64, Fault>(a) = Ok(b)): a = b { by ground(eq) }
+
+    theorem pair(
+        b: Object::Build, original, replacement: List<u8>, id, below: ℕ,
+        before: Object::Recognized(b, Object::Target::sysv, original, []),
+        after: Certified(replacement, id, below),
+    ): Interchangeable(original, replacement, id, below) {
+        λ left sound v loaded xs length given right address linked f w entry => {
+            let c := Act::low(Size::b8, v.gpr.rdx);
+            let args: Args(Imported::find_byte.sig) := (xs, v.gpr.rsi, c, ());
+            have source := agrees(xs, v.gpr.rsi, c, length);
+            have run := Object::implements(b, Object::Target::sysv, original, [], before,
+                left, v.rip, sound, loaded, v, xs, Refl(), given);
+            have old: Eventually(left, Post(v, Native::frame_range(f), find_byte(xs, c)), v) :=
+                Eventually::weaken(run, λ end h => {
+                    have equal := Imported::find_byte.unique(args, h.done.answer, source);
+                    Post::mk(h.done.returned, same_answer(equal), λ a _ => cong_fn(λ m => m(a), h.done.memory))
+                });
+            have new := returns(replacement, id, below, after, right, address, linked, xs, by omega, c, f, w, entry);
+            Pair::mk(⟨Imported::find_byte.code, Parsed::find_byte, source⟩, old, new)
+        }
+    }
+}

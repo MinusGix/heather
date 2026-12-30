@@ -1,0 +1,58 @@
+// Take the result out of the generated compiler theorem in the same
+// form as the one for the external objects.
+export import self::call;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import native::machine::x86;
+import native::machine::landed;
+import std::core::bool::{ impossible_ft };
+
+namespace C::Direct {
+    // All the caller's obligations at the entry point of the replacement.
+    struct Entry(own: Rights, f: Native::Frame(own), id, below: ℕ, home, at_: Linear, xs: List<u8>, c: u8, v: View) {
+        slots: f.slots = 1,
+        enough: below <= f.under,
+        clear: f.down = false,
+        to: Linear,
+        regs: ℕ → u64,
+        arguments: Native::HandedOver(own, f, layout, scan(id), home, at_, (xs, c, ()), to, regs, v),
+    }
+
+    theorem returns(
+        file: List<u8>, id, below: ℕ,
+        proof: Certified(file, id, below),
+        own: Rights, address: List<u8> → Linear, l: Elf::Linked(file, own, address), xs: List<u8>,
+        small: xs.len() < 2 ^ 64,
+        c: u8, f: Native::Frame(own), v: View,
+        e: Entry(own, f, id, below, l.rodata(), address(b"find_byte"), xs, c, v),
+    ): Eventually(own, Post(v, Native::frame_range(f), find_byte(xs, c)), v) {
+        have handed := proof(own, address, l, xs, small, c, f, e.slots, e.enough, e.to, e.regs, v, e.arguments);
+        // With no writable arguments, the separation test always succeeds.
+        have back := handed.separate(λ i j different writes => false_elim(impossible_ft(writes)));
+        have start := e.arguments.arrived;
+        have no_growth: Native::Grows(back.areas.at_) → Empty :=
+            λ grew => Native::nowhere_grows(cong_fn(λ (r: Range) => r.start, back.exact(6).symm).trans(grew));
+        have address_back: v.returnTo() = e.to :=
+            cong_fn(λ a => v.mem.word(64, 8, a), start.sp.symm).trans(start.back);
+        have sp: v.gpr.rsp = f.sp := start.sp.symm.trans(Linear::plus_zero(f.sp));
+        Eventually::weaken(back.comes, λ w finish => {
+            have ⟨label, t, h⟩ := finish;
+            have result := value(id, find_byte(xs, c), Native::under(back.areas, h.who_), label, t, h.results);
+            have answer: w.gpr.rax = t.at(0) := Option::some_inj(h.home.regs(0, by omega));
+            have preserved := saved(v, w, e.regs, t.at, start.regs, h.home.regs,
+                h.kept(0, by omega), h.kept(1, by omega), h.kept(2, by omega),
+                h.kept(3, by omega), h.kept(4, by omega), h.kept(5, by omega));
+            have done: HasReturned(v, w) := HasReturned(
+                rip = h.home.rip.trans(address_back.symm),
+                rsp = h.home.sp.trans(cong_fn(λ p => p + bv(8, 64), sp.symm)),
+                saved = preserved,
+                kept = h.home.kept.trans(start.kept.symm),
+                up = h.home.up(e.clear),
+            );
+            Post::mk(done, answer.trans(result), λ a outside =>
+                h.home.mem(a, outside).trans(h.mem.bytes(a,
+                    λ _ writes _ => impossible_ft(writes), λ grows _ => no_growth(grows))))
+        })
+    }
+}

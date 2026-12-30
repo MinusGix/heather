@@ -1,0 +1,100 @@
+// Specialize the ordinary proof emitted by heather build to the exact
+// System V signature of find_byte. The routines in the file have internal
+// numbers. No layout or instruction bytes of the vector loop are assumed.
+export import self::search;
+export import std::word;
+export import x86::Base::Bits;
+export import x86::Base::Prelude;
+export import x86::Std::BitVec;
+export import x86::Std::List;
+export import x86::Thread::Calls;
+export import x86::Thread::Fetch;
+export import x86::Thread::Ranges;
+export import x86::Thread::Rules;
+export import x86::Thread::Steps::{ Eventually };
+export import x86::Thread::Tree;
+export import x86::Thread::View;
+export import x86::Thread::View::{ View };
+export import native::code;
+export import native::value;
+export import native::machine::frame;
+export import native::machine::called;
+export import native::machine::called_back;
+export import native::machine::handed;
+export import native::machine::alone;
+export import native::machine::routine;
+export import native::machine::program;
+export import native::machine::finished;
+export import native::machine::callee;
+export import native::machine::shows;
+export import native::object::linked;
+export import native::object::exported;
+import native::machine::x86;
+import native::machine::facts;
+import native::machine::landed;
+import native::machine::names;
+import native::machine::convention;
+
+namespace C::Direct {
+    // A read-only list and a byte, with one result in RAX.
+    fn scan(id: ℕ) → Native::Routine {
+        Native::Routine::mk(id, [Native::Ty::buffer(Native::Width::w8), Native::Ty::word(Native::Width::w8)],
+            [[Native::Ty::word(Native::Width::w64)]])
+    }
+
+    // No writable arguments, no returned buffers, no slots in the outer
+    // routine and no constant tables. The calls below it need stack space.
+    fn layout → Native::Layout { Native::Facts::mk([], [Some([])], 0).layout([]) }
+
+    fn Certified(file: List<u8>, id, below: ℕ) → Sort(1) {
+        (own: Rights) → (address: List<u8> → Linear) → (l: Elf::Linked(file, own, address)) →
+            (xs: List<u8>) → xs.len() < 2 ^ 64 → (c: u8) →
+            Native::Handles(own, layout, below, l.rodata(), address(b"find_byte"), scan(id), (xs, c, ()),
+                Inl((find_byte(xs, c), ())))
+    }
+
+    struct Post(v: View, frame: Range, result: u64, w: View) {
+        returned: HasReturned(v, w),
+        answer: w.gpr.rax = result,
+        memory: (a: Linear) → (frame.Has(a) → Empty) → w.mem(a) = v.mem(a),
+    }
+
+    // project the saved registers of the System V convention from the
+    // native compiler's numbered register file
+    theorem saved(
+        v, w: View, regs, after: ℕ → u64,
+        start: ∀ i < 15, Native::all_regs(v.gpr).get(i) = Some(regs(i)),
+        finish: ∀ i < 15, Native::all_regs(w.gpr).get(i) = Some(after(i)),
+        b: after(9) = regs(9),
+        p: after(10) = regs(10),
+        x: after(11) = regs(11),
+        y: after(12) = regs(12),
+        z: after(13) = regs(13),
+        t: after(14) = regs(14),
+    ): w.saved() = v.saved() {
+        have same: ∀ i < 15, after(i) = regs(i)
+            → Native::all_regs(w.gpr).get(i) = Native::all_regs(v.gpr).get(i) :=
+            λ i h eq => finish(i, h).trans(cong_fn(Some, eq)).trans(start(i, h).symm);
+        have rbx: w.gpr.rbx = v.gpr.rbx := Option::some_inj(same(9, by omega, b));
+        have rbp: w.gpr.rbp = v.gpr.rbp := Option::some_inj(same(10, by omega, p));
+        have r12: w.gpr.r12 = v.gpr.r12 := Option::some_inj(same(11, by omega, x));
+        have r13: w.gpr.r13 = v.gpr.r13 := Option::some_inj(same(12, by omega, y));
+        have r14: w.gpr.r14 = v.gpr.r14 := Option::some_inj(same(13, by omega, z));
+        have r15: w.gpr.r15 = v.gpr.r15 := Option::some_inj(same(14, by omega, t));
+        by rw(View::saved, rbx, rbp, r12, r13, r14, r15)
+    }
+
+    theorem value(
+        id: ℕ, result: u64, areas: ℕ → Range, l: ℕ, t: Native::Mach,
+        right: Native::AtLabel(areas, scan(id).ways)(Inl((result, ())))(
+            λ _ => Native::Way::mk(0, Native::few_of(scan(id).params), [])
+        )(l)(
+            Native::first_words(Native::all_inside(0, layout.conv(scan(id)).results), t)
+        ),
+    ): t.at(0) = result {
+        match l {
+            0 => right.fst,
+            n + 1 => false_elim(right),
+        }
+    }
+}

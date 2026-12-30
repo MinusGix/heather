@@ -1,0 +1,9 @@
+// The list's length is the C caller's search bound. Export a function
+// of a list and a byte so that the C header passes the count exactly once.
+import std::word;
+import bench::programs::find_in_lanes::find_in_lanes;
+
+fn find_byte(xs: List<u8>, c: u8) → u64 {
+    let n: u64 := BitVec::of_nat(xs.len());
+    find_in_lanes(xs, n, c, by omega)
+}
