@@ -3,93 +3,32 @@
 // only executable segment contains the wrapper, padding and memcpy.
 export import self::hosted;
 import examples::c::object::symbol;
+import examples::c::object::resolve;
 import native::elf::parse;
 import std::word;
 import std::core::option;
-import std::data::bytes;
-import std::data::list::equal;
 import std::data::list::list;
-import std::data::list::window;
 import std::data::list::mem;
 import x86::Thread::Programs::Memcpy;
 
 namespace C::Object::Transfer::Hosted {
-    fn symbol(
-        file: List<Byte>,
-        e: Elf::Raw::RawElf,
-        table: Elf::Raw::Shdr,
-        symbols: List<Elf::Raw::Sym>,
-        name: List<Byte>,
-    ) → Option<Elf::Raw::Sym> {
-        let names <- e.shdrs.get(table.sh_link);
-        <- Option::guard((names.sh_type == Elf::Raw::SHT_STRTAB) && (table.sh_entsize == 24));
-        let data <- Elf::Raw::RawElf::section_bytes(file, names);
-        Symbol::single(symbols.fold_filter(λ s => Bytes::read_cstr(data.drop(s.st_name)).unwrap_or([]) == name))
-    }
-
-    fn export_name(file: List<Byte>, e: Elf::Raw::RawElf, ty: ℕ) → Option<Elf::Raw::Sym> {
-        let table <- Symbol::single(e.shdrs.fold_filter(λ s => s.sh_type == ty));
-        let syms <- Elf::Raw::parse_symtab(file, table);
-        let entry <- symbol(file, e, table, syms, b"copy_bytes");
-        <- Option::guard((entry.bind() == Elf::Raw::STB_GLOBAL) && (entry.sym_type() == Elf::Raw::STT_FUNC)
-            && (entry.st_other == 0) && (0 < entry.st_size));
-        Some(entry)
-    }
-
-    fn section(file: List<Byte>, e: Elf::Raw::RawElf, i: ℕ) → Option<Elf::Raw::Shdr> {
-        let text <- e.shdrs.get(i);
-        let name <- e.section_name(file, text);
-        <- Option::guard((name == b".text") && (text.sh_type == Elf::Raw::SHT_PROGBITS) && (text.sh_flags == 6));
-        Some(text)
-    }
-
-    // One R_X86_64_PLT32 relocation against an undefined memcpy with
-    // addend -4. Here the definition binds locally, so substitute its
-    // offset minus (field offset + 4). Accept only forward rel32 jumps.
     fn relocate(file: List<Byte>, r: Route) → Option<List<Byte>> {
-        let e <- Elf::Raw::parse_elf(file);
-        <- Option::guard(e.is_relocatable() && (e.header.e_machine == Elf::Raw::EM_X86_64));
-        let entry <- export_name(file, e, Elf::Raw::SHT_SYMTAB);
-        let text <- section(file, e, entry.st_shndx);
-        <- Option::guard((entry.st_value == 0) && (entry.st_size == text.sh_size));
-        let code <- Elf::Raw::RawElf::section_bytes(file, text);
-        let rows <- Symbol::patches(file, e, entry.st_shndx, text.sh_size);
-        let fix <- Symbol::single(rows);
-        let table <- Symbol::single(e.shdrs.fold_filter(λ s => s.sh_type == Elf::Raw::SHT_SYMTAB));
-        let syms <- Elf::Raw::parse_symtab(file, table);
-        let callee <- syms.get(fix.r_sym);
-        let name <- e.sym_name(file, table, callee);
-        <- Option::guard((callee.st_shndx == Elf::Raw::SHN_UNDEF) && (callee.bind() == Elf::Raw::STB_GLOBAL)
-            && (name == b"memcpy") && (fix.r_type == 4) && (fix.r_addend == 18446744073709551612));
-        let pos := fix.r_offset;
-        let dest := prefix(r).length();
-        let old <- code.slice(pos, 4);
-        <- Option::guard((old == [0, 0, 0, 0]) && (pos + 4 <= dest) && (dest - (pos + 4) < 2 ^ 31));
-        let start <- code.slice(0, pos);
-        Some(start ++ Bytes::write_le(4)(dest - (pos + 4)) ++ code.drop(pos + 4))
+        let unit <- Resolve::part(file, b"copy_bytes");
+        let fix <- Symbol::single(unit.patches);
+        Resolve::patch(file, unit.elf, unit.code, fix, b"memcpy", prefix(r).length())
     }
 
-    // Inspect both symbol tables and the executable PT_LOAD. Loading
-    // the resulting bytes at the address used in the proof is a premise.
     fn library(file: List<Byte>, r: Route) → Option<List<Byte>> {
         let e <- Elf::Raw::parse_elf(file);
-        <- Option::guard(e.is_shared_or_pie() && (e.header.e_machine == Elf::Raw::EM_X86_64));
-        <- Option::guard(! e.shdrs.any(λ s => (s.sh_type == 9) || (s.sh_type == Elf::Raw::SHT_RELA) || (s.sh_type == 19)));
-        let entry <- export_name(file, e, Elf::Raw::SHT_SYMTAB);
-        let public <- export_name(file, e, Elf::Raw::SHT_DYNSYM);
-        let text <- section(file, e, entry.st_shndx);
-        <- Option::guard((entry.st_value == text.sh_addr) && (entry.st_size == wrapper(r).length())
-                && (public.st_shndx == entry.st_shndx) && (public.st_size == entry.st_size)
-            && (public.st_value == entry.st_value));
+        let entry <- Resolve::public_function(file, e, b"copy_bytes");
+        let text <- Resolve::section(file, e, entry.st_shndx);
+        <- Option::guard((entry.st_value == text.sh_addr) && (entry.st_size == wrapper(r).length()));
         let table <- Symbol::single(e.shdrs.fold_filter(λ s => s.sh_type == Elf::Raw::SHT_SYMTAB));
         let syms <- Elf::Raw::parse_symtab(file, table);
-        let copy <- symbol(file, e, table, syms, b"memcpy");
+        let copy <- Resolve::symbol(file, e, table, syms, b"memcpy");
         <- Option::guard((copy.st_shndx == entry.st_shndx) && (copy.bind() == Elf::Raw::STB_LOCAL)
                 && (copy.sym_type() == Elf::Raw::STT_FUNC) && (copy.st_value == text.sh_addr + prefix(r).length())
             && (copy.st_size == Memcpy::code.bytes().length()));
-        let seg <- Symbol::single(e.phdrs.fold_filter(λ s => (s.p_type == Elf::Raw::PT_LOAD) && (s.p_flags % 2 == 1)));
-        <- Option::guard((seg.p_flags == 5) && (seg.p_vaddr == text.sh_addr)
-            && (seg.p_offset == text.sh_offset) && (seg.p_filesz == text.sh_size) && (seg.p_memsz == text.sh_size));
-        Elf::Raw::RawElf::segment_bytes(file, seg)
+        Resolve::segment(file, e, text)
     }
 }

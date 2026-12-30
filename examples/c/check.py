@@ -607,6 +607,46 @@ def hosted_objects(tmp):
     return libraries
 
 
+def link_caller(tmp, name, copy, search, label):
+    shared = tmp / f"readback_{name}_{label}.so"
+    caller = tmp / f"caller_{name}.o"
+    subprocess.run([compilers()[0][1], "-shared", "-nostdlib", "-Wl,-Bsymbolic,--build-id=none",
+                    caller, copy, search, "-o", shared], check=True)
+    print("linked", caller.name, copy.name, search.name, shared.name, sha256(shared.read_bytes()), flush=True)
+    return shared
+
+
+def linked_callers(tmp, searches, copies):
+    """Reuse the exact checked inputs. Follow the caller's call, return, pops and jump in the linked file."""
+    terms = ["import self::objects;", "import self::copies;", "import examples::c::caller::linked;",
+             "namespace C::Object::Caller {"]
+    for name, cc in compilers():
+        caller = tmp / f"caller_{name}.o"
+        subprocess.run([cc, "-std=c17", "-O2", "-c", HERE / "copy_find.c", "-o", caller], check=True)
+        shared = link_caller(tmp, name, copies[name, "sysv"], searches[name], "original")
+        args = (f"Build::{name}, {name}_caller, Transfer::copy_{name}_sysv, "
+                f"Object::{name}_sysv, {name}_original")
+        terms.extend([
+            bytes_term(name + "_caller", caller.read_bytes()), bytes_term(name + "_original", shared.read_bytes()),
+            f"    theorem {name}_checked: Original({args}) {{",
+            f"        check({args}, Match::mk(Refl(), Refl(), Refl()), Refl())",
+            "    }",
+        ])
+    path = tmp / "callers.hthr"
+    path.write_text("\n".join([*terms, "}", ""]))
+    check(path, wire=tmp / "callers.k1", seconds=1200, arena_fuel=2_000_000_000)
+
+
+def exercise_link(tmp, name, cc, label):
+    shared = tmp / f"readback_{name}_{label}.so"
+    exe = shared.with_suffix("")
+    subprocess.run([cc, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", "-pedantic-errors",
+                    HERE / "readback.c", shared, "-o", exe], check=True)
+    out = subprocess.check_output([exe], text=True, timeout=30)
+    require(out.strip() == "33666 copy and search calls passed", (exe, out))
+    print(cc, shared.name, out.strip(), flush=True)
+
+
 def run_windows(exe, data=None, expected=None):
     # Use a configured Wine installation on this Linux host. The executable
     # is a normal PE file, linked with MinGW's startup code and CRT.
@@ -709,6 +749,8 @@ def native(tmp, verified, copies, libraries):
             subprocess.run([cc, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", "-pedantic-errors",
                             *headers, "-c", path, "-o", tmp / (name + ".o")], check=True)
         original = verified[compiler].name if compiler in verified else "c_find.o"
+        if compiler in verified:
+            exercise_link(tmp, compiler, cc, "original")
         readback(tmp, cc, [tmp / original, tmp / "find_byte.o"],
                  proved=copies.get((compiler, "sysv")), extra=compiler == "clang", shared=libraries.get(compiler))
         for search in (original, "find_byte.o"):
@@ -758,6 +800,8 @@ def main():
         verified = objects(tmp, opt.drivers) if opt.objects else {}
         copies = copy_objects(tmp, opt.drivers) if opt.objects else {}
         libraries = hosted_objects(tmp) if opt.objects else {}
+        if opt.objects:
+            linked_callers(tmp, verified, copies)
         if opt.wine:
             windows_caller(tmp, copies)
         if opt.native:

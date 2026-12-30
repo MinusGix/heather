@@ -1,0 +1,83 @@
+// Execute the moves, pops and tail jump after copy_bytes returns.
+// This part of the code can only read its own three stack slots.
+export import self::start;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Caller {
+    fn up(a: Linear) → Linear { a + bv(8, 64) }
+
+    fn byte(a: Linear) → Linear { Bits::zext(64, Bits::zext(32, Act::low(Size::b8, a))) }
+
+    fn tail(b: Build, s: Search, v: View) → Linear { v.rip + bv(find_at(b, s), 64) }
+
+    fn restored(b: Build, w: View, pc: Linear) → View {
+        let sp := w.gpr.rsp;
+        let z := w.mem.word(64, 8, sp);
+        let y := w.mem.word(64, 8, up(sp));
+        let x := w.mem.word(64, 8, up(up(sp)));
+        let regs := w.gpr with {
+            rdi = pick(b, w.gpr.rbp, w.gpr.r15),
+            rsi = pick(b, w.gpr.r12, w.gpr.r14),
+            rdx = pick(b, byte(w.gpr.rbx), low32(w.gpr.rbx)),
+            rbx = z,
+            rbp = pick(b, y, w.gpr.rbp),
+            r12 = pick(b, x, w.gpr.r12),
+            r14 = pick(b, w.gpr.r14, y),
+            r15 = pick(b, w.gpr.r15, x),
+            rsp = up(up(up(sp))),
+        };
+        w with { gpr = regs, rip = pc }
+    }
+
+    namespace Pops(v, w: View, same: w.gpr.rsp = third(v.gpr.rsp)) {
+        theorem next: up(w.gpr.rsp) = second(v.gpr.rsp) { rw(same); Bits::down_up(second(v.gpr.rsp)) }
+
+        theorem again: up(up(w.gpr.rsp)) = first(v.gpr.rsp) { rw(next(v, w, same)); Bits::down_up(first(v.gpr.rsp)) }
+
+        theorem last: up(up(up(w.gpr.rsp))) = v.gpr.rsp { rw(again(v, w, same)); Bits::down_up(v.gpr.rsp) }
+    }
+
+    theorem finish(
+        { own: Rights }, b: Build, s: Search, v: View,
+        p: Program(own, v.rip, code(b, s)),
+        room: Room(own, v),
+        target: tail(b, s, v).to_nat() < 2 ^ 47,
+        w: View,
+        r: Resumed(staged(b, v), resume(b, v), w),
+    ): Eventually(own, λ z => z = restored(b, w, tail(b, s, v)), w) {
+        let sp := v.gpr.rsp;
+        have third_at: w.gpr.rsp = third(sp) := r.rsp;
+        have three: own.Reads(slot(w.gpr.rsp)) :=
+            { rw(third_at); λ a hit => Inr(room(a, Stack::three_in(sp, a, hit))) };
+        have two: own.Reads(slot(up(w.gpr.rsp))) := {
+            rw(Pops::next(v, w, third_at));
+            λ a hit => Inr(room(a, Stack::two_in(sp, a, hit)))
+        };
+        have one: own.Reads(slot(up(up(w.gpr.rsp)))) := {
+            rw(Pops::again(v, w, third_at));
+            λ a hit => Inr(room(a, Stack::one_in(sp, a, hit)))
+        };
+        have a := Rights::reading(own := own, w.gpr.rsp, 8, three);
+        have b_ := Rights::reading(own := own, up(w.gpr.rsp), 8, two);
+        have c := Rights::reading(own := own, up(up(w.gpr.rsp)), 8, one);
+        match b {
+            gcc => match s {
+                original => Program::run(own := own, base := v.rip, lines := code(Build::gcc, Search::original), p, [54],
+                    λ z => z = restored(Build::gcc, w, tail(Build::gcc, Search::original, v)), 17, w, r.rip,
+                    λ us => (a, (b_, (c, (target, Refl()))))),
+                lanes => Program::run(own := own, base := v.rip, lines := code(Build::gcc, Search::lanes), p, [430],
+                    λ z => z = restored(Build::gcc, w, tail(Build::gcc, Search::lanes, v)), 17, w, r.rip,
+                    λ us => (a, (b_, (c, (target, Refl()))))),
+            },
+            clang => match s {
+                original => Program::run(own := own, base := v.rip, lines := code(Build::clang, Search::original), p, [60],
+                    λ z => z = restored(Build::clang, w, tail(Build::clang, Search::original, v)), 18, w, r.rip,
+                    λ us => (a, (b_, (c, (target, Refl()))))),
+                lanes => Program::run(own := own, base := v.rip, lines := code(Build::clang, Search::lanes), p, [430],
+                    λ z => z = restored(Build::clang, w, tail(Build::clang, Search::lanes, v)), 18, w, r.rip,
+                    λ us => (a, (b_, (c, (target, Refl()))))),
+            },
+        }
+    }
+}

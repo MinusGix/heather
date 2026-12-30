@@ -1,0 +1,61 @@
+// State at the actual search entry. It includes the C memory reached
+// by copying plus a pointwise frame property on raw machine memory.
+export import self::input;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Caller {
+    fn Away(v: View, a: Linear) → Sort { (frame(v.gpr.rsp).Has(a) → Empty) ∧ (written(v).Has(a) → Empty) }
+
+    struct Visit(own: Rights, v: View, h: Input(own, v), pc: Linear, z: View) {
+        ready: AtSearch(v, pc, z),
+        after: Store::Cells,
+        copied: Store::Copy::Call::Ends(h.data.space, Some(h.data.dst), Some(h.data.src),
+            v.gpr.rdx, h.data.before, after),
+        stored: Store::Written(h.data.before, after, h.data.dst, h.data.xs, v.gpr.rdx.to_nat()),
+        preserved: Store::Contains(after, h.data.src, h.data.xs, v.gpr.rdx.to_nat()),
+        live: h.data.layout.Represents(after, z.mem),
+        same: (a: Linear) → Away(v, a) → z.mem(a) = v.mem(a),
+    }
+
+    theorem arrived(
+        { own: Rights }, b: Build, s: Search, v: View, h: Input(own, v), p: Program(own, v.rip, code(b, s)), w: View,
+        copy: Transfer::Refines(own, Target::sysv, entered(b, v), h.prepare(b, s, p), w),
+    ): Visit(own, v, h, tail(b, s, v), restored(b, w, tail(b, s, v))) {
+        let sp := v.gpr.rsp;
+        let n := v.gpr.rdx.to_nat();
+        let first := entered(b, v);
+        have unchanged: (a: Linear) → (written(v).Has(a) → Empty) → w.mem(a) = first.mem(a) :=
+            λ a away => copy.returned.memory(a).trans(
+                Bytewise::copy_outside(first.mem, v.gpr.rdi, v.gpr.rsi, n, a, away)
+            );
+        have intact: w.mem.Agree(first.mem, frame(sp)) := λ a at => unchanged(a, h.protected(a, at));
+        have saved := Stack::after(sp, v.mem, w.mem, x(b, v), y(b, v), v.gpr.rbx, resume(b, v), intact);
+        have r := View::resumes(staged(b, v), resume(b, v), destination(b, v), w, copy.returned.returned);
+        ⟨ready(b, v, w, tail(b, s, v), r, saved), copy.after, copy.source, copy.written,
+            copy.preserved, copy.represents, λ a away => unchanged(a, away.right).trans(stack_kept(b, v, a, away.left))⟩
+    }
+
+    theorem visit(
+        { own: Rights }, b: Build, s: Search, v: View, h: Input(own, v), p: Program(own, v.rip, code(b, s)),
+        copy_pc: destination(b, v).to_nat() < 2 ^ 47,
+        search_pc: tail(b, s, v).to_nat() < 2 ^ 47,
+        copy: Eventually(own, Transfer::Refines(own, Target::sysv, entered(b, v), h.prepare(b, s, p)), entered(b, v)),
+    ): Eventually(own, Visit(own, v, h, tail(b, s, v)), v) {
+        let post := Visit(own, v, h, tail(b, s, v));
+        let t := entered(b, v);
+        let middle := Transfer::Refines(own, Target::sysv, t, h.prepare(b, s, p));
+        have continues: (w: View) → middle(w) → Eventually(own, post, w) := λ w done => {
+            let z := restored(b, w, tail(b, s, v));
+            have r := View::resumes(staged(b, v), resume(b, v), destination(b, v), w, done.returned.returned);
+            Eventually::weaken(own := own, P := λ final => final = z, Q := post, v := w,
+                finish(b, s, v, p, h.room, search_pc, w, r), λ final same => {
+                    rw(same);
+                    arrived(b, s, v, h, p, w, done)
+                })
+        };
+        have ran := Eventually::then(own := own, P := middle, Q := post, v := t, copy, continues);
+        Eventually::then(own := own, P := λ w => w = t, Q := post, v := v,
+            start(b, s, v, p, h.room, copy_pc), λ w e => Eventually::along(own := own, Q := post, e, ran))
+    }
+}

@@ -1,0 +1,67 @@
+// One postcondition for both searches, with their different scratch
+// space. The source caller runs on the same logical heap as the copy.
+// Its return agrees with RAX and its post-state represents every live
+// initialized byte, including those in unrelated allocations.
+export import self::search;
+import examples::c::search;
+import bench::programs::find_in_lanes::find_in_lanes;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Caller {
+    fn Clear(own: Rights, v: View, h: Input(own, v), extra: Range) → Sort {
+        (p: Store::Address) → Transfer::Live(h.data.space, p) → extra.Has(h.data.layout.at(p)) → Empty
+    }
+
+    struct Result(own: Rights, v: View, h: Input(own, v), extra: Range, w: View) {
+        returned: HasReturned(v, w),
+        after: Store::Cells,
+        source: Store::ReadBack::SourceRun(h.data.space, Some(h.data.dst), Some(h.data.src), v.gpr.rdx, sought(v),
+            h.data.before, after, w.gpr.rax),
+        first: Found(h.data.xs, v.gpr.rdx, sought(v), h.data.valid.fits, w.gpr.rax),
+        stored: Store::Written(h.data.before, after, h.data.dst, h.data.xs, v.gpr.rdx.to_nat()),
+        preserved: Store::Contains(after, h.data.src, h.data.xs, v.gpr.rdx.to_nat()),
+        live: h.data.layout.Represents(after, w.mem),
+        same: (a: Linear) → Away(v, a) → (extra.Has(a) → Empty) → w.mem(a) = v.mem(a),
+    }
+
+    namespace Visit(
+        { own: Rights }, { v: View }, { h: Input(own, v) }, { pc: Linear }, { z: View },
+        at: Visit(own, v, h, pc, z)
+    )
+        {
+            theorem complete(
+                extra: Range,
+                clear: Clear(own, v, h, extra),
+                w: View,
+                returned: HasReturned(z, w), result: Query::mk(h.data.xs, v.gpr.rdx, sought(v)).Answer(w.gpr.rax),
+                kept: (a: Linear) → (extra.Has(a) → Empty) → w.mem(a) = z.mem(a),
+            ): Result(own, v, h, extra, w) {
+                let d := h.data;
+                let n := v.gpr.rdx;
+                have allowed: Store::Copy::Permitted(d.space, d.before, Some(d.dst), Some(d.src), n) :=
+                    Inr(⟨d.dst, d.src, d.xs, Refl(), Refl(), d.valid⟩);
+                have view: Store::View(d.space, at.after, Some(d.dst), n, d.xs) :=
+                    ⟨h.size, Inr(⟨d.dst, Refl(), d.valid.to.readable, at.stored.contents⟩)⟩;
+                have source := Store::ReadBack::enter(d.space, Some(d.dst), Some(d.src), n, sought(v), d.before,
+                    at.after, w.gpr.rax, allowed, at.copied, d.xs, view, result);
+                have live: d.layout.Represents(at.after, w.mem) :=
+                    λ p here x byte => kept(d.layout.at(p), clear(p, here)).trans(at.live(p, here, x, byte));
+                ⟨at.returned(w, returned), at.after, Store::ReadBack::from_run(source),
+                    C::Search::first(d.xs, n, sought(v), d.valid.fits, w.gpr.rax, result),
+                    at.stored, at.preserved, live, λ a away other => kept(a, other).trans(at.same(a, away))⟩
+            }
+
+            theorem original(
+                w: View,
+                ran: Done(z, Target::sysv.query(z, h.data.xs), w),
+            ): Result(own, v, h, frame(v.gpr.rsp), w) {
+                have result: Query::mk(h.data.xs, v.gpr.rdx, sought(v)).Answer(w.gpr.rax) := {
+                    rw(-at.ready.count, -at.ready.arg);
+                    ran.answer
+                };
+                at.complete(frame(v.gpr.rsp), h.clear, w, ran.returned, result,
+                    λ a _ => cong_fn(λ mem => mem(a), ran.memory))
+            }
+        }
+}

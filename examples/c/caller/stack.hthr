@@ -1,0 +1,72 @@
+// Three pushed registers and a return address. All offsets are
+// relative to the original stack pointer. The stack grows downwards.
+export import self::program;
+import std::tactic::bv_decide;
+import x86::Thread::Arith;
+import x86::Thread::Pieces;
+
+namespace C::Object::Caller {
+    fn down(sp: Linear) → Linear { sp + bv(8, 64).neg() }
+
+    fn slot(a: Linear) → Range { Range::mk(a, 8) }
+
+    fn first(sp: Linear) → Linear { down(sp) }
+
+    fn second(sp: Linear) → Linear { down(first(sp)) }
+
+    fn third(sp: Linear) → Linear { down(second(sp)) }
+
+    fn fourth(sp: Linear) → Linear { down(third(sp)) }
+
+    fn frame(sp: Linear) → Range { Range::mk(fourth(sp), 32) }
+
+    namespace Stack(sp: Linear) {
+        theorem next: slot(first(sp)).Apart(slot(sp)) {
+            have lo: ble(8, Bits::toNat(sp - first(sp))) := by bv_decide;
+            have hi: ble(8, Bits::toNat(first(sp) - sp)) := by bv_decide;
+            Range::apart(_, _, le_of_leb(lo), le_of_leb(hi))
+        }
+
+        theorem two: slot(second(sp)).Apart(slot(sp)) {
+            have lo: ble(8, Bits::toNat(sp - second(sp))) := by bv_decide;
+            have hi: ble(8, Bits::toNat(second(sp) - sp)) := by bv_decide;
+            Range::apart(_, _, le_of_leb(lo), le_of_leb(hi))
+        }
+
+        theorem three: slot(third(sp)).Apart(slot(sp)) {
+            have lo: ble(8, Bits::toNat(sp - third(sp))) := by bv_decide;
+            have hi: ble(8, Bits::toNat(third(sp) - sp)) := by bv_decide;
+            Range::apart(_, _, le_of_leb(lo), le_of_leb(hi))
+        }
+
+        theorem apart: frame(sp).Apart(slot(sp)) {
+            have lo: ble(32, Bits::toNat(sp - fourth(sp))) := by bv_decide;
+            have hi: ble(8, Bits::toNat(fourth(sp) - sp)) := by bv_decide;
+            Range::apart(_, _, le_of_leb(lo), le_of_leb(hi))
+        }
+
+        theorem one_in: slot(first(sp)).Inside(frame(sp)) {
+            have at: first(sp) = fourth(sp) + bv(24, 64) := by bv_decide;
+            rw(at);
+            Range::part(fourth(sp), 32, 24, 8, by omega)
+        }
+
+        theorem two_in: slot(second(sp)).Inside(frame(sp)) {
+            have at: second(sp) = fourth(sp) + bv(16, 64) := by bv_decide;
+            rw(at);
+            Range::part(fourth(sp), 32, 16, 8, by omega)
+        }
+
+        theorem three_in: slot(third(sp)).Inside(frame(sp)) {
+            have at: third(sp) = fourth(sp) + bv(8, 64) := Bits::down_up(third(sp)).symm;
+            rw(at);
+            Range::part(fourth(sp), 32, 8, 8, by omega)
+        }
+
+        theorem four_in: slot(fourth(sp)).Inside(frame(sp)) {
+            have part := Range::part(fourth(sp), 32, 0, 8, by omega);
+            rw(Linear::plus_zero(fourth(sp))) in part;
+            part
+        }
+    }
+}

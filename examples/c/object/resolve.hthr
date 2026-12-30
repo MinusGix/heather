@@ -1,0 +1,100 @@
+// Read the parts of a link needed by the examples. Restrict this
+// calculation to forward, statically bound x86-64 calls and jumps.
+// A library must have a single executable segment and no section
+// carrying pending relocations. The loader is still an assumption.
+import examples::c::object::symbol;
+import native::elf::parse;
+import std::word;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::window;
+import std::data::list::mem;
+
+namespace C::Object::Resolve {
+    fn symbol(
+        file: List<u8>,
+        e: Elf::Raw::RawElf,
+        table: Elf::Raw::Shdr,
+        symbols: List<Elf::Raw::Sym>,
+        name: List<u8>,
+    ) → Option<Elf::Raw::Sym> {
+        let names <- e.shdrs.get(table.sh_link);
+        <- Option::guard((names.sh_type == Elf::Raw::SHT_STRTAB) && (table.sh_entsize == 24));
+        let data <- Elf::Raw::RawElf::section_bytes(file, names);
+        Symbol::single(symbols.fold_filter(λ s => Bytes::read_cstr(data.drop(s.st_name)).unwrap_or([]) == name))
+    }
+
+    fn export_name(file: List<u8>, e: Elf::Raw::RawElf, ty: ℕ, name: List<u8>) → Option<Elf::Raw::Sym> {
+        let table <- Symbol::single(e.shdrs.fold_filter(λ s => s.sh_type == ty));
+        let syms <- Elf::Raw::parse_symtab(file, table);
+        let entry <- symbol(file, e, table, syms, name);
+        <- Option::guard((entry.bind() == Elf::Raw::STB_GLOBAL) && (entry.sym_type() == Elf::Raw::STT_FUNC)
+            && (entry.st_other == 0) && (0 < entry.st_size));
+        Some(entry)
+    }
+
+    fn section(file: List<u8>, e: Elf::Raw::RawElf, i: ℕ) → Option<Elf::Raw::Shdr> {
+        let text <- e.shdrs.get(i);
+        let name <- e.section_name(file, text);
+        <- Option::guard((name == b".text") && (text.sh_type == Elf::Raw::SHT_PROGBITS) && (text.sh_flags == 6));
+        Some(text)
+    }
+
+    fn public_function(file: List<u8>, e: Elf::Raw::RawElf, name: List<u8>) → Option<Elf::Raw::Sym> {
+        let entry <- export_name(file, e, Elf::Raw::SHT_SYMTAB, name);
+        let public <- export_name(file, e, Elf::Raw::SHT_DYNSYM, name);
+        <- Option::guard((public.st_shndx == entry.st_shndx) && (public.st_size == entry.st_size)
+            && (public.st_value == entry.st_value));
+        Some(entry)
+    }
+
+    struct Part {
+        elf: Elf::Raw::RawElf,
+        code: List<u8>,
+        patches: List<Elf::Raw::Rela>,
+    }
+
+    fn part(file, name: List<u8>) → Option<Part> {
+        let e <- Elf::Raw::parse_elf(file);
+        <- Option::guard(e.is_relocatable() && (e.header.e_machine == Elf::Raw::EM_X86_64));
+        let entry <- export_name(file, e, Elf::Raw::SHT_SYMTAB, name);
+        let text <- section(file, e, entry.st_shndx);
+        <- Option::guard((entry.st_value == 0) && (entry.st_size == text.sh_size));
+        let code <- Elf::Raw::RawElf::section_bytes(file, text);
+        let rows <- Symbol::patches(file, e, entry.st_shndx, text.sh_size);
+        Some(Part::mk(e, code, rows))
+    }
+
+    // R_X86_64_PLT32 with addend -4, field initialized to zero.
+    fn patch(
+        file: List<u8>,
+        e: Elf::Raw::RawElf,
+        code: List<u8>,
+        fix: Elf::Raw::Rela,
+        want: List<u8>,
+        dest: ℕ,
+    ) → Option<List<u8>> {
+        let table <- Symbol::single(e.shdrs.fold_filter(λ s => s.sh_type == Elf::Raw::SHT_SYMTAB));
+        let syms <- Elf::Raw::parse_symtab(file, table);
+        let callee <- syms.get(fix.r_sym);
+        let name <- e.sym_name(file, table, callee);
+        <- Option::guard((callee.st_shndx == Elf::Raw::SHN_UNDEF) && (callee.bind() == Elf::Raw::STB_GLOBAL)
+            && (name == want) && (fix.r_type == 4) && (fix.r_addend == 18446744073709551612));
+        let pos := fix.r_offset;
+        let old <- code.slice(pos, 4);
+        <- Option::guard((old == [0, 0, 0, 0]) && (pos + 4 <= dest) && (dest - (pos + 4) < 2 ^ 31));
+        let start <- code.slice(0, pos);
+        Some(start ++ Bytes::write_le(4)(dest - (pos + 4)) ++ code.drop(pos + 4))
+    }
+
+    fn segment(file: List<u8>, e: Elf::Raw::RawElf, text: Elf::Raw::Shdr) → Option<List<u8>> {
+        <- Option::guard(e.is_shared_or_pie() && (e.header.e_machine == Elf::Raw::EM_X86_64));
+        <- Option::guard(! e.shdrs.any(λ s => (s.sh_type == 9) || (s.sh_type == Elf::Raw::SHT_RELA) || (s.sh_type == 19)));
+        let seg <- Symbol::single(e.phdrs.fold_filter(λ s => (s.p_type == Elf::Raw::PT_LOAD) && (s.p_flags % 2 == 1)));
+        <- Option::guard((seg.p_flags == 5) && (seg.p_vaddr == text.sh_addr)
+            && (seg.p_offset == text.sh_offset) && (seg.p_filesz == text.sh_size) && (seg.p_memsz == text.sh_size));
+        Elf::Raw::RawElf::segment_bytes(file, seg)
+    }
+}

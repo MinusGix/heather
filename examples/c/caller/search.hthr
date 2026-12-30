@@ -1,0 +1,58 @@
+// The search preconditions follow from copying the range and
+// preserving it across the three pops. No assumption about a second
+// list of equal bytes is needed at entry to find_byte.
+export import self::visit;
+export import examples::c::store::source;
+import x86::Thread::View::{ View };
+import std::data::list::list;
+
+namespace C::Object::Caller::Visit(
+    { own: Rights }, { v: View }, { h: Input(own, v) }, { pc: Linear }, { z: View },
+    at: Visit(own, v, h, pc, z)
+)
+    {
+        theorem back: z.returnTo() = v.returnTo() {
+            have stack := at.ready.stack;
+            have same: z.mem.Agree(v.mem, v.top()) := λ a hit => at.same(a, ⟨
+                λ inside => Stack::apart(v.gpr.rsp, a, inside, hit), h.data.below(a, hit),
+            ⟩);
+            cong_fn(λ p => z.mem.word(64, 8, p), stack)
+                .trans(Bytewise::same_word(z.mem, v.mem, 64, 8, v.gpr.rsp, same))
+        }
+
+        theorem call: Called(own, z) {
+            have reads: own.Reads(Range::mk(z.gpr.rsp, 8)) := { rw(at.ready.stack); h.data.call.readable };
+            have low: z.returnTo().to_nat() < 2 ^ 47 := { rw(at.back); h.data.call.lands };
+            ⟨reads, low, at.ready.up⟩
+        }
+
+        theorem contents(i: ℕ, hit: i < v.gpr.rdx.to_nat()): h.data.xs.get(i) = Some(z.mem(v.gpr.rdi + bv(i, 64))) {
+            let d := h.data;
+            have size := h.size;
+            have within: i < d.xs.len() := by omega;
+            have byte: d.xs.get(i) = Some(d.xs[i]) := at_nth(d.xs, i, within);
+            have seen := at.live(Store::offset(d.dst, i), Transfer::live_at(d.valid.to, i, hit), d.xs[i],
+                at.stored.contents(i, hit).trans(byte));
+            have ptr: v.gpr.rdi = d.layout.at(d.dst) := d.to;
+            rw(d.layout.index(d.dst, i), -ptr) in seen;
+            byte.trans(cong_fn(Some, seen.symm))
+        }
+
+        theorem given: Given(own, z, Target::sysv.pointer(z), Target::sysv.query(z, h.data.xs)) {
+            have reads: own.Reads(Range::mk(z.gpr.rdi, z.gpr.rsi.to_nat())) := {
+                rw(at.ready.ptr, at.ready.count);
+                λ a hit => Inr(h.data.writes(a, hit))
+            };
+            have size: z.gpr.rsi.to_nat() <= h.data.xs.len() := { rw(at.ready.count); h.data.valid.fits };
+            have bytes: (i: ℕ) → i < z.gpr.rsi.to_nat() → h.data.xs.get(i) = Some(z.mem(z.gpr.rdi + bv(i, 64))) := {
+                rw(at.ready.ptr, at.ready.count);
+                at.contents
+            };
+            ⟨at.call, reads, size, bytes⟩
+        }
+
+        theorem returned(w: View, done: HasReturned(z, w)): HasReturned(v, w) {
+            ⟨done.rip.trans(at.back), done.rsp.trans(cong_fn(λ x => x + bv(8, 64), at.ready.stack)),
+                done.saved.trans(at.ready.saved), done.kept.trans(at.ready.kept), done.up⟩
+        }
+    }

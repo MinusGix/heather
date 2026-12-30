@@ -1,0 +1,81 @@
+// Recover the individual saved words after a call. A conforming copy
+// can change the destination but has no right to overwrite these slots.
+export import self::stack;
+
+namespace C::Object::Caller {
+    fn pack(sp: Linear, m: Bytewise, x, y, z: Linear) → Bytewise {
+        m.write(8, first(sp), x).write(8, second(sp), y).write(8, third(sp), z)
+    }
+
+    fn record_call(sp: Linear, m: Bytewise, x, y, z, pc: Linear) → Bytewise {
+        pack(sp, m, x, y, z).write(8, fourth(sp), pc)
+    }
+
+    struct Saves(sp: Linear, x, y, z: Linear, m: Bytewise) {
+        one: m.word(64, 8, first(sp)) = x,
+        two: m.word(64, 8, second(sp)) = y,
+        three: m.word(64, 8, third(sp)) = z,
+    }
+
+    namespace Stack(sp: Linear) {
+        theorem wrote(m: Bytewise, x, y, z, pc: Linear): Saves(sp, x, y, z, record_call(sp, m, x, y, z, pc)) {
+            let a := m.write(8, first(sp), x);
+            let b := a.write(8, second(sp), y);
+            let c := b.write(8, third(sp), z);
+            let d := c.write(8, fourth(sp), pc);
+            have one: d.word(64, 8, first(sp)) = x := Bytewise::same_word(d, a, 64, 8, first(sp), λ i at =>
+                Bytewise::write_elsewhere(c, 8, fourth(sp), pc, slot(first(sp)), three(first(sp)), i, at).trans(
+                    Bytewise::write_elsewhere(b, 8, third(sp), z, slot(first(sp)), two(first(sp)), i, at)
+                ).trans(
+                    Bytewise::write_elsewhere(a, 8, second(sp), y, slot(first(sp)), next(first(sp)), i, at)
+                ))
+                .trans(Bytewise::word_kept(m, first(sp), x));
+            have two_: d.word(64, 8, second(sp)) = y :=
+                Bytewise::same_word(d, b, 64, 8, second(sp), λ i at =>
+                    Bytewise::write_elsewhere(c, 8, fourth(sp), pc, slot(second(sp)), two(second(sp)), i, at).trans(
+                        Bytewise::write_elsewhere(b, 8, third(sp), z, slot(second(sp)), next(second(sp)), i, at)
+                    ))
+                .trans(Bytewise::word_kept(a, second(sp), y));
+            have three_: d.word(64, 8, third(sp)) = z :=
+                Bytewise::same_word(d, c, 64, 8, third(sp),
+                    Bytewise::write_elsewhere(c, 8, fourth(sp), pc, slot(third(sp)), next(third(sp))))
+                .trans(Bytewise::word_kept(b, third(sp), z));
+            ⟨one, two_, three_⟩
+        }
+
+        theorem after(
+            m, n: Bytewise, x, y, z, pc: Linear,
+            same: n.Agree(record_call(sp, m, x, y, z, pc), frame(sp)),
+        ): Saves(sp, x, y, z, n) {
+            let old := record_call(sp, m, x, y, z, pc);
+            have kept := wrote(sp, m, x, y, z, pc);
+            ⟨Bytewise::same_word(n, old, 64, 8, first(sp), λ a at => same(a, one_in(sp, a, at))).trans(kept.one),
+                Bytewise::same_word(n, old, 64, 8, second(sp), λ a at => same(a, two_in(sp, a, at))).trans(kept.two),
+                Bytewise::same_word(n, old, 64, 8, third(sp), λ a at => same(a, three_in(sp, a, at))).trans(kept.three)⟩
+        }
+
+        theorem outside(
+            m: Bytewise, x, y, z, pc, a: Linear,
+            away: frame(sp).Has(a) → Empty,
+        ): record_call(sp, m, x, y, z, pc)(a) = m(a) {
+            let n := m.write(8, first(sp), x);
+            let p := n.write(8, second(sp), y);
+            let q := p.write(8, third(sp), z);
+            let r := Range::mk(a, 1);
+            have apart: (s: Range) → s.Inside(frame(sp)) → s.Apart(r) :=
+                λ s fits i hit at => {
+                    have in_frame := fits(i, hit);
+                    rw(Range::only(a, i, at)) in in_frame;
+                    away(in_frame)
+                };
+            have at := Range::itself(a);
+            Bytewise::write_elsewhere(q, 8, fourth(sp), pc, r, apart(_, four_in(sp)), a, at).trans(
+                Bytewise::write_elsewhere(p, 8, third(sp), z, r, apart(_, three_in(sp)), a, at)
+            ).trans(
+                Bytewise::write_elsewhere(n, 8, second(sp), y, r, apart(_, two_in(sp)), a, at)
+            ).trans(
+                Bytewise::write_elsewhere(m, 8, first(sp), x, r, apart(_, one_in(sp)), a, at)
+            )
+        }
+    }
+}

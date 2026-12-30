@@ -1,0 +1,92 @@
+// Execute the prologue and the real call instruction. The two builds
+// keep n and the destination in different callee-saved registers.
+export import self::slots;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Caller {
+    fn pick(b: Build, gcc, clang: Linear) → Linear {
+        match b {
+            gcc => gcc,
+            clang => clang,
+        }
+    }
+
+    fn x(b: Build, v: View) → Linear { pick(b, v.gpr.r12, v.gpr.r15) }
+
+    fn y(b: Build, v: View) → Linear { pick(b, v.gpr.rbp, v.gpr.r14) }
+
+    fn low32(a: Linear) → Linear { Bits::zext(64, Act::low(Size::b32, a)) }
+
+    fn staged(b: Build, v: View) → View {
+        let regs := v.gpr with {
+            rsp = third(v.gpr.rsp),
+            rbx = low32(v.gpr.rcx),
+            rbp = pick(b, v.gpr.rdi, v.gpr.rbp),
+            r12 = pick(b, v.gpr.rdx, v.gpr.r12),
+            r14 = pick(b, v.gpr.r14, v.gpr.rdx),
+            r15 = pick(b, v.gpr.r15, v.gpr.rdi),
+        };
+        v with { gpr = regs, mem = pack(v.gpr.rsp, v.mem, x(b, v), y(b, v), v.gpr.rbx) }
+    }
+
+    fn resume(b: Build, v: View) → Linear { v.rip + bv(back(b), 64) }
+
+    fn destination(b: Build, v: View) → Linear { v.rip + bv(copy_at(b), 64) }
+
+    fn entered(b: Build, v: View) → View { staged(b, v).called(resume(b, v), destination(b, v)) }
+
+    fn Room(own: Rights, v: View) → Sort { own.Writes(frame(v.gpr.rsp)) }
+
+    theorem stack_kept(
+        b: Build, v: View, a: Linear,
+        away: frame(v.gpr.rsp).Has(a) → Empty,
+    ): entered(b, v).mem(a) = v.mem(a) {
+        Stack::outside(v.gpr.rsp, v.mem, x(b, v), y(b, v), v.gpr.rbx, resume(b, v), a, away)
+    }
+
+    theorem called(
+        { own: Rights }, b: Build, s: Search, v: View,
+        p: Program(own, v.rip, code(b, s)),
+        room: Room(own, v),
+        up: v.flags.df = false,
+    ): Called(own, entered(b, v)) {
+        have lands: resume(b, v).to_nat() < 2 ^ 47 := match b {
+            gcc => Program::lands(p, 17, ()),
+            clang => Program::lands(p, 18, ()),
+        };
+        View::calls(own := own, staged(b, v), resume(b, v), destination(b, v),
+            λ a hit => room(a, Stack::four_in(v.gpr.rsp, a, hit)), lands, up)
+    }
+
+    theorem start(
+        { own: Rights }, b: Build, s: Search, v: View,
+        p: Program(own, v.rip, code(b, s)),
+        room: Room(own, v),
+        target: destination(b, v).to_nat() < 2 ^ 47,
+    ): Eventually(own, λ w => w = entered(b, v), v) {
+        let sp := v.gpr.rsp;
+        have one := Rights::writing(own := own, first(sp), 8, λ a hit => room(a, Stack::one_in(sp, a, hit)));
+        have two := Rights::writing(own := own, second(sp), 8, λ a hit => room(a, Stack::two_in(sp, a, hit)));
+        have three := Rights::writing(own := own, third(sp), 8, λ a hit => room(a, Stack::three_in(sp, a, hit)));
+        have four := Rights::writing(own := own, fourth(sp), 8, λ a hit => room(a, Stack::four_in(sp, a, hit)));
+        match b {
+            gcc => match s {
+                original => Program::run(own := own, base := v.rip, lines := code(Build::gcc, Search::original), p, [35],
+                    λ w => w = entered(Build::gcc, v), 0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (one, (two, (three, (four, (target, Refl())))))),
+                lanes => Program::run(own := own, base := v.rip, lines := code(Build::gcc, Search::lanes), p, [35],
+                    λ w => w = entered(Build::gcc, v), 0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (one, (two, (three, (four, (target, Refl())))))),
+            },
+            clang => match s {
+                original => Program::run(own := own, base := v.rip, lines := code(Build::clang, Search::original), p, [36],
+                    λ w => w = entered(Build::clang, v), 0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (one, (two, (three, (four, (target, Refl())))))),
+                lanes => Program::run(own := own, base := v.rip, lines := code(Build::clang, Search::lanes), p, [36],
+                    λ w => w = entered(Build::clang, v), 0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (one, (two, (three, (four, (target, Refl())))))),
+            },
+        }
+    }
+}

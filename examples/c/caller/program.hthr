@@ -1,0 +1,116 @@
+// The -O2 caller in copy_find.c, linked with either the C search
+// or the lane search. Only the final jump displacement changes when
+// the search changes. The call to copy_bytes is always 18 bytes ahead.
+export import examples::c::transfer::machine;
+export import examples::c::object::link;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Decoded;
+
+namespace C::Object::Caller {
+    inductive Search {
+        original,
+        lanes,
+    }
+
+    fn push(g: Gpr) → Instr {
+        Instr::stack(StackInstr::push(Size16Up::b64, RegMemImm::reg(Reg::low(Size::b64, g))))
+    }
+
+    fn pop(g: Gpr) → Instr {
+        Instr::stack(StackInstr::pop(Size16Up::b64, RegMem::reg(Reg::low(Size::b64, g))))
+    }
+
+    fn jump(b: Build, s: Search) → AsmLine {
+        match b {
+            gcc => match s {
+                original => asm([0xe9, 19, 0, 0, 0], Asm::jmp(bv(19, 64))),
+                lanes => asm([0xe9, 0x8b, 1, 0, 0], Asm::jmp(bv(395, 64))),
+            },
+            clang => match s {
+                original => asm([0xe9, 24, 0, 0, 0], Asm::jmp(bv(24, 64))),
+                lanes => asm([0xe9, 0x8a, 1, 0, 0], Asm::jmp(bv(394, 64))),
+            },
+        }
+    }
+
+    fn code(b: Build, s: Search) → Code {
+        let save := asm([0x53], push(Gpr::rbx));
+        let byte := asm([0x89, 0xcb], Asm::mov(Size::b32, Gpr::rbx, Gpr::rcx));
+        let call := asm([0xe8, 18, 0, 0, 0], Asm::call(bv(18, 64)));
+        let restore := asm([0x5b], pop(Gpr::rbx));
+        match b {
+            gcc => [
+                asm([0x41, 0x54], push(Gpr::r12)),
+                asm([0x49, 0x89, 0xd4], Asm::mov(Size::b64, Gpr::r12, Gpr::rdx)),
+                asm([0x55], push(Gpr::rbp)),
+                asm([0x48, 0x89, 0xfd], Asm::mov(Size::b64, Gpr::rbp, Gpr::rdi)),
+                save, byte, call,
+                asm([0x0f, 0xb6, 0xd3], Instr::move(Move::extend(x86::Syntax::General::Sign::unsigned, Size16Up::b32, Gpr::rdx,
+                    Size32Down::b8, RegMem::reg(Reg::low(Size::b8, Gpr::rbx))))),
+                asm([0x4c, 0x89, 0xe6], Asm::mov(Size::b64, Gpr::rsi, Gpr::r12)),
+                restore,
+                asm([0x48, 0x89, 0xef], Asm::mov(Size::b64, Gpr::rdi, Gpr::rbp)),
+                asm([0x5d], pop(Gpr::rbp)),
+                asm([0x41, 0x5c], pop(Gpr::r12)),
+                jump(b, s),
+            ],
+            clang => [
+                asm([0x41, 0x57], push(Gpr::r15)),
+                asm([0x41, 0x56], push(Gpr::r14)),
+                save, byte,
+                asm([0x49, 0x89, 0xd6], Asm::mov(Size::b64, Gpr::r14, Gpr::rdx)),
+                asm([0x49, 0x89, 0xff], Asm::mov(Size::b64, Gpr::r15, Gpr::rdi)),
+                call,
+                asm([0x4c, 0x89, 0xff], Asm::mov(Size::b64, Gpr::rdi, Gpr::r15)),
+                asm([0x4c, 0x89, 0xf6], Asm::mov(Size::b64, Gpr::rsi, Gpr::r14)),
+                asm([0x89, 0xda], Asm::mov(Size::b32, Gpr::rdx, Gpr::rbx)),
+                restore,
+                asm([0x41, 0x5e], pop(Gpr::r14)),
+                asm([0x41, 0x5f], pop(Gpr::r15)),
+                jump(b, s),
+            ],
+        }
+    }
+
+    theorem right(b: Build, s: Search): Code::AllRight(code(b, s)) {
+        match b {
+            gcc => match s {
+                original => Code::decoded(code(Build::gcc, Search::original), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+                lanes => Code::decoded(code(Build::gcc, Search::lanes), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            },
+            clang => match s {
+                original =>
+                    Code::decoded(code(Build::clang, Search::original), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+                lanes => Code::decoded(code(Build::clang, Search::lanes), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            },
+        }
+    }
+
+    fn back(b: Build) → ℕ {
+        match b {
+            gcc => 17,
+            clang => 18,
+        }
+    }
+
+    fn copy_at(b: Build) → ℕ {
+        match b {
+            gcc => 35,
+            clang => 36,
+        }
+    }
+
+    fn find_at(b: Build, s: Search) → ℕ {
+        match s {
+            original => match b {
+                gcc => 54,
+                clang => 60,
+            },
+            lanes => 430,
+        }
+    }
+}

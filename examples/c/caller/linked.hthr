@@ -1,0 +1,72 @@
+// Place each function at the offset checked by decoding the calls.
+// The loader assumption is about one segment, including all padding.
+export import self::files;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Caller {
+    theorem offset(b: Build, s: Search): code(b, s).bytes().length() = copy_at(b) {
+        match b {
+            gcc => match s {
+                original => Refl(),
+                lanes => Refl(),
+            },
+            clang => match s {
+                original => Refl(),
+                lanes => Refl(),
+            },
+        }
+    }
+
+    theorem placed(
+        { own: Rights }, base: Linear,
+        sound: Rights::Sound(own),
+        { b: Build }, { s: Search }, { caller, copy, shared, suffix: List<Byte> },
+        proof: Match(b, s, caller, copy, shared, suffix),
+        loaded: Transfer::Loaded(own, base, library(shared, b, s)),
+    ): Pair(own, b, s, base) × own.Holds(base + bv(prefix(b, s).length(), 64), suffix) {
+        have ⟨text, read, held⟩ := loaded;
+        have same: text = prefix(b, s) ++ suffix := Option::some_inj(read.symm.trans(proof.linked));
+        rw(same) in held;
+        let before := Rights::holds_both(own, base, prefix(b, s), suffix, held);
+        let rest := copy_code(b).bytes() ++ padding(b, s);
+        let first := code(b, s);
+        have both := Rights::holds_both(own, base, first.bytes(), rest, before.fst);
+        have at_copy: own.Holds(base + bv(copy_at(b), 64), rest) := { rw(-offset(b, s)); both.snd };
+        have caller_: Program(own, base, first) := Program::mk(sound, Code::right_with(own.features, first,
+            right(b, s)), Code::placed_in(own, base, first, rest, before.fst));
+        have copy_: Program(own, base + bv(copy_at(b), 64), copy_code(b)) :=
+            Program::mk(sound, Code::right_with(own.features, copy_code(b), Transfer::right(order(b), Target::sysv)),
+                Code::placed_in(own, _, copy_code(b), padding(b, s), at_copy));
+        (Pair::mk(caller_, copy_), before.snd)
+    }
+
+    struct Original(b: Build, caller, copy, find, shared: List<Byte>) {
+        body: Match(b, Search::original, caller, copy, shared, b.lines(Target::sysv).bytes()),
+        search: Target::sysv.text(find) = Some(b.lines(Target::sysv).bytes()),
+        correct: (own: Rights) → (v: View) → Rights::Sound(own)
+            → Transfer::Loaded(own, v.rip, library(shared, b, Search::original))
+            → (h: Input(own, v)) → Eventually(own, Result(own, v, h, frame(v.gpr.rsp)), v),
+    }
+
+    theorem check(
+        b: Build, caller, copy, find, shared: List<Byte>,
+        proof: Match(b, Search::original, caller, copy, shared, b.lines(Target::sysv).bytes()),
+        search: Target::sysv.text(find) = Some(b.lines(Target::sysv).bytes()),
+    ): Original(b, caller, copy, find, shared) {
+        ⟨proof, search, λ own v sound loaded h => {
+            have parts := placed(v.rip, sound, proof, loaded);
+            let lines := b.lines(Target::sysv);
+            let pc := tail(b, Search::original, v);
+            have here: own.Holds(pc, lines.bytes() ++ []) := match b {
+                gcc => parts.snd,
+                clang => parts.snd,
+            };
+            have program: Program(own, pc, lines) := Program::mk(sound,
+                Code::right_with(own.features, lines, b.right(Target::sysv)), Code::placed_in(own, pc, lines, [], here));
+            original(b, v, h, parts.fst, program)
+        }⟩
+    }
+}

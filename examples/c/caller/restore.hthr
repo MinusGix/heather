@@ -1,0 +1,67 @@
+// Recover the caller's register values and the arguments of the
+// search. Only the low byte of the fourth argument is meaningful.
+export import self::tail;
+import std::tactic::bv_decide;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Caller {
+    fn sought(v: View) → Byte { Act::low(Size::b8, v.gpr.rcx) }
+
+    theorem keep_byte(b: Build, a: Linear):
+        Act::low(Size::b8, pick(b, byte(low32(a)), low32(low32(a)))) = Act::low(Size::b8, a)
+    {
+        match b {
+            gcc => by bv_decide,
+            clang => by bv_decide,
+        }
+    }
+
+    theorem saved(
+        v, z: View,
+        eb: z.gpr.rbx = v.gpr.rbx,
+        ep: z.gpr.rbp = v.gpr.rbp,
+        x: z.gpr.r12 = v.gpr.r12,
+        y: z.gpr.r13 = v.gpr.r13,
+        a: z.gpr.r14 = v.gpr.r14,
+        b: z.gpr.r15 = v.gpr.r15,
+    ): z.saved() = v.saved() {
+        by rw(View::saved, eb, ep, x, y, a, b)
+    }
+
+    struct AtSearch(v: View, pc: Linear, z: View) {
+        entry: z.rip = pc,
+        stack: z.gpr.rsp = v.gpr.rsp,
+        saved: z.saved() = v.saved(),
+        kept: z.kept = v.kept,
+        up: z.flags.df = false,
+        ptr: z.gpr.rdi = v.gpr.rdi,
+        count: z.gpr.rsi = v.gpr.rdx,
+        arg: Act::low(Size::b8, z.gpr.rdx) = sought(v),
+    }
+
+    theorem ready(
+        b: Build, v, w: View, pc: Linear,
+        r: Resumed(staged(b, v), resume(b, v), w),
+        kept: Saves(v.gpr.rsp, x(b, v), y(b, v), v.gpr.rbx, w.mem),
+    ): AtSearch(v, pc, restored(b, w, pc)) {
+        have sp: w.gpr.rsp = third(v.gpr.rsp) := r.rsp;
+        have saved_x: w.mem.word(64, 8, up(up(w.gpr.rsp))) = x(b, v) := { rw(Pops::again(v, w, sp)); kept.one };
+        have saved_y: w.mem.word(64, 8, up(w.gpr.rsp)) = y(b, v) := { rw(Pops::next(v, w, sp)); kept.two };
+        have saved_z: w.mem.word(64, 8, w.gpr.rsp) = v.gpr.rbx := { rw(sp); kept.three };
+        have end_ := Pops::last(v, w, sp);
+        have rbx: w.gpr.rbx = low32(v.gpr.rcx) := cong_fn(λ (h: Saved) => h.rbx, r.saved);
+        have rbp := cong_fn(λ (h: Saved) => h.rbp, r.saved);
+        have r12 := cong_fn(λ (h: Saved) => h.r12, r.saved);
+        have r13 := cong_fn(λ (h: Saved) => h.r13, r.saved);
+        have r14 := cong_fn(λ (h: Saved) => h.r14, r.saved);
+        have r15 := cong_fn(λ (h: Saved) => h.r15, r.saved);
+        have c: Act::low(Size::b8, restored(b, w, pc).gpr.rdx) = sought(v) :=
+            cong_fn(λ a => Act::low(Size::b8, pick(b, byte(a), low32(a))), rbx).trans(keep_byte(b, v.gpr.rcx));
+        match b {
+            gcc => ⟨Refl(), end_, saved(v, _, saved_z, saved_y, saved_x, r13, r14, r15),
+                r.kept, r.up, rbp, r12, c⟩,
+            clang => ⟨Refl(), end_, saved(v, _, saved_z, rbp, r12, r13, saved_y, saved_x),
+                r.kept, r.up, r15, r14, c⟩,
+        }
+    }
+}

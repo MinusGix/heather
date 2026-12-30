@@ -1,0 +1,67 @@
+// Compose the three thread proofs. All stack and memory conditions
+// at the two internal calls are consequences of the caller's input.
+export import self::result;
+import examples::c::transfer::gcc;
+import examples::c::transfer::clang;
+import examples::c::object::gcc;
+import examples::c::object::clang;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Caller {
+    fn order(b: Build) → Transfer::Order {
+        match b {
+            gcc => Transfer::Order::before,
+            clang => Transfer::Order::after,
+        }
+    }
+
+    fn copy_code(b: Build) → Code { order(b).code(Target::sysv) }
+
+    struct Pair(own: Rights, b: Build, s: Search, base: Linear) {
+        caller: Program(own, base, code(b, s)),
+        copy: Program(own, base + bv(copy_at(b), 64), copy_code(b)),
+    }
+
+    theorem to_search(
+        { own: Rights }, b: Build, s: Search, v: View, h: Input(own, v),
+        p: Pair(own, b, s, v.rip),
+        lands: tail(b, s, v).to_nat() < 2 ^ 47,
+    ): Eventually(own, Visit(own, v, h, tail(b, s, v)), v) {
+        let start := entered(b, v);
+        let data := h.prepare(b, s, p.caller);
+        have ok: destination(b, v).to_nat() < 2 ^ 47 := match b {
+            gcc => Program::begins(p.copy, ()),
+            clang => Program::begins(p.copy, ()),
+        };
+        have copied: Eventually(own, Transfer::Done(Target::sysv, start), start) := match b {
+            gcc => Transfer::Before::works(Target::sysv, p.copy, entered(Build::gcc, v),
+                h.prepare(Build::gcc, s, p.caller).given, Refl()),
+            clang => Transfer::After::works(Target::sysv, p.copy, entered(Build::clang, v),
+                h.prepare(Build::clang, s, p.caller).given, Refl()),
+        };
+        visit(b, s, v, h, p.caller, ok, lands, Transfer::refine(Target::sysv, start, data, copied))
+    }
+
+    theorem original(
+        { own: Rights }, b: Build, v: View, h: Input(own, v),
+        p: Pair(own, b, Search::original, v.rip),
+        find: Program(own, tail(b, Search::original, v), b.lines(Target::sysv)),
+    ): Eventually(own, Result(own, v, h, frame(v.gpr.rsp)), v) {
+        let pc := tail(b, Search::original, v);
+        let post := Result(own, v, h, frame(v.gpr.rsp));
+        have ok: pc.to_nat() < 2 ^ 47 := match b {
+            gcc => Program::begins(find, ()),
+            clang => Program::begins(find, ()),
+        };
+        have reached := to_search(b, Search::original, v, h, p, ok);
+        Eventually::then(own := own, P := Visit(own, v, h, pc), Q := post, v := v, reached, λ z at => {
+            let q := Target::sysv.query(z, h.data.xs);
+            have ran: Eventually(own, Done(z, q), z) := match b {
+                gcc => Gcc::works(Target::sysv, find, z, h.data.xs, at.given, at.ready.entry),
+                clang => Clang::works(Target::sysv, find, z, h.data.xs, at.given, at.ready.entry),
+            };
+            Eventually::weaken(own := own, P := Done(z, q), Q := post, v := z, ran, at.original)
+        })
+    }
+}
