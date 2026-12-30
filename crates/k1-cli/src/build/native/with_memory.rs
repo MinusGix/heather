@@ -158,7 +158,7 @@ fn written(uses: &[bool]) -> String {
 }
 
 /// The native code of these functions, by its place in [`Code::called`].
-fn natives_of(questions: &Questions, client: &Client<'_>, code: &mut Code, names: &[&str]) -> Result<Vec<usize>, String> {
+pub(super) fn natives_of(questions: &Questions, client: &Client<'_>, code: &mut Code, names: &[&str]) -> Result<Vec<usize>, String> {
     let asked: String = names.iter().enumerate().map(|(i, f)| format!("    fn needed_{i} → Native::NativeCode(_, _) {{ {f}::native }}\n")).collect();
     let mut trial = ask(client, "find what the memory needs", &questions.question(&asked)).map_err(|e| e.to_string())?;
     (0..names.len()).map(|i| {
@@ -172,7 +172,7 @@ fn natives_of(questions: &Questions, client: &Client<'_>, code: &mut Code, names
 
 impl Code {
     /// This native code and all that it calls, each after what it calls itself.
-    fn reach(&self, c: usize, found: &mut Vec<usize>) {
+    pub(super) fn reach(&self, c: usize, found: &mut Vec<usize>) {
         if found.contains(&c) { return }
         for &d in &self.called[c].calls { self.reach(d, found) }
         found.push(c);

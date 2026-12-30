@@ -1,0 +1,1718 @@
+// Generic proved `Standalone` CLI runner for `heather run <fn> <args...>`.
+//
+// Given any compiled function `f` whose parameters are all open or guard-tested (`AllChecked`),
+// `runner_part` builds a `Native::Standalone` entry routine that parses `argv[1..]` on Linux's
+// stack, checks `f`'s guard if present, invokes `f`, formats its result to stdout via `Paged<Output>`,
+// and reports count/parse/guard/flush failures to stderr with exit code 1.
+//
+// `runner_keeps` proves `whole.Keeps(runner_promise)` once in the library, so each `heather run`
+// only instantiates it to obtain an end-to-end `Standalone::MadeSo` certificate.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::core::option;
+import std::data::bitvec::core;
+import std::data::list::buffer;
+import std::data::list::hlist;
+import std::data::list::list;
+import std::num;
+import std::num::nat;
+import std::word;
+import std::world::output;
+import std::world::text;
+import std::world::thing;
+import x86::Thread::Outside;
+import native::arguments;
+import native::cli;
+import native::code;
+import native::guard;
+import native::machine::main;
+import native::machine::parts;
+import native::machine::room;
+import native::native;
+import native::op;
+import native::outside;
+import native::paged;
+import native::program;
+import native::promised;
+import native::read;
+import native::read::{ Native::Small };
+import native::scope;
+import native::scope::{ Native::older, Native::over };
+import native::table;
+import native::value;
+import native::whole;
+
+namespace Native::Cli {
+    // ## Runner program shape
+
+    // 4 MiB BSS scratch space for parsed `List<uN>` arguments (0 disk bytes) plus 4,120-byte second
+    // room (`from: u64` + 4,112-byte `Paged<Output>` page).
+    fn runner_room → Room { Room::mk(Width::w64, 524_288, true, 4120) }
+
+    fn runner_lent → List<Lent> { [Lent::output, Lent::errors] }
+
+    fn runner_params → List<Ty> { main_params(runner_room, runner_lent) }
+
+    fn runner_back → List<Ty> { back_types(true, runner_lent) }
+
+    fn runner_outs → Ways { [runner_back] }
+
+    fn runner_routine(name: ℕ) → Routine { main_routine(name, runner_room, runner_lent, true) }
+
+    fn back_of(res: u8 × Output × Errors) → Vals(runner_back) {
+        (res.fst, (res.snd.fst.thing, (res.snd.snd.thing, ())))
+    }
+
+    // ## Specification of one CLI-runnable function
+
+    struct WaySpec {
+        name: Text,
+        tys: List<Ty>,
+    }
+
+    struct RunnerSpec {
+        count_prefix: Text,
+        arg_suffixes: List<Text>,
+        buf_full_msg: Text,
+        guard_msg: Text,
+        ways: List<WaySpec>,
+    }
+
+    fn is_cli_ty(t: Ty) → Bool {
+        match t {
+            bit => true,
+            word(_) => true,
+            buffer(_) => true,
+            _ => false,
+        }
+    }
+
+    fn is_cli_tys(ts: List<Ty>) → Bool {
+        match ts {
+            [] => true,
+            [t, .._] with (ih) => is_cli_ty(t) && ih,
+        }
+    }
+
+    fn short_text(t: Text) → Bool { Nat::le_bool(t.len(), 65_536) }
+
+    fn short_texts(ts: List<Text>) → Bool {
+        match ts {
+            [] => true,
+            [t, .._] with (ih) => short_text(t) && ih,
+        }
+    }
+
+    fn way_uses_text(w: WaySpec) → Bool {
+        match w.name {
+            [] => match w.tys {
+                [_] => false,
+                _ => true,
+            },
+            [_, .._] => true,
+        }
+    }
+
+    fn ways_use_text(ws: List<WaySpec>) → Bool {
+        match ws {
+            [] => false,
+            [w, .._] with (ih) => way_uses_text(w) || ih,
+        }
+    }
+
+    fn has_bit(ts: List<Ty>) → Bool {
+        match ts {
+            [] => false,
+            [t, .._] with (ih) => match t {
+                bit => true,
+                _ => ih,
+            },
+        }
+    }
+
+    fn width_eq(a, b: Width) → Bool {
+        match a {
+            w8 => match b {
+                w8 => true,
+                _ => false,
+            },
+            w16 => match b {
+                w16 => true,
+                _ => false,
+            },
+            w32 => match b {
+                w32 => true,
+                _ => false,
+            },
+            w64 => match b {
+                w64 => true,
+                _ => false,
+            },
+        }
+    }
+
+    fn has_word(w: Width, ts: List<Ty>) → Bool {
+        match ts {
+            [] => false,
+            [t, .._] with (ih) => match t {
+                word(v) => width_eq(w, v) || ih,
+                _ => ih,
+            },
+        }
+    }
+
+    fn has_any_word(ts: List<Ty>) → Bool {
+        match ts {
+            [] => false,
+            [t, .._] with (ih) => match t {
+                word(_) => true,
+                _ => ih,
+            },
+        }
+    }
+
+    fn has_buffer(w: Width, ts: List<Ty>) → Bool {
+        match ts {
+            [] => false,
+            [t, .._] with (ih) => match t {
+                buffer(v) => width_eq(w, v) || ih,
+                _ => ih,
+            },
+        }
+    }
+
+    fn has_any_buffer(ts: List<Ty>) → Bool {
+        match ts {
+            [] => false,
+            [t, .._] with (ih) => match t {
+                buffer(_) => true,
+                _ => ih,
+            },
+        }
+    }
+
+    fn ways_have_bit(ways: Ways) → Bool {
+        match ways {
+            [] => false,
+            [ts, .._] with (ih) => has_bit(ts) || ih,
+        }
+    }
+
+    fn ways_have_word(ways: Ways) → Bool {
+        match ways {
+            [] => false,
+            [ts, .._] with (ih) => has_any_word(ts) || ih,
+        }
+    }
+
+    fn ways_have_buffer(w: Width, ways: Ways) → Bool {
+        match ways {
+            [] => false,
+            [ts, .._] with (ih) => has_buffer(w, ts) || ih,
+        }
+    }
+
+    fn same_tys(a, b: List<Ty>) → Bool {
+        match same_all(same_ty, a)(b) {
+            None => false,
+            Some(_) => true,
+        }
+    }
+
+    fn ways_spec_ok(ws: List<WaySpec>, ways: Ways) → Bool {
+        match ws generalizing (ways) {
+            [] => match ways {
+                [] => true,
+                [_, .._] => false,
+            },
+            [w, .._] with (ih) => match ways {
+                [] => false,
+                [ts, ..rest] => short_text(w.name) && is_cli_tys(ts) && same_tys(w.tys, ts) && ih(rest),
+            },
+        }
+    }
+
+    fn spec_ok(params: List<Ty>, ways: Ways, spec: RunnerSpec) → Bool {
+        is_cli_tys(params)
+                                    && Nat::eq_bool(spec.arg_suffixes.len(), params.len())
+                                && Nat::le_bool(params.len(), 65_536)
+                            && short_text(spec.count_prefix)
+                        && short_texts(spec.arg_suffixes)
+                    && short_text(spec.buf_full_msg)
+                && short_text(spec.guard_msg)
+            && ways_spec_ok(spec.ways, ways)
+    }
+
+    theorem short_text_small(t: Text, h: short_text(t) = true): t.len() < 2 ^ 64 {
+        have le: t.len() <= 65_536 := le_of_leb(h);
+        by omega
+    }
+
+    theorem comma_small: (b", ").len() < 2 ^ 64 { by omega }
+
+    theorem lparen_small: (b"(").len() < 2 ^ 64 { by omega }
+
+    theorem rparen_small: (b")").len() < 2 ^ 64 { by omega }
+
+    // ## Conditional helper linking
+
+    fn IfLink(need: Bool, { A: Sort }, { f: A }, n: NativeCode(A, f), p: Program) → Sort {
+        if need { Linked(n, p) } else { Unit }
+    }
+
+    theorem if_link_get(
+        need: Bool, { A: Sort }, { f: A }, n: NativeCode(A, f), p: Program,
+        h: IfLink(need, n, p),
+        yes: need = true,
+    ): Linked(n, p) {
+        eq_subst_r(λ (b: Bool) => IfLink(b, n, p), yes, h)
+    }
+
+    theorem if_link_or_l(
+        a, b: Bool, { A: Sort }, { f: A }, n: NativeCode(A, f), p: Program,
+        h: IfLink(a || b, n, p),
+    ): IfLink(a, n, p) {
+        match a generalizing (h) {
+            true => h,
+            false => (),
+        }
+    }
+
+    theorem if_link_or_r(
+        a, b: Bool, { A: Sort }, { f: A }, n: NativeCode(A, f), p: Program,
+        h: IfLink(a || b, n, p),
+    ): IfLink(b, n, p) {
+        match a generalizing (h) {
+            true => match b {
+                true => h,
+                false => (),
+            },
+            false => h,
+        }
+    }
+
+    // All library helpers actually called by `runner_code` for `(params, ways, spec, guard_name)`.
+    struct FormatLinks(ways: Ways, ws: List<WaySpec>, p: Program) {
+        out_init: Linked(out_init::native, p),
+        finish_out: Linked(finish_out::native, p),
+        text: IfLink(ways_use_text(ws), write_text::native, p),
+        bit: IfLink(ways_have_bit(ways), write_bool::native, p),
+        word: IfLink(ways_have_word(ways), write_u64::native, p),
+        list8: IfLink(ways_have_buffer(Width::w8, ways), write_list_u8::native, p),
+        list16: IfLink(ways_have_buffer(Width::w16, ways), write_list_u16::native, p),
+        list32: IfLink(ways_have_buffer(Width::w32, ways), write_list_u32::native, p),
+        list64: IfLink(ways_have_buffer(Width::w64, ways), write_list_u64::native, p),
+    }
+
+    struct ParseLinks(ps: List<Ty>, need_err: Bool, p: Program) {
+        arg_get: IfLink(! ps.is_nil(), arg_get::native, p),
+        wrong_arg: IfLink(! ps.is_nil(), write_wrong_arg::native, p),
+        err: IfLink(has_any_buffer(ps) || need_err, write_err::native, p),
+        bit: IfLink(has_bit(ps), parse_bool::native, p),
+        u8: IfLink(has_word(Width::w8, ps), parse_u8::native, p),
+        u16: IfLink(has_word(Width::w16, ps), parse_u16::native, p),
+        u32: IfLink(has_word(Width::w32, ps), parse_u32::native, p),
+        u64: IfLink(has_word(Width::w64, ps), parse_u64::native, p),
+        list8: IfLink(has_buffer(Width::w8, ps), parse_list_u8::native, p),
+        list16: IfLink(has_buffer(Width::w16, ps), parse_list_u16::native, p),
+        list32: IfLink(has_buffer(Width::w32, ps), parse_list_u32::native, p),
+        list64: IfLink(has_buffer(Width::w64, ps), parse_list_u64::native, p),
+    }
+
+    fn GuardLink(
+        { A: Sort },
+        { f: A },
+        { n: NativeCode(A, f) },
+        g: GuardCode(A, f, n),
+        guard_name: Option<ℕ>,
+        p: Program,
+    ) → Sort {
+        match guard_name {
+            None => (vs: Vals(n.routine.params)) → g.asks(vs) = true,
+            Some(gn) => (gn = g.name) × (p(guard_of(g.name, n.routine)) = Some(g.code)) × g.needs(p),
+        }
+    }
+
+    struct RunnerLinks(
+        A: Sort, f: A, n: NativeCode(A, f), g: GuardCode(A, f, n),
+        guard_name: Option<ℕ>, spec: RunnerSpec, p: Program,
+    ) {
+        stack_from: Linked(Native::stack_from::native, p),
+        arg_count: Linked(arg_count::native, p),
+        wrong_count: Linked(write_wrong_count::native, p),
+        parse: ParseLinks(n.routine.params, guard_name.is_some(), p),
+        format: FormatLinks(n.routine.ways, spec.ways, p),
+        target: Linked(n, p),
+        guard: GuardLink(g, guard_name, p),
+        checked: AllChecked(n.how)(g.tested, g.open),
+    }
+
+    // ## Scope context and code combinators
+
+    struct Ctx(ts: Scope) {
+        ws: Place(ts, Ty::buffer(Width::w64)),
+        behind: Place(ts, Ty::buffer(Width::w8)),
+        stack: Place(ts, Ty::buffer(Width::w8)),
+        out: Place(ts, Ty::thing(Lent::output)),
+        errs: Place(ts, Ty::thing(Lent::errors)),
+        from: Place(ts, Ty::word(Width::w64)),
+        cursor: Place(ts, Ty::word(Width::w64)),
+    }
+
+    namespace Ctx {
+        fn push_one({ ts: Scope }, { a: Ty }, self: Ctx(ts)) → Ctx(ts.push(a)) {
+            Ctx::mk(older(self.ws), older(self.behind), older(self.stack), older(self.out), older(self.errs), older(self.from), older(self.cursor))
+        }
+
+        fn push_many({ ts: Scope }, vs: List<Ty>, self: Ctx(ts)) → Ctx(Table::push_all(vs)(ts)) {
+            Ctx::mk(over(vs)(ts, _, self.ws), over(vs)(ts, _, self.behind), over(vs)(ts, _, self.stack), over(vs)(ts, _, self.out), over(vs)(ts, _, self.errs), over(vs)(ts, _, self.from), over(vs)(ts, _, self.cursor))
+        }
+    }
+
+    // Tracks the runtime values of all `Ctx` places inside `e`.
+    struct CtxVal(
+        ts: Scope, ctx: Ctx(ts), e: Env(ts),
+        ws: List<u64>, behind, stack: Text, out, errs: Thing, from, cursor: u64,
+    ) {
+        small: Small(e),
+        v_ws: look(e, ctx.ws) = ws,
+        v_behind: look(e, ctx.behind) = behind,
+        v_stack: look(e, ctx.stack) = stack,
+        v_out: look(e, ctx.out) = out,
+        v_errs: look(e, ctx.errs) = errs,
+        v_from: look(e, ctx.from) = from,
+        v_cursor: look(e, ctx.cursor) = cursor,
+    }
+
+    namespace CtxVal {
+        fn step(
+            { ts: Scope },
+            { a: Ty },
+            { ctx: Ctx(ts) },
+            { e: Env(ts) },
+            { ws: List<u64> },
+            { behind, stack: Text },
+            { out, errs: Thing },
+            { from, cursor: u64 },
+            self: CtxVal(ts, ctx, e, ws, behind, stack, out, errs, from, cursor),
+            v: Val(a),
+            sv: small(a)(v),
+        ) → CtxVal(ts.push(a), ctx.push_one(), push(e, v), ws, behind, stack, out, errs, from, cursor) {
+            CtxVal::mk(small_push(e, v, self.small, sv), look_older(e, v, ctx.ws).trans(self.v_ws), look_older(e, v, ctx.behind).trans(self.v_behind), look_older(e, v, ctx.stack).trans(self.v_stack), look_older(e, v, ctx.out).trans(self.v_out), look_older(e, v, ctx.errs).trans(self.v_errs), look_older(e, v, ctx.from).trans(self.v_from), look_older(e, v, ctx.cursor).trans(self.v_cursor))
+        }
+
+        fn steps(
+            { ts: Scope },
+            vs: List<Ty>,
+            { ctx: Ctx(ts) },
+            { e: Env(ts) },
+            { ws: List<u64> },
+            { behind, stack: Text },
+            { out, errs: Thing },
+            { from, cursor: u64 },
+            self: CtxVal(ts, ctx, e, ws, behind, stack, out, errs, from, cursor),
+            s: Vals(vs),
+            ss: small_all(vs)(s),
+        ) → CtxVal(Table::push_all(vs)(ts), ctx.push_many(vs), push_vals(vs)(ts, e, s), ws, behind, stack, out, errs, from, cursor) {
+            CtxVal::mk(small_push_all(vs)(ts, e, s, self.small, ss), look_over(vs)(ts, _, ctx.ws, e, s).trans(self.v_ws), look_over(vs)(ts, _, ctx.behind, e, s).trans(self.v_behind), look_over(vs)(ts, _, ctx.stack, e, s).trans(self.v_stack), look_over(vs)(ts, _, ctx.out, e, s).trans(self.v_out), look_over(vs)(ts, _, ctx.errs, e, s).trans(self.v_errs), look_over(vs)(ts, _, ctx.from, e, s).trans(self.v_from), look_over(vs)(ts, _, ctx.cursor, e, s).trans(self.v_cursor))
+        }
+    }
+
+    // Reducible transport so `cast_l(P, Refl(), x)` computes definitionally to `x`.
+    fn cast_l<A>({ a, b: A }, P: A → Sort, eq: a = b, pb: P(b)) → P(a) {
+        J(λ (x: A, _: a == x) => P(x) → P(a), λ (p: P(a)) => p, eq)(pb)
+    }
+
+    theorem pair3_eq<A, B, C>(
+        { a1, a2: A }, { b1, b2: B }, { c1, c2: C },
+        ha: a1 = a2,
+        hb: b1 = b2,
+        hc: c1 = c2,
+    ): (a1, (b1, (c1, ()))) = (a2, (b2, (c2, ()))) {
+        pair_is(_, _, _)(ha, pair_is(_, _, _)(hb, pair_is(_, _, _)(hc, Refl())))
+    }
+
+    theorem pair4_eq<A, B, C, D>(
+        { a1, a2: A }, { b1, b2: B }, { c1, c2: C }, { d1, d2: D },
+        ha: a1 = a2,
+        hb: b1 = b2,
+        hc: c1 = c2,
+        hd: d1 = d2,
+    ): (a1, (b1, (c1, (d1, ())))) = (a2, (b2, (c2, (d2, ())))) {
+        pair_is(_, _, _)(ha, pair3_eq(hb, hc, hd))
+    }
+
+    // Call a 1-way routine `f` (`f.ways = [us]`) and bind its result values into scope.
+    fn call1(
+        outs: Ways,
+        ts: Scope,
+        us: List<Ty>,
+        f: Routine,
+        eq_ways: f.ways = [us],
+        xs: Places(ts, f.params),
+        then: Code(outs, Table::push_all(us)(ts)),
+    ) → Code(outs, ts) {
+        let routes: Routes([us, ..outs], f.ways) :=
+            cast_l(λ (ws: Ways) => Routes([us, ..outs], ws), eq_ways, (In::here(outs, us), ()));
+        Code::block(outs, ts, us, Code::call([us, ..outs], ts, f, xs, routes), then)
+    }
+
+    theorem route_eq_subst(outs, ws1, ws2: Ways, q: ws1 = ws2, rs: Routes(outs, ws2), x: Left(ws2)):
+        route(outs, ws1)(cast_l(Routes(outs), q, rs), cast_l(Left, q, x)) = route(outs, ws2)(rs, x)
+    {
+        J(
+            λ (w: Ways, q: ws1 = w) => (rs: Routes(outs, w)) → (x: Left(w)) → route(outs, ws1)(cast_l(Routes(outs), q, rs), cast_l(Left, q, x)) = route(outs, w)(rs, x),
+            λ _ _ => Refl(),
+            q,
+        )(rs, x)
+    }
+
+    theorem goes_call1(
+        p: Program, outs: Ways, ts: Scope, us: List<Ty>, f: Routine, eq_ways: f.ways = [us], xs: Places(ts, f.params),
+        then: Code(outs, Table::push_all(us)(ts)), e: Env(ts), v: Vals(us), r: Left(outs),
+        ret: Returns(p)(f, read(f.params, e)(xs), cast_l(Left, eq_ways, Inl(v))),
+        after: Goes(Returns(p), outs, Table::push_all(us)(ts), then)(push_vals(us)(ts, e, v), r),
+    ): Goes(Returns(p), outs, ts, call1(outs, ts, us, f, eq_ways, xs, then))(e, r) {
+        let x: Left(f.ways) := cast_l(Left, eq_ways, Inl(v));
+        have routed: route([us, ..outs], f.ways)(cast_l(λ (ws: Ways) => Routes([us, ..outs], ws), eq_ways, (In::here(outs, us), ())), x) = Inl(v) :=
+            route_eq_subst([us, ..outs], f.ways, [us], eq_ways, (In::here(outs, us), ()), Inl(v));
+        ⟨Inl(v), (⟨x, (ret, routed)⟩, after)⟩
+    }
+
+    // Call a 2-way routine `f` (`f.ways = [u0, u1]`), handling way 0 in `on0` and way 1 in `on1`.
+    fn call2(
+        outs: Ways,
+        ts: Scope,
+        u0, u1: List<Ty>,
+        f: Routine,
+        eq_ways: f.ways = [u0, u1],
+        xs: Places(ts, f.params),
+        on0: Code(outs, Table::push_all(u0)(ts)),
+        on1: Code([u0, ..outs], Table::push_all(u1)(ts)),
+    ) → Code(outs, ts) {
+        let routes: Routes([u1, u0, ..outs], f.ways) :=
+            cast_l(λ (ws: Ways) => Routes([u1, u0, ..outs], ws), eq_ways, (In::there([u0, ..outs], u0, u1, In::here(outs, u0)), (In::here([u0, ..outs], u1), ())));
+        Code::block(outs, ts, u0, Code::block([u0, ..outs], ts, u1, Code::call([u1, u0, ..outs], ts, f, xs, routes), on1), on0)
+    }
+
+    theorem goes_call2_0(
+        p: Program, outs: Ways, ts: Scope, u0, u1: List<Ty>, f: Routine, eq_ways: f.ways = [u0, u1],
+        xs: Places(ts, f.params), on0: Code(outs, Table::push_all(u0)(ts)),
+        on1: Code([u0, ..outs], Table::push_all(u1)(ts)), e: Env(ts), v0: Vals(u0), r: Left(outs),
+        ret: Returns(p)(f, read(f.params, e)(xs), cast_l(Left, eq_ways, Inl(v0))),
+        after0: Goes(Returns(p), outs, Table::push_all(u0)(ts), on0)(push_vals(u0)(ts, e, v0), r),
+    ): Goes(Returns(p), outs, ts, call2(outs, ts, u0, u1, f, eq_ways, xs, on0, on1))(e, r) {
+        let x: Left(f.ways) := cast_l(Left, eq_ways, Inl(v0));
+        have routed: route([u1, u0, ..outs], f.ways)(cast_l(λ (ws: Ways) => Routes([u1, u0, ..outs], ws), eq_ways, (In::there([u0, ..outs], u0, u1, In::here(outs, u0)), (In::here([u0, ..outs], u1), ()))), x) = Inr(Inl(v0)) :=
+            route_eq_subst([u1, u0, ..outs], f.ways, [u0, u1], eq_ways, (In::there([u0, ..outs], u0, u1, In::here(outs, u0)), (In::here([u0, ..outs], u1), ())), Inl(v0));
+        ⟨Inl(v0), (⟨Inr(Inl(v0)), (⟨x, (ret, routed)⟩, Refl())⟩, after0)⟩
+    }
+
+    theorem goes_call2_1(
+        p: Program, outs: Ways, ts: Scope, u0, u1: List<Ty>, f: Routine, eq_ways: f.ways = [u0, u1],
+        xs: Places(ts, f.params), on0: Code(outs, Table::push_all(u0)(ts)),
+        on1: Code([u0, ..outs], Table::push_all(u1)(ts)), e: Env(ts), v1: Vals(u1), r: Left(outs),
+        ret: Returns(p)(f, read(f.params, e)(xs), cast_l(Left, eq_ways, Inr(Inl(v1)))),
+        after1: Goes(Returns(p), [u0, ..outs], Table::push_all(u1)(ts), on1)(push_vals(u1)(ts, e, v1), Inr(r)),
+    ): Goes(Returns(p), outs, ts, call2(outs, ts, u0, u1, f, eq_ways, xs, on0, on1))(e, r) {
+        let x: Left(f.ways) := cast_l(Left, eq_ways, Inr(Inl(v1)));
+        have routed: route([u1, u0, ..outs], f.ways)(cast_l(λ (ws: Ways) => Routes([u1, u0, ..outs], ws), eq_ways, (In::there([u0, ..outs], u0, u1, In::here(outs, u0)), (In::here([u0, ..outs], u1), ()))), x) = Inl(v1) :=
+            route_eq_subst([u1, u0, ..outs], f.ways, [u0, u1], eq_ways, (In::there([u0, ..outs], u0, u1, In::here(outs, u0)), (In::here([u0, ..outs], u1), ())), Inr(Inl(v1)));
+        ⟨Inr(r), (⟨Inl(v1), (⟨x, (ret, routed)⟩, after1)⟩, Refl())⟩
+    }
+
+    // ## Exit and error helpers
+
+    fn exit_with(
+        outs: Ways,
+        ret: In<List<Ty>>(outs, runner_back),
+        ts: Scope,
+        status: u8,
+        out: Place(ts, Ty::thing(Lent::output)),
+        errs: Place(ts, Ty::thing(Lent::errors)),
+    ) → Code(outs, ts) {
+        Code::set(outs, ts, Op::word(Width::w8, status), (), Code::jump(outs, ts.push(Ty::word(Width::w8)), runner_back, ret, (newest, (older(out), (older(errs), ())))))
+    }
+
+    theorem goes_exit_with(
+        p: Program, outs: Ways, ret: In<List<Ty>>(outs, runner_back), ts: Scope, status: u8,
+        out: Place(ts, Ty::thing(Lent::output)), errs: Place(ts, Ty::thing(Lent::errors)), e: Env(ts), ov, ev: Thing,
+        ho: look(e, out) = ov,
+        he: look(e, errs) = ev,
+    ):
+        Goes(Returns(p), outs, ts, exit_with(outs, ret, ts, status, out, errs))(e, leave(outs, runner_back, ret)((status, (ov, (ev, ())))))
+    {
+        ((), cong_fn(leave(outs, runner_back, ret), pair3_eq(look_newest(e, status), look_older(e, status, out).trans(ho), look_older(e, status, errs).trans(he))))
+    }
+
+    fn exit_err(
+        outs: Ways,
+        ret: In<List<Ty>>(outs, runner_back),
+        ts: Scope,
+        out: Place(ts, Ty::thing(Lent::output)),
+        errs: Place(ts, Ty::thing(Lent::errors)),
+        msg: Text,
+    ) → Code(outs, ts) {
+        Code::set(
+            outs,
+            ts,
+            Op::data(Width::w8, msg),
+            (),
+            call1(
+                outs,
+                ts.push(Ty::buffer(Width::w8)),
+                [Ty::thing(Lent::errors)],
+                write_err::native.routine,
+                Refl(),
+                (older(errs), (newest, ())),
+                exit_with(outs, ret, ts.push(Ty::buffer(Width::w8)).push(Ty::thing(Lent::errors)), 1, older(older(out)), newest),
+            ),
+        )
+    }
+
+    theorem goes_exit_err(
+        p: Program, outs: Ways, ret: In<List<Ty>>(outs, runner_back), ts: Scope,
+        out: Place(ts, Ty::thing(Lent::output)), errs: Place(ts, Ty::thing(Lent::errors)), msg: Text,
+        msg_sm: msg.len() < 2 ^ 64,
+        e: Env(ts), ov, ev: Thing,
+        ho: look(e, out) = ov,
+        he: look(e, errs) = ev,
+        link: Linked(write_err::native, p),
+    ):
+        Goes(Returns(p), outs, ts, exit_err(outs, ret, ts, out, errs, msg))(e, leave(outs, runner_back, ret)((1, (ov, (write_err(Errors::mk(ev), msg).thing, ())))))
+    {
+        let e1 := push(e, msg);
+        let er' := write_err(Errors::mk(ev), msg);
+        have call_ret: Returns(p)(write_err::native.routine, (ev, (msg, ())), Inl((er'.thing, ()))) :=
+            Native::runs(write_err::native, p, link)(Errors::mk(ev), ((), ()), msg, (msg_sm, ()));
+        have eq_args: read(write_err::native.routine.params, e1)((older(errs), (newest, ()))) = (ev, (msg, ())) :=
+            cong_args(λ (a: Thing, b: Text) => (a, (b, ())), look_older(e, msg, errs).trans(he), look_newest(e, msg));
+        have ret1: Returns(p)(write_err::native.routine, read(write_err::native.routine.params, e1)((older(errs), (newest, ()))), Inl((er'.thing, ()))) :=
+            eq_subst_l(λ args => Returns(p)(write_err::native.routine, args, Inl((er'.thing, ()))), eq_args, call_ret);
+        (msg_sm, goes_call1(p, outs, ts.push(Ty::buffer(Width::w8)), [Ty::thing(Lent::errors)], write_err::native.routine, Refl(), (older(errs), (newest, ())), _, e1, (er'.thing, ()), _, ret1, goes_exit_with(p, outs, ret, _, 1, older(older(out)), newest, push(e1, er'.thing), ov, er'.thing, look_older(e1, er'.thing, older(out)).trans(look_older(e, msg, out).trans(ho)), look_newest(e1, er'.thing))))
+    }
+
+    fn exit_wrong_arg(
+        outs: Ways,
+        ret: In<List<Ty>>(outs, runner_back),
+        ts: Scope,
+        out: Place(ts, Ty::thing(Lent::output)),
+        errs: Place(ts, Ty::thing(Lent::errors)),
+        arg: Place(ts, Ty::buffer(Width::w8)),
+        suffix: Text,
+    ) → Code(outs, ts) {
+        Code::set(
+            outs,
+            ts,
+            Op::data(Width::w8, suffix),
+            (),
+            call1(
+                outs,
+                ts.push(Ty::buffer(Width::w8)),
+                [Ty::thing(Lent::errors)],
+                write_wrong_arg::native.routine,
+                Refl(),
+                (older(errs), (older(arg), (newest, ()))),
+                exit_with(outs, ret, ts.push(Ty::buffer(Width::w8)).push(Ty::thing(Lent::errors)), 1, older(older(out)), newest),
+            ),
+        )
+    }
+
+    theorem goes_exit_wrong_arg(
+        p: Program, outs: Ways, ret: In<List<Ty>>(outs, runner_back), ts: Scope,
+        out: Place(ts, Ty::thing(Lent::output)), errs: Place(ts, Ty::thing(Lent::errors)),
+        arg: Place(ts, Ty::buffer(Width::w8)), suffix: Text,
+        suf_sm: suffix.len() < 2 ^ 64,
+        e: Env(ts), ov, ev: Thing, av: Text,
+        sm_e: Small(e),
+        ho: look(e, out) = ov,
+        he: look(e, errs) = ev,
+        ha: look(e, arg) = av,
+        link: Linked(write_wrong_arg::native, p),
+    ):
+        Goes(Returns(p), outs, ts, exit_wrong_arg(outs, ret, ts, out, errs, arg, suffix))(e, leave(outs, runner_back, ret)((1, (ov, (write_wrong_arg(Errors::mk(ev), av, suffix).thing, ())))))
+    {
+        let e1 := push(e, suffix);
+        let er' := write_wrong_arg(Errors::mk(ev), av, suffix);
+        have av_sm: av.len() < 2 ^ 64 := eq_subst_r(λ (t: Text) => t.len() < 2 ^ 64, ha, small_look(e, sm_e, arg));
+        have call_ret: Returns(p)(write_wrong_arg::native.routine, (ev, (av, (suffix, ()))), Inl((er'.thing, ()))) :=
+            Native::runs(write_wrong_arg::native, p, link)(Errors::mk(ev), ((), ()), av, (av_sm, ()), suffix, (suf_sm, ()));
+        have eq_args: read(write_wrong_arg::native.routine.params, e1)((older(errs), (older(arg), (newest, ())))) = (ev, (av, (suffix, ()))) :=
+            pair3_eq(look_older(e, suffix, errs).trans(he), look_older(e, suffix, arg).trans(ha), look_newest(e, suffix));
+        have ret1: Returns(p)(write_wrong_arg::native.routine, read(write_wrong_arg::native.routine.params, e1)((older(errs), (older(arg), (newest, ())))), Inl((er'.thing, ()))) :=
+            eq_subst_l(λ args => Returns(p)(write_wrong_arg::native.routine, args, Inl((er'.thing, ()))), eq_args, call_ret);
+        (suf_sm, goes_call1(p, outs, ts.push(Ty::buffer(Width::w8)), [Ty::thing(Lent::errors)], write_wrong_arg::native.routine, Refl(), (older(errs), (older(arg), (newest, ()))), _, e1, (er'.thing, ()), _, ret1, goes_exit_with(p, outs, ret, _, 1, older(older(out)), newest, push(e1, er'.thing), ov, er'.thing, look_older(e1, er'.thing, older(out)).trans(look_older(e, suffix, out).trans(ho)), look_newest(e1, er'.thing))))
+    }
+
+    // ## Formatting results to `Paged<Output>`
+
+    fn format_val(t: Ty) → Val(t) → Output × Text → Output × Text {
+        match t {
+            bit => λ b op => write_bool(op.fst, op.snd, b),
+            word(w) => λ n op => write_u64(op.fst, op.snd, n.resize(64)),
+            buffer(w) => match w {
+                w8 => λ xs op => write_list_u8(op.fst, op.snd, xs),
+                w16 => λ xs op => write_list_u16(op.fst, op.snd, xs),
+                w32 => λ xs op => write_list_u32(op.fst, op.snd, xs),
+                w64 => λ xs op => write_list_u64(op.fst, op.snd, xs),
+            },
+            _ => λ _ op => op,
+        }
+    }
+
+    fn format_vals(ts: List<Ty>) → Bool → Vals(ts) → Output × Text → Output × Text {
+        match ts {
+            [] => λ _ _ op => op,
+            [t, .._] with (ih) => λ sep vs op => {
+                let op1 := if sep { write_text(op.fst, op.snd, b", ") } else { op };
+                let op2 := format_val(t)(vs.fst, op1);
+                ih(true, vs.snd, op2)
+            },
+        }
+    }
+
+    fn format_way(
+        name: Text,
+        ts: List<Ty>,
+        vs: Vals(ts),
+        out: Output,
+        page: Text,
+        errs: Errors,
+    ) → u8 × Output × Errors {
+        let op: Output × Text := match name {
+            [] => match ts {
+                [_] => format_vals(ts)(false, vs, (out, page)),
+                _ => {
+                    let op1 := write_text(out, page, b"(");
+                    let op2 := format_vals(ts)(false, vs, op1);
+                    write_text(op2.fst, op2.snd, b")")
+                },
+            },
+            [_, .._] => match ts {
+                [] => write_text(out, page, name),
+                [_, .._] => {
+                    let op1 := write_text(out, page, name);
+                    let op2 := write_text(op1.fst, op1.snd, b"(");
+                    let op3 := format_vals(ts)(false, vs, op2);
+                    write_text(op3.fst, op3.snd, b")")
+                },
+            },
+        };
+        finish_out(op.fst, op.snd, errs)
+    }
+
+    fn format_left(ws: List<WaySpec>, ways: Ways) → Left(ways) → Output → Text → Errors → u8 × Output × Errors {
+        match ways generalizing (ws) {
+            [] => λ x _ _ _ => false_elim(x),
+            [ts, .._] with (ih) => λ x out page errs => match x {
+                Inl(vs) => match ws {
+                    [] => format_way(b"", ts, vs, out, page, errs),
+                    [w, .._] => format_way(w.name, ts, vs, out, page, errs),
+                },
+                Inr(y) => match ws {
+                    [] => ih([], y, out, page, errs),
+                    [_, ..ws_rest] => ih(ws_rest, y, out, page, errs),
+                },
+            },
+        }
+    }
+
+    fn out_pair → List<Ty> { [Ty::thing(Lent::output), Ty::buffer(Width::w8)] }
+
+    fn emit_write_text(
+        outs: Ways,
+        ts: Scope,
+        out: Place(ts, Ty::thing(Lent::output)),
+        page: Place(ts, Ty::buffer(Width::w8)),
+        t: Text,
+        cont: (ts': Scope) → Place(ts', Ty::thing(Lent::output)) → Place(ts', Ty::buffer(Width::w8)) → ((u: Ty) → Place(ts, u) → Place(ts', u)) → Code(outs, ts'),
+    ) → Code(outs, ts) {
+        let ts1 := ts.push(Ty::buffer(Width::w8));
+        let ts2 := Table::push_all(out_pair)(ts1);
+        Code::set(
+            outs,
+            ts,
+            Op::data(Width::w8, t),
+            (),
+            call1(
+                outs,
+                ts1,
+                out_pair,
+                write_text::native.routine,
+                Refl(),
+                (older(out), (older(page), (newest, ()))),
+                cont(ts2, older(newest), newest, λ _ x => over(out_pair)(ts1, _, older(x))),
+            ),
+        )
+    }
+
+    theorem goes_write_text(
+        p: Program, outs: Ways, ts: Scope, out: Place(ts, Ty::thing(Lent::output)),
+        page: Place(ts, Ty::buffer(Width::w8)), t: Text,
+        t_sm: t.len() < 2 ^ 64,
+        cont: (ts': Scope) → Place(ts', Ty::thing(Lent::output)) → Place(ts', Ty::buffer(Width::w8)) → ((u: Ty) → Place(ts, u) → Place(ts', u)) → Code(outs, ts'),
+        e: Env(ts), ov: Thing, pv: Text, r: Left(outs),
+        sm_e: Small(e),
+        ho: look(e, out) = ov,
+        hp: look(e, page) = pv,
+        link: Linked(write_text::native, p),
+        next: {
+            let ts1 := ts.push(Ty::buffer(Width::w8));
+            let ts2 := Table::push_all(out_pair)(ts1);
+            let res := write_text(Output::mk(ov), pv, t);
+            let e2 := push_vals(out_pair)(ts1, push(e, t), (res.fst.thing, (res.snd, ())));
+            let lift := λ (u: Ty) (x: Place(ts, u)) => over(out_pair)(ts1, u, older(x));
+            Small(e2)
+                → look(e2, older(newest)) = res.fst.thing
+                → look(e2, newest) = res.snd
+                → ((u: Ty) → (x: Place(ts, u)) → look(e2, lift(u, x)) = look(e, x))
+                → Goes(Returns(p), outs, ts2, cont(ts2, older(newest), newest, lift))(e2, r)
+        },
+    ): Goes(Returns(p), outs, ts, emit_write_text(outs, ts, out, page, t, cont))(e, r) {
+        let ts1 := ts.push(Ty::buffer(Width::w8));
+        let e1 := push(e, t);
+        let res := write_text(Output::mk(ov), pv, t);
+        let res_vals: Vals(out_pair) := (res.fst.thing, (res.snd, ()));
+        have pv_sm: pv.len() < 2 ^ 64 := eq_subst_r(λ (s: Text) => s.len() < 2 ^ 64, hp, small_look(e, sm_e, page));
+        have call_ret: Returns(p)(write_text::native.routine, (ov, (pv, (t, ()))), Inl(res_vals)) :=
+            Native::runs(write_text::native, p, link)(Output::mk(ov), ((), ()), pv, (pv_sm, ()), t, (t_sm, ()));
+        have eq_args: read(write_text::native.routine.params, e1)((older(out), (older(page), (newest, ())))) = (ov, (pv, (t, ()))) :=
+            pair3_eq(look_older(e, t, out).trans(ho), look_older(e, t, page).trans(hp), look_newest(e, t));
+        have ret1: Returns(p)(write_text::native.routine, read(write_text::native.routine.params, e1)((older(out), (older(page), (newest, ())))), Inl(res_vals)) :=
+            eq_subst_l(λ args => Returns(p)(write_text::native.routine, args, Inl(res_vals)), eq_args, call_ret);
+        have sm_res: small_all(out_pair)(res_vals) :=
+            small_returns(p)(write_text::native.routine, (ov, (pv, (t, ()))), Inl(res_vals), ((), (pv_sm, (t_sm, ()))), call_ret);
+        have sm_e2: Small(push_vals(out_pair)(ts1, e1, res_vals)) :=
+            small_push_all(out_pair)(ts1, e1, res_vals, small_push(e, t, sm_e, t_sm), sm_res);
+        have h_out: look(push_vals(out_pair)(ts1, e1, res_vals), older(newest)) = res.fst.thing :=
+            look_older(push(e1, res.fst.thing), res.snd, newest).trans(look_newest(e1, res.fst.thing));
+        have h_page: look(push_vals(out_pair)(ts1, e1, res_vals), newest) = res.snd :=
+            look_newest(push(e1, res.fst.thing), res.snd);
+        have h_lift: (u: Ty) → (x: Place(ts, u)) → look(push_vals(out_pair)(ts1, e1, res_vals), over(out_pair)(ts1, u, older(x))) = look(e, x) :=
+            λ u x => look_over(out_pair)(ts1, u, older(x), e1, res_vals).trans(look_older(e, t, x));
+        (t_sm, goes_call1(p, outs, ts1, out_pair, write_text::native.routine, Refl(), (older(out), (older(page), (newest, ()))), _, e1, res_vals, r, ret1, next(sm_e2, h_out, h_page, h_lift)))
+    }
+
+    fn write_list_routine(w: Width) → Routine {
+        match w {
+            w8 => write_list_u8::native.routine,
+            w16 => write_list_u16::native.routine,
+            w32 => write_list_u32::native.routine,
+            w64 => write_list_u64::native.routine,
+        }
+    }
+
+    fn write_list_ways(w: Width) → write_list_routine(w).ways = [out_pair] {
+        match w {
+            w8 => Refl(),
+            w16 => Refl(),
+            w32 => Refl(),
+            w64 => Refl(),
+        }
+    }
+
+    fn write_list_params(
+        w: Width,
+    ) → write_list_routine(w).params = [Ty::thing(Lent::output), Ty::buffer(Width::w8), Ty::buffer(w)] {
+        match w {
+            w8 => Refl(),
+            w16 => Refl(),
+            w32 => Refl(),
+            w64 => Refl(),
+        }
+    }
+
+    fn emit_format_val(
+        outs: Ways,
+        ts: Scope,
+        out: Place(ts, Ty::thing(Lent::output)),
+        page: Place(ts, Ty::buffer(Width::w8)),
+        t: Ty,
+        x: Place(ts, t),
+        cont: (ts': Scope) → Place(ts', Ty::thing(Lent::output)) → Place(ts', Ty::buffer(Width::w8)) → ((u: Ty) → Place(ts, u) → Place(ts', u)) → Code(outs, ts'),
+    ) → Code(outs, ts) {
+        match t generalizing (x) {
+            bit => {
+                let ts' := Table::push_all(out_pair)(ts);
+                call1(outs, ts, out_pair, write_bool::native.routine, Refl(), (out, (page, (x, ()))), cont(ts', older(newest), newest, λ _ p => over(out_pair)(ts, _, p)))
+            },
+            word(w) => {
+                let ts1 := ts.push(Ty::word(Width::w64));
+                let ts2 := Table::push_all(out_pair)(ts1);
+                Code::set(
+                    outs,
+                    ts,
+                    Op::resize(w, Width::w64),
+                    (x, ()),
+                    call1(outs, ts1, out_pair, write_u64::native.routine, Refl(), (older(out), (older(page), (newest, ()))), cont(ts2, older(newest), newest, λ _ p => over(out_pair)(ts1, _, older(p)))),
+                )
+            },
+            buffer(w) => {
+                let ts' := Table::push_all(out_pair)(ts);
+                let args: Places(ts, write_list_routine(w).params) :=
+                    cast_l(Places(ts), write_list_params(w), (out, (page, (x, ()))));
+                call1(outs, ts, out_pair, write_list_routine(w), write_list_ways(w), args, cont(ts', older(newest), newest, λ _ p => over(out_pair)(ts, _, p)))
+            },
+            _ => cont(ts, out, page, λ _ p => p),
+        }
+    }
+
+    // Helper for `goes_format_val` in the `buffer(w)` branch across all four widths.
+    theorem goes_write_list_w(
+        p: Program, outs: Ways, ts: Scope, w: Width, out: Place(ts, Ty::thing(Lent::output)),
+        page: Place(ts, Ty::buffer(Width::w8)), x: Place(ts, Ty::buffer(w)),
+        cont: (ts': Scope) → Place(ts', Ty::thing(Lent::output)) → Place(ts', Ty::buffer(Width::w8)) → ((u: Ty) → Place(ts, u) → Place(ts', u)) → Code(outs, ts'),
+        e: Env(ts), ov: Thing, pv: Text, xv: Val(Ty::buffer(w)), r: Left(outs),
+        sm_e: Small(e),
+        ho: look(e, out) = ov,
+        hp: look(e, page) = pv,
+        hx: look(e, x) = xv,
+        l8: IfLink(width_eq(Width::w8, w), write_list_u8::native, p),
+        l16: IfLink(width_eq(Width::w16, w), write_list_u16::native, p),
+        l32: IfLink(width_eq(Width::w32, w), write_list_u32::native, p),
+        l64: IfLink(width_eq(Width::w64, w), write_list_u64::native, p),
+        next: (ts': Scope) → (out': Place(ts', Ty::thing(Lent::output))) → (page': Place(ts', Ty::buffer(Width::w8))) → (lift: (u: Ty) → Place(ts, u) → Place(ts', u)) → (e': Env(ts')) → Small(e') → look(e', out') = format_val(Ty::buffer(w))(xv, (Output::mk(ov), pv)).fst.thing → look(e', page') = format_val(Ty::buffer(w))(xv, (Output::mk(ov), pv)).snd → ((u: Ty) → (y: Place(ts, u)) → look(e', lift(u, y)) = look(e, y)) → Goes(Returns(p), outs, ts', cont(ts', out', page', lift))(e', r),
+    ): Goes(Returns(p), outs, ts, emit_format_val(outs, ts, out, page, Ty::buffer(w), x, cont))(e, r) {
+        have pv_sm: pv.len() < 2 ^ 64 := eq_subst_r(λ (s: Text) => s.len() < 2 ^ 64, hp, small_look(e, sm_e, page));
+        have xv_sm: xv.len() < 2 ^ 64 :=
+            eq_subst_r(λ (s: List<BitVec(bits(w))>) => s.len() < 2 ^ 64, hx, small_look(e, sm_e, x));
+        let ts' := Table::push_all(out_pair)(ts);
+        let lift := λ (u: Ty) (y: Place(ts, u)) => over(out_pair)(ts, u, y);
+        match w generalizing (x, xv, hx, xv_sm, l8, l16, l32, l64, next) {
+            w8 => {
+                let res := write_list_u8(Output::mk(ov), pv, xv);
+                let rv: Vals(out_pair) := (res.fst.thing, (res.snd, ()));
+                have cr :=
+                    Native::runs(write_list_u8::native, p, l8)(Output::mk(ov), ((), ()), pv, (pv_sm, ()), xv, (xv_sm, ()));
+                have ea: read(write_list_u8::native.routine.params, e)((out, (page, (x, ())))) = (ov, (pv, (xv, ()))) :=
+                    pair3_eq(ho, hp, hx);
+                have r1 := eq_subst_l(λ args => Returns(p)(write_list_u8::native.routine, args, Inl(rv)), ea, cr);
+                have sm_rv :=
+                    small_returns(p)(write_list_u8::native.routine, _, Inl(rv), ((), (pv_sm, (xv_sm, ()))), cr);
+                let e' := push_vals(out_pair)(ts, e, rv);
+                goes_call1(p, outs, ts, out_pair, write_list_u8::native.routine, Refl(), (out, (page, (x, ()))), _, e, rv, r, r1, next(ts', older(newest), newest, lift, e', small_push_all(out_pair)(ts, e, rv, sm_e, sm_rv), look_older(push(e, res.fst.thing), res.snd, newest).trans(look_newest(e, res.fst.thing)), look_newest(push(e, res.fst.thing), res.snd), λ u y => look_over(out_pair)(ts, u, y, e, rv)))
+            },
+            w16 => {
+                let res := write_list_u16(Output::mk(ov), pv, xv);
+                let rv: Vals(out_pair) := (res.fst.thing, (res.snd, ()));
+                have cr :=
+                    Native::runs(write_list_u16::native, p, l16)(Output::mk(ov), ((), ()), pv, (pv_sm, ()), xv, (xv_sm, ()));
+                have ea: read(write_list_u16::native.routine.params, e)((out, (page, (x, ())))) = (ov, (pv, (xv, ()))) :=
+                    pair3_eq(ho, hp, hx);
+                have r1 := eq_subst_l(λ args => Returns(p)(write_list_u16::native.routine, args, Inl(rv)), ea, cr);
+                have sm_rv :=
+                    small_returns(p)(write_list_u16::native.routine, _, Inl(rv), ((), (pv_sm, (xv_sm, ()))), cr);
+                let e' := push_vals(out_pair)(ts, e, rv);
+                goes_call1(p, outs, ts, out_pair, write_list_u16::native.routine, Refl(), (out, (page, (x, ()))), _, e, rv, r, r1, next(ts', older(newest), newest, lift, e', small_push_all(out_pair)(ts, e, rv, sm_e, sm_rv), look_older(push(e, res.fst.thing), res.snd, newest).trans(look_newest(e, res.fst.thing)), look_newest(push(e, res.fst.thing), res.snd), λ u y => look_over(out_pair)(ts, u, y, e, rv)))
+            },
+            w32 => {
+                let res := write_list_u32(Output::mk(ov), pv, xv);
+                let rv: Vals(out_pair) := (res.fst.thing, (res.snd, ()));
+                have cr :=
+                    Native::runs(write_list_u32::native, p, l32)(Output::mk(ov), ((), ()), pv, (pv_sm, ()), xv, (xv_sm, ()));
+                have ea: read(write_list_u32::native.routine.params, e)((out, (page, (x, ())))) = (ov, (pv, (xv, ()))) :=
+                    pair3_eq(ho, hp, hx);
+                have r1 := eq_subst_l(λ args => Returns(p)(write_list_u32::native.routine, args, Inl(rv)), ea, cr);
+                have sm_rv :=
+                    small_returns(p)(write_list_u32::native.routine, _, Inl(rv), ((), (pv_sm, (xv_sm, ()))), cr);
+                let e' := push_vals(out_pair)(ts, e, rv);
+                goes_call1(p, outs, ts, out_pair, write_list_u32::native.routine, Refl(), (out, (page, (x, ()))), _, e, rv, r, r1, next(ts', older(newest), newest, lift, e', small_push_all(out_pair)(ts, e, rv, sm_e, sm_rv), look_older(push(e, res.fst.thing), res.snd, newest).trans(look_newest(e, res.fst.thing)), look_newest(push(e, res.fst.thing), res.snd), λ u y => look_over(out_pair)(ts, u, y, e, rv)))
+            },
+            w64 => {
+                let res := write_list_u64(Output::mk(ov), pv, xv);
+                let rv: Vals(out_pair) := (res.fst.thing, (res.snd, ()));
+                have cr :=
+                    Native::runs(write_list_u64::native, p, l64)(Output::mk(ov), ((), ()), pv, (pv_sm, ()), xv, (xv_sm, ()));
+                have ea: read(write_list_u64::native.routine.params, e)((out, (page, (x, ())))) = (ov, (pv, (xv, ()))) :=
+                    pair3_eq(ho, hp, hx);
+                have r1 := eq_subst_l(λ args => Returns(p)(write_list_u64::native.routine, args, Inl(rv)), ea, cr);
+                have sm_rv :=
+                    small_returns(p)(write_list_u64::native.routine, _, Inl(rv), ((), (pv_sm, (xv_sm, ()))), cr);
+                let e' := push_vals(out_pair)(ts, e, rv);
+                goes_call1(p, outs, ts, out_pair, write_list_u64::native.routine, Refl(), (out, (page, (x, ()))), _, e, rv, r, r1, next(ts', older(newest), newest, lift, e', small_push_all(out_pair)(ts, e, rv, sm_e, sm_rv), look_older(push(e, res.fst.thing), res.snd, newest).trans(look_newest(e, res.fst.thing)), look_newest(push(e, res.fst.thing), res.snd), λ u y => look_over(out_pair)(ts, u, y, e, rv)))
+            },
+        }
+    }
+
+    theorem goes_format_val(
+        p: Program, outs: Ways, ts: Scope, out: Place(ts, Ty::thing(Lent::output)),
+        page: Place(ts, Ty::buffer(Width::w8)), t: Ty, x: Place(ts, t),
+        cont: (ts': Scope) → Place(ts', Ty::thing(Lent::output)) → Place(ts', Ty::buffer(Width::w8)) → ((u: Ty) → Place(ts, u) → Place(ts', u)) → Code(outs, ts'),
+        e: Env(ts), ov: Thing, pv: Text, xv: Val(t), r: Left(outs),
+        sm_e: Small(e),
+        ho: look(e, out) = ov,
+        hp: look(e, page) = pv,
+        hx: look(e, x) = xv,
+        lbit: IfLink(has_bit([t]), write_bool::native, p),
+        lword: IfLink(has_any_word([t]), write_u64::native, p),
+        l8: IfLink(has_buffer(Width::w8, [t]), write_list_u8::native, p),
+        l16: IfLink(has_buffer(Width::w16, [t]), write_list_u16::native, p),
+        l32: IfLink(has_buffer(Width::w32, [t]), write_list_u32::native, p),
+        l64: IfLink(has_buffer(Width::w64, [t]), write_list_u64::native, p),
+        next: (ts': Scope) → (out': Place(ts', Ty::thing(Lent::output))) → (page': Place(ts', Ty::buffer(Width::w8))) → (lift: (u: Ty) → Place(ts, u) → Place(ts', u)) → (e': Env(ts')) → Small(e') → look(e', out') = format_val(t)(xv, (Output::mk(ov), pv)).fst.thing → look(e', page') = format_val(t)(xv, (Output::mk(ov), pv)).snd → ((u: Ty) → (y: Place(ts, u)) → look(e', lift(u, y)) = look(e, y)) → Goes(Returns(p), outs, ts', cont(ts', out', page', lift))(e', r),
+    ): Goes(Returns(p), outs, ts, emit_format_val(outs, ts, out, page, t, x, cont))(e, r) {
+        have pv_sm: pv.len() < 2 ^ 64 := eq_subst_r(λ (s: Text) => s.len() < 2 ^ 64, hp, small_look(e, sm_e, page));
+        match t generalizing (x, xv, hx, lbit, lword, l8, l16, l32, l64, next) {
+            bit => {
+                let res := write_bool(Output::mk(ov), pv, xv);
+                let rv: Vals(out_pair) := (res.fst.thing, (res.snd, ()));
+                have cr :=
+                    Native::runs(write_bool::native, p, lbit)(Output::mk(ov), ((), ()), pv, (pv_sm, ()), xv, ((), ()));
+                have ea: read(write_bool::native.routine.params, e)((out, (page, (x, ())))) = (ov, (pv, (xv, ()))) :=
+                    pair3_eq(ho, hp, hx);
+                have r1 := eq_subst_l(λ args => Returns(p)(write_bool::native.routine, args, Inl(rv)), ea, cr);
+                have sm_rv := small_returns(p)(write_bool::native.routine, _, Inl(rv), ((), (pv_sm, ((), ()))), cr);
+                let ts' := Table::push_all(out_pair)(ts);
+                let e' := push_vals(out_pair)(ts, e, rv);
+                goes_call1(p, outs, ts, out_pair, write_bool::native.routine, Refl(), (out, (page, (x, ()))), _, e, rv, r, r1, next(ts', older(newest), newest, λ u y => over(out_pair)(ts, u, y), e', small_push_all(out_pair)(ts, e, rv, sm_e, sm_rv), look_older(push(e, res.fst.thing), res.snd, newest).trans(look_newest(e, res.fst.thing)), look_newest(push(e, res.fst.thing), res.snd), λ u y => look_over(out_pair)(ts, u, y, e, rv)))
+            },
+            word(w) => {
+                let ts1 := ts.push(Ty::word(Width::w64));
+                let widened: u64 := look(e, x).resize(64);
+                let e1 := push(e, widened);
+                let res := write_u64(Output::mk(ov), pv, xv.resize(64));
+                let rv: Vals(out_pair) := (res.fst.thing, (res.snd, ()));
+                have eq_w: widened = xv.resize(64) := cong_fn(λ (a: BitVec(bits(w))) => a.resize(64), hx);
+                have cr :=
+                    Native::runs(write_u64::native, p, lword)(Output::mk(ov), ((), ()), pv, (pv_sm, ()), xv.resize(64), ((), ()));
+                have ea: read(write_u64::native.routine.params, e1)((older(out), (older(page), (newest, ())))) = (ov, (pv, (xv.resize(64), ()))) :=
+                    pair3_eq(look_older(e, widened, out).trans(ho), look_older(e, widened, page).trans(hp), look_newest(e, widened).trans(eq_w));
+                have r1 := eq_subst_l(λ args => Returns(p)(write_u64::native.routine, args, Inl(rv)), ea, cr);
+                have sm_rv := small_returns(p)(write_u64::native.routine, _, Inl(rv), ((), (pv_sm, ((), ()))), cr);
+                let ts2 := Table::push_all(out_pair)(ts1);
+                let e2 := push_vals(out_pair)(ts1, e1, rv);
+                ((), goes_call1(p, outs, ts1, out_pair, write_u64::native.routine, Refl(), (older(out), (older(page), (newest, ()))), _, e1, rv, r, r1, next(ts2, older(newest), newest, λ u y => over(out_pair)(ts1, u, older(y)), e2, small_push_all(out_pair)(ts1, e1, rv, small_push(e, widened, sm_e, ()), sm_rv), look_older(push(e1, res.fst.thing), res.snd, newest).trans(look_newest(e1, res.fst.thing)), look_newest(push(e1, res.fst.thing), res.snd), λ u y => look_over(out_pair)(ts1, u, older(y), e1, rv).trans(look_older(e, widened, y)))))
+            },
+            buffer(w) => {
+                have or_f: (b: Bool) → (b || false) = b := λ b => match b {
+                    true => Refl(),
+                    false => Refl(),
+                };
+                goes_write_list_w(
+                    p,
+                    outs,
+                    ts,
+                    w,
+                    out,
+                    page,
+                    x,
+                    cont,
+                    e,
+                    ov,
+                    pv,
+                    xv,
+                    r,
+                    sm_e,
+                    ho,
+                    hp,
+                    hx,
+                    eq_subst_r(λ b => IfLink(b, write_list_u8::native, p), or_f(width_eq(Width::w8, w)), l8),
+                    eq_subst_r(λ b => IfLink(b, write_list_u16::native, p), or_f(width_eq(Width::w16, w)), l16),
+                    eq_subst_r(λ b => IfLink(b, write_list_u32::native, p), or_f(width_eq(Width::w32, w)), l32),
+                    eq_subst_r(λ b => IfLink(b, write_list_u64::native, p), or_f(width_eq(Width::w64, w)), l64),
+                    next,
+                )
+            },
+            _ => next(ts, out, page, λ _ y => y, e, sm_e, ho, hp, λ _ _ => Refl()),
+        }
+    }
+
+    fn emit_format_vals(
+        outs: Ways,
+        us: List<Ty>,
+    ) → (ts: Scope) → Place(ts, Ty::thing(Lent::output)) → Place(ts, Ty::buffer(Width::w8)) → Bool → Places(ts, us) → ((ts': Scope) → Place(ts', Ty::thing(Lent::output)) → Place(ts', Ty::buffer(Width::w8)) → ((u: Ty) → Place(ts, u) → Place(ts', u)) → Code(outs, ts')) → Code(outs, ts) {
+        match us {
+            [] => λ ts out page _ _ cont => cont(ts, out, page, λ _ p => p),
+            [t, ..rest] with (ih) => λ ts out page sep xs cont => {
+                let after_sep := λ (ts1: Scope) (out1: Place(ts1, Ty::thing(Lent::output))) (page1: Place(ts1, Ty::buffer(Width::w8))) (lift1: (u: Ty) → Place(ts, u) → Place(ts1, u)) =>
+                    emit_format_val(
+                        outs,
+                        ts1,
+                        out1,
+                        page1,
+                        t,
+                        lift1(t, xs.fst),
+                        λ ts2 out2 page2 lift2 =>
+                            ih(
+                                ts2,
+                                out2,
+                                page2,
+                                true,
+                                HList::map(λ u p => lift2(u, lift1(u, p)), ts = rest)(xs.snd),
+                                λ ts3 out3 page3 lift3 => cont(ts3, out3, page3, λ u p => lift3(u, lift2(u, lift1(u, p)))),
+                            ),
+                    );
+                if sep {
+                    emit_write_text(outs, ts, out, page, b", ", after_sep)
+                } else {
+                    after_sep(ts, out, page, λ _ p => p)
+                }
+            },
+        }
+    }
+
+    theorem read_map_lift(
+        { ts, ts': Scope }, lift: (u: Ty) → Place(ts, u) → Place(ts', u), e: Env(ts), e': Env(ts'),
+        same: (u: Ty) → (x: Place(ts, u)) → look(e', lift(u, x)) = look(e, x),
+        us: List<Ty>,
+    ): (xs: Places(ts, us)) → read(us, e')(HList::map(lift, ts = us)(xs)) = read(us, e)(xs) {
+        HList::map_comp_ext(lift, λ _ x => look(e', x), λ _ x => look(e, x), same)
+    }
+
+    theorem goes_format_vals(p: Program, outs: Ways, us: List<Ty>):
+        (ts: Scope)
+        → (out: Place(ts, Ty::thing(Lent::output)))
+        → (page: Place(ts, Ty::buffer(Width::w8)))
+        → (sep: Bool)
+        → (xs: Places(ts, us))
+        → (cont: (ts': Scope) → Place(ts', Ty::thing(Lent::output)) → Place(ts', Ty::buffer(Width::w8)) → ((u: Ty) → Place(ts, u) → Place(ts', u)) → Code(outs, ts'))
+        → (e: Env(ts)) → (ov: Thing) → (pv: Text) → (vs: Vals(us)) → (r: Left(outs))
+        → Small(e)
+            → look(e, out) = ov
+            → look(e, page) = pv
+            → read(us, e)(xs) = vs
+            → IfLink(
+                match us {
+                    [] => false,
+                    [_, ..rest] => sep || ! rest.is_nil(),
+                },
+                write_text::native,
+                p,
+            )
+            → IfLink(has_bit(us), write_bool::native, p)
+            → IfLink(has_any_word(us), write_u64::native, p)
+            → IfLink(has_buffer(Width::w8, us), write_list_u8::native, p)
+            → IfLink(has_buffer(Width::w16, us), write_list_u16::native, p)
+            → IfLink(has_buffer(Width::w32, us), write_list_u32::native, p)
+            → IfLink(has_buffer(Width::w64, us), write_list_u64::native, p)
+            → ((ts': Scope) → (out': Place(ts', Ty::thing(Lent::output))) → (page': Place(ts', Ty::buffer(Width::w8))) → (lift: (u: Ty) → Place(ts, u) → Place(ts', u)) → (e': Env(ts')) → Small(e') → look(e', out') = format_vals(us)(sep, vs, (Output::mk(ov), pv)).fst.thing → look(e', page') = format_vals(us)(sep, vs, (Output::mk(ov), pv)).snd → ((u: Ty) → (y: Place(ts, u)) → look(e', lift(u, y)) = look(e, y)) → Goes(Returns(p), outs, ts', cont(ts', out', page', lift))(e', r))
+            → Goes(Returns(p), outs, ts, emit_format_vals(outs, us)(ts, out, page, sep, xs, cont))(e, r)
+    {
+        match us {
+            [] => λ ts out page _ _ cont e ov pv _ _ sm_e ho hp _ _ _ _ _ _ _ _ next =>
+                next(ts, out, page, λ _ y => y, e, sm_e, ho, hp, λ _ _ => Refl()),
+            [t, ..rest] with (ih) => λ ts out page sep xs cont e ov pv vs r sm_e ho hp hxs ltext lbit lword l8 l16 l32 l64 next => {
+                have h_fst: look(e, xs.fst) = vs.fst := cong_fn(λ (pr: Val(t) × Vals(rest)) => pr.fst, hxs);
+                have h_snd: read(rest, e)(xs.snd) = vs.snd := cong_fn(λ (pr: Val(t) × Vals(rest)) => pr.snd, hxs);
+                have lbit_t: IfLink(has_bit([t]), write_bool::native, p) := match t generalizing (lbit) {
+                    bit => lbit,
+                    _ => (),
+                };
+                have lbit_r: IfLink(has_bit(rest), write_bool::native, p) := match t generalizing (lbit) {
+                    bit => match has_bit(rest) {
+                        true => lbit,
+                        false => (),
+                    },
+                    _ => lbit,
+                };
+                have lword_t: IfLink(has_any_word([t]), write_u64::native, p) := match t generalizing (lword) {
+                    word(_) => lword,
+                    _ => (),
+                };
+                have lword_r: IfLink(has_any_word(rest), write_u64::native, p) := match t generalizing (lword) {
+                    word(_) => match has_any_word(rest) {
+                        true => lword,
+                        false => (),
+                    },
+                    _ => lword,
+                };
+                have or_f: (b: Bool) → (b || false) = b := λ b => match b {
+                    true => Refl(),
+                    false => Refl(),
+                };
+                have lbuf_split: (w: Width) → (f: Output → Text → List<BitVec(bits(w))> → Output × Text) → (n: NativeCode(Output → Text → List<BitVec(bits(w))> → Output × Text, f)) → IfLink(has_buffer(w, [t, ..rest]), n, p) → IfLink(has_buffer(w, [t]), n, p) × IfLink(has_buffer(w, rest), n, p) :=
+                    λ w _ n lb => match t generalizing (lb) {
+                        buffer(v) =>
+                            (eq_subst_l(λ b => IfLink(b, n, p), or_f(width_eq(w, v)), if_link_or_l(width_eq(w, v), has_buffer(w, rest), n, p, lb)), if_link_or_r(width_eq(w, v), has_buffer(w, rest), n, p, lb)),
+                        _ => ((), lb),
+                    };
+                let (l8_t, l8_r) := lbuf_split(Width::w8, write_list_u8, write_list_u8::native, l8);
+                let (l16_t, l16_r) := lbuf_split(Width::w16, write_list_u16, write_list_u16::native, l16);
+                let (l32_t, l32_r) := lbuf_split(Width::w32, write_list_u32, write_list_u32::native, l32);
+                let (l64_t, l64_r) := lbuf_split(Width::w64, write_list_u64, write_list_u64::native, l64);
+                match sep generalizing (ltext, next) {
+                    true => {
+                        have ltext_r: IfLink(
+                            match rest {
+                                [] => false,
+                                [_, ..r2] => true || ! r2.is_nil(),
+                            },
+                            write_text::native,
+                            p,
+                        ) := match rest {
+                            [] => (),
+                            [_, .._] => ltext,
+                        };
+                        let op1 := write_text(Output::mk(ov), pv, b", ");
+                        let ts_c := ts.push(Ty::buffer(Width::w8));
+                        let ts1 := Table::push_all(out_pair)(ts_c);
+                        let lift1 := λ (u: Ty) (y: Place(ts, u)) => over(out_pair)(ts_c, u, older(y));
+                        let e1 := push_vals(out_pair)(ts_c, push(e, b", "), (op1.fst.thing, (op1.snd, ())));
+                        goes_write_text(
+                            p,
+                            outs,
+                            ts,
+                            out,
+                            page,
+                            b", ",
+                            comma_small,
+                            _,
+                            e,
+                            ov,
+                            pv,
+                            r,
+                            sm_e,
+                            ho,
+                            hp,
+                            ltext,
+                            λ sm1 ho1 hp1 hl1 =>
+                                goes_format_val(
+                                    p,
+                                    outs,
+                                    ts1,
+                                    older(newest),
+                                    newest,
+                                    t,
+                                    lift1(t, xs.fst),
+                                    _,
+                                    e1,
+                                    op1.fst.thing,
+                                    op1.snd,
+                                    vs.fst,
+                                    r,
+                                    sm1,
+                                    ho1,
+                                    hp1,
+                                    hl1(t, xs.fst).trans(h_fst),
+                                    lbit_t,
+                                    lword_t,
+                                    l8_t,
+                                    l16_t,
+                                    l32_t,
+                                    l64_t,
+                                    λ ts2 out2 page2 lift2 e2 sm2 ho2 hp2 hl2 =>
+                                        ih(
+                                            ts2,
+                                            out2,
+                                            page2,
+                                            true,
+                                            HList::map(λ u y => lift2(u, lift1(u, y)), ts = rest)(xs.snd),
+                                            _,
+                                            e2,
+                                            format_val(t)(vs.fst, op1).fst.thing,
+                                            format_val(t)(vs.fst, op1).snd,
+                                            vs.snd,
+                                            r,
+                                            sm2,
+                                            ho2,
+                                            hp2,
+                                            read_map_lift(λ u y => lift2(u, lift1(u, y)), e, e2, λ u y => hl2(u, lift1(u, y)).trans(hl1(u, y)), rest)(xs.snd).trans(h_snd),
+                                            ltext_r,
+                                            lbit_r,
+                                            lword_r,
+                                            l8_r,
+                                            l16_r,
+                                            l32_r,
+                                            l64_r,
+                                            λ ts3 out3 page3 lift3 e3 sm3 ho3 hp3 hl3 =>
+                                                next(ts3, out3, page3, λ u y => lift3(u, lift2(u, lift1(u, y))), e3, sm3, ho3, hp3, λ u y => hl3(u, lift2(u, lift1(u, y))).trans(hl2(u, lift1(u, y)).trans(hl1(u, y)))),
+                                        ),
+                                ),
+                        )
+                    },
+                    false => {
+                        have ltext_r: IfLink(
+                            match rest {
+                                [] => false,
+                                [_, ..r2] => true || ! r2.is_nil(),
+                            },
+                            write_text::native,
+                            p,
+                        ) := match rest generalizing (ltext) {
+                            [] => (),
+                            [_, .._] => ltext,
+                        };
+                        let op1 := (Output::mk(ov), pv);
+                        goes_format_val(
+                            p,
+                            outs,
+                            ts,
+                            out,
+                            page,
+                            t,
+                            xs.fst,
+                            _,
+                            e,
+                            ov,
+                            pv,
+                            vs.fst,
+                            r,
+                            sm_e,
+                            ho,
+                            hp,
+                            h_fst,
+                            lbit_t,
+                            lword_t,
+                            l8_t,
+                            l16_t,
+                            l32_t,
+                            l64_t,
+                            λ ts2 out2 page2 lift2 e2 sm2 ho2 hp2 hl2 =>
+                                ih(
+                                    ts2,
+                                    out2,
+                                    page2,
+                                    true,
+                                    HList::map(lift2, ts = rest)(xs.snd),
+                                    _,
+                                    e2,
+                                    format_val(t)(vs.fst, op1).fst.thing,
+                                    format_val(t)(vs.fst, op1).snd,
+                                    vs.snd,
+                                    r,
+                                    sm2,
+                                    ho2,
+                                    hp2,
+                                    read_map_lift(lift2, e, e2, hl2, rest)(xs.snd).trans(h_snd),
+                                    ltext_r,
+                                    lbit_r,
+                                    lword_r,
+                                    l8_r,
+                                    l16_r,
+                                    l32_r,
+                                    l64_r,
+                                    λ ts3 out3 page3 lift3 e3 sm3 ho3 hp3 hl3 =>
+                                        next(ts3, out3, page3, λ u y => lift3(u, lift2(u, y)), e3, sm3, ho3, hp3, λ u y => hl3(u, lift2(u, y)).trans(hl2(u, y))),
+                                ),
+                        )
+                    },
+                }
+            },
+        }
+    }
+
+    fn emit_format_way(
+        outs: Ways,
+        ret: In<List<Ty>>(outs, runner_back),
+        ts: Scope,
+        behind: Place(ts, Ty::buffer(Width::w8)),
+        out: Place(ts, Ty::thing(Lent::output)),
+        errs: Place(ts, Ty::thing(Lent::errors)),
+        name: Text,
+        us: List<Ty>,
+        xs: Places(ts, us),
+    ) → Code(outs, ts) {
+        let ts1 := ts.push(Ty::buffer(Width::w8));
+        let out1 := older(out);
+        let errs1 := older(errs);
+        let done := λ (ts': Scope) (out': Place(ts', Ty::thing(Lent::output))) (page': Place(ts', Ty::buffer(Width::w8))) (lift: (u: Ty) → Place(ts1, u) → Place(ts', u)) =>
+            call1(
+                outs,
+                ts',
+                runner_back,
+                finish_out::native.routine,
+                Refl(),
+                (out', (page', (lift(Ty::thing(Lent::errors), errs1), ()))),
+                Code::jump(outs, Table::push_all(runner_back)(ts'), runner_back, ret, (older(older(newest)), (older(newest), (newest, ())))),
+            );
+        let body: Code(outs, ts1) := match name {
+            [] => match us generalizing (xs) {
+                [_] =>
+                    emit_format_vals(outs, us)(ts1, out1, newest, false, HList::map(λ _ p => older(p), ts = us)(xs), done),
+                _ =>
+                    emit_write_text(
+                        outs,
+                        ts1,
+                        out1,
+                        newest,
+                        b"(",
+                        λ ts2 out2 page2 l2 =>
+                            emit_format_vals(
+                                outs,
+                                us,
+                            )(
+                                ts2,
+                                out2,
+                                page2,
+                                false,
+                                HList::map(λ u p => l2(u, p), ts = us)(HList::map(λ _ p => older(p), ts = us)(xs)),
+                                λ ts3 out3 page3 l3 =>
+                                    emit_write_text(outs, ts3, out3, page3, b")", λ ts4 out4 page4 l4 => done(ts4, out4, page4, λ u p => l4(u, l3(u, l2(u, p))))),
+                            ),
+                    ),
+            },
+            [_, .._] => match us generalizing (xs) {
+                [] => emit_write_text(outs, ts1, out1, newest, name, done),
+                [_, .._] =>
+                    emit_write_text(
+                        outs,
+                        ts1,
+                        out1,
+                        newest,
+                        name,
+                        λ ts2 out2 page2 l2 =>
+                            emit_write_text(
+                                outs,
+                                ts2,
+                                out2,
+                                page2,
+                                b"(",
+                                λ ts3 out3 page3 l3 =>
+                                    emit_format_vals(
+                                        outs,
+                                        us,
+                                    )(
+                                        ts3,
+                                        out3,
+                                        page3,
+                                        false,
+                                        HList::map(λ u p => l3(u, l2(u, p)), ts = us)(HList::map(λ _ p => older(p), ts = us)(xs)),
+                                        λ ts4 out4 page4 l4 =>
+                                            emit_write_text(outs, ts4, out4, page4, b")", λ ts5 out5 page5 l5 => done(ts5, out5, page5, λ u p => l5(u, l4(u, l3(u, l2(u, p)))))),
+                                    ),
+                            ),
+                    ),
+            },
+        };
+        call1(outs, ts, [Ty::buffer(Width::w8)], out_init::native.routine, Refl(), (behind, ()), body)
+    }
+
+    theorem goes_format_way(
+        p: Program, outs: Ways, ret: In<List<Ty>>(outs, runner_back), ts: Scope,
+        behind: Place(ts, Ty::buffer(Width::w8)), out: Place(ts, Ty::thing(Lent::output)),
+        errs: Place(ts, Ty::thing(Lent::errors)), name: Text,
+        name_sm: name.len() < 2 ^ 64,
+        us: List<Ty>, xs: Places(ts, us), e: Env(ts), bv: Text, ov, ev: Thing, vs: Vals(us),
+        sm_e: Small(e),
+        hb: look(e, behind) = bv,
+        ho: look(e, out) = ov,
+        he: look(e, errs) = ev,
+        hxs: read(us, e)(xs) = vs,
+        linit: Linked(out_init::native, p), lfin: Linked(finish_out::native, p),
+        ltext: IfLink(way_uses_text(WaySpec::mk(name, us)), write_text::native, p),
+        lbit: IfLink(has_bit(us), write_bool::native, p),
+        lword: IfLink(has_any_word(us), write_u64::native, p),
+        l8: IfLink(has_buffer(Width::w8, us), write_list_u8::native, p),
+        l16: IfLink(has_buffer(Width::w16, us), write_list_u16::native, p),
+        l32: IfLink(has_buffer(Width::w32, us), write_list_u32::native, p),
+        l64: IfLink(has_buffer(Width::w64, us), write_list_u64::native, p),
+    ):
+        Goes(Returns(p), outs, ts, emit_format_way(outs, ret, ts, behind, out, errs, name, us, xs))(e, leave(outs, runner_back, ret)(back_of(format_way(name, us, vs, Output::mk(ov), out_init(bv), Errors::mk(ev)))))
+    {
+        let page0 := out_init(bv);
+        have bv_sm: bv.len() < 2 ^ 64 := eq_subst_r(λ (s: Text) => s.len() < 2 ^ 64, hb, small_look(e, sm_e, behind));
+        have init_ret: Returns(p)(out_init::native.routine, (bv, ()), Inl((page0, ()))) :=
+            Native::runs(out_init::native, p, linit)(bv, (bv_sm, ()));
+        have eq_b: read(out_init::native.routine.params, e)((behind, ())) = (bv, ()) :=
+            cong_fn(λ (s: Text) => (s, ()), hb);
+        have r_init :=
+            eq_subst_l(λ args => Returns(p)(out_init::native.routine, args, Inl((page0, ()))), eq_b, init_ret);
+        have sm_p0: page0.len() < 2 ^ 64 :=
+            small_returns(p)(out_init::native.routine, _, Inl((page0, ())), (bv_sm, ()), init_ret).fst;
+        let ts1 := ts.push(Ty::buffer(Width::w8));
+        let e1 := push(e, page0);
+        have sm1: Small(e1) := small_push(e, page0, sm_e, sm_p0);
+        have ho1: look(e1, older(out)) = ov := look_older(e, page0, out).trans(ho);
+        have he1: look(e1, older(errs)) = ev := look_older(e, page0, errs).trans(he);
+        have hp1: look(e1, newest) = page0 := look_newest(e, page0);
+        let finish := λ (op: Output × Text) (ts': Scope) (out': Place(ts', Ty::thing(Lent::output))) (page': Place(ts', Ty::buffer(Width::w8))) (lift: (u: Ty) → Place(ts1, u) → Place(ts', u)) (e': Env(ts')) (sm': Small(e')) (ho': look(e', out') = op.fst.thing) (hp': look(e', page') = op.snd) (hl': (u: Ty) → (y: Place(ts1, u)) → look(e', lift(u, y)) = look(e1, y)) => {
+            let fin := finish_out(op.fst, op.snd, Errors::mk(ev));
+            let rv: Vals(runner_back) := back_of(fin);
+            have p_sm: op.snd.len() < 2 ^ 64 :=
+                eq_subst_r(λ (s: Text) => s.len() < 2 ^ 64, hp', small_look(e', sm', page'));
+            have cr :=
+                Native::runs(finish_out::native, p, lfin)(op.fst, ((), ()), op.snd, (p_sm, ()), Errors::mk(ev), ((), ()));
+            have ea: read(finish_out::native.routine.params, e')((out', (page', (lift(Ty::thing(Lent::errors), older(errs)), ())))) = (op.fst.thing, (op.snd, (ev, ()))) :=
+                pair3_eq(ho', hp', hl'(Ty::thing(Lent::errors), older(errs)).trans(he1));
+            have rfin := eq_subst_l(λ args => Returns(p)(finish_out::native.routine, args, Inl(rv)), ea, cr);
+            let e_end := push_vals(runner_back)(ts', e', rv);
+            have j_eq: read(runner_back, e_end)((older(older(newest)), (older(newest), (newest, ())))) = rv :=
+                pair3_eq(look_older(push(push(e', rv.fst), rv.snd.fst), rv.snd.snd.fst, older(newest)).trans(look_older(push(e', rv.fst), rv.snd.fst, newest).trans(look_newest(e', rv.fst))), look_older(push(push(e', rv.fst), rv.snd.fst), rv.snd.snd.fst, newest).trans(look_newest(push(e', rv.fst), rv.snd.fst)), look_newest(push(push(e', rv.fst), rv.snd.fst), rv.snd.snd.fst));
+            goes_call1(p, outs, ts', runner_back, finish_out::native.routine, Refl(), (out', (page', (lift(Ty::thing(Lent::errors), older(errs)), ()))), Code::jump(outs, Table::push_all(runner_back)(ts'), runner_back, ret, (older(older(newest)), (older(newest), (newest, ())))), e', rv, leave(outs, runner_back, ret)(rv), rfin, cong_fn(leave(outs, runner_back, ret), j_eq))
+        };
+        goes_call1(
+            p,
+            outs,
+            ts,
+            [Ty::buffer(Width::w8)],
+            out_init::native.routine,
+            Refl(),
+            (behind, ()),
+            _,
+            e,
+            (page0, ()),
+            _,
+            r_init,
+            match name generalizing (name_sm, ltext) {
+                [] => match us generalizing (xs, vs, hxs, ltext, lbit, lword, l8, l16, l32, l64) {
+                    [t0] => {
+                        have hxs1 :=
+                            read_map_lift(λ _ x => older(x), e, e1, λ _ x => look_older(e, page0, x), [t0])(xs).trans(hxs);
+                        goes_format_vals(p, outs, [t0])(ts1, older(out), newest, false, HList::map(λ _ x => older(x), ts = [t0])(xs), _, e1, ov, page0, vs, _, sm1, ho1, hp1, hxs1, (), lbit, lword, l8, l16, l32, l64, finish(format_vals([t0])(false, vs, (Output::mk(ov), page0))))
+                    },
+                    [] =>
+                        goes_write_text(p, outs, ts1, older(out), newest, b"(", lparen_small, _, e1, ov, page0, _, sm1, ho1, hp1, ltext, λ sm2 ho2 hp2 hl2 => {
+                            let op1 := write_text(Output::mk(ov), page0, b"(");
+                            goes_write_text(p, outs, _, _, _, b")", rparen_small, _, _, op1.fst.thing, op1.snd, _, sm2, ho2, hp2, ltext, λ sm3 ho3 hp3 hl3 =>
+                                finish(write_text(op1.fst, op1.snd, b")"), _, _, _, _, _, sm3, ho3, hp3, λ u y => hl3(u, _).trans(hl2(u, y))))
+                        }),
+                    [t0, t1, ..rest] => {
+                        have hxs1 :=
+                            read_map_lift(λ _ x => older(x), e, e1, λ _ x => look_older(e, page0, x), [t0, t1, ..rest])(xs).trans(hxs);
+                        goes_write_text(p, outs, ts1, older(out), newest, b"(", lparen_small, _, e1, ov, page0, _, sm1, ho1, hp1, ltext, λ sm2 ho2 hp2 hl2 => {
+                            let op1 := write_text(Output::mk(ov), page0, b"(");
+                            goes_format_vals(p, outs, [t0, t1, ..rest])(_, _, _, false, _, _, _, op1.fst.thing, op1.snd, vs, _, sm2, ho2, hp2, read_map_lift(_, e1, _, hl2, [t0, t1, ..rest])(_).trans(hxs1), ltext, lbit, lword, l8, l16, l32, l64, λ ts3 out3 page3 l3 e3 sm3 ho3 hp3 hl3 => {
+                                let op2 := format_vals([t0, t1, ..rest])(false, vs, op1);
+                                goes_write_text(p, outs, ts3, out3, page3, b")", rparen_small, _, e3, op2.fst.thing, op2.snd, _, sm3, ho3, hp3, ltext, λ sm4 ho4 hp4 hl4 =>
+                                    finish(write_text(op2.fst, op2.snd, b")"), _, _, _, _, _, sm4, ho4, hp4, λ u y => hl4(u, _).trans(hl3(u, _).trans(hl2(u, y)))))
+                            })
+                        })
+                    },
+                },
+                [c, ..cs] => match us generalizing (xs, vs, hxs, ltext, lbit, lword, l8, l16, l32, l64) {
+                    [] =>
+                        goes_write_text(p, outs, ts1, older(out), newest, [c, ..cs], name_sm, _, e1, ov, page0, _, sm1, ho1, hp1, ltext, λ sm2 ho2 hp2 hl2 =>
+                            finish(write_text(Output::mk(ov), page0, [c, ..cs]), _, _, _, _, _, sm2, ho2, hp2, hl2)),
+                    [t0, ..rest] => {
+                        have hxs1 :=
+                            read_map_lift(λ _ x => older(x), e, e1, λ _ x => look_older(e, page0, x), [t0, ..rest])(xs).trans(hxs);
+                        goes_write_text(p, outs, ts1, older(out), newest, [c, ..cs], name_sm, _, e1, ov, page0, _, sm1, ho1, hp1, ltext, λ sm2 ho2 hp2 hl2 => {
+                            let op1 := write_text(Output::mk(ov), page0, [c, ..cs]);
+                            goes_write_text(p, outs, _, _, _, b"(", lparen_small, _, _, op1.fst.thing, op1.snd, _, sm2, ho2, hp2, ltext, λ sm3 ho3 hp3 hl3 => {
+                                let op2 := write_text(op1.fst, op1.snd, b"(");
+                                have lt_vals: IfLink(
+                                    match [t0, ..rest] {
+                                        [] => false,
+                                        [_, ..r2] => false || ! r2.is_nil(),
+                                    },
+                                    write_text::native,
+                                    p,
+                                ) := match rest {
+                                    [] => (),
+                                    [_, .._] => ltext,
+                                };
+                                goes_format_vals(p, outs, [t0, ..rest])(_, _, _, false, _, _, _, op2.fst.thing, op2.snd, vs, _, sm3, ho3, hp3, read_map_lift(_, e1, _, λ u y => hl3(u, _).trans(hl2(u, y)), [t0, ..rest])(_).trans(hxs1), lt_vals, lbit, lword, l8, l16, l32, l64, λ ts4 out4 page4 l4 e4 sm4 ho4 hp4 hl4 => {
+                                    let op3 := format_vals([t0, ..rest])(false, vs, op2);
+                                    goes_write_text(p, outs, ts4, out4, page4, b")", rparen_small, _, e4, op3.fst.thing, op3.snd, _, sm4, ho4, hp4, ltext, λ sm5 ho5 hp5 hl5 =>
+                                        finish(write_text(op3.fst, op3.snd, b")"), _, _, _, _, _, sm5, ho5, hp5, λ u y => hl5(u, _).trans(hl4(u, _).trans(hl3(u, _).trans(hl2(u, y))))))
+                                })
+                            })
+                        })
+                    },
+                },
+            },
+        )
+    }
+
+    // ## Multi-way target call dispatch (`rev_append` peeling — zero label lifting)
+
+    fn rev_append(ways, acc: Ways) → Ways {
+        match ways generalizing (acc) {
+            [] => acc,
+            [u, .._] with (ih) => ih([u, ..acc]),
+        }
+    }
+
+    fn pushed_places(us: List<Ty>) → (ts: Scope) → Places(Table::push_all(us)(ts), us) {
+        match us {
+            [] => λ _ => (),
+            [u, ..rest] with (ih) => λ ts => (over(rest)(ts.push(u), u, newest), ih(ts.push(u))),
+        }
+    }
+
+    theorem read_pushed_places(us: List<Ty>):
+        (ts: Scope) → (e: Env(ts)) → (vs: Vals(us)) → read(us, push_vals(us)(ts, e, vs))(pushed_places(us)(ts)) = vs
+    {
+        match us {
+            [] => λ _ _ _ => Refl(),
+            [u, ..rest] with (ih) =>
+                λ ts e vs => pair_is(_, _, vs)(look_over(rest)(ts.push(u), u, newest, push(e, vs.fst), vs.snd).trans(look_newest(e, vs.fst)), ih(ts.push(u), push(e, vs.fst), vs.snd)),
+        }
+    }
+
+    fn lift_in(
+        ways: Ways,
+    ) → (acc: Ways) → (u: List<Ty>) → In<List<Ty>>(acc, u) → In<List<Ty>>(rev_append(ways, acc), u) {
+        match ways {
+            [] => λ _ _ l => l,
+            [w, .._] with (ih) => λ acc u l => ih([w, ..acc], u, In::there(acc, u, w, l)),
+        }
+    }
+
+    fn rev_routes(ways: Ways) → (acc: Ways) → Routes(rev_append(ways, acc), ways) {
+        match ways {
+            [] => λ _ => (),
+            [u, ..rest] with (ih) => λ acc => (lift_in(rest)([u, ..acc], u, In::here(acc, u)), ih([u, ..acc])),
+        }
+    }
+
+    fn peel_ways(
+        ways: Ways,
+    ) → (outs: Ways) → In<List<Ty>>(outs, runner_back) → (ts: Scope) → Place(ts, Ty::buffer(Width::w8)) → Place(ts, Ty::thing(Lent::output)) → Place(ts, Ty::thing(Lent::errors)) → List<WaySpec> → Code(rev_append(ways, outs), ts) → Code(outs, ts) {
+        match ways {
+            [] => λ _ _ _ _ _ _ _ inner => inner,
+            [u, .._] with (ih) => λ outs ret ts behind out errs ws inner => {
+                let name := match ws {
+                    [] => b"",
+                    [w, .._] => w.name,
+                };
+                let ws_rest := match ws {
+                    [] => [],
+                    [_, ..r] => r,
+                };
+                let ts_u := Table::push_all(u)(ts);
+                let cont :=
+                    emit_format_way(outs, ret, ts_u, over(u)(ts, _, behind), over(u)(ts, _, out), over(u)(ts, _, errs), name, u, pushed_places(u)(ts));
+                Code::block(outs, ts, u, ih([u, ..outs], In::there(outs, runner_back, u, ret), ts, behind, out, errs, ws_rest, inner), cont)
+            },
+        }
+    }
+
+    fn lift_left(ways: Ways) → (acc: Ways) → Left(acc) → Left(rev_append(ways, acc)) {
+        match ways {
+            [] => λ _ x => x,
+            [w, .._] with (ih) => λ acc x => ih([w, ..acc], Inr(x)),
+        }
+    }
+
+    theorem lift_left_in(ways: Ways):
+        (acc: Ways)
+            → (u: List<Ty>)
+            → (l: In<List<Ty>>(acc, u))
+            → (v: Vals(u))
+            → leave(rev_append(ways, acc), u, lift_in(ways)(acc, u, l))(v) = lift_left(ways)(acc, leave(acc, u, l)(v))
+    {
+        match ways {
+            [] => λ _ _ _ _ => Refl(),
+            [w, .._] with (ih) => λ acc u l v => ih([w, ..acc], u, In::there(acc, u, w, l), v),
+        }
+    }
+
+    theorem peel_passthrough(
+        p: Program, ways: Ways, ts: Scope, behind: Place(ts, Ty::buffer(Width::w8)),
+        out: Place(ts, Ty::thing(Lent::output)), errs: Place(ts, Ty::thing(Lent::errors)), e: Env(ts),
+    ):
+        (acc: Ways)
+            → (ret: In<List<Ty>>(acc, runner_back))
+            → (ws: List<WaySpec>)
+            → (c: Code(rev_append(ways, acc), ts))
+            → (x: Left(acc))
+            → Goes(Returns(p), rev_append(ways, acc), ts, c)(e, lift_left(ways)(acc, x))
+            → Goes(Returns(p), acc, ts, peel_ways(ways)(acc, ret, ts, behind, out, errs, ws, c))(e, x)
+    {
+        match ways {
+            [] => λ _ _ _ _ _ h => h,
+            [u, .._] with (ih) => λ acc ret ws c x h => {
+                let ws_rest := match ws {
+                    [] => [],
+                    [_, ..r] => r,
+                };
+                ⟨Inr(x), (ih([u, ..acc], In::there(acc, runner_back, u, ret), ws_rest, c, Inr(x), h), Refl())⟩
+            },
+        }
+    }
+
+    theorem goes_peel_ways(p: Program, ways: Ways):
+        (outs: Ways)
+            → (ret: In<List<Ty>>(outs, runner_back))
+            → (ts: Scope)
+            → (behind: Place(ts, Ty::buffer(Width::w8)))
+            → (out: Place(ts, Ty::thing(Lent::output)))
+            → (errs: Place(ts, Ty::thing(Lent::errors)))
+            → (ws: List<WaySpec>)
+            → (inner: Code(rev_append(ways, outs), ts))
+            → (e: Env(ts))
+            → (bv: Text)
+            → (ov, ev: Thing)
+            → (res: Left(ways))
+            → Small(e)
+            → small_left(ways)(res)
+            → ways_spec_ok(ws, ways) = true
+            → look(e, behind) = bv
+            → look(e, out) = ov
+            → look(e, errs) = ev
+            → FormatLinks(ways, ws, p)
+            → Goes(Returns(p), rev_append(ways, outs), ts, inner)(e, route(rev_append(ways, outs), ways)(rev_routes(ways)(outs), res))
+            → Goes(Returns(p), outs, ts, peel_ways(ways)(outs, ret, ts, behind, out, errs, ws, inner))(e, leave(outs, runner_back, ret)(back_of(format_left(ws, ways)(res, Output::mk(ov), out_init(bv), Errors::mk(ev)))))
+    {
+        match ways {
+            [] => λ _ _ _ _ _ _ _ _ _ _ _ _ res => false_elim(res),
+            [u, ..rest] with (ih) => λ outs ret ts behind out errs ws inner e bv ov ev res sm_e sm_res wok hb ho he fl goes_in =>
+                match ws generalizing (wok, fl) {
+                    [] => impossible_ft(wok),
+                    [w, ..ws_rest] => {
+                        have t1 := Bool::and_true_split(wok);
+                        have t2 := Bool::and_true_split(t1.left);
+                        have t3 := Bool::and_true_split(t2.left);
+                        have w_tys_eq: w.tys = u := match same: same_all(same_ty, w.tys)(u) generalizing (t2) {
+                            None => { rw(same_tys, same) in t2; false_elim(impossible_ft(t2.right)) },
+                            Some(q) => q,
+                        };
+                        have ltext_w: IfLink(way_uses_text(WaySpec::mk(w.name, u)), write_text::native, p) :=
+                            eq_subst_r(λ (tys: List<Ty>) => IfLink(way_uses_text(WaySpec::mk(w.name, tys)), write_text::native, p), w_tys_eq, if_link_or_l(way_uses_text(w), ways_use_text(ws_rest), write_text::native, p, fl.text));
+                        have fl_rest: FormatLinks(rest, ws_rest, p) :=
+                            FormatLinks::mk(fl.out_init, fl.finish_out, if_link_or_r(way_uses_text(w), ways_use_text(ws_rest), write_text::native, p, fl.text), if_link_or_r(has_bit(u), ways_have_bit(rest), write_bool::native, p, fl.bit), if_link_or_r(has_any_word(u), ways_have_word(rest), write_u64::native, p, fl.word), if_link_or_r(has_buffer(Width::w8, u), ways_have_buffer(Width::w8, rest), write_list_u8::native, p, fl.list8), if_link_or_r(has_buffer(Width::w16, u), ways_have_buffer(Width::w16, rest), write_list_u16::native, p, fl.list16), if_link_or_r(has_buffer(Width::w32, u), ways_have_buffer(Width::w32, rest), write_list_u32::native, p, fl.list32), if_link_or_r(has_buffer(Width::w64, u), ways_have_buffer(Width::w64, rest), write_list_u64::native, p, fl.list64));
+                        match res generalizing (sm_res, goes_in) {
+                            Inl(vs) => {
+                                // `inner` exits to `lift_in(rest)([u, ..outs], u, here)(vs)`, which after peeling `rest` is `Inl(vs)`.
+                                have peel_stay: (ws2: Ways) → (acc: Ways) → (ret2: In<List<Ty>>(acc, runner_back)) → (wsp: List<WaySpec>) → (c: Code(rev_append(ws2, acc), ts)) → (x: Left(acc)) → Goes(Returns(p), rev_append(ws2, acc), ts, c)(e, lift_left(ws2)(acc, x)) → Goes(Returns(p), acc, ts, peel_ways(ws2)(acc, ret2, ts, behind, out, errs, wsp, c))(e, x) :=
+                                    λ ws2 => peel_passthrough(p, ws2, ts, behind, out, errs, e);
+                                have first_goes: Goes(Returns(p), [u, ..outs], ts, peel_ways(rest)([u, ..outs], In::there(outs, runner_back, u, ret), ts, behind, out, errs, ws_rest, inner))(e, Inl(vs)) :=
+                                    peel_stay(rest, [u, ..outs], In::there(outs, runner_back, u, ret), ws_rest, inner, Inl(vs), eq_subst_r(λ z => Goes(Returns(p), rev_append(rest, [u, ..outs]), ts, inner)(e, z), lift_left_in(rest)([u, ..outs], u, In::here(outs, u), vs), goes_in));
+                                let ts_u := Table::push_all(u)(ts);
+                                let e_u := push_vals(u)(ts, e, vs);
+                                have cont_goes :=
+                                    goes_format_way(p, outs, ret, ts_u, over(u)(ts, _, behind), over(u)(ts, _, out), over(u)(ts, _, errs), w.name, short_text_small(w.name, t3.left), u, pushed_places(u)(ts), e_u, bv, ov, ev, vs, small_push_all(u)(ts, e, vs, sm_e, sm_res), look_over(u)(ts, _, behind, e, vs).trans(hb), look_over(u)(ts, _, out, e, vs).trans(ho), look_over(u)(ts, _, errs, e, vs).trans(he), read_pushed_places(u)(ts, e, vs), fl.out_init, fl.finish_out, ltext_w, if_link_or_l(has_bit(u), ways_have_bit(rest), write_bool::native, p, fl.bit), if_link_or_l(has_any_word(u), ways_have_word(rest), write_u64::native, p, fl.word), if_link_or_l(has_buffer(Width::w8, u), ways_have_buffer(Width::w8, rest), write_list_u8::native, p, fl.list8), if_link_or_l(has_buffer(Width::w16, u), ways_have_buffer(Width::w16, rest), write_list_u16::native, p, fl.list16), if_link_or_l(has_buffer(Width::w32, u), ways_have_buffer(Width::w32, rest), write_list_u32::native, p, fl.list32), if_link_or_l(has_buffer(Width::w64, u), ways_have_buffer(Width::w64, rest), write_list_u64::native, p, fl.list64));
+                                ⟨Inl(vs), (first_goes, cont_goes)⟩
+                            },
+                            Inr(y) => {
+                                have r_rest :=
+                                    ih([u, ..outs], In::there(outs, runner_back, u, ret), ts, behind, out, errs, ws_rest, inner, e, bv, ov, ev, y, sm_e, sm_res, t1.right, hb, ho, he, fl_rest, goes_in);
+                                ⟨Inr(leave(outs, runner_back, ret)(back_of(format_left(ws_rest, rest)(y, Output::mk(ov), out_init(bv), Errors::mk(ev))))), (r_rest, Refl())⟩
+                            },
+                        }
+                    },
+                },
+        }
+    }
+
+    fn emit_call_and_format(
+        outs: Ways,
+        ret: In<List<Ty>>(outs, runner_back),
+        ts: Scope,
+        behind: Place(ts, Ty::buffer(Width::w8)),
+        out: Place(ts, Ty::thing(Lent::output)),
+        errs: Place(ts, Ty::thing(Lent::errors)),
+        target: Routine,
+        xs: Places(ts, target.params),
+        ws: List<WaySpec>,
+    ) → Code(outs, ts) {
+        let inner := Code::call(rev_append(target.ways, outs), ts, target, xs, rev_routes(target.ways)(outs));
+        peel_ways(target.ways)(outs, ret, ts, behind, out, errs, ws, inner)
+    }
+
+    theorem goes_call_and_format(
+        p: Program, outs: Ways, ret: In<List<Ty>>(outs, runner_back), ts: Scope,
+        behind: Place(ts, Ty::buffer(Width::w8)), out: Place(ts, Ty::thing(Lent::output)),
+        errs: Place(ts, Ty::thing(Lent::errors)), target: Routine, xs: Places(ts, target.params), ws: List<WaySpec>,
+        e: Env(ts), bv: Text, ov, ev: Thing, vs: Vals(target.params), res: Left(target.ways),
+        sm_e: Small(e),
+        wok: ways_spec_ok(ws, target.ways) = true,
+        hb: look(e, behind) = bv,
+        ho: look(e, out) = ov,
+        he: look(e, errs) = ev,
+        hxs: read(target.params, e)(xs) = vs,
+        fl: FormatLinks(target.ways, ws, p),
+        ret_f: Returns(p)(target, vs, res),
+    ):
+        Goes(Returns(p), outs, ts, emit_call_and_format(outs, ret, ts, behind, out, errs, target, xs, ws))(e, leave(outs, runner_back, ret)(back_of(format_left(ws, target.ways)(res, Output::mk(ov), out_init(bv), Errors::mk(ev)))))
+    {
+        have sm_vs: small_all(target.params)(vs) :=
+            eq_subst_r(small_all(target.params), hxs, small_read(target.params, e, sm_e)(xs));
+        have sm_res: small_left(target.ways)(res) := small_returns(p)(target, vs, res, sm_vs, ret_f);
+        have call_goes: Goes(Returns(p), rev_append(target.ways, outs), ts, Code::call(rev_append(target.ways, outs), ts, target, xs, rev_routes(target.ways)(outs)))(e, route(rev_append(target.ways, outs), target.ways)(rev_routes(target.ways)(outs), res)) :=
+            ⟨res, (eq_subst_l(λ args => Returns(p)(target, args, res), hxs, ret_f), Refl())⟩;
+        goes_peel_ways(p, target.ways)(outs, ret, ts, behind, out, errs, ws, _, e, bv, ov, ev, res, sm_e, sm_res, wok, hb, ho, he, fl, call_goes)
+    }
+}

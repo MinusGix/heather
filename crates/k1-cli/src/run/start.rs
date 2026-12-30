@@ -60,14 +60,10 @@ pub fn output(program: &[u8]) -> Result<Vec<u8>, String> {
     if out.status.success() { Ok(out.stdout) } else { Err(format!("the program was stopped: {}", out.status)) }
 }
 
-/// Start a whole program, which has this terminal. It decides how `heather` ends.
-pub fn program(program: &[u8]) -> Result<(), String> {
-    let status = started(program, Command::status)?;
-    match status.code() {
-        Some(0) => Ok(()),
-        Some(code) => std::process::exit(code),
-        None => Err(format!("the program was stopped: {status}")),
-    }
+/// Start a whole program, which has this terminal and receives `args`. Returns its exit status.
+pub fn program(program: &[u8], args: &[&str]) -> Result<i32, String> {
+    let status = started(program, |command| command.args(args).status())?;
+    status.code().ok_or_else(|| format!("the program was stopped: {status}"))
 }
 
 /// There is no answer if a precondition didn't hold, since that ends the program with an illegal instruction.

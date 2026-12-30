@@ -6,6 +6,7 @@
 //! `lib/native/c_abi/rust.hthr`) are emitted and proved against Heather's ABI
 //! models; real C/Rust compiler conformance remains in the trust base.
 pub(crate) mod program;
+pub(crate) mod runner;
 mod routines;
 mod with_memory;
 mod types;

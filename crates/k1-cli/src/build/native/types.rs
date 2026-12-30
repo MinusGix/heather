@@ -89,8 +89,8 @@ pub(crate) struct Compiled<'a> {
 }
 
 /// The tests of a function's preconditions: which ones there are, the native code that they
-/// call, and their routine.
-pub(super) struct Guard { pub(super) tested: Vec<bool>, pub(super) calls: Vec<usize> }
+/// call, and their routine number.
+pub(super) struct Guard { pub(super) tested: Vec<bool>, pub(super) calls: Vec<usize>, pub(super) number: Option<u64> }
 
 /// What the compiler says about a function.
 #[derive(Default)]

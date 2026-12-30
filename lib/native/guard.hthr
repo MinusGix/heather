@@ -2,6 +2,7 @@
 // who has no proof of them. What can be decided is tested before the function starts, by a routine that is compiled as well.
 // docs/native/compiler-design.md, section 12, explains it.
 import std::core;
+import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
 import self::table;
@@ -132,6 +133,237 @@ namespace Native {
         }
     }
 
+    // Constructive counterpart to `Fails`: whenever `K` holds (e.g. `asks(v) = true`), every
+    // tested parameter is constructively inhabited (or reconstructed from its raw values).
+    fn Checked(
+        { A: Sort },
+        { ps: List<Ty> },
+        { ways: Ways },
+        how: Passing(A, ps, ways),
+    ) → List<Bool> → (Vals(ps) → Sort) → Sort {
+        match how {
+            takes(T, us, put, _, ps, _, _) with (rest) => λ tested K => match tested {
+                [] => (x: T) → small_all(us)(put(x)) → rest(x)([], λ v => K(joined(us, ps)(put(x), v))),
+                [b, ..tested] => match b {
+                    true =>
+                        ((u: Vals(us)) → (v: Vals(ps)) → small_all(us ++ ps)(joined(us, ps)(u, v)) → K(joined(us, ps)(u, v)) → ∃ x: T, put(x) = u) × (x: T) → small_all(us)(put(x)) → rest(x)(tested, λ v => K(joined(us, ps)(put(x), v))),
+                    false => (x: T) → small_all(us)(put(x)) → rest(x)(tested, λ v => K(joined(us, ps)(put(x), v))),
+                },
+            },
+            knows(T, _, ps, _, _) with (rest) => λ tested K => match tested {
+                [] => (x: T) → rest(x)([], K),
+                [b, ..tested] => match b {
+                    true => ((v: Vals(ps)) → small_all(ps)(v) → K(v) → T) × (x: T) → rest(x)(tested, K),
+                    false => (x: T) → rest(x)(tested, K),
+                },
+            },
+            gives(_, _, _) => λ _ _ => Unit,
+        }
+    }
+
+    // Every parameter is either open (accepts arbitrary raw values) or tested by the guard, so
+    // raw values passing `asks` constructively yield valid arguments of `f`.
+    fn AllChecked(
+        { A: Sort },
+        { ps: List<Ty> },
+        { ways: Ways },
+        how: Passing(A, ps, ways),
+    ) → List<Bool> → List<Bool> → Sort {
+        match how {
+            takes(T, _, _, _, _, _, _) with (rest) => λ tested open => match tested {
+                [] => Empty,
+                [t, ..tested] => match open {
+                    [] => Empty,
+                    [o, ..open] => ((t || o) = true) × ((x: T) → rest(x)(tested, open)),
+                },
+            },
+            knows(T, _, _, _, _) with (rest) => λ tested open => match tested {
+                [] => Empty,
+                [t, ..tested] => (t = true) × ((x: T) → rest(x)(tested, open)),
+            },
+            gives(_, _, _) => λ _ _ => Unit,
+        }
+    }
+
+    // Raw input values `vs` correspond to valid arguments of `f` on which `f` produces `r`.
+    fn AnswersFor(
+        { A: Sort },
+        { ps: List<Ty> },
+        { ways: Ways },
+        how: Passing(A, ps, ways),
+    ) → A → Vals(ps) → Left(ways) → Sort {
+        match how {
+            takes(T, us, put, _, ps, _, _) with (rest) =>
+                λ f vs r => ∃ x: T, ∃ v: Vals(ps), (joined(us, ps)(put(x), v) = vs) × rest(x)(f(x), v, r),
+            knows(T, _, _, _, _) with (rest) => λ f vs r => ∃ x: T, rest(x)(f(x), vs, r),
+            gives(_, _, out) => λ f _ r => out(f) = r,
+        }
+    }
+
+    theorem implements_answers_for(
+        { A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways),
+    ): (f: A) → Implements(how)(f, AnswersFor(how)(f)) {
+        match how {
+            takes(T, us, put, _, ps, _, _) with (rest) =>
+                λ f x _ => implements_two(
+                    _,
+                    f(x),
+                    AnswersFor(_)(f(x)),
+                    AnswersFor(_)(f(x)),
+                    λ v r => AnswersFor(Passing::takes(T, us, put, _, ps, _, _))(f, joined(us, ps)(put(x), v), r),
+                    λ v r _ g _ => ⟨x, ⟨v, (Refl(), g)⟩⟩,
+                    rest(x)(f(x)),
+                    rest(x)(f(x)),
+                ),
+            knows(T, _, _, _, _) with (rest) =>
+                λ f x => implements_two(
+                    _,
+                    f(x),
+                    AnswersFor(_)(f(x)),
+                    AnswersFor(_)(f(x)),
+                    λ v r => AnswersFor(Passing::knows(T, _, _, _, _))(f, v, r),
+                    λ _ _ _ g _ => ⟨x, g⟩,
+                    rest(x)(f(x)),
+                    rest(x)(f(x)),
+                ),
+            gives(_, _, _) => λ _ => Refl(),
+        }
+    }
+
+    theorem split_vals(us, ps: List<Ty>): (w: Vals(us ++ ps)) → ∃ u: Vals(us), ∃ v: Vals(ps), joined(us, ps)(u, v) = w {
+        match us {
+            [] => λ w => ⟨(), ⟨w, Refl()⟩⟩,
+            [_, ..rest] with (ih) => λ w => {
+                let ⟨u, ⟨v, eq⟩⟩ := ih(w.snd);
+                ⟨(w.fst, u), ⟨v, cong_fn(λ (r: Vals(rest ++ ps)) => (w.fst, r), eq)⟩⟩
+            },
+        }
+    }
+
+    theorem split_small(us, ps: List<Ty>):
+        (u: Vals(us)) → (v: Vals(ps)) → small_all(us ++ ps)(joined(us, ps)(u, v)) → small_all(us)(u) × small_all(ps)(v)
+    {
+        match us {
+            [] => λ _ _ s => ((), s),
+            [_, .._] with (ih) => λ u v s => {
+                let ⟨su, sv⟩ := ih(u.snd, v, s.snd);
+                ((s.fst, su), sv)
+            },
+        }
+    }
+
+    // How `read` puts the answers of several tests together. They are all yes if the whole
+    // answer is, and if that can't be, it is no.
+    theorem all_yes(a, b: Bool, p: a = true, q: b = true): (a && b) = true { cong_args(Bool::and, p, q) }
+
+    theorem first_yes(a, b: Bool, yes: (a && b) = true): a = true { Bool::and_true_split(yes).left }
+
+    theorem later_yes(a, b: Bool, yes: (a && b) = true): b = true { Bool::and_true_split(yes).right }
+
+    theorem not_yes(a: Bool, never: a = true → Empty): a = false {
+        match a {
+            true => ElimEmpty(λ _ => true = false, never(Refl())),
+            false => Refl(),
+        }
+    }
+
+    theorem checked_fails({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)):
+        (tested: List<Bool>)
+            → (asks: Vals(ps) → Bool)
+            → Checked(how)(tested, λ v => asks(v) = true)
+            → Fails(how)(tested, λ v => asks(v) = false)
+    {
+        match how {
+            takes(T, us, put, _, ps, _, _) with (rest) => λ tested asks h => match tested generalizing (h) {
+                [] => λ x sm => rest(x)([], λ v => asks(joined(us, ps)(put(x), v)), h(x, sm)),
+                [b, ..tested] => match b generalizing (h) {
+                    true =>
+                        (λ u no v sm => not_yes(asks(joined(us, ps)(u, v)), λ yes => no(h.fst(u, v, sm, yes))), λ x sm => rest(x)(tested, λ v => asks(joined(us, ps)(put(x), v)), h.snd(x, sm))),
+                    false => λ x sm => rest(x)(tested, λ v => asks(joined(us, ps)(put(x), v)), h(x, sm)),
+                },
+            },
+            knows(T, _, _, _, _) with (rest) => λ tested asks h => match tested generalizing (h) {
+                [] => λ x => rest(x)([], asks, h(x)),
+                [b, ..tested] => match b generalizing (h) {
+                    true =>
+                        (λ no v sm => not_yes(asks(v), λ yes => no(h.fst(v, sm, yes))), λ x => rest(x)(tested, asks, h.snd(x))),
+                    false => λ x => rest(x)(tested, asks, h(x)),
+                },
+            },
+            gives(_, _, _) => λ _ _ _ => (),
+        }
+    }
+
+    theorem calls_of({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)):
+        (f: A)
+            → (tested, open: List<Bool>)
+            → (asks: Vals(ps) → Bool)
+            → (K: Vals(ps) → Left(ways) → Sort)
+            → AllChecked(how)(tested, open)
+            → Checked(how)(tested, λ v => asks(v) = true)
+            → Open(how)(open)
+            → Implements(how)(f, K)
+            → (vs: Vals(ps))
+            → small_all(ps)(vs)
+            → asks(vs) = true
+            → ∃ r: Left(ways), K(vs, r)
+    {
+        match how {
+            takes(T, us, put, _, ps, _, rest_how) with (rest) =>
+                λ f tested open asks K all checked any impl vs small yes => match tested generalizing (all, checked) {
+                    [] => false_elim(all),
+                    [t, ..tested] => match open generalizing (all, any) {
+                        [] => false_elim(all),
+                        [o, ..open] => {
+                            let ⟨u, ⟨v, eq⟩⟩ := split_vals(us, ps, vs);
+                            have small_uv: small_all(us ++ ps)(joined(us, ps)(u, v)) :=
+                                eq_subst_r(small_all(us ++ ps), eq, small);
+                            have yes_uv: asks(joined(us, ps)(u, v)) = true :=
+                                eq_subst_r(λ (w: Vals(us ++ ps)) => asks(w) = true, eq, yes);
+                            have ch_fn: (x: T) → small_all(us)(put(x)) → Checked(rest_how(x))(tested, λ v => asks(joined(us, ps)(put(x), v)) = true) :=
+                                match t generalizing (checked) {
+                                    true => checked.snd,
+                                    false => checked,
+                                };
+                            have op_fn: (x: T) → small_all(us)(put(x)) → Open(rest_how(x))(open) :=
+                                match o generalizing (any) {
+                                    true => any.snd,
+                                    false => any,
+                                };
+                            have found: ∃ x: T, put(x) = u := match t generalizing (all, checked) {
+                                true => checked.fst(u, v, small_uv, yes_uv),
+                                false => match o generalizing (all, any) {
+                                    true => any.fst(u),
+                                    false => false_elim(impossible_ft(all.fst)),
+                                },
+                            };
+                            let ⟨x, put_eq⟩ := found;
+                            have small_xv: small_all(us ++ ps)(joined(us, ps)(put(x), v)) :=
+                                eq_subst_r(λ (w: Vals(us)) => small_all(us ++ ps)(joined(us, ps)(w, v)), put_eq, small_uv);
+                            have yes_xv: asks(joined(us, ps)(put(x), v)) = true :=
+                                eq_subst_r(λ (w: Vals(us)) => asks(joined(us, ps)(w, v)) = true, put_eq, yes_uv);
+                            let ⟨small_x, small_v⟩ := split_small(us, ps, put(x), v, small_xv);
+                            let ⟨r, kr⟩ :=
+                                rest(x)(f(x), tested, open, λ v => asks(joined(us, ps)(put(x), v)), λ v r => K(joined(us, ps)(put(x), v), r), all.snd(x), ch_fn(x, small_x), op_fn(x, small_x), impl(x, small_x), v, small_v, yes_xv);
+                            ⟨r, eq_subst_r(λ (w: Vals(us ++ ps)) => K(w, r), eq, eq_subst_r(λ (w: Vals(us)) => K(joined(us, ps)(w, v), r), put_eq, kr))⟩
+                        },
+                    },
+                },
+            knows(T, _, _, _, _) with (rest) =>
+                λ f tested open asks K all checked any impl vs small yes => match tested generalizing (all, checked) {
+                    [] => false_elim(all),
+                    [t, ..tested] => match t generalizing (all, checked) {
+                        true => {
+                            let x := checked.fst(vs, small, yes);
+                            rest(x)(f(x), tested, open, asks, K, all.snd(x), checked.snd(x), any(x), impl(x), vs, small, yes)
+                        },
+                        false => false_elim(impossible_ft(all.fst)),
+                    },
+                },
+            gives(_, _, out) => λ f _ _ _ _ _ _ _ impl _ _ _ => ⟨out(f), impl⟩,
+        }
+    }
+
     // ## The guard
 
     // A routine that takes what `f` takes, and answers yes or no.
@@ -150,23 +382,28 @@ namespace Native {
         right: (p: Program) → p(guard_of(name, n.routine)) = Some(code) → needs(p) → (v: Vals(n.routine.params)) → small_all(n.routine.params)(v) → Returns(p)(guard_of(name, n.routine), v, answered(asks(v))),
         tested: List<Bool>,
         yes: Implements(n.how)(f, λ v _ => asks(v)),
-        no: Fails(n.how)(tested, λ v => asks(v) == false),
+        checked: Checked(n.how)(tested, λ v => asks(v) == true),
         open: List<Bool>,
         any: Open(n.how)(open),
     }
 
-    // How `read` puts the answers of several tests together. They are all yes if the whole
-    // answer is, and if that can't be, it is no.
-    theorem all_yes(a, b: Bool, p: a = true, q: b = true): (a && b) = true { cong_args(Bool::and, p, q) }
+    namespace GuardCode {
+        theorem no(
+            { A: Sort }, { f: A }, { n: NativeCode(A, f) }, self: GuardCode(A, f, n),
+        ): Fails(n.how)(self.tested, λ v => self.asks(v) == false) {
+            checked_fails(n.how, self.tested, self.asks, self.checked)
+        }
 
-    theorem first_yes(a, b: Bool, yes: (a && b) = true): a = true { Bool::and_true_split(yes).left }
-
-    theorem later_yes(a, b: Bool, yes: (a && b) = true): b = true { Bool::and_true_split(yes).right }
-
-    theorem not_yes(a: Bool, never: a = true → Empty): a = false {
-        match a {
-            true => ElimEmpty(λ _ => true = false, never(Refl())),
-            false => Refl(),
+        theorem calls(
+            { A: Sort }, { f: A }, { n: NativeCode(A, f) }, self: GuardCode(A, f, n),
+            { K: Vals(n.routine.params) → Left(n.routine.ways) → Sort },
+            all: AllChecked(n.how)(self.tested, self.open),
+            h: Implements(n.how)(f, K),
+            vs: Vals(n.routine.params),
+            small: small_all(n.routine.params)(vs),
+            yes: self.asks(vs) = true,
+        ): ∃ r: Left(n.routine.ways), K(vs, r) {
+            calls_of(n.how, f, self.tested, self.open, self.asks, K, all, self.checked, self.any, h, vs, small, yes)
         }
     }
 }

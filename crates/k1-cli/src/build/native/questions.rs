@@ -443,7 +443,11 @@ impl Questions {
         let (calls, remarks) = (code.callees(&mut trial, code_idx, NEEDS).ok_or_else(odd)?, trial.remarks());
         let number = trial.body(code_idx).and_then(number);
         let (tested, open) = trial.body(guard_idx).and_then(|guard| Some((bits(&trial, guard, TESTED)?, bits(&trial, guard, OPEN)?))).ok_or_else(odd)?;
-        let guard = if tested.contains(&true) { Some(Guard { tested: tested.clone(), calls: code.callees(&mut trial, guard_idx, GUARD_NEEDS).ok_or_else(odd)? }) } else { None };
+        let guard_number = trial.body(guard_idx).and_then(|guard| match &**guard.spine().1.get(3)? {
+            &Node::NatLit(n) => Some(n),
+            _ => None,
+        });
+        let guard = if tested.contains(&true) { Some(Guard { tested: tested.clone(), calls: code.callees(&mut trial, guard_idx, GUARD_NEEDS).ok_or_else(odd)?, number: guard_number }) } else { None };
         let shape = trial.body(code_idx).and_then(|body| shape(&trial, body)).filter(|shape| shape.passed.len() == params.len())
             .ok_or_else(|| refuse("it isn't clear what a call passes"))?;
         // What isn't passed is a precondition, and that speaks of what is.
