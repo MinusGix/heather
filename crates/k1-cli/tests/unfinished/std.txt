@@ -253,7 +253,6 @@ std::number::certificate::seventeen
 std::number::chinese::sun_tzu
 std::number::chinese::three_and_five
 std::number::coprime::nine_and_sixteen
-std::number::divides::seven_divides
 std::number::euler::totient_of_12
 std::number::factorization::factors_of_360
 std::number::fractions::Rat::reduced_example

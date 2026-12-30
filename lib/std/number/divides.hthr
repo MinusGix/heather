@@ -5,8 +5,6 @@
 // `factor` gives the `k`, and `of` takes one.
 export import self::division;
 
-theorem seven_divides: 7 ∣ 1001 { Refl() }
-
 theorem Divides::no_rest(d, n: ℕ, h: d ∣ n): n % d = 0 { h }
 
 register omega Divides::no_rest;
@@ -164,6 +162,9 @@ namespace Divides {
         ⟨k, more, hk⟩
     }
 }
+
+// Supply the factor so replay can check a product instead of reducing 1001 % 7.
+theorem seven_divides: 7 ∣ 1001 { Divides::of(143, Refl()) }
 
 // From one number to the next, the quotient grows by 1 where `d` divides the next one, and otherwise it stays.
 theorem Nat::succ_div({ d: ℕ }, pos: 0 < d, n: ℕ): (n + 1) / d = n / d + if d ∣ n + 1 { 1 } else { 0 } {

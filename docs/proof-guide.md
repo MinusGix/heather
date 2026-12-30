@@ -263,8 +263,10 @@ target/release/heather check examples/first-steps/sums.hthr
   Beside a matrix, write the type: `A * ([5, 6]: Vector<Int, 2>)`.
 - `d ∣ n` says that `d` divides `n`, on `ℕ`, `Int` and any type with an instance of `Divisibility`. The sign is
   U+2223, not the `|` of the keyboard. In an editor that uses `heather lsp`, type `\dvd`. It binds like `=` and `<`:
-  `d ∣ a + b` is `d ∣ (a + b)`. On `ℕ` it computes, so `7 ∣ 1001 { Refl() }` checks and
-  `if d ∣ n { … }` works. `omega` reads it for a known `d`, and proves `2 ∣ n → 3 ∣ n → 6 ∣ n`
+  `d ∣ a + b` is `d ∣ (a + b)`. On `ℕ` it computes, so `7 ∣ 21 { Refl() }` checks and
+  `if d ∣ n { … }` works. Giving a factor explicitly can make replay much cheaper.
+  See [`seven_divides`](../lib/std/number/divides.hthr) for `7 ∣ 1001 { Divides::of(143, Refl()) }`.
+  `omega` reads divisibility for a known `d`, and proves `2 ∣ n → 3 ∣ n → 6 ∣ n`
   if the file imports `std::num::facts`.
 - `λ => e` is a function whose argument is `Unit`, short for `λ (_: Unit) => e`. For another argument that isn't used,
   write `λ _ => e`.

@@ -52,5 +52,11 @@
     "date": "2026-12-30T02:15:45Z",
     "failed": 1,
     "summary": "Separate from the suite, replayed the full wire file of lib/std/data/bitvec/byte.hthr in the reference kernel at default fuel on clean master. Only BitVec::is_digit_iff exhausted the 100 million steps. Fixed in 1fd3a9704, see byte-digit-replay."
+  },
+  {
+    "commit": "026547ebf5ef9b10a616513af2ef62ca87de83fc",
+    "date": "2026-12-30T07:00:28Z",
+    "failed": 1,
+    "summary": "Standalone reference replay of lib/std/number/divides.hthr on clean master at default fuel stopped at seven_divides alone. This proof was already listed in unfinished/std.txt. The factor proof costs 11,237 steps. See divisibility-example-replay."
   }
 ]
