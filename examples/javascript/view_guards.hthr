@@ -1,0 +1,74 @@
+// There are two distinct failures. An invalid *view* throws TypeError,
+// even if the requested element would in any case be outside its span.
+// RangeError is possible after the view itself passed the check.
+import self::view_order;
+
+namespace ViewAccess {
+    priv theorem reading<S>(
+        p: ViewAccess<S>, v: DataView, i: JSSize, flag: Value, t: ArrayElement, state: ViewHeap<S>, w: ViewWitness,
+        events: CandidateExecution,
+        taken: v.witness(state.buffers(v.buffer), UnorderedRead, p.views.agent, state.events, p.views.pick) = Some((w, events)),
+    ):
+        p.read_at(v, i, flag, t).run(state) = p.read_window(w, i, v.offset, p.host.to_boolean(flag), t).run(state with { events = events })
+    {
+        rw(read_at);
+        p.views.seen(v, UnorderedRead, state, w, events, λ r => p.read_window(r, i, v.offset, p.host.to_boolean(flag), t), taken)
+    }
+
+    priv theorem writing<S>(
+        p: ViewAccess<S>, v: DataView, i: JSSize, flag: Value, t: ArrayElement, n: Numeric, state: ViewHeap<S>,
+        w: ViewWitness, events: CandidateExecution,
+        taken: v.witness(state.buffers(v.buffer), UnorderedRead, p.views.agent, state.events, p.views.pick) = Some((w, events)),
+    ):
+        p.write_at(v, i, flag, t, n).run(state) = p.write_window(w, i, v.offset, p.host.to_boolean(flag), t, n).run(state with { events = events })
+    {
+        rw(write_at);
+        p.views.seen(v, UnorderedRead, state, w, events, λ r => p.write_window(r, i, v.offset, p.host.to_boolean(flag), t, n), taken)
+    }
+
+    theorem invalid<S>(
+        p: ViewAccess<S>, v: DataView, i: JSSize, flag: Value, t: ArrayElement, n: Numeric, state: ViewHeap<S>,
+        w: ViewWitness, events: CandidateExecution,
+        taken: v.witness(state.buffers(v.buffer), UnorderedRead, p.views.agent, state.events, p.views.pick) = Some((w, events)),
+        bad: w.out_of_bounds() = Some(true),
+    ):
+        p.read_at(v, i, flag, t).run(state) = p.views.failure().run(state with { events = events })
+            ∧ p.write_at(v, i, flag, t, n).run(state) = p.views.vm.ops.error(TypeError).run(state with { events = events })
+    {
+        ⟨by rw(p.reading(v, i, flag, t, state, w, events, taken), read_window, bad),
+            by rw(p.writing(v, i, flag, t, n, state, w, events, taken), write_window, bad)⟩
+    }
+
+    theorem overrun<S>(
+        p: ViewAccess<S>, v: DataView, i: JSSize, flag: Value, t: ArrayElement, n: Numeric, state: ViewHeap<S>,
+        w: ViewWitness, events: CandidateExecution, k: ℕ,
+        taken: v.witness(state.buffers(v.buffer), UnorderedRead, p.views.agent, state.events, p.views.pick) = Some((w, events)),
+        good: w.out_of_bounds() = Some(false),
+        size: w.byte_length() = Some(k),
+        short: k < i.value + t.row().size,
+    ):
+        p.read_at(v, i, flag, t).run(state) = p.views.vm.ops.error(RangeError).run(state with { events = events })
+            ∧ p.write_at(v, i, flag, t, n).run(state) = p.views.vm.ops.error(RangeError).run(state with { events = events })
+    {
+        have yes: Nat::le_bool(Succ(k), i.value + t.row().size) = true := by omega;
+        ⟨by rw(p.reading(v, i, flag, t, state, w, events, taken), read_window, good, size, yes),
+            by rw(p.writing(v, i, flag, t, n, state, w, events, taken), write_window, good, size, yes)⟩
+    }
+
+    theorem inside<S>(
+        p: ViewAccess<S>, v: DataView, i: JSSize, flag: Value, t: ArrayElement, n: Numeric, state: ViewHeap<S>,
+        w: ViewWitness, events: CandidateExecution, k: ℕ,
+        taken: v.witness(state.buffers(v.buffer), UnorderedRead, p.views.agent, state.events, p.views.pick) = Some((w, events)),
+        good: w.out_of_bounds() = Some(false),
+        size: w.byte_length() = Some(k),
+        fits: i.value + t.row().size <= k,
+    ): p.read_at(v, i, flag, t).run(state)
+        = p.load(w, i.value + v.offset, t, false, UnorderedRead, p.host.to_boolean(flag)).run(state with { events = events })
+        ∧ p.write_at(v, i, flag, t, n).run(state)
+        = p.store(w, i.value + v.offset, t, n, false, OrderUnordered, p.host.to_boolean(flag)).run(state with { events = events })
+    {
+        have no: Nat::le_bool(Succ(k), i.value + t.row().size) = false := by omega;
+        ⟨by rw(p.reading(v, i, flag, t, state, w, events, taken), read_window, good, size, no),
+            by rw(p.writing(v, i, flag, t, n, state, w, events, taken), write_window, good, size, no)⟩
+    }
+}

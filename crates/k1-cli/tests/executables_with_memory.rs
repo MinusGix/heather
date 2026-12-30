@@ -117,11 +117,15 @@ fn a_routine_for_bytes_works_on_packed_memory() {
 fn a_program_with_a_vector_gets_memory_by_itself() {
     let at = Place::new("vector");
     at.ok(&["build", &format!("{ROOT}/lib/native/examples/last_first.hthr"), "--out", "last_first", "--proof", "proof.hthr", "--profile", "build.json"]);
-    // Its routines are small enough. Another try would take longer than all that a better choice could save.
-    // Since its output waits in a page, there are two (issues/start-with-a-page-is-one-large-proof.md).
+    // All attempts share one base. A fresh build may need a second choice
+    // to split off main (issues/start-with-a-page-is-one-large-proof.md).
     let profile: serde_json::Value = serde_json::from_str(&at.read("build.json")).unwrap();
-    let tries: u64 = profile["jobs"].as_array().unwrap().iter().flat_map(|job| job["phases"].as_array().unwrap()).filter(|p| p[0] == "open the library").map(|p| p[2].as_u64().unwrap()).sum();
-    assert!(tries <= 2, "{tries}");
+    let count = |phase: &str| profile["jobs"].as_array().unwrap().iter()
+        .flat_map(|job| job["phases"].as_array().unwrap())
+        .filter(|p| p[0] == phase).map(|p| p[2].as_u64().unwrap()).sum::<u64>();
+    assert_eq!(count("open the library"), 1);
+    let tries = count("open a routine choice");
+    assert!((1..=2).contains(&tries), "{tries}");
     let proof = at.read("proof.hthr");
     // It does what the source says, or the growing heap ran out of room on an allocation it requested.
     for part in ["EndsOn(there, olds, words, o,", "theorem made: whole.MadeSo(promise, file)"] { assert!(proof.contains(part), "{part}") }

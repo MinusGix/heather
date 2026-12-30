@@ -18,7 +18,9 @@ at any offset, including unaligned ones. It applies at the point where
 the caller has converted the arguments and established the bounds.
 A JavaScript call also has to perform those conversions and check the
 [view bounds](javascript-views.md). For example, a user-defined `valueOf` can run arbitrary code
-before the write.
+before the write. The [two-view proof](javascript-views.md#writing-through-a-second-view)
+checks a case where two such callbacks discard every byte and then
+restore enough room for the write.
 
 ## From a specification step to a proof
 

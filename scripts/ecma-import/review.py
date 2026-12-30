@@ -229,6 +229,7 @@ import typed_array;
 import raw_bytes;
 import array_buffer;
 import view_versions;
+import view_setters;
 import bigint_text;
 import bigint_arithmetic;
 import bigint_partial;
@@ -281,7 +282,11 @@ import references;"""]
         verify({bitwise_model.OUTPUT: bitwise_model.generate(pinned, draft.REVISION)})
         parts.append("// Compare both dispatches using DraftBits::agreement.\nimport draft_bitwise_laws;")
     view_editions.verify()
+    headers = view_editions.headers(text, headers)
     rules = read_algorithms(text, headers=headers)
+    view_plans = {r.clause: view_model.read(r, earlier=digest == ES2025).plan
+                  for r in rules if r.clause in view_editions.HEADERS}
+    view_editions.callers(view_plans)
     if corrections is None:
         corrections = pending(rules)
     if digest == ES2025:
@@ -397,7 +402,13 @@ import references;"""]
             parts.append(draft.comparison(helper, rule))
             continue
         if rule.clause in view_editions.HEADERS:
-            plan = view_model.read(rule, earlier=digest == ES2025).plan
+            plan = view_plans[rule.clause]
+            if rule.clause == view_editions.VIEW_WRITE and plan.unused:
+                note = ("SetViewValue agrees after mapping the draft's ~unused~ to undefined. "
+                        "The eleven public setters agree directly.")
+                parts.append("// " + note)
+                if restrictions is not None:
+                    restrictions.append(note)
             target = ""
             if rule.clause in view_editions.GETTERS and plan.error == "Zero":
                 note = f"{rule.label} returns +0 out of bounds instead of throwing TypeError (merged #3972)."

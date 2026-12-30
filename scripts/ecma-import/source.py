@@ -12,7 +12,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "1058219ce7b82f9dfb685bed8269037b1fde690bb20ec1bac89099d685010893"
+SNAPSHOT_SHA256 = "e594a9d767099df835855fea3d62ce18632be80376940fe532d00d175c8e8406"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -263,10 +263,31 @@ VIEW_ACCESSORS = {
     VIEW_SIZE: "get DataView.prototype.byteLength",
     VIEW_OFFSET: "get DataView.prototype.byteOffset",
 }
-VIEW_HEADERS = VIEW_RECORDS | VIEW_ACCESSORS
+VIEW_IO = DIRECTORY / "view_access.hthr"
+VIEW_BUILTINS = DIRECTORY / "view_methods.hthr"
+VIEW_READ = "sec-getviewvalue"
+VIEW_WRITE = "sec-setviewvalue"
+VIEW_ARGS = ("_view_: an ECMAScript language value, _requestIndex_: an ECMAScript language value, "
+             f"_isLittleEndian_: an ECMAScript language value, _type_: {ELEMENT}, ")
+VIEW_VALUES = {
+    VIEW_READ: f"GetViewValue ( {VIEW_ARGS}{OP_RESULT}either a Number or a BigInt, or a throw completion",
+    VIEW_WRITE: (f"SetViewValue ( {VIEW_ARGS}_value_: an ECMAScript language value, {OP_RESULT}"
+                 "*undefined* or a throw completion"),
+}
+VIEW_METHODS = {}
+for verb in ("get", "set"):
+    for tag, kind in element_table.TAGS.items():
+        if tag == "uint8clamped":
+            continue
+        args = "_byteOffset_" + (", _value_" if verb == "set" else "")
+        if tag not in ("int8", "uint8"):
+            args += " [ , _littleEndian_ ]"
+        name = f"DataView.prototype.{verb}{kind}"
+        VIEW_METHODS["sec-" + name.lower()] = f"{name} ( {args} )"
+VIEW_HEADERS = VIEW_RECORDS | VIEW_ACCESSORS | VIEW_VALUES | VIEW_METHODS
 
 BUFFER_TABLE = {k: BUFFER_HEADERS[k] for k in (SHARED_READ, BUFFER_GET, BUFFER_SET)}
-ELEMENT_TABLE_USERS = ELEMENT_HEADERS | RAW_HEADERS | BUFFER_TABLE
+ELEMENT_TABLE_USERS = ELEMENT_HEADERS | RAW_HEADERS | BUFFER_TABLE | VIEW_VALUES | VIEW_METHODS
 
 MATH_ROUND = DIRECTORY / "math_round.hthr"
 FLOAT_ROUNDING = {"sec-math.f16round": 16, "sec-math.fround": 32}
@@ -941,6 +962,18 @@ def integral_number(text):
     return lines[0]
 
 
+def builtin_arguments(text):
+    # The four BigInt methods pass an optional operand straight on.
+    # Retain the convention governing a missing argument as well as
+    # explicit "is not present" branches in the other methods.
+    paras = re.findall(r"(?m)^  <p>Unless otherwise specified in the description of a particular function, .*fewer arguments.*</p>\n",
+                       text)
+    expected = "d4206d7428c2abdbb102c241506a3083c32b32115538caf71b4468af380297f9"
+    if len(paras) != 1 or hashlib.sha256(paras[0].encode()).hexdigest() != expected:
+        raise ValueError("review the built-in convention for missing arguments")
+    return paras[0].rstrip()
+
+
 def extract(full_source: bytes):
     if hashlib.sha256(full_source).hexdigest() != SPEC_SHA256:
         raise ValueError(f"expected unmodified spec.html at tc39/ecma262@{REVISION}")
@@ -955,6 +988,7 @@ def extract(full_source: bytes):
     excerpt.append(format_types(text))
     excerpt.append(truncation(text))
     excerpt.append(integral_number(text))
+    excerpt.append(builtin_arguments(text))
     return notice + "\n" + "\n\n".join(excerpt) + "\n"
 
 
@@ -982,6 +1016,8 @@ def tally(bodies):
 
 
 def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
+    if headers.keys() & VIEW_METHODS.keys():
+        builtin_arguments(snapshot)
     if FORMAT in headers:
         format_types(snapshot)
     if headers.keys() & ROUNDING_HEADERS.keys():

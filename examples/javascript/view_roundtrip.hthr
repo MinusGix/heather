@@ -1,0 +1,75 @@
+// Lift byte aliasing through the actual evaluation of SetViewValue
+// and GetViewValue. For setters with user callbacks the relevant bytes
+// are the ones *after both* coercions have returned, and the old heap
+// need not have supported the write at all.
+import self::view_alias;
+import self::size_laws;
+
+namespace ViewAccess {
+    theorem exact_numeric<S>(p: ViewAccess<S>, t: ArrayElement, s: ViewHeap<S>, n: JSNumber, z: ℤ):
+        p.convert(t, t.numeric(n, z).as_value()).run(s) = (Ok(t.numeric(n, z)), s)
+    {
+        rw(convert, ArrayElement::numeric);
+        match t.is_bigint() {
+            _ => Refl(),
+        }
+    }
+
+    theorem through_hooks<S>(
+        p: ViewAccess<S>, x, y, request, value: Value, v, u: DataView, i, j: JSSize, flag, other: Value,
+        t: ArrayElement, before, middle, s: ViewHeap<S>, data: List<u8>, limit: Option<ℕ>, n: JSNumber, z: ℤ,
+        writer: p.views.lookup(x) = Some(v),
+        reader: p.views.lookup(y) = Some(u),
+        index: p.views.vm.to_index(p.symbol, p.policy, request).run(before) = (Ok(i), middle),
+        converted: p.convert(t, value).run(middle) = (Ok(t.numeric(n, z)), s),
+        backing: s.buffers(v.buffer) = LocalBuffer(data, limit),
+        room: v.Room(i, t, limit, data.len()),
+        can_read: u.Room(j, t, limit, data.len()),
+        same: u.buffer = v.buffer,
+        address: j.value + u.offset = i.value + v.offset,
+        endian: p.host.to_boolean(other) = p.host.to_boolean(flag),
+    ): ∃ payload, out: List<u8>,
+        payload.len() = t.row().size
+            ∧ ArrayBuffer::Frame(data, out, payload, i.value + v.offset)
+            ∧ p.set_value(x, request, flag, t, value).run(before) = (Ok(Some(Undefined)), s.replace(v.buffer, LocalBuffer(out, limit)))
+            ∧ p.get_value(y, Number(j.number()), other, t).run(s.replace(v.buffer, LocalBuffer(out, limit)))
+        = (Ok(Some(t.project(n, z))), s.replace(v.buffer, LocalBuffer(out, limit)))
+    {
+        have ⟨bytes, out, width, frame, write, read⟩ :=
+            p.alias(v, u, i, j, flag, other, t, s, data, limit, n, z, backing, room, can_read, same, address, endian);
+        let after := s.replace(v.buffer, LocalBuffer(out, limit));
+        have begin :=
+            p.write_after(x, request, flag, value, t, v, before, middle, s, i, t.numeric(n, z), writer, index, converted);
+        have done := p.completed(x, request, flag, value, t, before, after, begin.trans(write));
+        have exact := JSSize::index_after_length(p.views.vm, p.symbol, p.policy, j, after);
+        have get := p.read_after(y, Number(j.number()), other, t, u, after, after, j, reader, exact);
+        ⟨bytes, out, width, frame, done, get.trans(read)⟩
+    }
+
+    // All index and value conversions are discharged for numeric inputs.
+    // Payload includes the actual bytes chosen for a NaN.
+    theorem roundtrip<S>(
+        p: ViewAccess<S>, x, y: Value, v, u: DataView, i, j: JSSize, flag, other: Value, t: ArrayElement,
+        s: ViewHeap<S>, data: List<u8>, limit: Option<ℕ>, n: JSNumber, z: ℤ,
+        writer: p.views.lookup(x) = Some(v),
+        reader: p.views.lookup(y) = Some(u),
+        backing: s.buffers(v.buffer) = LocalBuffer(data, limit),
+        room: v.Room(i, t, limit, data.len()),
+        can_read: u.Room(j, t, limit, data.len()),
+        same: u.buffer = v.buffer,
+        address: j.value + u.offset = i.value + v.offset,
+        endian: p.host.to_boolean(other) = p.host.to_boolean(flag),
+    ): ∃ payload, out: List<u8>,
+        payload.len() = t.row().size
+            ∧ ArrayBuffer::Frame(data, out, payload, i.value + v.offset)
+            ∧ p.set_value(x, Number(i.number()), flag, t, t.numeric(n, z).as_value()).run(s)
+        = (Ok(Some(Undefined)), s.replace(v.buffer, LocalBuffer(out, limit)))
+            ∧ p.get_value(y, Number(j.number()), other, t).run(s.replace(v.buffer, LocalBuffer(out, limit)))
+        = (Ok(Some(t.project(n, z))), s.replace(v.buffer, LocalBuffer(out, limit)))
+    {
+        p.through_hooks(x, y, Number(i.number()), t.numeric(n, z).as_value(), v, u, i, j, flag, other, t,
+            s, s, s, data, limit, n, z, writer, reader,
+            JSSize::index_after_length(p.views.vm, p.symbol, p.policy, i, s), p.exact_numeric(t, s, n, z),
+            backing, room, can_read, same, address, endian)
+    }
+}

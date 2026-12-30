@@ -104,3 +104,518 @@
           1. Return 𝔽(_offset_).
         </emu-alg>
       </emu-clause>
+
+      <emu-clause id="sec-getviewvalue" type="abstract operation">
+        <h1>
+          GetViewValue (
+            _view_: an ECMAScript language value,
+            _requestIndex_: an ECMAScript language value,
+            _isLittleEndian_: an ECMAScript language value,
+            _type_: a TypedArray element type,
+          ): either a normal completion containing either a Number or a BigInt, or a throw completion
+        </h1>
+        <dl class="header">
+          <dt>description</dt>
+          <dd>It is used by functions on DataView instances to retrieve values from the view's buffer.</dd>
+        </dl>
+        <emu-alg>
+          1. Perform ? RequireInternalSlot(_view_, [[DataView]]).
+          1. Assert: _view_ has a [[ViewedArrayBuffer]] internal slot.
+          1. Let _getIndex_ be ? ToIndex(_requestIndex_).
+          1. Set _isLittleEndian_ to ToBoolean(_isLittleEndian_).
+          1. Let _viewOffset_ be _view_.[[ByteOffset]].
+          1. Let _viewRecord_ be MakeDataViewWithBufferWitnessRecord(_view_, ~unordered~).
+          1. NOTE: Bounds checking is not a synchronizing operation when _view_'s backing buffer is a growable SharedArrayBuffer.
+          1. If IsViewOutOfBounds(_viewRecord_) is *true*, throw a *TypeError* exception.
+          1. Let _viewSize_ be GetViewByteLength(_viewRecord_).
+          1. Let _elementSize_ be the Element Size value specified in <emu-xref href="#table-the-typedarray-constructors"></emu-xref> for Element Type _type_.
+          1. If _getIndex_ + _elementSize_ > _viewSize_, throw a *RangeError* exception.
+          1. Let _bufferIndex_ be _getIndex_ + _viewOffset_.
+          1. Return GetValueFromBuffer(_view_.[[ViewedArrayBuffer]], _bufferIndex_, _type_, *false*, ~unordered~, _isLittleEndian_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-setviewvalue" type="abstract operation">
+        <h1>
+          SetViewValue (
+            _view_: an ECMAScript language value,
+            _requestIndex_: an ECMAScript language value,
+            _isLittleEndian_: an ECMAScript language value,
+            _type_: a TypedArray element type,
+            _value_: an ECMAScript language value,
+          ): either a normal completion containing *undefined* or a throw completion
+        </h1>
+        <dl class="header">
+          <dt>description</dt>
+          <dd>It is used by functions on DataView instances to store values into the view's buffer.</dd>
+        </dl>
+        <emu-alg>
+          1. Perform ? RequireInternalSlot(_view_, [[DataView]]).
+          1. Assert: _view_ has a [[ViewedArrayBuffer]] internal slot.
+          1. Let _getIndex_ be ? ToIndex(_requestIndex_).
+          1. If IsBigIntElementType(_type_) is *true*, let _numberValue_ be ? ToBigInt(_value_).
+          1. Else, let _numberValue_ be ? ToNumber(_value_).
+          1. Set _isLittleEndian_ to ToBoolean(_isLittleEndian_).
+          1. Let _viewOffset_ be _view_.[[ByteOffset]].
+          1. Let _viewRecord_ be MakeDataViewWithBufferWitnessRecord(_view_, ~unordered~).
+          1. NOTE: Bounds checking is not a synchronizing operation when _view_'s backing buffer is a growable SharedArrayBuffer.
+          1. If IsViewOutOfBounds(_viewRecord_) is *true*, throw a *TypeError* exception.
+          1. Let _viewSize_ be GetViewByteLength(_viewRecord_).
+          1. Let _elementSize_ be the Element Size value specified in <emu-xref href="#table-the-typedarray-constructors"></emu-xref> for Element Type _type_.
+          1. If _getIndex_ + _elementSize_ > _viewSize_, throw a *RangeError* exception.
+          1. Let _bufferIndex_ be _getIndex_ + _viewOffset_.
+          1. Perform SetValueInBuffer(_view_.[[ViewedArrayBuffer]], _bufferIndex_, _type_, _numberValue_, *false*, ~unordered~, _isLittleEndian_).
+          1. Return *undefined*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.getint8" type="built-in function">
+        <h1>DataView.prototype.getInt8 ( _byteOffset_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. Return ? GetViewValue(_view_, _byteOffset_, *true*, ~int8~).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.getuint8" type="built-in function">
+        <h1>DataView.prototype.getUint8 ( _byteOffset_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. Return ? GetViewValue(_view_, _byteOffset_, *true*, ~uint8~).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.getint16" type="built-in function">
+        <h1>DataView.prototype.getInt16 ( _byteOffset_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. If _littleEndian_ is not present, set _littleEndian_ to *false*.
+          1. Return ? GetViewValue(_view_, _byteOffset_, _littleEndian_, ~int16~).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.getuint16" type="built-in function">
+        <h1>DataView.prototype.getUint16 ( _byteOffset_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. If _littleEndian_ is not present, set _littleEndian_ to *false*.
+          1. Return ? GetViewValue(_view_, _byteOffset_, _littleEndian_, ~uint16~).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.getint32" type="built-in function">
+        <h1>DataView.prototype.getInt32 ( _byteOffset_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. If _littleEndian_ is not present, set _littleEndian_ to *false*.
+          1. Return ? GetViewValue(_view_, _byteOffset_, _littleEndian_, ~int32~).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.getuint32" type="built-in function">
+        <h1>DataView.prototype.getUint32 ( _byteOffset_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. If _littleEndian_ is not present, set _littleEndian_ to *false*.
+          1. Return ? GetViewValue(_view_, _byteOffset_, _littleEndian_, ~uint32~).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.getbigint64" type="built-in function">
+        <h1>DataView.prototype.getBigInt64 ( _byteOffset_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. Return ? GetViewValue(_view_, _byteOffset_, _littleEndian_, ~bigint64~).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.getbiguint64" type="built-in function">
+        <h1>DataView.prototype.getBigUint64 ( _byteOffset_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. Return ? GetViewValue(_view_, _byteOffset_, _littleEndian_, ~biguint64~).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.getfloat16" type="built-in function">
+        <h1>DataView.prototype.getFloat16 ( _byteOffset_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. If _littleEndian_ is not present, set _littleEndian_ to *false*.
+          1. Return ? GetViewValue(_view_, _byteOffset_, _littleEndian_, ~float16~).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.getfloat32" type="built-in function">
+        <h1>DataView.prototype.getFloat32 ( _byteOffset_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. If _littleEndian_ is not present, set _littleEndian_ to *false*.
+          1. Return ? GetViewValue(_view_, _byteOffset_, _littleEndian_, ~float32~).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.getfloat64" type="built-in function">
+        <h1>DataView.prototype.getFloat64 ( _byteOffset_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. If _littleEndian_ is not present, set _littleEndian_ to *false*.
+          1. Return ? GetViewValue(_view_, _byteOffset_, _littleEndian_, ~float64~).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.setint8" type="built-in function">
+        <h1>DataView.prototype.setInt8 ( _byteOffset_, _value_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. Return ? SetViewValue(_view_, _byteOffset_, *true*, ~int8~, _value_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.setuint8" type="built-in function">
+        <h1>DataView.prototype.setUint8 ( _byteOffset_, _value_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. Return ? SetViewValue(_view_, _byteOffset_, *true*, ~uint8~, _value_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.setint16" type="built-in function">
+        <h1>DataView.prototype.setInt16 ( _byteOffset_, _value_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. If _littleEndian_ is not present, set _littleEndian_ to *false*.
+          1. Return ? SetViewValue(_view_, _byteOffset_, _littleEndian_, ~int16~, _value_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.setuint16" type="built-in function">
+        <h1>DataView.prototype.setUint16 ( _byteOffset_, _value_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. If _littleEndian_ is not present, set _littleEndian_ to *false*.
+          1. Return ? SetViewValue(_view_, _byteOffset_, _littleEndian_, ~uint16~, _value_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.setint32" type="built-in function">
+        <h1>DataView.prototype.setInt32 ( _byteOffset_, _value_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. If _littleEndian_ is not present, set _littleEndian_ to *false*.
+          1. Return ? SetViewValue(_view_, _byteOffset_, _littleEndian_, ~int32~, _value_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.setuint32" type="built-in function">
+        <h1>DataView.prototype.setUint32 ( _byteOffset_, _value_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. If _littleEndian_ is not present, set _littleEndian_ to *false*.
+          1. Return ? SetViewValue(_view_, _byteOffset_, _littleEndian_, ~uint32~, _value_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.setbigint64" type="built-in function">
+        <h1>DataView.prototype.setBigInt64 ( _byteOffset_, _value_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. Return ? SetViewValue(_view_, _byteOffset_, _littleEndian_, ~bigint64~, _value_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.setbiguint64" type="built-in function">
+        <h1>DataView.prototype.setBigUint64 ( _byteOffset_, _value_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. Return ? SetViewValue(_view_, _byteOffset_, _littleEndian_, ~biguint64~, _value_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.setfloat16" type="built-in function">
+        <h1>DataView.prototype.setFloat16 ( _byteOffset_, _value_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. If _littleEndian_ is not present, set _littleEndian_ to *false*.
+          1. Return ? SetViewValue(_view_, _byteOffset_, _littleEndian_, ~float16~, _value_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.setfloat32" type="built-in function">
+        <h1>DataView.prototype.setFloat32 ( _byteOffset_, _value_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. If _littleEndian_ is not present, set _littleEndian_ to *false*.
+          1. Return ? SetViewValue(_view_, _byteOffset_, _littleEndian_, ~float32~, _value_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-dataview.prototype.setfloat64" type="built-in function">
+        <h1>DataView.prototype.setFloat64 ( _byteOffset_, _value_ [ , _littleEndian_ ] )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _view_ be the *this* value.
+          1. If _littleEndian_ is not present, set _littleEndian_ to *false*.
+          1. Return ? SetViewValue(_view_, _byteOffset_, _littleEndian_, ~float64~, _value_).
+        </emu-alg>
+      </emu-clause>
+
+    <emu-table id="table-the-typedarray-constructors" caption="The TypedArray Constructors" oldids="table-49">
+      <table>
+        <thead>
+          <tr>
+            <th>
+              Constructor Name and Intrinsic
+            </th>
+            <th>
+              Element Type
+            </th>
+            <th>
+              Element Size
+            </th>
+            <th>
+              Conversion Operation
+            </th>
+            <th>
+              Description
+            </th>
+          </tr>
+        </thead>
+        <tr>
+          <td>
+            Int8Array<br>
+            <dfn>%Int8Array%</dfn>
+          </td>
+          <td>
+            ~int8~
+          </td>
+          <td>
+            1
+          </td>
+          <td>
+            ToInt8
+          </td>
+          <td>
+            8-bit two's complement signed integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Uint8Array<br>
+            <dfn>%Uint8Array%</dfn>
+          </td>
+          <td>
+            ~uint8~
+          </td>
+          <td>
+            1
+          </td>
+          <td>
+            ToUint8
+          </td>
+          <td>
+            8-bit unsigned integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Uint8ClampedArray<br>
+            <dfn>%Uint8ClampedArray%</dfn>
+          </td>
+          <td>
+            ~uint8clamped~
+          </td>
+          <td>
+            1
+          </td>
+          <td>
+            ToUint8Clamp
+          </td>
+          <td>
+            8-bit unsigned integer (clamped conversion)
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Int16Array<br>
+            <dfn>%Int16Array%</dfn>
+          </td>
+          <td>
+            ~int16~
+          </td>
+          <td>
+            2
+          </td>
+          <td>
+            ToInt16
+          </td>
+          <td>
+            16-bit two's complement signed integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Uint16Array<br>
+            <dfn>%Uint16Array%</dfn>
+          </td>
+          <td>
+            ~uint16~
+          </td>
+          <td>
+            2
+          </td>
+          <td>
+            ToUint16
+          </td>
+          <td>
+            16-bit unsigned integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Int32Array<br>
+            <dfn>%Int32Array%</dfn>
+          </td>
+          <td>
+            ~int32~
+          </td>
+          <td>
+            4
+          </td>
+          <td>
+            ToInt32
+          </td>
+          <td>
+            32-bit two's complement signed integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Uint32Array<br>
+            <dfn>%Uint32Array%</dfn>
+          </td>
+          <td>
+            ~uint32~
+          </td>
+          <td>
+            4
+          </td>
+          <td>
+            ToUint32
+          </td>
+          <td>
+            32-bit unsigned integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            BigInt64Array<br>
+            <dfn>%BigInt64Array%</dfn>
+          </td>
+          <td>
+            ~bigint64~
+          </td>
+          <td>
+            8
+          </td>
+          <td>
+            ToBigInt64
+          </td>
+          <td>
+            64-bit two's complement signed integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            BigUint64Array<br>
+            <dfn>%BigUint64Array%</dfn>
+          </td>
+          <td>
+            ~biguint64~
+          </td>
+          <td>
+            8
+          </td>
+          <td>
+            ToBigUint64
+          </td>
+          <td>
+            64-bit unsigned integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Float16Array<br>
+            <dfn>%Float16Array%</dfn>
+          </td>
+          <td>
+            ~float16~
+          </td>
+          <td>
+            2
+          </td>
+          <td>
+          </td>
+          <td>
+            16-bit IEEE floating point
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Float32Array<br>
+            <dfn>%Float32Array%</dfn>
+          </td>
+          <td>
+            ~float32~
+          </td>
+          <td>
+            4
+          </td>
+          <td>
+          </td>
+          <td>
+            32-bit IEEE floating point
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Float64Array<br>
+            <dfn>%Float64Array%</dfn>
+          </td>
+          <td>
+            ~float64~
+          </td>
+          <td>
+            8
+          </td>
+          <td>
+          </td>
+          <td>
+            64-bit IEEE floating point
+          </td>
+        </tr>
+      </table>
+    </emu-table>
+
+  <p>Unless otherwise specified in the description of a particular function, if a built-in function or constructor is given fewer arguments than the function is specified to require, the function or constructor shall behave exactly as if it had been given sufficient additional arguments, each such argument being the *undefined* value. Such missing arguments are considered to be “not present” and may be identified in that manner by specification algorithms. In the description of a particular function, the terms “*this* value” and “NewTarget” have the meanings given in <emu-xref href="#sec-built-in-function-objects"></emu-xref>.</p>

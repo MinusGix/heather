@@ -1,0 +1,82 @@
+// Relate one access through an ordinary view to the byte operation.
+// Buffer identity is an index into the mutable heap shared by all views.
+import self::view_room;
+
+namespace ViewHeap {
+    theorem here<S>(s: ViewHeap<S>, i: ℕ, b: ArrayBuffer): s.replace(i, b).buffers(i) = b {
+        by rw(replace, same_self)
+    }
+
+    theorem keep_events<S>(s: ViewHeap<S>): (s with { events = s.events }) = s {
+        match s {
+            _ => Refl(),
+        }
+    }
+}
+
+namespace ViewAccess {
+    theorem from_buffer<S>(
+        p: ViewAccess<S>, v: DataView, i: JSSize, flag: Value, t: ArrayElement, n: Numeric, s: ViewHeap<S>,
+        data: List<u8>, limit: Option<ℕ>,
+        backing: s.buffers(v.buffer) = LocalBuffer(data, limit),
+        room: v.Room(i, t, limit, data.len()),
+    ): p.read_at(v, i, flag, t).run(s)
+        = p.load(v.local(data, limit), i.value + v.offset, t, false, UnorderedRead, p.host.to_boolean(flag)).run(s)
+        ∧ p.write_at(v, i, flag, t, n).run(s)
+        = p.store(v.local(data, limit), i.value + v.offset, t, n, false, OrderUnordered, p.host.to_boolean(flag)).run(s)
+    {
+        have ⟨k, good, size, fit⟩ := v.usable(i, t, data, limit, room);
+        have taken := v.sampled(s, data, limit, UnorderedRead, p.views.agent, p.views.pick, backing);
+        have effects := p.inside(v, i, flag, t, n, s, v.local(data, limit), s.events, k, taken, good, size, fit);
+        rw(s.keep_events) in effects;
+        effects
+    }
+
+    theorem loaded<S>(
+        p: ViewAccess<S>, w: ViewWitness, j: ℕ, t: ArrayElement, little: Bool, s: ViewHeap<S>, value: Numeric,
+        result: w.buffer.get_value(j, t, false, UnorderedRead, Some(little), p.views.agent, s.events, p.views.pick) = Some((value, s.events)),
+    ): p.load(w, j, t, false, UnorderedRead, little).run(s) = (Ok(Some(value.as_value())), s) {
+        have done: p.load(w, j, t, false, UnorderedRead, little).run(s)
+            = (Ok(Some(value.as_value())), s with { events = s.events }) := by rw(load, result);
+        rw(s.keep_events) in done;
+        done
+    }
+
+    theorem stored<S>(
+        p: ViewAccess<S>, w: ViewWitness, j: ℕ, t: ArrayElement, n: Numeric, little: Bool, s: ViewHeap<S>,
+        b: ArrayBuffer,
+        result: w.buffer.set_value(j, t, n, false, OrderUnordered, Some(little), p.views.agent, s.events, p.nan) = Some((b, s.events)),
+    ): p.store(w, j, t, n, false, OrderUnordered, little).run(s)
+        = (Ok(Some(())), s.replace(w.view.buffer, b))
+    {
+        let after := s.replace(w.view.buffer, b);
+        have done: p.store(w, j, t, n, false, OrderUnordered, little).run(s)
+            = (Ok(Some(())), after with { events = after.events }) := by rw(store, result);
+        rw(after.keep_events) in done;
+        done
+    }
+
+    theorem read_local<S>(
+        p: ViewAccess<S>, v: DataView, i: JSSize, flag: Value, t: ArrayElement, s: ViewHeap<S>, data: List<u8>,
+        limit: Option<ℕ>, value: Numeric,
+        backing: s.buffers(v.buffer) = LocalBuffer(data, limit),
+        room: v.Room(i, t, limit, data.len()),
+        result: LocalBuffer(data, limit).get_value(i.value + v.offset, t, false, UnorderedRead,
+            Some(p.host.to_boolean(flag)), p.views.agent, s.events, p.views.pick) = Some((value, s.events)),
+    ): p.read_at(v, i, flag, t).run(s) = (Ok(Some(value.as_value())), s) {
+        have effect := p.from_buffer(v, i, flag, t, value, s, data, limit, backing, room);
+        effect.left.trans(p.loaded(v.local(data, limit), i.value + v.offset, t, p.host.to_boolean(flag), s, value, result))
+    }
+
+    theorem write_local<S>(
+        p: ViewAccess<S>, v: DataView, i: JSSize, flag: Value, t: ArrayElement, n: Numeric, s: ViewHeap<S>,
+        data: List<u8>, limit: Option<ℕ>, b: ArrayBuffer,
+        backing: s.buffers(v.buffer) = LocalBuffer(data, limit),
+        room: v.Room(i, t, limit, data.len()),
+        result: LocalBuffer(data, limit).set_value(i.value + v.offset, t, n, false, OrderUnordered,
+            Some(p.host.to_boolean(flag)), p.views.agent, s.events, p.nan) = Some((b, s.events)),
+    ): p.write_at(v, i, flag, t, n).run(s) = (Ok(Some(())), s.replace(v.buffer, b)) {
+        have effect := p.from_buffer(v, i, flag, t, n, s, data, limit, backing, room);
+        effect.right.trans(p.stored(v.local(data, limit), i.value + v.offset, t, n, p.host.to_boolean(flag), s, b, result))
+    }
+}

@@ -1,0 +1,103 @@
+// Copying a value between two views preserves raw non-NaN bytes
+// exactly up to the permutation selected by the two byte orders.
+import self::view_roundtrip;
+import self::raw_rewrite;
+
+namespace ArrayElement {
+    fn rearrange(bs: List<u8>, read, write: Bool) → List<u8> {
+        if read == write { bs } else { bs.rev() }
+    }
+
+    theorem rearrange_width(bs: List<u8>, a, b: Bool): rearrange(bs, a, b).len() = bs.len() {
+        by ground(rearrange, rev_len)
+    }
+
+    theorem opposite_word(t: ArrayElement, bs: List<u8>, little: Bool):
+        t.from_raw_bytes(bs.rev(), ! little) = t.from_raw_bytes(bs, little)
+    {
+        have reverse: RawBytes::order(! little, bs.rev()) = RawBytes::order(little, bs) := match little {
+            false => Refl(),
+            true => rev_involutive(bs),
+        };
+        rw(from_raw_bytes, reverse);
+        Refl()
+    }
+
+    theorem byte_copy(
+        t: ArrayElement, bs: List<u8>, a, b: Bool, nan: Interchange::Choices,
+        width: bs.len() = t.row().size,
+        stable: ¬(t.from_raw_bytes(bs, a) = AsNumber(JSNumber::nan)),
+    ): t.to_raw_bytes(t.from_raw_bytes(bs, a), b, nan) = Some(rearrange(bs, a, b)) {
+        have same: t.from_raw_bytes(rearrange(bs, a, b), b) = t.from_raw_bytes(bs, a) := match a {
+            true => match b {
+                true => Refl(),
+                false => t.opposite_word(bs, true),
+            },
+            false => match b {
+                true => t.opposite_word(bs, false),
+                false => Refl(),
+            },
+        };
+        rw(-same);
+        t.rewrite_bytes(rearrange(bs, a, b), b, nan, rearrange_width(bs, a, b).trans(width), λ eq => stable(same.symm.trans(eq)))
+    }
+
+    theorem decoded_kind(t: ArrayElement, bs: List<u8>, little: Bool):
+        t.from_raw_bytes(bs, little).has_kind(t.is_bigint()) = true
+    {
+        match t {
+            _ => Refl(),
+        }
+    }
+}
+
+namespace ViewAccess {
+    theorem read_bytes<S>(
+        p: ViewAccess<S>, x, flag: Value, v: DataView, i: JSSize, t: ArrayElement, s: ViewHeap<S>, data: List<u8>,
+        limit: Option<ℕ>,
+        brand: p.views.lookup(x) = Some(v),
+        backing: s.buffers(v.buffer) = LocalBuffer(data, limit),
+        room: v.Room(i, t, limit, data.len()),
+    ): p.get_value(x, Number(i.number()), flag, t).run(s) =
+        (Ok(Some(t.from_raw_bytes(data.window(i.value + v.offset, i.value + v.offset + t.row().size),
+            p.host.to_boolean(flag)).as_value())), s)
+    {
+        let j := i.value + v.offset;
+        let bit := p.host.to_boolean(flag);
+        let value := t.from_raw_bytes(data.window(j, j + t.row().size), bit);
+        have exact := JSSize::index_after_length(p.views.vm, p.symbol, p.policy, i, s);
+        have read := p.read_after(x, Number(i.number()), flag, t, v, s, s, i, brand, exact);
+        have got := ArrayBuffer::read_local(data, limit, j, t, false, UnorderedRead, Some(bit),
+            p.views.agent, s.events, p.views.pick, v.within(i, t, limit, data.len(), room));
+        read.trans(p.read_local(v, i, flag, t, s, data, limit, value, backing, room, got))
+    }
+
+    // The source and destination may alias. A conversion can even
+    // discard the original bytes before writing the saved value.
+    theorem write_bytes<S>(
+        p: ViewAccess<S>, x, request, flag, input: Value, v: DataView, i: JSSize, t: ArrayElement,
+        before, middle, s: ViewHeap<S>, data: List<u8>, limit: Option<ℕ>, source: List<u8>, little: Bool,
+        width: source.len() = t.row().size,
+        stable: ¬(t.from_raw_bytes(source, little) = AsNumber(JSNumber::nan)),
+        brand: p.views.lookup(x) = Some(v),
+        index: p.views.vm.to_index(p.symbol, p.policy, request).run(before) = (Ok(i), middle),
+        converted: p.convert(t, input).run(middle) = (Ok(t.from_raw_bytes(source, little)), s),
+        backing: s.buffers(v.buffer) = LocalBuffer(data, limit),
+        room: v.Room(i, t, limit, data.len()),
+    ): p.set_value(x, request, flag, t, input).run(before) =
+        (Ok(Some(Undefined)), s.replace(v.buffer, LocalBuffer(data.put_window(i.value + v.offset,
+            ArrayElement::rearrange(source, little, p.host.to_boolean(flag))), limit)))
+    {
+        let j := i.value + v.offset;
+        let n := t.from_raw_bytes(source, little);
+        let bit := p.host.to_boolean(flag);
+        let bytes := ArrayElement::rearrange(source, little, bit);
+        let fresh := LocalBuffer(data.put_window(j, bytes), limit);
+        have first := p.write_after(x, request, flag, input, t, v, before, middle, s, i, n, brand, index, converted);
+        have stored := ArrayBuffer::write_local(data, limit, j, t, n, false, OrderUnordered, Some(bit), p.views.agent,
+            s.events, p.nan, bytes, v.within(i, t, limit, data.len(), room), t.decoded_kind(source, little),
+            t.byte_copy(source, little, bit, p.nan, width, stable));
+        have done := first.trans(p.write_local(v, i, flag, t, n, s, data, limit, fresh, backing, room, stored));
+        p.completed(x, request, flag, input, t, before, s.replace(v.buffer, fresh), done)
+    }
+}

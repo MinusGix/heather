@@ -1,0 +1,126 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::view_store;
+
+// ECMA-262 #sec-getviewvalue
+fn ViewAccess::read_window<S>(
+    p: ViewAccess<S>,
+    w: ViewWitness,
+    index: JSSize,
+    start: ℕ,
+    little: Bool,
+    t: ArrayElement,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    match w.out_of_bounds() {
+        None => Eval::pure(None),
+        Some(true) => p.views.vm.ops.error(TypeError),
+        Some(false) => match w.byte_length() {
+            None => Eval::pure(None),
+            Some(limit) => {
+                if limit < index.value + t.row().size {
+                    p.views.vm.ops.error(RangeError)
+                } else {
+                    p.load(w, index.value + start, t, false, UnorderedRead, little)
+                }
+            },
+        },
+    }
+}
+
+fn ViewAccess::read_at<S>(
+    p: ViewAccess<S>,
+    view: DataView,
+    index: JSSize,
+    flag: Value,
+    t: ArrayElement,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    let little := p.host.to_boolean(flag);
+    let start := view.offset;
+    p.views.observe(view, UnorderedRead, λ w => p.read_window(w, index, start, little, t))
+}
+
+fn ViewAccess::get_value<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    flag: Value,
+    t: ArrayElement,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.views.branded(receiver, λ view => {
+        let index <- p.views.vm.to_index(p.symbol, p.policy, request);
+        p.read_at(view, index, flag, t)
+    })
+}
+
+// ECMA-262 #sec-setviewvalue
+fn ViewAccess::convert<S>(p: ViewAccess<S>, t: ArrayElement, value: Value) → Eval<ViewHeap<S>, Numeric> {
+    if t.is_bigint() {
+        p.views.vm.to_bigint(p.symbol, value).map(λ n => AsBigInt(n))
+    } else {
+        p.views.vm.to_number(p.symbol, p.policy, value).map(λ n => AsNumber(n))
+    }
+}
+
+fn ViewAccess::write_window<S>(
+    p: ViewAccess<S>,
+    w: ViewWitness,
+    index: JSSize,
+    start: ℕ,
+    little: Bool,
+    t: ArrayElement,
+    number: Numeric,
+) → Eval<ViewHeap<S>, Option<Unit>> {
+    match w.out_of_bounds() {
+        None => Eval::pure(None),
+        Some(true) => p.views.vm.ops.error(TypeError),
+        Some(false) => match w.byte_length() {
+            None => Eval::pure(None),
+            Some(limit) => {
+                if limit < index.value + t.row().size {
+                    p.views.vm.ops.error(RangeError)
+                } else {
+                    p.store(w, index.value + start, t, number, false, OrderUnordered, little)
+                }
+            },
+        },
+    }
+}
+
+fn ViewAccess::write_at<S>(
+    p: ViewAccess<S>,
+    view: DataView,
+    index: JSSize,
+    flag: Value,
+    t: ArrayElement,
+    number: Numeric,
+) → Eval<ViewHeap<S>, Option<Unit>> {
+    let little := p.host.to_boolean(flag);
+    let start := view.offset;
+    p.views.observe(view, UnorderedRead, λ w => p.write_window(w, index, start, little, t, number))
+}
+
+fn ViewAccess::write<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    flag: Value,
+    t: ArrayElement,
+    value: Value,
+) → Eval<ViewHeap<S>, Option<Unit>> {
+    p.views.branded(receiver, λ view => {
+        let index <- p.views.vm.to_index(p.symbol, p.policy, request);
+        let number <- p.convert(t, value);
+        p.write_at(view, index, flag, t, number)
+    })
+}
+
+fn ViewAccess::set_value<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    flag: Value,
+    t: ArrayElement,
+    value: Value,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.write(receiver, request, flag, t, value).map(λ done => done.map(λ _ => Undefined))
+}

@@ -1,7 +1,9 @@
 """Lower the DataView clauses with a shared, checked slot refinement."""
 import re
 
+import element_table
 from references import Reader
+from source import VIEW_METHODS, VIEW_VALUES, VIEW_WRITE
 from source import PARAMETER, VIEW_BUFFER, VIEW_LENGTH, VIEW_OFFSET, VIEW_OUT, VIEW_RECORD, VIEW_SIZE
 from structured import require
 import view_emit
@@ -15,7 +17,7 @@ class ViewReader(Reader):
         self.rule = rule
         self.earlier = earlier
         self.types = {}
-        self.refinement = None
+        self.refinement = self.converted = None
 
     def param(self, name):
         return self.names[f"_{name}_"]
@@ -77,11 +79,14 @@ class ViewReader(Reader):
         self.refinement = self.index, view
         self.expect(f"Assert: {view} has a [[ViewedArrayBuffer]] internal slot.")
 
-    def guard(self, view, *, getter=False):
+    def guard(self, view, *, getter=False, access=False):
         record, order = self.match(rf"Let {NAME} be MakeDataViewWithBufferWitnessRecord\({view}, (~[a-z-]+~)\)\.")
         require(order in view_emit.ORDERS and record not in self.bound, "unexpected witness binding or read order")
         self.bound.add(record)
         self.types[record] = "ViewWitness"
+        if access:
+            self.expect(f"NOTE: Bounds checking is not a synchronizing operation when {view}'s backing buffer "
+                        "is a growable SharedArrayBuffer.")
         prefix = f"If IsViewOutOfBounds({record}) is *true*, "
         line = self.take()
         require(line.startswith(prefix), "expected a bounds check on the witness")
@@ -92,6 +97,70 @@ class ViewReader(Reader):
         require(action in actions, f"unrecognized out-of-bounds action {action}")
         error = actions[action]
         return record, view_emit.Guard(order, error)
+
+    def access(self):
+        write = self.rule.clause == VIEW_WRITE
+        view, request = self.param("view"), self.param("requestIndex")
+        endian, element = self.param("isLittleEndian"), self.param("type")
+        self.brand(view)
+        index = self.typed(f"? ToIndex({request})", "Index")
+        if write:
+            value = self.param("value")
+            number, = self.match(rf"If IsBigIntElementType\({element}\) is \*true\*, let {NAME} be "
+                                 rf"\? ToBigInt\({value}\)\.")
+            require(number not in self.bound, f"repeated binding of {number}")
+            self.bound.add(number)
+            self.types[number] = "Number|BigInt"
+            other = "Otherwise" if self.earlier else "Else"
+            self.expect(f"{other}, let {number} be ? ToNumber({value}).")
+        self.expect(f"Set {endian} to ToBoolean({endian}).")
+        self.converted = self.index, endian
+        start = self.typed(f"{view}.[[ByteOffset]]", "Index")
+        witness, guard = self.guard(view, access=True)
+        length = self.typed(f"GetViewByteLength({witness})", "Index")
+        size = self.typed(f"the Element Size value specified in {element_table.XREF} for Element Type {element}", "Index")
+        op, error = self.match(rf"If {index} \+ {size} (>|≥) {length}, throw a \*(TypeError|RangeError)\* exception\.")
+        address = self.typed(f"{index} + {start}", "Index")
+        args = f"{view}.[[ViewedArrayBuffer]], {address}, {element}, "
+        method = "Perform SetValueInBuffer" if write else "Return GetValueFromBuffer"
+        if write:
+            args += f"{number}, "
+        flag, order = self.match(re.escape(f"{method}({args}") +
+                                 rf"\*(true|false)\*, (~[a-z-]+~), {endian}\)\.")
+        require(order in view_emit.ORDERS, "expected non-initializing access")
+        unused = False
+        if write:
+            result, = self.match(r"Return (\*undefined\*|~unused~)\.")
+            unused = result == "~unused~"
+            require(unused == ("~unused~" in self.rule.header), "setter result does not match its signature")
+        return view_emit.Access(guard, op, error, flag, order, unused)
+
+    def method(self):
+        view = self.typed("the *this* value", "Value")
+        index = self.param("byteOffset")
+        write = "_value_" in self.names
+        operation = "SetViewValue" if write else "GetViewValue"
+        tail = f", {self.param('value')}" if write else ""
+        missing = "Undefined"
+        if self.index < len(self.lines) and self.lines[self.index].startswith("1. If "):
+            require("_littleEndian_" in self.names, "unexpected default for one-byte method")
+            little = self.param("littleEndian")
+            default, = self.match(rf"If {little} is not present, set {little} to \*(true|false)\*\.")
+            missing = f"Boolean({default})"
+        action, flag, tag = self.match(
+            rf"(Return|Perform) \? {operation}\({view}, {index}, ({PARAMETER.pattern}|\*true\*|\*false\*), "
+            rf"~([a-z0-9]+)~{tail}\)\.")
+        require(tag in {r.tag for r in self.rule.elements}, "unknown array element type")
+        if "_littleEndian_" in self.names:
+            require(flag == self.param("littleEndian"), "missing byte order parameter")
+            endian = missing
+        else:
+            require(flag in ("*true*", "*false*"), "unbound byte order argument")
+            endian = f"Boolean({flag[1:-1]})"
+        if action == "Perform":
+            require(write, "read result discarded")
+            self.expect("Return *undefined*.")
+        return view_emit.Method(write, tag, "_littleEndian_" in self.names, endian, action == "Perform")
 
     def getter(self):
         view = self.typed("the *this* value", "Value")
@@ -113,7 +182,12 @@ class ViewReader(Reader):
 def read(rule, earlier=False):
     reader = ViewReader(rule, earlier)
     method = {VIEW_RECORD: reader.record, VIEW_OUT: reader.bounds, VIEW_LENGTH: reader.length}
-    reader.plan = method.get(rule.clause, reader.getter)()
+    if rule.clause in VIEW_VALUES:
+        reader.plan = reader.access()
+    elif rule.clause in VIEW_METHODS:
+        reader.plan = reader.method()
+    else:
+        reader.plan = method.get(rule.clause, reader.getter)()
     reader.finish()
     return reader
 

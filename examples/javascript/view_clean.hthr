@@ -1,0 +1,132 @@
+import self::view_sample;
+import self::total_integer;
+import self::raw_nan;
+import self::endian_fields;
+import self::endian_pattern;
+import self::bigint_round;
+
+namespace AccessProbe {
+    fn Clean(t: ArrayElement, a: Bool) → Sort {
+        ¬(t.from_raw_bytes(source(t), a) = AsNumber(JSNumber::nan))
+    }
+
+    priv theorem non_nan(z: ℤ): ¬(AsNumber(SafeInteger::from_integer(z)) = AsNumber(JSNumber::nan)) {
+        λ h => {
+            have bad := cong_fn(λ v => v.as_value().is_nan(), h);
+            have excluded := IntegerRounding::no_nan(z, SafeInteger::from_integer(z), SafeInteger::total(z));
+            have yes: Number(SafeInteger::from_integer(z)).is_nan() = true := bad;
+            by ground
+        }
+    }
+
+    priv theorem not_bigint(z: ℤ): ¬(AsBigInt(z) = AsNumber(JSNumber::nan)) { λ h => by ground(h) }
+
+    priv theorem by_kind(
+        t: ArrayElement, bit: Bool,
+        integer: t.from_raw_bytes(source(t), bit) =
+            RawBytes::to_integer(t.row().size, t.is_unsigned(), t.is_bigint(), RawBytes::order(bit, source(t))),
+    ): Clean(t, bit) {
+        rw(Clean, integer, RawBytes::to_integer, RawBytes::promote);
+        match t.is_bigint() {
+            true => not_bigint(_),
+            false => non_nan(_),
+        }
+    }
+
+    // For all three formats, NaN requires the five bits after the
+    // sign to be ones. Only the high byte needs inspection.
+    priv theorem limits(
+        F: Format, k: ℕ,
+        l: Interchange::Layout(F, Succ(k)),
+        bits: F.frac <= 2 + k * 8,
+    ): Interchange::split(F) = 128 * 256 ^ k ∧ 124 * 256 ^ k <= FloatIndex::end(F) {
+        have width := l.width;
+        have product: 256 ^ Succ(k) = 256 * 256 ^ k := mul_comm(256 ^ k, 256);
+        rw(RawBytes::capacity, product) in width;
+        have top: Interchange::split(F) = 128 * 256 ^ k := by omega;
+        have bound: fhalf(F) <= 4 * 256 ^ k := {
+            have up := pow_le_pow_r(2, F.frac, 2 + k * 8, by omega, bits);
+            rw(pow_add, RawBytes::capacity) in up;
+            up
+        };
+        have sum := top;
+        rw(Interchange::split) in sum;
+        ⟨top, by omega⟩
+    }
+
+    priv theorem high(
+        F: Format, k: ℕ,
+        l: Interchange::Layout(F, Succ(k)),
+        bits: F.frac <= 2 + k * 8,
+        bs, xs: List<u8>, b: u8,
+        length: xs.len() = k,
+        last: bs = xs ++ [b],
+        safe: ¬((124 <= b.to_nat() ∧ b.to_nat() < 128) ∨ 128 + 124 <= b.to_nat()),
+    ): Interchange::magnitude(RawBytes::value(bs), Interchange::split(F)) <= FloatIndex::end(F) {
+        have ⟨top, bound⟩ := limits(F, k, l, bits);
+        have lo := RawBytes::bound(xs);
+        rw(length) in lo;
+        have test := Endian::check_pattern(RawBytes::value(xs), b.to_nat(), 124, 128, 256 ^ k, lo);
+        have digit: RawBytes::value([b]) = b.to_nat() := { rw(RawBytes::low); Refl() };
+        rw(last, Endian::together, digit, top, length);
+        le_trans(le_of_not_lt(_, _, λ h => safe(test.left(h))), bound)
+    }
+
+    priv theorem float_ok(
+        t: ArrayElement, a: Bool, F: Format, w: ℕ, l: Interchange::Layout(F, w), widen: Float(F) → JSNumber,
+        keeps: ∀ x: Float(F), Float::is_nan(binary64, widen(x)) = Float::is_nan(F, x),
+        read: t.from_raw_bytes(source(t), a) = AsNumber(widen(Interchange::load(F, w, l, RawBytes::order(a, source(t))))),
+        width: t.row().size = w,
+        bound: Interchange::magnitude(RawBytes::value(RawBytes::order(a, source(t))), Interchange::split(F)) <= FloatIndex::end(F),
+    ): Clean(t, a) {
+        let bs := RawBytes::order(a, source(t));
+        have sa := RawBytes::length(a, source(t)).trans(size(t)).trans(width);
+        have test := Interchange::nan_iff(F, w, l, bs, sa, widen, keeps);
+        λ bad => {
+            have nan := test.mp(read.symm.trans(bad));
+            by omega
+        }
+    }
+
+    priv theorem lane16(a: Bool): Clean(EFloat16, a) {
+        float_ok(EFloat16, a, binary16, 2, Interchange::half,
+            λ x => FloatCast::cast(binary16, x, binary64, FloatCast::double),
+            Interchange::widen_nan(binary16, FloatCast::half_to_double),
+            Refl(), Refl(), match a {
+                true => high(binary16, 1, Interchange::half, by decide, _, [18], 52, Refl(), Refl(), by decide),
+                false => high(binary16, 1, Interchange::half, by decide, _, [52], 18, Refl(), Refl(), by decide),
+            })
+    }
+
+    priv theorem lane32(a: Bool): Clean(EFloat32, a) {
+        float_ok(EFloat32, a, binary32, 4, Interchange::single,
+            λ x => FloatCast::cast(binary32, x, binary64, FloatCast::double),
+            Interchange::widen_nan(binary32, FloatCast::single_to_double),
+            Refl(), Refl(), match a {
+                true =>
+                    high(binary32, 3, Interchange::single, by decide, _, [18, 52, 86], 120, Refl(), Refl(), by decide),
+                false =>
+                    high(binary32, 3, Interchange::single, by decide, _, [120, 86, 52], 18, Refl(), Refl(), by decide),
+            })
+    }
+
+    priv theorem lane64(a: Bool): Clean(EFloat64, a) {
+        float_ok(EFloat64, a, binary64, 8, Interchange::double,
+            λ x => x, λ _ => Refl(),
+            Refl(), Refl(), match a {
+                true =>
+                    high(binary64, 7, Interchange::double, by decide, _, [18, 52, 86, 120, 154, 188, 222], 240, Refl(), Refl(), by decide),
+                false =>
+                    high(binary64, 7, Interchange::double, by decide, _, [240, 222, 188, 154, 120, 86, 52], 18, Refl(), Refl(), by decide),
+            })
+    }
+
+    theorem stable(t: ArrayElement, a: Bool): Clean(t, a) {
+        match t {
+            EFloat16 => lane16(a),
+            EFloat32 => lane32(a),
+            EFloat64 => lane64(a),
+            _ => by_kind(_, a, Refl()),
+        }
+    }
+}

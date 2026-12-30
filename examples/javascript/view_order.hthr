@@ -1,0 +1,126 @@
+// These laws quantify over complete state transitions, including hooks
+// that resize, detach, allocate or throw before the unordered witness.
+import self::view_effects;
+import self::view_methods;
+
+// Reason about one completed action without reducing its implementation.
+namespace Eval {
+    theorem starts_ok<S, A, B>(
+        e: Eval<S, B>, first: Eval<S, A>, next: A → Eval<S, B>, s, t: S, a: A,
+        plan: e = first.bind(next),
+        done: first.run(s) = (Ok(a), t),
+    ): e.run(s) = next(a).run(t) {
+        by rw(plan, bind, done)
+    }
+
+    theorem starts_err<S, A, B>(
+        e: Eval<S, B>, first: Eval<S, A>, next: A → Eval<S, B>, s, t: S, ex: Value,
+        plan: e = first.bind(next),
+        thrown: first.run(s) = (Err(ex), t),
+    ): e.run(s) = (Err(ex), t) {
+        by rw(plan, bind, thrown)
+    }
+}
+
+namespace ViewAccess {
+    theorem unbranded<S>(
+        p: ViewAccess<S>, x, request, flag, value: Value, t: ArrayElement,
+        missing: p.views.lookup(x) = None,
+    ):
+        p.get_value(x, request, flag, t) = p.views.failure()
+            ∧ p.set_value(x, request, flag, t, value) = p.views.failure()
+    {
+        ⟨by rw(get_value, Views::dispatch, missing),
+            by rw(set_value, write, Views::dispatch, missing)⟩
+    }
+
+    priv theorem begin_read<S>(
+        p: ViewAccess<S>, x, request, flag: Value, t: ArrayElement, v: DataView,
+        brand: p.views.lookup(x) = Some(v),
+    ): p.get_value(x, request, flag, t)
+        = p.views.vm.to_index(p.symbol, p.policy, request).bind(λ i => p.read_at(v, i, flag, t))
+    {
+        by rw(get_value, p.views.licensed(x, v, brand))
+    }
+
+    priv theorem begin_write<S>(
+        p: ViewAccess<S>, x, request, flag, value: Value, t: ArrayElement, v: DataView,
+        brand: p.views.lookup(x) = Some(v),
+    ): p.write(x, request, flag, t, value)
+        = p.views.vm.to_index(p.symbol, p.policy, request).bind(λ i =>
+            p.convert(t, value).bind(λ n => p.write_at(v, i, flag, t, n)))
+    {
+        by rw(write, p.views.licensed(x, v, brand))
+    }
+
+    theorem index_throw<S>(
+        p: ViewAccess<S>, x, request, flag, value: Value, t: ArrayElement, v: DataView, before, after: ViewHeap<S>,
+        ex: Value,
+        brand: p.views.lookup(x) = Some(v),
+        thrown: p.views.vm.to_index(p.symbol, p.policy, request).run(before) = (Err(ex), after),
+    ):
+        p.get_value(x, request, flag, t).run(before) = (Err(ex), after)
+            ∧ p.set_value(x, request, flag, t, value).run(before) = (Err(ex), after)
+    {
+        have interrupted: p.write(x, request, flag, t, value).run(before) = (Err(ex), after) :=
+            Eval::starts_err(p.write(x, request, flag, t, value), p.views.vm.to_index(p.symbol, p.policy, request),
+                λ j => p.convert(t, value).bind(λ y => p.write_at(v, j, flag, t, y)), before, after, ex,
+                p.begin_write(x, request, flag, value, t, v, brand), thrown);
+        ⟨Eval::starts_err(p.get_value(x, request, flag, t), p.views.vm.to_index(p.symbol, p.policy, request),
+            λ j => p.read_at(v, j, flag, t), before, after, ex,
+            p.begin_read(x, request, flag, t, v, brand), thrown),
+            by rw(set_value, Eval::map, Eval::bind, interrupted)⟩
+    }
+
+    priv theorem indexed<S>(
+        p: ViewAccess<S>, x, request, flag, value: Value, t: ArrayElement, v: DataView, before, middle: ViewHeap<S>,
+        i: JSSize,
+        brand: p.views.lookup(x) = Some(v),
+        index: p.views.vm.to_index(p.symbol, p.policy, request).run(before) = (Ok(i), middle),
+    ): p.write(x, request, flag, t, value).run(before)
+        = p.convert(t, value).bind(λ y => p.write_at(v, i, flag, t, y)).run(middle)
+    {
+        Eval::starts_ok(p.write(x, request, flag, t, value), p.views.vm.to_index(p.symbol, p.policy, request),
+            λ j => p.convert(t, value).bind(λ y => p.write_at(v, j, flag, t, y)), before, middle, i,
+            p.begin_write(x, request, flag, value, t, v, brand), index)
+    }
+
+    theorem conversion_throw<S>(
+        p: ViewAccess<S>, x, request, flag, value: Value, t: ArrayElement, v: DataView,
+        before, middle, after: ViewHeap<S>, i: JSSize, ex: Value,
+        brand: p.views.lookup(x) = Some(v),
+        index: p.views.vm.to_index(p.symbol, p.policy, request).run(before) = (Ok(i), middle),
+        thrown: p.convert(t, value).run(middle) = (Err(ex), after),
+    ): p.set_value(x, request, flag, t, value).run(before) = (Err(ex), after) {
+        have interrupted: p.write(x, request, flag, t, value).run(before) = (Err(ex), after) :=
+            p.indexed(x, request, flag, value, t, v, before, middle, i, brand, index).trans(Eval::bind_err(thrown, λ y => p.write_at(v, i, flag, t, y)));
+        by rw(set_value, Eval::map, Eval::bind, interrupted)
+    }
+
+    theorem read_after<S>(
+        p: ViewAccess<S>, x, request, flag: Value, t: ArrayElement, v: DataView, before, after: ViewHeap<S>, i: JSSize,
+        brand: p.views.lookup(x) = Some(v),
+        index: p.views.vm.to_index(p.symbol, p.policy, request).run(before) = (Ok(i), after),
+    ): p.get_value(x, request, flag, t).run(before) = p.read_at(v, i, flag, t).run(after) {
+        Eval::starts_ok(p.get_value(x, request, flag, t), p.views.vm.to_index(p.symbol, p.policy, request),
+            λ j => p.read_at(v, j, flag, t), before, after, i,
+            p.begin_read(x, request, flag, t, v, brand), index)
+    }
+
+    theorem write_after<S>(
+        p: ViewAccess<S>, x, request, flag, value: Value, t: ArrayElement, v: DataView,
+        before, middle, after: ViewHeap<S>, i: JSSize, n: Numeric,
+        brand: p.views.lookup(x) = Some(v),
+        index: p.views.vm.to_index(p.symbol, p.policy, request).run(before) = (Ok(i), middle),
+        converted: p.convert(t, value).run(middle) = (Ok(n), after),
+    ): p.write(x, request, flag, t, value).run(before) = p.write_at(v, i, flag, t, n).run(after) {
+        p.indexed(x, request, flag, value, t, v, before, middle, i, brand, index).trans(Eval::bind_ok(converted, λ y => p.write_at(v, i, flag, t, y)))
+    }
+
+    theorem completed<S>(
+        p: ViewAccess<S>, x, request, flag, value: Value, t: ArrayElement, before, after: ViewHeap<S>,
+        written: p.write(x, request, flag, t, value).run(before) = (Ok(Some(())), after),
+    ): p.set_value(x, request, flag, t, value).run(before) = (Ok(Some(Undefined)), after) {
+        by rw(set_value, Eval::map, Eval::bind, written)
+    }
+}

@@ -106,5 +106,23 @@
     "date": "2026-12-30T16:00:19Z",
     "failed": 1,
     "summary": "The corpus test damage::no_randomly_seeded_tables fails on both checkouts. The omega prover imports randomly seeded hash tables in src/dag.rs and src/lib.rs. Reproduced with scripts/test --isolate heather-k1-corpus damage no_randomly_seeded_tables on clean master."
+  },
+  {
+    "commit": "5fcd8dd7a60c21f2f86a976e6cc8071cbf961326",
+    "date": "2026-12-30T19:58:16Z",
+    "failed": 1,
+    "summary": "On clean master, scripts/test --isolate heather-k1-cli executables_with_memory a_program_with_a_vector_gets_memory_by_itself counted 3 opens for a maximum of 2. The same test failed on the JavaScript branch. Both passed with a warm cache. The phase count includes opening the base as well as extending it for each routine choice."
+  },
+  {
+    "commit": "ed0f35c885552dd9f7a4975a6ac0986183bea81e",
+    "date": "2026-12-30T21:56:49Z",
+    "failed": 1,
+    "summary": "On clean master, scripts/test --isolate heather-k1-cli executables_with_memory a_program_with_a_vector_gets_memory_by_itself counted 4 opens for a maximum of 2. The phase count includes checking and opening the base as well as routine choices."
+  },
+  {
+    "commit": "ed0f35c885552dd9f7a4975a6ac0986183bea81e",
+    "date": "2026-12-30T22:25:09Z",
+    "failed": 1,
+    "summary": "Clean master rejected one ten-line Heather check using only std::num. Rewriting the two equalities left to right in a Boolean guard over generated decidable equality gives “K1 rejected declaration”. Reversing them succeeds on the JavaScript branch. This reduces a failure found with the Date conversion proof."
   }
 ]

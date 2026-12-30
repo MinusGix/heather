@@ -17,6 +17,31 @@ from source import TARGET
 
 REVISION = "3bdf15a6e251c469fea90cc613486b84272785a7"
 VIEW_GETTERS = tuple("test/built-ins/DataView/prototype/" + k for k in ("buffer", "byteLength", "byteOffset"))
+VIEW_METHODS = {
+    "test/built-ins/DataView/prototype/getBigInt64": "a37d214206580349b35990fa05c78958f2d70c2b416ce91f5e82fb5f2e4ee65f",
+    "test/built-ins/DataView/prototype/getBigUint64": "8a0f539c75522a62d2d9c6529b4388c4c4431041c4bb8296b559035ee7cd61c0",
+    "test/built-ins/DataView/prototype/getFloat16": "c8e66dfbdd4ace2a1a5f10cc027ee7866644d230685690e056d33026df65048e",
+    "test/built-ins/DataView/prototype/getFloat32": "a5a0670c372499d6805edcd1a5bee524bd2a6d227546efd095c1324d92da486e",
+    "test/built-ins/DataView/prototype/getFloat64": "7e61d1bab81f3b7f5ec9736441a7d6bd9679e85b036576fa18d0e1ce90764dcd",
+    "test/built-ins/DataView/prototype/getInt16": "a4e51c652b509edb649347c49fee07ca8b3170b16f6dfb17f4a4cdcf29b2dcc8",
+    "test/built-ins/DataView/prototype/getInt32": "fa337ff62ac091202fa920080f3162e8fae28d975095a7272edc99df2c13bc5f",
+    "test/built-ins/DataView/prototype/getInt8": "9dd676cd33124f3894b571ab28fc20c6bda00572889bcb5f142a34f8f4d6e677",
+    "test/built-ins/DataView/prototype/getUint16": "c1c57cad6b4f197dcf94e8a94808351f199e065e67f2671ab0a00a0c6fd4f56e",
+    "test/built-ins/DataView/prototype/getUint32": "519a6c2bdf4968ffddd2d0cb1f2276aa111c1aebd58141861c23f1b6c1927a65",
+    "test/built-ins/DataView/prototype/getUint8": "5cf08cca712c937512cd947a208a488f51b9c4aa5e6d51e6de27d588af378c6c",
+    "test/built-ins/DataView/prototype/setBigInt64": "d6895f7b0ad422e830d5bfe057b5156e39609790806e09e772dad0dba8827233",
+    "test/built-ins/DataView/prototype/setBigUint64": "5cdc5494be82eb70dab96834b6287cb1fc28934e555334d025d46ffb5277f436",
+    "test/built-ins/DataView/prototype/setFloat16": "d334d47caf8a7516bf7aebc8e7efe8dfbf59c2e74dce7797394713324ff43c57",
+    "test/built-ins/DataView/prototype/setFloat32": "51ff5c016986d3dbedb83713f72f62aff68449ab34345d810a86de556437a7c0",
+    "test/built-ins/DataView/prototype/setFloat64": "23a03eae289b19b2c8453892ded37e89f3c778d4e10987a266030a8ac0b8d305",
+    "test/built-ins/DataView/prototype/setInt16": "49b8d6ae5878e4782204fcfbab64cf001740ee8381dadfc340c734fd37f902f3",
+    "test/built-ins/DataView/prototype/setInt32": "c979e1f1d60e6748fbd747f010ca010d0feca11c1b0581436ddca3b5147cb6c4",
+    "test/built-ins/DataView/prototype/setInt8": "f2f07a022c2e24a167eeccb70b14299fa309f395fcecf740d3f7363824ba0e70",
+    "test/built-ins/DataView/prototype/setUint16": "983a413d224330deb120b35ce876b028fa324a28391ac1595d3d370dcfc723a2",
+    "test/built-ins/DataView/prototype/setUint32": "380beb48870f2290171eecdbc906039381b886b784f355a6f558776c7c01fa8c",
+    "test/built-ins/DataView/prototype/setUint8": "f01cc27b01e6fbb88b5715ff0b6d64e57ed54f0323211b82c3e0ea386fcf3fc7",
+}
+VIEWS = (*VIEW_GETTERS, *VIEW_METHODS)
 STRING_IS_WELL_FORMED = "test/built-ins/String/prototype/isWellFormed"
 STRING_TO_WELL_FORMED = "test/built-ins/String/prototype/toWellFormed"
 NUMBER_FINITE = "test/built-ins/Number/isFinite"
@@ -139,6 +164,8 @@ SELECT = {
 }
 DONE = "doneprintHandle.js"
 HELPERS = {
+    **dict.fromkeys(VIEW_METHODS, ("byteConversionValues.js", "compareArray.js", "detachArrayBuffer.js",
+                                  "isConstructor.js", "propertyHelper.js")),
     **dict.fromkeys(VIEW_GETTERS, ("propertyHelper.js", "detachArrayBuffer.js")),
     **{folder: ("isConstructor.js", "propertyHelper.js") for folder in MATH_ROUNDING},
     F16ROUND: ("isConstructor.js", "propertyHelper.js", "byteConversionValues.js"),
@@ -194,6 +221,7 @@ HELPERS = {
     WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
 }
 PINS = {
+    **VIEW_METHODS,
     VIEW_GETTERS[0]: "7e36346bbfd609296c545168ce6c2688683263a275c6fe0a08b6c55397fdcce2",
     VIEW_GETTERS[1]: "bd926eb1728c5e64d26469dd22c7afd384e013d2256c855a70183c7b83dd61ad",
     VIEW_GETTERS[2]: "702c3c640f5b096df1e9c1555b99b1e2f74ca1c71471ebb54831019c05b2969c",
@@ -290,7 +318,7 @@ LABELS.update({folder: "Math." + folder.rsplit("/", 1)[1] for folder in MATH_ROU
 LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "BigInt"})
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
-GROUPS = {"views": VIEW_GETTERS,
+GROUPS = {"views": VIEW_GETTERS, "view-access": tuple(VIEW_METHODS),
           "collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,
                           SET_HAS, SET_ADD, SET_DELETE, SET_CLEAR, SET_SIZE),
           "forEach": (MAP_FOREACH, SET_FOREACH),
@@ -479,19 +507,25 @@ write(JSON.stringify({
           typeof ArrayBuffer.prototype.transfer === "function",
   resize: typeof ArrayBuffer.prototype.resize === "function",
   shared: typeof SharedArrayBuffer === "function",
+  immutable: typeof ArrayBuffer.prototype.transferToImmutable === "function",
+  getFloat16: typeof DataView.prototype.getFloat16 === "function",
+  setFloat16: typeof DataView.prototype.setFloat16 === "function",
 }));
 """, encoding="utf-8")
     return json.loads(shell(engine, probe))
 
 
-def view_requirement(source):
+def view_requirements(folder, source):
     if "detachArrayBuffer.js" in source:
-        return "detach"
-    if "features: [resizable-arraybuffer]" in source:
-        return "resize"
-    if "features: [SharedArrayBuffer]" in source:
-        return "shared"
-    return None
+        yield "detach"
+    if folder.endswith(("getFloat16", "setFloat16")):
+        yield folder.rsplit("/", 1)[1]
+    names = re.findall(r"^features: \[([^\]]*)\]$", source, re.M)
+    tags = set(names[0].split(", ")) if names else set()
+    for tag, need in (("resizable-arraybuffer", "resize"), ("SharedArrayBuffer", "shared"),
+                      ("immutable-arraybuffer", "immutable")):
+        if tag in tags:
+            yield need
 
 
 def run_group(engine, folder, scripts, tests):
@@ -501,15 +535,17 @@ def run_group(engine, folder, scripts, tests):
     count = 0
     with TemporaryDirectory(dir=TARGET) as directory:
         node = script_mode(engine, directory)
-        features = view_capabilities(engine, directory) if folder in VIEW_GETTERS else {}
+        features = view_capabilities(engine, directory) if folder in VIEWS else {}
         for name, source in tests.items():
             extra = includes(source, scripts, folder)
             prelude = ""
-            if folder in VIEW_GETTERS and (need := view_requirement(source)) and not features[need]:
-                unsupported[name] = len(modes(source)), f"DataView fixture capability {need}"
+            needs = view_requirements(folder, source) if folder in VIEWS else ()
+            missing = ", ".join(key for key in needs if not features[key])
+            if missing:
+                unsupported[name] = len(modes(source)), f"DataView fixture capability {missing}"
                 continue
             if "detachArrayBuffer.js" in source:
-                if folder not in VIEW_GETTERS or "$262.createRealm()" in source:
+                if folder not in VIEWS or "$262.createRealm()" in source:
                     raise ValueError("review the Test262 host hooks for this test")
                 extra = DETACH + extra
             if "$262.createRealm()" in source:

@@ -484,12 +484,13 @@ impl Questions {
                 eprintln!("Checking the compiler, which is a part of the library, before its first use. This takes a minute or more, once.");
             }
             if remaining > 0 {
-                let opening = trace::phase("open the library");
+                // A cold cache needs this check before any base or choice is opened.
+                let checking = trace::phase("check the shared library");
                 match workspace.check(&shared, false)? {
                     Ok(_) => {}
                     Err(found) => return Err(found.without(QUESTIONS).report()),
                 }
-                drop(opening);
+                drop(checking);
             }
         }
         let opening = trace::phase("open the library");
@@ -513,7 +514,8 @@ impl Questions {
         answer: impl FnOnce(&Client<'_>) -> io::Result<T>,
     ) -> Result<Result<T, Vec<String>>, String> {
         let extra = &self.files[self.base_count..];
-        let opening = trace::phase("open the library");
+        // A choice extends the same base, once per attempt (including the first probe).
+        let opening = trace::phase("open a routine choice");
         let extended = match workspace.extend_checked(base, extra) {
             Ok(Ok(extended)) => extended,
             Ok(Err(found)) => {

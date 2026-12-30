@@ -1,0 +1,170 @@
+// Explicit calls to both @@toPrimitive methods, with the "number"
+// hint. A value callback can revive the buffer even if the index
+// callback made the fixed view invalid.
+import self::view_hooks;
+
+namespace AccessProbe {
+    fn step(s: Heap, id: ℕ, edit: Edit) → Heap {
+        apply_edit(s with { other = s.other with { calls = s.other.calls ++ [event(id)] } }, edit)
+    }
+
+    fn index_reply(change: Edit, i: JSSize) → Reply { Reply::mk(change, Ok(Number(i.number()))) }
+
+    priv theorem ready<S>(
+        vm: Calls<S>, id: ℕ, s: S,
+        found: vm.get_method(Object(id), SymbolKey(0)) = Eval::pure(Some(8)),
+    ): vm.to_primitive(0, Object(id), Some(NumberHint)).run(s) =
+        vm.call(Object(8), Object(id), Some([Hint::argument(Some(NumberHint))])).bind(λ v =>
+            match v.split() {
+                Inl(p) => Eval::pure(p),
+                Inr(_) => vm.ops.error(TypeError),
+            }).run(s)
+    {
+        by rw(Calls::to_primitive, Value::split, found)
+    }
+
+    priv theorem exotic<S>(
+        vm: Calls<S>, id: ℕ, s, t: S, value: Value, result: Primitive,
+        found: vm.get_method(Object(id), SymbolKey(0)) = Eval::pure(Some(8)),
+        done: vm.call(Object(8), Object(id), Some([Hint::argument(Some(NumberHint))])).run(s) = (Ok(value), t),
+        primitive: value.split() = Inl(result),
+    ): vm.to_primitive(0, Object(id), Some(NumberHint)).run(s) = (Ok(result), t) {
+        by rw(ready(vm, id, s, found), Eval::bind, done, primitive)
+    }
+
+    priv theorem interrupted<S>(
+        vm: Calls<S>, id: ℕ, s, t: S, ex: Value,
+        found: vm.get_method(Object(id), SymbolKey(0)) = Eval::pure(Some(8)),
+        done: vm.call(Object(8), Object(id), Some([Hint::argument(Some(NumberHint))])).run(s) = (Err(ex), t),
+    ): vm.to_primitive(0, Object(id), Some(NumberHint)).run(s) = (Err(ex), t) {
+        by rw(ready(vm, id, s, found), Eval::bind, done)
+    }
+
+    priv theorem number<S>(
+        vm: Calls<S>, id: ℕ, policy: NumericText::Policy, s, t: S, n: JSNumber,
+        converted: vm.to_primitive(0, Object(id), Some(NumberHint)).run(s) = (Ok(Plain(PNumber(n))), t),
+    ): vm.to_number(0, policy, Object(id)).run(s) = (Ok(n), t) {
+        by rw(Calls::to_number, Value::split, Eval::bind, converted)
+    }
+
+    theorem index_method(base: Machine, index, value: Reply):
+        machine(base, index, value).views.vm.get_method(Object(4), SymbolKey(0)) = Eval::pure(Some(8))
+    {
+        Refl()
+    }
+
+    theorem value_method(base: Machine, index, value: Reply):
+        machine(base, index, value).views.vm.get_method(Object(5), SymbolKey(0)) = Eval::pure(Some(8))
+    {
+        Refl()
+    }
+
+    theorem argument(base: Machine, index, value: Reply, h: Heap):
+        machine(base, index, value).views.vm.call(Object(8), Object(4), Some([Hint::argument(Some(NumberHint))])).run(h)
+        = (index.answer, step(h, 4, index.edit))
+    {
+        Refl()
+    }
+
+    theorem assigned(base: Machine, index, value: Reply, h: Heap):
+        machine(base, index, value).views.vm.call(Object(8), Object(5), Some([Hint::argument(Some(NumberHint))])).run(h)
+        = (value.answer, step(h, 5, value.edit))
+    {
+        Refl()
+    }
+
+    theorem index_thrown(limit: Option<ℕ>, base: Machine, edit: Edit, value: Reply, ex: Value):
+        machine(base, Reply::mk(edit, Err(ex)), value).views.vm.to_index(0, base.policy, Object(4)).run(initial(limit))
+        = (Err(ex), step(initial(limit), 4, edit))
+    {
+        let index := Reply::mk(edit, Err(ex));
+        let vm := machine(base, index, value).views.vm;
+        let t := step(initial(limit), 4, edit);
+        have prim :=
+            interrupted(vm, 4, initial(limit), t, ex, index_method(base, index, value), argument(base, index, value, initial(limit)));
+        have num: vm.to_number(0, base.policy, Object(4)).run(initial(limit)) = (Err(ex), t)
+            := by rw(Calls::to_number, Value::split, Eval::bind, prim);
+        have whole: vm.to_integer_or_infinity(0, base.policy, Object(4)).run(initial(limit)) = (Err(ex), t)
+            := by rw(Calls::to_integer_or_infinity, Eval::map, Eval::bind, num);
+        by rw(Calls::to_index, Eval::bind, whole)
+    }
+
+    theorem index_value(limit: Option<ℕ>, base: Machine, edit: Edit, value: Reply, i: JSSize):
+        machine(base, index_reply(edit, i), value).views.vm.to_number(0, base.policy, Object(4)).run(initial(limit))
+        = (Ok(i.number()), step(initial(limit), 4, edit))
+    {
+        let index := index_reply(edit, i);
+        let vm := machine(base, index, value).views.vm;
+        let t := step(initial(limit), 4, edit);
+        have primitive := exotic(vm, 4, initial(limit), t, Number(i.number()), Plain(PNumber(i.number())),
+            index_method(base, index, value), argument(base, index, value, initial(limit)), Refl());
+        number(vm, 4, base.policy, initial(limit), t, i.number(), primitive)
+    }
+
+    theorem as_index(limit: Option<ℕ>, base: Machine, edit: Edit, value: Reply, i: JSSize):
+        machine(base, index_reply(edit, i), value).views.vm.to_index(0, base.policy, Object(4)).run(initial(limit))
+        = (Ok(i), step(initial(limit), 4, edit))
+    {
+        let p := machine(base, index_reply(edit, i), value);
+        have done: p.views.vm.to_integer_or_infinity(0, base.policy, Object(4)).run(initial(limit))
+            = (Ok(i.integer()), step(initial(limit), 4, edit)) := {
+                rw(Calls::to_integer_or_infinity, Eval::map, Eval::bind, index_value(limit, base, edit, value, i));
+                cong_fn(λ k => (Ok(k), step(initial(limit), 4, edit)), JSSize::recover(i))
+            };
+        rw(Calls::to_index, Eval::bind, done, JSSize::index_fixed);
+        Refl()
+    }
+
+    priv theorem threw(
+        p: Machine, s, after: Heap, t: ArrayElement, ex: Value,
+        failure: p.views.vm.to_primitive(p.symbol, Object(5), Some(NumberHint)).run(s) = (Err(ex), after),
+    ): p.convert(t, Object(5)).run(s) = (Err(ex), after) {
+        have num: p.views.vm.to_number(p.symbol, p.policy, Object(5)).run(s) = (Err(ex), after)
+            := by rw(Calls::to_number, Value::split, Eval::bind, failure);
+        have big: p.views.vm.to_bigint(p.symbol, Object(5)).run(s) = (Err(ex), after)
+            := by rw(Calls::to_bigint, Eval::bind, failure);
+        rw(ViewAccess::convert);
+        match t.is_bigint() {
+            true => by rw(Eval::map, Eval::bind, big),
+            false => by rw(Eval::map, Eval::bind, num),
+        }
+    }
+
+    theorem thrown(base: Machine, index: Reply, edit: Edit, ex: Value, h: Heap, t: ArrayElement):
+        machine(base, index, Reply::mk(edit, Err(ex))).convert(t, Object(5)).run(h)
+        = (Err(ex), step(h, 5, edit))
+    {
+        let value := Reply::mk(edit, Err(ex));
+        let p := machine(base, index, value);
+        let after := step(h, 5, edit);
+        threw(p, h, after, t, ex, interrupted(p.views.vm, 5, h, after, ex,
+            value_method(base, index, value), assigned(base, index, value, h)))
+    }
+
+    theorem numeric(base: Machine, index: Reply, edit: Edit, h: Heap, t: ArrayElement, n: JSNumber, z: ℤ):
+        machine(base, index, Reply::mk(edit, Ok(t.numeric(n, z).as_value()))).convert(t, Object(5)).run(h)
+        = (Ok(t.numeric(n, z)), step(h, 5, edit))
+    {
+        let after := step(h, 5, edit);
+        rw(ViewAccess::convert, ArrayElement::numeric);
+        match t.is_bigint() {
+            true => {
+                let value := Reply::mk(edit, Ok(BigInt(z)));
+                let vm := machine(base, index, value).views.vm;
+                have prim := exotic(vm, 5, h, after, BigInt(z), Plain(PBigInt(z)),
+                    value_method(base, index, value), assigned(base, index, value, h), Refl());
+                have big: vm.to_bigint(0, Object(5)).run(h) = (Ok(z), after)
+                    := by rw(Calls::to_bigint, Eval::bind, prim);
+                by rw(Eval::map, Eval::bind, big)
+            },
+            false => {
+                let value := Reply::mk(edit, Ok(Number(n)));
+                let vm := machine(base, index, value).views.vm;
+                have prim := exotic(vm, 5, h, after, Number(n), Plain(PNumber(n)),
+                    value_method(base, index, value), assigned(base, index, value, h), Refl());
+                have num := number(vm, 5, base.policy, h, after, n, prim);
+                by rw(Eval::map, Eval::bind, num)
+            },
+        }
+    }
+}
