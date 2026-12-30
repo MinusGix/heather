@@ -168,7 +168,7 @@ pub(super) struct Values {
     big_ids: HashMap<Arc<[u64]>, u32>,
     big_words: usize,
     /// The parts a fast operation builds its answers from.
-    pub parts: HashMap<u32, (V, [T; 2])>,
+    pub parts: HashMap<u32, fast::Parts>,
     /// How many of those are being worked out, each for the one before.
     pub chain: u32,
     /// Functions that are a fast operation short of some arguments, with the
@@ -231,6 +231,7 @@ impl Values {
         Ok(())
     }
     pub fn val(&self, v: V) -> Val { self.vals[v.0 as usize] }
+    pub fn levels(&self, ls: Ls) -> &[u32] { &self.lists[ls as usize] }
     pub fn value(&mut self, v: Val) -> Result<V> {
         self.room()?;
         self.vals.push(v);
