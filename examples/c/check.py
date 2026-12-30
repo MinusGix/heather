@@ -2,6 +2,7 @@
 """Regenerate and check the C examples. Run from the repository root after building Heather."""
 
 import argparse
+from contextlib import nullcontext
 import difflib
 import json
 import os
@@ -477,6 +478,12 @@ def literal(data):
     return 'b"' + ''.join(f'\\x{byte:02x}' for byte in data) + '"'
 
 
+def bytes_term(key, data):
+    # Limit the nesting depth of individual list literals on large objects.
+    value = " ++\n        ".join(literal(data[i:i + 512]) for i in range(0, len(data), 512))
+    return f"    fn {key} → List<Byte> {{\n        {value}\n    }}"
+
+
 def targets(windows):
     builds = [(name, "sysv", cc, []) for name, cc in compilers()]
     if windows:
@@ -556,6 +563,50 @@ def copy_objects(tmp, windows):
     return paths
 
 
+def hosted_objects(tmp):
+    """Check the actual ELF link, including the input relocation and the full output PT_LOAD."""
+    cc = compilers()[0][1]
+    callee = tmp / "memcpy.o"
+    subprocess.run([cc, "-c", HERE / "transfer/memcpy.S", "-o", callee], check=True)
+    claims = ["import examples::c::transfer::linked;", "import std::data::list::equal;",
+              "import std::core::option;", "namespace C::Object::Transfer::Hosted {"]
+    libraries = {}
+    for name, _ in compilers():
+        obj = tmp / f"copy_{name}_sysv_hosted.o"
+        shared = tmp / f"libcopy_{name}.so"
+        subprocess.run([cc, "-shared", "-nostdlib", "-Wl,--build-id=none", "-o", shared, obj, callee],
+                       check=True)
+        data = shared.read_bytes()
+        print("linked", obj.name, shared.name, len(data), "bytes", sha256(data), flush=True)
+        libraries[name] = shared
+        claims.extend([
+            bytes_term(name + "_obj", obj.read_bytes()), bytes_term(name + "_so", data),
+            f"    theorem {name}_linked: Linked({name}_obj, {name}_so) {{",
+            f"        link(Route::{name}, {name}_obj, {name}_so, Refl(), Refl())",
+            "    }",
+        ])
+    # Exact-match controls. A changed callee return register is invisible to a void caller.
+    # The file is still readable but cannot receive the original implementation's proof.
+    data = libraries["gcc"].read_bytes()
+    start = bytes.fromhex("48 89 f8 31 c9 48 39 d1")
+    require(data.count(start) == 1, "no unique callee")
+    changed = data.replace(start, bytes.fromhex("48 89 f0") + start[3:])
+    obj = (tmp / "copy_clang_sysv_hosted.o").read_bytes()
+    require(obj.count(b"memcpy\0") == 1, "no unique memcpy name")
+    claims.extend([
+        bytes_term("changed", changed), bytes_term("renamed", obj.replace(b"memcpy\0", b"other_\0")),
+        "    theorem readable: library(changed, Route::gcc).is_some() = true { Refl() }",
+        "    fn same_bytes → Bool { library(changed, Route::gcc).unwrap_or([]) == image(Route::gcc) }",
+        "    theorem different: same_bytes = false { Refl() }",
+        "    theorem unresolved: relocate(renamed, Route::clang) = None { Refl() }",
+        "}", "",
+    ])
+    path = tmp / "hosted.hthr"
+    path.write_text("\n".join(claims))
+    check(path, wire=tmp / "hosted.k1", seconds=1200, arena_fuel=2_000_000_000)
+    return libraries
+
+
 def run_windows(exe, data=None, expected=None):
     # Use a configured Wine installation on this Linux host. The executable
     # is a normal PE file, linked with MinGW's startup code and CRT.
@@ -567,13 +618,15 @@ def run_windows(exe, data=None, expected=None):
     print(exe.name, run.stdout.strip(), flush=True)
 
 
-def readback(tmp, cc, searches, windows=False, proved=None, extra=False):
+def readback(tmp, cc, searches, windows=False, proved=None, extra=False, shared=None):
     """Exercise the same three translation units as the Clight linking proof."""
     expected = "33666 copy and search calls passed"
     common = [cc, "-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic-errors"]
     builds = []
     if proved:
         builds.append(("checked", proved))
+    if shared:
+        builds.append(("linked", shared))
     for opt in (["-Os", "-O3"] if extra or not proved else ["-O3"]):
         copy = tmp / ("copy_bytes" + opt + ".o")
         subprocess.run([*common, opt, "-c", source("copy_bytes"), "-o", copy], check=True)
@@ -613,8 +666,7 @@ def direct(tmp, originals):
     # as part of the call contract and check the exact files the C build uses.
     actual = literal((tmp / "find_byte.o").read_bytes())
     header = literal((tmp / "find_byte.h").read_bytes())
-    prefix = "::".join(tmp.relative_to(ROOT).parts)
-    imports = [f"import {prefix}::proof_find_byte;", "import examples::c::direct::call;",
+    imports = ["import self::proof_find_byte;", "import examples::c::direct::call;",
                "import native::native;", "import native::machine::handed;", "import native::object::exported;"]
     claims = [
         f"    theorem bytes: Proof::file = {actual} {{ Refl() }}",
@@ -625,7 +677,7 @@ def direct(tmp, originals):
         "    }",
     ]
     if originals:
-        imports.extend([f"import {prefix}::objects;", "import examples::c::object::link;",
+        imports.extend(["import self::objects;", "import examples::c::object::link;",
                         "import examples::c::direct::paired;"])
         for name in originals:
             claims.extend([
@@ -639,7 +691,7 @@ def direct(tmp, originals):
     check(proof, wire=tmp / "direct.k1", seconds=1800, arena_fuel=2_000_000_000)
 
 
-def native(tmp, verified, copies):
+def native(tmp, verified, copies, libraries):
     direct(tmp, verified)
     directory = BENCH / "checksum"
     proof = tmp / "proof_checksum.hthr"
@@ -658,7 +710,7 @@ def native(tmp, verified, copies):
                             *headers, "-c", path, "-o", tmp / (name + ".o")], check=True)
         original = verified[compiler].name if compiler in verified else "c_find.o"
         readback(tmp, cc, [tmp / original, tmp / "find_byte.o"],
-                 proved=copies.get((compiler, "sysv")), extra=compiler == "clang")
+                 proved=copies.get((compiler, "sysv")), extra=compiler == "clang", shared=libraries.get(compiler))
         for search in (original, "find_byte.o"):
             for total in ("c_sum.o", "checksum.o"):
                 objs = ["caller.o", search, total]
@@ -670,11 +722,12 @@ def native(tmp, verified, copies):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--out", type=Path, help="new directory in which to keep the objects, proofs and replay files")
     cli.add_argument("--write", action="store_true", help="update committed graphs after review")
     cli.add_argument("--zlib", type=Path, help="also reproduce the zlib graph from a 1.3.2 source tree")
     cli.add_argument("--drivers", action="store_true", help="also read GCC and MinGW preprocessor output")
     cli.add_argument("--cerberus", action="store_true", help="also run three examples with Cerberus")
-    cli.add_argument("--objects", action="store_true", help="prove the -Os search and copy objects, COFF with --drivers")
+    cli.add_argument("--objects", action="store_true", help="prove -Os loops and -O3 Linux copy links, COFF with --drivers")
     cli.add_argument("--native", action="store_true", help="build and link on Linux x86-64")
     cli.add_argument("--wine", action="store_true", help="run the checked COFF files under Wine (implies --drivers --objects)")
     opt = cli.parse_args()
@@ -682,7 +735,10 @@ def main():
         opt.drivers = opt.objects = True
     require(Path.cwd() == ROOT, "run from the repository root")
     (ROOT / "target").mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=ROOT / "target") as scratch:
+    if opt.out:
+        opt.out = opt.out.resolve()
+        opt.out.mkdir(parents=True)
+    with (nullcontext(opt.out) if opt.out else tempfile.TemporaryDirectory(dir=ROOT / "target")) as scratch:
         tmp = Path(scratch)
         fixtures(tmp, opt)
         database(tmp)
@@ -701,10 +757,11 @@ def main():
         check(store, wire=tmp / "store.k1", seconds=600)
         verified = objects(tmp, opt.drivers) if opt.objects else {}
         copies = copy_objects(tmp, opt.drivers) if opt.objects else {}
+        libraries = hosted_objects(tmp) if opt.objects else {}
         if opt.wine:
             windows_caller(tmp, copies)
         if opt.native:
-            native(tmp, verified, copies)
+            native(tmp, verified, copies, libraries)
 
 
 if __name__ == "__main__":

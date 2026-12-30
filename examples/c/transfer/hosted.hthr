@@ -1,0 +1,164 @@
+// Hosted compilers can turn the source loop into a tail transfer to
+// memcpy. Follow the resolved branch and reuse the proved callee.
+// Padding is included in the image. No path runs it.
+export import self::contract;
+import self::clang;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Decoded;
+import x86::Thread::Image;
+import x86::Thread::Programs::Memcpy;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Transfer::Hosted {
+    inductive Route {
+        gcc,
+        clang,
+    }
+
+    fn head(r: Route) → Code {
+        let test := asm([0x48, 0x85, 0xd2], Asm::test(Size::b64, Gpr::rdx, Gpr::rdx));
+        match r {
+            gcc => [test,
+                asm([0x74, 0x0b], Asm::jcc(Cond::equal, bv(11, 64))),
+                asm([0xe9, 0x16, 0, 0, 0], Asm::jmp(bv(22, 64)))],
+            clang => [test, asm([0x0f, 0x85, 7, 0, 0, 0], Asm::jcc(Cond::notEqual, bv(7, 64)))],
+        }
+    }
+
+    fn exit → Code { [asm([0xc3], Asm::ret)] }
+
+    theorem right(r: Route): Code::AllRight(head(r)) {
+        match r {
+            gcc => Code::decoded(head(Route::gcc), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            clang => Code::decoded(head(Route::clang), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+        }
+    }
+
+    theorem returns: Code::AllRight(exit) {
+        Code::decoded(exit, Refl(), λ _ _ => Refl(), λ _ _ => Refl())
+    }
+
+    fn skip(r: Route) → List<Byte> {
+        match r {
+            gcc => [0x66, 0x0f, 0x1f, 0x44, 0, 0],
+            clang => [],
+        }
+    }
+
+    fn align(r: Route) → List<Byte> {
+        match r {
+            gcc => [0x66, 0x2e, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0, 0x0f, 0x1f, 0x44, 0, 0],
+            clang => [0x66, 0x0f, 0x1f, 0x44, 0, 0],
+        }
+    }
+
+    fn before_exit(r: Route) → List<Byte> { head(r).bytes() ++ skip(r) }
+
+    fn wrapper(r: Route) → List<Byte> { before_exit(r) ++ exit.bytes() }
+
+    fn prefix(r: Route) → List<Byte> { wrapper(r) ++ align(r) }
+
+    fn image(r: Route) → List<Byte> { prefix(r) ++ Memcpy::code.bytes() }
+
+    struct Placed(own: Rights, base: Linear, r: Route) {
+        start: Program(own, base, head(r)),
+        ret: Program(own, base + bv(before_exit(r).length(), 64), exit),
+        copy: Program(own, base + bv(prefix(r).length(), 64), Memcpy::code),
+    }
+
+    theorem place(
+        own: Rights, base: Linear, r: Route,
+        sound: Rights::Sound(own),
+        loaded: own.Holds(base, image(r)),
+    ): Placed(own, base, r) {
+        let both := Rights::holds_both(own, base, prefix(r), Memcpy::code.bytes(), loaded);
+        let body := Rights::holds_both(own, base, wrapper(r), align(r), both.fst);
+        let parts := Rights::holds_both(own, base, before_exit(r), exit.bytes(), body.fst);
+        let ret := base + bv(before_exit(r).length(), 64);
+        let entry := base + bv(prefix(r).length(), 64);
+        ⟨Program::mk(sound, Code::right_with(own.features, head(r), right(r)),
+            Code::placed_in(own, base, head(r), skip(r), parts.fst)),
+            Program::mk(sound, Code::right_with(own.features, exit, returns),
+                Code::placed_in(own, ret, exit, [], parts.snd)),
+            Program::mk(sound, Code::right_with(own.features, Memcpy::code, Memcpy::right),
+                Code::placed_in(own, entry, Memcpy::code, [], both.snd))⟩
+    }
+
+    // Only RIP and flags have changed. Carry the caller's original
+    // stack and permissions through to the implementation.
+    fn at(v: View, a: Linear, f: Flags) → View { v with { rip = a, flags = f } }
+
+    theorem copy(
+        { own: Rights }, { a: Linear },
+        prog: Program(own, a, Memcpy::code),
+        v: View,
+        g: Given(own, v, job(Target::sysv, v)),
+        f: Flags,
+        up: f.df = false,
+    ): Eventually(own, Done(Target::sysv, v), at(v, a, f)) {
+        let w := at(v, a, f);
+        have call: Called(own, w) := Called::mk(g.call.readable, g.call.lands, up);
+        have ready: Memcpy::Given(own, w) := Memcpy::Given::mk(call, g.reads, g.writes, g.apart, g.below);
+        Eventually::weaken(own := own, P := Memcpy::Done(w), Q := Done(Target::sysv, v), v := w,
+            Memcpy::works(prog, w, ready, Refl()), λ z h =>
+            Done::mk(HasReturned::mk(h.returned.rip, h.returned.rsp, h.returned.saved, h.returned.kept, h.returned.up),
+                Triv, h.memory))
+    }
+
+    theorem empty(
+        { own: Rights }, { a: Linear },
+        prog: Program(own, a, exit),
+        v: View,
+        call: Called(own, v),
+        f: Flags,
+        up: f.df = false, end: beq(v.gpr.rdx & v.gpr.rdx, bv(0, 64)),
+    ): Eventually(own, Done(Target::sysv, v), at(v, a, f)) {
+        Program::run(own := own, base := a, lines := exit, prog, [], Done(Target::sysv, v), 0, at(v, a, f),
+            Linear::plus_zero(a).symm, λ us =>
+            (Rights::reading(v.gpr.rsp, 8, call.readable), (call.lands,
+                Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Triv,
+                    After::zero(v, job(Target::sysv, v), end)))))
+    }
+
+    // The branch reaches either the caller's own ret or memcpy.
+    inductive Next(r: Route, v, w: View) {
+        return_here(up: w.flags.df = false, end: beq(v.gpr.rdx & v.gpr.rdx, bv(0, 64)),
+            position: w = at(v, v.rip + bv(before_exit(r).length(), 64), w.flags)),
+        transfer(up: w.flags.df = false, position: w = at(v, v.rip + bv(prefix(r).length(), 64), w.flags)),
+    }
+
+    theorem execute(
+        { own: Rights }, r: Route, v: View,
+        p: Placed(own, v.rip, r),
+        g: Given(own, v, job(Target::sysv, v)),
+    ): Eventually(own, Done(Target::sysv, v), v) {
+        let post := Done(Target::sysv, v);
+        let next: Views := Next(r, v);
+        have ret := Code::lands(own, p.ret.sound, _, exit, p.ret.placed, p.ret.right, ());
+        have entry := Code::lands(own, p.copy.sound, _, Memcpy::code, p.copy.placed, p.copy.right, ());
+        have start: Eventually(own, next, v) := match r {
+            gcc => Program::run(own := own, base := v.rip, lines := head(Route::gcc), p.start,
+                [16, 32], Next(Route::gcc, v), 0, v, Linear::plus_zero(v.rip).symm, λ us => (
+                    λ end => (ret, Next::return_here(g.call.up, end, Refl())),
+                    λ more => (entry, Next::transfer(g.call.up, Refl())),
+                )),
+            clang => Program::run(own := own, base := v.rip, lines := head(Route::clang), p.start,
+                [9, 16], Next(Route::clang, v), 0, v, Linear::plus_zero(v.rip).symm, λ us => (
+                    λ more => (entry, Next::transfer(g.call.up, Refl())),
+                    λ end => Next::return_here(g.call.up, Compare::negated(_, false, end), Refl()),
+                )),
+        };
+        Eventually::then(own := own, P := next, Q := post, v := v, start, λ w h => match h {
+            return_here(up, end, position) =>
+                Eventually::along(own := own, Q := post, position.symm, empty(p.ret, v, g.call, w.flags, up, end)),
+            transfer(up, position) =>
+                Eventually::along(own := own, Q := post, position.symm, copy(p.copy, v, g, w.flags, up)),
+        })
+    }
+}

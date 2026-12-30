@@ -22,8 +22,8 @@ namespace C::Object::Transfer {
         text(t, file) = Some(o.code(t).bytes() ++ padding)
     }
 
-    fn Loaded(own: Rights, base: Linear, t: Target, file: List<Byte>) → Sort {
-        ∃ section: List<Byte>, text(t, file) = Some(section) ∧ own.Holds(base, section)
+    fn Loaded(own: Rights, base: Linear, binary: Option<List<Byte>>) → Sort {
+        ∃ section: List<Byte>, binary = Some(section) ∧ own.Holds(base, section)
     }
 
     theorem execute(
@@ -31,7 +31,7 @@ namespace C::Object::Transfer {
         checked: Recognized(o, t, file, padding),
         v: View,
         sound: Rights::Sound(own),
-        loaded: Loaded(own, v.rip, t, file),
+        loaded: Loaded(own, v.rip, text(t, file)),
         g: Given(own, v, job(t, v)),
     ): Eventually(own, Done(t, v), v) {
         have ⟨section, found, held⟩ := loaded;
@@ -44,16 +44,5 @@ namespace C::Object::Transfer {
             before => Before::works(t, p, v, g, Refl()),
             after => After::works(t, p, v, g, Refl()),
         }
-    }
-
-    theorem implements(
-        { own: Rights }, o: Order, t: Target, file, padding: List<Byte>,
-        checked: Recognized(o, t, file, padding),
-        v: View,
-        sound: Rights::Sound(own),
-        loaded: Loaded(own, v.rip, t, file),
-        data: Input(own, v, job(t, v)),
-    ): Eventually(own, Refines(own, t, v, data), v) {
-        refine(t, v, data, execute(o, t, file, padding, checked, v, sound, loaded, data.given))
     }
 }

@@ -17,20 +17,37 @@ import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Arith;
 
 namespace C::Object::Transfer {
+    // Applies to both a relocation-free object and a resolved library.
+    struct Verified(t: Target, binary: Option<List<Byte>>) {
+        runs: (own: Rights) → (v: View) → Rights::Sound(own)
+            → Loaded(own, v.rip, binary)
+            → Given(own, v, job(t, v))
+            → Eventually(own, Done(t, v), v),
+    }
+
+    theorem Verified::correct(
+        { t: Target }, { binary: Option<List<Byte>> },
+        proof: Verified(t, binary),
+        own: Rights, v: View,
+        sound: Rights::Sound(own),
+        loaded: Loaded(own, v.rip, binary),
+        data: Input(own, v, job(t, v)),
+    ): Eventually(own, Refines(own, t, v, data), v) {
+        refine(t, v, data, proof.runs(own, v, sound, loaded, data.given))
+    }
+
     struct Certificate(t: Target, file: List<Byte>) {
         order: Order,
         padding: List<Byte>,
         checked: Recognized(order, t, file, padding),
-        correct: (own: Rights) → (v: View) → Rights::Sound(own)
-            → Loaded(own, v.rip, t, file)
-            → (data: Input(own, v, job(t, v))) → Eventually(own, Refines(own, t, v, data), v),
+        proof: Verified(t, text(t, file)),
     }
 
     theorem certify(
         o: Order, t: Target, file, padding: List<Byte>,
         checked: Recognized(o, t, file, padding),
     ): Certificate(t, file) {
-        ⟨o, padding, checked, λ own => implements(own := own, o, t, file, padding, checked)⟩
+        ⟨o, padding, checked, Verified::mk(λ own => execute(own := own, o, t, file, padding, checked))⟩
     }
 
     // This entry does not require allocations or memory permissions for
@@ -43,11 +60,11 @@ namespace C::Object::Transfer {
     }
 
     theorem empty(
-        { own: Rights }, { t: Target }, { file: List<Byte> },
-        proof: Certificate(t, file),
+        { own: Rights }, { t: Target }, { binary: Option<List<Byte>> },
+        proof: Verified(t, binary),
         v: View,
         sound: Rights::Sound(own),
-        loaded: Loaded(own, v.rip, t, file),
+        loaded: Loaded(own, v.rip, binary),
         call: Called(own, v),
         zero: job(t, v).n = bv(0, 64),
     ): Eventually(own, EmptyCopy(t, v), v) {
@@ -60,7 +77,7 @@ namespace C::Object::Transfer {
         have g: Given(own, v, q) :=
             ⟨call, λ a at => false_elim(none(a, at)), λ a at => false_elim(empty(a, at)),
                 λ a at => false_elim(none(a, at)), λ a _ => empty(a)⟩;
-        have ran := execute(proof.order, t, file, proof.padding, proof.checked, v, sound, loaded, g);
+        have ran := proof.runs(own, v, sound, loaded, g);
         Eventually::weaken(own := own, P := Done(t, v), Q := EmptyCopy(t, v), v := v, ran, λ w done =>
             EmptyCopy::mk(done, λ a => done.memory(a).trans(
                 Bytewise::copy_outside(v.mem, q.to, q.from, q.n.to_nat(), a, empty(a))
@@ -68,15 +85,15 @@ namespace C::Object::Transfer {
     }
 
     theorem on_machine(
-        { target: Target }, { file: List<Byte> },
-        certificate: Certificate(target, file),
+        { target: Target }, { binary: Option<List<Byte>> },
+        certificate: Verified(target, binary),
         { n: ℕ }, { cfg: Config(n) }, { own, all: Rights },
         sub: Rights::Within(own, all),
         sound: Rights::Sound(own),
         { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) },
         { t: ℕ }, { v: View },
         at: Stands(n, cfg, all, run, calm, t, v),
-        loaded: Loaded(own, v.rip, target, file),
+        loaded: Loaded(own, v.rip, binary),
         data: Input(own, v, job(target, v)),
     ): Arrives(n, cfg, all, run, calm,
         Eventually::Keeping(own, v.mem, Refines(own, target, v, data)), t)

@@ -10,7 +10,7 @@ import tempfile
 
 from audit import inventory, report
 from matrix import compare
-from check import (HERE, ROOT, CACHE, GZLIB_SOURCE, ZLIB_SOURCE, check, compilers, drivers, fixture, heather, limit_fixture,
+from check import (HERE, ROOT, CACHE, GZLIB_SOURCE, ZLIB_SOURCE, bytes_term, check, compilers, drivers, fixture, heather, limit_fixture,
                    literal, require, wrapper_fixture, zlib_bodies, zlib_fixture)
 from read import Reader, invoke, module, sha256, source_proof
 from zlib_build import build_library, cases, link, windows_library
@@ -79,12 +79,6 @@ def dispatch(library, ident):
             AsmLine::encoded_right(features, asm({list(read)}, indirect({b})), Refl()).decodes)
     }}"""
     return observations, proof
-
-
-def bytes_term(key, data):
-    # Limit the nesting depth of individual list literals on large objects.
-    value = " ++\n        ".join(literal(data[i:i + 512]) for i in range(0, len(data), 512))
-    return f"    fn {key} → List<Byte> {{\n        {value}\n    }}"
 
 
 def control(out, unit):

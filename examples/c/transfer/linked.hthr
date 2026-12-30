@@ -1,0 +1,27 @@
+// Match a build's unlinked object and its final executable segment
+// against the same wrapper. The whole caller and callee must be loaded.
+export import self::machine;
+export import self::relocate;
+import x86::Thread::Shows;
+
+namespace C::Object::Transfer::Hosted {
+    struct Linked(obj, shared: List<Byte>) {
+        route: Route,
+        applied: relocate(obj, route) = Some(wrapper(route)),
+        found: library(shared, route) = Some(image(route)),
+        proof: Verified(Target::sysv, library(shared, route)),
+    }
+
+    theorem link(
+        r: Route, obj, shared: List<Byte>,
+        applied: relocate(obj, r) = Some(wrapper(r)),
+        found: library(shared, r) = Some(image(r)),
+    ): Linked(obj, shared) {
+        ⟨r, applied, found, Verified::mk(λ own v sound loaded g => {
+            have ⟨bytes, read, held⟩ := loaded;
+            have same: bytes = image(r) := Option::some_inj(read.symm.trans(found));
+            rw(same) in held;
+            execute(r, v, place(own, v.rip, r, sound, held), g)
+        })⟩
+    }
+}
