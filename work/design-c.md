@@ -30,6 +30,12 @@ check the exact source domain from typed programs. The machine
 proof requires readable input through the first match or up to the
 bound. It handles a three-byte array with a match and `n = SIZE_MAX`.
 
+[An automatic check](../docs/surveys/c-frames.md) proved returns,
+preserved registers and data accesses for 182 of 2,120 definitions
+in six builds. It can bound writes by the field lent to a setter
+without a proof written for that function. It leaves the return
+value open.
+
 We checked [84 of 1,910 definitions across twelve zlib builds](../docs/surveys/c-zlib-functions.md),
 including the actual bytes of a setter and two observers. Replacing a
 size calculation worked at a call site. Another build had inlined it.

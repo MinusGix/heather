@@ -9,6 +9,7 @@ is runnable. The [proposal](../../work/design-c.md) leaves the priority of
 | Pick a language version | [Profiles](#which-c-to-target) and [compiler acceptance](#what-worked-on-unchanged-sources) |
 | Use an existing semantics | [CompCert and Rocq](#what-to-reuse), [Cerberus and CN](#an-executable-comparison-for-the-difficult-cases) and [other systems](#other-targets-worth-borrowing-from) |
 | Import or replace a function | [The short example](../../examples/c/README.md#load-a-function), [carry a proof through a source edit](#a-different-loop-and-a-real-counterexample), [how many bytes are required](#when-do-the-searches-have-a-result), [the build](#getting-from-a-checkout-to-a-theorem) and [the replacement rule](#what-a-replacement-theorem-should-mean) |
+| Check many functions without a source proof for each | [Automatic checks of returns and memory access](c-frames.md), [every candidate](c-frames.csv) |
 | Compare the emitted code | [zlib](c-zlib-functions.md), [the linked client](c-zlib-migration.md), [function identity in Windows DLLs](c-windows-identity.md), [libuv on Windows](#can-a-correct-getter-give-a-different-answer), [SQLite](c-sqlite-frames.md) and [libuv through glibc](c-libuv-errno.md) |
 | Decide what to implement | [Wishlist and tests](#where-heather-needs-work), [trusted inputs](#what-was-checked-and-what-is-still-trusted) and [replay costs](#replay-measurements) |
 
@@ -21,6 +22,13 @@ with Clang. Have a compiler resolve declarations, conversions and layout.
 Import one named function as data. Prove termination, safety and behavior of that data in Heather.
 Keep unsupported statements visible at their source locations. Change one
 function behind the same C interface and link the unchanged caller again.
+
+For a first pass, [give Heather a directory of ordinary objects](../../examples/c/README.md#check-returns-and-memory-access).
+It proved termination, preservation of registers, return and memory
+access for **182 of 2,120** global text definitions in six builds of
+zlib and libuv, including 20 stores. Nine paired functions needed
+different reads in the two compilers. A proof here leaves the value
+in the return register open. These counts overlap the source checks.
 
 The [zlib comparison](c-zlib-functions.md) starts with twelve CMake builds.
 Of 1,910 combinations
@@ -2332,7 +2340,7 @@ rule has no account of stack locals. It stops there.
 The 96 successful checks needed **25** distinct path proofs. Identical
 code under the same ABI can reuse those proofs. Each use must still
 pass the independent source, symbol, relocation and byte checks. The
-whole group replayed in the arena with 26,570 entries and
+whole group replayed in the arena with 26,584 entries and
 no axioms, unfinished entries or dependent entries.
 
 A control changed `38 14 07` to `38 0c 07` in both the object

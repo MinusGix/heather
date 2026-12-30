@@ -463,6 +463,41 @@ of hand-proved instruction sequences. Both methods still check
 the source and the symbol. A refusal by one says nothing about
 the other's ability to prove the same pair.
 
+### Check returns and memory access
+
+You can also start without a source file. [This checker](frame.py)
+tries every global text symbol in each supplied object. It uses GNU
+`nm` and `objdump`, the release Heather binary and a fresh output
+directory. For example, start with a checkout of libuv 1.52.1
+at `$CTOP/libuv` and run from the Heather root.
+
+```sh
+for compiler in gcc clang-22
+do
+  build="target/libuv-$compiler"
+  cmake -S "$CTOP/libuv" -B "$build" -DCMAKE_C_COMPILER="$compiler" \
+    -DLIBUV_BUILD_TESTS=OFF -DLIBUV_BUILD_BENCH=OFF -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG"
+  cmake --build "$build" --target uv_a
+done
+python3 examples/c/frame.py target/libuv-{gcc,clang-22}/CMakeFiles/uv_a.dir \
+  --out target/frames --controls
+report=target/frames/frames.json
+python3 examples/c/frame_diff.py "$report" "$report" \
+  --left-root target/libuv-gcc --right-root target/libuv-clang-22 \
+  --out target/frames.csv
+```
+
+The example uses Bash brace expansion. Add `--symbol uv_stop` to
+`frame.py` for a single setter. If each report contains one build,
+omit both root options. A duplicate name on one side is ambiguous.
+Missing symbols and any pair with fewer than two proofs are marked
+incomplete. [The results](../../docs/surveys/c-frames.md) include
+the first obstacle for each refusal and the exact memory requirements
+for each success. The comparison does not check the value returned
+in RAX. Both `frames.json` and the CSV are indexes. Use the proof
+files to check the individual claims.
+
 ### Compare function addresses in a Windows DLL
 
 Use a Linux host with `clang-cl`, `lld-link` and GNU objdump with

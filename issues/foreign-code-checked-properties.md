@@ -1,10 +1,10 @@
 ---
 title: Check some properties of outside machine code automatically
-status: open
+status: closed
 labels: [k1,native,x86]
 area: heather-in-heather
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-30
 ---
 
 A C function that Heather calls is an axiom ([[c-functions-are-axioms]]). Some of what is assumed could be checked by a program that reads its machine code, without a proof written by hand. Minus, 2026-12-24, wants this later.
@@ -21,3 +21,14 @@ The first two are what most functions satisfy for simple reasons, and what hurts
 **How.** A program that nobody has to trust suggests what holds at each place in the code, and the kernel checks it, as with registers in the compiler. What it can't show stays an axiom, and is listed.
 
 **Done when** the first two are proved for one function of a C library as `gcc -O2` compiles it, without a proof written for that function.
+
+## Log
+
+- 2026-12-30: [frame.py](../examples/c/frame.py) and [the machine theorem](../examples/c/frame/machine.hthr)
+  check ordinary x86-64 ELF and COFF files without a proof written for
+  the function. At GCC 14.2 -O2, libuv 1.52.1 has 43 successes including
+  five setters. For example, uv_timer_set_repeat returns, preserves
+  the saved registers and writes its second argument to exactly eight
+  lent bytes. The result depends on the code placement and permissions
+  stated in the theorem. See the [results and controls](../docs/surveys/c-frames.md).
+  A missing proof leaves the import obligation in place.

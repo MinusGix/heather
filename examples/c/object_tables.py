@@ -58,8 +58,8 @@ def directory(target, data):
     theorem named: object.slice(tables.label, 6) = Some(b".text\\x00") {{ Refl() }}"""
 
 
-def coff_position(name, start, data):
-    """Check intermediate COFF tables separately and recover the original find theorem."""
+def coff_tables(data):
+    """Check intermediate tables once, even with many symbols in the same object."""
     from check import bytes_term
 
     offset, _, pool, size = coff(data)[4:8]
@@ -75,9 +75,11 @@ def coff_position(name, start, data):
 
     theorem symbols: Bytes::read_rows(Object::Coff::symbol, tables.count)(object.drop(tables.syms)) = Some(entries) {{
         Refl()
-    }}
+    }}"""
 
-    theorem found: Object::Coff::external(entries, pool, b"{name}", 0)
+
+def coff_position(name, start):
+    return f"""    theorem found: Object::Coff::external(entries, pool, b"{name}", 0)
         = Some([Object::Coff::Entry::mk(tables.index, {start})]) {{ Refl() }}
 
     theorem position: tables.find(abi, object, b"{name}", instructions.len()) = Some({start}) {{
@@ -86,9 +88,13 @@ def coff_position(name, start, data):
     }}"""
 
 
-def leaf(name, start, code, *, split_coff=None):
-    position = (coff_position(name, start, split_coff) if split_coff is not None else
-                f'    theorem position: tables.find(abi, object, b"{name}", instructions.len()) = Some({start}) {{ Refl() }}')
+def leaf(name, start, code, *, split_coff=None, shared_coff=False):
+    if shared_coff:
+        position = coff_position(name, start)
+    elif split_coff is not None:
+        position = coff_tables(split_coff) + "\n\n" + coff_position(name, start)
+    else:
+        position = f'    theorem position: tables.find(abi, object, b"{name}", instructions.len()) = Some({start}) {{ Refl() }}'
     return f"""    fn instructions → List<Byte> {{ {code} }}
 
 {position}
