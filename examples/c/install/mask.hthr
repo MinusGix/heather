@@ -1,0 +1,51 @@
+// TEST uses a 32-bit register. The movemask has no bits set above
+// bit 3, so testing that register suffices for all four 64-bit words.
+export import self::signs;
+import x86::Thread::Act;
+import x86::Thread::Quads;
+import x86::Base::Bits;
+import x86::Base::Size;
+import std::data::bitvec::resize;
+import std::data::bitvec::bits;
+import std::tactic::bv_decide;
+
+namespace C::Install::Machine {
+    fn missing(a, b, c, d: u64) → Bool {
+        beq(a, bv(0, 64)) || (beq(b, bv(0, 64)) || (beq(c, bv(0, 64)) || beq(d, bv(0, 64))))
+    }
+
+    fn empty(x: u64) → Bool {
+        let lo := Act::low(Size::b32, x);
+        beq(lo & lo, bv(0, 32))
+    }
+
+    namespace Lanes32 {
+        theorem lower(a, b, c, d: u64): mask(a, b, c, d).resize(4).resize(64) = mask(a, b, c, d) {
+            let m := mask(a, b, c, d);
+            BitVec::ext_bit_at(λ i inside => {
+                have first := BitVec::bit_at_resize(m.resize(4), 64, i, inside);
+                if h: i < 4 {
+                    first.trans(BitVec::bit_at_resize(m, 4, i, h))
+                } else {
+                    have big: 4 <= i := by omega;
+                    first.trans(BitVec::bit_at_ge(4, m.resize(4), i, big).trans(above(a, b, c, d, i, big, inside).symm))
+                }
+            })
+        }
+
+        theorem test(x: u64): empty(x.resize(4).resize(64)) =
+            ! (Bits::bit(x, 0) || (Bits::bit(x, 1) || (Bits::bit(x, 2) || Bits::bit(x, 3))))
+        {
+            by bv_decide
+        }
+
+        theorem selects_all(a, b, c, d: u64): empty(mask(a, b, c, d)) = ! missing(a, b, c, d) {
+            have data := together(a, b, c, d);
+            have get := bit(a, b, c, d);
+            have low := test(mask(a, b, c, d));
+            rw(lower, get(a, 0, le_of_leb(Refl()), data.first), get(b, 1, le_of_leb(Refl()), data.second),
+                get(c, 2, le_of_leb(Refl()), data.third), get(d, 3, le_of_leb(Refl()), data.fourth)) in low;
+            low
+        }
+    }
+}

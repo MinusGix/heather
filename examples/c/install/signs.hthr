@@ -1,0 +1,56 @@
+// MOVMSKPS collects four sign bits. Each comparison produced a full
+// word of zeros or ones. A set bit means that both halves were zero.
+export import self::shuffle;
+import x86::Arith::Lanes;
+import x86::Arith::Packed;
+import x86::Arith::Shuffle;
+import x86::Base::Size;
+import x86::Base::Bits;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Thread::LaneBits;
+import x86::Thread::Made;
+import x86::Thread::Quads;
+import x86::Thread::VecRecipe;
+import std::tactic::bv_decide;
+
+namespace C::Install::Machine::Lanes32 {
+    fn mask(a, b, c, d: u64) → u64 {
+        Made::by (λ (w: Words([128])) => Packed::signBits(32, w.fst), (flags(a, b, c, d), ()))
+    }
+
+    theorem and_top(x, y: u32): Bits::msb(x & y) = (Bits::msb(x) && Bits::msb(y)) {
+        by bv_decide
+    }
+
+    theorem halves(x: u64): (beq(low(x), bv(0, 32)) && beq(high(x), bv(0, 32))) = beq(x, bv(0, 64)) {
+        by bv_decide
+    }
+
+    theorem marker(x: u32): Bits::msb(eq(x)) = beq(x, bv(0, 32)) {
+        Packed::filled_top(Size::b32, beq(x, bv(0, 32)))
+    }
+
+    theorem null(x: u64): Bits::msb(both(x)) = beq(x, bv(0, 64)) { rw(both, and_top, marker, marker); halves(x) }
+
+    theorem bits(a, b, c, d: u64): mask(a, b, c, d) = Packed::signBits(32, flags(a, b, c, d)) {
+        Made::one(λ (x: Bits(128)) => Packed::signBits(32, x), flags(a, b, c, d))
+    }
+
+    theorem bit(
+        a, b, c, d, x: u64, i: ℕ,
+        inside: i < 4,
+        lane: flags(a, b, c, d).lane(32, i) = both(x),
+    ): Bits::bit(mask(a, b, c, d), i) = beq(x, bv(0, 64)) {
+        have here := Packed::signs_of(32, flags(a, b, c, d), i, by omega, inside);
+        cong_fn(λ w => Bits::bit(w, i), bits(a, b, c, d)).trans(here.trans(
+            cong_fn(λ v => Bits::msb(v), lane).trans(null(x))
+        ))
+    }
+
+    theorem above(a, b, c, d: u64, i: ℕ, high: 4 <= i, lt: i < 64): Bits::bit(mask(a, b, c, d), i) = false {
+        cong_fn(λ w => Bits::bit(w, i), bits(a, b, c, d)).trans(
+            Packed::signs_none(32, flags(a, b, c, d), i, lt, high)
+        )
+    }
+}

@@ -1,0 +1,44 @@
+// MOVQ lifts a whole pointer. PUNPCKLQDQ takes two such pointers
+// and gives us four lanes of 32 bits, low half first in each pair.
+export import self::simd;
+import x86::Arith::Lanes;
+import x86::Arith::Packed;
+import x86::Arith::Shuffle;
+import x86::Base::Size;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Thread::LaneBits;
+import x86::Thread::Made;
+import x86::Thread::Quads;
+import x86::Thread::VecRecipe;
+import std::tactic::bv_decide;
+
+namespace C::Install::Machine::Lanes32 {
+    fn lift(x: u64) → Bits(128) {
+        Made::by (λ (w: Words([64])) => Bits::zext(128, w.fst), (x, ()))
+    }
+
+    fn low(x: u64) → u32 { Bits::lane(x, 32, 0) }
+
+    fn high(x: u64) → u32 { Bits::lane(x, 32, 1) }
+
+    theorem parts(x: u64): Quad(lift(x), low(x), high(x), 0, 0) {
+        have moved: lift(x) = Bits::zext(128, x) := Made::one(λ (a: u64) => Bits::zext(128, a), x);
+        Quad::same(moved, ⟨by bv_decide, by bv_decide, by bv_decide, by bv_decide⟩)
+    }
+
+    fn pair(x, y: u64) → Bits(128) {
+        Made::by (Operands::applied(Quad::unpacked(Half::low), 128, 128), (lift(x), (lift(x), (lift(y), ()))))
+    }
+
+    theorem lanes(x, y: u64): Quad(pair(x, y), low(x), high(x), low(y), high(y)) {
+        Quad::lows(old := lift(x), parts(x), parts(y))
+    }
+
+    fn zero(x: u64) → Bits(128) { Quad::xored(lift(x), lift(x)) }
+
+    theorem cleared(x: u64): zero(x) = 0 {
+        have same: (a: Bits(128)) → a ⊕ a = 0 := λ _ => by bv_decide;
+        Quad::xored_is(lift(x), lift(x)).trans(same(lift(x)))
+    }
+}

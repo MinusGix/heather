@@ -1,0 +1,56 @@
+// The table is unchanged on any null input. Otherwise all four
+// assignments take effect. This much is independent of any numeric
+// representation chosen for a function pointer or UV_EINVAL.
+export import self::read;
+import std::core::option;
+
+namespace C::Install {
+    fn order → List<Slot> { [Slot::malloc, Slot::realloc, Slot::calloc, Slot::free] }
+
+    fn program → Body { Body::mk(order, Status::invalid, order, Status::ok) }
+
+    fn Parsed(text: Source::Text) → Sort { Source::Registration::read(text) = Some(program) }
+
+    fn absent({ A: Slot → Sort }, q: Table(Nullable(A))) → Bool {
+        q.malloc.is_none() || (q.realloc.is_none() || (q.calloc.is_none() || q.free.is_none()))
+    }
+
+    theorem check_last(b: Bool): (b || false) = b {
+        match b {
+            false => Refl(),
+            true => Refl(),
+        }
+    }
+
+    theorem guarded({ A: Slot → Sort }, q: Table(Nullable(A))): missing(order, q) = absent(q) {
+        cong_fn(λ d => q.malloc.is_none() || (q.realloc.is_none() || (q.calloc.is_none() || d)),
+            check_last(q.free.is_none()))
+    }
+
+    theorem update({ A: Slot → Sort }, old, args: Table(A)): copy(order, old, args) = args {
+        match args {
+            Table::mk(_, _, _, _) => Refl(),
+        }
+    }
+
+    theorem meaning({ A: Slot → Sort }, old, args: Table(Nullable(A))):
+        program.run(old, args) =
+        if absent(args) { Result::mk(Status::invalid, old) } else { Result::mk(Status::ok, args) }
+    {
+        rw(Body::run, program, guarded, update);
+        Refl()
+    }
+
+    fn Input(text: Source::Text, { A: Slot → Sort }, old, args: Table(Nullable(A))) → Option<Result(A)> {
+        let body <- Source::Registration::read(text);
+        Some(body.run(old, args))
+    }
+
+    theorem evaluate(text: Source::Text, parsed: Parsed(text), { A: Slot → Sort }, old, args: Table(Nullable(A))):
+        Input(text, old, args) =
+        Some(if absent(args) { Result::mk(Status::invalid, old) } else { Result::mk(Status::ok, args) })
+    {
+        rw(Input, parsed, -meaning(old, args));
+        Refl()
+    }
+}

@@ -1,0 +1,53 @@
+// Only a successful call must own the writable table. Both paths
+// return to the caller, and effects concern complete machine memory.
+export import self::link;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Image;
+import x86::Thread::Ranges;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+
+namespace C::Install::Machine {
+    struct Area(own: Rights, v: View, a: Linear) {
+        all: own.Writes(Range::mk(a, 32)),
+        separate: Range::mk(a, 32).Apart(v.top()),
+    }
+
+    namespace Area({ own: Rights }, { v: View }, { a: Linear }, area: Area(own, v, a)) {
+        theorem part(i: ℕ, inside: i + 8 <= 32): Available(own, v, a + bv(i, 64)) {
+            have sub := Range::part(a, 32, i, 8, inside);
+            ⟨λ b h => area.all(b, sub(b, h)), λ b h => area.separate(b, sub(b, h))⟩
+        }
+
+        theorem slots: Writable(own, v, locations(a)) {
+            have first := area.part(0, le_of_leb(Refl()));
+            rw(Linear::plus_zero) in first;
+            ⟨first, area.part(8, le_of_leb(Refl())), area.part(16, le_of_leb(Refl())), area.part(24, le_of_leb(Refl()))⟩
+        }
+    }
+
+    struct Entry(f: Form, s: Site, bias: Linear, own: Rights, v: View) {
+        start: v.rip = s.start(bias),
+        loaded: own.Holds(v.rip, s.linked.bytes),
+        cpu: CPU::Supports(f.needs(), own),
+        call: Called(own, v),
+        store: any(values(f.win, v)) = false → Area(own, v, s.table(bias)),
+    }
+
+    namespace Checked({ text: Source::Text }, { f: Form }, { s: Site }, c: Checked(text, f, s)) {
+        theorem entry(
+            bias: Linear, own: Rights,
+            sound: Rights::Sound(own),
+            v: View,
+            e: Entry(f, s, bias, own, v),
+        ): Eventually(own, Matched(text, f, s.table(bias), v), v) {
+            have located := c.table(bias, v.rip, e.start);
+            have g: Ready(own, v, f) := ⟨e.call, λ h => { rw(located); e.store(h).slots }⟩;
+            have ran := g.run(sound, e.cpu, { rw(-c.code); e.loaded }, c.right);
+            Eventually::weaken(own := own, P := Done(f, v), Q := Matched(text, f, s.table(bias), v), v := v, ran,
+                λ w result => related(text, c.parsed, f, s.table(bias), v, w, located, result))
+        }
+    }
+}

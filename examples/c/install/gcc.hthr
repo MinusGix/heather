@@ -1,0 +1,81 @@
+// Four conditional branches converge on the same error return.
+// Keep the allocation table on those paths entirely out of scope.
+export import self::checks;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::View::{ View };
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import std::core::bool;
+
+namespace C::Install::Machine {
+    theorem gcc(own: Rights, v: View, win: Bool, delta: ℕ, g: Ready(own, v, Form::mk(win, false, delta))):
+        Program::Leads(own, v.rip, Form::mk(win, false, delta).code(), [], Done(Form::mk(win, false, delta), v), 0, v)
+    {
+        let read := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        match win generalizing (g) {
+            false => λ us => {
+                let q := values(false, v);
+                let first := Scalar::first(q.malloc, q.realloc, q.calloc, q.free);
+                let second := Scalar::second(q.malloc, q.realloc, q.calloc, q.free);
+                let third := Scalar::third(q.malloc, q.realloc, q.calloc, q.free);
+                let last := Scalar::last(q.malloc, q.realloc, q.calloc, q.free);
+                let accepted := Scalar::accepted(q.malloc, q.realloc, q.calloc, q.free);
+                (λ bad => (read, (g.call.lands,
+                    Done::mk(Returned::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up),
+                        Refl(), Refl()), Inl(⟨first(bad), Refl(), Refl()⟩)))),
+                    λ a =>
+                    (λ bad => (read, (g.call.lands,
+                        Done::mk(Returned::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up),
+                            Refl(), Refl()), Inl(⟨second(bad), Refl(), Refl()⟩)))),
+                        λ b =>
+                        (λ bad => (read, (g.call.lands,
+                            Done::mk(Returned::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up),
+                                Refl(), Refl()), Inl(⟨third(bad), Refl(), Refl()⟩)))),
+                            λ c =>
+                            (λ bad => (read, (g.call.lands,
+                                Done::mk(Returned::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up),
+                                    Refl(), Refl()), Inl(⟨last(bad), Refl(), Refl()⟩)))),
+                                λ d => {
+                                    have good := accepted(a, b, c, d);
+                                    have t := g.table(good);
+                                    have fresh := preserved(t, q);
+                                    (t.malloc.allowed, (t.realloc.allowed, (t.calloc.allowed, (t.free.allowed, (read, (g.lands(good),
+                                        Done::mk(Returned::mk(HasReturned::mk(fresh, Refl(), Refl(), Refl(), g.call.up),
+                                            Refl(), Refl()), Inr(⟨good, Bits::cleared(v.gpr.rax), Refl()⟩))))))))
+                                }))))
+            },
+            true => λ us => {
+                let q := values(true, v);
+                let first := Scalar::first(q.malloc, q.realloc, q.calloc, q.free);
+                let second := Scalar::second(q.malloc, q.realloc, q.calloc, q.free);
+                let third := Scalar::third(q.malloc, q.realloc, q.calloc, q.free);
+                let last := Scalar::last(q.malloc, q.realloc, q.calloc, q.free);
+                let accepted := Scalar::accepted(q.malloc, q.realloc, q.calloc, q.free);
+                (λ bad => (read, (g.call.lands,
+                    Done::mk(Returned::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up),
+                        Refl(), Refl()), Inl(⟨first(bad), Refl(), Refl()⟩)))),
+                    λ a =>
+                    (λ bad => (read, (g.call.lands,
+                        Done::mk(Returned::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up),
+                            Refl(), Refl()), Inl(⟨second(bad), Refl(), Refl()⟩)))),
+                        λ b =>
+                        (λ bad => (read, (g.call.lands,
+                            Done::mk(Returned::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up),
+                                Refl(), Refl()), Inl(⟨third(bad), Refl(), Refl()⟩)))),
+                            λ c =>
+                            (λ bad => (read, (g.call.lands,
+                                Done::mk(Returned::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up),
+                                    Refl(), Refl()), Inl(⟨last(bad), Refl(), Refl()⟩)))),
+                                λ d => {
+                                    have good := accepted(a, b, c, d);
+                                    have t := g.table(good);
+                                    have fresh := preserved(t, q);
+                                    (t.malloc.allowed, (t.realloc.allowed, (t.calloc.allowed, (t.free.allowed, (read, (g.lands(good),
+                                        Done::mk(Returned::mk(HasReturned::mk(fresh, Refl(), Refl(), Refl(), g.call.up),
+                                            Refl(), Refl()), Inr(⟨good, Bits::cleared(v.gpr.rax), Refl()⟩))))))))
+                                }))))
+            },
+        }
+    }
+}

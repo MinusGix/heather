@@ -1,0 +1,37 @@
+// Each store is conditional on the validation succeeding. They must
+// all leave the original return word intact.
+export import self::post;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Install::Machine {
+    namespace Available({ own: Rights }, { v: View }, { a: Linear }, ok: Available(own, v, a)) {
+        theorem allowed: Need::Met(own, Need::writes(a, 8)) { Rights::writing(a, 8, ok.writes) }
+
+        theorem saved(m: Bytewise, x: u64): m.write(8, a, x).word(64, 8, v.gpr.rsp) = m.word(64, 8, v.gpr.rsp) {
+            Bytewise::same_word(_, _, 64, 8, v.gpr.rsp, m.write_elsewhere(8, a, x, v.top(), ok.apart))
+        }
+    }
+
+    theorem preserved(
+        { own: Rights }, { v: View }, { r: Raw },
+        h: Writable(own, v, r),
+        a: Raw,
+    ): set(v.mem, r, a).word(64, 8, v.gpr.rsp) = v.returnTo() {
+        let first := v.mem.write(8, r.malloc, a.malloc);
+        let second := first.write(8, r.realloc, a.realloc);
+        let third := second.write(8, r.calloc, a.calloc);
+        h.free.saved(third, a.free).trans(h.calloc.saved(second, a.calloc)).trans(
+            h.realloc.saved(first, a.realloc)
+        ).trans(h.malloc.saved(v.mem, a.malloc))
+    }
+
+    namespace Ready({ own: Rights }, { v: View }, { f: Form }, g: Ready(own, v, f)) {
+        theorem lands(good: any(values(f.win, v)) = false): f.stored(v).word(64, 8, v.gpr.rsp).to_nat() < 2 ^ 47 {
+            rw(Form::stored, preserved(g.table(good), values(f.win, v)));
+            g.call.lands
+        }
+    }
+}

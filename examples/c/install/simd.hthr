@@ -1,0 +1,67 @@
+// Clang's register-only test of four pointers. Pair the arguments,
+// compare each 32-bit half with zero, line up high and low halves,
+// then AND and collect one sign bit per argument.
+export import self::source;
+export import examples::c::object::features;
+import x86::Thread::Asm;
+import x86::Thread::Vecs::{ Xmm };
+import x86::Thread::Image;
+import x86::Thread::Encoded;
+import x86::Syntax::Instr;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+import x86::Syntax::LaneSize;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
+import x86::State::Regs;
+
+namespace C::Install::Machine {
+    fn movq(dst: Xmm, src: Gpr) → Instr {
+        Instr::simdMove(SimdMove::movFromInt(Encoding::legacy, Size16Up::b64, dst.reg(), GprMem::reg(src)))
+    }
+
+    fn shuffle(dst: Xmm, mask: ℕ) → Instr {
+        Instr::simdShuffle(SimdShuffle::shufp(Size32Up::b32, Packed::legacy(dst.reg(), VecMem::reg(Xmm::x2.reg())),
+            bv(mask, 8)))
+    }
+
+    fn shuffles(win: Bool, high: ℕ) → Code {
+        let a := if win { Gpr::rcx } else { Gpr::rdi };
+        let b := if win { Gpr::rdx } else { Gpr::rsi };
+        let c := if win { Gpr::r8 } else { Gpr::rdx };
+        let d := if win { Gpr::r9 } else { Gpr::rcx };
+        let tmp := if win { Gpr::r10 } else { Gpr::r8 };
+        let x := Xmm::x0;
+        let y := Xmm::x1;
+        let z := Xmm::x2;
+        [
+            asm([0x66, 0x48, 0x0f, 0x6e, if win { 0xc2 } else { 0xc6 }], movq(x, b)),
+            asm([0x66, 0x48, 0x0f, 0x6e, if win { 0xc9 } else { 0xcf }], movq(y, a)),
+            asm([0x66, 0x0f, 0x6c, 0xc8], Asm::punpck(Half::low, Lane::b64, y, x)),
+            asm([0x66, if win { 0x49 } else { 0x48 }, 0x0f, 0x6e, 0xc1], movq(x, d)),
+            asm([0x66, if win { 0x49 } else { 0x48 }, 0x0f, 0x6e, if win { 0xd0 } else { 0xd2 }], movq(z, c)),
+            asm([0x66, 0x0f, 0x6c, 0xd0], Asm::punpck(Half::low, Lane::b64, z, x)),
+            asm([0x66, 0x0f, 0xef, 0xc0], Asm::simd(PackedOp::pxor, Size::b64, x, x)),
+            asm([0x66, 0x0f, 0x76, 0xd0], Asm::pcmpeq(Size::b32, z, x)),
+            asm([0x66, 0x0f, 0x76, 0xc8], Asm::pcmpeq(Size::b32, y, x)),
+            asm([0x66, 0x0f, 0x6f, 0xc1], Asm::movdqa(x, y)),
+            asm([0x0f, 0xc6, 0xc2, high], shuffle(x, high)),
+            asm([0x0f, 0xc6, 0xca, 0x88], shuffle(y, 0x88)),
+            asm([0x0f, 0x54, 0xc8], Instr::simdInt(SimdInt::floatLogic(LogicOp::and, SsePrecision::single,
+                Packed::legacy(y.reg(), VecMem::reg(x.reg()))))),
+            asm([0x44, 0x0f, 0x50, if win { 0xd1 } else { 0xc1 }],
+                Instr::simdMove(SimdMove::movmsk(Size32Up::b32, VecForm::legacy, tmp, y.reg()))),
+        ]
+    }
+
+    fn vector(win: Bool) → Code { shuffles(win, 0xdd) }
+
+    fn features → List<Feature> { [Feature::sse, Feature::sse2] }
+
+    theorem encoded(win: Bool): Code::RightWith(features, vector(win)) {
+        match win {
+            false => Code::encoded(features, vector(false), Refl()),
+            true => Code::encoded(features, vector(true), Refl()),
+        }
+    }
+}

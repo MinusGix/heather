@@ -1,0 +1,71 @@
+// Relate the arguments at entry to the complete bytewise effect.
+// The failure case preserves every byte. Include the extra Win64
+// nonvolatile registers and all vector registers except YMM0..2.
+export import self::code;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import x86::Thread::Vecs;
+
+namespace C::Install::Machine {
+    fn Raw → Sort { Table(λ _ => u64) }
+
+    fn values(win: Bool, v: View) → Raw {
+        let r := v.gpr;
+        if win {
+            Table::mk(r.rcx, r.rdx, r.r8, r.r9)
+        } else {
+            Table::mk(r.rdi, r.rsi, r.rdx, r.rcx)
+        }
+    }
+
+    fn any(q: Raw) → Bool { missing(q.malloc, q.realloc, q.calloc, q.free) }
+
+    fn Form::slots(f: Form, pc: Linear) → Raw {
+        Table::mk(f.cell(pc, 0), f.cell(pc, 1), f.cell(pc, 2), f.cell(pc, 3))
+    }
+
+    fn set(m: Bytewise, cells, args: Raw) → Bytewise {
+        m.write(8, cells.malloc, args.malloc)
+            .write(8, cells.realloc, args.realloc)
+            .write(8, cells.calloc, args.calloc)
+            .write(8, cells.free, args.free)
+    }
+
+    fn Form::stored(f: Form, v: View) → Bytewise { set(v.mem, f.slots(v.rip), values(f.win, v)) }
+
+    struct Returned(v, w: View) {
+        back: HasReturned(v, w),
+        registers: w.gpr = v.gpr with {
+            rax = w.gpr.rax,
+            rsp = w.gpr.rsp,
+            r8 = w.gpr.r8,
+            r10 = w.gpr.r10
+        },
+        vectors: w.vec = v.vec with { y0 = w.vec.y0, y1 = w.vec.y1, y2 = w.vec.y2 },
+    }
+
+    struct Done(f: Form, v, w: View) {
+        saved: Returned(v, w),
+        effects: (any(values(f.win, v)) = true ∧ w.gpr.rax = bv(f.error(), 64) ∧ w.mem = v.mem)
+            ∨ (any(values(f.win, v)) = false ∧ w.gpr.rax = 0 ∧ w.mem = f.stored(v)),
+    }
+
+    struct Available(own: Rights, v: View, address: Linear) {
+        writes: own.Writes(Range::mk(address, 8)),
+        apart: Range::mk(address, 8).Apart(v.top()),
+    }
+
+    struct Writable(own: Rights, v: View, r: Raw) {
+        malloc: Available(own, v, r.malloc),
+        realloc: Available(own, v, r.realloc),
+        calloc: Available(own, v, r.calloc),
+        free: Available(own, v, r.free),
+    }
+
+    struct Ready(own: Rights, v: View, f: Form) {
+        call: Called(own, v),
+        table: any(values(f.win, v)) = false → Writable(own, v, f.slots(v.rip)),
+    }
+}

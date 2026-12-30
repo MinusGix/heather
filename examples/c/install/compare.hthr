@@ -1,0 +1,51 @@
+// Compute on one lane at a time. The same argument covers PCMPEQD
+// and ANDPS because the latter is a bitwise operation on raw lanes.
+export import self::pairs;
+import x86::Arith::Lanes;
+import x86::Arith::Packed;
+import x86::Arith::Shuffle;
+import x86::Base::Size;
+import x86::Base::Bits;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Thread::LaneBits;
+import x86::Thread::Made;
+import x86::Thread::Quads;
+import x86::Thread::VecRecipe;
+import std::tactic::bv_decide;
+
+namespace C::Install::Machine::Lanes32 {
+    fn binary(f: u32 → u32 → u32, x, y: Bits(128)) → Bits(128) {
+        Made::by (Operands::applied(λ _ _ => Lanes::zipLanes(32, f), 128, 128), (x, (x, (y, ()))))
+    }
+
+    theorem at(
+        f: u32 → u32 → u32, { x, y: Bits(128) }, { a, b: u32 }, i: ℕ,
+        lt: i < 4,
+        l: x.lane(32, i) = a,
+        r: y.lane(32, i) = b,
+    ): binary(f, x, y).lane(32, i) = f(a, b) {
+        have made: binary(f, x, y) = Lanes::zipLanes(32, f, x, y) :=
+            Operands::applied_is(λ _ _ => Lanes::zipLanes(32, f), x, x, y);
+        have lane := Lanes::zip(32, f, x, y, i, lt);
+        cong_fn(λ w => w.lane(32, i), made).trans(lane.trans({ rw(l, r); Refl() }))
+    }
+
+    theorem zip(
+        f: u32 → u32 → u32, { x, y: Bits(128) }, { a, b, c, d, e, g, h, k: u32 },
+        p: Quad(x, a, b, c, d),
+        q: Quad(y, e, g, h, k),
+    ): Quad(binary(f, x, y), f(a, e), f(b, g), f(c, h), f(d, k)) {
+        ⟨at(f, 0, le_of_leb(Refl()), p.first, q.first), at(f, 1, le_of_leb(Refl()), p.second, q.second),
+            at(f, 2, le_of_leb(Refl()), p.third, q.third), at(f, 3, le_of_leb(Refl()), p.fourth, q.fourth)⟩
+    }
+
+    fn cmp(x, y, t: u64) → Bits(128) { binary(Packed::equal(32), pair(x, y), zero(t)) }
+
+    fn eq(x: u32) → u32 { Packed::equal(32, x, 0) }
+
+    theorem marked(x, y, t: u64): Quad(cmp(x, y, t), eq(low(x)), eq(high(x)), eq(low(y)), eq(high(y))) {
+        have zeros: Quad(zero(t), 0, 0, 0, 0) := { rw(cleared); ⟨Refl(), Refl(), Refl(), Refl()⟩ };
+        zip(Packed::equal(32), lanes(x, y), zeros)
+    }
+}

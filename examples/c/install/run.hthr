@@ -1,0 +1,66 @@
+// Run using the features of the selected implementation. The scalar
+// form has no vector requirements. Extra features are allowed.
+export import self::clang;
+export import self::gcc;
+import x86::Thread::Image;
+import x86::Thread::More;
+import x86::Thread::Inside;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Ranges;
+import std::data::list::list;
+
+namespace C::Install::Machine {
+    fn Form::needs(f: Form) → List<Feature> { if f.clang { features } else { [] } }
+
+    theorem path(own: Rights, v: View, f: Form, g: Ready(own.using(f.needs()), v, f)):
+        Program::Leads(own.using(f.needs()), v.rip, f.code(), [], Done(f, v), 0, v)
+    {
+        match f generalizing (g) {
+            Form::mk(win, vec, n) => match vec generalizing (g) {
+                true => clang(own, v, win, n, g),
+                false => gcc(own.using([]), v, win, n, g),
+            },
+        }
+    }
+
+    theorem code_at(
+        own: Rights, fs: List<Feature>, pc: Linear, bytes: List<Byte>,
+        p: own.Holds(pc, bytes),
+    ): own.using(fs).Holds(pc, bytes) {
+        match bytes generalizing (pc, p) {
+            [] => (),
+            [_, .._] with (after) => (p.fst, after(_, p.snd)),
+        }
+    }
+
+    namespace Ready({ own: Rights }, { v: View }, { f: Form }, g: Ready(own, v, f)) {
+        theorem limited: Ready(own.using(f.needs()), v, f) {
+            ⟨⟨g.call.readable, g.call.lands, g.call.up⟩, λ h => {
+                have t := g.table(h);
+                ⟨⟨t.malloc.writes, t.malloc.apart⟩, ⟨t.realloc.writes, t.realloc.apart⟩,
+                    ⟨t.calloc.writes, t.calloc.apart⟩, ⟨t.free.writes, t.free.apart⟩⟩
+            }⟩
+        }
+
+        theorem run(
+            sound: Rights::Sound(own), supports: CPU::Supports(f.needs(), own),
+            held: own.Holds(v.rip, f.code().bytes()), right: Code::RightWith(f.needs(), f.code()),
+        ): Eventually(own, Done(f, v), v) {
+            let use := own.using(f.needs());
+            have fits: Rights::Within(use, own) := ⟨λ _ p => p, λ _ p => p, λ _ _ p => p, supports⟩;
+            have bytes: use.Holds(v.rip, f.code().bytes() ++ []) := {
+                rw(append_nil);
+                code_at(own, f.needs(), v.rip, _, held)
+            };
+            have valid: Rights::Sound(use) := ⟨sound.low, sound.fixedCode⟩;
+            have p: Program(use, v.rip, f.code()) :=
+                Program::mk(valid, right, Code::placed_in(use, v.rip, f.code(), [], bytes));
+            Eventually::with_more(fits, Program::run(own := use, base := v.rip, lines := f.code(),
+                p, [], Done(f, v), 0, v, Linear::plus_zero(v.rip).symm, path(own, v, f, g.limited)))
+        }
+    }
+}

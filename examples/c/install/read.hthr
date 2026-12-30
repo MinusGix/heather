@@ -1,0 +1,73 @@
+// Read the complete int definition and bind parameters by spelling
+// and signature. Keep the order of the short-circuit tests and of all
+// stores, including any omitted or repeated slots.
+export import self::terms;
+export import examples::c::resize::scope;
+import std::core::option;
+
+namespace C::Source::Registration {
+    fn Names → Sort { Install::Table(λ _ => Text) }
+
+    fn names → Parser<Text, Names> {
+        let a <- symbol(b"uv_malloc_func").then(name(standard)).before(symbol(b","));
+        let b <- symbol(b"uv_realloc_func").then(name(standard)).before(symbol(b","));
+        let c <- symbol(b"uv_calloc_func").then(name(standard)).before(symbol(b","));
+        let d <- symbol(b"uv_free_func").then(name(standard));
+        if distinct([a, b, c, d, b"uv__allocator", b"UV_EINVAL", b"uv_malloc_func", b"uv_realloc_func",
+            b"uv_calloc_func", b"uv_free_func"]) {
+            Parser::pure(Install::Table::mk(a, b, c, d))
+        } else {
+            Parser::fail("four fresh parameters")
+        }
+    }
+
+    fn argument(n: Names) → Parser<Text, Install::Slot> {
+        let a := symbol(n.malloc).map(λ _ => Install::Slot::malloc);
+        let b := symbol(n.realloc).map(λ _ => Install::Slot::realloc);
+        let c := symbol(n.calloc).map(λ _ => Install::Slot::calloc);
+        let d := symbol(n.free).map(λ _ => Install::Slot::free);
+        a.or(b).or(c).or(d)
+    }
+
+    fn field → Parser<Text, Install::Slot> {
+        let a := symbol(b"local_malloc").map(λ _ => Install::Slot::malloc);
+        let b := symbol(b"local_realloc").map(λ _ => Install::Slot::realloc);
+        let c := symbol(b"local_calloc").map(λ _ => Install::Slot::calloc);
+        let d := symbol(b"local_free").map(λ _ => Install::Slot::free);
+        symbol(b"uv__allocator").then(symbol(b".")).then(a.or(b).or(c).or(d))
+    }
+
+    fn update(n: Names) → Parser<Text, Install::Slot> {
+        let k <- field.before(symbol(b"="));
+        symbol(n.get(k)).before(symbol(b";")).map(λ _ => k)
+    }
+
+    fn status → Parser<Text, Install::Status> {
+        let ok := symbol(b"0").map(λ _ => Install::Status::ok);
+        let err := symbol(b"UV_EINVAL").map(λ _ => Install::Status::invalid);
+        symbol(b"return").then(ok.or(err)).before(symbol(b";"))
+    }
+
+    fn definition → Parser<Text, Install::Body> {
+        let n <- symbol(b"int").then(symbol(b"uv_replace_allocator")).then(grouped(names));
+        let test := argument(n).before(symbol(b"==")).before(Allocator::null);
+        let checks <- symbol(b"{").then(symbol(b"if")).then(grouped(test.separated(symbol(b"||"))));
+        let bad <- symbol(b"{").then(status).before(symbol(b"}"));
+        let tasks <- update(n).many();
+        let done <- status.before(symbol(b"}"));
+        match checks {
+            [] => Parser::fail("a nonempty condition"),
+            [_, .._] => Parser::pure(Install::Body::mk(checks, bad, tasks, done)),
+        }
+    }
+
+    fn read(input: Text) → Option<Install::Body> {
+        match tokens.whole(input) {
+            Err(_) => None,
+            Ok(ts) => match definition.whole(ts) {
+                Err(_) => None,
+                Ok(program) => Some(program),
+            },
+        }
+    }
+}

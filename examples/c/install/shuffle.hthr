@@ -1,0 +1,61 @@
+// SHUFPS 0x88 takes the even words. SHUFPS 0xdd takes the odd
+// words. ANDPS reunites the two equality results of each pointer.
+export import self::compare;
+import x86::Arith::Lanes;
+import x86::Arith::Packed;
+import x86::Arith::Shuffle;
+import x86::Base::Size;
+import x86::Base::Bits;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Thread::LaneBits;
+import x86::Thread::Made;
+import x86::Thread::Quads;
+import x86::Thread::VecRecipe;
+import std::tactic::bv_decide;
+
+namespace C::Install::Machine::Lanes32 {
+    fn pick(k: ℕ, x, y: Bits(128)) → Bits(128) {
+        Made::by (Operands::applied(λ _ _ => Shuffle::shuffleGroups(32, 4, bv(k, 8)), 128, 128), (x, (x, (y, ()))))
+    }
+
+    theorem selects(k: ℕ, x, y: Bits(128)): pick(k, x, y) = Shuffle::shuffleGroups(32, 4, bv(k, 8), x, y) {
+        Operands::applied_is(λ _ _ => Shuffle::shuffleGroups(32, 4, bv(k, 8)), x, x, y)
+    }
+
+    theorem even(
+        { x, y: Bits(128) }, { a, b, c, d, e, f, g, h: u32 },
+        p: Quad(x, a, b, c, d),
+        q: Quad(y, e, f, g, h),
+    ): Quad(pick(0x88, x, y), a, c, e, g) {
+        have at := Shuffle::groups(32, 4, bv(0x88, 8), x, y);
+        Quad::same(selects(0x88, x, y), ⟨at(0, le_of_leb(Refl())).trans(p.first),
+            at(1, le_of_leb(Refl())).trans(p.third), at(2, le_of_leb(Refl())).trans(q.first),
+            at(3, le_of_leb(Refl())).trans(q.third)⟩)
+    }
+
+    theorem odd(
+        { x, y: Bits(128) }, { a, b, c, d, e, f, g, h: u32 },
+        p: Quad(x, a, b, c, d),
+        q: Quad(y, e, f, g, h),
+    ): Quad(pick(0xdd, x, y), b, d, f, h) {
+        have at := Shuffle::groups(32, 4, bv(0xdd, 8), x, y);
+        Quad::same(selects(0xdd, x, y), ⟨at(0, le_of_leb(Refl())).trans(p.second),
+            at(1, le_of_leb(Refl())).trans(p.fourth), at(2, le_of_leb(Refl())).trans(q.second),
+            at(3, le_of_leb(Refl())).trans(q.fourth)⟩)
+    }
+
+    fn both(x: u64) → u32 { eq(low(x)) & eq(high(x)) }
+
+    fn flags(a, b, c, d: u64) → Bits(128) {
+        let x := cmp(a, b, d);
+        let y := cmp(c, d, d);
+        binary(λ x y => x & y, pick(0x88, x, y), pick(0xdd, x, y))
+    }
+
+    theorem together(a, b, c, d: u64): Quad(flags(a, b, c, d), both(a), both(b), both(c), both(d)) {
+        have x := marked(a, b, d);
+        have y := marked(c, d, d);
+        zip(λ x y => x & y, even(x, y), odd(x, y))
+    }
+}

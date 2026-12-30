@@ -1,0 +1,59 @@
+// Transfer the branch condition computed from the actual vector
+// registers. Only the successful branch needs four writable slots.
+export import self::stack;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::View::{ View };
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import std::core::bool;
+
+namespace C::Install::Machine {
+    fn mask(q: Raw) → u64 { Lanes32::mask(q.malloc, q.realloc, q.calloc, q.free) }
+
+    theorem reverse(x: Bool): ! (! x) = x {
+        match x {
+            false => Refl(),
+            true => Refl(),
+        }
+    }
+
+    theorem result(q: Raw, yes: Bool, h: empty(mask(q)) = yes): any(q) = ! yes {
+        have answer: empty(mask(q)) = ! any(q) := Lanes32::selects_all(q.malloc, q.realloc, q.calloc, q.free);
+        reverse(any(q)).symm.trans(cong_fn(λ x => ! x, answer.symm.trans(h)))
+    }
+
+    theorem clang(own: Rights, v: View, win: Bool, d: ℕ, g: Ready(own.using(features), v, Form::mk(win, true, d))):
+        Program::Leads(own.using(features), v.rip, Form::mk(win, true, d).code(), [], Done(Form::mk(win, true, d), v), 0, v)
+    {
+        let read := Rights::reading(own := own.using(features), v.gpr.rsp, 8, g.call.readable);
+        match win generalizing (g) {
+            false => λ us => (
+                λ z => {
+                    have good := result(values(false, v), true, z);
+                    have t := g.table(good);
+                    have fresh := preserved(t, values(false, v));
+                    (t.malloc.allowed, (t.realloc.allowed, (t.calloc.allowed, (t.free.allowed, (read, (g.lands(good),
+                        Done::mk(Returned::mk(HasReturned::mk(fresh, Refl(), Refl(), Refl(), g.call.up),
+                            Refl(), Refl()), Inr(⟨good, Bits::cleared(bv(0xffffffea, 64)), Refl()⟩))))))))
+                },
+                λ nz => (read, (g.call.lands,
+                    Done::mk(Returned::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up),
+                        Refl(), Refl()), Inl(⟨result(values(false, v), false, nz), Refl(), Refl()⟩)))),
+            ),
+            true => λ us => (
+                λ z => {
+                    have good := result(values(true, v), true, z);
+                    have t := g.table(good);
+                    have fresh := preserved(t, values(true, v));
+                    (t.malloc.allowed, (t.realloc.allowed, (t.calloc.allowed, (t.free.allowed, (read, (g.lands(good),
+                        Done::mk(Returned::mk(HasReturned::mk(fresh, Refl(), Refl(), Refl(), g.call.up),
+                            Refl(), Refl()), Inr(⟨good, Bits::cleared(bv(0xfffff019, 64)), Refl()⟩))))))))
+                },
+                λ nz => (read, (g.call.lands,
+                    Done::mk(Returned::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up),
+                        Refl(), Refl()), Inl(⟨result(values(true, v), false, nz), Refl(), Refl()⟩)))),
+            ),
+        }
+    }
+}

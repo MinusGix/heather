@@ -1,0 +1,98 @@
+// The setter shares the allocator table with uv__malloc. Keep the
+// actual instruction order. On Linux GCC clears eax after the first
+// store. On Windows it clears eax before any of the stores.
+export import self::mask;
+import x86::Thread::Asm;
+import x86::Thread::Image;
+import x86::Thread::Act;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+
+namespace C::Install::Machine {
+    fn word(x: ℕ) → List<ℕ> { [x % 256, (x / 256) % 256, (x / 65536) % 256, (x / 16777216) % 256] }
+
+    fn store(rex, mode: ℕ, r: Gpr, delta: ℕ) → AsmLine {
+        let addr := Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(delta, 64), addressSize = Size16Up::b64);
+        asm([rex, 0x89, mode, ..word(delta)], Asm::store(Size::b64, addr, r))
+    }
+
+    fn test(rex, mode: ℕ, r: Gpr, skip: ℕ) → Code {
+        [asm([rex, 0x85, mode], Asm::test(Size::b64, r, r)), asm([0x74, skip], Asm::jcc(Cond::equal, bv(skip, 64)))]
+    }
+
+    fn scalar(win: Bool) → Code {
+        if win {
+            test(0x48, 0xc9, Gpr::rcx, 51) ++ test(0x48, 0xd2, Gpr::rdx, 46) ++
+                test(0x4d, 0xc0, Gpr::r8, 41) ++ test(0x4d, 0xc9, Gpr::r9, 36)
+        } else {
+            test(0x48, 0xff, Gpr::rdi, 51) ++ test(0x48, 0xf6, Gpr::rsi, 46) ++
+                test(0x48, 0xd2, Gpr::rdx, 41) ++ test(0x48, 0xc9, Gpr::rcx, 36)
+        }
+    }
+
+    fn ret → AsmLine { asm([0xc3], Asm::ret) }
+
+    fn clear → AsmLine { asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)) }
+
+    struct Form {
+        win: Bool,
+        clang: Bool,
+        distance: ℕ,
+    }
+
+    namespace Form(f: Form) {
+        fn error → ℕ { if f.win { 0xfffff019 } else { 0xffffffea } }
+
+        fn bad → AsmLine { asm([0xb8, ..word(f.error())], Asm::movImm(Size::b32, Gpr::rax, f.error())) }
+
+        // RIP-relative stores are based on the byte after the instruction.
+        fn next(i: ℕ) → ℕ {
+            if f.clang { 77 + 7 * i } else { if ! f.win && i == 0 { 27 } else { 29 + 7 * i } }
+        }
+
+        fn disp(i: ℕ) → ℕ { f.distance + 8 * i - f.next(i) }
+
+        fn cell(pc: Linear, i: ℕ) → Linear {
+            Act::moved(pc + bv(f.next(i) - 7, 64) + bv(7, 64), bv(f.disp(i), 64))
+        }
+
+        fn first → AsmLine {
+            if f.win { store(0x48, 0x0d, Gpr::rcx, f.disp(0)) } else { store(0x48, 0x3d, Gpr::rdi, f.disp(0)) }
+        }
+
+        fn rest → Code {
+            if f.win {
+                [store(0x48, 0x15, Gpr::rdx, f.disp(1)), store(0x4c, 0x05, Gpr::r8, f.disp(2)),
+                    store(0x4c, 0x0d, Gpr::r9, f.disp(3))]
+            } else {
+                [store(0x48, 0x35, Gpr::rsi, f.disp(1)), store(0x48, 0x15, Gpr::rdx, f.disp(2)),
+                    store(0x48, 0x0d, Gpr::rcx, f.disp(3))]
+            }
+        }
+
+        fn check → AsmLine {
+            if f.win {
+                asm([0x45, 0x85, 0xd2], Asm::test(Size::b32, Gpr::r10, Gpr::r10))
+            } else {
+                asm([0x45, 0x85, 0xc0], Asm::test(Size::b32, Gpr::r8, Gpr::r8))
+            }
+        }
+
+        fn packed(high: ℕ) → Code {
+            shuffles(f.win, high) ++ [f.bad(), f.check(), asm([0x74, 1], Asm::jcc(Cond::equal, bv(1, 64))), ret,
+                f.first()] ++ f.rest() ++ [clear, ret]
+        }
+
+        fn code → Code {
+            if f.clang {
+                f.packed(0xdd)
+            } else {
+                let prefix := if f.win { [clear, f.first()] } else { [f.first(), clear] };
+                scalar(f.win) ++ prefix ++ f.rest() ++
+                    [ret, asm([0x0f, 0x1f, 0x44, 0, 0], Instr::move(Move::nop)), f.bad(), ret]
+            }
+        }
+    }
+}

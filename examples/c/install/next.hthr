@@ -1,0 +1,39 @@
+// If an installation failed, the first pointer still comes from
+// the old table. Otherwise the malloc argument supplies it.
+export import self::contract;
+import x86::Thread::View::{ View };
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+
+namespace C::Install::Machine {
+    fn after(f: Form, a: Linear, v: View) → Raw {
+        let input := values(f.win, v);
+        if any(input) { observe(v.mem, a) } else { input }
+    }
+
+    namespace Matched({ text: Source::Text }, { f: Form }, { a: Linear }, { v, w: View }, m: Matched(text, f, a, v, w)) {
+        theorem updated: observe(w.mem, a) = after(f, a, v) {
+            match m.machine.effects {
+                Inl(h) => { rw(after, h.left, h.right.right); Refl() },
+                Inr(h) => {
+                    rw(after, h.left, h.right.right, Form::stored, m.located);
+                    exact(v.mem, a, values(f.win, v))
+                },
+            }
+        }
+
+        theorem malloc: word_at(w.mem, a) = after(f, a, v).malloc {
+            cong_fn(λ t => t.malloc, m.updated)
+        }
+
+        theorem rejected(bad: any(values(f.win, v)) = true): word_at(w.mem, a) = word_at(v.mem, a) {
+            rw(m.malloc, after, bad);
+            Refl()
+        }
+
+        theorem installed(ok: any(values(f.win, v)) = false): word_at(w.mem, a) = values(f.win, v).malloc {
+            rw(m.malloc, after, ok);
+            Refl()
+        }
+    }
+}

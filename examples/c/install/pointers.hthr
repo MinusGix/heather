@@ -1,0 +1,80 @@
+// The C semantics can interpret the signatures with different types.
+// A function pointer used here is compared only with null. Functions
+// can share an address without an injectivity premise.
+export import self::readback;
+import std::core::option;
+
+namespace C::Install::Machine {
+    struct Encoding(A: Slot → Sort) {
+        code: (k: Slot) → A(k) → u64,
+        nonzero: (k: Slot) → (a: A(k)) → beq(code(k, a), bv(0, 64)) = false,
+    }
+
+    namespace Encoding({ A: Slot → Sort }, e: Encoding(A)) {
+        fn value(k: Slot, p: Nullable(A, k)) → u64 {
+            match p {
+                None => 0,
+                Some(a) => e.code(k, a),
+            }
+        }
+
+        fn words(t: Table(Nullable(A))) → Raw {
+            Table::mk(e.value(Slot::malloc, t.malloc), e.value(Slot::realloc, t.realloc),
+                e.value(Slot::calloc, t.calloc), e.value(Slot::free, t.free))
+        }
+
+        theorem null(k: Slot, p: Nullable(A, k)): beq(e.value(k, p), bv(0, 64)) = p.is_none() {
+            match p {
+                None => Refl(),
+                Some(a) => e.nonzero(k, a),
+            }
+        }
+
+        theorem test(t: Table(Nullable(A))): any(e.words(t)) = absent(t) {
+            rw(any, missing, words, null, null, null, null);
+            Refl()
+        }
+    }
+
+    // To exercise the interface at machine level, every bit pattern
+    // can be interpreted as null or an opaque non-null callable label.
+    // This interpretation makes no claim about code at that label.
+    struct Label {
+        address: u64,
+        nonzero: beq(address, bv(0, 64)) = false,
+    }
+
+    fn opaque → Slot → Sort { λ _ => Label }
+
+    fn identity → Encoding(opaque) { Encoding::mk(λ _ l => l.address, λ _ l => l.nonzero) }
+
+    fn choose(a: u64, zero: Bool, same: beq(a, bv(0, 64)) = zero) → Option<Label> {
+        match zero generalizing (same) {
+            true => None,
+            false => Some(Label::mk(a, same)),
+        }
+    }
+
+    fn label(a: u64) → Option<Label> { choose(a, beq(a, bv(0, 64)), Refl()) }
+
+    fn labels(w: Raw) → Table(Nullable(opaque)) {
+        Table::mk(label(w.malloc), label(w.realloc), label(w.calloc), label(w.free))
+    }
+
+    theorem seen(k: Slot, a: u64): identity.value(k, label(a)) = a {
+        have check: (b: Bool) → (yes: beq(a, bv(0, 64)) = b) →
+            identity.value(k, choose(a, b, yes)) = a :=
+            λ b => match b {
+                true => λ yes => { have eq: a = bv(0, 64) := BitVec::to_nat_inj(same_sound(yes)); eq.symm },
+                false => λ _ => Refl(),
+            };
+        check(_, Refl())
+    }
+
+    theorem roundtrip(w: Raw): identity.words(labels(w)) = w {
+        match w {
+            Table::mk(a, b, c, d) =>
+                fields(seen(Slot::malloc, a), seen(Slot::realloc, b), seen(Slot::calloc, c), seen(Slot::free, d)),
+        }
+    }
+}

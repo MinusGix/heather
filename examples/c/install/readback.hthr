@@ -1,0 +1,96 @@
+// Four adjacent cells for function pointers. The same observations
+// work if the linker places four independent objects at those addresses.
+export import self::post;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import std::tactic::bv_decide;
+
+namespace C::Install::Machine {
+    fn locations(a: Linear) → Raw { Table::mk(a, a + bv(8, 64), a + bv(16, 64), a + bv(24, 64)) }
+
+    fn word_at(m: Bytewise, a: Linear) → Linear { m.word(64, 8, a) }
+
+    fn observe(m: Bytewise, a: Linear) → Raw {
+        let r := locations(a);
+        Table::mk(word_at(m, r.malloc), word_at(m, r.realloc), word_at(m, r.calloc), word_at(m, r.free))
+    }
+
+    fn slot(a: Linear) → Range { Range::mk(a, 8) }
+
+    theorem apart(
+        a, x, y: Linear,
+        lo: 8 <= Bits::toNat(y - x),
+        hi: 8 <= Bits::toNat(x - y),
+    ): slot(a + x).Apart(slot(a + y)) {
+        have sub: (p, q: Linear) → (a + p) - (a + q) = p - q := λ p q => by bv_decide;
+        Range::apart(_, _, { rw(sub); lo }, { rw(sub); hi })
+    }
+
+    theorem beyond(
+        a, x: Linear,
+        lo: 8 <= Bits::toNat(x), hi: 8 <= Bits::toNat(bv(0, 64) - x),
+    ): slot(a).Apart(slot(a + x)) {
+        have p := apart(
+            a,
+            bv(0, 64),
+            x,
+            {
+                have back: x - bv(0, 64) = x := by bv_decide;
+                rw(back);
+                lo
+            },
+            hi,
+        );
+        rw(Linear::plus_zero) in p;
+        p
+    }
+
+    theorem kept(
+        m: Bytewise, a, x, b: Linear,
+        h: slot(a).Apart(slot(b)),
+    ): word_at(m.write(8, a, x), b) = word_at(m, b) {
+        Bytewise::same_word(_, _, 64, 8, b, m.write_elsewhere(8, a, x, slot(b), h))
+    }
+
+    theorem here(m: Bytewise, a, x: Linear): word_at(m.write(8, a, x), a) = x {
+        m.word_written(64, 8, a, x, Refl(), le_of_leb(Refl()))
+    }
+
+    theorem fields(
+        { a, b, c, d, e, f, g, h: u64 },
+        one: a = e,
+        two: b = f,
+        three: c = g,
+        four: d = h,
+    ): Table::mk(A := λ _ => u64, a, b, c, d) = Table::mk(e, f, g, h) {
+        rw(one, two, three, four);
+        Refl()
+    }
+
+    theorem exact(m: Bytewise, a: Linear, w: Raw): observe(set(m, locations(a), w), a) = w {
+        let b := a + bv(8, 64);
+        let c := a + bv(16, 64);
+        let d := a + bv(24, 64);
+        let ab := beyond(a, 8, le_of_leb(Refl()), le_of_leb(Refl()));
+        let ac := beyond(a, 16, le_of_leb(Refl()), le_of_leb(Refl()));
+        let ad := beyond(a, 24, le_of_leb(Refl()), le_of_leb(Refl()));
+        let bc := apart(a, 8, 16, le_of_leb(Refl()), le_of_leb(Refl()));
+        let bd := apart(a, 8, 24, le_of_leb(Refl()), le_of_leb(Refl()));
+        let cd := apart(a, 16, 24, le_of_leb(Refl()), le_of_leb(Refl()));
+        match w {
+            Table::mk(x, y, z, t) => {
+                let m1 := m.write(8, a, x);
+                let m2 := m1.write(8, b, y);
+                let m3 := m2.write(8, c, z);
+                have first := kept(m3, d, t, a, Range::swap(_, _, ad)).trans(
+                    kept(m2, c, z, a, Range::swap(_, _, ac))
+                ).trans(kept(m1, b, y, a, Range::swap(_, _, ab))).trans(here(m, a, x));
+                have second := kept(m3, d, t, b, Range::swap(_, _, bd)).trans(
+                    kept(m2, c, z, b, Range::swap(_, _, bc))
+                ).trans(here(m1, b, y));
+                have third := kept(m3, d, t, c, Range::swap(_, _, cd)).trans(here(m2, c, z));
+                fields(first, second, third, here(m3, d, t))
+            },
+        }
+    }
+}

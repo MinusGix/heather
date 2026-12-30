@@ -1,0 +1,23 @@
+// GCC's four early exits. Confirm each branch independently of the
+// values in every register still to be examined.
+export import self::stack;
+import std::tactic::bv_decide;
+
+namespace C::Install::Machine::Scalar {
+    fn test(x: u64) → Bool { beq(x & x, bv(0, 64)) }
+
+    theorem first(a, b, c, d: u64, h: test(a) = true): missing(a, b, c, d) = true { by bv_decide }
+
+    theorem second(a, b, c, d: u64, h: test(b) = true): missing(a, b, c, d) = true { by bv_decide }
+
+    theorem third(a, b, c, d: u64, h: test(c) = true): missing(a, b, c, d) = true { by bv_decide }
+
+    theorem last(a, b, c, d: u64, h: test(d) = true): missing(a, b, c, d) = true { by bv_decide }
+
+    theorem accepted(
+        a, b, c, d: u64,
+        w: test(a) = false, x: test(b) = false, y: test(c) = false, z: test(d) = false,
+    ): missing(a, b, c, d) = false {
+        by bv_decide
+    }
+}

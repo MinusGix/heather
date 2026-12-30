@@ -1,0 +1,88 @@
+// A table has one slot for each callback type. The four signatures
+// are different. A well-typed assignment copies only its own slot.
+export import std::word;
+import std::core::option;
+
+namespace C::Install {
+    inductive Slot {
+        malloc,
+        realloc,
+        calloc,
+        free,
+    }
+
+    record Table(A: Slot → Sort) {
+        malloc: A(Slot::malloc),
+        realloc: A(Slot::realloc),
+        calloc: A(Slot::calloc),
+        free: A(Slot::free),
+    }
+
+    namespace Table({ A: Slot → Sort }, t: Table(A)) {
+        fn get(k: Slot) → A(k) {
+            match k {
+                malloc => t.malloc,
+                realloc => t.realloc,
+                calloc => t.calloc,
+                free => t.free,
+            }
+        }
+
+        fn update(a: Table(A), k: Slot) → Table(A) {
+            match k {
+                malloc => t with { malloc = a.malloc },
+                realloc => t with { realloc = a.realloc },
+                calloc => t with { calloc = a.calloc },
+                free => t with { free = a.free },
+            }
+        }
+    }
+
+    fn copy({ A: Slot → Sort }, updates: List<Slot>, old, input: Table(A)) → Table(A) {
+        match updates generalizing (old) {
+            [] => old,
+            [k, .._] with (later) => later(old.update(input, k)),
+        }
+    }
+
+    fn Nullable(A: Slot → Sort, k: Slot) → Sort { Option(A(k)) }
+
+    fn missing({ A: Slot → Sort }, tests: List<Slot>, input: Table(Nullable(A))) → Bool {
+        match tests {
+            [] => false,
+            [k, .._] with (rest) => input.get(k).is_none() || rest,
+        }
+    }
+
+    inductive Status {
+        ok,
+        invalid,
+    }
+
+    fn Status::bits(x: Status, error: u32) → u32 {
+        match x {
+            ok => 0,
+            invalid => error,
+        }
+    }
+
+    struct Body {
+        tests: List<Slot>,
+        failure: Status,
+        updates: List<Slot>,
+        success: Status,
+    }
+
+    struct Result(A: Slot → Sort) {
+        value: Status,
+        after: Table(Nullable(A)),
+    }
+
+    fn Body::run(b: Body, { A: Slot → Sort }, t, input: Table(Nullable(A))) → Result(A) {
+        if missing(b.tests, input) {
+            Result::mk(b.failure, t)
+        } else {
+            Result::mk(b.success, copy(b.updates, t, input))
+        }
+    }
+}

@@ -1,0 +1,83 @@
+// Compare one return to the C function read from these bytes. Relate
+// all four arguments and both states of the actual table. The guarded
+// update only depends on which inputs are null.
+export import self::pointers;
+export import self::run;
+import x86::Thread::View::{ View };
+import std::core::option;
+
+namespace C::Install::Machine {
+    struct Agreement(text: Source::Text, f: Form, a: Linear, A: Slot → Sort,
+        e: Encoding(A), old, args: Table(Nullable(A)), w: View) {
+        answer: Result(A),
+        ran: Input(text, old, args) = Some(answer),
+        value: w.gpr.rax.resize(32) = answer.value.bits(bv(f.error(), 32)),
+        table: observe(w.mem, a) = e.words(answer.after),
+    }
+
+    theorem error_bits(f: Form): bv(f.error(), 64).resize(32) = bv(f.error(), 32) {
+        rw(Form::error);
+        match f.win {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    namespace Done({ f: Form }, { v, w: View }, d: Done(f, v, w)) {
+        theorem agree(
+            text: Source::Text,
+            parsed: Parsed(text),
+            a: Linear,
+            slots: f.slots(v.rip) = locations(a),
+            { A: Slot → Sort }, e: Encoding(A), old, args: Table(Nullable(A)),
+            initial: observe(v.mem, a) = e.words(old),
+            passed: values(f.win, v) = e.words(args),
+        ): Agreement(text, f, a, A, e, old, args, w) {
+            have same := cong_fn(any, passed).trans(e.test(args));
+            have source := evaluate(text, parsed, old, args);
+            match d.effects {
+                Inl(bad) => {
+                    have rejected := same.symm.trans(bad.left);
+                    rw(rejected) in source;
+                    ⟨Result::mk(Status::invalid, old), source,
+                        { rw(bad.right.left); error_bits(f) },
+                        { rw(bad.right.right); initial }⟩
+                },
+                Inr(good) => {
+                    have accepted := same.symm.trans(good.left);
+                    rw(accepted) in source;
+                    ⟨Result::mk(Status::ok, args), source, { rw(good.right.left); Refl() },
+                        { rw(good.right.right, Form::stored, slots, passed); exact(v.mem, a, e.words(args)) }⟩
+                },
+            }
+        }
+    }
+
+    struct Matched(text: Source::Text, f: Form, a: Linear, v, w: View) {
+        machine: Done(f, v, w),
+        source: Agreement(text, f, a, opaque, identity, labels(observe(v.mem, a)), labels(values(f.win, v)), w),
+        text_read: Parsed(text),
+        located: f.slots(v.rip) = locations(a),
+    }
+
+    namespace Matched({ text: Source::Text }, { f: Form }, { a: Linear }, { v, w: View }, m: Matched(text, f, a, v, w)) {
+        theorem typed(
+            { A: Slot → Sort }, e: Encoding(A), old, args: Table(Nullable(A)),
+            before: observe(v.mem, a) = e.words(old),
+            input: values(f.win, v) = e.words(args),
+        ): Agreement(text, f, a, A, e, old, args, w) {
+            m.machine.agree(text, m.text_read, a, m.located, e, old, args, before, input)
+        }
+    }
+
+    theorem related(
+        text: Source::Text,
+        parsed: Parsed(text),
+        f: Form, a: Linear, v, w: View,
+        placed: f.slots(v.rip) = locations(a),
+        d: Done(f, v, w),
+    ): Matched(text, f, a, v, w) {
+        ⟨d, d.agree(text, parsed, a, placed, identity, _, _, roundtrip(_).symm, roundtrip(_).symm),
+            parsed, placed⟩
+    }
+}

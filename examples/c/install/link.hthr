@@ -1,0 +1,56 @@
+// Identify the four RIP-relative stores with the allocator symbols.
+// One displacement of the image moves all the cells by that amount,
+// even though the stores are at different distances from the entry.
+export import self::agree;
+export import examples::c::resize::relocate;
+import x86::Thread::Image;
+import x86::Thread::Operands;
+import x86::Thread::Pieces;
+import std::data::bitvec::ring;
+
+namespace C::Install::Machine {
+    fn shifted(bias: Linear, t: Raw) → Raw {
+        Table::mk(bias + t.malloc, bias + t.realloc, bias + t.calloc, bias + t.free)
+    }
+
+    theorem moved(f: Form, bias, pc: Linear, i: ℕ): f.cell(bias + pc, i) = bias + f.cell(pc, i) {
+        rw(Form::cell, -Follows::moved_sum, -Follows::moved_sum);
+        rw(BitVec::add_assoc(bias, pc), BitVec::add_assoc(bias), BitVec::add_assoc(bias));
+        Refl()
+    }
+
+    theorem moved_slots(f: Form, bias, pc: Linear): f.slots(bias + pc) = shifted(bias, f.slots(pc)) {
+        fields(moved(f, bias, pc, 0), moved(f, bias, pc, 1), moved(f, bias, pc, 2), moved(f, bias, pc, 3))
+    }
+
+    theorem moved_table(bias, addr: Linear): shifted(bias, locations(addr)) = locations(bias + addr) {
+        fields(Refl(), BitVec::add_assoc(bias, addr, bv(8, 64)).symm,
+            BitVec::add_assoc(bias, addr, bv(16, 64)).symm, BitVec::add_assoc(bias, addr, bv(24, 64)).symm)
+    }
+
+    struct Site {
+        linked: Resize::Machine::Site,
+        invalid: u32,
+    }
+
+    namespace Site(s: Site) {
+        fn start(bias: Linear) → Linear { bias + bv(s.linked.entry, 64) }
+
+        fn table(bias: Linear) → Linear { bias + bv(s.linked.address, 64) }
+    }
+
+    struct Checked(text: Source::Text, f: Form, s: Site) {
+        parsed: Parsed(text),
+        error: s.invalid = bv(f.error(), 32),
+        code: s.linked.bytes = f.code().bytes(),
+        right: Code::RightWith(f.needs(), f.code()),
+        points: f.slots(bv(s.linked.entry, 64)) = locations(bv(s.linked.address, 64)),
+    }
+
+    namespace Checked({ text: Source::Text }, { f: Form }, { s: Site }, m: Checked(text, f, s)) {
+        theorem table(bias, pc: Linear, entry: pc = s.start(bias)): f.slots(pc) = locations(s.table(bias)) {
+            rw(entry, Site::start, moved_slots, m.points);
+            moved_table(bias, bv(s.linked.address, 64))
+        }
+    }
+}

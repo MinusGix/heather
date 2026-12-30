@@ -1,0 +1,65 @@
+// A boundary between two calls. A client may do arbitrary work
+// between them provided it respects the usual call conditions and
+// leaves the selected slot intact if the second call needs it.
+export import self::next;
+export import examples::c::resize::compose;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Shows;
+
+namespace C::Install::Machine {
+    struct Pair {
+        setter: Form,
+        site: Site,
+        wrapper: Resize::Machine::Form,
+        call: Resize::Machine::Site,
+    }
+
+    struct Both(text: Source::Text, q: Resize::Library::Texts, p: Pair) {
+        install: Checked(text, p.setter, p.site),
+        malloc: Resize::Machine::Certificate(q, p.wrapper, p.call),
+        abi: p.wrapper.windows = p.setter.win,
+        shared: p.call.address = p.site.linked.address,
+    }
+
+    namespace Pair(p: Pair) {
+        fn handler(bias: Linear, v: View) → Linear { after(p.setter, p.site.table(bias), v).malloc }
+
+        fn positive(u: View) → Sort { Store::Dynamic::positive(p.wrapper.target().first(u)) = true }
+    }
+
+    struct Next(p: Pair, bias: Linear, own: Rights, v, w, u: View) {
+        start: u.rip = bias + bv(p.call.entry, 64),
+        loaded: own.Holds(u.rip, p.call.bytes),
+        call: Called(own, u),
+        reads: p.positive(u) → own.Reads(slot(p.site.table(bias))),
+        same: p.positive(u) → word_at(u.mem, p.site.table(bias)) = word_at(w.mem, p.site.table(bias)),
+        low: p.positive(u) → p.handler(bias, v).to_nat() < 2 ^ 47,
+    }
+
+    namespace Both({ text: Source::Text }, { q: Resize::Library::Texts }, { p: Pair }, proof: Both(text, q, p)) {
+        theorem start(
+            { bias: Linear }, { own: Rights }, { v, w, u: View },
+            setter: Matched(text, p.setter, p.site.table(bias), v, w),
+            next: Next(p, bias, own, v, w, u),
+        ): Resize::Machine::Entry(p.wrapper, p.call, bias, p.handler(bias, v), own, u) {
+            ⟨next.start, next.loaded, next.call, λ pos => {
+                rw(proof.shared);
+                ⟨next.reads(pos), next.same(pos).trans(setter.malloc), next.low(pos)⟩
+            }⟩
+        }
+
+        theorem visit(
+            { bias: Linear }, { own: Rights }, { v, w, u: View },
+            setter: Matched(text, p.setter, p.site.table(bias), v, w),
+            next: Next(p, bias, own, v, w, u),
+            sound: Rights::Sound(own),
+            policy: Store::Dynamic::Policy, s: Store::Dynamic::Thread,
+        ): Eventually(own, Resize::Machine::Reached(p.wrapper, own, u, p.handler(bias, v), policy, s), u) {
+            proof.malloc.wrapper(bias, p.handler(bias, v), own, u, proof.start(setter, next), sound, policy, s)
+        }
+    }
+}
