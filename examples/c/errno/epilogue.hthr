@@ -1,0 +1,54 @@
+// Discharge the same six permission checks in all four epilogues.
+export import self::reload;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Path;
+import x86::Thread::Act;
+
+namespace C::Errno {
+    namespace Return({ k: Build }, { own: Rights }, { w: View }, g: Return(k, own, w)) {
+        theorem enough({ z: View }, result: Relay::Reached(k.leave(w), z)): Needing(own, [
+            Need::writes(k.destination(w), 4),
+            Need::reads(k.base(w.gpr.rsp), 8),
+            Need::reads(up(k.base(w.gpr.rsp)), 8),
+            Need::reads(up(up(k.base(w.gpr.rsp))), 8),
+            Need::reads(up(up(up(k.base(w.gpr.rsp)))), 8),
+            Need::lands(k.leave(w).rip),
+        ], Relay::Reached(k.leave(w), z))
+        {
+            let x := k.base(w.gpr.rsp);
+            (Rights::writing(own := own, k.destination(w), 4, g.store),
+                (Rights::reading(own := own, x, 8, g.x),
+                    (Rights::reading(own := own, up(x), 8, g.y),
+                        (Rights::reading(own := own, up(up(x)), 8, g.z),
+                            (Rights::reading(own := own, up(up(up(x))), 8, g.link),
+                                (g.low, result))))))
+        }
+    }
+
+    theorem tail(own: Rights, pc: Linear, w: View, k: Build, a, b: ℕ, g: Return(k, own, w)):
+        Program::Leads(own, pc, Form::mk(k, a, b).code(), [], Relay::Reached(k.leave(w)), k.store(), w)
+    {
+        match k generalizing (g) {
+            gcc => λ _ => g.enough(⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩),
+            clang => λ _ => g.enough(⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩),
+            gcc_win => λ _ => g.enough(⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩),
+            clang_win => λ _ => g.enough(⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩),
+        }
+    }
+
+    theorem Form::finish(
+        f: Form, own: Rights, pc: Linear,
+        p: Program(own, pc, f.code()),
+        w: View,
+        back: w.rip = pc + bv(f.build.store(), 64),
+        g: Return(f.build, own, w),
+    ): Eventually(own, Relay::Reached(f.build.leave(w)), w) {
+        match f generalizing (p, back, g) {
+            Form::mk(k, a, b) => Program::run(p, [], Relay::Reached(k.leave(w)), k.store(), w, back,
+                tail(own, pc, w, k, a, b, g)),
+        }
+    }
+}

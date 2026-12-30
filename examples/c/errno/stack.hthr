@@ -1,0 +1,77 @@
+// All four prologues save three nonvolatile registers. The order
+// varies, and on Windows the nested call has 32 bytes of home space.
+export import self::program;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Calls;
+import x86::State::Regs;
+
+namespace C::Errno {
+    fn first(sp: Linear) → Linear { Relay::down(sp) }
+
+    fn second(sp: Linear) → Linear { Relay::down(first(sp)) }
+
+    fn third(sp: Linear) → Linear { Relay::down(second(sp)) }
+
+    namespace Build(k: Build) {
+        fn a(r: Gprs) → Linear {
+            match k {
+                gcc => r.r12,
+                clang => r.rbp,
+                gcc_win => r.rdi,
+                clang_win => r.rsi,
+            }
+        }
+
+        fn b(r: Gprs) → Linear {
+            match k {
+                gcc => r.rbp,
+                clang => r.r14,
+                gcc_win => r.rsi,
+                clang_win => r.rdi,
+            }
+        }
+
+        fn reserve(sp: Linear) → Linear {
+            if k.windows() { third(sp) - bv(32, 64) } else { third(sp) }
+        }
+
+        fn saves(v: View) → Bytewise {
+            let r := v.gpr;
+            v.mem.write(8, first(r.rsp), k.a(r)).write(8, second(r.rsp), k.b(r)).write(8, third(r.rsp), r.rbx)
+        }
+
+        fn site → ℕ { if k.windows() { 17 } else { 7 } }
+    }
+
+    namespace Form(f: Form) {
+        fn getter(v: View) → Linear {
+            let at := f.symbol(v.rip);
+            if f.build.windows() { f.build.saves(v).word(64, 8, at) } else { at }
+        }
+
+        fn staged(v: View) → View {
+            let r := v.gpr with { rsp = f.build.reserve(v.gpr.rsp) };
+            let next := match f.build {
+                gcc => r with { rbp = r.rdi },
+                clang => r with { rbx = r.rdi },
+                gcc_win => r with { rbx = r.rcx, rsi = f.getter(v) },
+                clang_win => r with { rsi = r.rcx, rdi = f.getter(v) },
+            };
+            v with { rip = v.rip + bv(f.build.site(), 64), gpr = next, mem = f.build.saves(v) }
+        }
+
+        fn enter(v: View) → View {
+            f.staged(v).called(v.rip + bv(f.build.resume(), 64), f.getter(v))
+        }
+    }
+
+    struct Ready(f: Form, own: Rights, v: View) {
+        a: own.Writes(Relay::slot(first(v.gpr.rsp))),
+        b: own.Writes(Relay::slot(second(v.gpr.rsp))),
+        c: own.Writes(Relay::slot(third(v.gpr.rsp))),
+        link: own.Writes(Relay::slot(Relay::down(f.build.reserve(v.gpr.rsp)))),
+        reads: f.build.windows() = true → own.Reads(Relay::slot(f.symbol(v.rip))),
+        low: f.getter(v).to_nat() < 2 ^ 47,
+    }
+}

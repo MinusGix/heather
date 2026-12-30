@@ -1,0 +1,63 @@
+// After the first lookup, read exactly four bytes. Save them in
+// a register the callback has to keep. The free pointer is loaded
+// from the table in this state, before the call pushes its link.
+export import self::enter;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Calls;
+import x86::State::Regs;
+
+namespace C::Errno {
+    fn error(m: Bytewise, a: Linear) → u32 { m.word(32, 4, a) }
+
+    namespace Build(k: Build) {
+        fn protected(w: View) → View {
+            let r := w.gpr;
+            let e := Bits::zext(64, error(w.mem, r.rax));
+            let regs := match k {
+                gcc => r with { rdi = r.rbp, r12 = e, rbx = r.rax },
+                clang => r with { r14 = r.rax, rbp = e, rdi = r.rbx },
+                gcc_win => r with { rcx = r.rbx, rdi = e },
+                clang_win => r with { rbx = e, rcx = r.rsi },
+            };
+            w with { gpr = regs }
+        }
+
+        fn after(pc: Linear) → Linear { pc + bv(k.released() - 6, 64) + bv(6, 64) }
+    }
+
+    namespace Form(f: Form) {
+        fn handler(pc: Linear, w: View) → Linear { w.mem.word(64, 8, f.slot(pc)) }
+
+        fn invoke(pc: Linear, w: View) → View {
+            f.build.protected(w).called(f.build.after(pc), f.handler(pc, w))
+        }
+    }
+
+    struct Given(f: Form, own: Rights, pc: Linear, w: View) {
+        load: own.Reads(Range::mk(w.gpr.rax, 4)),
+        read: own.Reads(Relay::slot(f.slot(pc))),
+        link: own.Writes(Relay::slot(w.down())),
+        low: f.handler(pc, w).to_nat() < 2 ^ 47,
+    }
+
+    theorem middle(own: Rights, pc: Linear, w: View, k: Build, a, b: ℕ, g: Given(Form::mk(k, a, b), own, pc, w)):
+        Program::Leads(own, pc, Form::mk(k, a, b).code(), [], Relay::Reached(Form::mk(k, a, b).invoke(pc, w)),
+            k.resume(), w)
+    {
+        let load := Rights::reading(own := own, w.gpr.rax, 4, g.load);
+        let write := Rights::writing(own := own, w.down(), 8, g.link);
+        match k generalizing (g) {
+            gcc =>
+                λ _ => (load, (Rights::reading(own := own, _, 8, g.read), (write, (g.low, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))))),
+            clang =>
+                λ _ => (load, (Rights::reading(own := own, _, 8, g.read), (write, (g.low, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))))),
+            gcc_win =>
+                λ _ => (load, (Rights::reading(own := own, _, 8, g.read), (write, (g.low, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))))),
+            clang_win =>
+                λ _ => (load, (Rights::reading(own := own, _, 8, g.read), (write, (g.low, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))))),
+        }
+    }
+}

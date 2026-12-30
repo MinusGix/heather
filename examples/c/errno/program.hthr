@@ -1,0 +1,65 @@
+// The address in RBX or R14 was saved at the first lookup. The
+// address in RAX comes from a second lookup after the callback.
+export import self::setup;
+import x86::Thread::Asm;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Image;
+import x86::Thread::Operands;
+
+namespace C::Errno {
+    fn restore(k: Build) → Code {
+        let bx := pop(0x5b, Gpr::rbx);
+        let bp := pop(0x5d, Gpr::rbp);
+        let si := pop(0x5e, Gpr::rsi);
+        let di := pop(0x5f, Gpr::rdi);
+        let home := asm([0x48, 0x83, 0xc4, 0x20], Relay::adjust_stack(AluOp::add, 32));
+        let ret := asm([0xc3], Asm::ret);
+        match k {
+            gcc => [save([0x44, 0x89, 0x23], Gpr::rbx, Gpr::r12), bx, bp,
+                asm([0x41, 0x5c], EnumTest::pop(Gpr::r12)), ret],
+            clang => [save([0x41, 0x89, 0x2e], Gpr::r14, Gpr::rbp), bx,
+                asm([0x41, 0x5e], EnumTest::pop(Gpr::r14)), bp, ret],
+            gcc_win => [save([0x89, 0x38], Gpr::rax, Gpr::rdi), home, bx, si, di, ret],
+            clang_win => [save([0x89, 0x18], Gpr::rax, Gpr::rbx), home, bx, di, si, ret],
+        }
+    }
+
+    namespace Form(f: Form) {
+        fn code → Code {
+            let getter := lookup(f.build, f.lookup);
+            let after := if f.build.windows() { [getter] } else { [] };
+            setup(f.build, f.lookup) ++ [getter] ++ prepare(f.build) ++
+                [callback(f.release)] ++ after ++ restore(f.build)
+        }
+
+        fn symbol(pc: Linear) → Linear {
+            let next := match f.build {
+                gcc_win => pc + bv(7, 64) + bv(7, 64),
+                clang_win => pc + bv(10, 64) + bv(7, 64),
+                _ => pc + bv(12, 64),
+            };
+            Act::moved(next, bv(f.lookup, 64))
+        }
+
+        fn slot(pc: Linear) → Linear {
+            Act::moved(pc + bv(f.build.released() - 6, 64) + bv(6, 64), bv(f.release, 64))
+        }
+    }
+
+    struct Site {
+        entry: ℕ,
+        getter: ℕ,
+        table: ℕ,
+        bytes: List<Byte>,
+    }
+
+    struct Match(f: Form, s: Site) {
+        code: s.bytes = f.code().bytes(),
+        right: Code::AllRight(f.code()),
+        lookup: f.symbol(bv(s.entry, 64)) = bv(s.getter, 64),
+        free: f.slot(bv(s.entry, 64)) = bv(s.table + 24, 64),
+    }
+}

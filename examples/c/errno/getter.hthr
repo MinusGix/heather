@@ -1,0 +1,61 @@
+// Execute either encoding of the call. Both push the address of
+// the following instruction before entering the provider.
+export import self::prologue;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Calls;
+import x86::Thread::Operands;
+
+namespace C::Errno::Build(k: Build) {
+    fn back(v: View) → Linear { v.rip + bv(if k.windows() { 2 } else { 5 }, 64) }
+
+    fn address(n: ℕ, v: View) → Linear {
+        match k {
+            gcc_win => v.gpr.rsi,
+            clang_win => v.gpr.rdi,
+            _ => k.back(v) + bv(n, 64),
+        }
+    }
+
+    theorem here(
+        a, b: ℕ, own: Rights, base: Linear,
+        p: Program(own, base, Form::mk(k, a, b).code()),
+        w: View,
+        site: w.rip = base + bv(k.site(), 64),
+    ): AsmLine::HereWith(own, w, lookup(k, a)) {
+        let lines := Form::mk(k, a, b).code();
+        have right := Code::right_from(own.features, lines, k.site(), p.right);
+        have placed := Code::placed_from(own, base, lines, k.site(), p.placed);
+        match k {
+            gcc => AsmLine::HereWith::mk(right.fst, { rw(site); placed.fst }),
+            clang => AsmLine::HereWith::mk(right.fst, { rw(site); placed.fst }),
+            gcc_win => AsmLine::HereWith::mk(right.fst, { rw(site); placed.fst }),
+            clang_win => AsmLine::HereWith::mk(right.fst, { rw(site); placed.fst }),
+        }
+    }
+
+    theorem step(
+        { own: Rights },
+        sound: Rights::Sound(own),
+        w: View, a: ℕ,
+        here: AsmLine::HereWith(own, w, lookup(k, a)),
+        stack: own.Writes(Relay::slot(w.down())),
+        lands: k.address(a, w).to_nat() < 2 ^ 47,
+        { post: View → Sort },
+        visit: post(w.called(k.back(w), k.address(a, w))),
+    ): Eventually(own, post, w) {
+        let write := Rights::writing(own := own, w.down(), 8, stack);
+        match k generalizing (here, lands, visit) {
+            gcc => AsmLine::step_with(own := own, sound, Q := post, w, lookup(Build::gcc, a), here,
+                λ _ => ((write, (lands, ())), Eventually::now(_, visit))),
+            clang => AsmLine::step_with(own := own, sound, Q := post, w, lookup(Build::clang, a), here,
+                λ _ => ((write, (lands, ())), Eventually::now(_, visit))),
+            gcc_win => AsmLine::step_with(own := own, sound, Q := post, w, lookup(Build::gcc_win, a), here,
+                λ _ => ((write, (lands, ())), Eventually::now(_, visit))),
+            clang_win => AsmLine::step_with(own := own, sound, Q := post, w, lookup(Build::clang_win, a), here,
+                λ _ => ((write, (lands, ())), Eventually::now(_, visit))),
+        }
+    }
+}

@@ -1,0 +1,54 @@
+// Stop immediately before the first call. Capture the loaded import
+// address on Windows and the original argument on both systems.
+export import self::stack;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+
+namespace C::Errno {
+    theorem prefix(own: Rights, v: View, k: Build, a, b: ℕ, g: Ready(Form::mk(k, a, b), own, v)):
+        Program::Leads(own, v.rip, Form::mk(k, a, b).code(), [k.site()],
+            Relay::Reached(Form::mk(k, a, b).staged(v)), 0, v)
+    {
+        let x := Rights::writing(own := own, first(v.gpr.rsp), 8, g.a);
+        let y := Rights::writing(own := own, second(v.gpr.rsp), 8, g.b);
+        let z := Rights::writing(own := own, third(v.gpr.rsp), 8, g.c);
+        match k generalizing (g) {
+            gcc => λ _ => (x, (y, (z, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())))),
+            clang => λ _ => (x, (y, (z, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())))),
+            gcc_win => λ _ => (x, (y, (z, (
+                Rights::reading(own := own, Form::mk(Build::gcc_win, a, b).symbol(v.rip), 8, g.reads(Refl())),
+                Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()),
+            )))),
+            clang_win => λ _ => (x, (y, (z, (
+                Rights::reading(own := own, Form::mk(Build::clang_win, a, b).symbol(v.rip), 8, g.reads(Refl())),
+                Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()),
+            )))),
+        }
+    }
+
+    namespace Form(f: Form) {
+        theorem before(
+            own: Rights, v: View,
+            p: Program(own, v.rip, f.code()),
+            g: Ready(f, own, v),
+        ): Eventually(own, Relay::Reached(f.staged(v)), v) {
+            match f generalizing (p, g) {
+                Form::mk(k, a, b) => Program::run(p, [k.site()],
+                    Relay::Reached(Form::mk(k, a, b).staged(v)), 0, v, Linear::plus_zero(v.rip).symm,
+                    prefix(own, v, k, a, b, g)),
+            }
+        }
+
+        theorem down(v: View): f.staged(v).down() = Relay::down(f.build.reserve(v.gpr.rsp)) {
+            rw(View::down, staged);
+            match f.build {
+                gcc => Refl(),
+                clang => Refl(),
+                gcc_win => Refl(),
+                clang_win => Refl(),
+            }
+        }
+    }
+}

@@ -1,0 +1,63 @@
+// The second lookup exists only in the Windows code. Its call site
+// is at the instruction after the indirect call to the free callback.
+export import self::release;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Calls;
+import std::core::bool;
+
+namespace C::Errno {
+    namespace Form(f: Form) {
+        theorem dispatch(
+            own: Rights, pc: Linear,
+            p: Program(own, pc, f.code()),
+            w: View,
+            back: w.rip = pc + bv(f.build.resume(), 64),
+            g: Given(f, own, pc, w),
+        ): Eventually(own, Relay::Reached(f.invoke(pc, w)), w) {
+            match f generalizing (p, back, g) {
+                Form::mk(k, a, b) => Program::run(p, [], Relay::Reached(Form::mk(k, a, b).invoke(pc, w)),
+                    k.resume(), w, back, middle(own, pc, w, k, a, b, g)),
+            }
+        }
+    }
+
+    namespace Build(k: Build) {
+        fn again(w: View) → View {
+            w.called(w.rip + bv(2, 64), k.address(0, w))
+        }
+
+        theorem next(pc: Linear): k.after(pc) = pc + bv(k.released(), 64) {
+            rw(after, Linear::plus_plus);
+            match k {
+                gcc => Refl(),
+                clang => Refl(),
+                gcc_win => Refl(),
+                clang_win => Refl(),
+            }
+        }
+
+        theorem call_again(
+            { own: Rights }, pc: Linear, a, b: ℕ,
+            p: Program(own, pc, Form::mk(k, a, b).code()),
+            w: View,
+            back: w.rip = k.after(pc),
+            win: k.windows() = true,
+            stack: own.Writes(Relay::slot(w.down())),
+            low: k.address(0, w).to_nat() < 2 ^ 47,
+        ): Eventually(own, Relay::Reached(k.again(w)), w) {
+            let write := Rights::writing(own := own, w.down(), 8, stack);
+            have here := back.trans(k.next(pc));
+            match k generalizing (p, win, low, here) {
+                gcc => impossible_ft(win),
+                clang => impossible_ft(win),
+                gcc_win => Program::run(p, [], Relay::Reached(Build::gcc_win.again(w)), 30, w, here,
+                    λ _ => (write, (low, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())))),
+                clang_win => Program::run(p, [], Relay::Reached(Build::clang_win.again(w)), 30, w, here,
+                    λ _ => (write, (low, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())))),
+            }
+        }
+    }
+}

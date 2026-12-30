@@ -1,0 +1,51 @@
+// The pointer argument must survive the first getter call. Windows
+// also needs space for the callee's four argument homes.
+export import self::calls;
+import x86::Thread::Asm;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+
+namespace C::Errno {
+    fn move(op: ℕ, dst, src: Gpr) → AsmLine {
+        asm([0x48, 0x89, op], Asm::mov(Size::b64, dst, src))
+    }
+
+    fn push(b: ℕ, dst: Gpr) → AsmLine { asm([b], EnumTest::push(dst)) }
+
+    fn pop(b: ℕ, dst: Gpr) → AsmLine { asm([b], EnumTest::pop(dst)) }
+
+    fn read(bytes: List<ℕ>, dst: Gpr) → AsmLine {
+        asm(bytes, Asm::load(Size::b32, dst, Asm::at(Gpr::rax)))
+    }
+
+    fn save(bytes: List<ℕ>, dst, src: Gpr) → AsmLine {
+        asm(bytes, Asm::store(Size::b32, Asm::at(dst), src))
+    }
+
+    fn setup(k: Build, n: ℕ) → Code {
+        let bx := push(0x53, Gpr::rbx);
+        let bp := push(0x55, Gpr::rbp);
+        let si := push(0x56, Gpr::rsi);
+        let di := push(0x57, Gpr::rdi);
+        let home := asm([0x48, 0x83, 0xec, 0x20], Relay::adjust_stack(AluOp::sub, 32));
+        match k {
+            gcc => [asm([0x41, 0x54], EnumTest::push(Gpr::r12)), bp, move(0xfd, Gpr::rbp, Gpr::rdi), bx],
+            clang => [bp, asm([0x41, 0x56], EnumTest::push(Gpr::r14)), bx, move(0xfb, Gpr::rbx, Gpr::rdi)],
+            gcc_win => [di, si, bx, home, imported(0x35, Gpr::rsi, n), move(0xcb, Gpr::rbx, Gpr::rcx)],
+            clang_win => [si, di, bx, home, move(0xce, Gpr::rsi, Gpr::rcx), imported(0x3d, Gpr::rdi, n)],
+        }
+    }
+
+    fn prepare(k: Build) → Code {
+        match k {
+            gcc => [move(0xef, Gpr::rdi, Gpr::rbp), read([0x44, 0x8b, 0x20], Gpr::r12),
+                move(0xc3, Gpr::rbx, Gpr::rax)],
+            clang => [asm([0x49, 0x89, 0xc6], Asm::mov(Size::b64, Gpr::r14, Gpr::rax)),
+                read([0x8b, 0x28], Gpr::rbp), move(0xdf, Gpr::rdi, Gpr::rbx)],
+            gcc_win => [move(0xd9, Gpr::rcx, Gpr::rbx), read([0x8b, 0x38], Gpr::rdi)],
+            clang_win => [read([0x8b, 0x18], Gpr::rbx), move(0xf1, Gpr::rcx, Gpr::rsi)],
+        }
+    }
+}

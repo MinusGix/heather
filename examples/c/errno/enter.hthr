@@ -1,0 +1,77 @@
+// The first lookup reaches the PLT entry or the actual value
+// loaded from the import table. It is safe to read the return word.
+export import self::getter;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Calls;
+import x86::Thread::Operands;
+
+namespace C::Errno::Form(f: Form) {
+    theorem location(v, w: View, h: Relay::Reached(f.staged(v), w)):
+        f.build.back(w) = v.rip + bv(f.build.resume(), 64)
+    {
+        have start: w.rip = v.rip + bv(f.build.site(), 64) := h.rip;
+        rw(Build::back, start, Linear::plus_plus);
+        match f.build {
+            gcc => Refl(),
+            clang => Refl(),
+            gcc_win => Refl(),
+            clang_win => Refl(),
+        }
+    }
+
+    theorem target(v, w: View, h: Relay::Reached(f.staged(v), w)): f.build.address(f.lookup, w) = f.getter(v) {
+        match f generalizing (h) {
+            Form::mk(k, a, b) => match k generalizing (h) {
+                gcc => {
+                    have back := Form::mk(Build::gcc, a, b).location(v, w, h);
+                    rw(Build::address, back, getter, symbol, -Follows::moved_sum);
+                    Refl()
+                },
+                clang => {
+                    have back := Form::mk(Build::clang, a, b).location(v, w, h);
+                    rw(Build::address, back, getter, symbol, -Follows::moved_sum);
+                    Refl()
+                },
+                gcc_win => { rw(Build::address, h.registers); Refl() },
+                clang_win => { rw(Build::address, h.registers); Refl() },
+            },
+        }
+    }
+
+    theorem line(
+        own: Rights, v: View,
+        p: Program(own, v.rip, f.code()),
+        w: View,
+        site: w.rip = v.rip + bv(f.build.site(), 64),
+    ): AsmLine::HereWith(own, w, lookup(f.build, f.lookup)) {
+        match f generalizing (p, site) {
+            Form::mk(k, a, b) => k.here(a, b, own, v.rip, p, w, site),
+        }
+    }
+
+    theorem start(
+        own: Rights, v: View,
+        p: Program(own, v.rip, f.code()),
+        g: Ready(f, own, v),
+    ): Eventually(own, Relay::Reached(f.enter(v)), v) {
+        let post := Relay::Reached(f.enter(v));
+        Eventually::then(own := own, P := Relay::Reached(f.staged(v)), Q := post, v := v,
+            f.before(own, v, p, g), λ w h => {
+                have link := f.location(v, w, h);
+                have to := f.target(v, w, h);
+                have same: w.down() = f.staged(v).down() := { rw(View::down, h.registers); Refl() };
+                have room: own.Writes(Relay::slot(w.down())) := { rw(same, f.down); g.link };
+                have lands: f.build.address(f.lookup, w).to_nat() < 2 ^ 47 := { rw(to); g.low };
+                have got: post(w.called(f.build.back(w), f.build.address(f.lookup, w))) := {
+                    rw(to, link);
+                    ⟨Refl(), { rw(View::called, View::pushed, same, h.registers); Refl() },
+                        { rw(View::called, View::pushed, same, h.memory); Refl() }, h.up, h.kept, h.vectors⟩
+                };
+                f.build.step(own := own, p.sound, w, f.lookup, f.line(own, v, p, w, h.rip), room, lands,
+                    post := post, got)
+            })
+    }
+}

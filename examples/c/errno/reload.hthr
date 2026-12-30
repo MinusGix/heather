@@ -1,0 +1,68 @@
+// The final store is followed by three register reloads and a
+// return. Expose which memory those four loads actually read.
+export import self::again;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Calls;
+import x86::State::Regs;
+
+namespace C::Errno {
+    fn up(p: Linear) → Linear { p + bv(8, 64) }
+
+    fn word(m: Bytewise, a: Linear) → Linear { m.word(64, 8, a) }
+
+    namespace Build(k: Build) {
+        fn destination(w: View) → Linear {
+            match k {
+                gcc => w.gpr.rbx,
+                clang => w.gpr.r14,
+                _ => w.gpr.rax,
+            }
+        }
+
+        fn saved_error(r: Gprs) → Linear {
+            match k {
+                gcc => r.r12,
+                clang => r.rbp,
+                gcc_win => r.rdi,
+                clang_win => r.rbx,
+            }
+        }
+
+        fn value(w: View) → u32 { Bits::zext(32, k.saved_error(w.gpr)) }
+
+        fn written(w: View) → Bytewise { w.mem.write(4, k.destination(w), k.value(w)) }
+
+        fn base(sp: Linear) → Linear { if k.windows() { sp + bv(32, 64) } else { sp } }
+
+        fn reload(r: Gprs, x, y, z, sp: Linear) → Gprs {
+            match k {
+                gcc => r with { rbx = x, rbp = y, r12 = z, rsp = sp },
+                clang => r with { rbx = x, r14 = y, rbp = z, rsp = sp },
+                gcc_win => r with { rbx = x, rsi = y, rdi = z, rsp = sp },
+                clang_win => r with { rbx = x, rdi = y, rsi = z, rsp = sp },
+            }
+        }
+
+        fn leave(w: View) → View {
+            let m := k.written(w);
+            let x := k.base(w.gpr.rsp);
+            let y := up(x);
+            let z := up(y);
+            let sp := up(z);
+            let regs := k.reload(w.gpr, word(m, x), word(m, y), word(m, z), up(sp));
+            w with { gpr = regs, rip = word(m, sp), mem = m }
+        }
+    }
+
+    struct Return(k: Build, own: Rights, w: View) {
+        store: own.Writes(Range::mk(k.destination(w), 4)),
+        x: own.Reads(Relay::slot(k.base(w.gpr.rsp))),
+        y: own.Reads(Relay::slot(up(k.base(w.gpr.rsp)))),
+        z: own.Reads(Relay::slot(up(up(k.base(w.gpr.rsp))))),
+        link: own.Reads(Relay::slot(up(up(up(k.base(w.gpr.rsp)))))),
+        low: k.leave(w).rip.to_nat() < 2 ^ 47,
+    }
+}
