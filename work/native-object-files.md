@@ -25,12 +25,11 @@ reviewed: 2026-12-25
 - `heather build` finds the functions that have to be routines, generic ones too: one for each list of types that the program calls them with. So `cat` for any disk and any outputs compiles as it is written.
 
 ## Remaining
-- A file has one section, the code, with the tables of constants in front of it. There are no relocations.
-- A debugger shows the names of all routines, but no lines of the source. There are no tables for unwinding (`.eh_frame`), so it guesses who called one.
-- `heather run` takes 1.5 seconds and a build of five functions 4. Most of it is opening all modules and loading the model of x86: [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
-- When `heather run` calls a function, the theorem ends at the system call that writes the answer. A `main` has the whole way, but no files yet: [[executables-without-a-linker]].
-- The proof about a program is made of one for each routine (`object/placed`). So only a single long routine can take more steps than a proof may.
-- Heather can't call C yet: [[c-functions-are-axioms]].
+- Full capability and ELF64 status lives in [docs/native/status.md](../docs/native/status.md) and [docs/native/elf-design.md](../docs/native/elf-design.md) (Waves 6–7 landed separate `.rodata`/`.data`/`.bss`, `SHT_RELA` `PC32` + multi-`.o` `PLT32` `--extern`, `--pie`, `--stack segment`, `--rust`, `--archive`, `--contract`, `--note`, and `ExtraSection` format passthrough).
+- A debugger shows the names of all routines, but compiler-generated DWARF `.debug_line` and `.eh_frame` CFI payloads are not emitted yet.
+- `heather run` and `heather build` startup latency (opening modules and loading x86/native): [[proof-loads-what-it-mentions]].
+- Unifying single-function `heather run f args` onto `Standalone` (closes the last Rust CLI I/O trust gap; waits on recursion in `Standalone`).
+- Heather can't call foreign C functions yet: [[c-functions-are-axioms]].
 
 ## Decision
 Numbers in ℕ kept in words [wait](../docs/native/numbers-in-words.md) until a real program asks for them. Questions 25, 26 and 29 to 31 at the end of [section 12 of the design](../docs/native/compiler-design.md#questions-about-object-files), and 27 and 28 in [representations](../docs/native/representations-design.md#questions-for-minus), each with a recommendation. The answers to 20 to 24 are there too.

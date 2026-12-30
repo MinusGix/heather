@@ -10,9 +10,7 @@ Each section in Part 2 is marked:
 - **Proposed**: a recommendation that is still to be discussed.
 - **Open**: needs a decision or an experiment first.
 
-Status on 2026-12-23: the machine model and `bv_decide` are done. The path from a Heather function
-to bytes exists, with one theorem over all of it (§10 lists what is still refused).
-`sum`, `memchr`, `memcmp`, `memcpy`, `lower_bound` and tests of division run as machine code. The optimizer isn't started.
+For current end-to-end capabilities, gaps, and scaling ceilings, see the unified [native compilation status and capabilities](status.md) page (and [ELF object files and executables](elf-design.md) for object/PIE/ABI details).
 
 ---
 

@@ -28,6 +28,7 @@ Kernels:
 
 Compiler:
 
+- [Native compilation status and capabilities](native/status.md): the single living matrix of what compiles and is proved today, what exists only in IR/library, what is missing, and the path to Rust/Lean expressiveness at native speed.
 - [The native compiler](native/compiler-design.md) is the main reference for compilation to x86-64: the design in short, a section for each piece, the order of work and the open questions.
 - [ELF object files and executables](native/elf-design.md): what the ELF64 formalization covers today (`lib/native/object`, `lib/native/executable`, `Standalone`), correctness gaps, features needed for compilation and foreign-code analysis, unifying `heather run` with `main`, loader portability, closing the Rust `.h`/I/O trust gaps, external test suites, and `k1` replay.
 - [How a value is kept in machine words](native/representations-design.md): a proposal for libraries that choose another way, such as a null pointer for `None`.
