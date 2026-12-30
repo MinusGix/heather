@@ -6,6 +6,24 @@ import examples::c::source::bindings;
 import std::core::option;
 
 namespace C::Record {
+    fn through_handle<A>(
+        i: Interface,
+        arg: Source::Text,
+        names: List<Source::Text>,
+        result: Scope → Parser<Source::Text, A>,
+        choose: Test → A → A → A,
+        ready: Scope → Parser<Source::Text, A>,
+    ) → Parser<Source::Text, Option<A>> {
+        let _ <- Source::symbol(b"{");
+        let local <- Source::symbol(i.private).then(Source::name([])).before(Source::symbol(b";"));
+        let early <- guard(Scope::mk(arg, local, None), result).many();
+        let _ <- Source::symbol(local).then(Source::symbol(b"="));
+        let _ <- Source::grouped(Source::symbol(i.private)).then(Source::symbol(arg)).before(Source::symbol(b";"));
+        let end <- ready(Scope::mk(arg, local, Some(i.layout))).before(Source::symbol(b"}"));
+        let all := [i.handle, i.private, arg, local, ..names];
+        Parser::pure(if Source::distinct(all) { Some(cascade(choose, early, end)) } else { None })
+    }
+
     fn observer<A>(
         i: Interface,
         name: Source::Text,
@@ -15,16 +33,11 @@ namespace C::Record {
     ) → Parser<Source::Text, Option<A>> {
         let _ <- ty.then(Source::symbol(name));
         let arg <- Source::grouped(Source::symbol(i.handle).then(Source::name([])));
-        let _ <- Source::symbol(b"{");
-        let local <- Source::symbol(i.private).then(Source::name([])).before(Source::symbol(b";"));
-        let early <- guard(Scope::mk(arg, local, None), result).many();
-        let _ <- Source::symbol(local).then(Source::symbol(b"="));
-        let _ <- Source::grouped(Source::symbol(i.private)).then(Source::symbol(arg)).before(Source::symbol(b";"));
-        let env := Scope::mk(arg, local, Some(i.layout));
-        let more <- guard(env, result).many();
-        let end <- result(env).before(Source::symbol(b"}"));
-        let names := [i.handle, i.private, name, arg, local];
-        Parser::pure(if Source::distinct(names) { Some(cascade(choose, early, cascade(choose, more, end))) } else { None })
+        through_handle(i, arg, [name], result, choose, λ env => {
+            let more <- guard(env, result).many();
+            let end <- result(env);
+            Parser::pure(cascade(choose, more, end))
+        })
     }
 
     fn Interface::load(i: Interface, name, text: Source::Text) → Option<Query> {

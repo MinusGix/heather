@@ -157,10 +157,12 @@ def verify(out, databases):
     terms = ["import examples::c::zobject::dispatch;", "import examples::c::zobject::control;",
              "import examples::c::record::machine;",
              "import examples::c::position::machine;",
+             "import examples::c::buffer::machine;",
              "import examples::c::object::files;", "import std::data::list::list;", "import std::core::option;",
              "import x86::Thread::Asm;", "import x86::Thread::Encoded;", "\nnamespace C::ZObject {"]
     units = []
     pending = []
+    obligations = {}
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         def inspect(unit, tree, expanded):
             selected(Path(tmp), unit, tree, expanded)
@@ -177,10 +179,17 @@ def verify(out, databases):
                 u["group"] += " shared" if dest == "zlib.dir" else " static"
                 measure(u)
                 if Path(u["source"]).name in ("compress.c", "gzlib.c"):
-                    pending.extend(claims(terms, u, compiler, label))
+                    for fn, certificate in claims(terms, u, compiler, label):
+                        obligations.setdefault(u["group"], []).append(fn["function"])
+                        pending.append((fn, certificate))
     report(out, units)
     require(all("unparsed" not in u and "unavailable" not in u for u in units), "incomplete build inventory")
-    require(len(pending) == 10 * len(databases), "expected five proofs per build variant")
+    expected = sorted(["compressBound", "compressBound_z", "gz_intmax", *gz_records.OPERATIONS])
+    for label, *_ in databases:
+        for variant in ("shared", "static"):
+            group = f"{label} {variant}"
+            actual = sorted(obligations.get(group, []))
+            require(actual == expected, f"{group} has unexpected proof obligations {actual}")
     for name in ("compressBound_z", "gz_intmax"):
         graphs = {fn["graph_sha256"] for fn, _ in pending if fn["function"] == name}
         require(len(graphs) == 1, f"different graph for {name} across the builds")

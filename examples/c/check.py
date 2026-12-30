@@ -925,6 +925,10 @@ def main():
         offsets = tmp / "offsets.hthr"
         offsets.write_text("import examples::c::position::controls;\n")
         check(offsets, wire=tmp / "offsets.k1", seconds=600)
+        setters = tmp / "setters.hthr"
+        setters.write_text("import examples::c::buffer::controls;\nimport examples::c::buffer::result;\n"
+                           "import examples::c::store::neighbors;\n")
+        check(setters, wire=tmp / "setters.k1", seconds=600)
         verified = objects(tmp, opt.drivers) if opt.objects else {}
         copies = copy_objects(tmp, opt.drivers) if opt.objects else {}
         libraries = hosted_objects(tmp) if opt.objects else {}

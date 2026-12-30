@@ -1,0 +1,51 @@
+// A scalar store in the machine preserves the representation of the
+// entire C heap. The compiler may use one instruction for all the bytes.
+export import self::word;
+export import examples::c::store::assign;
+import std::data::bitvec::shift_nat;
+import x86::Thread::Ranges;
+
+namespace C::Object::Transfer {
+    theorem lane({ k: ℕ }, x: Bits(k), i: ℕ): x.lane(8, i) = Store::digit(x.to_nat(), i) {
+        cong_fn(λ n => BitVec::of_nat(n, n := 8), BitVec::to_nat_shift_right(k, x, 8 * i))
+    }
+
+    namespace Layout({ space: Store::Space }, layout: Layout(space)) {
+        theorem assign(
+            before: Store::Cells, m: Bytewise, dst: Store::Address, n: ℕ, v: BitVec(8 * n),
+            writable: Store::Region(space, dst, n, true),
+            began: layout.Represents(before, m),
+        ): layout.Represents(Store::assign(before, dst, n, v), m.write(n, layout.at(dst), v)) {
+            λ p live x has => {
+                let after := Store::assign(before, dst, n, v);
+                let a := layout.at(p);
+                let to := layout.at(dst);
+                let i := Bits::toNat(a - to);
+                if inside: i < n {
+                    have offset: Store::offset(dst, i) = p := layout.distinct(Store::offset(dst, i), p,
+                        live_at(writable, i, inside), live, layout.recover(dst, a));
+                    have stored := cong_fn(after, offset).trans(has);
+                    have eq := Option::some_inj(Store::placed(before, dst, n, v, i, inside).symm.trans(stored));
+                    have small: n <= 2 ^ 64 := {
+                        have room := writable.fits;
+                        have cap := BitVec::to_nat_lt_pow(writable.block.size);
+                        by omega
+                    };
+                    have found := Bytewise::write_in(m, n, to, v, i, inside, small);
+                    have at: to + bv(i, 64) = a := Linear::reach(to, a);
+                    rw(at) in found;
+                    found.trans(lane(v, i)).trans(eq)
+                } else {
+                    have outside: Store::Outside(dst, n, p) := λ j low same => {
+                        have position: a = to + bv(j, 64) := cong_fn(layout.at, same).trans(layout.index(dst, j));
+                        have hit: Range::mk(to, n).Has(a) := { rw(position); Range::at(to, n, j, low) };
+                        inside(hit)
+                    };
+                    have old := Store::untouched(before, dst, n, v, p, outside).symm.trans(has);
+                    have untouched: blt(i, n) = false := Decide::bit_of_not(Nat::le_decide, inside);
+                    Bytewise::write_out(m, n, to, v, a, untouched).trans(began(p, live, x, old))
+                }
+            }
+        }
+    }
+}

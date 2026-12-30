@@ -1,0 +1,50 @@
+// A second record has different names and offsets. In particular a
+// member and the parameter may have the same spelling.
+import self::source;
+import std::core::option;
+
+namespace C::Buffer::Control {
+    fn interface(signed: Bool) → Record::Interface {
+        let head := Record::layout([(b"count", Record::Kind::integer(4, false))]);
+        let fields := Record::layout([(b"first", Record::Kind::embedded(b"Header", head.shape)),
+            (b"n", Record::Kind::integer(4, false)), (b"capacity", Record::Kind::integer(4, signed))]);
+        Record::Interface::mk(b"H", b"P", b"Header", head.shape, fields)
+    }
+
+    fn parse(signed: Bool, body: Source::Text) → Option<Update::Action> {
+        let text := b"int reserve(H p, unsigned n){P s; if(p==((void*)0))return -1; s=(P)p;" ++ body ++ b"return 0;}";
+        Update::parse(interface(signed), b"reserve", text)
+    }
+
+    fn program → Source::Text {
+        b"if(s->n!=0)return -2; if((n<<1)<n)return -3; if(n<16)n=16; s->capacity=n;"
+    }
+
+    fn input(n: u32) → Record::Image { Some(λ off => if off == 4 { Some(n) } else { None }) }
+
+    fn test(arg: Record::Image, n: u32) → Option<Update::Effect> {
+        parse(false, program).bind(λ a => a.run(arg, n))
+    }
+
+    theorem absent: test(None, 2) = Some(failed) { Refl() }
+
+    theorem allocated: test(input(1), 10) = Some(Update::Effect::mk(0xfffffffe, None)) { Refl() }
+
+    theorem large: test(input(0), 0x80000000) = Some(Update::Effect::mk(0xfffffffd, None)) { Refl() }
+
+    theorem minimum: test(input(0), 5) = Some(Update::Effect::mk(0, Some(Update::Write::mk(8, 16)))) { Refl() }
+
+    theorem enough: test(input(0), 17) = Some(Update::Effect::mk(0, Some(Update::Write::mk(8, 17)))) { Refl() }
+
+    theorem missing: test(Some(λ _ => None), 0x80000000) = None { Refl() }
+
+    theorem signed_field: parse(true, program) = None { Refl() }
+
+    theorem unknown_member: parse(false, b"s->other=n;") = None { Refl() }
+
+    theorem token: parse(false, b"if((n< <1)<n)return -1; s->capacity=n;") = None { Refl() }
+
+    theorem wrong_width: parse(false, b"s->capacity=(1<<31);") = None { Refl() }
+
+    theorem excessive_shift: parse(false, b"s->capacity=(n<<32);").bind(λ a => a.run(input(0), 1)) = None { Refl() }
+}

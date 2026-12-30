@@ -1,0 +1,90 @@
+// The API contract has a mathematical size bound. Short circuits protect
+// individual fields even when other fields have no initialized value.
+export import self::source;
+export import self::arithmetic;
+import std::core::condition;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Buffer {
+    theorem least(n: u32): minimum(n).to_nat() = Nat::max(8, n.to_nat()) {
+        rw(minimum);
+        if h: n.to_nat() < 8 {
+            have yes: n.unsigned_lt_bit(8) = true := leb_true(h);
+            rw(yes);
+            max_eq_l(8, n.to_nat(), by omega).symm
+        } else {
+            have no: n.unsigned_lt_bit(8) = false := Decide::bit_of_not(Nat::le_decide, h);
+            rw(no);
+            max_eq_r(8, n.to_nat(), by omega).symm
+        }
+    }
+
+    theorem allowed(n: u32, h: n.to_nat() < 2 ^ 31): request(n) = stored(minimum(n)) {
+        have no: wraps(n) = false := high(n).trans(BitVec::sign_bit_small(31, n, h));
+        by rw(request, no)
+    }
+
+    theorem too_large(n: u32, h: 2 ^ 31 <= n.to_nat()): request(n) = failed {
+        have yes: wraps(n) = true := high(n).trans(BitVec::sign_bit_large(31, n, h));
+        by rw(request, yes)
+    }
+
+    theorem invalid(
+        f: ℕ → Option<u32>, n, tag: u32,
+        known: f(24) = Some(tag),
+        h: Gzip::valid(tag) = false,
+    ): expected(Some(f), n) = Some(failed) {
+        rw(expected, known);
+        cong_fn(λ b => if b { apply(f, n) } else { Some(failed) }, h)
+    }
+
+    theorem valid(
+        f: ℕ → Option<u32>, n, tag: u32,
+        known: f(24) = Some(tag),
+        h: Gzip::valid(tag) = true,
+    ): expected(Some(f), n) = apply(f, n) {
+        rw(expected, known);
+        cong_fn(λ b => if b { apply(f, n) } else { Some(failed) }, h)
+    }
+
+    theorem allocated(
+        f: ℕ → Option<u32>, n, size: u32,
+        known: f(40) = Some(size),
+        h: size ≠ 0,
+    ): apply(f, n) = Some(failed) {
+        have busy: size.eq_bit(0) = false := Decide::bit_of_not(BitVec::eq_decide, h);
+        rw(apply, known);
+        cong_fn(λ b => Some(if b { request(n) } else { failed }), busy)
+    }
+
+    theorem fresh(f: ℕ → Option<u32>, n: u32, known: f(40) = Some(0)): apply(f, n) = Some(request(n)) {
+        by rw(apply, known)
+    }
+
+    struct Available(f: ℕ → Option<u32>) {
+        mode: u32,
+        loaded: f(24) = Some(mode),
+        open_mode: Gzip::valid(mode) = true,
+        unused: f(40) = Some(0),
+    }
+
+    namespace Definition(
+        { m: Gzip::Model }, { d: Gzip::Declarations }, { probe: List<ℕ> }, { text: Source::Text },
+        defn: Definition(m, d, probe, text), { f: ℕ → Option<u32> }, a: Available(f),
+    ) {
+        theorem decide(n: u32): defn.semantics(Some(f), n) = Some(request(n)) {
+            defn.run(Some(f), n).trans(valid(f, n, a.mode, a.loaded, a.open_mode)).trans(fresh(f, n, a.unused))
+        }
+
+        theorem reject(n: u32, large: 2 ^ 31 <= n.to_nat()): defn.semantics(Some(f), n) = Some(failed) {
+            defn.decide(a, n).trans(cong_fn(Some, too_large(n, large)))
+        }
+
+        theorem accept(n: u32, fits: n.to_nat() < 2 ^ 31):
+            defn.semantics(Some(f), n) = Some(stored(minimum(n))) ∧ minimum(n).to_nat() = Nat::max(8, n.to_nat())
+        {
+            ⟨defn.decide(a, n).trans(cong_fn(Some, allowed(n, fits))), least(n)⟩
+        }
+    }
+}

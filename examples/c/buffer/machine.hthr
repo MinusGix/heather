@@ -1,0 +1,38 @@
+// Lift the byte-heap theorem to an undisturbed thread of the machine.
+export import self::observers;
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Thread::Assumptions;
+import x86::Thread::Inside;
+import x86::Thread::Shows;
+import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Buffer {
+    theorem on_machine(
+        { file: List<Byte> }, { cc: Variant }, { d: Gzip::Declarations }, { probe: List<ℕ> }, { text: Source::Text },
+        proof: Certificate(file, cc, d, probe, text), { n: ℕ }, { cfg: Config(n) }, { own, all: Rights },
+        sub: Rights::Within(own, all),
+        sound: Rights::Sound(own), cpu: ZObject::Supports(own),
+        { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) },
+        { t: ℕ }, { v: View },
+        at: Stands(n, cfg, all, run, calm, t, v),
+        loaded: own.Holds(v.rip, code(cc).bytes()),
+        call: Called(own, v),
+        space: Store::Space, mem: Store::Cells, a: Store::Address,
+        arg: At(space, mem, a, proof.defn.records.layouts, own, v, cc.target().pointer(v), amount(cc.target(), v)),
+    ): Arrives(n, cfg, all, run, calm,
+        Eventually::Keeping(own, v.mem, proof.FromHeap(arg)), t)
+    {
+        let post := proof.FromHeap(arg);
+        have runs := proof.from_heap(own, sound, cpu, v, loaded, call, space, mem, a, arg);
+        one_thread(cfg, all, run, calm, Eventually::Keeping(own, v.mem, post), t, at.home, v, at.runs, at.ready, at.shows,
+            Eventually::inside(own := own, all := all, sub, Q := post, v := v, runs))
+    }
+}

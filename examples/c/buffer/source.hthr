@@ -1,0 +1,156 @@
+// A parsed update has a return code and at most one write. Here only
+// an open handle with an unallocated buffer can reach the store.
+export import examples::c::record::setter;
+export import examples::c::record::source;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Buffer {
+    fn error → u32 { 0xffffffff }
+
+    fn failed → Update::Effect { Update::Effect::mk(error, None) }
+
+    fn stored(n: u32) → Update::Effect {
+        Update::Effect::mk(0, Some(Update::Write::mk(44, n)))
+    }
+
+    fn set → Update::Action { Update::Action::store(44, Update::Expr::argument, 0) }
+
+    fn at_least → Update::Action {
+        let eight := Update::Expr::constant(8);
+        let small := Update::Test::less(Update::Expr::argument, eight);
+        Update::Action::branch(small, Update::Action::assign(eight, set), set)
+    }
+
+    fn checked → Update::Action {
+        let n := Update::Expr::argument;
+        let test := Update::Test::less(Update::Expr::shift(n, 1), n);
+        Update::Action::branch(test, Update::Action::done(error), at_least)
+    }
+
+    fn active → Update::Action {
+        let test := Update::Test::different(Update::Expr::field(40), Update::Expr::constant(0));
+        Update::Action::branch(test, Update::Action::done(error), checked)
+    }
+
+    fn tree → Update::Action {
+        let fail := Update::Action::done(error);
+        let open := Update::Action::branch(Update::Test::guard(Gzip::other), fail, active);
+        Update::Action::branch(Update::Test::guard(Record::Test::null), fail, open)
+    }
+
+    fn program(l: Gzip::Layouts, text: Source::Text) → Option<Update::Action> {
+        Update::parse(Gzip::interface(l), b"gzbuffer", text)
+    }
+
+    fn minimum(n: u32) → u32 { if n.unsigned_lt_bit(8) { 8 } else { n } }
+
+    fn wraps(n: u32) → Bool { n.shift_left(1).unsigned_lt_bit(n) }
+
+    fn request(n: u32) → Update::Effect {
+        if wraps(n) { failed } else { stored(minimum(n)) }
+    }
+
+    fn apply(f: ℕ → Option<u32>, n: u32) → Option<Update::Effect> {
+        let used <- f(40);
+        Some(if used == 0 { request(n) } else { failed })
+    }
+
+    fn expected(arg: Record::Image, n: u32) → Option<Update::Effect> {
+        match arg {
+            None => Some(failed),
+            Some(f) => {
+                let mode <- f(24);
+                if Gzip::valid(mode) { apply(f, n) } else { Some(failed) }
+            },
+        }
+    }
+
+    theorem clamp(arg: Record::Image, n: u32): at_least.run(arg, n) = Some(stored(minimum(n))) {
+        match h: n.unsigned_lt_bit(8) {
+            true =>
+                by ground(at_least, set, Update::Action::run, Update::Test::eval, Update::Expr::value, minimum, stored, h),
+            false =>
+                by ground(at_least, set, Update::Action::run, Update::Test::eval, Update::Expr::value, minimum, stored, h),
+        }
+    }
+
+    theorem show_choice(b: Bool, x, y: Update::Effect):
+        (if b { Some(x) } else { Some(y) }) = Some(if b { x } else { y })
+    {
+        match b {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem check(arg: Record::Image, n: u32): checked.run(arg, n) = Some(request(n)) {
+        have test: checked.run(arg, n) = if wraps(n) { Some(failed) } else { at_least.run(arg, n) } := Refl();
+        rw(test, clamp, request);
+        show_choice(wraps(n), failed, stored(minimum(n)))
+    }
+
+    theorem when_open(x: Option<u32>, v: Update::Effect):
+        x.map(λ n => ! n.eq_bit(0)).bind(λ b => if b { Some(failed) } else { Some(v) }) =
+        x.bind(λ n => Some(if n.eq_bit(0) { v } else { failed }))
+    {
+        match x {
+            None => Refl(),
+            Some(n) => match h: n.eq_bit(0) {
+                true => by ground(h),
+                false => by ground(h),
+            },
+        }
+    }
+
+    theorem opened(f: ℕ → Option<u32>, n: u32): active.run(Some(f), n) = apply(f, n) {
+        have test: active.run(Some(f), n) =
+            f(40).map(λ x => ! x.eq_bit(0)).bind(λ b => if b { Some(failed) } else { checked.run(Some(f), n) }) := Refl();
+        rw(test, check);
+        when_open(f(40), request(n))
+    }
+
+    theorem modes(x: Option<u32>, v: Option<Update::Effect>):
+        x.map(λ m => ! Gzip::valid(m)).bind(λ b => if b { Some(failed) } else { v }) =
+        x.bind(λ m => if Gzip::valid(m) { v } else { Some(failed) })
+    {
+        match x {
+            None => Refl(),
+            Some(m) => match h: Gzip::valid(m) {
+                true => by ground(h),
+                false => by ground(h),
+            },
+        }
+    }
+
+    theorem simplify(arg: Record::Image, n: u32): tree.run(arg, n) = expected(arg, n) {
+        match arg {
+            None => Refl(),
+            Some(f) => {
+                have val: tree.run(Some(f), n) =
+                    Gzip::other.eval(Some(f)).bind(λ b => if b { Some(failed) } else { active.run(Some(f), n) }) := Refl();
+                rw(val, Gzip::invalid, opened);
+                modes(f(24), apply(f, n))
+            },
+        }
+    }
+
+    struct Definition(m: Gzip::Model, d: Gzip::Declarations, probe: List<ℕ>, text: Source::Text) {
+        records: Gzip::Checked(m, d, probe),
+        body: program(records.layouts, text) = Some(tree),
+    }
+
+    namespace Definition(
+        { m: Gzip::Model }, { d: Gzip::Declarations }, { probe: List<ℕ> }, { text: Source::Text },
+        defn: Definition(m, d, probe, text),
+    ) {
+        fn semantics(arg: Record::Image, n: u32) → Option<Update::Effect> {
+            program(defn.records.layouts, text).bind(λ a => a.run(arg, n))
+        }
+
+        theorem run(arg: Record::Image, n: u32): defn.semantics(arg, n) = expected(arg, n) {
+            rw(semantics, defn.body);
+            simplify(arg, n)
+        }
+    }
+}

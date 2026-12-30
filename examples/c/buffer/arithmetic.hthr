@@ -1,0 +1,34 @@
+// The unsigned test (n << 1) < n is equivalent both to overflow in
+// n + n and to the high bit of the original value.
+export import std::word;
+import std::data::bitvec::shift_nat;
+import std::data::bitvec::concat;
+import std::data::bitvec::signed;
+import std::num::nat;
+
+namespace C::Buffer {
+    theorem twice({ k: ℕ }, n: BitVec(k)): n.shift_left(1) = n + n {
+        have dbl: doubled(n.to_nat(), 0) = n.to_nat() := mul_left_one(n.to_nat());
+        have same: doubled(n.to_nat(), 1) = n.to_nat() + n.to_nat() :=
+            doubled_succ(n.to_nat(), 0).trans(cong_fn(λ (x: ℕ) => x + x, dbl));
+        apply BitVec::to_nat_inj;
+        rw(BitVec::to_nat_shift_left_mod, same);
+        BitVec::to_nat_add_mod(n, n).symm
+    }
+
+    theorem high(n: u32): n.shift_left(1).unsigned_lt_bit(n) = n.sign_bit() {
+        rw(twice);
+        match h: n.sign_bit() {
+            false => {
+                have small := BitVec::to_nat_lt_half_of_sign_false(31, n, h);
+                have ok: ¬(n + n < n) := by omega;
+                Decide::bit_of_not(Nat::le_decide, ok)
+            },
+            true => {
+                have large := BitVec::half_le_to_nat_of_sign_true(31, n, h);
+                have overflow: n + n < n := by omega;
+                leb_true(overflow)
+            },
+        }
+    }
+}

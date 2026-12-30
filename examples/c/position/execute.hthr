@@ -36,7 +36,7 @@ namespace C::Position {
         { own: Rights }, v: View, arg: Argument,
         g: Input(own, v, v.gpr.rdi, arg),
         s: Mapped(own, v, v.gpr.rdi, arg),
-        ok: valid(Gzip::word(v, v.gpr.rdi, 24)) = true,
+        ok: Gzip::valid(Gzip::word(v, v.gpr.rdi, 24)) = true,
     ): Program::Leads(own, v.rip, code(Variant::shared_return), [], Returned(v, arg), 22, v) {
         let q := v.gpr.rdi;
         let a := s.active(ok);
@@ -44,9 +44,9 @@ namespace C::Position {
         λ us => (Rights::reading(q + bv(92, 64), 4, a.past.reads),
             (Rights::reading(q + bv(16, 64), 8, a.pos.reads), (
                 λ nz => (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up,
-                    s.position(ok, has_past(_, Compare::negated(_, true, nz)))))),
+                    s.position(ok, Gzip::test_nonzero(_, Compare::negated(_, true, nz)))))),
                 λ z => {
-                    have zero := no_past(Gzip::word(v, q, 92), Compare::negated(_, false, z));
+                    have zero := Gzip::test_zero(Gzip::word(v, q, 92), Compare::negated(_, false, z));
                     (Rights::reading(q + bv(112, 64), 8, a.pending(zero).skip.reads),
                         (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up, s.sum(ok, zero)))))
                 },
@@ -63,11 +63,11 @@ namespace C::Position {
             λ ptr => {
                 have s := g.live(ptr);
                 (Rights::reading(q + bv(24, 64), 4, s.mode.reads), (
-                    λ r => shared_return_active(v, arg, g, s, read(v, q, r), λ k => us(k - 5)),
+                    λ r => shared_return_active(v, arg, g, s, Gzip::read(v, q, r), λ k => us(k - 5)),
                     λ nr => (
                         λ nw => (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up,
-                            s.other(closed(v, q, nr, Compare::negated(_, true, nw)))))),
-                        λ w => shared_return_active(v, arg, g, s, write(v, q, Compare::negated(_, false, w)), λ k => us(k - 7)),
+                            s.other(Gzip::closed(v, q, nr, Compare::negated(_, true, nw)))))),
+                        λ w => shared_return_active(v, arg, g, s, Gzip::write(v, q, Compare::negated(_, false, w)), λ k => us(k - 7)),
                     ),
                 ))
             },
@@ -78,7 +78,7 @@ namespace C::Position {
         { own: Rights }, v: View, arg: Argument,
         g: Input(own, v, v.gpr.rcx, arg),
         s: Mapped(own, v, v.gpr.rcx, arg),
-        ok: valid(Gzip::word(v, v.gpr.rcx, 24)) = true,
+        ok: Gzip::valid(Gzip::word(v, v.gpr.rcx, 24)) = true,
     ): Program::Leads(own, v.rip, code(Variant::mingw), [], Returned(v, arg), 22, v) {
         let q := v.gpr.rcx;
         let a := s.active(ok);
@@ -86,9 +86,9 @@ namespace C::Position {
         λ us => (Rights::reading(q + bv(92, 64), 4, a.past.reads),
             (Rights::reading(q + bv(16, 64), 8, a.pos.reads), (
                 λ nz => (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up,
-                    s.position(ok, has_past(_, Compare::negated(_, true, nz)))))),
+                    s.position(ok, Gzip::test_nonzero(_, Compare::negated(_, true, nz)))))),
                 λ z => {
-                    have zero := no_past(Gzip::word(v, q, 92), Compare::negated(_, false, z));
+                    have zero := Gzip::test_zero(Gzip::word(v, q, 92), Compare::negated(_, false, z));
                     (Rights::reading(q + bv(112, 64), 8, a.pending(zero).skip.reads),
                         (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up, s.sum(ok, zero)))))
                 },
@@ -105,11 +105,11 @@ namespace C::Position {
             λ ptr => {
                 have s := g.live(ptr);
                 (Rights::reading(q + bv(24, 64), 4, s.mode.reads), (
-                    λ r => mingw_active(v, arg, g, s, read(v, q, r), λ k => us(k - 5)),
+                    λ r => mingw_active(v, arg, g, s, Gzip::read(v, q, r), λ k => us(k - 5)),
                     λ nr => (
                         λ nw => (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up,
-                            s.other(closed(v, q, nr, Compare::negated(_, true, nw)))))),
-                        λ w => mingw_active(v, arg, g, s, write(v, q, Compare::negated(_, false, w)), λ k => us(k - 7)),
+                            s.other(Gzip::closed(v, q, nr, Compare::negated(_, true, nw)))))),
+                        λ w => mingw_active(v, arg, g, s, Gzip::write(v, q, Compare::negated(_, false, w)), λ k => us(k - 7)),
                     ),
                 ))
             },
@@ -122,7 +122,7 @@ namespace C::Position {
         { own: Rights }, v: View, arg: Argument,
         g: Input(own, v, v.gpr.rdi, arg),
         s: Mapped(own, v, v.gpr.rdi, arg),
-        ok: valid(Gzip::word(v, v.gpr.rdi, 24)) = true,
+        ok: Gzip::valid(Gzip::word(v, v.gpr.rdi, 24)) = true,
     ): Program::Leads(own, v.rip, clang, [], Returned(v, arg), 31, v with { gpr = v.gpr with { rax = error } }) {
         let q := v.gpr.rdi;
         let a := s.active(ok);
@@ -157,11 +157,11 @@ namespace C::Position {
             λ ptr => {
                 have s := g.live(ptr);
                 (Rights::reading(q + bv(24, 64), 4, s.mode.reads), (
-                    λ w => llvm_active(v, arg, g, s, write(v, q, w), λ k => us(k - 6)),
+                    λ w => llvm_active(v, arg, g, s, Gzip::write(v, q, w), λ k => us(k - 6)),
                     λ nw => (
                         λ nr => (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up,
-                            s.other(closed(v, q, Compare::negated(_, true, nr), nw))))),
-                        λ r => llvm_active(v, arg, g, s, read(v, q, Compare::negated(_, false, r)), λ k => us(k - 8)),
+                            s.other(Gzip::closed(v, q, Compare::negated(_, true, nr), nw))))),
+                        λ r => llvm_active(v, arg, g, s, Gzip::read(v, q, Compare::negated(_, false, r)), λ k => us(k - 8)),
                     ),
                 ))
             },

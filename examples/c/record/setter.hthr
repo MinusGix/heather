@@ -1,0 +1,108 @@
+// Read a guarded assignment through a private record pointer. Only an
+// unsigned int variable or field may be shifted. Unsuffixed positive int
+// constants convert exactly in a comparison or assignment here.
+export import self::update;
+import std::core::option;
+
+namespace C::Update {
+    fn natural(s: Source::Text) → Option<ℕ> {
+        let v <- Source::integer(s);
+        match v {
+            number(w, signed, k) => if signed && w == 32 { Some(k) } else { None },
+            _ => None,
+        }
+    }
+
+    fn number → Parser<Source::Text, ℕ> { Parser::recognize(natural, "a nonnegative int") }
+
+    fn status → Parser<Source::Text, u32> {
+        let _ <- Source::symbol(b"return");
+        let sign <- Source::symbol(b"-").optional();
+        let n <- number.before(Source::symbol(b";"));
+        let x: u32 := BitVec::of_nat(n);
+        Parser::pure(if sign.is_some() { x.neg() } else { x })
+    }
+
+    fn member(l: Record::Layout, name: Source::Text) → Option<ℕ> {
+        let f <- Record::field(l.members, name);
+        match f.kind {
+            integer(w, sign) => if w == 4 && ! sign { Some(f.offset) } else { None },
+            _ => None,
+        }
+    }
+
+    fn destination(env: Record::Scope) → Parser<Source::Text, ℕ> {
+        match env.fields {
+            None => Parser::fail("initialized record pointer"),
+            Some(l) => Source::symbol(env.local).then(Source::symbol(b"->"))
+                .then(Parser::recognize(member(l), "an unsigned int member")),
+        }
+    }
+
+    fn expression(env: Record::Scope, arg: Source::Text) → Parser<Source::Text, Expr> {
+        let variable := Source::symbol(arg).map(λ _ => Expr::argument).or(destination(env).map(Expr::field));
+        let shift: Parser<Source::Text, Expr> := {
+            let left <- variable.before(Source::symbol(b"<<"));
+            let k <- number;
+            Parser::pure(Expr::shift(left, k))
+        };
+        variable.or(number.map(λ k => Expr::constant(BitVec::of_nat(k)))).or(Source::grouped(shift))
+    }
+
+    fn condition(env: Record::Scope, arg: Source::Text) → Parser<Source::Text, Test> {
+        let e := expression(env, arg);
+        let compare: Parser<Source::Text, Test> := {
+            let a <- e;
+            let op <- Source::symbol(b"==").or(Source::symbol(b"!=")).or(Source::symbol(b"<"));
+            let b <- e;
+            Parser::pure(if op == b"<" { Test::less(a, b) } else if op == b"!=" { Test::different(a, b) } else { Test::equal(a, b) })
+        };
+        Record::condition(env).map(Test::guard).attempt().or(compare)
+    }
+
+    inductive When {
+        stop(status: u32),
+        set(value: Expr),
+    }
+
+    fn guarded(env: Record::Scope, arg: Source::Text) → Parser<Source::Text, Test × When> {
+        let t <- Source::symbol(b"if").then(Source::grouped(condition(env, arg)));
+        let set :=
+            Source::symbol(arg).then(Source::symbol(b"=")).then(expression(env, arg)).before(Source::symbol(b";"));
+        let body <- status.map(When::stop).or(set.map(When::set));
+        Parser::pure((t, body))
+    }
+
+    fn sequence(guards: List<Test × When>, end: Action) → Action {
+        match guards {
+            [] => end,
+            [g, .._] with (tail) => {
+                let yes := match g.snd {
+                    stop(s) => Action::done(s),
+                    set(v) => Action::assign(v, tail),
+                };
+                Action::branch(g.fst, yes, tail)
+            },
+        }
+    }
+
+    fn setter(i: Record::Interface, name: Source::Text) → Parser<Source::Text, Option<Action>> {
+        let _ <- Source::symbol(b"int").then(Source::symbol(name)).then(Source::symbol(b"("));
+        let p <- Source::symbol(i.handle).then(Source::name([])).before(Source::symbol(b","));
+        let n <- Source::symbol(b"unsigned").then(Source::name([])).before(Source::symbol(b")"));
+        Record::through_handle(i, p, [name, n], λ _ => status.map(Action::done),
+            λ test => Action::branch(Test::guard(test)), λ env => {
+                let gs <- guarded(env, n).many();
+                let at <- destination(env).before(Source::symbol(b"="));
+                let v <- expression(env, n).before(Source::symbol(b";"));
+                let s <- status;
+                Parser::pure(sequence(gs, Action::store(at, v, s)))
+            })
+    }
+
+    fn parse(i: Record::Interface, name, text: Source::Text) → Option<Action> {
+        <- Option::guard(i.layout.starts_with(i.tag, i.header));
+        let a <- Record::read(setter(i, name), text);
+        a
+    }
+}

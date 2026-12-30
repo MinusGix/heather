@@ -1,0 +1,108 @@
+// GCC tests a doubled value. Clang tests the high bit first and
+// fetches the allocation state only if the size is small enough.
+export import examples::c::zobject::code;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Encoded;
+
+namespace C::Buffer {
+    fn move(cond: Cond, dst, src: Gpr) → Instr {
+        Instr::move(Move::cmovcc(cond, Size16Up::b32, Ndd::inPlace(dst), RegMem::reg(Reg::low(Size::b32, src))))
+    }
+
+    fn reject → AsmLine { asm([0xb8, 0xff, 0xff, 0xff, 0xff], Asm::movImm(Size::b32, Gpr::rax, 4294967295)) }
+
+    fn eight → AsmLine { asm([0xb8, 8, 0, 0, 0], Asm::movImm(Size::b32, Gpr::rax, 8)) }
+
+    fn clear → AsmLine { asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)) }
+
+    fn ret → AsmLine { asm([0xc3], Asm::ret) }
+
+    fn gcc(windows: Bool) → Code {
+        let p := if windows { Gpr::rcx } else { Gpr::rdi };
+        let n := if windows { Gpr::rdx } else { Gpr::rsi };
+        let base := if windows { 0x41 } else { 0x47 };
+        let arg := if windows { 0xd0 } else { 0xf0 };
+        [
+            asm([0x48, 0x85, if windows { 0xc9 } else { 0xff }], Asm::test(Size::b64, p, p)),
+            asm([0x74, 0x33], Asm::jcc(Cond::equal, bv(51, 64))),
+            asm([0x8b, base, 0x18], Asm::load(Size::b32, Gpr::rax, Asm::after(p, 24))),
+            asm([0x3d, 0x4f, 0x1c, 0, 0], Asm::cmpImm(Size::b32, Gpr::rax, 7247)),
+            asm([0x74, 7], Asm::jcc(Cond::equal, bv(7, 64))),
+            asm([0x3d, 0xb1, 0x79, 0, 0], Asm::cmpImm(Size::b32, Gpr::rax, 31153)),
+            asm([0x75, 0x22], Asm::jcc(Cond::notEqual, bv(34, 64))),
+            asm([0x8b, base, 0x28], Asm::load(Size::b32, Gpr::rax, Asm::after(p, 40))),
+            asm([0x85, 0xc0], Asm::test(Size::b32, Gpr::rax, Gpr::rax)),
+            asm([0x75, 0x1b], Asm::jcc(Cond::notEqual, bv(27, 64))),
+            asm([0x8d, 4, if windows { 0x12 } else { 0x36 }],
+                Instr::move(Move::lea(Size16Up::b32, Gpr::rax, Asm::index(n, n, Scale::x1)))),
+            asm([0x39, arg], Asm::cmp(Size::b32, Gpr::rax, n)),
+            asm([0x72, 0x14], Asm::jcc(Cond::below, bv(20, 64))),
+            eight,
+            asm([0x39, if windows { 0xc2 } else { 0xc6 }], Asm::cmp(Size::b32, n, Gpr::rax)),
+            asm([0x0f, 0x42, arg], move(Cond::below, n, Gpr::rax)),
+            clear,
+            asm([0x89, if windows { 0x51 } else { 0x77 }, 0x2c], Asm::store(Size::b32, Asm::after(p, 44), n)),
+            ret,
+            asm([0x0f, 0x1f, 0x40, 0], Instr::move(Move::nop)),
+            reject, ret,
+        ]
+    }
+
+    fn clang → Code {
+        let p := Gpr::rdi;
+        let n := Gpr::rsi;
+        [
+            reject,
+            asm([0x48, 0x85, 0xff], Asm::test(Size::b64, p, p)),
+            asm([0x74, 0x2d], Asm::jcc(Cond::equal, bv(45, 64))),
+            asm([0x8b, 0x4f, 0x18], Asm::load(Size::b32, Gpr::rcx, Asm::after(p, 24))),
+            asm([0x81, 0xf9, 0xb1, 0x79, 0, 0], Asm::cmpImm(Size::b32, Gpr::rcx, 31153)),
+            asm([0x74, 8], Asm::jcc(Cond::equal, bv(8, 64))),
+            asm([0x81, 0xf9, 0x4f, 0x1c, 0, 0], Asm::cmpImm(Size::b32, Gpr::rcx, 7247)),
+            asm([0x75, 0x1a], Asm::jcc(Cond::notEqual, bv(26, 64))),
+            asm([0x85, 0xf6], Asm::test(Size::b32, n, n)),
+            asm([0x78, 0x16], Asm::jcc(Cond::negative, bv(22, 64))),
+            asm([0x83, 0x7f, 0x28, 0], Instr::arithmetic(Arithmetic::cmp(Size::b32,
+                TwoOperands::mem(Asm::after(p, 40), RegImm::imm(bv(0, 32)))))),
+            asm([0x75, 0x10], Asm::jcc(Cond::notEqual, bv(16, 64))),
+            asm([0x83, 0xfe, 9], Asm::cmpImm(Size::b32, n, 9)),
+            eight,
+            asm([0x0f, 0x43, 0xc6], move(Cond::aboveOrEqual, Gpr::rax, n)),
+            asm([0x89, 0x47, 0x2c], Asm::store(Size::b32, Asm::after(p, 44), Gpr::rax)),
+            clear, ret,
+        ]
+    }
+
+    inductive Variant {
+        gnu,
+        mingw,
+        llvm,
+    }
+
+    fn Variant::target(cc: Variant) → Object::Target {
+        match cc {
+            mingw => Object::Target::windows,
+            _ => Object::Target::sysv,
+        }
+    }
+
+    fn code(cc: Variant) → Code {
+        match cc {
+            gnu => gcc(false),
+            mingw => gcc(true),
+            llvm => clang,
+        }
+    }
+
+    theorem right(cc: Variant): Code::RightWith(ZObject::features, code(cc)) {
+        match cc {
+            gnu => Code::encoded(ZObject::features, gcc(false), Refl()),
+            mingw => Code::encoded(ZObject::features, gcc(true), Refl()),
+            llvm => Code::encoded(ZObject::features, clang, Refl()),
+        }
+    }
+}

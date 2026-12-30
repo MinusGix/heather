@@ -2,7 +2,7 @@
 // mode and past. Only a path with a pending skip needs a range proof.
 export import self::result;
 export import self::code;
-export import examples::c::record::input;
+export import examples::c::record::mode;
 import x86::Thread::View::{ View };
 import std::core::bool;
 
@@ -29,7 +29,7 @@ namespace C::Position {
         fields: Fields,
         present: arg = Some(fields),
         mode: Gzip::Loaded(own, v, p, fields.ints, 24),
-        active: valid(Gzip::word(v, p, 24)) = true → Active(own, v, p, fields),
+        active: Gzip::valid(Gzip::word(v, p, 24)) = true → Active(own, v, p, fields),
     }
 
     struct Input(own: Rights, v: View, p: Linear, arg: Argument) {
@@ -54,65 +54,14 @@ namespace C::Position {
         }
     }
 
-    // A load into a 32-bit register clears the upper half, then the
-    // comparison reads back just the low half.
-    fn low(x: u32) → u32 { Bits::zext(32, Bits::zext(64, x)) }
-
-    fn is_mode(v: View, p: Linear, x: u32) → Bool {
-        beq(low(Gzip::word(v, p, 24)) - x, bv(0, 32))
-    }
-
-    theorem mode_bit(v: View, p: Linear, x: u32, b: Bool, h: is_mode(v, p, x) = b): Gzip::word(v, p, 24).eq_bit(x) = b {
-        let m := Gzip::word(v, p, 24);
-        rw(is_mode, low, Bits::low32) in h;
-        match b {
-            true => Decide::bit_of(BitVec::eq_decide, Compare::equal(m, x, h)),
-            false => Decide::bit_of_not(BitVec::eq_decide, Compare::unequal(m, x, h)),
-        }
-    }
-
-    theorem read(v: View, p: Linear, h: is_mode(v, p, 7247) = true): valid(Gzip::word(v, p, 24)) = true {
-        rw(valid, mode_bit(v, p, 7247, true, h));
-        Refl()
-    }
-
-    theorem write(v: View, p: Linear, h: is_mode(v, p, 31153) = true): valid(Gzip::word(v, p, 24)) = true {
-        rw(valid, mode_bit(v, p, 31153, true, h));
-        match Gzip::word(v, p, 24).eq_bit(7247) {
-            true => Refl(),
-            false => Refl(),
-        }
-    }
-
-    theorem closed(
-        v: View, p: Linear,
-        r: is_mode(v, p, 7247) = false,
-        w: is_mode(v, p, 31153) = false,
-    ): valid(Gzip::word(v, p, 24)) = false {
-        rw(valid, mode_bit(v, p, 7247, false, r), mode_bit(v, p, 31153, false, w));
-        Refl()
-    }
-
-    fn empty(x: u32) → Bool { beq(low(x) & low(x), bv(0, 32)) }
-
-    theorem no_past(x: u32, h: empty(x) = true): x = 0 {
-        rw(empty, low, Bits::low32, BitVec::band_self) in h;
-        BitVec::to_nat_inj(same_sound(h))
-    }
-
-    theorem has_past(x: u32, h: empty(x) = false, e: x = 0): False {
-        rw(empty, low, Bits::low32, BitVec::band_self, e, Compare::same_zero(32)) in h;
-        impossible_tf(h)
-    }
-
     namespace Mapped({ own: Rights }, { v: View }, { p: Linear }, { arg: Argument }, s: Mapped(own, v, p, arg)) {
-        theorem other(bad: valid(Gzip::word(v, p, 24)) = false): expected(arg) = Some(error) {
+        theorem other(bad: Gzip::valid(Gzip::word(v, p, 24)) = false): expected(arg) = Some(error) {
             rw(s.present);
             invalid_mode(s.fields, _, s.mode.here, bad)
         }
 
         theorem position(
-            ok: valid(Gzip::word(v, p, 24)) = true, nz: Gzip::word(v, p, 92) ≠ 0,
+            ok: Gzip::valid(Gzip::word(v, p, 24)) = true, nz: Gzip::word(v, p, 92) ≠ 0,
         ): expected(arg) = Some(wide(v, p, 16)) {
             let a := s.active(ok);
             rw(s.present);
@@ -120,7 +69,7 @@ namespace C::Position {
         }
 
         theorem sum(
-            ok: valid(Gzip::word(v, p, 24)) = true, z: Gzip::word(v, p, 92) = 0,
+            ok: Gzip::valid(Gzip::word(v, p, 24)) = true, z: Gzip::word(v, p, 92) = 0,
         ): expected(arg) = Some(wide(v, p, 16) + wide(v, p, 112)) {
             let a := s.active(ok);
             let k := a.pending(z);

@@ -1,0 +1,47 @@
+// Lift a byte frame to arbitrary reads through other pointers. The
+// value stays absent if one of its bytes was uninitialized before.
+export import self::assign;
+
+namespace C::Store {
+    theorem framed_read(
+        { before, after: Cells }, { dst: Address }, { n: ℕ },
+        frame: Framed(before, after, dst, n),
+        p: Address, size: ℕ,
+        other: (i: ℕ) → i < size → Outside(dst, n, offset(p, i)),
+    ): little(after, p, size) = little(before, p, size) {
+        match size generalizing (p, other) {
+            0 => Refl(),
+            k + 1 with (ih) => {
+                have apart: Outside(dst, n, p) := {
+                    have h := other(0, by omega);
+                    rw(zero_offset) in h;
+                    h
+                };
+                have tail := ih(offset(p, 1), λ i low => { rw(next_byte); other(Succ(i), by omega) });
+                by rw(little, frame(p, apart), tail)
+            },
+        }
+    }
+
+    theorem offset_add(p: Address, i, j: ℕ): offset(offset(p, i), j) = offset(p, i + j) {
+        have eq: p.snd + i + j = p.snd + (i + j) := by omega;
+        cong_fn(λ k => (p.fst, k), eq)
+    }
+
+    theorem framed_field(
+        { before, after: Cells }, { p: Address }, { dst, n: ℕ },
+        frame: Framed(before, after, offset(p, dst), n),
+        size, width, at: ℕ,
+        other: at + width <= dst ∨ dst + n <= at,
+    ): fields(after, p, size, width, at) = fields(before, p, size, width, at) {
+        have eq := framed_read(frame, offset(p, at), width, λ i hi j hj same => {
+            have same_index := offset_inj(p, at + i, dst + j,
+                offset_add(p, at, i).symm.trans(same).trans(offset_add(p, dst, j)));
+            match other {
+                Inl(low) => by omega,
+                Inr(high) => by omega,
+            }
+        });
+        by rw(fields, integer, eq)
+    }
+}

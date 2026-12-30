@@ -1,0 +1,63 @@
+// Clang rejects large n before the second load. On the remaining path
+// it compares with nine and selects n on equality or above.
+export import self::returning;
+import x86::Thread::View::{ View };
+
+namespace C::Buffer {
+    theorem llvm_active(
+        { own: Rights }, v: View, arg: Record::Image,
+        g: Input(own, v, Object::Target::sysv, arg),
+        s: Mapped(own, v, v.gpr.rdi, low(v.gpr.rsi), arg),
+        ok: Gzip::valid(Gzip::word(v, v.gpr.rdi, 24)) = true,
+    ): Program::Leads(own, v.rip, clang, [], Returned(Object::Target::sysv, v, arg), 29,
+        v with { gpr = v.gpr with { rax = 4294967295, rcx = Bits::zext(64, Gzip::word(v, v.gpr.rdi, 24)) } })
+    {
+        let p := v.gpr.rdi;
+        let n := low(v.gpr.rsi);
+        let size := Gzip::word(v, p, 40);
+        let stack := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        let a := s.active(ok);
+        λ us => (
+            λ high => (stack, (g.call.lands, stopped(Object::Target::sysv, v, arg, _, _, g.call.up,
+                s.large(ok, sign_branch(n, true, high))))),
+            λ fits => {
+                have small := sign_branch(n, false, fits);
+                (Rights::reading(p + bv(40, 64), 4, a.size.reads), (
+                    λ busy => (stack, (g.call.lands, stopped(Object::Target::sysv, v, arg, _, _, g.call.up,
+                        s.used(ok, Compare::unequal(size, bv(0, 32), Compare::negated(_, true, busy)))))),
+                    λ zero => {
+                        have free := Compare::equal(size, bv(0, 32), Compare::negated(_, false, zero));
+                        have r := a.available(free, small);
+                        let value := Gzip::low(above(n));
+                        have cleared := cong_fn(low, Bits::cleared(Bits::zext(64, above(n))));
+                        (Rights::writing(address(p), 4, r.writes), (stack, (r.lands(value, g.call),
+                            changed(Object::Target::sysv, v, arg, _, _, _, _, _, value, g.call.up, r,
+                                s.success(ok, free, small), clang_value(n), cleared, ()))))
+                    },
+                ))
+            },
+        )
+    }
+
+    theorem path_llvm(
+        { own: Rights }, v: View, arg: Record::Image,
+        g: Input(own, v, Object::Target::sysv, arg),
+    ): Program::Leads(own, v.rip, clang, [], Returned(Object::Target::sysv, v, arg), 0, v) {
+        let p := v.gpr.rdi;
+        let stack := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        λ us => (
+            λ null => (stack, (g.call.lands, stopped(Object::Target::sysv, v, arg, _, _, g.call.up, g.absent(null)))),
+            λ ptr => {
+                have s := g.live(ptr);
+                (Rights::reading(p + bv(24, 64), 4, s.mode.reads), (
+                    λ w => llvm_active(v, arg, g, s, Gzip::write(v, p, w), λ k => us(k - 6)),
+                    λ nw => (
+                        λ nr => (stack, (g.call.lands, stopped(Object::Target::sysv, v, arg, _, _, g.call.up,
+                            s.other(Gzip::closed(v, p, Compare::negated(_, true, nr), nw))))),
+                        λ r => llvm_active(v, arg, g, s, Gzip::read(v, p, Compare::negated(_, false, r)), λ k => us(k - 8)),
+                    ),
+                ))
+            },
+        )
+    }
+}

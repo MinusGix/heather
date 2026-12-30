@@ -1,0 +1,111 @@
+// Assignment to a little-endian integer field, at any byte width.
+// Keep the allocation identity and the initialization of other cells.
+export import self::word;
+export import self::frame;
+import std::data::bytes;
+import std::core::option;
+import std::num::nat;
+import std::tactic::ground;
+
+namespace C::Store {
+    fn digit(v, i: ℕ) → u8 { BitVec::of_nat(v / (2 ^ (8 * i))) }
+
+    fn assign(mem: Cells, p: Address, n: ℕ, x: BitVec(8 * n)) → Cells {
+        λ q => {
+            let i := q.snd - p.snd;
+            if i < n {
+                if q = offset(p, i) { Some(digit(x.to_nat(), i)) } else { mem(q) }
+            } else {
+                mem(q)
+            }
+        }
+    }
+
+    fn Digits(mem: Cells, p: Address, n, v: ℕ) → Sort {
+        (i: ℕ) → i < n → mem(offset(p, i)) = Some(digit(v, i))
+    }
+
+    theorem placed(mem: Cells, p: Address, n: ℕ, x: BitVec(8 * n)): Digits(assign(mem, p, n, x), p, n, x.to_nat()) {
+        λ i inside => {
+            have eq: offset(p, i).snd - p.snd = i := { rw(offset); by omega };
+            rw(assign, eq);
+            by ground(inside)
+        }
+    }
+
+    theorem untouched(mem: Cells, p: Address, n: ℕ, x: BitVec(8 * n)): Framed(mem, assign(mem, p, n, x), p, n) {
+        λ q outside => {
+            let i := q.snd - p.snd;
+            rw(assign);
+            if h: i < n {
+                have no: (if q = offset(p, i) { Some(digit(x.to_nat(), i)) } else { mem(q) }) = mem(q) :=
+                    Condition::skipped(outside(i, h));
+                rw(no);
+                by ground(h)
+            } else {
+                by ground(h)
+            }
+        }
+    }
+
+    theorem power(i: ℕ): 2 ^ (8 * Succ(i)) = 256 * (2 ^ (8 * i)) {
+        have step: 8 * Succ(i) = 8 + 8 * i := by omega;
+        rw(step);
+        pow_add(2, 8, 8 * i)
+    }
+
+    theorem next_digit(v, i: ℕ): digit(v, Succ(i)) = digit(v / 256, i) {
+        rw(digit, power);
+        cong_fn(λ n => BitVec::of_nat(n, n := 8), div_div(v, 256, 2 ^ (8 * i), by omega, pow_two_pos(8 * i)).symm)
+    }
+
+    theorem zero_offset(p: Address): offset(p, 0) = p {
+        match p {
+            (x, y) => { have z: y + 0 = y := by omega; cong_fn(λ j => (x, j), z) },
+        }
+    }
+
+    theorem next_byte(p: Address, i: ℕ): offset(offset(p, 1), i) = offset(p, Succ(i)) {
+        have step: p.snd + 1 + i = p.snd + Succ(i) := by omega;
+        cong_fn(λ j => (p.fst, j), step)
+    }
+
+    theorem later(
+        mem: Cells, p: Address, n, v: ℕ,
+        h: Digits(mem, p, Succ(n), v),
+    ): Digits(mem, offset(p, 1), n, v / 256) {
+        λ i hi => { rw(next_byte); h(Succ(i), by omega).trans(cong_fn(Some, next_digit(v, i))) }
+    }
+
+    theorem low(v: ℕ): digit(v, 0).to_nat() + 256 * (v / 256) = v {
+        have p: digit(v, 0) = BitVec::of_nat(v % 256, n := 8) := { rw(digit, div_one); BitVec::of_nat_mod(8, v).symm };
+        have b := Bytes::low_byte(v);
+        rw(p);
+        by omega
+    }
+
+    theorem read_digits(
+        mem: Cells, p: Address, n, v: ℕ,
+        fits: v < 2 ^ (8 * n),
+        h: Digits(mem, p, n, v),
+    ): little(mem, p, n) = Some(v) {
+        match n generalizing (p, v, fits, h) {
+            0 => { have eq: 0 = v := by omega; cong_fn(Some, eq) },
+            k + 1 with (ih) => {
+                rw(power) in fits;
+                have rest :=
+                    ih(offset(p, 1), v / 256, div_lt_of_lt_mul(v, 256, 2 ^ (8 * k), fits), later(mem, p, k, v, h));
+                have first: mem(p) = Some(digit(v, 0)) := cong_fn(mem, zero_offset(p).symm).trans(h(0, by omega));
+                rw(little, first, rest);
+                cong_fn(Some, low(v))
+            },
+        }
+    }
+
+    theorem read_assigned(
+        mem: Cells, p: Address, n: ℕ, x: BitVec(8 * n),
+    ): integer(assign(mem, p, n, x), p, n) = Some(x) {
+        rw(integer, read_digits(_, p, n, x.to_nat(), BitVec::to_nat_lt_pow(x), placed(mem, p, n, x)));
+        cong_fn(Some, BitVec::of_nat_to_nat(x))
+    }
+}

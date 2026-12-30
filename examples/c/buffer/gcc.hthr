@@ -1,0 +1,60 @@
+// The two branches that accept a mode join immediately before the
+// size load. Rejection returns -1 without ever needing write permission.
+export import self::returning;
+import x86::Thread::View::{ View };
+
+namespace C::Buffer {
+    theorem gnu_active(
+        { own: Rights }, v: View, arg: Record::Image,
+        g: Input(own, v, Object::Target::sysv, arg),
+        s: Mapped(own, v, v.gpr.rdi, low(v.gpr.rsi), arg),
+        ok: Gzip::valid(Gzip::word(v, v.gpr.rdi, 24)) = true,
+    ): Program::Leads(own, v.rip, gcc(false), [], Returned(Object::Target::sysv, v, arg), 22, v) {
+        let p := v.gpr.rdi;
+        let raw := v.gpr.rsi;
+        let size := Gzip::word(v, p, 40);
+        let stack := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        let a := s.active(ok);
+        λ us => (Rights::reading(p + bv(40, 64), 4, a.size.reads), (
+            λ busy => (stack, (g.call.lands, stopped(Object::Target::sysv, v, arg, _, _, g.call.up,
+                s.used(ok, Gzip::test_nonzero(size, Compare::negated(_, true, busy)))))),
+            λ zero => {
+                have free := Gzip::test_zero(size, Compare::negated(_, false, zero));
+                (
+                    λ wrap => (stack, (g.call.lands, stopped(Object::Target::sysv, v, arg, _, _, g.call.up,
+                        s.large(ok, add_branch(raw, true, wrap))))),
+                    λ fits => {
+                        have small := add_branch(raw, false, fits);
+                        have r := a.available(free, small);
+                        let value := Gzip::low(below(low(raw)));
+                        (Rights::writing(address(p), 4, r.writes), (stack, (r.lands(value, g.call),
+                            changed(Object::Target::sysv, v, arg, _, _, _, _, _, value, g.call.up, r,
+                                s.success(ok, free, small), gcc_value(low(raw)), Refl(), ()))))
+                    },
+                )
+            },
+        ))
+    }
+
+    theorem path_gnu(
+        { own: Rights }, v: View, arg: Record::Image,
+        g: Input(own, v, Object::Target::sysv, arg),
+    ): Program::Leads(own, v.rip, gcc(false), [], Returned(Object::Target::sysv, v, arg), 0, v) {
+        let p := v.gpr.rdi;
+        let stack := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        λ us => (
+            λ null => (stack, (g.call.lands, stopped(Object::Target::sysv, v, arg, _, _, g.call.up, g.absent(null)))),
+            λ ptr => {
+                have s := g.live(ptr);
+                (Rights::reading(p + bv(24, 64), 4, s.mode.reads), (
+                    λ read => gnu_active(v, arg, g, s, Gzip::read(v, p, read), λ k => us(k - 5)),
+                    λ nr => (
+                        λ nw => (stack, (g.call.lands, stopped(Object::Target::sysv, v, arg, _, _, g.call.up,
+                            s.other(Gzip::closed(v, p, nr, Compare::negated(_, true, nw)))))),
+                        λ w => gnu_active(v, arg, g, s, Gzip::write(v, p, Compare::negated(_, false, w)), λ k => us(k - 7)),
+                    ),
+                ))
+            },
+        )
+    }
+}

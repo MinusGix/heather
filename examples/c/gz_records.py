@@ -1,4 +1,4 @@
-"""Check two signed record observers in gzlib.c using the original build."""
+"""Check record operations in gzlib.c using the original build."""
 
 import os
 from pathlib import Path
@@ -9,11 +9,18 @@ import subprocess
 from check import HERE, bytes_term, require, run_windows
 from read import invoke, sha256, span, spelling
 
+# Symbol, Heather namespace, caller directory, expected dynamic call count.
+OPERATIONS = {
+    "gzeof": ("Gzip", "record", 65_548),
+    "gztell64": ("Position", "position", 65_552),
+    "gzbuffer": ("Buffer", "buffer", 327_686),
+}
+
 
 def exercise(out, source, build, cc, windows, wine):
     if not windows or wine:
-        caller(out, source, build, cc, windows, "gzeof", "record", 65548)
-        caller(out, source, build, cc, windows, "gztell64", "position", 65552)
+        for name, (_, directory, count) in OPERATIONS.items():
+            caller(out, source, build, cc, windows, name, directory, count)
 
 
 def caller(out, source, build, cc, windows, symbol, directory, count):
@@ -92,7 +99,7 @@ def inspect(unit, tree, expanded):
         require(all(f["kind"] == "FieldDecl" and not f.get("isBitfield") for f in d["inner"]),
                 f"non-ordinary record {name}")
         records[name] = {"definition": span(d), "text": expanded[slice(*span(d))].decode("ascii")}
-    for name in ("gzeof", "gztell64"):
+    for name in OPERATIONS:
         fn, = (f for f in unit["definitions"] if f["function"] == name)
         require(fn.get("symbol"), f"missing {name} symbol")
         fn["expanded_definition"] = expanded[slice(*fn["definition"])].decode("ascii")
@@ -100,7 +107,7 @@ def inspect(unit, tree, expanded):
 
 
 def claims(terms, unit, compiler, obj, data):
-    """Share the declaration intervals and layout proof between the two functions."""
+    """Share the declaration intervals and layout proof across the functions."""
     key = obj + "_layout"
     record = unit["records"]
     parts = []
@@ -116,13 +123,13 @@ def claims(terms, unit, compiler, obj, data):
         "            Gzip::Fields::mk(Refl(), Refl(), Refl()))",
         "    }",
     ])
-    for name, ns in (("gzeof", "Gzip"), ("gztell64", "Position")):
+    for name, (ns, _, _) in OPERATIONS.items():
         fn, = (f for f in unit["definitions"] if f["function"] == name)
         title = obj + "_" + name
         terms.append(bytes_term(title + "_text", fn["expanded_definition"].encode("ascii")))
         cc = f"{ns}::Variant::{compiler}"
         found = "Refl()"
-        if compiler == "gnu":
+        if compiler == "gnu" and name in ("gzeof", "gztell64"):
             # Select the proof on a small value. Separately prove that Heather's
             # symbol reader found exactly these bytes with no overlapping fixups.
             symbol = fn["symbol"]

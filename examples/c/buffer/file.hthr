@@ -1,0 +1,73 @@
+// Certificate for a real ELF or COFF symbol. Tie each guarded write
+// and the return register to the semantics of the parsed definition.
+export import self::gcc;
+export import self::mingw;
+export import self::clang;
+import x86::Thread::Image;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Buffer {
+    fn model(cc: Variant) → Gzip::Model {
+        match cc {
+            mingw => Gzip::Model::llp64,
+            _ => Gzip::Model::lp64,
+        }
+    }
+
+    theorem execute(
+        { own: Rights }, cc: Variant, v: View, arg: Record::Image,
+        p: Program(own, v.rip, code(cc)),
+        g: Input(own, v, cc.target(), arg),
+    ): Eventually(own, Returned(cc.target(), v, arg), v) {
+        have h: Program::Leads(own, v.rip, code(cc), [], Returned(cc.target(), v, arg), 0, v) := match cc {
+            gnu => path_gnu(v, arg, g),
+            mingw => path_mingw(v, arg, g),
+            llvm => path_llvm(v, arg, g),
+        };
+        Program::run(own := own, base := v.rip, lines := code(cc), p, [], Returned(cc.target(), v, arg), 0, v,
+            Linear::plus_zero(v.rip).symm, h)
+    }
+
+    fn ResultOfCall(
+        { m: Gzip::Model },
+        { d: Gzip::Declarations },
+        { probe: List<ℕ> },
+        { text: Source::Text },
+        defn: Definition(m, d, probe, text),
+        t: Object::Target,
+        v: View,
+        arg: Record::Image,
+        w: View,
+    ) → Sort {
+        ∃ r: Returned(t, v, arg, w), defn.semantics(arg, amount(t, v)) = Some(r.outcome)
+    }
+
+    struct Certificate(file: List<Byte>, cc: Variant, d: Gzip::Declarations, probe: List<ℕ>, text: Source::Text) {
+        defn: Definition(model(cc), d, probe, text),
+        present: ZObject::Contains(cc.target(), file, b"gzbuffer", code(cc).bytes()),
+        correct: (own: Rights) → Rights::Sound(own)
+            → ZObject::Supports(own)
+            → (v: View) → own.Holds(v.rip, code(cc).bytes())
+                → (arg: Record::Image) → Input(own, v, cc.target(), arg)
+                    → Eventually(own, ResultOfCall(defn, cc.target(), v, arg), v),
+    }
+
+    theorem certify(
+        file: List<Byte>, cc: Variant, d: Gzip::Declarations, probe: List<ℕ>, text: Source::Text,
+        defn: Definition(model(cc), d, probe, text),
+        found: ZObject::Contains(cc.target(), file, b"gzbuffer", code(cc).bytes()),
+    ): Certificate(file, cc, d, probe, text) {
+        ⟨defn, found, λ own sound cpu v loaded arg g => {
+            let lines := code(cc);
+            have held: own.Holds(v.rip, lines.bytes() ++ []) := { rw(append_nil); loaded };
+            have good := CPU::also_right(ZObject::features, own, cpu, lines, right(cc));
+            have p := Program::mk(sound, good, Code::placed_in(own, v.rip, lines, [], held));
+            have done := execute(cc, v, arg, p, g);
+            Eventually::weaken(own := own, P := Returned(cc.target(), v, arg), Q := ResultOfCall(defn, cc.target(), v, arg),
+                v := v, done, λ w h => ⟨h, defn.run(arg, amount(cc.target(), v)).trans(h.result)⟩)
+        }⟩
+    }
+}

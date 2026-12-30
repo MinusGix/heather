@@ -41,7 +41,7 @@ namespace C::Position {
         mode: u32,
         initialized: fields(mem, a, l).ints(24) = Some(mode),
         reads: own.Reads(Range::mk(p + bv(24, 64), 4)),
-        valid_mode: valid(mode) = true → Contents(own, p, fields(mem, a, l)),
+        valid_mode: Gzip::valid(mode) = true → Contents(own, p, fields(mem, a, l)),
     }
 
     namespace At(

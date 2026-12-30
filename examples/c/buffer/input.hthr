@@ -1,0 +1,117 @@
+// Even when Clang tests the sign bit before loading the allocated
+// size, the C contract needs the size initialized on every open path.
+export import self::result;
+export import self::code;
+export import examples::c::record::mode;
+import x86::Thread::View::{ View };
+import x86::Thread::Ranges;
+import std::core::bool;
+
+namespace C::Buffer {
+    fn amount(t: Object::Target, v: View) → u32 {
+        match t {
+            sysv => Bits::zext(32, v.gpr.rsi),
+            windows => Bits::zext(32, v.gpr.rdx),
+        }
+    }
+
+    fn address(p: Linear) → Linear { p + bv(44, 64) }
+
+    struct Ready(own: Rights, v: View, p: Linear) {
+        writes: own.Writes(Range::mk(address(p), 4)),
+        apart: Range::mk(address(p), 4).Apart(v.top()),
+    }
+
+    namespace Ready({ own: Rights }, { v: View }, { p: Linear }, r: Ready(own, v, p)) {
+        theorem back(x: u32): v.mem.write(4, address(p), x).word(64, 8, v.gpr.rsp) = v.returnTo() {
+            Bytewise::same_word(_, _, 64, 8, v.gpr.rsp,
+                Bytewise::write_elsewhere(v.mem, 4, address(p), x, v.top(), r.apart))
+        }
+
+        theorem lands(x: u32, g: Called(own, v)):
+            v.mem.write(4, address(p), x).word(64, 8, v.gpr.rsp).to_nat() < 2 ^ 47
+        {
+            rw(r.back(x));
+            g.lands
+        }
+    }
+
+    struct Open(own: Rights, v: View, p: Linear, n: u32, fields: ℕ → Option<u32>) {
+        size: Gzip::Loaded(own, v, p, fields, 40),
+        available: Gzip::word(v, p, 40) = 0 → n.sign_bit() = false → Ready(own, v, p),
+    }
+
+    struct Mapped(own: Rights, v: View, p: Linear, n: u32, arg: Record::Image) {
+        fields: ℕ → Option<u32>,
+        present: arg = Some(fields),
+        mode: Gzip::Loaded(own, v, p, fields, 24),
+        active: Gzip::valid(Gzip::word(v, p, 24)) = true → Open(own, v, p, n, fields),
+    }
+
+    struct Input(own: Rights, v: View, t: Object::Target, arg: Record::Image) {
+        call: Called(own, v),
+        null: t.pointer(v) = 0 → arg = None,
+        state: (t.pointer(v) = 0 → False) → Mapped(own, v, t.pointer(v), amount(t, v), arg),
+    }
+
+    namespace Input({ own: Rights }, { v: View }, { t: Object::Target }, { arg: Record::Image }, g: Input(own, v, t, arg)) {
+        theorem absent(h: Gzip::zero(t.pointer(v)) = true): expected(arg, amount(t, v)) = Some(failed) {
+            let p := t.pointer(v);
+            have eq: p = 0 := BitVec::band_self(64, p).symm.trans(BitVec::to_nat_inj(same_sound(h)));
+            rw(g.null(eq));
+            Refl()
+        }
+
+        theorem live(h: Gzip::zero(t.pointer(v)) = false): Mapped(own, v, t.pointer(v), amount(t, v), arg) {
+            g.state(λ e => {
+                let p := t.pointer(v);
+                have eq: (p & p) = bv(0, 64) := BitVec::band_self(64, p).trans(e);
+                rw(Gzip::zero, eq, Compare::same_zero(64)) in h;
+                impossible_tf(h)
+            })
+        }
+    }
+
+    namespace Mapped(
+        { own: Rights }, { v: View }, { p: Linear }, { n: u32 }, { arg: Record::Image },
+        s: Mapped(own, v, p, n, arg),
+    ) {
+        theorem other(bad: Gzip::valid(Gzip::word(v, p, 24)) = false): expected(arg, n) = Some(failed) {
+            rw(s.present);
+            invalid(s.fields, n, _, s.mode.here, bad)
+        }
+
+        theorem used(
+            ok: Gzip::valid(Gzip::word(v, p, 24)) = true, busy: Gzip::word(v, p, 40) ≠ 0,
+        ): expected(arg, n) = Some(failed) {
+            rw(s.present);
+            valid(s.fields, n, _, s.mode.here, ok).trans(allocated(s.fields, n, _, s.active(ok).size.here, busy))
+        }
+
+        theorem unused(
+            ok: Gzip::valid(Gzip::word(v, p, 24)) = true, zero: Gzip::word(v, p, 40) = 0,
+        ): expected(arg, n) = Some(request(n)) {
+            have read := s.active(ok).size.here.trans(cong_fn(Some, zero));
+            rw(s.present);
+            valid(s.fields, n, _, s.mode.here, ok).trans(fresh(s.fields, n, read))
+        }
+
+        // Justify moving this check ahead of the second load. Both
+        // possible values of the original guard give the same failure.
+        theorem large(
+            ok: Gzip::valid(Gzip::word(v, p, 24)) = true, high: n.sign_bit() = true,
+        ): expected(arg, n) = Some(failed) {
+            if z: Gzip::word(v, p, 40) = 0 {
+                s.unused(ok, z).trans(cong_fn(Some, too_large(n, BitVec::half_le_to_nat_of_sign_true(31, n, high))))
+            } else {
+                s.used(ok, z)
+            }
+        }
+
+        theorem success(
+            ok: Gzip::valid(Gzip::word(v, p, 24)) = true, zero: Gzip::word(v, p, 40) = 0, low: n.sign_bit() = false,
+        ): expected(arg, n) = Some(stored(minimum(n))) {
+            s.unused(ok, zero).trans(cong_fn(Some, allowed(n, BitVec::to_nat_lt_half_of_sign_false(31, n, low))))
+        }
+    }
+}

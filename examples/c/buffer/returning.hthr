@@ -1,0 +1,66 @@
+// The status is an int. Preserve every vector and the non-volatile
+// registers of the selected ABI, including RSI on Windows.
+export import self::select;
+import x86::Thread::View::{ View };
+import std::core::bool;
+
+namespace C::Buffer {
+    fn effect(mem: Bytewise, p: Linear, write: Option<Update::Write>) → Bytewise {
+        match write {
+            None => mem,
+            Some(w) => mem.write(4, p + bv(w.offset, 64), w.value),
+        }
+    }
+
+    fn preserved(t: Object::Target, v: View, s: u64) → Sort {
+        match t {
+            sysv => Unit,
+            windows => s = v.gpr.rsi,
+        }
+    }
+
+    struct Returned(t: Object::Target, v: View, arg: Record::Image, w: View) {
+        back: HasReturned(v, w),
+        outcome: Update::Effect,
+        result: expected(arg, amount(t, v)) = Some(outcome),
+        status: low(w.gpr.rax) = outcome.status,
+        memory: w.mem = effect(v.mem, t.pointer(v), outcome.write),
+        vectors: w.vec = v.vec,
+        registers: w.gpr = v.gpr with {
+            rax = w.gpr.rax, rcx = w.gpr.rcx, rdx = w.gpr.rdx, rsi = w.gpr.rsi, rsp = w.gpr.rsp
+        },
+        extra: preserved(t, v, w.gpr.rsi),
+    }
+
+    fn exit(v: View, a, c, d, s: u64, f: Flags, m: Bytewise) → View {
+        v with {
+            rip = m.word(64, 8, v.gpr.rsp), flags = f, mem = m,
+            gpr = v.gpr with { rax = a, rcx = c, rdx = d, rsi = s, rsp = v.gpr.rsp + bv(8, 64) }
+        }
+    }
+
+    theorem stopped(
+        t: Object::Target, v: View, arg: Record::Image, c: u64, f: Flags,
+        up: f.df = false,
+        result: expected(arg, amount(t, v)) = Some(failed),
+    ): Returned(t, v, arg, exit(v, 4294967295, c, v.gpr.rdx, v.gpr.rsi, f, v.mem)) {
+        have kept: preserved(t, v, v.gpr.rsi) := match t {
+            sysv => (),
+            windows => Refl(),
+        };
+        ⟨HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), failed, result, Refl(), Refl(), Refl(), Refl(), kept⟩
+    }
+
+    theorem changed(
+        { own: Rights }, t: Object::Target, v: View, arg: Record::Image, a, c, d, s: u64, f: Flags, x: u32,
+        up: f.df = false,
+        ready: Ready(own, v, t.pointer(v)),
+        result: expected(arg, amount(t, v)) = Some(stored(minimum(amount(t, v)))),
+        selected: x = minimum(amount(t, v)),
+        zero: low(a) = 0,
+        kept: preserved(t, v, s),
+    ): Returned(t, v, arg, exit(v, a, c, d, s, f, v.mem.write(4, address(t.pointer(v)), x))) {
+        have equal := result.trans(cong_fn(λ y => Some(stored(y)), selected.symm));
+        ⟨HasReturned::mk(ready.back(x), Refl(), Refl(), Refl(), up), stored(x), equal, zero, Refl(), Refl(), Refl(), kept⟩
+    }
+}

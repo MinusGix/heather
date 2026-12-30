@@ -1,7 +1,7 @@
 # Which zlib 1.3.2 functions were checked?
 
-Heather checked **48 of 1,910** build-specific cases, covering
-**4 of 160** distinct file and function pairs. Each row starts with
+Heather checked **72 of 1,910** build-specific cases, covering
+**6 of 160** distinct file and function pairs. Each row starts with
 a C definition in a library translation unit. Each column gives the
 **shared / static** pair before linking. A single value means the same
 observation for both compilations.
@@ -18,9 +18,13 @@ observation for both compilations.
 
 The proof assumes correct preprocessing, the declared type environment, the
 specified calling convention, loaded bytes and execution rights. Each proof
-covers every input allowed by its call contract. `gzeof` uses the record
-reader and a separate layout probe. Only read mode requires a value of `past`.
-It makes no claim about the rest of zlib, the loader or general compiler correctness.
+covers every input allowed by its call contract. Three functions share
+a record reader and a separate layout probe. Only read mode requires
+`past` for `gzeof`. For `gztell64` both modes require `past` and `pos`.
+When `past` is zero, `skip` must be initialized and `pos + skip` must fit
+a signed 64-bit integer. `gzbuffer` needs a readable size in both modes,
+and write access to `want` only if the request succeeds.
+There is no claim about the rest of zlib, the loader or general compiler correctness.
 
 ## Builds
 
@@ -123,7 +127,7 @@ of this comparison.
 | gzlib.c | `gz_intmax` | **body 6** | **body 6** | **body 6** | **body 6** | **body 6** | **body** | Proved under the call conditions |
 | gzlib.c | `gz_open` | 984 / 1044 | 986 / 1025 | 1156 / 1159 | 876 | 876 | yes | result 'gzFile' |
 | gzlib.c | `gz_reset` | — | — | — | — | — | — | result 'void' |
-| gzlib.c | `gzbuffer` | 62 | 62 | 62 | 56 | 56 | yes | result 'int' |
+| gzlib.c | `gzbuffer` | **body 62** | **body 62** | **body 62** | **body 56** | **body 56** | **body** | Proved the status and the four-byte write on success. Failure leaves memory unchanged |
 | gzlib.c | `gzclearerr` | 65 / 113 | 65 / 138 | 65 / 138 | 83 | 83 | yes | result 'void' |
 | gzlib.c | `gzdopen` | 106a / 106b | 106c / 106d | 148a / 148b | 95 | 95 | yes | result 'gzFile' |
 | gzlib.c | `gzeof` | **body 28a** | **body 28a** | **body 28b** | **body 20** | **body 20** | **body** | Proved for a null or valid state handle |
@@ -137,7 +141,7 @@ of this comparison.
 | gzlib.c | `gzseek` | 5 / 412 | 5 / 520 | 5 / 480 | 5 | 5 | yes | result 'off_t' |
 | gzlib.c | `gzseek64` | 383 / 412 | 474 / 520 | 434 / 480 | 400 | 400 | yes | result 'off64_t' (Linux). result 'long long' (MinGW) |
 | gzlib.c | `gztell` | 5 / 56a | 5 / 56a | 5 / 56b | 53 | 5 / 53 | yes | result 'off_t' |
-| gzlib.c | `gztell64` | 56a | 56a | 56b | 53 | 53 | yes | result 'off64_t' (Linux). result 'long long' (MinGW) |
+| gzlib.c | `gztell64` | **body 56a** | **body 56a** | **body 56b** | **body 53** | **body 53** | **body** | Proved for a null or valid handle and a defined signed sum when evaluated |
 | gzread.c | `gz_avail` | 565 | 566 | — | 628 | 628 | yes | result 'int' |
 | gzread.c | `gz_decomp` | 503 | 508 | 765 | 359 | 359 | yes | result 'int' |
 | gzread.c | `gz_fetch` | 190a | 190a | 190b | 329 | 329 | yes | result 'int' |

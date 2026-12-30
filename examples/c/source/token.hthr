@@ -20,7 +20,7 @@ namespace C::Source {
         (c == b'+' && (d == b'+' || d == b'='))
                     || (c == b'-' && d == b'>')
                 || ((c == b'!' || c == b'=') && d == b'=')
-            || ((c == b'&' || c == b'|' || c == b'>') && c == d)
+            || ((c == b'&' || c == b'|' || c == b'>' || c == b'<') && c == d)
     }
 
     fn token → Parser<u8, Text> {

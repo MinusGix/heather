@@ -16,9 +16,24 @@ namespace C::Gzip {
         Record::Test::equal(Record::Operand::load(24), Record::Operand::literal(x))
     }
 
+    fn other → Record::Test {
+        Record::Test::both(Record::Test::neg(mode_is(7247)), Record::Test::neg(mode_is(31153)))
+    }
+
+    fn valid(mode: u32) → Bool { mode.eq_bit(7247) || mode.eq_bit(31153) }
+
+    theorem invalid(f: ℕ → Option<u32>): other.eval(Some(f)) = f(24).map(λ m => ! valid(m)) {
+        match mode: f(24) {
+            None => by ground(other, mode_is, Record::Operand::value, Record::Test::eval, mode),
+            Some(x) => match read: x.eq_bit(7247) {
+                true => by ground(other, mode_is, Record::Operand::value, Record::Test::eval, valid, mode, read),
+                false => by ground(other, mode_is, Record::Operand::value, Record::Test::eval, valid, mode, read),
+            },
+        }
+    }
+
     fn tree → Record::Query {
         let zero := Record::Query::result(Record::Operand::literal(0));
-        let other := Record::Test::both(Record::Test::neg(mode_is(7247)), Record::Test::neg(mode_is(31153)));
         let past := Record::Query::result(Record::Operand::load(92));
         Record::Query::choose(Record::Test::null, zero,
             Record::Query::choose(other, zero, Record::Query::choose(mode_is(7247), past, zero)))
@@ -39,15 +54,15 @@ namespace C::Gzip {
             None => Refl(),
             Some(fields) => match m: fields(24) {
                 None =>
-                    by ground(tree, mode_is, Record::Query::run, Record::Operand::value, Record::Test::eval, expected, m),
+                    by ground(tree, other, mode_is, Record::Query::run, Record::Operand::value, Record::Test::eval, expected, m),
                 Some(x) => match r: x.eq_bit(7247) {
                     true =>
-                        by ground(tree, mode_is, Record::Query::run, Record::Operand::value, Record::Test::eval, expected, m, r),
+                        by ground(tree, other, mode_is, Record::Query::run, Record::Operand::value, Record::Test::eval, expected, m, r),
                     false => match w: x.eq_bit(31153) {
                         true =>
-                            by ground(tree, mode_is, Record::Query::run, Record::Operand::value, Record::Test::eval, expected, m, r, w),
+                            by ground(tree, other, mode_is, Record::Query::run, Record::Operand::value, Record::Test::eval, expected, m, r, w),
                         false =>
-                            by ground(tree, mode_is, Record::Query::run, Record::Operand::value, Record::Test::eval, expected, m, r, w),
+                            by ground(tree, other, mode_is, Record::Query::run, Record::Operand::value, Record::Test::eval, expected, m, r, w),
                     },
                 },
             },

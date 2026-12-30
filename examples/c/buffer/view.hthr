@@ -1,0 +1,110 @@
+// Derive all field reads and the right to store from the caller's
+// byte allocation. In particular, nobody has to initialize want.
+export import self::file;
+export import examples::c::transfer::assign;
+import x86::Thread::View::{ View };
+import std::core::option;
+import std::core::bool;
+
+namespace C::Buffer {
+    fn fields(mem: Store::Cells, a: Store::Address, l: Gzip::Layouts) → ℕ → Option<u32> {
+        Store::fields(mem, a, l.state.shape.size, 4)
+    }
+
+    struct Writable(space: Store::Space, a: Store::Address, l: Gzip::Layouts) {
+        inside: 44 + 4 <= l.state.shape.size,
+        region: Store::Region(space, Store::offset(a, 44), 4, true),
+    }
+
+    struct Contents(
+        space: Store::Space, mem: Store::Cells, a: Store::Address, l: Gzip::Layouts,
+        own: Rights, v: View, p: Linear, n: u32,
+    ) {
+        size: u32,
+        initialized: fields(mem, a, l, 40) = Some(size),
+        reads: own.Reads(Range::mk(p + bv(40, 64), 4)),
+        write: size = 0 → n.sign_bit() = false → Writable(space, a, l) ∧ Ready(own, v, p),
+    }
+
+    struct At(
+        space: Store::Space, mem: Store::Cells, a: Store::Address, l: Gzip::Layouts,
+        own: Rights, v: View, p: Linear, n: u32,
+    ) {
+        storage: Store::Region(space, a, l.state.shape.size, false),
+        layout: Object::Transfer::Layout(space),
+        bytes: layout.Represents(mem, v.mem),
+        handle: layout.at(a) = p,
+        nonnull: p ≠ 0,
+        aligned: p.to_nat() % l.state.shape.align = 0,
+        extent: p.to_nat() + l.state.shape.size <= 2 ^ 64,
+        mode: u32,
+        initialized: fields(mem, a, l, 24) = Some(mode),
+        reads: own.Reads(Range::mk(p + bv(24, 64), 4)),
+        active: Gzip::valid(mode) = true → Contents(space, mem, a, l, own, v, p, n),
+    }
+
+    fn Permitted(space: Store::Space, a: Store::Address, l: Gzip::Layouts, op: Option<Update::Write>) → Sort {
+        match op {
+            None => Unit,
+            Some(w) => w.offset = 44 ∧ Writable(space, a, l),
+        }
+    }
+
+    namespace At(
+        { space: Store::Space }, { mem: Store::Cells }, { a: Store::Address }, { l: Gzip::Layouts },
+        { own: Rights }, { v: View }, { p: Linear }, { n: u32 }, at: At(space, mem, a, l, own, v, p, n),
+    ) {
+        theorem field(off: ℕ, x: u32, h: fields(mem, a, l, off) = Some(x)): Gzip::word(v, p, off) = x {
+            cong_fn(λ q => Gzip::word(v, q, off), at.handle.symm).trans(
+                at.layout.field(mem, v.mem, at.bytes, a, l.state.shape.size, 4, off, at.storage, x, h)
+            )
+        }
+
+        theorem mapped: Mapped(own, v, p, n, Some(fields(mem, a, l))) {
+            have mode := at.field(24, at.mode, at.initialized);
+            ⟨fields(mem, a, l), Refl(), ⟨at.reads, by rw(mode, at.initialized)⟩, λ ok => {
+                rw(mode) in ok;
+                let c := at.active(ok);
+                have size := at.field(40, c.size, c.initialized);
+                ⟨⟨c.reads, by rw(size, c.initialized)⟩, λ empty low => c.write(size.symm.trans(empty), low).right⟩
+            }⟩
+        }
+
+        theorem permits(
+            e: Update::Effect,
+            h: expected(Some(fields(mem, a, l)), n) = Some(e),
+        ): Permitted(space, a, l, e.write) {
+            let f := fields(mem, a, l);
+            have fail: expected(Some(f), n) = Some(failed) → Permitted(space, a, l, e.write) :=
+                λ bad => {
+                    have eq := Option::some_inj(h.symm.trans(bad));
+                    rw(eq);
+                    ()
+                };
+            match ok: Gzip::valid(at.mode) {
+                false => fail(invalid(f, n, at.mode, at.initialized, ok)),
+                true => {
+                    let c := at.active(ok);
+                    have allowed := valid(f, n, at.mode, at.initialized, ok);
+                    if z: c.size = 0 {
+                        have free := c.initialized.trans(cong_fn(Some, z));
+                        have open := allowed.trans(fresh(f, n, free));
+                        match sign: n.sign_bit() {
+                            true =>
+                                fail(open.trans(cong_fn(Some, too_large(n, BitVec::half_le_to_nat_of_sign_true(31, n, sign))))),
+                            false => {
+                                have good :=
+                                    open.trans(cong_fn(Some, Buffer::allowed(n, BitVec::to_nat_lt_half_of_sign_false(31, n, sign))));
+                                have eq := Option::some_inj(h.symm.trans(good));
+                                rw(eq);
+                                ⟨Refl(), c.write(z, sign).left⟩
+                            },
+                        }
+                    } else {
+                        fail(allowed.trans(allocated(f, n, c.size, c.initialized, z)))
+                    }
+                },
+            }
+        }
+    }
+}

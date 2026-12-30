@@ -1,0 +1,45 @@
+// Relate both choices of CMOV and both overflow tests to the C terms.
+// Only the low 32 bits of the incoming size are specified by the ABI.
+export import self::input;
+import std::tactic;
+import std::data::bitvec::bits;
+import std::core::bool;
+
+namespace C::Buffer {
+    fn low(x: u64) → u32 { Bits::zext(32, x) }
+
+    fn doubled_low(x: u64) → u32 { Gzip::low(low(x + x)) }
+
+    fn borrow(x: u64) → Bool { Compare::borrow(doubled_low(x), low(x)) }
+
+    theorem twice_low(x: u64): low(x + x) = low(x) + low(x) { by bv_decide }
+
+    theorem by_add(x: u64): borrow(x) = low(x).sign_bit() {
+        have d: doubled_low(x) = low(x).shift_left(1) :=
+            Bits::low32(low(x + x)).trans(twice_low(x)).trans(twice(low(x)).symm);
+        rw(borrow, d);
+        Compare::below32(low(x).shift_left(1), low(x)).trans(high(low(x)))
+    }
+
+    theorem add_branch(x: u64, b: Bool, eq: borrow(x) = b): low(x).sign_bit() = b {
+        by_add(x).symm.trans(eq)
+    }
+
+    theorem sign_branch(x: u32, b: Bool, eq: Bits::msb(x & x) = b): x.sign_bit() = b {
+        rw(BitVec::band_self(32, x)) in eq;
+        eq
+    }
+
+    fn below(n: u32) → u32 { if Compare::borrow(n, bv(8, 32)) { bv(8, 32) } else { n } }
+
+    fn above(n: u32) → u32 { if ! Compare::borrow(n, bv(9, 32)) { n } else { bv(8, 32) } }
+
+    theorem gcc_value(n: u32): Gzip::low(below(n)) = minimum(n) {
+        rw(Gzip::low, Bits::low32, below, Compare::below32);
+        Refl()
+    }
+
+    theorem same(n: u32): above(n) = below(n) { rw(above, below, Compare::below32); by bv_decide }
+
+    theorem clang_value(n: u32): Gzip::low(above(n)) = minimum(n) { rw(same); gcc_value(n) }
+}

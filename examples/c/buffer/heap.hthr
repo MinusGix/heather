@@ -1,0 +1,107 @@
+// A call produces a new C heap and represents it in machine memory.
+// The observed effect includes exactly the write footprint.
+export import self::view;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Update {
+    fn after(mem: Store::Cells, a: Store::Address, write: Option<Write>) → Store::Cells {
+        match write {
+            None => mem,
+            Some(w) => Store::assign(mem, Store::offset(a, w.offset), 4, w.value),
+        }
+    }
+
+    theorem read_back(mem: Store::Cells, a: Store::Address, w: Write):
+        Store::integer(after(mem, a, Some(w)), Store::offset(a, w.offset), 4) = Some(w.value)
+    {
+        Store::read_assigned(mem, Store::offset(a, w.offset), 4, w.value)
+    }
+
+    theorem frame(mem: Store::Cells, a: Store::Address, w: Write):
+        Store::Framed(mem, after(mem, a, Some(w)), Store::offset(a, w.offset), 4)
+    {
+        Store::untouched(mem, Store::offset(a, w.offset), 4, w.value)
+    }
+}
+
+namespace C::Buffer {
+    namespace At(
+        { space: Store::Space }, { mem: Store::Cells }, { a: Store::Address }, { l: Gzip::Layouts },
+        { own: Rights }, { v: View }, { p: Linear }, { n: u32 }, at: At(space, mem, a, l, own, v, p, n),
+    ) {
+        theorem agrees(op: Option<Update::Write>, h: Permitted(space, a, l, op)):
+            at.layout.Represents(Update::after(mem, a, op), effect(v.mem, p, op))
+        {
+            match op generalizing (h) {
+                None => at.bytes,
+                Some(w) => {
+                    have permission: w.offset = 44 ∧ Writable(space, a, l) := h;
+                    have room: Store::Region(space, Store::offset(a, w.offset), 4, true) := {
+                        rw(permission.left);
+                        permission.right.region
+                    };
+                    have pos: at.layout.at(Store::offset(a, w.offset)) = p + bv(w.offset, 64) :=
+                        at.layout.index(a, w.offset).trans(cong_fn(λ x => x + bv(w.offset, 64), at.handle));
+                    have same := at.layout.assign(mem, v.mem, Store::offset(a, w.offset), 4, w.value, room, at.bytes);
+                    rw(pos) in same;
+                    same
+                },
+            }
+        }
+    }
+
+    namespace Certificate(
+        { file: List<Byte> }, { cc: Variant }, { d: Gzip::Declarations },
+        { probe: List<ℕ> }, { text: Source::Text }, proof: Certificate(file, cc, d, probe, text),
+    ) {
+        fn FromHeap(
+            { space: Store::Space },
+            { mem: Store::Cells },
+            { a: Store::Address },
+            { own: Rights },
+            { v: View },
+            at: At(space, mem, a, proof.defn.records.layouts, own, v, cc.target().pointer(v), amount(cc.target(), v)),
+            w: View,
+        ) → Sort {
+            let l := proof.defn.records.layouts;
+            let arg := Some(fields(mem, a, l));
+            ∃ r: Returned(cc.target(), v, arg, w),
+                proof.defn.semantics(arg, amount(cc.target(), v)) = Some(r.outcome)
+                    ∧ Permitted(space, a, l, r.outcome.write)
+                    ∧ at.layout.Represents(Update::after(mem, a, r.outcome.write), w.mem)
+        }
+
+        theorem from_heap(
+            own: Rights,
+            sound: Rights::Sound(own), cpu: ZObject::Supports(own),
+            v: View,
+            loaded: own.Holds(v.rip, code(cc).bytes()),
+            call: Called(own, v),
+            space: Store::Space, mem: Store::Cells, a: Store::Address,
+            at: At(space, mem, a, proof.defn.records.layouts, own, v, cc.target().pointer(v), amount(cc.target(), v)),
+        ): Eventually(own, proof.FromHeap(at), v) {
+            let arg := Some(fields(mem, a, proof.defn.records.layouts));
+            have ran :=
+                proof.correct(own, sound, cpu, v, loaded, arg, ⟨call, λ eq => false_elim(at.nonnull(eq)), λ _ => at.mapped⟩);
+            Eventually::weaken(own := own, P := ResultOfCall(proof.defn, cc.target(), v, arg), Q := proof.FromHeap(at),
+                v := v, ran, λ w h => {
+                    have ⟨r, source⟩ := h;
+                    have permission := at.permits(r.outcome, r.result);
+                    have bytes := at.agrees(r.outcome.write, permission);
+                    ⟨r, source, permission, { rw(r.memory); bytes }⟩
+                })
+        }
+
+        theorem null(
+            own: Rights,
+            sound: Rights::Sound(own), cpu: ZObject::Supports(own),
+            v: View,
+            loaded: own.Holds(v.rip, code(cc).bytes()),
+            call: Called(own, v),
+            empty: cc.target().pointer(v) = 0,
+        ): Eventually(own, ResultOfCall(proof.defn, cc.target(), v, None), v) {
+            proof.correct(own, sound, cpu, v, loaded, None, ⟨call, λ _ => Refl(), λ nn => false_elim(nn(empty))⟩)
+        }
+    }
+}

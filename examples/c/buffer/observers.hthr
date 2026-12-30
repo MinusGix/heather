@@ -1,0 +1,86 @@
+// Reading an unrelated field through an existing alias gives the same
+// answer. Apply this to the two other parsed functions on the same state.
+export import self::heap;
+import examples::c::position::heap;
+import examples::c::record::heap;
+import examples::c::store::neighbors;
+
+namespace C::Buffer {
+    theorem outside(
+        { space: Store::Space }, { l: Gzip::Layouts }, mem: Store::Cells, a: Store::Address, op: Option<Update::Write>,
+        h: Permitted(space, a, l, op),
+    ): Store::Framed(mem, Update::after(mem, a, op), Store::offset(a, 44), 4) {
+        match op generalizing (h) {
+            None => λ _ _ => Refl(),
+            Some(w) => {
+                have valid: w.offset = 44 ∧ Writable(space, a, l) := h;
+                have frame := Update::frame(mem, a, w);
+                rw(valid.left) in frame;
+                frame
+            },
+        }
+    }
+
+    namespace Neighbors(
+        { before, after: Store::Cells }, { a: Store::Address },
+        frame: Store::Framed(before, after, Store::offset(a, 44), 4),
+        l: Gzip::Layouts,
+    ) {
+        theorem eof: Gzip::expected(Gzip::image(after, a, l)) = Gzip::expected(Gzip::image(before, a, l)) {
+            let size := l.state.shape.size;
+            have mode := Store::framed_field(frame, size, 4, 24, Inl(by omega));
+            have past := Store::framed_field(frame, size, 4, 92, Inr(by omega));
+            by rw(Gzip::image, Gzip::expected, mode, past)
+        }
+
+        theorem tell:
+            Position::expected(Some(Position::fields(after, a, l))) = Position::expected(Some(Position::fields(before, a, l)))
+        {
+            let size := l.state.shape.size;
+            have tag := Store::framed_field(frame, size, 4, 24, Inl(by omega));
+            have pos := Store::framed_field(frame, size, 8, 16, Inl(by omega));
+            have past := Store::framed_field(frame, size, 4, 92, Inr(by omega));
+            have skip := Store::framed_field(frame, size, 8, 112, Inr(by omega));
+            by rw(Position::expected, Position::result, Position::fields, tag, pos, past, skip)
+        }
+    }
+
+    namespace Certificate(
+        { file: List<Byte> }, { cc: Variant }, { d: Gzip::Declarations }, { probe: List<ℕ> },
+        { body: Source::Text }, proof: Certificate(file, cc, d, probe, body),
+        { space: Store::Space }, { mem: Store::Cells }, { a: Store::Address }, { own: Rights }, { v: View },
+        at: At(space, mem, a, proof.defn.records.layouts, own, v, cc.target().pointer(v), amount(cc.target(), v)),
+        { w: View }, h: proof.FromHeap(at, w),
+    ) {
+        // The exact expanded observers and setter use the same declarations
+        // and probe. Their computed layouts must therefore agree.
+        theorem observers(
+            { e, t: Source::Text }, eof: Gzip::Definition(model(cc), d, probe, e),
+            tell: Position::Definition(model(cc), d, probe, t),
+        ):
+            let l := proof.defn.records.layouts;
+            let end :=
+            λ (cells: Store::Cells) => Gzip::interface(eof.records.layouts).evaluate(b"gzeof", e, Gzip::image(cells, a, l));
+            let pos := λ (cells: Store::Cells) => tell.semantics(Some(Position::fields(cells, a, l)));
+            ∃ next: Store::Cells, at.layout.Represents(next, w.mem) ∧ end(next) = end(mem) ∧ pos(next) = pos(mem)
+        {
+            let l := proof.defn.records.layouts;
+            have ⟨r, meaning, permitted, represented⟩ := h;
+            let next := Update::after(mem, a, r.outcome.write);
+            have frame := outside(mem, a, r.outcome.write, permitted);
+            have reads := Neighbors::eof(frame, l);
+            have offset := Neighbors::tell(frame, l);
+            ⟨
+                next,
+                represented,
+                {
+                    rw(Record::Interface::evaluate, eof.body);
+                    Gzip::simplify(Gzip::image(next, a, l)).trans(reads).trans(Gzip::simplify(Gzip::image(mem, a, l)).symm)
+                },
+                tell.reads(Some(Position::fields(next, a, l))).trans(offset).trans(
+                    tell.reads(Some(Position::fields(mem, a, l))).symm
+                ),
+            ⟩
+        }
+    }
+}

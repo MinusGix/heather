@@ -13,6 +13,10 @@ _Static_assert(_Generic(((gz_state *)0)->past, int: 1, default: 0), "signed past
 _Static_assert(_Generic(((gz_state *)0)->x.pos, int64_t: 1, default: 0), "signed position");
 _Static_assert(_Generic(((gz_state *)0)->skip, int64_t: 1, default: 0), "signed skip");
 _Static_assert(_Generic(&gztell64, int64_t (*)(gzFile): 1, default: 0), "signed result");
+_Static_assert(UINT_MAX == 4294967295u && sizeof(unsigned) == 4 && _Alignof(unsigned) == 4, "unsigned");
+_Static_assert(_Generic(((gz_state *)0)->size, unsigned: 1, default: 0), "allocated size");
+_Static_assert(_Generic(((gz_state *)0)->want, unsigned: 1, default: 0), "requested size");
+_Static_assert(_Generic(&gzbuffer, int (*)(gzFile, unsigned): 1, default: 0), "setter");
 _Static_assert(_Alignof(int64_t) == 8, "offset alignment");
 _Static_assert(_Generic(&((gz_state *)0)->x, gzFile: 1, default: 0), "public handle");
 _Static_assert(_Generic((gz_state *)0, gz_statep: 1, default: 0), "private handle");

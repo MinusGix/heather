@@ -1,0 +1,60 @@
+// Windows passes the handle in RCX and the size in EDX. In particular
+// the final conditional move writes EDX so RSI is preserved.
+export import self::returning;
+import x86::Thread::View::{ View };
+
+namespace C::Buffer {
+    theorem mingw_active(
+        { own: Rights }, v: View, arg: Record::Image,
+        g: Input(own, v, Object::Target::windows, arg),
+        s: Mapped(own, v, v.gpr.rcx, low(v.gpr.rdx), arg),
+        ok: Gzip::valid(Gzip::word(v, v.gpr.rcx, 24)) = true,
+    ): Program::Leads(own, v.rip, gcc(true), [], Returned(Object::Target::windows, v, arg), 22, v) {
+        let p := v.gpr.rcx;
+        let raw := v.gpr.rdx;
+        let size := Gzip::word(v, p, 40);
+        let stack := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        let a := s.active(ok);
+        λ us => (Rights::reading(p + bv(40, 64), 4, a.size.reads), (
+            λ busy => (stack, (g.call.lands, stopped(Object::Target::windows, v, arg, _, _, g.call.up,
+                s.used(ok, Gzip::test_nonzero(size, Compare::negated(_, true, busy)))))),
+            λ zero => {
+                have free := Gzip::test_zero(size, Compare::negated(_, false, zero));
+                (
+                    λ wrap => (stack, (g.call.lands, stopped(Object::Target::windows, v, arg, _, _, g.call.up,
+                        s.large(ok, add_branch(raw, true, wrap))))),
+                    λ fits => {
+                        have small := add_branch(raw, false, fits);
+                        have r := a.available(free, small);
+                        let value := Gzip::low(below(low(raw)));
+                        (Rights::writing(address(p), 4, r.writes), (stack, (r.lands(value, g.call),
+                            changed(Object::Target::windows, v, arg, _, _, _, _, _, value, g.call.up, r,
+                                s.success(ok, free, small), gcc_value(low(raw)), Refl(), Refl()))))
+                    },
+                )
+            },
+        ))
+    }
+
+    theorem path_mingw(
+        { own: Rights }, v: View, arg: Record::Image,
+        g: Input(own, v, Object::Target::windows, arg),
+    ): Program::Leads(own, v.rip, gcc(true), [], Returned(Object::Target::windows, v, arg), 0, v) {
+        let p := v.gpr.rcx;
+        let stack := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        λ us => (
+            λ null => (stack, (g.call.lands, stopped(Object::Target::windows, v, arg, _, _, g.call.up, g.absent(null)))),
+            λ ptr => {
+                have s := g.live(ptr);
+                (Rights::reading(p + bv(24, 64), 4, s.mode.reads), (
+                    λ read => mingw_active(v, arg, g, s, Gzip::read(v, p, read), λ k => us(k - 5)),
+                    λ nr => (
+                        λ nw => (stack, (g.call.lands, stopped(Object::Target::windows, v, arg, _, _, g.call.up,
+                            s.other(Gzip::closed(v, p, nr, Compare::negated(_, true, nw)))))),
+                        λ w => mingw_active(v, arg, g, s, Gzip::write(v, p, Compare::negated(_, false, w)), λ k => us(k - 7)),
+                    ),
+                ))
+            },
+        )
+    }
+}

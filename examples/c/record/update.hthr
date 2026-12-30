@@ -1,0 +1,77 @@
+// A nullable handle and one unsigned int argument. A successful path
+// can finish by writing a single unsigned field. Its effect gives the
+// full set of changed bytes once applied to the caller's allocation.
+export import self::observer;
+import std::core::option;
+
+namespace C::Update {
+    inductive Expr {
+        constant(value: u32),
+        argument,
+        field(offset: ℕ),
+        shift(left: Expr, count: ℕ),
+    }
+
+    fn Expr::value(x: Expr, f: Record::Image, n: u32) → Option<u32> {
+        match x {
+            constant(v) => Some(v),
+            argument => Some(n),
+            field(i) => f.bind(λ cells => cells(i)),
+            shift(_, k) with (input) => if k < 32 { input.map(λ v => v.shift_left(k)) } else { None },
+        }
+    }
+
+    inductive Test {
+        guard(test: Record::Test),
+        equal(left, right: Expr),
+        different(left, right: Expr),
+        less(left, right: Expr),
+    }
+
+    fn Test::eval(t: Test, f: Record::Image, n: u32) → Option<Bool> {
+        match t {
+            guard(test) => test.eval(f),
+            equal(a, b) => {
+                let x <- a.value(f, n);
+                let y <- b.value(f, n);
+                Some(x == y)
+            },
+            different(a, b) => {
+                let x <- a.value(f, n);
+                let y <- b.value(f, n);
+                Some(! (x == y))
+            },
+            less(a, b) => {
+                let x <- a.value(f, n);
+                let y <- b.value(f, n);
+                Some(x.unsigned_lt_bit(y))
+            },
+        }
+    }
+
+    struct Write {
+        offset: ℕ,
+        value: u32,
+    }
+
+    struct Effect {
+        status: u32,
+        write: Option<Write>,
+    }
+
+    inductive Action {
+        done(status: u32),
+        store(offset: ℕ, value: Expr, status: u32),
+        assign(value: Expr, next: Action),
+        branch(test: Test, yes, no: Action),
+    }
+
+    fn Action::run(body: Action, f: Record::Image, n: u32) → Option<Effect> {
+        match body generalizing (n) {
+            done(s) => Some(Effect::mk(s, None)),
+            store(i, e, s) => e.value(f, n).map(λ v => Effect::mk(s, Some(Write::mk(i, v)))),
+            assign(e, _) with (next) => e.value(f, n).bind(next),
+            branch(t, _, _) with (yes, no) => t.eval(f, n).bind(λ b => if b { yes(n) } else { no(n) }),
+        }
+    }
+}
