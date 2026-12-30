@@ -177,10 +177,10 @@ impl Compiled<'_> {
     }
 }
 
-/// What a build should do besides code: keep the proof, say what the optimizer did, and leave out the
-/// rule of a name, to see what it brings.
+/// What a build should do besides code: keep the proof, emit Rust bindings, say what the optimizer did,
+/// and leave out the rule of a name, to see what it brings.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Wishes<'a> { pub keep_proof: bool, pub report: bool, pub without: Option<&'a str> }
+pub(crate) struct Wishes<'a> { pub keep_proof: bool, pub want_rust: bool, pub report: bool, pub without: Option<&'a str> }
 
 impl Wishes<'_> {
     /// What to ask for an object file with these functions.

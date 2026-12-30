@@ -127,6 +127,7 @@ functions that heather.toml lists to target/<name>.o, with a C header:
   --export <fn>      Function to export to C. Repeat for several
   --obj <file>       Object file to write, for Linux on x86-64
   --header <file>    Also write a C header
+  --rust <file>      Also write Rust Edition 2024 FFI bindings
   --proof <file>     Also write the proof about the program or the object file,
                      as a module that `heather check` can check again
   --report           Also say how well the optimizer did: a line for each function,

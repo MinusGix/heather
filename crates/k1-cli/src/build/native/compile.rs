@@ -189,6 +189,9 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
         } else {
             definitions += &header_entries(&functions);
             outcomes += "    fn header_outcome → Nat { Native::header_outcome(all, header_entries) }\n";
+            if wishes.want_rust {
+                outcomes += "    fn rust_outcome → Nat { Native::rust_outcome(all, header_entries) }\n";
+            }
         }
         let mut trial = ask(client, "put the file together", &questions.question(&format!("{definitions}{outcomes}")))?;
         let mut outcome = |name| {
@@ -198,24 +201,31 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
         let last_name = if given.is_some() { "Proof::program_outcome" } else { "Proof::header_outcome" };
         let (stacks, object, last_outcome) = (outcome("Proof::exports_outcome")?, outcome("Proof::file_outcome")?, outcome(last_name)?);
         if object.is_empty() { return Err(io::Error::other("an object file can't hold these functions: their names or sizes don't fit")) }
-        let (program, header) = if given.is_some() {
+        let (program, header, rust) = if given.is_some() {
             if last_outcome.is_empty() { return Err(io::Error::other("a program can't hold this function and its arguments: they are too large")) }
-            (Some(last_outcome), None)
+            (Some(last_outcome), None, None)
         } else {
-            (None, Some(decode_header(&last_outcome, &functions, exports)?))
+            let header = decode_binding(&last_outcome, &functions, exports, false)?;
+            let rust = if wishes.want_rust {
+                Some(decode_binding(&outcome("Proof::rust_outcome")?, &functions, exports, true)?)
+            } else {
+                None
+            };
+            (None, Some(header), rust)
         };
         let mut stacks = &stacks[..];
         for f in &mut functions { f.answer.read(&mut stacks).ok_or_else(|| io::Error::other("the compiler gave no answer"))? }
 
         // Then have it check that they are, and what follows from that.
-        let proof = proof(questions, &definitions, &functions, &code, &object, header.as_deref(), program.as_deref());
+        let proof = proof(questions, &definitions, &functions, &code, Artifacts { object: &object, header: header.as_deref(), rust: rust.as_deref(), program: program.as_deref() });
         ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
-        Ok(Made { functions, object, header, program, proof: questions.alone(proof), reports })
+        Ok(Made { functions, object, header, rust, program, proof: questions.alone(proof), reports })
     })
 }
 
-/// Decode the bytes returned by `Native::header_outcome`.
-fn decode_header(bytes: &[u8], functions: &[Compiled<'_>], exports: &[Export<'_>]) -> io::Result<Vec<u8>> {
+/// Decode the bytes returned by `Native::header_outcome` or `Native::rust_outcome`.
+fn decode_binding(bytes: &[u8], functions: &[Compiled<'_>], exports: &[Export<'_>], for_rust: bool) -> io::Result<Vec<u8>> {
+    let what = if for_rust { "Rust bindings" } else { "header" };
     let by_name = |name: &str| {
         functions.iter().zip(exports).find(|(f, _)| f.name == name).map_or(&exports[0], |(_, e)| e)
     };
@@ -225,11 +235,11 @@ fn decode_header(bytes: &[u8], functions: &[Compiled<'_>], exports: &[Export<'_>
             .map(|(_, e)| e)
     };
     match bytes {
-        [1, header @ ..] => Ok(header.to_vec()),
+        [1, emitted @ ..] => Ok(emitted.to_vec()),
         [0, 1, rest @ ..] => {
             let bad = String::from_utf8_lossy(rest);
             if let Some(export) = by_ctor(&bad) {
-                Err(refusal(export, &format!("the header needs the name `{bad}` for a constructor of its result, and C names have only letters, digits and `_`")))
+                Err(refusal(export, &format!("the {what} needs the name `{bad}` for a constructor of its result, and C names have only letters, digits and `_`")))
             } else {
                 Err(refusal(by_name(&bad), "C names have only letters, digits and `_`. Rename the function"))
             }
@@ -245,7 +255,10 @@ fn decode_header(bytes: &[u8], functions: &[Compiled<'_>], exports: &[Export<'_>
         [0, 4, rest @ ..] => {
             let bad = String::from_utf8_lossy(rest);
             if let Some(export) = by_ctor(&bad) {
-                Err(refusal(export, &format!("the header would have `{bad}` twice, once for a constructor of its result. Rename one of them")))
+                Err(refusal(export, &format!("the {what} would have `{bad}` twice, once for a constructor of its result. Rename one of them")))
+            } else if for_rust {
+                let export = functions.iter().zip(exports).rfind(|(f, _)| f.name == &*bad || format!("{}_", f.name) == *bad).map_or(&exports[0], |(_, e)| e);
+                Err(io::Error::other((export.refuse)(&format!("two exports both become `{bad}` in Rust, and Rust needs different names"))))
             } else {
                 let export = functions.iter().zip(exports).rfind(|(f, _)| f.name == &*bad).map_or(&exports[0], |(_, e)| e);
                 Err(io::Error::other((export.refuse)(&format!("two exports are called {bad}, and C needs different names"))))
@@ -253,7 +266,7 @@ fn decode_header(bytes: &[u8], functions: &[Compiled<'_>], exports: &[Export<'_>
         }
         [0, 5, rest @ ..] => {
             let name = String::from_utf8_lossy(rest);
-            Err(refusal(by_name(&name), "the header parameters do not match the compiled routine, which is a mistake in Heather"))
+            Err(refusal(by_name(&name), &format!("the {what} parameters do not match the compiled routine, which is a mistake in Heather")))
         }
         [0, 6, rest @ ..] => {
             let name = String::from_utf8_lossy(rest);
@@ -261,7 +274,7 @@ fn decode_header(bytes: &[u8], functions: &[Compiled<'_>], exports: &[Export<'_>
         }
         [0, 7, many, rest @ ..] => {
             let mut rest = rest;
-            let words = number_in(&mut rest).ok_or_else(|| io::Error::other("the compiler gave no answer about the header"))?;
+            let words = number_in(&mut rest).ok_or_else(|| io::Error::other(format!("the compiler gave no answer about the {what}")))?;
             let name = String::from_utf8_lossy(rest);
             let why = if *many != 0 {
                 format!("its result takes {words} words and the number of the constructor, and C can receive two words in all")
@@ -270,46 +283,51 @@ fn decode_header(bytes: &[u8], functions: &[Compiled<'_>], exports: &[Export<'_>
             };
             Err(refusal(by_name(&name), &why))
         }
-        _ => Err(io::Error::other("the compiler gave no answer about the header")),
+        _ => Err(io::Error::other(format!("the compiler gave no answer about the {what}"))),
     }
 }
 
 /// Functions in an object file, which the kernel has checked. `program` calls the first one.
-pub(crate) struct Made<'a> { pub functions: Vec<Compiled<'a>>, pub program: Option<Vec<u8>>, object: Vec<u8>, header: Option<Vec<u8>>, proof: String, reports: Vec<Result<Report, String>> }
+pub(crate) struct Made<'a> { pub functions: Vec<Compiled<'a>>, pub program: Option<Vec<u8>>, object: Vec<u8>, header: Option<Vec<u8>>, rust: Option<Vec<u8>>, proof: String, reports: Vec<Result<Report, String>> }
 
-/// The object file, the header and the proof.
+/// The object file, the header, optional Rust bindings, and the proof.
 pub(in crate::build) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], wishes: Wishes<'_>) -> Result<Output, String> {
     if wishes.report { return build_anew(workspace, exports, wishes, &|choice| wishes.questions(roots, exports, choice)) }
-    let wanted = format!("object {} {:?}", wishes.keep_proof, wishes.without);
+    let wanted = format!("object {} {} {:?}", wishes.keep_proof, wishes.want_rust, wishes.without);
     let mut kept = once(workspace, exports, &wanted, |choice| wishes.questions(roots, exports, choice), |questions| {
         let made = build_anew(workspace, exports, wishes, questions)?;
-        Ok([made.object, made.header.into(), made.proof.into(), made.tested.into(), made.assumed.into()])
+        Ok([made.object, made.header.into(), made.rust.into(), made.proof.into(), made.tested.into(), made.assumed.into()])
     })?.into_iter();
     let object = kept.next().unwrap();
-    let [header, proof, tested, assumed] = [(); 4].map(|()| String::from_utf8(kept.next().unwrap()));
+    let [header, rust, proof, tested, assumed] = [(); 5].map(|()| String::from_utf8(kept.next().unwrap()));
     let odd = |_| "what the cache has of this build isn't text".to_owned();
-    Ok(Output { object, header: header.map_err(odd)?, proof: proof.map_err(odd)?, reports: vec![], tested: tested.map_err(odd)?, assumed: assumed.map_err(odd)? })
+    Ok(Output { object, header: header.map_err(odd)?, rust: rust.map_err(odd)?, proof: proof.map_err(odd)?, reports: vec![], tested: tested.map_err(odd)?, assumed: assumed.map_err(odd)? })
 }
 
 pub(super) fn build_anew(workspace: &Workspace, exports: &[Export<'_>], wishes: Wishes<'_>, questions: &dyn Fn(&Choice) -> Result<Questions, String>) -> Result<Output, String> {
     let made = make_with(workspace, exports, wishes, None, questions)?;
     let header = String::from_utf8(made.header.expect("object build emits header")).map_err(|_| "the header the compiler made isn't text".to_owned())?;
+    let rust = match made.rust {
+        Some(bytes) => String::from_utf8(bytes).map_err(|_| "the Rust bindings the compiler made aren't text".to_owned())?,
+        None => String::new(),
+    };
     let about: Vec<_> = made.functions.iter().map(Compiled::report_notes).collect();
     let [tested, assumed] = [0, 1].map(|i| {
         made.functions.iter().zip(&about).filter(|(_, a)| !a[i].is_empty()).map(|(f, a)| format!("\n  {}: {}", f.name, a[i].join("; "))).collect()
     });
-    Ok(Output { header, tested, assumed, reports: made.reports, object: made.object, proof: made.proof })
+    Ok(Output { header, rust, tested, assumed, reports: made.reports, object: made.object, proof: made.proof })
 }
 
 /// `reports` has what the optimizer says about each function, if someone asked.
-pub(in crate::build) struct Output { pub object: Vec<u8>, pub header: String, pub proof: String, pub reports: Vec<Result<Report, String>>, tested: String, assumed: String }
+pub(in crate::build) struct Output { pub object: Vec<u8>, pub header: String, pub rust: String, pub proof: String, pub reports: Vec<Result<Report, String>>, tested: String, assumed: String }
 
 /// What was made, and what someone who uses it can rely on.
 pub(in crate::build) fn report(made: &Output, count: usize) -> String {
     let these = if count == 1 { "the function in the object file does what the one in Heather says" } else { "the functions in the object file do what the ones in Heather say" };
     let tested = if made.tested.is_empty() { String::new() } else { format!("\nTested at each call, which stops the program if it doesn't hold:{}", made.tested) };
     let assumed = if made.assumed.is_empty() { String::new() } else { format!("\nAssumed about the caller:{}", made.assumed) };
-    format!("{TARGET}\nProved: {these}, for all arguments, and the header matches the C99/System V ABI.\ndocs/trust-base.md lists what is assumed about the C compiler, the linker and the system.{tested}{assumed}")
+    let rust_note = if made.rust.is_empty() { "" } else { ", and the Rust bindings match the Rust #[repr(C)]/System V ABI" };
+    format!("{TARGET}\nProved: {these}, for all arguments, and the header matches the C99/System V ABI{rust_note}.\ndocs/trust-base.md lists what is assumed about the C compiler, the linker and the system.{tested}{assumed}")
 }
 
 impl Answer {
@@ -609,13 +627,19 @@ pub(super) fn links(code: &Code) -> String {
     }).collect()
 }
 
-pub(super) fn proof(questions: &Questions, definitions: &str, functions: &[Compiled<'_>], code: &Code, object: &[u8], header: Option<&[u8]>, program: Option<&[u8]>) -> String {
+/// The emitted artifact byte slices pinned into the proof module.
+pub(super) struct Artifacts<'a> { pub(super) object: &'a [u8], pub(super) header: Option<&'a [u8]>, pub(super) rust: Option<&'a [u8]>, pub(super) program: Option<&'a [u8]> }
+
+pub(super) fn proof(questions: &Questions, definitions: &str, functions: &[Compiled<'_>], code: &Code, artifacts: Artifacts<'_>) -> String {
     let mut out = format!("// `heather build` wrote this together with an object file. It says what that file is, and\n// `heather check` proves it again.\n{}\nnamespace Proof {{\n{}{}\n{definitions}    // The compiler makes this code.\n", questions.head, questions.natives.borrow(), questions.rules);
     let (each, made) = made(code, false);
     out += &each;
-    out += &format!("    // The object file.\n    fn file → List<u8> {{ {} }}\n\n    theorem file_right: Native::file_ok(all, exports, file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem written: Native::FileMade(all, exports, file) {{ Native::file_made(rules, all, exports, file, {made}, file_right) }}\n\n", literal(object));
-    if let Some(header) = header {
+    out += &format!("    // The object file.\n    fn file → List<u8> {{ {} }}\n\n    theorem file_right: Native::file_ok(all, exports, file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem written: Native::FileMade(all, exports, file) {{ Native::file_made(rules, all, exports, file, {made}, file_right) }}\n\n", literal(artifacts.object));
+    if let Some(header) = artifacts.header {
         out += &format!("    // The C99 header, emitted and proved against Heather's C99/SysV ABI model.\n    fn header → List<u8> {{ {} }}\n\n    theorem header_right: Native::Header::is_header(all, header_entries, header) = true {{ chain(Refl(), Refl()) }}\n\n    theorem header_valid: Native::Header::HeaderValid(Native::Header::resolve_entries(all, header_entries)) {{ Native::Header::contents_header_ok_valid(all, header_entries, header, Native::Header::header_is(all, header_entries, header, header_right)) }}\n\n    theorem header_abi_sound: Native::CAbi::HeaderAbiSound(Native::Header::resolve_entries(all, header_entries)) {{ Native::CAbi::header_abi_sound(Native::Header::resolve_entries(all, header_entries), header_valid) }}\n\n", literal(header));
+    }
+    if let Some(rust) = artifacts.rust {
+        out += &format!("    // The Rust Edition 2024 bindings, emitted and proved against Heather's Rust #[repr(C)] / SysV ABI model.\n    fn rust_bindings → List<u8> {{ {} }}\n\n    theorem rust_right: Native::Rust::is_rust(all, header_entries, rust_bindings) = true {{ chain(Refl(), Refl()) }}\n\n    theorem rust_abi_sound: Native::Rust::RustAbiSound(Native::Header::resolve_entries(all, header_entries)) {{ Native::Rust::contents_rust_abi_sound(all, header_entries, rust_bindings, Native::Rust::rust_is(all, header_entries, rust_bindings, rust_right)) }}\n\n", literal(rust));
     }
     out += "    fn program → Native::Program { Native::program_of(Native::routines(all)) }\n";
     out += &links(code);
@@ -632,7 +656,7 @@ pub(super) fn proof(questions: &Questions, definitions: &str, functions: &[Compi
         };
         out += &format!("\n    // Whoever links and loads the file and calls `{name}` gets what `{}` returns.\n{note}    theorem {name}::exported: Elf::Exported(file, tables, b\"{name}\", {name}::native, {facts}, {tested}, {stack}) {{ Elf::{by} }}\n", f.path);
         // Only `heather run` makes a program, and it has one function.
-        if let Some(program) = program {
+        if let Some(program) = artifacts.program {
             out += &format!("\n    // Whoever starts a program that calls `{name}` gets what `{}` returns.\n    theorem started: Elf::Runs(Native::file_code(all, exports), tables, Native::all_relas(all), (Elf::name_of(all, export)).start, facts, _, _, {name}::native, {tested}, {stack}) {{ Elf::file_runs(written, {name}::native, {name}::exported) }}\n", f.path);
             out += &format!("\n    // This is the program for these arguments.\n    fn program_file → List<u8> {{ {} }}\n\n    theorem program_right: Elf::is_program(Elf::program_for(all, export, facts, given), program_file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem program_written: Elf::program_for(all, export, facts, given) = Some(program_file) {{ Elf::program_is(Elf::program_for(all, export, facts, given), program_file, program_right) }}\n", literal(program));
         }

@@ -43,6 +43,7 @@ import self::reloc;
 import self::exported;
 import self::guarded;
 import self::header;
+import self::rust;
 
 namespace Native {
     // ## Why there is no code
@@ -281,6 +282,14 @@ namespace Native {
     // A one and the C99 header bytes, or a zero, error tag, and details if the header refuses the exports.
     fn header_outcome(all: Contents, entries: List<Header::ContentsEntry>) → ℕ {
         answer(match Header::emit_contents_header(all, entries) {
+            Ok(bytes) => [as_byte(1), ..bytes],
+            Err(err) => header_error_bytes(err),
+        })
+    }
+
+    // A one and the Rust Edition 2024 binding bytes, or a zero, error tag, and details if emission refuses the exports.
+    fn rust_outcome(all: Contents, entries: List<Header::ContentsEntry>) → ℕ {
+        answer(match Rust::emit_contents_rust(all, entries) {
             Ok(bytes) => [as_byte(1), ..bytes],
             Err(err) => header_error_bytes(err),
         })

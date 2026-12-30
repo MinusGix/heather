@@ -1,0 +1,1785 @@
+// Formal Rust `#[repr(C)]` FFI ABI model, Edition 2024 `unsafe extern "C"` pretty-printer,
+// lowering from C99 `CExportDecl`, and layout / System V AMD64 / enum / symbol soundness proofs.
+// Pure `std` + `native::c_abi::{types, layout, sysv}` leaf module, 100% `crates/k1`-replayable.
+import std::core;
+import std::core::bool;
+import std::core::logic;
+import std::core::option;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::mem;
+import std::text::decimal;
+import self::types;
+import self::layout;
+import self::sysv;
+
+namespace Native::CAbi::Rust {
+    // ## Rust `#[repr(C)]` FFI AST
+
+    // Fixed-width Rust primitive integer types (`u8`..`u64`, `i8`..`i64`).
+    inductive RustIntTy {
+        u8_,
+        u16_,
+        u32_,
+        u64_,
+        i8_,
+        i16_,
+        i32_,
+        i64_,
+    }
+
+    // Rust FFI type AST covering `#[repr(C)]` structs, unions, enums, pointers, and scalars.
+    inductive RustTy {
+        unit,
+        c_void,
+        bool_,
+        int_(it: RustIntTy),
+        ptr(readonly: Bool, elem: RustTy),
+        byte_array(len: ℕ),
+        struct_ref(name: List<u8>),
+        union_ref(name: List<u8>),
+        enum_ref(name: List<u8>, tag: RustIntTy),
+    }
+
+    // Named public field inside a `#[repr(C)]` struct or union.
+    struct RustField {
+        name: List<u8>,
+        ty: RustTy,
+    }
+
+    // Top-level `#[repr(C)] #[derive(Clone, Copy)] pub struct <name> { ... }`.
+    struct RustStruct {
+        name: List<u8>,
+        fields: List<RustField>,
+    }
+
+    // Top-level `#[repr(C)] #[derive(Clone, Copy)] pub union <name> { ... }`.
+    struct RustUnion {
+        name: List<u8>,
+        fields: List<RustField>,
+    }
+
+    // Discriminant constant `pub const <name>: u64 = <value>;` paired with its C enumerator name.
+    struct RustEnumConst {
+        name: List<u8>,
+        c_name: List<u8>,
+        value: ℕ,
+    }
+
+    // Named parameter of a Rust `unsafe extern "C"` function declaration.
+    struct RustParam {
+        name: List<u8>,
+        ty: RustTy,
+    }
+
+    // Edition 2024 `unsafe extern "C"` function item with optional `#[link_name = "..."]`.
+    struct RustFnDecl {
+        rust_name: List<u8>,
+        link_name: Option<List<u8>>,
+        ret: RustTy,
+        params: List<RustParam>,
+    }
+
+    // Complete Rust FFI declaration group lowered from one `CExportDecl`.
+    struct RustExportDecl {
+        enum_consts: List<RustEnumConst>,
+        union_decl: Option<RustUnion>,
+        struct_decl: Option<RustStruct>,
+        fn_decl: RustFnDecl,
+    }
+
+    // ## Primitive integer helpers
+
+    fn RustIntTy::bits(it: RustIntTy) → ℕ {
+        match it {
+            u8_ => 8,
+            u16_ => 16,
+            u32_ => 32,
+            u64_ => 64,
+            i8_ => 8,
+            i16_ => 16,
+            i32_ => 32,
+            i64_ => 64,
+        }
+    }
+
+    fn RustIntTy::bytes(it: RustIntTy) → ℕ {
+        match it {
+            u8_ => 1,
+            u16_ => 2,
+            u32_ => 4,
+            u64_ => 8,
+            i8_ => 1,
+            i16_ => 2,
+            i32_ => 4,
+            i64_ => 8,
+        }
+    }
+
+    fn RustIntTy::is_signed(it: RustIntTy) → Bool {
+        match it {
+            u8_ => false,
+            u16_ => false,
+            u32_ => false,
+            u64_ => false,
+            i8_ => true,
+            i16_ => true,
+            i32_ => true,
+            i64_ => true,
+        }
+    }
+
+    fn RustTy::is_scalar(t: RustTy) → Bool {
+        match t {
+            bool_ => true,
+            int_(_) => true,
+            ptr(_, _) => true,
+            enum_ref(_, _) => true,
+            unit => false,
+            c_void => false,
+            byte_array(_) => false,
+            struct_ref(_) => false,
+            union_ref(_) => false,
+        }
+    }
+
+    // ## Rust Edition 2024 keywords and identifier escaping
+
+    // Keywords that Rust forbids after `r#` (must use a fallback identifier + `#[link_name]`).
+    fn not_raw_keywords → List<List<u8>> { [b"self", b"Self", b"super", b"crate", b"_"] }
+
+    // Rust strict keywords across Editions 2015, 2018, 2021, and 2024 (including `gen`).
+    fn rust_strict_keywords → List<List<u8>> {
+        [
+            b"as", b"async", b"await", b"break", b"const", b"continue", b"crate", b"dyn",
+            b"else", b"enum", b"extern", b"false", b"fn", b"for", b"gen", b"if",
+            b"impl", b"in", b"let", b"loop", b"match", b"mod", b"move", b"mut",
+            b"pub", b"ref", b"return", b"self", b"Self", b"static", b"struct", b"super",
+            b"trait", b"true", b"type", b"unsafe", b"use", b"where", b"while",
+        ]
+    }
+
+    // Rust reserved keywords (cannot be used as unescaped identifiers).
+    fn rust_reserved_keywords → List<List<u8>> {
+        [
+            b"abstract", b"become", b"box", b"do", b"final", b"macro", b"override", b"priv",
+            b"try", b"typeof", b"unsized", b"virtual", b"yield",
+        ]
+    }
+
+    // Complete Rust strict + reserved keyword table.
+    fn rust_keywords → List<List<u8>> { rust_strict_keywords ++ rust_reserved_keywords }
+
+    fn is_not_raw_keyword(name: List<u8>) → Bool { not_raw_keywords.member(name, bytes_dec_eq) }
+
+    fn is_rust_keyword(name: List<u8>) → Bool { rust_keywords.member(name, bytes_dec_eq) }
+
+    // True iff `name` begins with the raw-identifier prefix `"r#"` (`114, 35`).
+    fn starts_with_raw_prefix(name: List<u8>) → Bool {
+        match name {
+            [r, h, .._] => Nat::eq_bool(r.to_nat(), 114) && Nat::eq_bool(h.to_nat(), 35),
+            _ => false,
+        }
+    }
+
+    // Strip a leading `"r#"` raw-identifier prefix when present (matching rustc's symbol name).
+    fn strip_raw_prefix(name: List<u8>) → List<u8> {
+        match name {
+            [r, h, ..rest] => if Nat::eq_bool(r.to_nat(), 114) && Nat::eq_bool(h.to_nat(), 35) {
+                rest
+            } else {
+                [r, h, ..rest]
+            },
+            other => other,
+        }
+    }
+
+    // Escape an ASCII identifier into a valid Rust Edition 2024 identifier:
+    // - `self`, `Self`, `super`, `crate`, `_` cannot use `r#`, so append `_` (`self_`, ..., `__`);
+    // - other strict/reserved keywords become raw identifiers `r#<name>`;
+    // - non-keywords pass through unchanged.
+    fn escape_rust_ident(name: List<u8>) → List<u8> {
+        if is_not_raw_keyword(name) {
+            name ++ b"_"
+        } else if is_rust_keyword(name) {
+            b"r#" ++ name
+        } else {
+            name
+        }
+    }
+
+    // Actual ELF/object link symbol referenced by a Rust `extern "C"` function declaration:
+    // `#[link_name = "..."]` overrides the Rust identifier; otherwise rustc strips any `r#`.
+    fn link_symbol(fd: RustFnDecl) → List<u8> {
+        match fd.link_name {
+            Some(sym) => sym,
+            None => strip_raw_prefix(fd.rust_name),
+        }
+    }
+
+    // ## Rust `#[repr(C)]` layout model (Rust Reference: Type Layout)
+
+    // Alignment of a non-aggregate / union-member Rust type (`#[repr(C)]`).
+    fn rust_leaf_align(t: RustTy) → ℕ {
+        match t {
+            unit => 1,
+            c_void => 1,
+            bool_ => 1,
+            int_(it) => it.bytes(),
+            ptr(_, _) => 8,
+            byte_array(_) => 1,
+            struct_ref(_) => 1,
+            union_ref(_) => 1,
+            enum_ref(_, tag) => tag.bytes(),
+        }
+    }
+
+    // Byte size of a non-aggregate / union-member Rust type (`#[repr(C)]`).
+    fn rust_leaf_size(t: RustTy) → ℕ {
+        match t {
+            unit => 0,
+            c_void => 0,
+            bool_ => 1,
+            int_(it) => it.bytes(),
+            ptr(_, _) => 8,
+            byte_array(len) => len,
+            struct_ref(_) => 0,
+            union_ref(_) => 0,
+            enum_ref(_, tag) => tag.bytes(),
+        }
+    }
+
+    fn rust_union_max_align(fields: List<RustField>) → ℕ {
+        match fields {
+            [] => 1,
+            [f, ..rest] => Nat::max(rust_leaf_align(f.ty), rust_union_max_align(rest)),
+        }
+    }
+
+    fn rust_union_max_size(fields: List<RustField>) → ℕ {
+        match fields {
+            [] => 0,
+            [f, ..rest] => Nat::max(rust_leaf_size(f.ty), rust_union_max_size(rest)),
+        }
+    }
+
+    fn rust_union_align(u: RustUnion) → ℕ { rust_union_max_align(u.fields) }
+
+    fn rust_union_size(u: RustUnion) → ℕ { align_up(rust_union_max_size(u.fields), rust_union_align(u)) }
+
+    // Alignment of a Rust `#[repr(C)]` type with optional companion union declaration.
+    fn rust_ty_align(ud: Option<RustUnion>, t: RustTy) → ℕ {
+        match t {
+            union_ref(name) => match ud {
+                None => 1,
+                Some(u) => if bytes_eq(u.name, name) { rust_union_align(u) } else { 1 },
+            },
+            other => rust_leaf_align(other),
+        }
+    }
+
+    // Byte size of a Rust `#[repr(C)]` type with optional companion union declaration.
+    fn rust_ty_size(ud: Option<RustUnion>, t: RustTy) → ℕ {
+        match t {
+            union_ref(name) => match ud {
+                None => 0,
+                Some(u) => if bytes_eq(u.name, name) { rust_union_size(u) } else { 0 },
+            },
+            other => rust_leaf_size(other),
+        }
+    }
+
+    // `#[repr(C)]` struct field layout computation (exact ISO C99 §6.7.2.1 / Rust Reference rules).
+    fn rust_struct_layout_step(ud: Option<RustUnion>, fields: List<RustField>, cur, max_align: ℕ) → StructLayout {
+        match fields {
+            [] => StructLayout::mk([], align_up(cur, max_align), max_align),
+            [f, ..rest] => {
+                let fa := rust_ty_align(ud, f.ty);
+                let fs := rust_ty_size(ud, f.ty);
+                let off := align_up(cur, fa);
+                let sub := rust_struct_layout_step(ud, rest, off + fs, Nat::max(max_align, fa));
+                StructLayout::mk([off, ..sub.offsets], sub.size, sub.align)
+            },
+        }
+    }
+
+    fn rust_struct_layout(ud: Option<RustUnion>, fields: List<RustField>) → StructLayout {
+        rust_struct_layout_step(ud, fields, 0, 1)
+    }
+
+    // `(size, align)` of any Rust `#[repr(C)]` type, resolving companion struct and union declarations.
+    fn rust_layout_of(ud: Option<RustUnion>, sd: Option<RustStruct>, t: RustTy) → ℕ × ℕ {
+        match t {
+            struct_ref(name) => match sd {
+                None => (0, 1),
+                Some(s) => if bytes_eq(s.name, name) {
+                    let lay := rust_struct_layout(ud, s.fields);
+                    (lay.size, lay.align)
+                } else {
+                    (0, 1)
+                },
+            },
+            other => (rust_ty_size(ud, other), rust_ty_align(ud, other)),
+        }
+    }
+
+    // ## Rust `extern "C"` System V AMD64 classification and lowering
+
+    fn rust_leaf_class(t: RustTy) → SysVClass {
+        match t {
+            unit => SysVClass::memory,
+            c_void => SysVClass::memory,
+            bool_ => SysVClass::integer,
+            int_(_) => SysVClass::integer,
+            ptr(_, _) => SysVClass::integer,
+            enum_ref(_, _) => SysVClass::integer,
+            byte_array(len) => match len {
+                0 => SysVClass::no_class,
+                _ + 1 => SysVClass::integer,
+            },
+            struct_ref(_) => SysVClass::memory,
+            union_ref(_) => SysVClass::memory,
+        }
+    }
+
+    fn rust_union_class(fields: List<RustField>) → SysVClass {
+        match fields {
+            [] => SysVClass::no_class,
+            [f, ..rest] => merge_class(rust_leaf_class(f.ty), rust_union_class(rest)),
+        }
+    }
+
+    fn rust_field_class(ud: Option<RustUnion>, t: RustTy) → SysVClass {
+        match t {
+            union_ref(name) => match ud {
+                None => SysVClass::memory,
+                Some(u) => if bytes_eq(u.name, name) { rust_union_class(u.fields) } else { SysVClass::memory },
+            },
+            other => rust_leaf_class(other),
+        }
+    }
+
+    fn rust_classify_struct_fields(
+        ud: Option<RustUnion>,
+        fields: List<RustField>,
+        cur: ℕ,
+        eb0, eb1: SysVClass,
+    ) → SysVClass × SysVClass {
+        match fields {
+            [] => (eb0, eb1),
+            [f, ..rest] => {
+                let fa := rust_ty_align(ud, f.ty);
+                let fs := rust_ty_size(ud, f.ty);
+                let off := align_up(cur, fa);
+                let fc := rust_field_class(ud, f.ty);
+                let eb0' := match fs {
+                    0 => match fc {
+                        memory => SysVClass::memory,
+                        _ => eb0,
+                    },
+                    _ + 1 => if off < 8 { merge_class(eb0, fc) } else { eb0 },
+                };
+                let eb1' := match fs {
+                    0 => eb1,
+                    _ + 1 => if 8 < off + fs { merge_class(eb1, fc) } else { eb1 },
+                };
+                rust_classify_struct_fields(ud, rest, off + fs, eb0', eb1')
+            },
+        }
+    }
+
+    fn rust_classify_struct_return(ud: Option<RustUnion>, fields: List<RustField>) → ReturnLowering {
+        let lay := rust_struct_layout(ud, fields);
+        if Nat::le_bool(lay.size, 16) {
+            match rust_classify_struct_fields(ud, fields, 0, SysVClass::no_class, SysVClass::no_class) {
+                (no_class, no_class) => ReturnLowering::regs([]),
+                (integer, no_class) => ReturnLowering::regs([REG_RAX]),
+                (integer, integer) => ReturnLowering::regs([REG_RAX, REG_RDX]),
+                _ => ReturnLowering::hidden_sret,
+            }
+        } else {
+            ReturnLowering::hidden_sret
+        }
+    }
+
+    // System V AMD64 return-value classification for a Rust `extern "C"` declaration.
+    fn rust_classify_return(ret: RustTy, sd: Option<RustStruct>, ud: Option<RustUnion>) → ReturnLowering {
+        match ret {
+            unit => ReturnLowering::regs([]),
+            bool_ => ReturnLowering::regs([REG_RAX]),
+            int_(_) => ReturnLowering::regs([REG_RAX]),
+            ptr(_, _) => ReturnLowering::regs([REG_RAX]),
+            enum_ref(_, _) => ReturnLowering::regs([REG_RAX]),
+            struct_ref(name) => match sd {
+                None => ReturnLowering::hidden_sret,
+                Some(s) => if bytes_eq(s.name, name) {
+                    rust_classify_struct_return(ud, s.fields)
+                } else {
+                    ReturnLowering::hidden_sret
+                },
+            },
+            c_void => ReturnLowering::hidden_sret,
+            byte_array(_) => ReturnLowering::hidden_sret,
+            union_ref(_) => ReturnLowering::hidden_sret,
+        }
+    }
+
+    fn rust_return_of(d: RustExportDecl) → ReturnLowering {
+        rust_classify_return(d.fn_decl.ret, d.struct_decl, d.union_decl)
+    }
+
+    fn rust_lower_params_from(ps: List<RustParam>, idx: ℕ) → List<ℕ> {
+        match ps {
+            [] => [],
+            [_, ..rest] => [sysv_int_arg_place(idx), ..rust_lower_params_from(rest, idx + 1)],
+        }
+    }
+
+    // Lower a list of Rust scalar/pointer parameters to System V AMD64 places.
+    fn rust_params_of(ps: List<RustParam>) → List<ℕ> { rust_lower_params_from(ps, 0) }
+
+    // Checked parameter lowering: returns `Some(places)` iff every parameter is an INTEGER scalar/pointer.
+    fn rust_lower_params_checked_from(ps: List<RustParam>, idx: ℕ) → Option<List<ℕ>> {
+        match ps {
+            [] => Some([]),
+            [p, ..rest] => if p.ty.is_scalar() {
+                rust_lower_params_checked_from(rest, idx + 1).map(λ more => [sysv_int_arg_place(idx), ..more])
+            } else {
+                None
+            },
+        }
+    }
+
+    fn rust_params_checked_of(ps: List<RustParam>) → Option<List<ℕ>> { rust_lower_params_checked_from(ps, 0) }
+
+    // Discriminant lookup for lowered Rust `pub const` tags: returns `(c_name, value)` at index `idx`.
+    fn rust_enum_value(cs: List<RustEnumConst>, idx: ℕ) → Option<List<u8> × ℕ> {
+        cs.get(idx).map(λ c => (c.c_name, c.value))
+    }
+
+    // ## Lowering from C99 `CExportDecl` to `RustExportDecl`
+
+    fn rust_uint(w: CIntWidth) → RustIntTy {
+        match w {
+            w8 => RustIntTy::u8_,
+            w16 => RustIntTy::u16_,
+            w32 => RustIntTy::u32_,
+            w64 => RustIntTy::u64_,
+        }
+    }
+
+    fn rust_scalar_of_c(s: CScalar) → RustTy {
+        match s {
+            bool_ => RustTy::bool_,
+            uint(w) => RustTy::int_(rust_uint(w)),
+            ptr(readonly, elem) => RustTy::ptr(readonly, RustTy::int_(rust_uint(elem))),
+        }
+    }
+
+    fn rust_union_ty_of_c(u: CUnionTy) → RustTy {
+        match u {
+            scalar(s) => rust_scalar_of_c(s),
+            byte_array(len) => RustTy::byte_array(len),
+        }
+    }
+
+    fn lower_union_fields(ms: List<CUnionField>) → List<RustField> {
+        match ms {
+            [] => [],
+            [m, ..rest] =>
+                [RustField::mk(escape_rust_ident(m.name), rust_union_ty_of_c(m.ty)), ..lower_union_fields(rest)],
+        }
+    }
+
+    // Canonical Rust union name hoisted for a C99 anonymous union inside `<fn_name>`'s return struct.
+    fn union_name_for(fn_name: List<u8>) → List<u8> { escape_rust_ident(fn_name ++ b"_value") }
+
+    // Lower a C99 type to a Rust `#[repr(C)]` FFI type (`union_(ms)` becomes `union_ref(uname)`).
+    fn rust_ty_of_c(uname: List<u8>, t: CType) → RustTy {
+        match t {
+            void => RustTy::unit,
+            bool_ => RustTy::bool_,
+            uint(w) => RustTy::int_(rust_uint(w)),
+            ptr(readonly, elem) => RustTy::ptr(readonly, RustTy::int_(rust_uint(elem))),
+            byte_array(len) => RustTy::byte_array(len),
+            struct_ref(name) => RustTy::struct_ref(escape_rust_ident(name)),
+            union_(_) => RustTy::union_ref(uname),
+        }
+    }
+
+    // Locate the first C99 inline anonymous union in a struct's fields (if any).
+    fn find_first_union(fields: List<CField>) → Option<List<CUnionField>> {
+        match fields {
+            [] => None,
+            [f, ..rest] => match f.ty {
+                union_(ms) => Some(ms),
+                _ => find_first_union(rest),
+            },
+        }
+    }
+
+    // Count inline anonymous unions in a C99 struct's fields.
+    fn count_unions(fields: List<CField>) → ℕ {
+        match fields {
+            [] => 0,
+            [f, ..rest] => match f.ty {
+                union_(_) => 1 + count_unions(rest),
+                _ => count_unions(rest),
+            },
+        }
+    }
+
+    fn lower_struct_fields(uname: List<u8>, fields: List<CField>) → List<RustField> {
+        match fields {
+            [] => [],
+            [f, ..rest] => [
+                RustField::mk(escape_rust_ident(f.name), rust_ty_of_c(uname, f.ty)),
+                ..lower_struct_fields(uname, rest)
+            ],
+        }
+    }
+
+    // Lower a C99 struct declaration, hoisting any anonymous payload union to a named
+    // `#[repr(C)] #[derive(Clone, Copy)] pub union <fn_name>_value`.
+    fn lower_struct_decl(fn_name: List<u8>, sd: CStructDecl) → Option<RustUnion> × RustStruct {
+        let uname := union_name_for(fn_name);
+        let ud := find_first_union(sd.fields).map(λ ms => RustUnion::mk(uname, lower_union_fields(ms)));
+        let rs := RustStruct::mk(escape_rust_ident(sd.name), lower_struct_fields(uname, sd.fields));
+        (ud, rs)
+    }
+
+    fn rust_enum_consts_from(names: List<List<u8>>, idx: ℕ) → List<RustEnumConst> {
+        match names {
+            [] => [],
+            [n, ..rest] => [RustEnumConst::mk(escape_rust_ident(n), n, idx), ..rust_enum_consts_from(rest, idx + 1)],
+        }
+    }
+
+    fn rust_enum_consts(ed: CEnumDecl) → List<RustEnumConst> { rust_enum_consts_from(ed.names, 0) }
+
+    fn rust_params_of_c(uname: List<u8>, ps: List<CParam>) → List<RustParam> {
+        match ps {
+            [] => [],
+            [p, ..rest] => [
+                RustParam::mk(escape_rust_ident(p.name), rust_ty_of_c(uname, p.ty)),
+                ..rust_params_of_c(uname, rest)
+            ],
+        }
+    }
+
+    // Lower a C99 function prototype to a Rust Edition 2024 `unsafe extern "C"` item.
+    // Emits `#[link_name = "<c_sym>"]` whenever `<c_sym>` is a Rust keyword, `NOT_RAW` keyword,
+    // or starts with `"r#"`, ensuring the linked symbol is always bit-for-bit `fd.name`.
+    fn rust_fn_of_c(fd: CFnDecl) → RustFnDecl {
+        let uname := union_name_for(fd.name);
+        let needs_link := is_not_raw_keyword(fd.name) || is_rust_keyword(fd.name) || starts_with_raw_prefix(fd.name);
+        RustFnDecl::mk(
+            escape_rust_ident(fd.name),
+            if needs_link { Some(fd.name) } else { None },
+            rust_ty_of_c(uname, fd.ret),
+            rust_params_of_c(uname, fd.params),
+        )
+    }
+
+    // Lower a complete C99 export declaration group to a Rust Edition 2024 FFI declaration group.
+    fn rust_decl_of_c(d: CExportDecl) → RustExportDecl {
+        let econsts := match d.enum_decl {
+            None => [],
+            Some(ed) => rust_enum_consts(ed),
+        };
+        let (ud, sd) := match d.struct_decl {
+            None => (None, None),
+            Some(cs) => {
+                let (u, s) := lower_struct_decl(d.fn_decl.name, cs);
+                (u, Some(s))
+            },
+        };
+        RustExportDecl::mk(econsts, ud, sd, rust_fn_of_c(d.fn_decl))
+    }
+
+    // ## Exact Rust Edition 2024 pretty-printer
+
+    fn print_rust_int(it: RustIntTy) → List<u8> {
+        match it {
+            u8_ => b"u8",
+            u16_ => b"u16",
+            u32_ => b"u32",
+            u64_ => b"u64",
+            i8_ => b"i8",
+            i16_ => b"i16",
+            i32_ => b"i32",
+            i64_ => b"i64",
+        }
+    }
+
+    fn print_rust_ty(t: RustTy) → List<u8> {
+        match t {
+            unit => b"()",
+            c_void => b"core::ffi::c_void",
+            bool_ => b"bool",
+            int_(it) => print_rust_int(it),
+            ptr(readonly, elem) => (if readonly { b"*const " } else { b"*mut " }) ++ print_rust_ty(elem),
+            byte_array(len) => b"[u8; " ++ len.decimal() ++ b"]",
+            struct_ref(name) => name,
+            union_ref(name) => name,
+            enum_ref(name, _) => name,
+        }
+    }
+
+    fn print_enum_const(c: RustEnumConst) → List<u8> {
+        b"pub const " ++ c.name ++ b": u64 = " ++ c.value.decimal() ++ b";\n"
+    }
+
+    fn print_enum_consts(cs: List<RustEnumConst>) → List<u8> {
+        match cs {
+            [] => b"",
+            [c, ..rest] => print_enum_const(c) ++ print_enum_consts(rest),
+        }
+    }
+
+    fn print_rust_field(f: RustField) → List<u8> { b"    pub " ++ f.name ++ b": " ++ print_rust_ty(f.ty) ++ b",\n" }
+
+    fn print_rust_fields(fs: List<RustField>) → List<u8> {
+        match fs {
+            [] => b"",
+            [f, ..rest] => print_rust_field(f) ++ print_rust_fields(rest),
+        }
+    }
+
+    fn print_union_decl(u: RustUnion) → List<u8> {
+        b"#[repr(C)]\n#[derive(Clone, Copy)]\npub union " ++ u.name ++ b" {\n" ++ print_rust_fields(u.fields) ++ b"}\n"
+    }
+
+    fn print_struct_decl(s: RustStruct) → List<u8> {
+        b"#[repr(C)]\n#[derive(Clone, Copy)]\npub struct " ++ s.name ++ b" {\n" ++ print_rust_fields(s.fields) ++ b"}\n"
+    }
+
+    fn print_rust_param(p: RustParam) → List<u8> { p.name ++ b": " ++ print_rust_ty(p.ty) }
+
+    fn print_rust_params(ps: List<RustParam>) → List<u8> { join_bytes(ps.map(print_rust_param), b", ") }
+
+    fn print_rust_ret(ret: RustTy) → List<u8> {
+        match ret {
+            unit => b"",
+            other => b" -> " ++ print_rust_ty(other),
+        }
+    }
+
+    fn print_fn_item(fd: RustFnDecl) → List<u8> {
+        let attr := match fd.link_name {
+            None => b"",
+            Some(sym) => b"    #[link_name = \"" ++ sym ++ b"\"]\n",
+        };
+        attr ++ b"    pub fn " ++ fd.rust_name ++ b"(" ++ print_rust_params(fd.params) ++ b")" ++ print_rust_ret(fd.ret) ++ b";\n"
+    }
+
+    fn print_extern_block(fns: List<RustFnDecl>) → List<u8> {
+        match fns {
+            [] => b"",
+            [_, .._] => b"unsafe extern \"C\" {\n" ++ join_bytes(fns.map(print_fn_item), b"") ++ b"}\n",
+        }
+    }
+
+    fn print_rust_types_of(d: RustExportDecl) → List<u8> {
+        let e_bytes := print_enum_consts(d.enum_consts);
+        let u_bytes := match d.union_decl {
+            None => b"",
+            Some(u) => print_union_decl(u),
+        };
+        let s_bytes := match d.struct_decl {
+            None => b"",
+            Some(s) => print_struct_decl(s),
+        };
+        e_bytes ++ u_bytes ++ s_bytes
+    }
+
+    fn print_rust_export_decl(d: RustExportDecl) → List<u8> {
+        print_rust_types_of(d) ++ print_extern_block([d.fn_decl])
+    }
+
+    // Print a complete `#![allow(non_camel_case_types, non_upper_case_globals)]` Rust FFI module.
+    fn print_rust_module(ds: List<RustExportDecl>) → List<u8> {
+        let header := b"#![allow(non_camel_case_types, non_upper_case_globals, dead_code)]\n\n";
+        let types := join_bytes(ds.map(print_rust_types_of), b"");
+        let ext := print_extern_block(ds.map(λ d => d.fn_decl));
+        header ++ types ++ ext
+    }
+
+    // ## Keyword, escaping, and link-symbol soundness proofs
+
+    theorem escape_not_raw_ident(
+        name: List<u8>,
+        h: is_not_raw_keyword(name) = true,
+    ): escape_rust_ident(name) = name ++ b"_" {
+        rw(escape_rust_ident, h);
+        Refl()
+    }
+
+    theorem escape_raw_keyword_ident(
+        name: List<u8>,
+        hnr: is_not_raw_keyword(name) = false, hkw: is_rust_keyword(name) = true,
+    ): escape_rust_ident(name) = b"r#" ++ name {
+        rw(escape_rust_ident, hnr, hkw);
+        Refl()
+    }
+
+    theorem escape_plain_ident(
+        name: List<u8>,
+        hnr: is_not_raw_keyword(name) = false, hkw: is_rust_keyword(name) = false,
+    ): escape_rust_ident(name) = name {
+        rw(escape_rust_ident, hnr, hkw);
+        Refl()
+    }
+
+    theorem strip_raw_prefix_of_false(
+        name: List<u8>,
+        h: starts_with_raw_prefix(name) = false,
+    ): strip_raw_prefix(name) = name {
+        match name generalizing (h) {
+            [] => Refl(),
+            [_] => Refl(),
+            [r, h2, ..rest] => {
+                rw(starts_with_raw_prefix) in h;
+                rw(strip_raw_prefix, h);
+                Refl()
+            },
+        }
+    }
+
+    theorem strip_raw_prefix_cons(
+        r, h: u8,
+        hr: r.to_nat() = 114, hh: h.to_nat() = 35,
+        rest: List<u8>,
+    ): strip_raw_prefix([r, h, ..rest]) = rest {
+        rw(strip_raw_prefix, hr, hh);
+        Refl()
+    }
+
+    theorem strip_raw_prefix_raw(name: List<u8>): strip_raw_prefix(b"r#" ++ name) = name {
+        have hr: (114: u8).to_nat() = 114 := BitVec::to_nat_of_nat(8, 114, by omega);
+        have hh: (35: u8).to_nat() = 35 := BitVec::to_nat_of_nat(8, 35, by omega);
+        strip_raw_prefix_cons(114, 35, hr, hh, name)
+    }
+
+    // Every Rust `extern "C"` function lowered from C links to the exact C symbol name `fd.name`.
+    theorem rust_link_symbol_eq_c(fd: CFnDecl): link_symbol(rust_fn_of_c(fd)) = fd.name {
+        match hnr: is_not_raw_keyword(fd.name) {
+            true => { rw(rust_fn_of_c, hnr, link_symbol); Refl() },
+            false => match hkw: is_rust_keyword(fd.name) {
+                true => { rw(rust_fn_of_c, hnr, hkw, link_symbol); Refl() },
+                false => match hrp: starts_with_raw_prefix(fd.name) {
+                    true => { rw(rust_fn_of_c, hnr, hkw, hrp, link_symbol); Refl() },
+                    false => {
+                        have esc := escape_plain_ident(fd.name, hnr, hkw);
+                        rw(rust_fn_of_c, hnr, hkw, hrp, esc, link_symbol);
+                        strip_raw_prefix_of_false(fd.name, hrp)
+                    },
+                },
+            },
+        }
+    }
+
+    // Any C symbol that is a Rust strict/reserved keyword or `NOT_RAW` keyword receives explicit `#[link_name]`.
+    theorem rust_fn_of_c_links_keyword(
+        fd: CFnDecl,
+        h: is_rust_keyword(fd.name) = true ∨ is_not_raw_keyword(fd.name) = true,
+    ): rust_fn_of_c(fd).link_name = Some(fd.name) {
+        match h {
+            Inl(hkw) => match hnr: is_not_raw_keyword(fd.name) {
+                true => { rw(rust_fn_of_c, hnr); Refl() },
+                false => { rw(rust_fn_of_c, hnr, hkw); Refl() },
+            },
+            Inr(hnr) => { rw(rust_fn_of_c, hnr); Refl() },
+        }
+    }
+
+    // ## Core soundness theorem 1: `rust_layout_eq_c` (size, alignment, union & struct field offsets)
+
+    theorem rust_uint_bytes(w: CIntWidth): rust_uint(w).bytes() = w.bytes() {
+        match w {
+            w8 => Refl(),
+            w16 => Refl(),
+            w32 => Refl(),
+            w64 => Refl(),
+        }
+    }
+
+    theorem rust_scalar_size_eq_c(s: CScalar): rust_leaf_size(rust_scalar_of_c(s)) = scalar_size(s) {
+        match s {
+            bool_ => Refl(),
+            uint(w) => rust_uint_bytes(w),
+            ptr(_, _) => Refl(),
+        }
+    }
+
+    theorem rust_scalar_align_eq_c(s: CScalar): rust_leaf_align(rust_scalar_of_c(s)) = scalar_align(s) {
+        match s {
+            bool_ => Refl(),
+            uint(w) => rust_uint_bytes(w),
+            ptr(_, _) => Refl(),
+        }
+    }
+
+    theorem rust_union_ty_size_eq_c(u: CUnionTy): rust_leaf_size(rust_union_ty_of_c(u)) = union_ty_size(u) {
+        match u {
+            scalar(s) => rust_scalar_size_eq_c(s),
+            byte_array(_) => Refl(),
+        }
+    }
+
+    theorem rust_union_ty_align_eq_c(u: CUnionTy): rust_leaf_align(rust_union_ty_of_c(u)) = union_ty_align(u) {
+        match u {
+            scalar(s) => rust_scalar_align_eq_c(s),
+            byte_array(_) => Refl(),
+        }
+    }
+
+    theorem rust_union_max_align_eq_c(ms: List<CUnionField>):
+        rust_union_max_align(lower_union_fields(ms)) = union_max_align(ms)
+    {
+        match ms {
+            [] => Refl(),
+            [m, ..rest] with (ih) =>
+                cong_args(Nat::max, rust_union_ty_align_eq_c(m.ty), ih),
+        }
+    }
+
+    theorem rust_union_max_size_eq_c(ms: List<CUnionField>):
+        rust_union_max_size(lower_union_fields(ms)) = union_max_size(ms)
+    {
+        match ms {
+            [] => Refl(),
+            [m, ..rest] with (ih) =>
+                cong_args(Nat::max, rust_union_ty_size_eq_c(m.ty), ih),
+        }
+    }
+
+    // Hoisted `#[repr(C)] pub union` has identical alignment and byte size to the C99 anonymous union.
+    theorem rust_union_layout_eq_c(uname: List<u8>, ms: List<CUnionField>):
+        let u := RustUnion::mk(uname, lower_union_fields(ms));
+        rust_union_size(u) = ctype_size(CType::union_(ms)) ∧ rust_union_align(u) = ctype_align(CType::union_(ms))
+    {
+        have eq_a := rust_union_max_align_eq_c(ms);
+        have eq_s := rust_union_max_size_eq_c(ms);
+        ⟨cong_args(align_up, eq_s, eq_a), eq_a⟩
+    }
+
+    // Any non-union C99 type preserves exact `size` and `align` under `rust_ty_of_c`.
+    theorem rust_non_union_ty_layout_eq_c(
+        ud: Option<RustUnion>, uname: List<u8>, t: CType,
+        not_u: match t {
+            union_(_) => Empty,
+            _ => Unit,
+        },
+    ):
+        rust_ty_size(ud, rust_ty_of_c(uname, t)) = ctype_size(t)
+            ∧ rust_ty_align(ud, rust_ty_of_c(uname, t)) = ctype_align(t)
+    {
+        match t generalizing (not_u) {
+            void => ⟨Refl(), Refl()⟩,
+            bool_ => ⟨Refl(), Refl()⟩,
+            uint(w) => ⟨rust_uint_bytes(w), rust_uint_bytes(w)⟩,
+            ptr(_, _) => ⟨Refl(), Refl()⟩,
+            byte_array(_) => ⟨Refl(), Refl()⟩,
+            struct_ref(_) => ⟨Refl(), Refl()⟩,
+            union_(_) => false_elim(not_u),
+        }
+    }
+
+    // Any C99 type (including `CType::union_(ms)` when companion `ud` matches `ms`) preserves `size` and `align`.
+    theorem rust_ty_layout_eq_c(
+        ud: Option<RustUnion>, uname: List<u8>, t: CType,
+        h_u: match t {
+            union_(ms) => ud = Some(RustUnion::mk(uname, lower_union_fields(ms))),
+            _ => Unit,
+        },
+    ):
+        rust_ty_size(ud, rust_ty_of_c(uname, t)) = ctype_size(t)
+            ∧ rust_ty_align(ud, rust_ty_of_c(uname, t)) = ctype_align(t)
+    {
+        match t generalizing (h_u) {
+            void => ⟨Refl(), Refl()⟩,
+            bool_ => ⟨Refl(), Refl()⟩,
+            uint(w) => ⟨rust_uint_bytes(w), rust_uint_bytes(w)⟩,
+            ptr(_, _) => ⟨Refl(), Refl()⟩,
+            byte_array(_) => ⟨Refl(), Refl()⟩,
+            struct_ref(_) => ⟨Refl(), Refl()⟩,
+            union_(ms) => {
+                have ul := rust_union_layout_eq_c(uname, ms);
+                rw(h_u, rust_ty_of_c, rust_ty_size, rust_ty_align, bytes_eq_refl);
+                ul
+            },
+        }
+    }
+
+    theorem count_unions_zero_implies(fields: List<CField>, h: count_unions(fields) = 0):
+        ∀ f ∈ fields, match f.ty {
+            union_(_) => Empty,
+            _ => Unit,
+        }
+    {
+        match fields generalizing (h) {
+            [] => List::each_nil,
+            [f, ..rest] with (ih) => match ft: f.ty {
+                union_(ms) => { rw(count_unions, ft) in h; false_elim(succ_ne_zero(count_unions(rest), h)) },
+                void => List::each_cons.mpr(⟨Triv, ih(h)⟩),
+                bool_ => List::each_cons.mpr(⟨Triv, ih(h)⟩),
+                uint(_) => List::each_cons.mpr(⟨Triv, ih(h)⟩),
+                ptr(_, _) => List::each_cons.mpr(⟨Triv, ih(h)⟩),
+                byte_array(_) => List::each_cons.mpr(⟨Triv, ih(h)⟩),
+                struct_ref(_) => List::each_cons.mpr(⟨Triv, ih(h)⟩),
+            },
+        }
+    }
+
+    theorem rust_struct_layout_step_no_union(
+        ud: Option<RustUnion>, uname: List<u8>, fields: List<CField>, cur, max_align: ℕ,
+        h0: count_unions(fields) = 0,
+    ):
+        rust_struct_layout_step(ud, lower_struct_fields(uname, fields), cur, max_align) = struct_layout_step(fields, cur, max_align)
+    {
+        match fields generalizing (cur, max_align, h0) {
+            [] => Refl(),
+            [f, ..rest] with (ih) => {
+                have all_nu := count_unions_zero_implies([f, ..rest], h0);
+                have both := List::each_cons.mp(all_nu);
+                have tl := rust_non_union_ty_layout_eq_c(ud, uname, f.ty, both.left);
+                have hrest: count_unions(rest) = 0 := match ft: f.ty {
+                    union_(_) => false_elim(both.left),
+                    void => h0,
+                    bool_ => h0,
+                    uint(_) => h0,
+                    ptr(_, _) => h0,
+                    byte_array(_) => h0,
+                    struct_ref(_) => h0,
+                };
+                let fa := ctype_align(f.ty);
+                let fs := ctype_size(f.ty);
+                let off := align_up(cur, fa);
+                have sub_eq := ih(off + fs, Nat::max(max_align, fa), hrest);
+                rw(lower_struct_fields, rust_struct_layout_step, tl.left, tl.right, sub_eq);
+                Refl()
+            },
+        }
+    }
+
+    // Core struct layout agreement: lowering any C99 struct with at most one anonymous union
+    // produces the EXACT same field offsets, total byte size, and alignment under Rust `#[repr(C)]`.
+    theorem rust_struct_layout_step_eq_c(
+        uname: List<u8>, fields: List<CField>, cur, max_align: ℕ,
+        h1: count_unions(fields) <= 1,
+    ):
+        let ud := find_first_union(fields).map(λ ms => RustUnion::mk(uname, lower_union_fields(ms)));
+        rust_struct_layout_step(ud, lower_struct_fields(uname, fields), cur, max_align)
+        = struct_layout_step(fields, cur, max_align)
+    {
+        match fields generalizing (cur, max_align, h1) {
+            [] => Refl(),
+            [f, ..rest] with (ih) => match f {
+                CField::mk(fnm, fty) => match fty {
+                    union_(ms) => {
+                        have h0: count_unions(rest) = 0 := by omega;
+                        let ud := Some(RustUnion::mk(uname, lower_union_fields(ms)));
+                        have tl := rust_ty_layout_eq_c(ud, uname, CType::union_(ms), Refl());
+                        let fa := ctype_align(CType::union_(ms));
+                        let fs := ctype_size(CType::union_(ms));
+                        let off := align_up(cur, fa);
+                        have sub_eq :=
+                            rust_struct_layout_step_no_union(ud, uname, rest, off + fs, Nat::max(max_align, fa), h0);
+                        rw(lower_struct_fields, rust_struct_layout_step, tl.left, tl.right, sub_eq);
+                        Refl()
+                    },
+                    void => {
+                        have sub_eq := ih(align_up(cur, 1) + 0, Nat::max(max_align, 1), h1);
+                        rw(lower_struct_fields, rust_struct_layout_step, sub_eq);
+                        Refl()
+                    },
+                    bool_ => {
+                        have sub_eq := ih(align_up(cur, 1) + 1, Nat::max(max_align, 1), h1);
+                        rw(lower_struct_fields, rust_struct_layout_step, sub_eq);
+                        Refl()
+                    },
+                    uint(w) => {
+                        let ud := find_first_union(rest).map(λ ms => RustUnion::mk(uname, lower_union_fields(ms)));
+                        have tl := rust_non_union_ty_layout_eq_c(ud, uname, CType::uint(w), Triv);
+                        have sub_eq := ih(align_up(cur, w.bytes()) + w.bytes(), Nat::max(max_align, w.bytes()), h1);
+                        rw(lower_struct_fields, rust_struct_layout_step, tl.left, tl.right, sub_eq);
+                        Refl()
+                    },
+                    ptr(ro, w) => {
+                        have sub_eq := ih(align_up(cur, 8) + 8, Nat::max(max_align, 8), h1);
+                        rw(lower_struct_fields, rust_struct_layout_step, sub_eq);
+                        Refl()
+                    },
+                    byte_array(len) => {
+                        have sub_eq := ih(align_up(cur, 1) + len, Nat::max(max_align, 1), h1);
+                        rw(lower_struct_fields, rust_struct_layout_step, sub_eq);
+                        Refl()
+                    },
+                    struct_ref(nm) => {
+                        have sub_eq := ih(align_up(cur, 1) + 0, Nat::max(max_align, 1), h1);
+                        rw(lower_struct_fields, rust_struct_layout_step, sub_eq);
+                        Refl()
+                    },
+                },
+            },
+        }
+    }
+
+    // Main struct layout preservation theorem: `rust_struct_layout` equals `struct_layout`
+    // (identical field offsets, total size, and alignment).
+    theorem rust_layout_eq_c(fn_name: List<u8>, sd: CStructDecl, h1: count_unions(sd.fields) <= 1):
+        let p := lower_struct_decl(fn_name, sd);
+        rust_struct_layout(p.fst, p.snd.fields) = struct_layout(sd.fields)
+    {
+        rust_struct_layout_step_eq_c(union_name_for(fn_name), sd.fields, 0, 1, h1)
+    }
+
+    // ## Core soundness theorem 2: `rust_sysv_eq_c` (System V AMD64 params & return registers)
+
+    theorem rust_ty_is_scalar_iff_c(uname: List<u8>, t: CType): rust_ty_of_c(uname, t).is_scalar() = t.is_scalar() {
+        match t {
+            void => Refl(),
+            bool_ => Refl(),
+            uint(_) => Refl(),
+            ptr(_, _) => Refl(),
+            byte_array(_) => Refl(),
+            struct_ref(_) => Refl(),
+            union_(_) => Refl(),
+        }
+    }
+
+    theorem rust_params_len_eq_c(uname: List<u8>, ps: List<CParam>): rust_params_of_c(uname, ps).len() = ps.len() {
+        match ps {
+            [] => Refl(),
+            [_, ..rest] with (ih) => next_eq(ih),
+        }
+    }
+
+    theorem rust_lower_params_from_eq_c(uname: List<u8>, ps: List<CParam>, idx: ℕ):
+        rust_lower_params_from(rust_params_of_c(uname, ps), idx) = lower_params_from(ps, idx)
+    {
+        match ps generalizing (idx) {
+            [] => Refl(),
+            [_, ..rest] with (ih) => cong_cons(Refl(), ih(idx + 1)),
+        }
+    }
+
+    theorem rust_params_eq_c(uname: List<u8>, ps: List<CParam>):
+        rust_params_of(rust_params_of_c(uname, ps)) = lower_params(ps)
+    {
+        rust_lower_params_from_eq_c(uname, ps, 0)
+    }
+
+    theorem rust_lower_params_checked_from_eq_c(uname: List<u8>, ps: List<CParam>, idx: ℕ):
+        rust_lower_params_checked_from(rust_params_of_c(uname, ps), idx) = lower_params_checked_from(ps, idx)
+    {
+        match ps generalizing (idx) {
+            [] => Refl(),
+            [p, ..rest] with (ih) => {
+                have sc := rust_ty_is_scalar_iff_c(uname, p.ty);
+                have sub := ih(idx + 1);
+                rw(rust_params_of_c, rust_lower_params_checked_from, lower_params_checked_from, sc, sub);
+                Refl()
+            },
+        }
+    }
+
+    theorem rust_params_checked_eq_c(uname: List<u8>, ps: List<CParam>):
+        rust_params_checked_of(rust_params_of_c(uname, ps)) = lower_params_checked(ps)
+    {
+        rust_lower_params_checked_from_eq_c(uname, ps, 0)
+    }
+
+    theorem rust_union_ty_class_eq_c(u: CUnionTy): rust_leaf_class(rust_union_ty_of_c(u)) = union_ty_class(u) {
+        match u {
+            scalar(s) => match s {
+                bool_ => Refl(),
+                uint(_) => Refl(),
+                ptr(_, _) => Refl(),
+            },
+            byte_array(len) => match len {
+                0 => Refl(),
+                _ + 1 => Refl(),
+            },
+        }
+    }
+
+    theorem rust_union_class_eq_c(ms: List<CUnionField>):
+        rust_union_class(lower_union_fields(ms)) = union_members_class(ms)
+    {
+        match ms {
+            [] => Refl(),
+            [m, ..rest] with (ih) =>
+                cong_args(merge_class, rust_union_ty_class_eq_c(m.ty), ih),
+        }
+    }
+
+    theorem rust_non_union_field_class_eq_c(
+        ud: Option<RustUnion>, uname: List<u8>, t: CType,
+        not_u: match t {
+            union_(_) => Empty,
+            _ => Unit,
+        },
+    ): rust_field_class(ud, rust_ty_of_c(uname, t)) = field_class(t) {
+        match t generalizing (not_u) {
+            void => Refl(),
+            bool_ => Refl(),
+            uint(_) => Refl(),
+            ptr(_, _) => Refl(),
+            byte_array(len) => match len {
+                0 => Refl(),
+                _ + 1 => Refl(),
+            },
+            struct_ref(_) => Refl(),
+            union_(_) => false_elim(not_u),
+        }
+    }
+
+    theorem rust_classify_struct_fields_no_union(
+        ud: Option<RustUnion>, uname: List<u8>, fields: List<CField>, cur: ℕ, eb0, eb1: SysVClass,
+        h0: count_unions(fields) = 0,
+    ):
+        rust_classify_struct_fields(ud, lower_struct_fields(uname, fields), cur, eb0, eb1)
+        = classify_struct_fields(fields, cur, eb0, eb1)
+    {
+        match fields generalizing (cur, eb0, eb1, h0) {
+            [] => Refl(),
+            [f, ..rest] with (ih) => {
+                have all_nu := count_unions_zero_implies([f, ..rest], h0);
+                have both := List::each_cons.mp(all_nu);
+                have tl := rust_non_union_ty_layout_eq_c(ud, uname, f.ty, both.left);
+                have fc := rust_non_union_field_class_eq_c(ud, uname, f.ty, both.left);
+                have hrest: count_unions(rest) = 0 := match ft: f.ty {
+                    union_(_) => false_elim(both.left),
+                    void => h0,
+                    bool_ => h0,
+                    uint(_) => h0,
+                    ptr(_, _) => h0,
+                    byte_array(_) => h0,
+                    struct_ref(_) => h0,
+                };
+                let fa := ctype_align(f.ty);
+                let fs := ctype_size(f.ty);
+                let off := align_up(cur, fa);
+                let cl := field_class(f.ty);
+                let eb0' := match fs {
+                    0 => match cl {
+                        memory => SysVClass::memory,
+                        _ => eb0,
+                    },
+                    _ + 1 => if off < 8 { merge_class(eb0, cl) } else { eb0 },
+                };
+                let eb1' := match fs {
+                    0 => eb1,
+                    _ + 1 => if 8 < off + fs { merge_class(eb1, cl) } else { eb1 },
+                };
+                have sub := ih(off + fs, eb0', eb1', hrest);
+                rw(lower_struct_fields, rust_classify_struct_fields, tl.left, tl.right, fc, sub);
+                Refl()
+            },
+        }
+    }
+
+    theorem rust_classify_struct_fields_eq_c(
+        uname: List<u8>, fields: List<CField>, cur: ℕ, eb0, eb1: SysVClass,
+        h1: count_unions(fields) <= 1,
+    ):
+        let ud := find_first_union(fields).map(λ ms => RustUnion::mk(uname, lower_union_fields(ms)));
+        rust_classify_struct_fields(ud, lower_struct_fields(uname, fields), cur, eb0, eb1)
+        = classify_struct_fields(fields, cur, eb0, eb1)
+    {
+        match fields generalizing (cur, eb0, eb1, h1) {
+            [] => Refl(),
+            [f, ..rest] with (ih) => match f {
+                CField::mk(fnm, fty) => match fty {
+                    union_(ms) => {
+                        have h0: count_unions(rest) = 0 := by omega;
+                        let ud := Some(RustUnion::mk(uname, lower_union_fields(ms)));
+                        have tl := rust_ty_layout_eq_c(ud, uname, CType::union_(ms), Refl());
+                        have fc: rust_field_class(ud, rust_ty_of_c(uname, CType::union_(ms))) = field_class(CType::union_(ms)) := {
+                            rw(rust_ty_of_c, rust_field_class, bytes_eq_refl);
+                            rust_union_class_eq_c(ms)
+                        };
+                        let fa := ctype_align(CType::union_(ms));
+                        let fs := ctype_size(CType::union_(ms));
+                        let off := align_up(cur, fa);
+                        let cl := field_class(CType::union_(ms));
+                        let eb0' := match fs {
+                            0 => match cl {
+                                memory => SysVClass::memory,
+                                _ => eb0,
+                            },
+                            _ + 1 => if off < 8 { merge_class(eb0, cl) } else { eb0 },
+                        };
+                        let eb1' := match fs {
+                            0 => eb1,
+                            _ + 1 => if 8 < off + fs { merge_class(eb1, cl) } else { eb1 },
+                        };
+                        have sub := rust_classify_struct_fields_no_union(ud, uname, rest, off + fs, eb0', eb1', h0);
+                        rw(lower_struct_fields, rust_classify_struct_fields, tl.left, tl.right, fc, sub);
+                        Refl()
+                    },
+                    void => {
+                        have sub := ih(align_up(cur, 1) + 0, SysVClass::memory, eb1, h1);
+                        rw(lower_struct_fields, rust_classify_struct_fields, sub);
+                        Refl()
+                    },
+                    bool_ => {
+                        let off := align_up(cur, 1);
+                        let eb0' := if off < 8 { merge_class(eb0, SysVClass::integer) } else { eb0 };
+                        let eb1' := if 8 < off + 1 { merge_class(eb1, SysVClass::integer) } else { eb1 };
+                        have sub := ih(off + 1, eb0', eb1', h1);
+                        rw(lower_struct_fields, rust_classify_struct_fields, sub);
+                        Refl()
+                    },
+                    uint(w) => {
+                        let ud := find_first_union(rest).map(λ ms => RustUnion::mk(uname, lower_union_fields(ms)));
+                        have tl := rust_non_union_ty_layout_eq_c(ud, uname, CType::uint(w), Triv);
+                        let off := align_up(cur, w.bytes());
+                        let eb0' := match w.bytes() {
+                            0 => eb0,
+                            _ + 1 => if off < 8 { merge_class(eb0, SysVClass::integer) } else { eb0 },
+                        };
+                        let eb1' := match w.bytes() {
+                            0 => eb1,
+                            _ + 1 => if 8 < off + w.bytes() { merge_class(eb1, SysVClass::integer) } else { eb1 },
+                        };
+                        have sub := ih(off + w.bytes(), eb0', eb1', h1);
+                        rw(lower_struct_fields, rust_classify_struct_fields, tl.left, tl.right, sub);
+                        Refl()
+                    },
+                    ptr(ro, w) => {
+                        let off := align_up(cur, 8);
+                        let eb0' := if off < 8 { merge_class(eb0, SysVClass::integer) } else { eb0 };
+                        let eb1' := if 8 < off + 8 { merge_class(eb1, SysVClass::integer) } else { eb1 };
+                        have sub := ih(off + 8, eb0', eb1', h1);
+                        rw(lower_struct_fields, rust_classify_struct_fields, sub);
+                        Refl()
+                    },
+                    byte_array(len) => {
+                        let off := align_up(cur, 1);
+                        let cl := field_class(CType::byte_array(len));
+                        let eb0' := match len {
+                            0 => match cl {
+                                memory => SysVClass::memory,
+                                _ => eb0,
+                            },
+                            _ + 1 => if off < 8 { merge_class(eb0, cl) } else { eb0 },
+                        };
+                        let eb1' := match len {
+                            0 => eb1,
+                            _ + 1 => if 8 < off + len { merge_class(eb1, cl) } else { eb1 },
+                        };
+                        let ud := find_first_union(rest).map(λ ms => RustUnion::mk(uname, lower_union_fields(ms)));
+                        have fc := rust_non_union_field_class_eq_c(ud, uname, CType::byte_array(len), Triv);
+                        have sub := ih(off + len, eb0', eb1', h1);
+                        rw(lower_struct_fields, rust_classify_struct_fields, fc, sub);
+                        Refl()
+                    },
+                    struct_ref(nm) => {
+                        have sub := ih(align_up(cur, 1) + 0, SysVClass::memory, eb1, h1);
+                        rw(lower_struct_fields, rust_classify_struct_fields, sub);
+                        Refl()
+                    },
+                },
+            },
+        }
+    }
+
+    theorem rust_classify_struct_return_eq_c(fn_name: List<u8>, sd: CStructDecl, h1: count_unions(sd.fields) <= 1):
+        let p := lower_struct_decl(fn_name, sd);
+        rust_classify_struct_return(p.fst, p.snd.fields) = classify_struct_return(sd.fields)
+    {
+        have lay := rust_layout_eq_c(fn_name, sd, h1);
+        have cls :=
+            rust_classify_struct_fields_eq_c(union_name_for(fn_name), sd.fields, 0, SysVClass::no_class, SysVClass::no_class, h1);
+        rw(lower_struct_decl, rust_classify_struct_return, classify_struct_return, lay, cls);
+        Refl()
+    }
+
+    // Minimal well-formedness condition on a `CExportDecl` for Rust lowering:
+    // 1. If the function returns `struct <name>` and declares `struct <sd.name>`, they match.
+    // 2. Any declared result struct contains at most one inline anonymous union.
+    struct CExportWellFormed(d: CExportDecl) {
+        struct_name_matches: match (d.fn_decl.ret, d.struct_decl) {
+            (struct_ref(name), Some(sd)) => sd.name = name,
+            _ => Unit,
+        },
+        at_most_one_union: match d.struct_decl {
+            None => Unit,
+            Some(sd) => count_unions(sd.fields) <= 1,
+        },
+    }
+
+    // Main System V AMD64 ABI agreement theorem: `rust_decl_of_c` preserves return classification,
+    // parameter places, and checked parameter places identically.
+    theorem rust_sysv_eq_c(d: CExportDecl, wf: CExportWellFormed(d)):
+        let r := rust_decl_of_c(d);
+        rust_return_of(r) = classify_return(d.fn_decl.ret, d.struct_decl)
+            ∧ rust_params_of(r.fn_decl.params) = lower_params(d.fn_decl.params)
+            ∧ rust_params_checked_of(r.fn_decl.params) = lower_params_checked(d.fn_decl.params)
+    {
+        match d generalizing (wf) {
+            CExportDecl::mk(ed_opt, sd_opt, fd) => match fd generalizing (wf) {
+                CFnDecl::mk(fn_name, ret, params) => {
+                    have h_ret:
+                        rust_return_of(rust_decl_of_c(CExportDecl::mk(ed_opt, sd_opt, CFnDecl::mk(fn_name, ret, params))))
+                        = classify_return(ret, sd_opt)
+                        := match ret generalizing (wf) {
+                            void => Refl(),
+                            bool_ => Refl(),
+                            uint(_) => Refl(),
+                            ptr(_, _) => Refl(),
+                            byte_array(_) => Refl(),
+                            union_(_) => Refl(),
+                            struct_ref(name) => match sd_opt generalizing (wf) {
+                                None => Refl(),
+                                Some(sd) => {
+                                    have nm_eq: sd.name = name := wf.struct_name_matches;
+                                    have u1: count_unions(sd.fields) <= 1 := wf.at_most_one_union;
+                                    have sr := rust_classify_struct_return_eq_c(fn_name, sd, u1);
+                                    rw(
+                                        rust_return_of, rust_decl_of_c, rust_fn_of_c, rust_ty_of_c,
+                                        rust_classify_return, classify_return, lower_struct_decl, nm_eq,
+                                        bytes_eq_refl(escape_rust_ident(name)), bytes_eq_refl(name),
+                                    );
+                                    rw(lower_struct_decl) in sr;
+                                    sr
+                                },
+                            },
+                        };
+                    ⟨
+                        h_ret,
+                        rust_params_eq_c(union_name_for(fn_name), params),
+                        rust_params_checked_eq_c(union_name_for(fn_name), params),
+                    ⟩
+                },
+            },
+        }
+    }
+
+    // ## Core soundness theorem 3: `rust_enum_tag_eq_c` (`pub const` discriminants match C enum tags)
+
+    theorem rust_enum_consts_from_len(names: List<List<u8>>, idx: ℕ):
+        rust_enum_consts_from(names, idx).len() = names.len()
+    {
+        match names generalizing (idx) {
+            [] => Refl(),
+            [_, ..rest] with (ih) => next_eq(ih(idx + 1)),
+        }
+    }
+
+    theorem rust_enum_consts_len(ed: CEnumDecl): rust_enum_consts(ed).len() = ed.names.len() {
+        rust_enum_consts_from_len(ed.names, 0)
+    }
+
+    theorem rust_enum_consts_from_get(names: List<List<u8>>, base, k: ℕ):
+        rust_enum_consts_from(names, base).get(k)
+        = names.get(k).map(λ n => RustEnumConst::mk(escape_rust_ident(n), n, base + k))
+    {
+        match names generalizing (base, k) {
+            [] => match k {
+                0 => Refl(),
+                _ + 1 => Refl(),
+            },
+            [n, ..rest] with (ih) => match k {
+                0 => {
+                    have z: base + 0 = base := by omega;
+                    rw(rust_enum_consts_from, List::get, z);
+                    Refl()
+                },
+                j + 1 => {
+                    have step: (base + 1) + j = base + Succ(j) := by omega;
+                    have sub := ih(base + 1, j);
+                    rw(rust_enum_consts_from, List::get, sub, step);
+                    Refl()
+                },
+            },
+        }
+    }
+
+    // Every Rust `pub const` discriminant generated from `CEnumDecl` has the exact same C tag name
+    // and numeric value (`0, 1, 2, ...`) as ISO C99 §6.7.2.2 `enum_value`.
+    theorem rust_enum_tag_eq_c(ed: CEnumDecl, idx: ℕ):
+        rust_enum_value(rust_enum_consts(ed), idx) = enum_value(ed, idx)
+    {
+        have g := rust_enum_consts_from_get(ed.names, 0, idx);
+        match hget: ed.names.get(idx) {
+            None => { rw(rust_enum_value, rust_enum_consts, g); Refl() },
+            Some(nm) => {
+                have z: 0 + idx = idx := by omega;
+                rw(rust_enum_value, rust_enum_consts, g, z);
+                Refl()
+            },
+        }
+    }
+
+    // ## Core soundness theorem 4: End-to-end `RustAbiSound` certificate & canonical builders
+
+    // End-to-end Rust FFI ABI soundness certificate linking a lowered `RustExportDecl` directly
+    // to the verified `CExportDecl` ABI (matching every field of `c_abi::sound::ExportAbiSound`).
+    struct RustAbiSound(c_decl: CExportDecl, r_decl: RustExportDecl) {
+        link_symbol_eq: link_symbol(r_decl.fn_decl) = c_decl.fn_decl.name,
+        params_count_eq: r_decl.fn_decl.params.len() = c_decl.fn_decl.params.len(),
+        params_places_eq: rust_params_of(r_decl.fn_decl.params) = lower_params(c_decl.fn_decl.params),
+        params_checked_eq: rust_params_checked_of(r_decl.fn_decl.params) = lower_params_checked(c_decl.fn_decl.params),
+        return_places_eq: rust_return_of(r_decl) = classify_return(c_decl.fn_decl.ret, c_decl.struct_decl),
+        struct_layout_eq: match c_decl.struct_decl {
+            None => r_decl.struct_decl = None ∧ r_decl.union_decl = None,
+            Some(sd) => ∃ rs: RustStruct,
+                r_decl.struct_decl = Some(rs)
+                    ∧ rust_struct_layout(r_decl.union_decl, rs.fields) = struct_layout(sd.fields),
+        },
+        enum_tags_eq: match c_decl.enum_decl {
+            None => r_decl.enum_consts = [],
+            Some(ed) => r_decl.enum_consts.len() = ed.names.len()
+                ∧ (∀ idx: ℕ, rust_enum_value(r_decl.enum_consts, idx) = enum_value(ed, idx)),
+        },
+    }
+
+    // End-to-end soundness theorem for `rust_decl_of_c`: every well-formed `CExportDecl` lowers
+    // to a `RustExportDecl` with identical link symbol, parameter/return System V AMD64 registers,
+    // `#[repr(C)]` struct/union byte layout, and `u64` enum discriminants.
+    theorem rust_decl_of_c_sound(d: CExportDecl, wf: CExportWellFormed(d)): RustAbiSound(d, rust_decl_of_c(d)) {
+        match d generalizing (wf) {
+            CExportDecl::mk(ed_opt, sd_opt, fd) => {
+                have sv := rust_sysv_eq_c(CExportDecl::mk(ed_opt, sd_opt, fd), wf);
+                have s_eq:
+                    match sd_opt {
+                        None => rust_decl_of_c(CExportDecl::mk(ed_opt, sd_opt, fd)).struct_decl = None
+                            ∧ rust_decl_of_c(CExportDecl::mk(ed_opt, sd_opt, fd)).union_decl = None,
+                        Some(sd) => ∃ rs: RustStruct,
+                            rust_decl_of_c(CExportDecl::mk(ed_opt, sd_opt, fd)).struct_decl = Some(rs)
+                                ∧ rust_struct_layout(rust_decl_of_c(CExportDecl::mk(ed_opt, sd_opt, fd)).union_decl, rs.fields)
+                            = struct_layout(sd.fields),
+                    }
+                := match sd_opt generalizing (wf) {
+                    None => ⟨Refl(), Refl()⟩,
+                    Some(sd) => {
+                        have u1: count_unions(sd.fields) <= 1 := wf.at_most_one_union;
+                        let p := lower_struct_decl(fd.name, sd);
+                        have lay := rust_layout_eq_c(fd.name, sd, u1);
+                        ⟨p.snd, ⟨Refl(), lay⟩⟩
+                    },
+                };
+                have e_eq:
+                    match ed_opt {
+                        None => rust_decl_of_c(CExportDecl::mk(ed_opt, sd_opt, fd)).enum_consts = [],
+                        Some(ed) => rust_decl_of_c(CExportDecl::mk(ed_opt, sd_opt, fd)).enum_consts.len() = ed.names.len()
+                            ∧ (∀ idx: ℕ, rust_enum_value(rust_decl_of_c(CExportDecl::mk(ed_opt, sd_opt, fd)).enum_consts, idx) = enum_value(ed, idx)),
+                    }
+                := match ed_opt {
+                    None => Refl(),
+                    Some(ed) => ⟨rust_enum_consts_len(ed), λ idx => rust_enum_tag_eq_c(ed, idx)⟩,
+                };
+                RustAbiSound::mk(
+                    rust_link_symbol_eq_c(fd),
+                    rust_params_len_eq_c(union_name_for(fd.name), fd.params),
+                    sv.right.left,
+                    sv.right.right,
+                    sv.left,
+                    s_eq,
+                    e_eq,
+                )
+            },
+        }
+    }
+
+    // ## Canonical Heather return-shape well-formedness & direct Rust ABI lemmas
+
+    theorem count_unions_pad_fields(b: ℕ): count_unions(pad_fields(b)) = 0 {
+        rw(pad_fields);
+        match Nat::le_bool(8, b) {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem count_unions_padded_pair(a, b: CScalar): count_unions(padded_pair_fields(a, b)) = 0 {
+        have pa: match a.to_ctype() {
+            union_(_) => Empty,
+            _ => Unit,
+        } := match a {
+            bool_ => Triv,
+            uint(_) => Triv,
+            ptr(_, _) => Triv,
+        };
+        have pb: match b.to_ctype() {
+            union_(_) => Empty,
+            _ => Unit,
+        } := match b {
+            bool_ => Triv,
+            uint(_) => Triv,
+            ptr(_, _) => Triv,
+        };
+        match a {
+            bool_ => match b {
+                bool_ => Refl(),
+                uint(_) => Refl(),
+                ptr(_, _) => Refl(),
+            },
+            uint(w) => match w {
+                w8 => match b {
+                    bool_ => Refl(),
+                    uint(_) => Refl(),
+                    ptr(_, _) => Refl(),
+                },
+                w16 => match b {
+                    bool_ => Refl(),
+                    uint(_) => Refl(),
+                    ptr(_, _) => Refl(),
+                },
+                w32 => match b {
+                    bool_ => Refl(),
+                    uint(_) => Refl(),
+                    ptr(_, _) => Refl(),
+                },
+                w64 => match b {
+                    bool_ => Refl(),
+                    uint(_) => Refl(),
+                    ptr(_, _) => Refl(),
+                },
+            },
+            ptr(_, _) => match b {
+                bool_ => Refl(),
+                uint(_) => Refl(),
+                ptr(_, _) => Refl(),
+            },
+        }
+    }
+
+    theorem count_unions_buffer_result(w: CIntWidth): count_unions(buffer_result_fields(w)) = 0 { Refl() }
+
+    theorem count_unions_tagged_scalar(t: CScalar): count_unions(tagged_scalar_fields(t)) = 0 {
+        match t {
+            bool_ => Refl(),
+            uint(_) => Refl(),
+            ptr(_, _) => Refl(),
+        }
+    }
+
+    theorem count_unions_tagged_union(ms: List<CUnionField>): count_unions(tagged_union_fields(ms)) = 1 { Refl() }
+
+    // Well-formedness constructors for all 5 return shapes emitted by `Native::Header::decl_of_entry`.
+    theorem wf_non_struct(ed: Option<CEnumDecl>, fd: CFnDecl): CExportWellFormed(CExportDecl::mk(ed, None, fd)) {
+        have nm: match (fd.ret, None<CStructDecl>) {
+            (struct_ref(name), Some(sd)) => sd.name = name,
+            _ => Unit,
+        } := match fd.ret {
+            void => Triv,
+            bool_ => Triv,
+            uint(_) => Triv,
+            ptr(_, _) => Triv,
+            byte_array(_) => Triv,
+            struct_ref(_) => Triv,
+            union_(_) => Triv,
+        };
+        CExportWellFormed::mk(nm, Triv)
+    }
+
+    theorem wf_padded_pair(ed: Option<CEnumDecl>, fn_name, sname: List<u8>, ps: List<CParam>, a, b: CScalar):
+        CExportWellFormed(
+            CExportDecl::mk(
+                ed,
+                Some(CStructDecl::mk(sname, padded_pair_fields(a, b))),
+                CFnDecl::mk(fn_name, CType::struct_ref(sname), ps),
+            ),
+        )
+    {
+        have c0 := count_unions_padded_pair(a, b);
+        have h1: count_unions(padded_pair_fields(a, b)) <= 1 := by omega;
+        CExportWellFormed::mk(Refl(), h1)
+    }
+
+    theorem wf_buffer_result(ed: Option<CEnumDecl>, fn_name, sname: List<u8>, ps: List<CParam>, w: CIntWidth):
+        CExportWellFormed(
+            CExportDecl::mk(
+                ed,
+                Some(CStructDecl::mk(sname, buffer_result_fields(w))),
+                CFnDecl::mk(fn_name, CType::struct_ref(sname), ps),
+            ),
+        )
+    {
+        have h1: count_unions(buffer_result_fields(w)) <= 1 := by omega;
+        CExportWellFormed::mk(Refl(), h1)
+    }
+
+    theorem wf_tagged_scalar(ed: Option<CEnumDecl>, fn_name, sname: List<u8>, ps: List<CParam>, t: CScalar):
+        CExportWellFormed(
+            CExportDecl::mk(
+                ed,
+                Some(CStructDecl::mk(sname, tagged_scalar_fields(t))),
+                CFnDecl::mk(fn_name, CType::struct_ref(sname), ps),
+            ),
+        )
+    {
+        have c0 := count_unions_tagged_scalar(t);
+        have h1: count_unions(tagged_scalar_fields(t)) <= 1 := by omega;
+        CExportWellFormed::mk(Refl(), h1)
+    }
+
+    theorem wf_tagged_union(ed: Option<CEnumDecl>, fn_name, sname: List<u8>, ps: List<CParam>, ms: List<CUnionField>):
+        CExportWellFormed(
+            CExportDecl::mk(
+                ed,
+                Some(CStructDecl::mk(sname, tagged_union_fields(ms))),
+                CFnDecl::mk(fn_name, CType::struct_ref(sname), ps),
+            ),
+        )
+    {
+        have h1: count_unions(tagged_union_fields(ms)) <= 1 := by omega;
+        CExportWellFormed::mk(Refl(), h1)
+    }
+
+    // Direct Rust System V AMD64 return-register & layout corollaries for Heather's 4 struct shapes.
+    theorem rust_tagged_union_sound(
+        ed: Option<CEnumDecl>, fn_name, sname: List<u8>, ps: List<CParam>, ms: List<CUnionField>,
+        non_empty: ¬(ms = []),
+        all_scalar: ∀ m ∈ ms, m.ty.is_scalar() = true,
+    ):
+        let d := CExportDecl::mk(
+            ed,
+            Some(CStructDecl::mk(sname, tagged_union_fields(ms))),
+            CFnDecl::mk(fn_name, CType::struct_ref(sname), ps),
+        );
+        let r := rust_decl_of_c(d);
+        rust_return_of(r) = ReturnLowering::regs([REG_RAX, REG_RDX])
+            ∧ r.union_decl = Some(RustUnion::mk(union_name_for(fn_name), lower_union_fields(ms)))
+            ∧ r.struct_decl = Some(RustStruct::mk(escape_rust_ident(sname), lower_struct_fields(union_name_for(fn_name), tagged_union_fields(ms))))
+            ∧ rust_struct_layout(r.union_decl, lower_struct_fields(union_name_for(fn_name), tagged_union_fields(ms)))
+        = StructLayout::mk([0, 8], 16, 8)
+    {
+        let d := CExportDecl::mk(
+            ed,
+            Some(CStructDecl::mk(sname, tagged_union_fields(ms))),
+            CFnDecl::mk(fn_name, CType::struct_ref(sname), ps),
+        );
+        have s := rust_decl_of_c_sound(d, wf_tagged_union(ed, fn_name, sname, ps, ms));
+        have cr := tagged_union_sysv_return(sname, ms, non_empty, all_scalar);
+        have cl := tagged_union_layout(ms, non_empty, all_scalar);
+        have rl := rust_layout_eq_c(fn_name, CStructDecl::mk(sname, tagged_union_fields(ms)), by omega);
+        ⟨s.return_places_eq.trans(cr), Refl(), Refl(), rl.trans(cl)⟩
+    }
+
+    theorem rust_buffer_result_sound(ed: Option<CEnumDecl>, fn_name, sname: List<u8>, ps: List<CParam>, w: CIntWidth):
+        let d := CExportDecl::mk(
+            ed,
+            Some(CStructDecl::mk(sname, buffer_result_fields(w))),
+            CFnDecl::mk(fn_name, CType::struct_ref(sname), ps),
+        );
+        let r := rust_decl_of_c(d);
+        rust_return_of(r) = ReturnLowering::regs([REG_RAX, REG_RDX])
+            ∧ r.union_decl = None
+            ∧ rust_struct_layout(None, lower_struct_fields(union_name_for(fn_name), buffer_result_fields(w)))
+        = StructLayout::mk([0, 8], 16, 8)
+    {
+        let d := CExportDecl::mk(
+            ed,
+            Some(CStructDecl::mk(sname, buffer_result_fields(w))),
+            CFnDecl::mk(fn_name, CType::struct_ref(sname), ps),
+        );
+        have s := rust_decl_of_c_sound(d, wf_buffer_result(ed, fn_name, sname, ps, w));
+        have cr := buffer_result_sysv_return(sname, w);
+        have cl := buffer_result_layout(w);
+        have rl := rust_layout_eq_c(fn_name, CStructDecl::mk(sname, buffer_result_fields(w)), by omega);
+        ⟨s.return_places_eq.trans(cr), Refl(), rl.trans(cl)⟩
+    }
+
+    theorem rust_padded_pair_sound(ed: Option<CEnumDecl>, fn_name, sname: List<u8>, ps: List<CParam>, a, b: CScalar):
+        let d := CExportDecl::mk(
+            ed,
+            Some(CStructDecl::mk(sname, padded_pair_fields(a, b))),
+            CFnDecl::mk(fn_name, CType::struct_ref(sname), ps),
+        );
+        let r := rust_decl_of_c(d);
+        rust_return_of(r) = ReturnLowering::regs([REG_RAX, REG_RDX])
+            ∧ r.union_decl = None
+            ∧ rust_struct_layout(None, lower_struct_fields(union_name_for(fn_name), padded_pair_fields(a, b)))
+        = struct_layout(padded_pair_fields(a, b))
+    {
+        let d := CExportDecl::mk(
+            ed,
+            Some(CStructDecl::mk(sname, padded_pair_fields(a, b))),
+            CFnDecl::mk(fn_name, CType::struct_ref(sname), ps),
+        );
+        have s := rust_decl_of_c_sound(d, wf_padded_pair(ed, fn_name, sname, ps, a, b));
+        have cr := padded_pair_sysv_return(sname, a, b);
+        have c0 := count_unions_padded_pair(a, b);
+        have rl := rust_layout_eq_c(fn_name, CStructDecl::mk(sname, padded_pair_fields(a, b)), by omega);
+        have u_none: find_first_union(padded_pair_fields(a, b)) = None := match a {
+            bool_ => match b {
+                bool_ => Refl(),
+                uint(_) => Refl(),
+                ptr(_, _) => Refl(),
+            },
+            uint(w) => match w {
+                w8 => match b {
+                    bool_ => Refl(),
+                    uint(_) => Refl(),
+                    ptr(_, _) => Refl(),
+                },
+                w16 => match b {
+                    bool_ => Refl(),
+                    uint(_) => Refl(),
+                    ptr(_, _) => Refl(),
+                },
+                w32 => match b {
+                    bool_ => Refl(),
+                    uint(_) => Refl(),
+                    ptr(_, _) => Refl(),
+                },
+                w64 => match b {
+                    bool_ => Refl(),
+                    uint(_) => Refl(),
+                    ptr(_, _) => Refl(),
+                },
+            },
+            ptr(_, _) => match b {
+                bool_ => Refl(),
+                uint(_) => Refl(),
+                ptr(_, _) => Refl(),
+            },
+        };
+        have rl':
+            rust_struct_layout(None, lower_struct_fields(union_name_for(fn_name), padded_pair_fields(a, b)))
+            = struct_layout(padded_pair_fields(a, b)) := { rw(lower_struct_decl, u_none) in rl; rl };
+        ⟨s.return_places_eq.trans(cr), { rw(rust_decl_of_c, lower_struct_decl, u_none); Refl() }, rl'⟩
+    }
+
+    theorem rust_tagged_scalar_sound(ed: Option<CEnumDecl>, fn_name, sname: List<u8>, ps: List<CParam>, t: CScalar):
+        let d := CExportDecl::mk(
+            ed,
+            Some(CStructDecl::mk(sname, tagged_scalar_fields(t))),
+            CFnDecl::mk(fn_name, CType::struct_ref(sname), ps),
+        );
+        let r := rust_decl_of_c(d);
+        rust_return_of(r) = ReturnLowering::regs([REG_RAX, REG_RDX])
+            ∧ r.union_decl = None
+            ∧ rust_struct_layout(None, lower_struct_fields(union_name_for(fn_name), tagged_scalar_fields(t)))
+        = StructLayout::mk([0, 8], 16, 8)
+    {
+        let d := CExportDecl::mk(
+            ed,
+            Some(CStructDecl::mk(sname, tagged_scalar_fields(t))),
+            CFnDecl::mk(fn_name, CType::struct_ref(sname), ps),
+        );
+        have s := rust_decl_of_c_sound(d, wf_tagged_scalar(ed, fn_name, sname, ps, t));
+        have cr := tagged_scalar_sysv_return(sname, t);
+        have cl := tagged_scalar_layout(t);
+        have c0 := count_unions_tagged_scalar(t);
+        have rl := rust_layout_eq_c(fn_name, CStructDecl::mk(sname, tagged_scalar_fields(t)), by omega);
+        have u_none: find_first_union(tagged_scalar_fields(t)) = None := match t {
+            bool_ => Refl(),
+            uint(_) => Refl(),
+            ptr(_, _) => Refl(),
+        };
+        have rl':
+            rust_struct_layout(None, lower_struct_fields(union_name_for(fn_name), tagged_scalar_fields(t)))
+            = StructLayout::mk([0, 8], 16, 8) := { rw(lower_struct_decl, u_none) in rl; rl.trans(cl) };
+        ⟨s.return_places_eq.trans(cr), { rw(rust_decl_of_c, lower_struct_decl, u_none); Refl() }, rl'⟩
+    }
+}

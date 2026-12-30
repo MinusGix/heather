@@ -268,6 +268,7 @@ fn elf_format_in_the_small_kernel() {
             "native/c_abi/types",
             "native/c_abi/layout",
             "native/c_abi/sysv",
+            "native/c_abi/rust",
         ];
         let build = build(&modules, &[]);
         for (area, names) in [
@@ -277,6 +278,7 @@ fn elf_format_in_the_small_kernel() {
             ("native::executable::format", "Elf::written_reads Elf::program_reads Elf::separated_reads Elf::separated_program_reads Elf::pie_reads"),
             ("native::c_abi::layout", "Native::CAbi::padded_pair_layout Native::CAbi::buffer_result_layout Native::CAbi::tagged_union_layout"),
             ("native::c_abi::sysv", "Native::CAbi::padded_pair_sysv_return Native::CAbi::lower_params_eq_system_v_prefix"),
+            ("native::c_abi::rust", "Native::CAbi::Rust::rust_link_symbol_eq_c Native::CAbi::Rust::rust_layout_eq_c Native::CAbi::Rust::rust_sysv_eq_c Native::CAbi::Rust::rust_enum_tag_eq_c Native::CAbi::Rust::rust_decl_of_c_sound"),
         ] {
             let proved: BTreeSet<_> = build.modules.iter().filter(|(module, _)| module.as_str() == area)
                 .flat_map(|(_, module)| module.declarations()).filter(|d| d.proof.is_some()).map(|d| d.name.as_str()).collect();
