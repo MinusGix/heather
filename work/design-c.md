@@ -1,0 +1,61 @@
+---
+title: Prove what existing C does and replace one function at a time
+reviewed: 2026-12-30
+milestone: hih-foreign-code
+---
+## Done when
+Choose a function in a real build, see which assumptions it needs, and
+prove a call. Replace it and recheck the same caller. Include a routine
+that writes a buffer while keeping its neighbors intact.
+
+## Evidence
+Heather reads the expanded byte search and proves that it stops at
+the first match. The [same caller](../examples/c/copy_find.c) copies
+bytes and searches the destination. [After relinking](../examples/c/caller/compare.hthr)
+with the generated search it still returns the same value and leaves
+the same live memory. This includes disjoint ranges of one allocation.
+
+We checked [84 of 1,910 definitions across twelve zlib builds](../docs/surveys/c-zlib-functions.md),
+including the actual bytes of a setter and two observers. Replacing a
+size calculation worked at a call site. Another build had inlined it.
+We also checked [94 of 2,794 definitions in libuv](../docs/surveys/c-libuv-functions.csv).
+In a client of one getter, [changing Clang's Windows target](../docs/surveys/c-source-survey.md#can-a-correct-getter-give-a-different-answer)
+changed one byte and the answer for every negative limit.
+
+The [SQLite frame writer](../docs/surveys/c-sqlite-frames.md) shows
+how to check an inlined function and substitute two calls independently.
+The [libuv allocator](../docs/surveys/c-libuv-resize.md) shows which
+bytes survive growth, why a failed resize can end a lifetime and which
+callback runs after changing the table. The two-call proof reaches
+the import slot of a real runtime. A [getter declaration](../docs/surveys/c-libuv-errno.md)
+changes the number of lookups. Both strategies check through the return
+from `uv__free` given the handler contract. On Linux we also proved
+the resolved jump and glibc's access to thread-local storage.
+
+## Remaining
+Most functions have no verdict. Three of 159 zlib definitions fit the
+general read-only importer. We need a broader account of integer
+conversions, the lifetime of objects and the effects of calls. The
+Windows experiments use Clang, MinGW and Wine. Try Microsoft's compiler
+with its headers on a Windows builder. The independent small kernel
+can check the graphs but runs out on particular proofs.
+
+## Resume
+Start with the [example](../examples/c/README.md) and
+[what Heather needs](../docs/surveys/c-source-survey.md#where-heather-needs-work).
+Connect an allocator with storage of its own to the existing
+[callback contract](../examples/c/resize/compose.hthr). Show success
+and failure. Distinguish the wrapper that retains the old buffer
+from the one that frees it. A proof of a full indirect call should
+account for returned ownership, the error slot and caller memory. Keep the [object route](linux-replacement.md)
+available for unsupported sources.
+
+## Handoff
+`examples/c/read.py --list` reports the first obstacle in each definition.
+`--database` selects a build and `--load DIR` saves a checked import.
+`--prove-as find_byte` also requires the first-match theorem for that input.
+[The library audit](../examples/c/README.md#audit-an-existing-build-with-gcc-and-clang)
+compares source ranges, objects and proofs. See
+[[small-kernel-c-loops]] for replay costs. The [Rocq results](../examples/c/rocq)
+are independent of Heather. This proposal leaves the priority of
+the binary work unchanged.

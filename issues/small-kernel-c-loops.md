@@ -1,5 +1,5 @@
 ---
-title: The small kernel finishes the C graphs but runs out on 32 proof declarations
+title: The small kernel finishes the C graphs but runs out on individual proofs
 status: open
 labels: [kernel,performance]
 area: kernel
@@ -94,6 +94,69 @@ additional timeouts are `LP64::compressBound`, `LLP64::compressBound`,
 the general proof relating statement and graph executions, imported
 alone as `examples::c::flow::agreement`, replayed all 4,294 entries
 in both kernels.
+
+## Reproduction with the typed reader and copies
+
+At `00d2ce334` add `import examples::c::execution;` after the dot product
+in the first example. At that revision the reductions include a proof
+for the population count example.
+The arena checked 5,875 entries, zero axioms. The reference kernel left
+33 unfinished (eight in `std`, four in `bench` and 21 in `examples`)
+and 21 dependent. The three graph imports alone finished all 4,295 entries.
+The general correspondence in `flow::agreement` finished all 4,319.
+
+With only `examples::c::store::controls` and `examples::c::store::replace`
+imported, arena replay checked 6,561 entries with zero axioms. Small-kernel
+replay left 46 unfinished, of which 33 live in the new examples, nine
+in `std` and four in `bench`. It marked 31 dependent. A separate test
+with the five imports in the previous example checked 5,648 entries in
+the arena and left 28 unfinished and two dependent in the small kernel.
+Increasing the allowance fivefold on earlier versions of the reader
+and copy examples left the same number of unfinished declarations as at
+the default. All counts refer to a single file including dependencies.
+
+## Pointer, field and enum controls
+
+At `6d98a8a42` use one row at a time in place of the imports above.
+The arena checks each row with zero axioms. The last two columns are
+the reference kernel with the same budget as before.
+
+| Imports under `examples::c` | Entries | Unfinished | Dependent |
+| --- | ---: | ---: | ---: |
+| `pointer::controls` | 5,949 | 11 | 2 |
+| `field::controls` and `object::names` | 6,016 | 12 | 2 |
+| `convert::controls` | 6,134 | 14 | 2 |
+| `enums::controls` | 6,309 | 13 | 2 |
+
+Each includes `Store::order` on four initialized bytes, the tokenizer's
+`adjacent` and `BitVec::is_digit_iff` among the unfinished declarations.
+The two dependent entries are `is` and `is_digits` in the library. The
+enum row adds `EnumTest::timer` and all nine closed declaration tests,
+including a three-name enum, a cast and rejection of a duplicate.
+The symbolic comparison theorem `EnumTest::difference` finishes.
+Compare it with `timer` to isolate the cost of conversion on literals.
+
+## Full bodies and type-indexed locals
+
+At `bb651195e` the same measurement with five small inputs gave
+the following results. Each arena replay finished with no axioms.
+Select the imports under `examples::c` in a fresh module as above.
+
+| Inputs | Entries | Unfinished | Dependent |
+| --- | ---: | ---: | ---: |
+| `source::relink` and `source::rejections` | 5,707 | 32 | 10 |
+| `store::controls` and `store::replace` | 6,552 | 41 | 28 |
+| `count::source` | 6,284 | 24 | 14 |
+| `sqlite::inputs` | 5,912 | 12 | 8 |
+| `observed.k1` from [the allocator example](../examples/c/README.md#follow-allocator-callbacks), either target | 5,980 | 5 | 2 |
+
+The SQLite input left the same 12 unfinished and eight dependent at
+two billion steps per declaration. The latter run took about 1,037
+seconds. The allocator example has `Store::order`, `BitVec::is_digit_iff`,
+`adjacent` and two checks of complete expanded C definitions among
+the unfinished entries. The same wire files at `cd1ee0a88` also serve
+as inputs for the source part of a callback experiment. For larger
+machine proofs see [the arena results](../docs/surveys/c-source-survey.md#replay-measurements).
 
 ## Done when
 

@@ -44,6 +44,7 @@ Compiler:
 - [From `Vec` to memory: the answer of the reader](native/push-to-memory-reader.md): what the way from `v.push(x)` to a block of memory needs in the reader, and four changes to the proposal.
 - [Vectors in the source](native/vectors-in-the-source.md): how a loop over single bytes becomes one over 32 at a time, on x86-64 and on ARM. The library has the loops and their theorems, the compiler part is a proposal.
 - [The race against C and Rust](../bench/README.md): how fast the compiled code is, why, and [what would help most](../bench/what-would-help.md). [The race for searching](../bench/search/README.md) is beside `rg` and `grep`.
+- [Loading and proving real C](surveys/c-source-survey.md) compares source semantics, compiler dialects and x86-64 calling conventions. [Try importing a function](../examples/c/README.md).
 
 Language:
 

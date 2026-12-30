@@ -1,0 +1,807 @@
+# Proving something about C that already exists
+
+Try this from the root of the checkout. You need Python 3.11 or later, Clang,
+GNU binutils and a Linux x86-64 development environment. Set `CLANG` to the
+executable name if it has a version suffix.
+
+```sh
+cargo build --release -p heather-k1-cli
+python3 examples/c/check.py
+```
+
+This re-reads eleven read-only C functions in [the benchmarks](../../bench/programs),
+checks their graphs against [loaded.hthr](loaded.hthr) and checks the proofs.
+Four functions have the same bodies under different names. It also reads a
+byte copy and a caller that searches the copy. A change to a source file or its
+interpretation needs review. `--write` deliberately replaces the generated files.
+Use `--out target/c-results` with a fresh directory to keep the objects,
+generated claims and replay files. The default uses a temporary directory.
+For the proofs alone, with no Clang, run
+`target/release/heather check --root . examples/c`.
+
+The shortest path through the example is [find_byte.c](../../bench/programs/find_byte/find_byte.c),
+[its graph](loaded.hthr) and [the proof](search.hthr).
+At instruction 1 the right side of `&&` reads a byte **only if** the left side was true.
+The proof follows this instruction for every index. A separate proof connects the
+answer to an existing implementation that examines blocks of 64 bytes.
+
+For actual library builds, see [zlib](#compare-a-real-library),
+[two inlined SQLite calls](#check-two-inlined-calls-in-sqlite),
+[the libuv inventory](#repeat-the-libuv-experiment),
+[allocator callbacks](#follow-allocator-callbacks) and [the two
+Clang targets that disagree](#compare-enum-clients).
+
+## Load a function
+
+From the repository root, choose a new output directory.
+
+```sh
+python3 examples/c/read.py bench/programs/find_byte/find_byte.c find_byte --load target/my-search
+```
+
+This checks the definition against the expanded C, then replays the proof
+in the arena kernel. Open `loaded.hthr` to see `C::Imported::find_byte`
+and `C::Parsed::find_byte`. Beside it `expanded.i` contains the input
+to Clang's parser, `loaded.k1` is the replay file and `receipt.json` records
+the build and the result. A failed check leaves the receipt marked
+`unchecked`. Success establishes the import. Use the graph in a separate
+proof to establish what the function does.
+
+`--load` tries the read-only, byte procedure and forwarding readers. To
+select one explicitly, add `--source-proof`, `--procedure` or `--driver`.
+The record experiment uses the dedicated zlib command below. To emit
+just a graph and choose your own file names, use the following form.
+
+```sh
+python3 examples/c/read.py bench/programs/find_byte/find_byte.c find_byte \
+  --save-input target/find.i --receipt target/find.json > target/search_graph.hthr
+target/release/heather check --root . target/search_graph.hthr
+```
+
+Select a **definition** by name. One translation unit may contain other functions.
+Supply `-I dir`, `-D NAME=value`, `--sysroot dir`, `--std gnu11` or `--target mingw` as
+needed. The defaults are C17 and `x86_64-pc-linux-gnu`. The other targets are
+`x86_64-w64-windows-gnu` and, with `--target windows`, `x86_64-pc-windows-msvc`
+in Clang's freestanding mode. You have to provide any required platform headers.
+The receipt records the command lines, Clang version and SHA-256 digests of the
+source file, expanded input and generated module. The declaration intervals
+are byte offsets in the expanded input, including the start and excluding the
+end. Use the slot table to match arguments and locals to declarations, even
+when names repeat. The expanded file can contain private headers.
+
+To explore a translation unit, pass `--list` in place of the function name.
+Each row gives a candidate and its dependencies or the first obstacle.
+It labels procedure and driver candidates. Check them with `--load` before
+relying on them. For
+an existing build, add `--database build/compile_commands.json`. If the
+source was compiled more than once, pass `--entry N` for the chosen zero-based
+index in that file. Use a trusted database. [The selector](compile_commands.py)
+works with a subset of POSIX compilation commands. It invokes the compiler
+as an argument vector in the recorded directory and refuses unknown flags.
+It keeps the preprocessor of the selected build. Clang still parses the result.
+By default the reader makes a conservative warning check. For a database
+entry whose real build allows warnings, `--build-warnings` follows the
+build flags and records the diagnostics. Use it with `--load` or `--receipt`.
+It still rejects parse errors.
+
+If another compiler drives the build, preserve its flags, include order, definitions,
+working directory and generated headers. For example, use GCC's preprocessor directly.
+
+```sh
+gcc -std=c17 -E bench/programs/find_byte/find_byte.c -o target/gcc.i
+python3 examples/c/read.py target/gcc.i find_byte > target/gcc_graph.hthr
+diff -u target/search_graph.hthr target/gcc_graph.hthr
+```
+
+An input ending in `.i` goes straight to Clang's parser. Keep the original
+preprocessing command alongside the receipt in this case. Even after preprocessing,
+GCC or Microsoft extensions can have different meanings or fail to parse.
+
+For the smaller grammar a second reader can check the bytes of the caller and
+all its local callees too.
+
+```sh
+python3 examples/c/read.py bench/programs/find_byte/find_byte.c find_byte \
+  --source-proof > target/search_checked.hthr
+target/release/heather check --root . target/search_checked.hthr
+```
+
+This adds each expanded definition and a proof by computation. Heather's
+[small parser](source/read.hthr) must produce the same typed graph. Compare
+the [seven benchmark definitions](source/bench.hthr), [zlib leaf](source/zlib.hthr)
+and [caller](source/caller.hthr) with the [results](source/results.hthr).
+The grammar assumes fixed meanings for `uintN_t`, `size_t` and `z_size_t`.
+Additional unsigned typedefs appear explicitly in the theorem and receipt.
+Review those assumptions with the headers. The check covers the selected
+bytes. Preprocessing and the surrounding translation unit remain trusted.
+
+## Reuse a proof on the definition you just loaded
+
+If you expect this function to behave like one of the proved examples,
+use `--prove-as`. Here the C function has another name.
+
+```sh
+python3 examples/c/read.py bench/programs/find_in_lanes/find_in_lanes.c find_in_lanes \
+  --load target/first-match --prove-as find_byte
+```
+
+Open `target/first-match/loaded.hthr`. Inside `C::Candidate` the
+declaration `Parsed::find_in_lanes` checks the import. The final theorem
+`verified` says [`Contract::First(Subject::find_in_lanes)`](contract/search.hthr).
+For any readable prefix of `n` bytes the only result is the index of
+the first requested byte, or `n` if absent. It agrees with Heather's
+64-lane search. The proof covers every input satisfying the contract without
+unrolling the loop to a fixed bound.
+
+| Value for `--prove-as` | Proof required of the loaded source |
+| --- | --- |
+| [`find_byte`, `lower_bound`](contract/search.hthr) | First match or the partition point in a sorted prefix. |
+| [`checksum`, `sum`, `dot`, `fnv1a`, `count_bits`](contract/folds.hthr) | Agreement with the existing Heather function at the indicated widths. |
+| [`compressBound_z`, `compressBound`, `gz_intmax`](contract/zlib.hthr) | Saturating size, the wrapper with either callee on LP64 or LLP64, or the constant 2147483647. The wrapper needs `compressBound_z` in the same translation unit. |
+| [`write_be32`](contract/network.hthr) | Write a 32-bit word most significant byte first to an unaligned four-byte destination. Used on SQLite's four assignments. |
+| [`copy_bytes`, `copy_find`](contract/memory.hthr) | Copy a disjoint range preserving its neighbors, or search that copy with either implementation of the search. With initialized destination bytes the caller also allows replacing the copy. |
+
+For a value-returning function the [general rule](contract/result.hthr)
+requires a matching typed graph. It then proves that the **statements
+parsed from your bytes** run to the stated answer and cannot return
+anything else, including a fault, under the contract. The proof checks
+variable slots, so parameter and local spellings can change. For a
+procedure it checks the typed action and qualifiers. The forwarding
+caller must also match the parameter names and ordered external
+prototypes in the example.
+
+A different computation can have the same behavior and still need a
+new proof. Failure to apply a rule gives no verdict. For example the
+[controls](check.py) accept a renamed search using a macro and custom
+typedefs. Changing `!=` to `==` keeps a valid import but loses the
+proof. Only a completed check and arena replay get the status
+`contract checked` in `receipt.json`. These are source results. Use
+the separate object checks below for compiled code.
+
+For example, to prove the 32-bit `uLong` wrapper in a 64-bit Windows
+build, set `ZLIB` to a zlib 1.3.2 checkout and `MINGW_ROOT` to the
+directory containing the target's `include/sys/types.h`. This worked
+with Clang 22 and the MinGW-w64 headers on Linux.
+
+```sh
+python3 examples/c/read.py "$ZLIB/compress.c" compressBound \
+  --target mingw --sysroot "$MINGW_ROOT" \
+  --load target/size-win64 --prove-as compressBound
+```
+
+The receipt should say `Contract::LLP64` and give `uLong` width 32.
+Omit `--target` and `--sysroot` on x86-64 Linux with a fresh directory
+to check `Contract::LP64` instead. For actual MinGW preprocessing
+use `x86_64-w64-mingw32-gcc -std=c17 -E "$ZLIB/compress.c" -o target/size.i`
+and pass that `.i` to the same command with `--target mingw` alone as
+the target setting.
+
+## Load a procedure and its caller
+
+```sh
+python3 examples/c/read.py --procedure bench/programs/copy_bytes/copy_bytes.c copy_bytes \
+  --receipt target/copy.json > target/import_copy.hthr
+python3 examples/c/read.py --driver examples/c/copy_find.c copy_find \
+  --receipt target/caller.json > target/import_caller.hthr
+target/release/heather check --root . target/import_copy.hthr target/import_caller.hthr
+```
+
+Both modes include the byte check. The second also checks the two external
+prototypes. See the [imported copy](store/loaded.hthr), [imported caller](store/caller.hthr)
+and [how the definitions are connected](store/source.hthr). The current
+procedure reader handles void functions with indexed byte stores. The caller
+reader handles forwarding arguments to void calls and returning the result
+of a read-only call. `--list` reports candidates for both modes.
+
+The [copy proof](store/copy.hthr) permits disjoint regions of one allocation.
+Every copied byte must be initialized at the source. Only the destination
+needs write permission. The [frame proof](store/frame.hthr) keeps the other
+bytes unchanged. [Controls](store/controls.hthr) distinguish a null
+dereference, expired storage, uninitialized data, reading one past the end
+and writing read-only storage. An unrestricted forward loop illustrates
+what overlap does. The proof of the `restrict` copy requires disjointness.
+
+[The caller](copy_find.c) searches the **post-copy destination**. Follow
+[the two calls](store/readback.hthr) and [change one at a time](store/replace.hthr).
+The replacement for the search works on the same inputs. The existing
+Heather buffer implementation of the copy requires an initialized
+destination. Both calls allow no access at length zero in the original
+program, including with null pointers. These are theorems in the byte
+model. It has fixed live allocations for this call, without general
+allocation, provenance or `restrict` rules.
+
+## Check two inlined calls in SQLite
+
+The [SQLite experiment](../../docs/surveys/c-sqlite-frames.md) uses the
+unchanged amalgamation from `libsqlite3-sys 0.41.0`. Set `DB_SOURCE` to
+the directory containing `sqlite3.c` and `sqlite3.h`. The first command
+checks the real instruction prefixes and two C expansions. The second
+loads the Clang procedure alone and proves the existing write contract.
+
+```sh
+python3 examples/c/sqlite.py "$DB_SOURCE" --out target/c-frames-linux --prove
+python3 examples/c/read.py "$DB_SOURCE/sqlite3.c" sqlite3Put4byte \
+  --database target/c-frames-linux/default/clang/compile_commands.json \
+  --build-warnings --load target/c-frames-read-linux --prove-as write_be32
+```
+
+The general loader accepts the four byte assignments. The GCC version
+needs a separate [reader for a local word and a copy](store/word_copy.hthr).
+Inspect `frames.hthr` for the [proof from entry](sqlite/exercise.hthr)
+and `receipt.json` for the source and linked byte ranges. The survey
+gives Windows commands, four negative tests and the offline comparison.
+
+## Compare a real library
+
+To see coverage across a trusted project, build it first with a POSIX
+compilation database. Set `GCC`, `CLANG` or `MINGW_CC` to the compiler
+paths used in that build. Choose a **new** output directory.
+
+```sh
+python3 examples/c/audit.py build/compile_commands.json --out target/c-inventory
+```
+
+This records definitions, their first unsupported construct, and whether
+`nm` found a corresponding text symbol. It doesn't try to prove arbitrary
+functions. Inspect `functions.csv` and `inventory.json`, including entries
+whose commands, units or objects couldn't be read. A matching name doesn't
+establish that a function survived unchanged. A missing name alone can't
+tell us whether it was inlined.
+
+For zlib 1.3.2 the following command also **checks machine proofs**.
+It needs GCC, Clang, GNU binutils and CMake with Unix Makefiles.
+Like any build, only use this on a trusted source tree. CMake runs on a
+private copy. The output includes that copy, the builds and proof files.
+
+```sh
+python3 examples/c/zlib_audit.py /path/to/zlib-1.3.2 \
+  --interposition --out target/zlib-check
+```
+
+Add `--extra-gcc gcc-15 --extra-gcc gcc-16` to repeat with two other
+installed GCC releases. The run in the survey uses GCC 14 as `GCC`,
+Clang 22 as `CLANG` and both extra compilers. Add `--mingw` for the
+MinGW-w64 DLL and static archive. Use a matching
+resource compiler and cross preprocessor. If `windres` picks the host
+compiler, set `RCFLAGS` as in the [survey](../../docs/surveys/c-source-survey.md).
+Inspect `functions.md` for a side-by-side comparison and `library.hthr`
+for the claims. Each successful [certificate](zobject/contract.hthr)
+binds a whole object to expanded C, an ABI and a proof of return. The
+three unsigned functions use both the [graph and the statements](zobject/interface.hthr).
+For `gzeof` the [record certificate](record/file.hthr) checks the
+function and all members of three structs. It compares Heather's layout
+with a [compiled probe](record/probe.c). A separate [caller](record/caller.c)
+uses actual gzip streams as well as boundary values. The
+[`gztell64` proof](position/file.hthr) uses the same declarations,
+the nested position field and a conditional signed addition. Its
+[caller](position/caller.c) checks a pending seek and a rewind.
+For [`gzbuffer`](buffer/file.hthr) the [caller](buffer/caller.c)
+checks the return value and all bytes of the state, with additional
+calls on actual streams. For `zlibVersion`, [the string proof](literal/file.hthr)
+checks the actual relocation and the observed linked instructions
+and data. See `versions.hthr` in the output directory.
+The [jump proofs](zobject/dispatch.hthr) also need a resolved table
+entry. An extra [negative control](zobject/control.hthr) proves a
+disagreement with a deliberately changed build. A new instruction
+sequence needs a new proof. Only completed checks and arena replays
+get proof labels.
+
+Use `--replacement` on glibc Linux for the
+[proof through the original wrapper](direct/redirect.hthr). This
+also generates `bound.o`, `bound.h` and `redirected.hthr`. The caller
+links twice for each Linux shared build, with and without that object.
+The test checks which builds really bind the wrapper to the replacement.
+Add `--wine` to include both MinGW builds and run their PE callers under
+Wine. See the [full table](../../docs/surveys/c-zlib-functions.md)
+for compiler versions and coverage.
+
+## Audit an existing build with GCC and Clang
+
+Start with [`audit.py`](audit.py). A Clang inventory also records
+[which constructs occur in each body](shapes.py) even when the reader
+stops at the type of the result. GCC expansions can contain declarations
+Clang refuses. In that case choose `--gcc-info` to get names and source
+locations from the original driver with `-aux-info`. Add `--check-clang`
+to test Clang on the exact same expansion. A declaration doesn't supply
+a proof. Unparsed units have unknown coverage.
+
+Request any combination of the four checks below. Each applies both to
+Clang and to GCC with `--gcc-info`. Build the release CLI first. For
+the string rule supply an unstripped executable with symbols and sections.
+
+| Option | Source accepted by the rule | Additional evidence |
+| --- | --- | --- |
+| [`--prove-constants`](object/constant.hthr) | One closed `unsigned f(void)` return, including signed left shifts and bitwise OR under the [checked rules](shift.hthr) | The identified ELF or COFF code returns the same low 32 bits. |
+| [`--prove-strings IMAGE`](literal/file.hthr) | One `const char *f(void)` returning plain narrow literals | The relocation selects the string. The observed linked instructions return its address. The caller must provide a readable, live, statically initialized array. |
+| [`--prove-pointers`](pointer/file.hthr) | A getter and setter for an initial `void *` member in the same file | Two function bodies, a typedef, the struct prefix, [compiler measurements](accessors.py) and the machine code of both symbols. Only the pointer field changes. |
+| [`--prove-fields`](field/file.hthr) | A named struct type and one direct `return p->field` or `return &p->field` | [Seven measurements](fields.py) for each field, a complete definition, a typedef and a decoded load or address calculation in the named object. Supports unsigned byte, 32- and 64-bit scalars, 64-bit pointers and addresses. The caller supplies the live record and any initialized value needed by a load. |
+
+For example, to try an existing Linux Clang build with no executable,
+choose a new output directory and run
+
+```sh
+python3 examples/c/audit.py /path/to/compile_commands.json --out target/my-audit \
+  --prove-constants --prove-pointers --prove-fields
+```
+
+Open `target/my-audit/README.md` for the counts and `functions.csv`
+for individual decisions. `inventory.json` has the build, source ranges,
+probe commands, diagnostics, verification reports and hashes. The proof
+folders contain the expanded inputs, object files and generated Heather
+modules. A certificate requires both a successful check and a complete
+arena replay. Each relies on the selection of the input files, the
+surrounding declarations and the reported compiler layouts.
+
+For the first field, the [getter after a store](pointer/readback.hthr)
+can come from another object if the interfaces, layout and memory agree.
+The [controls](pointer/controls.hthr) include a pair of pointers with
+identical bits but different lifetimes. For other members, [field
+controls](field/controls.hthr) distinguish signed and unsigned values,
+initialized and uninitialized memory and a pointer one past an object.
+
+### Repeat the libuv experiment
+
+Use a trusted checkout of [libuv 1.52.1](https://github.com/libuv/libuv/tree/1cfa32ff59c076ffb6ed735bbc8c18361558661f).
+[The driver](libuv.py) needs Python, CMake, Make, GNU binutils, GCC
+and Clang. For Windows it uses MinGW-w64 and Wine. Set `CMAKE`, `GCC`,
+`CLANG`, `MINGW_CC`, `MINGW_AR`, `MINGW_RANLIB` and `WINE` as needed.
+For Wine include any required DLLs on its search path. These Windows
+executables needed the matching 64-bit `zlib1.dll`.
+
+```sh
+export LIBUV=/path/to/libuv-1.52.1
+python3 examples/c/libuv.py "$LIBUV" --out target/uv-linux --prove
+python3 examples/c/libuv.py "$LIBUV" --out target/uv-win --prove \
+  --windows --sysroot /usr/x86_64-w64-mingw32
+```
+
+Omit `--prove` to build, test and compare both compilers without
+checking the proof files. With `--prove` the driver also checks all four
+audit rules, adds an integer conversion, and compares the two conversions.
+It then checks [the caller](relay/handle.c) linked with each combination
+of the two compilers' getters and proves their agreement. Proof checking
+can take substantially longer than the build. Use a fresh output directory
+for each run.
+
+MinGW GCC 14 rejected a pointer conversion in `src/win/util.c` in
+the original build. The driver adds `-Wno-error=incompatible-pointer-types`
+on Windows and records the diagnostics. For Windows Clang only, the
+inventory follows the build's warning flags with `--build-warnings`.
+The default importer still promotes warnings to errors.
+See [the measurements](../../docs/surveys/c-source-survey.md#where-a-complete-translation-unit-gets-in-the-way)
+for the results and limitations.
+
+Open `comparison.csv` for a function-by-function comparison. The initial
+inventories are in `gcc/audit` and `clang/audit`. With `--prove` the final
+comparison uses `gcc/extended` and `clang/extended`. The
+[comparison command](matrix.py) rechecks the source and object hashes
+and needs the original files in place. On Windows it uses an
+[unwind range](coff_ranges.py) or the known length of a checked leaf.
+Missing ranges remain unknown. A match on unrelocated bytes has no
+semantic force on either target.
+
+```sh
+python3 examples/c/matrix.py target/uv-linux/gcc/audit/inventory.json \
+  target/uv-linux/clang/audit/inventory.json --out target/comparison.csv
+```
+
+Use `--left-group` and `--right-group` to select a build from each of
+two multi-build inventories.
+
+For a [searchable report](report.py), give one pair of final inventories
+per target, GCC first. The report needs the original files and verifies
+the recorded hashes of the objects, main sources, replay files and linked
+string images. It uses the recorded proof results. You can give just one
+`--pair`. To use inventories made without `--prove`, replace `extended`
+with `audit`.
+
+```sh
+python3 examples/c/report.py --source-root "$LIBUV" --out target/uv-report \
+  --title 'libuv 1.52.1 · Function comparison' \
+  --pair target/uv-linux/gcc/extended/inventory.json target/uv-linux/clang/extended/inventory.json \
+  --pair target/uv-win/gcc/extended/inventory.json target/uv-win/clang/extended/inventory.json
+```
+
+Open `target/uv-report/index.html` offline or read `functions.csv`.
+[The sample CSV](../../docs/surveys/c-libuv-functions.csv) covers all
+1,397 file, name and target combinations, 47 checked on both sides.
+Sizes describe unlinked code ranges in bytes. `No symbol` means no text
+symbol of the same name. `No range` means the symbol exists and its
+extent is unknown. The proof columns are independent of the raw bytes
+comparison. `same` counts identical bytes, `different_size` differing
+lengths and `different_bytes` differences at equal lengths.
+`left` and `right` mean only GCC or only Clang had a symbol. For
+`no_left_range` and `no_right_range` both had the symbol.
+
+### Follow allocator callbacks
+
+Keep the builds and their original source in place. These commands use
+the initial `audit` inventories, link a [client](resize/client.c) and
+exercise real libuv calls. The script trusts the supplied inventory
+and invokes its preprocessor, so use a build you control.
+
+```sh
+python3 examples/c/resize.py "$LIBUV" --build target/uv-linux --out target/hooks-linux --prove
+python3 examples/c/resize.py "$LIBUV" --build target/uv-win --out target/hooks-win --prove \
+  --windows --sysroot /usr/x86_64-w64-mingw32
+python3 examples/c/resize_checks.py target/hooks-linux --out target/hooks-edits
+python3 examples/c/resize_checks.py target/hooks-win --out target/hooks-win-edits
+python3 examples/c/resize_report.py target/hooks-linux target/hooks-win --out target/allocator-report
+```
+
+See [the allocation experiment](../../docs/surveys/c-libuv-resize.md).
+`observed.hthr` checks the [four definitions](resize/verified.hthr).
+`dispatch.hthr` compares `uv__malloc` with the linked code through the
+return or indirect jump. The [proof of a complete call](resize/compose.hthr)
+requires a proof about the callback.
+
+`registration.hthr` adds [the setter](install/agree.hthr) and [two calls](install/exercise.hthr)
+through the same memory. On successful installation a positive request
+runs through the new callback and the `calloc` import stub. Failure
+keeps the old table. No runtime allocator implementation is assumed to
+have returned. The controls include [a one-byte shuffle change](install/mismatch.hthr)
+and edits to the actual expanded definitions. All proofs run with
+`--prove` on the main command or automatically in the edits command.
+
+`restore.hthr` also connects [the expanded `uv__free`](errno/certificate.hthr)
+to its linked code. On the original Linux builds the code calls
+`__errno_location` once. On MinGW it calls `_errno` twice. Follow this
+[comparison](../../docs/surveys/c-libuv-errno.md) further with the
+optional commands below. The first command recompiles full copies of
+each expansion, replacing its own member in a copy of the static archive.
+It reuses the recorded compiler, linker and runner commands. Use only
+your own trusted builds. The alternative Windows declaration is an
+experiment and might promise too much for a real provider.
+
+```sh
+python3 examples/c/errno_attributes.py target/hooks-linux target/hooks-win \
+  --out target/attributes --prove
+python3 examples/c/errno_linux.py target/hooks-linux --attributes target/attributes \
+  --out target/glibc
+python3 examples/c/resize_report.py target/hooks-linux target/hooks-win \
+  --attributes target/attributes --tls target/glibc --out target/allocator-detail
+```
+
+The second command expects native x86-64 glibc, `readelf`, `objdump`,
+pthreads and a resolved getter with the measured instruction sequence.
+It [checks the binding and TLS references](errno_linux.py), runs
+[a probe](tls/probe.c) built with both drivers and proves the
+[whole Linux path into the handler](tls/exercise.hthr). To use the
+original declarations alone, omit the first command and both
+`--attributes` arguments. The header comparison also works without
+the second command or `--tls`. Keep the paths and files in place
+while generating the report. Another toolchain or libc can produce
+a different instruction sequence and will need another proof.
+
+Open `index.html` in the report directory to choose a target, toggle
+null arguments, inspect the linked code, compare ownership after
+a resize and follow the restoration of the thread error. `calls.csv`
+and `errno.csv` give the exact byte ranges. The report checks the
+saved inputs and digests against the trusted run. Rebuild to check
+the proofs again.
+
+### Compare enum clients
+
+For the smallest experiment run the first command without `--build`
+or `--compcert`. It compiles the actual libuv getter translation unit,
+the [two clients](enums/compare.c) and a [test driver](enums/caller.c).
+Keep `--prove` for the checked calls. The full comparison below reuses
+the two CMake builds from [above](#repeat-the-libuv-experiment).
+It needs an x86-64 Linux [CompCert 3.18](../../docs/surveys/c-source-survey.md#external-semantics)
+build with `ccomp` to add a third Linux compiler for both sides of the call. Use new output directories.
+
+```sh
+export COMPCERT=/path/to/CompCert
+python3 examples/c/enums.py "$LIBUV" --out target/enum-linux --prove \
+  --build target/uv-linux --compcert "$COMPCERT"
+python3 examples/c/enums.py "$LIBUV" --out target/enum-win --prove \
+  --build target/uv-win --windows --target-pair --sysroot /usr/x86_64-w64-mingw32
+python3 examples/c/enum_report.py --linux target/enum-linux --windows target/enum-win \
+  --out target/enum-report
+python3 examples/c/enum_checks.py target/enum-win --out target/enum-tests
+```
+
+Open `target/enum-report/index.html` offline. Select `UV_TIMER` and −1,
+then turn on the cast. Or see the [sample CSV](../../docs/surveys/c-enum-clients.csv)
+for the source types, linked bytes and proof names. The column `bytes`
+is the **field width**. `compatible` records the integer type of the
+enum in the caller. `profile` is the signedness of the comparison
+after promotion. `different` counts inputs on which the uncast and
+cast clients disagreed. The proof names are local to each platform.
+
+Under `--target-pair`, Clang compiles [five exact selections](enum_interface.py)
+of one expanded file, using the Windows GNU and MSVC targets and also
+the CL driver. We link each client with real getters of the same width.
+We needed no stand-in headers or callee. This does not exercise Microsoft's
+compiler or the full SDK. See [how a target changes one byte](../../docs/surveys/c-source-survey.md#can-a-correct-getter-give-a-different-answer)
+and why the effect can occur even though the getter returns the same bits.
+
+[The driver](enums.py) keeps the sources, type probes, invocation lists,
+objects, linked executables and `comparisons.csv`. With `--prove`, read
+`proofs/clients.hthr`, `proofs/receipt.json` and `proofs/clients.k1`.
+[The checker](enum_proofs.py) builds the following proofs.
+
+- `linked` checks the [enum declarations](enums/declaration.hthr),
+  [comparison](enums/source.hthr), getter object and [direct link](enums/link.hthr).
+  The [general proof](enums/run.hthr) applies under explicit call and
+  loading assumptions. [Compare two results](enums/compare.hthr) for
+  the same getter and inputs, including all 32-bit limits.
+- `runs` [sets up a call](enums/begin.hthr) with a real entry address,
+  stack, arguments and [one initialized field](field/local.hthr).
+  It [proves the answer](enums/exercise.hthr) from both the source model
+  and the instructions, with no outstanding call preconditions for that
+  layout. `timer` specializes this to 13 and −1.
+- For each Windows getter in the selected pair, `change` verifies the
+  [single differing byte](enums/contrast.hthr) and `same_cast` the
+  identical linked cast clients. [Negative controls](enum_checks.py)
+  keep the original files untouched and check that changing the condition
+  code, claimed type, cast, call destination or tag order breaks the
+  appropriate proof.
+
+The report rechecks the recorded inputs and linked slices for consistency.
+To rerun the proofs alone, keep the original files in place and run
+`python3 examples/c/enum_proofs.py target/enum-win --out target/enum-recheck`.
+
+### Add a return conversion to an existing inventory
+
+Both Linux builds compile [the Unix definition](https://github.com/libuv/libuv/blob/1cfa32ff59c076ffb6ed735bbc8c18361558661f/src/unix/fs.c#L2303)
+with an eight-byte signed member. GCC loads eight bytes, Clang four.
+The Windows definition converts a four-byte unsigned member instead.
+[The proof](convert/file.hthr) relates each instruction sequence to the
+converted result. A portable claim covers representable results.
+A second profile chooses signed conversion by the low bits. In both
+profiles signed negation must be defined in the original type.
+
+```sh
+python3 examples/c/conversions.py target/uv-linux/gcc/audit/inventory.json \
+  uv_fs_get_system_error --out target/another-conversion
+python3 examples/c/conversions.py target/uv-linux/gcc/audit/inventory.json \
+  uv_fs_get_system_error --against target/uv-linux/clang/audit/inventory.json \
+  --out target/compare-results
+```
+
+The first command rechecks the selected expansion and object. It
+writes a new inventory and keeps the other rows from the original.
+The second rechecks both definitions and generates a proof that the
+typed source and measured selection coincide. [`Pair::compare`](convert/compare.hthr)
+then gives both executions and equality of their return registers for
+the same well-defined input. It cannot pair different ABIs. See
+[the boundary cases](convert/controls.hthr) and the separate
+[native test](convert/caller.c).
+
+### Follow a result into the next function
+
+The first getter below is from GCC, the second from Clang. Both must
+have passed `--prove-fields` on the same ABI. Give [the checker](follow.py)
+a fresh output directory. It re-reads the saved evidence and rebuilds
+one proof over both complete object files.
+
+```sh
+python3 examples/c/follow.py target/uv-linux/gcc/audit/inventory.json \
+  uv_handle_get_loop uv_now --second-from target/uv-linux/clang/audit/inventory.json \
+  --out target/handle-pair
+```
+
+This proves [what follows](field/follow.hthr) **if** a caller passes
+the result through, preserves live memory and sets up the next call.
+A pointer that can be returned need not point to a second live object.
+Matching type names are checked. The translation units must agree on
+the types behind those names.
+
+For the actual caller, include its expanded C definition, name and
+linked executable. The following repeats one case from `libuv.py`.
+
+```sh
+python3 examples/c/follow.py target/uv-linux/gcc/audit/inventory.json \
+  uv_handle_get_loop uv_now --second-from target/uv-linux/clang/audit/inventory.json \
+  --caller target/uv-linux/clang/handle.i --function handle_time \
+  --image target/uv-linux/clang/read-gcc --out target/handle-call
+```
+
+[The caller theorem](relay/run.hthr) checks the source expression
+`return g(f(p))`, the branch displacements, the actual stack operations
+and the register that passes the pointer. It assumes [memory and call
+conditions](relay/input.hthr) only at the entry to the caller. It uses
+[three observed ranges](linked_image.py) in the linked image with a
+common load bias. Symbol locations, section mapping, preprocessing,
+type environments, measurements and installation remain external.
+
+In both cases `pair.hthr` is the generated proof, `pair.k1` its replay
+file and `receipt.json` records the exact inputs and checked theorem.
+
+For a joint proof, use two or more linked receipts on the same target.
+The driver does this for all four in `joint`. To repeat just the two
+mixed calls, use a fresh directory.
+
+```sh
+python3 examples/c/compare_calls.py target/uv-linux/gcc/path-clang/receipt.json \
+  target/uv-linux/clang/path-gcc/receipt.json --out target/compare-calls
+```
+
+[The comparison](relay/compare.hthr) reconstructs the certificates from
+their inputs and requires the same C caller, getters and selections.
+The theorem assumes the same logical input heap, allocations and handle.
+It proves equal source results and, for the `uint64_t` return, equal RAX.
+The proofs allow different stack frames and load addresses. A pointer
+result could have different register bits in different placements.
+
+## What the proofs say
+
+[The machine](machine.hthr) has typed arguments and local slots, expressions with
+widths, numbered instructions and a transition relation. `f.Ends(args, Ok(v))`
+means a finite sequence of actual steps from entry returns `v`. The proof of
+`Function::unique` rules out any other terminal result, including a fault.
+The tests also use `run` for finite prefixes. Running out of steps leaves a
+running state. No proof about all inputs depends on choosing a step limit.
+
+| C definition | Where to look | What the graph does |
+| --- | --- | --- |
+| `find_byte` | [Search](search.hthr) | Returns the first match in the first `n` bytes or `n`. Agrees with the scalar and 64-byte implementations. |
+| `checksum` | [Reductions](reductions.hthr) | Returns the sum modulo 2³², including when the sum wraps. Agrees with a 16-lane replacement. |
+| `sum`, `fnv1a` | [Reductions](reductions.hthr) | Respectively widens before adding and mixes the bytes from left to right. |
+| `count_bits` | [Fourth fold](reductions.hthr) and [bit count](count/source.hthr) | The builtin returns a nonnegative `int` at most 64. The loop counts the set bits modulo 2⁶⁴. |
+| `dot` | [Dot product](dot.hthr) | Widens both operands before multiplication. Agrees with the eight-lane implementation over the requested prefix of both arrays. |
+| `lower_bound` | [Binary search](binary.hthr) | Agrees with the Heather loop for any valid prefix. On sorted data the result separates values below the key from values at least as large. |
+| `compressBound_z` | [Size bound](bound.hthr) | Computes zlib's size formula capped at the largest 64-bit unsigned value. This says nothing about the size of the compressed stream. |
+| `compressBound` | [Calls](wrapper.hthr) and [replacement](replacement.hthr) | Calls the imported `compressBound_z` and caps at `ULONG_MAX`. The same caller proof works with a different implementation, both for LP64 and for LLP64. |
+| `gz_intmax` | [Imported body](zobject/limit.hthr) | Returns `INT_MAX` from the chosen headers. The fallback loop in the source isn't active here. |
+
+[The statement semantics](flow/structured.hthr) has no instruction
+addresses. [Both directions](flow/agreement.hthr) of the correspondence
+hold for every closed statement, including loops, faults and calls.
+[The parsed wrapper](source/relink.hthr) has the same result with the
+original service and its replacement under both type environments.
+
+For the folds supply exactly the `n` elements to be read. For the searches and
+dot product the arrays can be longer. Each view represents a live, aligned,
+readable range of initialized elements of the indicated type, starting at
+the supplied pointer. It must fit in the underlying object and address space.
+A null pointer is allowed for an empty view when there is no access. Aliasing
+views must agree. The memory must stay unchanged for the call. C's `const` on
+one pointer does not force that condition on other threads or aliases.
+
+The separate [record reader](record/observer.hthr) checks guarded
+returns over a nullable handle whose non-null value points at the
+initial member of a live enclosing struct. [`gzeof`](record/source.hthr)
+reads the signed `mode` field. Only read mode requires an initialized
+`past`. The [byte-level theorem](record/heap.hthr) uses the same
+allocations as the copy example. The caller establishes the type and
+lifetime of the enclosing object. Having an unrelated object with
+the same prefix would be insufficient.
+
+[`gztell64`](position/source.hthr) checks for read or write mode before
+using the position and `past`. When `past` is zero the skip must be
+initialized and the sum must fit in a signed 64-bit integer. Only that
+path needs these two hypotheses. The [result](position/machine.hthr)
+relates the returned register to the mathematical sum. The
+[controls](position/controls.hthr) include signed overflow, a missing
+field, a wrong type and an addition that would be performed at 32 bits.
+
+[`gzbuffer`](buffer/source.hthr) requires `size` initialized for an
+open handle. Only a successful call needs four writable bytes at
+`want`, away from the return address. The previous value may be
+uninitialized. The [result](buffer/heap.hthr) allows one write of
+`max(request, 8)` on success or no write on failure. The [other two
+readers](buffer/observers.hthr) still see the same fields on the
+returned heap. Clang can skip checking `size` for an oversized request.
+The C contract still requires the read to be valid.
+
+## Where the argument starts
+
+**The general proof starts at the graph.** The preprocessor, Clang's target
+choices and JSON dump, [the reader](read.py) and the view of caller memory
+are outside that proof. Compare the expanded source, graph, signature and assumptions before using
+a result. A source hash detects drift. It cannot establish semantic equivalence.
+
+- The fragment covers unsigned integer variables, read-only subscripts, explicit
+  width conversions, a few pure arithmetic operations, comparisons, short-circuit
+  tests, assignments to locals, `if`, `while`, simple `for` loops and returns.
+  A conditional return evaluates only the chosen arm. A promoted byte or short
+  fits in nonnegative `int`. So does the result of the one supported
+  builtin, `__builtin_popcountll`. A signed left shift must have a
+  valid count, nonnegative left operand and representable result, even
+  when converting to unsigned immediately afterwards. Signed OR here
+  combines nonnegative operands. General signed arithmetic is refused.
+- A load outside a view, division by zero, an invalid shift or an uninitialized
+  slot produces a fault. A bad label is a malformed model. A view can be
+  shorter than the actual object. A fault diagnoses what failed in this model.
+  It need not imply undefined behavior in C. Pure operands use a fixed
+  order. Where both would fault, which fault appears first has no C guarantee.
+- [Linked calls](calls.hthr) use a typed list of implementations. A step
+  past a call needs a proof of a callee result. The reader follows direct,
+  acyclic calls in a local assignment or initializer within the same file.
+  This read-only mode refuses unmodeled calls, mutable memory, volatile and atomic
+  accesses, pointer expressions beyond these subscripts, unsupported attributes,
+  array declarators on parameters, bit-fields and many other constructs.
+  Treat even a successful import as a candidate. JSON can omit information.
+  Unknown callees never get an arbitrary return value.
+
+## Repeat the other experiments
+
+Use `python3 examples/c/check.py --contracts` to exercise the proof
+choices above. Add `--zlib /path/to/zlib-1.3.2` for the zlib proofs
+and `--drivers` for a second reading of the wrapper using MinGW.
+
+- `python3 examples/c/check.py --drivers --objects --native --out target/c-objects`
+  combines the following experiments. Set `GCC` and `MINGW_CC` if necessary.
+  - `--drivers` compares GCC and MinGW preprocessor output. With `--objects`
+    it adds MinGW and Clang COFF files to the two Linux builds.
+  - `--objects` compiles [search](object/link.hthr), [copy](transfer/machine.hthr)
+    and [population count](count/file.hthr) at `-Os`. The last adds
+    `-mpopcnt`. Its proof requires that CPU feature. The C test skips
+    execution if it is absent. For Clang the copy loop uses `-ffreestanding`.
+    Heather extracts the text, checks the instruction decoding and proves
+    what happens on a call. A different instruction sequence may need a
+    new proof. Keep the object that was actually checked.
+  - On Linux `--objects` also checks the [two `-O3` links to a proved
+    `memcpy`](transfer/linked.hthr) and the [linked `-O2` callers](caller/linked.hthr)
+    against the original object files. These tests use the GNU linker.
+  - `--wine` implies `--drivers --objects`. MinGW callers invoke the
+    checked Windows objects under Wine on Linux. Set `WINE` if necessary.
+  - `--native` builds the replacements on Linux x86-64 and rechecks the
+    emitted proofs. [One C caller](caller.c) links with all four combinations
+    of originals and replacements. [The new search](direct/search.hthr)
+    uses the list length as `n`, so the caller needs no adapter. With
+    `--objects`, Heather [relates both original Linux objects to the new
+    one](direct/paired.hthr) via the parsed search. It checks the generated
+    object and header bytes. The contract assumes the right loaded code,
+    readable input and a suitable stack, including five words below the
+    return address for this replacement. It allows private stack writes.
+    It also [relinks the caller that reads the copy](caller/replace.hthr)
+    with the new search. The [comparison](caller/compare.hthr) covers both
+    return and final memory. The linked proof needs non-null buffer
+    addresses even at length zero. Running [the search and checksum
+    caller](caller.c) and [the readback tests](readback.c) is separate
+    evidence. See `objects.hthr`, `copies.hthr`, `counts.hthr`, `hosted.hthr`,
+    `callers.hthr`, `direct.hthr` and `replaced.hthr` in the output directory.
+- Add `--cerberus` to interpret the search and a mutation with Cerberus. Reversing
+  the operands of `&&` makes the empty input attempt a load. The faulty C
+  variant is never executed natively. Set `CERBERUS` to select the executable.
+  With `--zlib` this also compares three inputs to `gztell64`. One
+  constructs an out-of-range addition and checks Cerberus's exact diagnosis.
+- Pass `--zlib /path/to/zlib-1.3.2` to [check.py](check.py) to re-import
+  [compress.c](https://github.com/madler/zlib/blob/da607da739fa6047df13e66a2af6b8bec7c2a498/compress.c#L91-L95).
+  Add `--drivers` to regenerate the [MinGW wrapper](zlib_llp64.hthr).
+  Without the tree the script checks the committed [derived graphs](zlib_graph.hthr).
+  They are altered representations of code by Jean-loup Gailly and Mark Adler.
+  See the [zlib notice](ZLIB-LICENSE).
+- `python3 examples/c/zlib_build.py /path/to/zlib-1.3.2 --mingw` builds
+  actual CMake targets in temporary directories. It checks imports and
+  compares the original and replacement in Linux shared library calls.
+  This test needs Linux with glibc, GCC, Clang and CMake. The optional
+  `--mingw` adds a cross build. `--wine` includes that build and runs the
+  Windows caller under Wine. See [the script](zlib_build.py) for details.
+- `python3 examples/c/rocq/check.py /path/to/CompCert --zlib /path/to/zlib-1.3.2 --libuv /path/to/libuv-1.52.1 --coqchk`
+  regenerates Clight and checks [the search](rocq/Search.v), [a byte copy](rocq/Copy.v),
+  [linking the two with a caller](rocq/Linked.v), [reading back the copy](rocq/ReadBack.v),
+  [the size bound](rocq/Bound.v), [the wrapper](rocq/Wrapper.v),
+  [the field loads in `gzeof`](rocq/EndOfFile.v),
+  [the offset in `gztell64`](rocq/Position.v),
+  [a concrete overflow example](rocq/Boundary.v),
+  [`gzbuffer` with both subsequent reads](rocq/Buffer.v), [`zlibVersion`](rocq/ZVersion.v),
+  [libuv's version functions](rocq/UVVersion.v), [three pairs of pointer
+  accessors](rocq/Accessors.v), [other field accesses](rocq/Members.v)
+  and [selected function definitions with three clients](rocq/Isolated.v)
+  against CompCert's own semantics.
+  Leave off `--zlib` and `--libuv` for just the benchmarks and caller.
+  This needs a configured x86_64-linux source build of CompCert with
+  `clightgen`, the compiled semantics, bundled Flocq and MenhirLib and a
+  matching `coqc`. Add `--cn` with CN and Z3 installed to check the copy
+  contract and [compare both Clight exports](rocq/Unchanged.v). Read the
+  [licensing and build notes](../../docs/surveys/c-source-survey.md)
+  before using it.
+- `python3 examples/c/profiles.py gcc clang mingw reader -o target/profiles.json`
+  measures compiler acceptance, feature probes, layout and reader refusals.
+  Add `clightgen`, `cerberus` or the zlib option when available.
+  `clightgen --compcert /path/to/CompCert` also runs `coqc` on every
+  exported benchmark and library unit in both representations. The layout
+  test needs `objcopy` or `OBJCOPY`. Use `cl` in a Windows developer shell
+  to measure Microsoft's compiler. A Clang run also measures its own CL mode.
+
+`check.py` requires zero axioms and completed arena replay for each wire
+file it writes. The independent small kernel finishes the imported
+graphs and the general proof about statements. It runs out of steps on
+individual proofs and on computations in the second reader. See the
+[measurements](../../issues/small-kernel-c-loops.md) and the
+[survey](../../docs/surveys/c-source-survey.md) for limitations, related
+work and what to build next.

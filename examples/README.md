@@ -47,6 +47,10 @@ a secret that any three of five people can read, and the curve of Bitcoin mod a 
 [`language_tour.hthr`](../book/src/examples/language_tour.hthr) and the
 [propositions world](../web/worlds/propositions.hthr) also check.
 
+[`c`](c/README.md) imports existing C code as data. Follow a proof of the
+first byte a loop finds, compare four compiled objects or change the callee
+of zlib's size calculation while keeping both caller proofs.
+
 [`compiler-sketch`](compiler-sketch/sketch.hthr) is the design of the new native
 compiler in 1,400 lines: a small language, a proof that its code finds a byte in a
 buffer as a Heather loop does, and optimizations that carry their proofs. [`world.hthr`](compiler-sketch/world.hthr) has
