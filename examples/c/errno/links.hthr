@@ -20,6 +20,10 @@ namespace C::Errno {
     theorem Form::links(f: Form, { own: Rights }, { pc: Linear }, p: Program(own, pc, f.code())): Links(f.build, pc) {
         match f generalizing (p) {
             Form::mk(k, a, b) => match k generalizing (p) {
+                gcc_again => ⟨Program::lands(p, 14, ()), Program::lands(p, 25, ()), Program::lands(p, 30, ())⟩,
+                clang_again => ⟨Program::lands(p, 11, ()), Program::lands(p, 22, ()), Program::lands(p, 27, ())⟩,
+                gcc_win_once => ⟨Program::lands(p, 16, ()), Program::lands(p, 30, ()), Program::lands(p, 30, ())⟩,
+                clang_win_once => ⟨Program::lands(p, 16, ()), Program::lands(p, 30, ()), Program::lands(p, 30, ())⟩,
                 gcc => ⟨Program::lands(p, 12, ()), Program::lands(p, 27, ()), Program::lands(p, 27, ())⟩,
                 clang => ⟨Program::lands(p, 12, ()), Program::lands(p, 26, ()), Program::lands(p, 26, ())⟩,
                 gcc_win => ⟨Program::lands(p, 19, ()), Program::lands(p, 30, ()), Program::lands(p, 32, ())⟩,
@@ -28,16 +32,11 @@ namespace C::Errno {
         }
     }
 
-    theorem Build::last(k: Build, pc: Linear, win: k.windows() = true):
-        k.after(pc) + bv(2, 64) = pc + bv(k.store(), 64)
+    theorem Build::last(k: Build, pc: Linear, twice: k.repeats() = true):
+        k.after(pc) + bv(k.width(), 64) = pc + bv(k.store(), 64)
     {
-        rw(k.next(pc), Linear::plus_plus);
-        match k generalizing (win) {
-            gcc => impossible_ft(win),
-            clang => impossible_ft(win),
-            gcc_win => Refl(),
-            clang_win => Refl(),
-        }
+        rw(k.next(pc), Linear::plus_plus, Build::store, twice);
+        Refl()
     }
 
     theorem called({ own: Rights }, { v, w: View }, h: Relay::Reached(v, w), call: Called(own, v)): Called(own, w) {

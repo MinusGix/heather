@@ -10,7 +10,7 @@ namespace C::Errno {
     struct WordsAt(k: Build, v: View, m: Bytewise) {
         a: word(m, first(v.gpr.rsp)) = k.a(v.gpr),
         b: word(m, second(v.gpr.rsp)) = k.b(v.gpr),
-        c: word(m, third(v.gpr.rsp)) = v.gpr.rbx,
+        c: word(m, third(v.gpr.rsp)) = k.c(v),
         link: word(m, v.gpr.rsp) = v.returnTo(),
     }
 
@@ -36,7 +36,7 @@ namespace C::Errno {
         Bytewise::same_word(_, m, 64, 8, a, m.write_elsewhere(8, p, value, Relay::slot(a), other))
     }
 
-    theorem pushed(k: Build, v: View): WordsAt(k, v, k.saves(v)) {
+    theorem three(k: Build, v: View): WordsAt(k, v, k.pair(v).write(8, third(v.gpr.rsp), k.c(v))) {
         let r := v.gpr;
         let sp := r.rsp;
         let x := first(sp);
@@ -44,15 +44,41 @@ namespace C::Errno {
         let z := third(sp);
         let a := v.mem.write(8, x, k.a(r));
         let b := a.write(8, y, k.b(r));
-        have lower := away(b, z, r.rbx);
+        have lower := away(b, z, k.c(v));
         have middle := away(a, y, k.b(r));
         ⟨lower(x, Object::Caller::Stack::two(x)).trans(middle(x, Object::Caller::Stack::next(x))).trans(
             Bytewise::word_kept(v.mem, x, k.a(r))
         ),
             lower(y, Object::Caller::Stack::next(y)).trans(Bytewise::word_kept(a, y, k.b(r))),
-            Bytewise::word_kept(b, z, r.rbx),
+            Bytewise::word_kept(b, z, k.c(v)),
             lower(sp, Object::Caller::Stack::three(sp)).trans(middle(sp, Object::Caller::Stack::two(sp))).trans(
                 away(v.mem, x, k.a(r), sp, Object::Caller::Stack::next(sp))
             )⟩
+    }
+
+    theorem padded(v: View): WordsAt(Build::gcc_again, v, Build::gcc_again.saves(v)) {
+        let sp := v.gpr.rsp;
+        let x := first(sp);
+        let y := second(sp);
+        let a := v.mem.write(8, x, v.gpr.rbp);
+        have middle := away(a, y, v.gpr.rbx);
+        ⟨middle(x, Object::Caller::Stack::next(x)).trans(Bytewise::word_kept(v.mem, x, v.gpr.rbp)),
+            Bytewise::word_kept(a, y, v.gpr.rbx), Refl(),
+            middle(sp, Object::Caller::Stack::two(sp)).trans(
+                away(v.mem, x, v.gpr.rbp, sp, Object::Caller::Stack::next(sp))
+            )⟩
+    }
+
+    theorem pushed(k: Build, v: View): WordsAt(k, v, k.saves(v)) {
+        match k {
+            gcc_again => padded(v),
+            clang_again => three(_, v),
+            gcc => three(_, v),
+            clang => three(_, v),
+            gcc_win => three(_, v),
+            clang_win => three(_, v),
+            gcc_win_once => three(_, v),
+            clang_win_once => three(_, v),
+        }
     }
 }

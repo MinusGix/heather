@@ -24,7 +24,7 @@ namespace C::TLS::Example {
         pc: y.rip = x.map.load.release,
         input: y.gpr.rdi = x.arg,
         value: x.map.load.form.build.value(y) = x.value,
-        location: x.map.load.form.build.destination(y) = error,
+        location: x.map.load.form.build.repeats() = false → x.map.load.form.build.destination(y) = error,
     }
 
     theorem Input::arrived(x: Input, h: Placed(x.map), y: View, a: AtFree(x.request(), y)): Arrived(x, y) {

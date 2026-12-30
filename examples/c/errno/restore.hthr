@@ -30,7 +30,7 @@ namespace C::Errno {
         theorem link: k.leave(w).rip = v.returnTo() { rw(Build::leave, h.sp); h.after.link }
 
         theorem regs: k.leave(w).gpr =
-            k.reload(w.gpr, v.gpr.rbx, k.b(v.gpr), k.a(v.gpr), up(v.gpr.rsp))
+            k.reload(w.gpr, k.c(v), k.b(v.gpr), k.a(v.gpr), up(v.gpr.rsp))
         {
             rw(Build::leave, h.sp, h.z, h.y, h.x, h.after.a, h.after.b, h.after.c);
             Refl()

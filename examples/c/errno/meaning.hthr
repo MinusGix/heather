@@ -62,7 +62,7 @@ namespace C::Errno {
 
         theorem destination: c.destination() = c.initial {
             rw(Request::destination, r.stable);
-            match c.build().windows() {
+            match c.build().repeats() {
                 true => Refl(),
                 false => Refl(),
             }

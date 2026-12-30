@@ -1,0 +1,56 @@
+// Counterfactual only. If two getter calls could identify disjoint
+// int slots, which one would receive the saved error? Compare with
+// the state after the last provider. Do not constrain that provider
+// to leave either slot unchanged.
+export import self::exercise;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+
+namespace C::Errno {
+    fn slot(twice: Bool, a, b: Linear) → Linear { if twice { b } else { a } }
+
+    struct ObservedStore(c: Request, twice: Bool, Q: View → Sort, z: View) {
+        done: Done(c, Q, z),
+        written: error(z.mem, slot(twice, c.initial, c.later)) = c.value,
+        retained: Range::mk(c.initial, 4).Apart(Range::mk(c.later, 4))
+            → error(z.mem, slot(twice, c.later, c.initial)) = error(done.before.mem, slot(twice, c.later, c.initial)),
+    }
+
+    theorem Done::store(
+        { c: Request }, { Q: View → Sort }, { z: View },
+        d: Done(c, Q, z),
+    ): ObservedStore(c, c.build().repeats(), Q, z) {
+        ⟨d, d.read, λ separate => {
+            let other := slot(c.build().repeats(), c.later, c.initial);
+            have away: Range::mk(c.destination(), 4).Apart(Range::mk(other, 4)) := {
+                rw(Request::destination);
+                match c.build().repeats() {
+                    true => Range::swap(_, _, separate),
+                    false => separate,
+                }
+            };
+            Bytewise::same_word(z.mem, d.before.mem, 32, 4, other, d.outside(_, away))
+        }⟩
+    }
+
+    struct Choice(f: Form, twice: Bool) {
+        measured: f.build.repeats() = twice,
+        run: (c: Request) → c.form = f → Input(c) → (P, Q: View → Sort) → Providers(c, P, Q)
+            → Eventually(c.own, ObservedStore(c, twice, Q), c.entry),
+    }
+
+    theorem choice(f: Form, twice: Bool, count: f.build.repeats() = twice): Choice(f, twice) {
+        ⟨count, λ c same i _ Q providers => {
+            have actual: c.build().repeats() = twice := { rw(Request::build, same); count };
+            rw(-actual);
+            Eventually::weaken(own := c.own, v := c.entry, P := Done(c, Q),
+                Q := ObservedStore(c, c.build().repeats(), Q), providers.run(i), λ _ d => d.store)
+        }⟩
+    }
+}

@@ -1,5 +1,5 @@
-// The second lookup exists only in the Windows code. Its call site
-// is at the instruction after the indirect call to the free callback.
+// A second lookup can call through a saved register or use another
+// PC-relative displacement. Both follow the indirect free call.
 export import self::release;
 import x86::Thread::View::{ View };
 import x86::Thread::Steps::{ Eventually };
@@ -25,14 +25,18 @@ namespace C::Errno {
     }
 
     namespace Build(k: Build) {
-        fn again(w: View) → View {
-            w.called(w.rip + bv(2, 64), k.address(0, w))
+        fn again(n: ℕ, w: View) → View {
+            w.called(k.back(w), k.address(k.later(n), w))
         }
 
         theorem next(pc: Linear): k.after(pc) = pc + bv(k.released(), 64) {
             rw(after, Linear::plus_plus);
             match k {
                 gcc => Refl(),
+                gcc_again => Refl(),
+                clang_again => Refl(),
+                gcc_win_once => Refl(),
+                clang_win_once => Refl(),
                 clang => Refl(),
                 gcc_win => Refl(),
                 clang_win => Refl(),
@@ -44,20 +48,29 @@ namespace C::Errno {
             p: Program(own, pc, Form::mk(k, a, b).code()),
             w: View,
             back: w.rip = k.after(pc),
-            win: k.windows() = true,
+            twice: k.repeats() = true,
             stack: own.Writes(Relay::slot(w.down())),
-            low: k.address(0, w).to_nat() < 2 ^ 47,
-        ): Eventually(own, Relay::Reached(k.again(w)), w) {
-            let write := Rights::writing(own := own, w.down(), 8, stack);
-            have here := back.trans(k.next(pc));
-            match k generalizing (p, win, low, here) {
-                gcc => impossible_ft(win),
-                clang => impossible_ft(win),
-                gcc_win => Program::run(p, [], Relay::Reached(Build::gcc_win.again(w)), 30, w, here,
-                    λ _ => (write, (low, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())))),
-                clang_win => Program::run(p, [], Relay::Reached(Build::clang_win.again(w)), 30, w, here,
-                    λ _ => (write, (low, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())))),
-            }
+            low: k.address(k.later(a), w).to_nat() < 2 ^ 47,
+        ): Eventually(own, Relay::Reached(k.again(a, w)), w) {
+            let lines := Form::mk(k, a, b).code();
+            have loc := back.trans(k.next(pc));
+            have right := Code::right_from(own.features, lines, k.released(), p.right);
+            have placed := Code::placed_from(own, pc, lines, k.released(), p.placed);
+            have here: AsmLine::HereWith(own, w, lookup(k, k.later(a))) := {
+                match k generalizing (twice, loc) {
+                    gcc => impossible_ft(twice),
+                    clang => impossible_ft(twice),
+                    gcc_win_once => impossible_ft(twice),
+                    clang_win_once => impossible_ft(twice),
+                    gcc_again => AsmLine::HereWith::mk(right.fst, { rw(loc); placed.fst }),
+                    clang_again => AsmLine::HereWith::mk(right.fst, { rw(loc); placed.fst }),
+                    gcc_win => AsmLine::HereWith::mk(right.fst, { rw(loc); placed.fst }),
+                    clang_win => AsmLine::HereWith::mk(right.fst, { rw(loc); placed.fst }),
+                }
+            };
+            k.step(own := own, p.sound, w, k.later(a), here, stack,
+                λ _ once => impossible_tf(twice.symm.trans(once)), low,
+                post := Relay::Reached(k.again(a, w)), ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩)
         }
     }
 }

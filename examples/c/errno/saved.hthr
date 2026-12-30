@@ -9,8 +9,60 @@ import x86::Thread::Rules;
 import x86::Thread::Calls;
 import x86::Thread::Ranges;
 import std::core::bool;
+import std::data::bitvec::ring;
+import x86::Thread::Operands;
 
 namespace C::Errno {
+    // Both relative calls name the same target. In each of the
+    // measured Linux controls the return addresses are 16 bytes apart.
+    theorem shifted(p, d: Linear): p + bv(16, 64) + (d - bv(16, 64)) = p + d {
+        rw(BitVec::add_assoc, BitVec::add_comm(bv(16, 64), d - bv(16, 64)), BitVec::sub_add_cancel);
+        Refl()
+    }
+
+    theorem Build::delta(k: Build, n: ℕ): bv(k.later(n), 64) = bv(n, 64) - bv(k.store() - k.resume(), 64) {
+        BitVec::of_nat_to_nat(_)
+    }
+
+    theorem Form::direct(
+        f: Form, v, t: View,
+        back: t.rip = f.build.after(v.rip),
+        sys: f.build.windows() = false, twice: f.build.repeats() = true,
+    ): f.build.address(f.build.later(f.lookup), t) = f.getter(v) {
+        match f generalizing (sys, twice, back) {
+            Form::mk(k, a, b) => match k generalizing (sys, twice, back) {
+                gcc => impossible_ft(twice),
+                clang => impossible_ft(twice),
+                gcc_win => impossible_tf(sys),
+                clang_win => impossible_tf(sys),
+                gcc_win_once => impossible_tf(sys),
+                clang_win_once => impossible_tf(sys),
+                gcc_again => {
+                    have next: t.rip + bv(5, 64) = v.rip + bv(14, 64) + bv(16, 64) := {
+                        rw(back, Build::gcc_again.next(v.rip), Linear::plus_plus, Linear::plus_plus);
+                        Refl()
+                    };
+                    rw(Build::address, Build::back, Build::gcc_again.delta(a), Form::getter, Form::symbol,
+                        -Follows::moved_sum);
+                    have link: t.rip + bv(5, 64) + (bv(a, 64) - bv(16, 64)) =
+                        v.rip + bv(14, 64) + bv(a, 64) := { rw(next); shifted(_, _) };
+                    link
+                },
+                clang_again => {
+                    have next: t.rip + bv(5, 64) = v.rip + bv(11, 64) + bv(16, 64) := {
+                        rw(back, Build::clang_again.next(v.rip), Linear::plus_plus, Linear::plus_plus);
+                        Refl()
+                    };
+                    rw(Build::address, Build::back, Build::clang_again.delta(a), Form::getter, Form::symbol,
+                        -Follows::moved_sum);
+                    have link: t.rip + bv(5, 64) + (bv(a, 64) - bv(16, 64)) =
+                        v.rip + bv(11, 64) + bv(a, 64) := { rw(next); shifted(_, _) };
+                    link
+                },
+            },
+        }
+    }
+
     struct Second(c: Request, w, t: View) {
         first: First(c, w),
         returned: c.Returned(c.invoke(w), t),
@@ -33,17 +85,34 @@ namespace C::Errno {
             h.returned.back.value.trans(saved).trans({ rw(h.first.found.location); h.first.found.read })
         }
 
-        theorem destination(sys: c.build().windows() = false): c.build().destination(t) = c.initial {
+        theorem destination(once: c.build().repeats() = false): c.build().destination(t) = c.initial {
             let k := c.build();
-            have saved := k.save_slot(w, k.after(c.entry.rip), c.form.handler(c.entry.rip, w), sys);
-            h.returned.back.destination(sys).trans(saved).trans(h.first.found.location)
+            have saved := k.save_slot(w, k.after(c.entry.rip), c.form.handler(c.entry.rip, w), once);
+            h.returned.back.destination(once).trans(saved).trans(h.first.found.location)
         }
 
-        theorem target(win: c.build().windows() = true): c.build().address(0, t) = c.target() {
+        theorem via_register(
+            n: ℕ,
+            win: c.build().windows() = true, twice: c.build().repeats() = true,
+        ): c.build().address(n, t) = c.target() {
             let k := c.build();
-            have saved := k.keep_lookup(w, k.after(c.entry.rip), c.form.handler(c.entry.rip, w), win);
-            h.returned.back.address(win).trans(saved).trans(h.first.returned.back.address(win))
-                .trans(c.form.keep(c.entry, win))
+            have saved := k.keep_lookup(w, k.after(c.entry.rip), c.form.handler(c.entry.rip, w), n, win, twice);
+            h.returned.back.address(n, win, twice).trans(saved)
+                .trans(h.first.returned.back.address(n, win, twice)).trans(c.form.keep(c.entry, n, win, twice))
+        }
+
+        theorem target(twice: c.build().repeats() = true):
+            c.build().address(c.build().later(c.form.lookup), t) = c.target()
+        {
+            have cases: c.build().windows() = true ∨ c.build().windows() = false :=
+                match c.build().windows() {
+                    true => Inl(Refl()),
+                    false => Inr(Refl()),
+                };
+            match cases {
+                Inl(win) => h.via_register(_, win, twice),
+                Inr(sys) => c.form.direct(c.entry, t, h.rip, sys, twice),
+            }
         }
     }
 }

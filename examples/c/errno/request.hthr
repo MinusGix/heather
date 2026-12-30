@@ -30,7 +30,7 @@ namespace C::Errno {
 
         fn invoke(w: View) → View { c.form.invoke(c.entry.rip, w) }
 
-        fn destination → Linear { if c.build().windows() { c.later } else { c.initial } }
+        fn destination → Linear { if c.build().repeats() { c.later } else { c.initial } }
 
         fn Returned(u, w: View) → Sort { Errno::Returned(c.build(), c.entry.gpr.rsp, u, w) }
     }

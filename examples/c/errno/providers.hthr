@@ -17,9 +17,9 @@ namespace C::Errno {
             → Eventually(c.own, λ w => c.Returned(x, w) ∧ Found(c, w) ∧ P(w), x),
         free: (w: View) → First(c, w) → P(w) → (y: View) → Callback(c, w, y)
             → Eventually(c.own, λ t => c.Returned(y, t) ∧ Q(t), y),
-        repeat: c.build().windows() = true → (w, t: View) → Second(c, w, t)
+        repeat: c.build().repeats() = true → (w, t: View) → Second(c, w, t)
             → Q(t)
-            → (y: View) → Visit(c, c.build().again(t), c.target(), y)
+            → (y: View) → Visit(c, c.build().again(c.form.lookup, t), c.target(), y)
                 → Eventually(c.own, λ u => c.Returned(y, u) ∧ u.gpr.rax = c.later ∧ Q(u), y),
     }
 
@@ -48,19 +48,19 @@ namespace C::Errno {
             effect: Q(t),
         ): Eventually(c.own, λ u => Last(c, u) ∧ Q(u), t) {
             let post := λ (u: View) => Last(c, u) ∧ Q(u);
-            have cases: c.build().windows() = true ∨ c.build().windows() = false :=
-                match c.build().windows() {
+            have cases: c.build().repeats() = true ∨ c.build().repeats() = false :=
+                match c.build().repeats() {
                     true => Inl(Refl()),
                     false => Inr(Refl()),
                 };
             match cases {
-                Inr(sys) => Eventually::now(t, ⟨b.cached(i, sys), effect⟩),
-                Inl(win) => Eventually::then(own := c.own,
-                    P := Visit(c, c.build().again(t), c.target()), Q := post, v := t, b.getter(i, win),
+                Inr(once) => Eventually::now(t, ⟨b.cached(i, once), effect⟩),
+                Inl(twice) => Eventually::then(own := c.own,
+                    P := Visit(c, c.build().again(c.form.lookup, t), c.target()), Q := post, v := t, b.getter(i, twice),
                     λ y call => Eventually::weaken(own := c.own,
                         P := λ u => c.Returned(y, u) ∧ u.gpr.rax = c.later ∧ Q(u), Q := post, v := y,
-                        p.repeat(win, w, t, b, effect, y, call),
-                        λ u ret => ⟨b.fresh(i, win, u, ret.left.from(call.state), ret.right.left), ret.right.right⟩)),
+                        p.repeat(twice, w, t, b, effect, y, call),
+                        λ u ret => ⟨b.fresh(i, twice, u, ret.left.from(call.state), ret.right.left), ret.right.right⟩)),
             }
         }
 

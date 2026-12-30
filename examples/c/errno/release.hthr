@@ -17,6 +17,10 @@ namespace C::Errno {
             let r := w.gpr;
             let e := Bits::zext(64, error(w.mem, r.rax));
             let regs := match k {
+                gcc_again => r with { rdi = r.rbx, rbp = e },
+                clang_again => r with { rdi = r.rbx, rbp = e },
+                gcc_win_once => r with { rcx = r.rsi, rdi = e, rbx = r.rax },
+                clang_win_once => r with { rdi = r.rax, rbx = e, rcx = r.rsi },
                 gcc => r with { rdi = r.rbp, r12 = e, rbx = r.rax },
                 clang => r with { r14 = r.rax, rbp = e, rdi = r.rbx },
                 gcc_win => r with { rcx = r.rbx, rdi = e },
@@ -51,6 +55,14 @@ namespace C::Errno {
         let write := Rights::writing(own := own, w.down(), 8, g.link);
         match k generalizing (g) {
             gcc =>
+                λ _ => (load, (Rights::reading(own := own, _, 8, g.read), (write, (g.low, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))))),
+            gcc_again =>
+                λ _ => (load, (Rights::reading(own := own, _, 8, g.read), (write, (g.low, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))))),
+            clang_again =>
+                λ _ => (load, (Rights::reading(own := own, _, 8, g.read), (write, (g.low, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))))),
+            gcc_win_once =>
+                λ _ => (load, (Rights::reading(own := own, _, 8, g.read), (write, (g.low, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))))),
+            clang_win_once =>
                 λ _ => (load, (Rights::reading(own := own, _, 8, g.read), (write, (g.low, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))))),
             clang =>
                 λ _ => (load, (Rights::reading(own := own, _, 8, g.read), (write, (g.low, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))))),

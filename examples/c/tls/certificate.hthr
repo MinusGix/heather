@@ -34,10 +34,10 @@ namespace C::TLS {
                 → Eventually(c.own, AtFree(c), c.entry),
         compare: (c: Errno::Request) → c.form = f → (bias, lib: Linear)
             → Errno::Entry(c, s, bias)
-                → Runtime(c, s, l, r, bias, lib)
-                → Rights::Sound(c.own)
+                → (loader: Runtime(c, s, l, r, bias, lib))
+            → Rights::Sound(c.own)
                 → (a: Errno::Argument) → Errno::Related(c, a)
-                    → Allocator(c, a)
+                    → loader.Allocator(a)
                     → (policy: Store::Dynamic::Policy) → Eventually(c.own, Errno::Compared(c, a, policy), c.entry),
     }
 
@@ -51,6 +51,7 @@ namespace C::TLS {
         ⟨original, linux, link, k, h,
             λ c same _ _ start loader sound => loader.dispatch(k, h, sound, { rw(same); original.linked }, start),
             λ c same bias _ start loader sound a related free =>
-            original.compare(c, same, a, bias, start, sound, related, loader.external(k, h, sound, a, free))⟩
+            original.compare(c, same, a, bias, start, sound, related, loader.external(k, h, sound,
+                start.input({ rw(same); original.linked }, sound), a, free))⟩
     }
 }

@@ -68,10 +68,10 @@ namespace C::Errno {
             b: Second(c, w, t),
             same: Same(c, l, t),
             y: View,
-            call: Visit(c, c.build().again(t), c.target(), y),
+            call: Visit(c, c.build().again(c.form.lookup, t), c.target(), y),
         ): Same(c, l, y) {
             rw(Same, call.state.memory);
-            h.push(t, b.held(i), t.rip + bv(2, 64), c.build().address(0, t), same)
+            h.push(t, b.held(i), t.rip + bv(c.build().width(), 64), c.build().address(c.build().later(c.form.lookup), t), same)
         }
 
         theorem finish(z: View, d: Done(c, Same(c, l), z)): Same(c, l, z) {

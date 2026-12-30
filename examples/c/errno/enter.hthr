@@ -7,6 +7,7 @@ import x86::Thread::Pieces;
 import x86::Thread::Shows;
 import x86::Thread::Calls;
 import x86::Thread::Operands;
+import std::core::bool;
 
 namespace C::Errno::Form(f: Form) {
     theorem location(v, w: View, h: Relay::Reached(f.staged(v), w)):
@@ -16,6 +17,10 @@ namespace C::Errno::Form(f: Form) {
         rw(Build::back, start, Linear::plus_plus);
         match f.build {
             gcc => Refl(),
+            gcc_again => Refl(),
+            clang_again => Refl(),
+            gcc_win_once => Refl(),
+            clang_win_once => Refl(),
             clang => Refl(),
             gcc_win => Refl(),
             clang_win => Refl(),
@@ -30,14 +35,47 @@ namespace C::Errno::Form(f: Form) {
                     rw(Build::address, back, getter, symbol, -Follows::moved_sum);
                     Refl()
                 },
+                gcc_again => {
+                    have back := Form::mk(Build::gcc_again, a, b).location(v, w, h);
+                    rw(Build::address, back, getter, symbol, -Follows::moved_sum);
+                    Refl()
+                },
+                clang_again => {
+                    have back := Form::mk(Build::clang_again, a, b).location(v, w, h);
+                    rw(Build::address, back, getter, symbol, -Follows::moved_sum);
+                    Refl()
+                },
                 clang => {
                     have back := Form::mk(Build::clang, a, b).location(v, w, h);
                     rw(Build::address, back, getter, symbol, -Follows::moved_sum);
                     Refl()
                 },
+                gcc_win_once =>
+                    { rw(Build::address, Form::mk(Build::gcc_win_once, a, b).location(v, w, h), h.memory); Refl() },
+                clang_win_once =>
+                    { rw(Build::address, Form::mk(Build::clang_win_once, a, b).location(v, w, h), h.memory); Refl() },
                 gcc_win => { rw(Build::address, h.registers); Refl() },
                 clang_win => { rw(Build::address, h.registers); Refl() },
             },
+        }
+    }
+
+    theorem direct_import(
+        own: Rights, v: View,
+        g: Ready(f, own, v),
+        win: f.build.windows() = true, once: f.build.repeats() = false,
+    ): own.Reads(Relay::slot(Act::moved(v.rip + bv(f.build.resume(), 64), bv(f.lookup, 64)))) {
+        have avail := g.reads(win);
+        rw(symbol) in avail;
+        match f.build generalizing (win, once, avail) {
+            gcc => impossible_ft(win),
+            clang => impossible_ft(win),
+            gcc_again => impossible_ft(win),
+            clang_again => impossible_ft(win),
+            gcc_win => impossible_tf(once),
+            clang_win => impossible_tf(once),
+            gcc_win_once => avail,
+            clang_win_once => avail,
         }
     }
 
@@ -70,7 +108,8 @@ namespace C::Errno::Form(f: Form) {
                     ⟨Refl(), { rw(View::called, View::pushed, same, h.registers); Refl() },
                         { rw(View::called, View::pushed, same, h.memory); Refl() }, h.up, h.kept, h.vectors⟩
                 };
-                f.build.step(own := own, p.sound, w, f.lookup, f.line(own, v, p, w, h.rip), room, lands,
+                f.build.step(own := own, p.sound, w, f.lookup, f.line(own, v, p, w, h.rip), room,
+                    λ win once => { rw(link); f.direct_import(own, v, g, win, once) }, lands,
                     post := post, got)
             })
     }

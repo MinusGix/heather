@@ -14,6 +14,8 @@ namespace C::Errno {
         match k {
             gcc => w.gpr.rbp,
             clang_win => w.gpr.rsi,
+            clang_win_once => w.gpr.rsi,
+            gcc_win_once => w.gpr.rsi,
             _ => w.gpr.rbx,
         }
     }
@@ -25,12 +27,20 @@ namespace C::Errno {
                 clang => cong_fn(λ (s: Saved) => s.rbx, h.returns.saved),
                 gcc_win => cong_fn(λ (s: Saved) => s.rbx, h.returns.saved),
                 clang_win => h.si(Refl()),
+                gcc_win_once => h.si(Refl()),
+                clang_win_once => h.si(Refl()),
+                gcc_again => cong_fn(λ (s: Saved) => s.rbx, h.returns.saved),
+                clang_again => cong_fn(λ (s: Saved) => s.rbx, h.returns.saved),
             }
         }
 
-        theorem address(win: k.windows() = true): k.address(0, w) = k.address(0, v) {
-            match k generalizing (h, win) {
+        theorem address(n: ℕ, win: k.windows() = true, twice: k.repeats() = true): k.address(n, w) = k.address(n, v) {
+            match k generalizing (h, win, twice) {
                 gcc => impossible_ft(win),
+                gcc_again => impossible_ft(win),
+                clang_again => impossible_ft(win),
+                gcc_win_once => impossible_ft(twice),
+                clang_win_once => impossible_ft(twice),
                 clang => impossible_ft(win),
                 gcc_win => h.si(win),
                 clang_win => h.di(win),
@@ -41,6 +51,10 @@ namespace C::Errno {
             have preserved: k.saved_error(w.gpr) = k.saved_error(v.gpr) := match k generalizing (h) {
                 gcc => cong_fn(λ (s: Saved) => s.r12, h.returns.saved),
                 clang => cong_fn(λ (s: Saved) => s.rbp, h.returns.saved),
+                gcc_win_once => h.di(Refl()),
+                clang_win_once => cong_fn(λ (s: Saved) => s.rbx, h.returns.saved),
+                gcc_again => cong_fn(λ (s: Saved) => s.rbp, h.returns.saved),
+                clang_again => cong_fn(λ (s: Saved) => s.rbp, h.returns.saved),
                 gcc_win => h.di(Refl()),
                 clang_win => cong_fn(λ (s: Saved) => s.rbx, h.returns.saved),
             };
@@ -48,12 +62,16 @@ namespace C::Errno {
             Refl()
         }
 
-        theorem destination(sys: k.windows() = false): k.destination(w) = k.destination(v) {
-            match k generalizing (h, sys) {
+        theorem destination(once: k.repeats() = false): k.destination(w) = k.destination(v) {
+            match k generalizing (h, once) {
                 gcc => cong_fn(λ (s: Saved) => s.rbx, h.returns.saved),
                 clang => cong_fn(λ (s: Saved) => s.r14, h.returns.saved),
-                gcc_win => impossible_tf(sys),
-                clang_win => impossible_tf(sys),
+                gcc_win_once => cong_fn(λ (s: Saved) => s.rbx, h.returns.saved),
+                clang_win_once => h.di(Refl()),
+                gcc_again => impossible_tf(once),
+                clang_again => impossible_tf(once),
+                gcc_win => impossible_tf(once),
+                clang_win => impossible_tf(once),
             }
         }
     }

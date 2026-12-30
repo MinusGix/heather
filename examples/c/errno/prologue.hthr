@@ -1,10 +1,12 @@
-// Stop immediately before the first call. Capture the loaded import
-// address on Windows and the original argument on both systems.
+// Stop immediately before the first call. Capture the original
+// argument and any import address already loaded.
 export import self::stack;
 import x86::Thread::View::{ View };
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Pieces;
 import x86::Thread::Shows;
+import std::data::bitvec::ring;
+import std::core::logic;
 
 namespace C::Errno {
     theorem prefix(own: Rights, v: View, k: Build, a, b: ℕ, g: Ready(Form::mk(k, a, b), own, v)):
@@ -16,6 +18,12 @@ namespace C::Errno {
         let z := Rights::writing(own := own, third(v.gpr.rsp), 8, g.c);
         match k generalizing (g) {
             gcc => λ _ => (x, (y, (z, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())))),
+            gcc_again => λ _ => (x, (y, Relay::Reached::mk(Refl(),
+                cong_fn(λ sp => v.gpr with { rbx = v.gpr.rdi, rsp = sp },
+                    BitVec::sub_eq_add_neg(second(v.gpr.rsp), bv(8, 64))), Refl(), Refl(), Refl(), Refl()))),
+            clang_again => λ _ => (x, (y, (z, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())))),
+            gcc_win_once => λ _ => (x, (y, (z, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())))),
+            clang_win_once => λ _ => (x, (y, (z, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())))),
             clang => λ _ => (x, (y, (z, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())))),
             gcc_win => λ _ => (x, (y, (z, (
                 Rights::reading(own := own, Form::mk(Build::gcc_win, a, b).symbol(v.rip), 8, g.reads(Refl())),
@@ -45,6 +53,10 @@ namespace C::Errno {
             rw(View::down, staged);
             match f.build {
                 gcc => Refl(),
+                gcc_again => Refl(),
+                clang_again => Refl(),
+                gcc_win_once => Refl(),
+                clang_win_once => Refl(),
                 clang => Refl(),
                 gcc_win => Refl(),
                 clang_win => Refl(),

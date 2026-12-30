@@ -1,5 +1,6 @@
-// Each source access names the thread's error slot. Linux calls a
-// PLT entry once. Windows loads a DLL import and calls it twice.
+// Classify the measured instruction sequences. With the original
+// headers only the Windows code calls twice. A one-declaration
+// control on each platform reverses that choice without changing ABI.
 export import examples::c::resize::verified;
 export import examples::c::enums::prefix;
 import x86::Thread::Asm;
@@ -15,6 +16,10 @@ namespace C::Errno {
         clang,
         gcc_win,
         clang_win,
+        gcc_again,
+        clang_again,
+        gcc_win_once,
+        clang_win_once,
     }
 
     namespace Build(k: Build) {
@@ -22,23 +27,55 @@ namespace C::Errno {
             match k {
                 gcc_win => true,
                 clang_win => true,
+                gcc_win_once => true,
+                clang_win_once => true,
                 _ => false,
             }
         }
 
         fn abi → Object::Target { if k.windows() { Object::Target::windows } else { Object::Target::sysv } }
 
-        fn resume → ℕ { if k.windows() { 19 } else { 12 } }
+        fn repeats → Bool {
+            match k {
+                gcc_again => true,
+                clang_again => true,
+                gcc_win => true,
+                clang_win => true,
+                _ => false,
+            }
+        }
+
+        fn width → ℕ {
+            if k.windows() { if k.repeats() { 2 } else { 6 } } else { 5 }
+        }
+
+        fn resume → ℕ {
+            match k {
+                gcc => 12,
+                clang => 12,
+                gcc_again => 14,
+                clang_again => 11,
+                gcc_win_once => 16,
+                clang_win_once => 16,
+                _ => 19,
+            }
+        }
 
         fn released → ℕ {
             match k {
                 gcc => 27,
                 clang => 26,
+                gcc_again => 25,
+                clang_again => 22,
                 _ => 30,
             }
         }
 
-        fn store → ℕ { if k.windows() { 32 } else { k.released() } }
+        fn store → ℕ { if k.repeats() { k.released() + k.width() } else { k.released() } }
+
+        // When both calls are relative, their displacements differ
+        // by the distance between the two return addresses.
+        fn later(n: ℕ) → ℕ { (bv(n, 64) - bv(k.store() - k.resume(), 64)).to_nat() }
     }
 
     struct Form {
@@ -69,6 +106,8 @@ namespace C::Errno {
         match s {
             gcc_win => asm([0xff, 0xd6], reg(Gpr::rsi)),
             clang_win => asm([0xff, 0xd7], reg(Gpr::rdi)),
+            gcc_win_once => callback(n),
+            clang_win_once => callback(n),
             _ => Relay::call(n),
         }
     }

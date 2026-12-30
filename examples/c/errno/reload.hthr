@@ -1,5 +1,5 @@
-// The final store is followed by three register reloads and a
-// return. Expose which memory those four loads actually read.
+// After the store, reload the saved registers and return.
+// Neither Linux control reloads the padding word.
 export import self::again;
 import x86::Thread::View::{ View };
 import x86::Thread::Steps::{ Eventually };
@@ -16,6 +16,8 @@ namespace C::Errno {
     namespace Build(k: Build) {
         fn destination(w: View) → Linear {
             match k {
+                gcc_win_once => w.gpr.rbx,
+                clang_win_once => w.gpr.rdi,
                 gcc => w.gpr.rbx,
                 clang => w.gpr.r14,
                 _ => w.gpr.rax,
@@ -24,10 +26,14 @@ namespace C::Errno {
 
         fn saved_error(r: Gprs) → Linear {
             match k {
+                gcc_again => r.rbp,
+                clang_again => r.rbp,
                 gcc => r.r12,
                 clang => r.rbp,
                 gcc_win => r.rdi,
+                gcc_win_once => r.rdi,
                 clang_win => r.rbx,
+                clang_win_once => r.rbx,
             }
         }
 
@@ -39,10 +45,14 @@ namespace C::Errno {
 
         fn reload(r: Gprs, x, y, z, sp: Linear) → Gprs {
             match k {
+                gcc_again => r with { rbx = y, rbp = z, rsp = sp },
+                clang_again => r with { rbx = y, rbp = z, rsp = sp },
                 gcc => r with { rbx = x, rbp = y, r12 = z, rsp = sp },
                 clang => r with { rbx = x, r14 = y, rbp = z, rsp = sp },
                 gcc_win => r with { rbx = x, rsi = y, rdi = z, rsp = sp },
+                gcc_win_once => r with { rbx = x, rsi = y, rdi = z, rsp = sp },
                 clang_win => r with { rbx = x, rdi = y, rsi = z, rsp = sp },
+                clang_win_once => r with { rbx = x, rdi = y, rsi = z, rsp = sp },
             }
         }
 

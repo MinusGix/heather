@@ -1,0 +1,65 @@
+// The nested call link cannot change the three words read by the
+// PLT and libc. A double lookup needs the allocator to preserve
+// those words from its own entry to its return.
+export import self::runtime;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+import x86::Thread::Low;
+import x86::Thread::Memory;
+import x86::State::Regs;
+import std::data::bitvec::ring;
+import std::core::option;
+
+namespace C::TLS::Runtime({ c: Errno::Request }, { s: Errno::Site }, { l: PLT }, { r: Routine },
+    { bias, lib: Linear }, e: Runtime(c, s, l, r, bias, lib)) {
+    theorem pushed(
+        w: View,
+        h: Errno::Held(c.build(), c.entry, w),
+        pc, to: Linear, y: View,
+        visit: Relay::Reached(w.called(pc, to), y),
+        same: e.Same(w.mem, c.entry.mem),
+    ): e.Same(y.mem, c.entry.mem) {
+        have preserved: (a: Linear) → Errno::Clear(c.build(), c.entry.gpr.rsp, Relay::slot(a))
+            → Errno::word(y.mem, a) = Errno::word(w.mem, a) := λ a clear => {
+                have away: Relay::slot(w.down()).Apart(Relay::slot(a)) := { rw(h.down); clear.link };
+                rw(visit.memory);
+                Bytewise::same_word(_, w.mem, 64, 8, a, w.mem.write_elsewhere(8, w.down(), pc, _, away))
+            };
+        ⟨preserved(_, e.first).trans(same.got), preserved(_, e.second).trans(same.offset),
+            preserved(_, e.third).trans(same.thread)⟩
+    }
+
+    fn Allocator(a: Errno::Argument) → Sort(1) {
+        (w: View) → Errno::First(c, w) → (y: View) → Errno::Callback(c, w, y)
+            → c.build().abi().first(y) = a.bits()
+            → a.thread.pool.Accepts(a.p)
+            → (a.p ≠ None → a.bits() ≠ 0)
+            → a.layout.RepresentsPointers(a.thread.pool.cells, y.mem)
+            → Eventually(c.own, λ t => c.Returned(y, t)
+                ∧ Object::Transfer::Keeps(a.survivors(), y.mem, t.mem)
+                ∧ e.Needs(t.mem, y.mem), y)
+    }
+
+    theorem retained(
+        i: Errno::Input(c),
+        w: View,
+        first: Errno::First(c, w), before: e.Stable(w),
+        y: View,
+        call: Errno::Callback(c, w, y),
+        t: View,
+        after: e.Needs(t.mem, y.mem),
+    ): e.Stable(t) {
+        λ twice => {
+            have saved := e.pushed(c.build().protected(w), first.held(i).ready, c.build().after(c.entry.rip),
+                c.form.handler(c.entry.rip, w), y, call.visit.state, before(twice));
+            have kept := after(twice);
+            ⟨kept.got.trans(saved.got), kept.offset.trans(saved.offset), kept.thread.trans(saved.thread)⟩
+        }
+    }
+}

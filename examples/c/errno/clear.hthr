@@ -26,8 +26,12 @@ namespace C::Errno {
             let b := a.write(8, y, k.b(v.gpr));
             have left := v.mem.write_elsewhere(8, x, k.a(v.gpr), r, h.away(x, { rw(-at); Frame::z(_) }));
             have middle := a.write_elsewhere(8, y, k.b(v.gpr), r, h.away(y, { rw(-at); Frame::y(_) }));
-            have right := b.write_elsewhere(8, z, v.gpr.rbx, r, h.away(z, { rw(-at); Frame::x(_) }));
-            λ p inside => right(p, inside).trans(middle(p, inside)).trans(left(p, inside))
+            have right := b.write_elsewhere(8, z, k.c(v), r, h.away(z, { rw(-at); Frame::x(_) }));
+            rw(Build::saves);
+            match k.extra() {
+                false => λ p inside => middle(p, inside).trans(left(p, inside)),
+                true => λ p inside => right(p, inside).trans(middle(p, inside)).trans(left(p, inside)),
+            }
         }
     }
 

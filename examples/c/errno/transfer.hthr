@@ -16,16 +16,27 @@ namespace C::Errno {
             rw(enter, staged);
             match f.build {
                 gcc => Refl(),
+                gcc_again => Refl(),
+                clang_again => Refl(),
+                gcc_win_once => Refl(),
+                clang_win_once => Refl(),
                 clang => Refl(),
                 gcc_win => Refl(),
                 clang_win => Refl(),
             }
         }
 
-        theorem keep(v: View, win: f.build.windows() = true): f.build.address(0, f.enter(v)) = f.getter(v) {
+        theorem keep(
+            v: View, n: ℕ,
+            win: f.build.windows() = true, twice: f.build.repeats() = true,
+        ): f.build.address(n, f.enter(v)) = f.getter(v) {
             rw(enter, staged);
-            match f.build generalizing (win) {
+            match f.build generalizing (win, twice) {
                 gcc => impossible_ft(win),
+                gcc_again => impossible_ft(win),
+                clang_again => impossible_ft(win),
+                gcc_win_once => impossible_ft(twice),
+                clang_win_once => impossible_ft(twice),
                 clang => impossible_ft(win),
                 gcc_win => Refl(),
                 clang_win => Refl(),
@@ -37,6 +48,10 @@ namespace C::Errno {
         theorem pass(w: View, pc, to: Linear): k.abi().first(k.protected(w).called(pc, to)) = k.argument(w) {
             match k {
                 gcc => Refl(),
+                gcc_again => Refl(),
+                clang_again => Refl(),
+                gcc_win_once => Refl(),
+                clang_win_once => Refl(),
                 clang => Refl(),
                 gcc_win => Refl(),
                 clang_win => Refl(),
@@ -47,47 +62,68 @@ namespace C::Errno {
             let low := Bits::low32(error(w.mem, w.gpr.rax));
             match k {
                 gcc => low,
+                gcc_again => low,
+                clang_again => low,
+                gcc_win_once => low,
+                clang_win_once => low,
                 clang => low,
                 gcc_win => low,
                 clang_win => low,
             }
         }
 
-        theorem save_slot(w: View, pc, to: Linear, sys: k.windows() = false):
+        theorem save_slot(w: View, pc, to: Linear, once: k.repeats() = false):
             k.destination(k.protected(w).called(pc, to)) = w.gpr.rax
         {
-            match k generalizing (sys) {
+            match k generalizing (once) {
+                gcc_win_once => Refl(),
+                clang_win_once => Refl(),
                 gcc => Refl(),
                 clang => Refl(),
-                gcc_win => impossible_tf(sys),
-                clang_win => impossible_tf(sys),
+                gcc_again => impossible_tf(once),
+                clang_again => impossible_tf(once),
+                gcc_win => impossible_tf(once),
+                clang_win => impossible_tf(once),
             }
         }
 
-        theorem keep_lookup(w: View, pc, to: Linear, win: k.windows() = true):
-            k.address(0, k.protected(w).called(pc, to)) = k.address(0, w)
-        {
-            match k generalizing (win) {
+        theorem keep_lookup(
+            w: View, pc, to: Linear, n: ℕ,
+            win: k.windows() = true, twice: k.repeats() = true,
+        ): k.address(n, k.protected(w).called(pc, to)) = k.address(n, w) {
+            match k generalizing (win, twice) {
                 gcc => impossible_ft(win),
+                gcc_again => impossible_ft(win),
+                clang_again => impossible_ft(win),
+                gcc_win_once => impossible_ft(twice),
+                clang_win_once => impossible_ft(twice),
                 clang => impossible_ft(win),
                 gcc_win => Refl(),
                 clang_win => Refl(),
             }
         }
 
-        theorem still(t: View): k.value(k.again(t)) = k.value(t) {
+        theorem still(n: ℕ, t: View): k.value(k.again(n, t)) = k.value(t) {
             match k {
                 gcc => Refl(),
+                gcc_again => Refl(),
+                clang_again => Refl(),
+                gcc_win_once => Refl(),
+                clang_win_once => Refl(),
                 clang => Refl(),
                 gcc_win => Refl(),
                 clang_win => Refl(),
             }
         }
 
-        theorem fresh(w: View, win: k.windows() = true): k.destination(w) = w.gpr.rax {
-            match k generalizing (win) {
-                gcc => impossible_ft(win),
-                clang => impossible_ft(win),
+        theorem fresh(w: View, twice: k.repeats() = true): k.destination(w) = w.gpr.rax {
+            match k generalizing (twice) {
+                gcc => impossible_ft(twice),
+                clang => impossible_ft(twice),
+                gcc_win_once => impossible_ft(twice),
+                clang_win_once => impossible_ft(twice),
+                gcc_again => Refl(),
+                clang_again => Refl(),
                 gcc_win => Refl(),
                 clang_win => Refl(),
             }

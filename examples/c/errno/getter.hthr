@@ -1,4 +1,4 @@
-// Execute either encoding of the call. Both push the address of
+// Execute each encoding of the call. Both push the address of
 // the following instruction before entering the provider.
 export import self::prologue;
 import x86::Thread::View::{ View };
@@ -9,12 +9,14 @@ import x86::Thread::Calls;
 import x86::Thread::Operands;
 
 namespace C::Errno::Build(k: Build) {
-    fn back(v: View) → Linear { v.rip + bv(if k.windows() { 2 } else { 5 }, 64) }
+    fn back(v: View) → Linear { v.rip + bv(k.width(), 64) }
 
     fn address(n: ℕ, v: View) → Linear {
         match k {
             gcc_win => v.gpr.rsi,
             clang_win => v.gpr.rdi,
+            gcc_win_once => v.mem.word(64, 8, Act::moved(k.back(v), bv(n, 64))),
+            clang_win_once => v.mem.word(64, 8, Act::moved(k.back(v), bv(n, 64))),
             _ => k.back(v) + bv(n, 64),
         }
     }
@@ -30,6 +32,10 @@ namespace C::Errno::Build(k: Build) {
         have placed := Code::placed_from(own, base, lines, k.site(), p.placed);
         match k {
             gcc => AsmLine::HereWith::mk(right.fst, { rw(site); placed.fst }),
+            gcc_again => AsmLine::HereWith::mk(right.fst, { rw(site); placed.fst }),
+            clang_again => AsmLine::HereWith::mk(right.fst, { rw(site); placed.fst }),
+            gcc_win_once => AsmLine::HereWith::mk(right.fst, { rw(site); placed.fst }),
+            clang_win_once => AsmLine::HereWith::mk(right.fst, { rw(site); placed.fst }),
             clang => AsmLine::HereWith::mk(right.fst, { rw(site); placed.fst }),
             gcc_win => AsmLine::HereWith::mk(right.fst, { rw(site); placed.fst }),
             clang_win => AsmLine::HereWith::mk(right.fst, { rw(site); placed.fst }),
@@ -42,14 +48,23 @@ namespace C::Errno::Build(k: Build) {
         w: View, a: ℕ,
         here: AsmLine::HereWith(own, w, lookup(k, a)),
         stack: own.Writes(Relay::slot(w.down())),
+        read: k.windows() = true → k.repeats() = false → own.Reads(Relay::slot(Act::moved(k.back(w), bv(a, 64)))),
         lands: k.address(a, w).to_nat() < 2 ^ 47,
         { post: View → Sort },
         visit: post(w.called(k.back(w), k.address(a, w))),
     ): Eventually(own, post, w) {
         let write := Rights::writing(own := own, w.down(), 8, stack);
-        match k generalizing (here, lands, visit) {
+        match k generalizing (here, read, lands, visit) {
             gcc => AsmLine::step_with(own := own, sound, Q := post, w, lookup(Build::gcc, a), here,
                 λ _ => ((write, (lands, ())), Eventually::now(_, visit))),
+            gcc_again => AsmLine::step_with(own := own, sound, Q := post, w, lookup(Build::gcc_again, a), here,
+                λ _ => ((write, (lands, ())), Eventually::now(_, visit))),
+            clang_again => AsmLine::step_with(own := own, sound, Q := post, w, lookup(Build::clang_again, a), here,
+                λ _ => ((write, (lands, ())), Eventually::now(_, visit))),
+            gcc_win_once => AsmLine::step_with(own := own, sound, Q := post, w, lookup(Build::gcc_win_once, a), here,
+                λ _ => ((Rights::reading(own := own, _, 8, read(Refl(), Refl())), (write, (lands, ()))), Eventually::now(_, visit))),
+            clang_win_once => AsmLine::step_with(own := own, sound, Q := post, w, lookup(Build::clang_win_once, a), here,
+                λ _ => ((Rights::reading(own := own, _, 8, read(Refl(), Refl())), (write, (lands, ()))), Eventually::now(_, visit))),
             clang => AsmLine::step_with(own := own, sound, Q := post, w, lookup(Build::clang, a), here,
                 λ _ => ((write, (lands, ())), Eventually::now(_, visit))),
             gcc_win => AsmLine::step_with(own := own, sound, Q := post, w, lookup(Build::gcc_win, a), here,

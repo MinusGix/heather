@@ -1,4 +1,5 @@
-// Discharge the same six permission checks in all four epilogues.
+// A three-word frame suffices for every epilogue. When only two
+// registers were saved, the CPU skips the first slot.
 export import self::reload;
 import x86::Thread::View::{ View };
 import x86::Thread::Steps::{ Eventually };
@@ -26,6 +27,18 @@ namespace C::Errno {
                             (Rights::reading(own := own, up(up(up(x))), 8, g.link),
                                 (g.low, result))))))
         }
+
+        theorem skip({ z: View }, result: Relay::Reached(k.leave(w), z)): Needing(own, [
+            Need::writes(k.destination(w), 4),
+            Need::reads(up(k.base(w.gpr.rsp)), 8),
+            Need::reads(up(up(k.base(w.gpr.rsp))), 8),
+            Need::reads(up(up(up(k.base(w.gpr.rsp)))), 8),
+            Need::lands(k.leave(w).rip),
+        ], Relay::Reached(k.leave(w), z))
+        {
+            let all := g.enough(result);
+            (all.fst, all.snd.snd)
+        }
     }
 
     theorem tail(own: Rights, pc: Linear, w: View, k: Build, a, b: ℕ, g: Return(k, own, w)):
@@ -33,6 +46,10 @@ namespace C::Errno {
     {
         match k generalizing (g) {
             gcc => λ _ => g.enough(⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩),
+            gcc_again => λ _ => g.skip(⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩),
+            clang_again => λ _ => g.skip(⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩),
+            gcc_win_once => λ _ => g.enough(⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩),
+            clang_win_once => λ _ => g.enough(⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩),
             clang => λ _ => g.enough(⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩),
             gcc_win => λ _ => g.enough(⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩),
             clang_win => λ _ => g.enough(⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩),

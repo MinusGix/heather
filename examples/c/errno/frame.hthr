@@ -13,6 +13,8 @@ namespace C::Errno {
         match k {
             gcc => r with { rbx = s.rbx, rbp = s.rbp, r12 = s.r12 },
             clang => r with { rbx = s.rbx, rbp = s.rbp, r14 = s.r14 },
+            gcc_again => r with { rbx = s.rbx, rbp = s.rbp },
+            clang_again => r with { rbx = s.rbx, rbp = s.rbp },
             _ => r with { rbx = s.rbx },
         }
     }
@@ -30,6 +32,10 @@ namespace C::Errno {
         rw(staged);
         match f.build {
             gcc => ⟨Refl(), pushed(_, v), Refl(), Refl(), λ _ _ _ => Refl(), Refl()⟩,
+            gcc_again => ⟨Refl(), pushed(_, v), Refl(), Refl(), λ _ _ _ => Refl(), Refl()⟩,
+            clang_again => ⟨Refl(), pushed(_, v), Refl(), Refl(), λ _ _ _ => Refl(), Refl()⟩,
+            gcc_win_once => ⟨Refl(), pushed(_, v), Refl(), Refl(), λ _ _ _ => Refl(), Refl()⟩,
+            clang_win_once => ⟨Refl(), pushed(_, v), Refl(), Refl(), λ _ _ _ => Refl(), Refl()⟩,
             clang => ⟨Refl(), pushed(_, v), Refl(), Refl(), λ _ _ _ => Refl(), Refl()⟩,
             gcc_win => ⟨Refl(), pushed(_, v), Refl(), Refl(), λ _ _ _ => Refl(), Refl()⟩,
             clang_win => ⟨Refl(), pushed(_, v), Refl(), Refl(), λ _ _ _ => Refl(), Refl()⟩,
@@ -43,6 +49,10 @@ namespace C::Errno {
             rw(Build::protected);
             match k generalizing (h) {
                 gcc => ⟨h.sp, h.words, h.registers, h.kept, h.vectors, h.up⟩,
+                gcc_again => ⟨h.sp, h.words, h.registers, h.kept, h.vectors, h.up⟩,
+                clang_again => ⟨h.sp, h.words, h.registers, h.kept, h.vectors, h.up⟩,
+                gcc_win_once => ⟨h.sp, h.words, h.registers, h.kept, h.vectors, h.up⟩,
+                clang_win_once => ⟨h.sp, h.words, h.registers, h.kept, h.vectors, h.up⟩,
                 clang => ⟨h.sp, h.words, h.registers, h.kept, h.vectors, h.up⟩,
                 gcc_win => ⟨h.sp, h.words, h.registers, h.kept, h.vectors, h.up⟩,
                 clang_win => ⟨h.sp, h.words, h.registers, h.kept, h.vectors, h.up⟩,

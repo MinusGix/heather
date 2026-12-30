@@ -47,24 +47,43 @@ namespace C::TLS {
         Bytewise::same_word(_, _, 64, 8, p, c.form.keeps(c.entry, _, clear))
     }
 
+    // Loader and thread state. The int pointed to by the getter
+    // is deliberately absent, so free can change it.
+    struct Words(l: PLT, r: Routine, bias, lib, fs: Linear, m, n: Bytewise) {
+        got: Errno::word(m, bias + bv(l.got, 64)) = Errno::word(n, bias + bv(l.got, 64)),
+        offset: Errno::word(m, lib + bv(r.cell, 64)) = Errno::word(n, lib + bv(r.cell, 64)),
+        thread: Errno::word(m, fs) = Errno::word(n, fs),
+    }
+
     namespace Runtime({ c: Errno::Request }, { s: Errno::Site }, { l: PLT }, { r: Routine },
         { bias, lib: Linear }, e: Runtime(c, s, l, r, bias, lib)) {
+        fn Same(m, n: Bytewise) → Sort { Words(l, r, bias, lib, c.entry.kept.fsBase, m, n) }
+
+        fn Needs(m, n: Bytewise) → Sort { c.build().repeats() = true → e.Same(m, n) }
+
+        fn Stable(x: View) → Sort { e.Needs(x.mem, c.entry.mem) }
+
+        theorem start(x: View, call: Errno::Visit(c, c.run(), c.target(), x)): e.Same(x.mem, c.entry.mem) {
+            ⟨intact(call, _, e.first), intact(call, _, e.second), intact(call, _, e.third)⟩
+        }
+
         theorem bound(
             x: View,
-            call: Errno::Visit(c, c.run(), c.target(), x), at: x.rip = s.target(bias, c),
+            same: e.Same(x.mem, c.entry.mem), kept: x.kept = c.entry.kept, at: x.rip = s.target(bias, c),
         ): Bound(l, r, c.own, x, bias, lib) {
             have pc: x.rip = bias + bv(l.entry, 64) := {
                 rw(Errno::Site::target, e.linux, Errno::Site::symbol, e.link) in at;
                 at
             };
-            have kept: x.kept = c.entry.kept := call.state.kept;
-            ⟨⟨pc, { rw(pc); e.plt }, e.got, intact(call, _, e.first).trans(e.resolved), e.lands⟩,
+            ⟨⟨pc, { rw(pc); e.plt }, e.got, same.got.trans(e.resolved), e.lands⟩,
                 e.code, e.offset, { rw(kept); e.low }, { rw(kept); e.thread }⟩
         }
 
-        theorem result(x: View, call: Errno::Visit(c, c.run(), c.target(), x)): pointer(x, lib, r) = c.initial {
-            have kept: x.kept = c.entry.kept := call.state.kept;
-            rw(pointer, kept, intact(call, _, e.second), intact(call, _, e.third));
+        theorem result(
+            x: View,
+            same: e.Same(x.mem, c.entry.mem), kept: x.kept = c.entry.kept,
+        ): pointer(x, lib, r) = c.initial {
+            rw(pointer, kept, same.offset, same.thread);
             e.lookup
         }
     }

@@ -1,6 +1,7 @@
 // These are local obligations on each separately linked callee.
 // The free handler can reuse the retired storage and change errno.
-// Only the remaining live bytes have to survive that call.
+// The provider can thread a private invariant across calls. For a
+// second glibc lookup this will record three loader/thread words.
 export import self::meaning;
 import x86::Thread::View::{ View };
 import x86::Thread::Steps::{ Eventually };
@@ -15,52 +16,60 @@ import std::core::option;
 
 namespace C::Errno {
     struct External(c: Request, a: Argument, s: Site, bias: Linear) {
+        invariant: View → Sort,
         lookup: (x: View) → Visit(c, c.run(), c.target(), x)
             → x.rip = s.target(bias, c)
-            → Eventually(c.own, λ w => Lookup(c, s, bias, x, w) ∧ Object::Transfer::Keeps(a.layout, x.mem, w.mem), x),
-        free: (w: View) → First(c, w) → (y: View) → Callback(c, w, y)
+            → Eventually(c.own, λ w => Lookup(c, s, bias, x, w) ∧ Object::Transfer::Keeps(a.layout, x.mem, w.mem) ∧ invariant(w), x),
+        free: (w: View) → First(c, w) → invariant(w) → (y: View) → Callback(c, w, y)
             → c.build().abi().first(y) = a.bits()
             → a.thread.pool.Accepts(a.p)
             → (a.p ≠ None → a.bits() ≠ 0)
             → a.layout.RepresentsPointers(a.thread.pool.cells, y.mem)
-            → Eventually(c.own, λ t => c.Returned(y, t) ∧ Object::Transfer::Keeps(a.survivors(), y.mem, t.mem), y),
-        repeat: c.build().windows() = true → (w, t: View) → Second(c, w, t)
-            → (y: View) → Visit(c, c.build().again(t), c.target(), y)
+            → Eventually(c.own, λ t => c.Returned(y, t) ∧ Object::Transfer::Keeps(a.survivors(), y.mem, t.mem) ∧ invariant(t), y),
+        repeat: c.build().repeats() = true → (w, t: View) → Second(c, w, t)
+            → invariant(t)
+            → (y: View) → Visit(c, c.build().again(c.form.lookup, t), c.target(), y)
                 → y.rip = s.target(bias, c)
                 → Eventually(c.own, λ u => c.Returned(y, u)
                     ∧ u.gpr.rax = c.initial
-                    ∧ Object::Transfer::Keeps(a.survivors(), y.mem, u.mem), y),
+                    ∧ Object::Transfer::Keeps(a.survivors(), y.mem, u.mem)
+                    ∧ invariant(u), y),
     }
 
     namespace External({ c: Request }, { a: Argument }, { s: Site }, { bias: Linear }, p: External(c, a, s, bias)) {
+        fn Before(w: View) → Sort { a.Before(c, w) ∧ p.invariant(w) }
+
+        fn After(t: View) → Sort { a.After(c, t) ∧ p.invariant(t) }
+
         theorem first(
             m: Match(c.form, s), e: Entry(c, s, bias), r: Related(c, a),
             x: View,
             call: Visit(c, c.run(), c.target(), x),
-        ): Eventually(c.own, λ w => c.Returned(x, w) ∧ Found(c, w) ∧ a.Before(c, w), x) {
+        ): Eventually(c.own, λ w => c.Returned(x, w) ∧ Found(c, w) ∧ p.Before(w), x) {
             have start := r.away.first(x, call);
             Eventually::weaken(own := c.own, v := x,
-                P := λ w => Lookup(c, s, bias, x, w) ∧ Object::Transfer::Keeps(a.layout, x.mem, w.mem),
-                Q := λ w => c.Returned(x, w) ∧ Found(c, w) ∧ a.Before(c, w),
+                P := λ w => Lookup(c, s, bias, x, w) ∧ Object::Transfer::Keeps(a.layout, x.mem, w.mem) ∧ p.invariant(w),
+                Q := λ w => c.Returned(x, w) ∧ Found(c, w) ∧ p.Before(w),
                 p.lookup(x, call, call.target.trans(e.target(m))),
                 λ _ out => ⟨out.left.returned, e.found(m, call, out.left),
-                    λ q live => out.right(q, live).trans(start(q, live))⟩)
+                    ⟨λ q live => out.right.left(q, live).trans(start(q, live)), out.right.right⟩⟩)
         }
 
         theorem callback(
             i: Input(c), r: Related(c, a),
             w: View,
-            first: First(c, w), same: a.Before(c, w),
+            first: First(c, w), same: p.Before(w),
             y: View,
             call: Callback(c, w, y),
-        ): Eventually(c.own, λ t => c.Returned(y, t) ∧ a.After(c, t), y) {
-            have start := r.away.callback(i, w, first, same, y, call);
+        ): Eventually(c.own, λ t => c.Returned(y, t) ∧ p.After(t), y) {
+            have start := r.away.callback(i, w, first, same.left, y, call);
             have heap := a.represents(c, y, start, r.heap);
-            have invoked := p.free(w, first, y, call, call.argument.trans(r.argument), r.owns, r.distinct, heap);
+            have invoked :=
+                p.free(w, first, same.right, y, call, call.argument.trans(r.argument), r.owns, r.distinct, heap);
             Eventually::weaken(own := c.own, v := y,
-                P := λ t => c.Returned(y, t) ∧ Object::Transfer::Keeps(a.survivors(), y.mem, t.mem),
-                Q := λ t => c.Returned(y, t) ∧ a.After(c, t), invoked,
-                λ _ out => ⟨out.left, λ q live => out.right(q, live).trans(a.restrict(c, y, start, q, live))⟩)
+                P := λ t => c.Returned(y, t) ∧ Object::Transfer::Keeps(a.survivors(), y.mem, t.mem) ∧ p.invariant(t),
+                Q := λ t => c.Returned(y, t) ∧ p.After(t), invoked,
+                λ _ out => ⟨out.left, ⟨λ q live => out.right.left(q, live).trans(a.restrict(c, y, start, q, live)), out.right.right⟩⟩)
         }
     }
 }

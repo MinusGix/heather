@@ -1,5 +1,6 @@
 // Install the external proofs at the three possible call sites.
-// Q is precisely the agreement needed by the surviving layout.
+// The internal invariant is needed through the last nested call.
+// Only the surviving layout is required in the client result.
 export import self::external;
 import x86::Thread::View::{ View };
 import x86::Thread::Steps::{ Eventually };
@@ -13,28 +14,29 @@ import std::core::bool;
 namespace C::Errno::External({ c: Request }, { a: Argument }, { s: Site }, { bias: Linear },
     p: External(c, a, s, bias)) {
     theorem last(
-        m: Match(c.form, s), e: Entry(c, s, bias), i: Input(c), r: Related(c, a), win: c.build().windows() = true,
+        m: Match(c.form, s), e: Entry(c, s, bias), i: Input(c), r: Related(c, a), twice: c.build().repeats() = true,
         w, t: View,
         b: Second(c, w, t),
-        same: a.After(c, t),
+        same: p.After(t),
         y: View,
-        call: Visit(c, c.build().again(t), c.target(), y),
-    ): Eventually(c.own, λ u => c.Returned(y, u) ∧ u.gpr.rax = c.later ∧ a.After(c, u), y) {
-        have start := r.isolated.repeat(i, w, t, b, same, y, call);
-        have invoked := p.repeat(win, w, t, b, y, call, call.target.trans(e.target(m)));
+        call: Visit(c, c.build().again(c.form.lookup, t), c.target(), y),
+    ): Eventually(c.own, λ u => c.Returned(y, u) ∧ u.gpr.rax = c.later ∧ p.After(u), y) {
+        have start := r.isolated.repeat(i, w, t, b, same.left, y, call);
+        have invoked := p.repeat(twice, w, t, b, same.right, y, call, call.target.trans(e.target(m)));
         Eventually::weaken(own := c.own, v := y,
-            P := λ u => c.Returned(y, u) ∧ u.gpr.rax = c.initial ∧ Object::Transfer::Keeps(a.survivors(), y.mem, u.mem),
-            Q := λ u => c.Returned(y, u) ∧ u.gpr.rax = c.later ∧ a.After(c, u), invoked,
+            P := λ u => c.Returned(y, u) ∧ u.gpr.rax = c.initial ∧ Object::Transfer::Keeps(a.survivors(), y.mem, u.mem) ∧ p.invariant(u),
+            Q := λ u => c.Returned(y, u) ∧ u.gpr.rax = c.later ∧ p.After(u), invoked,
             λ _ out => ⟨out.left, out.right.left.trans(r.stable.symm),
-                λ q live => out.right.right(q, live).trans(start(q, live))⟩)
+                ⟨λ q live => out.right.right.left(q, live).trans(start(q, live)), out.right.right.right⟩⟩)
     }
 
     theorem run(
         m: Match(c.form, s), e: Entry(c, s, bias), sound: Rights::Sound(c.own), r: Related(c, a),
     ): Eventually(c.own, Done(c, a.After(c)), c.entry) {
         have i := e.input(m, sound);
-        have linked: Providers(c, a.Before(c), a.After(c)) :=
+        have linked: Providers(c, p.Before, p.After) :=
             ⟨p.first(m, e, r), p.callback(i, r), p.last(m, e, i, r)⟩;
-        linked.run(i)
+        Eventually::weaken(own := c.own, v := c.entry, P := Done(c, p.After), Q := Done(c, a.After(c)),
+            linked.run(i), λ _ out => ⟨out.before, out.holds.left, out.returns, out.memory, out.read⟩)
     }
 }

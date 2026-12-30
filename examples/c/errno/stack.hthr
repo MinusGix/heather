@@ -1,5 +1,6 @@
-// All four prologues save three nonvolatile registers. The order
-// varies, and on Windows the nested call has 32 bytes of home space.
+// The two Linux controls save only two nonvolatile registers.
+// GCC reserves the padding. Clang fills it by pushing rax.
+// Windows also reserves 32 bytes for the nested call.
 export import self::program;
 import x86::Thread::View::{ View };
 import x86::Thread::Pieces;
@@ -16,19 +17,27 @@ namespace C::Errno {
     namespace Build(k: Build) {
         fn a(r: Gprs) → Linear {
             match k {
+                gcc_again => r.rbp,
+                clang_again => r.rbp,
                 gcc => r.r12,
                 clang => r.rbp,
                 gcc_win => r.rdi,
+                gcc_win_once => r.rdi,
                 clang_win => r.rsi,
+                clang_win_once => r.rsi,
             }
         }
 
         fn b(r: Gprs) → Linear {
             match k {
+                gcc_again => r.rbx,
+                clang_again => r.rbx,
                 gcc => r.rbp,
                 clang => r.r14,
                 gcc_win => r.rsi,
+                gcc_win_once => r.rsi,
                 clang_win => r.rdi,
+                clang_win_once => r.rdi,
             }
         }
 
@@ -36,12 +45,31 @@ namespace C::Errno {
             if k.windows() { third(sp) - bv(32, 64) } else { third(sp) }
         }
 
-        fn saves(v: View) → Bytewise {
+        fn pair(v: View) → Bytewise {
             let r := v.gpr;
-            v.mem.write(8, first(r.rsp), k.a(r)).write(8, second(r.rsp), k.b(r)).write(8, third(r.rsp), r.rbx)
+            v.mem.write(8, first(r.rsp), k.a(r)).write(8, second(r.rsp), k.b(r))
         }
 
-        fn site → ℕ { if k.windows() { 17 } else { 7 } }
+        fn c(v: View) → Linear {
+            match k {
+                gcc_again => k.pair(v).word(64, 8, third(v.gpr.rsp)),
+                clang_again => v.gpr.rax,
+                _ => v.gpr.rbx,
+            }
+        }
+
+        fn extra → Bool {
+            match k {
+                gcc_again => false,
+                _ => true,
+            }
+        }
+
+        fn saves(v: View) → Bytewise {
+            if k.extra() { k.pair(v).write(8, third(v.gpr.rsp), k.c(v)) } else { k.pair(v) }
+        }
+
+        fn site → ℕ { k.resume() - k.width() }
     }
 
     namespace Form(f: Form) {
@@ -53,10 +81,14 @@ namespace C::Errno {
         fn staged(v: View) → View {
             let r := v.gpr with { rsp = f.build.reserve(v.gpr.rsp) };
             let next := match f.build {
+                gcc_again => r with { rbx = r.rdi },
+                clang_again => r with { rbx = r.rdi },
                 gcc => r with { rbp = r.rdi },
                 clang => r with { rbx = r.rdi },
                 gcc_win => r with { rbx = r.rcx, rsi = f.getter(v) },
+                gcc_win_once => r with { rsi = r.rcx },
                 clang_win => r with { rsi = r.rcx, rdi = f.getter(v) },
+                clang_win_once => r with { rsi = r.rcx },
             };
             v with { rip = v.rip + bv(f.build.site(), 64), gpr = next, mem = f.build.saves(v) }
         }

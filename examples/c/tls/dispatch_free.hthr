@@ -26,7 +26,7 @@ namespace C::TLS {
         first: Errno::First(c, resumed),
         call: Errno::Callback(c, resumed, y),
         value: c.build().value(y) = c.value,
-        destination: c.build().destination(y) = c.initial,
+        destination: c.build().repeats() = false → c.build().destination(y) = c.initial,
     }
 
     namespace Runtime({ c: Errno::Request }, { s: Errno::Site }, { l: PLT }, { r: Routine },
@@ -43,7 +43,7 @@ namespace C::TLS {
             };
             ⟨w, a, call,
                 value.trans(k.save_error(w, pc, to)).trans({ rw(a.found.location); a.found.read }),
-                same.trans(k.save_slot(w, pc, to, e.linux)).trans(a.found.location)⟩
+                λ once => same.trans(k.save_slot(w, pc, to, once)).trans(a.found.location)⟩
         }
 
         theorem get(
@@ -53,14 +53,15 @@ namespace C::TLS {
             have i := start.input(m, sound);
             Eventually::then(own := c.own, v := c.entry,
                 P := Errno::Visit(c, c.run(), c.target()), Q := Errno::First(c), i.getter, λ x call => {
-                    have link := e.bound(x, call, call.target.trans(start.target(m)));
+                    have same := e.start(x, call);
+                    have link := e.bound(x, same, call.state.kept, call.target.trans(start.target(m)));
                     have run := link.lookup(k, h, sound, call.call);
                     Eventually::weaken(own := c.own, v := x, P := Relay::Reached(exit(x, pointer(x, lib, r))),
                         Q := Errno::First(c), run, λ w done => {
                             have ret := returned_to(done, call.call, c.build(), c.entry.gpr.rsp);
                             have mem: w.mem = x.mem := done.memory;
                             have out: Errno::Lookup(c, s, bias, x, w) :=
-                                ⟨ret, { rw(done.registers); e.result(x, call) },
+                                ⟨ret, { rw(done.registers); e.result(x, same, call.state.kept) },
                                     { rw(mem); λ _ _ => Refl() }, { rw(mem); λ _ _ => Refl() }⟩;
                             ⟨ret.from(call.state), start.found(m, call, out)⟩
                         })

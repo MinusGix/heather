@@ -23,6 +23,10 @@ namespace C::Errno {
             match f.build {
                 gcc => { rw(BitVec::add_assoc(bias, pc, bv(12, 64))); Refl() },
                 clang => { rw(BitVec::add_assoc(bias, pc, bv(12, 64))); Refl() },
+                gcc_again => { rw(BitVec::add_assoc(bias, pc, bv(14, 64))); Refl() },
+                clang_again => { rw(BitVec::add_assoc(bias, pc, bv(11, 64))); Refl() },
+                gcc_win_once => { rw(BitVec::add_assoc(bias, pc, bv(16, 64))); Refl() },
+                clang_win_once => { rw(BitVec::add_assoc(bias, pc, bv(16, 64))); Refl() },
                 gcc_win => {
                     let n := bv(7, 64);
                     rw(BitVec::add_assoc(bias, pc, n), BitVec::add_assoc(bias, pc + n));

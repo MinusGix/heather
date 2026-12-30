@@ -22,9 +22,13 @@ namespace C::Errno {
             have same := h.held.registers;
             match k {
                 gcc => same,
+                gcc_again => same,
+                clang_again => same,
                 clang => same,
                 gcc_win => same,
+                gcc_win_once => same,
                 clang_win => same,
+                clang_win_once => same,
             }
         }
 
@@ -32,9 +36,13 @@ namespace C::Errno {
             rw(h.regs);
             match k generalizing (win) {
                 gcc => impossible_ft(win),
+                gcc_again => impossible_ft(win),
+                clang_again => impossible_ft(win),
                 clang => impossible_ft(win),
                 gcc_win => ⟨Refl(), Refl()⟩,
+                gcc_win_once => ⟨Refl(), Refl()⟩,
                 clang_win => ⟨Refl(), Refl()⟩,
+                clang_win_once => ⟨Refl(), Refl()⟩,
             }
         }
 
@@ -43,9 +51,13 @@ namespace C::Errno {
                 rw(h.regs, Build::reload);
                 match k {
                     gcc => Refl(),
+                    gcc_again => Refl(),
+                    clang_again => Refl(),
                     clang => Refl(),
                     gcc_win => Refl(),
+                    gcc_win_once => Refl(),
                     clang_win => Refl(),
+                    clang_win_once => Refl(),
                 }
             };
             ⟨⟨done.rip.trans(h.link), done.rsp.trans(sp), done.saved.trans(h.registers),

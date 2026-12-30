@@ -40,10 +40,10 @@ namespace C::Errno {
     theorem Second::getter(
         { c: Request }, { w, t: View },
         second: Second(c, w, t),
-        i: Input(c), win: c.build().windows() = true,
-    ): Eventually(c.own, Visit(c, c.build().again(t), c.target()), t) {
-        Eventually::weaken(own := c.own, P := Relay::Reached(c.build().again(t)),
-            Q := Visit(c, c.build().again(t), c.target()), v := t, second.again(i, win),
-            λ _ h => ⟨h, h.rip.trans(second.target(win)), Errno::called(own := c.own, h, second.called(i, win))⟩)
+        i: Input(c), twice: c.build().repeats() = true,
+    ): Eventually(c.own, Visit(c, c.build().again(c.form.lookup, t), c.target()), t) {
+        Eventually::weaken(own := c.own, P := Relay::Reached(c.build().again(c.form.lookup, t)),
+            Q := Visit(c, c.build().again(c.form.lookup, t), c.target()), v := t, second.again(i, twice),
+            λ _ h => ⟨h, h.rip.trans(second.target(twice)), Errno::called(own := c.own, h, second.called(i, twice))⟩)
     }
 }
