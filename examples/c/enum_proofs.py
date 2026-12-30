@@ -109,7 +109,8 @@ def terms(namespace, parts, name, kind, info, inner, proof):
         certificate = f"EnumTest::direct_getter(f := plan.getter, {certificate})"
     if kind not in ("signed_int", "unsigned_int", "unsigned_char"):
         raise Unsupported(f"unrecognized enum type {kind}")
-    example = int(kind != "unsigned_int" or name == CALLERS[1])
+    unsigned = kind == "unsigned_int" and name != CALLERS[1]
+    example = int(not unsigned)
     return f"""
 namespace C::{namespace} {{
 {source_text("caller", parts[name])}
@@ -143,6 +144,14 @@ namespace C::{namespace} {{
     }}
 
     theorem example: plan.named(b"UV_TIMER", 4294967295) = Some({example}) {{ Refl() }}
+
+    theorem runs: EnumTest::Example::Checks(plan, link, {str(unsigned).lower()}) {{
+        EnumTest::Example::check(linked, ⟨Refl(), Refl(), Refl()⟩, ⟨Refl(), Refl()⟩)
+    }}
+
+    theorem timer: EnumTest::Example::Test(plan, link, 13, 4294967295, {example}) {{
+        runs(13, 4294967295)
+    }}
 }}
 """
 
@@ -174,7 +183,7 @@ def add_group(folder, dest, code, rows, short):
                 or sha256(obj.read_bytes()) != entry["object_sha256"]):
             raise Unsupported(f"getter object or target changed for {tag}")
         code.append(proof[0])
-        group = []
+        group, selected = [], {}
         for compiler, profile in manifest["callers"].items():
             image = Image(folder / f"{compiler}-{tag}{suffix}", target)
             if hashes[str(image.path)] != sha256(image.payload):
@@ -189,8 +198,10 @@ def add_group(folder, dest, code, rows, short):
                 ns = f"EnumCase{len(rows)}"
                 code.append(terms(ns, parts, name, profile["profile"], obs, key, proof))
                 rows.append({"mode": folder.name, "compiler": compiler, "getter": tag, "source": source, "name": name,
-                             "measurement": profile, "entry": entry, "link": obs, "certificate": f"C::{ns}::linked"})
+                             "measurement": profile, "entry": entry, "link": obs, "certificate": f"C::{ns}::linked",
+                             "execution": f"C::{ns}::runs", "timer": f"C::{ns}::timer"})
                 group.append(ns)
+                selected[compiler, name] = ns
         for i, other in enumerate(group[1:], start=1):
             client = group[i % len(CALLERS)]
             code.append(f"""
@@ -202,10 +213,23 @@ theorem C::{other}::header: C::{other}::plan.header = C::{group[0]}::plan.header
 theorem C::{other}::source: C::{other}::plan.client = C::{client}::plan.client {{ Refl() }}
 """)
 
+        if ("clang_msvc", "above") in selected:
+            a, b = [selected[k, "above"] for k in ("clang_gnu", "clang_msvc")]
+            c, d = [selected[k, "above_as_int"] for k in ("clang_gnu", "clang_msvc")]
+            code.append(f"""
+namespace C::{key} {{
+    theorem change: EnumTest::Example::Change({a}::plan, {a}::link, {b}::plan, {b}::link) {{
+        ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), {a}::runs, {b}::runs⟩
+    }}
+
+    theorem same_cast: {c}::link = {d}::link {{ Refl() }}
+}}
+""")
+
 
 def verify(cases, out):
     out.mkdir(parents=True)
-    code = ["import examples::c::enums::compare;\n", follow.IMPORTS]
+    code = ["import examples::c::enums::contrast;\n", follow.IMPORTS]
     rows = []
     for mode in ("default", "short"):
         add_group(cases / mode, out / mode, code, rows, mode == "short")
@@ -213,7 +237,8 @@ def verify(cases, out):
     src.write_text("".join(code))
     result = check(src, wire=wire, seconds=1200, arena_fuel=3_000_000_000)
     receipt = {"verification": result, "source_sha256": sha256(src.read_bytes()), "wire_sha256": sha256(wire.read_bytes()),
-               "contract": "C::EnumTest::Evidence::run", "comparison": "C::EnumTest::same_register", "clients": rows}
+               "contract": "C::EnumTest::Evidence::run", "comparison": "C::EnumTest::same_register",
+               "example": "C::EnumTest::Example::Checks", "clients": rows}
     (out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(f"Checked {len(rows)} linked clients. See C::EnumTest::same_register.", flush=True)
 

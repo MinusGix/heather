@@ -1,0 +1,89 @@
+// The test client takes the address of a local handle. Initialize
+// just its type, with the right store width, both in C and at RSP+88.
+export import self::image;
+import x86::Thread::Image;
+import x86::Thread::Ranges;
+import std::data::bitvec::signed;
+import std::num::nat;
+
+namespace C::EnumTest::Example {
+    fn handle → Field::Local::Allocation {
+        Field::Local::Allocation::mk(96, 0x700000001050, le_of_leb(Refl()))
+    }
+
+    fn member → Store::Address { Store::offset(Field::Local::zero, 16) }
+
+    fn address → Linear { handle.layout().at(member) }
+
+    fn widen(x: u8) → u32 { BitVec::of_nat(x.to_nat()) }
+
+    theorem small(x: u8): widen(x).to_nat() = x.to_nat() {
+        have low: x.to_nat() < 256 := BitVec::to_nat_lt_pow(x);
+        BitVec::to_nat_of_nat(32, x.to_nat(), by omega)
+    }
+
+    theorem valid(t: Compatible, x: u8): t.admits(widen(x)) {
+        have low: widen(x).to_nat() < 256 := { rw(small); BitVec::to_nat_lt_pow(x) };
+        have positive: widen(x).sign_bit() = false := match sign: widen(x).sign_bit() {
+            false => Refl(),
+            true => { have bad := BitVec::half_le_to_nat_of_sign_true(31, widen(x), sign); by omega },
+        };
+        match t {
+            unsigned_char => low,
+            signed_int => positive,
+            unsigned_int => positive,
+        }
+    }
+
+    fn heap(short: Bool, x: u8) → Store::Pointers::Heap {
+        if short {
+            Field::Local::initialized(member, 1, x)
+        } else {
+            Field::Local::initialized(member, 4, widen(x))
+        }
+    }
+
+    fn set(short: Bool, x: u8, m: Bytewise) → Bytewise {
+        if short { m.write(1, address, x) } else { m.write(4, address, widen(x)) }
+    }
+
+    theorem assigned(short: Bool, x: u8, m: Bytewise):
+        handle.layout().RepresentsPointers(heap(short, x), set(short, x, m))
+    {
+        have local := handle.region(96, le_of_leb(Refl()), true);
+        match short {
+            true => Field::Local::represents(handle.layout(), m, member, 1, x, local.part(16, 1, by omega)),
+            false => Field::Local::represents(handle.layout(), m, member, 4, widen(x), local.part(16, 4, by omega)),
+        }
+    }
+
+    fn kind(short, signed: Bool) → Field::Kind {
+        if short { Field::Kind::uchar } else { Field::Kind::word32(signed) }
+    }
+
+    theorem read(short, signed: Bool, x: u8):
+        kind(short, signed).Result(Field::Local::space(96), heap(short, x), member, tag(kind(short, signed), widen(x)))
+    {
+        match short {
+            true => ⟨x, Field::Local::value(member, 1, x), cong_fn(Field::Value::unsigned, small(x))⟩,
+            false => ⟨widen(x), Field::Local::value(member, 4, widen(x)), Refl()⟩,
+        }
+    }
+
+    theorem permission(l: Link, short, signed: Bool): kind(short, signed).op().Allows(own(l), address) {
+        match short {
+            true => reads(l, 0x700000001060, 1, le_of_leb(Refl()), le_of_leb(Refl())),
+            false => reads(l, 0x700000001060, 4, le_of_leb(Refl()), le_of_leb(Refl())),
+        }
+    }
+
+    theorem range(
+        q: Store::Address,
+        live: Object::Transfer::Live(Field::Local::space(96), q),
+    ): stack.top() <= handle.layout().at(q).to_nat() {
+        have lo: stack.top() <= handle.base := le_of_leb(Refl());
+        have at: handle.layout().at(q).to_nat() = handle.base + q.snd := handle.index(q, live);
+        rw(at);
+        le_trans(lo, from_start(handle.base, q.snd))
+    }
+}

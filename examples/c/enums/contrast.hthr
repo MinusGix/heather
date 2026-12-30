@@ -1,0 +1,45 @@
+// The two Clang targets disagree on the comparison even when all
+// other instructions, both source expressions, and their inputs match.
+export import self::exercise;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::data::list::list;
+import std::data::bitvec::signed;
+
+namespace C::EnumTest::Example {
+    // The whole bodies are compared, including the rel32 of CALL.
+    // Keep the common prefix and suffix as data to expose their lengths.
+    struct Change(p: Plan, l: Link, q: Plan, r: Link) {
+        header: p.header = q.header,
+        source: p.client = q.client,
+        getter: p.getter = q.getter,
+        target: l.callee = r.callee,
+        address: l.caller.address = r.caller.address,
+        size: l.caller.bytes.len() = 27,
+        above: l.caller.bytes = l.caller.bytes.take(17) ++ [0x97, ..l.caller.bytes.drop(18)],
+        greater: r.caller.bytes = l.caller.bytes.take(17) ++ [0x9f, ..l.caller.bytes.drop(18)],
+        unsigned: Checks(p, l, true),
+        signed: Checks(q, r, false),
+    }
+
+    struct Comparison(p: Plan, l: Link, q: Plan, r: Link, seed: View, x: u8, n: u32) {
+        first: Eventually(own(l), Returned(p, l, seed, x, n, expect(true, x, n)), initial(p, l, seed, x, n)),
+        second: Eventually(own(r), Returned(q, r, seed, x, n, expect(false, x, n)), initial(q, r, seed, x, n)),
+        equal: (a, b: View) → Returned(p, l, seed, x, n, expect(true, x, n), a)
+            → Returned(q, r, seed, x, n, expect(false, x, n), b)
+            → ((a.gpr.rax = b.gpr.rax) ↔ n.sign_bit() = false),
+    }
+
+    theorem Change::compare(
+        { p: Plan }, { l: Link }, { q: Plan }, { r: Link },
+        change: Change(p, l, q, r),
+        seed: View, x: u8, n: u32,
+    ): Comparison(p, l, q, r, seed, x, n) {
+        ⟨change.unsigned(x, n, seed), change.signed(x, n, seed), λ a b first second => {
+            have diff := difference(widen(x), n, valid(Compatible::unsigned_int, x));
+            rw(first.register, second.register, -diff);
+            exact(above(Compatible::unsigned_int, false, widen(x), n),
+                above(Compatible::signed_int, false, widen(x), n))
+        }⟩
+    }
+}

@@ -1,0 +1,71 @@
+// Make a thread image from both linked instruction ranges. For a
+// low-address executable add a common bias. The stack occupies two
+// separate pages above the text, with room for a caller-owned handle.
+export import self::compare;
+export import examples::c::field::local;
+import std::core::option;
+import std::data::bitvec::ring;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Fetch;
+import x86::Thread::Start::{ Stack::has };
+import std::num::nat;
+
+namespace C::EnumTest::Example {
+    fn stack → Stack { Stack::mk(0x700000000000, 4104, 4088) }
+
+    fn sp → Linear { bv(stack.top(), 64) }
+
+    fn bias(l: Link) → ℕ { if l.caller.address < 0x400000 { 0x400000 } else { 0 } }
+
+    fn text(shift: ℕ, s: Relay::Section) → Part { Part::mk(shift + s.address, Use::run, s.bytes) }
+
+    fn image(l: Link) → Image {
+        let start := text(bias(l), l.caller);
+        Image::mk(start.start, [start, text(bias(l), l.callee)])
+    }
+
+    fn own(l: Link) → Rights { image(l).rights(stack, []) }
+
+    fn start(l: Link) → Linear { bv(image(l).entry, 64) }
+
+    struct Places(l: Link) {
+        ordered: image(l).ordered(),
+        below: image(l).ends_by(stack.low),
+    }
+
+    theorem low_stack: stack.end() <= 2 ^ 47 { le_of_leb(Refl()) }
+
+    namespace Places({ l: Link }, here: Places(l)) {
+        theorem sound: Rights::Sound(own(l)) {
+            image(l).sound(stack, [], here.ordered, low_stack)
+        }
+
+        theorem loaded(v: View, pc: v.rip = start(l)): Loaded(l, own(l), bv(bias(l), 64), v) {
+            have clear := image(l).apart(stack, here.below);
+            have first := image(l).runs(stack, [], here.ordered, clear, text(bias(l), l.caller), Inl(Refl()), Refl());
+            have second :=
+                image(l).runs(stack, [], here.ordered, clear, text(bias(l), l.callee), Inr(Inl(Refl())), Refl());
+            ⟨pc.trans(BitVec::of_nat_add(64, bias(l), l.caller.address)),
+                { rw(pc); first },
+                { rw(Relay::Section::at, -BitVec::of_nat_add); second }⟩
+        }
+    }
+
+    theorem writes(
+        l: Link, base, n: ℕ,
+        lo: stack.low <= base,
+        hi: base + n <= stack.end(),
+    ): own(l).Writes(Range::mk(bv(base, 64), n)) {
+        λ a inside => image(l).stack_writes(stack, [], a, stack.has(low_stack, base, n, lo, hi, a, inside))
+    }
+
+    theorem reads(
+        l: Link, base, n: ℕ,
+        lo: stack.low <= base,
+        hi: base + n <= stack.end(),
+    ): own(l).Reads(Range::mk(bv(base, 64), n)) {
+        λ a inside => Inr(writes(l, base, n, lo, hi, a, inside))
+    }
+}

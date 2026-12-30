@@ -1,0 +1,65 @@
+// Instantiate the general source and execution theorems. Once the
+// layout and links check, this family needs no validity, placement,
+// stack, register or heap hypotheses. It accepts arbitrary seed views.
+export import self::begin;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Image;
+import std::data::list::list;
+import std::data::bitvec::signed;
+
+namespace C::EnumTest::Example {
+    struct Returned(p: Plan, l: Link, seed: View, x: u8, n, answer: u32, last: View) {
+        returned: HasReturned(initial(p, l, seed, x, n), last),
+        landed: last.rip = pc,
+        register: last.gpr.rax = wide(answer),
+        memory: handle.layout().RepresentsPointers(heap(p.profile.small(), x), last.mem),
+        source: (y: u32) → (after: Store::Pointers::Heap) →
+            (p.client.Returns(p.getter, p.profile, Field::Local::space(96), heap(p.profile.small(), x),
+                Field::Local::zero, n, y, after) ↔ (y = answer ∧ after = heap(p.profile.small(), x))),
+    }
+
+    fn Test(p: Plan, l: Link, x: u8, n, answer: u32) → Sort(1) {
+        (seed: View) → Eventually(own(l), Returned(p, l, seed, x, n, answer), initial(p, l, seed, x, n))
+    }
+
+    fn expect(unsigned: Bool, x: u8, n: u32) → u32 {
+        result(if unsigned { n.unsigned_lt_bit(widen(x)) } else { n.signed_lt_bit(widen(x)) })
+    }
+
+    fn Checks(p: Plan, l: Link, unsigned: Bool) → Sort(1) {
+        (x: u8) → (n: u32) → Test(p, l, x, n, expect(unsigned, x, n))
+    }
+
+    theorem completed(
+        { p: Plan }, { l: Link }, dims: Handle(p), width: p.getter.defn.kind = p.kind(), seed: View, x: u8, n: u32,
+        last: View,
+        done: Answer(p, own(l), initial(p, l, seed, x, n), dims.prepare(l, seed, x, n, width), last),
+    ): Returned(p, l, seed, x, n, expect(p.unsigned(), x, n), last) {
+        let f := p.form.frame();
+        let short := p.profile.small();
+        let v := initial(p, l, seed, x, n);
+        let h := dims.prepare(l, seed, x, n, width);
+        have limit: f.limit(v) = n := Arguments::second(l, short, f, seed, x, n);
+        have answer: h.answer() = expect(p.unsigned(), x, n) := { rw(Input::answer, limit); Refl() };
+        have model := done.behavior;
+        rw(limit, answer) in model;
+        ⟨done.returned, done.returned.rip.trans(Arguments::back(l, short, f, seed, x, n)),
+            done.result.trans(cong_fn(wide, answer)), done.represented, model⟩
+    }
+
+    theorem check(
+        { p: Plan }, { l: Link }, { file: List<Byte> }, { values: List<ℕ> },
+        proof: Evidence(p, l, file, values),
+        dims: Handle(p), places: Places(l),
+    ): Checks(p, l, p.unsigned()) {
+        λ x n seed => {
+            let v := initial(p, l, seed, x, n);
+            let h := dims.prepare(l, seed, x, n, proof.width);
+            have run := proof.run(own(l), places.sound, v, bv(bias(l), 64), places.loaded(v, Refl()), h);
+            Eventually::weaken(own := own(l), v := v, P := Answer(p, own(l), v, h),
+                Q := Returned(p, l, seed, x, n, expect(p.unsigned(), x, n)),
+                run, λ last done => completed(l := l, dims, proof.width, seed, x, n, last, done))
+        }
+    }
+}

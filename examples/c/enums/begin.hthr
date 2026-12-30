@@ -1,0 +1,113 @@
+// Install just the two pieces of text and prepare a call using
+// their actual ABI. All the other registers and bytes start arbitrary.
+export import self::stack_example;
+import x86::Thread::View::{ View };
+import x86::Thread::Image;
+import x86::Thread::Compare;
+import x86::Thread::Pieces;
+import x86::State::Control;
+import std::core::option;
+import std::num::nat;
+
+namespace C::EnumTest::Example {
+    fn mapped(l: Link, m: Bytewise) → Bytewise {
+        λ a => match image(l).at(a) {
+            Some((_, x)) => x,
+            None => m(a),
+        }
+    }
+
+    fn args(t: Object::Target, r: Gprs, n: u32) → Gprs {
+        let pointer := handle.layout().at(Field::Local::zero);
+        match t {
+            sysv => r with { rdi = pointer, rsi = wide(n) },
+            windows => r with { rcx = pointer, rdx = wide(n) },
+        }
+    }
+
+    fn entry(l: Link, short: Bool, f: Frame, seed: View, x: u8, n: u32) → View {
+        seed with {
+            rip = start(l),
+            gpr = args(f.abi(), seed.gpr, n) with { rsp = sp },
+            flags = seed.flags with { df = false },
+            mem = set(short, x, saved(mapped(l, seed.mem)))
+        }
+    }
+
+    namespace Arguments(l: Link, short: Bool, f: Frame, seed: View, x: u8, n: u32) {
+        theorem pointer: f.abi().pointer(entry(l, short, f, seed, x, n)) = handle.layout().at(Field::Local::zero) {
+            match f {
+                sysv => Refl(),
+                linked => Refl(),
+                win_bx => Refl(),
+                win_si => Refl(),
+            }
+        }
+
+        theorem second: f.limit(entry(l, short, f, seed, x, n)) = n {
+            match f {
+                sysv => Bits::low32(n),
+                linked => Bits::low32(n),
+                win_bx => Bits::low32(n),
+                win_si => Bits::low32(n),
+            }
+        }
+
+        theorem back: entry(l, short, f, seed, x, n).returnTo() = pc {
+            lands(mapped(l, seed.mem), short, x)
+        }
+
+        theorem called: Called(own(l), entry(l, short, f, seed, x, n)) {
+            ⟨reads(l, stack.top(), 8, le_of_leb(Refl()), le_of_leb(Refl())),
+                { rw(back); le_of_leb(Refl()) }, Refl()⟩
+        }
+    }
+
+    struct Handle(p: Plan) {
+        size: p.getter.member.size = 96,
+        align: p.getter.member.align = 8,
+        offset: p.getter.member.offset = 16,
+    }
+
+    fn initial(p: Plan, l: Link, seed: View, x: u8, n: u32) → View {
+        entry(l, p.profile.small(), p.form.frame(), seed, x, n)
+    }
+
+    theorem nonnull: handle.layout().at(Field::Local::zero) ≠ 0 {
+        λ h => {
+            have different: 0 < handle.layout().at(Field::Local::zero).to_nat() := le_of_leb(Refl());
+            rw(h) in different;
+            have bad: 0 < 0 := different;
+            by omega
+        }
+    }
+
+    namespace Handle({ p: Plan }, dims: Handle(p)) {
+        fn prepare(
+            l: Link,
+            seed: View,
+            x: u8,
+            n: u32,
+            width: p.getter.defn.kind = p.kind(),
+        ) → Input(p, own(l), initial(p, l, seed, x, n)) {
+            let v := initial(p, l, seed, x, n);
+            let f := p.form.frame();
+            let short := p.profile.small();
+            let first := caller(l, f, v, Refl());
+            let other := callee(l, f, p.provider, v, Refl());
+            have address_of := Arguments::pointer(l, short, f, seed, x, n);
+            have at: Field::At(p.getter.defn.kind, p.getter.member, Field::Local::space(96), heap(short, x),
+                Field::Local::zero, handle.layout(), v, f.abi().pointer(v)) := {
+                rw(address_of);
+                ⟨{ rw(dims.size); handle.region(96, le_of_leb(Refl()), false) },
+                    assigned(short, x, saved(mapped(l, seed.mem))), Refl(),
+                    nonnull, { rw(dims.align); Refl() }, { rw(dims.size); le_of_leb(Refl()) }⟩
+            };
+            Input::mk(Field::Local::space(96), handle.layout(), heap(short, x), Field::Local::zero, widen(x),
+                valid(p.profile, x), Arguments::called(l, short, f, seed, x, n),
+                first.write, first.clear, other.write, other.clear, at,
+                { rw(dims.offset, width); read(short, p.signed, x) },
+                { rw(dims.offset, width); permission(l, short, p.signed) })
+        }
+    }
+}

@@ -1,0 +1,108 @@
+// Construct one caller-owned object, leaving all bytes except one
+// assigned scalar uninitialized. This also gives an explicit
+// representation of that heap in the caller's machine memory.
+export import self::heap;
+export import examples::c::pointer::layout;
+import std::core::option;
+import x86::Thread::Ranges;
+import std::tactic::ground;
+
+namespace C::Field::Local {
+    fn zero → Store::Address { (0, 0) }
+
+    fn space(size: u64) → Store::Space {
+        λ k => match k {
+            0 => Some(Store::Block::mk(size, true)),
+            _ => None,
+        }
+    }
+
+    theorem live(
+        size: u64, a: Store::Address,
+        h: Object::Transfer::Live(space(size), a),
+    ): a = (0, a.snd) ∧ a.snd < size.to_nat() {
+        have ⟨block, at, inside⟩ := h;
+        match a generalizing (at, inside) {
+            (i, j) => match i generalizing (at) {
+                0 => {
+                    have eq: block = Store::Block::mk(size, true) := Option::some_inj(at.symm);
+                    rw(eq) in inside;
+                    ⟨Refl(), inside⟩
+                },
+                _ + 1 => false_elim(Option::none_ne_some(at)),
+            },
+        }
+    }
+
+    struct Allocation {
+        size: u64,
+        base: ℕ,
+        fits: base + size.to_nat() <= 2 ^ 64,
+    }
+
+    namespace Allocation(o: Allocation) {
+        fn at(a: Store::Address) → Linear { bv(o.base, 64) + bv(a.snd, 64) }
+
+        theorem index(
+            a: Store::Address,
+            valid: Object::Transfer::Live(space(o.size), a),
+        ): o.at(a).to_nat() = o.base + a.snd {
+            have bound := live(o.size, a, valid).right;
+            have end := o.fits;
+            rw(at, -BitVec::of_nat_add);
+            BitVec::to_nat_of_nat(64, o.base + a.snd, by omega)
+        }
+
+        fn layout → Object::Transfer::Layout(space(o.size)) {
+            Object::Transfer::Layout::mk(λ _ => bv(o.base, 64), λ a b x y same => {
+                have eq := o.index(a, x).symm.trans(cong_fn(λ (z: Linear) => z.to_nat(), same)).trans(o.index(b, y));
+                have pos: a.snd = b.snd := by omega;
+                live(o.size, a, x).left.trans(cong_fn(λ j => (0, j), pos)).trans(live(o.size, b, y).left.symm)
+            })
+        }
+
+        theorem region(n: ℕ, fits: n <= o.size.to_nat(), write: Bool): Store::Region(space(o.size), zero, n, write) {
+            ⟨Store::Block::mk(o.size, true), Refl(), by omega, by ground⟩
+        }
+    }
+
+    fn cells(mem: Store::Cells) → Store::Pointers::Heap {
+        λ p => match mem(p) {
+            None => Store::Pointers::Cell::unknown,
+            Some(x) => Store::Pointers::Cell::byte(x),
+        }
+    }
+
+    fn uninitialized → Store::Cells { λ _ => None }
+
+    fn initialized(a: Store::Address, n: ℕ, x: BitVec(8 * n)) → Store::Pointers::Heap {
+        cells(Store::assign(uninitialized, a, n, x))
+    }
+
+    theorem value(a: Store::Address, n: ℕ, x: BitVec(8 * n)):
+        Store::integer(plain(initialized(a, n, x)), a, n) = Some(x)
+    {
+        have bytes: Store::Digits(plain(initialized(a, n, x)), a, n, x.to_nat()) := λ i within => {
+            rw(plain, initialized, cells, Store::placed(uninitialized, a, n, x, i, within));
+            Refl()
+        };
+        rw(Store::integer, Store::read_digits(_, a, n, x.to_nat(), BitVec::to_nat_lt_pow(x), bytes));
+        cong_fn(Some, BitVec::of_nat_to_nat(x))
+    }
+
+    theorem represents(
+        { space: Store::Space }, layout: Object::Transfer::Layout(space), m: Bytewise, a: Store::Address, n: ℕ,
+        x: BitVec(8 * n),
+        r: Store::Region(space, a, n, true),
+    ): layout.RepresentsPointers(initialized(a, n, x), m.write(n, layout.at(a), x)) {
+        have before: layout.Represents(uninitialized, m) := λ _ _ _ bad => false_elim(Option::none_ne_some(bad));
+        have after := layout.assign(uninitialized, m, a, n, x, r, before);
+        λ p valid b has => after(p, valid, b, {
+            rw(Store::Pointers::project, initialized, cells) in has;
+            match Store::assign(uninitialized, a, n, x)(p) generalizing (has) {
+                Some(_) => has,
+                None => false_elim(Option::none_ne_some(has)),
+            }
+        })
+    }
+}

@@ -16,7 +16,7 @@ from object_tables import elf
 import relay
 
 
-def refuses(path, text, goal):
+def refuses(path, text, goal, *evidence):
     """Require a failed proof at the intended declaration, not a failure to build the test."""
     path.write_text(text)
     begin = text.index("{", text.index(f"theorem {goal}:"))
@@ -28,8 +28,8 @@ def refuses(path, text, goal):
     require(result.returncode == 1 and error and first <= int(error[1]) <= last
             and result.stderr.count(": error:") == 1 and "Refl()" in result.stderr
             and "out of steps" not in result.stderr, result.stderr)
-    if goal == "linked":
-        require("plan.jump" in result.stderr and "link.outer.address" in result.stderr, result.stderr)
+    for part in evidence:
+        require(part in result.stderr, result.stderr)
 
 
 def linked(root, left, right):
@@ -59,7 +59,7 @@ int main(void) { return 0; }
     bad.write_bytes(changed)
     altered, comparison = relay.attach(proof, expanded, "invoke", bad, left[3], right[3])
     require(receipt["link"]["jump"] ^ comparison["link"]["jump"] == 1, "wrong displacement control")
-    refuses(root / "retargeted.hthr", altered, "linked")
+    refuses(root / "retargeted.hthr", altered, "linked", "plan.jump", "link.outer.address")
     print("Linked the two getters and rejected a change to just the tail jump.", flush=True)
 
 

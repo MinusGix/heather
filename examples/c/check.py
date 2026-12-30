@@ -1268,6 +1268,9 @@ def main():
         conversions = tmp / "conversions.hthr"
         conversions.write_text("import examples::c::convert::controls;\n")
         check(conversions, wire=tmp / "conversions.k1", seconds=600)
+        enums = tmp / "enums.hthr"
+        enums.write_text("import examples::c::enums::controls;\n")
+        check(enums, wire=tmp / "enums.k1", seconds=600)
         if opt.objects:
             import field_checks
             constant_rule(tmp)

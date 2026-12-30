@@ -1,0 +1,77 @@
+// Stack space at a real ABI entry. RSP is 8 modulo 16, followed
+// by the return slot and room for four Windows home slots. The
+// address taken in the client is above all these slots.
+export import self::handle;
+import x86::Thread::Image;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import std::num::nat;
+
+namespace C::EnumTest::Example {
+    struct Scratch(l: Link, r: Range) {
+        write: own(l).Writes(r),
+        clear: (q: Store::Address) → Object::Transfer::Live(Field::Local::space(96), q)
+            → r.Has(handle.layout().at(q))
+            → Empty,
+    }
+
+    theorem room(
+        l: Link, base, n: ℕ,
+        lo: stack.low <= base,
+        hi: base + n <= stack.top(),
+    ): Scratch(l, Range::mk(bv(base, 64), n)) {
+        have end: stack.top() <= stack.end() := le_of_leb(Refl());
+        ⟨writes(l, base, n, lo, le_trans(hi, end)),
+            λ q live inside => {
+                have bounds := Range::place(le_trans(end, low_stack), base, n, hi, handle.layout().at(q), inside);
+                crossed(range(q, live), bounds.right)
+            }⟩
+    }
+
+    theorem caller(l: Link, f: Frame, v: View, entry: v.gpr.rsp = sp): Scratch(l, f.range(v)) {
+        rw(Frame::range, entry);
+        match f {
+            sysv => room(l, 0x700000000ff8, 16, le_of_leb(Refl()), le_of_leb(Refl())),
+            win_bx => room(l, 0x700000000fd8, 48, le_of_leb(Refl()), le_of_leb(Refl())),
+            win_si => room(l, 0x700000000fd8, 48, le_of_leb(Refl()), le_of_leb(Refl())),
+            linked => room(l, 0x700000000fe8, 32, le_of_leb(Refl()), le_of_leb(Refl())),
+        }
+    }
+
+    theorem callee(l: Link, f: Frame, b: Provider, v: View, entry: v.gpr.rsp = sp): Scratch(l, b.stack(f.callee(v))) {
+        have slot: Scratch(l, Relay::slot(link_at(f.callee(v)))) := {
+            rw(Frame::callee, entry);
+            match f {
+                sysv => room(l, 0x700000000ff0, 8, le_of_leb(Refl()), le_of_leb(Refl())),
+                win_bx => room(l, 0x700000000fd0, 8, le_of_leb(Refl()), le_of_leb(Refl())),
+                win_si => room(l, 0x700000000fd0, 8, le_of_leb(Refl()), le_of_leb(Refl())),
+                linked => room(l, 0x700000000fe0, 8, le_of_leb(Refl()), le_of_leb(Refl())),
+            }
+        };
+        have within := b.inside(f.callee(v));
+        ⟨λ a h => slot.write(a, within(a, h)),
+            λ q live hit => slot.clear(q, live, within(handle.layout().at(q), hit))⟩
+    }
+
+    fn pc → Linear { 0x401000 }
+
+    fn saved(m: Bytewise) → Bytewise { m.write(8, sp, pc) }
+
+    theorem kept(m: Bytewise, n: ℕ, x: Bits(8 * n), size: n <= 4):
+        m.write(n, address, x).word(64, 8, sp) = m.word(64, 8, sp)
+    {
+        have lo: 4 <= Bits::toNat(sp - address) := le_of_leb(Refl());
+        have distinct: Range::mk(address, n).Apart(Relay::slot(sp)) :=
+            Range::apart(_, _, le_trans(size, lo), le_of_leb(Refl()));
+        Bytewise::same_word(_, _, 64, 8, sp, m.write_elsewhere(n, address, x, Relay::slot(sp), distinct))
+    }
+
+    theorem lands(m: Bytewise, short: Bool, x: u8): set(short, x, saved(m)).word(64, 8, sp) = pc {
+        have before := m.word_written(64, 8, sp, pc, Refl(), le_of_leb(Refl()));
+        match short {
+            true => kept(saved(m), 1, x, by omega).trans(before),
+            false => kept(saved(m), 4, widen(x), by omega).trans(before),
+        }
+    }
+}
