@@ -378,8 +378,9 @@ The three pinned Test262 directories contain 58 files. SpiderMonkey and
 both Node versions passed all 116 runs. One test creates the proxy in a
 separate realm and checks which TypeError constructor supplies the
 exception. The runner verifies that the other realm has distinct
-intrinsics. QuickJS passed 114 runs. Its shell had no realm factory,
-so the runner lists the other two runs as unsupported and exits nonzero.
+intrinsics. QuickJS's standard shell passed 114 and reported the other
+two as unsupported. With the [QuickJS realm host](javascript-design.md#testing-across-realms)
+it passed all 116.
 The Heather model leaves realm-specific allocation to the caller.
 
 ## What would change under the Stage 3 proposal?

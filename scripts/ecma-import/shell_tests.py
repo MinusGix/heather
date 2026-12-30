@@ -22,6 +22,14 @@ NUMBER_FINITE = "test/built-ins/Number/isFinite"
 NUMBER_INTEGER = "test/built-ins/Number/isInteger"
 NUMBER_NAN = "test/built-ins/Number/isNaN"
 NUMBER_SAFE = "test/built-ins/Number/isSafeInteger"
+BOOLEAN_VALUE_OF = "test/built-ins/Boolean/prototype/valueOf"
+NUMBER_VALUE_OF = "test/built-ins/Number/prototype/valueOf"
+BIGINT_VALUE_OF = "test/built-ins/BigInt/prototype/valueOf"
+STRING_VALUE_OF = "test/built-ins/String/prototype/valueOf"
+SYMBOL_VALUE_OF = "test/built-ins/Symbol/prototype/valueOf"
+BOOLEAN_TO_STRING = "test/built-ins/Boolean/prototype/toString"
+STRING_TO_STRING = "test/built-ins/String/prototype/toString"
+SYMBOL_PRIMITIVE = "test/built-ins/Symbol/prototype/Symbol.toPrimitive"
 STRING_AT = "test/built-ins/String/prototype/at"
 STRING_CHAR_AT = "test/built-ins/String/prototype/charAt"
 STRING_CHAR_CODE_AT = "test/built-ins/String/prototype/charCodeAt"
@@ -91,6 +99,14 @@ SELECT = {
 }
 DONE = "doneprintHandle.js"
 HELPERS = {
+    BOOLEAN_VALUE_OF: ("isConstructor.js", "propertyHelper.js"),
+    NUMBER_VALUE_OF: ("isConstructor.js", "propertyHelper.js"),
+    BIGINT_VALUE_OF: ("isConstructor.js", "propertyHelper.js"),
+    STRING_VALUE_OF: ("isConstructor.js", "propertyHelper.js"),
+    SYMBOL_VALUE_OF: ("isConstructor.js", "propertyHelper.js"),
+    BOOLEAN_TO_STRING: ("isConstructor.js", "propertyHelper.js"),
+    STRING_TO_STRING: ("isConstructor.js", "propertyHelper.js"),
+    SYMBOL_PRIMITIVE: ("propertyHelper.js",),
     NUMBER_FINITE: ("isConstructor.js", "propertyHelper.js"),
     NUMBER_INTEGER: ("isConstructor.js", "propertyHelper.js"),
     NUMBER_NAN: ("isConstructor.js", "propertyHelper.js"),
@@ -128,6 +144,14 @@ HELPERS = {
     WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
 }
 PINS = {
+    BOOLEAN_VALUE_OF: "f0dd5a34458480178b2ac7f1d09415e6c21c6a7cd2e0473f2aba0a21b3010a69",
+    NUMBER_VALUE_OF: "9309146a029e694127a8a2d8c1eacf5833b113b77f33a89ca812142ed3b4cf7a",
+    BIGINT_VALUE_OF: "939f7a8ff3e433f957f4323c53d5bd475d26a058f06bc17ffd786c6387098954",
+    STRING_VALUE_OF: "67e2fa08bfc7716041327bed01968d795873957de0f6663df06f0a31371af078",
+    SYMBOL_VALUE_OF: "960f62337cd042fdf427942a213818d10c8982717ab57da8108fa88e12fdf44c",
+    BOOLEAN_TO_STRING: "bd59b015499c015f3f23f66d03834ba12bc2161e2627d4a842581099c18fc3b4",
+    STRING_TO_STRING: "4f5ec34df8ac8e74646b7eaa606eee9db5eee5d7494b6b4b673076456d3dac47",
+    SYMBOL_PRIMITIVE: "c51942ae1c4fa577905190768bce73d61622d25ed483882f4e83899f878d8a46",
     NUMBER_FINITE: "e246b9bb4b894a76ae110f72e367b08b486108f306c734d0af413b4f5c048107",
     NUMBER_INTEGER: "3b95632db13aec7e94199ca9df09f0751f3b923c91f55e8343202cbc53d9a723",
     NUMBER_NAN: "7f6eac92aaa73e4e66b27156b2160ee3dbc0cffa5c78a86f36a596764f5d2c79",
@@ -198,12 +222,16 @@ LABELS = {LT: "<", GT: ">", LE: "<=", GE: ">=",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
 LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") for folder in PINS
                if folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
-                                     "test/built-ins/String/", "test/built-ins/StringIteratorPrototype/"))})
+                                     "test/built-ins/String/", "test/built-ins/StringIteratorPrototype/",
+                                     "test/built-ins/BigInt/", "test/built-ins/Boolean/", "test/built-ins/Symbol/"))})
+LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
 GROUPS = {"collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,
                           SET_HAS, SET_ADD, SET_DELETE, SET_CLEAR, SET_SIZE),
           "forEach": (MAP_FOREACH, SET_FOREACH),
           "strings": (STRING_IS_WELL_FORMED, STRING_TO_WELL_FORMED),
           "number-predicates": (NUMBER_FINITE, NUMBER_INTEGER, NUMBER_NAN, NUMBER_SAFE),
+          "primitive-receivers": (BOOLEAN_VALUE_OF, NUMBER_VALUE_OF, BIGINT_VALUE_OF, STRING_VALUE_OF, SYMBOL_VALUE_OF,
+                                  BOOLEAN_TO_STRING, STRING_TO_STRING, SYMBOL_PRIMITIVE),
           "access": (STRING_AT, STRING_CHAR_AT, STRING_CHAR_CODE_AT, STRING_CODE_POINT_AT),
           "codePoints": (STRING_CODE_POINT_AT, STRING_FROM_CODE_POINT, STRING_ITERATOR, STRING_NEXT),
           "upsert": (MAP_GET_OR_INSERT, MAP_GET_OR_INSERT_COMPUTED),
@@ -344,8 +372,10 @@ def realm_prelude(engine, directory, node):
         factory = "newGlobal()"
     prelude = "globalThis.$262 = { createRealm() { return { global: " + factory + " }; } };\n"
     check = """var other = $262.createRealm().global;
-if (other === globalThis || other.Proxy === Proxy || other.TypeError === TypeError ||
-    typeof other.Proxy !== "function" || typeof other.TypeError !== "function") throw 0;"""
+if (other === globalThis) throw 0;
+for (var key of ["Proxy", "TypeError", "String", "Boolean", "Number", "BigInt", "Symbol"]) {
+    if (typeof other[key] !== "function" || other[key] === globalThis[key]) throw 0;
+}"""
     probe.write_text(prelude + test_source(check, False, node=node), encoding="utf-8")
     if shell(engine, probe) != "ok":
         raise ValueError(f"separate realm check failed for {engine}")

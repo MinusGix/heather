@@ -725,6 +725,32 @@ The log reserves lower identities for existing objects and preserves
 older entries. The proof only needs internal slots. Public String
 index properties and wrapper prototype initialization remain separate.
 
+### Testing across realms
+
+In Test262 the method can come from one realm while its receiver was
+created in another. A check against a local constructor would reject
+the foreign wrapper. The eight built-ins pass all 140 runs from 70
+pinned files on SpiderMonkey 128, both Node versions and QuickJS.
+The [runner](../../scripts/ecma-import/shell_tests.py) checks for
+distinct globals and distinct intrinsic constructors before it runs a
+cross-realm file. A shell without a realm factory reports those runs as
+unsupported and exits nonzero.
+
+QuickJS 2025-04-26 exposes the required operation in its C API. The
+[optional Script host](../../scripts/ecma-import/qjs-realms.c) creates
+a fresh context inside the same runtime for each `newGlobal()` and
+retains it through the end of the script. With Debian's `libquickjs`
+2025.04.26-1 installed, the following commands build the host and
+run both groups. Set `TEST262` to the pinned [Test262 checkout](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7).
+
+```sh
+mkdir -p target
+cc -std=c11 -O2 -I/usr/include/quickjs scripts/ecma-import/qjs-realms.c \
+  -L/usr/lib/$(cc -print-multiarch)/quickjs -lquickjs -lm -ldl -lpthread -o target/qjs-realms
+python3 scripts/ecma-import/shell_tests.py "$TEST262" --engine target/qjs-realms --group primitive-receivers
+python3 scripts/ecma-import/shell_tests.py "$TEST262" --engine target/qjs-realms --group extensible
+```
+
 ### What can go wrong during key conversion?
 
 Run `scripts/ecma-import/translate.py --show ToPropertyKey`. The algorithm
