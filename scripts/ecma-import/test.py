@@ -21,6 +21,7 @@ import visit_model
 import unicode_probes
 import access_probes
 import integer_probes
+import wrapper_probes
 import visit_probes
 import contracts
 import delete_probes
@@ -2189,6 +2190,61 @@ class SafeNoteTests(unittest.TestCase):
             safe_notes.compare_candidate(SNAPSHOT, full=True)
         with self.assertRaisesRegex(ValueError, "duplicate"):
             safe_notes.read(self.draft + self.draft)
+
+
+class WrapperProbeTests(unittest.TestCase):
+    def test_every_script_runs_as_a_call_and_as_a_constructor(self):
+        p = wrapper_probes
+        cases = list(p.cases())
+        self.assertEqual(len(set(cases)), 470)
+        self.assertEqual(len(cases), len(set(cases)))
+        self.assertEqual(len(set(p.browser_cases())), 8)
+        self.assertFalse(set(cases) & set(p.browser_cases()))
+        for case in cases:
+            with self.subTest(case=case):
+                self.assertIn(replace(case, target="new"), cases)
+                self.assertIn(replace(case, target="call"), cases)
+                self.assertIn(replace(case, target="revoke-object"), cases)
+                self.assertIn(replace(case, target="revoke-fallback"), cases)
+                if p.split(case):
+                    p.prefix(case.script)
+                self.assertIn(p.argument(case.script), case.term())
+        plain = p.Case("Number", ("non-callable",), "direct")
+        self.assertEqual(plain.term(), replace(plain, target="apply").term())
+        self.assertNotEqual(plain.term(), replace(plain, target="new").term())
+
+    def test_trace_decoder_keeps_signed_zero_and_diagnostic_access(self):
+        p = wrapper_probes
+        row = ["box", ["prototype"], "Boolean", True, True, False]
+        self.assertEqual(p.observation(row), "(Boxed(7, true, true, Boolean(false)), [Prototype])")
+        self.assertNotEqual(p.observation(["value", [], "0"]), p.observation(["value", [], "-0"]))
+        trace = ["get-primitive", "get-toSource", "call-toSource"]
+        seen = p.observation(["type-error", trace])
+        self.assertIn("GetSource, InvokeSource", seen)
+        self.assertEqual(p.without_source(seen), p.observation(["type-error", trace[:1]]))
+        self.assertIsNone(p.without_source(p.observation(["type-error", trace[:2]])))
+        for malformed in [None, ["box", []], ["threw", ["call"]], ["value", [], 1], ["value", [], "true"],
+                          ["type-error", "read"], ["threw", [], 1], [*row[:3], 1, True, False]]:
+            with self.subTest(row=malformed), self.assertRaises(ValueError):
+                p.observation(malformed)
+
+    def test_a_diagnostic_method_is_observable_even_with_the_same_throw(self):
+        p = wrapper_probes
+        case = p.Case("Number", ("non-callable",), "apply")
+        plain = p.observation(["type-error", ["get-primitive"]])
+        more = p.observation(["type-error", ["get-primitive", "get-toSource", "call-toSource"]])
+        with TemporaryDirectory(dir=TARGET) as temp:
+            path = Path(temp) / "extra.hthr"
+            rows = [(case, plain)]
+            probe_results.equations(p.WRAPPERS, path, rows, [(case, more)])
+            checked = probe_results.check(path)
+            self.assertEqual(checked.returncode, 0, checked.stdout)
+            for original, changed in (("GetPrimitive", "GetValue"), ("Object(13)", "Object(9)")):
+                probe_results.equations(p.WRAPPERS, path, rows)
+                path.write_text(path.read_text().replace(original, changed, 1))
+                failed = probe_results.check(path)
+                self.assertNotEqual(failed.returncode, 0, failed.stdout)
+                self.assertIn("extra.hthr:", failed.stdout)
 
 
 class IntegerProbeTests(unittest.TestCase):

@@ -1,0 +1,49 @@
+// The error path of GetMethod cannot call an additional method on
+// the input. Any allocation effects belong to the state after Get.
+import self::call_laws;
+import self::constructor_laws;
+
+namespace Calls {
+    theorem bad_method<S>(
+        vm: Calls<S>, obj: ℕ, key: PropertyKey, v: Value, s, t, u: S, id: ℕ,
+        got: vm.ops.get(obj, key, Object(obj)).run(s) = (Ok(v), t),
+        present: v ≠ Undefined, nonnull: v ≠ Null,
+        bad: v.is_callable(vm.has_call) = false,
+        issued: vm.ops.allocate(TypeError, t) = (id, u),
+    ): vm.get_method(Object(obj), key).run(s) = (Err(Object(id)), u) {
+        have read: vm.ops.get_v(Object(obj), key).run(s) = (Ok(v), t) := got;
+        rw(method_result(vm, Object(obj), key, v, s, t, read));
+        have fail: PropertyOps::error<S, Option<ℕ>>(vm.ops, TypeError).run(t) = (Err(Object(id)), u) :=
+            by rw(PropertyOps::error, issued);
+        match v {
+            Object(f) => by ground(resolve, Value::is_callable),
+            Undefined => false_elim(present(Refl())),
+            Null => false_elim(nonnull(Refl())),
+            _ => fail,
+        }
+    }
+
+    theorem failed_exotic_lookup<S>(
+        vm: Calls<S>, obj, symbol: ℕ, hint: Option<Hint>, s, t: S, error: Value,
+        failed: vm.get_method(Object(obj), SymbolKey(symbol)).run(s) = (Err(error), t),
+    ): vm.to_primitive(symbol, Object(obj), hint).run(s) = (Err(error), t) {
+        by ground(to_primitive, Value::split, Eval::bind)
+    }
+
+    theorem bad_number_method<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, target: Option<ℕ>, obj, symbol: ℕ,
+        policy: NumericText::Policy, v: Value, s, t, u: CreationHeap<X>, id: ℕ,
+        got: vm.ops.get(obj, SymbolKey(symbol), Object(obj)).run(s) = (Ok(v), t),
+        present: v ≠ Undefined, nonnull: v ≠ Null,
+        bad: v.is_callable(vm.has_call) = false,
+        issued: vm.ops.allocate(TypeError, t) = (id, u),
+    ): vm.number_constructor(realms, target, symbol, policy, Some(Object(obj))).run(s) =
+        (Err(Object(id)), u)
+    {
+        have missing := vm.bad_method(obj, SymbolKey(symbol), v, s, t, u, id, got, present, nonnull, bad, issued);
+        have failed := vm.failed_exotic_lookup(obj, symbol, Some(NumberHint), s, u, Object(id), missing);
+        have abrupt: vm.to_numeric(symbol, policy, Object(obj)).run(s) = (Err(Object(id)), u) :=
+            by rw(to_numeric, Eval::bind, failed);
+        vm.numeric_abrupt(realms, target, symbol, policy, Object(obj), Object(id), s, u, abrupt)
+    }
+}

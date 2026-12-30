@@ -120,6 +120,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [Number and Boolean](../docs/library/javascript-design.md#constructing-number-and-boolean-objects) share the ordinary allocation path. The proofs connect construction to the getter receiver, slot initialization and both `valueOf` operations. `IntegerRounding::bridge` relates calls of `Number` on any three adjacent BigInts to the proved classification.
 
+[Constructor tests](../docs/library/javascript-design.md#can-reporting-a-typeerror-run-a-method) compare 470 inputs on six engines and eight extra browser cases. Both Rust kernels verify the six extra SpiderMonkey 128 diagnostic traces as differences. The other five engines match the model on all shared inputs. All four shells pass 290 Test262 runs each.
+
 ## Remaining
 The caller supplies decimal formatting outside the index specialization, function bodies, the private environment chain, non-object environments, and allocation outside the ordinary creation path. There is no JavaScript source parser. Iteration can diverge through repeated calls. Divergence inside any one call is still out of scope. Account for any prose left unresolved by a source parser.
 

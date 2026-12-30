@@ -832,6 +832,82 @@ intrinsic-name assertion. The [call checker](../../scripts/ecma-import/check_cal
 joins the two local bindings for a Number, narrows `NewTarget` at the
 early return and checks that initialization targets the allocated slot.
 
+### Can reporting a TypeError run a method?
+
+The [wrapper tests](../../scripts/ecma-import/wrapper-cases.js) record
+property reads and method calls during conversion, the new target's
+prototype trap, and the eventual value or error. They also check the
+wrapper's prototype, extensibility, truthiness and unboxed payload.
+The prototype need not have a `valueOf` property. We borrow the
+appropriate method directly. Try a proxy whose `get` trap revokes
+itself. Returning an object succeeds. Returning `undefined` needs a
+realm lookup and throws. Revoking the same proxy during argument
+conversion can prevent that trap from running at all.
+
+[Heather checks](../../examples/javascript/wrapper_observations.hthr)
+the trace equations for arbitrary ambient property operations and
+numeric rounding policy. The argument and proxy behavior are the
+test fixture. In particular the harness supplies the arguments and
+new target at entry to the built-in. The tests compare different JS
+ways of reaching that entry. They do not model the full evaluation of
+spread, `Reflect.apply` or `Reflect.construct`.
+
+```js
+function trace(call) {
+  const log = [];
+  const x = new Proxy(Object.create(null), {
+    get(_, key) {
+      log.push(String(key));
+      if (key === Symbol.toPrimitive) return true;
+      if (key === "toSource") return () => { log.push("called"); return "probe"; };
+    }
+  });
+  try { call(x); } catch (e) { log.push(e.name); }
+  return log;
+}
+const direct = trace(x => Number(x));
+const spread = trace(x => Number(...[x]));
+const apply = trace(x => Reflect.apply(Number, undefined, [x]));
+```
+
+The proxy supplies a present, non-callable method.
+[`Calls::bad_number_method`](../../examples/javascript/conversion_failures.hthr)
+proves the resulting state is exactly the one after the first read
+and allocation of the TypeError. Its hypotheses allow arbitrary
+effects from both. The fixture records no events for allocation.
+
+In the SpiderMonkey 128 shell, `direct` contains the symbol read and
+`"TypeError"`. Both `spread` and `apply` insert `"toSource"` and
+`"called"` before the same error. The distinction matters even when
+no one examines the error message. It also occurs for an exotic method
+returning an object, and for ordinary conversion when both methods
+return objects. This was specific to that shell in these tests.
+
+```sh
+scripts/ecma-import/compare-wrappers.py --engine node --engine qjs --engine js128 --replay
+scripts/ecma-import/compare-wrappers.py --chromium /path/to/chromium --firefox /path/to/firefox --replay
+python3 scripts/ecma-import/shell_tests.py "$TEST262" --engine node --group wrapper-constructors
+```
+
+The [decoder](../../scripts/ecma-import/wrapper_probes.py) keeps the
+diagnostic events. It can propose the shorter trace if only the longer
+one is available. Heather must prove the proposed equality and a
+disequality for the observed alternative. The command exits nonzero
+on a disagreement.
+
+| Engine | Shared inputs agreeing | Extra `document.all` inputs agreeing |
+|---|---:|---:|
+| Node 24.22.3 and 26.15.1 | 470/470 each | |
+| QuickJS 2025-04-26 | 470/470 | |
+| SpiderMonkey 128 | 464/470 | |
+| Chromium 156 | 470/470 | 8/8 |
+| Firefox 153 | 470/470 | 8/8 |
+
+The four shells also passed all 290 Test262 runs each from the 145
+Number and Boolean constructor files. These are the files immediately
+under each built-in directory. They include tests of function metadata
+and other behavior outside the formalized operations.
+
 ### Testing across realms
 
 In Test262 the method can come from one realm while its receiver was

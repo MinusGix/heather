@@ -1,0 +1,355 @@
+// A closed interaction between a conversion proxy and a bound new
+// target behind a revocable proxy. The property and invocation hooks
+// supply replies. The translated operations determine which ones run.
+import self::constructor_laws;
+import self::total_integer;
+
+namespace WrapperProbe {
+    inductive Kind {
+        AsNumberBox,
+        AsBooleanBox,
+    }
+
+    inductive Input {
+        Missing,
+        Direct(v: Value),
+        Exotic(result: Result<Value, Value>, revoke: Bool),
+        FailGet,
+        NonCallable,
+        Ordinary(first, second: Result<Value, Value>),
+        All,
+    }
+
+    inductive Target {
+        Plain,
+        NewNumber,
+        NewBoolean,
+        Read(result: Result<Value, Value>, revoke: Bool),
+    }
+
+    inductive Event {
+        GetPrimitive,
+        InvokePrimitive,
+        GetValue,
+        InvokeValue,
+        GetString,
+        InvokeString,
+        Prototype,
+        GetSource,
+        InvokeSource,
+        Unexpected,
+    }
+
+    generate decidable_eq(Event);
+
+    struct State {
+        events: List<Event>,
+        revoked: Bool,
+        last: Option<ℕ × Allocation>,
+    }
+
+    fn Heap → Sort { CreationHeap<State> }
+
+    fn log(event: Event, revoke: Bool) → Eval<Heap, Unit> {
+        apply Eval::modify;
+        λ s => {
+            let t := s.ambient;
+            s with { ambient = t with { events = t.events ++ [event], revoked = t.revoked || revoke } }
+        }
+    }
+
+    fn allocate(a: Allocation, s: Heap) → ℕ × Heap {
+        (s.next, s with { next = Succ(s.next), ambient = s.ambient with { last = Some((s.next, a)) } })
+    }
+
+    fn reply(e: Event, result: Result<Value, Value>, revoke: Bool) → Eval<Heap, Value> {
+        let _ <- log(e, revoke);
+        Eval::mk(λ s => (result, s))
+    }
+
+    // 0 is the conversion proxy, 1 the new target. 2, 3 and 4
+    // are @@toPrimitive, valueOf and toString respectively.
+    fn argument(input: Input) → Option<Value> {
+        match input {
+            Missing => None,
+            Direct(v) => Some(v),
+            All => Some(Object(11)),
+            _ => Some(Object(0)),
+        }
+    }
+
+    fn lookup(input: Input, key: PropertyKey, receiver: Value) → Eval<Heap, Value> {
+        if receiver ≠ Object(0) {
+            return reply(Unexpected, Err(Undefined), false);
+        }
+        if key = SymbolKey(0) {
+            let result := match input {
+                Exotic(_, _) => Ok(Object(2)),
+                FailGet => Err(Null),
+                NonCallable => Ok(Boolean(true)),
+                _ => Ok(Undefined),
+            };
+            return reply(GetPrimitive, result, false);
+        }
+        if key = StringKey(JSString::ascii("valueOf")) {
+            return reply(GetValue, Ok(Object(3)), false);
+        }
+        if key = StringKey(JSString::ascii("toString")) {
+            return reply(GetString, Ok(Object(4)), false);
+        }
+        reply(Unexpected, Err(Undefined), false)
+    }
+
+    fn invoke(input: Input, method: ℕ, receiver: Value, args: List<Value>) → Eval<Heap, Value> {
+        let bad := reply(Unexpected, Err(Undefined), false);
+        if receiver ≠ Object(0) {
+            return bad;
+        }
+        match input {
+            Exotic(result, revoke) =>
+                if method == 2 && args == [Str(JSString::ascii("number"))] {
+                    reply(InvokePrimitive, result, revoke)
+                } else {
+                    bad
+                },
+            Ordinary(a, b) =>
+                if args ≠ [] { bad } else if method == 3 { reply(InvokeValue, a, false) } else if method == 4 { reply(InvokeString, b, false) } else { bad },
+            _ => bad,
+        }
+    }
+
+    // A constructor can be revoked during argument conversion or
+    // inside its own get trap. Only the latter runs the trap first.
+    fn status(s: Heap) → ProxyStatus {
+        if s.ambient.revoked { Revoked } else { Live(ProxyLink::mk(8, 10)) }
+    }
+
+    fn prototype(ops: PropertyOps<Heap>, target: Target, key: PropertyKey, receiver: Value) → Eval<Heap, Value> {
+        let _ <- Eval::mk<Heap, Unit>(λ s => status(s).validate_non_revoked(ops).run(s));
+        if key ≠ StringKey(JSString::ascii("prototype")) {
+            return reply(Unexpected, Err(Undefined), false);
+        }
+        if receiver ≠ Object(1) {
+            return reply(Unexpected, Err(Undefined), false);
+        }
+        match target {
+            Read(result, revoke) => reply(Prototype, result, revoke),
+            _ => reply(Unexpected, Err(Undefined), false),
+        }
+    }
+
+    fn access(
+        ops: PropertyOps<Heap>,
+        input: Input,
+        target: Target,
+        id: ℕ,
+        key: PropertyKey,
+        receiver: Value,
+    ) → Eval<Heap, Value> {
+        if id == 0 {
+            return lookup(input, key, receiver);
+        }
+        if id == 1 {
+            return prototype(ops, target, key, receiver);
+        }
+        if key = StringKey(JSString::ascii("prototype")) {
+            if id == 9 {
+                return Eval::pure(Object(6));
+            }
+            if id == 12 {
+                return Eval::pure(Object(7));
+            }
+        }
+        ops.get(id, key, receiver)
+    }
+
+    // Leave all other operations as parameters. The equations hold
+    // independently of what those operations would do.
+    fn runtime(base: PropertyOps<Heap>, input: Input, target: Target) → Calls<Heap> {
+        let ops := base with { allocate = allocate };
+        Calls::mk(ops with { get = access(ops, input, target) }, λ i => i == 2 || i == 3 || i == 4,
+            λ id _ => invoke(input, id))
+    }
+
+    // 5 is the custom prototype. 9 and 12 are Number and Boolean.
+    // The bound function and its target
+    // share a realm with this test's two built-in constructors.
+    fn home → Realm {
+        Realm::mk(λ name => match name {
+            NumberProto => 6,
+            BooleanProto => 7,
+            OtherProto(i) => i,
+        })
+    }
+
+    fn realms → Realms<Heap> {
+        Realms::mk(λ _ => home, λ s id => {
+            let bound := BoundFunction(InRealm(home));
+            if id == 1 { ProxyFunction(status(s), bound) } else if id == 8 { bound } else { InRealm(home) }
+        })
+    }
+
+    fn selected(target: Target) → Option<ℕ> {
+        match target {
+            Plain => None,
+            NewNumber => Some(9),
+            NewBoolean => Some(12),
+            Read(_, _) => Some(1),
+        }
+    }
+
+    fn construct(
+        vm: Calls<Heap>,
+        policy: NumericText::Policy,
+        kind: Kind,
+        input: Input,
+        target: Target,
+    ) → Eval<Heap, Value> {
+        let new_target := selected(target);
+        let v := argument(input);
+        match kind {
+            AsNumberBox => vm.number_constructor(realms, new_target, 0, policy, v),
+            AsBooleanBox => vm.ops.boolean_constructor(realms, new_target, Web(λ i => i == 11),
+                match v {
+                    None => Undefined,
+                    Some(x) => x,
+                }),
+        }
+    }
+
+    inductive Outcome {
+        ValueResult(v: Value),
+        Boxed(parent: ℕ, open: Bool, truth: Bool, payload: Value),
+        TypeFailure,
+        Thrown(v: Value),
+        Invalid,
+    }
+
+    generate decidable_eq(Outcome);
+
+    fn inspect(ops: PropertyOps<Heap>, kind: Kind, id: ℕ, s: Heap) → Outcome {
+        let rt := CreationHeap::receiver(ops, λ _ _ => PrimitiveSlots::vacant);
+        let read := match kind {
+            AsNumberBox => rt.number_value_of(Object(id)),
+            AsBooleanBox => rt.boolean_value_of(Object(id)),
+        };
+        let (answer, _) := read.run(s);
+        match (s.created(id), answer) {
+            (Some(obj), Ok(v)) => match (obj.read(PrototypeName), obj.read(ExtensibleName)) {
+                (Some(Data(Object(parent))), Some(Data(Boolean(flag)))) =>
+                    Boxed(parent, flag, Standard.to_boolean(Object(id)), v),
+                _ => Invalid,
+            },
+            _ => Invalid,
+        }
+    }
+
+    fn start → Heap { CreationHeap::start(13, State::mk([], false, None)) }
+
+    fn check(vm: Calls<Heap>, kind: Kind, pair: Result<Value, Value> × Heap) → Outcome × List<Event> {
+        let (result, end) := pair;
+        let answer := match result {
+            Ok(Object(id)) => inspect(vm.ops, kind, id, end),
+            Ok(v) => ValueResult(v),
+            Err(Object(id)) => match end.ambient.last {
+                Some((i, TypeError)) => if i == id { TypeFailure } else { Invalid },
+                _ => Invalid,
+            },
+            Err(e) => Thrown(e),
+        };
+        (answer, end.ambient.events)
+    }
+
+    fn observe(
+        base: PropertyOps<Heap>,
+        policy: NumericText::Policy,
+        kind: Kind,
+        input: Input,
+        target: Target,
+    ) → Outcome × List<Event> {
+        let vm := runtime(base, input, target);
+        check(vm, kind, construct(vm, policy, kind, input, target).run(start))
+    }
+
+    fn convert(
+        base: PropertyOps<Heap>,
+        policy: NumericText::Policy,
+        input: Input,
+        target: Target,
+    ) → Result<JSNumber, Value> × Heap {
+        runtime(base, input, target).number_input(0, policy, argument(input)).run(start)
+    }
+
+    fn resume(
+        vm: Calls<Heap>,
+        policy: NumericText::Policy,
+        target: Target,
+        input: Result<JSNumber, Value>,
+        s: Heap,
+    ) → Outcome × List<Event> {
+        match input {
+            Err(e) => check(vm, AsNumberBox, (Err(e), s)),
+            Ok(n) =>
+                check(vm, AsNumberBox, vm.number_constructor(realms, selected(target), 0, policy, Some(Number(n))).run(s)),
+        }
+    }
+
+    // Split the computation at the only point shared by all new
+    // targets. The witness for the prefix need only be checked once.
+    theorem converted(
+        base: PropertyOps<Heap>, policy: NumericText::Policy, input: Input, target: Target,
+        result: Result<JSNumber, Value>, s: Heap,
+        h: convert(base, policy, input, target) = (result, s),
+    ): observe(base, policy, AsNumberBox, input, target) =
+        resume(runtime(base, input, target), policy, target, result, s)
+    {
+        rw(convert) in h;
+        rw(observe, construct, Calls::number_constructor, Eval::bind, h);
+        match result {
+            Err(e) => Refl(),
+            Ok(n) => Refl(),
+        }
+    }
+
+    priv theorem exact_nonzero(
+        n: ℤ, x: JSNumber,
+        h: SafeInteger::NumberFor(n, x),
+        pos: x ≠ JSNumber::zero(false), neg: x ≠ JSNumber::zero(true),
+    ): SafeInteger::from_integer(n) = x {
+        have same := SafeInteger::determinate(n, _, _, SafeInteger::total(n), h);
+        have eq := SafeInteger::strict_iff(_, _).mpr(same);
+        have cases := JSNumber::equal_cases(_, _, eq);
+        match cases {
+            Inl(e) => e,
+            Inr(Inl(z)) => false_elim(neg(z.right)),
+            Inr(Inr(z)) => false_elim(pos(z.right)),
+        }
+    }
+
+    theorem one_conversion: SafeInteger::from_integer(1) = JSNumber::one {
+        have expected: SafeInteger::NumberFor(1, JSNumber::one) :=
+            ⟨fval(binary64, JSNumber::unit), JSNumber::unit_value, rounds_exact(binary64, NearestEven, JSNumber::unit)⟩;
+        exact_nonzero(1, JSNumber::one, expected, by decide, by decide)
+    }
+
+    theorem revoke_after_get(base: PropertyOps<Heap>, policy: NumericText::Policy):
+        observe(base, policy, AsNumberBox, Direct(Number(JSNumber::zero(true))), Read(Ok(Object(5)), true)) =
+        (Boxed(5, true, true, Number(JSNumber::zero(true))), [Prototype])
+    {
+        Refl()
+    }
+
+    theorem revoke_before_get(base: PropertyOps<Heap>, policy: NumericText::Policy):
+        observe(base, policy, AsNumberBox, Exotic(Ok(Number(JSNumber::zero(true))), true), Read(Ok(Object(5)), false)) =
+        (TypeFailure, [GetPrimitive, InvokePrimitive])
+    {
+        Refl()
+    }
+
+    theorem fallback_after_revoke(base: PropertyOps<Heap>, policy: NumericText::Policy):
+        observe(base, policy, AsNumberBox, Exotic(Ok(BigInt(1)), false), Read(Ok(Undefined), true)) =
+        (TypeFailure, [GetPrimitive, InvokePrimitive, Prototype])
+    {
+        Refl()
+    }
+}
