@@ -1411,7 +1411,7 @@ def replace_search(tmp, copies):
         "    fn id → ℕ { Proof::find_byte::native.routine.name }",
         "    theorem lanes: Replacement(Proof::file, id, spec) {",
         "        Replacement::mk(Direct::Image::Closed::mk(Proof::written.written, Refl(), Refl(), Refl(),",
-        "            Refl(), Refl()), Refl(), λ a => Refl(), Direct::generated)",
+        "            Refl(), Refl()), le_of_leb(Refl()), λ a => Refl(), Direct::generated)",
         "    }",
     ]
     for name, _ in compilers():
@@ -1484,8 +1484,8 @@ def direct(tmp, originals):
     heather("build", HERE / "direct/search.hthr", "--root", ".", "--export", "find_byte", "--cache", CACHE,
             "--obj", tmp / "find_byte.o", "--header", tmp / "find_byte.h", "--proof", tmp / "proof_find_byte.hthr",
             seconds=1200)
-    # The current export needs five words below the return address. Pin this
-    # as part of the call contract and check the exact files the C build uses.
+    # One local word holds the stack alignment. The compiler proof also
+    # supplies five words below it. Check the exact files used by C.
     actual = literal((tmp / "find_byte.o").read_bytes())
     header = literal((tmp / "find_byte.h").read_bytes())
     imports = ["import self::proof_find_byte;", "import examples::c::direct::call;",

@@ -12,7 +12,7 @@ import x86::Thread::Shows;
 namespace C::Object::Caller {
     struct Replacement(file: List<Byte>, id: ℕ, spec: Elf::ExtendedSpec) {
         closed: Direct::Image::Closed(file, spec),
-        length: spec.code.len() = 378,
+        inside: 366 < spec.code.len(),
         entry: (a: Linear) → Direct::Image::addresses(spec, a, b"find_byte") = a + bv(366, 64),
         certified: Direct::Certified(file, id, 5),
     }
@@ -25,7 +25,7 @@ namespace C::Object::Caller {
         { file: List<Byte> }, { id: ℕ }, { spec: Elf::ExtendedSpec },
         body: Replacement(file, id, spec),
         { own: Rights }, b: Build, v: View, h: Input(own, v),
-        room: RoomForSearch(own, v, h),
+        room: RoomForSearch(own, v, h, spec.code.len()),
         sound: Rights::Sound(own),
         held: own.Holds(base(v), spec.code),
         z: View,
@@ -33,8 +33,7 @@ namespace C::Object::Caller {
     ): Eventually(own, Result(own, v, h, scratch(v)), z) {
         let a := base(v);
         let addresses := Direct::Image::addresses(spec, a);
-        have fits: a.to_nat() + spec.code.len() < 2 ^ 47 := { rw(body.length); room.low };
-        have loaded: Elf::Loaded(own, a, spec.code) := Elf::Loaded::mk(room.cpu, held, fits);
+        have loaded: Elf::Loaded(own, a, spec.code) := Elf::Loaded::mk(room.cpu, held, room.low);
         let linked := Direct::Image::load(body.closed, sound, a, loaded, room.aligned);
         let xs := h.data.xs;
         let c := sought(v);
@@ -63,7 +62,7 @@ namespace C::Object::Caller {
         replacement: Replacement(file, id, spec),
         correct: (own: Rights) → (v: View) → Rights::Sound(own)
             → Transfer::Loaded(own, v.rip, library(shared, b, Search::lanes))
-            → (h: Input(own, v)) → RoomForSearch(own, v, h) → Eventually(own, Result(own, v, h, scratch(v)), v),
+            → (h: Input(own, v)) → RoomForSearch(own, v, h, spec.code.len()) → Eventually(own, Result(own, v, h, scratch(v)), v),
     }
 
     theorem replace(
@@ -80,7 +79,7 @@ namespace C::Object::Caller {
             let pc := tail(b, Search::lanes, v);
             have low: tail(b, Search::lanes, v).to_nat() < 2 ^ 47 := {
                 rw(jump_to(b, v));
-                Elf::range_has_low(base(v), 378, _, room.low, Range::at(base(v), 378, 366, by omega))
+                Elf::range_has_low(base(v), spec.code.len(), _, room.low, Range::at(base(v), spec.code.len(), 366, body.inside))
             };
             have first := to_search(b, Search::lanes, v, h, parts.fst, low);
             Eventually::then(own := own, P := Visit(own, v, h, pc), Q := Result(own, v, h, scratch(v)), v := v,

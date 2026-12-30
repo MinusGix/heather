@@ -1,5 +1,5 @@
-// The replacement uses five words below the stack pointer and the
-// return slot. Construct its internal entry predicate from the caller,
+// The replacement needs one word in the exported wrapper and five
+// below it. Construct its internal entry predicate from the caller,
 // including the register file, buffer contents and stack geometry.
 export import self::linked;
 export import examples::c::direct::image;
@@ -10,36 +10,38 @@ import x86::Thread::View::{ View };
 import std::tactic::bv_decide;
 
 namespace C::Object::Caller {
-    fn bottom(v: View) → Linear { v.gpr.rsp - bv(40, 64) }
+    fn bottom(v: View) → Linear { v.gpr.rsp - bv(48, 64) }
 
-    fn scratch(v: View) → Range { Range::mk(bottom(v), 48) }
+    fn scratch(v: View) → Range { Range::mk(bottom(v), 56) }
 
     fn base(v: View) → Linear { v.rip + bv(64, 64) }
 
-    struct RoomForSearch(own: Rights, v: View, h: Input(own, v)) {
+    struct RoomForSearch(own: Rights, v: View, h: Input(own, v), length: ℕ) {
         cpu: Native::Target::usual.Offered(own.features),
         stack: own.Writes(scratch(v)),
         clear: Clear(own, v, h, scratch(v)),
         aligned: base(v).to_nat() % 64 = 0,
-        low: base(v).to_nat() + 378 < 2 ^ 47,
+        low: base(v).to_nat() + length < 2 ^ 47,
     }
 
     fn layout(
         { own: Rights },
         { v: View },
         { h: Input(own, v) },
-        room: RoomForSearch(own, v, h),
+        { length: ℕ },
+        room: RoomForSearch(own, v, h, length),
         sound: Rights::Sound(own),
     ) → Native::Frame(own) {
-        have starts: v.gpr.rsp = bottom(v) + bv(8 * 5, 64) := by bv_decide;
-        Native::Frame::mk(sound, room.cpu, bottom(v), 5, v.gpr.rsp, starts, 1, room.stack,
+        let sp := v.gpr.rsp - bv(8, 64);
+        have starts: sp = bottom(v) + bv(8 * 5, 64) := by bv_decide;
+        Native::Frame::mk(sound, room.cpu, bottom(v), 5, sp, starts, 2, room.stack,
             by omega, v.kept, false, false)
     }
 
     theorem enter(
         { own: Rights }, { v: View }, { h: Input(own, v) }, { pc: Linear }, { z: View },
         at: Visit(own, v, h, pc, z),
-        sound: Rights::Sound(own), room: RoomForSearch(own, v, h), id: ℕ, home: Linear,
+        sound: Rights::Sound(own), { length: ℕ }, room: RoomForSearch(own, v, h, length), id: ℕ, home: Linear,
     ): Direct::Entry(own, layout(room, sound), id, 5, home, pc, h.data.xs, sought(v), z) {
         let f := layout(room, sound);
         have apart: scratch(v).Apart(Range::mk(z.gpr.rdi, z.gpr.rsi.to_nat())) := {
@@ -47,8 +49,12 @@ namespace C::Object::Caller {
             h.separate(scratch(v), room.clear)
         };
         have read: Native::CanRead(f, Direct::Arguments::buffer(z)) := (at.given.reads, apart);
-        have length: z.gpr.rsi.to_nat() = h.data.xs.len() := { rw(at.ready.count); h.size };
+        have count: z.gpr.rsi.to_nat() = h.data.xs.len() := { rw(at.ready.count); h.size };
+        have stack: Native::slot_at(f, 1) = v.gpr.rsp := {
+            have e: v.gpr.rsp - bv(8, 64) + bv(8, 64) = v.gpr.rsp := by bv_decide;
+            e
+        };
         Direct::Arguments::enter(f, id, 5, home, pc, z, h.data.xs, sought(v), at.ready.entry,
-            at.ready.stack.symm, at.ready.kept, Refl(), by omega, Refl(), at.call, read, length, at.ready.arg, at.given.contents)
+            stack.trans(at.ready.stack.symm), at.ready.kept, Refl(), by omega, Refl(), at.call, read, count, at.ready.arg, at.given.contents)
     }
 }

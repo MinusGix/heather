@@ -44,14 +44,20 @@ namespace C::Direct {
         one_word(id, [Native::Ty::buffer(Native::Width::w8), Native::Ty::word(Native::Width::w8)])
     }
 
-    // No writable arguments, no returned buffers, no slots in the outer
-    // routine and no constant tables. The calls below it need stack space.
-    fn layout → Native::Layout { Native::Facts::mk([], [Some([])], 0).layout([]) }
+    // No writable arguments, no returned buffers and no constant tables.
+    // The routine keeps its own slots below the incoming return word.
+    fn frame(locals: ℕ) → Native::Layout { Native::Facts::mk([], [Some([])], locals).layout([]) }
+
+    fn layout → Native::Layout { frame(0) }
+
+    // The exported search calls an internal helper. Its own alignment word
+    // is separate from the depth needed for calls below this frame.
+    fn scan_layout → Native::Layout { frame(1) }
 
     fn Certified(file: List<u8>, id, below: ℕ) → Sort(1) {
         (own: Rights) → (address: List<u8> → Linear) → (l: Elf::Linked(file, own, address)) →
             (xs: List<u8>) → xs.len() < 2 ^ 64 → (c: u8) →
-            Native::Handles(own, layout, below, l.rodata(), address(b"find_byte"), scan(id), (xs, c, ()),
+            Native::Handles(own, scan_layout, below, l.rodata(), address(b"find_byte"), scan(id), (xs, c, ()),
                 Inl((find_byte(xs, c), ())))
     }
 
@@ -87,11 +93,11 @@ namespace C::Direct {
     }
 
     theorem value(
-        id: ℕ, params: List<Native::Ty>, result: u64, areas: ℕ → Range, l: ℕ, t: Native::Mach,
+        locals, id: ℕ, params: List<Native::Ty>, result: u64, areas: ℕ → Range, l: ℕ, t: Native::Mach,
         right: Native::AtLabel(areas, one_word(id, params).ways)(Inl((result, ())))(
             λ _ => Native::Way::mk(0, Native::few_of(one_word(id, params).params), [])
         )(l)(
-            Native::first_words(Native::all_inside(0, layout.conv(one_word(id, params)).results), t)
+            Native::first_words(Native::all_inside(locals, frame(locals).conv(one_word(id, params)).results), t)
         ),
     ): t.at(0) = result {
         match l {

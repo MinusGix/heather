@@ -34,7 +34,7 @@ namespace C::Direct {
             → (address: List<u8> → Linear) → (l: Elf::Linked(file, own, address))
             → (f: Native::Frame(own)) → (v: View)
             → ZObject::Resolved(own, v, d)
-                → Ready(own, f, id, 0, l.rodata(), address(b"compressBound_z"), words, (v.gpr.rdi, ()), v.at(d.destination(v)))
+                → Ready(own, f, id, 0, 0, l.rodata(), address(b"compressBound_z"), words, (v.gpr.rdi, ()), v.at(d.destination(v)))
                 → Eventually(own, Observed(v, Native::frame_range(f)), v),
     }
 
@@ -47,7 +47,7 @@ namespace C::Direct {
             let n := v.gpr.rdi;
             let frame := Native::frame_range(f);
             let to := v.at(d.destination(v));
-            have done := one_result(own, f, id, 0, linked.rodata(), address(b"compressBound_z"), words,
+            have done := one_result(own, f, id, 0, 0, linked.rodata(), address(b"compressBound_z"), words,
                 (n, ()), compressBound_z(n), to, export_(own, address, linked, n), e);
             ZObject::follow(linked.sound, cpu, d, v, loaded, Observed(v, frame),
                 Eventually::weaken(own := own, P := Post(to, frame, compressBound_z(n)),

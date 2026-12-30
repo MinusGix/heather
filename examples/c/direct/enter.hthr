@@ -16,9 +16,9 @@ namespace C::Direct::Arguments {
     theorem enter(
         { own: Rights }, f: Native::Frame(own), id, below: ℕ, home, pc: Linear, z: View, xs: List<Byte>, c: Byte,
         entry: z.rip = pc,
-        stack: f.sp = z.gpr.rsp,
+        stack: Native::slot_at(f, 1) = z.gpr.rsp,
         kept: z.kept = f.kept,
-        slots: f.slots = 1,
+        slots: f.slots = 2,
         depth: below <= f.under,
         clear: f.down = false,
         call: Called(own, z),
@@ -29,16 +29,15 @@ namespace C::Direct::Arguments {
     ): Entry(own, f, id, below, home, pc, xs, c, z) {
         let a := areas(f, z, home, read);
         let args: Native::Vals(scan(id).params) := (xs, c, ());
-        have on_top: Native::slot_at(f, 0) = z.gpr.rsp := Linear::plus_zero(f.sp).trans(stack);
-        have back: z.mem.word(64, 8, Native::slot_at(f, 0)) = z.returnTo() := { rw(on_top); Refl() };
-        have arrived: Native::Arrived(own, f, 0, λ _ => false, a, pc, z.returnTo(), registers(z), z) :=
-            Native::Arrived::mk(entry, on_top, Native::row_there(Native::reg_words(z.gpr), z), word(z),
+        have back: z.mem.word(64, 8, Native::slot_at(f, 1)) = z.returnTo() := { rw(stack); Refl() };
+        have arrived: Native::Arrived(own, f, 1, λ _ => false, a, pc, z.returnTo(), registers(z), z) :=
+            Native::Arrived::mk(entry, stack, Native::row_there(Native::reg_words(z.gpr), z), word(z),
                 kept, call.lands, back, (λ i hit => false_elim(no_index(i, hit)), ()), λ _ => call.up);
         have size: z.gpr.rsi = BitVec::of_nat(xs.len()) := by omega;
-        have passed: Native::GivenInside(a, 0, layout.conv(scan(id)), scan(id).params, args,
+        have passed: Native::GivenInside(a, 1, scan_layout.conv(scan(id)), scan(id).params, args,
             Native::entered(f, registers(z), Native::bare(z.mem))) :=
             (Native::BufShows::mk(size, lies(z, xs, length, contents)), (byte, ()));
-        have handed: Native::HandedOver(own, f, layout, scan(id), home, pc, args, z.returnTo(), registers(z), z) :=
+        have handed: Native::HandedOver(own, f, scan_layout, scan(id), home, pc, args, z.returnTo(), registers(z), z) :=
             Native::HandedOver::mk(a, Native::nowhere_grows, Native::HasConstants::mk(Refl(), Refl()),
                 λ i writes => false_elim(impossible_ft(writes)), arrived, passed);
         Ready::mk(slots, depth, clear, z.returnTo(), registers(z), handed)

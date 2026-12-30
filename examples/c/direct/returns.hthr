@@ -11,21 +11,21 @@ import std::core::bool::{ impossible_ft };
 namespace C::Direct {
     // One return word, no writes. The caller supplies the stack space
     // for this signature and for any routines called below it.
-    struct Ready(own: Rights, f: Native::Frame(own), id, below: ℕ, home, at_: Linear,
+    struct Ready(own: Rights, f: Native::Frame(own), id, locals, below: ℕ, home, at_: Linear,
         params: List<Native::Ty>, args: Native::Vals(params), v: View) {
-        slots: f.slots = Native::all_slots(0, layout.conv(one_word(id, params))),
+        slots: f.slots = Native::all_slots(locals, frame(locals).conv(one_word(id, params))),
         enough: below <= f.under,
         clear: f.down = false,
         to: Linear,
         regs: ℕ → u64,
-        arguments: Native::HandedOver(own, f, layout, one_word(id, params), home, at_, args, to, regs, v),
+        arguments: Native::HandedOver(own, f, frame(locals), one_word(id, params), home, at_, args, to, regs, v),
     }
 
     theorem one_result(
-        own: Rights, f: Native::Frame(own), id, below: ℕ, home, at_: Linear, params: List<Native::Ty>,
+        own: Rights, f: Native::Frame(own), id, locals, below: ℕ, home, at_: Linear, params: List<Native::Ty>,
         args: Native::Vals(params), result: u64, v: View,
-        proof: Native::Handles(own, layout, below, home, at_, one_word(id, params), args, Inl((result, ()))),
-        e: Ready(own, f, id, below, home, at_, params, args, v),
+        proof: Native::Handles(own, frame(locals), below, home, at_, one_word(id, params), args, Inl((result, ()))),
+        e: Ready(own, f, id, locals, below, home, at_, params, args, v),
     ): Eventually(own, Post(v, Native::frame_range(f), result), v) {
         have handed := proof(f, e.slots, e.enough, e.to, e.regs, v, e.arguments);
         // With no writable arguments, the separation test always succeeds.
@@ -35,17 +35,16 @@ namespace C::Direct {
             λ grew => Native::nowhere_grows(cong_fn(λ (r: Range) => r.start, back.exact(6).symm).trans(grew));
         have address_back: v.returnTo() = e.to :=
             cong_fn(λ a => v.mem.word(64, 8, a), start.sp.symm).trans(start.back);
-        have sp: v.gpr.rsp = f.sp := start.sp.symm.trans(Linear::plus_zero(f.sp));
         Eventually::weaken(back.comes, λ w finish => {
             have ⟨label, t, h⟩ := finish;
-            have at_zero := value(id, params, result, Native::under(back.areas, h.who_), label, t, h.results);
+            have at_zero := value(locals, id, params, result, Native::under(back.areas, h.who_), label, t, h.results);
             have answer: w.gpr.rax = t.at(0) := Option::some_inj(h.home.regs(0, by omega));
             have preserved := saved(v, w, e.regs, t.at, start.regs, h.home.regs,
                 h.kept(0, by omega), h.kept(1, by omega), h.kept(2, by omega),
                 h.kept(3, by omega), h.kept(4, by omega), h.kept(5, by omega));
             have done: HasReturned(v, w) := HasReturned(
                 rip = h.home.rip.trans(address_back.symm),
-                rsp = h.home.sp.trans(cong_fn(λ p => p + bv(8, 64), sp.symm)),
+                rsp = h.home.sp.trans(Native::next_slot(f, locals).symm).trans(cong_fn(λ p => p + bv(8, 64), start.sp)),
                 saved = preserved,
                 kept = h.home.kept.trans(start.kept.symm),
                 up = h.home.up(e.clear),
@@ -57,7 +56,7 @@ namespace C::Direct {
     }
 
     fn Entry(own: Rights, f: Native::Frame(own), id, below: ℕ, home, at_: Linear, xs: List<u8>, c: u8, v: View) → Sort {
-        Ready(own, f, id, below, home, at_, scan(id).params, (xs, c, ()), v)
+        Ready(own, f, id, 1, below, home, at_, scan(id).params, (xs, c, ()), v)
     }
 
     theorem returns(
@@ -68,7 +67,7 @@ namespace C::Direct {
         c: u8, f: Native::Frame(own), v: View,
         e: Entry(own, f, id, below, l.rodata(), address(b"find_byte"), xs, c, v),
     ): Eventually(own, Post(v, Native::frame_range(f), find_byte(xs, c)), v) {
-        one_result(own, f, id, below, l.rodata(), address(b"find_byte"), scan(id).params, (xs, c, ()), find_byte(xs, c), v,
+        one_result(own, f, id, 1, below, l.rodata(), address(b"find_byte"), scan(id).params, (xs, c, ()), find_byte(xs, c), v,
             proof(own, address, l, xs, small, c), e)
     }
 }

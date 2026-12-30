@@ -26,14 +26,16 @@ namespace C::Object::Caller {
         let copy <- Resolve::public_function(file, e, b"copy_bytes");
         let find <- Resolve::public_function(file, e, b"find_byte");
         let text <- Resolve::section(file, e, entry.st_shndx);
-        let size := match s {
-            original => b.lines(Target::sysv).bytes().length(),
-            lanes => 12,
+        // The exported entry follows its helpers and ends at the
+        // boundary of the exact section supplied by the file proof.
+        let extent: Bool := match s {
+            original => find.st_size == b.lines(Target::sysv).bytes().length(),
+            lanes => find_at(b, s) + find.st_size == text.sh_size,
         };
         <- Option::guard((entry.st_value == text.sh_addr) && (entry.st_size == code(b, s).bytes().length())
                     && (entry.st_shndx == copy.st_shndx) && (copy.st_value == text.sh_addr + copy_at(b))
                 && (copy.st_size == copy_code(b).bytes().length()) && (entry.st_shndx == find.st_shndx)
-            && (find.st_value == text.sh_addr + find_at(b, s)) && (find.st_size == size));
+            && (find.st_value == text.sh_addr + find_at(b, s)) && extent);
         Resolve::segment(file, e, text)
     }
 
