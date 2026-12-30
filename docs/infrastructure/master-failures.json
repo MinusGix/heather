@@ -88,5 +88,17 @@
     "date": "2026-12-30T14:26:12Z",
     "failed": 1,
     "summary": "One incomplete read_back binary with a cold library cache. On clean master, scripts/test -p heather-k1-modules --test read_back passed k1, native and other_forms, then stopped with SIGKILL during std_reads_back with 0 assertion failures. The JavaScript branch stopped at the same case. Both the branch and master passed all five on warm reruns."
+  },
+  {
+    "commit": "5fcd8dd7a60c21f2f86a976e6cc8071cbf961326",
+    "date": "2026-12-30T15:06:10Z",
+    "failed": 1,
+    "summary": "One denied Clippy warning with Rust 1.100.1. On clean master, scripts/test --lints reported collapsible_match at crates/k1-arena/src/calls.rs:70 in the ElimNat case. The library test target repeats the same diagnostic."
+  },
+  {
+    "commit": "5fcd8dd7a60c21f2f86a976e6cc8071cbf961326",
+    "date": "2026-12-30T15:17:43Z",
+    "failed": 1,
+    "summary": "One interrupted cold library check on clean master. scripts/test --library stopped with SIGKILL at the combined library check, with 0 assertion failures. The same check with the resulting cache passed all 58492 declarations and 70 tests. The branch showed the same cold and warm outcomes. See combined-library-cold-run."
   }
 ]
