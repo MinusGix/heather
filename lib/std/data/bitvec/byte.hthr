@@ -49,6 +49,11 @@ namespace BitVec {
     }
 
     theorem is_digit_iff({ c: BitVec(8) }): c.is_digit() ↔ 48 <= c.to_nat() ∧ c.to_nat() <= 57 {
-        ⟨λ h => by ground(h, is_digit, in_range, unsigned_lt_bit), λ h => by ground(h, is_digit, in_range, unsigned_lt_bit)⟩
+        have range: ∀ x, lo, hi: ℕ, (! Nat::le_bool(Succ(x), lo) && ! Nat::le_bool(Succ(hi), x)) = true
+            ↔ lo <= x ∧ x <= hi := λ x lo hi => ⟨λ h => by ground(h), λ h => by ground(h)⟩;
+        have eq := byte_range_value(c, of_nat(48), of_nat(57), c.to_nat(), 48, 57, Refl(),
+            byte_value(48, by decide), byte_value(57, by decide));
+        rw(is_digit, eq);
+        range(c.to_nat(), 48, 57)
     }
 }
