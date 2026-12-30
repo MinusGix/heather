@@ -23,7 +23,10 @@ def main():
     for name in "lib common x86_64 x86 backend cfrontend driver cparser export".split():
         load.extend(["-R", cc / name, "compcert." + name])
     load += ["-R", cc / "flocq", "Flocq", "-R", cc / "MenhirLib", "MenhirLib"]
-    targets = {"Search": ROOT / "bench/programs/find_byte/find_byte.c"}
+    targets = {
+        "Search": ROOT / "bench/programs/find_byte/find_byte.c",
+        "Copy": ROOT / "bench/programs/copy_bytes/copy_bytes.c",
+    }
     if opt.zlib:
         targets["Bound"] = (opt.zlib / "compress.c").resolve()
 
