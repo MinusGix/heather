@@ -823,11 +823,7 @@ fn inferable_explicit_params(path: &str, text: &str) -> Vec<String> {
 /// current count and must tighten when cleaned up.
 #[test]
 fn no_new_inferable_explicit_params() {
-    const LEGACY: &[(&str, usize)] = &[
-        ("lib/std/core/loop.hthr", 16),
-        ("lib/std/core/range.hthr", 5),
-        ("lib/std/core/source.hthr", 1),
-    ];
+    const LEGACY: &[(&str, usize)] = &[];
     let caps: BTreeMap<&str, usize> = LEGACY.iter().copied().collect();
     assert_eq!(caps.len(), LEGACY.len(), "duplicate path in LEGACY table");
     let mut paths = Vec::new();

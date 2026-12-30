@@ -37,7 +37,7 @@ theorem Loop::words_next<S>(
     i: u64, s: S, low: i < n,
 ): l.run((i, s)) = l.run((i + 1, body(i, s, low))) {
     have at :=
-        Loop::count_by_next(BitVec::op_count(n := 64), n, body, l, same, i, s, (i + 1, body(i, s, low)), λ h => cong_fn(λ h => (i + 1, body(i, s, h)), le_unique(_, _, h, low)));
+        Loop::count_by_next(BitVec::op_count(n := 64), n, body, same, i, s, (i + 1, body(i, s, low)), λ h => cong_fn(λ h => (i + 1, body(i, s, h)), le_unique(_, _, h, low)));
     at.trans(cong_fn(λ (b: Bool) => b.select(l.run((i + 1, body(i, s, low))), s), Decide::bit_of(Range::under(BitVec::op_count(n := 64), n, i), low)))
 }
 
@@ -48,7 +48,7 @@ theorem Loop::words_done<S>(
     stop: ¬(i < n),
 ): l.run((i, s)) = s {
     have at :=
-        Loop::count_by_next(BitVec::op_count(n := 64), n, body, l, same, i, s, (i, s), λ h => false_elim(stop(h)));
+        Loop::count_by_next(BitVec::op_count(n := 64), n, body, same, i, s, (i, s), λ h => false_elim(stop(h)));
     at.trans(cong_fn(λ (b: Bool) => b.select(l.run((i, s)), s), Decide::bit_of_not(Range::under(BitVec::op_count(n := 64), n, i), stop)))
 }
 

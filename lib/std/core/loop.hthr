@@ -17,7 +17,7 @@ theorem decrease_le(i, j, k: ℕ, p: i < j, q: j <= Succ(k)): i <= k { by omega 
 
 theorem minimum(i, j: ℕ, p: i < j, q: j <= 0): Empty { by omega }
 
-theorem equal_at_bound(i, n, next: ℕ, inc: next = n + 1, lt: i < next, ge: n <= i): i = n { by omega }
+theorem equal_at_bound(i, n: ℕ, { next: ℕ }, inc: next = n + 1, lt: i < next, ge: n <= i): i = n { by omega }
 
 struct Lower<S>(m: S → ℕ, s: S) {
     next: S,
@@ -71,7 +71,7 @@ theorem extend_prefix(
 ): ∀ i < next, P(i) {
     λ i lt => match below_or_ge(i, n) {
         Inl(p) => prev(i, p),
-        Inr(ge) => eq_subst_l(P, equal_at_bound(i, n, next, inc, lt, ge), here),
+        Inr(ge) => eq_subst_l(P, equal_at_bound(i, n, inc, lt, ge), here),
     }
 }
 
@@ -364,7 +364,7 @@ fn Loop::repeat<S, R>(
 // One round of the loop, for any state. `known` lets the loop have a name.
 theorem Loop::repeat_unfold<S, R>(
     m: S → ℕ, P: S → Sort, test: (s: S) → Decide<P(s)>, after: (s: S) → P(s) → S,
-    less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s), result: S → R, l: Loop<S, R>,
+    less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s), result: S → R, { l: Loop<S, R> },
     known: l = Loop::repeat(m, P, test, after, less, result),
     s: S,
 ): l.run(s) = Condition::choose(test(s), λ h => l.run(after(s, h)), result(s)) {
@@ -374,12 +374,12 @@ theorem Loop::repeat_unfold<S, R>(
 // The round of a loop that doesn't use the proof of its test.
 theorem Loop::repeat_next<S, R>(
     m: S → ℕ, P: S → Sort, test: (s: S) → Decide<P(s)>, after: (s: S) → P(s) → S,
-    less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s), result: S → R, l: Loop<S, R>,
+    less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s), result: S → R, { l: Loop<S, R> },
     known: l = Loop::repeat(m, P, test, after, less, result),
     s, next: S,
     same: (h: P(s)) → after(s, h) = next,
 ): l.run(s) = test(s).bit.select(l.run(next), result(s)) {
-    chain(Loop::repeat_unfold(m, P, test, after, less, result, l, known, s), Condition::choose_plain(test(s), λ h => l.run(after(s, h)), result(s), l.run(next), λ h => J(λ x q => l.run(after(s, h)) = l.run(x), Refl(), same(h))))
+    chain(Loop::repeat_unfold(m, P, test, after, less, result, known, s), Condition::choose_plain(test(s), λ h => l.run(after(s, h)), result(s), l.run(next), λ h => J(λ x q => l.run(after(s, h)) = l.run(x), Refl(), same(h))))
 }
 
 // An invariant that each round keeps gives what `done` says of the result.
@@ -405,20 +405,20 @@ fn Loop::count<S>(n: ℕ, body: (i: ℕ) → S → i < n → S) → Loop<ℕ × 
 }
 
 theorem Loop::count_unfold<S>(
-    n: ℕ, body: (i: ℕ) → S → i < n → S, l: Loop<ℕ × S, S>,
+    n: ℕ, body: (i: ℕ) → S → i < n → S, { l: Loop<ℕ × S, S> },
     known: l = Loop::count(n, body),
     i: ℕ, s: S,
 ): l.run((i, s)) = Condition::choose(Nat::le_decide(m = Succ(i), n = n), λ h => l.run((i + 1, body(i, s, h))), s) {
-    Loop::repeat_unfold<ℕ × S, S>(λ s => n - s.fst, λ s => s.fst < n, λ s => Nat::le_decide, λ s h => (s.fst + 1, body(s.fst, s.snd, h)), λ s h => count_less(s.fst, n, h), λ s => s.snd, l, known, (i, s))
+    Loop::repeat_unfold<ℕ × S, S>(λ s => n - s.fst, λ s => s.fst < n, λ s => Nat::le_decide, λ s h => (s.fst + 1, body(s.fst, s.snd, h)), λ s h => count_less(s.fst, n, h), λ s => s.snd, known, (i, s))
 }
 
 theorem Loop::count_next<S>(
-    n: ℕ, body: (i: ℕ) → S → i < n → S, l: Loop<ℕ × S, S>,
+    n: ℕ, body: (i: ℕ) → S → i < n → S, { l: Loop<ℕ × S, S> },
     known: l = Loop::count(n, body),
     i: ℕ, s: S, next: ℕ × S,
     same: (h: i < n) → (i + 1, body(i, s, h)) = next,
 ): l.run((i, s)) = Nat::le_decide(m = Succ(i), n = n).bit.select(l.run(next), s) {
-    Loop::repeat_next<ℕ × S, S>(λ s => n - s.fst, λ s => s.fst < n, λ s => Nat::le_decide, λ s h => (s.fst + 1, body(s.fst, s.snd, h)), λ s h => count_less(s.fst, n, h), λ s => s.snd, l, known, (i, s), next, same)
+    Loop::repeat_next<ℕ × S, S>(λ s => n - s.fst, λ s => s.fst < n, λ s => Nat::le_decide, λ s h => (s.fst + 1, body(s.fst, s.snd, h)), λ s h => count_less(s.fst, n, h), λ s => s.snd, known, (i, s), next, same)
 }
 
 theorem next_number(i: ℕ): i + 1 = Succ(i) { by omega }
@@ -443,7 +443,7 @@ theorem Loop::count_done<S>(
     n: ℕ, body: (i: ℕ) → S → i < n → S, i: ℕ, s: S,
     stop: ¬(i < n),
 ): Loop::count(n, body).run((i, s)) = s {
-    chain(Loop::count_unfold(n, body, Loop::count(n, body), Refl(), i, s), Condition::choose_no(Nat::le_decide(m = Succ(i), n = n), λ h => Loop::count(n, body).run((i + 1, body(i, s, h))), s, stop))
+    chain(Loop::count_unfold(n, body, Refl(), i, s), Condition::choose_no(Nat::le_decide(m = Succ(i), n = n), λ h => Loop::count(n, body).run((i + 1, body(i, s, h))), s, stop))
 }
 
 fn Pass::each<A, S>(body: A → S → S, rest: List<A>, s: S) → Pass<List<A> × S, S>(λ p => p.fst.len(), (rest, s)) {
@@ -465,7 +465,7 @@ fn Loop::each<A, S>(body: A → S → S) → Loop<List<A> × S, S> {
 }
 
 theorem Loop::each_unfold<A, S>(
-    body: A → S → S, l: Loop<List<A> × S, S>,
+    body: A → S → S, { l: Loop<List<A> × S, S> },
     known: l = Loop::each(body),
     a: A, rest: List<A>, s: S,
 ): l.run(([a, ..rest], s)) = l.run((rest, body(a, s))) {
@@ -484,7 +484,7 @@ theorem each_keeps.[v]<A, S>(
     match list {
         [] => λ s start => start,
         [a, ..rest] with (ih) =>
-            λ s start => eq_subst_l(I([]), Loop::each_unfold(body, Loop::each(body), Refl(), a, rest, s), ih(body(a, s), keeps(a, rest, s, start))),
+            λ s start => eq_subst_l(I([]), Loop::each_unfold(body, Refl(), a, rest, s), ih(body(a, s), keeps(a, rest, s, start))),
     }
 }
 
@@ -671,7 +671,7 @@ fn Loop::repeat_until<S, R>(
 
 theorem Loop::repeat_until_unfold<S, R>(
     m: S → ℕ, P: S → Sort, test: (s: S) → Decide<P(s)>, body: (s: S) → P(s) → Leaving<Lower<S>(m, s), R>, result: S → R,
-    l: Loop<S, R>,
+    { l: Loop<S, R> },
     known: l = Loop::repeat_until(m, P, test, body, result),
     s: S,
 ): l.run(s) = Condition::choose(test(s), λ h => body(s, h).then(λ t => l.run(t.next)), result(s)) {
@@ -682,12 +682,12 @@ theorem Loop::repeat_until_unfold<S, R>(
 // The same where the rest of the round doesn't use the proof of the test.
 theorem Loop::repeat_until_next<S, R>(
     m: S → ℕ, P: S → Sort, test: (s: S) → Decide<P(s)>, body: (s: S) → P(s) → Leaving<Lower<S>(m, s), R>, result: S → R,
-    l: Loop<S, R>,
+    { l: Loop<S, R> },
     known: l = Loop::repeat_until(m, P, test, body, result),
     s: S, next: R,
     same: ∀ h: P(s), body(s, h).then(λ t => l.run(t.next)) = next,
 ): l.run(s) = test(s).bit.select(next, result(s)) {
-    chain(Loop::repeat_until_unfold(m, P, test, body, result, l, known, s), Condition::choose_plain(test(s), λ h => body(s, h).then(λ t => l.run(t.next)), result(s), next, same))
+    chain(Loop::repeat_until_unfold(m, P, test, body, result, known, s), Condition::choose_plain(test(s), λ h => body(s, h).then(λ t => l.run(t.next)), result(s), next, same))
 }
 
 // `I` holds before each round. What a round leaves with has to satisfy `Q`, and so has the result
@@ -715,24 +715,24 @@ fn Loop::count_until<S, R>(n: ℕ, body: (i: ℕ) → S → i < n → Leaving<S,
 }
 
 theorem Loop::count_until_unfold<S, R>(
-    n: ℕ, body: (i: ℕ) → S → i < n → Leaving<S, R>, result: S → R, l: Loop<ℕ × S, R>,
+    n: ℕ, body: (i: ℕ) → S → i < n → Leaving<S, R>, result: S → R, { l: Loop<ℕ × S, R> },
     known: l = Loop::count_until(n, body, result),
     i: ℕ, s: S,
 ):
     l.run((i, s)) = Condition::choose(Nat::le_decide(m = Succ(i), n = n), λ h => body(i, s, h).then(λ t => l.run((i + 1, t))), result(s))
 {
-    chain(Loop::repeat_until_unfold<ℕ × S, R>(λ s => n - s.fst, λ s => s.fst < n, λ s => Nat::le_decide, λ s h => body(s.fst, s.snd, h).map(Loop::next_count(n, s.fst, s.snd, h)), λ s => result(s.snd), l, known, (i, s)),
+    chain(Loop::repeat_until_unfold<ℕ × S, R>(λ s => n - s.fst, λ s => s.fst < n, λ s => Nat::le_decide, λ s h => body(s.fst, s.snd, h).map(Loop::next_count(n, s.fst, s.snd, h)), λ s => result(s.snd), known, (i, s)),
         Condition::choose_same(Nat::le_decide(m = Succ(i), n = n), λ h => body(i, s, h).map(Loop::next_count(n, i, s, h)).then(λ t => l.run(t.next)), λ h => body(i, s, h).then(λ t => l.run((i + 1, t))), result(s), result(s),
             λ h => Leaving::then_map(body(i, s, h), Loop::next_count(n, i, s, h), λ t => l.run(t.next)), λ _ => Refl()))
 }
 
 theorem Loop::count_until_next<S, R>(
-    n: ℕ, body: (i: ℕ) → S → i < n → Leaving<S, R>, result: S → R, l: Loop<ℕ × S, R>,
+    n: ℕ, body: (i: ℕ) → S → i < n → Leaving<S, R>, result: S → R, { l: Loop<ℕ × S, R> },
     known: l = Loop::count_until(n, body, result),
     i: ℕ, s: S, next: R,
     same: ∀ h: i < n, body(i, s, h).then(λ t => l.run((i + 1, t))) = next,
 ): l.run((i, s)) = Nat::le_decide(m = Succ(i), n = n).bit.select(next, result(s)) {
-    chain(Loop::count_until_unfold(n, body, result, l, known, i, s), Condition::choose_plain(Nat::le_decide(m = Succ(i), n = n), λ h => body(i, s, h).then(λ t => l.run((i + 1, t))), result(s), next, same))
+    chain(Loop::count_until_unfold(n, body, result, known, i, s), Condition::choose_plain(Nat::le_decide(m = Succ(i), n = n), λ h => body(i, s, h).then(λ t => l.run((i + 1, t))), result(s), next, same))
 }
 
 // `I(i, s)` holds before round `i`.
@@ -795,7 +795,7 @@ theorem Loop::each_until_step<A, S, R>(
 }
 
 theorem Loop::each_until_unfold<A, S, R>(
-    body: A → S → Leaving<S, R>, result: S → R, l: Loop<List<A> × S, R>,
+    body: A → S → Leaving<S, R>, result: S → R, { l: Loop<List<A> × S, R> },
     known: l = Loop::each_until(body, result),
     a: A, rest: List<A>, s: S,
 ): l.run(([a, ..rest], s)) = body(a, s).then(λ t => l.run((rest, t))) {
@@ -804,7 +804,7 @@ theorem Loop::each_until_unfold<A, S, R>(
 }
 
 theorem Loop::each_until_done<A, S, R>(
-    body: A → S → Leaving<S, R>, result: S → R, l: Loop<List<A> × S, R>,
+    body: A → S → Leaving<S, R>, result: S → R, { l: Loop<List<A> × S, R> },
     known: l = Loop::each_until(body, result),
     s: S,
 ): l.run(([], s)) = result(s) {
@@ -823,11 +823,11 @@ theorem Loop::each_until_rule<A, S, R>(
     start: I(list, s),
 ): Q(l.run((list, s))) {
     match list generalizing (s, start) {
-        [] => eq_subst_l(Q, Loop::each_until_done(body, result, l, same, s), done(s, start)),
+        [] => eq_subst_l(Q, Loop::each_until_done(body, result, same, s), done(s, start)),
         [a, ..rest] with (ih) => {
             have next: body(a, s).Keeps(I(rest), Q) := keeps(a, rest, s, start);
             have goes: ∀ t: S, I(rest, t) → Q(l.run((rest, t))) := λ t i => ih(t, i);
-            eq_subst_l(Q, Loop::each_until_unfold(body, result, l, same, a, rest, s), Leaving::then_rule(body(a, s), λ t => l.run((rest, t)), I(rest), Q, next, goes))
+            eq_subst_l(Q, Loop::each_until_unfold(body, result, same, a, rest, s), Leaving::then_rule(body(a, s), λ t => l.run((rest, t)), I(rest), Q, next, goes))
         },
     }
 }
@@ -836,9 +836,9 @@ fn FixpointExt.[u, v]<A: Sort(u), B: Sort(v)>(m: A → ℕ, F: (a: A) → ((b: A
     (a: A) → (h1, h2: (b: A) → m(b) < m(a) → B) → ((b: A) → (p: m(b) < m(a)) → h1(b, p) = h2(b, p)) → F(a, h1) = F(a, h2)
 }
 
-theorem join_eq<A>(x, y, z: A, xy: x = y, yz: y = z): x = z { by rw(xy, yz) }
+theorem join_eq<A>({ x, y, z: A }, xy: x = y, yz: y = z): x = z { by rw(xy, yz) }
 
-theorem reverse<A>(a, b: A, e: a = b): b = a { by rw(e) }
+theorem reverse<A>({ a, b: A }, e: a = b): b = a { by rw(e) }
 
 theorem measure_induction.[u]<A>(
     m: A → ℕ, P: A → Sort(u),
@@ -859,7 +859,7 @@ theorem fixpoint_unique_within<A, B>(
     ge: (a: A) → g(a) = F(a, λ b _ => g(b)),
     k: ℕ,
 ): (a: A) → m(a) < k → f(a) = g(a) {
-    measure_induction<A>(m, λ a => f(a) = g(a), λ a ih => join_eq(f(a), F(a, λ b _ => f(b)), g(a), fe(a), join_eq(F(a, λ b _ => f(b)), F(a, λ b _ => g(b)), g(a), ext(a, λ b _ => f(b), λ b _ => g(b), ih), reverse(g(a), F(a, λ b _ => g(b)), ge(a)))), k)
+    measure_induction<A>(m, λ a => f(a) = g(a), λ a ih => join_eq(fe(a), join_eq(ext(a, λ b _ => f(b), λ b _ => g(b), ih), reverse(ge(a)))), k)
 }
 
 theorem fixpoint_unique<A, B>(
@@ -1140,14 +1140,14 @@ theorem Pass::result<S>(m: S → ℕ, s: S, p: Pass<S, S>(m, s), run: S → S):
 theorem run_step<S: Sort>(
     l: Loop<S, S>, run: S → S,
     eq: Solution(l, run),
-    s: S, q: LoopStep<S>,
+    s: S, { q: LoopStep<S> },
     same: Pass::step(l.measure, s, l.step(s)) = q,
 ): run(s) = LoopStep::apply(run, q) {
     J(λ (x: LoopStep<S>, e: Pass::step(l.measure, s, l.step(s)) = x) => run(s) = LoopStep::apply(run, x), chain(eq(s), Pass::result(l.measure, s, l.step(s), run)), same)
 }
 
 theorem step_decreases<S>(
-    l: Loop<S, S>, s: S, q: LoopStep<S>,
+    l: Loop<S, S>, s: S, { q: LoopStep<S> },
     same: Pass::step(l.measure, s, l.step(s)) = q,
 ): LoopStep::lower(l.measure, s, q) {
     J(λ (x: LoopStep<S>, e: Pass::step(l.measure, s, l.step(s)) = x) => LoopStep::lower(l.measure, s, x), Pass::lower(l.measure, s, l.step(s)), same)
@@ -1172,7 +1172,7 @@ theorem solution_when<S: Sort>(
     K: S → S,
     agree: (go = true) → l.measure(n) < l.measure(s) → K(n) = run(n),
 ): go.select(K(n), s) = run(s) {
-    chain(on_guard(l.measure, run, K, s, n, go, step_decreases(l, s, LoopStep::when(go, n, s), same), agree), flip(run_step(l, run, eq, s, LoopStep::when(go, n, s), same)))
+    chain(on_guard(l.measure, run, K, s, n, go, step_decreases(l, s, same), agree), flip(run_step(l, run, eq, s, same)))
 }
 
 theorem Loop::run_when<S: Sort>(
@@ -1215,9 +1215,9 @@ theorem solution_steps<S: Sort>(
 ): (s: S) → l.measure(s) <= k → Loop::steps(k, step, s) = run(s) {
     match k {
         0 =>
-            λ s h => chain(stop_at_zero(l.measure, s, run, h, step(s), step_decreases(l, s, step(s), same(s)), stays(s)), flip(run_step(l, run, eq, s, step(s), same(s)))),
+            λ s h => chain(stop_at_zero(l.measure, s, run, h, step(s), step_decreases(l, s, same(s)), stays(s)), flip(run_step(l, run, eq, s, same(s)))),
         j + 1 with (ih) =>
-            λ s h => chain(step_agree(l.measure, s, Loop::steps(j, step), run, j, h, ih, step(s), step_decreases(l, s, step(s), same(s))), flip(run_step(l, run, eq, s, step(s), same(s)))),
+            λ s h => chain(step_agree(l.measure, s, Loop::steps(j, step), run, j, h, ih, step(s), step_decreases(l, s, same(s))), flip(run_step(l, run, eq, s, same(s)))),
     }
 }
 

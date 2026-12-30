@@ -30,7 +30,7 @@ theorem each_step<A, S>(body: A → S → S, xs: List<A>, i: ℕ, s: S, h: i < x
     Loop::each(body).run((xs.drop(i), s)) = Loop::each(body).run((xs.drop(i + 1), body(at(xs, i, h), s)))
 {
     rw(drop_here(xs, i, h), -next_number(i));
-    Loop::each_unfold(body, Loop::each(body), Refl(), at(xs, i, h), xs.drop(i + 1), s)
+    Loop::each_unfold(body, Refl(), at(xs, i, h), xs.drop(i + 1), s)
 }
 
 theorem each_ends<A, S>(
@@ -75,9 +75,9 @@ theorem each_until_from<A, S, R>(body: A → S → Leaving<S, R>, result: S → 
             _,
             λ h => {
                 rw(drop_here(xs, p.fst, h), Leaving::then_map, -next_number(p.fst));
-                Loop::each_until_unfold(body, result, l, Refl(), at(xs, p.fst, h), _, p.snd)
+                Loop::each_until_unfold(body, result, Refl(), at(xs, p.fst, h), _, p.snd)
             },
-            λ n => { rw(drop_all(xs, p.fst, n)); Loop::each_until_done(body, result, l, Refl(), p.snd) },
+            λ n => { rw(drop_all(xs, p.fst, n)); Loop::each_until_done(body, result, Refl(), p.snd) },
         ),
         (i, s),
     )
@@ -97,7 +97,7 @@ theorem each_append<A, S>(body: A → S → S, xs, ys: List<A>, s: S):
     match xs {
         [] => by rw(Loop::each_done(body, s)),
         [a, ..rest] => {
-            rw(Loop::each_unfold(body, _, Refl(), a, rest ++ ys, s), Loop::each_unfold(body, _, Refl(), a, rest, s));
+            rw(Loop::each_unfold(body, Refl(), a, rest ++ ys, s), Loop::each_unfold(body, Refl(), a, rest, s));
             each_append(body, rest, ys, body(a, s))
         },
     }

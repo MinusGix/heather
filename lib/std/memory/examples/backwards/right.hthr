@@ -191,7 +191,7 @@ theorem keep_all_right<M: Remembers, R: Read>({ s: M }, from: R):
 theorem print_first(out: Output, n: u64, ns: List<u64>):
     print_all(out, [n, ..ns]) = print_all(Output::number(out, n), ns)
 {
-    Loop::each_unfold(λ n out => Output::number(out, n), print_all::loop, Refl(), n, ns, out)
+    Loop::each_unfold(λ n out => Output::number(out, n), Refl(), n, ns, out)
 }
 
 theorem last_first(

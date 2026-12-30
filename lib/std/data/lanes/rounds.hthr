@@ -27,11 +27,11 @@ import self::write;
 namespace Loop<S, R>({ m: S → Nat }, { P: S → Sort }, { test: (s: S) → Decide<P(s)> }, { after: (s: S) → P(s) → S }, { less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s) }, { result: S → R }, l: Loop<S, R>, known: l = Loop::repeat(m, P, test, after, less, result)) {
     // One round, whatever proves that there is one.
     theorem next_is(s, t: S, holds: P(s), same: ∀ h: P(s), after(s, h) = t): l.run(s) = l.run(t) {
-        Eq::trans(Loop::repeat_unfold(_, _, _, _, _, _, l, known, s), Eq::symm(Condition::choose_is(_, _, _, _, λ h => cong_fn(l.run(), same(h)), λ no => false_elim(no(holds)))))
+        Eq::trans(Loop::repeat_unfold(_, _, _, _, _, _, known, s), Eq::symm(Condition::choose_is(_, _, _, _, λ h => cong_fn(l.run(), same(h)), λ no => false_elim(no(holds)))))
     }
 
     theorem ends(s: S, no: ¬P(s)): l.run(s) = result(s) {
-        Loop::repeat_unfold(_, _, _, _, _, _, l, known, s).trans(Condition::choose_no(_, _, _, no))
+        Loop::repeat_unfold(_, _, _, _, _, _, known, s).trans(Condition::choose_no(_, _, _, no))
     }
 }
 
