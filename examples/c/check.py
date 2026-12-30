@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Regenerate and check the C examples. Run from the repository root after building Heather."""
+
+import argparse
+import difflib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from read import Reader, Unsupported, module, parse, sha256
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+BENCH = ROOT / "bench/programs"
+HEATHER = os.environ.get("HEATHER", "target/release/heather")
+CACHE = "target/k1-cache"
+NAMES = ("find_byte", "checksum", "sum", "dot", "lower_bound", "fnv1a")
+ALIASES = {"find_in_lanes": "find_byte", "checksum_by_hand": "checksum",
+           "sum_in_lanes": "sum", "dot_in_lanes": "dot"}
+ZLIB_SOURCE = "41f1c7ad886012571cd481a2b1b6a83812e5125e90d995e298fde34d6c015614"
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def heather(*args, seconds=120, capture=False):
+    return subprocess.run(["scripts/capped", HEATHER, *args], check=True, text=True,
+                          env={**os.environ, "CPU_SECONDS": str(seconds)},
+                          stdout=subprocess.PIPE if capture else None).stdout
+
+
+def check(path, root=".", wire=None, seconds=120):
+    extra = ["--wire-out", wire] if wire else []
+    data = json.loads(heather("check", "--root", root, "--cache", CACHE, "--json", *extra, path,
+                              capture=True, seconds=seconds))
+    require(data["axioms"] == 0, data)
+    print(path.name, data["checked_decls"], "declarations, zero axioms", flush=True)
+    if wire:
+        replay = json.loads(heather("replay", "--arena", "--json", wire, capture=True, seconds=seconds))
+        require(not (replay["axioms"] or replay["unfinished"] or replay["dependent"]), replay)
+        print("  arena replay", replay["entries"], "entries", flush=True)
+
+
+def source(name):
+    return BENCH / name / (name + ".c")
+
+
+def graph(path, name, target="linux", flags=()):
+    return Reader(parse(path, target, flags=flags), target).function(name)
+
+
+def fixture(scratch, name, expected, update):
+    generated = scratch / name
+    generated.write_text(expected)
+    heather("fmt", "--write", "--quiet", generated)
+    path = HERE / name
+    if update:
+        path.write_bytes(generated.read_bytes())
+    elif path.read_bytes() != generated.read_bytes():
+        diff = difflib.unified_diff(path.read_text().splitlines(), generated.read_text().splitlines(),
+                                    fromfile=str(path), tofile="new import", lineterm="")
+        raise RuntimeError("import changed\n" + "\n".join(diff))
+
+
+def preprocess(cc, path, tmp, target, name):
+    expanded = tmp / "from_driver.i"
+    subprocess.run([cc, "-std=c17", "-E", path, "-o", expanded], check=True)
+    return graph(expanded, name, target)
+
+
+def fixtures(tmp, opt):
+    graphs = {}
+    hashes = []
+    for name in (*NAMES, *ALIASES):
+        path = source(name)
+        body = graph(path, name)
+        require(graph(path, name, "windows") == body, f"{name} differs on the MSVC target")
+        if opt.drivers:
+            for cc, target in drivers():
+                require(preprocess(cc, path, tmp, target, name) == body, f"{cc} -E changed {name}")
+        if name in ALIASES:
+            original = ALIASES[name]
+            require(body.replace("::" + name + " ", "::" + original + " ") == graphs[original],
+                    f"{name} no longer has the same body as {original}")
+        else:
+            graphs[name] = body
+            hashes.append(f"// {name}.c  {sha256(path.read_bytes())}")
+    info = "// C17 source SHA-256 in bench/programs. Checked on x86-64 Linux and Windows.\n"
+    fixture(tmp, "loaded.hthr", info + "\n".join(hashes) + "\n" + module(graphs.values()), opt.write)
+    if opt.zlib:
+        path = opt.zlib / "compress.c"
+        require(sha256(path.read_bytes()) == ZLIB_SOURCE, "expected zlib 1.3.2 compress.c")
+        body = graph(path, "compressBound_z")
+        if opt.drivers:
+            for cc, target in drivers():
+                require(preprocess(cc, path, tmp, target, "compressBound_z") == body,
+                        f"{cc} -E changed compressBound_z")
+        info = ("// Derived representation of zlib 1.3.2 compress.c (see ZLIB-LICENSE).\n"
+                f"// SHA-256 {ZLIB_SOURCE}\n")
+        fixture(tmp, "zlib_graph.hthr", info + module([body]), opt.write)
+    else:
+        print("Using the committed zlib graph. Pass --zlib DIR to re-import it.")
+    print("Reproduced", len(graphs), "graphs and", len(ALIASES), "equivalent bodies", flush=True)
+
+
+def drivers():
+    return [(os.environ.get("GCC", "gcc"), "linux"),
+            (os.environ.get("MINGW_CC", "x86_64-w64-mingw32-gcc"), "mingw")]
+
+
+REFUSALS = {
+    "signed overflow": "int f(int n) { return n + 1; }",
+    "signed promotion": "unsigned f(unsigned char n) { return n + n; }",
+    "signed compound": "unsigned f(unsigned char n) { unsigned char x=0; x+=n; return x; }",
+    "negative subscript": "unsigned f(const unsigned *p) { return p[-1]; }",
+    "volatile": "unsigned f(const volatile unsigned *p) { return p[0]; }",
+    "restrict": "unsigned f(const unsigned *restrict p) { return p[0]; }",
+    "pointer write": "unsigned f(unsigned *p) { p[0]=1; return 0; }",
+    "static bound": "unsigned f(const unsigned p[static 8]) { return p[0]; }",
+    "VLA effect": "unsigned f(unsigned n, const unsigned p[n++]) { return n; }",
+    "function attribute": "__attribute__((noinline)) unsigned f(unsigned n) { return n; }",
+    "static local": "unsigned f(void) { static unsigned x=0; return x; }",
+    "uninitialized": "unsigned f(void) { unsigned x; return x; }",
+    "hidden effect": "unsigned f(void) { unsigned x=0; return x++; }",
+    "unmodeled call": "unsigned g(void); unsigned f(void) { return g(); }",
+    "global": "unsigned n; unsigned f(void) { return n; }",
+    "empty loop": "unsigned f(unsigned n) { while (n < 1) {} return 0; }",
+    "missing return": "unsigned f(unsigned n) { if (n < 1) return 0; }",
+    "invalid C": "unsigned f(void) { return ;",
+}
+
+
+def controls(tmp, cerberus):
+    test = tmp / "input.c"
+    for what, code in REFUSALS.items():
+        test.write_text(code + "\n")
+        try:
+            graph(test, "f")
+        except Unsupported:
+            continue
+        raise RuntimeError(f"reader silently accepted {what}")
+    print("Refused", len(REFUSALS), "unsupported or invalid inputs", flush=True)
+
+    # Same spelling, observably different result on LP64 and LLP64.
+    test.write_text("unsigned long width(unsigned long x) { return x + 1; }\n")
+    wide = graph(test, "width")
+    narrow = graph(test, "width", "windows").replace("::width ", "::narrow ")
+    require("Param::word(64)" in wide and "Param::word(32)" in narrow, "lost target width")
+    test.write_text("""
+unsigned divide(unsigned a, unsigned b) { return a / b; }
+unsigned shift(unsigned x, unsigned n) { return x >> n; }
+unsigned trim(unsigned n) { return (unsigned char)n; }
+unsigned either(unsigned n) { if (n == 0 || 2u / n < 3u) return 4; return 5; }
+unsigned shadow(unsigned v) { unsigned x=v; { unsigned x=0; x++; } return x; }
+unsigned choose(unsigned v) { return v == 0 ? 7u : 1u / v; }
+""")
+    reader = Reader(parse(test), "linux")
+    graphs = [wide, narrow, *(reader.function(name) for name in
+              ("divide", "shift", "trim", "either", "shadow", "choose"))]
+    original = source("find_byte").read_text()
+    swapped = original.replace("i < n && xs[i] != c", "xs[i] != c && i < n")
+    inverted = original.replace("!= c", "== c")
+    require(original != swapped and original != inverted, "the mutation sites changed")
+    for name, code in [("swapped", swapped), ("inverted", inverted)]:
+        test.write_text(code.replace("find_byte", name))
+        graphs.append(graph(test, name))
+    tests = [
+        ("width", "(4294967295, ())", "Ok(4294967296)", 1),
+        ("narrow", "(4294967295, ())", "Ok(0)", 1),
+        ("divide", "(9, 0, ())", "Err(Fault::division_by_zero)", 1),
+        ("shift", "(1, 32, ())", "Err(Fault::bad_shift(32, 32))", 1),
+        ("trim", "(511, ())", "Ok(255)", 1),
+        ("either", "(0, ())", "Ok(4)", 2),
+        ("shadow", "(9, ())", "Ok(9)", 4),
+        ("choose", "(0, ())", "Ok(7)", 2),
+        ("swapped", "([], 0, 255, ())", "Err(Fault::outside(0, 0))", 2),
+        ("inverted", "([255], 1, 255, ())", "Ok(1)", 5),
+    ]
+    text = module(graphs) + "\nnamespace C::Control {\n"
+    for name, args, result, steps in tests:
+        text += (f"    theorem {name}: Imported::{name}.Ends({args}, {result}) {{\n"
+                 f"        Imported::{name}.by_execution({args}, {steps})\n    }}\n")
+    path = tmp / "controls.hthr"
+    path.write_text(text + "}\n")
+    check(path, wire=tmp / "controls.k1")
+    if cerberus:
+        for code, args, outcome in [
+            (original, "NULL, 0, 255", 'Defined {value: "Specified(0)"'),
+            (original, "xs, 3, 255", 'Defined {value: "Specified(1)"'),
+            (swapped, "NULL, 0, 255", 'Undefined {ub: "UB046_array_pointer_outside"'),
+        ]:
+            test.write_text(code + "int main(void) { uint8_t xs[3]={1,255,255}; "
+                            + "return (int)find_byte(" + args + "); }\n")
+            # Only interpret the faulty variant in the formal model.
+            run = subprocess.run([os.environ.get("CERBERUS", "cerberus"), "--std=c11", "--batch",
+                                  "--exec", "--mode=exhaustive", test],
+                                 text=True, capture_output=True, timeout=60)
+            result = run.stdout + run.stderr
+            require(run.returncode == int(outcome.startswith("Undefined")) and outcome in result, result)
+            print("Cerberus", outcome, flush=True)
+
+
+def native(tmp):
+    for name in ("find_in_lanes", "checksum"):
+        directory = BENCH / name
+        proof = tmp / ("proof_" + name + ".hthr")
+        heather("build", directory / (name + ".hthr"), "--export", name, "--cache", CACHE,
+                "--obj", tmp / (name + ".o"), "--header", tmp / (name + ".h"), "--proof", proof,
+                seconds=1200)
+        check(proof, root=directory, seconds=1200)
+    for cc in (os.environ.get("GCC", "gcc"), os.environ.get("CLANG", "clang")):
+        for name, path in (("caller", HERE / "caller.c"), ("adapter", HERE / "adapter.c"),
+                           ("c_find", source("find_byte")), ("c_sum", source("checksum"))):
+            subprocess.run([cc, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", "-pedantic-errors",
+                            "-I", tmp, "-c", path, "-o", tmp / (name + ".o")], check=True)
+        for search in (["c_find.o"], ["adapter.o", "find_in_lanes.o"]):
+            for total in ("c_sum.o", "checksum.o"):
+                objs = ["caller.o", *search, total]
+                exe = tmp / "test_caller"
+                subprocess.run([cc, *(tmp / f for f in objs), "-o", exe], check=True)
+                output = subprocess.check_output([exe], text=True, timeout=30)
+                print(cc, *objs, output.strip(), flush=True)
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--write", action="store_true", help="update committed graphs after review")
+    cli.add_argument("--zlib", type=Path, help="also reproduce the zlib graph from a 1.3.2 source tree")
+    cli.add_argument("--drivers", action="store_true", help="also read GCC and MinGW preprocessor output")
+    cli.add_argument("--cerberus", action="store_true", help="also run three examples with Cerberus")
+    cli.add_argument("--native", action="store_true", help="build and link on Linux x86-64")
+    opt = cli.parse_args()
+    require(Path.cwd() == ROOT, "run from the repository root")
+    (ROOT / "target").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as scratch:
+        tmp = Path(scratch)
+        fixtures(tmp, opt)
+        controls(tmp, opt.cerberus)
+        claims = tmp / "claims.hthr"
+        claims.write_text("".join(f"import examples::c::{unit.stem};\n"
+                                  for unit in sorted(HERE.glob("*.hthr"))))
+        check(claims, wire=tmp / "claims.k1", seconds=600)
+        if opt.native:
+            native(tmp)
+
+
+if __name__ == "__main__":
+    main()

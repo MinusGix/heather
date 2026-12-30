@@ -1,0 +1,89 @@
+// The zlib 1.3.2 size calculation saturates even if the intermediate
+// additions wrap. This property concerns only its arithmetic.
+import self::machine;
+import self::zlib_graph;
+import std::data::bitvec::shift_nat;
+import std::data::bitvec::ring;
+
+namespace C::Bound {
+    fn overhead(n: ℕ) → ℕ { n / 4096 + n / 16384 + n / 33554432 + 13 }
+
+    fn extra(n: u64) → u64 { (n >> 12) + (n >> 14) + (n >> 25) + 13 }
+
+    theorem small(n: ℕ, fits: n < 2 ^ 64): overhead(n) < 2 ^ 64 {
+        have a := div_lt_of_lt_mul(n, 4096, 2 ^ 52, fits);
+        have b := div_lt_of_lt_mul(n, 16384, 2 ^ 50, fits);
+        have c := div_lt_of_lt_mul(n, 33554432, 2 ^ 39, fits);
+        rw(overhead);
+        by omega
+    }
+
+    theorem amount(n: u64): extra(n).to_nat() = overhead(n.to_nat()) {
+        have two := word_rep_add(word_rep(n >> 12), word_rep(n >> 14));
+        have three := word_rep_add(two, word_rep(n >> 25));
+        have value: extra(n).to_nat() = ((n >> 12).to_nat() + (n >> 14).to_nat() + (n >> 25).to_nat() + 13) % (2 ^ 64) :=
+            word_rep_add(three, word_rep_const(64, 13));
+        rw(BitVec::to_nat_shift_right(64, n, 12), BitVec::to_nat_shift_right(64, n, 14), BitVec::to_nat_shift_right(64, n, 25)) in value;
+        value.trans(mod_of_lt(_, _, small(n.to_nat(), BitVec::to_nat_lt_pow(n))))
+    }
+
+    fn wrapped(n: u64) → u64 { n + (n >> 12) + (n >> 14) + (n >> 25) + 13 }
+
+    theorem regroup(n: u64): wrapped(n) = n + extra(n) {
+        rw(wrapped);
+        by rw(BitVec::add_assoc(n, n >> 12, n >> 14), BitVec::add_assoc(n, (n >> 12) + (n >> 14), n >> 25), BitVec::add_assoc(n, (n >> 12) + (n >> 14) + (n >> 25), 13))
+    }
+
+    fn formula(n: ℕ) → ℕ { n + overhead(n) }
+
+    theorem exact(n: u64, ok: ¬(wrapped(n) < n)): wrapped(n).to_nat() = formula(n.to_nat()) {
+        rw(regroup, formula);
+        rw(regroup) in ok;
+        have e := amount(n);
+        by omega
+    }
+
+    theorem exceeded(n: u64, wrap: wrapped(n) < n): 2 ^ 64 <= formula(n.to_nat()) {
+        rw(formula);
+        rw(regroup) in wrap;
+        have e := amount(n);
+        by omega
+    }
+
+    fn at_pc(pc: ℕ, x: u64) → State(Imported::compressBound_z.sig) {
+        State::running(pc, (Some(x), ()))
+    }
+
+    theorem decision(n, x: u64):
+        Imported::compressBound_z.Step((n, ()), at_pc(1, x), at_pc(if x.unsigned_lt_bit(n) { 2 } else { 3 }, x))
+    {
+        Refl()
+    }
+
+    fn outcome(n: u64) → u64 { BitVec::of_nat(Nat::min(18446744073709551615, formula(n.to_nat()))) }
+
+    theorem saturates(n: u64): Imported::compressBound_z.Ends((n, ()), Ok(outcome(n))) {
+        let f := Imported::compressBound_z;
+        let args: Args(f.sig) := (n, ());
+        have branch := decision(n, wrapped(n));
+        have sum: f.Reaches(args, at_pc(1, wrapped(n))) := f.ran(args, 1);
+        if wrap: wrapped(n) < n {
+            have test: wrapped(n).unsigned_lt_bit(n) = true := leb_true(wrap);
+            rw(test) in branch;
+            have large := exceeded(n, wrap);
+            have sat := min_eq_l(18446744073709551615, formula(n.to_nat()), by omega);
+            have full: outcome(n) = 18446744073709551615 := cong_fn(λ (k: ℕ) => BitVec::of_nat(k, n := 64), sat);
+            rw(full);
+            sum.step(_, branch).step(State::stopped(Ok(18446744073709551615)))
+        } else {
+            have test: wrapped(n).unsigned_lt_bit(n) = false := Decide::bit_of_not(Nat::le_decide, wrap);
+            rw(test) in branch;
+            have value := exact(n, wrap);
+            have fit := min_eq_r(18446744073709551615, formula(n.to_nat()), by omega);
+            have small: outcome(n) = wrapped(n) :=
+                cong_fn(λ (k: ℕ) => BitVec::of_nat(k, n := 64), fit.trans(value.symm)).trans(BitVec::of_nat_to_nat(wrapped(n)));
+            rw(small);
+            sum.step(_, branch).step(State::stopped(Ok(wrapped(n))))
+        }
+    }
+}

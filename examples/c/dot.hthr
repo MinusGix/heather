@@ -1,0 +1,67 @@
+// Two read-only arguments may be equal. Conversions take place before
+// multiplication and both the product and the sum have width 64.
+import self::machine;
+import self::loaded;
+import bench::programs::dot_in_lanes::dot_in_lanes;
+import std::tactic::ground;
+
+namespace C::Dot {
+    fn at_pc(pc: ℕ, i, total: u64) → State(Imported::dot.sig) {
+        State::running(pc, (Some(total), Some(i), ()))
+    }
+
+    theorem accumulate(
+        xs, ys: List<u32>, n, i, t: u64, x, y: u32,
+        a: xs.get(i.to_nat()) = Some(x),
+        b: ys.get(i.to_nat()) = Some(y),
+    ): Imported::dot.Step((xs, ys, n, ()), at_pc(3, i, t), at_pc(4, i, t + x.resize(64) * y.resize(64))) {
+        by ground(Function::Step, Function::next, at_pc, Imported::dot, Expr::eval, a, b)
+    }
+
+    theorem guard(xs, ys: List<u32>, n, i, t: u64):
+        Imported::dot.Step((xs, ys, n, ()), at_pc(2, i, t), at_pc(if i.unsigned_lt_bit(n) { 3 } else { 5 }, i, t))
+    {
+        Refl()
+    }
+
+    theorem agrees(
+        xs, ys: List<u32>, n: u64, p: n.to_nat() <= xs.len(), q: n.to_nat() <= ys.len(),
+    ): Imported::dot.Ends((xs, ys, n, ()), Ok(one_by_one(xs, ys, n, p, q))) {
+        let f := Imported::dot;
+        let args: Args(f.sig) := (xs, ys, n, ());
+        let sum := one_by_one(xs, ys, n, p, q);
+        have finished: f.Reaches(args, at_pc(2, BitVec::of_nat(n.to_nat()), sum)) := Loop::count_rule(
+            one_by_one::loop(xs, ys, n, p, q),
+            Refl(),
+            λ i total => f.Reaches(args, at_pc(2, BitVec::of_nat(i), total)),
+            λ i t low before => {
+                let k: u64 := BitVec::of_nat(i);
+                have index: k.to_nat() = i := BitVec::to_nat_of_nat(64, i, by omega);
+                have go: k.unsigned_lt_bit(n) = true := leb_true(by omega);
+                have enter := guard(xs, ys, n, k, t);
+                rw(go) in enter;
+                have x: xs.get(k.to_nat()) = Some(xs[i]) := { rw(index); at_nth(xs, i, by omega) };
+                have y: ys.get(k.to_nat()) = Some(ys[i]) := { rw(index); at_nth(ys, i, by omega) };
+                have add := accumulate(xs, ys, n, k, t, xs[i], ys[i], x, y);
+                have inc := before.step(_, enter).step(_, add);
+                have next: BitVec::of_nat(Succ(i), n := 64) = k + 1 := BitVec::to_nat_inj(by omega);
+                rw(next);
+                inc.step(at_pc(2, k + 1, t + xs[i].resize(64) * ys[i].resize(64)))
+            },
+            0,
+            f.ran(args, 2),
+        );
+        rw(BitVec::of_nat_to_nat(n)) in finished;
+        have exit := guard(xs, ys, n, n, sum);
+        have stop: n.unsigned_lt_bit(n) = false := leb_false(by omega);
+        rw(stop) in exit;
+        finished.step(_, exit).step(State::stopped(Ok(sum)))
+    }
+
+    theorem vectorized(
+        xs, ys: List<u32>, n: u64, p: n.to_nat() <= xs.len(), q: n.to_nat() <= ys.len(),
+    ): Imported::dot.Ends((xs, ys, n, ()), Ok(dot_in_lanes(xs, ys, n, p, q))) {
+        rw(dot_is_the_loop);
+        agrees(xs, ys, n, p, q)
+    }
+}

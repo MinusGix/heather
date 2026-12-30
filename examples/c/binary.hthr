@@ -1,0 +1,133 @@
+// The interval shrinks in both arms. The previous midpoint is dead on entry.
+import self::machine;
+import self::loaded;
+import bench::programs::lower_bound::lower_bound;
+import std::tactic::ground;
+
+namespace C::Binary {
+    fn at_pc(pc: ℕ, lo, hi: u64, mid: Option<u64>) → State(Imported::lower_bound.sig) {
+        State::running(pc, (Some(lo), Some(hi), mid, ()))
+    }
+
+    theorem guard(xs: List<u32>, n: u64, c: u32, lo, hi: u64, old: Option<u64>):
+        Imported::lower_bound.Step((xs, n, c, ()), at_pc(2, lo, hi, old),
+            at_pc(if lo.unsigned_lt_bit(hi) { 3 } else { 7 }, lo, hi, old))
+    {
+        Refl()
+    }
+
+    theorem compare(xs: List<u32>, n: u64, c: u32, lo, hi, m: u64, inside: m.to_nat() < xs.len()):
+        Imported::lower_bound.Step((xs, n, c, ()), at_pc(4, lo, hi, Some(m)),
+            at_pc(if xs[m].unsigned_lt_bit(c) { 5 } else { 6 }, lo, hi, Some(m)))
+    {
+        have value := at_nth(xs, m.to_nat(), inside);
+        by ground(Function::Step, Function::next, at_pc, Imported::lower_bound, Test::eval, Expr::eval, value)
+    }
+
+    theorem agrees(xs: List<u32>, n: u64, c: u32, fits: n.to_nat() <= xs.len()):
+        Imported::lower_bound.Ends((xs, n, c, ()), Ok(lower_bound(xs, n, c, fits)))
+    {
+        let f := Imported::lower_bound;
+        let args: Args(f.sig) := (xs, n, c, ());
+        apply Loop::repeat_rule(lower_bound::loop(xs, n, c, fits), Refl(),
+            λ p => p.fst <= p.snd ∧ p.snd <= n ∧ ∃ old: Option<u64>, f.Reaches(args, at_pc(2, p.fst, p.snd, old)),
+            λ answer => f.Ends(args, Ok(answer.fst)), s = (0, n));
+        ?start := ⟨by omega, by omega, None, f.ran(args, 2)⟩;
+        ?keeps := λ p test before => {
+            have ⟨_, bound, old, ran⟩ := before;
+            let m := p.lo + (p.hi - p.lo) / 2;
+            have low: p.lo <= m := by omega;
+            have high: m < p.hi := by omega;
+            have go: p.lo.unsigned_lt_bit(p.hi) = true := leb_true(test);
+            have branch := guard(xs, n, c, p.lo, p.hi, old);
+            rw(go) in branch;
+            have computed := ran.step(_, branch).step(at_pc(4, p.lo, p.hi, Some(m)));
+            have check := compare(xs, n, c, p.lo, p.hi, m, by omega);
+            if left: _ {
+                have yes: xs[m].unsigned_lt_bit(c) = true := leb_true(left);
+                rw(yes) in check;
+                ⟨by omega, bound, Some(m), computed.step(_, check).step(at_pc(2, m + 1, p.hi, Some(m)))⟩
+            } else {
+                have no: xs[m].unsigned_lt_bit(c) = false := Decide::bit_of_not(Nat::le_decide, left);
+                rw(no) in check;
+                ⟨low, by omega, Some(m), computed.step(_, check).step(at_pc(2, p.lo, m, Some(m)))⟩
+            }
+        };
+        ?done := λ p stop before => {
+            have ⟨_, _, old, ran⟩ := before;
+            have exit := guard(xs, n, c, p.lo, p.hi, old);
+            have no: p.lo.unsigned_lt_bit(p.hi) = false := Decide::bit_of_not(Nat::le_decide, stop);
+            rw(no) in exit;
+            ran.step(_, exit).step(State::stopped(Ok(p.lo)))
+        };
+    }
+
+    fn Sorted(xs: List<u32>, n: u64, fits: n.to_nat() <= xs.len()) → Sort {
+        ∀ i: ℕ, ∀ j: ℕ, (order: i <= j) → (inside: j < n.to_nat()) → xs[i] <= xs[j]
+    }
+
+    fn Boundary(xs: List<u32>, n: u64, c: u32, fits: n.to_nat() <= xs.len(), k: u64) → Sort {
+        k <= n ∧ ∀ i < n.to_nat(), xs[i] < c ↔ i < k.to_nat()
+    }
+
+    // Values in [lo, hi) are still undecided.
+    fn Bracket(xs: List<u32>, n: u64, c: u32, fits: n.to_nat() <= xs.len(), lo, hi: u64) → Sort {
+        lo <= hi ∧ hi <= n ∧ ∀ i < n.to_nat(), (xs[i] < c → i < hi.to_nat()) ∧ (i < lo.to_nat() → xs[i] < c)
+    }
+
+    theorem divides(
+        xs: List<u32>, n: u64, c: u32, fits: n.to_nat() <= xs.len(),
+        sorted: Sorted(xs, n, fits),
+    ): Boundary(xs, n, c, fits, lower_bound(xs, n, c, fits)) {
+        apply Loop::repeat_rule(lower_bound::loop(xs, n, c, fits), Refl(),
+            λ p => Bracket(xs, n, c, fits, p.lo, p.hi),
+            λ p => Boundary(xs, n, c, fits, p.lo), s = (0, n));
+        ?start := ⟨by omega, by omega, λ i inside => ⟨λ _ => inside, λ below => by omega⟩⟩;
+        ?keeps := λ p test before => {
+            have ⟨_, upper, known⟩ := before;
+            let m := p.lo + (p.hi - p.lo) / 2;
+            have low: p.lo <= m := by omega;
+            have high: m < p.hi := by omega;
+            if left: _ {
+                have next: Bracket(xs, n, c, fits, m + 1, p.hi) :=
+                    ⟨by omega, upper, λ i inside => ⟨known(i, inside).left, λ earlier => {
+                        have less := sorted(i, m.to_nat(), by omega, by omega);
+                        by omega
+                    }⟩⟩;
+                next
+            } else {
+                have next: Bracket(xs, n, c, fits, p.lo, m) :=
+                    ⟨low, by omega, λ i inside => ⟨
+                        λ small => if below: i < m.to_nat() {
+                            below
+                        } else {
+                            have more := sorted(m.to_nat(), i, by omega, inside);
+                            by omega
+                        },
+                        known(i, inside).right,
+                    ⟩⟩;
+                next
+            }
+        };
+        ?done := λ p stop before => {
+            have ⟨order, upper, known⟩ := before;
+            ⟨by omega, λ i inside => ⟨
+                λ small => {
+                    have earlier := known(i, inside).left(small);
+                    by omega
+                },
+                known(i, inside).right,
+            ⟩⟩
+        };
+    }
+
+    theorem boundary(
+        xs: List<u32>, n: u64, c: u32, fits: n.to_nat() <= xs.len(),
+        sorted: Sorted(xs, n, fits),
+        k: u64,
+        ran: Imported::lower_bound.Ends((xs, n, c, ()), Ok(k)),
+    ): Boundary(xs, n, c, fits, k) {
+        have same := Imported::lower_bound.unique((xs, n, c, ()), ran, agrees(xs, n, c, fits));
+        by ground(same, divides(xs, n, c, fits, sorted))
+    }
+}

@@ -1,0 +1,67 @@
+// Relate the actual C loop to the benchmark's existing Heather function.
+import self::machine;
+import self::loaded;
+import bench::programs::find_byte::find_byte;
+import bench::programs::find_in_lanes::find_in_lanes;
+import std::core::relation::transition;
+import std::tactic::ground;
+
+namespace C::Search {
+    fn at_pc(pc: ℕ, i: u64) → State(Imported::find_byte.sig) {
+        State::running(pc, (Some(i), ()))
+    }
+
+    theorem branch(xs: List<u8>, n: u64, c: u8, fits: n.to_nat() <= xs.len(), i: u64):
+        Imported::find_byte.Step((xs, n, c, ()), at_pc(1, i), at_pc(if i < n && xs[i] != c { 2 } else { 3 }, i))
+    {
+        if inside: i < n {
+            have low: i.unsigned_lt_bit(n) = true := leb_true(inside);
+            have byte: xs.get(i.to_nat()) = Some(xs[i]) := at_nth(xs, i.to_nat(), by omega);
+            have promoted := BitVec::resize_eq_bit(8, 32, by omega, xs[i], c);
+            by ground(Function::Step, Function::next, at_pc, Imported::find_byte, Test::eval, Expr::eval, low, byte, promoted)
+        } else {
+            have high: i.unsigned_lt_bit(n) = false := Decide::bit_of_not(Nat::le_decide, inside);
+            by ground(Function::Step, Function::next, at_pc, Imported::find_byte, Test::eval, high)
+        }
+    }
+
+    // The invariant is a run of the imported code up to the same index as the Heather loop.
+    theorem agrees(xs: List<u8>, n: u64, c: u8, fits: n.to_nat() <= xs.len()):
+        Imported::find_byte.Ends((xs, n, c, ()), Ok(find_byte(xs, n, c, fits)))
+    {
+        let f := Imported::find_byte;
+        let args: Args(f.sig) := (xs, n, c, ());
+        apply Loop::repeat_rule(find_byte::loop(xs, n, c, fits), Refl(), λ i => f.Reaches(args, at_pc(1, i)), λ i => f.Ends(args, Ok(i)));
+        ?start := f.ran(args, 1);
+        ?keeps := λ i test before => {
+            have step := branch(xs, n, c, fits, i);
+            rw(test) in step;
+            have inc := before.step(at_pc(2, i), step);
+            inc.step(at_pc(1, i + 1))
+        };
+        ?done := λ i stop before => {
+            have step := branch(xs, n, c, fits, i);
+            rw(Bool::eq_false_of_not_true(stop)) in step;
+            have ret := before.step(at_pc(3, i), step);
+            ret.step(State::stopped(Ok(i)))
+        };
+    }
+
+    // This version examines blocks of 64 bytes and then a scalar tail.
+    theorem vectorized(xs: List<u8>, n: u64, c: u8, fits: n.to_nat() <= xs.len()):
+        Imported::find_byte.Ends((xs, n, c, ()), Ok(find_in_lanes(xs, n, c, fits)))
+    {
+        rw(find_in_lanes_is_the_loop);
+        agrees(xs, n, c, fits)
+    }
+
+    // The answer is within the bound, no earlier byte matches, and at
+    // the answer the byte matches unless the bound has been reached.
+    theorem first(
+        xs: List<u8>, n: u64, c: u8, fits: n.to_nat() <= xs.len(), answer: u64,
+        ran: Imported::find_byte.Ends((xs, n, c, ()), Ok(answer)),
+    ): Found(xs, n, c, fits, answer) {
+        have same := Imported::find_byte.unique((xs, n, c, ()), ran, vectorized(xs, n, c, fits));
+        by ground(same, find_in_lanes_finds(xs, n, c, fits))
+    }
+}
