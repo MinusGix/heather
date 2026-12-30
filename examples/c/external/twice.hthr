@@ -1,0 +1,91 @@
+// Two actual calls in one execution. The first may run a substituted
+// wrapper. The second goes straight to the same size routine.
+export import self::again;
+export import self::statements;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::External::Bytes {
+    struct Ready(k: Client, own: Rights, v: View) {
+        up: v.flags.df = false,
+        can: own.Reads(k.read(v.gpr.rsp)),
+        room: space(own, v.gpr.rsp),
+        inner: space(own, down(v.gpr.rsp)),
+        back: (v.rip + bv(10, 64)).to_nat() < 2 ^ 47,
+        exit: (v.rip + bv(23, 64)).to_nat() < 2 ^ 47,
+    }
+
+    struct Twice(k: Client, nested: Bool, v: View, pc: Linear, w: View) {
+        at: w.rip = v.rip + bv(23, 64),
+        stack: w.gpr.rsp = v.gpr.rsp,
+        up: w.flags.df = false,
+        memory: w.mem = effect(nested, v.mem, v.gpr.rsp, v.rip + bv(10, 64), pc)
+            .write(8, down(v.gpr.rsp), v.rip + bv(23, 64)),
+        wrapper: k.first(w) = Bound::outcome(k.input(v)),
+        direct: w.gpr.rax = k.first(w),
+        source: SourceResult(k.input(v), w.gpr.rax),
+        client: Statements::Agrees(k.input(v), k.first(w), w.gpr.rax),
+    }
+
+    namespace Calls(
+        k: Client, a, b: ℕ, own: Rights, v: View, p: Program(own, v.rip, k.code(a, b)),
+        ready: Ready(k, own, v), nested: Bool, pc: Linear,
+    ) {
+        theorem one(
+            wrapper: ServiceAt(own, pc, nested), to: v.rip + bv(10, 64) + bv(a, 64) = pc,
+        ): Eventually(own, Middle(k, nested, v, pc), v) {
+            let back := v.rip + bv(10, 64);
+            Eventually::then(own := own, P := Argument(k, v.rip + bv(5, 64), v),
+                Q := Middle(k, nested, v, pc), v := v, k.prepare(a, b, v, p, ready.can), λ x h => {
+                    have here := k.at_first(a, b, v.rip, x, p, h.here);
+                    have link: resume(x) = back := { rw(resume, h.here, Linear::plus_plus); Refl() };
+                    have step := invoke(own, p.sound, nested, x, a, back, pc, here, link, to, wrapper, ready.back,
+                        h.direction.trans(ready.up), { rw(h.stack); ready.room }, { rw(h.stack); ready.inner });
+                    Eventually::weaken(step, λ w r => Middle::mk(r.at.rip, r.at.rsp.trans(h.stack),
+                        { rw(r.memory, h.memory, h.stack); Refl() },
+                        { rw(r.answer, h.arg); Refl() }, r.at.up))
+                })
+        }
+
+        theorem two(
+            leaf: Linear,
+            service: ServiceAt(own, leaf, false), to: v.rip + bv(23, 64) + bv(b, 64) = leaf,
+            w: View,
+            mid: Middle(k, nested, v, pc, w),
+        ): Eventually(own, Twice(k, nested, v, pc), w) {
+            let back := v.rip + bv(23, 64);
+            have read: own.Reads(k.read(w.gpr.rsp)) := { rw(mid.stack); ready.can };
+            Eventually::then(own := own, P := Again(k, v.rip + bv(18, 64), w),
+                Q := Twice(k, nested, v, pc), v := w, k.reload(a, b, v.rip, w, p, mid.at, read), λ y h => {
+                    have here := k.at_second(a, b, v.rip, y, p, h.ready.here);
+                    have link: resume(y) = back := { rw(resume, h.ready.here, Linear::plus_plus); Refl() };
+                    have stack := h.ready.stack.trans(mid.stack);
+                    have step := invoke(own, p.sound, false, y, b, back, leaf, here, link, to, service, ready.exit,
+                        h.ready.direction.trans(mid.up), { rw(stack); ready.room }, { rw(stack); ready.inner });
+                    have arg := h.ready.arg.trans(same(mid));
+                    Eventually::weaken(step, λ z r => {
+                        have first := k.keeps(y, z, r.at.saved).trans(h.holds).trans(mid.answer);
+                        have direct: z.gpr.rax = Bound::outcome(k.input(v)) := { rw(r.answer, arg); Refl() };
+                        Twice::mk(r.at.rip, r.at.rsp.trans(stack), r.at.up,
+                            { rw(r.memory, h.ready.memory, mid.memory, stack); Refl() },
+                            first, direct.trans(first.symm), agrees(k.input(v), z.gpr.rax, direct),
+                            Statements::same(k.input(v), k.first(z), z.gpr.rax, first, direct.trans(first.symm)))
+                    })
+                })
+        }
+
+        theorem both(
+            wrapper: ServiceAt(own, pc, nested), to: v.rip + bv(10, 64) + bv(a, 64) = pc,
+            leaf: Linear,
+            service: ServiceAt(own, leaf, false), next: v.rip + bv(23, 64) + bv(b, 64) = leaf,
+        ): Eventually(own, Twice(k, nested, v, pc), v) {
+            Eventually::then(own := own, P := Middle(k, nested, v, pc), Q := Twice(k, nested, v, pc), v := v,
+                one(k, a, b, own, v, p, ready, nested, pc, wrapper, to),
+                two(k, a, b, own, v, p, ready, nested, pc, leaf, service, next))
+        }
+    }
+}

@@ -1,0 +1,73 @@
+// Neither return address may overwrite n. This also accounts for
+// the direct call overwriting the earlier link at the same address.
+export import self::invoke;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Arith;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import std::tactic::bv_decide;
+
+namespace C::External::Bytes {
+    namespace Client(k: Client, sp: Linear) {
+        theorem outside: Range::mk(down(sp), 8).Apart(k.read(sp)) {
+            have lo: ble(8, Bits::toNat(k.data(sp) - down(sp))) := match k {
+                gcc => by bv_decide,
+                gcc_bx => by bv_decide,
+                clang => by bv_decide,
+            };
+            have hi: ble(8, Bits::toNat(down(sp) - k.data(sp))) := match k {
+                gcc => by bv_decide,
+                gcc_bx => by bv_decide,
+                clang => by bv_decide,
+            };
+            Range::apart(_, _, le_of_leb(lo), le_of_leb(hi))
+        }
+
+        theorem further: Range::mk(down(down(sp)), 8).Apart(k.read(sp)) {
+            have lo: ble(8, Bits::toNat(k.data(sp) - down(down(sp)))) := match k {
+                gcc => by bv_decide,
+                gcc_bx => by bv_decide,
+                clang => by bv_decide,
+            };
+            have hi: ble(8, Bits::toNat(down(down(sp)) - k.data(sp))) := match k {
+                gcc => by bv_decide,
+                gcc_bx => by bv_decide,
+                clang => by bv_decide,
+            };
+            Range::apart(_, _, le_of_leb(lo), le_of_leb(hi))
+        }
+
+        theorem intact(nested: Bool, m: Bytewise, back, pc: Linear):
+            effect(nested, m, sp, back, pc).word(64, 8, k.data(sp)) = m.word(64, 8, k.data(sp))
+        {
+            let saved := m.write(8, down(sp), back);
+            have first := Bytewise::same_word(saved, m, 64, 8, k.data(sp),
+                Bytewise::write_elsewhere(m, 8, down(sp), back, k.read(sp), k.outside(sp)));
+            match nested {
+                false => first,
+                true => {
+                    have same := Bytewise::write_elsewhere(saved, 8, down(down(sp)), pc + bv(5, 64),
+                        k.read(sp), k.further(sp));
+                    Bytewise::same_word(extra(true, saved, down(sp), pc), saved, 64, 8, k.data(sp), same).trans(first)
+                },
+            }
+        }
+    }
+
+    struct Middle(k: Client, nested: Bool, v: View, pc: Linear, w: View) {
+        at: w.rip = v.rip + bv(10, 64),
+        stack: w.gpr.rsp = v.gpr.rsp,
+        memory: w.mem = effect(nested, v.mem, v.gpr.rsp, v.rip + bv(10, 64), pc),
+        answer: w.gpr.rax = Bound::outcome(k.input(v)),
+        up: w.flags.df = false,
+    }
+
+    theorem same(
+        { k: Client }, { nested: Bool }, { v: View }, { pc: Linear }, { w: View },
+        mid: Middle(k, nested, v, pc, w),
+    ): k.input(w) = k.input(v) {
+        rw(Client::input, mid.memory, mid.stack);
+        k.intact(v.gpr.rsp, nested, v.mem, v.rip + bv(10, 64), pc)
+    }
+}

@@ -1,0 +1,116 @@
+// Install the three selected ranges at their actual relative addresses.
+// Check their order, executable permissions and separation from the
+// stack. Original and substituted wrappers have different link order.
+export import self::path;
+import std::core::option;
+import std::data::bitvec::ring;
+import x86::Thread::Calls;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Fetch;
+import x86::Thread::Start::{ Stack::has };
+import std::num::nat;
+
+namespace C::External::Bytes::Example {
+    fn bias → ℕ { 0x400000 }
+
+    fn stack → Stack { Stack::mk(0x700000000000, 4096, 4096) }
+
+    fn sp → Linear { bv(stack.top(), 64) }
+
+    fn text(s: Site) → Part { Part::mk(bias + s.start, Use::run, s.bytes) }
+
+    fn parts(l: Path, via: Bool) → List<Part> {
+        if via { [text(l.outer), text(l.inner)] } else { [text(l.inner), text(l.outer)] }
+    }
+
+    fn image(l: Path) → Image { Image::mk(text(l.main).start, [text(l.main), ..parts(l, l.nested)]) }
+
+    fn own(l: Path) → Rights { image(l).rights(stack, ZObject::features) }
+
+    fn start(l: Path) → Linear { bv(image(l).entry, 64) }
+
+    struct Places(l: Path) {
+        ordered: image(l).ordered(),
+        below: image(l).ends_by(stack.low),
+        back: (start(l) + bv(10, 64)).to_nat() < 2 ^ 47,
+        exit: (start(l) + bv(23, 64)).to_nat() < 2 ^ 47,
+    }
+
+    theorem low: stack.end() <= 2 ^ 47 { le_of_leb(Refl()) }
+
+    theorem outer(l: Path, via: Bool): Mem(text(l.outer), parts(l, via)) {
+        match via {
+            true => Inl(Refl()),
+            false => Inr(Inl(Refl())),
+        }
+    }
+
+    theorem inner(l: Path, via: Bool): Mem(text(l.inner), parts(l, via)) {
+        match via {
+            true => Inr(Inl(Refl())),
+            false => Inl(Refl()),
+        }
+    }
+
+    namespace Places({ l: Path }, here: Places(l)) {
+        theorem sound: Rights::Sound(own(l)) {
+            image(l).sound(stack, ZObject::features, here.ordered, low)
+        }
+
+        theorem executable(s: Site, part: Mem(text(s), image(l).parts)): own(l).Holds(s.at(bv(bias, 64)), s.bytes) {
+            have clear := image(l).apart(stack, here.below);
+            have run := image(l).runs(stack, ZObject::features, here.ordered, clear, text(s), part, Refl());
+            rw(Site::at, -BitVec::of_nat_add);
+            run
+        }
+
+        theorem loaded: Mapped(l, own(l), bv(bias, 64)) {
+            ⟨here.executable(l.main, Inl(Refl())), here.executable(l.outer, Inr(outer(l, l.nested))),
+                here.executable(l.inner, Inr(inner(l, l.nested)))⟩
+        }
+    }
+
+    theorem writes(
+        l: Path, base: ℕ,
+        lo: stack.low <= base, hi: base + 8 <= stack.end(),
+    ): own(l).Writes(Range::mk(bv(base, 64), 8)) {
+        λ a inside => image(l).stack_writes(stack, ZObject::features, a, stack.has(low, base, 8, lo, hi, a, inside))
+    }
+
+    theorem readable(l: Path, k: Client): own(l).Reads(k.read(sp)) {
+        have write: own(l).Writes(k.read(sp)) := match k {
+            gcc => writes(l, 0x700000001008, le_of_leb(Refl()), le_of_leb(Refl())),
+            gcc_bx => writes(l, 0x700000001008, le_of_leb(Refl()), le_of_leb(Refl())),
+            clang => writes(l, 0x700000001010, le_of_leb(Refl()), le_of_leb(Refl())),
+        };
+        λ a inside => Inr(write(a, inside))
+    }
+
+    fn mapped(l: Path, m: Bytewise) → Bytewise {
+        λ a => match image(l).at(a) {
+            Some((_, x)) => x,
+            None => m(a),
+        }
+    }
+
+    fn entry(l: Path, seed: View, n: u64) → View {
+        seed with {
+            rip = start(l),
+            gpr = seed.gpr with { rsp = sp },
+            flags = seed.flags with { df = false },
+            mem = mapped(l, seed.mem).write(8, l.k.data(sp), n)
+        }
+    }
+
+    theorem input(l: Path, seed: View, n: u64): l.k.input(entry(l, seed, n)) = n {
+        Bytewise::word_kept(mapped(l, seed.mem), l.k.data(sp), n)
+    }
+
+    theorem ready({ l: Path }, here: Places(l), seed: View, n: u64): Ready(l.k, own(l), entry(l, seed, n)) {
+        ⟨Refl(), readable(l, l.k),
+            writes(l, 0x700000000ff8, le_of_leb(Refl()), le_of_leb(Refl())),
+            writes(l, 0x700000000ff0, le_of_leb(Refl()), le_of_leb(Refl())), here.back, here.exit⟩
+    }
+}

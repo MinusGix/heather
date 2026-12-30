@@ -1,0 +1,88 @@
+// Two declarations in zlib_caller.c, under the LP64 headers.
+// n is the value just read by scanf. It is live at the start of
+// the region. The continuation after the declarations is arbitrary.
+export import examples::c::source::declarations;
+export import examples::c::flow::structured;
+export import examples::c::zobject::interface;
+export import examples::c::replacement;
+import self::wrapper;
+import std::core::option;
+import std::core::result;
+import std::core::relation::transition;
+
+namespace C::External::Statements {
+    fn text → Source::Text {
+        b"uint64_t wrapper = compressBound((uLong)n);\n        uint64_t direct = compressBound_z(n);"
+    }
+
+    fn public → Prototype { Imported::LP64::compressBound.prototype(b"compressBound") }
+
+    fn s → Signature { Signature::mk([Param::word(64)], [64, 64], 32, [public, Bound::spec]) }
+
+    fn one → Site(s) {
+        Site::mk(public, HList::In::of_get(0),
+            (Expr::param(64, HList::In::of_get(0)), ()), HList::In::of_get(0))
+    }
+
+    fn two → Site(s) {
+        Site::mk(Bound::spec, HList::In::of_get(1),
+            (Expr::param(64, HList::In::of_get(0)), ()), HList::In::of_get(1))
+    }
+
+    fn pair → Statement(s) { Statement::seq(Statement::invoke(one), Statement::invoke(two)) }
+
+    fn Reads(input: Source::Text, stmt: Statement(s)) → Sort {
+        Source::read_declarations([(b"uLong", 64), ..Source::standard], b"main", 32, [(b"n", Param::word(64))],
+            s.imports, input) = Some(Source::Open::mk(s, [(b"wrapper", 64), (b"direct", 64)], stmt))
+    }
+
+    theorem parsed: Reads(text, pair) { Refl() }
+
+    fn original → Service(public) {
+        Imported::LP64::compressBound.linked_service((Bound::bound_z, ()), b"compressBound")
+    }
+
+    fn changed → Service(public) {
+        Service::total(public, λ ns => checked_bound(ns.fst))
+    }
+
+    fn Evaluates(input: Source::Text, links: Links(s), n, x, y: u64) → Sort {
+        ∃ stmt: Statement(s), Reads(input, stmt) ∧ ((rest: Flow::Tail(s)) →
+            StarN(Flow::Step(s := s, links, (n, ())), 4,
+                Flow::Cursor::ready([stmt, ..rest], (None, (None, ()))),
+                Flow::Cursor::ready(rest, (Some(x), (Some(y), ())))))
+    }
+
+    theorem calls(
+        first: Service(public), second: Service(Bound::spec), n, x, y: u64,
+        left: first.returns((n, ()), Ok(x)),
+        right: second.returns((n, ()), Ok(y)),
+    ): Evaluates(text, (first, (second, ())), n, x, y) {
+        ⟨pair, parsed, λ rest => {
+            let todo := [Statement::invoke(two), ..rest];
+            let blank: Locals(s) := (None, (None, ()));
+            let half: Locals(s) := (Some(x), (None, ()));
+            ⟨Flow::Cursor::waiting(one, (n, ()), todo, blank), Refl(),
+                Flow::Cursor::ready(todo, half), ⟨Ok(x), left, Refl()⟩,
+                Flow::Cursor::waiting(two, (n, ()), rest, half), Refl(),
+                Flow::Cursor::ready(rest, (Some(x), (Some(y), ()))), ⟨Ok(y), right, Refl()⟩, Refl()⟩
+        }⟩
+    }
+
+    struct Agrees(n, x, y: u64) {
+        old: Evaluates(text, (original, (Bound::bound_z, ())), n, x, y),
+        mixed: Evaluates(text, (changed, (Bound::bound_z, ())), n, x, y),
+        new: Evaluates(text, (changed, (Bound::replacement, ())), n, x, y),
+    }
+
+    theorem same(n, x, y: u64, left: x = Bound::outcome(n), right: y = x): Agrees(n, x, y) {
+        rw(right, left);
+        let z := Bound::outcome(n);
+        have old: original.returns((n, ()), Ok(z)) := Bound::lp64(n);
+        have leaf: Bound::bound_z.returns((n, ()), Ok(z)) := Bound::saturates(n);
+        have new: changed.returns((n, ()), Ok(z)) := cong_fn(Ok, Bound::ahead(n).symm);
+        Agrees::mk(calls(original, Bound::bound_z, n, z, z, old, leaf),
+            calls(changed, Bound::bound_z, n, z, z, new, leaf),
+            calls(changed, Bound::replacement, n, z, z, new, new))
+    }
+}

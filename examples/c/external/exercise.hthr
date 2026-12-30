@@ -1,0 +1,75 @@
+// With the bytes and ranges fixed, no assumptions remain on the
+// input value, registers or initial memory supplied by the example.
+export import self::image;
+import x86::Thread::Calls;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+import std::data::bitvec::resize;
+import std::tactic::bv_decide;
+
+namespace C::External::Bytes::Example {
+    struct Answers(l: Path, seed: View, n: u64, w: View) {
+        trace: Twice(l.k, l.nested, entry(l, seed, n), l.outer.at(bv(bias, 64)), w),
+        wrapper: l.k.first(w) = Bound::outcome(n),
+        direct: w.gpr.rax = Bound::outcome(n),
+        source: SourceResult(n, w.gpr.rax),
+        unchanged: l.k.input(w) = n,
+    }
+
+    fn Run(l: Path, seed: View, n: u64) → Sort(1) {
+        Eventually(own(l), Answers(l, seed, n), entry(l, seed, n))
+    }
+
+    theorem execute(
+        { cc: Origin }, { file: List<u8> }, { l: Path },
+        cert: Certificate(cc, file, l),
+        here: Places(l),
+        seed: View, n: u64,
+    ): Run(l, seed, n) {
+        let v := entry(l, seed, n);
+        have cpu: ZObject::Supports(own(l)) := λ _ h => h;
+        have at: v.rip = l.main.at(bv(bias, 64)) := BitVec::of_nat_add(64, bias, l.main.start);
+        have steps := path(cert, own(l), bv(bias, 64), here.sound, cpu, here.loaded,
+            v, at, ready(here, seed, n));
+        have arg: l.k.input(v) = n := input(l, seed, n);
+        Eventually::weaken(steps, λ w h => {
+            let first := effect(l.nested, v.mem, v.gpr.rsp, v.rip + bv(10, 64), l.outer.at(bv(bias, 64)));
+            have same: l.k.input(w) = l.k.input(v) := {
+                have last := l.k.intact(v.gpr.rsp, false, first, v.rip + bv(23, 64), l.inner.at(bv(bias, 64)));
+                rw(Client::input, h.stack, h.memory);
+                last.trans(l.k.intact(v.gpr.rsp, l.nested, v.mem, v.rip + bv(10, 64), l.outer.at(bv(bias, 64))))
+            };
+            have answer: l.k.first(w) = Bound::outcome(n) := { rw(h.wrapper, arg); Refl() };
+            Answers::mk(h, answer, h.direct.trans(answer), { rw(-arg); h.source }, same.trans(arg))
+        })
+    }
+
+    // In a single statement use the same input and seed for all
+    // three links. The layout and scratch state may change.
+    struct Migration(
+        cc: Origin, c_file, new_file: List<u8>, original, mixed, replaced: Path, seed: View, n: u64,
+    ) {
+        old_code: Certificate(cc, c_file, original),
+        mixed_code: Certificate(cc, c_file, mixed),
+        new_code: Certificate(Origin::heather, new_file, replaced),
+        same_client: mixed.k = original.k,
+        again: replaced.k = original.k,
+        inlined: original.nested = false,
+        calls_c: mixed.nested = true,
+        calls_heather: replaced.nested = true,
+        before: Run(original, seed, n),
+        during: Run(mixed, seed, n),
+        after: Run(replaced, seed, n),
+    }
+
+    // The nested entry does not have the usual SysV stack alignment.
+    // The proof above is valid for these particular instruction bodies.
+    theorem low_bits(rsp: Linear): down(rsp).resize(4) = rsp.resize(4) - bv(8, 4) { by bv_decide }
+
+    theorem outer_entry: down(sp).resize(4) = bv(8, 4) { Refl() }
+
+    theorem inner_entry(rsp: Linear, sysv: rsp.resize(4) = bv(8, 4)): down(rsp).resize(4) = bv(0, 4) {
+        rw(low_bits(rsp), sysv);
+        Refl()
+    }
+}

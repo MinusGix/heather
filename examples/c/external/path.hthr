@@ -1,0 +1,112 @@
+// Every proposed run carries the bytes starting at the load in
+// main, the selected wrapper, and the actual compressBound_z.
+export import self::twice;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+import std::data::bitvec::ring;
+
+namespace C::External::Bytes {
+    struct Site {
+        start: ℕ,
+        bytes: List<u8>,
+    }
+
+    fn Site::at(s: Site, bias: Linear) → Linear { bias + bv(s.start, 64) }
+
+    struct Path {
+        k: Client,
+        main: Site,
+        outer: Site,
+        inner: Site,
+        a: ℕ,
+        b: ℕ,
+        nested: Bool,
+        d: ℕ,
+    }
+
+    namespace Path(l: Path) {
+        fn pair → Pair { Pair::mk(Edge::mk(l.outer.start, l.inner.start, l.d, l.outer.bytes), l.inner.bytes) }
+
+        fn branch(end, d: ℕ, s: Site) → Sort { bv(l.main.start, 64) + bv(end, 64) + bv(d, 64) = bv(s.start, 64) }
+
+        theorem move(
+            end, d: ℕ, s: Site,
+            lands: l.branch(end, d, s),
+            bias, rip: Linear, at: rip = l.main.at(bias),
+        ): rip + bv(end, 64) + bv(d, 64) = s.at(bias) {
+            have eq: bv(l.main.start, 64) + bv(end, 64) + bv(d, 64) = bv(s.start, 64) := lands;
+            rw(at, Site::at, BitVec::add_assoc(bias), BitVec::add_assoc(bias), eq);
+            Refl()
+        }
+    }
+
+    // The original links have two copies of the inlined arithmetic.
+    // For a replacement the wrapper contains a call instead.
+    struct Original(cc: Origin, file: List<u8>, l: Path) {
+        selected: ZObject::Contains(Object::Target::sysv, file, b"compressBound", l.outer.bytes),
+        inlined: l.outer.bytes = cc.code().bytes(),
+    }
+
+    fn Wrapper(cc: Origin, file: List<u8>, l: Path, via: Bool) → Sort {
+        match via {
+            true => Evidence(cc, file, l.pair()),
+            false => Original(cc, file, l),
+        }
+    }
+
+    struct Certificate(cc: Origin, file: List<u8>, l: Path) {
+        text: l.main.bytes = l.k.code(l.a, l.b).bytes(),
+        right: Code::RightWith([], l.k.code(l.a, l.b)),
+        one: l.branch(10, l.a, l.outer),
+        two: l.branch(23, l.b, l.inner),
+        body: Wrapper(cc, file, l, l.nested),
+        symbol: ZObject::Contains(Object::Target::sysv, file, b"compressBound_z", l.inner.bytes),
+        size: l.inner.bytes = cc.code().bytes(),
+    }
+
+    struct Mapped(l: Path, own: Rights, bias: Linear) {
+        main: own.Holds(l.main.at(bias), l.main.bytes),
+        outer: own.Holds(l.outer.at(bias), l.outer.bytes),
+        inner: own.Holds(l.inner.at(bias), l.inner.bytes),
+    }
+
+    theorem provide(
+        cc: Origin, file: List<u8>, l: Path, via: Bool,
+        found: Wrapper(cc, file, l, via),
+        own: Rights, bias: Linear,
+        sound: Rights::Sound(own), cpu: ZObject::Supports(own),
+        loaded: Mapped(l, own, bias),
+    ): ServiceAt(own, l.outer.at(bias), via) {
+        match via generalizing (found) {
+            true =>
+                nested(cc := cc, file := file, l := l.pair(), found, own, sound, cpu, bias, loaded.outer, loaded.inner),
+            false => {
+                have body: Original(cc, file, l) := found;
+                have p := cc.program(own, sound, cpu, l.outer.at(bias), { rw(-body.inlined); loaded.outer });
+                flat(cc, own, l.outer.at(bias), p)
+            },
+        }
+    }
+
+    theorem path(
+        { cc: Origin }, { file: List<u8> }, { l: Path },
+        cert: Certificate(cc, file, l),
+        own: Rights, bias: Linear,
+        sound: Rights::Sound(own), cpu: ZObject::Supports(own),
+        loaded: Mapped(l, own, bias),
+        v: View, at: v.rip = l.main.at(bias),
+        ready: Ready(l.k, own, v),
+    ): Eventually(own, Twice(l.k, l.nested, v, l.outer.at(bias)), v) {
+        have client := CPU::basic(own, sound, v.rip, l.k.code(l.a, l.b), cert.right,
+            { rw(at, -cert.text); loaded.main });
+        have first := provide(cc, file, l, l.nested, cert.body, own, bias, sound, cpu, loaded);
+        have leaf := cc.program(own, sound, cpu, l.inner.at(bias), { rw(-cert.size); loaded.inner });
+        Calls::both(l.k, l.a, l.b, own, v, client, ready, l.nested, l.outer.at(bias), first,
+            l.move(10, l.a, l.outer, cert.one, bias, v.rip, at),
+            l.inner.at(bias), flat(cc, own, l.inner.at(bias), leaf),
+            l.move(23, l.b, l.inner, cert.two, bias, v.rip, at))
+    }
+}

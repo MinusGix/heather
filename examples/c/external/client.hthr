@@ -1,0 +1,155 @@
+// The contiguous 23 bytes in main from the first argument load to
+// the end of the second CALL. GCC saves the first answer in R15 or RBX,
+// Clang in RBP. Both read n twice from a stack slot above RSP.
+export import self::link;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Base::Address;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Follow;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::External::Bytes {
+    inductive Client {
+        gcc,
+        gcc_bx,
+        clang,
+    }
+
+    namespace Client(k: Client) {
+        fn offset → ℕ {
+            match k {
+                gcc => 8,
+                gcc_bx => 8,
+                clang => 16,
+            }
+        }
+
+        fn data(sp: Linear) → Linear { sp + bv(k.offset(), 64) }
+
+        fn read(sp: Linear) → Range { Range::mk(k.data(sp), 8) }
+
+        fn input(v: View) → u64 { v.mem.word(64, 8, k.data(v.gpr.rsp)) }
+
+        fn first(w: View) → u64 {
+            match k {
+                gcc => w.gpr.r15,
+                gcc_bx => w.gpr.rbx,
+                clang => w.gpr.rbp,
+            }
+        }
+
+        theorem keeps(v, w: View, saved: w.saved() = v.saved()): k.first(w) = k.first(v) {
+            match k {
+                gcc => cong_fn(λ (s: Saved) => s.r15, saved),
+                gcc_bx => cong_fn(λ (s: Saved) => s.rbx, saved),
+                clang => cong_fn(λ (s: Saved) => s.rbp, saved),
+            }
+        }
+
+        fn load → AsmLine {
+            let p := Asm::after(Gpr::rsp, k.offset()) with { seg = Seg::ss };
+            asm([0x48, 0x8b, 0x7c, 0x24, k.offset()], Asm::load(Size::b64, Gpr::rdi, p))
+        }
+
+        fn code(a, b: ℕ) → Code {
+            match k {
+                gcc => [k.load(), Relay::call(a), k.load(),
+                    asm([0x49, 0x89, 0xc7], Asm::mov(Size::b64, Gpr::r15, Gpr::rax)), Relay::call(b)],
+                gcc_bx => [k.load(), Relay::call(a), k.load(),
+                    asm([0x48, 0x89, 0xc3], Asm::mov(Size::b64, Gpr::rbx, Gpr::rax)), Relay::call(b)],
+                clang => [k.load(), Relay::call(a),
+                    asm([0x48, 0x89, 0xc5], Asm::mov(Size::b64, Gpr::rbp, Gpr::rax)), k.load(), Relay::call(b)],
+            }
+        }
+    }
+
+    struct Argument(k: Client, pc: Linear, v, w: View) {
+        here: w.rip = pc,
+        arg: w.gpr.rdi = k.input(v),
+        stack: w.gpr.rsp = v.gpr.rsp,
+        memory: w.mem = v.mem,
+        direction: w.flags.df = v.flags.df,
+    }
+
+    struct Again(k: Client, pc: Linear, v, w: View) {
+        ready: Argument(k, pc, v, w),
+        holds: k.first(w) = v.gpr.rax,
+    }
+
+    namespace Client(k: Client, a, b: ℕ) {
+        theorem prepare(
+            { own: Rights }, v: View,
+            p: Program(own, v.rip, k.code(a, b)),
+            readable: own.Reads(k.read(v.gpr.rsp)),
+        ): Eventually(own, Argument(k, v.rip + bv(5, 64), v), v) {
+            have take := Rights::reading(own := own, k.data(v.gpr.rsp), 8, readable);
+            match k generalizing (p, take) {
+                gcc => Program::run(own := own, base := v.rip, lines := Client::gcc.code(a, b), p, [5],
+                    Argument(Client::gcc, v.rip + bv(5, 64), v), 0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (take, Argument::mk(Refl(), Refl(), Refl(), Refl(), Refl()))),
+                gcc_bx => Program::run(own := own, base := v.rip, lines := Client::gcc_bx.code(a, b), p, [5],
+                    Argument(Client::gcc_bx, v.rip + bv(5, 64), v), 0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (take, Argument::mk(Refl(), Refl(), Refl(), Refl(), Refl()))),
+                clang => Program::run(own := own, base := v.rip, lines := Client::clang.code(a, b), p, [5],
+                    Argument(Client::clang, v.rip + bv(5, 64), v), 0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (take, Argument::mk(Refl(), Refl(), Refl(), Refl(), Refl()))),
+            }
+        }
+
+        theorem reload(
+            { own: Rights }, pc: Linear, v: View,
+            p: Program(own, pc, k.code(a, b)),
+            at: v.rip = pc + bv(10, 64),
+            readable: own.Reads(k.read(v.gpr.rsp)),
+        ): Eventually(own, Again(k, pc + bv(18, 64), v), v) {
+            have take := Rights::reading(own := own, k.data(v.gpr.rsp), 8, readable);
+            match k generalizing (p, take) {
+                gcc => Program::run(own := own, base := pc, lines := Client::gcc.code(a, b), p, [18],
+                    Again(Client::gcc, pc + bv(18, 64), v), 10, v, at,
+                    λ us => (take, Again::mk(Argument::mk(Refl(), Refl(), Refl(), Refl(), Refl()), Refl()))),
+                gcc_bx => Program::run(own := own, base := pc, lines := Client::gcc_bx.code(a, b), p, [18],
+                    Again(Client::gcc_bx, pc + bv(18, 64), v), 10, v, at,
+                    λ us => (take, Again::mk(Argument::mk(Refl(), Refl(), Refl(), Refl(), Refl()), Refl()))),
+                clang => Program::run(own := own, base := pc, lines := Client::clang.code(a, b), p, [18],
+                    Again(Client::clang, pc + bv(18, 64), v), 10, v, at,
+                    λ us => (take, Again::mk(Argument::mk(Refl(), Refl(), Refl(), Refl(), Refl()), Refl()))),
+            }
+        }
+
+        theorem at_first(
+            { own: Rights }, pc: Linear, v: View,
+            p: Program(own, pc, k.code(a, b)),
+            at: v.rip = pc + bv(5, 64),
+        ): AsmLine::HereWith(own, v, Relay::call(a)) {
+            have right := Code::right_from(own.features, k.code(a, b), 5, p.right);
+            have placed := Code::placed_from(own, pc, k.code(a, b), 5, p.placed);
+            match k {
+                gcc => AsmLine::HereWith::mk(right.fst, { rw(at); placed.fst }),
+                gcc_bx => AsmLine::HereWith::mk(right.fst, { rw(at); placed.fst }),
+                clang => AsmLine::HereWith::mk(right.fst, { rw(at); placed.fst }),
+            }
+        }
+
+        theorem at_second(
+            { own: Rights }, pc: Linear, v: View,
+            p: Program(own, pc, k.code(a, b)),
+            at: v.rip = pc + bv(18, 64),
+        ): AsmLine::HereWith(own, v, Relay::call(b)) {
+            have right := Code::right_from(own.features, k.code(a, b), 18, p.right);
+            have placed := Code::placed_from(own, pc, k.code(a, b), 18, p.placed);
+            match k {
+                gcc => AsmLine::HereWith::mk(right.fst, { rw(at); placed.fst }),
+                gcc_bx => AsmLine::HereWith::mk(right.fst, { rw(at); placed.fst }),
+                clang => AsmLine::HereWith::mk(right.fst, { rw(at); placed.fst }),
+            }
+        }
+    }
+}

@@ -1,0 +1,95 @@
+// Run one of the two E8 instructions in main. The caller gets an
+// exact memory equation even when a second return word is pushed.
+export import self::client;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Follow;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::External::Bytes {
+    fn down(sp: Linear) → Linear { sp + bv(8, 64).neg() }
+
+    fn extra(nested: Bool, m: Bytewise, sp, pc: Linear) → Bytewise {
+        if nested { m.write(8, down(sp), pc + bv(5, 64)) } else { m }
+    }
+
+    fn effect(nested: Bool, m: Bytewise, sp, back, pc: Linear) → Bytewise {
+        extra(nested, m.write(8, down(sp), back), down(sp), pc)
+    }
+
+    struct Returned(nested: Bool, v, w: View) {
+        back: HasReturned(v, w),
+        answer: w.gpr.rax = Bound::outcome(v.gpr.rdi),
+        memory: w.mem = extra(nested, v.mem, v.gpr.rsp, v.rip),
+    }
+
+    struct ServiceAt(own: Rights, pc: Linear, nested: Bool) {
+        low: pc.to_nat() < 2 ^ 47,
+        serves: (v: View) → v.rip = pc
+            → Called(own, v)
+            → own.Writes(slot(v))
+            → Eventually(own, Returned(nested, v), v),
+    }
+
+    theorem flat(cc: Origin, own: Rights, pc: Linear, p: Program(own, pc, cc.code())): ServiceAt(own, pc, false) {
+        ServiceAt::mk(cc.low(p), λ v at call _ => Eventually::weaken(cc.run(p, v, call, at),
+            λ w h => Returned::mk(h.back, h.answer, h.memory)))
+    }
+
+    theorem nested(
+        { cc: Origin }, { file: List<u8> }, { l: Pair },
+        proof: Evidence(cc, file, l),
+        own: Rights,
+        sound: Rights::Sound(own), cpu: ZObject::Supports(own),
+        bias: Linear,
+        here: own.Holds(bias + bv(l.call.start, 64), l.call.text),
+        there: own.Holds(bias + bv(l.call.dest, 64), l.leaf),
+    ): ServiceAt(own, bias + bv(l.call.start, 64), true) {
+        have p := CPU::basic(own, sound, bias + bv(l.call.start, 64), wrapper(l.call.d), proof.decodes,
+            { rw(-proof.linked); here });
+        ServiceAt::mk(Program::begins(p, ()), λ v at call room => {
+            have loaded: Loaded(l, own, bias, v) := ⟨at, { rw(at); here }, there⟩;
+            have done := verified(proof, own, sound, cpu, bias, v, loaded, call, room);
+            Eventually::weaken(done, λ w h =>
+                Returned::mk(h.machine.back, h.machine.answer, h.machine.memory))
+        })
+    }
+
+    struct Resumes(nested: Bool, v: View, back, pc: Linear, w: View) {
+        at: Resumed(v, back, w),
+        answer: w.gpr.rax = Bound::outcome(v.gpr.rdi),
+        memory: w.mem = effect(nested, v.mem, v.gpr.rsp, back, pc),
+    }
+
+    fn space(own: Rights, sp: Linear) → Sort { own.Writes(Range::mk(down(sp), 8)) }
+
+    theorem invoke(
+        own: Rights,
+        sound: Rights::Sound(own),
+        nested: Bool, v: View, d: ℕ, back, pc: Linear,
+        here: AsmLine::HereWith(own, v, Relay::call(d)),
+        from: resume(v) = back,
+        to: back + bv(d, 64) = pc,
+        body: ServiceAt(own, pc, nested),
+        low: back.to_nat() < 2 ^ 47, up: v.flags.df = false,
+        first: space(own, v.gpr.rsp),
+        second: space(own, down(v.gpr.rsp)),
+    ): Eventually(own, Resumes(nested, v, back, pc), v) {
+        have lands: target(v, d) = pc := { rw(target, from); to };
+        have in_range: target(v, d).to_nat() < 2 ^ 47 := { rw(lands); body.low };
+        have link := v.calls(resume(v), target(v, d), first, { rw(from); low }, up);
+        have done := body.serves(enter(v, d), lands, link, second);
+        have run := Eventually::weaken(done, λ w h => {
+            have resumed := v.resumes(resume(v), target(v, d), w, h.back);
+            have mem: w.mem = effect(nested, v.mem, v.gpr.rsp, resume(v), target(v, d)) := h.memory;
+            Resumes::mk(nested := nested, v := v, back := back, pc := pc, w := w,
+                { rw(-from); resumed }, h.answer, { rw(-lands, -from); mem })
+        });
+        AsmLine::step_with(own := own, sound, Q := Resumes(nested, v, back, pc), v, Relay::call(d), here, λ u =>
+            ((Rights::writing(v.down(), 8, first), (in_range, ())), run))
+    }
+}
