@@ -1,0 +1,87 @@
+// For a decimal sign and a nonnegative magnitude, nearest-even
+// rounding plus the specified sign fixes the exact binary64 data,
+// including the distinction between the two zeros.
+import self::binary_decimal;
+import self::number_identity;
+
+namespace NumericText {
+    fn signed_value(neg: Bool, x: Rat) → Rat { if neg { -x } else { x } }
+
+    fn apply_sign(neg: Bool, r: JSNumber) → JSNumber {
+        if neg { Float::neg(binary64, r) } else { r }
+    }
+
+    fn Rounded(neg: Bool, x: Rat, r: JSNumber) → Sort {
+        RoundsTo(binary64, NearestEven, signed_value(neg, x), r) ∧ SignIs(binary64, r, neg)
+    }
+
+    theorem transport(
+        x, y: Rat,
+        h: x ≈ y,
+        r: JSNumber,
+        a: RoundsTo(binary64, NearestEven, x, r),
+    ): RoundsTo(binary64, NearestEven, y, r) {
+        have same: Float::Same(binary64, r, r) := match r {
+            FFin(f) => fsame_refl(binary64, f),
+            Inf(_, _) => Refl(),
+            NaN(_) => false_elim(a),
+        };
+        rounds_segment(binary64, NearestEven, x, y, x, Rat::field.le_of_same(h), Rat::field.le_of_same(Rat::field.symm(h)),
+            r, r, same, a, a)
+    }
+
+    theorem signed_result(
+        neg: Bool, x: Rat, r: JSNumber,
+        h: RoundsTo(binary64, NearestEven, x, r),
+        pos: SignIs(binary64, r, false),
+    ): Rounded(neg, x, apply_sign(neg, r)) {
+        match neg {
+            false => ⟨h, pos⟩,
+            true => {
+                have flip: x ≈ -(-x) := by ring;
+                have inv := transport(x, -(-x), flip, r, h);
+                ⟨rounds_neg(binary64, NearestEven, -x, r, inv), negate_positive_sign(binary64, r, pos)⟩
+            },
+        }
+    }
+
+    theorem decimal_result(
+        neg: Bool, x: Rat, d: Decimal,
+        eq: decimal_rat(d) ≈ x,
+    ): Rounded(neg, x, apply_sign(neg, binary(d))) {
+        signed_result(neg, x, _, transport(_, _, eq, binary(d), binary_correct(d)), binary_sign(d))
+    }
+
+    priv theorem same_bits(
+        neg: Bool, r, s: JSNumber,
+        same: Float::Same(binary64, r, s),
+        a: SignIs(binary64, r, neg),
+        b: SignIs(binary64, s, neg),
+    ): r = s {
+        match (r, s) {
+            (FFin(f), FFin(g)) => {
+                have x: f.sign = neg := a;
+                have y: g.sign = neg := b;
+                have eq := finite_ext(binary64, f, g, x.trans(y.symm),
+                    Finite::significand_same(binary64, f, g, same), Finite::exponent_same(binary64, f, g, same));
+                rw(eq);
+                Refl()
+            },
+            (Inf(x, _), Inf(y, _)) => {
+                have h: x = y := same;
+                rw(h);
+                Refl()
+            },
+            _ => false_elim(same),
+        }
+    }
+
+    theorem determined(neg: Bool, x: Rat, r, s: JSNumber, a: Rounded(neg, x, r), b: Rounded(neg, x, s)): r = s {
+        let q := signed_value(neg, x);
+        have le: q <= q := Rat::field.le_of_same(Rat::field.refl(q));
+        have same := float_le_antisymm(binary64, r, s,
+            rounds_le(binary64, NearestEven, q, q, le, r, s, a.left, b.left),
+            rounds_le(binary64, NearestEven, q, q, le, s, r, b.left, a.left));
+        same_bits(neg, r, s, same, a.right, b.right)
+    }
+}

@@ -13,7 +13,7 @@ def main():
     spaces, inputs = suite()
     results = collect(args, "round", inputs, decode)
     if compare(inputs, spaces, results):
-        sys.exit("The answers above disagree with both permitted Number results.")
+        sys.exit("No permitted rounding policy explains the failing observations.")
 
 
 if __name__ == "__main__":

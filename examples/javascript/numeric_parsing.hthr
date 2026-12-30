@@ -1,0 +1,69 @@
+// StringToNumber, including parse failures and the sign of zero.
+// Exactly the mathematical results appear among the two bit patterns.
+import self::numeric_semantics;
+import self::round_observations;
+
+namespace NumericText {
+    fn Allowed(text: JSString, r: JSNumber) → Sort {
+        match pick(text, for_number) {
+            None => r = JSNumber::nan,
+            Some(p) => PrefixResult(p, r),
+        }
+    }
+
+    theorem sound(text: JSString, policy: Policy): Allowed(text, text.to_number(policy)) {
+        rw(Allowed, JSString::to_number);
+        match h: pick(text, for_number) {
+            None => Refl(),
+            Some(p) => prefix_sound(text, p, h, policy),
+        }
+    }
+
+    theorem complete(text: JSString, r: JSNumber, ok: Allowed(text, r)): ∃ d: Direction, text.to_number(λ _ => d) = r {
+        rw(Allowed) in ok;
+        match h: pick(text, for_number) {
+            None => {
+                have rejected: r = JSNumber::nan := ok;
+                ⟨Truncate, { rw(JSString::to_number, h); rejected.symm }⟩
+            },
+            Some(p) => {
+                have ⟨d, eq⟩ := prefix_complete(text, p, h, r, ok);
+                ⟨d, { rw(JSString::to_number, h); eq }⟩
+            },
+        }
+    }
+
+    theorem characterization(text: JSString, r: JSNumber):
+        Allowed(text, r) ↔ ∃ policy: Policy, text.to_number(policy) = r
+    {
+        ⟨λ ok => { have ⟨d, eq⟩ := complete(text, r, ok); ⟨λ _ => d, eq⟩ },
+            λ h => {
+                have ⟨policy, eq⟩ := h;
+                rw(-eq);
+                sound(text, policy)
+            }⟩
+    }
+}
+
+namespace NumericProbe {
+    fn Permits(text: JSString, observed: JSNumber::Fields) → Sort {
+        ∃ r: JSNumber, NumericText::Allowed(text, r) ∧ JSNumber::fields(r) = observed
+    }
+
+    theorem exact_fields(text: JSString, observed: JSNumber::Fields):
+        Permits(text, observed) ↔ alternatives(text).fst = observed ∨ alternatives(text).snd = observed
+    {
+        let choices := possible_iff(text, observed);
+        ⟨
+            λ h => {
+                have ⟨r, ok, result⟩ := h;
+                have ⟨policy, eq⟩ := NumericText::characterization(text, r).mp(ok);
+                choices.mp(⟨policy, cong_fn(JSNumber::fields, eq).trans(result)⟩)
+            },
+            λ h => {
+                have ⟨policy, result⟩ := choices.mpr(h);
+                ⟨text.to_number(policy), NumericText::sound(text, policy), result⟩
+            },
+        ⟩
+    }
+}

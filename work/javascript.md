@@ -64,7 +64,9 @@ Each generated digit now has a proof of its radix bound. `correct_digits` exclud
 
 [Three numeric conversions](../docs/library/javascript-numbers.md#converting-a-javascript-value) make the two ParseText goals visible to the type checker. `integer_precludes_nan` holds for every rounding policy. `object_number` and `already_number` establish exactly where ToPrimitive can have effects.
 
-[Bit comparisons](../docs/library/javascript-numbers.md#comparing-the-bits) cover 592 strings per engine. Six engines admitted two distinct shared policies. `jointly_iff` shows why a sign change can expose an inconsistent choice even when both answers pass alone. Both Rust kernels and Lean checked the symbolic laws for this comparison. Closed rounding equations replay in the arena kernel.
+[Decimal enclosures](../docs/library/javascript-numbers.md#which-results-does-the-mathematics-allow) characterize StringToNumber on every parsed record by rational inequalities, nearest-even rounding and the sign bit. For decimal inputs of equal magnitude, a shared policy gives identical results exactly when the signs agree. The proof covers underflow and overflow.
+
+[Bit comparisons](../docs/library/javascript-numbers.md#comparing-the-bits) cover 640 strings per build. Seven builds admitted two distinct shared policies. `pairwise_iff` gives a simultaneous policy for any finite table if every pair has one. A failed check has a witness of at most two rows. Both Rust kernels and Lean accepted the symbolic proofs. Closed rounding equations replay in the arena kernel.
 
 [Loose equality](../docs/library/javascript-loose.md) follows all 64 type pairs. Raw ESMeta steps expose both incorrect assertions in the 2026 release. TC39 #4067 supplies exact edits for steps 9 and 10. Both Rust kernels and Lean accepted 5,163 entries, including symmetry after reads, the traced Boolean throws and a failure of transitivity for every large odd integer string. The proof of integer spacing works for any format.
 

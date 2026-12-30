@@ -1,0 +1,71 @@
+// A successful check gives one policy for every row. On failure two
+// concrete rows suffice to disprove every policy. A row can be paired
+// with itself when the result is impossible in isolation.
+import self::policy_consistency;
+
+namespace NumericProbe {
+    fn matches(p: NumericText::Policy, row: Sample) → Bool {
+        JSNumber::fields(row.text.to_number(p)) == row.answer
+    }
+
+    fn consistent(rows: List<Sample>) → Bool { rows.all(matches(select(rows))) }
+
+    fn Conflict(rows: List<Sample>) → Sort {
+        ∃ a: Sample, a ∈ rows ∧ ∃ b: Sample, b ∈ rows ∧ ¬Compatible(a, b)
+    }
+
+    theorem accepted(p: NumericText::Policy, row: Sample): matches(p, row) = true ↔ Fits(row, p) {
+        rw(matches, Fits);
+        if h: JSNumber::fields(row.text.to_number(p)) == row.answer {
+            ⟨λ _ => h, λ _ => Refl()⟩
+        } else {
+            ⟨λ bad => by ground, λ bad => false_elim(h(bad))⟩
+        }
+    }
+
+    theorem success(rows: List<Sample>): consistent(rows) = true ↔ ∃ p: NumericText::Policy, Explains(rows, p) {
+        rw(consistent);
+        let p := select(rows);
+        ⟨λ yes => ⟨p, λ row member => accepted(p, row).mp(List::all_iff.mp(yes)(row, member))⟩,
+            λ h => {
+                have good := explains_iff(rows).mp(h);
+                List::all_iff.mpr(λ row member => accepted(p, row).mpr(good(row, member)))
+            }⟩
+    }
+
+    theorem failure(rows: List<Sample>): consistent(rows) = false ↔ Conflict(rows) {
+        ⟨
+            λ no => {
+                rw(consistent) in no;
+                have ⟨row, member, bad⟩ := List::all_false_iff.mp(no);
+                have ⟨other, yes, enough⟩ := partner(rows, row, member);
+                ⟨row, member, other, yes, λ pair => {
+                    have eq := accepted(select(rows), row).mpr(enough(pair));
+                    impossible_ft(bad.symm.trans(eq))
+                }⟩
+            },
+            λ conflict => {
+                have ⟨a, x, b, y, impossible⟩ := conflict;
+                match h: consistent(rows) {
+                    false => Refl(),
+                    true => false_elim(impossible(pairwise_iff(rows).mpr(success(rows).mp(h))(a, x, b, y))),
+                }
+            },
+        ⟩
+    }
+
+    theorem incompatible(a, b: Sample, h: consistent([a, b]) = false): ¬Compatible(a, b) {
+        λ pair => {
+            have ⟨p, left, right⟩ := pair;
+            have all: Explains([a, b], p) := λ row member => match member {
+                Inl(e) => { rw(e); left },
+                Inr(more) => match more {
+                    Inl(e) => { rw(e); right },
+                    Inr(none) => false_elim(none),
+                },
+            };
+            have yes := success([a, b]).mpr(⟨p, all⟩);
+            impossible_ft(h.symm.trans(yes))
+        }
+    }
+}

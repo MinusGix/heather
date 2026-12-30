@@ -3949,7 +3949,10 @@ class NumericGrammarTests(unittest.TestCase):
     def test_both_decimal_candidates_and_binary64_encoding(self):
         spaces, cases = round_probes.suite()
         self.assertEqual(len(set(cases)), len(cases))
-        self.assertEqual(len(cases), 592)
+        self.assertEqual(len(cases), 640)
+        ambiguous = [case.text for case in cases if len(set(round_probes.endpoints(case.text, spaces))) == 2]
+        self.assertEqual(len(ambiguous), 64)
+        self.assertEqual(len({round_probes.coefficient(text, spaces) for text in ambiguous}), 8)
         one = 0x3ff0000000000000
         self.assertEqual(round_probes.endpoints("1.00000000000000011102", spaces), (one, one + 1))
         self.assertEqual(round_probes.endpoints("1.00000000000000011100", spaces), (one, one))
@@ -4699,6 +4702,8 @@ class Check(unittest.TestCase):
         rows = [numeric_probes.Case("-0"), numeric_probes.Case("1.00000000000000011102")]
         raw = round_probes.proof_file(rows, [32], [[0, 1 << 63], [one, one + 1, one + 2]])
         self.assertIn("theorem mismatch_2_3", raw)
+        self.assertIn("theorem match_1_2: Permits(", raw)
+        self.assertIn("exact_fields(text_2", raw)
         path.write_text(raw)
         result = self.check(path.name)
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -4706,6 +4711,35 @@ class Check(unittest.TestCase):
         result = self.check(path.name)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("pair_1", result.stdout)
+
+    def test_conflict_certificate_survives_decimal_aliases(self):
+        a = "1.00000000000000011102"
+        b = " -00010000000000000001110200e-22 "
+        rows = [numeric_probes.Case(text) for text in (a, b)]
+        choices = [round_probes.endpoints(case.text, [32]) for case in rows]
+        low, high = choices[0]
+        sign = round_probes.SIGN
+        self.assertNotEqual(low, high)
+        self.assertEqual(choices[1], (low | sign, high | sign))
+        self.assertEqual(round_probes.coefficient(a, [32]), round_probes.coefficient(b, [32]))
+        self.assertEqual(round_probes.conflict(rows, [32], choices, (low, high | sign)), (0, 1))
+        self.assertEqual(round_probes.conflict(rows, [32], choices, (low, 0)), (1, 1))
+        self.assertIsNone(round_probes.conflict(rows, [32], choices, (high, high | sign)))
+        path = self.directory / "aliases.hthr"
+        observed = [[low, high], [high | sign]]
+        policies = [(high, high | sign)]
+        def certify(first):
+            raw = round_probes.proof_file(rows, [32], observed, policies, [(0, first, 1, high | sign)])
+            self.assertIn("theorem conflict_1: ¬Compatible", raw)
+            self.assertIn("listed(c, [text_1])", raw)
+            path.write_text(raw)
+            return self.check(path.name)
+
+        ok = certify(low)
+        self.assertEqual(ok.returncode, 0, ok.stdout)
+        wrong = certify(high)
+        self.assertNotEqual(wrong.returncode, 0, wrong.stdout)
+        self.assertIn("aliases.hthr:", wrong.stdout)
 
     def test_pointwise_legal_can_still_violate_the_shared_rounding_policy(self):
         path = self.directory / "joint.hthr"

@@ -1,0 +1,74 @@
+// The possible indices lie in every closed decimal grid interval
+// containing the input. No digit truncation or rounding code is used
+// in this characterization.
+import self::rounding_laws;
+
+namespace DecimalGrid {
+    fn point(e: ℤ, k: ℕ) → Rat { scaled(10, ten_positive, k, e) }
+
+    fn Admissible(x: Rat, e: ℤ, m: ℕ) → Sort {
+        (∀ i: ℕ, point(e, i) <= x → i <= m) ∧ (∀ j: ℕ, x <= point(e, j) → m <= j)
+    }
+
+    priv theorem weaken(a, b: Rat, h: a < b): a <= b {
+        Rat::field.le_of_not_lt(λ back => Rat::field.lt_irrefl(a, Rat::field.lt_trans(h, back)))
+    }
+
+    theorem exact(x: Rat, e: ℤ, k: ℕ, h: x ≈ point(e, k), m: ℕ): Admissible(x, e, m) ↔ m = k {
+        let low := Rat::field.le_of_same(Rat::field.symm(h));
+        let high := Rat::field.le_of_same(h);
+        ⟨
+            λ yes => {
+                have a := yes.right(k, high);
+                have b := yes.left(k, low);
+                by omega
+            },
+            λ eq => {
+                rw(eq);
+                ⟨λ i a => le_of_not_lt(k, i, λ bad =>
+                    Rat::field.not_lt_of_le(Rat::field.le_trans(a, high), NumericText::scale_strict(k, i, e, bad))),
+                    λ j b => le_of_not_lt(j, k, λ bad =>
+                        Rat::field.not_lt_of_le(Rat::field.le_trans(low, b), NumericText::scale_strict(j, k, e, bad)))⟩
+            },
+        ⟩
+    }
+
+    theorem between(
+        x: Rat, e: ℤ, k: ℕ,
+        lo: point(e, k) < x,
+        hi: x < point(e, Succ(k)),
+        m: ℕ,
+    ): Admissible(x, e, m) ↔ m = k ∨ m = Succ(k) {
+        let low := weaken(_, _, lo);
+        let high := weaken(_, _, hi);
+        ⟨
+            λ yes => {
+                have a := yes.left(k, low);
+                have b := yes.right(Succ(k), high);
+                if h: m <= k { Inl(by omega) } else { Inr(by omega) }
+            },
+            λ choice => {
+                have range: k <= m ∧ m <= Succ(k) := match choice {
+                    Inl(a) => ⟨by omega, by omega⟩,
+                    Inr(b) => ⟨by omega, by omega⟩,
+                };
+                ⟨
+                    λ i a => {
+                        have h: i <= Succ(k) := le_of_not_lt(Succ(k), i, λ bad =>
+                            Rat::field.not_lt_of_le(Rat::field.le_trans(a, high),
+                                NumericText::scale_strict(Succ(k), i, e, bad)));
+                        have ne: i ≠ Succ(k) := λ eq => { rw(eq) in a; Rat::field.not_lt_of_le(a, hi) };
+                        le_trans((by omega: i <= k), range.left)
+                    },
+                    λ j b => {
+                        have h: k <= j := le_of_not_lt(j, k, λ bad =>
+                            Rat::field.not_lt_of_le(Rat::field.le_trans(low, b),
+                                NumericText::scale_strict(j, k, e, bad)));
+                        have ne: j ≠ k := λ eq => { rw(eq) in b; Rat::field.not_lt_of_le(b, lo) };
+                        le_trans(range.right, (by omega: Succ(k) <= j))
+                    },
+                ⟩
+            },
+        ⟩
+    }
+}

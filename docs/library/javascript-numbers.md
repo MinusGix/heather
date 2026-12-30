@@ -225,6 +225,52 @@ finiteness test by reduction while the reference kernel reaches its
 ordinary per-declaration limit. That calculation is excluded from
 the portable proof files above.
 
+### Which results does the mathematics allow?
+
+[`NumericText::Allowed`](../../examples/javascript/numeric_parsing.hthr)
+starts from the imported parser. Failure gives the one JavaScript NaN.
+An explicit infinity keeps its sign. A binary, octal or hexadecimal
+integer rounds once to nearest-even binary64. A finite decimal first
+chooses a point on a decimal grid.
+
+To construct that grid, read the digit sequence as an integer after
+removing the point. Let `w` count digits after dropping the leading
+zeroes, including any trailing zeroes. Let `e` be the written exponent
+minus the number of fractional digits. The grid spacing is
+`10^(e + max(w − 20, 0))`. The magnitude is the integer times `10^e`.
+
+A candidate must be a grid point in **every closed grid interval
+containing the magnitude**. If the input is a grid point, only that
+point works. Otherwise exactly its two neighbors work. This definition
+uses rational inequalities. It never invokes the importer's truncation
+or increment operation. [The enclosure proof](../../examples/javascript/decimal_enclosure.hthr)
+and [the place calculation](../../examples/javascript/decimal_places.hthr)
+cover trailing zeroes, negative exponents and carry across a power of ten.
+
+[Soundness and completeness](../../examples/javascript/numeric_parsing.hthr)
+relate this rule to `StringToNumber` on every JSString. Every policy
+gives a permitted answer. For a single input each permitted answer can
+be produced by a constant policy. The [rounding proof](../../examples/javascript/signed_rounding.hthr)
+fixes the exact bits with the sign included, so `-0` and `+0` are distinct.
+The result depends on the scanner's parse. The grammar checks above
+supply separate evidence about the scanner.
+
+For example, `1.00000000000000011102` and
+`00010000000000000001110200e-22` represent the same positive rational.
+[`NumericText::spellings`](../../examples/javascript/numeric_aliases.hthr)
+proves that equally valued decimal magnitudes under one policy give
+identical Number data exactly when their signs agree. The
+[uniqueness argument](../../examples/javascript/normalized_value.hthr)
+shows why the policy cannot exploit a different spelling. The normalized
+coefficients coincide except at zero, where no choice is consulted.
+This also explains why a nondecimal integer and its long decimal
+spelling can [behave differently](javascript-decimal.md).
+
+```sh
+target/release/heather check examples/javascript/numeric_aliases.hthr
+target/release/heather check examples/javascript/policy_conflicts.hthr
+```
+
 ## Converting a JavaScript value
 
 [The three callers](../../examples/javascript/numbers.hthr) come from
@@ -275,9 +321,12 @@ quotes in the definition of significance, and `+` in place of
 scripts/ecma-import/compare-round.py --engine node
 ```
 
-This checks 592 strings, including the scanner cases, powers at either
+This checks 640 strings, including the scanner cases, powers at either
 end of binary64, alternate radices, ties near 2⁵³ and both sides of
-the exact midpoints 1 + 2⁻⁵³ and 1 + 3 × 2⁻⁵³. Repeat `--engine` or add
+the exact midpoints 1 + 2⁻⁵³ and 1 + 3 × 2⁻⁵³. At each midpoint and
+its two neighboring decimals we test five spellings per sign, moving
+the decimal point, padding with zeroes and adjusting the exponent.
+Repeat `--engine` or add
 `--chromium /path/to/chromium` and `--firefox /path/to/firefox`.
 [The probe](../../scripts/ecma-import/round-cases.js) returns two
 unsigned words. It preserves negative zero, and the reader maps all NaN
@@ -286,7 +335,9 @@ encodings to JavaScript's one NaN.
 [The Python program](../../scripts/ecma-import/round_probes.py) proposes
 two results using integer division with ties to even. For every input,
 Heather must reduce **both** conversions to the proposed fields. A
-match needs a policy witness. A disagreement must exclude every policy.
+match needs [a mathematical witness](../../examples/javascript/numeric_parsing.hthr)
+for the observed fields. A disagreement must exclude every permitted
+result.
 The command writes `target/ecma/round.hthr` and always replays this
 table in the arena kernel. It uses the separate replay path for closed
 binary64 computations described above.
@@ -307,10 +358,22 @@ make two different checks possible.
   and truncates elsewhere. Every ambiguous row is then proved again
   with that same policy.
 
-In a run with QuickJS, SpiderMonkey 128, Node 24 and 26, Chromium 156
-and Firefox 153, all six matched on 592 of 592 inputs. The two candidates
-gave different results on 16 inputs. QuickJS picked 14 truncations and
-two increments. Each other engine picked eight of each. In particular,
+[`pairwise_iff`](../../examples/javascript/policy_consistency.hthr)
+proves that a single policy exists for an arbitrary finite table **if
+and only if every pair has a policy**. Pairs include a row with itself.
+The proof constructs one policy by collecting the coefficients that
+require increment. [`failure`](../../examples/javascript/policy_conflicts.hthr)
+shows that an unsuccessful check has a witness of at most two rows.
+The probe uses this to certify a conflicting pair even when all rows
+pass separately. A regression test checks a positive input and a
+negative, padded spelling of the same magnitude. Replacing the bad
+answer with an allowed one breaks the proposed conflict proof.
+
+Two QuickJS builds, SpiderMonkey 128, Node 24 and 26, Chromium 156
+and Firefox 153 all matched on 640 of 640 inputs. The two candidates
+gave different results on 64 inputs representing eight distinct
+magnitudes. Each QuickJS build picked 62 truncations and two increments.
+Each other engine picked 32 of each. In particular,
 on the exact halfway case 1 + 3 × 2⁻⁵³, QuickJS chose the lower float
 while the others chose the upper one. Both are allowed for conversion
 of the long decimal string. These witnesses explain the finite tables.

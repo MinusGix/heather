@@ -1,0 +1,63 @@
+// Read the decimal place directly from the original digits. Zeros
+// on the left of the first significant digit do not move the grid.
+// Zeros at the right still contribute to the place value.
+import self::decimal_enclosure;
+
+namespace DecimalGrid {
+    fn significant(p: NumericText::Prefix) → List<ℕ> { NumericText::drop_leading(p.digits) }
+
+    fn places(p: NumericText::Prefix) → ℕ { significant(p).len() - 20 }
+
+    fn exponent(p: NumericText::Prefix) → ℤ { NumericText::scale(p) + OfNat(places(p)) }
+
+    fn exact_value(p: NumericText::Prefix) → Rat {
+        point(NumericText::scale(p), NumericText::magnitude(10, p.digits))
+    }
+
+    fn parts(p: NumericText::Prefix) → NumericText::Coefficient {
+        NumericText::normalize(p.digits, NumericText::scale(p))
+    }
+
+    fn tail(p: NumericText::Prefix) → ℕ { significant(p).len() - parts(p).digits.len() }
+
+    fn index(p: NumericText::Prefix) → ℕ {
+        NumericText::magnitude(10, parts(p).digits) * 10 ^ (tail(p) - places(p))
+    }
+
+    fn low(p: NumericText::Prefix) → Decimal {
+        NumericText::discard(parts(p), parts(p).digits.len() - 20)
+    }
+
+    priv theorem shift(e: ℤ, a, b, c: ℕ, same: a + b = c): e + OfNat(a) + OfNat(b) = e + OfNat(c) {
+        rw(-same, Int::of_nat_add);
+        by ring
+    }
+
+    theorem aligned(
+        p: NumericText::Prefix,
+        short: parts(p).digits.len() <= 20,
+    ): exact_value(p) ≈ point(exponent(p), index(p)) {
+        have room: places(p) <= tail(p) := { rw(places, tail); by omega };
+        have eq: exponent(p) + OfNat(tail(p) - places(p)) = parts(p).exponent :=
+            shift(NumericText::scale(p), places(p), tail(p) - places(p), tail(p), by omega);
+        have scale := NumericText::shift_value(NumericText::magnitude(10, parts(p).digits), exponent(p),
+            tail(p) - places(p));
+        rw(eq) in scale;
+        Rat::field.trans(NumericText::normalize_value(p.digits, NumericText::scale(p)), Rat::field.symm(scale))
+    }
+
+    theorem place(p: NumericText::Prefix, long: 20 < parts(p).digits.len()): low(p).exp = exponent(p) {
+        have le: parts(p).digits.len() <= significant(p).len() := NumericText::trailing_len(significant(p));
+        have eq: tail(p) + (parts(p).digits.len() - 20) = places(p) := { rw(tail, places); by omega };
+        shift(NumericText::scale(p), tail(p), parts(p).digits.len() - 20, places(p), eq)
+    }
+
+    theorem split(
+        s: JSString, p: NumericText::Prefix,
+        parsed: NumericText::pick(s, NumericText::for_number) = Some(p),
+        base: p.radix = 10, long: 20 < parts(p).digits.len(),
+    ): point(exponent(p), low(p).mant) < exact_value(p) ∧ exact_value(p) < point(exponent(p), Succ(low(p).mant)) {
+        rw(-place(p, long));
+        NumericText::bracket(s, p, parsed, base, parts(p), Refl(), long)
+    }
+}

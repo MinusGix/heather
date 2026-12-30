@@ -1,0 +1,86 @@
+// Every admissible index is produced by a constant choice. A policy
+// may instead depend on the input, but its result always lies here.
+import self::decimal_places;
+import self::numeric_value_laws;
+
+namespace DecimalGrid {
+    fn position(p: NumericText::Prefix, d: NumericText::Direction) → ℕ {
+        if parts(p).digits.len() <= 20 {
+            return index(p);
+        }
+        match d {
+            Truncate => low(p).mant,
+            Increment => Succ(low(p).mant),
+        }
+    }
+
+    theorem same(
+        p: NumericText::Prefix,
+        h: parts(p).digits.len() <= 20,
+        d: NumericText::Direction,
+    ): position(p, d) = index(p) {
+        rw(position, leb_true(h));
+        Refl()
+    }
+
+    theorem pair(p: NumericText::Prefix, h: 20 < parts(p).digits.len(), d: NumericText::Direction):
+        position(p, d) = match d {
+            Truncate => low(p).mant,
+            Increment => Succ(low(p).mant),
+        }
+    {
+        rw(position, leb_false(h));
+        Refl()
+    }
+
+    theorem allowed(
+        s: JSString, p: NumericText::Prefix,
+        parsed: NumericText::pick(s, NumericText::for_number) = Some(p),
+        base: p.radix = 10,
+        k: ℕ,
+    ): Admissible(exact_value(p), exponent(p), k) ↔ ∃ d: NumericText::Direction, k = position(p, d) {
+        if small: parts(p).digits.len() <= 20 {
+            have a := exact(_, _, _, aligned(p, small), k);
+            ⟨λ h => ⟨Truncate, a.mp(h).trans(same(p, small, Truncate).symm)⟩,
+                λ h => { have ⟨d, eq⟩ := h; a.mpr(eq.trans(same(p, small, d))) }⟩
+        } else {
+            have many: 20 < parts(p).digits.len() := by omega;
+            have h := split(s, p, parsed, base, many);
+            have b := between(_, _, _, h.left, h.right, k);
+            ⟨
+                λ ok => match b.mp(ok) {
+                    Inl(lo) => ⟨Truncate, lo.trans(pair(p, many, Truncate).symm)⟩,
+                    Inr(hi) => ⟨Increment, hi.trans(pair(p, many, Increment).symm)⟩,
+                },
+                λ ok => {
+                    have ⟨d, eq⟩ := ok;
+                    rw(pair(p, many, d)) in eq;
+                    match d {
+                        Truncate => b.mpr(Inl(eq)),
+                        Increment => b.mpr(Inr(eq)),
+                    }
+                },
+            ⟩
+        }
+    }
+
+    theorem computed(p: NumericText::Prefix, policy: NumericText::Policy):
+        ∃ d: Decimal,
+        decimal_rat(d) ≈ point(exponent(p), position(p, policy(parts(p))))
+            ∧ NumericText::round_mv_result(policy, parts(p)) = NumericText::binary(d)
+    {
+        if small: parts(p).digits.len() <= 20 {
+            rw(same(p, small, policy(parts(p))));
+            have norm := NumericText::normalize_value(p.digits, NumericText::scale(p));
+            ⟨NumericText::decimal(parts(p)), Rat::field.trans(Rat::field.symm(norm), aligned(p, small)),
+                NumericText::exact_input(parts(p), small, policy)⟩
+        } else {
+            have long: 20 < parts(p).digits.len() := by omega;
+            rw(pair(p, long, policy(parts(p))), NumericText::long_input(parts(p), long, policy), -place(p, long));
+            match policy(parts(p)) {
+                Truncate => ⟨low(p), Rat::field.refl(_), Refl()⟩,
+                Increment => ⟨NumericText::increment(low(p)), Rat::field.refl(_), Refl()⟩,
+            }
+        }
+    }
+}

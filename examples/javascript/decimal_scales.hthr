@@ -1,0 +1,51 @@
+// Compare decimal magnitudes by clearing denominators. Two clean
+// coefficients can differ in exponent only at zero.
+import self::normalized_digits;
+
+namespace DecimalGrid {
+    theorem cross(m, n: ℕ, e, f: ℤ, h: point(e, m) ≈ point(f, n)):
+        m * 10 ^ (e.pos_part() + f.neg_part()) = n * 10 ^ (f.pos_part() + e.neg_part())
+    {
+        rw(-NumericText::cross(m, e.pos_part(), f.neg_part()),
+            -NumericText::cross(n, f.pos_part(), e.neg_part()));
+        Int::of_nat_inj(_, _, h)
+    }
+
+    priv theorem farther(m, n, a, b: ℕ, eq: m * 10 ^ a = n * 10 ^ b, lo: a < b): 10 ∣ m {
+        have split: b = b - a + a := by omega;
+        have same: m = n * 10 ^ (b - a) := cancel_positive(m, _, 10 ^ a, pow_pos(10, a, ten_positive), {
+            rw(mul_assoc, -pow_add(10, b - a, a), -split);
+            eq
+        });
+        have d: 10 ∣ 10 ^ (b - a) := pow_dvd_pow_of_le(10, 1, b - a, ten_positive, by omega);
+        rw(same, mul_comm);
+        dvd_mul_right(10, _, n, ten_positive, d)
+    }
+
+    theorem coefficients(
+        m, n, a, b: ℕ,
+        eq: m * 10 ^ a = n * 10 ^ b,
+        first: 10 ∣ m → m = 0,
+        second: 10 ∣ n → n = 0,
+    ): m = n ∧ (m = 0 ∨ a = b) {
+        if lt: a < b {
+            have left := first(farther(m, n, a, b, eq, lt));
+            have right: n = 0 := cancel_positive(n, 0, 10 ^ b, pow_pos(10, b, ten_positive), { rw(-eq, left); Refl() });
+            ⟨left.trans(right.symm), Inl(left)⟩
+        } else if gt: b < a {
+            have right := second(farther(n, m, b, a, eq.symm, gt));
+            have left: m = 0 := cancel_positive(m, 0, 10 ^ a, pow_pos(10, a, ten_positive), { rw(eq, right); Refl() });
+            ⟨left.trans(right.symm), Inl(left)⟩
+        } else {
+            have same: a = b := by omega;
+            rw(same) in eq;
+            ⟨cancel_positive(m, n, 10 ^ b, pow_pos(10, b, ten_positive), eq), Inr(same)⟩
+        }
+    }
+
+    theorem scale_unique(e, f: ℤ, eq: e.pos_part() + f.neg_part() = f.pos_part() + e.neg_part()): e = f {
+        have h: OfNat(e.pos_part()) + OfNat(f.neg_part()) = OfNat(f.pos_part()) + OfNat(e.neg_part()) :=
+            cong_fn(λ x => OfNat(x), eq);
+        by ring(h, Dyadic::parts(e), Dyadic::parts(f))
+    }
+}

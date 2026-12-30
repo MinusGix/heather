@@ -1,0 +1,74 @@
+// For any finite observation table, joint consistency reduces to
+// pairs, including the diagonal. The proof constructs the policy.
+import self::policy_samples;
+
+namespace NumericProbe {
+    fn Compatible(a, b: Sample) → Sort {
+        ∃ p: NumericText::Policy, Fits(a, p) ∧ Fits(b, p)
+    }
+
+    fn Pairwise(rows: List<Sample>) → Sort {
+        ∀ a: Sample, a ∈ rows → ∀ b: Sample, b ∈ rows → Compatible(a, b)
+    }
+
+    fn Explains(rows: List<Sample>, p: NumericText::Policy) → Sort {
+        ∀ row: Sample, row ∈ rows → Fits(row, p)
+    }
+
+    priv theorem disagree(d: NumericText::Direction, low: d = Truncate, high: d = Increment): Empty {
+        by ground(low, high)
+    }
+
+    theorem partner(rows: List<Sample>, row: Sample, member: row ∈ rows):
+        ∃ other: Sample, other ∈ rows ∧ (Compatible(row, other) → Fits(row, select(rows)))
+    {
+        match seen: key(row.text) {
+            None => ⟨row, member, λ pair => {
+                have ⟨p, good, _⟩ := pair;
+                rw(no_key(row.text, seen, select(rows), p));
+                good
+            }⟩,
+            Some(c) => match decision: select(rows, c) {
+                Truncate => {
+                    have fits: Fits(row, NumericText::lower) := {
+                        if h: JSNumber::fields(row.text.to_number(NumericText::lower)) == row.answer {
+                            h
+                        } else {
+                            have bad := required(rows, c).mpr(⟨row, member, seen, h⟩);
+                            false_elim(disagree(select(rows, c), decision, bad))
+                        }
+                    };
+                    ⟨row, member, λ _ => transfer(row, c, seen, NumericText::lower, select(rows), decision.symm, fits)⟩
+                },
+                Increment => {
+                    have ⟨reason, yes, same, no⟩ := required(rows, c).mp(decision);
+                    ⟨reason, yes, λ pair => {
+                        have ⟨p, a, b⟩ := pair;
+                        have inc := forced(reason, c, same, no, p, b);
+                        transfer(row, c, seen, p, select(rows), inc.trans(decision.symm), a)
+                    }⟩
+                },
+            },
+        }
+    }
+
+    theorem witness(rows: List<Sample>, pairs: Pairwise(rows)): Explains(rows, select(rows)) {
+        λ row member => {
+            have ⟨other, yes, enough⟩ := partner(rows, row, member);
+            enough(pairs(row, member, other, yes))
+        }
+    }
+
+    theorem pairwise_iff(rows: List<Sample>): Pairwise(rows) ↔ ∃ p: NumericText::Policy, Explains(rows, p) {
+        ⟨λ pairs => ⟨select(rows), witness(rows, pairs)⟩, λ h => {
+            have ⟨p, all⟩ := h;
+            λ a ha b hb => ⟨p, all(a, ha), all(b, hb)⟩
+        }⟩
+    }
+
+    theorem explains_iff(rows: List<Sample>):
+        (∃ p: NumericText::Policy, Explains(rows, p)) ↔ Explains(rows, select(rows))
+    {
+        ⟨λ h => witness(rows, pairwise_iff(rows).mpr(h)), λ ok => ⟨select(rows), ok⟩⟩
+    }
+}

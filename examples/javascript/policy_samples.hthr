@@ -1,0 +1,81 @@
+// Select Increment only on coefficients where a measurement rules
+// out Truncate. Duplicates and changes of spelling are harmless.
+import self::decimal_policy;
+
+namespace NumericProbe {
+    struct Sample {
+        text: JSString,
+        answer: JSNumber::Fields,
+    }
+
+    fn Fits(row: Sample, p: NumericText::Policy) → Sort {
+        JSNumber::fields(row.text.to_number(p)) = row.answer
+    }
+
+    fn rejects_lower(row: Sample) → Bool {
+        if JSNumber::fields(row.text.to_number(NumericText::lower)) == row.answer { false } else { true }
+    }
+
+    fn requests(rows: List<Sample>) → List<JSString> {
+        rows.filter(rejects_lower).map(λ row => row.text)
+    }
+
+    fn select(rows: List<Sample>, c: NumericText::Coefficient) → NumericText::Direction {
+        listed(c, requests(rows))
+    }
+
+    theorem rejection(row: Sample): rejects_lower(row) = true ↔ ¬Fits(row, NumericText::lower) {
+        rw(rejects_lower, Fits);
+        if h: JSNumber::fields(row.text.to_number(NumericText::lower)) == row.answer {
+            ⟨λ x => by ground, λ x => false_elim(x(h))⟩
+        } else {
+            ⟨λ _ => h, λ _ => Refl()⟩
+        }
+    }
+
+    theorem required(rows: List<Sample>, c: NumericText::Coefficient):
+        select(rows, c) = Increment
+            ↔ ∃ row: Sample, row ∈ rows ∧ key(row.text) = Some(c) ∧ ¬Fits(row, NumericText::lower)
+    {
+        let how := listed_iff(c, requests(rows));
+        ⟨
+            λ inc => {
+                have ⟨s, need, same⟩ := how.mp(inc);
+                rw(requests) in need;
+                have ⟨row, keep, name⟩ := Mem::map.mp(need);
+                have pair := Mem::filter.mp(keep);
+                ⟨row, pair.left, { rw(name); same }, rejection(row).mp(pair.right)⟩
+            },
+            λ h => {
+                have ⟨row, member, seen, no⟩ := h;
+                have included: row ∈ rows.filter(rejects_lower) := Mem::filter.mpr(⟨member, rejection(row).mpr(no)⟩);
+                have need: row.text ∈ requests(rows) := { rw(requests); Mem::map.mpr(⟨row, included, Refl()⟩) };
+                how.mpr(⟨row.text, need, seen⟩)
+            },
+        ⟩
+    }
+
+    theorem transfer(
+        row: Sample, c: NumericText::Coefficient,
+        seen: key(row.text) = Some(c),
+        p, q: NumericText::Policy,
+        eq: p(c) = q(c),
+        h: Fits(row, p),
+    ): Fits(row, q) {
+        rw(Fits, -at_key(row.text, c, seen, p, q, eq));
+        h
+    }
+
+    theorem forced(
+        row: Sample, c: NumericText::Coefficient,
+        seen: key(row.text) = Some(c),
+        no: ¬Fits(row, NumericText::lower),
+        p: NumericText::Policy,
+        fits: Fits(row, p),
+    ): p(c) = Increment {
+        match h: p(c) {
+            Increment => Refl(),
+            Truncate => false_elim(no(transfer(row, c, seen, p, NumericText::lower, h, fits))),
+        }
+    }
+}

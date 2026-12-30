@@ -1,0 +1,96 @@
+// The only information a shared policy can use is the normalized
+// unsigned coefficient. For a parse failure it is never consulted.
+import self::numeric_aliases;
+
+namespace NumericProbe {
+    fn key(s: JSString) → Option<NumericText::Coefficient> {
+        match NumericText::pick(s, NumericText::for_number) {
+            None => None,
+            Some(p) => Some(DecimalGrid::parts(p)),
+        }
+    }
+
+    theorem at_key(
+        s: JSString, c: NumericText::Coefficient,
+        seen: key(s) = Some(c),
+        p, q: NumericText::Policy,
+        agree: p(c) = q(c),
+    ): s.to_number(p) = s.to_number(q) {
+        rw(key) in seen;
+        match h: NumericText::pick(s, NumericText::for_number) {
+            None => by ground,
+            Some(prefix) => {
+                have eq: c = DecimalGrid::parts(prefix) := by ground(seen);
+                rw(eq) in agree;
+                have choice: p(NumericText::normalize(prefix.digits, NumericText::scale(prefix))) =
+                    q(NumericText::normalize(prefix.digits, NumericText::scale(prefix))) := agree;
+                rw(NumericText::string_numeric_value, NumericText::unsigned_value, NumericText::round_mv_result, choice);
+                Refl()
+            },
+        }
+    }
+
+    theorem no_key(s: JSString, missing: key(s) = None, p, q: NumericText::Policy): s.to_number(p) = s.to_number(q) {
+        rw(key) in missing;
+        rw(JSString::to_number);
+        match NumericText::pick(s, NumericText::for_number) {
+            None => Refl(),
+            Some(_) => by ground,
+        }
+    }
+
+    priv theorem coefficient(a, b: NumericText::Coefficient, h: a.digits = b.digits ∧ a.exponent = b.exponent): a = b {
+        match (a, b) {
+            (NumericText::Coefficient::mk(_, _), NumericText::Coefficient::mk(_, _)) => by ground(h),
+        }
+    }
+
+    priv theorem added(c: NumericText::Coefficient, s: JSString, rest: List<JSString>):
+        listed(c, [s, ..rest]) = Increment ↔ key(s) = Some(c) ∨ listed(c, rest) = Increment
+    {
+        rw(listed, key);
+        match NumericText::pick(s, NumericText::for_number) {
+            None => by ground,
+            Some(p) => {
+                let a := DecimalGrid::parts(p);
+                have step: (if a.digits == c.digits && a.exponent == c.exponent { NumericText::Direction::Increment } else { listed(c, rest) })
+                    = Increment ↔ Some(a) = Some(c) ∨ listed(c, rest) = Increment := {
+                        if h: a.digits == c.digits && a.exponent == c.exponent {
+                            have eq := coefficient(a, c, h);
+                            ⟨λ _ => Inl({ rw(eq); Refl() }), λ _ => Refl()⟩
+                        } else {
+                            by ground
+                        }
+                    };
+                step
+            },
+        }
+    }
+
+    theorem listed_iff(c: NumericText::Coefficient, samples: List<JSString>):
+        listed(c, samples) = Increment ↔ ∃ s: JSString, s ∈ samples ∧ key(s) = Some(c)
+    {
+        match samples {
+            [] => ⟨λ h => by ground, λ h => { have ⟨s, mem, eq⟩ := h; false_elim(mem) }⟩,
+            [head, ..tail] with (ih) => {
+                let step := added(c, head, tail);
+                ⟨
+                    λ h => match step.mp(h) {
+                        Inl(eq) => ⟨head, Inl(Refl()), eq⟩,
+                        Inr(more) => {
+                            have ⟨s, mem, eq⟩ := ih.mp(more);
+                            ⟨s, Inr(mem), eq⟩
+                        },
+                    },
+                    λ h => {
+                        have ⟨s, mem, eq⟩ := h;
+                        match mem {
+                            Inl(first) => step.mpr(Inl({ rw(-first); eq })),
+                            Inr(later) => step.mpr(Inr(ih.mpr(⟨s, later, eq⟩))),
+                        }
+                    },
+                ⟩
+            },
+        }
+    }
+}

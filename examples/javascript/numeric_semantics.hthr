@@ -1,0 +1,79 @@
+// Combine the three successful productions. Infinity is exact,
+// nondecimal integer literals round once, and decimal literals use
+// the closed grid enclosure followed by nearest-even rounding.
+import self::decimal_semantics;
+
+namespace NumericText {
+    fn PrefixResult(p: Prefix, r: JSNumber) → Sort {
+        match p.infinite {
+            true => r = Inf(p.negative, ()),
+            false => match Nat::eq_bool(p.radix, 10) {
+                true => DecimalGrid::Result(p, r),
+                false => Rounded(p.negative, Rat::of_nat(magnitude(p.radix, p.digits)), r),
+            },
+        }
+    }
+
+    priv theorem unscaled(n: ℕ): scaled(2, two_positive, n, OfNat(0)) = Rat::of_nat(n) {
+        have h: n * 2 ^ Int::pos_part(OfNat(0)) = n := unit_product(n);
+        rw(scaled, h);
+        Refl()
+    }
+
+    theorem whole_number(neg: Bool, n: ℕ):
+        Rounded(neg, Rat::of_nat(n), apply_sign(neg, round_hex(binary64, NearestEven, n, OfNat(0))))
+    {
+        have round := Round::literal_correct(binary64, NearestEven, 2, two_positive, 65536, n, OfNat(0));
+        rw(unscaled(n)) in round;
+        signed_result(neg, Rat::of_nat(n), _, round, scaled_sign(2, two_positive, 65536, n, OfNat(0)))
+    }
+
+    priv theorem infinite(neg: Bool): apply_sign(neg, Inf(false, ())) = Inf(neg, ()) {
+        match neg {
+            _ => Refl(),
+        }
+    }
+
+    theorem prefix_sound(
+        s: JSString, p: Prefix,
+        ok: pick(s, for_number) = Some(p),
+        policy: Policy,
+    ): PrefixResult(p, string_numeric_value(policy, p)) {
+        rw(PrefixResult, string_numeric_value, unsigned_value);
+        match p.infinite {
+            true => infinite(p.negative),
+            false => match e: Nat::eq_bool(p.radix, 10) {
+                true => DecimalGrid::sound(s, p, ok, same_sound(e), policy),
+                false => whole_number(p.negative, magnitude(p.radix, p.digits)),
+            },
+        }
+    }
+
+    theorem prefix_complete(
+        s: JSString, p: Prefix,
+        ok: pick(s, for_number) = Some(p),
+        r: JSNumber,
+        h: PrefixResult(p, r),
+    ): ∃ d: Direction, string_numeric_value(λ _ => d, p) = r {
+        rw(PrefixResult) in h;
+        match large: p.infinite {
+            true => {
+                have eq: r = Inf(p.negative, ()) := h;
+                ⟨Truncate, { rw(string_numeric_value, unsigned_value, large); infinite(p.negative).trans(eq.symm) }⟩
+            },
+            false => match e: Nat::eq_bool(p.radix, 10) {
+                true => {
+                    have ⟨d, read⟩ := DecimalGrid::complete(s, p, ok, same_sound(e), r, h);
+                    ⟨d, { rw(string_numeric_value, unsigned_value, large, e); read }⟩
+                },
+                false => {
+                    have a := whole_number(p.negative, magnitude(p.radix, p.digits));
+                    ⟨Truncate, {
+                        rw(string_numeric_value, unsigned_value, large, e);
+                        determined(p.negative, _, _, r, a, h)
+                    }⟩
+                },
+            },
+        }
+    }
+}

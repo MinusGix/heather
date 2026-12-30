@@ -1,0 +1,58 @@
+// A normalized decimal with a nonzero significand is a canonical
+// representative of its mathematical value. Different exponents of
+// zero are harmless because the policy is never consulted at zero.
+import self::decimal_scales;
+
+namespace NumericText {
+    struct Canonical(c: Coefficient) {
+        valid: digits_in(10, c.digits) = true,
+        trimmed: drop_leading(c.digits) = c.digits,
+        first: low_nonzero(c.digits),
+    }
+
+    theorem canonical(ds: List<ℕ>, e: ℤ, digits: digits_in(10, ds) = true): Canonical(normalize(ds, e)) {
+        Canonical::mk(trailing_digits(_, leading_digits(ds, digits)),
+            trim_fixed(drop_leading(ds), leading_fixed(ds)).left, first_digit(drop_leading(ds)))
+    }
+
+    priv theorem clean(c: Coefficient, ok: Canonical(c)): 10 ∣ decimal(c).mant → decimal(c).mant = 0 {
+        λ h => {
+            have empty := no_multiple(c.digits, ok.valid, ok.first, h);
+            have zero: magnitude(10, c.digits) = 0 := { rw(empty); Refl() };
+            zero
+        }
+    }
+
+    priv theorem extensional(c, d: Coefficient, a: c.digits = d.digits, b: c.exponent = d.exponent): c = d {
+        match (c, d) {
+            (Coefficient::mk(_, _), Coefficient::mk(_, _)) => by ground(a, b),
+        }
+    }
+
+    theorem canonical_unique(
+        c, d: Coefficient,
+        a: Canonical(c), b: Canonical(d),
+        same: decimal_rat(decimal(c)) ≈ decimal_rat(decimal(d)),
+    ): c = d ∨ (c.digits = [] ∧ d.digits = []) {
+        have cross := DecimalGrid::cross(decimal(c).mant, decimal(d).mant, c.exponent, d.exponent, same);
+        have pair := DecimalGrid::coefficients(_, _, _, _, cross, clean(c, a), clean(d, b));
+        have digits := same_digits(c.digits, d.digits, a.valid, b.valid, pair.left);
+        have eq := a.trimmed.symm.trans(digits).trans(b.trimmed);
+        match pair.right {
+            Inl(zero) => {
+                have empty := a.trimmed.symm.trans(trim_zero(c.digits, zero));
+                Inr(⟨empty, eq.symm.trans(empty)⟩)
+            },
+            Inr(scale) => Inl(extensional(c, d, eq, DecimalGrid::scale_unique(c.exponent, d.exponent, scale))),
+        }
+    }
+
+    theorem canonical_iff(c, d: Coefficient, a: Canonical(c), b: Canonical(d)):
+        decimal_rat(decimal(c)) ≈ decimal_rat(decimal(d)) ↔ c = d ∨ (c.digits = [] ∧ d.digits = [])
+    {
+        ⟨canonical_unique(c, d, a, b), λ h => match h {
+            Inl(eq) => { rw(eq); Rat::field.refl(_) },
+            Inr(empty) => { rw(decimal, empty.left, empty.right); Refl() },
+        }⟩
+    }
+}

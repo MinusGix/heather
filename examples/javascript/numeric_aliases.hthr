@@ -1,0 +1,92 @@
+// Equivalent decimal spellings cannot be distinguished by a
+// RoundMVResult policy. Opposite signs always remain observable,
+// even on inputs that round to zero or infinity.
+import self::normalized_value;
+import self::numeric_parsing;
+
+namespace NumericText {
+    theorem aliases(
+        c, d: Coefficient,
+        a: Canonical(c), b: Canonical(d),
+        h: decimal_rat(decimal(c)) ≈ decimal_rat(decimal(d)),
+        policy: Policy,
+    ): round_mv_result(policy, c) = round_mv_result(policy, d) {
+        match canonical_unique(c, d, a, b, h) {
+            Inl(eq) => { rw(eq); Refl() },
+            Inr(empty) => { rw(round_mv_result, decimal, empty.left, empty.right); Refl() },
+        }
+    }
+
+    theorem sign_unique(r: JSNumber, a, b: Bool, left: SignIs(binary64, r, a), right: SignIs(binary64, r, b)): a = b {
+        match r {
+            FFin(f) => {
+                have x: f.sign = a := left;
+                have y: f.sign = b := right;
+                x.symm.trans(y)
+            },
+            Inf(s, _) => {
+                have x: s = a := left;
+                have y: s = b := right;
+                x.symm.trans(y)
+            },
+            NaN(_) => false_elim(left),
+        }
+    }
+
+    struct DecimalInput(text: JSString, p: Prefix) {
+        parsed: pick(text, for_number) = Some(p),
+        radix: p.radix = 10,
+        finite: p.infinite = false,
+    }
+
+    theorem valid_parts(text: JSString, p: Prefix, ok: DecimalInput(text, p)): Canonical(DecimalGrid::parts(p)) {
+        have ds := correct_digits(text, for_number, p, ok.parsed).right;
+        rw(ok.radix) in ds;
+        canonical(p.digits, scale(p), ds)
+    }
+
+    theorem scanned(
+        text: JSString, p: Prefix,
+        ok: pick(text, for_number) = Some(p),
+        policy: Policy,
+    ): text.to_number(policy) = string_numeric_value(policy, p) {
+        rw(JSString::to_number, ok);
+        Refl()
+    }
+
+    theorem decimal_value(
+        text: JSString, p: Prefix,
+        ok: DecimalInput(text, p),
+        policy: Policy,
+    ): text.to_number(policy) = DecimalGrid::read(p, policy) {
+        have dec: Nat::eq_bool(p.radix, 10) = true := { rw(ok.radix); Refl() };
+        rw(scanned(text, p, ok.parsed, policy), string_numeric_value, unsigned_value, ok.finite, dec);
+        Refl()
+    }
+
+    theorem spellings(
+        s, t: JSString, p, q: Prefix,
+        a: DecimalInput(s, p),
+        b: DecimalInput(t, q),
+        same: DecimalGrid::exact_value(p) ≈ DecimalGrid::exact_value(q),
+        policy: Policy,
+    ): s.to_number(policy) = t.to_number(policy) ↔ p.negative = q.negative {
+        ⟨
+            λ equal => {
+                have left := value_sign(policy, p);
+                have right := value_sign(policy, q);
+                rw(scanned(s, p, a.parsed, policy), scanned(t, q, b.parsed, policy)) in equal;
+                rw(equal) in left;
+                sign_unique(_, _, _, left, right)
+            },
+            λ signs => {
+                have x := normalize_value(p.digits, scale(p));
+                have y := normalize_value(q.digits, scale(q));
+                have eq := Rat::field.trans(Rat::field.symm(x), Rat::field.trans(same, y));
+                have shared := aliases(_, _, valid_parts(s, p, a), valid_parts(t, q, b), eq, policy);
+                rw(decimal_value(s, p, a, policy), decimal_value(t, q, b, policy), DecimalGrid::read, shared, signs);
+                Refl()
+            },
+        ⟩
+    }
+}

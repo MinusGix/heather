@@ -1,0 +1,47 @@
+// Independent mathematical relation for the decimal arm of
+// StringNumericValue. The rule only mentions the input digits, the
+// decimal grid, the binary64 rounding relation and the sign.
+import self::decimal_positions;
+import self::signed_rounding;
+
+namespace DecimalGrid {
+    fn Result(p: NumericText::Prefix, r: JSNumber) → Sort {
+        ∃ k: ℕ, Admissible(exact_value(p), exponent(p), k)
+            ∧ NumericText::Rounded(p.negative, point(exponent(p), k), r)
+    }
+
+    fn read(p: NumericText::Prefix, policy: NumericText::Policy) → JSNumber {
+        NumericText::apply_sign(p.negative, NumericText::round_mv_result(policy, parts(p)))
+    }
+
+    theorem rounds(p: NumericText::Prefix, policy: NumericText::Policy):
+        NumericText::Rounded(p.negative, point(exponent(p), position(p, policy(parts(p)))), read(p, policy))
+    {
+        have ⟨d, eq, computed⟩ := computed(p, policy);
+        rw(read, computed);
+        NumericText::decimal_result(p.negative, _, d, eq)
+    }
+
+    theorem sound(
+        s: JSString, p: NumericText::Prefix,
+        parsed: NumericText::pick(s, NumericText::for_number) = Some(p),
+        base: p.radix = 10,
+        policy: NumericText::Policy,
+    ): Result(p, read(p, policy)) {
+        let d := policy(parts(p));
+        ⟨position(p, d), allowed(s, p, parsed, base, _).mpr(⟨d, Refl()⟩), rounds(p, policy)⟩
+    }
+
+    theorem complete(
+        s: JSString, p: NumericText::Prefix,
+        parsed: NumericText::pick(s, NumericText::for_number) = Some(p),
+        base: p.radix = 10,
+        r: JSNumber,
+        h: Result(p, r),
+    ): ∃ d: NumericText::Direction, read(p, λ _ => d) = r {
+        have ⟨k, ok, at_k⟩ := h;
+        have ⟨d, eq⟩ := allowed(s, p, parsed, base, k).mp(ok);
+        rw(eq) in at_k;
+        ⟨d, NumericText::determined(p.negative, _, _, r, rounds(p, λ _ => d), at_k)⟩
+    }
+}

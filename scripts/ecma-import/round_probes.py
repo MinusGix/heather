@@ -74,13 +74,13 @@ def decode(words):
 
 def fields(bits):
     if bits == NAN:
-        return "NotANumber"
+        return "JSNumber::Fields::NotANumber"
     sign = bit(bool(bits & SIGN))
     biased, fraction = divmod(bits & (SIGN - 1), 1 << 52)
     if biased == 2047:
-        return f"Infinity({sign})"
+        return f"JSNumber::Fields::Infinity({sign})"
     mant = fraction + (1 << 52 if biased else 0)
-    return f"Digits({sign}, {mant}, {max(0, biased - 1)})"
+    return f"JSNumber::Fields::Digits({sign}, {mant}, {max(0, biased - 1)})"
 
 
 def boundaries():
@@ -96,7 +96,14 @@ def boundaries():
     # 1 + 2^-53 and 1 + 3 * 2^-53. The two ties favour opposite directions.
     for k in (1, 3):
         for offset in (-1, 0, 1):
-            yield f"1.{k * 5**53 + offset:053}"
+            digits = f"1{k * 5**53 + offset:053}"
+            yield "1." + digits[1:]
+            # Four other spellings of each magnitude must use the
+            # same choice, even across opposite signs.
+            yield f"{digits}e-53"
+            yield f"0{digits}00e-55"
+            yield f"0.{digits}0E+1"
+            yield f"{digits[:17]}.{digits[17:]}e-16"
     for n in range(-4, 6):
         yield str((1 << 53) + n)
         yield str((1 << 64) + n)
@@ -112,8 +119,34 @@ def suite():
     return spaces, list(dict.fromkeys(inputs + extra))
 
 
-def proof_file(inputs, spaces, observed, policies=()):
-    lines = ["import round_observations;", "", "namespace NumericProbe {"]
+def coefficient(text, spaces):
+    """Key for proposing a witness. Heather checks the actual parses."""
+    m = DECIMAL.fullmatch(text.strip("".join(map(chr, spaces))))
+    if m is None:
+        raise ValueError(f"two distinct answers for a non-decimal: {text!r}")
+    _, number, sign, power = m.groups()
+    whole, _, fraction = number.partition(".")
+    raw = (whole + fraction).lstrip("0")
+    digits = raw.rstrip("0")
+    exponent = int((sign or "") + (power or "0")) - len(fraction) + len(raw) - len(digits)
+    return digits, exponent
+
+
+def conflict(inputs, spaces, choices, answers):
+    """Return one pair of incompatible observations, indexed from zero."""
+    first = {}
+    for i, (case, (a, b), actual) in enumerate(zip(inputs, choices, answers, strict=True)):
+        if actual not in (a, b):
+            return i, i
+        if a != b:
+            j, increment = first.setdefault(coefficient(case.text, spaces), (i, actual == b))
+            if increment != (actual == b):
+                return j, i
+    return None
+
+
+def proof_file(inputs, spaces, observed, policies=(), conflicts=()):
+    lines = ["import policy_conflicts;", "", "namespace NumericProbe {"]
     ambiguous = []
     for i, (case, results) in enumerate(zip(inputs, observed, strict=True), 1):
         a, b = endpoints(case.text, spaces)
@@ -126,35 +159,44 @@ def proof_file(inputs, spaces, observed, policies=()):
         else:
             ambiguous.append((i, b))
         for j, answer in enumerate(sorted(set(results)), 1):
-            subject = f"possible(text_{i}, {fields(answer)})"
+            subject = f"Permits(text_{i}, {fields(answer)})"
             if answer in (a, b):
                 side = "Inl" if answer == a else "Inr"
                 lines.extend([f"    theorem match_{i}_{j}: {subject} {{",
-                              f"        apply possible_iff(text_{i}, {fields(answer)}).mpr;",
+                              f"        apply exact_fields(text_{i}, {fields(answer)}).mpr;",
                               f"        rw(pair_{i});", f"        {side}(Refl())", "    }"])
             else:
                 lines.extend([f"    theorem mismatch_{i}_{j}: ¬({subject}) {{",
                               "        λ witness => {",
-                              f"            have bad := possible_iff(text_{i}, {fields(answer)}).mp(witness);",
+                              f"            have bad := exact_fields(text_{i}, {fields(answer)}).mp(witness);",
                               f"            rw(pair_{i}) in bad;",
                               f"            have lo: ({fields(a)}: JSNumber::Fields) ≠ {fields(answer)} := by decide;",
                               f"            have hi: ({fields(b)}: JSNumber::Fields) ≠ {fields(answer)} := by decide;",
                               "            match bad { Inl(eq) => lo(eq), Inr(eq) => hi(eq) }",
                               "        }", "    }"])
     for j, answers in enumerate(policies, 1):
-        names = ", ".join(f"text_{i}" for i, b in ambiguous if answers[i - 1] == b)
+        examples = {}
+        for i, b in ambiguous:
+            if answers[i - 1] == b:
+                examples.setdefault(coefficient(inputs[i - 1].text, spaces), f"text_{i}")
+        names = ", ".join(examples.values())
         lines.extend([f"    fn policy_{j}(c: NumericText::Coefficient) → NumericText::Direction {{",
                       f"        listed(c, [{names}])", "    }"])
         for i, _ in ambiguous:
             lines.extend([f"    theorem joint_{j}_{i}: JSNumber::fields(text_{i}.to_number(policy_{j})) =",
                           f"        {fields(answers[i - 1])} {{ Refl() }}"])
+    for j, (i, a, k, b) in enumerate(conflicts, 1):
+        left = f"Sample::mk(text_{i + 1}, {fields(a)})"
+        right = f"Sample::mk(text_{k + 1}, {fields(b)})"
+        lines.extend([f"    theorem conflict_{j}: ¬Compatible({left}, {right}) {{",
+                      f"        incompatible({left}, {right}, Refl())", "    }"])
     return "\n".join(lines + ["}", ""])
 
 
-def prove(inputs, spaces, observed, policies):
+def prove(inputs, spaces, observed, policies, conflicts):
     OUT.mkdir(parents=True, exist_ok=True)
     path, wire = OUT / "round.hthr", OUT / "round.k1"
-    path.write_text(proof_file(inputs, spaces, observed, policies), encoding="utf-8")
+    path.write_text(proof_file(inputs, spaces, observed, policies, conflicts), encoding="utf-8")
     run = check(path, wire)
     if run.returncode:
         raise ValueError(run.stdout[:1300])
@@ -169,9 +211,16 @@ def compare(inputs, spaces, results):
         raise ValueError("expected distinct inputs and at least one engine")
     observed = list(zip(*results.values(), strict=True))
     choices = [endpoints(case.text, spaces) for case in inputs]
-    policies = list(dict.fromkeys(tuple(answers) for answers in results.values()
-                    if all(v in pair for v, pair in zip(answers, choices, strict=True))))
-    prove(inputs, spaces, observed, policies)
+    problems = {engine: conflict(inputs, spaces, choices, answers) for engine, answers in results.items()}
+    policies = list(dict.fromkeys(tuple(results[e]) for e, problem in problems.items() if problem is None))
+    conflicts = []
+    for engine, problem in problems.items():
+        if problem is None:
+            continue
+        i, k = problem
+        if i != k:
+            conflicts.append((i, results[engine][i], k, results[engine][k]))
+    prove(inputs, spaces, observed, policies, dict.fromkeys(conflicts))
     both = sum(a != b for a, b in choices)
     print(f"Arena checked {len(inputs)} pairs ({both} with two different answers).")
     misses = 0
@@ -183,6 +232,12 @@ def compare(inputs, spaces, results):
                 print(f"  FAIL {case}: {actual:016x} outside {{{a:016x}, {b:016x}}}")
             elif a != b:
                 counts["truncate" if actual == a else "increment"] += 1
+        if problems[engine] is not None and not counts["miss"]:
+            i, k = problems[engine]
+            print(f"{engine}: all {len(inputs)} answers individually allowed, but no shared policy.")
+            print(f"  FAIL {inputs[i]}: {answers[i]:016x} conflicts with {inputs[k]}: {answers[k]:016x}")
+            misses += 1
+            continue
         policy = "" if counts["miss"] else f" with policy_{policies.index(tuple(answers)) + 1}"
         print(f"{engine}: {len(inputs) - counts['miss']}/{len(inputs)} observations agree{policy} "
               f"({counts['truncate']} truncate, {counts['increment']} increment)")
