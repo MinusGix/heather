@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Observe the caller's enum conversion with a real libuv getter on x86-64.
+
+Use trusted source and build directories. Never mix different enum widths.
+The mixed-toolchain calls exercise a binary interface, not a claim of
+type compatibility across C implementations.
+"""
+
+import argparse
+import csv
+import json
+from pathlib import Path
+import subprocess
+
+from k1 import HERE
+from libuv import Build
+from read import sha256
+
+
+CLIENT = HERE / "enums"
+GETTERS = "uv-data-getter-setters.c"
+
+
+def getter(source, build):
+    path = build.report / "inventory.json"
+    unit, = [u for u in json.loads(path.read_bytes()) if u["source"] == str(source)]
+    member = Path(unit["object"])
+    if (sha256(source.read_bytes()) != unit["source_sha256"] or sha256(member.read_bytes()) != unit["object_sha256"]
+            or unit["preprocess"][0] != build.cc or unit["profile"] != ("mingw" if build.runner else "linux")):
+        raise ValueError(f"stale libuv build or wrong compiler in {path}")
+    return member
+
+
+def test(opt, short):
+    directory = opt.out.resolve() / ("short" if short else "default")
+    directory.mkdir()
+    invocations = []
+
+    def run(*args, capture=False):
+        cmd = list(map(str, args))
+        invocations.append(cmd)
+        (directory / "commands.json").write_text(json.dumps(invocations, indent=2) + "\n")
+        return subprocess.run(cmd, cwd=directory, text=True, stdout=subprocess.PIPE if capture else None,
+                              check=True).stdout
+
+    gcc, clang = Build(opt, False), Build(opt, True)
+    source = gcc.source / "src" / GETTERS
+    mode = ["-std=gnu11", "-O3", "-fno-strict-aliasing"] + (["-fshort-enums"] if short else [])
+    include = ["-I", gcc.source / "include"]
+    callers, getters = {}, {}
+    for build in (gcc, clang):
+        opts = [build.cc, *build.flags, *mode]
+        expanded = directory / (build.name + ".i")
+        obj = directory / (build.name + "-caller" + build.object)
+        run(*opts, *include, "-E", CLIENT / "compare.c", "-o", expanded)
+        run(*opts, "-x", "cpp-output", "-c", expanded, "-o", obj)
+        callers[build.name] = obj
+        if opt.build and not short:
+            build.report = opt.build.resolve() / build.name / "audit"
+            getters[build.name] = getter(source, build)
+        else:
+            member = directory / (build.name + "-getters" + build.object)
+            run(*opts, *include, "-c", source, "-o", member)
+            getters[build.name] = member
+    if opt.compcert and not short:
+        cc = opt.compcert.resolve()
+        opts = [cc / "ccomp", "-std=c18", "-O2", "-D_FILE_OFFSET_BITS=64", "-D_GNU_SOURCE",
+                "-D_LARGEFILE_SOURCE", "-D_POSIX_C_SOURCE=200112",
+                "-I" + str(cc / "runtime/include"), "-I" + str(gcc.source / "include")]
+        run(*opts, "-E", CLIENT / "compare.c", "-o", "ccomp.i")
+        run(*opts, "-c", "ccomp.i", "-o", "ccomp-caller.o")
+        run(*opts, "-c", source, "-o", "ccomp-getters.o")
+        callers["ccomp"] = directory / "ccomp-caller.o"
+        getters["ccomp"] = directory / "ccomp-getters.o"
+
+    # The driver always uses GCC. Only the two selected objects vary.
+    driver = directory / ("driver" + gcc.object)
+    run(gcc.cc, *gcc.flags, *mode, *include, "-Wall", "-Wextra", "-Werror", "-c", CLIENT / "caller.c", "-o", driver)
+    inventory = {}
+    for path in [*callers.values(), *getters.values()]:
+        inventory[str(path)] = sha256(path.read_bytes())
+    for caller, obj in callers.items():
+        for tag, member in getters.items():
+            exe = directory / (caller + "-" + tag + gcc.suffix)
+            run(gcc.cc, *gcc.flags, *mode, driver, obj, member, "-o", exe)
+            result = run(*gcc.runner, exe, capture=True)
+            v, implicit, explicit, width, offset, n, signed, unsigned, diff = map(int, result.split())
+            if v != 13 or explicit != 1 or width != (1 if short else 4) or offset != 16:
+                raise ValueError(f"unexpected test ABI or timer in {exe}: {result}")
+            if (signed == n) == (unsigned == n) or implicit != int(signed == n) or diff != n - signed:
+                raise ValueError(f"could not identify one comparison rule for {exe}: {result}")
+            profile = "signed" if signed == n else "unsigned"
+            inventory[str(exe)] = sha256(exe.read_bytes())
+            print(directory.name, caller, tag, profile, n, "comparisons,", diff, "differ from the cast", flush=True)
+            yield [directory.name, caller, tag, width, offset, v, implicit, explicit, profile, n, diff]
+    (directory / "hashes.json").write_text(json.dumps(inventory, indent=2) + "\n")
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("libuv", type=Path)
+    cli.add_argument("--out", type=Path, required=True, help="new directory")
+    cli.add_argument("--build", type=Path, help="reuse default getter objects from a completed libuv.py build")
+    cli.add_argument("--windows", action="store_true")
+    cli.add_argument("--sysroot", type=Path, help="x86_64-w64-mingw32 root for Windows Clang")
+    cli.add_argument("--compcert", type=Path, help="include a Linux CompCert build containing ccomp")
+    opt = cli.parse_args()
+    if opt.windows and (opt.compcert or not opt.sysroot):
+        cli.error("the Windows run requires --sysroot and has no CompCert build")
+    try:
+        opt.out.mkdir(parents=True)
+        with (opt.out / "comparisons.csv").open("w", newline="") as fp:
+            table = csv.writer(fp, lineterminator="\n")
+            table.writerow(["mode", "caller", "getter", "bytes", "offset", "timer", "above_minus_one",
+                            "cast_above_minus_one", "profile", "cases", "different"])
+            for short in (False, True):
+                table.writerows(test(opt, short))
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        cli.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()
