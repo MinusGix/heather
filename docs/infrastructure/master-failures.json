@@ -1,1 +1,14 @@
-[]
+[
+  {
+    "commit": "8f47c229e31014e7cb79ef444e9b673fa21b0dc3",
+    "date": "2026-12-30T01:05:25Z",
+    "failed": 1,
+    "summary": "scripts/test -p heather-elab-v2-arena --test audit_wave1. 5 passed. prop_inductive_and_prop_struct_scope_controls exposes a private proposition in a public statement."
+  },
+  {
+    "commit": "8f47c229e31014e7cb79ef444e9b673fa21b0dc3",
+    "date": "2026-12-30T03:31:18Z",
+    "failed": 2,
+    "summary": "scripts/test -p heather-k1-cli --test native_read. 7 passed. a_block_is_used_up_by_a_change reports K1 rejected declaration. long_functions_are_read names f::native#proof/right at the depth limit."
+  }
+]
