@@ -180,6 +180,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [Shared allocation](../docs/library/javascript-buffers.md#what-happens-when-the-length-block-cannot-be-allocated) reproduces the same ill-typed call in all three editions. With unmerged #4023, `SharedAllocation::growable_success` accounts for the two fresh blocks and all `m + 9` writes. `interrupted` characterizes the partial heap passed to the error allocator. Run `scripts/ecma-import/shared_allocation.py` and check `examples/javascript/allocation_laws.hthr`.
 
+[Counting the new pairs](../docs/library/javascript-buffers.md#how-many-pairs-are-races-during-allocation) combines the two comparisons. With no reads-from edge between plain writes, `SharedAllocation::exactly_eight` classifies all pairs in the generated suffix under a strict order extending the agent's. The release test admits eight pairs for a growable allocation, #4021 admits none, and fixed allocation gives none under either test.
+
 ## Remaining
 The caller supplies decimal formatting outside the index specialization, function bodies, the private environment chain, non-object environments, and allocation outside the ordinary creation path. There is no JavaScript source parser. Iteration can diverge through repeated calls. Divergence inside any one call is still out of scope. Account for any prose left unresolved by a source parser.
 

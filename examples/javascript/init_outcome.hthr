@@ -1,0 +1,113 @@
+// The interval [m,m+8) selects exactly the initialization writes
+// on the length block. The last position is the eight-byte store.
+import self::init_positions;
+
+namespace InitRaces {
+    fn partner(m, i, j: ℕ) → Bool { Nat::le_bool(m, i) && j == m + 8 }
+
+    theorem earlier(
+        { m: ℕ }, s: Segment(m), i, j: ℕ,
+        lo: i < m,
+        lt: i < j,
+        hi: j < m + 9,
+    ): Test(data_at(s, i), access(s, j), false) {
+        if small: j < m {
+            rw(data_pos(s, j, small));
+            separate(primary(s), s.a.id, s.prefix.len(), s.data, i, j, lt, small)
+        } else {
+            have diff: s.first ≠ Succ(s.first) := by omega;
+            if middle: j < m + 8 {
+                rw(zero_pos(s, j, by omega, middle));
+                different(data_at(s, i), zero_at(s, j - m), diff)
+            } else {
+                have end: j = m + 8 := by omega;
+                rw(end, final_pos);
+                different(data_at(s, i), last(s), diff)
+            }
+        }
+    }
+
+    theorem compare(
+        { m: ℕ }, s: Segment(m), i, j: ℕ,
+        lt: i < j,
+        hi: j < m + 9,
+    ): Test(access(s, i), access(s, j), partner(m, i, j)) {
+        if first: i < m {
+            rw(data_pos(s, i, first), partner, leb_false(first));
+            earlier(s, i, j, first, lt, hi)
+        } else {
+            have lo: m <= i := by omega;
+            rw(zero_pos(s, i, lo, by omega), partner, leb_true(lo));
+            if second: j < m + 8 {
+                have ne: j ≠ m + 8 := by omega;
+                have no := Reflects::eq_false(Nat::eq_bool(j, m + 8), same_reflects(j, m + 8), ne);
+                rw(zero_pos(s, j, by omega, second), no);
+                separate(secondary(s), s.a.id, s.prefix.len() + m, s.length, i - m, j - m, by omega, by omega)
+            } else {
+                have end: j = m + 8 := by omega;
+                rw(end, final_pos, same_self);
+                on_length(s, i - m, by omega)
+            }
+        }
+    }
+
+    // An explicit enumeration, counting each pair once in list order.
+    fn point(m, k: ℕ) → ℕ × ℕ { (m + k, m + 8) }
+
+    theorem all_eight(m, k: ℕ, ok: k < 8):
+        point(m, k).fst < point(m, k).snd
+            ∧ point(m, k).snd < m + 9
+            ∧ partner(m, point(m, k).fst, point(m, k).snd) = true
+    {
+        have le: m <= m + k := by omega;
+        have yes: partner(m, m + k, m + 8) = true := { rw(partner, leb_true(le), same_self); Refl() };
+        ⟨(by omega: m + k < m + 8), (by omega: m + 8 < m + 9), yes⟩
+    }
+
+    theorem unique(m, i, j: ℕ, lt: i < j, hi: j < m + 9, yes: partner(m, i, j) = true):
+        i - m < 8 ∧ point(m, i - m) = (i, j) ∧ ∀ k: ℕ, point(m, k) = (i, j) → k = i - m
+    {
+        have parts := Bool::and_true_iff.mp(yes);
+        have lo := le_of_leb(parts.left);
+        have end := same_sound(parts.right);
+        have back: m + (i - m) = i := by omega;
+        ⟨by omega, { rw(point, back, -end); Refl() }, λ k eq => {
+            have start: m + k = i := cong_fn(λ (p: ℕ × ℕ) => p.fst, eq);
+            by omega
+        }⟩
+    }
+
+    // The premises have an explicit witness. Compare both predicates
+    // with the strict order by list position and an empty reads-from
+    // relation. No global validity claim is needed.
+    fn example({ m: ℕ }, s: Segment(m), i, j: ℕ) → RaceCheck::Facts {
+        RaceCheck::pair(RaceCheck::one_agent, access(s, i), access(s, j))
+    }
+
+    theorem evaluate({ m: ℕ }, s: Segment(m), i, j: ℕ, lt: i < j, hi: j < m + 9):
+        RaceCheck::data_race(example(s, i, j)) = partner(m, i, j)
+            ∧ RaceCheck::unordered_data_race(example(s, i, j)) = false
+    {
+        have order := RaceCheck::example_order(access(s, i), access(s, j));
+        have result := compare(s, i, j, lt, hi)(RaceCheck::one_agent, order, Refl(), Refl());
+        ⟨result.right.left, result.right.right.right⟩
+    }
+
+    theorem witness({ m: ℕ }, s: Segment(m), k: ℕ, bound: k < 8):
+        RaceCheck::data_race(example(s, m + k, m + 8)) = true
+            ∧ RaceCheck::unordered_data_race(example(s, m + k, m + 8)) = false
+    {
+        have ⟨lt, hi, hit⟩ := all_eight(m, k, bound);
+        have result := evaluate(s, m + k, m + 8, lt, hi);
+        ⟨result.left.trans(hit), result.right⟩
+    }
+
+    theorem only(
+        { m: ℕ }, s: Segment(m), i, j: ℕ,
+        lt: i < j,
+        hi: j < m + 9,
+        hit: RaceCheck::data_race(example(s, i, j)) = true,
+    ): i - m < 8 ∧ point(m, i - m) = (i, j) ∧ ∀ k: ℕ, point(m, k) = (i, j) → k = i - m {
+        unique(m, i, j, lt, hi, evaluate(s, i, j, lt, hi).left.symm.trans(hit))
+    }
+}

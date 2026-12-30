@@ -1,0 +1,71 @@
+// The two events in every comparison below are plain writes.
+// Neither event has a read side to supply a reads-from edge.
+import self::race_writes;
+import self::allocation_laws;
+
+namespace InitRaces {
+    fn Test(a, b: SharedAccess, yes: Bool) → Sort {
+        ∀ r: RaceCheck::Relations, RaceCheck::Respects(r, a, b)
+            → r.reads_from(RaceCheck::key(a), RaceCheck::key(b)) = false
+            → r.reads_from(RaceCheck::key(b), RaceCheck::key(a)) = false
+            → RaceCheck::race(RaceCheck::pair(r, a, b)) = yes
+                ∧ RaceCheck::data_race(RaceCheck::pair(r, a, b)) = yes
+                ∧ RaceCheck::unordered_race(RaceCheck::pair(r, a, b)) = false
+                ∧ RaceCheck::unordered_data_race(RaceCheck::pair(r, a, b)) = false
+    }
+
+    theorem apart(a, b: SharedAccess, disjoint: RaceCheck::disjoint(a, b) = true): Test(a, b, false) {
+        λ r _ ab ba => {
+            let f := RaceCheck::pair(r, a, b);
+            have clear: RaceCheck::conflict(f) = false := {
+                rw(RaceCheck::conflict, RaceCheck::writes, RaceCheck::seen,
+                    RaceCheck::pair, RaceCheck::facts, ab, ba, disjoint);
+                by ground
+            };
+            have old: RaceCheck::race(f) = false := { rw(RaceCheck::published_result, clear); Refl() };
+            have new: RaceCheck::unordered_race(f) = false := { rw(RaceCheck::unordered_result, clear); Refl() };
+            ⟨old, { rw(RaceCheck::data_result, old); Refl() }, new,
+                { rw(RaceCheck::unordered_data_result, new); Refl() }⟩
+        }
+    }
+
+    theorem different(a, b: SharedAccess, h: a.block.id ≠ b.block.id): Test(a, b, false) {
+        have no := Reflects::eq_false(Nat::eq_bool(a.block.id, b.block.id), same_reflects(a.block.id, b.block.id), h);
+        apply apart;
+        rw(RaceCheck::disjoint, no);
+        Refl()
+    }
+
+    theorem bytes(a, b: SharedAccess, x: a.size = 1, y: b.size = 1, ne: a.index ≠ b.index): Test(a, b, false) {
+        have miss: RaceCheck::intersects(a, b) = false := {
+            have contra: RaceCheck::intersects(a, b) = true → Empty := λ hit => {
+                have ⟨i, ha, hb⟩ := RaceCheck::common(a, b).mp(hit);
+                have ⟨lo, hi⟩ := ha;
+                have ⟨lo2, hi2⟩ := hb;
+                ne(by omega)
+            };
+            by ground
+        };
+        have no := Reflects::eq_false(Nat::eq_bool(a.index, b.index), same_reflects(a.index, b.index), ne);
+        apply apart;
+        rw(RaceCheck::disjoint, RaceCheck::overlap, RaceCheck::equal, miss, no);
+        by ground
+    }
+
+    theorem conflict(
+        a, b: SharedAccess,
+        who: a.agent = b.agent,
+        lt: a.ordinal < b.ordinal,
+        id: a.block.id = b.block.id,
+        i: a.index < 8, x: a.size = 1, start: b.index = 0, y: b.size = 8,
+    ): Test(a, b, true) {
+        have neq: RaceCheck::equal(a, b) = false := { rw(RaceCheck::equal, x, y); by ground };
+        have first: RaceCheck::Here(a, a.index) := ⟨le_refl(_), by omega⟩;
+        have second: RaceCheck::Here(b, a.index) := ⟨by omega, by omega⟩;
+        have overlaps := RaceCheck::overlapping(a, b).mpr(⟨id, neq, a.index, first, second⟩);
+        λ r h _ _ => {
+            have ⟨result, data⟩ := RaceCheck::partial_range(r, a, b, h, who, lt, overlaps);
+            ⟨result.left, data, result.right.left, result.right.right.right⟩
+        }
+    }
+}

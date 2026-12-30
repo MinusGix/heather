@@ -353,3 +353,43 @@ To check complete sources, pass `--earlier`, `--source` and `--draft`
 with the respective `spec.html` paths. Add `--write` to regenerate
 the excerpts and the two generated files. Each supplied source is
 checked against its full hash first.
+
+## How many pairs are races during allocation?
+
+**Eight**, for a successful growable allocation using the #4023 write
+and the published predicates. **Zero**, for the same events and the
+#4021 guard. Fixed allocation gives zero under either reading.
+
+Count pairs of new writes once, in list order. As before, assume a
+strict happens-before order extending the agent's order. Use empty
+reads-from lists for plain writes. The specification constrains the
+list contents for reads and read-modify-writes. Our comparison makes
+the choice for ordinary writes explicit.
+
+Number the events from zero just after prototype lookup. For maximum
+capacity `m` the eight pairs have positions
+
+```text
+(m + k, m + 8)      0 ≤ k < 8
+```
+
+The first `m` events write distinct data bytes. The next eight write
+distinct length bytes. The two blocks have different identities.
+Only the last event touches any of those bytes again. It covers all
+eight length bytes. This remains true when the written length is zero
+and every payload byte is already zero.
+
+[`SharedAllocation::exactly_eight`](../../examples/javascript/init_allocation.hthr)
+connects the actual constructor result to the
+[event at each position](../../examples/javascript/init_trace.hthr).
+[`InitRaces::compare`](../../examples/javascript/init_outcome.hthr)
+classifies every pair under the order and reads-from assumptions.
+`witness` and `only` specialize to the strict order by position, and
+give both directions of the enumeration with a unique inverse. This
+is a classification of events in a candidate execution. It covers
+the newly appended writes. Hardware race detectors have a different
+contract.
+
+```sh
+target/release/heather check examples/javascript/init_allocation.hthr
+```

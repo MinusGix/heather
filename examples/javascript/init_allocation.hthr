@@ -1,0 +1,105 @@
+// Connect the classification to the proposal's event list. Prefix
+// events are outside the statement, even when they used the same agent.
+import self::init_trace;
+import self::init_outcome;
+
+namespace SharedAllocation {
+    fn segment<X>(p: Policy<X>, s: Heap<X>, n, m: ℕ) → InitRaces::Segment(m) {
+        let id := s.ambient.next_block;
+        InitRaces::Segment::mk(
+            p.agent, events(p.agent, s), id, n, p.walk(block(s, m)), p.walk(SharedBlock::mk(Succ(id), 8)),
+        )
+    }
+
+    theorem second_batch<X>(p: Policy<X>, s: Heap<X>, parent, n, m: ℕ):
+        zeroes(p, middle(p, s, parent, m), 8) = InitRaces::zero_batch(segment(p, s, n, m))
+    {
+        rw(zeroes, middle_count);
+        Refl()
+    }
+
+    theorem last_write<X>(p: Policy<X>, s: Heap<X>, parent, n, m: ℕ):
+        last(p, middle(p, s, parent, m), n) = InitRaces::end(segment(p, s, n, m))
+    {
+        let t := middle(p, s, parent, m);
+        let u := allocate(p, t, 8).snd;
+        have length: events(p.agent, u).len() = events(p.agent, s).len() + m + 8 := {
+            have step := data_writes(p, t, 8);
+            have count := cong_fn(λ (xs: List<MemoryEvent>) => xs.len(), step);
+            rw(len_append, per_byte(p, t, 8), middle_count(p, s, parent, m)) in count;
+            count
+        };
+        let at := λ (j: ℕ) => WriteSharedMemory(
+            SharedAccess::mk(p.agent.id, j, SeqCst, true, block(t, 8), 0, 8), payload(p.agent, n),
+        );
+        cong_fn(at, length)
+    }
+
+    theorem as_log<X>(p: Policy<X>, s: Heap<X>, parent, n, m: ℕ):
+        events(p.agent, complete(p, s, parent, n, m)) = InitRaces::log(segment(p, s, n, m))
+    {
+        rw(complete, later, middle_writes, second_batch(p, s, parent, n, m), last_write);
+        Refl()
+    }
+}
+
+namespace InitRaces {
+    fn Found({ m: ℕ }, s: Segment(m), xs: List<MemoryEvent>, i: ℕ) → Sort {
+        xs.get(s.prefix.len() + i) = Some(WriteSharedMemory(access(s, i), content(s, i)))
+    }
+
+    fn Exact({ m: ℕ }, s: Segment(m), xs: List<MemoryEvent>) → Sort {
+        xs.len() = s.prefix.len() + m + 9
+            ∧ (∀ i < m + 9, Found(s, xs, i))
+            ∧ ∀ i, j: ℕ, i < j → j < m + 9 → Test(access(s, i), access(s, j), partner(m, i, j))
+    }
+
+    theorem classified(
+        { m: ℕ }, s: Segment(m), xs: List<MemoryEvent>,
+        list: xs = log(s),
+        length: xs.len() = s.prefix.len() + m + 9,
+    ): Exact(s, xs) {
+        ⟨length, λ i hi => { rw(Found, list); position(s, i, hi) }, λ i j lt hi => compare(s, i, j, lt, hi)⟩
+    }
+}
+
+namespace SharedAllocation {
+    theorem exactly_eight<X>(
+        p: Policy<X>, ops: PropertyOps<Heap<X>>, realms: Realms<Heap<X>>, ctor, n, m: ℕ, s, t: Heap<X>, parent: ℕ,
+        le: n <= m,
+        got: realms.get_prototype_from_constructor(ops, ctor, shared_proto).run(s) = (Ok(parent), t),
+        ok: p.possible(fresh(t, parent, Some(m)), m) = true,
+        again: p.possible(middle(p, t, parent, m), 8) = true,
+    ):
+        proposed(p, ops, realms, ctor, n, Some(Some(m))).run(s) = (Ok(t.next), complete(p, t, parent, n, m))
+            ∧ InitRaces::Exact(segment(p, t, n, m), events(p.agent, complete(p, t, parent, n, m)))
+    {
+        have step := growable_success(p, ops, realms, ctor, n, m, s, t, parent, le, got, ok, again);
+        ⟨step.left, InitRaces::classified(segment(p, t, n, m), events(p.agent, complete(p, t, parent, n, m)),
+            as_log(p, t, parent, n, m), total(p, t, parent, n, m))⟩
+    }
+
+    // Fixed storage has just the first batch. Every pair in that
+    // shorter suffix is disjoint under either reading.
+    theorem fixed_pairs<X>(p: Policy<X>, s: Heap<X>, parent, n, i, j: ℕ, lt: i < j, hi: j < n):
+        InitRaces::Found(segment(p, s, n, n), events(p.agent, ordinary(p, s, parent, n)), i)
+            ∧ InitRaces::Found(segment(p, s, n, n), events(p.agent, ordinary(p, s, parent, n)), j)
+            ∧ InitRaces::Test(InitRaces::access(segment(p, s, n, n), i), InitRaces::access(segment(p, s, n, n), j), false)
+    {
+        let b := block(s, n);
+        let r := segment(p, s, n, n);
+        let start := events(p.agent, s).len();
+        have found: ∀ k < n, InitRaces::Found(r, events(p.agent, ordinary(p, s, parent, n)), k) := λ k bound => {
+            have ne: k ≠ n + 8 := by omega;
+            have no := Reflects::eq_false(Nat::eq_bool(k, n + 8), same_reflects(k, n + 8), ne);
+            rw(InitRaces::Found, InitRaces::data_pos(r, k, bound), InitRaces::content, no);
+            at_position(b, p.agent, s.ambient.execution, p.walk(b), k, bound)
+        };
+        have early: i < n := by omega;
+        have quiet: InitRaces::Test(InitRaces::access(r, i), InitRaces::access(r, j), false) := {
+            rw(InitRaces::data_pos(r, i, early), InitRaces::data_pos(r, j, hi));
+            InitRaces::separate(b, p.agent.id, start, p.walk(b), i, j, lt, hi)
+        };
+        ⟨found(i, early), found(j, hi), quiet⟩
+    }
+}

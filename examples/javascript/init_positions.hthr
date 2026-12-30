@@ -1,0 +1,77 @@
+// Number positions from the first data-block event, independent of
+// the pre-existing prefix. The two walks are arbitrary permutations.
+import self::init_races;
+
+namespace InitRaces {
+    struct Segment(m: ℕ) {
+        a: BufferAgent,
+        prefix: List<MemoryEvent>,
+        first: ℕ,
+        n: ℕ,
+        data: SharedAllocation::Walk(m),
+        length: SharedAllocation::Walk(8),
+    }
+
+    fn cell(b: SharedBlock, who, start: ℕ, w: SharedAllocation::Walk(b.capacity), j: ℕ) → SharedAccess {
+        SharedAccess::mk(who, start + j, OrderInit, true, b, w.index(j), 1)
+    }
+
+    theorem separate(
+        b: SharedBlock, who, start: ℕ, w: SharedAllocation::Walk(b.capacity), i, j: ℕ,
+        lt: i < j,
+        hi: j < b.capacity,
+    ): Test(cell(b, who, start, w, i), cell(b, who, start, w, j), false) {
+        have back := w.valid(i, by omega).right;
+        have end := w.valid(j, hi).right;
+        have ne: w.index(i) ≠ w.index(j) := λ eq => {
+            have same := back.symm.trans(cong_fn(w.position, eq)).trans(end);
+            by omega
+        };
+        bytes(_, _, Refl(), Refl(), ne)
+    }
+
+    fn primary({ m: ℕ }, s: Segment(m)) → SharedBlock { SharedBlock::mk(s.first, m) }
+
+    fn secondary({ m: ℕ }, s: Segment(m)) → SharedBlock { SharedBlock::mk(Succ(s.first), 8) }
+
+    fn data_at({ m: ℕ }, s: Segment(m), j: ℕ) → SharedAccess {
+        cell(primary(s), s.a.id, s.prefix.len(), s.data, j)
+    }
+
+    fn zero_at({ m: ℕ }, s: Segment(m), j: ℕ) → SharedAccess {
+        cell(secondary(s), s.a.id, s.prefix.len() + m, s.length, j)
+    }
+
+    fn last({ m: ℕ }, s: Segment(m)) → SharedAccess {
+        SharedAccess::mk(s.a.id, s.prefix.len() + m + 8, SeqCst, true, secondary(s), 0, 8)
+    }
+
+    fn access({ m: ℕ }, s: Segment(m), i: ℕ) → SharedAccess {
+        if Nat::le_bool(m, i) {
+            if Nat::le_bool(m + 8, i) { last(s) } else { zero_at(s, i - m) }
+        } else {
+            data_at(s, i)
+        }
+    }
+
+    theorem data_pos({ m: ℕ }, s: Segment(m), i: ℕ, lt: i < m): access(s, i) = data_at(s, i) {
+        rw(access, leb_false(lt));
+        Refl()
+    }
+
+    theorem zero_pos({ m: ℕ }, s: Segment(m), i: ℕ, lo: m <= i, hi: i < m + 8): access(s, i) = zero_at(s, i - m) {
+        rw(access, leb_true(lo), leb_false(hi));
+        Refl()
+    }
+
+    theorem final_pos({ m: ℕ }, s: Segment(m)): access(s, m + 8) = last(s) {
+        have le: m <= m + 8 := by omega;
+        rw(access, leb_true(le), leb_refl);
+        Refl()
+    }
+
+    theorem on_length({ m: ℕ }, s: Segment(m), j: ℕ, hi: j < 8): Test(zero_at(s, j), last(s), true) {
+        have before: s.prefix.len() + m + j < s.prefix.len() + m + 8 := by omega;
+        conflict(zero_at(s, j), last(s), Refl(), before, Refl(), s.length.valid(j, hi).left, Refl(), Refl(), Refl())
+    }
+}

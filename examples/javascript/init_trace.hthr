@@ -1,0 +1,96 @@
+// Give every position in the actual event suffix its write and
+// payload. The first two pieces are the two initialization loops.
+import self::init_positions;
+
+namespace InitRaces {
+    fn data_batch({ m: ℕ }, s: Segment(m)) → List<MemoryEvent> {
+        SharedAllocation::batch(primary(s), s.a.id, s.prefix.len(), s.data)
+    }
+
+    fn zero_batch({ m: ℕ }, s: Segment(m)) → List<MemoryEvent> {
+        SharedAllocation::batch(secondary(s), s.a.id, s.prefix.len() + m, s.length)
+    }
+
+    fn end({ m: ℕ }, s: Segment(m)) → MemoryEvent {
+        WriteSharedMemory(last(s), SharedAllocation::payload(s.a, s.n))
+    }
+
+    fn log({ m: ℕ }, s: Segment(m)) → List<MemoryEvent> {
+        ((s.prefix ++ data_batch(s)) ++ zero_batch(s)) ++ [end(s)]
+    }
+
+    theorem data_count({ m: ℕ }, s: Segment(m)): data_batch(s).len() = m {
+        rw(data_batch, SharedAllocation::batch, len_map, len_range);
+        Refl()
+    }
+
+    theorem zero_count({ m: ℕ }, s: Segment(m)): zero_batch(s).len() = 8 {
+        rw(zero_batch, SharedAllocation::batch, len_map, len_range);
+        Refl()
+    }
+
+    theorem at_cell(b: SharedBlock, who, start: ℕ, w: SharedAllocation::Walk(b.capacity), i: ℕ, hi: i < b.capacity):
+        SharedAllocation::batch(b, who, start, w).get(i) = Some(WriteSharedMemory(cell(b, who, start, w, i), [0]))
+    {
+        nth_map_some(SharedAllocation::init_event(b, who, start, w),
+            SharedAllocation::range_position(b.capacity, i, hi))
+    }
+
+    theorem at_data({ m: ℕ }, s: Segment(m), i: ℕ, hi: i < m):
+        log(s).get(s.prefix.len() + i) = Some(WriteSharedMemory(data_at(s, i), [0]))
+    {
+        let a := s.prefix ++ data_batch(s);
+        let e := WriteSharedMemory(data_at(s, i), [0]);
+        have first: a.get(s.prefix.len() + i) = Some(e) := {
+            rw(nth_append_r);
+            at_cell(primary(s), s.a.id, s.prefix.len(), s.data, i, hi)
+        };
+        have second := nth_append_l(a, zero_batch(s), s.prefix.len() + i, e, first);
+        nth_append_l(a ++ zero_batch(s), [end(s)], s.prefix.len() + i, e, second)
+    }
+
+    theorem at_zero({ m: ℕ }, s: Segment(m), j: ℕ, hi: j < 8):
+        log(s).get(s.prefix.len() + m + j) = Some(WriteSharedMemory(zero_at(s, j), [0]))
+    {
+        let a := s.prefix ++ data_batch(s);
+        let e := WriteSharedMemory(zero_at(s, j), [0]);
+        have read := nth_append_r(a, zero_batch(s), j);
+        rw(len_append, data_count) in read;
+        have cell_read := at_cell(secondary(s), s.a.id, s.prefix.len() + m, s.length, j, hi);
+        nth_append_l(a ++ zero_batch(s), [end(s)], s.prefix.len() + m + j, e, read.trans(cell_read))
+    }
+
+    theorem at_end({ m: ℕ }, s: Segment(m)): log(s).get(s.prefix.len() + m + 8) = Some(end(s)) {
+        let a := s.prefix ++ data_batch(s);
+        have read := nth_append_r(a ++ zero_batch(s), [end(s)], 0);
+        rw(plus_zero_right, len_append, len_append, data_count, zero_count) in read;
+        read
+    }
+
+    fn content({ m: ℕ }, s: Segment(m), i: ℕ) → List<u8> {
+        if i == m + 8 { SharedAllocation::payload(s.a, s.n) } else { [0] }
+    }
+
+    theorem position({ m: ℕ }, s: Segment(m), i: ℕ, hi: i < m + 9):
+        log(s).get(s.prefix.len() + i) = Some(WriteSharedMemory(access(s, i), content(s, i)))
+    {
+        if earlier: i < m + 8 {
+            have ne: i ≠ m + 8 := by omega;
+            have no := Reflects::eq_false(Nat::eq_bool(i, m + 8), same_reflects(i, m + 8), ne);
+            rw(content, no);
+            if front: i < m {
+                rw(data_pos(s, i, front));
+                at_data(s, i, front)
+            } else {
+                have base: m <= i := by omega;
+                have eq: s.prefix.len() + i = s.prefix.len() + m + (i - m) := by omega;
+                rw(zero_pos(s, i, base, earlier), eq);
+                at_zero(s, i - m, by omega)
+            }
+        } else {
+            have eq: i = m + 8 := by omega;
+            rw(eq, final_pos, content, same_self, -add_assoc);
+            at_end(s)
+        }
+    }
+}
