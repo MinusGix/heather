@@ -31,8 +31,9 @@
 //! prove_and_add(&laws, &mut env, &[Nat.expr()], &goal, 1_000_000).unwrap();
 //! ```
 use k1::{Decl, Draft, Env, Expr, LevelExpr, Node::*};
-use k1_nat::{Aux, Within, rec, replaced};
+use k1_nat::{Aux, Within, rec};
 pub mod cutsat;
+mod dag;
 pub mod int;
 mod int_cases;
 mod lower;
@@ -43,7 +44,7 @@ use OmegaError::*;
 pub use cutsat::cutsat;
 pub use int_cases::prove_i_le;
 pub use k1_nat::{NatArithIds, NatPrelude, nat_sub};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 // k1 computes closed Nat operations by successor reduction.
 const COUNTED: u64 = 1_000_000;
@@ -126,12 +127,15 @@ const MAX_REFUTATIONS: usize = 256;
 struct Work<'a> {
     largest: u64,
     l: &'a Within,
+    raw_mul: Option<u32>,
     ctx: &'a [Expr],
     // Truncated differences d = a - b, each after those inside it.
     diffs: Vec<(Expr, Expr, Expr)>,
     local_nats: Vec<u32>,
     /// The normal forms of variables, which most sums need many times.
     variables: BTreeMap<u32, replay::Path>,
+    /// DAG memo for `lower`, pinning keys alongside values to prevent address reuse.
+    lowered: HashMap<usize, (Expr, Expr)>,
     f: k1::Fuel,
     remaining: usize,
 }
@@ -150,6 +154,30 @@ fn split(t: &Expr) -> Option<(u32, &Expr, &Expr)> {
         Some((*i, a, b))
     } else {
         None
+    }
+}
+fn could_be_relation(t: &Expr, le: u32, lt: u32) -> bool {
+    match &**t {
+        Id(k, _, _) => matches!(**k, Nat),
+        Pi(d, e) => {
+            *e == bot()
+                && (matches!(&**d, Id(k, _, _) if matches!(**k, Nat))
+                    || split(d).is_some_and(|(i, _, _)| i == le || i == lt))
+        }
+        Empty(_) => *t == bot(),
+        Fst(_) | Snd(_) | ElimNat(..) => true,
+        App(..) => {
+            let mut h = t;
+            while let App(f, _) = &**h {
+                h = f;
+            }
+            match &**h {
+                Const(i, u) => u.is_empty() && (*i == le || *i == lt),
+                Lam(..) | Fst(_) | Snd(_) | ElimNat(..) => true,
+                _ => false,
+            }
+        }
+        _ => false,
     }
 }
 enum Relation {
@@ -196,9 +224,9 @@ impl Work<'_> {
         let le = |x, y| c(self.l.le).apps([x, y]);
         // x, y, S x <= S y
         let ctx = [n(), n(), le(s(v(1)), s(v(0)))];
-        let lowered = prove_within(self.l, &ctx, &le(v(2), v(1)), 100_000, 8, self.largest)?;
+        let lowered = prove_within(self.l, None, &ctx, &le(v(2), v(1)), 100_000, 8, self.largest)?;
         let Decl::Def { body: lowered, .. } = lowered else { unreachable!() };
-        let mut up = |t: &Expr| self.f.shift(t, 1, 0);
+        let mut up = |t: &Expr| dag::shift(&mut self.f, t, 1, 0);
         let h = up(&p)?.app(lowered.apps([up(&a)?, up(&b)?, v(0)]));
         let p = c(self.l.total).apps([a.clone(), sb.clone(), lam(le(sa, sb.clone()), h)]);
         Ok(Bound { a: sb, b: a, p })
@@ -222,9 +250,9 @@ impl Work<'_> {
         bs.iter()
             .map(|b| {
                 Ok(Bound {
-                    a: self.f.shift(&b.a, 1, 0)?,
-                    b: self.f.shift(&b.b, 1, 0)?,
-                    p: self.f.shift(&b.p, 1, 0)?,
+                    a: dag::shift(&mut self.f, &b.a, 1, 0)?,
+                    b: dag::shift(&mut self.f, &b.b, 1, 0)?,
+                    p: dag::shift(&mut self.f, &b.p, 1, 0)?,
                 })
             })
             .collect()
@@ -235,8 +263,8 @@ impl Work<'_> {
         let mut next = self.under(bs)?;
         let rest = self.under(ne)?;
         next.push(Bound {
-            a: s(self.f.shift(b, 1, 0)?),
-            b: self.f.shift(a, 1, 0)?,
+            a: s(dag::shift(&mut self.f, b, 1, 0)?),
+            b: dag::shift(&mut self.f, a, 1, 0)?,
             p: v(0),
         });
         let p = self.refute(&next, &rest, depth + 1)?;
@@ -267,7 +295,7 @@ impl Work<'_> {
         }
         self.remaining = self.remaining.checked_sub(1).ok_or(Fuel)?;
         if let Some((d, a, b)) = self.diffs.pop() {
-            let mut shift = |t: &Expr| self.f.shift(t, depth as usize, 0);
+            let mut shift = |t: &Expr| dag::shift(&mut self.f, t, depth as usize, 0);
             let (term, x, y) = (shift(&d)?, shift(&a)?, shift(&b)?);
             let result = self.cases(bs, ne, depth, &term, &x, &y);
             self.diffs.push((d, a, b));
@@ -324,10 +352,12 @@ fn prove_with_limit(
     largest: u64,
 ) -> Result<Decl> {
     let within = laws.within();
-    let sealed = |t: &Expr| replaced(t, laws.mul, &|_| c(within.mul), 0);
-    let inside = ctx.iter().map(sealed).collect::<k1::Result<Vec<_>>>()?;
-    let claim = sealed(goal)?;
-    let Decl::Def { mut body, .. } = prove_within(within, &inside, &claim, fuel, remaining, largest)? else { unreachable!() };
+    let raw_mul = (laws.mul != within.mul).then_some(laws.mul);
+    let Decl::Def { mut body, .. } =
+        prove_within(within, raw_mul, ctx, goal, fuel, remaining, largest)?
+    else {
+        unreachable!()
+    };
     let n = ctx.len();
     for _ in 0..n {
         let Lam(_, under) = &*body else { unreachable!() };
@@ -335,33 +365,47 @@ fn prove_with_limit(
     }
     // Carry over what the proof uses, so that it mentions nothing else.
     let mut used = vec![false; n];
-    mentions(&body, 0, &mut used);
-    let over: Vec<_> = (0..n).filter(|&j| used[n - 1 - j] && inside[j] != ctx[j]).collect();
-    if !over.is_empty() || claim != *goal {
+    dag::mentions(&body, 0, &mut used);
+    let mut seal_memo = HashMap::new();
+    let mul_in = c(within.mul);
+    let mut sealed_ctx: Vec<Option<Expr>> = vec![None; n];
+    let mut over = Vec::new();
+    if raw_mul.is_some() {
+        for j in 0..n {
+            if used[n - 1 - j] {
+                let s = dag::replace_const(&ctx[j], laws.mul, &mul_in, &mut seal_memo);
+                if !dag::ptr_eq(&s, &ctx[j]) {
+                    sealed_ctx[j] = Some(s);
+                    over.push(j);
+                }
+            }
+        }
+    }
+    let claim = if raw_mul.is_some() {
+        dag::replace_const(goal, laws.mul, &mul_in, &mut seal_memo)
+    } else {
+        goal.clone()
+    };
+    if !over.is_empty() || !dag::ptr_eq(&claim, goal) {
         let mut f = k1::Fuel::new(fuel.min(10_000_000));
         let mut at: Vec<_> = (0..n).map(|j| v((over.len() + n - 1 - j) as u32)).collect();
         for (l, &j) in over.iter().enumerate() { at[j] = v((over.len() - 1 - l) as u32) }
-        let mut proof = f.replace(&body, &at, 0, 0)?;
-        let mut ty = f.shift(goal, over.len(), 0)?;
+        let mut proof = dag::replace(&mut f, &body, &at, 0, 0)?;
+        let mut ty = dag::shift(&mut f, goal, over.len(), 0)?;
         for (l, &j) in over.iter().enumerate().rev() {
-            ty = pi(f.shift(&ctx[j], n - j + l, 0)?, ty);
-            proof = lam(f.shift(&inside[j], n - j + l, 0)?, proof);
+            let inside_j = sealed_ctx[j].as_ref().expect("sealed");
+            ty = pi(dag::shift(&mut f, &ctx[j], n - j + l, 0)?, ty);
+            proof = lam(dag::shift(&mut f, inside_j, n - j + l, 0)?, proof);
         }
         let given = over.iter().map(|&j| v((n - 1 - j) as u32));
-        body = within.carried(&f.shift(&ty, 2, 0)?, laws.mul, proof)?.apps(given);
+        body = within.carried(&dag::shift(&mut f, &ty, 2, 0)?, laws.mul, proof)?.apps(given);
     }
     Ok(Decl::Def { univ_params: 0, ty: bind(ctx, goal.clone(), pi), body: bind(ctx, body, lam), reducible: false })
 }
 
-/// Which of the variables outside of `t` are in it.
-fn mentions(t: &Expr, depth: u32, found: &mut [bool]) {
-    if t.loose_bvars() <= depth as u64 { return }
-    if let Var(i) = **t { found[(i - depth) as usize] = true; return }
-    let _ = t.map(&mut (), |_, x, d| { mentions(x, depth + d, found); Ok::<_, k1::Error>(x.clone()) }, |_, l| Ok(l.clone()));
-}
-
 fn prove_within(
     within: &Within,
+    raw_mul: Option<u32>,
     ctx: &[Expr],
     goal: &Expr,
     fuel: u64,
@@ -370,26 +414,36 @@ fn prove_within(
 ) -> Result<Decl> {
     let mut w = Work {
         l: within,
+        raw_mul,
         largest,
         remaining,
         ctx,
         diffs: vec![],
         local_nats: vec![],
         variables: BTreeMap::new(),
+        lowered: HashMap::new(),
         f: k1::Fuel::new(fuel.min(10_000_000)),
     };
     if ctx.len() > if largest == COUNTED { 128 } else { 512 } {
         return Err(Fuel);
     }
     w.f.charge(ctx.len() + 1)?;
+    if !could_be_relation(goal, within.le, within.lt) {
+        return Err(Unsupported);
+    }
+    let target = w.relation(goal)?;
     let mut bs = Vec::new();
     let mut ne = Vec::new();
     for (i, t) in ctx.iter().rev().enumerate() {
         if matches!(**t, Nat) {
             continue;
         }
+        w.f.tick()?;
+        if !could_be_relation(t, within.le, within.lt) {
+            return Err(Unsupported);
+        }
         let p = v(i as u32);
-        let shifted = w.f.shift(t, i + 1, 0)?;
+        let shifted = dag::shift(&mut w.f, t, i + 1, 0)?;
         match w.relation(&shifted)? {
             Le(a, b) => bs.push(Bound { a, b, p }),
             Eq(a, b) => bs.extend(w.equality(a, b, p)),
@@ -402,14 +456,15 @@ fn prove_within(
             False => return Err(Unsupported),
         }
     }
-    let proof = match w.relation(goal)? {
+    w.lowered.clear();
+    let proof = match target {
         Le(a, b) => w.le(&bs, &ne, &a, &b, 0)?,
         Eq(a, b) => w.equal(&bs, &ne, &a, &b, 0)?,
         Ne(a, b) => {
             let mut next = w.under(&bs)?;
             let rest = w.under(&ne)?;
-            let x = w.f.shift(&a, 1, 0)?;
-            let y = w.f.shift(&b, 1, 0)?;
+            let x = dag::shift(&mut w.f, &a, 1, 0)?;
+            let y = dag::shift(&mut w.f, &b, 1, 0)?;
             next.extend(w.equality(x, y, v(0)));
             lam(eq(a, b), w.refute(&next, &rest, 1)?)
         }
@@ -421,7 +476,11 @@ fn prove_within(
             };
             let mut next = w.under(&bs)?;
             let rest = w.under(&ne)?;
-            next.push(Bound { a: w.f.shift(&low, 1, 0)?, b: w.f.shift(&b, 1, 0)?, p: v(0) });
+            next.push(Bound {
+                a: dag::shift(&mut w.f, &low, 1, 0)?,
+                b: dag::shift(&mut w.f, &b, 1, 0)?,
+                p: v(0),
+            });
             lam(c(i).apps([a, b]), w.refute(&next, &rest, 1)?)
         }
         False => w.refute(&bs, &ne, 0)?,

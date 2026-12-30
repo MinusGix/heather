@@ -36,7 +36,7 @@ pub fn cutsat(
     let mut tele = ctx.to_vec();
     let mut steps = vec![];
     let mut derive = |claim: &Expr| -> Result<()> {
-        let ty = f.shift(claim, steps.len(), 0)?;
+        let ty = dag::shift(&mut f, claim, steps.len(), 0)?;
         let Decl::Def { body, .. } = prove(laws, &tele, &ty, fuel)? else {
             return Err(Unsupported);
         };
@@ -67,7 +67,7 @@ pub fn cutsat(
             }
         }
     }
-    let target = f.shift(goal, steps.len(), 0)?;
+    let target = dag::shift(&mut f, goal, steps.len(), 0)?;
     let Decl::Def { body, .. } = prove(laws, &tele, &target, fuel)? else {
         return Err(Unsupported);
     };

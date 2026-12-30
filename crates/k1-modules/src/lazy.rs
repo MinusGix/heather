@@ -7,7 +7,7 @@
 use super::*;
 use heather_elab_v2_arena::{Imports, registry::LAWS};
 use answers::Answer;
-use std::{cell::{OnceCell, RefCell}, sync::{Arc, Mutex, PoisonError}};
+use std::{cell::{OnceCell, RefCell}, sync::{Arc, Mutex, OnceLock, PoisonError}};
 
 #[derive(Clone, Copy)]
 struct Row {
@@ -20,7 +20,7 @@ struct Row {
 
 /// What the elaborator can ask for while it runs.
 struct Catalog {
-    ids: HashMap<Symbol, u32>,
+    ids: Slots,
     /// The first slot with a name, and for each slot the next one with its name.
     names: HashMap<&'static str, u32>,
     next: Vec<u32>,
@@ -41,7 +41,7 @@ const END: u32 = u32::MAX;
 
 impl Catalog {
     fn new(slots: &[Symbol], scope: Option<&Symbols>, private: &[bool], view: &RegistryView) -> Self {
-        let ids: HashMap<_, _> = slots.iter().enumerate().map(|(i, &s)| (s, i as u32)).collect();
+        let ids = Slots::of(slots);
         let mut names = HashMap::default();
         let mut next = vec![END; slots.len()];
         for (i, s) in slots.iter().enumerate().rev() {
@@ -69,7 +69,7 @@ impl Catalog {
         let mut id = self.names.get(name).copied().unwrap_or(END);
         if id == END {
             for (i, _) in name.match_indices("::") {
-                if let Some(id) = Symbol::find(&name[..i], &name[i + 2..]).and_then(|s| self.ids.get(&s)) { found(*id) }
+                if let Some(id) = Symbol::find(&name[..i], &name[i + 2..]).and_then(|s| self.ids.get(&s)) { found(id) }
             }
         }
         while id != END {
@@ -117,6 +117,8 @@ pub(super) struct Index<'a> {
     catalog: Arc<Catalog>,
     /// Instances, with their class and the types that they are for.
     instances: Vec<Mentions>,
+    /// Cached mapping from each dependency segment's local slot IDs to global slot IDs.
+    part_slots: Vec<OnceLock<Vec<u32>>>,
 }
 
 /// What has to be there before the first declaration of a text, besides the
@@ -332,11 +334,16 @@ impl<'a> Index<'a> {
             let types = heads.iter().filter(|head| *head != "_").map(|head| catalog.meanings(head)).filter(|slots| !slots.is_empty());
             (std::iter::once(catalog.meanings(class)).chain(types).collect(), *id)
         })).collect();
-        Ok(Self { deps, slots, rows, instances, catalog, helpers, behind: behind(deps), tactics, rules, view })
+        let part_slots = (0..deps.len()).map(|_| OnceLock::new()).collect();
+        Ok(Self { deps, slots, rows, instances, catalog, helpers, behind: behind(deps), tactics, rules, view, part_slots })
     }
 
-    fn global(&self, owner: &Segment, id: u32) -> k::Result<u32> {
-        owner.symbol(id).and_then(|s| self.catalog.ids.get(s)).copied().ok_or(k::Error::Unknown(id))
+    fn part_slots(&self, part: usize) -> &[u32] {
+        self.part_slots[part].get_or_init(|| {
+            self.deps[part].segment.loaded_symbols().iter()
+                .map(|s| self.catalog.ids.get(s).unwrap_or(u32::MAX))
+                .collect()
+        })
     }
 
     fn named(&self, name: &str) -> Vec<usize> {
@@ -520,7 +527,8 @@ impl<'a> Index<'a> {
             m.import_support(slot, &sig.name).map_err(invalid)?;
             return Ok(())
         }
-        let mut global = |id| self.global(seg, id);
+        let map = self.part_slots(r.part);
+        let mut global = |id: u32| map.get(id as usize).copied().filter(|&g| g != u32::MAX).ok_or(k::Error::Unknown(id));
         match &dep.unit.forms[&r.root] {
             Shape::Block(form) => {
                 let block = seg.blocks.get(&r.local).ok_or_else(|| invalid("missing block"))?;
@@ -601,7 +609,7 @@ impl<'i, 'a> Loaded<'i, 'a> {
             if i != r.first && seg.blocks.contains_key(&(r.local - (i - r.first))) { continue }
             let mut visit = |body| -> Result<()> {
                 for s in seg.constants(r.local, body)? {
-                    pending.push(*index.catalog.ids.get(s).ok_or_else(|| invalid(("missing import", s)))? as usize);
+                    pending.push(index.catalog.ids.get(s).ok_or_else(|| invalid(("missing import", s)))? as usize);
                 }
                 Ok(())
             };
@@ -738,6 +746,21 @@ impl Opened<'_> {
         let original = &self.project[name];
         if original.filters.iter().any(|f| f.export) { return Err(invalid("expected non-exporting client")) }
         let (slots, deps) = import_plan(&seg.dependencies, &self.project, &self.modules)?;
+        if slots != seg.imported() { return Err(invalid("stale import plan")) }
+        let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
+        run(&Client { name: name.to_owned(), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
+    }
+}
+
+impl Extended<'_, '_, '_> {
+    /// Ask questions in a module from the extended layer, reusing all base segments.
+    pub fn with_client<T>(&self, name: &str, run: impl FnOnce(&Client<'_>) -> Result<T>) -> Result<T> {
+        let seg = self.build.modules.get(name).ok_or_else(|| invalid("missing client"))?;
+        let original = &self.project[name];
+        if original.filters.iter().any(|f| f.export) { return Err(invalid("expected non-exporting client")) }
+        let projects = LayeredProject { base: Some(&self.base.project), extra: &self.project };
+        let modules = LayeredModules { base: Some(&self.base.build.modules), extra: &self.build.modules };
+        let (slots, deps) = import_plan(&seg.dependencies, &projects, &modules)?;
         if slots != seg.imported() { return Err(invalid("stale import plan")) }
         let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
         run(&Client { name: name.to_owned(), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
@@ -1258,9 +1281,9 @@ mod tests {
             let mut mixed = Index::new(index.deps, index.slots, None, index.view)?;
             let ids = &mut Arc::get_mut(&mut mixed.catalog).unwrap().ids;
             let [three, four] = ["three", "four"].map(|name| Symbol::new("base", name));
-            let (a, b) = (ids[&three], ids[&four]);
-            ids.insert(three, b);
-            ids.insert(four, a);
+            let (a, b) = (ids.get(&three).unwrap(), ids.get(&four).unwrap());
+            ids.set(&three, b);
+            ids.set(&four, a);
             let error = find(&mixed, "import base; theorem wrong: four = 3 { small }").unwrap();
             assert!(error.contains("`small` is not what was checked in `base`"), "{error}");
             Ok(())
@@ -1296,9 +1319,9 @@ mod tests {
             let mut mixed = Index::new(client.index.deps, client.index.slots, None, client.index.view)?;
             let ids = &mut Arc::get_mut(&mut mixed.catalog).unwrap().ids;
             let [three, four] = ["three", "four"].map(|name| Symbol::new("base", name));
-            let (a, b) = (ids[&three], ids[&four]);
-            ids.insert(three, b);
-            ids.insert(four, a);
+            let (a, b) = (ids.get(&three).unwrap(), ids.get(&four).unwrap());
+            ids.set(&three, b);
+            ids.set(&four, a);
             let seed = client.unit("import base; theorem ok: three = 3 { small }")?;
             let start = mixed.start(seed.source, &seed.ast(), seed.rows.iter().map(|(n, ..)| n.as_str()), &[])?;
             let mut loaded = Loaded::new(&mixed, &start);
@@ -1381,6 +1404,54 @@ mod tests {
             assert_eq!(elab.constructors_of(red), None);
             Ok(())
         }).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn opened_extend_reuses_base_and_matches_open_files() {
+        let dir = std::env::temp_dir().join(format!("k1-extend-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let src = |name: &str, text: &str, imports: &[&str]| files::Source {
+            path: PathBuf::from(name),
+            text: text.into(),
+            name: name.into(),
+            imports: imports.iter().map(|s| (*s).into()).collect(),
+            library: false,
+            entry: false,
+            refused: vec![],
+        };
+        let base_files = [
+            src("a", "fn two → Nat { 2 }", &[]),
+            src("b", "import a; fn four → Nat { two + two }", &["a"]),
+        ];
+        let extra1 = [
+            src("u1", "import b; fn eight → Nat { four + four }", &["b"]),
+            src("q", "import b; import u1;", &["b", "u1"]),
+        ];
+        let extra2 = [
+            src("u2", "import a; fn six → Nat { two + two + two }", &["a"]),
+            src("q", "import b; import u2;", &["b", "u2"]),
+        ];
+        let base = open_files(&dir, &base_files).unwrap();
+        let ext1 = base.extend(&dir, &extra1).unwrap();
+        ext1.with_client("q", |client| {
+            let elab = client.elaborate("import b; import u1; theorem ok: eight + four == 12 { Refl() }")?;
+            assert!(elab.find("ok").is_some());
+            Ok(())
+        }).unwrap();
+        // Extending again with different virtual modules reuses `base` without re-opening `a`/`b`.
+        let ext2 = base.extend(&dir, &extra2).unwrap();
+        ext2.with_client("q", |client| {
+            let elab = client.elaborate("import b; import u2; theorem ok: six + four == 10 { Refl() }")?;
+            assert!(elab.find("ok").is_some());
+            Ok(())
+        }).unwrap();
+        // Failing extra module reports its failure cleanly without corrupting `base`.
+        let bad = [src("u_bad", "import a; fn oops → Nat { missing_name }", &["a"])];
+        let err = base.extend(&dir, &bad).err().expect("expected error");
+        let found = failures(err).unwrap();
+        assert_eq!(found.failed_files(), ["u_bad"]);
         fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -655,3 +655,22 @@ fn replay_overflow_returns_err() {
         t.le(lit(1), t.m(lit(2), v(0))),
     ]);
 }
+
+#[test]
+fn shared_dag_stays_linear_and_opaque_head_rejects_fast() {
+    let t = Fixture::new();
+    // Depth-25 shared DAG: 2^25 tree paths, 26 distinct nodes.
+    let mut dag = v(0);
+    for _ in 0..25 {
+        dag = t.add(dag.clone(), dag);
+    }
+    // Proving a bound over a shared DAG stays linear in distinct nodes.
+    let goal = t.le(dag.clone(), dag.clone());
+    prove_large(&t.l, &[n()], &goal, 100_000).unwrap();
+    // An opaque head applied to a huge DAG is rejected before descending into its argument.
+    let opaque = t.lt(c(900).app(dag.clone()), lit(10));
+    assert_eq!(prove(&t.l, &[n()], &opaque, 100), Err(Unsupported));
+    // Unsupported goal rejects before inspecting unrelated hypotheses.
+    let big_ctx = vec![n(), t.le(c(900).app(dag), lit(1))];
+    assert_eq!(prove(&t.l, &big_ctx, &opaque, 100), Err(Unsupported));
+}

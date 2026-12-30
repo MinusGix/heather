@@ -8,7 +8,7 @@ impl Checker<'_> {
         let l = self.db.intern_level(l)?;
         self.vm.done(Val::Atom(Sort, l))
     }
-    fn nat(&mut self) -> Result<T> {
+    pub(super) fn nat(&mut self) -> Result<T> {
         let nat = self.db.make(Nat, &[])?;
         self.delay(nat, self.vm.root(0))
     }
@@ -84,15 +84,21 @@ impl Checker<'_> {
         self.f.tick()?;
         let n = self.db.node(e);
         let cache = n.tag.arity() > 0;
+        let env = self.vm.env();
         let key = (e, if n.loose_bvars == 0 { self.vm.root(0) } else { self.vm.env_from(n.innermost())? });
         if cache && let Some(&t) = self.vm.inferred.get(&key) {
-            if self.db.doubts.is_some() { self.recheck(e, t); }
+            if self.db.doubts.is_some() && self.vm.first_inferred.get(&key).copied() != Some(env) {
+                self.recheck(e, t);
+            }
             return Ok(t);
         }
         self.f.enter()?;
         let t = self.infer_node(n)?;
         self.f.leave();
-        if cache { self.vm.inferred.insert(key, t); }
+        if cache {
+            self.vm.inferred.insert(key, t);
+            if self.db.doubts.is_some() { self.vm.first_inferred.insert(key, env); }
+        }
         Ok(t)
     }
 
@@ -249,12 +255,12 @@ impl Checker<'_> {
             }
         })
     }
-    fn at_zero(&mut self, m: T) -> Result<T> {
+    pub(super) fn at_zero(&mut self, m: T) -> Result<T> {
         let zero = self.vm.done(Val::Atom(Zero, LevelId(0)))?;
         self.vm.apply(m, zero)
     }
     // Π (n : Nat). m n → m (Succ n), over m.
-    fn step_ty(&mut self, m: T) -> Result<T> {
+    pub(super) fn step_ty(&mut self, m: T) -> Result<T> {
         let (v0, v1, v2) = (self.db.var(0)?, self.db.var(1)?, self.db.var(2)?);
         let ih = self.db.make(App, &[v1, v0])?;
         let next = self.db.make(Succ, &[v1])?;
