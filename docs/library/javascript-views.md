@@ -31,7 +31,7 @@ buffer. It falls out of bounds when its start lies beyond the end.
 | Grow back to one | Yes | 0, 1 | 0, 1 |
 | Detach by transfer | Yes | Both throw TypeError | +0, +0 |
 
-Only the two numeric getters change under
+The two numeric getters change under
 [merged tc39/ecma262#3972](https://github.com/tc39/ecma262/pull/3972).
 Calling a getter on a proxy for the view still throws. Even on a
 genuine view, a zero result in the draft does not justify a byte read.
@@ -88,7 +88,7 @@ does not need a length read at all. The theorems quantify over the
 chosen bytes. Consistency of a candidate execution has its own
 [memory rules](javascript-memory.md).
 
-## Reproduce the comparison
+## Reproduce the getter comparison
 
 ```sh
 scripts/ecma-import/view_editions.py
@@ -107,7 +107,7 @@ The [step reader](../../scripts/ecma-import/view_model.py) follows
 the witness binding and preserves the two comparison operators,
 the connective, the read order and the action on failure.
 [ESMeta](../../scripts/ecma-import/view_tree.py) reconstructs all
-47 steps. Its type for `GetViewByteLength` and its assertion about
+47 steps for these six operations. Its type for `GetViewByteLength` and its assertion about
 the cached length admit a general mathematical value. The source
 requires non-negative integers.
 
@@ -150,3 +150,134 @@ The 12 failures are the detached, resizable fixed and resizable
 tracking cases for both numeric getters in both modes. QuickJS
 passed all 60 supported runs and lacked the facilities for 14.
 Both failed and unsupported runs give a nonzero exit status.
+
+## Writing through a second view
+
+A setter can finish successfully even when its index callback has just
+made the whole view unusable. Here the getter saves two bytes before
+the first callback runs.
+
+```js
+const b = new ArrayBuffer(10, { maxByteLength: 12 })
+new Uint8Array(b).set([0xa5, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x5a])
+const reader = new DataView(b, 1, 8)
+const writer = new DataView(b, 0, 9)
+const saved = reader.getUint16(0)
+const index = { [Symbol.toPrimitive]() { b.resize(0); return 1 } }
+const value = { [Symbol.toPrimitive]() { b.resize(10); return saved } }
+const flag = { [Symbol.toPrimitive]() { throw new Error("unexpected call") } }
+
+writer.setUint16(index, value, flag)
+Array.from(new Uint8Array(b))    // [0, 52, 18, 0, 0, 0, 0, 0, 0, 0]
+```
+
+The saved Number is `0x1234`. Omitting the read flag selects big
+endian. The write flag is an ordinary object, so `ToBoolean` returns
+true and the write goes little endian. The flag's hook never runs.
+Shrinking to zero discards all ten bytes. The write restores just
+the saved pair in reverse order, leaving zeroes on both sides.
+
+Start at the [22 public methods](../../examples/javascript/view_methods.hthr).
+The [two helpers](../../examples/javascript/view_access.hthr) perform
+the checks in this order.
+
+1. Require the DataView internal slot, then apply `ToIndex`. For a
+   write, next call `ToBigInt` or `ToNumber` according to the element
+   type. The [order proofs](../../examples/javascript/view_order.hthr)
+   propagate a thrown value together with the state reached at that call.
+2. Convert the flag to Boolean and take an **unordered** witness
+   from the resulting heap. This differs from the length getter's
+   sequentially consistent read on growable shared storage.
+3. Reject an invalid view with `TypeError`. Only a valid view can
+   get `RangeError` for an element that crosses its end. The
+   [guard proofs](../../examples/javascript/view_guards.hthr) include
+   every event recorded before the exception. In the draft, an
+   empty view at offset zero and a detached view can both report
+   `(+0, +0)`. [Reading byte zero](../../examples/javascript/view_zero.hthr)
+   still distinguishes them by these two errors.
+4. Read or write the selected bytes at `view.offset + index`. The
+   [store](../../examples/javascript/view_store.hthr) updates one
+   buffer identity, so all aliases see the same ordinary bytes.
+   Shared operations retain the candidate execution and pass
+   `false` as the typed array flag.
+
+[`ViewAccess::through_hooks`](../../examples/javascript/view_roundtrip.hthr)
+holds for arbitrary callbacks that finish the two conversions with
+the given results. Require an ordinary buffer and
+[room](../../examples/javascript/view_room.hthr) for both views
+**after** those calls. If the element type, absolute address and
+converted flags agree, the write followed by a numeric-index read
+returns the element's projection of the supplied number. The theorem
+also specifies the heap after each operation and preserves the bytes
+outside the write. That guarantee starts after conversion. A callback
+can change any byte.
+
+[`ArrayElement::byte_copy`](../../examples/javascript/view_copy.hthr)
+proves the converse at the byte level. Read any correctly sized byte
+sequence, then store that value in the same element type. If the read
+did not yield NaN, the resulting sequence is exactly the input for
+matching flags and its reverse for different flags. The same file
+lifts the result through user conversions in `ViewAccess::write_bytes`.
+The NaN exclusion matters because a Number need not retain its
+original NaN payload. Concurrent writes to shared buffers also fall
+outside these ordinary-buffer proofs.
+
+### A change inside the helper
+
+The [built-in argument convention](../../scripts/ecma-import/view_editions.py)
+supplies `undefined` for missing arguments. Fourteen Number methods
+explicitly default the optional flag to false. The four BigInt methods
+pass it through. [`ViewAccess::absent`](../../examples/javascript/view_flags.hthr)
+proves that omission and explicit false have the same completion
+and final state in those four cases. The four single-byte methods
+hard-code true.
+
+In 2026 `SetViewValue` returns `undefined` on success. The draft
+returns `~unused~`. Each public method discards that normal
+result and returns `undefined` itself. The importer checks all eleven
+call sites. The [caller proofs](../../examples/javascript/view_setters.hthr)
+compare the complete public computations, including abrupt exits and
+failed internal assertions.
+
+### Check the methods
+
+```sh
+target/release/heather check examples/javascript/view_refusal.hthr
+target/release/heather check examples/javascript/view_setters.hthr
+scripts/ecma-import/compare-viewcopy.py --engine node --replay
+python3 scripts/ecma-import/shell_tests.py target/ecma/test262 --group view-access --engine node
+```
+
+The [programs](../../scripts/ecma-import/viewcopy-cases.js) use two
+views at different offsets. They check each hook's receiver, arity
+and `"number"` hint. They also try forged receivers, throws, detached
+buffers and an index already past the end. The
+[comparison](../../scripts/ecma-import/view_copy_probes.py) takes its
+right-hand sides from the engines. Each records the completion, the
+sequence of calls and every final byte, including the distinction
+between an attached empty buffer and a detached one.
+
+The formal program uses the [actual method lookup and call](../../examples/javascript/view_callbacks.hthr)
+for `Symbol.toPrimitive`. It specifies the [hook effects](../../examples/javascript/view_hooks.hthr)
+as state transitions. Object creation, resizing and transfer **inside**
+the fixture remain assumptions. The proofs check the
+[successful copy](../../examples/javascript/view_copied.hthr),
+[abrupt calls](../../examples/javascript/view_abrupt.hthr) and
+[bounds errors](../../examples/javascript/view_refusal.hthr) against
+the generated access algorithms. A [high-byte proof](../../examples/javascript/view_clean.hthr)
+excludes NaN in both orders for the sample.
+
+| Engine | Programs checked | Unsupported | Test262 runs passed | Unsupported runs |
+|---|---:|---:|---:|---:|
+| Chromium 156 | 286 | 0 | — | — |
+| Firefox 153.5.1 | 286 | 0 | — | — |
+| Node 24.22.3 and 26.15.1, each | 264 | 22 | 898 | 22 |
+| SpiderMonkey 128.14 | 240 | 46 | 810 | 110 |
+| QuickJS 2025-04-26 | 130 | 156 | 638 | 282 |
+
+Each browser covers the 22 `document.all` cases missing from the shells.
+The Test262 column covers 460 files run in strict and non-strict mode
+at the [same pin](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/DataView/prototype)
+as the getter tests. Each shell lacks at least the immutable-buffer
+feature. Unsupported runs give a nonzero exit status. The pinned
+release does not specify immutable buffers.

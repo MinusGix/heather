@@ -1,0 +1,125 @@
+// Witness failures can occur after either callback. A request at
+// byte nine is already too late for every element. An invalid view
+// nevertheless raises TypeError before checking that range.
+import self::view_abrupt;
+
+namespace AccessProbe {
+    inductive Refusal {
+        Past,
+        TooSmall,
+        Disconnected,
+    }
+
+    fn Refusal::cause(reason: Refusal) → Allocation {
+        match reason {
+            Past => RangeError,
+            _ => TypeError,
+        }
+    }
+
+    fn Refusal::state(reason: Refusal, limit: Option<ℕ>, s: Heap) → Sort {
+        match reason {
+            Past => s.buffers(0) = LocalBuffer(seed, limit),
+            TooSmall => s.buffers(0) = LocalBuffer([], limit),
+            Disconnected => s.buffers(0) = DetachedBuffer(limit),
+        }
+    }
+
+    fn zero(t: ArrayElement) → Numeric { t.numeric(JSNumber::zero(false), 0) }
+
+    fn reply(t: ArrayElement, edit: Edit) → Reply { Reply::mk(edit, Ok(zero(t).as_value())) }
+
+    fn stop(limit: Option<ℕ>, writing: Bool, first, second: Edit) → Heap {
+        if writing { after(limit, first, second) } else { step(initial(limit), 4, first) }
+    }
+
+    priv theorem refused(
+        limit: Option<ℕ>, p: Machine, s: Heap, t: ArrayElement, flag: Value, reason: Refusal,
+        backing: reason.state(limit, s),
+    ):
+        p.read_at(target, nine, flag, t).run(s) = p.views.vm.ops.error(reason.cause()).run(s)
+            ∧ p.write_at(target, nine, flag, t, zero(t)).run(s) = p.views.vm.ops.error(reason.cause()).run(s)
+    {
+        match reason {
+            Past => {
+                let w := target.local(seed, limit);
+                have ok := target.sampled(s, seed, limit, UnorderedRead, p.views.agent, p.views.pick, backing);
+                have positive := t.positive;
+                have late: 9 < nine.value + t.row().size := { have n: nine.value = 9 := Refl(); by omega };
+                have h := p.overrun(target, nine, flag, t, zero(t), s, w, s.events, 9, ok, Refl(), Refl(), late);
+                rw(s.keep_events) in h;
+                h
+            },
+            TooSmall => {
+                let w := target.local([], limit);
+                have ok := target.sampled(s, [], limit, UnorderedRead, p.views.agent, p.views.pick, backing);
+                have h := p.invalid(target, nine, flag, t, zero(t), s, w, s.events, ok, Refl());
+                rw(s.keep_events) in h;
+                h
+            },
+            Disconnected => {
+                let w := ViewWitness::mk(target, DetachedBuffer(limit), None);
+                have dead: s.buffers(target.buffer) = DetachedBuffer(limit) := backing;
+                have ok: target.witness(s.buffers(target.buffer), UnorderedRead, p.views.agent, s.events, p.views.pick)
+                    = Some((w, s.events)) := { rw(dead); Refl() };
+                have h := p.invalid(target, nine, flag, t, zero(t), s, w, s.events, ok, Refl());
+                rw(s.keep_events) in h;
+                h
+            },
+        }
+    }
+
+    fn allocated(s: Heap, k: Allocation) → Heap {
+        s with { other = s.other with { exception = Some(k) } }
+    }
+
+    priv theorem fresh<A>(base: Machine, index, value: Reply, s: Heap, k: Allocation):
+        machine(base, index, value).views.vm.ops.error<Heap, A>(k).run(s) = (Err(Object(9)), allocated(s, k))
+    {
+        Refl()
+    }
+
+    priv theorem failed(
+        limit: Option<ℕ>, p: Machine, t: ArrayElement, flag: Value, s: Heap,
+        result: p.write(Object(1), Object(4), flag, t, Object(5)).run(initial(limit)) = (Err(Object(9)), s),
+    ): p.set_value(Object(1), Object(4), flag, t, Object(5)).run(initial(limit)) = (Err(Object(9)), s) {
+        by rw(ViewAccess::set_value, Eval::map, Eval::bind, result)
+    }
+
+    theorem bounds_check(
+        limit: Option<ℕ>, base: Machine, act: Action, writing: Bool, flag: Value, t: ArrayElement, first, second: Edit,
+        reason: Refusal,
+        backing: reason.state(limit, stop(limit, writing, first, second)),
+        method: ∀ p: Machine, act(p) = access(p, writing, Object(1), flag, t),
+    ): attempt(limit, base, act, index_reply(first, nine), reply(t, second))
+        = raised(stop(limit, writing, first, second), reason.cause())
+    {
+        let index := index_reply(first, nine);
+        let r := reply(t, second);
+        let p := machine(base, index, r);
+        let mid := step(initial(limit), 4, first);
+        have pos := as_index(limit, base, first, r, nine);
+        have fail: act(p).run(initial(limit)) = (Err(Object(9)), allocated(stop(limit, writing, first, second), reason.cause())) := {
+            rw(method, access);
+            match writing {
+                true => {
+                    let s := after(limit, first, second);
+                    have got := numeric(base, index, second, mid, t, JSNumber::zero(false), 0);
+                    have start := p.write_after(Object(1), Object(4), flag, Object(5), t, target,
+                        initial(limit), mid, s, nine, zero(t), Refl(), pos, got);
+                    have stop :=
+                        refused(limit, p, s, t, flag, reason, backing).right.trans(fresh(base, index, r, s, reason.cause()));
+                    failed(limit, p, t, flag, allocated(s, reason.cause()), start.trans(stop))
+                },
+                false => {
+                    have start :=
+                        p.read_after(Object(1), Object(4), flag, t, target, initial(limit), mid, nine, Refl(), pos);
+                    have stop :=
+                        refused(limit, p, mid, t, flag, reason, backing).left.trans(fresh(base, index, r, mid, reason.cause()));
+                    start.trans(stop)
+                },
+            }
+        };
+        by rw(attempt, observe, fail)
+    }
+}

@@ -1,0 +1,70 @@
+// Conditions on the slots and the byte count alone. Tracking views
+// require a resizable buffer. A fixed span must still fit in full,
+// even when the requested element would fit in a shorter prefix.
+import self::view_guards;
+import self::buffer_roundtrip;
+
+namespace DataView {
+    fn Room(v: DataView, i: JSSize, t: ArrayElement, limit: Option<ℕ>, n: ℕ) → Sort {
+        match v.length {
+            Some(k) => v.offset + k <= n ∧ i.value + t.row().size <= k,
+            None => limit.is_some() = true ∧ v.offset + i.value + t.row().size <= n,
+        }
+    }
+
+    theorem within(
+        v: DataView, i: JSSize, t: ArrayElement, limit: Option<ℕ>, n: ℕ,
+        room: v.Room(i, t, limit, n),
+    ): i.value + v.offset + t.row().size <= n {
+        rw(Room) in room;
+        match span: v.length {
+            Some(k) => {
+                have ⟨bound, fit⟩ := room;
+                by omega
+            },
+            None => {
+                have ⟨live, bound⟩ := room;
+                by omega
+            },
+        }
+    }
+
+    fn local(v: DataView, data: List<u8>, limit: Option<ℕ>) → ViewWitness {
+        ViewWitness::mk(v, LocalBuffer(data, limit), Some(data.len()))
+    }
+
+    theorem sampled<S>(
+        v: DataView, s: ViewHeap<S>, data: List<u8>, limit: Option<ℕ>, order: ReadOrder, agent: BufferAgent,
+        pick: ReadSource,
+        backing: s.buffers(v.buffer) = LocalBuffer(data, limit),
+    ): v.witness(s.buffers(v.buffer), order, agent, s.events, pick) = Some((v.local(data, limit), s.events)) {
+        rw(backing);
+        Refl()
+    }
+
+    theorem usable(
+        v: DataView, i: JSSize, t: ArrayElement, data: List<u8>, limit: Option<ℕ>,
+        room: v.Room(i, t, limit, data.len()),
+    ): ∃ k: ℕ, v.local(data, limit).out_of_bounds() = Some(false)
+        ∧ v.local(data, limit).byte_length() = Some(k)
+        ∧ i.value + t.row().size <= k
+    {
+        let w := v.local(data, limit);
+        rw(Room) in room;
+        match span: v.length {
+            Some(k) => {
+                have ⟨bound, fit⟩ := room;
+                have size: v.required() <= data.len() := { rw(required, span); bound };
+                have ok := w.fits(data.len(), Refl(), Refl(), size);
+                ⟨k, ok, w.explicit(k, ok, span), fit⟩
+            },
+            None => {
+                have ⟨live, bound⟩ := room;
+                have size: v.required() <= data.len() := { rw(required, span); by omega };
+                have grow: w.buffer.is_fixed() = false := by ground(limit);
+                have ok := w.fits(data.len(), Refl(), Refl(), size);
+                ⟨data.len() - v.offset, ok, w.tracking(data.len(), ok, span, grow, Refl()), by omega⟩
+            },
+        }
+    }
+}

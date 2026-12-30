@@ -16,6 +16,8 @@ import rounding_model
 import raw_model
 import buffer_model
 import view_model
+import element_table
+from source import VIEW_METHODS
 import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls
@@ -80,7 +82,8 @@ SLOTS = {
 }
 SLOT_NAMES = set(DATA_SLOTS) | set(PRIMITIVE_DATA) | {"PrivateElements", "Extensible", "Prototype", "DataView"}
 CONSTANTS = {
-    "~biguint64~": "ArrayElement", "~seq-cst~": "SeqCst",
+    **{f"~{tag}~": "ArrayElement" for tag in element_table.TAGS},
+    "~seq-cst~": "SeqCst", "~unordered~": "Unordered",
     **dict.fromkeys(bitwise_model.TOKENS, "BitwiseOperator"),
     **{"[[" + k + "]]": "SlotName" for k in SLOT_NAMES},
     "*+0*<sub>𝔽</sub>": "Number", "*-0*<sub>𝔽</sub>": "Number",
@@ -227,7 +230,7 @@ def infer(expr, variables, catalog):
 def initial(rule, catalog):
     if rule.production:
         return {}
-    if rule.clause in (VIEW_ACCESSORS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
+    if rule.clause in (VIEW_ACCESSORS | VIEW_METHODS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
             "Array.prototype.at", "BigInt.prototype.toString", "BigInt", "BigInt.asIntN", "BigInt.asUintN", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
@@ -699,6 +702,8 @@ def check_view(rule, catalog):
             if [(call.name, call.args) for call, _ in sites] != [require_slot]:
                 raise ValueError(f"{rule.label}: missing slot check")
             variables[obj] = "DataView"
+        if reader.converted and reader.converted[0] == i:
+            variables[reader.converted[1]] = "Boolean"
         checked[path] = guard(raw.strip().removeprefix("1. ")), sites
     return checked
 

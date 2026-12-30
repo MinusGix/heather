@@ -1,0 +1,66 @@
+// The draft's two zeroes alone no longer tell us whether an empty
+// view at byte zero has lost its buffer. Reading a byte still can.
+// Each observation starts in the given state. The type of the fresh
+// error matters, even if the allocator uses the same object id.
+import self::view_roundtrip;
+
+namespace ViewAccess {
+    fn ZeroProbe<S>(p: ViewAccess<S>, x: Value, s: ViewHeap<S>, kind: Allocation) → Sort {
+        p.views.draft_byte_length(x).run(s) = (Ok(Some(Number(JSNumber::zero(false)))), s)
+            ∧ p.views.draft_byte_offset(x).run(s) = (Ok(Some(Number(JSNumber::zero(false)))), s)
+            ∧ p.get_uint8(x, Number(JSSize::zero.number())).run(s) = p.views.vm.ops.error(kind).run(s)
+    }
+
+    priv theorem first<S>(
+        p: ViewAccess<S>, x: Value, s: ViewHeap<S>, v: DataView,
+        brand: p.views.lookup(x) = Some(v),
+    ): p.get_uint8(x, Number(JSSize::zero.number())).run(s)
+        = p.read_at(v, JSSize::zero, Boolean(true), EUint8).run(s)
+    {
+        rw(get_uint8);
+        p.read_after(x, Number(JSSize::zero.number()), Boolean(true), EUint8, v, s, s, JSSize::zero, brand,
+            JSSize::index_after_length(p.views.vm, p.symbol, p.policy, JSSize::zero, s))
+    }
+
+    theorem lost<S>(
+        p: ViewAccess<S>, x: Value, s: ViewHeap<S>, v: DataView,
+        brand: p.views.lookup(x) = Some(v),
+        dead: s.buffers(v.buffer).is_detached() = true,
+    ): p.ZeroProbe(x, s, TypeError) {
+        let w := ViewWitness::mk(v, s.buffers(v.buffer), None);
+        let m := p.views;
+        have observed: ∀ o: ReadOrder, v.witness(s.buffers(v.buffer), o, m.agent, s.events, m.pick) = Some((w, s.events))
+            := λ o => by rw(DataView::witness, dead);
+        have bad := w.detached(dead, Refl());
+        have ⟨_, _, size, offset⟩ := m.expired(x, s, v, w, s.events, brand, observed(SequentialRead), bad);
+        have bytes := p.invalid(v, JSSize::zero, Boolean(true), EUint8, AsNumber(JSNumber::zero(false)),
+            s, w, s.events, observed(UnorderedRead), bad);
+        rw(s.keep_events) in size;
+        rw(s.keep_events) in offset;
+        rw(s.keep_events) in bytes;
+        ⟨size, offset, p.first(x, s, v, brand).trans(bytes.left)⟩
+    }
+
+    theorem empty<S>(
+        p: ViewAccess<S>, x: Value, s: ViewHeap<S>, v: DataView, data: List<u8>, limit: Option<ℕ>,
+        brand: p.views.lookup(x) = Some(v),
+        backing: s.buffers(v.buffer) = LocalBuffer(data, limit),
+        start: v.offset = 0, length: v.length = Some(0),
+    ): p.ZeroProbe(x, s, RangeError) {
+        let w := v.local(data, limit);
+        let m := p.views;
+        have fit: v.required() <= data.len() := { rw(DataView::required, length, start); by omega };
+        have ok := w.fits(data.len(), Refl(), Refl(), fit);
+        have zero := w.explicit(0, ok, length);
+        have seen := v.sampled(s, data, limit, SequentialRead, m.agent, m.pick, backing);
+        have taken := v.sampled(s, data, limit, UnorderedRead, m.agent, m.pick, backing);
+        have ⟨_, _, size, offset⟩ := m.usable(x, s, v, w, s.events, 0, brand, seen, ok, zero);
+        have short: 0 < JSSize::zero.value + EUint8.row().size := by decide;
+        have bytes := p.overrun(v, JSSize::zero, Boolean(true), EUint8, AsNumber(JSNumber::zero(false)),
+            s, w, s.events, 0, taken, ok, zero, short);
+        rw(s.keep_events) in size;
+        rw(s.keep_events, start) in offset;
+        rw(s.keep_events) in bytes;
+        ⟨size, offset, p.first(x, s, v, brand).trans(bytes.left)⟩
+    }
+}

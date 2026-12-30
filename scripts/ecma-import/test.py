@@ -40,9 +40,11 @@ import rounding_probes
 import rounding_tree
 import element_tree
 import buffer_model
+import shell_tests
 import view_editions
 import view_model
 import view_probes
+import view_copy_probes
 import buffer_tree
 import raw_tree
 import element_model
@@ -52,6 +54,7 @@ import endian_examples
 import endian_probes
 import cast_examples
 import cast_probes
+from source import VIEW_BUILTINS, VIEW_IO, VIEW_METHODS, VIEW_READ, VIEW_WRITE
 from source import (VIEW_BUFFER, VIEW_GETTERS, VIEW_LENGTH, VIEW_OFFSET, VIEW_OUT, VIEW_RECORD, VIEW_SIZE, VIEW_WITNESS)
 from source import BUFFER, ELEMENT_HEADERS, TYPED_ARRAY, RAW_BYTES
 import width_probes
@@ -412,11 +415,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, BIGINT_TEXT, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS, BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 231)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 255)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -468,8 +471,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (244, 1421))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (232, 1365, 66))
+        self.assertEqual((full["blocks"], full["steps"]), (268, 1508))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (256, 1452, 68))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -1101,6 +1104,53 @@ class SourceMap(unittest.TestCase):
                 for action in (emit, lambda r: check_rule(r, self.interfaces)):
                     with self.assertRaises(ValueError):
                         action(bad)
+
+    def test_methods_require_the_right_order_types_and_arguments(self):
+        verify({path: self.generated[path] for path in (VIEW_IO, VIEW_BUILTINS)})
+        by_key = {r.clause: r for r in self.rules}
+        for key, before, after in (
+            (VIEW_READ, "? ToIndex", "! ToIndex"),
+            (VIEW_READ, "ToBoolean(_isLittleEndian_)", "ToBoolean(_requestIndex_)"),
+            (VIEW_READ, "_getIndex_ + _viewOffset_", "_viewOffset_ + _viewOffset_"),
+            (VIEW_READ, "Element Size", "Content Type"),
+            (VIEW_READ, "_bufferIndex_, _type_", "_getIndex_, _type_"),
+            (VIEW_WRITE, "? ToNumber", "? ToBigInt"),
+            (VIEW_WRITE, "ToBigInt(_value_)", "ToBigInt(_requestIndex_)"),
+            (VIEW_WRITE, "Else, let _numberValue_", "Else, let _other_"),
+            (VIEW_WRITE, "Return *undefined*", "Return ~unused~"),
+            (VIEW_WRITE, "_numberValue_, *false*", "_value_, *false*"),
+            ("sec-dataview.prototype.getfloat16", "_littleEndian_, ~float16~", "*true*, ~float16~"),
+            ("sec-dataview.prototype.setbigint64", ", _value_).", ", _byteOffset_)."),
+        ):
+            rule = by_key[key]
+            bad = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(key=key, change=before):
+                self.assertNotEqual(bad, rule)
+                for action in (emit, lambda r: check_rule(r, self.interfaces)):
+                    with self.assertRaises(ValueError):
+                        action(bad)
+        write = by_key[VIEW_WRITE]
+        # Hoisting the witness before ToNumber would miss a resize during valueOf.
+        reordered = list(write.steps)
+        reordered.insert(3, reordered.pop(next(i for i, s in enumerate(reordered) if "MakeDataView" in s)))
+        with self.assertRaises(ValueError):
+            emit(replace(write, steps=tuple(reordered)))
+
+    def test_methods_translate_defaults_tags_and_memory_orders(self):
+        by_key = {r.clause: r for r in self.rules}
+        for key, before, after, output in (
+            (VIEW_READ, "_elementSize_ >", "_elementSize_ ≥", "limit <= index.value"),
+            (VIEW_READ, "*RangeError*", "*TypeError*", "limit < index.value + t.row().size {\n                    p.views.vm.ops.error(TypeError)"),
+            (VIEW_WRITE, "~unordered~", "~seq-cst~", "SeqCst"),
+            (VIEW_WRITE, "_numberValue_, *false*", "_numberValue_, *true*", "number, true, OrderUnordered"),
+            ("sec-dataview.prototype.getfloat16", "*false*", "*true*", "None => Boolean(true)"),
+            ("sec-dataview.prototype.setbigint64", "~bigint64~", "~biguint64~", "EBigUint64"),
+        ):
+            rule = by_key[key]
+            changed = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(key=key, change=before):
+                self.assertNotIn(output, view_model.operation(rule))
+                self.assertIn(output, view_model.operation(changed))
 
     def test_data_view_comparisons_and_errors_reach_the_model(self):
         by_key = {r.clause: r for r in self.rules}
@@ -2128,8 +2178,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 231, "steps": 1365, "tests": 472, "assertions": 66, "calls": 501,
-            "propagate": 299, "normal": 14, "refinements": 113, "from_assertions": 8, "suppressed": 4,
+            "rules": 255, "steps": 1452, "tests": 493, "assertions": 68, "calls": 540,
+            "propagate": 327, "normal": 14, "refinements": 113, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -3341,6 +3391,58 @@ class SharedAllocationTests(unittest.TestCase):
 
 
 class ViewTests(unittest.TestCase):
+    def test_every_view_method_has_pinned_cases_with_explicit_requirements(self):
+        methods = {f"sec-dataview.prototype.{p.rsplit('/', 1)[1].lower()}" for p in shell_tests.GROUPS["view-access"]}
+        self.assertEqual(methods, set(VIEW_METHODS))
+        folder = "test/built-ins/DataView/prototype/setFloat16"
+        source = ("includes: [detachArrayBuffer.js]\n"
+                  "features: [Float16Array, resizable-arraybuffer, SharedArrayBuffer, immutable-arraybuffer]\n")
+        self.assertEqual(list(shell_tests.view_requirements(folder, source)),
+                         ["detach", "setFloat16", "resize", "shared", "immutable"])
+        self.assertEqual(list(shell_tests.view_requirements(folder, "")), ["setFloat16"])
+        self.assertEqual(list(shell_tests.view_requirements(folder.replace("setFloat16", "getUint8"), "")), [])
+
+    def test_view_programs_require_consensus_on_calls_and_bytes(self):
+        programs = list(view_copy_probes.cases())
+        self.assertEqual(len(set(programs)), 286)
+        self.assertEqual(len({tuple(c.input()) for c in programs}), 286)
+        observed = view_copy_probes.answer(["undefined", [4, 5], [0, 52, 18] + [0] * 7])
+        full = [observed] * len(programs)
+        shell = ["no document.all" if "no document.all" in case.features() else observed for case in programs]
+        collect = view_copy_probes.observations
+        rows, counts = collect(programs, {"browser": full, "shell": shell})
+        self.assertEqual(len(rows), 286)
+        self.assertEqual(counts["shell"], (264, {"no document.all": 22}))
+        for wrong in ("no resize", ("undefined", (5, 4), observed[2]), ("undefined", (4, 5), None)):
+            with self.assertRaises(ValueError):
+                collect(programs, {"one": full, "other": [wrong] + full[1:]})
+        for bad in (["TypeError", [4.0], None], ["null", [], [True]], ["undefined", [4, 5], [256]],
+                    ["unknown", [], []], "no caller", ["null", []]):
+            with self.assertRaises(ValueError):
+                view_copy_probes.answer(bad)
+        self.assertNotEqual(view_copy_probes.answer(["TypeError", [4], []]),
+                            view_copy_probes.answer(["TypeError", [4], None]))
+
+    def test_copy_certificate_checks_revival_order_and_error_priority(self):
+        p = view_copy_probes
+        copy = p.Case("Uint16", "copy", "copy", "Shrink", "Restore", "omit", "poison")
+        write = p.Case("Float64", "set", "bounds", "Detach")
+        value = p.Case("BigInt64", "set", "value", "Shrink", "Restore")
+        saved = ("undefined", (4, 5), (0, 52, 18) + (0,) * 7)
+        good = [(copy, saved), (write, ("TypeError", (4, 5), None)), (value, ("null", (4, 5), (0,) * 10))]
+        bad = [(copy, ("undefined", (4, 5), (0, 18, 52) + (0,) * 7)),
+               (write, ("RangeError", (4, 5), None)),
+               (value, ("null", (5, 4), (0,) * 10))]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "events.hthr"
+            for cases, correct in ((good, True), (bad, False)):
+                lines = probe_results.equations(p.PROBE, path, [(c, c.proposal(actual)) for c, actual in cases])
+                run = probe_results.check(path)
+                self.assertEqual(run.returncode == 0, correct, run.stdout)
+                if not correct:
+                    for line in lines:
+                        self.assertIn(f"{path.name}:{line}:", run.stdout)
+
     def test_views_include_recovery_fakes_and_feature_omissions(self):
         cases = list(view_probes.cases())
         self.assertEqual((len(cases), len({c.snapshot() for c in cases})), (205, 179))
@@ -3381,11 +3483,26 @@ class ViewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             view_editions.checked((old.replace(" > ", " ≥ ", 1), release, latest))
 
+    def test_setter_convention_requires_all_eleven_callers(self):
+        old, release, latest = (view_editions.snapshot(p) for p in view_editions.PINS)
+        self.assertEqual(len(view_editions.SETTERS), 11)
+        for key in view_editions.SETTERS:
+            early, new = (clauses(text, [key])[key] for text in (release, latest))
+            with self.subTest(method=key):
+                for text, edited in ((release, release.replace(early, new)), (latest, latest.replace(new, early))):
+                    self.assertNotEqual(text, edited)
+                    with self.assertRaisesRegex(ValueError, "return convention"):
+                        view_editions.plans(edited)
+        for text in (old, release, latest):
+            with self.assertRaisesRegex(ValueError, "missing arguments"):
+                view_editions.plans(text.replace("fewer arguments", "more arguments"))
+
     def test_a_single_draft_getter_is_reported_as_one_difference(self):
         old = "If IsViewOutOfBounds(_viewRecord_) is *true*, throw a *TypeError* exception."
         new = "If IsViewOutOfBounds(_viewRecord_) is *true*, return *+0*<sub>𝔽</sub>."
         changes = []
-        edited = SNAPSHOT.replace(old, new, 1)
+        getter = clauses(SNAPSHOT, [VIEW_SIZE])[VIEW_SIZE]
+        edited = SNAPSHOT.replace(getter, getter.replace(old, new, 1))
         text = agreement(edited.encode(), changes=changes)
         self.assertEqual(len(changes), 1)
         self.assertIn(VIEW_SIZE, changes[0])
@@ -5394,6 +5511,21 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_view_access_requires_the_right_order_and_byte_range(self):
+        index = "let index <- p.views.vm.to_index(p.symbol, p.policy, request);"
+        value = "let number <- p.convert(t, value);"
+        self.reject_mutation(VIEW_IO, index + "\n        " + value, value + "\n        " + index, "view_order.hthr")
+        self.reject_mutation(VIEW_IO, "t, false, UnorderedRead, little", "t, true, UnorderedRead, little",
+                             "view_guards.hthr")
+        self.reject_mutation(DIRECTORY / "view_store.hthr", "state.replace(w.view.buffer, pair.fst)",
+                             "state.replace(w.view.buffer + 1, pair.fst)", "view_local.hthr")
+
+    def test_view_default_and_setter_comparison_are_observable(self):
+        default = "None => Undefined,\n            Some(x) => x,\n        },\n        EBigInt64,\n    )"
+        self.reject_mutation(VIEW_BUILTINS, default, default.replace("Undefined", "Boolean(true)"), "view_flags.hthr")
+        self.reject_mutation(VIEW_BUILTINS, "Boolean(true), EInt8, value", "Boolean(true), EUint8, value",
+                             "view_setters.hthr")
 
     def test_view_bounds_require_the_end_and_the_strict_inequalities(self):
         for before, after in (("n < start || n < stop", "n <= start || n < stop"),

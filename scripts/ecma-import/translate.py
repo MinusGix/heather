@@ -54,7 +54,7 @@ from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVER
                     FORMAT_HEADERS, BIGINT_TEXT,
                     BIGINT_HEADERS, BIGINT_CONVERSIONS, WIDTH_HEADERS, BIGINT_WIDTH, NUMBER_WIDTH_HEADERS, NUMBER_WIDTH, MATH_ROUND, ROUNDING_HEADERS,
                     TYPED_ARRAY, ELEMENT_HEADERS, RAW_BYTES, RAW_HEADERS, ELEMENT_TABLE_USERS, BUFFER, BUFFER_HEADERS,
-                    VIEW_RECORDS, VIEW_HEADERS, VIEW_WITNESS, VIEW_GETTERS,
+                    VIEW_RECORDS, VIEW_HEADERS, VIEW_WITNESS, VIEW_GETTERS, VIEW_BUILTINS, VIEW_METHODS, VIEW_IO, VIEW_VALUES,
                     ARITHMETIC_HEADERS, BIGINT_ARITHMETIC, PARTIAL_HEADERS, BIGINT_PARTIAL, SHIFT_HEADERS, BIGINT_SHIFTS,
                     BITWISE_HEADERS, BIGINT_BITWISE,
                     CONSTRUCTOR_HEADERS, CONSTRUCTORS,
@@ -497,6 +497,10 @@ def destination(algorithm):
         return BIGINT_ARITHMETIC
     if algorithm.clause in FORMAT_HEADERS:
         return BIGINT_TEXT
+    if algorithm.clause in VIEW_METHODS:
+        return VIEW_BUILTINS
+    if algorithm.clause in VIEW_VALUES:
+        return VIEW_IO
     if algorithm.clause in VIEW_HEADERS:
         return VIEW_WITNESS if algorithm.clause in VIEW_RECORDS else VIEW_GETTERS
     if algorithm.clause in BUFFER_HEADERS:
@@ -581,6 +585,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (BIGINT_BITWISE, "bigint_bits_kernel"), (BIGINT_TEXT, "radix_data"),
               (TYPED_ARRAY, "element_data"), (RAW_BYTES, "raw_float"), (BUFFER, "buffer_data"),
               (VIEW_WITNESS, "view_data"), (VIEW_GETTERS, "view_state"),
+              (VIEW_IO, "view_store"), (VIEW_BUILTINS, "view_access"),
               (MATH_ROUND, "rounding_data"),
               (NUMBER_WIDTH, "number_bits"), (BIGINT_WIDTH, "bigint_bits"),
               (UNBOX, "primitive_slots"), (PREDICATES, "integral_number"),

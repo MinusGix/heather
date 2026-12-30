@@ -1,0 +1,44 @@
+// A second view need not share the first one's offset, starting
+// index, span or tracking mode. What matters is the object identity,
+// absolute byte address and the Boolean value of the byte order flag.
+import self::view_local;
+
+namespace ViewAccess {
+    theorem alias<S>(
+        p: ViewAccess<S>, v, u: DataView, i, j: JSSize, flag, other: Value, t: ArrayElement, s: ViewHeap<S>,
+        data: List<u8>, limit: Option<ℕ>, n: JSNumber, z: ℤ,
+        backing: s.buffers(v.buffer) = LocalBuffer(data, limit),
+        room: v.Room(i, t, limit, data.len()),
+        can_read: u.Room(j, t, limit, data.len()),
+        same: u.buffer = v.buffer,
+        address: j.value + u.offset = i.value + v.offset,
+        endian: p.host.to_boolean(other) = p.host.to_boolean(flag),
+    ): ∃ payload, out: List<u8>,
+        payload.len() = t.row().size
+            ∧ ArrayBuffer::Frame(data, out, payload, i.value + v.offset)
+            ∧ p.write_at(v, i, flag, t, t.numeric(n, z)).run(s) = (Ok(Some(())), s.replace(v.buffer, LocalBuffer(out, limit)))
+            ∧ p.read_at(u, j, other, t).run(s.replace(v.buffer, LocalBuffer(out, limit)))
+        = (Ok(Some(t.project(n, z))), s.replace(v.buffer, LocalBuffer(out, limit)))
+    {
+        let agent := p.views.agent;
+        let pick := p.views.pick;
+        let order := Some(p.host.to_boolean(flag));
+        have fit := v.within(i, t, limit, data.len(), room);
+        have ⟨bytes, out, width, frame, store, value, decoded, load⟩ :=
+            ArrayBuffer::roundtrip(data, limit, i.value + v.offset, t, n, z, false, OrderUnordered,
+                order, agent, s.events, p.nan, fit);
+        let fresh := LocalBuffer(out, limit);
+        let after := s.replace(v.buffer, fresh);
+        have installed: after.buffers(u.buffer) = fresh := { rw(same); s.here(v.buffer, fresh) };
+        have enough: u.Room(j, t, limit, out.len()) := { rw(frame.left); can_read };
+        have fetched: fresh.get_value(j.value + u.offset, t, false, UnorderedRead,
+            Some(p.host.to_boolean(other)), agent, after.events, pick) = Some((value, after.events)) := {
+            rw(address, endian);
+            load(false, UnorderedRead, order, agent, pick, Refl())
+        };
+        have got := p.read_local(u, j, other, t, after, out, limit, value, installed, enough, fetched);
+        rw(decoded) in got;
+        ⟨bytes, out, width, frame,
+            p.write_local(v, i, flag, t, t.numeric(n, z), s, data, limit, fresh, backing, room, store), got⟩
+    }
+}

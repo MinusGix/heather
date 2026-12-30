@@ -1,0 +1,375 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::view_access;
+
+// ECMA-262 #sec-dataview.prototype.getint8
+fn ViewAccess::get_int8<S>(p: ViewAccess<S>, receiver: Value, request: Value) → Eval<ViewHeap<S>, Option<Value>> {
+    p.get_value(receiver, request, Boolean(true), EInt8)
+}
+
+// ECMA-262 #sec-dataview.prototype.getuint8
+fn ViewAccess::get_uint8<S>(p: ViewAccess<S>, receiver: Value, request: Value) → Eval<ViewHeap<S>, Option<Value>> {
+    p.get_value(receiver, request, Boolean(true), EUint8)
+}
+
+// ECMA-262 #sec-dataview.prototype.getint16
+fn ViewAccess::get_int16<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.get_value(
+        receiver,
+        request,
+        match flag {
+            None => Boolean(false),
+            Some(x) => x,
+        },
+        EInt16,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.getuint16
+fn ViewAccess::get_uint16<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.get_value(
+        receiver,
+        request,
+        match flag {
+            None => Boolean(false),
+            Some(x) => x,
+        },
+        EUint16,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.getint32
+fn ViewAccess::get_int32<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.get_value(
+        receiver,
+        request,
+        match flag {
+            None => Boolean(false),
+            Some(x) => x,
+        },
+        EInt32,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.getuint32
+fn ViewAccess::get_uint32<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.get_value(
+        receiver,
+        request,
+        match flag {
+            None => Boolean(false),
+            Some(x) => x,
+        },
+        EUint32,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.getbigint64
+fn ViewAccess::get_bigint64<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.get_value(
+        receiver,
+        request,
+        match flag {
+            None => Undefined,
+            Some(x) => x,
+        },
+        EBigInt64,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.getbiguint64
+fn ViewAccess::get_biguint64<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.get_value(
+        receiver,
+        request,
+        match flag {
+            None => Undefined,
+            Some(x) => x,
+        },
+        EBigUint64,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.getfloat16
+fn ViewAccess::get_float16<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.get_value(
+        receiver,
+        request,
+        match flag {
+            None => Boolean(false),
+            Some(x) => x,
+        },
+        EFloat16,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.getfloat32
+fn ViewAccess::get_float32<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.get_value(
+        receiver,
+        request,
+        match flag {
+            None => Boolean(false),
+            Some(x) => x,
+        },
+        EFloat32,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.getfloat64
+fn ViewAccess::get_float64<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.get_value(
+        receiver,
+        request,
+        match flag {
+            None => Boolean(false),
+            Some(x) => x,
+        },
+        EFloat64,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.setint8
+fn ViewAccess::set_int8<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    value: Value,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.set_value(receiver, request, Boolean(true), EInt8, value)
+}
+
+// ECMA-262 #sec-dataview.prototype.setuint8
+fn ViewAccess::set_uint8<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    value: Value,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.set_value(receiver, request, Boolean(true), EUint8, value)
+}
+
+// ECMA-262 #sec-dataview.prototype.setint16
+fn ViewAccess::set_int16<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    value: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.set_value(
+        receiver,
+        request,
+        match flag {
+            None => Boolean(false),
+            Some(x) => x,
+        },
+        EInt16,
+        value,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.setuint16
+fn ViewAccess::set_uint16<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    value: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.set_value(
+        receiver,
+        request,
+        match flag {
+            None => Boolean(false),
+            Some(x) => x,
+        },
+        EUint16,
+        value,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.setint32
+fn ViewAccess::set_int32<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    value: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.set_value(
+        receiver,
+        request,
+        match flag {
+            None => Boolean(false),
+            Some(x) => x,
+        },
+        EInt32,
+        value,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.setuint32
+fn ViewAccess::set_uint32<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    value: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.set_value(
+        receiver,
+        request,
+        match flag {
+            None => Boolean(false),
+            Some(x) => x,
+        },
+        EUint32,
+        value,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.setbigint64
+fn ViewAccess::set_bigint64<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    value: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.set_value(
+        receiver,
+        request,
+        match flag {
+            None => Undefined,
+            Some(x) => x,
+        },
+        EBigInt64,
+        value,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.setbiguint64
+fn ViewAccess::set_biguint64<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    value: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.set_value(
+        receiver,
+        request,
+        match flag {
+            None => Undefined,
+            Some(x) => x,
+        },
+        EBigUint64,
+        value,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.setfloat16
+fn ViewAccess::set_float16<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    value: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.set_value(
+        receiver,
+        request,
+        match flag {
+            None => Boolean(false),
+            Some(x) => x,
+        },
+        EFloat16,
+        value,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.setfloat32
+fn ViewAccess::set_float32<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    value: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.set_value(
+        receiver,
+        request,
+        match flag {
+            None => Boolean(false),
+            Some(x) => x,
+        },
+        EFloat32,
+        value,
+    )
+}
+
+// ECMA-262 #sec-dataview.prototype.setfloat64
+fn ViewAccess::set_float64<S>(
+    p: ViewAccess<S>,
+    receiver: Value,
+    request: Value,
+    value: Value,
+    flag: Option<Value>,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    p.set_value(
+        receiver,
+        request,
+        match flag {
+            None => Boolean(false),
+            Some(x) => x,
+        },
+        EFloat64,
+        value,
+    )
+}

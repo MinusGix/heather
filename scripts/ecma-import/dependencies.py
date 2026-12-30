@@ -7,7 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
-from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, VIEW_ACCESSORS, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
+from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, VIEW_ACCESSORS, VIEW_METHODS, VIEW_VALUES, VIEW_WRITE, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
                     INDEX_BUILTINS, INTEGER_RANGE, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, POINT_HEADERS, STRING_BUILTINS, TO_INTEGER, SUPER, THIS_HEADERS, UTF16_HEADERS,
                     ARRAY_AT, ARRAY_LENGTH, SIZE_NUMBER, DIGIT_HEADERS, TO_INDEX, TO_LENGTH, UNBOX_BUILTINS)
 from structured import require, unwrap, variable
@@ -121,6 +121,12 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     if kind == "BuiltinHead" and "Getter" not in op["path"] and builtin_path(op["path"]) == "BigInt.prototype.toString":
         require(len(params) == 1, "expected optional radix")
         optional = 0
+    if kind == "BuiltinHead" and "Getter" not in op["path"]:
+        path = builtin_path(op["path"])
+        key = "sec-" + path.lower()
+        if key in VIEW_METHODS and "_littleEndian_" in VIEW_METHODS[key]:
+            optional = 2 if path.startswith("DataView.prototype.set") else 1
+            require(len(params) == optional + 1, "expected optional byte order")
     for i, p in enumerate(params):
         expected = "Optional" if i == optional else "Normal"
         require(p["kind"] == {expected: {}}, "unexpected parameter kind")
@@ -135,8 +141,9 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             return name + " ( )"
         if optional == 0:
             return f"{name} ( [ _{params[0]['name']}_ ] )"
-        if optional == 1:
-            return f"{name} ( _{params[0]['name']}_ [ , _{params[1]['name']}_ ] )"
+        if optional is not None:
+            required = ", ".join(f"_{p['name']}_" for p in params[:optional])
+            return f"{name} ( {required} [ , _{params[optional]['name']}_ ] )"
         return name + " ( " + ", ".join(f"_{p['name']}_" for p in params) + " )"
     if kind == "InternalMethodHead":
         spelling = {"a Proxy exotic object": "a Proxy Exotic Object", "an ordinary object": "an Ordinary Object"}
@@ -300,6 +307,15 @@ def audit(algorithm, calls, arities):
         extra.update({"ToObject": ("?", 1), "LengthOfArrayLike": ("?", 1), "ToString": ("!", 1)})
     if algorithm.clause in STRING_BUILTINS or algorithm.clause in INDEX_BUILTINS:
         extra.update({"RequireObjectCoercible": ("?", 1), "ToString": ("?", 1)})
+    if algorithm.clause in VIEW_METHODS:
+        if "_value_" in VIEW_METHODS[algorithm.clause]:
+            extra["SetViewValue"] = ("?", 5)
+        else:
+            extra["GetViewValue"] = ("?", 4)
+    if algorithm.clause in VIEW_VALUES:
+        extra.update({"RequireInternalSlot": ("?", 2), "ToIndex": ("?", 1)})
+        if algorithm.clause == VIEW_WRITE:
+            extra.update({"ToBigInt": ("?", 1), "ToNumber": ("?", 1)})
     if algorithm.clause in COLLECTION_BUILTINS | VIEW_ACCESSORS:
         extra["RequireInternalSlot"] = ("?", 2)
         if algorithm.name in ("Map.prototype.getOrInsertComputed", "Map.prototype.forEach", "Set.prototype.forEach"):

@@ -1,0 +1,114 @@
+// The engine fixture installs real @@toPrimitive methods. The
+// program specifies only their replies and buffer effects. Neither
+// callback order nor the final exception is fixed by the fixture.
+import self::view_zero;
+import self::view_flags;
+
+namespace AccessProbe {
+    inductive Edit {
+        Keep,
+        Shrink,
+        Restore,
+        Detach,
+    }
+
+    struct Reply {
+        edit: Edit,
+        answer: Result<Value, Value>,
+    }
+
+    struct Event {
+        receiver: Value,
+        arguments: List<Value>,
+    }
+
+    struct Tape {
+        calls: List<Event>,
+        exception: Option<Allocation>,
+    }
+
+    fn Heap → Sort { ViewHeap<Tape> }
+
+    fn Machine → Sort { ViewAccess<Tape> }
+
+    fn seed → List<u8> { [165, 18, 52, 86, 120, 154, 188, 222, 240, 90] }
+
+    fn initial(limit: Option<ℕ>) → Heap {
+        ViewHeap::mk(λ _ => LocalBuffer(seed, limit), CandidateExecution::initial, Tape::mk([], None))
+    }
+
+    // The two zero-length transitions in the script are resize(0)
+    // and resize(0) followed by resize(10). Model the callback's
+    // resulting bytes here, not the implementation of resize.
+    fn apply_edit(s: Heap, edit: Edit) → Heap {
+        match s.buffers(0) {
+            LocalBuffer(_, limit) => match edit {
+                Keep => s,
+                Shrink => s.replace(0, LocalBuffer([], limit)),
+                Restore => s.replace(0, LocalBuffer(List::replicate(10, 0), limit)),
+                Detach => s.replace(0, DetachedBuffer(limit)),
+            },
+            _ => s,
+        }
+    }
+
+    fn call(index, value: Reply, receiver: Value, args: List<Value>) → Eval<Heap, Value> {
+        let r := match receiver {
+            Object(4) => index,
+            Object(5) => value,
+            _ => Reply::mk(Keep, Err(Null)),
+        };
+        apply Eval::mk;
+        λ s => {
+            let tape := s.other;
+            let record := tape with { calls = tape.calls ++ [Event::mk(receiver, args)] };
+            (r.answer, apply_edit(s with { other = record }, r.edit))
+        }
+    }
+
+    // Object 0 is the buffer, 1 the writer and 2 an offset reader.
+    // Object 3 fails the brand check. Receivers 4, 5 and 6 are the
+    // index, value and flag objects. Only 7 is marked by a web host.
+    fn table(id: ℕ) → Option<DataView> {
+        match id {
+            1 => Some(DataView::mk(0, 0, Some(9))),
+            2 => Some(DataView::mk(0, 1, Some(8))),
+            _ => None,
+        }
+    }
+
+    fn reader(base: Machine) → Machine {
+        base with { views = base.views with { table = table }, host = Web(λ id => id == 7), symbol = 0 }
+    }
+
+    fn machine(base: Machine, index, value: Reply) → Machine {
+        let allocate :=
+            λ (kind: Allocation, s: Heap) => (9, s with { other = s.other with { exception = Some(kind) } });
+        let get := λ (id: ℕ, key: PropertyKey, receiver: Value) => match key {
+            SymbolKey(0) => match id {
+                4 => Eval::pure<Heap>(Object(8)),
+                5 => Eval::pure(Object(8)),
+                6 => Eval::pure(Object(8)),
+                _ => Eval::pure(Undefined),
+            },
+            _ => Eval::pure(Undefined),
+        };
+        let ops := base.views.vm.ops with { allocate = allocate, get = get };
+        let vm := Calls::mk(ops, λ id => id == 8, λ _ _ => call(index, value));
+        let p := reader(base);
+        p with { views = p.views with { vm = vm } }
+    }
+
+    struct Answer {
+        result: Result<Option<Value>, Value>,
+        tape: Tape,
+        buffer: ArrayBuffer,
+    }
+
+    fn observe(limit: Option<ℕ>, e: Eval<Heap, Option<Value>>) → Answer {
+        let (result, s) := e.run(initial(limit));
+        Answer::mk(result, s.other, s.buffers(0))
+    }
+
+    fn event(id: ℕ) → Event { Event::mk(Object(id), [Hint::argument(Some(NumberHint))]) }
+}

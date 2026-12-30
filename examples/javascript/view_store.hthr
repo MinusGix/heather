@@ -1,0 +1,61 @@
+// The argument conversions and bounds checks are in view_access.
+// Lifting the two buffer operations into the evaluation state keeps
+// one buffer table for all views, so an alias sees the same write.
+import self::view_state;
+import self::bigint_conversions;
+
+struct ViewAccess<S> {
+    views: Views<S>,
+    host: Host,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    nan: Interchange::Choices,
+}
+
+namespace ViewHeap {
+    fn replace<S>(s: ViewHeap<S>, id: ℕ, b: ArrayBuffer) → ViewHeap<S> {
+        s with { buffers = λ i => if i == id { b } else { s.buffers(i) } }
+    }
+}
+
+namespace ViewAccess {
+    fn load<S>(
+        p: ViewAccess<S>,
+        w: ViewWitness,
+        address: ℕ,
+        t: ArrayElement,
+        typed: Bool,
+        order: ReadOrder,
+        little: Bool,
+    ) → Eval<ViewHeap<S>, Option<Value>> {
+        apply Eval::mk;
+        λ state => {
+            match w.buffer.get_value(address, t, typed, order, Some(little), p.views.agent, state.events, p.views.pick) {
+                None => (Ok(None), state),
+                Some(pair) => (Ok(Some(pair.fst.as_value())), state with { events = pair.snd }),
+            }
+        }
+    }
+
+    fn store<S>(
+        p: ViewAccess<S>,
+        w: ViewWitness,
+        address: ℕ,
+        t: ArrayElement,
+        number: Numeric,
+        typed: Bool,
+        order: MemoryOrder,
+        little: Bool,
+    ) → Eval<ViewHeap<S>, Option<Unit>> {
+        apply Eval::mk;
+        λ state => {
+            match w.buffer.set_value(address, t, number, typed, order, Some(little), p.views.agent, state.events, p.nan) {
+                None => (Ok(None), state),
+                Some(pair) => {
+                    let next := state.replace(w.view.buffer, pair.fst);
+                    (Ok(Some(())), next with { events = pair.snd })
+                },
+            }
+        }
+    }
+}

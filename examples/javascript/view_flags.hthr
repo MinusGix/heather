@@ -1,0 +1,82 @@
+// get/setBig{Int,Uint}64 pass a missing littleEndian through to the
+// helper. The built-in argument convention and ToBoolean make that
+// observationally identical to supplying false, even with effectful
+// conversions and a host with document.all.
+import self::view_methods;
+import self::view_dispatch;
+
+theorem Views::branded_eq<S, A>(
+    m: Views<S>, x: Value, f, g: DataView → Eval<ViewHeap<S>, Option<A>>, s: ViewHeap<S>,
+    same: ∀ v: DataView, f(v).run(s) = g(v).run(s),
+): m.branded(x, f).run(s) = m.branded(x, g).run(s) {
+    rw(Views::dispatch, Views::dispatch);
+    match m.lookup(x) {
+        None => Refl(),
+        Some(v) => same(v),
+    }
+}
+
+namespace ViewAccess {
+    theorem read_flag<S>(
+        p: ViewAccess<S>, v: DataView, i: JSSize, a, b: Value, t: ArrayElement,
+        same: p.host.to_boolean(a) = p.host.to_boolean(b),
+    ): p.read_at(v, i, a, t) = p.read_at(v, i, b, t) {
+        by rw(read_at, same)
+    }
+
+    theorem write_flag<S>(
+        p: ViewAccess<S>, v: DataView, i: JSSize, a, b: Value, t: ArrayElement, n: Numeric,
+        same: p.host.to_boolean(a) = p.host.to_boolean(b),
+    ): p.write_at(v, i, a, t, n) = p.write_at(v, i, b, t, n) {
+        by rw(write_at, same)
+    }
+
+    theorem get_flag<S>(
+        p: ViewAccess<S>, x, request, a, b: Value, t: ArrayElement, s: ViewHeap<S>,
+        same: p.host.to_boolean(a) = p.host.to_boolean(b),
+    ): p.get_value(x, request, a, t).run(s) = p.get_value(x, request, b, t).run(s) {
+        let index := p.views.vm.to_index(p.symbol, p.policy, request);
+        rw(get_value);
+        p.views.branded_eq(x,
+            λ v => index.bind(λ i => p.read_at(v, i, a, t)),
+            λ v => index.bind(λ i => p.read_at(v, i, b, t)), s,
+            λ v => index.then_eq(λ i => p.read_at(v, i, a, t), λ i => p.read_at(v, i, b, t), s,
+                λ i st => cong_fn(λ f => f.run(st), p.read_flag(v, i, a, b, t, same))))
+    }
+
+    theorem set_flag<S>(
+        p: ViewAccess<S>, x, request, value, a, b: Value, t: ArrayElement, s: ViewHeap<S>,
+        same: p.host.to_boolean(a) = p.host.to_boolean(b),
+    ): p.set_value(x, request, a, t, value).run(s) = p.set_value(x, request, b, t, value).run(s) {
+        let index := p.views.vm.to_index(p.symbol, p.policy, request);
+        let number := p.convert(t, value);
+        have op: p.write(x, request, a, t, value).run(s) = p.write(x, request, b, t, value).run(s) := {
+            rw(write);
+            p.views.branded_eq(x,
+                λ v => index.bind(λ i => number.bind(λ n => p.write_at(v, i, a, t, n))),
+                λ v => index.bind(λ i => number.bind(λ n => p.write_at(v, i, b, t, n))), s,
+                λ v => index.then_eq(
+                    λ i => number.bind(λ n => p.write_at(v, i, a, t, n)),
+                    λ i => number.bind(λ n => p.write_at(v, i, b, t, n)), s,
+                    λ i st => number.then_eq(λ n => p.write_at(v, i, a, t, n), λ n => p.write_at(v, i, b, t, n), st,
+                        λ n out => cong_fn(λ f => f.run(out), p.write_flag(v, i, a, b, t, n, same))),
+                ))
+        };
+        rw(set_value);
+        Eval::map_eq(p.write(x, request, a, t, value), p.write(x, request, b, t, value),
+            λ done => done.map(λ _ => Undefined), s, op)
+    }
+
+    theorem absent<S>(p: ViewAccess<S>, x, request, value: Value, s: ViewHeap<S>):
+        p.get_bigint64(x, request, None).run(s) = p.get_bigint64(x, request, Some(Boolean(false))).run(s)
+            ∧ p.get_biguint64(x, request, None).run(s) = p.get_biguint64(x, request, Some(Boolean(false))).run(s)
+            ∧ p.set_bigint64(x, request, value, None).run(s) = p.set_bigint64(x, request, value, Some(Boolean(false))).run(s)
+            ∧ p.set_biguint64(x, request, value, None).run(s) = p.set_biguint64(x, request, value, Some(Boolean(false))).run(s)
+    {
+        let a := Undefined;
+        let b := Boolean(false);
+        rw(get_bigint64, get_biguint64, set_bigint64, set_biguint64);
+        ⟨p.get_flag(x, request, a, b, EBigInt64, s, Refl()), p.get_flag(x, request, a, b, EBigUint64, s, Refl()),
+            p.set_flag(x, request, value, a, b, EBigInt64, s, Refl()), p.set_flag(x, request, value, a, b, EBigUint64, s, Refl())⟩
+    }
+}

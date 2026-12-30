@@ -1,0 +1,83 @@
+// Exceptional exits distinguish the brand check, the two user calls
+// and the final witness. The flag is an object whose conversion would
+// throw. Its @@toPrimitive method must never run.
+import self::view_copied;
+
+namespace AccessProbe {
+    fn nine → JSSize { Restricted::mk(9, by decide) }
+
+    fn access(p: Machine, writing: Bool, x, flag: Value, t: ArrayElement) → Eval<Heap, Option<Value>> {
+        if writing {
+            p.set_value(x, Object(4), flag, t, Object(5))
+        } else {
+            p.get_value(x, Object(4), flag, t)
+        }
+    }
+
+    fn attempt(limit: Option<ℕ>, base: Machine, act: Action, index, value: Reply) → Answer {
+        observe(limit, act(machine(base, index, value)))
+    }
+
+    fn raised(s: Heap, kind: Allocation) → Answer {
+        Answer::mk(Err(Object(9)), s.other with { exception = Some(kind) }, s.buffers(0))
+    }
+
+    fn interrupted_by(s: Heap) → Answer { Answer::mk(Err(Null), s.other, s.buffers(0)) }
+
+    theorem brand_check(
+        limit: Option<ℕ>, base: Machine, act: Action, writing: Bool, flag: Value, t: ArrayElement,
+        method: ∀ p: Machine, act(p) = access(p, writing, Object(3), flag, t),
+    ):
+        attempt(limit, base, act, Reply::mk(Keep, Err(Null)), Reply::mk(Keep, Err(Null))) = raised(initial(limit), TypeError)
+    {
+        let r := Reply::mk(Keep, Err(Null));
+        let p := machine(base, r, r);
+        have both := p.unbranded(Object(3), Object(4), flag, Object(5), t, Refl());
+        have fail: act(p) = p.views.failure() := {
+            rw(method, access);
+            match writing {
+                true => both.right,
+                false => both.left,
+            }
+        };
+        rw(attempt, fail);
+        Refl()
+    }
+
+    theorem index_check(
+        limit: Option<ℕ>, base: Machine, act: Action, writing: Bool, flag: Value, t: ArrayElement, edit: Edit,
+        method: ∀ p: Machine, act(p) = access(p, writing, Object(1), flag, t),
+    ): attempt(limit, base, act, Reply::mk(edit, Err(Null)), Reply::mk(Keep, Err(Null)))
+        = interrupted_by(step(initial(limit), 4, edit))
+    {
+        let r := Reply::mk(Keep, Err(Null));
+        let p := machine(base, Reply::mk(edit, Err(Null)), r);
+        let s := step(initial(limit), 4, edit);
+        have both := p.index_throw(Object(1), Object(4), flag, Object(5), t, target,
+            initial(limit), s, Null, Refl(), index_thrown(limit, base, edit, r, Null));
+        have fail: act(p).run(initial(limit)) = (Err(Null), s) := {
+            rw(method, access);
+            match writing {
+                true => both.right,
+                false => both.left,
+            }
+        };
+        by rw(attempt, observe, fail)
+    }
+
+    theorem value_check(
+        limit: Option<ℕ>, base: Machine, act: Action, flag: Value, t: ArrayElement, first, second: Edit, i: JSSize,
+        method: ∀ p: Machine, act(p) = access(p, true, Object(1), flag, t),
+    ):
+        attempt(limit, base, act, index_reply(first, i), Reply::mk(second, Err(Null))) = interrupted_by(after(limit, first, second))
+    {
+        let r := Reply::mk(second, Err(Null));
+        let index := index_reply(first, i);
+        let p := machine(base, index, r);
+        let mid := step(initial(limit), 4, first);
+        have fail := p.conversion_throw(Object(1), Object(4), flag, Object(5), t, target,
+            initial(limit), mid, after(limit, first, second), i, Null, Refl(), as_index(limit, base, first, r, i),
+            thrown(base, index, second, Null, mid, t));
+        by rw(attempt, method, observe, access, fail)
+    }
+}

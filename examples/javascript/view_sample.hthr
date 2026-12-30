@@ -1,0 +1,87 @@
+// Copy from the second view into the first via both callbacks.
+// The stored value is the actual result of the selected public getter.
+import self::view_callbacks;
+import self::view_copy;
+import self::element_laws;
+
+namespace AccessProbe {
+    fn Action → Sort { Machine → Eval<Heap, Option<Value>> }
+
+    fn one → JSSize { Restricted::mk(1, by decide) }
+
+    fn sample → DataView { DataView::mk(0, 1, Some(8)) }
+
+    fn target → DataView { DataView::mk(0, 0, Some(9)) }
+
+    fn source(t: ArrayElement) → List<u8> {
+        seed.window(1, 1 + t.row().size)
+    }
+
+    fn copy(limit: Option<ℕ>, base: Machine, read, write: Action, first, second: Edit) → Option<Answer> {
+        let (result, s) := read(reader(base)).run(initial(limit));
+        match result {
+            Ok(Some(x)) => {
+                let vm := machine(base, index_reply(first, one), Reply::mk(second, Ok(x)));
+                let (reply, after) := write(vm).run(s);
+                Some(Answer::mk(reply, after.other, after.buffers(0)))
+            },
+            _ => None,
+        }
+    }
+
+    theorem width(t: ArrayElement): t.row().size <= 8 {
+        have w := t.width;
+        by omega
+    }
+
+    theorem sample_room(limit: Option<ℕ>, t: ArrayElement): sample.Room(JSSize::zero, t, limit, seed.len()) {
+        have bound := width(t);
+        have ok: 1 + 8 <= seed.len() := by decide;
+        have fit: 0 + t.row().size <= 8 := by omega;
+        ⟨ok, fit⟩
+    }
+
+    theorem target_room(limit: Option<ℕ>, t: ArrayElement): target.Room(one, t, limit, 10) {
+        have bound := width(t);
+        have ok: 0 + 9 <= 10 := by decide;
+        have fit: 1 + t.row().size <= 9 := by omega;
+        ⟨ok, fit⟩
+    }
+
+    theorem size(t: ArrayElement): source(t).len() = t.row().size {
+        have bound := width(t);
+        have count: seed.len() = 10 := Refl();
+        have fits: 1 + t.row().size <= seed.len() := by omega;
+        len_window(seed, 1, 1 + t.row().size, fits).trans(window_width(1, t.row().size))
+    }
+
+    theorem read_source(limit: Option<ℕ>, base: Machine, t: ArrayElement, flag: Value):
+        reader(base).get_value(Object(2), Number(JSSize::zero.number()), flag, t).run(initial(limit)) =
+        (Ok(Some(t.from_raw_bytes(source(t), reader(base).host.to_boolean(flag)).as_value())), initial(limit))
+    {
+        reader(base).read_bytes(Object(2), flag, sample, JSSize::zero, t, initial(limit), seed,
+            limit, Refl(), Refl(), sample_room(limit, t))
+    }
+
+    theorem kind(
+        base: Machine, index: Reply, edit: Edit, h: Heap, t: ArrayElement, v: Numeric,
+        right: v.has_kind(t.is_bigint()) = true,
+    ): machine(base, index, Reply::mk(edit, Ok(v.as_value()))).convert(t, Object(5)).run(h)
+        = (Ok(v), step(h, 5, edit))
+    {
+        match v {
+            AsNumber(n) => {
+                have bit: t.is_bigint() = false := by ground(Numeric::has_kind, t.is_bigint());
+                have done := numeric(base, index, edit, h, t, n, 0);
+                rw(ArrayElement::numeric, bit) in done;
+                done
+            },
+            AsBigInt(z) => {
+                have bit: t.is_bigint() = true := right;
+                have done := numeric(base, index, edit, h, t, JSNumber::zero(false), z);
+                rw(ArrayElement::numeric, bit) in done;
+                done
+            },
+        }
+    }
+}

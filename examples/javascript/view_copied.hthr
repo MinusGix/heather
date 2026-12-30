@@ -1,0 +1,67 @@
+// Specialize the general byte law to the two views and callbacks.
+// The two action equations are discharged by the public methods,
+// including the cases where the byte-order argument is omitted.
+import self::view_clean;
+
+namespace AccessProbe {
+    fn after(limit: Option<ℕ>, first, second: Edit) → Heap {
+        step(step(initial(limit), 4, first), 5, second)
+    }
+
+    fn destination(limit: Option<ℕ>, data: List<u8>, t: ArrayElement, a, b: Bool) → ArrayBuffer {
+        LocalBuffer(data.put_window(1, ArrayElement::rearrange(source(t), a, b)), limit)
+    }
+
+    theorem placed(
+        limit: Option<ℕ>, base: Machine, t: ArrayElement, first, second: Edit, flag: Value, little: Bool,
+        data: List<u8>,
+        count: data.len() = 10,
+        backing: after(limit, first, second).buffers(0) = LocalBuffer(data, limit),
+    ): machine(base, index_reply(first, one), Reply::mk(second, Ok(t.from_raw_bytes(source(t), little).as_value())))
+        .set_value(Object(1), Object(4), flag, t, Object(5)).run(initial(limit))
+        = (Ok(Some(Undefined)), after(limit, first, second).replace(0, destination(limit, data, t, little, reader(base).host.to_boolean(flag))))
+    {
+        let value := t.from_raw_bytes(source(t), little);
+        let index := index_reply(first, one);
+        let reply := Reply::mk(second, Ok(value.as_value()));
+        let p := machine(base, index, reply);
+        let middle := step(initial(limit), 4, first);
+        have converted := kind(base, index, second, middle, t, value, t.decoded_kind(source(t), little));
+        have room: target.Room(one, t, limit, data.len()) := { rw(count); target_room(limit, t) };
+        p.write_bytes(Object(1), Object(4), flag, Object(5), target, one, t, initial(limit),
+            middle, after(limit, first, second), data, limit, source(t), little, size(t), stable(t, little),
+            Refl(), as_index(limit, base, first, reply, one), converted, backing, room)
+    }
+
+    priv theorem executed(
+        limit: Option<ℕ>, base: Machine, read, write: Action, first, second: Edit, value: Value, s: Heap,
+        get: read(reader(base)).run(initial(limit)) = (Ok(Some(value)), initial(limit)),
+        set: write(machine(base, index_reply(first, one), Reply::mk(second, Ok(value)))).run(initial(limit))
+            = (Ok(Some(Undefined)), s),
+    ): copy(limit, base, read, write, first, second) = Some(Answer::mk(Ok(Some(Undefined)), s.other, s.buffers(0))) {
+        by rw(copy, get, set)
+    }
+
+    theorem copied(
+        limit: Option<ℕ>, base: Machine, read, write: Action, first, second: Edit, t: ArrayElement, a, b: Value,
+        data: List<u8>,
+        count: data.len() = 10,
+        backing: after(limit, first, second).buffers(0) = LocalBuffer(data, limit),
+        get: ∀ p: Machine, read(p) = p.get_value(Object(2), Number(JSSize::zero.number()), a, t),
+        set: ∀ p: Machine, write(p) = p.set_value(Object(1), Object(4), b, t, Object(5)),
+    ): copy(limit, base, read, write, first, second) =
+        Some(Answer::mk(Ok(Some(Undefined)), after(limit, first, second).other,
+            destination(limit, data, t, reader(base).host.to_boolean(a), reader(base).host.to_boolean(b))))
+    {
+        let host := reader(base).host;
+        let value := t.from_raw_bytes(source(t), host.to_boolean(a)).as_value();
+        let out := destination(limit, data, t, host.to_boolean(a), host.to_boolean(b));
+        let s := after(limit, first, second).replace(0, out);
+        have got: read(reader(base)).run(initial(limit)) = (Ok(Some(value)), initial(limit))
+            := { rw(get); read_source(limit, base, t, a) };
+        have done: write(machine(base, index_reply(first, one), Reply::mk(second, Ok(value)))).run(initial(limit))
+            = (Ok(Some(Undefined)), s)
+            := { rw(set); placed(limit, base, t, first, second, b, host.to_boolean(a), data, count, backing) };
+        executed(limit, base, read, write, first, second, value, s, got, done)
+    }
+}
