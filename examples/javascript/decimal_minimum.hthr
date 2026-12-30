@@ -1,0 +1,99 @@
+// From 10^20 through 10^20 + 8190, even the upper choice is no
+// farther than half a binary64 step from 10^20.
+import self::integer_routes;
+import self::decimal_window;
+
+namespace IntegerText {
+    theorem twenty_one(n: ℕ, lo: 10 ^ 20 <= n, hi: n < 10 ^ 21): step(n) = 10 {
+        have upper: units(n).len() <= 21 := JSRadix::length_iff(JSRadix::decimal, n, 21, by omega).mpr(hi);
+        have lower: ¬(units(n).len() <= 20) := λ h => {
+            have small := JSRadix::length_iff(JSRadix::decimal, n, 20, by omega).mp(h);
+            lt_irrefl(n, le_trans(small, lo))
+        };
+        have e: places(n) = 1 := { rw(places); by omega };
+        rw(step, e, pow_one);
+        Refl()
+    }
+
+    theorem identical(n: ℕ, h: step(n) ∣ n): Coincide(n) {
+        have both := divided(n, h);
+        rw(Coincide, both.left, both.right);
+        ⟨_, SafeInteger::total(OfNat(n)), SafeInteger::total(OfNat(n))⟩
+    }
+}
+
+namespace DecimalWindow {
+    priv theorem next_ten(k: ℕ): 10 ^ k * 10 = 10 ^ Succ(k) { Refl() }
+
+    theorem digits(n: ℕ, hi: n <= start + 2 ^ 14): n < 10 ^ 21 {
+        have inc := add_le_mono_l(start, 2 ^ 14, 2 ^ 15, pow_le_pow_r(2, 14, 15, by omega, by omega));
+        have high := lt_of_le_lt(le_trans(hi, inc), ceiling);
+        have b := mul_le_mono(2 ^ 66, 10 ^ 20, 2, 10, floor, by omega);
+        rw(SafeInteger::shift(66), next_ten(20)) in b;
+        lt_of_lt_of_le(high, b)
+    }
+
+    theorem decade(n: ℕ, lo: start <= n, hi: n <= start + 2 ^ 14): IntegerText::step(n) = 10 {
+        IntegerText::twenty_one(n, lo, digits(n, hi))
+    }
+
+    theorem aligned: 10 ∣ start {
+        have a := pow_dvd_pow_of_le(10, 1, 20, ten_positive, by omega);
+        rw(pow_one) in a;
+        a
+    }
+
+    priv theorem inside(n, a, b: ℕ, low: a <= n, high: n <= a + b): ∃ i: ℕ, n = a + i ∧ i <= b {
+        ⟨n - a, le_add(a, n, low).symm, by omega⟩
+    }
+
+    theorem beginning(n: ℕ, lo: start <= n, hi: n <= start + 8190): SafeInteger::NumberFor(OfNat(n), FFin(left)) {
+        have ⟨i, eq, bound⟩ := inside(n, start, 8190, lo, hi);
+        rw(eq);
+        early(i, by omega)
+    }
+
+    theorem multiple_ten: 10 ∣ 8190 {
+        have eq: 819 * 10 = 8190 := by omega;
+        rw(-eq);
+        dvd_mul_left(10, 819, ten_positive)
+    }
+
+    theorem both(n: ℕ, lo: start <= n, hi: n <= start + 8190): IntegerText::Coincide(n) {
+        have d := decade(n, lo, le_trans(hi, add_le_mono_l(start, 8190, 2 ^ 14, by decide)));
+        have a := IntegerText::floor(n, start, { rw(d); aligned }, lo);
+        have b := IntegerText::ceiling(
+            n,
+            start + 8190,
+            { rw(d); dvd_add(10, start, 8190, ten_positive, aligned, multiple_ten) },
+            hi,
+        );
+        have x := beginning(IntegerText::lower(n), a, le_trans(IntegerText::below(n), hi));
+        have y := beginning(IntegerText::higher(n), le_trans(lo, IntegerText::above(n)), b);
+        ⟨FFin(left), x, y⟩
+    }
+
+    fn cutoff(base: ℕ) → ℕ { base + 8191 }
+
+    fn threshold → ℕ { cutoff(start) }
+
+    priv theorem previous(base, n: ℕ, h: n < cutoff(base)): n <= base + 8190 { rw(cutoff) in h; by omega }
+
+    theorem below(n: ℕ, h: n < threshold): IntegerText::Coincide(n) {
+        if small: n < start {
+            have size := JSRadix::length_iff(JSRadix::decimal, n, 20, by omega).mpr(small);
+            IntegerText::identical(n, IntegerText::short_divides(n, IntegerText::short(n, size)))
+        } else {
+            both(n, by omega, previous(start, n, h))
+        }
+    }
+
+    theorem minimum(
+        z: ℤ, s: JSString,
+        text: JSBigInt::to_string(z, JSRadix::decimal) = Some(s),
+        h: z.nat_abs() < threshold,
+        p: NumericText::Policy,
+    ): JSNumber::equal(SafeInteger::from_integer(z), s.to_number(p)) {
+        IntegerText::robust(z, s, text).mpr(below(z.nat_abs(), h))(p)
+    }
+}

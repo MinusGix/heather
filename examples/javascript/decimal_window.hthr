@@ -1,0 +1,123 @@
+// Locate the first 21-digit integer on the binary64 grid.
+// All powers stay symbolic except for small comparisons.
+import self::adjacent_rounding;
+
+namespace DecimalWindow {
+    fn start → ℕ { 10 ^ 20 }
+
+    fn mant → ℕ { 5 ^ 20 * 2 ^ 6 }
+
+    theorem location: mant * 2 ^ 14 = start { rw(mant, mul_assoc, -pow_add(2, 6, 14), -mul_pow(5, 2, 20)); Refl() }
+
+    priv theorem raise(a, b, k: ℕ, h: a <= b): a ^ k <= b ^ k {
+        match k {
+            0 => le_refl(1),
+            Succ(j) with (ih) => mul_le_mono(_, _, _, _, ih, h),
+        }
+    }
+
+    // 2^11 <= 21 * 10^2 and 21^3 < 10^4.
+    priv theorem tenth: 2 ^ 33 <= 10 ^ 10 {
+        have bound := raise(2 ^ 11, 21 * 10 ^ 2, 3, by decide);
+        have scale := mul_le_mono(21 ^ 3, 10 ^ 4, (10 ^ 2) ^ 3, (10 ^ 2) ^ 3, by decide, le_refl(_));
+        rw(-pow_mul, mul_pow) in bound;
+        rw(-pow_mul, -pow_add) in scale;
+        rw(-pow_mul(10, 2, 3)) in bound;
+        le_trans(bound, scale)
+    }
+
+    theorem floor: 2 ^ 66 <= start {
+        have sq := raise(2 ^ 33, 10 ^ 10, 2, tenth);
+        rw(-pow_mul, -pow_mul) in sq;
+        sq
+    }
+
+    // 10^18 <= 2^60, leaving a margin larger than two grid steps.
+    theorem ceiling: start + 2 ^ 15 < 2 ^ 67 {
+        have a := raise(10 ^ 3, 2 ^ 10, 6, by decide);
+        rw(-pow_mul, -pow_mul) in a;
+        have b: 2 ^ 15 <= 2 ^ 60 := pow_le_pow_r(2, 15, 60, by omega, by omega);
+        have c := mul_le_mono(10 ^ 18, 2 ^ 60, 10 ^ 2, 10 ^ 2, a, le_refl(_));
+        have d := mul_lt_mono_l(2 ^ 60, 10 ^ 2 + 1, 2 ^ 7, pow_two_pos(60), by decide);
+        rw(-pow_add(10, 18, 2)) in c;
+        rw(mul_add_distr, unit_product, -pow_add(2, 60, 7)) in d;
+        have le: start + 2 ^ 15 <= 2 ^ 60 * 10 ^ 2 + 2 ^ 60 := add_le_mono(_, _, _, _, c, b);
+        lt_of_le_lt(le, d)
+    }
+
+    priv theorem shift(n, k: ℕ): Succ(n) * 2 ^ k = n * 2 ^ k + 2 ^ k { by ring }
+
+    priv theorem two_steps(n, k: ℕ): Succ(Succ(n)) * 2 ^ k = n * 2 ^ k + 2 ^ Succ(k) {
+        rw(shift(Succ(n), k), shift(n, k), add_assoc, pow_two_succ_add);
+        Refl()
+    }
+
+    priv theorem limits(
+        m, s: ℕ,
+        loc: m * 2 ^ 14 = s,
+        lo: 2 ^ 66 <= s, hi: s + 2 ^ 15 < 2 ^ 67,
+    ): 2 ^ 52 <= m ∧ Succ(m) < 2 ^ 53 {
+        have low: 2 ^ 52 <= m := le_of_not_lt(m, _, λ lt => {
+            have strict := mul_lt_mono_l(2 ^ 14, _, _, pow_two_pos(14), lt);
+            rw(mul_comm(_, m), loc, mul_comm(2 ^ 14, 2 ^ 52), -pow_add) in strict;
+            lt_irrefl(s, le_trans(strict, lo))
+        });
+        have high: Succ(Succ(m)) * 2 ^ 14 < 2 ^ 53 * 2 ^ 14 := { rw(-pow_add(2, 53, 14), two_steps, loc); hi };
+        have ge := lt_of_mul_lt_mul_r(_, _, _, high);
+        ⟨low, le_of_lt(ge)⟩
+    }
+
+    theorem band: 2 ^ 52 <= mant ∧ Succ(mant) < 2 ^ 53 {
+        limits(mant, start, location, floor, ceiling)
+    }
+
+    priv theorem usable(F: Format, all: F.cut = 0, m: ℕ, h: m < ftop(F)): m <= max_mag(F) {
+        rw(max_mag, all);
+        le_sub_of_add_le(m, 1, ftop(F), by omega)
+    }
+
+    priv fn point(m: ℕ, lo: 2 ^ 52 <= m, hi: m < 2 ^ 53) → Finite(binary64) {
+        JSNumber::normal(binary64, false, m, 1074 + 14, lo, usable(binary64, Refl(), m, hi), by omega)
+    }
+
+    fn left → Finite(binary64) { point(mant, band.left, le_of_lt(band.right)) }
+
+    fn right → Finite(binary64) { point(Succ(mant), le_succ_r(_, _, band.left), band.right) }
+
+    theorem first: fval(binary64, left) ≈ Rat::of_nat(start) {
+        rw(-location);
+        SafeInteger::shifted(left, 14, Refl(), Refl())
+    }
+
+    theorem second: fval(binary64, right) ≈ Rat::of_nat(start + 2 ^ 14) {
+        rw(-location, -shift(mant, 14));
+        SafeInteger::shifted(right, 14, Refl(), Refl())
+    }
+
+    priv theorem multiple(a: ℕ): Nat::Even(a * 2 ^ 6) {
+        rw(mul_comm);
+        dvd_mul_right(2, 2 ^ 6, a, by omega, even_pow_two(5))
+    }
+
+    priv theorem even_point(
+        m: ℕ, lo: 2 ^ 52 <= m, hi: m < 2 ^ 53,
+        h: Nat::Even(m),
+    ): Finite::Even(binary64, point(m, lo, hi)) {
+        h
+    }
+
+    theorem even: Finite::Even(binary64, left) {
+        even_point(mant, band.left, le_of_lt(band.right), multiple(5 ^ 20))
+    }
+
+    fn window → EvenPair(start, 14) { EvenPair::mk(left, right, first, second, even, floor, by omega) }
+
+    theorem early(i: ℕ, mid: i <= 8192): SafeInteger::NumberFor(OfNat(start + i), FFin(left)) {
+        window.early(i, { have half: 8192 + 8192 = 2 ^ 14 := by decide; by omega })
+    }
+
+    theorem late(i: ℕ, mid: 8192 < i, small: i <= 16384): SafeInteger::NumberFor(OfNat(start + i), FFin(right)) {
+        have span: 2 ^ 14 = 16384 := by decide;
+        window.late(i, by omega, by omega)
+    }
+}

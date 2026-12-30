@@ -1,0 +1,123 @@
+// Arithmetic description of the two permitted pre-rounding choices.
+// Include trailing zeroes in the place count. If the final place
+// already divides the input, the normalized numeral is short.
+import self::integer_text;
+
+namespace IntegerText {
+    fn places(n: ℕ) → ℕ { units(n).len() - 20 }
+
+    fn step(n: ℕ) → ℕ { 10 ^ places(n) }
+
+    fn lower(n: ℕ) → ℕ { (n / step(n)) * step(n) }
+
+    fn upper(n: ℕ) → ℕ { lower(n) + step(n) }
+
+    theorem positive(n: ℕ): 0 < step(n) { pow_pos(10, places(n), ten_positive) }
+
+    theorem original(n: ℕ): NumericText::digits_in(10, units(n)) = true ∧ NumericText::magnitude(10, units(n)) = n {
+        JSRadix::read(JSRadix::decimal, n)
+    }
+
+    theorem known(n: ℕ): NumericText::magnitude(10, NumericText::drop_leading(units(n))) = n {
+        NumericText::leading_value(units(n)).trans(original(n).right)
+    }
+
+    theorem size(n: ℕ, p: 0 < n): NumericText::drop_leading(units(n)).len() = units(n).len() {
+        let ds := NumericText::drop_leading(units(n));
+        have lo := NumericText::leading_len(units(n));
+        have short := NumericText::magnitude_bound(10, ds, NumericText::leading_digits(units(n), original(n).left));
+        rw(known(n)) in short;
+        have nonempty: 0 < ds.len() := if z: ds.len() = 0 {
+            rw(z, pow_zero) in short;
+            false_elim(lt_irrefl(n, by omega))
+        } else {
+            by omega
+        };
+        have hi: units(n).len() <= ds.len() :=
+            JSRadix::length_iff(JSRadix::decimal, n, ds.len(), nonempty).mpr(short);
+        by omega
+    }
+
+    theorem trimmed(n: ℕ): NumericText::decimal(parts(n)).mant * 10 ^ omitted(n) = n {
+        NumericText::trailing_value(NumericText::drop_leading(units(n))).symm.trans(known(n))
+    }
+
+    theorem length(n: ℕ): parts(n).digits.len() <= NumericText::drop_leading(units(n)).len() {
+        NumericText::trailing_len(NumericText::drop_leading(units(n)))
+    }
+
+    theorem short(n: ℕ, h: units(n).len() <= 20): parts(n).digits.len() <= 20 {
+        le_trans(length(n), le_trans(NumericText::leading_len(units(n)), h))
+    }
+
+    theorem short_divides(n: ℕ, h: parts(n).digits.len() <= 20): step(n) ∣ n {
+        if z: n = 0 {
+            rw(z);
+            dvd_zero(step(0))
+        } else {
+            have le: places(n) <= omitted(n) := { rw(places, omitted, size(n, by omega)); by omega };
+            have factors := pow_dvd_pow_of_le(10, places(n), omitted(n), ten_positive, le);
+            have multiple := dvd_mul_left(10 ^ omitted(n), NumericText::decimal(parts(n)).mant,
+                pow_pos(10, omitted(n), ten_positive));
+            rw(trimmed(n)) in multiple;
+            dvd_trans(step(n), _, n, positive(n), factors, multiple)
+        }
+    }
+
+    theorem long_places(n: ℕ, h: 20 < parts(n).digits.len()): places(n) = omitted(n) + excess(n) {
+        have pos: 0 < n := if z: n = 0 {
+            have a := short(n, JSRadix::length_iff(JSRadix::decimal, n, 20, by omega).mpr({
+                rw(z);
+                pow_pos(10, 20, ten_positive)
+            }));
+            false_elim(lt_irrefl(_, le_trans(h, a)))
+        } else {
+            by omega
+        };
+        have room := length(n);
+        rw(size(n, pos)) in room;
+        rw(places, omitted, size(n, pos), excess);
+        by omega
+    }
+
+    priv theorem rescale(a, e, t: ℕ): a * 10 ^ (t + e) = 10 ^ t * (a * 10 ^ e) { rw(pow_add); by ring }
+
+    theorem long_span(n: ℕ, h: 20 < parts(n).digits.len()):
+        low(n).mant * step(n) < n ∧ n < Succ(low(n).mant) * step(n)
+    {
+        let ds := NumericText::drop_leading(units(n));
+        let k := excess(n);
+        let t := omitted(n);
+        have valid := NumericText::trailing_digits(ds, NumericText::leading_digits(_, original(n).left));
+        have l := NumericText::between(parts(n), k, { rw(excess); by omega }, { rw(excess); by omega },
+            valid, NumericText::first_digit(ds));
+        have p := pow_pos(10, t, ten_positive);
+        have a := mul_lt_mono_l(_, _, _, p, l.left);
+        have b := mul_lt_mono_l(_, _, _, p, l.right);
+        have eq: 10 ^ t * NumericText::decimal(parts(n)).mant = n := mul_comm(_, _).trans(trimmed(n));
+        rw(eq) in a;
+        rw(eq) in b;
+        rw(step, long_places(n, h), rescale(low(n).mant, k, t), rescale(Succ(low(n).mant), k, t));
+        ⟨a, b⟩
+    }
+
+    theorem long_lower(n: ℕ, h: 20 < parts(n).digits.len()): n / step(n) = low(n).mant {
+        have ⟨a, b⟩ := long_span(n, h);
+        rw(mul_comm) in a;
+        rw(mul_comm) in b;
+        have lo := le_div_of_mul_le(n, _, low(n).mant, positive(n), by omega);
+        have hi := div_lt_of_lt_mul(n, _, _, b);
+        by omega
+    }
+
+    theorem precision(n: ℕ): parts(n).digits.len() <= 20 ↔ step(n) ∣ n {
+        ⟨short_divides(n), λ divides => if short: parts(n).digits.len() <= 20 {
+            short
+        } else {
+            have eq := div_mul_of_dvd(n, step(n), divides);
+            have bound := long_span(n, by omega).left;
+            rw(long_lower(n, by omega)) in eq;
+            false_elim(lt_irrefl(n, by omega))
+        }⟩
+    }
+}

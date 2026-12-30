@@ -1,0 +1,106 @@
+// The two extremal policies realize both nearest decimal grid
+// points, including the case where those points coincide.
+import self::short_integer;
+
+namespace IntegerText {
+    fn down → NumericText::Policy { λ _ => Truncate }
+
+    fn up → NumericText::Policy { λ _ => Increment }
+
+    fn higher(n: ℕ) → ℕ { Nat::round_up(n, step(n)) }
+
+    theorem below(n: ℕ): lower(n) <= n {
+        have h := div_mul_add_mod(n, step(n));
+        rw(lower);
+        by omega
+    }
+
+    theorem above(n: ℕ): n <= higher(n) { le_round_up(n, step(n)) }
+
+    theorem floor(n, a: ℕ, multiple: step(n) ∣ a, lo: a <= n): a <= lower(n) {
+        have eq := div_mul_of_dvd(a, step(n), multiple);
+        have le := le_div_of_mul_le(n, step(n), a / step(n), positive(n), { rw(mul_comm, eq); lo });
+        have bound := mul_le_mono_r(step(n), _, _, le);
+        rw(eq) in bound;
+        bound
+    }
+
+    theorem ceiling(n, b: ℕ, multiple: step(n) ∣ b, hi: n <= b): higher(n) <= b {
+        round_up_least(n, step(n), b, positive(n), multiple, hi)
+    }
+
+    theorem divided(n: ℕ, h: step(n) ∣ n): lower(n) = n ∧ higher(n) = n {
+        ⟨div_mul_of_dvd(n, _, h), round_up_of_dvd(n, _, positive(n), h)⟩
+    }
+
+    priv theorem next(a, d: ℕ, ne: a % d ≠ 0, pos: 0 < d): Nat::round_up(a, d) = (a / d) * d + d {
+        have lt := mod_lt(a, d, pos);
+        have reduced: d - (a % d) < d := by omega;
+        have eq := div_mul_add_mod(a, d);
+        rw(Nat::round_up, Nat::padding, mod_of_lt(_, _, reduced));
+        by omega
+    }
+
+    theorem choice(n: ℕ, policy: NumericText::Policy):
+        chosen(n, policy) = match policy(parts(n)) {
+            Truncate => lower(n),
+            Increment => higher(n),
+        }
+    {
+        rw(formula);
+        match e: Nat::eq_bool(n % step(n), 0) {
+            true => {
+                have both := divided(n, same_sound(e));
+                rw(both.left, both.right);
+                match policy(parts(n)) {
+                    _ => Refl(),
+                }
+            },
+            false => {
+                have different := ne_of_same(n % step(n), 0, e);
+                rw(higher, next(n, _, different, positive(n)));
+                match policy(parts(n)) {
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem take_lower(n: ℕ): chosen(n, down) = lower(n) { choice(n, down) }
+
+    theorem take_higher(n: ℕ): chosen(n, up) = higher(n) { choice(n, up) }
+
+    theorem possible(n, m: ℕ): (∃ policy: NumericText::Policy, chosen(n, policy) = m) ↔ lower(n) = m ∨ higher(n) = m {
+        ⟨
+            λ h => {
+                have ⟨policy, eq⟩ := h;
+                rw(-eq, choice);
+                match policy(parts(n)) {
+                    Truncate => Inl(Refl()),
+                    Increment => Inr(Refl()),
+                }
+            },
+            λ h => match h {
+                Inl(a) => ⟨down, take_lower(n).trans(a)⟩,
+                Inr(b) => ⟨up, take_higher(n).trans(b)⟩,
+            },
+        ⟩
+    }
+
+    // Strictly inside one decimal grid interval both choices really
+    // are available. Neither is lost by normalization.
+    theorem surround(
+        n, a: ℕ,
+        multiple: step(n) ∣ a,
+        lo: a < n,
+        hi: n < a + step(n),
+    ): lower(n) = a ∧ higher(n) = a + step(n) {
+        let d := step(n);
+        have eq := div_mul_of_dvd(a, d, multiple);
+        have parts := div_mod_unique(n, d, a / d, n - a, { rw(eq); by omega }, by omega);
+        have ne: n % d ≠ 0 := { rw(parts.right); by omega };
+        have down: lower(n) = a := { rw(lower, parts.left); eq };
+        have up: higher(n) = a + step(n) := { rw(higher, next(n, d, ne, positive(n)), parts.left, eq); Refl() };
+        ⟨down, up⟩
+    }
+}

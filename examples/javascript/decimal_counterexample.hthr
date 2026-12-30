@@ -1,0 +1,93 @@
+// The first place where the specification permits a discrepancy does
+// not assert that any particular engine takes the disagreeing branch.
+import self::decimal_neighbors;
+
+namespace DecimalWindow {
+    priv theorem align_down(z: ℤ, s: JSString, text: JSBigInt::to_string(z, JSRadix::decimal) = Some(s)):
+        IntegerText::Agree(z, s, IntegerText::down)
+            ↔ SafeInteger::Together(OfNat(z.nat_abs()), OfNat(IntegerText::lower(z.nat_abs())))
+    {
+        rw(-IntegerText::take_lower);
+        have a := IntegerText::agreement(z, s, text, IntegerText::down);
+        have b := IntegerText::sign(z, IntegerText::down);
+        ⟨λ h => b.mp(a.mp(h)), λ h => a.mpr(b.mpr(h))⟩
+    }
+
+    priv theorem align_up(z: ℤ, s: JSString, text: JSBigInt::to_string(z, JSRadix::decimal) = Some(s)):
+        IntegerText::Agree(z, s, IntegerText::up)
+            ↔ SafeInteger::Together(OfNat(z.nat_abs()), OfNat(IntegerText::higher(z.nat_abs())))
+    {
+        rw(-IntegerText::take_higher);
+        have a := IntegerText::agreement(z, s, text, IntegerText::up);
+        have b := IntegerText::sign(z, IntegerText::up);
+        ⟨λ h => b.mp(a.mp(h)), λ h => a.mpr(b.mpr(h))⟩
+    }
+
+    theorem first_two(
+        z: ℤ, s: JSString,
+        text: JSBigInt::to_string(z, JSRadix::decimal) = Some(s),
+        i: ℕ,
+        eq: z.nat_abs() = start + i,
+        lo: 8190 < i, hi: i <= 8192,
+    ): IntegerText::Agree(z, s, IntegerText::down) ∧ ¬IntegerText::Agree(z, s, IntegerText::up) {
+        have x := align_down(z, s, text);
+        have y := align_up(z, s, text);
+        rw(eq) in x;
+        rw(eq) in y;
+        have left := pair(_, _, _, early(i, hi), lower_round(i, lo, by omega));
+        ⟨x.mpr(left), λ h => split(i, lo, by omega)(SafeInteger::join(_, _, _, left, y.mp(h)))⟩
+    }
+
+    theorem last_seven(
+        z: ℤ, s: JSString,
+        text: JSBigInt::to_string(z, JSRadix::decimal) = Some(s),
+        i: ℕ,
+        eq: z.nat_abs() = start + i,
+        lo: 8192 < i, hi: i < 8200,
+    ): ¬IntegerText::Agree(z, s, IntegerText::down) ∧ IntegerText::Agree(z, s, IntegerText::up) {
+        have x := align_down(z, s, text);
+        have y := align_up(z, s, text);
+        rw(eq) in x;
+        rw(eq) in y;
+        have right := pair(_, _, _, late(i, lo, by omega), higher_round(i, by omega, hi));
+        ⟨λ h => split(i, by omega, hi)(SafeInteger::join(_, _, _, x.mp(h), right)), y.mpr(right)⟩
+    }
+
+    priv theorem room(m, digits: ℕ, sign: m <= 1, length: digits <= 21): m + digits < 2 ^ 53 {
+        have a := lt_two_pow(53);
+        by omega
+    }
+
+    theorem represent(z: ℤ, small: z.nat_abs() <= start + 2 ^ 14):
+        ∃ s: JSString, JSBigInt::to_string(z, JSRadix::decimal) = Some(s)
+    {
+        let d := JSRadix::decimal;
+        have sign: JSRadix::overhead(z) <= 1 := match z {
+            _ => by decide,
+        };
+        have length := JSRadix::length_iff(d, z.nat_abs(), 21, by omega).mpr(digits(z.nat_abs(), small));
+        have fits := JSRadix::fits(d, z).mp({ rw(JSRadix::length); room(_, _, sign, length) });
+        JSRadix::domain(d, z).mpr(fits)
+    }
+
+    fn CanDiffer(z: ℤ) → Sort {
+        ∃ s: JSString, JSBigInt::to_string(z, JSRadix::decimal) = Some(s)
+            ∧ ∃ p: NumericText::Policy, ¬IntegerText::Agree(z, s, p)
+    }
+
+    theorem least(z: ℤ, h: CanDiffer(z)): threshold <= z.nat_abs() {
+        have ⟨s, text, p, ne⟩ := h;
+        le_of_not_lt(z.nat_abs(), threshold, λ small => ne(minimum(z, s, text, small, p)))
+    }
+
+    theorem first_case(z: ℤ, eq: z.nat_abs() = threshold): CanDiffer(z) {
+        have small: z.nat_abs() <= start + 2 ^ 14 := { rw(eq, threshold, cutoff); add_le_mono_l(_, _, _, by decide) };
+        have ⟨s, text⟩ := represent(z, small);
+        have both := first_two(z, s, text, 8191, eq, by omega, by omega);
+        ⟨s, text, IntegerText::up, both.right⟩
+    }
+
+    theorem optimal: CanDiffer(OfNat(threshold)) ∧ (∀ z: ℤ, CanDiffer(z) → threshold <= z.nat_abs()) {
+        ⟨first_case(OfNat(threshold), Refl()), least⟩
+    }
+}

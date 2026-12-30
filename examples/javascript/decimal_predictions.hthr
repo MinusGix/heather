@@ -1,0 +1,76 @@
+// Endpoint prediction for every offset in the first binary64 gap.
+// A true bit denotes the endpoint with larger absolute value.
+import self::decimal_choices_laws;
+
+namespace DecimalWindow {
+    fn endpoint(high: Bool) → ℕ { if high { start + 2 ^ 14 } else { start } }
+
+    fn direct(i: ℕ) → Bool { Nat::le_bool(8193, i) }
+
+    fn via(i: ℕ, high: Bool) → Bool {
+        if i <= 8190 { false } else if 8200 <= i { true } else { high }
+    }
+
+    theorem represented(b: Bool): IntegerRounding::Representable(OfNat(endpoint(b))) {
+        match b {
+            false => ⟨left, first⟩,
+            true => ⟨right, second⟩,
+        }
+    }
+
+    theorem start_round: SafeInteger::NumberFor(OfNat(start), FFin(left)) {
+        ⟨fval(binary64, left), first, rounds_exact(binary64, NearestEven, left)⟩
+    }
+
+    theorem end_round: SafeInteger::NumberFor(OfNat(start + 2 ^ 14), FFin(right)) {
+        ⟨fval(binary64, right), second, rounds_exact(binary64, NearestEven, right)⟩
+    }
+
+    theorem direct_value(i: ℕ, hi: i <= 2 ^ 14): SafeInteger::Together(OfNat(start + i), OfNat(endpoint(direct(i)))) {
+        if lo: 8193 <= i {
+            have span: 2 ^ 14 = 16384 := by decide;
+            rw(direct, leb_true(lo));
+            pair(_, _, _, late(i, lo, by omega), end_round)
+        } else {
+            have h: i < 8193 := by omega;
+            rw(direct, leb_false(h));
+            pair(_, _, _, early(i, by omega), start_round)
+        }
+    }
+
+    priv theorem in_gap(i: ℕ, lo: 8190 < i, hi: i < 8200, select: ℕ → Bool):
+        SafeInteger::Together(OfNat(IntegerText::chosen(start + i, IntegerText::policy(select))),
+            OfNat(endpoint(select(start + i))))
+    {
+        rw(IntegerText::selected_by);
+        match select(start + i) {
+            false => pair(_, _, _, lower_round(i, lo, hi), start_round),
+            true => pair(_, _, _, higher_round(i, lo, hi), end_round),
+        }
+    }
+
+    priv theorem agrees(i: ℕ, hi: i <= 2 ^ 14, p: NumericText::Policy, stable: IntegerText::Coincide(start + i)):
+        SafeInteger::Together(OfNat(IntegerText::chosen(start + i, p)), OfNat(endpoint(direct(i))))
+    {
+        SafeInteger::join(_, _, _, IntegerText::magnitude_iff(start + i).mpr(stable)(p), direct_value(i, hi))
+    }
+
+    theorem parse_value(i: ℕ, hi: i <= 2 ^ 14, select: ℕ → Bool):
+        SafeInteger::Together(OfNat(IntegerText::chosen(start + i, IntegerText::policy(select))),
+            OfNat(endpoint(via(i, select(start + i)))))
+    {
+        let p := IntegerText::policy(select);
+        rw(via);
+        if l: i <= 8190 {
+            have same := agrees(i, hi, p, stable(i, hi).mpr(Inl(l)));
+            rw(direct, leb_false((by omega: i < 8193))) in same;
+            same
+        } else if r: 8200 <= i {
+            have same := agrees(i, hi, p, stable(i, hi).mpr(Inr(r)));
+            rw(direct, leb_true((by omega: 8193 <= i))) in same;
+            same
+        } else {
+            in_gap(i, by omega, by omega, select)
+        }
+    }
+}

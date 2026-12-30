@@ -1,0 +1,75 @@
+// Observe the exact integer in the result via BigInt(Number(...)).
+// Neither short Number formatting nor a host decimal parser is needed
+// to compare binary64 values.
+import self::decimal_predictions;
+
+namespace DecimalTrial {
+    fn input(neg: Bool, i: ℕ) → ℤ { Int::of_sign(neg, DecimalWindow::start + i) }
+
+    fn result(neg, high: Bool) → ℤ { Int::of_sign(neg, DecimalWindow::endpoint(high)) }
+
+    fn observe(z: ℤ, s: JSString, p: NumericText::Policy) → Option<ℤ> × Option<ℤ> {
+        (IntegerRounding::returns(z), Number(s.to_number(p)).integral_number())
+    }
+
+    theorem magnitude(neg: Bool, i: ℕ): input(neg, i).nat_abs() = DecimalWindow::start + i {
+        nat_abs_of_sign(neg, _)
+    }
+
+    theorem available(neg: Bool, i: ℕ, hi: i <= 16384):
+        ∃ s: JSString, JSBigInt::to_string(input(neg, i), JSRadix::decimal) = Some(s)
+    {
+        have span: 2 ^ 14 = 16384 := by decide;
+        DecimalWindow::represent(_, { rw(magnitude, span); add_le_mono_l(_, _, _, hi) })
+    }
+
+    theorem direct(neg: Bool, i: ℕ, hi: i <= 2 ^ 14):
+        IntegerRounding::returns(input(neg, i)) = Some(result(neg, DecimalWindow::direct(i)))
+    {
+        let a := DecimalWindow::start + i;
+        let b := DecimalWindow::endpoint(DecimalWindow::direct(i));
+        have both := IntegerText::with_sign(neg, a, b, DecimalWindow::direct_value(i, hi));
+        have rep := IntegerText::exact_sign(neg, b, DecimalWindow::represented(DecimalWindow::direct(i)));
+        let z := input(neg, i);
+        IntegerText::as_bigint(z, _, both, _, SafeInteger::total(z), rep)
+    }
+
+    theorem compatible(
+        neg: Bool, i: ℕ,
+        hi: i <= 2 ^ 14,
+        s: JSString,
+        text: JSBigInt::to_string(input(neg, i), JSRadix::decimal) = Some(s),
+        p: NumericText::Policy, select: ℕ → Bool,
+        same: IntegerText::chosen(DecimalWindow::start + i, IntegerText::policy(select)) =
+            IntegerText::chosen(DecimalWindow::start + i, p),
+    ):
+        Number(s.to_number(p)).integral_number() =
+        Some(result(neg, DecimalWindow::via(i, select(DecimalWindow::start + i))))
+    {
+        let n := DecimalWindow::start + i;
+        let a := IntegerText::chosen(n, p);
+        let high := DecimalWindow::via(i, select(n));
+        let b := DecimalWindow::endpoint(high);
+        have pair := DecimalWindow::parse_value(i, hi, select);
+        rw(same) in pair;
+        have both := IntegerText::with_sign(neg, a, b, pair);
+        have rep := IntegerText::exact_sign(neg, b, DecimalWindow::represented(high));
+        have h := IntegerText::read(input(neg, i), s, text, p);
+        have pos: 0 < n := le_trans(pow_pos(10, 20, ten_positive), le_add_l(DecimalWindow::start, i));
+        rw(input, IntegerText::signed_choice(neg, n, pos, p)) in h;
+        IntegerText::as_bigint(_, _, both, _, h, rep)
+    }
+
+    theorem parsed(
+        neg: Bool, i: ℕ,
+        hi: i <= 2 ^ 14,
+        s: JSString,
+        text: JSBigInt::to_string(input(neg, i), JSRadix::decimal) = Some(s),
+        select: ℕ → Bool,
+    ):
+        Number(s.to_number(IntegerText::policy(select))).integral_number() =
+        Some(result(neg, DecimalWindow::via(i, select(DecimalWindow::start + i))))
+    {
+        compatible(neg, i, hi, s, text, IntegerText::policy(select), select, Refl())
+    }
+}

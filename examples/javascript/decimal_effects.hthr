@@ -1,0 +1,113 @@
+// Number(n) === Number(n.toString()) with the intrinsic methods.
+// Use the actual constructor and receiver algorithm. The optional
+// result tracks the finite String domain of BigInt::toString.
+import self::decimal_counterexample;
+import self::constructor_laws;
+import self::radix_receiver;
+
+namespace IntegerText {
+    priv fn finish<X>(
+        vm: Calls<CreationHeap<X>>,
+        realms: Realms<CreationHeap<X>>,
+        symbol: ℕ,
+        p: NumericText::Policy,
+        direct: Value,
+        text: Option<JSString>,
+    ) → Eval<CreationHeap<X>, Option<Bool>> {
+        match text {
+            None => Eval::pure(None),
+            Some(s) => {
+                let parsed <- vm.number_constructor(realms, None, symbol, p, Some(Str(s)));
+                Eval::pure(Some(direct.is_strictly_equal(parsed)))
+            },
+        }
+    }
+
+    fn compare<X>(
+        vm: Calls<CreationHeap<X>>,
+        realms: Realms<CreationHeap<X>>,
+        slots: CreationHeap<X> → ℕ → PrimitiveSlots,
+        symbol: ℕ,
+        p: NumericText::Policy,
+        z: ℤ,
+    ) → Eval<CreationHeap<X>, Option<Bool>> {
+        let direct <- vm.number_constructor(realms, None, symbol, p, Some(BigInt(z)));
+        vm.bigint_to_string(slots, symbol, p, BigInt(z), Undefined).bind(finish(vm, realms, symbol, p, direct))
+    }
+
+    priv theorem reduce_pair<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, slots: CreationHeap<X> → ℕ → PrimitiveSlots,
+        symbol: ℕ, p: NumericText::Policy, z: ℤ, heap: CreationHeap<X>,
+    ):
+        compare(vm, realms, slots, symbol, p, z).run(heap) =
+        finish(vm, realms, symbol, p, Number(SafeInteger::from_integer(z)), JSBigInt::to_string(z, JSRadix::decimal)).run(heap)
+    {
+        let direct := Number(SafeInteger::from_integer(z));
+        let formatted := vm.bigint_to_string(slots, symbol, p, BigInt(z), Undefined);
+        have first := @Eval::bind_ok(CreationHeap<X>, Value, Option<Bool>,
+            vm.number_constructor(realms, None, symbol, p, Some(BigInt(z))), heap, heap, direct,
+            vm.on_bigint(realms, symbol, p, heap, z), λ v => formatted.bind(finish(vm, realms, symbol, p, v)));
+        first.trans(@Eval::bind_ok(CreationHeap<X>, Option<JSString>, Option<Bool>,
+            formatted, heap, heap, JSBigInt::to_string(z, JSRadix::decimal),
+            JSRadix::default_case(vm, slots, symbol, p, z, heap), finish(vm, realms, symbol, p, direct)))
+    }
+
+    theorem run<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, slots: CreationHeap<X> → ℕ → PrimitiveSlots,
+        symbol: ℕ, p: NumericText::Policy, z: ℤ, heap: CreationHeap<X>, s: JSString,
+        text: JSBigInt::to_string(z, JSRadix::decimal) = Some(s),
+    ):
+        compare(vm, realms, slots, symbol, p, z).run(heap) =
+        (Ok(Some(JSNumber::equal(SafeInteger::from_integer(z), s.to_number(p)))), heap)
+    {
+        rw(reduce_pair::<X>(vm, realms, slots, symbol, p, z, heap), text);
+        Refl()
+    }
+
+    theorem outside<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, slots: CreationHeap<X> → ℕ → PrimitiveSlots,
+        symbol: ℕ, p: NumericText::Policy, z: ℤ, heap: CreationHeap<X>,
+        gap: ¬JSRadix::Fits(JSRadix::decimal, z),
+    ): compare(vm, realms, slots, symbol, p, z).run(heap) = (Ok(None), heap) {
+        rw(reduce_pair::<X>(vm, realms, slots, symbol, p, z, heap), JSRadix::gap(JSRadix::decimal, z).mpr(gap));
+        Refl()
+    }
+
+    theorem smaller<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, slots: CreationHeap<X> → ℕ → PrimitiveSlots,
+        symbol: ℕ, p: NumericText::Policy, z: ℤ, heap: CreationHeap<X>,
+        h: z.nat_abs() < DecimalWindow::threshold,
+    ): compare(vm, realms, slots, symbol, p, z).run(heap) = (Ok(Some(true)), heap) {
+        have bound: z.nat_abs() <= DecimalWindow::start + 2 ^ 14 := {
+            have room: DecimalWindow::threshold <= DecimalWindow::start + 2 ^ 14 :=
+                add_le_mono_l(DecimalWindow::start, 8191, 2 ^ 14, by decide);
+            le_trans(le_of_lt(h), room)
+        };
+        have ⟨s, text⟩ := DecimalWindow::represent(z, bound);
+        have yes: JSNumber::equal(SafeInteger::from_integer(z), s.to_number(p)) = true :=
+            DecimalWindow::minimum(z, s, text, h, p);
+        rw(run::<X>(vm, realms, slots, symbol, p, z, heap, s, text), yes);
+        Refl()
+    }
+
+    theorem boundary<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, slots: CreationHeap<X> → ℕ → PrimitiveSlots,
+        symbol: ℕ, z: ℤ, heap: CreationHeap<X>,
+        h: z.nat_abs() = DecimalWindow::threshold,
+    ):
+        compare(vm, realms, slots, symbol, down, z).run(heap) = (Ok(Some(true)), heap)
+            ∧ compare(vm, realms, slots, symbol, up, z).run(heap) = (Ok(Some(false)), heap)
+    {
+        have small: z.nat_abs() <= DecimalWindow::start + 2 ^ 14 := {
+            rw(h, DecimalWindow::threshold, DecimalWindow::cutoff);
+            add_le_mono_l(_, _, _, by decide)
+        };
+        have ⟨s, text⟩ := DecimalWindow::represent(z, small);
+        have ⟨a, b⟩ := DecimalWindow::first_two(z, s, text, 8191, h, by omega, by omega);
+        have yes: JSNumber::equal(SafeInteger::from_integer(z), s.to_number(down)) = true := a;
+        have no := Condition::is_false(JSNumber::equal(SafeInteger::from_integer(z), s.to_number(up)), b);
+        rw(run::<X>(vm, realms, slots, symbol, down, z, heap, s, text), yes,
+            run::<X>(vm, realms, slots, symbol, up, z, heap, s, text), no);
+        ⟨Refl(), Refl()⟩
+    }
+}

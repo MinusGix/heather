@@ -286,6 +286,7 @@ GROUPS = {"collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_
           "wrapper-constructors": (NUMBER_CALL, BOOLEAN_CALL),
           "math-rounding": tuple(MATH_ROUNDING),
           "bigint-format": (BIGINT_TEXT,),
+          "decimal-integers": (NUMBER_CALL, BIGINT_CALL, BIGINT_TEXT),
           "bigint-operators": tuple(BIGINT_OPERATORS),
           "bigint-conversions": (BIGINT_CALL, AS_INT_N, AS_UINT_N),
           "access": (STRING_AT, STRING_CHAR_AT, STRING_CHAR_CODE_AT, STRING_CODE_POINT_AT),

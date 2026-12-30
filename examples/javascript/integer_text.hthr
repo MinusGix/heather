@@ -1,0 +1,116 @@
+// Identify the mathematical integer chosen by RoundMVResult when the
+// input is the decimal rendering of a BigInt. The choice can depend on
+// the entire normalized coefficient, including its exponent.
+import self::binary_decimal;
+import self::numeric_value_laws;
+import self::radix_parser;
+
+namespace IntegerText {
+    fn units(n: ℕ) → List<ℕ> { JSRadix::digits(JSRadix::decimal, n) }
+
+    fn parts(n: ℕ) → NumericText::Coefficient { NumericText::normalize(units(n), OfNat(0)) }
+
+    fn omitted(n: ℕ) → ℕ { NumericText::drop_leading(units(n)).len() - parts(n).digits.len() }
+
+    fn excess(n: ℕ) → ℕ { parts(n).digits.len() - 20 }
+
+    fn low(n: ℕ) → Decimal { NumericText::discard(parts(n), excess(n)) }
+
+    fn selected(n: ℕ, policy: NumericText::Policy) → Decimal {
+        if parts(n).digits.len() <= 20 {
+            return NumericText::decimal(parts(n));
+        }
+        match policy(parts(n)) {
+            Truncate => low(n),
+            Increment => NumericText::increment(low(n)),
+        }
+    }
+
+    fn natural(d: Decimal) → ℕ { d.mant * 10 ^ d.exp.pos_part() }
+
+    fn chosen(n: ℕ, policy: NumericText::Policy) → ℕ { natural(selected(n, policy)) }
+
+    theorem selection(n: ℕ, policy: NumericText::Policy):
+        NumericText::round_mv_result(policy, parts(n)) = NumericText::binary(selected(n, policy))
+    {
+        rw(NumericText::round_mv_result, selected, NumericText::precision);
+        match Nat::le_bool(parts(n).digits.len(), 20) {
+            true => Refl(),
+            false => match policy(parts(n)) {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem exponent(n: ℕ): parts(n).exponent = OfNat(omitted(n)) { Refl() }
+
+    theorem discarded(n: ℕ): low(n).exp = OfNat(omitted(n) + excess(n)) { Refl() }
+
+    theorem unsigned(n: ℕ, policy: NumericText::Policy): selected(n, policy).exp.neg_part() = 0 {
+        rw(selected);
+        match Nat::le_bool(parts(n).digits.len(), 20) {
+            true => Refl(),
+            false => match policy(parts(n)) {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem magnitude(n: ℕ, policy: NumericText::Policy):
+        SafeInteger::NumberFor(OfNat(chosen(n, policy)), NumericText::round_mv_result(policy, parts(n)))
+    {
+        let d := selected(n, policy);
+        rw(selection);
+        ⟨decimal_rat(d), { rw(decimal_rat, scaled, unsigned(n, policy)); Refl() }, NumericText::binary_correct(d)⟩
+    }
+
+    fn signed(z: ℤ, policy: NumericText::Policy) → ℤ {
+        match z {
+            OfNat(n) => OfNat(chosen(n, policy)),
+            NegSucc(k) => -OfNat(chosen(Succ(k), policy)),
+        }
+    }
+
+    theorem parsed(z: ℤ, policy: NumericText::Policy):
+        SafeInteger::NumberFor(signed(z, policy), NumericText::string_numeric_value(policy, NumericText::decimal_input(z)))
+    {
+        match z {
+            OfNat(n) => magnitude(n, policy),
+            NegSucc(k) => SafeInteger::negative(_, _, magnitude(Succ(k), policy)),
+        }
+    }
+
+    theorem read(
+        z: ℤ, s: JSString,
+        text: JSBigInt::to_string(z, JSRadix::decimal) = Some(s),
+        policy: NumericText::Policy,
+    ): SafeInteger::NumberFor(signed(z, policy), s.to_number(policy)) {
+        have ready: NumericText::pick(s, NumericText::for_number) = Some(NumericText::decimal_input(z)) :=
+            NumericText::decimal_pick(z, s, false, JSRadix::realizes(JSRadix::decimal, z, s).mp(text));
+        rw(JSString::to_number, ready);
+        parsed(z, policy)
+    }
+
+    theorem comparison(z, m: ℤ, r: JSNumber, h: SafeInteger::NumberFor(m, r)):
+        JSNumber::equal(SafeInteger::from_integer(z), r) ↔ SafeInteger::Together(z, m)
+    {
+        let actual := SafeInteger::from_integer(z);
+        let expected := SafeInteger::from_integer(m);
+        have agree :=
+            SafeInteger::strict_iff(r, expected).mpr(SafeInteger::determinate(m, _, _, h, SafeInteger::total(m)));
+        ⟨λ eq => SafeInteger::equal_iff(z, m).mp(
+            Value::strict_trans(Number(actual), Number(r), Number(expected), eq, agree)
+        ),
+            SafeInteger::same(z, m, actual, r, SafeInteger::total(z), h)⟩
+    }
+
+    theorem agreement(
+        z: ℤ, s: JSString,
+        text: JSBigInt::to_string(z, JSRadix::decimal) = Some(s),
+        policy: NumericText::Policy,
+    ):
+        JSNumber::equal(SafeInteger::from_integer(z), s.to_number(policy)) ↔ SafeInteger::Together(z, signed(z, policy))
+    {
+        comparison(z, _, _, read(z, s, text, policy))
+    }
+}

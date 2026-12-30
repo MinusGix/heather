@@ -1,0 +1,70 @@
+// A policy can depend on the normalized magnitude. For the window of
+// 21-digit integers this means it can vary with the offset, but it
+// must give the same choice for both signs.
+import self::decimal_robust;
+import self::bigint_grid;
+
+namespace IntegerText {
+    fn policy(select: ℕ → Bool) → NumericText::Policy {
+        λ c => if select(natural(NumericText::decimal(c))) { Increment } else { Truncate }
+    }
+
+    theorem selected_by(n: ℕ, select: ℕ → Bool):
+        chosen(n, policy(select)) = if select(n) { higher(n) } else { lower(n) }
+    {
+        have back: natural(NumericText::decimal(parts(n))) = n := trimmed(n);
+        rw(choice, policy, back);
+        match select(n) {
+            _ => Refl(),
+        }
+    }
+
+    theorem signed_choice(negative: Bool, n: ℕ, pos: 0 < n, p: NumericText::Policy):
+        signed(Int::of_sign(negative, n), p) = Int::of_sign(negative, chosen(n, p))
+    {
+        match negative {
+            false => Refl(),
+            true => match n {
+                0 => false_elim(lt_irrefl(0, pos)),
+                Succ(_) => Refl(),
+            },
+        }
+    }
+
+    theorem as_bigint(
+        n, m: ℤ,
+        same: SafeInteger::Together(n, m),
+        r: JSNumber,
+        h: SafeInteger::NumberFor(n, r),
+        exact: IntegerRounding::Representable(m),
+    ): Number(r).integral_number() = Some(m) {
+        have ⟨f, eq⟩ := exact;
+        have point: SafeInteger::NumberFor(m, FFin(f)) :=
+            ⟨fval(binary64, f), eq, rounds_exact(binary64, NearestEven, f)⟩;
+        have agree := SafeInteger::same(n, m, r, FFin(f), h, point, same);
+        have value := SafeInteger::strict_iff(r, FFin(f)).mp(agree);
+        match r {
+            FFin(g) => JSNumber::integral_iff(g, m).mpr(Rat::field.trans(value, eq)),
+            _ => false_elim(value),
+        }
+    }
+
+    theorem with_sign(negative: Bool, a, b: ℕ, pair: SafeInteger::Together(OfNat(a), OfNat(b))):
+        SafeInteger::Together(Int::of_sign(negative, a), Int::of_sign(negative, b))
+    {
+        match negative {
+            false => pair,
+            true => SafeInteger::pair_neg(_, _, pair),
+        }
+    }
+
+    theorem exact_sign(
+        negative: Bool, m: ℕ,
+        h: IntegerRounding::Representable(OfNat(m)),
+    ): IntegerRounding::Representable(Int::of_sign(negative, m)) {
+        match negative {
+            false => h,
+            true => IntegerRounding::negated(OfNat(m), h),
+        }
+    }
+}

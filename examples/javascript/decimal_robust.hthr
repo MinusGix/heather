@@ -1,0 +1,71 @@
+// Exactly nine possible exceptions in the closed interval from
+// 10^20 to the next representable Number. The statement is about
+// magnitudes, so it also covers the reflected negative interval.
+import self::decimal_span;
+import self::decimal_counterexample;
+
+namespace DecimalWindow {
+    priv theorem tens(a, m: ℕ, eq: a * 10 = m): 10 ∣ start + m {
+        rw(-eq);
+        dvd_add(10, start, a * 10, ten_positive, aligned, dvd_mul_left(10, a, ten_positive))
+    }
+
+    priv theorem ending(n: ℕ, lo: start + 8200 <= n, hi: n <= start + 2 ^ 14): IntegerText::Coincide(n) {
+        have d := decade(n, le_trans(le_add_l(start, _), lo), hi);
+        have upper := le_trans(hi, add_le_mono_l(start, 2 ^ 14, 16390, by decide));
+        have a := IntegerText::floor(n, start + 8200, { rw(d); tens(820, _, by omega) }, lo);
+        have b := IntegerText::ceiling(n, start + 16390, { rw(d); tens(1639, _, by omega) }, upper);
+        have x := final_segment(IntegerText::lower(n), a, le_trans(IntegerText::below(n), upper));
+        have y := final_segment(IntegerText::higher(n), le_trans(lo, IntegerText::above(n)), b);
+        ⟨FFin(right), x, y⟩
+    }
+
+    theorem stable(i: ℕ, hi: i <= 2 ^ 14): IntegerText::Coincide(start + i) ↔ i <= 8190 ∨ 8200 <= i {
+        ⟨
+            λ h => if l: i <= 8190 {
+                Inl(l)
+            } else if r: 8200 <= i {
+                Inr(r)
+            } else {
+                false_elim(split(i, by omega, by omega, h))
+            },
+            λ h => match h {
+                Inl(l) => both(_, le_add_l(start, i), add_le_mono_l(start, _, _, l)),
+                Inr(r) => ending(_, add_le_mono_l(start, _, _, r), add_le_mono_l(start, _, _, hi)),
+            },
+        ⟩
+    }
+
+    theorem robust(
+        z: ℤ, s: JSString,
+        text: JSBigInt::to_string(z, JSRadix::decimal) = Some(s),
+        i: ℕ,
+        eq: z.nat_abs() = start + i,
+        hi: i <= 2 ^ 14,
+    ): (∀ p: NumericText::Policy, IntegerText::Agree(z, s, p)) ↔ i <= 8190 ∨ 8200 <= i {
+        have criterion := IntegerText::robust(z, s, text);
+        rw(eq) in criterion;
+        have test := stable(i, hi);
+        ⟨λ h => test.mp(criterion.mp(h)), λ h => criterion.mpr(test.mpr(h))⟩
+    }
+
+    theorem nine(z: ℤ, i: ℕ, eq: z.nat_abs() = start + i, hi: i <= 2 ^ 14): CanDiffer(z) ↔ 8190 < i ∧ i < 8200 {
+        ⟨
+            λ h => {
+                have ⟨s, text, p, bad⟩ := h;
+                have all := robust(z, s, text, i, eq, hi).mpr;
+                have no: ¬(i <= 8190) := λ l => bad(all(Inl(l), p));
+                have no_more: ¬(8200 <= i) := λ r => bad(all(Inr(r), p));
+                ⟨by omega, by omega⟩
+            },
+            λ h => {
+                have ⟨s, text⟩ := represent(z, { rw(eq); add_le_mono_l(_, _, _, hi) });
+                if l: i <= 8192 {
+                    ⟨s, text, IntegerText::up, first_two(z, s, text, i, eq, h.left, l).right⟩
+                } else {
+                    ⟨s, text, IntegerText::down, last_seven(z, s, text, i, eq, by omega, h.right).left⟩
+                }
+            },
+        ⟩
+    }
+}

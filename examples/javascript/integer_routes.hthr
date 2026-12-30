@@ -1,0 +1,81 @@
+// Universal agreement is a comparison of just two rounded integers.
+// This criterion also applies beyond the largest finite Number.
+import self::decimal_choices;
+
+namespace SafeInteger {
+    theorem join(a, b, c: ℤ, x: Together(a, b), y: Together(a, c)): Together(b, c) {
+        let u := from_integer(a);
+        let v := from_integer(b);
+        let w := from_integer(c);
+        have vu := Value::strict_symm(Number(u), Number(v), equal_iff(a, b).mpr(x));
+        have uw := equal_iff(a, c).mpr(y);
+        equal_iff(b, c).mp(Value::strict_trans(Number(v), Number(u), Number(w), vu, uw))
+    }
+
+    theorem pair_neg(a, b: ℤ, h: Together(a, b)): Together(-a, -b) {
+        have ⟨r, x, y⟩ := h;
+        ⟨Float::neg(binary64, r), negative(a, r, x), negative(b, r, y)⟩
+    }
+
+    theorem pair_flip(a, b: ℤ): Together(-a, -b) ↔ Together(a, b) {
+        ⟨
+            λ h => {
+                have x := pair_neg(-a, -b, h);
+                rw(flip_int(a), flip_int(b)) in x;
+                x
+            },
+            pair_neg(a, b),
+        ⟩
+    }
+}
+
+namespace IntegerText {
+    fn Coincide(n: ℕ) → Sort { SafeInteger::Together(OfNat(lower(n)), OfNat(higher(n))) }
+
+    theorem magnitude_iff(n: ℕ):
+        (∀ p: NumericText::Policy, SafeInteger::Together(OfNat(n), OfNat(chosen(n, p)))) ↔ Coincide(n)
+    {
+        ⟨
+            λ h => {
+                have x := h(down);
+                have y := h(up);
+                rw(take_lower) in x;
+                rw(take_higher) in y;
+                SafeInteger::join(_, _, _, x, y)
+            },
+            λ h p => {
+                have ⟨r, a, b⟩ := h;
+                have same := SafeInteger::strict_iff(r, r).mpr(SafeInteger::determinate(_, _, _, a, a));
+                have middle := SafeInteger::between(OfNat(lower(n)), OfNat(n), OfNat(higher(n)), r, r,
+                    below(n), above(n), a, b, same);
+                rw(choice);
+                match p(parts(n)) {
+                    Truncate => ⟨r, middle, a⟩,
+                    Increment => ⟨r, middle, b⟩,
+                }
+            },
+        ⟩
+    }
+
+    theorem sign(z: ℤ, p: NumericText::Policy):
+        SafeInteger::Together(z, signed(z, p))
+            ↔ SafeInteger::Together(OfNat(z.nat_abs()), OfNat(chosen(z.nat_abs(), p)))
+    {
+        match z {
+            OfNat(n) => ⟨λ h => h, λ h => h⟩,
+            NegSucc(k) => SafeInteger::pair_flip(OfNat(Succ(k)), OfNat(chosen(Succ(k), p))),
+        }
+    }
+
+    fn Agree(z: ℤ, s: JSString, p: NumericText::Policy) → Sort {
+        JSNumber::equal(SafeInteger::from_integer(z), s.to_number(p))
+    }
+
+    theorem robust(
+        z: ℤ, s: JSString,
+        text: JSBigInt::to_string(z, JSRadix::decimal) = Some(s),
+    ): (∀ p: NumericText::Policy, Agree(z, s, p)) ↔ Coincide(z.nat_abs()) {
+        ⟨λ h => magnitude_iff(z.nat_abs()).mp(λ p => sign(z, p).mp(agreement(z, s, text, p).mp(h(p)))),
+            λ h p => agreement(z, s, text, p).mpr(sign(z, p).mpr(magnitude_iff(z.nat_abs()).mpr(h)(p)))⟩
+    }
+}

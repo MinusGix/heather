@@ -1,0 +1,93 @@
+// Discharging the decimal range checks without evaluating huge powers.
+import self::literal_rounding;
+import self::overflow_limit;
+import self::rounding_laws;
+
+namespace NumericText {
+    priv theorem lone_unit(e: ℤ):
+        RoundsTo(binary64, NearestEven, dnat_at(1, e), round_at(binary64, NearestEven, false, 1, e, false))
+    {
+        Round::at_correct(binary64, NearestEven, dnat_at(1, e), false, 1, e, false,
+            Rat::field.refl(dnat_at(1, e)), dy_exact_fine(binary64, 1, e))
+    }
+
+    priv theorem at_bottom(
+        e: ℤ,
+        b: fbinade_of(binary64, 1, e) = 0, s: shift_of(binary64, 1, e) = OfNat(0),
+    ): round_at(binary64, NearestEven, false, 1, e, false) = JSNumber::zero(false) {
+        rw(round_at, round_mag, count_of, lost_of, s, b);
+        Refl()
+    }
+
+    theorem half_unit: RoundsTo(binary64, NearestEven, dnat_at(1, NegSucc(1074)), JSNumber::zero(false)) {
+        rw(-at_bottom(NegSucc(1074), Refl(), Refl()));
+        lone_unit(NegSucc(1074))
+    }
+
+    theorem origin: RoundsTo(binary64, NearestEven, Rat::of_nat(0), JSNumber::zero(false)) {
+        have ev := Round::dyadic_of_at(binary64, Round::at_correct(binary64), NearestEven,
+            Dyadic::of_int(OfNat(0)));
+        ev.valid
+    }
+
+    theorem tiny(
+        x: Rat,
+        lo: Rat::of_nat(0) <= x, hi: x <= dnat_at(1, NegSucc(1074)),
+    ): RoundsTo(binary64, NearestEven, x, JSNumber::zero(false)) {
+        rounds_segment(binary64, NearestEven, Rat::of_nat(0), x, dnat_at(1, NegSucc(1074)), lo, hi,
+            JSNumber::zero(false), JSNumber::zero(false), fsame_refl(binary64, Finite::zero(binary64, false)),
+            origin, half_unit)
+    }
+
+    priv theorem fraction_bound(m, d, k: ℕ, dp: 0 < d, h: m * 2 ^ Succ(k) <= d):
+        Rat::mk(OfNat(m), d.pred()) <= dnat_at(1, NegSucc(k))
+    {
+        have step: m * 2 ^ Succ(k) <= 1 * d := { rw(mul_left_one); h };
+        have ne: m * Succ((2 ^ Succ(k)).pred()) <= 1 * Succ(d.pred()) := { rw(power_den, pred_recover(d, dp)); step };
+        ne
+    }
+
+    priv theorem small_mant(m, d: ℕ, dp: 0 < d, h: m * 2 ^ 1075 <= d):
+        RoundsTo(binary64, NearestEven, Rat::mk(OfNat(m), d.pred()), JSNumber::zero(false))
+    {
+        have lower: 0 * Succ(d.pred()) <= m * 1 := by omega;
+        tiny(_, lower, fraction_bound(m, d, 1074, dp, h))
+    }
+
+    theorem no_coefficient(d: Decimal, z: d.mant = 0):
+        RoundsTo(binary64, NearestEven, decimal_rat(d), JSNumber::zero(false))
+    {
+        rw(decimal_rat, scaled, z);
+        small_mant(_, _, pow_pos(10, d.exp.neg_part(), ten_positive), { rw(mul_left_zero); by omega })
+    }
+
+    theorem below_half(
+        d: Decimal,
+        span: d.mant * 2 ^ 1075 < 10 ^ d.exp.neg_part(), fraction: d.exp.pos_part() = 0,
+    ): RoundsTo(binary64, NearestEven, decimal_rat(d), JSNumber::zero(false)) {
+        rw(decimal_rat, scaled, fraction, pow_zero, unit_product);
+        small_mant(_, _, pow_pos(10, d.exp.neg_part(), ten_positive), by omega)
+    }
+
+    theorem above_limit(
+        d: Decimal,
+        span: 2 ^ 1024 <= d.mant * 10 ^ d.exp.pos_part(), whole: d.exp.neg_part() = 0,
+    ): RoundsTo(binary64, NearestEven, decimal_rat(d), Inf(false, ())) {
+        let n := d.mant * 10 ^ d.exp.pos_part();
+        have low: IntegerRounding::limit <= n := le_trans(sub_le(2 ^ 1024, 2 ^ 970), span);
+        have high :=
+            Rat::field.le_trans(Rat::field.le_of_same(IntegerRounding::halfway), DecimalKey::nat_le(_, _, low));
+        rw(decimal_rat, scaled, whole);
+        ⟨high, λ t => false_elim(IntegerRounding::tie_overflows(t))⟩
+    }
+
+    theorem binary_correct(d: Decimal): RoundsTo(binary64, NearestEven, decimal_rat(d), binary(d)) {
+        rw(binary);
+        match classify(d) {
+            ZeroCoefficient(z) => no_coefficient(d, z),
+            Above(span, whole) => above_limit(d, span, whole),
+            Below(span, fraction) => below_half(d, span, fraction),
+            Round(_, _) => Round::literal_correct(binary64, NearestEven, 10, ten_positive, 217706, d.mant, d.exp),
+        }
+    }
+}

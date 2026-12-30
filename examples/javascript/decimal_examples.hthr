@@ -1,0 +1,107 @@
+// Characterize all possible results over the entire interval. The
+// nine free bits can be chosen independently of each other. The
+// choice at a given magnitude is shared by both signs.
+import self::decimal_samples;
+
+namespace DecimalTrial {
+    fn outcomes(p: NumericText::Policy, bits: ℕ → Bool) → Sort {
+        ∀ neg: Bool, ∀ i: ℕ, i <= 16384
+            → ∃ s: JSString, JSBigInt::to_string(input(neg, i), JSRadix::decimal) = Some(s)
+                ∧ observe(input(neg, i), s, p) =
+            (Some(result(neg, DecimalWindow::direct(i))),
+                Some(result(neg, DecimalWindow::via(i, bits(i)))))
+    }
+
+    priv theorem span(i: ℕ, hi: i <= 16384): i <= 2 ^ 14 {
+        have gap: 2 ^ 14 = 16384 := by decide;
+        by omega
+    }
+
+    priv theorem cancel(a, i: ℕ): a + i - a = i { by omega }
+
+    fn offset(bits: ℕ → Bool, n: ℕ) → Bool { bits(n - DecimalWindow::start) }
+
+    theorem arbitrary(bits: ℕ → Bool): ∃ p: NumericText::Policy, outcomes(p, bits) {
+        let pick := offset(bits);
+        ⟨IntegerText::policy(pick), λ neg i hi => {
+            have ⟨s, text⟩ := available(neg, i, hi);
+            have a := direct(neg, i, span(i, hi));
+            have b := parsed(neg, i, span(i, hi), s, text, pick);
+            have at_i: offset(bits, DecimalWindow::start + i) = bits(i) := { rw(offset, cancel); Refl() };
+            rw(at_i) in b;
+            ⟨s, text, { rw(observe, a, b); Refl() }⟩
+        }⟩
+    }
+
+    fn choices(p: NumericText::Policy, n: ℕ) → Bool {
+        match p(IntegerText::parts(n)) {
+            Truncate => false,
+            Increment => true,
+        }
+    }
+
+    priv theorem agree_at(p: NumericText::Policy, n: ℕ):
+        IntegerText::chosen(n, IntegerText::policy(choices(p))) = IntegerText::chosen(n, p)
+    {
+        rw(IntegerText::selected_by, IntegerText::choice, choices);
+        match p(IntegerText::parts(n)) {
+            _ => Refl(),
+        }
+    }
+
+    theorem exhaustive(p: NumericText::Policy): outcomes(p, λ i => choices(p, DecimalWindow::start + i)) {
+        λ neg i hi => {
+            have ⟨s, text⟩ := available(neg, i, hi);
+            have read := compatible(neg, i, span(i, hi), s, text, p, choices(p),
+                agree_at(p, DecimalWindow::start + i));
+            have a := direct(neg, i, span(i, hi));
+            ⟨s, text, { rw(observe, a, read); Refl() }⟩
+        }
+    }
+
+    fn Parsed(p: NumericText::Policy, z, m: ℤ) → Sort {
+        ∃ s: JSString, JSBigInt::to_string(z, JSRadix::decimal) = Some(s)
+            ∧ Number(s.to_number(p)).integral_number() = Some(m)
+    }
+
+    priv theorem interior(
+        p: NumericText::Policy, bits: ℕ → Bool,
+        all: outcomes(p, bits),
+        i: ℕ,
+        lo: 8190 < i, hi: i < 8200,
+    ): Parsed(p, input(false, i), result(false, bits(i))) {
+        have ⟨s, text, both⟩ := all(false, i, by omega);
+        have h: observe(input(false, i), s, p).snd = Some(result(false, bits(i))) := {
+            rw(both, DecimalWindow::via, leb_false(lo), leb_false(hi));
+            Refl()
+        };
+        ⟨s, text, h⟩
+    }
+
+    priv theorem increasing(base, i, j: ℕ, h: i < j): OfNat(base + i) < OfNat(base + j) {
+        of_nat_lt_iff(_, _).mp(by omega)
+    }
+
+    priv theorem greater(base, k: ℕ, h: 0 < k): OfNat(base) < OfNat(base + k) {
+        of_nat_lt_iff(_, _).mp(by omega)
+    }
+
+    // A single deterministic policy can reverse adjacent inputs.
+    theorem reversal:
+        input(false, 8191) < input(false, 8192)
+            ∧ result(false, false) < result(false, true)
+            ∧ ∃ p: NumericText::Policy, Parsed(p, input(false, 8191), result(false, true))
+                ∧ Parsed(p, input(false, 8192), result(false, false))
+    {
+        let bits := λ (i: ℕ) => Nat::le_bool(i, 8191);
+        have ⟨p, all⟩ := arbitrary(bits);
+        have a := interior(p, bits, all, 8191, by omega, by omega);
+        have b := interior(p, bits, all, 8192, by omega, by omega);
+        have yes: bits(8191) = true := leb_true((by omega: 8191 <= 8191));
+        have no: bits(8192) = false := leb_false((by omega: 8191 < 8192));
+        rw(yes) in a;
+        rw(no) in b;
+        ⟨increasing(DecimalWindow::start, 8191, 8192, by omega),
+            greater(DecimalWindow::start, 2 ^ 14, by decide), p, a, b⟩
+    }
+}

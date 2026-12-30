@@ -132,6 +132,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [BigInt formatting](../docs/library/javascript-radix.md) gives a unique shortest spelling in every radix from 2 to 36. The readback theorem connects decimal output to the generated grammar. The String length limit gives a precise first unrepresentable magnitude for each sign and base. Six builds agreed with all 2,651 samples. QuickJS 2025-04-26 inserted one leading zero in 113 of them.
 
+[Decimal conversion](../docs/library/javascript-decimal.md) agrees with direct Number conversion below magnitude 100000000000000008191. Nine magnitudes in the first 21-digit binary64 interval admit either endpoint. One permitted policy can even reverse adjacent integers. All seven builds agreed on all 32,770 signed inputs.
+
 [Bitwise loops](../docs/library/javascript-bigint.md#can-a-bitwise-loop-run-forever) give an exact stopping criterion. Repeatedly applying `x &= x - 1n` reaches zero precisely for nonnegative BigInts, in one update per set bit. For negatives the proof gives the eventual sequence of negative powers of two. All seven builds agreed on AND, OR and XOR for 932 operand pairs. Both Rust checkers and Lean accepted the certificates.
 
 [BigInt shifts](../docs/library/javascript-bigint.md#how-many-bits-does-a-shift-need) extend this compiler with exact input widths. One example uses 21 bits and 5 bits to produce a byte while preserving the effects of both calls. Seven builds agreed on 1,576 inputs, including counts larger than 2²⁵⁶. The certificates passed both Rust checkers and Lean.

@@ -208,8 +208,10 @@ digits and the position at which to carry.
   early underflow has magnitude below 2⁻¹⁰⁷⁵. These conservative tests
   avoid constructing a power such as `10^99999999`. The usual cases
   use the standard library's [rounding functions](../../lib/std/float/literal.hthr)
-  with ties to even. The proofs here establish the bounds and sign.
-  They do not prove the general correctness of those library functions.
+  with ties to even. [`binary_correct`](../../examples/javascript/binary_decimal.hthr)
+  proves the rounding relation for every selected decimal, including
+  the shortcuts. [The BigInt application](javascript-decimal.md)
+  shows how early the extra choice can affect the result.
 
 ```sh
 scripts/ecma-import/numeric_grammar.py

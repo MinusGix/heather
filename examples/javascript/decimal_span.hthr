@@ -1,0 +1,95 @@
+// Near the upper endpoint of the first gap, the larger of the two
+// decimal choices can lie just beyond the endpoint. It still rounds
+// back to it, since the next spacing is much larger than ten.
+import self::decimal_neighbors;
+
+namespace IntegerRounding {
+    priv theorem only_low(
+        a, g: Finite(binary64), k: ℕ,
+        fits: 1074 + k <= binary64.span,
+        start: Rat::of_nat(2 ^ (52 + k)) <= fval(binary64, a),
+        q: Rat,
+        l: fval(binary64, a) <= q,
+        mid: q + q < fval(binary64, a) + fval(binary64, a) + Rat::of_nat(2 ^ k),
+        near: Round::Nearest(binary64, q, g),
+    ): Finite::Same(binary64, g, a) {
+        have best: (fval(binary64, g) - q).abs() <= fdist(binary64, a, q) := near(a);
+        have dist := dist_below(binary64, q, a, l);
+        have above: fval(binary64, a) <= fval(binary64, g) :=
+            by linarith(best, dist, Rat::neg_le_abs(fval(binary64, g) - q));
+        have below: fval(binary64, g) <= fval(binary64, a) := Rat::field.le_of_not_lt(λ order => {
+            have gap := SafeInteger::grid_gap(a, g, k, fits, start, order);
+            have bad: q < q := by linarith(best, dist, gap, mid, Rat::le_abs(fval(binary64, g) - q));
+            Rat::field.lt_irrefl(q, bad)
+        });
+        Rat::field.le_antisymm(below, above)
+    }
+
+    theorem interior(
+        a, bound: Finite(binary64), k: ℕ,
+        fits: 1074 + k <= binary64.span,
+        start: Rat::of_nat(2 ^ (52 + k)) <= fval(binary64, a),
+        q: Rat,
+        l: fval(binary64, a) <= q,
+        hi: q <= fval(binary64, bound),
+        mid: q + q < fval(binary64, a) + fval(binary64, a) + Rat::of_nat(2 ^ k),
+    ): RoundsTo(binary64, NearestEven, q, FFin(a)) {
+        have nearest: Round::Nearest(binary64, q, a) := λ g =>
+            if order: fval(binary64, a) < fval(binary64, g) {
+                have gap := SafeInteger::grid_gap(a, g, k, fits, start, order);
+                SafeInteger::left(_, _, q, by linarith(order), by linarith(mid, gap))
+            } else {
+                have back := Rat::field.le_of_not_lt(order);
+                SafeInteger::right(_, _, q, back, by linarith(back, l))
+            };
+        have pos: 0 <= q := Rat::field.le_trans(DecimalKey::nat_le(0, _, nonneg(_)), Rat::field.le_trans(start, l));
+        have le := Rat::field.le_trans(Rat::field.le_of_same(Rat::abs_of_nonneg(q, pos)), hi);
+        have room := Order::lt_of_le_of_lt::<Rat>(le, lt_ovf(binary64, bound));
+        ⟨⟨nearest, λ g h => Inl(only_low(a, g, k, fits, start, q, l, mid, h))⟩, λ _ => Inl(room)⟩
+    }
+}
+
+namespace DecimalWindow {
+    priv theorem margin(
+        x, bound: Finite(binary64), k, m, i: ℕ,
+        fits: 1074 + k <= binary64.span,
+        eq: fval(binary64, x) ≈ Rat::of_nat(m),
+        lo: 2 ^ (52 + k) <= m,
+        hi: Rat::of_nat(m + i) <= fval(binary64, bound),
+        half: i + i < 2 ^ k,
+    ): SafeInteger::NumberFor(OfNat(m + i), FFin(x)) {
+        let q := Rat::of_nat(m + i);
+        have ge := Rat::field.le_trans(DecimalKey::nat_le(_, _, lo), Rat::field.le_of_same(Rat::field.symm(eq)));
+        have offset: q ≈ Rat::of_nat(m) + Rat::of_nat(i) := Rat::of_int_add(OfNat(m), OfNat(i));
+        have inc := Rat::field.le_trans(Rat::field.le_of_same(eq), DecimalKey::nat_le(_, _, le_add_l(m, i)));
+        have twice: Rat::of_nat(i + i) ≈ Rat::of_nat(i) + Rat::of_nat(i) := Rat::of_int_add(OfNat(i), OfNat(i));
+        have small := DecimalKey::nat_lt(i + i, 2 ^ k, half);
+        ⟨q, Refl(), IntegerRounding::interior(x, bound, k, fits, ge, q, inc, hi, by linarith(eq, offset, twice, small))⟩
+    }
+
+    priv theorem top(x: ℕ, hi: x <= 2 ^ 67): Rat::of_nat(x) <= fval(binary64, SafeInteger::corner(15)) {
+        Rat::field.le_trans(DecimalKey::nat_le(_, _, hi), Rat::field.le_of_same(Rat::field.symm(SafeInteger::corner_value(15))))
+    }
+
+    priv theorem pad(n: ℕ): n + 16390 = n + 2 ^ 14 + 6 {
+        have span: 2 ^ 14 = 16384 := by decide;
+        by omega
+    }
+
+    theorem last: SafeInteger::NumberFor(OfNat(start + 16390), FFin(right)) {
+        have lo := le_trans(floor, le_add_l(start, 2 ^ 14));
+        have hi := le_trans(add_le_mono_l(start, 16390, 2 ^ 15, by decide), le_of_lt(ceiling));
+        rw(pad) in hi;
+        rw(pad);
+        margin(right, SafeInteger::corner(15), 14, _, 6, by omega, second, lo, top(_, hi), by decide)
+    }
+
+    theorem final_segment(
+        n: ℕ,
+        lo: start + 8200 <= n, hi: n <= start + 16390,
+    ): SafeInteger::NumberFor(OfNat(n), FFin(right)) {
+        have a := late(8200, by omega, by omega);
+        have eq := SafeInteger::strict_iff(_, _).mpr(SafeInteger::determinate(_, _, _, a, a));
+        SafeInteger::between(OfNat(start + 8200), OfNat(n), OfNat(start + 16390), _, _, lo, hi, a, last, eq)
+    }
+}

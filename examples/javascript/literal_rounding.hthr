@@ -1,0 +1,37 @@
+// The shift estimator used for decimal and hexadecimal literals affects
+// performance only. The guarded quotient and its fallback both round
+// the exact scaled value.
+import std::float::literal;
+import std::float::p3109::ops;
+
+theorem Quot::natural_fraction(n, d: ℕ, pos: 0 < d): IsQuot(Rat::mk(OfNat(n), d.pred()), n, d, OfNat(0), OfNat(0)) {
+    have h := Quot::fraction(n, d.pred());
+    rw(pred_recover(d, pos)) in h;
+    h
+}
+
+theorem Round::literal_inputs(base: ℕ, bp: 1 <= base, m: ℕ, e: Int):
+    SignedQuot(scaled(base, bp, m, e), false, m * Nat::pow_sq(base, e.pos_part()),
+        Nat::pow_sq(base, e.neg_part()), OfNat(0), OfNat(0))
+{
+    rw(pow_sq_eq(base, e.pos_part()), pow_sq_eq(base, e.neg_part()));
+    Quot::natural_fraction(m * base ^ e.pos_part(), base ^ e.neg_part(), pow_pos(base, e.neg_part(), bp))
+}
+
+theorem Round::literal_correct(F: Format, mode: Mode, base: ℕ, bp: 1 <= base, lg, m: ℕ, e: Int):
+    RoundsTo(F, mode, scaled(base, bp, m, e), round_scaled(F, mode, base, bp, lg, m, e))
+{
+    let x := scaled(base, bp, m, e);
+    let n := m * Nat::pow_sq(base, e.pos_part());
+    let d := Nat::pow_sq(base, e.neg_part());
+    let s := scaled_shift(F, lg, m, e);
+    let P := RoundsTo(F, mode, x);
+    have ok := Round::at_correct(F, mode, x);
+    have pos: 0 < Nat::pow_sq(base, e.neg_part()) := {
+        rw(pow_sq_eq(base, e.neg_part()));
+        pow_pos(base, e.neg_part(), bp)
+    };
+    have h := Round::literal_inputs(base, bp, m, e);
+    Quot::at_correct(F, mode, x, P, ok, false, n, d, OfNat(0), OfNat(0), s, pos, h,
+        Quot::grid_correct(F, mode, x, P, ok, false, n, d, OfNat(0), OfNat(0), pos, h))
+}

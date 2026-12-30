@@ -6,6 +6,7 @@ The [release model](../../examples/javascript/bigint_text.hthr) separates
 the prescribed code units from the question of whether a String can
 hold them. Every successful decimal result reads back to the original
 BigInt through the [imported grammar](../../examples/javascript/numeric_grammar.hthr).
+Reading those same digits as a Number has a [different guarantee](javascript-decimal.md).
 
 ```js
 const x = 2n ** 63n

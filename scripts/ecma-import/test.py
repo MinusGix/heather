@@ -27,6 +27,7 @@ import number_word_probes
 import shell_probes
 import radix_draft
 import radix_probes
+import decimal_probes
 import radix_tree
 from source import ALPHABET, BIGINT_TEXT, FORMAT_HEADERS, FORMAT, FORMAT_METHOD
 import rounding_probes
@@ -3056,6 +3057,58 @@ class DivisionProbeTests(unittest.TestCase):
             self.assertEqual(proof.returncode, 0, proof.stdout)
 
 
+class DecimalGapTests(unittest.TestCase):
+    def test_input_and_signs_are_checked_before_compression(self):
+        start = decimal_probes.START
+        top = start + decimal_probes.SPAN
+
+        def row(sign, high=False):
+            s = str(sign * (start + 8191))
+            return [s, s, str(sign * start), str(sign * (top if high else start)), not high]
+
+        pair = [8191, row(1, True), row(-1, True)]
+        self.assertEqual(decimal_probes.observation([pair]), [(8191, False, True)])
+        for bad in [row(-1), row(1, True), row(-1, True)[:4] + [0],
+                    row(-1, True)[:3] + [str(-top - 1), False],
+                    [str(-start)] + row(-1, True)[1:], row(-1, True)[:1] + ["-0"] + row(-1, True)[2:]]:
+            with self.subTest(record=bad), self.assertRaises(ValueError):
+                decimal_probes.observation([[8191, row(1, True), bad]])
+
+    def test_blocks_form_an_ordered_partition(self):
+        blocks = list(decimal_probes.cases())
+        results = [[(i, i > 8192, i > 8190) for i in range(block.first, block.last + 1)] for block in blocks]
+        trace = decimal_probes.compress(blocks, results)
+        self.assertEqual(trace.rows, ((8190, False, False), (8192, False, True), (16384, True, True)))
+        for b, rows in [(blocks[:-1], results[:-1]), (blocks, results[1:]), (blocks, results[:-1]),
+                        (blocks[1:], results[1:]), (blocks, [results[0][::-1]] + results[1:])]:
+            with self.assertRaises(ValueError):
+                decimal_probes.compress(b, rows)
+        results[0] = [(i, False, i % 2 == 0) for i, *_ in results[0]]
+        with self.assertRaisesRegex(ValueError, "11 segments"):
+            decimal_probes.compress(blocks, results)
+
+    def test_one_policy_can_explain_each_of_three_distinct_tables(self):
+        low, high = (8192, False, False), (16384, True, True)
+        valid = [(low, high), ((8190, False, False), (8192, False, True), high),
+                 (low, (8199, True, False), high)]
+        invalid = [((8193, False, False), high), (low, (8200, True, False), high),
+                   ((8189, False, False), (8192, False, True), high), (low,)]
+        with TemporaryDirectory(dir=TARGET) as directory:
+            file = Path(directory) / "traces.hthr"
+            def check(tables):
+                rows = [(decimal_probes.Trace(table), "true") for table in tables]
+                probe_results.equations(decimal_probes.DECIMAL, file, rows)
+                return probe_results.check(file)
+
+            proof = check(valid)
+            self.assertEqual(proof.returncode, 0, proof.stdout)
+            for table in invalid:
+                with self.subTest(table=table):
+                    rejection = check([table])
+                    self.assertNotEqual(rejection.returncode, 0, rejection.stdout)
+                    self.assertIn("traces.hthr:", rejection.stdout)
+
+
 class RadixTests(unittest.TestCase):
     def test_browser_batches_preserve_order_and_identity(self):
         from unittest.mock import patch
@@ -4351,6 +4404,21 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_decimal_readback_depends_on_roundmvresult(self):
+        self.reject_mutation(DIRECTORY / "numeric_value.hthr", "Truncate => option1,",
+                             "Truncate => option2,", "numeric_value_laws.hthr")
+        self.reject_mutation(DIRECTORY / "numeric_value.hthr", "if p.radix == 10 {",
+                             "if p.radix == 8 {", "numeric_value_laws.hthr")
+
+    def test_changing_the_first_ambiguous_offset_breaks_minimality(self):
+        model = "decimal_minimum.hthr"
+        source = (DIRECTORY / model).read_text()
+        self.assertEqual(source.count("base + 8191"), 1)
+        (self.directory / model).write_text(source.replace("base + 8191", "base + 8192"))
+        failed = self.check(model)
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn(model + ":", failed.stdout)
 
     def test_ordinary_creation_requires_an_open_object_with_private_elements(self):
         self.reject_mutation(CREATION, "ExtensibleName, Data(Boolean(true))",

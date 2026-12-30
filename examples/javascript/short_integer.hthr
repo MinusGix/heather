@@ -1,0 +1,75 @@
+// Exactly which integer is handed to nearest-even binary64 rounding?
+import self::significant_digits;
+
+namespace IntegerText {
+    theorem exact(n: ℕ, h: parts(n).digits.len() <= 20, policy: NumericText::Policy): chosen(n, policy) = n {
+        rw(chosen, selected, leb_true(h));
+        trimmed(n)
+    }
+
+    theorem full(n: ℕ, h: 20 < parts(n).digits.len(), policy: NumericText::Policy):
+        chosen(n, policy) = match policy(parts(n)) {
+            Truncate => lower(n),
+            Increment => upper(n),
+        }
+    {
+        have e: 10 ^ low(n).exp.pos_part() = step(n) := { rw(step, long_places(n, h)); Refl() };
+        rw(chosen, selected, leb_false(h));
+        match policy(parts(n)) {
+            Truncate => { rw(natural, e, lower, long_lower(n, h)); Refl() },
+            Increment => { rw(natural, NumericText::increment, e, upper, lower, long_lower(n, h)); by ring },
+        }
+    }
+
+    theorem formula(n: ℕ, policy: NumericText::Policy):
+        chosen(n, policy) = if n % step(n) == 0 {
+            n
+        } else {
+            match policy(parts(n)) {
+                Truncate => lower(n),
+                Increment => upper(n),
+            }
+        }
+    {
+        match e: Nat::eq_bool(n % step(n), 0) {
+            true => exact(n, precision(n).mpr(same_sound(e)), policy),
+            false => {
+                have ne := ne_of_same(n % step(n), 0, e);
+                have no: ¬(parts(n).digits.len() <= 20) := λ h => ne(precision(n).mp(h));
+                full(n, by omega, policy)
+            },
+        }
+    }
+
+    theorem signed_exact(
+        z: ℤ,
+        h: parts(z.nat_abs()).digits.len() <= 20,
+        policy: NumericText::Policy,
+    ): signed(z, policy) = z {
+        match z {
+            OfNat(n) => { rw(signed, exact(n, h, policy)); Refl() },
+            NegSucc(k) => { rw(signed, exact(Succ(k), h, policy)); Refl() },
+        }
+    }
+
+    theorem independent(
+        z: ℤ, s: JSString,
+        text: JSBigInt::to_string(z, JSRadix::decimal) = Some(s),
+        h: step(z.nat_abs()) ∣ z.nat_abs(),
+        policy: NumericText::Policy,
+    ): JSNumber::equal(SafeInteger::from_integer(z), s.to_number(policy)) {
+        have parsed := read(z, s, text, policy);
+        rw(signed_exact(z, precision(_).mpr(h), policy)) in parsed;
+        SafeInteger::strict_iff(_, _).mpr(SafeInteger::determinate(z, _, _, SafeInteger::total(z), parsed))
+    }
+
+    theorem twenty(
+        z: ℤ, s: JSString,
+        text: JSBigInt::to_string(z, JSRadix::decimal) = Some(s),
+        h: z.nat_abs() < 10 ^ 20,
+        policy: NumericText::Policy,
+    ): JSNumber::equal(SafeInteger::from_integer(z), s.to_number(policy)) {
+        have len := JSRadix::length_iff(JSRadix::decimal, z.nat_abs(), 20, by omega).mpr(h);
+        independent(z, s, text, short_divides(_, short(_, len)), policy)
+    }
+}

@@ -1,0 +1,154 @@
+// A binary64 rounding interval with an even left endpoint. The
+// midpoint belongs to that endpoint. Strictly to its right the
+// next value wins, regardless of the parity of its significand.
+import self::overflow_limit;
+
+namespace IntegerRounding {
+    fn Next(a, b: Finite(binary64)) → Sort {
+        (g: Finite(binary64)) → fval(binary64, a) < fval(binary64, g) → fval(binary64, b) <= fval(binary64, g)
+    }
+
+    theorem adjacent(
+        a, b: Finite(binary64), k: ℕ,
+        fits: 1074 + k <= binary64.span,
+        start: Rat::of_nat(2 ^ (52 + k)) <= fval(binary64, a),
+        delta: fval(binary64, b) ≈ fval(binary64, a) + Rat::of_nat(2 ^ k),
+    ): Next(a, b) {
+        λ g order => Rat::field.le_trans(Rat::field.le_of_same(delta), SafeInteger::grid_gap(a, g, k, fits, start, order))
+    }
+
+    priv theorem within(
+        q: Rat, b: Finite(binary64),
+        p: 0 <= q,
+        le: q <= fval(binary64, b),
+    ): Round::Fits(binary64, true, q) {
+        have room := lt_ovf(binary64, b);
+        have zero := Rat::abs_of_nonneg(q, p);
+        λ _ => Inl(Order::lt_of_le_of_lt::<Rat>(Rat::field.le_trans(Rat::field.le_of_same(zero), le), room))
+    }
+
+    theorem before(
+        a, b: Finite(binary64), q: Rat,
+        step: Next(a, b),
+        even: Finite::Even(binary64, a), p: 0 <= fval(binary64, a),
+        l: fval(binary64, a) <= q,
+        mid: q + q <= fval(binary64, a) + fval(binary64, b),
+    ): RoundsTo(binary64, NearestEven, q, FFin(a)) {
+        have best: Round::Nearest(binary64, q, a) := λ g =>
+            if order: fval(binary64, a) < fval(binary64, g) {
+                have far := step(g, order);
+                SafeInteger::left(_, _, q, by linarith(order), by linarith(mid, far))
+            } else {
+                have back := Rat::field.le_of_not_lt(order);
+                SafeInteger::right(_, _, q, back, by linarith(back, l))
+            };
+        ⟨⟨best, λ _ _ => Inr(even)⟩, within(q, b, by linarith(p, l), by linarith(mid, l))⟩
+    }
+
+    priv theorem unique_high(
+        a, b, g: Finite(binary64), q: Rat,
+        step: Next(a, b),
+        r: q <= fval(binary64, b),
+        mid: fval(binary64, a) + fval(binary64, b) < q + q,
+        near: Round::Nearest(binary64, q, g),
+    ): Finite::Same(binary64, g, b) {
+        have best: (fval(binary64, g) - q).abs() <= fdist(binary64, b, q) := near(b);
+        have dist := dist_above(binary64, q, b, r);
+        have below: fval(binary64, g) <= fval(binary64, b) :=
+            by linarith(best, dist, Rat::le_abs(fval(binary64, g) - q));
+        have above: fval(binary64, a) < fval(binary64, g) :=
+            by linarith(best, dist, mid, Rat::neg_le_abs(fval(binary64, g) - q));
+        Rat::field.le_antisymm(below, step(g, above))
+    }
+
+    theorem after(
+        a, b: Finite(binary64), q: Rat,
+        step: Next(a, b),
+        p: 0 <= fval(binary64, a),
+        r: q <= fval(binary64, b),
+        mid: fval(binary64, a) + fval(binary64, b) < q + q,
+    ): RoundsTo(binary64, NearestEven, q, FFin(b)) {
+        have best: Round::Nearest(binary64, q, b) := λ g =>
+            if order: fval(binary64, a) < fval(binary64, g) {
+                have far := step(g, order);
+                SafeInteger::left(_, _, q, far, by linarith(r, far))
+            } else {
+                have back := Rat::field.le_of_not_lt(order);
+                SafeInteger::right(_, _, q, by linarith(back, mid, r), by linarith(back, mid))
+            };
+        ⟨⟨best, λ g h => Inl(unique_high(a, b, g, q, step, r, mid, h))⟩, within(q, b, by linarith(p, mid, r), r)⟩
+    }
+}
+
+struct EvenPair(start, k: ℕ) {
+    left: Finite(binary64),
+    right: Finite(binary64),
+    first: fval(binary64, left) ≈ Rat::of_nat(start),
+    second: fval(binary64, right) ≈ Rat::of_nat(start + 2 ^ k),
+    even: Finite::Even(binary64, left),
+    floor: 2 ^ (52 + k) <= start,
+    fits: 1074 + k <= binary64.span,
+}
+
+namespace EvenPair {
+    theorem transition({ start, k: ℕ }, w: EvenPair(start, k)):
+        fval(binary64, w.right) ≈ fval(binary64, w.left) + Rat::of_nat(2 ^ k)
+    {
+        have sum: Rat::of_nat(start + 2 ^ k) ≈ Rat::of_nat(start) + Rat::of_nat(2 ^ k) :=
+            Rat::of_int_add(OfNat(start), OfNat(2 ^ k));
+        by linarith(w.first, w.second, sum)
+    }
+
+    theorem neighbors({ start, k: ℕ }, w: EvenPair(start, k)): IntegerRounding::Next(w.left, w.right) {
+        have bound: Rat::of_nat(2 ^ (52 + k)) <= fval(binary64, w.left) :=
+            Rat::field.le_trans(DecimalKey::nat_le(_, _, w.floor), Rat::field.le_of_same(Rat::field.symm(w.first)));
+        IntegerRounding::adjacent(w.left, w.right, k, w.fits, bound, w.transition)
+    }
+
+    theorem positive({ start, k: ℕ }, w: EvenPair(start, k)): 0 <= fval(binary64, w.left) {
+        Rat::field.le_trans(DecimalKey::nat_le(0, start, nonneg(start)), Rat::field.le_of_same(Rat::field.symm(w.first)))
+    }
+
+    theorem apart({ start, k: ℕ }, w: EvenPair(start, k)): ¬Finite::Same(binary64, w.left, w.right) {
+        λ eq => {
+            have h: Rat::of_nat(0) < Rat::of_nat(2 ^ k) := DecimalKey::nat_lt(_, _, pow_two_pos(k));
+            have diff: fval(binary64, w.left) < fval(binary64, w.right) := by linarith(h, w.transition);
+            Rat::field.not_lt_of_le(Rat::field.le_of_same(Rat::field.symm(eq)), diff)
+        }
+    }
+
+    priv theorem offset({ start, k: ℕ }, w: EvenPair(start, k), i: ℕ):
+        Rat::of_nat(start + i) ≈ fval(binary64, w.left) + Rat::of_nat(i)
+    {
+        have add: Rat::of_nat(start + i) ≈ Rat::of_nat(start) + Rat::of_nat(i) :=
+            Rat::of_int_add(OfNat(start), OfNat(i));
+        by linarith(w.first, add)
+    }
+
+    theorem early(
+        { start, k: ℕ }, w: EvenPair(start, k), i: ℕ,
+        mid: i + i <= 2 ^ k,
+    ): SafeInteger::NumberFor(OfNat(start + i), FFin(w.left)) {
+        let q := Rat::of_nat(start + i);
+        have extra := offset(w, i);
+        have twice := DecimalKey::nat_le(_, _, mid);
+        have add: Rat::of_nat(i + i) ≈ Rat::of_nat(i) + Rat::of_nat(i) := Rat::of_int_add(OfNat(i), OfNat(i));
+        have ge := DecimalKey::nat_le(0, i, nonneg(i));
+        ⟨q, Refl(), IntegerRounding::before(w.left, w.right, q, w.neighbors, w.even, w.positive,
+            by linarith(extra, ge), by linarith(extra, twice, add, w.transition))⟩
+    }
+
+    theorem late(
+        { start, k: ℕ }, w: EvenPair(start, k), i: ℕ,
+        mid: 2 ^ k < i + i,
+        small: i <= 2 ^ k,
+    ): SafeInteger::NumberFor(OfNat(start + i), FFin(w.right)) {
+        let q := Rat::of_nat(start + i);
+        have extra := offset(w, i);
+        have twice := DecimalKey::nat_lt(_, _, mid);
+        have add: Rat::of_nat(i + i) ≈ Rat::of_nat(i) + Rat::of_nat(i) := Rat::of_int_add(OfNat(i), OfNat(i));
+        have ge := DecimalKey::nat_le(_, _, small);
+        ⟨q, Refl(), IntegerRounding::after(w.left, w.right, q, w.neighbors, w.positive,
+            by linarith(extra, ge, w.transition), by linarith(extra, twice, add, w.transition))⟩
+    }
+}

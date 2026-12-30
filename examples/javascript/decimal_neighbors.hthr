@@ -1,0 +1,62 @@
+// The first decimal interval containing a binary64 midpoint.
+// There are nine interior integers. Two round to the lower endpoint,
+// including the tie. The other seven round to the upper endpoint.
+import self::decimal_minimum;
+
+namespace DecimalWindow {
+    priv theorem add_strict(n, a, b: ℕ, h: a < b): n + a < n + b { by omega }
+
+    theorem choices(i: ℕ, lo: 8190 < i, hi: i < 8200):
+        IntegerText::lower(start + i) = start + 8190 ∧ IntegerText::higher(start + i) = start + 8200
+    {
+        let n := start + i;
+        have small: i <= 2 ^ 14 := le_trans(le_of_lt(hi), (by decide: 8200 <= 2 ^ 14));
+        have d := decade(n, le_add_l(start, i), add_le_mono_l(start, _, _, small));
+        have aligned_low: IntegerText::step(n) ∣ start + 8190 := {
+            rw(d);
+            dvd_add(10, start, 8190, ten_positive, aligned, multiple_ten)
+        };
+        have end: start + 8190 + IntegerText::step(n) = start + 8200 := {
+            have finish: 8190 + 10 = 8200 := by omega;
+            rw(d, add_assoc, finish);
+            Refl()
+        };
+        have upper := add_strict(start, i, 8200, hi);
+        rw(-end) in upper;
+        have pair := IntegerText::surround(n, start + 8190, aligned_low, add_strict(start, _, _, lo), upper);
+        ⟨pair.left, pair.right.trans(end)⟩
+    }
+
+    theorem distinct(
+        a, b: ℕ,
+        l: SafeInteger::NumberFor(OfNat(a), FFin(left)), r: SafeInteger::NumberFor(OfNat(b), FFin(right)),
+    ): ¬SafeInteger::Together(OfNat(a), OfNat(b)) {
+        λ h => window.apart(SafeInteger::strict_iff(_, _).mp(SafeInteger::same(_, _, _, _, l, r, h)))
+    }
+
+    theorem pair(
+        a, b: ℕ, r: JSNumber,
+        l: SafeInteger::NumberFor(OfNat(a), r),
+        u: SafeInteger::NumberFor(OfNat(b), r),
+    ): SafeInteger::Together(OfNat(a), OfNat(b)) {
+        ⟨r, l, u⟩
+    }
+
+    theorem lower_round(i: ℕ, lo: 8190 < i, hi: i < 8200):
+        SafeInteger::NumberFor(OfNat(IntegerText::lower(start + i)), FFin(left))
+    {
+        rw(choices(i, lo, hi).left);
+        early(8190, by omega)
+    }
+
+    theorem higher_round(i: ℕ, lo: 8190 < i, hi: i < 8200):
+        SafeInteger::NumberFor(OfNat(IntegerText::higher(start + i)), FFin(right))
+    {
+        rw(choices(i, lo, hi).right);
+        late(8200, by omega, by omega)
+    }
+
+    theorem split(i: ℕ, lo: 8190 < i, hi: i < 8200): ¬IntegerText::Coincide(start + i) {
+        distinct(_, _, lower_round(i, lo, hi), higher_round(i, lo, hi))
+    }
+}

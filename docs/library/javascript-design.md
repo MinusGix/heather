@@ -435,7 +435,9 @@ the specification's primitive nouns and its identity test.
   on these units. Its transition proofs relate the two numeric grammars.
   The [value rules](javascript-numbers.md#from-digits-to-a-binary64-value)
   expose the two choices allowed for long decimals and prove when they
-  give identical Numbers. The scanner and its value rules are counted
+  give identical Numbers. [The decimal proof](javascript-decimal.md)
+  finds the first BigInt for which a decimal detour can change the
+  resulting Number. The scanner and its value rules are counted
   separately from the algorithms in the source map.
 - Object and Symbol identities are separate tags carrying natural numbers.
   An identity says nothing about allocation, properties or a symbol's
@@ -1892,8 +1894,8 @@ result to a small-step semantics for nested JavaScript calls.
 **4. Coercion, numerics and text.** The [comparison proof](javascript-order.md#when-does-a-tie-mean-equality)
 classifies when `x <= y && x >= y` agrees with `x == y` on primitives.
 Extend the result to useful classes of objects with explicit contracts
-on their conversion hooks. Relate rounded arithmetic and decimal
-conversion to the library's binary64 semantics. Extend the [indexed reads](javascript-indices.md)
+on their conversion hooks. Extend the [decimal conversion proof](javascript-decimal.md)
+to rounded arithmetic on the resulting binary64 values. Extend the [indexed reads](javascript-indices.md)
 to the String iterator with its mutable next index. Keep lone surrogates until
 an operation explicitly requests scalar values.
 

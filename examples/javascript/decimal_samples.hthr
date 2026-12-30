@@ -1,0 +1,154 @@
+// Check a run-length encoding of actual answers. Both signs use one
+// table. Prove that a single allowed policy realizes the whole table,
+// not merely that each row has some policy.
+import self::decimal_probes;
+
+namespace DecimalTrial {
+    struct Segment {
+        last: ℕ,
+        direct_high: Bool,
+        parsed_high: Bool,
+    }
+
+    fn direct_ok(d: Bool, lo, hi: ℕ) → Bool {
+        if d { Nat::le_bool(8193, lo) } else { Nat::le_bool(hi, 8192) }
+    }
+
+    fn parsed_ok(b: Bool, lo, hi: ℕ) → Bool {
+        if b { Nat::le_bool(8191, lo) } else { Nat::le_bool(hi, 8199) }
+    }
+
+    fn valid(lo: ℕ, rows: List<Segment>) → Bool {
+        match rows {
+            [] => Nat::eq_bool(lo, 16385),
+            [s, ..rest] => Nat::le_bool(lo, s.last)
+                && (direct_ok(s.direct_high, lo, s.last) && (parsed_ok(s.parsed_high, lo, s.last)
+                    && valid(Succ(s.last), rest))),
+        }
+    }
+
+    fn lookup(i: ℕ, rows: List<Segment>) → Option<Segment> {
+        match rows {
+            [] => None,
+            [s, ..rest] => if i <= s.last { Some(s) } else { lookup(i, rest) },
+        }
+    }
+
+    fn select(rows: List<Segment>, n: ℕ) → Bool {
+        match lookup(n - DecimalWindow::start, rows) {
+            None => false,
+            Some(s) => s.parsed_high,
+        }
+    }
+
+    priv theorem direct_rule(
+        d: Bool, lo, hi, i: ℕ,
+        l: lo <= i,
+        h: i <= hi,
+        ok: direct_ok(d, lo, hi) = true,
+    ): DecimalWindow::direct(i) = d {
+        match d {
+            true => leb_true(le_trans(le_of_leb(ok), l)),
+            false => {
+                have top: hi <= 8192 := le_of_leb(ok);
+                leb_false((by omega: i < 8193))
+            },
+        }
+    }
+
+    priv theorem parsed_rule(
+        b: Bool, lo, hi, i: ℕ,
+        l: lo <= i,
+        h: i <= hi,
+        ok: parsed_ok(b, lo, hi) = true,
+    ): DecimalWindow::via(i, b) = b {
+        rw(DecimalWindow::via);
+        match b {
+            true => {
+                have bot: 8191 <= lo := le_of_leb(ok);
+                rw(leb_false((by omega: 8190 < i)));
+                match Nat::le_bool(8200, i) {
+                    _ => Refl(),
+                }
+            },
+            false => {
+                have top: hi <= 8199 := le_of_leb(ok);
+                rw(leb_false((by omega: i < 8200)));
+                match Nat::le_bool(i, 8190) {
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+
+    priv fn Correct(i: ℕ, rows: List<Segment>) → Sort {
+        ∃ s: Segment, lookup(i, rows) = Some(s)
+            ∧ DecimalWindow::direct(i) = s.direct_high
+            ∧ DecimalWindow::via(i, s.parsed_high) = s.parsed_high
+    }
+
+    priv theorem covered(rows: List<Segment>, i: ℕ, hi: i <= 16384):
+        ∀ lo: ℕ, lo <= i → valid(lo, rows) = true → Correct(i, rows)
+    {
+        match rows {
+            [] => λ lo l ok => {
+                have end: lo = 16385 := same_sound(ok);
+                false_elim(lt_irrefl(i, by omega))
+            },
+            [s, ..rest] with (ih) => λ lo l ok => {
+                have checks := Bool::and_true_iff.mp(ok).right;
+                have last := Bool::and_true_iff.mp(checks);
+                have more := Bool::and_true_iff.mp(last.right);
+                rw(Correct, lookup);
+                if h: i <= s.last {
+                    ⟨s, Refl(), direct_rule(_, lo, s.last, i, l, h, last.left),
+                        parsed_rule(_, lo, s.last, i, l, h, more.left)⟩
+                } else {
+                    ih(Succ(s.last), by omega, more.right)
+                }
+            },
+        }
+    }
+
+    priv theorem remove_start(a, i: ℕ): a + i - a = i { by omega }
+
+    theorem table(
+        rows: List<Segment>,
+        ok: valid(0, rows) = true,
+        neg: Bool, i: ℕ,
+        hi: i <= 16384,
+        text: JSString,
+        spelling: JSBigInt::to_string(input(neg, i), JSRadix::decimal) = Some(text),
+    ):
+        ∃ s: Segment, lookup(i, rows) = Some(s)
+            ∧ observe(input(neg, i), text, IntegerText::policy(select(rows))) =
+        (Some(result(neg, s.direct_high)), Some(result(neg, s.parsed_high)))
+    {
+        have ⟨s, get, d, b⟩ := covered(rows, i, hi, 0, nonneg(i), ok);
+        have bit: select(rows, DecimalWindow::start + i) = s.parsed_high := {
+            rw(select, remove_start(DecimalWindow::start, i), get);
+            Refl()
+        };
+        have bound: i <= 2 ^ 14 := { have span: 2 ^ 14 = 16384 := by decide; by omega };
+        have one := direct(neg, i, bound);
+        have two := parsed(neg, i, bound, text, spelling, select(rows));
+        rw(d) in one;
+        rw(bit, b) in two;
+        ⟨s, get, { rw(observe, one, two); Refl() }⟩
+    }
+
+    // Check each boundary with linear arithmetic instead of reducing
+    // thousands of successors in the reference checker.
+    theorem segment(
+        lo, last: ℕ, direct, parsed: Bool, { tail: List<Segment> },
+        ordered: lo <= last,
+        a: direct_ok(direct, lo, last) = true,
+        b: parsed_ok(parsed, lo, last) = true,
+        rest: valid(Succ(last), tail) = true,
+    ): valid(lo, [Segment::mk(last, direct, parsed), ..tail]) = true {
+        Bool::and_true_iff.mpr(And::mk(leb_true(ordered),
+            Bool::and_true_iff.mpr(And::mk(a, Bool::and_true_iff.mpr(And::mk(b, rest))))))
+    }
+
+    theorem end: valid(Succ(16384), []) = true { same_self(16385) }
+}
