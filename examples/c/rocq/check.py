@@ -22,7 +22,7 @@ def mappings(cc):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("compcert", type=Path, help="configured and built with -clightgen")
-    cli.add_argument("--zlib", type=Path, help="also check compressBound_z, its caller, gzeof and gztell64 in zlib 1.3.2")
+    cli.add_argument("--zlib", type=Path, help="also check the size wrapper, two readers and one field write in zlib 1.3.2")
     cli.add_argument("--coqchk", action="store_true", help="recheck the .vo files and their dependencies")
     cli.add_argument("--cn", action="store_true", help="also verify copy_bytes with CN and compare the two exports")
     opt = cli.parse_args()
@@ -52,7 +52,7 @@ def main():
             for file in (generated, proof + ".v"):
                 subprocess.run(["coqc", *load, file], check=True, cwd=tmp)
         proofs = list(targets)
-        for proof in ["ReadBack"] + (["Wrapper", "Position", "Boundary"] if opt.zlib else []):
+        for proof in ["ReadBack"] + (["Wrapper", "Position", "Boundary", "Buffer"] if opt.zlib else []):
             file = proof + ".v"
             shutil.copyfile(HERE / file, Path(tmp) / file)
             subprocess.run(["coqc", *load, file], check=True, cwd=tmp)
