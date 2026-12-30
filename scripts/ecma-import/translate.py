@@ -15,6 +15,7 @@ import receiver_model
 import bigint_model
 import arithmetic_model
 import partial_arithmetic
+import shift_model
 import constructor_model
 import creation_model
 import realm_model
@@ -42,7 +43,7 @@ from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVER
                     INDEX_HEADERS, POSITION, STRING_ACCESS, TO_INTEGER, SIZE_HEADERS, LENGTHS, PREDICATE_HEADERS, PREDICATES,
                     UNBOX_HEADERS, UNBOX,
                     BIGINT_HEADERS, BIGINT_CONVERSIONS, WIDTH_HEADERS, BIGINT_WIDTH,
-                    ARITHMETIC_HEADERS, BIGINT_ARITHMETIC, PARTIAL_HEADERS, BIGINT_PARTIAL,
+                    ARITHMETIC_HEADERS, BIGINT_ARITHMETIC, PARTIAL_HEADERS, BIGINT_PARTIAL, SHIFT_HEADERS, BIGINT_SHIFTS,
                     CONSTRUCTOR_HEADERS, CONSTRUCTORS,
                     CREATION_HEADERS, CREATION,
                     REALM_HEADERS, REALMS,
@@ -390,6 +391,8 @@ def emit(algorithm):
             return creation_model.operation(algorithm), None
         if algorithm.clause in CONSTRUCTOR_HEADERS:
             return constructor_model.operation(algorithm), None
+        if algorithm.clause in SHIFT_HEADERS:
+            return shift_model.operation(algorithm), None
         if algorithm.clause in PARTIAL_HEADERS:
             return partial_arithmetic.operation(algorithm), None
         if algorithm.clause in ARITHMETIC_HEADERS:
@@ -455,6 +458,8 @@ def emit(algorithm):
 
 
 def destination(algorithm):
+    if algorithm.clause in SHIFT_HEADERS:
+        return BIGINT_SHIFTS
     if algorithm.clause in PARTIAL_HEADERS:
         return BIGINT_PARTIAL
     if algorithm.clause in ARITHMETIC_HEADERS:
@@ -527,7 +532,8 @@ def generate(algorithms, corrections=CORRECTIONS):
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
               (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),
-              (BIGINT_ARITHMETIC, "values"), (BIGINT_PARTIAL, "records"), (BIGINT_WIDTH, "bigint_bits"), (UNBOX, "primitive_slots"), (PREDICATES, "integral_number"),
+              (BIGINT_ARITHMETIC, "values"), (BIGINT_PARTIAL, "records"), (BIGINT_SHIFTS, "values"),
+              (BIGINT_WIDTH, "bigint_bits"), (UNBOX, "primitive_slots"), (PREDICATES, "integral_number"),
                (POSITION, "truncation"), (STRING_ACCESS, "string_offsets"), (LENGTHS, "size_data"),
               (ENCODING, "unicode_data"), (CODE_POINTS, "encoding"), (WELL_FORMED, "conversions"),
               (ORDER, "numbers"), (COLLECTIONS, "collection_data"), (VISITS, "traversal_data"),

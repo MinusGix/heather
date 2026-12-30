@@ -16,6 +16,7 @@ import receiver_tree
 import width_tree
 import arithmetic_tree
 import partial_tree
+import shift_tree
 import creation_tree
 from assignment_tree import assignment_witness
 from call_sites import calls as source_calls, compare_calls
@@ -23,7 +24,7 @@ from dependencies import Call, audit, check_header, operation_name, plan, scan, 
 from delete_tree import delete_witness
 from loose_tree import loose_steps, loose_witness
 from order_tree import order_steps, order_witness
-from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, SIZE_HEADERS, PREDICATE_HEADERS, UNBOX_HEADERS, REALM_HEADERS, CREATION_HEADERS, CONSTRUCTOR_HEADERS, BIGINT_HEADERS, WIDTH_HEADERS, ARITHMETIC_HEADERS, PARTIAL_HEADERS, UNICODE_HEADERS
+from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, SIZE_HEADERS, PREDICATE_HEADERS, UNBOX_HEADERS, REALM_HEADERS, CREATION_HEADERS, CONSTRUCTOR_HEADERS, BIGINT_HEADERS, WIDTH_HEADERS, ARITHMETIC_HEADERS, PARTIAL_HEADERS, SHIFT_HEADERS, UNICODE_HEADERS
 from unicode_tree import unicode_steps
 from object_tree import object_steps
 from property_tree import property_witness
@@ -132,14 +133,11 @@ def compare(directory, roots, *, strict=False):
                         print(f"{name}: checked {len(calls.prose)} unparsed fragments against the source")
                     values += 1
                     continue
-                if algorithm.clause in PARTIAL_HEADERS:
+                if algorithm.clause in PARTIAL_HEADERS | ARITHMETIC_HEADERS | SHIFT_HEADERS:
                     require(not calls.prose, "unparsed BigInt arithmetic")
-                    arithmetic.append(partial_tree.witness(algorithm, parsed["body"]))
-                    values += 1
-                    continue
-                if algorithm.clause in ARITHMETIC_HEADERS:
-                    require(not calls.prose, "unparsed BigInt arithmetic")
-                    arithmetic.append(arithmetic_tree.witness(algorithm, parsed["body"]))
+                    reader = (partial_tree if algorithm.clause in PARTIAL_HEADERS else
+                              shift_tree if algorithm.clause in SHIFT_HEADERS else arithmetic_tree)
+                    arithmetic.append(reader.witness(algorithm, parsed["body"]))
                     values += 1
                     continue
                 if algorithm.clause in WIDTH_HEADERS:
@@ -228,7 +226,7 @@ def compare(directory, roots, *, strict=False):
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
-    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\n\n"
+    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\n\n"
     path.write_text(imports + "\n\n".join(proofs + predicates + receivers + widths + arithmetic) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)

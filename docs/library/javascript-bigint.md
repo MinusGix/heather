@@ -122,9 +122,72 @@ detect a difference. For constant integers this is congruence modulo
 
 This theorem begins with typed BigInt computations. It does not move
 property lookups, resolve overloaded `+` or hoist the conversions of
-object-valued arguments. For instance, the signed right shift is
-outside this fragment. Two inputs that differ by 2⁸ agree on eight
+object-valued arguments. A [signed right shift](#how-many-bits-does-a-shift-need)
+requires a change of width. Two inputs that differ by 2⁸ agree on eight
 bits, but `0n >> 1n` and `256n >> 1n` differ even after an eight-bit cast.
+
+## How many bits does a shift need?
+
+```js
+-7n / 2n  // -3n
+-7n >> 1n // -4n
+-7n << -1n // -4n
+```
+
+BigInt division discards the fraction toward zero. The
+[translated shift](../../examples/javascript/bigint_shifts.hthr)
+rounds down. For k ≥ 0, [`divide_shift`](../../examples/javascript/bigint_shift_equiv.hthr)
+proves exactly when `x / (2n ** k)` has the same result and final state
+as `x >> k`. Either x is nonnegative or 2ᵏ divides x. An unsigned read
+of a signed shift also has different semantics from `>>>`, which throws.
+
+For a fixed nonnegative count k, suppose an implementation receives only
+the low m bits of x. [`left_precision` and `right_precision`](../../examples/javascript/bigint_shift_precision.hthr)
+give the **least** m sufficient for all integers x. A negative count swaps
+the directions. Signed and unsigned result casts have the same bounds.
+
+| Result to read | Minimum m for n > 0 | Minimum m for n = 0 |
+| --- | ---: | ---: |
+| Low n bits of `x << k` | max(n − k, 0) | 0 |
+| Low n bits of `x >> k` | n + k | 0 |
+
+For a right shift, 0 and 2ⁿ⁺ᵏ⁻¹ agree below bit n + k − 1. After the
+shift, the highest retained bit distinguishes them. Conversely, adding
+any multiple of 2ⁿ⁺ᵏ changes the floor quotient by a multiple of 2ⁿ
+and leaves the Euclidean remainder unchanged. This works across zero.
+
+[`window_bit`](../../examples/javascript/bigint_shift_right.hthr)
+gives an implementation. To extract n bits starting at offset k,
+read x as an **unsigned** word of width n + k, shift that word right
+logically and retain n bits. The implementation reads bit k + i of x
+at each output position i < n, even for negative x. In the other
+direction [`pad`](../../examples/javascript/bigint_shift_left.hthr)
+can start with a narrower word and prepend zeros before shifting left.
+
+```js
+BigInt.asUintN(8, (x() >> 13n) + (y() << 3n))
+```
+
+In [`mix_byte`](../../examples/javascript/bigint_shift_examples.hthr)
+the calls return BigInts or throw. The implementation reads **21 bits**
+from x and **5 bits** from y, then adds two 8-bit words. These are the
+local requirements of the two shifts. A [`Plan`](../../examples/javascript/bigint_shift_program.hthr)
+pairs a computation with its implementation at every width and a
+proof relating their results, exceptions and state. `block` composes
+the original expression language with these plans. Each occurrence of a
+read executes again. At width zero [`discard`](../../examples/javascript/bigint_shift_examples.hthr)
+eliminates the arithmetic and retains the computation that supplied x.
+This is a translation of typed operations with fixed counts. It makes
+no allocation or run-time guarantee for arbitrarily wide words.
+
+The [probes](../../scripts/ecma-import/shift_probes.py) compare `x << k`,
+`x >> -k` and `x >>> k`. The five shells, Chromium 156 and Firefox 153
+agreed on all 1,576 inputs, including shifts of
+up to 4,096 bits to the left. For sign extension the largest count is
+2²⁵⁶ + 1. The [certificates](../../examples/javascript/bigint_shift_probe.hthr)
+split the input or its complement into a quotient and a bounded low
+field, so those counts require no giant powers of two. Both Rust checkers
+and Lean accepted all equations.
 
 ## Can multiplication hide a lost bit?
 
@@ -380,6 +443,9 @@ target/release/heather wire --only BigProgram::fuse examples/javascript/bigint_l
 target/release/heather replay target/fuse.k1
 target/release/heather wire examples/javascript/bigint_division_examples.hthr -o target/division.k1
 target/release/heather replay target/division.k1
+target/release/heather wire examples/javascript/bigint_shift_examples.hthr -o target/shifts.k1
+target/release/heather replay target/shifts.k1
+scripts/ecma-import/compare-shifts.py --engine node --replay
 scripts/ecma-import/compare-widths.py --engine node --replay
 scripts/ecma-import/compare-division.py --engine node --replay
 scripts/ecma-import/compare-bigentries.py --engine node --replay

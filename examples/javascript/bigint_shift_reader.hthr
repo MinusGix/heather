@@ -1,0 +1,61 @@
+// For x << count, compute exactly how many of x's low bits to request.
+// This also covers x >> count by negating count.
+import self::bigint_shift_left;
+import self::bigint_shift_right;
+
+namespace BigShift {
+    fn need(n: ℕ, count: ℤ) → ℕ {
+        match count {
+            OfNat(k) => n - k,
+            NegSucc(k) => if n == 0 { 0 } else { n + Succ(k) },
+        }
+    }
+
+    theorem optimal(m, n: ℕ, count: ℤ):
+        BigN::Determines(m, n, λ x => JSBigInt::left_shift(x, count)) ↔ need(n, count) <= m
+    {
+        match count {
+            OfNat(k) => {
+                rw(JSBigInt::left_precision);
+                have ok: n <= m + k ↔ n - k <= m := ⟨λ h => by omega, λ h => by omega⟩;
+                ok
+            },
+            NegSucc(k) => {
+                have right := JSBigInt::right_precision(m, n, Succ(k));
+                have fits: n = 0 ∨ n + Succ(k) <= m ↔ (if n == 0 { 0 } else { n + Succ(k) }) <= m := {
+                    if zero: n == 0 {
+                        ⟨λ _ => by omega, λ _ => Inl(zero)⟩
+                    } else {
+                        ⟨
+                            λ h => match h {
+                                Inl(e) => false_elim(zero(e)),
+                                Inr(ok) => ok,
+                            },
+                            λ h => Inr(h),
+                        ⟩
+                    }
+                };
+                right.trans(fits)
+            },
+        }
+    }
+
+    fn execute(n: ℕ, count: ℤ) → BitVec(need(n, count)) → BitVec(n) {
+        match count {
+            OfNat(k) => λ x => x.resize(n).shift_left(k),
+            NegSucc(k) => λ x => x.shift_right(Succ(k)).resize(n),
+        }
+    }
+
+    theorem correct(n: ℕ, count, x: ℤ):
+        BigN::word(n, JSBigInt::left_shift(x, count)) = execute(n, count, BigN::word(need(n, count), x))
+    {
+        match count {
+            OfNat(k) => BigN::pad(n, k, x),
+            NegSucc(k) => match n {
+                Zero() => BigN::empty(_).trans(BigN::empty(_).symm),
+                Succ(m) => BigN::window(Succ(m), Succ(k), x),
+            },
+        }
+    }
+}

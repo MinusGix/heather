@@ -1,0 +1,73 @@
+// A small mixed-width program. The calls x() and y() may read or change any
+// state, throw any JS value, or refer to the same computation.
+import self::bigint_shift_program;
+import self::bigint_shift_equiv;
+
+namespace BigProgram {
+    fn byte → JSSize { Restricted::mk(8, Nat::pow_two_lt_mono(3, 53, by omega)) }
+
+    fn plus<S>(vm: Calls<S>, p: NumericText::Policy, x, y: Plan<S>) → Plan<S> {
+        Plan::block(Combine(Plus, Source(false), Source(true)), vm, 0, p, λ i => if i { y } else { x })
+    }
+
+    theorem whole_plus<S>(vm: Calls<S>, p: NumericText::Policy, x, y: Plan<S>):
+        plus(vm, p, x, y).whole = x.whole.bind(λ u => y.whole.map(λ v => JSBigInt::add(u, v)))
+    {
+        Refl()
+    }
+
+    theorem bits_plus<S>(vm: Calls<S>, p: NumericText::Policy, x, y: Plan<S>, n: ℕ):
+        plus(vm, p, x, y).bits(n) = x.bits(n).bind(λ u => y.bits(n).map(λ v => u.add(v)))
+    {
+        Refl()
+    }
+
+    priv theorem mix_whole<S>(vm: Calls<S>, p: NumericText::Policy, x, y: Eval<S, ℤ>):
+        plus(vm, p, Plan::input(x).right(13), Plan::input(y).left(3)).whole =
+        x.map(λ a => JSBigInt::signed_right_shift(a, 13)).bind(λ u =>
+            y.map(λ b => JSBigInt::left_shift(b, 3)).map(λ v => JSBigInt::add(u, v)))
+    {
+        whole_plus(vm, p, Plan::input(x).right(13), Plan::input(y).left(3))
+    }
+
+    priv theorem mix_words<S>(vm: Calls<S>, p: NumericText::Policy, x, y: Eval<S, ℤ>):
+        plus(vm, p, Plan::input(x).right(13), Plan::input(y).left(3)).bits(8) =
+        x.map(BigN::word(21)).map(λ a => a.shift_right(13).resize(8)).bind(λ u =>
+            y.map(BigN::word(5)).map(λ b => b.resize(8).shift_left(3)).map(λ v => u.add(v)))
+    {
+        bits_plus(vm, p, Plan::input(x).right(13), Plan::input(y).left(3), 8)
+    }
+
+    // BigInt.asUintN(8, (x() >> 13n) + (y() << 3n))
+    theorem mix_byte<S: Sort>(vm: Calls<S>, p: NumericText::Policy, x, y: Eval<S, ℤ>, s: S):
+        x.map(λ a => JSBigInt::signed_right_shift(a, 13)).bind(λ u =>
+            y.map(λ b => JSBigInt::left_shift(b, 3)).map(λ v => JSBigInt::add(u, v)))
+        .bind(λ z => vm.narrow(0, p, false, Number(byte.number()), BigInt(z))).run(s)
+        = x.map(BigN::word(21)).map(λ a => a.shift_right(13).resize(8)).bind(λ u =>
+            y.map(BigN::word(5)).map(λ b => b.resize(8).shift_left(3)).map(λ v => u.add(v)))
+        .map(λ z => OfNat(z.to_nat())).run(s)
+    {
+        let l := Plan::input(x).right(13);
+        let r := Plan::input(y).left(3);
+        have eq := plus(vm, p, l, r).observe(vm, 0, p, false, byte, s);
+        have eight: byte.value = 8 := Refl();
+        rw(mix_whole(vm, p, x, y), eight, mix_words(vm, p, x, y)) in eq;
+        eq
+    }
+
+    // At width zero, the result is constant on success. Only the pure
+    // arithmetic disappears. State changes and exceptions are observable.
+    theorem discard<S>(vm: Calls<S>, p: NumericText::Policy, sign: Bool, x: Eval<S, ℤ>, count: ℤ, s: S):
+        x.map(λ a => JSBigInt::left_shift(a, count))
+        .bind(λ z => vm.narrow(0, p, sign, Number(JSSize::zero.number()), BigInt(z))).run(s)
+        = x.map(λ _ => OfNat(0)).run(s)
+    {
+        let shift := λ (a: ℤ) => JSBigInt::left_shift(a, count);
+        let trim := λ (z: ℤ) => vm.narrow(0, p, sign, Number(JSSize::zero.number()), BigInt(z));
+        x.sequence(λ a => Eval::pure(shift(a)), trim, s).symm.trans(
+            x.then_eq(λ a => trim(shift(a)), λ _ => Eval::pure(OfNat(0)), s, λ a t =>
+                vm.width_bigint(0, p, sign, JSSize::zero, shift(a), t)
+                .trans(cong_fn(λ y => (Ok(y), t), BigN::zero_width(sign, shift(a)))))
+        )
+    }
+}

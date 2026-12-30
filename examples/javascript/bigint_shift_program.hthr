@@ -1,0 +1,68 @@
+// Compose word-size expressions with changes of precision. Each Plan has
+// ECMAScript semantics, an implementation at every requested width and a
+// proof that the two agree on completions and the entire final state.
+import self::bigint_shift_reader;
+import self::bigint_context;
+
+namespace BigProgram {
+    struct Plan<S> {
+        whole: Eval<S, ℤ>,
+        bits: ∀ n: ℕ, Eval<S, BitVec(n)>,
+        valid: ∀ n: ℕ, Rel(BigN::word(n), whole, bits(n)),
+    }
+}
+
+namespace BigProgram::Plan {
+    fn input<S>(x: Eval<S, ℤ>) → Plan<S> {
+        Plan::mk(x, λ n => x.map(BigN::word(n)), λ _ _ => Refl())
+    }
+
+    // Each Source occurrence runs the corresponding plan. No sharing
+    // of effects is introduced, even if two keys or values are equal.
+    fn block<A, S>(e: Expr<A>, vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, args: A → Plan<S>) → Plan<S> {
+        let source := bigint(vm, symbol, p);
+        let evaluate := λ (i: A) => args(i).whole;
+        Plan::mk(
+            interpret(e, source, evaluate),
+            λ n => interpret(e, words(n), λ i => args(i).bits(n)),
+            λ n => transport(e, source, words(n), BigN::word(n), hom(vm, symbol, p, n),
+                evaluate, λ i => args(i).bits(n), λ i => args(i).valid(n)),
+        )
+    }
+
+    // Even a request for zero bits evaluates the input. It may throw.
+    fn left<S>(a: Plan<S>, count: ℤ) → Plan<S> {
+        let op := λ (x: ℤ) => JSBigInt::left_shift(x, count);
+        Plan::mk(
+            a.whole.map(op),
+            λ n => a.bits(BigShift::need(n, count)).map(BigShift::execute(n, count)),
+            λ n s => {
+                let m := BigShift::need(n, count);
+                let shift := BigShift::execute(n, count);
+                let low := BigN::word(m);
+                let out := BigN::word(n);
+                have change := a.whole.then_eq(λ x => Eval::pure(out(op(x))), λ x => Eval::pure(shift(low(x))),
+                    s, λ x t => cong_fn(λ y => (Ok(y), t), BigShift::correct(n, count, x)));
+                a.whole.map_map(op, out, s).trans(change).trans(a.whole.map_map(low, shift, s).symm)
+                    .trans(Eval::map_eq(a.whole.map(low), a.bits(m), shift, s, a.valid(m, s)))
+            },
+        )
+    }
+
+    fn right<S>(a: Plan<S>, count: ℤ) → Plan<S> { a.left(-count) }
+
+    theorem right_source<S>(a: Plan<S>, count: ℤ):
+        a.right(count).whole = a.whole.map(λ x => JSBigInt::signed_right_shift(x, count))
+    {
+        Refl()
+    }
+
+    theorem observe<S>(a: Plan<S>, vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, w: JSSize, s: S):
+        a.whole.bind(λ x => vm.narrow(symbol, p, sign, Number(w.number()), BigInt(x))).run(s)
+        = a.bits(w.value).map(BigN::read(sign, w.value)).run(s)
+    {
+        have one := BigProgram::observe(Source(()), vm, symbol, p, sign, w, λ _ => a.whole, s);
+        one.trans(Eval::map_eq(a.whole.map(BigN::word(w.value)), a.bits(w.value), BigN::read(sign, w.value),
+            s, a.valid(w.value, s)))
+    }
+}

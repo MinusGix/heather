@@ -190,6 +190,7 @@ import bigint_conversions;
 import bigint_width;
 import bigint_arithmetic;
 import bigint_partial;
+import bigint_shifts;
 import constructors;
 import creation;
 import realms;

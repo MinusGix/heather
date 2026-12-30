@@ -1,0 +1,34 @@
+// A floor division by 2^k can be computed by discarding k low bits.
+// For negatives, shift the magnitude of the complement and complement back.
+import std::number::integers;
+import std::num::pow2;
+
+namespace BigShift {
+    priv theorem below_zero(n: ℕ): NegSucc(n) = -OfNat(n) - 1 {
+        have eq: OfNat(Succ(n)) = OfNat(1) + OfNat(n) := Refl();
+        have step: -OfNat(Succ(n)) = -OfNat(n) - 1 := by ring(eq);
+        step
+    }
+
+    theorem upper(x: ℤ, k: ℕ): x < (x.shr(k) + 1) * OfNat(2 ^ k) {
+        match x {
+            OfNat(m) => { rw(Int::add_one); Int::of_nat_lt(_, _, lt_succ_shr_mul(k, m)) },
+            NegSucc(m) => {
+                let q := Nat::shr(m, k);
+                have le: OfNat(q) * OfNat(2 ^ k) <= OfNat(m) := Int::of_nat_le(_, _, shr_mul_le(k, m));
+                have step: NegSucc(m).shr(k) + 1 = -OfNat(q) := by ring(below_zero(q));
+                have upper: -OfNat(m) - 1 < -(OfNat(q) * OfNat(2 ^ k)) := by linarith(le);
+                have neg: -OfNat(q) * OfNat(2 ^ k) = -(OfNat(q) * OfNat(2 ^ k)) := by ring;
+                rw(step, below_zero(m), neg);
+                upper
+            },
+        }
+    }
+
+    theorem floor(x: ℤ, k: ℕ): x / OfNat(2 ^ k) = x.shr(k) {
+        let d := OfNat(2 ^ k);
+        have lo: 0 <= x - x.shr(k) * d := by linarith(Int::shr_mul_le(x, k));
+        have hi: x - x.shr(k) * d < d := by linarith(upper(x, k));
+        Int::div_mod_unique(a := x, b := d, q := x.shr(k), r := x - x.shr(k) * d, by ring, lo, hi).left
+    }
+}

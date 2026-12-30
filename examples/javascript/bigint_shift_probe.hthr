@@ -1,0 +1,89 @@
+// Use the same signed count for << and >>>, and reverse it for >>.
+// Capture the exception kind by observing the allocation in the semantics.
+import self::bigint_shift_bits;
+import self::bigint_partial;
+
+namespace ShiftProbe {
+    inductive Seen {
+        Got(z: ℤ),
+        Raised(kind: Option<Allocation>),
+    }
+
+    generate decidable_eq(Seen);
+
+    struct Answer {
+        left: Seen,
+        reverse: Seen,
+        logical: Seen,
+    }
+
+    generate decidable_eq(Answer);
+
+    fn observe(base: PropertyOps<Option<Allocation>>, x, count: ℤ) → Answer {
+        let ops := base with { allocate = λ kind _ => (0, Some(kind)) };
+        let (result, state) := JSBigInt::unsigned_right_shift(ops, x, count).run(None);
+        Answer::mk(Got(JSBigInt::left_shift(x, count)), Got(JSBigInt::signed_right_shift(x, -count)),
+            match result {
+                Ok(z) => false_elim(z),
+                Err(_) => Raised(state),
+            })
+    }
+
+    fn answer(x: ℤ) → Answer { Answer::mk(Got(x), Got(x), Raised(Some(TypeError))) }
+
+    theorem result(
+        base: PropertyOps<Option<Allocation>>, x, count, out: ℤ,
+        h: JSBigInt::left_shift(x, count) = out,
+    ): observe(base, x, count) = answer(out) {
+        have neg: - -count = count := by ring;
+        rw(observe, JSBigInt::signed_right_shift, neg, h);
+        Refl()
+    }
+
+    theorem up(base: PropertyOps<Option<Allocation>>, x: ℤ, k: ℕ):
+        observe(base, x, OfNat(k)) = answer(x * OfNat(2 ^ k))
+    {
+        result(base, x, OfNat(k), _, JSBigInt::left(x, k))
+    }
+
+    // Split the magnitude (or the complemented magnitude for a negative)
+    // into a high part q and a low field ending just before or at a power of two.
+    fn signed(negative: Bool, m: ℕ) → ℤ { if negative { NegSucc(m) } else { OfNat(m) } }
+
+    fn residue(edge: Bool, j: ℕ) → ℕ { if edge { 2 ^ j - 1 } else { 2 ^ j } }
+
+    fn count(edge: Bool, j, gap: ℕ) → ℕ { if edge { j + gap } else { Succ(j + gap) } }
+
+    theorem bound(edge: Bool, j, gap: ℕ): residue(edge, j) < 2 ^ count(edge, j, gap) {
+        match edge {
+            true => {
+                have le := Nat::pow_two_mono(j, j + gap, by omega);
+                have pos := pow_two_pos(j);
+                have h: 2 ^ j - 1 < 2 ^ (j + gap) := by omega;
+                h
+            },
+            false => Nat::pow_two_lt_mono(j, Succ(j + gap), by omega),
+        }
+    }
+
+    theorem drop(neg: Bool, q, k, r: ℕ, h: r < 2 ^ k): signed(neg, q * 2 ^ k + r).shr(k) = signed(neg, q) {
+        have eq: Nat::shr(q * 2 ^ k + r, k) = q := { rw(shr_eq_div); div_mod_unique(_, 2 ^ k, q, r, Refl(), h).left };
+        match neg {
+            true => cong_fn(NegSucc, eq),
+            false => cong_fn(OfNat, eq),
+        }
+    }
+
+    fn operand(neg: Bool, q: ℕ, edge: Bool, j, gap: ℕ) → ℤ {
+        signed(neg, q * 2 ^ count(edge, j, gap) + residue(edge, j))
+    }
+
+    theorem down(base: PropertyOps<Option<Allocation>>, neg: Bool, q: ℕ, edge: Bool, j, gap: ℕ):
+        observe(base, operand(neg, q, edge, j, gap), -OfNat(count(edge, j, gap))) = answer(signed(neg, q))
+    {
+        let k := count(edge, j, gap);
+        let x := operand(neg, q, edge, j, gap);
+        result(base, x, -OfNat(k), signed(neg, q),
+            JSBigInt::left_back(x, k).trans(drop(neg, q, k, residue(edge, j), bound(edge, j, gap))))
+    }
+}

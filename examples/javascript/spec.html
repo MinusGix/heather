@@ -202,6 +202,37 @@
           </emu-alg>
         </emu-clause>
 
+        <emu-clause id="sec-numeric-types-bigint-leftShift" type="numeric method">
+          <h1>
+            BigInt::leftShift (
+              _x_: a BigInt,
+              _y_: a BigInt,
+            ): a BigInt
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. If _y_ &lt; *0*<sub>ℤ</sub>, then
+              1. Return ℤ(floor(ℝ(_x_) / 2<sup>-ℝ(_y_)</sup>)).
+            1. Return _x_ × *2*<sub>ℤ</sub><sup>_y_</sup>.
+          </emu-alg>
+          <emu-note>Semantics here should be equivalent to a bitwise shift, treating the BigInt as an infinite length string of binary two's complement digits.</emu-note>
+        </emu-clause>
+
+        <emu-clause id="sec-numeric-types-bigint-signedRightShift" type="numeric method">
+          <h1>
+            BigInt::signedRightShift (
+              _x_: a BigInt,
+              _y_: a BigInt,
+            ): a BigInt
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. Return BigInt::leftShift(_x_, -_y_).
+          </emu-alg>
+        </emu-clause>
+
         <emu-clause id="sec-numeric-types-bigint-unsignedRightShift" type="numeric method">
           <h1>
             BigInt::unsignedRightShift (

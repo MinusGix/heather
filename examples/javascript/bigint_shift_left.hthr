@@ -1,0 +1,16 @@
+// A left shift can discard the high k bits before it computes the shift.
+// Saturating subtraction handles k >= n, including the zero-width word.
+import self::bigint_shift_precision;
+import std::data::bitvec::shift_nat;
+
+namespace BigN {
+    theorem pad(n, k: ℕ, x: ℤ): word(n, JSBigInt::left_shift(x, OfNat(k))) = word(n - k, x).resize(n).shift_left(k) {
+        let bits := word(n - k, x);
+        have fit: n - k <= n := by omega;
+        have same: word(n - k, x) = word(n - k, OfNat(bits.to_nat())) := write_read(false, n - k, bits).symm;
+        have all := JSBigInt::left_precision(n - k, n, k).mpr(by omega);
+        rw(all(_, _, same), JSBigInt::left, BitVec::shift_left_eq_of_nat, BitVec::resize_to_nat(_, n, fit, bits),
+            doubled_factor(k, 2 ^ k, _, Refl()), mul_comm(2 ^ k, _));
+        Refl()
+    }
+}

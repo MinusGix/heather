@@ -1,0 +1,20 @@
+// Right shift uses floor. BigInt division truncates towards zero.
+// Compare observable division, including its completion and final state.
+import self::bigint_shift_bits;
+import self::bigint_euclidean;
+
+namespace JSBigInt {
+    priv theorem result<S>(x, y: ℤ, s: S): Eval::pure(x).run(s) = (Ok(y), s) ↔ x = y {
+        ⟨λ h => by ground(h), λ h => { rw(h); Refl() }⟩
+    }
+
+    theorem divide_shift<S>(ops: PropertyOps<S>, x: ℤ, k: ℕ, s: S):
+        divide(ops, x, OfNat(2 ^ k)).run(s) = (Ok(signed_right_shift(x, OfNat(k))), s)
+            ↔ 0 <= x ∨ (∃ q: ℤ, x = q * OfNat(2 ^ k))
+    {
+        let d := OfNat(2 ^ k);
+        have pos: 0 < d := Int::of_nat_lt(0, _, pow_two_pos(k));
+        rw(divide_ok(ops, x, d, BigDiv::nonzero(d, pos)), right, result,
+            BigDiv::both_or_neither(x, d, pos), BigDiv::agree_iff(x, d, pos))
+    }
+}

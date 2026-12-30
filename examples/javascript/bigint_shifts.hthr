@@ -1,0 +1,15 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::values;
+
+// ECMA-262 #sec-numeric-types-bigint-leftShift
+fn JSBigInt::left_shift(x, y: ℤ) → ℤ {
+    if y < 0 {
+        x / OfNat(2 ^ (-y).nat_abs())
+    } else {
+        x * OfNat(2 ^ y.nat_abs())
+    }
+}
+
+// ECMA-262 #sec-numeric-types-bigint-signedRightShift
+fn JSBigInt::signed_right_shift(x, y: ℤ) → ℤ { JSBigInt::left_shift(x, -y) }

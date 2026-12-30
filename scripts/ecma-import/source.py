@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "92bef32a774f8aa62ef70abd2d5667379c28ffd8984d9874b16f1a334902b059"
+SNAPSHOT_SHA256 = "30007cfae83793355b73a5037ee9163e2c1128e4b659c4bab8189133b6162625"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -190,6 +190,11 @@ ARITHMETIC_HEADERS = {
                            ("multiply", "_y_: a BigInt, "), ("add", "_y_: a BigInt, "),
                            ("subtract", "_y_: a BigInt, "))
 }
+BIGINT_SHIFTS = DIRECTORY / "bigint_shifts.hthr"
+SHIFT_HEADERS = {
+    f"sec-numeric-types-bigint-{method}": f"BigInt::{method} ( _x_: a BigInt, _y_: a BigInt, ): a BigInt"
+    for method in ("leftShift", "signedRightShift")
+}
 BIGINT_PARTIAL = DIRECTORY / "bigint_partial.hthr"
 PARTIAL_HEADERS = {
     f"sec-numeric-types-bigint-{method}":
@@ -365,6 +370,7 @@ HEADERS = {
     **WIDTH_HEADERS,
     **ARITHMETIC_HEADERS,
     **PARTIAL_HEADERS,
+    **SHIFT_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
     **THIS_HEADERS,

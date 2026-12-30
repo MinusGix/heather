@@ -1,0 +1,46 @@
+// Shifts use signed counts. A negative left shift divides towards minus infinity.
+import self::bigint_shifts;
+import self::bigint_shift_floor;
+
+namespace JSBigInt {
+    theorem left(x: ℤ, k: ℕ): left_shift(x, OfNat(k)) = x * OfNat(2 ^ k) {
+        rw(left_shift);
+        if neg: OfNat(k) < 0 {
+            false_elim(by linarith(neg, zero_le_of_nat(k)))
+        } else {
+            Refl()
+        }
+    }
+
+    theorem right(x: ℤ, k: ℕ): signed_right_shift(x, OfNat(k)) = x / OfNat(2 ^ k) {
+        rw(signed_right_shift);
+        match k {
+            Zero() => {
+                rw(left(x, 0));
+                have one: x / OfNat(1) = x := Int::div_mod_unique(a := x, b := OfNat(1), q := x, r := OfNat(0),
+                    by ring, zero_le_of_nat(0), Int::of_nat_lt(0, 1, le_refl(1))).left;
+                rw(one);
+                by ring
+            },
+            Succ(m) => {
+                rw(left_shift);
+                if neg: -OfNat(Succ(m)) < 0 {
+                    Refl()
+                } else {
+                    false_elim(neg(negsucc_lt_ofnat(m, 0)))
+                }
+            },
+        }
+    }
+
+    theorem read(x: ℤ, k: ℕ): signed_right_shift(x, OfNat(k)) = x.shr(k) {
+        rw(right, BigShift::floor)
+    }
+
+    theorem left_back(x: ℤ, k: ℕ): left_shift(x, -OfNat(k)) = x.shr(k) { read(x, k) }
+
+    theorem right_back(x: ℤ, k: ℕ): signed_right_shift(x, -OfNat(k)) = x * OfNat(2 ^ k) {
+        have eq: - -OfNat(k) = OfNat(k) := by ring;
+        rw(signed_right_shift, eq, left)
+    }
+}

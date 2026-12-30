@@ -25,6 +25,7 @@ import integer_probes
 import bigentry_probes
 import width_probes
 import division_probes
+import shift_probes
 import wrapper_probes
 import visit_probes
 import contracts
@@ -35,6 +36,7 @@ import width_tree
 import arithmetic_model
 import arithmetic_tree
 import partial_tree
+import shift_tree
 import key_probes
 import equality_probes
 import loose
@@ -83,7 +85,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, BIGINT_CONVERSIONS, BIGINT_HEADERS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_WIDTH, WIDTH_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
+from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, BIGINT_CONVERSIONS, BIGINT_HEADERS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_WIDTH, WIDTH_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
 from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
@@ -231,11 +233,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_WIDTH, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_WIDTH, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 184)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 186)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -287,8 +289,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (197, 1144))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (185, 1088, 48))
+        self.assertEqual((full["blocks"], full["steps"]), (199, 1148))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (187, 1092, 48))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -948,6 +950,27 @@ class SourceMap(unittest.TestCase):
             with self.subTest(rule=rule.name, old=old), self.assertRaises(ValueError):
                 emit(replace(rule, steps=changed))
 
+    def test_shift_guards_and_bindings(self):
+        left = self.named["BigInt::leftShift"]
+        right = self.named["BigInt::signedRightShift"]
+        for rule, old, wrong in [
+            (left, "If _y_", "If _x_"),
+            (left, "&lt;", "&gt;"),
+            (left, "floor", "truncate"),
+            (left, "-ℝ(_y_)", "ℝ(_y_)"),
+            (left, "2<sup>", "3<sup>"),
+            (left, "*2*", "*3*"),
+            (left, "<sup>_y_", "<sup>_x_"),
+            (left, "ℝ(_x_)", "ℝ(_missing_)"),
+            (right, "-_y_", "-_missing_"),
+            (right, "-_y_", "-_y_, _x_"),
+            (right, "-_y_", "F(_y_)"),
+        ]:
+            steps = tuple(s.replace(old, wrong) for s in rule.steps)
+            self.assertNotEqual(steps, rule.steps)
+            with self.subTest(op=rule.name, old=old), self.assertRaises(ValueError):
+                emit(replace(rule, steps=steps))
+
     def test_partial_arithmetic_guards_and_bindings(self):
         divide = self.named["BigInt::divide"]
         remainder = self.named["BigInt::remainder"]
@@ -1050,6 +1073,27 @@ class SourceMap(unittest.TestCase):
         self.assertNotEqual(emit(minus), emit(renamed))
         with self.assertRaisesRegex(ValueError, "expected BigInt return"):
             emit(replace(minus, steps=("1. Throw a *RangeError* exception.",)))
+
+    def test_shift_tree_rejects_guard_or_exponent_changes(self):
+        def ref(name):
+            return {"ReferenceExpression": {"ref": {"Variable": {"name": name, "nt": None}}}}
+
+        def convert(op, arg):
+            return {"ConversionExpression": {"op": {op: {}}, "expr": arg, "form": {"SyntaxLiteral": {}}}}
+
+        def down(count="b", literal=2, op="Floor", sign="Neg"):
+            power = {"UnaryExpression": {"op": {sign: {}}, "expr": convert("ToMath", ref(count))}}
+            divisor = {"ExponentiationExpression": {"base": {"DecimalMathValueLiteral": {"n": literal}},
+                                                     "power": power}}
+            ratio = {"BinaryExpression": {"op": {"Div": {}}, "left": convert("ToMath", ref("a")),
+                                          "right": divisor}}
+            return convert("ToBigInt", {"MathFuncExpression": {"op": {op: {}}, "args": [ratio]}})
+
+        names = {"a": "x", "b": "y"}
+        self.assertEqual(shift_tree.shifted(down(), "b", names), ("x", "Int::nat_abs(Int::neg(y))"))
+        for wrong in [down("a"), down(literal=2.0), down(literal=4), down(op="Truncate"), down(sign="Abs")]:
+            with self.subTest(node=wrong), self.assertRaises(ValueError):
+                shift_tree.shifted(wrong, "b", names)
 
     def test_expression_tree_uses_only_bigint_literals_and_known_operators(self):
         x = {"ReferenceExpression": {"ref": {"Variable": {"name": "a", "nt": None}}}}
@@ -1326,7 +1370,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 184, "steps": 1088, "tests": 374, "assertions": 48, "calls": 439,
+            "rules": 186, "steps": 1092, "tests": 375, "assertions": 48, "calls": 440,
             "propagate": 281, "normal": 13, "refinements": 112, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -2547,6 +2591,62 @@ class BigIntEntryTests(unittest.TestCase):
             self.assertEqual(classify(p.ENTRIES, correct + wrong, Path(tmp)), set(wrong))
 
 
+class ShiftProbeTests(unittest.TestCase):
+    def test_each_direction_and_sign_extension(self):
+        p = shift_probes
+        cases = list(p.cases())
+        self.assertEqual(len(cases), 1576)
+        self.assertEqual(len({tuple(c.input()) for c in cases}), len(cases))
+        self.assertEqual(len({c.term() for c in cases}), len(cases))
+        self.assertEqual(max(c.k for c in cases), (1 << 256) + 1)
+        for c in cases:
+            x, k = map(int, c.input())
+            if isinstance(c, p.Down):
+                self.assertLess(k, 0)
+                shifted = ~c.q if c.negative else c.q
+                self.assertEqual(x >> -k, shifted)
+                if -k > 4096:
+                    self.assertIn(shifted, (0, -1))
+            else:
+                self.assertLessEqual(k, 4096)
+                shifted = x * (1 << k)
+            row = p.observation(c.input() + [str(shifted), str(shifted), "TypeError"])
+            self.assertEqual(p.statement(c, row), p.predict(c))
+        with self.assertRaises(ValueError):
+            p.Down(True, 1, True, 0, 1 << 64).input()
+
+    def test_roundtrip_decimal_and_error_classes(self):
+        p = shift_probes
+        for bad in (None, 0, True, 1.0, "٠", "-0", "+1", "01", "1\n", "1n", "SyntaxError"):
+            for i in range(5):
+                raw = ["1"] * 5
+                raw[i] = bad
+                with self.subTest(bad=bad, i=i), self.assertRaises(ValueError):
+                    p.observation(raw)
+        for bad in (["1", "2"], ["RangeError", "2", "3", "4", "TypeError"]):
+            with self.assertRaises(ValueError):
+                p.observation(bad)
+        case = p.Up(-1, 511)
+        self.assertIn("2 ^ (2 ^ 9 - 1)", p.predict(case))
+        for i in range(5):
+            row = case.input() + [str(-1 << 511)] * 2 + ["TypeError"]
+            row[i] = "0"
+            if i < 2:
+                with self.assertRaises(ValueError):
+                    p.statement(case, row)
+            else:
+                self.assertNotEqual(p.statement(case, row), p.predict(case))
+        self.assertNotIn("2 ^", p.value(case, "-1"))
+        self.assertIn("Raised(Some(RangeError))", p.value(case, "RangeError"))
+
+    def test_reverse_shift_observes_a_real_expression(self):
+        p = shift_probes
+        c = p.Down(True, 3, False, 0, 0)
+        self.assertEqual(c.input(), ["-8", "-1"])
+        self.assertNotEqual(p.predict(c), p.statement(c, c.input() + ["-4", "-5", "TypeError"]))
+        self.assertNotEqual(p.value(p.Up(-1, 8), "-256"), p.value(p.Up(-1, 8), "-512"))
+
+
 class DivisionProbeTests(unittest.TestCase):
     def test_each_pair_round_trips_with_signed_remainder(self):
         p = division_probes
@@ -3754,6 +3854,15 @@ class Check(unittest.TestCase):
                              "ExtensibleName, Data(Boolean(false))", "creation_laws.hthr")
         self.reject_mutation(CREATION, "PrivateElementsName, Privates([])",
                              "PrivateElementsName, Data(Undefined)", "creation_laws.hthr")
+
+    def test_shift_mutations_break_the_bit_laws(self):
+        for before, after in [
+            ("left_shift(x, -y)", "left_shift(x, y)"),
+            ("x / OfNat", "x * OfNat"),
+            ("x * OfNat", "y * OfNat"),
+        ]:
+            with self.subTest(before=before):
+                self.reject_mutation(BIGINT_SHIFTS, before, after, "bigint_shift_bits.hthr")
 
     def test_partial_methods_detect_wrong_values_or_error_allocations(self):
         for before, after, law in [

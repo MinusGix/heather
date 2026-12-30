@@ -14,6 +14,8 @@
     "sec-numeric-types-bigint-remainder": 2563,
     "sec-numeric-types-bigint-add": 2582,
     "sec-numeric-types-bigint-subtract": 2596,
+    "sec-numeric-types-bigint-leftShift": 2610,
+    "sec-numeric-types-bigint-signedRightShift": 2627,
     "sec-numeric-types-bigint-unsignedRightShift": 2641,
     "sec-numeric-types-bigint-lessThan": 2655,
     "sec-numeric-types-bigint-equal": 2670,

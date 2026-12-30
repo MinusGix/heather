@@ -149,6 +149,10 @@ def infer(expr, variables, catalog):
         return "List<SlotName>"
     if expr in CONSTANTS:
         return CONSTANTS[expr]
+    if m := re.fullmatch(rf"-({VAR})", expr):
+        if infer(m[1], variables, catalog) != "BigInt":
+            raise ValueError("expected BigInt negation")
+        return "BigInt"
     if m := re.fullmatch(rf"𝔽\(ℝ\(({VAR})\)\)", expr):
         argument(m[1], "BigInt", variables, catalog)
         return "Number"

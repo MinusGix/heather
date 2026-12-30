@@ -1,0 +1,23 @@
+// A logical shift of a sufficiently wide unsigned word extracts the desired
+// bits of an arithmetic BigInt shift, even for a negative input.
+import self::bigint_shift_precision;
+import std::data::bitvec::shift_nat;
+
+namespace BigN {
+    theorem window(n, k: ℕ, x: ℤ):
+        word(n, JSBigInt::signed_right_shift(x, OfNat(k))) = word(n + k, x).shift_right(k).resize(n)
+    {
+        let bits := word(n + k, x);
+        have same: word(n + k, x) = word(n + k, OfNat(bits.to_nat())) :=
+            write_read(false, n + k, bits).symm;
+        rw(JSBigInt::right_low(n, k, x, _, same), JSBigInt::read,
+            BitVec::resize_eq_of_nat_to_nat, BitVec::to_nat_shift_right_shr);
+        Refl()
+    }
+
+    theorem window_bit(n, k: ℕ, x: ℤ, i: ℕ, hi: i < n):
+        word(n, JSBigInt::signed_right_shift(x, OfNat(k))).bit_at(i) = word(n + k, x).bit_at(k + i)
+    {
+        rw(window, BitVec::bit_at_resize(_, n, i, hi), BitVec::bit_at_shift_right)
+    }
+}
