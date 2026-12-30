@@ -1,0 +1,66 @@
+// What the proposed length write means, checked against both existing
+// buffer operations. The comparison uses a correctly typed receiver.
+// No extra buffer is allocated by the proposal.
+import self::shared_allocation;
+import self::shared_buffer;
+
+namespace SharedAllocation {
+    theorem numeric(a: BufferAgent, n: ℕ, nan: Interchange::Choices):
+        EBigUint64.to_raw_bytes(AsBigInt(OfNat(n)), a.little, nan) = Some(payload(a, n))
+    {
+        Refl()
+    }
+
+    theorem equivalent_write(a: BufferAgent, id, n: ℕ, ex: CandidateExecution, nan: Interchange::Choices):
+        SharedBuffer(SharedBlock::mk(id, 8), None).set_value(
+            0, EBigUint64, AsBigInt(OfNat(n)), true, SeqCst, None, a, ex, nan,
+        )
+        = Some((SharedBuffer(SharedBlock::mk(id, 8), None), mark(a, SharedBlock::mk(id, 8), n, ex)))
+    {
+        Refl()
+    }
+
+    fn access(a: BufferAgent, id: ℕ, ex: CandidateExecution) → SharedAccess {
+        SharedAccess::mk(a.id, ex.events(a.id).len(), SeqCst, true, SharedBlock::mk(id, 8), 0, 8)
+    }
+
+    theorem recorded(a: BufferAgent, id, n: ℕ, ex: CandidateExecution):
+        ex.Next(mark(a, SharedBlock::mk(id, 8), n, ex), a.id, WriteSharedMemory(access(a, id, ex), payload(a, n)))
+            ∧ mark(a, SharedBlock::mk(id, 8), n, ex).chosen = ex.chosen
+    {
+        access(a, id, ex).stored(ex, payload(a, n))
+    }
+
+    theorem packed(a: BufferAgent, n: ℕ):
+        payload(a, n) = RawBytes::order(a.little, RawBytes::pack(8, BitVec::of_nat(n)))
+    {
+        rw(payload, BigN::unsigned_word, RawBytes::encode, BitVec::of_nat_to_nat);
+        Refl()
+    }
+
+    theorem recover(a: BufferAgent, n: ℕ): ArrayBuffer::length_word(a, payload(a, n)) = n % (2 ^ 64) {
+        rw(ArrayBuffer::length_word, packed, RawBytes::read_pack);
+        BitVec::to_nat_of_nat_mod(64, n)
+    }
+
+    theorem width(a: BufferAgent, n: ℕ): payload(a, n).len() = 8 {
+        rw(packed, RawBytes::length, RawBytes::pack_len);
+        Refl()
+    }
+
+    // The agents in one cluster agree on [[LittleEndian]]. They
+    // need not be the same agent and their event lists may differ.
+    theorem initialized(
+        writer, a: BufferAgent, n: ℕ, block: SharedBlock, id: ℕ, order: ReadOrder, ex: CandidateExecution,
+        pick: ReadSource,
+        small: n < 2 ^ 64,
+        cluster: writer.little = a.little,
+        observed: pick(ArrayBuffer::length_event(id, order, a, ex)).bytes = payload(writer, n),
+    ): SharedBuffer(block, Some(id)).byte_length(order, a, ex, pick) =
+        Some((n, ArrayBuffer::length_event(id, order, a, ex).observe(ex, pick)))
+    {
+        have same: payload(writer, n) = payload(a, n) := { rw(payload, cluster); Refl() };
+        rw(ArrayBuffer::growable, observed, same, recover, mod_of_lt(n, _, small));
+        Refl()
+    }
+}

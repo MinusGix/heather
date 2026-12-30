@@ -15,8 +15,9 @@ import unicode_model
 import unicode_tree
 import index_format
 import race_model
+import shared_allocation
 import safe_notes
-from tc39_proposal import RACES
+from tc39_proposal import LENGTH, RACES
 import predicate_model
 import predicate_tree
 import receiver_tree
@@ -3201,6 +3202,97 @@ class Dependencies(unittest.TestCase):
             signature(head)
 
 
+class SharedAllocationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.texts = [shared_allocation.snapshot(p) for p in shared_allocation.PINS]
+        cls.early, cls.release, cls.draft = cls.texts
+        cls.catalog = shared_allocation.interfaces()
+
+    def read(self, text, proposal=False):
+        return shared_allocation.read(text, proposal=proposal, catalog=self.catalog)
+
+    def test_publication_and_unmerged_event_are_separate(self):
+        for path, result in shared_allocation.checked(self.texts, self.catalog).items():
+            self.assertEqual(result.encode(), path.read_bytes())
+        for text in self.texts:
+            block, invalid = self.read(text)
+            self.assertIsNone(invalid.event)
+            with self.assertRaisesRegex(ValueError, "bare Shared Data Block"):
+                shared_allocation.emit_allocation(invalid)
+            alternative = LENGTH.compare(text)
+            self.assertTrue(shared_allocation.review(text, full=True, catalog=self.catalog))
+            self.assertEqual(self.read(alternative, True)[0], block)
+            with self.assertRaises(ValueError):
+                self.read(alternative)
+            with self.assertRaises(ValueError):
+                self.read(text, True)
+            with self.assertRaises(ValueError):
+                LENGTH.compare(text + text)
+        self.assertFalse(shared_allocation.review(SNAPSHOT))
+        with self.assertRaises(ValueError):
+            shared_allocation.review(SNAPSHOT, full=True, catalog=self.catalog)
+
+    def test_no_other_diagnostics_waived(self):
+        name = "SetValueInBuffer"
+        contract = self.catalog[name]
+        for index, ty in ((0, "SharedBlock"), (0, "Object"), (1, "String"), (3, "Number"), (4, "BigInt"),
+                          (5, "Unordered")):
+            with self.subTest(position=index, expected=ty):
+                inputs = list(contract.inputs)
+                inputs[index] = ty
+                wrong = self.catalog | {name: replace(contract, inputs=tuple(inputs))}
+                with self.assertRaises(ValueError):
+                    shared_allocation.read(self.release, catalog=wrong)
+        abrupt = self.catalog | {name: replace(contract, completion=True)}
+        with self.assertRaisesRegex(ValueError, "completion marker"):
+            shared_allocation.read(self.release, catalog=abrupt)
+        types = self.catalog["NumericToRawBytes"]
+        wrong = self.catalog | {"NumericToRawBytes": replace(types, inputs=(*types.inputs[:2], "String"))}
+        with self.assertRaisesRegex(ValueError, "LittleEndian"):
+            shared_allocation.read(LENGTH.compare(self.release), proposal=True, catalog=wrong)
+
+    def test_bound_names_order_sites_and_shapes(self):
+        renamed = self.release.replace("_byteLengthBlock_", "_len_").replace("_byteLength_", "_n_")
+        self.assertEqual(self.read(renamed), self.read(self.draft))
+        for old, bad in (
+            ("_eventsRecord_.[[EventList]]", "_execution_.[[EventList]]"),
+            ("[[Block]]: _db_", "[[Block]]: _size_"),
+            ("_size_ bytes", "_zero_ bytes"),
+            ("_i_ of _db_", "_db_ of _db_"),
+            ("_byteLength_ > _maxByteLength_", "_byteLength_ ≥ _maxByteLength_"),
+            ("_maxByteLength_ is not ~empty~", "_maxByteLength_ is ~empty~"),
+            ("? CreateSharedByteDataBlock(8)", "! CreateSharedByteDataBlock(8)"),
+            ("CreateSharedByteDataBlock(8)", "CreateSharedByteDataBlock(4)"),
+            ("_allocLength_ be _maxByteLength_", "_allocLength_ be _byteLength_"),
+            ("[[ArrayBufferByteLengthData]] and", "[[ArrayBufferByteLength]] and"),
+            ("SetValueInBuffer(_byteLengthBlock_", "SetValueInBuffer(_obj_"),
+            ("_obj_.[[ArrayBufferData]] to _block_", "_obj_.[[ArrayBufferData]] to _obj_"),
+        ):
+            with self.subTest(old=old):
+                self.assertIn(old, self.release)
+                with self.assertRaises(ValueError):
+                    self.read(self.release.replace(old, bad, 1))
+        for old, bad in (
+            ("[[LittleEndian]]", "[[BigEndian]]"), ("[[ElementSize]]: 8", "[[ElementSize]]: 1"),
+            ("[[Payload]]: _rawBytes_", "[[Payload]]: _zero_"), ("ℤ(_byteLength_)", "ℤ(_maxByteLength_)"),
+        ):
+            with self.subTest(old=old):
+                text = LENGTH.compare(self.release)
+                self.assertIn(old, text)
+                with self.assertRaises(ValueError):
+                    self.read(text.replace(old, bad), True)
+
+    def test_record_fields_survive_translation(self):
+        text = self.release.replace("« 0 »", "« 1 »", 1)
+        wrong, _ = self.read(text)
+        self.assertIn("order.index(j), 1), [1]", shared_allocation.emit_block(wrong))
+        with self.assertRaisesRegex(ValueError, "shared allocation changed"):
+            shared_allocation.review(text, catalog=self.catalog)
+        _, plan = self.read(LENGTH.compare(self.release).replace("~seq-cst~", "~unordered~"), True)
+        self.assertIn("OrderUnordered, true, block, 0, 8", shared_allocation.emit_allocation(plan))
+
+
 class RaceTests(unittest.TestCase):
     def setUp(self):
         self.texts = [race_model.snapshot(path) for path in race_model.PINS]
@@ -5075,6 +5167,11 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_allocation_proofs_need_size_and_both_event_kinds(self):
+        self.reject_mutation(shared_allocation.BLOCK, "OrderInit, true", "OrderInit, false", "allocation_events.hthr")
+        self.reject_mutation(shared_allocation.BUFFER, "SeqCst, true", "OrderUnordered, true", "allocation_length.hthr")
+        self.reject_mutation(shared_allocation.BUFFER, "create(p, ops, size)", "create(p, ops, n)", "allocation_paths.hthr")
 
     def test_race_guard_and_partial_overlap_cannot_be_substituted(self):
         self.reject_mutation(race_model.OUTPUT, "Together(Ask(BeforeAB), Ask(BeforeBA))",

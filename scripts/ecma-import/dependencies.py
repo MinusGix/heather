@@ -113,7 +113,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     op = head[kind]
     params = [unwrap(p, "Param") for p in op["params"]]
     optional = {"Call": 2, "ToPrimitive": 1, "OrdinaryObjectCreate": 1, "OrdinaryCreateFromConstructor": 2,
-                "GetValueFromBuffer": 5, "SetValueInBuffer": 6}.get(op.get("name"))
+                "GetValueFromBuffer": 5, "SetValueInBuffer": 6, "AllocateSharedArrayBuffer": 2}.get(op.get("name"))
     if kind == "BuiltinHead" and "Getter" not in op["path"] and builtin_path(op["path"]) in (
             "Set.prototype.forEach", "Map.prototype.forEach"):
         require(len(params) == 2, "expected callback and optional receiver")

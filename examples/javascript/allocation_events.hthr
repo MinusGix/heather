@@ -1,0 +1,115 @@
+// The initialization loop appends a contiguous suffix. Every position
+// contains one zero write, and every byte occurs exactly once.
+import self::shared_creation;
+
+namespace SharedAllocation {
+    theorem range_position(n: ℕ): ∀ j < n, n.range().get(j) = Some(j) {
+        match n {
+            0 => λ j lt => false_elim(by omega),
+            k + 1 with (ih) => λ j lt => {
+                have step: Succ(k).range() = k.range() ++ [k] := Refl();
+                rw(step);
+                if h: j == k {
+                    have tail := nth_append_r(k.range(), [k], 0);
+                    rw(len_range, plus_zero_right) in tail;
+                    rw(h);
+                    tail
+                } else {
+                    nth_append_l(k.range(), [k], j, j, ih(j, by omega))
+                }
+            },
+        }
+    }
+
+    fn batch(b: SharedBlock, who, start: ℕ, order: Walk(b.capacity)) → List<MemoryEvent> {
+        b.capacity.range().map(init_event(b, who, start, order))
+    }
+
+    theorem here(ex: CandidateExecution, who: ℕ, events: List<MemoryEvent>):
+        append(ex, who, events).events(who) = ex.events(who) ++ events
+    {
+        rw(append, same_self);
+        Refl()
+    }
+
+    theorem there(
+        ex: CandidateExecution, who, other: ℕ, events: List<MemoryEvent>,
+        h: other ≠ who,
+    ): append(ex, who, events).events(other) = ex.events(other) {
+        have no := Reflects::eq_false(Nat::eq_bool(other, who), same_reflects(other, who), h);
+        rw(append, no);
+        Refl()
+    }
+
+    theorem counts(b: SharedBlock, a: BufferAgent, ex: CandidateExecution, w: Walk(b.capacity)):
+        initialize(b, a, ex, w).events(a.id).len() = ex.events(a.id).len() + b.capacity
+            ∧ initialize(b, a, ex, w).chosen = ex.chosen
+            ∧ ∀ other: ℕ, other ≠ a.id → initialize(b, a, ex, w).events(other) = ex.events(other)
+    {
+        let writes := batch(b, a.id, ex.events(a.id).len(), w);
+        have step: initialize(b, a, ex, w).events(a.id) = ex.events(a.id) ++ writes := here(ex, a.id, writes);
+        rw(step, len_append, batch, len_map, len_range);
+        ⟨Refl(), Refl(), λ other h => there(ex, a.id, other, writes, h)⟩
+    }
+
+    theorem at_position(
+        b: SharedBlock, a: BufferAgent, ex: CandidateExecution, w: Walk(b.capacity), j: ℕ,
+        h: j < b.capacity,
+    ):
+        initialize(b, a, ex, w).events(a.id).get(ex.events(a.id).len() + j) =
+        Some(init_event(b, a.id, ex.events(a.id).len(), w, j))
+    {
+        let f := init_event(b, a.id, ex.events(a.id).len(), w);
+        let writes := b.capacity.range().map(f);
+        have step: initialize(b, a, ex, w).events(a.id) = ex.events(a.id) ++ writes := here(ex, a.id, writes);
+        rw(step, nth_append_r);
+        nth_map_some(f, range_position(b.capacity, j, h))
+    }
+
+    theorem prefix_kept(
+        b: SharedBlock, a: BufferAgent, ex: CandidateExecution, w: Walk(b.capacity), j: ℕ,
+        h: j < ex.events(a.id).len(),
+    ): initialize(b, a, ex, w).events(a.id).get(j) = ex.events(a.id).get(j) {
+        let writes := batch(b, a.id, ex.events(a.id).len(), w);
+        have step: initialize(b, a, ex, w).events(a.id) = ex.events(a.id) ++ writes := here(ex, a.id, writes);
+        rw(step);
+        nth_append_lt(_, _, j, h)
+    }
+
+    theorem once(b: SharedBlock, a: BufferAgent, ex: CandidateExecution, w: Walk(b.capacity), i: ℕ, h: i < b.capacity):
+        w.position(i) < b.capacity
+            ∧ initialize(b, a, ex, w).events(a.id).get(ex.events(a.id).len() + w.position(i)) =
+        Some(WriteSharedMemory(
+            SharedAccess::mk(a.id, ex.events(a.id).len() + w.position(i), OrderInit, true, b, i, 1), [0],
+        ))
+            ∧ ∀ j < b.capacity, w.index(j) = i → j = w.position(i)
+    {
+        have cover := w.covers(i, h);
+        have event := at_position(b, a, ex, w, w.position(i), cover.left);
+        rw(init_event, cover.right) in event;
+        ⟨cover.left, event, λ j lt eq => w.valid(j, lt).right.symm.trans(cong_fn(w.position, eq))⟩
+    }
+
+    theorem zero(id: ℕ, a: BufferAgent, ex: CandidateExecution, w: Walk(0)):
+        initialize(SharedBlock::mk(id, 0), a, ex, w).events(a.id) = ex.events(a.id)
+    {
+        have step := here(ex, a.id, []);
+        rw(append_nil) in step;
+        step
+    }
+
+    theorem success<X>(p: Policy<X>, ops: PropertyOps<Heap<X>>, m: ℕ, s: Heap<X>, ok: p.possible(s, m) = true):
+        create(p, ops, m).run(s) = (Ok(SharedBlock::mk(s.ambient.next_block, m)), allocate(p, s, m).snd)
+    {
+        rw(create, ok);
+        Refl()
+    }
+
+    theorem failure<X>(
+        p: Policy<X>, ops: PropertyOps<Heap<X>>, m: ℕ, s: Heap<X>,
+        no: p.possible(s, m) = false,
+    ): create(p, ops, m).run(s) = ops.error(RangeError).run(s) {
+        rw(create, no);
+        Refl()
+    }
+}

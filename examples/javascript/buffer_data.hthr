@@ -1,13 +1,9 @@
 // The buffer object and a shared data block are different types.
 // An ordinary block owns a concrete byte list. A shared access instead
 // contributes an event to a candidate execution.
+import self::block_data;
 import self::raw_bytes;
 import std::data::list::window;
-
-struct SharedBlock {
-    id: ℕ,
-    capacity: ℕ,
-}
 
 // A growable shared buffer has two blocks. The length block always
 // has eight bytes. The data block has the maximum capacity.

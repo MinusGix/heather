@@ -153,7 +153,7 @@ def condition(node):
     if kind == "BinaryCondition":
         op, = data["op"]
         require(data["op"][op] == {}, "unexpected binary operator")
-        token = {"Eq": "=", "LessThan": "&lt;", "GreaterThan": ">"}[op]
+        token = {"Eq": "=", "LessThan": "&lt;", "GreaterThan": ">", "LessThanEqual": "≤"}[op]
         return f"{expression(data['left'])} {token} {expression(data['right'])}"
     if kind == "ContainsCondition":
         if "Expr" in data["target"]:

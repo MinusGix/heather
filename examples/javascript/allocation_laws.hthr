@@ -1,0 +1,74 @@
+// Compose the lookup, slot, memory and observation results at the
+// entry point of the alternative. A missing maximum and the explicit
+// empty argument both request a fixed buffer.
+import self::allocation_trace;
+
+namespace SharedAllocation {
+    theorem absent<X>(p: Policy<X>, ops: PropertyOps<Heap<X>>, realms: Realms<Heap<X>>, ctor, n: ℕ):
+        proposed(p, ops, realms, ctor, n, None) = proposed(p, ops, realms, ctor, n, Some(None))
+    {
+        Refl()
+    }
+
+    fn ordinary<X>(p: Policy<X>, s: Heap<X>, parent, n: ℕ) → Heap<X> {
+        fixed(p, fresh(s, parent, None), s.next, n)
+    }
+
+    theorem fixed_success<X>(
+        p: Policy<X>, ops: PropertyOps<Heap<X>>, realms: Realms<Heap<X>>, ctor, n: ℕ, s, t: Heap<X>, parent: ℕ,
+        got: realms.get_prototype_from_constructor(ops, ctor, shared_proto).run(s) = (Ok(parent), t),
+        ok: p.possible(fresh(t, parent, None), n) = true,
+    ):
+        proposed(p, ops, realms, ctor, n, None).run(s) = (Ok(t.next), ordinary(p, t, parent, n))
+            ∧ view(ordinary(p, t, parent, n), t.next) = Some(SharedBuffer(block(t, n), None))
+            ∧ events(p.agent, ordinary(p, t, parent, n)) = events(p.agent, t) ++ zeroes(p, t, n)
+            ∧ ordinary(p, t, parent, n).ambient.next_block = Succ(t.ambient.next_block)
+    {
+        have step := lookup_passed(p, ops, realms, ctor, n, None, s, t, parent, Refl(), got);
+        let u := fresh(t, parent, None);
+        ⟨step.trans(attached(p, ops, t.next, n, u, ok)), fixed_view(p, t, parent, n), data_writes(p, u, n), Refl()⟩
+    }
+
+    theorem interrupted<X>(
+        p: Policy<X>, ops: PropertyOps<Heap<X>>, realms: Realms<Heap<X>>, ctor, n, m: ℕ, s, t: Heap<X>, parent: ℕ,
+        le: n <= m,
+        got: realms.get_prototype_from_constructor(ops, ctor, shared_proto).run(s) = (Ok(parent), t),
+        ok: p.possible(fresh(t, parent, Some(m)), m) = true,
+        no: p.possible(middle(p, t, parent, m), 8) = false,
+    ):
+        proposed(p, ops, realms, ctor, n, Some(Some(m))).run(s) = ops.error(RangeError).run(middle(p, t, parent, m))
+            ∧ view(middle(p, t, parent, m), t.next) = None
+            ∧ events(p.agent, middle(p, t, parent, m)) = events(p.agent, t) ++ zeroes(p, t, m)
+            ∧ middle(p, t, parent, m).ambient.next_block = Succ(t.ambient.next_block)
+    {
+        have step := lookup_passed(p, ops, realms, ctor, n, Some(m), s, t, parent, within(n, m, le), got);
+        let u := fresh(t, parent, Some(m));
+        ⟨step.trans(length_failed(p, ops, t.next, n, m, u, ok, no)), incomplete(p, t, parent, m),
+            middle_writes(p, t, parent, m), Refl()⟩
+    }
+
+    theorem growable_success<X>(
+        p: Policy<X>, ops: PropertyOps<Heap<X>>, realms: Realms<Heap<X>>, ctor, n, m: ℕ, s, t: Heap<X>, parent: ℕ,
+        le: n <= m,
+        got: realms.get_prototype_from_constructor(ops, ctor, shared_proto).run(s) = (Ok(parent), t),
+        ok: p.possible(fresh(t, parent, Some(m)), m) = true,
+        again: p.possible(middle(p, t, parent, m), 8) = true,
+    ): proposed(p, ops, realms, ctor, n, Some(Some(m))).run(s) = (Ok(t.next), complete(p, t, parent, n, m))
+        ∧ view(complete(p, t, parent, n, m), t.next) =
+        Some(SharedBuffer(block(t, m), Some(Succ(t.ambient.next_block))))
+        ∧ events(p.agent, complete(p, t, parent, n, m)).len() = events(p.agent, t).len() + m + 9
+        ∧ complete(p, t, parent, n, m).ambient.next_block = Succ(Succ(t.ambient.next_block))
+        ∧ complete(p, t, parent, n, m).ambient.execution.chosen = t.ambient.execution.chosen
+        ∧ ∀ i: ℕ, i ≠ p.agent.id
+            → complete(p, t, parent, n, m).ambient.execution.events(i) = t.ambient.execution.events(i)
+    {
+        have step := lookup_passed(p, ops, realms, ctor, n, Some(m), s, t, parent, within(n, m, le), got);
+        let u := fresh(t, parent, Some(m));
+        have init := counts(block(t, m), p.agent, t.ambient.execution, p.walk(block(t, m)));
+        ⟨step.trans(length_passed(p, ops, t.next, n, m, u, ok, again)), grow_view(p, t, parent, n, m),
+            total(p, t, parent, n, m), Refl(), Refl(), λ i diff => {
+                have second := other(p, middle(p, t, parent, m), t.next, m, n, i, diff);
+                second.trans(init.right.right(i, diff))
+            }⟩
+    }
+}

@@ -97,6 +97,8 @@ TYPES = {
     "a TypedArray": "TypedArray", "a TypedArray element type": "ArrayElement",
     "an ArrayBuffer or SharedArrayBuffer": "ArrayBuffer",
     "an ArrayBuffer or a SharedArrayBuffer": "ArrayBuffer",
+    "a constructor": "Function", "a SharedArrayBuffer": "ArrayBuffer",
+    "a non-negative integer or ~empty~": "Index|Empty",
     "a Shared Data Block": "SharedBlock", "an agent signifier": "AgentId",
     "~seq-cst~ or ~unordered~": "ReadOrder",
     "~seq-cst~, ~unordered~, or ~init~": "MemoryOrder",

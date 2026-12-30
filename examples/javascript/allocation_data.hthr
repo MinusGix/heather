@@ -1,0 +1,73 @@
+// Store the actual block and count slots in the ordinary creation
+// heap. Its ambient state also records the next unused block id.
+import self::creation;
+import self::array_buffer;
+
+namespace SharedAllocation {
+    struct State<X> {
+        user: X,
+        next_block: ℕ,
+        execution: CandidateExecution,
+    }
+
+    fn Heap<X> → Sort { CreationHeap<State<X>> }
+
+    // 'For each index' requires a bijection. No particular traversal
+    // order is needed. The inverse gives the position of each byte.
+    struct Walk(n: ℕ) {
+        index: ℕ → ℕ,
+        position: ℕ → ℕ,
+        valid: ∀ j < n, index(j) < n ∧ position(index(j)) = j,
+        covers: ∀ i < n, position(i) < n ∧ index(position(i)) = i,
+    }
+
+    fn forward(n: ℕ) → Walk(n) {
+        Walk::mk(λ i => i, λ j => j, λ j lt => ⟨lt, Refl()⟩, λ i lt => ⟨lt, Refl()⟩)
+    }
+
+    // The implementation chooses whether a request is possible.
+    // This decision is made at each allocation in the current state.
+    struct Policy<X> {
+        agent: BufferAgent,
+        possible: Heap<X> → ℕ → Bool,
+        walk: ∀ b: SharedBlock, Walk(b.capacity),
+    }
+
+    // OtherProto is the open family of intrinsic prototype keys.
+    // Reserve key zero in that family for %SharedArrayBuffer.prototype%.
+    fn shared_proto → IntrinsicProto { OtherProto(0) }
+
+    fn reserve<X>(s: Heap<X>, out: CandidateExecution) → Heap<X> {
+        s with { ambient = s.ambient with { next_block = Succ(s.ambient.next_block), execution = out } }
+    }
+
+    fn append(ex: CandidateExecution, id: ℕ, events: List<MemoryEvent>) → CandidateExecution {
+        CandidateExecution::mk(λ i => if i == id { ex.events(i) ++ events } else { ex.events(i) }, ex.chosen)
+    }
+
+    // Decode only complete layouts. If the length block could not
+    // be created, the partial object cannot be used as a buffer.
+    fn project(obj: NewOrdinary) → Option<ArrayBuffer> {
+        let data <- obj.read(BufferDataName);
+        match data {
+            SharedData(block) => match (obj.read(BufferLengthName), obj.read(BufferLengthDataName),
+                obj.read(BufferMaxLengthName)) {
+                (Some(ByteCount(n)), None, None) =>
+                    if n == block.capacity { Some(SharedBuffer(block, None)) } else { None },
+                (None, Some(SharedData(len)), Some(ByteCount(max))) =>
+                    if len.capacity == 8 && max == block.capacity && ! (block.id == len.id) {
+                        Some(SharedBuffer(block, Some(len.id)))
+                    } else {
+                        None
+                    },
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn view<X>(s: Heap<X>, id: ℕ) → Option<ArrayBuffer> {
+        let obj <- s.created(id);
+        project(obj)
+    }
+}

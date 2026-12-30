@@ -12,8 +12,12 @@ def simple(node):
         ref = data["ref"]
         target = access(ref) if "Access" in ref else f"_{variable(ref)}_"
         return f"Set {target} to {expression(data['expr'])}."
+    if kind == "PerformStep":
+        return f"Perform {expression(data['expr'])}."
     if kind == "AppendStep":
-        return f"Append {expression(data['elem'])} to {access(data['ref'])}."
+        ref = data["ref"]
+        target = access(ref) if "Access" in ref else f"_{variable(ref)}_"
+        return f"Append {expression(data['elem'])} to {target}."
     if kind == "ThrowStep":
         return f"Throw a *{data['name']}* exception."
     if kind == "ReturnStep":
@@ -21,7 +25,7 @@ def simple(node):
     raise ValueError(f"unsupported constructor statement {kind}")
 
 
-def steps(body, prose):
+def steps(body, prose, *, index_loop=False):
     # Check the unparsed fragments against the same numbered source
     # consumed by the source reader. Do not treat them as parsed.
     reviewed = []
@@ -61,6 +65,13 @@ def steps(body, prose):
                     branch("Else,", data["elseStep"], depth)
                 continue
             if kind == "YetStep":
+                opaque = unwrap(data["expr"], "YetExpression")
+                if index_loop and opaque["block"] is not None:
+                    require(opaque["str"].startswith("For each index "), "unexpected unparsed loop")
+                    reviewed.append(opaque["str"])
+                    lines.append("  " * depth + "1. " + opaque["str"])
+                    walk({"BlockStep": {"block": opaque["block"]}}, depth + 1)
+                    continue
                 text = raw(data["expr"])
             elif kind == "AssertStep":
                 if "ExpressionCondition" in data["cond"]:

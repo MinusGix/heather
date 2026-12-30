@@ -140,11 +140,18 @@ namespace CreationHeap {
         s.insert(o).initialize(s.next, key, v)
     }
 
+    theorem slot_written<X>(
+        s: CreationHeap<X>, id: ℕ, o: NewOrdinary, key: SlotName, value: SlotValue,
+        h: s.created(id) = Some(o),
+    ): s.initialize_slot(id, key, value).created(id) = Some(o.set(key, value)) {
+        rw(initialize_slot, h);
+        by ground
+    }
+
     theorem written<X>(s: CreationHeap<X>, o: NewOrdinary, key: SlotName, v: Value):
         s.finish(o, key, v).created(s.next) = Some(o.set(key, Data(v)))
     {
-        rw(finish, initialize, current);
-        by ground
+        slot_written(s.insert(o), s.next, o, key, Data(v), s.current(o))
     }
 
     theorem preserve<X>(
@@ -153,7 +160,7 @@ namespace CreationHeap {
     ): s.finish(o, key, v).created(i) = s.created(i) {
         have neq: i ≠ s.next := by omega;
         have old := previous(s, o, i, before);
-        by ground(finish, initialize)
+        by ground(finish, initialize, initialize_slot)
     }
 
     theorem still_fresh<X>(
@@ -164,7 +171,7 @@ namespace CreationHeap {
             have large: Succ(s.next) <= i := lt;
             have neq: i ≠ s.next := by omega;
             have old := advance(s, o, h, i, lt);
-            by ground(finish, initialize)
+            by ground(finish, initialize, initialize_slot)
         }
     }
 }

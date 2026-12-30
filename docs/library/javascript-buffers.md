@@ -259,3 +259,97 @@ python3 scripts/ecma-import/race_model.py
 python3 scripts/ecma-import/test.py RaceTests Check.test_race_guard_and_partial_overlap_cannot_be_substituted
 target/release/heather check examples/javascript/race_writes.hthr
 ```
+
+## What happens when the length block cannot be allocated?
+
+A fixed shared buffer of length `n` needs a single shared block. A
+growable one of initial length `n` and maximum `m` needs a data block
+of capacity `m` and a separate eight-byte block to hold `n`. The
+second allocation can fail after the first one succeeds. The two
+requests can even ask for the same number of bytes.
+
+There is a problem with the published algorithm. In the
+[2026 source](../../examples/javascript/allocation-2026.html),
+`AllocateSharedArrayBuffer` step 9.3 passes the second block to
+`SetValueInBuffer`. The latter expects an ArrayBuffer or a
+SharedArrayBuffer. A block has no buffer slots. Both
+[2025](../../examples/javascript/allocation-2025.html) and the
+[draft](../../examples/javascript/allocation-draft.html) make the same call.
+
+The [reader](../../scripts/ecma-import/shared_allocation.py) requires
+exactly that argument error at that step. It checks the remaining
+arguments and all the other calls. If a later edition fixes the
+error, the test fails and the comparison needs review.
+
+### An alternative length write
+
+[tc39/ecma262#4023](https://github.com/tc39/ecma262/pull/4023) closed
+without merging. Its [patch](../../examples/javascript/tc39-4023.patch)
+replaces step 9.3 with a conversion to raw bytes and an explicit
+sequentially consistent write. The hunk was checked against its
+[base](https://github.com/tc39/ecma262/commit/40ce6f206b5669e69bf010a38267ae24a2843404)
+and [head](https://github.com/tc39/ecma262/commit/faeb26871b246d811ef995109cc22ef51dad8911).
+The comparison checks the digest and requires exactly one contextual
+match per edition. Only the [alternative caller](../../examples/javascript/shared_allocation.hthr)
+is executable. The [block creator](../../examples/javascript/shared_creation.hthr)
+comes directly from the published rule. Neither is included in the main
+operation count.
+
+The [length proofs](../../examples/javascript/allocation_length.hthr)
+check the bytes against `NumericToRawBytes`. The event is exactly what
+`SetValueInBuffer` would append if given a buffer over that block. This
+is an equality of effects. The alternative needs no extra object.
+Decoding the bytes gives `n` modulo 2⁶⁴. If `n` is below 2⁶⁴, a reader
+in the same agent cluster recovers `n` provided its chosen bytes are
+the ones just written. Agents in a cluster share a byte order.
+
+### Constructor effects and the event log
+
+The [allocation proofs](../../examples/javascript/allocation_laws.hthr)
+start with the constructor and a heap. The default intrinsic uses key
+zero of the open `OtherProto` family. The caller supplies the prototype
+lookup hooks, the first unused object and block identifiers, and a
+state-dependent decision about each allocation. A successful lookup
+may have run arbitrary code. The counts below start in its **returned**
+state and stop before any error allocator runs.
+
+| Path | New blocks | New writes | Result |
+|---|---:|---:|---|
+| `n > m` | 0 | 0 | RangeError before lookup |
+| Prototype lookup throws | 0 | 0 | Propagate its exception and state |
+| Data allocation fails | 0 | 0 | RangeError after ordinary object creation |
+| Fixed, including explicit `~empty~` | 1 | `n` | Data and byte count in the new object |
+| Length allocation fails | 1 | `m` | RangeError with data installed and length missing |
+| Both allocations succeed | 2 | `m + 9` | Data, length block and maximum in the new object |
+
+`interrupted` passes the exact intermediate state to the error allocator.
+The [slot proofs](../../examples/javascript/allocation_slots.hthr) show
+that this object cannot yet be projected to a buffer. They do not require
+that a failed construction expose the partial object to JavaScript.
+
+The [initialization loop](../../examples/javascript/allocation_events.hthr)
+visits each byte once, in any order given by a bijection. It preserves
+the old prefix of the event list. The [trace](../../examples/javascript/allocation_trace.hthr)
+adds `m` zero writes on the data block, eight on the length block, then
+one eight-byte write. Even a maximum of zero gives nine writes. Other
+agents' lists and the chosen values are unchanged.
+
+### Reproduce the comparison
+
+`compare-esmeta.py` also checks the 28 source steps in the release.
+ESMeta leaves four fragments as prose, including the initialization
+loop header and the record lookup containing `AgentSignifier`. The body
+of that loop is structured. Both signatures widen size parameters to
+mathematical values. The source reader keeps the non-negative integer
+requirements.
+
+```sh
+python3 scripts/ecma-import/shared_allocation.py
+python3 scripts/ecma-import/test.py SharedAllocationTests Check.test_allocation_proofs_need_size_and_both_event_kinds
+target/release/heather check examples/javascript/allocation_laws.hthr
+```
+
+To check complete sources, pass `--earlier`, `--source` and `--draft`
+with the respective `spec.html` paths. Add `--write` to regenerate
+the excerpts and the two generated files. Each supplied source is
+checked against its full hash first.

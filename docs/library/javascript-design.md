@@ -1539,6 +1539,14 @@ editions agree. A one-step change in the unmerged ecma262 proposal
 ordered conflicts from the race predicate. The proof starts from the
 strict partial order required of valid executions.
 
+[Shared allocation](javascript-buffers.md#what-happens-when-the-length-block-cannot-be-allocated)
+uses the same edition pins and a separate count. The call checker
+requires the published type mismatch at `AllocateSharedArrayBuffer`
+step 9.3. It rechecks the caller after applying the unmerged
+[#4023](https://github.com/tc39/ecma262/pull/4023) patch in memory.
+The proof includes the state presented to the error allocator when
+only the data block could be created.
+
 ## How far can the automation go?
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting

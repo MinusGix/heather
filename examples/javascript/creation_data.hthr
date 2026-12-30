@@ -1,6 +1,7 @@
 // MakeBasicObject, specialized to ordinary callers. No essential
 // methods are overridden, so both conditional assertions apply.
 import self::realms;
+import self::block_data;
 import self::primitive_slots;
 import self::private_data;
 import std::data::list::mem;
@@ -14,6 +15,10 @@ inductive SlotName {
     StringDataName,
     BigIntDataName,
     SymbolDataName,
+    BufferDataName,
+    BufferLengthName,
+    BufferLengthDataName,
+    BufferMaxLengthName,
     ExtraName(name: ℕ),
 }
 
@@ -32,6 +37,8 @@ struct OrdinaryLayout {
 inductive SlotValue {
     Data(v: Value),
     Privates(elements: List<PrivateElement>),
+    SharedData(block: SharedBlock),
+    ByteCount(n: ℕ),
 }
 
 // A fresh object has no own properties. Keep the shape separate
@@ -73,16 +80,20 @@ namespace CreationHeap {
         Eval::mk(λ s => (Ok(s.next), s.insert(obj)))
     }
 
-    fn initialize<X>(s: CreationHeap<X>, id: ℕ, key: SlotName, value: Value) → CreationHeap<X> {
+    fn initialize_slot<X>(s: CreationHeap<X>, id: ℕ, key: SlotName, value: SlotValue) → CreationHeap<X> {
         s with {
             created = λ i => if i == id {
                 match s.created(i) {
-                    Some(obj) => Some(obj.set(key, Data(value))),
+                    Some(obj) => Some(obj.set(key, value)),
                     None => None,
                 }
             } else {
                 s.created(i)
             },
         }
+    }
+
+    fn initialize<X>(s: CreationHeap<X>, id: ℕ, key: SlotName, value: Value) → CreationHeap<X> {
+        s.initialize_slot(id, key, Data(value))
     }
 }

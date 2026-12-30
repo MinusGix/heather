@@ -1,0 +1,92 @@
+// ECMA-262 0248456c758431e4bb8e5d26333ff1865123c9cd. © 2026 Ecma International. See LICENSE-ECMA.
+// Regenerate with scripts/ecma-import/shared_allocation.py --write.
+// AllocateSharedArrayBuffer with the unmerged ecma262#4023 hunk at
+// faeb26871b246d811ef995109cc22ef51dad8911. The original call fails its input contract.
+import self::shared_creation;
+
+namespace SharedAllocation {
+    // NumericToRawBytes specialized to a non-negative BigInt. The
+    // specialization is proved against the generated operation.
+    fn payload(agent: BufferAgent, length: ℕ) → List<u8> {
+        RawBytes::order(agent.little, RawBytes::encode(8, BigN::unsigned(64, OfNat(length))))
+    }
+
+    fn mark(agent: BufferAgent, block: SharedBlock, length: ℕ, ex: CandidateExecution) → CandidateExecution {
+        let bytes := payload(agent, length);
+        let who := agent.signifier();
+        let event := SharedAccess::mk(who, ex.events(who).len(), SeqCst, true, block, 0, 8);
+        ex.append(who, WriteSharedMemory(event, bytes))
+    }
+
+    fn finish<X>(s: Heap<X>, id: ℕ, len: SharedBlock, n, max: ℕ, agent: BufferAgent) → Heap<X> {
+        let out := mark(agent, len, n, s.ambient.execution);
+        let t := s with { ambient = s.ambient with { execution = out } };
+        t.initialize_slot(id, BufferLengthDataName, SharedData(len)).initialize_slot(id, BufferMaxLengthName, ByteCount(max))
+    }
+
+    fn layout(max: Option<ℕ>) → List<SlotName> {
+        match max {
+            Some(_) => [BufferDataName, BufferLengthDataName, BufferMaxLengthName],
+            None => [BufferDataName, BufferLengthName],
+        }
+    }
+
+    fn install<X>(
+        p: Policy<X>,
+        ops: PropertyOps<Heap<X>>,
+        id, n: ℕ,
+        max: Option<ℕ>,
+        block: SharedBlock,
+    ) → Eval<Heap<X>, ℕ> {
+        let _ <- Eval::modify(λ s => s.initialize_slot(id, BufferDataName, SharedData(block)));
+        match max {
+            Some(m) => {
+                let length <- create(p, ops, 8);
+                Eval::mk(λ s => (Ok(id), finish(s, id, length, n, m, p.agent)))
+            },
+            None => Eval::mk(λ s => (Ok(id), s.initialize_slot(id, BufferLengthName, ByteCount(n)))),
+        }
+    }
+
+    fn attach<X>(p: Policy<X>, ops: PropertyOps<Heap<X>>, id, n: ℕ, max: Option<ℕ>) → Eval<Heap<X>, ℕ> {
+        let size := match max {
+            Some(m) => m,
+            None => n,
+        };
+        let block <- create(p, ops, size);
+        install(p, ops, id, n, max, block)
+    }
+
+    fn with_limit<X>(
+        p: Policy<X>,
+        ops: PropertyOps<Heap<X>>,
+        realms: Realms<Heap<X>>,
+        ctor, n: ℕ,
+        max: Option<ℕ>,
+    ) → Eval<Heap<X>, ℕ> {
+        let invalid := match max {
+            Some(m) => ! Nat::le_bool(n, m),
+            None => false,
+        };
+        if invalid {
+            ops.error(RangeError)
+        } else {
+            let id <- realms.ordinary_create_from_constructor(ops, ctor, shared_proto, Some(layout(max)));
+            attach(p, ops, id, n, max)
+        }
+    }
+
+    fn proposed<X>(
+        p: Policy<X>,
+        ops: PropertyOps<Heap<X>>,
+        realms: Realms<Heap<X>>,
+        ctor, n: ℕ,
+        request: Option<Option<ℕ>>,
+    ) → Eval<Heap<X>, ℕ> {
+        let max := match request {
+            Some(Some(m)) => Some(m),
+            _ => None,
+        };
+        with_limit(p, ops, realms, ctor, n, max)
+    }
+}

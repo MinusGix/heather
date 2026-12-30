@@ -178,6 +178,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [The race comparison](../docs/library/javascript-buffers.md#can-two-writes-by-one-agent-be-a-race) follows the prose algorithms across three editions and compares the exact patch from unmerged ecma262 #4021. The published guard admits every ordered conflict on a strict partial order. `RaceCheck::two_writes` derives the classifications from two generated writes at offset zero. Run `scripts/ecma-import/race_model.py` and check `examples/javascript/race_writes.hthr`.
 
+[Shared allocation](../docs/library/javascript-buffers.md#what-happens-when-the-length-block-cannot-be-allocated) reproduces the same ill-typed call in all three editions. With unmerged #4023, `SharedAllocation::growable_success` accounts for the two fresh blocks and all `m + 9` writes. `interrupted` characterizes the partial heap passed to the error allocator. Run `scripts/ecma-import/shared_allocation.py` and check `examples/javascript/allocation_laws.hthr`.
+
 ## Remaining
 The caller supplies decimal formatting outside the index specialization, function bodies, the private environment chain, non-object environments, and allocation outside the ordinary creation path. There is no JavaScript source parser. Iteration can diverge through repeated calls. Divergence inside any one call is still out of scope. Account for any prose left unresolved by a source parser.
 

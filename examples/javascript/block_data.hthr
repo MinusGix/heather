@@ -1,0 +1,6 @@
+// A Shared Data Block has its own identity, separate from the
+// object that owns it. Its capacity does not change on growth.
+struct SharedBlock {
+    id: ℕ,
+    capacity: ℕ,
+}

@@ -16,6 +16,7 @@ import receiver_tree
 import number_width_tree
 import radix_tree
 import rounding_tree
+import allocation_tree
 import buffer_tree
 import element_tree
 import raw_tree
@@ -65,6 +66,7 @@ def compare(directory, roots, *, strict=False):
         return tuple(s.replace(" &lt; ", " < ").replace("`&amp;`", "`&`") for s in a.bodies()[0])
 
     selected = {raw(a) for a in algorithms}
+    allocations = {}
     formatting = None
     for file in sorted((directory / "algos-json").glob("*.json")):
         obj = json.loads(file.read_text(encoding="utf-8"))["Algorithm"]
@@ -72,6 +74,8 @@ def compare(directory, roots, *, strict=False):
         if name is not None:
             require(name not in operations, f"duplicate operation {name}")
             operations[name] = obj["body"]
+            if name in allocation_tree.PROSE:
+                allocations[name] = obj
             if name == "Number::toString":
                 formatting = obj
         steps = tuple(dedent(obj["code"]).strip("\n").splitlines())
@@ -80,6 +84,7 @@ def compare(directory, roots, *, strict=False):
 
     require(formatting is not None, "missing Number::toString")
     format_tree.check(formatting)
+    allocation_tree.check(allocations, strict=strict)
     print("Number::toString: decimal index prefix matched including two prose steps (choice and padding)")
     arities = {a.name: len(a.parameters) for a in algorithms if not a.production}
     grammar = (directory / "grammar").read_text(encoding="utf-8")
@@ -291,7 +296,7 @@ def compare(directory, roots, *, strict=False):
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
-    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\n\n"
+    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\n\n"
     path.write_text(imports + "\n\n".join(proofs + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)

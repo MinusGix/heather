@@ -1,0 +1,66 @@
+// State and trace accounting, relative to the state after prototype lookup.
+import self::allocation_slots;
+import self::allocation_length;
+
+namespace SharedAllocation {
+    fn events<X>(a: BufferAgent, s: Heap<X>) → List<MemoryEvent> { s.ambient.execution.events(a.id) }
+
+    fn zeroes<X>(p: Policy<X>, s: Heap<X>, m: ℕ) → List<MemoryEvent> {
+        let b := block(s, m);
+        batch(b, p.agent.id, events(p.agent, s).len(), p.walk(b))
+    }
+
+    theorem per_byte<X>(p: Policy<X>, s: Heap<X>, m: ℕ): zeroes(p, s, m).len() = m {
+        rw(zeroes, batch, len_map, len_range);
+        Refl()
+    }
+
+    theorem data_writes<X>(p: Policy<X>, s: Heap<X>, m: ℕ):
+        events(p.agent, allocate(p, s, m).snd) = events(p.agent, s) ++ zeroes(p, s, m)
+    {
+        here(s.ambient.execution, p.agent.id, zeroes(p, s, m))
+    }
+
+    theorem middle_writes<X>(p: Policy<X>, s: Heap<X>, parent, m: ℕ):
+        events(p.agent, middle(p, s, parent, m)) = events(p.agent, s) ++ zeroes(p, s, m)
+    {
+        data_writes(p, fresh(s, parent, Some(m)), m)
+    }
+
+    theorem middle_count<X>(p: Policy<X>, s: Heap<X>, parent, m: ℕ):
+        events(p.agent, middle(p, s, parent, m)).len() = events(p.agent, s).len() + m
+    {
+        rw(middle_writes, len_append, per_byte);
+        Refl()
+    }
+
+    fn last<X>(p: Policy<X>, t: Heap<X>, n: ℕ) → MemoryEvent {
+        let ex := allocate(p, t, 8).snd.ambient.execution;
+        WriteSharedMemory(access(p.agent, t.ambient.next_block, ex), payload(p.agent, n))
+    }
+
+    theorem later<X>(p: Policy<X>, t: Heap<X>, id, n, m: ℕ):
+        events(p.agent, grow(p, t, id, n, m)) = (events(p.agent, t) ++ zeroes(p, t, 8)) ++ [last(p, t, n)]
+    {
+        rw(-data_writes);
+        let ex := allocate(p, t, 8).snd.ambient.execution;
+        recorded(p.agent, t.ambient.next_block, n, ex).left.left
+    }
+
+    theorem total<X>(p: Policy<X>, s: Heap<X>, parent, n, m: ℕ):
+        events(p.agent, complete(p, s, parent, n, m)).len() = events(p.agent, s).len() + m + 9
+    {
+        rw(complete, later, len_append, len_append, middle_count, per_byte);
+        have add: ∀ k: ℕ, k + 8 + 1 = k + 9 := λ k => by omega;
+        add(_)
+    }
+
+    theorem other<X>(p: Policy<X>, t: Heap<X>, id, m, n, i: ℕ, diff: i ≠ p.agent.id):
+        grow(p, t, id, n, m).ambient.execution.events(i) = t.ambient.execution.events(i)
+    {
+        let ex := allocate(p, t, 8).snd.ambient.execution;
+        have read := recorded(p.agent, t.ambient.next_block, n, ex).left.right(i, diff);
+        have init := counts(block(t, 8), p.agent, t.ambient.execution, p.walk(block(t, 8)));
+        read.trans(init.right.right(i, diff))
+    }
+}

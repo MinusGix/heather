@@ -1,0 +1,164 @@
+// Allocation proceeds in the state returned by the prototype lookup.
+// Both memory decisions are made in their own states, even for size zero.
+import self::allocation_events;
+import self::shared_allocation;
+import self::creation_laws;
+
+namespace SharedAllocation {
+    fn object(parent: ℕ, max: Option<ℕ>) → NewOrdinary {
+        CreationHeap::ready(Some(parent), layout(max))
+    }
+
+    fn fresh<X>(s: Heap<X>, parent: ℕ, max: Option<ℕ>) → Heap<X> {
+        s.insert(object(parent, max))
+    }
+
+    fn Valid(n: ℕ, max: Option<ℕ>) → Sort {
+        (match max {
+            Some(m) => ! Nat::le_bool(n, m),
+            None => false,
+        }) = false
+    }
+
+    theorem within(n, m: ℕ, le: n <= m): Valid(n, Some(m)) {
+        have ok: (! Nat::le_bool(n, m)) = false := { rw(leb_true(le)); Refl() };
+        ok
+    }
+
+    theorem early<X>(
+        p: Policy<X>, ops: PropertyOps<Heap<X>>, realms: Realms<Heap<X>>, ctor, n, m: ℕ,
+        large: m < n,
+    ): proposed(p, ops, realms, ctor, n, Some(Some(m))) = ops.error(RangeError) {
+        have step: with_limit(p, ops, realms, ctor, n, Some(m)) = ops.error(RangeError) := {
+            rw(with_limit, leb_false(large));
+            Refl()
+        };
+        step
+    }
+
+    theorem advance<S, A, B>(
+        action: Eval<S, A>, s: S, { t: S }, { v: A },
+        h: action.run(s) = (Ok(v), t),
+        next: A → Eval<S, B>,
+    ): action.bind(next).run(s) = next(v).run(t) {
+        rw(Eval::bind, h);
+        Refl()
+    }
+
+    theorem interrupt<S, A, B>(
+        action: Eval<S, A>, s: S, { t: S }, { e: Value },
+        h: action.run(s) = (Err(e), t),
+        next: A → Eval<S, B>,
+    ): action.bind(next).run(s) = (Err(e), t) {
+        rw(Eval::bind, h);
+        Refl()
+    }
+
+    theorem propagate<S, A, B>(
+        action: Eval<S, A>, s: S, ops: PropertyOps<S>,
+        h: action.run(s) = ops.error(RangeError).run(s),
+        next: A → Eval<S, B>,
+    ): action.bind(next).run(s) = ops.error(RangeError).run(s) {
+        rw(Eval::bind, h);
+        Refl()
+    }
+
+    theorem lookup_failed<X>(
+        p: Policy<X>, ops: PropertyOps<Heap<X>>, realms: Realms<Heap<X>>, ctor, n: ℕ, max: Option<ℕ>, s, t: Heap<X>,
+        e: Value,
+        valid: Valid(n, max),
+        failed: realms.get_prototype_from_constructor(ops, ctor, shared_proto).run(s) = (Err(e), t),
+    ): with_limit(p, ops, realms, ctor, n, max).run(s) = (Err(e), t) {
+        have stop := realms.allocation_abrupt(ops, ctor, shared_proto, Some(layout(max)), s, t, e, failed);
+        rw(Valid) in valid;
+        rw(with_limit, valid);
+        interrupt(realms.ordinary_create_from_constructor(ops, ctor, shared_proto, Some(layout(max))), s, stop, λ id => attach(p, ops, id, n, max))
+    }
+
+    theorem lookup_passed<X>(
+        p: Policy<X>, ops: PropertyOps<Heap<X>>, realms: Realms<Heap<X>>, ctor, n: ℕ, max: Option<ℕ>, s, t: Heap<X>,
+        parent: ℕ,
+        valid: Valid(n, max),
+        got: realms.get_prototype_from_constructor(ops, ctor, shared_proto).run(s) = (Ok(parent), t),
+    ): with_limit(p, ops, realms, ctor, n, max).run(s) = attach(p, ops, t.next, n, max).run(fresh(t, parent, max)) {
+        have step := realms.allocated(ops, ctor, shared_proto, layout(max), s, t, parent, got);
+        rw(Valid) in valid;
+        rw(with_limit, valid);
+        advance(realms.ordinary_create_from_constructor(ops, ctor, shared_proto, Some(layout(max))), s, step, λ id => attach(p, ops, id, n, max))
+    }
+
+    fn block<X>(s: Heap<X>, m: ℕ) → SharedBlock {
+        SharedBlock::mk(s.ambient.next_block, m)
+    }
+
+    fn partial<X>(p: Policy<X>, s: Heap<X>, id, m: ℕ) → Heap<X> {
+        allocate(p, s, m).snd.initialize_slot(id, BufferDataName, SharedData(block(s, m)))
+    }
+
+    fn fixed<X>(p: Policy<X>, s: Heap<X>, id, n: ℕ) → Heap<X> {
+        partial(p, s, id, n).initialize_slot(id, BufferLengthName, ByteCount(n))
+    }
+
+    fn grow<X>(p: Policy<X>, t: Heap<X>, id, n, m: ℕ) → Heap<X> {
+        finish(allocate(p, t, 8).snd, id, block(t, 8), n, m, p.agent)
+    }
+
+    fn size(n: ℕ, max: Option<ℕ>) → ℕ {
+        match max {
+            Some(m) => m,
+            None => n,
+        }
+    }
+
+    theorem data_failed<X>(
+        p: Policy<X>, ops: PropertyOps<Heap<X>>, id, n: ℕ, max: Option<ℕ>, s: Heap<X>,
+        no: p.possible(s, size(n, max)) = false,
+    ): attach(p, ops, id, n, max).run(s) = ops.error(RangeError).run(s) {
+        have stop := failure(p, ops, size(n, max), s, no);
+
+        rw(attach);
+        propagate(create(p, ops, size(n, max)), s, ops, stop, install(p, ops, id, n, max))
+    }
+
+    theorem attached<X>(
+        p: Policy<X>, ops: PropertyOps<Heap<X>>, id, n: ℕ, s: Heap<X>,
+        yes: p.possible(s, n) = true,
+    ): attach(p, ops, id, n, None).run(s) = (Ok(id), fixed(p, s, id, n)) {
+        have first := success(p, ops, n, s, yes);
+        rw(attach);
+        advance(create(p, ops, n), s, first, install(p, ops, id, n, None))
+    }
+
+    fn length<X>(p: Policy<X>, ops: PropertyOps<Heap<X>>, id, n, m: ℕ) → Eval<Heap<X>, ℕ> {
+        let len <- create(p, ops, 8);
+        Eval::mk(λ s => (Ok(id), finish(s, id, len, n, m, p.agent)))
+    }
+
+    theorem data_passed<X>(
+        p: Policy<X>, ops: PropertyOps<Heap<X>>, id, n, m: ℕ, s: Heap<X>,
+        yes: p.possible(s, m) = true,
+    ): attach(p, ops, id, n, Some(m)).run(s) = length(p, ops, id, n, m).run(partial(p, s, id, m)) {
+        have first := success(p, ops, m, s, yes);
+        rw(attach);
+        advance(create(p, ops, m), s, first, install(p, ops, id, n, Some(m)))
+    }
+
+    theorem length_failed<X>(
+        p: Policy<X>, ops: PropertyOps<Heap<X>>, id, n, m: ℕ, s: Heap<X>,
+        yes: p.possible(s, m) = true,
+        no: p.possible(partial(p, s, id, m), 8) = false,
+    ): attach(p, ops, id, n, Some(m)).run(s) = ops.error(RangeError).run(partial(p, s, id, m)) {
+        rw(data_passed(p, ops, id, n, m, s, yes), length);
+        propagate(create(p, ops, 8), partial(p, s, id, m), ops, failure(p, ops, 8, partial(p, s, id, m), no), λ len => Eval::mk(λ t => (Ok(id), finish(t, id, len, n, m, p.agent))))
+    }
+
+    theorem length_passed<X>(
+        p: Policy<X>, ops: PropertyOps<Heap<X>>, id, n, m: ℕ, s: Heap<X>,
+        yes: p.possible(s, m) = true,
+        again: p.possible(partial(p, s, id, m), 8) = true,
+    ): attach(p, ops, id, n, Some(m)).run(s) = (Ok(id), grow(p, partial(p, s, id, m), id, n, m)) {
+        rw(data_passed(p, ops, id, n, m, s, yes), length, Eval::bind,
+            success(p, ops, 8, partial(p, s, id, m), again));
+        Refl()
+    }
+}

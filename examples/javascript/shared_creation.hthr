@@ -1,0 +1,37 @@
+// ECMA-262 0248456c758431e4bb8e5d26333ff1865123c9cd. © 2026 Ecma International. See LICENSE-ECMA.
+// Regenerate with scripts/ecma-import/shared_allocation.py --write.
+import self::allocation_data;
+
+namespace SharedAllocation {
+    // ECMA-262 #sec-createsharedbytedatablock
+    fn init_event(block: SharedBlock, who, start: ℕ, order: Walk(block.capacity), j: ℕ) → MemoryEvent {
+        WriteSharedMemory(SharedAccess::mk(who, start + j, OrderInit, true, block, order.index(j), 1), [0])
+    }
+
+    fn initialize(
+        block: SharedBlock,
+        agent: BufferAgent,
+        ex: CandidateExecution,
+        order: Walk(block.capacity),
+    ) → CandidateExecution {
+        let who := agent.signifier();
+        let start := ex.events(who).len();
+        let events := block.capacity.range().map(init_event(block, who, start, order));
+        append(ex, who, events)
+    }
+
+    fn allocate<X>(p: Policy<X>, s: Heap<X>, size: ℕ) → SharedBlock × Heap<X> {
+        let block := SharedBlock::mk(s.ambient.next_block, size);
+        let out := initialize(block, p.agent, s.ambient.execution, p.walk(block));
+        (block, reserve(s, out))
+    }
+
+    fn create<X>(p: Policy<X>, ops: PropertyOps<Heap<X>>, size: ℕ) → Eval<Heap<X>, SharedBlock> {
+        Eval::mk(λ s => if p.possible(s, size) {
+            let result := allocate(p, s, size);
+            (Ok(result.fst), result.snd)
+        } else {
+            ops.error(RangeError).run(s)
+        })
+    }
+}

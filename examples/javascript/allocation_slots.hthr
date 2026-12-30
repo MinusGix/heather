@@ -1,0 +1,93 @@
+// Reading the slots of the constructed object. No projection is
+// available between the two allocations.
+import self::allocation_paths;
+
+namespace SharedAllocation {
+    fn with_data(parent: ℕ, max: Option<ℕ>, b: SharedBlock) → NewOrdinary {
+        object(parent, max).set(BufferDataName, SharedData(b))
+    }
+
+    theorem after_data<X>(p: Policy<X>, s: Heap<X>, parent, m: ℕ, max: Option<ℕ>):
+        partial(p, fresh(s, parent, max), s.next, m).created(s.next)
+        = Some(with_data(parent, max, block(s, m)))
+    {
+        let t := allocate(p, fresh(s, parent, max), m).snd;
+        have now: t.created(s.next) = Some(object(parent, max)) := s.current(object(parent, max));
+        t.slot_written(s.next, object(parent, max), BufferDataName, SharedData(block(s, m)), now)
+    }
+
+    theorem incomplete<X>(p: Policy<X>, s: Heap<X>, parent, m: ℕ):
+        view(partial(p, fresh(s, parent, Some(m)), s.next, m), s.next) = None
+    {
+        have now := after_data(p, s, parent, m, Some(m));
+        rw(view, now);
+        Refl()
+    }
+
+    theorem as_fixed(parent, k, n: ℕ):
+        project(with_data(parent, None, SharedBlock::mk(k, n)).set(BufferLengthName, ByteCount(n)))
+        = Some(SharedBuffer(SharedBlock::mk(k, n), None))
+    {
+        let target := Some(SharedBuffer(SharedBlock::mk(k, n), None));
+        have yes: (if n == n { target } else { None }) = target := { rw(same_self); Refl() };
+        yes
+    }
+
+    theorem as_growable(parent, k, m: ℕ):
+        project(with_data(parent, Some(m), SharedBlock::mk(k, m))
+            .set(BufferLengthDataName, SharedData(SharedBlock::mk(Succ(k), 8)))
+            .set(BufferMaxLengthName, ByteCount(m)))
+        = Some(SharedBuffer(SharedBlock::mk(k, m), Some(Succ(k))))
+    {
+        let target := Some(SharedBuffer(SharedBlock::mk(k, m), Some(Succ(k))));
+        have diff := Reflects::eq_false(Nat::eq_bool(k, Succ(k)), same_reflects(k, Succ(k)), by omega);
+        have yes: (if m == m && ! (k == Succ(k)) { target } else { None }) = target := {
+            rw(same_self, diff);
+            Refl()
+        };
+        yes
+    }
+
+    theorem fixed_view<X>(p: Policy<X>, s: Heap<X>, parent, n: ℕ):
+        view(fixed(p, fresh(s, parent, None), s.next, n), s.next) = Some(SharedBuffer(block(s, n), None))
+    {
+        let t := partial(p, fresh(s, parent, None), s.next, n);
+        let obj := with_data(parent, None, block(s, n));
+        have now := t.slot_written(s.next, obj, BufferLengthName, ByteCount(n), after_data(p, s, parent, n, None));
+        rw(view, fixed, now);
+        as_fixed(parent, s.ambient.next_block, n)
+    }
+
+    theorem grow_slots<X>(
+        p: Policy<X>, t: Heap<X>, id, n, m: ℕ, obj: NewOrdinary,
+        h: t.created(id) = Some(obj),
+    ): grow(p, t, id, n, m).created(id) =
+        Some(obj.set(BufferLengthDataName, SharedData(block(t, 8))).set(BufferMaxLengthName, ByteCount(m)))
+    {
+        let len := block(t, 8);
+        let u := allocate(p, t, 8).snd;
+        let out := mark(p.agent, len, n, u.ambient.execution);
+        let v := u with { ambient = u.ambient with { execution = out } };
+        let w := v.initialize_slot(id, BufferLengthDataName, SharedData(len));
+        have first := v.slot_written(id, obj, BufferLengthDataName, SharedData(len), h);
+        w.slot_written(id, obj.set(BufferLengthDataName, SharedData(len)), BufferMaxLengthName, ByteCount(m), first)
+    }
+
+    fn middle<X>(p: Policy<X>, s: Heap<X>, parent, m: ℕ) → Heap<X> {
+        partial(p, fresh(s, parent, Some(m)), s.next, m)
+    }
+
+    fn complete<X>(p: Policy<X>, s: Heap<X>, parent, n, m: ℕ) → Heap<X> {
+        grow(p, middle(p, s, parent, m), s.next, n, m)
+    }
+
+    theorem grow_view<X>(p: Policy<X>, s: Heap<X>, parent, n, m: ℕ):
+        view(complete(p, s, parent, n, m), s.next) = Some(SharedBuffer(block(s, m), Some(Succ(s.ambient.next_block))))
+    {
+        let t := middle(p, s, parent, m);
+        let obj := with_data(parent, Some(m), block(s, m));
+        have step := grow_slots(p, t, s.next, n, m, obj, after_data(p, s, parent, m, Some(m)));
+        rw(view, complete, step);
+        as_growable(parent, s.ambient.next_block, m)
+    }
+}

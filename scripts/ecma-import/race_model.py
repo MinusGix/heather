@@ -4,18 +4,15 @@
 The source steps are normative prose algorithms without operation headers.
 They are checked separately from the main operation inventory.
 """
-import argparse
 from dataclasses import dataclass
 import hashlib
-from pathlib import Path
 import re
 import sys
 from textwrap import dedent
 
-import draft
 import source
 from source import Algorithm, DIRECTORY, PARAMETER, clauses, parse
-from tc39_proposal import RACES
+from tc39_proposal import RACES, pins, read_pin, regenerate
 from structured import require
 
 FUNDAMENTALS = "sec-memory-model-fundamentals"
@@ -26,10 +23,6 @@ RACE = "sec-races"
 DATA = "sec-data-races"
 SECTIONS = (AGENT, HB, VALID, RACE, DATA)
 OUTPUT = DIRECTORY / "race_rules.hthr"
-EARLIER = DIRECTORY / "race-2025.html"
-RELEASE = DIRECTORY / "race-2026.html"
-DRAFT = DIRECTORY / "race-draft.html"
-ES2025 = "525626fffc5737ad2eab8898f36e2a29189ada2d31316cc5beffeea1b4122321"
 
 
 def memory_range(section):
@@ -42,25 +35,14 @@ def excerpt(text, revision):
     notice = f"<!-- Excerpts from tc39/ecma262@{revision}, spec.html. © Ecma International. See LICENSE-ECMA. -->"
     return "\n\n".join([notice, memory_range(parts[FUNDAMENTALS]), *(parts[k] for k in SECTIONS)]) + "\n"
 
-PINS = {
-    EARLIER: ("84b38ad852ff426795fa29cebc06949027336c64", ES2025,
-              "fbe414d79f85b6561b461a8fb3e918325e7afff021cb10d195dafcecf8af545c"),
-    RELEASE: (source.REVISION, source.SPEC_SHA256,
-              "604d315728bc057c21961fabd98bfdf9abcda6e631c67594e225b7e8a0e6a18e"),
-    DRAFT: (draft.REVISION, draft.SPEC_SHA256,
-            "1272ecc3e66fdb67664f03cfd4775987fd0d4ceb0a6cb45c8d7e1a4edc74f367"),
-}
+PINS = pins("race",
+            "fbe414d79f85b6561b461a8fb3e918325e7afff021cb10d195dafcecf8af545c",
+            "604d315728bc057c21961fabd98bfdf9abcda6e631c67594e225b7e8a0e6a18e",
+            "1272ecc3e66fdb67664f03cfd4775987fd0d4ceb0a6cb45c8d7e1a4edc74f367")
 
 
 def snapshot(path, raw=None):
-    revision, full, digest = PINS[path]
-    if raw is None:
-        text = path.read_bytes().decode()
-    else:
-        require(hashlib.sha256(raw).hexdigest() == full, f"expected spec.html at tc39/ecma262@{revision}")
-        text = excerpt(raw.decode(), revision)
-    require(hashlib.sha256(text.encode()).hexdigest() == digest, f"changed {path.name}, check the full source")
-    return text
+    return read_pin(PINS, path, raw, excerpt)
 
 
 # The equivalence of the two definitions on positive widths is a
@@ -258,21 +240,7 @@ def review(text, *, full=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--earlier", type=Path, help="ECMAScript 2025 spec.html")
-    parser.add_argument("--source", type=Path, help="ECMAScript 2026 spec.html")
-    parser.add_argument("--draft", type=Path, help="spec.html at the draft pin")
-    parser.add_argument("--write", action="store_true")
-    args = parser.parse_args()
-    files = (args.earlier, args.source, args.draft)
-    artifacts = {path: snapshot(path, file.read_bytes() if file else None)
-                 for path, file in zip(PINS, files, strict=True)}
-    artifacts[OUTPUT] = checked(artifacts.values())
-    for path, text in artifacts.items():
-        if args.write:
-            path.write_text(text, encoding="utf-8")
-        else:
-            require(path.read_bytes() == text.encode(), f"{path.name} is stale, review and regenerate with --write")
+    regenerate(__doc__, PINS, snapshot, lambda texts: {OUTPUT: checked(texts)})
     print("Both race predicates agree at three pins. The unmerged #4021 changes only Races step 1.1.")
 
 

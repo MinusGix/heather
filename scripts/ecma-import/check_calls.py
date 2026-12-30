@@ -47,6 +47,7 @@ MEMBERS = {
 PRIMITIVE_DATA = {kind + "Data": kind for kind in PRIMITIVES}
 DATA_SLOTS = {"MapData": "List<MapEntry>", "SetData": "List<SetCell>"}
 SLOTS = {
+    "LittleEndian": ("AgentRecord", "Boolean"),
     **{k: ("Object", v) for k, v in (DATA_SLOTS | PRIMITIVE_DATA).items()},
     "Base": ("Reference", "Value|Environment|Unresolvable"),
     "Prototype": ("Object", "Object|Null"), "Extensible": ("Object", "Boolean"),
@@ -77,7 +78,7 @@ SLOTS = {
 }
 SLOT_NAMES = set(DATA_SLOTS) | set(PRIMITIVE_DATA) | {"PrivateElements", "Extensible", "Prototype"}
 CONSTANTS = {
-    "~biguint64~": "ArrayElement",
+    "~biguint64~": "ArrayElement", "~seq-cst~": "SeqCst",
     **dict.fromkeys(bitwise_model.TOKENS, "BitwiseOperator"),
     **{"[[" + k + "]]": "SlotName" for k in SLOT_NAMES},
     "*+0*<sub>𝔽</sub>": "Number", "*-0*<sub>𝔽</sub>": "Number",
@@ -110,11 +111,17 @@ def union(types):
     return "|".join(t for t in parts if not any(members(t) < members(u) for u in parts))
 
 
+class ArgumentMismatch(ValueError):
+    def __init__(self, value, inferred, expected):
+        super().__init__(f"{value} has type {inferred}, expected {expected}")
+        self.value, self.inferred, self.expected = value, inferred, expected
+
+
 def argument(text, expected, variables, catalog):
     inferred = infer(text, variables, catalog)
     candidates, required = members(inferred), members(expected)
     if not candidates & required:
-        raise ValueError(f"{text} has type {inferred}, expected {expected}")
+        raise ArgumentMismatch(text, inferred, expected)
     return {"text": text, "inferred": inferred, "expected": expected, "refine": not candidates <= required}
 
 
@@ -128,6 +135,10 @@ def slot_type(owner, field):
 
 
 def infer(expr, variables, catalog):
+    if m := re.fullmatch(rf"ℤ\(({VAR})\)", expr):
+        if argument(m[1], "Index", variables, catalog)["refine"]:
+            raise ValueError(f"unrefined integer in {expr}")
+        return "BigInt"
     if m := size.NUMBER.fullmatch(expr):
         argument(m[1], "Index", variables, catalog)
         return "Number"
