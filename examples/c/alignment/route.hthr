@@ -1,0 +1,96 @@
+// From a forwarding function entry to the first instruction of
+// observed(). Track both arguments and make both CALL targets explicit.
+export import self::stack;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::data::bitvec::resize;
+
+namespace C::Alignment {
+    struct Site {
+        start: ℕ,
+        bytes: List<u8>,
+        displacement: ℕ,
+    }
+
+    fn bias → ℕ { 0x400000 }
+
+    fn pc(start: ℕ) → Linear { bv(bias + start, 64) }
+
+    struct Checked(k: Prefix, s: Site, dest: ℕ) {
+        same: k.code(s.displacement).bytes() = s.bytes,
+        right: Code::RightWith([], k.code(s.displacement)),
+        next: k.dest(pc(s.start), s.displacement) = pc(dest),
+        low: pc(dest).to_nat() < 2 ^ 47,
+    }
+
+    theorem step(
+        { k: Prefix }, { s: Site }, { dest: ℕ },
+        cert: Checked(k, s, dest),
+        own: Rights,
+        sound: Rights::Sound(own),
+        loaded: own.Holds(pc(s.start), s.bytes),
+        v: View,
+        at: v.rip = pc(s.start),
+        space: Room(k, own, v.gpr.rsp),
+    ): Eventually(own, Registers(pc(dest), Relay::down(k.stack(v.gpr.rsp)), v.gpr.rdi,
+        k.second(v.gpr.rsp, v.gpr.rsi)), v)
+    {
+        have p := CPU::basic(own, sound, v.rip, k.code(s.displacement), cert.right,
+            { rw(at, cert.same); loaded });
+        have to: k.dest(v.rip, s.displacement) = pc(dest) := { rw(at); cert.next };
+        have h := k.run(s.displacement, v, p, space, { rw(to); cert.low });
+        rw(Prefix::after, to) in h;
+        h
+    }
+
+    struct Route {
+        caller: Forward,
+        realigned: Bool,
+        first: Site,
+        inner: Site,
+        observer: ℕ,
+    }
+
+    struct Verified(r: Route) {
+        call: Checked(r.caller.prefix(), r.first, r.inner.start),
+        forward: Checked(probe(r.realigned), r.inner, r.observer),
+    }
+
+    struct Arrived(r: Route, n: u64, w: View) {
+        reached: w.rip = pc(r.observer),
+        input: w.gpr.rdi = n,
+        nibble: w.gpr.rsi.resize(4) = expected(r.caller, r.realigned),
+    }
+
+    theorem follow(
+        { r: Route },
+        good: Verified(r),
+        own: Rights,
+        sound: Rights::Sound(own),
+        first: own.Holds(pc(r.first.start), r.first.bytes),
+        inner: own.Holds(pc(r.inner.start), r.inner.bytes),
+        v: View,
+        at: v.rip = pc(r.first.start),
+        sysv: v.gpr.rsp.resize(4) = bv(8, 4),
+        caller: Room(r.caller.prefix(), own, v.gpr.rsp),
+        callee: Room(probe(r.realigned), own, incoming(r.caller, v.gpr.rsp)),
+    ): Eventually(own, Arrived(r, v.gpr.rdi), v) {
+        have a := step(good.call, own, sound, first, v, at, caller);
+        Eventually::then(a, λ u h => {
+            have b := step(good.forward, own, sound, inner, u, h.at, { rw(h.stack); callee });
+            Eventually::weaken(b, λ w j => {
+                have addr: w.gpr.rsi = address(r.caller, r.realigned, v.gpr.rsp) := {
+                    rw(j.second, pointer, h.stack);
+                    Refl()
+                };
+                Arrived::mk(j.at, j.first.trans(h.first), {
+                    rw(addr);
+                    low_bits(r.caller, r.realigned, v.gpr.rsp, sysv)
+                })
+            })
+        })
+    }
+}

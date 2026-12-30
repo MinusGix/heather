@@ -1,0 +1,61 @@
+// Recover the required alignment of the local array whose first
+// element the function passes as the second argument. Check the
+// preceding declaration and the name of both actual arguments.
+export import examples::c::record::setter;
+import std::core::option;
+import std::data::list::equal;
+import std::data::list::mem;
+
+namespace C::Source::Local {
+    struct Call {
+        function: Text,
+        callee: Text,
+        alignment: ℕ,
+        count: ℕ,
+    }
+
+    fn grammar(word: Text) → Parser<Text, Call> {
+        let ty := symbol(word);
+        let id := name([(word, 64)]);
+        let byte := symbol(b"unsigned").then(symbol(b"char"));
+        let callee <- ty.then(id);
+        let _ <- grouped(ty.then(symbol(b",")).then(byte).then(symbol(b"*"))).before(symbol(b";"));
+        let f <- ty.then(id);
+        let arg <- grouped(ty.then(id));
+        let _ <- symbol(b"{");
+        let a <- symbol(b"_Alignas").then(grouped(Update::number));
+        let block <- byte.then(id);
+        let n <- symbol(b"[").then(Update::number).before(symbol(b"]")).before(symbol(b";"));
+        let _ <- symbol(b"return").then(symbol(callee));
+        let _ <- grouped(symbol(arg).then(symbol(b",")).then(symbol(block))).before(symbol(b";")).before(symbol(b"}"));
+        if f == callee || arg == callee || block == callee || arg == block {
+            Parser::fail("distinct functions and no shadowed arguments")
+        } else if n == 0 || ! [1, 2, 4, 8, 16].any(λ x => x == a) {
+            Parser::fail("fixed byte array and a supported power-of-two alignment")
+        } else {
+            Parser::pure(Call::mk(f, callee, a, n))
+        }
+    }
+
+    fn read(input: Text) → Option<Call> { whole_text(grammar(b"z_size_t"), input) }
+
+    fn Call::aligned(c: Call, address: u64) → Bool { address.to_nat() % c.alignment == 0 }
+
+    theorem varied: read(b"z_size_t g(z_size_t, unsigned char*); z_size_t f(z_size_t a){_Alignas(8) unsigned char buf[3];return g(a,buf);}") =
+        Some(Call::mk(b"f", b"g", 8, 3))
+    {
+        Refl()
+    }
+
+    theorem not_power_of_two: read(b"z_size_t g(z_size_t, unsigned char*); z_size_t f(z_size_t a){_Alignas(3) unsigned char buf[8];return g(a,buf);}") =
+        None
+    {
+        Refl()
+    }
+
+    theorem shifted: read(b"z_size_t g(z_size_t, unsigned char*); z_size_t f(z_size_t a){_Alignas(8) unsigned char buf[3];return g(a,buf+1);}") =
+        None
+    {
+        Refl()
+    }
+}

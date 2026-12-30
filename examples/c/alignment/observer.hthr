@@ -1,0 +1,65 @@
+// The observer keeps the low nibble and writes a four-byte word.
+// Stop at the jump to zlib. Its result is a separate check.
+export import self::route;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Act;
+import x86::Thread::Fetch;
+import x86::Thread::Follow;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::data::bitvec::resize;
+import std::tactic::bv_decide;
+import std::num::nat;
+
+namespace C::Alignment::Observer {
+    fn code(d: ℕ) → Code {
+        let addr := Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(d, 64), addressSize = Size16Up::b64);
+        [
+            asm([0x83, 0xe6, 0x0f], Asm::aluImm(AluOp::and, Size::b32, Gpr::rsi, 15)),
+            asm([0x89, ..Relay::relative(0x35, d)], Asm::store(Size::b32, addr, Gpr::rsi)),
+        ]
+    }
+
+    fn cell(start: Linear, d: ℕ) → Linear {
+        Act::moved(start + bv(3, 64) + bv(6, 64), bv(d, 64))
+    }
+
+    fn residue(si: Linear) → u32 {
+        si.resize(32).band(bv(15, 32)).resize(64).resize(32)
+    }
+
+    theorem bits(si: Linear): residue(si) = si.resize(4).resize(32) {
+        by bv_decide
+    }
+
+    struct Stored(v: View, d: ℕ, w: View) {
+        first: w.gpr.rdi = v.gpr.rdi,
+        after: w.rip = v.rip + bv(9, 64),
+        memory: w.mem = v.mem.write(4, cell(v.rip, d), residue(v.gpr.rsi)),
+    }
+
+    theorem store(
+        { own: Rights }, d: ℕ, v: View,
+        p: Program(own, v.rip, code(d)),
+        allow: own.Writes(Range::mk(cell(v.rip, d), 4)),
+    ): Eventually(own, Stored(v, d), v) {
+        Program::run(p, [], Stored(v, d), 0, v, Linear::plus_zero(v.rip).symm, λ _ =>
+            (Rights::writing(cell(v.rip, d), 4, allow), Stored::mk(Refl(), Refl(), Refl())))
+    }
+
+    theorem read({ v: View }, { d: ℕ }, { w: View }, h: Stored(v, d, w)):
+        w.mem.word(32, 4, cell(v.rip, d)) = v.gpr.rsi.resize(4).resize(32)
+    {
+        rw(h.memory);
+        v.mem.word_written(32, 4, cell(v.rip, d), residue(v.gpr.rsi), Refl(), le_of_leb(Refl())).trans(
+            bits(v.gpr.rsi)
+        )
+    }
+}

@@ -1,0 +1,97 @@
+// The prefixes up to and including CALL. One set of rules covers
+// both forwarders and the function passing its local array to C.
+export import examples::c::relay::enter;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+
+namespace C::Alignment {
+    inductive Prefix {
+        bare,
+        subtract,
+        push,
+        local,
+        realign,
+    }
+
+    fn save(byte: ℕ, r: Gpr) → AsmLine {
+        asm([byte], Instr::stack(StackInstr::push(Size16Up::b64, RegMemImm::reg(Reg::low(Size::b64, r)))))
+    }
+
+    fn room(n: ℕ) → AsmLine {
+        asm([0x48, 0x83, 0xec, n], Relay::adjust_stack(AluOp::sub, n))
+    }
+
+    fn mask → ℕ { 0xfffffffffffffff0 }
+
+    namespace Prefix(k: Prefix) {
+        fn code(d: ℕ) → Code {
+            let call := Relay::call(d);
+            let pass := asm([0x48, 0x89, 0xe6], Asm::mov(Size::b64, Gpr::rsi, Gpr::rsp));
+            match k {
+                bare => [call],
+                subtract => [room(8), call],
+                push => [save(0x50, Gpr::rax), call],
+                local => [room(24), pass, call],
+                realign => [
+                    save(0x55, Gpr::rbp),
+                    asm([0x48, 0x89, 0xe5], Asm::mov(Size::b64, Gpr::rbp, Gpr::rsp)),
+                    asm([0x48, 0x83, 0xe4, 0xf0], Relay::adjust_stack(AluOp::and, mask)),
+                    room(16), pass, call,
+                ],
+            }
+        }
+
+        fn site → ℕ {
+            match k {
+                bare => 0,
+                subtract => 4,
+                push => 1,
+                local => 7,
+                realign => 15,
+            }
+        }
+
+        fn stack(sp: Linear) → Linear {
+            match k {
+                bare => sp,
+                subtract => sp - bv(8, 64),
+                push => Relay::down(sp),
+                local => sp - bv(24, 64),
+                realign => Relay::down(sp).band(bv(mask, 64)) - bv(16, 64),
+            }
+        }
+
+        fn second(sp, si: Linear) → Linear {
+            match k {
+                local => k.stack(sp),
+                realign => k.stack(sp),
+                _ => si,
+            }
+        }
+
+        fn dest(pc: Linear, d: ℕ) → Linear { pc + bv(k.site(), 64) + bv(5, 64) + bv(d, 64) }
+
+        theorem here(
+            { own: Rights }, d: ℕ, pc: Linear,
+            p: Program(own, pc, k.code(d)),
+            w: View,
+            at: w.rip = pc + bv(k.site(), 64),
+        ): AsmLine::HereWith(own, w, Relay::call(d)) {
+            have right := Code::right_from(own.features, k.code(d), k.site(), p.right);
+            have placed := Code::placed_from(own, pc, k.code(d), k.site(), p.placed);
+            match k {
+                bare => AsmLine::HereWith::mk(right.fst, { rw(at); placed.fst }),
+                subtract => AsmLine::HereWith::mk(right.fst, { rw(at); placed.fst }),
+                push => AsmLine::HereWith::mk(right.fst, { rw(at); placed.fst }),
+                local => AsmLine::HereWith::mk(right.fst, { rw(at); placed.fst }),
+                realign => AsmLine::HereWith::mk(right.fst, { rw(at); placed.fst }),
+            }
+        }
+    }
+}

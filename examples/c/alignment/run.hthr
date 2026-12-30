@@ -1,0 +1,79 @@
+// Follow a prefix through the transfer itself. Nothing about the
+// callee's code, return or adherence to a C ABI is assumed.
+export import self::code;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Follow;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Alignment {
+    struct Room(k: Prefix, own: Rights, sp: Linear) {
+        push: own.Writes(Relay::slot(Relay::down(sp))),
+        link: own.Writes(Relay::slot(Relay::down(k.stack(sp)))),
+    }
+
+    struct Registers(pc, sp, di, si: Linear, w: View) {
+        at: w.rip = pc,
+        stack: w.gpr.rsp = sp,
+        first: w.gpr.rdi = di,
+        second: w.gpr.rsi = si,
+    }
+
+    namespace Prefix(k: Prefix) {
+        fn before(v: View) → View → Sort {
+            Registers(v.rip + bv(k.site(), 64), k.stack(v.gpr.rsp), v.gpr.rdi, k.second(v.gpr.rsp, v.gpr.rsi))
+        }
+
+        fn after(d: ℕ, v: View) → View → Sort {
+            Registers(k.dest(v.rip, d), Relay::down(k.stack(v.gpr.rsp)), v.gpr.rdi, k.second(v.gpr.rsp, v.gpr.rsi))
+        }
+
+        theorem setup(
+            { own: Rights }, d: ℕ, v: View,
+            p: Program(own, v.rip, k.code(d)),
+            space: Room(k, own, v.gpr.rsp),
+        ): Eventually(own, k.before(v), v) {
+            have pushed := Rights::writing(own := own, Relay::down(v.gpr.rsp), 8, space.push);
+            have at := Linear::plus_zero(v.rip).symm;
+            match k {
+                bare => Eventually::now(v, Registers::mk(at, Refl(), Refl(), Refl())),
+                subtract => Program::run(own := own, base := v.rip, lines := Prefix::subtract.code(d), p,
+                    [4], Prefix::subtract.before(v), 0, v, at,
+                    λ _ => Registers::mk(Refl(), Refl(), Refl(), Refl())),
+                push => Program::run(own := own, base := v.rip, lines := Prefix::push.code(d), p,
+                    [1], Prefix::push.before(v), 0, v, at,
+                    λ _ => (pushed, Registers::mk(Refl(), Refl(), Refl(), Refl()))),
+                local => Program::run(own := own, base := v.rip, lines := Prefix::local.code(d), p,
+                    [7], Prefix::local.before(v), 0, v, at,
+                    λ _ => Registers::mk(Refl(), Refl(), Refl(), Refl())),
+                realign => Program::run(own := own, base := v.rip, lines := Prefix::realign.code(d), p,
+                    [15], Prefix::realign.before(v), 0, v, at,
+                    λ _ => (pushed, Registers::mk(Refl(), Refl(), Refl(), Refl()))),
+            }
+        }
+
+        theorem run(
+            { own: Rights }, d: ℕ, v: View,
+            p: Program(own, v.rip, k.code(d)),
+            space: Room(k, own, v.gpr.rsp),
+            low: k.dest(v.rip, d).to_nat() < 2 ^ 47,
+        ): Eventually(own, k.after(d, v), v) {
+            Eventually::then(own := own, P := k.before(v), Q := k.after(d, v), v := v,
+                k.setup(d, v, p, space), λ w h => {
+                    have to: w.rip + bv(5, 64) + bv(d, 64) = k.dest(v.rip, d) := { rw(h.at); Refl() };
+                    have stack: w.down() = Relay::down(k.stack(v.gpr.rsp)) := { rw(View::down, h.stack); Refl() };
+                    have room: own.Writes(Relay::slot(w.down())) := { rw(stack); space.link };
+                    have push := Rights::writing(own := own, w.down(), 8, room);
+                    have lands: (w.rip + bv(5, 64) + bv(d, 64)).to_nat() < 2 ^ 47 := { rw(to); low };
+                    have done: k.after(d, v, w.called(w.rip + bv(5, 64), w.rip + bv(5, 64) + bv(d, 64))) :=
+                        Registers::mk(to, stack, h.first, h.second);
+                    have line := k.here(d, v.rip, p, w, h.at);
+                    AsmLine::step_with(own := own, p.sound, Q := k.after(d, v), w, Relay::call(d), line, λ _ =>
+                        ((push, (lands, ())), Eventually::now(_, done)))
+                })
+        }
+    }
+}

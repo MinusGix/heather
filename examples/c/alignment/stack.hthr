@@ -1,0 +1,85 @@
+// In System V AMD64 the caller starts its call with RSP a multiple
+// of 16. On entry to the forwarding function the low nibble is 8.
+export import self::run;
+import std::tactic::bv_decide;
+import std::data::bitvec::resize;
+
+namespace C::Alignment {
+    inductive Forward {
+        heather,
+        gcc,
+        clang,
+    }
+
+    fn Forward::prefix(k: Forward) → Prefix {
+        match k {
+            heather => Prefix::bare,
+            gcc => Prefix::subtract,
+            clang => Prefix::push,
+        }
+    }
+
+    fn probe(realigned: Bool) → Prefix {
+        if realigned { Prefix::realign } else { Prefix::local }
+    }
+
+    fn incoming(k: Forward, sp: Linear) → Linear { Relay::down(k.prefix().stack(sp)) }
+
+    fn address(k: Forward, realigned: Bool, sp: Linear) → Linear {
+        probe(realigned).stack(incoming(k, sp))
+    }
+
+    fn expected(k: Forward, realigned: Bool) → BitVec(4) {
+        if realigned {
+            bv(0, 4)
+        } else {
+            match k {
+                heather => bv(8, 4),
+                _ => bv(0, 4),
+            }
+        }
+    }
+
+    theorem pointer(realigned: Bool, sp, si: Linear): probe(realigned).second(sp, si) = probe(realigned).stack(sp) {
+        match realigned {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem aligned(sp: Linear): Prefix::realign.stack(sp).resize(4) = bv(0, 4) {
+        by bv_decide
+    }
+
+    theorem padding(
+        k: Forward, sp: Linear,
+        sysv: sp.resize(4) = bv(8, 4),
+    ): address(k, false, sp).resize(4) = expected(k, false) {
+        match k {
+            heather => {
+                have h: address(Forward::heather, false, sp).resize(4) = sp.resize(4) := by bv_decide;
+                h.trans(sysv)
+            },
+            gcc => {
+                have h: address(Forward::gcc, false, sp).resize(4) = sp.resize(4) - bv(8, 4) := by bv_decide;
+                rw(h, sysv);
+                Refl()
+            },
+            clang => {
+                have h: address(Forward::clang, false, sp).resize(4) = sp.resize(4) - bv(8, 4) := by bv_decide;
+                rw(h, sysv);
+                Refl()
+            },
+        }
+    }
+
+    theorem low_bits(
+        k: Forward, realigned: Bool, sp: Linear,
+        sysv: sp.resize(4) = bv(8, 4),
+    ): address(k, realigned, sp).resize(4) = expected(k, realigned) {
+        match realigned {
+            true => aligned(incoming(k, sp)),
+            false => padding(k, sp, sysv),
+        }
+    }
+}

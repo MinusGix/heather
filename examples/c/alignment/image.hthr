@@ -1,0 +1,110 @@
+// Instantiate the execution premises on a common load bias. Only
+// the three selected instruction ranges, the four-byte observation
+// and the stack are needed. The observer lies below both callers.
+export import self::reading;
+import examples::c::resize::image;
+import x86::Thread::Image;
+import x86::Thread::Start::{ Stack::has };
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Fetch;
+import x86::Thread::Steps::{ Eventually };
+import std::data::bitvec::ring;
+import std::data::bitvec::resize;
+import std::core::option;
+import std::num::nat;
+
+namespace C::Alignment::Example {
+    fn stack → Stack { Stack::mk(0x700000000000, 4096, 4096) }
+
+    fn sp → Linear { bv(0x700000000ff8, 64) }
+
+    fn run(site: Site) → Part { Part::mk(bias + site.start, Use::run, site.bytes) }
+
+    fn obs(s: Sample) → Part { Part::mk(bias + s.path.observer, Use::run, s.bytes) }
+
+    fn data(s: Sample) → Part { Part::mk(bias + s.seen, Use::write, b"\x10\x00\x00\x00") }
+
+    fn image(s: Sample) → Image {
+        Image::mk(bias + s.path.first.start, [obs(s), run(s.path.first), run(s.path.inner), data(s)])
+    }
+
+    fn own(s: Sample) → Rights { image(s).rights(stack, []) }
+
+    fn entry(s: Sample, v: View) → View {
+        v with {
+            rip = pc(s.path.first.start),
+            gpr = v.gpr with { rsp = sp },
+            mem = λ a => match image(s).at(a) {
+                Some((_, b)) => b,
+                None => v.mem(a),
+            }
+        }
+    }
+
+    struct Word(a: Linear) {
+        lo: stack.low <= a.to_nat(),
+        hi: a.to_nat() + 8 <= stack.end(),
+    }
+
+    struct Fits(k: Prefix, a: Linear) {
+        save: Word(Relay::down(a)),
+        call: Word(Relay::down(k.stack(a))),
+    }
+
+    struct Loaded(s: Sample) {
+        ordered: image(s).ordered(),
+        below: image(s).ends_by(stack.low),
+        caller: Fits(s.path.caller.prefix(), sp),
+        inner: Fits(probe(s.path.realigned), incoming(s.path.caller, sp)),
+    }
+
+    theorem low: stack.end() <= 2 ^ 47 { le_of_leb(Refl()) }
+
+    theorem word(s: Sample, a: Linear, ok: Word(a)): own(s).Writes(Relay::slot(a)) {
+        have inside := stack.has(low, a.to_nat(), 8, ok.lo, ok.hi);
+        have same: bv(a.to_nat(), 64) = a := BitVec::of_nat_to_nat(a);
+        rw(same) in inside;
+        λ i h => image(s).stack_writes(stack, [], i, inside(i, h))
+    }
+
+    theorem room(s: Sample, { k: Prefix }, { a: Linear }, ok: Fits(k, a)): Room(k, own(s), a) {
+        ⟨word(s, _, ok.save), word(s, _, ok.call)⟩
+    }
+
+    namespace Loaded({ s: Sample }, l: Loaded(s)) {
+        theorem writes: own(s).Writes(Range::mk(pc(s.seen), 4)) {
+            λ a hit => {
+                let i := Bits::toNat(a - pc(s.seen));
+                have ⟨b, at⟩ := Resize::Machine::Example::cell(data(s).bytes, i, hit);
+                have member: Mem(data(s), image(s).parts) := Inr(Inr(Inr(Inl(Refl()))));
+                have get := image(s).byte_at(l.ordered, data(s), member, i, b, at);
+                have here: image(s).at(a) = Some((Use::write, b)) := { rw(-Linear::reach(pc(s.seen), a)); get };
+                image(s).writes(stack, [], a, b, here)
+            }
+        }
+
+        theorem pass(checked: CheckedSample(s), seed: View):
+            Eventually(own(s), Arrived(s.path, seed.gpr.rdi), entry(s, seed))
+        {
+            have sound := image(s).sound(stack, [], l.ordered, low);
+            have clear := image(s).apart(stack, l.below);
+            have first := image(s).runs(stack, [], l.ordered, clear, run(s.path.first), Inr(Inl(Refl())), Refl());
+            have inner := image(s).runs(stack, [], l.ordered, clear, run(s.path.inner), Inr(Inr(Inl(Refl()))), Refl());
+            follow(checked.path, own(s), sound, first, inner, entry(s, seed), Refl(), Refl(),
+                room(s, l.caller), room(s, l.inner))
+        }
+
+        theorem store(
+            checked: CheckedSample(s),
+            n: u64, w: View,
+            h: Arrived(s.path, n, w),
+        ): Eventually(own(s), Reading(s, n), w) {
+            have sound := image(s).sound(stack, [], l.ordered, low);
+            have clear := image(s).apart(stack, l.below);
+            have observer := image(s).runs(stack, [], l.ordered, clear, obs(s), Inl(Refl()), Refl());
+            observe(checked, own(s), sound, observer, l.writes, n, w, h)
+        }
+    }
+}

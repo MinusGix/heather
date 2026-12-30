@@ -40,6 +40,14 @@ In [a separate type check](c-zlib-migration.md#can-both-declarations-have-the-ri
 we kept every width and changed one typedef. All four compilers rejected
 the new declarations. Heather shows why the types now conflict.
 
+There is also a [stack alignment test](c-zlib-migration.md#what-if-the-callee-needs-stack-alignment).
+The zlib leaf meets the internal contract of Heather’s `--extern`.
+Inserting an ordinary C callee that passes a 16-byte-aligned array
+to another function exposed a difference at the next call. In **139,120**
+tests the address was eight bytes off. Every numeric answer was right.
+The machine proof checks the actual argument and the word stored by
+the observer against the alignment recovered from the C.
+
 The [libuv experiment](#where-a-complete-translation-unit-gets-in-the-way)
 discovers short functions by shape, reads their expanded C in Heather
 and checks the object files. In [the function inventory](c-libuv-functions.csv)
@@ -2140,7 +2148,7 @@ proposals, with no change to the priority of other work.
 | Layout, types and provenance | [Native layouts](../../lib/native/c_abi/layout.hthr), their [correctness proof](../../lib/native/c_abi/sound.hthr), checked record declarations, conditional reads, [field writes](../../examples/c/buffer/heap.hthr), [pointer accessors](../../examples/c/pointer/file.hthr) and [following a stored pointer into a second object](../../examples/c/field/follow.hthr) | Show that a function pointer retained in memory still has a compatible type across translation units. Cover subobjects, padding, bit-fields, unions, effective type, indeterminate bytes, alignment, character access and valid pointer reconstruction. Equality of numeric addresses cannot settle all of these. |
 | Calls, effects and modular proofs | Explicit callee slots, [mutable callbacks](../../examples/c/install/finish.hthr), [failure and error effects](../../examples/c/resize/difference.hthr), [glibc's error getter](c-libuv-errno.md), [world interfaces](../../lib/std/world.hthr) and labelled steps | Extend the size wrapper to multiple translation units and a mutable out-parameter. Prove preconditions, returned ownership, allowed writes and observable events. Verify an allocator behind the import slot through failure, the Windows error getter and the return to C. Exercise `restrict` violations and separate, valid aliasing examples. |
 | Practical ABI and linker support | [System V](../../lib/native/c_abi/sysv.hthr), [ELF](../../lib/native/elf/bridge.hthr), linked executable segments, the COFF reader, [linked PE slices](../../examples/c/install/linkage.hthr) and [x86](../../lib/x86) | Derive the dynamic relocation and provider binding from the files and loader rules. Add an aggregate parameter, unwind metadata and a checked PE image. On a Windows builder run MSVC, clang-cl and MinGW with their actual headers and runtimes. |
-| A C call from verified code | [An actual C leaf implements an import](c-zlib-migration.md#a-separate-check-through-the-heather-compiler) | Distinguish the internal convention from a C import. Check call-site stack alignment and register and memory effects. Accept a non-leaf C callee that needs an aligned stack. |
+| A C call from verified code | [An actual C leaf implements an import](c-zlib-migration.md#a-separate-check-through-the-heather-compiler) | Distinguish the internal convention from a C import. Use [the non-leaf comparison](c-zlib-migration.md#what-if-the-callee-needs-stack-alignment) as the acceptance test. Require a conforming stack at the call site, register and memory effects and return to the caller without recompiling the C callee with `-mstackrealign`. |
 | Proof authoring and checking | Typed positions, the statement compiler, [loop rules](../../examples/c/reductions.hthr), the arena checker and the smaller independent kernel | Generate proof obligations per statement, with source locations. Factor word arithmetic from control flow and share computations in conversion. Independently recheck both the small models and the large proofs. |
 | Cross-system reuse | [The K1 trust boundary](../trust-base.md) and the [export proposal](../../work/export-proofs.md) | Begin by aligning a single expression, a load and a loop step in two systems. A portable certificate needs a checked interpreter or sound translation in the receiving system and an assumptions report. An exported Rocq term cannot be cited in Heather today. |
 

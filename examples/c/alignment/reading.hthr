@@ -1,0 +1,50 @@
+// Tie the dword stored by the observer to the same argument value
+// on both sides of the forwarding call.
+export import self::observer;
+import x86::Thread::View::{ View };
+import x86::Thread::Image;
+import x86::Thread::Fetch;
+import x86::Thread::Steps::{ Eventually };
+import std::data::bitvec::resize;
+
+namespace C::Alignment {
+    struct Sample {
+        path: Route,
+        bytes: List<u8>,
+        delta: ℕ,
+        seen: ℕ,
+    }
+
+    struct CheckedSample(s: Sample) {
+        path: Verified(s.path),
+        observer: Observer::code(s.delta).bytes() = s.bytes,
+        right: Code::RightWith([], Observer::code(s.delta)),
+        target: Observer::cell(pc(s.path.observer), s.delta) = pc(s.seen),
+    }
+
+    struct Reading(s: Sample, n: u64, w: View) {
+        input: w.gpr.rdi = n,
+        at_jump: w.rip = pc(s.path.observer) + bv(9, 64),
+        seen: w.mem.word(32, 4, pc(s.seen)) = expected(s.path.caller, s.path.realigned).resize(32),
+    }
+
+    theorem observe(
+        { s: Sample },
+        checked: CheckedSample(s),
+        own: Rights,
+        sound: Rights::Sound(own),
+        code: own.Holds(pc(s.path.observer), s.bytes),
+        data: own.Writes(Range::mk(pc(s.seen), 4)),
+        n: u64, v: View,
+        h: Arrived(s.path, n, v),
+    ): Eventually(own, Reading(s, n), v) {
+        have p := CPU::basic(own, sound, v.rip, Observer::code(s.delta), checked.right,
+            { rw(h.reached, checked.observer); code });
+        have stored := Observer::store(s.delta, v, p, { rw(h.reached, checked.target); data });
+        Eventually::weaken(stored, λ w done => {
+            have got := Observer::read(done);
+            rw(h.reached, checked.target, h.nibble) in got;
+            Reading::mk(done.first.trans(h.input), { rw(done.after, h.reached); Refl() }, got)
+        })
+    }
+}

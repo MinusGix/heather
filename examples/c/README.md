@@ -388,6 +388,37 @@ calling contract. In particular the nested call has
 [unusual stack alignment](external/exercise.hthr). Do not substitute
 an arbitrary C function on the strength of a matching declaration.
 
+### Check the alignment of a nested C call
+
+`--extern` is a contract for calls to separately proved Heather
+routines. [A particular C leaf can meet it](../../docs/surveys/c-zlib-migration.md#a-separate-check-through-the-heather-compiler).
+The next experiment puts a C function with an aligned array in between.
+It is a diagnostic of the private calling convention. Do not generalize
+the path to unexamined C callees.
+
+From the same checkout, using the completed `migrate.py` output and
+the same trusted tools, run
+
+```sh
+python3 examples/c/align.py target/c-migration --out target/c-align --controls
+```
+
+If the migration used extra GCC versions, pass the same `--extra-gcc`
+options to include them here. All three calls in [the client](alignment/client.c)
+compute the same zlib bound. Compare what the client observed for the
+local array in [the callee](alignment/trace.c). Each output row gives
+the input count and three pairs of counts at residues zero and eight.
+The pairs cover the direct call, [the C forwarder](alignment/via.c) and
+the Heather wrapper, in that order. Look at [the results](../../docs/surveys/c-zlib-migration.md#what-if-the-callee-needs-stack-alignment)
+and the [call and store theorem](alignment/requirement.hthr).
+
+Inspect `alignment.json` for the command lines, the exact source interval,
+addresses, object hashes, linked bytes and observations. `alignment.hthr`
+includes each expected word and a Boolean telling whether the pointer
+met the parsed C requirement. `--controls` checks changes to the
+declaration, call target, store target and final verdict. It also
+replays a comparison against a hypothetical eight-byte requirement.
+
 ## Audit an existing build with GCC and Clang
 
 Start with [`audit.py`](audit.py). A Clang inventory also records

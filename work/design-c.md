@@ -45,7 +45,9 @@ with its headers on a Windows builder. The independent small kernel
 can check the graphs but runs out on particular proofs. The existing
 `--extern` path expects a private calling contract. A general C import
 needs correct stack alignment at the call site. The zlib leaf proof
-only justifies its specific instructions.
+only justifies its specific instructions. With [a 16-byte-aligned local](../docs/surveys/c-zlib-migration.md#what-if-the-callee-needs-stack-alignment)
+the same wrapper preserved every numeric answer and missed the required
+alignment. An ordinary C forwarder satisfied both conditions.
 
 ## Resume
 Start with the [example](../examples/c/README.md) and
