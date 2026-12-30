@@ -8,7 +8,7 @@ fn vars(n: usize, offset: usize) -> impl Iterator<Item = KE> {
 }
 
 pub(super) struct Equation<'a> {
-    pub env: &'a k::Draft,
+    pub env: &'a dyn heather_k1_tactics::KernelEnv,
     pub universes: u16,
     pub order: &'a Order,
     /// The universe of a result, and of a result for any arguments.

@@ -16,8 +16,12 @@
 //! and function equality respectively.
 
 use k1::hash::HashMap;
-use k1::{Decl, Draft, Error, Expr, Fuel, Node::*, Result};
+#[cfg(test)]
+use k1::Draft;
+use k1::{Decl, Error, Expr, Fuel, Node::*, Result};
 
+mod env;
+pub use env::{EntryRef, KernelEnv};
 mod abel;
 pub use abel::{AlgebraLemmas, GroupLemmas, ProductLemmas, RelationLemmas};
 mod decide;
@@ -146,7 +150,7 @@ fn bind(ctx: &[Expr], ctor: fn(Expr, Expr) -> k1::Node, body: Expr) -> Expr {
 }
 
 pub struct Simp<'a> {
-    env: &'a Draft,
+    env: &'a dyn KernelEnv,
     universes: u16,
     ctx: &'a [Expr],
     rules: HashMap<u32, Vec<Rule>>,
@@ -163,12 +167,12 @@ struct Exact {
 type Step = (Expr, Expr); // new endpoint and path to it
 
 impl<'a> Simp<'a> {
-    pub fn new(env: &'a Draft) -> Self {
+    pub fn new(env: &'a dyn KernelEnv) -> Self {
         Self::in_context(env, 0, &[])
     }
 
     /// Local domains are outermost first, each scoped over its predecessors.
-    pub fn in_context(env: &'a Draft, universes: u16, ctx: &'a [Expr]) -> Self {
+    pub fn in_context(env: &'a dyn KernelEnv, universes: u16, ctx: &'a [Expr]) -> Self {
         Self {
             env,
             universes,

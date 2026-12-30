@@ -19,6 +19,7 @@ document that this section links to.
 - [Working side by side](infrastructure/parallel-work.md): which thread works where now, and in what order branches are merged.
 - [How agents work here](agent-policy.md): what to do alone, what to ask, and what to review.
 - [How Heather is tested](infrastructure/testing-architecture-design.md): the full run, the check of `master` and where its result is.
+- [Checker scale and speed](performance-architecture.md): 100×–1000× data-design architecture across module storage, unified term stores, tactic DAG/unary guards, bytecode VM evaluation, elaborator simplification, and the fast `heather-k1-bench` scoreboard.
 
 Kernels:
 

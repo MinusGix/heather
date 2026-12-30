@@ -119,8 +119,9 @@ struct PinnedUpstream {
     build: Build,
     order: Vec<String>,
     slots: Vec<Symbol>,
+    slot_ids: Arc<Slots>,
     slot_names: HashSet<String>,
-    view: RegistryView,
+    view: Arc<RegistryView>,
     /// The declarations whose calls can run a tactic, and which.
     runs: Vec<(String, Vec<String>)>,
 }
@@ -400,7 +401,8 @@ pub fn collect_file_info_in_opened(
             return Some(out);
         }
     };
-    let (_, view) = match registry_cache::registered(&order, &opened.build.modules, &slots) {
+    let slot_ids = Arc::new(Slots::of(&slots));
+    let (_, view) = match registry_cache::registered(&order, &opened.build.modules, &slot_ids) {
         Ok(x) => x,
         Err(e) => {
             out.diagnostics.push(Diagnostic::error(START, e.to_string()));
@@ -432,7 +434,7 @@ pub fn collect_file_info_in_opened(
     let infos: Vec<_> = roots_list.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
 
     let res = (|| -> Result<_> {
-        let index = lazy::Index::new(&deps, &slots, scope.as_ref(), &view)?;
+        let index = lazy::Index::new(&deps, &slots, Arc::clone(&slot_ids), scope.as_ref(), &view)?;
         Ok(index
             .within_text(module_name, text, &ast, own.iter().map(String::as_str), &[], None, |_, m, load| {
                 collect_walk_info(text, &ast, &roots_list, &infos, m, load, symbols_only, stop)
@@ -532,16 +534,17 @@ impl PinnedUpstream {
         let build = if files.is_empty() { Build::default() } else { build_project(cache.into(), &project(&files)?, true, false)? };
         let order = import_order(imports.iter().map(|i| &i.0), &build.modules);
         let mut pinned = Self { module_name, imports, fingerprint, files, build, order,
-            slots: vec![], slot_names: HashSet::default(), view: RegistryView::default(), runs: vec![] };
-        let (slots, view, runs) = {
+            slots: vec![], slot_ids: Arc::new(Slots::of(&[])), slot_names: HashSet::default(), view: Arc::new(RegistryView::default()), runs: vec![] };
+        let (slots, slot_ids, view, runs) = {
             let project = pinned.project()?;
             let (slots, deps) = import_plan(&pinned.order, &project, &pinned.build.modules)?;
-            let (_, view) = registry_cache::registered(&pinned.order, &pinned.build.modules, &slots)?;
+            let slot_ids = Arc::new(Slots::of(&slots));
+            let (_, view) = registry_cache::registered(&pinned.order, &pinned.build.modules, &slot_ids)?;
             let runs = deps.iter().flat_map(|d| &d.unit.runs).map(|(name, tactics)| ((*name).to_owned(), tactics.clone())).collect();
-            (slots, view, runs)
+            (slots, slot_ids, view, runs)
         };
-        pinned.slot_names = slots.iter().filter(|s| !s.name.starts_with('#') && !is_lifted(&s.name)).map(|s| s.text().to_owned()).collect();
-        (pinned.slots, pinned.view, pinned.runs) = (slots, view, runs);
+        pinned.slot_names = slots.iter().filter(|s| !s.is_helper() && !s.is_lifted()).map(|s| s.text().to_owned()).collect();
+        (pinned.slots, pinned.slot_ids, pinned.view, pinned.runs) = (slots, slot_ids, view, runs);
         Ok(pinned)
     }
 
@@ -559,7 +562,7 @@ impl PinnedUpstream {
     {
         let project = self.project()?;
         let (slots, deps) = import_plan(&self.order, &project, &self.build.modules)?;
-        let index = lazy::Index::new(&deps, &slots, scope, &self.view)?;
+        let index = lazy::Index::new(&deps, &slots, Arc::clone(&self.slot_ids), scope, &self.view)?;
         Ok(index.within_text(&self.module_name, text, ast, rows.iter().map(String::as_str), &[], fork, run)?.value)
     }
 }
@@ -891,7 +894,8 @@ pub(super) fn every_error(name: &str, project: &impl Sources, done: &impl Finish
     let imports = project.imports(name);
     let order = import_order(imports, done);
     let (slots, deps) = import_plan(&order, project, done)?;
-    let (_, view) = registry_cache::registered(&order, done, &slots)?;
+    let slot_ids = Arc::new(Slots::of(&slots));
+    let (_, view) = registry_cache::registered(&order, done, &slot_ids)?;
     let own = all_names(&ast, &roots);
     let mut hidden = vec![];
     let (scope, _) = visibility_of(imports, &filters, &spans, &own.iter().map(String::as_str).collect(), done, &slots, &mut hidden);
@@ -902,7 +906,7 @@ pub(super) fn every_error(name: &str, project: &impl Sources, done: &impl Finish
     let runs = deps.iter().flat_map(|d| &d.unit.runs).map(|(name, tactics)| (*name, tactics));
     let start = Arc::new(Start::of(text, &ast, runs, &view, scope, &skip_spans));
     let infos: Vec<_> = roots.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
-    let index = lazy::Index::new(&deps, &slots, start.scope.as_ref(), &view)?;
+    let index = lazy::Index::new(&deps, &slots, slot_ids, start.scope.as_ref(), &view)?;
     let (outcome, follows) = index.within_text(name, text, &ast, own.iter().map(String::as_str), &skip_spans, None, |_, m, load| {
         let mut walk = Walk::new(text, &ast, &roots, &infos, m, load, Stop::default());
         let outcome = walk.check(&start, None, None, &mut |_| {}, &|_| {})?;

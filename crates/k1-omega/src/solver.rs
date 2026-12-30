@@ -97,7 +97,7 @@ impl Work<'_> {
             return Ok(lin.clone());
         }
         self.f.tick()?;
-        if depth > 64 {
+        if depth > 512 {
             return Err(Fuel);
         }
         let mut out = Linear::default();

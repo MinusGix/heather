@@ -17,11 +17,7 @@
 //! the search, so its proof is about numbers alone.
 use super::*;
 use heather_k1_nat::{NatPrelude, nat_sub};
-use super::super::omega::NAMES;
-
-// Keep sibling helpers referenced without touching `tactics.rs` or `omega.rs`.
-const _: fn(&[E], &[&E]) -> Vec<E> = needed_scope;
-const _: fn(&k::Draft, &E) -> k::Result<Option<E>> = super::super::omega::known_field;
+use super::super::omega::{NAMES, known_field, unfolded};
 
 /// A larger literal is an unknown number too. The search multiplies literals
 /// out, and only the order of large ones matters.
@@ -29,10 +25,14 @@ const LARGE: u64 = 100_000;
 /// How many cases to look at before giving up.
 const CASES: usize = 512;
 /// Steps for reducing a term to arithmetic. Most terms that take more aren't.
-const SHORT: u64 = 50_000;
+pub(crate) const SHORT: u64 = 50_000;
 const ROUNDS: usize = 256;
 /// How many steps to follow `register omega` assumption rules and connectives.
 const READ_DEPTH: usize = 64;
+/// Largest `NatLit(k)` that tactic WHNF may peel one-by-one for unrecognized `ElimNat` steps.
+const UNARY_NAT_LIT_CAP: u64 = 32;
+/// Maximum total unary `ElimNat` steps in a single tactic WHNF call before stopping.
+const UNARY_NAT_BUDGET: u32 = 64;
 /// Unknown `i` is `Const(FIRST - i)` while the problem is read.
 const FIRST: u32 = u32::MAX;
 /// Stands for the proof of a case while the case is read.
@@ -41,6 +41,91 @@ const CASE: u32 = FIRST - (1 << 21);
 /// Literal `i` whose value a theorem gives is `Const(VALUE - i)` until the
 /// proof is done.
 const VALUE: u32 = FIRST - (1 << 22);
+
+thread_local! {
+    /// Count of tactic `ElimNat` unary-guard stops in the current declaration, and largest literal seen.
+    static TACTIC_UNARY_TRIPS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+pub(crate) fn take_tactic_unary_trips() -> (u64, u64) {
+    TACTIC_UNARY_TRIPS.with(|c| c.replace((0, 0)))
+}
+
+fn note_tactic_unary_trip(lit: u64) {
+    TACTIC_UNARY_TRIPS.with(|c| {
+        let (n, max) = c.get();
+        c.set((n.saturating_add(1), max.max(lit)));
+    });
+}
+
+fn unary_warn_config() -> (u64, bool) {
+    static CONFIG: std::sync::OnceLock<(u64, bool)> = std::sync::OnceLock::new();
+    *CONFIG.get_or_init(|| match std::env::var("HEATHER_WARN_UNARY") {
+        Ok(s) => match s.parse::<u64>() {
+            Ok(v) => (v, true),
+            Err(_) => (10_000, false),
+        },
+        Err(_) => (10_000, false),
+    })
+}
+
+fn unary_deny() -> bool {
+    static DENY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *DENY.get_or_init(|| {
+        std::env::var("HEATHER_DENY_UNARY")
+            .ok()
+            .is_some_and(|s| matches!(s.as_str(), "1" | "true" | "yes"))
+    })
+}
+
+/// Emit a visible diagnostic (and optional error under `HEATHER_DENY_UNARY=1`) when a
+/// declaration performs heavy unary `ElimNat` reduction in the kernel or trips the tactic guard.
+pub(crate) fn check_unary_nat_budget(
+    decl: &str,
+    kernel_steps: u64,
+    kernel_max_lit: u64,
+    tactic_trips: (u64, u64),
+    module_warn: bool,
+) -> Result<()> {
+    let (thresh, explicit) = unary_warn_config();
+    let deny = unary_deny();
+    if kernel_steps >= 10_000 || tactic_trips.0 > 0 {
+        let _phase = trace::phase_of("unary nat", decl);
+    }
+    if !(module_warn || explicit || deny) {
+        return Ok(());
+    }
+    check_unary_nat_budget_with(decl, kernel_steps, kernel_max_lit, tactic_trips, thresh, deny)
+}
+
+fn check_unary_nat_budget_with(
+    decl: &str,
+    kernel_steps: u64,
+    kernel_max_lit: u64,
+    tactic_trips: (u64, u64),
+    thresh: u64,
+    deny: bool,
+) -> Result<()> {
+    let kernel_hot = thresh > 0 && kernel_steps >= thresh;
+    let tactic_hot = tactic_trips.0 > 0 && ((thresh > 0 && thresh <= 100) || deny);
+    if kernel_hot || tactic_hot {
+        let msg = if kernel_hot {
+            format!(
+                "unary Nat reduction in `{decl}`: {kernel_steps} kernel ElimNat steps (max literal {kernel_max_lit}); consider fast arithmetic or avoiding unary recursion on large Nat literals"
+            )
+        } else {
+            format!(
+                "tactic unary Nat guard tripped in `{decl}`: {} time(s) (max literal {})",
+                tactic_trips.0, tactic_trips.1
+            )
+        };
+        eprintln!("warning: {msg}");
+        if deny {
+            return Err(err(msg));
+        }
+    }
+    Ok(())
+}
 
 /// What makes a theorem apply.
 #[derive(Clone, Copy, PartialEq)]
@@ -79,7 +164,7 @@ enum BitShape {
 }
 
 /// Visit immediate child subterms of `e` with their binder-depth increment (`1` only for `Pi`/`Lam`/`Sigma` bodies).
-fn for_children(e: &E, mut f: impl FnMut(&E, u32)) {
+pub(crate) fn for_children(e: &E, mut f: impl FnMut(&E, u32)) {
     match &**e {
         Pi(a, b) | Lam(a, b) | Sigma(a, b) => { f(a, 0); f(b, 1); }
         App(a, b) | Refl(a, b) | SRefl(a, b) | MkSquash(a, b) | ElimEmpty(a, b) | ElimSEmpty(a, b) => { f(a, 0); f(b, 0); }
@@ -91,7 +176,7 @@ fn for_children(e: &E, mut f: impl FnMut(&E, u32)) {
 }
 
 /// Pointer-memoized universe level instantiation preserving `Arc` DAG sharing.
-fn levels_dag(fuel: &mut k::Fuel, e: &E, args: &[L]) -> k::Result<E> {
+pub(crate) fn levels_dag(fuel: &mut k::Fuel, e: &E, args: &[L]) -> k::Result<E> {
     if args.is_empty() || !e.has_univ_params() { return Ok(e.clone()) }
     fn go(fuel: &mut k::Fuel, e: &E, args: &[L], memo: &mut heather_k1::hash::HashMap<*const k::Node, E>) -> k::Result<E> {
         if !e.has_univ_params() { return Ok(e.clone()) }
@@ -125,7 +210,7 @@ fn levels_dag(fuel: &mut k::Fuel, e: &E, args: &[L]) -> k::Result<E> {
 }
 
 /// Pointer-memoized shift/substitution preserving `Arc` DAG sharing.
-fn replace_dag(fuel: &mut k::Fuel, e: &E, args: &[E], shift_up: usize, cut: usize) -> k::Result<E> {
+pub(crate) fn replace_dag(fuel: &mut k::Fuel, e: &E, args: &[E], shift_up: usize, cut: usize) -> k::Result<E> {
     if args.is_empty() && shift_up == 0 { return Ok(e.clone()) }
     if e.loose_bvars() <= cut as u64 { return Ok(e.clone()) }
     fn go(
@@ -181,12 +266,12 @@ fn replace_dag(fuel: &mut k::Fuel, e: &E, args: &[E], shift_up: usize, cut: usiz
     go(fuel, e, args, shift_up, cut, &mut Default::default(), &mut Default::default())
 }
 
-fn shift_dag(fuel: &mut k::Fuel, e: &E, n: usize, cut: usize) -> k::Result<E> {
+pub(crate) fn shift_dag(fuel: &mut k::Fuel, e: &E, n: usize, cut: usize) -> k::Result<E> {
     if n == 0 { return Ok(e.clone()) }
     replace_dag(fuel, e, &[], n, cut)
 }
 
-fn sub_dag(fuel: &mut k::Fuel, e: &E, a: &E) -> k::Result<E> {
+pub(crate) fn sub_dag(fuel: &mut k::Fuel, e: &E, a: &E) -> k::Result<E> {
     replace_dag(fuel, e, std::slice::from_ref(a), 0, 0)
 }
 
@@ -200,29 +285,6 @@ fn mentions_dag(t: &E, depth: u32) -> bool {
         found
     }
     go(t, depth, &mut Default::default())
-}
-
-/// Pointer-memoized `needed_scope` avoiding deep structural hashing/equality on DAG-shared terms.
-fn needed_scope_dag(domains: &[E], terms: &[&E]) -> Vec<E> {
-    fn mark(t: &E, i: usize, len: usize, keep: &mut [bool], seen: &mut heather_k1::hash::HashSet<(*const k::Node, usize)>) {
-        if t.loose_bvars() <= i as u64 { return }
-        if let Var(x) = **t {
-            if let Some(level) = (len + i).checked_sub(x as usize + 1) { keep[level] = true }
-            return
-        }
-        if !seen.insert((std::ptr::from_ref(&**t), i)) { return }
-        for_children(t, |x, d| mark(x, i + d as usize, len, keep, seen));
-    }
-    let mut keep = vec![false; domains.len()];
-    let mut seen = heather_k1::hash::HashSet::default();
-    for t in terms { mark(t, 0, domains.len(), &mut keep, &mut seen) }
-    for level in (0..domains.len()).rev() {
-        if keep[level] {
-            seen.clear();
-            mark(&domains[level], 0, level, &mut keep, &mut seen);
-        }
-    }
-    domains.iter().zip(keep).map(|(t, keep)| if keep { t.clone() } else { Nat.expr() }).collect()
 }
 
 /// A term with nothing in the place of each proof in bars (DAG-memoized).
@@ -248,7 +310,7 @@ fn expr_hash(e: &E) -> u64 {
 }
 
 /// Pointer-pair memoized structural equality so shared `let` DAGs compare in O(|DAG|) instead of O(2^depth).
-fn expr_eq_dag(a: &E, b: &E) -> bool {
+pub(crate) fn expr_eq_dag(a: &E, b: &E) -> bool {
     fn go(a: &E, b: &E, seen: &mut heather_k1::hash::HashSet<(*const k::Node, *const k::Node)>) -> bool {
         let (pa, pb) = (std::ptr::from_ref(&**a), std::ptr::from_ref(&**b));
         if pa == pb { return true }
@@ -307,74 +369,40 @@ fn strip_proofs_dag(t: &E) -> E {
     go(t, &mut Default::default())
 }
 
-/// DAG-memoized local equivalent of `omega::applied`, batching consecutive lambdas.
-fn applied_dag(fuel: &mut k::Fuel, f: E, args: &[E]) -> k::Result<E> {
-    let mut inner = &f;
-    let mut count = 0;
-    while count < args.len() && let Lam(_, b) = &**inner {
-        inner = b;
-        count += 1;
-    }
-    let out = if count == 0 { f } else { replace_dag(fuel, inner, &args[..count], 0, 0)? };
-    Ok(if count < args.len() { out.apps(args[count..].iter().cloned()) } else { out })
-}
-
-/// DAG-memoized local equivalent of `omega::unfolded`.
-fn unfolded_dag(env: &k::Draft, t: &E) -> k::Result<Option<E>> {
-    let (head, args) = t.spine();
-    let Const(id, ls) = &**head else { return Ok(None) };
-    let mut fuel = k::Fuel::new(GAS);
-    match &env.decl(*id)?.kind {
-        k::Kind::Def(body) => {
-            let mut inner = body;
-            let mut count = 0;
-            while count < args.len() && let Lam(_, b) = &**inner {
-                inner = b;
-                count += 1;
+/// Classify a closed constant as `Nat` predecessor (`1`), truncated subtraction (`2`), or neither (`0`),
+/// caching the result in `pred_kind` and checking with DAG-safe `def_eq_dag`.
+pub(crate) fn classify_pred(
+    pred_kind: &mut heather_k1::hash::HashMap<u32, u8>,
+    env: &dyn heather_k1_tactics::KernelEnv,
+    f: &E,
+) -> u8 {
+    let Const(id, ls) = &**f else { return 0 };
+    if !ls.is_empty() { return 0 }
+    if let Some(&k) = pred_kind.get(id) { return k }
+    let kind = match env.decl(*id) {
+        Ok(entry) => match &entry.kind {
+            k::Kind::Def(body) if matches!(&**body, Lam(_, b) if matches!(**b, ElimNat(..))) => {
+                let sub = nat_sub(Var(0).expr(), NatLit(1).expr());
+                let mut fuel = k::Fuel::new(10_000);
+                let mut s = false;
+                u8::from(def_eq_dag(env, f, &Lam(Nat.expr(), sub).expr(), &mut fuel, &mut s).unwrap_or(false))
             }
-            let inst = levels_dag(&mut fuel, inner, ls)?;
-            let out = if count == 0 { inst } else { replace_dag(&mut fuel, &inst, &args[..count], 0, 0)? };
-            Ok(Some(if count < args.len() { out.apps(args[count..].iter().cloned()) } else { out }))
-        }
-        &k::Kind::Rec { first, params, prefix, indices: 0 } if let Some(value) = args.get(prefix) => {
-            let (ctor, values) = value.spine();
-            let Const(ctor, _) = **ctor else { return Ok(None) };
-            let k::Kind::Ctor { rec, minor, fields } = &env.decl(ctor)?.kind else { return Ok(None) };
-            if rec != id { return Ok(None) }
-            let mut with: Vec<E> = values[params..].to_vec();
-            for (j, field) in fields.iter().enumerate() {
-                let k::FieldDecl::Rec { member, tele, indices } = field else { continue };
-                if !tele.is_empty() || !indices.is_empty() { return Ok(None) }
-                with.push(Const(first + u32::from(*member), ls.clone()).expr()
-                    .apps(args[..prefix].iter().cloned()).app(values[params + j].clone()));
+            k::Kind::Def(body) if matches!(&**body, Lam(_, b) if matches!(&**b, Lam(_, b) if matches!(&**b, App(f, _) if matches!(**f, ElimNat(..))))) => {
+                let sub = nat_sub(Var(1).expr(), Var(0).expr());
+                let mut fuel = k::Fuel::new(10_000);
+                let mut s = false;
+                if def_eq_dag(env, f, &Lam(Nat.expr(), Lam(Nat.expr(), sub).expr()).expr(), &mut fuel, &mut s).unwrap_or(false) { 2 } else { 0 }
             }
-            with.extend_from_slice(&args[prefix + 1..]);
-            Ok(Some(applied_dag(&mut fuel, args[*minor].clone(), &with)?))
-        }
-        _ => Ok(None),
-    }
-}
-
-/// DAG-memoized local equivalent of `omega::known_field`.
-fn known_field_dag(env: &k::Draft, t: &E) -> k::Result<Option<E>> {
-    let (head, args) = t.spine();
-    let Const(id, _) = &**head else { return Ok(None) };
-    let k::Kind::StructProj { ctor, params, field } = env.decl(*id)?.kind else { return Ok(None) };
-    let Some(mut value) = args.get(params).cloned() else { return Ok(None) };
-    for _ in 0..=NAMES {
-        let (made, parts) = value.spine();
-        let Const(made, _) = **made else { return Ok(None) };
-        if made == ctor {
-            let Some(x) = parts.get(params + field) else { return Ok(None) };
-            return Ok(Some(applied_dag(&mut k::Fuel::new(GAS), x.clone(), &args[params + 1..])?))
-        }
-        value = match unfolded_dag(env, &value)? { Some(x) => x, None => return Ok(None) };
-    }
-    Ok(None)
+            _ => 0,
+        },
+        Err(_) => 0,
+    };
+    pred_kind.insert(*id, kind);
+    kind
 }
 
 /// Whether `t` can reduce at weak-head position in `env`.
-fn can_whnf(env: &k::Draft, t: &E) -> bool {
+fn can_whnf(env: &dyn heather_k1_tactics::KernelEnv, t: &E) -> bool {
     let (head, args) = t.spine();
     match &**head {
         Lam(..) => !args.is_empty(),
@@ -414,23 +442,162 @@ fn recursive_dag(
     Ok(res)
 }
 
-/// Unchecked DAG-preserving weak-head reducer for already-typed tactic terms.
-/// Avoids re-typechecking `domains` and `MkSquash` proofs on every reduction step.
-/// When `delta` is false, `Kind::Def` constants are left folded.
-fn whnf_dag(env: &k::Draft, e: &E, fuel: &mut k::Fuel, stop_ops: Option<&[u32; 4]>) -> k::Result<E> {
-    whnf_dag_mode(env, e, fuel, stop_ops, true)
+/// Pure beta + pair-projection weak-head reduction (zero delta unfolding, zero `ElimNat`).
+/// Exposes rule heads wrapped in immediate lambdas such as `cong_fn(λ w => w.to_nat(), eq)`.
+pub(crate) fn beta_only_dag(e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
+    let mut head = e.clone();
+    let mut args: Vec<E> = Vec::new();
+    let mut changed = false;
+    loop {
+        fuel.tick()?;
+        match &*head {
+            App(f, x) => {
+                args.push(x.clone());
+                head = f.clone();
+            }
+            Lam(_, _) if !args.is_empty() => {
+                let mut inner = &head;
+                let mut batch = Vec::new();
+                while let Lam(_, b) = &**inner && let Some(arg) = args.pop() {
+                    batch.push(arg);
+                    inner = b;
+                }
+                head = replace_dag(fuel, inner, &batch, 0, 0)?;
+                changed = true;
+            }
+            Fst(p) => {
+                let p = beta_only_dag(p, fuel)?;
+                if let Pair(_, a, _) = &*p {
+                    head = a.clone();
+                    changed = true;
+                } else {
+                    head = Fst(p).expr();
+                    break;
+                }
+            }
+            Snd(p) => {
+                let p = beta_only_dag(p, fuel)?;
+                if let Pair(_, _, b) = &*p {
+                    head = b.clone();
+                    changed = true;
+                } else {
+                    head = Snd(p).expr();
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    Ok(if changed { head.apps(args.into_iter().rev()) } else { e.clone() })
 }
 
-fn whnf_core(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
-    whnf_dag_mode(env, e, fuel, None, false)
+/// Unchecked DAG-preserving weak-head reducer for already-typed tactic terms.
+/// Avoids re-typechecking `domains` and `MkSquash` proofs on every reduction step,
+/// and guards against accidental unary `ElimNat` countdowns on large `NatLit`s.
+/// When `delta` is false, `Kind::Def` constants are left folded.
+pub(crate) fn whnf_dag(env: &dyn heather_k1_tactics::KernelEnv, e: &E, fuel: &mut k::Fuel, stop_ops: Option<&[u32; 4]>) -> k::Result<E> {
+    let mut unary_left = UNARY_NAT_BUDGET;
+    whnf_dag_mode(env, e, fuel, stop_ops, true, &mut unary_left)
+}
+
+fn whnf_core(env: &dyn heather_k1_tactics::KernelEnv, e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
+    let mut unary_left = UNARY_NAT_BUDGET;
+    whnf_dag_mode(env, e, fuel, None, false, &mut unary_left)
+}
+
+/// Result of attempting one `ElimNat(m, base, step, n)` reduction step without
+/// entering an unbounded unary countdown on a large `NatLit`.
+enum ElimNatStep {
+    /// Reduced directly in O(1) to a replacement head (no extra arguments).
+    Direct(E),
+    /// Reduced by one step: apply `step` to `(prev, rec)`.
+    OneStep { prev: E, rec: E },
+    /// Left unreduced (neutral `n`, symbolic `k + x`, or hit the unary cap).
+    Stuck,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn classify_elim_nat(
+    env: &dyn heather_k1_tactics::KernelEnv,
+    m: &E,
+    base: &E,
+    step: &E,
+    n: &E,
+    fuel: &mut k::Fuel,
+    delta: bool,
+    unary_left: &mut u32,
+) -> k::Result<ElimNatStep> {
+    match &**n {
+        Zero | NatLit(0) => Ok(ElimNatStep::Direct(base.clone())),
+        Succ(prev) => {
+            if let Lam(_, b) = &**step && let Lam(_, body) = &**b {
+                if matches!(**body, Var(1)) {
+                    return Ok(ElimNatStep::Direct(prev.clone()));
+                }
+                if body.loose_bvars() == 0 {
+                    return Ok(ElimNatStep::Direct(body.clone()));
+                }
+            }
+            if *unary_left == 0 {
+                note_tactic_unary_trip(1);
+                return Ok(ElimNatStep::Stuck);
+            }
+            *unary_left -= 1;
+            let rec = ElimNat(m.clone(), base.clone(), step.clone(), prev.clone()).expr();
+            Ok(ElimNatStep::OneStep { prev: prev.clone(), rec })
+        }
+        NatLit(k) => {
+            let k = *k;
+            if let Lam(_, b) = &**step && let Lam(_, body) = &**b {
+                // O(1) addition: `λ _ ih => Succ(ih)`.
+                if matches!(&**body, Succ(x) if matches!(**x, Var(0))) {
+                    let b_val = whnf_dag_mode(env, base, fuel, None, delta, unary_left)?;
+                    return Ok(match &*b_val {
+                        Zero => ElimNatStep::Direct(NatLit(k).expr()),
+                        NatLit(b_lit) if let Some(sum) = k.checked_add(*b_lit) => {
+                            ElimNatStep::Direct(NatLit(sum).expr())
+                        }
+                        // Symbolic base `k + x`: leave `ElimNat` intact so `Problem::linear`
+                        // reads it in O(1) instead of peeling `k` successors one by one.
+                        _ => ElimNatStep::Stuck,
+                    });
+                }
+                // O(1) predecessor: `λ p _ => p`.
+                if matches!(**body, Var(1)) {
+                    return Ok(ElimNatStep::Direct(NatLit(k - 1).expr()));
+                }
+                // O(1) constant non-zero arm (e.g. `is_zero`).
+                if body.loose_bvars() == 0 {
+                    return Ok(ElimNatStep::Direct(body.clone()));
+                }
+            }
+            if k > UNARY_NAT_LIT_CAP || *unary_left == 0 {
+                note_tactic_unary_trip(k);
+                return Ok(ElimNatStep::Stuck);
+            }
+            *unary_left -= 1;
+            let prev = NatLit(k - 1).expr();
+            let rec = ElimNat(m.clone(), base.clone(), step.clone(), prev.clone()).expr();
+            Ok(ElimNatStep::OneStep { prev, rec })
+        }
+        NatBig(_) => {
+            if let Lam(_, b) = &**step && let Lam(_, body) = &**b && body.loose_bvars() == 0 {
+                return Ok(ElimNatStep::Direct(body.clone()));
+            }
+            note_tactic_unary_trip(u64::MAX);
+            Ok(ElimNatStep::Stuck)
+        }
+        _ => Ok(ElimNatStep::Stuck),
+    }
 }
 
 fn whnf_dag_mode(
-    env: &k::Draft,
+    env: &dyn heather_k1_tactics::KernelEnv,
     e: &E,
     fuel: &mut k::Fuel,
     stop_ops: Option<&[u32; 4]>,
     delta: bool,
+    unary_left: &mut u32,
 ) -> k::Result<E> {
     fuel.enter()?;
     let res = (|| -> k::Result<E> {
@@ -469,7 +636,7 @@ fn whnf_dag_mode(
                         }
                         &k::Kind::StructProj { ctor, params, field } if args.len() > params => {
                             let major_idx = args.len() - 1 - params;
-                            let major = whnf_dag_mode(env, &args[major_idx], fuel, None, delta)?;
+                            let major = whnf_dag_mode(env, &args[major_idx], fuel, None, delta, unary_left)?;
                             let (mhead, margs) = major.spine();
                             if matches!(**mhead, Const(c, _) if c == ctor) && margs.len() > params + field {
                                 args.truncate(major_idx);
@@ -481,7 +648,7 @@ fn whnf_dag_mode(
                         }
                         &k::Kind::Proj { target, corec, field, ref shape, .. } if args.len() > target => {
                             let major_idx = args.len() - 1 - target;
-                            let major = whnf_dag_mode(env, &args[major_idx], fuel, None, delta)?;
+                            let major = whnf_dag_mode(env, &args[major_idx], fuel, None, delta, unary_left)?;
                             let (mhead, margs) = major.spine();
                             if let Const(cid, ref mls) = **mhead
                                 && cid == corec
@@ -515,7 +682,7 @@ fn whnf_dag_mode(
                         &k::Kind::Rec { first, params, prefix, indices } if args.len() > prefix + indices => {
                             let pos = prefix + indices;
                             let major_idx = args.len() - 1 - pos;
-                            let major = whnf_dag_mode(env, &args[major_idx], fuel, None, delta)?;
+                            let major = whnf_dag_mode(env, &args[major_idx], fuel, None, delta, unary_left)?;
                             let (mhead, margs) = major.spine();
                             let Const(ctor, ref mls) = **mhead else {
                                 args[major_idx] = major;
@@ -553,35 +720,30 @@ fn whnf_dag_mode(
                     }
                 }
                 Fst(p) => {
-                    let p = whnf_dag_mode(env, p, fuel, None, delta)?;
+                    let p = whnf_dag_mode(env, p, fuel, None, delta, unary_left)?;
                     if let Pair(_, a, _) = &*p { head = a.clone(); } else { head = Fst(p).expr(); break }
                 }
                 Snd(p) => {
-                    let p = whnf_dag_mode(env, p, fuel, None, delta)?;
+                    let p = whnf_dag_mode(env, p, fuel, None, delta, unary_left)?;
                     if let Pair(_, _, b) = &*p { head = b.clone(); } else { head = Snd(p).expr(); break }
                 }
                 ElimNat(m, base, step, n) => {
-                    let n = whnf_dag_mode(env, n, fuel, None, delta)?;
-                    match &*n {
-                        Zero | NatLit(0) => head = base.clone(),
-                        Succ(prev) => {
-                            let rec = ElimNat(m.clone(), base.clone(), step.clone(), prev.clone()).expr();
-                            args.push(rec);
-                            args.push(prev.clone());
-                            head = step.clone();
-                        }
-                        NatLit(k) => {
-                            let prev = NatLit(k - 1).expr();
-                            let rec = ElimNat(m.clone(), base.clone(), step.clone(), prev.clone()).expr();
+                    let n = whnf_dag_mode(env, n, fuel, None, delta, unary_left)?;
+                    match classify_elim_nat(env, m, base, step, &n, fuel, delta, unary_left)? {
+                        ElimNatStep::Direct(out) => head = out,
+                        ElimNatStep::OneStep { prev, rec } => {
                             args.push(rec);
                             args.push(prev);
                             head = step.clone();
                         }
-                        _ => { head = ElimNat(m.clone(), base.clone(), step.clone(), n).expr(); break }
+                        ElimNatStep::Stuck => {
+                            head = ElimNat(m.clone(), base.clone(), step.clone(), n).expr();
+                            break;
+                        }
                     }
                 }
                 J(_, base, eq) => {
-                    let eq = whnf_dag_mode(env, eq, fuel, None, delta)?;
+                    let eq = whnf_dag_mode(env, eq, fuel, None, delta, unary_left)?;
                     if matches!(&*eq, Refl(..)) { head = base.clone(); } else { break }
                 }
                 _ => break,
@@ -593,21 +755,21 @@ fn whnf_dag_mode(
     res
 }
 
-fn is_stuck_elim(env: &k::Draft, head: &E, argc: usize) -> bool {
+fn is_stuck_elim(env: &dyn heather_k1_tactics::KernelEnv, head: &E, argc: usize) -> bool {
     match &**head {
-        Const(id, _) => match env.decl(*id).map(|e| &e.kind) {
-            Ok(k::Kind::StructProj { params, .. }) => argc > *params,
-            Ok(k::Kind::Proj { target, .. }) => argc > *target,
-            Ok(k::Kind::Rec { prefix, indices, .. }) => argc > *prefix + *indices,
+        Const(id, _) => env.decl(*id).is_ok_and(|e| match e.kind {
+            k::Kind::StructProj { params, .. } => argc > params,
+            k::Kind::Proj { target, .. } => argc > target,
+            k::Kind::Rec { prefix, indices, .. } => argc > prefix + indices,
             _ => false,
-        },
+        }),
         Fst(_) | Snd(_) | ElimNat(..) | J(..) => true,
         _ => false,
     }
 }
 
 /// Unfold one `Kind::Def` head (peeling applied lambdas) and beta/iota-reduce without further delta.
-fn unfold_def_head(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
+fn unfold_def_head(env: &dyn heather_k1_tactics::KernelEnv, e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
     let mut head = e.clone();
     let mut args = Vec::new();
     while let App(f, x) = &*head {
@@ -615,7 +777,8 @@ fn unfold_def_head(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
         head = f.clone();
     }
     let Const(id, ls) = &*head else { return Ok(e.clone()) };
-    let k::Kind::Def(body) = &env.decl(*id)?.kind else { return Ok(e.clone()) };
+    let entry = env.decl(*id)?;
+    let k::Kind::Def(body) = &entry.kind else { return Ok(e.clone()) };
     let mut inner = body;
     let mut batch = Vec::new();
     while let Lam(_, b) = &**inner && let Some(arg) = args.pop() {
@@ -629,7 +792,7 @@ fn unfold_def_head(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
 }
 
 /// Try firing one stuck eliminator by reducing its scrutinee with delta, stopping before unfolding the result.
-fn step_elim(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<Option<E>> {
+fn step_elim(env: &dyn heather_k1_tactics::KernelEnv, e: &E, fuel: &mut k::Fuel) -> k::Result<Option<E>> {
     let mut head = e.clone();
     let mut args = Vec::new();
     while let App(f, x) = &*head {
@@ -716,22 +879,15 @@ fn step_elim(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<Option<E>> 
         }
         ElimNat(m, base, step, n) => {
             let n = whnf_dag(env, n, fuel, None)?;
-            match &*n {
-                Zero | NatLit(0) => base.clone(),
-                Succ(prev) => {
-                    let rec = ElimNat(m.clone(), base.clone(), step.clone(), prev.clone()).expr();
-                    args.push(rec);
-                    args.push(prev.clone());
-                    step.clone()
-                }
-                NatLit(k) => {
-                    let prev = NatLit(k - 1).expr();
-                    let rec = ElimNat(m.clone(), base.clone(), step.clone(), prev.clone()).expr();
+            let mut unary_left = UNARY_NAT_BUDGET;
+            match classify_elim_nat(env, m, base, step, &n, fuel, true, &mut unary_left)? {
+                ElimNatStep::Direct(out) => out,
+                ElimNatStep::OneStep { prev, rec } => {
                     args.push(rec);
                     args.push(prev);
                     step.clone()
                 }
-                _ => return Ok(None),
+                ElimNatStep::Stuck => return Ok(None),
             }
         }
         J(_, base, eq) => {
@@ -747,15 +903,15 @@ fn step_elim(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<Option<E>> 
 /// Unchecked DAG-memoized conversion check with lazy delta unfolding, skipping `MkSquash` proof payloads.
 /// Sets `saw_squash_mismatch` if a `MkSquash` meets a non-`MkSquash` (e.g. a variable of `Squash` type),
 /// so the caller can fall back to the kernel only on that rare case.
-fn def_eq_dag(
-    env: &k::Draft,
+pub(crate) fn def_eq_dag(
+    env: &dyn heather_k1_tactics::KernelEnv,
     a: &E,
     b: &E,
     fuel: &mut k::Fuel,
     saw_squash_mismatch: &mut bool,
 ) -> k::Result<bool> {
     fn go(
-        env: &k::Draft,
+        env: &dyn heather_k1_tactics::KernelEnv,
         a: &E,
         b: &E,
         fuel: &mut k::Fuel,
@@ -786,11 +942,13 @@ fn def_eq_dag(
                 let (hra, ara) = ra.spine();
                 let (hrb, arb) = rb.spine();
                 // Fast congruence on identical Const heads BEFORE unfolding Defs.
+                // Compare arguments right-to-left so value arguments (which come last in Heather)
+                // reject mismatched calls before descending into leading type/instance dictionaries.
                 if let (Const(id1, l1), Const(id2, l2)) = (&**hra, &**hrb)
                     && id1 == id2 && l1 == l2 && ara.len() == arb.len()
                 {
                     let mut all_same = true;
-                    for (x, y) in ara.iter().zip(&arb) {
+                    for (x, y) in ara.iter().zip(&arb).rev() {
                         if !go(env, x, y, fuel, seen, saw_squash_mismatch)? {
                             all_same = false;
                             break;
@@ -808,7 +966,7 @@ fn def_eq_dag(
                     continue;
                 }
                 let def_id = |h: &E| match &**h {
-                    Const(id, _) if matches!(env.decl(*id).map(|d| &d.kind), Ok(k::Kind::Def(_))) => Some(*id),
+                    Const(id, _) if env.decl(*id).is_ok_and(|d| matches!(d.kind, k::Kind::Def(_))) => Some(*id),
                     _ => None,
                 };
                 match (def_id(hra), def_id(hrb)) {
@@ -852,7 +1010,7 @@ fn def_eq_dag(
             if !ara.is_empty() || !arb.is_empty() {
                 if ara.len() != arb.len() { return Ok(false) }
                 if !go(env, hra, hrb, fuel, seen, saw_squash_mismatch)? { return Ok(false) }
-                for (x, y) in ara.iter().zip(&arb) {
+                for (x, y) in ara.iter().zip(&arb).rev() {
                     if !go(env, x, y, fuel, seen, saw_squash_mismatch)? { return Ok(false) }
                 }
                 return Ok(true)
@@ -920,7 +1078,7 @@ fn free_levels_no_proofs(t: &E, scope_len: usize, out: &mut Vec<usize>) {
 
 /// Transitive variable-cone closure of `seeds` over `domains`, ignoring `MkSquash` proofs.
 /// Returns `(keep_mask, any_deferred)`. Closed domains are always kept.
-fn variable_cone(domains: &[E], seeds: &[&E]) -> (Vec<bool>, bool) {
+pub(crate) fn variable_cone(domains: &[E], seeds: &[&E]) -> (Vec<bool>, bool) {
     let n = domains.len();
     let mut seed_vars = Vec::new();
     for s in seeds { free_levels_no_proofs(s, n, &mut seed_vars); }
@@ -1219,7 +1377,7 @@ type Model = [(usize, i128)];
 
 struct Problem<'a> {
     laws: &'a NatPrelude,
-    env: &'a k::Draft,
+    env: &'a dyn heather_k1_tactics::KernelEnv,
     signature: Signature,
     rules: &'a [Rule],
     domains: &'a [E],
@@ -1328,7 +1486,7 @@ impl Problem<'_> {
                     Err(k::Error::Fuel | k::Error::Depth) if !saw_squash => return false,
                     _ => {}
                 }
-                let scope = needed_scope_dag(self.domains, &[x, t]);
+                let scope = needed_scope(self.domains, &[x, t]);
                 if self.pending_empty {
                     let mut kfuel = k::Fuel::new(100_000);
                     match self.module.db.borrow_mut().agree(self.universes, &scope, x, t, &mut kfuel) {
@@ -1345,35 +1503,10 @@ impl Problem<'_> {
 
     /// Top-level predecessor / truncated subtraction check, caching constant classification.
     fn predecessors_head(&mut self, t: &E) -> k::Result<Option<E>> {
-        let classify = |pred_kind: &mut heather_k1::hash::HashMap<u32, u8>, env: &k::Draft, f: &E| -> u8 {
-            let Const(id, ls) = &**f else { return 0 };
-            if !ls.is_empty() { return 0 }
-            if let Some(&k) = pred_kind.get(id) { return k }
-            let kind = match env.decl(*id) {
-                Ok(entry) => match &entry.kind {
-                    k::Kind::Def(body) if matches!(&**body, Lam(_, b) if matches!(**b, ElimNat(..))) => {
-                        let sub = nat_sub(Var(0).expr(), NatLit(1).expr());
-                        let mut fuel = k::Fuel::new(10_000);
-                        let mut s = false;
-                        u8::from(def_eq_dag(env, f, &Lam(Nat.expr(), sub).expr(), &mut fuel, &mut s).unwrap_or(false))
-                    }
-                    k::Kind::Def(body) if matches!(&**body, Lam(_, b) if matches!(&**b, Lam(_, b) if matches!(&**b, App(f, _) if matches!(**f, ElimNat(..))))) => {
-                        let sub = nat_sub(Var(1).expr(), Var(0).expr());
-                        let mut fuel = k::Fuel::new(10_000);
-                        let mut s = false;
-                        if def_eq_dag(env, f, &Lam(Nat.expr(), Lam(Nat.expr(), sub).expr()).expr(), &mut fuel, &mut s).unwrap_or(false) { 2 } else { 0 }
-                    }
-                    _ => 0,
-                },
-                Err(_) => 0,
-            };
-            pred_kind.insert(*id, kind);
-            kind
-        };
         Ok(match &**t {
-            App(f, y) if let App(f, x) = &**f && classify(&mut self.pred_kind, self.env, f) == 2 =>
+            App(f, y) if let App(f, x) = &**f && classify_pred(&mut self.pred_kind, self.env, f) == 2 =>
                 Some(nat_sub(x.clone(), y.clone())),
-            App(f, x) if classify(&mut self.pred_kind, self.env, f) == 1 =>
+            App(f, x) if classify_pred(&mut self.pred_kind, self.env, f) == 1 =>
                 Some(nat_sub(x.clone(), NatLit(1).expr())),
             // `x - 1`, as the elaborator writes it.
             ElimNat(_, base, step, x) if matches!(**base, Zero | NatLit(0))
@@ -1397,19 +1530,14 @@ impl Problem<'_> {
     /// The value of a closed number, from the kernel that computes with
     /// literals of any size.
     fn value(&self, t: &E) -> Option<E> {
-        let (mut t, mut over, mut fuel) = (t.clone(), 0u64, k::Fuel::new(GAS));
-        // It can come one successor at a time, as the length of a list does.
-        loop {
-            let value = self.module.db.borrow_mut().evaluate(self.universes, &[], &t, &mut fuel);
-            self.module.count_opened("facts");
-            let value = value.ok()?;
-            match &*value {
-                Succ(x) => (t, over) = (x.clone(), over + 1),
-                Zero => return Some(NatLit(over).expr()),
-                NatLit(n) => return n.checked_add(over).map(|n| NatLit(n).expr()),
-                NatBig(_) if over == 0 => return Some(value),
-                _ => return None,
-            }
+        let mut fuel = k::Fuel::new(GAS);
+        let value = self.module.db.borrow_mut().evaluate_nat(self.universes, &[], t, &mut fuel);
+        self.module.count_opened("facts");
+        let value = value.ok()?;
+        match &*value {
+            Zero => Some(NatLit(0).expr()),
+            NatLit(_) | NatBig(_) => Some(value),
+            _ => None,
         }
     }
 
@@ -1517,7 +1645,7 @@ impl Problem<'_> {
             }
             if let Some((a, b)) = of(&t, div) { return Ok(a.zip(b).is_none_or(|(a, b)| x == a.checked_div(b).unwrap_or(0))) }
             if let Some((a, b)) = of(&t, rem) { return Ok(a.zip(b).is_none_or(|(a, b)| x == a.checked_rem(b).unwrap_or(a))) }
-            match unfolded_dag(self.env, &t)? { Some(next) => t = next, None => break }
+            match unfolded(self.env, &t)? { Some(next) => t = next, None => break }
         }
         Ok(true)
     }
@@ -1548,13 +1676,20 @@ impl Problem<'_> {
         let mut t = t.clone();
         for _ in 0..NAMES {
             if self.signature.pair(&t, Some(self.signature.mul)).is_some() || self.linear(&t, d)?.is_some() || self.applied(Use::Term, &t, None)?.is_some() { return Ok(true) }
-            match unfolded_dag(self.env, &t)? { Some(next) => t = next, None => return Ok(false) }
+            match unfolded(self.env, &t)? { Some(next) => t = next, None => return Ok(false) }
         }
         Ok(false)
     }
 
     fn number(&mut self, t: &E, d: usize) -> Result<E> {
         if d > 200 { return Err(Error::kernel(k::Error::Fuel, "omega: exhausted fuel or structural limit")) }
+        let reduced_beta = if matches!(&**t, App(..) | Fst(_) | Snd(_)) {
+            let mut bfuel = k::Fuel::new(SHORT);
+            beta_only_dag(t, &mut bfuel)?
+        } else {
+            t.clone()
+        };
+        let t = &reduced_beta;
         if t.loose_bvars() == 0 && !matches!(**t, Zero | NatLit(_) | NatBig(_)) && let Some(value) = self.value(t) {
             // A large one keeps its spelling. Few proofs need its value.
             let large = match &*value {
@@ -1567,7 +1702,7 @@ impl Problem<'_> {
         }
         if let Some(t) = self.linear(t, d)? { return Ok(t) }
         // Before a theorem about every instance finds this one.
-        if let Some(t) = known_field_dag(self.env, t)? { return self.number(&t, d + 1) }
+        if let Some(t) = known_field(self.env, t)? { return self.number(&t, d + 1) }
         if let Some(&i) = self.by_stripped.get(&DagExpr(strip_proofs_dag(t))) {
             return Ok(Const(FIRST - i as u32, vec![]).expr())
         }
@@ -1578,7 +1713,7 @@ impl Problem<'_> {
         if self.signature.pair(t, Some(self.signature.mul)).is_some() { return Ok(self.unknown(t.clone(), None, None)) }
         // A name for something known, such as a measure. Reducing it all the
         // way would unfold what is known as well.
-        if let Some(t) = unfolded_dag(self.env, t)? && self.about(&t, d)? { return self.number(&t, d + 1) }
+        if let Some(t) = unfolded(self.env, t)? && self.about(&t, d)? { return self.number(&t, d + 1) }
         let ops = self.laws.ops();
         let reduced = if can_whnf(self.env, t) {
             let mut fuel = k::Fuel::new(SHORT);
@@ -1605,7 +1740,7 @@ impl Problem<'_> {
         let NatLit(count) = **count else { return Ok(None) };
         let times = |k| Const(self.signature.mul, vec![]).expr().apps([NatLit(k).expr(), n.clone()]);
         let Some(whole) = count.checked_add(1) else { return Ok(None) };
-        Ok(unfolded_dag(self.env, &times(count))?.as_ref().is_some_and(|u| expr_eq_dag(u, rest)).then(|| times(whole)))
+        Ok(unfolded(self.env, &times(count))?.as_ref().is_some_and(|u| expr_eq_dag(u, rest)).then(|| times(whole)))
     }
 
     fn linear(&mut self, t: &E, d: usize) -> Result<Option<E>> {
@@ -1648,7 +1783,7 @@ impl Problem<'_> {
     /// The relation of numbers that a proposition states.
     fn relation(&mut self, t: &E, el: &Elab<'_, '_>) -> Result<Option<E>> {
         let mut t = el.beta_dag(t, true, self.domains)?;
-        if let Some(open) = known_field_dag(self.env, &t)? { t = el.beta_dag(&open, true, self.domains)?; }
+        if let Some(open) = known_field(self.env, &t)? { t = el.beta_dag(&open, true, self.domains)?; }
         Ok(match &*t {
             Empty(_) => Some(t),
             Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&el.beta_dag(e, true, &[])?) =>
@@ -1990,7 +2125,7 @@ impl Problem<'_> {
                     return Ok(L::zero())
                 };
                 if let Sort(l) = &**dom { return Ok(l.clone()) }
-                let scope = needed_scope_dag(domains, &[t]);
+                let scope = needed_scope(domains, &[t]);
                 let closed = bind(&scope, t.clone(), true);
                 let mut ty = self.env.infer(self.universes, &closed, GAS)?;
                 for _ in &scope {
@@ -2030,7 +2165,7 @@ impl Problem<'_> {
                         if let Sort(l) = &*ty { return Ok(l.clone()) }
                     }
                 }
-                let scope = needed_scope_dag(domains, &[t]);
+                let scope = needed_scope(domains, &[t]);
                 let closed = bind(&scope, t.clone(), true);
                 let mut ty = self.env.infer(self.universes, &closed, GAS)?;
                 for _ in &scope {
@@ -2305,9 +2440,15 @@ impl Elab<'_, '_> {
     }
 
     /// DAG-preserving weak-head reduction for `omega` terms without re-typechecking `domains` or `MkSquash` proofs.
-    fn beta_dag(&self, t: &E, arithmetic: bool, _domains: &[E]) -> Result<E> {
+    pub(crate) fn beta_dag(&self, t: &E, arithmetic: bool, domains: &[E]) -> Result<E> {
+        self.beta_dag_budget(t, arithmetic, domains, GAS)
+    }
+
+    /// Like `beta_dag`, with an explicit fuel budget for speculative reduction.
+    pub(crate) fn beta_dag_budget(&self, t: &E, arithmetic: bool, _domains: &[E], budget: u64) -> Result<E> {
+        use heather_k1_tactics::KernelEnv;
         let state = self.state();
-        let mut fuel = k::Fuel::new(GAS);
+        let mut fuel = k::Fuel::new(budget);
         let mut args = vec![];
         let mut head = t.clone();
         loop {
@@ -2325,7 +2466,8 @@ impl Elab<'_, '_> {
                 }
                 Const(id, ls) if arithmetic => {
                     if state.omega.as_ref().is_some_and(|o| o.ops().contains(id)) { break }
-                    let Kind::Def(body) = &state.env.decl(*id)?.kind else { break };
+                    let entry = self.module.decl(*id)?;
+                    let Kind::Def(body) = &entry.kind else { break };
                     let mut inner = body;
                     let mut batch = Vec::new();
                     while let Lam(_, b) = &**inner && let Some(arg) = args.pop() {
@@ -2343,7 +2485,7 @@ impl Elab<'_, '_> {
         let term = head.apps(args.into_iter().rev());
         if reduce {
             let ops = state.omega.as_ref().map(NatPrelude::ops);
-            whnf_dag(&state.env, &term, &mut fuel, ops.as_ref()).map_err(Into::into)
+            whnf_dag(self.module, &term, &mut fuel, ops.as_ref()).map_err(Into::into)
         } else { Ok(term) }
     }
 
@@ -2741,12 +2883,15 @@ impl Elab<'_, '_> {
         };
         let module = self.module;
         let state = module.tactics.as_ref().unwrap();
-        let laws = state.omega.as_ref().ok_or_else(|| err("omega needs Nat arithmetic"))?;
-        let env = &state.env;
+        let Some(laws) = state.omega.as_ref() else {
+            module.asked.set(true);
+            return Err(err("omega needs Nat arithmetic"));
+        };
+        let env: &dyn heather_k1_tactics::KernelEnv = module;
         let pending_empty = state.pending.is_empty();
         let fields = signature.and.map_or([None; 2], |id| [0, 1].map(|i| {
-            (0..).map_while(|n| env.decl(id + n).ok().map(|d| (id + n, &d.kind)))
-                .find(|(_, kind)| matches!(kind, k::Kind::StructProj { field, .. } if *field == i)).map(|(id, _)| id)
+            (0..).map_while(|n| env.decl(id + n).ok().map(|d| (id + n, d)))
+                .find(|(_, d)| matches!(d.kind, k::Kind::StructProj { field, .. } if field == i)).map(|(id, _)| id)
         }));
         let mut p = Problem {
             laws, env, signature, rules, domains, universes: self.a.levels.tactic_params(),
@@ -2943,3 +3088,55 @@ fn truth(ty: &E) -> Option<E> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unary_nat_budget_tripwire_and_deny_mode() {
+        assert!(check_unary_nat_budget_with("ok_decl", 500, 64, (0, 0), 10_000, true).is_ok());
+        assert!(check_unary_nat_budget_with("warn_only", 20_000, 512, (0, 0), 10_000, false).is_ok());
+        let err_k = check_unary_nat_budget_with("hot_kernel", 20_000, 512, (0, 0), 10_000, true).unwrap_err();
+        assert!(err_k.message.contains("20000 kernel ElimNat steps"));
+        let err_t = check_unary_nat_budget_with("hot_tactic", 0, 0, (3, 64), 10_000, true).unwrap_err();
+        assert!(err_t.message.contains("tactic unary Nat guard tripped"));
+    }
+
+    #[test]
+    fn beta_only_dag_and_whnf_unary_guard() {
+        let env = k::Draft::default();
+        let nat = Nat.expr();
+        // Pure beta exposes `Const(42, [])(NatLit(64))` without unfolding `Const(42)`.
+        let redex = Lam(nat.clone(), Const(42, vec![]).expr().app(var(0))).expr().app(NatLit(64).expr());
+        let mut bfuel = k::Fuel::new(1_000);
+        assert_eq!(beta_only_dag(&redex, &mut bfuel).unwrap(), Const(42, vec![]).expr().app(NatLit(64).expr()));
+
+        let motive = Lam(nat.clone(), nat.clone()).expr();
+        // Fast-path addition: `10_000 + 7` in O(1) without tripping unary guard.
+        let _ = take_tactic_unary_trips();
+        let add_step = Lam(nat.clone(), Lam(nat.clone(), Succ(var(0)).expr()).expr()).expr();
+        let sum = ElimNat(motive.clone(), NatLit(7).expr(), add_step, NatLit(10_000).expr()).expr();
+        let mut fuel = k::Fuel::new(500);
+        assert_eq!(whnf_dag(&env, &sum, &mut fuel, None).unwrap(), NatLit(10_007).expr());
+        assert_eq!(take_tactic_unary_trips(), (0, 0));
+
+        // Fast-path predecessor: `pred(10_000) == 9_999` in O(1) without tripping unary guard.
+        let pred_step = Lam(nat.clone(), Lam(nat.clone(), var(1)).expr()).expr();
+        let pred = ElimNat(motive.clone(), Zero.expr(), pred_step, NatLit(10_000).expr()).expr();
+        let mut fuel = k::Fuel::new(500);
+        assert_eq!(whnf_dag(&env, &pred, &mut fuel, None).unwrap(), NatLit(9_999).expr());
+        assert_eq!(take_tactic_unary_trips(), (0, 0));
+
+        // Unrecognized unary recursion on `NatLit(10_000)` stops immediately and records a trip.
+        let double_step = Lam(nat.clone(), Lam(nat, Succ(Succ(var(0)).expr()).expr()).expr()).expr();
+        let slow = ElimNat(motive, Zero.expr(), double_step, NatLit(10_000).expr()).expr();
+        let mut fuel = k::Fuel::new(500);
+        let stuck = whnf_dag(&env, &slow, &mut fuel, None).unwrap();
+        assert_eq!(stuck, slow);
+        let (trips, max_lit) = take_tactic_unary_trips();
+        assert_eq!(trips, 1);
+        assert_eq!(max_lit, 10_000);
+    }
+}
+

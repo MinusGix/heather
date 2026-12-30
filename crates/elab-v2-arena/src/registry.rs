@@ -284,19 +284,44 @@ pub struct RegistryView {
 
 impl RegistryView {
     pub fn merge(deltas: &[&RegistryDelta]) -> Self {
+        Self::merge_relocated::<std::convert::Infallible>(deltas, |_, id| Ok(id)).unwrap()
+    }
+
+    /// Merge `deltas` while relocating each `decl_id` in place via `relocate(delta_idx, old_id)`,
+    /// avoiding cloning every input `RegistryDelta` before merging.
+    pub fn merge_relocated<E>(
+        deltas: &[&RegistryDelta],
+        mut relocate: impl FnMut(usize, u32) -> std::result::Result<u32, E>,
+    ) -> std::result::Result<Self, E> {
         let mut instances: BTreeMap<String, Vec<InstanceRow>> = BTreeMap::new();
         let mut designations: BTreeMap<String, Vec<DesignationRow>> = BTreeMap::new();
         let mut entries: BTreeMap<String, Vec<RegistryRow>> = BTreeMap::new();
 
-        for delta in deltas {
+        for (delta_idx, delta) in deltas.iter().enumerate() {
             for row in &delta.instances {
-                instances.entry(row.class_sym.clone()).or_default().push(row.clone());
+                let mut cloned = row.clone();
+                cloned.decl_id = relocate(delta_idx, cloned.decl_id)?;
+                if let Some(bucket) = instances.get_mut(&cloned.class_sym) {
+                    bucket.push(cloned);
+                } else {
+                    instances.insert(cloned.class_sym.clone(), vec![cloned]);
+                }
             }
             for row in &delta.designations {
-                designations.entry(row.op.clone()).or_default().push(row.clone());
+                if let Some(bucket) = designations.get_mut(&row.op) {
+                    bucket.push(row.clone());
+                } else {
+                    designations.insert(row.op.clone(), vec![row.clone()]);
+                }
             }
             for row in &delta.entries {
-                entries.entry(row.table.clone()).or_default().push(row.clone());
+                let mut cloned = row.clone();
+                cloned.decl_id = relocate(delta_idx, cloned.decl_id)?;
+                if let Some(bucket) = entries.get_mut(&cloned.table) {
+                    bucket.push(cloned);
+                } else {
+                    entries.insert(cloned.table.clone(), vec![cloned]);
+                }
             }
         }
 
@@ -321,11 +346,11 @@ impl RegistryView {
             rows.dedup();
         }
 
-        Self {
+        Ok(Self {
             instances,
             designations,
             entries,
-        }
+        })
     }
 
     pub fn instances(&self, class_sym: &str) -> &[InstanceRow] {

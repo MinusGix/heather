@@ -2,7 +2,7 @@
 //! standard K1 `Acc` + `nat_lt_wf` over `NatPrelude::lt` / `omega()`.
 //! Zero new kernel rules, zero axioms, zero funext, zero UIP.
 use super::{HashMap, loops, print::Itself,
-    Checked, CheckedTerm, Decl, E, Elab, Error, GAS, IndBlock, Index, Mode, Module,
+    Checked, Decl, E, Elab, Error, GAS, IndBlock, Index, Mode, Module,
     Lends, Parameter, Result, Scratch, Span, ensure, k, omega, s,
 };
 mod call;
@@ -124,7 +124,7 @@ fn wrapper(order: &Order, ret_level_k: KL, doms_k: &[KE],
 }
 
 /// The universe of a type in this context.
-fn sort_of(env: &k::Draft, universes: u16, ctx: &[KE], ty: &KE) -> Result<KL> {
+fn sort_of(env: &dyn heather_k1_tactics::KernelEnv, universes: u16, ctx: &[KE], ty: &KE) -> Result<KL> {
     let mut sort = env.infer(universes, &kbind(ctx, ty.clone(), true), GAS)?;
     for _ in ctx {
         let Pi(_, b) = &*sort else { return Err("expected a sort".into()) };
@@ -187,16 +187,113 @@ pub(super) fn acc_decl() -> k::Decl {
     })
 }
 
-pub(super) fn install_support(state: &mut omega::State, laws: &NatPrelude) -> Result<Support> {
+fn relocate_support_expr(
+    t: &KE,
+    nat_base: u32,
+    acc_base: u32,
+    memo: &mut HashMap<*const k::Node, KE>,
+) -> k::Result<KE> {
+    let nat_len = heather_k1_nat::BLOCK_LEN as u32;
+    if nat_base == 0 && acc_base == nat_len {
+        return Ok(t.clone());
+    }
+    let key = &**t as *const k::Node;
+    if let Some(hit) = memo.get(&key) {
+        return Ok(hit.clone());
+    }
+    let out = match &**t {
+        Const(i, ls) => {
+            let mapped = if *i < nat_len {
+                nat_base.checked_add(*i)
+            } else {
+                acc_base.checked_add(*i - nat_len)
+            }.ok_or(k::Error::Overflow)?;
+            Const(mapped, ls.clone()).expr()
+        }
+        _ => {
+            let mut changed = false;
+            let mapped = t.map(
+                &mut (&mut *memo, &mut changed),
+                |(memo, changed), e, _| {
+                    let r = relocate_support_expr(e, nat_base, acc_base, memo)?;
+                    if !std::ptr::eq(&*r, &**e) {
+                        **changed = true;
+                    }
+                    Ok(r)
+                },
+                |_, l| Ok(l.clone()),
+            )?;
+            if changed { mapped.expr() } else { t.clone() }
+        }
+    };
+    memo.insert(key, out.clone());
+    Ok(out)
+}
+
+fn relocate_support_decl(
+    d: &k::Decl,
+    nat_base: u32,
+    acc_base: u32,
+    memo: &mut HashMap<*const k::Node, KE>,
+) -> k::Result<k::Decl> {
+    match d {
+        k::Decl::IndBlock(_) => Ok(d.clone()),
+        k::Decl::Def { univ_params, ty, body, reducible } => Ok(k::Decl::Def {
+            univ_params: *univ_params,
+            ty: relocate_support_expr(ty, nat_base, acc_base, memo)?,
+            body: relocate_support_expr(body, nat_base, acc_base, memo)?,
+            reducible: *reducible,
+        }),
+        k::Decl::Axiom { univ_params, ty } => Ok(k::Decl::Axiom {
+            univ_params: *univ_params,
+            ty: relocate_support_expr(ty, nat_base, acc_base, memo)?,
+        }),
+        _ => Err(k::Error::InvalidBlock),
+    }
+}
+
+/// Canonical `#acc/0` support declarations (`Acc` IndBlock + 4 helper defs/theorems)
+/// built once per process with `NatPrelude` at `0..60` and `Acc` at `60..67`.
+pub(super) fn support_base_decls() -> &'static [k::Decl] {
+    static TEMPLATE: std::sync::OnceLock<Vec<k::Decl>> = std::sync::OnceLock::new();
+    TEMPLATE.get_or_init(|| {
+        let mut env = k::Draft::default();
+        let mut pending = Vec::new();
+        let (laws, _) = NatPrelude::install_with_decls(&mut env)
+            .expect("base NatPrelude for decreases support");
+        let sup = install_support_fresh(&mut env, &mut pending, &laws)
+            .expect("base decreases support template");
+        debug_assert_eq!(sup.acc, heather_k1_nat::BLOCK_LEN as u32);
+        debug_assert_eq!(sup.rec, sup.acc + 2);
+        debug_assert_eq!(sup.nat_lt_wf, sup.acc + 6);
+        debug_assert_eq!(pending.len(), 5);
+        pending
+    })
+}
+
+/// Relocate the canonical `#acc/0` declarations for `NatPrelude` at `nat_base`
+/// and `Acc` at `acc_base`.
+pub(super) fn relocate_support_decls(nat_base: u32, acc_base: u32) -> k::Result<Vec<k::Decl>> {
+    let base = support_base_decls();
+    let mut decls = Vec::with_capacity(base.len());
+    decls.push(base[0].clone());
+    let mut memo = HashMap::default();
+    for d in &base[1..] {
+        decls.push(relocate_support_decl(d, nat_base, acc_base, &mut memo)?);
+    }
+    Ok(decls)
+}
+
+fn install_support_fresh(env: &mut k::Draft, pending: &mut Vec<k::Decl>, laws: &NatPrelude) -> Result<Support> {
     let acc_d = acc_decl();
-    let acc_range = state.env.add(&acc_d, GAS)?;
+    let acc_range = env.add(&acc_d, GAS)?;
     if acc_range.len() != 3 {
         return Err("unexpected Acc block layout".into());
     }
     let acc = acc_range.start;
     let intro = acc + 1;
     let rec = acc + 2;
-    state.pending.push(acc_d);
+    pending.push(acc_d);
 
     let lt = laws.lt;
     let le = laws.le;
@@ -207,8 +304,8 @@ pub(super) fn install_support(state: &mut omega::State, laws: &NatPrelude) -> Re
     let abs_ctx = [Nat.expr(), Nat.expr(), kapp2(lt, kv(1), kv(0)), kapp2(le, kv(1), Zero.expr())];
     let abs_decl = heather_k1_omega::prove(laws, &abs_ctx, &empty, GAS)
         .map_err(|e| Box::new(Error { message: format!("decreases prelude lt_zero_absurd failed: {e:?}"), .."decreases prelude failed".into() }))?;
-    let lt_zero_absurd = state.env.add(&abs_decl, GAS)?.start;
-    state.pending.push(abs_decl);
+    let lt_zero_absurd = env.add(&abs_decl, GAS)?.start;
+    pending.push(abs_decl);
 
     // lt_succ_step: (z y k: Nat) -> Lt(z, y) -> Le(y, Succ(k)) -> Le(z, k)
     let step_ctx = [
@@ -221,8 +318,8 @@ pub(super) fn install_support(state: &mut omega::State, laws: &NatPrelude) -> Re
     let step_goal = kapp2(le, kv(4), kv(2));
     let step_decl = heather_k1_omega::prove(laws, &step_ctx, &step_goal, GAS)
         .map_err(|e| Box::new(Error { message: format!("decreases prelude lt_succ_step failed: {e:?}"), .."decreases prelude failed".into() }))?;
-    let lt_succ_step = state.env.add(&step_decl, GAS)?.start;
-    state.pending.push(step_decl);
+    let lt_succ_step = env.add(&step_decl, GAS)?.start;
+    pending.push(step_decl);
 
     // nat_wf_all: (n: Nat) -> (y: Nat) -> Le(y, n) -> Acc(Nat, Lt, y)
     let wf_motive = Lam(
@@ -290,8 +387,8 @@ pub(super) fn install_support(state: &mut omega::State, laws: &NatPrelude) -> Re
         body: wf_body,
         reducible: true,
     };
-    let nat_wf_all = state.env.add(&wf_decl, GAS)?.start;
-    state.pending.push(wf_decl);
+    let nat_wf_all = env.add(&wf_decl, GAS)?.start;
+    pending.push(wf_decl);
 
     // nat_lt_wf: (n: Nat) -> Acc(Nat, Lt, n)
     let lt_wf_ty = Pi(Nat.expr(), kacc(acc, lt, kv(0))).expr();
@@ -310,8 +407,8 @@ pub(super) fn install_support(state: &mut omega::State, laws: &NatPrelude) -> Re
         body: lt_wf_body,
         reducible: true,
     };
-    let nat_lt_wf = state.env.add(&lt_wf_decl, GAS)?.start;
-    state.pending.push(lt_wf_decl);
+    let nat_lt_wf = env.add(&lt_wf_decl, GAS)?.start;
+    pending.push(lt_wf_decl);
 
     Ok(Support { acc, rec, nat_lt_wf })
 }
@@ -358,13 +455,12 @@ fn own(id: u32, universes: u16) -> KE { Const(id, (0..universes).map(KL::param).
 
 impl Definition<'_> {
     /// Declare `f#step`, `f`, `f#agrees` and `f_eq`, or only `f` for a theorem.
-    /// The view for tactics gets them too.
+    /// The staged arena gets them too so equation proofs can inspect them.
     fn declare(&self, module: &mut Module, order: &Order, measure: &KE, at: Span) -> Result<Vec<k::Decl>> {
         let &Self { universes, ref doms, ref ret, ref callback, ref body, .. } = self;
-        let env = &mut module.tactics.as_mut().unwrap().env;
         // The universes of a result, and of a result for any arguments.
-        let level = sort_of(env, universes, doms, ret)?;
-        let whole = sort_of(env, universes, &[], &kbind(doms, ret.clone(), false))?;
+        let level = sort_of(module, universes, doms, ret)?;
+        let whole = sort_of(module, universes, &[], &kbind(doms, ret.clone(), false))?;
         let mut step_doms = doms.clone();
         step_doms.push(callback.clone());
         let step = kbind(&step_doms, body.clone(), true);
@@ -375,38 +471,27 @@ impl Definition<'_> {
         }
         let step_ty = kbind(&step_doms, kshift(ret, 1)?, false);
         let step_decl = k::Decl::Def { univ_params: universes, ty: step_ty, body: step, reducible: true };
-        // The arena checks the step before anything is published. Tactics can
-        // work without its body if their kernel can't compute that far.
-        let step_id = match env.add(&step_decl, crate::VIEW_GAS) {
-            Err(k::Error::Fuel | k::Error::Depth) if let k::Decl::Def { ty, .. } = &step_decl => {
-                let id = env.len() as u32;
-                let view = k::Decl::Axiom { univ_params: universes, ty: ty.clone() };
-                match env.add(&view, crate::VIEW_GAS) {
-                    Ok(added) => Ok(added.start),
-                    Err(k::Error::Fuel | k::Error::Depth) => env.assume(id, view).map(|()| id),
-                    Err(e) => Err(e),
-                }
-            }
-            added => added.map(|a| a.start),
-        }.map_err(|e| Error::kernel(e, "K1 rejected decreases step definition").at(at))?;
+        let step_id = module
+            .stage_decl(&step_decl, crate::CERTIFICATE_GAS)
+            .map_err(|e| Error::kernel(e, "K1 rejected decreases step definition").at(at))?
+            .start;
 
         let (body, run) = wrapper(order, whole.clone(), doms, ret, measure, own(step_id, universes))?;
         let decl = k::Decl::Def { univ_params: universes, ty, body: kbind(doms, body, true), reducible: true };
-        let id = env.add(&decl, GAS).map_err(|e| Error::kernel(e, "K1 rejected decreases wrapper definition").at(at))?.start;
+        let id = module
+            .stage_decl(&decl, crate::CERTIFICATE_GAS)
+            .map_err(|e| Error::kernel(e, "K1 rejected decreases wrapper definition").at(at))?
+            .start;
 
         let equations = (|| -> Result<_> {
-            let equations = equation::Equation { env, universes, order, level, whole, doms, ret, measure,
+            let equations = equation::Equation { env: module, universes, order, level, whole, doms, ret, measure,
                 rec: callback, body: &self.body, run, step: own(step_id, universes), function: own(id, universes),
                 agrees: own(id + 1, universes) }.build()?;
-            // The arena checks the proofs before anything is published.
+            // The batch commit checks the proofs before anything is published.
             for eq in &equations {
                 let k::Decl::Def { univ_params, ty, .. } = eq else { unreachable!() };
                 let view = k::Decl::Axiom { univ_params: *univ_params, ty: ty.clone() };
-                match env.add(&view, crate::VIEW_GAS) {
-                    Ok(_) => {}
-                    Err(k::Error::Fuel | k::Error::Depth) => env.assume(env.len() as u32, view)?,
-                    Err(e) => return Err(e.into()),
-                }
+                module.stage_decl(&view, crate::CERTIFICATE_GAS)?;
             }
             Ok(equations)
         })().map_err(|mut e| {
@@ -423,11 +508,10 @@ impl Definition<'_> {
     /// its proof.
     fn declare_computed(&self, module: &mut Module, run: KE, equation: Option<[KE; 2]>, at: Span) -> Result<Vec<k::Decl>> {
         let &Self { universes, ref doms, ref ret, ref callback, ref body, .. } = self;
-        let env = &mut module.tactics.as_mut().unwrap().env;
         let def = |ty: KE, body: KE, reducible| k::Decl::Def { univ_params: universes, ty: kbind(doms, ty, false), body: kbind(doms, body, true), reducible };
         let whole = def(ret.clone(), run, !self.theorem);
         let Some([right, proof]) = equation else { return Ok(vec![whole]) };
-        let first = env.len() as u32;
+        let first = module.staged_len() as u32;
         let given: Vec<_> = (0..doms.len()).rev().map(kv).collect();
         let step = def(Pi(callback.clone(), kshift(ret, 1)?).expr(), Lam(callback.clone(), body.clone()).expr(), true);
         let function = own(first + 1, universes);
@@ -436,10 +520,10 @@ impl Definition<'_> {
         let equation = def(Id(ret.clone(), function.apps(given), right).expr(), proof, false);
         let decls = vec![step, whole, agrees, equation];
         for decl in &decls {
-            // The arena checks the proofs before anything is published.
+            // The batch commit checks the proofs before anything is published.
             let k::Decl::Def { ty, reducible, .. } = decl else { unreachable!() };
             let view = if *reducible { decl.clone() } else { k::Decl::Axiom { univ_params: universes, ty: ty.clone() } };
-            env.add(&view, GAS).map_err(|e| Error::kernel(e, crate::REJECTED).at(at))?;
+            module.stage_decl(&view, crate::CERTIFICATE_GAS).map_err(|e| Error::kernel(e, crate::REJECTED).at(at))?;
         }
         Ok(decls)
     }
@@ -515,104 +599,102 @@ impl Module {
     fn publish_measured(&mut self, accept: &mut impl FnMut(Checked), measured: bool,
         build: impl FnOnce(&mut Self, Option<&Means>) -> Result<Batch>) -> Result<Batch>
     {
-        // Stage NatPrelude + Acc/nat_lt_wf support atomically.
+        // Stage NatPrelude + Acc/nat_lt_wf support atomically in a temporary arena.
         let mut state = self.tactics.take().unwrap_or_default();
         let new_omega = state.omega.is_none();
         let new_decreases = state.decreases.is_none();
         state.dispatching = true;
         let prepared = (|| -> Result<Option<Means>> {
-            self.sync_tactics_env(&mut state)?;
-            if !measured { return Ok(None) }
+            let mut staged = self.db.borrow().copy();
+            state.entries.get_mut().clear();
+            if !measured {
+                state.staged = Some(staged.into());
+                return Ok(None);
+            }
             if new_omega {
-                let (laws, block) = NatPrelude::install_with_decls(&mut state.env)?;
+                let (laws, block) = omega::stage_nat_into(&mut staged)?;
                 state.pending.extend(block);
                 state.omega = Some(laws);
             }
             let laws = state.omega.clone().unwrap();
             if new_decreases {
-                let sup = install_support(&mut state, &laws)?;
+                let (sup, block) = omega::stage_acc_into(&mut staged, laws.add)?;
+                state.pending.extend(block);
                 state.decreases = Some(sup);
             }
+            state.staged = Some(staged.into());
             Ok(Some(Means { laws, sup: state.decreases.unwrap() }))
         })();
         self.tactics = Some(state);
 
         let result = prepared.and_then(|means| {
             let batch = build(self, means.as_ref())?;
-            // Arena rejection must take the same rollback path as K1
-            // rejection, before any declaration reaches the callback.
             self.settled()?;
-            let mut db = self.replica()?;
-            for decl in &self.tactics.as_ref().unwrap().pending {
-                omega::replay(&mut db, decl, crate::CERTIFICATE_GAS)?;
+            if let Some(state) = &mut self.tactics {
+                state.staged = None;
+                state.entries.get_mut().clear();
             }
-            for (i, decl) in batch.decls.iter().enumerate() {
-                omega::replay(&mut db, decl, crate::CERTIFICATE_GAS).map_err(|e| match batch.about.iter().find(|a| a.0 == i) {
-                    Some((_, None, at)) => Error::kernel(e, crate::REJECTED).at(*at),
-                    Some((_, Some(name), at)) => err_at(*at, format!("arena rejected {name}: {e:?}")),
-                    None => e.into(),
-                })?;
+            let pending = std::mem::take(&mut self.tactics.as_mut().unwrap().pending);
+            let pending_len = pending.len();
+            let cp = self.db.get_mut().checkpoint();
+            let mut checked_items = Vec::with_capacity(pending_len + batch.decls.len());
+            for d in pending.iter().chain(&batch.decls) {
+                match omega::input(self.db.get_mut(), d, &mut Ok) {
+                    Ok(c) => checked_items.push(c),
+                    Err(e) => {
+                        let _ = self.db.get_mut().rewind(cp);
+                        return Err(e.into());
+                    }
+                }
             }
-            ensure(!self.dry, DRY)?;
+            let batch_decls: Vec<_> = checked_items
+                .iter()
+                .map(|c| omega::as_batch_decl(c, crate::CERTIFICATE_GAS))
+                .collect();
+            let map_err = |(idx, e): (usize, k::Error)| -> Box<Error> {
+                if let Some(i) = idx.checked_sub(pending_len) {
+                    match batch.about.iter().find(|a| a.0 == i) {
+                        Some((_, None, at)) => Error::kernel(e, crate::REJECTED).at(*at),
+                        Some((_, Some(name), at)) => err_at(*at, format!("arena rejected {name}: {e:?}")),
+                        None => e.into(),
+                    }
+                } else {
+                    e.into()
+                }
+            };
+            if self.dry {
+                self.db.get_mut().check_batch(cp, &batch_decls).map_err(map_err)?;
+                return Err(DRY.into());
+            }
+            let ranges = self.db.get_mut().add_batch(cp, &batch_decls).map_err(map_err)?;
+            if let Some(last) = ranges.last() {
+                self.count = last.end as usize;
+            }
+            for (item, range) in checked_items.iter().zip(&ranges) {
+                if let Checked::Term(t) = item && let Decl::Def(_, body) = t.decl {
+                    self.unfolds(range.start, body);
+                }
+            }
+            self.along_measures = self.tactics.as_ref().and_then(|s| s.decreases).map(|d| d.rec);
+            checked_items.into_iter().for_each(accept);
             Ok(batch)
         });
 
         let state = self.tactics.as_mut().unwrap();
         state.dispatching = false;
-        let batch = match result {
-            Ok(ok) => ok,
+        if state.staged.take().is_some() {
+            state.entries.get_mut().clear();
+        }
+        match result {
+            Ok(ok) => Ok(ok),
             Err(e) => {
-                // Full atomic rollback so failed decreases decls never leak
-                // into state.env, state.pending, or self.db.get_mut().
-                state.env.truncate(self.count);
+                // Full atomic rollback so failed decreases decls never leak.
                 state.pending.clear();
                 if new_omega { state.omega = None; }
                 if new_decreases { state.decreases = None; }
-                return Err(e);
-            }
-        };
-
-        let pending = std::mem::take(&mut state.pending);
-        self.along_measures = state.decreases.map(|d| d.rec);
-        // Commit pending prelude (including Acc IndBlock) into self.db.get_mut().
-        for d in &pending {
-            match d {
-                k::Decl::IndBlock(b) => {
-                    let block = import_ind_block(self.db.get_mut(), b)?;
-                    let range = self.db.get_mut().add_ind(&block, GAS)
-                        .map_err(|e| Error::kernel(e, "K1 rejected Acc block"))?;
-                    self.count = range.end as usize;
-                    accept(Checked::Block(block));
-                }
-                k::Decl::Axiom { univ_params, ty } => {
-                    let t = self.db.get_mut().import(ty).map_err(|e| Error::kernel(e, "K1 rejected prelude axiom"))?;
-                    let id = self.db.get_mut().add(*univ_params, Decl::Axiom(t), GAS)
-                        .map_err(|e| Error::kernel(e, "K1 rejected prelude axiom"))?;
-                    self.count = id as usize + 1;
-                    accept(Checked::Term(CheckedTerm { decl: Decl::Axiom(t), univ_params: *univ_params }));
-                }
-                k::Decl::Def { .. } => { self.commit_definition(d, "K1 rejected prelude def", accept)?; }
-                k::Decl::CoInd(_) => return Err("unexpected CoInd in decreases prelude".into()),
+                Err(e)
             }
         }
-        for (decl, expected) in batch.decls.iter().zip(batch.first..) {
-            let id = self.commit_definition(decl, "K1 rejected decreases decl", accept)?;
-            debug_assert_eq!(id, expected);
-        }
-        Ok(batch)
-    }
-
-    fn commit_definition(&mut self, decl: &k::Decl, rejected: &'static str, accept: &mut impl FnMut(Checked)) -> Result<u32> {
-        let k::Decl::Def { univ_params, ty, body, reducible } = decl else { return Err("expected a definition".into()) };
-        let failed = |e| Error::kernel(e, rejected);
-        let t = self.db.get_mut().import(ty).map_err(failed)?;
-        let b = self.db.get_mut().import(body).map_err(failed)?;
-        let decl = if *reducible { Decl::Def(t, b) } else { Decl::Theorem(t, b) };
-        let id = self.db.get_mut().add(*univ_params, decl, GAS).map_err(failed)?;
-        self.count = id as usize + 1;
-        if *reducible { self.unfolds(id, b); }
-        accept(Checked::Term(CheckedTerm { decl, univ_params: *univ_params }));
-        Ok(id)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -670,7 +752,7 @@ impl Module {
             el.a.kernel_expr(x, names, 0)
         };
         let mut decls = vec![];
-        let first = self.tactics.as_ref().unwrap().env.len() as u32;
+        let first = self.staged_len() as u32;
         for (loops::Named { found, .. }, id) in loops.iter().zip((first..).step_by(2)) {
             let [ty, body, eq, proof] = [found.ty, found.term, found.equation.1, found.equation.0];
             let (ty, body) = (export(ty, &mut names)?, export(body, &mut names)?);
@@ -689,12 +771,12 @@ impl Module {
 
         let at = ast[body_expr].span;
         for decl in &decls {
-            // The view for tactics needs only what an equation says.
+            // The staged view needs only what an equation says.
             let view = match decl {
                 k::Decl::Def { univ_params, ty, reducible: false, .. } => k::Decl::Axiom { univ_params: *univ_params, ty: ty.clone() },
                 decl => decl.clone(),
             };
-            self.tactics.as_mut().unwrap().env.add(&view, GAS)
+            self.stage_decl(&view, crate::CERTIFICATE_GAS)
                 .map_err(|e| Error::kernel(e, "K1 rejected a loop").at(at))?;
         }
         let name = ast[h.name.kind];
@@ -755,31 +837,3 @@ impl<'a> Elab<'a, '_> {
     }
 }
 
-pub(super) fn import_ind_block(db: &mut k1_arena::Arena, b: &k::IndBlock) -> Result<IndBlock> {
-    use k1_arena::check::{CtorDecl, FieldDecl, IndDecl};
-    let list = |db: &mut k1_arena::Arena, xs: &[KE]| -> Result<Vec<k1_arena::ExprId>> {
-        xs.iter().map(|x| db.import(x).map_err(|e| Error::kernel(e, "Acc import"))).collect()
-    };
-    let params = list(db, &b.params)?;
-    let mut members = Vec::with_capacity(b.members.len());
-    for m in &b.members {
-        let indices = list(db, &m.indices)?;
-        let mut ctors = Vec::with_capacity(m.ctors.len());
-        for c in &m.ctors {
-            let mut fields = Vec::with_capacity(c.fields.len());
-            for f in &c.fields {
-                fields.push(match f {
-                    k::FieldDecl::Plain(t) => FieldDecl::Plain(db.import(t).map_err(|e| Error::kernel(e, "Acc import"))?),
-                    k::FieldDecl::Rec { member, tele, indices } => FieldDecl::Rec {
-                        member: *member,
-                        tele: list(db, tele)?,
-                        indices: list(db, indices)?,
-                    },
-                });
-            }
-            ctors.push(CtorDecl { fields, result_indices: list(db, &c.result_indices)? });
-        }
-        members.push(IndDecl { indices, sort: m.sort.clone(), ctors });
-    }
-    Ok(IndBlock { eta: b.eta, univ_params: b.univ_params, params, members })
-}

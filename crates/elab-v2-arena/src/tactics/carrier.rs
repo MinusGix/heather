@@ -68,10 +68,10 @@ impl Elab<'_, '_> {
             let state = self.state();
             let laws = state.omega.as_ref().ok_or("missing Int arithmetic")?;
             // The imported library can use either cross sums or constructor cases.
-            if let Some(proof) = signed(&state.env, laws, int, le, &ctx, &goal)? {
+            if let Some(proof) = signed(self.module, laws, int, le, &ctx, &goal)? {
                 return Ok(Some(proof))
             }
-            let decl = heather_k1_omega::prove_i_le(laws, &state.env, int, le, &ctx, &goal, GAS)
+            let decl = heather_k1_omega::prove_i_le(laws, self.module, int, le, &ctx, &goal, GAS)
                 .map_err(|e| err(format!("Int order: {e:?}")))?;
             // Case splits can precede the hypothesis lambdas.
             let k::Decl::Def { body, .. } = decl else { return Err(err("expected Int proof")) };
@@ -83,7 +83,7 @@ impl Elab<'_, '_> {
 
 // IntOrder installs its own nominal block. Generate in an isolated prefix,
 // relocate both blocks, then require conversion to the actual imported Int::Le.
-fn signed(env: &k::Draft, laws: &NatPrelude, int: u32, le: u32, ctx: &[E], goal: &E)
+fn signed(env: &dyn heather_k1_tactics::KernelEnv, laws: &NatPrelude, int: u32, le: u32, ctx: &[E], goal: &E)
     -> Result<Option<E>> {
     let vars = ctx.iter().take_while(|t| matches!(&***t, Const(i, _) if *i == int)).count();
     let relation = |t: &E, extra: usize| {

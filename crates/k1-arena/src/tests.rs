@@ -592,3 +592,31 @@ fn eliminators_compare_by_their_arguments() {
     assert_eq!(db.agree(0, &ctx, &app_same, &app_same, &mut Fuel::new(10_000)), Ok(true));
     assert_eq!(db.agree(0, &ctx, &app_same, &app_swap, &mut Fuel::new(10_000)), Ok(false));
 }
+
+#[test]
+fn evaluate_nat_collapses_large_plus_and_tracks_unary_elim_nat() {
+    let mut db = Arena::default();
+    let nat = Nat.expr();
+    let motive = Lam(nat.clone(), nat.clone()).expr();
+    // Fast-path addition: `1_000_000_000 + 42` produces `Val::Plus(1_000_000_000, thunk(42))`.
+    // `evaluate_nat` must collapse it in O(1) steps without peeling one `Succ` at a time.
+    let add_step = Lam(nat.clone(), Lam(nat.clone(), Succ(Var(0).expr()).expr()).expr()).expr();
+    let big_sum = ElimNat(motive.clone(), NatLit(42).expr(), add_step, NatLit(1_000_000_000).expr()).expr();
+    let before_steps = db.steps;
+    let before_unary = db.unary_nat_steps;
+    let out = db.evaluate_nat(0, &[], &big_sum, &mut Fuel::new(10_000)).unwrap();
+    assert_eq!(out, NatLit(1_000_000_042).expr());
+    assert!(db.steps - before_steps < 500, "evaluate_nat took {} steps", db.steps - before_steps);
+    assert_eq!(db.unary_nat_steps - before_unary, 0, "fast-path add must not count as unary");
+
+    // Non-fast-path unary `ElimNat` (`λ _ ih => Succ(Succ(ih))` on 200) must be tracked.
+    let double_step = Lam(nat.clone(), Lam(nat, Succ(Succ(Var(0).expr()).expr()).expr()).expr()).expr();
+    let doubled = ElimNat(motive, Zero.expr(), double_step, NatLit(200).expr()).expr();
+    db.unary_nat_max_lit = 0;
+    let before_unary = db.unary_nat_steps;
+    let out = db.evaluate_nat(0, &[], &doubled, &mut Fuel::new(100_000)).unwrap();
+    assert_eq!(out, NatLit(400).expr());
+    assert!(db.unary_nat_steps - before_unary >= 100, "expected unary counter to fire");
+    assert_eq!(db.unary_nat_max_lit, 200);
+}
+

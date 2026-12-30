@@ -353,7 +353,7 @@ impl Module {
         self.settled()?;
         let Checked::Block(block) = &checked else { unreachable!() };
         let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-            self.publish(block.univ_params, &[], &checked, GAS, accept)
+            self.publish(None, block.univ_params, &[], &checked, GAS, accept)
         } else { self.db.get_mut().add_ind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected the arguments of functions that call each other"))?;
         let ctors = ctors.iter().zip(&block.members[0].ctors).map(|(c, made)| {
             let ctor = ast[c.kind.name.kind].to_owned();
@@ -528,7 +528,7 @@ impl Module {
             arena.put(S::App(choice, rec))?
         };
         let shared = format!("{}#all", names[0]);
-        let first = self.tactics.as_ref().unwrap().env.len() as u32;
+        let first = self.staged_len() as u32;
         let all = first + u32::from(!theorem);
         let at = ast[group.members[0].body].span;
         // The arms of the shared function, and of the proof of its equation.
@@ -574,8 +574,8 @@ impl Module {
         };
         let mut decls = declared.map_err(|e| {
             // Each member's own part says which of them is wrong.
-            let env = &self.tactics.as_ref().unwrap().env;
-            let wrong = arms.iter().zip(&group.members).find(|(arm, _)| export(arena, **arm).is_ok_and(|x| env.infer(univ_params, &x, GAS).is_err()));
+            use heather_k1_tactics::KernelEnv;
+            let wrong = arms.iter().zip(&group.members).find(|(arm, _)| export(arena, **arm).is_ok_and(|x| self.infer(univ_params, &x, GAS).is_err()));
             match wrong { Some((_, m)) => Box::new(Error { span: ast[m.body].span, ..*e }), None => e }
         })?;
         let mut about = vec![(decls.len() - 1, (!theorem).then(|| format!("{shared}_eq")), at)];
@@ -603,18 +603,12 @@ impl Module {
             let k::Decl::Def { ty, body, .. } = def(Id(ret, left, right).expr(), own(all + 2, univ_params).app(packed)) else { unreachable!() };
             equations.push(k::Decl::Def { univ_params, ty, body, reducible: false });
         }
-        let env = &mut self.tactics.as_mut().unwrap().env;
         for (decl, m) in functions.iter().zip(&group.members).chain(equations.iter().zip(&group.members)) {
             let k::Decl::Def { univ_params, ty, reducible, .. } = decl else { unreachable!() };
             let view = if *reducible { decl.clone() } else { k::Decl::Axiom { univ_params: *univ_params, ty: ty.clone() } };
             let name = if *reducible { m.name.clone() } else { format!("{}_eq", m.name) };
-            match env.add(&view, if *reducible { GAS } else { crate::VIEW_GAS }) {
-                Ok(_) => {}
-                Err(k::Error::Fuel | k::Error::Depth) if !*reducible => env.assume(env.len() as u32, view)
-                    .map_err(|e| Error { message: format!("K1 rejected `{name}`: {e:?}"), ..*Box::<Error>::from("") })
-                    .map_err(|e| Box::new(e).at(ast[m.body].span))?,
-                Err(e) => return Err(Box::new(Error { message: format!("K1 rejected `{name}`: {e:?}"), ..*Box::<Error>::from("") }).at(ast[m.body].span)),
-            }
+            self.stage_decl(&view, crate::CERTIFICATE_GAS)
+                .map_err(|e| Box::new(Error { message: format!("K1 rejected `{name}`: {e:?}"), ..*Box::<Error>::from("") }).at(ast[m.body].span))?;
             about.push((decls.len() + about.len() - 1, Some(name), ast[m.body].span));
         }
         decls.extend(functions);

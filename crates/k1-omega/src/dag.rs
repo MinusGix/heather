@@ -1,7 +1,7 @@
 //! DAG-memoized term traversals over `k1::Expr` so shared let/proof DAGs stay
 //! linear in distinct nodes instead of blowing up exponentially.
-use k1::{Expr, Node, Node::*};
 use k1::hash::{HashMap, HashSet};
+use k1::{Expr, Node, Node::*};
 
 #[inline]
 pub(crate) fn ptr(e: &Expr) -> usize {

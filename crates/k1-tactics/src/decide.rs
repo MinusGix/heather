@@ -249,7 +249,7 @@ impl Simp<'_> {
             }
             let v = self.whnf(&e)?;
             if head(&v)
-                .is_some_and(|i| matches!(self.env.decl(i).map(|d| &d.kind), Ok(Kind::Ctor { .. })))
+                .is_some_and(|i| self.env.decl(i).is_ok_and(|d| matches!(d.kind, Kind::Ctor { .. })))
             {
                 continue;
             }

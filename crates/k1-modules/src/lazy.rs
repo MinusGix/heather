@@ -18,50 +18,93 @@ struct Row {
     width: usize,
 }
 
+/// Flat CSR storage of `(required_name_slot_groups, decl_id)` without
+/// per-entry `Vec<Vec<u32>>` heap allocations.
+struct MentionTable {
+    slots: Vec<u32>,
+    groups: Vec<(u32, u32)>,
+    entries: Vec<(u32, u32, u32)>,
+}
+
+impl MentionTable {
+    fn new() -> Self {
+        Self { slots: Vec::new(), groups: Vec::new(), entries: Vec::new() }
+    }
+
+    fn is_empty(&self) -> bool { self.entries.is_empty() }
+
+    fn each_matching(&self, loaded: impl Fn(u32) -> bool, mut found: impl FnMut(u32)) {
+        for &(gs, ge, id) in &self.entries {
+            if self.groups[gs as usize..ge as usize].iter().all(|&(ss, se)| {
+                self.slots[ss as usize..se as usize].iter().any(|&s| loaded(s))
+            }) {
+                found(id);
+            }
+        }
+    }
+
+    fn each_matching_unloaded(&self, loaded: &[bool], out: &mut Vec<usize>) {
+        for &(gs, ge, id) in &self.entries {
+            if loaded[id as usize] { continue }
+            if self.groups[gs as usize..ge as usize].iter().all(|&(ss, se)| {
+                self.slots[ss as usize..se as usize].iter().any(|&s| loaded[s as usize])
+            }) {
+                out.push(id as usize);
+            }
+        }
+    }
+}
+
 /// What the elaborator can ask for while it runs.
 struct Catalog {
-    ids: Slots,
+    ids: Arc<Slots>,
     /// The first slot with a name, and for each slot the next one with its name.
     names: HashMap<&'static str, u32>,
     next: Vec<u32>,
     access: Vec<Access>,
-    instances: HashMap<String, Vec<(Vec<String>, u32)>>,
+    view: Arc<RegistryView>,
     /// Theorems for `omega`, with the slots that each name in its term can mean.
-    facts: Vec<Mentions>,
-}
-
-/// The slots that each of some names can mean, and the declaration they are for.
-type Mentions = (Vec<Vec<u32>>, u32);
-
-fn applies((names, _): &Mentions, loaded: impl Fn(u32) -> bool) -> bool {
-    names.iter().all(|slots| slots.iter().any(|&s| loaded(s)))
+    facts: MentionTable,
 }
 
 const END: u32 = u32::MAX;
 
 impl Catalog {
-    fn new(slots: &[Symbol], scope: Option<&Symbols>, private: &[bool], view: &RegistryView) -> Self {
-        let ids = Slots::of(slots);
-        let mut names = HashMap::default();
+    fn new(slots: &[Symbol], ids: Arc<Slots>, scope: Option<&Symbols>, private: &[bool], view: Arc<RegistryView>) -> Self {
+        let mut names = HashMap::with_capacity_and_hasher(slots.len(), Default::default());
         let mut next = vec![END; slots.len()];
         for (i, s) in slots.iter().enumerate().rev() {
-            if s.name.starts_with('#') || is_lifted(&s.name) { continue }
+            if s.is_helper() || s.is_lifted() { continue }
             next[i] = names.insert(s.text(), i as u32).unwrap_or(END);
         }
         let access = slots.iter().zip(private).map(|(s, &private)| access(scope.is_none_or(|scope| scope.contains(s)), private)).collect();
-        let instances = view.all_instances().iter().map(|(class, rows)|
-            (class.clone(), rows.iter().map(|r| (r.heads.clone(), r.decl_id)).collect())).collect();
-        let mut catalog = Self { ids, names, next, access, instances, facts: vec![] };
-        catalog.facts = view.table("omega").iter().filter_map(|row| {
-            Some((row.fact()?.0.map(|name| catalog.meanings(name)).collect(), row.decl_id))
-        }).collect();
+        let mut catalog = Self { ids, names, next, access, view, facts: MentionTable::new() };
+        let omega = catalog.view.table("omega");
+        if !omega.is_empty() {
+            let mut table = MentionTable::new();
+            let mut cache: HashMap<&str, (u32, u32)> = HashMap::default();
+            for row in omega {
+                let Some((fact_names, _)) = row.fact() else { continue };
+                let gs = table.groups.len() as u32;
+                for name in fact_names {
+                    let range = catalog.intern_meanings(name, &mut cache, &mut table.slots);
+                    table.groups.push(range);
+                }
+                let ge = table.groups.len() as u32;
+                table.entries.push((gs, ge, row.decl_id));
+            }
+            catalog.facts = table;
+        }
         catalog
     }
 
-    fn meanings(&self, name: &str) -> Vec<u32> {
-        let mut slots = vec![];
-        self.each(name, &mut |id| slots.push(id));
-        slots
+    fn intern_meanings<'n>(&self, name: &'n str, cache: &mut HashMap<&'n str, (u32, u32)>, out: &mut Vec<u32>) -> (u32, u32) {
+        if let Some(&range) = cache.get(name) { return range }
+        let start = out.len() as u32;
+        self.each(name, &mut |id| out.push(id));
+        let range = (start, out.len() as u32);
+        cache.insert(name, range);
+        range
     }
 
     // Slots for a source name, including a full module path to one of them.
@@ -85,17 +128,28 @@ impl Imports for Catalog {
     }
 
     fn instances(&self, key: &[String], found: &mut dyn FnMut(u32)) {
-        for (heads, id) in self.instances.get(&key[0]).into_iter().flatten() {
-            if heads.len() == key.len() - 1 && heads.iter().zip(&key[1..]).all(|(a, b)| a == "_" || b == "_" || a == b) { found(*id) }
+        for row in self.view.instances(&key[0]) {
+            if row.heads.len() == key.len() - 1
+                && row.heads.iter().zip(&key[1..]).all(|(a, b)| a == "_" || b == "_" || a == b)
+            {
+                found(row.decl_id);
+            }
         }
     }
 
     fn classes_with(&self, member: &str, found: &mut dyn FnMut(u32)) {
-        for class in self.instances.keys() { self.named(&format!("{class}::{member}"), found) }
+        let mut buf = String::new();
+        for class in self.view.all_instances().keys() {
+            buf.clear();
+            buf.push_str(class);
+            buf.push_str("::");
+            buf.push_str(member);
+            self.named(&buf, found);
+        }
     }
 
     fn facts(&self, loaded: &dyn Fn(u32) -> bool, found: &mut dyn FnMut(u32)) {
-        self.facts.iter().filter(|fact| applies(fact, loaded)).for_each(|(_, id)| found(*id))
+        self.facts.each_matching(loaded, found);
     }
 
     fn has_facts(&self) -> bool { !self.facts.is_empty() }
@@ -108,7 +162,7 @@ pub(super) struct Index<'a> {
     slots: &'a [Symbol],
     helpers: Vec<usize>,
     behind: Arc<HashMap<String, Arc<[String]>>>,
-    view: &'a RegistryView,
+    view: &'a Arc<RegistryView>,
     // Importers may use different tactics with one name. Keep every candidate
     // so the elaborator can report the ambiguity where the name is used.
     tactics: HashMap<&'a str, Vec<&'a RegistryRow>>,
@@ -116,7 +170,7 @@ pub(super) struct Index<'a> {
     rows: Vec<Row>,
     catalog: Arc<Catalog>,
     /// Instances, with their class and the types that they are for.
-    instances: Vec<Mentions>,
+    instances: MentionTable,
     /// Cached mapping from each dependency segment's local slot IDs to global slot IDs.
     part_slots: Vec<OnceLock<Vec<u32>>>,
 }
@@ -284,16 +338,34 @@ pub(super) struct Found<T> {
 }
 
 impl<'a> Index<'a> {
-    pub(super) fn new(deps: &'a [Import<'a>], slots: &'a [Symbol],
-        scope: Option<&'a Symbols>, view: &'a RegistryView) -> Result<Self>
+    pub(super) fn new(deps: &'a [Import<'a>], slots: &'a [Symbol], slot_ids: Arc<Slots>,
+        scope: Option<&'a Symbols>, view: &'a Arc<RegistryView>) -> Result<Self>
     {
         let mut rows = Vec::with_capacity(slots.len());
         for (part, dep) in deps.iter().enumerate() {
-            let mut locals = dep.rows.iter().copied().peekable();
+            if !dep.segment.meta.has_helpers
+                && dep.segment.meta.row_groups.len() == dep.segment.declarations().len()
+                && let ImportRows::Range(ref range) = dep.rows
+            {
+                let base = rows.len();
+                let start = range.start;
+                for local in range.clone() {
+                    let (root, group_start, width) = dep.segment.meta.row_groups[local];
+                    rows.push(Row {
+                        part,
+                        root: root as usize,
+                        local,
+                        first: base + (group_start as usize - start),
+                        width: width as usize,
+                    });
+                }
+                continue
+            }
+            let mut locals = dep.rows.iter().peekable();
             for root in dep.roots.clone() {
                 let width = dep.unit.widths[root];
                 if width == 0 { continue }
-                while let Some(&local) = locals.peek().filter(|&&i| dep.segment.declarations()[i].name.starts_with('#')) {
+                while let Some(&local) = locals.peek().filter(|&&i| dep.segment.local_symbol(i).is_helper()) {
                     let first = rows.len();
                     let prefix = dep.segment.declarations()[local].name.split_once('/').unwrap().0;
                     while let Some(local) = locals.next_if(|&i| dep.segment.declarations()[i].name.starts_with(prefix)) {
@@ -306,7 +378,7 @@ impl<'a> Index<'a> {
                 let mut seen = 0;
                 while seen < width {
                     let Some(local) = locals.next() else { return Err(invalid("import boundary")) };
-                    if !is_lifted(&dep.segment.declarations()[local].name) { seen += 1; }
+                    if !dep.segment.local_symbol(local).is_lifted() { seen += 1; }
                     rows.push(Row { part, root, local, first, width: 0 });
                 }
                 let count = rows.len() - first;
@@ -339,13 +411,29 @@ impl<'a> Index<'a> {
                 return Err(invalid("invalid registered target"))
             }
         }
-        let helpers = slots.iter().enumerate().filter_map(|(i, s)| s.name.starts_with('#').then_some(i)).collect();
-        let catalog = Arc::new(Catalog::new(slots, scope, &private_slots(deps), view));
-        let instances = catalog.instances.iter().flat_map(|(class, rows)| rows.iter().map(|(heads, id)| {
-            // A type that no import declares is always there.
-            let types = heads.iter().filter(|head| *head != "_").map(|head| catalog.meanings(head)).filter(|slots| !slots.is_empty());
-            (std::iter::once(catalog.meanings(class)).chain(types).collect(), *id)
-        })).collect();
+        let helpers = slots.iter().enumerate().filter_map(|(i, s)| s.is_helper().then_some(i)).collect();
+        let catalog = Arc::new(Catalog::new(slots, slot_ids, scope, &private_slots(deps), Arc::clone(view)));
+        let mut instances = MentionTable::new();
+        {
+            let mut cache: HashMap<&str, (u32, u32)> = HashMap::default();
+            for (class, class_rows) in view.all_instances() {
+                let class_range = catalog.intern_meanings(class, &mut cache, &mut instances.slots);
+                for row in class_rows {
+                    let gs = instances.groups.len() as u32;
+                    instances.groups.push(class_range);
+                    // A type that no import declares is always there.
+                    for head in &row.heads {
+                        if head == "_" { continue }
+                        let range = catalog.intern_meanings(head, &mut cache, &mut instances.slots);
+                        if range.0 != range.1 {
+                            instances.groups.push(range);
+                        }
+                    }
+                    let ge = instances.groups.len() as u32;
+                    instances.entries.push((gs, ge, row.decl_id));
+                }
+            }
+        }
         let part_slots = (0..deps.len()).map(|_| OnceLock::new()).collect();
         Ok(Self { deps, slots, rows, instances, catalog, helpers, behind: behind(deps), tactics, rules, view, part_slots })
     }
@@ -367,13 +455,14 @@ impl<'a> Index<'a> {
     fn class_of(&self, row: &DesignationRow) -> Result<usize> { class_of(self.deps, self.slots, row, &self.named(&row.class_sym)) }
 
     pub(super) fn compile(&self, crew: &Crew, name: &str, unit: &Unit<'_>, check_tests: bool) -> Result<(Compiled, Module)> {
-        let found = self.on_all(crew, name, unit, 0, check_tests, &|fork, run| self.within(name, unit, check_tests, fork, run))?;
+        let found = self.on_all(crew, name, unit, 0, check_tests, check_tests, &|fork, run| self.within(name, unit, check_tests, fork, run))?;
         Ok((assemble(unit, found.value, &found.module, found.touched, found.restarts)?, found.module))
     }
 
     /// Go over a module on as many threads as there is work for. `begin` lets one go, from a
     /// fork or from declaration `start`.
-    fn on_all(&self, crew: &Crew, name: &str, unit: &Unit<'_>, start: usize, check_tests: bool, begin: &Begin<'_>) -> Result<Found<Pass>> {
+    #[allow(clippy::too_many_arguments)]
+    fn on_all(&self, crew: &Crew, name: &str, unit: &Unit<'_>, start: usize, check_tests: bool, warn_unary: bool, begin: &Begin<'_>) -> Result<Found<Pass>> {
         let ast = unit.ast();
         let skip_spans = if check_tests { &[][..] } else { &unit.test_spans[..] };
         // A tactic written in Heather looks at the proofs of what it uses, and
@@ -390,7 +479,7 @@ impl<'a> Index<'a> {
         };
         let together = !mentioned(unit.source, &ast, skip_spans).iter().chain(&implied).any(|name| *name == "grind" || self.tactics.contains_key(name))
             && !ast.decls.iter().any(|d| matches!(d.kind.item, Item::Register(table, _) if ast[table.kind] == "tactic"))
-            && (self.slots.iter().any(|s| phase_of(&s.name) == 1) || !uses_tactics);
+            && (self.slots.iter().any(|s| s.phase() == 1) || !uses_tactics);
         let theorems: Vec<_> = ast.roots.iter().enumerate()
             .map(|(i, &root)| {
                 let id = leaf(&ast, root).1;
@@ -398,19 +487,20 @@ impl<'a> Index<'a> {
                     && (check_tests || !ast.is_test(id))
             }).collect();
         let (mut passes, owners) = together::run(crew, name, &theorems, |walker, fork|
-            begin(fork, &|first, m, load| pass(unit, first, m, load, Some(walker), check_tests)))?;
+            begin(fork, &|first, m, load| pass(unit, first, m, load, Some(walker), check_tests, warn_unary)))?;
         let others = passes.split_off(1);
         let mut first = passes.pop().unwrap();
         let agreed = others.iter().all(|o| o.value.prints.iter().zip(&first.value.prints[o.value.first - first.value.first..]).all(|(a, b)| a == b));
         if !agreed {
             let _again = trace::phase_of("check again on one core", name);
-            first = begin(None, &|first, m, load| pass::<()>(unit, first, m, load, None, check_tests))?;
+            first = begin(None, &|first, m, load| pass::<()>(unit, first, m, load, None, check_tests, warn_unary))?;
             first.restarts += 1;
         }
         let mut touched: BTreeSet<_> = std::mem::take(&mut first.touched).into_iter().collect();
         for (other, mine) in others.into_iter().zip(1..).filter(|_| agreed) {
+            let mut enc = k1_arena::WireV2Encoder::new();
             for ((rows, owner), all) in other.value.roots.into_iter().zip(&owners).zip(&mut first.value.roots) {
-                if *owner == mine { *all = rows }
+                if *owner == mine { *all = encode_remote_root(&other.module, &mut enc, rows)?; }
             }
             for ((said, owner), all) in other.value.warnings.into_iter().zip(&owners).zip(&mut first.value.warnings) {
                 if *owner == mine { *all = said }
@@ -442,7 +532,7 @@ impl<'a> Index<'a> {
     fn likely(&self, names: &HashSet<&str>) -> impl Iterator<Item = usize> {
         let words: HashSet<&str> = names.iter().flat_map(|name| name.split("::")).collect();
         self.slots.iter().enumerate().filter(move |&(i, slot)| self.catalog.access[i] != Access::Private
-            && slot.name.rsplit_once("::").is_some_and(|(space, last)| words.contains(last) && words.contains(space.rsplit("::").next().unwrap())))
+            && slot.member_parts().is_some_and(|(space_last, last)| words.contains(last) && words.contains(space_last)))
             .map(|(i, _)| i)
     }
 
@@ -528,31 +618,150 @@ impl<'a> Index<'a> {
         schedule::map(&unread, |(seg, i)| seg.constants(*i, true).is_ok());
     }
 
+    fn content_hash(&self, slot_idx: usize) -> Hash {
+        let r = self.rows[slot_idx];
+        self.deps[r.part].segment.declarations()[r.local].content
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn import_one_term(
+        &self,
+        m: &mut Module,
+        seg: &Segment,
+        local: usize,
+        slot_idx: usize,
+        name: &str,
+        form: &Form,
+        learned: Option<&Learned>,
+        live: bool,
+        map: &[u32],
+        global: &mut impl FnMut(u32) -> k::Result<u32>,
+        compared: &mut [bool],
+        dep_buf: &mut Vec<u32>,
+    ) -> Result<()> {
+        let sig = &seg.declarations()[local];
+        let slot = slot_idx as u32;
+        if !(live && sig.proof.is_some()) && let Some(ver) = seg.verified(local).get() {
+            dep_buf.clear();
+            let mut mapped_ok = true;
+            let mut hashes_ok = true;
+            for &(seg_slot, expected_hash) in &ver.deps {
+                let Some(&dst) = map.get(seg_slot as usize).filter(|&&g| g != u32::MAX) else {
+                    mapped_ok = false;
+                    break;
+                };
+                if self.content_hash(dst as usize) != expected_hash {
+                    hashes_ok = false;
+                }
+                dep_buf.push(dst);
+            }
+            if mapped_ok {
+                let heads = ver.head_keys.as_ref().and_then(|h| {
+                    h.remap(&mut |s| map.get(s as usize).copied().filter(|&g| g != u32::MAX))
+                });
+                if m.import_verified_term(slot, name, form, learned, &ver.entry, dep_buf, heads.as_ref(), global)
+                    .map_err(invalid)?
+                {
+                    if hashes_ok
+                        && self.slots[slot_idx] == *seg.local_symbol(local)
+                        && self.content_hash(slot_idx) == sig.content
+                        && let Some(c) = compared.get_mut(slot_idx)
+                    {
+                        *c = true;
+                    }
+                    return Ok(());
+                }
+            }
+        }
+        let bytes = if sig.opens(live) { seg.body_bytes(local)? } else { seg.signature_bytes(local) };
+        m.import_term(slot, name, form, learned, bytes, global).map_err(invalid)
+    }
+
     /// Import the declaration that starts at a slot.
-    fn import(&self, m: &mut Module, i: usize, live: bool) -> Result<()> {
+    fn import(&self, m: &mut Module, i: usize, live: bool, compared: &mut [bool], dep_buf: &mut Vec<u32>) -> Result<()> {
         let r = self.rows[i];
         let dep = &self.deps[r.part];
         let seg = dep.segment;
         let slot = i as u32;
         let sig = &seg.declarations()[r.local];
-        if sig.name.starts_with('#') {
-            m.import_support(slot, &sig.name).map_err(invalid)?;
+        if self.slots[i].is_helper() {
+            let (_, used_verified) = m.import_support_verified(slot, &sig.name, live).map_err(invalid)?;
+            if used_verified && let Some(expected_nat) = seg.support_verified(r.local).get() {
+                let (count, nat_ok) = if sig.name == "#nat/0" {
+                    (60usize, expected_nat.is_empty())
+                } else if sig.name == "#acc/0" {
+                    let ok = expected_nat.len() == 60
+                        && m.operations().is_some_and(|ops| {
+                            let nb = ops[0] as usize;
+                            nb + 60 <= self.rows.len()
+                                && (0..60).all(|k| self.content_hash(nb + k) == expected_nat[k])
+                        });
+                    (7usize, ok)
+                } else {
+                    (0usize, false)
+                };
+                if nat_ok
+                    && count > 0
+                    && compared.len() >= i + count
+                    && seg.declarations().len() >= r.local + count
+                    && (0..count).all(|k| {
+                        self.slots[i + k] == *seg.local_symbol(r.local + k)
+                            && self.content_hash(i + k) == seg.declarations()[r.local + k].content
+                    })
+                {
+                    compared[i..i + count].fill(true);
+                }
+            }
             return Ok(())
         }
         let map = self.part_slots(r.part);
         let mut global = |id: u32| map.get(id as usize).copied().filter(|&g| g != u32::MAX).ok_or(k::Error::Unknown(id));
         match &dep.unit.forms[&r.root] {
             Shape::Block(form) => {
+                if let Some(ver) = seg.verified(r.local).get() {
+                    dep_buf.clear();
+                    let mut mapped_ok = true;
+                    let mut hashes_ok = true;
+                    for &(seg_slot, expected_hash) in &ver.deps {
+                        let Some(&dst) = map.get(seg_slot as usize).filter(|&&g| g != u32::MAX) else {
+                            mapped_ok = false;
+                            break;
+                        };
+                        if self.content_hash(dst as usize) != expected_hash {
+                            hashes_ok = false;
+                        }
+                        dep_buf.push(dst);
+                    }
+                    if mapped_ok {
+                        let parents = ver.parent_keys.as_ref().and_then(|p| {
+                            p.remap(&mut |s| map.get(s as usize).copied().filter(|&g| g != u32::MAX))
+                        });
+                        if m.import_verified_block(slot, form, &ver.entry, dep_buf, parents.as_ref(), |k| seg.learned.get(&(r.local + k)), &mut global)
+                            .map_err(invalid)?
+                        {
+                            let width = seg.width(r.local);
+                            if hashes_ok
+                                && compared.len() >= i + width
+                                && (0..width).all(|k| {
+                                    self.slots[i + k] == *seg.local_symbol(r.local + k)
+                                        && self.content_hash(i + k) == seg.declarations()[r.local + k].content
+                                })
+                            {
+                                compared[i..i + width].fill(true);
+                            }
+                            return Ok(());
+                        }
+                    }
+                }
                 let block = seg.blocks.get(&r.local).ok_or_else(|| invalid("missing block"))?;
                 m.import_block(slot, form, block, |i| seg.learned.get(&(r.local + i)), &mut global).map_err(invalid)
             }
             Shape::Terms(form, kind) => (r.local..r.local + r.width).enumerate().try_for_each(|(j, local)| {
                 let sig = &seg.declarations()[local];
-                let slot = slot + j as u32;
-                if is_lifted(&sig.name) {
+                let slot_idx = i + j;
+                if seg.local_symbol(local).is_lifted() {
                     let form = Form { private: true, ..Form::default() };
-                    let bytes = if sig.opens(live) { seg.body_bytes(local)? } else { seg.signature_bytes(local) };
-                    return m.import_term(slot, &sig.name, &form, None, bytes, &mut global).map_err(invalid);
+                    return self.import_one_term(m, seg, local, slot_idx, &sig.name, &form, None, live, map, &mut global, compared, dep_buf);
                 }
                 let learned = seg.learned.get(&local);
                 let left = r.width - j;
@@ -575,15 +784,14 @@ impl<'a> Index<'a> {
                     // Only a loop has parameters there.
                     Form { private: form.private, params: learned.map_or_else(Vec::new, |l| l.params.clone()), ..Form::default() }
                 };
-                let anonymous = sig.name.starts_with('$').then(|| format!("$instance{slot}"));
-                let bytes = if sig.opens(live) { seg.body_bytes(local)? } else { seg.signature_bytes(local) };
-                m.import_term(slot, anonymous.as_ref().unwrap_or(&sig.name), &form, learned, bytes, &mut global).map_err(invalid)
+                let anonymous = sig.name.starts_with('$').then(|| format!("$instance{}", slot_idx as u32));
+                self.import_one_term(m, seg, local, slot_idx, anonymous.as_ref().unwrap_or(&sig.name), &form, learned, live, map, &mut global, compared, dep_buf)
             }),
             Shape::Together(forms) => forms.iter().enumerate().try_for_each(|(j, form)| {
-                let sig = &seg.declarations()[r.local + j];
+                let local = r.local + j;
+                let sig = &seg.declarations()[local];
                 let form = if sig.reducible() { form.clone() } else { Form { equation: None, ..form.clone() } };
-                let bytes = if sig.opens(live) { seg.body_bytes(r.local + j)? } else { seg.signature_bytes(r.local + j) };
-                m.import_term(slot + j as u32, &sig.name, &form, None, bytes, &mut global).map_err(invalid)
+                self.import_one_term(m, seg, local, i + j, &sig.name, &form, None, live, map, &mut global, compared, dep_buf)
             }),
         }
     }
@@ -591,7 +799,7 @@ impl<'a> Index<'a> {
 
 impl<'i, 'a> Loaded<'i, 'a> {
     fn new(index: &'i Index<'a>, start: &Start) -> Self {
-        Self { index, slots: vec![false; index.slots.len()], compared: vec![], live: start.needs.live(), grind: start.needs.grind, facts: start.facts, restart: None }
+        Self { index, slots: vec![false; index.slots.len()], compared: vec![false; index.slots.len()], live: start.needs.live(), grind: start.needs.grind, facts: start.facts, restart: None }
     }
 
     /// Mark these slots and what they mention, with the bodies that can unfold.
@@ -605,8 +813,10 @@ impl<'i, 'a> Loaded<'i, 'a> {
         loop {
             let Some(i) = round.pop() else {
                 if pending.is_empty() {
-                    let facts = index.catalog.facts.iter().filter(|_| self.facts);
-                    pending.extend(index.instances.iter().chain(facts).filter(|x| !self.slots[x.1 as usize] && applies(x, |i| self.slots[i as usize])).map(|x| x.1 as usize));
+                    index.instances.each_matching_unloaded(&self.slots, &mut pending);
+                    if self.facts {
+                        index.catalog.facts.each_matching_unloaded(&self.slots, &mut pending);
+                    }
                     if pending.is_empty() { break }
                 }
                 round = std::mem::take(&mut pending);
@@ -616,7 +826,7 @@ impl<'i, 'a> Loaded<'i, 'a> {
                 continue
             };
             let r = index.rows[i];
-            if index.slots[i].name.starts_with('#') { pending.extend(&index.helpers); continue }
+            if index.slots[i].is_helper() { pending.extend(&index.helpers); continue }
             if i == r.first { pending.extend(r.first + 1..r.first + r.width); } else { pending.push(r.first); }
             let seg = index.deps[r.part].segment;
             // A block mentions everything that its generated rows do.
@@ -668,8 +878,14 @@ impl<'i, 'a> Loaded<'i, 'a> {
         Ok(m)
     }
 
-    fn import(&self, m: &mut Module, slots: &[usize]) -> Result<()> {
-        slots.iter().filter(|&&i| i == self.index.rows[i].first).try_for_each(|&i| self.index.import(m, i, self.live))
+    fn import(&mut self, m: &mut Module, slots: &[usize]) -> Result<()> {
+        let mut dep_buf = Vec::new();
+        for &i in slots {
+            if i == self.index.rows[i].first {
+                self.index.import(m, i, self.live, &mut self.compared, &mut dep_buf)?;
+            }
+        }
+        Ok(())
     }
 
     fn link(&self, m: &mut Module, needs: &Needs) -> Result<()> {
@@ -679,7 +895,7 @@ impl<'i, 'a> Loaded<'i, 'a> {
     /// Whether these can come after others. Helpers change what `+` means, and
     /// the order of rules matters.
     fn can_wait(&self, slots: &[usize]) -> bool {
-        !slots.iter().any(|&i| self.index.slots[i].name.starts_with('#')) && self.rules(slots).next().is_none()
+        !slots.iter().any(|&i| self.index.slots[i].is_helper()) && self.rules(slots).next().is_none()
     }
 }
 
@@ -705,6 +921,7 @@ impl Load for Loaded<'_, '_> {
 /// Changing the import list or an export facade requires a new snapshot.
 pub struct Client<'a> {
     name: String,
+    warn_unary: bool,
     index: Index<'a>,
     original: &'a Unit<'a>,
     /// What the sources so far have loaded.
@@ -725,13 +942,13 @@ struct Kept {
     /// Those that this module has already passed `Contents::check` for.
     compared: Vec<bool>,
     /// The declarations that are there: their names and text, and what came out.
-    begun: Vec<(Text, Output)>,
+    begun: Vec<(Text, RootRows)>,
 }
 
 impl Kept {
     /// Verify any import slots in `module` not already in `before`, and record
     /// every slot now present in `module` as compared.
-    fn checked(index: &Index<'_>, start: Start, module: Module, slots: Vec<bool>, before: &[bool], begun: Vec<(Text, Output)>) -> Result<Self> {
+    fn checked(index: &Index<'_>, start: Start, module: Module, slots: Vec<bool>, before: &[bool], begun: Vec<(Text, RootRows)>) -> Result<Self> {
         Contents::new(index.deps, index.slots).check(&module, before)?;
         let compared = {
             let arena = module.arena();
@@ -761,8 +978,8 @@ impl Opened<'_> {
         if original.filters.iter().any(|f| f.export) { return Err(invalid("expected non-exporting client")) }
         let (slots, deps) = import_plan(&seg.dependencies, &self.project, &self.modules)?;
         if slots != seg.imported() { return Err(invalid("stale import plan")) }
-        let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
-        run(&Client { name: name.to_owned(), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
+        let index = Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), &seg.registry_view)?;
+        run(&Client { name: name.to_owned(), warn_unary: self.project.entry(name), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
     }
 }
 
@@ -776,8 +993,8 @@ impl Extended<'_, '_, '_> {
         let modules = LayeredModules { base: Some(&self.base.build.modules), extra: &self.build.modules };
         let (slots, deps) = import_plan(&seg.dependencies, &projects, &modules)?;
         if slots != seg.imported() { return Err(invalid("stale import plan")) }
-        let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
-        run(&Client { name: name.to_owned(), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
+        let index = Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), &seg.registry_view)?;
+        run(&Client { name: name.to_owned(), warn_unary: projects.entry(name), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
     }
 }
 
@@ -822,7 +1039,7 @@ impl Statements<'_> {
         let run = |_, m: &mut Module, load: &mut dyn Load| {
             let mut ast = unit.ast();
             let roots = std::mem::take(&mut ast.roots);
-            let mut rows = seg.declarations().iter().peekable();
+            let mut rows = seg.declarations().iter().enumerate().peekable();
             let mut found = vec![];
             for part in &parts {
                 for i in part.roots.clone() {
@@ -830,31 +1047,33 @@ impl Statements<'_> {
                     ast.roots.push(roots[i]);
                     let width = unit.widths[i];
                     let mut installs = false;
-                    if width != 0 { while rows.next_if(|sig| sig.name.starts_with('#')).is_some() { installs = true; } }
+                    if width != 0 { while rows.next_if(|(_, sig)| sig.name.starts_with('#')).is_some() { installs = true; } }
                     // Proofs take most of the time and don't matter here,
                     // unless the arithmetic of later statements comes from them.
                     let mut sig = None;
                     let mut seen = 0;
                     while seen < width {
                         let next_sig = rows.next();
-                        if next_sig.is_some_and(|s| !is_lifted(&s.name)) {
+                        if next_sig.is_some_and(|(_, s)| !is_lifted(&s.name)) {
                             seen += 1;
                             sig = next_sig;
                         }
                     }
-                    if width == 1 && !installs && let Some(sig) = sig { state_checked(&mut ast, 0, sig); }
+                    if width == 1 && !installs && let Some((row_idx, sig)) = sig {
+                        state_checked(&mut ast, 0, sig, seg.row_ty(row_idx)?);
+                    }
                     let stated = width == 1 && states(&ast, roots[i]);
                     attempt(m, load, |m| elaborate(m, &mut ast))?;
                     ast.roots.clear();
                     if !stated { continue }
                     let id = m.len() as u32 - 1;
                     let back = attempt(m, load, |m| m.read_back(id, &leaf(&ast, roots[i]).0).map_err(rejected))?;
-                    found.push((sig.unwrap().name.clone(), back));
+                    found.push((sig.unwrap().1.name.clone(), back));
                 }
             }
             Ok(found)
         };
-        Ok(Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?.within(name, unit, false, None, run)?.value)
+        Ok(Index::new(&deps, &slots, Arc::new(Slots::of(&slots)), seg.scope.as_ref(), &seg.registry_view)?.within(name, unit, false, None, run)?.value)
     }
 }
 
@@ -898,7 +1117,8 @@ impl Client<'_> {
 
     fn elaborated(&self, unit: &Unit<'_>, out: Compiled, module: Module) -> Result<Elaborated<'_>> {
         let (rows, names) = storage::expand(unit, &out.layout, &self.name, self.index.slots)?;
-        Ok(Elaborated { output: out.output, module, client: self, rows, names, contents: OnceCell::new() })
+        let output = export_roots(&module, &out.roots)?;
+        Ok(Elaborated { output, module, client: self, rows, names, contents: OnceCell::new() })
     }
 
     fn unit<'s>(&self, source: &'s str) -> Result<Unit<'s>> {
@@ -935,7 +1155,7 @@ impl Client<'_> {
         let copy = Mutex::new(Some(Fork { module: all.module.copy(), slots: all.slots.clone(), compared: all.compared.clone(), next: first }));
         let all = kept.insert(all);
         let (index, name, start) = (&self.index, &*self.name, &all.start);
-        let mut found = index.on_all(&Crew::new(schedule::width()), name, unit, first, true, &|fork, run| {
+        let mut found = index.on_all(&Crew::new(schedule::width()), name, unit, first, true, self.warn_unary, &|fork, run| {
             let fork = fork.or_else(|| copy.lock().unwrap_or_else(PoisonError::into_inner).take());
             index.within_start(name, start.clone(), fork, run)
         })?;
@@ -961,12 +1181,15 @@ impl Client<'_> {
                 loaded.import(&mut module, &new)?;
                 loaded.link(&mut module, &start.needs)?;
                 module.import_registrations(&RegistryView::merge(&[&self.index.registered(&start.needs)])).map_err(invalid)?;
-                return Kept::checked(&self.index, start, module, loaded.slots, &compared, begun)
+                let mut merged = compared;
+                for (dst, &src) in merged.iter_mut().zip(&loaded.compared) { *dst |= src; }
+                return Kept::checked(&self.index, start, module, loaded.slots, &merged, begun)
             }
         }
         let mut loaded = Loaded::new(&self.index, &start);
-        let module = loaded.begin(&self.name, &start)?;
-        Kept::checked(&self.index, start, module, loaded.slots, &[], vec![])
+        let mut module = loaded.begin(&self.name, &start)?;
+        module.warn_unary = self.warn_unary;
+        Kept::checked(&self.index, start, module, loaded.slots, &loaded.compared, vec![])
     }
 }
 
@@ -1243,10 +1466,12 @@ mod tests {
             let first = refused(&one);
             assert!(first.contains("swap(color5)"), "{first}");
             for source in [&good, &again, &uses] {
-                let alone = find(&one, source)?.0;
+                let (alone, alone_m) = find(&one, source)?;
+                let alone_out = export_roots(&alone_m, &alone.roots)?;
                 for _ in 0..20 {
-                    let found = find(&many, source)?.0;
-                    assert_eq!((&found.output, &found.layout, &found.delta), (&alone.output, &alone.layout, &alone.delta));
+                    let (found, found_m) = find(&many, source)?;
+                    let found_out = export_roots(&found_m, &found.roots)?;
+                    assert_eq!((&found_out, &found.layout, &found.delta), (&alone_out, &alone.layout, &alone.delta));
                     assert_eq!((&found.reads, &found.touched), (&alone.reads, &alone.touched));
                     assert_eq!(found.restarts, 0, "the walkers found different statements");
                     let found = refused(&many);
@@ -1281,7 +1506,7 @@ mod tests {
             "fn a → Nat { three }",
         ].map(|q| format!("import base; {q}"));
         let build = open(&dir, &[("base", base), ("client", "import base;")]).unwrap();
-        let ask = |client: &Client<'_>, q: &str| client.compile(&client.unit(q).unwrap()).map(|(found, _)| (found.output, found.layout)).map_err(|e| e.to_string());
+        let ask = |client: &Client<'_>, q: &str| client.compile(&client.unit(q).unwrap()).and_then(|(found, m)| Ok((export_roots(&m, &found.roots)?, found.layout))).map_err(|e| e.to_string());
         let alone = questions.each_ref().map(|q| build.with_client("client", |client| Ok(ask(client, q))).unwrap());
         assert_eq!(alone.each_ref().map(|found| found.is_ok()), [true, true, true, false, true, true, false, true]);
         for order in [[0, 1, 2, 3, 4, 5, 6, 7], [7, 6, 5, 4, 3, 2, 1, 0], [3, 6, 1, 5, 0, 4, 2, 7]] {
@@ -1312,7 +1537,7 @@ mod tests {
         let two = "import base; inst fn named_two() → Named<Color> { Named { name: λ _ => 2 } }";
         let imports = "import base; import one; import two;";
         let build = open(&dir, &[("base", base), ("one", one), ("two", two), ("client", imports)]).unwrap();
-        let ask = |client: &Client<'_>, q: &str| client.compile(&client.unit(&format!("{imports} {q}")).unwrap()).map(|(found, _)| found.output).map_err(|e| e.to_string());
+        let ask = |client: &Client<'_>, q: &str| client.compile(&client.unit(&format!("{imports} {q}")).unwrap()).and_then(|(found, m)| export_roots(&m, &found.roots)).map_err(|e| e.to_string());
         let used = "fn a → Nat { Red.name() }";
         let alone = build.with_client("client", |client| Ok(ask(client, used))).unwrap().unwrap_err();
         assert!(alone.contains("named_one") && alone.contains("named_two"), "{alone}");
@@ -1346,14 +1571,54 @@ mod tests {
             assert_eq!(find(index, same), None);
 
             // `small` says `four = 3` where it is used, which isn't so.
-            let mut mixed = Index::new(index.deps, index.slots, None, index.view)?;
-            let ids = &mut Arc::get_mut(&mut mixed.catalog).unwrap().ids;
+            let mut mixed = Index::new(index.deps, index.slots, Arc::new(Slots::of(index.slots)), None, index.view)?;
+            let ids = Arc::get_mut(&mut Arc::get_mut(&mut mixed.catalog).unwrap().ids).unwrap();
             let [three, four] = ["three", "four"].map(|name| Symbol::new("base", name));
             let (a, b) = (ids.get(&three).unwrap(), ids.get(&four).unwrap());
             ids.set(&three, b);
             ids.set(&four, a);
             let error = find(&mixed, "import base; theorem wrong: four = 3 { small }").unwrap();
             assert!(error.contains("`small` is not what was checked in `base`"), "{error}");
+            Ok(())
+        }).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Even when two dependencies share the exact same kernel `FactRef` (two
+    /// `axiom : Nat` declarations) and `VerifiedImport` is cached, swapping
+    /// them MUST still fail `Contents::check`.
+    #[test]
+    fn verified_import_rejects_swapped_identical_axioms() {
+        let dir = std::env::temp_dir().join(format!("k1-verified-axiom-swap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let base = "axiom a: Nat;
+            axiom b: Nat;
+            theorem id_a: a = a { Refl() }";
+        let ok_src = "import base; theorem ok: a = a { id_a }";
+        let build = open(&dir, &[("base", base), ("client", ok_src)]).unwrap();
+        build.with_client("client", |client| {
+            let index = &client.index;
+            let find = |index: &Index<'_>, source| {
+                let crew = Crew::new(1);
+                let _busy = crew.at_work();
+                index.compile(&crew, "client", &Unit::parse_in(source, index.slots).unwrap(), true).err().map(|e| e.to_string())
+            };
+            // First check captures `VerifiedImport` for `base::id_a`.
+            assert_eq!(find(index, ok_src), None);
+            let base_seg = &build.modules["base"];
+            let id_a_local = base_seg.declarations().iter().position(|s| s.name == "id_a").unwrap();
+            assert!(base_seg.verified(id_a_local).get().is_some());
+
+            // Swapping `a` and `b` keeps identical kernel FactRefs (`Axiom(Nat)`),
+            // but content hashes differ, so `Contents::check` must still catch it.
+            let mut mixed = Index::new(index.deps, index.slots, Arc::new(Slots::of(index.slots)), None, index.view)?;
+            let ids = Arc::get_mut(&mut Arc::get_mut(&mut mixed.catalog).unwrap().ids).unwrap();
+            let [a_sym, b_sym] = ["a", "b"].map(|name| Symbol::new("base", name));
+            let (sa, sb) = (ids.get(&a_sym).unwrap(), ids.get(&b_sym).unwrap());
+            ids.set(&a_sym, sb);
+            ids.set(&b_sym, sa);
+            let error = find(&mixed, "import base; theorem wrong: b = b { id_a }").unwrap();
+            assert!(error.contains("`id_a` is not what was checked in `base`"), "{error}");
             Ok(())
         }).unwrap();
         fs::remove_dir_all(dir).unwrap();
@@ -1384,8 +1649,8 @@ mod tests {
 
             // Build an uncompared module where `small` says `four = 3`, just as in
             // `imports_are_what_was_checked`, and place it in `kept` with `compared` unset.
-            let mut mixed = Index::new(client.index.deps, client.index.slots, None, client.index.view)?;
-            let ids = &mut Arc::get_mut(&mut mixed.catalog).unwrap().ids;
+            let mut mixed = Index::new(client.index.deps, client.index.slots, Arc::new(Slots::of(client.index.slots)), None, client.index.view)?;
+            let ids = Arc::get_mut(&mut Arc::get_mut(&mut mixed.catalog).unwrap().ids).unwrap();
             let [three, four] = ["three", "four"].map(|name| Symbol::new("base", name));
             let (a, b) = (ids.get(&three).unwrap(), ids.get(&four).unwrap());
             ids.set(&three, b);

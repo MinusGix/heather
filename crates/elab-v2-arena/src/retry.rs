@@ -207,11 +207,11 @@ impl<'a> Elab<'a, '_> {
             }
             Global(id, ls) | Rec(id, ls) => {
                 // Pending arithmetic has a checked signature in the staging
-                // environment before its slots are committed to the arena.
-                if id as usize >= self.module.len() && let Some(state) = &self.module.tactics
-                    && state.dispatching && ls == 0 {
-                    let ty = &state.env.decl(id)?.ty;
-                    return self.a.proof(self.module, ty, &mut HashMap::default(), d);
+                // arena before its slots are committed to `db`.
+                if id as usize >= self.module.len() && self.module.has_staged() && ls == 0 {
+                    use heather_k1_tactics::KernelEnv;
+                    let entry = self.module.decl(id)?;
+                    return self.a.proof(self.module, &entry.ty, &mut HashMap::default(), d);
                 }
                 let ty = self.module.db.borrow().decl_type(id).map_err(|_| "invalid global")?;
                 self.a.import(self.module, ty, ls, d)

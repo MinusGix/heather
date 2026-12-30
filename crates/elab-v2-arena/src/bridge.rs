@@ -3,18 +3,6 @@ use super::*;
 use k1_arena::{ExprId as K, Tag as T};
 
 impl Arena {
-    // The kernel exports a leaf through a general graph traversal. Cache
-    // the raw, closed signature leaf, never its context-specific instance.
-    fn leaf(&mut self, module: &Module, x: K) -> Result<k::Expr> {
-        if let Some((_, leaf)) = self.leaves.iter().rev().find(|(id, _)| *id == x) {
-            return Ok(leaf.clone());
-        }
-        let leaf = module.db.borrow().export(x).map_err(|_| "invalid signature leaf")?;
-        if self.leaves.len() == 32 { self.leaves.clear(); }
-        self.leaves.push((x, leaf.clone()));
-        Ok(leaf)
-    }
-
     pub fn import(&mut self, module: &Module, x: K, args: u32, d: usize) -> Result<E> {
         let args = self.levels.canonical_args(args)?;
         self.import_raw(module, x, args, d)
@@ -32,11 +20,13 @@ impl Arena {
             T::NatBig => self.number(module.db.borrow().number_at(x).ok_or("invalid literal")?)?,
             T::Const if len == 0 => Global(i, 0),
             T::Const => {
-                // Argument slices and generated signature levels are private
-                // to K1. Export only the leaf, never the enclosing DAG.
-                let leaf = self.leaf(module, x)?;
-                let k::Node::Const(_, ls) = &*leaf else { unreachable!() };
-                let ls = ls.iter().map(|l| self.levels.instantiate(l, args)).collect::<Result<_>>()?;
+                let ls = {
+                    let db = module.db.borrow();
+                    db.const_levels(x)
+                        .ok_or("invalid signature leaf")?
+                        .map(|l| self.levels.instantiate(l, args))
+                        .collect::<Result<Vec<_>>>()?
+                };
                 let ls = self.levels.list(ls)?;
                 if module.recursors.contains_key(&i) { Rec(i, ls) } else { Global(i, ls) }
             }
@@ -45,10 +35,8 @@ impl Arena {
                 let level = if i < 2 || !solve::Node::at_level(tag) {
                     i
                 } else {
-                    let leaf = self.leaf(module, x)?;
-                    use k::Node as N;
-                    let (N::Sort(l) | N::Empty(l) | N::Unit(l) | N::Triv(l) | N::SEmpty(l)) = &*leaf
-                        else { unreachable!() };
+                    let db = module.db.borrow();
+                    let l = db.level_at(x).ok_or("invalid signature leaf")?;
                     self.levels.instantiate(l, args)?
                 };
                 let mut kids = n.children();
@@ -66,11 +54,43 @@ impl Arena {
         memo: &mut Vec<Option<K>>,
         d: usize,
     ) -> Result<K> {
+        if memo.len() < self.nodes.len() {
+            memo.resize(self.nodes.len(), None);
+        }
+        let mut level_memo = vec![None; self.levels.expr_count()];
+        self.export_inner(module, x, memo, &mut level_memo, d)
+    }
+
+    fn export_level(
+        &mut self,
+        module: &mut Module,
+        l: u32,
+        level_memo: &mut [Option<k1_arena::LevelId>],
+    ) -> Result<k1_arena::LevelId> {
+        if let Some(Some(id)) = level_memo.get(l as usize) {
+            return Ok(*id);
+        }
+        let value = self.levels.closed(l)?;
+        let id = module.db.get_mut().intern_level(&value).map_err(|_| "level")?;
+        if let Some(slot) = level_memo.get_mut(l as usize) {
+            *slot = Some(id);
+        }
+        Ok(id)
+    }
+
+    fn export_inner(
+        &mut self,
+        module: &mut Module,
+        x: E,
+        memo: &mut [Option<K>],
+        level_memo: &mut [Option<k1_arena::LevelId>],
+        d: usize,
+    ) -> Result<K> {
         self.tick(d)?;
         let i = x.index();
         if x == E::NAT { return Ok(module.nat); }
-        if let Some(Some(y)) = memo.get(i) {
-            return Ok(*y);
+        if let Some(y) = memo[i] {
+            return Ok(y);
         }
         let node = self.get(x);
         let y = match node {
@@ -78,12 +98,23 @@ impl Arena {
             Var(i) => module.db.get_mut().var(i),
             Global(i, 0) => module.db.get_mut().constant(i, &[]),
             Global(i, args) | Rec(i, args) => {
-                let mut ls = Vec::with_capacity(self.levels.args(args).len());
-                for j in 0..self.levels.args(args).len() {
-                    let l = self.levels.closed(self.levels.args(args)[j])?;
-                    ls.push(module.db.get_mut().intern_level(&l).map_err(|_| "level")?);
+                let n_args = self.levels.args(args).len();
+                if n_args == 0 {
+                    module.db.get_mut().constant(i, &[])
+                } else if n_args <= 8 {
+                    let first = self.export_level(module, self.levels.args(args)[0], level_memo)?;
+                    let mut ls = [first; 8];
+                    for (j, slot) in ls.iter_mut().enumerate().take(n_args).skip(1) {
+                        *slot = self.export_level(module, self.levels.args(args)[j], level_memo)?;
+                    }
+                    module.db.get_mut().constant(i, &ls[..n_args])
+                } else {
+                    let mut ls = Vec::with_capacity(n_args);
+                    for j in 0..n_args {
+                        ls.push(self.export_level(module, self.levels.args(args)[j], level_memo)?);
+                    }
+                    module.db.get_mut().constant(i, &ls)
                 }
-                module.db.get_mut().constant(i, &ls)
             }
             Nat => Ok(module.nat),
             Lit(i) => module.db.get_mut().literal(i),
@@ -92,24 +123,20 @@ impl Arena {
             _ => {
                 let tag = node.tag().unwrap();
                 if let Some(i) = node.level() {
-                    let value = self.levels.closed(i)?;
-                    let l = module.db.get_mut().intern_level(&value).map_err(|_| "level")?;
+                    let l = self.export_level(module, i, level_memo)?;
                     module.db.get_mut().at_level(tag, l)
                 } else {
                     let mut kids = [module.nat; 4];
                     let children = node.children();
                     let n = children.len();
                     for (slot, child) in kids.iter_mut().zip(children) {
-                        *slot = self.export(module, child, memo, d + 1)?;
+                        *slot = self.export_inner(module, child, memo, level_memo, d + 1)?;
                     }
                     module.db.get_mut().make(tag, &kids[..n])
                 }
             }
         }
         .map_err(|_| "arena overflow")?;
-        if memo.len() <= i {
-            memo.resize(i + 1, None)
-        }
         memo[i] = Some(y);
         Ok(y)
     }

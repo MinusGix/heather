@@ -17,6 +17,12 @@ pub struct Label {
     /// was loaded first, so nothing that is written down may depend on them.
     place: u32,
     name_place: u32,
+    is_helper: bool,
+    is_lifted: bool,
+    is_synthetic: bool,
+    phase: u8,
+    /// Byte ranges `(space_last_start, sep_pos)` for `name.rsplit_once("::")`.
+    member_split: Option<(u32, u32)>,
 }
 
 #[derive(Default)]
@@ -30,7 +36,31 @@ struct Table {
 }
 static TABLE: RwLock<Option<Table>> = RwLock::new(None);
 
+/// Read-locked view into the process-wide symbol table, amortizing `TABLE.read()`
+/// across batched lookups without cloning `Vec<Symbol>`.
+pub(crate) struct SymbolTable<'a>(std::sync::RwLockReadGuard<'a, Option<Table>>);
+
+impl SymbolTable<'_> {
+    pub fn find(&self, module: &str, name: &str) -> Option<Symbol> {
+        self.0.as_ref()?.symbols.get(&(module, name)).copied()
+    }
+
+    pub fn named(&self, name: &str) -> &[Symbol] {
+        let Some(table) = self.0.as_ref() else { return &[] };
+        table.names.get(name).map_or(&[], |&idx| table.named[idx as usize].as_slice())
+    }
+
+    pub fn by_code(&self, code: u64) -> Option<Symbol> {
+        self.0.as_ref()?.codes.get(&code).copied()
+    }
+}
+
 impl Symbol {
+    /// Hold a single read lock on the global symbol table for batched queries.
+    pub(crate) fn read_table() -> SymbolTable<'static> {
+        SymbolTable(TABLE.read().unwrap())
+    }
+
     /// The symbol, if any module of this process has it.
     pub fn find(module: &str, name: &str) -> Option<Self> {
         TABLE.read().unwrap().as_ref()?.symbols.get(&(module, name)).copied()
@@ -45,7 +75,26 @@ impl Symbol {
         if let Some(found) = table.symbols.get(&(module, name)) { return *found }
         let (place, count) = (table.places.len() as u32, table.names.len() as u32);
         let name_place = table.names.get(name).copied();
-        let label: &'static Label = Box::leak(Box::new(Label { module: module.into(), name: name.into(), hash, place, name_place: name_place.unwrap_or(count) }));
+        let is_helper = name.starts_with('#');
+        let is_lifted = name.contains("#proof/");
+        let is_synthetic = name.starts_with(['#', '$']);
+        let phase = u8::from(name.starts_with("#nat/"));
+        let member_split = name.rsplit_once("::").map(|(space, _)| {
+            let space_last_start = space.rfind("::").map_or(0, |i| i + 2);
+            (space_last_start as u32, space.len() as u32)
+        });
+        let label: &'static Label = Box::leak(Box::new(Label {
+            module: module.into(),
+            name: name.into(),
+            hash,
+            place,
+            name_place: name_place.unwrap_or(count),
+            is_helper,
+            is_lifted,
+            is_synthetic,
+            phase,
+            member_split,
+        }));
         if name_place.is_none() {
             table.names.insert(&label.name, count);
             table.named.push(vec![]);
@@ -58,6 +107,16 @@ impl Symbol {
     }
 
     pub fn text(self) -> &'static str { &self.0.name }
+    pub fn is_helper(self) -> bool { self.0.is_helper }
+    pub fn is_lifted(self) -> bool { self.0.is_lifted }
+    pub fn is_synthetic(self) -> bool { self.0.is_synthetic }
+    pub fn phase(self) -> u8 { self.0.phase }
+
+    /// For `A::B::foo`, returns `Some(("B", "foo"))`; for `foo`, returns `None`.
+    pub fn member_parts(self) -> Option<(&'static str, &'static str)> {
+        let (space_start, sep) = self.0.member_split?;
+        Some((&self.0.name[space_start as usize..sep as usize], &self.0.name[sep as usize + 2..]))
+    }
 
     /// Every symbol of this process that has this name, in no order that means something.
     pub fn named(name: &str) -> Vec<Self> {

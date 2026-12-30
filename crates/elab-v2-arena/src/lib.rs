@@ -58,7 +58,9 @@ mod hydration;
 mod info;
 mod stop;
 pub use stop::Stop;
-pub use hydration::{BlockForm, Form, Imports, Learned, LeftOut, MEMBER, Slots};
+pub use hydration::{
+    BlockForm, CachedHeadKeys, CachedParentKeys, Form, Imports, Learned, LeftOut, MEMBER, Slots,
+};
 pub use info::{
     GoalAt, InfoItem, InfoKind, TypeAt, global_at, goal_at, local_def_at, local_occurrences,
     member_at, member_info_at, type_at,
