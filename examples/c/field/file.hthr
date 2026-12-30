@@ -1,0 +1,88 @@
+// The compiler supplies type and layout measurements, which are checked
+// for consistency with this operation. The checker reads the definition
+// and binds it to the unrelocated instruction bytes by symbol name.
+export import self::layout;
+export import examples::c::object::leaf;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::data::list::list;
+
+namespace C::Field {
+    struct Certificate(
+        file: List<Byte>, t: Object::Target, q: Input, d: Definition, s: Selection(d.kind), values: List<ℕ>,
+    ) {
+        parsed: q.reads(d) = true,
+        measured: s.matches(values) = true,
+        body: Object::Leaf(t, file, d.name, code(d.kind.op(), t, s.offset).bytes()),
+        decoded: Code::RightWith([], code(d.kind.op(), t, s.offset)),
+    }
+
+    struct At(
+        k: Kind, s: Selection(k), space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address,
+        layout: Object::Transfer::Layout(space), v: View, addr: Linear,
+    ) {
+        region: Store::Region(space, a, s.size, false),
+        memory: layout.RepresentsPointers(mem, v.mem),
+        here: layout.at(a) = addr,
+        nonnull: addr ≠ 0,
+        aligned: addr.to_nat() % s.align = 0,
+        extent: addr.to_nat() + s.size <= 2 ^ 64,
+    }
+
+    fn Answer(
+        q: Input,
+        d: Definition,
+        s: Selection(d.kind),
+        space: Store::Space,
+        mem: Store::Pointers::Heap,
+        a: Store::Address,
+        layout: Object::Transfer::Layout(space),
+        x: Value,
+        v, w: View,
+    ) → Sort {
+        ZObject::Returned(v, d.kind.op().effect(v, layout.at(Store::offset(a, s.offset))), w)
+            ∧ d.kind.Matches(layout, x, w.gpr.rax)
+            ∧ ((y: Value) → (after: Store::Pointers::Heap) →
+                (q.Returns(d, s, space, mem, a, y, after) ↔ (y = x ∧ after = mem)))
+    }
+
+    theorem Certificate::get(
+        { file: List<Byte> }, { t: Object::Target }, { q: Input }, { d: Definition }, { s: Selection(d.kind) },
+        { values: List<ℕ> },
+        checked: Certificate(file, t, q, d, s, values),
+        space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, x: Value,
+        layout: Object::Transfer::Layout(space), own: Rights,
+        sound: Rights::Sound(own),
+        v: View,
+        call: Called(own, v),
+        loaded: own.Holds(v.rip, code(d.kind.op(), t, s.offset).bytes()),
+        at: At(d.kind, s, space, mem, a, layout, v, t.pointer(v)),
+        field: d.kind.Result(space, mem, Store::offset(a, s.offset), x),
+        access: d.kind.op().Allows(own, layout.at(Store::offset(a, s.offset))),
+    ): Eventually(own, Answer(q, d, s, space, mem, a, layout, x, v), v) {
+        let op := d.kind.op();
+        let pos := Store::offset(a, s.offset);
+        have addr := layout.index(a, s.offset);
+        rw(at.here) in addr;
+        have program := CPU::basic(own, sound, v.rip, code(op, t, s.offset), checked.decoded, loaded);
+        have ran: Eventually(own, ZObject::Returned(v, op.effect(v, layout.at(pos))), v) := {
+            rw(addr) in access;
+            rw(addr);
+            execute(own := own, v := v, op, t, s.offset, program, call, access)
+        };
+        have room: s.offset + d.kind.needed() <= s.size := {
+            have fits := s.fits;
+            have enough := s.enough;
+            by omega
+        };
+        have match_value := interpret(d.kind, layout, mem, v, pos, x, at.memory,
+            at.region.part(s.offset, d.kind.needed(), room), field);
+        have source: q.Returns(d, s, space, mem, a, x, mem) := ⟨checked.parsed, at.region, field, Refl()⟩;
+        Eventually::weaken(own := own, P := ZObject::Returned(v, op.effect(v, layout.at(pos))),
+            Q := Answer(q, d, s, space, mem, a, layout, x, v), v := v, ran, λ w h =>
+            ⟨h, { rw(h.result); match_value }, q.only(d, s, space, mem, a, x, source)⟩)
+    }
+}

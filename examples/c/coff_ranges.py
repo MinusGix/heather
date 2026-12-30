@@ -116,7 +116,10 @@ def measure(unit, data):
             raise ValueError("COFF start disagrees with nm")
         length = ranges.get(start)
         basis = ".pdata"
-        leaf = LEAVES.get(fn.get("certificate", {}).get("kind"))
+        certificate = fn.get("certificate", {})
+        leaf = LEAVES.get(certificate.get("kind"))
+        if certificate.get("kind") == "field body":
+            leaf = certificate["code_bytes"]
         if leaf:
             if length is not None and length != leaf:
                 raise ValueError("checked leaf and unwind range disagree")

@@ -1,0 +1,102 @@
+// Scalars use initialized ordinary bytes. Pointer values keep their
+// allocation identities. Taking the address does not read any byte.
+export import self::source;
+import std::data::bitvec::signed;
+import std::core::option;
+
+namespace C::Field {
+    inductive Value {
+        signed(z: Int),
+        unsigned(n: ℕ),
+        pointer(x: Store::Pointer),
+    }
+
+    fn scalar({ n: ℕ }, signed: Bool, x: BitVec(Succ(n))) → Value {
+        if signed { Value::signed(x.to_int()) } else { Value::unsigned(x.to_nat()) }
+    }
+
+    fn plain(mem: Store::Pointers::Heap) → Store::Cells {
+        λ a => match mem(a) {
+            byte(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    fn Kind::Result(
+        k: Kind,
+        space: Store::Space,
+        mem: Store::Pointers::Heap,
+        field: Store::Address,
+        value: Value,
+    ) → Sort {
+        match k {
+            word32(s) => ∃ x: u32, Store::integer(plain(mem), field, 4) = Some(x) ∧ value = scalar(s, x),
+            word64(s) => ∃ x: u64, Store::integer(plain(mem), field, 8) = Some(x) ∧ value = scalar(s, x),
+            pointer => ∃ p: Store::Pointer, Store::Pointers::Holds(mem, field, p)
+                ∧ Store::Pointers::valid(space, p) = true
+                ∧ value = Value::pointer(p),
+            address => value = Value::pointer(Some(field)),
+        }
+    }
+
+    theorem Kind::only(
+        k: Kind, space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, x, y: Value,
+        got: k.Result(space, mem, a, x),
+        other: k.Result(space, mem, a, y),
+    ): y = x {
+        match k generalizing (got, other) {
+            word32(s) => {
+                have ⟨v, r, eq⟩ := got;
+                have ⟨w, l, ans⟩ := other;
+                ans.trans(cong_fn(λ (z: u32) => scalar(s, z), Option::some_inj(l.symm.trans(r)))).trans(eq.symm)
+            },
+            word64(s) => {
+                have ⟨v, r, eq⟩ := got;
+                have ⟨w, l, ans⟩ := other;
+                ans.trans(cong_fn(λ (z: u64) => scalar(s, z), Option::some_inj(l.symm.trans(r)))).trans(eq.symm)
+            },
+            pointer => {
+                have ⟨p, r, _, eq⟩ := got;
+                have ⟨q, l, _, ans⟩ := other;
+                ans.trans(cong_fn(Value::pointer, Store::Pointers::unique(l, r))).trans(eq.symm)
+            },
+            address => {
+                have u: x = Value::pointer(Some(a)) := got;
+                have v: y = Value::pointer(Some(a)) := other;
+                v.trans(u.symm)
+            },
+        }
+    }
+
+    fn Input::Returns(
+        q: Input,
+        d: Definition,
+        s: Selection(d.kind),
+        space: Store::Space,
+        mem: Store::Pointers::Heap,
+        a: Store::Address,
+        x: Value,
+        after: Store::Pointers::Heap,
+    ) → Sort {
+        q.reads(d) = true
+            ∧ Store::Region(space, a, s.size, false)
+            ∧ d.kind.Result(space, mem, Store::offset(a, s.offset), x)
+            ∧ after = mem
+    }
+
+    theorem Input::only(
+        q: Input, d: Definition, s: Selection(d.kind), space: Store::Space, mem: Store::Pointers::Heap,
+        a: Store::Address, x: Value,
+        got: q.Returns(d, s, space, mem, a, x, mem),
+        y: Value, after: Store::Pointers::Heap,
+    ): q.Returns(d, s, space, mem, a, y, after) ↔ (y = x ∧ after = mem) {
+        have ⟨parsed, region, value, _⟩ := got;
+        ⟨
+            λ other => {
+                have ⟨_, _, read, same⟩ := other;
+                ⟨d.kind.only(space, mem, Store::offset(a, s.offset), x, y, value, read), same⟩
+            },
+            λ eq => ⟨parsed, region, { rw(eq.left); value }, eq.right⟩,
+        ⟩
+    }
+}

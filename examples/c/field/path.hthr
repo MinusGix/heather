@@ -1,0 +1,85 @@
+// Follow an explicitly typed pointer into another record. A successful
+// pointer load alone does not license the second access. The caller
+// needs a complete object at the returned position, including its type.
+export import self::heap;
+import std::core::option;
+
+namespace C::Field {
+    struct Getter {
+        text: Input,
+        defn: Definition,
+        member: Selection(defn.kind),
+    }
+
+    // Spelling is checked. Agreement of the declarations between two
+    // translation units remains a condition on the two environments.
+    struct Connects(f, g: Getter) {
+        pointer: f.defn.kind = Kind::pointer,
+        record: f.defn.result = g.defn.record,
+        qualifier: f.defn.constant = true → g.defn.readonly = true,
+    }
+
+    fn Getter::Call(
+        f: Getter,
+        space: Store::Space,
+        mem: Store::Pointers::Heap,
+        a: Store::Address,
+        x: Value,
+        after: Store::Pointers::Heap,
+    ) → Sort {
+        f.text.Returns(f.defn, f.member, space, mem, a, x, after)
+    }
+
+    fn Through(
+        f, g: Getter,
+        space: Store::Space,
+        mem: Store::Pointers::Heap,
+        a: Store::Address,
+        y: Value,
+        after: Store::Pointers::Heap,
+    ) → Sort {
+        Connects(f, g) ∧ ∃ b: Store::Address, ∃ mid: Store::Pointers::Heap,
+            f.Call(space, mem, a, Value::pointer(Some(b)), mid) ∧ g.Call(space, mid, b, y, after)
+    }
+
+    fn address_of(x: Value) → Store::Pointer {
+        match x {
+            pointer(p) => p,
+            _ => None,
+        }
+    }
+
+    theorem only_path(
+        f, g: Getter, space: Store::Space, mem: Store::Pointers::Heap, a, b: Store::Address, x: Value,
+        connection: Connects(f, g),
+        first: f.Call(space, mem, a, Value::pointer(Some(b)), mem),
+        second: g.Call(space, mem, b, x, mem),
+        y: Value, after: Store::Pointers::Heap,
+    ): Through(f, g, space, mem, a, y, after) ↔ (y = x ∧ after = mem) {
+        have known := g.text.only(g.defn, g.member, space, mem, b, x, second, y, after);
+        ⟨
+            λ h => {
+                have ⟨_, other, mid, start, finish⟩ := h;
+                have ⟨same, stable⟩ := f.text.only(f.defn, f.member, space, mem, a, Value::pointer(Some(b)), first,
+                    Value::pointer(Some(other)), mid).mp(start);
+                have eq: other = b := Option::some_inj(cong_fn(address_of, same));
+                rw(eq, stable) in finish;
+                known.mp(finish)
+            },
+            λ result => ⟨connection, b, mem, first, known.mpr(result)⟩,
+        ⟩
+    }
+
+    theorem null_stops(
+        f, g: Getter, space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address,
+        first: f.Call(space, mem, a, Value::pointer(None), mem),
+        y: Value, after: Store::Pointers::Heap,
+        got: Through(f, g, space, mem, a, y, after),
+    ): False {
+        have ⟨_, b, mid, start, _⟩ := got;
+        have ⟨eq, _⟩ := f.text.only(f.defn, f.member, space, mem, a, Value::pointer(None), first,
+            Value::pointer(Some(b)), mid).mp(start);
+        have bad: Some(b) = None := cong_fn(address_of, eq);
+        Option::none_ne_some(bad.symm)
+    }
+}

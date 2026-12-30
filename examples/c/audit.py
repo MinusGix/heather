@@ -209,11 +209,14 @@ def main():
                      help="check string returns against the objects and observations from a linked image")
     cli.add_argument("--prove-pointers", action="store_true",
                      help="check pairs that get and set an initial void * field in one object")
+    cli.add_argument("--prove-fields", action="store_true",
+                     help="check direct member returns or address calculations against measured layouts")
     opt = cli.parse_args()
     if opt.check_clang and not opt.gcc_info:
         cli.error("--check-clang requires --gcc-info")
-    if opt.prove_constants or opt.prove_strings or opt.prove_pointers:
+    if opt.prove_constants or opt.prove_strings or opt.prove_pointers or opt.prove_fields:
         import accessors
+        import fields
         from leaves import prove
         from k1 import ROOT
         if Path.cwd() != ROOT:
@@ -229,6 +232,8 @@ def main():
                       constants=opt.prove_constants, image=opt.prove_strings)
             if opt.prove_pointers:
                 accessors.prove(opt.out / "proofs" / str(i + 1), unit, expanded)
+            if opt.prove_fields:
+                fields.prove(opt.out / "proofs" / str(i + 1), unit, expanded)
 
         units.extend(inventory(db, f"{i + 1} {db.resolve().parent.name}", on_unit,
                                gcc_info=opt.gcc_info, check_clang=opt.check_clang,

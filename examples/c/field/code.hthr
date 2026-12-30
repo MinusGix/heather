@@ -1,0 +1,134 @@
+// One register load or address calculation and a return. Record the
+// entire encoding, including the signed displacement size. The decoder
+// checks these encodings when a concrete object is presented.
+export import self::source;
+export import examples::c::zobject::immediate;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Asm;
+import x86::Thread::Ranges;
+import x86::Thread::Operands;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import std::word;
+
+namespace C::Field {
+    inductive Op {
+        dword,
+        qword,
+        address,
+    }
+
+    fn Kind::op(k: Kind) → Op {
+        match k {
+            word32(_) => Op::dword,
+            address => Op::address,
+            _ => Op::qword,
+        }
+    }
+
+    fn operand(t: Object::Target, n: ℕ) → List<ℕ> {
+        let base := match t {
+            sysv => 7,
+            windows => 1,
+        };
+        if n == 0 {
+            [base]
+        } else {
+            if n < 128 {
+                [64 + base, n]
+            } else {
+                [128 + base, n % 256, (n / 256) % 256, (n / 65536) % 256, (n / 16777216) % 256]
+            }
+        }
+    }
+
+    fn code(op: Op, t: Object::Target, n: ℕ) → Code {
+        let base := match t {
+            sysv => Gpr::rdi,
+            windows => Gpr::rcx,
+        };
+        let src := Asm::after(base, n);
+        let args := operand(t, n);
+        let line := match op {
+            dword => asm([0x8b, ..args], Asm::load(Size::b32, Gpr::rax, src)),
+            qword => asm([0x48, 0x8b, ..args], Asm::load(Size::b64, Gpr::rax, src)),
+            address => asm([0x48, 0x8d, ..args], Instr::move(Move::lea(Size16Up::b64, Gpr::rax, src))),
+        };
+        [line, asm([0xc3], Asm::ret)]
+    }
+
+    fn Op::effect(op: Op, v: View, field: Linear) → Linear {
+        match op {
+            dword => Bits::zext(64, v.mem.word(32, 4, field)),
+            qword => v.mem.word(64, 8, field),
+            address => field,
+        }
+    }
+
+    fn Op::Allows(op: Op, own: Rights, field: Linear) → Sort {
+        match op {
+            dword => own.Reads(Range::mk(field, 4)),
+            qword => own.Reads(Range::mk(field, 8)),
+            address => Unit,
+        }
+    }
+
+    theorem execute(
+        { own: Rights }, { v: View }, op: Op, t: Object::Target, n: ℕ,
+        prog: Program(own, v.rip, code(op, t, n)),
+        g: Called(own, v),
+        access: op.Allows(own, t.pointer(v) + bv(n, 64)),
+    ): Eventually(own, ZObject::Returned(v, op.effect(v, t.pointer(v) + bv(n, 64))), v) {
+        have sum := Follows::moved_sum(t.pointer(v), bv(n, 64));
+        rw(sum) in access;
+        rw(sum);
+        let stack := Rights::reading(v.gpr.rsp, 8, g.readable);
+        match op generalizing (prog, access) {
+            dword => match t generalizing (prog, access) {
+                sysv => Program::run(own := own, base := v.rip, lines := code(Op::dword, Object::Target::sysv, n),
+                    prog, [], ZObject::Returned(v, Op::dword.effect(v, Act::moved(v.gpr.rdi, bv(n, 64)))),
+                    0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (Rights::reading(Act::moved(v.gpr.rdi, bv(n, 64)), 4, access), (stack, (g.lands, ZObject::Returned::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), Refl(), Refl(), Refl(), Refl(),
+                    ))))),
+                windows => Program::run(own := own, base := v.rip, lines := code(Op::dword, Object::Target::windows, n),
+                    prog, [], ZObject::Returned(v, Op::dword.effect(v, Act::moved(v.gpr.rcx, bv(n, 64)))),
+                    0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (Rights::reading(Act::moved(v.gpr.rcx, bv(n, 64)), 4, access), (stack, (g.lands, ZObject::Returned::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), Refl(), Refl(), Refl(), Refl(),
+                    ))))),
+            },
+            qword => match t generalizing (prog, access) {
+                sysv => Program::run(own := own, base := v.rip, lines := code(Op::qword, Object::Target::sysv, n),
+                    prog, [], ZObject::Returned(v, Op::qword.effect(v, Act::moved(v.gpr.rdi, bv(n, 64)))),
+                    0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (Rights::reading(Act::moved(v.gpr.rdi, bv(n, 64)), 8, access), (stack, (g.lands, ZObject::Returned::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), Refl(), Refl(), Refl(), Refl(),
+                    ))))),
+                windows => Program::run(own := own, base := v.rip, lines := code(Op::qword, Object::Target::windows, n),
+                    prog, [], ZObject::Returned(v, Op::qword.effect(v, Act::moved(v.gpr.rcx, bv(n, 64)))),
+                    0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (Rights::reading(Act::moved(v.gpr.rcx, bv(n, 64)), 8, access), (stack, (g.lands, ZObject::Returned::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), Refl(), Refl(), Refl(), Refl(),
+                    ))))),
+            },
+            address => match t generalizing (prog, access) {
+                sysv => Program::run(own := own, base := v.rip, lines := code(Op::address, Object::Target::sysv, n),
+                    prog, [], ZObject::Returned(v, Op::address.effect(v, Act::moved(v.gpr.rdi, bv(n, 64)))),
+                    0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (stack, (g.lands, ZObject::Returned::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), Refl(), Refl(), Refl(), Refl(),
+                    )))),
+                windows => Program::run(own := own, base := v.rip, lines := code(Op::address, Object::Target::windows, n),
+                    prog, [], ZObject::Returned(v, Op::address.effect(v, Act::moved(v.gpr.rcx, bv(n, 64)))),
+                    0, v, Linear::plus_zero(v.rip).symm,
+                    λ us => (stack, (g.lands, ZObject::Returned::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), Refl(), Refl(), Refl(), Refl(),
+                    )))),
+            },
+        }
+    }
+}

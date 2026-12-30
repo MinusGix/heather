@@ -72,6 +72,11 @@ const unsigned long long heather_access_probe[] = {{
     sizeof((({t} *)0)->{f}), sizeof(void *), _Alignof(void *), 8
 }};
 """.encode()
+    return observations(dest, unit, expanded, probe, 7)
+
+
+def observations(dest, unit, expanded, probe, count):
+    """Compile a table of constants in a dedicated section and read its unpadded portion."""
     source = dest / "measured.i"
     obj = dest / "measured.o"
     raw = dest / "measured.bin"
@@ -84,9 +89,10 @@ const unsigned long long heather_access_probe[] = {{
     invoke(cmd, cwd=unit["build"]["directory"])
     invoke(["objcopy", "--only-section=.hprobe", "-O", "binary", obj, raw])
     data = raw.read_bytes()
-    if len(data) not in (56, 64) or any(data[56:]):
+    size = 8 * count
+    if not size <= len(data) < size + 32 or any(data[size:]):
         raise Unsupported("unexpected probe size or padding")
-    values = list(struct.unpack_from("<7Q", data))
+    values = list(struct.unpack_from(f"<{count}Q", data))
     return {"command": cmd, "input_sha256": sha256(expanded + probe),
             "object_sha256": sha256(obj.read_bytes()), "values": values}
 

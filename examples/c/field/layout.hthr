@@ -1,0 +1,82 @@
+// Lift byte agreement to the selected source value. A number and a
+// pointer with the same representation do not have the same judgment.
+export import self::code;
+export import self::heap;
+export import examples::c::pointer::layout;
+import x86::Thread::View::{ View };
+import x86::Thread::Compare;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Field {
+    fn Kind::Matches(
+        k: Kind,
+        { space: Store::Space },
+        layout: Object::Transfer::Layout(space),
+        answer: Value,
+        reg: u64,
+    ) → Sort {
+        match k {
+            word32(s) => answer = scalar(s, Bits::zext(32, reg)),
+            word64(s) => answer = scalar(s, reg),
+            _ => ∃ p: Store::Pointer, answer = Value::pointer(p) ∧ reg = layout.encode(p),
+        }
+    }
+
+    theorem ordinary(
+        { space: Store::Space }, layout: Object::Transfer::Layout(space), mem: Store::Pointers::Heap, m: Bytewise,
+        repr: layout.RepresentsPointers(mem, m),
+    ): layout.Represents(plain(mem), m) {
+        λ a live x got => repr(a, live, x, {
+            rw(plain) in got;
+            rw(Store::Pointers::project);
+            match mem(a) generalizing (got) {
+                byte(_) => got,
+                unknown => by ground(got),
+                part(_, _) => by ground(got),
+            }
+        })
+    }
+
+    theorem raw(
+        { space: Store::Space }, layout: Object::Transfer::Layout(space), mem: Store::Pointers::Heap, m: Bytewise,
+        repr: layout.RepresentsPointers(mem, m),
+        a: Store::Address, n: ℕ,
+        r: Store::Region(space, a, n, false),
+        x: BitVec(8 * n),
+        got: Store::integer(plain(mem), a, n) = Some(x),
+    ): m.word(8 * n, n, layout.at(a)) = x {
+        have ⟨b, bytes, eq⟩ := Option::map_split(Store::little(plain(mem), a, n),
+            λ i => BitVec::of_nat(i), x, got);
+        have same := layout.little(plain(mem), m, ordinary(layout, mem, m, repr), a, n, b, r, bytes);
+        cong_fn(λ i => BitVec::of_nat(i, n := 8 * n), same).trans(eq)
+    }
+
+    theorem interpret(
+        k: Kind, { space: Store::Space }, layout: Object::Transfer::Layout(space), mem: Store::Pointers::Heap, v: View,
+        a: Store::Address, x: Value,
+        repr: layout.RepresentsPointers(mem, v.mem),
+        room: Store::Region(space, a, k.needed(), false),
+        got: k.Result(space, mem, a, x),
+    ): k.Matches(layout, x, k.op().effect(v, layout.at(a))) {
+        match k generalizing (room, got) {
+            word32(s) => {
+                have ⟨b, read, value⟩ := got;
+                have word := raw(layout, mem, v.mem, repr, a, 4, room, b, read);
+                have back: Bits::zext(32, Bits::zext(64, v.mem.word(32, 4, layout.at(a)))) = b :=
+                    Bits::low32(v.mem.word(32, 4, layout.at(a))).trans(word);
+                value.trans(cong_fn(λ (y: u32) => scalar(s, y), back.symm))
+            },
+            word64(s) => {
+                have ⟨b, read, value⟩ := got;
+                have word := raw(layout, mem, v.mem, repr, a, 8, room, b, read);
+                value.trans(cong_fn(λ (y: u64) => scalar(s, y), word.symm))
+            },
+            pointer => {
+                have ⟨p, read, _, value⟩ := got;
+                ⟨p, value, layout.read_pointer(mem, v.mem, a, p, room, repr, read)⟩
+            },
+            address => ⟨Some(a), got, Refl()⟩,
+        }
+    }
+}

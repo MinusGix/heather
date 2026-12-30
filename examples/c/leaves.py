@@ -37,12 +37,13 @@ def offsets(unit, expanded, patterns=(LEAF, literals.FUNCTION)):
             if main:
                 line = int(marker[1])
         else:
-            if main and raw.lstrip(b" \t").startswith((b"unsigned", b"const", b"void")):
+            if main:
                 i = start + len(raw) - len(raw.lstrip(b" \t"))
                 for pattern in patterns:
                     match = pattern.match(expanded, i)
                     if match:
-                        key = match[1].decode(), line
+                        name = match["name"] if "name" in match.groupdict() else match[1]
+                        key = name.decode(), line
                         result.setdefault(key, []).append(match.span())
             line += 1
         start += len(raw)

@@ -1256,10 +1256,15 @@ def main():
         pointers = tmp / "pointers.hthr"
         pointers.write_text("import examples::c::pointer::controls;\n")
         check(pointers, wire=tmp / "pointers.k1", seconds=600)
+        members = tmp / "members.hthr"
+        members.write_text("import examples::c::field::controls;\nimport examples::c::object::names;\n")
+        check(members, wire=tmp / "members.k1", seconds=600)
         if opt.objects:
+            import field_checks
             constant_rule(tmp)
             literal_controls(tmp, opt.drivers)
             pointer_rule(tmp)
+            field_checks.exercise(tmp)
         verified = objects(tmp, opt.drivers) if opt.objects else {}
         copies = copy_objects(tmp, opt.drivers) if opt.objects else {}
         libraries = hosted_objects(tmp) if opt.objects else {}

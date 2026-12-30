@@ -1,0 +1,101 @@
+// The same bytes can produce different signed and unsigned results.
+// A pointer value can be well formed without being usable as a record.
+import self::path;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Field::Controls {
+    fn blank → Store::Pointers::Heap { λ _ => Store::Pointers::Cell::unknown }
+
+    fn storage → Store::Space { λ _ => Some(Store::Block::mk(32, true)) }
+
+    fn a → Store::Address { (1, 0) }
+
+    fn b → Store::Address { (2, 0) }
+
+    fn get → Input {
+        Input::mk(b"typedef struct box Box;", b"Item *inner(const Box *self) { return self->item; }")
+    }
+
+    fn see → Input {
+        Input::mk(b"typedef struct thing Item;", b"int value(const Item *i) { return i->x; }")
+    }
+
+    fn box → Definition { Definition::mk(b"inner", b"Box", b"item", b"Item", false, true, Kind::pointer) }
+
+    fn item → Definition { Definition::mk(b"value", b"Item", b"x", b"int", false, true, Kind::word32(true)) }
+
+    fn start → Getter {
+        Getter::mk(get, box, Selection::mk(24, 8, 8, 8, 8, by omega, by omega, { have h: 8 <= 8 := by omega; h }))
+    }
+
+    fn next → Getter {
+        Getter::mk(see, item, Selection::mk(16, 4, 4, 4, 4, by omega, by omega, { have h: 4 <= 4 := by omega; h }))
+    }
+
+    theorem parsed: get.reads(box) = true ∧ see.reads(item) = true { ⟨Refl(), Refl()⟩ }
+
+    theorem connection: Connects(start, next) { ⟨Refl(), Refl(), λ _ => Refl()⟩ }
+
+    theorem wrong_argument:
+        (get with { body = b"Item *inner(const Box *self) { return i->item; }" }).reads(box) = false
+    {
+        Refl()
+    }
+
+    theorem wrong_offset: start.member.matches([24, 8, 16, 8, 8, 3, 8]) = false { Refl() }
+
+    theorem wrong_sign: next.member.matches([16, 4, 4, 4, 4, 2, 4]) = false { Refl() }
+
+    theorem no_read: Kind::address.Result(storage, blank, b, Value::pointer(Some(b))) { Refl() }
+
+    theorem uninitialized(x: Value, got: Kind::word32(true).Result(storage, blank, b, x)): False {
+        have ⟨_, read, _⟩ := got;
+        Option::none_ne_some(read)
+    }
+
+    fn bits → Store::Pointers::Heap { λ _ => Store::Pointers::Cell::byte(255) }
+
+    theorem negative: Kind::word32(true).Result(storage, bits, b, Value::signed(-1)) {
+        ⟨0xffffffff, Refl(), Refl()⟩
+    }
+
+    theorem positive: Kind::word32(false).Result(storage, bits, b, Value::unsigned(4294967295)) {
+        ⟨0xffffffff, Refl(), Refl()⟩
+    }
+
+    fn heap(p: Store::Pointer) → Store::Pointers::Heap { Store::Pointers::assign(bits, Store::offset(a, 8), p) }
+
+    theorem first(
+        p: Store::Pointer,
+        valid: Store::Pointers::valid(storage, p) = true,
+    ): start.Call(storage, heap(p), a, Value::pointer(p), heap(p)) {
+        ⟨Refl(), ⟨Store::Block::mk(32, true), Refl(), by omega, Refl()⟩,
+            ⟨p, Store::Pointers::placed(bits, Store::offset(a, 8), p), valid, Refl()⟩, Refl()⟩
+    }
+
+    theorem follows: Through(start, next, storage, heap(Some(b)), a, Value::signed(-1), heap(Some(b))) {
+        ⟨connection, b, heap(Some(b)), first(Some(b), Refl()),
+            ⟨Refl(), ⟨Store::Block::mk(32, true), Refl(), by omega, Refl()⟩, ⟨0xffffffff, Refl(), Refl()⟩, Refl()⟩⟩
+    }
+
+    fn end → Store::Address { (2, 32) }
+
+    theorem past(
+        y: Value, mem: Store::Pointers::Heap,
+        path: Through(start, next, storage, heap(Some(end)), a, y, mem),
+    ): False {
+        have ⟨_, p, mid, initial, final⟩ := path;
+        have ⟨same, _⟩ := get.only(box, start.member, storage, heap(Some(end)), a, Value::pointer(Some(end)),
+            first(Some(end), Refl()), Value::pointer(Some(p)), mid).mp(initial);
+        have eq: p = end := Option::some_inj(cong_fn(address_of, same));
+        have ⟨_, region, _, _⟩ := final;
+        have fits := region.fits;
+        have live: Some(Store::Block::mk(32, true)) = Some(region.block) := region.live;
+        rw(Option::some_inj(live).symm) in fits;
+        have room: p.snd + 16 <= 32 := fits;
+        rw(eq) in room;
+        have bad: 32 + 16 <= 32 := room;
+        by omega
+    }
+}

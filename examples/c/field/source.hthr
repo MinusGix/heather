@@ -1,0 +1,118 @@
+// A named record, one parameter, and a direct member return.
+// The surrounding translation unit supplies the member type and layout.
+// Check those observations against the requested operation and its bounds.
+export import examples::c::pointer::source;
+import std::core::option;
+import std::data::list::equal;
+
+namespace C::Field {
+    inductive Kind {
+        word32(signed: Bool),
+        word64(signed: Bool),
+        pointer,
+        address,
+    }
+
+    fn Kind::number(k: Kind) → ℕ {
+        match k {
+            word32(s) => if s { 1 } else { 2 },
+            word64(s) => if s { 1 } else { 2 },
+            pointer => 3,
+            address => 4,
+        }
+    }
+
+    fn Kind::bytes(k: Kind) → ℕ {
+        match k {
+            word32(_) => 4,
+            _ => 8,
+        }
+    }
+
+    fn Kind::needed(k: Kind) → ℕ {
+        match k {
+            address => 0,
+            _ => k.bytes(),
+        }
+    }
+
+    fn Kind::star(k: Kind) → Bool {
+        match k {
+            pointer => true,
+            address => true,
+            _ => false,
+        }
+    }
+
+    struct Definition {
+        name: Source::Text,
+        record: Source::Text,
+        field: Source::Text,
+        result: Source::Text,
+        constant: Bool,
+        readonly: Bool,
+        kind: Kind,
+    }
+
+    struct Input {
+        declaration: Source::Text,
+        body: Source::Text,
+    }
+
+    fn when_present(t: Source::Text, enabled: Bool) → Parser<Source::Text, Source::Text> {
+        if enabled { Source::symbol(t) } else { Parser::pure([]) }
+    }
+
+    fn Definition::grammar(f: Definition) → Parser<Source::Text, Source::Text> {
+        let _ <- when_present(b"const", f.constant).then(Source::symbol(f.result));
+        let _ <- when_present(b"*", f.kind.star());
+        let name <- Source::name([]).before(Source::symbol(b"("));
+        let _ <- when_present(b"const", f.readonly).then(Source::symbol(f.record)).then(Source::symbol(b"*"));
+        let arg <- Source::name([]).before(Source::symbol(b")"));
+        let _ <- Source::symbol(b"{").then(Source::symbol(b"return"));
+        let _ <- when_present(b"&", match f.kind {
+            address => true,
+            _ => false,
+        });
+        let _ <- Source::symbol(arg).then(Source::symbol(b"->"));
+        let field <- Source::name([]).before(Source::symbol(b";")).before(Source::symbol(b"}"));
+        if name == f.record || arg == f.record || ! (field == f.field) {
+            Parser::fail("expected a direct return of the selected member")
+        } else {
+            Parser::pure(name)
+        }
+    }
+
+    fn Input::reads(q: Input, f: Definition) → Bool {
+        match Record::read(Accessor::typedef_name, q.declaration) {
+            None => false,
+            Some(alias) => alias.snd == f.record && Source::identifier(f.result)
+                && match Record::read(f.grammar(), q.body) {
+                    None => false,
+                    Some(id) => id == f.name,
+                },
+        }
+    }
+
+    struct Selection(k: Kind) {
+        size: ℕ,
+        align: ℕ,
+        offset: ℕ,
+        extent: ℕ,
+        alignment: ℕ,
+        fits: offset + extent <= size,
+        present: 0 < extent,
+        enough: k.needed() <= extent,
+    }
+
+    fn Selection::matches({ k: Kind }, s: Selection(k), values: List<ℕ>) → Bool {
+        let width := match k {
+            address => true,
+            _ => s.extent == k.bytes() && s.alignment == k.bytes(),
+        };
+        width && 0 < s.extent && 0 < s.alignment && s.alignment <= s.align
+                    && s.align % s.alignment == 0 && s.size % s.align == 0 && s.offset % s.alignment == 0
+                && s.offset < 2 ^ 31
+            && values == [s.size, s.align, s.offset, s.extent, s.alignment, k.number(), k.bytes()]
+    }
+}

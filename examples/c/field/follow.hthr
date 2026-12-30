@@ -1,0 +1,120 @@
+// After a checked call returns a pointer, the caller can pass that
+// result directly to a second checked getter. The two objects can be
+// from different compilers. The ABI, allocation map and types must agree.
+export import self::file;
+export import self::path;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::core::option;
+
+namespace C::Field {
+    fn Getter::Checked(f: Getter, file: List<Byte>, t: Object::Target, probe: List<ℕ>) → Sort {
+        Certificate(file, t, f.text, f.defn, f.member, probe)
+    }
+
+    struct Path(f, g: Getter, first, second: List<Byte>, t: Object::Target, probe, other: List<ℕ>) {
+        connection: Connects(f, g),
+        enter: f.Checked(first, t, probe),
+        leave: g.Checked(second, t, other),
+    }
+
+    theorem forwarded(
+        { k: Kind }, { space: Store::Space }, layout: Object::Transfer::Layout(space), b: Store::Address, x: Linear,
+        pointer: k = Kind::pointer,
+        result: k.Matches(layout, Value::pointer(Some(b)), x),
+    ): x = layout.at(b) {
+        rw(pointer) in result;
+        have ⟨p, same, bytes⟩ := result;
+        have eq: Some(b) = p := cong_fn(address_of, same);
+        rw(eq.symm) in bytes;
+        bytes
+    }
+
+    // The second argument needs its own live region and access rights.
+    // The memory between calls may change outside live objects.
+    struct Next(
+        g: Getter, space: Store::Space, mem: Store::Pointers::Heap, b: Store::Address, y: Value,
+        layout: Object::Transfer::Layout(space), t: Object::Target, w: View, own: Rights, next: View,
+    ) {
+        forwarded: t.pointer(next) = w.gpr.rax,
+        stable: (a: Store::Address) → Object::Transfer::Live(space, a) → next.mem(layout.at(a)) = w.mem(layout.at(a)),
+        region: Store::Region(space, b, g.member.size, false),
+        nonnull: layout.at(b) ≠ 0,
+        aligned: layout.at(b).to_nat() % g.member.align = 0,
+        extent: layout.at(b).to_nat() + g.member.size <= 2 ^ 64,
+        value: g.defn.kind.Result(space, mem, Store::offset(b, g.member.offset), y),
+        permissions: g.defn.kind.op().Allows(own, layout.at(Store::offset(b, g.member.offset))),
+        call: Called(own, next),
+        loaded: own.Holds(next.rip, code(g.defn.kind.op(), t, g.member.offset).bytes()),
+    }
+
+    fn Completed(
+        f, g: Getter,
+        space: Store::Space,
+        mem: Store::Pointers::Heap,
+        a, b: Store::Address,
+        y: Value,
+        layout: Object::Transfer::Layout(space),
+        next, last: View,
+    ) → Sort {
+        Answer(g.text, g.defn, g.member, space, mem, b, layout, y, next, last)
+            ∧ ((x: Value) → (after: Store::Pointers::Heap) → (Through(f, g, space, mem, a, x, after) ↔ (x = y ∧ after = mem)))
+    }
+
+    theorem Path::follow(
+        { f, g: Getter }, { first, second: List<Byte> }, { t: Object::Target }, { probe, other: List<ℕ> },
+        chain: Path(f, g, first, second, t, probe, other),
+        { space: Store::Space }, { mem: Store::Pointers::Heap }, { a, b: Store::Address },
+        { layout: Object::Transfer::Layout(space) }, { v, w: View },
+        before: layout.RepresentsPointers(mem, v.mem),
+        ran: Answer(f.text, f.defn, f.member, space, mem, a, layout, Value::pointer(Some(b)), v, w),
+        y: Value, own: Rights,
+        sound: Rights::Sound(own),
+        next: View,
+        h: Next(g, space, mem, b, y, layout, t, w, own, next),
+    ): Eventually(own, Completed(f, g, space, mem, a, b, y, layout, next), next) {
+        have pointer := forwarded(layout, b, w.gpr.rax, chain.connection.pointer, ran.right.left);
+        have here := h.forwarded.trans(pointer);
+        have repr: layout.RepresentsPointers(mem, next.mem) := λ z live x has =>
+            h.stable(z, live).trans({ rw(ran.left.memory); before(z, live, x, has) });
+        have at: At(g.defn.kind, g.member, space, mem, b, layout, next, t.pointer(next)) :=
+            ⟨h.region, repr, here.symm, { rw(here); h.nonnull }, { rw(here); h.aligned }, { rw(here); h.extent }⟩;
+        have got := Certificate::get(chain.leave, space, mem, b, y, layout, own, sound, next, h.call, h.loaded,
+            at, h.value, h.permissions);
+        have start := ran.right.right(Value::pointer(Some(b)), mem).mpr(⟨Refl(), Refl()⟩);
+        Eventually::weaken(own := own, P := Answer(g.text, g.defn, g.member, space, mem, b, layout, y, next),
+            Q := Completed(f, g, space, mem, a, b, y, layout, next), v := next, got, λ last done => {
+                have end := done.right.right(y, mem).mpr(⟨Refl(), Refl()⟩);
+                ⟨done, only_path(f, g, space, mem, a, b, y, chain.connection, start, end)⟩
+            })
+    }
+
+    theorem Path::start(
+        { f, g: Getter }, { first, second: List<Byte> }, { t: Object::Target }, { probe, other: List<ℕ> },
+        chain: Path(f, g, first, second, t, probe, other),
+        space: Store::Space, mem: Store::Pointers::Heap, a, b: Store::Address, layout: Object::Transfer::Layout(space),
+        own: Rights,
+        sound: Rights::Sound(own),
+        v: View,
+        call: Called(own, v),
+        loaded: own.Holds(v.rip, code(f.defn.kind.op(), t, f.member.offset).bytes()),
+        at: At(f.defn.kind, f.member, space, mem, a, layout, v, t.pointer(v)),
+        field: f.defn.kind.Result(space, mem, Store::offset(a, f.member.offset), Value::pointer(Some(b))),
+        access: f.defn.kind.op().Allows(own, layout.at(Store::offset(a, f.member.offset))),
+    ):
+        Eventually(own, Answer(f.text, f.defn, f.member, space, mem, a, layout, Value::pointer(Some(b)), v), v)
+            ∧ ((w: View) → Answer(f.text, f.defn, f.member, space, mem, a, layout, Value::pointer(Some(b)), v, w)
+                → (y: Value) → (rights: Rights) → Rights::Sound(rights) → (next: View)
+                → Next(g, space, mem, b, y, layout, t, w, rights, next)
+                    → Eventually(rights, Completed(f, g, space, mem, a, b, y, layout, next), next))
+    {
+        let x := Value::pointer(Some(b));
+        have ran :=
+            Certificate::get(chain.enter, space, mem, a, x, layout, own, sound, v, call, loaded, at, field, access);
+        ⟨ran, λ w h y rights safe next ready =>
+            chain.follow(a := a, b := b, v := v, w := w, at.memory, h, y, rights, safe, next, ready)⟩
+    }
+}
