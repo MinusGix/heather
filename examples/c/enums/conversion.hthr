@@ -13,6 +13,13 @@ namespace C::EnumTest {
         unsigned_char,
     }
 
+    fn Compatible::small(t: Compatible) → Bool {
+        match t {
+            unsigned_char => true,
+            _ => false,
+        }
+    }
+
     fn Compatible::admits(t: Compatible, value: u32) → Sort {
         match t {
             unsigned_char => value.to_nat() < 256,

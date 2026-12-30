@@ -9,11 +9,10 @@ destination, against the complete getter object and both instruction paths.
 import argparse
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 
-from accessors import ID
+from enum_interface import CALLERS, GETTER, load
 from audit import symbols
 import fields
 import follow
@@ -22,12 +21,6 @@ from linked_image import Image
 from read import Unsupported, sha256, source_text
 import relay
 from object_tables import leaf
-
-
-GETTER = "uv_handle_get_type"
-CALLERS = ("above", "above_as_int")
-CLIENT = re.compile(rb"^[ \t]*(?P<body>int\s+(?P<name>" + ID +
-                    rb")\s*\([^(){};#]*\)\s*\{\s*return\b[^;{}#]*;\s*\})", re.M)
 
 
 def audit(dest, key, request, target):
@@ -77,16 +70,6 @@ namespace C::{item} {{
     return fields.bodies("linux", data, [term], key), f"{item}::getter", item, entry
 
 
-def selected(path, digest, name):
-    src = path.read_bytes()
-    bodies = [m for m in CLIENT.finditer(src) if m["name"] == name.encode()]
-    if sha256(src) != digest or len(bodies) != 1:
-        raise Unsupported(f"stale input or ambiguous definition of {name} in {path}")
-    body, = bodies
-    return body["body"], {"path": str(path), "sha256": digest, "name": name,
-                          "interval": list(body.span("body")), "definition_sha256": sha256(body["body"])}
-
-
 def pattern(target, compiler, short, cast):
     """Propose the observed family, size and offset after CALL. All three are checked in Heather."""
     if compiler == "ccomp" and target == "linux" and not short:
@@ -98,8 +81,9 @@ def pattern(target, compiler, short, cast):
         cmp = (("byte_less" if cast else "byte_greater") if short else
                ("greater" if cast else "below"))
         form, size = f"gcc({abi}, EnumTest::Gcc::{cmp})", (21 if short else 18)
-    elif compiler == "clang":
-        cmp = "byte_less" if short else ("greater" if cast else "higher")
+    elif compiler in ("clang", "clang_msvc", "clang_gnu", "clang_cl"):
+        signed = compiler in ("clang_msvc", "clang_cl") or cast
+        cmp = "byte_less" if short else ("greater" if signed else "higher")
         form, size = f"clang({abi}, EnumTest::Clang::{cmp})", (20 if short else 19)
     else:
         raise Unsupported(f"unsupported {compiler} profile on {target}")
@@ -116,7 +100,7 @@ def observe(image, target, compiler, short, name, entry):
     return {**image.identity(), "caller": caller, "getter": callee, "form": form, "call": call}
 
 
-def terms(namespace, body, name, kind, info, inner, proof):
+def terms(namespace, parts, name, kind, info, inner, proof):
     _, getter, item, entry = proof
     provider = entry.get("provider", "direct")
     signed = str(entry["values"][5] == 1).lower()
@@ -125,12 +109,17 @@ def terms(namespace, body, name, kind, info, inner, proof):
         certificate = f"EnumTest::direct_getter(f := plan.getter, {certificate})"
     if kind not in ("signed_int", "unsigned_int", "unsigned_char"):
         raise Unsupported(f"unrecognized enum type {kind}")
+    example = int(kind != "unsigned_int" or name == CALLERS[1])
     return f"""
 namespace C::{namespace} {{
-{source_text("caller", body)}
+{source_text("caller", parts[name])}
+{source_text("tags", parts["enumeration"])}
+{source_text("record", parts["declaration"])}
+{source_text("prototype", parts["prototype"])}
 
     fn plan → EnumTest::Plan {{
         EnumTest::Plan::mk(EnumTest::Client::mk(b"{name}", Expanded::caller, {str(name == CALLERS[1]).lower()}),
+            EnumTest::Header::mk(Expanded::tags, Expanded::record, Expanded::prototype),
             EnumTest::Compatible::{kind}, EnumTest::Form::{info["form"]}, {info["call"]},
             EnumTest::Provider::{provider}, {getter}, {signed})
     }}
@@ -142,9 +131,18 @@ namespace C::{namespace} {{
     }}
 
     theorem linked: EnumTest::Evidence(plan, link, {inner}::object, {entry["values"]}) {{
-        EnumTest::Evidence::mk({certificate}, Refl(), Refl(), ⟨Refl(), Refl()⟩,
+        EnumTest::Evidence::mk({certificate}, Refl(), Refl(), Refl(), ⟨Refl(), Refl()⟩,
             Code::encoded([], plan.form.code(plan.call), Refl()), Refl(), Refl(), Refl())
     }}
+
+    theorem tag: plan.header.value(plan.getter, plan.profile, b"UV_TIMER") = Some(13) {{ Refl() }}
+
+    theorem constant: plan.header.compare_constant(plan.getter, plan.profile, b"UV_TIMER", 4294967295) = Some(1) {{
+        rw(EnumTest::Header::compare_constant, tag);
+        Refl()
+    }}
+
+    theorem example: plan.named(b"UV_TIMER", 4294967295) = Some({example}) {{ Refl() }}
 }}
 """
 
@@ -153,10 +151,15 @@ def add_group(folder, dest, code, rows, short):
     manifest = json.loads((folder / "inputs.json").read_bytes())
     hashes = json.loads((folder / "hashes.json").read_bytes())
     target = manifest["target"]
-    if target not in ("mingw", "linux") or set(manifest["getters"]) != set(manifest["callers"]):
+    getters = set(manifest["getters"])
+    if target not in ("mingw", "linux") or getters not in ({"gcc", "clang"}, {"gcc", "clang", "ccomp"}):
         raise Unsupported(f"unexpected target or getter set in {folder}")
-    if set(manifest["callers"]) not in ({"gcc", "clang"}, {"gcc", "clang", "ccomp"}):
+    allowed = [getters]
+    if not short and target == "mingw":
+        allowed.append(getters | {"clang_gnu", "clang_msvc", "clang_cl"})
+    if set(manifest["callers"]) not in allowed:
         raise Unsupported(f"unexpected caller set in {folder}")
+    inputs = {compiler: load(profile) for compiler, profile in manifest["callers"].items()}
     suffix = ".exe" if target == "mingw" else ""
     for tag, request in manifest["getters"].items():
         key = folder.name + "_" + tag
@@ -180,17 +183,23 @@ def add_group(folder, dest, code, rows, short):
             if (sha256(probe.with_suffix(".i").read_bytes()) != profile["probe_sha256"]
                     or sha256(probe.with_suffix(".o").read_bytes()) != profile["object_sha256"]):
                 raise Unsupported(f"stale caller type probe {probe}")
+            parts, source = inputs[compiler]
             for name in CALLERS:
-                body, source = selected(Path(profile["source"]), profile["source_sha256"], name)
                 obs = observe(image, target, compiler, short, name, entry)
                 ns = f"EnumCase{len(rows)}"
-                code.append(terms(ns, body, name, profile["profile"], obs, key, proof))
-                rows.append({"mode": folder.name, "compiler": compiler, "getter": tag, "source": source,
+                code.append(terms(ns, parts, name, profile["profile"], obs, key, proof))
+                rows.append({"mode": folder.name, "compiler": compiler, "getter": tag, "source": source, "name": name,
                              "measurement": profile, "entry": entry, "link": obs, "certificate": f"C::{ns}::linked"})
                 group.append(ns)
-        for other in group[1:]:
+        for i, other in enumerate(group[1:], start=1):
+            client = group[i % len(CALLERS)]
             code.append(f"""
 theorem C::{other}::common: C::{other}::plan.getter = C::{group[0]}::plan.getter {{ Refl() }}
+theorem C::{other}::header: C::{other}::plan.header = C::{group[0]}::plan.header {{ Refl() }}
+""")
+            if client != other:
+                code.append(f"""
+theorem C::{other}::source: C::{other}::plan.client = C::{client}::plan.client {{ Refl() }}
 """)
 
 

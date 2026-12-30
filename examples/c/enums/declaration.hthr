@@ -1,0 +1,72 @@
+// Read a complete anonymous enum typedef with an explicit zero and
+// implicit successors. Validate the public pointer typedef and callee
+// prototype in the client's translation unit, even for mixed builds.
+export import self::source;
+import std::core::option;
+import std::data::list::equal;
+
+namespace C::EnumTest {
+    struct Header {
+        enumeration: Source::Text,
+        record: Source::Text,
+        prototype: Source::Text,
+    }
+
+    fn distinct(names: List<Source::Text>) → Bool {
+        match names {
+            [] => true,
+            [n, ..rest] with (ok) => ! rest.any(λ other => other == n) && ok,
+        }
+    }
+
+    fn enumeration(alias: Source::Text) → Parser<Source::Text, List<Source::Text>> {
+        let _ <- Source::symbol(b"typedef").then(Source::symbol(b"enum")).then(Source::symbol(b"{"));
+        let first <- Source::name([]).before(Source::symbol(b"=")).before(Source::symbol(b"0"));
+        let rest <- Source::symbol(b",").then(Source::name([])).many();
+        let _ <- Source::symbol(b"}").then(Source::symbol(alias)).then(Source::symbol(b";"));
+        let names := [first, ..rest];
+        if distinct([alias, ..names]) {
+            Parser::pure(names)
+        } else {
+            Parser::fail("duplicate name in enum typedef")
+        }
+    }
+
+    fn prototype(f: Field::Definition) → Parser<Source::Text, Source::Text> {
+        let _ <- Source::symbol(f.result).then(Source::symbol(f.name)).then(Source::symbol(b"("));
+        let _ <- Field::when_present(b"const", f.readonly).then(Source::symbol(f.record)).then(Source::symbol(b"*"));
+        Source::name([]).before(Source::symbol(b")")).before(Source::symbol(b";"))
+    }
+
+    fn index(names: List<Source::Text>, id: Source::Text) → Option<ℕ> {
+        match names {
+            [] => None,
+            [n, .._] with (rest) => if n == id { Some(0) } else { rest.map(λ i => Succ(i)) },
+        }
+    }
+
+    namespace Header(h: Header, g: Field::Getter, t: Compatible) {
+        fn read → Option<List<Source::Text>> {
+            let names <- Record::read(enumeration(g.defn.result), h.enumeration);
+            let alias <- Record::read(Accessor::typedef_name, h.record);
+            let original <- Record::read(Accessor::typedef_name, g.text.declaration);
+            let _ <- Record::read(prototype(g.defn), h.prototype);
+            let bound := if t.small() { 256 } else { 2147483648 };
+            <- Option::guard(names.len() <= bound && alias.fst == original.fst && alias.snd == g.defn.record
+                && original.snd == alias.snd && distinct([g.defn.record, g.defn.name, g.defn.result, ..names]));
+            Some(names)
+        }
+
+        fn value(name: Source::Text) → Option<ℕ> {
+            let names <- h.read(g, t);
+            index(names, name)
+        }
+
+        // In C11 and C17 an enumerator constant has type int, even if
+        // an expression of the declared enum type compares as unsigned.
+        fn compare_constant(name: Source::Text, limit: u32) → Option<u32> {
+            let n <- h.value(g, t, name);
+            Some(result(above(Compatible::signed_int, false, BitVec::of_nat(n), limit)))
+        }
+    }
+}

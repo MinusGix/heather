@@ -4,6 +4,7 @@ export import self::input;
 import x86::Thread::View::{ View };
 import x86::Thread::Steps::{ Eventually };
 import x86::State::Regs;
+import std::core::option;
 
 namespace C::EnumTest {
     struct Answer(p: Plan, own: Rights, v: View, h: Input(p, own, v), last: View) {
@@ -19,6 +20,16 @@ namespace C::EnumTest {
         behavior: (y: u32) → (after: Store::Pointers::Heap) →
             (p.client.Returns(p.getter, p.profile, h.space, h.mem, h.a, p.form.frame().limit(v), y, after)
                 ↔ (y = h.answer() ∧ after = h.mem)),
+    }
+
+    theorem Answer::named(
+        { p: Plan }, { own: Rights }, { v: View }, { h: Input(p, own, v) }, { last: View },
+        done: Answer(p, own, v, h, last),
+        id: Source::Text, named: p.header.value(p.getter, p.profile, id) = Some(h.value.to_nat()),
+    ): p.named(id, p.form.frame().limit(v)) = Some(last.gpr.rax) {
+        rw(Plan::named, named, done.result);
+        have same: BitVec::of_nat(h.value.to_nat()) = h.value := BitVec::of_nat_to_nat(h.value);
+        cong_fn(λ (n: u32) => Some(wide(result(above(p.profile, p.client.cast, n, p.form.frame().limit(v))))), same)
     }
 
     namespace Evidence(

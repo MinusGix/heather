@@ -3,6 +3,8 @@
 // can observe the same nonnegative values over the binary interface.
 export import self::resume;
 export import self::getter;
+export import self::declaration;
+import std::core::option;
 export import examples::c::relay::link;
 import x86::Thread::Fetch;
 import x86::Thread::Image;
@@ -13,6 +15,7 @@ import std::data::list::list;
 namespace C::EnumTest {
     struct Plan {
         client: Client,
+        header: Header,
         profile: Compatible,
         form: Form,
         call: ℕ,
@@ -30,9 +33,15 @@ namespace C::EnumTest {
         if p.profile.small() { Field::Kind::uchar } else { Field::Kind::word32(p.signed) }
     }
 
+    fn Plan::named(p: Plan, id: Source::Text, limit: u32) → Option<Linear> {
+        let n <- p.header.value(p.getter, p.profile, id);
+        Some(wide(result(above(p.profile, p.client.cast, BitVec::of_nat(n), limit))))
+    }
+
     struct Evidence(p: Plan, l: Link, file: List<Byte>, values: List<ℕ>) {
         getter: Verified(p.provider, p.getter, file, p.form.frame().abi(), values),
         width: p.getter.defn.kind = p.kind(),
+        declarations: p.header.read(p.getter, p.profile).is_some() = true,
         parsed: p.client.reads(p.getter) = true,
         fits: p.form.Fits(p.profile, p.client.cast),
         decoded: Code::RightWith([], p.form.code(p.call)),

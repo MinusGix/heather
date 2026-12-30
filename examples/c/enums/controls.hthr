@@ -1,0 +1,66 @@
+// The input is a sequence of names starting at zero. A duplicate,
+// an explicit jump in value or a mismatched declaration must fail.
+import self::declaration;
+import std::core::option;
+
+namespace C::EnumTest::Controls {
+    fn getter → Field::Getter {
+        let src := Field::Input::mk(b"typedef struct thing Thing;", b"Tag kind(const Thing *x) {return x->tag;}");
+        let d := Field::Definition::mk(b"kind", b"Thing", b"tag", b"Tag", false, true, Field::Kind::word32(false));
+        Field::Getter::mk(src, d, Field::Selection::mk(8, 4, 4, 4, 4, by omega, by omega,
+            { have need: 4 <= 4 := by omega; need }))
+    }
+
+    fn header → Header {
+        Header::mk(b"typedef enum { A = 0, B, C } Tag;", b"typedef struct thing Thing;", b"Tag kind(const Thing *p);")
+    }
+
+    fn client → Client {
+        Client::mk(b"test", b"int test(const Thing *x, int i){return kind(x)>i;}", false)
+    }
+
+    fn word → Compatible { Compatible::unsigned_int }
+
+    theorem names: header.value(getter, word, b"C") = Some(2) ∧ header.value(getter, word, b"absent") = None {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem constant:
+        header.compare_constant(getter, word, b"B", 4294967295) = Some(1)
+            ∧ result(above(word, false, 1, 4294967295)) = 0
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem duplicate: (header with { enumeration = b"typedef enum { A = 0, B, A } Tag;" }).read(getter, word) = None {
+        Refl()
+    }
+
+    theorem gap: (header with { enumeration = b"typedef enum { A = 0, B = 2 } Tag;" }).read(getter, word) = None {
+        Refl()
+    }
+
+    theorem different_tag: (header with { record = b"typedef struct other Thing;" }).read(getter, word) = None {
+        Refl()
+    }
+
+    theorem wrong_return: (header with { prototype = b"int kind(const Thing *x);" }).read(getter, word) = None {
+        Refl()
+    }
+
+    theorem wrong_cast: client.reads(getter) = true ∧ (client with { cast = true }).reads(getter) = false {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem shadow: (client with { source = b"int test(const Thing *x, int kind){return kind(x)>kind;}" }).reads(getter)
+        = false
+    {
+        Refl()
+    }
+
+    theorem reversed: (client with { source = b"int test(const Thing *x, int i){return kind(x)<i;}" }).reads(getter)
+        = false
+    {
+        Refl()
+    }
+}

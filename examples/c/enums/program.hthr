@@ -31,13 +31,6 @@ namespace C::EnumTest {
         }
     }
 
-    fn Compatible::small(t: Compatible) → Bool {
-        match t {
-            unsigned_char => true,
-            _ => false,
-        }
-    }
-
     namespace Form(e: Form) {
         fn frame → Frame {
             match e {

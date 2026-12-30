@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import subprocess
 
+from enum_interface import isolate
 from k1 import HERE, ROOT
 from libuv import Build
 from read import sha256
@@ -21,20 +22,29 @@ CLIENT = HERE / "enums"
 GETTERS = "uv-data-getter-setters.c"
 
 
-def measure(directory, run, compiler, opts, short):
+def compile_c(run, compiler, opts, src, obj):
+    if compiler == "clang_cl":
+        # The CL driver treats an absolute POSIX path as a switch. Both files are in cwd.
+        run(*opts, "/c", src.name, "/Fo" + obj.name)
+    else:
+        run(*opts, "-c", src, "-o", obj)
+
+
+def measure(directory, run, compiler, opts, short, src):
     """Require the caller's C type independently of both outputs and instruction selection."""
-    kind, expected = (("signed_int", "int") if compiler == "ccomp" else
+    kind, expected = (("signed_int", "int") if compiler in ("ccomp", "clang_msvc", "clang_cl") else
                       ("unsigned_char", "unsigned char") if short else ("unsigned_int", "unsigned int"))
     probe = directory / f"{compiler}-types.i"
-    src = directory / f"{compiler}.i"
     obj = directory / f"{compiler}-types.o"
     probe.write_bytes(src.read_bytes() + f"""
 _Static_assert((unsigned char)-1 == 255 && sizeof(int) == 4, "int");
+_Static_assert(_Generic(UV_TIMER, int: 1, default: 0), "enumerator type");
+_Static_assert(UV_TIMER == 13 && UV_TIMER > -1, "enumerator comparison");
 _Static_assert(sizeof(uv_handle_type) == {1 if short else 4}, "enum width");
 _Static_assert(_Generic((uv_handle_type)0, {expected}: 1, default: 0) == 1, "enum type");
 _Static_assert(_Generic(uv_handle_get_type((const uv_handle_t *)0), {expected}: 1, default: 0) == 1, "getter");
 """.encode())
-    run(*opts, "-c", probe, "-o", obj)
+    compile_c(run, compiler, opts, probe, obj)
     return {"profile": kind, "source": str(src), "source_sha256": sha256(src.read_bytes()),
             "probe_sha256": sha256(probe.read_bytes()), "object_sha256": sha256(obj.read_bytes())}
 
@@ -69,6 +79,23 @@ _Static_assert(_Generic(&uv_handle_get_type, int (*)(const uv_handle_t *): 1, de
             "values": [96, 8, 16, 4, 4, 1, 4]}
 
 
+def targets(directory, run, cc, mode, callers, profiles):
+    """Keep the input and options identical across the two triples. Also try the CL driver."""
+    data, selected = isolate(directory / "clang.i")
+    common = directory / "selection.i"
+    common.write_bytes(data)
+    builds = {
+        "clang_gnu": [cc, "--target=x86_64-w64-windows-gnu", *mode],
+        "clang_msvc": [cc, "--target=x86_64-pc-windows-msvc", *mode],
+        "clang_cl": [cc, "--driver-mode=cl", "--target=x86_64-pc-windows-msvc", "/nologo", "/std:c17", "/O2", "/Zl"],
+    }
+    for name, flags in builds.items():
+        obj = directory / f"{name}-caller.obj"
+        compile_c(run, name, flags, common, obj)
+        callers[name] = obj
+        profiles[name] = {**measure(directory, run, name, flags, False, common), "selected": selected}
+
+
 def test(opt, short):
     directory = opt.out.resolve() / ("short" if short else "default")
     directory.mkdir()
@@ -93,7 +120,7 @@ def test(opt, short):
         run(*opts, *include, "-E", CLIENT / "compare.c", "-o", expanded)
         run(*opts, "-x", "cpp-output", "-c", expanded, "-o", obj)
         callers[build.name] = obj
-        profiles[build.name] = measure(directory, run, build.name, opts, short)
+        profiles[build.name] = measure(directory, run, build.name, opts, short, expanded)
         if opt.build and not short:
             build.report = opt.build.resolve() / build.name / "audit"
             getters[build.name] = getter(source, build)
@@ -116,7 +143,10 @@ def test(opt, short):
         requests["ccomp"] = compcert_getter(directory, run, opts, source)
         callers["ccomp"] = directory / "ccomp-caller.o"
         getters["ccomp"] = directory / "ccomp-getters.o"
-        profiles["ccomp"] = measure(directory, run, "ccomp", [cc / "ccomp", "-std=c18", "-O2"], False)
+        profiles["ccomp"] = measure(directory, run, "ccomp", [cc / "ccomp", "-std=c18", "-O2"],
+                                    False, directory / "ccomp.i")
+    if opt.target_pair and not short:
+        targets(directory, run, clang.cc, mode, callers, profiles)
 
     # The driver always uses GCC. Only the two selected objects vary.
     driver = directory / ("driver" + gcc.object)
@@ -154,12 +184,16 @@ def main():
     cli.add_argument("--out", type=Path, required=True, help="new directory")
     cli.add_argument("--build", type=Path, help="reuse default getter objects from a completed libuv.py build")
     cli.add_argument("--windows", action="store_true")
+    cli.add_argument("--target-pair", action="store_true",
+                     help="also use identical selected declarations under Windows GNU and MSVC Clang targets")
     cli.add_argument("--sysroot", type=Path, help="x86_64-w64-mingw32 root for Windows Clang")
     cli.add_argument("--compcert", type=Path, help="include a Linux CompCert build containing ccomp")
     cli.add_argument("--prove", action="store_true", help="check the two linked calls in every executable")
     opt = cli.parse_args()
     if opt.windows and (opt.compcert or not opt.sysroot):
         cli.error("the Windows run requires --sysroot and has no CompCert build")
+    if opt.target_pair and not opt.windows:
+        cli.error("--target-pair requires --windows")
     if opt.prove and Path.cwd() != ROOT:
         cli.error("run from the Heather repository root")
     try:
