@@ -20,10 +20,17 @@ namespace C {
         }
     }
 
+    struct Prototype {
+        name: List<u8>,
+        params: List<Param>,
+        result: ℕ,
+    }
+
     struct Signature {
         params: List<Param>,
         locals: List<ℕ>,
         result: ℕ,
+        imports: List<Prototype>,
     }
 
     fn Args(s: Signature) → Sort { HList(Param::Value, s.params) }
@@ -58,8 +65,24 @@ namespace C {
         either(left, right: Test(s)),
     }
 
+    // A call forwards a read-only view or computes a word for each formal.
+    fn Actual(s: Signature, p: Param) → Sort {
+        match p {
+            word(w) => Expr(s, w),
+            array(w) => HList::In(s.params, Param::array(w)),
+        }
+    }
+
+    struct Site(s: Signature) {
+        target: Prototype,
+        symbol: HList::In(s.imports, target),
+        inputs: HList(Actual(s), target.params),
+        dest: HList::In(s.locals, target.result),
+    }
+
     inductive Instruction(s: Signature) {
         set(w: ℕ, p: HList::In(s.locals, w), x: Expr(s, w), next: ℕ),
+        invoke(c: Site(s), next: ℕ),
         branch(test: Test(s), yes, no: ℕ),
         ret(x: Expr(s, s.result)),
     }
@@ -149,8 +172,29 @@ namespace C {
         }
     }
 
+    fn arguments(
+        { s: Signature },
+        args: Args(s),
+        env: Locals(s),
+        ps: List<Param>,
+    ) → HList(Actual(s), ps) → Result<HList(Param::Value, ps), Fault> {
+        match ps {
+            [] => λ _ => Ok(()),
+            [p, .._] with (more) => λ xs => {
+                let head: Actual(s, p) → Result<Param::Value(p), Fault> := match p {
+                    word(_) => λ e => e.eval(args, env),
+                    array(_) => λ i => Ok(HList::get(F := Param::Value, i, args)),
+                };
+                let a <- head(xs.fst);
+                let rest <- more(xs.snd);
+                Ok((a, rest))
+            },
+        }
+    }
+
     inductive State(s: Signature) {
         running(pc: ℕ, env: Locals(s)),
+        waiting(c: Site(s), values: HList(Param::Value, c.target.params), next: ℕ, env: Locals(s)),
         stopped(out: Result<BitVec(s.result), Fault>),
     }
 
@@ -162,12 +206,17 @@ namespace C {
         fn next(state: State(f.sig)) → Option<State(f.sig)> {
             match state {
                 stopped(_) => None,
+                waiting(_, _, _, _) => None,
                 running(pc, env) => Some(match f.code.get(pc) {
                     None => State::stopped(Err(Fault::bad_label(pc))),
                     Some(ins) => match ins {
                         set(_, p, x, next) => match x.eval(args, env) {
                             Err(e) => State::stopped(Err(e)),
                             Ok(v) => State::running(next, HList::set(F := Local, p, env, Some(v))),
+                        },
+                        invoke(c, next) => match arguments(s := f.sig, args, env, c.target.params, c.inputs) {
+                            Err(e) => State::stopped(Err(e)),
+                            Ok(values) => State::waiting(c, values, next, env),
                         },
                         branch(t, yes, no) => match t.eval(args, env) {
                             Err(e) => State::stopped(Err(e)),

@@ -75,6 +75,51 @@ def preprocess(cc, path, tmp, target, name):
     return graph(expanded, name, target)
 
 
+def zlib_bodies(tree, target):
+    model = "LP64" if target == "linux" else "LLP64"
+    return Reader(tree, target).program("compressBound", aliases={"compressBound": model + "::compressBound"})
+
+
+def zlib_fixture(tmp, bodies, target, update=False):
+    info = ("// Derived representation of zlib 1.3.2 compress.c (see ZLIB-LICENSE).\n"
+            f"// SHA-256 {ZLIB_SOURCE}\n")
+    if target == "linux":
+        fixture(tmp, "zlib_graph.hthr", info + module(bodies.values()), update)
+    else:
+        header = info + "import examples::c::zlib_graph;\n\n"
+        fixture(tmp, "zlib_llp64.hthr", header + module([bodies["compressBound"]]), update)
+
+
+def zlib_fixtures(tmp, path, update, with_drivers):
+    require(sha256(path.read_bytes()) == ZLIB_SOURCE, "expected zlib 1.3.2 compress.c")
+    wide = zlib_bodies(parse(path), "linux")
+    zlib_fixture(tmp, wide, "linux", update)
+    # A different translation unit. In this configuration INT_MAX comes
+    # from a system header and the do-while fallback is never parsed.
+    tree = parse(path.with_name("gzlib.c"), flags=["-DHAVE_UNISTD_H=1"])
+    limits = tmp / "limits.hthr"
+    limits.write_text(module(Reader(tree, "linux").program("gz_intmax").values()) + """
+namespace C {
+    theorem int_limit: Imported::gz_intmax.Ends((), Ok(2147483647)) {
+        Imported::gz_intmax.by_execution((), 1)
+    }
+}
+""")
+    check(limits)
+    if not with_drivers:
+        print("Using the committed LLP64 wrapper. Add --drivers to re-import it.")
+        return
+    for cc, target in drivers():
+        expanded = tmp / "compress.i"
+        subprocess.run([cc, "-std=c17", "-E", path, "-o", expanded], check=True)
+        bodies = zlib_bodies(parse(expanded, target), target)
+        if target == "linux":
+            require(wide == bodies, "different GCC and Clang imports of compressBound")
+        else:
+            require(wide["compressBound_z"] == bodies["compressBound_z"], "the callee differs on LLP64")
+            zlib_fixture(tmp, bodies, target, update)
+
+
 def fixtures(tmp, opt):
     graphs = {}
     hashes = []
@@ -95,16 +140,7 @@ def fixtures(tmp, opt):
     info = "// C17 source SHA-256 in bench/programs. Checked on x86-64 Linux and Windows.\n"
     fixture(tmp, "loaded.hthr", info + "\n".join(hashes) + "\n" + module(graphs.values()), opt.write)
     if opt.zlib:
-        path = opt.zlib / "compress.c"
-        require(sha256(path.read_bytes()) == ZLIB_SOURCE, "expected zlib 1.3.2 compress.c")
-        body = graph(path, "compressBound_z")
-        if opt.drivers:
-            for cc, target in drivers():
-                require(preprocess(cc, path, tmp, target, "compressBound_z") == body,
-                        f"{cc} -E changed compressBound_z")
-        info = ("// Derived representation of zlib 1.3.2 compress.c (see ZLIB-LICENSE).\n"
-                f"// SHA-256 {ZLIB_SOURCE}\n")
-        fixture(tmp, "zlib_graph.hthr", info + module([body]), opt.write)
+        zlib_fixtures(tmp, opt.zlib / "compress.c", opt.write, opt.drivers)
     else:
         print("Using the committed zlib graph. Pass --zlib DIR to re-import it.")
     print("Reproduced", len(graphs), "graphs and", len(ALIASES), "equivalent bodies", flush=True)
@@ -152,6 +188,10 @@ def database(tmp):
         expected = module([graph(path, "f", flags=["-I" + str(header), "-DVALUE=" + str(5 + i)])])
         require(data == expected.encode(), "a different build configuration was selected")
     require(not any((tmp / x).exists() for x in ("a.d", "a.o")), "unexpected build outputs")
+    inventory = subprocess.check_output([sys.executable, HERE / "read.py", path, "--list",
+                                         "--database", db, "--entry", "0", "--receipt", receipt], text=True)
+    first = json.loads(receipt.read_text())["functions"][0]
+    require(first["function"] == "f" and "outside" not in first and "candidate" in inventory, first)
     for bad, reason in [(["-m32"], "unknown build argument"), (["-c"], "exactly once"),
                         (["-include"], "plain argument"), (["@missing.rsp"], "response file")]:
         db.write_text(json.dumps([{**base, "arguments": [clang, *bad]}]))
@@ -174,6 +214,10 @@ REFUSALS = {
     "uninitialized": "unsigned f(void) { unsigned x; return x; }",
     "hidden effect": "unsigned f(void) { unsigned x=0; return x++; }",
     "unmodeled call": "unsigned g(void); unsigned f(void) { return g(); }",
+    "missing definition": "unsigned g(void); unsigned f(void) { unsigned x=g(); return x; }",
+    "recursive call": "unsigned f(unsigned n) { unsigned x=f(n); return x; }",
+    "argument effect": ("unsigned g(unsigned i) { return i; } "
+                        "unsigned f(unsigned n) { unsigned x=g(n++); return x; }"),
     "global": "unsigned n; unsigned f(void) { return n; }",
     "empty loop": "unsigned f(unsigned n) { while (n < 1) {} return 0; }",
     "missing return": "unsigned f(unsigned n) { if (n < 1) return 0; }",
@@ -186,7 +230,7 @@ def controls(tmp, cerberus):
     for what, code in REFUSALS.items():
         test.write_text(code + "\n")
         try:
-            graph(test, "f")
+            Reader(parse(test), "linux").program("f")
         except Unsupported:
             continue
         raise RuntimeError(f"reader silently accepted {what}")
@@ -215,6 +259,16 @@ unsigned choose(unsigned v) { return v == 0 ? 7u : 1u / v; }
     for name, code in [("swapped", swapped), ("inverted", inverted)]:
         test.write_text(code.replace("find_byte", name))
         graphs.append(graph(test, name))
+    test.write_text("""
+unsigned load_at(const unsigned *p, unsigned i) { return p[i]; }
+unsigned plus_one(unsigned i) { return i + 1; }
+unsigned forward(const unsigned *p) {
+    unsigned v = load_at(p, 0);
+    v = plus_one(v);
+    return v;
+}
+""")
+    graphs.extend(Reader(parse(test), "linux").program("forward").values())
     tests = [
         ("width", "(4294967295, ())", "Ok(4294967296)", 1),
         ("narrow", "(4294967295, ())", "Ok(0)", 1),
@@ -231,8 +285,18 @@ unsigned choose(unsigned v) { return v == 0 ? 7u : 1u / v; }
     for name, args, result, steps in tests:
         text += (f"    theorem {name}: Imported::{name}.Ends({args}, {result}) {{\n"
                  f"        Imported::{name}.by_execution({args}, {steps})\n    }}\n")
+    text += """
+    theorem fault_through_call: Exported::forward.returns(([], ()), Err(Fault::outside(0, 0))) {
+        let f := Imported::forward;
+        let args: Args(f.sig) := ([], ());
+        let failure: Result<u32, Fault> := Err(Fault::outside(0, 0));
+        have raised: Imported::load_at.Ends(([], 0, ()), failure) := Imported::load_at.by_execution(([], 0, ()), 1);
+        ⟨2, f.run(args, 1), Refl(), State::stopped(failure), ⟨failure, raised, Refl()⟩, Refl()⟩
+    }
+}
+"""
     path = tmp / "controls.hthr"
-    path.write_text(text + "}\n")
+    path.write_text(text)
     check(path, wire=tmp / "controls.k1")
     if cerberus:
         for code, args, outcome in [

@@ -87,6 +87,18 @@ class Word:
         return Word(width, Call("Expr::convert", (self.width, width, self.term)))
 
 
+@dataclass(frozen=True)
+class Invocation:
+    width: int
+    prototype: str
+    index: int
+    inputs: Call
+
+
+def arguments(items):
+    return Call("", (*items, "()")) if items else Call("", ())
+
+
 def literal(w, n):
     return Word(w, Call("Expr::literal", (w, n)))
 
@@ -104,6 +116,7 @@ class Reader:
     """Clang resolves names, typedefs, promotions and arithmetic conversions."""
 
     def __init__(self, tree, target):
+        self.tree = tree
         self.target = target
         long = 64 if target == "linux" else 32
         self.widths = {"unsigned char": 8, "unsigned short": 16, "unsigned int": 32,
@@ -210,13 +223,47 @@ class Reader:
         term = Call("Test::" + how, (a.width, a.term, b.term))
         return Call("Test::neg", (term,)) if op == "!=" else term
 
+    def rhs(self, node):
+        """Keep calls as separate steps. No hidden calls in the argument expressions."""
+        if node["kind"] != "CallExpr":
+            return self.expr(node)
+        fn, *actuals = node["inner"]
+        if self.resolve is None or fn.get("castKind") != "FunctionToPointerDecay":
+            refuse(fn, "expected a direct call in a linked program")
+        ref, = children(fn, 1)
+        decl = ref.get("referencedDecl", {})
+        if ref["kind"] != "DeclRefExpr" or decl.get("kind") != "FunctionDecl":
+            refuse(fn, "indirect call")
+        name = decl["name"]
+        callee = self.resolve(name)
+        if decl["id"] not in callee.declarations or len(actuals) != len(callee.params):
+            refuse(node, f"unresolved declaration or argument count for {name}")
+        inputs = []
+        for value, (kind, width) in zip(actuals, callee.params):
+            if kind == "word":
+                x = self.expr(value)
+                if x.width != width:
+                    refuse(value, "missing conversion before call")
+                inputs.append(x.term)
+            else:
+                if value.get("castKind") != "LValueToRValue":
+                    refuse(value, "expected an unchanged array argument")
+                source, w, i = self.reference(*children(value, 1))
+                if source != "array" or w != width:
+                    refuse(value, "incompatible array argument")
+                inputs.append(slot(i))
+        if self.width(node) != callee.result:
+            refuse(node, "incompatible function result")
+        self.imports[name] = callee
+        return Invocation(callee.result, callee.prototype, list(self.imports).index(name), arguments(inputs))
+
     def assignment(self, node):
         kind = node["kind"]
         if kind == "VarDecl":
             if "storageClass" in node or "tls" in node or "init" not in node:
                 refuse(node, "expected an initialized automatic local")
             w = self.width(node)
-            x = self.expr(*children(node, 1))
+            x = self.rhs(*children(node, 1))
             i = len(self.locals)
             self.locals.append(w)
             self.bind(node, "local", w, i)
@@ -231,7 +278,7 @@ class Reader:
         if source != "local":
             refuse(dest, "only local variables may change")
         if op == "=":
-            return w, i, self.expr(items[1])
+            return w, i, self.rhs(items[1])
         if op == "++":
             # The result of ++ is discarded. The stored value wraps at w bits.
             return w, i, binary(node, w, "+", self.expr(dest), literal(w, 1))
@@ -282,23 +329,34 @@ class Reader:
         w, i, x = self.assignment(node)
         if w != x.width:
             refuse(node, "missing assignment conversion")
+        if isinstance(x, Invocation):
+            site = Call("Site::mk", (x.prototype, slot(x.index), x.inputs, slot(i)))
+            return Call("Statement::invoke", (site,))
         return Call("Statement::set", (w, slot(i), x.term))
 
-    def function(self, name, receipt=None):
+    def function(self, name, receipt=None, resolve=None, alias=None):
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
             raise Unsupported("expected an ASCII C function name")
-        definitions = [d for d in self.decls if d["kind"] == "FunctionDecl" and d["name"] == name
+        definitions = [d for d in self.decls if d["kind"] == "FunctionDecl" and d.get("name") == name
                        and any(n["kind"] == "CompoundStmt" for n in d.get("inner", []))]
         if len(definitions) != 1:
             raise Unsupported(f"expected one definition of {name}, found {len(definitions)}")
         fn, = definitions
+        self.resolve = resolve
+        self.imports = {}
+        self.declarations = {fn["id"]}
+        previous = fn.get("previousDecl")
+        for d in reversed(self.decls):
+            if previous and d.get("id") == previous:
+                self.declarations.add(previous)
+                previous = d.get("previousDecl")
         self.bindings = {}
         self.slots = [] if receipt is not None else None
         self.locals = []
         if fn.get("variadic"):
             refuse(fn, "variadic function")
         self.result = self.width(fn, spelling(fn["type"]).split(" (", 1)[0])
-        params = []
+        self.params = []
         # A Windows export directive, possibly inherited from a header, affects
         # linking. It does not change the computation in this function body.
         items = fn["inner"]
@@ -307,8 +365,8 @@ class Reader:
         if body["kind"] != "CompoundStmt":
             refuse(body, "expected an unannotated function body")
         for i, p in enumerate(decls):
-            if p["kind"] != "ParmVarDecl" or p.get("inner"):
-                refuse(p, "expected an unannotated parameter")
+            if p["kind"] != "ParmVarDecl" or p.get("inner") or not p.get("name"):
+                refuse(p, "expected a named unannotated parameter")
             # Clang adjusts array declarators to pointer types. An array
             # parameter can carry bounds, effects or a static requirement.
             loc, end = p["loc"], p["range"]["end"]
@@ -317,19 +375,73 @@ class Reader:
             ty = spelling(p["type"])
             ptr = re.fullmatch(r"const (.+) \*", ty)
             w = self.width(p, ptr[1] if ptr else ty)
-            params.append(f"Param::{'array' if ptr else 'word'}({w})")
+            self.params.append(("array" if ptr else "word", w))
             self.bind(p, "array" if ptr else "param", w, i)
         stmt = self.statement(body)
         if not stmt.closed():
             refuse(body, "control may fall through the end")
-        sig = f"Signature::mk([{', '.join(params)}], {self.locals}, {self.result})"
+        params = "[" + ", ".join(f"Param::{k}({w})" for k, w in self.params) + "]"
+        self.prototype = f'Prototype::mk(b"{name}", {params}, {self.result})'
+        imports = "[" + ", ".join(f.prototype for f in self.imports.values()) + "]"
+        sig = f"Signature::mk({params}, {self.locals}, {self.result}, {imports})"
         term = Call("Function::of_body", (sig, stmt))
         if receipt is not None:
             receipt.update({"function": name, "definition": span(fn), "slots": self.slots,
+                            "imports": list(self.imports),
                             "result_bits": self.result, "symbol": fn.get("mangledName"),
                             "storage": fn.get("storageClass"),
                             "dllexport": span(items[-1]) if export else None})
-        return f"    fn Imported::{name} → Function {{\n        {term.render(8)}\n    }}"
+        ident = alias or name
+        body = f"    fn Imported::{ident} → Function {{\n        {term.render(8)}\n    }}"
+        self.provider = f'Imported::{ident}.provide(b"{name}")'
+        if self.imports:
+            links = arguments([f.provider for f in self.imports.values()])
+            supplied = Call(f"Imported::{ident}.linked_service", (links, f'b"{name}"'))
+            self.provider = "Exported::" + ident
+            body += (f'\n\n    fn {self.provider} → Service(Imported::{ident}.prototype(b"{name}")) {{\n'
+                     f'        {supplied.render(8)}\n    }}')
+        return body
+
+    def program(self, name, receipt=None, aliases=None):
+        """Import a closed acyclic call graph in dependency order."""
+        done, active, functions, details = {}, set(), {}, {}
+
+        def visit(key):
+            if key in active:
+                raise Unsupported(f"recursive call to {key}")
+            if key not in done:
+                active.add(key)
+                f = Reader(self.tree, self.target)
+                detail = {} if receipt is not None else None
+                functions[key] = f.function(key, detail, visit, (aliases or {}).get(key))
+                details[key] = detail
+                done[key] = f
+                active.remove(key)
+            return done[key]
+
+        visit(name)
+        if receipt is not None:
+            receipt.update(details.pop(name))
+            receipt["dependencies"] = details
+        return functions
+
+    def inventory(self):
+        """Report each top-level definition in the main file. Include dependencies in the check."""
+        rows = []
+        for d in self.decls:
+            if (d["kind"] != "FunctionDecl" or "includedFrom" in d.get("loc", {})
+                    or not any(n["kind"] == "CompoundStmt" for n in d.get("inner", []))):
+                continue
+            name = d["name"]
+            row = {"function": name, "definition": span(d)}
+            try:
+                bodies = self.program(name)
+                row["dependencies"] = list(bodies)[:-1]
+                row["graph_sha256"] = sha256(module(bodies.values()).encode())
+            except Unsupported as e:
+                row["outside"] = str(e)
+            rows.append(row)
+        return rows
 
 
 def clang_command(target, std):
@@ -389,7 +501,8 @@ def module(functions):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("source", type=Path)
-    cli.add_argument("function")
+    cli.add_argument("function", nargs="?")
+    cli.add_argument("--list", action="store_true", help="show candidates and the first obstacle for each refusal")
     cli.add_argument("--target", choices=TARGETS, help="default: linux")
     cli.add_argument("--std", choices=DIALECTS, help="default: c17")
     cli.add_argument("--database", type=Path, help="select flags from compile_commands.json")
@@ -400,6 +513,8 @@ def main():
     cli.add_argument("-I", dest="includes", action="append", default=[])
     cli.add_argument("-D", dest="defines", action="append", default=[])
     args = cli.parse_args()
+    if args.list == bool(args.function):
+        cli.error("select one function or use --list")
     flags = ["-I" + x for x in args.includes] + ["-D" + x for x in args.defines]
     if args.sysroot:
         flags.append("--sysroot=" + str(args.sysroot))
@@ -418,11 +533,23 @@ def main():
             raise Unsupported("--entry requires --database")
         receipt = {} if args.receipt else None
         tree = parse(args.source, target, std, flags, receipt, args.save_input, build)
-        graph = module([Reader(tree, target).function(args.function, receipt)])
-        if args.receipt:
-            receipt["graph_sha256"] = sha256(graph.encode())
+        reader = Reader(tree, target)
+        if args.list:
+            rows = reader.inventory()
+            if receipt is not None:
+                receipt["functions"] = rows
+            for row in rows:
+                uses = ", ".join(row.get("dependencies", []))
+                status = row.get("outside", f"candidate (uses {uses})" if uses else "candidate")
+                print(f'{row["definition"][0]:8}  {row["function"]:<24} {status}')
+            print(sum("outside" not in row for row in rows), "candidates among", len(rows), "definitions")
+        else:
+            graph = module(reader.program(args.function, receipt).values())
+            if receipt is not None:
+                receipt["graph_sha256"] = sha256(graph.encode())
+            print(graph, end="")
+        if receipt is not None:
             args.receipt.write_text(json.dumps(receipt, indent=2) + "\n")
-        print(graph, end="")
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
         sys.exit(f"{args.source}: {e}")
 

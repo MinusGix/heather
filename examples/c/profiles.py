@@ -149,12 +149,26 @@ def imports():
                 row[target] = {"frontend": str(e)[:512]}
                 continue
             try:
-                variants[target] = Reader(tree, target).function(fn)
+                variants[target] = Reader(tree, target).program(fn)
                 row[target] = {"ok": True}
             except Unsupported as e:
                 row[target] = {"outside": str(e)}
         row["same_graph"] = len(variants) == 2 and variants["linux"] == variants["windows"]
         rows[name] = row
+    return rows
+
+
+def library_imports(directory):
+    """Count main-file definitions separately from translation units."""
+    rows = {}
+    for name in ZLIB:
+        path = directory / (name + ".c")
+        try:
+            tree = parse(path, flags=["-DHAVE_UNISTD_H=1"])
+        except Unsupported as e:
+            rows[name] = {"frontend": str(e)[:512]}
+            continue
+        rows[name] = {"functions": Reader(tree, "linux").inventory()}
     return rows
 
 
@@ -182,6 +196,13 @@ def main():
         data["reader"] = imports()
         print("Same imported graph on both targets:",
               *(name for name, v in data["reader"].items() if v["same_graph"]))
+        if options.zlib:
+            rows = library_imports(options.zlib)
+            data["zlib_reader"] = rows
+            functions = [f for row in rows.values() for f in row.get("functions", [])]
+            names = [f["function"] for f in functions if "outside" not in f]
+            print("Linux zlib reader", len(names), "/", len(functions), "definitions in",
+                  sum("functions" in row for row in rows.values()), "files", *names)
     options.output.write_text(json.dumps(data, indent=2) + "\n")
 
 

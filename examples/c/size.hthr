@@ -1,0 +1,9 @@
+// A possible replacement for zlib 1.3.2 compressBound_z. Test how much
+// room remains before adding the overhead. See ZLIB-LICENSE.
+import std::word;
+
+fn compressBound_z(n: u64) → u64 {
+    let overhead := (n >> 12) + (n >> 14) + (n >> 25) + 13;
+    let limit: u64 := 18446744073709551615;
+    if limit - n < overhead { limit } else { n + overhead }
+}

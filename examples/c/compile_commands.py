@@ -81,7 +81,7 @@ def preprocess(cwd, argv, source):
         elif (a.startswith(("-D", "-U", "-I", "--sysroot=")) or re.fullmatch(r"-O([0-3gsz]|fast)?", a)
               or a in ("-g", "-Wall", "-Wextra", "-Werror", "-pedantic", "-pedantic-errors",
                        "-fpic", "-fPIC", "-fpie", "-fPIE", "-pthread", "-fno-strict-aliasing",
-                       "-fwrapv", "-fno-strict-overflow", "-fno-builtin", "-ffreestanding")):
+                       "-fwrapv", "-fno-strict-overflow", "-fsemantic-interposition", "-fno-builtin", "-ffreestanding")):
             cmd.append(a)
         elif not a.startswith("-") and (cwd / a).resolve() == source and a.endswith(".c"):
             inputs.append(a)

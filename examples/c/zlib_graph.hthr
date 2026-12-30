@@ -6,7 +6,7 @@ import examples::c::statements;
 namespace C {
     fn Imported::compressBound_z → Function {
         Function::of_body(
-            Signature::mk([Param::word(64)], [64], 64),
+            Signature::mk([Param::word(64)], [64], 64, []),
             Statement::seq(
                 Statement::set(
                     64,
@@ -54,6 +54,40 @@ namespace C {
                     Statement::ret(Expr::local(64, HList::In::of_get(0))),
                 ),
             ),
+        )
+    }
+
+    fn Imported::LP64::compressBound → Function {
+        Function::of_body(
+            Signature::mk([Param::word(64)], [64], 64, [Prototype::mk(b"compressBound_z", [Param::word(64)], 64)]),
+            Statement::seq(
+                Statement::invoke(
+                    Site::mk(
+                        Prototype::mk(b"compressBound_z", [Param::word(64)], 64),
+                        HList::In::of_get(0),
+                        (Expr::param(64, HList::In::of_get(0)), ()),
+                        HList::In::of_get(0),
+                    ),
+                ),
+                Statement::choose(
+                    Test::neg(
+                        Test::equal(
+                            64,
+                            Expr::local(64, HList::In::of_get(0)),
+                            Expr::local(64, HList::In::of_get(0)),
+                        ),
+                    ),
+                    Statement::ret(Expr::literal(64, 18446744073709551615)),
+                    Statement::ret(Expr::local(64, HList::In::of_get(0))),
+                ),
+            ),
+        )
+    }
+
+    fn Exported::LP64::compressBound → Service(Imported::LP64::compressBound.prototype(b"compressBound")) {
+        Imported::LP64::compressBound.linked_service(
+            (Imported::compressBound_z.provide(b"compressBound_z"), ()),
+            b"compressBound",
         )
     }
 }

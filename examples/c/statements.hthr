@@ -1,12 +1,13 @@
 // The reader supplies structured statements. Heather places instructions,
 // computes both destinations of each branch and checks the exit of the body.
-export import self::machine;
+export import self::calls;
 import std::data::list::list;
 import std::tactic::ground;
 
 namespace C {
     inductive Statement(s: Signature) {
         set(w: ℕ, p: HList::In(s.locals, w), x: Expr(s, w)),
+        invoke(c: Site(s)),
         ret(x: Expr(s, s.result)),
         seq(first, second: Statement(s)),
         when(test: Test(s), yes: Statement(s)),
@@ -18,6 +19,7 @@ namespace C {
         fn size(stmt: Statement(s)) → ℕ {
             match stmt {
                 set(_, _, _) => 1,
+                invoke(_) => 1,
                 ret(_) => 1,
                 seq(_, _) with (a, b) => a + b,
                 when(_, _) with (a) => 1 + a,
@@ -30,6 +32,7 @@ namespace C {
         fn closed(stmt: Statement(s)) → Bool {
             match stmt {
                 set(_, _, _) => false,
+                invoke(_) => false,
                 ret(_) => true,
                 seq(_, _) with (_, b) => b,
                 when(_, _) => false,
@@ -43,6 +46,7 @@ namespace C {
         fn emit(stmt: Statement(s)) → ℕ → ℕ → List<Instruction(s)> {
             match stmt {
                 set(w, p, x) => λ pc next => [Instruction::set(w, p, x, next)],
+                invoke(c) => λ pc next => [Instruction::invoke(c, next)],
                 ret(x) => λ pc next => [Instruction::ret(x)],
                 seq(a, _) with (first, second) => λ pc next => {
                     let mid := pc + a.size();
@@ -67,6 +71,7 @@ namespace C {
     fn Instruction::Inside({ s: Signature }, ins: Instruction(s), limit: ℕ) → Sort {
         match ins {
             set(_, _, _, next) => next < limit,
+            invoke(_, next) => next < limit,
             ret(_) => Unit,
             branch(_, yes, no) => yes < limit ∧ no < limit,
         }
@@ -94,6 +99,7 @@ namespace C {
         theorem positive(stmt: Statement(s)): 0 < stmt.size() {
             match stmt {
                 set(_, _, _) => by omega,
+                invoke(_) => by omega,
                 ret(_) => by omega,
                 seq(_, _) with (a, b) => { rw(size); by omega },
                 when(_, _) => { rw(size); by omega },
@@ -105,6 +111,7 @@ namespace C {
         theorem length(stmt: Statement(s), pc, next: ℕ): stmt.emit(pc, next).len() = stmt.size() {
             match stmt generalizing (pc, next) {
                 set(_, _, _) => Refl(),
+                invoke(_) => Refl(),
                 ret(_) => Refl(),
                 seq(a, _) with (first, second) =>
                     by rw(emit, len_append, first(pc, pc + a.size()), second(pc + a.size(), next)),
@@ -125,6 +132,7 @@ namespace C {
         ): Inside(stmt.emit(pc, next), limit) {
             match stmt generalizing (pc, next) {
                 set(_, _, _) => ⟨by ground(closed, exits), ()⟩,
+                invoke(_) => ⟨by ground(closed, exits), ()⟩,
                 ret(_) => ⟨(), ()⟩,
                 seq(a, b) with (first, second) => {
                     have more := b.positive;

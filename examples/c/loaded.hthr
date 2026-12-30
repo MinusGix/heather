@@ -11,7 +11,7 @@ import examples::c::statements;
 namespace C {
     fn Imported::find_byte → Function {
         Function::of_body(
-            Signature::mk([Param::array(8), Param::word(64), Param::word(8)], [64], 64),
+            Signature::mk([Param::array(8), Param::word(64), Param::word(8)], [64], 64, []),
             Statement::seq(
                 Statement::seq(
                     Statement::set(64, HList::In::of_get(0), Expr::convert(32, 64, Expr::literal(32, 0))),
@@ -58,7 +58,7 @@ namespace C {
 
     fn Imported::checksum → Function {
         Function::of_body(
-            Signature::mk([Param::array(32), Param::word(64)], [32, 64], 32),
+            Signature::mk([Param::array(32), Param::word(64)], [32, 64], 32, []),
             Statement::seq(
                 Statement::seq(
                     Statement::set(32, HList::In::of_get(0), Expr::literal(32, 0)),
@@ -107,7 +107,7 @@ namespace C {
 
     fn Imported::sum → Function {
         Function::of_body(
-            Signature::mk([Param::array(32), Param::word(64)], [64, 64], 64),
+            Signature::mk([Param::array(32), Param::word(64)], [64, 64], 64, []),
             Statement::seq(
                 Statement::seq(
                     Statement::set(64, HList::In::of_get(0), Expr::convert(32, 64, Expr::literal(32, 0))),
@@ -160,7 +160,7 @@ namespace C {
 
     fn Imported::dot → Function {
         Function::of_body(
-            Signature::mk([Param::array(32), Param::array(32), Param::word(64)], [64, 64], 64),
+            Signature::mk([Param::array(32), Param::array(32), Param::word(64)], [64, 64], 64, []),
             Statement::seq(
                 Statement::seq(
                     Statement::set(64, HList::In::of_get(0), Expr::convert(32, 64, Expr::literal(32, 0))),
@@ -227,7 +227,7 @@ namespace C {
 
     fn Imported::lower_bound → Function {
         Function::of_body(
-            Signature::mk([Param::array(32), Param::word(64), Param::word(32)], [64, 64, 64], 64),
+            Signature::mk([Param::array(32), Param::word(64), Param::word(32)], [64, 64, 64], 64, []),
             Statement::seq(
                 Statement::seq(
                     Statement::seq(
@@ -294,7 +294,7 @@ namespace C {
 
     fn Imported::fnv1a → Function {
         Function::of_body(
-            Signature::mk([Param::array(8), Param::word(64)], [64, 64], 64),
+            Signature::mk([Param::array(8), Param::word(64)], [64, 64], 64, []),
             Statement::seq(
                 Statement::seq(
                     Statement::set(64, HList::In::of_get(0), Expr::literal(64, 14695981039346656037)),

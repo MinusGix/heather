@@ -1,0 +1,129 @@
+// Linking is by the actual return relation of each implementation. A
+// caller waits for a proof that the callee reached its answer, including
+// faults. There is no default behavior for a missing definition.
+export import self::machine;
+import std::core::relation::transition;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C {
+    fn Inputs(d: Prototype) → Sort { HList(Param::Value, d.params) }
+
+    fn Answer(d: Prototype) → Sort { Result<BitVec(d.result), Fault> }
+
+    struct Service(d: Prototype) {
+        returns: Inputs(d) → Answer(d) → Sort,
+        unique: (x: Inputs(d)) → (y, z: Answer(d)) → returns(x, y) → returns(x, z) → y = z,
+    }
+
+    // A pure Heather replacement, with its actual value for each input.
+    fn Service::total(d: Prototype, f: Inputs(d) → BitVec(d.result)) → Service(d) {
+        Service::mk(λ x y => y = Ok(f(x)), λ x y z p q => p.trans(q.symm))
+    }
+
+    fn Function::prototype(f: Function, name: List<u8>) → Prototype {
+        Prototype::mk(name, f.sig.params, f.sig.result)
+    }
+
+    fn Function::provide(f: Function, name: List<u8>) → Service(f.prototype(name)) {
+        Service::mk(f.Ends, λ x y z p q => f.unique(x, p, q))
+    }
+
+    fn Links(s: Signature) → Sort(1) { HList(Service, s.imports) }
+
+    fn Preserved(d: Prototype, pair: Service(d) × Service(d)) → Sort {
+        RelIncluded(pair.fst.returns, pair.snd.returns)
+    }
+
+    fn Preserves({ s: Signature }, old, new: Links(s)) → Sort {
+        HList::All(Preserved, HList::zip(F := Service, G := Service, old, new))
+    }
+
+    namespace Site({ s: Signature }, c: Site(s)) {
+        fn callee(links: Links(s)) → Service(c.target) {
+            HList::get(F := Service, c.symbol, links)
+        }
+
+        fn resume(next: ℕ, env: Locals(s), out: Answer(c.target)) → State(s) {
+            match out {
+                Ok(v) => State::running(next, HList::set(F := Local, c.dest, env, Some(v))),
+                Err(e) => State::stopped(Err(e)),
+            }
+        }
+
+        theorem keep({ old, new: Links(s) }, ok: Preserves(s := s, old, new)):
+            RelIncluded(c.callee(old).returns, c.callee(new).returns)
+        {
+            have h := HList::all_get(P := Preserved, c.symbol, HList::zip(F := Service, G := Service, old, new), ok);
+            rw(HList::get_zip(F := Service, G := Service, c.symbol, old, new)) in h;
+            h
+        }
+    }
+
+    namespace Function(f: Function, links: Links(f.sig), args: Args(f.sig)) {
+        fn LinkedStep(a, b: State(f.sig)) → Sort {
+            match a {
+                waiting(c, values, next, env) =>
+                    ∃ out: Answer(c.target), c.callee(links).returns(values, out) ∧ c.resume(next, env, out) = b,
+                _ => f.Step(args, a, b),
+            }
+        }
+
+        fn Linked(out: Result<BitVec(f.sig.result), Fault>) → Sort {
+            Star(f.LinkedStep(links, args), start(f.sig), State::stopped(out))
+        }
+
+        theorem determined(
+            a, b, d: State(f.sig),
+            ab: f.LinkedStep(links, args, a, b),
+            ad: f.LinkedStep(links, args, a, d),
+        ): b = d {
+            match a {
+                waiting(c, values, next, env) => {
+                    have ⟨y, left, first⟩ := ab;
+                    have ⟨z, right, second⟩ := ad;
+                    have same := c.callee(links).unique(values, y, z, left, right);
+                    first.symm.trans(cong_fn(c.resume(next, env), same).trans(second))
+                },
+                _ => Option::some_inj(Eq::trans(Eq::symm(ab), ad)),
+            }
+        }
+
+        theorem linked_unique(
+            { a, b: Result<BitVec(f.sig.result), Fault> },
+            p: f.Linked(links, args, a), q: f.Linked(links, args, b),
+        ): a = b {
+            have same: State::stopped(s := f.sig, a) = State::stopped(s := f.sig, b) :=
+                Star::stuck_determined(f.LinkedStep(links, args), f.determined(links, args), start(f.sig),
+                    State::stopped(a), State::stopped(b), p, λ _ h => Option::none_ne_some(h), q, λ _ h => Option::none_ne_some(h));
+            by ground(same)
+        }
+
+        // Preserve a completed call by replacing one or more callees.
+        theorem relink(
+            other: Links(f.sig),
+            keep: Preserves(s := f.sig, links, other),
+            answer: Result<BitVec(f.sig.result), Fault>,
+            ran: f.Linked(links, args, answer),
+        ): f.Linked(other, args, answer) {
+            Star::monotone(
+                f.LinkedStep(links, args),
+                f.LinkedStep(other, args),
+                λ a b p => match a {
+                    waiting(c, xs, next, env) => {
+                        have ⟨v, returned, resumed⟩ := p;
+                        ⟨v, c.keep(keep, xs, v, returned), resumed⟩
+                    },
+                    _ => p,
+                },
+                start(f.sig),
+                State::stopped(answer),
+                ran,
+            )
+        }
+    }
+
+    fn Function::linked_service(f: Function, links: Links(f.sig), name: List<u8>) → Service(f.prototype(name)) {
+        Service::mk(f.Linked(links), λ x y z p q => f.linked_unique(links, x, p, q))
+    }
+}

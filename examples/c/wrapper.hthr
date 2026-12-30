@@ -1,0 +1,108 @@
+// The public zlib entry point calls compressBound_z. Its result type,
+// unsigned long, is 64 bits on LP64 and 32 bits on LLP64.
+import self::calls;
+import self::bound;
+import self::zlib_graph;
+import self::zlib_llp64;
+import std::data::bitvec::resize;
+import std::core::relation::transition;
+
+namespace C::Bound {
+    fn bound_z → Service(Imported::compressBound_z.prototype(b"compressBound_z")) {
+        Imported::compressBound_z.provide(b"compressBound_z")
+    }
+
+    // Issue the request, return from the call, branch, return to our caller.
+    theorem pass(
+        n, y: u64,
+        returned: Imported::compressBound_z.Ends((n, ()), Ok(y)),
+    ): Exported::LP64::compressBound.returns((n, ()), Ok(y)) {
+        let f := Imported::LP64::compressBound;
+        let args: Args(f.sig) := (n, ());
+        let at := λ (pc: ℕ) => State::running(s := f.sig, pc, (Some(y), ()));
+        have branch: f.Step(args, at(1), at(if ! y.eq_bit(y) { 2 } else { 3 })) := Refl();
+        have same: y.eq_bit(y) = true := Decide::bit_of(BitVec::eq_decide, Refl());
+        rw(same) in branch;
+        ⟨4, f.run(args, 1), Refl(), at(1), ⟨Ok(y), returned, Refl()⟩, at(3), branch,
+            State::stopped(Ok(y)), Refl(), Refl()⟩
+    }
+
+    theorem lp64(n: u64): Exported::LP64::compressBound.returns((n, ()), Ok(outcome(n))) {
+        pass(n, outcome(n), saturates(n))
+    }
+
+    fn cap(y: u64) → u32 { BitVec::of_nat(Nat::min(4294967295, y.to_nat())) }
+
+    theorem clip(
+        n: u32, y: u64,
+        returned: Imported::compressBound_z.Ends((n.resize(64), ()), Ok(y)),
+    ): Exported::LLP64::compressBound.returns((n, ()), Ok(cap(y))) {
+        let f := Imported::LLP64::compressBound;
+        let args: Args(f.sig) := (n, ());
+        let at := λ (pc: ℕ) => State::running(s := f.sig, pc, (Some(y), ()));
+        let z := y.resize(32).resize(64);
+        have branch: f.Step(args, at(1), at(if ! z.eq_bit(y) { 2 } else { 3 })) := Refl();
+        if small: y.to_nat() < 2 ^ 32 {
+            have eq: z = y := BitVec::to_nat_inj(BitVec::resize_to_nat(32, 64, by omega, y.resize(32)).trans(
+                BitVec::to_nat_of_nat(32, y.to_nat(), small)
+            ));
+            have same: z.eq_bit(y) = true := Decide::bit_of(BitVec::eq_decide, eq);
+            rw(same) in branch;
+            have out: cap(y) = y.resize(32) := cong_fn(λ (k: ℕ) => BitVec::of_nat(k, n := 32),
+                min_eq_r(4294967295, y.to_nat(), by omega));
+            rw(out);
+            ⟨4, f.run(args, 1), Refl(), at(1), ⟨Ok(y), returned, Refl()⟩, at(3), branch,
+                State::stopped(Ok(y.resize(32))), Refl(), Refl()⟩
+        } else {
+            have fit := BitVec::to_nat_lt_pow(y.resize(32));
+            have less: z.to_nat() < 2 ^ 32 := {
+                have value: z.to_nat() = y.resize(32).to_nat() := BitVec::resize_to_nat(32, 64, by omega, y.resize(32));
+                rw(value);
+                fit
+            };
+            have ne: ¬(z = y) := λ e => { rw(e) in less; small(less) };
+            have other: z.eq_bit(y) = false := Decide::bit_of_not(BitVec::eq_decide, ne);
+            rw(other) in branch;
+            have out: cap(y) = 4294967295 := cong_fn(λ (k: ℕ) => BitVec::of_nat(k, n := 32),
+                min_eq_l(4294967295, y.to_nat(), by omega));
+            rw(out);
+            ⟨4, f.run(args, 1), Refl(), at(1), ⟨Ok(y), returned, Refl()⟩, at(2), branch,
+                State::stopped(Ok(4294967295)), Refl(), Refl()⟩
+        }
+    }
+
+    theorem twice(lo, hi, k: ℕ, limits: lo <= hi): Nat::min(lo, Nat::min(hi, k)) = Nat::min(lo, k) {
+        have l := min_le_l(lo, k);
+        have r := min_le_r(lo, k);
+        le_antisym(
+            le_min(lo, k, _, min_le_l(lo, Nat::min(hi, k)), le_trans(min_le_r(lo, Nat::min(hi, k)), min_le_r(hi, k))),
+            le_min(lo, Nat::min(hi, k), _, l, le_min(hi, k, _, le_trans(l, limits), r)),
+        )
+    }
+
+    fn narrow(n: u32) → u32 { BitVec::of_nat(Nat::min(4294967295, formula(n.to_nat()))) }
+
+    theorem capped(n: u32): cap(outcome(n.resize(64))) = narrow(n) {
+        let m := n.resize(64);
+        let k := formula(m.to_nat());
+        have hi := min_le_l(18446744073709551615, k);
+        have exact: outcome(m).to_nat() = Nat::min(18446744073709551615, k) :=
+            BitVec::to_nat_of_nat(64, Nat::min(18446744073709551615, k), by omega);
+        have size: k = formula(n.to_nat()) := cong_fn(formula, BitVec::resize_to_nat(32, 64, by omega, n));
+        rw(cap, exact, twice(4294967295, 18446744073709551615, k, by omega), size);
+        Refl()
+    }
+
+    theorem llp64(n: u32): Exported::LLP64::compressBound.returns((n, ()), Ok(narrow(n))) {
+        rw(-capped(n));
+        clip(n, outcome(n.resize(64)), saturates(n.resize(64)))
+    }
+
+    // A shared input on which the platforms give different answers.
+    theorem at_u32_max:
+        Exported::LP64::compressBound.returns((4294967295, ()), Ok(4296278153))
+            ∧ Exported::LLP64::compressBound.returns((4294967295, ()), Ok(4294967295))
+    {
+        ⟨lp64(4294967295), llp64(4294967295)⟩
+    }
+}

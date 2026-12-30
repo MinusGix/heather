@@ -1,0 +1,57 @@
+// Reuse the wrapper proofs unchanged after replacing only the callee.
+import self::calls;
+import self::bound;
+import self::wrapper;
+import self::size;
+import self::zlib_graph;
+import std::data::bitvec::ring;
+
+namespace C::Bound {
+    // Adding the overhead only after checking for space implements
+    // saturation. This part works for any pair of unsigned 64-bit words.
+    theorem saturating_add(n, d: u64):
+        let limit: u64 := 18446744073709551615;
+        (if limit - n < d { limit } else { n + d }) =
+        BitVec::of_nat(Nat::min(18446744073709551615, n.to_nat() + d.to_nat()))
+    {
+        let limit: u64 := 18446744073709551615;
+        if over: limit - n < d {
+            have top := min_eq_l(18446744073709551615, n.to_nat() + d.to_nat(), by omega);
+            rw(top);
+            Refl()
+        } else {
+            have right := min_eq_r(18446744073709551615, n.to_nat() + d.to_nat(), by omega);
+            rw(right, BitVec::of_nat_add(64, n.to_nat(), d.to_nat()), BitVec::of_nat_to_nat(n), BitVec::of_nat_to_nat(d));
+            Refl()
+        }
+    }
+
+    theorem ahead(n: u64): compressBound_z(n) = outcome(n) {
+        have total: n.to_nat() + extra(n).to_nat() = formula(n.to_nat()) :=
+            cong_fn(λ m => n.to_nat() + m, amount(n));
+        have exact := cong_fn(λ (k: ℕ) => BitVec::of_nat(Nat::min(18446744073709551615, k), n := 64), total);
+        saturating_add(n, extra(n)).trans(exact)
+    }
+
+    fn spec → Prototype { Imported::compressBound_z.prototype(b"compressBound_z") }
+
+    fn replacement → Service(spec) { Service::total(spec, λ x => compressBound_z(x.fst)) }
+
+    theorem satisfies: Preserved(spec, (bound_z, replacement)) {
+        λ x out ran => {
+            have same: x = (x.fst, ()) := Refl();
+            have old: Imported::compressBound_z.Ends(x, out) := ran;
+            rw(same) in old;
+            have answer := Imported::compressBound_z.unique((x.fst, ()), old, saturates(x.fst));
+            answer.trans(cong_fn(λ (v: u64) => Ok<u64, Fault>(v), ahead(x.fst).symm))
+        }
+    }
+
+    theorem replace_lp64(n: u64): Imported::LP64::compressBound.Linked((replacement, ()), (n, ()), Ok(outcome(n))) {
+        Imported::LP64::compressBound.relink((bound_z, ()), (n, ()), (replacement, ()), ⟨satisfies, ()⟩, _, lp64(n))
+    }
+
+    theorem replace_llp64(n: u32): Imported::LLP64::compressBound.Linked((replacement, ()), (n, ()), Ok(narrow(n))) {
+        Imported::LLP64::compressBound.relink((bound_z, ()), (n, ()), (replacement, ()), ⟨satisfies, ()⟩, _, llp64(n))
+    }
+}
