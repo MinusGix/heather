@@ -1,0 +1,61 @@
+// A loop head describes the changed registers and the complete memory
+// after i stores. k is the number of bytes left to copy.
+export import self::contract;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Transfer {
+    fn head(t: Target, v: View, base: Linear, pc: ℕ, x, temp: Bits(64), m: Bytewise, f: Flags) → View {
+        let regs := match t {
+            sysv => v.gpr with { rax = x, rcx = temp },
+            windows => v.gpr with { rax = x, r9 = temp },
+        };
+        v with { gpr = regs, flags = f, rip = base + bv(pc, 64), mem = m }
+    }
+
+    theorem head_at(
+        t: Target, v: View, base: Linear, pc: ℕ, { x, y, temp: Bits(64) }, { m: Bytewise }, { f: Flags },
+        e: x = y,
+    ): head(t, v, base, pc, x, temp, m, f) = head(t, v, base, pc, y, temp, m, f) {
+        cong_fn(λ i => head(t, v, base, pc, i, temp, m, f), e)
+    }
+
+    struct LoopAt(t: Target, v: View, base: Linear, pc: ℕ, must_read: Bool, k: ℕ, w: View) {
+        i: ℕ,
+        temp: Bits(64),
+        mem: Bytewise,
+        flags: Flags,
+        left: i + k = job(t, v).n.to_nat(),
+        ready: must_read = true → i < job(t, v).n.to_nat(),
+        copied: Prefix(v, job(t, v), i, mem),
+        position: w = head(t, v, base, pc, bv(i, 64), temp, mem, flags),
+        up: flags.df = false,
+    }
+
+    fn Started(t: Target, v: View, base: Linear, pc: ℕ, must_read: Bool, w: View) → Sort {
+        Done(t, v, w) ∨ LoopAt(t, v, base, pc, must_read, job(t, v).n.to_nat(), w)
+    }
+
+    theorem run(
+        { own: Rights }, { base: Linear }, t: Target, v: View, pc: ℕ, must_read: Bool,
+        start: Eventually(own, Started(t, v, base, pc, must_read), v),
+        turn: (k, i: ℕ) → (temp: Bits(64)) → (m: Bytewise) → (f: Flags) →
+            f.df = false
+                → i + k = job(t, v).n.to_nat()
+                → (must_read = true → i < job(t, v).n.to_nat())
+                → Prefix(v, job(t, v), i, m)
+                → Eventually(own, Eventually::Around(LoopAt(t, v, base, pc, must_read), Done(t, v), k),
+                    head(t, v, base, pc, bv(i, 64), temp, m, f)),
+    ): Eventually(own, Done(t, v), v) {
+        let inv := LoopAt(t, v, base, pc, must_read);
+        let exit := Done(t, v);
+        Eventually::then(own := own, P := Started(t, v, base, pc, must_read), Q := exit, v := v,
+            start, λ w first => match first {
+                Inl(done) => Eventually::now(w, done),
+                Inr(at) => Eventually::loop(own := own, inv, Q := exit,
+                    λ k z step => Eventually::along(own := own, Q := Eventually::Around(inv, exit, k),
+                        step.position.symm, turn(k, step.i, step.temp, step.mem, step.flags, step.up, step.left,
+                            step.ready, step.copied)),
+                    job(t, v).n.to_nat(), w, at),
+            })
+    }
+}

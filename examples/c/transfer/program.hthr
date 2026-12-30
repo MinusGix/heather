@@ -1,0 +1,99 @@
+// The byte loops emitted for copy_bytes.c with -Os on x86-64.
+// Clang uses these forms with -ffreestanding. Hosted calls to memcpy
+// have a different proof. All four byte strings go through the decoder.
+export import examples::c::object::program;
+export import x86::Thread::Copy;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Decoded;
+
+namespace C::Object::Transfer {
+    inductive Order {
+        before,
+        after,
+    }
+
+    fn body(t: Target) → Code {
+        match t {
+            sysv => [
+                asm([0x8a, 0x0c, 0x06], Asm::load(Size::b8, Gpr::rcx, Asm::index(Gpr::rsi, Gpr::rax, Scale::x1))),
+                asm([0x88, 0x0c, 0x07], Asm::store(Size::b8, Asm::index(Gpr::rdi, Gpr::rax, Scale::x1), Gpr::rcx)),
+                asm([0x48, 0xff, 0xc0], Asm::inc(Size::b64, Gpr::rax)),
+            ],
+            windows => [
+                asm([0x44, 0x8a, 0x0c, 0x02], Asm::load(Size::b8, Gpr::r9, Asm::index(Gpr::rdx, Gpr::rax, Scale::x1))),
+                asm([0x44, 0x88, 0x0c, 0x01], Asm::store(Size::b8, Asm::index(Gpr::rcx, Gpr::rax, Scale::x1), Gpr::r9)),
+                asm([0x48, 0xff, 0xc0], Asm::inc(Size::b64, Gpr::rax)),
+            ],
+        }
+    }
+
+    fn gcc(t: Target) → Code {
+        let init := asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax));
+        match t {
+            sysv => [
+                init,
+                asm([0x48, 0x39, 0xd0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rdx)),
+                asm([0x74, 0x0b], Asm::jcc(Cond::equal, bv(11, 64))),
+            ] ++ body(t) ++ [
+                asm([0xeb, 0xf0], Asm::jmp(Asm::back(16))),
+                asm([0xc3], Asm::ret),
+            ],
+            windows => [
+                init,
+                asm([0x4c, 0x39, 0xc0], Asm::cmp(Size::b64, Gpr::rax, Gpr::r8)),
+                asm([0x74, 0x0d], Asm::jcc(Cond::equal, bv(13, 64))),
+            ] ++ body(t) ++ [
+                asm([0xeb, 0xee], Asm::jmp(Asm::back(18))),
+                asm([0xc3], Asm::ret),
+            ],
+        }
+    }
+
+    fn clang(t: Target) → Code {
+        let init := asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax));
+        match t {
+            sysv => [
+                asm([0x48, 0x85, 0xd2], Asm::test(Size::b64, Gpr::rdx, Gpr::rdx)),
+                asm([0x74, 0x10], Asm::jcc(Cond::equal, bv(16, 64))),
+                init,
+            ] ++ body(t) ++ [
+                asm([0x48, 0x39, 0xc2], Asm::cmp(Size::b64, Gpr::rdx, Gpr::rax)),
+                asm([0x75, 0xf2], Asm::jcc(Cond::notEqual, Asm::back(14))),
+                asm([0xc3], Asm::ret),
+            ],
+            windows => [
+                asm([0x4d, 0x85, 0xc0], Asm::test(Size::b64, Gpr::r8, Gpr::r8)),
+                asm([0x74, 0x12], Asm::jcc(Cond::equal, bv(18, 64))),
+                init,
+            ] ++ body(t) ++ [
+                asm([0x49, 0x39, 0xc0], Asm::cmp(Size::b64, Gpr::r8, Gpr::rax)),
+                asm([0x75, 0xf0], Asm::jcc(Cond::notEqual, Asm::back(16))),
+                asm([0xc3], Asm::ret),
+            ],
+        }
+    }
+
+    fn Order::code(o: Order, t: Target) → Code {
+        match o {
+            before => gcc(t),
+            after => clang(t),
+        }
+    }
+
+    theorem right(o: Order, t: Target): Code::AllRight(o.code(t)) {
+        match o {
+            before => match t {
+                sysv => Code::decoded(gcc(Target::sysv), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+                windows => Code::decoded(gcc(Target::windows), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            },
+            after => match t {
+                sysv => Code::decoded(clang(Target::sysv), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+                windows => Code::decoded(clang(Target::windows), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            },
+        }
+    }
+}

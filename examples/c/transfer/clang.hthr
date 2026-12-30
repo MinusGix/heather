@@ -1,0 +1,135 @@
+// The freestanding Clang loop enters at a load. Prove the initial
+// zero-length exit separately, then test after the store and increment.
+import self::loop;
+import examples::c::object::clang;
+import std::data::bitvec::bits;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Transfer::After {
+    theorem zero(v: View, q: Job, empty: beq(q.n & q.n, bv(0, 64))): Prefix(v, q, q.n.to_nat(), v.mem) {
+        have equal: (q.n & q.n) = bv(0, 64) := BitVec::to_nat_inj(same_sound(empty));
+        have none: q.n = bv(0, 64) := BitVec::band_self(64, q.n).symm.trans(equal);
+        rw(none);
+        initial(v, q)
+    }
+
+    theorem all(
+        v: View, q: Job, m: Bytewise, i: ℕ,
+        low: i < q.n.to_nat(),
+        copied: Prefix(v, q, Succ(i), m),
+        end: beq(q.n - (bv(i, 64) + bv(1, 64)), bv(0, 64)).not() = false,
+    ): Prefix(v, q, q.n.to_nat(), m) {
+        have equal := Compare::equal(q.n, bv(i, 64) + bv(1, 64), Compare::negated(_, false, end));
+        have same := Bits::counted(Succ(i), q.n, low, equal.trans(Bits::count_up(i)).symm);
+        rw(same) in copied;
+        copied
+    }
+
+    theorem start(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, clang(t)),
+        v: View,
+        g: Given(own, v, job(t, v)),
+        entry: v.rip = base,
+    ): Eventually(own, Started(t, v, base, 7, true), v) {
+        let place := entry.trans(Linear::plus_zero(base).symm);
+        match t {
+            sysv => {
+                let q := job(Target::sysv, v);
+                Program::run(own := own, base := base, lines := clang(Target::sysv), program, [7],
+                    Started(Target::sysv, v, base, 7, true), 0, v, place, λ us => (
+                        λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands,
+                            Inl(Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Triv, zero(v, q, end))))),
+                        λ more => Inr(LoopAt::mk(0, _, _, _, Refl(), λ _ => Clang::positive(q.n, more), initial(v, q),
+                            head_at(Target::sysv, v, base, 7, Bits::cleared(v.gpr.rax)), g.call.up)),
+                    ))
+            },
+            windows => {
+                let q := job(Target::windows, v);
+                Program::run(own := own, base := base, lines := clang(Target::windows), program, [7],
+                    Started(Target::windows, v, base, 7, true), 0, v, place, λ us => (
+                        λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands,
+                            Inl(Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), ⟨Refl(), Refl(), Refl()⟩, zero(v, q, end))))),
+                        λ more => Inr(LoopAt::mk(0, _, _, _, Refl(), λ _ => Clang::positive(q.n, more), initial(v, q),
+                            head_at(Target::windows, v, base, 7, Bits::cleared(v.gpr.rax)), g.call.up)),
+                    ))
+            },
+        }
+    }
+
+    theorem turn(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, clang(t)),
+        v: View,
+        g: Given(own, v, job(t, v)),
+        k, i: ℕ, temp: Bits(64), m: Bytewise, f: Flags,
+        up: f.df = false,
+        left: i + k = job(t, v).n.to_nat(),
+        low: i < job(t, v).n.to_nat(),
+        copied: Prefix(v, job(t, v), i, m),
+    ):
+        Eventually(own, Eventually::Around(LoopAt(t, v, base, 7, true), Done(t, v), k),
+            head(t, v, base, 7, bv(i, 64), temp, m, f))
+    {
+        match t {
+            sysv => {
+                let q := job(Target::sysv, v);
+                let n := q.n.to_nat();
+                let again := Eventually::Around(LoopAt(Target::sysv, v, base, 7, true), Done(Target::sysv, v), k);
+                let after := write(temp, m, q, i);
+                have made := g.copy_next(m, i, copied, low, temp);
+                have rest := turn_kept(i, k, n, left, low);
+                Program::run(own := own, base := base, lines := clang(Target::sysv), program, [7], again, 7,
+                    head(Target::sysv, v, base, 7, bv(i, 64), temp, m, f), Refl(), λ us => (
+                        Rights::reading(q.from + bv(i, 64), 1, λ a at => g.reads(a, Range::byte(q.from, n, i, low, a, at))),
+                        (Rights::writing(q.to + bv(i, 64), 1, λ a at => g.writes(a, Range::byte(q.to, n, i, low, a, at))), (
+                            λ more => Eventually::Around::turned(k - 1, turn_down(i, k, n, left, low),
+                                LoopAt::mk(Succ(i), _, _, _, rest, λ _ => Clang::keep_going(i, k - 1, q.n, rest, more),
+                                    made, head_at(Target::sysv, v, base, 7, Bits::count_up(i)), up)),
+                            λ end => {
+                                have done := all(v, q, after, i, low, made, end);
+                                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.lands(after, done), Eventually::Around::left(
+                                    Done::mk(HasReturned::mk(g.back(after, done), Refl(), Refl(), Refl(), up), Triv, done)
+                                )))
+                            },
+                        )),
+                    ))
+            },
+            windows => {
+                let q := job(Target::windows, v);
+                let n := q.n.to_nat();
+                let again := Eventually::Around(LoopAt(Target::windows, v, base, 7, true), Done(Target::windows, v), k);
+                let after := write(temp, m, q, i);
+                have made := g.copy_next(m, i, copied, low, temp);
+                have rest := turn_kept(i, k, n, left, low);
+                Program::run(own := own, base := base, lines := clang(Target::windows), program, [7], again, 7,
+                    head(Target::windows, v, base, 7, bv(i, 64), temp, m, f), Refl(), λ us => (
+                        Rights::reading(q.from + bv(i, 64), 1, λ a at => g.reads(a, Range::byte(q.from, n, i, low, a, at))),
+                        (Rights::writing(q.to + bv(i, 64), 1, λ a at => g.writes(a, Range::byte(q.to, n, i, low, a, at))), (
+                            λ more => Eventually::Around::turned(k - 1, turn_down(i, k, n, left, low),
+                                LoopAt::mk(Succ(i), _, _, _, rest, λ _ => Clang::keep_going(i, k - 1, q.n, rest, more),
+                                    made, head_at(Target::windows, v, base, 7, Bits::count_up(i)), up)),
+                            λ end => {
+                                have done := all(v, q, after, i, low, made, end);
+                                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.lands(after, done), Eventually::Around::left(
+                                    Done::mk(HasReturned::mk(g.back(after, done), Refl(), Refl(), Refl(), up), ⟨Refl(), Refl(), Refl()⟩, done)
+                                )))
+                            },
+                        )),
+                    ))
+            },
+        }
+    }
+
+    theorem works(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, clang(t)),
+        v: View,
+        g: Given(own, v, job(t, v)),
+        entry: v.rip = base,
+    ): Eventually(own, Done(t, v), v) {
+        run(own := own, base := base, t, v, 7, true, start(t, program, v, g, entry),
+            λ k i temp m f up left ready copied => turn(t, program, v, g, k, i, temp, m, f, up, left, ready(Refl()), copied))
+    }
+}

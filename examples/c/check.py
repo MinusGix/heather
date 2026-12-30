@@ -477,20 +477,25 @@ def literal(data):
     return 'b"' + ''.join(f'\\x{byte:02x}' for byte in data) + '"'
 
 
-def objects(tmp, windows):
-    """Pass the entire object to Heather, including symbols, not objdump output."""
-    builds = [(name, "sysv", cc, [], 0) for name, cc in compilers()]
+def targets(windows):
+    builds = [(name, "sysv", cc, []) for name, cc in compilers()]
     if windows:
         builds.extend([
-            ("gcc", "windows", drivers()[1][0], [], 13),
+            ("gcc", "windows", drivers()[1][0], []),
             ("clang", "windows", os.environ.get("CLANG", "clang"),
-             ["--target=x86_64-pc-windows-msvc", "-ffreestanding"], 0),
+             ["--target=x86_64-pc-windows-msvc", "-ffreestanding"]),
         ])
+    return builds
+
+
+def objects(tmp, windows):
+    """Pass the entire object to Heather, including symbols, not objdump output."""
     other = tmp / "relocation.c"
     other.write_text("extern unsigned other(void); unsigned find_byte(void) { return other(); }\n")
     claims = ["import examples::c::object::machine;", "namespace C::Object {"]
     native_objects = {}
-    for name, target, cc, flags, trailing in builds:
+    for name, target, cc, flags in targets(windows):
+        trailing = 13 if (name, target) == ("gcc", "windows") else 0
         label = name + "_" + target
         path = tmp / (label + ".o")
         cmd = [cc, *flags, "-std=c17", "-Os", "-c"]
@@ -518,6 +523,39 @@ def objects(tmp, windows):
     return native_objects
 
 
+def copy_objects(tmp, windows):
+    """Certify the loops. Check that the same procedure rejects unresolved calls to memcpy."""
+    claims = ["import examples::c::transfer::machine;", "namespace C::Object::Transfer {"]
+    paths = {}
+    for name, target, cc, flags in targets(windows):
+        label = "copy_" + name + "_" + target
+        path = tmp / (label + ".o")
+        if name == "clang" and target == "sysv":
+            flags = ["-ffreestanding"]
+        cmd = [cc, *flags, "-std=c17", "-Os", "-c"]
+        subprocess.run([*cmd, source("copy_bytes"), "-o", path], check=True)
+        data = path.read_bytes()
+        print(" ".join(cmd), path.name, len(data), "bytes", sha256(data), flush=True)
+        paths[name, target] = path
+        pad = literal(b"\x90" * (11 if (name, target) == ("gcc", "windows") else 0))
+        order = "before" if name == "gcc" else "after"
+        claims.extend([
+            f"    fn {label} → List<Byte> {{ {literal(data)} }}",
+            f"    theorem {label}_checked: Certificate(Target::{target}, {label}) {{",
+            f"        certify(Order::{order}, Target::{target}, {label}, {pad}, Refl())",
+            "    }",
+        ])
+        if (name, target) != ("clang", "windows"):
+            tail = tmp / (label + "_hosted.o")
+            subprocess.run([cc, "-std=c17", "-O3", "-c", source("copy_bytes"), "-o", tail], check=True)
+            claims.append(f"    theorem {label}_unresolved: text(Target::{target}, "
+                          f"{literal(tail.read_bytes())}) = None {{ Refl() }}")
+    path = tmp / "copies.hthr"
+    path.write_text("\n".join([*claims, "}", ""]))
+    check(path, wire=tmp / "copies.k1", seconds=1200, arena_fuel=1_000_000_000)
+    return paths
+
+
 def run_windows(exe, data=None, expected=None):
     # Use a configured Wine installation on this Linux host. The executable
     # is a normal PE file, linked with MinGW's startup code and CRT.
@@ -529,18 +567,24 @@ def run_windows(exe, data=None, expected=None):
     print(exe.name, run.stdout.strip(), flush=True)
 
 
-def readback(tmp, cc, searches, windows=False):
+def readback(tmp, cc, searches, windows=False, proved=None, extra=False):
     """Exercise the same three translation units as the Clight linking proof."""
     expected = "33666 copy and search calls passed"
     common = [cc, "-std=c17", "-Wall", "-Wextra", "-Werror", "-pedantic-errors"]
-    for build in ["-Os", "-O3"]:
-        copy = tmp / "copy_bytes.o"
-        subprocess.run([*common, build, "-c", source("copy_bytes"), "-o", copy], check=True)
+    builds = []
+    if proved:
+        builds.append(("checked", proved))
+    for opt in (["-Os", "-O3"] if extra or not proved else ["-O3"]):
+        copy = tmp / ("copy_bytes" + opt + ".o")
+        subprocess.run([*common, opt, "-c", source("copy_bytes"), "-o", copy], check=True)
+        builds.append((opt, copy))
+    for build, copy in builds:
         for search in searches:
             exe = tmp / ("readback.exe" if windows else "readback")
             subprocess.run([*common, "-O2", HERE / "readback.c", HERE / "copy_find.c",
                             copy, search, "-o", exe], check=True)
             if windows:
+                print(cc, build, copy.name, Path(search).name, flush=True)
                 run_windows(exe, expected=expected)
             else:
                 out = subprocess.check_output([exe], text=True, timeout=30)
@@ -548,7 +592,7 @@ def readback(tmp, cc, searches, windows=False):
                 print(cc, build, Path(search).name, out.strip(), flush=True)
 
 
-def windows_caller(tmp):
+def windows_caller(tmp, copies):
     cc = drivers()[1][0]
     for name in ("gcc", "clang"):
         exe = tmp / (name + "_windows.exe")
@@ -556,7 +600,8 @@ def windows_caller(tmp):
                         HERE / "caller.c", source("checksum"), tmp / (name + "_windows.o"),
                         "-o", exe], check=True)
         run_windows(exe)
-        readback(tmp, cc, [tmp / (name + "_windows.o")], windows=True)
+        readback(tmp, cc, [tmp / (name + "_windows.o")], windows=True,
+                 proved=copies[name, "windows"], extra=name == "clang")
 
 
 def direct(tmp, originals):
@@ -594,7 +639,7 @@ def direct(tmp, originals):
     check(proof, wire=tmp / "direct.k1", seconds=1800, arena_fuel=2_000_000_000)
 
 
-def native(tmp, verified):
+def native(tmp, verified, copies):
     direct(tmp, verified)
     directory = BENCH / "checksum"
     proof = tmp / "proof_checksum.hthr"
@@ -612,7 +657,8 @@ def native(tmp, verified):
             subprocess.run([cc, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", "-pedantic-errors",
                             *headers, "-c", path, "-o", tmp / (name + ".o")], check=True)
         original = verified[compiler].name if compiler in verified else "c_find.o"
-        readback(tmp, cc, [tmp / original, tmp / "find_byte.o"])
+        readback(tmp, cc, [tmp / original, tmp / "find_byte.o"],
+                 proved=copies.get((compiler, "sysv")), extra=compiler == "clang")
         for search in (original, "find_byte.o"):
             for total in ("c_sum.o", "checksum.o"):
                 objs = ["caller.o", search, total]
@@ -628,9 +674,9 @@ def main():
     cli.add_argument("--zlib", type=Path, help="also reproduce the zlib graph from a 1.3.2 source tree")
     cli.add_argument("--drivers", action="store_true", help="also read GCC and MinGW preprocessor output")
     cli.add_argument("--cerberus", action="store_true", help="also run three examples with Cerberus")
-    cli.add_argument("--objects", action="store_true", help="prove the -Os search objects, including COFF with --drivers")
+    cli.add_argument("--objects", action="store_true", help="prove the -Os search and copy objects, COFF with --drivers")
     cli.add_argument("--native", action="store_true", help="build and link on Linux x86-64")
-    cli.add_argument("--wine", action="store_true", help="run the two checked COFF files under Wine (implies --drivers --objects)")
+    cli.add_argument("--wine", action="store_true", help="run the checked COFF files under Wine (implies --drivers --objects)")
     opt = cli.parse_args()
     if opt.wine:
         opt.drivers = opt.objects = True
@@ -654,10 +700,11 @@ def main():
         store.write_text("import examples::c::store::controls;\nimport examples::c::store::replace;\n")
         check(store, wire=tmp / "store.k1", seconds=600)
         verified = objects(tmp, opt.drivers) if opt.objects else {}
+        copies = copy_objects(tmp, opt.drivers) if opt.objects else {}
         if opt.wine:
-            windows_caller(tmp)
+            windows_caller(tmp, copies)
         if opt.native:
-            native(tmp, verified)
+            native(tmp, verified, copies)
 
 
 if __name__ == "__main__":

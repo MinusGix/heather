@@ -1,0 +1,118 @@
+// GCC tests for equality before each byte load. A zero count can
+// return immediately. A nonempty iteration decreases the remaining count.
+import self::loop;
+import examples::c::object::gcc;
+import std::core::bool::{ impossible_ft };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Transfer::Before {
+    theorem all(
+        v: View, q: Job, m: Bytewise, k, i: ℕ,
+        left: i + k = q.n.to_nat(),
+        copied: Prefix(v, q, i, m),
+        end: beq(bv(i, 64) - q.n, bv(0, 64)) = true,
+    ): Prefix(v, q, q.n.to_nat(), m) {
+        have same := Bits::counted(i, q.n, turns_done(i, k, q.n.to_nat(), left), Compare::equal(bv(i, 64), q.n, end));
+        rw(same) in copied;
+        copied
+    }
+
+    theorem start(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, gcc(t)),
+        v: View,
+        entry: v.rip = base,
+        up: v.flags.df = false,
+    ): Eventually(own, Started(t, v, base, 2, false), v) {
+        let place := entry.trans(Linear::plus_zero(base).symm);
+        match t {
+            sysv => {
+                Program::run(own := own, base := base, lines := gcc(Target::sysv), program, [2],
+                    Started(Target::sysv, v, base, 2, false), 0, v, place, λ us =>
+                    Inr(LoopAt::mk(0, _, _, _, Refl(), λ no => impossible_ft(no), initial(v, job(Target::sysv, v)),
+                        head_at(Target::sysv, v, base, 2, Bits::cleared(v.gpr.rax)), up)))
+            },
+            windows => {
+                Program::run(own := own, base := base, lines := gcc(Target::windows), program, [2],
+                    Started(Target::windows, v, base, 2, false), 0, v, place, λ us =>
+                    Inr(LoopAt::mk(0, _, _, _, Refl(), λ no => impossible_ft(no), initial(v, job(Target::windows, v)),
+                        head_at(Target::windows, v, base, 2, Bits::cleared(v.gpr.rax)), up)))
+            },
+        }
+    }
+
+    theorem turn(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, gcc(t)),
+        v: View,
+        g: Given(own, v, job(t, v)),
+        k, i: ℕ, temp: Bits(64), m: Bytewise, f: Flags,
+        up: f.df = false,
+        left: i + k = job(t, v).n.to_nat(),
+        copied: Prefix(v, job(t, v), i, m),
+    ):
+        Eventually(own, Eventually::Around(LoopAt(t, v, base, 2, false), Done(t, v), k),
+            head(t, v, base, 2, bv(i, 64), temp, m, f))
+    {
+        match t {
+            sysv => {
+                let q := job(Target::sysv, v);
+                let n := q.n.to_nat();
+                let again := Eventually::Around(LoopAt(Target::sysv, v, base, 2, false), Done(Target::sysv, v), k);
+                Program::run(own := own, base := base, lines := gcc(Target::sysv), program, [2], again, 2,
+                    head(Target::sysv, v, base, 2, bv(i, 64), temp, m, f), Refl(), λ us => (
+                        λ end => {
+                            have done := all(v, q, m, k, i, left, copied, end);
+                            (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.lands(m, done), Eventually::Around::left(
+                                Done::mk(HasReturned::mk(g.back(m, done), Refl(), Refl(), Refl(), up), Triv, done)
+                            )))
+                        },
+                        λ more => {
+                            have low := Gcc::next_byte(i, k, q.n, left, more);
+                            (Rights::reading(q.from + bv(i, 64), 1, λ a at => g.reads(a, Range::byte(q.from, n, i, low, a, at))),
+                                (Rights::writing(q.to + bv(i, 64), 1, λ a at => g.writes(a, Range::byte(q.to, n, i, low, a, at))),
+                                    Eventually::Around::turned(k - 1, turn_down(i, k, n, left, low),
+                                        LoopAt::mk(Succ(i), _, _, _, turn_kept(i, k, n, left, low), λ no => impossible_ft(no),
+                                            g.copy_next(m, i, copied, low, temp), head_at(Target::sysv, v, base, 2, Bits::count_up(i)), up))))
+                        },
+                    ))
+            },
+            windows => {
+                let q := job(Target::windows, v);
+                let n := q.n.to_nat();
+                let again :=
+                    Eventually::Around(LoopAt(Target::windows, v, base, 2, false), Done(Target::windows, v), k);
+                Program::run(own := own, base := base, lines := gcc(Target::windows), program, [2], again, 2,
+                    head(Target::windows, v, base, 2, bv(i, 64), temp, m, f), Refl(), λ us => (
+                        λ end => {
+                            have done := all(v, q, m, k, i, left, copied, end);
+                            (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.lands(m, done), Eventually::Around::left(
+                                Done::mk(HasReturned::mk(g.back(m, done), Refl(), Refl(), Refl(), up), ⟨Refl(), Refl(), Refl()⟩, done)
+                            )))
+                        },
+                        λ more => {
+                            have low := Gcc::next_byte(i, k, q.n, left, more);
+                            (Rights::reading(q.from + bv(i, 64), 1, λ a at => g.reads(a, Range::byte(q.from, n, i, low, a, at))),
+                                (Rights::writing(q.to + bv(i, 64), 1, λ a at => g.writes(a, Range::byte(q.to, n, i, low, a, at))),
+                                    Eventually::Around::turned(k - 1, turn_down(i, k, n, left, low),
+                                        LoopAt::mk(Succ(i), _, _, _, turn_kept(i, k, n, left, low), λ no => impossible_ft(no),
+                                            g.copy_next(m, i, copied, low, temp), head_at(Target::windows, v, base, 2, Bits::count_up(i)), up))))
+                        },
+                    ))
+            },
+        }
+    }
+
+    theorem works(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, gcc(t)),
+        v: View,
+        g: Given(own, v, job(t, v)),
+        entry: v.rip = base,
+    ): Eventually(own, Done(t, v), v) {
+        run(own := own, base := base, t, v, 2, false,
+            start(t, program, v, entry, g.call.up),
+            λ k i temp m f up left _ copied => turn(t, program, v, g, k, i, temp, m, f, up, left, copied))
+    }
+}

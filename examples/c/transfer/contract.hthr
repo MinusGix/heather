@@ -1,0 +1,93 @@
+// What both implementations of a copy owe the caller. The memory
+// equation covers every linear address, including the return slot.
+export import self::program;
+import x86::Thread::Arith;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Transfer {
+    struct Job {
+        to: Linear,
+        from: Linear,
+        n: Bits(64),
+    }
+
+    fn job(t: Target, v: View) → Job {
+        match t {
+            sysv => Job::mk(v.gpr.rdi, v.gpr.rsi, v.gpr.rdx),
+            windows => Job::mk(v.gpr.rcx, v.gpr.rdx, v.gpr.r8),
+        }
+    }
+
+    struct Given(own: Rights, v: View, q: Job) {
+        call: Called(own, v),
+        reads: own.Reads(Range::mk(q.from, q.n.to_nat())),
+        writes: own.Writes(Range::mk(q.to, q.n.to_nat())),
+        apart: Range::mk(q.from, q.n.to_nat()).Apart(Range::mk(q.to, q.n.to_nat())),
+        below: v.top().Apart(Range::mk(q.to, q.n.to_nat())),
+    }
+
+    // HasReturned covers the System V preserved registers. Windows
+    // preserves RSI, RDI and the high XMM registers too. The Windows
+    // byte loops leave every vector register alone.
+    fn Extra(t: Target, v, w: View) → Sort {
+        match t {
+            sysv => Unit,
+            windows => w.gpr.rsi = v.gpr.rsi ∧ w.gpr.rdi = v.gpr.rdi ∧ w.vec = v.vec,
+        }
+    }
+
+    fn Prefix(v: View, q: Job, i: ℕ, m: Bytewise) → Sort {
+        (a: Linear) → m(a) = v.mem.copy(q.to, q.from, i)(a)
+    }
+
+    struct Done(t: Target, v, w: View) {
+        returned: HasReturned(v, w),
+        extra: Extra(t, v, w),
+        memory: Prefix(v, job(t, v), job(t, v).n.to_nat(), w.mem),
+    }
+
+    theorem initial(v: View, q: Job): Prefix(v, q, 0, v.mem) {
+        λ a => Bytewise::copy_outside(v.mem, q.to, q.from, 0, a, no_index(_)).symm
+    }
+
+    // The temporary is CL on System V and R9B on Win64.
+    fn temporary(old: Bits(64), m: Bytewise, q: Job, i: ℕ) → Bits(64) {
+        old.splice(0, m.word(8, 1, q.from + bv(i, 64)))
+    }
+
+    fn write(old: Bits(64), m: Bytewise, q: Job, i: ℕ) → Bytewise {
+        m.write(1, q.to + bv(i, 64), Bits::zext(8, temporary(old, m, q, i)))
+    }
+
+    namespace Given({ own: Rights }, { v: View }, { q: Job }, g: Given(own, v, q)) {
+        theorem copy_next(
+            m: Bytewise, i: ℕ,
+            copied: Prefix(v, q, i, m),
+            low: i < q.n.to_nat(),
+            old: Bits(64),
+        ): Prefix(v, q, Succ(i), write(old, m, q, i)) {
+            let src := q.from + bv(i, 64);
+            let dst := q.to + bv(i, 64);
+            have inside: i <= q.n.to_nat() := by omega;
+            have byte: m.word(8, 1, src) = v.mem(src) :=
+                Bytewise::one_byte(m, src).trans(copied(src).trans(Bytewise::copy_outside(
+                    v.mem, q.to, q.from, i, src, λ hit =>
+                        g.apart(src, Range::at(q.from, q.n.to_nat(), i, low), lt_of_lt_of_le(hit, inside)),
+                )));
+            have stored := Bits::low8(old, m.word(8, 1, src)).trans(byte);
+            λ a => Bytewise::write_same(m, v.mem.copy(q.to, q.from, i), 1, dst, stored, a, copied(a)).trans(
+                Bytewise::copy_next(v.mem, q.to, q.from, i, Bits::small(i, q.n, inside), a)
+            )
+        }
+
+        theorem back(m: Bytewise, copied: Prefix(v, q, q.n.to_nat(), m)): m.word(64, 8, v.gpr.rsp) = v.returnTo() {
+            Bytewise::same_word(m, v.mem, 64, 8, v.gpr.rsp,
+                λ a at => copied(a).trans(Bytewise::copy_outside(v.mem, q.to, q.from, q.n.to_nat(), a, g.below(a, at))))
+        }
+
+        theorem lands(m: Bytewise, copied: Prefix(v, q, q.n.to_nat(), m)): m.word(64, 8, v.gpr.rsp).to_nat() < 2 ^ 47 {
+            rw(g.back(m, copied));
+            g.call.lands
+        }
+    }
+}

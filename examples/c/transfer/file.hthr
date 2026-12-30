@@ -1,0 +1,59 @@
+// Match the whole function in its ELF or COFF file. A relocation in
+// this section must be dealt with before these rules apply.
+export import self::refinement;
+export import examples::c::object::files;
+import self::gcc;
+import self::clang;
+import x86::Thread::Image;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Transfer {
+    fn text(t: Target, file: List<Byte>) → Option<List<Byte>> {
+        match t {
+            sysv => elf(file, b"copy_bytes"),
+            windows => Coff::text(file, b"copy_bytes"),
+        }
+    }
+
+    fn Recognized(o: Order, t: Target, file, padding: List<Byte>) → Sort {
+        text(t, file) = Some(o.code(t).bytes() ++ padding)
+    }
+
+    fn Loaded(own: Rights, base: Linear, t: Target, file: List<Byte>) → Sort {
+        ∃ section: List<Byte>, text(t, file) = Some(section) ∧ own.Holds(base, section)
+    }
+
+    theorem execute(
+        { own: Rights }, o: Order, t: Target, file, padding: List<Byte>,
+        checked: Recognized(o, t, file, padding),
+        v: View,
+        sound: Rights::Sound(own),
+        loaded: Loaded(own, v.rip, t, file),
+        g: Given(own, v, job(t, v)),
+    ): Eventually(own, Done(t, v), v) {
+        have ⟨section, found, held⟩ := loaded;
+        have same: section = o.code(t).bytes() ++ padding := Option::some_inj(found.symm.trans(checked));
+        rw(same) in held;
+        have p: Program(own, v.rip, o.code(t)) :=
+            Program::mk(sound, Code::right_with(own.features, o.code(t), right(o, t)),
+                Code::placed_in(own, v.rip, o.code(t), padding, held));
+        match o {
+            before => Before::works(t, p, v, g, Refl()),
+            after => After::works(t, p, v, g, Refl()),
+        }
+    }
+
+    theorem implements(
+        { own: Rights }, o: Order, t: Target, file, padding: List<Byte>,
+        checked: Recognized(o, t, file, padding),
+        v: View,
+        sound: Rights::Sound(own),
+        loaded: Loaded(own, v.rip, t, file),
+        data: Input(own, v, job(t, v)),
+    ): Eventually(own, Refines(own, t, v, data), v) {
+        refine(t, v, data, execute(o, t, file, padding, checked, v, sound, loaded, data.given))
+    }
+}

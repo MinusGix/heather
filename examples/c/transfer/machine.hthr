@@ -1,0 +1,89 @@
+// A checked object can be used from the per-thread model and from
+// a run of the whole x86 machine under its environmental assumptions.
+export import self::file;
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Thread::Assumptions;
+import x86::Thread::Inside;
+import x86::Thread::Shows;
+import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Arith;
+
+namespace C::Object::Transfer {
+    struct Certificate(t: Target, file: List<Byte>) {
+        order: Order,
+        padding: List<Byte>,
+        checked: Recognized(order, t, file, padding),
+        correct: (own: Rights) → (v: View) → Rights::Sound(own)
+            → Loaded(own, v.rip, t, file)
+            → (data: Input(own, v, job(t, v))) → Eventually(own, Refines(own, t, v, data), v),
+    }
+
+    theorem certify(
+        o: Order, t: Target, file, padding: List<Byte>,
+        checked: Recognized(o, t, file, padding),
+    ): Certificate(t, file) {
+        ⟨o, padding, checked, λ own => implements(own := own, o, t, file, padding, checked)⟩
+    }
+
+    // This entry does not require allocations or memory permissions for
+    // the two argument pointers. No byte of either range is accessed.
+    struct EmptyCopy(t: Target, v, w: View) {
+        returned: Done(t, v, w),
+        unchanged: (a: Linear) → w.mem(a) = v.mem(a),
+        source: (space: Store::Space) → (dst, src: Store::Pointer) → (mem: Store::Cells) →
+            Store::Copy::Call::Ends(space, dst, src, 0, mem, mem),
+    }
+
+    theorem empty(
+        { own: Rights }, { t: Target }, { file: List<Byte> },
+        proof: Certificate(t, file),
+        v: View,
+        sound: Rights::Sound(own),
+        loaded: Loaded(own, v.rip, t, file),
+        call: Called(own, v),
+        zero: job(t, v).n = bv(0, 64),
+    ): Eventually(own, EmptyCopy(t, v), v) {
+        let q := job(t, v);
+        have none: (a: Linear) → Range::mk(q.from, q.n.to_nat()).Has(a) → Empty := {
+            rw(zero);
+            λ _ h => no_index(_, h)
+        };
+        have empty: (a: Linear) → Range::mk(q.to, q.n.to_nat()).Has(a) → Empty := { rw(zero); λ _ h => no_index(_, h) };
+        have g: Given(own, v, q) :=
+            ⟨call, λ a at => false_elim(none(a, at)), λ a at => false_elim(empty(a, at)),
+                λ a at => false_elim(none(a, at)), λ a _ => empty(a)⟩;
+        have ran := execute(proof.order, t, file, proof.padding, proof.checked, v, sound, loaded, g);
+        Eventually::weaken(own := own, P := Done(t, v), Q := EmptyCopy(t, v), v := v, ran, λ w done =>
+            EmptyCopy::mk(done, λ a => done.memory(a).trans(
+                Bytewise::copy_outside(v.mem, q.to, q.from, q.n.to_nat(), a, empty(a))
+            ), Store::Copy::zero))
+    }
+
+    theorem on_machine(
+        { target: Target }, { file: List<Byte> },
+        certificate: Certificate(target, file),
+        { n: ℕ }, { cfg: Config(n) }, { own, all: Rights },
+        sub: Rights::Within(own, all),
+        sound: Rights::Sound(own),
+        { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) },
+        { t: ℕ }, { v: View },
+        at: Stands(n, cfg, all, run, calm, t, v),
+        loaded: Loaded(own, v.rip, target, file),
+        data: Input(own, v, job(target, v)),
+    ): Arrives(n, cfg, all, run, calm,
+        Eventually::Keeping(own, v.mem, Refines(own, target, v, data)), t)
+    {
+        let post := Refines(own, target, v, data);
+        have proof := certificate.correct(own, v, sound, loaded, data);
+        one_thread(cfg, all, run, calm, Eventually::Keeping(own, v.mem, post), t, at.home, v, at.runs, at.ready, at.shows,
+            Eventually::inside(own := own, all := all, sub, Q := post, v := v, proof))
+    }
+}

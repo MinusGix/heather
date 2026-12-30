@@ -1,0 +1,99 @@
+// A successful concrete copy establishes the representation relation
+// again, even at addresses in the caller's other live allocations.
+export import self::layout;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Transfer {
+    namespace Layout({ space: Store::Space }, layout: Layout(space)) {
+        theorem after_copy(
+            { before, after: Store::Cells }, { dst, src: Store::Address }, { n: u64 }, { xs: List<u8> }, v: View,
+            m: Bytewise,
+            valid: Store::Copy::Valid(space, before, dst, src, n, xs),
+            began: layout.Represents(before, v.mem),
+            wrote: Store::Written(before, after, dst, xs, n.to_nat()),
+            copied: Prefix(v, Job::mk(layout.at(dst), layout.at(src), n), n.to_nat(), m),
+        ): layout.Represents(after, m) {
+            λ p live x has => {
+                let a := layout.at(p);
+                let to := layout.at(dst);
+                let from := layout.at(src);
+                let i := Bits::toNat(a - to);
+                if inside: i < n.to_nat() {
+                    have offset: Store::offset(dst, i) = p := layout.distinct(Store::offset(dst, i), p,
+                        live_at(valid.to, i, inside), live, layout.recover(dst, a));
+                    have stored := cong_fn(after, offset).trans(has);
+                    have in_list := wrote.contents(i, inside).symm.trans(stored);
+                    have input := valid.values(i, inside).trans(in_list);
+                    have was := began(Store::offset(src, i), live_at(valid.from, i, inside), x, input);
+                    rw(layout.index(src, i)) in was;
+                    have at: from + bv(i, 64) = from + (a - to) :=
+                        cong_fn(λ j => from + j, BitVec::of_nat_to_nat(a - to));
+                    copied(a).trans(Bytewise::copy_inside(v.mem, to, from, n.to_nat(), a, inside))
+                        .trans(cong_fn(v.mem, at.symm)).trans(was)
+                } else {
+                    have outside: Store::Outside(dst, n.to_nat(), p) := λ j low same => {
+                        have position: a = to + bv(j, 64) := cong_fn(layout.at, same).trans(layout.index(dst, j));
+                        have hit: Range::mk(to, n.to_nat()).Has(a) :=
+                            { rw(position); Range::at(to, n.to_nat(), j, low) };
+                        inside(hit)
+                    };
+                    have old := wrote.frame(p, outside).symm.trans(has);
+                    copied(a).trans(Bytewise::copy_outside(v.mem, to, from, n.to_nat(), a, inside))
+                        .trans(began(p, live, x, old))
+                }
+            }
+        }
+    }
+
+    // The C assumptions are about allocations. Machine permissions and
+    // the return slot are additional assumptions of this concrete call.
+    struct Input(own: Rights, v: View, q: Job) {
+        space: Store::Space,
+        layout: Layout(space),
+        before: Store::Cells,
+        dst: Store::Address,
+        src: Store::Address,
+        xs: List<u8>,
+        valid: Store::Copy::Valid(space, before, dst, src, q.n, xs),
+        began: layout.Represents(before, v.mem),
+        to: q.to = layout.at(dst),
+        from: q.from = layout.at(src),
+        call: Called(own, v),
+        reads: own.Reads(Range::mk(q.from, q.n.to_nat())),
+        writes: own.Writes(Range::mk(q.to, q.n.to_nat())),
+        below: v.top().Apart(Range::mk(q.to, q.n.to_nat())),
+    }
+
+    theorem Input::given({ own: Rights }, { v: View }, { q: Job }, data: Input(own, v, q)): Given(own, v, q) {
+        have separate: Range::mk(q.from, q.n.to_nat()).Apart(Range::mk(q.to, q.n.to_nat())) := {
+            rw(data.from, data.to);
+            data.layout.apart(data.valid)
+        };
+        ⟨data.call, data.reads, data.writes, separate, data.below⟩
+    }
+
+    struct Refines(own: Rights, t: Target, v: View, data: Input(own, v, job(t, v)), w: View) {
+        parsed: Source::read_procedure(Source::standard, b"copy_bytes", Expanded::copy_bytes) = Some(Imported::copy_bytes),
+        returned: Done(t, v, w),
+        after: Store::Cells,
+        source: Store::Copy::Call::Ends(data.space, Some(data.dst), Some(data.src), job(t, v).n, data.before, after),
+        written: Store::Written(data.before, after, data.dst, data.xs, job(t, v).n.to_nat()),
+        preserved: Store::Contains(after, data.src, data.xs, job(t, v).n.to_nat()),
+        represents: data.layout.Represents(after, w.mem),
+    }
+
+    theorem refine(
+        { own: Rights }, t: Target, v: View, data: Input(own, v, job(t, v)),
+        ran: Eventually(own, Done(t, v), v),
+    ): Eventually(own, Refines(own, t, v, data), v) {
+        have ⟨after, copied, wrote, kept⟩ := data.valid.copies;
+        let q := job(t, v);
+        Eventually::weaken(own := own, P := Done(t, v), Q := Refines(own, t, v, data), v := v, ran, λ w done => {
+            have update: (a: Linear) → w.mem(a) = v.mem.copy(q.to, q.from, q.n.to_nat())(a) := done.memory;
+            rw(data.to, data.from) in update;
+            Refines::mk(Parsed::copy_bytes, done, after, copied, wrote, kept,
+                data.layout.after_copy(v, w.mem, data.valid, data.began, wrote, update))
+        })
+    }
+}

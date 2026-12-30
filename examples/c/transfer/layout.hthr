@@ -1,0 +1,62 @@
+// Map live allocation identities to linear addresses. A byte need
+// not have been initialized to be in the domain of the layout.
+export import self::contract;
+export import examples::c::store::copy;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Transfer {
+    fn Live(space: Store::Space, p: Store::Address) → Sort {
+        ∃ block: Store::Block, space(p.fst) = Some(block) ∧ p.snd < block.size.to_nat()
+    }
+
+    theorem live_at(
+        { space: Store::Space }, { p: Store::Address }, { n: ℕ }, { write: Bool },
+        r: Store::Region(space, p, n, write),
+        i: ℕ,
+        inside: i < n,
+    ): Live(space, Store::offset(p, i)) {
+        have fits := r.fits;
+        have in_block: p.snd + i < r.block.size.to_nat() := by omega;
+        ⟨r.block, r.live, in_block⟩
+    }
+
+    fn locate(base: ℕ → Linear, a: Store::Address) → Linear { base(a.fst) + bv(a.snd, 64) }
+
+    struct Layout(space: Store::Space) {
+        base: ℕ → Linear,
+        distinct: (a, b: Store::Address) → Live(space, a)
+            → Live(space, b)
+            → locate(base, a) = locate(base, b)
+            → a = b,
+    }
+
+    namespace Layout({ space: Store::Space }, layout: Layout(space)) {
+        fn at(p: Store::Address) → Linear { locate(layout.base, p) }
+
+        fn Represents(mem: Store::Cells, m: Bytewise) → Sort {
+            (p: Store::Address) → Live(space, p) → (x: Byte) → mem(p) = Some(x) → m(layout.at(p)) = x
+        }
+
+        theorem index(p: Store::Address, i: ℕ): layout.at(Store::offset(p, i)) = layout.at(p) + bv(i, 64) {
+            Linear::plus_plus(layout.base(p.fst), p.snd, i).symm
+        }
+
+        theorem recover(p: Store::Address, a: Linear): layout.at(Store::offset(p, Bits::toNat(a - layout.at(p)))) = a {
+            layout.index(p, _).trans(Linear::reach(layout.at(p), a))
+        }
+
+        theorem apart(
+            { before: Store::Cells }, { dst, src: Store::Address }, { n: u64 }, { xs: List<u8> },
+            valid: Store::Copy::Valid(space, before, dst, src, n, xs),
+        ): Range::mk(layout.at(src), n.to_nat()).Apart(Range::mk(layout.at(dst), n.to_nat())) {
+            λ a read write => {
+                let i := Bits::toNat(a - layout.at(src));
+                let j := Bits::toNat(a - layout.at(dst));
+                have same := layout.recover(src, a).trans(layout.recover(dst, a).symm);
+                valid.apart(i, read, j, write, layout.distinct(Store::offset(src, i), Store::offset(dst, j),
+                    live_at(valid.from, i, read), live_at(valid.to, j, write), same))
+            }
+        }
+    }
+}
