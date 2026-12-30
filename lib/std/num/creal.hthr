@@ -1,7 +1,6 @@
 export import std::num::rat;
 export import std::algebra::field;
 import std::algebra::field::laws;
-import std::num::nat::{ sub };
 
 // Regular rational sequences. A strict gap must persist on a tail; equality
 // is mutual absence of gaps (equivalently, the Bishop sample bounds).

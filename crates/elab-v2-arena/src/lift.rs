@@ -50,6 +50,15 @@ pub(crate) struct Lifter {
     extra_types: HashMap<u32, K>,
     /// Declaration IDs of theorems created by this lifter.
     lifted_ids: HashSet<u32>,
+    /// Declaration IDs of theorems actually lifted or reused at a non-irrelevant
+    /// site during creation (`self.create == true`), so `MkSquash`-only lifts
+    /// never leak into non-irrelevant reuse sites.
+    non_irr_ids: HashSet<u32>,
+    /// Subterms reachable from an `only_irrelevant = true` position in the
+    /// current loop definition; kept under `only_irrelevant = true` everywhere
+    /// during creation so shared `let`-bound calls never split across lifted
+    /// and unlifted copies (e.g. `by read` CSE on mutable buffers).
+    irr_locked: HashSet<K>,
     /// Entries lifted from the current loop, for pattern-matching into `loop_eq`
     /// where `under_bit` has substituted `Condition::yes(...)` for `h`.
     loop_entries: Vec<LiftedEntry>,
@@ -62,8 +71,8 @@ pub(crate) struct Lifter {
     owner: String,
     /// When `false`, only reuse already-lifted theorems (used for `loop_eq`).
     create: bool,
-    /// When `true`, we are lifting a loop definition (allow lifting proof args of
-    /// arbitrary calls like `Loop::repeat`, `Lanes::load`, `round_there`).
+    /// When `true`, we are lifting a loop definition (allow lifting proof args
+    /// in loop calls, not only class/prop record fields).
     in_loop: bool,
     /// When `true`, we are inside a dependent or type position (e.g. `Pi`/`Lam`
     /// domains, `Id`/`Refl`, `Decide` index, `ElimNat` scrutinee, or `Loop::repeat`
@@ -106,6 +115,8 @@ impl Lifter {
             cache: HashMap::default(),
             extra_types: HashMap::default(),
             lifted_ids: HashSet::default(),
+            non_irr_ids: HashSet::default(),
+            irr_locked: HashSet::default(),
             loop_entries: Vec::new(),
             used_names: HashSet::default(),
             counter: 0,
@@ -150,6 +161,7 @@ impl Lifter {
         self.begin(loop_name, true, true);
         self.loop_entries.clear();
         let mut db = module.db.borrow_mut();
+        self.mark_irr_locked(&db, loop_term);
         let out = self.walk_loop_top(module, &mut db, loop_term, outer_uses, packed)?;
         Ok((out, std::mem::take(&mut self.emitted)))
     }
@@ -212,6 +224,106 @@ impl Lifter {
         self.scope_trie.clear();
         self.walk_memo.clear();
         self.walk_steps = 0;
+        self.irr_locked.clear();
+    }
+
+    /// Mark all subterms reachable from any `only_irrelevant = true` context
+    /// inside `root`, so DAG-shared subterms (such as `after_lets`-bound calls
+    /// that also appear in `Bool::rec` scrutinees or dependent indices) are
+    /// walked consistently with `only_irrelevant = true` everywhere.
+    fn mark_irr_locked(&mut self, db: &KDb, root: K) {
+        let mut seen_free: HashSet<K> = HashSet::default();
+        let mut seen_irr: HashSet<K> = HashSet::default();
+        let mut stack: Vec<(K, bool)> = vec![(root, false)];
+        while let Some((e, locked)) = stack.pop() {
+            let Some(node) = db.view(e) else { continue };
+            match node.tag {
+                Tag::Var | Tag::Const | Tag::Sort | Tag::Unit | Tag::Triv | Tag::Empty
+                | Tag::SEmpty | Tag::Nat | Tag::Zero | Tag::NatLit | Tag::NatBig => continue,
+                _ => {}
+            }
+            if locked {
+                if !seen_irr.insert(e) { continue }
+                self.irr_locked.insert(e);
+                for child in node.children() {
+                    stack.push((child, true));
+                }
+                continue;
+            }
+            if !seen_free.insert(e) { continue }
+            match node.tag {
+                Tag::Pi | Tag::Sigma | Tag::Id | Tag::SEq | Tag::Refl | Tag::SRefl | Tag::Squash => {
+                    for child in node.children() { stack.push((child, true)); }
+                }
+                Tag::Lam | Tag::ElimEmpty | Tag::ElimSEmpty | Tag::MkSquash => {
+                    let [a, b] = kids2(node);
+                    stack.push((a, true));
+                    stack.push((b, false));
+                }
+                Tag::ElimNat => {
+                    let [motive, z, s, n] = kids4(node);
+                    stack.push((motive, true));
+                    stack.push((z, false));
+                    stack.push((s, false));
+                    stack.push((n, true));
+                }
+                Tag::ElimSquash | Tag::J => {
+                    let [motive, b, c] = kids3(node);
+                    stack.push((motive, true));
+                    stack.push((b, false));
+                    stack.push((c, true));
+                }
+                Tag::Pair => {
+                    let [sigma_ty, a, b] = kids3(node);
+                    stack.push((sigma_ty, true));
+                    let a_locked = db.view(sigma_ty).filter(|n| n.tag == Tag::Sigma).is_some_and(|snode| {
+                        let [dom_a, cod_b] = kids2(snode);
+                        is_type_domain(db, dom_a) || (depends_on(db, cod_b, 0) && !is_irrelevant_type(db, dom_a))
+                    });
+                    stack.push((a, a_locked));
+                    stack.push((b, false));
+                }
+                Tag::App => {
+                    let (head, args) = unwind_app(db, e);
+                    let Some(hnode) = db.view(head) else { continue };
+                    match hnode.tag {
+                        Tag::Lam => {
+                            let [dom, body] = kids2(hnode);
+                            stack.push((dom, true));
+                            let arg0_locked = is_type_domain(db, dom)
+                                || (depends_on(db, body, 0) && !is_irrelevant_type(db, dom) && !is_safe_have_body(db, body));
+                            if let Some(&arg0) = args.first() { stack.push((arg0, arg0_locked)); }
+                            stack.push((body, false));
+                            for &a in args.iter().skip(1) { stack.push((a, false)); }
+                        }
+                        Tag::Const => {
+                            let fn_id = hnode.operands[0];
+                            let mut raw_ty = self.extra_types.get(&fn_id).copied().or_else(|| db.decl_type(fn_id).ok());
+                            for &arg in &args {
+                                let arg_locked = if let Some(ty) = raw_ty
+                                    && let Some(pnode) = db.view(ty).filter(|n| n.tag == Tag::Pi)
+                                {
+                                    let [dom, cod] = kids2(pnode);
+                                    raw_ty = Some(cod);
+                                    is_type_domain(db, dom) || (depends_on(db, cod, 0) && !is_irrelevant_type(db, dom))
+                                } else {
+                                    raw_ty = None;
+                                    false
+                                };
+                                stack.push((arg, arg_locked));
+                            }
+                        }
+                        _ => {
+                            stack.push((head, false));
+                            for &a in &args { stack.push((a, false)); }
+                        }
+                    }
+                }
+                _ => {
+                    for child in node.children() { stack.push((child, false)); }
+                }
+            }
+        }
     }
 
     fn fresh_name(&mut self, hint: Option<&str>) -> String {
@@ -285,24 +397,37 @@ impl Lifter {
                 db.make(Tag::Lam, &[dom, body2]).map_err(|_| "arena overflow".into())
             };
         }
-        if !packed {
-            return self.walk(module, db, expr);
-        }
         // At the top-level `Loop::*` call: allow lifting direct proof arguments
-        // freely (`self.max_ctx = None`), but restrict recursive walks into
-        // non-proof arguments (`P`, `test`, `step`, `cond`, etc.) to `Some(outer_uses)`.
+        // (such as `Loop::repeat`'s `less`) freely (`self.max_ctx = None`). When
+        // `packed` is true, also restrict recursive walks into non-proof arguments
+        // (`P`, `test`, `step`, `cond`, etc.) to `Some(outer_uses)`.
+        let nested_max_ctx = packed.then_some(outer_uses);
         let (head, args) = unwind_app(db, expr);
         if !args.is_empty()
             && let Some(hnode) = db.view(head)
             && hnode.tag == Tag::Const
             && let Some(ty) = self.const_type(module, db, head, hnode.operands[0])?
         {
-            return self.walk_const_app(module, db, expr, head, hnode.operands[0], ty, &args, Some(outer_uses));
+            return self.walk_const_app(
+                module,
+                db,
+                expr,
+                head,
+                hnode.operands[0],
+                ty,
+                &args,
+                nested_max_ctx,
+                false,
+            );
         }
-        let prev = self.max_ctx.replace(outer_uses);
-        let res = self.walk(module, db, expr);
-        self.max_ctx = prev;
-        res
+        if let Some(limit) = nested_max_ctx {
+            let prev = self.max_ctx.replace(limit);
+            let res = self.walk(module, db, expr);
+            self.max_ctx = prev;
+            res
+        } else {
+            self.walk(module, db, expr)
+        }
     }
 
     fn push_binder(&mut self, dom: K) -> usize {
@@ -428,17 +553,32 @@ impl Lifter {
             | Tag::SEmpty | Tag::Nat | Tag::Zero | Tag::NatLit | Tag::NatBig => return Ok(expr),
             _ => {}
         }
+        let prev_irr = self.only_irrelevant;
+        if self.create && self.in_loop && !self.only_irrelevant && self.irr_locked.contains(&expr) {
+            self.only_irrelevant = true;
+        }
         let scope = if node.loose_bvars == 0 { 0 } else { self.scope_id };
         let key = (expr, scope, self.create, self.only_irrelevant, self.max_ctx);
         if let Some(&cached) = self.walk_memo.get(&key) {
+            self.only_irrelevant = prev_irr;
             return Ok(cached);
         }
         if self.create && !self.in_loop {
             if self.walk_steps >= MAX_FN_WALK_STEPS {
+                self.only_irrelevant = prev_irr;
                 return Ok(expr);
             }
             self.walk_steps += 1;
         }
+        let res = self.walk_node(module, db, expr);
+        self.only_irrelevant = prev_irr;
+        let out = res?;
+        self.walk_memo.insert(key, out);
+        Ok(out)
+    }
+
+    fn walk_node(&mut self, module: &Module, db: &mut KDb, expr: K) -> Result<K> {
+        let Some(node) = db.view(expr) else { return Ok(expr) };
         let out = match node.tag {
             Tag::Pi | Tag::Sigma => {
                 let [dom, cod] = kids2(node);
@@ -614,7 +754,7 @@ impl Lifter {
                     Tag::Const => {
                         let fn_id = hnode.operands[0];
                         if let Some(ty) = self.const_type(module, db, head, fn_id)? {
-                            self.walk_const_app(module, db, expr, head, fn_id, ty, &args, None)?
+                            self.walk_const_app(module, db, expr, head, fn_id, ty, &args, None, false)?
                         } else {
                             self.walk_plain_app(module, db, expr, head, &args)?
                         }
@@ -670,7 +810,6 @@ impl Lifter {
             }
             _ => expr,
         };
-        self.walk_memo.insert(key, out);
         Ok(out)
     }
 
@@ -697,6 +836,7 @@ impl Lifter {
         mut cur_ty: K,
         args: &[K],
         nested_max_ctx: Option<usize>,
+        inside_squash: bool,
     ) -> Result<K> {
         let ctor_family = module.built_by(fn_id).and_then(|fam_id| module.families.get(&fam_id));
         let mut raw_ty = cur_ty;
@@ -734,9 +874,9 @@ impl Lifter {
                 let is_prop = match raw_pos {
                     PropPos::Guaranteed => true,
                     PropPos::Concrete => {
-                        if irrelevant && (record_ctor || self.in_loop) {
+                        if irrelevant && (record_ctor || self.in_loop || inside_squash) {
                             true
-                        } else if class_ctor || self.in_loop {
+                        } else if class_ctor || self.in_loop || inside_squash {
                             is_proof_type(module, db, dom, 0, false)
                         } else if record_ctor {
                             is_proof_type(module, db, dom, 0, true)
@@ -746,13 +886,14 @@ impl Lifter {
                     }
                     PropPos::TypeParam => false,
                 };
-                let can_lift = is_prop && (!self.create || irrelevant || (!dep && !self.only_irrelevant));
+                let can_lift = is_prop
+                    && (!self.create || irrelevant || (!dep && (inside_squash || !self.only_irrelevant)));
                 if can_lift {
                     let hint = ctor_family.and_then(|fam| {
                         let field = idx.checked_sub(fam.params.len())?;
                         fam.projections.get(field).map(String::as_str)
                     });
-                    self.try_lift_or_walk(module, db, arg, dom, hint, false, irrelevant)?
+                    self.try_lift_or_walk(module, db, arg, dom, hint, false, irrelevant || inside_squash)?
                 } else {
                     let prev_max = nested_max_ctx.map(|m| self.max_ctx.replace(m));
                     let prev_irr = self.only_irrelevant;
@@ -802,7 +943,7 @@ impl Lifter {
         if let Some(anode) = db.view(arg) && anode.tag == Tag::MkSquash {
             let [sq_ty, sq_body] = kids2(anode);
             let sq_ty2 = self.walk_type(module, db, sq_ty)?;
-            if self.create && !self.is_trivial(module, db, sq_body) {
+            if (self.create || !self.cache.is_empty()) && !self.is_trivial(module, db, sq_body) {
                 let (head, args) = unwind_app(db, sq_body);
                 if !args.is_empty()
                     && let Some(hnode) = db.view(head)
@@ -811,11 +952,20 @@ impl Lifter {
                     && module.declared_name(hnode.operands[0]).is_some_and(|n| !n.starts_with('#'))
                     && let Some(hty) = self.const_type(module, db, head, hnode.operands[0])?
                 {
-                    let prev_loop = std::mem::replace(&mut self.in_loop, true);
-                    let prev_irr = std::mem::replace(&mut self.only_irrelevant, false);
-                    let stepped = self.walk_const_app(module, db, sq_body, head, hnode.operands[0], hty, &args, None)?;
-                    self.in_loop = prev_loop;
+                    let prev_irr = std::mem::replace(&mut self.only_irrelevant, true);
+                    let stepped = self.walk_const_app(
+                        module,
+                        db,
+                        sq_body,
+                        head,
+                        hnode.operands[0],
+                        hty,
+                        &args,
+                        None,
+                        true,
+                    );
                     self.only_irrelevant = prev_irr;
+                    let stepped = stepped?;
                     if stepped != sq_body {
                         return db.make(Tag::MkSquash, &[sq_ty2, stepped]).map_err(|_| "arena overflow".into());
                     }
@@ -837,19 +987,18 @@ impl Lifter {
             arg = self.walk(module, db, arg)?;
             self.create = prev_create;
         }
-        if !self.create || irrelevant_site || !self.only_irrelevant {
-            let prev_emitted = self.emitted.len();
-            if let Some(call) = self.lift_proof(module, db, arg, dom, hint)? {
-                if self.in_loop && !irrelevant_site && self.emitted.len() > prev_emitted {
-                    self.had_non_irr_loop_lift = true;
-                }
-                return Ok(call);
+        if (!self.create || irrelevant_site || !self.only_irrelevant)
+            && let Some(call) = self.lift_proof(module, db, arg, dom, hint, irrelevant_site)?
+        {
+            if self.create && self.in_loop && !irrelevant_site {
+                self.had_non_irr_loop_lift = true;
             }
+            return Ok(call);
         }
         if !self.create {
             let arg2 = self.walk(module, db, arg)?;
             if arg2 != arg
-                && let Some(call) = self.lift_proof(module, db, arg2, dom, hint)?
+                && let Some(call) = self.lift_proof(module, db, arg2, dom, hint, irrelevant_site)?
             {
                 return Ok(call);
             }
@@ -870,6 +1019,7 @@ impl Lifter {
         arg: K,
         dom: K,
         hint: Option<&str>,
+        irrelevant_site: bool,
     ) -> Result<Option<K>> {
         if self.is_trivial(module, db, arg) {
             return Ok(None);
@@ -958,13 +1108,24 @@ impl Lifter {
         let h_body = db.structural_hash(norm_body).unwrap_or(0);
         let cache_key = (h_ty, h_body);
 
-        if let Some(bucket) = self.cache.get(&cache_key) {
-            for &(prev_ty, prev_body, thm_id) in bucket {
-                if db.equal(prev_ty, norm_ty) && db.equal(prev_body, norm_body) {
-                    let call = self.apply_kept(db, thm_id, &kept)?;
-                    return Ok(Some(call));
+        // In reuse-only mode at a non-irrelevant site, only reuse theorems that
+        // were actually lifted or reused at a non-irrelevant site during creation
+        // so `MkSquash`-only lifts never leak into non-irrelevant positions.
+        let need_non_irr = !self.create && !irrelevant_site;
+        let hit = self.cache.get(&cache_key).and_then(|bucket| {
+            bucket.iter().find_map(|&(prev_ty, prev_body, thm_id)| {
+                if need_non_irr && !self.non_irr_ids.contains(&thm_id) {
+                    return None;
                 }
+                (db.equal(prev_ty, norm_ty) && db.equal(prev_body, norm_body)).then_some(thm_id)
+            })
+        });
+        if let Some(thm_id) = hit {
+            if self.create && !irrelevant_site {
+                self.non_irr_ids.insert(thm_id);
             }
+            let call = self.apply_kept(db, thm_id, &kept)?;
+            return Ok(Some(call));
         }
 
         // In reuse-only mode (`loop_eq`), also try first-order pattern matching
@@ -972,6 +1133,9 @@ impl Lifter {
         // substitution introduced by `under_bit`).
         if !self.create {
             for entry in &self.loop_entries {
+                if need_non_irr && !self.non_irr_ids.contains(&entry.id) {
+                    continue;
+                }
                 if let Some(bindings) =
                     match_lifted(db, entry.param_count, entry.inner_body, arg, entry.inner_ty, dom)?
                 {
@@ -989,6 +1153,9 @@ impl Lifter {
         self.cache.entry(cache_key).or_default().push((norm_ty, norm_body, thm_id));
         self.extra_types.insert(thm_id, lifted_ty);
         self.lifted_ids.insert(thm_id);
+        if !irrelevant_site {
+            self.non_irr_ids.insert(thm_id);
+        }
         self.loop_entries.push(LiftedEntry {
             id: thm_id,
             param_count: kept.len(),

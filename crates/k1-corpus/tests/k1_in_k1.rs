@@ -685,10 +685,13 @@ fn check_core() {
         assert!(records.len() > start, "{name}");
         ast.roots = definitions;
         host.extend(&ast).unwrap();
-        assert_eq!(env.head().1[1].nat() as usize, host.len(), "{name}");
+        // Exclude `#proof/` helper theorems lifted out of definitions by the host
+        // elaborator; k1-in-k1's minimal elaborator does not lift proofs.
+        let source_slots = (0..host.len() as u32).filter(|&i| host.lifted_name(i).is_none()).count();
+        assert_eq!(env.head().1[1].nat() as usize, source_slots, "{name}");
         let bytes = wire::encode(&records).unwrap();
         let checked = wire::replay(&bytes, wire::Limits::default()).unwrap();
-        assert_eq!(checked.len(), host.len(), "{name}");
+        assert_eq!(checked.len(), source_slots, "{name}");
         eprintln!("{name}: {} declarations, {} cumulative slots", records.len() - start, checked.len());
     }
 }

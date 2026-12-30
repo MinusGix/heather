@@ -44,7 +44,7 @@ namespace BitVec {
         match lo {
             BNil => mul_left_one(hi.to_nat()).symm,
             BCons(k, b, t) with (ih) =>
-                concat_step(t.concat(hi).to_nat(), t.to_nat(), doubled(hi.to_nat(), k), Nat::of_bit(b), ih).trans(cong_fn(λ (v: ℕ) => BCons(k, b, t).to_nat() + v, doubled_succ(hi.to_nat(), k).symm)),
+                to_nat_cons(b, t.concat(hi)).trans(concat_step(t.concat(hi).to_nat(), t.to_nat(), doubled(hi.to_nat(), k), Nat::of_bit(b), ih).trans(cong_args(λ (u, v: ℕ) => u + v, to_nat_cons(b, t).symm, doubled_succ(hi.to_nat(), k).symm))),
         }
     }
 
@@ -72,7 +72,7 @@ namespace BitVec {
         match k generalizing (v) {
             0 => Refl(),
             j + 1 with (ih) =>
-                ih(high_bits(v)).trans(cong_fn(λ (x: ℕ) => of_nat(x, n := m), discard_digits_step(j, v))),
+                cong_fn(λ (w: BitVec(Succ(j) + m)) => drop_low(Succ(j), m, w), of_nat_cons(j + m, v)).trans(ih(high_bits(v)).trans(cong_fn(λ (x: ℕ) => of_nat(x, n := m), discard_digits_step(j, v)))),
         }
     }
 

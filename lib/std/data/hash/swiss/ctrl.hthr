@@ -149,104 +149,7 @@ namespace CtrlWord {
         }
     }
 
-    // Private linear-step byte conversions: `BitVec::digit` is O(2^x) in unaccelerated call-by-name `k1`
-    // (`full_data::table_delete`) until `k1-arena`'s `Op::Digit` supports linear `HalfStep`
-    // (`issues/small-kernel-doubles-its-work-with-each-bit.md`).
-    priv inductive HalfStep {
-        Even(q: ℕ),
-        Odd(q: ℕ),
-    }
-
-    priv fn half_step(x: ℕ) → HalfStep {
-        match x {
-            0 => Even(0),
-            _ + 1 with (ih) => match ih {
-                Even(q) => Odd(q),
-                Odd(q) => Even(Succ(q)),
-            },
-        }
-    }
-
-    priv fn bv_of_nat_fast(n, x: ℕ) → BitVec(n) {
-        match n generalizing (x) {
-            0 => BNil,
-            k + 1 with (ih) => match half_step(x) {
-                Even(q) => BCons(k, false, ih(q)),
-                Odd(q) => BCons(k, true, ih(q)),
-            },
-        }
-    }
-
-    priv fn bv_weighted(w: ℕ, { n: ℕ }, x: BitVec(n)) → ℕ {
-        match x generalizing (w) {
-            BNil => 0,
-            BCons(_, b, _) with (ih) => match b {
-                false => ih(w + w),
-                true => w + ih(w + w),
-            },
-        }
-    }
-
-    priv theorem half_step_spec(x: ℕ):
-        match half_step(x) {
-            Even(q) => q + q = x,
-            Odd(q) => 1 + (q + q) = x,
-        }
-    {
-        match x {
-            0 => Refl(),
-            k + 1 with (ih) => match hs: half_step(k) {
-                Even(q) => {
-                    have e: q + q = k := ih;
-                    rw(half_step, hs);
-                    by omega
-                },
-                Odd(q) => {
-                    have e: 1 + (q + q) = k := ih;
-                    rw(half_step, hs);
-                    by omega
-                },
-            },
-        }
-    }
-
-    priv theorem bv_weighted_of_nat_fast(n, w, x: ℕ, h: x < 2 ^ n): bv_weighted(w, bv_of_nat_fast(n, x)) = w * x {
-        match n generalizing (w, x, h) {
-            0 => {
-                have lim0: 2 ^ 0 = 1 := Refl();
-                rw(lim0) in h;
-                have xz: x = 0 := by omega;
-                rw(xz, mul_zero);
-                Refl()
-            },
-            k + 1 with (ih) => {
-                have lims := pow_two_succ_add(k);
-                have sp := half_step_spec(x);
-                match hs: half_step(x) {
-                    Even(q) => {
-                        have hq: q < 2 ^ k := by omega;
-                        have step := ih(w + w, q, hq);
-                        have dbl: (w + w) * q = w * (q + q) :=
-                            add_mul_distr(w, w, q).trans(mul_add_distr(w, q, q).symm);
-                        rw(bv_weighted, step, dbl, sp);
-                        Refl()
-                    },
-                    Odd(q) => {
-                        have hq: q < 2 ^ k := by omega;
-                        have step := ih(w + w, q, hq);
-                        have dbl: (w + w) * q = w * (q + q) :=
-                            add_mul_distr(w, w, q).trans(mul_add_distr(w, q, q).symm);
-                        have r1: w * (1 + (q + q)) = w * 1 + w * (q + q) := mul_add_distr(w, 1, q + q);
-                        have r2: w * 1 = w := by omega;
-                        rw(bv_weighted, step, dbl, -sp, r1, r2);
-                        Refl()
-                    },
-                }
-            },
-        }
-    }
-
-    fn byte(w: CtrlWord, l: ℕ) → ℕ { bv_weighted(1, w.byte_u8(l)) }
+    fn byte(w: CtrlWord, l: ℕ) → ℕ { w.byte_u8(l).to_nat() }
 
     priv fn set_byte_u8(w: CtrlWord, l: ℕ, x: u8) → CtrlWord {
         match w {
@@ -278,9 +181,9 @@ namespace CtrlWord {
         }
     }
 
-    fn set_byte(w: CtrlWord, l, b: ℕ) → CtrlWord { w.set_byte_u8(l, bv_of_nat_fast(8, b)) }
+    fn set_byte(w: CtrlWord, l, b: ℕ) → CtrlWord { w.set_byte_u8(l, BitVec::of_nat(b)) }
 
-    priv theorem u8_128_to_nat: bv_weighted(1, u8_128) = 128 { Refl() }
+    priv theorem u8_128_to_nat: u8_128.to_nat() = 128 { Refl() }
 
     priv theorem lt8_cases(
         P: ℕ → Sort, x: ℕ,
@@ -318,7 +221,7 @@ namespace CtrlWord {
     }
 
     theorem byte_empty(l: ℕ, h: l < 8): empty().byte(l) = 128 {
-        cong_fn(λ (v: u8) => bv_weighted(1, v), byte_u8_empty(l, h)).trans(u8_128_to_nat)
+        cong_fn(λ (v: u8) => v.to_nat(), byte_u8_empty(l, h)).trans(u8_128_to_nat)
     }
 
     priv theorem bv_limit_8: 2 ^ 8 = 256 { Refl() }
@@ -329,9 +232,7 @@ namespace CtrlWord {
 
     theorem byte_set_same(w: CtrlWord, l, b: ℕ, hl: l < 8, hb: b < 256): w.set_byte(l, b).byte(l) = b {
         have hb_lim: b < 2 ^ 8 := { rw(bv_limit_8); hb };
-        have step := bv_weighted_of_nat_fast(8, 1, b, hb_lim);
-        have back: bv_weighted(1, bv_of_nat_fast(8, b)) = b := by omega;
-        cong_fn(λ (v: u8) => bv_weighted(1, v), byte_u8_set_same(w, l, bv_of_nat_fast(8, b), hl)).trans(back)
+        cong_fn(λ (v: u8) => v.to_nat(), byte_u8_set_same(w, l, BitVec::of_nat(b), hl)).trans(BitVec::to_nat_of_nat(8, b, hb_lim))
     }
 
     priv theorem byte_u8_set_other(
@@ -360,7 +261,7 @@ namespace CtrlWord {
         hl: l < 8, hj: j < 8,
         ne: ¬(j = l),
     ): w.set_byte(l, b).byte(j) = w.byte(j) {
-        cong_fn(λ (v: u8) => bv_weighted(1, v), byte_u8_set_other(w, l, j, bv_of_nat_fast(8, b), hl, hj, ne))
+        cong_fn(λ (v: u8) => v.to_nat(), byte_u8_set_other(w, l, j, BitVec::of_nat(b), hl, hj, ne))
     }
 }
 
