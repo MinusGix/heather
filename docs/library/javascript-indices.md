@@ -89,6 +89,36 @@ target/release/heather wire examples/javascript/access_optimal.hthr --only JSInd
 target/release/heather replay target/optimal.k1
 ```
 
+## Choosing queries without knowing the string
+
+[`StringReader::read`](../../examples/javascript/access_learn.hthr)
+starts with an empty list and index zero. It asks for one code point,
+stores the result and adds its UTF-16 width to the index. It can stop
+at the largest possible length without asking another question. At any
+earlier position it stops on `undefined`. The proof relates each reply
+to the remaining suffix, including pairs and lone surrogates.
+
+The [observation model](../../examples/javascript/access_reader.hthr)
+gives a deterministic reader any state type. It may finish with a list
+of units or ask about a Number and choose a new state from the answer.
+A trace records the calls and distinguishes a finished answer from a
+timeout. `replay` shows that changing the hidden string while preserving
+all answers on one trace preserves that entire trace. Consequently a
+reader that never gives a wrong answer, even one that can time out,
+must separate a string from every alternative whenever it succeeds.
+
+`StringReader::optimal` proves the supplied reader returns the original
+units using no more queries than **any** such successful reader.
+`correct` gives its exact cost. `walk` accepts any sufficient fuel bound
+for a suffix. The global bound in `learn` covers the largest String the
+standard allows. These are counts of `codePointAt` calls, independent
+of representation, internal running time and memory.
+
+```sh
+target/release/heather wire examples/javascript/access_learn.hthr --only StringReader::optimal -o target/reader.k1
+target/release/heather replay target/reader.k1
+```
+
 ## When can the methods replace one another?
 
 [`JSIndex::numeric_at`](../../examples/javascript/access_compare.hthr)

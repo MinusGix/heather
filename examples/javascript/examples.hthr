@@ -19,7 +19,7 @@ import self::visit_snapshot;
 import self::visit_repeat;
 import self::visit_steps;
 import self::cursor;
-import self::access_optimal;
+import self::access_learn;
 import self::access_effects;
 import self::draft_index_laws;
 import self::replacement;

@@ -1,0 +1,204 @@
+// The reader is given no length hint. Each successful read contributes
+// one code point and determines the next position.
+import self::access_reader;
+import self::access_compare;
+
+namespace StringReader {
+    inductive Cursor {
+        Ready(i: ℕ, rev: List<JSCodePoint>),
+        End(rev: List<JSCodePoint>),
+    }
+
+    fn accept(i: ℕ, rev: List<JSCodePoint>, reply: Value) → Cursor {
+        match JSIndex::extract(reply) {
+            None => End(rev),
+            Some(n) => if valid: n < 0x110000 {
+                let c: JSCodePoint := Restricted::mk(n, valid);
+                Ready(i + UTF16::encode(c).len(), [c, ..rev])
+            } else {
+                End(rev)
+            },
+        }
+    }
+
+    // Output the stored units in forward order only once.
+    fn finish(rev: List<JSCodePoint>) → Step<Cursor> {
+        Finished(UTF16::encode_all(rev_fast(rev)))
+    }
+
+    fn read(cur: Cursor) → Step<Cursor> {
+        match cur {
+            End(rev) => finish(rev),
+            Ready(i, rev) => if space: Succ(i) < 2 ^ 53 {
+                Query(JSNumber::of_index(i, lt_of_le_lt(self_succ(i), space)), accept(i, rev))
+            } else {
+                finish(rev)
+            },
+        }
+    }
+
+    theorem received(i: ℕ, rev: List<JSCodePoint>, c: JSCodePoint):
+        accept(i, rev, Number(JSIndex::point(c))) =
+        Ready(i + UTF16::encode(c).len(), [c, ..rev])
+    {
+        rw(accept, JSIndex::extract_point);
+        if h: c.value < 0x110000 { Refl() } else { false_elim(h(c.valid)) }
+    }
+
+    theorem answer(s: JSString, i: ℕ, valid: i < 2 ^ 53):
+        ask(s, JSNumber::of_index(i, valid)) = s.code_point_at(JSIndex::index(i))
+    {
+        rw(ask, JSNumber::roundtrip_index(i, valid));
+        Refl()
+    }
+
+    fn done(rev: List<JSCodePoint>) → Trace {
+        Trace::mk([], Some(UTF16::encode_all(rev_fast(rev))))
+    }
+
+    theorem end(s: JSString, fuel: ℕ, rev: List<JSCodePoint>): play(read, s, fuel, End(rev)) = done(rev) {
+        match fuel {
+            Zero => Refl(),
+            Succ(_) => Refl(),
+        }
+    }
+
+    fn chosen(i: ℕ, h: Succ(i) < 2 ^ 53) → JSNumber {
+        JSNumber::of_index(i, lt_of_le_lt(self_succ(i), h))
+    }
+
+    theorem request(s: JSString, k, i: ℕ, rev: List<JSCodePoint>, space: Succ(i) < 2 ^ 53):
+        play(read, s, Succ(k), Ready(i, rev)) =
+        prepend(chosen(i, space), play(read, s, k, accept(i, rev, s.code_point_at(JSIndex::index(i)))))
+    {
+        rw(play, read);
+        if h: Succ(i) < 2 ^ 53 {
+            have eq := answer(s, i, lt_of_le_lt(self_succ(i), h));
+            have same := JSIndex::number_unique(i, lt_of_le_lt(self_succ(i), h), lt_of_le_lt(self_succ(i), space));
+            rw(-eq, chosen, -same);
+            Refl()
+        } else {
+            false_elim(h(space))
+        }
+    }
+
+    theorem no_space(
+        s: JSString, k, i: ℕ, rev: List<JSCodePoint>,
+        full: ¬(Succ(i) < 2 ^ 53),
+    ): play(read, s, Succ(k), Ready(i, rev)) = done(rev) {
+        rw(play, read);
+        if h: Succ(i) < 2 ^ 53 { false_elim(full(h)) } else { Refl() }
+    }
+
+    fn Restored(s: JSString, t: Trace, rev, cs: List<JSCodePoint>) → Sort {
+        t.answer = Some(UTF16::encode_all(rev_acc(rev, cs)))
+            ∧ t.calls.len() = cs.len() + bit_num(JSIndex::possible(2 ^ 53, s.value.len()))
+    }
+
+    theorem last(s: JSString, k: ℕ, rev: List<JSCodePoint>):
+        Restored(s, play(read, s, Succ(k), Ready(s.value.len(), rev)), rev, [])
+    {
+        let n := s.value.len();
+        if room: Succ(n) < 2 ^ 53 {
+            have m := JSIndex::miss(s, n, by omega);
+            have out: accept(n, rev, Undefined) = End(rev) := Refl();
+            have q: JSIndex::possible(2 ^ 53, n) = true := JSIndex::possible_iff(_, _).mpr(room);
+            rw(request(s, k, n, rev, room), m, out, end, Restored, q);
+            ⟨Refl(), Refl()⟩
+        } else {
+            have q: JSIndex::possible(2 ^ 53, n) = false := {
+                if h: JSIndex::possible(2 ^ 53, n) {
+                    false_elim(room(JSIndex::possible_iff(_, _).mp(h)))
+                } else {
+                    h
+                }
+            };
+            rw(no_space(s, k, n, rev, room), Restored, q);
+            ⟨Refl(), Refl()⟩
+        }
+    }
+
+    theorem added(
+        s: JSString, t: Trace, rev, cs: List<JSCodePoint>, c: JSCodePoint, n: JSNumber,
+        h: Restored(s, t, [c, ..rev], cs),
+    ): Restored(s, prepend(n, t), rev, [c, ..cs]) {
+        have len := h.right;
+        ⟨h.left, by omega⟩
+    }
+
+    theorem walk(
+        s: JSString, cs: List<JSCodePoint>, i, k: ℕ, rev: List<JSCodePoint>,
+        within: i <= s.value.len(),
+        here: UTF16::suffix(s, i) = cs,
+        enough: cs.len() <= k,
+    ): Restored(s, play(read, s, Succ(k), Ready(i, rev)), rev, cs) {
+        match cs generalizing (i, k, rev, within, here, enough) {
+            [] => if active: i < s.value.len() {
+                rw(UTF16::next(s, i, active)) in here;
+                false_elim(nil_ne_cons(here.symm))
+            } else {
+                have eq: i = s.value.len() := by omega;
+                rw(eq);
+                last(s, k, rev)
+            },
+            [c, ..rest] with (ih) => if active: i < s.value.len() {
+                match k {
+                    Zero => false_elim(by omega),
+                    Succ(m) => {
+                        let next := i + UTF16::encode(c).len();
+                        have advance := UTF16::advance(s, i, active, _, Refl()).right.left;
+                        rw(UTF16::next(s, i, active)) in here;
+                        have head := cons_inj(here).fst;
+                        have tail := cons_inj(here).snd;
+                        rw(-UTF16::stride(s, i, active), head) in advance;
+                        rw(head) in tail;
+                        have done := ih(next, m, [c, ..rev], advance, tail, by omega);
+                        have space: Succ(i) < 2 ^ 53 := lt_of_le_lt(active, s.valid);
+                        rw(request(s, Succ(m), i, rev, space), JSIndex::hit(s, i, active), head, received);
+                        added(s, _, rev, rest, c, chosen(i, space), done)
+                    },
+                }
+            } else {
+                rw(UTF16::stop(s, i, active)) in here;
+                false_elim(nil_ne_cons(here))
+            },
+        }
+    }
+
+    theorem at_most(cs: List<JSCodePoint>): cs.len() <= UTF16::encode_all(cs).len() {
+        match cs {
+            [] => le_refl(0),
+            [c, ..rest] with (ih) => {
+                have pos := JSIndex::width(c);
+                rw(UTF16::encode_all, len_append);
+                by omega
+            },
+        }
+    }
+
+    // One global budget, independent of the hidden string. Only the
+    // visited prefix of this budget is used by a terminating observer.
+    fn limit → ℕ { Succ(2 ^ 53) }
+
+    fn learn(s: JSString) → Trace { play(read, s, limit, Ready(0, [])) }
+
+    theorem correct(s: JSString): learn(s).answer = Some(s.value) ∧ learn(s).calls.len() = JSIndex::budget(s) {
+        have bound := at_most(UTF16::points(s.value));
+        rw(UTF16::round_trip) in bound;
+        have proof := walk(s, UTF16::points(s.value), 0, 2 ^ 53, [], by omega, JSIndex::start(s),
+            le_trans(bound, le_of_lt(s.valid)));
+        have units: learn(s).answer = Some(UTF16::encode_all(UTF16::points(s.value))) := proof.left;
+        rw(UTF16::round_trip) in units;
+        ⟨units, proof.right⟩
+    }
+
+    theorem optimal<A>(
+        step: A → Step<A>, fuel: ℕ, state: A,
+        sound: Sound(step, fuel, state),
+        s: JSString,
+        success: play(step, s, fuel, state).answer = Some(s.value),
+    ): learn(s).answer = Some(s.value) ∧ learn(s).calls.len() <= play(step, s, fuel, state).calls.len() {
+        have result := correct(s);
+        ⟨result.left, { rw(result.right); lower_bound(step, fuel, state, sound, s, success) }⟩
+    }
+}

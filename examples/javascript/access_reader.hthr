@@ -1,0 +1,87 @@
+// A deterministic adaptive observer. Its only access to the hidden
+// string is the answer to the Number argument it chose.
+import self::access_optimal;
+
+namespace StringReader {
+    inductive Step<A> {
+        Finished(units: List<CodeUnit>),
+        Query(n: JSNumber, next: Value → A),
+    }
+
+    struct Trace {
+        calls: List<JSNumber>,
+        answer: Option<List<CodeUnit>>,
+    }
+
+    fn prepend(n: JSNumber, rest: Trace) → Trace { Trace::mk([n, ..rest.calls], rest.answer) }
+
+    // For primitive arguments the full Calls method returns exactly this
+    // value with no state change (JSIndex::call).
+    fn ask(s: JSString, n: JSNumber) → Value { s.code_point_at(n.integer_or_infinity()) }
+
+    fn play<A>(step: A → Step<A>, s: JSString, fuel: ℕ, state: A) → Trace {
+        match fuel generalizing (state) {
+            Zero => match step(state) {
+                Finished(xs) => Trace::mk([], Some(xs)),
+                Query(_, _) => Trace::mk([], None),
+            },
+            Succ(k) with (more) => match step(state) {
+                Finished(xs) => Trace::mk([], Some(xs)),
+                Query(n, next) => prepend(n, more(next(ask(s, n)))),
+            },
+        }
+    }
+
+    fn Same(s, t: JSString, tests: List<JSNumber>) → Sort {
+        (n: JSNumber) → Mem(n, tests) → ask(s, n) = ask(t, n)
+    }
+
+    // If every answer on this run is the same, even an adaptive
+    // observer takes the same branches and sees the same result.
+    theorem replay<A>(
+        step: A → Step<A>, s, t: JSString, fuel: ℕ, state: A,
+        same: Same(s, t, play(step, s, fuel, state).calls),
+    ): play(step, s, fuel, state) = play(step, t, fuel, state) {
+        match fuel generalizing (state, same) {
+            Zero => { rw(play); Refl() },
+            Succ(k) with (ih) => {
+                rw(play) in same;
+                rw(play);
+                match step(state) {
+                    Finished(_) => Refl(),
+                    Query(n, next) => {
+                        let after := next(ask(s, n));
+                        let ns := play(step, s, k, after).calls;
+                        have now := same(n, mem_head(n, ns));
+                        have later := ih(after, λ j h => same(j, mem_cons(j, n, ns, h)));
+                        rw(-now);
+                        cong_fn(prepend(n), later)
+                    },
+                }
+            },
+        }
+    }
+
+    fn Sound<A>(step: A → Step<A>, fuel: ℕ, state: A) → Sort {
+        (s: JSString) → (xs: List<CodeUnit>) → play(step, s, fuel, state).answer = Some(xs) → xs = s.value
+    }
+
+    theorem lower_bound<A>(
+        step: A → Step<A>, fuel: ℕ, state: A,
+        sound: Sound(step, fuel, state),
+        s: JSString,
+        success: play(step, s, fuel, state).answer = Some(s.value),
+    ): JSIndex::budget(s) <= play(step, s, fuel, state).calls.len() {
+        let tests := play(step, s, fuel, state).calls;
+        have ok: JSIndex::identifies(s, tests.map(JSNumber::integer_or_infinity)) := λ t h => {
+            have same: Same(s, t, tests) := λ n seen =>
+                h(n.integer_or_infinity(), mem_map(n, tests, JSNumber::integer_or_infinity, seen));
+            have eq := replay(step, s, t, fuel, state, same);
+            rw(eq) in success;
+            project_inj(_, s, t, sound(t, s.value, success))
+        };
+        have count := JSIndex::least(s, _, ok);
+        rw(len_map, JSIndex::minimum) in count;
+        count
+    }
+}
