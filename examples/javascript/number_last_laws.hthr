@@ -2,20 +2,9 @@
 // number in its congruence class lies beyond the change in spacing.
 import self::number_last_residue;
 import self::number_boundary;
+import self::word_gap;
 
 namespace JSWord {
-    theorem modular_gap(a, b, p: ℕ, less: a < b, same: a % p = b % p): a + p <= b {
-        have x := div_mul_add_mod(a, p);
-        have y := div_mul_add_mod(b, p);
-        have lt := lt_of_not_le(a / p, b / p, λ back => {
-            have le := mul_le_mono_r(p, b / p, a / p, back);
-            lt_irrefl(a, by omega)
-        });
-        have bound := mul_le_mono_r(p, Succ(a / p), b / p, lt);
-        rw(mul_succ_left) in bound;
-        by omega
-    }
-
     theorem unsigned_at(
         w, n: ℕ, f: Finite(binary64),
         value: fval(binary64, f) ≈ Rat::of_nat(n),

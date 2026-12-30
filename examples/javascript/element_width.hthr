@@ -1,0 +1,37 @@
+// Independent dimensions of the Conversion Operation column.
+// Category alone cannot detect a swap of e.g. ToInt16 and ToInt32.
+import self::element_laws;
+
+namespace ElementConversion {
+    fn bits(op: ElementConversion) → ℕ {
+        match op {
+            UseInt8 => 8,
+            UseUint8 => 8,
+            UseUint8Clamp => 8,
+            UseInt16 => 16,
+            UseUint16 => 16,
+            UseInt32 => 32,
+            UseUint32 => 32,
+            UseBigInt64 => 64,
+            UseBigUint64 => 64,
+        }
+    }
+}
+
+namespace ArrayElement {
+    theorem bit_length(t: ArrayElement):
+        match t.row().conversion {
+            Some(op) => op.bits() = t.row().size * 8,
+            None => match t {
+                EFloat16 => t.row().size * 8 = 16,
+                EFloat32 => t.row().size * 8 = 32,
+                EFloat64 => t.row().size * 8 = 64,
+                _ => Empty,
+            },
+        }
+    {
+        match t {
+            _ => Refl(),
+        }
+    }
+}

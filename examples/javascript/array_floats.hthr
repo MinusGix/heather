@@ -1,0 +1,90 @@
+// A single decimal input separates all twelve element projections.
+// At magnitude 2^32 the binary32 step is 512. Our input is 257
+// beyond one grid point and 255 short of the next.
+import self::array_integers;
+import self::narrow_half;
+import self::narrow_single;
+
+namespace ArrayTrial {
+    fn mantissa → ℕ { 2 ^ 23 + 2 ^ 7 }
+
+    fn upper → ℕ { Succ(mantissa) * 2 ^ 9 }
+
+    priv theorem band(a, b: ℕ, gap: Succ(b) < a): a <= a + b ∧ Succ(a + b) < a + a {
+        by omega
+    }
+
+    priv theorem binade(
+        k, b, m, h: ℕ,
+        shape: m = 2 ^ k + b,
+        width: h = Succ(k),
+        gap: Succ(b) < 2 ^ k,
+    ): 2 ^ k <= m ∧ Succ(m) < 2 ^ h {
+        rw(shape, width, pow_two_succ_add(k));
+        band(_, _, gap)
+    }
+
+    theorem window: 2 ^ 23 <= mantissa ∧ Succ(mantissa) < 2 ^ 24 {
+        have p: Succ(2 ^ 7) < 2 ^ 23 := lt_of_le_lt(Nat::pow_two_lt_mono(7, 8, by omega),
+            Nat::pow_two_lt_mono(8, 23, by omega));
+        binade(23, 2 ^ 7, mantissa, 24, Refl(), Refl(), p)
+    }
+
+    priv theorem align(h, l, step: ℕ): (2 ^ h + 2 ^ l) * 2 ^ step = 2 ^ (h + step) + 2 ^ (l + step) {
+        rw(add_mul_distr, pow_add, pow_add);
+        Refl()
+    }
+
+    priv theorem locate(
+        i, a, b, c, d, m: ℕ,
+        sum: i = a + (b + (c + 0)),
+        grid: m * d = a + b,
+        twice: d = c + c,
+        wide: 1 < c,
+    ): b <= i ∧ Succ(i) < Succ(m) * d ∧ m * d + Succ(m) * d < Succ(i) + Succ(i) {
+        rw(mul_succ_left);
+        by omega
+    }
+
+    theorem position: 2 ^ 16 <= index ∧ Succ(index) < upper ∧ mantissa * 2 ^ 9 + upper < Succ(index) + Succ(index) {
+        locate(index, 2 ^ 32, 2 ^ 16, 2 ^ 8, 2 ^ 9, mantissa, powers(32, 16, 8),
+            align(23, 7, 9), pow_two_succ_add(8), by decide)
+    }
+
+    priv theorem below_limit(m: ℕ, fits: Succ(m) < 2 ^ 24): Succ(m) * 2 ^ 9 <= 2 ^ 53 {
+        have p := mul_le_mono_r(2 ^ 9, Succ(m), 2 ^ 24, le_of_lt(fits));
+        rw(-pow_add) in p;
+        le_trans(p, pow_le_pow_r(2, 24 + 9, 53, two_positive, by omega))
+    }
+
+    priv theorem farther(i, size: ℕ): Succ(i) < size → -OfNat(size) < NegSucc(i) {
+        match size {
+            0 => λ h => false_elim(nat_succ_not_le_zero(_, h)),
+            Succ(k) => λ h => Int::negsucc_lt_of_lt(k, i, by omega),
+        }
+    }
+
+    theorem direct: Number(SafeInteger::from_integer(target)).integral_number() = Some(target) {
+        IntegerRounding::small_exact(target, small(index, bound))
+    }
+
+    theorem half: JSNumber::half(SafeInteger::from_integer(target)) = Inf(true, ()) {
+        FloatCast::negative_half(_, index, direct, position.left)
+    }
+
+    theorem single:
+        Number(JSNumber::single(SafeInteger::from_integer(target))).integral_number() = Some(-OfNat(upper))
+    {
+        FloatCast::negative_single(_, index, mantissa, 9, direct, by omega, window.left, window.right,
+            le_of_lt(position.right.left), position.right.right, below_limit(mantissa, window.right))
+    }
+
+    theorem separates: Separate(SafeInteger::from_integer(target), target) {
+        enough_readings(_, index, -OfNat(upper), bound, direct,
+            { rw(half); Refl() }, single, farther(index, upper, position.right.left), order)
+    }
+
+    theorem twelve(p: NumericText::Policy): Distinguishes(input, p) {
+        criterion(input, p, target, bigint).mpr({ rw(number); separates })
+    }
+}

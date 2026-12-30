@@ -1,0 +1,61 @@
+// Discharge the ! on the conversion column of NumericToRawBytes.
+// The call cannot consult user code when it gets the required kind
+// of numeric value, and its actual result is the projected value.
+import self::element_convert;
+import self::element_laws;
+
+namespace ElementConversion {
+    fn invoke<S>(op: ElementConversion, vm: Calls<S>, sym: ℕ, p: NumericText::Policy, input: Value) → Eval<S, Value> {
+        match op {
+            UseInt8 => vm.to_int8(sym, p, input).map(Number),
+            UseUint8 => vm.to_uint8(sym, p, input).map(Number),
+            UseUint8Clamp => vm.to_uint8_clamp(sym, p, input).map(Number),
+            UseInt16 => vm.to_int16(sym, p, input).map(Number),
+            UseUint16 => vm.to_uint16(sym, p, input).map(Number),
+            UseInt32 => vm.to_int32(sym, p, input).map(Number),
+            UseUint32 => vm.to_uint32(sym, p, input).map(Number),
+            UseBigInt64 => vm.to_bigint64(sym, input).map(BigInt),
+            UseBigUint64 => vm.to_biguint64(sym, input).map(BigInt),
+        }
+    }
+
+    fn kind(op: ElementConversion, n: JSNumber, z: ℤ) → Value {
+        match op {
+            UseBigInt64 => BigInt(z),
+            UseBigUint64 => BigInt(z),
+            _ => Number(n),
+        }
+    }
+
+    theorem normal<S>(
+        op: ElementConversion, vm: Calls<S>, sym: ℕ, p: NumericText::Policy, n: JSNumber, z: ℤ,
+    ): op.invoke(vm, sym, p, op.kind(n, z)) = Eval::pure(op.project(n, z)) {
+        match op {
+            _ => Refl(),
+        }
+    }
+}
+
+namespace ArrayElement {
+    theorem input_for(t: ArrayElement, n: JSNumber, z: ℤ):
+        match t.row().conversion {
+            Some(op) => operand(t, n, z) = op.kind(n, z),
+            None => operand(t, n, z) = Number(n),
+        }
+    {
+        match t {
+            _ => Refl(),
+        }
+    }
+
+    theorem convert<S>(
+        t: ArrayElement, vm: Calls<S>, sym: ℕ, p: NumericText::Policy, n: JSNumber, z: ℤ, op: ElementConversion,
+        row: t.row().conversion = Some(op),
+    ): op.invoke(vm, sym, p, operand(t, n, z)) = Eval::pure(t.project(n, z)) {
+        have kind := input_for(t, n, z);
+        rw(row) in kind;
+        have input: operand(t, n, z) = op.kind(n, z) := kind;
+        rw(input, project, row);
+        op.normal(vm, sym, p, n, z)
+    }
+}

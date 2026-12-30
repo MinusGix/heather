@@ -1,0 +1,118 @@
+// Predict the ranks of all readings. The proof separates the
+// floating-point work from the word and clamp conversions.
+import self::array_recovery;
+import self::array_minimum;
+import self::clamped_math;
+
+namespace ArrayTrial {
+    fn expected(z, single: ℤ, t: ArrayElement) → ℕ × ℤ {
+        match t {
+            EBigInt64 => (0, BigN::signed(64, z)),
+            EBigUint64 => (0, BigN::unsigned(64, z)),
+            EFloat16 => (1, 0),
+            EFloat32 => (2, single),
+            EFloat64 => (2, z),
+            EInt32 => (2, BigN::signed(32, z)),
+            EInt16 => (2, BigN::signed(16, z)),
+            EInt8 => (2, BigN::signed(8, z)),
+            EUint8Clamped => (2, 0),
+            EUint8 => (2, BigN::unsigned(8, z)),
+            EUint16 => (2, BigN::unsigned(16, z)),
+            EUint32 => (2, BigN::unsigned(32, z)),
+        }
+    }
+
+    priv theorem ranked(n: JSNumber, z: ℤ, value: Number(n).integral_number() = Some(z)): rank(Number(n)) = (2, z) {
+        rw(rank, value);
+        Refl()
+    }
+
+    priv theorem exceptional(n: JSNumber, none: Number(n).integral_number() = None): rank(Number(n)) = (1, 0) {
+        rw(rank, none);
+        Refl()
+    }
+
+    priv theorem word(
+        sign: Bool, w: ℕ, n: JSNumber, z: ℤ,
+        value: Number(n).integral_number() = Some(z),
+        fits: ∥w <= 53∥ := by omega,
+    ): rank(Number(JSWord::narrow(sign, w, n))) = (2, BigN::cast(sign, w, z)) {
+        have read := JSWord::exact(sign, w, n, fits);
+        rw(JSWord::from_integral(n, z, value)) in read;
+        ranked(_, _, read)
+    }
+
+    priv theorem byte(
+        n: JSNumber, z: ℤ,
+        value: Number(n).integral_number() = Some(z),
+        neg: z <= 0,
+    ): rank(Number(n.to_uint8_clamp())) = (2, 0) {
+        have read := JSRound::byte_result(n);
+        rw(JSRound::byte_integral(n, z, value), JSRound::lower(z, 0, 255, by decide, neg)) in read;
+        ranked(_, _, read)
+    }
+
+    theorem readings(
+        n: JSNumber, z, single: ℤ,
+        value: Number(n).integral_number() = Some(z),
+        neg: z <= 0, half: Number(n.half()).integral_number() = None,
+        rounded: Number(n.single()).integral_number() = Some(single),
+        t: ArrayElement,
+    ): rank(t.project(n, z)) = expected(z, single, t) {
+        match t {
+            EBigInt64 => Refl(),
+            EBigUint64 => Refl(),
+            EFloat16 => exceptional(_, half),
+            EFloat32 => ranked(_, _, rounded),
+            EFloat64 => ranked(_, _, value),
+            EUint8Clamped => byte(n, z, value, neg),
+            EInt32 => word(true, 32, n, z, value),
+            EUint32 => word(false, 32, n, z, value),
+            EInt16 => word(true, 16, n, z, value),
+            EUint16 => word(false, 16, n, z, value),
+            EInt8 => word(true, 8, n, z, value),
+            EUint8 => word(false, 8, n, z, value),
+        }
+    }
+
+    priv theorem big(i: ℕ, fits: i < 2 ^ 33): BigN::signed(64, NegSucc(i)) < BigN::unsigned(64, NegSucc(i)) {
+        have small := lt_of_lt_of_le(fits, pow_le_pow_r(2, 33, 63, two_positive, by omega));
+        have same := BigN::negative_fixed(63, i).mpr(Nat::width_le.mpr(small));
+        rw(same, BigN::unsigned_word);
+        negsucc_lt_ofnat(i, _)
+    }
+
+    priv theorem inside(x, y: ℤ, h: x < y): Below((2, x), (2, y)) { Inr(⟨Refl(), h⟩) }
+
+    theorem increasing(
+        z, single, hi: ℤ,
+        down: single < z,
+        tags: BigN::signed(64, z) < BigN::unsigned(64, z),
+        ordered: BigN::Nested(z, widths)(z, hi),
+    ): Rising(λ t => expected(z, single, t), rest)(EBigInt64) {
+        have mid := ordered.right.right.right.right;
+        have end := mid.right.right.right.right;
+        ⟨Inr(⟨Refl(), tags⟩), Inl(by decide), Inl(by decide), inside(_, _, down),
+            inside(_, _, ordered.left), inside(_, _, mid.left), inside(_, _, end.left),
+            inside(_, _, end.right.left), inside(_, _, end.right.right.left),
+            inside(_, _, end.right.right.right.left), inside(_, _, mid.right.right.right.left),
+            by decide⟩
+    }
+
+    theorem enough_readings(
+        n: JSNumber, i: ℕ, single: ℤ,
+        fits: i < 2 ^ 33,
+        value: Number(n).integral_number() = Some(NegSucc(i)),
+        half: Number(n.half()).integral_number() = None,
+        rounded: Number(n.single()).integral_number() = Some(single),
+        down: single < NegSucc(i),
+        ordered: BigN::Nested(NegSucc(i), widths)(NegSucc(i), OfNat(Succ(i))),
+    ): Separate(n, NegSucc(i)) {
+        let z := NegSucc(i);
+        have neg: z <= 0 := by linarith(negsucc_lt_ofnat(i, 0));
+        have seen := readings(n, z, single, value, neg, half, rounded);
+        have inc := increasing(z, single, OfNat(Succ(i)), down, big(i, fits), ordered);
+        λ t u eq => distinguish(λ k => expected(z, single, k), EBigInt64, rest, cover, inc, t, u,
+            seen(t).symm.trans(cong_fn(rank, eq)).trans(seen(u)))
+    }
+}

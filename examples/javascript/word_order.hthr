@@ -1,0 +1,85 @@
+// Once adjacent signed values differ and every unsigned value differs
+// from its signed partner, all readings are strictly nested about zero.
+import self::word_witness;
+
+namespace BigN {
+    fn Nested(z: ℤ, widths: List<ℕ>) → ℤ → ℤ → Sort {
+        match widths {
+            [] => λ _ _ => ∥true∥,
+            [w, .._] with (tail) => λ lo hi =>
+                lo < signed(w, z)
+                    ∧ signed(w, z) < 0
+                    ∧ 0 < unsigned(w, z)
+                    ∧ unsigned(w, z) < hi
+                    ∧ tail(signed(w, z), unsigned(w, z)),
+        }
+    }
+
+    priv theorem large(w, i: ℕ, distinct: signed(w, NegSucc(i)) ≠ unsigned(w, NegSucc(i))):
+        0 < 2 ^ w - 1 - i % 2 ^ w ∧ (∀ k: ℕ, k < w → 2 ^ k <= 2 ^ w - 1 - i % 2 ^ w)
+    {
+        match w {
+            Zero => false_elim(distinct(zero_width(true, NegSucc(i)).trans(zero_width(false, NegSucc(i)).symm))),
+            Succ(p) => {
+                have twice := pow_two_succ_add(p);
+                have low := high_bit(p, i).mp(distinct);
+                have pos := pow_two_pos(p);
+                ⟨by omega, λ k less => {
+                    have bound := Nat::pow_two_mono(k, p, by omega);
+                    by omega
+                }⟩
+            },
+        }
+    }
+
+    priv theorem inside(i: ℕ, widths: List<ℕ>):
+        (r, u: ℕ)
+            → Spaced(widths)
+            → DistinctSteps(NegSucc(i), widths)(NegSucc(r))
+            → (∀ w ∈ widths, r % 2 ^ w = i % 2 ^ w)
+            → (∀ w ∈ widths, 2 ^ w <= u)
+            → Nested(NegSucc(i), widths)(NegSucc(r), OfNat(u))
+    {
+        match widths {
+            [] => λ _ _ _ _ _ _ => by decide,
+            [w, ..rest] with (ih) => λ r u gaps steps residue upper => {
+                let j := i % 2 ^ w;
+                let a := 2 ^ w - 1 - j;
+                have distinct := steps.right.right.left;
+                have neg := negative_read(w, i, distinct);
+                have pos := complement(w, i);
+                have le := mod_le(r, 2 ^ w);
+                rw(residue(w, mem_head(w, rest))) in le;
+                have lt := lt_of_le_of_ne(j, r, le,
+                    λ eq => steps.right.left(neg.trans(cong_fn(NegSucc, eq))));
+                have short: a < u := {
+                    have cap := upper(w, mem_head(w, rest));
+                    have p := pow_two_pos(w);
+                    by omega
+                };
+                have bigger := large(w, i, distinct);
+                have more := steps.right.right.right;
+                rw(neg) in more;
+                have tail := ih(j, a, gaps.right.right, more,
+                    λ k h => mod_mod_of_dvd(i, _, _, pow_two_pos(k),
+                        pow_dvd_pow_of_le(2, k, w, two_positive, steps.left(k, h))),
+                    λ k h => bigger.right(k, { have lower := gaps.right.left(k, h); by omega }));
+                rw(Nested, neg, pos);
+                ⟨Int::negsucc_lt_of_lt(r, j, lt), negsucc_lt_ofnat(j, 0),
+                    Int::of_nat_lt(0, a, bigger.left), Int::of_nat_lt(a, u, short), tail⟩
+            },
+        }
+    }
+
+    theorem nested(
+        i: ℕ, widths: List<ℕ>,
+        steps: DistinctSteps(NegSucc(i), widths)(NegSucc(i)),
+    ): Nested(NegSucc(i), widths)(NegSucc(i), OfNat(Succ(i))) {
+        have bound := least_magnitude(i, widths, steps);
+        inside(i, widths, i, Succ(i), spaced(i, widths, steps), steps, λ _ _ => Refl(),
+            λ w member => {
+                have fits := period_le(widths, w, member);
+                by omega
+            })
+    }
+}

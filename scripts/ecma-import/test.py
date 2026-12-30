@@ -35,6 +35,7 @@ import rounding_tree
 import element_tree
 import element_model
 import element_table
+import element_probes
 from source import ELEMENT_HEADERS, TYPED_ARRAY
 import width_probes
 import division_probes
@@ -3581,6 +3582,47 @@ class WrapperProbeTests(unittest.TestCase):
                 self.assertIn("extra.hthr:", failed.stdout)
 
 
+class ElementProbeTests(unittest.TestCase):
+    def sample(self, text, half=True):
+        return element_probes.predict(element_probes.Case(text), half)
+
+    def test_readings_and_raw_bytes_are_different_observations(self):
+        data = self.sample(element_probes.TARGET_TEXT)
+        self.assertEqual({row[2] for row in data}, set(range(12)))
+        raw = {entry.tag: row[1] for entry, row in zip(element_probes.ROWS, data, strict=True)}
+        self.assertEqual(raw["int16"], "feff")
+        self.assertEqual(raw["uint16"], "feff")
+        self.assertEqual(raw["float16"], "fc00")
+        self.assertEqual(raw["float32"], "cf800081")
+        self.assertEqual(raw["float64"], "c1f0001010100000")
+        self.assertEqual(raw["bigint64"], "fffffffefffefeff")
+        self.assertEqual(raw["biguint64"], raw["bigint64"])
+        self.assertEqual(len({row[2] for row in self.sample(element_probes.CLOSER)}), 10)
+        self.assertNotEqual(self.sample("-0"), self.sample("0"))
+        self.assertEqual(data, self.sample(" -0004295033089 "))
+
+    def test_missing_or_reversed_bytes_do_not_count_as_agreement(self):
+        cases = [element_probes.Case("258")]
+        rows = self.sample("258", False)
+        self.assertEqual(element_probes.disagreements(cases, [rows]), (False, []))
+        i = next(i for i, row in enumerate(element_probes.ROWS) if row.tag == "int16")
+        self.assertEqual([pair[0] for pair in rows[i][3]], ["a50102a5", "a50201a5"])
+        rows[i][3].reverse()
+        half, errors = element_probes.disagreements(cases, [rows])
+        self.assertFalse(half)
+        self.assertEqual([error[1] for error in errors], ["Int16Array"])
+        rows[i] = None
+        with self.assertRaises(ValueError):
+            element_probes.observation(rows)
+
+    def test_wrong_inputs_and_inconsistent_availability(self):
+        for invalid in ("1.0", "0b2", "-0xFF", "1_000", str(10**20)):
+            with self.assertRaises(ValueError):
+                self.sample(invalid)
+        with self.assertRaisesRegex(ValueError, "support changed"):
+            element_probes.disagreements([element_probes.Case("0")] * 2, [self.sample("0"), self.sample("0", False)])
+
+
 class IntegerProbeTests(unittest.TestCase):
     def test_signed_inputs_and_tags(self):
         p = integer_probes
@@ -4620,6 +4662,22 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_one_string_needs_both_the_table_and_the_two_parsers(self):
+        # A different Number conversion still has exactly the right type.
+        self.reject_mutation(TYPED_ARRAY, "EInt16, 2, Some(UseInt16)", "EInt16, 2, Some(UseInt32)",
+                             "element_width.hthr")
+        self.reject_mutation(DIRECTORY / "element_convert.hthr",
+                             "UseUint8Clamp => Number(n.to_uint8_clamp())",
+                             "UseUint8Clamp => Number(n.to_uint8())", "element_calls.hthr")
+        # One step towards zero makes Int8, Uint8 and Uint8Clamped all read zero.
+        path = self.directory / "array_text.hthr"
+        source = path.read_text()
+        self.assertEqual(source.count('"-4295033089"'), 1)
+        path.write_text(source.replace('"-4295033089"', '"-4295033088"'))
+        failed = self.check(path.name)
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn(path.name + ":", failed.stdout)
 
     def test_element_rows_and_no_tear_preserve_distinctions(self):
         self.reject_mutation(TYPED_ARRAY, "EInt16, 2, Some(UseInt16)", "EInt16, 4, Some(UseInt16)",

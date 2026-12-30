@@ -1,0 +1,53 @@
+// Value-level projection of one element. The two parameters allow
+// a string input to take the Number and BigInt paths independently.
+// An ordinary numeric element consumes just its own path.
+import self::typed_array;
+import self::math_round;
+import self::number_width;
+import self::bigint_width;
+import std::float::arith;
+
+namespace ElementConversion {
+    fn project(op: ElementConversion, n: JSNumber, z: ℤ) → Value {
+        match op {
+            UseInt8 => Number(n.to_int8()),
+            UseUint8 => Number(n.to_uint8()),
+            UseUint8Clamp => Number(n.to_uint8_clamp()),
+            UseInt16 => Number(n.to_int16()),
+            UseUint16 => Number(n.to_uint16()),
+            UseInt32 => Number(n.to_int32()),
+            UseUint32 => Number(n.to_uint32()),
+            UseBigInt64 => BigInt(BigN::signed(64, z)),
+            UseBigUint64 => BigInt(BigN::unsigned(64, z)),
+        }
+    }
+}
+
+namespace JSNumber {
+    fn half(n: JSNumber) → JSNumber {
+        Float::convert(binary16, Float::convert(binary64, n, binary16, NearestEven, by decide),
+            binary64, NearestEven, by decide)
+    }
+
+    fn single(n: JSNumber) → JSNumber {
+        Float::convert(binary32, Float::convert(binary64, n, binary32, NearestEven, by decide),
+            binary64, NearestEven, by decide)
+    }
+}
+
+namespace ArrayElement {
+    fn operand(t: ArrayElement, n: JSNumber, z: ℤ) → Value {
+        if t.is_bigint() { BigInt(z) } else { Number(n) }
+    }
+
+    fn project(t: ArrayElement, n: JSNumber, z: ℤ) → Value {
+        match t.row().conversion {
+            Some(op) => op.project(n, z),
+            None => match t {
+                EFloat16 => Number(n.half()),
+                EFloat32 => Number(n.single()),
+                _ => Number(n),
+            },
+        }
+    }
+}

@@ -5,7 +5,7 @@ import self::safe_complement;
 namespace SafeInteger {
     theorem flip_int(z: ℤ): -(-z) = z { Ring::neg_neg::<Int>(z) }
 
-    priv theorem flip_rat(q: Rat): -(-q) = q {
+    theorem flip_rat(q: Rat): -(-q) = q {
         match q {
             Rat::mk(n, d) => cong_fn(λ x => Rat::mk(x, d), flip_int(n)),
         }

@@ -1,0 +1,133 @@
+// A lower bound on the absolute value of any integer string that
+// distinguishes the constructors. Only seven pairs need testing.
+import self::element_convert;
+import self::array_text;
+import self::bigint_fast;
+import self::equality;
+
+namespace ArrayTrial {
+    fn Separate(n: JSNumber, z: ℤ) → Sort {
+        ∀ t, u: ArrayElement, t.project(n, z) = u.project(n, z) → t = u
+    }
+
+    fn Distinguishes(s: JSString, p: NumericText::Policy) → Sort {
+        ∃ z: ℤ, s.to_bigint() = Some(z)
+            ∧ ∀ t, u: ArrayElement, t.project(s.to_number(p), z).object_is(u.project(s.to_number(p), z)) → t = u
+    }
+
+    theorem criterion(
+        s: JSString, p: NumericText::Policy, z: ℤ,
+        read: s.to_bigint() = Some(z),
+    ): Distinguishes(s, p) ↔ Separate(s.to_number(p), z) {
+        ⟨
+            λ h => {
+                have ⟨y, also, sep⟩ := h;
+                have eq := Option::some_inj(also.symm.trans(read));
+                rw(eq) in sep;
+                λ t u same => sep(t, u, Value::object_is_iff(_, _).mpr(same))
+            },
+            λ sep => ⟨z, read, λ t u h => sep(t, u, Value::object_is_iff(_, _).mp(h))⟩,
+        ⟩
+    }
+
+    theorem encode(sign: Bool, w: ℕ, n: JSNumber, z: ℤ, exact: JSWord::integer(n) = z):
+        JSWord::narrow(sign, w, n) = SafeInteger::from_integer(BigN::cast(sign, w, z))
+    {
+        rw(JSWord::result, exact);
+        Refl()
+    }
+
+    priv theorem signed_bound(
+        i: ℕ,
+        fits: i < 2 ^ 33, sep: Separate(SafeInteger::from_integer(NegSucc(i)), NegSucc(i)),
+    ): Succ(BigN::periods([32, 16, 8])) <= Succ(i) {
+        let z := NegSucc(i);
+        let n := SafeInteger::from_integer(z);
+        have exact := JSWord::from_integral(n, z, IntegerRounding::small_exact(z, small(i, fits)));
+        have first := encode(true, 32, n, z, exact);
+        have second := encode(true, 16, n, z, exact);
+        have last := encode(true, 8, n, z, exact);
+        minimum(
+            i,
+            λ eq => {
+                have same := first.trans(cong_fn(SafeInteger::from_integer, eq));
+                have bad := sep(EInt32, EFloat64, cong_fn(Number, same));
+                by ground(bad)
+            },
+            λ eq => {
+                have same :=
+                    first.trans(cong_fn(SafeInteger::from_integer, eq)).trans(encode(false, 32, n, z, exact).symm);
+                have bad := sep(EInt32, EUint32, cong_fn(Number, same));
+                by ground(bad)
+            },
+            λ eq => {
+                have same := second.trans(cong_fn(SafeInteger::from_integer, eq)).trans(first.symm);
+                have bad := sep(EInt16, EInt32, cong_fn(Number, same));
+                by ground(bad)
+            },
+            λ eq => {
+                have same :=
+                    second.trans(cong_fn(SafeInteger::from_integer, eq)).trans(encode(false, 16, n, z, exact).symm);
+                have bad := sep(EInt16, EUint16, cong_fn(Number, same));
+                by ground(bad)
+            },
+            λ eq => {
+                have same := last.trans(cong_fn(SafeInteger::from_integer, eq)).trans(second.symm);
+                have bad := sep(EInt8, EInt16, cong_fn(Number, same));
+                by ground(bad)
+            },
+            λ eq => {
+                have same :=
+                    last.trans(cong_fn(SafeInteger::from_integer, eq)).trans(encode(false, 8, n, z, exact).symm);
+                have bad := sep(EInt8, EUint8, cong_fn(Number, same));
+                by ground(bad)
+            },
+        )
+    }
+
+    theorem positive(n: JSNumber, i: ℕ, fits: i < 2 ^ 63): ¬Separate(n, OfNat(i)) {
+        λ sep => {
+            have width := Nat::width_le.mpr(fits);
+            have a := BigN::positive_fixed(63, i).mpr(width);
+            have b := BigN::natural_fixed(64, i).mpr(le_trans(width, by omega));
+            have bad := sep(EBigInt64, EBigUint64, cong_fn(BigInt, a.trans(b.symm)));
+            by ground(bad)
+        }
+    }
+
+    priv theorem lower(
+        z: ℤ, a: ℕ, s: JSString,
+        shape: a = BigN::periods([32, 16, 8]), limit: a < 2 ^ 33,
+        text: s.to_bigint() = Some(z),
+        p: NumericText::Policy,
+        sep: Separate(s.to_number(p), z),
+        close: z.nat_abs() <= a,
+    ): Empty {
+        have lt := lt_of_le_lt(close, limit);
+        match z {
+            OfNat(i) => positive(_, i, lt_of_lt_of_le(lt, pow_le_pow_r(2, 33, 63, two_positive, by omega)), sep),
+            NegSucc(i) => {
+                have fits: i < 2 ^ 33 := le_of_lt(lt);
+                rw(-negative(i, s, text, fits, p)) in sep;
+                have low := signed_bound(i, fits, sep);
+                rw(-shape) in low;
+                lt_irrefl(a, le_trans(low, close))
+            },
+        }
+    }
+
+    priv theorem enough(a: ℕ, y, z: ℤ, form: y = NegSucc(a), far: ¬(z.nat_abs() <= a)): y.nat_abs() <= z.nat_abs() {
+        rw(form);
+        lt_of_not_le(a, z.nat_abs(), far)
+    }
+
+    theorem optimal(
+        z: ℤ, s: JSString,
+        text: s.to_bigint() = Some(z),
+        p: NumericText::Policy,
+        good: Distinguishes(s, p),
+    ): target.nat_abs() <= z.nat_abs() {
+        have sep := criterion(s, p, z, text).mp(good);
+        enough(index, target, z, Refl(), lower(z, index, s, Refl(), bound, text, p, sep))
+    }
+}

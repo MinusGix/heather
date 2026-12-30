@@ -1,0 +1,87 @@
+// StringToBigInt never accepts a minus sign before a non-decimal
+// prefix. All negative integers therefore take the same Number route
+// as their formatted decimal digits, even with leading zeros or spaces.
+import self::numeric_aliases;
+import self::short_integer;
+
+namespace NumericText {
+    theorem integer_prefix(text: JSString, z: ℤ, ok: text.to_bigint() = Some(z)):
+        ∃ p: Prefix, pick(text, for_integer) = Some(p) ∧ mv(p) = z
+    {
+        rw(JSString::to_bigint) in ok;
+        match hit: pick(text, for_integer) {
+            None => false_elim(Option::none_ne_some(ok)),
+            Some(p) => ⟨p, hit, Option::some_inj(ok)⟩,
+        }
+    }
+
+    theorem absolute(p: Prefix, z: ℤ, value: mv(p) = z): magnitude(p.radix, p.digits) = z.nat_abs() {
+        rw(-value);
+        nat_abs_of_sign(p.negative, magnitude(p.radix, p.digits)).symm
+    }
+
+    theorem negative_decimal(p: Prefix, i: ℕ, legal: proper(p), value: mv(p) = NegSucc(i)):
+        p.negative = true ∧ p.radix = 10 ∧ magnitude(10, p.digits) = Succ(i)
+    {
+        have neg: p.negative = true := {
+            rw(mv) in value;
+            match p.negative {
+                true => Refl(),
+                false => by ground(value, Int::of_sign),
+            }
+        };
+        have dec: p.radix = 10 := by ground(legal, proper, neg);
+        have abs := absolute(p, NegSucc(i), value);
+        rw(dec) in abs;
+        ⟨neg, dec, abs⟩
+    }
+
+    priv theorem units(
+        ds: List<ℕ>, n: ℕ,
+        good: digits_in(10, ds) = true,
+        size: magnitude(10, ds) = n,
+        policy: Policy,
+    ): round_mv_result(policy, normalize(ds, 0)) = round_mv_result(policy, IntegerText::parts(n)) {
+        let digits := IntegerText::units(n);
+        have read := JSRadix::read(JSRadix::decimal, n);
+        have from: magnitude(10, digits) = n := read.right;
+        have a := normalize_value(ds, 0);
+        have b := normalize_value(digits, 0);
+        rw(size) in a;
+        rw(from) in b;
+        aliases(_, _, canonical(ds, 0, good), canonical(digits, 0, read.left),
+            Rat::field.trans(Rat::field.symm(a), b), policy)
+    }
+
+    theorem negative_input(text: JSString, i: ℕ, ok: text.to_bigint() = Some(NegSucc(i)), policy: Policy):
+        text.to_number(policy) = string_numeric_value(policy, decimal_input(NegSucc(i)))
+    {
+        have ⟨p, parsed, value⟩ := integer_prefix(text, NegSucc(i), ok);
+        have digits := correct_digits(text, for_integer, p, parsed);
+        have both := integer_is_numeric(text, p, parsed);
+        have clean := scale_zero(p, both.right);
+        have shape := negative_decimal(p, i, digits.left, value);
+        have valid := digits.right;
+        rw(shape.right.left) in valid;
+        have choice := units(p.digits, Succ(i), valid, shape.right.right, policy);
+        rw(scanned(text, p, both.left, policy), string_numeric_value, unsigned_value, clean.right,
+            shape.right.left, clean.left, choice, shape.left);
+        Refl()
+    }
+}
+
+namespace IntegerText {
+    theorem negative_twenty(
+        i: ℕ, s: JSString,
+        text: s.to_bigint() = Some(NegSucc(i)),
+        size: NegSucc(i).nat_abs() < 10 ^ 20,
+        p: NumericText::Policy,
+    ): JSNumber::equal(SafeInteger::from_integer(NegSucc(i)), s.to_number(p)) {
+        let z := NegSucc(i);
+        have len := JSRadix::length_iff(JSRadix::decimal, z.nat_abs(), 20, by omega).mpr(size);
+        have round := parsed(z, p);
+        rw(signed_exact(z, short(z.nat_abs(), len), p)) in round;
+        rw(NumericText::negative_input(s, i, text, p));
+        SafeInteger::strict_iff(_, _).mpr(SafeInteger::determinate(z, _, _, SafeInteger::total(z), round))
+    }
+}

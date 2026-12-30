@@ -9,7 +9,7 @@ namespace DecimalWindow {
 
     theorem location: mant * 2 ^ 14 = start { rw(mant, mul_assoc, -pow_add(2, 6, 14), -mul_pow(5, 2, 20)); Refl() }
 
-    priv theorem raise(a, b, k: ℕ, h: a <= b): a ^ k <= b ^ k {
+    theorem raise(a, b, k: ℕ, h: a <= b): a ^ k <= b ^ k {
         match k {
             0 => le_refl(1),
             Succ(j) with (ih) => mul_le_mono(_, _, _, _, ih, h),
@@ -71,13 +71,8 @@ namespace DecimalWindow {
         limits(mant, start, location, floor, ceiling)
     }
 
-    priv theorem usable(F: Format, all: F.cut = 0, m: ℕ, h: m < ftop(F)): m <= max_mag(F) {
-        rw(max_mag, all);
-        le_sub_of_add_le(m, 1, ftop(F), by omega)
-    }
-
     priv fn point(m: ℕ, lo: 2 ^ 52 <= m, hi: m < 2 ^ 53) → Finite(binary64) {
-        JSNumber::normal(binary64, false, m, 1074 + 14, lo, usable(binary64, Refl(), m, hi), by omega)
+        JSNumber::normal(binary64, false, m, 1074 + 14, lo, FloatGrid::usable(binary64, Refl(), m, hi), by omega)
     }
 
     fn left → Finite(binary64) { point(mant, band.left, le_of_lt(band.right)) }

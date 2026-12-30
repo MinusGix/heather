@@ -1,0 +1,61 @@
+// A single negative integer is read at many widths. Write it as -1-i.
+// Its low bits are the complement of i's. A signed and unsigned read
+// can differ only when the signed one is negative.
+import self::bigint_fast;
+import self::word_gap;
+
+namespace BigN {
+    theorem complement(w, i: ℕ): unsigned(w, NegSucc(i)) = OfNat(2 ^ w - 1 - i % 2 ^ w) {
+        unsigned_word(w, NegSucc(i)).trans(cong_fn(OfNat, neg_bits(w, i)))
+    }
+
+    priv theorem below(k, i: ℕ, h: 2 ^ k <= i % 2 ^ Succ(k)):
+        signed(Succ(k), NegSucc(i)) = unsigned(Succ(k), NegSucc(i))
+    {
+        let a := 2 ^ Succ(k) - 1 - i % 2 ^ Succ(k);
+        have low: a < 2 ^ k := {
+            have twice := pow_two_succ_add(k);
+            have pos := pow_two_pos(k);
+            by omega
+        };
+        have fixed := positive_fixed(k, a).mpr(Nat::width_le.mpr(low));
+        have eq: signed(Succ(k), unsigned(Succ(k), NegSucc(i))) = signed(Succ(k), NegSucc(i)) :=
+            collapse(true, false, Succ(k), Succ(k), le_refl(_), NegSucc(i));
+        rw(-eq, complement);
+        fixed
+    }
+
+    theorem high_bit(k, i: ℕ): signed(Succ(k), NegSucc(i)) ≠ unsigned(Succ(k), NegSucc(i)) ↔ i % 2 ^ Succ(k) < 2 ^ k {
+        ⟨λ ne => lt_of_not_le(_, _, λ h => ne(below(k, i, h))), λ low same => {
+            have large := mod_lt(i, 2 ^ Succ(k), pow_two_pos(_));
+            have twice := pow_two_succ_add(k);
+            have size := signed_range(k, _).mp(
+                collapse(true, false, Succ(k), Succ(k), le_refl(_), NegSucc(i)).trans(same)
+            ).right;
+            rw(complement) in size;
+            have small: 2 ^ Succ(k) - 1 - i % 2 ^ Succ(k) < 2 ^ k := size;
+            lt_irrefl(i, by omega)
+        }⟩
+    }
+
+    theorem negative_read(
+        w, i: ℕ,
+        ne: signed(w, NegSucc(i)) ≠ unsigned(w, NegSucc(i)),
+    ): signed(w, NegSucc(i)) = NegSucc(i % 2 ^ w) {
+        match w {
+            Zero => false_elim(ne(zero_width(true, NegSucc(i)).trans(zero_width(false, NegSucc(i)).symm))),
+            Succ(k) => {
+                let d := Succ(k);
+                let j := i % 2 ^ d;
+                have same: unsigned(d, NegSucc(i)) = unsigned(d, NegSucc(j)) := {
+                    rw(complement, complement, mod_mod(i, _, pow_two_pos(d)))
+                };
+                have h := high_bit(k, i).mp(ne);
+                have fixed := negative_fixed(k, j).mpr(Nat::width_le.mpr(h));
+                have fold: ∀ n: ℕ, signed(d, unsigned(d, NegSucc(n))) = signed(d, NegSucc(n)) :=
+                    λ n => collapse(true, false, d, d, le_refl(_), NegSucc(n));
+                fold(i).symm.trans(cong_fn(λ z => signed(d, z), same)).trans(fold(j)).trans(fixed)
+            },
+        }
+    }
+}

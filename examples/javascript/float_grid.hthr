@@ -1,0 +1,110 @@
+// Integral binades and nearest rounding, shared by the ECMAScript
+// Number model and the narrower IEEE formats used in typed arrays.
+import self::safe_examples;
+
+namespace FloatGrid {
+    theorem usable(F: Format, all: F.cut = 0, m: ℕ, h: m < ftop(F)): m <= max_mag(F) {
+        rw(max_mag, all);
+        le_sub_of_add_le(m, 1, ftop(F), by omega)
+    }
+
+    priv theorem grid(
+        F: Format, f, g: Finite(F), sign: f.sign = false,
+        pos: 0 < f.mag,
+        le: fval(F, f) <= fval(F, g),
+    ): g.sign = false ∧ f.bexp <= g.bexp {
+        have inequality := half_grid_le_of_le(F, f, g, le);
+        have eq: Finite::half_grid(F, f) = Eft::mag(F, f) := { rw(Finite::half_grid, sign); Refl() };
+        rw(eq) in inequality;
+        have order := Int::le_trans_raw(_, _, _, inequality, Eft::mag_upper(F, g));
+        have exp := le_of_not_lt(g.bexp, f.bexp, λ small =>
+            Int::not_lt_of_le_raw(_, _, order, Eft::mag_lt(F, g, f, small)));
+        have high: g.sign = false := if neg: g.sign {
+            have value: 0 < finite_units(F, f) := mul_pos(_, _, pos, pow_two_pos(f.bexp));
+            have greater: 0 < finite_units(F, f) * 2 := by omega;
+            have below: Finite::half_grid(F, g) <= OfNat(0) := {
+                rw(Finite::half_grid, neg);
+                neg_of_nat_le_zero(finite_units(F, g) * 2)
+            };
+            have wrong: finite_units(F, f) * 2 <= 0 := Int::le_trans_raw(_, _, _, inequality, below);
+            false_elim(lt_irrefl(0, lt_of_lt_of_le(greater, wrong)))
+        } else {
+            neg
+        };
+        ⟨high, exp⟩
+    }
+
+    theorem shifted(
+        F: Format, low: ℕ,
+        min: qmin(F) = -OfNat(low),
+        f: Finite(F), k: ℕ,
+        sign: f.sign = false,
+        exp: f.bexp = low + k,
+    ): fval(F, f) ≈ Rat::of_nat(f.mag * 2 ^ k) {
+        have place: fq(F, f) = OfNat(k) := {
+            rw(fq, exp, min, Int::of_nat_add, -Int::add_assoc, Int::neg_add_self, Int::zero_add);
+            Refl()
+        };
+        rw(fval, fdyadic, place, fsigned, sign);
+        Refl()
+    }
+
+    theorem multiple(
+        F: Format, low: ℕ,
+        min: qmin(F) = -OfNat(low),
+        f, g: Finite(F), step: ℕ,
+        sign: f.sign = false, pos: 0 < f.mag,
+        exp: f.bexp = low + step,
+        le: fval(F, f) <= fval(F, g),
+    ): ∃ m: ℕ, fval(F, g) ≈ Rat::of_nat(m * 2 ^ step) {
+        have ⟨ok, bound⟩ := grid(F, f, g, sign, pos, le);
+        let i := g.bexp - f.bexp;
+        have eq: g.bexp = low + (i + step) := by omega;
+        have result := shifted(F, low, min, g, i + step, ok, eq);
+        rw(pow_add(2, i, step), -mul_assoc(g.mag, 2 ^ i, 2 ^ step)) in result;
+        ⟨g.mag * 2 ^ i, result⟩
+    }
+
+    priv theorem separated(a, b, step: ℕ, ha: a * step < b * step): a * step + step <= b * step {
+        have order: a < b := if lt: a < b {
+            lt
+        } else {
+            have back := mul_le_mono_r(step, b, a, le_of_not_lt(a, b, lt));
+            false_elim(lt_irrefl(a * step, lt_of_lt_of_le(ha, back)))
+        };
+        have more := mul_le_mono_r(step, Succ(a), b, order);
+        have eq: a * step + step = Succ(a) * step := add_comm(a * step, step).trans(mul_succ_left(a, step).symm);
+        rw(eq);
+        more
+    }
+
+    theorem grid_step(
+        F: Format, f, g: Finite(F), a, b, d: ℕ,
+        lt: fval(F, f) < fval(F, g),
+        x: fval(F, f) ≈ Rat::of_nat(a * d),
+        y: fval(F, g) ≈ Rat::of_nat(b * d),
+    ): fval(F, f) + Rat::of_nat(d) <= fval(F, g) {
+        have order: Rat::of_nat(a * d) < Rat::of_nat(b * d) := by linarith(x, y, lt);
+        have less: a * d < b * d := Rat::lt_of_of_int_lt(OfNat(a * d), OfNat(b * d), order);
+        have room := DecimalKey::nat_le(a * d + d, b * d, separated(a, b, d, less));
+        have add: Rat::of_nat(a * d + d) ≈ Rat::of_nat(a * d) + Rat::of_nat(d) :=
+            Rat::of_int_add(OfNat(a * d), OfNat(d));
+        by linarith(x, y, room, add)
+    }
+
+    theorem unique_high(
+        F: Format, a, b, g: Finite(F), q: Rat,
+        step: (v: Finite(F)) → fval(F, a) < fval(F, v) → fval(F, b) <= fval(F, v),
+        r: q <= fval(F, b),
+        mid: fval(F, a) + fval(F, b) < q + q,
+        near: Round::Nearest(F, q, g),
+    ): Finite::Same(F, g, b) {
+        have best: (fval(F, g) - q).abs() <= fdist(F, b, q) := near(b);
+        have dist := dist_above(F, q, b, r);
+        have below: fval(F, g) <= fval(F, b) :=
+            by linarith(best, dist, Rat::le_abs(fval(F, g) - q));
+        have above: fval(F, a) < fval(F, g) :=
+            by linarith(best, dist, mid, Rat::neg_le_abs(fval(F, g) - q));
+        Rat::field.le_antisymm(below, step(g, above))
+    }
+}

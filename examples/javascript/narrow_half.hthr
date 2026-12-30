@@ -1,0 +1,64 @@
+// The binary16 cutoff is 2^16 − 2^4 = 65520. The halfway
+// case goes to infinity because the greatest finite mantissa is odd.
+import self::float_cast;
+import self::overflow_limit;
+
+namespace FloatCast {
+    theorem half_edge: ovf(binary16) ≈ Rat::of_nat(2 ^ 16 - 2 ^ 4) {
+        IntegerRounding::threshold(binary16, 4, 16, Refl(), Refl(), Refl())
+    }
+
+    theorem half_under(
+        q: Rat, r: Float(binary16),
+        h: RoundsTo(binary16, NearestEven, q, r),
+    ): r = Inf(true, ()) ↔ q <= -ovf(binary16) {
+        ⟨λ eq => { rw(eq) in h; h.left }, λ low => {
+            have inf: RoundsTo(binary16, NearestEven, q, Inf(true, ())) :=
+                ⟨low, λ tie => false_elim(IntegerRounding::odd(binary16, 9, Refl(), Refl(), tie.right))⟩;
+            have same := rounds_unique(binary16, NearestEven, q, r, Inf(true, ()), h, inf);
+            match r {
+                Inf(sign, ok) => {
+                    have neg: sign = true := same;
+                    rw(neg);
+                    Refl()
+                },
+                _ => false_elim(same),
+            }
+        }⟩
+    }
+
+    priv theorem shift_edge(x, y, q: Rat, eq: x ≈ y): q <= -x ↔ q <= -y {
+        ⟨λ h => by linarith(h, eq), λ h => by linarith(h, eq)⟩
+    }
+
+    theorem half_iff(f: Finite(binary64)):
+        Finite::convert(binary64, f, binary16, NearestEven) = Inf(true, ())
+            ↔ fval(binary64, f) <= -Rat::of_nat(2 ^ 16 - 2 ^ 4)
+    {
+        have test := half_under(_, _, correct(binary64, f, binary16, NearestEven));
+        have convert := shift_edge(_, _, fval(binary64, f), half_edge);
+        ⟨λ eq => convert.mp(test.mp(eq)), λ small => test.mpr(convert.mpr(small))⟩
+    }
+
+    priv theorem under(
+        q: Rat, a, b, i: ℕ,
+        exact: q ≈ Rat::of_int(NegSucc(i)),
+        large: a <= i,
+    ): q <= -Rat::of_nat(a - b) {
+        have hi: a - b <= Succ(i) := by omega;
+        have sign: Rat::of_int(NegSucc(i)) ≈ -Rat::of_nat(Succ(i)) := Rat::of_int_neg(OfNat(Succ(i)));
+        by linarith(exact, sign, DecimalKey::nat_le(_, _, hi))
+    }
+
+    theorem negative_half(
+        n: JSNumber, i: ℕ,
+        value: Number(n).integral_number() = Some(NegSucc(i)),
+        large: 2 ^ 16 <= i,
+    ): n.half() = Inf(true, ()) {
+        have ⟨f, eq, exact⟩ := integral(n, NegSucc(i), value);
+        have low := half_iff(f).mpr(under(_, _, _, i, exact, large));
+        have cast: Float::convert(binary64, FFin(f), binary16, NearestEven, ()) = Inf(true, ()) := low;
+        rw(eq, JSNumber::half, cast);
+        Refl()
+    }
+}

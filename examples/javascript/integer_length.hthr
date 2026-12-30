@@ -1,0 +1,138 @@
+// Each consumed code unit can supply at most one digit or a sign.
+// This accounts for padding, prefixes and whitespace directly in the
+// scanner, without assuming a shortest spelling.
+import self::integer_aliases;
+import self::decimal_window;
+
+namespace NumericText {
+    fn cost(p: Prefix) → ℕ {
+        p.digits.len() + if p.negative { 1 } else { 0 }
+    }
+
+    priv theorem weighs(p: Prefix, a: Action): cost(update(p, a)) <= Succ(cost(p)) {
+        match a {
+            Minus => {
+                let k := if p.negative { 1 } else { 0 };
+                have lower: p.digits.len() <= p.digits.len() + k := le_add_l(_, _);
+                have h: p.digits.len() + 1 <= Succ(p.digits.len() + k) := by omega;
+                h
+            },
+            Radix(_) => le_succ_r(_, _, le_add_r(_, _)),
+            WholeDigit(_) => le_refl(_),
+            FractionDigit(_) => le_refl(_),
+            _ => self_succ(_),
+        }
+    }
+
+    priv fn within(r: Option<Phase × Prefix>, n: ℕ) → Sort {
+        match r {
+            None => Unit,
+            Some((_, p)) => cost(p) <= n,
+        }
+    }
+
+    priv theorem count(xs: List<CodeUnit>): (q: Phase, p: Prefix) → within(scan(xs, q, p), xs.len() + cost(p)) {
+        match xs {
+            [] => λ q p => le_refl(cost(p)),
+            [c, ..rest] with (ih) => λ q p => {
+                rw(scan);
+                match step(q, c.value) {
+                    None => Triv,
+                    Some(arc) => {
+                        have next := ih(arc.next, update(p, arc.action));
+                        have fits := weighs(p, arc.action);
+                        match scan(rest, arc.next, update(p, arc.action)) {
+                            None => Triv,
+                            Some((_, r)) => {
+                                have low: cost(r) <= rest.len() + cost(update(p, arc.action)) := next;
+                                have hi: cost(r) <= Succ(rest.len()) + cost(p) := by omega;
+                                hi
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    theorem length_bound(
+        s: JSString, p: Prefix, goal: Phase → Bool,
+        hit: pick(s, goal) = Some(p),
+    ): cost(p) <= s.value.len() {
+        have measure: within(parse(s), s.value.len()) := {
+            have h := count(s.value, Q0, start);
+            have eq: s.value.len() + cost(start) = s.value.len() := {
+                have z: cost(start) = 0 := Refl();
+                rw(z);
+                by omega
+            };
+            rw(eq) in h;
+            h
+        };
+        rw(pick) in hit;
+        match parse(s) {
+            None => by ground(hit),
+            Some((q, r)) => match goal(q) {
+                false => by ground(hit),
+                true => {
+                    have same: p = r := by ground(hit);
+                    rw(same);
+                    measure
+                },
+            },
+        }
+    }
+
+    priv theorem sixteen(p: Prefix, legal: proper(p)): p.radix <= 16 {
+        by ground(legal, proper)
+    }
+
+    priv theorem bit_bound(
+        radix, width, places, bits: ℕ,
+        base: radix = 2 ^ width,
+        size: bits = width * places,
+    ): radix ^ places <= 2 ^ bits {
+        rw(base, size, pow_mul);
+        le_refl(_)
+    }
+
+    theorem short_integer(
+        s: JSString, z: ℤ,
+        parsed: s.to_bigint() = Some(z),
+        short: s.value.len() <= 10,
+    ): z.nat_abs() < 2 ^ 40 {
+        have ⟨p, hit, eq⟩ := integer_prefix(s, z, parsed);
+        have facts := correct_digits(s, for_integer, p, hit);
+        have low := magnitude_bound(p.radix, p.digits, facts.right);
+        rw(absolute(p, z, eq)) in low;
+        have len: p.digits.len() <= cost(p) := le_add_l(_, _);
+        have width := le_trans(len, le_trans(length_bound(s, p, for_integer, hit), short));
+        have base := DecimalWindow::raise(p.radix, 16, p.digits.len(), sixteen(p, facts.left));
+        have hi: 16 ^ p.digits.len() <= 2 ^ 40 :=
+            le_trans(pow_le_pow_r(16, p.digits.len(), 10, by omega, width), bit_bound(16, 4, 10, 40, Refl(), Refl()));
+        lt_of_lt_of_le(low, le_trans(base, hi))
+    }
+
+    priv theorem decimal_bound: 10 ^ 9 <= 2 ^ 30 {
+        have bound := DecimalWindow::raise(10 ^ 3, 2 ^ 10, 3, by decide);
+        rw(-pow_mul, -pow_mul) in bound;
+        bound
+    }
+
+    theorem short_negative(
+        s: JSString, i: ℕ,
+        parsed: s.to_bigint() = Some(NegSucc(i)),
+        short: s.value.len() <= 10,
+    ): Succ(i) < 2 ^ 30 {
+        have ⟨p, hit, eq⟩ := integer_prefix(s, NegSucc(i), parsed);
+        have facts := correct_digits(s, for_integer, p, hit);
+        have shape := negative_decimal(p, i, facts.left, eq);
+        have m := length_bound(s, p, for_integer, hit);
+        rw(cost, shape.left) in m;
+        have used: p.digits.len() + 1 <= s.value.len() := m;
+        have len: p.digits.len() <= 9 := by omega;
+        have low := magnitude_bound(p.radix, p.digits, facts.right);
+        rw(shape.right.left, shape.right.right) in low;
+        lt_of_lt_of_le(low, le_trans(pow_le_pow_r(10, _, 9, by omega, len), decimal_bound))
+    }
+}

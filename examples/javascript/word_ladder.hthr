@@ -1,0 +1,127 @@
+// At each narrower width the signed reading has to differ from
+// both the previous signed reading and the current unsigned one.
+// These local tests alone force one full period at every width.
+import self::word_spacing;
+import std::num::pow2;
+
+namespace BigN {
+    fn DistinctSteps(z: ℤ, widths: List<ℕ>) → ℤ → Sort {
+        match widths {
+            [] => λ _ => ∥true∥,
+            [w, ..rest] with (tail) => λ previous =>
+                (∀ k ∈ rest, k <= w)
+                    ∧ signed(w, z) ≠ previous
+                    ∧ signed(w, z) ≠ unsigned(w, z)
+                    ∧ tail(signed(w, z)),
+        }
+    }
+
+    fn periods(widths: List<ℕ>) → ℕ {
+        match widths {
+            [] => 0,
+            [w, .._] with (rest) => 2 ^ w + rest,
+        }
+    }
+
+    fn Spaced(widths: List<ℕ>) → Sort {
+        match widths {
+            [] => ∥true∥,
+            [w, ..rest] with (tail) => 0 < w ∧ (∀ k ∈ rest, Succ(k) < w) ∧ tail,
+        }
+    }
+
+    theorem fits_periods(widths: List<ℕ>): (p: ℕ) → Spaced(widths) → (∀ w ∈ widths, w < p) → periods(widths) < 2 ^ p {
+        match widths {
+            [] => λ p _ _ => pow_two_pos(p),
+            [w, ..rest] with (ih) => λ p spaced bounds => {
+                have lower :=
+                    ih(w, spaced.right.right, λ k member => { have le := spaced.right.left(k, member); by omega });
+                have step := bounds(w, mem_head(w, rest));
+                have hi := Nat::pow_two_mono(Succ(w), p, step);
+                have twice := pow_two_succ_add(w);
+                rw(periods);
+                by omega
+            },
+        }
+    }
+
+    theorem period_le(widths: List<ℕ>): (k: ℕ) → k ∈ widths → 2 ^ k <= periods(widths) {
+        match widths {
+            [] => λ _ h => false_elim(h),
+            [w, .._] with (ih) => λ k member => {
+                rw(periods);
+                match member {
+                    Inl(eq) => { rw(eq); by omega },
+                    Inr(h) => { have lo := ih(k, h); by omega },
+                }
+            },
+        }
+    }
+
+    priv theorem needs_space(
+        w, i: ℕ, rest: List<ℕ>,
+        distinct: signed(w, NegSucc(i)) ≠ unsigned(w, NegSucc(i)),
+        bound: periods(rest) <= i % 2 ^ w,
+    ): 0 < w ∧ (∀ k ∈ rest, Succ(k) < w) {
+        match w {
+            Zero => false_elim(distinct(zero_width(true, NegSucc(i)).trans(zero_width(false, NegSucc(i)).symm))),
+            Succ(p) => ⟨by omega, λ k member => {
+                have low := period_le(rest, k, member);
+                have high := high_bit(p, i).mp(distinct);
+                have gap: k < p := lt_of_not_le(k, p, λ bad => {
+                    have ne := Nat::pow_two_mono(p, k, bad);
+                    lt_irrefl(2 ^ p, by omega)
+                });
+                by omega
+            }⟩,
+        }
+    }
+
+    priv theorem step(
+        i, r, w: ℕ,
+        same: r % 2 ^ w = i % 2 ^ w,
+        changes: signed(w, NegSucc(i)) ≠ NegSucc(r),
+        negative: signed(w, NegSucc(i)) ≠ unsigned(w, NegSucc(i)),
+    ): i % 2 ^ w + 2 ^ w <= r {
+        have ne: i % 2 ^ w ≠ r := λ eq => changes(negative_read(w, i, negative).trans(cong_fn(NegSucc, eq)));
+        have le := mod_le(r, 2 ^ w);
+        have lt: i % 2 ^ w < r := by omega;
+        JSWord::modular_gap(_, _, _, lt, mod_mod(i, _, pow_two_pos(w)).trans(same.symm))
+    }
+
+    priv theorem descend(i: ℕ, widths: List<ℕ>):
+        (r: ℕ)
+            → DistinctSteps(NegSucc(i), widths)(NegSucc(r))
+            → (∀ w ∈ widths, r % 2 ^ w = i % 2 ^ w)
+            → periods(widths) <= r ∧ Spaced(widths)
+    {
+        match widths {
+            [] => λ r _ _ => ⟨by omega, by decide⟩,
+            [w, ..rest] with (ih) => λ r checks same => {
+                have order := checks.left;
+                have first := checks.right.left;
+                have second := checks.right.right.left;
+                have more := checks.right.right.right;
+                have large := step(i, r, w, same(w, mem_head(w, rest)), first, second);
+                rw(negative_read(w, i, second)) in more;
+                have smaller := ih(i % 2 ^ w, more, λ k member =>
+                    mod_mod_of_dvd(i, _, _, pow_two_pos(k), pow_dvd_pow_of_le(2, k, w, two_positive, order(k, member))));
+                have enough := smaller.left;
+                have space := needs_space(w, i, rest, second, enough);
+                ⟨{ rw(periods); by omega }, space.left, space.right, smaller.right⟩
+            },
+        }
+    }
+
+    theorem spaced(i: ℕ, widths: List<ℕ>, h: DistinctSteps(NegSucc(i), widths)(NegSucc(i))): Spaced(widths) {
+        descend(i, widths, i, h, λ _ _ => Refl()).right
+    }
+
+    theorem least_magnitude(
+        i: ℕ, widths: List<ℕ>,
+        h: DistinctSteps(NegSucc(i), widths)(NegSucc(i)),
+    ): Succ(periods(widths)) <= Succ(i) {
+        have total := descend(i, widths, i, h, λ _ _ => Refl()).left;
+        by omega
+    }
+}

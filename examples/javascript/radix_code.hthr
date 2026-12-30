@@ -14,6 +14,19 @@ namespace JSRadix {
         BitVec::to_nat_of_nat(16, code(d), lt_of_le_lt(code_bound(d, ok).right, top))
     }
 
+    // Match a concrete UTF-16 string without normalizing each glyph
+    // through a separate conversion to a 16-bit vector and back.
+    theorem from_codes(
+        ds: List<ℕ>, us: List<CodeUnit>,
+        agree: ds.map(code) = us.map(λ u => u.value),
+    ): ds.map(glyph) = us {
+        let unit := λ (n: ℕ) => CodeUnit::of_bits(BitVec::of_nat(n));
+        have e := cong_fn(λ (xs: List<ℕ>) => xs.map(unit), agree);
+        rw(map_map, map_map(us, λ u => u.value, unit)) in e;
+        e.trans(map_ext(us, λ u => CodeUnit::of_bits(u.bits()), λ u => u,
+            CodeUnit::unit_back)).trans(map_id(us))
+    }
+
     theorem decimal_code(d: ℕ, ok: d < 10): glyph(d).value = 48 + d {
         rw(glyph_value(d, by omega), code);
         if h: d < 10 { Refl() } else { false_elim(h(ok)) }

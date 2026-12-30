@@ -78,22 +78,6 @@ namespace IntegerRounding {
         lower(a, b, q, step, p, l, mid, Inr(even))
     }
 
-    priv theorem unique_high(
-        a, b, g: Finite(binary64), q: Rat,
-        step: Next(a, b),
-        r: q <= fval(binary64, b),
-        mid: fval(binary64, a) + fval(binary64, b) < q + q,
-        near: Round::Nearest(binary64, q, g),
-    ): Finite::Same(binary64, g, b) {
-        have best: (fval(binary64, g) - q).abs() <= fdist(binary64, b, q) := near(b);
-        have dist := dist_above(binary64, q, b, r);
-        have below: fval(binary64, g) <= fval(binary64, b) :=
-            by linarith(best, dist, Rat::le_abs(fval(binary64, g) - q));
-        have above: fval(binary64, a) < fval(binary64, g) :=
-            by linarith(best, dist, mid, Rat::neg_le_abs(fval(binary64, g) - q));
-        Rat::field.le_antisymm(below, step(g, above))
-    }
-
     theorem higher(
         a, b: Finite(binary64), q: Rat,
         step: Next(a, b),
@@ -112,7 +96,7 @@ namespace IntegerRounding {
             };
         ⟨
             ⟨best, λ g h => match tie {
-                Inl(lt) => Inl(unique_high(a, b, g, q, step, r, lt, h)),
+                Inl(lt) => Inl(FloatGrid::unique_high(binary64, a, b, g, q, step, r, lt, h)),
                 Inr(even) => Inr(even),
             }⟩,
             within(q, b, by linarith(p, mid, r), r),

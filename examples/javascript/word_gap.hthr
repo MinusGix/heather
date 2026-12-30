@@ -1,0 +1,16 @@
+// Common to spacing in a word and spacing between selected floats.
+import std::num::nat;
+
+namespace JSWord {
+    theorem modular_gap(a, b, p: ℕ, less: a < b, same: a % p = b % p): a + p <= b {
+        have x := div_mul_add_mod(a, p);
+        have y := div_mul_add_mod(b, p);
+        have lt := lt_of_not_le(a / p, b / p, λ back => {
+            have le := mul_le_mono_r(p, b / p, a / p, back);
+            lt_irrefl(a, by omega)
+        });
+        have bound := mul_le_mono_r(p, Succ(a / p), b / p, lt);
+        rw(mul_succ_left) in bound;
+        by omega
+    }
+}

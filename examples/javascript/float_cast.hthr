@@ -1,0 +1,76 @@
+// Relate the executable format conversion to real nearest-even
+// rounding. Exact -0 needs the source sign even though it has value 0.
+import self::element_convert;
+import self::bigint_roundtrip;
+import self::float_grid;
+
+namespace FloatCast {
+    priv theorem exact(v, e: ℤ, s: Bool):
+        SignedBrackets(Dyadic::mk(v, e).to_rat(), Dyadic::mk(v, e).sign_or(s), v.nat_abs(), e, false)
+    {
+        match v {
+            OfNat(0) => match s {
+                false => dy_exact_brackets(0, e),
+                true => Rat::field.symm(Dyadic::to_rat_neg(Dyadic::mk(0, e))),
+            },
+            OfNat(Succ(k)) => dy_exact_brackets(OfNat(Succ(k)), e),
+            NegSucc(k) => dy_exact_brackets(NegSucc(k), e),
+        }
+    }
+
+    theorem correct(F: Format, f: Finite(F), G: Format, m: Mode):
+        RoundsTo(G, m, fval(F, f), Finite::convert(F, f, G, m))
+    {
+        let d := fdyadic(F, f);
+        Round::at_correct(G, m, fval(F, f), d.sign_or(f.sign), d.mant.nat_abs(), d.exp, false,
+            exact(d.mant, d.exp, f.sign), dy_exact_fine(G, d.mant.nat_abs(), d.exp))
+    }
+
+    theorem integral(n: JSNumber, z: ℤ, value: Number(n).integral_number() = Some(z)):
+        ∃ f: Finite(binary64), n = FFin(f) ∧ fval(binary64, f) ≈ Rat::of_int(z)
+    {
+        match n {
+            FFin(f) => ⟨f, Refl(), JSNumber::integral_iff(f, z).mp(value)⟩,
+            _ => false_elim(Option::none_ne_some(value)),
+        }
+    }
+
+    theorem widen(
+        F: Format, f: Finite(F), z: ℤ,
+        exact: fval(F, f) ≈ Rat::of_int(z),
+        small: z.nat_abs() <= 2 ^ 53,
+    ): Number(Finite::convert(F, f, binary64, NearestEven)).integral_number() = Some(z) {
+        let r := Finite::convert(F, f, binary64, NearestEven);
+        have cast: SafeInteger::NumberFor(z, r) := ⟨fval(F, f), exact, correct(F, f, binary64, NearestEven)⟩;
+        have same := SafeInteger::determinate(z, r, _, cast, SafeInteger::total(z));
+        have ⟨g, eq, value⟩ := integral(_, z, IntegerRounding::small_exact(z, small));
+        rw(eq) in same;
+        match r {
+            FFin(h) => JSNumber::integral_iff(h, z).mpr(Rat::field.trans(same, value)),
+            _ => false_elim(same),
+        }
+    }
+
+    // For a negative input, work with its positive magnitude. A
+    // strict comparison with the midpoint avoids any parity premise.
+    theorem above_midpoint(
+        F: Format, a, b: Finite(F), q: Rat, r: Float(F),
+        step: (g: Finite(F)) → fval(F, a) < fval(F, g) → fval(F, b) <= fval(F, g),
+        pos: 0 <= q,
+        bound: q <= fval(F, b),
+        mid: fval(F, a) + fval(F, b) < q + q,
+        rounded: RoundsTo(F, NearestEven, -q, r),
+    ): ∃ g: Finite(F), r = FFin(g) ∧ fval(F, g) ≈ -fval(F, b) {
+        match r {
+            FFin(g) => {
+                have near := round_neg_nearest(F, q, g, rounded.left.left);
+                have same := FloatGrid::unique_high(F, a, b, _, q, step, bound, mid, near);
+                have eq: fval(F, Finite::neg(F, g)) ≈ fval(F, b) := same;
+                ⟨g, Refl(), by linarith(eq, fval_neg(F, g))⟩
+            },
+            Inf(false, _) => false_elim(Rat::field.lt_irrefl(q, by linarith(ovf_pos(F), pos, rounded.left))),
+            Inf(true, _) => false_elim(Rat::field.lt_irrefl(q, by linarith(lt_ovf(F, b), bound, rounded.left))),
+            NaN(_) => false_elim(rounded),
+        }
+    }
+}

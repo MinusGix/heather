@@ -23,6 +23,38 @@ namespace JSRadix {
         ⟨le_of_leb(p.left), p.right⟩
     }
 
+    // The most significant digit is last. A nonzero leading digit
+    // suffices to show that this concrete spelling is already shortest.
+    theorem of_digits(r: JSRadix, ds: List<ℕ>, msd: ℕ, pos: 0 < msd):
+        NumericText::digits_in(r.value, ds) = true
+            → ds.last() = Some(msd)
+            → 0 < NumericText::magnitude(r.value, ds) ∧ digits(r, NumericText::magnitude(r.value, ds)) = ds
+    {
+        match ds {
+            [] => λ _ h => by ground(h),
+            [d, ..rest] with (ih) => λ ok last => {
+                have span := split(r.value, d, rest, ok);
+                match rest {
+                    [] => {
+                        have eq: d = msd := Option::some_inj(last);
+                        ⟨{ rw(eq); pos }, one(r, d, span.left)⟩
+                    },
+                    [c, ..more] => {
+                        have rec := ih(span.right, last);
+                        let n := NumericText::magnitude(r.value, [c, ..more]);
+                        have start := mul_le_mono_r(r.value, 1, n, rec.left);
+                        rw(mul_left_one) in start;
+                        have large: r.value <= n * r.value + d := by omega;
+                        have dm := div_mod_unique(r.value, n, d, Refl(), span.left);
+                        have same := JSRadix::more(r, n * r.value + d, large);
+                        rw(dm.right, dm.left, rec.right) in same;
+                        ⟨lt_of_lt_of_le(JSRadix::pos(r), large), same⟩
+                    },
+                }
+            },
+        }
+    }
+
     theorem agree(b: ℕ, xs: List<ℕ>): ∀ ys: List<ℕ>,
         xs.len() = ys.len()
             → NumericText::digits_in(b, xs) = true

@@ -1,0 +1,97 @@
+// Certify injectivity by eleven adjacent comparisons. The first
+// component distinguishes BigInts, nonintegral Numbers (including
+// infinity), and integral Numbers. This is an order on observations,
+// independent of JavaScript's relational operators.
+import self::integral_number;
+import self::element_data;
+import std::data::list::list;
+import std::core::relation::descent;
+
+namespace ArrayTrial {
+    fn rank(v: Value) → ℕ × ℤ {
+        match v {
+            BigInt(z) => (0, z),
+            _ => match v.integral_number() {
+                None => (1, 0),
+                Some(i) => (2, i),
+            },
+        }
+    }
+
+    fn Below(x, y: ℕ × ℤ) → Sort {
+        Lex(λ (a, b: ℕ) => a < b, λ (a, b: ℤ) => a < b, x, y)
+    }
+
+    priv theorem trans(x, y, z: ℕ × ℤ, a: Below(x, y), b: Below(y, z)): Below(x, z) {
+        match (a, b) {
+            (Inl(_), Inl(_)) => Inl(by omega),
+            (Inl(lt), Inr(h)) => Inl({ rw(-h.left); lt }),
+            (Inr(h), Inl(lt)) => Inl({ rw(h.left); lt }),
+            (Inr(h), Inr(k)) => Inr(⟨h.left.trans(k.left), Int::lt_trans_raw(_, _, _, h.right, k.right)⟩),
+        }
+    }
+
+    priv theorem strict(x: ℕ × ℤ, h: Below(x, x)): Empty {
+        match h {
+            Inl(lt) => lt_irrefl(_, lt),
+            Inr(p) => Int::lt_irrefl_raw(_, p.right),
+        }
+    }
+
+    fn Rising<A>(f: A → ℕ × ℤ, xs: List<A>) → A → Sort {
+        match xs {
+            [] => λ _ => ∥true∥,
+            [y, .._] with (rest) => λ x => Below(f(x), f(y)) ∧ rest(y),
+        }
+    }
+
+    priv theorem all_after<A>(f: A → ℕ × ℤ, xs: List<A>, b: A): (x: A) → Rising(f, xs)(x) → b ∈ xs → Below(f(x), f(b)) {
+        match xs {
+            [] => λ _ _ h => false_elim(h),
+            [y, .._] with (ih) => λ x h mem => match mem {
+                Inl(eq) => { rw(eq); h.left },
+                Inr(tail) => trans(f(x), f(y), f(b), h.left, ih(y, h.right, tail)),
+            },
+        }
+    }
+
+    priv theorem sorted<A>(f: A → ℕ × ℤ, xs: List<A>):
+        (x: A) → Rising(f, xs)(x) → Pairwise([x, ..xs], λ a b => Below(f(a), f(b)))
+    {
+        match xs {
+            [] => λ _ _ => (λ _ h => false_elim(h), Triv),
+            [y, ..rest] with (ih) => λ x h =>
+                (λ b mem => all_after(f, [y, ..rest], b, x, h, mem), ih(y, h.right)),
+        }
+    }
+
+    theorem distinguish<A: DecEq>(
+        f: A → ℕ × ℤ, x: A, xs: List<A>,
+        cover: ∀ y: A, y ∈ [x, ..xs],
+        ordered: Rising(f, xs)(x),
+        a, b: A,
+        same: f(a) = f(b),
+    ): a = b {
+        if eq: a = b {
+            eq
+        } else {
+            have p := sorted(f, xs, x, ordered);
+            have h := pairwise_mem_ne([x, ..xs], λ u v => Below(f(u), f(v)), a, b, eq, p, cover(a), cover(b));
+            match h {
+                Inl(lo) => { rw(same) in lo; false_elim(strict(_, lo)) },
+                Inr(hi) => { rw(same) in hi; false_elim(strict(_, hi)) },
+            }
+        }
+    }
+
+    fn rest → List<ArrayElement> {
+        [EBigUint64, EFloat16, EFloat32, EFloat64,
+            EInt32, EInt16, EInt8, EUint8Clamped, EUint8, EUint16, EUint32]
+    }
+
+    theorem cover(t: ArrayElement): t ∈ [EBigInt64, ..rest] {
+        match t {
+            _ => by decide,
+        }
+    }
+}

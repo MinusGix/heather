@@ -1,46 +1,14 @@
 // At and above 2^53 finite Numbers lie on the even integer grid.
 // At and above 2^54 they lie on the grid of multiples of four.
-import self::safe_examples;
+import self::float_grid;
 
 namespace SafeInteger {
-    priv theorem grid(
-        F: Format, f, g: Finite(F), sign: f.sign = false,
-        pos: 0 < f.mag,
-        le: fval(F, f) <= fval(F, g),
-    ): g.sign = false ∧ f.bexp <= g.bexp {
-        have inequality := half_grid_le_of_le(F, f, g, le);
-        have eq: Finite::half_grid(F, f) = Eft::mag(F, f) := { rw(Finite::half_grid, sign); Refl() };
-        rw(eq) in inequality;
-        have order := Int::le_trans_raw(_, _, _, inequality, Eft::mag_upper(F, g));
-        have exp := le_of_not_lt(g.bexp, f.bexp, λ small =>
-            Int::not_lt_of_le_raw(_, _, order, Eft::mag_lt(F, g, f, small)));
-        have high: g.sign = false := if neg: g.sign {
-            have value: 0 < finite_units(F, f) := mul_pos(_, _, pos, pow_two_pos(f.bexp));
-            have greater: 0 < finite_units(F, f) * 2 := by omega;
-            have below: Finite::half_grid(F, g) <= OfNat(0) := {
-                rw(Finite::half_grid, neg);
-                neg_of_nat_le_zero(finite_units(F, g) * 2)
-            };
-            have wrong: finite_units(F, f) * 2 <= 0 := Int::le_trans_raw(_, _, _, inequality, below);
-            false_elim(lt_irrefl(0, lt_of_lt_of_le(greater, wrong)))
-        } else {
-            neg
-        };
-        ⟨high, exp⟩
-    }
-
     theorem shifted(
         f: Finite(binary64), k: ℕ,
         sign: f.sign = false,
         exp: f.bexp = 1074 + k,
     ): fval(binary64, f) ≈ Rat::of_nat(f.mag * 2 ^ k) {
-        have place: fq(binary64, f) = OfNat(k) := {
-            have min: qmin(binary64) = -OfNat(1074) := Refl();
-            rw(fq, exp, min, Int::of_nat_add, -Int::add_assoc, Int::neg_add_self, Int::zero_add);
-            Refl()
-        };
-        rw(fval, fdyadic, place, fsigned, sign);
-        Refl()
+        FloatGrid::shifted(binary64, 1074, Refl(), f, k, sign, exp)
     }
 
     theorem multiple(
@@ -49,12 +17,7 @@ namespace SafeInteger {
         exp: f.bexp = 1074 + step,
         le: fval(binary64, f) <= fval(binary64, g),
     ): ∃ m: ℕ, fval(binary64, g) ≈ Rat::of_nat(m * 2 ^ step) {
-        have ⟨ok, bound⟩ := grid(binary64, f, g, sign, pos, le);
-        let i := g.bexp - f.bexp;
-        have eq: g.bexp = 1074 + (i + step) := by omega;
-        have result := shifted(g, i + step, ok, eq);
-        rw(pow_add(2, i, step), -mul_assoc(g.mag, 2 ^ i, 2 ^ step)) in result;
-        ⟨g.mag * 2 ^ i, result⟩
+        FloatGrid::multiple(binary64, 1074, Refl(), f, g, step, sign, pos, exp, le)
     }
 
     // The first two binades after the last safe integer.
@@ -93,33 +56,6 @@ namespace SafeInteger {
         power_grid(2, f, above)
     }
 
-    priv theorem separated(a, b, step: ℕ, ha: a * step < b * step): a * step + step <= b * step {
-        have order: a < b := if lt: a < b {
-            lt
-        } else {
-            have back := mul_le_mono_r(step, b, a, le_of_not_lt(a, b, lt));
-            false_elim(lt_irrefl(a * step, lt_of_lt_of_le(ha, back)))
-        };
-        have more := mul_le_mono_r(step, Succ(a), b, order);
-        have eq: a * step + step = Succ(a) * step := add_comm(a * step, step).trans(mul_succ_left(a, step).symm);
-        rw(eq);
-        more
-    }
-
-    priv theorem grid_step(
-        f, g: Finite(binary64), a, b, d: ℕ,
-        lt: fval(binary64, f) < fval(binary64, g),
-        x: fval(binary64, f) ≈ Rat::of_nat(a * d),
-        y: fval(binary64, g) ≈ Rat::of_nat(b * d),
-    ): fval(binary64, f) + Rat::of_nat(d) <= fval(binary64, g) {
-        have order: Rat::of_nat(a * d) < Rat::of_nat(b * d) := by linarith(x, y, lt);
-        have less: a * d < b * d := Rat::lt_of_of_int_lt(OfNat(a * d), OfNat(b * d), order);
-        have room := DecimalKey::nat_le(a * d + d, b * d, separated(a, b, d, less));
-        have add: Rat::of_nat(a * d + d) ≈ Rat::of_nat(a * d) + Rat::of_nat(d) :=
-            Rat::of_int_add(OfNat(a * d), OfNat(d));
-        by linarith(x, y, room, add)
-    }
-
     theorem grid_gap(
         f, g: Finite(binary64), k: ℕ,
         fits: 1074 + k <= binary64.span,
@@ -129,7 +65,7 @@ namespace SafeInteger {
         have ⟨a, x⟩ := power_grid(k, f, lo, fits);
         have hi: Rat::of_nat(2 ^ (52 + k)) <= fval(binary64, g) := by linarith(lo, lt);
         have ⟨b, y⟩ := power_grid(k, g, hi, fits);
-        grid_step(f, g, a, b, 2 ^ k, lt, x, y)
+        FloatGrid::grid_step(binary64, f, g, a, b, 2 ^ k, lt, x, y)
     }
 
     theorem spacing_two(

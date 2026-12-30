@@ -1,0 +1,76 @@
+// The sum of the periods is the zero-based index of the first
+// negative witness. A gap of two leaves the high bit free at every step.
+import self::word_ladder;
+
+namespace BigN {
+    priv theorem wraps(w, a: ℕ, small: a < 2 ^ w): (2 ^ w + a) % 2 ^ w = a {
+        let p := 2 ^ w;
+        have pos := pow_two_pos(w);
+        have add: 0 + a = a := by omega;
+        rw(-mod_add_mod(p, a, p, pos), mod_self(p, pos), add, mod_of_lt(a, p, small))
+    }
+
+    priv theorem room(
+        w: ℕ, rest: List<ℕ>,
+        spaced: Spaced([w, ..rest]),
+        i: ℕ,
+        same: periods([w, ..rest]) % 2 ^ w = i % 2 ^ w,
+    ): signed(w, NegSucc(i)) ≠ unsigned(w, NegSucc(i)) ∧ i % 2 ^ w = periods(rest) {
+        match w {
+            Zero => false_elim(lt_irrefl(0, spaced.left)),
+            Succ(k) => {
+                have small := fits_periods(rest, k, spaced.right.right, λ j member => {
+                    have lower := spaced.right.left(j, member);
+                    by omega
+                });
+                have fits := lt_trans(small, Nat::pow_two_lt_mono(k, Succ(k), by omega));
+                have eq := same.symm.trans(wraps(Succ(k), periods(rest), fits));
+                ⟨high_bit(k, i).mpr({ rw(eq); small }), eq⟩
+            },
+        }
+    }
+
+    priv theorem moves(p, r: ℕ, pos: 0 < p): NegSucc(r) ≠ NegSucc(p + r) {
+        λ eq => {
+            have impossible: Succ(r) = Succ(p + r) := cong_fn(Int::nat_abs, eq);
+            lt_irrefl(p, by omega)
+        }
+    }
+
+    theorem first_steps(i: ℕ, widths: List<ℕ>):
+        Spaced(widths)
+            → (∀ w ∈ widths, periods(widths) % 2 ^ w = i % 2 ^ w)
+            → DistinctSteps(NegSucc(i), widths)(NegSucc(periods(widths)))
+    {
+        match widths {
+            [] => λ _ _ => by decide,
+            [w, ..rest] with (ih) => λ h same => {
+                have test := room(w, rest, h, i, same(w, mem_head(w, rest)));
+                have read := negative_read(w, i, test.left).trans(cong_fn(NegSucc, test.right));
+                have bounds: ∀ k ∈ rest, k <= w := λ k member => {
+                    have gap := h.right.left(k, member);
+                    by omega
+                };
+                have tail := ih(h.right.right, λ k member => {
+                    have low := pow_dvd_pow_of_le(2, k, w, two_positive, bounds(k, member));
+                    rw(-test.right);
+                    mod_mod_of_dvd(i, _, _, pow_two_pos(k), low)
+                });
+                have change: signed(w, NegSucc(i)) ≠ NegSucc(2 ^ w + periods(rest)) :=
+                    λ eq => moves(2 ^ w, _, pow_two_pos(w))(read.symm.trans(eq));
+                rw(-read) in tail;
+                ⟨bounds, change, test.left, tail⟩
+            },
+        }
+    }
+
+    theorem attainable(widths: List<ℕ>): (∃ i: ℕ, DistinctSteps(NegSucc(i), widths)(NegSucc(i))) ↔ Spaced(widths) {
+        ⟨
+            λ h => {
+                have ⟨i, steps⟩ := h;
+                spaced(i, widths, steps)
+            },
+            λ h => ⟨periods(widths), first_steps(periods(widths), widths, h, λ _ _ => Refl())⟩,
+        ⟩
+    }
+}

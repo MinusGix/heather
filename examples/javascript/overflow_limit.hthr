@@ -11,7 +11,7 @@ namespace IntegerRounding {
         by omega
     }
 
-    priv theorem odd(F: Format, k: ℕ, frac: F.frac = Succ(k), all: F.cut = 0): ¬MaxEven(F) {
+    theorem odd(F: Format, k: ℕ, frac: F.frac = Succ(k), all: F.cut = 0): ¬MaxEven(F) {
         λ even => {
             rw(MaxEven, lsb, frac, lsb_at) in even;
             have next: Nat::Even(Succ(max_mag(F))) := { rw(full(F, all), ftop, fprec); even_pow_two(F.frac) };
@@ -49,7 +49,7 @@ namespace IntegerRounding {
         Refl()
     }
 
-    priv theorem threshold(
+    theorem threshold(
         F: Format, e, h: ℕ,
         all: F.cut = 0,
         exp: qmin(F) - OfNat(1) + OfNat(F.span) = OfNat(e),

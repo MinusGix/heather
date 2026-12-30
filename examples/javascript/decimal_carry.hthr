@@ -1,0 +1,26 @@
+// A small certificate for a large numeral. The input and output
+// digit lists start with the units. A carry justifies one pair of
+// digits without evaluating either full magnitude.
+import self::numeric_text;
+
+namespace DecimalCarry {
+    fn value(ds: List<ℕ>) → ℕ { NumericText::magnitude(10, ds) }
+
+    priv theorem column(
+        a, b, x, y, m, carry, next: ℕ,
+        step: x * m + carry = next * 10 + y,
+        rest: a * m + next = b,
+    ): (a * 10 + x) * m + carry = b * 10 + y {
+        have split: (a * 10 + x) * m + carry = a * m * 10 + (x * m + carry) := by ring;
+        rw(split, step, -rest);
+        by ring
+    }
+
+    theorem push(
+        { left, right: List<ℕ> }, { m, next: ℕ }, x, y, carry: ℕ,
+        rest: value(left) * m + next = value(right),
+        step: x * m + carry = next * 10 + y,
+    ): value([x, ..left]) * m + carry = value([y, ..right]) {
+        column(value(left), value(right), x, y, m, carry, next, step, rest)
+    }
+}

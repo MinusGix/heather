@@ -1,0 +1,74 @@
+// Among *all* UTF-16 inputs on which the BigInt path succeeds,
+// both the least magnitude and the shortest length are attained.
+import self::array_floats;
+import self::integer_length;
+
+namespace ArrayTrial {
+    theorem length: input.value.len() = 11 { Refl() }
+
+    priv theorem large(w, a, b: ℕ, wide: 30 <= w): 2 ^ 30 <= BigN::periods([w, a, b]) {
+        rw(powers);
+        le_trans(pow_le_pow_r(2, 30, w, two_positive, wide), le_add_l(_, _))
+    }
+
+    theorem floor: 2 ^ 30 <= index {
+        large(32, 16, 8, by omega)
+    }
+
+    priv theorem impossible(i, a: ℕ, low: Succ(a) <= Succ(i), big: 2 ^ 30 <= a, tiny: Succ(i) < 2 ^ 30): Empty {
+        by omega
+    }
+
+    theorem shortest(
+        s: JSString, p: NumericText::Policy,
+        good: Distinguishes(s, p),
+    ): input.value.len() <= s.value.len() {
+        have ⟨z, parsed, _⟩ := good;
+        rw(length);
+        if short: s.value.len() <= 10 {
+            have too_big := optimal(z, s, parsed, p, good);
+            have sep := criterion(s, p, z, parsed).mp(good);
+            have tiny := NumericText::short_integer(s, z, parsed, short);
+            match z {
+                OfNat(i) => false_elim(positive(_, i, lt_of_lt_of_le(tiny,
+                    pow_le_pow_r(2, 40, 63, two_positive, by omega)), sep)),
+                NegSucc(i) => false_elim(impossible(i, index, too_big, floor,
+                    NumericText::short_negative(s, i, parsed, short))),
+            }
+        } else {
+            by omega
+        }
+    }
+
+    priv theorem only_sign(
+        z: ℤ, n: JSNumber, a: ℕ,
+        fits: a < 2 ^ 33,
+        sep: Separate(n, z),
+        size: z.nat_abs() = Succ(a),
+    ): z = NegSucc(a) {
+        match z {
+            OfNat(i) => {
+                have eq: i = Succ(a) := size;
+                have small: i <= 2 ^ 33 := { rw(eq); fits };
+                false_elim(positive(n, i, lt_of_le_lt(small, Nat::pow_two_lt_mono(33, 63, by omega)), sep))
+            },
+            NegSucc(i) => cong_fn(NegSucc, succ_inj(i, a, size)),
+        }
+    }
+
+    theorem closest(
+        s: JSString, p: NumericText::Policy, z: ℤ,
+        parsed: s.to_bigint() = Some(z),
+        close: z.nat_abs() <= target.nat_abs(),
+    ): Distinguishes(s, p) ↔ z = target {
+        have link := criterion(s, p, z, parsed);
+        ⟨
+            λ good => {
+                have low := optimal(z, s, parsed, p, good);
+                have size := le_antisym(close, low);
+                only_sign(z, _, index, bound, link.mp(good), size)
+            },
+            λ eq => { rw(eq) in parsed; link.mpr({ rw(eq, -negative(index, s, parsed, bound, p)); separates }) },
+        ⟩
+    }
+}

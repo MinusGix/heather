@@ -1,0 +1,89 @@
+// Two consecutive mantissas with a nonnegative common exponent.
+// For an exact negative integer strictly past their midpoint, narrow
+// and widen to read back the negation of the upper endpoint.
+import self::float_cast;
+
+namespace FloatGrid {
+    priv fn point(
+        F: Format,
+        base, step, m: ℕ,
+        full: F.cut = 0,
+        span: base + step <= F.span,
+        lo: fhalf(F) <= m,
+        hi: m < ftop(F),
+    ) → Finite(F) {
+        JSNumber::normal(F, false, m, base + step, lo, usable(F, full, m, hi), span)
+    }
+
+    priv theorem gap(
+        F: Format, base, step: ℕ,
+        min: qmin(F) = -OfNat(base),
+        a: Finite(F),
+        pos: 0 < a.mag, sign: a.sign = false,
+        exp: a.bexp = base + step,
+        b: Finite(F),
+        near: fval(F, b) ≈ fval(F, a) + Rat::of_nat(2 ^ step),
+    ): (g: Finite(F)) → fval(F, a) < fval(F, g) → fval(F, b) <= fval(F, g) {
+        λ g lt => {
+            have ⟨k, grid⟩ := multiple(F, base, min, a, g, step, sign, pos, exp, by linarith(lt));
+            have delta := grid_step(F, a, g, a.mag, k, 2 ^ step, lt,
+                shifted(F, base, min, a, step, sign, exp), grid);
+            Rat::field.le_trans(Rat::field.le_of_same(near), delta)
+        }
+    }
+
+    priv theorem move(
+        m, s: ℕ, x, y: Rat,
+        low: x ≈ Rat::of_nat(m * s),
+        high: y ≈ Rat::of_nat(Succ(m) * s),
+    ): y ≈ x + Rat::of_nat(s) {
+        have delta: Succ(m) * s = m * s + s := by ring;
+        rw(delta) in high;
+        have next: Rat::of_nat(m * s + s) ≈ Rat::of_nat(m * s) + Rat::of_nat(s) :=
+            Rat::of_int_add(OfNat(m * s), OfNat(s));
+        by linarith(high, low, next)
+    }
+
+    priv theorem comparison(
+        a, b, n: ℕ, x, y, q: Rat,
+        low: x ≈ Rat::of_nat(a),
+        high: y ≈ Rat::of_nat(b),
+        value: q ≈ Rat::of_nat(n),
+        upper: n <= b,
+        after: a + b < n + n,
+    ): 0 <= q ∧ q <= y ∧ x + y < q + q {
+        have pos: (0: Rat) <= Rat::of_nat(n) := DecimalKey::nat_le(0, n, by omega);
+        have sum: Rat::of_nat(a + b) ≈ Rat::of_nat(a) + Rat::of_nat(b) := Rat::of_int_add(OfNat(a), OfNat(b));
+        have twice: Rat::of_nat(n + n) ≈ Rat::of_nat(n) + Rat::of_nat(n) := Rat::of_int_add(OfNat(n), OfNat(n));
+        have strict := DecimalKey::nat_lt(_, _, after);
+        ⟨by linarith(pos, value), by linarith(DecimalKey::nat_le(_, _, upper), high, value),
+            by linarith(low, high, sum, strict, twice, value)⟩
+    }
+
+    theorem upper(
+        F: Format, base, step, m, size: ℕ,
+        full: F.cut = 0,
+        min: qmin(F) = -OfNat(base),
+        span: base + step <= F.span,
+        lo: fhalf(F) <= m,
+        hi: Succ(m) < ftop(F),
+        q: Rat,
+        value: q ≈ Rat::of_nat(size),
+        bound: size <= Succ(m) * 2 ^ step,
+        after: m * 2 ^ step + Succ(m) * 2 ^ step < size + size,
+        r: Float(F),
+        rounded: RoundsTo(F, NearestEven, -q, r),
+    ): ∃ g: Finite(F), r = FFin(g) ∧ fval(F, g) ≈ -Rat::of_nat(Succ(m) * 2 ^ step) {
+        let a := point(F, base, step, m, full, span, lo, le_of_lt(hi));
+        let b := point(F, base, step, Succ(m), full, span, le_succ_r(_, _, lo), hi);
+        have left: fval(F, a) ≈ Rat::of_nat(m * 2 ^ step) := shifted(F, base, min, a, step, Refl(), Refl());
+        have right: fval(F, b) ≈ Rat::of_nat(Succ(m) * 2 ^ step) := shifted(F, base, min, b, step, Refl(), Refl());
+        have delta := move(m, 2 ^ step, _, _, left, right);
+        have pos := lt_of_lt_of_le(fhalf_pos(F), lo);
+        have next := gap(F, base, step, min, a, pos, Refl(), Refl(), b, delta);
+        have test := comparison(_, _, size, _, _, q, left, right, value, bound, after);
+        have ⟨g, eq, near⟩ := FloatCast::above_midpoint(F, a, b, q, r, next,
+            test.left, test.right.left, test.right.right, rounded);
+        ⟨g, eq, Rat::field.trans(near, Ring::neg_congr::<Rat>(right))⟩
+    }
+}

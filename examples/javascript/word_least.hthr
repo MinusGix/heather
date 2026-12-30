@@ -1,0 +1,58 @@
+// The six ordinary Number conversions come in signed/unsigned pairs.
+// Compare them to each other, to zero and to the original negative integer.
+import self::word_order;
+
+namespace ArrayTrial {
+    fn widths → List<ℕ> { [32, 16, 8] }
+
+    fn index → ℕ { BigN::periods(widths) }
+
+    fn target → ℤ { NegSucc(index) }
+
+    theorem spaced: BigN::Spaced(widths) {
+        ⟨by omega, λ k h => by ground(h), by omega, λ k h => by ground(h),
+            by omega, λ k h => false_elim(h), by decide⟩
+    }
+
+    theorem bound: index < 2 ^ 33 {
+        BigN::fits_periods(widths, 33, spaced, λ k h => by ground(h))
+    }
+
+    theorem powers(a, b, c: ℕ): BigN::periods([a, b, c]) = 2 ^ a + (2 ^ b + (2 ^ c + 0)) { Refl() }
+
+    theorem witness: BigN::DistinctSteps(target, widths)(target) {
+        BigN::first_steps(index, widths, spaced, λ _ _ => Refl())
+    }
+
+    theorem order: BigN::Nested(target, widths)(target, OfNat(Succ(index))) {
+        BigN::nested(index, widths, witness)
+    }
+
+    priv theorem three(
+        i, a, b, c: ℕ,
+        smaller: b <= a,
+        narrow: c <= b,
+        full: BigN::signed(a, NegSucc(i)) ≠ NegSucc(i),
+        int32: BigN::signed(a, NegSucc(i)) ≠ BigN::unsigned(a, NegSucc(i)),
+        down: BigN::signed(b, NegSucc(i)) ≠ BigN::signed(a, NegSucc(i)),
+        int16: BigN::signed(b, NegSucc(i)) ≠ BigN::unsigned(b, NegSucc(i)),
+        byte: BigN::signed(c, NegSucc(i)) ≠ BigN::signed(b, NegSucc(i)),
+        int8: BigN::signed(c, NegSucc(i)) ≠ BigN::unsigned(c, NegSucc(i)),
+    ): Succ(BigN::periods([a, b, c])) <= Succ(i) {
+        BigN::least_magnitude(i, [a, b, c],
+            ⟨λ k h => { have p: c <= a := le_trans(narrow, smaller); by ground(h, smaller, p) }, full, int32, λ k h => by ground(h, narrow), down, int16,
+                λ _ h => false_elim(h), byte, int8, by decide⟩)
+    }
+
+    theorem minimum(
+        i: ℕ,
+        full: BigN::signed(32, NegSucc(i)) ≠ NegSucc(i),
+        int32: BigN::signed(32, NegSucc(i)) ≠ BigN::unsigned(32, NegSucc(i)),
+        down: BigN::signed(16, NegSucc(i)) ≠ BigN::signed(32, NegSucc(i)),
+        int16: BigN::signed(16, NegSucc(i)) ≠ BigN::unsigned(16, NegSucc(i)),
+        byte: BigN::signed(8, NegSucc(i)) ≠ BigN::signed(16, NegSucc(i)),
+        int8: BigN::signed(8, NegSucc(i)) ≠ BigN::unsigned(8, NegSucc(i)),
+    ): Succ(BigN::periods([32, 16, 8])) <= Succ(i) {
+        three(i, 32, 16, 8, by omega, by omega, full, int32, down, int16, byte, int8)
+    }
+}

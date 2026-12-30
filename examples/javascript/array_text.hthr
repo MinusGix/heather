@@ -1,0 +1,74 @@
+// Match the concrete UTF-16 input to the generated BigInt formatter,
+// then use the two ECMAScript parsers on the exact same string.
+import self::array_digits;
+import self::radix_unique;
+import self::radix_parser;
+import self::integer_aliases;
+import self::decimal_window;
+import self::number_identity;
+import self::number_residue;
+import self::bigint_roundtrip;
+import std::num::pow2;
+
+namespace ArrayTrial {
+    fn input → JSString { JSString::ascii("-4295033089") }
+
+    priv theorem printed(
+        i: ℕ,
+        magnitude: NegSucc(i).nat_abs() = DecimalCarry::value([9, 8, 0, 3, 3, 0, 5, 9, 2, 4]),
+    ): JSBigInt::to_string(NegSucc(i), JSRadix::decimal) = Some(input) {
+        let ds := [9, 8, 0, 3, 3, 0, 5, 9, 2, 4];
+        have eq := JSRadix::of_digits(JSRadix::decimal, ds, 4, by decide, Refl(), Refl());
+        have words: JSRadix::digits(JSRadix::decimal, Succ(i)) = ds :=
+            cong_fn(λ n => JSRadix::digits(JSRadix::decimal, n), magnitude).trans(eq.right);
+        have units := JSRadix::from_codes(ds.rev(), input.value.tail(), Refl());
+        JSRadix::realizes(JSRadix::decimal, _, _).mpr({
+            rw(JSBigInt::render, JSRadix::unsigned, words);
+            cong_fn(λ xs => [JSRadix::minus, ..xs], units.symm)
+        })
+    }
+
+    theorem spelling: JSBigInt::to_string(target, JSRadix::decimal) = Some(input) {
+        printed(index, DecimalCarry::literal)
+    }
+
+    theorem bigint: input.to_bigint() = Some(target) {
+        JSRadix::roundtrip(target, input, spelling)
+    }
+
+    theorem small(i: ℕ, fits: i < 2 ^ 33): NegSucc(i).nat_abs() <= 2 ^ 53 {
+        le_trans(fits, pow_le_pow_r(2, 33, 53, two_positive, by omega))
+    }
+
+    priv theorem nonzero(i: ℕ, fits: i < 2 ^ 33, sign: Bool):
+        SafeInteger::from_integer(NegSucc(i)) ≠ JSNumber::zero(sign)
+    {
+        λ eq => {
+            have exact := JSWord::from_integral(_, NegSucc(i), IntegerRounding::small_exact(_, small(i, fits)));
+            rw(eq) in exact;
+            have empty: JSWord::integer(JSNumber::zero(sign)) = OfNat(0) := Refl();
+            have bad := empty.symm.trans(exact);
+            by ground(bad)
+        }
+    }
+
+    theorem negative(
+        i: ℕ, s: JSString,
+        text: s.to_bigint() = Some(NegSucc(i)),
+        fits: i < 2 ^ 33,
+        policy: NumericText::Policy,
+    ): SafeInteger::from_integer(NegSucc(i)) = s.to_number(policy) {
+        have size: NegSucc(i).nat_abs() < 10 ^ 20 := lt_of_le_lt(small(i, fits),
+            lt_of_lt_of_le(Nat::pow_two_lt_mono(53, 66, by omega), DecimalWindow::floor));
+        have eq := IntegerText::negative_twenty(i, s, text, size, policy);
+        match JSNumber::equal_cases(_, _, eq) {
+            Inl(same) => same,
+            Inr(Inl(pair)) => false_elim(nonzero(i, fits, false, pair.left)),
+            Inr(Inr(pair)) => false_elim(nonzero(i, fits, true, pair.left)),
+        }
+    }
+
+    theorem number(policy: NumericText::Policy): input.to_number(policy) = SafeInteger::from_integer(target) {
+        negative(index, input, bigint, bound, policy).symm
+    }
+}

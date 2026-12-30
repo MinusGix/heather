@@ -1,0 +1,70 @@
+// Shift the accumulating decimal numeral left by one byte and add one.
+// Only the high carry and the single-digit products reduce in the kernel.
+import self::decimal_carry;
+import self::word_least;
+
+namespace DecimalCarry {
+    theorem first: value([6, 5, 2]) * 256 + 1 = value([7, 3, 5, 5, 6]) {
+        have c0: value([]) * 256 + 65 = value([5, 6]) := Refl();
+        have c1 := push(2, 5, 143, c0, Refl());
+        have c2 := push(5, 3, 153, c1, Refl());
+        push(6, 7, 1, c2, Refl())
+    }
+
+    theorem second: value([7, 3, 5, 5, 6]) * 256 + 1 = value([3, 7, 4, 7, 7, 7, 6, 1]) {
+        have c0: value([]) * 256 + 167 = value([7, 6, 1]) := Refl();
+        have c1 := push(6, 7, 141, c0, Refl());
+        have c2 := push(5, 7, 137, c1, Refl());
+        have c3 := push(5, 4, 94, c2, Refl());
+        have c4 := push(3, 7, 179, c3, Refl());
+        push(7, 3, 1, c4, Refl())
+    }
+
+    theorem third: value([3, 7, 4, 7, 7, 7, 6, 1]) * 256 + 1 = value([9, 8, 0, 3, 3, 0, 5, 9, 2, 4]) {
+        have c0: value([]) * 256 + 42 = value([2, 4]) := Refl();
+        have c1 := push(1, 9, 173, c0, Refl());
+        have c2 := push(6, 5, 199, c1, Refl());
+        have c3 := push(7, 0, 198, c2, Refl());
+        have c4 := push(7, 3, 191, c3, Refl());
+        have c5 := push(7, 3, 121, c4, Refl());
+        have c6 := push(4, 0, 186, c5, Refl());
+        have c7 := push(7, 8, 76, c6, Refl());
+        push(3, 9, 1, c7, Refl())
+    }
+
+    priv theorem group(b: ℕ): Succ(b * b * (b * b) + (b * b + (b + 0))) = ((b * b + 1) * b + 1) * b + 1 {
+        by ring
+    }
+
+    priv theorem octets(k, b: ℕ, pow: 2 ^ k = b):
+        Succ(BigN::periods([(k + k) + (k + k), k + k, k])) = ((b * b + 1) * b + 1) * b + 1
+    {
+        have shape := ArrayTrial::powers((k + k) + (k + k), k + k, k);
+        rw(pow_add(2, k + k, k + k), pow_add(2, k, k), pow) in shape;
+        cong_fn(λ n => Succ(n), shape).trans(group(b))
+    }
+
+    priv theorem bytes: ((256 * 256 + 1) * 256 + 1) * 256 + 1 = value([9, 8, 0, 3, 3, 0, 5, 9, 2, 4]) {
+        have base: 256 * 256 + 1 = value([7, 3, 5, 5, 6]) := first;
+        have more := cong_fn(λ (x: ℕ) => x * 256 + 1, base).trans(second);
+        cong_fn(λ (x: ℕ) => x * 256 + 1, more).trans(third)
+    }
+
+    priv theorem numeral(
+        widths: List<ℕ>, k, b: ℕ, ds: List<ℕ>,
+        steps: widths = [(k + k) + (k + k), k + k, k],
+        byte: 2 ^ k = b,
+        carry: ((b * b + 1) * b + 1) * b + 1 = value(ds),
+    ): NegSucc(BigN::periods(widths)).nat_abs() = value(ds) {
+        rw(steps, Int::nat_abs);
+        octets(k, b, byte).trans(carry)
+    }
+
+    priv theorem weight: NegSucc(BigN::periods(ArrayTrial::widths)).nat_abs() = value([9, 8, 0, 3, 3, 0, 5, 9, 2, 4]) {
+        numeral(ArrayTrial::widths, 8, 256, _, Refl(), Refl(), bytes)
+    }
+
+    theorem literal: ArrayTrial::target.nat_abs() = value([9, 8, 0, 3, 3, 0, 5, 9, 2, 4]) {
+        weight
+    }
+}

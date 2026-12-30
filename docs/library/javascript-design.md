@@ -52,7 +52,10 @@ reading the versions in declaration order would throw.
 Web standards are counted separately from the ECMAScript algorithms.
 The [TypedArray example](javascript-elements.md) recovers the element
 type from the byte count and two predicates. Which two types can still
-look alike depends on the memory order.
+look alike depends on the memory order. A second [experiment with one
+string](javascript-elements.md#one-string-twelve-readings) distinguishes
+all twelve element readings. Heather proves both the shortest input length
+and the smallest possible integer magnitude.
 For nine read-only operators the importer also generates an expression
 tree, an interpreter and a proof that we can rewrite inside each operator. A small
 simplifier returns a proof with each replacement. The leaves stand for

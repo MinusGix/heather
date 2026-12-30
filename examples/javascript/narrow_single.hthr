@@ -1,0 +1,41 @@
+// A binary32 reading in the upper half of a normal binade cell.
+// Keep all hypotheses in ℕ. No evaluation of a large binary64 input
+// or a large literal is needed to apply this rule.
+import self::float_cell;
+
+namespace FloatCast {
+    priv theorem signed_value(q: Rat, i: ℕ, h: q ≈ Rat::of_int(NegSucc(i))): -q ≈ Rat::of_nat(Succ(i)) {
+        have sign: Rat::of_int(NegSucc(i)) ≈ -Rat::of_nat(Succ(i)) := Rat::of_int_neg(OfNat(Succ(i)));
+        by linarith(h, sign)
+    }
+
+    priv theorem negative_exact(
+        f: Finite(binary32), size: ℕ,
+        eq: fval(binary32, f) ≈ -Rat::of_nat(size),
+        small: size <= 2 ^ 53,
+    ): Number(Finite::convert(binary32, f, binary64, NearestEven)).integral_number() = Some(-OfNat(size)) {
+        have same := Rat::field.trans(eq, Rat::field.symm(Rat::of_int_neg(OfNat(size))));
+        have fits: (-OfNat(size)).nat_abs() <= 2 ^ 53 := { rw(nat_abs_neg); small };
+        widen(binary32, f, -OfNat(size), same, fits)
+    }
+
+    theorem negative_single(
+        n: JSNumber, i, m, step: ℕ,
+        value: Number(n).integral_number() = Some(NegSucc(i)),
+        span: 149 + step <= binary32.span, lo: 2 ^ 23 <= m, hi: Succ(m) < 2 ^ 24,
+        bound: Succ(i) <= Succ(m) * 2 ^ step,
+        after: m * 2 ^ step + Succ(m) * 2 ^ step < Succ(i) + Succ(i),
+        small: Succ(m) * 2 ^ step <= 2 ^ 53,
+    ): Number(n.single()).integral_number() = Some(-OfNat(Succ(m) * 2 ^ step)) {
+        have ⟨f, eq, same⟩ := integral(n, NegSucc(i), value);
+        let x := fval(binary64, f);
+        let r := Float::convert(binary64, FFin(f), binary32, NearestEven, ());
+        have rounded: RoundsTo(binary32, NearestEven, -(-x), r) :=
+            { rw(SafeInteger::flip_rat(x)); correct(binary64, f, binary32, NearestEven) };
+        have ⟨g, result, exact⟩ := FloatGrid::upper(binary32, 149, step, m, Succ(i), Refl(), Refl(),
+            span, lo, hi, -x, signed_value(x, i, same), bound, after, r, rounded);
+        have conv: Float::convert(binary64, FFin(f), binary32, NearestEven, ()) = FFin(g) := result;
+        rw(eq, JSNumber::single, conv);
+        negative_exact(g, _, exact, small)
+    }
+}

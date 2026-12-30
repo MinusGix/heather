@@ -75,3 +75,112 @@ scripts/ecma-import/translate.py --uses IsBigIntElementType
 target/release/heather check examples/javascript/element_identity.hthr
 python3 scripts/ecma-import/test.py -k element
 ```
+
+## One string, twelve readings
+
+Give every constructor a fresh one-element array and assign the same
+string to index zero. Which string makes all twelve results distinct
+under `Object.is`?
+
+```js
+function read(C, text) {
+  const a = new C(1)
+  a[0] = text
+  return a[0]
+}
+
+const text = "-4295033089"
+read(Int16Array, text)       // -257
+read(Uint16Array, text)      // 65279
+read(BigInt64Array, text)    // -4295033089n
+read(Float64Array, text)     // -4295033089
+```
+
+**Eleven UTF-16 code units suffice, and no shorter string works.**
+The same example minimizes the absolute value given by
+`StringToBigInt`. Among integers of that magnitude only the negative
+one works. The proofs allow every ECMAScript numeric rounding policy.
+
+| Constructor | Reading | Bytes in big-endian order |
+|---|---:|---|
+| Int8Array | −1 | `ff` |
+| Uint8Array | 255 | `ff` |
+| Uint8ClampedArray | +0 | `00` |
+| Int16Array | −257 | `feff` |
+| Uint16Array | 65279 | `feff` |
+| Int32Array | −65793 | `fffefeff` |
+| Uint32Array | 4294901503 | `fffefeff` |
+| BigInt64Array | −4295033089n | `fffffffefffefeff` |
+| BigUint64Array | 18446744069414518527n | `fffffffefffefeff` |
+| Float16Array | −∞ | `fc00` |
+| Float32Array | −4295033344 | `cf800081` |
+| Float64Array | −4295033089 | `c1f0001010100000` |
+
+Two details matter. Signed and unsigned readings of the same bits can
+differ. And the BigInt `-4295033089n` differs from the Number
+`-4295033089` even though the mathematical integers coincide.
+Using a string lets the BigInt and Number paths both succeed.
+
+### Why this integer?
+
+* The [word theorem](../../examples/javascript/word_witness.hthr)
+  works for any descending list of positive bit widths. Require each
+  signed reading to differ from its unsigned partner and from the
+  previous signed reading, starting with the input. For a negative
+  input these conditions can all hold exactly when successive widths
+  differ by at least two. They already imply [strict ordering](../../examples/javascript/word_order.hthr)
+  of the signed and unsigned readings on opposite sides of zero.
+* The [least magnitude](../../examples/javascript/word_ladder.hthr)
+  is one plus the sum of the periods. For 32, 16 and 8 bits that is
+  `1 + 2^32 + 2^16 + 2^8`. Moving one unit toward zero makes Int8,
+  Uint8 and Uint8Clamped all read zero. This leaves ten distinct
+  readings.
+* The [float proof](../../examples/javascript/array_floats.hthr)
+  checks the two other formats. At this magnitude binary32 has a
+  spacing of 512. The magnitude is 257 past one grid point and 255
+  short of the next, so it rounds **away** from zero. Binary16 has
+  already overflowed at the tie 65520. Binary64 is exact.
+* [The lower bound](../../examples/javascript/array_minimum.hthr)
+  needs only seven pairs. The two 64-bit BigInt views agree on
+  nonnegative integers below `2^63`. For a negative string the
+  [two grammars](../../examples/javascript/integer_aliases.hthr)
+  force a decimal spelling. Adding whitespace or leading zeros cannot
+  change the Number path. This covers all strings that both paths
+  accept, including those the formatter would never emit.
+* [Counting scanner actions](../../examples/javascript/integer_length.hthr)
+  bounds ten code units by ten hex digits, or just nine decimal digits
+  when a minus sign is present. The latter give a magnitude below
+  `2^30`. See `ArrayTrial::shortest` and `closest` in
+  [array_shortest.hthr](../../examples/javascript/array_shortest.hthr).
+
+### What was checked
+
+`ArrayTrial::twelve` concerns [value projections](../../examples/javascript/element_convert.hthr).
+It uses the generated string parsers, constructor table, integer
+operations, `Object.is` and the library's IEEE conversions. The
+[call proof](../../examples/javascript/element_calls.hthr) discharges
+the normal completion of each integer operation on the required kind
+of numeric value. The [width proof](../../examples/javascript/element_width.hthr)
+also checks the size column against each operation. The model here
+assumes a valid index and an ordinary successful store followed by
+a read with no intervening write.
+
+The table gives concrete engine readings and bytes. The
+[comparison](../../scripts/ecma-import/compare-elements.py) checks
+them independently using integer arithmetic and IEEE packing. It
+checks both byte orders on unaligned DataView accesses, including
+sentinels on either side. DataView lacks a clamped setter. This
+experiment checks the storage path separately from the projection
+theorem.
+
+```sh
+target/release/heather check examples/javascript/array_shortest.hthr
+python3 scripts/ecma-import/test.py -k ElementProbeTests
+python3 scripts/ecma-import/compare-elements.py --engine node
+```
+
+All 187 strings per engine agreed in Chromium 156, Firefox 153,
+Node 24, Node 26 and upstream QuickJS at `f0fd61a8`. SpiderMonkey 128 and QuickJS
+2025-04-26 agreed on the eleven available constructors. The comparison
+reports the missing Float16Array explicitly. The shell and browser
+arguments can be combined in a single invocation.
