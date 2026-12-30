@@ -10,5 +10,29 @@
     "date": "2026-12-30T03:31:18Z",
     "failed": 2,
     "summary": "scripts/test -p heather-k1-cli --test native_read. 7 passed. a_block_is_used_up_by_a_change reports K1 rejected declaration. long_functions_are_read names f::native#proof/right at the depth limit."
+  },
+  {
+    "commit": "8f47c229e31014e7cb79ef444e9b673fa21b0dc3",
+    "date": "2026-12-30T04:11:02Z",
+    "failed": 1,
+    "summary": "scripts/test -p heather-k1-corpus --test std_algebra_tactics. 0 passed. algebra_without_axioms stops at the selected import in std::num::creal."
+  },
+  {
+    "commit": "8f47c229e31014e7cb79ef444e9b673fa21b0dc3",
+    "date": "2026-12-30T04:12:40Z",
+    "failed": 1,
+    "summary": "scripts/test -p heather-k1-corpus --test trait_bounds_and_syntax algebra_bounds. 0 passed. algebra_bounds stops at the same selected import in std::num::creal."
+  },
+  {
+    "commit": "8f47c229e31014e7cb79ef444e9b673fa21b0dc3",
+    "date": "2026-12-30T04:17:43Z",
+    "failed": 1,
+    "summary": "scripts/test -p heather-k1-corpus --test growth. 0 passed. ring, many unknowns, 16 took 657988 small kernel steps against 530250."
+  },
+  {
+    "commit": "8f47c229e31014e7cb79ef444e9b673fa21b0dc3",
+    "date": "2026-12-30T04:33:09Z",
+    "failed": 1,
+    "summary": "scripts/test -p heather-k1-corpus --test k1_in_k1 core_in_order. 0 passed. Cumulative slot counts at bool were 259 and 261."
   }
 ]
