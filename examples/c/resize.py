@@ -3,7 +3,8 @@
 
 The source proof links the four C bodies. The machine proofs follow
 registration, a subsequent allocation and the new callback to the
-pointer read from the calloc import slot.
+pointer read from the calloc import slot. A separate proof follows
+uv__free through the callback and the restoration of errno.
 """
 
 import argparse
@@ -12,6 +13,7 @@ from pathlib import Path
 import subprocess
 
 from check import literal
+from errno_proof import certificate as free_certificate
 from k1 import ROOT, check, require
 from libuv import Build
 from read import sha256, source_text
@@ -90,6 +92,15 @@ def registration(rows, out):
     return "\n\n".join(body) + "\n}\n"
 
 
+def restore(rows, out):
+    body = ["import examples::c::errno::exercise;\nimport x86::Thread::Decoded;\nimport x86::Thread::Image;\n"
+            "import x86::Thread::Ranges;",
+            module(rows, out, False), "namespace C::Errno::Observed {"]
+    for row in rows:
+        body += free_certificate(tag(row), row)
+    return "\n\n".join(body) + "\n}\n"
+
+
 def prove(out, name, text):
     path = out / (name + ".hthr")
     wire = path.with_suffix(".k1")
@@ -127,6 +138,7 @@ def main():
             result["source"] = prove(out, "observed", module(rows, out, False))
             result["machine"] = prove(out, "dispatch", module(rows, out, True))
             result["registration"] = prove(out, "registration", registration(rows, out))
+            result["restore"] = prove(out, "restore", restore(rows, out))
         (out / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
     except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as error:
         cli.error(str(error))

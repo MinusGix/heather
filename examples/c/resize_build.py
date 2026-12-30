@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from accessors import observations
+from errno_proof import measure
 from k1 import HERE, require
 from leaves import definition, offsets
 from linked_image import Image
@@ -156,4 +157,5 @@ def run(b, dest, profile):
                bytes=code.hex(), relative=relative, address=address, symbols=names, handler=handler,
                replacement=replacement, zeroed=alternate,
                setter={"entry": setter, "offset": start, "bytes": body.hex()})
+    row["free"] = measure(dest, row, image)
     return row
