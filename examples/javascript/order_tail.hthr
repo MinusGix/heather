@@ -68,7 +68,7 @@ namespace Comparison {
     fn threshold(zs: List<Primitive>, policy: NumericText::Policy) → ℕ {
         match zs {
             [] => 0,
-            [z, .._] with (rest) => max(above(against(z, policy)), rest),
+            [z, .._] with (rest) => Nat::max(above(against(z, policy)), rest),
         }
     }
 
@@ -82,8 +82,8 @@ namespace Comparison {
             [a, ..rest] with (ih) => λ hn hm z mem => {
                 let first := above(against(a, policy));
                 let tail := threshold(rest, policy);
-                have bn: max(first, tail) <= n := hn;
-                have bm: max(first, tail) <= m := hm;
+                have bn: Nat::max(first, tail) <= n := hn;
+                have bm: Nat::max(first, tail) <= m := hm;
                 match mem {
                     Inl(eq) => {
                         have step := past(n, m, against(a, policy), by omega, by omega);
