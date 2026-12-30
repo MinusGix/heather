@@ -1,0 +1,31 @@
+// Satisfy a scalar import using a proof about an independently compiled
+// body. Its machine code need not originate in the Heather compiler.
+export import self::serve;
+export import native::program;
+export import native::native;
+import x86::Thread::View::{ View };
+
+namespace C::External {
+    fn import_word(name: List<u8>, id: ℕ) → Native::Extern {
+        Native::Extern::mk(name, scalar(id), [], [Some([])])
+    }
+
+    fn Computes(p: Native::Program, id: ℕ, value: u64 → u64) → Sort {
+        (n: u64) → Native::Returns(p)(scalar(id), (n, ()), Inl((value(n), ())))
+    }
+
+    theorem bind(
+        own: Rights, address: List<u8> → Linear, p: Native::Program, extra: List<Native::Rodata(own)>, name: List<u8>,
+        id: ℕ, value: u64 → u64,
+        low: Native::Low(address(name)),
+        runs: Computes(p, id, value),
+        body: Body(own, address(name), value),
+    ): Elf::ExternBound(own, address, p, extra, import_word(name, id)) {
+        Elf::ExternBound::mk(low, λ vs _ => {
+            have pair: vs = (vs.fst, ()) := Refl();
+            rw(pair);
+            ⟨Inl((value(vs.fst), ())), (runs(vs.fst),
+                ⟨0, 0, serve(address(name), value, body, id, extra, vs.fst)⟩)⟩
+        })
+    }
+}

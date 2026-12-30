@@ -1,0 +1,36 @@
+// Read the six System V callee-saved registers out of the entry and
+// return views. The external body need not preserve any other GPR.
+export import self::word;
+import x86::Thread::Calls;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+
+namespace C::External {
+    fn index(i: ℕ) → ℕ { Native::seen_inside(0, Native::nth_place([9, 10, 11, 12, 13, 14])(i)) }
+
+    theorem kept(
+        v, w: View, before, after: ℕ → u64,
+        entry: ∀ i < 15, Native::all_regs(v.gpr).get(i) = Some(before(i)),
+        back: ∀ i < 15, Native::all_regs(w.gpr).get(i) = Some(after(i)),
+        same: w.saved() = v.saved(),
+    ): ∀ i < 6, after(index(i)) = before(index(i)) {
+        have at: (i: ℕ) → i < 15
+            → Native::all_regs(w.gpr).get(i) = Native::all_regs(v.gpr).get(i)
+            → after(i) = before(i) := λ i h eq => Option::some_inj(back(i, h).symm.trans(eq).trans(entry(i, h)));
+        let P := λ (i: ℕ) => after(index(i)) = before(index(i));
+        have saved: Native::ForEach(6, P) := (
+            at(9, by omega, cong_fn(λ (s: Saved) => Some(s.rbx), same)), (
+                at(10, by omega, cong_fn(λ (s: Saved) => Some(s.rbp), same)), (
+                    at(11, by omega, cong_fn(λ (s: Saved) => Some(s.r12), same)), (
+                        at(12, by omega, cong_fn(λ (s: Saved) => Some(s.r13), same)), (
+                            at(13, by omega, cong_fn(λ (s: Saved) => Some(s.r14), same)), (
+                                at(14, by omega, cong_fn(λ (s: Saved) => Some(s.r15), same)), (),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        );
+        Native::for_each(6, P, saved)
+    }
+}

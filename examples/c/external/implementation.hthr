@@ -1,0 +1,51 @@
+// Keep the file and its selected symbol together. The ELF extraction
+// proof identifies the bytes. Placement remains a separate hypothesis.
+export import self::bind;
+export import examples::c::zobject::interface;
+export import examples::c::replacement;
+export import examples::c::size::{ compressBound_z };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import std::data::list::list;
+
+namespace C::External {
+    struct Provider(file, bytes: List<u8>) {
+        present: ZObject::Contains(Object::Target::sysv, file, b"compressBound_z", bytes),
+        runs: (own: Rights) → Rights::Sound(own)
+            → ZObject::Supports(own)
+            → (pc: Linear) → own.Holds(pc, bytes) → Body(own, pc, compressBound_z),
+    }
+
+    theorem implementation(
+        file: List<u8>, lines: Code,
+        encoded: Code::RightWith(ZObject::features, lines),
+        found: ZObject::Contains(Object::Target::sysv, file, b"compressBound_z", lines.bytes()),
+        steps: (own: Rights) → (base: Linear) → Program(own, base, lines) → Body(own, base, Bound::outcome),
+    ): Provider(file, lines.bytes()) {
+        Provider::mk(found, λ own sound cpu pc held => {
+            have ok := CPU::also_right(ZObject::features, own, cpu, lines, encoded);
+            have loaded: own.Holds(pc, lines.bytes() ++ []) := { rw(append_nil); held };
+            have p := Program::mk(sound, ok, Code::placed_in(own, pc, lines, [], loaded));
+            λ v at_pc top => { rw(Bound::ahead); steps(own, pc, p, v, at_pc, top) }
+        })
+    }
+
+    theorem gnu(
+        file: List<u8>, order: ZObject::Base,
+        found: ZObject::Contains(Object::Target::sysv, file, b"compressBound_z", ZObject::gcc(order).bytes()),
+    ): Provider(file, ZObject::gcc(order).bytes()) {
+        implementation(file, ZObject::gcc(order), ZObject::gcc_right(order), found,
+            λ own base p v at_pc top => ZObject::gcc_leaf(order, p, v, top, at_pc))
+    }
+
+    theorem llvm(
+        file: List<u8>,
+        found: ZObject::Contains(Object::Target::sysv, file, b"compressBound_z", ZObject::clang.bytes()),
+    ): Provider(file, ZObject::clang.bytes()) {
+        implementation(file, ZObject::clang, ZObject::clang_right, found,
+            λ own base p v at_pc top => ZObject::clang_leaf(p, v, top, at_pc))
+    }
+}

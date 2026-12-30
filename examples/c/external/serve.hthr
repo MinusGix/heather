@@ -1,0 +1,56 @@
+// A one-word, read-only function can satisfy an external call even
+// when the caller has its own tables, read-only sections and world.
+export import self::kept;
+import std::core::bool::{ impossible_ft };
+import x86::Thread::Calls;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::External {
+    fn scalar(id: ℕ) → Native::Routine {
+        Direct::one_word(id, [Native::Ty::word(Native::Width::w64)])
+    }
+
+    fn contract → Native::Facts { Native::Facts::mk([], [Some([])], 0) }
+
+    fn Body(own: Rights, at_: Linear, value: u64 → u64) → Sort(1) {
+        (v: View) → v.rip = at_
+            → ZObject::Top(own, v)
+            → Eventually(own, ZObject::Leaf(v, value(v.gpr.rdi)), v)
+    }
+
+    theorem serve(
+        { own: Rights }, at_: Linear, value: u64 → u64,
+        body: Body(own, at_, value),
+        id: ℕ, extra: List<Native::Rodata(own)>, n: u64, tables: List<u8>, base: Linear,
+    ): Native::ServesFor(own, contract.layout(tables), 0, base, at_, extra,
+        scalar(id), (n, ()), Inl((value(n), ())))
+    {
+        λ f _ slots _ a _ _ to regs o v entry given _ => {
+            let m := Native::Memory::mk(v.mem, o);
+            let s := Native::entered(f, regs, m);
+            have room: 0 < f.slots := { rw(slots); by omega };
+            have word: v.returnTo() = to :=
+                cong_fn(λ p => v.mem.word(64, 8, p), entry.sp.symm).trans(entry.back);
+            have top: ZObject::Top(own, v) := ZObject::Top::mk(
+                λ b hit => Inr(f.writes(b, Native::slot_inside(f, 0, room, b, { rw(entry.sp); hit }))),
+                { rw(word); entry.to_low },
+            );
+            have arg: v.gpr.rdi = n := Option::some_inj(entry.regs(4, by omega)).trans(given.fst);
+            have initial: ∀ i < 15, Native::all_regs(v.gpr).get(i) = Some(s.at(i)) :=
+                λ i h => entry.regs(i, h).trans(cong_fn(Some, Native::entered_reg(f, regs, m, i, h).symm));
+            Native::Arrives::quietly(s, v, body(v, entry.at_, top), λ w h => {
+                let t := state(f, w, m);
+                have back := home(f, v, w, m, to, value(v.gpr.rdi), h, entry.sp, Refl(), word, entry.kept, entry.up);
+                have out: t.at(0) = value(n) :=
+                    Option::some_inj(back.regs(0, by omega)).symm.trans(h.result).trans(cong_fn(value, arg));
+                Native::Walk::there(o, w, ⟨t, (Refl(), ⟨0, Native::Came::mk(
+                    back, λ i => i, Native::AsTold::mk([], Refl(), Native::means_first(7, by omega)),
+                    (out, ()), λ many => impossible_ft(many),
+                    kept(v, w, s.at, t.at, initial, back.regs, h.saved),
+                    unchanged(a, m),
+                )⟩)⟩)
+            })
+        }
+    }
+}

@@ -1,0 +1,68 @@
+// Bridge a leaf proved directly from the instruction bytes to Heather's
+// internal interface. In particular, recover the entire register file
+// and the exact frame contents, including the word popped by RET.
+export import examples::c::direct::arguments;
+export import examples::c::zobject::run;
+export import native::machine::given_right;
+export import native::machine::row;
+export import native::machine::waits;
+export import native::machine::renamed;
+export import native::machine::names;
+export import native::machine::convention;
+export import native::machine::x86;
+export import native::machine::landed;
+export import native::machine::ins;
+export import native::machine::arrives;
+export import native::object::compose;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Calls;
+
+namespace C::External {
+    fn state({ own: Rights }, f: Native::Frame(own), w: View, m: Native::Memory) → Native::Mach {
+        Native::entered(f, Direct::Arguments::registers(w), m)
+    }
+
+    theorem register(
+        { own: Rights }, f: Native::Frame(own), w: View, m: Native::Memory, i: ℕ,
+        small: i < 15,
+    ): Native::all_regs(w.gpr).get(i) = Some(state(f, w, m).at(i)) {
+        Direct::Arguments::word(w, i, small).trans(cong_fn(Some,
+            Native::entered_reg(f, Direct::Arguments::registers(w), m, i, small).symm))
+    }
+
+    theorem home(
+        { own: Rights }, f: Native::Frame(own), v, w: View, m: Native::Memory, to: Linear, result: u64,
+        h: ZObject::Leaf(v, result, w),
+        stack: Native::slot_at(f, 0) = v.gpr.rsp,
+        mem: v.mem = m.bytes,
+        back: v.returnTo() = to,
+        kept: v.kept = f.kept,
+        up: Native::StillUp(f, v),
+    ): Native::Home(own, f, 0, state(f, w, m), to, w) {
+        have same := h.memory.trans(mem);
+        have above: w.gpr.rsp = Native::slot_at(f, 1) :=
+            h.rsp.trans(cong_fn(λ p => p + bv(8, 64), stack.symm)).trans(Native::next_slot(f, 0));
+        Native::Home::mk(
+            h.rip.trans(back),
+            above,
+            register(f, w, m),
+            λ j small => {
+                rw(same, state, Native::entered_slot(f, Direct::Arguments::registers(w), m, j, small));
+                Refl()
+            },
+            λ a _ => cong_fn(λ bytes => bytes(a), same),
+            h.kept.trans(kept),
+            Native::row_same(Native::row_there(Native::reg_words(w.gpr), w),
+                λ p big => Native::entered_wide(f, Direct::Arguments::registers(w), m, p, big)),
+            λ clear => h.direction.trans(up(clear)),
+        )
+    }
+
+    theorem unchanged(
+        { own: Rights }, { f: Native::Frame(own) }, { may: ℕ → Bool }, a: Native::Areas(own, f, may), m: Native::Memory,
+    ): Native::OnlyMay(own, f, may, a, m, m) {
+        Native::OnlyMay::mk(λ _ _ _ => Refl(), λ k _ => Native::KeptThing::none(a.at_, k, m),
+            λ _ _ => Refl(), Native::earlier_self(m.world), λ _ x => x, λ clear => clear)
+    }
+}
