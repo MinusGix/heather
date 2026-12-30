@@ -7,6 +7,8 @@
 use std::fmt::Write;
 
 pub mod library;
+pub mod micro;
+pub mod scale;
 
 fn join(n: usize, sep: &str, f: impl Fn(usize) -> String) -> String {
     (0..n).map(f).collect::<Vec<_>>().join(sep)

@@ -419,6 +419,8 @@ impl Levels {
     }
     /// A level as it was written, without what is known about its parameters.
     pub fn written(&self, a: u32) -> &L { &self.exprs[a as usize] }
+    /// Number of interned level expressions in this solver table.
+    pub fn expr_count(&self) -> usize { self.exprs.len() }
     /// The source name of a parameter.
     pub fn label(&self, p: u16) -> Option<SymId> { self.params.get(p as usize).copied() }
 

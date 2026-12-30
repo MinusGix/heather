@@ -567,7 +567,7 @@ impl Module {
                 self.settled()?;
                 let _checking = trace::phase_of(trace::KERNEL, "declarations");
                 let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-                    self.publish(univ_params, &[], &checked, GAS, accept)
+                    self.publish(None, univ_params, &[], &checked, GAS, accept)
                 } else { self.db.get_mut().add_coind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected coinductive"))?;
                 let first = range.start;
                 self.register_coind(range, block, Member { name, class, prop: false, labels, modes, parents, ctors: vec![], projections, defaults, field_defaults, operators: vec![], hidden: vec![], called: vec![], prop_fields: vec![] });
@@ -622,7 +622,7 @@ impl Module {
         self.settled()?;
         let _checking = trace::phase_of(trace::KERNEL, "declarations");
         let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-            self.publish(block.univ_params, &[], &checked, GAS, accept)
+            self.publish(None, block.univ_params, &[], &checked, GAS, accept)
         } else { self.db.get_mut().add_ind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected block"))?;
         for member in &metadata { self.declare_operators(member); }
         let first = range.start;

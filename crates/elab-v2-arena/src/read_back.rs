@@ -19,12 +19,9 @@ impl Module {
         let result = self.printed(id).map(|text| {
             let mut read = self.reread(id, &text);
             // `xs[i]` in a statement has a proof to find.
-            if read.as_ref().is_err_and(|e| e.message == tactics::SYNC) && let Some(mut state) = self.tactics.take() {
-                let ready = self.sync_tactics_env(&mut state);
-                state.dispatching = true;
-                self.tactics = Some(state);
-                read = ready.and_then(|()| self.reread(id, &text));
-                self.tactics.as_mut().unwrap().dispatching = false;
+            if read.as_ref().is_err_and(|e| e.message == tactics::SYNC) {
+                self.prepare_tactics();
+                read = self.reread(id, &text);
             }
             let problem = read.unwrap_or_else(|e| {
                 let at = text.get(e.span.start.saturating_sub(self.preamble(id).len() as u32) as usize..).unwrap_or("");

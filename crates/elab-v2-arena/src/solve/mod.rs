@@ -429,7 +429,6 @@ pub(crate) struct Arena {
     /// The same for the parts that a pattern named, by context position, until
     /// their arm is a function.
     pub(crate) parts: Vec<(usize, heather_syntax_v2::SymId)>,
-    pub(crate) leaves: Vec<(k1_arena::ExprId, heather_k1::Expr)>,
     pub(crate) slots: Vec<Slot>,
     pub(crate) trail: Vec<MetaId>,
     /// Solutions that got a plainer name since, and what they were.
@@ -613,7 +612,6 @@ impl Arena {
     }
     pub fn reset(&mut self) {
         self.rollback(Mark(0, 0, 0, Default::default(), Default::default(), (0, 0), [0; 4]));
-        self.leaves.clear();
         self.questions.clear();
         self.misfits.clear();
         self.stated = 0;

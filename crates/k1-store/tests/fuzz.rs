@@ -1,20 +1,11 @@
 #![forbid(unsafe_code)]
 
-use heather_k1_store::{Decl, Error, Segment, encode};
+use heather_k1_store::{Decl, Error, Segment, checksum as hash, encode};
 use std::io::{Cursor, ErrorKind};
 
 const HEADER: usize = 24;
 const ROW: usize = 32;
 const SEED: u64 = 0x4b31_4442_cafe_1234;
-
-fn hash(bytes: &[u8]) -> u64 {
-    let mut h = 14695981039346656037u64;
-    for &b in bytes {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(1099511628211);
-    }
-    h
-}
 
 fn decl(kind: u16, interface: &'static [u8], body: &'static [u8]) -> Decl<'static> {
     Decl {

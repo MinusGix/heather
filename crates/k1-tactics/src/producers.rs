@@ -75,20 +75,21 @@ impl Simp<'_> {
             };
             // A singleton block lays out the type, both constructors, then Rec.
             let rec = id.checked_add(3).ok_or(Error::Overflow)?;
-            let binary = matches!(
-                self.env.decl(rec).map(|d| &d.kind),
-                Ok(Kind::Rec {
-                    params: 0,
-                    indices: 0,
-                    prefix: 3,
-                    ..
-                })
-            );
-            let nullary = |j| {
+            let binary = self.env.decl(rec).is_ok_and(|d| {
                 matches!(
-                    self.env.decl(id + j).map(|d| &d.kind),
-                    Ok(Kind::Ctor { rec: r, fields, .. }) if *r == rec && fields.is_empty()
+                    d.kind,
+                    Kind::Rec {
+                        params: 0,
+                        indices: 0,
+                        prefix: 3,
+                        ..
+                    }
                 )
+            });
+            let nullary = |j| {
+                self.env.decl(id + j).is_ok_and(|d| {
+                    matches!(&d.kind, Kind::Ctor { rec: r, fields, .. } if *r == rec && fields.is_empty())
+                })
             };
             if !matches!(self.env.decl(*id)?.kind, Kind::Ind)
                 || !binary

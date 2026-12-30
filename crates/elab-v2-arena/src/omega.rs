@@ -1,14 +1,18 @@
-//! Lazy reference prefix and transactional arithmetic installation.
+//! Lazy arena-backed tactic environment and transactional arithmetic installation.
 use super::*;
 use heather_k1_nat::NatPrelude;
+use heather_k1_tactics::{EntryRef, KernelEnv};
+use std::sync::Arc;
 
 pub(super) const MISSING_ARITHMETIC: &str = "this Nat operation needs the arithmetic library. Add `import std::num;`";
 
 #[derive(Default)]
 pub(super) struct State {
-    pub env: k::Draft,
-    /// How many late imports `env` has.
-    late: usize,
+    /// Temporary arena copy with staged `#nat/0`, `#acc/0`, or `decreases` views
+    /// before they are committed to `Module::db`. `None` on the common path.
+    pub staged: Option<std::cell::RefCell<k1_arena::Arena>>,
+    /// Lazily exported `k1::Entry` views keyed by slot ID.
+    pub entries: std::cell::RefCell<HashMap<u32, Arc<k::Entry>>>,
     /// Installed built-in `Nat` arithmetic prelude (`#nat/0`).
     pub omega: Option<NatPrelude>,
     pub decreases: Option<decreases::Support>,
@@ -17,7 +21,6 @@ pub(super) struct State {
     pub pending: Vec<k::Decl>,
     pub dispatching: bool,
     pub assumptions: std::cell::RefCell<heather_k1_tactics::live::Assumptions>,
-    pub live: std::cell::RefCell<Option<heather_k1_tactics::live::CompiledTacticLib<k1_arena::Arena>>>,
 }
 
 impl From<k::Error> for Box<Error> {
@@ -35,20 +38,240 @@ impl From<k::Error> for Box<Error> {
 impl State {
     /// The same declarations and lemmas, without what was built from them.
     fn copy(&self) -> Self {
-        let Self { env, late, omega, decreases, ring, pending, dispatching, assumptions: _, live: _ } = self;
-        Self { env: env.clone(), late: *late, omega: omega.clone(), decreases: *decreases, ring: ring.clone(),
-            pending: pending.clone(), dispatching: *dispatching, assumptions: Default::default(), live: Default::default() }
+        let Self { staged, entries: _, omega, decreases, ring, pending, dispatching, assumptions: _ } = self;
+        Self {
+            staged: staged.as_ref().map(|db| db.borrow().copy().into()),
+            entries: Default::default(),
+            omega: omega.clone(),
+            decreases: *decreases,
+            ring: ring.clone(),
+            pending: pending.clone(),
+            dispatching: *dispatching,
+            assumptions: Default::default(),
+        }
+    }
+}
+
+pub(super) struct CheckedSupport {
+    pub(super) nat: Vec<(k1_arena::CheckedEntry, Vec<u32>)>,
+    pub(super) acc_block: (k1_arena::CheckedEntry, Vec<u32>),
+    pub(super) acc_defs: Vec<(k1_arena::CheckedEntry, Vec<u32>)>,
+}
+
+pub(super) fn cached_support_checked() -> &'static CheckedSupport {
+    static CACHE: std::sync::OnceLock<CheckedSupport> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        let mut db = k1_arena::Arena::new(true);
+        let mut nat = Vec::with_capacity(heather_k1_nat::BLOCK_LEN);
+        for d in NatPrelude::base_decls() {
+            let Checked::Term(t) = input(&mut db, d, &mut Ok).expect("nat support term") else {
+                panic!("expected nat term");
+            };
+            let id = db.add(t.univ_params, t.decl, GAS).expect("check nat support");
+            nat.push(db.capture_checked_term(id).expect("capture nat support"));
+        }
+        let base_acc = decreases::support_base_decls();
+        let Checked::Block(acc_b) = input(&mut db, &base_acc[0], &mut Ok).expect("acc block") else {
+            panic!("expected acc block");
+        };
+        let acc_range = db.add_ind(&acc_b, GAS).expect("check acc block");
+        let acc_block = db
+            .capture_checked_block(acc_range, &k1_arena::CheckedBlock::Ind(acc_b))
+            .expect("capture acc block");
+        let mut acc_defs = Vec::with_capacity(base_acc.len() - 1);
+        for d in &base_acc[1..] {
+            let Checked::Term(t) = input(&mut db, d, &mut Ok).expect("acc def") else {
+                panic!("expected acc def");
+            };
+            let id = db.add(t.univ_params, t.decl, GAS).expect("check acc def");
+            acc_defs.push(db.capture_checked_term(id).expect("capture acc def"));
+        }
+        CheckedSupport { nat, acc_block, acc_defs }
+    })
+}
+
+pub(super) fn as_batch_decl(c: &Checked, fuel: u64) -> k1_arena::BatchDecl<'_> {
+    match c {
+        Checked::Term(t) => k1_arena::BatchDecl::Term { params: t.univ_params, decl: t.decl, fuel },
+        Checked::Block(b) => k1_arena::BatchDecl::Ind { block: b, fuel: GAS },
+        Checked::Coind(b) => k1_arena::BatchDecl::Coind { block: b, fuel: GAS },
+    }
+}
+
+pub(super) fn stage_nat_into(db: &mut k1_arena::Arena) -> Result<(NatPrelude, Vec<k::Decl>)> {
+    let first = u32::try_from(db.len()).map_err(|_| k::Error::Overflow)?;
+    let cached = cached_support_checked();
+    let mut dep_buf = Vec::new();
+    let mut imported = 0usize;
+    for (entry, base_deps) in &cached.nat {
+        dep_buf.clear();
+        for &d in base_deps {
+            dep_buf.push(first.checked_add(d).ok_or(k::Error::Overflow)?);
+        }
+        if db.import_verified_term(entry, &dep_buf, GAS)?.is_some() {
+            imported += 1;
+        } else {
+            break;
+        }
+    }
+    if imported != cached.nat.len() {
+        if imported != 0 {
+            return Err("partial verified nat staging".into());
+        }
+        let mut map = |id: u32| first.checked_add(id).ok_or(k::Error::Overflow);
+        for d in NatPrelude::base_decls() {
+            let Checked::Term(t) = input(db, d, &mut map)? else {
+                return Err("unexpected nat prelude entry".into());
+            };
+            db.add(t.univ_params, t.decl, GAS)?;
+        }
+    }
+    Ok(NatPrelude::decls_at(first)?)
+}
+
+pub(super) fn stage_acc_into(db: &mut k1_arena::Arena, nat_base: u32) -> Result<(decreases::Support, Vec<k::Decl>)> {
+    let first = u32::try_from(db.len()).map_err(|_| k::Error::Overflow)?;
+    let nat_len = heather_k1_nat::BLOCK_LEN as u32;
+    let map_id = |id: u32| -> k::Result<u32> {
+        if id < nat_len {
+            nat_base.checked_add(id)
+        } else {
+            first.checked_add(id - nat_len)
+        }
+        .ok_or(k::Error::Overflow)
+    };
+    let cached = cached_support_checked();
+    let mut dep_buf = Vec::new();
+    let mut ok = true;
+    let (entry, base_deps) = &cached.acc_block;
+    for &d in base_deps {
+        dep_buf.push(map_id(d)?);
+    }
+    let mut imported_any = false;
+    if db.import_verified_block(entry, &dep_buf, GAS)?.is_some() {
+        imported_any = true;
+        for (entry, base_deps) in &cached.acc_defs {
+            dep_buf.clear();
+            for &d in base_deps {
+                dep_buf.push(map_id(d)?);
+            }
+            if db.import_verified_term(entry, &dep_buf, GAS)?.is_none() {
+                ok = false;
+                break;
+            }
+        }
+    } else {
+        ok = false;
+    }
+    if !ok {
+        if imported_any {
+            return Err("partial verified acc staging".into());
+        }
+        let mut map = map_id;
+        for d in decreases::support_base_decls() {
+            match input(db, d, &mut map)? {
+                Checked::Block(block) => {
+                    db.add_ind(&block, GAS)?;
+                }
+                Checked::Term(t) => {
+                    db.add(t.univ_params, t.decl, GAS)?;
+                }
+                Checked::Coind(_) => return Err("unexpected decreases prelude entry".into()),
+            }
+        }
+    }
+    let decls = decreases::relocate_support_decls(nat_base, first)?;
+    Ok((decreases::Support { acc: first, rec: first + 2, nat_lt_wf: first + 6 }, decls))
+}
+
+impl KernelEnv for Module {
+    fn len(&self) -> usize {
+        self.active_db().borrow().len()
+    }
+    fn is_vacant(&self, id: u32) -> bool {
+        self.active_db().borrow().is_vacant(id)
+    }
+    fn decl(&self, id: u32) -> k::Result<EntryRef<'_>> {
+        if let Some(state) = &self.tactics
+            && let Some(hit) = state.entries.borrow().get(&id)
+        {
+            return Ok(EntryRef::Shared(Arc::clone(hit)));
+        }
+        let mut entry = self.active_db().borrow().export_entry(id)?;
+        // No tactic opens Native code that comes with its proof.
+        if matches!(entry.kind, k::Kind::Def(_))
+            && let k::Node::Const(head, _) = **entry.ty.spine().0
+            && Some(head) == self.names.imported("native::native", "Native")
+        {
+            entry.kind = k::Kind::Axiom;
+        }
+        let arc = Arc::new(entry);
+        if let Some(state) = &self.tactics {
+            state.entries.borrow_mut().insert(id, Arc::clone(&arc));
+        }
+        Ok(EntryRef::Shared(arc))
+    }
+    fn check_decl(&self, d: &k::Decl, fuel: u64) -> k::Result<()> {
+        self.active_db().borrow_mut().check_expr_decl(d, fuel)
+    }
+    fn infer(&self, univ_params: u16, e: &k::Expr, fuel: u64) -> k::Result<k::Expr> {
+        self.active_db().borrow_mut().infer_expr(univ_params, e, fuel)
+    }
+    fn whnf(&self, univ_params: u16, e: &k::Expr, fuel: u64) -> k::Result<k::Expr> {
+        self.active_db().borrow_mut().evaluate(univ_params, &[], e, &mut k::Fuel::new(fuel))
+    }
+    fn whnf_in(&self, univ_params: u16, ctx: &[k::Expr], e: &k::Expr, fuel: u64) -> k::Result<k::Expr> {
+        self.active_db().borrow_mut().evaluate(univ_params, ctx, e, &mut k::Fuel::new(fuel))
+    }
+    fn def_eq(&self, univ_params: u16, a: &k::Expr, b: &k::Expr, fuel: u64) -> k::Result<bool> {
+        self.active_db().borrow_mut().agree(univ_params, &[], a, b, &mut k::Fuel::new(fuel))
     }
 }
 
 impl Module {
-    /// Give the tactics the declarations so far, which the first one to run
-    /// would do otherwise.
+    #[inline]
+    pub(super) fn active_db(&self) -> &std::cell::RefCell<k1_arena::Arena> {
+        self.tactics
+            .as_ref()
+            .and_then(|s| s.staged.as_ref())
+            .unwrap_or(&self.db)
+    }
+
+    #[inline]
+    pub(super) fn has_staged(&self) -> bool {
+        self.tactics.as_ref().is_some_and(|s| s.staged.is_some())
+    }
+
+    /// Next slot ID visible to tactics and loop/lifting helpers (including staged support).
+    #[inline]
+    pub(super) fn staged_len(&self) -> usize {
+        self.tactics
+            .as_ref()
+            .and_then(|s| s.staged.as_ref())
+            .map_or(self.count, |db| db.borrow().len())
+    }
+
+    /// Add one temporary declaration view into the staged arena used by `decreases`.
+    pub(super) fn stage_decl(&mut self, d: &k::Decl, fuel: u64) -> k::Result<std::ops::Range<u32>> {
+        let state = self.tactics.as_mut().expect("staged tactic state");
+        let db = state.staged.as_mut().expect("staged arena").get_mut();
+        let cp = db.checkpoint();
+        let checked = match input(db, d, &mut Ok) {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = db.rewind(cp);
+                return Err(e);
+            }
+        };
+        let item = as_batch_decl(&checked, fuel);
+        db.add_batch(cp, &[item])
+            .map(|ranges| ranges[0].clone())
+            .map_err(|(_, e)| e)
+    }
+
+    /// Ensure the tactic state container is allocated (O(1), no prefix copy).
     pub fn prepare_tactics(&mut self) {
-        let mut state = self.tactics.take().unwrap_or_default();
-        // Whatever is wrong will be found again by the first that needs it.
-        let _ = self.sync_tactics_env(&mut state);
-        self.tactics = Some(state);
+        self.tactics.get_or_insert_with(Default::default);
     }
 
     /// Another module at the same point, between two declarations. It saves
@@ -92,6 +315,8 @@ impl Module {
             observations: self.observations.clone(),
             prop_projections: self.prop_projections.clone(),
             instances: self.instances.clone(),
+            imported_head_keys: Default::default(),
+            imported_parent_keys: Default::default(),
             delta: self.delta.clone(),
             reads: self.reads.clone(),
             head_names: self.head_names.clone(),
@@ -106,6 +331,7 @@ impl Module {
             interface_defs: self.interface_defs.clone(),
             sealed_mode: self.sealed_mode.clone(),
             explaining: self.explaining,
+            warn_unary: self.warn_unary,
             format_on_demand: self.format_on_demand,
             told_less: Default::default(),
             missing: self.missing.clone(),
@@ -153,59 +379,6 @@ impl Module {
         })
     }
 
-    fn stage(state: &mut State, new_nat: bool, new_acc: bool) -> Result<()> {
-        if new_nat {
-            let (laws, block) = NatPrelude::install_with_decls(&mut state.env)?;
-            state.pending.extend(block);
-            state.omega = Some(laws);
-        }
-        if new_acc {
-            let laws = state.omega.clone().unwrap();
-            state.decreases = Some(decreases::install_support(state,&laws)?);
-        }
-        Ok(())
-    }
-
-    /// Reconstruct one deterministic generated installation.
-    pub(super) fn load_support(&mut self, name: &str) -> Result<Vec<Checked>> {
-        let mut state = self.tactics.take().unwrap_or_default();
-        self.sync_tactics_env(&mut state)?;
-        match name {
-            "#nat/0" if state.omega.is_none() => Self::stage(&mut state, true, false)?,
-            "#acc/0" if state.decreases.is_none() && state.omega.is_some() =>
-                Self::stage(&mut state, false, true)?,
-            _ => return Err("unexpected installation".into()),
-        }
-        let mut batch = Vec::new();
-        let first = self.count as u32;
-        for d in state.pending.drain(..) {
-            if let k::Decl::IndBlock(b) = d {
-                let block = decreases::import_ind_block(self.db.get_mut(), &b)?;
-                self.count = self.db.get_mut().add_ind(&block, GAS)?.end as usize;
-                batch.push(Checked::Block(block));
-            } else {
-                let decl = term(self.db.get_mut(), &d)?;
-                let id = self.db.get_mut().add(0, decl, GAS)?;
-                self.count = id as usize + 1;
-                if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
-                batch.push(Checked::Term(CheckedTerm { decl, univ_params: 0 }));
-            }
-        }
-        self.derivations.append(first, &mut batch.clone());
-        self.along_measures = state.decreases.map(|d| d.rec);
-        self.tactics = Some(state);
-        Ok(batch)
-    }
-
-    /// A slot was filled after later ones. Copies of the prefix have to follow.
-    pub(super) fn arrived_late(&mut self, slot: u32) {
-        self.late.push(slot);
-        if let Some(state) = &mut self.tactics {
-            state.assumptions.take();
-            state.live.take();
-        }
-    }
-
     /// Add a slot to a copy of the checked prefix. Returns the next slot.
     pub(super) fn mirror(&self, db: &mut k1_arena::Arena, id: u32) -> k::Result<u32> {
         if self.is_vacant(id) { db.leave(id + 1); return Ok(id + 1) }
@@ -213,80 +386,160 @@ impl Module {
         replay(db, &self.entry(id)?, CERTIFICATE_GAS)
     }
 
-    /// A disposable copy of the checked prefix.
-    pub(super) fn replica(&self) -> k::Result<k1_arena::Arena> {
-        let mut db = k1_arena::Arena::new(self.intern);
-        let mut id = 0;
-        while id < self.count as u32 { id = self.mirror(&mut db, id)?; }
-        Ok(db)
-    }
-
-    pub(super) fn sync_tactics_env(&self, state: &mut State) -> Result<()> {
-        let _phase = trace::phase("copy for tactics");
-        // The fast kernel has checked these and will check the finished proof. No
-        // tactic opens code that comes with its proof.
-        let native = self.names.imported("native::native", "Native");
-        let signature = |id| -> k::Result<k::Decl> {
-            Ok(k::Decl::Axiom { univ_params: self.arity(id), ty: self.db.borrow().export(self.db.borrow().decl_type(id)?)? })
-        };
-        let add = |id: u32, env: &mut k::Draft| -> Result<()> {
-            let mut decl = self.entry(id)?;
-            if let k::Decl::Def { univ_params, ty, .. } = &decl
-                && let k::Node::Const(head, _) = **ty.spine().0 && Some(head) == native
-            {
-                decl = k::Decl::Axiom { univ_params: *univ_params, ty: ty.clone() };
-            }
-            match &decl {
-                k::Decl::Def { .. } | k::Decl::Axiom { .. } => env.assume(id, decl)?,
-                _ => {
-                    let added = if (id as usize) < env.len() { env.fill(id, &decl, GAS) } else { env.add(&decl, GAS) };
-                    match added {
-                        Ok(_) => {}
-                        // It takes too long to check again. Its names and their types are enough
-                        // for every proof that doesn't compute with it.
-                        Err(k::Error::Fuel | k::Error::Depth | k::Error::Overflow) => {
-                            for id in self.block_entries(id) { env.assume(id, signature(id)?)?; }
+    /// Reconstruct one deterministic generated installation directly into the
+    /// fast kernel arena. When `!live`, imports process-cached `CheckedEntry`
+    /// snapshots directly without walking `k1::Decl` or looking up `FactTable`.
+    pub(super) fn load_support(&mut self, name: &str, live: bool) -> Result<(Vec<Checked>, bool)> {
+        let mut state = self.tactics.take().unwrap_or_default();
+        let first = u32::try_from(self.count).map_err(|_| k::Error::Overflow)?;
+        let mut batch = Vec::new();
+        let mut used_verified = false;
+        match name {
+            "#nat/0" if state.omega.is_none() => {
+                let laws = NatPrelude::at_base(first)?;
+                if !live {
+                    let cached = cached_support_checked();
+                    let mut dep_buf = Vec::new();
+                    let mut ok = true;
+                    for (entry, base_deps) in &cached.nat {
+                        dep_buf.clear();
+                        for &d in base_deps {
+                            dep_buf.push(first.checked_add(d).ok_or(k::Error::Overflow)?);
                         }
-                        Err(e) => return Err(e.into()),
+                        if let Some((id, univ_params, decl)) = self.db.get_mut().import_verified_term(entry, &dep_buf, GAS)? {
+                            self.count = id as usize + 1;
+                            if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
+                            batch.push(Checked::Term(CheckedTerm { decl, univ_params }));
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if ok {
+                        used_verified = true;
+                    } else if !batch.is_empty() {
+                        return Err("partial verified nat support import".into());
                     }
                 }
+                if batch.is_empty() {
+                    let mut map = |id: u32| first.checked_add(id).ok_or(k::Error::Overflow);
+                    for d in NatPrelude::base_decls() {
+                        let Checked::Term(t) = input(self.db.get_mut(), d, &mut map)? else {
+                            return Err("unexpected nat prelude entry".into());
+                        };
+                        let id = self.db.get_mut().add(t.univ_params, t.decl, GAS)?;
+                        self.count = id as usize + 1;
+                        if let Decl::Def(_, body) = t.decl { self.unfolds(id, body); }
+                        batch.push(Checked::Term(t));
+                    }
+                }
+                state.omega = Some(laws);
             }
-            Ok(())
-        };
-        for &id in &self.late[state.late..] {
-            if (id as usize) < state.env.len() && state.env.is_vacant(id) { add(id, &mut state.env)?; }
-        }
-        state.late = self.late.len();
-        while state.env.len() < self.count {
-            let id = state.env.len() as u32;
-            // Producers distinguish their sealed theorems from axioms
-            // when rebuilding a discarded view after rollback.
-            if state.omega.as_ref().is_some_and(|o| o.add == id) {
-                NatPrelude::install_with_decls(&mut state.env)?;
-            } else if state.decreases.as_ref().is_some_and(|d| d.acc == id) {
-                state.env.add(&decreases::acc_decl(), GAS)?;
-            } else if self.is_vacant(id) {
-                state.env.leave(id as usize + 1);
-            } else {
-                add(id, &mut state.env)?;
+            "#acc/0" if state.decreases.is_none() && state.omega.is_some() => {
+                let nat_base = state.omega.as_ref().unwrap().add;
+                let nat_len = heather_k1_nat::BLOCK_LEN as u32;
+                let map_id = |id: u32| -> k::Result<u32> {
+                    if id < nat_len {
+                        nat_base.checked_add(id)
+                    } else {
+                        first.checked_add(id - nat_len)
+                    }.ok_or(k::Error::Overflow)
+                };
+                if !live {
+                    let cached = cached_support_checked();
+                    let mut dep_buf = Vec::new();
+                    let mut ok = true;
+                    {
+                        let (entry, base_deps) = &cached.acc_block;
+                        for &d in base_deps { dep_buf.push(map_id(d)?); }
+                        if let Some((range, k1_arena::CheckedBlock::Ind(block))) = self.db.get_mut().import_verified_block(entry, &dep_buf, GAS)? {
+                            self.count = range.end as usize;
+                            batch.push(Checked::Block(block));
+                        } else {
+                            ok = false;
+                        }
+                    }
+                    if ok {
+                        for (entry, base_deps) in &cached.acc_defs {
+                            dep_buf.clear();
+                            for &d in base_deps { dep_buf.push(map_id(d)?); }
+                            if let Some((id, univ_params, decl)) = self.db.get_mut().import_verified_term(entry, &dep_buf, GAS)? {
+                                self.count = id as usize + 1;
+                                if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
+                                batch.push(Checked::Term(CheckedTerm { decl, univ_params }));
+                            } else {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if ok {
+                        used_verified = true;
+                    } else if !batch.is_empty() {
+                        return Err("partial verified acc support import".into());
+                    }
+                }
+                if batch.is_empty() {
+                    let mut map = map_id;
+                    for d in decreases::support_base_decls() {
+                        match input(self.db.get_mut(), d, &mut map)? {
+                            Checked::Block(block) => {
+                                self.count = self.db.get_mut().add_ind(&block, GAS)?.end as usize;
+                                batch.push(Checked::Block(block));
+                            }
+                            Checked::Term(t) => {
+                                let id = self.db.get_mut().add(t.univ_params, t.decl, GAS)?;
+                                self.count = id as usize + 1;
+                                if let Decl::Def(_, body) = t.decl { self.unfolds(id, body); }
+                                batch.push(Checked::Term(t));
+                            }
+                            Checked::Coind(_) => return Err("unexpected decreases prelude entry".into()),
+                        }
+                    }
+                }
+                state.decreases = Some(decreases::Support {
+                    acc: first,
+                    rec: first + 2,
+                    nat_lt_wf: first + 6,
+                });
             }
+            _ => return Err("unexpected installation".into()),
         }
-        Ok(())
+        self.derivations.append(first, &mut batch.clone());
+        self.along_measures = state.decreases.map(|d| d.rec);
+        self.tactics = Some(state);
+        Ok((batch, used_verified))
     }
 
-    /// Whether the source of a declaration already says that it needs tactics,
-    /// and which. Otherwise it only starts over once it meets one.
+    /// A slot was filled after later ones. Cached tactic views must drop it.
+    pub(super) fn arrived_late(&mut self, slot: u32) {
+        self.late.push(slot);
+        if let Some(state) = &mut self.tactics {
+            state.entries.get_mut().remove(&slot);
+            state.assumptions.take();
+        }
+    }
+
+    /// Whether a declaration needs to initialize tactic state before running.
+    /// Since tactics query `Module::db` directly via `KernelEnv`, no prefix
+    /// copy is needed once `self.tactics` exists.
     pub(super) fn begins_with_tactics(&self, ast: &s::Ast<'_>, root: s::DeclId) -> bool {
-        if !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) || self.operations().is_none() || decreases::measure_for(ast, root).is_some() { return false }
-        requested(ast, ast[root].span).copy
+        if self.tactics.is_some()
+            || !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..))
+            || decreases::measure_for(ast, root).is_some()
+        {
+            return false;
+        }
+        let req = requested(ast, ast[root].span);
+        req.copy && !req.omega
     }
 
     #[cold]
     pub(super) fn retry_tactics(&mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>) -> Result<()> {
-        // A decreases declaration already synchronized and staged its own
-        // arithmetic. Never start a second transaction on its failure.
-        if decreases::measure_for(ast,root).is_some() { return Err(original) }
+        // A decreases declaration already staged its own arithmetic. Never start
+        // a second transaction on its failure.
+        if decreases::measure_for(ast, root).is_some() { return Err(original) }
         // The proof was found and was too long. Finding it again won't help.
         if original.resource && original.message == LONG_CERTIFICATE { return Err(original) }
         // It starts again anyway, with what it asked for.
@@ -309,6 +562,9 @@ impl Module {
         let asked = self.asked.replace(false);
         let (copy, omega) = (copy || loops || hole || asked, omega || loops || hole || asked);
         if !copy && original.message != hooks::SYNC { return Err(original) }
+        if self.tactics.is_some() && !(omega && self.operations().is_none()) {
+            return Err(original);
+        }
         if self.with_tactics(ast, root, accept, scratch, omega)? { Ok(()) } else { Err(original) }
     }
 
@@ -320,8 +576,14 @@ impl Module {
         let new_omega = omega && state.omega.is_none();
         state.dispatching = true;
         let prepared = (|| -> Result<()> {
-            self.sync_tactics_env(&mut state)?;
-            Self::stage(&mut state, new_omega, false)?;
+            if new_omega {
+                let mut staged = self.db.borrow().copy();
+                let (laws, block) = stage_nat_into(&mut staged)?;
+                state.staged = Some(staged.into());
+                state.entries.get_mut().clear();
+                state.pending.extend(block);
+                state.omega = Some(laws);
+            }
             Ok(())
         })();
         self.tactics = Some(state);
@@ -332,7 +594,8 @@ impl Module {
         let state = self.tactics.as_mut().unwrap();
         state.dispatching = false;
         if (!matches!(result, Ok(true)) || Self::is_test(ast, root)) && new_omega {
-            state.env.truncate(self.count);
+            state.staged = None;
+            state.entries.get_mut().clear();
             state.pending.clear();
             state.omega = None;
             state.ring = Default::default();
@@ -342,77 +605,84 @@ impl Module {
 
     #[cold]
     /// Check an ephemeral `test theorem` that relies on pending tactic helpers
-    /// in a disposable replica without publishing either helpers or theorem.
-    pub(super) fn check_with_pending(&mut self, params: u16, before: &[Decl], decl: &Checked, fuel: u64) -> k::Result<()> {
+    /// or local loops using `Arena::check_batch`, always rewinding back to `cp`.
+    pub(super) fn check_with_pending(
+        &mut self,
+        cp: k1_arena::Checkpoint,
+        params: u16,
+        before: &[Decl],
+        decl: &Checked,
+        fuel: u64,
+    ) -> k::Result<()> {
         let part = GAS.max(fuel);
-        let mut db = self.replica()?;
-        for d in self.tactics.iter().flat_map(|s| &s.pending) {
-            replay(&mut db, d, part)?;
+        let mut inputs = Vec::new();
+        if let Some(state) = &self.tactics {
+            for d in &state.pending {
+                match input(self.db.get_mut(), d, &mut Ok) {
+                    Ok(c) => inputs.push(c),
+                    Err(e) => {
+                        let _ = self.db.get_mut().rewind(cp);
+                        return Err(e);
+                    }
+                }
+            }
         }
-        for &d in before {
-            let input = Checked::Term(CheckedTerm { decl: d, univ_params: params });
-            replay(&mut db, &self.reference_input(&input, params)?, part)?;
+        inputs.extend(before.iter().map(|&decl| Checked::Term(CheckedTerm { decl, univ_params: params })));
+        let mut batch = Vec::with_capacity(inputs.len() + 1);
+        for item in &inputs {
+            batch.push(as_batch_decl(item, part));
         }
-        replay(&mut db, &self.reference_input(decl, params)?, fuel)?;
-        self.db.get_mut().steps += db.steps;
-        Ok(())
+        batch.push(as_batch_decl(decl, fuel));
+        self.db.get_mut().check_batch(cp, &batch).map_err(|(_, e)| e)
     }
 
     #[cold]
-    /// Add a declaration after the helpers and loops it uses, or nothing.
-    pub(super) fn publish(&mut self, params: u16, before: &[Decl], decl: &Checked, fuel: u64,
-        accept: &mut dyn FnMut(Checked)) -> k::Result<std::ops::Range<u32>> {
-        // A published arena prefix cannot be rewound. Preflight the entire
-        // batch in a disposable arena before touching the checked prefix. Both
-        // have the same limit. The order of the terms can differ and with it the
-        // number of steps, so the second time may take twice as many.
+    /// Atomically check and publish a declaration after its pending helpers and
+    /// loops directly in `self.db`, rolling everything back to `cp` on error.
+    pub(super) fn publish(
+        &mut self,
+        cp: Option<k1_arena::Checkpoint>,
+        params: u16,
+        before: &[Decl],
+        decl: &Checked,
+        fuel: u64,
+        accept: &mut dyn FnMut(Checked),
+    ) -> k::Result<std::ops::Range<u32>> {
         let part = GAS.max(fuel);
-        let mut db = self.replica()?;
-        let mut inputs = vec![];
-        for d in self.tactics.iter().flat_map(|s| &s.pending) {
-            replay(&mut db, d, part)?;
-            inputs.push(if let k::Decl::IndBlock(b) = d {
-                Checked::Block(decreases::import_ind_block(self.db.get_mut(),b).map_err(|_| k::Error::InvalidBlock)?)
-            } else {
-                Checked::Term(CheckedTerm { decl: term(self.db.get_mut(),d)?, univ_params: 0 })
-            });
-        }
-        let helpers = inputs.len();
-        inputs.extend(before.iter().map(|&decl| Checked::Term(CheckedTerm { decl, univ_params: params })));
-        for input in &inputs[helpers..] { replay(&mut db, &self.reference_input(input, params)?, part)?; }
-        replay(&mut db, &self.reference_input(decl, params)?, fuel)?;
-        for input in &inputs {
-            let (d, params) = match input {
-                Checked::Block(b) => { self.db.get_mut().add_ind(b,2*GAS)?; continue }
-                Checked::Term(t) => (t.decl, t.univ_params),
-                _ => unreachable!(),
-            };
-            let id = self.db.get_mut().add(params, d, 2*part)?;
-            if let Decl::Def(_, body) = d { self.unfolds(id, body); }
-        }
-        let range = match decl {
-            Checked::Term(d) => {
-                let id = self.db.get_mut().add(params, d.decl, 2*fuel)?;
-                id..id+1
+        let cp = cp.unwrap_or_else(|| self.db.get_mut().checkpoint());
+        let mut inputs = Vec::new();
+        if let Some(state) = &self.tactics {
+            for d in &state.pending {
+                match input(self.db.get_mut(), d, &mut Ok) {
+                    Ok(c) => inputs.push(c),
+                    Err(e) => {
+                        let _ = self.db.get_mut().rewind(cp);
+                        return Err(e);
+                    }
+                }
             }
-            Checked::Block(b) => self.db.get_mut().add_ind(b,2*GAS)?,
-            Checked::Coind(b) => self.db.get_mut().add_coind(b,2*GAS)?,
-        };
-        if let Some(s) = &mut self.tactics { s.pending.clear() }
-        inputs.into_iter().for_each(accept);
-        Ok(range)
-    }
-}
-
-pub(super) fn term(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<Decl> {
-    Ok(match d {
-        k::Decl::Axiom { ty,.. } => Decl::Axiom(db.import(ty)?),
-        k::Decl::Def { ty,body,reducible,.. } => {
-            let (t,b) = (db.import(ty)?,db.import(body)?);
-            if *reducible { Decl::Def(t,b) } else { Decl::Theorem(t,b) }
         }
-        _ => return Err(k::Error::InvalidBlock),
-    })
+        inputs.extend(before.iter().map(|&decl| Checked::Term(CheckedTerm { decl, univ_params: params })));
+        let mut batch = Vec::with_capacity(inputs.len() + 1);
+        for item in &inputs {
+            batch.push(as_batch_decl(item, part));
+        }
+        batch.push(as_batch_decl(decl, fuel));
+        let ranges = self.db.get_mut().add_batch(cp, &batch).map_err(|(_, e)| e)?;
+        for (item, range) in inputs.iter().zip(&ranges) {
+            if let Checked::Term(t) = item && let Decl::Def(_, body) = t.decl {
+                self.unfolds(range.start, body);
+            }
+        }
+        if let Some(s) = &mut self.tactics {
+            s.pending.clear();
+            if s.staged.take().is_some() {
+                s.entries.get_mut().clear();
+            }
+        }
+        inputs.into_iter().for_each(accept);
+        Ok(ranges.last().unwrap().clone())
+    }
 }
 
 /// Bring a declaration into the arena, with other slots for its constants.
@@ -454,9 +724,9 @@ pub(super) fn input(db: &mut k1_arena::Arena, d: &k::Decl, slot: &mut dyn FnMut(
 
 pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl, fuel: u64) -> k::Result<u32> {
     Ok(match input(db, d, &mut Ok)? {
-        Checked::Term(t) => db.add(t.univ_params,t.decl,fuel)? + 1,
-        Checked::Coind(b) => db.add_coind(&b,GAS)?.end,
-        Checked::Block(b) => db.add_ind(&b,GAS)?.end,
+        Checked::Term(t) => db.add(t.univ_params, t.decl, fuel)? + 1,
+        Checked::Coind(b) => db.add_coind(&b, GAS)?.end,
+        Checked::Block(b) => db.add_ind(&b, GAS)?.end,
     })
 }
 
@@ -466,7 +736,7 @@ pub(super) struct Requested {
     /// Whether there are any, besides those that only put goals up.
     by: bool,
     pub(super) omega: bool,
-    /// Whether one of them works on a copy of the checked prefix. That takes a while to make.
+    /// Whether one of them needs tactic state initialized.
     copy: bool,
 }
 
@@ -511,11 +781,13 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> Requested {
 /// The terms that linear arithmetic can't read, as unknown numbers. Two of
 /// them are the same number if they are convertible.
 pub(super) struct Atoms<'a> {
-    env: &'a k::Draft,
+    env: &'a dyn KernelEnv,
     laws: &'a NatPrelude,
     universes: u16,
     ctx: &'a [k::Expr],
     fuel: k::Fuel,
+    /// Cached classification for `pred` (1) and `sub` (2) constants.
+    pred_kind: heather_k1::hash::HashMap<u32, u8>,
     /// Each reduced term, and how it was first written.
     found: Vec<(k::Expr, k::Expr)>,
 }
@@ -525,16 +797,29 @@ pub(super) const NAMES: usize = 8;
 
 /// What a definition says for these arguments, or the arm of a match on a
 /// constructor. That is one step, so a sum or product in it can be seen.
-pub(super) fn unfolded(env: &k::Draft, t: &k::Expr) -> k::Result<Option<k::Expr>> {
+pub(super) fn unfolded(env: &dyn KernelEnv, t: &k::Expr) -> k::Result<Option<k::Expr>> {
+    use super::tactics::facts::{levels_dag, replace_dag};
     let (head, args) = t.spine();
     let k::Node::Const(id, ls) = &**head else { return Ok(None) };
     let mut fuel = k::Fuel::new(GAS);
-    match &env.decl(*id)?.kind {
-        k::Kind::Def(body) => { let f = fuel.levels(body, ls)?; Ok(Some(applied(&mut fuel, f, &args)?)) }
+    let entry = env.decl(*id)?;
+    match &entry.kind {
+        k::Kind::Def(body) => {
+            let mut inner = body;
+            let mut count = 0;
+            while count < args.len() && let k::Node::Lam(_, b) = &**inner {
+                inner = b;
+                count += 1;
+            }
+            let inst = levels_dag(&mut fuel, inner, ls)?;
+            let out = if count == 0 { inst } else { replace_dag(&mut fuel, &inst, &args[..count], 0, 0)? };
+            Ok(Some(if count < args.len() { out.apps(args[count..].iter().cloned()) } else { out }))
+        }
         &k::Kind::Rec { first, params, prefix, indices: 0 } if let Some(value) = args.get(prefix) => {
             let (ctor, values) = value.spine();
             let k::Node::Const(ctor, _) = **ctor else { return Ok(None) };
-            let k::Kind::Ctor { rec, minor, fields } = &env.decl(ctor)?.kind else { return Ok(None) };
+            let ctor_entry = env.decl(ctor)?;
+            let k::Kind::Ctor { rec, minor, fields } = &ctor_entry.kind else { return Ok(None) };
             if rec != id { return Ok(None) }
             let mut with: Vec<k::Expr> = values[params..].to_vec();
             for (j, field) in fields.iter().enumerate() {
@@ -552,7 +837,7 @@ pub(super) fn unfolded(env: &k::Draft, t: &k::Expr) -> k::Result<Option<k::Expr>
 
 /// What a field of a known instance is, such as `to_nat` of `Natural<u64>`. The
 /// instance is only opened by its names, so that this takes a few steps.
-pub(super) fn known_field(env: &k::Draft, t: &k::Expr) -> k::Result<Option<k::Expr>> {
+pub(super) fn known_field(env: &dyn KernelEnv, t: &k::Expr) -> k::Result<Option<k::Expr>> {
     let (head, args) = t.spine();
     let k::Node::Const(id, _) = &**head else { return Ok(None) };
     let k::Kind::StructProj { ctor, params, field } = env.decl(*id)?.kind else { return Ok(None) };
@@ -570,20 +855,23 @@ pub(super) fn known_field(env: &k::Draft, t: &k::Expr) -> k::Result<Option<k::Ex
 }
 
 /// `f` with arguments, each put in its place if `f` is a function that says where.
-fn applied(fuel: &mut k::Fuel, mut f: k::Expr, args: &[k::Expr]) -> k::Result<k::Expr> {
-    for (i, x) in args.iter().enumerate() {
-        let k::Node::Lam(_, b) = &*f else { return Ok(f.apps(args[i..].iter().cloned())) };
-        f = fuel.sub(b, x)?;
+fn applied(fuel: &mut k::Fuel, f: k::Expr, args: &[k::Expr]) -> k::Result<k::Expr> {
+    let mut inner = &f;
+    let mut count = 0;
+    while count < args.len() && let k::Node::Lam(_, b) = &**inner {
+        inner = b;
+        count += 1;
     }
-    Ok(f)
+    let out = if count == 0 { f } else { super::tactics::facts::replace_dag(fuel, inner, &args[..count], 0, 0)? };
+    Ok(if count < args.len() { out.apps(args[count..].iter().cloned()) } else { out })
 }
 
 /// Unknown `i` is `Const(FIRST - i)` until their number is known.
 const FIRST: u32 = u32::MAX;
 
 impl<'a> Atoms<'a> {
-    pub fn new(env: &'a k::Draft, laws: &'a NatPrelude, universes: u16, ctx: &'a [k::Expr]) -> Self {
-        Self { env, laws, universes, ctx, fuel: k::Fuel::new(GAS), found: vec![] }
+    pub fn new(env: &'a dyn KernelEnv, laws: &'a NatPrelude, universes: u16, ctx: &'a [k::Expr]) -> Self {
+        Self { env, laws, universes, ctx, fuel: k::Fuel::new(GAS), pred_kind: Default::default(), found: vec![] }
     }
 
     pub fn relation(&mut self, t: &k::Expr) -> k::Result<k::Expr> {
@@ -599,20 +887,32 @@ impl<'a> Atoms<'a> {
     }
 
     fn number(&mut self, t: &k::Expr) -> k::Result<k::Expr> {
+        use super::tactics::facts::{SHORT, expr_eq_dag, whnf_dag};
         self.fuel.enter()?;
         let known = match self.linear(t)? {
             Some(x) => x,
             None if let Some(x) = self.by_name(t)? => x,
             None => {
-                let reduced = self.env.whnf_in(self.universes, self.ctx, t, GAS)?;
-                let reduced = predecessors(&reduced, self.env, &mut self.fuel)?;
-                match if reduced == *t { None } else { self.linear(&reduced)? } {
+                let ops = self.laws.ops();
+                let mut wfuel = k::Fuel::new(SHORT);
+                let reduced = match whnf_dag(self.env, t, &mut wfuel, Some(&ops)) {
+                    Ok(x) => x,
+                    Err(k::Error::Fuel | k::Error::Depth) => t.clone(),
+                    Err(e) => {
+                        self.fuel.leave();
+                        return Err(e)
+                    }
+                };
+                let reduced = predecessors_with(&reduced, self.env, &mut self.fuel, &mut self.pred_kind)?;
+                match if expr_eq_dag(&reduced, t) { None } else { self.linear(&reduced)? } {
                     Some(x) => x,
                     None => {
-                        let i = self.found.iter().position(|(r, _)| *r == reduced).or_else(|| self.convertible(&reduced)).unwrap_or_else(|| {
-                            self.found.push((reduced, t.clone()));
-                            self.found.len() - 1
-                        });
+                        let i = self.found.iter().position(|(r, _)| expr_eq_dag(r, &reduced))
+                            .or_else(|| self.convertible(&reduced))
+                            .unwrap_or_else(|| {
+                                self.found.push((reduced, t.clone()));
+                                self.found.len() - 1
+                            });
                         k::Node::Const(FIRST - i as u32, vec![]).expr()
                     }
                 }
@@ -636,10 +936,22 @@ impl<'a> Atoms<'a> {
 
     /// A known term with equal arguments. Give up on a hard comparison.
     fn convertible(&self, t: &k::Expr) -> Option<usize> {
-        let head = t.spine().0.clone();
-        let close = |t: &k::Expr| self.ctx.iter().rev().fold(t.clone(), |b, a| k::Node::Lam(a.clone(), b).expr());
-        self.found.iter().position(|(r, _)| *r.spine().0 == head
-            && self.env.def_eq(self.universes, &close(r), &close(t), 100_000) == Ok(true))
+        use super::tactics::facts::{SHORT, def_eq_dag, expr_eq_dag};
+        let head = t.spine().0;
+        self.found.iter().position(|(r, _)| {
+            if !expr_eq_dag(r.spine().0, head) { return false }
+            let mut fuel = k::Fuel::new(SHORT);
+            let mut saw_squash = false;
+            match def_eq_dag(self.env, r, t, &mut fuel, &mut saw_squash) {
+                Ok(true) => return true,
+                Ok(false) if !saw_squash => return false,
+                Err(k::Error::Fuel | k::Error::Depth) if !saw_squash => return false,
+                _ => {}
+            }
+            let scope = super::tactics::needed_scope(self.ctx, &[r, t]);
+            let close = |x: &k::Expr| scope.iter().rev().fold(x.clone(), |b, a| k::Node::Lam(a.clone(), b).expr());
+            self.env.def_eq(self.universes, &close(r), &close(t), 100_000) == Ok(true)
+        })
     }
 
     fn linear(&mut self, t: &k::Expr) -> k::Result<Option<k::Expr>> {
@@ -654,7 +966,7 @@ impl<'a> Atoms<'a> {
             Succ(x) => Succ(self.number(x)?).expr(),
             App(f, b) if let App(f, a) = &**f && matches!(**f, Const(i, _) if i == self.laws.add
                 || i == self.laws.mul && (constant(a) || constant(b))) => f.apps([self.number(a)?, self.number(b)?]),
-            App(f, a) if let ElimNat(_, _, _, b) = &**f && heather_k1_omega::nat_sub(a.clone(), b.clone()) == *t =>
+            App(f, a) if let ElimNat(_, _, _, b) = &**f && super::tactics::facts::expr_eq_dag(&heather_k1_omega::nat_sub(a.clone(), b.clone()), t) =>
                 heather_k1_omega::nat_sub(self.number(a)?, self.number(b)?),
             // An addition that reduction unfolded, and that is stuck on `n`.
             ElimNat(_, base, step, n) if matches!(&**step, Lam(_, x) if matches!(&**x, Lam(_, x)
@@ -666,56 +978,100 @@ impl<'a> Atoms<'a> {
 
     /// The unknowns, the telescope of them and the hypotheses, and the goal.
     pub fn telescope(self, hyps: Vec<k::Expr>, goal: k::Expr) -> k::Result<(Vec<k::Expr>, Vec<k::Expr>, k::Expr)> {
-        fn bind(t: &k::Expr, n: usize, depth: usize) -> k::Result<k::Expr> {
+        fn bind(
+            t: &k::Expr,
+            n: usize,
+            depth: usize,
+            memo: &mut heather_k1::hash::HashMap<(*const k::Node, usize), k::Expr>,
+        ) -> k::Result<k::Expr> {
             if let k::Node::Const(id, _) = **t && let i = (FIRST - id) as usize && i < n {
                 return Ok(k::Node::Var((depth + n - 1 - i) as u32).expr());
             }
-            Ok(t.map(&mut (), |_, x, d| bind(x, n, depth + d as usize), |_, l| Ok(l.clone()))?.expr())
+            let key = (std::ptr::from_ref(&**t), depth);
+            if let Some(hit) = memo.get(&key) {
+                return Ok(hit.clone());
+            }
+            let out = t.map(memo, |m, x, d| bind(x, n, depth + d as usize, m), |_, l| Ok(l.clone()))?.expr();
+            memo.insert(key, out.clone());
+            Ok(out)
         }
         let n = self.found.len();
         let mut telescope = vec![k::Node::Nat.expr(); n];
-        for (i, h) in hyps.iter().enumerate() { telescope.push(bind(h, n, i)?); }
-        let goal = bind(&goal, n, hyps.len())?;
+        let mut memo: heather_k1::hash::HashMap<(*const k::Node, usize), k::Expr> = Default::default();
+        for (i, h) in hyps.iter().enumerate() {
+            memo.clear();
+            telescope.push(bind(h, n, i, &mut memo)?);
+        }
+        memo.clear();
+        let goal = bind(&goal, n, hyps.len(), &mut memo)?;
         Ok((self.found.into_iter().map(|(_, t)| t).collect(), telescope, goal))
     }
 }
 
 // Translate the predecessor and truncated subtraction by what they compute.
 // A declaration's name supplies no evidence of that.
-pub(super) fn predecessors(t: &k::Expr, env: &k::Draft, fuel: &mut k::Fuel) -> k::Result<k::Expr> {
+pub(super) fn predecessors_with(
+    t: &k::Expr,
+    env: &dyn KernelEnv,
+    fuel: &mut k::Fuel,
+    pred_kind: &mut heather_k1::hash::HashMap<u32, u8>,
+) -> k::Result<k::Expr> {
     use k::Node::*;
-    let is_pred = |f: &k::Expr| {
-        let Const(id, ls) = &**f else { return false };
-        let Ok(entry) = env.decl(*id) else { return false };
-        if !ls.is_empty() || !matches!(&entry.kind, k::Kind::Def(body)
-            if matches!(&**body, Lam(_, b) if matches!(**b, ElimNat(..)))) { return false }
-        let sub = heather_k1_omega::nat_sub(Var(0).expr(), NatLit(1).expr());
-        env.def_eq(0, f, &Lam(Nat.expr(), sub).expr(), 10_000).unwrap_or(false)
-    };
-    let is_sub = |f: &k::Expr| {
-        let Const(id, ls) = &**f else { return false };
-        let Ok(entry) = env.decl(*id) else { return false };
-        if !ls.is_empty() || !matches!(&entry.kind, k::Kind::Def(body)
-            if matches!(&**body, Lam(_, b) if matches!(&**b, Lam(_, b)
-                if matches!(&**b, App(f, _) if matches!(**f, ElimNat(..)))))) { return false }
-        let sub = heather_k1_omega::nat_sub(Var(1).expr(), Var(0).expr());
-        env.def_eq(0, f, &Lam(Nat.expr(), Lam(Nat.expr(), sub).expr()).expr(), 10_000).unwrap_or(false)
-    };
-    fuel.tick()?;
-    fuel.enter()?;
-    let t = match &**t {
-        App(f, y) if let App(f, x) = &**f && is_sub(f) =>
-            heather_k1_omega::nat_sub(predecessors(x, env, fuel)?, predecessors(y, env, fuel)?),
-        App(f, x) if is_pred(f) =>
-            heather_k1_omega::nat_sub(predecessors(x, env, fuel)?, NatLit(1).expr()),
-        // `x - 1`, as the elaborator writes it.
-        ElimNat(_, base, step, x) if matches!(**base, Zero | NatLit(0))
-            && matches!(&**step, Lam(_, b) if matches!(&**b, Lam(_, b) if matches!(**b, Var(1)))) =>
-            heather_k1_omega::nat_sub(predecessors(x, env, fuel)?, NatLit(1).expr()),
-        App(..) | Id(..) | Succ(_) | Pi(..) =>
-            t.map(fuel, |f, x, _| predecessors(x, env, f), |_, l| Ok(l.clone()))?.expr(),
-        _ => t.clone(),
-    };
-    fuel.leave();
-    Ok(t)
+    use super::tactics::facts::classify_pred;
+    fn go(
+        t: &k::Expr,
+        env: &dyn KernelEnv,
+        fuel: &mut k::Fuel,
+        pred_kind: &mut heather_k1::hash::HashMap<u32, u8>,
+        memo: &mut heather_k1::hash::HashMap<*const k::Node, k::Expr>,
+    ) -> k::Result<k::Expr> {
+        let ptr = std::ptr::from_ref(&**t);
+        if let Some(hit) = memo.get(&ptr) {
+            return Ok(hit.clone());
+        }
+        fuel.tick()?;
+        fuel.enter()?;
+        let res = (|| -> k::Result<k::Expr> {
+            Ok(match &**t {
+                App(f, y) if let App(f, x) = &**f && classify_pred(pred_kind, env, f) == 2 =>
+                    heather_k1_omega::nat_sub(go(x, env, fuel, pred_kind, memo)?, go(y, env, fuel, pred_kind, memo)?),
+                App(f, x) if classify_pred(pred_kind, env, f) == 1 =>
+                    heather_k1_omega::nat_sub(go(x, env, fuel, pred_kind, memo)?, NatLit(1).expr()),
+                // `x - 1`, as the elaborator writes it.
+                ElimNat(_, base, step, x) if matches!(**base, Zero | NatLit(0))
+                    && matches!(&**step, Lam(_, b) if matches!(&**b, Lam(_, b) if matches!(**b, Var(1)))) =>
+                    heather_k1_omega::nat_sub(go(x, env, fuel, pred_kind, memo)?, NatLit(1).expr()),
+                App(f, x) => {
+                    let f2 = go(f, env, fuel, pred_kind, memo)?;
+                    let x2 = go(x, env, fuel, pred_kind, memo)?;
+                    if std::ptr::eq(&*f2, &**f) && std::ptr::eq(&*x2, &**x) { t.clone() } else { App(f2, x2).expr() }
+                }
+                Id(a, x, y) => {
+                    let a2 = go(a, env, fuel, pred_kind, memo)?;
+                    let x2 = go(x, env, fuel, pred_kind, memo)?;
+                    let y2 = go(y, env, fuel, pred_kind, memo)?;
+                    if std::ptr::eq(&*a2, &**a) && std::ptr::eq(&*x2, &**x) && std::ptr::eq(&*y2, &**y) {
+                        t.clone()
+                    } else {
+                        Id(a2, x2, y2).expr()
+                    }
+                }
+                Succ(x) => {
+                    let x2 = go(x, env, fuel, pred_kind, memo)?;
+                    if std::ptr::eq(&*x2, &**x) { t.clone() } else { Succ(x2).expr() }
+                }
+                Pi(a, b) => {
+                    let a2 = go(a, env, fuel, pred_kind, memo)?;
+                    let b2 = go(b, env, fuel, pred_kind, memo)?;
+                    if std::ptr::eq(&*a2, &**a) && std::ptr::eq(&*b2, &**b) { t.clone() } else { Pi(a2, b2).expr() }
+                }
+                _ => t.clone(),
+            })
+        })();
+        fuel.leave();
+        let out = res?;
+        memo.insert(ptr, out.clone());
+        Ok(out)
+    }
+    go(t, env, fuel, pred_kind, &mut Default::default())
 }

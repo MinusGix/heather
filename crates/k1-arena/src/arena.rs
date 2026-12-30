@@ -12,11 +12,19 @@ mod convert;
 mod replay;
 #[path = "wire.rs"]
 mod wire;
+#[path = "wire_v2.rs"]
+mod wire_v2;
+pub use check::{BatchDecl, CheckedBlock, CheckedEntry};
 pub use replay::{Doubting, check_decls_doubting, replay, replay_doubting, replay_with_interning};
+pub use wire_v2::{WireDecl, WireV2Encoder, parse_axiom_wire_arity, remap_wire_v2_slots};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
 pub struct ExprId(u32);
+impl ExprId {
+    #[inline]
+    pub fn index(self) -> usize { self.0 as usize }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
 pub struct LevelId(u32);
@@ -73,6 +81,9 @@ impl Node {
     /// The innermost variable that an open term mentions, or one farther in if
     /// it mentions any from 63 on.
     fn innermost(&self) -> u32 { self.free.trailing_zeros() }
+    /// Bitmask of free de Bruijn variables `0..62`, with bit 63 set if any variable `>= 63` occurs.
+    #[inline]
+    pub fn free_mask(&self) -> u64 { self.free }
     pub fn children(&self) -> impl Iterator<Item = ExprId> + '_ {
         self.operands[..self.tag.arity()]
             .iter()
@@ -140,6 +151,10 @@ pub struct Arena {
     kinds: HashMap<u32, check::Kind>,
     /// Steps taken since the arena was made. They don't depend on the machine.
     pub steps: u64,
+    /// Fallback unary `ElimNat` steps peeling a `NatLit(>= 64)` or `NatBig` one-by-one.
+    pub unary_nat_steps: u64,
+    /// Largest `NatLit` (or `u64::MAX` for `NatBig`) peeled in unary since last reset.
+    pub unary_nat_max_lit: u64,
     /// For tests: work out again what is remembered, and count it. See `recheck.rs`.
     pub doubts: Option<Doubts>,
     // Definitions whose equations were checked. See `fast.rs`.
@@ -187,6 +202,8 @@ impl Arena {
             rows: Default::default(),
             kinds: self.kinds.clone(),
             steps: self.steps,
+            unary_nat_steps: self.unary_nat_steps,
+            unary_nat_max_lit: self.unary_nat_max_lit,
             doubts: self.doubts,
             fast: self.fast.clone(),
             words: self.words.clone(),
@@ -211,6 +228,16 @@ impl Arena {
     }
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
+    }
+    /// Number of slots in the visible checked prefix (including vacant slots).
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.prefix.len()
+    }
+    /// Whether the visible checked prefix has no slots.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.prefix.is_empty()
     }
     fn validate_ids(&self, ids: &[ExprId]) -> Result<()> {
         if ids.iter().any(|id| id.0 as usize >= self.nodes.len()) {
@@ -281,8 +308,16 @@ impl Arena {
         if levels.iter().any(|l| l.0 as usize >= self.levels.len()) {
             return Err(Error::Level);
         }
-        let args: Vec<_> = levels.iter().map(|l| l.0).collect();
-        self.push(Const, [id, 0, 0, 0], &args)
+        if levels.len() <= 8 {
+            let mut args = [0u32; 8];
+            for (dst, l) in args.iter_mut().zip(levels) {
+                *dst = l.0;
+            }
+            self.push(Const, [id, 0, 0, 0], &args[..levels.len()])
+        } else {
+            let args: Vec<_> = levels.iter().map(|l| l.0).collect();
+            self.push(Const, [id, 0, 0, 0], &args)
+        }
     }
     pub fn var(&mut self, i: u32) -> Result<ExprId> {
         i.checked_add(1).ok_or(Error::Overflow)?;

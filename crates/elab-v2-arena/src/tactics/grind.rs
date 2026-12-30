@@ -63,7 +63,7 @@ impl Index {
         }
     }
 
-    fn relevant(&self, env: &k::Draft, goal: &E, ctx: &[E]) -> k::Result<(Vec<u32>, Vec<u32>)> {
+    fn relevant(&self, env: &dyn heather_k1_tactics::KernelEnv, goal: &E, ctx: &[E]) -> k::Result<(Vec<u32>, Vec<u32>)> {
         let mut defs = vec![];
         let mut todo = ctx.to_vec();
         todo.push(goal.clone());
@@ -114,7 +114,7 @@ impl Elab<'_, '_> {
         self.module.reads.borrow_mut().record_table("grind");
         let goal = self.kernel_term(expected)?;
         let ctx = self.domains()?;
-        let env = &self.state().env;
+        let env: &dyn heather_k1_tactics::KernelEnv = self.module;
         let mut simp = Simp::in_context(env, self.a.levels.tactic_params(), &ctx);
         let mut group = None;
         let mut proofs = vec![];

@@ -185,7 +185,7 @@ impl Work<'_> {
             return Ok(path.clone());
         }
         self.f.charge(REWRITE_COST)?;
-        if d > 80 {
+        if d > 512 {
             return Err(Fuel);
         }
         let l = self.l;
@@ -283,7 +283,7 @@ impl Work<'_> {
             (self.add(&extra, &b.b), l.aux(Aux::Pad)?.apps([b.a.clone(), b.b, extra, b.p]))
         };
         let s_rhs = s(rhs.clone());
-        let mut norm_memo = HashMap::new();
+        let mut norm_memo = HashMap::default();
         let left = self.normalize(&b.a, 0, &mut norm_memo)?;
         let right = self.normalize(&s_rhs, 0, &mut norm_memo)?;
 

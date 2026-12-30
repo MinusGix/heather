@@ -1,5 +1,5 @@
 use heather_k1_tactics::{
-    Simp,
+    KernelEnv, Simp,
     live::{Host, Procedure, TacRunner},
 };
 use k1::{Decl, Draft, Expr, LevelExpr, Node::*};
@@ -16,7 +16,7 @@ impl Host for Module {
     fn global(&self, name: &str) -> Option<u32> {
         self.names.iter().position(|&n| n == name).map(|i| i as u32)
     }
-    fn context(&self) -> (&Draft, u16, &[Expr]) {
+    fn context(&self) -> (&dyn KernelEnv, u16, &[Expr]) {
         (&self.env, 0, &self.ctx)
     }
     fn reduce(&mut self, t: &Expr, f: u64) -> k1::Result<Expr> {

@@ -97,7 +97,7 @@ fn transparent_and_signature_edits() {
     let b = c.diamond(&CORE.replace("{ x }", "{ Succ(x) }"));
     checked(&b, &["core","list","arith","app"]);
     let (old, new) = (&a.modules["core"].declarations()[0], &b.modules["core"].declarations()[0]);
-    assert_eq!(old.ty, new.ty);
+    assert_eq!(a.modules["core"].row_ty(0).unwrap(), b.modules["core"].row_ty(0).unwrap());
     assert_ne!(old.unfolding, new.unfolding);
     assert_ne!(old.interface, new.interface);
     // Back and forth between two versions takes no check at all.

@@ -17,7 +17,7 @@ use heather_elab_v2_arena::MEMBER;
 
 pub(super) struct Seen<'a> {
     contents: &'a Contents<'a>,
-    places: Slots,
+    places: Arc<Slots>,
     scope: Option<&'a Symbols>,
     /// The classes that have instances.
     classes: Vec<&'a str>,
@@ -42,17 +42,14 @@ impl<'d> Record<'d> {
         Ok(Self { loaded, interfaces, asked })
     }
 
-    pub fn asked_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.asked.iter().map(|(name, _)| (*name).to_owned()).collect();
-        names.sort_unstable();
-        names.dedup();
-        names
+    pub fn asked_strs(&self) -> impl Iterator<Item = &'d str> + '_ {
+        self.asked.iter().map(|&(name, _)| name)
     }
 }
 
 impl<'a> Seen<'a> {
-    pub fn new(contents: &'a Contents<'a>, scope: Option<&'a Symbols>, view: &'a RegistryView) -> Self {
-        Self { contents, places: Slots::of(contents.names), scope, classes: view.all_instances().keys().map(String::as_str).collect() }
+    pub fn new(contents: &'a Contents<'a>, places: Arc<Slots>, scope: Option<&'a Symbols>, view: &'a RegistryView) -> Self {
+        Self { contents, places, scope, classes: view.all_instances().keys().map(String::as_str).collect() }
     }
 
     fn access(&self, slot: u32) -> Access {
@@ -60,21 +57,48 @@ impl<'a> Seen<'a> {
         access(self.scope.is_none_or(|scope| scope.contains(name)), self.contents.is_private(slot as usize))
     }
 
-    /// As `Catalog::each` finds them.
-    fn meanings(&self, name: &str) -> Vec<u32> {
-        let mut slots: Vec<_> = Symbol::named(name).iter().filter_map(|s| self.places.get(s)).collect();
-        slots.sort_unstable();
-        if slots.is_empty() {
-            slots.extend(name.match_indices("::").filter_map(|(i, _)| self.places.get(&Symbol::find(&name[..i], &name[i + 2..])?)));
+    /// As `Catalog::each` finds them, appending into `out` using an already-held table lock.
+    fn push_meanings(&self, table: &symbol::SymbolTable<'_>, name: &str, out: &mut Vec<u32>) {
+        let start = out.len();
+        for s in table.named(name) {
+            if let Some(slot) = self.places.get(s) {
+                out.push(slot);
+            }
         }
-        slots.retain(|&slot| self.access(slot) != Access::Private);
-        slots
+        if out.len() > start {
+            out[start..].sort_unstable();
+        } else {
+            for (i, _) in name.match_indices("::") {
+                if let Some(slot) = table.find(&name[..i], &name[i + 2..]).and_then(|s| self.places.get(&s)) {
+                    out.push(slot);
+                }
+            }
+        }
+        let mut write = start;
+        for read in start..out.len() {
+            let slot = out[read];
+            if self.access(slot) != Access::Private {
+                out[write] = slot;
+                write += 1;
+            }
+        }
+        out.truncate(write);
     }
 
     /// The same for a member, which each class with instances can have.
-    fn answer(&self, asked: &str) -> Vec<u32> {
-        let Some(member) = asked.strip_prefix(MEMBER) else { return self.meanings(asked) };
-        self.classes.iter().flat_map(|class| self.meanings(&format!("{class}::{member}"))).collect()
+    fn answer_into(&self, table: &symbol::SymbolTable<'_>, asked: &str, buf: &mut String, out: &mut Vec<u32>) {
+        out.clear();
+        let Some(member) = asked.strip_prefix(MEMBER) else {
+            self.push_meanings(table, asked, out);
+            return
+        };
+        for class in &self.classes {
+            buf.clear();
+            buf.push_str(class);
+            buf.push_str("::");
+            buf.push_str(member);
+            self.push_meanings(table, buf, out);
+        }
     }
 
     /// One hash for these declarations and how the module sees them, which are
@@ -89,29 +113,49 @@ impl<'a> Seen<'a> {
     }
 
     /// Write down what a module loaded and asked for. All that an answer can be was
-    /// loaded, so its place among those says which one it is.
-    pub fn note(&self, header: &mut Vec<u8>, loaded: &[u32], asked: &BTreeSet<Arc<str>>) {
+    /// loaded, so its place among those says which one it is. Returns `true` iff
+    /// the written record is guaranteed to verify cleanly under [`Self::again`].
+    pub fn note(&self, header: &mut Vec<u8>, loaded: &[u32], asked: &BTreeSet<Arc<str>>) -> bool {
+        let table = Symbol::read_table();
+        let mut ok = loaded.is_sorted_by(|a, b| a < b);
         header.extend((loaded.len() as u32).to_le_bytes());
-        for &slot in loaded { header.extend(self.contents.names[slot as usize].code().to_le_bytes()) }
+        for &slot in loaded {
+            let sym = self.contents.names[slot as usize];
+            if ok && table.by_code(sym.code()) != Some(sym) { ok = false; }
+            header.extend(sym.code().to_le_bytes());
+        }
         header.extend(self.loaded(loaded));
         header.extend((asked.len() as u32).to_le_bytes());
+        let mut buf = String::new();
+        let mut answer = Vec::new();
         for name in asked {
             field(header, name.as_bytes());
-            let answer = self.answer(name);
+            self.answer_into(&table, name, &mut buf, &mut answer);
             header.extend((answer.len() as u32).to_le_bytes());
             // One that isn't there would never be the same again, and so the module is checked again.
-            for slot in answer { header.extend(loaded.binary_search(&slot).map_or(u32::MAX, |i| i as u32).to_le_bytes()) }
+            for &slot in &answer {
+                let idx = match loaded.binary_search(&slot) {
+                    Ok(i) => i as u32,
+                    Err(_) => { ok = false; u32::MAX }
+                };
+                header.extend(idx.to_le_bytes());
+            }
         }
+        ok
     }
 
     /// The slots that these declarations have now, if everything that was
     /// written down still holds.
     pub fn again(&self, record: &Record<'_>) -> Result<Vec<u32>> {
-        let slots = record.loaded.iter().map(|&code| self.places.get(&Symbol::by_code(code)?)).collect::<Option<Vec<_>>>();
+        let table = Symbol::read_table();
+        let slots = record.loaded.iter().map(|&code| self.places.get(&table.by_code(code)?)).collect::<Option<Vec<_>>>();
         let slots = slots.filter(|slots| slots.is_sorted_by(|a, b| a < b)).ok_or_else(|| invalid("an import is gone"))?;
         if self.loaded(&slots) != record.interfaces { return Err(invalid("an import has changed")) }
+        let mut buf = String::new();
+        let mut answer = Vec::new();
         for (name, known) in &record.asked {
-            if !self.answer(name).iter().map(Some).eq(known.iter().map(|&i| slots.get(i as usize))) {
+            self.answer_into(&table, name, &mut buf, &mut answer);
+            if !answer.iter().map(Some).eq(known.iter().map(|&i| slots.get(i as usize))) {
                 return Err(invalid(format_args!("`{name}` has another meaning")))
             }
         }

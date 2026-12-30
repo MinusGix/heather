@@ -307,6 +307,7 @@ impl Checker<'_> {
     fn power(&mut self, a: Num, n: Num) -> Result<Num> {
         if matches!(a, Num::Small(0 | 1)) { return Ok(a); }
         let Num::Small(mut n) = n else { return Err(Error::Overflow) };
+        if a == Num::Small(2) { return self.pow2(n); }
         let (mut square, mut out) = (a, Num::Small(1));
         loop {
             if n & 1 == 1 { out = self.times(out, square)?; }

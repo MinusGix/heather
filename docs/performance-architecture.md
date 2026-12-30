@@ -1,0 +1,417 @@
+# Checker Scale and Speed: Data-Design Architecture (100×–1000×)
+
+At the start of this workstream (`5fcd8dd7`), checking Heather's full library (`lib/`: **1,866 files, 593,512 lines, 28.32 MB**) took **733.62 CPU-seconds** (~188 s wall on 4 cores; ~126 s along the longest import chain), while parsing the exact same 28.32 MB took **1.68 CPU-seconds** (16.8 MB/s, 28 µs/declaration). After **Phases 0–3** (`459bdc4b`), full cold checking is down to **436.66 CPU-seconds** (**111.9 s** wall, **57.34 s** longest chain, **484 ms** warm across all 1,866 files — **-297.0 CPU-s / -40.5% vs baseline**): **Pillar 1** dropped **159.7 s → 60.6 s (2.64×)** (`write cache` **60.9 s → 14.6 s, 4.16×**), `copy for tactics` dropped **27.0 s → 0.0 s (-100%)**, `kernel declarations` dropped **152.9 s → 95.1 s (1.61×)**, `omega` dropped **126.9 s → 50.3 s (2.52×)**, and `kernel questions` dropped **35.6 s → 15.9 s (2.24×)**.
+
+That remaining **~260×–375× gap between parsing and checking** (~7.47 ms/declaration on average) is not caused by algorithmic intractability. Fundamentally nothing the checker does requires 7.5 ms per declaration: it is paying for five compounding data-representation choices—per-module slot renumbering and cache churn, three incompatible in-memory term worlds, non-DAG-safe / unary-countdown tactic loops, an interpreted thunk/closure NbE evaluator for closed word computations, and an unsimplified elaborator per-declaration floor.
+
+Fixing the data layout across these five pillars puts a **100×–1000× end-to-end speedup** (~1–7 CPU-seconds cold for the entire 28 MB library, sub-millisecond incremental edits, sub-second warm checks) within reach without compromising [the trust base](trust-base.md).
+
+---
+
+## 1. Measured Baseline
+
+### 1.1 Full Library Profile (`lib/`, 2026-12-30)
+
+Measured from `target/library-profile.json` across 1,866 modules (58,492 declarations):
+
+| Bucket | CPU-s | Share | Top-10% concentration | Dominant phases & root causes |
+| --- | ---: | ---: | ---: | --- |
+| **1. Per-module cache & import churn** | **161.8 s** | **22.1%** | **3.6–6.4%** (flat tax) | `write cache` 60.85 s, `load imports` 48.10 s (+2.59 s later), `plan imports` 16.45 s, `kernel imports` 12.32 s, `compare imports` 9.75 s, `index imports` 9.60 s |
+| **2. Three-world representation boundary** | **52.2 s** | **7.1%** | **22–38%** | `copy for tactics` 26.98 s (14,449 calls, 1.87 ms/call), `export` 25.23 s (102,628 calls, 246 µs/call); plus indirect cost of duplicate evaluators & `Arc` trees |
+| **3. Concentrated tactic blowups** | **204.8 s** | **27.9%** | **61–100%** (spiky cliffs) | `tactic omega` 126.91 s (~63 s from unary `ElimNat` countdown alone; `Automaton::number_of_sign` = 40.91 s), `tactic ground` 43.98 s (`SysCall::no_trap_flag` = 7.76 s), `tactic read` 18.73 s, `tactic rule` 3.88 s |
+| **4. Kernel checking & evaluation** | **188.5 s** | **25.7%** | **25–67%** | `kernel declarations` 152.91 s (2.91 ms/decl), `kernel questions` 35.58 s (`native::owning::fixed_code` = 10.85 s) |
+| **5. Elaborator per-decl floor** | **126.3 s** | **17.2%** | **14.1%** (flat floor) | `elaborate` 113.20 s (58,011 decls, **1.95 ms/decl** — 70× parsing), `parse` 1.68 s (0.2%) |
+| **Total** | **733.6 s** | **100%** | — | ~12.5 ms/decl average; `target/k1-cache` ~415 MB / ~4,500 files per checker version |
+
+Two shapes jump out immediately:
+
+- **Flat taxes (Buckets 1, 2, 5 — ~340 CPU-s, 46%)** hit every single module and declaration regardless of difficulty. Only a structural change to how modules, terms, and elaboration state are represented moves them by 10×–100×.
+- **Concentrated cliffs (Buckets 3, 4 — ~393 CPU-s, 54%)** come from a handful of pathological patterns (unary `Nat` countdowns, unmemoized `let`-chain walks, proof-certificate bloat, and NbE thunk overhead on closed word loops).
+
+### 1.2 Fast Microbenchmark Scoreboard (`heather-k1-bench`, ~8.4 s total)
+
+To iterate rapidly without waiting on slow library checks, `heather-k1-bench` now provides three time-capped suites (`micro`, `scale`, `projects`; see [crates/k1-bench/README.md](../crates/k1-bench/README.md)) that run end-to-end in **~8.4 s** (loading 94 cached stdlib modules in **0.12 s** via `Opened::extend` against `target/k1-cache`):
+
+```sh
+cargo build --release -p heather-k1-bench
+MEMORY_GIB=16 CPU_SECONDS=120 scripts/capped \
+  target/release/heather-k1-bench --suite micro,scale,projects --table --limit 150
+```
+
+Baseline captured at `5fcd8dd7` (2026-12-30, release build, `--limit 150`):
+
+#### Subsystem microbenchmarks (pure Rust, zero stdlib startup)
+
+| Benchmark | `max_n` | Time | `µs/unit` | `B/unit` | `MB/s` | Slope | Flags |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `micro/k1-arena decode+check` | 1600 | 1.7 ms | 1.07 | 39 | 34.7 | 1.08 | OK |
+| `micro/k1-arena fact transfer` | 1600 | 617.7 µs | 0.39 | — | — | 1.21 | OK |
+| `micro/k1-arena closed Nat add` | 16384 | 1.5 µs | 0.00 | — | — | — | OK |
+| `micro/k1-arena unary ElimNat` | 4096 | 6.5 ms | **1.59** | — | — | 1.23 | **HIGH_US** |
+| `micro/k1-arena List::rec spine` | 256 | 352.9 µs | 1.38 | — | — | 0.96 | OK |
+| `micro/k1-arena import+export` | 1600 | 340.9 µs | 0.21 | — | — | 0.99 | OK |
+| `micro/k1-omega shared DAG` | 16 | 435.4 µs | 27.21 | 729 | 25.5 | 0.97 | **CLIFF** (`n=32: Fuel`) |
+| `micro/k1-omega linear chain` | 32 | 1.0 ms | 31.85 | **1469** | 44.0 | 1.12 | **CLIFF** (`n=64: Fuel`) |
+| `micro/wire encode+remap+decode` | 1600 | 1.1 ms | 0.67 | 39 | 55.3 | 1.10 | OK |
+
+#### End-to-end scaling & cost-per-unit
+
+| Case | `max_n` | Work | Import | `µs/n` | `steps/n` | `B/n` | Top phase | Slope | Flags |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| `dag/omega let-chain` | 14 | 237.2 ms | 16.6 ms | **16,939.7** | 3,602 | 801 | tactic 93% | **7.51** | **EXP, HIGH_US** |
+| `dag/rw let-chain` | 48 | 2.0 ms | 0.0 ms | 41.0 | 716 | 117 | elab 93% | **1.42** | **SUPERLIN** |
+| `dag/elab let-chain with proofs` | 128 | 16.6 ms | 0.0 ms | 129.7 | 1,589 | 1,265 | kernel 41% | **2.23** | **QUAD** |
+| `omega/nat literal magnitude` | 16384 | 21.6 ms | 14.3 ms | 1.3 | 3 | 1 | **copy 44%** | 0.15 | OK |
+| `omega/bv resize unary cliff` | 8 | 200.1 ms | 19.4 ms | **25,015.2** | 43,334 | 6,890 | tactic 86% | **1.87** | **QUAD, HIGH_US** |
+| `omega/irrelevant hyps` | 60 | 16.9 ms | 13.7 ms | 281.2 | 1,357 | 264 | elab 46% | 0.18 | OK |
+| `omega/after sequential loops` | 16 | 39.8 ms | 17.0 ms | 2,490.3 | 17,439 | 2,911 | elab 48% | 0.40 | OK |
+| `omega/instance fn hyps` | 60 | 27.6 ms | 12.5 ms | 459.5 | 7,287 | 320 | elab 73% | 0.73 | OK |
+| `ground/struct field updates` | 64 | 8.5 ms | 11.7 ms | 133.6 | 360 | 363 | **copy 60%** | 0.05 | OK |
+| `ground/bitvec equalities` | 60 | 13.0 ms | 14.3 ms | 216.7 | 900 | 307 | **copy 45%** | 0.15 | OK |
+| `tactics/positivity quotients` | 32 | 110.0 ms | 8.1 ms | **3,436.3** | 36,108 | 349 | tactic 88% | 0.93 | **HIGH_US** |
+| `tactics/rw below binder` | 32 | 128.6 ms | 5.1 ms | **4,017.6** | 46,814 | 426 | elab 97% | 1.16 | **HIGH_US** |
+| `tactics/bv_decide carries` | 64 | 288.1 ms | 16.6 ms | **4,501.9** | 121,090 | **4,703** | kernel 84% | 1.30 | **HIGH_US, HIGH_B** |
+| `elab/plain defs` | 800 | 7.4 ms | 0.0 ms | 9.2 | 33 | 39 | elab 74% | 1.01 | OK |
+| `elab/method chain with implicits` | 128 | 9.0 ms | 2.0 ms | 70.6 | 1,466 | 28 | elab 88% | 0.65 | OK |
+| `elab/ifs with mut + word` | 128 | 98.9 ms | 14.5 ms | **772.3** | 10,922 | 170 | elab 93% | 1.10 | **HIGH_US** |
+| `elab/instances of one class` | 320 | 7.9 ms | 0.0 ms | 24.7 | 172 | 107 | elab 61% | 0.92 | OK |
+| `kernel/closed bitvec loop` | 16384 | 63.8 ms | 10.2 ms | 3.9 | 96 | 0 | kernel 85% | 0.82 | OK |
+| `kernel/deep struct proj chain` | 64 | 904.0 µs | 0.0 ms | 14.1 | 77 | 92 | elab 67% | 0.48 | OK |
+
+#### Multi-module architecture & cache scaling
+
+| Project | `max_M` | Cold | Warm | Root edit | `plan%` | `load%` | `wrt%` | `KB/M` | Slope |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `proj/chain` | 128 | 190.6 ms | 69.5 ms | 109.9 ms | **20.3%** | **18.7%** | **29.3%** | 3.9 | 1.26 |
+| `proj/fan-in` | 128 | 53.5 ms | 22.6 ms | 33.1 ms | 6.6% | 4.1% | **36.0%** | 2.3 | 0.89 |
+| `proj/instances-across-modules` | 64 | 102.9 ms | 40.7 ms | 56.6 ms | **16.9%** | 7.4% | **38.5%** | 3.0 | 1.15 |
+| `proj/tactic-in-leaf` | 64 | 87.5 ms | 28.1 ms | 38.3 ms | 14.4% | 13.6% | **31.5%** | 3.6 | 0.98 |
+
+Even on tiny 3-declaration modules (`proj/chain`), **68.3% of cold CPU** is pure module plumbing (`plan 20.3% + load 18.7% + write 29.3%`), warm checks cost **543 µs/module**, and an unoptimized `u64` kernel loop (`kernel/closed bitvec loop`) takes **3.9 µs/iteration** (~250K iters/sec vs >100M iters/sec in compiled bytecode).
+
+---
+
+## 2. Pillar 1 — Global `(ModId, LocalId)` Identity, Shared Read-Only Slab, and Zero-Copy Cache
+
+**Current cost:** **161.8 CPU-s (22.1%)** + ~415 MB / ~4,500 files on disk per checker version.
+
+### 2.1 Why the current layout scales poorly
+
+Today (`crates/k1-modules/src/lib.rs:1382`, `lazy.rs:629`, `storage.rs:1141`, `content.rs:62`) every module owns a **private, locally-numbered flat slot table `0..N`** of its transitive closure:
+
+1. **`plan imports` (16.45 s)** and **`index imports` (9.60 s)** recompute local slot indices, symbol maps, instance tries, and rewrite/grind rule tables for every one of the 1,865 modules.
+2. **`load imports` (48.10 s)** and **`kernel imports` (12.32 s)** instantiate 1,865 fresh `Module` + `k1_arena::Arena` instances and decode + transfer **2,719,444 imported declarations** across module boundaries (an average of ~1,460 imported declarations re-decoded per module!).
+3. **`compare imports` (9.75 s)** re-spells arena nodes back to canonical bytes to verify content hashes on load, even when the exact same module was just verified in the same process.
+4. **`write cache` (60.85 s)** spells `contents.own()`, exports `k1::Decl` `Arc`s, remaps constant IDs to per-segment compacted slots, zstd-compresses, re-reads `seen.again()`, writes separate `.k1s` + `.k1r` + `.k1t` files per module (~5,600 files for 1,866 modules).
+
+### 2.2 Target data design
+
+Eliminate per-module renumbering entirely. Give every declaration a **session-global, immutable handle**:
+
+```rust
+/// Stable within a build session (and within a persistent snapshot/pack).
+/// Fits in a single `u32` (4 bytes): up to 65,536 modules × 65,536 decls/module,
+/// or packed variable-bit `(ModId(u16), LocalId(u16))` with overflow table if needed.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub struct GlobalId(u32); // (mod_id << 16) | local_id
+
+/// Read-only checked module slab, shared via `Arc` across all importers with zero copying.
+pub struct CheckedModule {
+    pub id: ModId,
+    pub interface_hash: [u8; 32],
+    /// Contiguous flat arrays of `Node`, `LevelExpr`, `args: Vec<u32>` using `GlobalId` directly.
+    /// Zero remapping when imported!
+    pub terms: TermSlab,
+    /// Dense array indexed by `LocalId`: type, optional unfolding body, kind, content hash,
+    /// and pre-verified `fast::Op` / `words::WordType` tags.
+    pub decls: Box<[DeclEntry]>,
+    /// Exported symbol table (sorted slice of `(SymbolId, LocalId)` for binary/hash lookup),
+    /// plus ONLY this module's own `RegistryDelta` (instances, coercions, notation, rules).
+    pub exports: ExportIndex,
+    pub delta: RegistryDelta,
+}
+
+/// Process-wide (and cross-thread) read-only universe of checked modules.
+/// Indexed directly by `ModId` (dense `Vec<Option<Arc<CheckedModule>>>` behind `OnceLock` per slot).
+pub struct World {
+    modules: Box<[OnceLock<Arc<CheckedModule>>]>,
+    /// Interned string/symbol table shared across the entire build.
+    symbols: SymbolInterner,
+}
+```
+
+#### What disappears immediately
+
+| Current phase | Current cost | Under `GlobalId` + `World` |
+| --- | ---: | --- |
+| `plan imports` | 16.45 s | **~0.2 s**: topological sort gives each module a `ModId`; no per-module slot numbering |
+| `load imports` | 48.10 s | **~0 s**: importing module `B` from `A` is borrowing `&World` (an `Arc<CheckedModule>` pointer + bitset of visible `ModId`s) — **zero declaration decoding, zero arena copying** |
+| `kernel imports` | 12.32 s | **~0 s**: `k1-arena` looks up `GlobalId` directly in `&World` (`world.decl(gid)` is two array loads: `modules[gid.mod_id].decls[gid.local_id]`)! Pre-verified `fast::Op` / `words::WordType` tags live on `DeclEntry` |
+| `compare imports` | 9.75 s | **~0 s in-process**: an immutable `Arc<CheckedModule>` produced in the same run carries its verified `content_hash` directly; cross-process cache loads verify a single Merkle hash per module header |
+| `index imports` | 9.60 s | **~0.5 s**: persistent / layered `RegistryView` (immutable delta chain or small-vector bloom-filtered trie per `ModId`) instead of rebuilding flat hash tables per module |
+| `write cache` | 60.85 s | **~2–4 s**: append-only raw slab format (zero `k1::Decl` export, zero slot remapping, optional fast LZ4/zstd only for proof bodies, single memory-mappable pack/shard per library directory instead of 4,500 individual files) |
+
+#### Cache persistence & soundness invariants
+
+- **On-disk `GlobalId` stability**: On disk, a module stores a tiny `deps: [(ModNameHash, InterfaceHash)]` table and encodes references as `(dep_idx: u16, local_id: u16)` (where `dep_idx == 0` is self). On load into `World`, a module's `dep_map: [ModId; K]` translates `dep_idx -> ModId` in `O(1)` during lookup (or via a single linear SIMD-friendly pass over `Const` nodes on mmap-load — `O(|own nodes|)`, never `O(|transitive imports|)`!).
+- **Soundness parity with [trust-base.md §5](trust-base.md#5-what-modules-take-from-each-other)**: Each `DeclEntry` stores its exact structural `content_hash` (computed directly over canonical `TermSlab` bytes without allocating `k1::Expr`). Importers record `(ModNameHash, InterfaceHash)` of every actually referenced `ModId` (and the exact `DeclEntry.content_hash` of referenced declarations for fine-grained skip). Changing an unused declaration in `m0` keeps its downstream importers' `content_hash` unchanged and skips re-elaboration without even opening their bodies.
+- **No `--wire-out` regression**: `heather wire` simply walks reachable `GlobalId`s in topological order and emits a single flat `K1\0\x02` stream for independent `heather replay` auditing.
+
+**Projected savings:** **161.8 s → ~3–5 CPU-s** (~35×–50× faster), on-disk cache **~415 MB / 4,500 files → ~40–60 MB / ~10 pack files**.
+
+---
+
+## 3. Pillar 2 — Unified `u32`-Indexed Term Store, Intrinsic DAG Sharing, and Unary-Number Guards
+
+**Current cost:** **52.2 CPU-s direct** (`copy for tactics` 26.98 s + `export` 25.23 s) + **~100+ CPU-s indirect** (duplicate non-fast evaluator in `facts.rs` & `k1::Draft`, `Arc` allocation churn, unmemoized `let`-chain walks).
+
+### 3.1 The three-world tax today
+
+Heather currently maintains **three separate term representations and evaluators** in the same process:
+
+| World | Representation | Owners | Cost & pathology |
+| --- | --- | --- | --- |
+| **1. Elaborator (`elab-v2-arena/src/solve/`)** | `u32`-indexed `solve::Arena` (`solve::Node`, already `#[repr(u32)]` aligned with `k1_arena::Tag` plus `Meta` and `Rec`) | Elaborator, `ground`, `read`, `bv`, `step`, `positivity`, `ordered`, `relation` | Copies out via `bridge.rs::export` (25.23 s) and copies back via `bridge.rs::import_raw` (even calling `db.export(x)` to allocate a `k1::Expr` just to read universe levels!) |
+| **2. Fast Kernel (`k1-arena`)** | `u32`-indexed `k1_arena::Arena` (32-byte `Node`, `free: u64`, `loose_bvars: u32`, NbE `Val::Lit`/`Val::Word`) | Kernel checker (`heather check`) | Separate `Arena` per module; cannot share read-only nodes with `solve::Arena` or tactics |
+| **3. Small Kernel (`k1::Expr` + `k1::Draft`)** | Heap-allocated `Arc<k1::Node>` trees + naive unary evaluator (no `fast.rs` / `words.rs`) | `k1-tactics` (`simp`, `rw`, `ring`, `abel`, `decide`, `grind`, `expose`, `order`, `live`), `k1-omega`, `k1-nat`, `elab-v2-arena/src/omega.rs`, `tactics.rs`, `facts.rs` | `omega.rs:225` spends **26.98 s** (`copy for tactics`, 44–60% of `ground`/`omega` microbench time!) copying checked declarations into `k1::Draft`; pointer-keyed memo maps carry ABA hazards; `k1::Draft::whnf_in` has **no fast arithmetic** and triggers unary `ElimNat` countdowns |
+
+### 3.2 Target data design: One `TermStore` for elaborator, tactics, and fast kernel
+
+Keep `crates/k1` untouched as the **standalone, tiny (~2.7 KLOC) offline auditor** for `heather replay` (preserving Rule 5 of [trust-base.md](trust-base.md#shortcuts-in-the-fast-kernel)). Remove `k1::Expr` and `k1::Draft` completely from the live `heather check` hot path (`elab-v2-arena`, `k1-tactics`, `k1-omega`, `k1-modules`).
+
+Unify Worlds 1, 2, and 3 onto **one shared `u32`-indexed `TermStore` layout**:
+
+```rust
+/// Tagged 32-bit handle: high bit distinguishes read-only `World` slab terms
+/// from mutable per-module/per-declaration scratch terms.
+/// - Bit 31 == 0: `LocalTerm(u32)` in the current declaration/module arena.
+/// - Bit 31 == 1: `GlobalTerm` (either `(ModId, TermIdx)` via indirection or
+///   direct flat index into an append-only session slab).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub struct TermId(u32);
+
+/// Unified 32-byte interned node (matching `k1_arena::Node` directly):
+/// - Core kernel tags (`0..31`) are identical across elaborator, tactics, and fast kernel.
+/// - Elaborator-only tag `Meta(u32)` sets a sticky `HAS_META` flag bit in `flags`.
+/// - A `TermId` with `HAS_META == 0` is ALREADY a valid kernel term — ZERO export copy!
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TermNode {
+    pub tag: u8,         // 0..31 kernel tags; 32 = Meta; 33 = Let (explicit sharing!)
+    pub flags: u8,       // bit 0: has_meta, bit 1: has_let, bit 2: has_proof_bar, bit 3: closed
+    pub arity: u16,
+    pub loose_bvars: u32,
+    pub free: u64,       // bitmask of free de Bruijn vars 0..62 + bit 63 for >=63
+    pub operands: [u32; 4],
+}
+```
+
+#### Why this eliminates both `copy for tactics` (26.98 s) AND `export` (25.23 s)
+
+1. **Zero-copy elaborator → kernel handoff**: When a declaration finishes elaborating and zonking (replacing `Meta` nodes; subtrees with `flags & HAS_META == 0` are untouched in `O(1)`!), the exact `TermId`s live in the same `TermStore` layout that `k1-arena` checks. No `bridge.rs::export` tree copy, no `bridge.rs::import_raw` copy back!
+2. **Zero-copy elaborator → tactics handoff**: `omega`, `facts`, `simp`, `rw`, `ring`, `grind`, `decide`, and `bv_decide` all read and construct `TermId`s directly in the same `TermStore` and query the **same `k1-arena` fast evaluator** (with `Val::Lit` and `Val::Word`!) instead of copying 1,400+ declarations into a `k1::Draft`!
+3. **Zero pointer-keyed ABA bugs**: `TermId` is a dense monotonic `u32` inside an arena transaction. You never drop/reallocate an `Arc` and reuse its address, so pointer-ABA bugs (like the `def_eq_dag` failure fixed in `45166a90`) become **structurally impossible**.
+
+### 3.3 Making `O(2^n)` `let`-chain walks structurally impossible (Intrinsic DAG Sharing)
+
+Today, `dag/omega let-chain` exploded at baseline with **slope 7.51** (`237 ms` at `n = 14`, `>31 s` at `n = 20`) because `crates/elab-v2-arena/src/omega.rs:685-721` (`predecessors`) walked `k1::Expr` recursively without memoization (fixed in Phase 1: `n = 20` now runs in `10.7 ms`). Meanwhile `dag/elab let-chain with proofs` remains **quadratic (slope ~2.12)** because `let x_i` is inlined while `have p_i: x_i = x_i := Refl()` introduces `n` nested de Bruijn lambda binders, forcing `O(n²)` shifted copies of the `x_k` DAG across `n` depths (106,227 arena nodes at `n = 128`)—inherent to de Bruijn terms without a kernel `Let` node while `crates/k1` remains frozen. Any developer writing a new tactic pass over `Expr` has to remember to manually maintain a pointer-keyed `HashMap<*const Node, ...>` (and remember to pin keys against ABA!).
+
+With dense `u32` `TermId`s, we make DAG safety **intrinsic to the API**:
+
+1. **No raw recursive `Node` match helpers in tactic/elaborator crates**: Provide a small set of standard, arena-indexed traversal combinators on `TermStore`:
+   - `store.visit_dag(roots, |id, node| ...)` — backed by a reusable dense `BitSet` (1 bit per `TermId`, ~4 KB for 32K nodes — zero hashing, L1-resident!).
+   - `store.rewrite_dag(root, |id, node, child_results| ...)` — iterative postorder with a dense `Vec<Option<TermId>>` (or epoch-stamped `Vec<(u32, T)>` so clearing between calls is **`O(1)`**, just `epoch += 1`!).
+   - `store.rewrite_dag_under_binders(root, ...)` — memoizes `(TermId, depth)` ONLY for nodes where `node.loose_bvars > depth` (closed subterms are visited **exactly once** regardless of binder depth!).
+   - `store.strip_proofs(root)` — `O(|DAG|)` using `flags & HAS_PROOF_BAR == 0` early exit in `O(1)`!
+2. **Dense `TermMap<T>` with generation counter**: Instead of `HashMap<*const Node, T>` (~40 ns/probe + heap alloc), every pass uses `EpochMap<T>` (`Vec<(u32, T)>`, ~1.5 ns/lookup, zero allocation, zero ABA, `O(1)` reset!).
+3. **Preserve `Let` sharing explicitly where helpful**: Keeping a non-kernel `Tag::Let(ty, val, body)` (or interned beta-redex) in `TermStore` lets `omega` and `rw` treat `let x = rhs; body` as an abstract opaque variable first (`a10 < 100` in `dag/omega let-chain` needs **zero** inspection of `a10`'s definition!) and only unfold `x`'s definition on demand if the proof fails without it.
+
+### 3.4 Intrinsic Unary-Number Guard & Loud Diagnostic System
+
+Today, **~63 CPU-s (~50% of all `omega` time!)** is wasted on a single bug class: an evaluator without fast arithmetic (`facts.rs:573-579`, `facts.rs:727-733`, `k1-omega/src/lower.rs:54`, and `k1::Draft::whnf_in`) silently executing:
+
+```rust
+NatLit(k) => {
+    let prev = NatLit(k - 1).expr();
+    let rec = ElimNat(m.clone(), base.clone(), step.clone(), prev.clone()).expr();
+    ...
+}
+```
+
+When `k` is `2^64` (from `BitVec::resize(64)` in `Automaton::number_of_sign`: **40.91 s**), or `Space::first = 0x10_0000_0000` (in `std::memory::memory::growing::right`: **7.43 s / 90M steps** and **6.03 s / 80M steps**), or `main_reserve::Native::ok_limit_to_nat` (**4.61 s / 60M steps**), the tactic burns 10M–90M steps silently peeling `NatLit(k)` down by 1 until hitting `GAS`, then tries another path and burns another 10M steps!
+
+**Two-layer intrinsic fix:**
+
+1. **Structural elimination (Route every tactic through `k1-arena`'s fast evaluator)**:
+   - Once tactics share `TermStore` and query `k1-arena`'s evaluator directly, `ElimNat` on `NatLit`/`NatBig` automatically dispatches through `fast.rs` (binary `add`, `sub`, `mul`, `pow`, `div`, `mod`, `half`, comparisons) and `words.rs` (packed `BitVec` `of_nat`, `to_nat`, `resize`, `add`, `mul`, `xor`, shifts).
+   - Delete the ad-hoc `whnf_dag_mode` / `step_elim` unary `NatLit(k) => NatLit(k - 1)` code paths in `facts.rs` and `k1-omega/src/lower.rs`.
+   - For any `ElimNat` whose step is **not** recognized by `fast.rs`, hard-cap single-step unary `NatLit(k)` unfolding at a small constant (e.g. `UNARY_NAT_THRESHOLD = 256` inside tactics; configurable/tracked inside `k1-arena`).
+2. **Very visible unary-countdown warning & tripwire system**:
+   - Track a per-declaration counter `unary_nat_steps: u64` (incremented whenever `ElimNat` peels `NatLit(k)` by `k - 1` or builds >64 nested `Succ`s, in **both** `k1-arena` and every tactic evaluator).
+   - **Loud diagnostic warning**: Whenever any declaration or tactic crosses a configurable threshold (e.g., `> 1,000` unary `ElimNat` steps on a `NatLit(k >= 64)`), emit a structured `Warning::UnaryNatReduction { decl, tactic, literal, steps, head_const }` printed visibly during `heather check` (and recorded in `trace::Declaration` and `--profile` JSON!).
+   - **Strict CI / test tripwire**: Add an env/CLI mode (`--deny-unary-nat` / `HEATHER_WARN_UNARY=1`, enabled in `heather-k1-bench` and `scripts/test` for `lib/std`) so accidental regressions into unary `Nat` reduction scream immediately with the exact declaration name, tactic name, and constant head (`BitVec::of_nat`, `Nat::pow`, etc.) instead of silently turning a 4-line theorem into a 41-second timeout.
+
+---
+
+## 4. Pillar 3 — Tactic Pathologies & Proof-Certificate Compaction
+
+**Current cost:** **204.8 CPU-s (27.9%)** across `omega` (126.9 s), `ground` (44.0 s), `read` (18.7 s), and `rule` (3.9 s).
+
+### 4.1 `omega` & `facts.rs` (126.91 s → target < 2 s)
+
+| Pathology | Current cost / evidence | Concrete fix |
+| --- | --- | --- |
+| **Unary `ElimNat` countdown in `facts.rs` / `Draft`** | **~63 s** (~50% of all `omega`!; `Automaton::number_of_sign` = 40.91 s, `growing::right` = 17.8 s, `main_reserve` = 4.6 s; `omega/bv resize unary cliff` = 200 ms at `w=8`, 30.4 s at `w=64`) | Unify on `k1-arena`'s `Val::Lit`/`Val::Word` evaluator (Pillar 2) + unary-threshold guard. Even before full Pillar 2, adding binary `add`/`sub`/`mul`/`pow`/`div`/`mod` + `BitVec::of_nat`/`to_nat` shortcuts (or delegating closed `ElimNat` to `k1-arena`) eliminates this entire ~63 s cliff immediately. |
+| **Unmemoized `omega::predecessors`** (`omega.rs:685`) | `dag/omega let-chain` **slope 7.51** (`237 ms` at `n=14`, `>31 s` at `n=20`; `lz4::part` = 16 s) | Memoize with `EpochMap` / `TermId` DAG pass; treat `let`-bound terms as opaque atoms in the first `omega` attempt and only unfold on demand. |
+| **Relevance filtering before fact harvesting** | `omega/instance fn hyps` (`558 µs/hyp`, `EditRow` = 250–400 ms/call), `omega/after sequential loops` (`merge` = 26 s) | Build a linear-time variable/atom connectivity graph over goal + hypothesis *heads* (ignoring proof terms and class-instance arguments!), run `omega` first on the **connected component of the goal** (typically 2–6 hypotheses instead of 60+), and only widen to the full context if the slice is satisfiable. |
+| **Proof-certificate bloat in `k1-omega`** | `micro/k1-omega linear chain`: **1,469 B/bound** (`47 KB` for 32 steps), hits `ctx.len() > 128` cliff at `n=64`; `lower.rs:33` hits `depth > 64` cliff at `depth=32` | (a) Lift iterative `lower`/`normalize` off the Rust call stack and remove the arbitrary `depth > 64` cliff; (b) compact linear-chain replay using a small proved **reflection checker in `lib/std`** (Farkas certificate: list of `(hyp_idx, weight)` checked by one proved linear-combination verifier theorem) instead of emitting `O(n²)` `assoc`/`swap`/`add_cong`/`distrib` term trees! |
+
+### 4.2 `ground` (43.98 s → target < 2 s) & `read` (18.73 s)
+
+- **`SysCall::no_trap_flag` (7.76 s / 5.55B kernel steps)** and `ground/*` (`copy 45–60%`):
+  1. `ground.rs` already operates on `solve::Arena`, yet our microbench (`ground/struct field updates`: **copy 60%**, `ground/bitvec equalities`: **copy 45%**) proves that invoking `by ground(...)` still pays the full `copy for tactics` tax when falling back or setting up tactic context! Eliminating `copy for tactics` cuts simple `ground` calls in half immediately.
+  2. For large struct/state-update proofs (`x86::Thread`, 20+ fields), replace full E-graph saturation over all struct fields with **demand-driven projection congruence** (only expand `Struct::mk(...).f_k` for the field projections actually mentioned in the goal/hypotheses) and hash-indexed trigger matching instead of linear scans over ground terms.
+
+### 4.3 `bv_decide` & `positivity` & `rw`
+
+- **`tactics/bv_decide carries`** (`4.5 ms/bit`, `121K steps/bit`, **`4,703 B/bit`**, `kernel 84%` — `1.14 MB` at 128 bits):
+  - Proof-term size and kernel checking dominate (`kernel 84%`) because the LRAT/AIG certificate encodes bit-level literals verbosely and the Heather checker evaluates bit-by-bit in the NbE interpreter.
+  - Compacting the certificate representation (packed `u64` clause/word arrays instead of nested `Cons`/unary lists) + Pillar 4 (bytecode VM evaluation of the proved Heather checker) reduces both certificate size and checking time by **50×–200×**.
+- **`tactics/positivity quotients`** (`3.4 ms/div`, `36K steps/div`, `tactic 88%`) and **`tactics/rw below binder`** (`4.0 ms/conj`, `47K steps/conj`, `elab 97%`):
+  - Both show enormous **constant-factor blowup** (`36K–47K` steps per single operator!) caused by repeatedly re-elaborating and re-inferring class instances (`OrderedField`, `OrderedRing`, `Mem`) at every sub-step and re-traversing untouched subterms under binders. Caching resolved instances per `(class, type TermId)` within a declaration and computing the motive in a single bottom-up `TermId` DAG pass removes 95%+ of the steps.
+
+---
+
+## 5. Pillar 4 — Fast Kernel Evaluation: Flat Bytecode / Stack VM
+
+**Current cost:** **188.5 CPU-s (25.7%)** (`kernel declarations` 152.9 s, `kernel questions` 35.6 s; `native::owning::fixed_code` = 10.85 s; `micro/k1-arena unary ElimNat` = **1.59 µs/step**; `kernel/closed bitvec loop` = **3.9 µs/iter**).
+
+### 5.1 Why `k1-arena`'s NbE evaluator hits a ~1–4 µs/step ceiling
+
+Look at `crates/k1-arena/src/value.rs:28-118`: every single reduction step allocates/updates a `Val`, a `Thunk`, a linked `Env` node (`up: N`, `first: N`), and pushes/pops `Frame`s on a software continuation stack, hashing `Key`s and ticking `Fuel`. That design is great for **open terms** (symbolic normalization under binders where neutral heads and lazy call-by-need sharing avoid exponential duplication), but for **closed or mostly-closed computational proofs**—checking `bv_decide` LRAT certificates, running the proved Heather native compiler (`lib/native`), evaluating `x86::Thread` instruction sequences, or executing `kernel/closed bitvec loop`—it runs at **~250K–600K steps/sec** (~3,500 CPU cycles per step), roughly **500×–1,000× slower** than a flat stack/register bytecode VM (~200M–500M ops/sec).
+
+### 5.2 Concrete VM architecture inside `k1-arena`
+
+Keep `k1-arena`'s NbE evaluator for open/symbolic conversion, and add a **compiled bytecode evaluator** as a kernel shortcut (matching `docs/trust-base.md`'s shortcut rules):
+
+1. **Lazy per-definition bytecode compilation (`CompileOnDemand`)**:
+   - Triggered only when a `Decl::Def` is called with closed arguments (or exceeds e.g. 64 NbE steps in a single conversion query).
+   - Compiles the definition's `TermNode` DAG into a flat `Vec<Op>` (~15 opcodes):
+     - `LoadLocal(u16)`, `ConstU64(u64)`, `ConstBig(u32)`, `MakeCtor { tag: u16, arity: u8 }`, `Proj(u8)`
+     - `Call(GlobalId, u8)`, `TailCall(GlobalId, u8)` (constant-space tail recursion for loops like `mix`, `List::fold`, LRAT checking!), `MakeClosure(fn_idx, captures)`
+     - `SwitchCtor(jump_table)`, `SwitchNat { zero_pc, succ_pc }`
+     - Intrinsics verified by existing `fast.rs` / `words.rs` equations: `NatAdd`, `NatSub`, `NatMul`, `NatDivMod`, `WordAdd`, `WordMul`, `WordXor`, `WordShift`, `WordResize`, `WordEq`, `WordLt`
+     - `BailToNbE` (if an unexpected neutral/open value or universe-polymorphic stuck term is ever encountered, cleanly reconstruct the `Val` and resume in NbE — **zero risk of divergence or incompleteness**!)
+2. **Value representation (`VmVal`, 8 bytes / NaN-or-tag-boxed `u64`)**:
+   - Small `Nat` (`< 2^60`), `Bool`, small `u8`/`u16`/`u32` words, and nullary constructors fit **unboxed in 64 bits** (zero heap/arena allocation!).
+   - `u64` words, big `Nat`s, and heap constructors (`Cons`, records, closures) index into a contiguous bump-allocated `Vec<u64>` value heap cleared in `O(1)` at transaction end.
+3. **Readback boundary**:
+   - Used for closed-term `def_eq` (`Refl()` on `f(args) == expected`, `heather build` / `heather run` evaluation questions, `bv_decide` checker returning `true`).
+   - Returns either a direct `VmVal` equality verdict (for closed `Bool`/`Nat`/`BitVec`/first-order inductive values) or reads the final normal form back into `Val` if compared against an open term.
+4. **Trust-base accounting (`docs/trust-base.md`)**:
+   - The bytecode VM is a **pure evaluation shortcut**: it never proves anything new, is verified against the same `fast.rs`/`words.rs` equations, and is cross-checked by:
+     - `Arena::doubts` differential mode (running both NbE and VM on every compiled call in CI!),
+     - `scripts/kernel-damage --fast` and `scripts/kernel-mutants`,
+     - `heather replay` (the small kernel) for non-word proofs.
+
+**Projected speedup on closed/word proofs:** `kernel/closed bitvec loop` from **3.9 µs/iter → ~0.015–0.03 µs/iter (130×–260× faster)**; `bv_decide` checking and `native` compiler evaluation (`kernel questions` 35.6 s + heavy `x86`/`native` `kernel declarations`) **20×–100× faster**.
+
+### 5.3 Feasibility analysis: Implementing (and proving) the bytecode VM in Rust vs. in Heather itself
+
+You asked specifically: *"bytecode VM would be great. Unsure how feasible to implement in Heather itself that is..."*
+
+Here is an honest, grounded assessment based on what Heather already has in [`lib/k1/`](../lib/k1/README.md) (670 declarations, 157 theorems: an executable K1 checker + parser + elaborator in Heather) and `lib/native/` (a proved Heather → x86-64 ELF compiler):
+
+| Dimension | Option A: VM in Rust (`crates/k1-arena/src/vm.rs`) | Option B: VM written & proved in Heather, compiled to native x86-64 via `lib/native` |
+| --- | --- | --- |
+| **Engineering effort** | **~1–2 weeks** (~800–1,200 lines of safe Rust) | **~2–4 months** (multi-stage research/bootstrap project) |
+| **Immediate speedup** | **100×–250×** on closed/word proofs right away | Depends on `lib/native` supporting GC/bump-heap + jump tables + indirect calls for closures |
+| **Proof feasibility in Heather** | Not formally proved; validated by differential testing (`doubts`, `kernel-damage`, `kernel-mutants`) | **Genuinely feasible for a first-order / defunctionalized subset!** Heather ALREADY proves semantic soundness of a native x86-64 compiler (`lib/native`) AND proves `Kernel::check_sound` (`lib/k1/kernel/laws.hthr`). Proving a **bytecode compiler + stack VM** sound with respect to K1's big-step/small-step operational semantics (`eval(compile(e)) = eval_k1(e)`) is actually *easier* than proving x86-64 compilation! |
+| **What blocks Option B *today*** | Nothing | Three concrete prerequisites in `lib/native`: (1) **Checking speed itself** (bootstrapping a VM proof in Heather while `lib/native` takes minutes to check is painful until Pillars 1–3 land!); (2) **Heap allocation & higher-order closures** in `lib/native` (today `lib/native` compiles words, `Bool`, `List<word>` / `Vec`, not general algebraic data types or closures); (3) **Small-kernel trust boundary** (`heather replay` still cannot finish word-heavy proofs like `lib/native`, though proving the VM in Heather *shrinks* the trusted computing base once `lib/k1` + `lib/native` close that loop). |
+| **Recommended two-stage path** | **Stage 1 (Now):** Implement the compact (~1,000 LOC) safe-Rust bytecode VM inside `k1-arena` with differential testing (`doubts`) to unlock 100× kernel speed immediately. | **Stage 2 (After Pillars 1–4 + `lib/native` ADT support):** Write the bytecode compiler + interpreter in Heather (`lib/k1/vm/`), prove `vm_eval_sound` against `lib/k1/kernel/`, and compile it to a verified native `.o` / executable via `lib/native` — turning the fast evaluator from a trusted Rust shortcut into a **proved, self-hosted Heather binary** (directly fulfilling [trust-base.md's plan](trust-base.md#how-fast-arithmetic-is-checked): *"and in the end one written and proved in Heather"*!). |
+
+**Bottom line:** Implementing a bytecode VM *and proving it sound* in Heather is **very feasible**—arguably cleaner than `lib/native`—**once** the checker itself is fast and `lib/native` handles flat bump-allocated ADTs/arrays. Trying to do it *before* a small Rust VM + Pillars 1–3 would be fighting the slow checker the whole way. Building the small Rust VM first gives us the 100× speedup in days *and* gives us the exact opcode/value specification to formalize in Heather in Stage 2.
+
+---
+
+## 6. Pillar 5 — Elaborator Simplification & Per-Declaration Floor
+
+**Current cost:** **126.3 CPU-s (17.2%)**, **1.95 ms/declaration** across `lib/` (70× slower than parsing).
+
+Our microbenchmarks isolate an illuminating contrast:
+- **`elab/plain defs`**: **9.2 µs/decl** (`33 steps/decl`, slope `1.01`) — Heather's core declaration pipeline *already* runs near ~10 µs/decl when nothing gets in its way!
+- **Real-world constructs**:
+  - `elab/ifs with mut + word`: **772 µs/if** (`10,922 steps/if`, `elab 93%`) — **84× slower** than a plain def!
+  - `tactics/rw below binder`: **4,018 µs/conj** (`46,814 steps/conj`, `elab 97%`)!
+  - `dag/elab let-chain with proofs`: **slope 2.23 (`QUAD`)** (`1,589 steps/let`, `1,265 B/let`)!
+  - `elab/method chain with implicits`: **70.6 µs/call** (`1,466 steps/call`, `elab 88%`)!
+
+The 200× gap between `9.2 µs/decl` (plain defs) and `1,950 µs/decl` (`lib/` average) comes from accumulated complexity in the elaborator rather than inherent cost:
+
+1. **Unify `mut`/branch/loop lowering (`condition.rs`, `loops.rs`, `arms.rs`)**:
+   - Currently `if t < i { t := t * 3; }` emits `10,922` elaborator steps *per `if` statement* because mutable-state threading re-checks/re-elaborates branch continuations, generates intermediate equality/refinement witnesses, and triggers unification retries at every `if`!
+   - **Simplification:** Lower sequential `let mut` updates through a single SSA-style pass (creating one local `let`-bound tuple/variable per mutated binding at join points) *before* type inference, rather than repeatedly copying and re-unifying continuation terms across `if`/`match` arms. Target: `< 30 µs/if` (25× faster, and dramatically simpler code).
+2. **Bound `let` / `have` context overhead (`dag/elab let-chain with proofs`: slope ~2.12)**:
+   - Profiled at `n = 128`, this generates 106,227 arena nodes because `let x_i` is inlined while `have p_i: x_i = x_i := Refl()` creates `n` nested de Bruijn lambda binders, forcing `O(n²)` shifted copies of the `x_k` DAG across `n` depths (inherent to de Bruijn terms without a kernel `Let` node while `crates/k1` stays frozen). Keeping elaborator-side `Let` sharing avoids re-traversing before export, while `Node::free_mask()` skips shifting closed subterms.
+3. **Deduplicate instance synthesis & coercion probes (`instance.rs`, `calls.rs`, `methods.rs`)**:
+   - Cache negative and positive instance resolutions `(class_id, normalized_arg_TermIds) -> Option<TermId>` across the whole declaration (cleared in `O(1)` per declaration) instead of re-probing `Trie::collect_into` (which allocates a `BinaryHeap` and `Vec` frontier on every call!).
+   - Replace `Trie`'s per-node `HashMap<Head, u32>` with a flat sorted `SmallVec` / compact array (most trie nodes have 1–4 outgoing edges!).
+4. **Reusable per-declaration scratch arena**:
+   - Reset (`clear()`, retaining capacity) the elaborator's `solve::Arena`, metas, level tables, and memo buffers between declarations instead of reallocating per declaration or letting temporary proof-search nodes leak into the module's long-lived arena.
+5. **Simplify `rw` / `positivity` motive construction**:
+   - Build rewrite motives in a single bottom-up `TermId` DAG pass (`O(|subterms containing lhs|)`) instead of re-inferring types of untouched sibling conjuncts (`tactics/rw below binder` currently spends `99%` in `elab` doing `46,806` steps per conjunct!).
+
+---
+
+## 7. Phased Roadmap & Measured Progress
+
+Each phase is independently verifiable, preserves [the trust base](trust-base.md), and moves the 8-second `heather-k1-bench` scoreboard directly:
+
+### Full Library Progress (`scripts/test --library`, 1,866 files / 58,492 declarations / 70 tests)
+
+| Phase / Metric | Baseline (`5fcd8dd7`) | Phase 2 (`654d8eb0`) | Phase 3 (`459bdc4b`) | Change vs Baseline |
+| --- | ---: | ---: | ---: | ---: |
+| **Total cold CPU** | **733.62 s** | 632.03 s | **436.66 s** | **-40.5% (1.68×)** |
+| **Cold wall time** | **187.6 s** | 161.4 s | **111.86 s** | **-40.4% (1.68×)** |
+| **Longest import chain** | **~126 s** | 77.35 s | **57.34 s** | **-54.5% (2.20×)** |
+| **Warm check (1,866 hits)** | — | 534 ms | **484 ms** | — |
+| `elaborate` | 113.20 s | 140.89 s | **116.42 s** | +2.8% (-17.4% vs P2) |
+| `kernel:declarations` | 152.91 s | 160.47 s | **95.13 s** | **-37.8% (1.61×)** |
+| `tactic:omega` | 126.91 s | 56.68 s | **50.33 s** | **-60.3% (2.52×)** |
+| `tactic:ground` | 43.98 s | 48.64 s | **40.39 s** | **-8.2% (-17.0% vs P2)** |
+| `copy for tactics` | 26.98 s | 26.60 s | **0.00 s** | **-100% (retired)** |
+| `export` | 25.23 s | 25.15 s | **16.69 s** | **-33.8% (1.51×)** |
+| `kernel:questions` | 35.58 s | 18.69 s | **15.89 s** | **-55.3% (2.24×)** |
+| `write cache` | 60.85 s | 45.27 s | **14.63 s** | **-76.0% (4.16×)** |
+| `load+later+kernel:imports+compare` | 72.76 s | 42.61 s | **35.79 s** | **-50.8% (2.03×)** |
+| `plan imports` + `index imports` | 26.05 s | 13.61 s | **10.18 s** | **-60.9% (2.56×)** |
+| **Pillar 1 total** | **159.7 s** | **101.5 s** | **60.60 s** | **-62.1% (2.64×)** |
+| `target/k1-cache` disk footprint | ~415 MB / ~4,500 files | 379 MB | **360.7 MB / 4,029 files** | `asked` bytes **-45.1%** |
+
+### Roadmap
+
+| Phase | Scope | Measured / Expected `lib/` CPU-s | Key microbenchmarks that turn green |
+| --- | --- | ---: | --- |
+| **Phase 0 (Done)** | Fast `heather-k1-bench` scaling & cost-per-unit suite (`micro`, `scale`, `projects`) | 733.6 s (baseline) | Establishes 8 s measurement loop & flags every cliff |
+| **Phase 1 (Done)** | Intrinsic DAG-safe `omega`/`tactics`/`k1-omega`, unary `ElimNat` guards + `k1-arena::evaluate_nat` + loud `HEATHER_WARN_UNARY`/`HEATHER_DENY_UNARY` tripwire, `variable_cone` relevance slicing + right-to-left `def_eq_dag` | **684.0 s** (`omega` **126.9 s → 54.1 s**, **-72.8 s / 2.35×**; `Automaton::number_of_sign` **38.8 s → 85 ms / 458×**; `growing/right` **7.54 s → 0.91 s / 8.3×**; longest import chain **~126 s → 85.5 s**) | `dag/omega let-chain` (`EXP` slope 7.51 → 0.79), `omega/bv resize unary cliff` (`QUAD` 25 ms/bit → 2.76 ms/bit), `micro/k1-omega shared DAG` (`CLIFF` at 32 → `OK` at 64, slope 0.98), `omega/irrelevant hyps` (`OK`), `omega/after sequential loops` (`OK`); zero `EXP` flags left. |
+| **Phase 2 (Waves 2A–2C + unary shortcuts — Done)** | Direct arena-to-wire export & lazy `Signature.ty` (2A); precomputed `SegmentMeta`, single-lock `SymbolTable`, `RegistryView::merge_relocated`, flat CSR `MentionTable` (2B); O(1) cursor `Prefix`, cached `#nat`/`#acc` preludes, deferred `sync_tactics_env` (2C-1); opaque kernel-minted `CheckedEntry` direct cross-arena transfer & `Speller` elision (2C-2); plus `add_step`/`mul_stuck`/`pow2` unary shortcuts in `k1-arena` (`314becc6`) | **632.0 s** cold (**-101.6 s** vs baseline; wall **161.4 s**; longest chain **77.35 s**; warm full `lib/` **534 ms**). Pillar 1 **159.7 s → 101.5 s (1.57×)**; `kernel:questions` **35.6 s → 18.7 s (1.90×)**; all `native::examples::*` & `std::text::utf8` unary warnings cleared | `heather-k1-bench` stdlib startup **0.12 s → 0.08 s**, `imp_ms` across stdlib scale cases **1.8×–3.3×** faster (`12.5–19.4 ms → 4.4–7.9 ms`), `proj/instances-across-modules` warm **40.7 ms → 29.4 ms (1.38×)**. |
+| **Phase 3 (Waves 3A–3C — Done)** | **3A (`1ca7723f`)**: retire live `k1::Draft` mirror via `KernelEnv`/`ArenaEnv` + atomic `k1-arena::Arena::add_batch`/`check_batch` (eliminating `Module::replica()` double-checking). **3B (`79fb3956`)**: optimize `lift.rs` & `bridge.rs` (`Node::free_mask()` fast paths, cached `const_type`/`is_proof_type`/`norm_for_key`, per-export `level_memo`, stack `[u32; 8]` in `Arena::constant`, remove `Arena.leaves`). **3C (`459bdc4b`)**: dense bitsets in `age_pairs_and_brings`, single-pass `WireV2Encoder::encode_def_and_sig`, reused `reads_stamp`, streamed `interface` SHA-256, zero-alloc `Record::asked_strs`, unscoped canonical `asked` lookups | **436.66 s** cold (**-195.4 s / -30.9%** vs Phase 2; **-297.0 s / -40.5%** vs baseline; wall **111.86 s**; longest chain **57.34 s**; warm full `lib/` **484 ms**; 0 `"start over"` / 0 `"not kept"`). `kernel:declarations` **160.5 s → 95.1 s (-40.7%)**, `write cache` **45.3 s → 14.6 s (3.09×)**, `copy for tactics` **26.6 s → 0.0 s (-100%)**, `export` **25.2 s → 16.7 s (-33.6%)**, `elaborate` **140.9 s → 116.4 s (-17.4%)**, `tactic:decide` **-91.8%** | `ground/struct field updates` **8.5 → 2.5 ms (3.4×)** (`copy 60% → 0%`), `ground/bitvec equalities` **13.0 → 4.6 ms (2.8×)**, `omega/nat literal magnitude` **21.6 → 5.8 ms (3.7×)**, `omega/irrelevant hyps` **16.9 → 7.5 ms (2.3×)**, `omega/after sequential loops` **39.8 → 20.1 ms (2.0×)**, `proj/chain` warm **69.5 → 48.8 ms (1.42×)**, `proj/instances-across-modules` warm **40.7 → 27.2 ms (1.50×)**, `micro/wire` **55.3 → 72.7 MB/s** |
+| **Phase 3D (Pillars 1B + 2B)** | Session-global `GlobalId(ModId, LocalId)` + shared read-only `World` (`Arc<CheckedModule>`) + raw slab pack cache; move `k1-tactics` & `k1-omega` off `k1::Expr` onto unified `u32` `TermStore` | **~370–390 s** (eliminates remaining ~45 s Pillar 1 copy/cache floor + remaining `export` 16.7 s + tactic `Arc` churn) | `proj/chain` (`plan%+load%+wrt%` from 67% → <15%, warm 49 ms → <5 ms), `dag/rw let-chain` (`SUPERLIN` → `OK`), `micro/k1-arena import+export` retired |
+| **Phase 4 (Pillar 4 — Stage 1)** | Compact safe-Rust stack bytecode VM inside `k1-arena` for closed/word/certificate evaluation, differentially checked by `Arena::doubts` + `bv_decide`/`omega` certificate compaction | **~240–290 s** (heavy `x86`, `native`, `utf8`, `bv_decide` proofs **20×–200×** faster across the 111 s `kernel` budget) | `kernel/closed bitvec loop` (`3.4 µs/iter` → `<0.03 µs/iter`), `micro/k1-arena unary ElimNat`, `tactics/bv_decide carries` (`kernel 83%`, `4.7 KB/bit` → `<200 B/bit`), and remaining 8 `Aes`/`Gcm` 255-step unary table warnings |
+| **Phase 5 (Pillar 5)** | Elaborator & tactic simplification: SSA `mut`/`if` lowering, instance-search memoization + compact trie, bottom-up DAG `rw`/`positivity`, demand-driven `ground`, scratch arena reuse | **~30–80 s** cold (~10×–25×), **~8–20 s** wall on 4–8 cores (>100×–1000× on worst cliffs) | `elab/ifs with mut + word` (`817 µs/if` → `<30 µs/if`), `tactics/positivity quotients`, `tactics/rw below binder`, `lib/` elab floor (`2.0 ms/decl` → `<200 µs/decl`) |
+| **Phase 6 (Pillar 4 — Stage 2)** | Formalize and prove the bytecode compiler + VM in Heather (`lib/k1/vm/`), compile via `lib/native` to a verified native evaluator | Same speed, **smaller TCB** | Closes the trust-base loop from [trust-base.md](trust-base.md) |
+
+---
+
+## 8. Guardrails for Future Performance Work
+
+1. **Always benchmark before and after** using the 8.4-second loop:
+   ```sh
+   cargo build --release -p heather-k1-bench
+   MEMORY_GIB=16 CPU_SECONDS=120 scripts/capped \
+     target/release/heather-k1-bench --suite micro,scale,projects --table --limit 150
+   ```
+2. **Add a microbenchmark for every newly discovered cliff**: Whenever a real library file takes >200 ms on one declaration, distill a parameterized generator into `crates/k1-bench/src/scale.rs` (or `micro.rs`) so its slope and `µs/unit` stay guarded forever.
+3. **Never trade soundness for speed**: Every kernel evaluation shortcut (including the bytecode VM) must obey the five rules in [trust-base.md](trust-base.md#shortcuts-in-the-fast-kernel), pass `Arena::doubts`, `scripts/kernel-damage --fast`, and `scripts/kernel-mutants`, and keep `crates/k1` untouched as the independent offline auditor.

@@ -30,6 +30,132 @@ impl Arena {
         fuel.charge(l.offsets().len())?;
         Ok(l)
     }
+
+    /// The universe level carried by a universe-indexed leaf (`Sort`, `Unit`,
+    /// `Triv`, `Empty`, `SEmpty`).
+    pub fn level_at(&self, id: ExprId) -> Option<&LevelExpr> {
+        let n = self.view(id)?;
+        matches!(n.tag, Sort | Unit | Triv | Empty | SEmpty)
+            .then(|| self.levels.get(n.operands[0] as usize))
+            .flatten()
+    }
+
+    /// The universe level arguments of a `Const` node.
+    pub fn const_levels(
+        &self,
+        id: ExprId,
+    ) -> Option<impl ExactSizeIterator<Item = &LevelExpr> + '_> {
+        let n = self.view(id)?;
+        (n.tag == Const).then(|| self.arguments(n).iter().map(|&l| &self.levels[l as usize]))
+    }
+
+    /// Instantiate universe parameters in `root` using the universe level
+    /// arguments carried by `head_const` (`Const`), staying entirely in the arena.
+    pub fn instantiate_const_levels(
+        &mut self,
+        root: ExprId,
+        head_const: ExprId,
+        fuel: u64,
+    ) -> Result<ExprId> {
+        self.validate_ids(&[root, head_const])?;
+        let head = self.node(head_const);
+        if head.tag != Const {
+            return Err(Error::InvalidBlock);
+        }
+        let args: Vec<LevelExpr> = self
+            .arguments(head)
+            .iter()
+            .map(|&l| self.levels[l as usize].clone())
+            .collect();
+        if args.is_empty() {
+            return Ok(root);
+        }
+        let mut fuel = Fuel::new(fuel);
+        let mut level_map = HashMap::<u32, LevelId>::default();
+        let mut subst_level = |db: &mut Arena, lid: u32, fuel: &mut Fuel| -> Result<LevelId> {
+            if let Some(&mapped) = level_map.get(&lid) {
+                return Ok(mapped);
+            }
+            let l = db.level_ref(lid, fuel)?;
+            let mapped = if l.offsets().is_empty() {
+                LevelId(lid)
+            } else {
+                let inst = l.subst_metered(&args, fuel)?;
+                db.intern_level(&inst)?
+            };
+            level_map.insert(lid, mapped);
+            Ok(mapped)
+        };
+        let mut memo = HashMap::<ExprId, ExprId>::default();
+        let mut stack = vec![root];
+        while let Some(&x) = stack.last() {
+            if memo.contains_key(&x) {
+                stack.pop();
+                continue;
+            }
+            let n = self.node(x);
+            if let Some(child) = n.children().find(|c| !memo.contains_key(c)) {
+                stack.push(child);
+                continue;
+            }
+            fuel.tick()?;
+            let out = match n.tag {
+                Var | NatLit | NatBig | Zero | Nat => x,
+                Sort | Unit | Triv | Empty | SEmpty => {
+                    let old_l = n.operands[0];
+                    let new_l = subst_level(self, old_l, &mut fuel)?;
+                    if new_l.0 == old_l {
+                        x
+                    } else {
+                        self.at_level(n.tag, new_l)?
+                    }
+                }
+                Const => {
+                    let arg_count = n.operands[2] as usize;
+                    if arg_count == 0 {
+                        x
+                    } else {
+                        let arg_start = n.operands[1] as usize;
+                        let mut changed = false;
+                        let mut new_args = Vec::with_capacity(arg_count);
+                        for i in 0..arg_count {
+                            let old_l = self.args[arg_start + i];
+                            let new_l = subst_level(self, old_l, &mut fuel)?;
+                            if new_l.0 != old_l {
+                                changed = true;
+                            }
+                            new_args.push(new_l.0);
+                        }
+                        if !changed {
+                            x
+                        } else {
+                            self.push(Const, [n.operands[0], 0, 0, 0], &new_args)?
+                        }
+                    }
+                }
+                _ => {
+                    let mut operands = n.operands;
+                    let mut changed = false;
+                    for slot in &mut operands[..n.tag.arity()] {
+                        let old = ExprId(*slot);
+                        let mapped = memo[&old];
+                        if mapped != old {
+                            *slot = mapped.0;
+                            changed = true;
+                        }
+                    }
+                    if !changed {
+                        x
+                    } else {
+                        self.push(n.tag, operands, &[])?
+                    }
+                }
+            };
+            memo.insert(x, out);
+            stack.pop();
+        }
+        Ok(memo[&root])
+    }
 }
 
 // Keep both conversion directions and child order together.
