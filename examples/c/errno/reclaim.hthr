@@ -1,0 +1,56 @@
+// Forget the released object. Keep the same address map for the
+// survivors, including the representation of pointer fragments.
+// Equal bits do not make a pointer to a dead object valid again.
+export import examples::c::resize::verified;
+export import examples::c::pointer::layout;
+import std::core::option;
+
+namespace C::Store::Dynamic {
+    theorem Pool::other(
+        s: Pool, p: Pointer, a: Address,
+        valid: Object::Transfer::Live(s.release(p).space, a),
+    ): Other(p, a.fst) {
+        match p generalizing (valid) {
+            None => (),
+            Some(b) => λ same => {
+                have ⟨block, there, _⟩ := valid;
+                rw(same, s.retired(b)) in there;
+                Option::none_ne_some(there)
+            },
+        }
+    }
+
+    theorem Pool::before_release(
+        s: Pool, p: Pointer, a: Address,
+        valid: Object::Transfer::Live(s.release(p).space, a),
+    ): Object::Transfer::Live(s.space, a) {
+        have before := s.released(p, a.fst, s.other(p, a, valid));
+        have ⟨block, there, offset⟩ := valid;
+        ⟨block, before.space.symm.trans(there), offset⟩
+    }
+}
+
+namespace C::Object::Transfer {
+    fn surviving(s: Store::Dynamic::Pool, p: Store::Pointer, l: Layout(s.space)) → Layout(s.release(p).space) {
+        ⟨l.base, λ a b x y => l.distinct(a, b, s.before_release(p, a, x), s.before_release(p, b, y))⟩
+    }
+
+    fn Keeps({ space: Store::Space }, l: Layout(space), m, n: Bytewise) → Sort {
+        (a: Store::Address) → Live(space, a) → n(l.at(a)) = m(l.at(a))
+    }
+
+    theorem released(
+        s: Store::Dynamic::Pool, p: Store::Pointer, l: Layout(s.space), m, n: Bytewise,
+        before: l.RepresentsPointers(s.cells, m),
+        kept: Keeps(surviving(s, p, l), m, n),
+    ): surviving(s, p, l).RepresentsPointers(s.release(p).cells, n) {
+        λ a valid x cell => {
+            have preserved := s.released(p, a.fst, s.other(p, a, valid));
+            have old: Store::Pointers::project(l.encode, s.cells)(a) = Some(x) := {
+                rw(Store::Pointers::project, preserved.cells(a.snd)) in cell;
+                cell
+            };
+            kept(a, valid).trans(before(a, s.before_release(p, a, valid), x, old))
+        }
+    }
+}

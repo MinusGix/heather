@@ -1,0 +1,49 @@
+// The getter need only return an address and leave two small
+// regions alone. It need not know which handler is installed or
+// what value was in the caller's error slot.
+export import self::entry;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+
+namespace C::Errno {
+    struct Lookup(c: Request, s: Site, bias: Linear, x, w: View) {
+        returned: c.Returned(x, w),
+        address: w.gpr.rax = c.initial,
+        error: w.mem.Agree(x.mem, Range::mk(c.initial, 4)),
+        slot: w.mem.Agree(x.mem, Relay::slot(s.slot(bias))),
+    }
+
+    namespace Entry({ c: Request }, { s: Site }, { bias: Linear }, e: Entry(c, s, bias)) {
+        theorem found(
+            m: Match(c.form, s),
+            { x, w: View },
+            v: Visit(c, c.run(), c.target(), x),
+            out: Lookup(c, s, bias, x, w),
+        ): Found(c, w) {
+            let f := c.form;
+            let a := c.initial;
+            let b := s.slot(bias);
+            have err: w.mem.Agree(c.entry.mem, Range::mk(a, 4)) := {
+                have res := out.error;
+                rw(v.state.memory) in res;
+                λ p at => res(p, at).trans(f.keeps(c.entry, _, e.error_slot, p, at))
+            };
+            have slot: w.mem.Agree(c.entry.mem, Relay::slot(b)) := {
+                have res := out.slot;
+                rw(v.state.memory) in res;
+                λ p at => res(p, at).trans(f.keeps(c.entry, _, e.table, p, at))
+            };
+            ⟨out.address, Bytewise::same_word(w.mem, c.entry.mem, 32, 4, a, err).trans(e.saved),
+                {
+                    rw(Form::handler, m.slot(bias, c.entry, e.start));
+                    Bytewise::same_word(w.mem, c.entry.mem, 64, 8, b, slot).trans(e.installed)
+                }⟩
+        }
+    }
+}

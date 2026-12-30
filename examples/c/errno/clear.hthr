@@ -1,0 +1,39 @@
+// The pushes before the first lookup must not alias the import
+// cell, the current error value or the installed callback pointer.
+export import self::relocate;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::State::Regs;
+
+namespace C::Errno {
+    struct Clear(k: Build, sp: Linear, r: Range) {
+        saved: frame(sp).Apart(r),
+        link: Relay::slot(Relay::down(k.reserve(sp))).Apart(r),
+    }
+
+    namespace Clear({ k: Build }, { sp: Linear }, { r: Range }, h: Clear(k, sp, r)) {
+        theorem away(p: Linear, area: Relay::slot(p).Inside(frame(sp))): Relay::slot(p).Apart(r) {
+            λ a inside at => h.saved(a, area(a, inside), at)
+        }
+
+        theorem saved_words(v: View, at: v.gpr.rsp = sp): k.saves(v).Agree(v.mem, r) {
+            let x := first(v.gpr.rsp);
+            let y := second(v.gpr.rsp);
+            let z := third(v.gpr.rsp);
+            let a := v.mem.write(8, x, k.a(v.gpr));
+            let b := a.write(8, y, k.b(v.gpr));
+            have left := v.mem.write_elsewhere(8, x, k.a(v.gpr), r, h.away(x, { rw(-at); Frame::z(_) }));
+            have middle := a.write_elsewhere(8, y, k.b(v.gpr), r, h.away(y, { rw(-at); Frame::y(_) }));
+            have right := b.write_elsewhere(8, z, v.gpr.rbx, r, h.away(z, { rw(-at); Frame::x(_) }));
+            λ p inside => right(p, inside).trans(middle(p, inside)).trans(left(p, inside))
+        }
+    }
+
+    theorem Form::keeps(f: Form, v: View, r: Range, h: Clear(f.build, v.gpr.rsp, r)): f.enter(v).mem.Agree(v.mem, r) {
+        have apart: Relay::slot(f.staged(v).down()).Apart(r) := { rw(f.down); h.link };
+        have same := f.staged(v).mem.write_elsewhere(8, f.staged(v).down(), v.rip + bv(f.build.resume(), 64), r, apart);
+        λ p at => same(p, at).trans(h.saved_words(v, Refl(), p, at))
+    }
+}

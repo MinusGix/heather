@@ -1,0 +1,68 @@
+// The same bytes work after relocation. The first symbol is a PLT
+// entry on Linux and a cell of the import address table on Windows.
+// The second is the fourth pointer in the allocator table.
+export import self::providers;
+import x86::Thread::View::{ View };
+import x86::Thread::Decoded;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Operands;
+import std::data::bitvec::ring;
+
+namespace C::Errno {
+    namespace Form(f: Form) {
+        theorem move_slot(bias, pc: Linear): f.slot(bias + pc) = bias + f.slot(pc) {
+            rw(slot, -Follows::moved_sum, -Follows::moved_sum);
+            rw(BitVec::add_assoc(bias, pc), BitVec::add_assoc(bias), BitVec::add_assoc(bias));
+            Refl()
+        }
+
+        theorem move_symbol(bias, pc: Linear): f.symbol(bias + pc) = bias + f.symbol(pc) {
+            rw(symbol, -Follows::moved_sum, -Follows::moved_sum);
+            rw(-BitVec::add_assoc(bias, _, bv(f.lookup, 64)));
+            match f.build {
+                gcc => { rw(BitVec::add_assoc(bias, pc, bv(12, 64))); Refl() },
+                clang => { rw(BitVec::add_assoc(bias, pc, bv(12, 64))); Refl() },
+                gcc_win => {
+                    let n := bv(7, 64);
+                    rw(BitVec::add_assoc(bias, pc, n), BitVec::add_assoc(bias, pc + n));
+                    Refl()
+                },
+                clang_win => {
+                    let n := bv(10, 64);
+                    rw(BitVec::add_assoc(bias, pc, n), BitVec::add_assoc(bias, pc + n));
+                    Refl()
+                },
+            }
+        }
+    }
+
+    namespace Match({ f: Form }, { s: Site }, m: Match(f, s)) {
+        theorem slot(
+            bias: Linear, v: View,
+            start: v.rip = bias + bv(s.entry, 64),
+        ): f.slot(v.rip) = bias + bv(s.table + 24, 64) {
+            rw(start, Form::move_slot, m.free);
+            Refl()
+        }
+
+        theorem symbol(
+            bias: Linear, v: View,
+            start: v.rip = bias + bv(s.entry, 64),
+        ): f.symbol(v.rip) = bias + bv(s.getter, 64) {
+            rw(start, Form::move_symbol, m.lookup);
+            Refl()
+        }
+
+        theorem program(
+            own: Rights,
+            ok: Rights::Sound(own),
+            v: View,
+            held: own.Holds(v.rip, s.bytes),
+        ): Program(own, v.rip, f.code()) {
+            have same: own.Holds(v.rip, f.code().bytes() ++ []) := { rw(append_nil, -m.code); held };
+            Program::mk(ok, Code::right_with(own.features, f.code(), m.right),
+                Code::placed_in(own, v.rip, f.code(), [], same))
+        }
+    }
+}

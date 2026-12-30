@@ -1,0 +1,52 @@
+// Match the imported source's final state on every accepted input.
+// The handler's own choice of errno drops out of the result.
+export import self::linked;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+import std::core::option;
+
+namespace C::Errno {
+    struct Compared(c: Request, a: Argument, policy: Store::Dynamic::Policy, z: View) {
+        source: Resize::Library::Linked::release(policy.hooks(), a.thread, a.p) = Some(a.after()),
+        result: Done(c, a.After(c), z),
+        error_slot: error(z.mem, c.initial) = a.after().error,
+        unchanged: error(z.mem, c.initial) = error(c.entry.mem, c.initial),
+        bytes: a.After(c, z),
+        heap: a.survivors().RepresentsPointers(a.after().pool.cells, z.mem),
+        expired: (q: Store::Address) → a.p = Some(q) → Store::Pointers::valid(a.after().pool.space, Some(q)) = false,
+    }
+
+    theorem Argument::expired(a: Argument, q: Store::Address, given: a.p = Some(q)):
+        Store::Pointers::valid(a.after().pool.space, Some(q)) = false
+    {
+        have gone: a.thread.pool.release(a.p).space(q.fst) = None := { rw(given); a.thread.pool.retired(q) };
+        Store::Pointers::expired(_, q, gone)
+    }
+
+    theorem compare(
+        { q: Resize::Library::Texts },
+        source: Store::Dynamic::Checked(q),
+        { c: Request }, { a: Argument }, { s: Site }, { bias: Linear },
+        m: Match(c.form, s),
+        e: Entry(c, s, bias),
+        sound: Rights::Sound(c.own),
+        r: Related(c, a),
+        p: External(c, a, s, bias),
+        policy: Store::Dynamic::Policy,
+    ): Eventually(c.own, Compared(c, a, policy), c.entry) {
+        Eventually::weaken(own := c.own, v := c.entry, P := Done(c, a.After(c)), Q := Compared(c, a, policy),
+            p.run(m, e, sound, r), λ z d => {
+                have kept := r.isolated.finish(z, d);
+                have value: error(z.mem, c.initial) = c.value := { rw(-r.destination); d.read };
+                ⟨source.free(policy, a.thread, a.p, r.owns), d, value.trans(r.value), value.trans(e.saved.symm),
+                    kept, Object::Transfer::released(a.thread.pool, a.p, a.layout, c.entry.mem, z.mem, r.heap, kept),
+                    a.expired⟩
+            })
+    }
+}

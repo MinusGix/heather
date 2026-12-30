@@ -1,0 +1,81 @@
+// Keep the allocator's objects separate from the wrapper's saved
+// words, nested call links and thread-local int. No constraint on
+// bytes of a retired object appears in the final relation.
+export import self::reclaim;
+export import self::preserve;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+
+namespace C::Errno {
+    fn byte(p: Linear) → Range { Range::mk(p, 1) }
+
+    struct Isolated(c: Request, space: Store::Space, l: Object::Transfer::Layout(space)) {
+        stack: (p: Store::Address) → Object::Transfer::Live(space, p)
+            → Clear(c.build(), c.entry.gpr.rsp, byte(l.at(p))),
+        slot: (p: Store::Address) → Object::Transfer::Live(space, p)
+            → Range::mk(c.destination(), 4).Apart(byte(l.at(p))),
+    }
+
+    fn Same(c: Request, { space: Store::Space }, l: Object::Transfer::Layout(space), w: View) → Sort {
+        Object::Transfer::Keeps(l, c.entry.mem, w.mem)
+    }
+
+    namespace Isolated({ c: Request }, { space: Store::Space }, { l: Object::Transfer::Layout(space) },
+        h: Isolated(c, space, l)) {
+        theorem first(x: View, v: Visit(c, c.run(), c.target(), x)): Same(c, l, x) {
+            λ a live => {
+                rw(v.state.memory);
+                c.form.keeps(c.entry, _, h.stack(a, live), l.at(a), Range::itself(l.at(a)))
+            }
+        }
+
+        theorem push(
+            w: View,
+            held: Held(c.build(), c.entry, w),
+            pc, to: Linear,
+            before: Same(c, l, w),
+        ): Same(c, l, w.called(pc, to)) {
+            λ a live => {
+                have away: Relay::slot(w.down()).Apart(byte(l.at(a))) := { rw(held.down); h.stack(a, live).link };
+                have mem := w.mem.write_elsewhere(8, w.down(), pc, _, away);
+                mem(l.at(a), Range::itself(l.at(a))).trans(before(a, live))
+            }
+        }
+
+        theorem callback(
+            i: Input(c),
+            w: View,
+            a: First(c, w), same: Same(c, l, w),
+            y: View,
+            call: Callback(c, w, y),
+        ): Same(c, l, y) {
+            have prior: Same(c, l, c.build().protected(w)) := same;
+            have pushed :=
+                h.push(_, a.held(i).ready, c.build().after(c.entry.rip), c.form.handler(c.entry.rip, w), prior);
+            rw(Same, call.visit.state.memory);
+            pushed
+        }
+
+        theorem repeat(
+            i: Input(c),
+            w, t: View,
+            b: Second(c, w, t),
+            same: Same(c, l, t),
+            y: View,
+            call: Visit(c, c.build().again(t), c.target(), y),
+        ): Same(c, l, y) {
+            rw(Same, call.state.memory);
+            h.push(t, b.held(i), t.rip + bv(2, 64), c.build().address(0, t), same)
+        }
+
+        theorem finish(z: View, d: Done(c, Same(c, l), z)): Same(c, l, z) {
+            λ a live => d.outside(_, h.slot(a, live), l.at(a), Range::itself(l.at(a))).trans(d.holds(a, live))
+        }
+    }
+}

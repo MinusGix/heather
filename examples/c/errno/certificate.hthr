@@ -1,0 +1,43 @@
+// A certificate ties the text including the actual getter spelling
+// to one byte string, linked getter symbol and allocator slot.
+export import self::compare;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+
+namespace C::Errno {
+    fn Build::name(k: Build) → Source::Text {
+        if k.windows() { b"_errno" } else { b"__errno_location" }
+    }
+
+    struct Certificate(q: Resize::Library::Texts, f: Form, s: Site) {
+        source: Store::Dynamic::Checked(q),
+        name: q.getter = f.build.name(),
+        linked: Match(f, s),
+        start: (c: Request) → c.form = f → (bias: Linear) → Entry(c, s, bias)
+            → Rights::Sound(c.own)
+            → Eventually(c.own, Visit(c, c.run(), c.target()), c.entry),
+        compare: (c: Request) → c.form = f → (a: Argument) → (bias: Linear) → Entry(c, s, bias)
+            → Rights::Sound(c.own)
+            → Related(c, a)
+            → External(c, a, s, bias)
+            → (policy: Store::Dynamic::Policy)
+            → Eventually(c.own, Compared(c, a, policy), c.entry),
+    }
+
+    theorem issue(
+        q: Resize::Library::Texts, f: Form, s: Site,
+        source: Store::Dynamic::Checked(q),
+        name: q.getter = f.build.name(),
+        m: Match(f, s),
+    ): Certificate(q, f, s) {
+        ⟨source, name, m,
+            λ c same bias e sound => e.input({ rw(same); m }, sound).getter,
+            λ c same a bias e sound r ext => compare(source, { rw(same); m }, e, sound, r, ext)⟩
+    }
+}

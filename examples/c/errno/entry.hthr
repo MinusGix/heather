@@ -1,0 +1,76 @@
+// Bind every address to its value at wrapper entry. The Windows
+// runtime may load any callable address into the DLL import cell.
+export import self::clear;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+
+namespace C::Errno {
+    namespace Site(s: Site) {
+        fn slot(bias: Linear) → Linear { bias + bv(s.table + 24, 64) }
+
+        fn symbol(bias: Linear) → Linear { bias + bv(s.getter, 64) }
+
+        fn target(bias: Linear, c: Request) → Linear {
+            let cell := s.symbol(bias);
+            if c.build().windows() { word(c.entry.mem, cell) } else { cell }
+        }
+    }
+
+    struct Entry(c: Request, s: Site, bias: Linear) {
+        start: c.entry.rip = bias + bv(s.entry, 64),
+        code: c.own.Holds(c.entry.rip, s.bytes),
+        call: Called(c.own, c.entry),
+        a: c.own.Writes(Relay::slot(first(c.entry.gpr.rsp))),
+        b: c.own.Writes(Relay::slot(second(c.entry.gpr.rsp))),
+        d: c.own.Writes(Relay::slot(third(c.entry.gpr.rsp))),
+        link: c.own.Writes(Relay::slot(Relay::down(c.build().reserve(c.entry.gpr.rsp)))),
+        reads: c.build().windows() = true → c.own.Reads(Relay::slot(s.symbol(bias))),
+        safe: c.build().windows() = true → Clear(c.build(), c.entry.gpr.rsp, Relay::slot(s.symbol(bias))),
+        getter: s.target(bias, c).to_nat() < 2 ^ 47,
+        slot: c.own.Reads(Relay::slot(s.slot(bias))),
+        table: Clear(c.build(), c.entry.gpr.rsp, Relay::slot(s.slot(bias))),
+        installed: word(c.entry.mem, s.slot(bias)) = c.handler,
+        low: c.handler.to_nat() < 2 ^ 47,
+        read: c.own.Reads(Range::mk(c.initial, 4)),
+        error_slot: Clear(c.build(), c.entry.gpr.rsp, Range::mk(c.initial, 4)),
+        saved: error(c.entry.mem, c.initial) = c.value,
+        write: c.own.Writes(Range::mk(c.destination(), 4)),
+        apart: Range::mk(c.destination(), 4).Apart(frame(c.entry.gpr.rsp)),
+    }
+
+    namespace Entry({ c: Request }, { s: Site }, { bias: Linear }, e: Entry(c, s, bias)) {
+        theorem target(m: Match(c.form, s)): c.target() = s.target(bias, c) {
+            rw(Request::target, Form::getter, m.symbol(bias, c.entry, e.start), Site::target);
+            have cases: c.form.build.windows() = true ∨ c.form.build.windows() = false :=
+                match c.form.build.windows() {
+                    true => Inl(Refl()),
+                    false => Inr(Refl()),
+                };
+            match cases {
+                Inr(sys) => { rw(Request::build, sys); Refl() },
+                Inl(win) => {
+                    rw(Request::build, win);
+                    Bytewise::same_word(_, c.entry.mem, 64, 8, s.symbol(bias), e.safe(win).saved_words(c.entry, Refl()))
+                },
+            }
+        }
+
+        theorem input(m: Match(c.form, s), sound: Rights::Sound(c.own)): Input(c) {
+            have ready: Ready(c.form, c.own, c.entry) :=
+                ⟨e.a, e.b, e.d, e.link, { rw(m.symbol(bias, c.entry, e.start)); e.reads },
+                    {
+                        have h := e.getter;
+                        rw(-e.target(m)) in h;
+                        h
+                    }⟩;
+            ⟨m.program(c.own, sound, c.entry, e.code), ready, e.call,
+                { rw(m.slot(bias, c.entry, e.start)); e.slot }, e.read, e.write, e.apart, e.low⟩
+        }
+    }
+}

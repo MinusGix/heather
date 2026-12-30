@@ -1,0 +1,71 @@
+// The source call is made on a valid allocation base or on null.
+// Use one layout at entry and restrict it to survivors on return.
+export import self::objects;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Rules;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import std::core::bool;
+import std::core::option;
+
+namespace C::Errno {
+    struct Argument {
+        thread: Store::Dynamic::Thread,
+        p: Store::Pointer,
+        layout: Object::Transfer::Layout(thread.pool.space),
+    }
+
+    namespace Argument(a: Argument) {
+        fn bits → Linear { a.layout.encode(a.p) }
+
+        fn after → Store::Dynamic::Thread { Store::Dynamic::released(a.thread, a.p) }
+
+        fn survivors → Object::Transfer::Layout(a.after().pool.space) {
+            Object::Transfer::surviving(a.thread.pool, a.p, a.layout)
+        }
+
+        fn Before(c: Request) → View → Sort { Same(c, a.layout) }
+
+        fn After(c: Request) → View → Sort { Same(c, a.survivors()) }
+
+        theorem restrict(c: Request, w: View, same: a.Before(c, w)): a.After(c, w) {
+            λ q live => same(q, a.thread.pool.before_release(a.p, q, live))
+        }
+
+        theorem represents(
+            c: Request, w: View,
+            same: a.Before(c, w),
+            start: a.layout.RepresentsPointers(a.thread.pool.cells, c.entry.mem),
+        ): a.layout.RepresentsPointers(a.thread.pool.cells, w.mem) {
+            λ q valid x cell => same(q, valid).trans(start(q, valid, x, cell))
+        }
+    }
+
+    struct Related(c: Request, a: Argument) {
+        owns: a.thread.pool.Accepts(a.p),
+        distinct: a.p ≠ None → a.bits() ≠ 0,
+        argument: c.build().abi().first(c.entry) = a.bits(),
+        heap: a.layout.RepresentsPointers(a.thread.pool.cells, c.entry.mem),
+        away: Isolated(c, a.thread.pool.space, a.layout),
+        stable: c.later = c.initial,
+        value: c.value = a.thread.error,
+    }
+
+    namespace Related({ c: Request }, { a: Argument }, r: Related(c, a)) {
+        theorem isolated: Isolated(c, a.after().pool.space, a.survivors()) {
+            ⟨λ q live => r.away.stack(q, a.thread.pool.before_release(a.p, q, live)),
+                λ q live => r.away.slot(q, a.thread.pool.before_release(a.p, q, live))⟩
+        }
+
+        theorem destination: c.destination() = c.initial {
+            rw(Request::destination, r.stable);
+            match c.build().windows() {
+                true => Refl(),
+                false => Refl(),
+            }
+        }
+    }
+}
