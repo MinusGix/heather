@@ -2,8 +2,6 @@
 // whether there is a path, although there can be infinitely many of them.
 //
 // It is the least `s` with `s = {a} ∪ {b | an edge from s leads to b}`.
-//
-// workaround: [[set-literal-as-first-argument]]. `[x]` will do where this says `FinSet::of([x])` as the first argument.
 export import self::path;
 export import self::solve;
 import std::tactic::ground;
@@ -44,7 +42,7 @@ namespace Graph<V: Compare> {
     theorem has_reach(g: Graph<V>, a, b: V): b ∈ g.reach(a) ↔ Reaches(g, a, b) {
         have step: (∀ x: V, g.reach(a).has(x) = (FinSet::of([a]).has(x) || g.after(g.reach(a)).has(x))) := λ x => {
             have same: ([a] ∪ g.after(g.reach(a))).has(x) = g.reach(a).has(x) := by rw(g.reach_eq(a));
-            by ground(same, FinSet::has_union(FinSet::of([a]), g.after(g.reach(a)), x))
+            by ground(same, FinSet::has_union([a], g.after(g.reach(a)), x))
         };
         have sound: (∀ x ∈ g.reach(a), Reaches(g, a, x)) := FinSet::least_keeps(
             λ s => [a] ∪ g.after(s),
@@ -55,7 +53,7 @@ namespace Graph<V: Compare> {
                 rw(same);
                 Reaches::refl(g, a)
             } else {
-                let ⟨y, there, e⟩ := g.has_after(s, x).mp(by ground(FinSet::has_union(FinSet::of([a]), g.after(s), x), FinSet::has_single(a, x), same, m));
+                let ⟨y, there, e⟩ := g.has_after(s, x).mp(by ground(FinSet::has_union([a], g.after(s), x), FinSet::has_single(a, x), same, m));
                 Reaches::trans(ih(y, there), Reaches::edge(e))
             },
         );

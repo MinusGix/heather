@@ -10,8 +10,6 @@
 // each with the cheapest way to it that is known. The first in the queue has a way that no
 // other can beat: another way leaves the known nodes somewhere, so it goes through a node that
 // waits in the queue, and that one costs as much already.
-//
-// workaround: [[set-literal-as-first-argument]]. `[x]` will do where this says `FinSet::of([x])` as the first argument.
 export import self::weighted;
 export import std::data::heap::priority_queue;
 import std::core::loop;
@@ -304,8 +302,8 @@ namespace Dijkstra<V: Compare> {
 namespace Weighted<V: Compare> {
     theorem has_ends(g: Weighted<V>, s, a: V, way: Reaches(g.graph, s, a)): a ∈ g.ends(s) {
         Reaches::closed(
-            λ x y _ e => FinSet::le_union_right(FinSet::of([s]), g.graph.nodes)(y, g.graph.ends(e).right),
-            FinSet::le_union_left(FinSet::of([s]), g.graph.nodes)(s, by ground(FinSet::has_single(s, s), V.eq_bit(s, s))),
+            λ x y _ e => FinSet::le_union_right([s], g.graph.nodes)(y, g.graph.ends(e).right),
+            FinSet::le_union_left([s], g.graph.nodes)(s, by ground(FinSet::has_single(s, s), V.eq_bit(s, s))),
             way,
         )
     }
@@ -323,7 +321,7 @@ namespace Dijkstra<V: Compare> {
         new: now.known.get(v) = None,
     ): step(g, now, v, d).found().size() = 1 + now.found().size() {
         have more: step(g, now, v, d).found() = [v] ∪ now.found() := FinSet::ext(λ a => {
-            rw(has_found(step(g, now, v, d), a), FinSet::has_union(FinSet::of([v]), now.found(), a), has_found(now, a), FinSet::has_single(v, a));
+            rw(has_found(step(g, now, v, d), a), FinSet::has_union([v], now.found(), a), has_found(now, a), FinSet::has_single(v, a));
             have get: (step(g, now, v, d).known.get(a) = if a = v { Some(d) } else { now.known.get(a) }) :=
                 SummaryMap::get_insert(now.known, v, d, a);
             rw(get);

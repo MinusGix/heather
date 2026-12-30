@@ -559,10 +559,16 @@ impl<'a> Elab<'a, '_> {
     fn is_open_literal(&mut self, i: Index, t: E, d: usize) -> Result<bool> {
         // Looking for a name imports it, so that comes last.
         let others = |el: &Self| el.has_declared() || el.module.library(operators::HOME, "Operator::Literal").is_some();
-        let open = if self.only_numbers(i) { others(self) } else { self.only_listed(i) && self.others_from_lists() };
+        let listed = !self.only_numbers(i);
+        let open = if !listed { others(self) } else { self.only_listed(i) && self.others_from_lists() };
         if !open { return Ok(false) }
-        let t = self.a.whnf(self.module, t, d)?;
-        Ok(self.a.open_head(t))
+        if !listed {
+            let t = self.a.whnf(self.module, t, d)?;
+            return Ok(self.a.open_head(t));
+        }
+        let list = self.module.library(loops::LIST, "List");
+        let t = self.a.expose(self.module, t, &|id| Some(id) == list, d)?;
+        Ok(self.a.open_head(t) || matches!(self.a.head_of(t), Global(id, _) if Some(id) != list) && self.a.unsolved(t)? != 0)
     }
 
     fn while_waiting<T>(&mut self, waiting: bool, f: impl FnOnce(&mut Self) -> T) -> T {

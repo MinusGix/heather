@@ -241,3 +241,24 @@ fn listed_after(xs: List<ℕ>) → List<ℕ> { [1, 2] ++ xs ++ [] }
 theorem listed_first(xs: List<ℕ>): [] ++ xs = xs ∧ [1] ++ [2] = [1, 2] ∧ listed_after([3]).sum(λ x => x) = 6 {
     by ground(listed_after)
 }
+
+// A set literal as the first argument of a generic call, and inside an unannotated struct literal.
+theorem set_literal_first<A: Compare>(x: A, s: FinSet<A>, a: A): ([x] ∪ s).has(a) = (FinSet::of([x]).has(a) || s.has(a)) {
+    FinSet::has_union([x], s, a)
+}
+
+struct Rules<V: Compare, X: Compare> {
+    nodes: FinSet<V>,
+    reads: V → FinSet<X>,
+}
+
+fn example_rules → Rules<ℕ, ℕ> {
+    Rules {
+        nodes: [0, 1],
+        reads: λ a => match a {
+            0 => [1, 2],
+            _ => [],
+        },
+    }
+}
+

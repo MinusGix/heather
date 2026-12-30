@@ -10,8 +10,6 @@
 //
 // `a ∈ s` is `s.has(a)`, a test. The `has_` theorems say how it comes out for each
 // operation. So a law about sets is a law about Booleans, which `ground` proves.
-//
-// workaround: [[set-literal-as-first-argument]]. `[x]` will do where this says `FinSet::of([x])` as the first argument.
 export import self::distinct;
 export import self::multiset;
 import std::core::condition;
@@ -144,7 +142,7 @@ namespace FinSet<A: Compare> {
 
     theorem union_self(s: FinSet<A>): s ∪ s = s { ext(λ a => by ground(has_union(s, s, a))) }
 
-    theorem empty_union(s: FinSet<A>): [] ∪ s = s { ext(λ a => has_union(FinSet::of([]), s, a)) }
+    theorem empty_union(s: FinSet<A>): [] ∪ s = s { ext(λ a => has_union([], s, a)) }
 
     theorem inter_comm(s, t: FinSet<A>): s ∩ t = t ∩ s { ext(λ a => by ground(has_inter(s, t, a), has_inter(t, s, a))) }
 
@@ -367,7 +365,7 @@ namespace FinSet<A: Compare> {
 // The numbers below `n`.
 fn FinSet::below(n: ℕ) → FinSet<ℕ> {
     match n {
-        0 => FinSet::of([]),
+        0 => [],
         m + 1 with (rest) => [m] ∪ rest,
     }
 }
@@ -376,6 +374,6 @@ theorem FinSet::has_below(n, a: ℕ): a ∈ FinSet::below(n) ↔ a < n {
     match n {
         0 => by ground(FinSet::has_empty(a)),
         m + 1 with (ih) =>
-            by ground(ih, FinSet::has_union(FinSet::of([m]), FinSet::below(m), a), FinSet::has_single(m, a), Compare::eq_bit(a, m)),
+            by ground(ih, FinSet::has_union([m], FinSet::below(m), a), FinSet::has_single(m, a), Compare::eq_bit(a, m)),
     }
 }

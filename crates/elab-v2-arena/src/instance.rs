@@ -506,10 +506,12 @@ impl Elab<'_, '_> {
                 continue
             }
             let [first, second] = ids.map(|id| self.instance_name(id));
-            return Err(two_meanings(match terms {
+            let mut e = two_meanings(match terms {
                 Some(_) => format!("two instances of `{shown}` fit here, {first} and {second}, and they aren't equal by computing. To choose one, declare an instance in this file"),
                 None => format!("two instances fit here, {first} and {second}, because nothing says yet which type is meant in `{shown}`. Write the type"),
-            }))
+            });
+            if terms.is_none() && self.waiting { e.resource = false; }
+            return Err(e)
         }
     }
 
