@@ -18,6 +18,8 @@ def output_file(row, job):
     # Older versions of CMake omit the optional output field. Keep the
     # source of this name explicit. A guessed path could select a stale file.
     paths = {job.directory / arg for flag, arg in zip(job.argv, job.argv[1:]) if flag == "-o"}
+    if job.cl and job.cl.output:
+        paths.add(job.directory / job.cl.output)
     if row.get("output"):
         paths.add(job.directory / row["output"])
     if len(paths) != 1:

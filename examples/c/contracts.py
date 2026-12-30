@@ -5,6 +5,7 @@ checker decides if that theorem applies to the actual program.
 """
 
 from dataclasses import dataclass
+import re
 
 from compile_commands import Unsupported
 
@@ -52,7 +53,7 @@ def subject(detail):
             f'        Contract::Input::mk({env}, b"{name}", Expanded::{name})\n    }}')
 
 
-def verification(key, target, detail):
+def verification(key, target, detail, definition=b""):
     """Keep the new proof and the original rule in different namespaces."""
     rule = CONTRACTS[key]
     name = detail["function"]
@@ -62,7 +63,12 @@ def verification(key, target, detail):
     # graph again here would repeat a full parse during conversion.
     hypotheses = "Refl()" if "gcc" in detail else f"Parsed::{name}"
     subjects = [subject(detail)]
-    if key == "compressBound":
+    if key == "find_byte" and re.search(rb"\bif\s*\(", definition):
+        # A hint for the choice of theorem. The early-return rule checks
+        # the entire statement tree and both occurrences of the result.
+        rule = Contract("early", "First", "early")
+        hypotheses = "Refl()"
+    elif key == "compressBound":
         if detail["imports"] != ["compressBound_z"]:
             raise Unsupported("the compressBound proof requires the local definition of compressBound_z")
         subjects.append(subject(detail["dependencies"]["compressBound_z"]))

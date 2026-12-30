@@ -169,6 +169,6 @@ def load(path, job, target, std, name, mode, contract, receipt):
     pieces.extend(fragment(detail, body, mode))
     graph = render("// GCC selected the definition. Heather computes the import from the quoted ranges.",
                    "\n".join(f"import {item};" for item in uses), pieces,
-                   (contract, target, detail) if contract else None, namespace="C::Candidate")
+                   (contract, target, detail, body) if contract else None, namespace="C::Candidate")
     receipt.update(detail)
     return graph, expanded

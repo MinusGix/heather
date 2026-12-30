@@ -80,6 +80,8 @@ def definitions(data, source, cwd):
 
 def catalogue(path, job, target, std, receipt, check_clang, *, diagnostics=None):
     """Ask the recorded driver for the declarations. Optionally compare Clang on exactly those bytes."""
+    if job.cl:
+        raise Unsupported("clang-cl uses its own frontend and cannot supply GCC's -aux-info")
     driver, expanded = preprocess(path, target, std, (), receipt, job)
     with tempfile.TemporaryDirectory() as scratch:
         out = Path(scratch) / "functions.aux"
