@@ -1,0 +1,73 @@
+// Positional laws for arbitrary exponents. The last digit and a
+// repeated run suffice to test both sides of large radix powers.
+import self::radix_code;
+
+namespace JSRadix {
+    theorem append_digit(r: JSRadix, n, d: ℕ, positive: 0 < n, ok: d < r.value):
+        unsigned(r, n * r.value + d) = unsigned(r, n) ++ [glyph(d)]
+    {
+        have le := mul_le_mono_r(r.value, 1, n, positive);
+        rw(mul_left_one) in le;
+        have parts := div_mod_unique(n * r.value + d, r.value, n, d, Refl(), ok);
+        rw(unsigned, more(r, n * r.value + d, by omega), parts.left, parts.right, List::rev, map_append);
+        Refl()
+    }
+
+    theorem repeat_end<A>(n: ℕ, x: A): List::replicate(n, x) ++ [x] = List::replicate(Succ(n), x) {
+        match n {
+            0 => Refl(),
+            k + 1 with (ih) => cong_cons(Refl(), ih),
+        }
+    }
+
+    theorem padded(r: JSRadix, a, k: ℕ, low: 0 < a, high: a < r.value):
+        unsigned(r, a * r.value ^ k) = [glyph(a), ..List::replicate(k, glyph(0))]
+    {
+        match k {
+            0 => {
+                have start: a * r.value ^ 0 = a := by ring;
+                rw(start, unsigned, one(r, a, high));
+                Refl()
+            },
+            n + 1 with (ih) => {
+                have next: a * r.value ^ Succ(n) = (a * r.value ^ n) * r.value + 0 := by ring;
+                have pos := mul_pos(a, r.value ^ n, low, pow_pos(r.value, n, JSRadix::pos(r)));
+                rw(next, append_digit(r, _, 0, pos, JSRadix::pos(r)), ih);
+                cong_cons(Refl(), repeat_end(n, glyph(0)))
+            },
+        }
+    }
+
+    theorem ends(r: JSRadix, a, k, b: ℕ, low: 0 < a, high: a < r.value, ok: b < r.value):
+        unsigned(r, a * r.value ^ Succ(k) + b) = [glyph(a), ..List::replicate(k, glyph(0)) ++ [glyph(b)]]
+    {
+        have next: a * r.value ^ Succ(k) + b = (a * r.value ^ k) * r.value + b := by ring;
+        have pos := mul_pos(a, r.value ^ k, low, pow_pos(r.value, k, JSRadix::pos(r)));
+        rw(next, append_digit(r, _, b, pos, ok), padded(r, a, k, low, high));
+        Refl()
+    }
+
+    priv theorem pred_mul(a, b: ℕ, p: 0 < a, q: 0 < b): a * b - 1 = (a - 1) * b + (b - 1) {
+        have e: a = (a - 1) + 1 := by omega;
+        have k: a * b = (a - 1) * b + b :=
+            cong_fn(λ x => x * b, e).trans({ rw(add_mul_distr, mul_left_one); Refl() });
+        by omega
+    }
+
+    theorem nines(r: JSRadix, k: ℕ): unsigned(r, r.value ^ Succ(k) - 1) = List::replicate(Succ(k), glyph(r.value - 1)) {
+        have b := low(r);
+        have ok: r.value - 1 < r.value := by omega;
+        match k {
+            0 => { rw(pow_one, unsigned, one(r, r.value - 1, ok)); Refl() },
+            n + 1 with (ih) => {
+                have growth := pow_le_pow_r(r.value, 1, Succ(n), pos(r), by omega);
+                rw(pow_one) in growth;
+                have big: 0 < r.value ^ Succ(n) - 1 := by omega;
+                have e: r.value ^ Succ(Succ(n)) - 1 = (r.value ^ Succ(n) - 1) * r.value + (r.value - 1) :=
+                    pred_mul(_, _, pow_pos(r.value, Succ(n), pos(r)), pos(r));
+                rw(e, append_digit(r, _, _, big, ok), ih, repeat_end);
+                Refl()
+            },
+        }
+    }
+}

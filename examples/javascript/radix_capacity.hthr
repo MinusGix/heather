@@ -1,0 +1,153 @@
+// How much of the arbitrary-precision integer domain can be represented
+// in an ECMAScript String? Account for the sign before counting digits.
+import self::bigint_text;
+import self::radix_laws;
+
+namespace JSRadix {
+    fn overhead(z: ℤ) → ℕ {
+        match z {
+            OfNat(_) => 0,
+            NegSucc(_) => 1,
+        }
+    }
+
+    fn within(r: JSRadix, z: ℤ, limit: ℕ) → Sort {
+        z.nat_abs() < r.value ^ (limit - overhead(z))
+    }
+
+    fn max_units(bits: ℕ) → ℕ { 2 ^ bits - 1 }
+
+    fn Fits(r: JSRadix, z: ℤ) → Sort { within(r, z, max_units(53)) }
+
+    theorem unsigned_length(r: JSRadix, n: ℕ): r.unsigned(n).len() = digits(r, n).len() {
+        rw(unsigned, len_map, rev_len);
+        Refl()
+    }
+
+    theorem length(r: JSRadix, z: ℤ): JSBigInt::render(z, r).len() = overhead(z) + digits(r, z.nat_abs()).len() {
+        match z {
+            OfNat(n) => unsigned_length(r, n),
+            NegSucc(n) => { rw(JSBigInt::render, len_cons, unsigned_length); Refl() },
+        }
+    }
+
+    theorem capacity(r: JSRadix, z: ℤ, limit: ℕ, room: overhead(z) < limit):
+        JSBigInt::render(z, r).len() <= limit ↔ z.nat_abs() < r.value ^ (limit - overhead(z))
+    {
+        have digits := length_iff(r, z.nat_abs(), limit - overhead(z), by omega);
+        rw(length);
+        ⟨λ h => digits.mp(by omega), λ h => { have enough := digits.mpr(h); by omega }⟩
+    }
+
+    theorem fits_bits(r: JSRadix, z: ℤ, k: ℕ, top: 2 < 2 ^ k):
+        JSBigInt::render(z, r).len() < 2 ^ k ↔ within(r, z, max_units(k))
+    {
+        have bit: overhead(z) <= 1 := match z {
+            _ => by decide,
+        };
+        have both := capacity(r, z, 2 ^ k - 1, by omega);
+        ⟨λ h => both.mp(by omega), λ h => { have le := both.mpr(h); by omega }⟩
+    }
+
+    theorem fits(r: JSRadix, z: ℤ): JSBigInt::render(z, r).len() < 2 ^ 53 ↔ Fits(r, z) {
+        fits_bits(r, z, 53, by decide)
+    }
+
+    theorem unpack(xs: List<CodeUnit>, s: JSString): pack(xs) = Some(s) ↔ s.value = xs {
+        rw(pack);
+        if h: xs.len() < 2 ^ 53 {
+            ⟨
+                λ e => {
+                    have eq: s = JSString::units(xs, h) := Option::some_inj(e).symm;
+                    rw(eq);
+                    Refl()
+                },
+                λ e => {
+                    match s {
+                        Restricted::mk(cs, valid) => {
+                            have eq: cs = xs := e;
+                            rw(-eq);
+                            Refl()
+                        },
+                    }
+                },
+            ⟩
+        } else {
+            ⟨λ e => false_elim(Option::none_ne_some(e)), λ e => {
+                have short: s.value.len() < 2 ^ 53 := s.valid;
+                rw(e) in short;
+                false_elim(h(short))
+            }⟩
+        }
+    }
+
+    theorem realizes(r: JSRadix, z: ℤ, s: JSString):
+        JSBigInt::to_string(z, r) = Some(s) ↔ s.value = JSBigInt::render(z, r)
+    {
+        unpack(JSBigInt::render(z, r), s)
+    }
+
+    theorem domain(r: JSRadix, z: ℤ): (∃ s: JSString, JSBigInt::to_string(z, r) = Some(s)) ↔ Fits(r, z) {
+        ⟨
+            λ h => {
+                have ⟨s, result⟩ := h;
+                have eq := realizes(r, z, s).mp(result);
+                have len: s.value.len() < 2 ^ 53 := s.valid;
+                rw(eq) in len;
+                fits(r, z).mp(len)
+            },
+            λ ok => {
+                let s := JSString::units(JSBigInt::render(z, r), fits(r, z).mpr(ok));
+                ⟨s, realizes(r, z, s).mpr(Refl())⟩
+            },
+        ⟩
+    }
+
+    theorem gap(r: JSRadix, z: ℤ): JSBigInt::to_string(z, r) = None ↔ ¬Fits(r, z) {
+        have h := domain(r, z);
+        match JSBigInt::to_string(z, r) {
+            None => ⟨λ _ ok => { have ⟨_, bad⟩ := h.mpr(ok); Option::none_ne_some(bad) }, λ _ => Refl()⟩,
+            Some(s) =>
+                ⟨λ bad => false_elim(Option::none_ne_some(bad.symm)), λ not => false_elim(not(h.mp(⟨s, Refl()⟩)))⟩,
+        }
+    }
+
+    fn edge(r: JSRadix, negative: Bool, limit: ℕ) → ℕ {
+        r.value ^ (limit - (if negative { 1 } else { 0 }))
+    }
+
+    fn threshold(r: JSRadix, negative: Bool) → ℕ { edge(r, negative, max_units(53)) }
+
+    theorem edge_iff(r: JSRadix, sign: Bool, n, limit: ℕ):
+        within(r, Int::of_sign(sign, n), limit) ↔ n < edge(r, sign, limit)
+    {
+        match sign {
+            false => ⟨λ h => h, λ h => h⟩,
+            true => match n {
+                0 => ⟨λ _ => pow_pos(r.value, limit - 1, pos(r)), λ _ => pow_pos(r.value, limit - 0, pos(r))⟩,
+                k + 1 => ⟨λ h => h, λ h => h⟩,
+            },
+        }
+    }
+
+    theorem threshold_iff(r: JSRadix, sign: Bool, n: ℕ): Fits(r, Int::of_sign(sign, n)) ↔ n < threshold(r, sign) {
+        edge_iff(r, sign, n, max_units(53))
+    }
+
+    theorem first_gap(r: JSRadix, sign: Bool):
+        JSBigInt::to_string(Int::of_sign(sign, threshold(r, sign)), r) = None
+            ∧ ∀ n: ℕ, n < threshold(r, sign) → ∃ s: JSString, JSBigInt::to_string(Int::of_sign(sign, n), r) = Some(s)
+    {
+        ⟨gap(r, _).mpr(λ ok => lt_irrefl(_, threshold_iff(r, sign, _).mp(ok))),
+            λ n small => domain(r, _).mpr(threshold_iff(r, sign, n).mpr(small))⟩
+    }
+
+    theorem no_total(r: JSRadix, format: ℤ → JSString): ¬(∀ z: ℤ, format(z).value = JSBigInt::render(z, r)) {
+        λ h => {
+            let z := OfNat(threshold(r, false));
+            have impossible: (None: Option<JSString>) = Some(format(z)) :=
+                first_gap(r, false).left.symm.trans(realizes(r, z, _).mpr(h(z)));
+            Option::none_ne_some(impossible)
+        }
+    }
+}

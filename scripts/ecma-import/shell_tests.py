@@ -33,6 +33,7 @@ SYMBOL_PRIMITIVE = "test/built-ins/Symbol/prototype/Symbol.toPrimitive"
 NUMBER_CALL = "test/built-ins/Number"
 BOOLEAN_CALL = "test/built-ins/Boolean"
 BIGINT_CALL = "test/built-ins/BigInt"
+BIGINT_TEXT = BIGINT_CALL + "/prototype/toString"
 AS_INT_N = "test/built-ins/BigInt/asIntN"
 AS_UINT_N = "test/built-ins/BigInt/asUintN"
 STRING_AT = "test/built-ins/String/prototype/at"
@@ -133,6 +134,7 @@ DONE = "doneprintHandle.js"
 HELPERS = {
     **{folder: ("isConstructor.js", "propertyHelper.js") for folder in MATH_ROUNDING},
     BIGINT_CALL: ("isConstructor.js", "propertyHelper.js"),
+    BIGINT_TEXT: ("isConstructor.js", "propertyHelper.js"),
     AS_INT_N: ("isConstructor.js", "propertyHelper.js"),
     AS_UINT_N: ("isConstructor.js", "propertyHelper.js"),
     NUMBER_CALL: ("isConstructor.js", "propertyHelper.js"),
@@ -184,6 +186,7 @@ HELPERS = {
 PINS = {
     **MATH_ROUNDING,
     **BIGINT_OPERATORS,
+    BIGINT_TEXT: "636806d05b4267ec5a3c940804c5c5ee31ba107978435785b9494bee3942af09",
     BIGINT_CALL: "bb49529293b3701c396e082280ff6e978d887add36e4cf5b9e97dfbaff3dce1d",
     AS_INT_N: "ccba698b439e5c06c82c07768e0f9ae02762e82d8642172b63c5d9232ab526b6",
     AS_UINT_N: "57961b24fd92fdba523b1447c64460a47fc0f979a0fcaed7e6af6acbb3e3ce9e",
@@ -282,6 +285,7 @@ GROUPS = {"collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_
                                   BOOLEAN_TO_STRING, STRING_TO_STRING, SYMBOL_PRIMITIVE),
           "wrapper-constructors": (NUMBER_CALL, BOOLEAN_CALL),
           "math-rounding": tuple(MATH_ROUNDING),
+          "bigint-format": (BIGINT_TEXT,),
           "bigint-operators": tuple(BIGINT_OPERATORS),
           "bigint-conversions": (BIGINT_CALL, AS_INT_N, AS_UINT_N),
           "access": (STRING_AT, STRING_CHAR_AT, STRING_CHAR_CODE_AT, STRING_CODE_POINT_AT),

@@ -1,0 +1,98 @@
+// A successful SnapToInteger witnesses the inclusive bounds and
+// either the exact input or its truncation. Both endpoints are optional.
+import self::draft_radix;
+import self::rational_truncation;
+
+namespace Snap {
+    fn Accepts(mode: Mode, q: ℚ, z: ℤ) → Sort {
+        match mode {
+            Reject => q ≈ Rat::of_int(z),
+            Truncate => JSIndex::truncate(q) = z,
+        }
+    }
+
+    theorem member(lo, hi: Option<ℤ>, x: ResultIn(lo, hi)): Draft::bounds(lo, hi, x.value) = Some(x) {
+        match x {
+            Restricted::mk(z, valid) => {
+                rw(Draft::bounds);
+                if h: limit(lo, z) <= z ∧ z <= limit(hi, z) {
+                    Refl()
+                } else {
+                    false_elim(h(valid))
+                }
+            },
+        }
+    }
+
+    theorem bounded(lo, hi: Option<ℤ>, z: ℤ, x: ResultIn(lo, hi)): Draft::bounds(lo, hi, z) = Some(x) ↔ z = x.value {
+        ⟨
+            λ hit => {
+                rw(Draft::bounds) in hit;
+                if ok: limit(lo, z) <= z ∧ z <= limit(hi, z) {
+                    have eq: (Restricted::mk(z, ok): ResultIn(lo, hi)) = x := Option::some_inj(hit);
+                    rw(-eq);
+                    Refl()
+                } else {
+                    false_elim(Option::none_ne_some(hit))
+                }
+            },
+            λ eq => { rw(eq); member(lo, hi, x) },
+        ⟩
+    }
+
+    theorem finite(f: Finite(binary64), mode: Mode, lo, hi: Option<ℤ>, x: ResultIn(lo, hi)):
+        Draft::snap(FFin(f), mode, lo, hi) = Some(x) ↔ Accepts(mode, fval(binary64, f), x.value)
+    {
+        match mode {
+            Truncate => bounded(lo, hi, _, x),
+            Reject => {
+                have h := JSNumber::integral_iff(f, x.value);
+                rw(Draft::snap);
+                match JSNumber::integral(f) {
+                    None => ⟨λ bad => false_elim(Option::none_ne_some(bad)),
+                        λ eq => false_elim(Option::none_ne_some(h.mpr(eq)))⟩,
+                    Some(z) => ⟨
+                        λ hit => {
+                            have same := bounded(lo, hi, z, x).mp(hit);
+                            h.mp(cong_fn(λ a => Some(a), same))
+                        },
+                        λ eq => bounded(lo, hi, z, x).mpr(Option::some_inj(h.mpr(eq))),
+                    ⟩,
+                }
+            },
+        }
+    }
+
+    fn Permitted(n: JSNumber, mode: Mode, z: ℤ) → Sort {
+        match n {
+            FFin(f) => Accepts(mode, fval(binary64, f), z),
+            _ => Empty,
+        }
+    }
+
+    theorem meaning(n: JSNumber, mode: Mode, lo, hi: Option<ℤ>, x: ResultIn(lo, hi)):
+        Draft::snap(n, mode, lo, hi) = Some(x) ↔ Permitted(n, mode, x.value)
+    {
+        match n {
+            FFin(f) => finite(f, mode, lo, hi, x),
+            _ => ⟨λ bad => Option::none_ne_some(bad), λ bad => false_elim(bad)⟩,
+        }
+    }
+
+    theorem domain(n: JSNumber, mode: Mode, lo, hi: Option<ℤ>, z: ℤ):
+        (∃ x: ResultIn(lo, hi), Draft::snap(n, mode, lo, hi) = Some(x) ∧ x.value = z)
+            ↔ Permitted(n, mode, z) ∧ limit(lo, z) <= z ∧ z <= limit(hi, z)
+    {
+        ⟨
+            λ h => {
+                have ⟨x, eq, same⟩ := h;
+                rw(-same);
+                ⟨meaning(n, mode, lo, hi, x).mp(eq), x.valid⟩
+            },
+            λ h => {
+                let x: ResultIn(lo, hi) := Restricted::mk(z, h.right);
+                ⟨x, meaning(n, mode, lo, hi, x).mpr(h.left), Refl()⟩
+            },
+        ⟩
+    }
+}

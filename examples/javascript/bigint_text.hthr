@@ -1,0 +1,51 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::radix_data;
+
+// ECMA-262 #sec-numeric-types-bigint-tostring
+fn JSRadix::code(d: ℕ) → ℕ { if d < 10 { 48 + d } else { 87 + d } }
+
+fn JSRadix::glyph(d: ℕ) → CodeUnit { CodeUnit::of_bits(BitVec::of_nat(JSRadix::code(d))) }
+
+fn JSRadix::minus → CodeUnit { CodeUnit::literal(45) }
+
+fn JSRadix::unsigned(r: JSRadix, n: ℕ) → List<CodeUnit> { JSRadix::digits(r, n).rev().map(JSRadix::glyph) }
+
+fn JSBigInt::render(x: ℤ, r: JSRadix) → List<CodeUnit> {
+    match x {
+        OfNat(n) => r.unsigned(n),
+        NegSucc(n) => [JSRadix::minus, ..r.unsigned(Succ(n))],
+    }
+}
+
+fn JSBigInt::to_string(x: ℤ, r: JSRadix) → Option<JSString> { JSRadix::pack(JSBigInt::render(x, r)) }
+
+// ECMA-262 #sec-bigint.prototype.tostring
+fn JSRadix::check(x: IntegerOrInfinity) → Option<JSRadix> {
+    match x {
+        Integral(OfNat(n)) => if ok: 2 <= n ∧ n <= 36 { Some(JSRadix::make(n, ok)) } else { None },
+        _ => None,
+    }
+}
+
+fn JSRadix::argument<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, x: Value) → Eval<S, IntegerOrInfinity> {
+    match x {
+        Undefined => Eval::pure(Integral(10)),
+        _ => vm.to_integer_or_infinity(symbol, p, x),
+    }
+}
+
+fn Calls::bigint_to_string<S>(
+    vm: Calls<S>,
+    slots: S → ℕ → PrimitiveSlots,
+    symbol: ℕ,
+    p: NumericText::Policy,
+    receiver, radix: Value,
+) → Eval<S, Option<JSString>> {
+    let x <- Receiver::mk(vm.ops, slots).this_bigint_value(receiver);
+    let b <- JSRadix::argument(vm, symbol, p, radix);
+    match JSRadix::check(b) {
+        None => vm.ops.error(RangeError),
+        Some(r) => Eval::pure(JSBigInt::to_string(x, r)),
+    }
+}

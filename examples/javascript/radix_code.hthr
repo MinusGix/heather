@@ -1,0 +1,123 @@
+// The code units spell exactly the computed digits in descending order
+// of place value, using lower-case a through z for digits ten and up.
+import self::radix_capacity;
+import self::radix_unique;
+
+namespace JSRadix {
+    theorem code_bound(d: ℕ, ok: d < 36): 48 <= code(d) ∧ code(d) <= 122 {
+        rw(code);
+        if small: d < 10 { ⟨by omega, by omega⟩ } else { ⟨by omega, by omega⟩ }
+    }
+
+    theorem glyph_value(d: ℕ, ok: d < 36): glyph(d).value = code(d) {
+        have top: 122 < 2 ^ 16 := by decide;
+        BitVec::to_nat_of_nat(16, code(d), lt_of_le_lt(code_bound(d, ok).right, top))
+    }
+
+    theorem decimal_code(d: ℕ, ok: d < 10): glyph(d).value = 48 + d {
+        rw(glyph_value(d, by omega), code);
+        if h: d < 10 { Refl() } else { false_elim(h(ok)) }
+    }
+
+    theorem letter_code(d: ℕ, bot: 10 <= d, top: d < 36): glyph(d).value = 97 + (d - 10) {
+        rw(glyph_value(d, top), code);
+        if h: d < 10 { by omega } else { by omega }
+    }
+
+    theorem zero(r: JSRadix): unsigned(r, 0) = [CodeUnit::literal(48)] { rw(unsigned, one(r, 0, pos(r))); Refl() }
+
+    theorem no_leading_zero(r: JSRadix, n: ℕ, positive: 0 < n):
+        ∃ c: CodeUnit, ∃ cs: List<CodeUnit>, unsigned(r, n) = [c, ..cs] ∧ 48 < c.value
+    {
+        have ⟨d, ds, eq, bot, top⟩ := leading(r, n, positive);
+        have bound := high(r);
+        have above: 48 < glyph(d).value := {
+            rw(glyph_value(d, by omega), code);
+            if small: d < 10 { by omega } else { by omega }
+        };
+        rw(unsigned, eq);
+        ⟨glyph(d), ds.map(glyph), Refl(), above⟩
+    }
+
+    theorem sign_free(r: JSRadix, n: ℕ, tail: List<CodeUnit>): unsigned(r, n) ≠ [minus, ..tail] {
+        λ e => match n {
+            0 => {
+                rw(zero) in e;
+                have bad: 48 = 45 := cong_fn(λ (c: CodeUnit) => c.value, cons_inj(e).fst);
+                by omega
+            },
+            k + 1 => {
+                have ⟨c, cs, start, h⟩ := no_leading_zero(r, Succ(k), by omega);
+                have bad: c.value = 45 := cong_fn(λ (u: CodeUnit) => u.value, cons_inj(start.symm.trans(e)).fst);
+                by omega
+            },
+        }
+    }
+
+    // Only used on the image of glyph.
+    priv fn place(n: ℕ) → ℕ { if n <= 57 { n - 48 } else { n - 87 } }
+
+    priv fn weight(c: CodeUnit) → ℕ { place(c.value) }
+
+    priv theorem place_code(d: ℕ): place(code(d)) = d {
+        rw(code);
+        if small: d < 10 {
+            rw(place);
+            if test: 48 + d <= 57 { by omega } else { by omega }
+        } else {
+            rw(place);
+            if test: 87 + d <= 57 { by omega } else { by omega }
+        }
+    }
+
+    priv theorem inverse(d: ℕ, ok: d < 36): weight(glyph(d)) = d {
+        cong_fn(place, glyph_value(d, ok)).trans(place_code(d))
+    }
+
+    priv theorem recover(
+        r: JSRadix, ds: List<ℕ>,
+        ok: NumericText::digits_in(r.value, ds) = true,
+    ): ds.rev().map(glyph).map(weight).rev() = ds {
+        match ds {
+            [] => Refl(),
+            [d, ..tail] with (ih) => {
+                have p: Nat::le_bool(Succ(d), r.value) = true ∧ NumericText::digits_in(r.value, tail) = true :=
+                    Bool::and_true_iff.mp(ok);
+                have bound := lt_of_lt_of_le(le_of_leb(p.left), high(r));
+                rw(List::rev, map_append, map_append, rev_append, ih(p.right));
+                cong_cons(inverse(d, bound), Refl())
+            },
+        }
+    }
+
+    theorem unsigned_inj(r: JSRadix, n, m: ℕ, eq: unsigned(r, n) = unsigned(r, m)): n = m {
+        let read_back := λ (xs: List<CodeUnit>) => xs.map(weight).rev();
+        have a: read_back(unsigned(r, n)) = digits(r, n) := recover(r, _, read(r, n).left);
+        have b: read_back(unsigned(r, m)) = digits(r, m) := recover(r, _, read(r, m).left);
+        have e := a.symm.trans(cong_fn(read_back, eq)).trans(b);
+        read(r, n).right.symm.trans(cong_fn(NumericText::magnitude(r.value), e)).trans(read(r, m).right)
+    }
+
+    theorem render_inj(r: JSRadix, x, y: ℤ, eq: JSBigInt::render(x, r) = JSBigInt::render(y, r)): x = y {
+        match (x, y) {
+            (OfNat(a), OfNat(b)) => cong_fn(λ (n: ℕ) => (OfNat(n): ℤ), unsigned_inj(r, a, b, eq)),
+            (OfNat(a), NegSucc(b)) => false_elim(sign_free(r, a, unsigned(r, Succ(b)), eq)),
+            (NegSucc(a), OfNat(b)) => false_elim(sign_free(r, b, unsigned(r, Succ(a)), eq.symm)),
+            (NegSucc(a), NegSucc(b)) => {
+                have digits: [minus, ..unsigned(r, Succ(a))] = [minus, ..unsigned(r, Succ(b))] := eq;
+                have same := unsigned_inj(r, Succ(a), Succ(b), cons_inj(digits).snd);
+                have h: a = b := by omega;
+                rw(h);
+                Refl()
+            },
+        }
+    }
+
+    theorem collision_free(
+        r: JSRadix, x, y: ℤ, s: JSString,
+        a: JSBigInt::to_string(x, r) = Some(s),
+        b: JSBigInt::to_string(y, r) = Some(s),
+    ): x = y {
+        render_inj(r, x, y, realizes(r, x, s).mp(a).symm.trans(realizes(r, y, s).mp(b)))
+    }
+}

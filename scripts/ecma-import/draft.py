@@ -10,6 +10,8 @@ from textwrap import indent
 import index_model
 import size_model
 import fixed_width
+import radix_draft
+from source import truncation
 import width_notes
 import bitwise_model
 from conversions import HINTS, date_receiver, string_literal
@@ -273,14 +275,17 @@ def main():
         snapshot, index = extract(raw), extract(raw, INDICES | SIZES)
         widths = extract(raw, fixed_width.SELECTED)
         bits = extract(raw, bitwise_model.DRAFT)
+        radix = extract(raw, radix_draft.SELECTED) + "\n" + truncation(raw.decode("utf-8")) + "\n"
     else:
         snapshot, index = (path.read_text(encoding="utf-8") for path in (SNAPSHOT, INDEX_SNAPSHOT))
         widths = fixed_width.SNAPSHOT.read_text(encoding="utf-8")
         bits = bitwise_model.SNAPSHOT.read_text(encoding="utf-8")
+        radix = radix_draft.SNAPSHOT.read_text(encoding="utf-8")
     proposal = (width_notes.excerpt(args.width_proposal.read_bytes()) if args.width_proposal else
                 width_notes.PROPOSAL.read_text(encoding="utf-8"))
     files = {width_notes.PROPOSAL: proposal, width_notes.DRAFT: width_notes.proposed(widths, proposal, REVISION),
              SNAPSHOT: snapshot, OUTPUT: generate(snapshot), INDEX_SNAPSHOT: index, INDEX_OUTPUT: indices(index),
+             radix_draft.SNAPSHOT: radix, radix_draft.OUTPUT: radix_draft.generate(radix, REVISION),
              fixed_width.SNAPSHOT: widths, fixed_width.OUTPUT: fixed_width.generate(widths, REVISION),
              bitwise_model.SNAPSHOT: bits, bitwise_model.OUTPUT: bitwise_model.generate(bits, REVISION)}
     for path, text in files.items():
@@ -290,7 +295,7 @@ def main():
             raise ValueError(f"{path.name} is stale, review and regenerate with --write")
     print("ToFixedSizeInteger note: the draft quantifies over language values. "
           "TC39 #4058 restricts the claim to valid inputs. The algorithm is unchanged.")
-    print(f"Draft {REVISION[:12]}: ValidateStringOption in Date, clamped ToLength and ToAbsoluteIndex in String and Array, ToFixedSizeInteger for Number and BigInt and inlined BigIntBitwiseOp")
+    print(f"Draft {REVISION[:12]}: ValidateStringOption in Date, clamped ToLength and ToAbsoluteIndex in String and Array, ToFixedSizeInteger for Number and BigInt, SnapToInteger for BigInt formatting and inlined BigIntBitwiseOp")
 
 
 if __name__ == "__main__":

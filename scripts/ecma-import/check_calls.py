@@ -11,13 +11,14 @@ import size_steps as size
 import partial_arithmetic as numeric
 import bitwise_model
 import number_width
+import radix_model
 import rounding_model
 import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls
 from contracts import TYPES
 from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, MATH_BUILTINS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
-                    INTERNAL_RECEIVERS, numbered)
+                    FORMAT, FORMAT_METHOD, INTERNAL_RECEIVERS, numbered)
 
 # Proxy and callable are overlapping classes. Keep their intersection
 # when reasoning about the successful edge of either test.
@@ -31,7 +32,8 @@ NODES = {
     "PrivateIdentifier", "ShiftExpression", "MemberExpression", "CallExpression",
 }
 MEMBERS = {
-    "IntegerOrInfinity": {"Index", "NegativeInteger", "PositiveInfinity", "NegativeInfinity"},
+    "Index": {"Radix", "OtherIndex"},
+    "IntegerOrInfinity": {"Radix", "OtherIndex", "NegativeInteger", "PositiveInfinity", "NegativeInfinity"},
     "Object": OBJECTS, "Function": {"PlainFunction", "CallableProxy"}, "Proxy": {"NonCallableProxy", "CallableProxy"},
     "Value": LANGUAGE, "NonNumber": LANGUAGE - {"Number"},
     "Primitive": LANGUAGE - OBJECTS, "Stringable": LANGUAGE - OBJECTS - {"Symbol"},
@@ -208,7 +210,7 @@ def initial(rule, catalog):
     if rule.production:
         return {}
     if rule.clause in (COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
-            "Array.prototype.at", "BigInt", "BigInt.asIntN", "BigInt.asUintN", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
+            "Array.prototype.at", "BigInt.prototype.toString", "BigInt", "BigInt.asIntN", "BigInt.asUintN", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
     else:
@@ -540,6 +542,11 @@ class Flow:
         if m := predicate_model.BOUND.fullmatch(condition):
             if f"{m[1]} is an integral Number" not in self.facts:
                 raise ValueError("expected an integral Number before testing its magnitude")
+        if m := re.fullmatch(rf"({VAR}) is not in the inclusive interval from 2 to 36", condition):
+            if self.declared.get(m[1]) != "IntegerOrInfinity":
+                raise ValueError("expected a converted radix")
+            if not truth:
+                narrow(m[1], "Radix", True)
         if m := size.RANGE.fullmatch(condition):
             if self.declared.get(m[1]) != "IntegerOrInfinity":
                 raise ValueError("expected an integer or infinity")
@@ -657,6 +664,11 @@ def width_step(rule, flow, text, path, catalog):
 
 def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
+    # Only the exact throwing guard justifies the Radix refinement.
+    if rule.clause == FORMAT:
+        radix_model.positional(rule)
+    elif rule.clause == FORMAT_METHOD:
+        radix_model.prototype(rule)
     # The reader checks the full arithmetic tail in one pass. The only
     # abstract call is the initial ToNumber, checked here as usual.
     rounding = rounding_model.read(rule) if rule.clause in ROUNDING_HEADERS else None

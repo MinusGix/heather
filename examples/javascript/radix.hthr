@@ -1,0 +1,42 @@
+// Each next division consumes one low digit. NumericText's existing
+// mathematical value reads the least significant digit first.
+import self::numeric_invariants;
+
+fn JSRadix → Sort { Restricted<ℕ>(λ r => 2 <= r ∧ r <= 36) }
+
+namespace JSRadix {
+    fn make(r: ℕ, valid: ∥2 <= r ∧ r <= 36∥ := by decide) → JSRadix { Restricted::mk(r, valid) }
+
+    fn decimal → JSRadix { make(10) }
+
+    theorem low(r: JSRadix): 2 <= r.value { r.valid.left }
+
+    theorem high(r: JSRadix): r.value <= 36 { r.valid.right }
+
+    theorem pos(r: JSRadix): 0 < r.value { have h := low(r); by omega }
+
+    theorem shrinks(r: JSRadix, n: ℕ, h: r.value <= n): n / r.value < n {
+        have twice := mul_le_mono_r(n, 2, r.value, low(r));
+        have ok := pos(r);
+        div_lt_of_lt_mul(n, r.value, n, by omega)
+    }
+
+    fn digits(r: JSRadix, n: ℕ) → List<ℕ> decreases n {
+        if small: n < r.value {
+            [n]
+        } else {
+            have lt := shrinks(r, n, by omega);
+            [n % r.value, ..digits(r, n / r.value)]
+        }
+    }
+
+    theorem one(r: JSRadix, n: ℕ, small: n < r.value): digits(r, n) = [n] {
+        rw(digits);
+        if h: n < r.value { Refl() } else { false_elim(h(small)) }
+    }
+
+    theorem more(r: JSRadix, n: ℕ, big: r.value <= n): digits(r, n) = [n % r.value, ..digits(r, n / r.value)] {
+        rw(digits);
+        if h: n < r.value { false_elim(lt_irrefl(n, by omega)) } else { Refl() }
+    }
+}

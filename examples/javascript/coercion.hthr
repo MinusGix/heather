@@ -8,8 +8,9 @@ struct Calls<S> {
     invoke: ∀ id: ℕ, ∥has_call(id)∥ → Value → List<Value> → Eval<S, Value>,
 }
 
-// The inputs on which ToString is pure and total by type alone are
-// non-Symbol primitives. The two numeric operations take radix 10.
+// The parametric ToString laws assume a total choice for both numeric
+// operations at radix 10. DecimalKey::with_bigints implements every
+// representable BigInt spelling. See JSRadix::no_total for the boundary.
 struct DecimalFormat {
     number: JSNumber → JSString,
     bigint: ℤ → JSString,

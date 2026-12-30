@@ -1,0 +1,90 @@
+// A decimal digit contributes exactly one WholeDigit action in the
+// generated StringIntegerLiteral grammar. Q0 is the start, Q1 follows
+// a sign, Q4 is the run of decimal digits.
+import self::radix_code;
+
+namespace NumericText {
+    priv theorem different(a, b: ℕ, h: a < b): Nat::eq_bool(b, a) = false {
+        match e: Nat::eq_bool(b, a) {
+            false => Refl(),
+            true => {
+                have eq: b = a := same_sound(e);
+                rw(eq) in h;
+                false_elim(lt_irrefl(a, h))
+            },
+        }
+    }
+
+    priv theorem outside(c: ℕ, high: c <= 57): (55296 <= c && c <= 57343) = false {
+        have lt: c < 55296 := by omega;
+        rw(leb_false(lt));
+        Refl()
+    }
+
+    theorem initial(
+        c: CodeUnit, tail: List<CodeUnit>, p: Prefix, d: ℕ,
+        eq: c.value = 48 + d,
+        low: 0 < d, high: d < 10,
+    ): scan([c, ..tail], Q0, p) = scan(tail, Q4, update(p, WholeDigit(d))) {
+        have a := different(43, c.value, by omega);
+        have b := different(45, c.value, by omega);
+        have e := different(46, c.value, by omega);
+        have z := different(48, c.value, by omega);
+        have ok: 49 <= c.value ∧ c.value <= 57 := ⟨by omega, by omega⟩;
+        have sub: c.value - 48 = d := by omega;
+        have start: scan([c, ..tail], Q0, p) = scan(tail, Q4, update(p, WholeDigit(c.value - 48))) := {
+            rw(scan, step, outside(c.value, by omega), a, b, e, z);
+            if yes: 49 <= c.value && c.value <= 57 { Refl() } else { false_elim(yes(ok)) }
+        };
+        rw(sub) in start;
+        start
+    }
+
+    theorem decimal_step(
+        c: CodeUnit, tail: List<CodeUnit>, p: Prefix, d: ℕ,
+        eq: c.value = 48 + d,
+        high: d < 10,
+        after_sign: Bool,
+    ): scan([c, ..tail], if after_sign { Q1 } else { Q4 }, p) = scan(tail, Q4, update(p, WholeDigit(d))) {
+        have e := different(46, c.value, by omega);
+        have ok: 48 <= c.value ∧ c.value <= 57 := ⟨by omega, by omega⟩;
+        have sub: c.value - 48 = d := by omega;
+        rw(-sub);
+        match after_sign {
+            _ => {
+                rw(scan, step, outside(c.value, by omega), e);
+                if yes: 48 <= c.value && c.value <= 57 { Refl() } else { false_elim(yes(ok)) }
+            },
+        }
+    }
+
+    theorem carry(ds: List<ℕ>, ok: digits_in(10, ds) = true):
+        ∀ p: Prefix, scan(ds.map(JSRadix::glyph), Q4, p) = Some((Q4, p with { digits = ds.rev() ++ p.digits }))
+    {
+        match ds {
+            [] => λ p => Refl(),
+            [d, ..tail] with (ih) => λ p => {
+                have h: Nat::le_bool(Succ(d), 10) = true ∧ digits_in(10, tail) = true := Bool::and_true_iff.mp(ok);
+                have small: d < 10 := le_of_leb(h.left);
+                have first: scan([JSRadix::glyph(d), ..tail.map(JSRadix::glyph)], Q4, p) =
+                    scan(tail.map(JSRadix::glyph), Q4, update(p, WholeDigit(d))) :=
+                    decimal_step(_, _, p, d, JSRadix::decimal_code(d, small), small, false);
+                rw(map_cons, first, ih(h.right), List::rev, append_assoc);
+                Refl()
+            },
+        }
+    }
+
+    theorem reverse_valid(b: ℕ, ds: List<ℕ>, ok: digits_in(b, ds) = true): digits_in(b, ds.rev()) = true {
+        match ds {
+            [] => Refl(),
+            [d, ..tail] with (ih) => {
+                have h: Nat::le_bool(Succ(d), b) = true ∧ digits_in(b, tail) = true := Bool::and_true_iff.mp(ok);
+                have tail_ok := ih(h.right);
+                rw(digits_in) in tail_ok;
+                rw(digits_in, List::rev, List::all_append, List::all_one, tail_ok, h.left);
+                Refl()
+            },
+        }
+    }
+}

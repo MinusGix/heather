@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "666c37fca288a1831984e32cfdde531d0432622f52690502c618e289a7745f39"
+SNAPSHOT_SHA256 = "fbac4af387924a52080909969310f4b178e74abccf642e630ea9edfa7a5fb8d3"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -176,6 +176,15 @@ BIGINT_HEADERS = {
     NUMBER_BIGINT: f"NumberToBigInt ( _number_: a Number, {BIGINT_RESULT}",
     BIGINT: "BigInt ( _value_ )",
 }
+BIGINT_TEXT = DIRECTORY / "bigint_text.hthr"
+FORMAT = "sec-numeric-types-bigint-tostring"
+FORMAT_METHOD = "sec-bigint.prototype.tostring"
+FORMAT_HEADERS = {
+    FORMAT: ("BigInt::toString ( _x_: a BigInt, _radix_: an integer in the inclusive interval from 2 to 36, "
+             "): a String"),
+    FORMAT_METHOD: "BigInt.prototype.toString ( [ _radix_ ] )",
+}
+ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
 MATH_ROUND = DIRECTORY / "math_round.hthr"
 MATH_BUILTINS = {f"sec-math.{name}": f"Math.{name} ( _x_ )" for name in ("floor", "ceil", "trunc", "round")}
 BYTE_CLAMP = "sec-touint8clamp"
@@ -394,6 +403,7 @@ HEADERS = {
     **BIGINT_HEADERS,
     **NUMBER_WIDTH_HEADERS,
     **ROUNDING_HEADERS,
+    **FORMAT_HEADERS,
     **WIDTH_HEADERS,
     **ARITHMETIC_HEADERS,
     **PARTIAL_HEADERS,
@@ -760,6 +770,38 @@ def clauses(text, wanted=HEADERS | PRODUCTIONS | {PRIVATE_TABLE: None, CLASS_TAB
     return {k: body for k, body in found.items() if k in wanted}
 
 
+def format_types(text):
+    # Both the absence of a precision bound and the *unit* of the
+    # String bound matter to the existence of a representable result.
+    definitions = {
+        "String": ('is the set of all ordered sequences of zero or more 16-bit unsigned integer values (“elements”) '
+                   'up to a maximum length of 2<sup>53</sup> - 1 elements.'),
+        "BigInt": ('represents an integer value. The value may be any size and is not limited to a particular '
+                   'bit-width.'),
+    }
+    found = []
+    for name, meaning in definitions.items():
+        marker = f'<dfn variants="is a {name},is not a {name}">{name} type</dfn>'
+        lines = [s for s in text.splitlines() if marker in s]
+        if len(lines) > 1 or lines and lines[0].count(marker) > 1:
+            raise ValueError(f"duplicate definition of the {name} type")
+        if not lines or not lines[0].strip().startswith(f"<p>The {marker} {meaning} "):
+            raise ValueError(f"expected one definition of the {name} type with the same size constraints")
+        found.append(lines[0])
+    return "\n".join(found)
+
+
+def format_description(text, params):
+    (x, _), (radix, _) = params
+    header = re.findall(r'<dl class="header">(.*?)</dl>', text, re.DOTALL)
+    expected = (f"<dt>description</dt> <dd>It represents {x} as a String using a positional numeral system with "
+                f"radix {radix}. The digits used in the representation of a BigInt using radix _r_ are taken from "
+                f'the first _r_ code units of *"{ALPHABET}"* in order. The representation of BigInts other than '
+                "*0*<sub>ℤ</sub> never includes leading zeroes.</dd>")
+    if len(header) != 1 or " ".join(header[0].split()) != expected:
+        raise ValueError("expected positional notation, the lower-case digit alphabet and no leading zeroes")
+
+
 def rounding_definitions(text):
     definitions = {
         "clamping": ('<p>The phrase "the result of <dfn id="clamping">clamping</dfn> _x_ between _lower_ and _upper_" '
@@ -819,6 +861,7 @@ def extract(full_source: bytes):
     excerpt = [v for k, v in parts.items() if k not in nested]
     excerpt.append(table(text, FUNCTION_TABLE))
     excerpt.append(rounding_definitions(text))
+    excerpt.append(format_types(text))
     excerpt.append(truncation(text))
     excerpt.append(integral_number(text))
     return notice + "\n" + "\n\n".join(excerpt) + "\n"
@@ -848,6 +891,8 @@ def tally(bodies):
 
 
 def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
+    if FORMAT in headers:
+        format_types(snapshot)
     if headers.keys() & ROUNDING_HEADERS.keys():
         rounding_definitions(snapshot)
     if NUMBER_BIGINT in headers or headers.keys() & (PREDICATE_HEADERS | ROUNDING_HEADERS).keys():
@@ -873,6 +918,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         if len(names) != len(set(names)) or PARAMETER.sub("_", actual) != PARAMETER.sub("_", contract):
             raise ValueError(f"{clause}: unexpected signature")
         params = tuple(zip(names, PARAMETER.findall(contract), strict=True))
+        if clause == FORMAT:
+            format_description(text, params)
         receiver = ""
         if clause in RECEIVERS:
             # The receiver is bound by a separate "for" entry in the

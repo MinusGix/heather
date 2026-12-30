@@ -1,0 +1,81 @@
+// Turn a successful receiver read into a frozen BigInt before
+// converting the radix. No assumptions about user-defined conversions.
+import self::radix_method;
+
+namespace JSRadix {
+    theorem boxed<S>(
+        vm: Calls<S>, slots: S → ℕ → PrimitiveSlots, symbol: ℕ, p: NumericText::Policy, id: ℕ, arg: Value, s: S, z: ℤ,
+        has: slots(s, id).bigint_data = Some(z),
+    ):
+        vm.bigint_to_string(slots, symbol, p, Object(id), arg).run(s) =
+        vm.bigint_to_string(slots, symbol, p, BigInt(z), arg).run(s)
+    {
+        have read: Receiver::mk(vm.ops, slots).this_bigint_value(Object(id)).run(s) = (Ok(z), s) := {
+            rw(Receiver::this_bigint_value, Receiver::read, has);
+            Refl()
+        };
+        have right: Receiver::mk(vm.ops, slots).this_bigint_value(BigInt(z)).run(s) = (Ok(z), s) := Refl();
+        have same := Eval::bind_eq(Receiver::mk(vm.ops, slots).this_bigint_value(Object(id)),
+            Receiver::mk(vm.ops, slots).this_bigint_value(BigInt(z)), format(vm, symbol, p, arg),
+            format(vm, symbol, p, arg), s, read.trans(right.symm), λ _ _ => Refl());
+        method(vm, slots, symbol, p, Object(id), arg, s).trans(same).trans(
+            method(vm, slots, symbol, p, BigInt(z), arg, s).symm
+        )
+    }
+
+    theorem missing<S>(
+        vm: Calls<S>, slots: S → ℕ → PrimitiveSlots, symbol: ℕ, p: NumericText::Policy, id: ℕ, arg: Value, s: S,
+        absent: slots(s, id).bigint_data = None,
+    ): vm.bigint_to_string(slots, symbol, p, Object(id), arg).run(s) = vm.ops.error(TypeError).run(s) {
+        have next: Receiver::mk(vm.ops, slots).this_bigint_value(Object(id)).bind(format(vm, symbol, p, arg)).run(s) =
+            vm.ops.error(TypeError).run(s) := {
+                rw(Eval::bind, Receiver::this_bigint_value, Receiver::read, absent, PropertyOps::error);
+                match vm.ops.allocate(TypeError, s) {
+                    (_, _) => Refl(),
+                }
+            };
+        method(vm, slots, symbol, p, Object(id), arg, s).trans(next)
+    }
+
+    theorem default_case<S>(vm: Calls<S>, slots: S → ℕ → PrimitiveSlots, symbol: ℕ, p: NumericText::Policy, z: ℤ, s: S):
+        vm.bigint_to_string(slots, symbol, p, BigInt(z), Undefined).run(s) = (Ok(JSBigInt::to_string(z, decimal)), s)
+    {
+        method(vm, slots, symbol, p, BigInt(z), Undefined, s)
+    }
+
+    theorem convert<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, arg: Value,
+        h: arg ≠ Undefined,
+    ): argument(vm, symbol, p, arg) = vm.to_integer_or_infinity(symbol, p, arg) {
+        match arg {
+            Undefined => false_elim(h(Refl())),
+            _ => Refl(),
+        }
+    }
+
+    theorem after_number<S>(
+        vm: Calls<S>, slots: S → ℕ → PrimitiveSlots, symbol: ℕ, p: NumericText::Policy, z: ℤ, arg: Value,
+        h: arg ≠ Undefined,
+        s, t: S, n: JSNumber,
+        read: vm.to_number(symbol, p, arg).run(s) = (Ok(n), t),
+    ): vm.bigint_to_string(slots, symbol, p, BigInt(z), arg).run(s) = finish(vm, z, n.integer_or_infinity()).run(t) {
+        have done: argument(vm, symbol, p, arg).run(s) = (Ok(n.integer_or_infinity()), t) := {
+            rw(convert(vm, symbol, p, arg, h), Calls::to_integer_or_infinity, Eval::map, Eval::bind, read);
+            Refl()
+        };
+        Eval::bind_ok(done, finish(vm, z))
+    }
+
+    theorem thrown<S>(
+        vm: Calls<S>, slots: S → ℕ → PrimitiveSlots, symbol: ℕ, p: NumericText::Policy, z: ℤ, arg: Value,
+        h: arg ≠ Undefined,
+        s, t: S, e: Value,
+        read: vm.to_number(symbol, p, arg).run(s) = (Err(e), t),
+    ): vm.bigint_to_string(slots, symbol, p, BigInt(z), arg).run(s) = (Err(e), t) {
+        have failed: argument(vm, symbol, p, arg).run(s) = (Err(e), t) := {
+            rw(convert(vm, symbol, p, arg, h), Calls::to_integer_or_infinity, Eval::map, Eval::bind, read);
+            Refl()
+        };
+        Eval::bind_err(failed, finish(vm, z))
+    }
+}

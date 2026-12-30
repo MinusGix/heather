@@ -28,6 +28,19 @@ output(JSON.stringify({batch}.map({prefix}Case)));
 
 
 def browser(engine, path, prefix, inputs, decode):
+    # Each observation creates a fresh iframe. Bound the work per timeout
+    # even when a new fixture exercises thousands of inputs.
+    size = 512
+    version, answers = browser_batch(engine, path, prefix, inputs[:size], decode)
+    for start in range(size, len(inputs), size):
+        current, rows = browser_batch(engine, path, prefix, inputs[start:start + size], decode)
+        if current != version:
+            raise ValueError(f"{engine}: version changed between batches ({version} to {current})")
+        answers.extend(rows)
+    return version, answers
+
+
+def browser_batch(engine, path, prefix, inputs, decode):
     batch = json.dumps({"fixture": prefix, "cases": [case.input() for case in inputs]})
     script = Path(__file__).with_name("web-cases.mjs")
     result = subprocess.run(["node", script, engine, path.resolve()], cwd=ROOT, input=batch,

@@ -1,0 +1,79 @@
+// Correctness with respect to the mathematical-value function shared
+// by the Number and BigInt scanners.
+import self::radix;
+
+namespace JSRadix {
+    theorem nonempty(r: JSRadix, n: ℕ): 0 < digits(r, n).len() {
+        if small: n < r.value {
+            rw(one(r, n, small));
+            by decide
+        } else {
+            rw(more(r, n, by omega));
+            (by omega: 0 < Succ(digits(r, n / r.value).len()))
+        }
+    }
+
+    theorem read(r: JSRadix, n: ℕ):
+        NumericText::digits_in(r.value, digits(r, n)) = true ∧ NumericText::magnitude(r.value, digits(r, n)) = n
+        decreases n
+    {
+        let b := r.value;
+        if small: n < b {
+            rw(one(r, n, small));
+            have step: Nat::le_bool(Succ(n), b) = true := leb_true(small);
+            ⟨Bool::and_true_iff.mpr(⟨step, Refl()⟩), Refl()⟩
+        } else {
+            have big: b <= n := by omega;
+            have lt := shrinks(r, n, big);
+            have h := read(r, n / b);
+            have rem: Nat::le_bool(Succ(n % b), b) = true := leb_true(mod_lt(n, b, pos(r)));
+            rw(more(r, n, big));
+            have parts: NumericText::magnitude(b, digits(r, n / b)) * b + n % b = n :=
+                { rw(h.right); div_mul_add_mod(n, b) };
+            ⟨Bool::and_true_iff.mpr(⟨rem, h.left⟩), parts⟩
+        }
+    }
+
+    theorem upper(r: JSRadix, n: ℕ): n < r.value ^ digits(r, n).len() {
+        have ⟨ok, eq⟩ := read(r, n);
+        have h := NumericText::magnitude_bound(r.value, _, ok);
+        rw(eq) in h;
+        h
+    }
+
+    theorem lower(r: JSRadix, n: ℕ, pos: 0 < n): r.value ^ (digits(r, n).len() - 1) <= n decreases n {
+        let b := r.value;
+        if small: n < b {
+            rw(one(r, n, small));
+            pos
+        } else {
+            have big: b <= n := by omega;
+            have p := JSRadix::pos(r);
+            have lt := shrinks(r, n, big);
+            have smaller: 0 < n / b := le_div_of_mul_le(n, b, 1, p, { rw(mul_comm, mul_left_one); big });
+            have part := lower(r, n / b, smaller);
+            let d := digits(r, n / b).len();
+            have restore: Succ(d - 1) = d := { have h: 0 < d := nonempty(r, _); by omega };
+            have bound: b ^ Succ(d - 1) <= n := le_trans(mul_le_mono_r(b, _, _, part), block_le(n, b));
+            rw(restore) in bound;
+            have len: digits(r, n).len() - 1 = d := { rw(more(r, n, big)); Refl() };
+            rw(len);
+            bound
+        }
+    }
+
+    theorem length_iff(r: JSRadix, n, k: ℕ, room: 0 < k): digits(r, n).len() <= k ↔ n < r.value ^ k {
+        ⟨λ h => lt_of_lt_of_le(upper(r, n), pow_le_pow_r(r.value, _, k, pos(r), h)), λ h => {
+            if z: n = 0 {
+                rw(z, one(r, 0, pos(r)));
+                room
+            } else if fits: digits(r, n).len() <= k {
+                fits
+            } else {
+                have ge := le_trans(pow_le_pow_r(r.value, k, digits(r, n).len() - 1, pos(r), by omega),
+                    lower(r, n, by omega));
+                false_elim(lt_irrefl(n, by omega))
+            }
+        }⟩
+    }
+}

@@ -1,0 +1,9 @@
+// A BigInt is unbounded. None means the required sequence cannot
+// inhabit the specified result type. It does not cause an abrupt completion.
+import self::radix;
+import self::position;
+import self::unbox;
+
+fn JSRadix::pack(chars: List<CodeUnit>) → Option<JSString> {
+    if short: chars.len() < 2 ^ 53 { Some(JSString::units(chars, short)) } else { None }
+}

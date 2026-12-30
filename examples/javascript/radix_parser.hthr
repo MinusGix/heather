@@ -1,0 +1,105 @@
+// Read the concrete UTF-16 spelling through the grammar imported
+// from ECMA-262. No bound on the number of decimal digits is used.
+import self::radix_reversal;
+
+namespace NumericText {
+    fn signed_text(negative: Bool, units: List<CodeUnit>) → List<CodeUnit> {
+        if negative { [JSRadix::minus, ..units] } else { units }
+    }
+
+    fn decimal_prefix(neg: Bool, ds: List<ℕ>) → Prefix { Prefix::mk(neg, 10, ds, 0, false, 0, false) }
+
+    priv theorem begin(neg: Bool, d: ℕ, low: 0 < d, high: d < 10, tail: List<CodeUnit>):
+        scan(signed_text(neg, [JSRadix::glyph(d), ..tail]), Q0, start) =
+        scan(tail, Q4, decimal_prefix(neg, [d]))
+    {
+        have code := JSRadix::decimal_code(d, high);
+        match neg {
+            false => initial(JSRadix::glyph(d), tail, start, d, code, low, high),
+            true => decimal_step(JSRadix::glyph(d), tail, decimal_prefix(true, []), d, code, high, true),
+        }
+    }
+
+    theorem decimal_run(neg: Bool, n: ℕ, pos: 0 < n):
+        scan(signed_text(neg, JSRadix::unsigned(JSRadix::decimal, n)), Q0, start) =
+        Some((Q4, decimal_prefix(neg, JSRadix::digits(JSRadix::decimal, n))))
+    {
+        let r := JSRadix::decimal;
+        have ⟨d, tail, first, low, top⟩ := JSRadix::leading(r, n, pos);
+        have ok := reverse_valid(10, JSRadix::digits(r, n), JSRadix::read(r, n).left);
+        have back := rev_involutive(JSRadix::digits(r, n));
+        rw(first) in ok;
+        rw(first, List::rev) in back;
+        have h: Nat::le_bool(Succ(d), 10) = true ∧ digits_in(10, tail) = true := Bool::and_true_iff.mp(ok);
+        rw(JSRadix::unsigned, first, map_cons, begin(neg, d, low, top, tail.map(JSRadix::glyph)), carry(tail, h.right));
+        rw(-back);
+        Refl()
+    }
+
+    fn decimal_input(z: ℤ) → Prefix {
+        let neg := match z {
+            OfNat(_) => false,
+            NegSucc(_) => true,
+        };
+        decimal_prefix(neg, JSRadix::digits(JSRadix::decimal, z.nat_abs()))
+    }
+
+    theorem decimal_pick(
+        z: ℤ, s: JSString, goal: Bool,
+        text: s.value = JSBigInt::render(z, JSRadix::decimal),
+    ): pick(s, accepts(goal)) = Some(decimal_input(z)) {
+        rw(pick, parse, text);
+        match z {
+            OfNat(0) => {
+                rw(JSBigInt::render, JSRadix::zero, decimal_input, JSRadix::one(JSRadix::decimal, 0, by decide));
+                Refl()
+            },
+            OfNat(Succ(n)) => {
+                have run: scan(JSBigInt::render(OfNat(Succ(n)), JSRadix::decimal), Q0, start) =
+                    Some((Q4, decimal_input(OfNat(Succ(n))))) := decimal_run(false, Succ(n), by omega);
+                rw(run);
+                Refl()
+            },
+            NegSucc(n) => {
+                have run: scan(JSBigInt::render(NegSucc(n), JSRadix::decimal), Q0, start) =
+                    Some((Q4, decimal_input(NegSucc(n)))) := decimal_run(true, Succ(n), by omega);
+                rw(run);
+                Refl()
+            },
+        }
+    }
+
+    theorem decimal_mv(z: ℤ): mv(decimal_input(z)) = z {
+        have eq: magnitude(10, JSRadix::digits(JSRadix::decimal, z.nat_abs())) = z.nat_abs() :=
+            JSRadix::read(JSRadix::decimal, z.nat_abs()).right;
+        rw(mv, decimal_input, decimal_prefix, eq);
+        match z {
+            OfNat(_) => Refl(),
+            NegSucc(_) => Refl(),
+        }
+    }
+}
+
+namespace JSRadix {
+    theorem roundtrip(z: ℤ, s: JSString, text: JSBigInt::to_string(z, decimal) = Some(s)): s.to_bigint() = Some(z) {
+        have read: NumericText::pick(s, NumericText::for_integer) = Some(NumericText::decimal_input(z)) :=
+            NumericText::decimal_pick(z, s, true, realizes(decimal, z, s).mp(text));
+        rw(JSString::to_bigint, read, Option::map, NumericText::decimal_mv);
+        Refl()
+    }
+
+    theorem decimal_domain(z: ℤ):
+        (∃ s: JSString, JSBigInt::to_string(z, decimal) = Some(s) ∧ s.to_bigint() = Some(z)) ↔ Fits(decimal, z)
+    {
+        ⟨
+            λ h => {
+                have ⟨s, text, _⟩ := h;
+                domain(decimal, z).mp(⟨s, text⟩)
+            },
+            λ h => {
+                have ⟨s, text⟩ := domain(decimal, z).mpr(h);
+                ⟨s, text, roundtrip(z, s, text)⟩
+            },
+        ⟩
+    }
+}

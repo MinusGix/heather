@@ -19,6 +19,8 @@ import numeric_grammar
 import unicode_model
 import index_model
 import index_format
+import radix_draft
+from source import FORMAT_METHOD
 import safe_notes
 from assignment import assignment
 from conversions import expand_coercible, expand_table
@@ -193,6 +195,7 @@ import bigint_conversions;
 import bigint_width;
 import number_width;
 import math_round;
+import bigint_text;
 import bigint_arithmetic;
 import bigint_partial;
 import bigint_shifts;
@@ -277,7 +280,15 @@ import references;"""]
     else:
         verify({width_notes.RELEASE: width_notes.released(text)})
         parts.append("import number_width_notes;")
+    snap = any(rule.clause == FORMAT_METHOD and "SnapToInteger" in "\n".join(rule.steps) for rule in rules)
+    if snap:
+        pinned = radix_draft.SNAPSHOT.read_text(encoding="utf-8")
+        verify({radix_draft.OUTPUT: radix_draft.generate(pinned, draft.REVISION)})
+        parts.append("import draft_radix_laws;")
+        rules.extend(read_algorithms(text, headers=radix_draft.HELPER, productions={}))
     rules = correct(rules, corrections)
+    if snap:
+        snap_helper = rules.pop()
     if fixed:
         width_helper = rules.pop()
     if needs_absolute:
@@ -306,6 +317,9 @@ import references;"""]
             parts.append(unicode_model.previous_coercion(rule))
             if restrictions is not None:
                 restrictions.append("RequireObjectCoercible agrees after passing the original argument to the continuation.")
+            continue
+        if rule.clause == FORMAT_METHOD and snap:
+            parts.append(radix_draft.comparison(snap_helper, rule))
             continue
         if rule.clause in fixed:
             continue

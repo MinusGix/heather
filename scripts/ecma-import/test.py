@@ -24,6 +24,11 @@ import access_probes
 import integer_probes
 import bigentry_probes
 import number_word_probes
+import shell_probes
+import radix_draft
+import radix_probes
+import radix_tree
+from source import ALPHABET, BIGINT_TEXT, FORMAT_HEADERS, FORMAT, FORMAT_METHOD
 import rounding_probes
 import rounding_tree
 import width_probes
@@ -241,11 +246,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 204)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 206)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -297,8 +302,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (217, 1248))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (205, 1192, 50))
+        self.assertEqual((full["blocks"], full["steps"]), (219, 1255))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (207, 1199, 50))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -1178,6 +1183,81 @@ class SourceMap(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unbound"):
             arithmetic_tree.term(x, {})
 
+    def test_radix_formatter_and_call_edges(self):
+        method = self.named["BigInt.prototype.toString"]
+        verify({BIGINT_TEXT: self.generated[BIGINT_TEXT]})
+        record = next(r for r in self.index["rules"] if r["name"] == method.name)
+        calls = [c for s in record["steps"] for c in s["calls"]]
+        self.assertEqual([c["name"] for c in calls], ["ThisBigIntValue", "ToIntegerOrInfinity", "BigInt::toString"])
+        base = calls[-1]["arguments"][-1]
+        self.assertEqual((base["inferred"], base["refined"]), ("IntegerOrInfinity", "Radix"))
+        self.assertEqual(base["evidence"], [(2,), (3,), (4,)])
+        changed = replace(method, steps=tuple(s.replace("be 10.", "be 16.").replace("_radixMV_", "_chosen_")
+                                              for s in method.steps))
+        self.assertIn("Integral(16)", emit(changed)[0])
+        self.assertEqual(len(check_rule(changed, self.interfaces)), 5)
+
+    def test_radix_bound_is_proved_before_use(self):
+        for name, before, after in [
+            ("BigInt::toString", "&lt;", "≤"), ("BigInt::toString", '"-"', '"+"'),
+            ("BigInt::toString", "-_x_", "_x_"), ("BigInt::toString", "-_x_, _radix_", "-_x_, 10"),
+            ("BigInt::toString", "using radix _radix_", "using radix 10"),
+            ("BigInt.prototype.toString", "ThisBigIntValue", "ThisNumberValue"),
+            ("BigInt.prototype.toString", "is *undefined*", "is *null*"),
+            ("BigInt.prototype.toString", "be 10.", "be 1."),
+            ("BigInt.prototype.toString", "? ToIntegerOrInfinity", "! ToIntegerOrInfinity"),
+            ("BigInt.prototype.toString", "ToIntegerOrInfinity(_radix_)", "ToIntegerOrInfinity(_x_)"),
+            ("BigInt.prototype.toString", "_radixMV_", "_x_"),
+            ("BigInt.prototype.toString", "2 to 36", "2 to 37"),
+            ("BigInt.prototype.toString", "*RangeError*", "*TypeError*"),
+            ("BigInt.prototype.toString", "_x_, _radixMV_", "_x_, _radix_"),
+        ]:
+            rule = self.named[name]
+            bad = replace(rule, steps=tuple(line.replace(before, after) for line in rule.steps))
+            with self.subTest(name=name, before=before):
+                self.assertNotEqual(bad, rule)
+                with self.assertRaises(ValueError):
+                    emit(bad)
+                with self.assertRaises(ValueError):
+                    check_rule(bad, self.interfaces)
+
+    def test_radix_description_and_result_size(self):
+        for before, after in [(ALPHABET, ALPHABET.upper()), ("never includes leading", "includes leading"),
+                              ("maximum length of 2<sup>53", "maximum length of 2<sup>54"),
+                              ("may be any size", "is at most 64 bits"),
+                              ("16-bit unsigned integer values", "8-bit unsigned integer values")]:
+            with self.subTest(before=before):
+                bad = SNAPSHOT.replace(before, after)
+                self.assertNotEqual(SNAPSHOT, bad)
+                with self.assertRaises(ValueError):
+                    read_algorithms(bad, headers=FORMAT_HEADERS, productions={})
+        for name in ("String", "BigInt"):
+            duplicate = next(s for s in SNAPSHOT.splitlines() if f">{name} type</dfn>" in s)
+            for bad in [SNAPSHOT + duplicate, SNAPSHOT.replace(duplicate, duplicate * 2)]:
+                with self.assertRaisesRegex(ValueError, f"duplicate definition of the {name} type"):
+                    read_algorithms(bad, headers=FORMAT_HEADERS, productions={})
+        section = clauses(SNAPSHOT, FORMAT_HEADERS)[FORMAT]
+        renamed = section.replace("_x_", "_value_").replace("_radix_", "_base_")
+        rules = read_algorithms(SNAPSHOT.replace(section, renamed), headers=FORMAT_HEADERS, productions={})
+        self.assertEqual(emit(rules[0]), emit(self.named["BigInt::toString"]))
+
+    def test_draft_radix_conversion(self):
+        snapshot = radix_draft.SNAPSHOT.read_text(encoding="utf-8")
+        verify({radix_draft.OUTPUT: radix_draft.generate(snapshot, draft.REVISION)})
+        helper, method = read_algorithms(snapshot, headers=radix_draft.SELECTED, productions={})
+        for before, after in [("? ToNumber", "! ToNumber"), ("*NaN*", "*undefined*"),
+                              ("truncate(_mv_)", "floor(_mv_)"), ("_mv_ &lt;", "_mv_ ≤"),
+                              ("_mv_ > ", "_mv_ ≥ "), ("is not an integer", "is an integer"),
+                              ("*RangeError*", "*TypeError*")]:
+            bad = replace(helper, steps=tuple(s.replace(before, after) for s in helper.steps))
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                radix_draft.comparison(bad, method)
+        reject = replace(method, steps=tuple(s.replace("~truncate~", "~reject~") for s in method.steps))
+        self.assertIn("arg, Reject, Some(2)", radix_draft.comparison(helper, reject))
+        other = replace(method, steps=tuple(s.replace("2, 36", "2, 37") for s in method.steps))
+        with self.assertRaises(ValueError):
+            radix_draft.comparison(helper, other)
+
     def test_rounding_guards_order_and_references(self):
         verify({MATH_ROUND: self.generated[MATH_ROUND]})
         for name, old, new in [
@@ -1598,8 +1678,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 204, "steps": 1192, "tests": 412, "assertions": 50, "calls": 460,
-            "propagate": 292, "normal": 13, "refinements": 112, "from_assertions": 8, "suppressed": 4,
+            "rules": 206, "steps": 1199, "tests": 415, "assertions": 50, "calls": 464,
+            "propagate": 294, "normal": 13, "refinements": 113, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -1664,7 +1744,9 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 33)
+        self.assertEqual(len(data["interfaces"]), 32)
+        self.assertNotIn("BigInt::toString", data["interfaces"])
+        self.assertIn("Number::toString", data["interfaces"])
         method = self.interfaces["[[Set]]"]
         self.assertEqual((method.receiver, method.inputs, method.result),
                          ("Object", ("Key", "Value", "Value"), "Boolean"))
@@ -2974,6 +3056,65 @@ class DivisionProbeTests(unittest.TestCase):
             self.assertEqual(proof.returncode, 0, proof.stdout)
 
 
+class RadixTests(unittest.TestCase):
+    def test_browser_batches_preserve_order_and_identity(self):
+        from unittest.mock import patch
+        cases = list(radix_probes.cases())
+        def batch(engine, path, prefix, inputs, decode):
+            self.assertLessEqual(len(inputs), 512)
+            return "1", list(map(decode, inputs))
+
+        with patch.object(shell_probes, "browser_batch", side_effect=batch):
+            version, rows = shell_probes.browser("firefox", None, "radix", cases, radix_probes.Case.input)
+        self.assertEqual((version, rows), ("1", [x.input() for x in cases]))
+        with patch.object(shell_probes, "browser_batch", side_effect=[("1", []), ("2", [])]):
+            with self.assertRaisesRegex(ValueError, "version changed"):
+                shell_probes.browser("firefox", None, "radix", cases, radix_probes.Case.input)
+
+    def test_every_digit_and_long_boundary_inputs(self):
+        rows = list(radix_probes.cases())
+        self.assertEqual(len(rows), 2651)
+        self.assertEqual(len({(c.base, c.value()) for c in rows}), len(rows))
+        self.assertEqual(len({c.term() for c in rows}), len(rows))
+        self.assertEqual(max(abs(c.value()).bit_length() for c in rows), 4100)
+        for r in range(2, 37):
+            values = {c.value() for c in rows if c.base == r}
+            self.assertTrue(set(range(1-r, r)) <= values)
+            for delta in (-1, 0, 1):
+                self.assertIn(r**64 + delta, values)
+                self.assertIn(-(r**64 + delta), values)
+        for r in (2, 4, 8, 16, 32):
+            for n in (63, 127, 4095):
+                self.assertIn(2**n, {c.value() for c in rows if c.base == r})
+
+    def test_spelling_preserves_sign_zeroes_and_case(self):
+        p = radix_probes
+        c = p.Case(16, False, 8, 15, 0)
+        self.assertEqual(c.value(), 2**63)
+        good = "8" + "0" * 15
+        self.assertEqual(p.statement(c, p.observation(c.input() + [good])), p.predict(c))
+        for wrong in ["0" + good, "-" + good, good[:-1], good + "0", "８" + good[1:]]:
+            self.assertNotEqual(p.statement(c, p.observation(c.input() + [wrong])), p.predict(c))
+        self.assertNotEqual(p.spelling("a"), p.spelling("A"))
+        self.assertEqual(p.spelling("\U0001f600"), "[55357, ..List::replicate(1, 56832)]")
+        with self.assertRaisesRegex(ValueError, "wrong radix input"):
+            p.statement(c, p.observation(c.input()[:-1] + ["123", good]))
+        with self.assertRaises(ValueError):
+            p.observation(c.input() + [17])
+        for bad in [replace(c, base=37), replace(c, head=0), replace(c, last=-1), replace(c, last=16)]:
+            with self.assertRaises(ValueError):
+                bad.input()
+
+    def test_esmeta_radix_literals_and_arity(self):
+        ref = {"ReferenceExpression": {"ref": {"Variable": {"name": "radix", "nt": None}}}}
+        op = {"base": "BigInt", "name": "toString", "args": [ref, ref]}
+        self.assertEqual(radix_tree.render({"InvokeNumericMethodExpression": op}), (ref, "radix"))
+        for edit in [{"base": "Number"}, {"name": "valueOf"}, {"args": [ref]},
+                     {"args": [ref, {"DecimalMathValueLiteral": {"n": 10}}]}]:
+            with self.assertRaises(ValueError):
+                radix_tree.render({"InvokeNumericMethodExpression": {**op, **edit}})
+
+
 class MathRoundingTests(unittest.TestCase):
     def test_each_neighbor_has_a_distinct_representation(self):
         rows = list(rounding_probes.cases())
@@ -4264,6 +4405,14 @@ class Check(unittest.TestCase):
         self.reject_mutation(compiler, "left.bind(λ x => right.bind(alg.binary(op, x)))",
                              "right.bind(λ y => left.bind(λ x => alg.binary(op, x, y)))",
                              "bigint_rewrite.hthr")
+
+    def test_radix_mutations_break_the_proofs(self):
+        self.reject_mutation(BIGINT_TEXT, "87 + d", "55 + d", "radix_code.hthr")
+        self.reject_mutation(BIGINT_TEXT, "Integral(10)", "Integral(16)", "radix_method.hthr")
+        self.reject_mutation(BIGINT_TEXT, "None => vm.ops.error(RangeError)", "None => vm.ops.error(TypeError)",
+                             "radix_method.hthr")
+        self.reject_mutation(radix_draft.OUTPUT, "arg, Truncate, Some(2)", "arg, Reject, Some(2)",
+                             "draft_radix_laws.hthr")
 
     def test_changed_rounding_policy_breaks_math_laws(self):
         self.reject_mutation(MATH_ROUND, "-JSRound::half <= q", "-JSRound::half < q", "math_round_laws.hthr")

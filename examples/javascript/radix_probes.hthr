@@ -1,0 +1,80 @@
+// Compact certificates for concrete engine output. Observations are
+// sequences of UTF-16 values, never strings built by another formatter.
+import self::radix_boundaries;
+
+namespace RadixTrial {
+    fn unit(c: CodeUnit) → ℕ { c.value }
+
+    fn sign(neg: Bool, seq: List<ℕ>) → List<ℕ> { if neg { [45, ..seq] } else { seq } }
+
+    fn observe(r: JSRadix, neg: Bool, n: ℕ) → List<ℕ> {
+        JSBigInt::render(Int::of_sign(neg, n), r).map(unit)
+    }
+
+    priv theorem add_sign(r: JSRadix, neg: Bool, n: ℕ, pos: 0 < n):
+        observe(r, neg, n) = sign(neg, JSRadix::unsigned(r, n).map(unit))
+    {
+        match n {
+            0 => false_elim(lt_irrefl(0, pos)),
+            Succ(k) => match neg {
+                _ => Refl(),
+            },
+        }
+    }
+
+    priv theorem read(d: ℕ, ok: d < 36): unit(JSRadix::glyph(d)) = JSRadix::code(d) {
+        JSRadix::glyph_value(d, ok)
+    }
+
+    priv theorem run(k, d: ℕ, ok: d < 36):
+        List::replicate(k, JSRadix::glyph(d)).map(unit) = List::replicate(k, JSRadix::code(d))
+    {
+        match k {
+            0 => Refl(),
+            Succ(n) with (ih) => cong_cons(read(d, ok), ih),
+        }
+    }
+
+    theorem zero(r: JSRadix): observe(r, false, 0) = sign(false, [48]) {
+        have eq: observe(r, false, 0) = JSRadix::unsigned(r, 0).map(unit) := Refl();
+        rw(eq, JSRadix::zero);
+        Refl()
+    }
+
+    theorem padded(r: JSRadix, neg: Bool, a, k: ℕ, low: 0 < a, high: a < r.value):
+        observe(r, neg, a * r.value ^ k) = sign(neg, [JSRadix::code(a), ..List::replicate(k, 48)])
+    {
+        have pos := mul_pos(a, r.value ^ k, low, pow_pos(r.value, k, JSRadix::pos(r)));
+        rw(add_sign(r, neg, _, pos), JSRadix::padded(r, a, k, low, high), map_cons, run(k, 0, by omega),
+            read(a, lt_of_lt_of_le(high, JSRadix::high(r))));
+        Refl()
+    }
+
+    // Keep predecessor symbolic until after the exponent is abstracted.
+    // This avoids normalizing a closed subtraction of two huge numerals.
+    fn below(r: JSRadix, k: ℕ) → ℕ { r.value ^ Succ(k) - 1 }
+
+    theorem nines(r: JSRadix, neg: Bool, k: ℕ):
+        observe(r, neg, below(r, k)) =
+        sign(neg, [JSRadix::code(r.value - 1), ..List::replicate(k, JSRadix::code(r.value - 1))])
+    {
+        have big := pow_le_pow_r(r.value, 1, Succ(k), JSRadix::pos(r), by omega);
+        rw(pow_one) in big;
+        have low := JSRadix::low(r);
+        have high := JSRadix::high(r);
+        have pos: 0 < r.value ^ Succ(k) - 1 := by omega;
+        rw(below, add_sign(r, neg, _, pos), JSRadix::nines, run(Succ(k), r.value - 1, by omega));
+        Refl()
+    }
+
+    theorem ends(r: JSRadix, neg: Bool, a, k, b: ℕ, low: 0 < a, high: a < r.value, ok: b < r.value):
+        observe(r, neg, a * r.value ^ Succ(k) + b) =
+        sign(neg, [JSRadix::code(a), ..List::replicate(k, 48) ++ [JSRadix::code(b)]])
+    {
+        have pos := mul_pos(a, r.value ^ Succ(k), low, pow_pos(r.value, Succ(k), JSRadix::pos(r)));
+        rw(add_sign(r, neg, a * r.value ^ Succ(k) + b, by omega), JSRadix::ends(r, a, k, b, low, high, ok),
+            map_cons, map_append, map_cons, run(k, 0, by omega),
+            read(a, lt_of_lt_of_le(high, JSRadix::high(r))), read(b, lt_of_lt_of_le(ok, JSRadix::high(r))));
+        Refl()
+    }
+}

@@ -1,0 +1,64 @@
+// Translated from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/draft.py --write.
+import self::snap_data;
+
+namespace Draft {
+    fn bounds(lo, hi: Option<ℤ>, z: ℤ) → Option<Snap::ResultIn(lo, hi)> {
+        if ok: Snap::limit(lo, z) <= z ∧ z <= Snap::limit(hi, z) {
+            Some(Restricted::mk(z, ok))
+        } else {
+            None
+        }
+    }
+
+    fn snap(n: JSNumber, mode: Snap::Mode, lo, hi: Option<ℤ>) → Option<Snap::ResultIn(lo, hi)> {
+        match n {
+            NaN(_) => None,
+            Inf(_, _) => None,
+            FFin(f) => {
+                let z := match mode {
+                    Truncate => Some(JSIndex::truncate(fval(binary64, f))),
+                    Reject => JSNumber::integral(f),
+                };
+                match z {
+                    Some(value) => bounds(lo, hi, value),
+                    None => None,
+                }
+            },
+        }
+    }
+
+    fn snap_to_integer<S>(
+        vm: Calls<S>,
+        symbol: ℕ,
+        p: NumericText::Policy,
+        arg: Value,
+        mode: Snap::Mode,
+        lo, hi: Option<ℤ>,
+    ) → Eval<S, Snap::ResultIn(lo, hi)> {
+        let n <- vm.to_number(symbol, p, arg);
+        match snap(n, mode, lo, hi) {
+            None => vm.ops.error(RangeError),
+            Some(z) => Eval::pure(z),
+        }
+    }
+
+    fn radix<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, arg: Value) → Eval<S, JSRadix> {
+        match arg {
+            Undefined => Eval::pure(JSRadix::make(10)),
+            _ => snap_to_integer(vm, symbol, p, arg, Truncate, Some(2), Some(36)).map(Snap::as_radix),
+        }
+    }
+
+    fn bigint_to_string<S>(
+        vm: Calls<S>,
+        slots: S → ℕ → PrimitiveSlots,
+        symbol: ℕ,
+        p: NumericText::Policy,
+        v, arg: Value,
+    ) → Eval<S, Option<JSString>> {
+        let x <- Receiver::mk(vm.ops, slots).this_bigint_value(v);
+        let r <- radix(vm, symbol, p, arg);
+        Eval::pure(JSBigInt::to_string(x, r))
+    }
+}

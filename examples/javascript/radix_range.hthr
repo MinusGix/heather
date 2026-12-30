@@ -1,0 +1,121 @@
+// Exact effect of truncating the optional radix before testing its range.
+import self::bigint_text;
+import self::position_laws;
+import self::rational_truncation;
+
+namespace JSRadix {
+    theorem checked(r: JSRadix): check(Integral(OfNat(r.value))) = Some(r) {
+        match r {
+            Restricted::mk(n, valid) => { rw(check); if h: 2 <= n ∧ n <= 36 { Refl() } else { false_elim(h(valid)) } },
+        }
+    }
+
+    theorem selected(i: IntegerOrInfinity, r: JSRadix): check(i) = Some(r) ↔ i = Integral(OfNat(r.value)) {
+        ⟨
+            λ eq => match i {
+                Integral(OfNat(n)) => {
+                    rw(check) in eq;
+                    if h: 2 <= n ∧ n <= 36 {
+                        have same: make(n, h) = r := Option::some_inj(eq);
+                        rw(-same);
+                        Refl()
+                    } else {
+                        false_elim(Option::none_ne_some(eq))
+                    }
+                },
+                _ => false_elim(Option::none_ne_some(eq)),
+            },
+            λ e => { rw(e); checked(r) },
+        ⟩
+    }
+
+    theorem limits(z: ℤ): (∃ r: JSRadix, check(Integral(z)) = Some(r)) ↔ 2 <= z ∧ z < 37 {
+        ⟨
+            λ found => {
+                have ⟨r, yes⟩ := found;
+                have e: z = OfNat(r.value) := by ground(selected(Integral(z), r).mp(yes));
+                rw(e);
+                have top := high(r);
+                have lt: r.value < 37 := by omega;
+                ⟨low(r), lt⟩
+            },
+            λ ok => match z {
+                OfNat(n) => {
+                    have lo: 2 <= n := ok.left;
+                    have hi: n < 37 := ok.right;
+                    have h: 2 <= n ∧ n <= 36 := ⟨lo, by omega⟩;
+                    let r := make(n, h);
+                    ⟨r, checked(r)⟩
+                },
+                NegSucc(n) => false_elim(Int::not_lt_of_le_raw(_, _, ok.left, negsucc_lt_ofnat(n, 2))),
+            },
+        ⟩
+    }
+
+    theorem positive(q: ℚ, z: ℤ, pos: 0 < z, hit: JSIndex::truncate(q) = z): JSRound::InCell(q, z) {
+        have h := JSRound::truncate_close(q);
+        rw(hit) in h;
+        have zero := JSRound::gap(0, z, pos);
+        have low: 0 <= q := by linarith(zero, h.left);
+        rw(JSRound::truncate_nonneg(q, low)) in hit;
+        rw(-hit);
+        JSRound::interval(q)
+    }
+
+    theorem window(q: ℚ): (∃ r: JSRadix, check(Integral(JSIndex::truncate(q))) = Some(r)) ↔ 2 <= q ∧ q < 37 {
+        have h := limits(JSIndex::truncate(q));
+        ⟨
+            λ ok => {
+                have ⟨lo, hi⟩ := h.mp(ok);
+                have pos: 0 < JSIndex::truncate(q) := by linarith(lo);
+                have cell := positive(q, _, pos, Refl());
+                have a: 2 <= Rat::of_int(JSIndex::truncate(q)) := Rat::of_int_le(2, _, lo);
+                have b: Rat::of_int(JSIndex::truncate(q)) + 1 <= 37 := JSRound::gap(_, 37, hi);
+                ⟨by linarith(cell.left, a), by linarith(cell.right, b)⟩
+            },
+            λ ok => {
+                apply h.mpr;
+                have low: 0 <= q := by linarith(ok.left);
+                rw(JSRound::truncate_nonneg(q, low));
+                have bound: Rat::of_int(2) <= q := ok.left;
+                have below: Rat::of_int(JSRound::floor(q)) < 37 :=
+                    by linarith(JSRound::interval(q).left, ok.right);
+                ⟨JSRound::greatest(q, 2, bound), Rat::lt_of_of_int_lt(_, _, below)⟩
+            },
+        ⟩
+    }
+
+    theorem bucket(q: ℚ, r: JSRadix):
+        check(Integral(JSIndex::truncate(q))) = Some(r) ↔ JSRound::InCell(q, OfNat(r.value))
+    {
+        have pos: (0: ℤ) < OfNat(r.value) := JSRadix::pos(r);
+        have h := selected(Integral(JSIndex::truncate(q)), r);
+        ⟨λ eq => positive(q, _, pos, by ground(h.mp(eq))), λ cell => {
+            have nonneg: 0 <= Rat::of_int(OfNat(r.value)) := Rat::of_int_le(_, _, zero_le_of_nat(r.value));
+            apply h.mpr;
+            rw(JSRound::truncate_nonneg(q, by linarith(cell.left, nonneg)), JSRound::floor_eq(q, _, cell));
+            Refl()
+        }⟩
+    }
+
+    fn Allowed(n: JSNumber) → Sort {
+        match n {
+            FFin(f) => 2 <= fval(binary64, f) ∧ fval(binary64, f) < 37,
+            _ => Empty,
+        }
+    }
+
+    theorem allowed(n: JSNumber): (∃ r: JSRadix, check(n.integer_or_infinity()) = Some(r)) ↔ Allowed(n) {
+        match n {
+            FFin(f) => { rw(JSNumber::finite_index); window(fval(binary64, f)) },
+            NaN(_) => ⟨
+                λ h => {
+                    have bad: (2: ℤ) <= 0 := limits(0).mp(h).left;
+                    Int::not_lt_of_le_raw(_, _, bad, by decide)
+                },
+                λ h => false_elim(h),
+            ⟩,
+            Inf(_, _) => ⟨λ h => { have ⟨_, eq⟩ := h; Option::none_ne_some(eq) }, λ h => false_elim(h)⟩,
+        }
+    }
+}

@@ -111,6 +111,9 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             "Set.prototype.forEach", "Map.prototype.forEach"):
         require(len(params) == 2, "expected callback and optional receiver")
         optional = 1
+    if kind == "BuiltinHead" and "Getter" not in op["path"] and builtin_path(op["path"]) == "BigInt.prototype.toString":
+        require(len(params) == 1, "expected optional radix")
+        optional = 0
     for i, p in enumerate(params):
         expected = "Optional" if i == optional else "Normal"
         require(p["kind"] == {expected: {}}, "unexpected parameter kind")
@@ -123,6 +126,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         name = builtin_path(op["path"])
         if not params:
             return name + " ( )"
+        if optional == 0:
+            return f"{name} ( [ _{params[0]['name']}_ ] )"
         if optional == 1:
             return f"{name} ( _{params[0]['name']}_ [ , _{params[1]['name']}_ ] )"
         return name + " ( " + ", ".join(f"_{p['name']}_" for p in params) + " )"
@@ -299,6 +304,10 @@ def audit(algorithm, calls, arities):
         extra.update({"ToPrimitive": ("?", 2), "ToNumeric": ("?", 1)})
     if algorithm.name in ("ToNumber", "ToNumeric"):
         extra.update({"ToPrimitive": ("?", 2), "ToNumber": ("?", 1)})
+    if algorithm.name == "BigInt.prototype.toString":
+        extra.update({"ThisBigIntValue": ("?", 1), "ToIntegerOrInfinity": ("?", 1)})
+    if algorithm.name in ("BigInt.prototype.toString", "BigInt::toString"):
+        extra["BigInt::toString"] = ("", 2)
     if algorithm.name == "ToString":
         extra.update({"ToPrimitive": ("?", 2), "ToString": ("?", 1),
                       "Number::toString": ("", 2), "BigInt::toString": ("", 2)})

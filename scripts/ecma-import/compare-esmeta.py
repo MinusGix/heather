@@ -14,7 +14,9 @@ import format_tree
 import predicate_tree
 import receiver_tree
 import number_width_tree
+import radix_tree
 import rounding_tree
+from source import FORMAT, FORMAT_HEADERS
 import width_tree
 import arithmetic_tree
 import partial_tree
@@ -85,6 +87,7 @@ def compare(directory, roots, *, strict=False):
     receivers = []
     widths = []
     numbers = []
+    radix = []
     rounding = []
     arithmetic = []
     for algorithm in algorithms:
@@ -155,6 +158,11 @@ def compare(directory, roots, *, strict=False):
                     reader = (partial_tree if algorithm.clause in PARTIAL_HEADERS else
                               shift_tree if algorithm.clause in SHIFT_HEADERS else arithmetic_tree)
                     arithmetic.append(reader.witness(algorithm, parsed["body"]))
+                    values += 1
+                    continue
+                if algorithm.clause in FORMAT_HEADERS:
+                    require(len(calls.prose) == int(algorithm.clause == FORMAT), "unexpected BigInt format prose")
+                    radix.append(radix_tree.witness(algorithm, parsed["body"]))
                     values += 1
                     continue
                 if algorithm.clause in ROUNDING_HEADERS:
@@ -253,12 +261,13 @@ def compare(directory, roots, *, strict=False):
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
-    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport clamp_laws;\n\n"
-    path.write_text(imports + "\n\n".join(proofs + predicates + receivers + widths + numbers + rounding + arithmetic) + "\n", encoding="utf-8")
+    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport clamp_laws;\nimport radix_method;\n\n"
+    path.write_text(imports + "\n\n".join(proofs + predicates + receivers + widths + numbers + rounding + radix + arithmetic) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
     print(f"{len(proofs)} structured Evaluation bodies provably agree with the generated operators.")
     print(f"{len(arithmetic)} BigInt and digit methods agree with independent expression trees.")
+    print(f"{len(radix)} BigInt formatting rules checked, including one unparsed representation step.")
     print(f"{len(rounding)} rounding rules agree with signed integer results or saturation after rounding.")
     print(f"{len(numbers)} Number conversions agree with independent word reads.")
     print(f"{len(widths)} BigInt conversions agree with independent word reads.")

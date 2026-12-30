@@ -1,0 +1,95 @@
+// SnapToInteger rejects NaN immediately. The previous algorithm
+// maps it to zero, which also fails the radix check.
+import self::snap_laws;
+import self::radix_receiver;
+
+namespace Draft {
+    fn view(x: Option<Snap::ResultIn(Some(2), Some(36))>) → Option<JSRadix> {
+        match x {
+            None => None,
+            Some(z) => Some(Snap::as_radix(z)),
+        }
+    }
+
+    theorem radix_bounds(z: ℤ): view(bounds(Some(2), Some(36), z)) = JSRadix::check(Integral(z)) {
+        rw(bounds);
+        if h: Snap::limit(Some(2), z) <= z ∧ z <= Snap::limit(Some(36), z) {
+            let x: Snap::ResultIn(Some(2), Some(36)) := Restricted::mk(z, h);
+            have lo: 2 <= z := h.left;
+            have abs: z.abs() = z := abs_of_nonneg(z, by linarith(lo));
+            have e: z = OfNat(Snap::as_radix(x).value) := abs.symm;
+            JSRadix::selected(Integral(z), Snap::as_radix(x)).mpr(cong_fn(λ a => Integral(a), e)).symm
+        } else {
+            have no: ¬(2 <= z ∧ z < 37) := λ ok => {
+                have right: z <= 36 := by linarith(Int::add_one_le(ok.right));
+                h(⟨ok.left, right⟩)
+            };
+            have impl := JSRadix::limits(z);
+            match JSRadix::check(Integral(z)) {
+                None => Refl(),
+                Some(r) => false_elim(no(impl.mp(⟨r, Refl()⟩))),
+            }
+        }
+    }
+
+    theorem selection(n: JSNumber):
+        view(snap(n, Truncate, Some(2), Some(36))) = JSRadix::check(n.integer_or_infinity())
+    {
+        match n {
+            NaN(_) => Refl(),
+            Inf(_, _) => Refl(),
+            FFin(f) => { rw(JSNumber::finite_index); radix_bounds(JSIndex::truncate(fval(binary64, f))) },
+        }
+    }
+
+    theorem converted<S>(vm: Calls<S>, n: JSNumber, s: S):
+        (match snap(n, Truncate, Some(2), Some(36)) {
+            None => vm.ops.error(RangeError),
+            Some(z) => Eval::pure(z),
+        }).map(Snap::as_radix).run(s) = JSRadix::resolve(vm, n.integer_or_infinity()).run(s)
+    {
+        rw(JSRadix::resolve, -selection(n));
+        match snap(n, Truncate, Some(2), Some(36)) {
+            Some(_) => Refl(),
+            None => {
+                rw(Eval::map, Eval::bind, PropertyOps::error);
+                match vm.ops.allocate(RangeError, s) {
+                    (_, _) => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem supplied<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, arg: Value, s: S):
+        snap_to_integer(vm, symbol, p, arg, Truncate, Some(2), Some(36)).map(Snap::as_radix).run(s) =
+        vm.to_integer_or_infinity(symbol, p, arg).bind(JSRadix::resolve(vm)).run(s)
+    {
+        rw(snap_to_integer, Calls::to_integer_or_infinity, Eval::map, Eval::bind);
+        match vm.to_number(symbol, p, arg).run(s) {
+            (Ok(n), t) => converted(vm, n, t),
+            (Err(_), _) => Refl(),
+        }
+    }
+
+    theorem radix_agrees<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, arg: Value, s: S):
+        radix(vm, symbol, p, arg).run(s) = JSRadix::coerce(vm, symbol, p, arg).run(s)
+    {
+        have eq := supplied(vm, symbol, p, arg, s);
+        match arg {
+            Undefined => Refl(),
+            _ => eq,
+        }
+    }
+
+    theorem bigint_to_string_agrees<S>(
+        vm: Calls<S>, slots: S → ℕ → PrimitiveSlots, symbol: ℕ, p: NumericText::Policy, v, arg: Value, s: S,
+    ): bigint_to_string(vm, slots, symbol, p, v, arg).run(s) = vm.bigint_to_string(slots, symbol, p, v, arg).run(s) {
+        let old := JSRadix::coerce(vm, symbol, p, arg);
+        let new := radix(vm, symbol, p, arg);
+        let read := Receiver::mk(vm.ops, slots).this_bigint_value(v);
+        read.then_eq(λ z => new.map(JSBigInt::to_string(z)), JSRadix::format(vm, symbol, p, arg), s,
+            λ z t => Eval::map_eq(new, old, JSBigInt::to_string(z), t, radix_agrees(vm, symbol, p, arg, t))).trans(
+            JSRadix::method(vm, slots, symbol, p, v, arg, s).symm
+        )
+    }
+}

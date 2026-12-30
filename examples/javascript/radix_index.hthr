@@ -1,0 +1,97 @@
+// A bracket access coerces a BigInt to a String. Array.prototype.at
+// takes the ToNumber route and can therefore reject the same BigInt.
+import self::radix_decimal;
+import self::radix_parser;
+import self::index_format;
+
+namespace DecimalKey {
+    // Preserve the caller's choice only where a required spelling cannot
+    // be represented in a JSString. Such a choice cannot implement the
+    // unconstrained specification (JSRadix::no_total).
+    fn with_bigints(d: DecimalFormat) → DecimalFormat {
+        extend(DecimalFormat::mk(d.number, λ z => match JSBigInt::to_string(z, JSRadix::decimal) {
+            Some(s) => s,
+            None => d.bigint(z),
+        }))
+    }
+
+    theorem writes(
+        d: DecimalFormat, z: ℤ, s: JSString,
+        eq: JSBigInt::to_string(z, JSRadix::decimal) = Some(s),
+    ): (PBigInt(z): Stringable).to_string(with_bigints(d)) = s {
+        rw(Stringable::to_string, with_bigints, extend, eq);
+        Refl()
+    }
+
+    theorem bigint_key<S>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, z: ℤ, s: JSString,
+        text: JSBigInt::to_string(z, JSRadix::decimal) = Some(s),
+    ): vm.to_property_key(symbol, with_bigints(d), BigInt(z)) = Eval::pure(StringKey(s)) {
+        cong_fn(λ x => Eval::pure(StringKey(x)), writes(d, z, s, text))
+    }
+
+    theorem number_key<S>(vm: Calls<S>, symbol: ℕ, d: DecimalFormat, k: JSSize):
+        vm.to_property_key(symbol, with_bigints(d), Number(k.number())) = Eval::pure(StringKey(text(k)))
+    {
+        cong_fn(λ key => Eval::pure(key), key(k, d))
+    }
+
+    theorem alias<S>(vm: Calls<S>, symbol: ℕ, d: DecimalFormat, k: JSSize):
+        vm.to_property_key(symbol, with_bigints(d), BigInt(OfNat(k.value))) =
+        vm.to_property_key(symbol, with_bigints(d), Number(k.number()))
+    {
+        bigint_key(vm, symbol, d, _, _, JSRadix::index(k)).trans(number_key(vm, symbol, d, k).symm)
+    }
+
+    priv theorem same_string(
+        a, b: JSString,
+        eq: (Ok(StringKey(a)): Result<PropertyKey, Value>) = Ok(StringKey(b)),
+    ): a = b {
+        let read := λ (k: Result<PropertyKey, Value>) => match k {
+            Ok(StringKey(s)) => Some(s),
+            _ => None,
+        };
+        Option::some_inj(cong_fn(read, eq))
+    }
+
+    theorem alias_iff<S>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, k: JSSize, z: ℤ, st: S,
+        fits: JSRadix::Fits(JSRadix::decimal, z),
+    ):
+        vm.to_property_key(symbol, with_bigints(d), BigInt(z)).run(st) =
+        vm.to_property_key(symbol, with_bigints(d), Number(k.number())).run(st) ↔ z = OfNat(k.value)
+    {
+        have ⟨s, eq⟩ := JSRadix::domain(JSRadix::decimal, z).mpr(fits);
+        ⟨
+            λ h => {
+                rw(bigint_key(vm, symbol, d, z, s, eq), number_key(vm, symbol, d, k)) in h;
+                have keys: (Ok(StringKey(s)): Result<PropertyKey, Value>) = Ok(StringKey(text(k))) :=
+                    cong_fn(λ pair => pair.fst, h);
+                rw(same_string(s, text(k), keys)) in eq;
+                JSRadix::collision_free(JSRadix::decimal, z, OfNat(k.value), text(k), eq, JSRadix::index(k))
+            },
+            λ e => { rw(e, alias(vm, symbol, d, k)); Refl() },
+        ⟩
+    }
+
+    theorem at_bigint<S>(
+        vm: Calls<S>, symbol: ℕ, d: DecimalFormat, p: NumericText::Policy, obj: ℕ, z: ℤ, st, t: S, len: JSSize,
+        got: vm.length_of_array_like(symbol, p, obj).run(st) = (Ok(len), t),
+    ): vm.array_at(symbol, d, p, Object(obj), BigInt(z)).run(st) = vm.ops.error(TypeError).run(t) {
+        match allocated: vm.ops.allocate(TypeError, t) {
+            (id, last) => {
+                have fail: vm.to_integer_or_infinity(symbol, p, BigInt(z)).run(t) = (Err(Object(id)), last) := {
+                    have number: vm.to_number(symbol, p, BigInt(z)).run(t) = (Err(Object(id)), last) := {
+                        have same: vm.to_number(symbol, p, BigInt(z)) = vm.ops.error(TypeError) := Refl();
+                        rw(same, PropertyOps::error, allocated);
+                        Refl()
+                    };
+                    rw(Calls::to_integer_or_infinity, Eval::map, Eval::bind, number);
+                    Refl()
+                };
+                rw(PropertyOps::error, allocated);
+                ArrayIndex::index_error(vm, symbol, p, d, obj, BigInt(z), Object(id), st, t, last, len, got, fail)
+            },
+        }
+    }
+}

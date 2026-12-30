@@ -1,0 +1,83 @@
+// Factor the effects out of the generated method. In particular, a
+// radix conversion can change any slot, including the receiver's.
+import self::radix_range;
+
+namespace JSRadix {
+    theorem negative(z: ℤ, r: JSRadix, h: z < 0): JSBigInt::render(z, r) = [minus, ..JSBigInt::render(-z, r)] {
+        match z {
+            OfNat(n) => false_elim(Int::not_lt_of_le_raw(_, _, zero_le_of_nat(n), h)),
+            NegSucc(_) => Refl(),
+        }
+    }
+
+    theorem nonnegative(z: ℤ, r: JSRadix, h: 0 <= z): JSBigInt::render(z, r) = unsigned(r, z.nat_abs()) {
+        match z {
+            OfNat(_) => Refl(),
+            NegSucc(n) => false_elim(Int::not_lt_of_le_raw(_, _, h, negsucc_lt_ofnat(n, 0))),
+        }
+    }
+
+    fn resolve<S>(vm: Calls<S>, i: IntegerOrInfinity) → Eval<S, JSRadix> {
+        match check(i) {
+            None => vm.ops.error(RangeError),
+            Some(r) => Eval::pure(r),
+        }
+    }
+
+    fn coerce<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, arg: Value) → Eval<S, JSRadix> {
+        argument(vm, symbol, p, arg).bind(resolve(vm))
+    }
+
+    fn finish<S>(vm: Calls<S>, z: ℤ, i: IntegerOrInfinity) → Eval<S, Option<JSString>> {
+        match check(i) {
+            None => vm.ops.error(RangeError),
+            Some(r) => Eval::pure(JSBigInt::to_string(z, r)),
+        }
+    }
+
+    theorem split<S>(vm: Calls<S>, z: ℤ, i: IntegerOrInfinity, s: S):
+        finish(vm, z, i).run(s) = resolve(vm, i).map(JSBigInt::to_string(z)).run(s)
+    {
+        rw(finish, resolve);
+        match check(i) {
+            Some(_) => Refl(),
+            None => {
+                rw(PropertyOps::error, Eval::map, Eval::bind);
+                match vm.ops.allocate(RangeError, s) {
+                    (_, _) => Refl(),
+                }
+            },
+        }
+    }
+
+    fn format<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, arg: Value, z: ℤ) → Eval<S, Option<JSString>> {
+        coerce(vm, symbol, p, arg).map(JSBigInt::to_string(z))
+    }
+
+    theorem separate<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, arg: Value, z: ℤ, s: S):
+        argument(vm, symbol, p, arg).bind(finish(vm, z)).run(s) = format(vm, symbol, p, arg, z).run(s)
+    {
+        let rad := argument(vm, symbol, p, arg);
+        let done := λ (r: JSRadix) => Eval::pure(JSBigInt::to_string(z, r));
+        rad.then_eq(finish(vm, z), λ i => resolve(vm, i).bind(done), s, split(vm, z)).trans(
+            Eval::sequence(rad, resolve(vm), done, s)
+        )
+    }
+
+    theorem method<S>(
+        vm: Calls<S>, slots: S → ℕ → PrimitiveSlots, symbol: ℕ, p: NumericText::Policy, v, arg: Value, s: S,
+    ):
+        vm.bigint_to_string(slots, symbol, p, v, arg).run(s) =
+        Receiver::mk(vm.ops, slots).this_bigint_value(v).bind(format(vm, symbol, p, arg)).run(s)
+    {
+        let e := Receiver::mk(vm.ops, slots).this_bigint_value(v);
+        e.then_eq(λ z => argument(vm, symbol, p, arg).bind(finish(vm, z)), format(vm, symbol, p, arg), s,
+            separate(vm, symbol, p, arg))
+    }
+
+    theorem default_radix<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, s: S):
+        coerce(vm, symbol, p, Undefined).run(s) = (Ok(decimal), s)
+    {
+        Refl()
+    }
+}

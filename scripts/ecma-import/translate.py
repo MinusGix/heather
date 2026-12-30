@@ -17,6 +17,7 @@ import arithmetic_model
 import partial_arithmetic
 import shift_model
 import number_width
+import radix_model
 import rounding_model
 import width_notes
 import bitwise_model
@@ -46,6 +47,7 @@ from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVER
                     LOOSE, LOOSE_OPERATIONS, LOOSE_UNFOLD, OBJECT_HEADERS, ORDINARY, OUTPUT,
                     INDEX_HEADERS, POSITION, STRING_ACCESS, TO_INTEGER, SIZE_HEADERS, LENGTHS, PREDICATE_HEADERS, PREDICATES,
                     UNBOX_HEADERS, UNBOX,
+                    FORMAT_HEADERS, BIGINT_TEXT,
                     BIGINT_HEADERS, BIGINT_CONVERSIONS, WIDTH_HEADERS, BIGINT_WIDTH, NUMBER_WIDTH_HEADERS, NUMBER_WIDTH, MATH_ROUND, ROUNDING_HEADERS,
                     ARITHMETIC_HEADERS, BIGINT_ARITHMETIC, PARTIAL_HEADERS, BIGINT_PARTIAL, SHIFT_HEADERS, BIGINT_SHIFTS,
                     BITWISE_HEADERS, BIGINT_BITWISE,
@@ -404,6 +406,8 @@ def emit(algorithm):
             return partial_arithmetic.operation(algorithm), None
         if algorithm.clause in ARITHMETIC_HEADERS:
             return arithmetic_model.operation(algorithm), None
+        if algorithm.clause in FORMAT_HEADERS:
+            return radix_model.operation(algorithm), None
         if algorithm.clause in ROUNDING_HEADERS:
             return rounding_model.operation(algorithm), None
         if algorithm.clause in NUMBER_WIDTH_HEADERS:
@@ -477,6 +481,8 @@ def destination(algorithm):
         return BIGINT_PARTIAL
     if algorithm.clause in ARITHMETIC_HEADERS:
         return BIGINT_ARITHMETIC
+    if algorithm.clause in FORMAT_HEADERS:
+        return BIGINT_TEXT
     if algorithm.clause in ROUNDING_HEADERS:
         return MATH_ROUND
     if algorithm.clause in NUMBER_WIDTH_HEADERS:
@@ -550,7 +556,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
               (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),
               (BIGINT_ARITHMETIC, "values"), (BIGINT_PARTIAL, "records"), (BIGINT_SHIFTS, "values"),
-              (BIGINT_BITWISE, "bigint_bits_kernel"),
+              (BIGINT_BITWISE, "bigint_bits_kernel"), (BIGINT_TEXT, "radix_data"),
               (MATH_ROUND, "rounding_data"), (NUMBER_WIDTH, "number_bits"), (BIGINT_WIDTH, "bigint_bits"), (UNBOX, "primitive_slots"), (PREDICATES, "integral_number"),
                (POSITION, "truncation"), (STRING_ACCESS, "string_offsets"), (LENGTHS, "size_data"),
               (ENCODING, "unicode_data"), (CODE_POINTS, "encoding"), (WELL_FORMED, "conversions"),

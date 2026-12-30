@@ -26,6 +26,7 @@
     "sec-numeric-types-bigint-bitwiseAND": 2773,
     "sec-numeric-types-bigint-bitwiseXOR": 2787,
     "sec-numeric-types-bigint-bitwiseOR": 2801,
+    "sec-numeric-types-bigint-tostring": 2815,
     "sec-ispropertyreference": 4391,
     "sec-isunresolvablereference": 4406,
     "sec-issuperreference": 4420,
@@ -152,6 +153,7 @@
     "sec-numbertobigint": 32538,
     "sec-bigint.asintn": 32562,
     "sec-bigint.asuintn": 32574,
+    "sec-bigint.prototype.tostring": 32614,
     "sec-bigint.prototype.valueof": 32630,
     "sec-thisbigintvalue": 32636,
     "sec-math.ceil": 32899,
@@ -196,12 +198,6 @@
       "kind": "numeric",
       "line": 2402,
       "header": "Number::toString ( _x_: a Number, _radix_: an integer in the inclusive interval from 2 to 36, ): a String"
-    },
-    "BigInt::toString": {
-      "clause": "sec-numeric-types-bigint-tostring",
-      "kind": "numeric",
-      "line": 2816,
-      "header": "BigInt::toString ( _x_: a BigInt, _radix_: an integer in the inclusive interval from 2 to 36, ): a String"
     },
     "IsAccessorDescriptor": {
       "clause": "sec-isaccessordescriptor",

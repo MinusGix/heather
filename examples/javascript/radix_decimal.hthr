@@ -1,0 +1,33 @@
+// Independently of the JavaScript scanner, compare to the standard
+// library's decimal conversion. This also connects integer property keys.
+import self::radix_code;
+import self::decimal_keys;
+
+namespace JSRadix {
+    theorem decimal_digit(d: ℕ, ok: d < 10): glyph(d) = DecimalKey::code(digit(d)) {
+        have eq := decimal_code(d, ok).trans(add_comm(48, d)).trans(digit::value(ok).symm);
+        let repr := finite_repr(2 ^ 16);
+        repr.inj(_, _, eq)
+    }
+
+    theorem decimal_digits(n: ℕ): unsigned(decimal, n) = n.decimal().map(DecimalKey::code) decreases n {
+        rw(unsigned);
+        if small: n < 10 {
+            rw(one(decimal, n, small), decimal::one(small));
+            cong_cons(decimal_digit(n, small), Refl())
+        } else {
+            have big: 10 <= n := by omega;
+            have lt: n / 10 < n := shrinks(decimal, n, big);
+            have eq: digits(decimal, n / 10).rev().map(glyph) = (n / 10).decimal().map(DecimalKey::code) :=
+                decimal_digits(n / 10);
+            have rem: n % 10 < 10 := mod_lt(n, 10, by omega);
+            rw(more(decimal, n, big), decimal::more(big), List::rev, map_append, map_append, eq,
+                map_cons, decimal_digit(n % 10, rem));
+            Refl()
+        }
+    }
+
+    theorem index(s: JSSize): JSBigInt::to_string(OfNat(s.value), decimal) = Some(DecimalKey::text(s)) {
+        realizes(decimal, _, _).mpr(decimal_digits(s.value).symm)
+    }
+}

@@ -1,0 +1,84 @@
+// The decoder fixes both the digits and the length of a shortest spelling.
+import self::radix_laws;
+import std::data::list::mem;
+
+namespace JSRadix {
+    fn Spells(r: JSRadix, n: ℕ, ds: List<ℕ>) → Sort {
+        0 < ds.len() ∧ NumericText::digits_in(r.value, ds) = true ∧ NumericText::magnitude(r.value, ds) = n
+    }
+
+    theorem spells(r: JSRadix, n: ℕ): Spells(r, n, digits(r, n)) { ⟨nonempty(r, n), read(r, n)⟩ }
+
+    theorem shortest(r: JSRadix, n: ℕ, ds: List<ℕ>, h: Spells(r, n, ds)): digits(r, n).len() <= ds.len() {
+        have x := NumericText::magnitude_bound(r.value, ds, h.right.left);
+        rw(h.right.right) in x;
+        length_iff(r, n, ds.len(), h.left).mpr(x)
+    }
+
+    priv theorem split(
+        b, d: ℕ, ds: List<ℕ>,
+        ok: NumericText::digits_in(b, [d, ..ds]) = true,
+    ): d < b ∧ NumericText::digits_in(b, ds) = true {
+        have p: Nat::le_bool(Succ(d), b) = true ∧ NumericText::digits_in(b, ds) = true := Bool::and_true_iff.mp(ok);
+        ⟨le_of_leb(p.left), p.right⟩
+    }
+
+    theorem agree(b: ℕ, xs: List<ℕ>): ∀ ys: List<ℕ>,
+        xs.len() = ys.len()
+            → NumericText::digits_in(b, xs) = true
+            → NumericText::digits_in(b, ys) = true
+            → NumericText::magnitude(b, xs) = NumericText::magnitude(b, ys)
+            → xs = ys
+    {
+        match xs {
+            [] => λ ys same _ _ _ => match ys {
+                [] => Refl(),
+                [_, .._] => by ground(same),
+            },
+            [d, ..ds] with (ih) => λ ys same a c value => match ys {
+                [] => by ground(same),
+                [f, ..fs] => {
+                    have p := split(b, d, ds, a);
+                    have q := split(b, f, fs, c);
+                    let x := NumericText::magnitude(b, ds);
+                    let y := NumericText::magnitude(b, fs);
+                    have parts := div_mod_unique(y * b + f, b, x, d, value, p.left);
+                    have other := div_mod_unique(y * b + f, b, y, f, Refl(), q.left);
+                    have first := parts.right.symm.trans(other.right);
+                    have rest: ds.len() = fs.len() := { rw(len_cons) in same; by omega };
+                    have e := ih(fs, rest, p.right, q.right, parts.left.symm.trans(other.left));
+                    rw(first, e);
+                    Refl()
+                },
+            },
+        }
+    }
+
+    theorem unique(
+        r: JSRadix, n: ℕ, ds: List<ℕ>,
+        h: Spells(r, n, ds),
+        short: ds.len() <= digits(r, n).len(),
+    ): ds = digits(r, n) {
+        have min := shortest(r, n, ds, h);
+        have ref := read(r, n);
+        agree(r.value, ds, _, by omega, h.right.left, ref.left, h.right.right.trans(ref.right.symm))
+    }
+
+    theorem leading(r: JSRadix, n: ℕ, pos: 0 < n): ∃ d: ℕ, ∃ ds: List<ℕ>,
+        digits(r, n).rev() = [d, ..ds] ∧ 0 < d ∧ d < r.value decreases n
+    {
+        let b := r.value;
+        if small: n < b {
+            rw(one(r, n, small));
+            ⟨n, [], Refl(), pos, small⟩
+        } else {
+            have h: b <= n := by omega;
+            have lt := shrinks(r, n, h);
+            have next: 0 < n / b := le_div_of_mul_le(n, b, 1, JSRadix::pos(r),
+                { rw(mul_comm, mul_left_one); h });
+            have ⟨d, ds, e, low, high⟩ := leading(r, n / b, next);
+            rw(more(r, n, h), List::rev, e);
+            ⟨d, ds ++ [n % b], Refl(), low, high⟩
+        }
+    }
+}

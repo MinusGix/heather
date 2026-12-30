@@ -1,0 +1,22 @@
+// The first digit is '8' at these powers of two, independent of
+// whether a machine stores the sign and magnitude in the same word.
+import self::radix_probes;
+
+namespace RadixTrial {
+    fn hex → JSRadix { JSRadix::make(16) }
+
+    theorem high_bit(negative: Bool, n: ℕ):
+        observe(hex, negative, 2 ^ (3 + 4 * n)) = sign(negative, [56, ..List::replicate(n, 48)])
+    {
+        rw(pow_add(2, 3, 4 * n), pow_mul(2, 4, n));
+        padded(hex, negative, 8, n, by omega, by decide)
+    }
+
+    theorem word_boundary: observe(hex, false, 2 ^ 63) ≠ [48, 56, ..List::replicate(15, 48)] {
+        have eq: observe(hex, false, 2 ^ 63) = [56, ..List::replicate(15, 48)] := high_bit(false, 15);
+        λ extra => {
+            have bad: 56 = 48 := cons_inj(eq.symm.trans(extra)).fst;
+            by omega
+        }
+    }
+}

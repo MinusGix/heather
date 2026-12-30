@@ -1,0 +1,33 @@
+// Optional integer bounds in the draft's SnapToInteger. Bound the
+// result in its type so a successful caller needs no second range test.
+import self::bigint_text;
+import self::integral_number;
+
+namespace Snap {
+    inductive Mode {
+        Reject,
+        Truncate,
+    }
+
+    fn limit(bound: Option<ℤ>, z: ℤ) → ℤ {
+        match bound {
+            None => z,
+            Some(b) => b,
+        }
+    }
+
+    fn ResultIn(lo, hi: Option<ℤ>) → Sort {
+        Restricted<ℤ>(λ z => limit(lo, z) <= z ∧ z <= limit(hi, z))
+    }
+
+    theorem valid(z: ℤ, h: 2 <= z ∧ z <= 36): 2 <= z.nat_abs() ∧ z.nat_abs() <= 36 {
+        match z {
+            OfNat(_) => h,
+            NegSucc(n) => false_elim(Int::not_lt_of_le_raw(2, NegSucc(n), h.left, negsucc_lt_ofnat(n, 2))),
+        }
+    }
+
+    fn as_radix(r: ResultIn(Some(2), Some(36))) → JSRadix {
+        JSRadix::make(r.value.nat_abs(), valid(r.value, r.valid))
+    }
+}
