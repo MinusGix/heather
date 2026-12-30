@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 import shutil
 import subprocess
+from itertools import product
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -21,6 +22,7 @@ import visit_model
 import unicode_probes
 import access_probes
 import integer_probes
+import width_probes
 import wrapper_probes
 import visit_probes
 import contracts
@@ -2373,6 +2375,55 @@ class SafeNoteTests(unittest.TestCase):
             safe_notes.compare_candidate(SNAPSHOT, full=True)
         with self.assertRaisesRegex(ValueError, "duplicate"):
             safe_notes.read(self.draft + self.draft)
+
+
+class WidthProbeTests(unittest.TestCase):
+    def test_sign_boundaries_and_periods(self):
+        p = width_probes
+        cases = list(p.cases())
+        self.assertEqual(len(cases), 1075)
+        self.assertEqual(len({tuple(c.input()) for c in cases}), len(cases))
+        self.assertEqual(len({c.term() for c in cases}), len(cases))
+        typed = [c for c in cases if c.typed]
+        self.assertEqual(len(typed), 40)
+        self.assertTrue(all(c.width == 64 and replace(c, typed=False) in cases for c in typed))
+        for case in cases:
+            n = case.value()
+            w = case.width
+            u = n & ((1 << w) - 1)
+            s = u - (1 << w) if w and u >> (w - 1) else u
+            row = p.observation(list(map(str, [n, s, u, s, u])))
+            self.assertEqual(p.statement(case, row), p.predict(case))
+            self.assertNotIn("NegSucc(", p.predict(case))
+
+    def test_canonical_input_and_four_independent_reads(self):
+        p = width_probes
+        for bad in (None, [0] * 5, ["1"] * 4, ["1"] * 6,
+                    *([s] + ["0"] * 4 for s in ("-0", "+1", "01", "1n", "1\n", "٠", 1, True))):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                p.observation(bad)
+        case = p.Case(64, False, 0, negative=True)
+        with self.assertRaisesRegex(ValueError, "input literal"):
+            p.statement(case, (1, -1, -1, -1, -1))
+        u = 2**64 - 1
+        results = {p.statement(case, (-1, s, t, a, b))
+                   for s, t, a, b in product((-1, 0), (u, -1), (-1, 0), (u, -1))}
+        self.assertEqual(len(results), 16)
+        self.assertIn(p.predict(case), results)
+
+    def test_inequalities_do_not_require_a_supporting_engine(self):
+        p = width_probes
+        case = p.Case(64, False, 0, negative=True)
+        wrong = [p.statement(case, (-1, -1, u, -1, -1)) for u in (-1, 2**64 - 1)]
+        with TemporaryDirectory() as tmp:
+            file = Path(tmp) / "comparison.hthr"
+            proof = [(case, p.predict(case))]
+            probe_results.equations(p.WIDTH, file, proof, [(case, x) for x in wrong])
+            checked = probe_results.check(file)
+            self.assertEqual(checked.returncode, 0, checked.stdout)
+            # Reusing the same certificate for the bad result must fail.
+            probe_results.equations(p.WIDTH, file, [(case, wrong[0])])
+            self.assertNotEqual(probe_results.check(file).returncode, 0)
 
 
 class WrapperProbeTests(unittest.TestCase):

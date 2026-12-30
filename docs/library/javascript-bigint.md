@@ -104,6 +104,58 @@ checks both 64-bit callers and the helper's handling of infinities.
 modulus can change the mathematical integer and leaves its word
 unchanged. The proof holds for any positive width.
 
+## Can an unsigned result be negative?
+
+`BigN::cast_iff` gives a way to generate tests. At width w, two inputs
+give the same signed result exactly when their difference is a multiple
+of 2ʷ. The same equivalence holds for unsigned results. This includes
+width zero, where any two integers differ by a multiple of one. The
+[proof](../../examples/javascript/bigint_residues.hthr) goes through the
+word, so it works for negative multiples too.
+
+In particular, `-1n` is congruent to 2ʷ − 1. The
+[method laws](../../examples/javascript/bigint_shot_laws.hthr) prove
+that `BigInt.asUintN(w, -1n)` returns 2ʷ − 1 for every valid positive
+width. At width 64 they also equate the two methods to `ToBigInt64`
+and `ToBigUint64` on *any* argument, with the same effects and abrupt
+completions.
+
+```js
+BigInt.asUintN(64, -1n) < 0n       // false
+BigUint64Array.of(-1n)[0] < 0n     // false
+```
+
+On QuickJS 2025-04-26 the first expression was true and the second
+false. The values were −1 and 18,446,744,073,709,551,615. The sign
+test isolates the difference from decimal printing. Both expressions
+gave false on [QuickJS f0fd61a8d](https://github.com/bellard/quickjs/commit/f0fd61a8dcbd85ab6cacd6fb48bef919c0bb6930).
+
+The [fixture](../../scripts/ecma-import/bigwidth-cases.js) reads
+each input signed and unsigned, then rereads each result the other
+way. It crosses sign and wrap boundaries through 4,096 bits. Forty
+cases use one-element typed arrays to observe the fixed conversions.
+The model covers those conversions. The typed array constructors
+and storage operations are outside this proof.
+
+| Engine | All four results agree |
+| --- | ---: |
+| QuickJS 2025-04-26 | 915/1,075 |
+| QuickJS f0fd61a8d, SpiderMonkey 128, Node 24 and 26, Chromium 156 and Firefox 153 | 1,075/1,075 each |
+
+In 128 of the 160 disagreements both unsigned reads were negative.
+In the other 32 only the unsigned read of the signed result was
+negative. All 40 typed array cases agreed on every engine.
+
+The [comparison](../../scripts/ecma-import/width_probes.py) checks
+the echoed input and encodes each decimal result independently by
+its distance from an endpoint. Each prediction needs a
+[proof](../../examples/javascript/bigint_shots.hthr), even if every
+engine returns it. A different observation needs an inequality proof
+too. The sign alone can witness an inequality without evaluating a
+4,096-bit division. The two Rust kernels and Lean replayed all
+1,075 equalities and 160 inequalities. The comparison exits nonzero
+on the old engine so a regression stays visible.
+
 ## Reproduce the checks
 
 ```sh
@@ -112,12 +164,13 @@ scripts/ecma-import/draft.py
 target/release/heather check examples/javascript/bigint_examples.hthr
 target/release/heather wire --only Calls::narrow_twice examples/javascript/bigint_width_laws.hthr -o target/narrow.k1
 target/release/heather replay target/narrow.k1
+scripts/ecma-import/compare-widths.py --engine node --replay
 scripts/ecma-import/shell_tests.py --group bigint-conversions --engine node /path/to/test262
 ```
 
 The [Test262 group](../../scripts/ecma-import/shell_tests.py) pins
 the 22 immediate tests for `BigInt` and 14 for each width method,
-including their harness dependencies. QuickJS, SpiderMonkey 128
-and Node 24 and 26 each passed all 100 runs in strict and non-strict
+including their harness dependencies. Both QuickJS builds,
+SpiderMonkey 128 and Node 24 and 26 each passed all 100 runs in strict and non-strict
 modes. These tests exercise each engine. The arithmetic and effect
 proofs quantify over every input to the model.

@@ -21,6 +21,7 @@ class Probe:
     certificate: Callable | None = None
     counterproposal: Callable | None = None
     prelude: Callable | None = None
+    difference: Callable | None = None
 
 
 def bit(b):
@@ -49,9 +50,10 @@ def equations(probe, path, rows, differences=()):
     for number, (case, actual) in enumerate(differences, 1):
         # The model value already has a proof. Comparing two closed
         # observations avoids evaluating the program once per engine.
+        proof = probe.difference(case, actual) if probe.difference else "by decide"
         lines.extend([f"    // {case}", f"    theorem difference_{number}{probe.parameters}: {case.term()} ≠",
                       f"        {actual}", "    {", f"        rw(observation_{agreed[case]});",
-                      "        by decide", "    }"])
+                      f"        {proof}", "    }"])
     path.write_text("\n".join(lines + ["}", ""]), encoding="utf-8")
     return positions
 

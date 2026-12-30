@@ -1,0 +1,113 @@
+// The VM, realm-independent conversion hooks, and text rounding
+// policy are arbitrary. Each read starts with the same BigInt.
+import self::bigint_edges;
+
+namespace WidthProbe {
+    struct Reads {
+        s: Option<ℤ>,
+        u: Option<ℤ>,
+        su: Option<ℤ>,
+        us: Option<ℤ>,
+    }
+
+    generate decidable_eq(Reads);
+
+    fn result(pair: Result<ℤ, Value> × Unit) → Option<ℤ> {
+        match pair.fst {
+            Ok(z) => Some(z),
+            Err(_) => None,
+        }
+    }
+
+    fn reads(vm: Calls<Unit>, p: NumericText::Policy, w: JSSize, z: ℤ) → Reads {
+        let bits := Number(w.number());
+        let s := vm.narrow(0, p, true, bits, BigInt(z));
+        let u := vm.narrow(0, p, false, bits, BigInt(z));
+        let su := u.bind(λ n => vm.narrow(0, p, true, bits, BigInt(n)));
+        let us := s.bind(λ n => vm.narrow(0, p, false, bits, BigInt(n)));
+        Reads::mk(result(s.run(())), result(u.run(())), result(su.run(())), result(us.run(())))
+    }
+
+    fn answer(s, u: ℤ) → Reads { Reads::mk(Some(s), Some(u), Some(s), Some(u)) }
+
+    theorem both(vm: Calls<Unit>, p: NumericText::Policy, w: JSSize, z: ℤ):
+        reads(vm, p, w, z) = answer(BigN::signed(w.value, z), BigN::unsigned(w.value, z))
+    {
+        have su := vm.narrow_twice(0, p, true, false, w, w, le_refl(_), BigInt(z), ());
+        have us := vm.narrow_twice(0, p, false, true, w, w, le_refl(_), BigInt(z), ());
+        rw(reads, su, us, vm.width_bigint(0, p, true, w, z, ()), vm.width_bigint(0, p, false, w, z, ()));
+        Refl()
+    }
+
+    fn fixed(vm: Calls<Unit>, z: ℤ) → Reads {
+        let s := vm.to_bigint64(0, BigInt(z));
+        let u := vm.to_biguint64(0, BigInt(z));
+        let su := u.bind(λ n => vm.to_bigint64(0, BigInt(n)));
+        let us := s.bind(λ n => vm.to_biguint64(0, BigInt(n)));
+        Reads::mk(result(s.run(())), result(u.run(())), result(su.run(())), result(us.run(())))
+    }
+
+    priv theorem reread(w: ℕ, z: ℤ):
+        Reads::mk(Some(BigN::signed(w, z)), Some(BigN::unsigned(w, z)),
+            Some(BigN::signed(w, BigN::unsigned(w, z))), Some(BigN::unsigned(w, BigN::signed(w, z))))
+        = answer(BigN::signed(w, z), BigN::unsigned(w, z))
+    {
+        have su: BigN::signed(w, BigN::unsigned(w, z)) = BigN::signed(w, z) :=
+            BigN::collapse(true, false, w, w, le_refl(_), z);
+        have us: BigN::unsigned(w, BigN::signed(w, z)) = BigN::unsigned(w, z) :=
+            BigN::collapse(false, true, w, w, le_refl(_), z);
+        rw(su, us);
+        Refl()
+    }
+
+    theorem fixed_both(vm: Calls<Unit>, z: ℤ): fixed(vm, z) = answer(BigN::signed(64, z), BigN::unsigned(64, z)) {
+        reread(64, z)
+    }
+
+    theorem sample(
+        vm: Calls<Unit>, p: NumericText::Policy, k, d: ℕ, high, negative: Bool, q: ℤ, room: Succ(k) < 2 ^ 53,
+        ok: d < 2 ^ k,
+    ):
+        reads(vm, p, Restricted::mk(Succ(k), room), input(k, d, high, negative, q))
+        = answer(as_signed(negative, edge(k, d, high)), as_unsigned(k, negative, edge(k, d, high)))
+    {
+        have ⟨s, u⟩ := values(k, d, high, negative, q, ok);
+        both(vm, p, Restricted::mk(Succ(k), room), _).trans(cong_args(answer, s, u))
+    }
+
+    theorem sample64(vm: Calls<Unit>, d: ℕ, high, negative: Bool, q: ℤ, ok: d < 2 ^ 63):
+        fixed(vm, input(63, d, high, negative, q)) =
+        answer(as_signed(negative, edge(63, d, high)), as_unsigned(63, negative, edge(63, d, high)))
+    {
+        have ⟨s, u⟩ := values(63, d, high, negative, q, ok);
+        fixed_both(vm, _).trans(cong_args(answer, s, u))
+    }
+
+    theorem no_bits(vm: Calls<Unit>, p: NumericText::Policy, z: ℤ): reads(vm, p, JSSize::zero, z) = answer(0, 0) {
+        both(vm, p, JSSize::zero, z).trans(cong_args(answer, BigN::zero_width(true, z), BigN::zero_width(false, z)))
+    }
+
+    theorem room(k: ℕ, bound: k < 4096): Succ(k) < 2 ^ 53 {
+        have lower: 4096 < 2 ^ 53 := Nat::pow_two_lt_mono(12, 53, by omega);
+        by omega
+    }
+
+    theorem one(k: ℕ, h: 1 <= k): 1 < 2 ^ k {
+        Nat::pow_two_lt_mono(0, k, h)
+    }
+
+    // A single sign bit can separate two observations, even if
+    // reducing a decision procedure on all four words is prohibitive.
+    priv fn negative(r: Option<ℤ>) → Bool {
+        match r {
+            Some(NegSucc(_)) => true,
+            _ => false,
+        }
+    }
+
+    fn invalid_sign(r: Reads) → Bool { negative(r.u) || negative(r.us) }
+
+    theorem sign_mismatch(a, b: Reads, pos: invalid_sign(a) = false, neg: invalid_sign(b) = true): a ≠ b {
+        λ h => impossible_ft(pos.symm.trans(cong_fn(invalid_sign, h)).trans(neg))
+    }
+}

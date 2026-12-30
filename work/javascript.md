@@ -124,6 +124,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [Width conversion](../docs/library/javascript-bigint.md) agrees with Heather's bit vectors, including width zero. The proofs characterize the minimum signed width and eliminate an inner cast when its width covers the outer one. The draft helper preserves every bit of the residue. All four shells passed 100 Test262 runs each.
 
+[Width probes](../docs/library/javascript-bigint.md#can-an-unsigned-result-be-negative) compare 1,075 inputs across seven builds. QuickJS 2025-04-26 returned a negative unsigned result in 160 cases. Upstream f0fd61a8d passed every case. All three kernels checked the equalities and differences.
+
 [Constructor tests](../docs/library/javascript-design.md#can-reporting-a-typeerror-run-a-method) compare 470 inputs on six engines and eight extra browser cases. Both Rust kernels verify the six extra SpiderMonkey 128 diagnostic traces as differences. The other five engines match the model on all shared inputs. All four shells pass 290 Test262 runs each.
 
 ## Remaining

@@ -1,0 +1,59 @@
+// Windows on both sides of zero and the sign threshold. Each sample
+// can be shifted by any integer number of whole periods.
+import self::bigint_residues;
+import self::bigint_examples;
+
+namespace WidthProbe {
+    fn edge(k, d: ℕ, high: Bool) → ℕ { if high { 2 ^ k - Succ(d) } else { d } }
+
+    fn as_signed(negative: Bool, n: ℕ) → ℤ { if negative { NegSucc(n) } else { OfNat(n) } }
+
+    fn as_unsigned(k: ℕ, negative: Bool, n: ℕ) → ℤ {
+        if negative { OfNat(2 ^ Succ(k) - Succ(n)) } else { OfNat(n) }
+    }
+
+    fn input(k, d: ℕ, high, negative: Bool, q: ℤ) → ℤ {
+        as_signed(negative, edge(k, d, high)) + q * OfNat(2 ^ Succ(k))
+    }
+
+    priv theorem below(k, d: ℕ, high: Bool, ok: d < 2 ^ k): edge(k, d, high) < 2 ^ k {
+        match high {
+            false => ok,
+            true => {
+                have eq: edge(k, d, true) = 2 ^ k - Succ(d) := Refl();
+                rw(eq);
+                by omega
+            },
+        }
+    }
+
+    priv theorem unsigned(k, n: ℕ, negative: Bool, ok: n < 2 ^ k):
+        BigN::unsigned(Succ(k), as_signed(negative, n)) = as_unsigned(k, negative, n)
+    {
+        match negative {
+            false => BigN::natural_fixed(Succ(k), n).mpr(Nat::width_le.mpr(
+                lt_trans(ok, Nat::pow_two_lt_mono(k, Succ(k), by omega))
+            )),
+            true => BigN::negative_pair(k, n, ok).left,
+        }
+    }
+
+    priv theorem signed(k, n: ℕ, negative: Bool, ok: n < 2 ^ k):
+        BigN::signed(Succ(k), as_signed(negative, n)) = as_signed(negative, n)
+    {
+        match negative {
+            false => BigN::positive_fixed(k, n).mpr(Nat::width_le.mpr(ok)),
+            true => BigN::negative_fixed(k, n).mpr(Nat::width_le.mpr(ok)),
+        }
+    }
+
+    theorem values(k, d: ℕ, high, negative: Bool, q: ℤ, ok: d < 2 ^ k):
+        BigN::signed(Succ(k), input(k, d, high, negative, q)) = as_signed(negative, edge(k, d, high))
+            ∧ BigN::unsigned(Succ(k), input(k, d, high, negative, q)) = as_unsigned(k, negative, edge(k, d, high))
+    {
+        let x := as_signed(negative, edge(k, d, high));
+        have h := below(k, d, high, ok);
+        ⟨BigN::cast_period(true, Succ(k), x, q).trans(signed(k, _, negative, h)),
+            BigN::cast_period(false, Succ(k), x, q).trans(unsigned(k, _, negative, h))⟩
+    }
+}

@@ -88,6 +88,27 @@ def run(description, probe, inputs, decode, group, *, predict=None, fixture=None
         sys.exit(str(error))
 
 
+def run_common(description, probe, cases, decode, group, *, predict=None, statement=None):
+    parser = platform_parser(description)
+    parser.add_argument("--test262", type=Path, help="also run the pinned Test262 scripts in the selected shells")
+    parser.add_argument("--replay", action="store_true", help="also replay the observations in both Rust kernels")
+    args = parser.parse_args()
+    engines = args.engine or ([] if args.chromium or args.firefox else ["node"])
+    if args.test262 and not engines:
+        parser.error("--test262 needs a script shell via --engine")
+    inputs = list(cases)
+    results = collect(args, probe.prefix, inputs, decode)
+    if statement:
+        results = {engine: [statement(c, r) for c, r in zip(inputs, rows, strict=True)]
+                   for engine, rows in results.items()}
+    failures = compare(probe, inputs, results, args.replay, predict=predict)
+    if args.test262:
+        for engine in dict.fromkeys(engines):
+            failures += run_tests(engine, args.test262, GROUPS[group])
+    if failures:
+        sys.exit("Engine disagreements or Test262 failures above.")
+
+
 def run_platform(description, probe, web, cases, browser_cases, observation, group, prediction=None, fixture=None):
     """Compare common inputs together, then check the extra browser cases separately."""
     parser = platform_parser(description)

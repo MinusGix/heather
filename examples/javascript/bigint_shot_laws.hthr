@@ -1,0 +1,49 @@
+// Relate the variable-width and fixed-width algorithms, including
+// the effects and abrupt completions of the BigInt conversion itself.
+import self::bigint_shots;
+
+namespace BigN {
+    theorem unsigned_nonnegative(w: ℕ, z: ℤ): 0 <= unsigned(w, z) { rw(unsigned_word); zero_le_of_nat(_) }
+
+    theorem minus_one(k: ℕ): unsigned(Succ(k), -1) = OfNat(2 ^ Succ(k) - 1) {
+        negative_pair(k, 0, pow_two_pos(k)).left
+    }
+}
+
+namespace Calls {
+    fn width64 → JSSize { Restricted::mk(64, Nat::pow_two_lt_mono(6, 53, by omega)) }
+
+    theorem fixed_signed<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, v: Value, s: S):
+        vm.as_int_n(symbol, p, Number(width64.number()), v).run(s) = vm.to_bigint64(symbol, v).run(s)
+    {
+        vm.width_number(symbol, p, true, width64, v, s)
+    }
+
+    theorem fixed_unsigned<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, v: Value, s: S):
+        vm.as_uint_n(symbol, p, Number(width64.number()), v).run(s) = vm.to_biguint64(symbol, v).run(s)
+    {
+        vm.width_number(symbol, p, false, width64, v, s)
+    }
+
+    theorem all_ones<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, k: ℕ, bound: Succ(k) < 2 ^ 53, s: S):
+        vm.as_uint_n(symbol, p, Number(JSSize::number(Restricted::mk(Succ(k), bound))), BigInt(-1)).run(s)
+        = (Ok(OfNat(2 ^ Succ(k) - 1)), s)
+    {
+        vm.width_bigint(symbol, p, false, Restricted::mk(Succ(k), bound), -1, s).trans(
+            cong_fn(λ z => (Ok(z), s), BigN::minus_one(k))
+        )
+    }
+}
+
+namespace WidthProbe {
+    theorem agrees_at_64(vm: Calls<Unit>, p: NumericText::Policy, z: ℤ):
+        reads(vm, p, Calls::width64, z) = fixed(vm, z)
+    {
+        both(vm, p, Calls::width64, z).trans(fixed_both(vm, z).symm)
+    }
+
+    theorem valid(vm: Calls<Unit>, p: NumericText::Policy, w: JSSize, z: ℤ): invalid_sign(reads(vm, p, w, z)) = false {
+        rw(both, BigN::unsigned_word);
+        Refl()
+    }
+}

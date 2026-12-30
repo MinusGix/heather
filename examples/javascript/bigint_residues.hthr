@@ -1,0 +1,66 @@
+// Two BigInts have the same low w bits exactly when their difference
+// is an integer multiple of 2^w. Either signedness detects this.
+import self::bigint_cast;
+import std::data::bitvec::ring;
+
+namespace BigN {
+    priv theorem zero_word(w: ℕ): word(w, OfNat(2 ^ w)) = BitVec::of_nat(0, n := w) {
+        BitVec::of_nat_pow_two(w).trans(BitVec::of_nat_zero(w).symm)
+    }
+
+    theorem multiple(w: ℕ, q: ℤ): word(w, q * OfNat(2 ^ w)) = BitVec::of_nat(0, n := w) {
+        have eq: word(w, q * OfNat(2 ^ w)) = word(w, q).mul(word(w, OfNat(2 ^ w))) :=
+            BitVec::of_int_mul(w, q, OfNat(2 ^ w));
+        rw(eq, zero_word);
+        word(w, q).mul_zero
+    }
+
+    theorem period(w: ℕ, a, q: ℤ): word(w, a + q * OfNat(2 ^ w)) = word(w, a) {
+        have eq: word(w, a + q * OfNat(2 ^ w)) = word(w, a).add(word(w, q * OfNat(2 ^ w))) :=
+            BitVec::of_int_add(w, a, q * OfNat(2 ^ w));
+        rw(eq, multiple);
+        word(w, a).add_zero
+    }
+
+    priv theorem parts(a: ℤ, m: ℕ, d: Int::DivMod, h: DivModEquation(a, OfNat(m), d)): Int::ModEq(m, a, d.remainder) {
+        match d {
+            Int::DivMod::mk(q, r) => {
+                have eq: q * OfNat(m) + r = a := h;
+                Congruent::mk(q, by ring(eq))
+            },
+        }
+    }
+
+    theorem reduced(w: ℕ, z: ℤ): Int::ModEq(2 ^ w, z, unsigned(w, z)) {
+        parts(z, 2 ^ w, _, divmod_reconstruct(z, OfNat(2 ^ w)))
+    }
+
+    theorem word_iff(w: ℕ, a, b: ℤ): word(w, a) = word(w, b) ↔ Int::ModEq(2 ^ w, a, b) {
+        ⟨
+            λ same => {
+                have eq := unsigned_word(w, a).trans(cong_fn(λ (x: BitVec(w)) => OfNat(x.to_nat()), same))
+                    .trans(unsigned_word(w, b).symm);
+                have left := reduced(w, a);
+                rw(eq) in left;
+                Int::modeq_trans(2 ^ w, a, unsigned(w, b), b, left, Int::modeq_symm(_, _, _, reduced(w, b)))
+            },
+            λ h => {
+                have eq := h.equation;
+                rw(eq);
+                period(w, b, h.factor)
+            },
+        ⟩
+    }
+
+    theorem cast_iff(sign: Bool, w: ℕ, a, b: ℤ): cast(sign, w, a) = cast(sign, w, b) ↔ Int::ModEq(2 ^ w, a, b) {
+        ⟨λ same => word_iff(w, a, b).mp(preserves(sign, w, a).symm
+            .trans(cong_fn(word(w), same)).trans(preserves(sign, w, b))), λ h => {
+            have eq := word_iff(w, a, b).mpr(h);
+            rw(view, view(sign, w, b), eq)
+        }⟩
+    }
+
+    theorem cast_period(sign: Bool, w: ℕ, a, q: ℤ): cast(sign, w, a + q * OfNat(2 ^ w)) = cast(sign, w, a) {
+        rw(view, view(sign, w, a), period)
+    }
+}
