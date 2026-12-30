@@ -22,6 +22,7 @@ pub struct Found {
 pub struct Cost { pub times: u64, pub steps: u64, pub time: u64 }
 pub fn start() { FOUND.set(Some(Found::default())) }
 pub fn stop() { FOUND.set(None) }
+pub(crate) fn active() -> bool { FOUND.with_borrow(Option::is_some) }
 /// What was found since [start] or the last call. None if not started.
 pub fn take() -> Option<Found> { FOUND.with_borrow_mut(|found| found.as_mut().map(std::mem::take)) }
 

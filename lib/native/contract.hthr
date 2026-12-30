@@ -1,0 +1,1337 @@
+// Verified System Contract generator and canonical ELF note builder (`--contract` and `--note`).
+//
+// Inspects Heather's compiled IR (`Native::Standalone` executables and relocatable `.o`
+// `Native::Contents` / `Native::Header::ExportEntry`) and produces:
+//   1. A structured, human-readable System Contract (`Contract`, `render_contract`) classifying
+//      every guarantee and assumption under `[checked]`, `[standard]`, or `[presumed]` bases
+//      (`docs/native/system-contract-design.md`, `docs/native/elf-design.md`).
+//   2. Compact, machine- and human-readable `Elf::Note` payloads (`standalone_note_payload`,
+//      `object_note_payload`) sized to fit comfortably inside page 0 (`PT_NOTE`) with zero extra
+//      pages or disk bytes, paired with canonical `HEATHER\0` `Elf::Note` constructors
+//      (`NT_HEATHER_CONTRACT = 1`, `NT_HEATHER_PROOF = 2`), proved wire-length bounds, and
+//      round-trip theorems.
+import std::core;
+import std::core::bool;
+import std::core::logic;
+import std::core::option;
+import std::num::nat;
+import std::num::nat::{ same_self };
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::flatten;
+import std::data::list::list;
+import std::data::list::mem;
+import std::text::decimal;
+import std::tactic::ground;
+import native::answer;
+import native::table;
+import native::value;
+import native::outside;
+import native::code;
+import native::program;
+import native::whole;
+import native::elf::note;
+import native::executable::format;
+import native::machine::target;
+import native::machine::room;
+import native::machine::program;
+import native::machine::compiled;
+import native::machine::main;
+import native::machine::arrives;
+import native::object::format;
+import native::object::placed;
+import native::object::guarded;
+import native::object::header;
+
+namespace Native::Contract {
+    // ## Epistemic basis taxonomy and contract representation
+
+    // How a contract clause is established:
+    // - `checked`: proved by Heather's compilation, ELF layout, or runtime startup/guard code
+    // - `standard`: backed by an external written specification (ELF64 gABI, SysV AMD64 psABI, Linux)
+    // - `presumed`: an irreducible host assumption neither standardized away nor testable at runtime
+    inductive Basis {
+        checked,
+        standard,
+        presumed,
+    }
+
+    namespace Basis {
+        fn tag(b: Basis) → List<u8> {
+            match b {
+                checked => b"[checked] ",
+                standard => b"[standard] ",
+                presumed => b"[presumed] ",
+            }
+        }
+    }
+
+    // One classified guarantee or host assumption in a System Contract.
+    struct Clause {
+        basis: Basis,
+        topic: List<u8>,
+        statement: List<u8>,
+    }
+
+    // Complete System Contract for one compiled artifact (`Standalone` executable or `.o` object).
+    struct Contract {
+        target: List<u8>,
+        clauses: List<Clause>,
+    }
+
+    // ## Deterministic text and hex formatting helpers
+
+    fn hex_digit(d: ℕ) → u8 {
+        match d {
+            0 => b'0',
+            1 => b'1',
+            2 => b'2',
+            3 => b'3',
+            4 => b'4',
+            5 => b'5',
+            6 => b'6',
+            7 => b'7',
+            8 => b'8',
+            9 => b'9',
+            10 => b'a',
+            11 => b'b',
+            12 => b'c',
+            13 => b'd',
+            14 => b'e',
+            _ => b'f',
+        }
+    }
+
+    fn hex_digits(n: ℕ) → List<u8> { if n < 16 { [hex_digit(n)] } else { hex_digits(n / 16) ++ [hex_digit(n % 16)] } }
+
+    fn hex(n: ℕ) → List<u8> { b"0x" ++ hex_digits(n) }
+
+    fn opt_item(cond: Bool, item: List<u8>) → List<List<u8>> { if cond { [item] } else { [] } }
+
+    fn join_nonempty(xs: List<List<u8>>, sep, empty: List<u8>) → List<u8> {
+        match xs {
+            [] => empty,
+            [_, .._] => Header::join_bytes(xs, sep),
+        }
+    }
+
+    fn bool_word(b: Bool) → List<u8> { if b { b"true" } else { b"false" } }
+
+    // Render one contract clause on its own line.
+    fn render_clause(c: Clause) → List<u8> {
+        b"  " ++ c.basis.tag() ++ c.topic ++ b": " ++ c.statement ++ b"\n"
+    }
+
+    // Deterministic plain-ASCII/UTF-8 human-readable renderer for `heather build --contract`.
+    fn render_contract(c: Contract) → List<u8> {
+        b"Heather System Contract (" ++ c.target ++ b"):\n" ++ c.clauses.flat_map(render_clause)
+    }
+
+    // ## Target CPU, lent capabilities, and exact Linux x86-64 syscall allowlist
+
+    fn target_arch_name(t: Target) → List<u8> {
+        match t {
+            x86_64 => b"x86-64-v1",
+        }
+    }
+
+    fn target_features(t: Target, with_syscall: Bool) → List<List<u8>> {
+        match t {
+            x86_64 => if with_syscall { [b"cmov", b"sse2", b"syscall"] } else { [b"cmov", b"sse2"] },
+        }
+    }
+
+    // True iff `k` is among the world capabilities lent to `main`.
+    // For `Lent::disk`, this is definitionally equal to `reserves_fds(ks)`.
+    fn has_lent(ks: List<Lent>, k: Lent) → Bool { is_lent(ks)(k.about()) }
+
+    // Human- and machine-readable names of the capabilities lent to `main`, in canonical order.
+    fn lent_capabilities(ks: List<Lent>) → List<List<u8>> {
+        opt_item(has_lent(ks, Lent::input), b"stdin")
+            ++ opt_item(has_lent(ks, Lent::output), b"stdout")
+            ++ opt_item(has_lent(ks, Lent::errors), b"stderr")
+            ++ opt_item(has_lent(ks, Lent::disk), b"disk")
+            ++ opt_item(has_lent(ks, Lent::clock), b"clock")
+            ++ opt_item(has_lent(ks, Lent::memory), b"memory")
+    }
+
+    // Exact Linux x86-64 syscall names permitted for a `Standalone` program with capabilities `ks`.
+    // `keeps_rest` in `Standalone::ok` proves no unlent world capability can be invoked.
+    fn lent_syscalls(ks: List<Lent>) → List<List<u8>> {
+        let uses_disk := has_lent(ks, Lent::disk);
+        let uses_read := has_lent(ks, Lent::input) || uses_disk;
+        let uses_write := has_lent(ks, Lent::output) || has_lent(ks, Lent::errors);
+        [b"exit_group"]
+            ++ opt_item(uses_read, b"read")
+            ++ opt_item(uses_write, b"write")
+            ++ opt_item(uses_disk, b"openat")
+            ++ opt_item(uses_disk, b"close")
+            ++ opt_item(reserves_fds(ks), b"fcntl")
+            ++ opt_item(has_lent(ks, Lent::memory), b"mmap")
+            ++ opt_item(has_lent(ks, Lent::clock), b"clock_gettime")
+    }
+
+    // Same exact syscall allowlist with Linux x86-64 syscall numbers for human-readable contracts.
+    fn lent_syscalls_numbered(ks: List<Lent>) → List<List<u8>> {
+        let uses_disk := has_lent(ks, Lent::disk);
+        let uses_read := has_lent(ks, Lent::input) || uses_disk;
+        let uses_write := has_lent(ks, Lent::output) || has_lent(ks, Lent::errors);
+        [b"exit_group(231)"]
+            ++ opt_item(uses_read, b"read(0)")
+            ++ opt_item(uses_write, b"write(1)")
+            ++ opt_item(uses_disk, b"openat(257)")
+            ++ opt_item(uses_disk, b"close(3)")
+            ++ opt_item(reserves_fds(ks), b"fcntl(72)")
+            ++ opt_item(has_lent(ks, Lent::memory), b"mmap(9)")
+            ++ opt_item(has_lent(ks, Lent::clock), b"clock_gettime(228)")
+    }
+
+    fn standalone_syscalls(s: Standalone) → List<List<u8>> { lent_syscalls(s.lent) }
+
+    fn standalone_syscalls_numbered(s: Standalone) → List<List<u8>> { lent_syscalls_numbered(s.lent) }
+
+    // ## Standalone executable metrics, full contract, and compact `PT_NOTE` payload
+
+    // Proved stack-word bound for `main` plus its return address and deepest call chain.
+    fn standalone_stack_words(s: Standalone) → ℕ { main_words(s.code, s.below(), s.routine()) }
+
+    // Exact proved stack byte bound (`Executable.room` in `StackMode::system`).
+    fn standalone_stack_bytes(s: Standalone) → ℕ { 8 * standalone_stack_words(s) }
+
+    // Page-aligned virtual size of the dedicated BSS stack segment in `StackMode::segment`.
+    fn standalone_segment_stack_bytes(s: Standalone) → ℕ { stack_bytes(s.code, s.below(), s.routine()) }
+
+    // True iff the executable emits a dedicated `PF_R` `.rodata` `PT_LOAD` segment.
+    fn standalone_has_rodata(s: Standalone) → Bool { ! s.code.layout.constants.is_nil() }
+
+    // Number of zero-disk-byte `PF_R|PF_W` BSS `PT_LOAD` segments (`room`, `second`, and optional stack).
+    fn standalone_bss_segments(s: Standalone, stack: StackMode) → ℕ {
+        room_stored(s.room).len() + match stack {
+            system => 0,
+            segment => 1,
+        }
+    }
+
+    // Total zero-filled BSS virtual bytes (0 file bytes) across static room and optional segment stack.
+    fn standalone_bss_bytes(s: Standalone, stack: StackMode) → ℕ {
+        s.room.bytes() + s.room.second() + match stack {
+            system => 0,
+            segment => standalone_segment_stack_bytes(s),
+        }
+    }
+
+    // Total `PT_LOAD` segments: `PF_R` headers + `PF_R|PF_X` `.text` + optional `PF_R` `.rodata` + BSS.
+    fn standalone_load_segments(s: Standalone, stack: StackMode) → ℕ {
+        2 + (if standalone_has_rodata(s) { 1 } else { 0 }) + standalone_bss_segments(s, stack)
+    }
+
+    fn standalone_rodata_clause(s: Standalone, pie: Bool, stack: StackMode) → List<u8> {
+        let ro_len := s.code.layout.constants.len();
+        if standalone_has_rodata(s) {
+            let ro_addr := rodata_at(pie, s.code, s.below(), s.room, s.reserves(), s.routine(), s.status, stack);
+            let bias_note := if pie { b"+bias" } else { b"" };
+            b"PF_R .rodata @ "
+                ++ hex(ro_addr)
+                ++ bias_note
+                ++ b" ("
+                ++ ro_len.decimal()
+                ++ b" bytes, "
+                ++ s.code.relas.len().decimal()
+                ++ b" PC32 reloc(s) statically patched)"
+        } else {
+            b"no .rodata segment (0 constant bytes)"
+        }
+    }
+
+    fn standalone_bss_clause(s: Standalone, pie: Bool, stack: StackMode) → List<u8> {
+        let count := standalone_bss_segments(s, stack);
+        let total := standalone_bss_bytes(s, stack);
+        if Nat::eq_bool(count, 0) {
+            b"0 PF_R|PF_W BSS segments"
+        } else {
+            let bias_note := if pie { b"+bias" } else { b"" };
+            let second_part := opt_item(
+                0 < s.room.second(),
+                b"second @ " ++ hex(second_at) ++ bias_note ++ b" (" ++ s.room.second().decimal() ++ b" bytes)",
+            );
+            let room_part := opt_item(
+                0 < s.room.count,
+                b"room @ " ++ hex(room_at) ++ bias_note ++ b" (" ++ s.room.bytes().decimal() ++ b" bytes)",
+            );
+            let stack_part := match stack {
+                system => [],
+                segment => [
+                    b"stack @ "
+                        ++ hex(stack_base(pie, s.room))
+                        ++ bias_note
+                        ++ b" ("
+                        ++ standalone_segment_stack_bytes(s).decimal()
+                        ++ b" bytes)",
+                ],
+            };
+            count.decimal()
+                ++ b" PF_R|PF_W BSS segment(s) ("
+                ++ total.decimal()
+                ++ b" zero bytes, 0 disk bytes: "
+                ++ Header::join_bytes(second_part ++ room_part ++ stack_part, b", ")
+                ++ b")"
+        }
+    }
+
+    fn standalone_load_addr_clause(s: Standalone, stack: StackMode) → Clause {
+        let ro_item := opt_item(
+            standalone_has_rodata(s),
+            b".rodata @ "
+                ++ hex(rodata_at(false, s.code, s.below(), s.room, s.reserves(), s.routine(), s.status, stack)),
+        );
+        let second_item := opt_item(0 < s.room.second(), b"second @ " ++ hex(second_at));
+        let room_item := opt_item(0 < s.room.count, b"room @ " ++ hex(room_at));
+        let stack_item := match stack {
+            system => [],
+            segment => [b"stack @ " ++ hex(stack_base(false, s.room))],
+        };
+        let ranges :=
+            Header::join_bytes(
+                [b"headers @ " ++ hex(Elf::header_at), b".text @ " ++ hex(main_start)]
+                    ++ ro_item
+                    ++ second_item
+                    ++ room_item
+                    ++ stack_item,
+                b", ",
+            );
+        Clause::mk(
+            Basis::presumed,
+            b"load-addresses",
+            b"fixed ET_EXEC virtual ranges ("
+                ++ ranges
+                ++ b") are available to execve (eliminated by --pie).",
+        )
+    }
+
+    // Complete human-readable System Contract for a `Standalone` executable.
+    fn standalone_contract(s: Standalone, pie: Bool, stack: StackMode) → Contract {
+        let target_label := if pie {
+            b"ELF64 x86-64 static PIE executable (ET_DYN, DF_1_PIE)"
+        } else {
+            b"ELF64 x86-64 static executable (ET_EXEC)"
+        };
+        let format_stmt := if pie {
+            b"ELF64 little-endian x86-64 ET_DYN static PIE (PT_DYNAMIC with DF_1_PIE); no PT_INTERP; zero dynamic relocations (R_X86_64_PC32 bias-invariant); PT_GNU_STACK NX (PF_R|PF_W)."
+        } else {
+            b"ELF64 little-endian x86-64 ET_EXEC; no PT_INTERP (static); zero dynamic relocations (R_X86_64_PC32 statically patched); PT_GNU_STACK NX (PF_R|PF_W)."
+        };
+        let hdr_addr := if pie { b"0x0+bias" } else { hex(Elf::header_at) };
+        let text_addr := if pie { hex(pie_start) ++ b"+bias" } else { hex(main_start) };
+        let segments_stmt :=
+            b"W^X page-separated PT_LOAD ("
+            ++ standalone_load_segments(s, stack).decimal()
+            ++ b" segments, p_align=4096): PF_R headers @ "
+            ++ hdr_addr
+            ++ b", PF_R|PF_X .text @ "
+            ++ text_addr
+            ++ b", "
+            ++ standalone_rodata_clause(s, pie, stack)
+            ++ b", "
+            ++ standalone_bss_clause(s, pie, stack)
+            ++ b".";
+        let words := standalone_stack_words(s);
+        let need_bytes := standalone_stack_bytes(s);
+        let seg_bytes := standalone_segment_stack_bytes(s);
+        let stack_mode_stmt := match stack {
+            system =>
+                b"StackMode::system (OS stack; Executable.room = "
+                ++ need_bytes.decimal()
+                ++ b" bytes)",
+            segment => {
+                let guard_desc := if pie { b">= 1 MiB" } else { b"> 23 GiB" };
+                let bias_note := if pie { b"+bias" } else { b"" };
+                b"StackMode::segment (self-allocated PF_R|PF_W BSS stack "
+                    ++ seg_bytes.decimal()
+                    ++ b" bytes @ "
+                    ++ hex(stack_base(pie, s.room))
+                    ++ bias_note
+                    ++ b" with "
+                    ++ guard_desc
+                    ++ b" unmapped guard gap; Executable.room = 0, independent of RLIMIT_STACK)"
+            },
+        };
+        let stack_stmt :=
+            stack_mode_stmt
+            ++ b"; proved call-depth bound "
+            ++ need_bytes.decimal()
+            ++ b" bytes ("
+            ++ words.decimal()
+            ++ b" words); routine frames > 4096 bytes emit page-by-page `or byte ptr [rsp], 0` stack probes.";
+        let argv_note := if s.room.args { b"argv read from initial stack" } else { b"argv unused" };
+        let fd_note := if s.reserves() {
+            b"90-byte _start prologue reserves closed fds 0/1/2 via fcntl(F_GETFD) + openat(\"/\", O_PATH|O_CLOEXEC) (exit 126 on failure)"
+        } else {
+            b"no fd-reservation prologue needed (disk unlent; safe with any closed fds 0/1/2)"
+        };
+        let status_note := if s.status { b"dynamic u8 exit status" } else { b"fixed exit status 0" };
+        let heap_note := if has_lent(s.lent, Lent::memory) {
+            b"; dynamic heap uses mmap(MAP_FIXED_NOREPLACE) with proved OOM handling"
+        } else {
+            b""
+        };
+        let startup_stmt :=
+            b"argc == 0-safe _start ("
+            ++ argv_note
+            ++ b"); "
+            ++ fd_note
+            ++ b"; "
+            ++ status_note
+            ++ heap_note
+            ++ b".";
+        let caps_text := join_nonempty(lent_capabilities(s.lent), b", ", b"none");
+        let syscalls_text := Header::join_bytes(standalone_syscalls_numbered(s), b", ");
+        let syscalls_stmt :=
+            b"capabilities (" ++ caps_text ++ b"); allowlist: " ++ syscalls_text ++ b".";
+        let cpu_stmt :=
+            target_arch_name(s.code.target)
+            ++ b" instruction semantics (64-bit baseline + "
+            ++ Header::join_bytes(target_features(s.code.target, true), b", ")
+            ++ b") per AMD/Intel manuals.";
+        let base_clauses := [
+            Clause::mk(Basis::checked, b"format", format_stmt),
+            Clause::mk(Basis::checked, b"segments", segments_stmt),
+            Clause::mk(Basis::checked, b"stack", stack_stmt),
+            Clause::mk(Basis::checked, b"startup", startup_stmt),
+            Clause::mk(Basis::checked, b"syscalls", syscalls_stmt),
+            Clause::mk(
+                Basis::standard,
+                b"abi",
+                b"ELF64 gABI, System V AMD64 psABI (execve initial stack layout, W^X PT_LOAD permissions), and Linux x86-64 syscall ABI.",
+            ),
+            Clause::mk(
+                Basis::standard,
+                b"signals",
+                b"SIGPIPE uses kernel SIG_DFL; when ignored, write(2) EPIPE (32) returns Error::broken_pipe.",
+            ),
+            Clause::mk(Basis::presumed, b"cpu", cpu_stmt),
+            Clause::mk(
+                Basis::presumed,
+                b"kernel",
+                b"Linux execve ELF loader, page-table/W^X enforcement, syscall fidelity, and undisturbed execution (no external memory tampering, ptrace, async signal handler, or OOM kill).",
+            ),
+        ];
+        let pie_presumed := if pie { [] } else { [standalone_load_addr_clause(s, stack)] };
+        let stack_presumed := match stack {
+            system => [
+                Clause::mk(
+                    Basis::presumed,
+                    b"system-stack",
+                    b"OS provides at least "
+                        ++ need_bytes.decimal()
+                        ++ b" bytes of usable stack below initial RSP within RLIMIT_STACK (eliminated by --stack segment).",
+                ),
+            ],
+            segment => [],
+        };
+        Contract::mk(target_label, base_clauses ++ pie_presumed ++ stack_presumed)
+    }
+
+    // Render the full human-readable contract for `heather build --contract`.
+    fn render_standalone_contract(s: Standalone, pie: Bool, stack: StackMode) → List<u8> {
+        render_contract(standalone_contract(s, pie, stack))
+    }
+
+    // Compact, machine- and human-readable key-value contract payload for page-0 `PT_NOTE`
+    // (`NT_HEATHER_CONTRACT = 1`). Typically ~350–470 bytes, leaving > 3 KiB free in page 0.
+    fn standalone_note_payload(s: Standalone, pie: Bool, stack: StackMode) → List<u8> {
+        let fmt := if pie { b"elf64-x86-64-pie" } else { b"elf64-x86-64-exec" };
+        let need_bytes := standalone_stack_bytes(s);
+        let stack_val := match stack {
+            system => b"system(" ++ need_bytes.decimal() ++ b")",
+            segment =>
+                b"segment("
+                ++ standalone_segment_stack_bytes(s).decimal()
+                ++ b",need="
+                ++ need_bytes.decimal()
+                ++ b",room=0)",
+        };
+        let status_val := if s.status { b"dynamic" } else { b"fixed0" };
+        let lines := [
+            b"heather-contract-v1",
+            b"claim=unverified-without-certificate",
+            b"kind=executable",
+            b"format=" ++ fmt,
+            b"arch=" ++ target_arch_name(s.code.target),
+            b"features=" ++ Header::join_bytes(target_features(s.code.target, true), b","),
+            b"wx=page-separated",
+            b"pt_load=" ++ standalone_load_segments(s, stack).decimal(),
+            b"entry=" ++ hex(entry_at(pie)),
+            b"rodata=" ++ s.code.layout.constants.len().decimal(),
+            b"rodata_relas=" ++ s.code.relas.len().decimal(),
+            b"bss=" ++ standalone_bss_bytes(s, stack).decimal(),
+            b"stack=" ++ stack_val,
+            b"stack_probe=gt4096",
+            b"argc_zero_safe=true",
+            b"fd_reserve=" ++ bool_word(s.reserves()),
+            b"exit_status=" ++ status_val,
+            b"sigpipe=default",
+            b"caps=" ++ join_nonempty(lent_capabilities(s.lent), b",", b"none"),
+            b"syscalls=" ++ Header::join_bytes(standalone_syscalls(s), b","),
+        ];
+        lines.flat_map(λ l => l ++ b"\n")
+    }
+
+    // Kernel-eval `answer(...)` outcomes for `k1-cli` (`heather build --contract` / `--note`).
+    fn standalone_contract_outcome(s: Standalone, pie: Bool, stack: StackMode) → ℕ {
+        answer(render_standalone_contract(s, pie, stack))
+    }
+
+    fn standalone_note_outcome(s: Standalone, pie: Bool, stack: StackMode) → ℕ {
+        answer(standalone_note_payload(s, pie, stack))
+    }
+
+    fn is_standalone_contract(s: Standalone, pie: Bool, stack: StackMode, bytes: List<u8>) → Bool {
+        Header::bytes_eq(render_standalone_contract(s, pie, stack), bytes)
+    }
+
+    fn is_standalone_note(s: Standalone, pie: Bool, stack: StackMode, bytes: List<u8>) → Bool {
+        Header::bytes_eq(standalone_note_payload(s, pie, stack), bytes)
+    }
+
+    // ## Relocatable `.o` object metrics, full contract, and compact `SHT_NOTE` payload
+
+    fn placed_code_len(ps: List<Placed>) → ℕ {
+        match ps {
+            [] => 0,
+            [p, ..rest] => p.unused + p.code.len() + placed_code_len(rest),
+        }
+    }
+
+    fn placed_relas_len(ps: List<Placed>) → ℕ {
+        match ps {
+            [] => 0,
+            [p, ..rest] => p.relas.len() + placed_relas_len(rest),
+        }
+    }
+
+    fn max_placed_slots(ps: List<Placed>) → ℕ {
+        match ps {
+            [] => 0,
+            [p, ..rest] => Nat::max(p.facts.slots, max_placed_slots(rest)),
+        }
+    }
+
+    fn entries_stub_len(entries: List<Header::ExportEntry>) → ℕ {
+        match entries {
+            [] => 0,
+            [e, ..rest] => e.export.size() + entries_stub_len(rest),
+        }
+    }
+
+    // Exact `.text` section byte length for `Elf::object_extended(file_spec(all, es))` without
+    // concatenating the code buffers.
+    fn object_text_bytes(all: Contents, entries: List<Header::ExportEntry>) → ℕ {
+        all.front().len() + placed_code_len(all.placed) + entries_stub_len(entries)
+    }
+
+    // Per-export contract summary extracted from verified `ExportEntry` metadata.
+    struct ExportSummary {
+        name: List<u8>,
+        stack_bytes: Option<ℕ>,
+        changed: List<List<u8>>,
+        guarded: List<List<u8>>,
+        assumed: List<List<u8>>,
+    }
+
+    // Partition an exported function's stack bound, mutated buffers, runtime-guarded checks (`ud2`),
+    // and unguarded caller preconditions (`assumed`), matching `Header::emit_doc_comment_with`.
+    fn summarize_export(entry: Header::ExportEntry) → ExportSummary {
+        let e := entry.export;
+        let doc := entry.doc;
+        let empty_st := Header::ParamState::mk([], [], [], [], [], 0);
+        let st := Header::process_params(entry.facts.wrote, doc.params, 0, empty_st);
+        let (claim_tested, claim_assumed) := Header::collect_claims(doc.params, entry.tested, entry.open);
+        let aliases := Header::alias_notes(st.buffers, st.changed, []);
+        let (alias_tested, alias_assumed) := match e.separate {
+            Some(_) => (aliases, []),
+            None => ([], aliases),
+        };
+        let stack_b := match entry.stack {
+            Some(below) => Some(8 * (entry.facts.slots + below + 1)),
+            None => None,
+        };
+        ExportSummary::mk(
+            e.name,
+            stack_b,
+            st.changed,
+            claim_tested ++ alias_tested,
+            st.assumed ++ claim_assumed ++ alias_assumed,
+        )
+    }
+
+    fn export_clauses(sum: ExportSummary) → List<Clause> {
+        let stack_desc := match sum.stack_bytes {
+            Some(n) => b"stack " ++ n.decimal() ++ b" bytes",
+            None => b"stack recursive (argument-dependent)",
+        };
+        let write_desc := match sum.changed {
+            [] => b"read-only buffers",
+            [_, .._] => b"mutates " ++ Header::join_bytes(sum.changed, b", "),
+        };
+        let guard_desc := match sum.guarded {
+            [] => b"no runtime guard stub",
+            [_, .._] => b"runtime-guarded (ud2 on failure): " ++ Header::join_bytes(sum.guarded, b"; "),
+        };
+        let checked_clause := Clause::mk(
+            Basis::checked,
+            b"export " ++ sum.name,
+            stack_desc ++ b"; " ++ write_desc ++ b"; " ++ guard_desc ++ b".",
+        );
+        match sum.assumed {
+            [] => [checked_clause],
+            [_, .._] => [
+                checked_clause,
+                Clause::mk(
+                    Basis::presumed,
+                    b"caller " ++ sum.name,
+                    Header::join_bytes(sum.assumed, b"; ") ++ b".",
+                ),
+            ],
+        }
+    }
+
+    // Complete human-readable System Contract for a relocatable `.o` object file.
+    fn object_contract(all: Contents, entries: List<Header::ExportEntry>) → Contract {
+        let summaries := entries.map(summarize_export);
+        let text_len := object_text_bytes(all, entries);
+        let ro_len := all.tables.len();
+        let rela_cnt := placed_relas_len(all.placed);
+        let max_frame := 8 * max_placed_slots(all.placed);
+        let export_names := join_nonempty(summaries.map(λ s => s.name), b", ", b"none");
+        let any_assumed := summaries.any(λ s => ! s.assumed.is_nil());
+        let any_recursive := summaries.any(λ s => s.stack_bytes.is_none());
+        let probe_detail := if 4096 < max_frame {
+            b"active (largest routine frame "
+                ++ max_frame.decimal()
+                ++ b" bytes > 4096; page-by-page `or byte ptr [rsp], 0` probes emitted)"
+        } else {
+            b"routine frames > 4096 bytes emit page-by-page `or byte ptr [rsp], 0` probes (largest frame here: "
+                ++ max_frame.decimal()
+                ++ b" bytes)"
+        };
+        let caller_summary := if any_assumed || any_recursive {
+            b"host caller obeys System V AMD64 calling convention, supplies sufficient call stack room, and upholds every unguarded precondition listed above."
+        } else {
+            b"host caller obeys System V AMD64 calling convention and supplies each export's documented call stack room."
+        };
+        let header_clauses := [
+            Clause::mk(
+                Basis::checked,
+                b"format",
+                b"ELF64 little-endian x86-64 ET_REL (System V AMD64 ABI); sections: .text (AX, align 64), .rodata (A, align 16), .data/.bss (WA, 0 bytes), .rela.text (R_X86_64_PC32), .symtab/.strtab, .note.GNU-stack (NX).",
+            ),
+            Clause::mk(
+                Basis::checked,
+                b"layout",
+                b".text "
+                    ++ text_len.decimal()
+                    ++ b" bytes, .rodata "
+                    ++ ro_len.decimal()
+                    ++ b" bytes, .rela.text "
+                    ++ rela_cnt.decimal()
+                    ++ b" R_X86_64_PC32 reloc(s); exports ("
+                    ++ entries.len().decimal()
+                    ++ b"): "
+                    ++ export_names
+                    ++ b".",
+            ),
+            Clause::mk(
+                Basis::checked,
+                b"syscalls",
+                b"none (pure library code; object routines cannot issue Linux syscalls).",
+            ),
+            Clause::mk(Basis::checked, b"stack-probing", probe_detail ++ b"."),
+        ];
+        let per_export := summaries.flat_map(export_clauses);
+        let tail_clauses := [
+            Clause::mk(
+                Basis::standard,
+                b"abi",
+                b"ELF64 relocatable object format (gABI) and System V AMD64 psABI calling convention (argument/return registers, callee-saved registers, 16-byte stack alignment).",
+            ),
+            Clause::mk(
+                Basis::presumed,
+                b"cpu",
+                b"x86-64-v1 instruction semantics (64-bit baseline + cmov, sse2) per AMD/Intel manuals.",
+            ),
+            Clause::mk(
+                Basis::presumed,
+                b"linker",
+                b"host linker (ld/lld/mold) applies R_X86_64_PC32 relocations, honors section alignment and W^X permissions, and preserves .note.GNU-stack NX.",
+            ),
+            Clause::mk(Basis::presumed, b"caller", caller_summary),
+        ];
+        Contract::mk(b"ELF64 x86-64 relocatable object (ET_REL)", header_clauses ++ per_export ++ tail_clauses)
+    }
+
+    fn render_object_contract(all: Contents, entries: List<Header::ExportEntry>) → List<u8> {
+        render_contract(object_contract(all, entries))
+    }
+
+    fn export_note_line(sum: ExportSummary) → List<u8> {
+        let stack_val := match sum.stack_bytes {
+            Some(n) => n.decimal(),
+            None => b"recursive",
+        };
+        b"export."
+            ++ sum.name
+            ++ b"=stack:"
+            ++ stack_val
+            ++ b",guarded:"
+            ++ sum.guarded.len().decimal()
+            ++ b",assumed:"
+            ++ sum.assumed.len().decimal()
+    }
+
+    // Compact key-value contract payload for `.o` `SHT_NOTE` (`NT_HEATHER_CONTRACT = 1`).
+    fn object_note_payload(all: Contents, entries: List<Header::ExportEntry>) → List<u8> {
+        let summaries := entries.map(summarize_export);
+        let lines := [
+            b"heather-contract-v1",
+            b"claim=unverified-without-certificate",
+            b"kind=object",
+            b"format=elf64-x86-64-rel",
+            b"arch=x86-64-v1",
+            b"features=cmov,sse2",
+            b"abi=sysv-amd64",
+            b"nx_stack=true",
+            b"syscalls=none",
+            b"stack_probe=gt4096",
+            b"text_bytes=" ++ object_text_bytes(all, entries).decimal(),
+            b"rodata_bytes=" ++ all.tables.len().decimal(),
+            b"rela_pc32=" ++ placed_relas_len(all.placed).decimal(),
+            b"exports=" ++ join_nonempty(summaries.map(λ s => s.name), b",", b"none"),
+        ] ++ summaries.map(export_note_line);
+        lines.flat_map(λ l => l ++ b"\n")
+    }
+
+    // Convenience wrappers accepting unresolved `Header::ContentsEntry` lists (matching `Header::emit_contents_header`).
+    fn object_contents_contract(all: Contents, entries: List<Header::ContentsEntry>) → Contract {
+        object_contract(all, Header::resolve_entries(all, entries))
+    }
+
+    fn render_object_contents_contract(all: Contents, entries: List<Header::ContentsEntry>) → List<u8> {
+        render_object_contract(all, Header::resolve_entries(all, entries))
+    }
+
+    fn object_contents_note_payload(all: Contents, entries: List<Header::ContentsEntry>) → List<u8> {
+        object_note_payload(all, Header::resolve_entries(all, entries))
+    }
+
+    fn object_contract_outcome(all: Contents, entries: List<Header::ContentsEntry>) → ℕ {
+        answer(render_object_contents_contract(all, entries))
+    }
+
+    fn object_note_outcome(all: Contents, entries: List<Header::ContentsEntry>) → ℕ {
+        answer(object_contents_note_payload(all, entries))
+    }
+
+    fn is_object_contract(all: Contents, entries: List<Header::ContentsEntry>, bytes: List<u8>) → Bool {
+        Header::bytes_eq(render_object_contents_contract(all, entries), bytes)
+    }
+
+    fn is_object_note(all: Contents, entries: List<Header::ContentsEntry>, bytes: List<u8>) → Bool {
+        Header::bytes_eq(object_contents_note_payload(all, entries), bytes)
+    }
+
+    // ## Canonical `Elf::Note` builders (`HEATHER\0`, `NT_HEATHER_CONTRACT`, `NT_HEATHER_PROOF`)
+
+    // Contract note (`owner = b"HEATHER\0"`, `type = NT_HEATHER_CONTRACT = 1`).
+    fn contract_note(payload: List<u8>) → Elf::Note {
+        Elf::Note::mk(Elf::Note::HEATHER_NOTE_NAME, Elf::Note::NT_HEATHER_CONTRACT, payload)
+    }
+
+    // Pre-emission proof-receipt digest note (`owner = b"HEATHER\0"`, `type = NT_HEATHER_PROOF = 2`).
+    // Cycle-free by construction: `digest` commits to source + spec inputs prior to binary emission
+    // and never hashes the generated `proof.hthr`.
+    fn proof_note(digest: List<u8>) → Elf::Note {
+        Elf::Note::mk(Elf::Note::HEATHER_NOTE_NAME, Elf::Note::NT_HEATHER_PROOF, digest)
+    }
+
+    // Assemble Heather's canonical note list (`[contract_note]` or `[contract_note, proof_note]`).
+    fn heather_notes(contract_payload: List<u8>, proof_digest: Option<List<u8>>) → List<Elf::Note> {
+        match proof_digest {
+            None => [contract_note(contract_payload)],
+            Some(digest) => [contract_note(contract_payload), proof_note(digest)],
+        }
+    }
+
+    // Length bound precondition for an optional proof digest (`< 2^32` when present).
+    fn digest_fits(proof_digest: Option<List<u8>>) → Sort {
+        match proof_digest {
+            None => Unit,
+            Some(digest) => digest.len() < 2 ^ 32,
+        }
+    }
+
+    // True iff `notes` (at 4-byte gABI alignment) fit after `header_bytes` inside page 0 (`0..4096`).
+    fn notes_fit_in_page0(header_bytes: ℕ, notes: List<Elf::Note>) → Bool {
+        Nat::le_bool(header_bytes + Elf::Note::notes_wire_len(4, notes), Elf::page)
+    }
+
+    // ## Proved note fit, wire-length bound, round-trip, and contract soundness theorems
+
+    priv theorem div_256_lt(x, b: ℕ, h: x < b * 256): x / 256 < b {
+        have dm := div_mul_add_mod(x, 256);
+        by omega
+    }
+
+    // Any natural number `< 2^32` fits in an unsigned 4-byte little-endian `Elf64_Nhdr` field.
+    theorem fits_4_of_lt(n: ℕ, h: n < 2 ^ 32): Bytes::fits(4)(n) = true {
+        have q1: n / 256 < 16777216 := div_256_lt(n, 16777216, by omega);
+        have q2: (n / 256) / 256 < 65536 := div_256_lt(n / 256, 65536, by omega);
+        have q3: ((n / 256) / 256) / 256 < 256 := div_256_lt((n / 256) / 256, 256, by omega);
+        have q4: (((n / 256) / 256) / 256) / 256 = 0 := div_of_lt(((n / 256) / 256) / 256, 256, q3);
+        have step: Bytes::fits(4)(n) = Nat::eq_bool((((n / 256) / 256) / 256) / 256, 0) := Refl();
+        rw(step, q4);
+        Refl()
+    }
+
+    // Every contract note whose payload is `< 2^32` bytes fits in `Elf64_Nhdr`.
+    theorem contract_note_fits(payload: List<u8>, h: payload.len() < 2 ^ 32):
+        Elf::Note::note_fits(contract_note(payload)) = true
+    {
+        have f_desc: Bytes::fits(4)(payload.len()) = true := fits_4_of_lt(payload.len(), h);
+        have step: Elf::Note::note_fits(contract_note(payload)) = (true && Bytes::fits(4)(payload.len()) && true) :=
+            Refl();
+        rw(step, f_desc);
+        Refl()
+    }
+
+    // Every proof-receipt note whose digest is `< 2^32` bytes fits in `Elf64_Nhdr`.
+    theorem proof_note_fits(digest: List<u8>, h: digest.len() < 2 ^ 32):
+        Elf::Note::note_fits(proof_note(digest)) = true
+    {
+        have f_desc: Bytes::fits(4)(digest.len()) = true := fits_4_of_lt(digest.len(), h);
+        have step: Elf::Note::note_fits(proof_note(digest)) = (true && Bytes::fits(4)(digest.len()) && true) := Refl();
+        rw(step, f_desc);
+        Refl()
+    }
+
+    theorem heather_notes_all_fit(
+        payload: List<u8>, digest: Option<List<u8>>,
+        hp: payload.len() < 2 ^ 32, hd: digest_fits(digest),
+    ): Elf::Note::all_fit(heather_notes(payload, digest)) = true {
+        have fc := contract_note_fits(payload, hp);
+        match digest generalizing (hd) {
+            None => { rw(heather_notes, Elf::Note::all_fit, fc); Refl() },
+            Some(d) => {
+                have fd := proof_note_fits(d, hd);
+                rw(heather_notes, Elf::Note::all_fit, fc, fd);
+                Refl()
+            },
+        }
+    }
+
+    // Complete wire round-trip under arbitrary gABI alignment (`raw_align = 4` or `8`).
+    theorem heather_notes_roundtrip_aligned(
+        raw_align: ℕ, payload: List<u8>, digest: Option<List<u8>>,
+        hp: payload.len() < 2 ^ 32, hd: digest_fits(digest),
+    ):
+        Elf::Note::read_notes(raw_align, Elf::Note::write_notes(raw_align, heather_notes(payload, digest)))
+        = Some(heather_notes(payload, digest))
+    {
+        Elf::Note::read_write_notes(
+            raw_align,
+            heather_notes(payload, digest),
+            heather_notes_all_fit(payload, digest, hp, hd),
+        )
+    }
+
+    // Canonical 4-byte-aligned `PT_NOTE` / `SHT_NOTE` round-trip for Heather contract (+ optional proof) notes.
+    theorem heather_notes_roundtrip(
+        payload: List<u8>, digest: Option<List<u8>>,
+        hp: payload.len() < 2 ^ 32, hd: digest_fits(digest),
+    ):
+        Elf::Note::read_notes(4, Elf::Note::write_notes(4, heather_notes(payload, digest)))
+        = Some(heather_notes(payload, digest))
+    {
+        heather_notes_roundtrip_aligned(4, payload, digest, hp, hd)
+    }
+
+    priv theorem pad_len_lt(n, a: ℕ, pos: 0 < a): Elf::Note::pad_len(n, a) < a {
+        rw(Elf::Note::pad_len);
+        match h: Nat::eq_bool(n % a, 0) {
+            true => by omega,
+            false => {
+                have ml := std::num::nat::mod_lt(n, a, pos);
+                have nz: ¬(n % a = 0) := λ z => { rw(z, same_self(0)) in h; impossible_tf(h) };
+                by omega
+            },
+        }
+    }
+
+    priv theorem align_up_4_le(n: ℕ): Elf::Note::align_up(n, 4) <= n + 3 {
+        have p := pad_len_lt(n, 4, by omega);
+        rw(Elf::Note::align_up);
+        by omega
+    }
+
+    // Wire-size upper bound for a 4-byte-aligned Heather note: 12-byte header + 8-byte `"HEATHER\0"`
+    // (`20` bytes, already 4-byte aligned) + descriptor + at most 3 bytes of trailing alignment pad.
+    theorem contract_note_wire_len_4(payload: List<u8>):
+        Elf::Note::write_note(4, contract_note(payload)).len() <= 23 + payload.len()
+    {
+        have wl := Elf::Note::write_note_len(4, contract_note(payload));
+        have step: Elf::Note::note_wire_len(4, contract_note(payload)) = Elf::Note::align_up(20 + payload.len(), 4) :=
+            Refl();
+        have bd := align_up_4_le(20 + payload.len());
+        rw(wl, step);
+        by omega
+    }
+
+    theorem proof_note_wire_len_4(digest: List<u8>):
+        Elf::Note::write_note(4, proof_note(digest)).len() <= 23 + digest.len()
+    {
+        have wl := Elf::Note::write_note_len(4, proof_note(digest));
+        have step: Elf::Note::note_wire_len(4, proof_note(digest)) = Elf::Note::align_up(20 + digest.len(), 4) :=
+            Refl();
+        have bd := align_up_4_le(20 + digest.len());
+        rw(wl, step);
+        by omega
+    }
+
+    // Combined 4-byte-aligned wire-size upper bound for `heather_notes(payload, digest)`.
+    theorem heather_notes_wire_len_4_bound(payload: List<u8>, digest: Option<List<u8>>):
+        Elf::Note::write_notes(4, heather_notes(payload, digest)).len()
+        <= 23 + payload.len() + match digest {
+            None => 0,
+            Some(d) => 23 + d.len(),
+        }
+    {
+        have bc := contract_note_wire_len_4(payload);
+        match digest {
+            None => {
+                have eq1: Elf::Note::write_notes(4, heather_notes(payload, None))
+                    = Elf::Note::write_note(4, contract_note(payload)) ++ []
+                    := Refl();
+                have an := append_nil(Elf::Note::write_note(4, contract_note(payload)));
+                rw(eq1, an);
+                by omega
+            },
+            Some(d) => {
+                have bd := proof_note_wire_len_4(d);
+                let nc := Elf::Note::write_note(4, contract_note(payload));
+                let nd := Elf::Note::write_note(4, proof_note(d));
+                have eq1: Elf::Note::write_notes(4, heather_notes(payload, Some(d))) = nc ++ (nd ++ []) := Refl();
+                have an := append_nil(nd);
+                have la := len_append(nc, nd);
+                rw(eq1, an, la);
+                by omega
+            },
+        }
+    }
+
+    // Page-0 placement bound: whenever `header_bytes` plus the linear note size bound is `<= 4096`,
+    // the encoded `PT_NOTE` payload fits inside page 0 with zero extra pages.
+    theorem heather_notes_fit_page0_of_bounds(
+        header_bytes: ℕ, payload: List<u8>, digest: Option<List<u8>>,
+        fits: header_bytes + 23 + payload.len() + match digest {
+            None => 0,
+            Some(d) => 23 + d.len(),
+        } <= Elf::page,
+    ): header_bytes + Elf::Note::write_notes(4, heather_notes(payload, digest)).len() <= Elf::page {
+        have bd := heather_notes_wire_len_4_bound(payload, digest);
+        by omega
+    }
+
+    // Pinning lemmas for emitted certificates (`chain(Refl(), Refl())`).
+    theorem standalone_contract_is(
+        s: Standalone, pie: Bool, stack: StackMode, bytes: List<u8>,
+        h: is_standalone_contract(s, pie, stack, bytes) = true,
+    ): render_standalone_contract(s, pie, stack) = bytes {
+        Header::bytes_dec_eq.yes(render_standalone_contract(s, pie, stack), bytes, h)
+    }
+
+    theorem standalone_note_is(
+        s: Standalone, pie: Bool, stack: StackMode, bytes: List<u8>,
+        h: is_standalone_note(s, pie, stack, bytes) = true,
+    ): standalone_note_payload(s, pie, stack) = bytes {
+        Header::bytes_dec_eq.yes(standalone_note_payload(s, pie, stack), bytes, h)
+    }
+
+    theorem object_contract_is(
+        all: Contents, entries: List<Header::ContentsEntry>, bytes: List<u8>,
+        h: is_object_contract(all, entries, bytes) = true,
+    ): render_object_contents_contract(all, entries) = bytes {
+        Header::bytes_dec_eq.yes(render_object_contents_contract(all, entries), bytes, h)
+    }
+
+    theorem object_note_is(
+        all: Contents, entries: List<Header::ContentsEntry>, bytes: List<u8>,
+        h: is_object_note(all, entries, bytes) = true,
+    ): object_contents_note_payload(all, entries) = bytes {
+        Header::bytes_dec_eq.yes(object_contents_note_payload(all, entries), bytes, h)
+    }
+
+    // Syscall allowlist soundness invariants.
+    theorem standalone_syscalls_has_exit_group(s: Standalone):
+        standalone_syscalls(s).member(b"exit_group", Header::bytes_dec_eq) = true
+    {
+        Refl()
+    }
+
+    priv theorem member_append_false({ xs, ys: List<List<u8>> }, { x: List<u8> }):
+        xs.member(x, Header::bytes_dec_eq) = false
+            → ys.member(x, Header::bytes_dec_eq) = false
+            → (xs ++ ys).member(x, Header::bytes_dec_eq) = false
+    {
+        match xs {
+            [] => λ _ hy => hy,
+            [a, ..rest] with (ih) => λ hxs hys => {
+                have step: ([a, ..rest] ++ ys).member(x, Header::bytes_dec_eq)
+                    = (Header::bytes_dec_eq.eq_bit(x, a) || (rest ++ ys).member(x, Header::bytes_dec_eq))
+                    := Refl();
+                have h_head: Header::bytes_dec_eq.eq_bit(x, a) = false := by ground(hxs);
+                have h_tail: rest.member(x, Header::bytes_dec_eq) = false := by ground(hxs);
+                rw(step, h_head, ih(h_tail, hys));
+                Refl()
+            },
+        }
+    }
+
+    priv theorem opt_item_member_false(
+        cond: Bool, item, x: List<u8>,
+        neq: Header::bytes_dec_eq.eq_bit(x, item) = false,
+    ): opt_item(cond, item).member(x, Header::bytes_dec_eq) = false {
+        match cond {
+            false => Refl(),
+            true => { rw(opt_item); by ground(neq) },
+        }
+    }
+
+    // `mmap` never appears in a program's syscall allowlist unless `Lent::memory` is lent.
+    theorem standalone_no_mmap_without_memory(s: Standalone, no_mem: has_lent(s.lent, Lent::memory) = false):
+        standalone_syscalls(s).member(b"mmap", Header::bytes_dec_eq) = false
+    {
+        let ks := s.lent;
+        let d := has_lent(ks, Lent::disk);
+        let r := has_lent(ks, Lent::input) || d;
+        let w := has_lent(ks, Lent::output) || has_lent(ks, Lent::errors);
+        have m0: ([b"exit_group"]).member(b"mmap", Header::bytes_dec_eq) = false := Refl();
+        have m1 := opt_item_member_false(r, b"read", b"mmap", Refl());
+        have m2 := opt_item_member_false(w, b"write", b"mmap", Refl());
+        have m3 := opt_item_member_false(d, b"openat", b"mmap", Refl());
+        have m4 := opt_item_member_false(d, b"close", b"mmap", Refl());
+        have m5 := opt_item_member_false(reserves_fds(ks), b"fcntl", b"mmap", Refl());
+        have m6: opt_item(has_lent(ks, Lent::memory), b"mmap").member(b"mmap", Header::bytes_dec_eq) = false := {
+            rw(no_mem);
+            Refl()
+        };
+        have m7 := opt_item_member_false(has_lent(ks, Lent::clock), b"clock_gettime", b"mmap", Refl());
+        rw(standalone_syscalls, lent_syscalls);
+        member_append_false(
+            m0,
+            member_append_false(
+                m1,
+                member_append_false(
+                    m2,
+                    member_append_false(m3, member_append_false(m4, member_append_false(m5, member_append_false(m6, m7)))),
+                ),
+            ),
+        )
+    }
+
+    // `fcntl` never appears in a program's syscall allowlist unless `Lent::disk` is lent (`reserves_fds`).
+    theorem standalone_no_fcntl_without_disk(s: Standalone, no_disk: reserves_fds(s.lent) = false):
+        standalone_syscalls(s).member(b"fcntl", Header::bytes_dec_eq) = false
+    {
+        let ks := s.lent;
+        let d := has_lent(ks, Lent::disk);
+        let r := has_lent(ks, Lent::input) || d;
+        let w := has_lent(ks, Lent::output) || has_lent(ks, Lent::errors);
+        have m0: ([b"exit_group"]).member(b"fcntl", Header::bytes_dec_eq) = false := Refl();
+        have m1 := opt_item_member_false(r, b"read", b"fcntl", Refl());
+        have m2 := opt_item_member_false(w, b"write", b"fcntl", Refl());
+        have m3 := opt_item_member_false(d, b"openat", b"fcntl", Refl());
+        have m4 := opt_item_member_false(d, b"close", b"fcntl", Refl());
+        have m5: opt_item(reserves_fds(ks), b"fcntl").member(b"fcntl", Header::bytes_dec_eq) = false := {
+            rw(no_disk);
+            Refl()
+        };
+        have m6 := opt_item_member_false(has_lent(ks, Lent::memory), b"mmap", b"fcntl", Refl());
+        have m7 := opt_item_member_false(has_lent(ks, Lent::clock), b"clock_gettime", b"fcntl", Refl());
+        rw(standalone_syscalls, lent_syscalls);
+        member_append_false(
+            m0,
+            member_append_false(
+                m1,
+                member_append_false(
+                    m2,
+                    member_append_false(m3, member_append_false(m4, member_append_false(m5, member_append_false(m6, m7)))),
+                ),
+            ),
+        )
+    }
+
+    // Object section-metric exactness proofs.
+    priv theorem codes_len_eq(ps: List<Placed>): codes(ps).len() = placed_code_len(ps) {
+        match ps {
+            [] => Refl(),
+            [p, ..rest] with (ih) => {
+                have l1 := len_append(p.gap(), p.code ++ codes(rest));
+                have l2 := len_append(p.code, codes(rest));
+                have lg: p.gap().len() = p.unused := len_replicate(p.unused, (0xcc: u8));
+                rw(codes, placed_code_len, l1, l2, lg, ih);
+                by omega
+            },
+        }
+    }
+
+    priv theorem placed_relas_len_eq(ps: List<Placed>): all_relas_of(ps).len() = placed_relas_len(ps) {
+        match ps {
+            [] => Refl(),
+            [p, ..rest] with (ih) => {
+                have la := len_append(p.relas, all_relas_of(rest));
+                rw(all_relas_of, placed_relas_len, la, ih);
+                Refl()
+            },
+        }
+    }
+
+    // `placed_relas_len(all.placed)` equals `all_relas(all).len()` without concatenating lists.
+    theorem object_relas_count_eq(all: Contents): all_relas(all).len() = placed_relas_len(all.placed) {
+        placed_relas_len_eq(all.placed)
+    }
+
+    priv theorem lines_with_size(o: Layout, g: Option<Routine>, at_, next: ℕ):
+        code_size(lines_with(o, g, at_, next)) = size_with(g)
+    {
+        match g {
+            None => Refl(),
+            Some(_) => stub_sized(_, _),
+        }
+    }
+
+    priv theorem export_lines_len(e: Export, o: Layout, at_: ℕ): bytes_of_lines(e.lines(o, at_)).len() = e.size() {
+        have l_eq := list_length_eq_len(bytes_of_lines(e.lines(o, at_)));
+        have sb := size_bytes(e.lines(o, at_));
+        have sa := size_append(
+            lines_with(o, separate_guard(e.f, e.separate), at_, e.then(o, at_)),
+            lines_with(o, asking_guard(e), at_ + size_with(separate_guard(e.f, e.separate)), o.start(e.f)),
+        );
+        have s1 := lines_with_size(o, separate_guard(e.f, e.separate), at_, e.then(o, at_));
+        have s2 := lines_with_size(o, asking_guard(e), at_ + size_with(separate_guard(e.f, e.separate)), o.start(e.f));
+        rw(-l_eq, sb, Export::lines, sa, s1, s2);
+        Refl()
+    }
+
+    priv theorem all_stubs_len(o: Layout, entries: List<Header::ExportEntry>):
+        (at_: ℕ) → all_stubs(o, entries.map(λ e => e.export))(at_).len() = entries_stub_len(entries)
+    {
+        match entries {
+            [] => λ _ => Refl(),
+            [e, ..rest] with (ih) => λ at_ => {
+                have la := len_append(
+                    bytes_of_lines(e.export.lines(o, at_)),
+                    all_stubs(o, rest.map(λ x => x.export))(at_ + e.export.size()),
+                );
+                have l1 := export_lines_len(e.export, o, at_);
+                have l2 := ih(at_ + e.export.size());
+                rw(List::map, all_stubs, entries_stub_len, la, l1, l2);
+                Refl()
+            },
+        }
+    }
+
+    // `object_text_bytes` computes the exact byte length of `file_code` without concatenating code buffers.
+    theorem object_text_bytes_eq_file_code(all: Contents, entries: List<Header::ExportEntry>):
+        file_code(all, entries.map(λ e => e.export)).len() = object_text_bytes(all, entries)
+    {
+        have l1 := len_append(
+            code_of(all),
+            all_stubs(file_layout(all), entries.map(λ e => e.export))(code_of(all).len()),
+        );
+        have l2 := len_append(all.front(), codes(all.placed));
+        have lc := codes_len_eq(all.placed);
+        have ls := all_stubs_len(file_layout(all), entries)(code_of(all).len());
+        rw(file_code, object_text_bytes, l1, ls, code_of, l2, lc);
+        by omega
+    }
+
+    // ## Concrete `Refl()` sanity checks
+
+    // Realistic `hello`-shaped `Standalone` (`stdout` only, 7-byte `.rodata`, 1 `PC32` reloc).
+    fn sample_hello_standalone → Standalone {
+        let layout := Layout::mk(
+            usual_convention,
+            λ _ => Summary::mk([Lent::output.area()], λ _ => Some([])),
+            λ _ => 2,
+            λ _ => 0,
+            b"Hello!\n",
+            true,
+        );
+        let compiled := Compiled::mk(
+            true,
+            Target::x86_64,
+            [0xC3],
+            [Elf::Rela::mk(0, 2, Elf::RelaKind::pc32, 0)],
+            layout,
+            λ _ => [],
+        );
+        Standalone::mk([], compiled, 1, Room::none, [Lent::output], false, StackMode::system)
+    }
+
+    // Genuine `Standalone::in_one` compiled directly through `compile_native` (`exit_group(0)` only).
+    fn sample_compiled_standalone → Standalone {
+        let f := main_routine(1, Room::none, [], false);
+        let body := Code::jump([[]], Table::of_list([]), [], In::here([], []), ());
+        Standalone::in_one(Target::usual, [], [Part::mk(f, body)], 1, Room::none, [], false)
+    }
+
+    // Maximal-capability `Standalone` (stdin/stdout/stderr/disk/memory, 2 BSS rooms, argv, dynamic status).
+    fn sample_full_standalone → Standalone {
+        let layout := Layout::mk(
+            usual_convention,
+            λ _ => Summary::mk([Lent::input.area(), Lent::output.area(), Lent::errors.area(), Lent::disk.area(), Lent::memory.area()], λ _ => Some([])),
+            λ _ => 10,
+            λ _ => 0,
+            b"usage\n",
+            true,
+        );
+        let compiled := Compiled::mk(
+            true,
+            Target::x86_64,
+            [0xC3],
+            [Elf::Rela::mk(0, 2, Elf::RelaKind::pc32, 0)],
+            layout,
+            λ _ => [],
+        );
+        Standalone::mk(
+            [],
+            compiled,
+            2,
+            Room::mk(Width::w8, 4096, true, 64),
+            [Lent::input, Lent::output, Lent::errors, Lent::disk, Lent::memory],
+            true,
+            StackMode::segment,
+        )
+    }
+
+    // 64-byte hex SHA-256-sized sample pre-emission receipt digest.
+    fn sample_proof_digest → List<u8> {
+        b"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
+
+    theorem sample_hello_syscalls: standalone_syscalls(sample_hello_standalone) = [b"exit_group", b"write"] {
+        Refl()
+    }
+
+    theorem sample_full_syscalls:
+        standalone_syscalls(sample_full_standalone)
+        = [b"exit_group", b"read", b"write", b"openat", b"close", b"fcntl", b"mmap"]
+    {
+        Refl()
+    }
+
+    theorem sample_compiled_standalone_check:
+        sample_compiled_standalone.ok() = true
+            ∧ sample_compiled_standalone.pie_ok() = true
+            ∧ standalone_note_payload(sample_compiled_standalone, true, StackMode::segment)
+        = b"heather-contract-v1\nclaim=unverified-without-certificate\nkind=executable\nformat=elf64-x86-64-pie\narch=x86-64-v1\nfeatures=cmov,sse2,syscall\nwx=page-separated\npt_load=3\nentry=0x1000\nrodata=0\nrodata_relas=0\nbss=4096\nstack=segment(4096,need=8,room=0)\nstack_probe=gt4096\nargc_zero_safe=true\nfd_reserve=false\nexit_status=fixed0\nsigpipe=default\ncaps=none\nsyscalls=exit_group\n"
+            ∧ notes_fit_in_page0(
+                544,
+                heather_notes(
+                    standalone_note_payload(sample_compiled_standalone, true, StackMode::segment),
+                    Some(sample_proof_digest),
+                ),
+            ) = true
+    {
+        ⟨Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    theorem sample_hello_note_exec:
+        standalone_note_payload(sample_hello_standalone, false, StackMode::system)
+        = b"heather-contract-v1\nclaim=unverified-without-certificate\nkind=executable\nformat=elf64-x86-64-exec\narch=x86-64-v1\nfeatures=cmov,sse2,syscall\nwx=page-separated\npt_load=3\nentry=0x401000\nrodata=7\nrodata_relas=1\nbss=0\nstack=system(24)\nstack_probe=gt4096\nargc_zero_safe=true\nfd_reserve=false\nexit_status=fixed0\nsigpipe=default\ncaps=stdout\nsyscalls=exit_group,write\n"
+    {
+        Refl()
+    }
+
+    theorem sample_hello_note_pie_segment:
+        standalone_note_payload(sample_hello_standalone, true, StackMode::segment)
+        = b"heather-contract-v1\nclaim=unverified-without-certificate\nkind=executable\nformat=elf64-x86-64-pie\narch=x86-64-v1\nfeatures=cmov,sse2,syscall\nwx=page-separated\npt_load=4\nentry=0x1000\nrodata=7\nrodata_relas=1\nbss=4096\nstack=segment(4096,need=24,room=0)\nstack_probe=gt4096\nargc_zero_safe=true\nfd_reserve=false\nexit_status=fixed0\nsigpipe=default\ncaps=stdout\nsyscalls=exit_group,write\n"
+    {
+        Refl()
+    }
+
+    theorem sample_hello_note_fits_page0:
+        notes_fit_in_page0(
+            544,
+            heather_notes(
+                standalone_note_payload(sample_hello_standalone, true, StackMode::segment),
+                Some(sample_proof_digest),
+            ),
+        ) = true
+    {
+        Refl()
+    }
+
+    theorem sample_full_note_fits_page0:
+        notes_fit_in_page0(
+            544,
+            heather_notes(
+                standalone_note_payload(sample_full_standalone, true, StackMode::segment),
+                Some(sample_proof_digest),
+            ),
+        ) = true
+    {
+        Refl()
+    }
+
+    theorem sample_hello_contract_renders_pie_segment:
+        render_standalone_contract(sample_hello_standalone, true, StackMode::segment)
+        = b"Heather System Contract (ELF64 x86-64 static PIE executable (ET_DYN, DF_1_PIE)):\n  [checked] format: ELF64 little-endian x86-64 ET_DYN static PIE (PT_DYNAMIC with DF_1_PIE); no PT_INTERP; zero dynamic relocations (R_X86_64_PC32 bias-invariant); PT_GNU_STACK NX (PF_R|PF_W).\n  [checked] segments: W^X page-separated PT_LOAD (4 segments, p_align=4096): PF_R headers @ 0x0+bias, PF_R|PF_X .text @ 0x1000+bias, PF_R .rodata @ 0x2000+bias (7 bytes, 1 PC32 reloc(s) statically patched), 1 PF_R|PF_W BSS segment(s) (4096 zero bytes, 0 disk bytes: stack @ 0x10000000+bias (4096 bytes)).\n  [checked] stack: StackMode::segment (self-allocated PF_R|PF_W BSS stack 4096 bytes @ 0x10000000+bias with >= 1 MiB unmapped guard gap; Executable.room = 0, independent of RLIMIT_STACK); proved call-depth bound 24 bytes (3 words); routine frames > 4096 bytes emit page-by-page `or byte ptr [rsp], 0` stack probes.\n  [checked] startup: argc == 0-safe _start (argv unused); no fd-reservation prologue needed (disk unlent; safe with any closed fds 0/1/2); fixed exit status 0.\n  [checked] syscalls: capabilities (stdout); allowlist: exit_group(231), write(1).\n  [standard] abi: ELF64 gABI, System V AMD64 psABI (execve initial stack layout, W^X PT_LOAD permissions), and Linux x86-64 syscall ABI.\n  [standard] signals: SIGPIPE uses kernel SIG_DFL; when ignored, write(2) EPIPE (32) returns Error::broken_pipe.\n  [presumed] cpu: x86-64-v1 instruction semantics (64-bit baseline + cmov, sse2, syscall) per AMD/Intel manuals.\n  [presumed] kernel: Linux execve ELF loader, page-table/W^X enforcement, syscall fidelity, and undisturbed execution (no external memory tampering, ptrace, async signal handler, or OOM kill).\n"
+    {
+        Refl()
+    }
+
+    // Enabling `--pie` eliminates `[presumed] load-addresses`, and `--stack segment` eliminates
+    // `[presumed] system-stack`, shrinking the contract from 11 clauses down to 9.
+    theorem sample_presumed_shrinks:
+        standalone_contract(sample_hello_standalone, false, StackMode::system).clauses.len() = 11
+            ∧ standalone_contract(sample_hello_standalone, true, StackMode::system).clauses.len() = 10
+            ∧ standalone_contract(sample_hello_standalone, false, StackMode::segment).clauses.len() = 10
+            ∧ standalone_contract(sample_hello_standalone, true, StackMode::segment).clauses.len() = 9
+            ∧ notes_fit_in_page0(
+                544,
+                heather_notes(
+                    render_standalone_contract(sample_hello_standalone, true, StackMode::segment),
+                    Some(sample_proof_digest),
+                ),
+            ) = true
+    {
+        ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    theorem sample_hello_notes_roundtrip:
+        let payload := standalone_note_payload(sample_hello_standalone, true, StackMode::segment);
+        let ns := heather_notes(payload, Some(sample_proof_digest));
+        Elf::Note::read_notes(4, Elf::Note::write_notes(4, ns)) = Some(ns)
+    {
+        let payload := standalone_note_payload(sample_hello_standalone, true, StackMode::segment);
+        have hp_le: payload.len() <= 1000 := le_of_leb((Refl(): Nat::le_bool(payload.len(), 1000) = true));
+        have hd_le: sample_proof_digest.len() <= 1000 :=
+            le_of_leb((Refl(): Nat::le_bool(sample_proof_digest.len(), 1000) = true));
+        have hp: payload.len() < 2 ^ 32 := by omega;
+        have hd: sample_proof_digest.len() < 2 ^ 32 := by omega;
+        heather_notes_roundtrip(payload, Some(sample_proof_digest), hp, hd)
+    }
+
+    theorem sample_object_note_and_contract:
+        let all := Contents::mk(b"const", [], [], []);
+        let entries := [Header::sample_add, Header::sample_copied];
+        object_note_payload(all, entries)
+        = b"heather-contract-v1\nclaim=unverified-without-certificate\nkind=object\nformat=elf64-x86-64-rel\narch=x86-64-v1\nfeatures=cmov,sse2\nabi=sysv-amd64\nnx_stack=true\nsyscalls=none\nstack_probe=gt4096\ntext_bytes=32\nrodata_bytes=5\nrela_pc32=0\nexports=add,copied\nexport.add=stack:8,guarded:0,assumed:0\nexport.copied=stack:32,guarded:2,assumed:2\n"
+            ∧ render_object_contract(all, entries)
+        = b"Heather System Contract (ELF64 x86-64 relocatable object (ET_REL)):\n  [checked] format: ELF64 little-endian x86-64 ET_REL (System V AMD64 ABI); sections: .text (AX, align 64), .rodata (A, align 16), .data/.bss (WA, 0 bytes), .rela.text (R_X86_64_PC32), .symtab/.strtab, .note.GNU-stack (NX).\n  [checked] layout: .text 32 bytes, .rodata 5 bytes, .rela.text 0 R_X86_64_PC32 reloc(s); exports (2): add, copied.\n  [checked] syscalls: none (pure library code; object routines cannot issue Linux syscalls).\n  [checked] stack-probing: routine frames > 4096 bytes emit page-by-page `or byte ptr [rsp], 0` probes (largest frame here: 0 bytes).\n  [checked] export add: stack 8 bytes; read-only buffers; no runtime guard stub.\n  [checked] export copied: stack 32 bytes; mutates to; runtime-guarded (ud2 on failure): room: n <= to.len(); to has no byte in common with from.\n  [presumed] caller copied: from points to from_length items that can be read, or from_length is 0; to points to to_length items that can be read and written, or to_length is 0.\n  [standard] abi: ELF64 relocatable object format (gABI) and System V AMD64 psABI calling convention (argument/return registers, callee-saved registers, 16-byte stack alignment).\n  [presumed] cpu: x86-64-v1 instruction semantics (64-bit baseline + cmov, sse2) per AMD/Intel manuals.\n  [presumed] linker: host linker (ld/lld/mold) applies R_X86_64_PC32 relocations, honors section alignment and W^X permissions, and preserves .note.GNU-stack NX.\n  [presumed] caller: host caller obeys System V AMD64 calling convention, supplies sufficient call stack room, and upholds every unguarded precondition listed above.\n"
+    {
+        ⟨Refl(), Refl()⟩
+    }
+}

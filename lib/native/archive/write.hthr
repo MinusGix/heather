@@ -1,0 +1,2170 @@
+// Standard Unix / GNU `ar` `.a` static archive writer with proved round-trip and ELF64
+// `"/"` symbol-table soundness.
+//
+// Emits archives accepted by `ar`, `nm -s`, GNU `ld`, `lld`, and `cc`:
+//   - global `"!<arch>\n"` magic,
+//   - GNU/SysV `"/"` big-endian symbol table with exact computed member header offsets
+//     (omitted when no symbols are exported),
+//   - GNU `"//"` extended filename table (omitted when all member names have length `<= 15`),
+//   - 60-byte space-padded ASCII member headers with even-byte `'\n'` alignment.
+//
+// Proves:
+//   - `archive_reads`: `read(bytes) = Some(expected_archive(entries))` whenever `write_archive` succeeds.
+//   - `elf_archive_symtab_sound`: whenever `write_elf_archive(members) = Some(bytes)`, the archive
+//     parses via `read(bytes) = Some(arc)` with exact member preservation, `SymtabSound(arc)`,
+//     and `SymtabComplete(arc)`.
+//
+// Uses pure-`ℕ` base-`b` formatting (`fits_base` without unary powers) and `eq_bytes_refl`
+// so 100% of definitions and proofs replay in `crates/k1` with 0 unfinished.
+import std::core;
+import std::core::bool;
+import std::core::logic;
+import std::core::option;
+import std::num;
+import std::num::nat;
+import std::num::nat::{ same_self };
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::window;
+import std::tactic::ground;
+import native::object::format;
+import self::format;
+
+namespace Native::Archive {
+    // ## Pure-`ℕ` base-`b` (decimal and octal) fixed-width field encoder
+
+    fn digit_byte(d: ℕ) → u8 { BitVec::of_nat(d + 48) }
+
+    // Structural-fuel base-`base` big-endian ASCII digits (for `2 <= base <= 10`).
+    fn digits_be(base, fuel, n: ℕ) → List<u8> {
+        match fuel generalizing (n) {
+            0 => [],
+            k + 1 => if n < base {
+                [digit_byte(n)]
+            } else {
+                digits_be(base, k, n / base) ++ [digit_byte(n % base)]
+            },
+        }
+    }
+
+    // Whether `n` fits in `width` digits in radix `base` (`n < base ^ width`), without unary powers.
+    fn fits_base(base, width, n: ℕ) → Bool {
+        match width generalizing (n) {
+            0 => Nat::eq_bool(n, 0),
+            k + 1 => fits_base(base, k, n / base),
+        }
+    }
+
+    // Right-pad `bs` with ASCII spaces to exact length `width`.
+    fn pad_right(width: ℕ, bs: List<u8>) → List<u8> {
+        bs ++ List::replicate(width - bs.len(), SPACE_BYTE)
+    }
+
+    fn write_base_field(base, width, n: ℕ) → List<u8> { pad_right(width, digits_be(base, width, n)) }
+
+    fn write_decimal_field(width, n: ℕ) → List<u8> { write_base_field(10, width, n) }
+
+    fn write_octal_field(width, n: ℕ) → List<u8> { write_base_field(8, width, n) }
+
+    // Numeric value of a sequence of base-`base` ASCII digits starting from accumulator `acc`.
+    fn base_value(base: ℕ, ds: List<u8>, acc: ℕ) → ℕ {
+        match ds generalizing (acc) {
+            [] => acc,
+            [b, ..rest] => base_value(base, rest, acc * base + (b.to_nat() - 48)),
+        }
+    }
+
+    theorem base_value_append(base: ℕ, xs, ys: List<u8>, acc: ℕ):
+        base_value(base, xs ++ ys, acc) = base_value(base, ys, base_value(base, xs, acc))
+    {
+        match xs generalizing (acc) {
+            [] => Refl(),
+            [b, ..rest] with (ih) => ih(acc * base + (b.to_nat() - 48)),
+        }
+    }
+
+    theorem fits_base_zero(base, width: ℕ, bpos: 0 < base): fits_base(base, width, 0) = true {
+        match width {
+            0 => Refl(),
+            j + 1 with (ih) => {
+                have z0: 0 / base = 0 := div_of_lt(0, base, bpos);
+                rw(fits_base, z0);
+                ih
+            },
+        }
+    }
+
+    theorem fits_base_of_lt(
+        base, width, n: ℕ,
+        bpos: 0 < base, wpos: 1 <= width,
+        lt: n < base,
+    ): fits_base(base, width, n) = true {
+        match width generalizing (n, wpos, lt) {
+            0 => {
+                have bad: Empty := by omega;
+                false_elim(bad)
+            },
+            k + 1 => {
+                have q0: n / base = 0 := div_of_lt(n, base, lt);
+                rw(fits_base, q0);
+                fits_base_zero(base, k, bpos)
+            },
+        }
+    }
+
+    theorem is_space_of_eq(b: u8, h: b.to_nat() = 32): is_space(b) = true { rw(is_space, h); Refl() }
+
+    theorem all_spaces_replicate_of(b: u8, hb: is_space(b) = true, k: ℕ): all_spaces(List::replicate(k, b)) = true {
+        match k {
+            0 => Refl(),
+            j + 1 with (ih) => { rw(List::replicate, all_spaces, hb, ih); Refl() },
+        }
+    }
+
+    theorem all_spaces_replicate(k: ℕ): all_spaces(List::replicate(k, SPACE_BYTE)) = true {
+        all_spaces_replicate_of(SPACE_BYTE, is_space_of_eq(SPACE_BYTE, space_byte_nat), k)
+    }
+
+    theorem is_base_digit_space(base: ℕ, hi: base <= 10): is_base_digit(base, SPACE_BYTE) = false {
+        rw(is_base_digit, space_byte_nat);
+        Refl()
+    }
+
+    theorem digit_byte_to_nat(d: ℕ, lt: d < 10): digit_byte(d).to_nat() = d + 48 {
+        BitVec::to_nat_of_nat(8, d + 48, by omega)
+    }
+
+    theorem is_base_digit_of_lt(base, d: ℕ, hi: base <= 10, lt: d < base): is_base_digit(base, digit_byte(d)) = true {
+        have v: digit_byte(d).to_nat() = d + 48 := digit_byte_to_nat(d, by omega);
+        have ge48: Nat::le_bool(48, d + 48) = true := leb_true(by omega);
+        have le_hi: Nat::le_bool(d + 48, 47 + base) = true := leb_true(by omega);
+        rw(is_base_digit, v, ge48, le_hi);
+        Refl()
+    }
+
+    theorem parse_base_rest_spaces(
+        base: ℕ,
+        hi: base <= 10,
+        spaces: List<u8>,
+        sp: all_spaces(spaces) = true,
+        acc: ℕ,
+    ): parse_base_rest(base, spaces, acc) = Some(acc) {
+        match spaces {
+            [] => Refl(),
+            [b, ..rest] => {
+                have parts := Bool::and_true_split(sp);
+                have b32: b.to_nat() = 32 := same_sound(parts.left);
+                have sp_rest: all_spaces(rest) = true := parts.right;
+                have not_d: is_base_digit(base, b) = false := { rw(is_base_digit, b32); Refl() };
+                rw(parse_base_rest, not_d, parts.left, sp_rest);
+                Refl()
+            },
+        }
+    }
+
+    theorem parse_base_rest_digits(base: ℕ, ds, tail: List<u8>, acc: ℕ, all_d: ds.all(is_base_digit(base)) = true):
+        parse_base_rest(base, ds ++ tail, acc) = parse_base_rest(base, tail, base_value(base, ds, acc))
+    {
+        match ds generalizing (acc, all_d) {
+            [] => Refl(),
+            [b, ..rest] with (ih) => {
+                have parts := Bool::and_true_split(all_d);
+                rw(List::append, parse_base_rest, parts.left, base_value);
+                ih(acc * base + (b.to_nat() - 48), parts.right)
+            },
+        }
+    }
+
+    theorem digits_be_spec(
+        base, fuel, n: ℕ,
+        lo: 2 <= base, hi: base <= 10, fpos: 1 <= fuel,
+        fit: fits_base(base, fuel, n) = true,
+    ):
+        let ds := digits_be(base, fuel, n);
+        ¬(ds = [])
+            ∧ ds.len() <= fuel
+            ∧ ds.all(is_base_digit(base)) = true
+            ∧ base_value(base, ds, 0) = n
+    {
+        match fuel generalizing (n, fpos, fit) {
+            0 => {
+                have bad: Empty := by omega;
+                false_elim(bad)
+            },
+            k + 1 with (ih) => if lt: n < base {
+                have db: is_base_digit(base, digit_byte(n)) = true := is_base_digit_of_lt(base, n, hi, lt);
+                have bv: base_value(base, [digit_byte(n)], 0) = n := {
+                    have v: digit_byte(n).to_nat() = n + 48 := digit_byte_to_nat(n, by omega);
+                    rw(base_value, v);
+                    by omega
+                };
+                ⟨λ eq => cons_ne_nil(eq), by omega, { rw(List::all, db); Refl() }, bv⟩
+            } else {
+                have fit_q: fits_base(base, k, n / base) = true := fit;
+                have k_pos: 1 <= k := match k_eq: k {
+                    0 => {
+                        rw(k_eq) in fit_q;
+                        have q0: n / base = 0 := same_sound(fit_q);
+                        have dm: (n / base) * base + n % base = n := div_mul_add_mod(n, base);
+                        rw(q0) in dm;
+                        have rem_lt: n % base < base := mod_lt(n, base, by omega);
+                        have bad: Empty := by omega;
+                        false_elim(bad)
+                    },
+                    _ + 1 => by omega,
+                };
+                have sub := ih(n / base, k_pos, fit_q);
+                let ds0 := digits_be(base, k, n / base);
+                have rem_lt: n % base < base := mod_lt(n, base, by omega);
+                have db_rem: is_base_digit(base, digit_byte(n % base)) = true :=
+                    is_base_digit_of_lt(base, n % base, hi, rem_lt);
+                have ne_all: ¬(ds0 ++ [digit_byte(n % base)] = []) :=
+                    λ eq => sub.left(append_nil_parts(ds0, [digit_byte(n % base)], eq).fst);
+                have len_all: (ds0 ++ [digit_byte(n % base)]).len() <= Succ(k) := {
+                    have la := len_append(ds0, [digit_byte(n % base)]);
+                    by omega
+                };
+                have all_dig: (ds0 ++ [digit_byte(n % base)]).all(is_base_digit(base)) = true := {
+                    have aa := List::all_append(ds0, [digit_byte(n % base)], is_base_digit(base));
+                    rw(aa, sub.right.right.left, List::all, db_rem);
+                    Refl()
+                };
+                have bv_all: base_value(base, ds0 ++ [digit_byte(n % base)], 0) = n := {
+                    have bva := base_value_append(base, ds0, [digit_byte(n % base)], 0);
+                    have vr: digit_byte(n % base).to_nat() = n % base + 48 := digit_byte_to_nat(n % base, by omega);
+                    have dm: (n / base) * base + n % base = n := div_mul_add_mod(n, base);
+                    rw(bva, sub.right.right.right, base_value, vr);
+                    by omega
+                };
+                ⟨ne_all, len_all, all_dig, bv_all⟩
+            },
+        }
+    }
+
+    theorem write_base_field_len(
+        base, width, n: ℕ,
+        lo: 2 <= base, hi: base <= 10, wpos: 1 <= width,
+        fit: fits_base(base, width, n) = true,
+    ): write_base_field(base, width, n).len() = width {
+        have sp := digits_be_spec(base, width, n, lo, hi, wpos, fit);
+        have la := len_append(
+            digits_be(base, width, n),
+            List::replicate(width - digits_be(base, width, n).len(), SPACE_BYTE),
+        );
+        have lr := len_replicate(width - digits_be(base, width, n).len(), SPACE_BYTE);
+        rw(write_base_field, pad_right, la, lr);
+        by omega
+    }
+
+    theorem parse_write_base_field(
+        base, width, n: ℕ, allow_blank: Bool,
+        lo: 2 <= base, hi: base <= 10, wpos: 1 <= width,
+        fit: fits_base(base, width, n) = true,
+    ): parse_padded_base(base, write_base_field(base, width, n), allow_blank) = Some(n) {
+        have sp := digits_be_spec(base, width, n, lo, hi, wpos, fit);
+        let ds := digits_be(base, width, n);
+        match hds: ds {
+            [] => false_elim(sp.left(hds)),
+            [d0, ..rest] => {
+                let pad := List::replicate(width - [d0, ..rest].len(), SPACE_BYTE);
+                have all_d: ([d0, ..rest]: List<u8>).all(is_base_digit(base)) = true := {
+                    rw(-hds);
+                    sp.right.right.left
+                };
+                have parts := Bool::and_true_split(all_d);
+                have step_val: base_value(base, rest, d0.to_nat() - 48) = n := {
+                    have bv0: base_value(base, [d0, ..rest], 0) = n := { rw(-hds); sp.right.right.right };
+                    have z0: 0 * base + (d0.to_nat() - 48) = d0.to_nat() - 48 := by omega;
+                    rw(base_value, z0) in bv0;
+                    bv0
+                };
+                have p1 := parse_base_rest_digits(base, rest, pad, d0.to_nat() - 48, parts.right);
+                have p2 := parse_base_rest_spaces(base, hi, pad, all_spaces_replicate(width - [d0, ..rest].len()), n);
+                have goal_step: parse_padded_base(base, [d0, ..rest ++ pad], allow_blank) = Some(n) := {
+                    rw(parse_padded_base, parts.left, p1, step_val);
+                    p2
+                };
+                goal_step
+            },
+        }
+    }
+
+    // ## Raw archive member writer and round-trip
+
+    // Unencoded archive member ready for 60-byte header + body + even-pad framing.
+    struct RawSpec {
+        raw_name: List<u8>,
+        mtime: ℕ,
+        uid: ℕ,
+        gid: ℕ,
+        mode: ℕ,
+        body: List<u8>,
+    }
+
+    fn raw_spec_fits(r: RawSpec) → Bool {
+        Nat::eq_bool(r.raw_name.len(), 16)
+                            && fits_base(10, 12, r.mtime)
+                        && fits_base(10, 6, r.uid)
+                    && fits_base(10, 6, r.gid)
+                && fits_base(8, 8, r.mode)
+            && fits_base(10, 10, r.body.len())
+    }
+
+    fn all_raw_fit(rs: List<RawSpec>) → Bool {
+        match rs {
+            [] => true,
+            [r, ..rest] => raw_spec_fits(r) && all_raw_fit(rest),
+        }
+    }
+
+    fn write_raw_header(r: RawSpec) → List<u8> {
+        r.raw_name
+            ++ write_decimal_field(12, r.mtime)
+            ++ write_decimal_field(6, r.uid)
+            ++ write_decimal_field(6, r.gid)
+            ++ write_octal_field(8, r.mode)
+            ++ write_decimal_field(10, r.body.len())
+            ++ FMAG
+    }
+
+    fn pad_bytes_of(size: ℕ) → List<u8> {
+        match member_pad(size) {
+            0 => [],
+            _ + 1 => [PAD_BYTE],
+        }
+    }
+
+    fn write_raw_member(r: RawSpec) → List<u8> { write_raw_header(r) ++ r.body ++ pad_bytes_of(r.body.len()) }
+
+    fn write_raw_members(rs: List<RawSpec>) → List<u8> {
+        match rs {
+            [] => [],
+            [r, ..rest] => write_raw_member(r) ++ write_raw_members(rest),
+        }
+    }
+
+    fn expected_raw_members(rs: List<RawSpec>, pos: ℕ) → List<RawMember> {
+        match rs generalizing (pos) {
+            [] => [],
+            [r, ..rest] => [
+                RawMember::mk(pos, r.raw_name, r.mtime, r.uid, r.gid, r.mode, r.body),
+                ..expected_raw_members(rest, pos + member_total_len(r.body.len()))
+            ],
+        }
+    }
+
+    theorem pad_bytes_len(size: ℕ): pad_bytes_of(size).len() = member_pad(size) {
+        have lt2: size % 2 < 2 := mod_lt(size, 2, by omega);
+        match h: member_pad(size) {
+            0 => Refl(),
+            1 => Refl(),
+            k + 2 => {
+                rw(member_pad) in h;
+                have bad: Empty := by omega;
+                false_elim(bad)
+            },
+        }
+    }
+
+    struct RawFitsParts(r: RawSpec) {
+        name16: r.raw_name.len() = 16,
+        mtime: fits_base(10, 12, r.mtime) = true,
+        uid: fits_base(10, 6, r.uid) = true,
+        gid: fits_base(10, 6, r.gid) = true,
+        mode: fits_base(8, 8, r.mode) = true,
+        size: fits_base(10, 10, r.body.len()) = true,
+    }
+
+    theorem raw_fits_parts(r: RawSpec, fit: raw_spec_fits(r) = true): RawFitsParts(r) {
+        have p1 := Bool::and_true_split(fit);
+        have p2 := Bool::and_true_split(p1.left);
+        have p3 := Bool::and_true_split(p2.left);
+        have p4 := Bool::and_true_split(p3.left);
+        have p5 := Bool::and_true_split(p4.left);
+        RawFitsParts::mk(same_sound(p5.left), p5.right, p4.right, p3.right, p2.right, p1.right)
+    }
+
+    theorem write_raw_header_len(r: RawSpec, fit: raw_spec_fits(r) = true): write_raw_header(r).len() = HEADER_SIZE {
+        have p := raw_fits_parts(r, fit);
+        have lm := write_base_field_len(10, 12, r.mtime, by omega, by omega, by omega, p.mtime);
+        have lu := write_base_field_len(10, 6, r.uid, by omega, by omega, by omega, p.uid);
+        have lg := write_base_field_len(10, 6, r.gid, by omega, by omega, by omega, p.gid);
+        have lmo := write_base_field_len(8, 8, r.mode, by omega, by omega, by omega, p.mode);
+        have ls := write_base_field_len(10, 10, r.body.len(), by omega, by omega, by omega, p.size);
+        let f_m := write_decimal_field(12, r.mtime);
+        let f_u := write_decimal_field(6, r.uid);
+        let f_g := write_decimal_field(6, r.gid);
+        let f_mo := write_octal_field(8, r.mode);
+        let f_s := write_decimal_field(10, r.body.len());
+        have l1 := len_append(r.raw_name, f_m ++ f_u ++ f_g ++ f_mo ++ f_s ++ FMAG);
+        have l2 := len_append(f_m, f_u ++ f_g ++ f_mo ++ f_s ++ FMAG);
+        have l3 := len_append(f_u, f_g ++ f_mo ++ f_s ++ FMAG);
+        have l4 := len_append(f_g, f_mo ++ f_s ++ FMAG);
+        have l5 := len_append(f_mo, f_s ++ FMAG);
+        have l6 := len_append(f_s, FMAG);
+        rw(write_raw_header);
+        have pn := p.name16;
+        by omega
+    }
+
+    theorem write_raw_member_len(r: RawSpec, fit: raw_spec_fits(r) = true):
+        write_raw_member(r).len() = member_total_len(r.body.len())
+    {
+        have lh := write_raw_header_len(r, fit);
+        have lp := pad_bytes_len(r.body.len());
+        have l1 := len_append(write_raw_header(r), r.body ++ pad_bytes_of(r.body.len()));
+        have l2 := len_append(r.body, pad_bytes_of(r.body.len()));
+        rw(write_raw_member, member_total_len);
+        by omega
+    }
+
+    theorem slice_field<A>(
+        before, mid, after: List<A>, off, len: ℕ,
+        ho: before.len() = off,
+        hl: mid.len() = len,
+    ): (before ++ mid ++ after).slice(off, len) = Some(mid) {
+        rw(-ho, -hl);
+        List::slice_middle(before, mid, after)
+    }
+
+    // Symbolic helpers so `k1` never unfolds concrete `BitVec::of_nat` literals inside `eq_bytes`.
+    theorem bind_some_guard_eq<A>(
+        opt: Option<List<u8>>, got, exp: List<u8>, k: Unit → Option<A>,
+        hopt: opt = Some(got),
+        heq: eq_bytes(got, exp) = true,
+    ): Option::bind(opt, λ x => Option::bind(Option::guard(eq_bytes(x, exp)), k)) = k(Triv) {
+        rw(hopt, Option::bind, heq, Option::guard, Option::bind);
+        Refl()
+    }
+
+    theorem match_opt_eq_bytes(
+        opt: Option<List<u8>>, got, exp: List<u8>,
+        hopt: opt = Some(got),
+        heq: eq_bytes(got, exp) = true,
+    ):
+        (match opt {
+            Some(pb) => eq_bytes(pb, exp),
+            None => false,
+        }) = true
+    {
+        rw(hopt, heq);
+        Refl()
+    }
+
+    theorem read_write_raw_member_at(prefix: List<u8>, r: RawSpec, suffix: List<u8>, fit: raw_spec_fits(r) = true):
+        read_raw_member_at(prefix ++ write_raw_member(r) ++ suffix, prefix.len())
+        = Some((
+            RawMember::mk(prefix.len(), r.raw_name, r.mtime, r.uid, r.gid, r.mode, r.body),
+            prefix.len() + member_total_len(r.body.len()),
+        ))
+    {
+        have p := raw_fits_parts(r, fit);
+        let f_m := write_decimal_field(12, r.mtime);
+        let f_u := write_decimal_field(6, r.uid);
+        let f_g := write_decimal_field(6, r.gid);
+        let f_mo := write_octal_field(8, r.mode);
+        let f_s := write_decimal_field(10, r.body.len());
+        let hdr := write_raw_header(r);
+        let pad := pad_bytes_of(r.body.len());
+        let file := prefix ++ write_raw_member(r) ++ suffix;
+        have ln: r.raw_name.len() = 16 := p.name16;
+        have lm: f_m.len() = 12 := write_base_field_len(10, 12, r.mtime, by omega, by omega, by omega, p.mtime);
+        have lu: f_u.len() = 6 := write_base_field_len(10, 6, r.uid, by omega, by omega, by omega, p.uid);
+        have lg: f_g.len() = 6 := write_base_field_len(10, 6, r.gid, by omega, by omega, by omega, p.gid);
+        have lmo: f_mo.len() = 8 := write_base_field_len(8, 8, r.mode, by omega, by omega, by omega, p.mode);
+        have ls: f_s.len() = 10 := write_base_field_len(10, 10, r.body.len(), by omega, by omega, by omega, p.size);
+        have lhdr: hdr.len() = HEADER_SIZE := write_raw_header_len(r, fit);
+        have file_hdr: file = prefix ++ hdr ++ (r.body ++ pad ++ suffix) := {
+            have a1 := append_assoc(hdr, r.body ++ pad, suffix);
+            have a2 := append_assoc(r.body, pad, suffix);
+            rw(write_raw_member, a1, a2);
+            Refl()
+        };
+        have s_hdr: file.slice(prefix.len(), HEADER_SIZE) = Some(hdr) := {
+            rw(file_hdr);
+            slice_field(prefix, hdr, r.body ++ pad ++ suffix, prefix.len(), HEADER_SIZE, Refl(), lhdr)
+        };
+        have s_name: hdr.slice(0, 16) = Some(r.raw_name) :=
+            slice_field([], r.raw_name, f_m ++ f_u ++ f_g ++ f_mo ++ f_s ++ FMAG, 0, 16, Refl(), ln);
+        have s_m: hdr.slice(16, 12) = Some(f_m) :=
+            slice_field(r.raw_name, f_m, f_u ++ f_g ++ f_mo ++ f_s ++ FMAG, 16, 12, ln, lm);
+        have hdr_u: hdr = (r.raw_name ++ f_m) ++ f_u ++ (f_g ++ f_mo ++ f_s ++ FMAG) :=
+            append_assoc(r.raw_name, f_m, f_u ++ f_g ++ f_mo ++ f_s ++ FMAG).symm;
+        have s_u: hdr.slice(28, 6) = Some(f_u) := {
+            have lu_pre: (r.raw_name ++ f_m).len() = 28 := {
+                have la := len_append(r.raw_name, f_m);
+                by omega
+            };
+            rw(hdr_u);
+            slice_field(r.raw_name ++ f_m, f_u, f_g ++ f_mo ++ f_s ++ FMAG, 28, 6, lu_pre, lu)
+        };
+        have hdr_g: hdr = ((r.raw_name ++ f_m) ++ f_u) ++ f_g ++ (f_mo ++ f_s ++ FMAG) :=
+            hdr_u.trans(append_assoc(r.raw_name ++ f_m, f_u, f_g ++ f_mo ++ f_s ++ FMAG).symm);
+        have s_g: hdr.slice(34, 6) = Some(f_g) := {
+            have lg_pre: ((r.raw_name ++ f_m) ++ f_u).len() = 34 := {
+                have l1 := len_append(r.raw_name ++ f_m, f_u);
+                have l2 := len_append(r.raw_name, f_m);
+                by omega
+            };
+            rw(hdr_g);
+            slice_field((r.raw_name ++ f_m) ++ f_u, f_g, f_mo ++ f_s ++ FMAG, 34, 6, lg_pre, lg)
+        };
+        have hdr_mo: hdr = (((r.raw_name ++ f_m) ++ f_u) ++ f_g) ++ f_mo ++ (f_s ++ FMAG) :=
+            hdr_g.trans(append_assoc((r.raw_name ++ f_m) ++ f_u, f_g, f_mo ++ f_s ++ FMAG).symm);
+        have s_mo: hdr.slice(40, 8) = Some(f_mo) := {
+            have lmo_pre: (((r.raw_name ++ f_m) ++ f_u) ++ f_g).len() = 40 := {
+                have l1 := len_append((r.raw_name ++ f_m) ++ f_u, f_g);
+                have l2 := len_append(r.raw_name ++ f_m, f_u);
+                have l3 := len_append(r.raw_name, f_m);
+                by omega
+            };
+            rw(hdr_mo);
+            slice_field(((r.raw_name ++ f_m) ++ f_u) ++ f_g, f_mo, f_s ++ FMAG, 40, 8, lmo_pre, lmo)
+        };
+        have hdr_s: hdr = ((((r.raw_name ++ f_m) ++ f_u) ++ f_g) ++ f_mo) ++ f_s ++ FMAG :=
+            hdr_mo.trans(append_assoc(((r.raw_name ++ f_m) ++ f_u) ++ f_g, f_mo, f_s ++ FMAG).symm);
+        have s_s: hdr.slice(48, 10) = Some(f_s) := {
+            have ls_pre: ((((r.raw_name ++ f_m) ++ f_u) ++ f_g) ++ f_mo).len() = 48 := {
+                have l1 := len_append(((r.raw_name ++ f_m) ++ f_u) ++ f_g, f_mo);
+                have l2 := len_append((r.raw_name ++ f_m) ++ f_u, f_g);
+                have l3 := len_append(r.raw_name ++ f_m, f_u);
+                have l4 := len_append(r.raw_name, f_m);
+                by omega
+            };
+            rw(hdr_s);
+            slice_field((((r.raw_name ++ f_m) ++ f_u) ++ f_g) ++ f_mo, f_s, FMAG, 48, 10, ls_pre, ls)
+        };
+        have hdr_f: hdr = (((((r.raw_name ++ f_m) ++ f_u) ++ f_g) ++ f_mo) ++ f_s) ++ FMAG ++ [] :=
+            hdr_s.trans(append_assoc((((r.raw_name ++ f_m) ++ f_u) ++ f_g) ++ f_mo, f_s, FMAG).symm)
+            .trans(cong_append_r(_, append_nil(FMAG).symm));
+        have s_f: hdr.slice(58, 2) = Some(FMAG) := {
+            have lf_pre: (((((r.raw_name ++ f_m) ++ f_u) ++ f_g) ++ f_mo) ++ f_s).len() = 58 := {
+                have l1 := len_append((((r.raw_name ++ f_m) ++ f_u) ++ f_g) ++ f_mo, f_s);
+                have l2 := len_append(((r.raw_name ++ f_m) ++ f_u) ++ f_g, f_mo);
+                have l3 := len_append((r.raw_name ++ f_m) ++ f_u, f_g);
+                have l4 := len_append(r.raw_name ++ f_m, f_u);
+                have l5 := len_append(r.raw_name, f_m);
+                by omega
+            };
+            rw(hdr_f);
+            slice_field(((((r.raw_name ++ f_m) ++ f_u) ++ f_g) ++ f_mo) ++ f_s, FMAG, [], 58, 2, lf_pre, Refl())
+        };
+        have fmag_ok: eq_bytes(FMAG, FMAG) = true := eq_bytes_refl(FMAG);
+        let ab := eq_bytes(r.raw_name, LONGTAB_RAW_NAME);
+        have pm: parse_decimal(f_m, ab) = Some(r.mtime) :=
+            parse_write_base_field(10, 12, r.mtime, ab, by omega, by omega, by omega, p.mtime);
+        have pu: parse_decimal(f_u, ab) = Some(r.uid) :=
+            parse_write_base_field(10, 6, r.uid, ab, by omega, by omega, by omega, p.uid);
+        have pg: parse_decimal(f_g, ab) = Some(r.gid) :=
+            parse_write_base_field(10, 6, r.gid, ab, by omega, by omega, by omega, p.gid);
+        have pmo: parse_octal(f_mo, ab) = Some(r.mode) :=
+            parse_write_base_field(8, 8, r.mode, ab, by omega, by omega, by omega, p.mode);
+        have ps: parse_decimal(f_s, false) = Some(r.body.len()) :=
+            parse_write_base_field(10, 10, r.body.len(), false, by omega, by omega, by omega, p.size);
+        have file_body: file = (prefix ++ hdr) ++ r.body ++ (pad ++ suffix) :=
+            file_hdr.trans(append_assoc(prefix, hdr, r.body ++ pad ++ suffix).symm);
+        have s_body: file.slice(prefix.len() + HEADER_SIZE, r.body.len()) = Some(r.body) := {
+            have lpre: (prefix ++ hdr).len() = prefix.len() + HEADER_SIZE := {
+                have la := len_append(prefix, hdr);
+                by omega
+            };
+            rw(file_body);
+            slice_field(prefix ++ hdr, r.body, pad ++ suffix, prefix.len() + HEADER_SIZE, r.body.len(), lpre, Refl())
+        };
+        have pad_ok:
+            (match member_pad(r.body.len()) {
+                0 => true,
+                _ + 1 => match file.slice(prefix.len() + HEADER_SIZE + r.body.len(), 1) {
+                    Some(pb) => eq_bytes(pb, [PAD_BYTE]),
+                    None => false,
+                },
+            }) = true
+            := match hp: member_pad(r.body.len()) {
+                0 => Refl(),
+                _ + 1 => {
+                    have pad_eq: pad = [PAD_BYTE] := Refl();
+                    have file_pad: file = ((prefix ++ hdr) ++ r.body) ++ [PAD_BYTE] ++ suffix := {
+                        have f1 := file_body.trans(append_assoc(prefix ++ hdr, r.body, pad ++ suffix).symm);
+                        rw(pad_eq) in f1;
+                        f1
+                    };
+                    have lpre: ((prefix ++ hdr) ++ r.body).len() = prefix.len() + HEADER_SIZE + r.body.len() := {
+                        have l1 := len_append(prefix ++ hdr, r.body);
+                        have l2 := len_append(prefix, hdr);
+                        by omega
+                    };
+                    have s_pad: file.slice(prefix.len() + HEADER_SIZE + r.body.len(), 1) = Some([PAD_BYTE]) := {
+                        rw(file_pad);
+                        slice_field((prefix ++ hdr) ++ r.body, [PAD_BYTE], suffix, prefix.len() + HEADER_SIZE + r.body.len(), 1, lpre, Refl())
+                    };
+                    match_opt_eq_bytes(
+                        file.slice(prefix.len() + HEADER_SIZE + r.body.len(), 1),
+                        [PAD_BYTE],
+                        [PAD_BYTE],
+                        s_pad,
+                        eq_bytes_refl([PAD_BYTE]),
+                    )
+                },
+            };
+        have next_eq:
+            prefix.len() + HEADER_SIZE + r.body.len() + member_pad(r.body.len())
+            = prefix.len() + member_total_len(r.body.len())
+            := { rw(member_total_len); by omega };
+        rw(
+            read_raw_member_at,
+            Bytes::bind_some(s_hdr),
+            Bytes::bind_some(s_name),
+            Bytes::bind_some(s_m),
+            Bytes::bind_some(s_u),
+            Bytes::bind_some(s_g),
+            Bytes::bind_some(s_mo),
+            Bytes::bind_some(s_s),
+            bind_some_guard_eq(_, _, _, _, s_f, fmag_ok),
+            Bytes::bind_some(pm),
+            Bytes::bind_some(pu),
+            Bytes::bind_some(pg),
+            Bytes::bind_some(pmo),
+            Bytes::bind_some(ps),
+            Bytes::bind_some(s_body),
+            Option::bind_guard(pad_ok),
+        );
+        cong_fn(
+            λ (p: ℕ) => Some((RawMember::mk(prefix.len(), r.raw_name, r.mtime, r.uid, r.gid, r.mode, r.body), p)),
+            next_eq,
+        )
+    }
+
+    theorem eq_bool_false_of_lt(a, b: ℕ, h: a < b): Nat::eq_bool(a, b) = false {
+        match eq_b: Nat::eq_bool(a, b) {
+            false => Refl(),
+            true => {
+                have eq: a = b := same_sound(eq_b);
+                have bad: Empty := by omega;
+                false_elim(bad)
+            },
+        }
+    }
+
+    theorem read_raw_members_n_step(file: List<u8>, pos, k: ℕ):
+        read_raw_members_n(file, pos, Succ(k))
+        = (if Nat::eq_bool(pos, file.len()) {
+            Some([])
+        } else {
+            Option::bind(
+                read_raw_member_at(file, pos),
+                λ p => Option::bind(read_raw_members_n(file, p.snd, k), λ rest => Some([p.fst, ..rest])),
+            )
+        })
+    {
+        Refl()
+    }
+
+    theorem raw_members_len_ge_count(
+        rs: List<RawSpec>,
+        fit: all_raw_fit(rs) = true,
+    ): rs.len() <= write_raw_members(rs).len() {
+        match rs generalizing (fit) {
+            [] => by omega,
+            [r, ..rest] with (ih) => {
+                have parts := Bool::and_true_split(fit);
+                have l1 := write_raw_member_len(r, parts.left);
+                have la := len_append(write_raw_member(r), write_raw_members(rest));
+                have ih' := ih(parts.right);
+                rw(member_total_len) in l1;
+                rw(write_raw_members);
+                by omega
+            },
+        }
+    }
+
+    theorem read_write_raw_members_n(
+        prefix: List<u8>, rs: List<RawSpec>, fuel: ℕ,
+        fit: all_raw_fit(rs) = true,
+        enough: rs.len() <= fuel,
+    ):
+        read_raw_members_n(prefix ++ write_raw_members(rs), prefix.len(), fuel)
+        = Some(expected_raw_members(rs, prefix.len()))
+    {
+        match rs generalizing (prefix, fuel, fit, enough) {
+            [] => {
+                have an: prefix ++ [] = prefix := append_nil(prefix);
+                have eq_len: Nat::eq_bool(prefix.len(), (prefix ++ []).len()) = true := {
+                    rw(an);
+                    same_self(prefix.len())
+                };
+                match fuel {
+                    0 => { rw(write_raw_members, read_raw_members_n, eq_len); Refl() },
+                    k + 1 => { rw(write_raw_members, read_raw_members_n_step, eq_len); Refl() },
+                }
+            },
+            [r, ..rest] with (ih) => match fuel {
+                0 => {
+                    have bad: Empty := by omega;
+                    false_elim(bad)
+                },
+                k + 1 => {
+                    have parts := Bool::and_true_split(fit);
+                    let mb := write_raw_member(r);
+                    let rest_bs := write_raw_members(rest);
+                    have mb_len: mb.len() = member_total_len(r.body.len()) := write_raw_member_len(r, parts.left);
+                    have tot_len: (prefix ++ mb ++ rest_bs).len() = prefix.len() + mb.len() + rest_bs.len() := {
+                        have l1 := len_append(prefix, mb ++ rest_bs);
+                        have l2 := len_append(mb, rest_bs);
+                        by omega
+                    };
+                    have mb_pos: HEADER_SIZE <= mb.len() := { rw(mb_len, member_total_len); by omega };
+                    have not_end: Nat::eq_bool(prefix.len(), (prefix ++ mb ++ rest_bs).len()) = false :=
+                        eq_bool_false_of_lt(prefix.len(), (prefix ++ mb ++ rest_bs).len(), by omega);
+                    have r1 := read_write_raw_member_at(prefix, r, rest_bs, parts.left);
+                    have next_pos: prefix.len() + member_total_len(r.body.len()) = (prefix ++ mb).len() := {
+                        have la := len_append(prefix, mb);
+                        by omega
+                    };
+                    have reorg: prefix ++ mb ++ rest_bs = (prefix ++ mb) ++ rest_bs :=
+                        append_assoc(prefix, mb, rest_bs).symm;
+                    have r2: read_raw_members_n(prefix ++ mb ++ rest_bs, prefix.len() + member_total_len(r.body.len()), k)
+                        = Some(expected_raw_members(rest, prefix.len() + member_total_len(r.body.len())))
+                        := { rw(reorg, next_pos); ih(prefix ++ mb, k, parts.right, by omega) };
+                    rw(write_raw_members, read_raw_members_n_step, not_end, r1, Option::bind, r2, Option::bind);
+                    Refl()
+                },
+            },
+        }
+    }
+
+    // ## `"/"` symbol table writer and round-trip
+
+    fn write_be_u32s(offs: List<ℕ>) → List<u8> {
+        match offs {
+            [] => [],
+            [o, ..rest] => Bytes::write_be(4, o) ++ write_be_u32s(rest),
+        }
+    }
+
+    fn write_cstrs(names: List<List<u8>>) → List<u8> {
+        match names {
+            [] => [],
+            [n, ..rest] => n ++ [0] ++ write_cstrs(rest),
+        }
+    }
+
+    fn cstrs_len(names: List<List<u8>>) → ℕ {
+        match names {
+            [] => 0,
+            [n, ..rest] => n.len() + 1 + cstrs_len(rest),
+        }
+    }
+
+    fn write_symtab(entries: List<SymEntry>) → List<u8> {
+        Bytes::write_be(4, entries.len())
+            ++ write_be_u32s(entries.map(λ e => e.offset))
+            ++ write_cstrs(entries.map(λ e => e.name))
+    }
+
+    fn symtab_entries_fit(entries: List<SymEntry>) → Bool {
+        match entries {
+            [] => true,
+            [e, ..rest] => Bytes::fits(4)(e.offset) && Bytes::is_cstr(e.name) && symtab_entries_fit(rest),
+        }
+    }
+
+    fn symtab_fits(entries: List<SymEntry>) → Bool {
+        Bytes::fits(4)(entries.len()) && symtab_entries_fit(entries)
+    }
+
+    theorem write_be_u32s_len(offs: List<ℕ>): write_be_u32s(offs).len() = 4 * offs.len() {
+        match offs {
+            [] => Refl(),
+            [o, ..rest] with (ih) => {
+                have l1 := Bytes::write_be_len(4, o);
+                have la := len_append(Bytes::write_be(4, o), write_be_u32s(rest));
+                rw(write_be_u32s, la, l1, ih);
+                by omega
+            },
+        }
+    }
+
+    theorem write_cstrs_len(names: List<List<u8>>): write_cstrs(names).len() = cstrs_len(names) {
+        match names {
+            [] => Refl(),
+            [n, ..rest] with (ih) => {
+                have l1 := len_append(n, [0] ++ write_cstrs(rest));
+                have l2 := len_append([0], write_cstrs(rest));
+                rw(write_cstrs, cstrs_len);
+                by omega
+            },
+        }
+    }
+
+    theorem write_symtab_len(entries: List<SymEntry>):
+        write_symtab(entries).len() = 4 + 4 * entries.len() + cstrs_len(entries.map(λ e => e.name))
+    {
+        have l0 := Bytes::write_be_len(4, entries.len());
+        have l1 := write_be_u32s_len(entries.map(λ e => e.offset));
+        have lm := len_map(entries, λ (e: SymEntry) => e.offset);
+        have l2 := write_cstrs_len(entries.map(λ e => e.name));
+        have la1 := len_append(
+            Bytes::write_be(4, entries.len()),
+            write_be_u32s(entries.map(λ e => e.offset)) ++ write_cstrs(entries.map(λ e => e.name)),
+        );
+        have la2 := len_append(
+            write_be_u32s(entries.map(λ e => e.offset)),
+            write_cstrs(entries.map(λ e => e.name)),
+        );
+        rw(write_symtab);
+        by omega
+    }
+
+    theorem read_be_u32s_step(k: ℕ, bs: List<u8>):
+        read_be_u32s(Succ(k), bs)
+        = Option::bind(
+            Bytes::read_be(4, bs),
+            λ p => Option::bind(read_be_u32s(k, p.snd), λ q => Some(([p.fst, ..q.fst], q.snd))),
+        )
+    {
+        Refl()
+    }
+
+    theorem read_write_be_u32s(offs: List<ℕ>, tail: List<u8>, fit: offs.all(Bytes::fits(4)) = true):
+        read_be_u32s(offs.len(), write_be_u32s(offs) ++ tail) = Some((offs, tail))
+    {
+        match offs generalizing (fit) {
+            [] => Refl(),
+            [o, ..rest] with (ih) => {
+                have parts := Bool::and_true_split(fit);
+                have r1 := Bytes::read_write_be(4, o, write_be_u32s(rest) ++ tail, parts.left);
+                have r2 := ih(parts.right);
+                have assoc := append_assoc(Bytes::write_be(4, o), write_be_u32s(rest), tail);
+                rw(write_be_u32s, assoc, List::len, read_be_u32s_step, Bytes::bind_some(r1), Bytes::bind_some(r2));
+                Refl()
+            },
+        }
+    }
+
+    theorem read_write_cstr_step(s, tail: List<u8>, h: Bytes::is_cstr(s) = true):
+        read_cstr_step(s ++ [0] ++ tail) = Some((s, tail))
+    {
+        match s generalizing (h) {
+            [] => Refl(),
+            [b, ..rest] with (ih) => {
+                have parts := Bool::and_true_split(h);
+                have nz: Nat::eq_bool(b.to_nat(), 0) = false := by ground(parts.left);
+                have r2 := ih(parts.right);
+                rw(List::append, read_cstr_step, nz, Bytes::bind_some(r2));
+                Refl()
+            },
+        }
+    }
+
+    theorem read_cstrs_step(k: ℕ, bs: List<u8>):
+        read_cstrs(Succ(k), bs)
+        = Option::bind(
+            read_cstr_step(bs),
+            λ p => Option::bind(read_cstrs(k, p.snd), λ q => Some(([p.fst, ..q.fst], q.snd))),
+        )
+    {
+        Refl()
+    }
+
+    theorem read_write_cstrs(
+        names: List<List<u8>>, tail: List<u8>,
+        fit: names.all(Bytes::is_cstr) = true,
+    ): read_cstrs(names.len(), write_cstrs(names) ++ tail) = Some((names, tail)) {
+        match names generalizing (fit) {
+            [] => Refl(),
+            [n, ..rest] with (ih) => {
+                have parts := Bool::and_true_split(fit);
+                have assoc1 := append_assoc(n, [0] ++ write_cstrs(rest), tail);
+                have assoc2 := append_assoc([0], write_cstrs(rest), tail);
+                have eq_app: (n ++ [0] ++ write_cstrs(rest)) ++ tail = n ++ [0] ++ (write_cstrs(rest) ++ tail) := {
+                    rw(assoc1, assoc2);
+                    Refl()
+                };
+                have r1 := read_write_cstr_step(n, write_cstrs(rest) ++ tail, parts.left);
+                have r2 := ih(parts.right);
+                rw(write_cstrs, eq_app, List::len, read_cstrs_step, Bytes::bind_some(r1), Bytes::bind_some(r2));
+                Refl()
+            },
+        }
+    }
+
+    theorem symtab_fit_offs(
+        entries: List<SymEntry>,
+        h: symtab_entries_fit(entries) = true,
+    ): entries.map(λ e => e.offset).all(Bytes::fits(4)) = true {
+        match entries generalizing (h) {
+            [] => Refl(),
+            [e, ..rest] with (ih) => {
+                have p1 := Bool::and_true_split(h);
+                have p2 := Bool::and_true_split(p1.left);
+                have r := ih(p1.right);
+                rw(List::map, List::all, p2.left, r);
+                Refl()
+            },
+        }
+    }
+
+    theorem symtab_fit_names(
+        entries: List<SymEntry>,
+        h: symtab_entries_fit(entries) = true,
+    ): entries.map(λ e => e.name).all(Bytes::is_cstr) = true {
+        match entries generalizing (h) {
+            [] => Refl(),
+            [e, ..rest] with (ih) => {
+                have p1 := Bool::and_true_split(h);
+                have p2 := Bool::and_true_split(p1.left);
+                have r := ih(p1.right);
+                rw(List::map, List::all, p2.right, r);
+                Refl()
+            },
+        }
+    }
+
+    theorem zip_symtab_map(entries: List<SymEntry>):
+        zip_symtab(entries.map(λ e => e.name), entries.map(λ e => e.offset)) = entries
+    {
+        match entries {
+            [] => Refl(),
+            [e, ..rest] with (ih) => match e {
+                SymEntry::mk(n, o) => cong_cons(Refl(), ih),
+            },
+        }
+    }
+
+    theorem read_write_symtab(
+        entries: List<SymEntry>,
+        fit: symtab_fits(entries) = true,
+    ): read_symtab(write_symtab(entries)) = Some(entries) {
+        have parts := Bool::and_true_split(fit);
+        let offs := entries.map(λ e => e.offset);
+        let names := entries.map(λ e => e.name);
+        have r0 := Bytes::read_write_be(4, entries.len(), write_be_u32s(offs) ++ write_cstrs(names), parts.left);
+        have lo: offs.len() = entries.len() := len_map(entries, λ (e: SymEntry) => e.offset);
+        have ln: names.len() = entries.len() := len_map(entries, λ (e: SymEntry) => e.name);
+        have r1: read_be_u32s(entries.len(), write_be_u32s(offs) ++ write_cstrs(names)) = Some((offs, write_cstrs(names))) := {
+            rw(-lo);
+            read_write_be_u32s(offs, write_cstrs(names), symtab_fit_offs(entries, parts.right))
+        };
+        have r2: read_cstrs(entries.len(), write_cstrs(names)) = Some((names, [])) := {
+            have an: write_cstrs(names) = write_cstrs(names) ++ [] := append_nil(write_cstrs(names)).symm;
+            rw(an, -ln);
+            read_write_cstrs(names, [], symtab_fit_names(entries, parts.right))
+        };
+        have zp := zip_symtab_map(entries);
+        rw(write_symtab, read_symtab, r0, Option::bind, r1, Option::bind, r2, Option::bind, all_zero_bytes, Option::guard, Option::bind, zp);
+        Refl()
+    }
+
+    // ## Short & GNU `"//"` long member name encoding and round-trip
+
+    fn encode_short_name(name: List<u8>) → List<u8> {
+        name ++ [SLASH_BYTE] ++ List::replicate(MAX_SHORT_NAME - name.len(), SPACE_BYTE)
+    }
+
+    fn encode_long_ref(off: ℕ) → List<u8> { [SLASH_BYTE] ++ write_decimal_field(15, off) }
+
+    // Build the `"//"` extended filename table and per-member 16-byte raw header names.
+    fn build_longtab_from(names: List<List<u8>>, off: ℕ) → List<u8> × List<List<u8>> {
+        match names generalizing (off) {
+            [] => ([], []),
+            [name, ..rest] => if Nat::le_bool(name.len(), MAX_SHORT_NAME) {
+                let (lt, raws) := build_longtab_from(rest, off);
+                (lt, [encode_short_name(name), ..raws])
+            } else {
+                let entry := name ++ [SLASH_BYTE, PAD_BYTE];
+                let (lt, raws) := build_longtab_from(rest, off + entry.len());
+                (entry ++ lt, [encode_long_ref(off), ..raws])
+            },
+        }
+    }
+
+    // Check that every long-name offset fits in 15 decimal digits.
+    fn longtab_offsets_fit(names: List<List<u8>>, off: ℕ) → Bool {
+        match names generalizing (off) {
+            [] => true,
+            [name, ..rest] => if Nat::le_bool(name.len(), MAX_SHORT_NAME) {
+                longtab_offsets_fit(rest, off)
+            } else {
+                fits_base(10, 15, off) && longtab_offsets_fit(rest, off + name.len() + 2)
+            },
+        }
+    }
+
+    theorem encode_short_name_len(
+        name: List<u8>,
+        le: name.len() <= MAX_SHORT_NAME,
+    ): encode_short_name(name).len() = 16 {
+        have l1 := len_append(name, [SLASH_BYTE] ++ List::replicate(MAX_SHORT_NAME - name.len(), SPACE_BYTE));
+        have l2 := len_append([SLASH_BYTE], List::replicate(MAX_SHORT_NAME - name.len(), SPACE_BYTE));
+        have l3 := len_replicate(MAX_SHORT_NAME - name.len(), SPACE_BYTE);
+        rw(encode_short_name);
+        by omega
+    }
+
+    theorem encode_long_ref_len(off: ℕ, fit: fits_base(10, 15, off) = true): encode_long_ref(off).len() = 16 {
+        have l1 := write_base_field_len(10, 15, off, by omega, by omega, by omega, fit);
+        rw(encode_long_ref);
+        by omega
+    }
+
+    theorem read_short_name_term(
+        b: u8,
+        h47: b.to_nat() = 47,
+        tail: List<u8>,
+        sp: all_spaces(tail) = true,
+    ): read_short_name([b, ..tail]) = Some([]) {
+        rw(read_short_name, h47, Option::bind_guard(sp));
+        Refl()
+    }
+
+    theorem read_short_name_valid(name: List<u8>, pad: ℕ, ok: valid_name_chars(name) = true):
+        read_short_name(name ++ [SLASH_BYTE] ++ List::replicate(pad, SPACE_BYTE)) = Some(name)
+    {
+        match name generalizing (ok) {
+            [] =>
+                read_short_name_term(SLASH_BYTE, slash_byte_nat, List::replicate(pad, SPACE_BYTE), all_spaces_replicate(pad)),
+            [b, ..rest] with (ih) => {
+                have p1 := Bool::and_true_split(ok);
+                have p2 := Bool::and_true_split(p1.left);
+                have p3 := Bool::and_true_split(p2.left);
+                have n47: Nat::eq_bool(b.to_nat(), 47) = false := by ground(p3.left);
+                have n10: Nat::eq_bool(b.to_nat(), 10) = false := by ground(p3.right);
+                have n0: Nat::eq_bool(b.to_nat(), 0) = false := by ground(p2.right);
+                have r := ih(p1.right);
+                rw(List::append, read_short_name, n47, n10, n0, Bytes::bind_some(r));
+                Refl()
+            },
+        }
+    }
+
+    theorem read_long_name_term(
+        b1, b2: u8,
+        h47: b1.to_nat() = 47, h10: b2.to_nat() = 10,
+        tail: List<u8>,
+    ): read_long_name_entry([b1, b2, ..tail]) = Some([]) {
+        rw(read_long_name_entry, h47, h10);
+        Refl()
+    }
+
+    theorem read_long_name_entry_valid(name, tail: List<u8>, ok: valid_name_chars(name) = true):
+        read_long_name_entry(name ++ [SLASH_BYTE, PAD_BYTE] ++ tail) = Some(name)
+    {
+        match name generalizing (ok) {
+            [] => read_long_name_term(SLASH_BYTE, PAD_BYTE, slash_byte_nat, pad_byte_nat, tail),
+            [b, ..rest] with (ih) => {
+                have p1 := Bool::and_true_split(ok);
+                have p2 := Bool::and_true_split(p1.left);
+                have p3 := Bool::and_true_split(p2.left);
+                have n47: Nat::eq_bool(b.to_nat(), 47) = false := by ground(p3.left);
+                have n10: Nat::eq_bool(b.to_nat(), 10) = false := by ground(p3.right);
+                have n0: Nat::eq_bool(b.to_nat(), 0) = false := by ground(p2.right);
+                have r := ih(p1.right);
+                rw(List::append, read_long_name_entry, n47, n10, n0, Bytes::bind_some(r));
+                Refl()
+            },
+        }
+    }
+
+    theorem short_name_not_special(name: List<u8>, ok: valid_member_name(name) = true):
+        eq_bytes(encode_short_name(name), SYMTAB_RAW_NAME) = false
+            ∧ eq_bytes(encode_short_name(name), LONGTAB_RAW_NAME) = false
+    {
+        have h47: BitVec::of_nat(47, n := 8).to_nat() = 47 := BitVec::to_nat_of_nat(8, 47, by omega);
+        match name generalizing (ok) {
+            [] => false_elim(impossible_ft(ok)),
+            [b, ..rest] => {
+                have p1 := Bool::and_true_split(ok);
+                have p2 := Bool::and_true_split(p1.left);
+                have p3 := Bool::and_true_split(p2.left);
+                have n47: Nat::eq_bool(b.to_nat(), 47) = false := by ground(p3.left);
+                ⟨
+                    { rw(encode_short_name, SYMTAB_RAW_NAME, List::append, eq_bytes, h47, n47); Refl() },
+                    { rw(encode_short_name, LONGTAB_RAW_NAME, List::append, eq_bytes, h47, n47); Refl() },
+                ⟩
+            },
+        }
+    }
+
+    theorem long_ref_not_special(off: ℕ, fit: fits_base(10, 15, off) = true):
+        eq_bytes(encode_long_ref(off), SYMTAB_RAW_NAME) = false
+            ∧ eq_bytes(encode_long_ref(off), LONGTAB_RAW_NAME) = false
+    {
+        have h47: BitVec::of_nat(47, n := 8).to_nat() = 47 := BitVec::to_nat_of_nat(8, 47, by omega);
+        have h32: BitVec::of_nat(32, n := 8).to_nat() = 32 := BitVec::to_nat_of_nat(8, 32, by omega);
+        have sp := digits_be_spec(10, 15, off, by omega, by omega, by omega, fit);
+        match hd: digits_be(10, 15, off) {
+            [] => false_elim(sp.left(hd)),
+            [d0, ..rest] => {
+                have all_d: ([d0, ..rest]: List<u8>).all(is_base_digit(10)) = true := { rw(-hd); sp.right.right.left };
+                have d0_ok := Bool::and_true_split(all_d).left;
+                have dp := Bool::and_true_split(d0_ok);
+                have ge48: 48 <= d0.to_nat() := le_of_leb(dp.left);
+                have n32: Nat::eq_bool(d0.to_nat(), 32) = false := match h32b: Nat::eq_bool(d0.to_nat(), 32) {
+                    false => Refl(),
+                    true => {
+                        have e: d0.to_nat() = 32 := same_sound(h32b);
+                        have bad: Empty := by omega;
+                        false_elim(bad)
+                    },
+                };
+                have n47: Nat::eq_bool(d0.to_nat(), 47) = false := match h47b: Nat::eq_bool(d0.to_nat(), 47) {
+                    false => Refl(),
+                    true => {
+                        have e: d0.to_nat() = 47 := same_sound(h47b);
+                        have bad: Empty := by omega;
+                        false_elim(bad)
+                    },
+                };
+                ⟨
+                    { rw(encode_long_ref, write_decimal_field, write_base_field, pad_right, hd, List::append, SYMTAB_RAW_NAME, eq_bytes, slash_byte_nat, h47, h32, n32); Refl() },
+                    { rw(encode_long_ref, write_decimal_field, write_base_field, pad_right, hd, List::append, LONGTAB_RAW_NAME, eq_bytes, slash_byte_nat, h47, n47); Refl() },
+                ⟩
+            },
+        }
+    }
+
+    theorem decode_short_member_name(
+        longtab: Option<List<u8>>, name: List<u8>,
+        ok: valid_member_name(name) = true,
+    ): decode_member_name(longtab, encode_short_name(name)) = Some(name) {
+        match name generalizing (ok) {
+            [] => false_elim(impossible_ft(ok)),
+            [b, ..rest] => {
+                have p1 := Bool::and_true_split(ok);
+                have p2 := Bool::and_true_split(p1.left);
+                have p3 := Bool::and_true_split(p2.left);
+                have n47: Nat::eq_bool(b.to_nat(), 47) = false := by ground(p3.left);
+                have rs := read_short_name_valid([b, ..rest], MAX_SHORT_NAME - [b, ..rest].len(), ok);
+                have eq_sn:
+                    [b, ..rest ++ [SLASH_BYTE] ++ List::replicate(MAX_SHORT_NAME - [b, ..rest].len(), SPACE_BYTE)]
+                    = [b, ..rest] ++ [SLASH_BYTE] ++ List::replicate(MAX_SHORT_NAME - [b, ..rest].len(), SPACE_BYTE)
+                    := Refl();
+                rw(encode_short_name, List::append, decode_member_name, n47, eq_sn, Bytes::bind_some(rs));
+                Refl()
+            },
+        }
+    }
+
+    theorem decode_member_name_slash(
+        s: u8,
+        hs: s.to_nat() = 47,
+        rest, lt: List<u8>, off: ℕ, b: u8, nrest: List<u8>,
+        hpd: parse_decimal(rest, false) = Some(off),
+        hrl: read_long_name_entry(lt.drop(off)) = Some([b, ..nrest]),
+    ): decode_member_name(Some(lt), [s, ..rest]) = Some([b, ..nrest]) {
+        rw(
+            decode_member_name, hs,
+            Bytes::bind_some(hpd),
+            Option::bind,
+            Bytes::bind_some(hrl),
+        );
+        Refl()
+    }
+
+    theorem decode_long_member_name(
+        before, name, after: List<u8>,
+        ok: valid_member_name(name) = true, fit: fits_base(10, 15, before.len()) = true,
+    ):
+        decode_member_name(Some(before ++ (name ++ [SLASH_BYTE, PAD_BYTE]) ++ after), encode_long_ref(before.len())) = Some(name)
+    {
+        match name generalizing (ok) {
+            [] => false_elim(impossible_ft(ok)),
+            [b, ..rest] => {
+                have pd: parse_decimal(write_decimal_field(15, before.len()), false) = Some(before.len()) :=
+                    parse_write_base_field(10, 15, before.len(), false, by omega, by omega, by omega, fit);
+                have dr: (before ++ ([b, ..rest] ++ [SLASH_BYTE, PAD_BYTE]) ++ after).drop(before.len())
+                    = [b, ..rest] ++ [SLASH_BYTE, PAD_BYTE] ++ after
+                    := window_drop_prefix(before, ([b, ..rest] ++ [SLASH_BYTE, PAD_BYTE]) ++ after)
+                    .trans(append_assoc([b, ..rest], [SLASH_BYTE, PAD_BYTE], after));
+                have rl: read_long_name_entry((before ++ ([b, ..rest] ++ [SLASH_BYTE, PAD_BYTE]) ++ after).drop(before.len()))
+                    = Some([b, ..rest]) := { rw(dr); read_long_name_entry_valid([b, ..rest], after, ok) };
+                decode_member_name_slash(
+                    SLASH_BYTE,
+                    slash_byte_nat,
+                    write_decimal_field(15, before.len()),
+                    before ++ ([b, ..rest] ++ [SLASH_BYTE, PAD_BYTE]) ++ after,
+                    before.len(),
+                    b,
+                    rest,
+                    pd,
+                    rl,
+                )
+            },
+        }
+    }
+
+    // ## Top-level archive writer
+
+    // One archive member paired with the exported symbol names to index in `"/"`.
+    struct MemberInput {
+        spec: MemberSpec,
+        exports: List<List<u8>>,
+    }
+
+    fn member_exports_entries(exports: List<List<u8>>, off: ℕ) → List<SymEntry> {
+        match exports {
+            [] => [],
+            [s, ..rest] => [SymEntry::mk(s, off), ..member_exports_entries(rest, off)],
+        }
+    }
+
+    fn layout_members(entries: List<MemberInput>, cur: ℕ) → List<Member> × List<SymEntry> {
+        match entries generalizing (cur) {
+            [] => ([], []),
+            [e, ..rest] => {
+                let m := Member::mk(e.spec.name, cur, e.spec.mtime, e.spec.uid, e.spec.gid, e.spec.mode, e.spec.body);
+                let syms := member_exports_entries(e.exports, cur);
+                let (ms, more_syms) := layout_members(rest, cur + member_total_len(e.spec.body.len()));
+                ([m, ..ms], syms ++ more_syms)
+            },
+        }
+    }
+
+    fn all_export_names(entries: List<MemberInput>) → List<List<u8>> {
+        match entries {
+            [] => [],
+            [e, ..rest] => e.exports ++ all_export_names(rest),
+        }
+    }
+
+    fn first_member_offset(entries: List<MemberInput>) → ℕ {
+        let lt := build_longtab_from(entries.map(λ e => e.spec.name), 0).fst;
+        let names := all_export_names(entries);
+        let sym_len := if names.is_nil() {
+            0
+        } else {
+            member_total_len(4 + 4 * names.len() + cstrs_len(names))
+        };
+        let lt_len := if lt.is_nil() { 0 } else { member_total_len(lt.len()) };
+        MAGIC_LEN + sym_len + lt_len
+    }
+
+    fn zip_raw_specs(raw_names: List<List<u8>>, entries: List<MemberInput>) → List<RawSpec> {
+        match raw_names {
+            [] => [],
+            [rn, ..rns] => match entries {
+                [] => [],
+                [e, ..es] => [
+                    RawSpec::mk(rn, e.spec.mtime, e.spec.uid, e.spec.gid, e.spec.mode, e.spec.body),
+                    ..zip_raw_specs(rns, es)
+                ],
+            },
+        }
+    }
+
+    // Decoded `Archive` produced by `read` on `write_archive_bytes(entries)`.
+    fn expected_archive(entries: List<MemberInput>) → Archive {
+        let (members, symtab) := layout_members(entries, first_member_offset(entries));
+        Archive::mk(symtab, members)
+    }
+
+    // Total archive byte encoder (always emits valid framing when `can_write_archive(entries)` holds).
+    fn write_archive_bytes(entries: List<MemberInput>) → List<u8> {
+        let (lt, raw_names) := build_longtab_from(entries.map(λ e => e.spec.name), 0);
+        let names := all_export_names(entries);
+        let (_, symtab) := layout_members(entries, first_member_offset(entries));
+        let sym_raw := if names.is_nil() {
+            []
+        } else {
+            [RawSpec::mk(SYMTAB_RAW_NAME, 0, 0, 0, 0, write_symtab(symtab))]
+        };
+        let lt_raw := if lt.is_nil() {
+            []
+        } else {
+            [RawSpec::mk(LONGTAB_RAW_NAME, 0, 0, 0, 0, lt)]
+        };
+        MAGIC ++ write_raw_members(sym_raw ++ lt_raw ++ zip_raw_specs(raw_names, entries))
+    }
+
+    fn members_fit(entries: List<MemberInput>) → Bool {
+        match entries {
+            [] => true,
+            [e, ..rest] =>
+                valid_member_name(e.spec.name)
+                                        && fits_base(10, 12, e.spec.mtime)
+                                    && fits_base(10, 6, e.spec.uid)
+                                && fits_base(10, 6, e.spec.gid)
+                            && fits_base(8, 8, e.spec.mode)
+                        && fits_base(10, 10, e.spec.body.len())
+                    && members_fit(rest),
+        }
+    }
+
+    // Check all wire-format preconditions for writing `entries` to a `.a` archive.
+    fn can_write_archive(entries: List<MemberInput>) → Bool {
+        let (lt, _) := build_longtab_from(entries.map(λ e => e.spec.name), 0);
+        let (_, symtab) := layout_members(entries, first_member_offset(entries));
+        let names := all_export_names(entries);
+        members_fit(entries)
+                    && longtab_offsets_fit(entries.map(λ e => e.spec.name), 0)
+                && fits_base(10, 10, lt.len())
+            && (if names.is_nil() {
+                true
+            } else {
+                symtab_fits(symtab) && fits_base(10, 10, write_symtab(symtab).len())
+            })
+    }
+
+    // Checked archive writer: returns `Some(bytes)` iff all names, sizes, and offsets fit the `ar` format.
+    fn write_archive(entries: List<MemberInput>) → Option<List<u8>> {
+        if can_write_archive(entries) { Some(write_archive_bytes(entries)) } else { None }
+    }
+
+    // ## Round-trip proof (`archive_reads`)
+
+    theorem symtab_names_eq(entries: List<MemberInput>, cur: ℕ):
+        layout_members(entries, cur).snd.map(λ e => e.name) = all_export_names(entries)
+    {
+        match entries generalizing (cur) {
+            [] => Refl(),
+            [e, ..rest] with (ih) => {
+                have h_ex: ∀ xs: List<List<u8>>, member_exports_entries(xs, cur).map(λ s => s.name) = xs :=
+                    λ xs => {
+                        match xs {
+                            [] => Refl(),
+                            [x, ..xr] with (ih2) => cong_cons(Refl(), ih2),
+                        }
+                    };
+                have ma := map_append(
+                    member_exports_entries(e.exports, cur),
+                    layout_members(rest, cur + member_total_len(e.spec.body.len())).snd,
+                    λ (s: SymEntry) => s.name,
+                );
+                rw(layout_members, all_export_names, ma, h_ex(e.exports), ih(cur + member_total_len(e.spec.body.len())));
+                Refl()
+            },
+        }
+    }
+
+    theorem symtab_len_eq(entries: List<MemberInput>, cur: ℕ):
+        layout_members(entries, cur).snd.len() = all_export_names(entries).len()
+    {
+        have hn := symtab_names_eq(entries, cur);
+        have lm := len_map(layout_members(entries, cur).snd, λ (e: SymEntry) => e.name);
+        rw(-lm, hn);
+        Refl()
+    }
+
+    theorem zip_raw_specs_fit(
+        entries: List<MemberInput>, off: ℕ,
+        mf: members_fit(entries) = true,
+        lf: longtab_offsets_fit(entries.map(λ e => e.spec.name), off) = true,
+    ): all_raw_fit(zip_raw_specs(build_longtab_from(entries.map(λ e => e.spec.name), off).snd, entries)) = true {
+        match entries generalizing (off, mf, lf) {
+            [] => Refl(),
+            [e, ..rest] with (ih) => {
+                have p1 := Bool::and_true_split(mf);
+                have p2 := Bool::and_true_split(p1.left);
+                have p3 := Bool::and_true_split(p2.left);
+                have p4 := Bool::and_true_split(p3.left);
+                have p5 := Bool::and_true_split(p4.left);
+                have p6 := Bool::and_true_split(p5.left);
+                match hs: Nat::le_bool(e.spec.name.len(), MAX_SHORT_NAME) {
+                    true => {
+                        have le15: e.spec.name.len() <= MAX_SHORT_NAME := le_of_leb(hs);
+                        have ln16: Nat::eq_bool(encode_short_name(e.spec.name).len(), 16) = true := {
+                            rw(encode_short_name_len(e.spec.name, le15));
+                            Refl()
+                        };
+                        have lf_rest: longtab_offsets_fit(rest.map(λ x => x.spec.name), off) = true := {
+                            rw(List::map, longtab_offsets_fit, hs) in lf;
+                            lf
+                        };
+                        have ih' := ih(off, p1.right, lf_rest);
+                        rw(zip_raw_specs, all_raw_fit, raw_spec_fits, ln16, p6.right, p5.right, p4.right, p3.right, p2.right, ih');
+                        Refl()
+                    },
+                    false => {
+                        rw(List::map, longtab_offsets_fit, hs) in lf;
+                        have lp := Bool::and_true_split(lf);
+                        have ln16: Nat::eq_bool(encode_long_ref(off).len(), 16) = true := {
+                            rw(encode_long_ref_len(off, lp.left));
+                            Refl()
+                        };
+                        have off_eq: off + (e.spec.name ++ [SLASH_BYTE, PAD_BYTE]).len() = off + e.spec.name.len() + 2 := {
+                            have la := len_append(e.spec.name, [SLASH_BYTE, PAD_BYTE]);
+                            by omega
+                        };
+                        have lf_rest: longtab_offsets_fit(rest.map(λ x => x.spec.name), off + (e.spec.name ++ [SLASH_BYTE, PAD_BYTE]).len()) = true := {
+                            rw(off_eq);
+                            lp.right
+                        };
+                        have ih' := ih(off + (e.spec.name ++ [SLASH_BYTE, PAD_BYTE]).len(), p1.right, lf_rest);
+                        rw(zip_raw_specs, all_raw_fit, raw_spec_fits, ln16, p6.right, p5.right, p4.right, p3.right, p2.right, ih');
+                        Refl()
+                    },
+                }
+            },
+        }
+    }
+
+    theorem decode_members_cons(
+        lt_opt: Option<List<u8>>, r: RawMember, rest: List<RawMember>, name: List<u8>, ms: List<Member>,
+        hns1: eq_bytes(r.raw_name, SYMTAB_RAW_NAME) = false, hns2: eq_bytes(r.raw_name, LONGTAB_RAW_NAME) = false,
+        hdn: decode_member_name(lt_opt, r.raw_name) = Some(name),
+        hrest: decode_members(lt_opt, rest) = Some(ms),
+    ):
+        decode_members(lt_opt, [r, ..rest]) = Some([Member::mk(name, r.offset, r.mtime, r.uid, r.gid, r.mode, r.body), ..ms])
+    {
+        have g_ns: (! eq_bytes(r.raw_name, SYMTAB_RAW_NAME) && ! eq_bytes(r.raw_name, LONGTAB_RAW_NAME)) = true := {
+            rw(hns1, hns2);
+            Refl()
+        };
+        rw(
+            decode_members,
+            Option::bind_guard(g_ns),
+            Bytes::bind_some(hdn),
+            Bytes::bind_some(hrest),
+        );
+        Refl()
+    }
+
+    theorem decode_expected_members(
+        entries: List<MemberInput>, before: List<u8>, cur: ℕ, lt_opt: Option<List<u8>>,
+        mf: members_fit(entries) = true,
+        lf: longtab_offsets_fit(entries.map(λ e => e.spec.name), before.len()) = true,
+        hlt:
+            (build_longtab_from(entries.map(λ e => e.spec.name), before.len()).fst = [] ∧ lt_opt = None)
+                ∨ lt_opt = Some(before ++ build_longtab_from(entries.map(λ e => e.spec.name), before.len()).fst),
+    ):
+        decode_members(
+            lt_opt,
+            expected_raw_members(zip_raw_specs(build_longtab_from(entries.map(λ e => e.spec.name), before.len()).snd, entries), cur),
+        ) = Some(layout_members(entries, cur).fst)
+    {
+        match entries generalizing (before, cur, lt_opt, mf, lf, hlt) {
+            [] => Refl(),
+            [e, ..rest] with (ih) => {
+                have p1 := Bool::and_true_split(mf);
+                have p2 := Bool::and_true_split(p1.left);
+                have p3 := Bool::and_true_split(p2.left);
+                have p4 := Bool::and_true_split(p3.left);
+                have p5 := Bool::and_true_split(p4.left);
+                have p6 := Bool::and_true_split(p5.left);
+                have vname: valid_member_name(e.spec.name) = true := p6.left;
+                match hs: Nat::le_bool(e.spec.name.len(), MAX_SHORT_NAME) {
+                    true => {
+                        have ns := short_name_not_special(e.spec.name, vname);
+                        have dn := decode_short_member_name(lt_opt, e.spec.name, vname);
+                        have lf_rest: longtab_offsets_fit(rest.map(λ x => x.spec.name), before.len()) = true := {
+                            rw(List::map, longtab_offsets_fit, hs) in lf;
+                            lf
+                        };
+                        have hlt_rest:
+                            (build_longtab_from(rest.map(λ x => x.spec.name), before.len()).fst = [] ∧ lt_opt = None)
+                                ∨ lt_opt = Some(before ++ build_longtab_from(rest.map(λ x => x.spec.name), before.len()).fst)
+                            := hlt;
+                        have r2 :=
+                            ih(before, cur + member_total_len(e.spec.body.len()), lt_opt, p1.right, lf_rest, hlt_rest);
+                        decode_members_cons(
+                            lt_opt,
+                            RawMember::mk(cur, encode_short_name(e.spec.name), e.spec.mtime, e.spec.uid, e.spec.gid, e.spec.mode, e.spec.body),
+                            expected_raw_members(
+                                zip_raw_specs(build_longtab_from(rest.map(λ x => x.spec.name), before.len()).snd, rest),
+                                cur + member_total_len(e.spec.body.len()),
+                            ),
+                            e.spec.name,
+                            layout_members(rest, cur + member_total_len(e.spec.body.len())).fst,
+                            ns.left,
+                            ns.right,
+                            dn,
+                            r2,
+                        )
+                    },
+                    false => {
+                        rw(List::map, longtab_offsets_fit, hs) in lf;
+                        have lp := Bool::and_true_split(lf);
+                        let ent := e.spec.name ++ [SLASH_BYTE, PAD_BYTE];
+                        let lt_rest := build_longtab_from(rest.map(λ x => x.spec.name), before.len() + ent.len()).fst;
+                        have hlt_some: lt_opt = Some(before ++ (ent ++ lt_rest)) := match hlt {
+                            Inl(bad_nil) => {
+                                have parts := append_nil_parts(ent, lt_rest, bad_nil.left);
+                                have ep := append_nil_parts(e.spec.name, [SLASH_BYTE, PAD_BYTE], parts.fst);
+                                false_elim(cons_ne_nil(ep.snd))
+                            },
+                            Inr(eq_some) => eq_some,
+                        };
+                        have ns := long_ref_not_special(before.len(), lp.left);
+                        have dn: decode_member_name(lt_opt, encode_long_ref(before.len())) = Some(e.spec.name) := {
+                            rw(hlt_some);
+                            decode_long_member_name(before, e.spec.name, lt_rest, vname, lp.left)
+                        };
+                        have off_eq: (before ++ ent).len() = before.len() + e.spec.name.len() + 2 := {
+                            have l1 := len_append(before, ent);
+                            have l2 := len_append(e.spec.name, [SLASH_BYTE, PAD_BYTE]);
+                            by omega
+                        };
+                        have off_eq2: before.len() + ent.len() = (before ++ ent).len() := len_append(before, ent).symm;
+                        have lf_rest: longtab_offsets_fit(rest.map(λ x => x.spec.name), (before ++ ent).len()) = true := {
+                            rw(off_eq);
+                            lp.right
+                        };
+                        have hlt_rest:
+                            (build_longtab_from(rest.map(λ x => x.spec.name), (before ++ ent).len()).fst = [] ∧ lt_opt = None)
+                                ∨ lt_opt = Some((before ++ ent) ++ build_longtab_from(rest.map(λ x => x.spec.name), (before ++ ent).len()).fst)
+                            := Inr(
+                                hlt_some.trans(
+                                    cong_fn(Some<List<u8>>, append_assoc(before, ent, lt_rest).symm)
+                                        .trans(
+                                            cong_fn(
+                                                λ (o: ℕ) => Some((before ++ ent) ++ build_longtab_from(rest.map(λ x => x.spec.name), o).fst),
+                                                off_eq2,
+                                            ),
+                                        ),
+                                ),
+                            );
+                        have r2 :=
+                            ih(before ++ ent, cur + member_total_len(e.spec.body.len()), lt_opt, p1.right, lf_rest, hlt_rest);
+                        have r2':
+                            decode_members(
+                                lt_opt,
+                                expected_raw_members(
+                                    zip_raw_specs(build_longtab_from(rest.map(λ x => x.spec.name), before.len() + ent.len()).snd, rest),
+                                    cur + member_total_len(e.spec.body.len()),
+                                ),
+                            ) = Some(layout_members(rest, cur + member_total_len(e.spec.body.len())).fst)
+                            := { rw(off_eq2); r2 };
+                        decode_members_cons(
+                            lt_opt,
+                            RawMember::mk(cur, encode_long_ref(before.len()), e.spec.mtime, e.spec.uid, e.spec.gid, e.spec.mode, e.spec.body),
+                            expected_raw_members(
+                                zip_raw_specs(build_longtab_from(rest.map(λ x => x.spec.name), before.len() + ent.len()).snd, rest),
+                                cur + member_total_len(e.spec.body.len()),
+                            ),
+                            e.spec.name,
+                            layout_members(rest, cur + member_total_len(e.spec.body.len())).fst,
+                            ns.left,
+                            ns.right,
+                            dn,
+                            r2',
+                        )
+                    },
+                }
+            },
+        }
+    }
+
+    theorem first_raw_not_special(
+        entries: List<MemberInput>,
+        mf: members_fit(entries) = true, lf: longtab_offsets_fit(entries.map(λ e => e.spec.name), 0) = true,
+        r: RawMember, rest: List<RawMember>, cur: ℕ,
+        eq: expected_raw_members(zip_raw_specs(build_longtab_from(entries.map(λ e => e.spec.name), 0).snd, entries), cur) = [r, ..rest],
+    ): eq_bytes(r.raw_name, SYMTAB_RAW_NAME) = false ∧ eq_bytes(r.raw_name, LONGTAB_RAW_NAME) = false {
+        match entries generalizing (mf, lf, eq) {
+            [] => false_elim(nil_ne_cons(eq)),
+            [e, ..es] => {
+                have p1 := Bool::and_true_split(mf);
+                have p2 := Bool::and_true_split(p1.left);
+                have p3 := Bool::and_true_split(p2.left);
+                have p4 := Bool::and_true_split(p3.left);
+                have p5 := Bool::and_true_split(p4.left);
+                have p6 := Bool::and_true_split(p5.left);
+                match hs: Nat::le_bool(e.spec.name.len(), MAX_SHORT_NAME) {
+                    true => {
+                        have hr: RawMember::mk(cur, encode_short_name(e.spec.name), e.spec.mtime, e.spec.uid, e.spec.gid, e.spec.mode, e.spec.body) = r :=
+                            cons_inj(eq).fst;
+                        rw(-hr);
+                        short_name_not_special(e.spec.name, p6.left)
+                    },
+                    false => {
+                        rw(List::map, longtab_offsets_fit, hs) in lf;
+                        have lp := Bool::and_true_split(lf);
+                        have hr: RawMember::mk(cur, encode_long_ref(0), e.spec.mtime, e.spec.uid, e.spec.gid, e.spec.mode, e.spec.body) = r :=
+                            cons_inj(eq).fst;
+                        rw(-hr);
+                        long_ref_not_special(0, lp.left)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem all_raw_fit_append(
+        xs, ys: List<RawSpec>,
+        hx: all_raw_fit(xs) = true, hy: all_raw_fit(ys) = true,
+    ): all_raw_fit(xs ++ ys) = true {
+        match xs generalizing (hx) {
+            [] => hy,
+            [x, ..xr] with (ih) => {
+                have p := Bool::and_true_split(hx);
+                rw(List::append, all_raw_fit, p.left, ih(p.right));
+                Refl()
+            },
+        }
+    }
+
+    theorem read_after_symtab_longtab(
+        st: List<SymEntry>, r: RawMember, rest: List<RawMember>, ms: List<Member>,
+        hlt: eq_bytes(r.raw_name, LONGTAB_RAW_NAME) = true,
+        hdec: decode_members(Some(r.body), rest) = Some(ms),
+    ): read_after_symtab(st, [r, ..rest]) = Some(Archive::mk(st, ms)) {
+        rw(read_after_symtab, hlt, Bytes::bind_some(hdec));
+        Refl()
+    }
+
+    theorem read_after_symtab_ok(
+        entries: List<MemberInput>, symtab: List<SymEntry>, cur: ℕ,
+        mf: members_fit(entries) = true, lf: longtab_offsets_fit(entries.map(λ e => e.spec.name), 0) = true,
+        hcur:
+            cur + (if build_longtab_from(entries.map(λ e => e.spec.name), 0).fst.is_nil() { 0 } else { member_total_len(build_longtab_from(entries.map(λ e => e.spec.name), 0).fst.len()) })
+            = first_member_offset(entries),
+    ):
+        let lt_res := build_longtab_from(entries.map(λ e => e.spec.name), 0);
+        let lt_raw := if lt_res.fst.is_nil() { [] } else { [RawSpec::mk(LONGTAB_RAW_NAME, 0, 0, 0, 0, lt_res.fst)] };
+        read_after_symtab(symtab, expected_raw_members(lt_raw ++ zip_raw_specs(lt_res.snd, entries), cur))
+        = Some(Archive::mk(symtab, layout_members(entries, first_member_offset(entries)).fst))
+    {
+        let (lt, raw_names) := build_longtab_from(entries.map(λ e => e.spec.name), 0);
+        match hlt: lt {
+            [] => {
+                have cur_eq: cur = first_member_offset(entries) := by omega;
+                have dec:
+                    decode_members(None, expected_raw_members(zip_raw_specs(raw_names, entries), first_member_offset(entries)))
+                    = Some(layout_members(entries, first_member_offset(entries)).fst)
+                    := decode_expected_members(
+                        entries,
+                        [],
+                        first_member_offset(entries),
+                        None,
+                        mf,
+                        lf,
+                        Inl(⟨hlt, Refl()⟩),
+                    );
+                let mem_raws := expected_raw_members(zip_raw_specs(raw_names, entries), first_member_offset(entries));
+                rw(cur_eq);
+                match hm: mem_raws {
+                    [] => {
+                        have dec_nil: decode_members(None, []) = Some(layout_members(entries, first_member_offset(entries)).fst) :=
+                            dec;
+                        have nil_m: [] = layout_members(entries, first_member_offset(entries)).fst :=
+                            Option::some_inj(dec_nil);
+                        rw(List::append, hm, -nil_m);
+                        Refl()
+                    },
+                    [r, ..rs] => {
+                        have ns := first_raw_not_special(entries, mf, lf, r, rs, first_member_offset(entries), hm);
+                        rw(List::append, hm, read_after_symtab, ns.right, Bytes::bind_some(dec));
+                        Refl()
+                    },
+                }
+            },
+            [b, ..bs] => {
+                have cur_eq: cur + member_total_len([b, ..bs].len()) = first_member_offset(entries) := hcur;
+                have dec:
+                    decode_members(Some([b, ..bs]), expected_raw_members(zip_raw_specs(raw_names, entries), cur + member_total_len([b, ..bs].len())))
+                    = Some(layout_members(entries, first_member_offset(entries)).fst)
+                    := {
+                        rw(cur_eq);
+                        decode_expected_members(
+                            entries,
+                            [],
+                            first_member_offset(entries),
+                            Some([b, ..bs]),
+                            mf,
+                            lf,
+                            Inr(cong_fn(Some<List<u8>>, hlt.symm)),
+                        )
+                    };
+                have eq_lt: eq_bytes(LONGTAB_RAW_NAME, LONGTAB_RAW_NAME) = true := eq_bytes_refl(LONGTAB_RAW_NAME);
+                read_after_symtab_longtab(
+                    symtab,
+                    RawMember::mk(cur, LONGTAB_RAW_NAME, 0, 0, 0, 0, [b, ..bs]),
+                    expected_raw_members(zip_raw_specs(raw_names, entries), cur + member_total_len([b, ..bs].len())),
+                    layout_members(entries, first_member_offset(entries)).fst,
+                    eq_lt,
+                    dec,
+                )
+            },
+        }
+    }
+
+    theorem read_of_raws_nil(
+        file: List<u8>,
+        hmagic: file.slice(0, MAGIC_LEN) = Some(MAGIC),
+        hraws: read_raw_members_n(file, MAGIC_LEN, file.len()) = Some([]),
+    ): read(file) = Some(Archive::mk([], [])) {
+        have magic_eq: eq_bytes(MAGIC, MAGIC) = true := eq_bytes_refl(MAGIC);
+        rw(read, bind_some_guard_eq(_, _, _, _, hmagic, magic_eq), Bytes::bind_some(hraws));
+        Refl()
+    }
+
+    theorem read_of_raws_nonsymtab(
+        file: List<u8>, raws: List<RawMember>, r: RawMember, rest: List<RawMember>, arch: Archive,
+        hmagic: file.slice(0, MAGIC_LEN) = Some(MAGIC),
+        hraws: read_raw_members_n(file, MAGIC_LEN, file.len()) = Some(raws),
+        hcons: raws = [r, ..rest],
+        hns: eq_bytes(r.raw_name, SYMTAB_RAW_NAME) = false,
+        hafter: read_after_symtab([], raws) = Some(arch),
+    ): read(file) = Some(arch) {
+        have magic_eq: eq_bytes(MAGIC, MAGIC) = true := eq_bytes_refl(MAGIC);
+        have hraws': read_raw_members_n(file, MAGIC_LEN, file.len()) = Some([r, ..rest]) :=
+            hraws.trans(cong_fn(Some<List<RawMember>>, hcons));
+        have hafter': read_after_symtab([], [r, ..rest]) = Some(arch) := { rw(-hcons); hafter };
+        rw(read, bind_some_guard_eq(_, _, _, _, hmagic, magic_eq), Bytes::bind_some(hraws'), hns);
+        hafter'
+    }
+
+    theorem read_of_raws_symtab(
+        file: List<u8>, raws: List<RawMember>, r: RawMember, rest: List<RawMember>, st: List<SymEntry>, arch: Archive,
+        hmagic: file.slice(0, MAGIC_LEN) = Some(MAGIC),
+        hraws: read_raw_members_n(file, MAGIC_LEN, file.len()) = Some(raws),
+        hcons: raws = [r, ..rest],
+        hsym: eq_bytes(r.raw_name, SYMTAB_RAW_NAME) = true,
+        hst: read_symtab(r.body) = Some(st),
+        hafter: read_after_symtab(st, rest) = Some(arch),
+    ): read(file) = Some(arch) {
+        have magic_eq: eq_bytes(MAGIC, MAGIC) = true := eq_bytes_refl(MAGIC);
+        have hraws': read_raw_members_n(file, MAGIC_LEN, file.len()) = Some([r, ..rest]) :=
+            hraws.trans(cong_fn(Some<List<RawMember>>, hcons));
+        rw(
+            read,
+            bind_some_guard_eq(_, _, _, _, hmagic, magic_eq),
+            Bytes::bind_some(hraws'),
+            hsym,
+            Bytes::bind_some(hst),
+        );
+        hafter
+    }
+
+    // Main round-trip theorem: every archive produced by `write_archive(entries)` parses back
+    // via `read` to the exact `expected_archive(entries)` (exact symbol table and member list).
+    theorem archive_reads(
+        entries: List<MemberInput>, bytes: List<u8>,
+        h: write_archive(entries) = Some(bytes),
+    ): read(bytes) = Some(expected_archive(entries)) {
+        have h_ok: can_write_archive(entries) = true ∧ write_archive_bytes(entries) = bytes :=
+            match hc: can_write_archive(entries) {
+                true => { rw(write_archive, hc) in h; ⟨Refl(), Option::some_inj(h)⟩ },
+                false => { rw(write_archive, hc) in h; false_elim(Option::none_ne_some(h)) },
+            };
+        rw(-h_ok.right);
+        have p1 := Bool::and_true_split(h_ok.left);
+        have p2 := Bool::and_true_split(p1.left);
+        have p3 := Bool::and_true_split(p2.left);
+        have mf: members_fit(entries) = true := p3.left;
+        have lf: longtab_offsets_fit(entries.map(λ e => e.spec.name), 0) = true := p3.right;
+        have lt_sz_fit: fits_base(10, 10, build_longtab_from(entries.map(λ e => e.spec.name), 0).fst.len()) = true :=
+            p2.right;
+        let (lt, raw_names) := build_longtab_from(entries.map(λ e => e.spec.name), 0);
+        let names := all_export_names(entries);
+        let (_, symtab) := layout_members(entries, first_member_offset(entries));
+        let sym_raw :=
+            if names.is_nil() { [] } else { [RawSpec::mk(SYMTAB_RAW_NAME, 0, 0, 0, 0, write_symtab(symtab))] };
+        let lt_raw := if lt.is_nil() { [] } else { [RawSpec::mk(LONGTAB_RAW_NAME, 0, 0, 0, 0, lt)] };
+        let mem_raws := zip_raw_specs(raw_names, entries);
+        let all_raws := sym_raw ++ lt_raw ++ mem_raws;
+        have f0_12 := fits_base_zero(10, 12, by omega);
+        have f0_6 := fits_base_zero(10, 6, by omega);
+        have f0_8 := fits_base_zero(8, 8, by omega);
+        have lt_fit: all_raw_fit(lt_raw) = true := match hlt: lt {
+            [] => Refl(),
+            [b, ..bs] => {
+                have szf: fits_base(10, 10, [b, ..bs].len()) = true := lt_sz_fit;
+                rw(all_raw_fit, raw_spec_fits, f0_12, f0_6, f0_8, szf);
+                Refl()
+            },
+        };
+        have mem_fit: all_raw_fit(mem_raws) = true := zip_raw_specs_fit(entries, 0, mf, lf);
+        have sym_fit: all_raw_fit(sym_raw) = true := match hn: names {
+            [] => Refl(),
+            [_, .._] => {
+                have sf := p1.right;
+                have sfp := Bool::and_true_split(sf);
+                rw(all_raw_fit, raw_spec_fits, f0_12, f0_6, f0_8, sfp.right);
+                Refl()
+            },
+        };
+        have all_fit: all_raw_fit(all_raws) = true :=
+            all_raw_fit_append(sym_raw, lt_raw ++ mem_raws, sym_fit, all_raw_fit_append(lt_raw, mem_raws, lt_fit, mem_fit));
+        let file := MAGIC ++ write_raw_members(all_raws);
+        have magic_slice: file.slice(0, MAGIC_LEN) = Some(MAGIC) :=
+            slice_field([], MAGIC, write_raw_members(all_raws), 0, MAGIC_LEN, Refl(), Refl());
+        have enough: all_raws.len() <= file.len() := {
+            have la := len_append(MAGIC, write_raw_members(all_raws));
+            have ge := raw_members_len_ge_count(all_raws, all_fit);
+            by omega
+        };
+        have raw_read: read_raw_members_n(file, MAGIC_LEN, file.len()) = Some(expected_raw_members(all_raws, MAGIC_LEN)) :=
+            read_write_raw_members_n(MAGIC, all_raws, file.len(), all_fit, enough);
+        rw(write_archive_bytes, expected_archive);
+        match hn: names {
+            [] => {
+                have sym_empty: symtab = [] := {
+                    have sl := symtab_len_eq(entries, first_member_offset(entries));
+                    match hst: symtab {
+                        [] => Refl(),
+                        [_, .._] => false_elim(succ_ne_zero(_, sl)),
+                    }
+                };
+                have hcur:
+                    MAGIC_LEN + (if lt.is_nil() { 0 } else { member_total_len(lt.len()) }) = first_member_offset(entries)
+                    := { rw(first_member_offset); by omega };
+                have after := read_after_symtab_ok(entries, [], MAGIC_LEN, mf, lf, hcur);
+                rw(sym_empty);
+                match hlt: lt {
+                    [] => match hm: expected_raw_members(mem_raws, MAGIC_LEN) {
+                        [] => {
+                            have raw_nil := raw_read.trans(cong_fn(Some<List<RawMember>>, hm));
+                            have arch_eq: Archive::mk([], []) = Archive::mk([], layout_members(entries, first_member_offset(entries)).fst) := {
+                                rw(hm, read_after_symtab) in after;
+                                Option::some_inj(after)
+                            };
+                            read_of_raws_nil(_, magic_slice, raw_nil).trans(cong_fn(Some<Archive>, arch_eq))
+                        },
+                        [r, ..rs] => {
+                            have cur_eq: MAGIC_LEN = first_member_offset(entries) := by omega;
+                            have hm': expected_raw_members(mem_raws, first_member_offset(entries)) = [r, ..rs] := {
+                                rw(-cur_eq);
+                                hm
+                            };
+                            have ns :=
+                                first_raw_not_special(entries, mf, lf, r, rs, first_member_offset(entries), hm');
+                            read_of_raws_nonsymtab(_, _, r, rs, _, magic_slice, raw_read, hm, ns.left, after)
+                        },
+                    },
+                    [b, ..bs] => read_of_raws_nonsymtab(
+                        _,
+                        _,
+                        RawMember::mk(MAGIC_LEN, LONGTAB_RAW_NAME, 0, 0, 0, 0, [b, ..bs]),
+                        expected_raw_members(mem_raws, MAGIC_LEN + member_total_len([b, ..bs].len())),
+                        _,
+                        magic_slice,
+                        raw_read,
+                        Refl(),
+                        symtab_ne_longtab,
+                        after,
+                    ),
+                }
+            },
+            [s0, ..sr] => {
+                have sf := p1.right;
+                have sfp := Bool::and_true_split(sf);
+                have r_st := read_write_symtab(symtab, sfp.left);
+                have sym_sz_eq: write_symtab(symtab).len() = 4 + 4 * [s0, ..sr].len() + cstrs_len([s0, ..sr]) := {
+                    have wl := write_symtab_len(symtab);
+                    have sl := symtab_len_eq(entries, first_member_offset(entries));
+                    have sn := symtab_names_eq(entries, first_member_offset(entries));
+                    rw(wl, sl, sn);
+                    Refl()
+                };
+                have hcur:
+                    (MAGIC_LEN + member_total_len(write_symtab(symtab).len()))
+                    + (if lt.is_nil() { 0 } else { member_total_len(lt.len()) })
+                    = first_member_offset(entries)
+                    := { rw(first_member_offset, sym_sz_eq); by omega };
+                have eq_sym: eq_bytes(SYMTAB_RAW_NAME, SYMTAB_RAW_NAME) = true := eq_bytes_refl(SYMTAB_RAW_NAME);
+                have after :=
+                    read_after_symtab_ok(entries, symtab, MAGIC_LEN + member_total_len(write_symtab(symtab).len()), mf, lf, hcur);
+                read_of_raws_symtab(
+                    _,
+                    _,
+                    RawMember::mk(MAGIC_LEN, SYMTAB_RAW_NAME, 0, 0, 0, 0, write_symtab(symtab)),
+                    expected_raw_members(lt_raw ++ mem_raws, MAGIC_LEN + member_total_len(write_symtab(symtab).len())),
+                    symtab,
+                    _,
+                    magic_slice,
+                    raw_read,
+                    Refl(),
+                    eq_sym,
+                    r_st,
+                    after,
+                )
+            },
+        }
+    }
+
+    // ## ELF64 archive builder and `"/"` symbol-table soundness
+
+    // Validate every member body as a well-formed ELF64 object (`Elf::read`) and extract its
+    // defined `STB_GLOBAL` symbols for the `"/"` archive symbol table.
+    fn elf_inputs_of(members: List<MemberSpec>) → Option<List<MemberInput>> {
+        match members {
+            [] => Some([]),
+            [m, ..rest] => {
+                let obj <- Elf::read(m.body);
+                let more <- elf_inputs_of(rest);
+                Some([MemberInput::mk(m, elf_defined_globals(obj.symbols)), ..more])
+            },
+        }
+    }
+
+    // Build a standard GNU/SysV `.a` static archive from ELF64 relocatable object members,
+    // automatically populating the `"/"` symbol table from each member's defined `STB_GLOBAL` symbols.
+    fn write_elf_archive(members: List<MemberSpec>) → Option<List<u8>> {
+        let inputs <- elf_inputs_of(members);
+        write_archive(inputs)
+    }
+
+    // Every member input carries a valid ELF64 object whose `exports` equals `elf_defined_globals(obj.symbols)`.
+    fn ElfInputsValid(inputs: List<MemberInput>) → Sort {
+        ∀ e ∈ inputs,
+            ∃ obj: Elf::Object,
+            Elf::read(e.spec.body) = Some(obj) ∧ e.exports = elf_defined_globals(obj.symbols)
+    }
+
+    theorem elf_inputs_of_valid(
+        members: List<MemberSpec>, inputs: List<MemberInput>,
+        h: elf_inputs_of(members) = Some(inputs),
+    ): ElfInputsValid(inputs) ∧ inputs.map(λ e => e.spec) = members {
+        match members generalizing (inputs, h) {
+            [] => {
+                have eq: [] = inputs := Option::some_inj(h);
+                rw(-eq);
+                ⟨λ _ m => match m {}, Refl()⟩
+            },
+            [m, ..rest] with (ih) => match hr: Elf::read(m.body) {
+                None => { rw(elf_inputs_of, hr) in h; false_elim(Option::none_ne_some(h)) },
+                Some(obj) => match hi: elf_inputs_of(rest) {
+                    None => { rw(elf_inputs_of, hr, Option::bind, hi) in h; false_elim(Option::none_ne_some(h)) },
+                    Some(more) => {
+                        rw(elf_inputs_of, hr, Option::bind, hi, Option::bind) in h;
+                        have eq: [MemberInput::mk(m, elf_defined_globals(obj.symbols)), ..more] = inputs :=
+                            Option::some_inj(h);
+                        have sub := ih(more, hi);
+                        rw(-eq);
+                        ⟨
+                            λ e mem => match mem {
+                                Inl(e_eq) => { rw(e_eq); ⟨obj, hr, Refl()⟩ },
+                                Inr(e_rest) => sub.left(e, e_rest),
+                            },
+                            cong_cons(Refl(), sub.right),
+                        ⟩
+                    },
+                },
+            },
+        }
+    }
+
+    theorem mem_member_exports_entries_iff(exports: List<List<u8>>, off: ℕ, e: SymEntry):
+        (e ∈ member_exports_entries(exports, off)) ↔ (e.name ∈ exports ∧ e.offset = off)
+    {
+        match exports {
+            [] => ⟨λ m => match m {}, λ p => match p.left {}⟩,
+            [s, ..rest] with (ih) => ⟨
+                λ m => match m {
+                    Inl(eq) => { rw(eq); ⟨Inl(Refl()), Refl()⟩ },
+                    Inr(mr) => {
+                        have p := ih.mp(mr);
+                        ⟨Inr(p.left), p.right⟩
+                    },
+                },
+                λ ⟨nm, oe⟩ => match nm {
+                    Inl(eq) => match e generalizing (eq, oe) {
+                        SymEntry::mk(en, eo) => {
+                            have eq': en = s := eq;
+                            have oe': eo = off := oe;
+                            rw(eq', oe');
+                            Inl(Refl())
+                        },
+                    },
+                    Inr(nr) => Inr(ih.mpr(⟨nr, oe⟩)),
+                },
+            ⟩,
+        }
+    }
+
+    theorem layout_members_specs(entries: List<MemberInput>, cur: ℕ):
+        layout_members(entries, cur).fst.map(λ m => MemberSpec::mk(m.name, m.mtime, m.uid, m.gid, m.mode, m.body))
+        = entries.map(λ e => e.spec)
+    {
+        match entries generalizing (cur) {
+            [] => Refl(),
+            [e, ..rest] with (ih) => match e {
+                MemberInput::mk(sp, ex) => match sp {
+                    MemberSpec::mk(nm, mt, ui, gi, mo, bd) =>
+                        cong_cons(Refl(), ih(cur + member_total_len(bd.len()))),
+                },
+            },
+        }
+    }
+
+    theorem layout_symtab_sound(entries: List<MemberInput>, cur: ℕ, valid: ElfInputsValid(entries)):
+        let res := layout_members(entries, cur);
+        SymtabSound(Archive::mk(res.snd, res.fst)) ∧ SymtabComplete(Archive::mk(res.snd, res.fst))
+    {
+        match entries generalizing (cur, valid) {
+            [] => ⟨λ _ m => match m {}, λ _ m => match m {}⟩,
+            [inp, ..rest] with (ih) => {
+                have valid_head := valid(inp, Inl(Refl()));
+                have valid_rest: ElfInputsValid(rest) := λ e m => valid(e, Inr(m));
+                have sub := ih(cur + member_total_len(inp.spec.body.len()), valid_rest);
+                let m0 :=
+                    Member::mk(inp.spec.name, cur, inp.spec.mtime, inp.spec.uid, inp.spec.gid, inp.spec.mode, inp.spec.body);
+                let syms0 := member_exports_entries(inp.exports, cur);
+                let tail := layout_members(rest, cur + member_total_len(inp.spec.body.len()));
+                have sound: SymtabSound(Archive::mk(syms0 ++ tail.snd, [m0, ..tail.fst])) :=
+                    λ e em => match mem_append(syms0, tail.snd, e, em) {
+                        Inl(in0) => {
+                            have ⟨in_ex, off_eq⟩ := mem_member_exports_entries_iff(inp.exports, cur, e).mp(in0);
+                            let ⟨obj, robj, ex_eq⟩ := valid_head;
+                            have in_dg: e.name ∈ elf_defined_globals(obj.symbols) := { rw(-ex_eq); in_ex };
+                            have ⟨s, sm, sne, spos⟩ := mem_elf_defined_globals_iff(obj.symbols, e.name).mp(in_dg);
+                            ⟨m0, Inl(Refl()), off_eq.symm, ⟨obj, robj, ⟨s, sm, sne, spos⟩⟩⟩
+                        },
+                        Inr(inr) => {
+                            have ⟨m, mm, moff, mexp⟩ := sub.left(e, inr);
+                            ⟨m, Inr(mm), moff, mexp⟩
+                        },
+                    };
+                have complete: SymtabComplete(Archive::mk(syms0 ++ tail.snd, [m0, ..tail.fst])) :=
+                    λ m mm obj robj s sm spos => match mm {
+                        Inl(eq_m) => {
+                            let ⟨obj0, robj0, ex_eq⟩ := valid_head;
+                            rw(eq_m) in robj;
+                            have same_obj: obj0 = obj := Option::some_inj(robj0.symm.trans(robj));
+                            have s_in_dg: s.name ∈ elf_defined_globals(obj0.symbols) := {
+                                rw(same_obj);
+                                mem_elf_defined_globals_iff(obj.symbols, s.name).mpr(⟨s, sm, Refl(), spos⟩)
+                            };
+                            have s_in_ex: s.name ∈ inp.exports := { rw(ex_eq); s_in_dg };
+                            have in0: SymEntry::mk(s.name, cur) ∈ syms0 :=
+                                mem_member_exports_entries_iff(inp.exports, cur, SymEntry::mk(s.name, cur)).mpr(⟨s_in_ex, Refl()⟩);
+                            rw(eq_m);
+                            mem_append_l(in0)
+                        },
+                        Inr(m_rest) => mem_append_r(sub.right(m, m_rest, obj, robj, s, sm, spos)),
+                    };
+                ⟨sound, complete⟩
+            },
+        }
+    }
+
+    // End-to-end ELF64 archive soundness theorem:
+    // Whenever `write_elf_archive(members) = Some(bytes)`, `read(bytes)` succeeds with `Some(arc)`
+    // preserving every member's name/metadata/body in order, and the `"/"` symbol table satisfies
+    // both `SymtabSound(arc)` (every symbol points to the exact file offset of an ELF64 member
+    // exporting it as a defined `STB_GLOBAL` symbol) and `SymtabComplete(arc)` (every defined
+    // `STB_GLOBAL` symbol of every member is indexed at that member's exact header offset).
+    theorem elf_archive_symtab_sound(
+        members: List<MemberSpec>, bytes: List<u8>,
+        h: write_elf_archive(members) = Some(bytes),
+    ):
+        ∃ arc: Archive,
+        read(bytes) = Some(arc)
+            ∧ arc.members.map(λ m => MemberSpec::mk(m.name, m.mtime, m.uid, m.gid, m.mode, m.body)) = members
+            ∧ SymtabSound(arc)
+            ∧ SymtabComplete(arc)
+    {
+        match hi: elf_inputs_of(members) {
+            None => { rw(write_elf_archive, hi) in h; false_elim(Option::none_ne_some(h)) },
+            Some(inputs) => {
+                rw(write_elf_archive, hi, Option::bind) in h;
+                have ⟨valid, specs_eq⟩ := elf_inputs_of_valid(members, inputs, hi);
+                have rd := archive_reads(inputs, bytes, h);
+                have ⟨snd, cmp⟩ := layout_symtab_sound(inputs, first_member_offset(inputs), valid);
+                have mems_eq:
+                    expected_archive(inputs).members.map(λ m => MemberSpec::mk(m.name, m.mtime, m.uid, m.gid, m.mode, m.body))
+                    = members
+                    := layout_members_specs(inputs, first_member_offset(inputs)).trans(specs_eq);
+                ⟨expected_archive(inputs), rd, mems_eq, snd, cmp⟩
+            },
+        }
+    }
+
+    // ## Concrete verification checks
+
+    // Empty archive is literally `"!<arch>\n"` and round-trips to `Archive::mk([], [])`.
+    theorem empty_archive_reads: write_archive([]) = Some(MAGIC) ∧ read(MAGIC) = Some(Archive::mk([], [])) {
+        have f0 := fits_base_zero(10, 10, by omega);
+        have ok: can_write_archive([]) = true := { rw(can_write_archive, f0); Refl() };
+        have w: write_archive([]) = Some(MAGIC) := { rw(write_archive, ok); Refl() };
+        ⟨w, archive_reads([], MAGIC, w)⟩
+    }
+
+    theorem fits_4_of_lt_256(n: ℕ, lt: n < 256): Bytes::fits(4)(n) = true {
+        have q0: n / 256 = 0 := div_of_lt(n, 256, lt);
+        have step: Bytes::fits(4)(n) = Bytes::fits(3)(n / 256) := Refl();
+        have z3: Bytes::fits(3)(0) = true := {
+            have z0: 0 / 256 = 0 := div_of_lt(0, 256, by omega);
+            have s3: Bytes::fits(3)(0) = Bytes::fits(2)(0 / 256) := Refl();
+            have s2: Bytes::fits(2)(0) = Bytes::fits(1)(0 / 256) := Refl();
+            have s1: Bytes::fits(1)(0) = Bytes::fits(0)(0 / 256) := Refl();
+            rw(s3, z0, s2, z0, s1, z0);
+            Refl()
+        };
+        rw(step, q0);
+        z3
+    }
+
+    theorem fits_base_of_div(
+        base, k, n, q: ℕ,
+        hq: n / base = q,
+        hrest: fits_base(base, k, q) = true,
+    ): fits_base(base, Succ(k), n) = true {
+        rw(fits_base, hq);
+        hrest
+    }
+
+    // A short-name member (odd size 3) with one 3-byte exported symbol round-trips cleanly.
+    theorem short_member_archive_reads(
+        name, body, sym: List<u8>,
+        vname: valid_member_name(name) = true, short: Nat::le_bool(name.len(), MAX_SHORT_NAME) = true,
+        blen: body.len() = 3, scstr: Bytes::is_cstr(sym) = true, slen: sym.len() = 3,
+    ): let inp := MemberInput::mk(MemberSpec::mk(name, 0, 0, 0, 0, body), [sym]);
+        ∃ bytes: List<u8>, write_archive([inp]) = Some(bytes) ∧ read(bytes) = Some(expected_archive([inp]))
+    {
+        let inp := MemberInput::mk(MemberSpec::mk(name, 0, 0, 0, 0, body), [sym]);
+        have ok: can_write_archive([inp]) = true := {
+            have f0_12 := fits_base_zero(10, 12, by omega);
+            have f0_6 := fits_base_zero(10, 6, by omega);
+            have f0_8 := fits_base_zero(8, 8, by omega);
+            have f0_10 := fits_base_zero(10, 10, by omega);
+            have f3_10 := fits_base_of_lt(10, 10, 3, by omega, by omega, by omega);
+            have f12_10: fits_base(10, 10, 12) = true := fits_base_of_div(
+                10,
+                9,
+                12,
+                1,
+                div_mod_unique(10, 1, 2, Refl(), by omega).left,
+                fits_base_of_lt(10, 9, 1, by omega, by omega, by omega),
+            );
+            have f1_4: Bytes::fits(4)(1) = true := fits_4_of_lt_256(1, by omega);
+            have f80_4: Bytes::fits(4)(80) = true := fits_4_of_lt_256(80, by omega);
+            have lt_eq: build_longtab_from([inp].map(λ e => e.spec.name), 0) = ([], [encode_short_name(name)]) := {
+                rw(List::map, build_longtab_from, short);
+                Refl()
+            };
+            have sym_len12: write_symtab(layout_members([inp], first_member_offset([inp])).snd).len() = 12 := {
+                have wl := write_symtab_len(layout_members([inp], first_member_offset([inp])).snd);
+                rw(wl, layout_members, member_exports_entries, List::append, List::map, cstrs_len, slen);
+                Refl()
+            };
+            have off80: first_member_offset([inp]) = 80 := {
+                have m12: member_pad(12) = 0 := mul_mod_self(6, 2, by omega);
+                have step: first_member_offset([inp]) = 8 + (60 + 12 + member_pad(12)) + 0 := {
+                    rw(first_member_offset, lt_eq, all_export_names, List::append, cstrs_len, slen, member_total_len);
+                    Refl()
+                };
+                rw(step, m12);
+                Refl()
+            };
+            have mf_ok: members_fit([inp]) = true := {
+                rw(members_fit, vname, blen, f0_12, f0_6, f0_8, f3_10);
+                Refl()
+            };
+            have lf_ok: longtab_offsets_fit([inp].map(λ e => e.spec.name), 0) = true := {
+                rw(List::map, longtab_offsets_fit, short);
+                Refl()
+            };
+            have sf_ok: symtab_fits(layout_members([inp], first_member_offset([inp])).snd) = true := {
+                rw(off80, symtab_fits, layout_members, member_exports_entries, List::append, symtab_entries_fit, f1_4, f80_4, scstr);
+                Refl()
+            };
+            have sl_ok: fits_base(10, 10, write_symtab(layout_members([inp], first_member_offset([inp])).snd).len()) = true := {
+                rw(sym_len12);
+                f12_10
+            };
+            have lt_ok: fits_base(10, 10, build_longtab_from([inp].map(λ e => e.spec.name), 0).fst.len()) = true := {
+                rw(lt_eq);
+                f0_10
+            };
+            rw(can_write_archive, mf_ok, lf_ok, lt_ok, sf_ok, sl_ok);
+            Refl()
+        };
+        have w: write_archive([inp]) = Some(write_archive_bytes([inp])) := { rw(write_archive, ok); Refl() };
+        ⟨write_archive_bytes([inp]), w, archive_reads([inp], write_archive_bytes([inp]), w)⟩
+    }
+}

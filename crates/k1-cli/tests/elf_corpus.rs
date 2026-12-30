@@ -27,7 +27,8 @@ int main(int argc, char **argv) {
         fprintf(stderr, "NULL/0 buffer: validate_elf64_deep_u64 did not return 1\n");
         return 1;
     }
-    if (count_symbols_u64(NULL, 0) != 0 || count_relas_u64(NULL, 0) != 0 || count_dynamic_u64(NULL, 0) != 0) {
+    if (count_symbols_u64(NULL, 0) != 0 || count_relas_u64(NULL, 0) != 0 || count_dynamic_u64(NULL, 0) != 0
+        || count_notes_u64(NULL, 0) != 0 || count_groups_u64(NULL, 0) != 0) {
         fprintf(stderr, "NULL/0 buffer: Layer 2 counters did not return 0\n");
         return 1;
     }
@@ -71,12 +72,16 @@ int main(int argc, char **argv) {
         uint64_t syms = count_symbols_u64(buf, (uint64_t)sz);
         uint64_t relas = count_relas_u64(buf, (uint64_t)sz);
         uint64_t dyn = count_dynamic_u64(buf, (uint64_t)sz);
-        printf("%llu\t%llu\t%llu\t%llu\t%llu\t%s\n",
+        uint64_t notes = count_notes_u64(buf, (uint64_t)sz);
+        uint64_t groups = count_groups_u64(buf, (uint64_t)sz);
+        printf("%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%s\n",
             (unsigned long long)base,
             (unsigned long long)deep,
             (unsigned long long)syms,
             (unsigned long long)relas,
             (unsigned long long)dyn,
+            (unsigned long long)notes,
+            (unsigned long long)groups,
             argv[i]);
         free(buf);
     }
@@ -202,25 +207,54 @@ fn parse_contains_count(line: &str) -> Option<u64> {
     after.split_whitespace().next()?.parse::<u64>().ok()
 }
 
-fn readelf_layer2_counts(path: &Path) -> (u64, u64, u64) {
-    let out = Command::new("readelf").env("LC_ALL", "C").args(["-sW", "-rW", "-dW"]).arg(path).output().unwrap();
-    assert!(out.status.success(), "readelf -sW -rW -dW failed on {}: {}", path.display(), String::from_utf8_lossy(&out.stderr));
+fn readelf_layer2_counts(path: &Path) -> (u64, u64, u64, u64, u64) {
+    let out = Command::new("readelf").env("LC_ALL", "C").args(["-sW", "-rW", "-dW", "-n", "-g"]).arg(path).output().unwrap();
+    assert!(
+        out.status.success(),
+        "readelf -sW -rW -dW -n -g failed on {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&out.stderr),
+    );
     let stdout = String::from_utf8(out.stdout).unwrap();
-    let (mut syms, mut relas, mut dyn_entries) = (0u64, 0u64, 0u64);
+    let (mut syms, mut relas, mut dyn_entries, mut notes, mut groups) = (0u64, 0u64, 0u64, 0u64, 0u64);
+    let mut in_notes_block = false;
+    let mut in_notes_table = false;
     for line in stdout.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with("Symbol table ") {
+            in_notes_block = false;
+            in_notes_table = false;
             syms += parse_contains_count(trimmed)
                 .unwrap_or_else(|| panic!("bad Symbol table line `{trimmed}` for {}", path.display()));
         } else if trimmed.starts_with("Relocation section ") {
+            in_notes_block = false;
+            in_notes_table = false;
             relas += parse_contains_count(trimmed)
                 .unwrap_or_else(|| panic!("bad Relocation section line `{trimmed}` for {}", path.display()));
         } else if trimmed.starts_with("Dynamic section ") {
+            in_notes_block = false;
+            in_notes_table = false;
             dyn_entries += parse_contains_count(trimmed)
                 .unwrap_or_else(|| panic!("bad Dynamic section line `{trimmed}` for {}", path.display()));
+        } else if trimmed.contains("group section [") && trimmed.contains(" contains ") {
+            in_notes_block = false;
+            in_notes_table = false;
+            groups += 1;
+        } else if trimmed.starts_with("Displaying notes found") {
+            in_notes_block = true;
+            in_notes_table = false;
+        } else if in_notes_block && !in_notes_table && line.starts_with("  Owner") {
+            in_notes_table = true;
+        } else if in_notes_table {
+            if trimmed.is_empty() || !line.starts_with("  ") {
+                in_notes_block = false;
+                in_notes_table = false;
+            } else if line.as_bytes().get(2).is_some_and(|b| !b.is_ascii_whitespace()) {
+                notes += 1;
+            }
         }
     }
-    (syms, relas, dyn_entries)
+    (syms, relas, dyn_entries, notes, groups)
 }
 
 #[test]
@@ -231,7 +265,7 @@ fn elf_corpus_manifest_and_provenance() {
     assert!(!fs::read_to_string(root.join("LICENSE")).unwrap().trim().is_empty());
 
     let fixtures = load_manifest();
-    assert!(fixtures.len() >= 50, "expected >= 50 fixtures, got {}", fixtures.len());
+    assert!(fixtures.len() >= 65, "expected >= 65 fixtures, got {}", fixtures.len());
 
     let mut seen_paths = BTreeSet::new();
     let mut seen_base_errors = BTreeSet::new();
@@ -269,12 +303,12 @@ fn elf_corpus_manifest_and_provenance() {
         seen_deep_errors.insert(fx.expected_deep_error);
     }
 
-    assert!(valid_count >= 20, "expected >= 20 valid fixtures, got {valid_count}");
-    assert!(invalid_count >= 27, "expected >= 27 malformed/negative fixtures, got {invalid_count}");
+    assert!(valid_count >= 26, "expected >= 26 valid fixtures, got {valid_count}");
+    assert!(invalid_count >= 38, "expected >= 38 malformed/negative fixtures, got {invalid_count}");
     for code in 0..=15 {
         assert!(seen_base_errors.contains(&code), "corpus does not cover base error code {code}");
     }
-    for code in 0..=22 {
+    for code in 0..=25 {
         assert!(seen_deep_errors.contains(&code), "corpus does not cover deep error code {code}");
     }
 }
@@ -311,6 +345,8 @@ fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
         "--export", "Elf::Raw::count_symbols_u64",
         "--export", "Elf::Raw::count_relas_u64",
         "--export", "Elf::Raw::count_dynamic_u64",
+        "--export", "Elf::Raw::count_notes_u64",
+        "--export", "Elf::Raw::count_groups_u64",
         "--obj", "elf_val.o",
         "--header", "elf_val.h",
     ]);
@@ -326,6 +362,8 @@ fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
         "uint64_t count_symbols_u64(const uint8_t *file, uint64_t file_length);",
         "uint64_t count_relas_u64(const uint8_t *file, uint64_t file_length);",
         "uint64_t count_dynamic_u64(const uint8_t *file, uint64_t file_length);",
+        "uint64_t count_notes_u64(const uint8_t *file, uint64_t file_length);",
+        "uint64_t count_groups_u64(const uint8_t *file, uint64_t file_length);",
     ] {
         assert!(header.contains(sig), "missing `{sig}` in header:\n{header}");
     }
@@ -419,12 +457,14 @@ fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
 
     for (target, line) in targets.iter().zip(lines) {
         let cols: Vec<&str> = line.split('\t').collect();
-        assert_eq!(cols.len(), 6, "malformed output line `{line}`");
+        assert_eq!(cols.len(), 8, "malformed output line `{line}`");
         let got_base: u64 = cols[0].parse().unwrap_or_else(|e| panic!("bad base code `{}`: {e}", cols[0]));
         let got_deep: u64 = cols[1].parse().unwrap_or_else(|e| panic!("bad deep code `{}`: {e}", cols[1]));
         let got_syms: u64 = cols[2].parse().unwrap_or_else(|e| panic!("bad sym count `{}`: {e}", cols[2]));
         let got_relas: u64 = cols[3].parse().unwrap_or_else(|e| panic!("bad rela count `{}`: {e}", cols[3]));
         let got_dyn: u64 = cols[4].parse().unwrap_or_else(|e| panic!("bad dyn count `{}`: {e}", cols[4]));
+        let got_notes: u64 = cols[5].parse().unwrap_or_else(|e| panic!("bad note count `{}`: {e}", cols[5]));
+        let got_groups: u64 = cols[6].parse().unwrap_or_else(|e| panic!("bad group count `{}`: {e}", cols[6]));
 
         assert_eq!(
             got_base, target.expected_base,
@@ -440,12 +480,14 @@ fn proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains() {
             assert_eq!(got_syms, 0, "{}: invalid binary must report 0 symbols", target.label);
             assert_eq!(got_relas, 0, "{}: invalid binary must report 0 relas", target.label);
             assert_eq!(got_dyn, 0, "{}: invalid binary must report 0 dynamic entries", target.label);
+            assert_eq!(got_notes, 0, "{}: invalid binary must report 0 notes", target.label);
+            assert_eq!(got_groups, 0, "{}: invalid binary must report 0 groups", target.label);
         } else if use_readelf && target.check_readelf_counts {
-            let (exp_syms, exp_relas, exp_dyn) = readelf_layer2_counts(&target.path);
+            let (exp_syms, exp_relas, exp_dyn, exp_notes, exp_groups) = readelf_layer2_counts(&target.path);
             assert_eq!(
-                (got_syms, got_relas, got_dyn),
-                (exp_syms, exp_relas, exp_dyn),
-                "{}: Layer 2 counts (syms, relas, dyn) disagreed with readelf -sW -rW -dW",
+                (got_syms, got_relas, got_dyn, got_notes, got_groups),
+                (exp_syms, exp_relas, exp_dyn, exp_notes, exp_groups),
+                "{}: Layer 2 counts (syms, relas, dyn, notes, groups) disagreed with readelf -sW -rW -dW -n -g",
                 target.label,
             );
         }

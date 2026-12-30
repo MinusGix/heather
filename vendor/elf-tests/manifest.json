@@ -23,7 +23,10 @@
     "19": "ERR_BAD_RELA_SIZE",
     "20": "ERR_BAD_RELA_LINK",
     "21": "ERR_BAD_RELA_SYM",
-    "22": "ERR_BAD_DYNAMIC"
+    "22": "ERR_BAD_DYNAMIC",
+    "23": "ERR_BAD_SHNDX",
+    "24": "ERR_BAD_NOTE",
+    "25": "ERR_BAD_GROUP"
   },
   "fixtures": [
     {
@@ -339,6 +342,84 @@
       "expected_deep_error": 0
     },
     {
+      "path": "synthetic/valid/valid_shn_xindex.o",
+      "origin": "synthetic (generate_edge_cases.py)",
+      "license": "MIT OR Apache-2.0",
+      "expected_valid": true,
+      "expected_error": 0,
+      "expected_e_type": 1,
+      "expected_e_machine": 62,
+      "expected_phnum": 0,
+      "expected_shnum": 6,
+      "notes": "ET_REL with SHN_XINDEX e_shstrndx (shdr[0].sh_link=5) and SHT_SYMTAB_SHNDX",
+      "expected_deep_error": 0
+    },
+    {
+      "path": "synthetic/valid/valid_sht_group.o",
+      "origin": "synthetic (generate_edge_cases.py)",
+      "license": "MIT OR Apache-2.0",
+      "expected_valid": true,
+      "expected_error": 0,
+      "expected_e_type": 1,
+      "expected_e_machine": 62,
+      "expected_phnum": 0,
+      "expected_shnum": 6,
+      "notes": "ET_REL with SHT_GROUP (GRP_COMDAT) referencing member section .text._Z3foov",
+      "expected_deep_error": 0
+    },
+    {
+      "path": "synthetic/valid/valid_notes_4_and_8.elf",
+      "origin": "synthetic (generate_edge_cases.py)",
+      "license": "MIT OR Apache-2.0",
+      "expected_valid": true,
+      "expected_error": 0,
+      "expected_e_type": 3,
+      "expected_e_machine": 62,
+      "expected_phnum": 3,
+      "expected_shnum": 5,
+      "notes": "ET_DYN with 4-byte aligned SHT_NOTE/PT_NOTE (2 notes) and 8-byte aligned .note.gnu.property (2 notes)",
+      "expected_deep_error": 0
+    },
+    {
+      "path": "synthetic/valid/valid_aarch64_obj.o",
+      "origin": "synthetic (generate_edge_cases.py)",
+      "license": "MIT OR Apache-2.0",
+      "expected_valid": true,
+      "expected_error": 0,
+      "expected_e_type": 1,
+      "expected_e_machine": 183,
+      "expected_phnum": 0,
+      "expected_shnum": 6,
+      "notes": "EM_AARCH64 (183) ET_REL object with .text, .symtab, .strtab, and R_AARCH64_CALL26 SHT_RELA",
+      "expected_deep_error": 0
+    },
+    {
+      "path": "synthetic/valid/valid_aarch64_64k_pie.elf",
+      "origin": "synthetic (generate_edge_cases.py)",
+      "license": "MIT OR Apache-2.0",
+      "expected_valid": true,
+      "expected_error": 0,
+      "expected_e_type": 3,
+      "expected_e_machine": 183,
+      "expected_phnum": 4,
+      "expected_shnum": 0,
+      "notes": "EM_AARCH64 64 KiB page-aligned static PIE with PT_DYNAMIC, PT_NOTE (sectionless fallback), and PT_GNU_STACK",
+      "expected_deep_error": 0
+    },
+    {
+      "path": "synthetic/valid/valid_riscv64_exec.elf",
+      "origin": "synthetic (generate_edge_cases.py)",
+      "license": "MIT OR Apache-2.0",
+      "expected_valid": true,
+      "expected_error": 0,
+      "expected_e_type": 2,
+      "expected_e_machine": 243,
+      "expected_phnum": 1,
+      "expected_shnum": 0,
+      "notes": "EM_RISCV (243) ET_EXEC with e_flags=5 (EF_RISCV_RVC | EF_RISCV_FLOAT_ABI_DOUBLE) and RX PT_LOAD",
+      "expected_deep_error": 0
+    },
+    {
       "path": "synthetic/malformed/bad_empty.bin",
       "origin": "synthetic (generate_edge_cases.py)",
       "license": "MIT OR Apache-2.0",
@@ -547,6 +628,19 @@
       "notes": "e_shstrndx=1 when e_shnum=0"
     },
     {
+      "path": "synthetic/malformed/bad_shn_xindex_link_oob.bin",
+      "origin": "synthetic (generate_edge_cases.py)",
+      "license": "MIT OR Apache-2.0",
+      "expected_valid": false,
+      "expected_error": 11,
+      "expected_deep_error": 11,
+      "expected_e_type": null,
+      "expected_e_machine": null,
+      "expected_phnum": null,
+      "expected_shnum": null,
+      "notes": "e_shstrndx=SHN_XINDEX (0xffff) with shdr[0].sh_link=5 >= e_shnum=2"
+    },
+    {
       "path": "synthetic/malformed/bad_pt_load_filesz_gt_memsz.bin",
       "origin": "synthetic (generate_edge_cases.py)",
       "license": "MIT OR Apache-2.0",
@@ -740,6 +834,84 @@
       "expected_phnum": null,
       "expected_shnum": null,
       "notes": "PT_DYNAMIC has p_filesz=20 not divisible by 16 (base-valid, deep ERR_BAD_DYNAMIC)"
+    },
+    {
+      "path": "synthetic/malformed/bad_deep_pt_dynamic_oob.bin",
+      "origin": "synthetic (generate_edge_cases.py)",
+      "license": "MIT OR Apache-2.0",
+      "expected_valid": false,
+      "expected_error": 0,
+      "expected_deep_error": 22,
+      "expected_e_type": null,
+      "expected_e_machine": null,
+      "expected_phnum": null,
+      "expected_shnum": null,
+      "notes": "PT_DYNAMIC has p_filesz=0 with p_offset=0x1000 past EOF (base-valid, deep ERR_BAD_DYNAMIC)"
+    },
+    {
+      "path": "synthetic/malformed/bad_deep_shndx.bin",
+      "origin": "synthetic (generate_edge_cases.py)",
+      "license": "MIT OR Apache-2.0",
+      "expected_valid": false,
+      "expected_error": 0,
+      "expected_deep_error": 23,
+      "expected_e_type": null,
+      "expected_e_machine": null,
+      "expected_phnum": null,
+      "expected_shnum": null,
+      "notes": "SHT_SYMTAB_SHNDX entry count 1 != linked SHT_SYMTAB symbol count 2 (base-valid, deep ERR_BAD_SHNDX)"
+    },
+    {
+      "path": "synthetic/malformed/bad_deep_sht_note_trunc.bin",
+      "origin": "synthetic (generate_edge_cases.py)",
+      "license": "MIT OR Apache-2.0",
+      "expected_valid": false,
+      "expected_error": 0,
+      "expected_deep_error": 24,
+      "expected_e_type": null,
+      "expected_e_machine": null,
+      "expected_phnum": null,
+      "expected_shnum": null,
+      "notes": "SHT_NOTE descriptor truncated past section size (base-valid, deep ERR_BAD_NOTE)"
+    },
+    {
+      "path": "synthetic/malformed/bad_deep_pt_note_oob.bin",
+      "origin": "synthetic (generate_edge_cases.py)",
+      "license": "MIT OR Apache-2.0",
+      "expected_valid": false,
+      "expected_error": 0,
+      "expected_deep_error": 24,
+      "expected_e_type": null,
+      "expected_e_machine": null,
+      "expected_phnum": null,
+      "expected_shnum": null,
+      "notes": "PT_NOTE has p_filesz=0 with p_offset=0x1000 past EOF (base-valid, deep ERR_BAD_NOTE)"
+    },
+    {
+      "path": "synthetic/malformed/bad_deep_group_size.bin",
+      "origin": "synthetic (generate_edge_cases.py)",
+      "license": "MIT OR Apache-2.0",
+      "expected_valid": false,
+      "expected_error": 0,
+      "expected_deep_error": 25,
+      "expected_e_type": null,
+      "expected_e_machine": null,
+      "expected_phnum": null,
+      "expected_shnum": null,
+      "notes": "SHT_GROUP has sh_size=2 < 4 (base-valid, deep ERR_BAD_GROUP)"
+    },
+    {
+      "path": "synthetic/malformed/bad_deep_group_member_oob.bin",
+      "origin": "synthetic (generate_edge_cases.py)",
+      "license": "MIT OR Apache-2.0",
+      "expected_valid": false,
+      "expected_error": 0,
+      "expected_deep_error": 25,
+      "expected_e_type": null,
+      "expected_e_machine": null,
+      "expected_phnum": null,
+      "expected_shnum": null,
+      "notes": "SHT_GROUP member section index 99 >= e_shnum=4 (base-valid, deep ERR_BAD_GROUP)"
     }
   ]
 }

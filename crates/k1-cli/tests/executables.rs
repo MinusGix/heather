@@ -25,7 +25,7 @@ fn main(errors: &mut Errors, out: &mut Output) → u8 {
 }
 "#;
 
-fn assert_page_separated_elf(elf: &[u8]) {
+fn assert_page_separated_elf(elf: &[u8], expect_rodata: bool) {
     const PT_LOAD: u32 = 1;
     const PT_GNU_STACK: u32 = 0x6474_e551;
     const PF_X: u32 = 1;
@@ -40,7 +40,8 @@ fn assert_page_separated_elf(elf: &[u8]) {
     let phentsize = usize::from(u16_at(54));
     let phnum = usize::from(u16_at(56));
     assert_eq!((phoff, phentsize), (64, 56));
-    assert!(phnum >= 3, "expected PT_GNU_STACK + PF_R header + PF_R|PF_X code, got {phnum} phdrs");
+    let min_phdrs = 3 + usize::from(expect_rodata);
+    assert!(phnum >= min_phdrs, "expected at least {min_phdrs} phdrs (expect_rodata={expect_rodata}), got {phnum}");
     let phdr = |i: usize| {
         let base = phoff + i * phentsize;
         (u32_at(base), u32_at(base + 4), u64_at(base + 8), u64_at(base + 16), u64_at(base + 32), u64_at(base + 40), u64_at(base + 48))
@@ -54,14 +55,28 @@ fn assert_page_separated_elf(elf: &[u8]) {
     let (c_type, c_flags, c_off, c_vaddr, c_filesz, c_memsz, c_align) = phdr(2);
     assert_eq!((c_type, c_flags, c_off, c_vaddr, c_align), (PT_LOAD, PF_R | PF_X, 0x1000, 0x40_1000, 4096));
     assert!(c_filesz > 0 && c_filesz == c_memsz);
-    // Every PT_LOAD has page-aligned p_offset and p_vaddr, and honors W^X.
+    // Optional phdr[3]: dedicated PF_R read-only `.rodata` segment iff constants are non-empty.
+    let bss_start = if expect_rodata {
+        let ro_off = (0x1000 + c_filesz).next_multiple_of(4096);
+        let ro_vaddr = 0x40_0000 + ro_off;
+        let (r_type, r_flags, r_off, r_vaddr, r_filesz, r_memsz, r_align) = phdr(3);
+        assert_eq!((r_type, r_flags, r_off, r_vaddr, r_align), (PT_LOAD, PF_R, ro_off, ro_vaddr, 4096));
+        assert!(r_filesz > 0 && r_filesz == r_memsz, "bad .rodata sizes: filesz={r_filesz}, memsz={r_memsz}");
+        4
+    } else {
+        3
+    };
+    // Every PT_LOAD has page-aligned p_offset and p_vaddr, and honors W^X; any remaining LOADs are RW BSS.
     for i in 1..phnum {
-        let (p_type, p_flags, p_off, p_vaddr, _, _, p_align) = phdr(i);
+        let (p_type, p_flags, p_off, p_vaddr, p_filesz, _, p_align) = phdr(i);
         assert_eq!(p_type, PT_LOAD);
         assert_eq!(p_off % 4096, 0, "phdr[{i}] p_offset {p_off:#x} not page-aligned");
         assert_eq!(p_vaddr % 4096, 0, "phdr[{i}] p_vaddr {p_vaddr:#x} not page-aligned");
         assert_eq!(p_align, 4096);
         assert_ne!(p_flags & (PF_W | PF_X), PF_W | PF_X, "phdr[{i}] violates W^X");
+        if i >= bss_start {
+            assert_eq!((p_flags, p_filesz), (PF_R | PF_W, 0), "unexpected non-BSS phdr[{i}] after code/rodata");
+        }
     }
 }
 
@@ -72,7 +87,7 @@ fn a_main_becomes_a_program_without_a_linker() {
     let said = at.beside(&["build", "prints.hthr", "--proof", "proof.hthr"]);
     // The first build after a change of the compiler also says that it checks the compiler.
     assert!(said.contains("Proved: when Linux starts the program, ") && said.contains("\nwrote prints, proof.hthr\n"), "{said}");
-    assert_page_separated_elf(&fs::read(at.0.join("prints")).unwrap());
+    assert_page_separated_elf(&fs::read(at.0.join("prints")).unwrap(), true);
     let start = |to: Stdio| Command::new(at.0.join("prints")).env_clear().stdout(to).stderr(Stdio::piped()).output().unwrap();
     let out = start(Stdio::piped());
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(200), &b"...HELLO\nend\n"[..], &b"hello\n"[..]));
@@ -153,7 +168,7 @@ fn a_program_reads_its_input_to_the_end() {
     at.write("passes.hthr", PASSES);
     at.beside(&["build", "passes.hthr", "--proof", "proof.hthr"]);
     at.beside(&["check", "proof.hthr"]);
-    assert_page_separated_elf(&fs::read(at.0.join("passes")).unwrap());
+    assert_page_separated_elf(&fs::read(at.0.join("passes")).unwrap(), true);
     let start = |program: &str, input: Stdio| Command::new(at.0.join(program)).stdin(input).output().unwrap();
     // One byte, exactly a page, one more, and several pages.
     for size in [0, 1, 4096, 4097, 50_000] {
@@ -437,7 +452,7 @@ fn main(args: List<Text>, input: &mut impl Read, out: &mut impl Write) → Resul
     at.write("hello.hthr", "import std::world;\n\nfn main<W: Write>(out: &mut W) { let _ := out.write(b\"Hello!\\n\"); }\n");
     at.beside(&["build", "marks.hthr", "--proof", "proof.hthr"]);
     at.beside(&["check", "proof.hthr"]);
-    assert_page_separated_elf(&fs::read(at.0.join("marks")).unwrap());
+    assert_page_separated_elf(&fs::read(at.0.join("marks")).unwrap(), true);
     at.beside(&["build", "hello.hthr"]);
     // Here nothing comes from outside. The kernel could run it to see what it gives, and that would take too long.
     at.write("many.hthr", r#"import std::world;
@@ -603,9 +618,9 @@ fn main(args: List<Text>, disk: &mut StandardDisk, out: &mut impl Write) → Res
     let (good, said) = at.heather(&["check", "wrong_byte.hthr"]);
     assert!(!good, "corrupting ELF magic in proof should fail:\n{said}");
 
-    // Verify raw ELF program headers: W^X, page separation, and BSS stack at 0x0e00000000.
+    // Verify raw ELF program headers: W^X, page separation, PF_R .rodata, and BSS stack at 0x0e00000000.
     let seg_elf = fs::read(at.0.join("app_seg")).unwrap();
-    assert_page_separated_elf(&seg_elf);
+    assert_page_separated_elf(&seg_elf, true);
     let u16_at = |elf: &[u8], at: usize| u16::from_le_bytes(elf[at..at + 2].try_into().unwrap());
     let u32_at = |elf: &[u8], at: usize| u32::from_le_bytes(elf[at..at + 4].try_into().unwrap());
     let u64_at = |elf: &[u8], at: usize| u64::from_le_bytes(elf[at..at + 8].try_into().unwrap());
@@ -675,7 +690,7 @@ fn main(args: List<Text>, disk: &mut StandardDisk, out: &mut impl Write) → Res
     assert!(!good && said.contains("--stack is for a program"), "{said}");
 }
 
-fn assert_static_pie_elf(elf: &[u8], expected_bss_vaddrs: &[u64]) {
+fn assert_static_pie_elf(elf: &[u8], expect_rodata: bool, expected_bss_vaddrs: &[u64]) -> Option<(u64, u64)> {
     const ET_DYN: u16 = 3;
     const PT_LOAD: u32 = 1;
     const PT_DYNAMIC: u32 = 2;
@@ -699,7 +714,13 @@ fn assert_static_pie_elf(elf: &[u8], expected_bss_vaddrs: &[u64]) {
     let phentsize = usize::from(u16_at(54));
     let phnum = usize::from(u16_at(56));
     assert_eq!((phoff, phentsize), (64, 56));
-    assert_eq!(phnum, 4 + expected_bss_vaddrs.len(), "expected GNU_STACK + DYNAMIC + hdr LOAD + code LOAD + {} BSS LOADs", expected_bss_vaddrs.len());
+    let ro_count = usize::from(expect_rodata);
+    assert_eq!(
+        phnum,
+        4 + ro_count + expected_bss_vaddrs.len(),
+        "expected GNU_STACK + DYNAMIC + hdr LOAD + code LOAD + {ro_count} rodata LOAD + {} BSS LOADs",
+        expected_bss_vaddrs.len(),
+    );
 
     let phdr = |i: usize| {
         let base = phoff + i * phentsize;
@@ -721,6 +742,17 @@ fn assert_static_pie_elf(elf: &[u8], expected_bss_vaddrs: &[u64]) {
     assert_eq!((c_type, c_flags, c_off, c_vaddr, c_align), (PT_LOAD, PF_R | PF_X, 0x1000, 0x1000, 4096));
     assert!(c_filesz > 0 && c_filesz == c_memsz);
 
+    // Optional phdr[4]: dedicated PF_R `.rodata` PT_LOAD iff constants are non-empty.
+    let rodata = if expect_rodata {
+        let ro_expected = (0x1000 + c_filesz).next_multiple_of(4096);
+        let (r_type, r_flags, r_off, r_vaddr, r_filesz, r_memsz, r_align) = phdr(4);
+        assert_eq!((r_type, r_flags, r_off, r_vaddr, r_align), (PT_LOAD, PF_R, ro_expected, ro_expected, 4096));
+        assert!(r_filesz > 0 && r_filesz == r_memsz, "bad .rodata sizes: filesz={r_filesz}, memsz={r_memsz}");
+        Some((r_off, r_vaddr))
+    } else {
+        None
+    };
+
     // Zero PT_INTERP and W^X clean across all phdrs.
     for i in 0..phnum {
         let (p_type, p_flags, ..) = phdr(i);
@@ -731,13 +763,14 @@ fn assert_static_pie_elf(elf: &[u8], expected_bss_vaddrs: &[u64]) {
     }
     // Check each zero-file-byte BSS PT_LOAD matches expected vaddrs in order.
     let mut bss_vaddrs = Vec::new();
-    for i in 4..phnum {
+    for i in (4 + ro_count)..phnum {
         let (p_type, p_flags, p_off, p_vaddr, p_filesz, p_memsz, p_align) = phdr(i);
         assert_eq!((p_type, p_flags, p_off, p_filesz, p_align), (PT_LOAD, PF_R | PF_W, 0, 0, 4096));
         assert!(p_memsz > 0 && p_vaddr % 4096 == 0, "bad BSS phdr[{i}]: vaddr={p_vaddr:#x}, memsz={p_memsz:#x}");
         bss_vaddrs.push(p_vaddr);
     }
     assert_eq!(bss_vaddrs, expected_bss_vaddrs);
+    rodata
 }
 
 fn assert_pie_external_tools(path: &std::path::Path) {
@@ -794,7 +827,7 @@ fn static_pie_executables_cover_all_bss_shapes_and_segment_stack() {
     let (good, said) = at.heather(&["check", "wrong0.hthr"]);
     assert!(!good, "tampered 0-BSS PIE proof must fail:\n{said}");
     let pie0 = fs::read(at.0.join("prints_pie")).unwrap();
-    assert_static_pie_elf(&pie0, &[]);
+    assert_static_pie_elf(&pie0, true, &[]);
     assert_pie_external_tools(&at.0.join("prints_pie"));
     let out = Command::new(at.0.join("prints_pie")).env_clear().output().unwrap();
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(200), &b"...HELLO\nend\n"[..], &b"hello\n"[..]));
@@ -804,7 +837,7 @@ fn static_pie_executables_cover_all_bss_shapes_and_segment_stack() {
     // Cache separation: non-PIE build of the same source must produce ET_EXEC (distinct bytes).
     at.beside(&["build", "prints.hthr", "--out", "prints_exec"]);
     let exec0 = fs::read(at.0.join("prints_exec")).unwrap();
-    assert_page_separated_elf(&exec0);
+    assert_page_separated_elf(&exec0, true);
     assert_ne!(pie0, exec0, "--pie and non-PIE must not collide in cache");
 
     // 2. 1-BSS (`Input` + `Output` + `Errors`, 64 KiB BSS at 0x10000000).
@@ -812,7 +845,7 @@ fn static_pie_executables_cover_all_bss_shapes_and_segment_stack() {
     at.beside(&["build", "passes.hthr", "--pie", "--out", "passes_pie", "--proof", "proof1.hthr"]);
     at.beside(&["check", "proof1.hthr"]);
     assert!(at.read("proof1.hthr").contains("theorem made: whole.MadePie(main, file)"));
-    assert_static_pie_elf(&fs::read(at.0.join("passes_pie")).unwrap(), &[0x1000_0000]);
+    assert_static_pie_elf(&fs::read(at.0.join("passes_pie")).unwrap(), true, &[0x1000_0000]);
     assert_pie_external_tools(&at.0.join("passes_pie"));
     let payload: Vec<u8> = (0..50_000u32).map(|i| (i * 37 % 251) as u8).collect();
     fs::write(at.0.join("payload"), &payload).unwrap();
@@ -849,7 +882,7 @@ fn main(args: List<Text>, disk: &mut StandardDisk, out: &mut impl Write) → Res
     let (good, said) = at.heather(&["check", "wrong2.hthr"]);
     assert!(!good, "tampered 2-BSS PIE proof must fail:\n{said}");
     let pie2 = fs::read(at.0.join("app_pie")).unwrap();
-    assert_static_pie_elf(&pie2, &[0x0ff0_0000, 0x1000_0000]);
+    assert_static_pie_elf(&pie2, true, &[0x0ff0_0000, 0x1000_0000]);
     assert_pie_external_tools(&at.0.join("app_pie"));
     let expected = "arg:alpha\narg:\narg:beta gamma\nfrom disk under static PIE\n";
     let out = Command::new(at.0.join("app_pie")).current_dir(&at.0).args(["alpha", "", "beta gamma"]).output().unwrap();
@@ -873,7 +906,7 @@ fn main(args: List<Text>, disk: &mut StandardDisk, out: &mut impl Write) → Res
     assert!(!good, "switching stack mode in PIE proof must fail:\n{said}");
     let pie_seg = fs::read(at.0.join("app_pie_seg")).unwrap();
     assert_ne!(pie_seg, pie2, "--pie --stack segment must not collide with --pie in cache");
-    assert_static_pie_elf(&pie_seg, &[0x0ff0_0000, 0x1000_0000, 0x1011_0000]);
+    assert_static_pie_elf(&pie_seg, true, &[0x0ff0_0000, 0x1000_0000, 0x1011_0000]);
     assert_pie_external_tools(&at.0.join("app_pie_seg"));
     for kb in [64, 16] {
         let limited = Command::new("env")
@@ -895,9 +928,10 @@ fn main(args: List<Text>, disk: &mut StandardDisk, out: &mut impl Write) → Res
 }
 
 /// Real Linux ASLR verification: a Heather `--pie` binary prints `/proc/self/maps` across 5 runs.
-/// On every run, the read-only header page (`r--p`) and executable code page (`r-xp`) are loaded at
-/// a page-aligned relocated base `hdr != 0x400000` with `code - hdr == 0x1000`; when Linux ASLR is
-/// enabled (`/proc/sys/kernel/randomize_va_space != 0`), at least two distinct load bases occur.
+/// On every run, the read-only header page (`r--p`), executable code page (`r-xp`), and dedicated
+/// read-only `.rodata` page (`r--p`) are loaded at a page-aligned relocated base `hdr != 0x400000`
+/// with `code - hdr == 0x1000` and `rodata - hdr == ro_rel`; when Linux ASLR is enabled
+/// (`/proc/sys/kernel/randomize_va_space != 0`), at least two distinct load bases occur.
 #[test]
 fn static_pie_randomizes_load_address_under_linux_aslr() {
     let at = Place::new("pie-aslr");
@@ -921,7 +955,7 @@ fn main(disk: &mut StandardDisk, out: &mut Output) → Result<Unit, Error> {
 "#);
     at.beside(&["build", "show_maps.hthr", "--pie", "--out", "show_maps", "--proof", "maps_proof.hthr"]);
     at.beside(&["check", "maps_proof.hthr"]);
-    assert_static_pie_elf(&fs::read(at.0.join("show_maps")).unwrap(), &[0x1000_0000]);
+    let (ro_off, ro_rel) = assert_static_pie_elf(&fs::read(at.0.join("show_maps")).unwrap(), true, &[0x1000_0000]).unwrap();
 
     let mut bases = std::collections::BTreeSet::new();
     let mut observed = Vec::new();
@@ -931,6 +965,7 @@ fn main(disk: &mut StandardDisk, out: &mut Output) → Result<Unit, Error> {
         let maps = String::from_utf8(out.stdout).unwrap();
         let mut hdr_vaddr: Option<u64> = None;
         let mut code_vaddr: Option<u64> = None;
+        let mut rodata_vaddr: Option<u64> = None;
         for line in maps.lines() {
             let cols: Vec<&str> = line.split_whitespace().collect();
             if cols.len() < 6 || !cols[5].ends_with("/show_maps") {
@@ -944,22 +979,58 @@ fn main(disk: &mut StandardDisk, out: &mut Output) → Result<Unit, Error> {
                 hdr_vaddr = Some(start);
             } else if perms == "r-xp" && file_off == 0x1000 {
                 code_vaddr = Some(start);
+            } else if perms == "r--p" && file_off == ro_off {
+                rodata_vaddr = Some(start);
             }
         }
         let hdr = hdr_vaddr.unwrap_or_else(|| panic!("run {run_idx}: missing r--p header mapping in:\n{maps}"));
         let code = code_vaddr.unwrap_or_else(|| panic!("run {run_idx}: missing r-xp code mapping in:\n{maps}"));
+        let rodata = rodata_vaddr.unwrap_or_else(|| panic!("run {run_idx}: missing r--p rodata mapping at offset {ro_off:#x} in:\n{maps}"));
         assert_eq!(code - hdr, 0x1000, "run {run_idx}: expected code - hdr == 0x1000, got hdr={hdr:#x} code={code:#x}");
+        assert_eq!(rodata - hdr, ro_rel, "run {run_idx}: expected rodata - hdr == {ro_rel:#x}, got hdr={hdr:#x} rodata={rodata:#x}");
         assert_eq!(hdr % 4096, 0, "run {run_idx}: hdr {hdr:#x} not page-aligned");
         assert_ne!(hdr, 0x40_0000, "run {run_idx}: PIE must not load at fixed ET_EXEC 0x400000");
         bases.insert(hdr);
-        observed.push((hdr, code));
+        observed.push((hdr, code, rodata));
     }
-    eprintln!("static PIE ASLR bases (hdr, code): {observed:x?}");
+    eprintln!("static PIE ASLR bases (hdr, code, rodata): {observed:x?}");
     if let Ok(aslr) = fs::read_to_string("/proc/sys/kernel/randomize_va_space")
         && aslr.trim() != "0"
     {
         assert!(bases.len() >= 2, "Linux ASLR enabled (randomize_va_space={}) but all 5 runs loaded at same base: {observed:x?}", aslr.trim());
     }
+}
+
+/// Programs with zero constant bytes omit the `.rodata` `PT_LOAD` segment completely (zero extra
+/// phdrs and zero extra pages) in `ET_EXEC`, `--pie`, and `--pie --stack segment` modes.
+#[test]
+fn zero_constant_executables_omit_rodata_segment() {
+    let at = Place::new("no-rodata");
+    at.write("seven.hthr", "import std::word;\n\nfn main() → u8 { 7 }\n");
+
+    // 1. ET_EXEC: exactly 3 phdrs (PT_GNU_STACK + PF_R header + PF_R|PF_X code).
+    at.beside(&["build", "seven.hthr", "--out", "seven_exec", "--proof", "proof_exec.hthr"]);
+    at.beside(&["check", "proof_exec.hthr"]);
+    let exec_elf = fs::read(at.0.join("seven_exec")).unwrap();
+    assert_page_separated_elf(&exec_elf, false);
+    assert_eq!(u16::from_le_bytes(exec_elf[56..58].try_into().unwrap()), 3, "0-constant ET_EXEC must emit exactly 3 phdrs");
+    assert_eq!(Command::new(at.0.join("seven_exec")).output().unwrap().status.code(), Some(7));
+
+    // 2. --pie (system stack): exactly 4 phdrs (zero .rodata phdr).
+    at.beside(&["build", "seven.hthr", "--pie", "--out", "seven_pie", "--proof", "proof_pie.hthr"]);
+    at.beside(&["check", "proof_pie.hthr"]);
+    let pie_elf = fs::read(at.0.join("seven_pie")).unwrap();
+    assert!(assert_static_pie_elf(&pie_elf, false, &[]).is_none());
+    assert_pie_external_tools(&at.0.join("seven_pie"));
+    assert_eq!(Command::new(at.0.join("seven_pie")).output().unwrap().status.code(), Some(7));
+
+    // 3. --pie --stack segment: 5 phdrs (zero .rodata phdr, 1 BSS stack at 0x10000000).
+    at.beside(&["build", "seven.hthr", "--pie", "--stack", "segment", "--out", "seven_pie_seg", "--proof", "proof_pie_seg.hthr"]);
+    at.beside(&["check", "proof_pie_seg.hthr"]);
+    let pie_seg_elf = fs::read(at.0.join("seven_pie_seg")).unwrap();
+    assert!(assert_static_pie_elf(&pie_seg_elf, false, &[0x1000_0000]).is_none());
+    assert_pie_external_tools(&at.0.join("seven_pie_seg"));
+    assert_eq!(Command::new(at.0.join("seven_pie_seg")).output().unwrap().status.code(), Some(7));
 }
 
 

@@ -39,6 +39,7 @@ import native::machine::no_plan;
 import native::machine::guarded;
 import native::machine::separate;
 import native::machine::handed;
+import native::elf::note;
 import self::format;
 import self::write;
 import self::linked;
@@ -227,6 +228,68 @@ namespace Native {
             Some(made) => λ h => cong_fn(λ (xs: List<u8>) => Some(xs), same_line_right(made)(file, h)),
         };
         FileMade::mk(FileFits::mk(rules, all_made, a.fst, doors.fst), b.fst, written(_, b.snd))
+    }
+
+    // Wrap `notes` in an allocatable `.note.heather` `SHT_NOTE` section (`SHF_ALLOC`, align 4).
+    // Empty `notes` yields `[]`, keeping default builds byte-for-byte identical.
+    fn note_extras(notes: List<Elf::Note>) → List<Elf::ExtraSection> {
+        match notes {
+            [] => [],
+            [_, .._] => [Elf::ExtraSection::alloc_note(b".note.heather", notes)],
+        }
+    }
+
+    fn file_ok_with_extras(all: Contents, es: List<Export>, extras: List<Elf::ExtraSection>, file: List<u8>) → Bool {
+        let o := file_layout(all);
+        and_then(laid_out(o, all.placed)(all.front().len()), and_then(doors_fit(o, all), and_then(stubs_encoded(o, es)(code_of(all).len()), match Elf::write_object_with_extras(file_spec(all, es), extras) {
+            None => false,
+            Some(made) => same_line(made)(file),
+        })))
+    }
+
+    struct FileMadeWithExtras(all: Contents, es: List<Export>, extras: List<Elf::ExtraSection>, file: List<u8>) {
+        fits: FileFits(false, all),
+        encoded: stubs_encoded(file_layout(all), es)(code_of(all).len()) = true,
+        written: Elf::write_object_with_extras(file_spec(all, es), extras) = Some(file),
+    }
+
+    theorem file_made_with_extras(
+        rules: Optimize::Rules, all: Contents, es: List<Export>, extras: List<Elf::ExtraSection>, file: List<u8>,
+        all_made: AllMade(Optimize::in_program(rules, routines(all)), all.given, all.entrances, file_layout(all), all.placed),
+        ok: file_ok_with_extras(all, es, extras, file),
+    ): FileMadeWithExtras(all, es, extras, file) {
+        let a := both_true(_, _, ok);
+        let doors := both_true(_, _, a.snd);
+        let b := both_true(_, _, doors.snd);
+        have written: ((made: Option<List<u8>>) → (match made {
+            None => false,
+            Some(made) => same_line(made)(file),
+        }) = true → made = Some(file)) := λ made => match made {
+            None => λ no => impossible_ft(no),
+            Some(made) => λ h => cong_fn(λ (xs: List<u8>) => Some(xs), same_line_right(made)(file, h)),
+        };
+        FileMadeWithExtras::mk(FileFits::mk(rules, all_made, a.fst, doors.fst), b.fst, written(_, b.snd))
+    }
+
+    theorem file_extras_read(
+        { all: Contents }, { es: List<Export> }, { extras: List<Elf::ExtraSection> }, { file: List<u8> },
+        made: FileMadeWithExtras(all, es, extras, file),
+    ): Elf::read_extra_sections(file) = Some(extras) {
+        Elf::object_with_extras_reads(file_spec(all, es), extras, file, made.written).right
+    }
+
+    // Combined note-recovery claim for an object file carrying `.note.heather`.
+    fn FileNotesRead(notes: List<Elf::Note>, file: List<u8>) → Sort {
+        Elf::read_extra_sections(file) = Some(note_extras(notes))
+            ∧ Elf::Note::read_notes(4, Elf::Note::write_notes(4, notes)) = Some(notes)
+    }
+
+    theorem file_notes_read(
+        { all: Contents }, { es: List<Export> }, { notes: List<Elf::Note> }, { file: List<u8> },
+        made: FileMadeWithExtras(all, es, note_extras(notes), file),
+        fit: Elf::Note::all_fit(notes) = true,
+    ): FileNotesRead(notes, file) {
+        ⟨file_extras_read(made), Elf::Note::read_write_notes(4, notes, fit)⟩
     }
 
     // ## In memory
@@ -762,10 +825,12 @@ namespace Elf {
         stack_is: Native::export_stack(all, facts, e) = stack,
     }
 
-    // From the code with its first stubs to the claim about the file.
-    theorem in_file(
+    // Shared helper from linked code-there proof to `Exported`.
+    priv theorem in_file_from(
         { all: Native::Contents }, { es: List<Native::Export> }, { file: List<u8> },
-        made: Native::FileMade(all, es, file),
+        fits: Native::FileFits(false, all),
+        encoded: Native::stubs_encoded(Native::file_layout(all), es)(Native::code_of(all).len()) = true,
+        linked_code: (own: Rights) → (address: List<u8> → Linear) → (l: Linked(file, own, address)) → CodeThereExtended(own, address, l.code(), l.rodata(), Native::file_spec(all, es)),
         { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { name: List<u8> }, { separate, asks: Option<ℕ> },
         { facts: Native::Facts }, { stack: Option<ℕ> }, tested: List<Bool>,
         right: Right(all, es, Native::Export::mk(name, n.routine, separate, asks), facts, stack),
@@ -776,11 +841,11 @@ namespace Elf {
         λ own address l => {
             let base := l.code();
             let home := l.rodata();
-            let c := code_there_extended(made.written, l);
+            let c := linked_code(own, address, l);
             have p_all: Patched(Native::code_of(all) ++ Native::all_stubs(o, es)(Native::code_of(all).len()), c.live, base, Native::all_relas(all) ++ [], c.resolve) :=
                 eq_subst_r(λ (rs: List<Rela>) => Patched(Native::file_code(all, es), c.live, base, rs, c.resolve), append_nil(Native::all_relas(all)).symm, c.patched);
             let sp :=
-                patched_split(Native::code_of(all), Native::all_stubs(o, es)(Native::code_of(all).len()), c.live, base, Native::all_relas(all), [], c.resolve, p_all, Native::all_relas_bounds(all, made.fits).snd, λ _ no => false_elim(no));
+                patched_split(Native::code_of(all), Native::all_stubs(o, es)(Native::code_of(all).len()), c.live, base, Native::all_relas(all), [], c.resolve, p_all, Native::all_relas_bounds(all, fits).snd, λ _ no => false_elim(no));
             let two :=
                 loaded_parts(own, base, sp.live_x, sp.live_y, eq_subst_r(λ (bs: List<u8>) => Loaded(own, base, bs), sp.eq, c.there));
             have stubs_eq: sp.live_y = Native::all_stubs(o, es)(Native::code_of(all).len()) :=
@@ -788,15 +853,39 @@ namespace Elf {
             have stubs_ld: Loaded(own, Native::after_bytes(base, Native::code_of(all).len()), Native::all_stubs(o, es)(Native::code_of(all).len())) :=
                 eq_subst_r(λ (bs: List<u8>) => Loaded(own, Native::after_bytes(base, Native::code_of(all).len()), bs), stubs_eq, eq_subst_r(λ (n: ℕ) => Loaded(own, Native::after_bytes(base, n), sp.live_y), sp.left.same_len, two.snd));
             let there :=
-                Native::plain_there(own, base, home, all, sp.live_x, c.resolve, c.rodata_sym, made.fits, sp.left, two.fst);
+                Native::plain_there(own, base, home, all, sp.live_x, c.resolve, c.rodata_sym, fits, sp.left, two.fst);
             let found :=
-                Native::export_there(own, base, all, es)(Native::code_of(all).len(), made.encoded, stubs_ld, right.place, e, right.is_);
+                Native::export_there(own, base, all, es)(Native::code_of(all).len(), encoded, stubs_ld, right.place, e, right.is_);
             let at_ := found.witness;
             let h := found.proof;
             have there: Called(own, all.tables, home, Native::after_bytes(base, e.start(o, at_)), facts, A, f, n, tested, Native::export_stack(all, facts, e)) :=
                 called(n, all, facts, tested, own, base, home, there, _, at_, e.then(o, at_), then(own, base, home, _, there, h.asks), separate, right.separate, Native::both_true(_, _, right.tests).fst, h.separate);
             same_claim(λ (stack: Option<ℕ>) => Called(own, all.tables, home, address(name), facts, A, f, n, tested, stack), right.stack_is, same_claim(λ (a: Linear) => Called(own, all.tables, home, a, facts, A, f, n, tested, Native::export_stack(all, facts, e)), c.at_(e.function(all, at_), h.named), there))
         }
+    }
+
+    // From the code with its first stubs to the claim about the file.
+    theorem in_file(
+        { all: Native::Contents }, { es: List<Native::Export> }, { file: List<u8> },
+        made: Native::FileMade(all, es, file),
+        { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { name: List<u8> }, { separate, asks: Option<ℕ> },
+        { facts: Native::Facts }, { stack: Option<ℕ> }, tested: List<Bool>,
+        right: Right(all, es, Native::Export::mk(name, n.routine, separate, asks), facts, stack),
+        then: (own: Rights) → (base, home: Linear) → (at_: ℕ) → Native::FileThere(own, base, home, all) → Native::With(own, base, Native::file_layout(all), Native::asking_guard(Native::Export::mk(name, n.routine, separate, asks)), at_, Native::file_layout(all).start(n.routine)) → FromHere(own, all.tables, home, Native::after_bytes(base, Native::start_with(Native::asking_guard(Native::Export::mk(name, n.routine, separate, asks)), at_, Native::file_layout(all).start(n.routine))), facts, A, f, n, tested, Native::stack_with(all, facts, Native::asking_guard(Native::Export::mk(name, n.routine, separate, asks)), Native::stack_below(Native::file_layout(all), Native::routines(all), n.routine))),
+    ): Exported(file, all.tables, name, n, facts, tested, stack) {
+        in_file_from(made.fits, made.encoded, λ _ _ l => code_there_extended(made.written, l), n, tested, right, then)
+    }
+
+    // The same for an object file carrying passthrough extra sections (`.note.heather`, ...).
+    theorem in_file_with_extras(
+        { all: Native::Contents }, { es: List<Native::Export> }, { extras: List<ExtraSection> }, { file: List<u8> },
+        made: Native::FileMadeWithExtras(all, es, extras, file),
+        { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { name: List<u8> }, { separate, asks: Option<ℕ> },
+        { facts: Native::Facts }, { stack: Option<ℕ> }, tested: List<Bool>,
+        right: Right(all, es, Native::Export::mk(name, n.routine, separate, asks), facts, stack),
+        then: (own: Rights) → (base, home: Linear) → (at_: ℕ) → Native::FileThere(own, base, home, all) → Native::With(own, base, Native::file_layout(all), Native::asking_guard(Native::Export::mk(name, n.routine, separate, asks)), at_, Native::file_layout(all).start(n.routine)) → FromHere(own, all.tables, home, Native::after_bytes(base, Native::start_with(Native::asking_guard(Native::Export::mk(name, n.routine, separate, asks)), at_, Native::file_layout(all).start(n.routine))), facts, A, f, n, tested, Native::stack_with(all, facts, Native::asking_guard(Native::Export::mk(name, n.routine, separate, asks)), Native::stack_below(Native::file_layout(all), Native::routines(all), n.routine))),
+    ): Exported(file, all.tables, name, n, facts, tested, stack) {
+        in_file_from(made.fits, made.encoded, λ _ _ l => code_there_with_extras(made.written, l), n, tested, right, then)
     }
 
     // **A function in a file that `heather build` writes.** The hypotheses are all ones that
@@ -825,5 +914,30 @@ namespace Elf {
         needs: g.needs(Native::program_of(Native::routines(all))),
     ): Exported(file, all.tables, name, n, facts, g.tested, stack) {
         in_file(made, n, g.tested, right, λ own base home at_ there stub_ => from_asking(n, all, facts, g, Native::both_true(_, _, right.tests).snd, found, needs, own, base, home, there, _, at_, _, stub_, from_code(n, all, facts, right.known, h, own, base, home, there)))
+    }
+
+    // The same for an object file with passthrough extra sections (`.note.heather`, ...).
+    theorem exported_with_extras(
+        { all: Native::Contents }, { es: List<Native::Export> }, { extras: List<ExtraSection> }, { file: List<u8> },
+        made: Native::FileMadeWithExtras(all, es, extras, file),
+        { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { name: List<u8> }, { separate: Option<ℕ> },
+        { facts: Native::Facts }, { stack: Option<ℕ> },
+        right: Right(all, es, Native::Export::mk(name, n.routine, separate, None), facts, stack),
+        h: Native::LinkedCode(A, f, n, Native::program_of(Native::routines(all))),
+    ): Exported(file, all.tables, name, n, facts, [], stack) {
+        in_file_with_extras(made, n, [], right, λ own base home _ there _ => from_code(n, all, facts, right.known, h, own, base, home, there))
+    }
+
+    theorem exported_tested_with_extras(
+        { all: Native::Contents }, { es: List<Native::Export> }, { extras: List<ExtraSection> }, { file: List<u8> },
+        made: Native::FileMadeWithExtras(all, es, extras, file),
+        { A: Sort }, { f: A }, n: Native::NativeCode(A, f), g: Native::GuardCode(A, f, n), { name: List<u8> },
+        { separate: Option<ℕ> }, { facts: Native::Facts }, { stack: Option<ℕ> },
+        right: Right(all, es, Native::Export::mk(name, n.routine, separate, Some(g.name)), facts, stack),
+        h: Native::LinkedCode(A, f, n, Native::program_of(Native::routines(all))),
+        found: Native::program_of(Native::routines(all))(Native::guard_of(g.name, n.routine)) = Some(g.code),
+        needs: g.needs(Native::program_of(Native::routines(all))),
+    ): Exported(file, all.tables, name, n, facts, g.tested, stack) {
+        in_file_with_extras(made, n, g.tested, right, λ own base home at_ there stub_ => from_asking(n, all, facts, g, Native::both_true(_, _, right.tests).snd, found, needs, own, base, home, there, _, at_, _, stub_, from_code(n, all, facts, right.known, h, own, base, home, there)))
     }
 }

@@ -309,13 +309,13 @@ namespace Native {
     fn main_areas(
         { own: Rights },
         { o: Layout },
-        { base, la: Linear },
+        { base, home, la: Linear },
         { f: Routine },
         { status: Bool },
         { bias, below: ℕ },
         { by_: Bits(64) },
         { v: View },
-        h: Begun(own, o, base, la, f, status, below, by_, v),
+        h: Begun(own, o, base, home, la, f, status, below, by_, v),
         r: Room,
         { texts: List<List<Byte>> },
         b: RoomFor(own, bias, r, below + Succ(o.slots(f)), o.conv(f), v, texts),
@@ -323,7 +323,7 @@ namespace Native {
         no: may(0) = false,
     ) → Areas(own, main_frame(h), may) {
         let fr := main_frame(h);
-        let all := Range::mk(base, o.constants.len());
+        let all := Range::mk(home, o.constants.len());
         let stack := Range::mk(b.argv.base, b.argv.size);
         let one := one_area(bias, r, stack);
         let other := other_area(bias, r, stack);
@@ -332,8 +332,7 @@ namespace Native {
         let mine2 := other_mine(r, b.argv.mine, b.second.mine);
         let mine3 := third_mine(r, b.argv.mine);
         let apart := areas_apart(bias, r, stack, b.argv.separate, b.second.apart_first, b.second.apart_stack);
-        have fixed: (a: Linear) → all.Has(a) → own.writes(a) → False :=
-            code_fixed(own, h.stack.sound, base, o.constants, h.constants.code);
+        have fixed: (a: Linear) → all.Has(a) → own.writes(a) → False := h.constants.fixed;
         have off: (s: Range) → Mine(own, v, below + Succ(o.slots(f)), s) → s.Apart(all) :=
             λ s m a in_ bad => fixed(a, bad, m.writes(a, in_));
         have can_write: (s: Range) → Mine(own, v, below + Succ(o.slots(f)), s) → CanWrite(fr, s) :=
@@ -355,7 +354,7 @@ namespace Native {
             },
             λ i => match i {
                 0 =>
-                    (Linux::text_reads(o.constants, base, h.constants.text), λ a bad in_ => fixed(a, in_, h.stack.writes(a, bad))),
+                    (Linux::text_reads(o.constants, home, h.constants.text), λ a bad in_ => fixed(a, in_, h.stack.writes(a, bad))),
                 i + 1 =>
                     one_of(λ (s: Range) => CanRead(fr, s), one, other, third, _, _, _, _, can_read(one, mine1), can_read(other, mine2), can_read(third, mine3), can_read(no_bytes(Succ(i)), none(Succ(i)))),
             },
@@ -368,6 +367,7 @@ namespace Native {
             h.constants.few,
             Refl(),
             fixed,
+            [],
         )
     }
 
@@ -793,15 +793,15 @@ namespace Native {
 
     // `after` says what the routine returns with the memory and the words that it finds.
     theorem main_walks_so(
-        { own: Rights }, { o: Layout }, { base, la: Linear }, { bias, below, name: ℕ }, { r: Room }, { ks: List<Lent> },
-        { texts: List<List<Byte>> }, { status: Bool }, { by_: Bits(64) }, { v: View },
-        h: Begun(own, o, base, la, main_routine(name, r, ks, status), status, below, by_, v),
+        { own: Rights }, { o: Layout }, { base, home, la: Linear }, { bias, below, name: ℕ }, { r: Room },
+        { ks: List<Lent> }, { texts: List<List<Byte>> }, { status: Bool }, { by_: Bits(64) }, { v: View },
+        h: Begun(own, o, base, home, la, main_routine(name, r, ks, status), status, below, by_, v),
         b: RoomFor(own, bias, r, below + Succ(o.slots(main_routine(name, r, ks, status))), o.conv(main_routine(name, r, ks, status)), v, texts),
         fixed: changing(o.sums(main_routine(name, r, ks, status)).wrote)(0) = false,
         world: World,
         stand: Standing(world), empty: world.given = [],
         Stopped: World → Sort, after: Filled(r, texts) → Vals(back_types(status, ks)),
-        serves: (m: Filled(r, texts)) → Serves(own, o, below, base, after_bytes(base, o.start(main_routine(name, r, ks, status))), main_routine(name, r, ks, status), main_given(r, ks, m, world), Inl(after(m))),
+        serves: (m: Filled(r, texts)) → Serves(own, o, below, home, after_bytes(base, o.start(main_routine(name, r, ks, status))), main_routine(name, r, ks, status), main_given(r, ks, m, world), Inl(after(m))),
         fits: (m: Filled(r, texts)) → Fits(ks, changing(o.sums(main_routine(name, r, ks, status)).wrote), things_back(status, ks)(after(m)), status_back(status, ks)(after(m)), world, Stopped),
     ): Proceeds(own, λ _ _ => False, Stopped, world, v) {
         let f := main_routine(name, r, ks, status);
@@ -817,15 +817,18 @@ namespace Native {
             rw(-down) in in_;
             fr.writes(a, slot_inside(fr, n, le_refl(_), a, in_))
         };
-        have stocked: Stocked(A, x.mem) := λ i small => {
-            have away: Range::mk(v.down(), 8).Has(constant_at(base, i)) → False :=
-                λ bad => code_fixed(own, h.stack.sound, base, o.constants, h.constants.code, constant_at(base, i), Range::at(base, o.constants.len(), i, small), push(_, bad));
-            have eq: v.mem.write(8, v.down(), back)(constant_at(base, i)) = word_at(o.constants, i) := {
-                rw(Bytewise::write_out(v.mem, 8, v.down(), back, constant_at(base, i), leb_false(not_has(_, 8, away))), text_is(v.mem, o.constants)(base, h.constants.text, i, small));
-                Refl()
-            };
-            eq
-        };
+        have stocked: Stocked(A, x.mem) := (
+            λ i small => {
+                have away: Range::mk(v.down(), 8).Has(constant_at(home, i)) → False :=
+                    λ bad => h.constants.fixed(constant_at(home, i), Range::at(home, o.constants.len(), i, small), push(_, bad));
+                have eq: v.mem.write(8, v.down(), back)(constant_at(home, i)) = word_at(o.constants, i) := {
+                    rw(Bytewise::write_out(v.mem, 8, v.down(), back, constant_at(home, i), leb_false(not_has(_, 8, away))), text_is(v.mem, o.constants)(home, h.constants.text, i, small));
+                    Refl()
+                };
+                eq
+            },
+            (),
+        );
         let words_ := with_row(reg_words(x.gpr), x);
         have low: (∀ l < 15, words_(l) = reg_words(x.gpr)(l)) := λ l small => below_row(reg_words(x.gpr), x, l, small);
         have arrived: Arrived(own, fr, n, may, A, to, back, words_, x) := Arrived::mk(
@@ -905,15 +908,15 @@ namespace Native {
     }
 
     theorem main_walks(
-        { own: Rights }, { o: Layout }, { base, la: Linear }, { bias, below, name: ℕ }, { r: Room }, { ks: List<Lent> },
-        { texts: List<List<Byte>> }, { status: Bool }, { by_: Bits(64) }, { v: View },
-        h: Begun(own, o, base, la, main_routine(name, r, ks, status), status, below, by_, v),
+        { own: Rights }, { o: Layout }, { base, home, la: Linear }, { bias, below, name: ℕ }, { r: Room },
+        { ks: List<Lent> }, { texts: List<List<Byte>> }, { status: Bool }, { by_: Bits(64) }, { v: View },
+        h: Begun(own, o, base, home, la, main_routine(name, r, ks, status), status, below, by_, v),
         b: RoomFor(own, bias, r, below + Succ(o.slots(main_routine(name, r, ks, status))), o.conv(main_routine(name, r, ks, status)), v, texts),
         fixed: changing(o.sums(main_routine(name, r, ks, status)).wrote)(0) = false,
         world: World,
         stand: Standing(world), empty: world.given = [],
         after: Vals(back_types(status, ks)),
-        serves: (m: Filled(r, texts)) → Serves(own, o, below, base, after_bytes(base, o.start(main_routine(name, r, ks, status))), main_routine(name, r, ks, status), main_given(r, ks, m, world), Inl(after)),
+        serves: (m: Filled(r, texts)) → Serves(own, o, below, home, after_bytes(base, o.start(main_routine(name, r, ks, status))), main_routine(name, r, ks, status), main_given(r, ks, m, world), Inl(after)),
         Stopped: World → Sort,
         fits: Fits(ks, changing(o.sums(main_routine(name, r, ks, status)).wrote), things_back(status, ks)(after), status_back(status, ks)(after), world, Stopped),
     ): Proceeds(own, λ _ _ => False, Stopped, world, v) {

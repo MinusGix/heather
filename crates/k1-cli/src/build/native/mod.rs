@@ -1,9 +1,10 @@
 //! `heather build` with the compiler that is written in Heather. The kernel
 //! runs that compiler, and nothing here has to be right for the proof: this
 //! writes a Heather module that says what the file is, and the kernel checks
-//! it. The C99 header is emitted and proved against Heather's C99/SysV ABI
-//! model (`lib/native/object/header.hthr`, `lib/native/c_abi/sound.hthr`);
-//! real C compiler conformance remains in the trust base.
+//! it. The C99 header (`lib/native/object/header.hthr`, `lib/native/c_abi/sound.hthr`)
+//! and optional Rust Edition 2024 bindings (`lib/native/object/rust.hthr`,
+//! `lib/native/c_abi/rust.hthr`) are emitted and proved against Heather's ABI
+//! models; real C/Rust compiler conformance remains in the trust base.
 pub(crate) mod program;
 mod routines;
 mod with_memory;
@@ -22,7 +23,7 @@ use std::{cell::{Cell, RefCell}, collections::BTreeSet};
 pub(crate) use types::{Argument, Call, Compiled, Param, Proofs, Type, Wishes};
 pub(crate) use compile::make;
 pub(super) use compile::{build, report, short};
-pub(super) use types::bad_name;
+pub(super) use types::{bad_name, valid};
 use types::*;
 use questions::*;
 use compile::*;
@@ -37,7 +38,14 @@ const QUESTIONS: &str = "the questions";
 
 /// The modules that a proof is written with, and then those for an object file.
 const LIBRARY: [&[&str]; 4] = [&["native", "native"], &["native", "forms"], &["native", "copies"], &["native", "machine", "names"]];
-const OBJECT: [&[&str]; 10] = [&["native", "guard"], &["native", "object", "format"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"], &["native", "object", "header"], &["native", "c_abi", "sound"], &["native", "executable", "runs"], &["native", "executable", "outcome"]];
+const OBJECT: [&[&str]; 11] = [&["native", "guard"], &["native", "object", "format"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"], &["native", "object", "header"], &["native", "object", "rust"], &["native", "c_abi", "sound"], &["native", "executable", "runs"], &["native", "executable", "outcome"]];
 
 /// What tells what the optimizer did, and which facts would have helped it.
 const REPORT: &[&str] = &["native", "optimize", "report"];
+
+/// Optional modules loaded only when `--contract`, `--note`, `--archive`, or `--extern` is requested,
+/// keeping default builds byte-for-byte identical.
+const CONTRACT: &[&str] = &["native", "contract"];
+const NOTE: &[&str] = &["native", "elf", "note"];
+const ARCHIVE: [&[&str]; 2] = [&["native", "archive", "format"], &["native", "archive", "write"]];
+const COMPOSE: &[&str] = &["native", "object", "compose"];

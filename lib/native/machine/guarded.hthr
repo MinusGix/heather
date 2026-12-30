@@ -128,7 +128,7 @@ namespace Native {
     ) → Areas(own, g, changing(wrote)) {
         have no: ((i: ℕ) → changing(wrote)(i) = true → Empty) :=
             λ i on => impossible_ft(chain(flip(cong_fn(λ (xs: List<ℕ>) => within(i, xs), none)), on));
-        Areas::mk(A.at_, λ i _ _ on => false_elim(no(i, on)), λ i => (A.reads(i).fst, λ a x y => A.reads(i).snd(a, inside(a, x), y)), λ i on => false_elim(no(i, on)), A.constants, A.few, A.full, A.fixed)
+        Areas::mk(A.at_, λ i _ _ on => false_elim(no(i, on)), λ i => (A.reads(i).fst, λ a x y => A.reads(i).snd(a, inside(a, x), y)), λ i on => false_elim(no(i, on)), A.constants, A.few, A.full, A.fixed, A.extra)
     }
 
     theorem all_same(P: ℕ → ℕ → Sort, h: (i: ℕ) → P(i)(i), us: List<Ty>): (xs: List<ℕ>) → AllCarried(P, us)(xs, xs) {
@@ -266,7 +266,7 @@ namespace Native {
         args: SameArgs(args_count(f_), v, o.conv(guard_of(name, f_))),
         first: nth_place(o.conv(guard_of(name, f_)).results)(0) = 0,
         vs: Vals(f_.params), b: Bool,
-        serves: ServesAlone(own, o, below, home, gbase, guard_of(name, f_), vs, answered(b)),
+        serves: ServesAloneFor(own, o, below, home, gbase, A.extra, guard_of(name, f_), vs, answered(b)),
         room: Succ(o.slots(guard_of(name, f_))) + below <= f.under + n,
         there: Lines(own, base, [call_line(by_)]),
         goes: past_lines(base, [call_line(by_)]) + by_ = gbase,
@@ -303,13 +303,13 @@ namespace Native {
         have same_regs: (∀ l < 15, all_regs(x.gpr).get(l) = Some(s.at(l))) :=
             λ l small => Eq::trans(arr.regs(l, small), cong_fn(λ (x: Bits(64)) => Some(x), entered_reg(F, regs, bare(x.mem), l, small)));
         have arrived: Arrived(own, j, m, changing(o.sums(g).wrote), B, gbase, on, s.at, y) :=
-            Arrived::mk(Refl(), down_, row_seen(row_same(arr.row, λ p big => entered_wide(F, regs, bare(x.mem), p, big)), Refl()), same_regs, arr.kept, low_on, called_view(x, _, on, gbase, down_), λ i small => agree(0, _, in_stock(A, _, Range::at(home_of(A), _, i, small))).trans(arr.stocked(i, small)), arr.up);
+            Arrived::mk(Refl(), down_, row_seen(row_same(arr.row, λ p big => entered_wide(F, regs, bare(x.mem), p, big)), Refl()), same_regs, arr.kept, low_on, called_view(x, _, on, gbase, down_), (λ i small => agree(0, _, in_stock(A, _, Range::at(home_of(A), _, i, small))).trans(arr.stocked.fst(i, small)), stocked_rodatas_keep(A.extra, x.mem, y.mem, λ a _ nw => out_same(a, λ bad => impossible_tf(j.writes(a, bad).symm.trans(nw))), arr.stocked.snd)), arr.up);
         let e := entered(j, s.at, bare(y.mem));
         have seen: (∀ p < 15 + over, e.at(seen_inside(m, p)) = s.at(p)) :=
             seen_same(F, m, over, room1, few, s, bare(y.mem), λ i small => chain(pushed_slot(F, m, over, room1, few, x, flip(arr.sp), on, gbase, i, small), flip(entered_slot(F, regs, bare(x.mem), i, small))));
         have given': GivenInside(B, m, u, g.params, vs, e) :=
             given_again(A, B, λ i => Refl(), n, m, v, u, f_.params, vs, entered(f, regs, bare(x.mem)), e, λ i small => chain(seen(_, nth_given(over, u.args, given_args)(i)), chain(cong_fn(s.at, args(i, small).fst), seen_before(f, n, k, size, regs, x.mem, _, eq_subst_r(λ (q: ℕ) => q < 15 + k, args(i, small).fst, with_more_slots(_, over, k, nth_given(over, u.args, given_args)(i), few))))), agree, λ _ => KeptThing::mk(Refl(), λ _ => Refl(), λ _ _ _ in_ => false_elim(impossible_ft(in_)), λ _ had => had), given);
-        call_on(f.sound, x, _, by_, gbase, arr.at_, there, goes, low, λ a in_ => f.writes(a, inside(a, pushed(a, in_))), Eventually::weaken(serves(j, Refl(), rest_room(m, below, F.under, room), B, HasConstants::mk(has.same_, has.home), on, s.at, y, arrived, given'), λ w found => match found {
+        call_on(f.sound, x, _, by_, gbase, arr.at_, there, goes, low, λ a in_ => f.writes(a, inside(a, pushed(a, in_))), Eventually::weaken(serves(j, Refl(), rest_room(m, below, F.under, room), B, Refl(), HasConstants::mk(has.same_, has.home), on, s.at, y, arrived, given'), λ w found => match found {
             ⟨l, t, came⟩ => {
                 have back_: ((p: ℕ) → within(p, u.kept) → t.at(seen_inside(m, p)) = s.at(p)) := λ p in_ => {
                     let k := found_at(p, u.kept, in_);
@@ -450,7 +450,7 @@ namespace Native {
         args: SameArgs(args_count(f_), v, o.conv(guard_of(name, f_))),
         first: nth_place(o.conv(guard_of(name, f_)).results)(0) = 0,
         vs: Vals(f_.params), b: Bool,
-        serves: ServesAlone(own, o, below, home, e.guard, guard_of(name, f_), vs, answered(b)),
+        serves: ServesAloneFor(own, o, below, home, e.guard, A.extra, guard_of(name, f_), vs, answered(b)),
         room: Succ(o.slots(guard_of(name, f_))) + below <= f.under + n,
         stub: StubAt(own, base, e),
         given: GivenInside(A, n, v, f_.params, vs, entered(f, regs, bare(x.mem))),
@@ -561,7 +561,7 @@ namespace Native {
     ): Arrived(own, f, n, may, A, on, to, t.at, w) {
         have same_: w.mem.word(64, 8, slot_at(f, n)) = x.mem.word(64, 8, slot_at(f, n)) :=
             eq_subst_r(λ (i: ℕ) => w.mem.word(64, 8, slot_at(f, i)) = x.mem.word(64, 8, slot_at(f, i)), no_step(n), asked_slot(f, n, Succ(k), size, h, 0, by omega));
-        Arrived::mk(h.at_, h.now.sp, h.now.row, h.now.regs, h.now.kept, arr.to_low, same_.trans(arr.back), λ i small => asked_mem(f, n, Succ(k), size, h, _, λ bad => A.reads(0).snd(_, bad, in_stock(A, _, Range::at(home_of(A), _, i, small)))).trans(arr.stocked(i, small)), h.now.up)
+        Arrived::mk(h.at_, h.now.sp, h.now.row, h.now.regs, h.now.kept, arr.to_low, same_.trans(arr.back), (λ i small => asked_mem(f, n, Succ(k), size, h, _, λ bad => A.reads(0).snd(_, bad, in_stock(A, _, Range::at(home_of(A), _, i, small)))).trans(arr.stocked.fst(i, small)), stocked_rodatas_keep(A.extra, x.mem, w.mem, λ a _ nw => asked_mem(f, n, Succ(k), size, h, a, λ bad => impossible_tf(f.writes(a, bad).symm.trans(nw))), arr.stocked.snd)), h.now.up)
     }
 
     theorem argument_slot(p, k: ℕ, h: p < 15 + k, e: 15 <= p): p - 15 < k { by omega }
@@ -652,7 +652,7 @@ namespace Native {
         ws: Vals(q.params),
         given: GivenInside(A, o.slots(f), o.conv(f), q.params, ws, entered(fr, regs, bare(x.mem))),
         b: Bool,
-        says: ServesAlone(own, p, more, home, e.guard, guard_of(name, q), ws, answered(b)),
+        says: ServesAloneFor(own, p, more, home, e.guard, A.extra, guard_of(name, q), ws, answered(b)),
     ):
         Eventually(own, λ w => ∃ t: Mach, Asked(own, waiting(o, f, fr, slots), p.conv(guard_of(name, q)), way(b, e.next, after_bytes(base, stop_at)), regs, x, b, t, w), x)
     {
@@ -712,12 +712,12 @@ namespace Native {
         vs: Vals(f.params),
         given: GivenInside(A, o.slots(f), o.conv(f), f.params, vs, entered(fr, regs, bare(x.mem))),
         r: Left(f.ways),
-        then: ServesAlone(own, o, below, home, e.next, f, vs, r),
+        then: ServesAloneFor(own, o, below, home, e.next, A.extra, f, vs, r),
         asks: Eventually(own, λ w => ∃ t: Mach, Asked(own, waiting(o, f, fr, slots), p.conv(guard_of(name, q)), e.next, regs, x, true, t, w), x),
     ): ComesAlone(o, f, r, fr, A, to, regs, x) {
         let v := o.conv(f);
         Eventually::then(ready(own, o, below, base, f, q, p, name, more, e, h, fr, slots, A, to, regs, x, arr, vs, given, asks), λ y found => match found {
-            ⟨t, now⟩ => Eventually::weaken(then(fr, slots, enough, A, has, to, t.at, y, now.arrived, now.given), λ w found => match found {
+            ⟨t, now⟩ => Eventually::weaken(then(fr, slots, enough, A, Refl(), has, to, t.at, y, now.arrived, now.given), λ w found => match found {
                 ⟨l, t2, came⟩ =>
                     ⟨l, Mach::mk(t2.at, Memory::mk(after_memory(fr, x.mem, t2.mem.bytes), t2.mem.world)), came_after(fr, A, o.slots(f), v, few_of(f.params), f.ways, o.sums(f).back, r, regs, t.at, x.mem, y.mem, now.kept, now.mem, to, w, l, t2, came)⟩,
             }),
@@ -757,13 +757,53 @@ namespace Native {
         yes: ServesAlone(own, p, more, home, e.guard, guard_of(name, f), vs, answered(true)),
         then: ServesAlone(own, o, below, home, e.next, f, vs, r),
     ): ServesAlone(own, o, below, home, base, f, vs, r) {
-        λ fr slots enough A has to regs x arr given => after_yes(own, o, below, base, f, f, p, name, more, e, h, home, fr, slots, enough, A, has, to, regs, x, arr, vs, given, r, then, guard_answers(own, o, below, base, f, f, p, name, more, e, h, fr, slots, enough, A, home, has, to, regs, x, arr, vs, given, true, yes))
+        λ fr slots enough A has to regs x arr given => after_yes(own, o, below, base, f, f, p, name, more, e, h, home, fr, slots, enough, A, has, to, regs, x, arr, vs, given, r, serves_alone_to_for(own, o, below, home, e.next, A.extra, f, vs, r, then), guard_answers(own, o, below, base, f, f, p, name, more, e, h, fr, slots, enough, A, home, has, to, regs, x, arr, vs, given, true, serves_alone_to_for(own, p, more, home, e.guard, A.extra, guard_of(name, f), vs, answered(true), yes)))
+    }
+
+    theorem guarded_serves_for(
+        own: Rights, o: Layout, below: ℕ, home, base: Linear, extra: List<Rodata(own)>, f: Routine, p: Layout,
+        name, more: ℕ, e: Stub,
+        h: Guarded(own, o, below, base, f, f, p, name, more, e),
+        vs: Vals(f.params), r: Left(f.ways),
+        yes: ServesAloneFor(own, p, more, home, e.guard, extra, guard_of(name, f), vs, answered(true)),
+        then: ServesAloneFor(own, o, below, home, e.next, extra, f, vs, r),
+    ): ServesAloneFor(own, o, below, home, base, extra, f, vs, r) {
+        λ fr slots enough A ex has to regs x arr given => after_yes(own, o, below, base, f, f, p, name, more, e, h, home, fr, slots, enough, A, has, to, regs, x, arr, vs, given, r, eq_subst_l(λ (es: List<Rodata(own)>) => ServesAloneFor(own, o, below, home, e.next, es, f, vs, r), ex, then), guard_answers(own, o, below, base, f, f, p, name, more, e, h, fr, slots, enough, A, home, has, to, regs, x, arr, vs, given, true, eq_subst_l(λ (es: List<Rodata(own)>) => ServesAloneFor(own, p, more, home, e.guard, es, guard_of(name, f), vs, answered(true)), ex, yes)))
     }
 
     // The program of `g` starts at `base`. A call of `g` at `at_` with these arguments stops
     // the program.
     fn Stops(own: Rights, o: Layout, below: ℕ, base, at_: Linear, g: Routine, vs: Vals(g.params)) → Sort(1) {
         (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (A: Areas(own, f, changing(o.sums(g).wrote))) → HasConstants(own, f, changing(o.sums(g).wrote), A, o.constants, base) → (to: Linear) → (regs: ℕ → Bits(64)) → (x: View) → Arrived(own, f, o.slots(g), changing(o.sums(g).wrote), A, at_, to, regs, x) → GivenInside(A, o.slots(g), o.conv(g), g.params, vs, entered(f, regs, bare(x.mem))) → Eventually(own, Stopped(own, f, x), x)
+    }
+
+    // `Stops` when the caller's `Areas` carries the extra read-only sections `extra`.
+    fn StopsFor(
+        own: Rights,
+        o: Layout,
+        below: ℕ,
+        base, at_: Linear,
+        extra: List<Rodata(own)>,
+        g: Routine,
+        vs: Vals(g.params),
+    ) → Sort(1) {
+        (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (A: Areas(own, f, changing(o.sums(g).wrote))) → A.extra = extra → HasConstants(own, f, changing(o.sums(g).wrote), A, o.constants, base) → (to: Linear) → (regs: ℕ → Bits(64)) → (x: View) → Arrived(own, f, o.slots(g), changing(o.sums(g).wrote), A, at_, to, regs, x) → GivenInside(A, o.slots(g), o.conv(g), g.params, vs, entered(f, regs, bare(x.mem))) → Eventually(own, Stopped(own, f, x), x)
+    }
+
+    theorem stops_to_for(
+        own: Rights, o: Layout, below: ℕ, base, at_: Linear, extra: List<Rodata(own)>, g: Routine, vs: Vals(g.params),
+        h: Stops(own, o, below, base, at_, g, vs),
+    ): StopsFor(own, o, below, base, at_, extra, g, vs) {
+        λ f slots enough A _ => h(f, slots, enough, A)
+    }
+
+    theorem stops_more_for(
+        own: Rights, o: Layout, words, more: ℕ, base, at_: Linear, extra: List<Rodata(own)>, g: Routine,
+        vs: Vals(g.params),
+        h: words <= more,
+        s: StopsFor(own, o, words, base, at_, extra, g, vs),
+    ): StopsFor(own, o, more, base, at_, extra, g, vs) {
+        λ f slots enough => s(f, slots, le_trans(h, enough))
     }
 
     // If what comes after a yes stops, the call does.
@@ -778,12 +818,12 @@ namespace Native {
         arr: Arrived(own, fr, o.slots(f), changing(o.sums(f).wrote), A, base, to, regs, x),
         vs: Vals(f.params),
         given: GivenInside(A, o.slots(f), o.conv(f), f.params, vs, entered(fr, regs, bare(x.mem))),
-        then: Stops(own, o, below, home, e.next, f, vs),
+        then: StopsFor(own, o, below, home, e.next, A.extra, f, vs),
         asks: Eventually(own, λ w => ∃ t: Mach, Asked(own, waiting(o, f, fr, slots), p.conv(guard_of(name, q)), e.next, regs, x, true, t, w), x),
     ): Eventually(own, Stopped(own, fr, x), x) {
         Eventually::then(ready(own, o, below, base, f, q, p, name, more, e, h, fr, slots, A, to, regs, x, arr, vs, given, asks), λ y found => match found {
             ⟨t, now⟩ =>
-                Eventually::weaken(then(fr, slots, enough, A, has, to, t.at, y, now.arrived, now.given), λ w s => Stopped::mk(s.there, λ a out => s.mem(a, out).trans(now.mem(a, out)))),
+                Eventually::weaken(then(fr, slots, enough, A, Refl(), has, to, t.at, y, now.arrived, now.given), λ w s => Stopped::mk(s.there, λ a out => s.mem(a, out).trans(now.mem(a, out)))),
         })
     }
 
@@ -793,6 +833,16 @@ namespace Native {
         vs: Vals(f.params),
         no: ServesAlone(own, p, more, home, e.guard, guard_of(name, f), vs, answered(false)),
     ): Stops(own, o, below, home, base, f, vs) {
-        λ fr slots enough A has to regs x arr given => refused(own, o, f, base, e, h.stub, fr, slots, regs, x, guard_answers(own, o, below, base, f, f, p, name, more, e, h, fr, slots, enough, A, home, has, to, regs, x, arr, vs, given, false, no))
+        λ fr slots enough A has to regs x arr given => refused(own, o, f, base, e, h.stub, fr, slots, regs, x, guard_answers(own, o, below, base, f, f, p, name, more, e, h, fr, slots, enough, A, home, has, to, regs, x, arr, vs, given, false, serves_alone_to_for(own, p, more, home, e.guard, A.extra, guard_of(name, f), vs, answered(false), no)))
+    }
+
+    theorem guarded_stops_for(
+        own: Rights, o: Layout, below: ℕ, home, base: Linear, extra: List<Rodata(own)>, f: Routine, p: Layout,
+        name, more: ℕ, e: Stub,
+        h: Guarded(own, o, below, base, f, f, p, name, more, e),
+        vs: Vals(f.params),
+        no: ServesAloneFor(own, p, more, home, e.guard, extra, guard_of(name, f), vs, answered(false)),
+    ): StopsFor(own, o, below, home, base, extra, f, vs) {
+        λ fr slots enough A ex has to regs x arr given => refused(own, o, f, base, e, h.stub, fr, slots, regs, x, guard_answers(own, o, below, base, f, f, p, name, more, e, h, fr, slots, enough, A, home, has, to, regs, x, arr, vs, given, false, eq_subst_l(λ (es: List<Rodata(own)>) => ServesAloneFor(own, p, more, home, e.guard, es, guard_of(name, f), vs, answered(false)), ex, no)))
     }
 }

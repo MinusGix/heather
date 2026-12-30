@@ -12,6 +12,7 @@
 import std::core;
 import std::num;
 import std::num::nat;
+import std::num::nat::{ same_self };
 import std::num::pow2;
 import std::num::span;
 import std::data::bitvec::core;
@@ -22,9 +23,10 @@ import std::data::list::list;
 import std::data::list::mem;
 import std::data::list::window;
 export import self::constants;
+import native::elf::note;
 
 namespace Elf {
-    // What differs between two object files for x86-64.
+    // What differs between two object files for a fixed target architecture.
     struct Header {
         // Where the table of sections is in the file, and how many rows it has.
         sections: ℕ,
@@ -33,17 +35,20 @@ namespace Elf {
         names: ℕ,
     }
 
-    // 64 bits, lowest byte first, version 1, System V. A relocatable file for x86-64, without
-    // an entry, segments or flags, and with a section header table outside the ELF header.
-    fn header_of(row: Bytes::Row(header_widths)) → Option<Header> {
+    // 64 bits, little-endian, version 1, System V. A relocatable file for `arch`, without
+    // an entry or segments, matching `arch.e_machine` and `arch.e_flags`, with a section header
+    // table outside the ELF header.
+    fn header_of_for(arch: Arch, row: Bytes::Row(header_widths)) → Option<Header> {
         let (mag0, mag1, mag2, mag3, class, order, version, system, kind, machine, version', entry, segments, sections, flags, size, segment_size, segment_count, section_size, count, names, _) := row;
-        <- Option::guard(Nat::eq_bool(mag0, EI_MAG0) && Nat::eq_bool(mag1, EI_MAG1) && Nat::eq_bool(mag2, EI_MAG2) && Nat::eq_bool(mag3, EI_MAG3));
-        <- Option::guard(Nat::eq_bool(class, ELFCLASS64) && Nat::eq_bool(order, ELFDATA2LSB) && Nat::eq_bool(version, EV_CURRENT) && Nat::eq_bool(system, ELFOSABI_NONE));
-        <- Option::guard(Nat::eq_bool(kind, ET_REL) && Nat::eq_bool(machine, EM_X86_64) && Nat::eq_bool(version', EV_CURRENT) && Nat::eq_bool(entry, 0) && Nat::eq_bool(segments, 0) && Nat::eq_bool(flags, 0));
+        <- Option::guard(arch.endian.is_lsb() && Nat::eq_bool(mag0, EI_MAG0) && Nat::eq_bool(mag1, EI_MAG1) && Nat::eq_bool(mag2, EI_MAG2) && Nat::eq_bool(mag3, EI_MAG3));
+        <- Option::guard(Nat::eq_bool(class, ELFCLASS64) && Nat::eq_bool(order, arch.endian.elf_data()) && Nat::eq_bool(version, EV_CURRENT) && Nat::eq_bool(system, ELFOSABI_NONE));
+        <- Option::guard(Nat::eq_bool(kind, ET_REL) && Nat::eq_bool(machine, arch.e_machine) && Nat::eq_bool(version', EV_CURRENT) && Nat::eq_bool(entry, 0) && Nat::eq_bool(segments, 0) && Nat::eq_bool(flags, arch.e_flags));
         <- Option::guard(Nat::eq_bool(size, EHDR_SIZE) && Nat::eq_bool(segment_size, 0) && Nat::eq_bool(segment_count, 0) && Nat::eq_bool(section_size, SHDR_SIZE));
         <- Option::guard(Nat::le_bool(EHDR_SIZE, sections) && Nat::eq_bool(sections % 8, 0));
         Some(Header::mk(sections, count, names))
     }
+
+    fn header_of(row: Bytes::Row(header_widths)) → Option<Header> { header_of_for(Arch::x86_64, row) }
 
     // ## Sections
 
@@ -54,8 +59,12 @@ namespace Elf {
         names,
         // Relocation entries with explicit addends (`SHT_RELA`).
         rela,
+        // Structured ELF64 notes (`SHT_NOTE`, e.g. `.note.heather`, `.note.gnu.build-id`).
+        note,
         // Zero-initialized memory occupying no bytes in the file (`SHT_NOBITS`, e.g. `.bss`).
         nobits,
+        // x86-64 unwind tables (`SHT_X86_64_UNWIND`, `.eh_frame`).
+        unwind,
     }
 
     fn kind_of(n: ℕ) → Option<Kind> {
@@ -67,8 +76,12 @@ namespace Elf {
             Some(Kind::names)
         } else if Nat::eq_bool(n, SHT_RELA) {
             Some(Kind::rela)
+        } else if Nat::eq_bool(n, SHT_NOTE) {
+            Some(Kind::note)
         } else if Nat::eq_bool(n, SHT_NOBITS) {
             Some(Kind::nobits)
+        } else if Nat::eq_bool(n, SHT_X86_64_UNWIND) {
+            Some(Kind::unwind)
         } else {
             None
         }
@@ -133,6 +146,18 @@ namespace Elf {
         }
     }
 
+    // Map `(kind, sh_flags)` to loaded memory rights. Passthrough metadata sections
+    // (`SHT_NOTE`, `SHT_X86_64_UNWIND`, and non-alloc `SHF_MERGE | SHF_STRINGS` `.comment`)
+    // always map to `Use::none` so `Elf::Linked` never expands its trust base for them.
+    fn use_of_kind(kind: Kind, flags: ℕ) → Option<Use> {
+        match kind {
+            note => if Nat::eq_bool(flags, 0) || Nat::eq_bool(flags, SHF_ALLOC) { Some(Use::none) } else { None },
+            unwind => if Nat::eq_bool(flags, 0) || Nat::eq_bool(flags, SHF_ALLOC) { Some(Use::none) } else { None },
+            bytes => if Nat::eq_bool(flags, SHF_MERGE + SHF_STRINGS) { Some(Use::none) } else { use_of(flags) },
+            _ => use_of(flags),
+        }
+    }
+
     fn valid_align(a: ℕ) → Bool { Nat::eq_bool(a, 0) || a.is_pow2() }
 
     fn valid_meta(kind: Kind, link, info, row: ℕ) → Bool {
@@ -143,9 +168,26 @@ namespace Elf {
         }
     }
 
+    // Like `valid_meta`, permitting non-zero `sh_entsize` on `SHT_PROGBITS` sections marked
+    // `SHF_MERGE | SHF_STRINGS` (such as `.comment` with `sh_entsize = 1`).
+    fn valid_meta_flags(kind: Kind, flags, link, info, row: ℕ) → Bool {
+        match kind {
+            symbols => true,
+            rela => true,
+            bytes => if Nat::eq_bool(flags, SHF_MERGE + SHF_STRINGS) {
+                Nat::eq_bool(link, 0) && Nat::eq_bool(info, 0)
+            } else {
+                Nat::eq_bool(link, 0) && Nat::eq_bool(info, 0) && Nat::eq_bool(row, 0)
+            },
+            _ => Nat::eq_bool(link, 0) && Nat::eq_bool(info, 0) && Nat::eq_bool(row, 0),
+        }
+    }
+
     fn valid_payload(kind: Kind, use_: Use, content: List<u8>, zeros: ℕ) → Bool {
         match kind {
             nobits => use_is_data(use_) && Nat::eq_bool(content.len(), 0),
+            note => use_is_none(use_) && Nat::eq_bool(zeros, 0),
+            unwind => use_is_none(use_) && Nat::eq_bool(zeros, 0),
             _ => Nat::eq_bool(zeros, 0),
         }
     }
@@ -192,8 +234,8 @@ namespace Elf {
     fn read_part(file: List<u8>, row: Bytes::Row(section_widths)) → Option<Part> {
         let (name, kind, flags, address, at_, size, link, info, align, row, _) := row;
         let kind <- kind_of(kind);
-        let use_ <- use_of(flags);
-        <- Option::guard(Nat::eq_bool(address, 0) && valid_align(align) && valid_meta(kind, link, info, row));
+        let use_ <- use_of_kind(kind, flags);
+        <- Option::guard(Nat::eq_bool(address, 0) && valid_align(align) && valid_meta_flags(kind, flags, link, info, row));
         read_part_payload(file, name, kind, use_, at_, size, link, info, align, row)
     }
 
@@ -291,14 +333,49 @@ namespace Elf {
         size: ℕ,
     }
 
-    // x86-64 relocation kinds (`Elf64_Rela.r_info` low 32 bits).
+    // ELF64 relocation kinds across supported target ISAs (`Elf64_Rela.r_info` low 32 bits).
     inductive RelaKind {
+        // x86-64
         // `R_X86_64_64` (1): 64-bit direct `S + A`.
         abs64,
         // `R_X86_64_PC32` (2): 32-bit signed PC-relative `S + A - P`.
         pc32,
         // `R_X86_64_PLT32` (4): 32-bit signed PC-relative call/branch `L + A - P`.
         plt32,
+        // AArch64
+        // `R_AARCH64_ABS64` (257): 64-bit direct `S + A`.
+        aarch64_abs64,
+        // `R_AARCH64_ABS32` (258): 32-bit direct `S + A`.
+        aarch64_abs32,
+        // `R_AARCH64_PREL32` (261): 32-bit PC-relative `S + A - P`.
+        aarch64_prel32,
+        // `R_AARCH64_ADR_PREL_PG_HI21` (275): ADRP page-relative 21-bit immediate.
+        aarch64_adr_prel_pg_hi21,
+        // `R_AARCH64_ADD_ABS_LO12_NC` (277): ADD low 12-bit page offset.
+        aarch64_add_abs_lo12_nc,
+        // `R_AARCH64_JUMP26` (282): B 26-bit PC-relative branch.
+        aarch64_jump26,
+        // `R_AARCH64_CALL26` (283): BL 26-bit PC-relative call.
+        aarch64_call26,
+        // `R_AARCH64_LDST64_ABS_LO12_NC` (286): 64-bit LDR/STR low 12-bit offset.
+        aarch64_ldst64_abs_lo12_nc,
+        // RISC-V64
+        // `R_RISCV_32` (1): 32-bit direct `S + A`.
+        riscv_32,
+        // `R_RISCV_64` (2): 64-bit direct `S + A`.
+        riscv_64,
+        // `R_RISCV_BRANCH` (16): 12-bit B-type PC-relative branch.
+        riscv_branch,
+        // `R_RISCV_JAL` (17): 20-bit J-type PC-relative jump.
+        riscv_jal,
+        // `R_RISCV_CALL` (18): 8-byte AUIPC + JALR PC-relative call pair.
+        riscv_call,
+        // `R_RISCV_CALL_PLT` (19): 8-byte AUIPC + JALR PC-relative PLT call pair.
+        riscv_call_plt,
+        // `R_RISCV_PCREL_HI20` (23): AUIPC high 20-bit PC-relative offset.
+        riscv_pcrel_hi20,
+        // `R_RISCV_PCREL_LO12_I` (24): I-type low 12-bit PC-relative offset.
+        riscv_pcrel_lo12_i,
     }
 
     fn RelaKind::width(k: RelaKind) → ℕ {
@@ -306,18 +383,305 @@ namespace Elf {
             abs64 => 8,
             pc32 => 4,
             plt32 => 4,
+            aarch64_abs64 => 8,
+            aarch64_abs32 => 4,
+            aarch64_prel32 => 4,
+            aarch64_adr_prel_pg_hi21 => 4,
+            aarch64_add_abs_lo12_nc => 4,
+            aarch64_jump26 => 4,
+            aarch64_call26 => 4,
+            aarch64_ldst64_abs_lo12_nc => 4,
+            riscv_32 => 4,
+            riscv_64 => 8,
+            riscv_branch => 4,
+            riscv_jal => 4,
+            riscv_call => 8,
+            riscv_call_plt => 8,
+            riscv_pcrel_hi20 => 4,
+            riscv_pcrel_lo12_i => 4,
         }
     }
 
-    fn rela_kind_of(n: ℕ) → Option<RelaKind> {
-        if Nat::eq_bool(n, R_X86_64_64) {
-            Some(RelaKind::abs64)
-        } else if Nat::eq_bool(n, R_X86_64_PC32) {
-            Some(RelaKind::pc32)
-        } else if Nat::eq_bool(n, R_X86_64_PLT32) {
-            Some(RelaKind::plt32)
-        } else {
-            None
+    fn rela_kind_code(k: RelaKind) → ℕ {
+        match k {
+            abs64 => R_X86_64_64,
+            pc32 => R_X86_64_PC32,
+            plt32 => R_X86_64_PLT32,
+            aarch64_abs64 => R_AARCH64_ABS64,
+            aarch64_abs32 => R_AARCH64_ABS32,
+            aarch64_prel32 => R_AARCH64_PREL32,
+            aarch64_adr_prel_pg_hi21 => R_AARCH64_ADR_PREL_PG_HI21,
+            aarch64_add_abs_lo12_nc => R_AARCH64_ADD_ABS_LO12_NC,
+            aarch64_jump26 => R_AARCH64_JUMP26,
+            aarch64_call26 => R_AARCH64_CALL26,
+            aarch64_ldst64_abs_lo12_nc => R_AARCH64_LDST64_ABS_LO12_NC,
+            riscv_32 => R_RISCV_32,
+            riscv_64 => R_RISCV_64,
+            riscv_branch => R_RISCV_BRANCH,
+            riscv_jal => R_RISCV_JAL,
+            riscv_call => R_RISCV_CALL,
+            riscv_call_plt => R_RISCV_CALL_PLT,
+            riscv_pcrel_hi20 => R_RISCV_PCREL_HI20,
+            riscv_pcrel_lo12_i => R_RISCV_PCREL_LO12_I,
+        }
+    }
+
+    fn RelaKind::valid_for(isa: Isa, k: RelaKind) → Bool {
+        match isa {
+            x86_64 => match k {
+                abs64 => true,
+                pc32 => true,
+                plt32 => true,
+                _ => false,
+            },
+            aarch64 => match k {
+                aarch64_abs64 => true,
+                aarch64_abs32 => true,
+                aarch64_prel32 => true,
+                aarch64_adr_prel_pg_hi21 => true,
+                aarch64_add_abs_lo12_nc => true,
+                aarch64_jump26 => true,
+                aarch64_call26 => true,
+                aarch64_ldst64_abs_lo12_nc => true,
+                _ => false,
+            },
+            riscv64 => match k {
+                riscv_32 => true,
+                riscv_64 => true,
+                riscv_branch => true,
+                riscv_jal => true,
+                riscv_call => true,
+                riscv_call_plt => true,
+                riscv_pcrel_hi20 => true,
+                riscv_pcrel_lo12_i => true,
+                _ => false,
+            },
+        }
+    }
+
+    // Dispatches on `isa` first because numeric relocation codes overlap across ISAs
+    // (e.g. `R_X86_64_PC32 == R_RISCV_64 == 2`).
+    fn rela_kind_of_for(isa: Isa, n: ℕ) → Option<RelaKind> {
+        match isa {
+            x86_64 => if Nat::eq_bool(n, R_X86_64_64) {
+                Some(RelaKind::abs64)
+            } else if Nat::eq_bool(n, R_X86_64_PC32) {
+                Some(RelaKind::pc32)
+            } else if Nat::eq_bool(n, R_X86_64_PLT32) {
+                Some(RelaKind::plt32)
+            } else {
+                None
+            },
+            aarch64 => if Nat::eq_bool(n, R_AARCH64_ABS64) {
+                Some(RelaKind::aarch64_abs64)
+            } else if Nat::eq_bool(n, R_AARCH64_ABS32) {
+                Some(RelaKind::aarch64_abs32)
+            } else if Nat::eq_bool(n, R_AARCH64_PREL32) {
+                Some(RelaKind::aarch64_prel32)
+            } else if Nat::eq_bool(n, R_AARCH64_ADR_PREL_PG_HI21) {
+                Some(RelaKind::aarch64_adr_prel_pg_hi21)
+            } else if Nat::eq_bool(n, R_AARCH64_ADD_ABS_LO12_NC) {
+                Some(RelaKind::aarch64_add_abs_lo12_nc)
+            } else if Nat::eq_bool(n, R_AARCH64_JUMP26) {
+                Some(RelaKind::aarch64_jump26)
+            } else if Nat::eq_bool(n, R_AARCH64_CALL26) {
+                Some(RelaKind::aarch64_call26)
+            } else if Nat::eq_bool(n, R_AARCH64_LDST64_ABS_LO12_NC) {
+                Some(RelaKind::aarch64_ldst64_abs_lo12_nc)
+            } else {
+                None
+            },
+            riscv64 => if Nat::eq_bool(n, R_RISCV_32) {
+                Some(RelaKind::riscv_32)
+            } else if Nat::eq_bool(n, R_RISCV_64) {
+                Some(RelaKind::riscv_64)
+            } else if Nat::eq_bool(n, R_RISCV_BRANCH) {
+                Some(RelaKind::riscv_branch)
+            } else if Nat::eq_bool(n, R_RISCV_JAL) {
+                Some(RelaKind::riscv_jal)
+            } else if Nat::eq_bool(n, R_RISCV_CALL) {
+                Some(RelaKind::riscv_call)
+            } else if Nat::eq_bool(n, R_RISCV_CALL_PLT) {
+                Some(RelaKind::riscv_call_plt)
+            } else if Nat::eq_bool(n, R_RISCV_PCREL_HI20) {
+                Some(RelaKind::riscv_pcrel_hi20)
+            } else if Nat::eq_bool(n, R_RISCV_PCREL_LO12_I) {
+                Some(RelaKind::riscv_pcrel_lo12_i)
+            } else {
+                None
+            },
+        }
+    }
+
+    fn rela_kind_of(n: ℕ) → Option<RelaKind> { rela_kind_of_for(Isa::x86_64, n) }
+
+    // Dense 0..18 tag for O(N) decidable equality on `RelaKind`.
+    fn rela_kind_tag(k: RelaKind) → ℕ {
+        match k {
+            abs64 => 0,
+            pc32 => 1,
+            plt32 => 2,
+            aarch64_abs64 => 3,
+            aarch64_abs32 => 4,
+            aarch64_prel32 => 5,
+            aarch64_adr_prel_pg_hi21 => 6,
+            aarch64_add_abs_lo12_nc => 7,
+            aarch64_jump26 => 8,
+            aarch64_call26 => 9,
+            aarch64_ldst64_abs_lo12_nc => 10,
+            riscv_32 => 11,
+            riscv_64 => 12,
+            riscv_branch => 13,
+            riscv_jal => 14,
+            riscv_call => 15,
+            riscv_call_plt => 16,
+            riscv_pcrel_hi20 => 17,
+            riscv_pcrel_lo12_i => 18,
+        }
+    }
+
+    fn rela_kind_from_tag(n: ℕ) → Option<RelaKind> {
+        match n {
+            0 => Some(RelaKind::abs64),
+            1 => Some(RelaKind::pc32),
+            2 => Some(RelaKind::plt32),
+            3 => Some(RelaKind::aarch64_abs64),
+            4 => Some(RelaKind::aarch64_abs32),
+            5 => Some(RelaKind::aarch64_prel32),
+            6 => Some(RelaKind::aarch64_adr_prel_pg_hi21),
+            7 => Some(RelaKind::aarch64_add_abs_lo12_nc),
+            8 => Some(RelaKind::aarch64_jump26),
+            9 => Some(RelaKind::aarch64_call26),
+            10 => Some(RelaKind::aarch64_ldst64_abs_lo12_nc),
+            11 => Some(RelaKind::riscv_32),
+            12 => Some(RelaKind::riscv_64),
+            13 => Some(RelaKind::riscv_branch),
+            14 => Some(RelaKind::riscv_jal),
+            15 => Some(RelaKind::riscv_call),
+            16 => Some(RelaKind::riscv_call_plt),
+            17 => Some(RelaKind::riscv_pcrel_hi20),
+            18 => Some(RelaKind::riscv_pcrel_lo12_i),
+            _ => None,
+        }
+    }
+
+    theorem rela_kind_from_tag_inv(k: RelaKind): rela_kind_from_tag(rela_kind_tag(k)) = Some(k) {
+        match k {
+            abs64 => Refl(),
+            pc32 => Refl(),
+            plt32 => Refl(),
+            aarch64_abs64 => Refl(),
+            aarch64_abs32 => Refl(),
+            aarch64_prel32 => Refl(),
+            aarch64_adr_prel_pg_hi21 => Refl(),
+            aarch64_add_abs_lo12_nc => Refl(),
+            aarch64_jump26 => Refl(),
+            aarch64_call26 => Refl(),
+            aarch64_ldst64_abs_lo12_nc => Refl(),
+            riscv_32 => Refl(),
+            riscv_64 => Refl(),
+            riscv_branch => Refl(),
+            riscv_jal => Refl(),
+            riscv_call => Refl(),
+            riscv_call_plt => Refl(),
+            riscv_pcrel_hi20 => Refl(),
+            riscv_pcrel_lo12_i => Refl(),
+        }
+    }
+
+    theorem rela_kind_tag_inj(a, b: RelaKind, h: rela_kind_tag(a) = rela_kind_tag(b)): a = b {
+        Option::some_inj(rela_kind_from_tag_inv(a).symm.trans(cong_fn(rela_kind_from_tag, h)).trans(rela_kind_from_tag_inv(b)))
+    }
+
+    priv theorem ne_bool_of_ne(a, b: ℕ, h: a = b → Empty): Nat::eq_bool(a, b) = false {
+        match eq: Nat::eq_bool(a, b) {
+            false => Refl(),
+            true => false_elim(h(same_sound(eq))),
+        }
+    }
+
+    theorem rela_kind_of_for_code(
+        isa: Isa, k: RelaKind,
+        valid: k.valid_for(isa) = true,
+    ): rela_kind_of_for(isa, rela_kind_code(k)) = Some(k) {
+        match isa generalizing (valid) {
+            x86_64 => match k generalizing (valid) {
+                abs64 => Refl(),
+                pc32 => Refl(),
+                plt32 => Refl(),
+                _ => false_elim(impossible_ft(valid)),
+            },
+            aarch64 => match k generalizing (valid) {
+                aarch64_abs64 => { rw(rela_kind_of_for, rela_kind_code, same_self(R_AARCH64_ABS64)); Refl() },
+                aarch64_abs32 => {
+                    have n1 := ne_bool_of_ne(R_AARCH64_ABS32, R_AARCH64_ABS64, λ e => by omega);
+                    rw(rela_kind_of_for, rela_kind_code, n1, same_self(R_AARCH64_ABS32));
+                    Refl()
+                },
+                aarch64_prel32 => {
+                    have n1 := ne_bool_of_ne(R_AARCH64_PREL32, R_AARCH64_ABS64, λ e => by omega);
+                    have n2 := ne_bool_of_ne(R_AARCH64_PREL32, R_AARCH64_ABS32, λ e => by omega);
+                    rw(rela_kind_of_for, rela_kind_code, n1, n2, same_self(R_AARCH64_PREL32));
+                    Refl()
+                },
+                aarch64_adr_prel_pg_hi21 => {
+                    have n1 := ne_bool_of_ne(R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ABS64, λ e => by omega);
+                    have n2 := ne_bool_of_ne(R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ABS32, λ e => by omega);
+                    have n3 := ne_bool_of_ne(R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_PREL32, λ e => by omega);
+                    rw(rela_kind_of_for, rela_kind_code, n1, n2, n3, same_self(R_AARCH64_ADR_PREL_PG_HI21));
+                    Refl()
+                },
+                aarch64_add_abs_lo12_nc => {
+                    have n1 := ne_bool_of_ne(R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ABS64, λ e => by omega);
+                    have n2 := ne_bool_of_ne(R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ABS32, λ e => by omega);
+                    have n3 := ne_bool_of_ne(R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_PREL32, λ e => by omega);
+                    have n4 := ne_bool_of_ne(R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ADR_PREL_PG_HI21, λ e => by omega);
+                    rw(rela_kind_of_for, rela_kind_code, n1, n2, n3, n4, same_self(R_AARCH64_ADD_ABS_LO12_NC));
+                    Refl()
+                },
+                aarch64_jump26 => {
+                    have n1 := ne_bool_of_ne(R_AARCH64_JUMP26, R_AARCH64_ABS64, λ e => by omega);
+                    have n2 := ne_bool_of_ne(R_AARCH64_JUMP26, R_AARCH64_ABS32, λ e => by omega);
+                    have n3 := ne_bool_of_ne(R_AARCH64_JUMP26, R_AARCH64_PREL32, λ e => by omega);
+                    have n4 := ne_bool_of_ne(R_AARCH64_JUMP26, R_AARCH64_ADR_PREL_PG_HI21, λ e => by omega);
+                    have n5 := ne_bool_of_ne(R_AARCH64_JUMP26, R_AARCH64_ADD_ABS_LO12_NC, λ e => by omega);
+                    rw(rela_kind_of_for, rela_kind_code, n1, n2, n3, n4, n5, same_self(R_AARCH64_JUMP26));
+                    Refl()
+                },
+                aarch64_call26 => {
+                    have n1 := ne_bool_of_ne(R_AARCH64_CALL26, R_AARCH64_ABS64, λ e => by omega);
+                    have n2 := ne_bool_of_ne(R_AARCH64_CALL26, R_AARCH64_ABS32, λ e => by omega);
+                    have n3 := ne_bool_of_ne(R_AARCH64_CALL26, R_AARCH64_PREL32, λ e => by omega);
+                    have n4 := ne_bool_of_ne(R_AARCH64_CALL26, R_AARCH64_ADR_PREL_PG_HI21, λ e => by omega);
+                    have n5 := ne_bool_of_ne(R_AARCH64_CALL26, R_AARCH64_ADD_ABS_LO12_NC, λ e => by omega);
+                    have n6 := ne_bool_of_ne(R_AARCH64_CALL26, R_AARCH64_JUMP26, λ e => by omega);
+                    rw(rela_kind_of_for, rela_kind_code, n1, n2, n3, n4, n5, n6, same_self(R_AARCH64_CALL26));
+                    Refl()
+                },
+                aarch64_ldst64_abs_lo12_nc => {
+                    have n1 := ne_bool_of_ne(R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_ABS64, λ e => by omega);
+                    have n2 := ne_bool_of_ne(R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_ABS32, λ e => by omega);
+                    have n3 := ne_bool_of_ne(R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_PREL32, λ e => by omega);
+                    have n4 := ne_bool_of_ne(R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_ADR_PREL_PG_HI21, λ e => by omega);
+                    have n5 := ne_bool_of_ne(R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_ADD_ABS_LO12_NC, λ e => by omega);
+                    have n6 := ne_bool_of_ne(R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_JUMP26, λ e => by omega);
+                    have n7 := ne_bool_of_ne(R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_CALL26, λ e => by omega);
+                    rw(rela_kind_of_for, rela_kind_code, n1, n2, n3, n4, n5, n6, n7, same_self(R_AARCH64_LDST64_ABS_LO12_NC));
+                    Refl()
+                },
+                _ => false_elim(impossible_ft(valid)),
+            },
+            riscv64 => match k generalizing (valid) {
+                riscv_32 => Refl(),
+                riscv_64 => Refl(),
+                riscv_branch => Refl(),
+                riscv_jal => Refl(),
+                riscv_call => Refl(),
+                riscv_call_plt => Refl(),
+                riscv_pcrel_hi20 => Refl(),
+                riscv_pcrel_lo12_i => Refl(),
+                _ => false_elim(impossible_ft(valid)),
+            },
         }
     }
 
@@ -540,40 +904,61 @@ namespace Elf {
         }
     }
 
-    fn read_rela_entry(total_syms, target_len: ℕ, row: Bytes::Row(rela_widths)) → Option<Rela> {
+    fn read_rela_entry_for(isa: Isa, total_syms, target_len: ℕ, row: Bytes::Row(rela_widths)) → Option<Rela> {
         let (offset, typ, sym, addend, _) := row;
-        let kind <- rela_kind_of(typ);
+        let kind <- rela_kind_of_for(isa, typ);
         <- Option::guard(Nat::le_bool(1, sym) && Nat::le_bool(sym, total_syms) && Nat::le_bool(offset + kind.width(), target_len));
         Some(Rela::mk(offset, sym, kind, addend))
     }
 
-    fn read_rela_entries(total_syms, target_len: ℕ, rows: List<Bytes::Row(rela_widths)>) → Option<List<Rela>> {
+    fn read_rela_entry(total_syms, target_len: ℕ, row: Bytes::Row(rela_widths)) → Option<Rela> {
+        read_rela_entry_for(Isa::x86_64, total_syms, target_len, row)
+    }
+
+    fn read_rela_entries_for(
+        isa: Isa,
+        total_syms, target_len: ℕ,
+        rows: List<Bytes::Row(rela_widths)>,
+    ) → Option<List<Rela>> {
         match rows {
             [] => Some([]),
             [row, .._] with (more) => {
-                let entry <- read_rela_entry(total_syms, target_len, row);
+                let entry <- read_rela_entry_for(isa, total_syms, target_len, row);
                 let entries <- more;
                 Some([entry, ..entries])
             },
         }
     }
 
-    fn read_rela_section(parts: List<Part>, symtab_idx, total_syms: ℕ, part: Part) → Option<RelaSection> {
+    fn read_rela_entries(total_syms, target_len: ℕ, rows: List<Bytes::Row(rela_widths)>) → Option<List<Rela>> {
+        read_rela_entries_for(Isa::x86_64, total_syms, target_len, rows)
+    }
+
+    fn read_rela_section_for(isa: Isa, parts: List<Part>, symtab_idx, total_syms: ℕ, part: Part) → Option<RelaSection> {
         <- Option::guard(use_is_none(part.use_) && Nat::eq_bool(part.row, RELA_SIZE) && Nat::eq_bool(part.content.len() % RELA_SIZE, 0) && Nat::eq_bool(part.link, symtab_idx));
         let target <- numbered(parts, part.info);
         <- Option::guard(target.use_.is_loaded() && ! kind_is_nobits(target.kind));
         let rows <- Bytes::read_rows(rela_widths, part.content.len() / RELA_SIZE)(part.content);
-        let entries <- read_rela_entries(total_syms, target.content.len(), rows);
+        let entries <- read_rela_entries_for(isa, total_syms, target.content.len(), rows);
         <- Option::guard(relas_disjoint(entries));
         Some(RelaSection::mk(part.info, entries))
     }
 
-    fn read_relas(all_parts: List<Part>, symtab_idx, total_syms: ℕ, parts: List<Part>) → Option<List<RelaSection>> {
+    fn read_rela_section(parts: List<Part>, symtab_idx, total_syms: ℕ, part: Part) → Option<RelaSection> {
+        read_rela_section_for(Isa::x86_64, parts, symtab_idx, total_syms, part)
+    }
+
+    fn read_relas_for(
+        isa: Isa,
+        all_parts: List<Part>,
+        symtab_idx, total_syms: ℕ,
+        parts: List<Part>,
+    ) → Option<List<RelaSection>> {
         match parts {
             [] => Some([]),
             [part, .._] with (more) => match part.kind {
                 rela => {
-                    let sec <- read_rela_section(all_parts, symtab_idx, total_syms, part);
+                    let sec <- read_rela_section_for(isa, all_parts, symtab_idx, total_syms, part);
                     let rest <- more;
                     Some([sec, ..rest])
                 },
@@ -582,25 +967,156 @@ namespace Elf {
         }
     }
 
-    fn read_object(names: ℕ, parts: List<Part>) → Option<Object> {
+    fn read_relas(all_parts: List<Part>, symtab_idx, total_syms: ℕ, parts: List<Part>) → Option<List<RelaSection>> {
+        read_relas_for(Isa::x86_64, all_parts, symtab_idx, total_syms, parts)
+    }
+
+    fn read_object_for(isa: Isa, names: ℕ, parts: List<Part>) → Option<Object> {
         let names <- names_in(parts, names);
         let sections <- read_sections(names, parts);
         let found_table <- only(indexed_symbol_tables(parts)(1));
         let symbols <- read_table(parts, found_table.snd);
-        let relas <- read_relas(parts, found_table.fst, symbols.fst.len() + symbols.snd.len(), parts);
+        let relas <- read_relas_for(isa, parts, found_table.fst, symbols.fst.len() + symbols.snd.len(), parts);
         <- Option::guard(targets_differ(relas));
         Some(Object::mk(sections, symbols.fst, symbols.snd, relas))
     }
 
-    // What a file says, if it follows the format.
-    fn read(file: List<u8>) → Option<Object> {
+    fn read_object(names: ℕ, parts: List<Part>) → Option<Object> { read_object_for(Isa::x86_64, names, parts) }
+
+    // What an object file for target architecture `arch` says, if it follows the format.
+    fn read_for(arch: Arch, file: List<u8>) → Option<Object> {
         let first <- Bytes::read_row(header_widths)(file);
-        let header <- header_of(first.fst);
+        let header <- header_of_for(arch, first.fst);
         let sh_size := header.count * SHDR_SIZE;
         <- Option::guard(Nat::le_bool(header.sections + sh_size, file.len()));
         let rows <- Bytes::read_rows(section_widths, header.count)(file.drop(header.sections));
         let rows <- Bytes::after_zero(section_widths, rows);
         let parts <- read_parts(file, header.sections, sh_size, rows)(EHDR_SIZE);
-        read_object(header.names, parts)
+        read_object_for(arch.isa, header.names, parts)
+    }
+
+    // What an x86-64 object file says, if it follows the format.
+    fn read(file: List<u8>) → Option<Object> { read_for(Arch::x86_64, file) }
+
+    // ## Passthrough metadata / debug / unwind / note sections (indices `9..`)
+
+    // One passthrough section appended after the 8 standard multi-section object sections
+    // (`.symtab`, `.text`, `.rodata`, `.data`, `.bss`, `.rela.text`, `.strtab`, `.note.GNU-stack`).
+    // Always treated as `Use::none` by `Elf::read` so `Elf::Linked` assumes nothing about it.
+    struct ExtraSection {
+        name: List<u8>,
+        kind: ℕ,
+        flags: ℕ,
+        align: ℕ,
+        entsize: ℕ,
+        bytes: List<u8>,
+    }
+
+    // Non-allocatable `SHT_NOTE` section (`align = 4`, payload encoded via `Elf::Note::write_notes`).
+    fn ExtraSection::note(name: List<u8>, notes: List<Note>) → ExtraSection {
+        ExtraSection::mk(name, SHT_NOTE, 0, 4, 0, Elf::Note::write_notes(4, notes))
+    }
+
+    // Allocatable `SHT_NOTE` section (`SHF_ALLOC`, `align = 4`, e.g. `.note.heather`).
+    fn ExtraSection::alloc_note(name: List<u8>, notes: List<Note>) → ExtraSection {
+        ExtraSection::mk(name, SHT_NOTE, SHF_ALLOC, 4, 0, Elf::Note::write_notes(4, notes))
+    }
+
+    // Standard x86-64 `.eh_frame` unwind section (`SHT_X86_64_UNWIND`, `SHF_ALLOC`, `align = 8`).
+    fn ExtraSection::eh_frame(bytes: List<u8>) → ExtraSection {
+        ExtraSection::mk(b".eh_frame", SHT_X86_64_UNWIND, SHF_ALLOC, 8, 0, bytes)
+    }
+
+    // Standard `.comment` producer metadata section (`SHT_PROGBITS`, `SHF_MERGE | SHF_STRINGS`, `align = 1`, `entsize = 1`).
+    fn ExtraSection::comment(bytes: List<u8>) → ExtraSection {
+        ExtraSection::mk(b".comment", SHT_PROGBITS, SHF_MERGE + SHF_STRINGS, 1, 1, bytes)
+    }
+
+    // Non-`SHF_ALLOC` DWARF debug section (e.g. `.debug_info`, `.debug_line`, `.debug_abbrev`, `.debug_str`).
+    fn ExtraSection::debug(name, bytes: List<u8>) → ExtraSection {
+        ExtraSection::mk(name, SHT_PROGBITS, 0, 1, 0, bytes)
+    }
+
+    // Accepted `(sh_type, sh_flags, sh_entsize)` shapes for passthrough extra sections.
+    fn valid_extra_header(kind, flags, entsize: ℕ) → Bool {
+        if Nat::eq_bool(kind, SHT_PROGBITS) {
+            (Nat::eq_bool(flags, 0) && Nat::eq_bool(entsize, 0)) || Nat::eq_bool(flags, SHF_MERGE + SHF_STRINGS)
+        } else if Nat::eq_bool(kind, SHT_NOTE) {
+            (Nat::eq_bool(flags, 0) || Nat::eq_bool(flags, SHF_ALLOC)) && Nat::eq_bool(entsize, 0)
+        } else if Nat::eq_bool(kind, SHT_X86_64_UNWIND) {
+            (Nat::eq_bool(flags, 0) || Nat::eq_bool(flags, SHF_ALLOC)) && Nat::eq_bool(entsize, 0)
+        } else {
+            false
+        }
+    }
+
+    fn ExtraSection::valid(e: ExtraSection) → Bool {
+        Bytes::is_cstr(e.name) && non_empty(e.name) && valid_align(e.align) && valid_extra_header(e.kind, e.flags, e.entsize)
+    }
+
+    // Semantic `Elf::Section` projection of a passthrough section (always `Use::none`).
+    fn ExtraSection::as_section(e: ExtraSection) → Section { Section::mk(e.name, Use::none, e.align, e.bytes, 0) }
+
+    fn extra_kind_of(kind: ℕ) → Kind {
+        if Nat::eq_bool(kind, SHT_NOTE) {
+            Kind::note
+        } else if Nat::eq_bool(kind, SHT_X86_64_UNWIND) {
+            Kind::unwind
+        } else {
+            Kind::bytes
+        }
+    }
+
+    fn extra_part_of(e: ExtraSection, name_off: ℕ) → Part {
+        Part::mk(name_off, extra_kind_of(e.kind), Use::none, 0, 0, e.align, e.entsize, e.bytes, 0)
+    }
+
+    fn read_extra_section(file, shstrtab: List<u8>, row: Bytes::Row(section_widths)) → Option<ExtraSection> {
+        let (name_off, kind, flags, addr, at_, size, link, info, align, entsize, _) := row;
+        <- Option::guard(
+            Nat::eq_bool(addr, 0)
+                            && Nat::eq_bool(link, 0)
+                        && Nat::eq_bool(info, 0)
+                    && valid_align(align)
+                && valid_extra_header(kind, flags, entsize),
+        );
+        let name <- Bytes::read_cstr(shstrtab.drop(name_off));
+        <- Option::guard(non_empty(name));
+        let bytes <- file.slice(at_, size);
+        Some(ExtraSection::mk(name, kind, flags, align, entsize, bytes))
+    }
+
+    fn read_extra_section_rows(
+        file, shstrtab: List<u8>,
+        rows: List<Bytes::Row(section_widths)>,
+    ) → Option<List<ExtraSection>> {
+        match rows {
+            [] => Some([]),
+            [row, .._] with (more) => {
+                let sec <- read_extra_section(file, shstrtab, row);
+                let rest <- more;
+                Some([sec, ..rest])
+            },
+        }
+    }
+
+    // Read all passthrough extra sections at section indices `9..` of a multi-section ELF64 object
+    // for target architecture `arch`.
+    fn read_extra_sections_for(arch: Arch, file: List<u8>) → Option<List<ExtraSection>> {
+        let first <- Bytes::read_row(header_widths)(file);
+        let header <- header_of_for(arch, first.fst);
+        let sh_size := header.count * SHDR_SIZE;
+        <- Option::guard(Nat::le_bool(header.sections + sh_size, file.len()));
+        let rows <- Bytes::read_rows(section_widths, header.count)(file.drop(header.sections));
+        let rows <- Bytes::after_zero(section_widths, rows);
+        let parts <- read_parts(file, header.sections, sh_size, rows)(EHDR_SIZE);
+        let names <- names_in(parts, header.names);
+        <- Option::guard(Nat::le_bool(8, rows.len()));
+        read_extra_section_rows(file, names, rows.drop(8))
+    }
+
+    // Read all passthrough extra sections at section indices `9..` of a multi-section x86-64 object.
+    fn read_extra_sections(file: List<u8>) → Option<List<ExtraSection>> {
+        read_extra_sections_for(Arch::x86_64, file)
     }
 }

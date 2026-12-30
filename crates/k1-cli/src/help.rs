@@ -125,8 +125,20 @@ functions that heather.toml lists to target/<name>.o, with a C header:
                      `DF_1_PIE`, no dynamic interpreter), proved for any valid
                      ASLR load bias
   --export <fn>      Function to export to C. Repeat for several
+  --extern <fn>[=<sym>]
+                     Call `<fn>` as an external `SHN_UNDEF` symbol (`R_X86_64_PLT32`)
+                     provided by another `.o`/`.a` instead of compiling its body into
+                     this object file (optional `=<sym>` sets the ELF symbol name)
   --obj <file>       Object file to write, for Linux on x86-64
   --header <file>    Also write a C header
+  --rust <file>      Also write Rust Edition 2024 FFI bindings
+  --archive <file>   Pack the object file into a Unix/GNU `.a` static archive
+                     with a proved `\"/\"` symbol index (with or without `--obj`)
+  --contract <file>  Also write the proved system contract (`[checked]`,
+                     `[standard]`, `[presumed]`)
+  --note             Embed proved `HEATHER` ELF notes (compact system contract
+                     and pre-emission source receipt): page-0 `PT_NOTE` (0
+                     extra pages) on executables, `.note.heather` on objects
   --proof <file>     Also write the proof about the program or the object file,
                      as a module that `heather check` can check again
   --report           Also say how well the optimizer did: a line for each function,

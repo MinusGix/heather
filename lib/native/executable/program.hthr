@@ -258,8 +258,6 @@ namespace Elf {
                 let ⟨mid, p1, p2⟩ := option_bind_some_inv(patch_one(raw, text_la, rodata_la, r), patch_loop(text_la, rodata_la, rest), live, h);
                 match r generalizing (d, p1) {
                     Rela::mk(off, sym, kind, add) => match kind generalizing (d, p1) {
-                        abs64 => false_elim(Option::none_ne_some(p1)),
-                        plt32 => false_elim(Option::none_ne_some(p1)),
                         pc32 => {
                             let r0 := Rela::mk(off, sym, RelaKind::pc32, add);
                             let p_la := text_la.add(BitVec::of_nat(off));
@@ -315,6 +313,7 @@ namespace Elf {
                                 },
                             )
                         },
+                        _ => false_elim(Option::none_ne_some(p1)),
                     },
                 }
             },

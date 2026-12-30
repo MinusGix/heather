@@ -12,7 +12,7 @@ mod convert;
 mod replay;
 #[path = "wire.rs"]
 mod wire;
-pub use replay::{replay, replay_doubting, replay_with_interning};
+pub use replay::{Doubting, check_decls_doubting, replay, replay_doubting, replay_with_interning};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
@@ -153,6 +153,9 @@ pub struct Arena {
     undo: Option<Vec<Probe>>,
     // Private replay never exposes structural_hash or uses equal.
     skip_hashes: bool,
+    // Independent wire replays bypass the process-wide fact transfer table.
+    no_fact_cache: bool,
+    fact_scratch: check::FactScratch,
     hashes: Vec<u64>,
     levels: Vec<k1::LevelExpr>,
     // Aggregate offset count in the K1A1 wire format.
@@ -190,6 +193,8 @@ impl Arena {
             checkpoint: None,
             undo: None,
             skip_hashes: self.skip_hashes,
+            no_fact_cache: self.no_fact_cache,
+            fact_scratch: Default::default(),
             hashes: self.hashes.clone(),
             levels: self.levels.clone(),
             offsets: self.offsets,

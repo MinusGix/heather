@@ -452,3 +452,143 @@ fn asks_about_open_terms() {
     assert_eq!(db.agree(0, &[nat()], &var(0), &nat(), &mut Fuel::new(10_000)), Err(k1::Error::Mismatch));
     assert!(db.agree(0, &[Zero.expr()], &Zero.expr(), &Zero.expr(), &mut Fuel::new(10_000)).is_err());
 }
+
+#[test]
+fn eliminators_compare_by_their_arguments() {
+    use crate::arena::check::{CtorDecl, Decl, FieldDecl, IndBlock, IndDecl};
+    let mut db = Arena::new(true);
+    let nat = Nat.expr();
+    let sort0 = Sort(LevelExpr::zero()).expr();
+    let var = |i| Var(i).expr();
+    let lam = |dom: Expr, b: Expr| Lam(dom, b).expr();
+    let pi = |dom: Expr, b: Expr| Pi(dom, b).expr();
+    let global = |id| Const(id, vec![]).expr();
+
+    // `id : Nat → Nat := λ x. x`, `a, b : Nat`
+    let id_ty = pi(nat.clone(), nat.clone());
+    let id_fn = {
+        let ty = db.import(&id_ty).unwrap();
+        let body = db.import(&lam(nat.clone(), var(0))).unwrap();
+        db.add(0, Decl::Def(ty, body), 100_000).unwrap()
+    };
+    let a = {
+        let ty = db.import(&nat).unwrap();
+        global(db.add(0, Decl::Axiom(ty), 100_000).unwrap())
+    };
+    let b = {
+        let ty = db.import(&nat).unwrap();
+        global(db.add(0, Decl::Axiom(ty), 100_000).unwrap())
+    };
+    let id_a = global(id_fn).app(a.clone());
+
+    // `walk : Nat → Nat → Sort`, recursing on first Nat (`ElimNat`), with trailing Nat arg.
+    let walk_ty = pi(nat.clone(), pi(nat.clone(), sort0.clone()));
+    let walk_motive = lam(nat.clone(), pi(nat.clone(), sort0.clone()));
+    let walk_base = lam(nat.clone(), Id(nat.clone(), var(0), var(0)).expr());
+    let walk_step = lam(nat.clone(), lam(pi(nat.clone(), sort0.clone()), lam(nat.clone(), var(1).app(var(0)))));
+    let walk_elim = |n: Expr, x: Expr| {
+        ElimNat(walk_motive.clone(), walk_base.clone(), walk_step.clone(), n).expr().app(x)
+    };
+    let walk_id = {
+        let ty = db.import(&walk_ty).unwrap();
+        let body = db.import(&lam(nat.clone(), lam(nat.clone(), walk_elim(var(1), var(0))))).unwrap();
+        db.add(0, Decl::Def(ty, body), 100_000).unwrap()
+    };
+
+    // Comparing `walk (1<<60) a` against its unfolded `ElimNat ... (1<<60) (id a)`
+    // succeeds by ElimNat congruence without reducing 1<<60 steps!
+    let huge = NatLit(1 << 60).expr();
+    let call_huge = global(walk_id).apps([huge.clone(), a.clone()]);
+    let elim_huge_same = walk_elim(huge.clone(), id_a.clone());
+    let (x, y) = (db.import(&call_huge).unwrap(), db.import(&elim_huge_same).unwrap());
+    assert_eq!(db.def_eq(0, x, y, 100_000), Ok(true));
+
+    // Negative cases: differing target, base, step, or trailing arg must NOT equate.
+    let alt_base = lam(nat.clone(), Id(nat.clone(), var(0), Zero.expr()).expr());
+    let alt_step = lam(nat.clone(), lam(pi(nat.clone(), sort0.clone()), lam(nat.clone(), var(1).app(Zero.expr()))));
+    for (label, lhs, rhs) in [
+        ("different trailing arg", walk_elim(Zero.expr(), a.clone()), walk_elim(Zero.expr(), b.clone())),
+        ("different target", walk_elim(Zero.expr(), a.clone()), walk_elim(NatLit(1).expr(), b.clone())),
+        ("different base", walk_elim(Zero.expr(), a.clone()), ElimNat(walk_motive.clone(), alt_base, walk_step.clone(), Zero.expr()).expr().app(a.clone())),
+        ("different step", walk_elim(NatLit(1).expr(), a.clone()), ElimNat(walk_motive.clone(), walk_base.clone(), alt_step, NatLit(1).expr()).expr().app(a.clone())),
+    ] {
+        let (x, y) = (db.import(&lhs).unwrap(), db.import(&rhs).unwrap());
+        assert_eq!(db.def_eq(0, x, y, 100_000), Ok(false), "{label}");
+    }
+    // Endless with differing trailing arg must run out of fuel, never return Ok(true).
+    let elim_huge_diff = walk_elim(huge, b.clone());
+    let (x, y) = (db.import(&call_huge).unwrap(), db.import(&elim_huge_diff).unwrap());
+    assert_eq!(db.def_eq(0, x, y, 100_000), Err(k1::Error::Fuel));
+
+    // Inductive `Seq` (Nil | Cons Nat Seq) and `Kind::Rec` type-level congruence.
+    let nat_id = db.import(&nat).unwrap();
+    let seq_range = db.add_ind(&IndBlock {
+        eta: false,
+        univ_params: 0,
+        params: vec![],
+        members: vec![IndDecl {
+            indices: vec![],
+            sort: LevelExpr::zero(),
+            ctors: vec![
+                CtorDecl { fields: vec![], result_indices: vec![] },
+                CtorDecl {
+                    fields: vec![
+                        FieldDecl::Plain(nat_id),
+                        FieldDecl::Rec { member: 0, tele: vec![], indices: vec![] },
+                    ],
+                    result_indices: vec![],
+                },
+            ],
+        }],
+    }, 100_000).unwrap();
+    let (seq, nil, cons, rec) = (
+        global(seq_range.start),
+        global(seq_range.start + 1),
+        global(seq_range.start + 2),
+        Const(seq_range.start + 3, vec![LevelExpr::constant(1)]).expr(),
+    );
+    let rec_motive = lam(seq.clone(), pi(nat.clone(), sort0.clone()));
+    let rec_nil = lam(nat.clone(), Id(nat.clone(), var(0), var(0)).expr());
+    let rec_cons = lam(
+        nat.clone(),
+        lam(seq.clone(), lam(pi(nat.clone(), sort0.clone()), lam(nat.clone(),
+            Sigma(Id(nat.clone(), var(0), var(0)).expr(), var(2).app(global(id_fn).app(var(1)))).expr()))),
+    );
+    let seq_ty = pi(seq.clone(), pi(nat.clone(), sort0.clone()));
+    let seq_fn = {
+        let ty = db.import(&seq_ty).unwrap();
+        let body = db.import(&lam(seq.clone(), lam(nat.clone(),
+            rec.clone().apps([rec_motive.clone(), rec_nil.clone(), rec_cons.clone(), var(1), var(0)])))).unwrap();
+        db.add(0, Decl::Def(ty, body), 100_000).unwrap()
+    };
+    let build_seq = |n: usize| (0..n).fold(nil.clone(), |acc, _| cons.clone().apps([Zero.expr(), acc]));
+    let s32 = build_seq(32);
+    let s64 = build_seq(64);
+    let pair_cost = |db: &mut Arena, s: &Expr| -> u64 {
+        let before = db.steps;
+        let lhs = db.import(&global(seq_fn).apps([s.clone(), a.clone()])).unwrap();
+        let rhs = db.import(&rec.clone().apps([rec_motive.clone(), rec_nil.clone(), rec_cons.clone(), s.clone(), id_a.clone()])).unwrap();
+        assert_eq!(db.def_eq(0, lhs, rhs, 100_000), Ok(true));
+        db.steps - before
+    };
+    let c32 = pair_cost(&mut db, &s32);
+    let c64 = pair_cost(&mut db, &s64);
+    assert!(c64 <= c32 + 100, "Rec congruence should be O(1) in list length: c32={c32}, c64={c64}");
+
+    // Negative Rec check: differing trailing arg must return Ok(false).
+    let lhs = db.import(&global(seq_fn).apps([nil.clone(), a.clone()])).unwrap();
+    let rhs = db.import(&rec.apps([rec_motive, rec_nil, rec_cons, nil, b.clone()])).unwrap();
+    assert_eq!(db.def_eq(0, lhs, rhs, 100_000), Ok(false));
+
+    // Val::Var / Val::App spelling: neutral applications under binders must
+    // equate identical apps and reject different vars or arguments.
+    let f = {
+        let ty = db.import(&pi(nat.clone(), pi(nat.clone(), nat.clone()))).unwrap();
+        global(db.add(0, Decl::Axiom(ty), 100_000).unwrap())
+    };
+    let ctx = vec![nat.clone(), nat];
+    let app_same = f.clone().apps([var(1), var(0)]);
+    let app_swap = f.apps([var(0), var(1)]);
+    assert_eq!(db.agree(0, &ctx, &app_same, &app_same, &mut Fuel::new(10_000)), Ok(true));
+    assert_eq!(db.agree(0, &ctx, &app_same, &app_swap, &mut Fuel::new(10_000)), Ok(false));
+}

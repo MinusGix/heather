@@ -234,10 +234,8 @@ namespace Native {
     // With `asks = false` the program has no code that asks the outside.
     inductive Walk(own: Rights, asks: Bool, Stopped: World → Sort, Q: World → Views): World → View → Sort(1) {
         there(o: World, v: View, holds: Q(o)(v)): Walk(own, asks, Stopped, Q, o, v),
-        // `K` isn't empty. `gets` alone would also hold if the processor started the same
-        // instruction again for ever.
         // It may use what it had at the start, and the memory that Linux has given it since.
-        by_itself(o: World, v: View, K: Views, some: Exists<View>(K), gets: Eventually(o.may(own), K, v), next: (w: View) → K(w) → Walk(own, asks, Stopped, Q, o, w)): Walk(own, asks, Stopped, Q, o, v),
+        by_itself(o: World, v: View, K: Views, gets: Eventually(o.may(own), K, v), next: (w: View) → K(w) → Walk(own, asks, Stopped, Q, o, w)): Walk(own, asks, Stopped, Q, o, v),
         // It is at a SYSCALL that comes back, and asks something of the thing `i`. That the
         // request is about this one may need that the files have their numbers, and then they
         // have them afterwards too. `waits` says what holds if a run stops at this call, and
@@ -250,11 +248,11 @@ namespace Native {
         theorem on_its_own(
             { own: Rights }, { asks: Bool }, { Stopped: World → Sort }, { Q: World → Views }, o: World, v: View,
             K: Views,
-            some: Exists<View>(K),
+            _: Exists<View>(K),
             gets: Eventually(own, K, v),
             next: (w: View) → K(w) → Walk(own, asks, Stopped, Q, o, w),
         ): Walk(own, asks, Stopped, Q, o, v) {
-            Walk::by_itself(o, v, K, some, Eventually::with_more(Rights::having_within(own, o.given), gets), next)
+            Walk::by_itself(o, v, K, Eventually::with_more(Rights::having_within(own, o.given), gets), next)
         }
 
         theorem calls(
@@ -279,7 +277,7 @@ namespace Native {
         ): Walk(own, asks, Stopped, Q, o, v) {
             match first {
                 there(o, v, h) => next(o, v, h),
-                by_itself(o, v, K', some, gets, _) with (later) => Walk::by_itself(o, v, K', some, gets, later),
+                by_itself(o, v, K', gets, _) with (later) => Walk::by_itself(o, v, K', gets, later),
                 asks_for(o, v, i, may, call, back, about, stays, waits, _) with (later) =>
                     Walk::asks_for(o, v, i, may, call, back, about, stays, waits, later),
             }
@@ -294,7 +292,7 @@ namespace Native {
         ): Walk(own, asks, Stopped', Q, o, v) {
             match h {
                 there(o, v, h) => Walk::there(o, v, h),
-                by_itself(o, v, K, some, gets, _) with (later) => Walk::by_itself(o, v, K, some, gets, later),
+                by_itself(o, v, K, gets, _) with (later) => Walk::by_itself(o, v, K, gets, later),
                 asks_for(o, v, i, may, call, back, about, stays, waits, _) with (later) =>
                     Walk::asks_for(o, v, i, may, call, back, about, stays, sub(_, waits), later),
             }
@@ -317,7 +315,7 @@ namespace Native {
         ): Eventually(o.may(own), Q(o), v) {
             match h {
                 there(o, v, h) => Eventually::now(v, h),
-                by_itself(o, v, K, _, gets, _) with (later) => Eventually::then(gets, later),
+                by_itself(o, v, K, gets, _) with (later) => Eventually::then(gets, later),
                 asks_for(_, _, _, may, _, _, _, _, _, _) => false_elim(impossible_ft(Eq::trans(never, may))),
             }
         }
@@ -356,6 +354,16 @@ namespace Native {
             next: (w: View) → K(w) → Arrives(own, asks, Stopped, world, R, s, w),
         ): Arrives(own, asks, Stopped, world, R, s, v) {
             Walk::on_its_own(world(s), v, K, some, h, next)
+        }
+
+        // Lift a silent `Eventually` step directly into `Arrives`, leaving the world unchanged.
+        theorem quietly<S>(
+            { own: Rights }, { asks: Bool }, { Stopped: World → Sort }, { world: S → World }, { K: Views },
+            { R: S → Views }, s: S, v: View,
+            h: Eventually(own, K, v),
+            next: (w: View) → K(w) → Arrives(own, asks, Stopped, world, R, s, w),
+        ): Arrives(own, asks, Stopped, world, R, s, v) {
+            Walk::by_itself(world(s), v, K, Eventually::with_more(Rights::having_within(own, world(s).given), h), next)
         }
 
         theorem then<S>(

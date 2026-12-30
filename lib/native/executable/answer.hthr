@@ -346,6 +346,7 @@ namespace Elf {
             h.tables_.few,
             Refl(),
             h.tables_.fixed,
+            [],
         )
     }
 
@@ -434,7 +435,7 @@ namespace Elf {
                 0 => λ on => impossible_ft(Eq::trans(kept, on)),
                 _ + 1 => λ _ => Native::write_part(f, _, _, buffers_place(buffers), (h.data.writes, h.data.out)),
             },
-            Native::Arrived::mk(Refl(), down_, Native::row_seen(now.row, Refl()), now.regs, now.kept, low, Native::called_view(w, _, back, to, down_), tables_there, now.up),
+            Native::Arrived::mk(Refl(), down_, Native::row_seen(now.row, Refl()), now.regs, now.kept, low, Native::called_view(w, _, back, to, down_), (tables_there, ()), now.up),
             arguments_there(h.areas().at_, buffers_at, Native::found_words(f, o, g, s.at, c.mem), g.params)(plain, vs, [], buffers, Refl(), at_most_below(_, _, _, most_of(kept_size, _), h.data.few), buffers_there, λ _ => Refl(), _, 0, words),
         )
     }

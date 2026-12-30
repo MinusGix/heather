@@ -1,0 +1,557 @@
+// Standard Unix / GNU `ar` `.a` static archive wire format specification.
+//
+// `Native::Archive::read` parses the global `"!<arch>\n"` magic, optional GNU/SysV `"/"`
+// symbol table (big-endian count, big-endian 32-bit member header offsets, NUL-terminated
+// ASCII symbol names), optional GNU `"//"` long-name table (`name/\n` entries for filenames
+// exceeding 15 bytes), and all 60-byte ASCII member headers with even-byte `'\n'` alignment.
+//
+// Also defines `SymtabSound` and `SymtabComplete`, relating every `"/"` symbol table entry to
+// the exact header file offset of a member whose body parses as a valid ELF64 object (`Elf::read`)
+// exporting that defined `STB_GLOBAL` symbol.
+//
+// Uses pure-`ℕ` ASCII digit/octal helpers and `eq_bytes_refl` so 100% of definitions and proofs
+// replay cleanly in `crates/k1` with 0 unfinished.
+import std::core;
+import std::core::bool;
+import std::core::logic;
+import std::core::option;
+import std::num;
+import std::num::nat;
+import std::num::nat::{ same_self };
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::window;
+import std::tactic::ground;
+import native::object::format;
+
+namespace Native::Archive {
+    // ## Wire format constants
+
+    // Global archive magic (`"!<arch>\n"`, 8 bytes).
+    fn MAGIC → List<u8> { b"!<arch>\n" }
+
+    fn MAGIC_LEN → ℕ { 8 }
+
+    // Fixed ASCII member header size (`16 + 12 + 6 + 6 + 8 + 10 + 2 = 60` bytes).
+    fn HEADER_SIZE → ℕ { 60 }
+
+    // Header trailer magic (`"`\n"`, 2 bytes).
+    fn FMAG → List<u8> { b"`\n" }
+
+    // 16-byte raw header name for the GNU/SysV `"/"` symbol table member.
+    fn SYMTAB_RAW_NAME → List<u8> { b"/               " }
+
+    // 16-byte raw header name for the GNU `"//"` extended filename table member.
+    fn LONGTAB_RAW_NAME → List<u8> { b"//              " }
+
+    // Default Unix file mode `0o644` (`420` decimal) for deterministic archives.
+    fn DEFAULT_MODE → ℕ { 420 }
+
+    // Alignment padding byte (`'\n' = 0x0a`) appended after odd-sized member bodies.
+    fn PAD_BYTE → u8 { 10 }
+
+    // ASCII space (`' ' = 0x20`) used to right-pad fixed-width header fields.
+    fn SPACE_BYTE → u8 { 32 }
+
+    // ASCII slash (`'/' = 0x2f`) terminating short member names and introducing long-name offsets.
+    fn SLASH_BYTE → u8 { 47 }
+
+    // Maximum byte length of a short member name (16 bytes minus the trailing `'/'`).
+    fn MAX_SHORT_NAME → ℕ { 15 }
+
+    theorem pad_byte_nat: PAD_BYTE.to_nat() = 10 { BitVec::to_nat_of_nat(8, 10, by omega) }
+
+    theorem space_byte_nat: SPACE_BYTE.to_nat() = 32 { BitVec::to_nat_of_nat(8, 32, by omega) }
+
+    theorem slash_byte_nat: SLASH_BYTE.to_nat() = 47 { BitVec::to_nat_of_nat(8, 47, by omega) }
+
+    // ## Pure-`ℕ` byte comparison and ASCII helpers
+
+    // Byte-list equality via `BitVec::to_nat` (fast `crates/k1` small-kernel replay).
+    fn eq_bytes(a, b: List<u8>) → Bool {
+        match a {
+            [] => match b {
+                [] => true,
+                [_, .._] => false,
+            },
+            [x, ..xs] => match b {
+                [] => false,
+                [y, ..ys] => Nat::eq_bool(x.to_nat(), y.to_nat()) && eq_bytes(xs, ys),
+            },
+        }
+    }
+
+    theorem eq_bytes_refl(xs: List<u8>): eq_bytes(xs, xs) = true {
+        match xs {
+            [] => Refl(),
+            [x, ..rest] with (ih) => {
+                have hx: Nat::eq_bool(x.to_nat(), x.to_nat()) = true := same_self(x.to_nat());
+                rw(eq_bytes, hx, ih);
+                Refl()
+            },
+        }
+    }
+
+    theorem eq_bytes_sound(a, b: List<u8>): eq_bytes(a, b) = true → a = b {
+        match a generalizing (b) {
+            [] => match b {
+                [] => λ _ => Refl(),
+                [_, .._] => λ h => false_elim(impossible_ft(h)),
+            },
+            [x, ..xs] with (ih) => match b {
+                [] => λ h => false_elim(impossible_ft(h)),
+                [y, ..ys] => λ h => {
+                    have p := Bool::and_true_split(h);
+                    have xy: x = y := BitVec::to_nat_inj(same_sound(p.left));
+                    cong_cons(xy, ih(ys, p.right))
+                },
+            },
+        }
+    }
+
+    theorem symtab_ne_longtab: eq_bytes(LONGTAB_RAW_NAME, SYMTAB_RAW_NAME) = false {
+        have h47: (47: u8).to_nat() = 47 := BitVec::to_nat_of_nat(8, 47, by omega);
+        have h32: (32: u8).to_nat() = 32 := BitVec::to_nat_of_nat(8, 32, by omega);
+        rw(LONGTAB_RAW_NAME, SYMTAB_RAW_NAME, eq_bytes, h47, h32);
+        Refl()
+    }
+
+    // Pure-`ℕ` ASCII decimal digit check (`'0'..'9'`, codes `48..57`).
+    fn is_ascii_digit(b: u8) → Bool {
+        let n := b.to_nat();
+        Nat::le_bool(48, n) && Nat::le_bool(n, 57)
+    }
+
+    // Pure-`ℕ` ASCII octal digit check (`'0'..'7'`, codes `48..55`).
+    fn is_ascii_octal(b: u8) → Bool {
+        let n := b.to_nat();
+        Nat::le_bool(48, n) && Nat::le_bool(n, 55)
+    }
+
+    // Pure-`ℕ` ASCII digit check for any radix `base <= 10` (`'0'..('0'+base-1)`).
+    fn is_base_digit(base: ℕ, b: u8) → Bool {
+        let n := b.to_nat();
+        Nat::le_bool(48, n) && Nat::le_bool(n, 47 + base)
+    }
+
+    fn is_space(b: u8) → Bool { Nat::eq_bool(b.to_nat(), 32) }
+
+    fn all_spaces(bs: List<u8>) → Bool {
+        match bs {
+            [] => true,
+            [b, ..rest] => is_space(b) && all_spaces(rest),
+        }
+    }
+
+    fn all_zero_bytes(bs: List<u8>) → Bool {
+        match bs {
+            [] => true,
+            [b, ..rest] => Nat::eq_bool(b.to_nat(), 0) && all_zero_bytes(rest),
+        }
+    }
+
+    // Parse remaining base-`base` digits into `acc`, then require trailing ASCII space padding.
+    fn parse_base_rest(base: ℕ, bs: List<u8>, acc: ℕ) → Option<ℕ> {
+        match bs {
+            [] => Some(acc),
+            [b, ..rest] => if is_base_digit(base, b) {
+                parse_base_rest(base, rest, acc * base + (b.to_nat() - 48))
+            } else if is_space(b) && all_spaces(rest) {
+                Some(acc)
+            } else {
+                None
+            },
+        }
+    }
+
+    // Parse a right-space-padded unsigned integer in radix `base` (`allow_blank` treats all spaces as `0`).
+    fn parse_padded_base(base: ℕ, bs: List<u8>, allow_blank: Bool) → Option<ℕ> {
+        match bs {
+            [] => None,
+            [b, ..rest] => if is_base_digit(base, b) {
+                parse_base_rest(base, rest, b.to_nat() - 48)
+            } else if allow_blank && is_space(b) && all_spaces(rest) {
+                Some(0)
+            } else {
+                None
+            },
+        }
+    }
+
+    fn parse_decimal(bs: List<u8>, allow_blank: Bool) → Option<ℕ> { parse_padded_base(10, bs, allow_blank) }
+
+    fn parse_octal(bs: List<u8>, allow_blank: Bool) → Option<ℕ> { parse_padded_base(8, bs, allow_blank) }
+
+    // ## Archive data types
+
+    // Raw member extracted directly from the archive byte stream, with its exact header file offset.
+    struct RawMember {
+        offset: ℕ,
+        raw_name: List<u8>,
+        mtime: ℕ,
+        uid: ℕ,
+        gid: ℕ,
+        mode: ℕ,
+        body: List<u8>,
+    }
+
+    // One entry in the GNU/SysV `"/"` archive symbol table.
+    struct SymEntry {
+        name: List<u8>,
+        offset: ℕ,
+    }
+
+    // Decoded archive member with resolved filename and exact header file offset.
+    struct Member {
+        name: List<u8>,
+        offset: ℕ,
+        mtime: ℕ,
+        uid: ℕ,
+        gid: ℕ,
+        mode: ℕ,
+        body: List<u8>,
+    }
+
+    // Specification of one member to be written into an archive (file offset is computed by the writer).
+    struct MemberSpec {
+        name: List<u8>,
+        mtime: ℕ,
+        uid: ℕ,
+        gid: ℕ,
+        mode: ℕ,
+        body: List<u8>,
+    }
+
+    // Convenience constructor for deterministic archive members (`mtime = uid = gid = 0`, `mode = 0o644`).
+    fn MemberSpec::simple(name, body: List<u8>) → MemberSpec {
+        MemberSpec::mk(name, 0, 0, 0, DEFAULT_MODE, body)
+    }
+
+    // Decoded Unix/GNU `ar` `.a` archive.
+    struct Archive {
+        symtab: List<SymEntry>,
+        members: List<Member>,
+    }
+
+    // ## Filename validation and decoding
+
+    // True iff `bs` contains no `'/'` (`47`), `'\n'` (`10`), or `'\0'` (`0`).
+    fn valid_name_chars(bs: List<u8>) → Bool {
+        match bs {
+            [] => true,
+            [b, ..rest] => {
+                let n := b.to_nat();
+                ! Nat::eq_bool(n, 47) && ! Nat::eq_bool(n, 10) && ! Nat::eq_bool(n, 0) && valid_name_chars(rest)
+            },
+        }
+    }
+
+    // True iff `name` is a non-empty valid GNU `ar` member name (no `'/'`, `'\n'`, or `'\0'`).
+    fn valid_member_name(name: List<u8>) → Bool {
+        match name {
+            [] => false,
+            [_, .._] => valid_name_chars(name),
+        }
+    }
+
+    // Decode a GNU short member name `<name>/<spaces>` from a 16-byte header name field.
+    fn read_short_name(bs: List<u8>) → Option<List<u8>> {
+        match bs {
+            [] => None,
+            [b, ..rest] => if Nat::eq_bool(b.to_nat(), 47) {
+                <- Option::guard(all_spaces(rest));
+                Some([])
+            } else if Nat::eq_bool(b.to_nat(), 10) || Nat::eq_bool(b.to_nat(), 0) {
+                None
+            } else {
+                let more <- read_short_name(rest);
+                Some([b, ..more])
+            },
+        }
+    }
+
+    // Decode a GNU `"//"` long-name table entry terminated by `"/\n"`.
+    fn read_long_name_entry(bs: List<u8>) → Option<List<u8>> {
+        match bs {
+            [] => None,
+            [b, ..rest] => if Nat::eq_bool(b.to_nat(), 47) {
+                match rest {
+                    [nl, .._] => if Nat::eq_bool(nl.to_nat(), 10) { Some([]) } else { None },
+                    [] => None,
+                }
+            } else if Nat::eq_bool(b.to_nat(), 10) || Nat::eq_bool(b.to_nat(), 0) {
+                None
+            } else {
+                let more <- read_long_name_entry(rest);
+                Some([b, ..more])
+            },
+        }
+    }
+
+    // Resolve a member's 16-byte `raw_name` against the optional `"//"` long-name table.
+    fn decode_member_name(longtab: Option<List<u8>>, raw_name: List<u8>) → Option<List<u8>> {
+        match raw_name {
+            [] => None,
+            [first, ..rest] => if Nat::eq_bool(first.to_nat(), 47) {
+                let off <- parse_decimal(rest, false);
+                let lt <- longtab;
+                let name <- read_long_name_entry(lt.drop(off));
+                <- Option::guard(! name.is_nil());
+                Some(name)
+            } else {
+                let name <- read_short_name([first, ..rest]);
+                <- Option::guard(! name.is_nil());
+                Some(name)
+            },
+        }
+    }
+
+    // ## Framing, `"/"` symbol table, and top-level parser
+
+    // Even-byte alignment pad length (`0` if even, `1` if odd).
+    fn member_pad(size: ℕ) → ℕ { size % 2 }
+
+    // Total bytes occupied in the archive by one member (60-byte header + body + even pad).
+    fn member_total_len(size: ℕ) → ℕ { HEADER_SIZE + size + member_pad(size) }
+
+    // Parse one 60-byte member header + body (+ optional `'\n'` pad) at file offset `pos`.
+    fn read_raw_member_at(file: List<u8>, pos: ℕ) → Option<RawMember × ℕ> {
+        let hdr <- file.slice(pos, HEADER_SIZE);
+        let raw_name <- hdr.slice(0, 16);
+        let mtime_bs <- hdr.slice(16, 12);
+        let uid_bs <- hdr.slice(28, 6);
+        let gid_bs <- hdr.slice(34, 6);
+        let mode_bs <- hdr.slice(40, 8);
+        let size_bs <- hdr.slice(48, 10);
+        let fmag_bs <- hdr.slice(58, 2);
+        <- Option::guard(eq_bytes(fmag_bs, FMAG));
+        let allow_blank := eq_bytes(raw_name, LONGTAB_RAW_NAME);
+        let mtime <- parse_decimal(mtime_bs, allow_blank);
+        let uid <- parse_decimal(uid_bs, allow_blank);
+        let gid <- parse_decimal(gid_bs, allow_blank);
+        let mode <- parse_octal(mode_bs, allow_blank);
+        let size <- parse_decimal(size_bs, false);
+        let body <- file.slice(pos + HEADER_SIZE, size);
+        let pad := member_pad(size);
+        let next := pos + HEADER_SIZE + size + pad;
+        <- Option::guard(
+            match pad {
+                0 => true,
+                _ + 1 => match file.slice(pos + HEADER_SIZE + size, 1) {
+                    Some(pb) => eq_bytes(pb, [PAD_BYTE]),
+                    None => false,
+                },
+            },
+        );
+        Some((RawMember::mk(pos, raw_name, mtime, uid, gid, mode, body), next))
+    }
+
+    // Parse consecutive raw members from `pos` to the exact end of `file`, bounded by structural `fuel`.
+    fn read_raw_members_n(file: List<u8>, pos, fuel: ℕ) → Option<List<RawMember>> {
+        if Nat::eq_bool(pos, file.len()) {
+            Some([])
+        } else {
+            match fuel {
+                0 => None,
+                k + 1 => {
+                    let (m, next) <- read_raw_member_at(file, pos);
+                    let rest <- read_raw_members_n(file, next, k);
+                    Some([m, ..rest])
+                },
+            }
+        }
+    }
+
+    // Read `count` 4-byte big-endian unsigned integers and return them with the remaining bytes.
+    fn read_be_u32s(count: ℕ, bs: List<u8>) → Option<List<ℕ> × List<u8>> {
+        match count generalizing (bs) {
+            0 => Some(([], bs)),
+            k + 1 => {
+                let (v, rest1) <- Bytes::read_be(4, bs);
+                let (vs, rest2) <- read_be_u32s(k, rest1);
+                Some(([v, ..vs], rest2))
+            },
+        }
+    }
+
+    // Read one NUL-terminated byte string and return it with the bytes after the NUL terminator.
+    fn read_cstr_step(bs: List<u8>) → Option<List<u8> × List<u8>> {
+        match bs {
+            [] => None,
+            [b, ..rest] => if Nat::eq_bool(b.to_nat(), 0) {
+                Some(([], rest))
+            } else {
+                let (s, tail) <- read_cstr_step(rest);
+                Some(([b, ..s], tail))
+            },
+        }
+    }
+
+    // Read `count` consecutive NUL-terminated byte strings and return them with the trailing bytes.
+    fn read_cstrs(count: ℕ, bs: List<u8>) → Option<List<List<u8>> × List<u8>> {
+        match count generalizing (bs) {
+            0 => Some(([], bs)),
+            k + 1 => {
+                let (s, rest1) <- read_cstr_step(bs);
+                let (ss, rest2) <- read_cstrs(k, rest1);
+                Some(([s, ..ss], rest2))
+            },
+        }
+    }
+
+    fn zip_symtab(names: List<List<u8>>, offsets: List<ℕ>) → List<SymEntry> {
+        match names {
+            [] => [],
+            [n, ..ns] => match offsets {
+                [] => [],
+                [o, ..os] => [SymEntry::mk(n, o), ..zip_symtab(ns, os)],
+            },
+        }
+    }
+
+    // Parse the body of a GNU/SysV `"/"` symbol table member.
+    // Allows optional trailing NUL padding bytes (emitted by GNU `ar` to even-align the body).
+    fn read_symtab(bs: List<u8>) → Option<List<SymEntry>> {
+        let (count, rest1) <- Bytes::read_be(4, bs);
+        let (offsets, rest2) <- read_be_u32s(count, rest1);
+        let (names, rest3) <- read_cstrs(count, rest2);
+        <- Option::guard(all_zero_bytes(rest3));
+        Some(zip_symtab(names, offsets))
+    }
+
+    fn decode_members(longtab: Option<List<u8>>, raws: List<RawMember>) → Option<List<Member>> {
+        match raws {
+            [] => Some([]),
+            [r, ..rest] => {
+                <- Option::guard(! eq_bytes(r.raw_name, SYMTAB_RAW_NAME) && ! eq_bytes(r.raw_name, LONGTAB_RAW_NAME));
+                let name <- decode_member_name(longtab, r.raw_name);
+                let more <- decode_members(longtab, rest);
+                Some([Member::mk(name, r.offset, r.mtime, r.uid, r.gid, r.mode, r.body), ..more])
+            },
+        }
+    }
+
+    fn read_after_symtab(symtab: List<SymEntry>, raws: List<RawMember>) → Option<Archive> {
+        match raws {
+            [] => Some(Archive::mk(symtab, [])),
+            [r, ..rest] => if eq_bytes(r.raw_name, LONGTAB_RAW_NAME) {
+                let members <- decode_members(Some(r.body), rest);
+                Some(Archive::mk(symtab, members))
+            } else {
+                let members <- decode_members(None, [r, ..rest]);
+                Some(Archive::mk(symtab, members))
+            },
+        }
+    }
+
+    // Parse a standard Unix/GNU `ar` `.a` archive file.
+    fn read(file: List<u8>) → Option<Archive> {
+        let magic <- file.slice(0, MAGIC_LEN);
+        <- Option::guard(eq_bytes(magic, MAGIC));
+        let raws <- read_raw_members_n(file, MAGIC_LEN, file.len());
+        match raws {
+            [] => Some(Archive::mk([], [])),
+            [first, ..rest] => if eq_bytes(first.raw_name, SYMTAB_RAW_NAME) {
+                let symtab <- read_symtab(first.body);
+                read_after_symtab(symtab, rest)
+            } else {
+                read_after_symtab([], [first, ..rest])
+            },
+        }
+    }
+
+    // ## ELF64 symbol-table soundness specifications
+
+    // All defined `STB_GLOBAL` symbol names (`st_shndx != SHN_UNDEF`) in an ELF64 global symbol list.
+    fn elf_defined_globals(syms: List<Elf::Symbol>) → List<List<u8>> {
+        match syms {
+            [] => [],
+            [s, ..rest] => if Nat::eq_bool(s.section, Elf::SHN_UNDEF) {
+                elf_defined_globals(rest)
+            } else {
+                [s.name, ..elf_defined_globals(rest)]
+            },
+        }
+    }
+
+    // Whether `body` parses as a valid ELF64 relocatable object (`Elf::read`) exporting defined
+    // `STB_GLOBAL` symbol `sym_name`.
+    fn ElfExports(body: List<u8>, sym_name: List<u8>) → Sort {
+        ∃ obj: Elf::Object,
+            Elf::read(body) = Some(obj)
+                ∧ ∃ s ∈ obj.symbols, s.name = sym_name ∧ 0 < s.section
+    }
+
+    // Soundness of the `"/"` archive symbol table: every entry `(sym, off)` in `arc.symtab`
+    // points to the exact file offset `off` of a member header in `arc.members` whose body is a
+    // valid ELF64 object exporting `sym` as a defined `STB_GLOBAL` symbol.
+    fn SymtabSound(arc: Archive) → Sort {
+        ∀ e ∈ arc.symtab,
+            ∃ m ∈ arc.members,
+            m.offset = e.offset ∧ ElfExports(m.body, e.name)
+    }
+
+    // Completeness of the `"/"` archive symbol table: every defined `STB_GLOBAL` symbol of every
+    // valid ELF64 member appears in `arc.symtab` pointing to that member's exact header offset.
+    fn SymtabComplete(arc: Archive) → Sort {
+        ∀ m ∈ arc.members,
+            ∀ obj: Elf::Object,
+            Elf::read(m.body) = Some(obj)
+                → ∀ s ∈ obj.symbols, 0 < s.section → SymEntry::mk(s.name, m.offset) ∈ arc.symtab
+    }
+
+    // Exact characterization of `elf_defined_globals`.
+    theorem mem_elf_defined_globals_iff(syms: List<Elf::Symbol>, name: List<u8>):
+        (name ∈ elf_defined_globals(syms)) ↔ (∃ s ∈ syms, s.name = name ∧ 0 < s.section)
+    {
+        match syms {
+            [] => ⟨λ m => match m {}, λ ⟨_, m, _⟩ => match m {}⟩,
+            [s, ..rest] with (ih) => match h0: Nat::eq_bool(s.section, Elf::SHN_UNDEF) {
+                true => {
+                    have sz: s.section = 0 := same_sound(h0);
+                    ⟨
+                        λ m => {
+                            have ⟨t, tm, teq, tpos⟩ := ih.mp(m);
+                            ⟨t, mem_cons(t, s, rest, tm), teq, tpos⟩
+                        },
+                        λ ⟨t, tm, teq, tpos⟩ => match tm {
+                            Inl(eq) => {
+                                rw(eq) in tpos;
+                                have bad: Empty := by omega;
+                                false_elim(bad)
+                            },
+                            Inr(tr) => ih.mpr(⟨t, tr, teq, tpos⟩),
+                        },
+                    ⟩
+                },
+                false => {
+                    have spos: 0 < s.section := match hs: s.section {
+                        0 => false_elim(impossible_ft(h0.symm)),
+                        _ + 1 => by omega,
+                    };
+                    ⟨
+                        λ m => match m {
+                            Inl(eq) => ⟨s, mem_head(s, rest), eq.symm, spos⟩,
+                            Inr(mr) => {
+                                have ⟨t, tm, teq, tpos⟩ := ih.mp(mr);
+                                ⟨t, mem_cons(t, s, rest, tm), teq, tpos⟩
+                            },
+                        },
+                        λ ⟨t, tm, teq, tpos⟩ => match tm {
+                            Inl(eq) => {
+                                rw(eq) in teq;
+                                rw(-teq);
+                                mem_head(s.name, elf_defined_globals(rest))
+                            },
+                            Inr(tr) =>
+                                mem_cons(name, s.name, elf_defined_globals(rest), ih.mpr(⟨t, tr, teq, tpos⟩)),
+                        },
+                    ⟩
+                },
+            },
+        }
+    }
+}

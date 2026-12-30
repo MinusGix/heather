@@ -38,8 +38,10 @@ impl Checkout {
         // Checking the compiler takes a minute, and other tests have done it.
         let checked = Path::new(REPO).join("target/k1-cache");
         fs::create_dir_all(&checked).unwrap();
+        let checked = checked.canonicalize().unwrap();
         fs::create_dir(dir.join("../cache")).unwrap();
-        std::os::unix::fs::symlink(checked.canonicalize().unwrap(), dir.join("../cache/heather")).unwrap();
+        std::os::unix::fs::symlink(&checked, dir.join("../cache/heather")).unwrap();
+        std::os::unix::fs::symlink(&checked, dir.join("target/k1-cache")).unwrap();
         Self(dir)
     }
 
