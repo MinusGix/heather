@@ -251,7 +251,13 @@ impl Misses {
 }
 
 /// What [Elab::carried] replaces, in a context with `base` entries.
-struct Carry { base: usize, ty: Local, from: Local }
+struct Carry {
+    base: usize,
+    ty: Local,
+    from: Local,
+    /// Levels of the binders whose types have changed, in order.
+    changed: Vec<usize>,
+}
 
 impl Elab<'_, '_> {
     #[cold]
@@ -363,16 +369,15 @@ impl Elab<'_, '_> {
             found = self.rule_in(i, goal, reverse, &mut misses, d)?;
         }
         if found.is_none() {
-            goal = start;
-            if let Some((inside, rule)) = self.inside_a_side(i, goal, reverse, &mut misses, d)? { (goal, found) = (inside, Some(rule)); }
+            found = self.inside_a_side(i, start, reverse, &mut misses, d)?;
         }
         // An operation of a class may be the function that the rule is about.
         if found.is_none() {
             let inside = self.opened(start, d)?;
-            if inside != start { (goal, found) = (inside, self.rule_in(i, inside, reverse, &mut misses, d)?); }
+            if inside != start { found = self.rule_in(i, inside, reverse, &mut misses, d)?; }
         }
         if found.is_none() && let Some(found) = self.below_binders(i, start, reverse, given, &mut misses, d)? { return Ok(found) }
-        let Some(mut rule) = found else {
+        let Some((mut goal, mut rule)) = found else {
             let rule = self.rule_of(i, start, reverse, &mut misses, d)?;
             let under = !self.is_iff(rule.relation) && self.a.unsolved(rule.from)? != 0 && self.under_a_binder(rule.from, start)?;
             let from = self.with_blanks(rule.from)?;
@@ -684,24 +689,27 @@ impl Elab<'_, '_> {
         let path = self.a.put(S::Id(own, start, v))?;
         self.ctx.push((None, ty));
         self.ctx.push((None, path));
-        let found = self.carry(&Carry { base: ctx, ty, from }, goal, &mut HashMap::default());
+        let mut to = Carry { base: ctx, ty, from, changed: vec![] };
+        let found = self.carry(&mut to, goal, &mut HashMap::default());
         self.ctx.truncate(ctx);
         Ok(Some(found?).filter(|&x| x != goal))
     }
 
-    fn carry(&mut self, to: &Carry, x: Local, memo: &mut HashMap<(Local, usize), Local>) -> Result<Local> {
+    fn carry(&mut self, to: &mut Carry, x: Local, memo: &mut HashMap<(Local, usize), Local>) -> Result<Local> {
         self.a.tick(self.ctx.len())?;
-        let any = self.a.put(S::Var((self.ctx.len() - to.base - 1) as u32))?;
-        if !self.a.has_part(any, x)? { return Ok(x) }
+        if !self.changing(to, x)? { return Ok(x) }
         let key = (x, self.ctx.len());
         if let Some(&y) = memo.get(&key) { return Ok(y) }
         let y = match self.a.get(x) {
             node @ (S::Lam(dom, body) | S::Pi(dom, body) | S::Sigma(dom, body)) => {
                 let dom = self.carry(to, dom, memo)?;
+                let changes = self.changing(to, dom)?;
+                if changes { to.changed.push(self.ctx.len()); }
                 self.ctx.push((None, dom));
                 // What is known about one body isn't about another.
                 let body = self.carry(to, body, &mut HashMap::default());
                 self.ctx.pop();
+                if changes { to.changed.pop(); }
                 let body = body?;
                 self.a.put(match node { S::Lam(..) => S::Lam(dom, body), S::Pi(..) => S::Pi(dom, body), _ => S::Sigma(dom, body) })?
             }
@@ -717,17 +725,20 @@ impl Elab<'_, '_> {
                 };
                 let mut call = self.carry(to, f, memo)?;
                 for y in args {
-                    let mut z = self.carry(to, y, memo)?;
-                    if let Some(ty) = own {
+                    let arrow = if let Some(ty) = own {
                         let ty = self.a.whnf(self.module, ty, 0)?;
-                        own = if let S::Pi(dom, rest) = self.a.get(ty) {
-                            if self.a.one_value(self.module, dom) && !self.is_new(any, y)? {
-                                // One that is about something else stays as it is.
-                                z = if self.a.has_part(any, dom)? { self.carried_proof(to, any, dom, y)? } else { self.old_proof(to, any, y)? };
-                            }
-                            Some(self.a.sub(rest, z)?)
-                        } else { None };
-                    }
+                        match self.a.get(ty) { S::Pi(dom, rest) => Some((dom, rest)), _ => None }
+                    } else { None };
+                    let z = if let Some((dom, _)) = arrow && self.a.one_value(self.module, dom) {
+                        if self.changing(to, dom)? || self.uses_changed(to, y)? {
+                            self.carried_proof(to, dom, y)?
+                        } else {
+                            // A proof of an unchanged fact can stay as it was.
+                            let any = self.a.put(S::Var((self.ctx.len() - to.base - 1) as u32))?;
+                            self.old_proof(to, any, y)?
+                        }
+                    } else { self.carry(to, y, memo)? };
+                    own = if let Some((_, rest)) = arrow { Some(self.a.sub(rest, z)?) } else { None };
                     call = self.a.put(S::App(call, z))?;
                 }
                 call
@@ -741,31 +752,43 @@ impl Elab<'_, '_> {
         Ok(y)
     }
 
-    /// Whether a proof uses a variable of the goal that is about the new value.
-    fn is_new(&mut self, any: Local, proof: Local) -> Result<bool> {
-        let S::Var(i) = self.a.get(any) else { unreachable!() };
-        for k in 0..i.saturating_sub(1) {
-            let ty = self.ctx[self.ctx.len() - 1 - k as usize].1;
-            let ty = self.a.shift(ty, k + 1)?;
-            if self.a.depends_on(proof, k, 0)? && self.a.has_part(any, ty)? { return Ok(true) }
+    /// Either directly, through a previous proof, or through the type of a local.
+    fn changing(&mut self, to: &Carry, x: Local) -> Result<bool> {
+        let way = (self.ctx.len() - to.base - 2) as u32;
+        Ok(self.a.depends_on(x, way + 1, 0)? || self.a.depends_on(x, way, 0)? || self.uses_changed(to, x)?)
+    }
+
+    fn uses_changed(&mut self, to: &Carry, x: Local) -> Result<bool> {
+        for &level in &to.changed {
+            if self.a.depends_on(x, (self.ctx.len() - level - 1) as u32, 0)? { return Ok(true) }
         }
         Ok(false)
     }
 
-    /// A proof of `claim`, which is about `any`, from the `proof` about the old value.
-    fn carried_proof(&mut self, to: &Carry, any: Local, claim: Local, proof: Local) -> Result<Local> {
-        let by = (self.ctx.len() - to.base) as u32;
-        let (ty, from) = (self.a.shift(to.ty, by)?, self.a.shift(to.from, by)?);
-        let old = self.old_proof(to, any, proof)?;
-        let claim = self.a.abstracted(claim, any)?;
-        let claim = self.a.shift(claim, 1)?;
-        let (own, start, v) = (self.a.shift(ty, 1)?, self.a.shift(from, 1)?, self.a.put(S::Var(0))?);
-        let path = self.a.put(S::Id(own, start, v))?;
-        let motive = self.a.put(S::Lam(path, claim))?;
-        let motive = self.a.put(S::Lam(ty, motive))?;
-        let S::Var(i) = self.a.get(any) else { unreachable!() };
-        let way = self.a.put(S::Var(i - 1))?;
-        self.a.put(S::J(motive, old, way))
+    /// A proof may use a local whose type was rewritten. For example, under
+    /// `h: f(x) = x`, a proof `lemma(f, x, h)` can be about `x` alone. Changing
+    /// `f(x)` changes what `h` says. Take the function of those locals along
+    /// the equation, then give it the locals with their new types.
+    fn carried_proof(&mut self, to: &Carry, mut claim: Local, mut proof: Local) -> Result<Local> {
+        let under = (self.ctx.len() - to.base - 2) as u32;
+        for &(_, dom) in self.ctx[to.base + 2..].iter().rev() {
+            claim = self.a.put(S::Pi(dom, claim))?;
+            proof = self.a.put(S::Lam(dom, proof))?;
+        }
+        // Back in the original context, with just the endpoint and the path.
+        let refl = self.a.put(S::Refl(to.ty, to.from))?;
+        let old = self.a.instantiate(proof, &[to.from, refl])?;
+        let motive = self.a.put(S::Lam(self.ctx[to.base + 1].1, claim))?;
+        let motive = self.a.put(S::Lam(to.ty, motive))?;
+        let motive = self.a.shift(motive, under + 2)?;
+        let old = self.a.shift(old, under + 2)?;
+        let way = self.a.put(S::Var(under))?;
+        let mut moved = self.a.put(S::J(motive, old, way))?;
+        for i in (0..under).rev() {
+            let arg = self.a.put(S::Var(i))?;
+            moved = self.a.put(S::App(moved, arg))?;
+        }
+        Ok(moved)
     }
 
     /// The proof as it was, about the old value.
@@ -809,7 +832,7 @@ impl Elab<'_, '_> {
                 let next = self.a.put(next)?;
                 if next == goal || fuel == 0 { break }
                 (goal, fuel) = (next, fuel - 1);
-                if let Some(rule) = self.rule_in(i, goal, reverse, misses, d)? { return Ok(Some((goal, rule))) }
+                if let Some(hit) = self.rule_in(i, goal, reverse, misses, d)? { return Ok(Some(hit)) }
             }
         }
         Ok(None)
@@ -857,13 +880,15 @@ impl Elab<'_, '_> {
 
     /// The rule, if it fits a place in the goal. If not, nothing is left of the
     /// attempt, such as an argument that no place says.
-    fn rule_in(&mut self, i: Source, goal: Local, reverse: bool, misses: &mut Misses, d: usize) -> Result<Option<Rule>> {
+    fn rule_in(&mut self, i: Source, goal: Local, reverse: bool, misses: &mut Misses, d: usize) -> Result<Option<(Local, Rule)>> {
         let mut found = None;
         misses.lasting = self.a.term_count();
         let fits = self.undoing(|fits| !matches!(fits, Ok(true)), |el| {
-            let Some(rule) = el.rule_of_in(i, goal, reverse, misses, true, d)? else { return Ok(false) };
-            let fits = el.a.has_part(rule.from, goal)?;
-            found = Some(rule);
+            let Some(mut rule) = el.rule_of_in(i, goal, reverse, misses, true, d)? else { return Ok(false) };
+            let (from, goal) = el.proofs_of_rule(rule.from, goal)?;
+            rule.from = from;
+            let fits = el.a.has_part(from, goal)?;
+            found = Some((goal, rule));
             Ok(fits)
         })??;
         Ok(found.filter(|_| fits))
@@ -1394,7 +1419,7 @@ impl Elab<'_, '_> {
         let from = self.a.shift(walk.rule.from, (self.ctx.len() - walk.base) as u32)?;
         if let Some(open) = walk.open && self.ctx.len() > open.read_at {
             // The variables aren't those of another place, so what didn't fit there says nothing.
-            if let Some(rule) = self.rule_in(open.source, x, open.reverse, &mut Misses::default(), d)? {
+            if let Some((x, rule)) = self.rule_in(open.source, x, open.reverse, &mut Misses::default(), d)? {
                 let outer = (std::mem::replace(&mut walk.rule, rule), std::mem::replace(&mut walk.base, self.ctx.len()),
                     std::mem::take(&mut walk.parts), std::mem::replace(&mut walk.old_terms, self.a.term_count()));
                 walk.open = None;

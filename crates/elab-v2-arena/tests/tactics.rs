@@ -983,6 +983,43 @@ fn rewrite_substitutes_local_proofs_under_binders() {
 }
 
 #[test]
+fn rewrite_carries_proofs_that_use_a_changed_binder() {
+    // The argument of g is a proof about x. Only the type of h mentions f(x).
+    // Check both directions of transport and a second binder depending on h.
+    let ast = parse_file("
+        theorem again(f: Nat → Nat, x: Nat, h: f(x) == x): x == x { Refl() }
+
+        theorem under(f: Nat → Nat, g: (n: Nat) → ∥n == n∥ → Nat, x, y: Nat, same: f(x) == y):
+            ∀ h: f(x) == x, g(x, again(f, x, h)) == g(x, Refl(x)) {
+            rw(same);
+            λ _ => Refl()
+        }
+
+        theorem through(f: Nat → Nat, g: (n: Nat) → ∥n == n∥ → Nat, x, y: Nat, same: f(x) == y,
+            given: ∀ h: f(x) == x, ∀ p: h == h, g(x, again(f, x, h)) == y):
+            ∀ h: y == x, ∀ p: h == h, g(x, Refl(x)) == y {
+            rw(same) in given;
+            given
+        }
+
+        // The next rule supplies its own proof, independent of the binder.
+        fn keep(n: Nat, p: ∥n == n∥) → Nat { n }
+        theorem kept(n: Nat): keep(n, Refl(n)) == n { Refl() }
+        theorem second(f: Nat → Nat, x, y: Nat, same: f(x) == y):
+            ∀ h: f(x) == x, keep(x, again(f, x, h)) == x {
+            rw(same, kept(x));
+            λ _ => Refl()
+        }
+    ");
+    assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+    let mut module = Module::default();
+    let mut batch = vec![];
+    module.extend_with(&ast, |d| batch.push(d)).unwrap();
+    let bytes = wire::encode(&module.reference_batch(0, &batch).unwrap()).unwrap();
+    assert_eq!(wire::replay(&bytes, wire::Limits::default()).unwrap().len(), module.len());
+}
+
+#[test]
 fn omega_replays_short_laws_and_falls_back_on_endpoint_mismatch() {
     let ast = parse_file("
         theorem right(x: Nat): x + 0 == x { by omega }

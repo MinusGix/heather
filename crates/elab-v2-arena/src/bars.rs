@@ -270,6 +270,16 @@ impl Elab<'_, '_> {
         Ok(y)
     }
 
+    /// A call under a binder may depend on that binder only through a proof
+    /// in bars. Use the rule's proof for the same call in the goal. Then the
+    /// call is visible even to a rule from outside the binder.
+    pub(super) fn proofs_of_rule(&mut self, from: E, goal: E) -> Result<(E, E)> {
+        let mut first = First { base: self.ctx.len(), levels: vec![Level::default()], ..First::default() };
+        let aligned = self.with_first(from, &mut first)?;
+        if first.levels[0].found.is_empty() { return Ok((from, goal)) }
+        Ok((aligned, self.with_first(goal, &mut first)?))
+    }
+
     /// The proof that `f` was seen with first, or `p`.
     fn first_proof(&mut self, f: E, p: E, first: &mut First) -> Result<E> {
         let inside = first.levels.len() as u32 - 1;
