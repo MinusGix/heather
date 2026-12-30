@@ -1,0 +1,52 @@
+// Total, read-only algorithms with early returns. The type of the
+// questions is local to the algorithm. Later tests may be unreachable.
+import self::values;
+
+namespace ChoiceRule {
+    inductive Test<A> {
+        Ask(atom: A),
+        Opposite(test: Test<A>),
+        Together(left, right: Test<A>),
+        Alternative(left, right: Test<A>),
+    }
+
+    inductive Rule<A, B> {
+        Give(answer: B),
+        Branch(test: Test<A>, yes, no: Rule<A, B>),
+    }
+
+    fn check<A>(t: Test<A>, query: A → Bool) → Bool {
+        match t {
+            Ask(a) => query(a),
+            Opposite(_) with (b) => ! b,
+            Together(_, _) with (x, y) => x && y,
+            Alternative(_, _) with (x, y) => x || y,
+        }
+    }
+
+    fn run<A, B>(r: Rule<A, B>, query: A → Bool) → B {
+        match r {
+            Give(x) => x,
+            Branch(t, _, _) with (yes, no) => if check(t, query) { yes } else { no },
+        }
+    }
+
+    theorem same_test<A>(t: Test<A>, x, y: A → Bool, agree: ∀ a: A, x(a) = y(a)): check(t, x) = check(t, y) {
+        match t {
+            Ask(a) => agree(a),
+            Opposite(_) with (h) => by ground(check, h),
+            Together(_, _) with (l, r) => by ground(check, l, r),
+            Alternative(_, _) with (l, r) => by ground(check, l, r),
+        }
+    }
+
+    theorem same<A, B>(r: Rule<A, B>, x, y: A → Bool, agree: ∀ a: A, x(a) = y(a)): run(r, x) = run(r, y) {
+        match r {
+            Give(_) => Refl(),
+            Branch(t, _, _) with (left, right) => {
+                have test := same_test(t, x, y, agree);
+                by ground(run, test, left, right)
+            },
+        }
+    }
+}

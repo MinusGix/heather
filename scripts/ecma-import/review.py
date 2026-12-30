@@ -19,6 +19,8 @@ import numeric_grammar
 import unicode_model
 import index_model
 import index_format
+import element_model
+from source import ELEMENT_HEADERS
 import radix_draft
 from source import FORMAT_METHOD
 import safe_notes
@@ -195,6 +197,7 @@ import bigint_conversions;
 import bigint_width;
 import number_width;
 import math_round;
+import typed_array;
 import bigint_text;
 import bigint_arithmetic;
 import bigint_partial;
@@ -295,6 +298,7 @@ import references;"""]
         absolute = rules.pop()
     if needs_validation:
         helper = rules.pop()
+    parts.append(element_model.compare_table(next(r.elements for r in rules if r.clause in ELEMENT_HEADERS)))
     for rule in rules:
         for fix in corrections:
             if rule.key == (fix.clause, fix.production) or (rule.clause == DATE and fix.clause == draft.VALIDATE):
@@ -351,6 +355,9 @@ import references;"""]
             rule = resolved
         if rule.clause == DATE and helper:
             parts.append(draft.comparison(helper, rule))
+            continue
+        if rule.clause in ELEMENT_HEADERS:
+            parts.append(element_model.comparison(rule))
             continue
         earlier = simple_only(rule, text)
         if earlier:

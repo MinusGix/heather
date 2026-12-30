@@ -2,7 +2,10 @@
 from dataclasses import asdict
 import json
 
+import element_table
+import element_model
 from check_calls import check_rule
+from source import TYPED_ARRAY, table as source_table
 from contracts import catalog
 from source import RECEIVERS, REVISION, SNAPSHOT, clauses, correct, locate_edits, numbered
 
@@ -41,7 +44,8 @@ def stats(rules):
 def build(snapshot, declarations, algorithms, corrections, generated, snippets):
     """Keep the step path and line of the original even when a fix changes a column."""
     lines = snapshot.splitlines()
-    origins = json.loads(declarations)["origins"]
+    interface_index = json.loads(declarations)
+    origins = interface_index["origins"]
     sections = clauses(snapshot)
     if origins.keys() != sections.keys():
         raise ValueError("missing or extra clause origins")
@@ -100,13 +104,29 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
                 rows.append(data)
             entry["table"] = rows
         rules.append(entry)
-    return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules),
+    body = source_table(snapshot, element_table.TABLE)
+    start = 1 + snapshot.count("\n", 0, snapshot.index(body))
+    origin = interface_index["tables"][element_table.TABLE]
+    rows = element_table.read(body)
+    elements = {"generated": [coordinates(TYPED_ARRAY, element_model.table(rows), generated)], "rows": [
+        dict(asdict(row), line=start + first - 1, upstream=origin + first - 1, count=last - first + 1)
+        for row, (first, last) in zip(rows, element_table.spans(body), strict=True)
+    ]}
+    return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules), "elements": elements,
             "interfaces": {k: asdict(v) for k, v in sorted(interfaces.items())}, "rules": rules}
 
 
 def verify_upstream(index, source):
     """Check source links against the complete unedited release, not the excerpt."""
     lines = source.splitlines()
+    if "elements" in index:
+        body = source_table(source, element_table.TABLE)
+        start = 1 + source.count("\n", 0, source.index(body))
+        for row, element, (first, last) in zip(index["elements"]["rows"], element_table.read(body),
+                                               element_table.spans(body), strict=True):
+            if (row["upstream"] != start + first - 1 or row["count"] != last - first + 1
+                    or not asdict(element).items() <= row.items()):
+                raise ValueError(f"wrong upstream TypedArray row: {row['name']}")
     for rule in index["rules"]:
         for row in rule.get("table", ()):
             for field in [row, *([row["result"]] if "result" in row else [])]:

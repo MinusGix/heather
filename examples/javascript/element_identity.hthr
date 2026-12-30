@@ -1,0 +1,95 @@
+// How much of the type can be recovered without the constructor name?
+import self::element_laws;
+
+namespace ArrayElement {
+    struct Key {
+        bytes: ℕ,
+        unsigned: Bool,
+        no_tear: Bool,
+    }
+
+    fn key(t: ArrayElement, o: MemoryOrder) → Key {
+        Key::mk(t.row().size, t.is_unsigned(), t.no_tear(o))
+    }
+
+    // Missing triples have no corresponding element type. At eight
+    // bytes, a signed BigInt at a weaker order looks like Float64.
+    fn identify(k: Key) → Option<ArrayElement> {
+        if k.bytes == 1 {
+            if k.unsigned {
+                Some(if k.no_tear { EUint8 } else { EUint8Clamped })
+            } else if k.no_tear {
+                Some(EInt8)
+            } else {
+                None
+            }
+        } else if k.bytes == 2 {
+            if k.no_tear {
+                Some(if k.unsigned { EUint16 } else { EInt16 })
+            } else if k.unsigned {
+                None
+            } else {
+                Some(EFloat16)
+            }
+        } else if k.bytes == 4 {
+            if k.no_tear {
+                Some(if k.unsigned { EUint32 } else { EInt32 })
+            } else if k.unsigned {
+                None
+            } else {
+                Some(EFloat32)
+            }
+        } else if k.bytes == 8 {
+            if k.unsigned {
+                Some(EBigUint64)
+            } else {
+                Some(if k.no_tear { EBigInt64 } else { EFloat64 })
+            }
+        } else {
+            None
+        }
+    }
+
+    fn representative(o: MemoryOrder, t: ArrayElement) → ArrayElement {
+        match o {
+            SeqCst => t,
+            _ => match t {
+                EBigInt64 => EFloat64,
+                _ => t,
+            },
+        }
+    }
+
+    theorem found(o: MemoryOrder, t: ArrayElement): identify(t.key(o)) = Some(representative(o, t)) {
+        match o {
+            _ => match t {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem preserved(o: MemoryOrder, t: ArrayElement): representative(o, t).key(o) = t.key(o) {
+        match o {
+            _ => match t {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem same_key(o: MemoryOrder, t, u: ArrayElement):
+        t.key(o) = u.key(o) ↔ representative(o, t) = representative(o, u)
+    {
+        ⟨λ eq => Option::some_inj(found(o, t).symm.trans(cong_fn(identify, eq)).trans(found(o, u))),
+            λ eq => preserved(o, t).symm.trans(cong_fn(λ k => key(k, o), eq)).trans(preserved(o, u))⟩
+    }
+
+    theorem separates(o: MemoryOrder): (∀ t, u: ArrayElement, t.key(o) = u.key(o) → t = u) ↔ o = SeqCst {
+        match o {
+            SeqCst => ⟨λ _ => Refl(), λ _ t u => same_key(SeqCst, t, u).mp⟩,
+            _ => {
+                have ne: EBigInt64 ≠ EFloat64 := by decide;
+                ⟨λ h => false_elim(ne(h(EBigInt64, EFloat64, Refl()))), λ h => by ground(h)⟩
+            },
+        }
+    }
+}

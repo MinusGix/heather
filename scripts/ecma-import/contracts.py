@@ -8,11 +8,12 @@ import hashlib
 import json
 import re
 
+import element_table
 from call_sites import calls
-from source import DIRECTORY, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses
+from source import DIRECTORY, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "92ec7362c2ee24fe786cac5ee68fb7c99dbdfff9f349cbee0840a795e647fba5"
+PIN = "16738f41e1b5582ad71f6dbdbf7ff2ec172f9f56ed2b606262468e3e6fe7b8e6"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -71,8 +72,10 @@ def capture(raw, algorithms):
     if missing := selected - result.keys():
         raise ValueError(f"missing call contracts: {sorted(missing)}")
     origins = {key: 1 + text.count("\n", 0, text.index(body)) for key, body in clauses(text).items()}
+    elements = source_table(text, element_table.TABLE)
     output = {"revision": REVISION, "notice": "© 2026 Ecma International. See LICENSE-ECMA.",
-              "origins": origins, "interfaces": result}
+              "origins": origins, "tables": {element_table.TABLE: 1 + text.count("\n", 0, text.index(elements))},
+              "interfaces": result}
     return json.dumps(output, ensure_ascii=False, indent=2) + "\n"
 
 
@@ -87,6 +90,8 @@ def pinned(path=PATH):
 # Keep a disjunction until the algorithm has enough information to
 # discharge a refinement (e.g. a Value passed to Number::equal).
 TYPES = {
+    "a TypedArray": "TypedArray", "a TypedArray element type": "ArrayElement",
+    "~seq-cst~, ~unordered~, or ~init~": "MemoryOrder",
     "0 or 1": "BinaryDigit", "`&amp;`, `^`, or `|`": "BitwiseOperator",
     "an internal slot name": "SlotName",
     "an Object or *null*": "Object|Null",

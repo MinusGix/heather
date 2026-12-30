@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 206 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 212 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -50,6 +50,9 @@ the Number. It also detects changes hidden by rounding. The
 connects this conversion to property reads, including a case where
 reading the versions in declaration order would throw.
 Web standards are counted separately from the ECMAScript algorithms.
+The [TypedArray example](javascript-elements.md) recovers the element
+type from the byte count and two predicates. Which two types can still
+look alike depends on the memory order.
 For nine read-only operators the importer also generates an expression
 tree, an interpreter and a proof that we can rewrite inside each operator. A small
 simplifier returns a proof with each replacement. The leaves stand for
@@ -171,9 +174,9 @@ which definition implements a method. Each implementation's parameters
 and result must match the common table signature.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 1199 numbered steps and indexes 365 conditions and 50 assertions.
+the 1210 numbered steps and indexes 370 conditions and 50 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 464 sites. Of these calls 294
+input types and completion markers at 466 sites. Of these calls 294
 propagate an abrupt completion with `?`. The thirteen remaining `!` sites each require an
 individual explanation of normal completion.
 
@@ -1345,7 +1348,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-206-rule count covers the released algorithms only.
+212-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1374,7 +1377,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. All 203 surviving rules agreed, including the additional
+numeric guard. All 209 surviving rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1479,7 +1482,7 @@ absence only for this exact digest. The following changes deserve particular car
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The review reports 201 direct comparisons and three qualified ones.
+  patterns. The review reports 207 direct comparisons and three qualified ones.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -1508,7 +1511,7 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-207 blocks and 1199 lines. The extra block is inside the String row
+213 blocks and 1210 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
@@ -1516,8 +1519,8 @@ counts describe the input syntax and say nothing about conformance.
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
 | Let | 364 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 354 | 2,935 | Generalize the refinements and branch joins |
-| Return | 252 | 2,599 | Completion Records, including empty values |
+| If | 359 | 2,935 | Generalize the refinements and branch joins |
+| Return | 258 | 2,599 | Completion Records, including empty values |
 | Set | 55 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 7 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
@@ -1535,13 +1538,16 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 206 rules. ESMeta 0.7.3
-covers 460 calls with structured nodes. It omits the table referenced
+the primary source body for each of our 212 rules. ESMeta 0.7.3
+covers 462 calls with structured nodes. It omits the table referenced
 by `ToBigInt`, so the call to `StringToBigInt` comes from ecmarkup alone.
 The [bitwise reader](../../scripts/ecma-import/bitwise_tree.py)
 requires exact prose for the loop guard and three single-bit calls
 at their original positions in the tree. The ecmarkup reader checks
 their arguments separately.
+The [element reader](../../scripts/ecma-import/element_tree.py) interprets
+four JSON decision trees. Two lookups are entirely prose nodes in the
+JSON. Only the ecmarkup side reads the constructor table itself.
 The [radix reader](../../scripts/ecma-import/radix_tree.py)
 follows the recursive call and checks the receiver, the optional argument
 and the inclusive bound. Its final positional instruction is prose.
@@ -1627,16 +1633,16 @@ translates the rounding claims separately. A change in quantifier can
 change a theorem even when the algorithm has no edits. See the
 [edition comparison](javascript-safe-integers.md#checking-the-notes-as-claims).
 
-All 175 operation step trees matched. Of the 175 normalized signatures,
-167 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
+All 181 operation step trees matched. Of the 181 normalized signatures,
+172 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
 omitting the two infinities. Both branches are present in its tree.
 It gives a Number for the non-negative integral Number in `ToLength`
-and a math value for the non-negative integer in both `ToIndex` and
-`LengthOfArrayLike`. For `MakeBasicObject` it reports a List of Strings
+and a math value for the non-negative integer in `ToIndex`,
+`LengthOfArrayLike` and `TypedArrayElementSize`. For `MakeBasicObject` it reports a List of Strings
 where the source requires internal slot names. For `BinaryAnd`, `BinaryOr`
 and `BinaryXor` it widens both inputs and the output from single digits
 to general mathematical values. The model represents the two digits
-as Booleans. The comparison reports these eight differences and retains the ECMA-262 domains and results. Use
+as Booleans. The comparison reports these nine differences and retains the ECMA-262 domains and results. Use
 `--strict-signatures` to reject these differences. The [indexing example](javascript-indices.md) explains
 how an infinite input reaches a bounds check.
 
@@ -1725,7 +1731,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 464 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 466 call
 sites in the selected algorithms, including the conversion table. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -1770,6 +1776,7 @@ String row of the table. The fixed-width conversions add six calls.
 Two check a width with `ToIndex` and four obtain a BigInt. The three
 bitwise methods call `BigIntBitwiseOp`, which has three digit calls.
 Each of the six Number width operations calls `ToNumber` once.
+`IsNoTearConfiguration` calls both integer classification operations.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 

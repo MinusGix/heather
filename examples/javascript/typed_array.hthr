@@ -1,0 +1,150 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::element_data;
+
+// ECMA-262 #table-the-typedarray-constructors
+fn TypedArrayName::row(n: TypedArrayName) → ElementRow {
+    match n {
+        Int8Array => ElementRow::mk(EInt8, 1, Some(UseInt8)),
+        Uint8Array => ElementRow::mk(EUint8, 1, Some(UseUint8)),
+        Uint8ClampedArray => ElementRow::mk(EUint8Clamped, 1, Some(UseUint8Clamp)),
+        Int16Array => ElementRow::mk(EInt16, 2, Some(UseInt16)),
+        Uint16Array => ElementRow::mk(EUint16, 2, Some(UseUint16)),
+        Int32Array => ElementRow::mk(EInt32, 4, Some(UseInt32)),
+        Uint32Array => ElementRow::mk(EUint32, 4, Some(UseUint32)),
+        BigInt64Array => ElementRow::mk(EBigInt64, 8, Some(UseBigInt64)),
+        BigUint64Array => ElementRow::mk(EBigUint64, 8, Some(UseBigUint64)),
+        Float16Array => ElementRow::mk(EFloat16, 2, None),
+        Float32Array => ElementRow::mk(EFloat32, 4, None),
+        Float64Array => ElementRow::mk(EFloat64, 8, None),
+    }
+}
+
+fn ArrayElement::name(t: ArrayElement) → TypedArrayName {
+    match t {
+        EInt8 => Int8Array,
+        EUint8 => Uint8Array,
+        EUint8Clamped => Uint8ClampedArray,
+        EInt16 => Int16Array,
+        EUint16 => Uint16Array,
+        EInt32 => Int32Array,
+        EUint32 => Uint32Array,
+        EBigInt64 => BigInt64Array,
+        EBigUint64 => BigUint64Array,
+        EFloat16 => Float16Array,
+        EFloat32 => Float32Array,
+        EFloat64 => Float64Array,
+    }
+}
+
+fn ArrayElement::row(t: ArrayElement) → ElementRow { t.name().row() }
+
+// ECMA-262 #sec-typedarrayelementtype
+fn TypedArrayName::element_type(n: TypedArrayName) → ArrayElement { n.row().element }
+
+// ECMA-262 #sec-typedarrayelementsize
+fn TypedArrayName::element_size(n: TypedArrayName) → ℕ { n.row().size }
+
+// ECMA-262 #sec-isunsignedelementtype
+fn ArrayElement::unsigned_rule → ChoiceRule::Rule<List<ArrayElement>, Bool> {
+    Branch(Ask([EUint8, EUint8Clamped, EUint16, EUint32, EBigUint64]), Give(true), Give(false))
+}
+
+fn ArrayElement::unsigned_spec(t: ArrayElement) → Bool {
+    ChoiceRule::run(unsigned_rule, among(t))
+}
+
+fn ArrayElement::is_unsigned(t: ArrayElement) → Bool {
+    match t {
+        EUint8 => true,
+        EUint8Clamped => true,
+        EUint16 => true,
+        EUint32 => true,
+        EBigUint64 => true,
+        _ => false,
+    }
+}
+
+theorem ArrayElement::unsigned_agrees(t: ArrayElement): t.is_unsigned() = t.unsigned_spec() {
+    match t {
+        _ => Refl(),
+    }
+}
+
+// ECMA-262 #sec-isunclampedintegerelementtype
+fn ArrayElement::unclamped_integer_rule → ChoiceRule::Rule<List<ArrayElement>, Bool> {
+    Branch(Ask([EInt8, EUint8, EInt16, EUint16, EInt32, EUint32]), Give(true), Give(false))
+}
+
+fn ArrayElement::unclamped_integer_spec(t: ArrayElement) → Bool {
+    ChoiceRule::run(unclamped_integer_rule, among(t))
+}
+
+fn ArrayElement::is_unclamped_integer(t: ArrayElement) → Bool {
+    match t {
+        EInt8 => true,
+        EUint8 => true,
+        EInt16 => true,
+        EUint16 => true,
+        EInt32 => true,
+        EUint32 => true,
+        _ => false,
+    }
+}
+
+theorem ArrayElement::unclamped_integer_agrees(t: ArrayElement): t.is_unclamped_integer() = t.unclamped_integer_spec() {
+    match t {
+        _ => Refl(),
+    }
+}
+
+// ECMA-262 #sec-isbigintelementtype
+fn ArrayElement::bigint_rule → ChoiceRule::Rule<List<ArrayElement>, Bool> {
+    Branch(Ask([EBigUint64, EBigInt64]), Give(true), Give(false))
+}
+
+fn ArrayElement::bigint_spec(t: ArrayElement) → Bool {
+    ChoiceRule::run(bigint_rule, among(t))
+}
+
+fn ArrayElement::is_bigint(t: ArrayElement) → Bool {
+    match t {
+        EBigUint64 => true,
+        EBigInt64 => true,
+        _ => false,
+    }
+}
+
+theorem ArrayElement::bigint_agrees(t: ArrayElement): t.is_bigint() = t.bigint_spec() {
+    match t {
+        _ => Refl(),
+    }
+}
+
+// ECMA-262 #sec-isnotearconfiguration
+fn ArrayElement::access_rule → ChoiceRule::Rule<AccessTest, Bool> {
+    let allowed: ChoiceRule::Test<AccessTest> :=
+        Opposite(Alternative(Ask(OrderTest(OrderInit)), Ask(OrderTest(OrderUnordered))));
+    Branch(
+        Ask(UnclampedTest),
+        Give(true),
+        Branch(Together(Ask(BigIntTest), allowed), Give(true), Give(false)),
+    )
+}
+
+fn ArrayElement::access_spec(t: ArrayElement, o: MemoryOrder) → Bool {
+    ChoiceRule::run(access_rule, query(t.unclamped_integer_spec(), t.bigint_spec(), o))
+}
+
+fn ArrayElement::no_tear(t: ArrayElement, o: MemoryOrder) → Bool {
+    if t.is_unclamped_integer() {
+        true
+    } else {
+        t.is_bigint() && ! (o == OrderInit || o == OrderUnordered)
+    }
+}
+
+theorem ArrayElement::access_agrees(t: ArrayElement, o: MemoryOrder): t.no_tear(o) = t.access_spec(o) {
+    rw(no_tear, access_spec, unclamped_integer_agrees, bigint_agrees);
+    by ground(ChoiceRule::run, ChoiceRule::check, access_rule, query)
+}

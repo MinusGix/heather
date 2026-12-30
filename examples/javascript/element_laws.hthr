@@ -1,0 +1,109 @@
+// Check three lists of tags against the conversion column, independently
+// of the order of the rows and the membership compiler.
+import self::typed_array;
+
+namespace TypedArrayName {
+    theorem recover(n: TypedArrayName): n.element_type().name() = n {
+        match n {
+            _ => Refl(),
+        }
+    }
+
+    theorem bytes(n: TypedArrayName): n.element_size() = n.element_type().row().size {
+        rw(ArrayElement::row, recover);
+        Refl()
+    }
+}
+
+namespace ArrayElement {
+    theorem recover(t: ArrayElement): t.name().element_type() = t {
+        match t {
+            _ => Refl(),
+        }
+    }
+
+    fn integer(t: ArrayElement) → Bool {
+        match t.row().conversion {
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    // An unclamped integer element in this rule always holds a Number.
+    fn categories(op: Option<ElementConversion>) → Bool × Bool × Bool {
+        match op {
+            None => (false, false, false),
+            Some(c) => match c {
+                UseUint8Clamp => (true, false, false),
+                UseBigInt64 => (false, false, true),
+                UseBigUint64 => (true, false, true),
+                UseUint8 => (true, true, false),
+                UseUint16 => (true, true, false),
+                UseUint32 => (true, true, false),
+                UseInt8 => (false, true, false),
+                UseInt16 => (false, true, false),
+                UseInt32 => (false, true, false),
+            },
+        }
+    }
+
+    theorem classified(t: ArrayElement):
+        (t.is_unsigned(), t.is_unclamped_integer(), t.is_bigint()) = categories(t.row().conversion)
+    {
+        match t {
+            _ => Refl(),
+        }
+    }
+
+    theorem clamped(t: ArrayElement):
+        t.is_unclamped_integer() = false ∧ t.is_bigint() = false ∧ t.integer() = true ↔ t = EUint8Clamped
+    {
+        match t {
+            _ => by ground(is_unclamped_integer, is_bigint, integer, row, name, TypedArrayName::row),
+        }
+    }
+
+    theorem width(t: ArrayElement): t.row().size = 1 ∨ t.row().size = 2 ∨ t.row().size = 4 ∨ t.row().size = 8 {
+        match t {
+            _ => by decide,
+        }
+    }
+
+    theorem positive(t: ArrayElement): 0 < t.row().size {
+        match t {
+            _ => by decide,
+        }
+    }
+
+    theorem seq_cst(t: ArrayElement): t.no_tear(SeqCst) = (t.is_unclamped_integer() || t.is_bigint()) {
+        match t {
+            _ => Refl(),
+        }
+    }
+
+    theorem unordered(t: ArrayElement): t.no_tear(OrderUnordered) = t.is_unclamped_integer() {
+        match t {
+            _ => Refl(),
+        }
+    }
+
+    theorem init(t: ArrayElement): t.no_tear(OrderInit) = t.no_tear(OrderUnordered) {
+        match t {
+            _ => Refl(),
+        }
+    }
+
+    theorem varies(t: ArrayElement): t.no_tear(SeqCst) ≠ t.no_tear(OrderUnordered) ↔ t.is_bigint() = true {
+        match t {
+            _ => by ground(no_tear, is_bigint, is_unclamped_integer),
+        }
+    }
+
+    theorem always(t: ArrayElement): (∀ o: MemoryOrder, t.no_tear(o) = true) ↔ t.is_unclamped_integer() = true {
+        ⟨λ h => unordered(t).symm.trans(h(OrderUnordered)), λ h o => match o {
+            SeqCst => by ground(seq_cst, h),
+            OrderUnordered => unordered(t).trans(h),
+            OrderInit => init(t).trans(unordered(t)).trans(h),
+        }⟩
+    }
+}

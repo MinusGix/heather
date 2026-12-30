@@ -147,6 +147,10 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         name = operation_name(head)
     require(name and not op.get("isHostDefined"), "expected a defined operation")
     def parameter_type(p):
+        if name in ("TypedArrayElementType", "TypedArrayElementSize") and p["ty"] == "a Typed Array":
+            return "a TypedArray"
+        if name == "IsNoTearConfiguration" and p["ty"] == "~init~, ~seq-cst~, or ~unordered~":
+            return "~seq-cst~, ~unordered~, or ~init~"
         if name == "BigIntBitwiseOp" and p["ty"] == "`&`, `^`, or `|`":
             return "`&amp;`, `^`, or `|`"
         if name == "CodePointAt" and p["name"] == "position":
@@ -198,6 +202,9 @@ def check_header(algorithm, header, *, strict=False):
     """Keep even reviewed discrepancies out of the matched signature count."""
     if header == algorithm.header:
         return None
+    if (not strict and algorithm.name == "TypedArrayElementSize"
+            and header == algorithm.header.replace("a non-negative integer", "a math value")):
+        return "ESMeta gives a math value for the size. Checking the byte count in every row."
     if (not strict and algorithm.clause in DIGIT_HEADERS
             and header == algorithm.header.replace("0 or 1", "a math value")):
         return "ESMeta gives general math values. Requiring 0 or 1 for both parameters and the result."

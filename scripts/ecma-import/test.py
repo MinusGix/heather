@@ -32,6 +32,10 @@ import radix_tree
 from source import ALPHABET, BIGINT_TEXT, FORMAT_HEADERS, FORMAT, FORMAT_METHOD
 import rounding_probes
 import rounding_tree
+import element_tree
+import element_model
+import element_table
+from source import ELEMENT_HEADERS, TYPED_ARRAY
 import width_probes
 import division_probes
 import shift_probes
@@ -390,11 +394,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, BIGINT_TEXT, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 206)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 212)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -446,8 +450,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (219, 1255))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (207, 1199, 50))
+        self.assertEqual((full["blocks"], full["steps"]), (225, 1266))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (213, 1210, 50))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -1053,6 +1057,72 @@ class SourceMap(unittest.TestCase):
         cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
+
+    def test_element_types_keep_the_exact_source_rows(self):
+        lines = SNAPSHOT.splitlines()
+        table = self.index["elements"]
+        self.assertEqual(table["generated"][0]["file"], "typed_array.hthr")
+        self.assertEqual({r["tag"] for r in table["rows"]}, element_table.TAGS.keys())
+        for row in table["rows"]:
+            raw = "\n".join(lines[row["line"] - 1:row["line"] - 1 + row["count"]])
+            self.assertTrue(raw.strip().startswith("<tr>") and raw.strip().endswith("</tr>"))
+            self.assertIn("<dfn>%" + row["name"] + "%</dfn>", raw)
+            self.assertIn("~" + row["tag"] + "~", raw)
+            first = row["upstream"]
+            self.assertIn(catalogue.source_link(self.index, first, first + row["count"] - 1),
+                          catalogue.render(self.index))
+
+    def test_element_table_requires_every_column_once(self):
+        body = source_map.source_table(SNAPSHOT, element_table.TABLE)
+        self.assertEqual(len(element_table.read(body)), 12)
+        for old, new in (("Element Type", "Element Size"), ("Int8Array<br>", "Uint8Array<br>"),
+                         ("~uint16~", "~uint32~"), ("ToInt16", "ToUint16"),
+                         ("IEEE floating point", "integer"), ("<tr>", "<tr x>"),
+                         ("<td>", "<td></td><td>"), ("</table>", "<tr></tr></table>")):
+            self.assertIn(old, body)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                element_table.read(body.replace(old, new, 1))
+        a, b = list(element_table.spans(body))[:2]
+        lines = body.splitlines()
+        lines[a[0] - 1:a[1]] = lines[b[0] - 1:b[1]]
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            element_table.read("\n".join(lines))
+
+    def test_element_decisions_keep_members_and_order(self):
+        signed = self.named["IsUnsignedElementType"]
+        order = self.named["IsNoTearConfiguration"]
+        lookup = self.named["TypedArrayElementSize"]
+        for rule, old, new in (
+            (signed, "~uint16~", "~int1~"), (signed, "~uint16~", "~uint8~"),
+            (signed, ", or ", ", and "), (signed, "*false*", "*true*"),
+            (lookup, "TypedArrayName", "ViewedArrayBuffer"), (lookup, "Element Size", "Element Type"),
+            (order, "IsBigIntElementType", "IsCallable"), (order, " and ", " or "),
+            (order, "~init~", "~unordered~"), (order, "_order_", "_type_"),
+        ):
+            steps = tuple(s.replace(old, new) for s in rule.steps)
+            self.assertNotEqual(steps, rule.steps)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                element_model.operation(replace(rule, steps=steps))
+        swaps = tuple(s.replace("~uint16~", "~int16~") for s in signed.steps)
+        code = element_model.operation(replace(signed, steps=swaps))
+        self.assertIn("EInt16 => true", code)
+        self.assertNotIn("EUint16", code)
+        revised = tuple(s.replace("neither ~init~ nor ~unordered~", "~seq-cst~") for s in order.steps)
+        proof = element_model.comparison(replace(order, steps=revised))
+        self.assertIn("o == SeqCst", proof)
+        self.assertIn("t.candidate_no_tear(o) = t.no_tear(o)", proof)
+
+    def test_structured_element_predicates_check_arguments_and_polarity(self):
+        arg = {"ReferenceExpression": {"ref": {"Variable": {"name": "type", "nt": None}}}}
+        enum = {"EnumLiteral": {"name": "int8"}}
+        data = {"negation": False, "left": [arg], "right": [enum]}
+        def read(modified):
+            return element_tree.contains({"IsAreCondition": modified}, "type", False)
+        self.assertEqual(read(data), ["int8"])
+        for edit in ({"negation": True}, {"right": []}, {"right": [enum, enum]},
+                     {"left": [arg, arg]}, {"left": [enum]}):
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                read({**data, **edit})
 
     def test_callable_proxy_refinements(self):
         rule = next(r for r in self.index["rules"] if r["name"] == "GetFunctionRealm")
@@ -1822,7 +1892,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 206, "steps": 1199, "tests": 415, "assertions": 50, "calls": 464,
+            "rules": 212, "steps": 1210, "tests": 420, "assertions": 50, "calls": 466,
             "propagate": 294, "normal": 13, "refinements": 113, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -4550,6 +4620,30 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_element_rows_and_no_tear_preserve_distinctions(self):
+        self.reject_mutation(TYPED_ARRAY, "EInt16, 2, Some(UseInt16)", "EInt16, 4, Some(UseInt16)",
+                             "element_identity.hthr")
+        self.reject_mutation(TYPED_ARRAY, "Some(UseBigInt64)", "Some(UseInt16)", "element_laws.hthr")
+        # Change both the search and the compiled cases together. The
+        # compiler proof still holds but the conversion column disagrees.
+        rule = next(r for r in read_algorithms(SNAPSHOT) if r.name == "IsUnsignedElementType")
+        steps = tuple(s.replace("~uint16~", "~int16~") for s in rule.steps)
+        self.reject_mutation(TYPED_ARRAY, element_model.operation(rule),
+                             element_model.operation(replace(rule, steps=steps)), "element_laws.hthr")
+        rule = next(r for r in read_algorithms(SNAPSHOT) if r.name == "IsNoTearConfiguration")
+        steps = tuple(s.replace("~unordered~", "~seq-cst~") for s in rule.steps)
+        self.reject_mutation(TYPED_ARRAY, element_model.operation(rule),
+                             element_model.operation(replace(rule, steps=steps)), "element_laws.hthr")
+
+    def test_element_compilation_must_agree_with_interpretation(self):
+        path = self.directory / TYPED_ARRAY.name
+        text = path.read_text()
+        self.assertEqual(text.count("EUint8Clamped => true"), 1)
+        path.write_text(text.replace("EUint8Clamped => true", "EUint8Clamped => false"))
+        failed = self.check(path.name)
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn("typed_array.hthr:", failed.stdout)
 
     def test_version_dictionary_and_getters_need_proofs(self):
         for source, change, law in (

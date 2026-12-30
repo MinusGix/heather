@@ -3749,6 +3749,32 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-typedarrayelementsize" type="abstract operation">
+        <h1>
+          TypedArrayElementSize (
+            _O_: a TypedArray,
+          ): a non-negative integer
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Return the Element Size value specified in <emu-xref href="#table-the-typedarray-constructors"></emu-xref> for _O_.[[TypedArrayName]].
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-typedarrayelementtype" type="abstract operation">
+        <h1>
+          TypedArrayElementType (
+            _O_: a TypedArray,
+          ): a TypedArray element type
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Return the Element Type value specified in <emu-xref href="#table-the-typedarray-constructors"></emu-xref> for _O_.[[TypedArrayName]].
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause id="sec-map.prototype.clear" type="built-in function">
         <h1>Map.prototype.clear ( )</h1>
         <p>This method performs the following steps when called:</p>
@@ -4072,6 +4098,70 @@
       </emu-alg>
     </emu-clause>
 
+      <emu-clause id="sec-isunsignedelementtype" type="abstract operation">
+        <h1>
+          IsUnsignedElementType (
+            _type_: a TypedArray element type,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+          <dt>description</dt>
+          <dd>It verifies if the argument _type_ is an unsigned TypedArray element type.</dd>
+        </dl>
+        <emu-alg>
+          1. If _type_ is one of ~uint8~, ~uint8clamped~, ~uint16~, ~uint32~, or ~biguint64~, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-isunclampedintegerelementtype" type="abstract operation">
+        <h1>
+          IsUnclampedIntegerElementType (
+            _type_: a TypedArray element type,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+          <dt>description</dt>
+          <dd>It verifies if the argument _type_ is an Integer TypedArray element type not including ~uint8clamped~.</dd>
+        </dl>
+        <emu-alg>
+          1. If _type_ is one of ~int8~, ~uint8~, ~int16~, ~uint16~, ~int32~, or ~uint32~, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-isbigintelementtype" type="abstract operation">
+        <h1>
+          IsBigIntElementType (
+            _type_: a TypedArray element type,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+          <dt>description</dt>
+          <dd>It verifies if the argument _type_ is a BigInt TypedArray element type.</dd>
+        </dl>
+        <emu-alg>
+          1. If _type_ is either ~biguint64~ or ~bigint64~, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-isnotearconfiguration" type="abstract operation">
+        <h1>
+          IsNoTearConfiguration (
+            _type_: a TypedArray element type,
+            _order_: ~seq-cst~, ~unordered~, or ~init~,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If IsUnclampedIntegerElementType(_type_) is *true*, return *true*.
+          1. If IsBigIntElementType(_type_) is *true* and _order_ is neither ~init~ nor ~unordered~, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
     <emu-clause id="sec-reflect.isextensible" type="built-in function">
       <h1>Reflect.isExtensible ( _target_ )</h1>
       <p>This function performs the following steps when called:</p>
@@ -4259,6 +4349,243 @@
           </td>
           <td>
             Indicates whether the function is a class constructor. (If *true*, invoking the function's [[Call]] will immediately throw a *TypeError* exception.)
+          </td>
+        </tr>
+      </table>
+    </emu-table>
+
+    <emu-table id="table-the-typedarray-constructors" caption="The TypedArray Constructors" oldids="table-49">
+      <table>
+        <thead>
+          <tr>
+            <th>
+              Constructor Name and Intrinsic
+            </th>
+            <th>
+              Element Type
+            </th>
+            <th>
+              Element Size
+            </th>
+            <th>
+              Conversion Operation
+            </th>
+            <th>
+              Description
+            </th>
+          </tr>
+        </thead>
+        <tr>
+          <td>
+            Int8Array<br>
+            <dfn>%Int8Array%</dfn>
+          </td>
+          <td>
+            ~int8~
+          </td>
+          <td>
+            1
+          </td>
+          <td>
+            ToInt8
+          </td>
+          <td>
+            8-bit two's complement signed integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Uint8Array<br>
+            <dfn>%Uint8Array%</dfn>
+          </td>
+          <td>
+            ~uint8~
+          </td>
+          <td>
+            1
+          </td>
+          <td>
+            ToUint8
+          </td>
+          <td>
+            8-bit unsigned integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Uint8ClampedArray<br>
+            <dfn>%Uint8ClampedArray%</dfn>
+          </td>
+          <td>
+            ~uint8clamped~
+          </td>
+          <td>
+            1
+          </td>
+          <td>
+            ToUint8Clamp
+          </td>
+          <td>
+            8-bit unsigned integer (clamped conversion)
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Int16Array<br>
+            <dfn>%Int16Array%</dfn>
+          </td>
+          <td>
+            ~int16~
+          </td>
+          <td>
+            2
+          </td>
+          <td>
+            ToInt16
+          </td>
+          <td>
+            16-bit two's complement signed integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Uint16Array<br>
+            <dfn>%Uint16Array%</dfn>
+          </td>
+          <td>
+            ~uint16~
+          </td>
+          <td>
+            2
+          </td>
+          <td>
+            ToUint16
+          </td>
+          <td>
+            16-bit unsigned integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Int32Array<br>
+            <dfn>%Int32Array%</dfn>
+          </td>
+          <td>
+            ~int32~
+          </td>
+          <td>
+            4
+          </td>
+          <td>
+            ToInt32
+          </td>
+          <td>
+            32-bit two's complement signed integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Uint32Array<br>
+            <dfn>%Uint32Array%</dfn>
+          </td>
+          <td>
+            ~uint32~
+          </td>
+          <td>
+            4
+          </td>
+          <td>
+            ToUint32
+          </td>
+          <td>
+            32-bit unsigned integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            BigInt64Array<br>
+            <dfn>%BigInt64Array%</dfn>
+          </td>
+          <td>
+            ~bigint64~
+          </td>
+          <td>
+            8
+          </td>
+          <td>
+            ToBigInt64
+          </td>
+          <td>
+            64-bit two's complement signed integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            BigUint64Array<br>
+            <dfn>%BigUint64Array%</dfn>
+          </td>
+          <td>
+            ~biguint64~
+          </td>
+          <td>
+            8
+          </td>
+          <td>
+            ToBigUint64
+          </td>
+          <td>
+            64-bit unsigned integer
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Float16Array<br>
+            <dfn>%Float16Array%</dfn>
+          </td>
+          <td>
+            ~float16~
+          </td>
+          <td>
+            2
+          </td>
+          <td>
+          </td>
+          <td>
+            16-bit IEEE floating point
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Float32Array<br>
+            <dfn>%Float32Array%</dfn>
+          </td>
+          <td>
+            ~float32~
+          </td>
+          <td>
+            4
+          </td>
+          <td>
+          </td>
+          <td>
+            32-bit IEEE floating point
+          </td>
+        </tr>
+        <tr>
+          <td>
+            Float64Array<br>
+            <dfn>%Float64Array%</dfn>
+          </td>
+          <td>
+            ~float64~
+          </td>
+          <td>
+            8
+          </td>
+          <td>
+          </td>
+          <td>
+            64-bit IEEE floating point
           </td>
         </tr>
       </table>

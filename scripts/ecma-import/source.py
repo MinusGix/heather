@@ -8,9 +8,11 @@ from pathlib import Path
 import re
 from textwrap import dedent
 
+import element_table
+
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "fbac4af387924a52080909969310f4b178e74abccf642e630ea9edfa7a5fb8d3"
+SNAPSHOT_SHA256 = "009d6a9a64fda2c884e5ed5ee47c8c2bfa0e95a2c04d7a3742c1c25684efe1c4"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -185,6 +187,22 @@ FORMAT_HEADERS = {
     FORMAT_METHOD: "BigInt.prototype.toString ( [ _radix_ ] )",
 }
 ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
+TYPED_ARRAY = DIRECTORY / "typed_array.hthr"
+ELEMENT = "a TypedArray element type"
+ELEMENT_PREDICATES = {
+    "sec-" + name.lower(): f"{name} ( _type_: {ELEMENT}, ): a Boolean"
+    for name in ("IsUnsignedElementType", "IsUnclampedIntegerElementType", "IsBigIntElementType")
+}
+NO_TEAR = "sec-isnotearconfiguration"
+ELEMENT_LOOKUPS = {
+    "sec-typedarrayelementtype": f"TypedArrayElementType ( _O_: a TypedArray, ): {ELEMENT}",
+    "sec-typedarrayelementsize": "TypedArrayElementSize ( _O_: a TypedArray, ): a non-negative integer",
+}
+ELEMENT_HEADERS = {
+    **ELEMENT_LOOKUPS,
+    **ELEMENT_PREDICATES,
+    NO_TEAR: f"IsNoTearConfiguration ( _type_: {ELEMENT}, _order_: ~seq-cst~, ~unordered~, or ~init~, ): a Boolean",
+}
 MATH_ROUND = DIRECTORY / "math_round.hthr"
 MATH_BUILTINS = {f"sec-math.{name}": f"Math.{name} ( _x_ )" for name in ("floor", "ceil", "trunc", "round")}
 BYTE_CLAMP = "sec-touint8clamp"
@@ -403,6 +421,7 @@ HEADERS = {
     **BIGINT_HEADERS,
     **NUMBER_WIDTH_HEADERS,
     **ROUNDING_HEADERS,
+    **ELEMENT_HEADERS,
     **FORMAT_HEADERS,
     **WIDTH_HEADERS,
     **ARITHMETIC_HEADERS,
@@ -541,6 +560,7 @@ class Algorithm:
     receiver: str = ""
     accessor_field: str = ""
     conversion: ConversionTable | None = None
+    elements: tuple[element_table.Row, ...] = ()
 
     def line(self, index):
         if self.conversion and index >= self.conversion.steps_before:
@@ -860,6 +880,7 @@ def extract(full_source: bytes):
     nested = {child for children in CHILDREN.values() for child in children}
     excerpt = [v for k, v in parts.items() if k not in nested]
     excerpt.append(table(text, FUNCTION_TABLE))
+    excerpt.append(table(text, element_table.TABLE))
     excerpt.append(rounding_definitions(text))
     excerpt.append(format_types(text))
     excerpt.append(truncation(text))
@@ -901,6 +922,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         truncation(snapshot)
     wanted = headers | productions
     parts = clauses(snapshot, {c: None for root in wanted for c in subtree(root)})
+    elements = element_table.read(table(snapshot, element_table.TABLE)) if headers.keys() & ELEMENT_HEADERS.keys() else ()
     fields = private_fields(snapshot) if headers.keys() & PRIVATE_HEADERS.keys() else {}
     if headers.keys() & CLASS_HEADERS.keys():
         class_fields(snapshot)
@@ -957,7 +979,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
             first = start + block.start(2) + len(body) - len(body.lstrip())
             steps = tuple(dedent(body).strip("\n").splitlines())
             seen[production] = Algorithm(clause, production, steps + nested, 1 + snapshot.count("\n", 0, first),
-                                         production or actual, params, receiver, conversion=conversion)
+                                         production or actual, params, receiver, conversion=conversion,
+                                         elements=elements if clause in ELEMENT_HEADERS else ())
             production = ""
         if production or seen.keys() != expected.keys():
             raise ValueError(f"{clause}: missing algorithm for {production or expected.keys() - seen.keys()}")

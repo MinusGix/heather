@@ -45,6 +45,14 @@ def boundary(index):
         yield f"| {literal(name)} | {sig['kind']} | {names[name]} |"
 
 
+def element_rows(index):
+    for data in index["elements"]["rows"]:
+        first = data["upstream"]
+        link = source_link(index, first, first + data["count"] - 1)
+        fn = literal(data["operation"]) if data["operation"] else "—"
+        yield f"| [{literal(data['name'])}]({link}) | {literal(data['tag'])} | {data['size']} | {fn} |"
+
+
 def render(index):
     stats = index["stats"]
     groups = defaultdict(list)
@@ -82,6 +90,15 @@ def render(index):
         "## Corrections to the pinned text",
         "",
         *(changes or ["No corrections."]),
+        "",
+        "## TypedArray constructors",
+        "",
+        "Each name links to its row. The [generated lookups](" + index["elements"]["generated"][0]["file"] + ")",
+        "use the Element Type and Element Size columns. Floating types have no integer conversion.",
+        "",
+        "| Constructor | Element type | Bytes | Conversion |",
+        "|---|---|---:|---|",
+        *element_rows(index),
         "",
         "## Finding a rule",
         "",

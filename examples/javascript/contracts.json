@@ -171,6 +171,8 @@
     "sec-string.prototype.valueof": 36393,
     "sec-thisstringvalue": 36400,
     "sec-array.prototype.at": 40020,
+    "sec-typedarrayelementsize": 42784,
+    "sec-typedarrayelementtype": 42797,
     "sec-map.prototype.clear": 43627,
     "sec-map.prototype.delete": 43648,
     "sec-map.prototype.foreach": 43676,
@@ -190,7 +192,14 @@
     "sec-set.prototype.has": 44244,
     "sec-get-set.prototype.size": 44378,
     "sec-canonicalizekeyedcollectionkey": 44841,
+    "sec-isunsignedelementtype": 45087,
+    "sec-isunclampedintegerelementtype": 45103,
+    "sec-isbigintelementtype": 45119,
+    "sec-isnotearconfiguration": 45135,
     "sec-reflect.isextensible": 51467
+  },
+  "tables": {
+    "table-the-typedarray-constructors": 41474
   },
   "interfaces": {
     "Number::toString": {

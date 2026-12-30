@@ -1,0 +1,79 @@
+// The constructor name is the only internal slot that these lookups
+// observe. There are no assumptions here about a backing store.
+import self::choice_rule;
+
+inductive TypedArrayName {
+    Int8Array,
+    Uint8Array,
+    Uint8ClampedArray,
+    Int16Array,
+    Uint16Array,
+    Int32Array,
+    Uint32Array,
+    BigInt64Array,
+    BigUint64Array,
+    Float16Array,
+    Float32Array,
+    Float64Array,
+}
+
+inductive ArrayElement {
+    EInt8,
+    EUint8,
+    EUint8Clamped,
+    EInt16,
+    EUint16,
+    EInt32,
+    EUint32,
+    EBigInt64,
+    EBigUint64,
+    EFloat16,
+    EFloat32,
+    EFloat64,
+}
+
+generate decidable_eq(ArrayElement);
+
+inductive ElementConversion {
+    UseInt8,
+    UseUint8,
+    UseUint8Clamp,
+    UseInt16,
+    UseUint16,
+    UseInt32,
+    UseUint32,
+    UseBigInt64,
+    UseBigUint64,
+}
+
+struct ElementRow {
+    element: ArrayElement,
+    size: ℕ,
+    conversion: Option<ElementConversion>,
+}
+
+inductive MemoryOrder {
+    SeqCst,
+    OrderUnordered,
+    OrderInit,
+}
+
+generate decidable_eq(MemoryOrder);
+
+namespace ArrayElement {
+    fn among(t: ArrayElement, choices: List<ArrayElement>) → Bool { choices.any(λ x => x == t) }
+
+    inductive AccessTest {
+        UnclampedTest,
+        BigIntTest,
+        OrderTest(value: MemoryOrder),
+    }
+
+    fn query(unclamped, big: Bool, order: MemoryOrder, a: AccessTest) → Bool {
+        match a {
+            UnclampedTest => unclamped,
+            BigIntTest => big,
+            OrderTest(o) => order == o,
+        }
+    }
+}
