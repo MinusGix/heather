@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import tomllib
 
-from read import Reader, Unsupported, parse, sha256
+from read import Reader, Unsupported, memory_candidate, sha256, translation_unit
 
 ROOT = Path(__file__).resolve().parents[2]
 BENCH = ROOT / "bench"
@@ -144,7 +144,7 @@ def imports():
         row = {}
         for target in ("linux", "windows"):
             try:
-                tree = parse(path, target)
+                tree, expanded = translation_unit(path, target)
             except Unsupported as e:
                 row[target] = {"frontend": str(e)[:512]}
                 continue
@@ -153,6 +153,11 @@ def imports():
                 row[target] = {"ok": True}
             except Unsupported as e:
                 row[target] = {"outside": str(e)}
+                try:
+                    text, detail = memory_candidate(tree, target, fn, expanded)
+                    row[target].update({"mode": detail["mode"], "module_sha256": sha256(text.encode())})
+                except Unsupported as other:
+                    row[target]["memory_obstacles"] = str(other)
         row["same_graph"] = len(variants) == 2 and variants["linux"] == variants["windows"]
         rows[name] = row
     return rows
@@ -164,11 +169,11 @@ def library_imports(directory):
     for name in ZLIB:
         path = directory / (name + ".c")
         try:
-            tree = parse(path, flags=["-DHAVE_UNISTD_H=1"])
+            tree, expanded = translation_unit(path, flags=["-DHAVE_UNISTD_H=1"])
         except Unsupported as e:
             rows[name] = {"frontend": str(e)[:512]}
             continue
-        rows[name] = {"functions": Reader(tree, "linux").inventory()}
+        rows[name] = {"functions": Reader(tree, "linux").inventory(expanded)}
     return rows
 
 
@@ -196,6 +201,8 @@ def main():
         data["reader"] = imports()
         print("Same imported graph on both targets:",
               *(name for name, v in data["reader"].items() if v["same_graph"]))
+        for target in ("linux", "windows"):
+            print(target, "memory candidates", *(name for name, v in data["reader"].items() if "mode" in v[target]))
         if options.zlib:
             rows = library_imports(options.zlib)
             data["zlib_reader"] = rows
@@ -203,6 +210,7 @@ def main():
             names = [f["function"] for f in functions if "outside" not in f]
             print("Linux zlib reader", len(names), "/", len(functions), "definitions in",
                   sum("functions" in row for row in rows.values()), "files", *names)
+            print("Linux zlib memory candidates", *(f["function"] for f in functions if "mode" in f))
     options.output.write_text(json.dumps(data, indent=2) + "\n")
 
 

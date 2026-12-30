@@ -14,41 +14,14 @@ import tempfile
 
 from read import (Reader, Unsupported, driver_module, module, parse, procedure_module, program_proofs, sha256,
                   source_match, source_proof, source_text, translation_unit)
+from k1 import CACHE, HEATHER, HERE, ROOT, check, heather, require
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
 BENCH = ROOT / "bench/programs"
-HEATHER = os.environ.get("HEATHER", "target/release/heather")
-CACHE = "target/k1-cache"
 NAMES = ("find_byte", "checksum", "sum", "dot", "lower_bound", "fnv1a", "count_bits")
 ALIASES = {"find_in_lanes": "find_byte", "checksum_by_hand": "checksum",
            "sum_in_lanes": "sum", "dot_in_lanes": "dot"}
 ZLIB_SOURCE = "41f1c7ad886012571cd481a2b1b6a83812e5125e90d995e298fde34d6c015614"
 GZLIB_SOURCE = "c899344d02b22fd0bcb78392cdd2d175a801b3ceb5d3fbfde5ec420591537269"
-
-
-def require(condition, message):
-    if not condition:
-        raise RuntimeError(message)
-
-
-def heather(*args, seconds=120, capture=False):
-    return subprocess.run(["scripts/capped", HEATHER, *args], check=True, text=True,
-                          env={**os.environ, "CPU_SECONDS": str(seconds)},
-                          stdout=subprocess.PIPE if capture else None).stdout
-
-
-def check(path, root=".", wire=None, seconds=120, arena_fuel=100_000_000):
-    extra = ["--wire-out", wire] if wire else []
-    data = json.loads(heather("check", "--root", root, "--cache", CACHE, "--json", *extra, path,
-                              capture=True, seconds=seconds))
-    require(data["axioms"] == 0, data)
-    print(path.name, data["checked_decls"], "declarations, zero axioms", flush=True)
-    if wire:
-        replay = json.loads(heather("replay", "--arena", "--fuel", str(arena_fuel), "--json", wire,
-                                    capture=True, seconds=seconds))
-        require(not (replay["axioms"] or replay["unfinished"] or replay["dependent"]), replay)
-        print("  arena replay", replay["entries"], "entries", flush=True)
 
 
 def source(name):
@@ -410,6 +383,23 @@ unsigned forward(const unsigned *p) {
             print("Cerberus", outcome, flush=True)
 
 
+def loaded(tmp, unit, name, mode, generated, expanded):
+    """Automatic mode selection must reproduce both the explicit import and its input."""
+    out = tmp / ("load_" + name)
+    cmd = [sys.executable, HERE / "read.py", unit, name, "--load", out]
+    subprocess.run(cmd, check=True)
+    metadata = (out / "receipt.json").read_bytes()
+    receipt = json.loads(metadata)
+    require(receipt["mode"] == mode and receipt["status"] == "import checked", receipt)
+    require(receipt["checked"]["arena"]["entries"] > 0, receipt)
+    require((out / "expanded.i").read_bytes() == expanded, "different preprocessed input")
+    require((out / "loaded.hthr").read_bytes() == generated, "different import")
+    require(sha256((out / "loaded.k1").read_bytes()) == receipt["wire_sha256"], receipt)
+    again = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    require(again.returncode != 0 and "new output directory" in again.stderr, again)
+    require(metadata == (out / "receipt.json").read_bytes(), "overwrote a previous import")
+
+
 def independent(tmp):
     """The CLI must check the exact definition even if the rest of the input is unchanged."""
     saved, report = tmp / "search.i", tmp / "search.json"
@@ -420,8 +410,7 @@ def independent(tmp):
     data = saved.read_bytes()[slice(*receipt["definition"])]
     require(sha256(data) == receipt["definition_sha256"] and sha256(generated) == receipt["graph_sha256"], receipt)
     path = tmp / "exact.hthr"
-    path.write_bytes(generated)
-    check(path)
+    loaded(tmp, source("find_byte"), "find_byte", "function", generated, saved.read_bytes())
     # The AST chooses an operator, one of two same-width bindings and a
     # conversion before multiplication. Keep the graphs, but change the text.
     changes = {
@@ -440,6 +429,11 @@ def independent(tmp):
     # The function's text itself does not reveal this incompatible environment.
     other = tmp / "other.c"
     other.write_text("typedef unsigned int size_t;\nsize_t identity(size_t n) { return n; }\n")
+    dest = tmp / "bad_typedef"
+    run = subprocess.run([sys.executable, HERE / "read.py", other, "identity", "--load", dest],
+                         text=True, capture_output=True)
+    require(run.returncode != 0 and "Parsed::identity" in run.stderr, run.stderr)
+    require(json.loads((dest / "receipt.json").read_text())["status"] == "unchecked", run.stderr)
     tree, expanded = translation_unit(other)
     detail = {}
     graphs.append(Reader(tree, "linux").function("identity", detail))
@@ -468,8 +462,7 @@ def memory_controls(tmp):
         for key in ["definition"] + (["with_prototypes"] if mode == "--driver" else []):
             require(sha256(data[slice(*receipt[key])]) == receipt[key + "_sha256"], receipt)
         path = tmp / (name + ".hthr")
-        path.write_bytes(generated)
-        check(path)
+        loaded(tmp, unit, name, mode[2:], generated, data)
         for old, new in changes:
             require(generated.count(old) == 1, (old, unit))
             path.write_bytes(generated.replace(old, new))
@@ -733,10 +726,10 @@ def replace_search(tmp, copies):
     check(path, wire=tmp / "replaced.k1", seconds=1800, arena_fuel=3_000_000_000)
 
 
-def run_windows(exe, data=None, expected=None):
+def run_windows(exe, data=None, expected=None, *, args=(), cwd=None):
     # Use a configured Wine installation on this Linux host. The executable
     # is a normal PE file, linked with MinGW's startup code and CRT.
-    run = subprocess.run([os.environ.get("WINE", "wine"), exe], input=data, text=True,
+    run = subprocess.run([os.environ.get("WINE", "wine"), exe, *args], cwd=cwd, input=data, text=True,
                          stdout=subprocess.PIPE, check=True, timeout=120)
     if expected is None:
         expected = "33669 calls passed" if data is None else f"{len(data.splitlines())} pairs passed"
@@ -886,6 +879,10 @@ def main():
         store = tmp / "store.hthr"
         store.write_text("import examples::c::store::controls;\nimport examples::c::store::replace;\n")
         check(store, wire=tmp / "store.k1", seconds=600)
+        record = tmp / "records.hthr"
+        record.write_text("import examples::c::record::controls;\nimport examples::c::record::source;\n"
+                          "import examples::c::store::word;\n")
+        check(record, wire=tmp / "records.k1", seconds=600)
         verified = objects(tmp, opt.drivers) if opt.objects else {}
         copies = copy_objects(tmp, opt.drivers) if opt.objects else {}
         libraries = hosted_objects(tmp) if opt.objects else {}

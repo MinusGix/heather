@@ -237,10 +237,11 @@ class Reader:
             w, i, j = self.subscript(node)
             return Word(w, Call("Expr::load", (w, j.width, slot(i), j.term)))
         if kind == "CallExpr":
+            if not node.get("inner") or node["inner"][0].get("castKind") != "BuiltinFnToFnPtr":
+                refuse(node, "a call in an expression needs a model for the callee and its effects")
             fn, arg = children(node, 2)
-            if (fn.get("castKind") != "BuiltinFnToFnPtr" or ty != "int"
-                    or spelling(arg["type"]) != "unsigned long long"):
-                refuse(node, "unsupported call in expression")
+            if ty != "int" or spelling(arg["type"]) != "unsigned long long":
+                refuse(node, "unsupported builtin signature")
             ref, = children(fn, 1)
             if ref["kind"] != "DeclRefExpr" or ref["referencedDecl"]["id"] not in self.popcount:
                 refuse(node, "expected the compiler's __builtin_popcountll")
@@ -512,8 +513,8 @@ class Reader:
             receipt["dependencies"] = details
         return functions
 
-    def inventory(self):
-        """Report each top-level definition in the main file. Include dependencies in the check."""
+    def inventory(self, expanded=None):
+        """List scalar graphs and, when bytes are available, memory candidates."""
         rows = []
         for d in self.decls:
             if (d["kind"] != "FunctionDecl" or "includedFrom" in d.get("loc", {})
@@ -527,6 +528,13 @@ class Reader:
                 row["graph_sha256"] = sha256(module(bodies.values()).encode())
             except Unsupported as e:
                 row["outside"] = str(e)
+                if expanded is not None:
+                    try:
+                        text, detail = memory_candidate(self.tree, self.target, name, expanded)
+                        row["mode"] = detail["mode"]
+                        row["module_sha256"] = sha256(text.encode())
+                    except Unsupported as refused:
+                        row["memory_obstacles"] = str(refused)
             rows.append(row)
         return rows
 
@@ -733,6 +741,20 @@ def driver_module(reader, name, expanded, receipt):
     return memory_module(reader, name, data, receipt, term, "driver")
 
 
+def memory_candidate(tree, target, name, expanded, mode=None):
+    """Try independent readers. Never combine partial translations from failed attempts."""
+    refusals = []
+    for kind, generate in (("procedure", procedure_module), ("driver", driver_module)):
+        if mode and mode != kind:
+            continue
+        detail = {"mode": kind}
+        try:
+            return generate(Reader(tree, target), name, expanded, detail), detail
+        except Unsupported as e:
+            refusals.append(f"{kind}: {e}")
+    raise Unsupported("\n".join(refusals))
+
+
 def module(functions, proofs=(), imported=None):
     uses = "import examples::c::source::read;" if proofs else "import examples::c::statements;"
     if imported:
@@ -741,11 +763,55 @@ def module(functions, proofs=(), imported=None):
             + uses + "\n\nnamespace C {\n" + "\n\n".join([*functions, *proofs]) + "\n}\n")
 
 
+def load(tree, target, name, expanded, mode):
+    """Require a checked reading of the selected bytes in every mode."""
+    if mode in ("procedure", "driver"):
+        return memory_candidate(tree, target, name, expanded, mode)
+    reader = Reader(tree, target)
+    detail = {"mode": "function"}
+    try:
+        bodies = reader.program(name, detail)
+        return module(bodies.values(), program_proofs(bodies, detail, expanded, reader.widths)), detail
+    except Unsupported as refused:
+        if mode == "function":
+            raise
+        try:
+            return memory_candidate(tree, target, name, expanded)
+        except Unsupported as other:
+            raise Unsupported(f"function: {refused}\n{other}") from None
+
+
+def save_checked(directory, graph, expanded, receipt):
+    """No success marker survives an incomplete check or replay."""
+    from k1 import check
+
+    directory.mkdir(parents=True)
+    path = directory / "loaded.hthr"
+    wire = directory / "loaded.k1"
+    metadata = directory / "receipt.json"
+    path.write_text(graph)
+    (directory / "expanded.i").write_bytes(expanded)
+    receipt.update({"graph_sha256": sha256(path.read_bytes()), "status": "unchecked"})
+    metadata.write_text(json.dumps(receipt, indent=2) + "\n")
+    try:
+        checked = check(path, wire=wire, seconds=600)
+    except subprocess.CalledProcessError as e:
+        if e.stdout:
+            print(e.stdout, file=sys.stderr)
+        raise Unsupported(f"Heather refused the import or replay. Inspect {directory}.") from None
+    receipt.update({"status": "import checked", "checked": checked, "wire_sha256": sha256(wire.read_bytes())})
+    metadata.write_text(json.dumps(receipt, indent=2) + "\n")
+    print(f"Checked {receipt['mode']} {receipt['function']} against the expanded C. See {path}.")
+    print("This checks the import. Behavior still needs a proof.")
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("source", type=Path)
     cli.add_argument("function", nargs="?")
     cli.add_argument("--list", action="store_true", help="show candidates and the first obstacle for each refusal")
+    cli.add_argument("--load", type=Path, metavar="DIR",
+                     help="check one import and arena replay, save the inputs and evidence in a new directory")
     cli.add_argument("--target", choices=TARGETS, help="default: linux")
     cli.add_argument("--std", choices=DIALECTS, help="default: c17")
     cli.add_argument("--database", type=Path, help="select flags from compile_commands.json")
@@ -767,6 +833,14 @@ def main():
         cli.error("select one function or use --list")
     if (args.source_proof or args.procedure or args.driver) and args.list:
         cli.error("--source-proof, --procedure and --driver require a function")
+    if args.load and (args.list or args.receipt or args.save_input):
+        cli.error("--load takes a function and already saves its receipt and expanded input")
+    if args.load:
+        from k1 import ROOT
+        if Path.cwd() != ROOT:
+            cli.error("run --load from the Heather repository root")
+        if args.load.exists():
+            cli.error("--load needs a new output directory")
     flags = ["-I" + x for x in args.includes] + ["-D" + x for x in args.defines]
     if args.sysroot:
         flags.append("--sysroot=" + str(args.sysroot))
@@ -783,18 +857,27 @@ def main():
             target, std = profile(invoke(build.probe, b"", build.directory))
         elif args.entry is not None:
             raise Unsupported("--entry requires --database")
-        receipt = {} if args.receipt or args.source_proof or args.procedure or args.driver else None
+        receipt = {} if args.receipt or args.source_proof or args.procedure or args.driver or args.load else None
         tree, expanded = translation_unit(args.source, target, std, flags, receipt, args.save_input, build)
+        if args.load:
+            mode = ("procedure" if args.procedure else "driver" if args.driver else
+                    "function" if args.source_proof else None)
+            graph, detail = load(tree, target, args.function, expanded, mode)
+            save_checked(args.load, graph, expanded, {**receipt, **detail})
+            return
         reader = Reader(tree, target)
         if args.list:
-            rows = reader.inventory()
+            rows = reader.inventory(expanded)
             if receipt is not None:
                 receipt["functions"] = rows
             for row in rows:
                 uses = ", ".join(row.get("dependencies", []))
                 status = row.get("outside", f"candidate (uses {uses})" if uses else "candidate")
+                if "mode" in row:
+                    status = f"candidate (--{row['mode']})"
                 print(f'{row["definition"][0]:8}  {row["function"]:<24} {status}')
-            print(sum("outside" not in row for row in rows), "candidates among", len(rows), "definitions")
+            count = sum("outside" not in row or "mode" in row for row in rows)
+            print(count, "candidates among", len(rows), "definitions")
         else:
             if args.driver:
                 graph = driver_module(reader, args.function, expanded, receipt)
