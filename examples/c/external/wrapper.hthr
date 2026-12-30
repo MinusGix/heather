@@ -1,0 +1,6 @@
+// The LP64 entry point. Keep the call to compressBound_z external so
+// that either its C object or its Heather object can implement it.
+import examples::c::size::{ compressBound_z };
+import std::word;
+
+fn checked_bound(n: u64) → u64 { compressBound_z(n) }

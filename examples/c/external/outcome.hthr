@@ -1,0 +1,47 @@
+// A single public result for either provider. Use the same observation
+// as when replacing just the leaf under the original C wrapper.
+export import self::implementation;
+export import self::wrapper;
+export import examples::c::direct::redirect;
+export import examples::c::source::relink;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::External {
+    fn Export(own: Rights, home, pc: Linear, id: ℕ) → Sort(1) {
+        (n: u64) → Elf::SomeStack(λ below =>
+            Native::Handles(own, Direct::layout, below, home, pc, scalar(id),
+                (n, ()), Inl((checked_bound(n), ()))))
+    }
+
+    // For each argument, the compiler supplies a sufficient stack
+    // depth. There is no claim that this is the least depth.
+    struct Replaced(own: Rights, home, pc: Linear, id: ℕ, v: View) {
+        below: ℕ,
+        callee: ZObject::Interface::size.Agrees(Expanded::compressBound_z, v.gpr.rdi, Bound::outcome(v.gpr.rdi)),
+        call: (f: Native::Frame(own)) →
+            Direct::Ready(own, f, id, below, home, pc, Direct::words, (v.gpr.rdi, ()), v)
+                → Eventually(own, Direct::Observed(v, Native::frame_range(f)), v),
+    }
+
+    theorem same_client(
+        own: Rights, home, pc: Linear, id: ℕ,
+        public: Export(own, home, pc, id),
+        v: View,
+    ): Replaced(own, home, pc, id, v) {
+        let n := v.gpr.rdi;
+        have source := ZObject::Interface::size.source(Expanded::compressBound_z, n, Parsed::compressBound_z);
+        let theorem_ := public(n);
+        Replaced::mk(theorem_.words, source, λ f ready => {
+            have done := Direct::one_result(own, f, id, theorem_.words, home, pc, Direct::words,
+                (n, ()), checked_bound(n), v, theorem_.enough, ready);
+            Eventually::weaken(done, λ w h => {
+                have both := Source::wide(n);
+                have answer := h.answer.trans(Bound::ahead(n));
+                Direct::Observed::mk(Direct::Post::mk(h.returned, answer, h.memory),
+                    j(answer.symm, λ y _ => Source::Wrapper(64, Bound::bound_z, n, y), both.left),
+                    j(answer.symm, λ y _ => Source::Wrapper(64, Bound::replacement, n, y), both.right))
+            })
+        })
+    }
+}

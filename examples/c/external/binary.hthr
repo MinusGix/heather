@@ -1,0 +1,74 @@
+// One machine contract for the three actual implementations.
+export import self::call;
+export import examples::c::zobject::interface;
+import x86::Thread::Calls;
+import x86::Thread::Image;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::data::list::list;
+
+namespace C::External::Bytes {
+    inductive Origin {
+        gcc(order: ZObject::Base),
+        clang,
+        heather,
+    }
+
+    namespace Origin(cc: Origin) {
+        fn code → Code {
+            match cc {
+                gcc(order) => ZObject::gcc(order),
+                clang => ZObject::clang,
+                heather => built,
+            }
+        }
+
+        theorem correct: Code::RightWith(ZObject::features, cc.code()) {
+            match cc {
+                gcc(order) => ZObject::gcc_right(order),
+                clang => ZObject::clang_right,
+                heather => decodes,
+            }
+        }
+
+        theorem program(
+            own: Rights,
+            sound: Rights::Sound(own), cpu: ZObject::Supports(own),
+            pc: Linear,
+            held: own.Holds(pc, cc.code().bytes()),
+        ): Program(own, pc, cc.code()) {
+            have right := CPU::also_right(ZObject::features, own, cpu, cc.code(), cc.correct);
+            have loaded: own.Holds(pc, cc.code().bytes() ++ []) := { rw(append_nil); held };
+            Program::mk(sound, right, Code::placed_in(own, pc, cc.code(), [], loaded))
+        }
+
+        theorem low({ own: Rights }, { base: Linear }, p: Program(own, base, cc.code())): base.to_nat() < 2 ^ 47 {
+            Program::begins(p, match cc {
+                gcc(order) => match order {
+                    argument => (),
+                    shifted => (),
+                },
+                clang => (),
+                heather => (),
+            })
+        }
+
+        theorem run(
+            { own: Rights }, { base: Linear },
+            p: Program(own, base, cc.code()),
+            v: View,
+            g: Called(own, v),
+            start: v.rip = base,
+        ): Eventually(own, Result(v), v) {
+            match cc generalizing (p) {
+                gcc(order) => Eventually::weaken(ZObject::by_gcc(order, p, v, g, start), λ w h =>
+                    Result::mk(h.back, h.result, h.memory)),
+                clang => Eventually::weaken(ZObject::by_clang(p, v, g, start), λ w h =>
+                    Result::mk(h.back, h.result, h.memory)),
+                heather => run_built(p, v, g, start),
+            }
+        }
+    }
+}

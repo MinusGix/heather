@@ -1,0 +1,82 @@
+// Check the linked Heather leaf by decoding its bytes too. This path
+// needs neither a depth estimate nor a premise about a whole object link.
+export import examples::c::zobject::run;
+export import examples::c::replacement;
+import examples::c::size::{ compressBound_z };
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Encoded;
+import x86::Thread::Compare;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::data::bitvec::ring;
+
+namespace C::External::Bytes {
+    // All three versions keep memory intact. The Heather one uses
+    // RSI as a scratch register, so require only the ABI-saved GPRs.
+    struct Result(v, w: View) {
+        back: HasReturned(v, w),
+        answer: w.gpr.rax = Bound::outcome(v.gpr.rdi),
+        memory: w.mem = v.mem,
+    }
+
+    fn built → Code {
+        let load := Move::lea(Size16Up::b64, Gpr::rdx, Asm::after(Gpr::rcx, 13));
+        let choose :=
+            Move::cmovcc(Cond::below, Size16Up::b64, Ndd::inPlace(Gpr::rcx), RegMem::reg(Reg::low(Size::b64, Gpr::rsi)));
+        let limit := 18446744073709551615;
+        [
+            asm([0x48, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff], Asm::movImm(Size::b64, Gpr::rax, limit)),
+            asm([0x48, 0x29, 0xf8], Asm::alu(AluOp::sub, Size::b64, Gpr::rax, Gpr::rdi)),
+            asm([0x48, 0x89, 0xf9], Asm::mov(Size::b64, Gpr::rcx, Gpr::rdi)),
+            asm([0x48, 0xc1, 0xe9, 12], ZObject::shr(Gpr::rcx, 12)),
+            asm([0x48, 0x89, 0xfa], Asm::mov(Size::b64, Gpr::rdx, Gpr::rdi)),
+            asm([0x48, 0xc1, 0xea, 14], ZObject::shr(Gpr::rdx, 14)),
+            asm([0x48, 0x01, 0xd1], ZObject::add(Gpr::rcx, Gpr::rdx)),
+            asm([0x48, 0x89, 0xfa], Asm::mov(Size::b64, Gpr::rdx, Gpr::rdi)),
+            asm([0x48, 0xc1, 0xea, 25], ZObject::shr(Gpr::rdx, 25)),
+            asm([0x48, 0x01, 0xd1], ZObject::add(Gpr::rcx, Gpr::rdx)),
+            asm([0x48, 0x8d, 0x51, 13], Instr::move(load)),
+            asm([0x48, 0x01, 0xf9], ZObject::add(Gpr::rcx, Gpr::rdi)),
+            asm([0x48, 0x83, 0xc1, 13], Asm::aluImm(AluOp::add, Size::b64, Gpr::rcx, 13)),
+            asm([0x48, 0xc7, 0xc6, 0xff, 0xff, 0xff, 0xff], Asm::movImm(Size::b64, Gpr::rsi, limit)),
+            asm([0x48, 0x39, 0xd0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rdx)),
+            asm([0x48, 0x0f, 0x42, 0xce], Instr::move(choose)),
+            asm([0x48, 0x89, 0xc8], Asm::mov(Size::b64, Gpr::rax, Gpr::rcx)),
+            asm([0xc3], Asm::ret),
+        ]
+    }
+
+    theorem decodes: Code::RightWith(ZObject::features, built) {
+        Code::encoded(ZObject::features, built, Refl())
+    }
+
+    fn choose(n, d: u64) → u64 {
+        let limit: u64 := 18446744073709551615;
+        if Compare::borrow(limit - n, d + 13) { limit } else { d + n + 13 }
+    }
+
+    theorem calculated(n: u64): choose(n, (n >> 12) + (n >> 14) + (n >> 25)) = Bound::outcome(n) {
+        let d := (n >> 12) + (n >> 14) + (n >> 25);
+        have eq: d + n + 13 = n + (d + 13) := by ring;
+        have correct: choose(n, d) = compressBound_z(n) := { rw(choose, Compare::below64, eq); Refl() };
+        correct.trans(Bound::ahead(n))
+    }
+
+    theorem run_built(
+        { own: Rights }, { base: Linear },
+        p: Program(own, base, built),
+        v: View,
+        g: Called(own, v),
+        start: v.rip = base,
+    ): Eventually(own, Result(v), v) {
+        Program::run(own := own, base := base, lines := built, p, [], Result(v),
+            0, v, start.trans(Linear::plus_zero(base).symm), λ us =>
+            (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands,
+                Result::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), calculated(v.gpr.rdi), Refl()))))
+    }
+}

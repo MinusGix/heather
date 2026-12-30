@@ -1,0 +1,93 @@
+// What a disassembler or a link map can propose. The decoder,
+// displacement equations and ELF symbol matches are checked here.
+export import self::binary;
+import x86::Thread::Calls;
+import x86::Thread::Encoded;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+import std::data::bitvec::ring;
+
+namespace C::External::Bytes {
+    struct Edge {
+        start: ℕ,
+        dest: ℕ,
+        d: ℕ,
+        text: List<u8>,
+    }
+
+    fn Edge::lands(e: Edge) → Sort {
+        bv(e.start, 64) + bv(5, 64) + bv(e.d, 64) = bv(e.dest, 64)
+    }
+
+    theorem shifted(
+        e: Edge,
+        lands: e.lands(),
+        bias: Linear, v: View,
+        entry: v.rip = bias + bv(e.start, 64),
+    ): target(v, e.d) = bias + bv(e.dest, 64) {
+        have to: bv(e.start, 64) + bv(5, 64) + bv(e.d, 64) = bv(e.dest, 64) := lands;
+        rw(target, resume, entry, BitVec::add_assoc(bias), BitVec::add_assoc(bias), to);
+        Refl()
+    }
+
+    struct Pair {
+        call: Edge,
+        leaf: List<u8>,
+    }
+
+    struct Evidence(cc: Origin, file: List<u8>, l: Pair) {
+        symbol: ZObject::Contains(Object::Target::sysv, file, b"compressBound_z", l.leaf),
+        same: l.leaf = cc.code().bytes(),
+        linked: l.call.text = wrapper(l.call.d).bytes(),
+        decodes: Code::RightWith([], wrapper(l.call.d)),
+        lands: l.call.lands(),
+    }
+
+    struct Loaded(l: Pair, own: Rights, bias: Linear, v: View) {
+        entry: v.rip = bias + bv(l.call.start, 64),
+        caller: own.Holds(v.rip, l.call.text),
+        leaf: own.Holds(bias + bv(l.call.dest, 64), l.leaf),
+    }
+
+    struct SourceResult(n, y: u64) {
+        callee: ZObject::Interface::size.Agrees(Expanded::compressBound_z, n, y),
+        old: Source::Wrapper(64, Bound::bound_z, n, y),
+        new: Source::Wrapper(64, Bound::replacement, n, y),
+    }
+
+    theorem agrees(n, y: u64, eq: y = Bound::outcome(n)): SourceResult(n, y) {
+        rw(eq);
+        have both := Source::wide(n);
+        SourceResult::mk(ZObject::Interface::size.source(Expanded::compressBound_z, n, Parsed::compressBound_z),
+            both.left, both.right)
+    }
+
+    struct CheckedReturn(v, w: View) {
+        machine: Finished(v, w),
+        source: SourceResult(v.gpr.rdi, w.gpr.rax),
+    }
+
+    theorem verified(
+        { cc: Origin }, { file: List<u8> }, { l: Pair },
+        proof: Evidence(cc, file, l),
+        own: Rights,
+        sound: Rights::Sound(own), cpu: ZObject::Supports(own),
+        bias: Linear, v: View,
+        loaded: Loaded(l, own, bias, v),
+        call: Called(own, v),
+        room: own.Writes(slot(v)),
+    ): Eventually(own, CheckedReturn(v), v) {
+        have dest := shifted(l.call, proof.lands, bias, v, loaded.entry);
+        have caller := CPU::basic(own, sound, v.rip, wrapper(l.call.d), proof.decodes, {
+            rw(-proof.linked);
+            loaded.caller
+        });
+        have callee := cc.program(own, sound, cpu, target(v, l.call.d), { rw(dest, -proof.same); loaded.leaf });
+        have done := run(v, l.call.d, caller, call, room, cc.low(callee),
+            λ sub => cc.run(callee, enter(v, l.call.d), sub, Refl()));
+        Eventually::weaken(done, λ w h => CheckedReturn::mk(h, agrees(v.gpr.rdi, w.gpr.rax, h.answer)))
+    }
+}
