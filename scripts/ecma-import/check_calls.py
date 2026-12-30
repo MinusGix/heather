@@ -8,10 +8,11 @@ from dataclasses import dataclass, field
 import re
 
 import size_steps as size
+import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls
 from contracts import TYPES
-from source import (ARRAY_AT, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
+from source import (ARRAY_AT, PREDICATE_HEADERS, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
                     INTERNAL_RECEIVERS, numbered)
 
 # Proxy and callable are overlapping classes. Keep their intersection
@@ -169,7 +170,7 @@ def infer(expr, variables, catalog):
 def initial(rule, catalog):
     if rule.production:
         return {}
-    if rule.clause in (COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS) or rule.name in (
+    if rule.clause in (COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS) or rule.name in (
             "Array.prototype.at", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
@@ -454,6 +455,12 @@ class Flow:
                     after |= members("Object")
                 self.facts[other] = describe(members(ty) & after), why | reason | {linked, path}
 
+        if truth and (m := re.fullmatch(rf"({VAR}) is an integral Number", condition)):
+            narrow(m[1], "Number", True)
+            self.facts[condition] = "Number", frozenset((path,))
+        if m := predicate_model.BOUND.fullmatch(condition):
+            if f"{m[1]} is an integral Number" not in self.facts:
+                raise ValueError("expected an integral Number before testing its magnitude")
         if m := size.RANGE.fullmatch(condition):
             if self.declared.get(m[1]) != "IntegerOrInfinity":
                 raise ValueError("expected an integer or infinity")

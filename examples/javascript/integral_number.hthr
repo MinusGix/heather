@@ -1,0 +1,55 @@
+// ECMA-262 #integral-number. A finite Number has an integer
+// mathematical value exactly when truncation preserves its value.
+import self::truncation;
+
+namespace JSNumber {
+    fn in_range(n: ℤ, bits: ℕ) → Bool { Nat::le_bool(n.nat_abs(), 2 ^ bits - 1) }
+
+    theorem in_range_iff(n: ℤ, bits: ℕ): in_range(n, bits) ↔ n.nat_abs() < 2 ^ bits {
+        have pos := pow_two_pos(bits);
+        ⟨
+            λ h => {
+                have le: n.nat_abs() <= 2 ^ bits - 1 := le_of_leb(h);
+                by omega
+            },
+            λ h => leb_true(n := n.nat_abs(), m := 2 ^ bits - 1, by omega),
+        ⟩
+    }
+
+    fn integral(f: Finite(binary64)) → Option<ℤ> {
+        let q := fval(binary64, f);
+        let z := JSIndex::truncate(q);
+        if Rat::same_bool(q, Rat::of_int(z)) { Some(z) } else { None }
+    }
+
+    theorem integral_iff(f: Finite(binary64), n: ℤ): integral(f) = Some(n) ↔ fval(binary64, f) ≈ Rat::of_int(n) {
+        rw(integral);
+        let q := fval(binary64, f);
+        if eq: Rat::same_bool(q, Rat::of_int(JSIndex::truncate(q))) {
+            have real := Rat::same_of_bool(q, Rat::of_int(JSIndex::truncate(q)), eq);
+            ⟨
+                λ some => {
+                    have same: JSIndex::truncate(q) = n := by ground(some);
+                    rw(-same);
+                    real
+                },
+                λ h => cong_fn(Some, JSIndex::exact(q, n, h)),
+            ⟩
+        } else {
+            ⟨λ some => by ground(some), λ h => {
+                have exact := JSIndex::exact(q, n, h);
+                rw(exact) in eq;
+                have yes: Rat::same_bool(q, Rat::of_int(n)) :=
+                    Reflects::eq_true(_, Int::eq_bool_reflects(q.cross(Rat::of_int(n)), Rat::of_int(n).cross(q)), h);
+                by ground(eq, yes)
+            }⟩
+        }
+    }
+}
+
+fn Value::integral_number(value: Value) → Option<ℤ> {
+    match value {
+        Number(FFin(f)) => JSNumber::integral(f),
+        _ => None,
+    }
+}

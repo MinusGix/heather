@@ -1,0 +1,100 @@
+// Observable behavior of the four non-coercing Number constructor methods.
+import self::number_predicates;
+
+namespace Value {
+    theorem integral_number_iff(v: Value, n: ℤ):
+        v.integral_number() = Some(n) ↔ ∃ f: Finite(binary64), v = Number(FFin(f)) ∧ fval(binary64, f) ≈ Rat::of_int(n)
+    {
+        ⟨
+            λ h => match v {
+                Number(FFin(f)) => ⟨f, Refl(), JSNumber::integral_iff(f, n).mp(h)⟩,
+                _ => by ground(h, integral_number),
+            },
+            λ h => {
+                have ⟨f, same, exact⟩ := h;
+                rw(same);
+                JSNumber::integral_iff(f, n).mpr(exact)
+            },
+        ⟩
+    }
+
+    theorem integer_iff(v: Value): v.is_integer() ↔ ∃ n: ℤ, v.integral_number() = Some(n) {
+        rw(is_integer);
+        match v.integral_number() {
+            Some(i) => ⟨λ _ => ⟨i, Refl()⟩, λ _ => Refl()⟩,
+            None => ⟨λ h => by ground(h), λ h => { have ⟨z, no⟩ := h; by ground(no) }⟩,
+        }
+    }
+
+    priv fn checked(x: Option<ℤ>, bits: ℕ) → Bool {
+        match x {
+            Some(n) => JSNumber::in_range(n, bits),
+            None => false,
+        }
+    }
+
+    priv theorem checked_iff(x: Option<ℤ>, bits: ℕ): checked(x, bits) ↔ ∃ n: ℤ, x = Some(n) ∧ n.nat_abs() < 2 ^ bits {
+        match x {
+            None => ⟨λ h => by ground(h), λ h => { have ⟨z, no, _⟩ := h; by ground(no) }⟩,
+            Some(i) => ⟨λ h => ⟨i, Refl(), JSNumber::in_range_iff(i, bits).mp(h)⟩, λ h => {
+                have ⟨z, eq, small⟩ := h;
+                have same: i = z := by ground(eq);
+                rw(-same) in small;
+                JSNumber::in_range_iff(i, bits).mpr(small)
+            }⟩,
+        }
+    }
+
+    theorem safe_iff(v: Value): v.is_safe_integer() ↔ ∃ n: ℤ, v.integral_number() = Some(n) ∧ n.nat_abs() < 2 ^ 53 {
+        checked_iff(v.integral_number(), 53)
+    }
+
+    theorem finite_iff(v: Value): v.is_finite() ↔ ∃ f: Finite(binary64), v = Number(FFin(f)) {
+        ⟨
+            λ h => match v {
+                Number(FFin(f)) => ⟨f, Refl()⟩,
+                _ => by ground(h, is_finite),
+            },
+            λ h => {
+                have ⟨f, eq⟩ := h;
+                rw(eq);
+                Refl()
+            },
+        ⟩
+    }
+
+    theorem nan_iff(v: Value): v.is_nan() ↔ v = Number(JSNumber::nan) {
+        ⟨
+            λ h => match v {
+                Number(NaN(has)) => by rw(ftruth_unique(true, has, ())),
+                _ => by ground(h, is_nan),
+            },
+            λ eq => { rw(eq); Refl() },
+        ⟩
+    }
+
+    theorem safe_integer(v: Value, h: v.is_safe_integer()): v.is_integer() {
+        have ⟨n, eq, _⟩ := safe_iff(v).mp(h);
+        integer_iff(v).mpr(⟨n, eq⟩)
+    }
+
+    theorem integer_finite(v: Value, h: v.is_integer()): v.is_finite() {
+        have ⟨n, eq⟩ := integer_iff(v).mp(h);
+        have ⟨f, same, _⟩ := integral_number_iff(v, n).mp(eq);
+        finite_iff(v).mpr(⟨f, same⟩)
+    }
+
+    theorem safe_at(
+        f: Finite(binary64), n: ℤ,
+        exact: fval(binary64, f) ≈ Rat::of_int(n),
+    ): Number(FFin(f)).is_safe_integer() ↔ n.nat_abs() < 2 ^ 53 {
+        have input: Number(FFin(f)).integral_number() = Some(n) := JSNumber::integral_iff(f, n).mpr(exact);
+        rw(is_safe_integer, input);
+        JSNumber::in_range_iff(n, 53)
+    }
+
+    theorem signed_zeros(sign: Bool): Number(JSNumber::zero(sign)).is_safe_integer() {
+        have exact: fval(binary64, Finite::zero(binary64, sign)) ≈ Rat::of_int(0) := fzero_dyadic(binary64, sign);
+        safe_at(Finite::zero(binary64, sign), 0, exact).mpr(pow_two_pos(53))
+    }
+}

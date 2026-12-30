@@ -13,6 +13,8 @@ import collection_probes
 import unicode_model
 import unicode_tree
 import index_format
+import predicate_model
+import predicate_tree
 import visit_model
 import unicode_probes
 import access_probes
@@ -68,7 +70,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
+from source import PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
 from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
@@ -216,11 +218,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 144)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 148)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -271,8 +273,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (156, 999))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (144, 943, 38))
+        self.assertEqual((full["blocks"], full["steps"]), (160, 1010))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (148, 954, 38))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -909,7 +911,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 144, "steps": 943, "tests": 323, "assertions": 38, "calls": 408,
+            "rules": 148, "steps": 954, "tests": 330, "assertions": 38, "calls": 408,
             "propagate": 254, "normal": 13, "refinements": 106, "from_assertions": 7, "suppressed": 3,
         })
         lines = SNAPSHOT.splitlines()
@@ -2028,6 +2030,45 @@ class Dependencies(unittest.TestCase):
             signature(head)
 
 
+class NumberPredicateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.rules = {rule.name: rule for rule in read_algorithms(SNAPSHOT) if rule.clause in PREDICATE_HEADERS}
+
+    def test_predicate_alpha_and_integer_scope(self):
+        self.assertEqual(set(self.rules), set(predicate_model.NAMES))
+        verify({PREDICATES: generate(read_algorithms(SNAPSHOT))[PREDICATES]})
+        changed = SNAPSHOT.replace("_number_", "_candidate_")
+        for rule in read_algorithms(changed, headers=PREDICATE_HEADERS, productions={}):
+            self.assertEqual(emit(rule), emit(self.rules[rule.name]))
+        with self.assertRaisesRegex(ValueError, "definition of an integral Number"):
+            read_algorithms(SNAPSHOT.replace("a finite Number value whose", "a Number value whose"))
+
+    def test_no_conversion_outside_integral_branch(self):
+        rule = self.rules["Number.isSafeInteger"]
+        guard, limit, other = rule.steps
+        for steps in ((guard.replace("an integral Number", "a Number"), limit, other),
+                      (guard, limit.replace("_number_", "_other_"), other),
+                      (limit.strip(), other), (guard, limit), (guard, limit, other, other)):
+            with self.subTest(steps=steps), self.assertRaises(ValueError):
+                emit(replace(rule, steps=steps))
+
+    def test_read_returns_and_bound_instead_of_inserting_defaults(self):
+        rule = self.rules["Number.isSafeInteger"]
+        guard, limit, other = rule.steps
+        changed = replace(rule, steps=(guard, limit.replace(">53<", ">52<"), other))
+        self.assertIn("JSNumber::in_range(z, 52)", emit(changed)[0])
+        changed = replace(rule, steps=(guard, limit.replace("*true*", "*false*"), other))
+        self.assertIn("else { false }", emit(changed)[0])
+        self.assertIn("false", emit(self.rules["Number.isNaN"])[0])
+
+    def test_untyped_json_is_not_a_boolean_answer(self):
+        with self.assertRaisesRegex(ValueError, "expected Boolean result"):
+            predicate_tree.evaluate([{"ReturnStep": {"expr": {"NumberLiteral": {"double": 1}}}}], "number", "integer")
+        with self.assertRaisesRegex(ValueError, "magnitude of a non-integer"):
+            predicate_tree.condition({"BinaryCondition": {}}, "number", "fraction")
+
+
 class IndexFormatTests(unittest.TestCase):
     def setUp(self):
         self.raw = index_format.pinned()
@@ -2887,6 +2928,9 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_typed_number_predicate_error(self):
+        self.reject_mutation(PREDICATES, "in_range(z, 53)", "in_range(z, 52)", "predicate_laws.hthr")
 
     def test_typed_decimal_mutations_break_rendering(self):
         for old, wrong in (("OfNat(21)", "OfNat(15)"), ("0x0030", "0x0031"), ('ascii("0")', 'ascii("1")')):

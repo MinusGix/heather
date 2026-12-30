@@ -1,0 +1,126 @@
+// In the interval [2^53, 2^54), binary64 represents every second
+// integer. At every second such value the retained significand is odd.
+import self::odd_integer;
+
+namespace SafeInteger {
+    priv theorem ceiling(F: Format, full: F.cut = 0, m: ℕ, h: m < ftop(F)): m <= max_mag(F) {
+        rw(max_mag, full);
+        le_sub_of_add_le(m, 1, ftop(F), by omega)
+    }
+
+    fn double(m: ℕ, lo: 2 ^ 52 <= m, hi: m < 2 ^ 53) → Finite(binary64) {
+        JSNumber::normal(binary64, false, m, 1075, lo, ceiling(binary64, Refl(), m, hi), by omega)
+    }
+
+    theorem double_exact(m: ℕ, lo: 2 ^ 52 <= m, hi: m < 2 ^ 53):
+        fval(binary64, double(m, lo, hi)) ≈ Rat::of_nat(m * 2)
+    {
+        have repr: fdyadic(binary64, double(m, lo, hi)) = Dyadic::mk(OfNat(m), OfNat(1)) := Refl();
+        rw(fval, repr);
+        Refl()
+    }
+
+    // The last upper neighbor has the next binary exponent.
+    priv fn boundary → Finite(binary64) {
+        JSNumber::normal(binary64, false, fhalf(binary64), 1076, le_refl(fhalf(binary64)),
+            max_mag_bounds(binary64).left, by omega)
+    }
+
+    // Prove these shifts once over an arbitrary exponent to keep
+    // conversion from unfolding very large natural numbers.
+    priv theorem shift(n: ℕ): 2 ^ n * 2 = 2 ^ Succ(n) { Refl() }
+
+    priv theorem twice(n: ℕ): (2 ^ n * 2 ^ 2) * 1 = (2 ^ Succ(n) * 2) * 1 {
+        have pos: n + 2 = Succ(Succ(n)) := by omega;
+        rw(-pow_add(2, n, 2), pos, shift(Succ(n)));
+        Refl()
+    }
+
+    theorem neighbor(m: ℕ, lo: 2 ^ 52 <= m, hi: m <= 2 ^ 53):
+        ∃ f: Finite(binary64), fval(binary64, f) ≈ Rat::of_nat(m * 2)
+    {
+        if ok: m < 2 ^ 53 {
+            ⟨double(m, lo, ok), double_exact(m, lo, ok)⟩
+        } else {
+            have eq: m = 2 ^ 53 := le_antisym(hi, le_of_not_lt(m, 2 ^ 53, ok));
+            rw(eq);
+            have repr: fdyadic(binary64, boundary) = Dyadic::mk(OfNat(2 ^ 52), OfNat(2)) := Refl();
+            have product := twice(52);
+            ⟨boundary, { rw(fval, repr); cong_fn(OfNat, product) }⟩
+        }
+    }
+
+    theorem odd(
+        t: ℕ, lo: 2 ^ 52 <= t * 2 + 1, hi: t * 2 + 1 < 2 ^ 53,
+    ): ¬Finite::Even(binary64, double(t * 2 + 1, lo, hi)) {
+        have r := div_mod_unique(t * 2 + 1, 2, t, 1, Refl(), by omega);
+        λ even => not_even_and_odd(t * 2 + 1, ⟨even, r.right⟩)
+    }
+
+    fn Cell(n: ℤ) → Sort {
+        ∃ f, a, b: Finite(binary64), ¬Finite::Even(binary64, f)
+            ∧ fval(binary64, f) ≈ Rat::of_int(n)
+            ∧ fval(binary64, a) + 2 ≈ fval(binary64, f)
+            ∧ fval(binary64, f) + 2 ≈ fval(binary64, b)
+    }
+
+    theorem opposite(n: ℤ, cell: Cell(n)): Cell(-n) {
+        have ⟨f, a, b, odd, exact, prev, next⟩ := cell;
+        have neg := fval_neg(binary64, f);
+        have lo := fval_neg(binary64, a);
+        have hi := fval_neg(binary64, b);
+        have val := Rat::of_int_neg(n);
+        ⟨Finite::neg(binary64, f), Finite::neg(binary64, b), Finite::neg(binary64, a), odd,
+            by linarith(val, neg, exact), by linarith(hi, neg, next), by linarith(neg, lo, prev)⟩
+    }
+
+    theorem single(n: ℤ, cell: Cell(n)): Unique(n) {
+        have ⟨f, a, b, odd, exact, prev, next⟩ := cell;
+        singleton(f, a, b, n, odd, exact, prev, next)
+    }
+
+    theorem two(a, b: ℕ, eq: a + 2 = b): Rat::of_nat(a) + 2 ≈ Rat::of_nat(b) {
+        rw(-eq);
+        Rat::field.symm(Rat::of_int_add(OfNat(a), OfNat(2)))
+    }
+
+    theorem center(t: ℕ, lo: 2 ^ 52 <= t * 2, hi: t * 2 + 2 <= 2 ^ 53): Cell(OfNat((t * 2 + 1) * 2)) {
+        have first: t * 2 < 2 ^ 53 := by omega;
+        have lower: 2 ^ 52 <= t * 2 + 1 := by omega;
+        have upper: t * 2 + 1 < 2 ^ 53 := by omega;
+        have ⟨b, right⟩ := neighbor(t * 2 + 2, by omega, hi);
+        have left := double_exact(t * 2, lo, first);
+        have exact := double_exact(t * 2 + 1, lower, upper);
+        have prev := two(t * 2 * 2, (t * 2 + 1) * 2, by omega);
+        have next := two((t * 2 + 1) * 2, (t * 2 + 2) * 2, by omega);
+        ⟨double(t * 2 + 1, lower, upper), double(t * 2, lo, first), b,
+            odd(t, lower, upper), exact, by linarith(left, exact, prev), by linarith(right, exact, next)⟩
+    }
+
+    fn example(i: ℕ) → ℕ { 2 ^ 53 + 4 * i + 2 }
+
+    priv theorem scale(t, i: ℕ, h: i < t):
+        (t * 2 <= (t + i) * 2) ∧ ((t + i) * 2 + 2 <= t * 2 * 2) ∧ (t * 2 * 2 + 4 * i + 2 = ((t + i) * 2 + 1) * 2)
+    {
+        ⟨by omega, by omega, by omega⟩
+    }
+
+    theorem examples(i: ℕ, bound: i < 2 ^ 51): Cell(OfNat(example(i))) {
+        have ⟨lo, hi, eq⟩ := scale(2 ^ 51, i, bound);
+        rw(shift(51)) in lo;
+        rw(shift(51), shift(52)) in hi;
+        rw(shift(51), shift(52)) in eq;
+        have identity: example(i) = ((2 ^ 51 + i) * 2 + 1) * 2 := eq;
+        rw(identity);
+        center(2 ^ 51 + i, lo, hi)
+    }
+
+    theorem distinct(i, j: ℕ, eq: example(i) = example(j)): i = j { rw(example) in eq; by omega }
+
+    theorem outside(i: ℕ): 2 ^ 53 <= example(i) { rw(example); by omega }
+
+    theorem family(i: ℕ, bound: i < 2 ^ 51): Unique(OfNat(example(i))) ∧ Unique(-OfNat(example(i))) {
+        have cell := examples(i, bound);
+        ⟨single(_, cell), single(_, opposite(_, cell))⟩
+    }
+}

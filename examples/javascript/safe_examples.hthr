@@ -1,0 +1,45 @@
+// The note and the actual Number.isSafeInteger algorithm disagree
+// on two disjoint families of exact binary64 integers.
+import self::safe_limits;
+import self::singleton_integer;
+
+namespace SafeInteger {
+    fn Counterexample(n: ℤ) → Sort {
+        Unique(n) ∧ ∃ f: Finite(binary64), NumberFor(n, FFin(f))
+            ∧ Number(FFin(f)).integral_number() = Some(n)
+            ∧ Number(FFin(f)).is_integer() = true
+            ∧ Number(FFin(f)).is_safe_integer() = false
+    }
+
+    theorem counter(n: ℤ, cell: Cell(n), large: 2 ^ 53 <= n.nat_abs()): Counterexample(n) {
+        have unique := single(n, cell);
+        have ⟨f, a, b, odd, exact, prev, next⟩ := cell;
+        let v := Number(FFin(f));
+        have number: NumberFor(n, FFin(f)) :=
+            ⟨fval(binary64, f), exact, rounds_exact(binary64, NearestEven, f)⟩;
+        have result: v.integral_number() = Some(n) := JSNumber::integral_iff(f, n).mpr(exact);
+        have yes: v.is_integer() := Value::integer_iff(v).mpr(⟨n, result⟩);
+        have no: v.is_safe_integer() = false := if test: v.is_safe_integer() {
+            have small := Value::safe_at(f, n, exact).mp(test);
+            false_elim(lt_irrefl(n.nat_abs(), lt_of_lt_of_le(small, large)))
+        } else {
+            Refl()
+        };
+        ⟨unique, ⟨f, number, result, yes, no⟩⟩
+    }
+
+    theorem signed(i: ℕ, bound: i < 2 ^ 51): Counterexample(OfNat(example(i))) ∧ Counterexample(-OfNat(example(i))) {
+        have cell := examples(i, bound);
+        have high := outside(i);
+        have low: 2 ^ 53 <= (-OfNat(example(i))).nat_abs() := { rw(nat_abs_neg); high };
+        ⟨counter(_, cell, high), counter(_, opposite(_, cell), low)⟩
+    }
+
+    // Taking i = 0 gives ±9007199254740994.
+    theorem first: Counterexample(OfNat(2 ^ 53 + 2)) ∧ Counterexample(-OfNat(2 ^ 53 + 2)) {
+        have eq: example(0) = 2 ^ 53 + 2 := cong_fn(λ n => n + 2, plus_zero_right(2 ^ 53));
+        have pair := signed(0, pow_two_pos(51));
+        rw(eq) in pair;
+        pair
+    }
+}

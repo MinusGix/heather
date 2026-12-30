@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 144 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 148 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -165,7 +165,7 @@ which definition implements a method. Each implementation's parameters
 and result must match the common table signature.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 943 numbered steps and indexes 285 conditions and 38 assertions.
+the 954 numbered steps and indexes 292 conditions and 38 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
 input types and completion markers at 408 sites. Of these calls 254
 propagate an abrupt completion with `?`. The thirteen remaining `!` sites each require an
@@ -244,6 +244,7 @@ and produce a perfectly well-typed definition.
 | `ToBoolean`, `CanonicalizeKeyedCollectionKey`, `Object.is` | Truthiness for a given host, key normalization and the result of the built-in on two values |
 | `ToObject`, `GetV`, `GetMethod` and `Call` | Select a wrapper, preserve the original receiver, retrieve a method and call it with evidence of callability |
 | `OrdinaryToPrimitive`, `ToPrimitive`, `ToString`, `ToPropertyKey` | Convert through user-defined methods and specialize formatting to the non-Symbol primitive cases |
+| `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger` | [Non-coercing tests and a counterexample to the rounding notes](javascript-safe-integers.md) |
 | `StringToNumber`, `StringToBigInt` and `ToNumber` | Check [the numeric string grammars](javascript-numbers.md), preserve signed zero and use the Number hint for objects |
 | `CodePointAt`, `StringToCodePoints`, `CodePointsToString`, both UTF-16 conversions, `IsStringWellFormedUnicode`, `RequireObjectCoercible`, `String.prototype.isWellFormed` and `toWellFormed` | [Scan, encode and repair strings](javascript-strings.md) and compare with Infra and Web IDL |
 | `Date.prototype[Symbol.toPrimitive]` | Check the receiver and hint before selecting the ordinary method order |
@@ -1071,7 +1072,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-144-rule count covers the released algorithms only.
+148-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1100,7 +1101,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. All 144 rules agreed, including the additional
+numeric guard. All 148 rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1193,7 +1194,7 @@ absence only for this exact digest. The following changes deserve particular car
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The review reports 139 direct comparisons and three qualified ones.
+  patterns. The review reports 143 direct comparisons and three qualified ones.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -1222,15 +1223,15 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-144 blocks and 943 lines. Block, line, production and operation counts
+148 blocks and 954 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
 | Let | 301 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 277 | 2,935 | Generalize the refinements and branch joins |
-| Return | 186 | 2,599 | Completion Records, including empty values |
+| If | 284 | 2,935 | Generalize the refinements and branch joins |
+| Return | 190 | 2,599 | Completion Records, including empty values |
 | Set | 35 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 7 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
@@ -1248,7 +1249,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 144 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 148 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All thirteen signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -1274,8 +1275,15 @@ the unparsed `For each code point` heading. It checks the non-negative
 index in `CodePointAt` against the ECMA-262 signature, since ESMeta gives
 it the broader type of mathematical value.
 
-All 113 operation step trees matched. Of the 113 normalized signatures,
-109 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
+The [Number predicate reader](../../scripts/ecma-import/predicate_tree.py)
+uses a second route. It evaluates the JSON directly on five disjoint
+input classes and keeps the integer symbolic. The generated proof
+checks the result against the ecmarkup translation on **every** Value.
+This comparison shares the representation of an integer and its range
+test, which have [their own proofs](javascript-safe-integers.md).
+
+All 117 operation step trees matched. Of the 117 normalized signatures,
+113 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
 omitting the two infinities. Both branches are present in its tree.
 It gives a Number for the non-negative integral Number in `ToLength`
 and a math value for the non-negative integer in both `ToIndex` and

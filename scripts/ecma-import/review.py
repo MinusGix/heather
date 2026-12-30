@@ -135,6 +135,14 @@ theorem {alias}_pattern_agrees<S>(
 {{
     Refl()
 }}""")
+    elif rule.name == "Number.isFinite":
+        # The single finite-Number test in the draft replaces two early exits.
+        parts.append(f"""theorem {alias}_agrees(value: Value): {alias}(value) = {name}(value) {{
+    match value {{
+        Number(n) => match n {{ FFin(_) => Refl(), Inf(_, _) => Refl(), NaN(_) => Refl() }},
+        _ => Refl(),
+    }}
+}}""")
     elif rule.name == "??" and any(" is either " in line for line in rule.steps):
         parts.append(f"""theorem {alias}_agrees<S>(left, right: Operand<S>, s: S):
     {alias}(left, right).run(s) = {name}(left, right).run(s)
@@ -174,6 +182,7 @@ import bindings;
 import super_access;
 import conversions;
 import numbers;
+import number_predicates;
 import order;
 import keyed;
 import visits;
@@ -227,6 +236,12 @@ import references;"""]
         for fix in corrections:
             if rule.key == (fix.clause, fix.production) or (rule.clause == DATE and fix.clause == draft.VALIDATE):
                 parts.append(f"// Correction: {fix.reason}\n// - {fix.before}\n// + {fix.after}")
+        if digest == ES2025 and rule.name in ("Number.isFinite", "Number.isNaN"):
+            # The preceding arm returns, so only the false path gets here.
+            first, second, last = rule.steps
+            if not re.fullmatch(r"1\. Otherwise, return \*(?:true|false)\*\.", last):
+                raise ValueError(f"{rule.name}: expected the earlier default return")
+            rule = replace(rule, steps=(first, second, last.replace("Otherwise, return", "Return")))
         if digest == ES2025 and rule.name == "RequireObjectCoercible":
             parts.append(unicode_model.previous_coercion(rule))
             if restrictions is not None:

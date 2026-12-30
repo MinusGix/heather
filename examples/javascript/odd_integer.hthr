@@ -1,0 +1,134 @@
+// An odd significand can win a nearest-even comparison only strictly.
+import self::integer_round;
+
+namespace SafeInteger {
+    theorem strict(
+        f, g: Finite(binary64), q: Rat,
+        rounded: RoundsTo(binary64, NearestEven, q, FFin(f)),
+        odd: ¬Finite::Even(binary64, f),
+        different: ¬Finite::Same(binary64, g, f),
+    ): ¬(fdist(binary64, g, q) <= fdist(binary64, f, q)) {
+        λ le => {
+            have best: Round::Nearest(binary64, q, g) := λ h =>
+                Rat::field.le_trans(le, rounded.left.left(h));
+            match rounded.left.right(g, best) {
+                Inl(same) => different(same),
+                Inr(even) => odd(even),
+            }
+        }
+    }
+
+    theorem left(x, y, q: Rat, lower: y <= x, mid: q + q <= x + y): (y - q).abs() <= (x - q).abs() {
+        have upper := Rat::le_abs(x - q);
+        Rat::abs_le(y - q, (x - q).abs(), by linarith(upper, mid), by linarith(upper, lower))
+    }
+
+    theorem right(x, y, q: Rat, higher: x <= y, mid: x + y <= q + q): (y - q).abs() <= (x - q).abs() {
+        have upper := Rat::neg_le_abs(x - q);
+        Rat::abs_le(y - q, (x - q).abs(), by linarith(upper, higher), by linarith(upper, mid))
+    }
+
+    theorem gap(m, n: ℤ, h: m < n): Rat::of_int(m) + 1 <= Rat::of_int(n) {
+        have le: m + 1 <= n := { rw(Int::add_one); h };
+        have sum: Rat::of_int(m + 1) ≈ Rat::of_int(m) + 1 := Rat::of_int_add(m, 1);
+        have limit := Rat::of_int_le(m + 1, n, le);
+        by linarith(sum, limit)
+    }
+
+    priv theorem unequal(x, y: Rat, lt: x < y): ¬(x ≈ y) {
+        λ eq => Rat::field.not_lt_of_le(by linarith(eq), lt)
+    }
+
+    theorem isolated(
+        f, a, b: Finite(binary64), n, m: ℤ, q: Rat,
+        odd: ¬Finite::Even(binary64, f),
+        exact: fval(binary64, f) ≈ Rat::of_int(n),
+        prev: fval(binary64, a) + 2 ≈ fval(binary64, f),
+        next: fval(binary64, f) + 2 ≈ fval(binary64, b),
+        arg: q ≈ Rat::of_int(m),
+        rounded: RoundsTo(binary64, NearestEven, q, FFin(f)),
+    ): m = n {
+        if lt: m < n {
+            have order := gap(m, n, lt);
+            have near := left(fval(binary64, f), fval(binary64, a), q,
+                by linarith(prev), by linarith(prev, order, arg, exact));
+            false_elim(strict(f, a, q, rounded, odd, unequal(fval(binary64, a), fval(binary64, f), by linarith(prev)), near))
+        } else {
+            if gt: n < m {
+                have order := gap(n, m, gt);
+                have near := right(fval(binary64, f), fval(binary64, b), q,
+                    by linarith(next), by linarith(next, order, arg, exact));
+                false_elim(strict(f, b, q, rounded, odd, λ same => unequal(fval(binary64, f), fval(binary64, b), by linarith(next), Rat::field.symm(same)), near))
+            } else {
+                Int::le_antisym_raw(m, n, Int::le_of_not_lt_raw(n, m, gt), Int::le_of_not_lt_raw(m, n, lt))
+            }
+        }
+    }
+
+    fn NumberFor(n: ℤ, r: JSNumber) → Sort {
+        ∃ q: Rat, q ≈ Rat::of_int(n) ∧ RoundsTo(binary64, NearestEven, q, r)
+    }
+
+    fn Unique(n: ℤ) → Sort {
+        (∃ r: JSNumber, NumberFor(n, r))
+            ∧ ∀ r: JSNumber, NumberFor(n, r) → ∀ m: ℤ, NumberFor(m, r) → m = n
+    }
+
+    // Rationals in Heather can use different denominators for the same
+    // value. The exactness argument must work for any of them.
+    theorem exact_result(f: Finite(binary64), q: Rat, r: JSNumber, eq: q ≈ fval(binary64, f)):
+        RoundsTo(binary64, NearestEven, q, r) → Float::Same(binary64, r, FFin(f))
+    {
+        let x := fval(binary64, f);
+        have exact := rounds_exact(binary64, NearestEven, f);
+        have lo: q <= x := by linarith(eq);
+        have hi: x <= q := by linarith(eq);
+        match r {
+            FFin(g) => λ h => match rounds_faithful(binary64, NearestEven, q, g, h) {
+                Inl(b) => {
+                    have more: x <= fval(binary64, g) := b.right(f, hi);
+                    have less: fval(binary64, g) <= x := Rat::field.le_trans(b.left, lo);
+                    have same: fval(binary64, g) ≈ x := by linarith(less, more);
+                    same
+                },
+                Inr(b) => {
+                    have less: fval(binary64, g) <= x := b.right(f, lo);
+                    have more: x <= fval(binary64, g) := Rat::field.le_trans(hi, b.left);
+                    have same: fval(binary64, g) ≈ x := by linarith(less, more);
+                    same
+                },
+            },
+            Inf(false, p) => λ h => mono_pinf_fin(binary64, NearestEven, q, x, lo, p, f, h, exact),
+            Inf(true, p) => mono_fin_ninf(binary64, NearestEven, x, q, hi, f, p, exact),
+            NaN(_) => λ h => h,
+        }
+    }
+
+    theorem singleton(
+        f, a, b: Finite(binary64), n: ℤ,
+        odd: ¬Finite::Even(binary64, f),
+        exact: fval(binary64, f) ≈ Rat::of_int(n),
+        prev: fval(binary64, a) + 2 ≈ fval(binary64, f),
+        next: fval(binary64, f) + 2 ≈ fval(binary64, b),
+    ): Unique(n) {
+        have first: NumberFor(n, FFin(f)) :=
+            ⟨fval(binary64, f), exact, rounds_exact(binary64, NearestEven, f)⟩;
+        ⟨⟨FFin(f), first⟩, λ r value m other => {
+            have ⟨q, arg, rounded⟩ := value;
+            have same := exact_result(f, q, r, Rat::field.trans(arg, Rat::field.symm(exact)), rounded);
+            match r {
+                FFin(g) => {
+                    have eq: fval(binary64, g) ≈ fval(binary64, f) := same;
+                    have no: ¬Finite::Even(binary64, g) := λ even => {
+                        rw(Finite::Even, Finite::significand_same(binary64, g, f, eq), Finite::exponent_same(binary64, g, f, eq)) in even;
+                        odd(even)
+                    };
+                    have ⟨p, mp, hit⟩ := other;
+                    isolated(g, a, b, n, m, p, no, Rat::field.trans(eq, exact), by linarith(prev, eq), by linarith(next, eq), mp, hit)
+                },
+                Inf(_, _) => false_elim(same),
+                NaN(_) => false_elim(same),
+            }
+        }⟩
+    }
+}

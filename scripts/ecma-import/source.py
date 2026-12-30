@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "02d05b3c6740bcd793b46900abad737088c1a5a99c49c02ddf48971f29d74d35"
+SNAPSHOT_SHA256 = "e1bd781cfc12d96993ca0c8805d6342b071001440d97de5468d426cb96e483cd"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -166,6 +166,9 @@ SIZE_HEADERS = {
     ARRAY_LENGTH: f"LengthOfArrayLike ( _obj_: an Object, {SIZE_RESULT}",
     ARRAY_AT: "Array.prototype.at ( _index_ )",
 }
+PREDICATES = DIRECTORY / "number_predicates.hthr"
+PREDICATE_HEADERS = {f"sec-number.{name.lower()}": f"Number.{name} ( _number_ )"
+                     for name in ("isFinite", "isInteger", "isNaN", "isSafeInteger")}
 VISITS = DIRECTORY / "visits.hthr"
 VISIT_HEADERS = {f"sec-{owner.lower()}.prototype.foreach": f"{owner}.prototype.forEach ( _callback_ [ , _thisArg_ ] )"
                  for owner in ("Map", "Set")}
@@ -286,6 +289,7 @@ HEADERS = {
     **UNICODE_HEADERS,
     **INDEX_HEADERS,
     **SIZE_HEADERS,
+    **PREDICATE_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
     **THIS_HEADERS,
@@ -567,6 +571,21 @@ def truncation(text):
     return lines[0]
 
 
+def integral_number(text):
+    lines = [s for s in text.splitlines() if 'id="integral-number"' in s]
+    expected = ('<p>When the term <dfn id="integer" oldids="mathematical integer" variants="integers">integer</dfn> '
+                'is used in this specification, it refers to a mathematical value which is in the set of integers, '
+                'unless otherwise stated. When the term <dfn id="integral-number" '
+                'oldids="sec-isintegralnumber,sec-isinteger" variants="integral Numbers">integral Number</dfn> '
+                'is used in this specification, it refers to a finite Number value whose mathematical value is in '
+                'the set of integers.</p>')
+    if len(lines) > 1:
+        raise ValueError("duplicate definition of an integral Number")
+    if not lines or lines[0].strip() != expected:
+        raise ValueError("expected the definition of an integral Number")
+    return lines[0]
+
+
 def extract(full_source: bytes):
     if hashlib.sha256(full_source).hexdigest() != SPEC_SHA256:
         raise ValueError(f"expected unmodified spec.html at tc39/ecma262@{REVISION}")
@@ -577,6 +596,7 @@ def extract(full_source: bytes):
     excerpt = [v for k, v in parts.items() if k not in nested]
     excerpt.append(table(text, FUNCTION_TABLE))
     excerpt.append(truncation(text))
+    excerpt.append(integral_number(text))
     return notice + "\n" + "\n\n".join(excerpt) + "\n"
 
 
@@ -604,6 +624,8 @@ def tally(bodies):
 
 
 def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
+    if headers.keys() & PREDICATE_HEADERS.keys():
+        integral_number(snapshot)
     if TO_INTEGER in headers:
         truncation(snapshot)
     wanted = headers | productions

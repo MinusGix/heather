@@ -2492,6 +2492,51 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-number.isfinite" type="built-in function">
+        <h1>Number.isFinite ( _number_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. If _number_ is not a Number, return *false*.
+          1. If _number_ is not finite, return *false*.
+          1. Return *true*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-number.isinteger" type="built-in function">
+        <h1>Number.isInteger ( _number_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. If _number_ is an integral Number, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-number.isnan" type="built-in function">
+        <h1>Number.isNaN ( _number_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. If _number_ is not a Number, return *false*.
+          1. If _number_ is *NaN*, return *true*.
+          1. Return *false*.
+        </emu-alg>
+        <emu-note>
+          <p>This function differs from the global isNaN function (<emu-xref href="#sec-isnan-number"></emu-xref>) in that it does not convert its argument to a Number before determining whether it is *NaN*.</p>
+        </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-number.issafeinteger" type="built-in function">
+        <h1>Number.isSafeInteger ( _number_ )</h1>
+        <emu-note>
+          <p>An integer _n_ is a "<dfn id="safe-integer">safe integer</dfn>" if and only if the Number value for _n_ is not the Number value for any other integer.</p>
+        </emu-note>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. If _number_ is an integral Number, then
+            1. If abs(ℝ(_number_)) ≤ 2<sup>53</sup> - 1, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause oldids="sec-date.prototype-@@toprimitive" id="sec-date.prototype-%symbol.toprimitive%" type="built-in function">
         <h1>Date.prototype [ %Symbol.toPrimitive% ] ( _hint_ )</h1>
         <p>This method is called by ECMAScript language operators to convert a Date to a primitive value. The allowed values for _hint_ are *"default"*, *"number"*, and *"string"*. Dates are unique among built-in ECMAScript object in that they treat *"default"* as being equivalent to *"string"*, All other built-in ECMAScript objects treat *"default"* as being equivalent to *"number"*.</p>
@@ -3154,3 +3199,5 @@
     </emu-table>
 
       <p>The mathematical function <emu-eqn id="eqn-truncate" aoid="truncate">truncate(_x_)</emu-eqn> removes the fractional part of _x_ by rounding towards zero, producing <emu-eqn>-floor(-_x_)</emu-eqn> if _x_ &lt; 0 and otherwise producing <emu-eqn>floor(_x_)</emu-eqn>.</p>
+
+      <p>When the term <dfn id="integer" oldids="mathematical integer" variants="integers">integer</dfn> is used in this specification, it refers to a mathematical value which is in the set of integers, unless otherwise stated. When the term <dfn id="integral-number" oldids="sec-isintegralnumber,sec-isinteger" variants="integral Numbers">integral Number</dfn> is used in this specification, it refers to a finite Number value whose mathematical value is in the set of integers.</p>

@@ -95,7 +95,7 @@ def term(node, precedence=0):
         if op == "Min" and d["op"][op] == {}:
             a, b = d["args"]
             return f"min({term(a)}, {term(b)})"
-        require(op in ("Floor", "Truncate") and d["op"][op] == {}, "unexpected mathematical function")
+        require(op in ("Floor", "Truncate", "Abs") and d["op"][op] == {}, "unexpected mathematical function")
         arg, = d["args"]
         return op.lower() + "(" + term(arg) + ")"
     if kind == "ThisLiteral" and d == {"hasArticle": False}:

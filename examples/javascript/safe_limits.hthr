@@ -1,0 +1,91 @@
+// The forward implication in both editions' notes on safe integers.
+// The endpoints need the two exact neighbors ±2^53.
+import self::predicate_laws;
+import self::odd_integer;
+
+namespace SafeInteger {
+    theorem represent(n: ℤ, fits: n.nat_abs() <= 2 ^ 53): ∃ f: Finite(binary64), fval(binary64, f) ≈ Rat::of_int(n) {
+        match n {
+            OfNat(k) => DecimalKey::represent(k, fits),
+            NegSucc(k) => {
+                have ⟨f, same⟩ := DecimalKey::represent(Succ(k), fits);
+                have neg := fval_neg(binary64, f);
+                have cast: Rat::of_int(NegSucc(k)) ≈ -Rat::of_nat(Succ(k)) := Rat::of_int_neg(OfNat(Succ(k)));
+                ⟨Finite::neg(binary64, f), by linarith(neg, same, cast)⟩
+            },
+        }
+    }
+
+    priv theorem next_abs(n: ℤ): n.succ().nat_abs() <= Succ(n.nat_abs()) {
+        match n {
+            OfNat(k) => le_refl(Succ(k)),
+            NegSucc(k) => {
+                have eq: NegSucc(k).succ().nat_abs() = k := nat_abs_neg_of_nat(k);
+                rw(eq);
+                by omega
+            },
+        }
+    }
+
+    theorem neighbors(n: ℤ, small: n.nat_abs() < 2 ^ 53):
+        (∃ f: Finite(binary64), fval(binary64, f) + 1 ≈ Rat::of_int(n))
+            ∧ (∃ g: Finite(binary64), Rat::of_int(n) + 1 ≈ fval(binary64, g))
+    {
+        have less := small;
+        have prev := next_abs(-n);
+        rw(-Int::neg_pred(n), nat_abs_neg, nat_abs_neg(n)) in prev;
+        have ⟨f, before⟩ := represent(n.pred(), le_trans(prev, less));
+        have ⟨g, after⟩ := represent(n.succ(), le_trans(next_abs(n), less));
+        have e := Rat::of_int_add(n, NegSucc(0));
+        have one: Rat::of_int(NegSucc(0)) ≈ -1 := Rat::of_int_neg(1);
+        rw(Int::add_neg_one) in e;
+        have d := Rat::of_int_add(n, OfNat(1));
+        rw(Int::add_one) in d;
+        ⟨⟨f, by linarith(e, before, one)⟩, ⟨g, by linarith(d, after)⟩⟩
+    }
+
+    theorem unique_bounded(n: ℤ, small: n.nat_abs() < 2 ^ 53): Unique(n) {
+        have fits := small;
+        have ⟨f, exact⟩ := represent(n, le_trans(self_succ(n.nat_abs()), fits));
+        have ⟨⟨a, prev⟩, ⟨b, next⟩⟩ := neighbors(n, small);
+        have first: NumberFor(n, FFin(f)) :=
+            ⟨fval(binary64, f), exact, rounds_exact(binary64, NearestEven, f)⟩;
+        ⟨⟨FFin(f), first⟩, λ r value m other => {
+            have ⟨q, arg, rounded⟩ := value;
+            have same := exact_result(f, q, r, Rat::field.trans(arg, Rat::field.symm(exact)), rounded);
+            match r {
+                FFin(g) => {
+                    have eq: fval(binary64, g) ≈ Rat::of_int(n) := Rat::field.trans(same, exact);
+                    have ⟨p, input, h⟩ := other;
+                    have sides := rounds_faithful(binary64, NearestEven, p, g, h);
+                    have lo := Int::le_of_not_lt_raw(n, m, λ gt => {
+                        have order := gap(n, m, gt);
+                        have fits: fval(binary64, b) <= p := by linarith(order, next, input);
+                        have bound: fval(binary64, b) <= fval(binary64, g) := match sides {
+                            Inl(below) => below.right(b, fits),
+                            Inr(above) => Rat::field.le_trans(fits, above.left),
+                        };
+                        Rat::field.not_lt_of_le(bound, by linarith(eq, next))
+                    });
+                    have hi := Int::le_of_not_lt_raw(m, n, λ lt => {
+                        have order := gap(m, n, lt);
+                        have fits: p <= fval(binary64, a) := by linarith(order, prev, input);
+                        have bound: fval(binary64, g) <= fval(binary64, a) := match sides {
+                            Inl(below) => Rat::field.le_trans(below.left, fits),
+                            Inr(above) => above.right(a, fits),
+                        };
+                        Rat::field.not_lt_of_le(bound, by linarith(eq, prev))
+                    });
+                    Int::le_antisym_raw(m, n, lo, hi)
+                },
+                Inf(_, _) => false_elim(same),
+                NaN(_) => false_elim(same),
+            }
+        }⟩
+    }
+
+    theorem accepted(v: Value, h: v.is_safe_integer()): ∃ n: ℤ, v.integral_number() = Some(n) ∧ Unique(n) {
+        have ⟨n, cast, small⟩ := Value::safe_iff(v).mp(h);
+        ⟨n, cast, unique_bounded(n, small)⟩
+    }
+}

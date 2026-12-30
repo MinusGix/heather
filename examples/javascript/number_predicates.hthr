@@ -1,0 +1,41 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::integral_number;
+
+// ECMA-262 #sec-number.isfinite
+fn Value::is_finite(value: Value) → Bool {
+    match value {
+        Number(n) => match n {
+            FFin(_) => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+// ECMA-262 #sec-number.isinteger
+fn Value::is_integer(value: Value) → Bool {
+    match value.integral_number() {
+        Some(_) => true,
+        _ => false,
+    }
+}
+
+// ECMA-262 #sec-number.isnan
+fn Value::is_nan(value: Value) → Bool {
+    match value {
+        Number(n) => match n {
+            NaN(_) => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+// ECMA-262 #sec-number.issafeinteger
+fn Value::is_safe_integer(value: Value) → Bool {
+    match value.integral_number() {
+        Some(z) => JSNumber::in_range(z, 53),
+        _ => false,
+    }
+}
