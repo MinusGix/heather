@@ -56,7 +56,7 @@ namespace SafeInteger {
         }
     }
 
-    priv theorem high(
+    theorem rounded_above(
         f, g: Finite(binary64), n, bound, q: Rat,
         edge: fval(binary64, g) ≈ bound,
         le: bound <= n,
@@ -77,7 +77,7 @@ namespace SafeInteger {
         value: NumberFor(OfNat(n), FFin(f)),
     ): ∃ m: ℕ, fval(binary64, f) ≈ Rat::of_nat(m * 2) {
         have ⟨q, eq, rounded⟩ := value;
-        have above := high(f, corner(1), Rat::of_nat(n), Rat::of_nat(2 ^ 53), q, corner_value(1),
+        have above := rounded_above(f, corner(1), Rat::of_nat(n), Rat::of_nat(2 ^ 53), q, corner_value(1),
             DecimalKey::nat_le(_, _, large), eq, rounded);
         even_grid(f, above)
     }

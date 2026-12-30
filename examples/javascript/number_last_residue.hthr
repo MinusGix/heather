@@ -1,0 +1,51 @@
+// For a nonzero target r with k trailing zeroes this is the last
+// positive binary64 value with that residue. Go back by one period
+// from 2^(53+k) and then forward by r.
+import self::number_vanishing;
+
+namespace JSWord {
+    fn last(w, k, r: ℕ) → ℕ { 2 ^ (53 + k) - 2 ^ w + r }
+
+    theorem last_range(w, k, r: ℕ, fits: w <= 52, small: r < 2 ^ w):
+        2 ^ (52 + k) <= last(w, k, r) ∧ last(w, k, r) < 2 ^ (53 + k) ∧ last(w, k, r) + 2 ^ w = 2 ^ (53 + k) + r
+    {
+        have twice: 2 ^ (53 + k) = 2 ^ (52 + k) + 2 ^ (52 + k) := {
+            have eq: 53 + k = Succ(52 + k) := by omega;
+            rw(eq, pow_two_succ_add);
+            Refl()
+        };
+        have a := pow_le_pow_r(2, w, 52 + k, two_positive, by omega);
+        rw(last);
+        ⟨by omega, by omega, by omega⟩
+    }
+
+    theorem last_mod(w, k, r: ℕ, fits: w <= 52, small: r < 2 ^ w): last(w, k, r) % 2 ^ w = r {
+        let p := 2 ^ w;
+        let n := last(w, k, r);
+        have pos := pow_two_pos(w);
+        have eq := last_range(w, k, r, fits, small).right.right;
+        have high: 2 ^ (53 + k) % p = 0 := pow_dvd_pow_of_le(2, w, 53 + k, two_positive, by omega);
+        have left: (n + p) % p = n % p := {
+            have same := add_mul_mod(n, p, 1, pos);
+            rw(mul_left_one) in same;
+            same
+        };
+        rw(-left, eq, -mod_add_mod(2 ^ (53 + k), r, p, pos), high);
+        mod_of_lt(r, p, small)
+    }
+
+    theorem last_exact(
+        w, k, r: ℕ,
+        fits: w <= 52,
+        small: r < 2 ^ w,
+        keep: k < w,
+        low: 2 ^ k ∣ r,
+    ): IntegerRounding::Representable(OfNat(last(w, k, r))) {
+        let n := last(w, k, r);
+        have bound := last_range(w, k, r, fits, small).right.left;
+        have mod := mod_mod_of_dvd(n, 2 ^ w, 2 ^ k, pow_two_pos(k), pow_dvd_pow_of_le(2, k, w, two_positive, by omega));
+        rw(last_mod(w, k, r, fits, small)) in mod;
+        have align: 2 ^ k ∣ n := mod.symm.trans(low);
+        band_exact(k, n, bound, align)
+    }
+}

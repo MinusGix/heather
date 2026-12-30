@@ -1,0 +1,106 @@
+// Does BigInt -> Number -> word give the same bits as BigInt -> word?
+// The only inexact inputs that survive are multiples of an entire period.
+import self::number_rounding_grid;
+
+namespace JSWord {
+    priv theorem negate_zero(
+        w: ℕ, z: ℤ,
+        zero: BigN::word(w, z) = BigN::word(w, 0),
+    ): BigN::word(w, -z) = BigN::word(w, 0) {
+        BitVec::of_int_neg(w, z).trans(cong_fn(BitVec::neg, zero)).trans(BitVec::of_int_neg(w, 0).symm)
+    }
+
+    priv theorem natural_zero(w, n: ℕ): BigN::word(w, OfNat(n)) = BigN::word(w, 0) ↔ 2 ^ w ∣ n {
+        ⟨
+            λ eq => BitVec::modeq_of_of_nat(w, n, 0, eq).trans(mod_of_lt(0, _, pow_two_pos(w))),
+            λ h => {
+                have eq: n % 2 ^ w = 0 := h;
+                BitVec::of_nat_modeq(w, n, 0, eq.trans(mod_of_lt(0, _, pow_two_pos(w)).symm))
+            },
+        ⟩
+    }
+
+    theorem zero_iff(w: ℕ, z: ℤ): BigN::word(w, z) = BigN::word(w, 0) ↔ 2 ^ w ∣ z.nat_abs() {
+        match z {
+            OfNat(n) => natural_zero(w, n),
+            NegSucc(n) => {
+                have e := natural_zero(w, Succ(n));
+                ⟨λ h => e.mp(negate_zero(w, NegSucc(n), h)), λ h => negate_zero(w, OfNat(Succ(n)), e.mpr(h))⟩
+            },
+        }
+    }
+
+    fn rounded(z: ℤ) → ℤ { integer(SafeInteger::from_integer(z)) }
+
+    theorem prefix(w: ℕ, z: ℤ, fits: ∥w <= 971∥ := by omega):
+        BigN::word(w, rounded(z)) = BigN::word(w, z)
+            ↔ 2 ^ Nat::min(w, IntegerRounding::discarded(z.nat_abs())) ∣ z.nat_abs()
+    {
+        let d := IntegerRounding::discarded(z.nat_abs());
+        let k := Nat::min(w, d);
+        have keep: k <= w := min_le_l(w, d);
+        have zero := rounded_bits(k, z, _, SafeInteger::total(z), min_le_r(w, d));
+        ⟨
+            λ eq => {
+                have small := BigN::narrow(k, w, keep, rounded(z)).symm.trans(
+                    cong_fn(λ b => BitVec::resize(b, k), eq)
+                ).trans(BigN::narrow(k, w, keep, z));
+                zero_iff(k, z).mp(small.symm.trans(zero))
+            },
+            λ ok => if wide: w <= d {
+                have same := min_eq_l(w, d, wide);
+                have hidden: 2 ^ w ∣ z.nat_abs() := { rw(-same); ok };
+                have bits := rounded_bits(w, z, _, SafeInteger::total(z), wide, fits);
+                bits.trans(zero_iff(w, z).mpr(hidden).symm)
+            } else {
+                have lt := lt_of_not_le(d, w, wide);
+                have low: 2 ^ d ∣ z.nat_abs() := { rw(-min_eq_r(w, d, le_of_lt(lt))); ok };
+                have bound: z.nat_abs().width() <= 1024 := {
+                    have short: IntegerRounding::discarded(z.nat_abs()) < w := lt;
+                    rw(IntegerRounding::discarded) in short;
+                    by omega
+                };
+                have exact := IntegerRounding::exact_bits(z).mpr(⟨bound, low⟩);
+                cong_fn(λ x => BigN::word(w, x), from_integral(SafeInteger::from_integer(z), z, exact))
+            },
+        ⟩
+    }
+
+    theorem exact_or_zero(w: ℕ, z: ℤ, fits: ∥w <= 971∥ := by omega):
+        BigN::word(w, rounded(z)) = BigN::word(w, z) ↔ IntegerRounding::Representable(z) ∨ 2 ^ w ∣ z.nat_abs()
+    {
+        let d := IntegerRounding::discarded(z.nat_abs());
+        have iff := prefix(w, z, fits);
+        ⟨
+            λ eq => {
+                have low := iff.mp(eq);
+                if small: w <= d {
+                    Inr({ rw(-min_eq_l(w, d, small)); low })
+                } else {
+                    have lt: IntegerRounding::discarded(z.nat_abs()) < w := lt_of_not_le(d, w, small);
+                    have bound: z.nat_abs().width() <= 1024 := { rw(IntegerRounding::discarded) in lt; by omega };
+                    Inl(IntegerRounding::representable_iff(z).mpr(⟨bound, { rw(-min_eq_r(w, d, le_of_lt(lt))); low }⟩))
+                }
+            },
+            λ h => match h {
+                Inl(exact) => {
+                    have same := IntegerRounding::exact_iff(z).mpr(exact);
+                    cong_fn(λ x => BigN::word(w, x), from_integral(SafeInteger::from_integer(z), z, same))
+                },
+                Inr(low) => iff.mpr(dvd_trans(_, 2 ^ w, _, pow_two_pos(_),
+                    pow_dvd_pow_of_le(2, _, _, two_positive, min_le_l(w, d)), low)),
+            },
+        ⟩
+    }
+
+    theorem routes(sign: Bool, w: ℕ, z: ℤ, fits: ∥w <= 53∥ := by omega):
+        integer(narrow(sign, w, SafeInteger::from_integer(z))) = BigN::cast(sign, w, z)
+            ↔ IntegerRounding::Representable(z) ∨ 2 ^ w ∣ z.nat_abs()
+    {
+        rw(recover(sign, w, _, fits));
+        have cast := BigN::cast_iff(sign, w, rounded(z), z);
+        have word := BigN::word_iff(w, rounded(z), z);
+        have test := exact_or_zero(w, z);
+        ⟨λ eq => test.mp(word.mpr(cast.mp(eq))), λ h => cast.mpr(word.mp(test.mpr(h)))⟩
+    }
+}

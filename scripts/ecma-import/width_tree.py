@@ -48,7 +48,7 @@ def call(step, op, source, update):
     return target
 
 
-def high_bit(step, word, width):
+def high_bit(step, word, width, convert=integer):
     branch = unwrap(step, "IfStep")
     require(branch["elseStep"] is None, "expected fallthrough to the residue")
     left, limit = binary(branch["cond"], "GreaterThanEqual", "BinaryCondition")
@@ -59,7 +59,7 @@ def high_bit(step, word, width):
         require(base == width and number(one) == 1, "expected the high bit of the selected word")
     else:
         require(number(shift) + 1 == number(width), "wrong sign bit")
-    value, adjust = binary(integer(branch["thenStep"]), "Sub")
+    value, adjust = binary(convert(branch["thenStep"]), "Sub")
     require(reference(value) == word and power(adjust) == width, "expected subtraction of the modulus")
 
 

@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "899e9fe6bb460a06a36a579d41ec792a7fe65a0510bac15daf7a6c17817cc5c7"
+SNAPSHOT_SHA256 = "d36be94f394cdbc18a72ea5eba8db47b28de2967befaa84d30879c5efced8520"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -175,6 +175,12 @@ BIGINT_HEADERS = {
     TO_BIGINT: f"ToBigInt ( {ARGUMENT}{BIGINT_RESULT}",
     NUMBER_BIGINT: f"NumberToBigInt ( _number_: a Number, {BIGINT_RESULT}",
     BIGINT: "BigInt ( _value_ )",
+}
+NUMBER_WIDTH = DIRECTORY / "number_width.hthr"
+NUMBER_SIZES = {f"To{kind}{n}": f"to_{kind.lower()}{n}" for n in (32, 16, 8) for kind in ("Int", "Uint")}
+NUMBER_WIDTH_HEADERS = {
+    "sec-" + name.lower(): f"{name} ( {ARGUMENT}{OP_RESULT}an integral Number or a throw completion"
+    for name in NUMBER_SIZES
 }
 BIGINT_WIDTH = DIRECTORY / "bigint_width.hthr"
 WIDTH_HEADERS = {
@@ -379,6 +385,7 @@ HEADERS = {
     **CREATION_HEADERS,
     **CONSTRUCTOR_HEADERS,
     **BIGINT_HEADERS,
+    **NUMBER_WIDTH_HEADERS,
     **WIDTH_HEADERS,
     **ARITHMETIC_HEADERS,
     **PARTIAL_HEADERS,

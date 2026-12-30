@@ -1,0 +1,81 @@
+// The two reads correspond to signed and unsigned typed array writes
+// and to DataView writes. The observations keep these paths separate.
+import self::number_word_probe;
+
+namespace WordTrial {
+    theorem next_written({ w: ℕ }, x: BitVec(w), neg: Bool, pos: 0 < x.to_nat(), room: w <= 52):
+        BigN::word(w, signed(neg, JSWord::last_input(w, x.to_nat()) + 2 ^ w)) = bits(neg, x)
+    {
+        let n := JSWord::last_input(w, x.to_nat());
+        have ⟨same, _⟩ := JSWord::last_bits(w, x.to_nat(), pos, BitVec::to_nat_lt_pow(x), room);
+        have step := BigN::period(w, OfNat(n), 1);
+        rw(Int::one_mul) in step;
+        written(x, n + 2 ^ w, neg, step.trans(same).trans(BitVec::of_nat_to_nat(x)))
+    }
+
+    struct Pair {
+        signed_word: ℤ,
+        unsigned_word: ℤ,
+        signed_again: Bool,
+        unsigned_again: Bool,
+    }
+
+    struct Answer {
+        direct_signed: ℤ,
+        direct_unsigned: ℤ,
+        array_read: Pair,
+        view_read: Pair,
+    }
+
+    generate decidable_eq(Pair);
+
+    generate decidable_eq(Answer);
+
+    fn observe({ w: ℕ }, x: BitVec(w), neg: Bool) → Answer {
+        let n := JSWord::last_input(w, x.to_nat());
+        let a := SafeInteger::from_integer(signed(neg, n));
+        let b := signed(neg, n + 2 ^ w);
+        let pair := Pair::mk(
+            JSWord::integer(JSWord::narrow(true, w, a)), JSWord::integer(JSWord::narrow(false, w, a)),
+            retains(true, w, b), retains(false, w, b),
+        );
+        Answer::mk(BigN::cast(true, w, b), BigN::cast(false, w, b), pair, pair)
+    }
+
+    fn answer({ w: ℕ }, x: BitVec(w)) → Answer {
+        let p := Pair::mk(x.to_int(), OfNat(x.to_nat()), false, false);
+        Answer::mk(x.to_int(), OfNat(x.to_nat()), p, p)
+    }
+
+    theorem set({ w: ℕ }, x: BitVec(w), k: ℕ, high: x.bit_at(k)): 0 < x.to_nat() {
+        if pos: 0 < x.to_nat() {
+            pos
+        } else {
+            have zero: x.to_nat() = 0 := by omega;
+            have eq := BitVec::of_nat_to_nat(x).symm.trans(cong_fn(λ n => BitVec::of_nat(n, n := w), zero))
+                .trans(BitVec::of_nat_zero(w));
+            false_elim(BitVec::ne_zero_of_bit_true(w, x, k, high)(eq))
+        }
+    }
+
+    theorem sample(
+        { w: ℕ }, x: BitVec(w), neg: Bool, k: ℕ,
+        high: x.bit_at(k),
+        room: w <= 52,
+    ): observe(x, neg) = answer(bits(neg, x)) {
+        let r := x.to_nat();
+        let n := JSWord::last_input(w, r);
+        let a := SafeInteger::from_integer(signed(neg, n));
+        let b := signed(neg, n + 2 ^ w);
+        have pos := set(x, k, high);
+        have small := BitVec::to_nat_lt_pow(x);
+        have first: BigN::word(w, JSWord::integer(a)) = bits(neg, x) := last_written(x, neg, pos, room);
+        have read: ∀ sign: Bool, JSWord::integer(JSWord::narrow(sign, w, a)) = BigN::read(sign, w, bits(neg, x)) :=
+            λ sign => { rw(JSWord::recover(sign, w, a), BigN::view, first); Refl() };
+        have again: ∀ sign: Bool, retains(sign, w, b) = false := λ sign => lost(sign, neg, w, r, pos, small, room);
+        have next := next_written(x, neg, pos, room);
+        rw(observe, read(true), read(false), again(true), again(false), BigN::view(true, w, b),
+            BigN::view(false, w, b), next);
+        Refl()
+    }
+}

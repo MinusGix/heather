@@ -1,0 +1,39 @@
+// Informative notes in tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::number_cast_laws;
+
+namespace WordNotes {
+    theorem to_int32_after_to_int32<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, a: Value, s: S):
+        vm.to_int32(sym, p, a).bind(λ n => vm.to_int32(sym, p, Number(n))).run(s) =
+        vm.to_int32(sym, p, a).run(s)
+    {
+        vm.cast_twice(sym, p, true, true, 32, 32, a, s)
+    }
+
+    theorem to_int32_after_to_uint32<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, a: Value, s: S):
+        vm.to_uint32(sym, p, a).bind(λ n => vm.to_int32(sym, p, Number(n))).run(s) =
+        vm.to_int32(sym, p, a).run(s)
+    {
+        vm.cast_twice(sym, p, true, false, 32, 32, a, s)
+    }
+
+    theorem to_int32_negative_zero: JSNumber::zero(true).to_int32() = JSNumber::zero(false) { Refl() }
+
+    theorem to_uint32_after_to_uint32<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, a: Value, s: S):
+        vm.to_uint32(sym, p, a).bind(λ n => vm.to_uint32(sym, p, Number(n))).run(s) =
+        vm.to_uint32(sym, p, a).run(s)
+    {
+        vm.cast_twice(sym, p, false, false, 32, 32, a, s)
+    }
+
+    theorem to_uint32_after_to_int32<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, a: Value, s: S):
+        vm.to_int32(sym, p, a).bind(λ n => vm.to_uint32(sym, p, Number(n))).run(s) =
+        vm.to_uint32(sym, p, a).run(s)
+    {
+        vm.cast_twice(sym, p, false, true, 32, 32, a, s)
+    }
+
+    theorem to_uint32_negative_zero: JSNumber::zero(true).to_uint32() = JSNumber::zero(false) { Refl() }
+
+    theorem to_uint16_negative_zero: JSNumber::zero(true).to_uint16() = JSNumber::zero(false) { Refl() }
+}

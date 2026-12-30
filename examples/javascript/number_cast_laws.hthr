@@ -1,0 +1,46 @@
+// Interpret the composition notes on calls, keeping the error value
+// and final state in the equation. An object is converted only once.
+import self::number_residue;
+
+namespace Calls {
+    fn number_cast<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, w: ℕ, a: Value) → Eval<S, JSNumber> {
+        vm.to_number(symbol, p, a).map(λ n => JSWord::narrow(sign, w, n))
+    }
+
+    theorem cast_twice<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, outer, inner: Bool, w, m: ℕ, a: Value, s: S,
+        fits: ∥w <= m∥ := by omega,
+        room: ∥m <= 53∥ := by omega,
+    ):
+        vm.number_cast(symbol, p, inner, m, a).bind(
+            λ n => vm.number_cast(symbol, p, outer, w, Number(n))
+        ).run(s) =
+        vm.number_cast(symbol, p, outer, w, a).run(s)
+    {
+        let convert := vm.to_number(symbol, p, a);
+        let f := λ (n: JSNumber) => Eval::pure<S, JSNumber>(JSWord::narrow(inner, m, n));
+        let g := λ (n: JSNumber) => vm.number_cast(symbol, p, outer, w, Number(n));
+        have h := convert.then_eq(λ n => f(n).bind(g), λ n => Eval::pure(JSWord::narrow(outer, w, n)), s,
+            λ n t => cong_fn(λ x => (Ok(x), t), JSWord::collapse(outer, inner, w, m, n, fits, room)));
+        convert.sequence(f, g, s).symm.trans(h)
+    }
+
+    priv theorem same_number<S>(a, b: JSNumber, s: S, eq: Eval::pure(a).run(s) = Eval::pure(b).run(s)): a = b {
+        by ground(eq, Eval::pure)
+    }
+
+    theorem cast_twice_iff<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, outer, inner: Bool, w, m: ℕ, s: S,
+        wo: ∥w <= 53∥ := by omega, wi: ∥m <= 53∥ := by omega,
+    ):
+        (∀ a: Value, vm.number_cast(symbol, p, inner, m, a).bind(
+            λ n => vm.number_cast(symbol, p, outer, w, Number(n))
+        ).run(s) =
+            vm.number_cast(symbol, p, outer, w, a).run(s)) ↔ w <= m
+    {
+        ⟨λ all => JSWord::collapse_iff(outer, inner, w, m, wo, wi).mp(λ n =>
+            same_number(JSWord::narrow(outer, w, JSWord::narrow(inner, m, n)),
+                JSWord::narrow(outer, w, n), s, all(Number(n)))),
+            λ fits a => vm.cast_twice(symbol, p, outer, inner, w, m, a, s, fits, wi)⟩
+    }
+}

@@ -1,0 +1,63 @@
+// An inexact conversion from BigInt has a very special low word.
+// At least the discarded bits are zero even when rounding crosses
+// a binade boundary or overflows to an infinity.
+import self::number_vanishing;
+
+namespace JSWord {
+    priv theorem positive_bound(
+        k, n: ℕ,
+        big: 2 ^ (52 + k) <= n,
+        f: Finite(binary64),
+        value: SafeInteger::NumberFor(OfNat(n), FFin(f)),
+        room: k <= 971,
+    ): Rat::of_nat(2 ^ (52 + k)) <= fval(binary64, f) {
+        have fits: 1074 + k <= binary64.span := { have e: binary64.span = 2045 := Refl(); by omega };
+        have ⟨q, eq, rounded⟩ := value;
+        SafeInteger::rounded_above(f, SafeInteger::corner(k, fits), Rat::of_nat(n), Rat::of_nat(2 ^ (52 + k)), q,
+            SafeInteger::corner_value(k, fits), DecimalKey::nat_le(_, _, big), eq, rounded)
+    }
+
+    theorem rounded_large(
+        k: ℕ, z: ℤ,
+        big: 2 ^ (52 + k) <= z.nat_abs(),
+        f: Finite(binary64),
+        value: SafeInteger::NumberFor(z, FFin(f)),
+        room: ∥k <= 971∥ := by omega,
+    ): Large(k, f) {
+        match z {
+            OfNat(n) => Inl(positive_bound(k, n, big, f, value, room)),
+            NegSucc(n) => {
+                have high := positive_bound(k, Succ(n), big, Finite::neg(binary64, f),
+                    SafeInteger::negative(NegSucc(n), FFin(f), value), room);
+                have flip := fval_neg(binary64, f);
+                Inr(by linarith(high, flip))
+            },
+        }
+    }
+
+    priv theorem hidden(k, n: ℕ, pos: 0 < k, discarded: k <= IntegerRounding::discarded(n)): 2 ^ (52 + k) <= n {
+        rw(IntegerRounding::discarded) in discarded;
+        le_of_not_lt(_, _, λ small => {
+            have low := Nat::width_le.mpr(small);
+            lt_irrefl(0, by omega)
+        })
+    }
+
+    theorem rounded_bits(
+        k: ℕ, z: ℤ, n: JSNumber,
+        value: SafeInteger::NumberFor(z, n),
+        discarded: k <= IntegerRounding::discarded(z.nat_abs()),
+        room: ∥k <= 971∥ := by omega,
+    ): BigN::word(k, integer(n)) = BigN::word(k, 0) {
+        match k {
+            Zero => BigN::empty(_).trans(BigN::empty(_).symm),
+            Succ(i) => match n {
+                FFin(f) => {
+                    have big := hidden(Succ(i), z.nat_abs(), by omega, discarded);
+                    zeros(Succ(i), f, rounded_large(Succ(i), z, big, f, value, room), room)
+                },
+                _ => Refl(),
+            },
+        }
+    }
+}

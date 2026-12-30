@@ -1,0 +1,67 @@
+// In binary64 the spacing reaches 2^k at 2^(52+k). At and beyond
+// this magnitude no conversion can observe any of the low k bits.
+import self::number_residue;
+import self::binary_spacing;
+
+namespace JSWord {
+    fn Large(k: ℕ, f: Finite(binary64)) → Sort {
+        Rat::of_nat(2 ^ (52 + k)) <= fval(binary64, f) ∨ fval(binary64, f) <= -Rat::of_nat(2 ^ (52 + k))
+    }
+
+    theorem lattice(
+        k: ℕ, f: Finite(binary64),
+        high: Large(k, f),
+        room: ∥k <= 971∥ := by omega,
+    ): ∃ q: ℤ, integer(FFin(f)) = q * OfNat(2 ^ k) {
+        have fits: 1074 + k <= binary64.span := { have e: binary64.span = 2045 := Refl(); by omega };
+        match high {
+            Inl(pos) => {
+                have ⟨m, eq⟩ := SafeInteger::power_grid(k, f, pos, fits);
+                ⟨OfNat(m), { rw(integer, JSNumber::integer_index(f, OfNat(m * 2 ^ k), eq)); Refl() }⟩
+            },
+            Inr(neg) => {
+                have flip := fval_neg(binary64, f);
+                have ⟨m, eq⟩ := SafeInteger::power_grid(k, Finite::neg(binary64, f), by linarith(flip, neg), fits);
+                have value: fval(binary64, f) ≈ -Rat::of_nat(m * 2 ^ k) := by linarith(eq, flip);
+                have int := Rat::field.trans(value, Rat::field.symm(Rat::of_int_neg(OfNat(m * 2 ^ k))));
+                ⟨-OfNat(m), {
+                    rw(integer, JSNumber::integer_index(f, -OfNat(m * 2 ^ k), int));
+                    have same: -OfNat(m * 2 ^ k) = -OfNat(m) * OfNat(2 ^ k) := { rw(Int::of_nat_mul); by ring };
+                    same
+                }⟩
+            },
+        }
+    }
+
+    theorem zeros(
+        k: ℕ, f: Finite(binary64),
+        high: Large(k, f),
+        room: ∥k <= 971∥ := by omega,
+    ): BigN::word(k, integer(FFin(f))) = BigN::word(k, 0) {
+        have ⟨q, eq⟩ := lattice(k, f, high, room);
+        rw(eq);
+        BigN::multiple(k, q)
+    }
+
+    theorem vanishes(
+        sign: Bool, w: ℕ, f: Finite(binary64),
+        high: Large(w, f),
+        fits: ∥w <= 971∥ := by omega,
+    ): narrow(sign, w, FFin(f)) = JSNumber::zero(false) {
+        have h := BigN::cast_iff(sign, w, _, _).mpr(BigN::word_iff(w, _, _).mp(zeros(w, f, high, fits)));
+        rw(result, h, BigN::cast_zero);
+        positive_zero
+    }
+
+    theorem band_exact(
+        k, n: ℕ,
+        top: n < 2 ^ (53 + k),
+        low: 2 ^ k ∣ n,
+        room: ∥k <= 971∥ := by omega,
+    ): IntegerRounding::Representable(OfNat(n)) {
+        have bound: n.width() <= 53 + k := Nat::width_le.mpr(top);
+        have order: IntegerRounding::discarded(n) <= k := { rw(IntegerRounding::discarded); by omega };
+        IntegerRounding::sufficiency(n, ⟨by omega, dvd_trans(_, _, _, pow_two_pos(_),
+            pow_dvd_pow_of_le(2, _, _, two_positive, order), low)⟩)
+    }
+}

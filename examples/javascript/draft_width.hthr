@@ -1,6 +1,7 @@
 // Translated from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html.
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/draft.py --write.
 import self::bigint_bits;
+import self::integer_value;
 
 namespace Draft {
     // The positive bitWidth is Succ(k).
@@ -26,5 +27,35 @@ namespace Draft {
     fn to_biguint64<S>(vm: Calls<S>, symbol: ℕ, argument: Value) → Eval<S, ℤ> {
         let z <- vm.to_bigint(symbol, argument);
         Eval::pure(to_fixed_size_integer(Integral(z), false, 63))
+    }
+
+    fn to_int32<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, arg: Value) → Eval<S, JSNumber> {
+        vm.to_integer_or_infinity(symbol, policy, arg).map(λ z =>
+            SafeInteger::from_integer(to_fixed_size_integer(z, true, 31)))
+    }
+
+    fn to_uint32<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, arg: Value) → Eval<S, JSNumber> {
+        vm.to_integer_or_infinity(symbol, policy, arg).map(λ z =>
+            SafeInteger::from_integer(to_fixed_size_integer(z, false, 31)))
+    }
+
+    fn to_int16<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, arg: Value) → Eval<S, JSNumber> {
+        vm.to_integer_or_infinity(symbol, policy, arg).map(λ z =>
+            SafeInteger::from_integer(to_fixed_size_integer(z, true, 15)))
+    }
+
+    fn to_uint16<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, arg: Value) → Eval<S, JSNumber> {
+        vm.to_integer_or_infinity(symbol, policy, arg).map(λ z =>
+            SafeInteger::from_integer(to_fixed_size_integer(z, false, 15)))
+    }
+
+    fn to_int8<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, arg: Value) → Eval<S, JSNumber> {
+        vm.to_integer_or_infinity(symbol, policy, arg).map(λ z =>
+            SafeInteger::from_integer(to_fixed_size_integer(z, true, 7)))
+    }
+
+    fn to_uint8<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, arg: Value) → Eval<S, JSNumber> {
+        vm.to_integer_or_infinity(symbol, policy, arg).map(λ z =>
+            SafeInteger::from_integer(to_fixed_size_integer(z, false, 7)))
     }
 }

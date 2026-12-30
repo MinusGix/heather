@@ -1,9 +1,9 @@
-"""The draft's ToFixedSizeInteger and its fixed-width BigInt callers."""
+"""The draft's ToFixedSizeInteger and its fixed-width BigInt and Number callers."""
 import hashlib
 from textwrap import indent
 
 from references import Reader
-from source import DIRECTORY, WIDTH_HEADERS, read_algorithms
+from source import DIRECTORY, WIDTH_HEADERS, NUMBER_WIDTH_HEADERS, NUMBER_SIZES, read_algorithms
 from structured import require
 
 FIXED = "sec-tofixedsizeinteger"
@@ -12,10 +12,11 @@ HELPER = {
            "_bitWidth_: a positive integer, ): an integer",
 }
 BIGINT = {clause: header for clause, header in WIDTH_HEADERS.items() if clause.endswith("64")}
-SELECTED = HELPER | BIGINT
+CALLERS = BIGINT | NUMBER_WIDTH_HEADERS
+SELECTED = HELPER | CALLERS
 SNAPSHOT = DIRECTORY / "draft-width.html"
 OUTPUT = DIRECTORY / "draft_width.hthr"
-PIN = "d598f69ba0f136ee4c034b52c73e19efa4d0dc8fddb1e245fa03005d5a161a03"
+PIN = "ea1bc29b8b0a96273e07ee09ea1eeb03f18f6c663f14f55520096b88eb96dd98"
 
 
 def fixed(rule, prefix):
@@ -58,10 +59,28 @@ def caller(rule, prefix):
 }}"""
 
 
+def number_caller(rule, prefix):
+    r = Reader(rule)
+    value = r.bind(f'? ToIntegerOrInfinity({r.names["_argument_"]})')
+    mode, width = r.match(rf"Return 𝔽\(ToFixedSizeInteger\({value}, ~(signed|unsigned)~, ([1-9][0-9]*)\)\)\.")
+    r.finish()
+    require(int(width) <= 53, "need an exact integral Number")
+    sign = "true" if mode == "signed" else "false"
+    name = NUMBER_SIZES[rule.name]
+    return f"""fn {prefix}{name}<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, arg: Value) → Eval<S, JSNumber> {{
+    vm.to_integer_or_infinity(symbol, policy, arg).map(λ z =>
+        SafeInteger::from_integer({prefix}to_fixed_size_integer(z, {sign}, {int(width) - 1})))
+}}"""
+
+
 def body(rules, prefix=""):
-    helper, signed, unsigned = rules
-    require(tuple(r.clause for r in rules) == tuple(SELECTED), "expected two fixed-width BigInt conversions")
-    return "\n\n".join([fixed(helper, prefix), caller(signed, prefix), caller(unsigned, prefix)])
+    helper, *callers = rules
+    require(tuple(r.clause for r in rules) == tuple(SELECTED), "expected all fixed-width conversions")
+    parts = [fixed(helper, prefix)]
+    for rule in callers:
+        reader = caller if rule.clause in BIGINT else number_caller
+        parts.append(reader(rule, prefix))
+    return "\n\n".join(parts)
 
 
 def generate(snapshot, revision):
@@ -71,6 +90,7 @@ def generate(snapshot, revision):
     return f"""// Translated from tc39/ecma262@{revision}, spec.html.
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/draft.py --write.
 import self::bigint_bits;
+import self::integer_value;
 
 namespace Draft {{
 {indent(body(rules), "    ")}
@@ -79,10 +99,19 @@ namespace Draft {{
 
 
 def comparison(helper, callers):
-    # Check the helper on all its inputs, even though both callers use 64.
+    # Compare the helper at arbitrary positive width, independently of the callers.
     parts = [fixed(helper, "candidate_"),
              "theorem candidate_fixed_agrees: candidate_to_fixed_size_integer = to_fixed_size_integer { Refl() }"]
     for rule in callers:
+        if rule.clause in NUMBER_WIDTH_HEADERS:
+            name = NUMBER_SIZES[rule.name]
+            parts.append(number_caller(rule, "candidate_"))
+            parts.append(f"""theorem candidate_{name}_agrees<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, arg: Value, s: S):
+    candidate_{name}(vm, symbol, p, arg).run(s) = vm.{name}(symbol, p, arg).run(s)
+{{
+    {name}_agrees(vm, symbol, p, arg, s)
+}}""")
+            continue
         parts.append(caller(rule, "candidate_"))
         name = "to_bigint64" if rule.name == "ToBigInt64" else "to_biguint64"
         parts.append(f"""theorem candidate_{name}_agrees<S>(vm: Calls<S>, symbol: ℕ, arg: Value, s: S):

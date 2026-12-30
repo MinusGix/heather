@@ -12,7 +12,7 @@ from call_sites import calls
 from source import DIRECTORY, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "b92b5492e98f757c4f05a97bc15d6e175ac0ff0fbfd29aae8bb345dd29733a23"
+PIN = "4ceca67f4676fa475ec04dc1c54ef31f9855ed4ee5854aed4e3d293f4b019452"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -95,7 +95,7 @@ TYPES = {
     "a List of either ECMAScript language values or ~empty~": "List<SetCell>",
     "a code unit": "CodeUnit", "a code point": "CodePoint", "a Unicode code point": "CodePoint",
     "a sequence of Unicode code points": "List<CodePoint>", "a List of code points": "List<CodePoint>",
-    SIZE_NUMBER: "SizeNumber",
+    SIZE_NUMBER: "SizeNumber", "an integral Number": "IntegralNumber",
     POINT_INFO: "PointInfo", INTEGER_RANGE: "IntegerOrInfinity",
     "a non-negative integer": "Index", "a non-negative integer or ~not-found~": "Index|NotFound",
     "an ECMAScript language value": "Value",

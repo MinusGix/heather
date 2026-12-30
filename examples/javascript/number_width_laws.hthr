@@ -1,0 +1,41 @@
+// Project the mathematical integer first, including both infinities and signed zeros.
+// This also removes the early +0 return from later word proofs.
+import self::number_width;
+import self::bigint_optimal;
+
+namespace JSWord {
+    theorem positive_zero: SafeInteger::from_integer(0) = JSNumber::zero(false) { Refl() }
+
+    theorem result(sign: Bool, w: ℕ, n: JSNumber):
+        narrow(sign, w, n) = SafeInteger::from_integer(BigN::cast(sign, w, integer(n)))
+    {
+        have z := cong_fn(SafeInteger::from_integer, BigN::cast_zero(sign, w)).trans(positive_zero);
+        match n {
+            NaN(_) => z.symm,
+            Inf(_, _) => z.symm,
+            FFin(f) => {
+                rw(narrow, integer, JSNumber::integer_or_infinity);
+                if h: f.mag == 0 { z.symm } else { Refl() }
+            },
+        }
+    }
+
+    theorem view(sign: Bool, w: ℕ, n: JSNumber):
+        narrow(sign, w, n) = SafeInteger::from_integer(BigN::read(sign, w, BigN::word(w, integer(n))))
+    {
+        rw(result, BigN::view);
+        Refl()
+    }
+
+    theorem converted<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, a: Value, s: S, sign: Bool, w: ℕ):
+        vm.to_number(symbol, p, a).map(λ n => narrow(sign, w, n)).run(s) =
+        vm.to_number(symbol, p, a).map(λ n =>
+            SafeInteger::from_integer(BigN::read(sign, w, BigN::word(w, integer(n))))).run(s)
+    {
+        vm.to_number(symbol, p, a).then_eq(
+            λ n => Eval::pure(narrow(sign, w, n)),
+            λ n => Eval::pure(SafeInteger::from_integer(BigN::read(sign, w, BigN::word(w, integer(n))))), s,
+            λ n t => cong_fn(λ x => (Ok(x), t), view(sign, w, n)),
+        )
+    }
+}

@@ -1,0 +1,102 @@
+// One full period beyond the last exact occurrence, the integer
+// residue is unchanged. The Number must give a different answer.
+import self::number_gaps;
+import self::number_agreement;
+
+namespace JSWord {
+    theorem last_bits(w, r: ℕ, positive: 0 < r, small: r < 2 ^ w, room: w <= 52):
+        BigN::word(w, OfNat(last_input(w, r))) = BigN::word(w, OfNat(r)) ∧ IntegerRounding::Fits(last_input(w, r))
+    {
+        have ⟨below, low, _⟩ := trailing_spec(w, r, small, positive);
+        have repr := last_exact(w, trailing(w, r), r, room, small, below, low);
+        have rem := last_mod(w, trailing(w, r), r, room, small);
+        ⟨BitVec::of_nat_modeq(w, _, _, rem.trans(mod_of_lt(r, _, small).symm)),
+            IntegerRounding::necessity(_, repr)⟩
+    }
+
+    theorem next_misses(w, r: ℕ, positive: 0 < r, small: r < 2 ^ w, room: w <= 52):
+        ¬IntegerRounding::Fits(last_input(w, r) + 2 ^ w) ∧ ¬(2 ^ w ∣ last_input(w, r) + 2 ^ w)
+    {
+        let n := last_input(w, r);
+        let p := 2 ^ w;
+        have pos := pow_two_pos(w);
+        have step := add_mul_mod(n, p, 1, pos);
+        rw(mul_left_one) in step;
+        have rem: (n + p) % p = r := step.trans(last_mod(w, trailing(w, r), r, room, small));
+        ⟨
+            λ fits => {
+                have ⟨f, exact⟩ := IntegerRounding::sufficiency(n + p, fits);
+                have hit := unsigned_at(w, n + p, f, exact);
+                rw(rem) in hit;
+                have limit := greatest_input(w, r, small, positive, room).right(f, hit);
+                have above := DecimalKey::nat_lt(n, n + p, by omega);
+                have val: fval(binary64, f) ≈ Rat::of_nat(n + p) := exact;
+                have le: fval(binary64, f) <= Rat::of_nat(n) := limit;
+                have bad: Rat::of_nat(n) < Rat::of_nat(n) := by linarith(above, val, le);
+                lt_irrefl(n, Rat::lt_of_of_int_lt(OfNat(n), OfNat(n), bad))
+            },
+            λ dvd => {
+                have impossible: r = 0 := rem.symm.trans(dvd);
+                lt_irrefl(0, by omega)
+            },
+        ⟩
+    }
+}
+
+namespace WordTrial {
+    fn signed(neg: Bool, n: ℕ) → ℤ { if neg { -OfNat(n) } else { OfNat(n) } }
+
+    theorem size(neg: Bool, n: ℕ): signed(neg, n).nat_abs() = n {
+        match neg {
+            true => nat_abs_neg_of_nat(n),
+            false => Refl(),
+        }
+    }
+
+    fn bits({ w: ℕ }, neg: Bool, x: BitVec(w)) → BitVec(w) { if neg { x.neg() } else { x } }
+
+    theorem written(
+        { w: ℕ }, x: BitVec(w), n: ℕ, neg: Bool,
+        eq: BigN::word(w, OfNat(n)) = x,
+    ): BigN::word(w, signed(neg, n)) = bits(neg, x) {
+        match neg {
+            true => BitVec::of_int_neg(w, OfNat(n)).trans(cong_fn(BitVec::neg, eq)),
+            false => eq,
+        }
+    }
+
+    theorem last_written({ w: ℕ }, x: BitVec(w), neg: Bool, pos: 0 < x.to_nat(), room: w <= 52):
+        BigN::word(w, JSWord::rounded(signed(neg, JSWord::last_input(w, x.to_nat())))) = bits(neg, x)
+    {
+        let n := JSWord::last_input(w, x.to_nat());
+        have ⟨same, fits⟩ := JSWord::last_bits(w, x.to_nat(), pos, BitVec::to_nat_lt_pow(x), room);
+        have exact := IntegerRounding::representable_iff(signed(neg, n)).mpr({ rw(size); fits });
+        have ok := JSWord::exact_or_zero(w, signed(neg, n)).mpr(Inl(exact));
+        ok.trans(written(x, n, neg, same.trans(BitVec::of_nat_to_nat(x))))
+    }
+
+    fn retains(sign: Bool, w: ℕ, z: ℤ) → Bool {
+        if JSWord::integer(JSWord::narrow(sign, w, SafeInteger::from_integer(z))) = BigN::cast(sign, w, z) {
+            true
+        } else {
+            false
+        }
+    }
+
+    theorem lost(sign, neg: Bool, w, r: ℕ, pos: 0 < r, small: r < 2 ^ w, room: w <= 52):
+        retains(sign, w, signed(neg, JSWord::last_input(w, r) + 2 ^ w)) = false
+    {
+        let n := JSWord::last_input(w, r) + 2 ^ w;
+        let z := signed(neg, n);
+        have ⟨miss, nonzero⟩ := JSWord::next_misses(w, r, pos, small, room);
+        rw(retains);
+        if h: JSWord::integer(JSWord::narrow(sign, w, SafeInteger::from_integer(z))) = BigN::cast(sign, w, z) {
+            false_elim(match JSWord::routes(sign, w, z).mp(h) {
+                Inl(exact) => miss({ rw(-size(neg, n)); IntegerRounding::representable_iff(z).mp(exact) }),
+                Inr(clear) => nonzero({ rw(-size(neg, n)); clear }),
+            })
+        } else {
+            Refl()
+        }
+    }
+}

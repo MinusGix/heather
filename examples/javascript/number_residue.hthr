@@ -1,0 +1,102 @@
+// Exact readback. A width at most 53 is enough for the unsigned and
+// signed ranges, independently of the exponent in the input.
+import self::number_width_laws;
+import self::bigint_grid;
+import self::position_laws;
+
+namespace JSWord {
+    priv theorem signed_small(k: ℕ, z: ℤ, fits: fits_signed(z, k)): z.nat_abs() < 2 ^ Succ(k) {
+        have pos := pow_two_pos(k);
+        rw(pow_two_succ_add);
+        match z {
+            OfNat(n) => {
+                have high: n < 2 ^ k := fits.right;
+                have eq: OfNat(n).nat_abs() = n := Refl();
+                rw(eq);
+                by omega
+            },
+            NegSucc(n) => {
+                have low := bv_negative_bound(_, n, fits.left);
+                have eq: NegSucc(n).nat_abs() = Succ(n) := Refl();
+                rw(eq);
+                by omega
+            },
+        }
+    }
+
+    theorem small(sign: Bool, w: ℕ, z: ℤ): BigN::cast(sign, w, z).nat_abs() < 2 ^ w {
+        rw(BigN::view);
+        match sign {
+            false => BitVec::to_nat_lt_pow(BigN::word(w, z)),
+            true => match w {
+                Zero => { rw(-BigN::view, BigN::zero_width); pow_two_pos(0) },
+                Succ(k) => signed_small(k, _, BitVec::to_int_fits(k, BigN::word(Succ(k), z))),
+            },
+        }
+    }
+
+    theorem from_integral(n: JSNumber, z: ℤ, exact: Number(n).integral_number() = Some(z)): integer(n) = z {
+        match n {
+            FFin(f) => {
+                have value := JSNumber::integral_iff(f, z).mp(exact);
+                rw(integer, JSNumber::integer_index(f, z, value));
+                Refl()
+            },
+            _ => by ground(exact, Value::integral_number),
+        }
+    }
+
+    theorem exact(sign: Bool, w: ℕ, n: JSNumber, fits: ∥w <= 53∥ := by omega):
+        Number(narrow(sign, w, n)).integral_number() = Some(BigN::cast(sign, w, integer(n)))
+    {
+        rw(result);
+        IntegerRounding::small_exact(_, le_trans(le_of_lt(small(sign, w, integer(n))),
+            pow_le_pow_r(2, w, 53, two_positive, fits)))
+    }
+
+    theorem recover(sign: Bool, w: ℕ, n: JSNumber, fits: ∥w <= 53∥ := by omega):
+        integer(narrow(sign, w, n)) = BigN::cast(sign, w, integer(n))
+    {
+        from_integral(_, _, exact(sign, w, n, fits))
+    }
+
+    theorem same(sign: Bool, w: ℕ, a, b: JSNumber, fits: ∥w <= 53∥ := by omega):
+        narrow(sign, w, a) = narrow(sign, w, b) ↔ Int::ModEq(2 ^ w, integer(a), integer(b))
+    {
+        have iff := BigN::cast_iff(sign, w, integer(a), integer(b));
+        ⟨λ eq => iff.mp(recover(sign, w, a, fits).symm.trans(cong_fn(integer, eq)).trans(recover(sign, w, b, fits))),
+            λ h => { rw(result, result, iff.mpr(h)); Refl() }⟩
+    }
+
+    theorem collapse(
+        outer, inner: Bool, w, m: ℕ, n: JSNumber,
+        fits: w <= m,
+        room: m <= 53,
+    ): narrow(outer, w, narrow(inner, m, n)) = narrow(outer, w, n) {
+        rw(result, recover(inner, m, n, room), BigN::collapse(outer, inner, w, m, fits), result);
+        Refl()
+    }
+
+    theorem loss(outer, inner: Bool, w, m: ℕ, wider: m < w, room: w <= 53):
+        narrow(outer, w, narrow(inner, m, SafeInteger::from_integer(OfNat(2 ^ m)))) ≠
+        narrow(outer, w, SafeInteger::from_integer(OfNat(2 ^ m)))
+    {
+        let n := SafeInteger::from_integer(OfNat(2 ^ m));
+        have bound: m <= 53 := by omega;
+        have exact := from_integral(n, OfNat(2 ^ m), IntegerRounding::small_exact(_,
+            pow_le_pow_r(2, m, 53, two_positive, bound)));
+        λ eq => {
+            have wrong := recover(outer, w, narrow(inner, m, n), room).symm.trans(cong_fn(integer, eq))
+                .trans(recover(outer, w, n, room));
+            rw(recover(inner, m, n, bound), exact) in wrong;
+            BigN::loss(outer, inner, w, m, wider)(wrong)
+        }
+    }
+
+    theorem collapse_iff(outer, inner: Bool, w, m: ℕ, wo: ∥w <= 53∥ := by omega, wi: ∥m <= 53∥ := by omega):
+        (∀ n: JSNumber, narrow(outer, w, narrow(inner, m, n)) = narrow(outer, w, n)) ↔ w <= m
+    {
+        ⟨λ all => le_of_not_lt(m, w, λ h => loss(outer, inner, w, m, h, wo)(all(_))),
+            λ ok n => collapse(outer, inner, w, m, n, ok, wi)⟩
+    }
+}

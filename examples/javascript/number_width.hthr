@@ -1,0 +1,45 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::number_bits;
+
+// ECMA-262 #sec-toint32
+fn JSNumber::to_int32(n: JSNumber) → JSNumber { JSWord::narrow(true, 32, n) }
+
+fn Calls::to_int32<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
+    vm.to_number(symbol, policy, argument).map(JSNumber::to_int32)
+}
+
+// ECMA-262 #sec-touint32
+fn JSNumber::to_uint32(n: JSNumber) → JSNumber { JSWord::narrow(false, 32, n) }
+
+fn Calls::to_uint32<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
+    vm.to_number(symbol, policy, argument).map(JSNumber::to_uint32)
+}
+
+// ECMA-262 #sec-toint16
+fn JSNumber::to_int16(n: JSNumber) → JSNumber { JSWord::narrow(true, 16, n) }
+
+fn Calls::to_int16<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
+    vm.to_number(symbol, policy, argument).map(JSNumber::to_int16)
+}
+
+// ECMA-262 #sec-touint16
+fn JSNumber::to_uint16(n: JSNumber) → JSNumber { JSWord::narrow(false, 16, n) }
+
+fn Calls::to_uint16<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
+    vm.to_number(symbol, policy, argument).map(JSNumber::to_uint16)
+}
+
+// ECMA-262 #sec-toint8
+fn JSNumber::to_int8(n: JSNumber) → JSNumber { JSWord::narrow(true, 8, n) }
+
+fn Calls::to_int8<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
+    vm.to_number(symbol, policy, argument).map(JSNumber::to_int8)
+}
+
+// ECMA-262 #sec-touint8
+fn JSNumber::to_uint8(n: JSNumber) → JSNumber { JSWord::narrow(false, 8, n) }
+
+fn Calls::to_uint8<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
+    vm.to_number(symbol, policy, argument).map(JSNumber::to_uint8)
+}

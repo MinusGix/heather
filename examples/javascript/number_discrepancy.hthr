@@ -1,0 +1,49 @@
+// Compare an explicit conversion through Number with BigInt.asIntN
+// or BigInt.asUintN, including both constructors and the width check.
+import self::number_agreement;
+import self::number_cast_laws;
+
+namespace Calls {
+    fn via_number<X>(
+        vm: Calls<CreationHeap<X>>,
+        realms: Realms<CreationHeap<X>>,
+        symbol: ℕ,
+        p: NumericText::Policy,
+        sign: Bool,
+        w: ℕ,
+        z: ℤ,
+    ) → Eval<CreationHeap<X>, ℤ> {
+        let a <- vm.number_constructor(realms, None, symbol, p, Some(BigInt(z)));
+        let b <- vm.number_cast(symbol, p, sign, w, a);
+        vm.bigint_constructor(None, symbol, Number(b))
+    }
+
+    theorem via_number_value<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy, sign: Bool,
+        w: ℕ, z: ℤ, s: CreationHeap<X>,
+        fits: ∥w <= 53∥ := by omega,
+    ): vm.via_number(realms, symbol, p, sign, w, z).run(s) = (Ok(BigN::cast(sign, w, JSWord::rounded(z))), s) {
+        let n := SafeInteger::from_integer(z);
+        vm.bigint_integral(symbol, JSWord::narrow(sign, w, n), _, s, JSWord::exact(sign, w, n, fits))
+    }
+
+    priv theorem outputs<S>(a, b: ℤ, s: S): (Ok::<ℤ, Value>(a), s) = (Ok::<ℤ, Value>(b), s) ↔ a = b {
+        ⟨λ h => by ground(h), λ h => { rw(h); Refl() }⟩
+    }
+
+    theorem same_route<X>(
+        vm: Calls<CreationHeap<X>>, realms: Realms<CreationHeap<X>>, symbol: ℕ, p: NumericText::Policy, sign: Bool,
+        w: JSSize, z: ℤ, s: CreationHeap<X>,
+        fits: ∥w.value <= 53∥ := by omega,
+    ):
+        vm.via_number(realms, symbol, p, sign, w.value, z).run(s) =
+        vm.narrow(symbol, p, sign, Number(w.number()), BigInt(z)).run(s)
+            ↔ IntegerRounding::Representable(z) ∨ 2 ^ w.value ∣ z.nat_abs()
+    {
+        rw(vm.via_number_value(realms, symbol, p, sign, w.value, z, s, fits), vm.width_bigint);
+        have iff := JSWord::routes(sign, w.value, z, fits);
+        rw(JSWord::recover(sign, w.value, _, fits)) in iff;
+        have same := outputs(BigN::cast(sign, w.value, JSWord::rounded(z)), BigN::cast(sign, w.value, z), s);
+        ⟨λ h => iff.mp(same.mp(h)), λ h => same.mpr(iff.mpr(h))⟩
+    }
+}

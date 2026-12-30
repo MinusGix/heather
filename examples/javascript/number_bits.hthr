@@ -1,0 +1,23 @@
+// The return of positive zero precedes ℝ, which is only defined for finite inputs.
+import self::bigint_cast;
+import self::integer_value;
+
+namespace JSWord {
+    fn narrow(sign: Bool, w: ℕ, n: JSNumber) → JSNumber {
+        match n {
+            FFin(f) => if f.mag == 0 {
+                JSNumber::zero(false)
+            } else {
+                SafeInteger::from_integer(BigN::cast(sign, w, JSIndex::truncate(fval(binary64, f))))
+            },
+            _ => JSNumber::zero(false),
+        }
+    }
+
+    fn integer(n: JSNumber) → ℤ {
+        match n.integer_or_infinity() {
+            Integral(z) => z,
+            Unbounded(_) => 0,
+        }
+    }
+}

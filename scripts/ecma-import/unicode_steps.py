@@ -36,6 +36,8 @@ def math_only(line):
         return True
     if let := re.fullmatch(rf"Let {VAR} be (.+)\.", text):
         text = let[1]
+        if TRUNCATE.fullmatch(text):
+            return True
     if any(pattern.fullmatch(text) for pattern in (HIGH, LOW, PAIR)):
         return True
     if update := re.fullmatch(rf"Set {VAR} to (.+)\.", text):

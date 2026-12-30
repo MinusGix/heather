@@ -1,0 +1,77 @@
+// Every admissible residue already occurs within the first interval
+// [2^(52+k), 2^(53+k)). Adding r to its lower endpoint supplies a witness.
+import self::number_vanishing;
+
+namespace JSWord {
+    theorem shifted_value(
+        k, r: ℕ,
+        low: 2 ^ k ∣ r,
+        small: r < 2 ^ 52, fits: ∥k <= 971∥ := by omega,
+    ): IntegerRounding::Representable(OfNat(2 ^ (52 + k) + r)) {
+        have twice: 2 ^ (53 + k) = 2 ^ (52 + k) + 2 ^ (52 + k) := {
+            have eq: 53 + k = Succ(52 + k) := by omega;
+            rw(eq, pow_two_succ_add);
+            Refl()
+        };
+        have edge := pow_le_pow_r(2, 52, 52 + k, two_positive, by omega);
+        have high := pow_dvd_pow_of_le(2, k, 52 + k, two_positive, by omega);
+        band_exact(k, _, by omega, dvd_add(_, _, _, pow_two_pos(k), high, low), fits)
+    }
+
+    theorem offset(sign: Bool, w, e, r: ℕ, enough: w <= e):
+        BigN::cast(sign, w, OfNat(2 ^ e + r)) = BigN::cast(sign, w, OfNat(r))
+    {
+        have split: 2 ^ e = 2 ^ (e - w) * 2 ^ w := { rw(-pow_add, sub_add_cancel(w, e, enough)); Refl() };
+        rw(add_comm, split, Int::of_nat_add, Int::of_nat_mul);
+        BigN::cast_period(sign, w, OfNat(r), OfNat(2 ^ (e - w)))
+    }
+
+    theorem possible(k, w, r: ℕ, low: 2 ^ k ∣ r, small: r < 2 ^ w, fits: w <= 52, keep: k <= w):
+        ∃ f: Finite(binary64), Large(k, f) ∧ integer(narrow(false, w, FFin(f))) = OfNat(r)
+    {
+        let edge := 2 ^ (52 + k);
+        have tiny := lt_of_lt_of_le(small, pow_le_pow_r(2, w, 52, two_positive, fits));
+        have ⟨f, value⟩ := shifted_value(k, r, low, tiny);
+        have order := DecimalKey::nat_le(edge, edge + r, by omega);
+        have high: Large(k, f) := Inl(Rat::field.le_trans(order, Rat::field.le_of_same(Rat::field.symm(value))));
+        have exact: integer(FFin(f)) = OfNat(edge + r) := {
+            rw(integer, JSNumber::integer_index(_, OfNat(edge + r), value));
+            Refl()
+        };
+        ⟨f, high, {
+            rw(recover(false, w, FFin(f)), exact, offset(false, w, 52 + k, r, by omega));
+            BigN::natural_fixed(w, r).mpr(Nat::width_le.mpr(small))
+        }⟩
+    }
+
+    theorem necessary(
+        k, w, r: ℕ, f: Finite(binary64),
+        high: Large(k, f),
+        eq: integer(narrow(false, w, FFin(f))) = OfNat(r),
+        fits: w <= 53,
+        keep: k <= w,
+    ): r < 2 ^ w ∧ 2 ^ k ∣ r {
+        let z := integer(FFin(f));
+        have result: BigN::cast(false, w, z) = OfNat(r) := recover(false, w, FFin(f), fits).symm.trans(eq);
+        have small := JSWord::small(false, w, z);
+        rw(result) in small;
+        have reduced := BigN::collapse(false, false, k, w, keep, z);
+        rw(result) in reduced;
+        have same := BigN::word_iff(k, _, _).mpr(BigN::cast_iff(false, k, _, _).mp(reduced));
+        have zero: BitVec::of_nat(r, n := k) = BitVec::of_nat(0, n := k) := same.trans(zeros(k, f, high));
+        have low := BitVec::modeq_of_of_nat(k, r, 0, zero);
+        ⟨small, low.trans(mod_of_lt(0, _, pow_two_pos(k)))⟩
+    }
+
+    theorem spectrum(k, w, r: ℕ, keep: ∥k <= w∥ := by omega, fits: ∥w <= 52∥ := by omega):
+        (∃ f: Finite(binary64), Large(k, f) ∧ integer(narrow(false, w, FFin(f))) = OfNat(r)) ↔ r < 2 ^ w ∧ 2 ^ k ∣ r
+    {
+        ⟨
+            λ h => {
+                have ⟨f, high, eq⟩ := h;
+                necessary(k, w, r, f, high, eq, by omega, keep)
+            },
+            λ h => possible(k, w, r, h.right, h.left, fits, keep),
+        ⟩
+    }
+}

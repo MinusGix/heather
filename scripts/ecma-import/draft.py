@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare draft helper calls in Date, String, Array and BigInt with the released built-ins."""
+"""Compare draft helper calls in Date, String, Array, Number and BigInt with the released built-ins."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -10,6 +10,7 @@ from textwrap import indent
 import index_model
 import size_model
 import fixed_width
+import width_notes
 import bitwise_model
 from conversions import HINTS, date_receiver, string_literal
 from references import Reader
@@ -264,6 +265,7 @@ theorem candidate_date_agrees<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalForma
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, help="full spec.html at the pinned draft revision")
+    parser.add_argument("--width-proposal", type=Path, help="spec.html at the pinned revision of TC39 #4058")
     parser.add_argument("--write", action="store_true", help="regenerate the model instead of comparing files")
     args = parser.parse_args()
     if args.source:
@@ -275,7 +277,10 @@ def main():
         snapshot, index = (path.read_text(encoding="utf-8") for path in (SNAPSHOT, INDEX_SNAPSHOT))
         widths = fixed_width.SNAPSHOT.read_text(encoding="utf-8")
         bits = bitwise_model.SNAPSHOT.read_text(encoding="utf-8")
-    files = {SNAPSHOT: snapshot, OUTPUT: generate(snapshot), INDEX_SNAPSHOT: index, INDEX_OUTPUT: indices(index),
+    proposal = (width_notes.excerpt(args.width_proposal.read_bytes()) if args.width_proposal else
+                width_notes.PROPOSAL.read_text(encoding="utf-8"))
+    files = {width_notes.PROPOSAL: proposal, width_notes.DRAFT: width_notes.proposed(widths, proposal, REVISION),
+             SNAPSHOT: snapshot, OUTPUT: generate(snapshot), INDEX_SNAPSHOT: index, INDEX_OUTPUT: indices(index),
              fixed_width.SNAPSHOT: widths, fixed_width.OUTPUT: fixed_width.generate(widths, REVISION),
              bitwise_model.SNAPSHOT: bits, bitwise_model.OUTPUT: bitwise_model.generate(bits, REVISION)}
     for path, text in files.items():
@@ -283,7 +288,9 @@ def main():
             path.write_text(text, encoding="utf-8")
         elif path.read_bytes() != text.encode("utf-8"):
             raise ValueError(f"{path.name} is stale, review and regenerate with --write")
-    print(f"Draft {REVISION[:12]}: ValidateStringOption in Date, clamped ToLength and ToAbsoluteIndex in String and Array, ToFixedSizeInteger and inlined BigIntBitwiseOp")
+    print("ToFixedSizeInteger note: the draft quantifies over language values. "
+          "TC39 #4058 restricts the claim to valid inputs. The algorithm is unchanged.")
+    print(f"Draft {REVISION[:12]}: ValidateStringOption in Date, clamped ToLength and ToAbsoluteIndex in String and Array, ToFixedSizeInteger for Number and BigInt and inlined BigIntBitwiseOp")
 
 
 if __name__ == "__main__":

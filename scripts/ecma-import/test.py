@@ -23,6 +23,7 @@ import unicode_probes
 import access_probes
 import integer_probes
 import bigentry_probes
+import number_word_probes
 import width_probes
 import division_probes
 import shift_probes
@@ -33,6 +34,8 @@ import contracts
 import delete_probes
 import draft
 import fixed_width
+import number_width_tree
+import width_notes
 import width_tree
 import arithmetic_model
 import arithmetic_tree
@@ -88,7 +91,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, BIGINT_CONVERSIONS, BIGINT_HEADERS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, WIDTH_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
+from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, BIGINT_CONVERSIONS, BIGINT_HEADERS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, WIDTH_HEADERS, NUMBER_WIDTH, NUMBER_WIDTH_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
 from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
@@ -236,11 +239,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 193)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 199)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -292,8 +295,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (206, 1186))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (194, 1130, 50))
+        self.assertEqual((full["blocks"], full["steps"]), (212, 1219))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (200, 1163, 50))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -1173,6 +1176,83 @@ class SourceMap(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unbound"):
             arithmetic_tree.term(x, {})
 
+    def test_number_width_order_and_operands(self):
+        for name, old, new in [
+            ("ToUint32", '[id="step-touint32-return"] ', ""),
+            ("ToUint16", '[id="step-touint16-mod"] ', ""),
+            ("ToInt32", "? ToNumber", "! ToNumber"),
+            ("ToInt32", "is not finite", "is finite"),
+            ("ToInt32", "either *+0*", "either *-0*"),
+            ("ToUint32", "return *+0*", "return *-0*"),
+            ("ToInt8", "truncate", "floor"),
+            ("ToUint8", "ℝ(_number_)", "ℝ(_argument_)"),
+            ("ToUint8", "_int_ modulo", "_number_ modulo"),
+            ("ToInt16", "≥", ">"),
+            ("ToInt16", "<sup>15", "<sup>16"),
+            ("ToInt16", " - 2<sup>16", " - 2<sup>32"),
+            ("ToUint16", "Return 𝔽(_int16bit_)", "Return 𝔽(_int_)"),
+            ("ToUint16", "_int16bit_", "_int_"),
+        ]:
+            rule = self.named[name]
+            steps = tuple(s.replace(old, new) for s in rule.steps)
+            self.assertNotEqual(steps, rule.steps)
+            with self.subTest(name=name, edit=old), self.assertRaises(ValueError):
+                emit(replace(rule, steps=steps))
+        rule = self.named["ToInt8"]
+        for i, j in [(1, 2), (2, 3)]:
+            steps = list(rule.steps)
+            steps[i], steps[j] = steps[j], steps[i]
+            with self.assertRaises(ValueError):
+                check_rule(replace(rule, steps=tuple(steps)), self.interfaces)
+
+    def test_number_widths_bind_names_and_read_the_sign(self):
+        for name, before, after in [("ToInt8", "true, 8", "true, 16"), ("ToUint8", "false, 8", "false, 16")]:
+            rule = self.named[name]
+            steps = tuple(s.replace("_int8bit_", "_word_").replace("<sup>8", "<sup>16")
+                          .replace("<sup>7", "<sup>15") for s in rule.steps)
+            self.assertIn(before, emit(rule)[0])
+            self.assertIn(after, emit(replace(rule, steps=steps))[0])
+
+    def test_width_note_domains_and_source(self):
+        released = width_notes.released(SNAPSHOT)
+        self.assertEqual(released, width_notes.RELEASE.read_text(encoding="utf-8"))
+        self.assertEqual(released.count("theorem "), 7)
+        for before, after in [("ToInt32(ToUint32(", "ToInt32(ToInt32("),
+                              ("ToUint16 maps *-0*", "ToUint16 maps *+0*"),
+                              ("for all values of", "for some values of"),
+                              ("only difference", "first difference")]:
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                width_notes.released(SNAPSHOT.replace(before, after))
+        current = fixed_width.SNAPSHOT.read_text(encoding="utf-8")
+        proposal = width_notes.PROPOSAL.read_text(encoding="utf-8")
+        self.assertEqual(width_notes.proposed(current, proposal, draft.REVISION),
+                         width_notes.DRAFT.read_text(encoding="utf-8"))
+        for bad in [current.replace("for any ECMAScript", "for any other ECMAScript"),
+                    current.replace("~unsigned~, 32", "~signed~, 32"),
+                    current.replace("return 0.", "return 1.")]:
+            with self.assertRaises(ValueError):
+                width_notes.proposed(bad, proposal, draft.REVISION)
+        with self.assertRaises(ValueError):
+            width_notes.proposed(current, proposal + " ", draft.REVISION)
+
+    def test_structured_width_guard_keeps_both_zero_signs(self):
+        def zero(value):
+            return {"NumberLiteral": {"double": value}}
+
+        def ref(name):
+            return {"ReferenceExpression": {"ref": {"Variable": {"name": name, "nt": None}}}}
+
+        def guard(result=0.0, neg=-0.0, var="n", logic="Or"):
+            left = {"PredicateCondition": {"expr": ref("n"), "negation": True, "op": {"Finite": {}}}}
+            right = {"IsAreCondition": {"left": [ref(var)], "negation": False, "right": [zero(0.0), zero(neg)]}}
+            cond = {"CompoundCondition": {"left": left, "right": right, "op": {logic: {}}}}
+            return {"IfStep": {"cond": cond, "thenStep": {"ReturnStep": {"expr": zero(result)}}, "elseStep": None}}
+
+        number_width_tree.guard(guard(), "n")
+        for step in [guard(result=-0.0), guard(neg=0.0), guard(var="v"), guard(logic="And"), guard(neg=False)]:
+            with self.assertRaises(ValueError):
+                number_width_tree.guard(step, "n")
+
     def test_bigint_width_order_and_exponents(self):
         for name, old, new in [
             ("BigInt.asIntN", "ToIndex(_bits_)", "ToIndex(_bigint_)"),
@@ -1208,7 +1288,9 @@ class SourceMap(unittest.TestCase):
         self.assertEqual(code, fixed_width.OUTPUT.read_text(encoding="utf-8"))
         with self.assertRaises(ValueError):
             fixed_width.generate(raw + "\n", draft.REVISION)
-        helper, signed, unsigned = read_algorithms(raw, headers=fixed_width.SELECTED, productions={})
+        helper, signed, unsigned, *numbers = read_algorithms(raw, headers=fixed_width.SELECTED, productions={})
+        self.assertEqual({r.clause for r in numbers}, NUMBER_WIDTH_HEADERS.keys())
+        self.assertIn("candidate_to_fixed_size_integer(z, true, 31)", fixed_width.comparison(helper, numbers))
         self.assertIn("candidate_to_fixed_size_integer(Integral(z), true, 63)",
                       fixed_width.comparison(helper, [signed]))
         for old, new in [("return 0", "return 1"), ("~signed~", "~unsigned~"), ("≥", ">"),
@@ -1433,8 +1515,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 193, "steps": 1130, "tests": 387, "assertions": 50, "calls": 449,
-            "propagate": 281, "normal": 13, "refinements": 112, "from_assertions": 8, "suppressed": 4,
+            "rules": 199, "steps": 1163, "tests": 396, "assertions": 50, "calls": 455,
+            "propagate": 287, "normal": 13, "refinements": 112, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -2809,6 +2891,61 @@ class DivisionProbeTests(unittest.TestCase):
             self.assertEqual(proof.returncode, 0, proof.stdout)
 
 
+class NumberWordTests(unittest.TestCase):
+    def test_every_byte_and_trailing_zero_count(self):
+        p = number_word_probes
+        rows = list(p.cases())
+        self.assertEqual(len(rows), 1850)
+        self.assertEqual(len(set(c.term() for c in rows)), len(rows))
+        self.assertEqual(len(set(tuple(c.input()) for c in rows)), len(rows))
+        for w, sign in product(p.WIDTHS, [True, False]):
+            subset = [c for c in rows if c.w == w and c.negative == sign]
+            self.assertEqual({c.k for c in subset}, set(range(w)))
+            if w == 8:
+                self.assertEqual({c.r for c in subset}, set(range(1, 256)))
+        for case in rows:
+            w, a, b = map(int, case.input())
+            self.assertEqual(abs(b - a), 1 << w)
+            self.assertEqual(a % (1 << w), b % (1 << w))
+            self.assertEqual(int(float(a)), a)
+            self.assertNotEqual(int(float(b)) % (1 << w), b % (1 << w))
+            self.assertIn(case.name, p.predict(case))
+
+    def test_observations_preserve_signs_operands_and_both_storage_paths(self):
+        p = number_word_probes
+        case = p.Case(8, 1, True)
+        row = case.input() + ["-1", "255"] + ["-1", "255", False, False] * 2
+        self.assertEqual(p.statement(case, p.observation(row)), p.predict(case))
+        for i, value in [(0, True), (0, 16), (1, "-0"), (1, "123"), (2, "123"), (3, "255"), (4, "-1"),
+                         (5, "-129"), (6, 0), (7, 1), (8, "false"), (9, "+1"), (10, "256"), (11, None), (12, 0)]:
+            with self.subTest(field=i), self.assertRaises(ValueError):
+                p.statement(case, p.observation(row[:i] + [value] + row[i+1:]))
+        changed = set()
+        for i in range(3, len(row)):
+            answer = row.copy()
+            answer[i] = True if row[i] is False else "0"
+            changed.add(p.statement(case, p.observation(answer)))
+        self.assertEqual(len(changed), 10)
+        self.assertNotIn(p.predict(case), changed)
+
+    def test_first_and_next_disagreements_are_proved(self):
+        p = number_word_probes
+        c = p.Case(8, 1, False)
+        row = c.input() + ["1", "1"] + ["1", "1", False, False] * 2
+        wrong = []
+        for i, value in [(3, "-1"), (10, "0"), (12, True)]:
+            changed = row.copy()
+            changed[i] = value
+            wrong.append((c, p.statement(c, p.observation(changed))))
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            file = Path(tmp) / "comparison.hthr"
+            probe_results.equations(p.WORDS, file, [(c, p.predict(c))], wrong)
+            checked = probe_results.check(file)
+            self.assertEqual(checked.returncode, 0, checked.stdout)
+            probe_results.equations(p.WORDS, file, [wrong[0]])
+            self.assertNotEqual(probe_results.check(file).returncode, 0)
+
+
 class WidthProbeTests(unittest.TestCase):
     def test_sign_boundaries_and_periods(self):
         p = width_probes
@@ -4003,6 +4140,12 @@ class Check(unittest.TestCase):
         self.reject_mutation(compiler, "left.bind(λ x => right.bind(alg.binary(op, x)))",
                              "right.bind(λ y => left.bind(λ x => alg.binary(op, x, y)))",
                              "bigint_rewrite.hthr")
+
+    def test_number_width_changes_fail_the_checked_notes_and_draft(self):
+        self.reject_mutation(NUMBER_WIDTH, "narrow(true, 32, n)", "narrow(true, 16, n)", "number_width_notes.hthr")
+        self.reject_mutation(NUMBER_WIDTH, "narrow(false, 8, n)", "narrow(true, 8, n)", "draft_number_laws.hthr")
+        self.reject_mutation(fixed_width.OUTPUT, "to_fixed_size_integer(z, true, 31)",
+                             "to_fixed_size_integer(z, false, 31)", "draft_number_laws.hthr")
 
     def test_width_mutations_break_word_and_effect_proofs(self):
         self.reject_mutation(BIGINT_WIDTH, "BigN::signed(width.value, z)", "BigN::unsigned(width.value, z)",

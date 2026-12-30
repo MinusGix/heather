@@ -1,0 +1,102 @@
+// Agreement includes the single conversion hook, even when it throws.
+// The draft passes each infinity all the way to ToFixedSizeInteger.
+import self::draft_width_laws;
+import self::number_width_laws;
+
+namespace Draft {
+    theorem fixed_number(sign: Bool, k: ℕ, n: JSNumber):
+        SafeInteger::from_integer(to_fixed_size_integer(n.integer_or_infinity(), sign, k)) =
+        JSWord::narrow(sign, Succ(k), n)
+    {
+        rw(JSWord::result, JSWord::integer);
+        match n.integer_or_infinity() {
+            Integral(z) => cong_fn(SafeInteger::from_integer, fixed(k, sign, z)),
+            Unbounded(_) => cong_fn(SafeInteger::from_integer, BigN::cast_zero(sign, Succ(k)).symm),
+        }
+    }
+
+    theorem via_number<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, arg: Value, s: S, sign: Bool, k: ℕ):
+        vm.to_integer_or_infinity(symbol, p, arg).map(λ z =>
+            SafeInteger::from_integer(to_fixed_size_integer(z, sign, k))).run(s) =
+        vm.to_number(symbol, p, arg).map(λ n => JSWord::narrow(sign, Succ(k), n)).run(s)
+    {
+        rw(Calls::to_integer_or_infinity, Eval::map_map);
+        vm.to_number(symbol, p, arg).then_eq(
+            λ n => Eval::pure(SafeInteger::from_integer(to_fixed_size_integer(n.integer_or_infinity(), sign, k))),
+            λ n => Eval::pure(JSWord::narrow(sign, Succ(k), n)), s,
+            λ n t => cong_fn(λ x => (Ok(x), t), fixed_number(sign, k, n)),
+        )
+    }
+
+    theorem to_int32_agrees<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, arg: Value, s: S):
+        to_int32(vm, symbol, p, arg).run(s) = vm.to_int32(symbol, p, arg).run(s)
+    {
+        via_number(vm, symbol, p, arg, s, true, 31)
+    }
+
+    theorem to_uint32_agrees<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, arg: Value, s: S):
+        to_uint32(vm, symbol, p, arg).run(s) = vm.to_uint32(symbol, p, arg).run(s)
+    {
+        via_number(vm, symbol, p, arg, s, false, 31)
+    }
+
+    theorem to_int16_agrees<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, arg: Value, s: S):
+        to_int16(vm, symbol, p, arg).run(s) = vm.to_int16(symbol, p, arg).run(s)
+    {
+        via_number(vm, symbol, p, arg, s, true, 15)
+    }
+
+    theorem to_uint16_agrees<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, arg: Value, s: S):
+        to_uint16(vm, symbol, p, arg).run(s) = vm.to_uint16(symbol, p, arg).run(s)
+    {
+        via_number(vm, symbol, p, arg, s, false, 15)
+    }
+
+    theorem to_int8_agrees<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, arg: Value, s: S):
+        to_int8(vm, symbol, p, arg).run(s) = vm.to_int8(symbol, p, arg).run(s)
+    {
+        via_number(vm, symbol, p, arg, s, true, 7)
+    }
+
+    theorem to_uint8_agrees<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, arg: Value, s: S):
+        to_uint8(vm, symbol, p, arg).run(s) = vm.to_uint8(symbol, p, arg).run(s)
+    {
+        via_number(vm, symbol, p, arg, s, false, 7)
+    }
+
+    // The input is a mathematical integer or an infinity. Changing the
+    // signedness of the inner read works at every positive width.
+    theorem fixed_twice(outer, inner: Bool, k: ℕ, value: IntegerOrInfinity):
+        to_fixed_size_integer(Integral(to_fixed_size_integer(value, inner, k)), outer, k) =
+        to_fixed_size_integer(value, outer, k)
+    {
+        rw(fixed);
+        match value {
+            Integral(z) => {
+                rw(fixed, fixed);
+                BigN::collapse(outer, inner, Succ(k), Succ(k), le_refl(Succ(k)), z)
+            },
+            Unbounded(neg) => BigN::cast_zero(outer, Succ(k)),
+        }
+    }
+
+    fn from_value<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, a: Value, sign: Bool, k: ℕ) → Eval<S, ℤ> {
+        vm.to_integer_or_infinity(symbol, p, a).map(λ z => to_fixed_size_integer(z, sign, k))
+    }
+
+    theorem from_value_twice<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, a: Value, outer, inner: Bool, k: ℕ, s: S,
+    ):
+        from_value(vm, symbol, p, a, inner, k).map(λ i => to_fixed_size_integer(Integral(i), outer, k)).run(s) =
+        from_value(vm, symbol, p, a, outer, k).run(s)
+    {
+        let e := vm.to_integer_or_infinity(symbol, p, a);
+        have first := e.map_map(λ z => to_fixed_size_integer(z, inner, k),
+            λ i => to_fixed_size_integer(Integral(i), outer, k), s);
+        first.trans(e.then_eq(
+            λ z => Eval::pure(to_fixed_size_integer(Integral(to_fixed_size_integer(z, inner, k)), outer, k)),
+            λ z => Eval::pure(to_fixed_size_integer(z, outer, k)), s,
+            λ z t => cong_fn(λ x => (Ok(x), t), fixed_twice(outer, inner, k, z)),
+        ))
+    }
+}

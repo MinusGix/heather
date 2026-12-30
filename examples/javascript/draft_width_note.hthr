@@ -1,0 +1,30 @@
+// Informative note in tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html.
+// Domain corrected by tc39/ecma262#4058 at e69c413ae279618c85fc6844efb23aa9dc1a9906.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/draft.py --write.
+import self::draft_number_laws;
+
+namespace WidthNote {
+    // The proposal quantifies over valid inputs. The width is Succ(k).
+    theorem idempotent(value: IntegerOrInfinity, sign: Bool, k: ℕ):
+        Draft::to_fixed_size_integer(Integral(Draft::to_fixed_size_integer(value, sign, k)), sign, k) =
+        Draft::to_fixed_size_integer(value, sign, k)
+    {
+        Draft::fixed_twice(sign, sign, k, value)
+    }
+
+    theorem inverted(value: IntegerOrInfinity):
+        Draft::to_fixed_size_integer(Integral(Draft::to_fixed_size_integer(value, true, 31)), false, 31) =
+        Draft::to_fixed_size_integer(value, false, 31)
+    {
+        Draft::fixed_twice(false, true, 31, value)
+    }
+
+    // To state the claim for all language values, convert first.
+    theorem language_value<S>(vm: Calls<S>, sym: ℕ, p: NumericText::Policy, a: Value, inner, outer: Bool, k: ℕ, s: S):
+        Draft::from_value(vm, sym, p, a, inner, k).map(λ i =>
+            Draft::to_fixed_size_integer(Integral(i), outer, k)).run(s) =
+        Draft::from_value(vm, sym, p, a, outer, k).run(s)
+    {
+        Draft::from_value_twice(vm, sym, p, a, outer, inner, k, s)
+    }
+}

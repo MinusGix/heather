@@ -11,6 +11,8 @@ import sys
 
 import draft
 import fixed_width
+import width_notes
+from structured import require
 import bitwise_model
 import loose
 import numeric_grammar
@@ -20,7 +22,7 @@ import index_format
 import safe_notes
 from assignment import assignment
 from conversions import expand_coercible, expand_table
-from source import ARRAY_AT, INDEX_BUILTINS, STRING_BUILTINS, ARGUMENT, VALUE_RESULT
+from source import NUMBER_WIDTH_HEADERS, ARRAY_AT, INDEX_BUILTINS, STRING_BUILTINS, ARGUMENT, VALUE_RESULT
 from source import (BITWISE_LOOP, DIGIT_HEADERS, CORRECTIONS, DATE, DIRECTORY, HEADERS, INITIALIZE, REVISION, ROOT, TARGET, TYPEOF, UPSERT, Correction, clauses, correct,
                     numbered, pinned_snapshot, read_algorithms)
 from translate import VALUES, WEB_HOST, WEB_LABEL, emit, generate, verify
@@ -189,6 +191,7 @@ import number_predicates;
 import unbox;
 import bigint_conversions;
 import bigint_width;
+import number_width;
 import bigint_arithmetic;
 import bigint_partial;
 import bigint_shifts;
@@ -252,13 +255,27 @@ import references;"""]
         verify({draft.INDEX_OUTPUT: draft.indices(draft.INDEX_SNAPSHOT.read_text(encoding="utf-8"))})
         parts.append("import draft_size_laws;" if uses_array_helper else "import draft_index_laws;")
         rules.extend(read_algorithms(text, headers=draft.INDEX_HELPER, productions={}))
-    fixed = {rule.clause for rule in rules if rule.clause in fixed_width.BIGINT
+    fixed = {rule.clause for rule in rules if rule.clause in fixed_width.CALLERS
              and "ToFixedSizeInteger" in "\n".join(rule.steps)}
     if fixed:
         pinned = fixed_width.SNAPSHOT.read_text(encoding="utf-8")
         verify({fixed_width.OUTPUT: fixed_width.generate(pinned, draft.REVISION)})
-        parts.append("import draft_width_laws;")
+        parts.append("import draft_number_laws;")
         rules.extend(read_algorithms(text, headers=fixed_width.HELPER, productions={}))
+    if fixed & NUMBER_WIDTH_HEADERS.keys():
+        require(set(NUMBER_WIDTH_HEADERS) <= fixed, "review partial migration of Number conversions")
+        section = clauses(text, fixed_width.HELPER)[fixed_width.FIXED]
+        domain = width_notes.domain(section)
+        if full:
+            print(f"ToFixedSizeInteger note quantifier: {domain}. The operation accepts IntegerOrInfinity.")
+            if domain == "Value":
+                print("Checking the domain correction in TC39 #4058 and the separate claim with explicit conversion.")
+        proposal = width_notes.PROPOSAL.read_text(encoding="utf-8")
+        verify({width_notes.DRAFT: width_notes.proposed(pinned, proposal, draft.REVISION)})
+        parts.append("import draft_width_note;")
+    else:
+        verify({width_notes.RELEASE: width_notes.released(text)})
+        parts.append("import number_width_notes;")
     rules = correct(rules, corrections)
     if fixed:
         width_helper = rules.pop()

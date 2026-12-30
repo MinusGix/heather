@@ -16,6 +16,8 @@ import bigint_model
 import arithmetic_model
 import partial_arithmetic
 import shift_model
+import number_width
+import width_notes
 import bitwise_model
 import constructor_model
 import creation_model
@@ -43,7 +45,7 @@ from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVER
                     LOOSE, LOOSE_OPERATIONS, LOOSE_UNFOLD, OBJECT_HEADERS, ORDINARY, OUTPUT,
                     INDEX_HEADERS, POSITION, STRING_ACCESS, TO_INTEGER, SIZE_HEADERS, LENGTHS, PREDICATE_HEADERS, PREDICATES,
                     UNBOX_HEADERS, UNBOX,
-                    BIGINT_HEADERS, BIGINT_CONVERSIONS, WIDTH_HEADERS, BIGINT_WIDTH,
+                    BIGINT_HEADERS, BIGINT_CONVERSIONS, WIDTH_HEADERS, BIGINT_WIDTH, NUMBER_WIDTH_HEADERS, NUMBER_WIDTH,
                     ARITHMETIC_HEADERS, BIGINT_ARITHMETIC, PARTIAL_HEADERS, BIGINT_PARTIAL, SHIFT_HEADERS, BIGINT_SHIFTS,
                     BITWISE_HEADERS, BIGINT_BITWISE,
                     CONSTRUCTOR_HEADERS, CONSTRUCTORS,
@@ -401,6 +403,8 @@ def emit(algorithm):
             return partial_arithmetic.operation(algorithm), None
         if algorithm.clause in ARITHMETIC_HEADERS:
             return arithmetic_model.operation(algorithm), None
+        if algorithm.clause in NUMBER_WIDTH_HEADERS:
+            return number_width.operation(algorithm), None
         if algorithm.clause in WIDTH_HEADERS:
             return bigint_model.narrow(algorithm), None
         if algorithm.clause in BIGINT_HEADERS:
@@ -470,6 +474,8 @@ def destination(algorithm):
         return BIGINT_PARTIAL
     if algorithm.clause in ARITHMETIC_HEADERS:
         return BIGINT_ARITHMETIC
+    if algorithm.clause in NUMBER_WIDTH_HEADERS:
+        return NUMBER_WIDTH
     if algorithm.clause in WIDTH_HEADERS:
         return BIGINT_WIDTH
     if algorithm.clause in BIGINT_HEADERS:
@@ -540,7 +546,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),
               (BIGINT_ARITHMETIC, "values"), (BIGINT_PARTIAL, "records"), (BIGINT_SHIFTS, "values"),
               (BIGINT_BITWISE, "bigint_bits_kernel"),
-              (BIGINT_WIDTH, "bigint_bits"), (UNBOX, "primitive_slots"), (PREDICATES, "integral_number"),
+              (NUMBER_WIDTH, "number_bits"), (BIGINT_WIDTH, "bigint_bits"), (UNBOX, "primitive_slots"), (PREDICATES, "integral_number"),
                (POSITION, "truncation"), (STRING_ACCESS, "string_offsets"), (LENGTHS, "size_data"),
               (ENCODING, "unicode_data"), (CODE_POINTS, "encoding"), (WELL_FORMED, "conversions"),
               (ORDER, "numbers"), (COLLECTIONS, "collection_data"), (VISITS, "traversal_data"),
@@ -660,6 +666,7 @@ def main():
     if args.source:
         source_map.verify_upstream(index, raw.decode("utf-8"))
     generated[catalogue.PATH] = catalogue.render(index)
+    generated[width_notes.RELEASE] = width_notes.released(snapshot)
     report = explain(args.show, algorithms, CORRECTIONS, generated) if args.show is not None else None
     uses = source_map.uses(index, args.uses) if args.uses is not None else None
     if args.source:

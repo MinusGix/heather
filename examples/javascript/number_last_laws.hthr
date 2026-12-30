@@ -1,0 +1,89 @@
+// Each nonzero residue has a greatest finite preimage. The next
+// number in its congruence class lies beyond the change in spacing.
+import self::number_last_residue;
+import self::number_boundary;
+
+namespace JSWord {
+    theorem modular_gap(a, b, p: ℕ, less: a < b, same: a % p = b % p): a + p <= b {
+        have x := div_mul_add_mod(a, p);
+        have y := div_mul_add_mod(b, p);
+        have lt := lt_of_not_le(a / p, b / p, λ back => {
+            have le := mul_le_mono_r(p, b / p, a / p, back);
+            lt_irrefl(a, by omega)
+        });
+        have bound := mul_le_mono_r(p, Succ(a / p), b / p, lt);
+        rw(mul_succ_left) in bound;
+        by omega
+    }
+
+    theorem unsigned_at(
+        w, n: ℕ, f: Finite(binary64),
+        value: fval(binary64, f) ≈ Rat::of_nat(n),
+        fits: ∥w <= 53∥ := by omega,
+    ): integer(narrow(false, w, FFin(f))) = OfNat(n % 2 ^ w) {
+        have exact: integer(FFin(f)) = OfNat(n) := { rw(integer, JSNumber::integer_index(f, OfNat(n), value)); Refl() };
+        rw(recover(false, w, _, fits), exact, BigN::cast);
+        BigN::unsigned_word(w, OfNat(n)).trans(cong_fn(OfNat, BitVec::to_nat_of_nat_mod(w, n)))
+    }
+
+    priv theorem above_exact(
+        a, k: ℕ, f: Finite(binary64),
+        high: 2 ^ (52 + k) <= a,
+        room: k <= 52,
+        lt: Rat::of_nat(a) < fval(binary64, f),
+    ): ∃ b: ℕ, fval(binary64, f) ≈ Rat::of_nat(b) ∧ a < b {
+        have base := DecimalKey::nat_le(2 ^ (52 + k), a, high);
+        have fits: 1074 + k <= binary64.span := { have e: binary64.span = 2045 := Refl(); by omega };
+        have ⟨b, value⟩ := SafeInteger::power_grid(k, f, by linarith(base, lt), fits);
+        have order: Rat::of_nat(a) < Rat::of_nat(b * 2 ^ k) := by linarith(lt, value);
+        ⟨b * 2 ^ k, value, Rat::lt_of_of_int_lt(OfNat(a), OfNat(b * 2 ^ k), order)⟩
+    }
+
+    priv theorem jump(
+        w, k, r, b: ℕ,
+        fits: w <= 52,
+        small: r < 2 ^ w,
+        less: last(w, k, r) < b,
+        same: b % 2 ^ w = r,
+    ): 2 ^ (52 + Succ(k)) <= b {
+        have next := last_range(w, k, r, fits, small).right.right;
+        have gap := modular_gap(_, b, 2 ^ w, less, last_mod(w, k, r, fits, small).trans(same.symm));
+        have e: 52 + Succ(k) = 53 + k := by omega;
+        rw(e);
+        by omega
+    }
+
+    theorem maximum(
+        w, k, r: ℕ, f: Finite(binary64),
+        answer: integer(narrow(false, w, FFin(f))) = OfNat(r),
+        fits: w <= 52,
+        small: r < 2 ^ w,
+        keep: k < w,
+        bit: ¬(2 ^ Succ(k) ∣ r),
+    ): fval(binary64, f) <= Rat::of_nat(last(w, k, r)) {
+        let a := last(w, k, r);
+        if ok: fval(binary64, f) <= Rat::of_nat(a) {
+            ok
+        } else {
+            have over := Rat::lt_of_not_le(_, _, ok);
+            have base := last_range(w, k, r, fits, small).left;
+            have ⟨b, value, less⟩ := above_exact(a, k, f, base, by omega, over);
+            have same := Int::of_nat_inj(_, r, unsigned_at(w, b, f, value).symm.trans(answer));
+            have edge := DecimalKey::nat_le(_, b, jump(w, k, r, b, fits, small, less, same));
+            have high: Large(Succ(k), f) := Inl(by linarith(value, edge));
+            false_elim(bit(necessary(Succ(k), w, r, f, high, answer, by omega, keep).right))
+        }
+    }
+
+    theorem greatest(w, k, r: ℕ, fits: w <= 52, small: r < 2 ^ w, keep: k < w, low: 2 ^ k ∣ r, bit: ¬(2 ^ Succ(k) ∣ r)):
+        (∃ f: Finite(binary64), fval(binary64, f) ≈ Rat::of_nat(last(w, k, r))
+            ∧ integer(narrow(false, w, FFin(f))) = OfNat(r))
+            ∧ (∀ g: Finite(binary64), integer(narrow(false, w, FFin(g))) = OfNat(r)
+                → fval(binary64, g) <= Rat::of_nat(last(w, k, r)))
+    {
+        have ⟨f, exact⟩ := last_exact(w, k, r, fits, small, keep, low);
+        have hit := unsigned_at(w, last(w, k, r), f, exact);
+        rw(last_mod(w, k, r, fits, small)) in hit;
+        ⟨⟨f, exact, hit⟩, λ g h => maximum(w, k, r, g, h, fits, small, keep, bit)⟩
+    }
+}

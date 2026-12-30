@@ -1,0 +1,53 @@
+// Compute k from the requested output. This discharges the divisibility
+// hypotheses for every nonzero w-bit residue, including the high bit.
+import self::number_last_laws;
+import std::data::bitvec::count;
+
+namespace JSWord {
+    fn trailing(w, r: ℕ) → ℕ { BitVec::of_nat(r, n := w).trailing_zeros() }
+
+    theorem zeros_iff(w, r, k: ℕ, fits: k <= w):
+        BitVec::of_nat(r, n := w).resize(k) = BitVec::zero(n := k) ↔ 2 ^ k ∣ r
+    {
+        rw(BitVec::of_nat_narrowed(k, w, fits, r));
+        ⟨
+            λ eq => BitVec::to_nat_of_nat_mod(k, r).symm.trans(cong_fn(BitVec::to_nat, eq))
+                .trans(BitVec::to_nat_zero(k)),
+                λ h => BitVec::of_nat_modeq(k, r, 0, { have eq: r % 2 ^ k = 0 := h; eq.trans(mod_of_lt(0, _, pow_two_pos(k)).symm) })
+                .trans(BitVec::of_nat_zero(k)),
+        ⟩
+    }
+
+    theorem trailing_spec(w, r: ℕ, small: r < 2 ^ w, positive: 0 < r):
+        trailing(w, r) < w ∧ 2 ^ trailing(w, r) ∣ r ∧ ¬(2 ^ Succ(trailing(w, r)) ∣ r)
+    {
+        let x := BitVec::of_nat(r, n := w);
+        let k := x.trailing_zeros();
+        have fits := BitVec::trailing_zeros_lt_of_ne_zero(w, x, λ zero => {
+            have eq := BitVec::to_nat_of_nat(w, r, small).symm.trans(cong_fn(BitVec::to_nat, zero))
+                .trans(BitVec::to_nat_zero(w));
+            lt_irrefl(0, by omega)
+        });
+        have clear := BitVec::eq_zero_of_bits_false(k, x.resize(k), λ i low =>
+            BitVec::bit_at_resize(x, k, i, low).trans(BitVec::bit_at_under_trailing_zeros(w, x, i, low)));
+        have first: x.resize(Succ(k)).bit_at(k) := {
+            rw(BitVec::bit_at_resize(x, Succ(k), k, by omega));
+            BitVec::bit_at_trailing_zeros(w, x, fits)
+        };
+        have nonzero := BitVec::ne_zero_of_bit_true(Succ(k), x.resize(Succ(k)), k, first);
+        ⟨fits, zeros_iff(w, r, k, le_of_lt(fits)).mp(clear),
+            λ h => nonzero(zeros_iff(w, r, Succ(k), fits).mpr(h))⟩
+    }
+
+    fn last_input(w, r: ℕ) → ℕ { last(w, trailing(w, r), r) }
+
+    theorem greatest_input(w, r: ℕ, small: r < 2 ^ w, positive: 0 < r, fits: ∥w <= 52∥ := by omega):
+        (∃ f: Finite(binary64), fval(binary64, f) ≈ Rat::of_nat(last_input(w, r))
+            ∧ integer(narrow(false, w, FFin(f))) = OfNat(r))
+            ∧ (∀ g: Finite(binary64), integer(narrow(false, w, FFin(g))) = OfNat(r)
+                → fval(binary64, g) <= Rat::of_nat(last_input(w, r)))
+    {
+        have ⟨below, low, bit⟩ := trailing_spec(w, r, small, positive);
+        greatest(w, trailing(w, r), r, fits, small, below, low, bit)
+    }
+}

@@ -23,6 +23,102 @@
       </emu-note>
     </emu-clause>
 
+    <emu-clause id="sec-toint32" type="abstract operation">
+      <h1>
+        ToInt32 (
+          _arg_: an ECMAScript language value,
+        ): either a normal completion containing an integral Number or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _arg_ to one of 2<sup>32</sup> integral Number values in the inclusive interval from 𝔽(-2<sup>31</sup>) to 𝔽(2<sup>31</sup> - 1), excluding *-0*<sub>𝔽</sub>.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _int_ be ? ToIntegerOrInfinity(_arg_).
+        1. Return 𝔽(ToFixedSizeInteger(_int_, ~signed~, 32)).
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-touint32" type="abstract operation">
+      <h1>
+        ToUint32 (
+          _arg_: an ECMAScript language value,
+        ): either a normal completion containing an integral Number or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _arg_ to one of 2<sup>32</sup> integral Number values in the inclusive interval from *+0*<sub>𝔽</sub> to 𝔽(2<sup>32</sup> - 1).</dd>
+      </dl>
+      <emu-alg>
+        1. Let _int_ be ? ToIntegerOrInfinity(_arg_).
+        1. Return 𝔽(ToFixedSizeInteger(_int_, ~unsigned~, 32)).
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-toint16" type="abstract operation">
+      <h1>
+        ToInt16 (
+          _arg_: an ECMAScript language value,
+        ): either a normal completion containing an integral Number or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _arg_ to one of 2<sup>16</sup> integral Number values in the inclusive interval from 𝔽(-2<sup>15</sup>) to 𝔽(2<sup>15</sup> - 1), excluding *-0*<sub>𝔽</sub>.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _int_ be ? ToIntegerOrInfinity(_arg_).
+        1. Return 𝔽(ToFixedSizeInteger(_int_, ~signed~, 16)).
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-touint16" type="abstract operation">
+      <h1>
+        ToUint16 (
+          _arg_: an ECMAScript language value,
+        ): either a normal completion containing an integral Number or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _arg_ to one of 2<sup>16</sup> integral Number values in the inclusive interval from *+0*<sub>𝔽</sub> to 𝔽(2<sup>16</sup> - 1).</dd>
+      </dl>
+      <emu-alg>
+        1. Let _int_ be ? ToIntegerOrInfinity(_arg_).
+        1. Return 𝔽(ToFixedSizeInteger(_int_, ~unsigned~, 16)).
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-toint8" type="abstract operation">
+      <h1>
+        ToInt8 (
+          _arg_: an ECMAScript language value,
+        ): either a normal completion containing an integral Number or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _arg_ to one of 2<sup>8</sup> integral Number values in the inclusive interval from *-128*<sub>𝔽</sub> to *127*<sub>𝔽</sub>, excluding *-0*<sub>𝔽</sub>.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _int_ be ? ToIntegerOrInfinity(_arg_).
+        1. Return 𝔽(ToFixedSizeInteger(_int_, ~signed~, 8)).
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-touint8" type="abstract operation">
+      <h1>
+        ToUint8 (
+          _arg_: an ECMAScript language value,
+        ): either a normal completion containing an integral Number or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _arg_ to one of 2<sup>8</sup> integral Number values in the inclusive interval from *+0*<sub>𝔽</sub> to *255*<sub>𝔽</sub>.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _int_ be ? ToIntegerOrInfinity(_arg_).
+        1. Return 𝔽(ToFixedSizeInteger(_int_, ~unsigned~, 8)).
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-tobigint64" type="abstract operation">
       <h1>
         ToBigInt64 (

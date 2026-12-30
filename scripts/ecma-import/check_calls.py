@@ -10,11 +10,12 @@ import re
 import size_steps as size
 import partial_arithmetic as numeric
 import bitwise_model
+import number_width
 import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls
 from contracts import TYPES
-from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
+from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_HEADERS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
                     INTERNAL_RECEIVERS, numbered)
 
 # Proxy and callable are overlapping classes. Keep their intersection
@@ -707,7 +708,10 @@ def check_rule(rule, catalog):
             result[path] = test, sites
             if rule.clause == BITWISE_LOOP and bitwise_model.update(flow.declared, path, text, catalog):
                 continue
-            if rule.clause in WIDTH_HEADERS and width_step(rule, flow, text, path, catalog):
+            if rule.clause in NUMBER_WIDTH_HEADERS and number_width.update(flow, text, path, catalog):
+                if text.startswith("Return "):
+                    flow = None
+            elif rule.clause in WIDTH_HEADERS and width_step(rule, flow, text, path, catalog):
                 if text.startswith("Return "):
                     flow = None
             elif path in blocks:
