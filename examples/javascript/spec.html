@@ -799,6 +799,40 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-tolength" type="abstract operation">
+      <h1>
+        ToLength (
+          _argument_: an ECMAScript language value,
+        ): either a normal completion containing a non-negative integral Number or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It clamps and truncates _argument_ to a non-negative integral Number suitable for use as the length of an array-like object.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _len_ be ? ToIntegerOrInfinity(_argument_).
+        1. If _len_ ≤ 0, return *+0*<sub>𝔽</sub>.
+        1. Return 𝔽(min(_len_, 2<sup>53</sup> - 1)).
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-toindex" type="abstract operation">
+      <h1>
+        ToIndex (
+          _value_: an ECMAScript language value,
+        ): either a normal completion containing a non-negative integer or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _value_ to an integer and returns that integer if it is non-negative and corresponds with an integer index. Otherwise, it throws an exception.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _integer_ be ? ToIntegerOrInfinity(_value_).
+        1. If _integer_ is not in the inclusive interval from 0 to 2<sup>53</sup> - 1, throw a *RangeError* exception.
+        1. Return _integer_.
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-requireobjectcoercible" type="abstract operation" oldids="table-requireobjectcoercible-results,table-14">
       <h1>
         RequireObjectCoercible (
@@ -1236,6 +1270,28 @@
         1. If IsCallable(_F_) is *false*, throw a *TypeError* exception.
         1. Return ? <emu-meta effects="user-code">_F_.[[Call]](_V_, _argumentsList_)</emu-meta>.
       </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-lengthofarraylike" type="abstract operation">
+      <h1>
+        LengthOfArrayLike (
+          _obj_: an Object,
+        ): either a normal completion containing a non-negative integer or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It returns the value of the *"length"* property of an array-like object.</dd>
+      </dl>
+      <emu-alg>
+        1. Return ℝ(? ToLength(? Get(_obj_, *"length"*))).
+      </emu-alg>
+      <p>An <dfn variants="array-like objects">array-like object</dfn> is any object for which this operation returns a normal completion.</p>
+      <emu-note>
+        Typically, an array-like object would also have some properties with integer index names. However, that is not a requirement of this definition.
+      </emu-note>
+      <emu-note>
+        Arrays and String objects are examples of array-like objects.
+      </emu-note>
     </emu-clause>
 
     <emu-clause id="sec-privateelementfind" type="abstract operation">
@@ -2564,6 +2620,21 @@
               1. Set _result_ to the string-concatenation of _result_ and UTF16EncodeCodePoint(_cp_.[[CodePoint]]).
             1. Set _k_ to _k_ + _cp_.[[CodeUnitCount]].
           1. Return _result_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-array.prototype.at" type="built-in function">
+        <h1>Array.prototype.at ( _index_ )</h1>
+        <emu-alg>
+          1. Let _O_ be ? ToObject(*this* value).
+          1. Let _len_ be ? LengthOfArrayLike(_O_).
+          1. Let _relativeIndex_ be ? ToIntegerOrInfinity(_index_).
+          1. If _relativeIndex_ ≥ 0, then
+            1. Let _k_ be _relativeIndex_.
+          1. Else,
+            1. Let _k_ be _len_ + _relativeIndex_.
+          1. If _k_ &lt; 0 or _k_ ≥ _len_, return *undefined*.
+          1. Return ? Get(_O_, ! ToString(𝔽(_k_))).
         </emu-alg>
       </emu-clause>
 

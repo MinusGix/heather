@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import re
 
 from source import PARAMETER
+from size_steps import mathematical_return
 from unicode_steps import math_only
 
 # A marker applies to the immediate call only. Preserve the original
@@ -59,7 +60,7 @@ def arguments(line, start):
 
 
 def calls(line):
-    if "(" in line and math_only(line):
+    if "(" in line and (math_only(line) or mathematical_return(line)):
         return []
     found = []
     openings = set()

@@ -16,7 +16,7 @@ import unicode_model
 import index_model
 from assignment import assignment
 from conversions import expand_coercible, expand_table
-from source import INDEX_BUILTINS, STRING_BUILTINS, ARGUMENT, VALUE_RESULT
+from source import ARRAY_AT, INDEX_BUILTINS, STRING_BUILTINS, ARGUMENT, VALUE_RESULT
 from source import (CORRECTIONS, DATE, DIRECTORY, HEADERS, INITIALIZE, REVISION, ROOT, TARGET, TYPEOF, UPSERT, Correction, clauses, correct,
                     numbered, pinned_snapshot, read_algorithms)
 from translate import VALUES, WEB_HOST, WEB_LABEL, emit, generate, verify
@@ -178,6 +178,7 @@ import keyed;
 import visits;
 import well_formed;
 import string_access;
+import lengths;
 import loose;
 import references;"""]
     text = candidate.decode("utf-8")
@@ -208,9 +209,12 @@ import references;"""]
         parts.append("import draft_laws;")
         rules.extend(read_algorithms(text, headers=draft.HELPER, productions={}))
     needs_absolute = any(r.clause == draft.AT and "ToAbsoluteIndex" in "\n".join(r.steps) for r in rules)
+    uses_array_helper = any(r.clause == ARRAY_AT and "ToAbsoluteIndex" in "\n".join(r.steps) for r in rules)
+    if uses_array_helper and not needs_absolute:
+        raise ValueError("review the new Array use of ToAbsoluteIndex independently of String")
     if needs_absolute:
         verify({draft.INDEX_OUTPUT: draft.indices(draft.INDEX_SNAPSHOT.read_text(encoding="utf-8"))})
-        parts.append("import draft_index_laws;")
+        parts.append("import draft_size_laws;" if uses_array_helper else "import draft_index_laws;")
         rules.extend(read_algorithms(text, headers=draft.INDEX_HELPER, productions={}))
     rules = correct(rules, corrections)
     if needs_absolute:
@@ -225,6 +229,9 @@ import references;"""]
             parts.append(unicode_model.previous_coercion(rule))
             if restrictions is not None:
                 restrictions.append("RequireObjectCoercible agrees after passing the original argument to the continuation.")
+            continue
+        if uses_array_helper and rule.clause in draft.SIZES:
+            # Check this chain as a unit after defining the new index helper.
             continue
         if rule.clause == draft.AT and needs_absolute:
             parts.append(draft.compare_index(absolute, rule))
@@ -268,6 +275,9 @@ import references;"""]
             definition += "\n\n" + unicode_model.clean()
         for piece in re.split(r"\n\n(?=fn )", definition):
             compare_definition(parts, rule, piece, earlier)
+    if uses_array_helper:
+        sizes = {r.clause: r for r in rules if r.clause in draft.SIZES}
+        parts.append(draft.compare_sizes([sizes[clause] for clause in draft.SIZES]))
     return "\n\n".join(parts) + "\n"
 
 

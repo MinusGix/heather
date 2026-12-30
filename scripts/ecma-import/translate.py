@@ -9,6 +9,7 @@ import sys
 import catalogue
 import collections_model
 import index_model
+import size_model
 import unicode_model
 import visit_model
 import contracts
@@ -30,7 +31,7 @@ from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, dir
 from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVERSION_HEADERS, CONVERSIONS, CORRECTIONS,
                     DELETE, EXT_HEADERS, EXTENSIBILITY, INSTANCES, MAKE_PRIVATE, MAKE_SUPER, MEMBER, NUMBER_HEADERS, NUMBER_OPERATIONS,
                     LOOSE, LOOSE_OPERATIONS, LOOSE_UNFOLD, OBJECT_HEADERS, ORDINARY, OUTPUT,
-                    INDEX_HEADERS, POSITION, STRING_ACCESS, TO_INTEGER,
+                    INDEX_HEADERS, POSITION, STRING_ACCESS, TO_INTEGER, SIZE_HEADERS, LENGTHS,
                     CODE_POINTS, ENCODING, POINT_HEADERS, UNICODE_HEADERS, UTF16_HEADERS, WELL_FORMED,
                     COLLECTIONS, COLLECTION_HEADERS, VISITS, VISIT_HEADERS, ORDER, ORDER_HEADERS, ORDER_OPERATORS,
                     PRIVATE_ELEMENTS, PRIVATE_HEADERS, PRIVATE_LOOKUP, PRODUCTIONS, PROPERTY_ACCESS,
@@ -369,6 +370,8 @@ def translate(snapshot, corrections=CORRECTIONS):
 
 def emit(algorithm):
     try:
+        if algorithm.clause in SIZE_HEADERS:
+            return size_model.operation(algorithm), None
         if algorithm.clause in INDEX_HEADERS:
             return index_model.operation(algorithm), None
         if algorithm.clause in UNICODE_HEADERS:
@@ -420,6 +423,8 @@ def emit(algorithm):
 
 
 def destination(algorithm):
+    if algorithm.clause in SIZE_HEADERS:
+        return LENGTHS
     if algorithm.clause in INDEX_HEADERS:
         return POSITION if algorithm.clause == TO_INTEGER else STRING_ACCESS
     if algorithm.clause in UTF16_HEADERS:
@@ -471,7 +476,7 @@ def generate(algorithms, corrections=CORRECTIONS):
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
-              (POSITION, "truncation"), (STRING_ACCESS, "string_offsets"),
+              (POSITION, "truncation"), (STRING_ACCESS, "string_offsets"), (LENGTHS, "size_data"),
               (ENCODING, "unicode_data"), (CODE_POINTS, "encoding"), (WELL_FORMED, "conversions"),
               (ORDER, "numbers"), (COLLECTIONS, "collection_data"), (VISITS, "traversal_data"),
               (PRIVATE_ELEMENTS, "private_data"), (PRIVATE_LOOKUP, "private_data"),

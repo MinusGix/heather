@@ -67,7 +67,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
+from source import LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
 from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
@@ -215,11 +215,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 140)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 144)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -270,8 +270,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (152, 983))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (140, 927, 38))
+        self.assertEqual((full["blocks"], full["steps"]), (156, 999))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (144, 943, 38))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -908,8 +908,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 140, "steps": 927, "tests": 319, "assertions": 38, "calls": 399,
-            "propagate": 246, "normal": 12, "refinements": 106, "from_assertions": 7, "suppressed": 3,
+            "rules": 144, "steps": 943, "tests": 323, "assertions": 38, "calls": 408,
+            "propagate": 254, "normal": 13, "refinements": 106, "from_assertions": 7, "suppressed": 3,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -1284,6 +1284,93 @@ class URLMethods(unittest.TestCase):
                                  ("    ", ["If unreachable:", "Return.", "Done."])]:
             _, steps = url_reader.numbered(text.replace("        ", indent), "    1.  If", "</div>")
             self.assertEqual(list(url_reader.reached(steps, {"If unreachable:"})), expected)
+
+
+class ArrayIndex(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        rules = read_algorithms(SNAPSHOT)
+        cls.rules = {r.name: r for r in rules if r.clause in SIZE_HEADERS}
+        cls.catalog = contracts.catalog(contracts.pinned(), rules)
+
+    def edit(self, name, old, new):
+        rule = self.rules[name]
+        self.assertIn(old, "\n".join(rule.steps))
+        return replace(rule, steps=tuple(x.replace(old, new) for x in rule.steps))
+
+    def test_dependencies_and_variables(self):
+        self.assertEqual(set(self.rules), {"ToLength", "ToIndex", "LengthOfArrayLike", "Array.prototype.at"})
+        for rule in self.rules.values():
+            with self.subTest(rule.name):
+                check_rule(rule, self.catalog)
+                for i in range(len(rule.steps)):
+                    with self.assertRaises(ValueError):
+                        emit(replace(rule, steps=rule.steps[:i] + rule.steps[i+1:]))
+                rename = lambda s: re.sub(r"_(\w+)_", r"_fresh\1_", s)
+                renamed = replace(rule, steps=tuple(map(rename, rule.steps)),
+                                  parameters=tuple((rename(v), formal) for v, formal in rule.parameters))
+                self.assertEqual(emit(renamed), emit(rule))
+                check_rule(renamed, self.catalog)
+
+    def test_width_is_read_from_the_spec(self):
+        for name in ("ToLength", "ToIndex"):
+            smaller = self.edit(name, ">53<", ">52<")
+            code, _ = emit(smaller)
+            self.assertIn("JSSize::maximum(52)", code)
+            self.assertNotIn("JSSize::maximum(53)", code)
+            check_rule(smaller, self.catalog)
+            with self.assertRaisesRegex(ValueError, "embed"):
+                emit(self.edit(name, ">53<", ">54<"))
+
+    def test_reject_different_effects_and_interval(self):
+        for name, before, after in (
+                ("ToLength", "*+0*", "*-0*"), ("ToLength", "min(", "max("),
+                ("ToIndex", "from 0", "from 1"), ("ToIndex", "*RangeError*", "*TypeError*"),
+                ("LengthOfArrayLike", "? ToLength(", "! ToLength("), ("LengthOfArrayLike", '"length"', '"size"'),
+                ("LengthOfArrayLike", "ℝ(", "𝔽("), ("Array.prototype.at", "? ToObject", "! ToObject"),
+                ("Array.prototype.at", "_len_ + _relativeIndex_", "_len_ - _relativeIndex_"),
+                ("Array.prototype.at", "_k_ ≥", "_k_ >"),
+                ("Array.prototype.at", "! ToString", "? ToString"),
+                ("Array.prototype.at", "𝔽(_k_)", "𝔽(_relativeIndex_)")):
+            with self.subTest(name=name, before=before), self.assertRaises(ValueError):
+                emit(self.edit(name, before, after))
+
+    def test_normal_key_requires_the_bounds_check(self):
+        r = self.rules["Array.prototype.at"]
+        with self.assertRaisesRegex(ValueError, "bounds"):
+            check_rule(replace(r, steps=r.steps[:-2] + r.steps[-1:]), self.catalog)
+        with self.assertRaisesRegex(ValueError, "bounds"):
+            check_rule(self.edit(r.name, "𝔽(_k_)", "𝔽(_relativeIndex_)"), self.catalog)
+        with self.assertRaisesRegex(ValueError, "! ToString"):
+            check_rule(self.edit(r.name, "! ToString", "? ToString"), self.catalog)
+        with self.assertRaisesRegex(ValueError, "integral Number"):
+            check_rule(self.edit("LengthOfArrayLike", "? ToLength(", "? ToNumber("), self.catalog)
+
+    def test_only_reviewed_result_types_are_reported(self):
+        for name in ("ToIndex", "LengthOfArrayLike", "ToLength"):
+            rule = self.rules[name]
+            exact, broad = ("a non-negative integral Number", "a Number") if name == "ToLength" else (
+                "a non-negative integer", "a math value")
+            header = rule.header.replace(exact, broad)
+            self.assertIn("refined ECMA-262", check_header(rule, header))
+            with self.assertRaisesRegex(ValueError, "signature mismatch"):
+                check_header(rule, header, strict=True)
+            with self.assertRaisesRegex(ValueError, "signature mismatch"):
+                check_header(rule, header.replace("throw", "abrupt"))
+
+    def test_candidate_array_runs_both_new_helpers(self):
+        raw = draft.INDEX_SNAPSHOT.read_text(encoding="utf-8")
+        rules = read_algorithms(raw, headers=draft.SIZES, productions={})
+        rendered = draft.compare_sizes(rules)
+        for call in ("candidate_to_absolute_index(", "candidate_length_of_array_like(", "candidate_size("):
+            self.assertIn("<- " + call if "size" not in call else "\n        " + call, rendered)
+        self.assertIn(".map(candidate_clamp)", rendered)
+        self.assertNotIn("vm.length_of_array_like(", rendered)
+        a, b, c = rules
+        with self.assertRaises(ValueError):
+            draft.compare_sizes([replace(a, steps=tuple(s.replace("between 0", "between 1") for s in a.steps)), b, c])
+        with self.assertRaises(ValueError):
+            draft.compare_sizes([a, b, replace(c, steps=tuple(s.replace("! ToString", "? ToString") for s in c.steps))])
 
 
 class StringIndex(unittest.TestCase):
@@ -2757,6 +2844,21 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_length_errors_are_well_typed_but_break_the_proofs(self):
+        before = "    let len <- vm.length_of_array_like(symbol, policy, obj);\n"
+        index = "    let p <- vm.to_integer_or_infinity(symbol, policy, index);\n"
+        for file, old, wrong, law in (
+                (LENGTHS, "fit(n, JSSize::maximum(53))", "fit(n, JSSize::maximum(52))", "size_laws.hthr"),
+                (LENGTHS, "None => vm.ops.error(RangeError)", "None => vm.ops.error(TypeError)", "size_laws.hthr"),
+                (LENGTHS, before + index, index + before, "array_laws.hthr"),
+                (draft.INDEX_OUTPUT, "JSSize::fit(n, JSSize::maximum(53))",
+                                     "JSSize::fit(n, JSSize::maximum(52))", "draft_size_laws.hthr")):
+            with self.subTest(file=file, change=wrong):
+                self.reject_mutation(file, old, wrong, law)
+        for file in ("array_laws.hthr", "draft_size_laws.hthr"):
+            restored = self.check(file)
+            self.assertEqual(restored.returncode, 0, restored.stdout)
 
     def test_index_errors_are_well_typed_but_break_the_proofs(self):
         for file, old, wrong, law in [

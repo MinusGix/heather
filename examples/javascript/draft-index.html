@@ -1,4 +1,21 @@
 <!-- Excerpts from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html. © 2026 Ecma International. See LICENSE-ECMA. -->
+    <emu-clause id="sec-tolength" type="abstract operation">
+      <h1>
+        ToLength (
+          _arg_: an ECMAScript language value,
+        ): either a normal completion containing a non-negative integral Number or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It clamps and truncates _arg_ to a non-negative integral Number suitable for use as the length of an array-like object.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _length_ be ? ToIntegerOrInfinity(_arg_).
+        1. Let _clampedLength_ be the result of clamping _length_ between 0 and 2<sup>53</sup> - 1.
+        1. Return 𝔽(_clampedLength_).
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-toabsoluteindex" type="abstract operation">
       <h1>
         ToAbsoluteIndex (
@@ -17,6 +34,28 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-lengthofarraylike" type="abstract operation">
+      <h1>
+        LengthOfArrayLike (
+          _obj_: an Object,
+        ): either a normal completion containing a non-negative integer or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It returns the value of the *"length"* property of an array-like object.</dd>
+      </dl>
+      <emu-alg>
+        1. Return ℝ(? ToLength(? Get(_obj_, *"length"*))).
+      </emu-alg>
+      <p>An <dfn variants="array-like objects">array-like object</dfn> is any object for which this operation returns a normal completion.</p>
+      <emu-note>
+        Typically, an array-like object would also have some properties with integer index names. However, that is not a requirement of this definition.
+      </emu-note>
+      <emu-note>
+        Arrays and String objects are examples of array-like objects.
+      </emu-note>
+    </emu-clause>
+
       <emu-clause id="sec-string.prototype.at" type="built-in function">
         <h1>String.prototype.at ( _index_ )</h1>
         <emu-alg>
@@ -27,5 +66,16 @@
           1. Let _k_ be ? ToAbsoluteIndex(_index_, _length_).
           1. If _k_ &lt; 0 or _k_ ≥ _length_, return *undefined*.
           1. Return the substring of _string_ from _k_ to _k_ + 1.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-array.prototype.at" type="built-in function">
+        <h1>Array.prototype.at ( _index_ )</h1>
+        <emu-alg>
+          1. Let _obj_ be ? ToObject(*this* value).
+          1. Let _length_ be ? LengthOfArrayLike(_obj_).
+          1. Let _k_ be ? ToAbsoluteIndex(_index_, _length_).
+          1. If _k_ &lt; 0 or _k_ ≥ _length_, return *undefined*.
+          1. Return ? Get(_obj_, ! ToString(𝔽(_k_))).
         </emu-alg>
       </emu-clause>

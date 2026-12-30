@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare draft helper calls in Date and String with the released built-ins."""
+"""Compare draft helper calls in Date, String and Array with the released built-ins."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -8,9 +8,10 @@ import sys
 from textwrap import indent
 
 import index_model
+import size_model
 from conversions import HINTS, date_receiver, string_literal
 from references import Reader
-from source import (DATE, DIRECTORY, HEADERS, PARAMETER, POSITION_RESULT, Correction, clauses, correct, read_algorithms)
+from source import (ARRAY_AT, ARRAY_LENGTH, TO_LENGTH, DATE, DIRECTORY, HEADERS, PARAMETER, POSITION_RESULT, Correction, clauses, correct, read_algorithms)
 
 REVISION = "db75a09a00ea648ad4e66657162e7b43f21922f8"  # tc39/ecma262
 SPEC_SHA256 = "9925e40127b2ae878aae12cc4101a2b4b75f730c18fa5d342c1269fc7956ad16"
@@ -30,7 +31,8 @@ ABSOLUTE = "sec-toabsoluteindex"
 INDEX_HELPER = {ABSOLUTE: ("ToAbsoluteIndex ( _value_: an ECMAScript language value, "
                            f"_length_: a non-negative integer, {POSITION_RESULT}")}
 INDICES = {**INDEX_HELPER, AT: HEADERS[AT]}
-INDEX_PIN = "dfd74e5f5890d9b2f16e084e75c23f5c68181bca840940c7db718cbfe8520279"
+SIZES = {name: HEADERS[name] for name in (TO_LENGTH, ARRAY_LENGTH, ARRAY_AT)}
+INDEX_PIN = "d794f1a5de0f5073dae288a92a7fe43e518085f12ae0097e27f265c6270d07bd"
 INDEX_SNAPSHOT = DIRECTORY / "draft-index.html"
 INDEX_OUTPUT = DIRECTORY / "draft_index.hthr"
 CORRECTIONS: tuple[Correction, ...] = ()
@@ -179,12 +181,15 @@ def indices(snapshot):
     if hashlib.sha256(snapshot.encode("utf-8")).hexdigest() != INDEX_PIN:
         raise ValueError("changed draft index excerpt, check the full draft with --source")
     helper, method = read_algorithms(snapshot, headers=INDICES, productions={})
+    sizes = read_algorithms(snapshot, headers=SIZES, productions={})
     return f"""// Translated from tc39/ecma262@{REVISION}, spec.html.
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/draft.py --write.
-import self::string_access;
+import self::size_data;
 
 namespace Draft {{
 {indent(index_model.absolute(helper, method), "    ")}
+
+{indent(size_model.draft_code(sizes), "    ")}
 }}
 """
 
@@ -200,6 +205,40 @@ theorem candidate_at_agrees<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat,
     at_agrees(vm, symbol, digits, policy, receiver, index, st)
 }"""
     code = index_model.absolute(helper, method, "candidate_") + "\n\n" + proof
+    return "namespace Draft {\n" + indent(code, "    ") + "\n}"
+
+
+def compare_sizes(rules):
+    # These calls refer to the candidate ToAbsoluteIndex definition
+    # emitted by compare_index and to the candidate clamp below.
+    proof = """theorem candidate_clamp_agrees(p: IntegerOrInfinity): candidate_clamp(p) = p.as_length() {
+    clamp_agrees(p)
+}
+
+theorem candidate_length_agrees<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, x: Value, st: S):
+    candidate_to_length(vm, symbol, policy, x).run(st) = Calls::to_length(vm, symbol, policy, x).run(st)
+{
+    length_agrees(vm, symbol, policy, x, st)
+}
+
+theorem candidate_array_length_agrees<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, obj: ℕ, st: S):
+    candidate_length_of_array_like(vm, symbol, policy, obj).run(st) =
+    Calls::length_of_array_like(vm, symbol, policy, obj).run(st)
+{
+    array_length_agrees(vm, symbol, policy, obj, st)
+}
+
+theorem candidate_get_length<S>: candidate_length_of_array_like<S> = length_of_array_like<S> { Refl() }
+
+theorem candidate_array_at_agrees<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy,
+    receiver, index: Value, st: S):
+    candidate_array_at(vm, symbol, digits, policy, receiver, index).run(st) =
+    Calls::array_at(vm, symbol, digits, policy, receiver, index).run(st)
+{
+    rw(candidate_array_at, candidate_get_length, candidate_absolute_agrees);
+    array_at_agrees(vm, symbol, digits, policy, receiver, index, st)
+}"""
+    code = size_model.draft_code(rules, "candidate_") + "\n\n" + proof
     return "namespace Draft {\n" + indent(code, "    ") + "\n}"
 
 
@@ -227,7 +266,7 @@ def main():
     args = parser.parse_args()
     if args.source:
         raw = args.source.read_bytes()
-        snapshot, index = extract(raw), extract(raw, INDICES)
+        snapshot, index = extract(raw), extract(raw, INDICES | SIZES)
     else:
         snapshot, index = (path.read_text(encoding="utf-8") for path in (SNAPSHOT, INDEX_SNAPSHOT))
     files = {SNAPSHOT: snapshot, OUTPUT: generate(snapshot), INDEX_SNAPSHOT: index, INDEX_OUTPUT: indices(index)}
@@ -236,7 +275,7 @@ def main():
             path.write_text(text, encoding="utf-8")
         elif path.read_bytes() != text.encode("utf-8"):
             raise ValueError(f"{path.name} is stale, review and regenerate with --write")
-    print(f"Draft {REVISION[:12]}: ValidateStringOption in Date and ToAbsoluteIndex in String.prototype.at")
+    print(f"Draft {REVISION[:12]}: ValidateStringOption in Date, clamped ToLength and ToAbsoluteIndex in String and Array")
 
 
 if __name__ == "__main__":

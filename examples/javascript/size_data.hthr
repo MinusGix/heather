@@ -1,0 +1,42 @@
+// A length or exact index. Expose the mathematical integer without
+// losing the bound that justifies conversion to binary64.
+import self::string_access;
+
+fn JSSize → Sort { Restricted<ℕ>(λ n => n < 2 ^ 53) }
+
+namespace JSSize {
+    fn number(n: JSSize) → JSNumber { JSNumber::of_index(n.value, n.valid) }
+
+    fn key(n: JSSize, digits: DecimalFormat) → PropertyKey {
+        StringKey(PNumber(n.number()).to_string(digits))
+    }
+
+    fn zero → JSSize { Restricted::mk(0, pow_two_pos(53)) }
+
+    theorem cap_bound(bits: ℕ, room: bits <= 53): 2 ^ bits - 1 < 2 ^ 53 {
+        have a := pow_two_pos(bits);
+        have b := pow_le_pow_r(2, bits, 53, two_positive, room);
+        by omega
+    }
+
+    fn maximum(bits: ℕ, room: ∥bits <= 53∥ := by omega) → JSSize {
+        Restricted::mk(2 ^ bits - 1, cap_bound(bits, room))
+    }
+
+    theorem tighter({ m, n: ℕ }, h: m <= n, hn: n < 2 ^ 53): m < 2 ^ 53 { by omega }
+
+    fn restrict(m: ℕ, cap: JSSize) → JSSize {
+        Restricted::mk(Nat::min(m, cap.value), tighter(min_le_r(m, cap.value), cap.valid))
+    }
+
+    fn fit(m: ℕ, cap: JSSize) → Option<JSSize> {
+        if ok: m <= cap.value { Some(Restricted::mk(m, tighter(ok, cap.valid))) } else { None }
+    }
+}
+
+fn IntegerOrInfinity::within(p: IntegerOrInfinity, len: JSSize) → Option<JSSize> {
+    match p {
+        Integral(OfNat(i)) => if h: i < len.value { Some(Restricted::mk(i, lt_trans(h, len.valid))) } else { None },
+        _ => None,
+    }
+}

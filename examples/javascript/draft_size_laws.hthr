@@ -1,0 +1,99 @@
+// The draft moves the lower guard into a clamp, and factors relative
+// positions through ToAbsoluteIndex. Compare all effects of both changes.
+import self::draft_index_laws;
+import self::size_laws;
+
+namespace Draft {
+    priv fn limit(n: ℕ, cap: JSSize) → JSSize {
+        match JSSize::fit(n, cap) {
+            Some(s) => s,
+            None => cap,
+        }
+    }
+
+    priv theorem bounded(n: ℕ, cap: JSSize): limit(n, cap) = JSSize::restrict(n, cap) {
+        rw(limit, JSSize::fit);
+        if ok: n <= cap.value {
+            JSSize::same(_, _, min_eq_l(n, cap.value, ok).symm)
+        } else {
+            JSSize::same(_, _, min_eq_r(n, cap.value, by omega).symm)
+        }
+    }
+
+    theorem clamp_agrees(p: IntegerOrInfinity): clamp(p) = p.as_length() {
+        match p {
+            Unbounded(sign) => match sign {
+                true => Refl(),
+                false => Refl(),
+            },
+            Integral(NegSucc(_)) => Refl(),
+            Integral(OfNat(n)) => bounded(n, JSSize::maximum(53)).trans(JSSize::on_nat(n).symm),
+        }
+    }
+
+    theorem size_agrees<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, x: Value, st: S):
+        size(vm, symbol, policy, x).run(st) = Calls::size(vm, symbol, policy, x).run(st)
+    {
+        Eval::then_eq(vm.to_integer_or_infinity(symbol, policy, x), λ p => Eval::pure(clamp(p)),
+            λ p => Eval::pure(p.as_length()), st, λ p t => cong_fn(λ n => (Ok(n), t), clamp_agrees(p)))
+    }
+
+    theorem length_agrees<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, x: Value, st: S):
+        to_length(vm, symbol, policy, x).run(st) = Calls::to_length(vm, symbol, policy, x).run(st)
+    {
+        Eval::map_eq(size(vm, symbol, policy, x), Calls::size(vm, symbol, policy, x), JSSize::number,
+            st, size_agrees(vm, symbol, policy, x, st))
+    }
+
+    theorem array_length_agrees<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, obj: ℕ, st: S):
+        length_of_array_like(vm, symbol, policy, obj).run(st) =
+        Calls::length_of_array_like(vm, symbol, policy, obj).run(st)
+    {
+        Eval::then_eq(vm.ops.get_object(obj, StringKey(JSString::ascii("length"))),
+            size(vm, symbol, policy), Calls::size(vm, symbol, policy), st, size_agrees(vm, symbol, policy))
+    }
+
+    priv fn element<S>(
+        vm: Calls<S>,
+        digits: DecimalFormat,
+        obj: ℕ,
+        len: JSSize,
+        k: IntegerOrInfinity,
+    ) → Eval<S, Value> {
+        match k.within(len) {
+            None => Eval::pure(Undefined),
+            Some(i) => vm.ops.get_object(obj, i.key(digits)),
+        }
+    }
+
+    priv theorem select_agrees<S>(
+        action: Eval<S, IntegerOrInfinity>, get: IntegerOrInfinity → Eval<S, Value>, len: ℕ, st: S,
+    ):
+        action.map(λ p => absolute(p, len)).bind(get).run(st) =
+        action.bind(λ p => get(p.relative(len))).run(st)
+    {
+        let shift := λ (p: IntegerOrInfinity) => Eval::pure<S, IntegerOrInfinity>(absolute(p, len));
+        apply Eq::trans(Eval::sequence(action, shift, get, st).symm);
+        Eval::then_eq(action, λ p => shift(p).bind(get), λ p => get(p.relative(len)), st,
+            λ p t => cong_fn(λ k => get(k).run(t), absolute_agrees(p, len)))
+    }
+
+    theorem array_at_agrees<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy, receiver, index: Value, st: S,
+    ):
+        array_at(vm, symbol, digits, policy, receiver, index).run(st) =
+        Calls::array_at(vm, symbol, digits, policy, receiver, index).run(st)
+    {
+        rw(array_at, Calls::array_at);
+        apply Eval::then_eq;
+        λ obj t => {
+            let get := element(vm, digits, obj);
+            let action := vm.to_integer_or_infinity(symbol, policy, index);
+            Eval::bind_eq(length_of_array_like(vm, symbol, policy, obj), Calls::length_of_array_like(vm, symbol, policy, obj),
+                λ len => to_absolute_index(vm, symbol, policy, index, len.value).bind(get(len)),
+                λ len => action.bind(λ p => get(len, p.relative(len.value))), t,
+                array_length_agrees(vm, symbol, policy, obj, t),
+                λ len u => select_agrees(action, get(len), len.value, u))
+        }
+    }
+}

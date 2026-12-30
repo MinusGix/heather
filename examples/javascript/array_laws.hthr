@@ -1,0 +1,166 @@
+// Length is captured before index coercion. The eventual Get uses
+// the state left by coercion, even if the object has changed shape.
+import self::size_laws;
+
+namespace ArrayIndex {
+    fn address(len: JSSize, p: IntegerOrInfinity) → Option<JSSize> {
+        p.relative(len.value).within(len)
+    }
+
+    theorem present(k, len: JSSize, h: k.value < len.value): address(len, k.integer()) = Some(k) {
+        have same: address(len, k.integer()) = k.integer().within(len) := Refl();
+        rw(same, JSSize::integer, IntegerOrInfinity::within);
+        if ok: k.value < len.value { Refl() } else { false_elim(ok(h)) }
+    }
+
+    priv fn Bounded(len: JSSize, p: IntegerOrInfinity, out: Option<JSSize>) → Sort {
+        match out {
+            None => Unit,
+            Some(k) => k.value < len.value ∧ p = k.integer(),
+        }
+    }
+
+    priv theorem inside(len: JSSize, p: IntegerOrInfinity): Bounded(len, p, p.within(len)) {
+        match p {
+            Integral(OfNat(i)) => { rw(IntegerOrInfinity::within); if ok: i < len.value { ⟨ok, Refl()⟩ } else { () } },
+            Integral(NegSucc(_)) => (),
+            Unbounded(_) => (),
+        }
+    }
+
+    theorem selects(len: JSSize, p: IntegerOrInfinity, k: JSSize):
+        address(len, p) = Some(k) ↔ k.value < len.value ∧ p.relative(len.value) = k.integer()
+    {
+        ⟨
+            λ hit => {
+                have h: Bounded(len, p.relative(len.value), address(len, p)) := inside(len, p.relative(len.value));
+                rw(hit) in h;
+                h
+            },
+            λ ok => { rw(address, ok.right); present(k, len, ok.left) },
+        ⟩
+    }
+
+    fn Selectable(k: JSSize) → Sort {
+        ∃ len: JSSize, ∃ n: JSNumber, address(len, n.integer_or_infinity()) = Some(k)
+    }
+
+    theorem reachable(k: JSSize): Selectable(k) ↔ k.value < JSSize::maximum(53).value {
+        ⟨
+            λ h => match h {
+                ⟨len, ⟨n, hit⟩⟩ => lt_of_lt_of_le(selects(len, n.integer_or_infinity(), k).mp(hit).left, len.upper),
+            },
+            λ ok => ⟨JSSize::maximum(53), k.number(), { rw(JSSize::recover); present(k, JSSize::maximum(53), ok) }⟩,
+        ⟩
+    }
+
+    fn read<S>(vm: Calls<S>, digits: DecimalFormat, obj: ℕ, addr: Option<JSSize>) → Eval<S, Value> {
+        match addr {
+            None => Eval::pure(Undefined),
+            Some(k) => vm.ops.get_object(obj, k.key(digits)),
+        }
+    }
+
+    fn length_key → PropertyKey { StringKey(JSString::ascii("length")) }
+
+    // Inline LengthOfArrayLike through the actual getter. This equation
+    // exposes the state passed to the next step in all four failure cases.
+    theorem trace<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, digits: DecimalFormat, receiver, index: Value, st: S,
+    ):
+        vm.array_at(symbol, digits, policy, receiver, index).run(st) = {
+            let obj <- vm.ops.to_object(receiver);
+            let x <- vm.ops.get(obj, length_key, Object(obj));
+            let len <- vm.to_integer_or_infinity(symbol, policy, x);
+            let p <- vm.to_integer_or_infinity(symbol, policy, index);
+            read(vm, digits, obj, address(len.as_length(), p))
+        }.run(st)
+    {
+        rw(Calls::array_at);
+        apply Eval::then_eq;
+        λ obj t => {
+            let get := vm.ops.get(obj, length_key, Object(obj));
+            let pos := vm.to_integer_or_infinity(symbol, policy);
+            let size := Calls::size(vm, symbol, policy);
+            let after := λ (len: JSSize) => pos(index).bind(λ p => read(vm, digits, obj, address(len, p)));
+            apply Eq::trans(Eval::sequence(get, size, after, t).symm);
+            Eval::then_eq(get, λ x => size(x).bind(after), λ x => pos(x).bind(λ n => after(n.as_length())), t,
+                λ x u => Eval::sequence(pos(x), λ p => Eval::pure(p.as_length()), after, u).symm)
+        }
+    }
+
+    theorem snapshot<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, digits: DecimalFormat, obj: ℕ, x, index: Value,
+        len, p: IntegerOrInfinity, st, t, u, last: S,
+        getter: vm.ops.get(obj, length_key, Object(obj)).run(st) = (Ok(x), t),
+        sized: vm.to_integer_or_infinity(symbol, policy, x).run(t) = (Ok(len), u),
+        converted: vm.to_integer_or_infinity(symbol, policy, index).run(u) = (Ok(p), last),
+    ):
+        vm.array_at(symbol, digits, policy, Object(obj), index).run(st) =
+        read(vm, digits, obj, address(len.as_length(), p)).run(last)
+    {
+        apply Eq::trans(trace(vm, symbol, policy, digits, Object(obj), index, st));
+        let pos := vm.to_integer_or_infinity(symbol, policy);
+        let get := λ (n, p: IntegerOrInfinity) => read(vm, digits, obj, address(n.as_length(), p));
+        let next := λ (n: IntegerOrInfinity) => pos(index).bind(get(n));
+        have a := @Eval::bind_ok(S, Value, Value, vm.ops.get(obj, length_key, Object(obj)), st, t, x, getter, λ y =>
+            pos(y).bind(next));
+        have b := @Eval::bind_ok(S, IntegerOrInfinity, Value, pos(x), t, u, len, sized, next);
+        have c := @Eval::bind_ok(S, IntegerOrInfinity, Value, pos(index), u, last, p, converted, get(len));
+        a.trans(b.trans(c))
+    }
+
+    // -1 targets the old final index even when computing the index
+    // removed that property. A getter on the prototype can now answer.
+    theorem last(len, k: JSSize, step: len.value = Succ(k.value)): address(len, Integral(NegSucc(0))) = Some(k) {
+        selects(len, Integral(NegSucc(0)), k).mpr(
+            ⟨{ rw(step); le_refl(Succ(k.value)) }, { rw(step); cong_fn(Integral, Int::add_neg_one(OfNat(Succ(k.value)))) }⟩
+        )
+    }
+
+    theorem last_after_effects<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, digits: DecimalFormat, obj: ℕ, x, index: Value,
+        len: IntegerOrInfinity, k: JSSize, st, t, u, changed: S,
+        getter: vm.ops.get(obj, length_key, Object(obj)).run(st) = (Ok(x), t),
+        sized: vm.to_integer_or_infinity(symbol, policy, x).run(t) = (Ok(len), u),
+        converted: vm.to_integer_or_infinity(symbol, policy, index).run(u) = (Ok(Integral(NegSucc(0))), changed),
+        step: len.as_length().value = Succ(k.value),
+    ):
+        vm.array_at(symbol, digits, policy, Object(obj), index).run(st) =
+        vm.ops.get(obj, k.key(digits), Object(obj)).run(changed)
+    {
+        rw(snapshot(vm, symbol, policy, digits, obj, x, index, len, Integral(NegSucc(0)),
+            st, t, u, changed, getter, sized, converted), last(len.as_length(), k, step));
+        Refl()
+    }
+
+    theorem top<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, st: S):
+        vm.to_index(symbol, policy, Number(JSSize::maximum(53).number())).run(st) = (Ok(JSSize::maximum(53)), st)
+            ∧ ¬Selectable(JSSize::maximum(53))
+    {
+        ⟨JSSize::index_after_length(vm, symbol, policy, JSSize::maximum(53), st),
+            λ h => lt_irrefl(JSSize::maximum(53).value, reachable(JSSize::maximum(53)).mp(h))⟩
+    }
+
+    theorem length_error<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, digits: DecimalFormat, obj: ℕ, index, error: Value,
+        st, last: S,
+        fail: vm.length_of_array_like(symbol, policy, obj).run(st) = (Err(error), last),
+    ): vm.array_at(symbol, digits, policy, Object(obj), index).run(st) = (Err(error), last) {
+        @Eval::bind_err(S, JSSize, Value, vm.length_of_array_like(symbol, policy, obj), st, last, error, fail, λ len =>
+            vm.to_integer_or_infinity(symbol, policy, index).bind(λ p => read(vm, digits, obj, address(len, p))))
+    }
+
+    theorem index_error<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, digits: DecimalFormat, obj: ℕ, index, error: Value,
+        st, t, last: S, len: JSSize,
+        retrieved: vm.length_of_array_like(symbol, policy, obj).run(st) = (Ok(len), t),
+        fail: vm.to_integer_or_infinity(symbol, policy, index).run(t) = (Err(error), last),
+    ): vm.array_at(symbol, digits, policy, Object(obj), index).run(st) = (Err(error), last) {
+        let get := λ (n: JSSize) => λ (p: IntegerOrInfinity) => read(vm, digits, obj, address(n, p));
+        let pos := vm.to_integer_or_infinity(symbol, policy, index);
+        have a := @Eval::bind_ok(S, JSSize, Value, vm.length_of_array_like(symbol, policy, obj), st, t, len,
+            retrieved, λ n => pos.bind(get(n)));
+        a.trans(@Eval::bind_err(S, IntegerOrInfinity, Value, pos, t, last, error, fail, get(len)))
+    }
+}

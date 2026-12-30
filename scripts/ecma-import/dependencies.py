@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
 from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
-                    INDEX_BUILTINS, INTEGER_RANGE, POINT_HEADERS, STRING_BUILTINS, TO_INTEGER, SUPER, THIS_HEADERS, UTF16_HEADERS)
+                    INDEX_BUILTINS, INTEGER_RANGE, POINT_HEADERS, STRING_BUILTINS, TO_INTEGER, SUPER, THIS_HEADERS, UTF16_HEADERS,
+                    ARRAY_AT, ARRAY_LENGTH, SIZE_NUMBER, TO_INDEX, TO_LENGTH)
 from structured import require, unwrap
 
 
@@ -193,6 +194,10 @@ def check_header(algorithm, header, *, strict=False):
     if (not strict and algorithm.clause == TO_INTEGER
             and header == algorithm.header.replace(INTEGER_RANGE + ",", "an integer")):
         return "ESMeta result type omits both infinities. Using the ECMA-262 header and checking both returns."
+    if not strict and algorithm.clause in (ARRAY_LENGTH, TO_INDEX, TO_LENGTH):
+        full, broad = (SIZE_NUMBER, "a Number") if algorithm.clause == TO_LENGTH else ("a non-negative integer", "a math value")
+        if header == algorithm.header.replace("containing " + full, "containing " + broad):
+            return f"ESMeta gives {broad} for {full}. Using the refined ECMA-262 result type."
     raise ValueError(f"signature mismatch in {header}")
 
 
@@ -243,8 +248,14 @@ def audit(algorithm, calls, arities):
         extra["Call"] = ("?", 2 if algorithm.name == "PrivateGet" else 3)
     if algorithm.clause == TO_INTEGER:
         extra["ToNumber"] = ("?", 1)
-    if algorithm.clause in INDEX_BUILTINS:
+    if algorithm.clause in INDEX_BUILTINS or algorithm.clause in (TO_INDEX, TO_LENGTH, ARRAY_AT):
         extra["ToIntegerOrInfinity"] = ("?", 1)
+    if algorithm.clause in (ARRAY_AT, ARRAY_LENGTH):
+        extra["Get"] = ("?", 2)
+    if algorithm.clause == ARRAY_LENGTH:
+        extra["ToLength"] = ("?", 1)
+    if algorithm.clause == ARRAY_AT:
+        extra.update({"ToObject": ("?", 1), "LengthOfArrayLike": ("?", 1), "ToString": ("!", 1)})
     if algorithm.clause in STRING_BUILTINS or algorithm.clause in INDEX_BUILTINS:
         extra.update({"RequireObjectCoercible": ("?", 1), "ToString": ("?", 1)})
     if algorithm.clause in COLLECTION_BUILTINS:
@@ -322,7 +333,7 @@ def audit(algorithm, calls, arities):
                     f"unexpected arity or completion marker on {site.name}")
     for name in calls.other:
         require(name in syntax, f"unexpected call or node {name}")
-    expected = {"ToPropertyKey": 1, "GetSuperBase": 1, "IsLooselyEqual": 12}
+    expected = {"ToPropertyKey": 1, "GetSuperBase": 1, "IsLooselyEqual": 12, "Array.prototype.at": 1}
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 

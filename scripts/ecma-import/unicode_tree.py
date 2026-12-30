@@ -1,4 +1,4 @@
-"""Recover ECMA-262 spelling from ESMeta's independent UTF-16 trees.
+"""Recover ECMA-262 spelling from ESMeta's independent UTF-16 and index trees.
 
 Only reviewed Yet nodes may contribute prose. In particular the unparsed
 For-each heading still owns a parsed loop body which must be reconstructed.
@@ -50,7 +50,12 @@ def term(node, precedence=0):
         require(d["op"][op] == {} and op in OPERATORS, "unexpected UTF-16 arithmetic")
         symbol, level = OPERATORS[op]
         result = f"{term(d['left'], level)} {symbol} {term(d['right'], level + 1)}"
+        if op == "Sub" and "ExponentiationExpression" in d["left"] and precedence == 0:
+            return result
         return f"({result})" if op in ("Sub", "Mod") or level < precedence else result
+    if kind == "ExponentiationExpression":
+        require(all("DecimalMathValueLiteral" in d[key] for key in ("base", "power")), "expected literal power")
+        return term(d["base"]) + "<sup>" + term(d["power"]) + "</sup>"
     if kind == "HexLiteral":
         require(type(d["hex"]) is int and d["hasCodeUnitDescription"] is False and d["isUnicodePrefix"] is False,
                 "expected a hexadecimal integer")
@@ -81,10 +86,17 @@ def term(node, precedence=0):
         return "the code unit whose numeric value is " + term(d["expr"])
     if kind == "MathFuncExpression":
         op, = d["op"]
+        if op == "Min" and d["op"][op] == {}:
+            a, b = d["args"]
+            return f"min({term(a)}, {term(b)})"
         require(op in ("Floor", "Truncate") and d["op"][op] == {}, "unexpected mathematical function")
         arg, = d["args"]
         return op.lower() + "(" + term(arg) + ")"
+    if kind == "ThisLiteral" and d == {"hasArticle": False}:
+        return "*this* value"
     if kind == "StringLiteral":
+        if d["form"] == {"SyntaxLiteral": {}}:
+            return expression(node)
         require(d == {"s": "", "form": {"EmptyString": {}}}, "expected the empty String")
         return "the empty String"
     if kind == "StringConcatExpression":
@@ -96,6 +108,8 @@ def term(node, precedence=0):
         name, args = operation(node)
         return name + "(" + ", ".join(map(term, args)) + ")"
     if kind == "ReturnIfAbruptExpression":
+        if d["check"] is False:
+            return "! " + term(d["expr"])
         return "? " + term(checked(node))
     return expression(node)
 
@@ -106,6 +120,8 @@ def test(node):
     if kind == "ExpressionCondition":
         return prose(d["expr"])
     if kind == "InclusiveIntervalCondition":
+        if d["negation"] is True and d["isTextForm"] is True:
+            return f"{term(d['left'])} is not in the inclusive interval from {term(d['from'])} to {term(d['to'])}"
         require(d["negation"] is False and d["isTextForm"] is False, "expected inclusive bounds")
         return " ≤ ".join(term(d[key]) for key in ("from", "left", "to"))
     if kind == "IsAreCondition" and "NumberLiteral" in d["right"][0]:

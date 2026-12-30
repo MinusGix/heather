@@ -15,7 +15,7 @@ from dependencies import audit, check_header, operation_name, plan, scan, signat
 from delete_tree import delete_witness
 from loose_tree import loose_steps, loose_witness
 from order_tree import order_steps, order_witness
-from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, UNICODE_HEADERS
+from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, SIZE_HEADERS, UNICODE_HEADERS
 from unicode_tree import unicode_steps
 from object_tree import object_steps
 from property_tree import property_witness
@@ -96,7 +96,7 @@ def compare(directory, roots, *, strict=False):
                 if gap := check_header(algorithm, header, strict=strict):
                     print(f"{name}: {gap}")
                     gaps += 1
-                if algorithm.clause in UNICODE_HEADERS or algorithm.clause in INDEX_HEADERS:
+                if algorithm.clause in (UNICODE_HEADERS | INDEX_HEADERS | SIZE_HEADERS):
                     actual = unicode_steps(algorithm.name, parsed["body"], calls.prose)
                     for i, (a, b) in enumerate(zip(actual, algorithm.steps, strict=True), 1):
                         require(a == b, f"step {i}: JSON produced {a!r}, expected {b!r}")

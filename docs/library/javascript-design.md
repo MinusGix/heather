@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 140 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 144 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -34,6 +34,8 @@ JavaScript strings become a single U+FFFD at a Web IDL boundary.
 The [indexing proof](javascript-indices.md) shows which calls to
 `codePointAt` uniquely identify the original string. It also checks
 the draft rewrite of `String.prototype.at` in the presence of effects.
+The [array example](javascript-arrays.md) shows how converting an index
+can remove the very property `at` will read.
 The [TextEncoder example](javascript-encoding.md) proves which single
 experiment detects everything that prefixing and suffixing strings can
 reveal, and when a short buffer lets us resume safely.
@@ -163,15 +165,18 @@ which definition implements a method. Each implementation's parameters
 and result must match the common table signature.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 927 numbered steps and indexes 281 conditions and 38 assertions.
+the 943 numbered steps and indexes 285 conditions and 38 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 399 sites. Of these calls 246
-propagate an abrupt completion with `?`. The twelve remaining `!` sites each require an
+input types and completion markers at 408 sites. Of these calls 254
+propagate an abrupt completion with `?`. The thirteen remaining `!` sites each require an
 individual explanation of normal completion.
 
 - `ToPropertyKey` has a primitive by the result type of the translated
   `ToPrimitive`. It returns Symbols directly. The remaining case is
   [`Calls::normal_string`](../../examples/javascript/key_laws.hthr).
+- `Array.prototype.at` has an in-range integer when it calls `ToString`.
+  [`JSSize::normal_key`](../../examples/javascript/size_laws.hthr)
+  justifies the assertion for the corresponding Number.
 - `GetSuperBase` assumes an ordinary home object. The
   [method context](../../examples/javascript/super_scope.hthr) models
   its prototype query as a pure function. `MethodScope::base_cases`
@@ -1057,7 +1062,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-140-rule count covers the released algorithms only.
+144-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1086,14 +1091,16 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. All 140 rules agreed, including the additional
+numeric guard. All 144 rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
 
 The draft extracts negative-index handling into `ToAbsoluteIndex`.
 The [indexing proof](javascript-indices.md) checks the new helper,
-including the call to it in the candidate body of `String.prototype.at`.
+including its use in `String.prototype.at`. The [array proof](javascript-arrays.md)
+checks it together with the new clamp in `ToLength` and the call through
+`LengthOfArrayLike` in `Array.prototype.at`.
 
 The draft Date method now calls `ValidateStringOption`. The release
 does not define it. We keep the [two draft clauses](../../examples/javascript/draft.html)
@@ -1177,7 +1184,7 @@ absence only for this exact digest. The following changes deserve particular car
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The review reports 135 direct comparisons and three qualified ones.
+  patterns. The review reports 139 direct comparisons and three qualified ones.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -1206,21 +1213,21 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-140 blocks and 927 lines. Block, line, production and operation counts
+144 blocks and 943 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 294 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 273 | 2,935 | Generalize the refinements and branch joins |
-| Return | 182 | 2,599 | Completion Records, including empty values |
+| Let | 301 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 277 | 2,935 | Generalize the refinements and branch joins |
+| Return | 186 | 2,599 | Completion Records, including empty values |
 | Set | 35 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 7 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
 | Perform | 41 | 822 | Operations that can call back into user code |
 | Assert | 38 | 595 | Derive preconditions and show the undischarged ones at their call sites |
-| Else | 15 | 533 | Generalize the branch join from named evaluation |
+| Else | 16 | 533 | Generalize the branch join from named evaluation |
 | For and Repeat | 27 | 390 | Generalize [the callback loop](javascript-iteration.md) to more loop shapes |
 
 **How much can an existing specification parser do?**
@@ -1232,7 +1239,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 140 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 144 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All thirteen signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -1258,12 +1265,14 @@ the unparsed `For each code point` heading. It checks the non-negative
 index in `CodePointAt` against the ECMA-262 signature, since ESMeta gives
 it the broader type of mathematical value.
 
-All 109 operation step trees matched. Of the 109 normalized signatures,
-108 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
+All 113 operation step trees matched. Of the 113 normalized signatures,
+109 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
 omitting the two infinities. Both branches are present in its tree.
-The comparison reports this specific difference, uses the ECMA-262 result
-type and checks both returns. Use `--strict-signatures` to reject even this
-known difference. The [indexing example](javascript-indices.md) explains
+It gives a Number for the non-negative integral Number in `ToLength`
+and a math value for the non-negative integer in both `ToIndex` and
+`LengthOfArrayLike`. The comparison reports these four differences,
+uses the ECMA-262 result types and checks each return. Use
+`--strict-signatures` to reject these differences. The [indexing example](javascript-indices.md) explains
 how an infinite input reaches a bounds check.
 
 The independent call audit compares each [source call](../../scripts/ecma-import/call_sites.py)
@@ -1351,7 +1360,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 399 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 408 call
 sites in the selected trees. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -1386,7 +1395,9 @@ including three reads by `CodePointAt`, two encodings and the four
 calls that can throw before the string methods start scanning.
 Indexing adds fourteen more calls. Each of the four methods checks
 the receiver, converts it to a String and converts the index. There
-is one call to `CodePointAt` and one to `ToNumber`.
+is one call to `CodePointAt` and one to `ToNumber`. Array-like lengths,
+`ToIndex` and `Array.prototype.at` add nine calls including the
+nested `! ToString` in the last `Get`.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 

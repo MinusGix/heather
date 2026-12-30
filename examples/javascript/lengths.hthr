@@ -1,0 +1,59 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::size_data;
+
+// ECMA-262 #sec-tolength
+fn IntegerOrInfinity::as_length(p: IntegerOrInfinity) → JSSize {
+    match p {
+        Integral(OfNat(Succ(k))) => JSSize::restrict(Succ(k), JSSize::maximum(53)),
+        Unbounded(false) => JSSize::maximum(53),
+        _ => JSSize::zero,
+    }
+}
+
+fn Calls::size<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSSize> {
+    vm.to_integer_or_infinity(symbol, policy, argument).map(IntegerOrInfinity::as_length)
+}
+
+fn Calls::to_length<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
+    vm.size(symbol, policy, argument).map(JSSize::number)
+}
+
+// ECMA-262 #sec-toindex
+fn IntegerOrInfinity::as_index(p: IntegerOrInfinity) → Option<JSSize> {
+    match p {
+        Integral(OfNat(n)) => JSSize::fit(n, JSSize::maximum(53)),
+        _ => None,
+    }
+}
+
+fn Calls::to_index<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, value: Value) → Eval<S, JSSize> {
+    let p <- vm.to_integer_or_infinity(symbol, policy, value);
+    match p.as_index() {
+        Some(n) => Eval::pure(n),
+        None => vm.ops.error(RangeError),
+    }
+}
+
+// ECMA-262 #sec-lengthofarraylike
+fn Calls::length_of_array_like<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, obj: ℕ) → Eval<S, JSSize> {
+    let value <- vm.ops.get_object(obj, StringKey(JSString::ascii("length")));
+    vm.size(symbol, policy, value)
+}
+
+// ECMA-262 #sec-array.prototype.at
+fn Calls::array_at<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    policy: NumericText::Policy,
+    receiver, index: Value,
+) → Eval<S, Value> {
+    let obj <- vm.ops.to_object(receiver);
+    let len <- vm.length_of_array_like(symbol, policy, obj);
+    let p <- vm.to_integer_or_infinity(symbol, policy, index);
+    match p.relative(len.value).within(len) {
+        None => Eval::pure(Undefined),
+        Some(k) => vm.ops.get_object(obj, k.key(digits)),
+    }
+}

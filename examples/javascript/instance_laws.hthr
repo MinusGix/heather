@@ -5,15 +5,6 @@ import self::private_assignment;
 import self::call_laws;
 
 namespace Eval {
-    theorem bind_err<S, A, B>(
-        { e: Eval<S, A> }, { s, t: S }, { v: Value },
-        thrown: e.run(s) = (Err(v), t),
-        next: A → Eval<S, B>,
-    ): e.bind(next).run(s) = (Err(v), t) {
-        rw(bind, thrown);
-        Refl()
-    }
-
     theorem for_each_append<S, A>(xs, ys: List<A>, step: A → Eval<S, Unit>):
         ∀ s: S, for_each(xs ++ ys, step).run(s) = for_each(xs, step).bind(λ _ => for_each(ys, step)).run(s)
     {

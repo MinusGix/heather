@@ -7,10 +7,12 @@ This is not a soundness argument for a lowering or a JavaScript type system.
 from dataclasses import dataclass, field
 import re
 
+import size_steps as size
 import unicode_steps as utf
 from call_sites import VAR, calls
 from contracts import TYPES
-from source import COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS, INTERNAL_RECEIVERS, numbered
+from source import (ARRAY_AT, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
+                    INTERNAL_RECEIVERS, numbered)
 
 # Proxy and callable are overlapping classes. Keep their intersection
 # when reasoning about the successful edge of either test.
@@ -66,7 +68,7 @@ CONSTANTS = {
     "|StringNumericLiteral|": "GrammarGoal", "|StringIntegerLiteral|": "GrammarGoal",
     "*false*": "Boolean", "*true*": "Boolean", "*null*": "Null", "*undefined*": "Undefined",
     "~string~": "Hint", "~number~": "Hint", "%Symbol.toPrimitive%": "Symbol", "%Symbol.unscopables%": "Symbol",
-    "the *this* value": "Value", "the running execution context's LexicalEnvironment": "Environment",
+    "*this* value": "Value", "the *this* value": "Value", "the running execution context's LexicalEnvironment": "Environment",
     "the running execution context's PrivateEnvironment": "PrivateEnvironment|Null",
     "the |AssignmentPattern| that is covered by |LeftHandSideExpression|": "AssignmentPattern",
 }
@@ -108,6 +110,9 @@ def slot_type(owner, field):
 
 
 def infer(expr, variables, catalog):
+    if m := size.NUMBER.fullmatch(expr):
+        argument(m[1], "Index", variables, catalog)
+        return "Number"
     if m := utf.HIGH.fullmatch(expr) or utf.LOW.fullmatch(expr):
         argument(m[1], "CodePoint", variables, catalog)
         return "CodeUnit"
@@ -165,7 +170,7 @@ def initial(rule, catalog):
     if rule.production:
         return {}
     if rule.clause in (COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS) or rule.name in (
-            "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
+            "Array.prototype.at", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
     else:
@@ -195,6 +200,10 @@ def check_site(rule, site, variables, catalog):
             data["normal"] = "number_laws.hthr / Calls::normal_boolean or Calls::normal_text"
         elif site.marker == "!":
             data["normal"] = "loose_laws.hthr / Calls::normal_pair on two primitives"
+    elif rule.clause == ARRAY_AT and site.name == "ToString":
+        if site.marker != "!" or not size.NUMBER.fullmatch(site.args[0]):
+            raise ValueError("expected ! ToString on a Number index")
+        data["normal"] = "size_laws.hthr / JSSize::normal_key on a bounded index"
     elif site.marker == "!" or normal:
         if not normal or site.marker != "!" or normal[:2] != (site.base, site.args):
             raise ValueError(f"unreviewed normal completion assertion for {site.name}")
@@ -280,6 +289,11 @@ class Flow:
                 raise ValueError(f"missing RequireInternalSlot for {text}")
             if not members(owner) <= members(receiver):
                 raise ValueError(f"cannot read {text} on {owner}, expected {receiver}")
+        if m := size.NUMBER.fullmatch(text):
+            ty, why = self.fact(m[1], catalog)
+            if ty != "Index" or m[1] not in self.bounds:
+                raise ValueError(f"missing bounds for Number index {m[1]}")
+            return "Number", why
         if text in self.facts:
             return self.facts[text]
         return infer(text, self.declared, catalog), frozenset()
@@ -325,7 +339,12 @@ class Flow:
                 raise ValueError("cannot update length")
             self.bounds.pop(name, None)
             return
-        if new and (m := utf.RELATIVE.fullmatch(expr)) and self.declared.get(m[1]) == "Length":
+        if new and expr.startswith("? LengthOfArrayLike("):
+            if name in self.declared or self.fact(expr, catalog)[0] != "Index":
+                raise ValueError("expected a fresh binding for an array-like length")
+            self.declared[name] = "ArrayLength"
+            return
+        if new and (m := utf.RELATIVE.fullmatch(expr)) and self.declared.get(m[1]) in ("Length", "ArrayLength"):
             if name in self.declared or self.declared.get(m[2]) != "IntegerOrInfinity":
                 raise ValueError("expected a fresh relative index")
             self.declared[name] = "IntegerOrInfinity"
@@ -435,13 +454,20 @@ class Flow:
                     after |= members("Object")
                 self.facts[other] = describe(members(ty) & after), why | reason | {linked, path}
 
+        if m := size.RANGE.fullmatch(condition):
+            if self.declared.get(m[1]) != "IntegerOrInfinity":
+                raise ValueError("expected an integer or infinity")
+            if not truth:
+                narrow(m[1], "Index", True)
         if m := utf.OUTSIDE.fullmatch(condition):
-            if self.declared.get(m[1]) != "IntegerOrInfinity" or self.declared.get(m[2]) != "Length":
-                raise ValueError("expected an integer or infinity and a String length")
+            if (self.declared.get(m[1]) != "IntegerOrInfinity"
+                    or self.declared.get(m[2]) not in ("Length", "ArrayLength")):
+                raise ValueError("expected an integer or infinity and a length")
             if not truth:
                 # Success excludes both infinities and negative integers.
                 narrow(m[1], "Index", True)
-                self.bounds[m[1]] = frozenset((self.lengths[m[2]],))
+                # A numeric bound does not grant access to any string's units.
+                self.bounds[m[1]] = frozenset((self.lengths[m[2]],)) if m[2] in self.lengths else frozenset()
 
         # Both facts hold on the true edge. The false edge supplies
         # neither fact. Only split two complete, recognized type tests.
@@ -608,7 +634,16 @@ def check_rule(rule, catalog):
                 flow.assign(m[1], m[2], catalog, path, new=False)
             elif text.startswith("Return "):
                 expr = text[len("Return "):-1]
-                if m := utf.SUBSTRING.fullmatch(expr):
+                if m := size.REAL.fullmatch(expr):
+                    if flow.fact(m[1], catalog)[0] != "SizeNumber":
+                        raise ValueError("expected a non-negative integral Number")
+                elif m := size.LIMIT.fullmatch(expr):
+                    if flow.fact(m[1], catalog)[0] != "IntegerOrInfinity":
+                        raise ValueError("expected an integer or infinity for the length cap")
+                elif rule.name == "ToIndex":
+                    if flow.fact(expr, catalog)[0] != "Index":
+                        raise ValueError("expected a checked index")
+                elif m := utf.SUBSTRING.fullmatch(expr):
                     if m[1] not in flow.bounds.get(m[2], ()):
                         raise ValueError("unbounded one-unit substring")
                 elif m := utf.CODE_VALUE.fullmatch(expr):

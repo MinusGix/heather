@@ -1,6 +1,6 @@
 // Translated from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html.
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/draft.py --write.
-import self::string_access;
+import self::size_data;
 
 namespace Draft {
     fn absolute(p: IntegerOrInfinity, length: ℕ) → IntegerOrInfinity {
@@ -38,5 +38,45 @@ namespace Draft {
         let s <- vm.to_string(symbol, digits, receiver);
         let k <- to_absolute_index(vm, symbol, policy, index, s.value.len());
         Eval::pure(select(s, k))
+    }
+
+    fn clamp(p: IntegerOrInfinity) → JSSize {
+        match p {
+            Unbounded(false) => JSSize::maximum(53),
+            Integral(OfNat(n)) => match JSSize::fit(n, JSSize::maximum(53)) {
+                Some(s) => s,
+                None => JSSize::maximum(53),
+            },
+            _ => JSSize::zero,
+        }
+    }
+
+    fn size<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSSize> {
+        vm.to_integer_or_infinity(symbol, policy, argument).map(clamp)
+    }
+
+    fn to_length<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, argument: Value) → Eval<S, JSNumber> {
+        size(vm, symbol, policy, argument).map(JSSize::number)
+    }
+
+    fn length_of_array_like<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, obj: ℕ) → Eval<S, JSSize> {
+        let value <- vm.ops.get_object(obj, StringKey(JSString::ascii("length")));
+        size(vm, symbol, policy, value)
+    }
+
+    fn array_at<S>(
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        policy: NumericText::Policy,
+        receiver, index: Value,
+    ) → Eval<S, Value> {
+        let obj <- vm.ops.to_object(receiver);
+        let len <- length_of_array_like(vm, symbol, policy, obj);
+        let p <- to_absolute_index(vm, symbol, policy, index, len.value);
+        match p.within(len) {
+            None => Eval::pure(Undefined),
+            Some(k) => vm.ops.get_object(obj, k.key(digits)),
+        }
     }
 }

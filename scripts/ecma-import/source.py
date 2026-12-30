@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "f0043673e2556fe520f22063b19ee25cf0e7cd932d067e3698181de99bee483b"
+SNAPSHOT_SHA256 = "02d05b3c6740bcd793b46900abad737088c1a5a99c49c02ddf48971f29d74d35"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -153,6 +153,19 @@ INDEX_BUILTINS = {
        for name in ("charAt", "charCodeAt", "codePointAt")},
 }
 INDEX_HEADERS = {TO_INTEGER: f"ToIntegerOrInfinity ( {ARGUMENT}{POSITION_RESULT}", **INDEX_BUILTINS}
+LENGTHS = DIRECTORY / "lengths.hthr"
+TO_LENGTH = "sec-tolength"
+TO_INDEX = "sec-toindex"
+ARRAY_LENGTH = "sec-lengthofarraylike"
+ARRAY_AT = "sec-array.prototype.at"
+SIZE_RESULT = OP_RESULT + "a non-negative integer or a throw completion"
+SIZE_NUMBER = "a non-negative integral Number"
+SIZE_HEADERS = {
+    TO_LENGTH: f"ToLength ( {ARGUMENT}{OP_RESULT}{SIZE_NUMBER} or a throw completion",
+    TO_INDEX: f"ToIndex ( _value_: an ECMAScript language value, {SIZE_RESULT}",
+    ARRAY_LENGTH: f"LengthOfArrayLike ( _obj_: an Object, {SIZE_RESULT}",
+    ARRAY_AT: "Array.prototype.at ( _index_ )",
+}
 VISITS = DIRECTORY / "visits.hthr"
 VISIT_HEADERS = {f"sec-{owner.lower()}.prototype.foreach": f"{owner}.prototype.forEach ( _callback_ [ , _thisArg_ ] )"
                  for owner in ("Map", "Set")}
@@ -272,6 +285,7 @@ HEADERS = {
     **COLLECTION_HEADERS,
     **UNICODE_HEADERS,
     **INDEX_HEADERS,
+    **SIZE_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
     **THIS_HEADERS,

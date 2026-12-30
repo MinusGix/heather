@@ -135,3 +135,27 @@ theorem Eval::bind_ok<S, A, B>(
     rw(Eval::bind, done);
     Refl()
 }
+
+theorem Eval::bind_err<S, A, B>(
+    { e: Eval<S, A> }, { s, t: S }, { v: Value },
+    thrown: e.run(s) = (Err(v), t),
+    next: A → Eval<S, B>,
+): e.bind(next).run(s) = (Err(v), t) {
+    rw(Eval::bind, thrown);
+    Refl()
+}
+
+theorem Eval::bind_pure<S, A>(e: Eval<S, A>, st: S): e.bind(Eval::pure).run(st) = e.run(st) {
+    by ground(Eval::bind, Eval::pure)
+}
+
+// Substitute both an effectful computation and its continuation at the
+// states each can observe. No function extensionality is needed.
+theorem Eval::bind_eq<S, A, B>(
+    a, b: Eval<S, A>, f, g: A → Eval<S, B>, st: S,
+    same: a.run(st) = b.run(st),
+    rest: ∀ x: A, ∀ t: S, f(x).run(t) = g(x).run(t),
+): a.bind(f).run(st) = b.bind(g).run(st) {
+    have first: a.bind(f).run(st) = b.bind(f).run(st) := by rw(Eval::bind, same);
+    first.trans(Eval::then_eq(b, f, g, st, rest))
+}

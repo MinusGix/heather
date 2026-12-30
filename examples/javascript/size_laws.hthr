@@ -1,0 +1,198 @@
+// Exact length erasure, range errors and stability on reconversion.
+import self::lengths;
+import self::position_laws;
+import self::key_laws;
+
+namespace JSSize {
+    priv theorem no_return<S, A>(
+        ops: PropertyOps<S>, kind: Allocation, s, t: S, x: A,
+    ): ¬(ops.error(kind).run(s) = (Ok(x), t)) {
+        λ ok => by ground(ok, PropertyOps::error)
+    }
+
+    fn integer(s: JSSize) → IntegerOrInfinity { Integral(OfNat(s.value)) }
+
+    theorem zero_number: zero.number() = JSNumber::zero(false) { Refl() }
+
+    theorem exact(s: JSSize): fval(binary64, JSNumber::whole(s.value, s.valid)) ≈ Rat::of_int(OfNat(s.value)) {
+        JSNumber::whole_exact(s.value, s.valid)
+    }
+
+    theorem recover(s: JSSize): s.number().integer_or_infinity() = s.integer() {
+        JSNumber::roundtrip_index(s.value, s.valid)
+    }
+
+    theorem normal_key<S>(s: JSSize, vm: Calls<S>, symbol: ℕ, digits: DecimalFormat):
+        vm.to_string(symbol, digits, Number(s.number())).map(λ k => StringKey(k)) = Eval::pure(s.key(digits))
+    {
+        Refl()
+    }
+
+    priv theorem below(m, n: ℕ, h: m < n): m <= n - 1 { by omega }
+
+    theorem upper(s: JSSize): s.value <= maximum(53).value { below(s.value, 2 ^ 53, s.valid) }
+
+    theorem same(s, t: JSSize, h: s.value = t.value): s = t { project_inj(_, _, _, h) }
+
+    theorem unchanged(s, cap: JSSize, h: s.value <= cap.value): restrict(s.value, cap) = s {
+        same(_, _, min_eq_l(_, _, h))
+    }
+
+    theorem checked(s, cap: JSSize, h: s.value <= cap.value): fit(s.value, cap) = Some(s) {
+        rw(fit);
+        if ok: s.value <= cap.value { Refl() } else { false_elim(ok(h)) }
+    }
+
+    theorem on_nat(n: ℕ): Integral(OfNat(n)).as_length() = restrict(n, maximum(53)) {
+        match n {
+            Zero => same(_, _, min_eq_l(0, maximum(53).value, by omega).symm),
+            Succ(_) => Refl(),
+        }
+    }
+
+    theorem length_fixed(s: JSSize): s.integer().as_length() = s {
+        on_nat(s.value).trans(unchanged(s, maximum(53), upper(s)))
+    }
+
+    theorem index_fixed(s: JSSize): s.integer().as_index() = Some(s) {
+        checked(s, maximum(53), upper(s))
+    }
+
+    theorem excluded(n: ℕ, cap: JSSize, h: ¬(n <= cap.value)): fit(n, cap) = None {
+        rw(fit);
+        if ok: n <= cap.value { false_elim(h(ok)) } else { Refl() }
+    }
+
+    priv theorem missing<A>(x: A): ¬(None = Some(x)) { λ h => by ground(h) }
+
+    theorem tabulate(p: IntegerOrInfinity, s: JSSize): p.as_index() = Some(s) ↔ p = s.integer() {
+        ⟨
+            {
+                match p {
+                    Unbounded(_) => λ h => false_elim(missing(s)(h)),
+                    Integral(NegSucc(_)) => λ h => false_elim(missing(s)(h)),
+                    Integral(OfNat(n)) => {
+                        λ h => {
+                            rw(IntegerOrInfinity::as_index) in h;
+                            if ok: n <= maximum(53).value {
+                                have valid: n < 2 ^ 53 := tighter(ok, cap_bound(53, le_refl(53)));
+                                let t: JSSize := Restricted::mk(n, valid);
+                                rw(checked(t, maximum(53), ok)) in h;
+                                cong_fn(integer, Option::some_inj(h))
+                            } else {
+                                rw(excluded(n, maximum(53), ok)) in h;
+                                false_elim(missing(s)(h))
+                            }
+                        }
+                    },
+                }
+            },
+            λ h => { rw(h); index_fixed(s) },
+        ⟩
+    }
+
+    theorem same_if_valid(p: IntegerOrInfinity, s: JSSize): p.as_index() = Some(s) → p.as_length() = s {
+        λ h => { rw(tabulate(p, s).mp(h)); length_fixed(s) }
+    }
+
+    theorem accepted(p: IntegerOrInfinity): p.as_index() = Some(p.as_length()) ↔ p = p.as_length().integer() {
+        tabulate(p, p.as_length())
+    }
+
+    priv theorem classified(
+        p: IntegerOrInfinity, o: Option<JSSize>,
+        h: p.as_index() = o,
+    ): o = None ↔ ¬(p = p.as_length().integer()) {
+        match o {
+            None => ⟨
+                λ _ eq => {
+                    have both := h.symm.trans(accepted(p).mpr(eq));
+                    missing(p.as_length())(both)
+                },
+                λ _ => Refl(),
+            ⟩,
+            Some(s) => ⟨λ bad => false_elim(missing(s)(bad.symm)), λ bad => {
+                have yes := tabulate(p, s).mp(h);
+                have kept := same_if_valid(p, s, h);
+                false_elim(bad(yes.trans(cong_fn(integer, kept.symm))))
+            }⟩,
+        }
+    }
+
+    theorem rejected(p: IntegerOrInfinity): p.as_index() = None ↔ ¬(p = p.as_length().integer()) {
+        classified(p, p.as_index(), Refl())
+    }
+
+    theorem length_after_index<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, s: JSSize, st: S):
+        vm.to_length(symbol, policy, Number(s.number())).run(st) = (Ok(s.number()), st)
+    {
+        have done: vm.to_integer_or_infinity(symbol, policy, Number(s.number())).run(st) =
+            (Ok(s.integer()), st) := cong_fn(λ p => (Ok(p), st), recover(s));
+        rw(Calls::to_length, Calls::size, Eval::map, Eval::bind, done, length_fixed);
+        Refl()
+    }
+
+    theorem index_after_length<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, s: JSSize, st: S,
+    ): vm.to_index(symbol, policy, Number(s.number())).run(st) = (Ok(s), st) {
+        have done: vm.to_integer_or_infinity(symbol, policy, Number(s.number())).run(st) =
+            (Ok(s.integer()), st) := cong_fn(λ p => (Ok(p), st), recover(s));
+        rw(Calls::to_index, Eval::bind, done, index_fixed);
+        Refl()
+    }
+
+    // Reconstruct the mathematical result from the actual Number returned
+    // by ToLength. ToIndex cannot allocate a RangeError on this path.
+    theorem recover_length<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, x: Value, st: S):
+        vm.to_length(symbol, policy, x).bind(λ n => vm.to_index(symbol, policy, Number(n))).run(st) =
+        vm.size(symbol, policy, x).run(st)
+    {
+        let action := vm.size(symbol, policy, x);
+        let read := λ (n: JSNumber) => vm.to_index(symbol, policy, Number(n));
+        let write := λ (s: JSSize) => Eval::pure<S, JSNumber>(s.number());
+        apply Eq::trans(Eval::sequence(action, write, read, st).symm);
+        have unit := Eval::bind_pure(action, st);
+        Eval::then_eq(action, λ s => write(s).bind(read), Eval::pure, st,
+            λ s t => index_after_length(vm, symbol, policy, s, t)).trans(unit)
+    }
+
+    theorem array_length<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, obj: ℕ, st: S):
+        vm.length_of_array_like(symbol, policy, obj).map(number).run(st) =
+        vm.ops.get_object(obj, StringKey(JSString::ascii("length"))).bind(
+            λ x => vm.to_length(symbol, policy, x)
+        ).run(st)
+    {
+        Eval::sequence(vm.ops.get_object(obj, StringKey(JSString::ascii("length"))),
+            λ x => vm.size(symbol, policy, x), λ s => Eval::pure(s.number()), st).symm
+    }
+
+    theorem convert_error<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, x, error: Value, st, last: S,
+        fail: vm.to_integer_or_infinity(symbol, policy, x).run(st) = (Err(error), last),
+    ):
+        vm.to_index(symbol, policy, x).run(st) = (Err(error), last)
+            ∧ vm.to_length(symbol, policy, x).run(st) = (Err(error), last)
+    {
+        rw(Calls::to_index, Calls::to_length, Calls::size, Eval::map, Eval::bind, fail);
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem convert_ok<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, x: Value, st, last: S, p: IntegerOrInfinity,
+        done: vm.to_integer_or_infinity(symbol, policy, x).run(st) = (Ok(p), last),
+    ):
+        vm.to_length(symbol, policy, x).run(st) = (Ok(p.as_length().number()), last)
+            ∧ (vm.to_index(symbol, policy, x).run(st) = (Ok(p.as_length()), last) ↔ p = p.as_length().integer())
+            ∧ (¬(p = p.as_length().integer())
+                → vm.to_index(symbol, policy, x).run(st) = vm.ops.error(RangeError).run(last))
+    {
+        rw(Calls::to_index, Calls::to_length, Calls::size, Eval::map, Eval::bind, done);
+        if h: p = p.as_length().integer() {
+            rw(accepted(p).mpr(h));
+            ⟨Refl(), ⟨λ _ => h, λ _ => Refl()⟩, λ no => false_elim(no(h))⟩
+        } else {
+            rw(rejected(p).mpr(h));
+            ⟨Refl(), ⟨λ ok => false_elim(no_return(vm.ops, RangeError, last, last, p.as_length())(ok)), λ eq => false_elim(h(eq))⟩, λ _ => Refl()⟩
+        }
+    }
+}

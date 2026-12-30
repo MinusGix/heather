@@ -9,10 +9,10 @@ import json
 import re
 
 from call_sites import calls
-from source import DIRECTORY, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SPEC_SHA256, clauses
+from source import DIRECTORY, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "ac194df8d13b39fd62ba7298f806addb21b52c088252fdba02bff73950f4c27d"
+PIN = "49ea95ce2c8e84f93542d02dc58ca160786fa3aa5c97bbf64d7506eabee01371"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -91,6 +91,7 @@ TYPES = {
     "a List of either ECMAScript language values or ~empty~": "List<SetCell>",
     "a code unit": "CodeUnit", "a code point": "CodePoint", "a Unicode code point": "CodePoint",
     "a sequence of Unicode code points": "List<CodePoint>", "a List of code points": "List<CodePoint>",
+    SIZE_NUMBER: "SizeNumber",
     POINT_INFO: "PointInfo", INTEGER_RANGE: "IntegerOrInfinity",
     "a non-negative integer": "Index", "a non-negative integer or ~not-found~": "Index|NotFound",
     "an ECMAScript language value": "Value",
