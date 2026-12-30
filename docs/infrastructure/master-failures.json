@@ -52,5 +52,41 @@
     "date": "2026-12-30T21:16:22Z",
     "failed": 1,
     "summary": "scripts/test --lints with Rust 1.100.1. One clippy::collapsible_match in crates/k1-arena/src/calls.rs:70 (repeated in lib test)."
+  },
+  {
+    "commit": "5fcd8dd7a60c21f2f86a976e6cc8071cbf961326",
+    "date": "2026-12-30T23:17:55Z",
+    "failed": 1,
+    "summary": "scripts/test -p heather-k1-corpus --test damage no_randomly_seeded_tables -- --exact. 0 passed. k1-omega/src/dag.rs:4 and lib.rs:47."
+  },
+  {
+    "commit": "ed0f35c885552dd9f7a4975a6ac0986183bea81e",
+    "date": "2026-12-30T22:50:59Z",
+    "failed": 1,
+    "summary": "scripts/test --lints with Rust 1.100.1. One clippy::collapsible_match in crates/k1-arena/src/calls.rs:70 (repeated in lib test)."
+  },
+  {
+    "commit": "ed0f35c885552dd9f7a4975a6ac0986183bea81e",
+    "date": "2026-12-30T23:17:04Z",
+    "failed": 1,
+    "summary": "scripts/test -p heather-k1-corpus --test damage no_randomly_seeded_tables -- --exact. 0 passed. The two k1-omega sites and k1-cli/src/build/native/compile.rs:84."
+  },
+  {
+    "commit": "ed0f35c885552dd9f7a4975a6ac0986183bea81e",
+    "date": "2026-12-30T22:49:03Z",
+    "failed": 4,
+    "summary": "System V stack residue after a generated extern C u64 wrapper. GCC 14, 15, 16 and Clang 22. All 139120 numerical results correct. Every ordinary _Alignas(16) observation at residue 8. See issues/sysv-caller-stack.md."
+  },
+  {
+    "commit": "ed0f35c885552dd9f7a4975a6ac0986183bea81e",
+    "date": "2026-12-30T22:49:15Z",
+    "failed": 4,
+    "summary": "System V stack residue after a generated extern C Bool wrapper with a return check. Same four compilers, 1024 correct results and 1024 misaligned arrays. See issues/sysv-caller-stack.md."
+  },
+  {
+    "commit": "ed0f35c885552dd9f7a4975a6ac0986183bea81e",
+    "date": "2026-12-30T23:04:58Z",
+    "failed": 4,
+    "summary": "Independent receiver in assembly. All four call paths gave RSP + 8 at residue 8 modulo 16 including both calls with stack arguments. See issues/sysv-caller-stack.md."
   }
 ]
