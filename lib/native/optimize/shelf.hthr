@@ -17,10 +17,10 @@ namespace Native::Optimize {
             match fuel {
                 0 => λ k xs _ _ => Shelf::leaf(k, xs),
                 _ + 1 with (ih) => λ k xs l ys => match (BitVec::digit(k), BitVec::digit(l)) {
-                    ((a, true), (b, true)) => Shelf::fork(Shelf::bare, ih(a, xs, b, ys)),
-                    ((a, false), (b, false)) => Shelf::fork(ih(a, xs, b, ys), Shelf::bare),
-                    ((a, true), (b, false)) => Shelf::fork(Shelf::leaf(b, ys), Shelf::leaf(a, xs)),
-                    ((a, false), (b, true)) => Shelf::fork(Shelf::leaf(a, xs), Shelf::leaf(b, ys)),
+                    (Odd(a), Odd(b)) => Shelf::fork(Shelf::bare, ih(a, xs, b, ys)),
+                    (Even(a), Even(b)) => Shelf::fork(ih(a, xs, b, ys), Shelf::bare),
+                    (Odd(a), Even(b)) => Shelf::fork(Shelf::leaf(b, ys), Shelf::leaf(a, xs)),
+                    (Even(a), Odd(b)) => Shelf::fork(Shelf::leaf(a, xs), Shelf::leaf(b, ys)),
                 },
             }
         }
@@ -34,8 +34,8 @@ namespace Native::Optimize {
                     false => two(1000)(k, [x], l, xs),
                 },
                 fork(a, b) with (even, odd) => λ k => match BitVec::digit(k) {
-                    (h, false) => Shelf::fork(even(h), b),
-                    (h, true) => Shelf::fork(a, odd(h)),
+                    Even(h) => Shelf::fork(even(h), b),
+                    Odd(h) => Shelf::fork(a, odd(h)),
                 },
             }
         }
@@ -48,8 +48,8 @@ namespace Native::Optimize {
                     false => [],
                 },
                 fork(_, _) with (even, odd) => λ k => match BitVec::digit(k) {
-                    (h, false) => even(h),
-                    (h, true) => odd(h),
+                    Even(h) => even(h),
+                    Odd(h) => odd(h),
                 },
             }
         }
