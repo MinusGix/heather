@@ -1,0 +1,92 @@
+// Both forms use the same member judgment. A framed call may
+// overwrite a private stack word before loading the field.
+export import self::provider;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import std::data::list::list;
+
+namespace C::EnumTest {
+    namespace Provider(b: Provider) {
+        fn code(k: Field::Kind, t: Object::Target, n: ℕ) → Code {
+            match b {
+                direct => Field::code(k.op(), t, n),
+                framed => framed_code(n),
+            }
+        }
+
+        fn supports(k: Field::Kind, t: Object::Target) → Sort {
+            match b {
+                direct => Unit,
+                framed => k = Field::Kind::word32(true) ∧ t = Object::Target::sysv,
+            }
+        }
+
+        theorem execute(
+            { own: Rights }, k: Field::Kind, t: Object::Target, n: ℕ, v: View,
+            supported: b.supports(k, t),
+            prog: Program(own, v.rip, b.code(k, t, n)),
+            call: Called(own, v),
+            writable: own.Writes(b.stack(v.gpr.rsp)),
+            access: k.op().Allows(own, t.pointer(v) + bv(n, 64)),
+        ): Eventually(own, ZObject::Returned(b.after(v), k.op().effect(b.after(v), t.pointer(v) + bv(n, 64))), v) {
+            match b generalizing (supported, prog, writable) {
+                direct => Field::execute(own := own, v := v, k.op(), t, n, prog, call, access),
+                framed => {
+                    rw(supported.left, supported.right) in prog;
+                    rw(supported.left, supported.right) in access;
+                    rw(supported.left, supported.right);
+                    linked_word(own := own, v, n, prog, Provider::framed.called(v, call), writable, access)
+                },
+            }
+        }
+    }
+
+    fn body(b: Provider, f: Field::Getter, t: Object::Target) → Code {
+        b.code(f.defn.kind, t, f.member.offset)
+    }
+
+    struct Verified(b: Provider, f: Field::Getter, file: List<Byte>, t: Object::Target, values: List<ℕ>) {
+        parsed: f.text.reads(f.defn) = true,
+        measured: f.member.matches(values) = true,
+        supported: b.supports(f.defn.kind, t),
+        symbol: Object::Leaf(t, file, f.defn.name, body(b, f, t).bytes()),
+        decoded: Code::RightWith([], body(b, f, t)),
+    }
+
+    theorem direct_getter(
+        { f: Field::Getter }, { file: List<Byte> }, { t: Object::Target }, { values: List<ℕ> },
+        h: f.Checked(file, t, values),
+    ): Verified(Provider::direct, f, file, t, values) {
+        ⟨h.parsed, h.measured, (), h.body, h.decoded⟩
+    }
+
+    theorem Verified::invoke(
+        { b: Provider }, { f: Field::Getter }, { file: List<Byte> }, { t: Object::Target }, { values: List<ℕ> },
+        checked: Verified(b, f, file, t, values),
+        space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, x: Field::Value,
+        layout: Object::Transfer::Layout(space), own: Rights,
+        sound: Rights::Sound(own),
+        v: View,
+        call: Called(own, v),
+        loaded: own.Holds(v.rip, body(b, f, t).bytes()),
+        local: own.Writes(b.stack(v.gpr.rsp)),
+        at: Field::At(f.defn.kind, f.member, space, mem, a, layout, b.after(v), t.pointer(v)),
+        field: f.defn.kind.Result(space, mem, Store::offset(a, f.member.offset), x),
+        access: f.defn.kind.op().Allows(own, layout.at(Store::offset(a, f.member.offset))),
+    ): Eventually(own, Field::Answer(f.text, f.defn, f.member, space, mem, a, layout, x, b.after(v)), v) {
+        let op := f.defn.kind.op();
+        let pos := Store::offset(a, f.member.offset);
+        have addr := layout.index(a, f.member.offset);
+        rw(at.here) in addr;
+        have program := CPU::basic(own, sound, v.rip, body(b, f, t), checked.decoded, loaded);
+        have ran: Eventually(own, ZObject::Returned(b.after(v), op.effect(b.after(v), layout.at(pos))), v) := {
+            rw(addr) in access;
+            rw(addr);
+            b.execute(own := own, f.defn.kind, t, f.member.offset, v, checked.supported, program, call, local, access)
+        };
+        Field::returned(own := own, f.text, f.defn, f.member, checked.parsed, space, mem, a, x, layout, v, b.after(v), at, field, ran)
+    }
+}

@@ -49,6 +49,26 @@ def getter(source, build):
     return member
 
 
+def compcert_getter(directory, run, opts, source):
+    """Use the exact ccomp input for both code and layout/type assertions."""
+    expanded = directory / "ccomp-getters.i"
+    probe = directory / "ccomp-layout.i"
+    obj = directory / "ccomp-layout.o"
+    run(*opts, "-E", source, "-o", expanded)
+    run(*opts, "-c", expanded, "-o", "ccomp-getters.o")
+    probe.write_bytes(expanded.read_bytes() + b"""
+_Static_assert(sizeof(uv_handle_t) == 96 && _Alignof(uv_handle_t) == 8, "record");
+_Static_assert(__builtin_offsetof(uv_handle_t, type) == 16, "offset");
+_Static_assert(_Alignof(uv_handle_type) == 4 && sizeof(uv_handle_type) == 4, "enum");
+_Static_assert(_Generic(&((uv_handle_t *)0)->type, int *: 1, default: 0), "member");
+_Static_assert(_Generic(&uv_handle_get_type, int (*)(const uv_handle_t *): 1, default: 0), "function");
+""")
+    run(*opts, "-c", probe, "-o", obj)
+    return {"expanded": str(expanded), "input_sha256": sha256(expanded.read_bytes()),
+            "probe_sha256": sha256(probe.read_bytes()), "measurement_sha256": sha256(obj.read_bytes()),
+            "values": [96, 8, 16, 4, 4, 1, 4]}
+
+
 def test(opt, short):
     directory = opt.out.resolve() / ("short" if short else "default")
     directory.mkdir()
@@ -93,7 +113,7 @@ def test(opt, short):
                 "-I" + str(cc / "runtime/include"), "-I" + str(gcc.source / "include")]
         run(*opts, "-E", CLIENT / "compare.c", "-o", "ccomp.i")
         run(*opts, "-c", "ccomp.i", "-o", "ccomp-caller.o")
-        run(*opts, "-c", source, "-o", "ccomp-getters.o")
+        requests["ccomp"] = compcert_getter(directory, run, opts, source)
         callers["ccomp"] = directory / "ccomp-caller.o"
         getters["ccomp"] = directory / "ccomp-getters.o"
         profiles["ccomp"] = measure(directory, run, "ccomp", [cc / "ccomp", "-std=c18", "-O2"], False)
@@ -136,7 +156,7 @@ def main():
     cli.add_argument("--windows", action="store_true")
     cli.add_argument("--sysroot", type=Path, help="x86_64-w64-mingw32 root for Windows Clang")
     cli.add_argument("--compcert", type=Path, help="include a Linux CompCert build containing ccomp")
-    cli.add_argument("--prove", action="store_true", help="check linked callers with both GCC and Clang getter objects")
+    cli.add_argument("--prove", action="store_true", help="check the two linked calls in every executable")
     opt = cli.parse_args()
     if opt.windows and (opt.compcert or not opt.sysroot):
         cli.error("the Windows run requires --sysroot and has no CompCert build")

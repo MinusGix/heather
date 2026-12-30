@@ -39,7 +39,13 @@ namespace C::EnumTest {
             }
         }
 
-        fn site → ℕ { match f { sysv => 3, linked => 21, _ => 7 } }
+        fn site → ℕ {
+            match f {
+                sysv => 3,
+                linked => 21,
+                _ => 7,
+            }
+        }
 
         fn back → ℕ { f.site() + 5 }
 
@@ -92,10 +98,22 @@ namespace C::EnumTest {
             have placed := Code::placed_from(own, v.rip, f.code(a, rest), f.back(), p.placed);
             have cut: f.code(a, rest).from(f.back()) = rest :=
                 match f {
-                    sysv => match rest { [] => Refl(), [_, .._] => Refl() },
-                    win_bx => match rest { [] => Refl(), [_, .._] => Refl() },
-                    win_si => match rest { [] => Refl(), [_, .._] => Refl() },
-                    linked => match rest { [] => Refl(), [_, .._] => Refl() },
+                    sysv => match rest {
+                        [] => Refl(),
+                        [_, .._] => Refl(),
+                    },
+                    win_bx => match rest {
+                        [] => Refl(),
+                        [_, .._] => Refl(),
+                    },
+                    win_si => match rest {
+                        [] => Refl(),
+                        [_, .._] => Refl(),
+                    },
+                    linked => match rest {
+                        [] => Refl(),
+                        [_, .._] => Refl(),
+                    },
                 };
             rw(cut) in right;
             rw(cut) in placed;

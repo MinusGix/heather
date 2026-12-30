@@ -32,14 +32,23 @@ namespace C::EnumTest {
     }
 
     fn Compatible::small(t: Compatible) → Bool {
-        match t { unsigned_char => true, _ => false }
+        match t {
+            unsigned_char => true,
+            _ => false,
+        }
     }
 
     namespace Form(e: Form) {
         fn frame → Frame {
             match e {
-                gcc(t, _) => match t { sysv => Frame::sysv, windows => Frame::win_bx },
-                clang(t, _) => match t { sysv => Frame::sysv, windows => Frame::win_si },
+                gcc(t, _) => match t {
+                    sysv => Frame::sysv,
+                    windows => Frame::win_bx,
+                },
+                clang(t, _) => match t {
+                    sysv => Frame::sysv,
+                    windows => Frame::win_si,
+                },
                 compcert => Frame::linked,
             }
         }
@@ -56,16 +65,29 @@ namespace C::EnumTest {
 
         fn short → Bool {
             match e {
-                gcc(_, k) => match k { byte_greater => true, byte_less => true, _ => false },
-                clang(_, k) => match k { byte_less => true, _ => false },
+                gcc(_, k) => match k {
+                    byte_greater => true,
+                    byte_less => true,
+                    _ => false,
+                },
+                clang(_, k) => match k {
+                    byte_less => true,
+                    _ => false,
+                },
                 compcert => false,
             }
         }
 
         fn unsigned → Bool {
             match e {
-                gcc(_, k) => match k { below => true, _ => false },
-                clang(_, k) => match k { higher => true, _ => false },
+                gcc(_, k) => match k {
+                    below => true,
+                    _ => false,
+                },
+                clang(_, k) => match k {
+                    higher => true,
+                    _ => false,
+                },
                 compcert => false,
             }
         }

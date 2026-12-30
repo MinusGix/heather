@@ -15,15 +15,20 @@ namespace C::EnumTest {
         Compare::below32(a, b)
     }
 
-    theorem cmp_higher(a, b: u32):
-        ! (Compare::borrow(a, b) || beq(a - b, bv(0, 32))) = b.unsigned_lt_bit(a)
-    { rw(Compare::below32); by bv_decide }
+    theorem cmp_higher(a, b: u32): ! (Compare::borrow(a, b) || beq(a - b, bv(0, 32))) = b.unsigned_lt_bit(a) {
+        rw(Compare::below32);
+        by bv_decide
+    }
 
-    theorem cmp_less(a, b: u32):
-        bne(Bits::msb(a - b), overflow(a, b)) = a.signed_lt_bit(b)
-    { rw(overflow); by bv_decide }
+    theorem cmp_less(a, b: u32): bne(Bits::msb(a - b), overflow(a, b)) = a.signed_lt_bit(b) {
+        rw(overflow);
+        by bv_decide
+    }
 
     theorem cmp_greater(a, b: u32):
         (! beq(a - b, bv(0, 32)) && beq(Bits::msb(a - b), overflow(a, b))) = b.signed_lt_bit(a)
-    { rw(overflow); by bv_decide }
+    {
+        rw(overflow);
+        by bv_decide
+    }
 }

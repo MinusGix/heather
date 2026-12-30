@@ -1,0 +1,118 @@
+// The direct getter uses only the caller's return slot. The framed
+// getter also stores a link one word below it. Expose exactly that
+// extra range to callers, including when describing memory after RET.
+export import self::prefix;
+export import examples::c::field::follow;
+import x86::Thread::Asm;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Arith;
+import x86::Thread::Operands;
+import std::tactic::bv_decide;
+
+namespace C::EnumTest {
+    inductive Provider {
+        direct,
+        framed,
+    }
+
+    fn framed_code(n: ℕ) → Code {
+        [
+            asm([0x48, 0x83, 0xec, 8], Relay::adjust_stack(AluOp::sub, 8)),
+            asm([0x48, 0x8d, 0x44, 0x24, 16], Instr::move(Move::lea(Size16Up::b64, Gpr::rax, slot_at(16)))),
+            asm([0x48, 0x89, 0x04, 0x24], Asm::store(Size::b64, slot_at(0), Gpr::rax)),
+            asm([0x8b, ..Field::operand(Object::Target::sysv, n)], Asm::load(Size::b32, Gpr::rax, Asm::after(Gpr::rdi, n))),
+            asm([0x48, 0x83, 0xc4, 8], Relay::adjust_stack(AluOp::add, 8)),
+            asm([0xc3], Asm::ret),
+        ]
+    }
+
+    fn link_at(sp: Linear) → Linear { sp - bv(8, 64) }
+
+    namespace Provider(b: Provider) {
+        fn bytes → ℕ {
+            match b {
+                direct => 0,
+                framed => 8,
+            }
+        }
+
+        fn stack(sp: Linear) → Range { Range::mk(link_at(sp), b.bytes()) }
+
+        fn store(m: Bytewise, sp: Linear) → Bytewise {
+            match b {
+                direct => m,
+                framed => m.write(8, link_at(sp), link_at(sp) + bv(16, 64)),
+            }
+        }
+
+        fn after(v: View) → View { v with { mem = b.store(v.mem, v.gpr.rsp) } }
+
+        theorem unchanged(m: Bytewise, sp: Linear, r: Range, away: b.stack(sp).Apart(r)): b.store(m, sp).Agree(m, r) {
+            match b generalizing (away) {
+                direct => λ _ _ => Refl(),
+                framed => Bytewise::write_elsewhere(m, 8, link_at(sp), link_at(sp) + bv(16, 64), r, away),
+            }
+        }
+
+        theorem keeps(m: Bytewise, sp, x: Linear, away: b.stack(sp).Has(x) → Empty): b.store(m, sp)(x) = m(x) {
+            have apart: b.stack(sp).Apart(Range::mk(x, 1)) := λ i hit at => {
+                rw(Range::only(x, i, at)) in hit;
+                away(hit)
+            };
+            b.unchanged(m, sp, Range::mk(x, 1), apart, x, Range::itself(x))
+        }
+
+        theorem pc(v: View): b.after(v).returnTo() = v.returnTo() {
+            have lo: ble(b.bytes(), Bits::toNat(v.gpr.rsp - link_at(v.gpr.rsp))) :=
+                match b {
+                    direct => by bv_decide,
+                    framed => by bv_decide,
+                };
+            have hi: ble(8, Bits::toNat(link_at(v.gpr.rsp) - v.gpr.rsp)) := by bv_decide;
+            have apart: b.stack(v.gpr.rsp).Apart(v.top()) := Range::apart(_, _, le_of_leb(lo), le_of_leb(hi));
+            Bytewise::same_word(b.after(v).mem, v.mem, 64, 8, v.gpr.rsp, b.unchanged(v.mem, v.gpr.rsp, v.top(), apart))
+        }
+
+        theorem called({ own: Rights }, v: View, h: Called(own, v)): Called(own, b.after(v)) {
+            ⟨h.readable, { rw(b.pc); h.lands }, h.up⟩
+        }
+    }
+
+    theorem restored_sp(sp: Linear): link_at(sp) + bv(8, 64) = sp { by bv_decide }
+
+    theorem linked_word(
+        { own: Rights }, v: View, n: ℕ,
+        p: Program(own, v.rip, framed_code(n)),
+        call: Called(own, Provider::framed.after(v)),
+        local: own.Writes(Provider::framed.stack(v.gpr.rsp)),
+        access: own.Reads(Range::mk(v.gpr.rdi + bv(n, 64), 4)),
+    ): Eventually(own, ZObject::Returned(Provider::framed.after(v),
+        Field::Op::dword.effect(Provider::framed.after(v), v.gpr.rdi + bv(n, 64))), v)
+    {
+        let sp := v.gpr.rsp;
+        let top := link_at(sp) + bv(8, 64);
+        let parent := Provider::framed.after(v);
+        have back: top = sp := restored_sp(sp);
+        have ret: own.Reads(Relay::slot(top)) := { rw(back); call.readable };
+        have pc: parent.mem.word(64, 8, top) = parent.returnTo() := { rw(back); Refl() };
+        have lands: parent.mem.word(64, 8, top).to_nat() < 2 ^ 47 := { rw(pc); call.lands };
+        have sum := Follows::moved_sum(v.gpr.rdi, bv(n, 64));
+        rw(sum) in access;
+        rw(sum);
+        let out := Field::Op::dword.effect(parent, Act::moved(v.gpr.rdi, bv(n, 64)));
+        have write := Rights::writing(own := own, link_at(sp), 8, local);
+        have load := Rights::reading(own := own, Act::moved(v.gpr.rdi, bv(n, 64)), 4, access);
+        have stack := Rights::reading(own := own, top, 8, ret);
+        Program::run(own := own, base := v.rip, lines := framed_code(n), p, [], ZObject::Returned(parent, out),
+            0, v, Linear::plus_zero(v.rip).symm, λ us => (write, (load, (stack, (lands, ZObject::Returned::mk(
+                HasReturned::mk(pc, cong_fn(λ (x: Linear) => x + bv(8, 64), back), Refl(), Refl(), call.up),
+                Refl(), Refl(), Refl(), Refl(),
+            ))))))
+    }
+}

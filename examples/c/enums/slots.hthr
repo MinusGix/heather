@@ -1,0 +1,88 @@
+// Separate the getter's private word from the two caller slots
+// that will be read after the call. The direct getter uses no bytes.
+export import self::memory;
+export import self::provider;
+import x86::Thread::Pieces;
+import x86::Thread::Arith;
+import x86::Thread::View::{ View };
+import std::tactic::bv_decide;
+
+namespace C::EnumTest {
+    theorem Provider::inside(b: Provider, sp: Linear): b.stack(sp).Inside(Relay::slot(link_at(sp))) {
+        have fits: 0 + b.bytes() <= 8 := match b {
+            direct => by omega,
+            framed => by omega,
+        };
+        have part := Range::part(link_at(sp), 8, 0, b.bytes(), fits);
+        rw(Linear::plus_zero) in part;
+        part
+    }
+
+    namespace Frame(f: Frame) {
+        fn callee(v: View) → Linear { Relay::down(f.reserve(v.gpr.rsp)) }
+
+        theorem position(a: ℕ, v: View): f.enter(a, v).gpr.rsp = f.callee(v) { f.down(v) }
+
+        theorem separate(b: Provider, v: View):
+            b.stack(f.callee(v)).Apart(Relay::slot(f.where (f.reserve(v.gpr.rsp))))
+        {
+            let at := f.where (f.reserve(v.gpr.rsp));
+            have lo: ble(8, Bits::toNat(f.where (f.reserve(v.gpr.rsp)) - link_at(f.callee(v)))) := {
+                match f {
+                    sysv => by bv_decide,
+                    win_bx => by bv_decide,
+                    win_si => by bv_decide,
+                    linked => by bv_decide,
+                }
+            };
+            have hi: ble(8, Bits::toNat(link_at(f.callee(v)) - f.where (f.reserve(v.gpr.rsp)))) := {
+                match f {
+                    sysv => by bv_decide,
+                    win_bx => by bv_decide,
+                    win_si => by bv_decide,
+                    linked => by bv_decide,
+                }
+            };
+            have apart: Relay::slot(link_at(f.callee(v))).Apart(Relay::slot(at)) :=
+                Range::apart(_, _, le_of_leb(lo), le_of_leb(hi));
+            λ x hit => apart(x, b.inside(f.callee(v), x, hit))
+        }
+
+        theorem parent(b: Provider, v: View): b.stack(f.callee(v)).Apart(v.top()) {
+            have lo: ble(8, Bits::toNat(v.gpr.rsp - link_at(f.callee(v)))) :=
+                match f {
+                    sysv => by bv_decide,
+                    win_bx => by bv_decide,
+                    win_si => by bv_decide,
+                    linked => by bv_decide,
+                };
+            have hi: ble(8, Bits::toNat(link_at(f.callee(v)) - v.gpr.rsp)) :=
+                match f {
+                    sysv => by bv_decide,
+                    win_bx => by bv_decide,
+                    win_si => by bv_decide,
+                    linked => by bv_decide,
+                };
+            have apart: Relay::slot(link_at(f.callee(v))).Apart(v.top()) :=
+                Range::apart(_, _, le_of_leb(lo), le_of_leb(hi));
+            λ x hit => apart(x, b.inside(f.callee(v), x, hit))
+        }
+
+        theorem kept(b: Provider, a: ℕ, v: View):
+            b.store(f.enter(a, v).mem, f.callee(v)).word(64, 8, f.where (f.reserve(v.gpr.rsp))) = f.home(v)
+        {
+            let x := f.where (f.reserve(v.gpr.rsp));
+            let m := f.enter(a, v).mem;
+            Bytewise::same_word(b.store(m, f.callee(v)), m, 64, 8, x,
+                b.unchanged(m, f.callee(v), Relay::slot(x), f.separate(b, v))).trans(f.saved(a, v))
+        }
+
+        theorem return_slot(b: Provider, a: ℕ, v: View):
+            b.store(f.enter(a, v).mem, f.callee(v)).word(64, 8, v.gpr.rsp) = v.returnTo()
+        {
+            let m := f.enter(a, v).mem;
+            Bytewise::same_word(b.store(m, f.callee(v)), m, 64, 8, v.gpr.rsp,
+                b.unchanged(m, f.callee(v), v.top(), f.parent(b, v))).trans(f.original(a, v))
+        }
+    }
+}

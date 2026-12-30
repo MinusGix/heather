@@ -115,7 +115,7 @@ def code_length(values):
     return 3 + int(width != 4) + (0 if off == 0 else 1 if off < 128 else 4)
 
 
-def item(i, fn, info, expanded, namespace="MemberProof"):
+def declarations(fn, info, expanded):
     detail = fn["attempt"]
     values = detail["values"]
     size, align, off, extent, alignment, _, _ = values
@@ -125,9 +125,7 @@ def item(i, fn, info, expanded, namespace="MemberProof"):
     data = expanded[slice(*detail["definition"])]
     names = ", ".join(f'b"{info[k]}"' for k in ("name", "record", "field", "result"))
     qualifiers = ", ".join(str(info[k]).lower() for k in ("const", "readonly"))
-    return f"""
-namespace C::{namespace}::item{i} {{
-{source_text("declaration", alias)}
+    return f"""{source_text("declaration", alias)}
 
 {source_text("body", data)}
 
@@ -140,7 +138,14 @@ namespace C::{namespace}::item{i} {{
     fn selected → Field::Selection(spec.kind) {{
         Field::Selection::mk({size}, {align}, {off}, {extent}, {alignment},
             by omega, by omega, {{ have h: {needed} <= {extent} := by omega; h }})
-    }}
+    }}"""
+
+
+def item(i, fn, info, expanded, namespace="MemberProof"):
+    values = fn["attempt"]["values"]
+    return f"""
+namespace C::{namespace}::item{i} {{
+{declarations(fn, info, expanded)}
 
 {leaf(info['name'], fn["symbol"]["offset"], "Field::code(spec.kind.op(), abi, selected.offset).bytes()")}
 

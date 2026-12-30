@@ -28,10 +28,21 @@ namespace C::EnumTest {
         match i {
             false => match j {
                 false => Bool::xor_self(b),
-                true => match a { true => match b { true => Refl(), false => Refl() },
-                    false => match b { true => Refl(), false => Refl() } },
+                true => match a {
+                    true => match b {
+                        true => Refl(),
+                        false => Refl(),
+                    },
+                    false => match b {
+                        true => Refl(),
+                        false => Refl(),
+                    },
+                },
             },
-            true => match j { false => Refl(), true => Bool::xor_self(a) },
+            true => match j {
+                false => Refl(),
+                true => Bool::xor_self(a),
+            },
         }
     }
 
@@ -63,16 +74,17 @@ namespace C::EnumTest {
     }
 
     theorem same_register(
-        { p, q: Plan }, { own, other: Rights }, { v, w, x, y: View },
-        { h: Input(p, own, v) }, { j: Input(q, other, w) },
+        { p, q: Plan }, { own, other: Rights }, { v, w, x, y: View }, { h: Input(p, own, v) },
+        { j: Input(q, other, w) },
         same: SameInput(p, q, own, other, v, w, h, j),
-        left: Answer(p, own, v, h, x), right: Answer(q, other, w, j, y),
+        left: Answer(p, own, v, h, x),
+        right: Answer(q, other, w, j, y),
     ): (x.gpr.rax = y.gpr.rax) ↔ (p.unsigned().xor(q.unsigned()) && p.form.frame().limit(v).sign_bit()) = false {
-        have got := j.tag;
+        have got := j.field;
         rw(-same.getter, -same.space, -same.heap, -same.address) in got;
         have eq := Field::Kind::only(p.getter.defn.kind, h.space, h.mem, Store::offset(h.a, p.getter.member.offset),
-            Field::Value::unsigned(h.value.to_nat()), Field::Value::unsigned(j.value.to_nat()), h.tag, got);
-        have value: j.value = h.value := BitVec::to_nat_inj(cong_fn(number, eq));
+            tag(p.getter.defn.kind, h.value), tag(p.getter.defn.kind, j.value), h.field, got);
+        have value: j.value = h.value := tag_inj(p.getter.defn.kind, j.value, h.value, eq);
         let n := p.form.frame().limit(v);
         have diff := difference(h.value, n, nonnegative(p.profile, h.value, h.valid));
         have bits := select(p.unsigned(), q.unsigned(), n.unsigned_lt_bit(h.value), n.signed_lt_bit(h.value));

@@ -1,4 +1,4 @@
-"""Check direct calls to the two GNU getter objects in enums.py.
+"""Check direct calls to the getter objects in enums.py.
 
 Use trusted source and build directories. The external drivers supply the
 expanded text and enum type probes. GNU objdump supplies the linked ranges.
@@ -14,11 +14,14 @@ import subprocess
 import sys
 
 from accessors import ID
+from audit import symbols
+import fields
 import follow
 from k1 import HERE, ROOT, check
 from linked_image import Image
 from read import Unsupported, sha256, source_text
 import relay
+from object_tables import leaf
 
 
 GETTER = "uv_handle_get_type"
@@ -36,6 +39,42 @@ def audit(dest, key, request, target):
     subprocess.run([sys.executable, HERE / "audit.py", request["database"], *flags,
                     "--prove-fields", "--out", path], check=True)
     return path / "inventory.json"
+
+
+def framed(folder, request, key):
+    """Bind CompCert's measured layout and stack-using getter to this object."""
+    src, obj = Path(request["expanded"]), Path(request["object"])
+    source, data = src.read_bytes(), obj.read_bytes()
+    if (sha256(source) != request["input_sha256"] or
+            sha256((folder / "ccomp-layout.i").read_bytes()) != request["probe_sha256"] or
+            sha256((folder / "ccomp-layout.o").read_bytes()) != request["measurement_sha256"]):
+        raise Unsupported("changed CompCert source or measurement")
+    _, record = relay.read(src, GETTER)
+    fn = {"function": GETTER, "symbol": symbols(obj)[GETTER], "definition": record["interval"]}
+    (_, _, info), = fields.candidates({"definitions": [fn]}, source)
+    if (info["record"], info["field"], info["result"]) != ("uv_handle_t", "type", "uv_handle_type"):
+        raise Unsupported("the getter does not select the measured field")
+    values = fn["attempt"]["values"] = request["values"]
+    item = f"{key}::member"
+    term = f"""
+namespace C::{item} {{
+{fields.declarations(fn, info, source)}
+
+    fn getter → Field::Getter {{ Field::Getter::mk(input, spec, selected) }}
+
+{leaf(GETTER, fn["symbol"]["offset"], "EnumTest::framed_code(selected.offset).bytes()")}
+
+    theorem length_checked: instructions.len() = 21 {{ Refl() }}
+
+    theorem checked: EnumTest::Verified(EnumTest::Provider::framed, getter, object, abi, {values}) {{
+        EnumTest::Verified::mk(Refl(), Refl(), ⟨Refl(), Refl()⟩, present,
+            Code::encoded([], EnumTest::framed_code(selected.offset), Refl()))
+    }}
+}}
+"""
+    entry = {**request, "object_sha256": sha256(data), "profile": "linux", "code_bytes": 21,
+             "definition": record, "provider": "framed"}
+    return fields.bodies("linux", data, [term], key), f"{item}::getter", item, entry
 
 
 def selected(path, digest, name):
@@ -79,6 +118,11 @@ def observe(image, target, compiler, short, name, entry):
 
 def terms(namespace, body, name, kind, info, inner, proof):
     _, getter, item, entry = proof
+    provider = entry.get("provider", "direct")
+    signed = str(entry["values"][5] == 1).lower()
+    certificate = f"{item}::checked"
+    if provider == "direct":
+        certificate = f"EnumTest::direct_getter(f := plan.getter, {certificate})"
     if kind not in ("signed_int", "unsigned_int", "unsigned_char"):
         raise Unsupported(f"unrecognized enum type {kind}")
     return f"""
@@ -88,7 +132,7 @@ namespace C::{namespace} {{
     fn plan → EnumTest::Plan {{
         EnumTest::Plan::mk(EnumTest::Client::mk(b"{name}", Expanded::caller, {str(name == CALLERS[1]).lower()}),
             EnumTest::Compatible::{kind}, EnumTest::Form::{info["form"]}, {info["call"]},
-            {getter})
+            EnumTest::Provider::{provider}, {getter}, {signed})
     }}
 
     fn link → EnumTest::Link {{
@@ -98,7 +142,7 @@ namespace C::{namespace} {{
     }}
 
     theorem linked: EnumTest::Evidence(plan, link, {inner}::object, {entry["values"]}) {{
-        EnumTest::Evidence::mk({item}::checked, Refl(), Refl(), ⟨Refl(), Refl()⟩,
+        EnumTest::Evidence::mk({certificate}, Refl(), Refl(), ⟨Refl(), Refl()⟩,
             Code::encoded([], plan.form.code(plan.call), Refl()), Refl(), Refl(), Refl())
     }}
 }}
@@ -109,15 +153,18 @@ def add_group(folder, dest, code, rows, short):
     manifest = json.loads((folder / "inputs.json").read_bytes())
     hashes = json.loads((folder / "hashes.json").read_bytes())
     target = manifest["target"]
-    if target not in ("mingw", "linux") or set(manifest["getters"]) != {"gcc", "clang"}:
+    if target not in ("mingw", "linux") or set(manifest["getters"]) != set(manifest["callers"]):
         raise Unsupported(f"unexpected target or getter set in {folder}")
     if set(manifest["callers"]) not in ({"gcc", "clang"}, {"gcc", "clang", "ccomp"}):
         raise Unsupported(f"unexpected caller set in {folder}")
     suffix = ".exe" if target == "mingw" else ""
     for tag, request in manifest["getters"].items():
         key = folder.name + "_" + tag
-        path = audit(dest, tag, request, target)
-        proof = follow.load(path, GETTER, key)
+        if tag == "ccomp":
+            proof = framed(folder, request, key)
+        else:
+            path = audit(dest, tag, request, target)
+            proof = follow.load(path, GETTER, key)
         entry = proof[3]
         obj = Path(request["object"])
         if (entry["profile"] != target or hashes[str(obj)] != entry["object_sha256"]

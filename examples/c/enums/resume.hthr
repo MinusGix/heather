@@ -1,6 +1,6 @@
 // The member read preserves the register holding the limit. On return
 // the caller recovers its original value from the saved word.
-export import self::memory;
+export import self::slots;
 export import self::finish;
 import x86::Thread::View::{ View };
 import x86::Thread::Compare;
@@ -11,32 +11,34 @@ namespace C::EnumTest {
         r with { rax = w.gpr.rax, rcx = w.gpr.rcx, rdx = w.gpr.rdx, rsp = sp }
     }
 
-    struct Back(f: Frame, a: ℕ, v, w: View) {
+    struct Back(b: Provider, f: Frame, a: ℕ, v, w: View) {
         rip: w.rip = f.resume(v),
         rsp: w.gpr.rsp = f.reserve(v.gpr.rsp),
         registers: w.gpr = scratch(w, f.stage(v).gpr, f.reserve(v.gpr.rsp)),
-        memory: w.mem = f.enter(a, v).mem,
+        memory: w.mem = b.store(f.enter(a, v).mem, f.callee(v)),
         up: w.flags.df = false,
         kept: w.kept = v.kept,
         vectors: w.vec = v.vec,
     }
 
     theorem resumed(
-        { f: Frame }, { a: ℕ }, { v, x: View },
+        b: Provider, { f: Frame }, { a: ℕ }, { v, x: View },
         h: Relay::Reached(f.enter(a, v), x),
         { w: View }, { result: Linear },
-        ret: ZObject::Returned(x, result, w),
-    ): Back(f, a, v, w) {
-        have done: HasReturned(f.enter(a, v), w) := ⟨ret.back.rip.trans(h.back),
+        ret: ZObject::Returned(b.after(x), result, w),
+    ): Back(b, f, a, v, w) {
+        have done: HasReturned(f.enter(a, v), w) := ⟨ret.back.rip.trans(b.pc(x)).trans(h.back),
             { rw(-h.rsp); ret.back.rsp }, ret.back.saved.trans(h.saved), ret.back.kept.trans(h.kept), ret.back.up⟩;
         have r := View::resumes(f.stage(v), f.resume(v), f.entry(a, v), w, done);
         have sp := r.rsp.trans(f.staged_sp(v));
         have same: w.gpr = scratch(w, x.gpr, w.gpr.rsp) := ret.registers;
-        ⟨r.rip, sp, { rw(h.registers, sp) in same; same }, ret.memory.trans(h.memory), r.up,
+        have mem: w.mem = b.store(x.mem, x.gpr.rsp) := ret.memory;
+        rw(h.memory, h.rsp, f.position(a, v)) in mem;
+        ⟨r.rip, sp, { rw(h.registers, sp) in same; same }, mem, r.up,
             r.kept, ret.vectors.trans(h.vectors)⟩
     }
 
-    namespace Back({ f: Frame }, { a: ℕ }, { v, w: View }, h: Back(f, a, v, w)) {
+    namespace Back({ b: Provider }, { f: Frame }, { a: ℕ }, { v, w: View }, h: Back(b, f, a, v, w)) {
         theorem held: f.held(w) = f.limit(v) {
             rw(Frame::held, h.registers);
             match f {
@@ -48,26 +50,25 @@ namespace C::EnumTest {
         }
 
         theorem restored: f.reload(w).gpr = scratch(w, v.gpr, v.gpr.rsp) {
-            have slot: w.mem.word(64, 8, f.where(w.gpr.rsp)) = f.home(v) := {
-                rw(h.rsp, h.memory);
-                f.saved(a, v)
-            };
+            have slot: w.mem.word(64, 8, f.where (w.gpr.rsp)) = f.home(v) := { rw(h.rsp, h.memory); f.kept(b, a, v) };
             have sp: f.restore(w.gpr.rsp) = v.gpr.rsp := { rw(h.rsp); f.returns(v.gpr.rsp) };
             rw(Frame::reload, slot, sp, h.registers);
-            match f { sysv => Refl(), win_bx => Refl(), win_si => Refl(), linked => Refl() }
+            match f {
+                sysv => Refl(),
+                win_bx => Refl(),
+                win_si => Refl(),
+                linked => Refl(),
+            }
         }
 
         theorem top: f.reload(w).returnTo() = v.returnTo() {
-            have same: f.reload(w).mem = f.enter(a, v).mem := h.memory;
+            have same: f.reload(w).mem = b.store(f.enter(a, v).mem, f.callee(v)) := h.memory;
             rw(View::returnTo, h.restored, same);
-            f.original(a, v)
+            f.return_slot(b, a, v)
         }
 
-        theorem ready(
-            { own: Rights }, call: Called(own, v),
-            space: own.Writes(f.range(v)),
-        ): Ready(f, own, w) {
-            have saved: own.Reads(Relay::slot(f.where(w.gpr.rsp))) := {
+        theorem ready({ own: Rights }, call: Called(own, v), space: own.Writes(f.range(v))): Ready(f, own, w) {
+            have saved: own.Reads(Relay::slot(f.where (w.gpr.rsp))) := {
                 rw(h.rsp);
                 λ x hit => Inr(space(x, f.local(v, x, hit)))
             };

@@ -1,7 +1,8 @@
 // Caller and callee are linked in an ELF or PE image. The getter
-// certificate is for a GNU unsigned field. A different C implementation
+// certificate identifies its own field type. Another C implementation
 // can observe the same nonnegative values over the binary interface.
 export import self::resume;
+export import self::getter;
 export import examples::c::relay::link;
 import x86::Thread::Fetch;
 import x86::Thread::Image;
@@ -15,7 +16,9 @@ namespace C::EnumTest {
         profile: Compatible,
         form: Form,
         call: ℕ,
+        provider: Provider,
         getter: Field::Getter,
+        signed: Bool,
     }
 
     struct Link {
@@ -24,17 +27,17 @@ namespace C::EnumTest {
     }
 
     fn Plan::kind(p: Plan) → Field::Kind {
-        if p.profile.small() { Field::Kind::uchar } else { Field::Kind::word32(false) }
+        if p.profile.small() { Field::Kind::uchar } else { Field::Kind::word32(p.signed) }
     }
 
     struct Evidence(p: Plan, l: Link, file: List<Byte>, values: List<ℕ>) {
-        getter: p.getter.Checked(file, p.form.frame().abi(), values),
+        getter: Verified(p.provider, p.getter, file, p.form.frame().abi(), values),
         width: p.getter.defn.kind = p.kind(),
         parsed: p.client.reads(p.getter) = true,
         fits: p.form.Fits(p.profile, p.client.cast),
         decoded: Code::RightWith([], p.form.code(p.call)),
         caller: l.caller.bytes = p.form.code(p.call).bytes(),
-        callee: l.callee.bytes = Relay::calls(p.getter, p.form.frame().abi()).bytes(),
+        callee: l.callee.bytes = body(p.provider, p.getter, p.form.frame().abi()).bytes(),
         call: l.caller.address + p.form.frame().back() + p.call = l.callee.address,
     }
 
@@ -46,19 +49,39 @@ namespace C::EnumTest {
 
     struct Mapped(p: Plan, own: Rights, v: View) {
         program: Program(own, v.rip, p.form.code(p.call)),
-        callee: own.Holds(p.form.frame().entry(p.call, v), Relay::calls(p.getter, p.form.frame().abi()).bytes()),
+        callee: own.Holds(p.form.frame().entry(p.call, v), body(p.provider, p.getter, p.form.frame().abi()).bytes()),
         enter: p.form.frame().entry(p.call, v).to_nat() < 2 ^ 47,
         tail: Program(own, p.form.frame().resume(v), p.form.tail()),
         resume: p.form.frame().resume(v).to_nat() < 2 ^ 47,
     }
 
     theorem Form::lands(
-        e: Form, { own: Rights }, { base: Linear }, p: Program(own, base, e.tail()),
+        e: Form, { own: Rights }, { base: Linear },
+        p: Program(own, base, e.tail()),
     ): base.to_nat() < 2 ^ 47 {
         Program::begins(p, match e {
-            gcc(_, k) => match k { below => (), greater => (), byte_less => (), byte_greater => () },
-            clang(_, k) => match k { higher => (), greater => (), byte_less => () },
+            gcc(_, k) => match k {
+                below => (),
+                greater => (),
+                byte_less => (),
+                byte_greater => (),
+            },
+            clang(_, k) => match k {
+                higher => (),
+                greater => (),
+                byte_less => (),
+            },
             compcert => (),
+        })
+    }
+
+    theorem body_begins(
+        b: Provider, f: Field::Getter, t: Object::Target, { own: Rights }, { base: Linear },
+        p: Program(own, base, body(b, f, t)),
+    ): base.to_nat() < 2 ^ 47 {
+        Program::begins(p, match b {
+            direct => (),
+            framed => (),
         })
     }
 
@@ -76,12 +99,13 @@ namespace C::EnumTest {
             rw(Linear::plus_plus(bias, l.caller.address, f.back()), Linear::plus_plus, proof.call);
             Refl()
         };
-        have code: own.Holds(f.entry(p.call, v), Relay::calls(p.getter, f.abi()).bytes()) :=
+        have code: own.Holds(f.entry(p.call, v), body(p.provider, p.getter, f.abi()).bytes()) :=
             { rw(to, -proof.callee); h.callee };
         have prog := CPU::basic(own, sound, v.rip, p.form.code(p.call), proof.decoded,
             { rw(-proof.caller); h.caller });
-        have run := CPU::basic(own, sound, f.entry(p.call, v), Relay::calls(p.getter, f.abi()), proof.getter.decoded, code);
+        have run :=
+            CPU::basic(own, sound, f.entry(p.call, v), body(p.provider, p.getter, f.abi()), proof.getter.decoded, code);
         have after := f.suffix(own := own, a := p.call, rest := p.form.tail(), v := v, prog);
-        ⟨prog, code, Program::begins(run, ()), after, p.form.lands(after)⟩
+        ⟨prog, code, body_begins(p.provider, p.getter, f.abi(), run), after, p.form.lands(after)⟩
     }
 }

@@ -4,6 +4,7 @@
 export import self::conversion;
 export import examples::c::field::path;
 import std::core::option;
+import std::data::bitvec::signed;
 import std::data::list::equal;
 
 namespace C::EnumTest {
@@ -37,6 +38,39 @@ namespace C::EnumTest {
         }
     }
 
+    // A nonnegative enum fits in int. The callee still has its own
+    // declared signedness, independent of the caller's conversions.
+    fn tag(k: Field::Kind, x: u32) → Field::Value {
+        let signed := match k {
+            word32(s) => s,
+            _ => false,
+        };
+        Field::scalar(signed, x)
+    }
+
+    fn bits(v: Field::Value) → u32 {
+        match v {
+            signed(z) => BitVec::of_int(z),
+            unsigned(n) => BitVec::of_nat(n),
+            _ => 0,
+        }
+    }
+
+    theorem read_number(s: Bool, x: u32): bits(Field::scalar(s, x)) = x {
+        match s {
+            true => BitVec::of_int_to_int(31, x),
+            false => BitVec::of_nat_to_nat(x),
+        }
+    }
+
+    theorem tag_inj(k: Field::Kind, x, y: u32, eq: tag(k, x) = tag(k, y)): x = y {
+        let signed := match k {
+            word32(s) => s,
+            _ => false,
+        };
+        read_number(signed, x).symm.trans(cong_fn(bits, eq)).trans(read_number(signed, y))
+    }
+
     namespace Client(c: Client, f: Field::Getter) {
         fn reads → Bool {
             match Record::read(grammar(f.defn, c.cast), c.source) {
@@ -46,11 +80,15 @@ namespace C::EnumTest {
         }
 
         fn Returns(
-            t: Compatible, space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address,
-            limit, answer: u32, after: Store::Pointers::Heap,
+            t: Compatible,
+            space: Store::Space,
+            mem: Store::Pointers::Heap,
+            a: Store::Address,
+            limit, answer: u32,
+            after: Store::Pointers::Heap,
         ) → Sort {
             c.reads(f) = true ∧ ∃ value: u32, t.admits(value)
-                ∧ f.Call(space, mem, a, Field::Value::unsigned(value.to_nat()), after)
+                ∧ f.Call(space, mem, a, tag(f.defn.kind, value), after)
                 ∧ answer = result(above(t, c.cast, value, limit))
         }
 
@@ -59,17 +97,23 @@ namespace C::EnumTest {
             parsed: c.reads(f) = true,
             valid: t.admits(value),
             getter: (x: Field::Value) → (after: Store::Pointers::Heap) →
-                (f.Call(space, mem, a, x, after) ↔ (x = Field::Value::unsigned(value.to_nat()) ∧ after = mem)),
+                (f.Call(space, mem, a, x, after) ↔ (x = tag(f.defn.kind, value) ∧ after = mem)),
             answer: u32, after: Store::Pointers::Heap,
-        ): c.Returns(f, t, space, mem, a, limit, answer, after)
-            ↔ (answer = result(above(t, c.cast, value, limit)) ∧ after = mem) {
-            ⟨λ ran => {
-                have ⟨other, _, call, ret⟩ := ran.right;
-                have done := getter(Field::Value::unsigned(other.to_nat()), after).mp(call);
-                have same: other = value := BitVec::to_nat_inj(cong_fn(number, done.left));
-                ⟨{ rw(same) in ret; ret }, done.right⟩
-            }, λ ok => ⟨parsed, value, valid, getter(Field::Value::unsigned(value.to_nat()), after).mpr(
-                ⟨Refl(), ok.right⟩), ok.left⟩⟩
+        ):
+            c.Returns(f, t, space, mem, a, limit, answer, after)
+                ↔ (answer = result(above(t, c.cast, value, limit)) ∧ after = mem)
+        {
+            ⟨
+                λ ran => {
+                    have ⟨other, _, call, ret⟩ := ran.right;
+                    have done := getter(tag(f.defn.kind, other), after).mp(call);
+                    have same: other = value := tag_inj(f.defn.kind, other, value, done.left);
+                    ⟨{ rw(same) in ret; ret }, done.right⟩
+                },
+                λ ok => ⟨parsed, value, valid, getter(tag(f.defn.kind, value), after).mpr(
+                    ⟨Refl(), ok.right⟩
+                ), ok.left⟩,
+            ⟩
         }
     }
 }

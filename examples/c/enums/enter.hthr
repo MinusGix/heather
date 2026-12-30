@@ -8,13 +8,15 @@ import x86::State::Regs;
 
 namespace C::EnumTest::Frame(f: Frame) {
     theorem staged_sp(v: View): f.stage(v).gpr.rsp = f.reserve(v.gpr.rsp) {
-        match f { sysv => Refl(), win_bx => Refl(), win_si => Refl(), linked => Refl() }
+        match f {
+            sysv => Refl(),
+            win_bx => Refl(),
+            win_si => Refl(),
+            linked => Refl(),
+        }
     }
 
-    theorem down(v: View): f.stage(v).down() = Relay::down(f.reserve(v.gpr.rsp)) {
-        rw(View::down, f.staged_sp);
-        Refl()
-    }
+    theorem down(v: View): f.stage(v).down() = Relay::down(f.reserve(v.gpr.rsp)) { rw(View::down, f.staged_sp); Refl() }
 
     theorem start(
         { own: Rights }, a: ℕ, rest: Code, v: View,
@@ -57,8 +59,8 @@ namespace C::EnumTest::Frame(f: Frame) {
     theorem called(
         { own: Rights }, { a: ℕ }, { v, x: View },
         h: Relay::Reached(f.enter(a, v), x),
-        space: own.Writes(f.range(v)), up: v.flags.df = false,
-        lands: f.resume(v).to_nat() < 2 ^ 47,
+        space: own.Writes(f.range(v)),
+        up: v.flags.df = false, lands: f.resume(v).to_nat() < 2 ^ 47,
     ): Called(own, x) {
         have nested: own.Writes(Relay::slot(f.stage(v).down())) := {
             rw(f.down);

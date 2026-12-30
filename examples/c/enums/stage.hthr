@@ -24,7 +24,7 @@ namespace C::EnumTest::Frame(f: Frame) {
 
     fn stage(v: View) → View {
         let sp := f.reserve(v.gpr.rsp);
-        let saved := f.previous(v).write(8, f.where(sp), f.home(v));
+        let saved := f.previous(v).write(8, f.where (sp), f.home(v));
         let r := v.gpr with { rsp = sp };
         let regs := match f {
             win_si => r with { rsi = wide(f.limit(v)) },
@@ -45,8 +45,13 @@ namespace C::EnumTest::Frame(f: Frame) {
         }
     }
 
-    theorem same(sp: Linear): f.stage_address(sp) = f.where(f.reserve(sp)) {
-        match f { sysv => Refl(), win_bx => by bv_decide, win_si => by bv_decide, linked => Refl() }
+    theorem same(sp: Linear): f.stage_address(sp) = f.where (f.reserve(sp)) {
+        match f {
+            sysv => Refl(),
+            win_bx => by bv_decide,
+            win_si => by bv_decide,
+            linked => Refl(),
+        }
     }
 
     theorem prepare(
@@ -55,14 +60,17 @@ namespace C::EnumTest::Frame(f: Frame) {
         space: own.Writes(f.range(v)),
     ): Eventually(own, Relay::Reached(f.before(v)), v) {
         have start := Rights::writing(own := own, f.reserve(v.gpr.rsp), 8, λ i hit => space(i, f.base(v, i, hit)));
-        have slot := Rights::writing(own := own, f.where(f.reserve(v.gpr.rsp)), 8, λ i hit => space(i, f.local(v, i, hit)));
+        have slot :=
+            Rights::writing(own := own, f.where (f.reserve(v.gpr.rsp)), 8, λ i hit => space(i, f.local(v, i, hit)));
         rw(-f.same) in slot;
         Program::run(own := own, base := v.rip, lines := f.code(a, rest), p, [f.site()],
             Relay::Reached(f.before(v)), 0, v, Linear::plus_zero(v.rip).symm,
             match f {
                 sysv => λ us => (slot, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())),
-                win_bx => λ us => (slot, Relay::Reached::mk(Refl(), Refl(), { rw(Frame::before, Frame::stage, -Frame::same); Refl() }, Refl(), Refl(), Refl())),
-                win_si => λ us => (slot, Relay::Reached::mk(Refl(), Refl(), { rw(Frame::before, Frame::stage, -Frame::same); Refl() }, Refl(), Refl(), Refl())),
+                win_bx =>
+                    λ us => (slot, Relay::Reached::mk(Refl(), Refl(), { rw(Frame::before, Frame::stage, -Frame::same); Refl() }, Refl(), Refl(), Refl())),
+                win_si =>
+                    λ us => (slot, Relay::Reached::mk(Refl(), Refl(), { rw(Frame::before, Frame::stage, -Frame::same); Refl() }, Refl(), Refl(), Refl())),
                 linked => λ us => (start, (slot, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))),
             })
     }

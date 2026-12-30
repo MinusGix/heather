@@ -6,49 +6,39 @@ import x86::Thread::Pieces;
 import x86::Thread::Arith;
 
 namespace C::EnumTest::Frame(f: Frame) {
-    theorem saved(a: ℕ, v: View):
-        f.enter(a, v).mem.word(64, 8, f.where(f.reserve(v.gpr.rsp))) = f.home(v)
-    {
+    theorem saved(a: ℕ, v: View): f.enter(a, v).mem.word(64, 8, f.where (f.reserve(v.gpr.rsp))) = f.home(v) {
         let sp := f.reserve(v.gpr.rsp);
-        let word := f.where(sp);
+        let word := f.where (sp);
         have apart: Relay::slot(f.stage(v).down()).Apart(Relay::slot(word)) := { rw(f.down); f.apart(sp) };
         have kept := View::called_keeps(f.stage(v), f.resume(v), f.entry(a, v), Relay::slot(word), apart);
         Bytewise::same_word(f.enter(a, v).mem, f.stage(v).mem, 64, 8, word, kept).trans(
-            Bytewise::word_kept(f.previous(v), word, f.home(v)))
+            Bytewise::word_kept(f.previous(v), word, f.home(v))
+        )
     }
 
-    theorem unchanged(
-        a: ℕ, v: View, r: Range, disjoint: f.range(v).Apart(r),
-    ): f.enter(a, v).mem.Agree(v.mem, r) {
+    theorem unchanged(a: ℕ, v: View, r: Range, disjoint: f.range(v).Apart(r)): f.enter(a, v).mem.Agree(v.mem, r) {
         let sp := f.reserve(v.gpr.rsp);
         have other: (s: Range) → s.Inside(f.range(v)) → s.Apart(r) :=
             λ s sub i hit => disjoint(i, sub(i, hit));
-        have separate: Relay::slot(f.stage(v).down()).Apart(r) := {
-            rw(f.down);
-            other(_, f.nested(v))
-        };
+        have separate: Relay::slot(f.stage(v).down()).Apart(r) := { rw(f.down); other(_, f.nested(v)) };
         have call := View::called_keeps(f.stage(v), f.resume(v), f.entry(a, v), r, separate);
-        have save := Bytewise::write_elsewhere(f.previous(v), 8, f.where(sp), f.home(v), r, other(_, f.local(v)));
+        have save := Bytewise::write_elsewhere(f.previous(v), 8, f.where (sp), f.home(v), r, other(_, f.local(v)));
         have first: f.previous(v).Agree(v.mem, r) := match f {
             sysv => λ _ _ => Refl(),
             win_bx => λ _ _ => Refl(),
             win_si => λ _ _ => Refl(),
-            linked => Bytewise::write_elsewhere(v.mem, 8, f.reserve(v.gpr.rsp), f.reserve(v.gpr.rsp) + bv(32, 64), r, other(_, f.base(v))),
+            linked =>
+                Bytewise::write_elsewhere(v.mem, 8, f.reserve(v.gpr.rsp), f.reserve(v.gpr.rsp) + bv(32, 64), r, other(_, f.base(v))),
         };
         λ x hit => call(x, hit).trans(save(x, hit)).trans(first(x, hit))
     }
 
     theorem keeps(a: ℕ, v: View, x: Linear, away: f.range(v).Has(x) → Empty): f.enter(a, v).mem(x) = v.mem(x) {
-        have apart: f.range(v).Apart(Range::mk(x, 1)) := λ i hit at => {
-            rw(Range::only(x, i, at)) in hit;
-            away(hit)
-        };
+        have apart: f.range(v).Apart(Range::mk(x, 1)) := λ i hit at => { rw(Range::only(x, i, at)) in hit; away(hit) };
         f.unchanged(a, v, Range::mk(x, 1), apart, x, Range::itself(x))
     }
 
-    theorem original(a: ℕ, v: View):
-        f.enter(a, v).mem.word(64, 8, v.gpr.rsp) = v.returnTo()
-    {
+    theorem original(a: ℕ, v: View): f.enter(a, v).mem.word(64, 8, v.gpr.rsp) = v.returnTo() {
         Bytewise::same_word(f.enter(a, v).mem, v.mem, 64, 8, v.gpr.rsp, f.unchanged(a, v, v.top(), f.outside(v)))
     }
 }

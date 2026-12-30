@@ -10,20 +10,22 @@ namespace C::EnumTest {
 
     fn cleared(x: Linear) → Linear { wide(low(x) ⊕ low(x)) }
 
-    theorem al(old: Linear, bit, answer: Bool, eq: bit = answer):
-        wide(byte(put(old, bit))) = wide(result(answer))
-    {
+    theorem al(old: Linear, bit, answer: Bool, eq: bit = answer): wide(byte(put(old, bit))) = wide(result(answer)) {
         have here := Bits::low8(old, Bits::ofBool(8, bit));
         rw(byte, put, here, eq);
-        match answer { true => Refl(), false => Refl() }
+        match answer {
+            true => Refl(),
+            false => Refl(),
+        }
     }
 
-    theorem on_zero(old: Linear, bit, answer: Bool, eq: bit = answer):
-        put(cleared(old), bit) = wide(result(answer))
-    {
+    theorem on_zero(old: Linear, bit, answer: Bool, eq: bit = answer): put(cleared(old), bit) = wide(result(answer)) {
         have zero: cleared(old) = bv(0, 64) := Bits::cleared(old);
         rw(zero, eq);
-        match answer { true => Refl(), false => Refl() }
+        match answer {
+            true => Refl(),
+            false => Refl(),
+        }
     }
 
     theorem cl(old: Linear, bit, answer: Bool, eq: bit = answer):
@@ -34,8 +36,8 @@ namespace C::EnumTest {
     }
 
     theorem cmp_byte_greater(x: Linear, b: u32):
-        (!beq(low(wide(byte(x))) - b, bv(0, 32)) &&
-            beq(Bits::msb(low(wide(byte(x))) - b), overflow(low(wide(byte(x))), b))) = b.signed_lt_bit(byte(x))
+        (! beq(low(wide(byte(x))) - b, bv(0, 32))
+            && beq(Bits::msb(low(wide(byte(x))) - b), overflow(low(wide(byte(x))), b))) = b.signed_lt_bit(byte(x))
     {
         have same: low(wide(byte(x))) = byte(x) := Bits::low32(byte(x));
         rw(same);

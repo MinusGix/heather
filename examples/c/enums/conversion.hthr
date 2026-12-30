@@ -22,7 +22,7 @@ namespace C::EnumTest {
 
     fn Compatible::unsigned(t: Compatible, cast: Bool) → Bool {
         match t {
-            unsigned_int => !cast,
+            unsigned_int => ! cast,
             _ => false,
         }
     }
@@ -34,17 +34,29 @@ namespace C::EnumTest {
     fn result(b: Bool) → u32 { if b { 1 } else { 0 } }
 
     theorem cast(t: Compatible, value, limit: u32): above(t, true, value, limit) = limit.signed_lt_bit(value) {
-        match t { signed_int => Refl(), unsigned_int => Refl(), unsigned_char => Refl() }
+        match t {
+            signed_int => Refl(),
+            unsigned_int => Refl(),
+            unsigned_char => Refl(),
+        }
     }
 
     theorem promotes(value, limit: u32):
         above(Compatible::unsigned_char, false, value, limit) = above(Compatible::signed_int, false, value, limit)
-    { Refl() }
+    {
+        Refl()
+    }
 
     theorem cancel(a, b: Bool): a.xor(a.xor(b.xor(false))) = b {
         match a {
-            true => match b { true => Refl(), false => Refl() },
-            false => match b { true => Refl(), false => Refl() },
+            true => match b {
+                true => Refl(),
+                false => Refl(),
+            },
+            false => match b {
+                true => Refl(),
+                false => Refl(),
+            },
         }
     }
 
@@ -57,16 +69,21 @@ namespace C::EnumTest {
         have signed := BvDecide::signed_less(32, limit, value, Refl());
         rw(nonnegative) in signed;
         cong_fn(λ (b: Bool) => limit.unsigned_lt_bit(value).xor(b), signed).trans(
-            cancel(limit.unsigned_lt_bit(value), limit.sign_bit()))
+            cancel(limit.unsigned_lt_bit(value), limit.sign_bit())
+        )
     }
 
     theorem cast_difference(value, limit: u32, ok: Compatible::unsigned_int.admits(value)):
         above(Compatible::unsigned_int, false, value, limit).xor(above(Compatible::unsigned_int, true, value, limit)) = limit.sign_bit()
-    { difference(value, limit, ok) }
+    {
+        difference(value, limit, ok)
+    }
 
-    theorem timer: result(above(Compatible::unsigned_int, false, 13, 4294967295)) = 0
+    theorem timer:
+        result(above(Compatible::unsigned_int, false, 13, 4294967295)) = 0
             ∧ result(above(Compatible::unsigned_int, true, 13, 4294967295)) = 1
-            ∧ result(above(Compatible::unsigned_char, false, 13, 4294967295)) = 1 {
+            ∧ result(above(Compatible::unsigned_char, false, 13, 4294967295)) = 1
+    {
         ⟨Refl(), Refl(), Refl()⟩
     }
 }

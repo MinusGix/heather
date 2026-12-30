@@ -15,30 +15,50 @@ namespace C::EnumTest {
         call: Called(own, v),
         writable: own.Writes(p.form.frame().range(v)),
         clear: (q: Store::Address) → Object::Transfer::Live(space, q) → p.form.frame().range(v).Has(layout.at(q)) → Empty,
+        local: own.Writes(p.provider.stack(p.form.frame().callee(v))),
+        apart: (q: Store::Address) → Object::Transfer::Live(space, q)
+            → p.provider.stack(p.form.frame().callee(v)).Has(layout.at(q))
+            → Empty,
         at: Field::At(p.getter.defn.kind, p.getter.member, space, mem, a, layout, v, p.form.frame().abi().pointer(v)),
-        tag: p.getter.defn.kind.Result(space, mem, Store::offset(a, p.getter.member.offset), Field::Value::unsigned(value.to_nat())),
+        field: p.getter.defn.kind.Result(space, mem, Store::offset(a, p.getter.member.offset), tag(p.getter.defn.kind, value)),
         access: p.getter.defn.kind.op().Allows(own, layout.at(Store::offset(a, p.getter.member.offset))),
     }
 
     namespace Input({ p: Plan }, { own: Rights }, { v: View }, h: Input(p, own, v)) {
         fn middle(x: View) → View → Sort {
             Field::Answer(p.getter.text, p.getter.defn, p.getter.member, h.space, h.mem, h.a, h.layout,
-                Field::Value::unsigned(h.value.to_nat()), x)
+                tag(p.getter.defn.kind, h.value), p.provider.after(x))
         }
 
         fn answer → u32 { result(above(p.profile, p.client.cast, h.value, p.form.frame().limit(v))) }
 
+        theorem room(
+            { x: View },
+            start: Relay::Reached(p.form.frame().enter(p.call, v), x),
+        ): own.Writes(p.provider.stack(x.gpr.rsp)) {
+            rw(start.rsp, Frame::position(p.form.frame(), p.call, v));
+            h.local
+        }
+
         theorem prepare({ x: View }, start: Relay::Reached(p.form.frame().enter(p.call, v), x)):
-            Field::At(p.getter.defn.kind, p.getter.member, h.space, h.mem, h.a, h.layout, x, p.form.frame().abi().pointer(x))
+            Field::At(p.getter.defn.kind, p.getter.member, h.space, h.mem, h.a, h.layout, p.provider.after(x), p.form.frame().abi().pointer(x))
         {
             let f := p.form.frame();
-            have same: h.layout.RepresentsPointers(h.mem, x.mem) := λ a live byte at =>
-                cong_fn(λ (m: Bytewise) => m(h.layout.at(a)), start.memory)
+            have same: h.layout.RepresentsPointers(h.mem, p.provider.after(x).mem) := λ a live byte at =>
+                p.provider.keeps(x.mem, x.gpr.rsp, h.layout.at(a), {
+                    rw(start.rsp, Frame::position(p.form.frame(), p.call, v));
+                    h.apart(a, live)
+                }).trans(cong_fn(λ (m: Bytewise) => m(h.layout.at(a)), start.memory))
                 .trans(f.keeps(p.call, v, h.layout.at(a), h.clear(a, live)))
                 .trans(h.at.memory(a, live, byte, at));
             have arg: f.abi().pointer(x) = f.abi().pointer(v) := {
                 have kept: (g: Frame) → g.abi().pointer(g.enter(p.call, v)) = g.abi().pointer(v) :=
-                    λ g => match g { sysv => Refl(), win_bx => Refl(), win_si => Refl(), linked => Refl() };
+                    λ g => match g {
+                        sysv => Refl(),
+                        win_bx => Refl(),
+                        win_si => Refl(),
+                        linked => Refl(),
+                    };
                 start.argument(f.abi()).trans(kept(f))
             };
             ⟨h.at.region, same, h.at.here.trans(arg.symm), { rw(arg); h.at.nonnull },
@@ -47,27 +67,28 @@ namespace C::EnumTest {
     }
 
     theorem measured(
-        { space: Store::Space }, layout: Object::Transfer::Layout(space), small: Bool, value: u32, rax: Linear,
-        got: (if small { Field::Kind::uchar } else { Field::Kind::word32(false) }).Matches(
-            layout, Field::Value::unsigned(value.to_nat()), rax),
+        { space: Store::Space }, layout: Object::Transfer::Layout(space), small, signed: Bool, value: u32, rax: Linear,
+        got: (if small { Field::Kind::uchar } else { Field::Kind::word32(signed) }).Matches(
+            layout, tag(if small { Field::Kind::uchar } else { Field::Kind::word32(signed) }, value), rax,
+        ),
     ): (if small { byte(rax) } else { low(rax) }) = value {
         match small generalizing (got) {
             true => BitVec::to_nat_inj(BitVec::resize_to_nat(8, 32, by omega, Bits::zext(8, rax))
                 .trans(cong_fn(number, got).symm)),
-            false => BitVec::to_nat_inj(cong_fn(number, got).symm),
+            false => tag_inj(Field::Kind::word32(signed), value, low(rax), got).symm,
         }
     }
 
     theorem output(
         { p: Plan }, { l: Link }, { file: List<Byte> }, { values: List<ℕ> },
         proof: Evidence(p, l, file, values),
-        { own: Rights }, { v: View }, h: Input(p, own, v),
-        { x, w: View }, done: h.middle(x, w),
-        back: Back(p.form.frame(), p.call, v, w),
+        { own: Rights }, { v: View }, h: Input(p, own, v), { x, w: View },
+        done: h.middle(x, w),
+        back: Back(p.provider, p.form.frame(), p.call, v, w),
     ): p.form.output(w) = wide(h.answer()) {
         have got := done.right.left;
         rw(proof.width) in got;
-        have tag := measured(h.layout, p.profile.small(), h.value, w.gpr.rax, got);
+        have tag := measured(h.layout, p.profile.small(), p.signed, h.value, w.gpr.rax, got);
         rw(Form::output, back.held, Form::operand, proof.fits.left, tag, Form::calc, proof.fits.right);
         Refl()
     }
