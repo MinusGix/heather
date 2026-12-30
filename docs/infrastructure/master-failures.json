@@ -46,5 +46,11 @@
     "date": "2026-12-30T20:54:33Z",
     "failed": 1,
     "summary": "scripts/test --isolate heather-k1-cli executables_with_memory a_program_with_a_vector_gets_memory_by_itself. 0 passed. Building last_first reported four opens of the library. The test allows two."
+  },
+  {
+    "commit": "5fcd8dd7a60c21f2f86a976e6cc8071cbf961326",
+    "date": "2026-12-30T21:16:22Z",
+    "failed": 1,
+    "summary": "scripts/test --lints with Rust 1.100.1. One clippy::collapsible_match in crates/k1-arena/src/calls.rs:70 (repeated in lib test)."
   }
 ]
