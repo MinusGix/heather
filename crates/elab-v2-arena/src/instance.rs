@@ -448,10 +448,39 @@ impl Arena {
 
     fn is_about_a_hole(&self, class: E) -> bool { self.head_args(class).1.first().is_some_and(|&of| self.open_head(of)) }
 
-    /// Take the first goal about a type that is known, or else the first one. In
-    /// `F: Write, D: Files<F>` the instance for `D` can tell what `F` is, and
-    /// without that any instance of `Write` would do.
-    fn next_known<T>(&mut self, goals: &mut std::collections::VecDeque<T>, ty: impl Fn(&T) -> E) -> Result<Option<T>> {
+    /// Whether every non-instance argument of `class` is completely solved.
+    fn is_settled(&mut self, module: &Module, class: E) -> Result<bool> {
+        let class = self.zonk(class)?;
+        let (Global(id, _), args) = self.head_args(class) else { return Ok(self.unsolved(class)? == 0) };
+        let modes = module.modes.get(&id);
+        for (i, &x) in args.iter().enumerate() {
+            if modes.and_then(|ps| ps.get(i)).is_some_and(|p| p.mode == Mode::Inst) { continue }
+            if self.unsolved(x)? != 0 { return Ok(false) }
+        }
+        Ok(true)
+    }
+
+    /// Whether any non-instance argument of `class` still has an open head.
+    fn has_open_arg(&mut self, module: &Module, class: E) -> Result<bool> {
+        let class = self.zonk(class)?;
+        let class = self.whnf(module, class, 0)?;
+        let (Global(id, _), args) = self.head_args(class) else { return Ok(false) };
+        let modes = module.modes.get(&id);
+        for (i, &x) in args.iter().enumerate() {
+            if modes.and_then(|ps| ps.get(i)).is_some_and(|p| p.mode == Mode::Inst) { continue }
+            if self.open_head(x) { return Ok(true) }
+        }
+        Ok(false)
+    }
+
+    /// Take the first completely settled goal, then the first goal about a type
+    /// that is known, or else the first one. In `F: Write, D: Files<F>` the
+    /// instance for `D` can tell what `F` is, and without that any instance of
+    /// `Write` would do.
+    fn next_known<T>(&mut self, module: &Module, goals: &mut std::collections::VecDeque<T>, ty: impl Fn(&T) -> E) -> Result<Option<T>> {
+        for i in 0..goals.len() {
+            if self.is_settled(module, ty(&goals[i]))? { return Ok(goals.remove(i)) }
+        }
         for i in 0..goals.len() {
             if self.is_known(ty(&goals[i]))? { return Ok(goals.remove(i)) }
         }
@@ -770,7 +799,9 @@ impl Elab<'_, '_> {
     pub(super) fn set_aside(&mut self, goal: E) -> Result<(Vec<Goal>, Vec<InferredType>)> {
         let (mut known, mut vague) = (vec![], vec![]);
         for goal in std::mem::take(&mut self.pending) {
-            if self.a.is_vague(self.module, goal.ty)? { vague.push(goal) } else { known.push(goal) }
+            if self.a.is_vague(self.module, goal.ty)?
+                || (self.a.has_open_arg(self.module, goal.ty)? && !self.finds_rest(&goal)?)
+            { vague.push(goal) } else { known.push(goal) }
         }
         self.pending = known;
         if vague.is_empty() { return Ok(Default::default()) }
@@ -815,8 +846,7 @@ impl Elab<'_, '_> {
     fn structure_from(&mut self, open: E, known: E) -> Result<bool> {
         let (open, known) = (self.a.zonk(open)?, self.a.zonk(known)?);
         let (&[.., x, y], Some((relation, a, b))) = (&self.a.head_args(open).1[..], self.sides(known)?) else { return Ok(false) };
-        if !self.a.is_flex(x) { return Ok(false) }
-        let of = self.neutral_type(x, 0)?;
+        let Ok(of) = self.neutral_type(x, 0) else { return Ok(false) };
         let of = self.a.zonk(of)?;
         if !self.a.open_head(of) { return Ok(false) }
         let ty = if let Lam(ty, _) = self.a.get(relation) { ty } else {
@@ -824,21 +854,37 @@ impl Elab<'_, '_> {
             let Pi(ty, _) = self.a.whnf(self.module, ty, 0).map(|ty| self.a.get(ty))? else { return Ok(false) };
             ty
         };
+        let ty = self.a.zonk(ty)?;
+        if self.a.open_head(ty) { return Ok(false) }
         self.equate(of, ty)?;
         for (x, a) in [(x, a), (y, b)] { let _ = self.tried(|el| el.equate(x, a))?; }
         Ok(true)
     }
 
+    fn fill_found(&mut self, found: &mut Vec<(E, E)>) -> Result<()> {
+        if found.is_empty() { return Ok(()) }
+        let holes = std::mem::take(found);
+        if let Err(e) = self.a.fill(self.module, &holes) {
+            let about = self.a.failed.take().filter(|_| e.message == "type mismatch" && self.module.tells_all());
+            return Err(match about { Some(about) => self.mismatch_at(e, &about), None => e })
+        }
+        Ok(())
+    }
+
     pub fn resolve(&mut self) -> Result<()> {
         let (mut found, mut goals) = (vec![], std::collections::VecDeque::from(std::mem::take(&mut self.pending)));
         let mut reads = vec![];
-        while let Some(goal) = goals.front() {
+        while !goals.is_empty() {
             // What waited for the others can tell which class this is.
-            if !found.is_empty() && self.a.unsolved(goal.ty)? != 0 { self.a.fill(self.module, &std::mem::take(&mut found))?; }
+            if !found.is_empty() {
+                let mut any_open = false;
+                for g in &goals { if self.a.unsolved(g.ty)? != 0 { any_open = true; break } }
+                if any_open { self.fill_found(&mut found)?; }
+            }
             // Before any instance is taken for a type that nothing tells.
             if goals.iter().any(|g| self.a.is_about_a_hole(g.ty)) { self.a.types_from_equations(self.module)?; }
             if !self.a.any_known(&goals, |g| g.ty)? && self.guess_structure()? { continue }
-            let Some(mut goal) = self.a.next_known(&mut goals, |g| g.ty)? else { break };
+            let Some(mut goal) = self.a.next_known(self.module, &mut goals, |g| g.ty)? else { break };
             let ty = goal.ty;
             if let Some(list) = self.in_scope(&mut goal, |el| el.open_list(ty))? { reads.push((list, goal)); continue }
             match self.in_scope(&mut goal, |el| el.algebra_instance(ty)) {
@@ -847,7 +893,7 @@ impl Elab<'_, '_> {
                 Err(e) => return Err(match goal.call { Some((h, _)) => e.at(self.ast[h].span), None => e }),
             }
         }
-        self.a.fill(self.module, &found)?;
+        self.fill_found(&mut found)?;
         while let Some(&((list, element), _)) = reads.first() {
             let (mut same, rest): (Vec<_>, _) = reads.into_iter().partition(|x| x.0.0 == list);
             reads = rest;
@@ -1387,7 +1433,7 @@ impl<'a> Search<'a> {
         let Concluded { x, says, mut needs, late } = self.conclude(module, a, ty, entry, relation)?;
         self.used.borrow_mut().push(entry.0);
         if let Some(within) = path.last_mut() { within.said = Some(says); }
-        while let Some((hole, dom)) = a.next_known(&mut needs, |g| g.1)? {
+        while let Some((hole, dom)) = a.next_known(module, &mut needs, |g| g.1)? {
             let value = self.search(module, a, dom, path, failed, cycle)?;
             a.attempt(module, hole, value, false)?;
         }

@@ -84,7 +84,7 @@ theorem Rat::whole_part_le(
     have whole: Rat::of_nat(k * Succ(d) + r) ≈ Rat::of_nat(n) := { rw(parts); Rat::field.refl(_) };
     have total: Rat::of_nat(k) * Rat::of_nat(Succ(d)) + Rat::of_nat(r) ≈ Rat::of_nat(n) := by linarith(sum, whole);
     have low: 0 <= Rat::of_nat(r) := Rat::of_int_le(OfNat(0), OfNat(r), nonneg(r));
-    whole_part_bound(i = Rat::inv_succ(d), Rat::inv_succ_pos(d), Rat::succ_mul_inv_succ(d), hq, total, low)
+    whole_part_bound(Rat::inv_succ_pos(d), Rat::succ_mul_inv_succ(d), hq, total, low)
 }
 
 // `abs_ceil(q)` is not much more than `|q|`.

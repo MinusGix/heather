@@ -40,3 +40,31 @@ fn what_no_instance_gives_is_refused() {
         assert!(!ok && text.contains(expected), "{source}\n{text}");
     }
 }
+
+#[test]
+fn instances_wait_for_their_type() {
+    let sources = [
+        // [[instance-chosen-before-its-type]]: OrderedField chosen from goal with CReal also imported.
+        "import std::num::rat;\n\
+         import std::num::creal;\n\
+         import std::algebra::bound;\n\
+         theorem same_refl<A: Setoid>(x: A): x ≈ x { A.refl(x) }\n\
+         theorem bounded<K: OrderedField>({ a, u: K }, ha: a ≈ 0): |a * u| <= 0 { by linarith((by ring(ha): a * u ≈ 0)) }\n\
+         theorem works(u: Rat): |(0: Rat) * u| <= 0 { bounded(same_refl(_)) }\n".to_owned(),
+        // [[instance-chosen-before-its-type]] log: Index::followed(i) without `ys := ...`.
+        "import std::data::list::index;\n\
+         theorem followed_without_ys(xs: List<ℕ>, i: Index(xs)): (xs ++ [3])[(i.follow(): Index(xs ++ [3]))] = xs[i] {\n\
+             Index::followed(i)\n\
+         }\n".to_owned(),
+        // [[compare-at-a-known-type]]: Compare at Nat and Pair<Nat, K> without `<P>`.
+        "import std::finite::orders;\n\
+         import std::num::nat;\n\
+         theorem not_less<P: Compare>({ p, q: P }, h: p <= q): ¬(q < p) { P.not_lt_of_le(h) }\n\
+         theorem numbers({ p, q: Nat }, h: p <= q): ¬(q < p) { not_less(h) }\n\
+         theorem pairs<K: Compare>({ p, q: Pair<Nat, K> }, h: p <= q): ¬(q < p) { not_less(h) }\n".to_owned(),
+    ];
+    for (src, (ok, text)) in sources.iter().zip(check("instances_wait", &sources)) {
+        assert!(ok, "{src}\n{text}");
+    }
+}
+

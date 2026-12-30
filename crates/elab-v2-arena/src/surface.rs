@@ -646,7 +646,7 @@ impl Elab<'_, '_> {
                     }
                     Mode::Inst => self.defer_for(a, h, args)?,
                     _ => {
-                        let Some(arg) = inputs.next() else { return Ok((x, self.a.whole(&mut left)?)) };
+                        let Some(arg) = inputs.next() else { break };
                         match failed.take() {
                             Some(e) => self.postpone(arg.kind.value, a, e)?,
                             None if aim.is_some() => self.leave(arg.kind.value, (a, left.after(b)), d)?,

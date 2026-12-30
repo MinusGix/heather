@@ -61,7 +61,7 @@ impl Arena {
             let (Global(proj, _), args) = self.head_args(now) else { return Ok((now, None)) };
             let Some(&(id, _)) = module.observations.get(&proj) else { return Ok((now, None)) };
             let family = &module.families[&id];
-            let at = family.params.len();
+            let at = family.params.len() + family.indices;
             if !family.class || !family.eta || args.len() <= at { return Ok((now, None)) }
             let instance = self.whnf(module, args[at], d + 1)?;
             let (head, fields) = self.head_args(instance);
@@ -72,12 +72,12 @@ impl Arena {
                     match self.head_args(root) {
                         (Meta(m), _) => return Ok((now, Some(m))),
                         (Global(p, _), xs) if let Some(&(id, _)) = module.observations.get(&p)
-                            && let Some(&x) = xs.get(module.families[&id].params.len()) => root = self.zonk(x)?,
+                            && let Some(&x) = xs.get(module.families[&id].params.len() + module.families[&id].indices) => root = self.zonk(x)?,
                         _ => return Ok((now, None)),
                     }
                 }
             }
-            let Some(&value) = fields.get(at + (proj - id - 2) as usize) else { return Ok((now, None)) };
+            let Some(&value) = fields.get(family.params.len() + (proj - id - 2) as usize) else { return Ok((now, None)) };
             let next = self.apply(value, &args[at + 1..])?;
             now = self.beta(next)?;
         }
@@ -89,7 +89,7 @@ impl Arena {
         let (Global(field, ls), args) = self.head_args(x) else { return Ok(None) };
         let Some(&(id, _)) = module.observations.get(&field) else { return Ok(None) };
         let family = &module.families[&id];
-        let (at, i) = (family.params.len(), (field - id - 2) as usize);
+        let (at, i) = (family.params.len() + family.indices, (field - id - 2) as usize);
         if !family.class || !family.eta || args.len() <= at || i < family.parents.len() || family.operators.iter().any(|o| o.1 == i) { return Ok(None) }
         let ty = module.db.borrow().decl_type(field).map_err(|_| "unknown declaration")?;
         let mut ty = self.import(module, ty, ls, 0)?;
@@ -101,7 +101,7 @@ impl Arena {
         let instance = self.whnf(module, args[at], d + 1)?;
         let (Global(ctor, _), fields) = self.head_args(instance) else { return Ok(None) };
         if ctor != id + 1 { return Ok(None) }
-        let Some(&value) = fields.get(at + i) else { return Ok(None) };
+        let Some(&value) = fields.get(family.params.len() + i) else { return Ok(None) };
         self.apply(value, &args[at + 1..]).map(Some)
     }
 
@@ -263,7 +263,7 @@ impl Arena {
         matches!((f, g), (Global(i, _), Global(j, _))
             if i == j && module.observations.get(&i)
                 .and_then(|(fam, _)| module.families.get(fam))
-                .is_some_and(|fam| fam.class && xs.len() > fam.params.len() + 1 && ys.len() > fam.params.len() + 1))
+                .is_some_and(|fam| fam.class && xs.len() > fam.params.len() + fam.indices + 1 && ys.len() > fam.params.len() + fam.indices + 1))
     }
 
     fn same_parts(&mut self, module: &Module, x: E, y: E, d: usize, defer: bool) -> Result<bool> {

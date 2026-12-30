@@ -100,9 +100,6 @@ theorem CReal::near_wider(
     by linarith(same, h, CReal::of_rat::le(more))
 }
 
-// workaround: [[instance-chosen-before-its-type]]. The proofs below name `e`, so that the
-// numbers are known to be rational.
-
 // What is known after some terms of the sum: the next term and the sum so far, and how many
 // multiples of `1/2^p` they may be off.
 struct RoundedSum(s: Series, p: ℕ) {
@@ -123,8 +120,8 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
             sum: 0,
             off: 1,
             total: 0,
-            near_term: Bound::rounded_start(e = Rat::of_nat(1), Rat::inv_pow2_nonneg(p), Rat::scale_inv_pow2(p, 0), Rat::round_near(_, 0), Rat::field.refl(_)),
-            near_sum: Bound::rounded_empty(a = s.sum(0), s = 0, e = Rat::of_nat(0), u = Rat::inv_pow2(p), Rat::field.refl(_), Rat::field.refl(_), Rat::field.refl(_)),
+            near_term: Bound::rounded_start(Rat::inv_pow2_nonneg(p), Rat::scale_inv_pow2(p, 0), Rat::round_near(_, 0), Rat::field.refl(_)),
+            near_sum: Bound::rounded_empty(Rat::field.refl(_), Rat::field.refl(_), Rat::field.refl(_)),
         }
     }
 
@@ -137,8 +134,8 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
             sum: b.sum + b.term,
             off: Succ(grown),
             total: b.total + b.off,
-            near_term: Bound::rounded_product(b = Rat::of_nat(grown), e = Rat::of_nat(Succ(grown)), Rat::inv_pow2_nonneg(p), b.near_term, Rat::abs_iff.mpr(Rat::abs_le_abs_ceil(_)), Rat::round_near(_, 0), Rat::of_nat_succ(_)),
-            near_sum: Bound::rounded_sum(c = Rat::of_nat(b.total), d = Rat::of_nat(b.off), e = Rat::of_nat(b.total + b.off), b.near_sum, b.near_term, Semiring::of_nat_add<Rat>(_, _)),
+            near_term: Bound::rounded_product(Rat::inv_pow2_nonneg(p), b.near_term, Rat::abs_iff.mpr(Rat::abs_le_abs_ceil(_)), Rat::round_near(_, 0), Rat::of_nat_succ(_)),
+            near_sum: Bound::rounded_sum(b.near_sum, b.near_term, Semiring::of_nat_add<Rat>(_, _)),
         }
     }
 
@@ -154,10 +151,10 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
     {
         let last := Rat::abs_ceil(b.term) + b.off;
         have term: s.term(b.count).abs() <= Rat::of_nat(last) * Rat::inv_pow2(p) :=
-            Rat::abs_iff.mp(Bound::rounded_last(e = Rat::of_nat(last), b.near_term, Rat::abs_iff.mpr(Rat::abs_le_abs_ceil(b.term)), Rat::inv_pow2_nonneg(p), Semiring::of_nat_add<Rat>(_, _)));
+            Rat::abs_iff.mp(Bound::rounded_last(b.near_term, Rat::abs_iff.mpr(Rat::abs_le_abs_ceil(b.term)), Rat::inv_pow2_nonneg(p), Semiring::of_nat_add<Rat>(_, _)));
         have count: Rat::of_nat(last + last + b.total) ≈ Rat::of_nat(last) + Rat::of_nat(last) + Rat::of_nat(b.total) :=
             by ring(Semiring::of_nat_add<Rat>(last + last, b.total), Semiring::of_nat_add<Rat>(last, last));
-        have ⟨high, low⟩ := Bound::rounded_ends(e = Rat::of_nat(b.error()), b.near_sum, term, count);
+        have ⟨high, low⟩ := Bound::rounded_ends(b.near_sum, term, count);
         CReal::near_of_between(CReal.le_trans(CReal::of_rat::le(low), Series::below(s, b.count, late)), CReal.le_trans(Series::above(s, b.count, late), CReal::of_rat::le(high)))
     }
 
