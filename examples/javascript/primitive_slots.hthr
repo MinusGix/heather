@@ -1,0 +1,42 @@
+// A [[NumberData]] read cannot consult the prototype chain or trigger
+// a Proxy trap. Keep the five optional data slots independent so that
+// the interface also covers host objects with extra internal slots.
+import self::records;
+
+struct PrimitiveSlots {
+    boolean_data: Option<Bool>,
+    number_data: Option<JSNumber>,
+    bigint_data: Option<ℤ>,
+    string_data: Option<JSString>,
+    symbol_data: Option<ℕ>,
+}
+
+namespace PrimitiveSlots {
+    fn vacant → PrimitiveSlots { PrimitiveSlots::mk(None, None, None, None, None) }
+
+    fn allocated(a: Allocation) → PrimitiveSlots {
+        match a {
+            WrapBoolean(b) => vacant with { boolean_data = Some(b) },
+            WrapNumber(n) => vacant with { number_data = Some(n) },
+            WrapBigInt(i) => vacant with { bigint_data = Some(i) },
+            WrapString(s) => vacant with { string_data = Some(s) },
+            WrapSymbol(k) => vacant with { symbol_data = Some(k) },
+            _ => vacant,
+        }
+    }
+}
+
+struct Receiver<S> {
+    ops: PropertyOps<S>,
+    slots: S → ℕ → PrimitiveSlots,
+}
+
+namespace Receiver {
+    fn read<S, A>(rt: Receiver<S>, id: ℕ, field: PrimitiveSlots → Option<A>) → Eval<S, A> {
+        apply Eval::mk;
+        λ s => match field(rt.slots(s, id)) {
+            None => rt.ops.error(TypeError).run(s),
+            Some(a) => (Ok(a), s),
+        }
+    }
+}

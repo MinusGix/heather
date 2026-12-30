@@ -16,6 +16,7 @@ import index_format
 import safe_notes
 import predicate_model
 import predicate_tree
+import receiver_tree
 import visit_model
 import unicode_probes
 import access_probes
@@ -72,7 +73,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
+from source import UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
 from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
@@ -220,11 +221,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 148)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 161)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -275,8 +276,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (160, 1010))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (148, 954, 38))
+        self.assertEqual((full["blocks"], full["steps"]), (173, 1049))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (161, 993, 43))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -913,8 +914,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 148, "steps": 954, "tests": 330, "assertions": 38, "calls": 408,
-            "propagate": 254, "normal": 13, "refinements": 106, "from_assertions": 7, "suppressed": 3,
+            "rules": 161, "steps": 993, "tests": 346, "assertions": 43, "calls": 416,
+            "propagate": 262, "normal": 13, "refinements": 106, "from_assertions": 7, "suppressed": 3,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -2138,6 +2139,94 @@ class IntegerProbeTests(unittest.TestCase):
                 self.assertIn("boundaries.hthr:", failed.stdout)
 
 
+class ReceiverTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        rules = read_algorithms(SNAPSHOT)
+        cls.catalog = contracts.catalog(contracts.pinned(), rules)
+        cls.receivers = {r.name: r for r in rules if r.clause in UNBOX_HEADERS}
+
+    def test_alpha_and_slot_bindings(self):
+        self.assertEqual(len(self.receivers), 13)
+        verify({UNBOX: generate(read_algorithms(SNAPSHOT))[UNBOX]})
+        for rule in self.receivers.values():
+            check_rule(rule, self.catalog)
+        renamed = SNAPSHOT.replace("_value_", "_argument_").replace("_b_", "_flag_").replace("_n_", "_data_")
+        for r in read_algorithms(renamed, headers=UNBOX_HEADERS, productions={}):
+            self.assertEqual(emit(r), emit(self.receivers[r.name]))
+            check_rule(r, self.catalog)
+        # The BigInt operation reads the slot twice with no local.
+        self.assertIn("bigint_data", emit(self.receivers["ThisBigIntValue"])[0])
+
+    def test_boolean_spellings_in_one_line_or_two(self):
+        r = self.receivers["Boolean.prototype.toString"]
+        let, yes, no = r.steps
+        inline = yes[:-1] + '; else return *"false"*.'
+        self.assertEqual(emit(r), emit(replace(r, steps=(let, inline))))
+        self.assertNotEqual(emit(r), emit(replace(r, steps=(let, inline.replace('"false"', '"true"')))))
+
+    def test_slots_require_positive_guard_on_same_object(self):
+        r = self.receivers["ThisNumberValue"]
+        for before, after in (("[[NumberData]]", "[[BigIntData]]"), ("has a", "lacks a"),
+                              ("and _value_", "and _other_"), ("and", "or")):
+            steps = list(r.steps)
+            steps[1] = steps[1].replace(before, after)
+            broken = replace(r, steps=tuple(steps))
+            with self.subTest(after=after):
+                with self.assertRaises(ValueError):
+                    emit(broken)
+                with self.assertRaisesRegex(ValueError, "missing slot guard"):
+                    check_rule(broken, self.catalog)
+
+    def test_no_lost_assertions_or_throw_markers(self):
+        for name, n, before, after in [
+            ("ThisNumberValue", 3, "NumberData", "StringData"),
+            ("ThisNumberValue", 3, "_n_", "_value_"),
+            ("ThisNumberValue", 4, "Number", "Boolean"),
+            ("ThisNumberValue", 5, "_n_", "_value_"),
+            ("ThisBigIntValue", 4, "BigIntData", "NumberData"),
+            ("ThisBigIntValue", 5, "TypeError", "RangeError"),
+            ("Boolean.prototype.toString", 2, "_b_", "_other_"),
+            ("String.prototype.toString", 1, "?", "!"),
+            ("Symbol.prototype[Symbol.toPrimitive]", 1, "*this* value", "_hint_"),
+        ]:
+            r = self.receivers[name]
+            steps = list(r.steps)
+            steps[n - 1] = steps[n - 1].replace(before, after)
+            with self.subTest(name=name, n=n), self.assertRaises(ValueError):
+                emit(replace(r, steps=tuple(steps)))
+
+    def test_same_body_requires_the_right_method(self):
+        def candidate(method):
+            path = {"Base": {"name": "String"}}
+            for name in ("prototype", method):
+                path = {"NormalAccess": {"base": path, "name": name}}
+            head = {"BuiltinHead": {"path": path, "params": [], "retTy": "unknown"}}
+            return "ignored filename", {"head": head}
+
+        a, b = (self.receivers["String.prototype." + name] for name in ("valueOf", "toString"))
+        self.assertEqual(a.steps, b.steps)
+        first, second = candidate("valueOf"), candidate("toString")
+        self.assertEqual(receiver_tree.matches(a, [first, second]), [first])
+        self.assertEqual(receiver_tree.matches(b, [first, second]), [second])
+        self.assertEqual(receiver_tree.matches(b, [first]), [])
+        self.assertEqual(len(receiver_tree.matches(a, [first, first])), 2)
+
+    def test_json_calls_require_this_and_propagation(self):
+        r = self.receivers["Number.prototype.valueOf"]
+        inner = {"name": "ThisNumberValue", "args": [{"ThisLiteral": {"hasArticle": False}}], "tag": {"None": {}}}
+        checked = {"expr": {"InvokeAbstractOperationExpression": inner}, "check": True}
+        body = {"ReturnStep": {"expr": {"ReturnIfAbruptExpression": checked}}}
+        self.assertIn("rt.this_number_value(v)", receiver_tree.witness(r, body))
+        checked["check"] = False
+        with self.assertRaises(ValueError):
+            receiver_tree.witness(r, body)
+        checked["check"] = True
+        inner["args"] = [{"UndefinedLiteral": {}}]
+        with self.assertRaises(ValueError):
+            receiver_tree.witness(r, body)
+
+
 class NumberPredicateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -3036,6 +3125,9 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_type_correct_empty_slot_breaks_unboxing(self):
+        self.reject_mutation(UNBOX, "slots.number_data", "PrimitiveSlots::vacant.number_data", "unbox_laws.hthr")
 
     def test_strengthening_may_to_every_breaks_the_draft_proof(self):
         self.reject_mutation(safe_notes.OUTPUT, "∃ k: ℕ, 2 ^ 53 <= k ∧ SafeInteger::Shared(OfNat(k))",

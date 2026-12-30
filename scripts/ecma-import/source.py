@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "e1bd781cfc12d96993ca0c8805d6342b071001440d97de5468d426cb96e483cd"
+SNAPSHOT_SHA256 = "3bdb1bb2fe0d3d1afb03d824658697af21fbb04e7594d9a5e12ed6f5337baaee"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -166,6 +166,18 @@ SIZE_HEADERS = {
     ARRAY_LENGTH: f"LengthOfArrayLike ( _obj_: an Object, {SIZE_RESULT}",
     ARRAY_AT: "Array.prototype.at ( _index_ )",
 }
+UNBOX = DIRECTORY / "unbox.hthr"
+PRIMITIVES = ("Boolean", "Number", "BigInt", "String", "Symbol")
+UNBOX_BUILTINS = {
+    **{f"sec-{kind.lower()}.prototype.valueof": f"{kind}.prototype.valueOf ( )" for kind in PRIMITIVES},
+    **{f"sec-{kind.lower()}.prototype.tostring": f"{kind}.prototype.toString ( )" for kind in ("Boolean", "String")},
+    "sec-symbol.prototype-%symbol.toprimitive%": "Symbol.prototype [ %Symbol.toPrimitive% ] ( _hint_ )",
+}
+UNBOX_HEADERS = {
+    **{f"sec-this{kind.lower()}value": f"This{kind}Value ( _value_: an ECMAScript language value, "
+       f"): either a normal completion containing a {kind} or a throw completion" for kind in PRIMITIVES},
+    **UNBOX_BUILTINS,
+}
 PREDICATES = DIRECTORY / "number_predicates.hthr"
 PREDICATE_HEADERS = {f"sec-number.{name.lower()}": f"Number.{name} ( _number_ )"
                      for name in ("isFinite", "isInteger", "isNaN", "isSafeInteger")}
@@ -201,6 +213,7 @@ ORDER_HEADERS = {
 STRING_GRAMMAR = "sec-tonumber-applied-to-the-string-type"
 INTEGER_MV = "sec-runtime-semantics-mv-for-stringintegerliteral"
 CHILDREN = {
+    **{f"sec-{kind.lower()}.prototype.valueof": (f"sec-this{kind.lower()}value",) for kind in PRIMITIVES},
     "sec-toprimitive": ("sec-ordinarytoprimitive",),
     ORDINARY_EXT: ("sec-ordinaryisextensible",),
     "sec-tonumber": (STRING_GRAMMAR,),
@@ -290,6 +303,7 @@ HEADERS = {
     **INDEX_HEADERS,
     **SIZE_HEADERS,
     **PREDICATE_HEADERS,
+    **UNBOX_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
     **THIS_HEADERS,
@@ -708,7 +722,7 @@ def parse(algorithm):
         while i < len(lines) and lines[i].startswith(prefix):
             line = lines[i].removeprefix(prefix)
             i += 1
-            if match := re.fullmatch(r"1\. If (.+), return (.+?)(?:; otherwise,?|\. Otherwise,) return (.+)\.", line):
+            if match := re.fullmatch(r"1\. If (.+), return (.+?)(?:; otherwise,?|; else|\. Otherwise,) return (.+)\.", line):
                 # A return ends this path. The alternative can follow it at
                 # the same level and both returns retain the same source line.
                 steps.append(Step(i, match[1], (Step(i, "Return " + match[2]),)))

@@ -2492,6 +2492,82 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-boolean.prototype.tostring" type="built-in function">
+        <h1>Boolean.prototype.toString ( )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _b_ be ? ThisBooleanValue(*this* value).
+          1. If _b_ is *true*, return *"true"*.
+          1. Return *"false"*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-boolean.prototype.valueof" type="built-in function">
+        <h1>Boolean.prototype.valueOf ( )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Return ? ThisBooleanValue(*this* value).
+        </emu-alg>
+
+        <emu-clause id="sec-thisbooleanvalue" type="abstract operation" oldids="thisbooleanvalue">
+          <h1>
+            ThisBooleanValue (
+              _value_: an ECMAScript language value,
+            ): either a normal completion containing a Boolean or a throw completion
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. If _value_ is a Boolean, return _value_.
+            1. If _value_ is an Object and _value_ has a [[BooleanData]] internal slot, then
+              1. Let _b_ be _value_.[[BooleanData]].
+              1. Assert: _b_ is a Boolean.
+              1. Return _b_.
+            1. Throw a *TypeError* exception.
+          </emu-alg>
+        </emu-clause>
+      </emu-clause>
+
+      <emu-clause id="sec-symbol.prototype.valueof" type="built-in function">
+        <h1>Symbol.prototype.valueOf ( )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Return ? ThisSymbolValue(*this* value).
+        </emu-alg>
+
+        <emu-clause id="sec-thissymbolvalue" type="abstract operation" oldids="thissymbolvalue">
+          <h1>
+            ThisSymbolValue (
+              _value_: an ECMAScript language value,
+            ): either a normal completion containing a Symbol or a throw completion
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. If _value_ is a Symbol, return _value_.
+            1. If _value_ is an Object and _value_ has a [[SymbolData]] internal slot, then
+              1. Let _s_ be _value_.[[SymbolData]].
+              1. Assert: _s_ is a Symbol.
+              1. Return _s_.
+            1. Throw a *TypeError* exception.
+          </emu-alg>
+        </emu-clause>
+      </emu-clause>
+
+      <emu-clause oldids="sec-symbol.prototype-@@toprimitive" id="sec-symbol.prototype-%symbol.toprimitive%" type="built-in function">
+        <h1>Symbol.prototype [ %Symbol.toPrimitive% ] ( _hint_ )</h1>
+        <p>This method is called by ECMAScript language operators to convert a Symbol object to a primitive value.</p>
+        <p>It performs the following steps when called:</p>
+        <emu-alg>
+          1. Return ? ThisSymbolValue(*this* value).
+        </emu-alg>
+        <emu-note>
+          <p>The argument is ignored.</p>
+        </emu-note>
+        <p>This property has the attributes { [[Writable]]: *false*, [[Enumerable]]: *false*, [[Configurable]]: *true* }.</p>
+        <p>The value of the *"name"* property of this method is *"[Symbol.toPrimitive]"*.</p>
+      </emu-clause>
+
       <emu-clause id="sec-number.isfinite" type="built-in function">
         <h1>Number.isFinite ( _number_ )</h1>
         <p>This function performs the following steps when called:</p>
@@ -2535,6 +2611,55 @@
             1. If abs(ℝ(_number_)) ≤ 2<sup>53</sup> - 1, return *true*.
           1. Return *false*.
         </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-number.prototype.valueof" type="built-in function">
+        <h1>Number.prototype.valueOf ( )</h1>
+        <emu-alg>
+          1. Return ? ThisNumberValue(*this* value).
+        </emu-alg>
+
+        <emu-clause id="sec-thisnumbervalue" type="abstract operation" oldids="thisnumbervalue">
+          <h1>
+            ThisNumberValue (
+              _value_: an ECMAScript language value,
+            ): either a normal completion containing a Number or a throw completion
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. If _value_ is a Number, return _value_.
+            1. If _value_ is an Object and _value_ has a [[NumberData]] internal slot, then
+              1. Let _n_ be _value_.[[NumberData]].
+              1. Assert: _n_ is a Number.
+              1. Return _n_.
+            1. Throw a *TypeError* exception.
+          </emu-alg>
+        </emu-clause>
+      </emu-clause>
+
+      <emu-clause id="sec-bigint.prototype.valueof" type="built-in function">
+        <h1>BigInt.prototype.valueOf ( )</h1>
+        <emu-alg>
+          1. Return ? ThisBigIntValue(*this* value).
+        </emu-alg>
+
+        <emu-clause id="sec-thisbigintvalue" type="abstract operation" oldids="thisbigintvalue">
+          <h1>
+            ThisBigIntValue (
+              _value_: an ECMAScript language value,
+            ): either a normal completion containing a BigInt or a throw completion
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. If _value_ is a BigInt, return _value_.
+            1. If _value_ is an Object and _value_ has a [[BigIntData]] internal slot, then
+              1. Assert: _value_.[[BigIntData]] is a BigInt.
+              1. Return _value_.[[BigIntData]].
+            1. Throw a *TypeError* exception.
+          </emu-alg>
+        </emu-clause>
       </emu-clause>
 
       <emu-clause oldids="sec-date.prototype-@@toprimitive" id="sec-date.prototype-%symbol.toprimitive%" type="built-in function">
@@ -2646,6 +2771,17 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-string.prototype.tostring" type="built-in function">
+        <h1>String.prototype.toString ( )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Return ? ThisStringValue(*this* value).
+        </emu-alg>
+        <emu-note>
+          <p>For a String object, this method happens to return the same thing as the `valueOf` method.</p>
+        </emu-note>
+      </emu-clause>
+
       <emu-clause id="sec-string.prototype.towellformed" type="built-in function">
         <h1>String.prototype.toWellFormed ( )</h1>
         <p>This method returns a String representation of this object with all leading surrogates and trailing surrogates that are not part of a surrogate pair replaced with U+FFFD (REPLACEMENT CHARACTER).</p>
@@ -2666,6 +2802,32 @@
             1. Set _k_ to _k_ + _cp_.[[CodeUnitCount]].
           1. Return _result_.
         </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-string.prototype.valueof" type="built-in function">
+        <h1>String.prototype.valueOf ( )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Return ? ThisStringValue(*this* value).
+        </emu-alg>
+
+        <emu-clause id="sec-thisstringvalue" type="abstract operation" oldids="thisstringvalue">
+          <h1>
+            ThisStringValue (
+              _value_: an ECMAScript language value,
+            ): either a normal completion containing a String or a throw completion
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. If _value_ is a String, return _value_.
+            1. If _value_ is an Object and _value_ has a [[StringData]] internal slot, then
+              1. Let _s_ be _value_.[[StringData]].
+              1. Assert: _s_ is a String.
+              1. Return _s_.
+            1. Throw a *TypeError* exception.
+          </emu-alg>
+        </emu-clause>
       </emu-clause>
 
       <emu-clause id="sec-array.prototype.at" type="built-in function">

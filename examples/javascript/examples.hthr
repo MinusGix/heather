@@ -26,6 +26,7 @@ import self::index_format;
 import self::safe_count;
 import self::note_laws;
 import self::integer_observations;
+import self::receiver_examples;
 import self::replacement;
 import self::unicode_observations;
 import self::url_arguments;

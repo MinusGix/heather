@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 148 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 161 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -165,9 +165,9 @@ which definition implements a method. Each implementation's parameters
 and result must match the common table signature.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 954 numbered steps and indexes 292 conditions and 38 assertions.
+the 993 numbered steps and indexes 303 conditions and 43 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 408 sites. Of these calls 254
+input types and completion markers at 416 sites. Of these calls 262
 propagate an abrupt completion with `?`. The thirteen remaining `!` sites each require an
 individual explanation of normal completion.
 
@@ -243,6 +243,7 @@ and produce a perfectly well-typed definition.
 | `SameType`, `SameValueNonNumber`, `SameValue`, `SameValueZero`, `IsStrictlyEqual` | Comparisons on all eight language types, with proof arguments for the restricted operation |
 | `ToBoolean`, `CanonicalizeKeyedCollectionKey`, `Object.is` | Truthiness for a given host, key normalization and the result of the built-in on two values |
 | `ToObject`, `GetV`, `GetMethod` and `Call` | Select a wrapper, preserve the original receiver, retrieve a method and call it with evidence of callability |
+| Five `This…Value` operations, five `valueOf` methods, Boolean and String `toString`, Symbol `[Symbol.toPrimitive]` | [Check primitive data slots and prove a law about boxing](#when-does-boxing-preserve-valueof) |
 | `OrdinaryToPrimitive`, `ToPrimitive`, `ToString`, `ToPropertyKey` | Convert through user-defined methods and specialize formatting to the non-Symbol primitive cases |
 | `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger` | [Non-coercing tests, all exceptions to the rounding notes and a two-neighbor test](javascript-safe-integers.md) |
 | `StringToNumber`, `StringToBigInt` and `ToNumber` | Check [the numeric string grammars](javascript-numbers.md), preserve signed zero and use the Number hint for objects |
@@ -694,6 +695,36 @@ requires evidence that this object has a call method. The generated
 behaviour of function bodies. An absent argument list has the same
 effect as an explicit empty list.
 
+### When does boxing preserve valueOf?
+
+A wrapper can inherit a method without possessing the slot it reads.
+For example, `Number.prototype.valueOf.call(Object.create(new Number(7)))`
+throws a TypeError. Even a Proxy with no traps around the Number object
+fails this check. The [generated receiver operations](../../examples/javascript/unbox.hthr)
+accept a Number directly or read the receiver's own Number data slot.
+Neither case performs a property lookup. The
+[five slots](../../examples/javascript/primitive_slots.hthr) are independent
+and type the payloads of the five assertions in ECMA-262. The
+[reader](../../scripts/ecma-import/receiver_model.py) checks both the
+local binding and the direct slot read used for BigInt.
+
+[`Brand::after_object`](../../examples/javascript/unbox_laws.hthr)
+takes any of the five methods, any value v and a successful
+`ToObject(v)` giving object o and state t. Applying the method to
+o in t has the same result **and final state** as applying it to v
+in t. The proof covers a wrong method too. Both calls allocate the
+same TypeError starting in t. It would be unsound to erase the effects
+of boxing. `Receiver::number_roundtrip` recovers the original payload,
+preserving NaN and the sign of zero. The Symbol method ignores its
+hint, even when that hint is an object with effectful coercion hooks.
+
+The allocator must install the requested data slots when it succeeds.
+[`SlotLog::stores`](../../examples/javascript/receiver_examples.hthr)
+proves this condition for a concrete log in the ordinary object store.
+The log reserves lower identities for existing objects and preserves
+older entries. The proof only needs internal slots. Public String
+index properties and wrapper prototype initialization remain separate.
+
 ### What can go wrong during key conversion?
 
 Run `scripts/ecma-import/translate.py --show ToPropertyKey`. The algorithm
@@ -1072,7 +1103,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-148-rule count covers the released algorithms only.
+161-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1101,7 +1132,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. All 148 rules agreed, including the additional
+numeric guard. All 161 rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1194,7 +1225,7 @@ absence only for this exact digest. The following changes deserve particular car
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The review reports 143 direct comparisons and three qualified ones.
+  patterns. The review reports 156 direct comparisons and three qualified ones.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -1223,20 +1254,20 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-148 blocks and 954 lines. Block, line, production and operation counts
+161 blocks and 993 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 301 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 284 | 2,935 | Generalize the refinements and branch joins |
-| Return | 190 | 2,599 | Completion Records, including empty values |
+| Let | 306 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 295 | 2,935 | Generalize the refinements and branch joins |
+| Return | 203 | 2,599 | Completion Records, including empty values |
 | Set | 35 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 7 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
 | Perform | 41 | 822 | Operations that can call back into user code |
-| Assert | 38 | 595 | Derive preconditions and show the undischarged ones at their call sites |
+| Assert | 43 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 16 | 533 | Generalize the branch join from named evaluation |
 | For and Repeat | 27 | 390 | Generalize [the callback loop](javascript-iteration.md) to more loop shapes |
 
@@ -1248,8 +1279,14 @@ On the same source its extractor reported 2,510 complete algorithms out of
 rules and counts internal steps. Those totals use different units from the
 source inventory.
 
-The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 148 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
+the exact source body for each of our 161 rules. Two pairs of built-ins
+have identical bodies. The [receiver reader](../../scripts/ecma-import/receiver_tree.py)
+also requires the full method path and signature, including the Symbol
+key and the hint parameter. It emits independent Heather equations
+for the five slot checks and eight methods on arbitrary receivers.
+
+The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All thirteen signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -1286,8 +1323,8 @@ translates the rounding claims separately. A change in quantifier can
 change a theorem even when the algorithm has no edits. See the
 [edition comparison](javascript-safe-integers.md#checking-the-notes-as-claims).
 
-All 117 operation step trees matched. Of the 117 normalized signatures,
-113 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
+All 130 operation step trees matched. Of the 130 normalized signatures,
+126 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
 omitting the two infinities. Both branches are present in its tree.
 It gives a Number for the non-negative integral Number in `ToLength`
 and a math value for the non-negative integer in both `ToIndex` and
@@ -1381,7 +1418,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 408 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 416 call
 sites in the selected trees. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -1418,7 +1455,8 @@ Indexing adds fourteen more calls. Each of the four methods checks
 the receiver, converts it to a String and converts the index. There
 is one call to `CodePointAt` and one to `ToNumber`. Array-like lengths,
 `ToIndex` and `Array.prototype.at` add nine calls including the
-nested `! ToString` in the last `Get`.
+nested `! ToString` in the last `Get`. Eight prototype methods each
+call their corresponding receiver operation with `?`.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 

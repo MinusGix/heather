@@ -12,7 +12,7 @@ import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls
 from contracts import TYPES
-from source import (ARRAY_AT, PREDICATE_HEADERS, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
+from source import (ARRAY_AT, PREDICATE_HEADERS, UNBOX_BUILTINS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
                     INTERNAL_RECEIVERS, numbered)
 
 # Proxy and callable are overlapping classes. Keep their intersection
@@ -34,9 +34,10 @@ MEMBERS = {
     "List<Value>": {"List<Value>", "List<String>"}, "Key": {"String", "Symbol"}, "Reference": {"Reference", "SuperReference"}, "Node": NODES,
     "Environment": {"Environment", "FunctionEnvironment", "ObjectEnvironment"},
 }
+PRIMITIVE_DATA = {kind + "Data": kind for kind in PRIMITIVES}
 DATA_SLOTS = {"MapData": "List<MapEntry>", "SetData": "List<SetCell>"}
 SLOTS = {
-    **{k: ("Object", v) for k, v in DATA_SLOTS.items()},
+    **{k: ("Object", v) for k, v in (DATA_SLOTS | PRIMITIVE_DATA).items()},
     "Base": ("Reference", "Value|Environment|Unresolvable"),
     "ThisValue": ("Reference", "Value|Empty"),
     "ReferencedName": ("Reference", "Value|PrivateName"),
@@ -170,7 +171,7 @@ def infer(expr, variables, catalog):
 def initial(rule, catalog):
     if rule.production:
         return {}
-    if rule.clause in (COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS) or rule.name in (
+    if rule.clause in (COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | UNBOX_BUILTINS) or rule.name in (
             "Array.prototype.at", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
@@ -286,6 +287,8 @@ class Flow:
         if m := re.fullmatch(rf"({VAR})\.\[\[(\w+)\]\]", text):
             owner, _ = self.fact(m[1], catalog)
             receiver, _ = slot_type(owner, m[2])
+            if m[2] in PRIMITIVE_DATA and text not in self.facts:
+                raise ValueError(f"missing slot guard for {text}")
             if m[2] in DATA_SLOTS and text not in self.facts:
                 raise ValueError(f"missing RequireInternalSlot for {text}")
             if not members(owner) <= members(receiver):
@@ -479,7 +482,12 @@ class Flow:
         # Both facts hold on the true edge. The false edge supplies
         # neither fact. Only split two complete, recognized type tests.
         conjunction = re.fullmatch(rf"({VAR}) is (.+) and ({VAR}) is (.+)", condition)
-        if conjunction and conjunction[2] in TYPE_TESTS and conjunction[4] in TYPE_TESTS:
+        slot = re.fullmatch(rf"({VAR}) is an Object and \1 has a \[\[([A-Za-z]+)\]\] internal slot", condition)
+        if slot and slot[2] in PRIMITIVE_DATA:
+            if truth:
+                narrow(slot[1], "Object", True)
+                self.facts[f"{slot[1]}.[[{slot[2]}]]"] = PRIMITIVE_DATA[slot[2]], frozenset((path,))
+        elif conjunction and conjunction[2] in TYPE_TESTS and conjunction[4] in TYPE_TESTS:
             if truth:
                 narrow(conjunction[1], TYPE_TESTS[conjunction[2]], True)
                 narrow(conjunction[3], TYPE_TESTS[conjunction[4]], True)

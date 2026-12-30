@@ -11,13 +11,14 @@ from textwrap import dedent
 
 import format_tree
 import predicate_tree
+import receiver_tree
 from assignment_tree import assignment_witness
 from call_sites import compare_calls
 from dependencies import audit, check_header, operation_name, plan, scan, signature
 from delete_tree import delete_witness
 from loose_tree import loose_steps, loose_witness
 from order_tree import order_steps, order_witness
-from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, SIZE_HEADERS, PREDICATE_HEADERS, UNICODE_HEADERS
+from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, SIZE_HEADERS, PREDICATE_HEADERS, UNBOX_HEADERS, UNICODE_HEADERS
 from unicode_tree import unicode_steps
 from object_tree import object_steps
 from property_tree import property_witness
@@ -71,8 +72,9 @@ def compare(directory, roots, *, strict=False):
     sites = Counter()
     proofs = []
     predicates = []
+    receivers = []
     for algorithm in algorithms:
-        matches = by_steps[raw(algorithm)]
+        matches = receiver_tree.matches(algorithm, by_steps[raw(algorithm)])
         if len(matches) != 1:
             raise ValueError(f"{algorithm.label}: {len(matches)} matches in ESMeta")
         name, parsed = matches[0]
@@ -105,6 +107,11 @@ def compare(directory, roots, *, strict=False):
                 if gap := check_header(algorithm, header, strict=strict):
                     print(f"{name}: {gap}")
                     gaps += 1
+                if algorithm.clause in UNBOX_HEADERS:
+                    require(not calls.prose, "unparsed primitive receiver")
+                    receivers.append(receiver_tree.witness(algorithm, parsed["body"]))
+                    values += 1
+                    continue
                 if algorithm.clause in (UNICODE_HEADERS | INDEX_HEADERS | SIZE_HEADERS | PREDICATE_HEADERS):
                     actual = unicode_steps(algorithm.name, parsed["body"], calls.prose)
                     for i, (a, b) in enumerate(zip(actual, algorithm.steps, strict=True), 1):
@@ -181,11 +188,12 @@ def compare(directory, roots, *, strict=False):
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
-    imports += "import number_predicates;\n\n"
-    path.write_text(imports + "\n\n".join(proofs + predicates) + "\n", encoding="utf-8")
+    imports += "import number_predicates;\nimport unbox;\n\n"
+    path.write_text(imports + "\n\n".join(proofs + predicates + receivers) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
     print(f"{len(proofs)} structured Evaluation bodies provably agree with the generated operators.")
+    print(f"{len(receivers)} primitive receiver operations agree with independent slot checks.")
     print(f"{len(predicates)} Number predicates agree with independent symbolic evaluation.")
 
 

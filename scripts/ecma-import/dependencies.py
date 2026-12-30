@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from references import COMPUTED, NAMED
 from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
                     INDEX_BUILTINS, INTEGER_RANGE, POINT_HEADERS, STRING_BUILTINS, TO_INTEGER, SUPER, THIS_HEADERS, UTF16_HEADERS,
-                    ARRAY_AT, ARRAY_LENGTH, SIZE_NUMBER, TO_INDEX, TO_LENGTH)
+                    ARRAY_AT, ARRAY_LENGTH, SIZE_NUMBER, TO_INDEX, TO_LENGTH, UNBOX_BUILTINS)
 from structured import require, unwrap
 
 
@@ -308,6 +308,9 @@ def audit(algorithm, calls, arities):
             extra["PrivateGet"] = ("?", 2)
         else:
             extra.update({"PrivateSet": ("?", 3), "Set": ("?", 4), "GetGlobalObject": ("", 0)})
+    if algorithm.clause in UNBOX_BUILTINS:
+        kind = algorithm.name.partition(".")[0]
+        extra[f"This{kind}Value"] = ("?", 1)
     if algorithm.name == COMPUTED:
         syntax.add("?Evaluation")
         extra["GetValue"] = ("?", 1)

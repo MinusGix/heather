@@ -1,0 +1,59 @@
+// A concrete instance of StoresData for the ordinary-object store.
+// The initial counter reserves smaller identities for the environment.
+// This models the new slots, not the public properties of boxed Strings.
+import self::unbox_laws;
+import self::store;
+
+struct SlotLog {
+    next: ℕ,
+    entries: ℕ → Option<Allocation>,
+}
+
+namespace SlotLog {
+    fn start(first: ℕ) → SlotLog { SlotLog::mk(first, λ _ => None) }
+
+    fn record(log: SlotLog, a: Allocation) → SlotLog {
+        SlotLog::mk(Succ(log.next), λ id => if id == log.next { Some(a) } else { log.entries(id) })
+    }
+
+    fn read(log: SlotLog, id: ℕ) → PrimitiveSlots {
+        match log.entries(id) {
+            Some(a) => PrimitiveSlots::allocated(a),
+            None => PrimitiveSlots::vacant,
+        }
+    }
+
+    theorem current(log: SlotLog, a: Allocation): log.record(a).entries(log.next) = Some(a) {
+        by ground(record)
+    }
+
+    theorem latest(log: SlotLog, a: Allocation): log.record(a).read(log.next) = PrimitiveSlots::allocated(a) {
+        rw(read, current);
+        Refl()
+    }
+
+    theorem prior(
+        log: SlotLog, a: Allocation, id: ℕ,
+        earlier: id < log.next,
+    ): log.record(a).entries(id) = log.entries(id) {
+        have neq: id ≠ log.next := by omega;
+        by ground(record)
+    }
+
+    fn allocate(a: Allocation, heap: ObjectHeap<SlotLog>) → ℕ × ObjectHeap<SlotLog> {
+        (heap.extra.next, heap with { extra = heap.extra.record(a) })
+    }
+
+    fn runtime(call: Accessor<SlotLog>) → Receiver<ObjectHeap<SlotLog>> {
+        let ops := PropertyOps::mk(ObjectHeap::has(call), ObjectHeap::get(call), ObjectHeap::set(call), allocate);
+        Receiver::mk(ops, λ heap id => heap.extra.read(id))
+    }
+
+    theorem stores(call: Accessor<SlotLog>): Brand::StoresData(runtime(call)) {
+        λ a id s t h => {
+            have eq: (Ok<ℕ, Value>(s.extra.next), s with { extra = s.extra.record(a) }) = (Ok(id), t) := h;
+            have written := latest(s.extra, a);
+            by ground(runtime)
+        }
+    }
+}

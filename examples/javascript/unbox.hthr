@@ -1,0 +1,100 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::primitive_slots;
+
+// ECMA-262 #sec-thisbooleanvalue
+fn Receiver::this_boolean_value<S>(rt: Receiver<S>, value: Value) → Eval<S, Bool> {
+    match value {
+        Boolean(x) => Eval::pure(x),
+        Object(id) => rt.read(id, λ slots => slots.boolean_data),
+        _ => rt.ops.error(TypeError),
+    }
+}
+
+// ECMA-262 #sec-thisnumbervalue
+fn Receiver::this_number_value<S>(rt: Receiver<S>, value: Value) → Eval<S, JSNumber> {
+    match value {
+        Number(x) => Eval::pure(x),
+        Object(id) => rt.read(id, λ slots => slots.number_data),
+        _ => rt.ops.error(TypeError),
+    }
+}
+
+// ECMA-262 #sec-thisbigintvalue
+fn Receiver::this_bigint_value<S>(rt: Receiver<S>, value: Value) → Eval<S, ℤ> {
+    match value {
+        BigInt(x) => Eval::pure(x),
+        Object(id) => rt.read(id, λ slots => slots.bigint_data),
+        _ => rt.ops.error(TypeError),
+    }
+}
+
+// ECMA-262 #sec-thisstringvalue
+fn Receiver::this_string_value<S>(rt: Receiver<S>, value: Value) → Eval<S, JSString> {
+    match value {
+        Str(x) => Eval::pure(x),
+        Object(id) => rt.read(id, λ slots => slots.string_data),
+        _ => rt.ops.error(TypeError),
+    }
+}
+
+// ECMA-262 #sec-thissymbolvalue
+fn Receiver::this_symbol_value<S>(rt: Receiver<S>, value: Value) → Eval<S, ℕ> {
+    match value {
+        Symbol(x) => Eval::pure(x),
+        Object(id) => rt.read(id, λ slots => slots.symbol_data),
+        _ => rt.ops.error(TypeError),
+    }
+}
+
+// ECMA-262 #sec-boolean.prototype.valueof
+fn Receiver::boolean_value_of<S>(rt: Receiver<S>, receiver: Value) → Eval<S, Value> {
+    let x <- rt.this_boolean_value(receiver);
+    Eval::pure(Boolean(x))
+}
+
+// ECMA-262 #sec-number.prototype.valueof
+fn Receiver::number_value_of<S>(rt: Receiver<S>, receiver: Value) → Eval<S, Value> {
+    let x <- rt.this_number_value(receiver);
+    Eval::pure(Number(x))
+}
+
+// ECMA-262 #sec-bigint.prototype.valueof
+fn Receiver::bigint_value_of<S>(rt: Receiver<S>, receiver: Value) → Eval<S, Value> {
+    let x <- rt.this_bigint_value(receiver);
+    Eval::pure(BigInt(x))
+}
+
+// ECMA-262 #sec-string.prototype.valueof
+fn Receiver::string_value_of<S>(rt: Receiver<S>, receiver: Value) → Eval<S, Value> {
+    let x <- rt.this_string_value(receiver);
+    Eval::pure(Str(x))
+}
+
+// ECMA-262 #sec-symbol.prototype.valueof
+fn Receiver::symbol_value_of<S>(rt: Receiver<S>, receiver: Value) → Eval<S, Value> {
+    let x <- rt.this_symbol_value(receiver);
+    Eval::pure(Symbol(x))
+}
+
+// ECMA-262 #sec-boolean.prototype.tostring
+fn Receiver::boolean_to_string<S>(rt: Receiver<S>, receiver: Value) → Eval<S, Value> {
+    let x <- rt.this_boolean_value(receiver);
+    if x {
+        Eval::pure(Value::string([116, 114, 117, 101]))
+    } else {
+        Eval::pure(Value::string([102, 97, 108, 115, 101]))
+    }
+}
+
+// ECMA-262 #sec-string.prototype.tostring
+fn Receiver::string_to_string<S>(rt: Receiver<S>, receiver: Value) → Eval<S, Value> {
+    let x <- rt.this_string_value(receiver);
+    Eval::pure(Str(x))
+}
+
+// ECMA-262 #sec-symbol.prototype-%symbol.toprimitive%
+fn Receiver::symbol_to_primitive<S>(rt: Receiver<S>, receiver: Value, hint: Value) → Eval<S, Value> {
+    let x <- rt.this_symbol_value(receiver);
+    Eval::pure(Symbol(x))
+}

@@ -1,0 +1,162 @@
+// A prototype method checks its receiver's own slot. Its origin, its
+// prototype and any public properties are irrelevant to this test.
+import self::unbox;
+import self::references;
+
+inductive Brand {
+    BooleanBrand,
+    NumberBrand,
+    BigIntBrand,
+    StringBrand,
+    SymbolBrand,
+}
+
+namespace Brand {
+    fn value_of<S>(brand: Brand, rt: Receiver<S>, v: Value) → Eval<S, Value> {
+        match brand {
+            BooleanBrand => rt.boolean_value_of(v),
+            NumberBrand => rt.number_value_of(v),
+            BigIntBrand => rt.bigint_value_of(v),
+            StringBrand => rt.string_value_of(v),
+            SymbolBrand => rt.symbol_value_of(v),
+        }
+    }
+
+    priv fn lift<A>(slot: Option<A>, wrap: A → Value) → Option<Value> {
+        match slot {
+            None => None,
+            Some(x) => Some(wrap(x)),
+        }
+    }
+
+    fn project(brand: Brand, slots: PrimitiveSlots) → Option<Value> {
+        match brand {
+            BooleanBrand => lift(slots.boolean_data, λ x => Boolean(x)),
+            NumberBrand => lift(slots.number_data, λ x => Number(x)),
+            BigIntBrand => lift(slots.bigint_data, λ x => BigInt(x)),
+            StringBrand => lift(slots.string_data, λ x => Str(x)),
+            SymbolBrand => lift(slots.symbol_data, λ x => Symbol(x)),
+        }
+    }
+
+    fn outcome<S>(rt: Receiver<S>, s: S, v: Option<Value>) → Result<Value, Value> × S {
+        match v {
+            Some(value) => (Ok(value), s),
+            None => rt.ops.error(TypeError).run(s),
+        }
+    }
+
+    priv theorem read_slot<S, A>(rt: Receiver<S>, id: ℕ, field: PrimitiveSlots → Option<A>, wrap: A → Value, s: S):
+        rt.read(id, field).map(wrap).run(s) = outcome(rt, s, lift(field(rt.slots(s, id)), wrap))
+    {
+        rw(Eval::map, Eval::bind, Receiver::read);
+        match field(rt.slots(s, id)) {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem object<S>(brand: Brand, rt: Receiver<S>, id: ℕ, s: S):
+        brand.value_of(rt, Object(id)).run(s) = outcome(rt, s, brand.project(rt.slots(s, id)))
+    {
+        match brand {
+            BooleanBrand => read_slot(rt, id, λ fields => fields.boolean_data, λ x => Boolean(x), s),
+            NumberBrand => read_slot(rt, id, λ fields => fields.number_data, λ x => Number(x), s),
+            BigIntBrand => read_slot(rt, id, λ fields => fields.bigint_data, λ x => BigInt(x), s),
+            StringBrand => read_slot(rt, id, λ fields => fields.string_data, λ x => Str(x), s),
+            SymbolBrand => read_slot(rt, id, λ fields => fields.symbol_data, λ x => Symbol(x), s),
+        }
+    }
+
+    theorem empty<S>(
+        brand: Brand, rt: Receiver<S>, id: ℕ, s: S,
+        absent: rt.slots(s, id) = PrimitiveSlots::vacant,
+    ): brand.value_of(rt, Object(id)).run(s) = rt.ops.error(TypeError).run(s) {
+        rw(object, absent);
+        match brand {
+            _ => Refl(),
+        }
+    }
+
+    // The one contract we need from the allocator. It only concerns
+    // the new object's slots at the end of allocation.
+    fn StoresData<S>(rt: Receiver<S>) → Sort {
+        ∀ a: Allocation, ∀ id: ℕ, ∀ s, t: S,
+            rt.ops.wrapper(a).run(s) = (Ok(id), t) → rt.slots(t, id) = PrimitiveSlots::allocated(a)
+    }
+
+    theorem allocated<S>(
+        brand: Brand, rt: Receiver<S>,
+        law: StoresData(rt),
+        a: Allocation, id: ℕ, s, t: S,
+        fresh: rt.ops.wrapper(a).run(s) = (Ok(id), t),
+    ): brand.value_of(rt, Object(id)).run(t) = outcome(rt, t, brand.project(PrimitiveSlots::allocated(a))) {
+        rw(object, law(a, id, s, t, fresh));
+        Refl()
+    }
+
+    // Compare in the state *after* boxing. A failed brand check can
+    // itself allocate an exception, so dropping that state is unsound.
+    theorem after_object<S>(
+        brand: Brand, rt: Receiver<S>,
+        law: StoresData(rt),
+        v: Value, id: ℕ, s, t: S,
+        boxed: rt.ops.to_object(v).run(s) = (Ok(id), t),
+    ): brand.value_of(rt, Object(id)).run(t) = brand.value_of(rt, v).run(t) {
+        match v {
+            Boolean(x) => {
+                rw(allocated(brand, rt, law, WrapBoolean(x), id, s, t, boxed));
+                match brand {
+                    _ => Refl(),
+                }
+            },
+            Number(x) => {
+                rw(allocated(brand, rt, law, WrapNumber(x), id, s, t, boxed));
+                match brand {
+                    _ => Refl(),
+                }
+            },
+            BigInt(x) => {
+                rw(allocated(brand, rt, law, WrapBigInt(x), id, s, t, boxed));
+                match brand {
+                    _ => Refl(),
+                }
+            },
+            Str(x) => {
+                rw(allocated(brand, rt, law, WrapString(x), id, s, t, boxed));
+                match brand {
+                    _ => Refl(),
+                }
+            },
+            Symbol(x) => {
+                rw(allocated(brand, rt, law, WrapSymbol(x), id, s, t, boxed));
+                match brand {
+                    _ => Refl(),
+                }
+            },
+            Object(_) => by ground(PropertyOps::to_object, Eval::pure),
+            _ => by ground(PropertyOps::to_object, PropertyOps::error),
+        }
+    }
+}
+
+namespace Receiver {
+    // Exact identity preserves distinctions that numerical equality
+    // loses, including the sign of zero. NaN is also returned intact.
+    theorem number_roundtrip<S>(
+        rt: Receiver<S>,
+        law: Brand::StoresData(rt),
+        n: JSNumber, id: ℕ, s, t: S,
+        boxed: rt.ops.to_object(Number(n)).run(s) = (Ok(id), t),
+    ): rt.number_value_of(Object(id)).run(t) = (Ok(Number(n)), t) {
+        Brand::after_object(NumberBrand, rt, law, Number(n), id, s, t, boxed)
+    }
+
+    theorem string_methods<S>(rt: Receiver<S>, v: Value): rt.string_to_string(v) = rt.string_value_of(v) {
+        Refl()
+    }
+
+    theorem symbol_hint<S>(rt: Receiver<S>, v, hint: Value): rt.symbol_to_primitive(v, hint) = rt.symbol_value_of(v) {
+        Refl()
+    }
+}
