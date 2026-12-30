@@ -81,7 +81,7 @@ namespace BvDecide {
         match a {
             BNil => Refl(),
             BCons(k, b, t) with (ih) =>
-                low_first(bit(Succ(k), BCons(k, b, t)), k).trans(cong_fn(λ (v: ℕ) => (v + v) + Nat::of_bit(b), ih)),
+                low_first(bit(Succ(k), BCons(k, b, t)), k).trans(cong_fn(λ (v: ℕ) => (v + v) + Nat::of_bit(b), ih).trans(BitVec::to_nat_cons(b, t).symm)),
         }
     }
 

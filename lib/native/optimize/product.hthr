@@ -197,7 +197,7 @@ namespace Native::Optimize {
     }
 
     theorem parity_of_bcons(k: ℕ, b: Bool, t: BitVec(k)): parity_of(BCons(k, b, t).to_nat()) = b {
-        BitVec::odd_bit_cons(t.to_nat(), b)
+        cong_fn(parity_of, BitVec::to_nat_cons(b, t)).trans(BitVec::odd_bit_cons(t.to_nat(), b))
     }
 
     theorem sum_bit_false(a, b: Bool): BitVec::sum_bit(a, b, false) = a.xor(b) {
@@ -256,7 +256,7 @@ namespace Native::Optimize {
                 Refl()
             },
             times => {
-                rw(arith_of, BitVec::mul, BitVec::of_nat, parity_of_bcons);
+                rw(arith_of, BitVec::mul, BitVec::of_nat_cons, parity_of_bcons);
                 parity_mul_nat(BCons(m, a, tx).to_nat(), BCons(m, b, ty).to_nat()).trans(
                     cong_args(Bool::and, parity_of_bcons(m, a, tx), parity_of_bcons(m, b, ty)),
                 )
@@ -277,8 +277,8 @@ namespace Native::Optimize {
             differ => parity_of(x.to_nat()).xor(parity_of(y.to_nat())),
         }
     {
-        have hx: x = BitVec::of_nat(x.to_nat(), n := Succ(m)) := BitVec::of_nat_to_nat(x).symm;
-        have hy: y = BitVec::of_nat(y.to_nat(), n := Succ(m)) := BitVec::of_nat_to_nat(y).symm;
+        have hx := BitVec::of_nat_to_nat(x).symm.trans(BitVec::of_nat_cons(m, x.to_nat()));
+        have hy := BitVec::of_nat_to_nat(y).symm.trans(BitVec::of_nat_cons(m, y.to_nat()));
         cong_fn(λ (p: BitVec(Succ(m)) × BitVec(Succ(m))) => parity_of(arith_of(k, p.fst, p.snd).to_nat()), both_same(hx, hy)).trans(
             parity_of_arith_bcons(k, m, parity_of(x.to_nat()), parity_of(y.to_nat()), BitVec::of_nat(BitVec::high_bits(x.to_nat()), n := m), BitVec::of_nat(BitVec::high_bits(y.to_nat()), n := m)),
         )

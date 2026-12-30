@@ -135,6 +135,8 @@ fn invalid(e: impl std::fmt::Debug) -> io::Error {
 struct Refusal {
     span: s::Span,
     message: String,
+    /// Rejected while encoding the checked module for storage, which `editor::every_error` does not run.
+    storage: bool,
 }
 
 impl std::fmt::Display for Refusal {
@@ -143,7 +145,11 @@ impl std::fmt::Display for Refusal {
 impl std::error::Error for Refusal {}
 
 fn refuse(span: s::Span, message: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, Refusal { span, message: message.into() })
+    io::Error::new(io::ErrorKind::InvalidData, Refusal { span, message: message.into(), storage: false })
+}
+
+fn refuse_storage(span: s::Span, message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, Refusal { span, message: message.into(), storage: true })
 }
 
 fn rejected(e: heather_elab_v2_arena::Error) -> io::Error { refuse(e.span, e.to_string()) }

@@ -36,18 +36,19 @@ A user importing any of the 17 `lib/std` areas outside the numeric tower gets na
   - **#3 Universe-polymorphism ergonomics & perf** (`55165d5`, `e676490`, `7d0cb80`, `bdb508b`): settled theorem statement universes before checking proofs, added `<A: Type + Class>` syntax, inferred inductive/coinductive sorts, added `.[u]`/`Sort(u)` support in `lib/k1`, allowed polymorphic `Operator::Index` printing and linked universes in `read_back`, supported universe-polymorphic `rw` along `↔` (`Equiv::{Setoid, Iff}` + `iff_forall_congr.[u, v, w]`) and `OrSay<A>`, and canonicalized solved level args in `import`/`whnf` caches while reusing carrier/index levels in `operators::access`.
   - **#4 Ephemeral `test theorem` & pilot** (`2c57c9d`, `2f0b92d`, `352590c`): added check-only `test theorem` declaration modifier across parser/elaborator/modules/cache/CLI/LSP/refactor and piloted on 70 inline examples across 23 modules (privatizing 29 example helper `fn`s + 1 `struct` and trimming `unfinished/{std,cost}.txt` to 644 / 15).
   - **#5 `creal*`, `float/*`, facades, `Show`, & v0.1 dogfooding** (`b0a59b7`, `bef84dc`, `3a72951`, `2f0b92d`, `7355ca4`, `802cc11`, `b9a2bf8`, `7fd523f`): converged with `origin/master`'s transparent `OrderedField<CReal>` in `std::num::creal` (exporting `CReal::{max,min}` via `std::num` and `std::analysis`), `Dyadic::*`/`Finite::*`/`Float::*` modernization (`OrderedRing`/`Max`/`Min`/`Decide`/`Order`/`DecEq`/`Neg`, zero `()` defs/instances), `Show<Int/SInt/Rat>`, pure `export import` facades with 0 silent glob-drop collisions, `Max::of`/`Min::of`, and the v0.1 dogfooding suite (`crates/k1-cli/tests/dogfood.rs`, `examples/first-steps/records_and_sets.hthr`).
-- Wave 6 on `std-api-wave6` (5 commits above `365bbec`):
+- Wave 6 landed on `master` at `8f47c22` (5 commits above `365bbec`):
   - **Elaborator perf root causes + `std::word` exporting `sint` (no split)** (`a9c8a0d` + marker-wrapper follow-up): fixed minimal `Question.params` + non-retryable `Answer::Rejected` (`ask.rs`), lazy `format_local` in `has_room` (`operators.rs`), `Head::Fst(pkg)` indexing for `Sealed` projections (`instance.rs`, `linked.rs`), declaration-local ground `OpCache` + observation level canonicalization (`declared.rs`, `operators.rs`, `conversion.rs`), and surface-head `expose` indexing for non-type value args and transparent `Var`-reducing `Sort` markers (`instance.rs`, `module.rs`, `hydration.rs`, verified in `crates/elab-v2-arena/tests/reader_instances.rs`). Moved `export import std::data::bitvec::sint;` back into `lib/std/word.hthr` without splitting `sint.hthr` (`ifs that ask it, 40`: `263,140` elab / `3,951` kernel, faster than pre-`sint` baseline).
   - **#9 `std::parse::reader`** (`a9c8a0d`): promoted `Reader::{recognize, fail, separated, exact}` to `inst fn` via surface-head `expose` discrimination while preserving `Refl()` parsing in `examples/compiler-sketch/parse_numbers.hthr`.
   - **#9 `std::crypto`** (`3f10749`): moved big-endian codecs to `lib/std/data/bytes.hthr` (`Bytes::{write_be,be_value,read_be}`) and `pieces` to `lib/std/data/list/window.hthr` (`List::pieces*`), rewrote `Sha2Feed::finish(p: Sha2, f: Sha2Feed)` and pad laws directly without opacity parameters (preserving `Refl()` via `same_calls`, tightening `front_door` `sha2_stream.hthr` cap `14` → `9`), added `Poly2::field` + real `Aes::field → @Field(u8, Aes::ring)`, and renamed `Gcm::field` → `Gcm::ring`.
-  - **#9 `std::data::hash::swiss::ctrl`** (`b2dd2d1`): deleted `prepend_bits` (`→ BitVec::concat`), `uncons_bv`/`split_bits` (`→ BitVec::truncate`), and `zero8()` (`→ BitVec::zero`); privatized internal `k1` call-by-name helpers (`HalfStep`, `half_step`, `bv_of_nat_fast`, `bv_weighted`, `u8_128`, `u8_127`, `byte_u8`, `set_byte_u8`).
+  - **#9 `std::data::hash::swiss::ctrl`** (`b2dd2d1`): deleted `prepend_bits` (`→ BitVec::concat`), `uncons_bv`/`split_bits` (`→ BitVec::truncate`), and `zero8()` (`→ BitVec::zero`).
   - **`Nat::max` / `Nat::min` un-shadowing** (`7079860`): renamed `std::num::nat::{max, min}` → `Nat::{max, min}` across `nat.hthr`, Rust hooks (`condition.rs`, `kept.rs`), tests (`kept.rs`, `meanings.rs`, `dogfood_core_data.hthr`), `scripts/rattle-import/heather.py`, `docs/proof-guide.md`, and 98 `.hthr` files (436 sites).
+- Linear `Op::Digit` / `WordOp` + `swiss/ctrl` retirement + CI green sweep landed on `master` at `eacf50f` (8 commits above `8f47c22`, all 6 CI partitions green):
+  - Extended `k1-arena` (`fast.rs`, `words.rs`, `value.rs`) to recognize tagged `HalfStep` `Op::Digit`, `OfNat` forms, and `mul`-based `ToNat`; switched `BitVec::digit` to `BitVec::HalfStep` and `BitVec::to_nat` to `Nat::of_bit(b) + ih * 2` (keeping `BitVec::of_nat` lazy at `BCons` for symbolic WHNF).
+  - Deleted the private `HalfStep`/`half_step`/`bv_of_nat_fast`/`bv_weighted` stack in `lib/std/data/hash/swiss/ctrl.hthr`, closed [[small-kernel-doubles-its-work-with-each-bit]], retired 195 proofs from `crates/k1-cli/tests/unfinished/std.txt` (`654 → 459`), and fixed convertible-alias `Use::Term` firing in `elab-v2-arena/src/tactics/facts.rs`.
 - Detailed elaborator universe-polymorphism analysis (#2) and full per-item checklist live in [std-api-cleanup-plan.md](../docs/library/std-api-cleanup-plan.md).
 
 ## Remaining
-- **Incremental follow-ups**:
-  - Burn down legacy Rule U ratchet entries (`no_new_inferable_explicit_params` in [front_door.rs](../crates/k1-cli/tests/front_door.rs)) as modules are touched.
-  - Optional kernel follow-up (`issues/small-kernel-doubles-its-work-with-each-bit.md`): extend `k1-arena`'s `Op::Digit` / `WordOp::OfNat` to recognize linear `HalfStep`, allowing the private `bv_of_nat_fast` helper in `lib/std/data/hash/swiss/ctrl.hthr` to be retired in favor of `BitVec::of_nat`.
+The big stdlib public-API audit pass is complete. Ongoing follow-up work (tagged `lib/std/` elaborator/tactic workarounds, Rule U legacy implicit burn-down, broader `test theorem` adoption, and remaining small-kernel cliffs) is tracked in [std-ergonomics-and-workarounds.md](std-ergonomics-and-workarounds.md) and [std-ergonomics-checklist.md](../docs/library/std-ergonomics-checklist.md).
 
 ## Migration
 - [x] Wave 1 low-conflict audit wins and `front_door` mechanical lints (`ff14622`)
@@ -55,11 +56,9 @@ A user importing any of the 17 `lib/std` areas outside the numeric tower gets na
 - [x] Wave 3 non-blocked cleanup items (`2962f38`)
 - [x] Wave 4 approved design calls (#4c `bv_limit`/`Word`→`BitVec`, #1e `std::order::core`), `16c4f2d` CI fixes, `Line::gap`, `Num{Iff,And,Or}`, `nat.hthr` `()` (`48f9dc4`)
 - [x] Wave 5 implicits + Rule U lint, core/bitvec C-prefix cleanup, universe-poly ergonomics, `test theorem` + 70-example pilot, `creal`/`float` cleanup, facades + 6 glob-drops, and v0.1 dogfooding (`365bbec`)
-- [x] Wave 6 elaborator perf + `std::word` exporting `sint`, `Nat::max`/`Nat::min` un-shadowing, and all three parked #9 areas (`std-api-wave6`)
-
-## Resume
-All tracked audit items (Waves 1–6) are complete. Remaining work is opportunistic Rule U legacy burn-down and the optional `k1-arena` linear `Op::Digit` follow-up (`issues/small-kernel-doubles-its-work-with-each-bit.md`).
+- [x] Wave 6 elaborator perf + `std::word` exporting `sint`, `Nat::max`/`Nat::min` un-shadowing, and all three parked #9 areas (`8f47c22`)
+- [x] Linear `Op::Digit` / `WordOp` + `BitVec::HalfStep` + `swiss/ctrl` retirement + full CI verification (`eacf50f`)
 
 ## Handoff
-Branch `std-api-wave6` completes Wave 6 on top of `master` (`365bbec`). All Wave 1–6 items in [std-api-cleanup-plan.md](../docs/library/std-api-cleanup-plan.md) are checked off.
+Completed on `master` at `eacf50f`. All Wave 1–6 items and the linear `Op::Digit` / `swiss/ctrl` follow-up in [std-api-cleanup-plan.md](../docs/library/std-api-cleanup-plan.md) are checked off. Subsequent ergonomic and workaround cleanups continue in [std-ergonomics-and-workarounds.md](std-ergonomics-and-workarounds.md).
 

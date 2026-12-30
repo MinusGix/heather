@@ -31,10 +31,11 @@ namespace Nat {
     theorem bit_ofNat(n, x, i: ℕ, h: i < n): Bits::ofNat(n, x).bit(i) = x.digitAt(i) {
         match n {
             0 => false_elim(no_index(i, h)),
-            m + 1 => match i {
-                0 => Refl(),
-                j + 1 => bit_ofNat(m, BitVec::high_bits(x), j, below_pred(j, m, h)),
-            },
+            m + 1 =>
+                cong_fn(λ (w: BitVec(Succ(m))) => Bits::bit(w, i), BitVec::of_nat_cons(m, x)).trans(match i {
+                    0 => Refl(),
+                    j + 1 => bit_ofNat(m, BitVec::high_bits(x), j, below_pred(j, m, h)),
+                }),
         }
     }
 
@@ -42,7 +43,7 @@ namespace Nat {
     theorem below_cons({ k: ℕ }, b: Bool, t: BitVec(k), v: ℕ):
         BCons(k, b, t).to_nat() + 2 ^ Succ(k) * v = (t.to_nat() + 2 ^ k * v) + (t.to_nat() + 2 ^ k * v) + Nat::of_bit(b)
     {
-        cong_fn(λ p => BCons(k, b, t).to_nat() + p * v, pow_two_succ_add(k)).trans(halves(t.to_nat(), 2 ^ k, v, Nat::of_bit(b)))
+        cong_args(λ (u, p: ℕ) => u + p * v, BitVec::to_nat_cons(b, t), pow_two_succ_add(k)).trans(halves(t.to_nat(), 2 ^ k, v, Nat::of_bit(b)))
     }
 
     // The digits of a word that lies below a number.

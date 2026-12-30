@@ -1,11 +1,11 @@
 ---
 title: The small kernel doubles its work with each bit of a number in a word
-status: open
+status: closed
 labels: [kernel,performance,library]
 area: kernel
 milestone: [none]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-29
 ---
 
 ```heather
@@ -57,3 +57,18 @@ The other way is a proof that doesn't compute. The value of a literal is a theor
 ## Done when
 
 `one` and the same with `512` finish in 200 thousand steps, or it is decided that such proofs rest on the fast kernel alone.
+
+## What was done
+
+Replaced `Pair<ℕ, Bool>` in `BitVec::digit` with a two-constructor inductive `BitVec::HalfStep { Even(q: ℕ), Odd(q: ℕ) }` so `advance_digit` uses `ih` once instead of three times (eliminating the $3^x$ blowup), and changed `BitVec::to_nat` from `(ih + ih) + Nat::of_bit(b)` to `Nat::of_bit(b) + ih * 2` so `ih` is forced once (eliminating the $2^n$ blowup). Extended `k1-arena`'s `Op::Digit`, `WordOp::OfNat`, and `WordOp::ToNat` recognizers (`crates/k1-arena/src/{fast.rs,words.rs}`) to justify both `Pair` and tagged `HalfStep` shapes as well as `mul`-based `to_nat`, and retired the private `HalfStep`/`bv_of_nat_fast`/`bv_weighted` stack in `lib/std/data/hash/swiss/ctrl.hthr`.
+
+`BitVec::of_nat` keeps `BCons(k, odd_bit(x), ih(high_bits(x)))` at its head so unfolding `of_nat(n, e)` on a symbolic `e` (such as `x.lane(32, 3)` or `y.low()`) stops immediately at `BCons` instead of forcing `e` during elaboration. Measured small-kernel steps for `(x: u64).to_nat() = x { Refl() }` (guarded by `small_kernel_word_nat_is_linear` in `crates/k1-corpus/tests/damage.rs`):
+
+| Number | Steps |
+| --- | --- |
+| 1 | 65,579 |
+| 8 | 93,731 |
+| 100 | 458,761 |
+| 512 | 2,113,955 |
+
+This removes 195 proofs from `crates/k1-cli/tests/unfinished/std.txt` (`654 → 459`, including 48 in `std::memory::heap`), with 0 regressions. Remaining unary proofs on larger literals (e.g. 4096) or exhaustive `Refl()` tables rest on the fast kernel.

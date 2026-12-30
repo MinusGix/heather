@@ -188,21 +188,24 @@ namespace BitVec {
     theorem trailing_zeros_of_nat(n, v: ℕ): of_nat(v, n := n).trailing_zeros() = trailing_zeros_in(n, v) {
         match n generalizing (v) {
             0 => Refl(),
-            k + 1 with (ih) => cong_fn(trailing_step(odd_bit(v)), ih(high_bits(v))),
+            k + 1 with (ih) =>
+                cong_fn(λ (w: BitVec(Succ(k))) => w.trailing_zeros(), of_nat_cons(k, v)).trans(cong_fn(trailing_step(odd_bit(v)), ih(high_bits(v)))),
         }
     }
 
     theorem bit_length_of_nat(n, v: ℕ): of_nat(v, n := n).bit_length() = bit_length_in(n, v) {
         match n generalizing (v) {
             0 => Refl(),
-            k + 1 with (ih) => cong_fn(length_step(odd_bit(v)), ih(high_bits(v))),
+            k + 1 with (ih) =>
+                cong_fn(λ (w: BitVec(Succ(k))) => w.bit_length(), of_nat_cons(k, v)).trans(cong_fn(length_step(odd_bit(v)), ih(high_bits(v)))),
         }
     }
 
     theorem count_ones_of_nat(n, v: ℕ): of_nat(v, n := n).count_ones() = count_ones_in(n, v) {
         match n generalizing (v) {
             0 => Refl(),
-            k + 1 with (ih) => cong_fn(λ (q: ℕ) => Nat::of_bit(odd_bit(v)) + q, ih(high_bits(v))),
+            k + 1 with (ih) =>
+                cong_fn(λ (w: BitVec(Succ(k))) => w.count_ones(), of_nat_cons(k, v)).trans(cong_fn(λ (q: ℕ) => Nat::of_bit(odd_bit(v)) + q, ih(high_bits(v)))),
         }
     }
 

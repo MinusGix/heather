@@ -109,7 +109,7 @@ theorem digits(
     ih: s + (d + d) = t + u,
     bits: k + (m + m) = a + b,
     is: y = u + u + b,
-): (s + s + k) + ((d + d + m) + (d + d + m)) = (t + t + a) + y {
+): (k + s * 2) + ((m + d * 2) + (m + d * 2)) = (a + t * 2) + y {
     by omega
 }
 

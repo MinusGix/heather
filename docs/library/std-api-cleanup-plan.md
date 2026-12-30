@@ -1,6 +1,6 @@
 # Standard Library Public-API Cleanup Plan
 
-Status: **Wave 6 Complete** (Wave 1 landed on `master` at `ff14622`; Wave 2 at `72f579e`; Wave 3 at `2962f38`; Wave 4 at `48f9dc4`; Wave 5 at `365bbec`; Wave 6 on `std-api-wave6` — elaborator perf root causes + `std::word` exporting `sint`, `Nat::max`/`Nat::min` un-shadowing, and all three parked #9 areas cleaned; only incremental Rule U legacy burn-down and optional `k1-arena` linear `Op::Digit` remain).
+Status: **Complete** (Wave 1 landed on `master` at `ff14622`; Wave 2 at `72f579e`; Wave 3 at `2962f38`; Wave 4 at `48f9dc4`; Wave 5 at `365bbec`; Wave 6 at `8f47c22`; linear `Op::Digit` / `WordOp` + `swiss/ctrl` retirement + CI sweep at `eacf50f`. Ongoing follow-ups continue in [std-ergonomics-checklist.md](std-ergonomics-checklist.md)).
 Scope: All 17 `lib/std/` areas plus `std/core`, `std/num/{nat,creal*}`, `std/float/*`, `std/word`, facades, `test theorem`, and targeted elaborator/core ergonomic fixes.
 Guardrails: Keep genuine mathematical theorems; keep `scripts/test` and `heather fmt --check lib` green at every commit.
 
@@ -138,11 +138,16 @@ Ordered by impact-to-churn ratio (via `scripts/prefixes`):
 - [x] **11c. Facade cleanup & silent glob-drop elimination** (`7355ca4`, `802cc11`, `b9a2bf8`): moved inline smoke tests out of `std/num.hthr` → `num/smoke.hthr`, `std/tactic/base.hthr` → `tactic/base_smoke.hthr`, and `std/tactic/engines.hthr` → `tactic/engines_smoke.hthr`; exported `std::order::orders` in `std::std` and `std::core::relation::setoid` in `std::core`; resolved all 6 top-level silent glob-drop collisions leaving **0 dropped names** across top-level facades.
 - [x] **11d. v0.1 facade dogfooding suite** (`802cc11`, `b9a2bf8`, `7fd523f`): added `crates/k1-cli/tests/dogfood.rs` (`dogfood_core_data.hthr`, `dogfood_linear_float.hthr`) and `examples/first-steps/records_and_sets.hthr`.
 
-### 12. Wave 6 — Elaborator Perf (`std::word` + `sint`), `Nat::max`/`Nat::min`, & `#9` Cleanups (`std-api-wave6`)
+### 12. Wave 6 — Elaborator Perf (`std::word` + `sint`), `Nat::max`/`Nat::min`, & `#9` Cleanups (`8f47c22`)
 - [x] **12a. Elaborator operator/`Decide`/trie perf fixes & `std::word` exporting `sint` without splitting `sint.hthr`**:
   - Fixed minimal `Question.params` & non-retryable `Answer::Rejected` (`ask.rs`), lazy `format_local` in `has_room` (`operators.rs`), `Head::Fst(pkg)` indexing for `Sealed` projections (`instance.rs`, `linked.rs`), declaration-local ground `OpCache` + observation level canonicalization (`declared.rs`, `operators.rs`, `conversion.rs`), and surface-head `expose` indexing for non-type value args and transparent `Var`-reducing `Sort` markers (`instance.rs`, `module.rs`, `hydration.rs`).
   - Moved `export import std::data::bitvec::sint;` back from `lib/std/std.hthr` into `lib/std/word.hthr` with zero `sint.hthr` split (`ifs that ask it, 40`: `263,140` elab / `3,951` kernel — faster than even the pre-`sint` baseline).
 - [x] **12b. Un-shadow `Nat::max` / `Nat::min`**: renamed `std::num::nat::{max, min}` → `Nat::{max, min}` in place across `nat.hthr`, Rust hooks (`condition.rs`, `kept.rs`), tests (`kept.rs`, `meanings.rs`, `dogfood_core_data.hthr`), `scripts/rattle-import/heather.py`, `docs/proof-guide.md`, and 98 `.hthr` files (436 sites), verifying dot-notation (`a.max(b)`) and zero shadowing of `Max`/`Min`.
-- [x] **12c. Parked `#9` cleanups**: promoted `Reader::{recognize, fail, separated, exact}` to `inst fn` (`lib/std/parse/reader.hthr` + `crates/elab-v2-arena/tests/reader_instances.rs`), cleaned `std::crypto` (`Sha2Feed::finish(p: Sha2, f)`, `Bytes::{write_be,be_value,read_be}`, `List::pieces*`, `Poly2::field` / `Aes::field` / `Gcm::ring`), and retired/privatized duplicate `k1` helpers in `lib/std/data/hash/swiss/ctrl.hthr`.
+- [x] **12c. Parked `#9` cleanups**: promoted `Reader::{recognize, fail, separated, exact}` to `inst fn` (`lib/std/parse/reader.hthr` + `crates/elab-v2-arena/tests/reader_instances.rs`), cleaned `std::crypto` (`Sha2Feed::finish(p: Sha2, f)`, `Bytes::{write_be,be_value,read_be}`, `List::pieces*`, `Poly2::field` / `Aes::field` / `Gcm::ring`), and cleaned `lib/std/data/hash/swiss/ctrl.hthr`.
+
+### 13. Linear `Op::Digit` / `WordOp` & `swiss/ctrl` Retirement (`eacf50f`)
+- [x] Extended `k1-arena` (`fast.rs`, `words.rs`, `value.rs`) to recognize tagged `HalfStep` `Op::Digit`, `OfNat` forms, and `mul`-based `ToNat`; switched `BitVec::digit` to `BitVec::HalfStep` and `BitVec::to_nat` to `Nat::of_bit(b) + ih * 2` (keeping `BitVec::of_nat` lazy at `BCons` for symbolic WHNF).
+- [x] Deleted the ~96-line private `HalfStep`/`half_step`/`bv_of_nat_fast`/`bv_weighted` stack in `lib/std/data/hash/swiss/ctrl.hthr`, closed `issues/small-kernel-doubles-its-work-with-each-bit.md`, retired 195 proofs from `crates/k1-cli/tests/unfinished/std.txt` (`654 → 459`), and fixed convertible-alias `Use::Term` firing in `crates/elab-v2-arena/src/tactics/facts.rs`.
+
 
 

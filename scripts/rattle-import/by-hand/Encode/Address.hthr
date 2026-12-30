@@ -39,13 +39,13 @@
   Path::then(Path::back(Native::add_mul_mod_self_left(a % N, P, Q * (a / N))), Path::along(|z: Nat| z % P, e)) }
 
 // X86.Proofs.Encode.Address.toNat_sext
-theorem toNat_sext_ones(v, p, q: Nat, h: v + 1 == p, d: q == p + p): v + v + 1 + 1 == q { by ground() }
+theorem toNat_sext_ones(v, p, q: Nat, h: v + 1 == p, d: q == p + p): 1 + v * 2 + 1 == q { by ground() }
 
-theorem toNat_sext_zeros(v: Nat, h: v + 0 == 0): v + v + 0 + 0 == 0 { by ground() }
+theorem toNat_sext_zeros(v: Nat, h: v + 0 == 0): 0 + v * 2 + 0 == 0 { by ground() }
 
-theorem toNat_sext_high(v, y, b, p, q, p', q': Nat, h: v + p == y + q, dp: p' == p + p, dq: q' == q + q): v + v + b + p' == y + y + b + q' { by ground() }
+theorem toNat_sext_high(v, y, b, p, q, p', q': Nat, h: v + p == y + q, dp: p' == p + p, dq: q' == q + q): b + v * 2 + p' == b + y * 2 + q' { by ground() }
 
-theorem toNat_sext_low(v, y, b: Nat, h: v + 0 == y + 0): v + v + b + 0 == y + y + b + 0 { by ground() }
+theorem toNat_sext_low(v, y, b: Nat, h: v + 0 == y + 0): b + v * 2 + 0 == b + y * 2 + 0 { by ground() }
 
 theorem toNat_sext_none(k: Nat, h: Succ(k) <= 0): Empty { by ground() }
 

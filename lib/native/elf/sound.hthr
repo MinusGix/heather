@@ -232,7 +232,8 @@ namespace Elf::Raw {
                         BitVec::BCons(m, true, t).band(BitVec::BCons(m, true, t).sub_bits(BitVec::zero(n := Succ(m)), true))
                         = BitVec::BCons(m, false, t)
                         := { rw(sub_step); cong_fn(BitVec::BCons(m, false), BitVec::band_self(m, t)) };
-                    have val_eq: BitVec::BCons(m, true, t).to_nat() = t.to_nat() + t.to_nat() + 1 := Refl();
+                    have val_eq: BitVec::BCons(m, true, t).to_nat() = t.to_nat() + t.to_nat() + 1 :=
+                        BitVec::to_nat_cons(true, t);
                     ⟨
                         ⟨
                             λ ⟨_, bz⟩ => {

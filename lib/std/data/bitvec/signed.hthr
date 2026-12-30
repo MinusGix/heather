@@ -76,7 +76,7 @@ namespace BitVec {
         h: a + (b + 1) = p,
         e: r + s = 1,
         l: q = p + p,
-    ): a + a + r + (b + b + s + 1) = q {
+    ): r + a * 2 + (s + b * 2 + 1) = q {
         by omega
     }
 

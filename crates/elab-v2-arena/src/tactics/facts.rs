@@ -265,6 +265,8 @@ impl Match {
 #[derive(Clone)]
 struct Unknown {
     term: E,
+    /// Other convertible spellings merged into this unknown, so `Use::Term` rules still fire on them.
+    aliases: Vec<E>,
     reduced: Option<E>,
     /// The words of a large literal.
     literal: Option<Vec<u64>>,
@@ -343,13 +345,24 @@ pub(crate) fn up(t: &E, by: usize) -> k::Result<E> { k::Fuel::new(GAS).shift(t, 
 
 impl Problem<'_> {
     fn unknown(&mut self, term: E, reduced: Option<E>, literal: Option<Vec<u64>>) -> E {
-        let same = |u: &Unknown| u.term == term || reduced.is_some() && u.reduced == reduced || literal.is_some() && u.literal == literal;
-        let i = self.unknowns.iter().position(same)
-            .or_else(|| if literal.is_none() { self.convertible(&term).or_else(|| self.convertible(reduced.as_ref()?)) } else { None })
-            .unwrap_or_else(|| {
-                self.unknowns.push(Unknown { term, reduced, literal });
+        let same = |u: &Unknown| u.term == term || u.aliases.contains(&term)
+            || reduced.is_some() && u.reduced == reduced
+            || literal.is_some() && u.literal == literal;
+        let found = self.unknowns.iter().position(same)
+            .or_else(|| if literal.is_none() { self.convertible(&term).or_else(|| self.convertible(reduced.as_ref()?)) } else { None });
+        let i = match found {
+            Some(i) => {
+                let u = &mut self.unknowns[i];
+                if literal.is_none() && u.literal.is_none() && u.term != term && !u.aliases.contains(&term) {
+                    u.aliases.push(term);
+                }
+                i
+            }
+            None => {
+                self.unknowns.push(Unknown { term, aliases: vec![], reduced, literal });
                 self.unknowns.len() - 1
-            });
+            }
+        };
         Const(FIRST - i as u32, vec![]).expr()
     }
 
@@ -483,7 +496,7 @@ impl Problem<'_> {
     }
 
     fn valued_at(&self, t: &E, values: &[(usize, i128)]) -> Option<i128> {
-        if let Some(&(_, x)) = values.iter().find(|(i, _)| self.unknowns[*i].term == *t) { return Some(x) }
+        if let Some(&(_, x)) = values.iter().find(|(i, _)| self.unknowns[*i].term == *t || self.unknowns[*i].aliases.contains(t)) { return Some(x) }
         match &**t {
             Zero => Some(0),
             NatLit(n) => Some((*n).into()),
@@ -523,7 +536,7 @@ impl Problem<'_> {
         if let Some(t) = self.linear(t, d)? { return Ok(t) }
         // Before a theorem about every instance finds this one.
         if let Some(t) = known_field(self.env, t)? { return self.number(&t, d + 1) }
-        if self.unknowns.iter().any(|u| u.term == *t) || self.applied(Use::Term, t, None)?.is_some() {
+        if self.unknowns.iter().any(|u| u.term == *t || u.aliases.contains(t)) || self.applied(Use::Term, t, None)?.is_some() {
             return Ok(self.unknown(t.clone(), None, None))
         }
         // This would only take off one term after the other.
@@ -1603,11 +1616,11 @@ impl Elab<'_, '_> {
         };
         *read = Some(Read { around: None, unknowns: p.unknowns.clone(), values: p.values.clone(), assumed: assumed.clone(), wanted: Some(wanted.clone()), saw_bool: p.saw_bool });
         let (mut known, mut choices) = (vec![], vec![]);
-        let (mut live, mut next) = (vec![], 0);
+        let (mut live, mut fired, mut fired_total) = (vec![], vec![], 0usize);
         mentioned(&wanted, &mut live);
         let all = how.all || matches!(&*wanted, Empty(_));
         for _ in 0..ROUNDS {
-            let before = (live.len(), assumed.len());
+            let before = (live.len(), assumed.len(), fired_total);
             assumed.retain_mut(|r| {
                 if !all && !r.unknowns.is_empty() && !r.unknowns.iter().any(|u| live.contains(u)) { return true }
                 known.append(&mut r.known);
@@ -1615,19 +1628,32 @@ impl Elab<'_, '_> {
                 for u in std::mem::take(&mut r.unknowns) { if !live.contains(&u) { live.push(u) } }
                 false
             });
-            while next < live.len() && next < ROUNDS {
-                let term = p.unknowns[live[next]].term.clone();
-                next += 1;
-                for rule in rules.iter().filter(|r| r.kind == Use::Term) {
-                    let Some((claim, proof)) = applied(rule, &term, None)? else { continue };
-                    let mut r = Reading::default();
-                    p.read(&claim, &proof, &mut r, self)?;
-                    known.append(&mut r.known);
-                    choices.append(&mut r.choices);
-                    for u in r.unknowns { if !live.contains(&u) { live.push(u) } }
+            let mut idx = 0;
+            while idx < live.len() && fired_total < ROUNDS {
+                let u = live[idx];
+                if fired.len() <= u { fired.resize(u + 1, 0); }
+                let total = 1 + p.unknowns[u].aliases.len();
+                if fired[u] < total {
+                    let term = if fired[u] == 0 {
+                        p.unknowns[u].term.clone()
+                    } else {
+                        p.unknowns[u].aliases[fired[u] - 1].clone()
+                    };
+                    fired[u] += 1;
+                    fired_total += 1;
+                    for rule in rules.iter().filter(|r| r.kind == Use::Term) {
+                        let Some((claim, proof)) = applied(rule, &term, None)? else { continue };
+                        let mut r = Reading::default();
+                        p.read(&claim, &proof, &mut r, self)?;
+                        known.append(&mut r.known);
+                        choices.append(&mut r.choices);
+                        for u in r.unknowns { if !live.contains(&u) { live.push(u) } }
+                    }
+                    continue
                 }
+                idx += 1;
             }
-            if before == (live.len(), assumed.len()) { break }
+            if before == (live.len(), assumed.len(), fired_total) { break }
         }
         // How the large literals compare. Each is more than the one before it by
         // more than the small numbers here add up to.
