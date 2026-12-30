@@ -10,7 +10,7 @@ namespace BigN {
         have same: word(n - k, x) = word(n - k, OfNat(bits.to_nat())) := write_read(false, n - k, bits).symm;
         have all := JSBigInt::left_precision(n - k, n, k).mpr(by omega);
         rw(all(_, _, same), JSBigInt::left, BitVec::shift_left_eq_of_nat, BitVec::resize_to_nat(_, n, fit, bits),
-            doubled_factor(k, 2 ^ k, _, Refl()), mul_comm(2 ^ k, _));
+            doubled_factor(k, _, Refl()), mul_comm(2 ^ k, _));
         Refl()
     }
 }

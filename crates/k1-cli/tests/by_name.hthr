@@ -64,7 +64,7 @@ theorem join_append<A>(xs: List<List<A>>, is, js: List<Nat>): join(xs, is ++ js)
     match is {
         Nil => Refl(),
         Cons(i, rest) with (ih) =>
-            trans(_, _, _, cong_fn(List::append(piece_at(xs, i)), ih), sym(_, _, append_assoc(piece_at(xs, i), join(xs, rest), join(xs, js)))),
+            trans(cong_fn(List::append(piece_at(xs, i)), ih), sym(append_assoc(piece_at(xs, i), join(xs, rest), join(xs, js)))),
     }
 }
 
@@ -86,7 +86,7 @@ inst fn reads_append<A>(
     inst a: Reads<A>(xs, x),
     inst b: Reads<A>(xs, y),
 ) → Reads<A>(xs, x ++ y) {
-    Reads::mk(both(a.e, b.e), trans(_, _, _, join_append(xs, pieces(a.e), pieces(b.e)), cong_args(List::append, a.means, b.means)))
+    Reads::mk(both(a.e, b.e), trans(join_append(xs, pieces(a.e), pieces(b.e)), cong_args(List::append, a.means, b.means)))
 }
 
 // The first place where two sides differ.
@@ -108,7 +108,7 @@ theorem lists<A>(
     { xs: List<List<A>> }, { x, y: List<A> }, inst a: Reads<A>(xs, x), inst b: Reads<A>(xs, y),
     h: OrSay(pieces(a.e) = pieces(b.e), differ(xs, pieces(a.e), pieces(b.e))) := by compute,
 ): x = y {
-    trans(_, _, _, sym(_, _, a.means), trans(_, _, _, cong_fn(join(xs), h), b.means))
+    trans(sym(a.means), trans(cong_fn(join(xs), h), b.means))
 }
 
 theorem grouped<A>(x, y, z: List<A>): (x ++ y) ++ ([] ++ z) = x ++ (y ++ z) { by lists }

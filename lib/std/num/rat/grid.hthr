@@ -18,7 +18,7 @@ namespace Rat {
     // ## Unit fractions and dyadic scaling
 
     theorem inv_succ_antitone(m, n: ℕ, h: m <= n): inv_succ(n) <= inv_succ(m) {
-        le_cast(Succ(m), 1 * Succ(m), Succ(n), 1 * Succ(n), mul_left_one(Succ(m)), mul_left_one(Succ(n)), nat_lift_le(m, n, h))
+        le_cast(mul_left_one(Succ(m)), mul_left_one(Succ(n)), nat_lift_le(m, n, h))
     }
 
     theorem inv_succ_le_one(n: ℕ): inv_succ(n) <= 1 { inv_succ_antitone(0, n, nonneg(n)) }
@@ -38,7 +38,7 @@ namespace Rat {
     }
 
     theorem scale_unit(l, a, b: ℕ, e: l * Succ(b) = Succ(a)): Rat::of_nat(l) * inv_succ(a) ≈ inv_succ(b) {
-        cong_ofnat((l * 1) * Succ(b), 1 * (1 * Succ(a)), by ring(e))
+        cong_ofnat(by ring(e))
     }
 
     theorem scale_inv_succ(l, k: ℕ): Rat::of_nat(Succ(l)) * inv_succ(l * Succ(k) + k) ≈ inv_succ(k) {
@@ -121,7 +121,7 @@ namespace Rat {
     priv theorem ceil_step(a, d, t, r: ℕ, e: t + r = a, h: r < d): a <= d + t { by omega }
 
     priv theorem ceil_le(a, d, q, r: ℕ, e: q * d + r = a, h: r < d): a * 1 <= Succ(q) * d {
-        le_cast(a, a * 1, d + q * d, Succ(q) * d, (by ring: a = a * 1), Refl(), ceil_step(a, d, q * d, r, e, h))
+        le_cast((by ring: a = a * 1), Refl(), ceil_step(a, d, q * d, r, e, h))
     }
 
     theorem abs_le_abs_ceil(x: Rat): x.abs() <= Rat::of_nat(abs_ceil(x)) {
@@ -222,7 +222,7 @@ namespace Rat {
         }
     }
 
-    theorem nonzero_of_gap(a: Rat, k: ℕ, h: inv_succ(k) <= a.abs(), e: a ≈ 0): Empty {
+    theorem nonzero_of_gap({ a: Rat }, k: ℕ, h: inv_succ(k) <= a.abs(), e: a ≈ 0): Empty {
         Rat::field.not_lt_of_le(Order::le_congr::<Rat>(h, Rat::field.refl(inv_succ(k)), abs_congr(e)), inv_succ_pos(k))
     }
 
@@ -230,7 +230,7 @@ namespace Rat {
         OrderedRing::le_of_mul_le::<Rat>(inv_succ_pos(k), calc {
             inv_succ(k) * a.recip().abs() <= a.abs() * a.recip().abs() :=
                 OrderedRing::mul_le::<Rat>(h, abs_nonneg(a.recip())),
-            _ ≈ 1 := abs_inverse(a, nonzero_of_gap(a, k, h)),
+            _ ≈ 1 := abs_inverse(a, nonzero_of_gap(k, h)),
             _ ≈ inv_succ(k) * Rat::of_nat(Succ(k)) :=
                 Rat::field.trans(Rat::field.symm(succ_mul_inv_succ(k)), Rat::field.mul_comm(Rat::of_nat(Succ(k)), inv_succ(k))),
         })
@@ -241,8 +241,8 @@ namespace Rat {
     {
         let u := a.recip();
         let v := b.recip();
-        have ea: a * u ≈ 1 := mul_recip(a, nonzero_of_gap(a, k, h));
-        have eb: b * v ≈ 1 := mul_recip(b, nonzero_of_gap(b, l, g));
+        have ea: a * u ≈ 1 := mul_recip(a, nonzero_of_gap(k, h));
+        have eb: b * v ≈ 1 := mul_recip(b, nonzero_of_gap(l, g));
         have diff: u - v ≈ (u * v) * (b - a) := by ring(ea, eb);
         have pb :=
             product_bound(u * v, b - a, Rat::of_nat(Succ(k)) * Rat::of_nat(Succ(l)), (a - b).abs(), product_bound(u, v, Rat::of_nat(Succ(k)), Rat::of_nat(Succ(l)), recip_abs_le(a, k, h), recip_abs_le(b, l, g)), Rat::field.le_of_same(abs_sub_comm(b, a)));
@@ -310,7 +310,7 @@ namespace Rat {
     }
 
     theorem step_frac(k, j: ℕ): frac(Succ(k), j) ≈ frac(k, j) + inv_succ(j) {
-        same_scaled(frac(Succ(k), j), frac(k, j) + inv_succ(j), OfNat(Succ(j)), cong_ofnat(k * Succ(j) + 1 * Succ(j), Succ(k) * Succ(j), cong_fn(λ (v: ℕ) => k * Succ(j) + v, mul_left_one(Succ(j))).trans(std::num::nat::add_comm(k * Succ(j), Succ(j)))), Refl())
+        same_scaled(frac(Succ(k), j), frac(k, j) + inv_succ(j), OfNat(Succ(j)), cong_ofnat(cong_fn(λ (v: ℕ) => k * Succ(j) + v, mul_left_one(Succ(j))).trans(std::num::nat::add_comm(k * Succ(j), Succ(j)))), Refl())
     }
 
     priv theorem grid_step(
@@ -330,7 +330,7 @@ namespace Rat {
         small: r < Succ(d),
         root: Nat::IsRoot(q, k),
     ): RootBounds(frac(k, j), frac(a, d), inv_succ(j)) {
-        grid_step(a, d, j, k, le_trans(mul_le_mono_r(Succ(d), k * k, q, root.left), le_cast(q * Succ(d), q * Succ(d), q * Succ(d) + r, a * (Succ(j) * Succ(j)), Refl(), parts, le_add_l(q * Succ(d), r))), lt_cast(q * Succ(d) + r, a * (Succ(j) * Succ(j)), (Succ(k) * Succ(k)) * Succ(d) + 0, (Succ(k) * Succ(k)) * Succ(d), parts, plus_zero_right((Succ(k) * Succ(k)) * Succ(d)), scaled_lt(q, Succ(k) * Succ(k), r, 0, Succ(d), root.right, small)))
+        grid_step(a, d, j, k, le_trans(mul_le_mono_r(Succ(d), k * k, q, root.left), le_cast(Refl(), parts, le_add_l(q * Succ(d), r))), lt_cast(parts, plus_zero_right((Succ(k) * Succ(k)) * Succ(d)), scaled_lt(q, Succ(k) * Succ(k), r, 0, Succ(d), root.right, small)))
     }
 
     priv theorem grid_pos(d: ℕ): 0 < Succ(d) { by omega }

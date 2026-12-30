@@ -166,7 +166,7 @@ theorem CoTree::after_join<R>(E: Events, k, m: ℕ, t: CoTree<R>(E)):
 }
 
 theorem CoTree::after_via<R>(
-    E: Events, k, m: ℕ, t, u, v: CoTree<R>(E),
+    E: Events, k, m: ℕ, t: CoTree<R>(E), { u, v: CoTree<R>(E) },
     h: CoTree::after(E, k, t) = u,
     g: CoTree::after(E, m, u) = v,
 ): CoTree::after(E, k + m, t) = v {
@@ -292,7 +292,7 @@ fn Eutt::TracesAt<R>(E: Events, m: ℕ) → Sort(1) {
 theorem Eutt::traces_obs<R>(
     E: Events, t, u: CoTree<R>(E),
     e: Eutt<R>(E, t, u),
-    tr: Trace<R>(E), m: ℕ, o: Obs<t.State, R>(E),
+    tr: Trace<R>(E), m: ℕ, { o: Obs<t.State, R>(E) },
     at: CoTree::obs(E, t) = o,
     h: IsTrace(E, Obs::fold(E, o, λ s => CoTree::approx(E, m, CoTree::resume(E, t, s))), tr),
 ): Program::Produces(E, CoTree::program(E, u), tr) {
@@ -307,7 +307,7 @@ theorem Eutt::traces_ret<R>(
     at: CoTree::obs(E, t) = ORet(r),
     h: RetTrace<R>(E, r, tr),
 ): Program::Produces(E, CoTree::program(E, u), tr) {
-    Eutt::traces_obs(E, t, u, e, tr, 0, ORet(r), at, h)
+    Eutt::traces_obs(E, t, u, e, tr, 0, at, h)
 }
 
 theorem Eutt::traces_vis<R>(
@@ -317,7 +317,7 @@ theorem Eutt::traces_vis<R>(
     at: CoTree::obs(E, t) = OVis(c, k),
     h: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, CoTree::approx(E, m, CoTree::resume(E, t, k(a))), rest)),
 ): Program::Produces(E, CoTree::program(E, u), tr) {
-    Eutt::traces_obs(E, t, u, e, tr, m, OVis(c, k), at, h)
+    Eutt::traces_obs(E, t, u, e, tr, m, at, h)
 }
 
 // Existentially count the silent steps actually taken. A settled source
@@ -331,11 +331,11 @@ theorem CoTree::after_obs_join<R>(
     E: Events, k, m: ℕ, t: CoTree<R>(E), s: CoTree::after(E, k, t).State,
     h: CoTree::obs(E, CoTree::after(E, k, t)) = OTau(s),
 ): CoTree::after(E, k + Succ(m), t) = CoTree::after(E, m, CoTree::resume(E, CoTree::after(E, k, t), s)) {
-    CoTree::after_via(E, k, Succ(m), t, CoTree::after(E, k, t), CoTree::after(E, m, CoTree::resume(E, CoTree::after(E, k, t), s)), Refl(), CoTree::after_succ(E, m, CoTree::after(E, k, t), s, h))
+    CoTree::after_via(E, k, Succ(m), t, Refl(), CoTree::after_succ(E, m, CoTree::after(E, k, t), s, h))
 }
 
 theorem CoTree::after_drop1<R>(
-    E: Events, n: ℕ, t, u: CoTree<R>(E), s: t.State,
+    E: Events, n: ℕ, t: CoTree<R>(E), { u: CoTree<R>(E) }, s: t.State,
     h: CoTree::obs(E, t) = OTau(s),
     e: CoTree::after(E, Succ(n), t) = u,
 ): CoTree::after(E, n, CoTree::resume(E, t, s)) = u {
@@ -365,7 +365,7 @@ theorem CoTree::after_map<A, B>(
         k + 1 with (ih) => {
             let first := CoTree::after_map_step(E, F, f, step, t, CoTree::obs(E, t), Refl());
             let more := ih(CoTree::drop(E, t));
-            AfterIs::mk(first.m + more.m, CoTree::after_via(F, first.m, more.m, f(t), f(CoTree::drop(E, t)), f(CoTree::after(E, k, CoTree::drop(E, t))), first.at, more.at))
+            AfterIs::mk(first.m + more.m, CoTree::after_via(F, first.m, more.m, f(t), first.at, more.at))
         },
     }
 }
@@ -534,7 +534,11 @@ struct BindRetAt<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), r: A) 
     at: (m: ℕ) → Bisim(E, CoTree::after(E, j + m, CoTree::bind(E, t, h)), CoTree::after(E, m, h(r))),
 }
 
-theorem CoTree::after_same_obs<R>(E: Events, x, y, z: CoTree<R>(E), e: x = y, b: Bisim(E, y, z)): Bisim(E, x, z) {
+theorem CoTree::after_same_obs<R>(
+    E: Events, { x, y: CoTree<R>(E) }, z: CoTree<R>(E),
+    e: x = y,
+    b: Bisim(E, y, z),
+): Bisim(E, x, z) {
     rw(e);
     b
 }
@@ -548,5 +552,5 @@ theorem CoTree::bind_ret_at<A, B>(
     let v := CoTree::after(E, k, t);
     let c := CoTree::bind(E, v, h);
     let leaf := CoTree::bind_ret_here(E, v, h, r, e);
-    BindRetAt::mk(w.m, λ m => CoTree::after_same_obs(E, CoTree::after(E, w.m + m, b), CoTree::after(E, m, c), CoTree::after(E, m, h(r)), CoTree::after_via(E, w.m, m, b, c, CoTree::after(E, m, c), w.at, Refl()), Bisim::after(E, m, c, h(r), leaf)))
+    BindRetAt::mk(w.m, λ m => CoTree::after_same_obs(E, CoTree::after(E, m, h(r)), CoTree::after_via(E, w.m, m, b, w.at, Refl()), Bisim::after(E, m, c, h(r), leaf)))
 }

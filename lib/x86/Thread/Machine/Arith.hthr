@@ -7,7 +7,7 @@ theorem eight_more(k: ℕ): 8 * Succ(k) = (8 * k + 8) { mul_succ(8, k).trans(add
 theorem over_one(k, m: ℕ): (k + Succ(m)) = (Succ(k) + m) { by omega }
 
 theorem one_down(k, m: ℕ, { n: ℕ }, h: 8 * (k + Succ(m)) <= n): 8 * (Succ(k) + m) <= n {
-    le_cast(8 * (k + Succ(m)), 8 * (Succ(k) + m), n, n, cong_fn(λ (v: ℕ) => 8 * v, over_one(k, m)), Refl(), h)
+    le_cast(cong_fn(λ (v: ℕ) => 8 * v, over_one(k, m)), Refl(), h)
 }
 
 theorem below_sum(k, m: ℕ): k <= (k + m) { by omega }
@@ -35,7 +35,7 @@ theorem short_gap(a, x: ℕ, h: a <= x, i: x < a + 8): x - a < 8 { small(a, x, x
 theorem eighth(a, x: ℕ, p: a % 8 = 0, h: a <= x, i: x < a + 8): x / 8 = a / 8 {
     have whole: (a / 8) * 8 = a := div_mul_of_dvd(a, 8, p);
     have parts: (a / 8) * 8 + (x - a) = x := Eq::trans(by rw(whole), gap(a, x, h));
-    div_mod_unique(x, 8, a / 8, x - a, parts, short_gap(a, x, h, i)).left
+    div_mod_unique(8, a / 8, x - a, parts, short_gap(a, x, h, i)).left
 }
 
 // Two aligned entries that share a byte are the same.

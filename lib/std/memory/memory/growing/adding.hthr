@@ -41,7 +41,7 @@ theorem new_page_free(
 ): is_free(table_pages(count.to_nat()), new_own(words, room, region).known(), p) {
     have ⟨kinds, _⟩ :=
         same_page(λ _ => None, over(Pages::new(words, room, region), λ _ => None), p, λ x _ => (Pages::nothing_away(words, room, region))(x));
-    free_at(_, _, p, first, None, kinds.trans(nothing_kind(p)))
+    free_at(_, _, p, first, kinds.trans(nothing_kind(p)))
 }
 
 // Such a piece has room for `n` words.
@@ -60,12 +60,12 @@ theorem new_serves(
     }
 }
 
-theorem many_over(c, w, d: ℕ, large: w + w / 32 + 1 <= c, over: c = w + d): c + 1 <= 33 * d {
+theorem many_over({ c: ℕ }, w, d: ℕ, large: w + w / 32 + 1 <= c, over: c = w + d): c + 1 <= 33 * d {
     have most: w <= 32 * (w / 32) + 31 := by omega;
     by omega
 }
 
-theorem few_rows(c, rows: ℕ, r: rows = (c + 63) / 64): 64 * rows <= c + 63 { by omega }
+theorem few_rows(c: ℕ, { rows: ℕ }, r: rows = (c + 63) / 64): 64 * rows <= c + 63 { by omega }
 
 theorem table_words_low(
     c, d, rows, tops: ℕ,
@@ -83,20 +83,20 @@ theorem table_words_low(
 theorem in_pages_low(size, d: ℕ, low: size <= 512 * d): (size + 511) / 512 <= d { by omega }
 
 theorem table_small(
-    c, w, d, rows, tops: ℕ,
+    { c: ℕ }, w, d: ℕ, { rows, tops: ℕ },
     large: w + w / 32 + 1 <= c,
     over: c = w + d,
     r: rows = (c + 63) / 64,
     t: tops = (rows + 63) / 64,
 ): (8 * c + 136 + 18 * (rows + tops) + rows + 511) / 512 <= d {
-    in_pages_low(_, d, table_words_low(c, d, rows, tops, many_over(c, w, d, large, over), few_rows(c, rows, r), few_rows(rows, tops, t)))
+    in_pages_low(_, d, table_words_low(c, d, rows, tops, many_over(w, d, large, over), few_rows(c, r), few_rows(rows, t)))
 }
 
 theorem room_left({ t, c, w: ℕ }, low: t <= c - w, less: w <= c): t + w <= c { by omega }
 
 // `enough_for(n)` pages are enough for a table and for `n` words.
 theorem enough_right(c, w: ℕ, large: w + w / 32 + 1 <= c): table_pages(c) + w <= c {
-    room_left(table_small(c, w, c - w, _, _, large, by omega, Refl(), Refl()), by omega)
+    room_left(table_small(w, c - w, large, by omega, Refl(), Refl()), by omega)
 }
 
 // # What Linux says

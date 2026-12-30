@@ -48,7 +48,7 @@ priv theorem shift_index_next(k, i: ℕ): k + Succ(i) = Succ(k) + i { by omega }
 namespace BitVec {
     theorem index_end(k: ℕ): k + 0 = k { by omega }
 
-    theorem bit_at_cong(n: ℕ, x: BitVec(n), i, j: ℕ, p: i = j): x.bit_at(i) = x.bit_at(j) { by rw(p) }
+    theorem bit_at_cong(n: ℕ, x: BitVec(n), { i, j: ℕ }, p: i = j): x.bit_at(i) = x.bit_at(j) { by rw(p) }
 
     theorem bit_at_shift_right_step(n: ℕ, x: BitVec(n), i: ℕ): x.shift_right_one().bit_at(i) = x.bit_at(Succ(i)) {
         match lt_or_ge(i, n) {
@@ -61,12 +61,12 @@ namespace BitVec {
         match k generalizing (i) {
             0 => Refl(),
             j + 1 with (ih) =>
-                bit_at_shift_right_step(n, x.shift_right(j), i).trans(ih(Succ(i)).trans(bit_at_cong(n, x, j + Succ(i), Succ(j) + i, shift_index_next(j, i)))),
+                bit_at_shift_right_step(n, x.shift_right(j), i).trans(ih(Succ(i)).trans(bit_at_cong(n, x, shift_index_next(j, i)))),
         }
     }
 
     theorem low_bit_shift_right(n: ℕ, x: BitVec(n), k: ℕ): x.shift_right(k).bit_at(0) = x.bit_at(k) {
-        bit_at_shift_right(n, x, k, 0).trans(bit_at_cong(n, x, k + 0, k, index_end(k)))
+        bit_at_shift_right(n, x, k, 0).trans(bit_at_cong(n, x, index_end(k)))
     }
 }
 

@@ -164,7 +164,7 @@ theorem each_adds_on<A, S>(
     match xs {
         [] => { rw(Loop::each_done(body, s), append_nil(seen(s))); Refl() },
         [a, ..rest] => {
-            rw(Loop::each_unfold(body, _, Refl(), a, rest, s), each_adds_on(body, seen, adds, round, rest, body(a, s)), round(a, s), append_assoc(seen(s), adds(a), rest.flat_map(adds)));
+            rw(Loop::each_unfold(body, Refl(), a, rest, s), each_adds_on(body, seen, adds, round, rest, body(a, s)), round(a, s), append_assoc(seen(s), adds(a), rest.flat_map(adds)));
             Refl()
         },
     }
@@ -188,7 +188,7 @@ theorem each_byte_on<S>(body: u8 → S → S, pieces: List<Text>, s: S):
     match pieces {
         [] => Loop::each_done(_, s).trans(Loop::each_done(body, s)),
         [piece, ..rest] => {
-            rw(Loop::each_unfold(λ piece s => Loop::run(Loop::each(body), (piece, s)), _, Refl(), piece, rest, s), each_byte_on(body, rest, Loop::run(Loop::each(body), (piece, s))));
+            rw(Loop::each_unfold(λ piece s => Loop::run(Loop::each(body), (piece, s)), Refl(), piece, rest, s), each_byte_on(body, rest, Loop::run(Loop::each(body), (piece, s))));
             each_append(body, piece, rest.flatten(), s)
         },
     }

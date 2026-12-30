@@ -914,7 +914,7 @@ namespace CReal {
         let f := λ (n: ℕ) => n + c + s;
         let u := x.resample(f, cinv_later(c, s));
         let q := cmul_data(u, y);
-        cproduct_cancel(x, y, u, p, q, resample_same_raw(x, f, cinv_later(c, s)), λ i => Rat::mul_recip(u.at(i), Rat::nonzero_of_gap(u.at(i), w.k, w.lower(f(i), le_add_r(i + c, s)))))
+        cproduct_cancel(x, y, u, p, q, resample_same_raw(x, f, cinv_later(c, s)), λ i => Rat::mul_recip(u.at(i), Rat::nonzero_of_gap(w.k, w.lower(f(i), le_add_r(i + c, s)))))
     }
 
     priv theorem mul_assoc_total(x, y, z: CReal): Same(mul(mul(x, y), z), mul(x, mul(y, z))) {
@@ -1068,9 +1068,9 @@ inst fn CReal::field → OrderedField<CReal> {
 namespace CReal {
     theorem same_of_near(x, y: CReal, h: Near(x, y, 0)): x ≈ y { same_of_near_raw(x, y, h) }
 
-    theorem near_of_same(x, y: CReal, h: x ≈ y): Near(x, y, 0) { near_of_same_raw(x, y, h) }
+    theorem near_of_same({ x, y: CReal }, h: x ≈ y): Near(x, y, 0) { near_of_same_raw(x, y, h) }
 
-    theorem bishop_of_same(x, y: CReal, h: x ≈ y): BishopSame(x, y) { bishop_of_same_raw(x, y, h) }
+    theorem bishop_of_same({ x, y: CReal }, h: x ≈ y): BishopSame(x, y) { bishop_of_same_raw(x, y, h) }
 
     theorem same_of_bishop(x, y: CReal, h: BishopSame(x, y)): x ≈ y { same_of_bishop_raw(x, y, h) }
 
@@ -1103,7 +1103,7 @@ namespace CReal {
     }
 
     theorem abs_congr({ x, y: CReal }, h: x ≈ y): x.abs() ≈ y.abs() {
-        same_of_bishop(x.abs(), y.abs(), λ m n => Rat::field.le_trans(Rat::abs_sub_abs_le(x.at(m), y.at(n)), bishop_of_same(x, y, h, m, n)))
+        same_of_bishop(x.abs(), y.abs(), λ m n => Rat::field.le_trans(Rat::abs_sub_abs_le(x.at(m), y.at(n)), bishop_of_same(h, m, n)))
     }
 
     theorem abs_neg(x: CReal): (-x).abs() ≈ x.abs() {
@@ -1157,7 +1157,7 @@ namespace CReal {
     }
 
     theorem sqrt_congr({ x, y: CReal }, h: x ≈ y): x.sqrt() ≈ y.sqrt() {
-        same_of_bishop(x.sqrt(), y.sqrt(), csqrt_close(x, y, bishop_of_same(x, y, h), bishop_of_same(y, x, field.symm(h))))
+        same_of_bishop(x.sqrt(), y.sqrt(), csqrt_close(x, y, bishop_of_same(h), bishop_of_same(field.symm(h))))
     }
 
     theorem sqrt_of_rat(q: Rat): of_rat(q).sqrt() ≈ sqrt_rat(q) {
@@ -1247,7 +1247,7 @@ namespace CReal::of_rat {
     }
 
     theorem inj({ p, q: Rat }, h: CReal::of_rat(p) ≈ CReal::of_rat(q)): p ≈ q {
-        Rat::same_of_close(p, q, λ k => Rat::field.le_trans(CReal::bishop_of_same(CReal::of_rat(p), CReal::of_rat(q), h, Rat::finer(k), Rat::finer(k)), CReal::tail_error(k, Rat::finer(k), le_refl(Rat::finer(k)))))
+        Rat::same_of_close(p, q, λ k => Rat::field.le_trans(CReal::bishop_of_same(h, Rat::finer(k), Rat::finer(k)), CReal::tail_error(k, Rat::finer(k), le_refl(Rat::finer(k)))))
     }
 
     theorem lt({ p, q: Rat }, h: p < q): CReal::of_rat(p) < CReal::of_rat(q) { CReal::of_rat_lt_raw(p, q, h) }

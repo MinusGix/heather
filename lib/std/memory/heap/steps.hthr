@@ -150,7 +150,7 @@ namespace Pages({ count: u64 }) {
         have closed: NoOpen(count.to_nat(), L, 16) :=
             no_open(count.to_nat(), table_pages(count.to_nat()), L, r.right.lie);
         have good: GoodPlace(count.to_nat(), table_pages(count.to_nat()), L, 16, B) :=
-            GoodPlace::mk(by omega, by omega, Inl(none), by rw(start), kind_none(L, B / 512, none, B, Refl()), λ _ => closed);
+            GoodPlace::mk(by omega, by omega, Inl(none), by rw(start), kind_none(L, none, B, Refl()), λ _ => closed);
         have t: Taken(count, now, Pages::mark(now, 16, 512 * (p + i), true, h, k), table_pages(count.to_nat()), L, 512 * (p + i), 512) :=
             now.taken(r.right, 512 * (p + i), 512, h, k, by omega, { rw(at); good });
         rw(with_pages, -at);
@@ -239,7 +239,7 @@ theorem ones_there(x: u64, j: ℕ, low: j < x.complement().ctz().to_nat()): j < 
 
 theorem next_place(p, j: ℕ, low: p % 64 + j < 64): (p + j) / 64 = p / 64 ∧ (p + j) % 64 = p % 64 + j {
     have ⟨parts, _⟩ := split_64(p);
-    parts_of(p + j, p / 64, p % 64 + j, by omega, low)
+    parts_of(p / 64, p % 64 + j, by omega, low)
 }
 
 namespace Pages({ count: u64 }) {
@@ -255,7 +255,7 @@ namespace Pages({ count: u64 }) {
         if fits: p.to_nat() % 64 + j < 64 {
             have ⟨row, bit⟩ := next_place(p.to_nat(), j, fits);
             have at: (p.to_nat() + j) / 64 = (p >> 6).to_nat() := row.trans(used_at(p).symm);
-            ⟨word_below(p.to_nat() + j, (p >> 6).to_nat(), rows(count).to_nat(), at, s.region.row_of(p, k)), s.row_word_is(0, p >> 6, by omega, s.region.row_of(p, k), p.to_nat() + j, at).symm.trans(by rw(bit, there))⟩
+            ⟨word_below(p.to_nat() + j, rows(count).to_nat(), at, s.region.row_of(p, k)), s.row_word_is(0, p >> 6, by omega, s.region.row_of(p, k), p.to_nat() + j, at).symm.trans(by rw(bit, there))⟩
         } else {
             impossible_ft(BitVec::bit_at_ge(64, word, p.to_nat() % 64 + j, by omega).symm.trans(there))
         }

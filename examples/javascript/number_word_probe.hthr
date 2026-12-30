@@ -14,6 +14,8 @@ namespace JSWord {
             IntegerRounding::necessity(_, repr)⟩
     }
 
+    priv theorem advance(n, p: ℕ, pos: 0 < p): n < n + p { by omega }
+
     theorem next_misses(w, r: ℕ, positive: 0 < r, small: r < 2 ^ w, room: w <= 52):
         ¬IntegerRounding::Fits(last_input(w, r) + 2 ^ w) ∧ ¬(2 ^ w ∣ last_input(w, r) + 2 ^ w)
     {
@@ -29,7 +31,7 @@ namespace JSWord {
                 have hit := unsigned_at(w, n + p, f, exact);
                 rw(rem) in hit;
                 have limit := greatest_input(w, r, small, positive, room).right(f, hit);
-                have above := DecimalKey::nat_lt(n, n + p, by omega);
+                have above := DecimalKey::nat_lt(n, n + p, advance(n, p, pos));
                 have val: fval(binary64, f) ≈ Rat::of_nat(n + p) := exact;
                 have le: fval(binary64, f) <= Rat::of_nat(n) := limit;
                 have bad: Rat::of_nat(n) < Rat::of_nat(n) := by linarith(above, val, le);
@@ -37,7 +39,8 @@ namespace JSWord {
             },
             λ dvd => {
                 have impossible: r = 0 := rem.symm.trans(dvd);
-                lt_irrefl(0, by omega)
+                rw(impossible) in positive;
+                lt_irrefl(0, positive)
             },
         ⟩
     }

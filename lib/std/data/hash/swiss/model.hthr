@@ -161,7 +161,7 @@ namespace Frame {
         let h := b.key_at;
         have diff: Away(i, j, g, l) := λ e => {
             have full_gl: SlotFull(d, g, l) := { rw(-e.fst, -e.snd); h.full };
-            Slot::other_lane_of_key(t, g, l, k, r.new(full_gl), x, ne, i, j, h.key_eq, e)
+            Slot::other_lane_of_key(t, g, l, r.new(full_gl), ne, i, j, h.key_eq, e)
         };
         have eq := r.slots(i, j, h.lane_lt, diff);
         have glt: i < c.len() := { rw(-r.size); h.group_lt };
@@ -298,7 +298,7 @@ namespace Frame {
         here: SlotFull(d, g, l) → (CtrlWord::byte_at(d, g, l) = p.tag(k)) × ClosedAt(m, p, c, g, k),
         size: t.len() = s.len(),
         valid_ctrl: ∀ i < d.len(), ValidCtrlWord(CtrlWord::at(d, i)),
-        a, b: ℕ,
+        { a, b: ℕ },
         count: a = CtrlWord::total_full(d),
         emp: b = CtrlWord::total_empty(d),
         pos: 0 < b,
@@ -396,7 +396,7 @@ namespace Commit {
         }
     }
 
-    theorem case_eq(n, e, b: ℕ, room: 1 < e, eq: b = 128): FreshCommit(n, e, b, 2) {
+    theorem case_eq(n, e: ℕ, { b: ℕ }, room: 1 < e, eq: b = 128): FreshCommit(n, e, b, 2) {
         FreshCommit::mk(Refl(), Refl(), λ _ => room_pred(e, room), λ _ => by omega)
     }
 
@@ -405,7 +405,7 @@ namespace Commit {
     }
 
     theorem fresh(n, e, b: ℕ, room: 1 < e): FreshCommit(n, e, b, if b = 128 { 2 } else { 1 }) {
-        if eq: b = 128 { case_eq(n, e, b, room, eq) } else { case_ne(n, e, b, room, eq) }
+        if eq: b = 128 { case_eq(n, e, room, eq) } else { case_ne(n, e, b, room, eq) }
     }
 
     theorem insert_has_other(
@@ -433,7 +433,7 @@ namespace Commit {
     }
 
     theorem fresh_counts(
-        c, d: List<CtrlWord>, g, l, tag, n, e, code: ℕ,
+        c, d: List<CtrlWord>, g, l, tag: ℕ, { n, e: ℕ }, code: ℕ,
         h: SlotAvail(c, g, l),
         lt: tag < 128,
         a: n = CtrlWord::total_full(c),
@@ -455,7 +455,7 @@ namespace Commit {
             by omega,
             match h {
                 Inl(q) => {
-                    have ex1 := CtrlByte::is_empty_of_eq(x, q);
+                    have ex1 := CtrlByte::is_empty_of_eq(q);
                     have fe := f.empty(q);
                     have fe1 := fe.fst;
                     (by omega, fe.snd)
@@ -472,7 +472,7 @@ namespace Commit {
     theorem fresh_closed(
         m: ℕ, p: Probe(m),
         laws: ProbeLaws(m, p),
-        c: List<CtrlWord>, k, g, step: ℕ,
+        c: List<CtrlWord>, k: ℕ, { g: ℕ }, step: ℕ,
         h: step < Probe::group_count(m),
         at_step: p.group(k, step) = g,
         before: ∀ j < step, ¬GroupHasEmpty(c, p.group(k, j)),
@@ -539,8 +539,6 @@ namespace SwissTable {
                 λ f => ({ rw(v.tag_sound(g, l, h.group_lt, h.lane_lt, f), h.key_eq); Refl() }, Frame::old_closed(m, p, c, s, n, e, g, l, k, v, h)),
                 length_replace,
                 v.valid_ctrl,
-                n,
-                e,
                 v.len_eq,
                 v.empties_eq,
                 v.empties_pos,
@@ -585,7 +583,7 @@ namespace SwissTable {
             λ _ => key,
         );
         let counts :=
-            Commit::fresh_counts(c, d, g, l, tag, n, e, code, av, lt, v.len_eq, v.empties_eq, v.empties_pos, z.counts, f);
+            Commit::fresh_counts(c, d, g, l, tag, code, av, lt, v.len_eq, v.empties_eq, v.empties_pos, z.counts, f);
         have glt_d: g < d.len() := { rw(size); h };
         have full_d: SlotFull(d, g, l) := { rw(SlotFull, z.here); lt };
         InsertResultSpec::mk(
@@ -608,8 +606,6 @@ namespace SwissTable {
                 λ _ => (z.here, path),
                 length_replace,
                 CtrlWord::valid_put_byte(c, g, l, tag, v.valid_ctrl, h, q, Inl(lt)),
-                Commit::next_len(n, code),
-                Commit::next_emp(e, code),
                 counts.fst,
                 counts.snd.fst,
                 counts.snd.snd,
@@ -660,20 +656,20 @@ namespace Commit {
             ValidAvailSlot::mk(_, step, step_lt, lane, flat, before) => {
                 let g := p.group(k, step);
                 let l := lane.index;
-                let z := SlotPosition::div8_mod8(i, g, l, flat, lane.below);
+                let z := SlotPosition::div8_mod8(g, l, flat, lane.below);
                 have glt: g < c.len() := {
                     have bd := p.bounded(k, step);
                     have cl := v.ctrl_len;
                     by omega
                 };
                 rw(SwissTable::commit_insert, z.fst, z.snd, flat);
-                at(m, p, laws, c, s, n, e, k, a, g, l, v, no, room, glt, lane.below, lane.found, fresh_closed(m, p, laws, c, k, g, step, step_lt, Refl(), before))
+                at(m, p, laws, c, s, n, e, k, a, g, l, v, no, room, glt, lane.below, lane.found, fresh_closed(m, p, laws, c, k, step, step_lt, Refl(), before))
             },
         }
     }
 
     theorem update(
-        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, a, i, g, l: ℕ,
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, a: ℕ, { i: ℕ }, g, l: ℕ,
         v: SwissValid(m, p, c, s, n, e),
         eq: i = Slot::eight_times(g) + l,
         h: HasKeyAt(c, s, g, l, k),
@@ -695,7 +691,7 @@ namespace Commit {
         match r {
             UpdateAt(i) => {
                 let w := spec.cases.snd.on_hit(spec.cases.fst);
-                update(m, p, c, s, n, e, k, a, i, w.witness, w.proof.witness, v, w.proof.proof.fst, w.proof.proof.snd)
+                update(m, p, c, s, n, e, k, a, w.witness, w.proof.witness, v, w.proof.proof.fst, w.proof.proof.snd)
             },
             FreshAt(i) => fresh_slot(
                 m,
@@ -766,7 +762,7 @@ namespace Remove {
             if 0 < CtrlWord::at(c, g).count_empty() { 2 } else { 1 },
         )
     {
-        have e1 := CtrlByte::is_empty_of_eq(128, Refl());
+        have e1 := CtrlByte::is_empty_of_eq(Refl());
         have ne254: ¬(254 = 128) := by omega;
         have e0 := CtrlByte::is_empty_of_ne(254, ne254);
         have le128: 128 <= 128 := by omega;
@@ -850,8 +846,6 @@ namespace Remove {
                 λ f => match vacant(f) {},
                 Refl(),
                 CtrlWord::valid_put_byte(c, g, l, b, v.valid_ctrl, h.group_lt, h.lane_lt, u.valid),
-                next_len(n, code),
-                next_emp(e, code),
                 count,
                 emp,
                 u.pos,
@@ -921,7 +915,7 @@ namespace SwissTable {
                 let g := w.witness;
                 let l := w.proof.witness;
                 if emp: 0 < CtrlWord::at(c, g).count_empty() {
-                    have e1 := CtrlByte::is_empty_of_eq(128, Refl());
+                    have e1 := CtrlByte::is_empty_of_eq(Refl());
                     have le128: 128 <= 128 := by omega;
                     have add1: 1 + e = e + CtrlByte::is_empty(128) := by omega;
                     have pos1: 0 < 1 + e := by omega;

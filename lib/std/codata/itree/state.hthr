@@ -122,7 +122,7 @@ theorem ITree::returned_of_trace<R>(t: ITree<R>(Events::none()), r: R):
     IsTrace(Events::none(), t, TRet(r)) → t.returned() = Some(r)
 {
     match t {
-        Ret(x) => λ w => tree_cong<R, Option<R>>(λ z => Some(z), x, r, RetTrace::returns(Events::none(), x, r, w)),
+        Ret(x) => λ w => tree_cong<R, Option<R>>(λ z => Some(z), RetTrace::returns(Events::none(), x, r, w)),
         Tau(u) with (rec) => λ h => rec(h),
         Vis(c, _) => false_elim(c),
         Cut =>

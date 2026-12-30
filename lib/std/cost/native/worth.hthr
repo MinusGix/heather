@@ -97,14 +97,14 @@ namespace Native {
     }
 
     theorem rounds_nothing(
-        n, once: ℕ, loops: Option<ℕ>,
+        n: ℕ, { once: ℕ }, loops: Option<ℕ>,
         h: once = 0, g: amount(loops) = 0,
     ): amount(rounds_worth(n, once, loops)) = 0 {
         rw(amount_rounds, h, g);
         Refl()
     }
 
-    theorem total_nothing(once: ℕ, loops: Option<ℕ>, h: once = 0, g: amount(loops) = 0): total(once, loops) = 0 {
+    theorem total_nothing({ once: ℕ }, loops: Option<ℕ>, h: once = 0, g: amount(loops) = 0): total(once, loops) = 0 {
         rw(total_amount, h, g);
         Refl()
     }
@@ -172,12 +172,12 @@ namespace Native {
     }
 
     theorem rounds_sum_nothing<L>(
-        most, once: ℕ, value: ℕ → L → Option<ℕ>, { none: Bool }, more: L → L → L, again, last: L,
+        most: ℕ, { once: ℕ }, value: ℕ → L → Option<ℕ>, { none: Bool }, more: L → L → L, again, last: L,
         h: none = true, g: once = 0,
         all: ∀ i: ℕ, amount(value(i)(again)) = 0,
     ): rounds_sum(most, once, value, none, more, again, last) = 0 {
         rw(h);
-        sum_nothing(λ i => total(once, value(i)(again)), λ i => total_nothing(once, _, g, all(i)), most)
+        sum_nothing(λ i => total(once, value(i)(again)), λ i => total_nothing(_, g, all(i)), most)
     }
 
     fn loops_amount(
@@ -318,9 +318,9 @@ namespace Native {
                 let once := same_sound(round.left);
                 match m {
                     rounds(most, _, m) =>
-                        both_nothing(_, _, rounds_nothing(most, _, _, once, body(_, round.right, K, m)), body(_, split.right, K, m)),
+                        both_nothing(_, _, rounds_nothing(most, _, once, body(_, round.right, K, m)), body(_, split.right, K, m)),
                     each(most, _, m, _) =>
-                        rounds_sum_nothing(most, _, _, _, _, _, split.right, once, λ i => body(_, round.right, End, m(i))),
+                        rounds_sum_nothing(most, _, _, _, _, split.right, once, λ i => body(_, round.right, End, m(i))),
                 }
             },
             call(_, _, _, _, _) => λ x none K m => match x {

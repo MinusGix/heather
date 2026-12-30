@@ -39,7 +39,7 @@ theorem StarN::cons<A>(
 
 // A run's start and end may be moved along equalities.
 theorem StarN::cast<A>(
-    R: A → A → Sort, n: ℕ, a, a2, b, b2: A,
+    R: A → A → Sort, n: ℕ, { a, a2, b, b2: A },
     same_start: a = a2,
     same_end: b = b2,
     run: StarN<A>(R, n, a, b),
@@ -360,7 +360,7 @@ theorem StarN::determined<A>(R: A → A → Sort, det: Deterministic<A>(R), n: �
         0 => λ a b c left right => Eq::trans(left, right),
         k + 1 with (ih) => λ a b c left right => {
             let met := det(a, left.witness, right.witness, left.proof.left, right.proof.left);
-            ih(left.witness, b, c, left.proof.right, StarN::cast<A>(R, k, right.witness, left.witness, c, c, met, Refl(), right.proof.right))
+            ih(left.witness, b, c, left.proof.right, StarN::cast<A>(R, k, met.symm, Refl(), right.proof.right))
         },
     }
 }
@@ -370,12 +370,12 @@ theorem StarN::determined_prefix<A>(R: A → A → Sort, det: Deterministic<A>(R
     (n: ℕ) → (a, b, c: A) → StarN<A>(R, m, a, b) → StarN<A>(R, n, a, c) → Star<A>(R, b, c) ∨ Star<A>(R, c, b)
 {
     match m {
-        0 => λ n a b c left right => Inl(⟨n, StarN::cast<A>(R, n, a, b, c, c, left, Refl(), right)⟩),
+        0 => λ n a b c left right => Inl(⟨n, StarN::cast<A>(R, n, left, Refl(), right)⟩),
         k + 1 with (ih) => λ n a b c left => match n {
-            0 => λ same => Inr(⟨Succ(k), StarN::cast<A>(R, Succ(k), a, c, b, b, same, Refl(), left)⟩),
+            0 => λ same => Inr(⟨Succ(k), StarN::cast<A>(R, Succ(k), same, Refl(), left)⟩),
             l + 1 => λ run => {
                 let met := det(a, left.witness, run.witness, left.proof.left, run.proof.left);
-                ih(l, left.witness, b, c, left.proof.right, StarN::cast<A>(R, l, run.witness, left.witness, c, c, met, Refl(), run.proof.right))
+                ih(l, left.witness, b, c, left.proof.right, StarN::cast<A>(R, l, met.symm, Refl(), run.proof.right))
             },
         },
     }

@@ -75,7 +75,7 @@ theorem enumerate_image_eq<A, B>(xs: SetTree<A>, f: A → B):
 theorem enumerate_image<A, B>(xs: SetTree<A>, f: A → B):
     SameMembers(enumerate_tree(SetTree::image(f, xs)), enumerate_tree(xs).map(f))
 {
-    same_members_of_eq(enumerate_tree(SetTree::image(f, xs)), enumerate_tree(xs).map(f), enumerate_image_eq(xs, f))
+    same_members_of_eq(enumerate_image_eq(xs, f))
 }
 
 theorem SetTree::image_source<A, B>(xs: SetTree<A>, f: A → B, b: B):
@@ -131,7 +131,7 @@ theorem SetTree::image_composition<A, B: Type, C>(f: A → B, g: B → C, xs: Se
 {
     let l := enumerate_tree(xs);
     let gf := λ (a: A) => g(f(a));
-    λ (c: C) => enumerate_image(SetTree::image(f, xs), g, c).trans(image_same_members(enumerate_tree(SetTree::image(f, xs)), l.map(f), enumerate_image(xs, f), g, c).trans(same_members_of_eq(l.map(f).map(g), l.map(gf), map_map(l, f, g), c).trans(enumerate_image(xs, gf, c).symm)))
+    λ (c: C) => enumerate_image(SetTree::image(f, xs), g, c).trans(image_same_members(enumerate_tree(SetTree::image(f, xs)), l.map(f), enumerate_image(xs, f), g, c).trans(same_members_of_eq(map_map(l, f, g), c).trans(enumerate_image(xs, gf, c).symm)))
 }
 
 instance<A: Type> Setoid<SetTree<A>> {

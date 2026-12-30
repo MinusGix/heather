@@ -8,7 +8,7 @@ namespace JSRadix {
     {
         have le := mul_le_mono_r(r.value, 1, n, positive);
         rw(mul_left_one) in le;
-        have parts := div_mod_unique(n * r.value + d, r.value, n, d, Refl(), ok);
+        have parts := div_mod_unique(r.value, n, d, Refl(), ok);
         rw(unsigned, more(r, n * r.value + d, by omega), parts.left, parts.right, List::rev, map_append);
         Refl()
     }

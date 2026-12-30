@@ -15,7 +15,7 @@ theorem same_members_trans<A>(
     λ (a: A) => h(a).trans(k(a))
 }
 
-theorem same_members_of_eq<A>(xs, ys: List<A>, h: xs = ys): SameMembers(xs, ys) {
+theorem same_members_of_eq<A>({ xs, ys: List<A> }, h: xs = ys): SameMembers(xs, ys) {
     J(λ (zs: List<A>, e: xs = zs) => SameMembers(xs, zs), same_members_refl(xs), h)
 }
 
@@ -50,7 +50,7 @@ theorem append_same_members<A>(
 }
 
 theorem append_assoc_same_members<A>(xs, ys, zs: List<A>): SameMembers((xs ++ ys) ++ zs, xs ++ ys ++ zs) {
-    same_members_of_eq((xs ++ ys) ++ zs, xs ++ ys ++ zs, append_assoc(xs, ys, zs))
+    same_members_of_eq(append_assoc(xs, ys, zs))
 }
 
 theorem append_comm_same_members<A>(xs, ys: List<A>): SameMembers(xs ++ ys, ys ++ xs) {

@@ -2,13 +2,11 @@
 //! contexts that agree on the variables in it. Here it doubts that. It works each of
 //! them out again in every other context where it comes up in the library. Both types
 //! have to be spelled the same, and both values have to be the same in every part.
-use heather_k1::wire;
 use heather_k1_modules::{build_files, files};
-use std::{fs, path::{Path, PathBuf}, sync::{Condvar, Mutex}};
+use std::{fs, path::{Path, PathBuf}, sync::{Condvar, Mutex}, thread};
 
-/// Each doubting arena holds tens of millions of interned nodes (~3-4 GiB).
-/// Running all three suites at once from a warm cache can cross `scripts/test`'s
-/// 12 GiB `ulimit -v`, so cap concurrent `replay_doubting` arenas to two.
+/// Cap concurrent doubting suites so `scripts/test`'s 12 GiB `ulimit -v` has
+/// ample headroom even when multiple suites run in parallel with worker threads.
 static GATE: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 
 struct Slot;
@@ -40,18 +38,17 @@ fn doubt(parts: &[&str]) {
         let mut paths = vec![];
         for part in parts { modules(root.join("lib").join(part), &mut paths) }
         paths.sort();
-        let (bytes, decls) = {
+        let (doubting, count) = {
             let sources = files::discover_all(&paths.iter().map(|p| p.as_path()).collect::<Vec<_>>(), &root.join("lib")).unwrap();
             let build = build_files(&root.join("target/k1-cache"), &sources).unwrap();
-            let linked = build.link(build.batches.iter().flatten().map(String::as_str)).unwrap();
-            (wire::encode(&linked.decls).unwrap(), linked.decls.len())
+            build.doubting().unwrap()
         };
-        let limits = wire::Limits { fuel: u64::MAX, nodes: u32::MAX, elements: u32::MAX, offsets: u32::MAX, declarations: u32::MAX };
+        let threads = thread::available_parallelism().map_or(2, usize::from).clamp(2, 6);
         let compared = {
             let _slot = Slot::acquire();
-            k1_arena::replay_doubting(&bytes, limits).unwrap()
+            doubting.finish(threads).unwrap()
         };
-        println!("{parts:?}: {compared:?} in {decls} declarations");
+        println!("{parts:?}: {compared:?} in {count} declarations");
         assert!(compared.types > 500_000 && compared.computed > 100_000 && compared.unfinished == 0, "{compared:?}");
     })
 }

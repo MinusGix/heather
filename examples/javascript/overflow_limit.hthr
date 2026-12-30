@@ -37,7 +37,7 @@ namespace IntegerRounding {
         exp: qmin(F) - OfNat(1) + OfNat(F.span) = OfNat(k),
     ): ovf(F) ≈ Rat::of_nat(m * 2 ^ k) {
         rw(ovf, ovf_h, top, fgrid);
-        have align := Dyadic::align_at(OfNat(m), qmin(F) - OfNat(1), F.span, OfNat(k), exp);
+        have align := Dyadic::align_at(OfNat(m), qmin(F) - OfNat(1), F.span, exp);
         have whole: Dyadic::mk(OfNat(m), OfNat(k)).to_rat() ≈ Rat::of_nat(m * 2 ^ k) := Refl();
         Rat::field.trans(align, whole)
     }

@@ -21,6 +21,11 @@ impl Prefix {
     #[cfg(test)]
     pub fn is_empty(&self) -> bool { self.slots.is_empty() }
     pub fn get(&self, i: usize) -> Option<&check::Entry> { self.slots.get(i)?.as_ref() }
+    pub fn get_mut(&mut self, i: usize) -> Option<&mut check::Entry> { self.slots.get_mut(i)?.as_mut() }
+    /// Whether `count` new consecutive entries fit before the next later segment.
+    pub fn fits(&self, count: usize) -> bool {
+        self.later.last().is_none_or(|l| self.len().checked_add(count).is_some_and(|end| end <= l.end))
+    }
     /// Fails if the next slot is taken by something published before.
     pub fn push(&mut self, entry: check::Entry) -> Result<()> {
         if self.later.last().is_some_and(|l| self.len() >= l.end) { return Err(Error::InvalidBlock) }

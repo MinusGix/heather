@@ -35,11 +35,15 @@ namespace JSWord {
         }
     }
 
+    priv theorem too_narrow(k, w: ℕ, pos: 0 < k, want: k <= w - 53, low: w <= 52 + k): Empty {
+        lt_irrefl(0, by omega)
+    }
+
     priv theorem hidden(k, n: ℕ, pos: 0 < k, discarded: k <= IntegerRounding::discarded(n)): 2 ^ (52 + k) <= n {
         rw(IntegerRounding::discarded) in discarded;
         le_of_not_lt(_, _, λ small => {
             have low := Nat::width_le.mpr(small);
-            lt_irrefl(0, by omega)
+            too_narrow(k, n.width(), pos, discarded, low)
         })
     }
 

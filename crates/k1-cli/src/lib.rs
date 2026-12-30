@@ -55,6 +55,18 @@ impl Workspace {
         }
     }
 
+    /// Extend an already-opened build with extra virtual modules (such as split routines and `QUESTIONS`).
+    fn extend_checked<'b, 'a, 'e>(
+        &self,
+        base: &'b heather_k1_modules::Opened<'a>,
+        extra: &'e [files::Source],
+    ) -> Result<Result<heather_k1_modules::Extended<'b, 'a, 'e>, Failures>, String> {
+        match base.extend(self.caches(), extra) {
+            Ok(extended) => Ok(Ok(extended)),
+            Err(e) => failures(e).map(Err),
+        }
+    }
+
     /// What is wrong in these files is not an error of the check itself.
     fn check(&self, files: &[files::Source], all: bool) -> Result<Result<heather_k1_modules::Build, Failures>, String> {
         let result = if all { heather_k1_modules::build_files(self.caches(), files) } else { heather_k1_modules::check_files(self.caches(), files) };

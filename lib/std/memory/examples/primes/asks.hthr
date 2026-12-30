@@ -101,7 +101,7 @@ fn primes_below(limit: u64, out: Output) → List<u64> { all_rounds(limit, out).
 fn AskedFor(log: List<Ask>, n: ℕ) → Sort { ∃ step: ℕ, log = asked(step) ∧ Tight(step, n) ∧ n <= room_at(step) }
 
 theorem Along::memory_says<M: Remembers>(
-    { m: M }, { h: Watched<M> }, { limit: u64 }, { out0, out: Output }, { v: VecAt }, fine: Bool,
+    { m: M }, { h: Watched<M> }, { limit: u64 }, { out0, out: Output }, { v: VecAt }, { fine: Bool },
     a: Along(Watched::of(m), limit, out0, limit.to_nat(), h, out, v, fine),
     yes: fine = true,
 ): AskedFor(h.log, primes_below(limit, out0).len()) {
@@ -125,7 +125,7 @@ theorem primes_ask_for<M: Remembers>(
     limit: u64, out: Output,
     fine: print_primes_on(Watched::of(m), out, limit).fst,
 ): AskedFor(print_primes_on(Watched::of(m), out, limit).snd.fst.log, primes_below(limit, out).len()) {
-    Along::memory_says(_, rounds_right(Watched::begins(now), limit, out), fine)
+    Along::memory_says(rounds_right(Watched::begins(now), limit, out), fine)
 }
 
 // ## Below 500

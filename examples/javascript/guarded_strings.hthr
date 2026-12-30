@@ -103,7 +103,7 @@ namespace UTF16 {
         if bad: continues(([scrub(l)].rev() ++ z.rev()).head()) {
             false_elim(no_trail(l, bad))
         } else {
-            cong_append_l(z.rev().rev(), z, repair(q), rev_involutive(z))
+            cong_append_l(repair(q), rev_involutive(z))
         }
     }
 
@@ -112,7 +112,7 @@ namespace UTF16 {
     {
         rw(replace_right, rev_append);
         if good: continues(([x, l].rev() ++ z.rev()).head()) {
-            cong_append_l(z.rev().rev(), z, repair([x, ..q]), rev_involutive(z))
+            cong_append_l(repair([x, ..q]), rev_involutive(z))
         } else {
             have yes: continues(([x, l].rev() ++ z.rev()).head()) := low;
             false_elim(by ground)
@@ -209,7 +209,7 @@ namespace UTF16 {
     {
         rw(append_assoc);
         lead_start(p, h, xs ++ [l, ..q], high).trans(
-            cong_append_r(repair(p), _, _, trail_end([h, ..xs], l, q, low))
+            cong_append_r(repair(p), trail_end([h, ..xs], l, q, low))
         )
     }
 
@@ -242,7 +242,7 @@ namespace UTF16 {
     ): repair(p ++ [x] ++ q) = repair(p) ++ [scrub(x), ..repair(q)] {
         have no: ¬crosses(p, [x, ..q]) := by ground(crosses, continues);
         have single := repair_one(x, q, by ground(joins));
-        chunks(p, [x, ..q]).mpr(no).trans(cong_append_r(repair(p), _, _, single))
+        chunks(p, [x, ..q]).mpr(no).trans(cong_append_r(repair(p), single))
     }
 
     theorem twice_scrub(x: CodeUnit): scrub(scrub(x)) = scrub(x) {

@@ -90,7 +90,7 @@ namespace JSIndex {
         have prod: q.num * OfNat(1) = z * OfNat(q.den()) := eq;
         rw(Int::mul_one) in prod;
         have digits: q.num.nat_abs() = z.nat_abs() * q.den() := { rw(prod, nat_abs_mul); Refl() };
-        have h := div_mod_unique(q.num.nat_abs(), q.den(), z.nat_abs(), 0, by omega, pos);
+        have h := div_mod_unique(n := q.num.nat_abs(), q.den(), z.nat_abs(), 0, by omega, pos);
         rw(truncate, magnitude, h.left, prod);
         restore(z, q.den(), pos)
     }

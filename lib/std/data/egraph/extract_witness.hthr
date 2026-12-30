@@ -18,7 +18,7 @@ fn EgMinimum<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, i: ℕ, x: EChoice<Op>) →
 }
 
 theorem EGraph::tree_move<Op, R>(
-    g: EGraph<Op, R>, w: Op → ℕ, x: EChoice<Op>, i, j: ℕ,
+    g: EGraph<Op, R>, w: Op → ℕ, x: EChoice<Op>, { i, j: ℕ },
     e: i = j,
     h: EgTreeAt(g, w, x, i),
 ): EgTreeAt(g, w, x, j) {
@@ -31,7 +31,7 @@ theorem EGraph::affordable_hit<Op>(
     a: EgAffordable(t, i, n),
 ): x.cost <= n {
     let eq := Option::some_inj(a.proof.fst.symm.trans(hit));
-    le_cast(a.witness.cost, x.cost, n, n, cong_fn(λ (y: EChoice<Op>) => y.cost, eq), Refl(), a.proof.snd)
+    le_cast(cong_fn(λ (y: EChoice<Op>) => y.cost, eq), Refl(), a.proof.snd)
 }
 
 theorem EGraph::exact_minimum<Op, R>(
@@ -41,7 +41,7 @@ theorem EGraph::exact_minimum<Op, R>(
     i: ℕ, x: EChoice<Op>,
     hit: t.get(g.find(i)) = Some(x),
 ): EgMinimum(g, w, i, x) {
-    (g.tree_move(w, x, g.find(g.find(i)), g.find(i), canon(i), exact.witness(g.find(i), x, hit)), λ (y: EChoice<Op>, h: EgTreeAt(g, w, y, g.find(i))) => EGraph::affordable_hit(t, g.find(i), x, y.cost, hit, exact.optimal(i, y, h)))
+    (g.tree_move(w, x, canon(i), exact.witness(g.find(i), x, hit)), λ (y: EChoice<Op>, h: EgTreeAt(g, w, y, g.find(i))) => EGraph::affordable_hit(t, g.find(i), x, y.cost, hit, exact.optimal(i, y, h)))
 }
 
 theorem EGraph::minimum_unique_cost<Op, R>(

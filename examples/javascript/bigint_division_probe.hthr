@@ -89,7 +89,7 @@ namespace DivisionProbe {
             rw(nat_abs_of_sign, nat_abs_of_sign);
             by omega
         };
-        result(base, _, _, _, _, nonzero(b, r + gap), of_sign_mul_add(a, b, q, d, r, _, Refl()),
+        result(base, _, _, _, _, nonzero(b, r + gap), of_sign_mul_add(a, b, q, d, r, Refl()),
             signed(a, q * d + r, r, by omega), Int::of_nat_lt(_, _, small))
     }
 }

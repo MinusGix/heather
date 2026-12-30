@@ -120,7 +120,7 @@ theorem mapped_some(o: Option<u64>, k: ℕ): o.map(kind_of) = Some(k) → ∃ n:
 }
 
 // What the kind of a page says.
-theorem kind_none(live: Blocks, p: ℕ, none: kind(live, p) = None, x: ℕ, here: x / 512 = p): live(x) = None {
+theorem kind_none(live: Blocks, { p: ℕ }, none: kind(live, p) = None, x: ℕ, here: x / 512 = p): live(x) = None {
     have ⟨parts, low⟩ := split_512(x);
     have at: 512 * p + x % 512 = x := by omega;
     match some_of_is(512, λ j => live(512 * p + j).map(kind_of)) {
@@ -156,7 +156,7 @@ theorem kind_here(
 }
 
 theorem places_whole(live: Blocks, c, p: ℕ, none: kind(live, p) = None): places(live, c, p) = per_page(c) {
-    sum_same(512, _, _, λ j low => by rw(kind_none(live, p, none, 512 * p + j, parts_512(p, j, low).left), Bool::and_true_r(begins(c, j))))
+    sum_same(512, _, _, λ j low => by rw(kind_none(live, none, 512 * p + j, parts_512(p, j, low).left), Bool::and_true_r(begins(c, j))))
 }
 
 // One more block: `live` and then also `n` words at `b`.
@@ -171,18 +171,18 @@ struct Added(count, first: ℕ, live, after: Blocks, b: ℕ, n: u64) {
 }
 
 // The sums below, where `a + y = b + x`: `x` and `y` are the parts of one page.
-theorem even(a, b, x, y: ℕ, change: a + y = b + x, was: x = 0, is: y = 0): b = a { by omega }
+theorem even(a, b: ℕ, { x, y: ℕ }, change: a + y = b + x, was: x = 0, is: y = 0): b = a { by omega }
 
-theorem even_with(a, b, x, y: ℕ, change: a + y = b + x, same: x = y): b = a { by omega }
+theorem even_with(a, b: ℕ, { x, y: ℕ }, change: a + y = b + x, same: x = y): b = a { by omega }
 
-theorem one_up(a, b, x, y: ℕ, change: a + y = b + x, was: x = 0, is: y = 1): b = a + 1 { by omega }
+theorem one_up(a, b: ℕ, { x, y: ℕ }, change: a + y = b + x, was: x = 0, is: y = 1): b = a + 1 { by omega }
 
-theorem one_down(a, b, x, y, u, v: ℕ, change: a + y = b + x, was: x = u, is: y = v, less: u = v + 1): a = b + 1 {
+theorem one_down(a, b: ℕ, { x, y, u, v: ℕ }, change: a + y = b + x, was: x = u, is: y = v, less: u = v + 1): a = b + 1 {
     by omega
 }
 
 theorem page_up(
-    a, b, x, y, u, v, w: ℕ,
+    a, b: ℕ, { x, y, u, v, w: ℕ },
     change: a + y = b + x,
     was: x = 0,
     is: y = v,
@@ -192,7 +192,7 @@ theorem page_up(
     by omega
 }
 
-theorem one_less(a, b, x, y: ℕ, change: a + y = b + x, was: x = 1, is: y = 0): a = b + 1 { by omega }
+theorem one_less(a, b: ℕ, { x, y: ℕ }, change: a + y = b + x, was: x = 1, is: y = 0): a = b + 1 { by omega }
 
 namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n: u64 }) {
     theorem elsewhere(a: Added(count, first, live, after, b, n), p: ℕ, other: ¬(p = b / 512)):
@@ -238,7 +238,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
         have is: now(j) = 0 := by rw(at, a.now, Bool::and_false_r(begins(c, j)));
         have change: sum(512, before) + now(j) = sum(512, now) + before(j) :=
             sum_change(512, before, now, j, low, λ i under not => by rw(a.others(512 * p + i, λ same => not(by omega))));
-        one_less(_, _, _, _, change, was, is)
+        one_less(_, _, change, was, is)
     }
 }
 
@@ -286,7 +286,7 @@ theorem place_yes(live: Blocks, k, p: ℕ, is: is_class(kind(live, p), k)): plac
 }
 
 theorem class_at(
-    live: Blocks, k, p: ℕ, o: Option<ℕ>,
+    live: Blocks, k, p: ℕ, { o: Option<ℕ> },
     is: kind(live, p) = o,
 ): is_class(kind(live, p), k) = is_class(o, k) {
     by rw(is)
@@ -295,7 +295,7 @@ theorem class_at(
 theorem free_at(
     first: ℕ, live: Blocks, p: ℕ,
     low: first <= p,
-    o: Option<ℕ>,
+    { o: Option<ℕ> },
     is: kind(live, p) = o,
 ): is_free(first, live, p) = o.is_none() {
     by rw(is_free, leb_true(low), is)
@@ -346,15 +346,15 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
         let p := b / 512;
         let c := kind_of(n);
         have now: kind(after, p) = Some(c) := a.kind_now;
-        have free_was: one(is_free(first, live, p)) = 0 := by rw(free_at(first, live, p, a.page.left, _, had));
-        have free_is: one(is_free(first, after, p)) = 0 := by rw(free_at(first, after, p, a.page.left, _, now));
+        have free_was: one(is_free(first, live, p)) = 0 := by rw(free_at(first, live, p, a.page.left, had));
+        have free_is: one(is_free(first, after, p)) = 0 := by rw(free_at(first, after, p, a.page.left, now));
         have places_was: places_in(live, c, p) = places(live, c, p) := place_yes(live, c, p, by rw(had, is_same(c)));
         have places_is: places_in(after, c, p) = places(after, c, p) := place_yes(after, c, p, by rw(now, is_same(c)));
         Joined {
-            room: even(_, _, _, _, a.free_sum, free_was, free_is),
-            pages: λ k => even_with(_, _, _, _, a.pages_sum(k), by rw(had, now)),
-            free: one_down(_, _, _, _, _, _, a.places_sum(c), places_was, places_is, a.places_before),
-            others: λ k not => even(_, _, _, _, a.places_sum(k), place_no(live, k, p, by rw(had, is_other(c, k, not))), place_no(after, k, p, by rw(now, is_other(c, k, not))))
+            room: even(_, _, a.free_sum, free_was, free_is),
+            pages: λ k => even_with(_, _, a.pages_sum(k), by rw(had, now)),
+            free: one_down(_, _, a.places_sum(c), places_was, places_is, a.places_before),
+            others: λ k not => even(_, _, a.places_sum(k), place_no(live, k, p, by rw(had, is_other(c, k, not))), place_no(after, k, p, by rw(now, is_other(c, k, not))))
         }
     }
 
@@ -364,17 +364,17 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
         let p := b / 512;
         let c := kind_of(n);
         have now: kind(after, p) = Some(c) := a.kind_now;
-        have free_was: one(is_free(first, live, p)) = 1 := by rw(free_at(first, live, p, a.page.left, _, had));
-        have free_is: one(is_free(first, after, p)) = 0 := by rw(free_at(first, after, p, a.page.left, _, now));
+        have free_was: one(is_free(first, live, p)) = 1 := by rw(free_at(first, live, p, a.page.left, had));
+        have free_is: one(is_free(first, after, p)) = 0 := by rw(free_at(first, after, p, a.page.left, now));
         have places_was: (∀ k: ℕ, places_in(live, k, p) = 0) := λ k => place_no(live, k, p, by rw(had));
         have places_is: places_in(after, c, p) = places(after, c, p) := place_yes(after, c, p, by rw(now, is_same(c)));
         Opened {
-            room: one_less(_, _, _, _, a.free_sum, free_was, free_is),
-            pages: one_up(_, _, _, _, a.pages_sum(c), by rw(had), by rw(now, is_same(c))),
-            free: page_up(_, _, _, _, _, _, _, a.places_sum(c), places_was(c), places_is, a.places_before, places_whole(live, c, p, had)),
+            room: one_less(_, _, a.free_sum, free_was, free_is),
+            pages: one_up(_, _, a.pages_sum(c), by rw(had), by rw(now, is_same(c))),
+            free: page_up(_, _, a.places_sum(c), places_was(c), places_is, a.places_before, places_whole(live, c, p, had)),
             others: λ k not => ⟨
-                even(_, _, _, _, a.pages_sum(k), by rw(had), by rw(now, is_other(c, k, not))),
-                even(_, _, _, _, a.places_sum(k), places_was(k), place_no(after, k, p, by rw(now, is_other(c, k, not)))),
+                even(_, _, a.pages_sum(k), by rw(had), by rw(now, is_other(c, k, not))),
+                even(_, _, a.places_sum(k), places_was(k), place_no(after, k, p, by rw(now, is_other(c, k, not)))),
             ⟩
         }
     }
@@ -481,7 +481,7 @@ theorem begins_parts(c, j: ℕ, at: begins(c, j)): j % size(c) = 0 ∧ j + size(
 }
 
 theorem step_sum(
-    x, y, s, u, v, w, r, q: ℕ,
+    { x, y: ℕ }, s, u, v: ℕ, { w, r, q: ℕ },
     x_is: u + r = x,
     y_is: v + q = y,
     left: r = 0, right: q = 0,
@@ -492,7 +492,7 @@ theorem step_sum(
 }
 
 theorem step_back(
-    x, y, u, v, r, q: ℕ,
+    { x, y: ℕ }, u, v: ℕ, { r, q: ℕ },
     x_is: u + r = x,
     y_is: v + q = y,
     left: r = 0, right: q = 0,
@@ -505,15 +505,15 @@ theorem step_back(
 // Two multiples of `s` are at least `s` apart.
 theorem steps_apart(s, x, y: ℕ, left: x % s = 0, right: y % s = 0, less: x < y): x + s <= y {
     if before: x / s < y / s {
-        step_sum(x, y, s, (x / s) * s, (y / s) * s, Succ(x / s) * s, _, _, div_mul_add_mod(x, s), div_mul_add_mod(y, s), left, right, Refl(), mul_le_mono_r(s, _, _, before))
+        step_sum(s, (x / s) * s, (y / s) * s, div_mul_add_mod(x, s), div_mul_add_mod(y, s), left, right, Refl(), mul_le_mono_r(s, _, _, before))
     } else {
-        match step_back(x, y, (x / s) * s, (y / s) * s, _, _, div_mul_add_mod(x, s), div_mul_add_mod(y, s), left, right, less, mul_le_mono_r(s, _, _, by omega)) {}
+        match step_back((x / s) * s, (y / s) * s, div_mul_add_mod(x, s), div_mul_add_mod(y, s), left, right, less, mul_le_mono_r(s, _, _, by omega)) {}
     }
 }
 
 // Two words `x` and `y` with their pages `p` and `q`, and their places `i` and `j` in them.
 theorem one_page(
-    x, y, p, q, i, j, m, s: ℕ,
+    { x, y, p, q: ℕ }, i, j, m, s: ℕ,
     x_is: x = 512 * p + i,
     y_is: y = 512 * q + j,
     page: p = q,
@@ -524,7 +524,7 @@ theorem one_page(
 }
 
 theorem two_pages(
-    x, y, p, q, i, j, m, s: ℕ,
+    { x, y: ℕ }, p, q, i, j, m, s: ℕ,
     x_is: x = 512 * p + i,
     y_is: y = 512 * q + j,
     less: x < y,
@@ -546,9 +546,9 @@ theorem order_apart(
     have ⟨x_is, _⟩ := split_512(x);
     have ⟨y_is, high⟩ := split_512(y);
     if page: x / 512 = y / 512 {
-        one_page(x, y, _, _, _, _, m, s, x_is, y_is, page, fits, step(page, by omega))
+        one_page(_, _, m, s, x_is, y_is, page, fits, step(page, by omega))
     } else {
-        two_pages(x, y, _, _, _, _, m, s, x_is, y_is, less, page, high, fits, room)
+        two_pages(_, _, _, _, m, s, x_is, y_is, less, page, high, fits, room)
     }
 }
 

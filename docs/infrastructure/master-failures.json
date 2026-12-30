@@ -64,5 +64,11 @@
     "date": "2026-12-30T10:49:43Z",
     "failed": 1,
     "summary": "On clean master, python3 scripts/test-run-test-binaries.py -v failed test_interrupt_stops_what_is_running alone among seven tests during a concurrent workspace build. A process scan with about 4,750 zombies can outlast the child. See test-monitor-live-pids."
+  },
+  {
+    "commit": "5fcd8dd7a60c21f2f86a976e6cc8071cbf961326",
+    "date": "2026-12-30T11:48:05Z",
+    "failed": 1,
+    "summary": "One standalone check on clean master. A two-state match returning Some(Edge::mk(A, Refl())) from its A arm was rejected by K1 with result type Option<Edge(q)>. The branch fix 72c8b75da specializes the return type inside the arm. See advance in crates/k1-cli/tests/leave.hthr on that branch."
   }
 ]

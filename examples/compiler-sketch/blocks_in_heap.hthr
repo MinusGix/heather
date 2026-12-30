@@ -25,7 +25,7 @@ fn Stays.[u]<S: Sort(u)>(h: Heap<S>, s, after: S, c: ℕ) → Sort(u) {
 }
 
 theorem stays<S>(h: Heap<S>, s, after: S, c: ℕ, same: h.block(after, c) = h.block(s, c)): Stays(h, s, after, c) {
-    λ slots has => Has::mk(has.words, trans(_, _, _, same, has.here), has.holds)
+    λ slots has => Has::mk(has.words, trans(same, has.here), has.holds)
 }
 
 theorem another<A>({ c, b: ℕ }, no: ¬(c = b), { x, y: A }): (if Nat::eq_bool(c, b) { x } else { y }) = y {
@@ -46,9 +46,9 @@ theorem taken<S>(
     free: h.block(s, b) = None,
     now: ∀ c: ℕ, h.block(after, c) = (if Nat::eq_bool(c, b) { Some(found) } else { h.block(s, c) }),
 ): Has(h, after, b, nothing(found.len())) ∧ ∀ c: ℕ, Stays(h, s, after, c) {
-    ⟨Has::mk(found, trans(_, _, _, now(b), itself(b)), new_holds(found)), λ c slots has => {
-        have other: ¬(c = b) := λ e => { rw(e) in has; no_block(trans(_, _, _, sym(_, _, free), has.here)) };
-        stays(h, s, after, c, trans(_, _, _, now(c), another(other)))(slots, has)
+    ⟨Has::mk(found, trans(now(b), itself(b)), new_holds(found)), λ c slots has => {
+        have other: ¬(c = b) := λ e => { rw(e) in has; no_block(trans(sym(free), has.here)) };
+        stays(h, s, after, c, trans(now(c), another(other)))(slots, has)
     }⟩
 }
 
@@ -59,7 +59,7 @@ theorem wrote<S>(h: Heap<S>, s: S, b: ℕ, { slots: List<Option<u64>> }, has: Ha
         ∧ ∀ c: ℕ, ¬(c = b) → Stays(h, s, h.store(s, b, store_at(has.words, x)(i)), c)
 {
     have now := h.stored(s, b, has.words, store_at(has.words, x)(i), has.here, store_long(has.words, x)(i));
-    ⟨Has::mk(_, trans(_, _, _, now(b), itself(b)), store_holds(slots, x)(has.words, i, has.holds)), λ c other => stays(h, s, _, c, trans(_, _, _, now(c), another(other)))⟩
+    ⟨Has::mk(_, trans(now(b), itself(b)), store_holds(slots, x)(has.words, i, has.holds)), λ c other => stays(h, s, _, c, trans(now(c), another(other)))⟩
 }
 
 // # Read
@@ -76,7 +76,7 @@ theorem reads<S>(
 theorem gave<S>(
     h: Heap<S>, s: S, b: ℕ, { slots: List<Option<u64>> }, has: Has(h, s, b, slots),
 ): ∀ c: ℕ, ¬(c = b) → Stays(h, s, h.give(s, b, has.words.len()), c) {
-    λ c other => stays(h, s, _, c, trans(_, _, _, h.gave(s, b, has.words, has.here, c), another(other)))
+    λ c other => stays(h, s, _, c, trans(h.gave(s, b, has.words, has.here, c), another(other)))
 }
 
 // # Two that are filled in turn
@@ -89,7 +89,7 @@ theorem in_turn<S>(
     two: Has(h, s, b, q),
 ): ∃ after: S, Has(h, after, a, write_slot(p, 1)(0)) ∧ Has(h, after, b, write_slot(q, 2)(0)) {
     let ⟨first, others⟩ := wrote(h, s, a, one, 0, 1);
-    let two := others(b, λ e => apart(sym(_, _, e)))(q, two);
+    let two := others(b, λ e => apart(sym(e)))(q, two);
     let ⟨second, others⟩ := wrote(h, _, b, two, 0, 2);
     ⟨_, others(a, apart)(_, first), second⟩
 }

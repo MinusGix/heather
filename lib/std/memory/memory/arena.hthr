@@ -207,7 +207,7 @@ theorem Rows::without(
 theorem Rows::changed(
     { words: List<u64> }, { next: ℕ }, { bs: Contents },
     r: Rows(words, next, bs),
-    b, i, k: ℕ, x: u64, ws: List<u64>,
+    b, i: ℕ, { k: ℕ }, x: u64, ws: List<u64>,
     here: bs(b) = Some(ws),
     low: i < ws.len(),
     at: k = b + i,
@@ -224,7 +224,7 @@ theorem Rows::changed(
                 rw(new.left, now, same_len);
                 have inside: i < words.part(b, ws.len()).len() :=
                     eq_subst_r(λ (ws: List<u64>) => i < ws.len(), is, low);
-                ⟨up, Eq::trans(List::part_put(words, b, ws.len(), i, k, x, by omega, inside, at, there), cong_fn(λ (ys: List<u64>) => ys.replace(i, x), is))⟩
+                ⟨up, Eq::trans(List::part_put(words, b, ws.len(), i, x, by omega, inside, at, there), cong_fn(λ (ys: List<u64>) => ys.replace(i, x), is))⟩
             },
             Inr(old) => {
                 have ⟨low2, is2⟩ := r.held(c, vs, old.right);
@@ -348,7 +348,7 @@ instance({ all: u64 }) Remembers<Arena(all)> {
         have ⟨up, is⟩ := t.rows.held(b.to_nat(), ws, had);
         have ⟨inside, sum⟩ := h.place(up, low);
         rw(Arena::set_word);
-        if on: b + i < all { Arena::Now::mk(t.next, t.rows.changed(b.to_nat(), i.to_nat(), (b + i).to_nat(), x, ws, had, low, sum, _, Rows::in_words(h))) } else { false_elim(on(inside)) }
+        if on: b + i < all { Arena::Now::mk(t.next, t.rows.changed(b.to_nat(), i.to_nat(), x, ws, had, low, sum, _, Rows::in_words(h))) } else { false_elim(on(inside)) }
     },
     seen := λ s log h bs t b n ws had less R f => {
         have ⟨up, is⟩ := t.rows.held(b.to_nat(), ws, had);

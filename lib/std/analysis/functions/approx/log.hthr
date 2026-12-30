@@ -3,8 +3,6 @@
 export import std::analysis::functions::log;
 export import std::analysis::functions::approx;
 import std::num::rat::round;
-// workaround: [[power-on-nat-leaves-a-universe]]. `2 ^ n` on ℕ needs the instance.
-import std::algebra::ring::naturals;
 
 theorem of_nat_pow_two<K: OrderedField>(n: ℕ): K.of_nat(pow(2, n)) ≈ (2: K) ^ n {
     match n {

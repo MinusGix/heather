@@ -77,7 +77,7 @@ theorem goes_after(i, k: ℕ, h: k <= i): belongs_at(k)(i) = false { leb_false(b
 
 // What holds after a question and its answer.
 theorem next_question(
-    i: ℕ, then: Bool → Method<ℕ, Bool, ℕ>, k, q: ℕ, answer: Bool,
+    i: ℕ, then: Bool → Method<ℕ, Bool, ℕ>, { k: ℕ }, q: ℕ, { answer: Bool },
     is: belongs_at(k)(i) = answer,
     h: Method::ask(i, then).result(belongs_at(k)) = k ∧ Method::ask(i, then).questions(belongs_at(k)) <= Succ(q),
 ): then(answer).result(belongs_at(k)) = k ∧ then(answer).questions(belongs_at(k)) <= q {
@@ -114,9 +114,9 @@ theorem places_le(m: Method<ℕ, Bool, ℕ>):
             p + 1 => {
                 // The keys that belong at `i` or before it get one answer, and the others the other.
                 have low: Nat::min(b, i + 1) <= a + 2 ^ p :=
-                    ih(false)(p, a, Nat::min(b, i + 1), λ k le lt => next_question(i, then, k, p, false, goes_after(i, k, by omega), h(k, le, by omega)));
+                    ih(false)(p, a, Nat::min(b, i + 1), λ k le lt => next_question(i, then, p, goes_after(i, k, by omega), h(k, le, by omega)));
                 have high: b <= Nat::max(a, i + 1) + 2 ^ p :=
-                    ih(true)(p, Nat::max(a, i + 1), b, λ k le lt => next_question(i, then, k, p, true, goes_before(i, k, by omega), h(k, by omega, lt)));
+                    ih(true)(p, Nat::max(a, i + 1), b, λ k le lt => next_question(i, then, p, goes_before(i, k, by omega), h(k, by omega, lt)));
                 have twice: 2 ^ Succ(p) = 2 ^ p + 2 ^ p := by ring;
                 by omega
             },

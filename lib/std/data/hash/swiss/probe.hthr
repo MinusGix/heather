@@ -30,7 +30,7 @@ namespace Probe {
     theorem step_fits(step, groups, limit: ℕ, h: step < groups, fits: groups < limit): 1 + step < limit { by omega }
 
     theorem advance_next(
-        groups, start, step, g: ℕ,
+        groups, start, step: ℕ, { g: ℕ },
         eq: g = triangular_group(groups, start, step),
         hstep: step < groups,
         fits: groups < modulus(),
@@ -59,7 +59,7 @@ struct ProbeLaws(m: ℕ, p: Probe(m)) {
 namespace Probe {
     priv theorem mod_one_add_lt(G, r: ℕ, hr: r < G): (G + r) % G = r {
         have parts: 1 * G + r = G + r := { rw(mul_left_one(G)); Refl() };
-        div_mod_unique(G + r, G, 1, r, parts, hr).right
+        div_mod_unique(G, 1, r, parts, hr).right
     }
 
     priv theorem linear_step_eq(G, s, x: ℕ, hs: s < G, hx: x < G):
@@ -264,7 +264,7 @@ namespace SwissTable {
             SwissValid::mk(
                 hc,
                 hs,
-                λ g h => CtrlWord::empty_valid(CtrlWord::at(c, g), u(g, h)),
+                λ g h => CtrlWord::empty_valid(u(g, h)),
                 a.fst,
                 { rw(-hc); a.snd },
                 pos,
@@ -292,7 +292,7 @@ namespace SwissTable {
 
 namespace FindSlotSpec {
     theorem hit(
-        c: List<CtrlWord>, s: List<SwissEntry>, k, cap, r, g, l: ℕ,
+        c: List<CtrlWord>, s: List<SwissEntry>, k, cap: ℕ, { r: ℕ }, g, l: ℕ,
         h: r < cap,
         q: r = Slot::eight_times(g) + l,
         a: HasKeyAt(c, s, g, l, k),
@@ -405,12 +405,12 @@ namespace ScanMaskSpec {
         ScanMaskSpec::mk(
             λ _ => match (by omega: False) {},
             Inl(Refl()),
-            λ _ l h b _ => bool_clash(mask(l), z(l, h), b),
+            λ _ l h b _ => bool_clash(z(l, h), b),
         )
     }
 
     theorem hit(
-        s: List<SwissEntry>, g, k, cap: ℕ, mask: ℕ → Bool, r, l: ℕ,
+        s: List<SwissEntry>, g: ℕ, { k: ℕ }, cap: ℕ, mask: ℕ → Bool, { r: ℕ }, l: ℕ,
         h: l < 8,
         b: mask(l),
         eq: r = Slot::eight_times(g) + l,
@@ -518,7 +518,7 @@ namespace Scan {
         match r {
             Inl(w) => {
                 have wl := w.proof.fst;
-                ScanMaskSpec::hit(s, g, k, cap, m, Slot::eight_times(g) + w.witness, w.witness, wl, w.proof.snd.fst, Refl(), by omega, w.proof.snd.snd)
+                ScanMaskSpec::hit(s, g, cap, m, w.witness, wl, w.proof.snd.fst, Refl(), by omega, w.proof.snd.snd)
             },
             Inr(no) => ScanMaskSpec::mk(
                 λ _ => match (by omega: False) {},
@@ -543,7 +543,7 @@ namespace Scan {
     }
 
     theorem mask_zero_of_no_tries(
-        m: ℕ → Bool, tries, lo: ℕ,
+        m: ℕ → Bool, { tries: ℕ }, lo: ℕ,
         h: 8 <= lo + tries,
         z: tries = 0,
         below: ∀ j < lo, m(j) = false,
@@ -574,7 +574,7 @@ namespace SwissTable {
     }
 
     theorem no_key_in_group_of_scan_cap(
-        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, cap, g: ℕ,
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k: ℕ, { cap: ℕ }, g: ℕ,
         v: SwissValid(m, p, c, s, n, e),
         h: Slot::eight_times(g) + 8 <= cap,
         miss: scan_group(s, g, CtrlWord::at(c, g), p.tag(k), k, cap) = cap,
@@ -680,7 +680,7 @@ namespace FindSlotSpec {
                     rw(Slot::eight_times);
                     by omega
                 };
-                hit(c, s, k, Slot::eight_times(c.len()), Slot::eight_times(g) + l, g, l, lt, Refl(), a)
+                hit(c, s, k, Slot::eight_times(c.len()), g, l, lt, Refl(), a)
             },
         }
     }
@@ -842,7 +842,11 @@ namespace SlotPosition {
         }
     }
 
-    theorem div8_mod8(x, g, l: ℕ, h: x = Slot::eight_times(g) + l, p: l < 8): (of(x).group = g) × (of(x).lane = l) {
+    theorem div8_mod8(
+        { x: ℕ }, g, l: ℕ,
+        h: x = Slot::eight_times(g) + l,
+        p: l < 8,
+    ): (of(x).group = g) × (of(x).lane = l) {
         let a := of(x);
         Slot::idx_inj(a.group, a.lane, g, l, a.fits, p, a.rebuild.trans(h))
     }
@@ -1047,7 +1051,7 @@ namespace Probe {
                     rw(Slot::eight_times);
                     by omega
                 };
-                ProbeInsertSpec::mk((h, FindSlotSpec::hit(c, s, k, Slot::eight_times(c.len()), Slot::eight_times(g) + l, g, l, h, Refl(), b)))
+                ProbeInsertSpec::mk((h, FindSlotSpec::hit(c, s, k, Slot::eight_times(c.len()), g, l, h, Refl(), b)))
             },
             Inr(no) => ProbeInsertSpec::mk((no, a)),
         }
@@ -1067,7 +1071,7 @@ namespace Probe {
                 let a := scan.on_hit(lt);
                 let l := a.witness;
                 have f: SlotFull(c, g, l) := { rw(SlotFull, CtrlWord::byte_at, a.proof.snd.fst); tag };
-                FindSlotSpec::hit(c, s, k, cap, hit, g, l, lt, a.proof.snd.snd.fst, HasKeyAt::mk(gl, a.proof.fst, f, a.proof.snd.snd.snd))
+                FindSlotSpec::hit(c, s, k, cap, g, l, lt, a.proof.snd.snd.fst, HasKeyAt::mk(gl, a.proof.fst, f, a.proof.snd.snd.snd))
             },
             λ no l a => match scan.bound {
                 Inr(h) => no(h),

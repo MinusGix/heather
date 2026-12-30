@@ -371,7 +371,7 @@ namespace Elf::Raw {
     }
 
     theorem div_mul_add_small(q, b: ℕ, small: b < 256): (q * 256 + b) / 256 = q {
-        div_mod_unique(q * 256 + b, 256, q, b, Refl(), small).left
+        div_mod_unique(256, q, b, Refl(), small).left
     }
 
     theorem read_le_fits(w: ℕ):
@@ -410,7 +410,7 @@ namespace Elf::Raw {
                 [b, ..tail] => {
                     let ⟨u, hu, hfits⟩ := ih(tail, by omega);
                     have eq: Bytes::read_le(Succ(k))([b, ..tail]) = Some((u * 256 + b.to_nat(), tail.drop(k))) :=
-                        Bytes::bind_some(_, _, _, hu);
+                        Bytes::bind_some(hu);
                     ⟨u * 256 + b.to_nat(), eq, read_le_fits(Succ(k))([b, ..tail], u * 256 + b.to_nat(), tail.drop(k), eq)⟩
                 },
             },
@@ -451,7 +451,7 @@ namespace Elf::Raw {
                 have rem_len: Bytes::total(ws) <= bs.drop(w).len() := by omega;
                 let ⟨tail_row, htail⟩ := ih(bs.drop(w), rem_len);
                 have eq1: Bytes::read_row([w, ..ws])(bs) = Some(((v, tail_row), bs.drop(w).drop(Bytes::total(ws)))) :=
-                    Bytes::bind_some(_, _, _, hv).trans(Bytes::bind_some(_, _, _, htail));
+                    Bytes::bind_some(hv).trans(Bytes::bind_some(htail));
                 ⟨(v, tail_row), eq1.trans(cong_fn(λ (xs: List<u8>) => Some(((v, tail_row), xs)), drop_drop(bs, w, Bytes::total(ws))))⟩
             },
         }
@@ -481,7 +481,7 @@ namespace Elf::Raw {
                     have mid_eq: x.snd = mid :=
                         cong_fn(λ (p: ℕ × List<u8>) => p.snd, Option::some_inj(hs));
                     have tail_res := ih(tail, mid, rest, x.fst, hi, by rw(-mid_eq, hx), h2);
-                    have step := Bytes::bind_some(_, _, _, tail_res);
+                    have step := Bytes::bind_some(tail_res);
                     have pow_step: 256 ^ Succ(k) = (256 ^ k) * 256 := {
                         have sk: Succ(k) = k + 1 := add_comm(1, k);
                         rw(sk, pow_add(256, k, 1), pow_one(256));
@@ -722,7 +722,7 @@ namespace Elf::Raw {
         h1: Bytes::read_le(w)(bs) = Some((v, mid)),
         h2: Bytes::read_row(ws)(mid) = Some((tail_row, rest)),
     ): Bytes::read_row([w, ..ws])(bs) = Some(((v, tail_row), rest)) {
-        Bytes::bind_some(_, _, _, h1).trans(Bytes::bind_some(_, _, _, h2))
+        Bytes::bind_some(h1).trans(Bytes::bind_some(h2))
     }
 
     theorem off_u64_add_fits(
@@ -1009,7 +1009,7 @@ namespace Elf::Raw {
                 have all_ok :=
                     Bool::and_true_of(_, _, Bool::and_true_of(_, _, Bool::and_true_of(_, _, b_mag, b_id), b_sz), b_str);
                 rw(heq);
-                Option::bind_guard(_, _, all_ok)
+                Option::bind_guard(all_ok)
             },
         ⟩
     }
@@ -1448,7 +1448,7 @@ namespace Elf::Raw {
             ok60,
             off_u64_add_fits(n, off, 62, 2, 64, ok, Refl()),
         );
-        have h_eval: header_of_row(_) = Some(hdr) := Bytes::bind_some(_, _, _, h_row).symm.trans(h_hdr);
+        have h_eval: header_of_row(_) = Some(hdr) := Bytes::bind_some(h_row).symm.trans(h_hdr);
         have g := Option::bind_guard_some(_, _, hdr, h_eval);
         have eq := Option::some_inj(g.right);
         rw(-eq);
@@ -1475,7 +1475,7 @@ namespace Elf::Raw {
             off_u64_add_fits(n, off, 60, 2, 64, ok, Refl()),
             ok62,
         );
-        have h_eval: header_of_row(_) = Some(hdr) := Bytes::bind_some(_, _, _, h_row).symm.trans(h_hdr);
+        have h_eval: header_of_row(_) = Some(hdr) := Bytes::bind_some(h_row).symm.trans(h_hdr);
         have g := Option::bind_guard_some(_, _, hdr, h_eval);
         have eq := Option::some_inj(g.right);
         rw(-eq);
@@ -1557,7 +1557,7 @@ namespace Elf::Raw {
             read_u16_le_lt(file, n, off + 58, fits, ok58),
             read_u16_le_lt(file, n, off + 60, fits, ok60),
         );
-        have ph_eq: parse_header(file.drop(off.to_nat())) = header_of_row(_) := Bytes::bind_some(_, _, _, h_row);
+        have ph_eq: parse_header(file.drop(off.to_nat())) = header_of_row(_) := Bytes::bind_some(h_row);
         rw(check_eq, ph_eq);
         let hdr0 := Header::mk(
             b7.to_nat(),
@@ -1640,7 +1640,7 @@ namespace Elf::Raw {
         small: file.len() < 2 ^ 64, ok: validate_header_u64(file) = ERR_OK,
     ): Option::IsSome(parse_header(file)) {
         have ⟨hdr, h_hdr, _⟩ := validate_header_u64_iff(file, small).mp(ok);
-        Option::is_some_of_eq_some(parse_header(file), hdr, h_hdr)
+        Option::is_some_of_eq_some(h_hdr)
     }
 
     // Header completeness for any parsed header satisfying `header_tables_valid`.
@@ -1704,12 +1704,12 @@ namespace Elf::Raw {
                 };
                 have ⟨rest, h_rest, h_rest_iff⟩ := ih(base + stride, step_fit);
                 have h_read: read_strided_rows(widths, stride - Bytes::total(widths), Succ(k))(file.drop(base)) = Some([row0, ..rest]) := {
-                    have b1 := Bytes::bind_some(_, _, _, h_row0);
+                    have b1 := Bytes::bind_some(h_row0);
                     have hr2: read_strided_rows(widths, stride - Bytes::total(widths), k)(file.drop(base + Bytes::total(widths)).drop(stride - Bytes::total(widths))) = Some(rest) := {
                         rw(pad_eq);
                         h_rest
                     };
-                    b1.trans(Bytes::bind_some(_, _, _, hr2))
+                    b1.trans(Bytes::bind_some(hr2))
                 };
                 ⟨
                     [row0, ..rest],
@@ -1987,7 +1987,7 @@ namespace Elf::Raw {
                         };
                         ⟨
                             λ h => match h_p: parse_phdrs(file, Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, Succ(k), e_shentsize, e_shnum, e_shstrndx)) {
-                                None => false_elim(Option::not_is_some_of_eq_none(_, h_p)(h)),
+                                None => false_elim(Option::not_is_some_of_eq_none(h_p)(h)),
                                 Some(xs) => impossible_tf(Option::bind_guard_some(_, _, xs, h_p).left.symm.trans(bf)),
                             },
                             λ rhs => match rhs {
@@ -2006,7 +2006,7 @@ namespace Elf::Raw {
                             };
                             ⟨
                                 λ h => match h_p: parse_phdrs(file, Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, Succ(k), e_shentsize, e_shnum, e_shstrndx)) {
-                                    None => false_elim(Option::not_is_some_of_eq_none(_, h_p)(h)),
+                                    None => false_elim(Option::not_is_some_of_eq_none(h_p)(h)),
                                     Some(xs) =>
                                         impossible_tf(Option::bind_guard_some(_, _, xs, h_p).left.symm.trans(bf)),
                                 },
@@ -2027,7 +2027,7 @@ namespace Elf::Raw {
                             have eval:
                                 parse_phdrs(file, Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, Succ(k), e_shentsize, e_shnum, e_shstrndx))
                                 = Option::guard(rows.map(phdr_of_row).all(phdr_valid(file.len()))).bind(λ _ => Some(rows.map(phdr_of_row)))
-                                := Option::bind_guard(_, _, hg).trans(Bytes::bind_some(_, _, _, h_rows));
+                                := Option::bind_guard(hg).trans(Bytes::bind_some(h_rows));
                             have am := all_map(rows, phdr_of_row, phdr_valid(file.len()));
                             rw(eval, am);
                             match ha: rows.all(λ r => phdr_valid(file.len(), phdr_of_row(r))) {
@@ -2616,7 +2616,7 @@ namespace Elf::Raw {
                         };
                         ⟨
                             λ h => match h_s: parse_shdrs(file, Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, Succ(k), e_shstrndx)) {
-                                None => false_elim(Option::not_is_some_of_eq_none(_, h_s)(h)),
+                                None => false_elim(Option::not_is_some_of_eq_none(h_s)(h)),
                                 Some(xs) => impossible_tf(Option::bind_guard_some(_, _, xs, h_s).left.symm.trans(bf)),
                             },
                             λ rhs => match rhs {
@@ -2635,7 +2635,7 @@ namespace Elf::Raw {
                             };
                             ⟨
                                 λ h => match h_s: parse_shdrs(file, Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, Succ(k), e_shstrndx)) {
-                                    None => false_elim(Option::not_is_some_of_eq_none(_, h_s)(h)),
+                                    None => false_elim(Option::not_is_some_of_eq_none(h_s)(h)),
                                     Some(xs) =>
                                         impossible_tf(Option::bind_guard_some(_, _, xs, h_s).left.symm.trans(bf)),
                                 },
@@ -2656,7 +2656,7 @@ namespace Elf::Raw {
                             have eval:
                                 parse_shdrs(file, Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, Succ(k), e_shstrndx))
                                 = Option::guard(rows.map(shdr_of_row).all(shdr_valid(file.len())) && shstr_xindex_ok(e_shstrndx, Succ(k), rows.map(shdr_of_row))).bind(λ _ => Some(rows.map(shdr_of_row)))
-                                := Option::bind_guard(_, _, hg).trans(Bytes::bind_some(_, _, _, h_rows));
+                                := Option::bind_guard(hg).trans(Bytes::bind_some(h_rows));
                             have am := all_map(rows, shdr_of_row, shdr_valid(file.len()));
                             have step_mul: Succ(k) * e_shentsize = e_shentsize + k * e_shentsize := Refl();
                             have tot64: Bytes::total(shdr_widths) = SHDR_SIZE := Refl();
@@ -3167,7 +3167,7 @@ namespace Elf::Raw {
                     λ ⟨hdr2, eq, hp, _⟩ => {
                         have same: hdr = hdr2 := Option::some_inj(h_hdr.symm.trans(eq));
                         rw(-same) in hp;
-                        false_elim(Option::not_is_some_of_eq_none(parse_phdrs(file, hdr), h_p)(hp))
+                        false_elim(Option::not_is_some_of_eq_none(h_p)(hp))
                     },
                 ⟩,
                 Some(phdrs) => match h_s: parse_shdrs(file, hdr) {
@@ -3176,15 +3176,15 @@ namespace Elf::Raw {
                         λ ⟨hdr2, eq, _, hs⟩ => {
                             have same: hdr = hdr2 := Option::some_inj(h_hdr.symm.trans(eq));
                             rw(-same) in hs;
-                            false_elim(Option::not_is_some_of_eq_none(parse_shdrs(file, hdr), h_s)(hs))
+                            false_elim(Option::not_is_some_of_eq_none(h_s)(hs))
                         },
                     ⟩,
                     Some(shdrs) => ⟨
                         λ _ => ⟨
                             hdr,
                             Refl(),
-                            Option::is_some_of_eq_some(parse_phdrs(file, hdr), phdrs, h_p),
-                            Option::is_some_of_eq_some(parse_shdrs(file, hdr), shdrs, h_s),
+                            Option::is_some_of_eq_some(h_p),
+                            Option::is_some_of_eq_some(h_s),
                         ⟩,
                         λ _ => Triv,
                     ⟩,
@@ -3305,7 +3305,7 @@ namespace Elf::Raw {
                 λ eq => match (by omega: Empty) {},
                 λ h_some => {
                     have h_none := parse_elf_truncated_header(file, by omega);
-                    false_elim(Option::not_is_some_of_eq_none(parse_elf(file), h_none)(h_some))
+                    false_elim(Option::not_is_some_of_eq_none(h_none)(h_some))
                 },
             ⟩
         } else {

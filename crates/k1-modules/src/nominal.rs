@@ -112,6 +112,39 @@ pub(super) fn map(d: &Decl, mut f: impl FnMut(&Expr) -> Result<Expr>) -> Result<
     Ok(d)
 }
 
+pub(super) fn visit_exprs(d: &Decl, mut f: impl FnMut(&Expr)) -> Result<()> {
+    fn fields(xs: &[k::FieldDecl], f: &mut impl FnMut(&Expr)) {
+        for x in xs {
+            match x {
+                k::FieldDecl::Plain(t) => f(t),
+                k::FieldDecl::Rec { tele, indices, .. } => {
+                    for e in tele { f(e) }
+                    for e in indices { f(e) }
+                }
+            }
+        }
+    }
+    match d {
+        Decl::IndBlock(b) => {
+            for e in &b.params { f(e) }
+            for m in &b.members {
+                for e in &m.indices { f(e) }
+                for c in &m.ctors {
+                    fields(&c.fields, &mut f);
+                    for e in &c.result_indices { f(e) }
+                }
+            }
+        }
+        Decl::CoInd(b) => {
+            for e in &b.params { f(e) }
+            for e in &b.indices { f(e) }
+            fields(&b.fields, &mut f);
+        }
+        _ => return Err(invalid("expected nominal block")),
+    }
+    Ok(())
+}
+
 // decode_local only supports simple declarations. Import the already decoded
 // block domains into the same arena, then let it generate and check all slots.
 pub(super) fn add(db: &mut Arena, d: &Decl, fuel: u64) -> Result<Range<u32>> {

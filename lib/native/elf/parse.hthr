@@ -653,7 +653,7 @@ namespace Elf::Raw {
         have ok: ((Nat::eq_bool(m0, EI_MAG0) && Nat::eq_bool(m1, EI_MAG1) && Nat::eq_bool(m2, EI_MAG2) && Nat::eq_bool(m3, EI_MAG3)) && (Nat::eq_bool(cls, ELFCLASS64) && Nat::eq_bool(dat, ELFDATA2LSB) && Nat::eq_bool(ver, EV_CURRENT) && Nat::eq_bool(ver, EV_CURRENT)) && Nat::le_bool(EHDR_SIZE, h.e_ehsize) && (Nat::eq_bool(h.e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(h.e_shstrndx), h.e_shnum) || (Nat::eq_bool(h.e_shstrndx, SHN_XINDEX) && Nat::le_bool(1, h.e_shnum)))) = true :=
             by rw(e0, e1, e2, e3, ec, ed, ev, sz_ok, str_ok);
         match h {
-            Header::mk(_, _, _, _, _, _, _, _, _, _, _, _, _, _) => Option::bind_guard(_, _, ok),
+            Header::mk(_, _, _, _, _, _, _, _, _, _, _, _, _, _) => Option::bind_guard(ok),
         }
     }
 
@@ -670,7 +670,7 @@ namespace Elf::Raw {
         r_ok: Bytes::read_row(header_widths)(file) = Some((row, rest)),
         h_ok: header_of_row(row) = Some(h),
     ): parse_header(file) = Some(h) {
-        Bytes::bind_some(_, _, _, r_ok).trans(h_ok)
+        Bytes::bind_some(r_ok).trans(h_ok)
     }
 
     theorem write_header_reads(
@@ -1151,7 +1151,7 @@ namespace Elf::Raw {
         r_ok: Bytes::read_row(sym_widths)(bs) = Some((row, rest)),
         s_ok: sym_of_row(row) = s,
     ): parse_sym(bs) = Some(s) {
-        Bytes::bind_some(_, _, _, r_ok).trans(cong_fn(Some<Sym>, s_ok))
+        Bytes::bind_some(r_ok).trans(cong_fn(Some<Sym>, s_ok))
     }
 
     theorem parse_rela_entry_steps(
@@ -1159,7 +1159,7 @@ namespace Elf::Raw {
         r_ok: Bytes::read_row(rela_widths)(bs) = Some((row, rest)),
         r_eq: rela_of_row(row) = r,
     ): parse_rela_entry(bs) = Some(r) {
-        Bytes::bind_some(_, _, _, r_ok).trans(cong_fn(Some<Rela>, r_eq))
+        Bytes::bind_some(r_ok).trans(cong_fn(Some<Rela>, r_eq))
     }
 
     theorem parse_dyn_steps(
@@ -1167,7 +1167,7 @@ namespace Elf::Raw {
         r_ok: Bytes::read_row(dyn_widths)(bs) = Some((row, rest)),
         d_eq: dyn_of_row(row) = d,
     ): parse_dyn(bs) = Some(d) {
-        Bytes::bind_some(_, _, _, r_ok).trans(cong_fn(Some<Dyn>, d_eq))
+        Bytes::bind_some(r_ok).trans(cong_fn(Some<Dyn>, d_eq))
     }
 
     theorem write_sym_reads(

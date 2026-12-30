@@ -96,7 +96,7 @@ namespace BvDecide {
         P: Problem, value: ℕ → ℕ → Bool, j, i: ℕ,
         h: i < P.stride,
     ): value(j, i) = flat(P, value, j * P.stride + i) {
-        let parts := div_mod_unique(j * P.stride + i, P.stride, j, i, Refl(), h);
+        let parts := div_mod_unique(P.stride, j, i, Refl(), h);
         cong_args(value, parts.left, parts.right)
     }
 

@@ -250,7 +250,7 @@ fn IntervalExpr::le_search(a, b: IntervalExpr, p, tries: ℕ) → Bool {
     a.search(b, DyadicInterval::below_eq, p, tries)
 }
 
-theorem DyadicInterval::has_respects(I: DyadicInterval, x, y: Rat, e: x ≈ y): I.has(x) → I.has(y) {
+theorem DyadicInterval::has_respects(I: DyadicInterval, { x, y: Rat }, e: x ≈ y): I.has(x) → I.has(y) {
     match I {
         Whole => λ (h: Unit) => Triv,
         Bnd(a, b) =>
@@ -305,7 +305,7 @@ theorem DyadicInterval::le_of_below_eq(I, J: DyadicInterval, x, y: Rat): I.has(x
 }
 
 theorem DyadicInterval::of_int_has(n: Int): DyadicInterval::of_int(n).has(Rat::of_int(n)) {
-    DyadicInterval::has_respects(DyadicInterval::of_int(n), Dyadic::of_int(n).to_rat(), Rat::of_int(n), Dyadic::to_rat_int(n), DyadicInterval::point_has(Dyadic::of_int(n)))
+    DyadicInterval::has_respects(DyadicInterval::of_int(n), Dyadic::to_rat_int(n), DyadicInterval::point_has(Dyadic::of_int(n)))
 }
 
 theorem DyadicInterval::recip_pos_has(
@@ -455,7 +455,7 @@ theorem recip_bnd_pick_has(
         Inl(_) => match u {
             Inl(_) => Triv,
             Inr(no) =>
-                DyadicInterval::has_respects(DyadicInterval::recip_pos(-b, -a, p).neg(), -((-x).recip()), x.recip(), by ring(Rat::recip_neg(x)), DyadicInterval::neg_has(DyadicInterval::recip_pos(-b, -a, p), (-x).recip(), DyadicInterval::recip_pos_has(-b, -a, p, -x, (by linarith(Dyadic::lt_of_not_le(b, 0, no)): (0: Dyadic) < -b), DyadicInterval::neg_has(Bnd(a, b), x, h)))),
+                DyadicInterval::has_respects(DyadicInterval::recip_pos(-b, -a, p).neg(), by ring(Rat::recip_neg(x)), DyadicInterval::neg_has(DyadicInterval::recip_pos(-b, -a, p), (-x).recip(), DyadicInterval::recip_pos_has(-b, -a, p, -x, (by linarith(Dyadic::lt_of_not_le(b, 0, no)): (0: Dyadic) < -b), DyadicInterval::neg_has(Bnd(a, b), x, h)))),
         },
     }
 }
@@ -483,7 +483,7 @@ theorem DyadicInterval::of_rat_by_has(
     law: MulEnclosure(op),
     q: Rat, p: ℕ,
 ): DyadicInterval::of_rat_by(op, q, p).has(q) {
-    DyadicInterval::has_respects(DyadicInterval::of_rat_by(op, q, p), Rat::of_int(q.num) * Rat::of_int(Rat::den_int(q)).recip(), q, DyadicInterval::fraction(q), law(DyadicInterval::of_int(q.num), DyadicInterval::of_int(Rat::den_int(q)).recip(p), p, Rat::of_int(q.num), Rat::of_int(Rat::den_int(q)).recip(), DyadicInterval::of_int_has(q.num), DyadicInterval::recip_has(DyadicInterval::of_int(Rat::den_int(q)), p, Rat::of_int(Rat::den_int(q)), DyadicInterval::of_int_has(Rat::den_int(q)))))
+    DyadicInterval::has_respects(DyadicInterval::of_rat_by(op, q, p), DyadicInterval::fraction(q), law(DyadicInterval::of_int(q.num), DyadicInterval::of_int(Rat::den_int(q)).recip(p), p, Rat::of_int(q.num), Rat::of_int(Rat::den_int(q)).recip(), DyadicInterval::of_int_has(q.num), DyadicInterval::recip_has(DyadicInterval::of_int(Rat::den_int(q)), p, Rat::of_int(Rat::den_int(q)), DyadicInterval::of_int_has(Rat::den_int(q)))))
 }
 
 theorem DyadicInterval::npow_has(I: DyadicInterval, n, p: ℕ, x: Rat, h: I.has(x)): I.npow(n, p).has(x ^ n) {
@@ -525,7 +525,7 @@ theorem DyadicInterval::pow_step_has(
 ): u.pow_step(n, r, p).has(x ^ n) {
     let k := n.half();
     let y := x ^ k;
-    DyadicInterval::pow_pick(u, r.mul(r, p), p, x, k + k, n, h, DyadicInterval::has_respects(r.mul(r, p), y * y, x ^ (k + k), Rat::field.symm(Semiring::pow_add::<Rat>(x, k, k)), DyadicInterval::mul_has(r, r, p, y, y, g, g)), half_add_le(n), le_succ_half_add(n), Nat::le_bool(1 + (k + k), n), Refl())
+    DyadicInterval::pow_pick(u, r.mul(r, p), p, x, k + k, n, h, DyadicInterval::has_respects(r.mul(r, p), Rat::field.symm(Semiring::pow_add::<Rat>(x, k, k)), DyadicInterval::mul_has(r, r, p, y, y, g, g)), half_add_le(n), le_succ_half_add(n), Nat::le_bool(1 + (k + k), n), Refl())
 }
 
 theorem DyadicInterval::pow_sq_has(

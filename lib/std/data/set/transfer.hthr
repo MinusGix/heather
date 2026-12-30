@@ -16,7 +16,7 @@ namespace SetTree {
     }
 
     theorem of_list_members<A>(xs: List<A>, a: A): member(a, of_list(xs)) ↔ Mem(a, xs) {
-        same_members_of_eq(enumerate_tree(of_list(xs)), xs, enumerate_of_list(xs), a)
+        same_members_of_eq(enumerate_of_list(xs), a)
     }
 
     theorem round_trip<A>(xs: SetTree<A>): TreeSame(of_list(enumerate_tree(xs)), xs) {

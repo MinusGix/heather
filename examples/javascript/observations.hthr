@@ -7,7 +7,7 @@ namespace Sample {
 
     theorem half_more(f: Format, no_cut: f.cut = 0, room: 2 <= fhalf(f)): Succ(fhalf(f)) <= max_mag(f) {
         have sub1: max_mag(f) + Succ(f.cut) = ftop(f) :=
-            sub_add_cancel(Succ(f.cut), ftop(f), fcut_bound(fhalf(f), ftop(f), f.cut, top_double(f), f.cut_ok));
+            sub_add_cancel(Succ(f.cut), ftop(f), fcut_bound(fhalf(f), f.cut, top_double(f), f.cut_ok));
         rw(no_cut) in sub1;
         gap(fhalf(f), ftop(f), max_mag(f), room, top_double(f), sub1)
     }

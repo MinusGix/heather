@@ -104,7 +104,7 @@ theorem CReal::in_cover(
     FormalPoint::in_cover(QInterval::Le, RealLine::axioms, RealAxiom::open, x.In(), x.formal_point(), u, a, c, h)
 }
 
-theorem CReal::in_respects(x, y: CReal, e: x ≈ y, a: QInterval, h: x.In(a)): y.In(a) {
+theorem CReal::in_respects({ x, y: CReal }, e: x ≈ y, a: QInterval, h: x.In(a)): y.In(a) {
     ⟨by linarith(h.left, e), by linarith(h.right, e)⟩
 }
 

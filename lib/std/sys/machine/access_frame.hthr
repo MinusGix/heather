@@ -68,7 +68,7 @@ namespace Access {
     }
 
     theorem store_keeps<A, C>(
-        space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
+        { space: Space<A> }, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
         sp: m.space = space,
         a: A, { k: ℕ }, cs: [C; k],
         fits: nb.number(a) + k <= top,
@@ -80,12 +80,12 @@ namespace Access {
         local: Local(space, top, nb, g, Q),
         holds: Q(m),
     ): Q(m.set_span(a, cs)) {
-        local(m, m.set_span(a, cs), AccessAgreesOn::mk(Refl(), Refl(), λ x pos => Footprint::store_outside(space, top, nb, m, sp, a, cs, fits, x, λ (hin: Span::mk(nb.number(a), k).has(nb.number(x))) => whole_excludes(t, g, composed, nb.number(x), inside(nb.number(x), hin), pos))), holds)
+        local(m, m.set_span(a, cs), AccessAgreesOn::mk(Refl(), Refl(), λ x pos => Footprint::store_outside(top, nb, m, sp, a, cs, fits, x, λ (hin: Span::mk(nb.number(a), k).has(nb.number(x))) => whole_excludes(t, g, composed, nb.number(x), inside(nb.number(x), hin), pos))), holds)
     }
 
     // The separating conjunction supplies the frame and its validity.
     theorem store_keeps_sep<A, C>(
-        space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
+        { space: Space<A> }, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
         sp: m.space = space,
         a: A, { k: ℕ }, cs: [C; k],
         fits: nb.number(a) + k <= top,
@@ -97,7 +97,7 @@ namespace Access {
         local: Local(space, top, nb, h.right, Q),
         holds: Q(m),
     ): Q(m.set_span(a, cs)) {
-        store_keeps(space, top, nb, m, sp, a, cs, fits, t, inside, h.right, frame_valid(t, P, r, ok, h), Q, local, holds)
+        store_keeps(top, nb, m, sp, a, cs, fits, t, inside, h.right, frame_valid(t, P, r, ok, h), Q, local, holds)
     }
 }
 
@@ -193,7 +193,7 @@ namespace Held {
     }
 
     theorem store_keeps<A, C>(
-        space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
+        { space: Space<A> }, top: ℕ, nb: Numbering<A>(space, top), m: Memory<A, C>,
         sp: m.space = space,
         a: A, { k: ℕ }, cs: [C; k],
         fits: nb.number(a) + k <= top,
@@ -205,7 +205,7 @@ namespace Held {
         local: Access::Local(space, top, nb, f, Q),
         holds: Q(m),
     ): Q(m.set_span(a, cs)) {
-        Access::store_keeps(space, top, nb, m, sp, a, cs, fits, SpanSet::of(s), λ y hin => singleton(s, y, inside(y, hin)), f, composed, Q, local, holds)
+        Access::store_keeps(top, nb, m, sp, a, cs, fits, SpanSet::of(s), λ y hin => singleton(s, y, inside(y, hin)), f, composed, Q, local, holds)
     }
 }
 

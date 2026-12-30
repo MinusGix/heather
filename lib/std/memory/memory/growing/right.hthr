@@ -604,7 +604,7 @@ priv theorem store_word(
     let l := State::lying(s, c.to_nat(), ws, had);
     have ⟨words, _⟩ := State::store_words(s, c, ws, had, put_at(ws, i, x, low), length_replace);
     have room := le_trans(l.inside, s.room.pages.room);
-    words.trans(List::put_there(s.room.pages.words, ws, c.to_nat(), l.m.to_nat(), i, k, x, l.is, room, low, at, there))
+    words.trans(List::put_there(s.room.pages.words, c.to_nat(), l.m.to_nat(), i, x, l.is, room, low, at, there))
 }
 
 priv theorem piece_wrote(
@@ -645,7 +645,7 @@ priv theorem piece_wrote(
         qs: ps.replace(j, q),
         held: {
             rw(words, long);
-            held.changed(j, p, q, at, Refl(), Refl(), _, List::part_put(h.space.words, p.start, p.size(), c.to_nat() + i, b + i, x, by omega, in_part, by omega, there).trans(cong_fn(λ (xs: List<u64>) => xs.replace(c.to_nat() + i, x), mine.here).trans(q_words.symm)), λ k out => nth_put_at_other(h.space.words, b + i, x, there, k, λ is => match out {
+            held.changed(j, p, q, at, Refl(), Refl(), _, List::part_put(h.space.words, p.start, p.size(), c.to_nat() + i, x, by omega, in_part, by omega, there).trans(cong_fn(λ (xs: List<u64>) => xs.replace(c.to_nat() + i, x), mine.here).trans(q_words.symm)), λ k out => nth_put_at_other(h.space.words, b + i, x, there, k, λ is => match out {
                 Inl(before) => by omega,
                 Inr(past) => {
                     have past: p.start + p.size() <= k := past;

@@ -50,7 +50,8 @@ namespace JSWord {
         have gap := modular_gap(_, b, 2 ^ w, less, last_mod(w, k, r, fits, small).trans(same.symm));
         have e: 52 + Succ(k) = 53 + k := by omega;
         rw(e);
-        by omega
+        rw(next) in gap;
+        le_trans(le_add_l(2 ^ (53 + k), r), gap)
     }
 
     theorem maximum(

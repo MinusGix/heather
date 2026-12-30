@@ -420,7 +420,7 @@ namespace Native {
     }
 
     theorem smaller_quotient(x, y: ℕ, some: 0 < x, more: 2 <= y): x / y < x {
-        div_lt_of_lt_mul(x, y, x, lt_cast(_, _, _, _, mul_comm(x, 1).trans(mul_left_one(x)), mul_comm(x, y), mul_lt_mono_l(x, 1, y, some, more)))
+        div_lt_of_lt_mul(x, y, x, lt_cast(mul_comm(x, 1).trans(mul_left_one(x)), mul_comm(x, y), mul_lt_mono_l(x, 1, y, some, more)))
     }
 
     fn small_enough({ n: ℕ }, x, y, q: BitVec(n)) → Bool {

@@ -42,7 +42,7 @@ namespace IntegerRounding {
     theorem encode_band(k, m: ℕ, h: Band(k, m)): Fits(m * 2 ^ k) ∧ rank(m * 2 ^ k) = k * 2 ^ 52 + m {
         have ⟨step, bound⟩ := shift(k, m, h);
         have dvd := dvd_mul_left(2 ^ k, m, pow_two_pos(k));
-        have quotient := div_mod_unique(m * 2 ^ k, 2 ^ k, m, 0, by omega, pow_two_pos(k)).left;
+        have quotient := div_mod_unique(n := m * 2 ^ k, 2 ^ k, m, 0, by omega, pow_two_pos(k)).left;
         ⟨⟨bound, { rw(step); dvd }⟩, by rw(rank, mantissa, step, quotient)⟩
     }
 
@@ -61,7 +61,7 @@ namespace IntegerRounding {
             },
             Inr(low) => {
                 have eq: Succ(k) * b + (m - b) = k * b + m := { rw(mul_succ_left); by omega };
-                have q := div_mod_unique(k * b + m, b, Succ(k), m - b, eq, by omega).left;
+                have q := div_mod_unique(b, Succ(k), m - b, eq, by omega).left;
                 rw(q);
                 by omega
             },

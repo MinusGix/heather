@@ -259,9 +259,9 @@ namespace UnionFind {
             rw(size_t) in here;
             here
         };
-        have again: t.find(t.find(i)) = t.find(i) := UnionFind::walk_fixed(t.n, t.parent, t.find(i), top.snd);
+        have again: t.find(t.find(i)) = t.find(i) := UnionFind::walk_fixed(t.n, t.parent, top.snd);
         have before: s.find(t.find(i)) = t.find(i) :=
-            UnionFind::walk_fixed(s.n, s.parent, t.find(i), union_top(forest, a, b, _, top).snd);
+            UnionFind::walk_fixed(s.n, s.parent, union_top(forest, a, b, _, top).snd);
         have together: Together(s.find(), a, b, t.find(i), i) :=
             union_joins(made, in_a, in_b, inside, in_i).mp(again);
         by ground(Together, together, before, not_a, not_b)

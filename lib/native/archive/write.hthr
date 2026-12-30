@@ -539,7 +539,7 @@ namespace Native::Archive {
         };
         have hdr_f: hdr = (((((r.raw_name ++ f_m) ++ f_u) ++ f_g) ++ f_mo) ++ f_s) ++ FMAG ++ [] :=
             hdr_s.trans(append_assoc((((r.raw_name ++ f_m) ++ f_u) ++ f_g) ++ f_mo, f_s, FMAG).symm)
-            .trans(cong_append_r(_, FMAG, FMAG ++ [], append_nil(FMAG).symm));
+            .trans(cong_append_r(_, append_nil(FMAG).symm));
         have s_f: hdr.slice(58, 2) = Some(FMAG) := {
             have lf_pre: (((((r.raw_name ++ f_m) ++ f_u) ++ f_g) ++ f_mo) ++ f_s).len() = 58 := {
                 have l1 := len_append((((r.raw_name ++ f_m) ++ f_u) ++ f_g) ++ f_mo, f_s);
@@ -615,21 +615,21 @@ namespace Native::Archive {
             := { rw(member_total_len); by omega };
         rw(
             read_raw_member_at,
-            Bytes::bind_some(_, _, _, s_hdr),
-            Bytes::bind_some(_, _, _, s_name),
-            Bytes::bind_some(_, _, _, s_m),
-            Bytes::bind_some(_, _, _, s_u),
-            Bytes::bind_some(_, _, _, s_g),
-            Bytes::bind_some(_, _, _, s_mo),
-            Bytes::bind_some(_, _, _, s_s),
+            Bytes::bind_some(s_hdr),
+            Bytes::bind_some(s_name),
+            Bytes::bind_some(s_m),
+            Bytes::bind_some(s_u),
+            Bytes::bind_some(s_g),
+            Bytes::bind_some(s_mo),
+            Bytes::bind_some(s_s),
             bind_some_guard_eq(_, _, _, _, s_f, fmag_ok),
-            Bytes::bind_some(_, _, _, pm),
-            Bytes::bind_some(_, _, _, pu),
-            Bytes::bind_some(_, _, _, pg),
-            Bytes::bind_some(_, _, _, pmo),
-            Bytes::bind_some(_, _, _, ps),
-            Bytes::bind_some(_, _, _, s_body),
-            Option::bind_guard(_, _, pad_ok),
+            Bytes::bind_some(pm),
+            Bytes::bind_some(pu),
+            Bytes::bind_some(pg),
+            Bytes::bind_some(pmo),
+            Bytes::bind_some(ps),
+            Bytes::bind_some(s_body),
+            Option::bind_guard(pad_ok),
         );
         cong_fn(
             λ (p: ℕ) => Some((RawMember::mk(prefix.len(), r.raw_name, r.mtime, r.uid, r.gid, r.mode, r.body), p)),
@@ -838,7 +838,7 @@ namespace Native::Archive {
                 have r1 := Bytes::read_write_be(4, o, write_be_u32s(rest) ++ tail, parts.left);
                 have r2 := ih(parts.right);
                 have assoc := append_assoc(Bytes::write_be(4, o), write_be_u32s(rest), tail);
-                rw(write_be_u32s, assoc, List::len, read_be_u32s_step, Bytes::bind_some(_, _, _, r1), Bytes::bind_some(_, _, _, r2));
+                rw(write_be_u32s, assoc, List::len, read_be_u32s_step, Bytes::bind_some(r1), Bytes::bind_some(r2));
                 Refl()
             },
         }
@@ -853,7 +853,7 @@ namespace Native::Archive {
                 have parts := Bool::and_true_split(h);
                 have nz: Nat::eq_bool(b.to_nat(), 0) = false := by ground(parts.left);
                 have r2 := ih(parts.right);
-                rw(List::append, read_cstr_step, nz, Bytes::bind_some(_, _, _, r2));
+                rw(List::append, read_cstr_step, nz, Bytes::bind_some(r2));
                 Refl()
             },
         }
@@ -885,7 +885,7 @@ namespace Native::Archive {
                 };
                 have r1 := read_write_cstr_step(n, write_cstrs(rest) ++ tail, parts.left);
                 have r2 := ih(parts.right);
-                rw(write_cstrs, eq_app, List::len, read_cstrs_step, Bytes::bind_some(_, _, _, r1), Bytes::bind_some(_, _, _, r2));
+                rw(write_cstrs, eq_app, List::len, read_cstrs_step, Bytes::bind_some(r1), Bytes::bind_some(r2));
                 Refl()
             },
         }
@@ -1016,7 +1016,7 @@ namespace Native::Archive {
         tail: List<u8>,
         sp: all_spaces(tail) = true,
     ): read_short_name([b, ..tail]) = Some([]) {
-        rw(read_short_name, h47, Option::bind_guard(_, _, sp));
+        rw(read_short_name, h47, Option::bind_guard(sp));
         Refl()
     }
 
@@ -1034,7 +1034,7 @@ namespace Native::Archive {
                 have n10: Nat::eq_bool(b.to_nat(), 10) = false := by ground(p3.right);
                 have n0: Nat::eq_bool(b.to_nat(), 0) = false := by ground(p2.right);
                 have r := ih(p1.right);
-                rw(List::append, read_short_name, n47, n10, n0, Bytes::bind_some(_, _, _, r));
+                rw(List::append, read_short_name, n47, n10, n0, Bytes::bind_some(r));
                 Refl()
             },
         }
@@ -1062,7 +1062,7 @@ namespace Native::Archive {
                 have n10: Nat::eq_bool(b.to_nat(), 10) = false := by ground(p3.right);
                 have n0: Nat::eq_bool(b.to_nat(), 0) = false := by ground(p2.right);
                 have r := ih(p1.right);
-                rw(List::append, read_long_name_entry, n47, n10, n0, Bytes::bind_some(_, _, _, r));
+                rw(List::append, read_long_name_entry, n47, n10, n0, Bytes::bind_some(r));
                 Refl()
             },
         }
@@ -1142,7 +1142,7 @@ namespace Native::Archive {
                     [b, ..rest ++ [SLASH_BYTE] ++ List::replicate(MAX_SHORT_NAME - [b, ..rest].len(), SPACE_BYTE)]
                     = [b, ..rest] ++ [SLASH_BYTE] ++ List::replicate(MAX_SHORT_NAME - [b, ..rest].len(), SPACE_BYTE)
                     := Refl();
-                rw(encode_short_name, List::append, decode_member_name, n47, eq_sn, Bytes::bind_some(_, _, _, rs));
+                rw(encode_short_name, List::append, decode_member_name, n47, eq_sn, Bytes::bind_some(rs));
                 Refl()
             },
         }
@@ -1157,9 +1157,9 @@ namespace Native::Archive {
     ): decode_member_name(Some(lt), [s, ..rest]) = Some([b, ..nrest]) {
         rw(
             decode_member_name, hs,
-            Bytes::bind_some(_, _, _, hpd),
+            Bytes::bind_some(hpd),
             Option::bind,
-            Bytes::bind_some(_, _, _, hrl),
+            Bytes::bind_some(hrl),
         );
         Refl()
     }
@@ -1415,9 +1415,9 @@ namespace Native::Archive {
         };
         rw(
             decode_members,
-            Option::bind_guard(_, _, g_ns),
-            Bytes::bind_some(_, _, _, hdn),
-            Bytes::bind_some(_, _, _, hrest),
+            Option::bind_guard(g_ns),
+            Bytes::bind_some(hdn),
+            Bytes::bind_some(hrest),
         );
         Refl()
     }
@@ -1601,7 +1601,7 @@ namespace Native::Archive {
         hlt: eq_bytes(r.raw_name, LONGTAB_RAW_NAME) = true,
         hdec: decode_members(Some(r.body), rest) = Some(ms),
     ): read_after_symtab(st, [r, ..rest]) = Some(Archive::mk(st, ms)) {
-        rw(read_after_symtab, hlt, Bytes::bind_some(_, _, _, hdec));
+        rw(read_after_symtab, hlt, Bytes::bind_some(hdec));
         Refl()
     }
 
@@ -1646,7 +1646,7 @@ namespace Native::Archive {
                     },
                     [r, ..rs] => {
                         have ns := first_raw_not_special(entries, mf, lf, r, rs, first_member_offset(entries), hm);
-                        rw(List::append, hm, read_after_symtab, ns.right, Bytes::bind_some(_, _, _, dec));
+                        rw(List::append, hm, read_after_symtab, ns.right, Bytes::bind_some(dec));
                         Refl()
                     },
                 }
@@ -1687,7 +1687,7 @@ namespace Native::Archive {
         hraws: read_raw_members_n(file, MAGIC_LEN, file.len()) = Some([]),
     ): read(file) = Some(Archive::mk([], [])) {
         have magic_eq: eq_bytes(MAGIC, MAGIC) = true := eq_bytes_refl(MAGIC);
-        rw(read, bind_some_guard_eq(_, _, _, _, hmagic, magic_eq), Bytes::bind_some(_, _, _, hraws));
+        rw(read, bind_some_guard_eq(_, _, _, _, hmagic, magic_eq), Bytes::bind_some(hraws));
         Refl()
     }
 
@@ -1703,7 +1703,7 @@ namespace Native::Archive {
         have hraws': read_raw_members_n(file, MAGIC_LEN, file.len()) = Some([r, ..rest]) :=
             hraws.trans(cong_fn(Some<List<RawMember>>, hcons));
         have hafter': read_after_symtab([], [r, ..rest]) = Some(arch) := { rw(-hcons); hafter };
-        rw(read, bind_some_guard_eq(_, _, _, _, hmagic, magic_eq), Bytes::bind_some(_, _, _, hraws'), hns);
+        rw(read, bind_some_guard_eq(_, _, _, _, hmagic, magic_eq), Bytes::bind_some(hraws'), hns);
         hafter'
     }
 
@@ -1722,9 +1722,9 @@ namespace Native::Archive {
         rw(
             read,
             bind_some_guard_eq(_, _, _, _, hmagic, magic_eq),
-            Bytes::bind_some(_, _, _, hraws'),
+            Bytes::bind_some(hraws'),
             hsym,
-            Bytes::bind_some(_, _, _, hst),
+            Bytes::bind_some(hst),
         );
         hafter
     }
@@ -2118,7 +2118,7 @@ namespace Native::Archive {
                 9,
                 12,
                 1,
-                div_mod_unique(12, 10, 1, 2, Refl(), by omega).left,
+                div_mod_unique(10, 1, 2, Refl(), by omega).left,
                 fits_base_of_lt(10, 9, 1, by omega, by omega, by omega),
             );
             have f1_4: Bytes::fits(4)(1) = true := fits_4_of_lt_256(1, by omega);

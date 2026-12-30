@@ -59,6 +59,8 @@ pub struct Segment {
     // Packed one-axiom envelopes for direct replay, independent of Signature.ty.
     signatures: Vec<u8>,
     bodies: Vec<Body>,
+    pub(super) own: receipt::OwnSurface,
+    pub(super) skip: Option<receipt::SkipInfo>,
 }
 
 impl Segment {
@@ -70,8 +72,7 @@ impl Segment {
     }
     /// What a full name in its registrations is about.
     pub(super) fn known_as(&self, name: &str) -> Option<&Symbol> {
-        let named = || self.visible.iter().filter(|s| s.name == name);
-        named().find(|s| s.module == self.name).or_else(|| named().find(|s| self.scope.as_ref().is_none_or(|scope| scope.contains(s))))
+        known_as_in(&self.name, &self.visible, self.scope.as_ref(), name)
     }
     pub(super) fn import_count(&self) -> usize { self.slots.len() - self.rows.len() }
     /// All that it could import.
@@ -80,31 +81,6 @@ impl Segment {
     pub(super) fn width(&self, i: usize) -> usize { self.blocks.get(&i).and_then(nominal::layout).map_or(1, |(_, width)| width) }
     /// What an importer had for this row, once one was compared with its content.
     pub(super) fn written(&self, i: usize) -> &OnceLock<Box<[u8]>> { &self.bodies[i].written }
-    /// Everything here that importers see, except for its proofs and for what
-    /// its own imports offer.
-    pub(super) fn outline(&self) -> Vec<u8> {
-        let mut bytes = self.interface.to_vec();
-        let symbols = |bytes: &mut Vec<u8>, found: &Symbols| {
-            let mut found = found.list();
-            found.sort_unstable();
-            bytes.extend((found.len() as u64).to_le_bytes());
-            for sym in found {
-                field(bytes, sym.module.as_bytes());
-                field(bytes, sym.name.as_bytes());
-            }
-        };
-        symbols(&mut bytes, &self.hidden);
-        bytes.push(self.scope.is_some().into());
-        if let Some(scope) = &self.scope { symbols(&mut bytes, scope) }
-        bytes.extend(self.registry_hash);
-        // The interface leaves out instances, which only some importers use.
-        for row in &self.rows {
-            field(&mut bytes, row.name.as_bytes());
-            bytes.extend(row.interface);
-        }
-        for name in self.dependencies.iter() { field(&mut bytes, name.as_bytes()) }
-        bytes
-    }
     /// One hash for the modules behind it, in whatever order.
     pub(super) fn rests(&self) -> Hash {
         *self.rests.get_or_init(|| {
@@ -203,16 +179,24 @@ impl Segment {
         let cell = &self.bodies[i].constants[usize::from(body)];
         if let Some(found) = cell.get() { return Ok(found) }
         let mut ids = BTreeSet::new();
-        let mut visit = |id| { ids.insert(id); Ok(id) };
+        let mut seen = HashSet::default();
         let mut rows = i..i + 1;
         if let Some(block) = self.blocks.get(&i) {
-            nominal::map(block, |e| remap(e, &mut visit))?;
+            nominal::visit_exprs(block, |e| collect_constants(e, &mut seen, &mut ids))?;
             rows.end = i + nominal::layout(block).ok_or_else(|| invalid("block"))?.1;
         } else {
             let bytes = if body { self.body_bytes(i)? } else { self.signature_bytes(i) };
-            k1_arena::Arena::new(false).decode_local(bytes, &mut visit).map_err(invalid)?;
+            wire_constants(bytes, &mut ids)?;
         }
-        if !body { for (_, learned) in self.learned.range(rows) { relearn(learned, |e| remap(e, &mut visit))?; } }
+        if !body {
+            for (_, learned) in self.learned.range(rows) {
+                for (_, default) in &learned.defaults {
+                    if let LeftOut::Value(e) = default {
+                        collect_constants(e, &mut seen, &mut ids);
+                    }
+                }
+            }
+        }
         let found = ids.into_iter().map(|id| self.symbol(id).copied().ok_or_else(|| invalid(k::Error::Unknown(id)))).collect::<Result<_>>()?;
         Ok(cell.get_or_init(|| found))
     }
@@ -229,6 +213,42 @@ impl Segment {
         }
         Ok(decl)
     }
+}
+
+/// Scan a K1 v2 wire buffer's flat node table and collect every `Node::Const` ID
+/// without constructing an arena or AST.
+fn wire_constants(mut data: &[u8], out: &mut BTreeSet<u32>) -> Result<()> {
+    fn skip_level(data: &mut &[u8]) -> Result<()> {
+        let _floor = take(data, 8)?;
+        let n = number(data)? as usize;
+        let bytes = n.checked_mul(10).ok_or_else(|| invalid("wire level"))?;
+        take(data, bytes)?;
+        Ok(())
+    }
+    if take(&mut data, 4)? != b"K1\0\x02" { return Err(invalid("wire magic")) }
+    let count = number(&mut data)?;
+    for _ in 0..count {
+        match take(&mut data, 1)?[0] {
+            25 | 26 => {}
+            0 | 8 | 9 | 21 | 24 | 27 => { take(&mut data, 4)?; }
+            3 | 4 | 5 | 6 | 13 | 15 | 18 | 20 | 22 | 28 => { take(&mut data, 8)?; }
+            7 | 14 | 16 | 17 | 23 => { take(&mut data, 12)?; }
+            29 => { take(&mut data, 16)?; }
+            2 | 10 | 11 | 12 | 19 => skip_level(&mut data)?,
+            1 => {
+                out.insert(number(&mut data)?);
+                let n = number(&mut data)?;
+                for _ in 0..n { skip_level(&mut data)?; }
+            }
+            30 => {
+                let n = number(&mut data)? as usize;
+                let bytes = n.checked_mul(8).ok_or_else(|| invalid("wire nat"))?;
+                take(&mut data, bytes)?;
+            }
+            _ => return Err(invalid("wire tag")),
+        }
+    }
+    Ok(())
 }
 
 impl Body {
@@ -374,22 +394,46 @@ fn too_deep(unit: &Unit<'_>, rows: &[Row], i: usize) -> std::io::Error {
     root.map_or_else(|| invalid(&message), |r| refuse_storage(ast[leaf(&ast, ast.roots[r]).1].span, message.as_str()))
 }
 
-/// Kind, interface and body of a row.
-type Part = (u16, Vec<u8>, Vec<u8>);
+const CLASS_ALIAS_FLAG: u16 = 4;
+
+/// Encoded row bytes alongside already-decoded metadata for in-memory Segment construction.
+#[derive(Debug)]
+struct EncodedPart {
+    kind: u16,
+    interface: Vec<u8>,
+    sig_offset: usize,
+    stored: Vec<u8>,
+    univ_params: u16,
+    ty: Expr,
+    value: Hash,
+    block: Option<Decl>,
+    may_be_class_alias: bool,
+}
 
 /// All rows after the header.
-fn encode(decls: Output, names: &Hash, rows: &[Row], contents: &[Hash], unit: &Unit<'_>) -> Result<Vec<Part>> {
+#[cfg(test)]
+fn encode(decls: Output, names: &Hash, rows: &[Row], contents: &[Hash], unit: &Unit<'_>) -> Result<Vec<EncodedPart>> {
+    encode_with_slot(&decls, names, rows, contents, unit, None, &mut Ok)
+}
+
+fn encode_with_slot(
+    decls: &Output,
+    names: &Hash,
+    rows: &[Row],
+    contents: &[Hash],
+    unit: &Unit<'_>,
+    imports: Option<&registry_cache::Imports>,
+    place: &mut impl FnMut(u32) -> k::Result<u32>,
+) -> Result<Vec<EncodedPart>> {
     if decls.len() != rows.len() || contents.len() != rows.len() { return Err(invalid("declaration count")) }
     let mut parts = Vec::with_capacity(decls.len());
+    let mut memo = HashMap::default();
     let mut block_end = 0usize;
-    for (i, (((mut d, block), (_, tag, facts)), content)) in decls.into_iter().zip(rows).zip(contents).enumerate() {
-        if *tag == MODULE_OPAQUE && let Decl::Def { reducible, .. } = &mut d {
-            *reducible = false;
-        }
+    for (i, (((d, block), (_, tag, facts)), content)) in decls.iter().zip(rows).zip(contents).enumerate() {
         if (i < block_end) != (*tag == nominal::GENERATED) {
             return Err(invalid("declaration kind"))
         }
-        match (&d, &block, *tag) {
+        match (d, block, *tag) {
             (Decl::Def { .. }, None, 1 | 2 | MODULE_OPAQUE) => {}
             (Decl::Axiom { .. }, None, 0 | nominal::GENERATED) => {}
             (Decl::Axiom { .. }, Some(b @ Decl::IndBlock(_)), nominal::IND)
@@ -402,40 +446,60 @@ fn encode(decls: Output, names: &Hash, rows: &[Row], contents: &[Hash], unit: &U
             }
             _ => return Err(invalid("declaration kind")),
         }
-        let (ty, arity, has_value) = match &d {
-            Decl::Def { ty, univ_params, .. } => (ty, *univ_params, true),
-            Decl::Axiom { ty, univ_params } => (ty, *univ_params, false),
+        let may_be_class_alias = match d {
+            Decl::Def { ty, body, .. } if *tag == 1 => {
+                imports.is_some_and(|imp| imp.may_return_class(ty, body))
+            }
+            _ => false,
+        };
+        let (ty, arity, stored) = match d {
+            Decl::Def { ty, body, univ_params, reducible } => {
+                let to_encode = Decl::Def {
+                    univ_params: *univ_params,
+                    ty: ty.clone(),
+                    body: body.clone(),
+                    reducible: *reducible && *tag != MODULE_OPAQUE,
+                };
+                let stored = wire::encode_remapped(std::slice::from_ref(&to_encode), place).map_err(|e| match e {
+                    k::Error::Wire | k::Error::Depth => too_deep(unit, rows, i),
+                    e => invalid(e),
+                })?;
+                (ty, *univ_params, stored)
+            }
+            Decl::Axiom { ty, univ_params } => (ty, *univ_params, Vec::new()),
             _ => return Err(invalid("unsupported declaration")),
         };
-        let stored = if has_value {
-            wire::encode(std::slice::from_ref(&d)).map_err(|e| match e {
-                k::Error::Wire | k::Error::Depth => too_deep(unit, rows, i),
-                e => invalid(e),
-            })?
-        } else { Vec::new() };
+        let has_value = !stored.is_empty();
+        let value = if has_value { value_hash(&stored, names) } else { [0; 32] };
+        let ty = remap_with(ty, &mut memo, place)?;
+        let block = block.as_ref().map(|b| nominal::map(b, |e| remap_with(e, &mut memo, place))).transpose()?;
         let mut interface = Vec::with_capacity(128);
         interface.extend(facts);
         interface.extend(content);
-        if has_value { interface.extend(value_hash(&stored, names)); }
+        if has_value { interface.extend(value); }
+        let sig_offset = interface.len();
         let sig = Decl::Axiom { ty: ty.clone(), univ_params: arity };
         let mut envelope = vec![sig];
-        envelope.extend(block);
+        if let Some(b) = &block { envelope.push(b.clone()); }
         interface.extend(wire::encode(&envelope).map_err(|e| match e {
             k::Error::Wire | k::Error::Depth => too_deep(unit, rows, i),
             e => invalid(e),
         })?);
-        parts.push((u16::from(*tag), interface, stored));
+        parts.push(EncodedPart { kind: u16::from(*tag), interface, sig_offset, stored, univ_params: arity, ty, value, block, may_be_class_alias });
     }
     Ok(parts)
 }
 
-fn join(header: &[u8], parts: &[Part], rows: &[Row]) -> Result<Vec<u8>> {
+fn join_with_refs(header: &[u8], parts: &[EncodedPart], rows: &[Row]) -> Result<(Vec<u8>, Vec<Option<store::BodyRef>>)> {
     let mut entries = Vec::with_capacity(parts.len() + 1);
     entries.push(store::Decl { kind: MODULE, flags: 0, interface: header, body: &[] });
-    entries.extend(parts.iter().zip(helper_flags(rows)).map(|((kind, interface, body), flags)| store::Decl {
-        kind: *kind, flags, interface, body,
+    entries.extend(parts.iter().zip(helper_flags(rows)).map(|(part, flags)| store::Decl {
+        kind: part.kind,
+        flags: flags | if part.may_be_class_alias { CLASS_ALIAS_FLAG } else { 0 },
+        interface: &part.interface,
+        body: &part.stored,
     }));
-    store::encode(&entries).map_err(invalid)
+    store::encode_with_refs(&entries).map_err(invalid)
 }
 
 pub(super) fn publish(path: &Path, bytes: &[u8]) -> Result<File> {
@@ -528,38 +592,263 @@ fn bytes<'a>(data: &mut &'a [u8]) -> Result<&'a [u8]> {
 pub(super) fn text<'a>(data: &mut &'a [u8]) -> Result<&'a str> { std::str::from_utf8(bytes(data)?).map_err(invalid) }
 fn string(data: &mut &[u8]) -> Result<String> { text(data).map(str::to_owned) }
 
-fn reads_header(header: &mut Vec<u8>, imports: &registry_cache::Imports, reads: &RegistryReads) {
+fn known_as_in<'a>(module: &str, visible: &'a [Symbol], scope: Option<&Symbols>, name: &str) -> Option<&'a Symbol> {
+    let named = || visible.iter().filter(|s| s.name == name);
+    named().find(|s| s.module == module).or_else(|| named().find(|s| scope.is_none_or(|scope| scope.contains(s))))
+}
+
+fn reads_header(
+    header: &mut Vec<u8>,
+    imports: &registry_cache::Imports,
+    reads: &RegistryReads,
+    loaded: &[u32],
+    local_hyps: Option<&[String]>,
+) {
     for keys in [&reads.classes, &reads.tables] {
         header.extend((keys.len() as u32).to_le_bytes());
         for key in keys { field(header, key.as_bytes()) }
     }
-    header.extend(digest(&imports.stamp(reads)));
+    match local_hyps {
+        None => header.push(0),
+        Some(hyps) => {
+            header.push(1);
+            header.extend((hyps.len() as u32).to_le_bytes());
+            for h in hyps { field(header, h.as_bytes()) }
+        }
+    }
+    header.extend(digest(&imports.stamp_with_brings(reads, loaded, local_hyps)));
 }
 
-fn read_reads(data: &mut &[u8], imports: &registry_cache::Imports) -> Result<RegistryReads> {
+fn read_reads(
+    data: &mut &[u8],
+    imports: &registry_cache::Imports,
+    loaded: &[u32],
+) -> Result<(RegistryReads, Option<Vec<String>>)> {
     let mut reads = RegistryReads::default();
     for keys in [&mut reads.classes, &mut reads.tables] {
         for _ in 0..number(data)? { keys.insert(string(data)?); }
     }
-    if digest(&imports.stamp(&reads)) != hash(data)? { return Err(invalid("registry dependency changed")) }
-    Ok(reads)
-}
-
-fn registry_header(header: &mut Vec<u8>, imports: &registry_cache::Imports, registry_hash: Hash, reads: &RegistryReads) {
-    header.extend(registry_hash);
-    reads_header(header, imports, reads);
-}
-
-fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Imports) -> Result<(RegistryDelta, RegistryReads, Hash)> {
-    let expected = hash(data)?;
-    let reads = read_reads(data, imports)?;
-    let delta = if expected == [0; 32] {
-        write_delta(&delta_path(path, expected), &[])?;
-        RegistryDelta::default()
-    } else {
-        load_delta(&delta_path(path, expected), expected)?
+    let local_hyps = match take(data, 1)?[0] {
+        0 => None,
+        1 => {
+            let n = number(data)? as usize;
+            let mut hyps = Vec::with_capacity(n);
+            for _ in 0..n { hyps.push(string(data)?); }
+            Some(hyps)
+        }
+        _ => return Err(invalid("local hyps flag")),
     };
-    Ok((delta, reads, expected))
+    if digest(&imports.stamp_with_brings(&reads, loaded, local_hyps.as_deref())) != hash(data)? {
+        return Err(invalid("registry dependency changed"))
+    }
+    Ok((reads, local_hyps))
+}
+
+fn load_delta_checked(path: &Path, expected: Hash) -> Result<RegistryDelta> {
+    if expected == [0; 32] {
+        write_delta(&delta_path(path, expected), &[])?;
+        Ok(RegistryDelta::default())
+    } else {
+        load_delta(&delta_path(path, expected), expected)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_receipt_meta(
+    name: &str,
+    unit: &Unit<'_>,
+    phase: u8,
+    dependencies: &[String],
+    rows: &[Signature],
+    numbered: &[Symbol],
+    visible: &[Symbol],
+    scope: Option<&Symbols>,
+    registry_hash: Hash,
+    delta: &RegistryDelta,
+    registry_reads: &RegistryReads,
+    test_reads: Option<&RegistryReads>,
+    local_hyps: Option<&[String]>,
+    imports: &registry_cache::Imports,
+    targets: &BTreeMap<String, Hash>,
+    loaded: &[u32],
+    asked: Vec<String>,
+    eligible: bool,
+    selection_names: &[String],
+) -> Result<(receipt::OwnSurface, Option<receipt::SkipInfo>)> {
+    let mut fbytes = Vec::new();
+    for (dep, filter) in unit.imports.iter().zip(&unit.filters) {
+        if !filter.export && filter.selection.is_none() { continue }
+        field(&mut fbytes, dep.as_bytes());
+        fbytes.extend([filter.export as u8, filter.selection.is_some() as u8]);
+        if let Some(names) = &filter.selection {
+            fbytes.extend((names.len() as u64).to_le_bytes());
+            for n in names { field(&mut fbytes, n.as_bytes()); }
+        }
+    }
+    let filters_hash = if fbytes.is_empty() { [0; 32] } else { digest(&fbytes) };
+    let has_facade = unit.filters.iter().any(|f| f.export);
+
+    let mut helpers_bytes = Vec::new();
+    for row in rows {
+        if row.name.starts_with('#') { field(&mut helpers_bytes, row.name.as_bytes()); }
+    }
+    let helpers_hash = if helpers_bytes.is_empty() { [0; 32] } else { digest(&helpers_bytes) };
+
+    let designations_hash = if delta.designations.is_empty() {
+        [0; 32]
+    } else {
+        let mut desigs: Vec<_> = delta.designations.iter().map(|r| {
+            let class_mod = known_as_in(name, visible, scope, &r.class_sym).map_or("", |s| s.module.as_str());
+            (r.op.as_str(), r.method_sym.as_str(), r.class_sym.as_str(), class_mod)
+        }).collect();
+        desigs.sort_unstable();
+        let mut bytes = Vec::new();
+        for (op, m, c, cm) in desigs {
+            for s in [op, m, c, cm] { field(&mut bytes, s.as_bytes()); }
+        }
+        digest(&bytes)
+    };
+
+    let mut laws_bytes = Vec::new();
+    let mut by_table: BTreeMap<&str, Vec<&RegistryRow>> = BTreeMap::new();
+    for row in &delta.entries {
+        by_table.entry(row.table.as_str()).or_default().push(row);
+        if registry::LAWS.contains(&row.table.as_str()) || matches!(row.table.as_str(), "tactic" | "omega") {
+            let sym = numbered.get(row.decl_id as usize).ok_or_else(|| invalid("registry slot"))?;
+            for s in [&row.table, &row.head, &sym.module, &sym.name] { field(&mut laws_bytes, s.as_bytes()); }
+            laws_bytes.extend(row.priority.to_le_bytes());
+            laws_bytes.extend(row.payload_hash);
+        }
+    }
+    let laws_hash = if laws_bytes.is_empty() { [0; 32] } else { digest(&laws_bytes) };
+
+    let runs_hash = if unit.runs.is_empty() {
+        [0; 32]
+    } else {
+        let mut runs: Vec<_> = unit.runs.iter().collect();
+        runs.sort_unstable();
+        let mut bytes = Vec::new();
+        for (sym_name, tactics) in runs {
+            field(&mut bytes, sym_name.as_bytes());
+            bytes.extend((tactics.len() as u32).to_le_bytes());
+            for t in tactics { field(&mut bytes, t.as_bytes()); }
+        }
+        digest(&bytes)
+    };
+
+    let mut by_class: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+    let import_count = numbered.len() - rows.len();
+    for row in &delta.instances {
+        let local = (row.decl_id as usize).checked_sub(import_count).ok_or_else(|| invalid("nonlocal instance"))?;
+        let sig = &rows[local];
+        let out = by_class.entry(row.class_sym.as_str()).or_default();
+        out.extend((row.heads.len() as u32).to_le_bytes());
+        for h in &row.heads { field(out, h.as_bytes()); }
+        out.extend(row.priority.to_le_bytes());
+        out.extend(row.specificity.to_le_bytes());
+        field(out, sig.name.as_bytes());
+        out.extend(sig.interface);
+    }
+    let instance_classes: Vec<(String, Hash)> = by_class.into_iter().map(|(c, b)| (c.to_owned(), digest(&b))).collect();
+
+    let mut tables = Vec::with_capacity(by_table.len());
+    for (tbl, entries) in by_table {
+        let mut bytes = Vec::new();
+        for row in entries {
+            let sym = numbered.get(row.decl_id as usize).ok_or_else(|| invalid("registry slot"))?;
+            for s in [&row.head, &sym.module, &sym.name] { field(&mut bytes, s.as_bytes()); }
+            bytes.extend(row.priority.to_le_bytes());
+            bytes.extend(row.payload_hash);
+        }
+        tables.push((tbl.to_owned(), digest(&bytes)));
+    }
+
+    let mut outline_bytes = Vec::with_capacity(256);
+    field(&mut outline_bytes, name.as_bytes());
+    outline_bytes.extend(filters_hash);
+    outline_bytes.extend((unit.private.len() as u32).to_le_bytes());
+    for p in &unit.private { field(&mut outline_bytes, p.as_bytes()); }
+    outline_bytes.extend(registry_hash);
+    outline_bytes.push(phase);
+    outline_bytes.extend(runs_hash);
+    outline_bytes.extend(digest(&imports.stamp(registry_reads)));
+    outline_bytes.extend((targets.len() as u32).to_le_bytes());
+    for (k, h) in targets {
+        field(&mut outline_bytes, k.as_bytes());
+        outline_bytes.extend(h);
+    }
+    let mut proofs_bytes = Vec::with_capacity(rows.len() * 33);
+    let mut own_rows = Vec::with_capacity(rows.len());
+    outline_bytes.extend((rows.len() as u32).to_le_bytes());
+    for row in rows {
+        field(&mut outline_bytes, row.name.as_bytes());
+        outline_bytes.extend(row.interface);
+        outline_bytes.push(((row.axiom as u8) << 2) | ((row.reducible() as u8) << 1) | (row.module_opaque as u8));
+        proofs_bytes.push(row.proof.is_some().into());
+        proofs_bytes.extend(row.proof.unwrap_or_default());
+        own_rows.push((row.name.clone(), row.interface, unit.private.contains(&row.name)));
+    }
+
+    let own = receipt::OwnSurface {
+        own_outline: digest(&outline_bytes),
+        own_proofs: digest(&proofs_bytes),
+        filters_hash,
+        has_facade,
+        phase,
+        dependencies: dependencies.to_vec(),
+        rows: own_rows,
+        helpers_hash,
+        designations_hash,
+        laws_hash,
+        runs_hash,
+        instance_classes,
+        tables,
+    };
+
+    let skip = eligible.then(|| {
+        let mut loaded_mods_set: BTreeSet<&str> = BTreeSet::new();
+        for sym in &numbered[..import_count] {
+            if sym.module == "#tactics" { continue }
+            loaded_mods_set.insert(sym.module.as_str());
+        }
+        let loaded_mods: Vec<String> = loaded_mods_set.into_iter().map(str::to_owned).collect();
+        let loaded_bloom = receipt::bloom_build_pairs(
+            numbered[..import_count].iter()
+                .filter(|s| s.module != "#tactics")
+                .map(|s| (s.module.as_str(), s.name.as_str())),
+        );
+        let asked_has_member = asked.iter().any(|s| s.starts_with(heather_elab_v2_arena::MEMBER));
+        let asked_bloom = receipt::bloom_build(asked.iter().map(String::as_str));
+        let mut reads_classes: BTreeSet<String> = registry_reads.classes.iter().cloned().collect();
+        let mut reads_tables: BTreeSet<String> = registry_reads.tables.iter().cloned().collect();
+        if let Some(tr) = test_reads {
+            reads_classes.extend(tr.classes.iter().cloned());
+            reads_tables.extend(tr.tables.iter().cloned());
+        }
+        let (age_mods, age_pairs, brings_dst) =
+            imports.skip_dep_mods(registry_reads, test_reads, loaded, local_hyps);
+        let has_glob_export = unit.filters.iter().any(|f| f.export && f.selection.is_none());
+        let glob_bloom = if has_glob_export {
+            receipt::bloom_build(visible.iter().filter(|s| !s.name.starts_with(['#', '$'])).map(|s| s.name.as_str()))
+        } else {
+            Vec::new()
+        };
+        receipt::SkipInfo {
+            loaded_mods,
+            loaded_bloom,
+            asked_bloom,
+            asked_has_member,
+            reads_classes: reads_classes.into_iter().collect(),
+            reads_tables: reads_tables.into_iter().collect(),
+            age_mods,
+            age_pairs,
+            brings_dst,
+            selection_names: selection_names.to_vec(),
+            glob_bloom,
+        }
+    });
+
+    Ok((own, skip))
 }
 
 fn relearn(learned: &Learned, mut term: impl FnMut(&Expr) -> Result<Expr>) -> Result<Learned> {
@@ -657,32 +946,32 @@ fn read_learned(data: &mut &[u8]) -> Result<BTreeMap<usize, Learned>> {
     Ok(all)
 }
 
-/// Number a module's declarations by what it loaded, and not by all that it could have.
-fn compact(compiled: &mut Compiled, imports: usize) -> Result<()> {
+/// Remap learned defaults and registry delta entries to the module's compacted
+/// slot numbering, returning the import-slot lookup map for on-the-fly encoding.
+fn compact_metadata(compiled: &mut Compiled, imports: usize) -> Result<HashMap<u32, u32>> {
     let places: HashMap<_, _> = compiled.touched.iter().zip(0..).map(|(&slot, i)| (slot as u32, i)).collect();
     let (first, count) = (imports as u32, places.len() as u32);
-    let place = |id: u32| if id >= first { Ok(id - first + count) } else { places.get(&id).copied().ok_or(k::Error::Unknown(id)) };
-    let term = |e: &Expr| remap(e, place);
-    for (decl, block) in &mut compiled.output {
-        *decl = match &*decl {
-            Decl::Axiom { univ_params, ty } => Decl::Axiom { univ_params: *univ_params, ty: term(ty)? },
-            Decl::Def { univ_params, ty, body, reducible } => Decl::Def { univ_params: *univ_params, ty: term(ty)?, body: term(body)?, reducible: *reducible },
-            _ => return Err(invalid("unsupported declaration")),
-        };
-        if let Some(b) = block { *b = nominal::map(b, term)?; }
+    let mut place = |id: u32| if id >= first { Ok(id - first + count) } else { places.get(&id).copied().ok_or(k::Error::Unknown(id)) };
+    let old_learned = std::mem::take(&mut compiled.learned);
+    let mut memo = HashMap::default();
+    let mut new_learned = BTreeMap::new();
+    for (&row, learned) in &old_learned {
+        new_learned.insert(row, relearn(learned, |e| remap_with(e, &mut memo, &mut place))?);
     }
-    for learned in compiled.learned.values_mut() { *learned = relearn(learned, term)?; }
+    drop(memo);
+    compiled.learned = new_learned;
     let ids = compiled.delta.entries.iter_mut().map(|r| &mut r.decl_id).chain(compiled.delta.instances.iter_mut().map(|r| &mut r.decl_id));
     for id in ids { *id = place(*id).map_err(invalid)?; }
-    Ok(())
+    Ok(places)
 }
 
 /// `context` is all that the module depends on whatever it asks for, and `forwarded` what
-/// its imports offer. With `whole`, it depends on all of that.
+/// its imports offer. With `whole`, it depends on all of that plus `whole_behind`.
 #[allow(clippy::type_complexity)]
 pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
-    (context, forwarded, whole, test_context, check_tests): (Vec<u8>, Vec<u8>, bool, Option<(Vec<u8>, bool)>, bool),
-    (contents, scope): (&Contents<'_>, Option<&Symbols>), (dependencies, imports, targets): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>),
+    (context, forwarded, whole_behind, whole, test_context, check_tests): (Vec<u8>, Vec<u8>, Vec<u8>, bool, Option<(Vec<u8>, bool)>, bool),
+    (contents, scope, selection_names): (&Contents<'_>, Option<&Symbols>, Vec<String>),
+    (dependencies, imports, targets): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>),
     compile: impl FnOnce(&[Symbol], &RegistryView, bool) -> Result<(Compiled, Module)>)
     -> Result<(Segment, bool, bool)>
 {
@@ -694,7 +983,10 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let mut visible = Sha256::new();
     visible.update(&context);
     let mut input_notest = visible.clone();
-    if whole { input_notest.update(&forwarded); }
+    if whole {
+        input_notest.update(&forwarded);
+        input_notest.update(&whole_behind);
+    }
     input_notest.update(&unit.tokens);
     let key_notest = input_notest.finish();
     let path_of = |key: Hash| {
@@ -702,9 +994,13 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         dir.join(format!("{hex}.k1s"))
     };
     let path_notest = path_of(key_notest);
+    let whole_with_tests = test_context.as_ref().is_some_and(|t| t.1);
     let withtest = test_context.map(|(extra, whole_with_tests)| {
         let mut input = visible.clone();
-        if whole || whole_with_tests { input.update(&forwarded); }
+        if whole || whole_with_tests {
+            input.update(&forwarded);
+            input.update(&whole_behind);
+        }
         input.update(&unit.tokens);
         input.update(b"with-tests/v1");
         input.update(&extra);
@@ -712,24 +1008,32 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         (key, path_of(key))
     });
     visible.update(&forwarded);
-    drop((context, forwarded));
+    drop((context, forwarded, whole_behind));
     // What a data type is, by the names in it.
     let target = |of: &str, own: Option<Hash>| targets.get(of).copied().or(own).ok_or_else(|| invalid("missing derivation target"));
-    // With `fresh`, it was just checked with these imports.
-    let open = |mut file: File, path: &Path, key: Hash, has_test_reads: bool, fresh: Option<&[u32]>| -> Result<_> {
+    let verify_derives = |rows: &[Signature], delta: &RegistryDelta, numbered: &[Symbol]| -> Result<()> {
+        for req in &unit.derives {
+            let expected = target(&req.target, rows.iter().find(|row| row.name == req.target).map(|row| row.content))?;
+            let generated = req.name();
+            let table = format!("derive::{}", req.kind);
+            if !delta.entries.iter().any(|r| r.table == table && r.head == req.target
+                && r.payload_hash == expected && numbered.get(r.decl_id as usize)
+                    .is_some_and(|sym| sym.name == generated && sym.module == name))
+            { return Err(invalid("stale derivation")) }
+        }
+        Ok(())
+    };
+    let open = |mut file: File, path: &Path, key: Hash, has_test_reads: bool| -> Result<_> {
         let bytes = read_segment(&mut file)?;
         let db = store::Segment::open(&bytes).map_err(invalid)?;
         let (actual, mut data) = module_header(&db)?;
         if actual != key { return Err(invalid("module header")) }
-        let (delta, registry_reads, registry_hash) = read_registry(&mut data, path, &imports)?;
-        if has_test_reads { let _ = read_reads(&mut data, &imports)?; }
+        let registry_hash = hash(&mut data)?;
         let record = seen::Record::read(&mut data)?;
-        let loaded = seen.again(&record).or_else(|e| {
-            // Whatever is wrong with the record, the module is correct. It's checked again
-            // next time, and `scripts/test` looks for this name in the profile.
-            let _refused = fresh.map(|_| trace::phase_of("not kept", name));
-            fresh.map(<[u32]>::to_vec).ok_or(e)
-        })?;
+        let loaded = seen.again(&record)?;
+        let (registry_reads, local_hyps) = read_reads(&mut data, &imports, &loaded)?;
+        let test_reads = if has_test_reads { Some(read_reads(&mut data, &imports, &loaded)?.0) } else { None };
+        let delta = load_delta_checked(path, registry_hash)?;
         let learned = read_learned(&mut data)?;
         let warnings = read_warnings(&mut data)?;
         if heather_elab_v2_arena::strict() && !warnings.is_empty() { return Err(invalid("checked for `scripts/respell`")) }
@@ -748,9 +1052,10 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         for (i, ((name, tag, facts), flags)) in schema.iter().zip(helper_flags(&schema)).enumerate() {
             let entry = db.get(i + 1).unwrap();
             let mut data = entry.interface().map_err(invalid)?;
-            if entry.kind != u16::from(*tag) || entry.flags != flags || hash(&mut data)? != *facts {
+            if entry.kind != u16::from(*tag) || (entry.flags & !CLASS_ALIAS_FLAG) != flags || hash(&mut data)? != *facts {
                 return Err(invalid("frontend facts"))
             }
+            let may_be_class_alias = (entry.flags & CLASS_ALIAS_FLAG) != 0;
             if !matches!(*tag, 0 | 1 | 2 | MODULE_OPAQUE | nominal::IND | nominal::COIND | nominal::GENERATED) {
                 return Err(invalid("declaration kind"))
             }
@@ -785,7 +1090,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
             }
             rows.push(Signature { name: name.clone(), univ_params, ty, content, interface,
                 unfolding: (*tag == 1).then_some(value), proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(value),
-                module_opaque: *tag == MODULE_OPAQUE, axiom: *tag == 0 });
+                module_opaque: *tag == MODULE_OPAQUE, axiom: *tag == 0, may_be_class_alias });
             let start = signatures.len();
             if i >= block_end { signatures.extend_from_slice(data) }
             let signature = start..signatures.len();
@@ -793,22 +1098,21 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
         }
         // Check the sidecar against the actual target, even on a warm hit.
         // The module key also pins the complete source and import interfaces.
-        for req in &unit.derives {
-            let expected = target(&req.target, rows.iter().find(|row| row.name == req.target).map(|row| row.content))?;
-            let generated = req.name();
-            let table = format!("derive::{}", req.kind);
-            if !delta.entries.iter().any(|r| r.table == table && r.head == req.target
-                && r.payload_hash == expected && numbered.get(r.decl_id as usize)
-                    .is_some_and(|sym| sym.name == generated && sym.module == name))
-            { return Err(invalid("stale derivation")) }
-        }
+        verify_derives(&rows, &delta, &numbered)?;
         let phase = slots.iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
+        let eligible = !whole && (!has_test_reads || !whole_with_tests);
+        let (own, skip) = build_receipt_meta(
+            name, unit, phase, &dependencies, &rows, &numbered, &all, scope,
+            registry_hash, &delta, &registry_reads, test_reads.as_ref(), local_hyps.as_deref(),
+            &imports, &targets, &loaded, if eligible { record.asked_names() } else { Vec::new() },
+            eligible, &selection_names,
+        )?;
         Ok(Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.to_path_buf(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone().into(),
             imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), rests: OnceLock::new(), numbers: OnceLock::new(), slots: numbered, visible: all, phase, rows, blocks, learned, warnings, interface: exported.finish(), signatures,
-            bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() })
+            bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default(), own, skip })
     };
     let try_open = |p: &Path, k: Hash, has_test_reads: bool| {
-        let one = |fp: &Path| open(File::open(fp)?, p, k, has_test_reads, None);
+        let one = |fp: &Path| open(File::open(fp)?, p, k, has_test_reads);
         one(p).or_else(|_| one(&older(p)))
     };
     let kept = if trace::rechecks(name) {
@@ -836,37 +1140,140 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>,
     let (mut compiled, module) = compile(slots, &imports.view, has_test_reads)?;
     let _writing = trace::phase("write cache");
     let (schema, all) = expand(unit, &compiled.layout, name, slots)?;
-    let rows = contents.own(&module, &all, &schema)?;
+    let content_hashes = contents.own(&module, &all, &schema)?;
     drop(module);
-    compact(&mut compiled, slots.len())?;
+    let local_hyps = imports.collect_local_hyps(&compiled.output, &compiled.learned);
+    let places = compact_metadata(&mut compiled, slots.len())?;
     let loaded: Vec<_> = compiled.touched.iter().map(|&slot| slot as u32).collect();
     let numbered: Vec<_> = compiled.touched.iter().map(|&slot| slots[slot]).chain(all[slots.len()..].iter().copied()).collect();
-    let mut learned = Vec::new();
-    write_learned(&mut learned, &compiled.learned, &compiled.output)?;
-    write_warnings(&mut learned, &compiled.warnings);
-    let parts = encode(compiled.output, &names_hash(&numbered), &schema, &rows, unit)?;
+    let names = names_hash(&numbered);
+    let mut learned_bytes = Vec::new();
+    write_learned(&mut learned_bytes, &compiled.learned, &compiled.output)?;
+    write_warnings(&mut learned_bytes, &compiled.warnings);
+    let (first, count) = (slots.len() as u32, places.len() as u32);
+    let mut place = |id: u32| if id >= first { Ok(id - first + count) } else { places.get(&id).copied().ok_or(k::Error::Unknown(id)) };
+    let parts = encode_with_slot(&compiled.output, &names, &schema, &content_hashes, unit, Some(&imports), &mut place)?;
+    drop(compiled.output);
     let mut header = key.to_vec();
     // The elaborator can say what it derived something for only with the numbers of this build.
     for row in compiled.delta.entries.iter_mut().filter(|row| row.table.starts_with("derive::")) {
-        row.payload_hash = target(&row.head, schema.iter().position(|own| own.0 == row.head).map(|i| rows[i]))?;
+        row.payload_hash = target(&row.head, schema.iter().position(|own| own.0 == row.head).map(|i| content_hashes[i]))?;
     }
-    let (registry_hash, delta) = encode_delta(&compiled.delta)?;
-    registry_header(&mut header, &imports, registry_hash, &compiled.reads);
-    if has_test_reads { reads_header(&mut header, &imports, &compiled.test_reads); }
+    let (registry_hash, delta_bytes) = encode_delta(&compiled.delta)?;
+    // Keep `registry_hash` immediately after `key` for `prune_registry_sidecars`.
+    header.extend(registry_hash);
+    let seen_start = header.len();
     seen.note(&mut header, &loaded, &compiled.asked);
-    header.extend(learned);
+    {
+        let mut seen_data = &header[seen_start..];
+        if seen::Record::read(&mut seen_data).and_then(|r| seen.again(&r)).is_err() {
+            // Whatever is wrong with the record, the module is correct. It's checked again
+            // next time, and `scripts/test` looks for this name in the profile.
+            let _refused = trace::phase_of("not kept", name);
+        }
+    }
+    reads_header(&mut header, &imports, &compiled.reads, &loaded, Some(&local_hyps));
+    if has_test_reads { reads_header(&mut header, &imports, &compiled.test_reads, &loaded, None); }
+    header.extend(learned_bytes);
     header.extend(compiled.layout);
-    let bytes = join(&header, &parts, &schema)?;
-    drop(parts);
-    // Publish the dependency first. Validate our own inode even if another
+    let (bytes, refs) = join_with_refs(&header, &parts, &schema)?;
+    // Publish the dependency first. Keep our own inode even if another
     // builder immediately replaces this key with a different slot layout.
-    write_delta(&delta_path(path, registry_hash), &delta)?;
+    write_delta(&delta_path(path, registry_hash), &delta_bytes)?;
     if fs::read(path).is_ok_and(|old| old != bytes) { let _ = fs::rename(path, older(path)); }
     let file = publish(path, &bytes)?;
     drop(bytes);
-    let mut segment = open(file, path, key, has_test_reads, Some(&loaded))?;
-    segment.registry_view = imports.view;
-    (segment.hydrated, segment.restarts) = (loaded.len(), compiled.restarts);
+
+    // Construct the fresh Segment directly from the already-validated in-memory data,
+    // avoiding re-reading the segment/sidecar from disk and re-decoding every signature.
+    let mut exported = visible;
+    exported.update(&imports.stamp(&compiled.reads));
+    let instance_ids: BTreeSet<_> = compiled.delta.instances.iter().map(|r| r.decl_id as usize).collect();
+    let mut rows = Vec::with_capacity(schema.len());
+    let mut signatures = Vec::new();
+    let mut blocks = BTreeMap::new();
+    let mut block_end = 0usize;
+    let mut bodies = Vec::with_capacity(schema.len());
+    for (i, (((row_name, tag, facts), content), (part, location))) in schema
+        .iter()
+        .zip(content_hashes)
+        .zip(parts.into_iter().zip(refs.into_iter().skip(1)))
+        .enumerate()
+    {
+        if let Some(block) = part.block {
+            let (_, width) = nominal::layout(&block).ok_or_else(|| invalid("block"))?;
+            block_end = i + width;
+            blocks.insert(i, block);
+        }
+        let learned_by = compiled.learned.get(&i).map(|l| learned_hash(l, &numbered, part.univ_params)).transpose()?;
+        let interface = digest(&[&facts[..], &content, learned_by.as_ref().map_or(&[], |l| &l[..])].concat());
+        if !instance_ids.contains(&(loaded.len() + i)) {
+            exported.update(&(row_name.len() as u64).to_le_bytes());
+            exported.update(row_name.as_bytes());
+            exported.update(&interface);
+        }
+        rows.push(Signature {
+            name: row_name.clone(),
+            univ_params: part.univ_params,
+            ty: part.ty,
+            content,
+            interface,
+            unfolding: (*tag == 1).then_some(part.value),
+            proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(part.value),
+            module_opaque: *tag == MODULE_OPAQUE,
+            axiom: *tag == 0,
+            may_be_class_alias: part.may_be_class_alias,
+        });
+        let start = signatures.len();
+        if i >= block_end { signatures.extend_from_slice(&part.interface[part.sig_offset..]) }
+        let signature = start..signatures.len();
+        // Retain reducible definition bytes in memory so downstream importers in the
+        // same build skip disk seeks and body re-decoding; drop opaque proof bytes.
+        let cached_bytes = if *tag == 1 { OnceLock::from(part.stored) } else { OnceLock::new() };
+        bodies.push(Body { location, signature, decoded: OnceLock::new(), bytes: cached_bytes, constants: Default::default(), written: OnceLock::new() });
+    }
+    verify_derives(&rows, &compiled.delta, &numbered)?;
+    let phase = slots.iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
+    let eligible = !whole && (!has_test_reads || !whole_with_tests);
+    let asked = if eligible { compiled.asked.iter().map(|s| s.to_string()).collect() } else { Vec::new() };
+    let (own, skip) = build_receipt_meta(
+        name, unit, phase, &dependencies, &rows, &numbered, &all, scope,
+        registry_hash, &compiled.delta, &compiled.reads,
+        has_test_reads.then_some(&compiled.test_reads), Some(&local_hyps),
+        &imports, &targets, &loaded, asked, eligible, &selection_names,
+    )?;
+    let segment = Segment {
+        name: name.into(),
+        private: unit.private.clone(),
+        hydrated: loaded.len(),
+        restarts: compiled.restarts,
+        source: unit.source.into(),
+        path: path.to_path_buf(),
+        registry_hash,
+        file: Mutex::new(file),
+        dependencies: dependencies.into(),
+        imports: unit.imports.clone(),
+        hidden: Symbols::new(),
+        scope: None,
+        public: OnceLock::new(),
+        rests: OnceLock::new(),
+        numbers: OnceLock::from(names),
+        slots: numbered,
+        visible: all,
+        phase,
+        rows,
+        blocks,
+        learned: compiled.learned,
+        warnings: compiled.warnings,
+        interface: exported.finish(),
+        signatures,
+        bodies,
+        registry_delta: compiled.delta,
+        registry_reads: compiled.reads,
+        registry_view: imports.view,
+        own,
+        skip,
+    };
     Ok((segment, true, tests_checked))
 }
 
@@ -889,30 +1296,29 @@ impl Linked {
         if next as usize != self.symbols.len() { return Err(invalid("wrong symbol count")) }
         let mut pending: Vec<_> = roots.into_iter().collect();
         let mut kept = vec![false; self.decls.len()];
-        let mut terms: Vec<Expr> = Vec::new();
-        let mut seen = HashSet::default();
+        let mut seen: HashSet<*const Node> = HashSet::default();
+        let mut found = BTreeSet::new();
         while let Some(id) = pending.pop() {
             if id >= next { return Err(invalid(id)) }
             let i = starts.partition_point(|&start| start <= id).checked_sub(1).ok_or_else(|| invalid(id))?;
             if std::mem::replace(&mut kept[i], true) { continue }
             let decl = &self.decls[i];
+            found.clear();
             match decl {
-                Decl::Def { ty, body, .. } => terms.extend([ty.clone(), body.clone()]),
-                Decl::Axiom { ty, .. } => terms.push(ty.clone()),
-                block => { nominal::map(block, |term| { terms.push(term.clone()); Ok(term.clone()) })?; }
+                Decl::Def { ty, body, .. } => {
+                    collect_constants(ty, &mut seen, &mut found);
+                    collect_constants(body, &mut seen, &mut found);
+                }
+                Decl::Axiom { ty, .. } => collect_constants(ty, &mut seen, &mut found),
+                block => nominal::visit_exprs(block, |term| collect_constants(term, &mut seen, &mut found))?,
             }
+            pending.extend(&found);
             // A measured function is followed by two theorems that say what it
             // computes. Code generation looks for them there. In a group the
             // name of its equation finds it.
             if equations && matches!(decl, Decl::Def { reducible: true, .. }) {
                 pending.extend((starts[i] + 1..=starts[i] + 2).filter(|&id| id < next
                     && self.symbols[id as usize].name.starts_with(&self.symbols[starts[i] as usize].name)))
-            }
-            while let Some(term) = terms.pop() {
-                if !seen.insert(term.clone()) { continue }
-                if let Node::Const(id, _) = &*term { pending.push(*id) }
-                term.map(&mut terms, |terms, part, _| { terms.push(part.clone()); Ok(part.clone()) },
-                    |_, level| Ok(level.clone())).map_err(invalid)?;
             }
         }
         Ok(kept)
@@ -970,7 +1376,7 @@ struct ReplayRow<'a> {
     rows: &'a [Signature],
     signature: &'a [u8],
     body: Option<&'a [u8]>,
-    slots: &'a [u32],
+    slots: &'a Arc<[u32]>,
     identity: bool,
 }
 
@@ -1028,6 +1434,30 @@ impl Build {
     /// Source elaboration and loading the Build's public signatures are separate.
     pub fn verify_project_arena(&self, fuel: u64) -> Result<()> {
         self.verify_project(fuel, Self::verify_arena)
+    }
+
+    /// Prepare a parallel doubting replay directly from pinned K1DB wire bytes,
+    /// avoiding decoding every theorem proof into reference `k1::Decl` trees.
+    pub fn doubting(&self) -> Result<(k1_arena::Doubting, usize)> {
+        let mut doubting = k1_arena::Doubting::new();
+        let mut count = 0usize;
+        self.replay(None, |row| {
+            count += 1;
+            if let Some(block) = row.block {
+                let ids = doubting.add_nominal(block).map_err(invalid)?;
+                let arity_at = nominal::arities(block)?;
+                let end = ids.end;
+                return row.check_generated(ids, |id, arity, ty| {
+                    let expected = arity_at((end - id) as usize)?;
+                    Ok(expected == arity && doubting.decl_type_matches(id, ty).map_err(invalid)?)
+                })
+            }
+            let sig = &row.rows[0];
+            let id = doubting.add_local(row.signature, row.body.map(<[u8]>::to_vec),
+                row.slots, sig.reducible(), sig.module_opaque).map_err(invalid)?;
+            Ok(id..id + 1)
+        })?;
+        Ok((doubting, count))
     }
 
     /// Check one segment in its linked namespace. Imported theorems contribute
@@ -1185,6 +1615,7 @@ impl Build {
                     end = end.checked_add(1).ok_or_else(|| invalid("too many declarations"))?;
                 }
             }
+            let slots: Arc<[u32]> = slots.into();
             let identity = slots.iter().copied().eq(0..end);
             let local = target.is_none_or(|t| t == name);
             let mut file = owner.file.lock().map_err(|_| invalid("file lock"))?;
@@ -1330,5 +1761,37 @@ mod tests {
         }
         let rows = vec![("one".to_owned(), 0, [0; 32])];
         assert!(encode(vec![(ax, None)], &names, &rows, &[[0; 32]], &unit).is_ok());
+    }
+
+    #[test]
+    fn wire_constants_matches_arena_decode() {
+        use k::LevelExpr as L;
+        let l0 = L::zero();
+        let l1 = L::param(0).succ().unwrap();
+        let c = |id: u32, ls: Vec<L>| Node::Const(id, ls).expr();
+        let n = Node::Nat.expr();
+        let z = Node::Zero.expr();
+        let v = Node::Var(0).expr();
+        let term = Node::ElimNat(
+            Node::Lam(n.clone(), Node::Sort(l1.clone()).expr()).expr(),
+            Node::Pair(
+                Node::Sigma(c(2, vec![l0.clone(), l1.clone()]), Node::Fst(Node::Snd(v.clone()).expr()).expr()).expr(),
+                Node::NatBig(vec![1, 2, 3]).expr(),
+                Node::NatLit(42).expr(),
+            ).expr(),
+            Node::ElimSquash(
+                Node::Squash(Node::Id(c(7, vec![]), Node::Refl(n.clone(), z.clone()).expr(), Node::Triv(l0.clone()).expr()).expr()).expr(),
+                Node::MkSquash(Node::SEq(Node::Unit(l0.clone()).expr(), Node::SRefl(n.clone(), z.clone()).expr(), Node::Empty(l0.clone()).expr()).expr(), c(11, vec![l1.clone()])).expr(),
+                Node::J(Node::ElimEmpty(Node::SEmpty(l0.clone()).expr(), Node::ElimSEmpty(Node::UnsquashEmpty(c(19, vec![])).expr(), z.clone()).expr()).expr(), c(5, vec![]), Node::Pi(n.clone(), Node::App(c(3, vec![]), Node::Succ(z).expr()).expr()).expr()).expr(),
+            ).expr(),
+            c(13, vec![l0]),
+        ).expr();
+        let bytes = wire::encode(&[Decl::Axiom { univ_params: 1, ty: term }]).unwrap();
+        let mut scanned = BTreeSet::new();
+        wire_constants(&bytes, &mut scanned).unwrap();
+        let mut decoded = BTreeSet::new();
+        k1_arena::Arena::new(false).decode_local(&bytes, &mut |id| { decoded.insert(id); Ok(id) }).unwrap();
+        assert_eq!(scanned, decoded);
+        assert_eq!(scanned, BTreeSet::from([2, 3, 5, 7, 11, 13, 19]));
     }
 }

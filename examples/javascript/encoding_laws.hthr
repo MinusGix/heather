@@ -12,7 +12,7 @@ namespace UTF16 {
         ((x - high) * d + (y - low) + base - base) / d + high = x
             ∧ ((x - high) * d + (y - low) + base - base) % d + low = y
     {
-        have parts := div_mod_unique((x - high) * d + (y - low), d, x - high, y - low, Refl(), small);
+        have parts := div_mod_unique(d, x - high, y - low, Refl(), small);
         rw(add_sub_cancel, parts.left, parts.right);
         ⟨sub_add_cancel(high, x, a), sub_add_cancel(low, y, b)⟩
     }

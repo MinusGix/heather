@@ -170,7 +170,7 @@ theorem Growing::on_piece_right(
     have ⟨first, linux⟩ := Space::on_first(h.space, start, size, h.has(t.there), f);
     have after := h.on_words(start, size, t.there, f, keeps);
     have both: f(part, Space::part_len(h.space, start, size, h.has(t.there))) = (took.fst, took.snd.pages.words) :=
-        piece_take_is(part, p.count, n, t.region, _).trans(cong_fn(λ (r: Room<Alone(p.count), p.count>) => (Room::take(r, n).fst, Room::take(r, n).snd.pages.words), piece_is(p.heap.room, part, t.region, _, words)));
+        piece_take_is(part, p.count, n, t.region, _).trans(cong_fn(λ (r: Room<Alone(p.count), p.count>) => (Room::take(r, n).fst, Room::take(r, n).snd.pages.words), piece_is(p.heap.room, t.region, _, words)));
     have same_first: got.fst = took.fst := first.trans(cong_fn(λ (x: Option<u64> × List<u64>) => x.fst, both));
     have same_words: got.snd.space.words = h.space.words.put_window(p.start, took.snd.pages.words) :=
         after.trans(cong_fn(λ (x: Option<u64> × List<u64>) => h.space.words.put_window(start.to_nat(), x.snd), both).trans(cong_fn(λ (k: ℕ) => h.space.words.put_window(k, took.snd.pages.words), is)));

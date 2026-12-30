@@ -178,15 +178,20 @@ impl Work<'_> {
         };
         Ok(step.then(l, Path::binary(l.add, l.add_cong, factor.reverse(l).then(l, reduced), self.scale(k, t, d + 1)?)))
     }
-    fn normalize(&mut self, t: &Expr, d: usize) -> Result<Path> {
+    fn normalize(&mut self, t: &Expr, d: usize, memo: &mut HashMap<usize, Path>) -> Result<Path> {
+        let leaf = matches!(&**t, Zero | NatLit(_) | NatBig(_) | Var(_));
+        let key = dag::ptr(t);
+        if !leaf && let Some(path) = memo.get(&key) {
+            return Ok(path.clone());
+        }
         self.f.charge(REWRITE_COST)?;
         if d > 80 {
             return Err(Fuel);
         }
         let l = self.l;
-        match &**t {
-            Zero => Ok(Path::same(z())),
-            NatLit(_) | NatBig(_) => Ok(Path::same(self.literal(number(t).ok_or(Overflow)?)?)),
+        let out = match &**t {
+            Zero => Path::same(z()),
+            NatLit(_) | NatBig(_) => Path::same(self.literal(number(t).ok_or(Overflow)?)?),
             Var(i) => {
                 if let Some(path) = self.variables.get(i) { return Ok(path.clone()) }
                 let h = self.mul(&self.literal(1)?, t);
@@ -194,38 +199,43 @@ impl Work<'_> {
                 let q = Path { from: self.add(&h, &z()), to: h.clone(), p: c(l.add_zero).app(h) };
                 let path = q.then(l, p).reverse(l);
                 self.variables.insert(*i, path.clone());
-                Ok(path)
+                return Ok(path);
             }
             Succ(x) => {
-                let a = self.normalize(x, d + 1)?;
+                let a = self.normalize(x, d + 1, memo)?;
                 let end = self.merge(&self.literal(1)?, &a.to, 0)?;
-                Ok(a.succ(l).then(l, end))
+                a.succ(l).then(l, end)
             }
             _ => {
                 let (id, x, y) = split(t).ok_or(Unsupported)?;
-                let a = self.normalize(x, d + 1)?;
-                let b = self.normalize(y, d + 1)?;
+                let a = self.normalize(x, d + 1, memo)?;
+                let b = self.normalize(y, d + 1, memo)?;
                 if id == l.add {
                     let end = self.merge(&a.to, &b.to, 0)?;
-                    return Ok(Path::binary(id, l.add_cong, a, b).then(l, end));
-                }
-                let mut path = Path::binary(id, l.mul_cong, a, b);
-                let (_, left, right) = split(&path.to).ok_or(Unsupported)?;
-                let end = if let Some(k) = number(left) {
-                    self.scale(k, right, 0)?
+                    Path::binary(id, l.add_cong, a, b).then(l, end)
                 } else {
-                    let k = number(right).ok_or(Nonlinear)?;
-                    let end = self.scale(k, left, 0)?;
-                    let swap = Path {
-                        from: path.to.clone(), to: end.from.clone(),
-                        p: c(l.mul_comm).apps([right.clone(), left.clone()]),
+                    let mut path = Path::binary(id, l.mul_cong, a, b);
+                    let (_, left, right) = split(&path.to).ok_or(Unsupported)?;
+                    let end = if let Some(k) = number(left) {
+                        self.scale(k, right, 0)?
+                    } else {
+                        let k = number(right).ok_or(Nonlinear)?;
+                        let end = self.scale(k, left, 0)?;
+                        let swap = Path {
+                            from: path.to.clone(), to: end.from.clone(),
+                            p: c(l.mul_comm).apps([right.clone(), left.clone()]),
+                        };
+                        path = path.then(l, swap);
+                        end
                     };
-                    path = path.then(l, swap);
-                    end
-                };
-                Ok(path.then(l, end))
+                    path.then(l, end)
+                }
             }
+        };
+        if !leaf {
+            memo.insert(key, out.clone());
         }
+        Ok(out)
     }
     pub(super) fn replay(
         &mut self,
@@ -266,17 +276,19 @@ impl Work<'_> {
             level = next;
         }
         let b = level.pop().ok_or(Unsupported)?;
-        let left = self.normalize(&b.a, 0)?;
         let (rhs, p) = if gap == 1 {
             (b.b, b.p)
         } else {
             let extra = self.literal(gap.checked_sub(1).ok_or(Overflow)?)?;
             (self.add(&extra, &b.b), l.aux(Aux::Pad)?.apps([b.a.clone(), b.b, extra, b.p]))
         };
-        let right = self.normalize(&s(rhs.clone()), 0)?;
+        let s_rhs = s(rhs.clone());
+        let mut norm_memo = HashMap::new();
+        let left = self.normalize(&b.a, 0, &mut norm_memo)?;
+        let right = self.normalize(&s_rhs, 0, &mut norm_memo)?;
 
         let equality = right.then(l, left.reverse(l));
-        let bad = c(l.cast).apps([s(rhs.clone()), rhs.clone(), b.a, rhs.clone(),
+        let bad = c(l.cast).apps([s_rhs, rhs.clone(), b.a, rhs.clone(),
             equality.p, refl(rhs.clone()), p]);
         Ok(c(l.absurd).apps([rhs, bad]))
     }

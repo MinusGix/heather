@@ -1,7 +1,5 @@
 // How many elements finite sets have: inclusion and exclusion, inclusion of
 // sets, images, the pigeonhole principle, products and powers.
-//
-// workaround: [[set-literal-as-first-argument]]. `[x]` will do where this says `FinSet::of([x])` as the first argument.
 export import self::set;
 export import self::orders;
 import std::core::condition;
@@ -40,7 +38,7 @@ namespace FinSet<A: Compare> {
     }
 
     theorem size_insert({ x: A }, { s: FinSet<A> }, new: x ∉ s): ([x] ∪ s).size() = 1 + s.size() {
-        size_union(ext(λ a => by ground(has_inter(FinSet::of([x]), s, a), has_single(x, a), A.eq_bit(a, x), new)))
+        size_union(ext(λ a => by ground(has_inter([x], s, a), has_single(x, a), A.eq_bit(a, x), new)))
     }
 
     theorem size_diff({ s, t: FinSet<A> }, h: s ⊆ t): s.size() + (t ∖ s).size() = t.size() {
@@ -112,7 +110,7 @@ namespace FinSet<A: Compare, B: Compare> {
     }
 
     theorem image_insert(x: A, s: FinSet<A>, f: A → B): ([x] ∪ s).image(f) = [f(x)] ∪ s.image(f) {
-        image_union(FinSet::of([x]), s, f)
+        image_union([x], s, f)
     }
 
     theorem image_congr(s: FinSet<A>, { f, g: A → B }, h: ∀ a ∈ s, f(a) = g(a)): s.image(f) = s.image(g) {
@@ -149,8 +147,8 @@ namespace FinSet<A: Compare, B: Compare> {
             λ _ => Refl(),
             λ x s new ih inj => {
                 have here: x ∈ [x] ∪ s :=
-                    by ground(FinSet::has_union(FinSet::of([x]), s, x), FinSet::has_single(x, x), A.eq_bit(x, x));
-                have there: (∀ a ∈ s, a ∈ [x] ∪ s) := FinSet::le_union_right(FinSet::of([x]), s);
+                    by ground(FinSet::has_union([x], s, x), FinSet::has_single(x, x), A.eq_bit(x, x));
+                have there: (∀ a ∈ s, a ∈ [x] ∪ s) := FinSet::le_union_right([x], s);
                 have fresh: f(x) ∉ s.image(f) := λ again => {
                     let ⟨a, m, e⟩ := FinSet::has_image(s, f, f(x)).mp(again);
                     have same: a = x := inj(a, x, there(a, m), here, e);

@@ -144,11 +144,11 @@ namespace Perm {
         of_picks(x, xs ++ [x, ..ys], xs ++ ys, Picks::append_l(x, xs, [x, ..ys], ys, PickHead(ys)))
     }
 
-    theorem of_eq<A>(xs, ys: List<A>, h: xs = ys): Perm(A, xs, ys) { rw(h); refl(ys) }
+    theorem of_eq<A>({ xs, ys: List<A> }, h: xs = ys): Perm(A, xs, ys) { rw(h); refl(ys) }
 
     theorem append_comm<A>(xs, ys: List<A>): Perm(A, xs ++ ys, ys ++ xs) {
         match xs {
-            [] => of_eq(ys, ys ++ [], append_nil(ys)),
+            [] => of_eq(append_nil(ys)),
             [x, ..t] with (ih) =>
                 PTrans([x, ..t ++ ys], [x, ..ys ++ t], ys ++ [x, ..t], PCons(x, t ++ ys, ys ++ t, ih), middle(x, ys, t)),
         }
@@ -318,14 +318,14 @@ namespace Perm {
     ): PickImage(x, [b, a, ..t], r) {
         match Picks::view(x, [a, b, ..t], r, h) {
             Inl(e) =>
-                ⟨[b, ..t], (PickLater(b, [a, ..t], t, Picks::eq_head(x, a, t, e.fst)), of_eq(r, [b, ..t], e.snd))⟩,
+                ⟨[b, ..t], (PickLater(b, [a, ..t], t, Picks::eq_head(x, a, t, e.fst)), of_eq(e.snd))⟩,
             Inr(w) => match Picks::view(x, [b, ..t], w.witness, w.proof.fst) {
                 Inl(e) =>
-                    ⟨[a, ..t], (Picks::eq_head(x, b, [a, ..t], e.fst), of_eq(r, [a, ..t], w.proof.snd.trans(cong_fn(Cons<A>(a), e.snd))))⟩,
+                    ⟨[a, ..t], (Picks::eq_head(x, b, [a, ..t], e.fst), of_eq(w.proof.snd.trans(cong_fn(Cons<A>(a), e.snd))))⟩,
                 Inr(q) => {
                     let u := q.witness;
                     let e := w.proof.snd.trans(cong_fn(Cons<A>(a), q.proof.snd));
-                    ⟨[b, a, ..u], (PickLater(b, [a, ..t], [a, ..u], PickLater(a, t, u, q.proof.fst)), PTrans(r, [a, b, ..u], [b, a, ..u], of_eq(r, [a, b, ..u], e), PSwap(a, b, u)))⟩
+                    ⟨[b, a, ..u], (PickLater(b, [a, ..t], [a, ..u], PickLater(a, t, u, q.proof.fst)), PTrans(r, [a, b, ..u], [b, a, ..u], of_eq(e), PSwap(a, b, u)))⟩
                 },
             },
         }
@@ -337,10 +337,10 @@ namespace Perm {
         match p {
             PNil => λ r h => false_elim(Picks::view(x, [], r, h)),
             PCons(a, t, u, q) with (ih) => λ r h => match Picks::view(x, [a, ..t], r, h) {
-                Inl(e) => ⟨u, (Picks::eq_head(x, a, u, e.fst), PTrans(r, t, u, of_eq(r, t, e.snd), q))⟩,
+                Inl(e) => ⟨u, (Picks::eq_head(x, a, u, e.fst), PTrans(r, t, u, of_eq(e.snd), q))⟩,
                 Inr(w) => {
                     let v := ih(w.witness, w.proof.fst);
-                    ⟨[a, ..v.witness], (PickLater(a, u, v.witness, v.proof.fst), PTrans(r, [a, ..w.witness], [a, ..v.witness], of_eq(r, [a, ..w.witness], w.proof.snd), PCons(a, w.witness, v.witness, v.proof.snd)))⟩
+                    ⟨[a, ..v.witness], (PickLater(a, u, v.witness, v.proof.fst), PTrans(r, [a, ..w.witness], [a, ..v.witness], of_eq(w.proof.snd), PCons(a, w.witness, v.witness, v.proof.snd)))⟩
                 },
             },
             PSwap(a, b, t) => picks_swap(x, a, b, t),
@@ -354,9 +354,9 @@ namespace Perm {
 
     priv theorem cons_inv_rest<A>(x: A, ys, r: List<A>, h: Picks(A, x, [x, ..ys], r)): Perm(A, r, ys) {
         match Picks::view(x, [x, ..ys], r, h) {
-            Inl(e) => of_eq(r, ys, e.snd),
+            Inl(e) => of_eq(e.snd),
             Inr(w) =>
-                PTrans(r, [x, ..w.witness], ys, of_eq(r, [x, ..w.witness], w.proof.snd), of_picks(x, ys, w.witness, w.proof.fst)),
+                PTrans(r, [x, ..w.witness], ys, of_eq(w.proof.snd), of_picks(x, ys, w.witness, w.proof.fst)),
         }
     }
 
@@ -368,13 +368,13 @@ namespace Perm {
 
 theorem rearrange_perm<A>(xs, ys: List<A>): Rearrange(xs, ys) → Perm(A, xs, ys) {
     match xs generalizing (ys) {
-        [] => λ e => Perm::of_eq([], ys, e),
+        [] => λ e => Perm::of_eq(e),
         [x, ..t] with (ih) => λ h => {
             let w := h.witness;
             let u := w.pre ++ w.post;
             let v := w.pre ++ [x, ..w.post];
-            let q := PTrans(t, w.rest, u, ih(w.rest, h.proof), Perm::of_eq(w.rest, u, w.after));
-            PTrans([x, ..t], [x, ..u], ys, PCons(x, t, u, q), PTrans([x, ..u], v, ys, Perm::middle(x, w.pre, w.post), Perm::of_eq(v, ys, w.before)))
+            let q := PTrans(t, w.rest, u, ih(w.rest, h.proof), Perm::of_eq(w.after));
+            PTrans([x, ..t], [x, ..u], ys, PCons(x, t, u, q), PTrans([x, ..u], v, ys, Perm::middle(x, w.pre, w.post), Perm::of_eq(w.before)))
         },
     }
 }

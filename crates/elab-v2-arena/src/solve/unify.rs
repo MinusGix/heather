@@ -985,6 +985,22 @@ impl Arena {
             let Some((a, b)) = self.unlike(module, a, b, d)? else { return Ok(None) };
             (self.whnf(module, a, d)?, self.whnf(module, b, d)?)
         };
+        // Unfolding can expose a class projection waiting on an instance hole
+        // (for instance `i.follow().at` -> `f.way.to(i.at)`).
+        let is_obs = |x: Node| matches!(x, Global(id, _) if module.observations.contains_key(&id));
+        if (defer || self.trying) && self.flex(a).is_none() && self.flex(b).is_none()
+            && differ(self.head_of(a), self.head_of(b))
+            && (is_obs(self.head_of(a)) || is_obs(self.head_of(b)))
+        {
+            let (a2, wa) = self.settle(module, a, d)?;
+            let (b2, wb) = self.settle(module, b, d)?;
+            if wa.is_some() != wb.is_some() && differ(self.head_of(a2), self.head_of(b2)) {
+                ensure(!self.trying, crate::calls::UNDECIDED)?;
+                self.wait(a2, b2, [None; 2])?;
+                self.waiting.last_mut().unwrap().instance = true;
+                return Ok(None);
+            }
+        }
         // Parts of an expensive value are often expensive too.
         if self.impatient(start, d) && let Some(same) = self.ask_same(module, original.0, original.1)? {
             return ensure(same, "type mismatch").map(|()| None);

@@ -6,6 +6,15 @@ import self::number_vanishing;
 namespace JSWord {
     fn last(w, k, r: ℕ) → ℕ { 2 ^ (53 + k) - 2 ^ w + r }
 
+    priv theorem period(
+        a, b, p, r: ℕ,
+        twice: b = a + a,
+        span: p <= a,
+        small: r < p,
+    ): a <= b - p + r ∧ b - p + r < b ∧ b - p + r + p = b + r {
+        ⟨by omega, by omega, by omega⟩
+    }
+
     theorem last_range(w, k, r: ℕ, fits: w <= 52, small: r < 2 ^ w):
         2 ^ (52 + k) <= last(w, k, r) ∧ last(w, k, r) < 2 ^ (53 + k) ∧ last(w, k, r) + 2 ^ w = 2 ^ (53 + k) + r
     {
@@ -15,8 +24,7 @@ namespace JSWord {
             Refl()
         };
         have a := pow_le_pow_r(2, w, 52 + k, two_positive, by omega);
-        rw(last);
-        ⟨by omega, by omega, by omega⟩
+        period(_, _, _, _, twice, a, small)
     }
 
     theorem last_mod(w, k, r: ℕ, fits: w <= 52, small: r < 2 ^ w): last(w, k, r) % 2 ^ w = r {

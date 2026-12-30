@@ -4,8 +4,6 @@
 //
 // Another operation is another value of the class `AddCommMonoid`. `s.prod(f)`
 // multiplies, with `*` in the place of `+`.
-//
-// workaround: [[set-literal-as-first-argument]]. `[x]` will do where this says `FinSet::of([x])` as the first argument.
 export import self::map;
 export import std::data::list::sum;
 import std::core::loop;
@@ -55,7 +53,7 @@ namespace FinSet<A: Compare, B: AddCommMonoid> {
     // One new element.
     theorem sum_insert({ x: A }, { s: FinSet<A> }, new: x ∉ s, f: A → B): ([x] ∪ s).sum(f) ≈ f(x) + s.sum(f) {
         have apart: [x] ∩ s = [] :=
-            FinSet::ext(λ a => by ground(FinSet::has_inter(FinSet::of([x]), s, a), FinSet::has_single(x, a), A.eq_bit(a, x), new));
+            FinSet::ext(λ a => by ground(FinSet::has_inter([x], s, a), FinSet::has_single(x, a), A.eq_bit(a, x), new));
         B.trans(sum_of_union(apart, f), B.add_congr(sum_of_single(x, f), B.refl(_)))
     }
 
@@ -85,7 +83,7 @@ theorem FinSet::sum_le_list<A: Compare>(xs: List<A>, f: A → ℕ):
         [x, ..t] with (ih) => λ s all => if here: x ∈ s {
             let rest: FinSet<A> := s ∖ [x];
             have parts: s = [x] ∪ rest :=
-                FinSet::ext(λ a => by ground(FinSet::has_union(FinSet::of([x]), rest, a), FinSet::has_diff(s, [x], a), FinSet::has_single(x, a), A.eq_bit(a, x), here));
+                FinSet::ext(λ a => by ground(FinSet::has_union([x], rest, a), FinSet::has_diff(s, [x], a), FinSet::has_single(x, a), A.eq_bit(a, x), here));
             have new: x ∉ rest := by ground(FinSet::has_diff(s, [x], x), FinSet::has_single(x, x), A.eq_bit(x, x));
             have total: s.sum(f) = f(x) + rest.sum(f) :=
                 cong_fn(λ s => s.sum(f), parts).trans(FinSet::sum_insert(new, f));

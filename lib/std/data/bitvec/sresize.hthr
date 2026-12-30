@@ -63,7 +63,7 @@ namespace BitVec {
     }
 
     theorem copies_step(
-        s: Bool, v, p, q: ℕ,
+        s: Bool, v, p: ℕ, { q: ℕ },
         h: v + Nat::of_bit(s) = s.select(p, 0),
         high: q = p + p,
     ): v + v + Nat::of_bit(s) + Nat::of_bit(s) = s.select(q, 0) {
@@ -87,12 +87,12 @@ namespace BitVec {
                 _ => Refl(),
             },
             w + 1 with (ih) =>
-                cong_fn(λ (v: ℕ) => v + Nat::of_bit(s), to_nat_cons(s, tabulate(w, λ i => s))).trans(copies_step(s, _, _, _, ih, pow_two_succ_add(w))),
+                cong_fn(λ (v: ℕ) => v + Nat::of_bit(s), to_nat_cons(s, tabulate(w, λ i => s))).trans(copies_step(s, _, _, ih, pow_two_succ_add(w))),
         }
     }
 
     theorem widen_step(
-        s: Bool, v, y, b, p, q, p2, q2: ℕ,
+        s: Bool, v, y, b, p, q: ℕ, { p2, q2: ℕ },
         h: v + s.select(p, 0) = y + s.select(q, 0),
         low: p2 = p + p,
         high: q2 = q + q,
@@ -123,7 +123,7 @@ namespace BitVec {
             BCons(k, b, y) with (ih) => match w {
                 0 => false_elim(nat_succ_not_le_zero(k, le)),
                 w + 1 =>
-                    cong_fn(λ (v: ℕ) => v + s.select(2 ^ Succ(k), 0), to_nat_cons(b, widen_bits(w, k, y, s))).trans(widen_step(s, _, _, Nat::of_bit(b), _, _, _, _, ih(w, s, by omega), pow_two_succ_add(k), pow_two_succ_add(w)).trans(cong_fn(λ (v: ℕ) => v + s.select(2 ^ Succ(w), 0), to_nat_cons(b, y).symm))),
+                    cong_fn(λ (v: ℕ) => v + s.select(2 ^ Succ(k), 0), to_nat_cons(b, widen_bits(w, k, y, s))).trans(widen_step(s, _, _, Nat::of_bit(b), _, _, ih(w, s, by omega), pow_two_succ_add(k), pow_two_succ_add(w)).trans(cong_fn(λ (v: ℕ) => v + s.select(2 ^ Succ(w), 0), to_nat_cons(b, y).symm))),
             },
         }
     }

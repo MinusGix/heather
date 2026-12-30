@@ -67,7 +67,7 @@ namespace ShiftProbe {
     }
 
     theorem drop(neg: Bool, q, k, r: ℕ, h: r < 2 ^ k): signed(neg, q * 2 ^ k + r).shr(k) = signed(neg, q) {
-        have eq: Nat::shr(q * 2 ^ k + r, k) = q := { rw(shr_eq_div); div_mod_unique(_, 2 ^ k, q, r, Refl(), h).left };
+        have eq: Nat::shr(q * 2 ^ k + r, k) = q := { rw(shr_eq_div); div_mod_unique(2 ^ k, q, r, Refl(), h).left };
         match neg {
             true => cong_fn(NegSucc, eq),
             false => cong_fn(OfNat, eq),

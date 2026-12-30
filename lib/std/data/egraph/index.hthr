@@ -26,5 +26,5 @@ theorem EGraph::parent_uses<Op, R>(
 }
 
 theorem EGraph::parents_bound<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>): g.parents(classes).len() <= g.size() {
-    le_cast(g.parents(classes).len(), g.parents(classes).len(), g.node_ids().len(), g.size(), Refl(), len_range(g.size()), len_filter(g.node_ids(), g.uses(classes)))
+    le_cast(Refl(), len_range(g.size()), len_filter(g.node_ids(), g.uses(classes)))
 }

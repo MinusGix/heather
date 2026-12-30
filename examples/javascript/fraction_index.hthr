@@ -7,7 +7,7 @@ namespace JSIndex {
         have small := mul_lt_mono_l(m, _, _, pos, mod_lt(n, d, den));
         have step: n / d * (m * d) = m * (n / d * d) := { rw(-mul_assoc, mul_comm(n / d, m), mul_assoc); Refl() };
         have whole: n / d * (m * d) + m * (n % d) = m * n := { rw(step, -mul_add_distr, div_mul_add_mod); Refl() };
-        div_mod_unique(_, _, _, _, whole, small).left
+        div_mod_unique(_, _, _, whole, small).left
     }
 
     theorem sign(negative: Bool, magnitude, output: ℕ, pos: 0 < magnitude):

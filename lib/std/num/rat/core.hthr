@@ -70,7 +70,7 @@ namespace Rat {
     theorem den_int_nonneg(x: Rat): 0 <= x.den_int() { nonneg(x.den()) }
 
     theorem same_of_parts(x, y: Rat, h: x.num = y.num, e: x.den() = y.den()): Rat::Same(x, y) {
-        cong_fn(λ (a: Int) => a * OfNat(y.den()), h).trans(cong_of(λ (b: ℕ) => y.num * OfNat(b), y.den(), x.den(), e))
+        cong_fn(λ (a: Int) => a * OfNat(y.den()), h).trans(cong_of(λ (b: ℕ) => y.num * OfNat(b), e.symm))
     }
 
     // Numerator and denominator both scaled by a common integer factor.
@@ -274,7 +274,7 @@ namespace Rat {
     }
 
     priv theorem reciprocal_cross(k, d: ℕ): OfNat((Succ(k) * Succ(d)) * 1) = OfNat(1 * (Succ(d) * Succ(k))) {
-        cong_ofnat((Succ(k) * Succ(d)) * 1, 1 * (Succ(d) * Succ(k)), by ring)
+        cong_ofnat(by ring)
     }
 
     priv theorem mul_recip_parts(a: Int, d: ℕ):
@@ -495,7 +495,7 @@ namespace Rat {
 
     theorem of_int_neg(a: Int): Rat::of_int(-a) ≈ -Rat::of_int(a) { Refl() }
 
-    theorem of_int_respects(a, b: Int, h: a = b): Rat::of_int(a) ≈ Rat::of_int(b) {
+    theorem of_int_respects({ a, b: Int }, h: a = b): Rat::of_int(a) ≈ Rat::of_int(b) {
         same_of_parts(Rat::of_int(a), Rat::of_int(b), h, Refl())
     }
 
@@ -559,11 +559,11 @@ namespace Rat {
         goal
     }
 
-    theorem num_pos_of_same(x, y: Rat, h: x ≈ y, p: 0 < x.num): 0 < y.num {
+    theorem num_pos_of_same({ x, y: Rat }, h: x ≈ y, p: 0 < x.num): 0 < y.num {
         num_pos(y, Rat::field.lt_congr(pos_of_num(x, p), Rat::field.refl(0), h))
     }
 
-    theorem num_neg_of_same(x, y: Rat, h: x ≈ y, p: x.num < 0): y.num < 0 {
+    theorem num_neg_of_same({ x, y: Rat }, h: x ≈ y, p: x.num < 0): y.num < 0 {
         have neg: x < 0 := (by linarith: x.num * 1 < 0 * x.den_int());
         num_neg(y, Rat::field.lt_congr(neg, h, Rat::field.refl(0)))
     }

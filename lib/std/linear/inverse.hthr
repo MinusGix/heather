@@ -180,7 +180,7 @@ theorem Inverse::none_is_right<K: CommRing>(
     right: A * B ≈ Matrix::identity,
 ): (1: K) ≈ 0 {
     have solves: A * B.column(j) ≈ (Matrix::identity<K, n>).column(j) := by rw(-Matrix::mul_column, right);
-    Solved::none_is_right(A, _, y, gone, K.trans(y.unit_dot(j, inside), one), B.column(j), solves)
+    Solved::none_is_right(A, y, gone, K.trans(y.unit_dot(j, inside), one), B.column(j), solves)
 }
 
 // With an inverse, `A * x ≈ b` has one solution, and here it is.

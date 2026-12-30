@@ -124,7 +124,7 @@ impl Arena {
             && (1..3).all(|i| matches!(self.kinds.get(&(family + i)), Some(Kind::Ctor { rec, .. }) if *rec == family + 3))
     }
     /// Recognize `nil: W 0` and `cons: (n: Nat) → B → W n → W (Succ n)`.
-    fn word_type(&self, family: u32) -> Option<WordType> {
+    pub(super) fn word_type(&self, family: u32) -> Option<WordType> {
         if let Some(&w) = self.words.get(&family) { return Some(w); }
         if !self.two_way(family) { return None; }
         let [f, zero] = self.layer(self.plain_type(family + 1)?, App)?;
@@ -180,14 +180,17 @@ impl Arena {
         };
         Some((family, ops))
     }
+    pub(super) fn register_word_op(&mut self, id: u32, family: u32, op: WordOp) {
+        let Some(mut w) = self.word_type(family) else { return };
+        if op == WordOp::OfNat { w.of_nat = Some(w.of_nat.map_or(id, |first| first.min(id))); }
+        self.words.insert(family, w);
+        self.fast.insert(id, Op::Word(family, op));
+    }
     pub(super) fn recognize_word(&mut self, id: u32, budget: u64) {
         let Some((family, ops)) = self.word_candidates(id) else { return };
         for op in ops {
             let Ok(op) = self.transaction(0, budget, |c| c.justify_word(id, family, op)) else { continue };
-            let Some(mut w) = self.word_type(family) else { return };
-            if op == WordOp::OfNat { w.of_nat = Some(w.of_nat.map_or(id, |first| first.min(id))); }
-            self.words.insert(family, w);
-            self.fast.insert(id, Op::Word(family, op));
+            self.register_word_op(id, family, op);
             return;
         }
     }

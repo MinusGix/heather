@@ -272,7 +272,7 @@ namespace Sha2 {
     }
 
     theorem extend_then(
-        p: Sha2, first, second: ℕ, initial, middle, final: List<BitVec(p.width())>,
+        p: Sha2, first, second: ℕ, initial: List<BitVec(p.width())>, { middle, final: List<BitVec(p.width())> },
         one: p.extend(first, initial) = middle,
         two: p.extend(second, middle) = final,
     ): p.extend(first + second, initial) = final {
@@ -280,7 +280,8 @@ namespace Sha2 {
     }
 
     theorem run_then(
-        p: Sha2, ws: List<BitVec(p.width())>, from, first, second: ℕ, s, middle, final: Sha2State(p.width()),
+        p: Sha2, ws: List<BitVec(p.width())>, from, first, second: ℕ, s: Sha2State(p.width()),
+        { middle, final: Sha2State(p.width()) },
         one: p.run(ws, from, first, s) = middle,
         two: p.run(ws, from + first, second, middle) = final,
     ): p.run(ws, from, first + second, s) = final {
@@ -288,7 +289,7 @@ namespace Sha2 {
     }
 
     theorem schedule_of(
-        p: Sha2, block, window: List<BitVec(p.width())>, count: ℕ,
+        p: Sha2, block: List<BitVec(p.width())>, { window: List<BitVec(p.width())> }, { count: ℕ },
         more: p.rounds() - 16 = count,
         extended: p.extend(count, block.rev()) = window,
     ): p.schedule(block) = window.rev() {
@@ -296,7 +297,8 @@ namespace Sha2 {
     }
 
     theorem compress_of(
-        p: Sha2, h, final: Sha2State(p.width()), block, ws: List<BitVec(p.width())>, count: ℕ,
+        p: Sha2, h: Sha2State(p.width()), { final: Sha2State(p.width()) }, block: List<BitVec(p.width())>,
+        { ws: List<BitVec(p.width())> }, { count: ℕ },
         scheduled: p.schedule(block) = ws,
         many: p.rounds() = count,
         ran: p.run(ws, 0, count, h) = final,
@@ -305,7 +307,7 @@ namespace Sha2 {
     }
 
     theorem hash_of_block(
-        p: Sha2, message: List<BitVec(8)>, block: List<BitVec(p.width())>, final: Sha2State(p.width()),
+        p: Sha2, message: List<BitVec(8)>, block: List<BitVec(p.width())>, { final: Sha2State(p.width()) },
         one: p.blocks(message) = [block],
         compressed: p.compress(p.start(), block) = final,
     ): p.hash(message) = final {
@@ -313,7 +315,7 @@ namespace Sha2 {
     }
 
     theorem digest_of(
-        p: Sha2, message: List<BitVec(8)>, h: Sha2State(p.width()),
+        p: Sha2, message: List<BitVec(8)>, { h: Sha2State(p.width()) },
         hashed: p.hash(message) = h,
     ): p.digest(message) = p.spell(h) {
         cong_fn(p.spell(), hashed)
@@ -341,7 +343,7 @@ namespace Sha2 {
         split: p.rounds() = a + b,
     ): p.compress(h, block) = h.plus(p.run(p.schedule(block), a, b, p.run(p.schedule(block), 0, a, h))) {
         let ws := p.schedule(block);
-        compress_of(p, h, p.run(ws, a, b, p.run(ws, 0, a, h)), block, ws, a + b, Refl(), split, run_add(p, ws, 0, a, h, b))
+        compress_of(p, h, block, Refl(), split, run_add(p, ws, 0, a, h, b))
     }
 
     theorem hash_append(

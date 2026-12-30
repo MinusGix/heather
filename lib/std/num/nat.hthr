@@ -666,14 +666,16 @@ theorem rem_lt(n, d, q, r: ℕ, sp: Nat::DivMod::Spec(n, d, Nat::DivMod::mk(q, r
     }
 }
 
-theorem carry_eq(t, p, r, n: ℕ, h: t + r = n, a: p <= r, b: r < Succ(p)): (Succ(p) + t) + 0 = Succ(n) { by omega }
+priv theorem carry_eq(t, p, r: ℕ, { n: ℕ }, h: t + r = n, a: p <= r, b: r < Succ(p)): (Succ(p) + t) + 0 = Succ(n) {
+    by omega
+}
 
-theorem keep_eq(t, r, n: ℕ, h: t + r = n): t + Succ(r) = Succ(n) { by omega }
+theorem keep_eq(t, r: ℕ, { n: ℕ }, h: t + r = n): t + Succ(r) = Succ(n) { by omega }
 
 theorem digit_spec(n, p, q, r: ℕ, sp: Nat::DivMod::Spec(n, Succ(p), Nat::DivMod::mk(q, r))):
     Nat::DivMod::Spec(Succ(n), Succ(p), Nat::divmod_step(p, Nat::DivMod::mk(q, r)))
 {
-    Reflects::select(Nat::le_bool(p, r), leb_reflects(p, r), Nat::DivMod::mk(Succ(q), 0), Nat::DivMod::mk(q, Succ(r)), λ (s: Nat::DivMod) => Nat::DivMod::Spec(Succ(n), Succ(p), s), λ (h: p <= r) => ⟨carry_eq(q * Succ(p), p, r, n, sp.left, h, rem_lt(n, Succ(p), q, r, sp, nat_lift_le(0, p, nonneg(p)))), Inr(nat_lift_le(0, p, nonneg(p)))⟩, λ (h: p <= r → Empty) => ⟨keep_eq(q * Succ(p), r, n, sp.left), Inr(nat_lift_le(Succ(r), p, lt_of_not_le(r, p, h)))⟩)
+    Reflects::select(Nat::le_bool(p, r), leb_reflects(p, r), Nat::DivMod::mk(Succ(q), 0), Nat::DivMod::mk(q, Succ(r)), λ (s: Nat::DivMod) => Nat::DivMod::Spec(Succ(n), Succ(p), s), λ (h: p <= r) => ⟨carry_eq(q * Succ(p), p, r, sp.left, h, rem_lt(n, Succ(p), q, r, sp, nat_lift_le(0, p, nonneg(p)))), Inr(nat_lift_le(0, p, nonneg(p)))⟩, λ (h: p <= r → Empty) => ⟨keep_eq(q * Succ(p), r, sp.left), Inr(nat_lift_le(Succ(r), p, lt_of_not_le(r, p, h)))⟩)
 }
 
 theorem divmod_step_spec(
@@ -697,10 +699,10 @@ theorem div_mul_add_mod(n, d: ℕ): (n / d) * d + n % d = n { divmod_spec(n, d).
 
 theorem mod_lt(n, d: ℕ, pos: 0 < d): n % d < d { rem_lt(n, d, n / d, n % d, divmod_spec(n, d), pos) }
 
-theorem remainder_bound(t, r, n: ℕ, h: t + r = n): r <= n { by omega }
+theorem remainder_bound(t, r: ℕ, { n: ℕ }, h: t + r = n): r <= n { by omega }
 
 theorem rem_le(n, d, q, r: ℕ, sp: Nat::DivMod::Spec(n, d, Nat::DivMod::mk(q, r))): r <= n {
-    remainder_bound(q * d, r, n, sp.left)
+    remainder_bound(q * d, r, sp.left)
 }
 
 theorem mod_le(n, d: ℕ): n % d <= n { rem_le(n, d, n / d, n % d, divmod_spec(n, d)) }
@@ -713,10 +715,10 @@ theorem round_up_lt(n, a: ℕ, pos: 0 < a): Nat::round_up(n, a) < n + a {
     add_above(n, Nat::padding(n, a), a, padding_lt(n, a, pos))
 }
 
-theorem zero_tail(t, n, r: ℕ, h: t + r = n, e: r = 0): t = n { by omega }
+priv theorem zero_tail(t: ℕ, { n, r: ℕ }, h: t + r = n, e: r = 0): t = n { by omega }
 
 theorem div_mul_of_dvd(n, a: ℕ, h: a ∣ n): (n / a) * a = n {
-    zero_tail((n / a) * a, n, n % a, div_mul_add_mod(n, a), h)
+    zero_tail((n / a) * a, div_mul_add_mod(n, a), h)
 }
 
 theorem below_one(n: ℕ, h: n < 1): n = 0 { by omega }
@@ -732,9 +734,9 @@ theorem add_pos_l(a, b: ℕ, h: 0 < a): 0 < a + b { by omega }
 
 theorem add_pos_r(a, b: ℕ, h: 0 < b): 0 < a + b { by omega }
 
-theorem ne_of_lt(n, m: ℕ, h: n < m, e: n = m): Empty { by omega }
+theorem ne_of_lt({ n, m: ℕ }, h: n < m, e: n = m): Empty { by omega }
 
-theorem ne_of_gt(n, m: ℕ, h: m < n, e: n = m): Empty { by omega }
+theorem ne_of_gt({ n, m: ℕ }, h: m < n, e: n = m): Empty { by omega }
 
 theorem pred_mono(n, m: ℕ): n <= m → n.pred() <= m.pred() {
     match n {
@@ -770,16 +772,16 @@ theorem lt_trichotomy(n, m: ℕ): n < m ∨ n = m ∨ m < n {
     }
 }
 
-theorem le_cast(a, b, c, d: ℕ, l: a = b, r: c = d, h: a <= c): b <= d { by omega }
+theorem le_cast({ a, b, c, d: ℕ }, l: a = b, r: c = d, h: a <= c): b <= d { by omega }
 
-theorem le_congr_iff(a, b, c, d: ℕ, l: a = b, r: c = d): a <= c ↔ b <= d {
-    ⟨le_cast(a, b, c, d, l, r), le_cast(b, a, d, c, l, r)⟩
+theorem le_congr_iff({ a, b, c, d: ℕ }, l: a = b, r: c = d): a <= c ↔ b <= d {
+    ⟨le_cast(l, r), le_cast(l.symm, r.symm)⟩
 }
 
-theorem lt_cast(a, b, c, d: ℕ, l: a = b, r: c = d, h: a < c): b < d { by omega }
+theorem lt_cast({ a, b, c, d: ℕ }, l: a = b, r: c = d, h: a < c): b < d { by omega }
 
-theorem lt_congr_iff(a, b, c, d: ℕ, l: a = b, r: c = d): a < c ↔ b < d {
-    ⟨lt_cast(a, b, c, d, l, r), lt_cast(b, a, d, c, l, r)⟩
+theorem lt_congr_iff({ a, b, c, d: ℕ }, l: a = b, r: c = d): a < c ↔ b < d {
+    ⟨lt_cast(l, r), lt_cast(l.symm, r.symm)⟩
 }
 
 theorem lt_succ_iff_le(n, m: ℕ): n < Succ(m) ↔ n <= m { ⟨nat_lower_le(n, m), nat_lift_le(n, m)⟩ }
@@ -792,7 +794,7 @@ theorem mul_le_mono_l(k, n, m: ℕ, h: n <= m): k * n <= k * m {
 }
 
 theorem mul_le_mono_r(k, n, m: ℕ, h: n <= m): n * k <= m * k {
-    le_cast(k * n, n * k, k * m, m * k, mul_comm(k, n), mul_comm(k, m), mul_le_mono_l(k, n, m, h))
+    le_cast(mul_comm(k, n), mul_comm(k, m), mul_le_mono_l(k, n, m, h))
 }
 
 theorem mul_le_mono(a, b, c, d: ℕ, h: a <= b, g: c <= d): a * c <= b * d {
@@ -822,16 +824,16 @@ theorem one_pow(n: ℕ): 1 ^ n = 1 {
 theorem mul_twice(a, b: ℕ): a * Nat::twice(b) = Nat::twice(a * b) { mul_add_distr(a, b, b) }
 
 theorem pos_factor(q, d: ℕ, h: 0 < d): q <= q * d {
-    le_cast(1 * q, q, d * q, q * d, mul_left_one(q), mul_comm(d, q), mul_le_mono_r(q, 1, d, h))
+    le_cast(mul_left_one(q), mul_comm(d, q), mul_le_mono_r(q, 1, d, h))
 }
 
 theorem quot_le(n, d, q, r: ℕ, sp: Nat::DivMod::Spec(n, d, Nat::DivMod::mk(q, r)), pos: 0 < d): q <= n {
-    le_trans(pos_factor(q, d, pos), le_cast(q * d, q * d, q * d + r, n, Refl(), sp.left, le_add_l(q * d, r)))
+    le_trans(pos_factor(q, d, pos), le_cast(Refl(), sp.left, le_add_l(q * d, r)))
 }
 
 theorem div_le(n, d: ℕ): n / d <= n {
     match d {
-        0 => le_cast(0, n / 0, n, n, div_zero(n), Refl(), nonneg(n)),
+        0 => le_cast(div_zero(n).symm, Refl(), nonneg(n)),
         k + 1 =>
             quot_le(n, Succ(k), n / Succ(k), n % Succ(k), divmod_spec(n, Succ(k)), nat_lift_le(0, k, nonneg(k))),
     }
@@ -839,12 +841,12 @@ theorem div_le(n, d: ℕ): n / d <= n {
 
 theorem half_le(n: ℕ): n.half() <= n { div_le(n, 2) }
 
-theorem zero_product(q, r, n: ℕ, h: q * 0 + r = n): r = n {
+priv theorem zero_product(q, r: ℕ, { n: ℕ }, h: q * 0 + r = n): r = n {
     cong_fn(λ (v: ℕ) => v + r, mul_zero(q).symm).trans(h)
 }
 
 theorem rem_of_zero_divisor(n, q, r: ℕ, sp: Nat::DivMod::Spec(n, 0, Nat::DivMod::mk(q, r))): r = n {
-    zero_product(q, r, n, sp.left)
+    zero_product(q, r, sp.left)
 }
 
 theorem add_sub_cancel(n, m: ℕ): (n + m) - m = n {
@@ -936,31 +938,36 @@ theorem scaled_le(a, b, r, s, d: ℕ, h: a <= b, p: r < s): a * d + r < b * d + 
     increase_tail(a * d, b * d, r, s, mul_le_mono_r(d, a, b, h), p)
 }
 
-theorem unique_quotient(n, d, a, b, r, s: ℕ, x: a * d + r = n, y: b * d + s = n, p: r < d, q: s < d): a = b {
+theorem unique_quotient({ n: ℕ }, d, a, b, r, s: ℕ, x: a * d + r = n, y: b * d + s = n, p: r < d, q: s < d): a = b {
     match lt_trichotomy(a, b) {
         Inl(h) =>
-            ElimEmpty(λ (e: Empty) => a = b, lt_irrefl(n, lt_cast(a * d + r, n, b * d + s, n, x, y, scaled_lt(a, b, r, s, d, h, p)))),
+            ElimEmpty(λ (e: Empty) => a = b, lt_irrefl(n, lt_cast(x, y, scaled_lt(a, b, r, s, d, h, p)))),
         Inr(rest) => match rest {
             Inl(h) => h,
             Inr(h) =>
-                ElimEmpty(λ (e: Empty) => a = b, lt_irrefl(n, lt_cast(b * d + s, n, a * d + r, n, y, x, scaled_lt(b, a, s, r, d, h, q)))),
+                ElimEmpty(λ (e: Empty) => a = b, lt_irrefl(n, lt_cast(y, x, scaled_lt(b, a, s, r, d, h, q)))),
         },
     }
 }
 
-theorem unique_parts(n, d, a, b, r, s: ℕ, x: a * d + r = n, y: b * d + s = n, h: a = b): a = b ∧ r = s {
+theorem unique_parts(
+    { n: ℕ }, d: ℕ, { a, b: ℕ }, r, s: ℕ,
+    x: a * d + r = n,
+    y: b * d + s = n,
+    h: a = b,
+): a = b ∧ r = s {
     ⟨h, add_left_cancel(x.trans(y.symm.trans(cong_fn(λ (v: ℕ) => v * d + s, h.symm))))⟩
 }
 
 theorem positive_bound(r, d: ℕ, h: r < d): 0 < d { by omega }
 
-theorem div_mod_unique(n, d, q, r: ℕ, parts: q * d + r = n, bound: r < d): n / d = q ∧ n % d = r {
-    unique_parts(n, d, n / d, q, n % d, r, div_mul_add_mod(n, d), parts, unique_quotient(n, d, n / d, q, n % d, r, div_mul_add_mod(n, d), parts, mod_lt(n, d, positive_bound(r, d, bound)), bound))
+theorem div_mod_unique({ n: ℕ }, d, q, r: ℕ, parts: q * d + r = n, bound: r < d): n / d = q ∧ n % d = r {
+    unique_parts(d, n % d, r, div_mul_add_mod(n, d), parts, unique_quotient(d, n / d, q, n % d, r, div_mul_add_mod(n, d), parts, mod_lt(n, d, positive_bound(r, d, bound)), bound))
 }
 
-theorem div_of_lt(n, d: ℕ, h: n < d): n / d = 0 { div_mod_unique(n, d, 0, n, Refl(), h).left }
+theorem div_of_lt(n, d: ℕ, h: n < d): n / d = 0 { div_mod_unique(d, 0, n, Refl(), h).left }
 
-theorem mod_of_lt(n, d: ℕ, h: n < d): n % d = n { div_mod_unique(n, d, 0, n, Refl(), h).right }
+theorem mod_of_lt(n, d: ℕ, h: n < d): n % d = n { div_mod_unique(d, 0, n, Refl(), h).right }
 
 theorem mod_mod(n, d: ℕ, p: 0 < d): (n % d) % d = n % d { mod_of_lt(n % d, d, mod_lt(n, d, p)) }
 
@@ -969,11 +976,11 @@ theorem modeq_mod(a, m: ℕ, p: 0 < m): Nat::ModEq(m, a % m, a) { mod_mod(a, m, 
 theorem plus_zero_right(n: ℕ): n + 0 = n { add_comm(n, 0) }
 
 theorem mul_mod_self(k, d: ℕ, p: 0 < d): (k * d) % d = 0 {
-    div_mod_unique(k * d, d, k, 0, plus_zero_right(k * d), p).right
+    div_mod_unique(d, k, 0, plus_zero_right(k * d), p).right
 }
 
 theorem mod_self(d: ℕ, p: 0 < d): d % d = 0 {
-    div_mod_unique(d, d, 1, 0, plus_zero_right(1 * d).trans(mul_left_one(d)), p).right
+    div_mod_unique(d, 1, 0, plus_zero_right(1 * d).trans(mul_left_one(d)), p).right
 }
 
 theorem dvd_refl(a: ℕ, p: 0 < a): a ∣ a { mod_self(a, p) }
@@ -981,19 +988,19 @@ theorem dvd_refl(a: ℕ, p: 0 < a): a ∣ a { mod_self(a, p) }
 theorem dvd_mul_left(a, k: ℕ, p: 0 < a): a ∣ k * a { mul_mod_self(k, a, p) }
 
 theorem half_double(n: ℕ): (n + n).half() = n {
-    div_mod_unique(n + n, 2, n, 0, plus_zero_right(n * 2).trans(mul_two(n)), self_succ(1)).left
+    div_mod_unique(2, n, 0, plus_zero_right(n * 2).trans(mul_two(n)), self_succ(1)).left
 }
 
 theorem even_double(n: ℕ): Nat::Even(n + n) {
-    div_mod_unique(n + n, 2, n, 0, plus_zero_right(n * 2).trans(mul_two(n)), self_succ(1)).right
+    div_mod_unique(2, n, 0, plus_zero_right(n * 2).trans(mul_two(n)), self_succ(1)).right
 }
 
 theorem strict_product(a, b, k: ℕ, h: a < b, p: 0 < k): a * k < b * k {
-    lt_cast(a * k + 0, a * k, b * k + 0, b * k, plus_zero_right(a * k), plus_zero_right(b * k), scaled_lt(a, b, 0, 0, k, h, p))
+    lt_cast(plus_zero_right(a * k), plus_zero_right(b * k), scaled_lt(a, b, 0, 0, k, h, p))
 }
 
 theorem mul_lt_mono_l(k, n, m: ℕ, p: 0 < k, h: n < m): k * n < k * m {
-    lt_cast(n * k, k * n, m * k, k * m, mul_comm(n, k), mul_comm(m, k), strict_product(n, m, k, h, p))
+    lt_cast(mul_comm(n, k), mul_comm(m, k), strict_product(n, m, k, h, p))
 }
 
 theorem excludes_le(a, b: ℕ, h: a < b, q: b <= a): Empty { by omega }
@@ -1008,11 +1015,10 @@ theorem lt_of_mul_lt_mul_r(a, b, c: ℕ, h: a * c < b * c): a < b {
 
 theorem cancel_positive(n, m, k: ℕ, p: 0 < k, h: n * k = m * k): n = m {
     match lt_trichotomy(n, m) {
-        Inl(q) => ElimEmpty(λ (e: Empty) => n = m, ne_of_lt(n * k, m * k, strict_product(n, m, k, q, p), h)),
+        Inl(q) => ElimEmpty(λ (e: Empty) => n = m, ne_of_lt(strict_product(n, m, k, q, p), h)),
         Inr(rest) => match rest {
             Inl(q) => q,
-            Inr(q) =>
-                ElimEmpty(λ (e: Empty) => n = m, ne_of_gt(n * k, m * k, strict_product(m, n, k, q, p), h)),
+            Inr(q) => ElimEmpty(λ (e: Empty) => n = m, ne_of_gt(strict_product(m, n, k, q, p), h)),
         },
     }
 }
@@ -1054,14 +1060,14 @@ theorem half_parts(n: ℕ): (n.half() + n.half()) + Nat::low_bit(n) = n {
 
 theorem low_bound(n: ℕ): Nat::low_bit(n) < 2 { mod_lt(n, 2, le_succ_r(1, 1, le_refl(1))) }
 
-theorem half_lower(h, b, n: ℕ, p: (h + h) + b = n): h + h <= n { by omega }
+priv theorem half_lower(h, b: ℕ, { n: ℕ }, p: (h + h) + b = n): h + h <= n { by omega }
 
-theorem half_upper(h, b, n: ℕ, p: (h + h) + b = n, q: b < 2): n <= h + h + 1 { by omega }
+priv theorem half_upper(h, b: ℕ, { n: ℕ }, p: (h + h) + b = n, q: b < 2): n <= h + h + 1 { by omega }
 
-theorem half_add_le(n: ℕ): n.half() + n.half() <= n { half_lower(n.half(), Nat::low_bit(n), n, half_parts(n)) }
+theorem half_add_le(n: ℕ): n.half() + n.half() <= n { half_lower(n.half(), Nat::low_bit(n), half_parts(n)) }
 
 theorem le_succ_half_add(n: ℕ): n <= n.half() + n.half() + 1 {
-    half_upper(n.half(), Nat::low_bit(n), n, half_parts(n), low_bound(n))
+    half_upper(n.half(), Nat::low_bit(n), half_parts(n), low_bound(n))
 }
 
 theorem half_drop(h, k: ℕ, p: h + h <= Succ(k)): h <= k { by omega }
@@ -1123,7 +1129,7 @@ theorem pow_mul(a, b, c: ℕ): a ^ (b * c) = (a ^ b) ^ c {
 }
 
 theorem pow_le_pow_add(a, i: ℕ, h: 1 <= a, d: ℕ): a ^ i <= a ^ (i + d) {
-    le_cast(1 * (a ^ i), a ^ i, (a ^ d) * (a ^ i), a ^ (i + d), mul_left_one(a ^ i), mul_comm(a ^ d, a ^ i).trans(pow_add(a, i, d).symm), mul_le_mono_r(a ^ i, 1, a ^ d, one_le_pow(a, d, h)))
+    le_cast(mul_left_one(a ^ i), mul_comm(a ^ d, a ^ i).trans(pow_add(a, i, d).symm), mul_le_mono_r(a ^ i, 1, a ^ d, one_le_pow(a, d, h)))
 }
 
 theorem pow_le_pow_r(a, i, k: ℕ, h: 1 <= a, p: i <= k): a ^ i <= a ^ k {
@@ -1132,7 +1138,7 @@ theorem pow_le_pow_r(a, i, k: ℕ, h: 1 <= a, p: i <= k): a ^ i <= a ^ k {
 }
 
 theorem le_pow_self(a, n: ℕ, h: 1 <= a, p: 1 <= n): a <= a ^ n {
-    le_cast(a ^ 1, a, a ^ n, a ^ n, pow_one(a), Refl(), pow_le_pow_r(a, 1, n, h, p))
+    le_cast(pow_one(a), Refl(), pow_le_pow_r(a, 1, n, h, p))
 }
 
 theorem grow_double(k, p: ℕ, h: k < p): Succ(k) < p + p { by omega }
@@ -1140,8 +1146,7 @@ theorem grow_double(k, p: ℕ, h: k < p): Succ(k) < p + p { by omega }
 theorem lt_two_pow(n: ℕ): n < 2 ^ n {
     match n {
         0 => le_refl(1),
-        k + 1 with (ih) =>
-            lt_cast(Succ(k), Succ(k), 2 ^ k + 2 ^ k, 2 ^ Succ(k), Refl(), pow_two_succ_add(k).symm, grow_double(k, 2 ^ k, ih)),
+        k + 1 with (ih) => lt_cast(Refl(), pow_two_succ_add(k).symm, grow_double(k, 2 ^ k, ih)),
     }
 }
 
@@ -1154,7 +1159,7 @@ theorem pow_sq_step_eq(a, h, b: ℕ, p: b <= 1): Nat::pow_sq_step(a, a ^ h, b) =
     }
 }
 
-theorem pow_step_at(a, n, s: ℕ, e: s = a ^ n.half()): Nat::pow_sq_step(a, s, Nat::low_bit(n)) = a ^ n {
+priv theorem pow_step_at(a, n: ℕ, { s: ℕ }, e: s = a ^ n.half()): Nat::pow_sq_step(a, s, Nat::low_bit(n)) = a ^ n {
     cong_fn(λ (v: ℕ) => Nat::pow_sq_step(a, v, Nat::low_bit(n)), e).trans(pow_sq_step_eq(a, n.half(), Nat::low_bit(n), nat_lower_le(Nat::low_bit(n), 1, low_bound(n))).trans(cong_fn(λ (v: ℕ) => a ^ v, half_parts(n))))
 }
 
@@ -1164,7 +1169,7 @@ theorem pow_sq_fuel_eq(fuel, a, n: ℕ): n <= fuel → Nat::pow_sq_fuel(a, n, fu
         f + 1 with (ih) => match n {
             0 => λ (p: 0 <= Succ(f)) => Refl(),
             k + 1 =>
-                λ (p: Succ(k) <= Succ(f)) => pow_step_at(a, Succ(k), Nat::pow_sq_fuel(a, Succ(k).half(), f), ih(Succ(k).half(), le_trans(half_succ_le(k), nat_lower_le(k, f, p)))),
+                λ (p: Succ(k) <= Succ(f)) => pow_step_at(a, Succ(k), ih(Succ(k).half(), le_trans(half_succ_le(k), nat_lower_le(k, f, p)))),
         },
     }
 }
@@ -1177,39 +1182,51 @@ theorem shift_product(q, d: ℕ): (q * 2) * d = q * d + q * d {
     mul_swap(q, 2, d).trans(mul_two(q * d))
 }
 
-theorem take_parts(a, b, d, r, s, n: ℕ, e: a = b + b, p: (b + b) + r = n, h: s + d = r): (d + a) + s = n { by omega }
+priv theorem take_parts(
+    { a: ℕ }, b, d: ℕ, { r: ℕ }, s: ℕ, { n: ℕ },
+    e: a = b + b,
+    p: (b + b) + r = n,
+    h: s + d = r,
+): (d + a) + s = n {
+    by omega
+}
 
-theorem take_bound(d, r, s: ℕ, p: r < d + d, h: s + d = r): s < d { by omega }
+priv theorem take_bound(d: ℕ, { r: ℕ }, s: ℕ, p: r < d + d, h: s + d = r): s < d { by omega }
 
 theorem ldiv_pick_spec(
-    n, d, q, r: ℕ, c: d <= r ∨ (d <= r → Empty),
+    { n: ℕ }, d, q, r: ℕ, c: d <= r ∨ (d <= r → Empty),
     parts: (q * d + q * d) + r = n,
     bound: d <= 0 ∨ r < d + d,
 ): Nat::DivMod::Spec(n, d, Nat::ldiv_pick(d, q, r, c)) {
     match c {
-        Inl(h) => ⟨take_parts((q * 2) * d, q * d, d, r, r - d, n, shift_product(q, d), parts, sub_add_cancel(d, r, h)), match bound {
+        Inl(h) => ⟨take_parts(q * d, d, r - d, shift_product(q, d), parts, sub_add_cancel(d, r, h)), match bound {
             Inl(z) => Inl<d <= 0, r - d < d>(z),
-            Inr(b) => Inr<d <= 0, r - d < d>(take_bound(d, r, r - d, b, sub_add_cancel(d, r, h))),
+            Inr(b) => Inr<d <= 0, r - d < d>(take_bound(d, r - d, b, sub_add_cancel(d, r, h))),
         }⟩,
         Inr(h) =>
             ⟨cong_fn(λ (x: ℕ) => x + r, shift_product(q, d)).trans(parts), Inr<d <= 0, r < d>(lt_of_not_le(r, d, h))⟩,
     }
 }
 
-theorem shift_parts(a, r, s, b, n, h: ℕ, p: a + r = h, q: (h + h) + b = n, e: s = r + r): (a + a) + (s + b) = n {
+priv theorem shift_parts(
+    a, r: ℕ, { s: ℕ }, b: ℕ, { n, h: ℕ },
+    p: a + r = h,
+    q: (h + h) + b = n,
+    e: s = r + r,
+): (a + a) + (s + b) = n {
     by omega
 }
 
-theorem shift_bound(d, r, s, b: ℕ, p: r < d, q: b < 2, e: s = r + r): s + b < d + d { by omega }
+priv theorem shift_bound(d, r: ℕ, { s: ℕ }, b: ℕ, p: r < d, q: b < 2, e: s = r + r): s + b < d + d { by omega }
 
 theorem ldiv_step_spec(
     n, d: ℕ, s: Nat::DivMod,
     h: Nat::DivMod::Spec(n.half(), d, s),
 ): Nat::DivMod::Spec(n, d, Nat::ldiv_step(n, d, s)) {
-    ldiv_pick_spec(n, d, Nat::DivMod::quot(s), Nat::DivMod::rem(s) * 2 + Nat::low_bit(n), le_decb(d, Nat::DivMod::rem(s) * 2 + Nat::low_bit(n)), shift_parts(Nat::DivMod::quot(s) * d, Nat::DivMod::rem(s), Nat::DivMod::rem(s) * 2, Nat::low_bit(n), n, n.half(), h.left, half_parts(n), mul_two(Nat::DivMod::rem(s))), match h.right {
+    ldiv_pick_spec(d, Nat::DivMod::quot(s), Nat::DivMod::rem(s) * 2 + Nat::low_bit(n), le_decb(d, Nat::DivMod::rem(s) * 2 + Nat::low_bit(n)), shift_parts(Nat::DivMod::quot(s) * d, Nat::DivMod::rem(s), Nat::low_bit(n), h.left, half_parts(n), mul_two(Nat::DivMod::rem(s))), match h.right {
         Inl(z) => Inl<d <= 0, Nat::DivMod::rem(s) * 2 + Nat::low_bit(n) < d + d>(z),
         Inr(b) =>
-            Inr<d <= 0, Nat::DivMod::rem(s) * 2 + Nat::low_bit(n) < d + d>(shift_bound(d, Nat::DivMod::rem(s), Nat::DivMod::rem(s) * 2, Nat::low_bit(n), b, low_bound(n), mul_two(Nat::DivMod::rem(s)))),
+            Inr<d <= 0, Nat::DivMod::rem(s) * 2 + Nat::low_bit(n) < d + d>(shift_bound(d, Nat::DivMod::rem(s), Nat::low_bit(n), b, low_bound(n), mul_two(Nat::DivMod::rem(s)))),
     })
 }
 
@@ -1252,22 +1269,29 @@ theorem ldiv_spec(n, d: ℕ): Nat::DivMod::Spec(n, d, Nat::ldiv(n, d)) {
 // Quartering changes each square bound by a factor of four.
 theorem succ_double(r: ℕ): r * 2 + 2 = Succ(r) * 2 { add_comm(r * 2, 2) }
 
-theorem quarter_lower(q, h, n, m: ℕ, a: q + q <= h, b: h + h <= n, c: m = (q + q) + (q + q)): m <= n { by omega }
+priv theorem quarter_lower(q, h, n: ℕ, { m: ℕ }, a: q + q <= h, b: h + h <= n, c: m = (q + q) + (q + q)): m <= n {
+    by omega
+}
 
-theorem quarter_upper(q, h, n, m: ℕ, a: h <= q + q + 1, b: n <= h + h + 1, c: m = (q + q) + (q + q)): n < 4 + m {
+priv theorem quarter_upper(
+    q, h, n: ℕ, { m: ℕ },
+    a: h <= q + q + 1,
+    b: n <= h + h + 1,
+    c: m = (q + q) + (q + q),
+): n < 4 + m {
     by omega
 }
 
 theorem quarter_mul_le(n: ℕ): Nat::quarter(n) * 4 <= n {
-    quarter_lower(Nat::quarter(n), n.half(), n, Nat::quarter(n) * 4, half_add_le(n.half()), half_add_le(n), mul_four(Nat::quarter(n)))
+    quarter_lower(Nat::quarter(n), n.half(), n, half_add_le(n.half()), half_add_le(n), mul_four(Nat::quarter(n)))
 }
 
 theorem lt_succ_quarter_mul(n: ℕ): n < Succ(Nat::quarter(n)) * 4 {
-    quarter_upper(Nat::quarter(n), n.half(), n, Nat::quarter(n) * 4, le_succ_half_add(n.half()), le_succ_half_add(n), mul_four(Nat::quarter(n)))
+    quarter_upper(Nat::quarter(n), n.half(), n, le_succ_half_add(n.half()), le_succ_half_add(n), mul_four(Nat::quarter(n)))
 }
 
 theorem square_upper(n, r: ℕ, p: Nat::quarter(n) < Succ(r) * Succ(r)): n < Succ(Succ(r * 2)) * Succ(Succ(r * 2)) {
-    lt_of_lt_of_le(lt_succ_quarter_mul(n), le_cast(Succ(Nat::quarter(n)) * 4, Succ(Nat::quarter(n)) * 4, (Succ(r) * Succ(r)) * 4, (Succ(r) * 2) * (Succ(r) * 2), Refl(), sq_double(Succ(r)).symm, mul_le_mono_r(4, Succ(Nat::quarter(n)), Succ(r) * Succ(r), p)))
+    lt_of_lt_of_le(lt_succ_quarter_mul(n), le_cast(Refl(), sq_double(Succ(r)).symm, mul_le_mono_r(4, Succ(Nat::quarter(n)), Succ(r) * Succ(r), p)))
 }
 
 theorem isqrt_pick_spec(
@@ -1277,7 +1301,7 @@ theorem isqrt_pick_spec(
     match c {
         Inl(h) => ⟨h, square_upper(n, r, ih.right)⟩,
         Inr(h) =>
-            ⟨le_trans(le_cast((r * r) * 4, (r * 2) * (r * 2), Nat::quarter(n) * 4, Nat::quarter(n) * 4, sq_double(r).symm, Refl(), mul_le_mono_r(4, r * r, Nat::quarter(n), ih.left)), quarter_mul_le(n)), lt_of_not_le(n, Succ(r * 2) * Succ(r * 2), h)⟩,
+            ⟨le_trans(le_cast(sq_double(r).symm, Refl(), mul_le_mono_r(4, r * r, Nat::quarter(n), ih.left)), quarter_mul_le(n)), lt_of_not_le(n, Succ(r * 2) * Succ(r * 2), h)⟩,
     }
 }
 
@@ -1331,12 +1355,12 @@ theorem isqrt_fuel_spec(fuel, n: ℕ): n <= fuel → Nat::IsRoot(n, Nat::isqrt_f
 theorem isqrt_spec(n: ℕ): Nat::IsRoot(n, Nat::isqrt(n)) { isqrt_fuel_spec(n, n, le_refl(n)) }
 
 // Reduce a multiple by adding it to the quotient in the unique decomposition.
-theorem extend_parts(q, k, d, n, r: ℕ, h: q * d + r = n): (q + k) * d + r = n + k * d {
+priv theorem extend_parts(q, k, d: ℕ, { n: ℕ }, r: ℕ, h: q * d + r = n): (q + k) * d + r = n + k * d {
     cong_fn(λ (x: ℕ) => x + r, add_mul_distr(q, k, d)).trans(add_right_comm(q * d, k * d, r).trans(cong_fn(λ (x: ℕ) => x + k * d, h)))
 }
 
 theorem add_mul_mod(n, d, k: ℕ, p: 0 < d): (n + k * d) % d = n % d {
-    div_mod_unique(n + k * d, d, n / d + k, n % d, extend_parts(n / d, k, d, n, n % d, div_mul_add_mod(n, d)), mod_lt(n, d, p)).right
+    div_mod_unique(d, n / d + k, n % d, extend_parts(n / d, k, d, n % d, div_mul_add_mod(n, d)), mod_lt(n, d, p)).right
 }
 
 theorem modeq_add_mul(a, m, k: ℕ, p: 0 < m): Nat::ModEq(m, a + k * m, a) { add_mul_mod(a, m, k, p) }
@@ -1511,11 +1535,11 @@ theorem ldiv_rem_lt(n, d: ℕ, p: 0 < d): Nat::DivMod::rem(Nat::ldiv(n, d)) < d 
 }
 
 theorem ldiv_div(n, d: ℕ, p: 0 < d): Nat::DivMod::quot(Nat::ldiv(n, d)) = n / d {
-    div_mod_unique(n, d, Nat::DivMod::quot(Nat::ldiv(n, d)), Nat::DivMod::rem(Nat::ldiv(n, d)), ldiv_parts(n, d), ldiv_rem_lt(n, d, p)).left.symm
+    div_mod_unique(d, Nat::DivMod::quot(Nat::ldiv(n, d)), Nat::DivMod::rem(Nat::ldiv(n, d)), ldiv_parts(n, d), ldiv_rem_lt(n, d, p)).left.symm
 }
 
 theorem ldiv_mod(n, d: ℕ, p: 0 < d): Nat::DivMod::rem(Nat::ldiv(n, d)) = n % d {
-    div_mod_unique(n, d, Nat::DivMod::quot(Nat::ldiv(n, d)), Nat::DivMod::rem(Nat::ldiv(n, d)), ldiv_parts(n, d), ldiv_rem_lt(n, d, p)).right.symm
+    div_mod_unique(d, Nat::DivMod::quot(Nat::ldiv(n, d)), Nat::DivMod::rem(Nat::ldiv(n, d)), ldiv_parts(n, d), ldiv_rem_lt(n, d, p)).right.symm
 }
 
 theorem checked_spec(n, d, g: ℕ): Nat::DivMod::Spec(n, d, Nat::div_checked(n, d, g)) {
@@ -1540,7 +1564,7 @@ theorem pow2_div_rem_lt(k, d: ℕ, p: 0 < d): Nat::DivMod::rem(Nat::pow2_div(k, 
     div_checked_rem_lt(Nat::pow_sq(2, k), d, Nat::pow2_div_guess(k, d), p)
 }
 
-theorem width_step(n, h, o, t: ℕ, a: n <= h + h + 1, b: h <= o, c: t = o + o): n <= Succ(t) { by omega }
+priv theorem width_step(n, h, o: ℕ, { t: ℕ }, a: n <= h + h + 1, b: h <= o, c: t = o + o): n <= Succ(t) { by omega }
 
 theorem le_ones_width_fuel(fuel, n: ℕ): n <= fuel → n <= Nat::ones(Nat::width_fuel(n, fuel)) {
     match fuel generalizing (n) {
@@ -1548,25 +1572,24 @@ theorem le_ones_width_fuel(fuel, n: ℕ): n <= fuel → n <= Nat::ones(Nat::widt
         f + 1 with (ih) => match n {
             0 => λ (p: 0 <= Succ(f)) => le_refl(0),
             k + 1 =>
-                λ (p: Succ(k) <= Succ(f)) => width_step(Succ(k), Succ(k).half(), Nat::ones(Nat::width_fuel(Succ(k).half(), f)), Nat::ones(Nat::width_fuel(Succ(k).half(), f)) * 2, le_succ_half_add(Succ(k)), ih(Succ(k).half(), less_fuel(k, f, p)), mul_two(Nat::ones(Nat::width_fuel(Succ(k).half(), f)))),
+                λ (p: Succ(k) <= Succ(f)) => width_step(Succ(k), Succ(k).half(), Nat::ones(Nat::width_fuel(Succ(k).half(), f)), le_succ_half_add(Succ(k)), ih(Succ(k).half(), less_fuel(k, f, p)), mul_two(Nat::ones(Nat::width_fuel(Succ(k).half(), f)))),
         },
     }
 }
 
 theorem le_ones_width(n: ℕ): n <= Nat::ones(n.width()) { le_ones_width_fuel(n, n, le_refl(n)) }
 
-theorem ones_step(o, p, t: ℕ, h: Succ(o) = p, e: t = o + o): Succ(Succ(t)) = p + p { by omega }
+priv theorem ones_step(o: ℕ, { p, t: ℕ }, h: Succ(o) = p, e: t = o + o): Succ(Succ(t)) = p + p { by omega }
 
 theorem ones_succ_pow(j: ℕ): Succ(Nat::ones(j)) = 2 ^ j {
     match j {
         0 => Refl(),
-        k + 1 with (ih) =>
-            ones_step(Nat::ones(k), 2 ^ k, Nat::ones(k) * 2, ih, mul_two(Nat::ones(k))).trans(pow_two_succ_add(k).symm),
+        k + 1 with (ih) => ones_step(Nat::ones(k), ih, mul_two(Nat::ones(k))).trans(pow_two_succ_add(k).symm),
     }
 }
 
 theorem lt_pow_width(n: ℕ): n < 2 ^ n.width() {
-    lt_cast(n, n, Succ(Nat::ones(n.width())), 2 ^ n.width(), Refl(), ones_succ_pow(n.width()), nat_lift_le(n, Nat::ones(n.width()), le_ones_width(n)))
+    lt_cast(Refl(), ones_succ_pow(n.width()), nat_lift_le(n, Nat::ones(n.width()), le_ones_width(n)))
 }
 
 theorem pred_recover(n: ℕ): 0 < n → Succ(n.pred()) = n {
@@ -1601,16 +1624,14 @@ theorem le_of_bit_twice(b: Bool, m: ℕ): m <= Nat::of_bit(b) + Nat::twice(m) {
     le_trans(le_add_l(m, m), le_add_r(Nat::of_bit(b), Nat::twice(m)))
 }
 
-theorem low_zero(n, h, b: ℕ, e: h + h + b = n, z: b = 0): n < Succ(h + h) { by omega }
+priv theorem low_zero({ n: ℕ }, h: ℕ, { b: ℕ }, e: h + h + b = n, z: b = 0): n < Succ(h + h) { by omega }
 
-theorem low_one(n, h, b: ℕ, e: h + h + b = n, z: b = 1): Succ(h + h) <= n { by omega }
+priv theorem low_one({ n: ℕ }, h: ℕ, { b: ℕ }, e: h + h + b = n, z: b = 1): Succ(h + h) <= n { by omega }
 
 theorem low_bit_eq(n: ℕ): Nat::low_bit(n) = Nat::ldiv_bit(n, n.half()) {
     match even_or_odd(n) {
-        Inl(z) =>
-            Eq::trans(z, cong_fn(Nat::of_bit, leb_false(low_zero(n, n.half(), Nat::low_bit(n), half_parts(n), z))).symm),
-        Inr(z) =>
-            Eq::trans(z, cong_fn(Nat::of_bit, leb_true(low_one(n, n.half(), Nat::low_bit(n), half_parts(n), z))).symm),
+        Inl(z) => Eq::trans(z, cong_fn(Nat::of_bit, leb_false(low_zero(n.half(), half_parts(n), z))).symm),
+        Inr(z) => Eq::trans(z, cong_fn(Nat::of_bit, leb_true(low_one(n.half(), half_parts(n), z))).symm),
     }
 }
 
@@ -1670,13 +1691,13 @@ theorem dividend_regroup(q, a, b, r, s: ℕ): q * (a * b) + (r * a + s) = (q * b
 }
 
 theorem grouped_bound(r, s, a, b: ℕ, h: r < b, g: s < a): r * a + s < a * b {
-    lt_cast(r * a + s, r * a + s, b * a + 0, a * b, Refl(), plus_zero_right(b * a).trans(mul_comm(b, a)), scaled_lt(r, b, s, 0, a, h, g))
+    lt_cast(Refl(), plus_zero_right(b * a).trans(mul_comm(b, a)), scaled_lt(r, b, s, 0, a, h, g))
 }
 
 theorem div_mul_parts(n, a, b: ℕ, p: 0 < a, h: 0 < b):
     n / (a * b) = (n / a) / b ∧ n % (a * b) = ((n / a) % b) * a + n % a
 {
-    div_mod_unique(n, a * b, (n / a) / b, ((n / a) % b) * a + n % a, dividend_regroup((n / a) / b, a, b, (n / a) % b, n % a).trans(cong_fn(λ (x: ℕ) => x * a + n % a, div_mul_add_mod(n / a, b)).trans(div_mul_add_mod(n, a))), grouped_bound((n / a) % b, n % a, a, b, mod_lt(n / a, b, h), mod_lt(n, a, p)))
+    div_mod_unique(a * b, (n / a) / b, ((n / a) % b) * a + n % a, dividend_regroup((n / a) / b, a, b, (n / a) % b, n % a).trans(cong_fn(λ (x: ℕ) => x * a + n % a, div_mul_add_mod(n / a, b)).trans(div_mul_add_mod(n, a))), grouped_bound((n / a) % b, n % a, a, b, mod_lt(n / a, b, h), mod_lt(n, a, p)))
 }
 
 theorem div_div(n, a, b: ℕ, p: 0 < a, h: 0 < b): (n / a) / b = n / (a * b) {
@@ -1684,7 +1705,7 @@ theorem div_div(n, a, b: ℕ, p: 0 < a, h: 0 < b): (n / a) / b = n / (a * b) {
 }
 
 theorem div_mod_eq_mod_div(n, a, b: ℕ, p: 0 < a, h: 0 < b): (n / a) % b = (n % (a * b)) / a {
-    div_mod_unique(n % (a * b), a, (n / a) % b, n % a, div_mul_parts(n, a, b, p, h).right.symm, mod_lt(n, a, p)).left.symm
+    div_mod_unique(a, (n / a) % b, n % a, div_mul_parts(n, a, b, p, h).right.symm, mod_lt(n, a, p)).left.symm
 }
 
 theorem div_split(n, c, k: ℕ, p: 0 < c, h: 0 < k): n / c = (n / (c * k)) * k + (n % (c * k)) / c {
@@ -1699,47 +1720,46 @@ theorem shr_eq_div(n, k: ℕ): Nat::shr(n, k) = n / (2 ^ k) {
 }
 
 theorem block_le(n, d: ℕ): (n / d) * d <= n {
-    le_cast((n / d) * d, (n / d) * d, (n / d) * d + n % d, n, Refl(), div_mul_add_mod(n, d), le_add_l((n / d) * d, n % d))
+    le_cast(Refl(), div_mul_add_mod(n, d), le_add_l((n / d) * d, n % d))
 }
 
 theorem block_lt(n, d: ℕ, p: 0 < d): n < Succ(n / d) * d {
-    lt_cast((n / d) * d + n % d, n, (n / d) * d + d, Succ(n / d) * d, div_mul_add_mod(n, d), add_comm((n / d) * d, d), add_above((n / d) * d, n % d, d, mod_lt(n, d, p)))
+    lt_cast(div_mul_add_mod(n, d), add_comm((n / d) * d, d), add_above((n / d) * d, n % d, d, mod_lt(n, d, p)))
 }
 
 theorem shr_mul_le(k, n: ℕ): Nat::shr(n, k) * (2 ^ k) <= n {
-    le_cast((n / (2 ^ k)) * (2 ^ k), Nat::shr(n, k) * (2 ^ k), n, n, cong_fn(λ (x: ℕ) => x * (2 ^ k), shr_eq_div(n, k).symm), Refl(), block_le(n, 2 ^ k))
+    le_cast(cong_fn(λ (x: ℕ) => x * (2 ^ k), shr_eq_div(n, k).symm), Refl(), block_le(n, 2 ^ k))
 }
 
 theorem lt_succ_shr_mul(k, n: ℕ): n < Succ(Nat::shr(n, k)) * (2 ^ k) {
-    lt_cast(n, n, Succ(n / (2 ^ k)) * (2 ^ k), Succ(Nat::shr(n, k)) * (2 ^ k), Refl(), cong_fn(λ (x: ℕ) => Succ(x) * (2 ^ k), shr_eq_div(n, k).symm), block_lt(n, 2 ^ k, pow_two_pos(k)))
+    lt_cast(Refl(), cong_fn(λ (x: ℕ) => Succ(x) * (2 ^ k), shr_eq_div(n, k).symm), block_lt(n, 2 ^ k, pow_two_pos(k)))
 }
 
-theorem below_block(a, n, b, c: ℕ, p: a <= n, h: n < b, e: b = c): a < c { by omega }
+priv theorem below_block(a, n: ℕ, { b, c: ℕ }, p: a <= n, h: n < b, e: b = c): a < c { by omega }
 
 theorem div_lt_of_lt_mul(n, d, k: ℕ, h: n < d * k): n / d < k {
-    lt_of_mul_lt_mul_r(n / d, k, d, below_block((n / d) * d, n, d * k, k * d, block_le(n, d), h, mul_comm(d, k)))
+    lt_of_mul_lt_mul_r(n / d, k, d, below_block((n / d) * d, n, block_le(n, d), h, mul_comm(d, k)))
 }
 
 theorem le_div_of_mul_le(n, d, k: ℕ, p: 0 < d, h: d * k <= n): k <= n / d {
-    nat_lower_le(k, n / d, lt_of_mul_lt_mul_r(k, Succ(n / d), d, below_block(k * d, n, Succ(n / d) * d, Succ(n / d) * d, le_cast(d * k, k * d, n, n, mul_comm(d, k), Refl(), h), block_lt(n, d, p), Refl())))
+    nat_lower_le(k, n / d, lt_of_mul_lt_mul_r(k, Succ(n / d), d, below_block(k * d, n, le_cast(mul_comm(d, k), Refl(), h), block_lt(n, d, p), Refl())))
 }
 
-theorem positive_sub(t, m, n: ℕ, h: 0 < n, p: t + n = m): t < m { by omega }
+priv theorem positive_sub(t: ℕ, { m: ℕ }, n: ℕ, h: 0 < n, p: t + n = m): t < m { by omega }
 
 theorem sub_lt_of_pos(m, n: ℕ, h: 0 < n, p: n <= m): m - n < m {
-    positive_sub(m - n, m, n, h, sub_add_cancel(n, m, p))
+    positive_sub(m - n, n, h, sub_add_cancel(n, m, p))
 }
 
 theorem sub_le_of_le_add(n, m, k: ℕ, h: n <= k + m): n - m <= k {
     match le_total(m, n) {
-        Inl(p) =>
-            le_of_add_le_add_r(m, n - m, k, le_cast(n, n - m + m, k + m, k + m, sub_add_cancel(m, n, p).symm, Refl(), h)),
-        Inr(p) => le_cast(0, n - m, k, k, sub_zero_of_le(n, m, p).symm, Refl(), nonneg(k)),
+        Inl(p) => le_of_add_le_add_r(m, n - m, k, le_cast(sub_add_cancel(m, n, p).symm, Refl(), h)),
+        Inr(p) => le_cast(sub_zero_of_le(n, m, p).symm, Refl(), nonneg(k)),
     }
 }
 
 theorem le_sub_of_add_le(k, m, n: ℕ, h: m + k <= n): k <= n - m {
-    le_of_add_le_add_l(m, k, n - m, le_cast(m + k, m + k, n, m + (n - m), Refl(), le_add(m, n, le_of_add_le(m, k, n, h)).symm, h))
+    le_of_add_le_add_l(m, k, n - m, le_cast(Refl(), le_add(m, n, le_of_add_le(m, k, n, h)).symm, h))
 }
 
 theorem sub_min(c, f: ℕ): c - Nat::min(f, c) = c - f {
@@ -1751,9 +1771,9 @@ theorem sub_min(c, f: ℕ): c - Nat::min(f, c) = c - f {
 
 theorem add_lt_of_lt_sub(a, b, c: ℕ, h: b < c - a): a + b < c {
     match le_total(a, c) {
-        Inl(p) => lt_cast(a + b, a + b, a + (c - a), c, Refl(), le_add(a, c, p), add_above(a, b, c - a, h)),
+        Inl(p) => lt_cast(Refl(), le_add(a, c, p), add_above(a, b, c - a, h)),
         Inr(p) =>
-            ElimEmpty(λ (e: Empty) => a + b < c, nat_succ_not_le_zero(b, lt_cast(b, b, c - a, 0, Refl(), sub_zero_of_le(c, a, p), h))),
+            ElimEmpty(λ (e: Empty) => a + b < c, nat_succ_not_le_zero(b, lt_cast(Refl(), sub_zero_of_le(c, a, p), h))),
     }
 }
 
@@ -1775,7 +1795,7 @@ struct Nat::AddWitness(n, m: ℕ) {
 }
 
 theorem le_iff_exists_add(n, m: ℕ): n <= m ↔ Nat::AddWitness(n, m) {
-    ⟨λ (p: n <= m) => Nat::AddWitness::mk(m - n, le_add(n, m, p)), λ (w: Nat::AddWitness(n, m)) => le_cast(n, n, n + w.offset, m, Refl(), w.eq, le_add_l(n, w.offset))⟩
+    ⟨λ (p: n <= m) => Nat::AddWitness::mk(m - n, le_add(n, m, p)), λ (w: Nat::AddWitness(n, m)) => le_cast(Refl(), w.eq, le_add_l(n, w.offset))⟩
 }
 
 theorem padding_of_dvd(n, a: ℕ, p: 0 < a, h: a ∣ n): Nat::padding(n, a) = 0 {
@@ -1796,11 +1816,11 @@ theorem round_up_round_up(n, a: ℕ, p: 0 < a): Nat::round_up(Nat::round_up(n, a
 
 // Consecutive multiples enclose no other multiple.
 theorem multiples_near(a, q, r: ℕ, near: q * a < r * a + a): q * a <= r * a {
-    mul_le_mono_r(a, q, r, nat_lower_le(q, r, lt_of_mul_lt_mul_r(q, Succ(r), a, lt_cast(q * a, q * a, r * a + a, Succ(r) * a, Refl(), add_comm(r * a, a), near))))
+    mul_le_mono_r(a, q, r, nat_lower_le(q, r, lt_of_mul_lt_mul_r(q, Succ(r), a, lt_cast(Refl(), add_comm(r * a, a), near))))
 }
 
 theorem le_of_dvd_of_lt_add(n, m, a: ℕ, p: 0 < a, hn: a ∣ n, hm: a ∣ m, near: n < m + a): n <= m {
-    le_cast((n / a) * a, n, (m / a) * a, m, div_mul_of_dvd(n, a, hn), div_mul_of_dvd(m, a, hm), multiples_near(a, n / a, m / a, lt_cast(n, (n / a) * a, m + a, (m / a) * a + a, div_mul_of_dvd(n, a, hn).symm, cong_fn(λ (x: ℕ) => x + a, div_mul_of_dvd(m, a, hm).symm), near)))
+    le_cast(div_mul_of_dvd(n, a, hn), div_mul_of_dvd(m, a, hm), multiples_near(a, n / a, m / a, lt_cast(div_mul_of_dvd(n, a, hn).symm, cong_fn(λ (x: ℕ) => x + a, div_mul_of_dvd(m, a, hm).symm), near)))
 }
 
 theorem round_up_least(n, a, m: ℕ, p: 0 < a, hm: a ∣ m, h: n <= m): Nat::round_up(n, a) <= m {
@@ -1811,19 +1831,19 @@ theorem round_up_mono(n, a, m: ℕ, p: 0 < a, h: n <= m): Nat::round_up(n, a) <=
     round_up_least(n, a, Nat::round_up(m, a), p, round_up_dvd(m, a, p), le_trans(h, le_round_up(m, a)))
 }
 
-theorem sub_swap_eq(x, k, n: ℕ, h: x + Succ(k) = n): k + Succ(x) = n { by omega }
+priv theorem sub_swap_eq(x, k: ℕ, { n: ℕ }, h: x + Succ(k) = n): k + Succ(x) = n { by omega }
 
 theorem sub_succ_sub_succ(n, k: ℕ, h: k < n): n - Succ(n - Succ(k)) = k {
-    cong_fn(λ (x: ℕ) => x - Succ(n - Succ(k)), sub_swap_eq(n - Succ(k), k, n, sub_add_cancel(Succ(k), n, h)).symm).trans(add_sub_cancel(k, Succ(n - Succ(k))))
+    cong_fn(λ (x: ℕ) => x - Succ(n - Succ(k)), sub_swap_eq(n - Succ(k), k, sub_add_cancel(Succ(k), n, h)).symm).trans(add_sub_cancel(k, Succ(n - Succ(k))))
 }
 
 // Binary long division inserts one low bit before the remainder test.
-theorem double_parts(x, r, a, b: ℕ, h: x + r = a): (x + x) + (b + (r + r)) = b + (a + a) { by omega }
+priv theorem double_parts(x, r: ℕ, { a: ℕ }, b: ℕ, h: x + r = a): (x + x) + (b + (r + r)) = b + (a + a) { by omega }
 
-theorem digit_parts(a, d, q, r: ℕ, b: Bool, h: q * d + r = a):
+priv theorem digit_parts({ a: ℕ }, d, q, r: ℕ, b: Bool, h: q * d + r = a):
     Nat::twice(q * d) + (Nat::of_bit(b) + Nat::twice(r)) = Nat::of_bit(b) + Nat::twice(a)
 {
-    double_parts(q * d, r, a, Nat::of_bit(b), h)
+    double_parts(q * d, r, Nat::of_bit(b), h)
 }
 
 theorem digit_keep(
@@ -1833,12 +1853,14 @@ theorem digit_keep(
 ):
     Nat::DivMod::Spec(Nat::of_bit(b) + Nat::twice(a), d, Nat::DivMod::mk(Nat::twice(q), Nat::of_bit(b) + Nat::twice(r)))
 {
-    ⟨cong_fn(λ (x: ℕ) => x + (Nat::of_bit(b) + Nat::twice(r)), add_mul_distr(q, q, d)).trans(digit_parts(a, d, q, r, b, sp.left)), Inr(h)⟩
+    ⟨cong_fn(λ (x: ℕ) => x + (Nat::of_bit(b) + Nat::twice(r)), add_mul_distr(q, q, d)).trans(digit_parts(d, q, r, b, sp.left)), Inr(h)⟩
 }
 
-theorem carry_parts(d, p, x, u, t, y: ℕ, e: p = x, s: u + d = t, h: x + t = y): (d + p) + u = y { by omega }
+priv theorem carry_parts(d: ℕ, { p, x: ℕ }, u: ℕ, { t, y: ℕ }, e: p = x, s: u + d = t, h: x + t = y): (d + p) + u = y {
+    by omega
+}
 
-theorem carry_small(d, u, t: ℕ, e: u + d = t, h: t < d + d): u < d { by omega }
+priv theorem carry_small(d, u: ℕ, { t: ℕ }, e: u + d = t, h: t < d + d): u < d { by omega }
 
 theorem carry_bound(
     d, r: ℕ, b: Bool,
@@ -1848,7 +1870,7 @@ theorem carry_bound(
     match h {
         Inl(z) => Inl(z),
         Inr(p) =>
-            Inr(carry_small(d, (Nat::of_bit(b) + Nat::twice(r)) - d, Nat::of_bit(b) + Nat::twice(r), sub_add_cancel(d, Nat::of_bit(b) + Nat::twice(r), f), of_bit_twice_lt(b, r, d, p))),
+            Inr(carry_small(d, (Nat::of_bit(b) + Nat::twice(r)) - d, sub_add_cancel(d, Nat::of_bit(b) + Nat::twice(r), f), of_bit_twice_lt(b, r, d, p))),
     }
 }
 
@@ -1859,13 +1881,13 @@ theorem digit_take(
 ):
     Nat::DivMod::Spec(Nat::of_bit(b) + Nat::twice(a), d, Nat::DivMod::mk(Succ(Nat::twice(q)), (Nat::of_bit(b) + Nat::twice(r)) - d))
 {
-    ⟨carry_parts(d, Nat::twice(q) * d, Nat::twice(q * d), (Nat::of_bit(b) + Nat::twice(r)) - d, Nat::of_bit(b) + Nat::twice(r), Nat::of_bit(b) + Nat::twice(a), add_mul_distr(q, q, d), sub_add_cancel(d, Nat::of_bit(b) + Nat::twice(r), h), digit_parts(a, d, q, r, b, sp.left)), carry_bound(d, r, b, sp.right, h)⟩
+    ⟨carry_parts(d, (Nat::of_bit(b) + Nat::twice(r)) - d, add_mul_distr(q, q, d), sub_add_cancel(d, Nat::of_bit(b) + Nat::twice(r), h), digit_parts(d, q, r, b, sp.left)), carry_bound(d, r, b, sp.right, h)⟩
 }
 
 theorem of_bit_twice_mod(b: Bool, t, p: ℕ, h: 0 < p):
     (Nat::of_bit(b) + Nat::twice(t)) % Nat::twice(p) = Nat::of_bit(b) + Nat::twice(t % p)
 {
-    div_mod_unique(Nat::of_bit(b) + Nat::twice(t), Nat::twice(p), t / p, Nat::of_bit(b) + Nat::twice(t % p), cong_fn(λ (x: ℕ) => x + (Nat::of_bit(b) + Nat::twice(t % p)), mul_twice(t / p, p)).trans(digit_parts(t, p, t / p, t % p, b, div_mul_add_mod(t, p))), of_bit_twice_lt(b, t % p, p, mod_lt(t, p, h))).right
+    div_mod_unique(Nat::twice(p), t / p, Nat::of_bit(b) + Nat::twice(t % p), cong_fn(λ (x: ℕ) => x + (Nat::of_bit(b) + Nat::twice(t % p)), mul_twice(t / p, p)).trans(digit_parts(p, t / p, t % p, b, div_mul_add_mod(t, p))), of_bit_twice_lt(b, t % p, p, mod_lt(t, p, h))).right
 }
 
 theorem leb_flip(n, m: ℕ): Nat::le_bool(n, m) = ! Nat::le_bool(Succ(m), n) {
@@ -1877,15 +1899,15 @@ theorem leb_flip(n, m: ℕ): Nat::le_bool(n, m) = ! Nat::le_bool(Succ(m), n) {
 
 theorem unit_product(q: ℕ): q * 1 = q { mul_comm(q, 1).trans(mul_left_one(q)) }
 
-theorem divisor_bound(x, r, n, q, y: ℕ, h: x + r = n, s: n <= q, e: y = q, g: y < x): Empty { by omega }
+priv theorem divisor_bound(x, r: ℕ, { n, q, y: ℕ }, h: x + r = n, s: n <= q, e: y = q, g: y < x): Empty { by omega }
 
 theorem divisor_le_one(n, d, q, r: ℕ, sp: Nat::DivMod::Spec(n, d, Nat::DivMod::mk(q, r)), s: n <= q, p: 0 < q): d <= 1 {
-    le_of_not_lt(1, d, λ (g: 1 < d) => divisor_bound(q * d, r, n, q, q * 1, sp.left, s, unit_product(q), mul_lt_mono_l(q, 1, d, p, g)))
+    le_of_not_lt(1, d, λ (g: 1 < d) => divisor_bound(q * d, r, sp.left, s, unit_product(q), mul_lt_mono_l(q, 1, d, p, g)))
 }
 
 // The iterate bound may depend on the number of bits instead of the dividend.
 theorem digit_budget(n, d, f: ℕ, h: n < d * (2 ^ Succ(f))): n.half() < d * (2 ^ f) {
-    half_lt_of_lt_double(n, d * (2 ^ f), lt_cast(n, n, d * (2 ^ Succ(f)), Nat::twice(d * (2 ^ f)), Refl(), cong_fn(λ (v: ℕ) => d * v, pow_two_succ_add(f)).trans(mul_twice(d, 2 ^ f)), h))
+    half_lt_of_lt_double(n, d * (2 ^ f), lt_cast(Refl(), cong_fn(λ (v: ℕ) => d * v, pow_two_succ_add(f)).trans(mul_twice(d, 2 ^ f)), h))
 }
 
 theorem digit_iter(
@@ -1907,7 +1929,7 @@ theorem bit_iterate<A>(
     fuel, n: ℕ,
 ): n < d * (2 ^ fuel) → prop(n, Nat::iterate_fuel(base, step, fuel, n)) {
     match fuel generalizing (n) {
-        0 => λ (p: n < d * 1) => z(n, lt_cast(n, n, d * 1, d, Refl(), unit_product(d), p)),
+        0 => λ (p: n < d * 1) => z(n, lt_cast(Refl(), unit_product(d), p)),
         f + 1 with (ih) => up(f, Nat::iterate_fuel(base, step, f), ih, n),
     }
 }
@@ -1925,12 +1947,12 @@ theorem half_width_bound(
     match lt_or_ge(0, m) {
         Inl(p) => le_trans(ih(p), h),
         Inr(z) =>
-            le_cast(1, 2 ^ Nat::width_fuel(m, f), Succ(k), Succ(k), cong_fn(λ (v: ℕ) => 2 ^ v, width_fuel_zero(f).symm.trans(cong_fn(λ (x: ℕ) => Nat::width_fuel(x, f), le_antisym(nonneg(m), z)))), Refl(), nat_lift_le(0, k, nonneg(k))),
+            le_cast(cong_fn(λ (v: ℕ) => 2 ^ v, width_fuel_zero(f).symm.trans(cong_fn(λ (x: ℕ) => Nat::width_fuel(x, f), le_antisym(nonneg(m), z)))), Refl(), nat_lift_le(0, k, nonneg(k))),
     }
 }
 
 theorem power_step_bound(w, k: ℕ, h: 2 ^ w <= k): 2 ^ Succ(w) <= k + k {
-    le_cast(Nat::twice(2 ^ w), 2 ^ Succ(w), k + k, k + k, pow_two_succ_add(w).symm, Refl(), twice_le_twice_iff_back(2 ^ w, k, h))
+    le_cast(pow_two_succ_add(w).symm, Refl(), twice_le_twice_iff_back(2 ^ w, k, h))
 }
 
 theorem pow_width_le_fuel(fuel, n: ℕ): n <= fuel → 0 < n → 2 ^ Nat::width_fuel(n, fuel) <= n + n {

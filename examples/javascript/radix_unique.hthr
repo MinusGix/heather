@@ -42,8 +42,8 @@ namespace JSRadix {
                     have q := split(b, f, fs, c);
                     let x := NumericText::magnitude(b, ds);
                     let y := NumericText::magnitude(b, fs);
-                    have parts := div_mod_unique(y * b + f, b, x, d, value, p.left);
-                    have other := div_mod_unique(y * b + f, b, y, f, Refl(), q.left);
+                    have parts := div_mod_unique(b, x, d, value, p.left);
+                    have other := div_mod_unique(b, y, f, Refl(), q.left);
                     have first := parts.right.symm.trans(other.right);
                     have rest: ds.len() = fs.len() := { rw(len_cons) in same; by omega };
                     have e := ih(fs, rest, p.right, q.right, parts.left.symm.trans(other.left));

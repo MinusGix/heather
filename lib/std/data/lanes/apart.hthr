@@ -109,7 +109,7 @@ namespace Lanes::apart({ n: Nat }) {
 
     // The function chooses. Both ways are done for all lanes, and `u` and `v` are what these come to.
     theorem chosen_one<A, B>(
-        c: A → Bool, yes, no: A → B, x: Lanes<A, n>, u, v: Lanes<B, n>,
+        c: A → Bool, yes, no: A → B, x: Lanes<A, n>, { u, v: Lanes<B, n> },
         p: each(yes, x) = u,
         q: each(no, x) = v,
     ): each(λ a => c(a).select(yes(a), no(a)), x) = each(c, x).pick(u, v) {
@@ -117,7 +117,7 @@ namespace Lanes::apart({ n: Nat }) {
     }
 
     theorem chosen_two<A, B, C>(
-        c: A → B → Bool, yes, no: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>, u, v: Lanes<C, n>,
+        c: A → B → Bool, yes, no: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>, { u, v: Lanes<C, n> },
         p: both(yes, x, y) = u,
         q: both(no, x, y) = v,
     ): both(λ a b => c(a, b).select(yes(a, b), no(a, b)), x, y) = both(c, x, y).pick(u, v) {

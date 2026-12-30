@@ -337,8 +337,12 @@ impl Elab<'_, '_> {
             // Also `(out: A, errors: B)` more than `A × B`.
             let named = self.a.part_names(self.module, written)?.is_some()
                 || matches!(self.a.get(shape), Pi(..) | Sigma(..)) && matches!(self.a.head_of(written), Global(id, _) if self.module.names_type(id));
-            // And `a <= b` more than a field of what `<=` is defined by.
-            if named || matches!(self.a.head_of(shape), Fst(_) | Snd(_)) { written } else { shape }
+            // And a class relation such as `a ≈ b` or `a <= b` more than its unfolded instance body.
+            if named || matches!(self.a.head_of(shape), Fst(_) | Snd(_)) || (written != shape && self.is_declared_relation(written)?) {
+                written
+            } else {
+                shape
+            }
         };
         // Test only what the first surviving row needs. Rows without
         // a test at this position fall through into every child, in order.
@@ -503,4 +507,33 @@ impl Elab<'_, '_> {
         Ok(value)
     }
 
+    /// Whether `written` is a class relation (`a ≈ b`, `a <= b`, `a < b`, `a # b`),
+    /// either as a class observation or as the function an instance names for one.
+    fn is_declared_relation(&mut self, written: E) -> Result<bool> {
+        let Global(id, _) = self.a.head_of(written) else { return Ok(false) };
+        if self.module.observations.get(&id)
+            .is_some_and(|&(fam, _)| self.module.families.get(&fam).is_some_and(|f| f.class))
+        {
+            return Ok(true);
+        }
+        if !self.module.names_type(id) { return Ok(false) }
+        let App(f, _) = self.a.get(written) else { return Ok(false) };
+        let App(rel, _) = self.a.get(f) else { return Ok(false) };
+        let found = self.peeked(|el| {
+            let Some(carrier) = el.related_type(rel)? else { return Ok(false) };
+            for op in ["≈", "<=", "<", "#"] {
+                if let Some(m) = el.declared_by(op, carrier)?
+                    && matches!(el.a.head_of(m.f), Global(head, _) if head == id)
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        });
+        match found {
+            Ok(b) => Ok(b),
+            Err(e) if e.is_resource_error() => Err(e),
+            Err(_) => Ok(false),
+        }
+    }
 }

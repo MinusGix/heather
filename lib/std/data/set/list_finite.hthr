@@ -4,7 +4,7 @@ import self::finite;
 fn ImageWitness<A, B>(xs: List<A>, f: A → B, b: B) → Sort { ∃ a: A, Mem(a, xs) × (f(a) = b) }
 
 theorem mem_image_source<A, B>(xs: List<A>, f: A → B, b: B): Mem(b, xs.map(f)) ↔ ImageWitness(xs, f, b) {
-    ⟨mem_map_inv(xs, f, b), λ (w: ImageWitness(xs, f, b)) => mem_move(f(w.witness), b, xs.map(f), w.proof.snd, mem_map(w.witness, xs, f, w.proof.fst))⟩
+    ⟨mem_map_inv(xs, f, b), λ (w: ImageWitness(xs, f, b)) => mem_move(w.proof.snd, mem_map(w.witness, xs, f, w.proof.fst))⟩
 }
 
 theorem mem_image_transport<A, B>(
@@ -14,7 +14,7 @@ theorem mem_image_transport<A, B>(
     m: Mem(b, xs.map(f)),
 ): Mem(b, ys.map(f)) {
     let w := mem_map_inv(xs, f, b, m);
-    mem_move(f(w.witness), b, ys.map(f), w.proof.snd, mem_map(w.witness, ys, f, h(w.witness).mp(w.proof.fst)))
+    mem_move(w.proof.snd, mem_map(w.witness, ys, f, h(w.witness).mp(w.proof.fst)))
 }
 
 theorem image_same_members<A, B>(xs, ys: List<A>, h: SameMembers(xs, ys), f: A → B): SameMembers(xs.map(f), ys.map(f)) {

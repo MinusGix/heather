@@ -190,7 +190,7 @@ theorem IsTrace::of_same<R>(
     it: IsTrace(E, t, tr),
 ): IsTrace(E, u, tr) {
     match t generalizing (u, tr, h, it) {
-        Ret(r) => tree_subst(tree_sym<ITree<R>(E)>(u, Ret(r), h), λ y q => IsTrace(E, y, tr), it),
+        Ret(r) => tree_subst(tree_sym<ITree<R>(E)>(h), λ y q => IsTrace(E, y, tr), it),
         Tau(s) with (rec) => {
             let g: SameTau<R>(E, u, λ v => ITree::Same(E, s, v)) := h;
             let ih: IsTrace(E, g.t, tr) := rec(g.t, tr, g.sub, it);
@@ -202,7 +202,7 @@ theorem IsTrace::of_same<R>(
                 λ a rest sub => rec(a, g.k(a), rest, g.sub(a), sub);
             tree_subst(tree_flip(g.at), λ y q => IsTrace(E, y, tr), VisTrace::map(E, c, tr, λ a rest => IsTrace(E, k(a), rest), λ a rest => IsTrace(E, g.k(a), rest), ih, it))
         },
-        Cut => tree_subst(tree_sym<ITree<R>(E)>(u, Cut, h), λ y q => IsTrace(E, y, tr), it),
+        Cut => tree_subst(tree_sym<ITree<R>(E)>(h), λ y q => IsTrace(E, y, tr), it),
     }
 }
 
@@ -237,7 +237,7 @@ theorem IsTrace::of_below<R>(
     it: IsTrace(E, t, tr),
 ): IsTrace(E, u, tr) {
     match t generalizing (u, tr, h, it) {
-        Ret(r) => tree_subst(tree_sym<ITree<R>(E)>(u, Ret(r), h), λ y q => IsTrace(E, y, tr), it),
+        Ret(r) => tree_subst(tree_sym<ITree<R>(E)>(h), λ y q => IsTrace(E, y, tr), it),
         Tau(s) with (rec) => {
             let g: SameTau<R>(E, u, λ v => ITree::Below(E, s, v)) := h;
             let ih: IsTrace(E, g.t, tr) := rec(g.t, tr, g.sub, it);
@@ -250,7 +250,7 @@ theorem IsTrace::of_below<R>(
             tree_subst(tree_flip(g.at), λ y q => IsTrace(E, y, tr), VisTrace::map(E, c, tr, λ a rest => IsTrace(E, k(a), rest), λ a rest => IsTrace(E, g.k(a), rest), ih, it))
         },
         Cut =>
-            tree_subst(tree_sym<Trace<R>(E)>(tr, TEnd, CutTrace::ended(E, tr, it)), λ y q => IsTrace(E, u, y), IsTrace::nil(E, u)),
+            tree_subst(tree_sym<Trace<R>(E)>(CutTrace::ended(E, tr, it)), λ y q => IsTrace(E, u, y), IsTrace::nil(E, u)),
     }
 }
 
@@ -293,17 +293,17 @@ theorem ITree::below_bind<A, B>(
 ): ITree::Below(E, ITree::bind(E, t, h), ITree::bind(E, t2, h2)) {
     match t generalizing (t2, bt) {
         Ret(r) =>
-            tree_subst(tree_sym<ITree<A>(E)>(t2, Ret(r), bt), λ y q => ITree::Below(E, h(r), ITree::bind(E, y, h2)), bh(r)),
+            tree_subst(tree_sym<ITree<A>(E)>(bt), λ y q => ITree::Below(E, h(r), ITree::bind(E, y, h2)), bh(r)),
         Tau(s) with (rec) => {
             let g: SameTau<A>(E, t2, λ v => ITree::Below(E, s, v)) := bt;
             let ih: ITree::Below(E, ITree::bind(E, s, h), ITree::bind(E, g.t, h2)) := rec(g.t, g.sub);
-            SameTau::mk(ITree::bind(E, g.t, h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), t2, Tau(g.t), g.at), ih)
+            SameTau::mk(ITree::bind(E, g.t, h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), g.at), ih)
         },
         Vis(c, k) with (rec) => {
             let g: SameVis<A>(E, c, t2, λ a v => ITree::Below(E, k(a), v)) := bt;
             let ih: (a: E.Resp(c)) → ITree::Below(E, ITree::bind(E, k(a), h), ITree::bind(E, g.k(a), h2)) :=
                 λ a => rec(a, g.k(a), g.sub(a));
-            SameVis::mk(λ a => ITree::bind(E, g.k(a), h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), t2, Vis(c, g.k), g.at), ih)
+            SameVis::mk(λ a => ITree::bind(E, g.k(a), h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), g.at), ih)
         },
         Cut => Triv,
     }
@@ -474,15 +474,15 @@ theorem ITree::refuses_bind<A, B>(
         Ret(r) => match bt {
             Inl(stops) => stopped(r, stops, ITree::bind(E, t2, h2)),
             Inr(e) =>
-                tree_subst(tree_sym<ITree<A>(E)>(t2, Ret(r), e), λ y q => ITree::Refuses(E, stop2, h(r), ITree::bind(E, y, h2)), bh(r)),
+                tree_subst(tree_sym<ITree<A>(E)>(e), λ y q => ITree::Refuses(E, stop2, h(r), ITree::bind(E, y, h2)), bh(r)),
         },
         Tau(s) with (rec) => {
             let g: SameTau<A>(E, t2, λ v => ITree::Refuses(E, stop, s, v)) := bt;
-            SameTau::mk(ITree::bind(E, g.t, h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), t2, Tau(g.t), g.at), rec(g.t, g.sub))
+            SameTau::mk(ITree::bind(E, g.t, h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), g.at), rec(g.t, g.sub))
         },
         Vis(c, k) with (rec) => {
             let g: SameVis<A>(E, c, t2, λ a v => ITree::Refuses(E, stop, k(a), v)) := bt;
-            SameVis::mk(λ a => ITree::bind(E, g.k(a), h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), t2, Vis(c, g.k), g.at), λ a => rec(a, g.k(a), g.sub(a)))
+            SameVis::mk(λ a => ITree::bind(E, g.k(a), h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), g.at), λ a => rec(a, g.k(a), g.sub(a)))
         },
         Cut => Triv,
     }
@@ -570,7 +570,7 @@ theorem IsTrace::of_refuses<R>(
                 TraceReturned(e) =>
                     Inr(tree_subst(tree_flip(e), λ y _ => Trace::Stops(E, y, stop) ∧ IsTrace(E, u, Trace::opened(E, y)), ⟨stops, IsTrace::nil(E, u)⟩)),
             },
-            Inr(e) => Inl(tree_subst(tree_sym<ITree<R>(E)>(u, Ret(r), e), λ y q => IsTrace(E, y, tr), it)),
+            Inr(e) => Inl(tree_subst(tree_sym<ITree<R>(E)>(e), λ y q => IsTrace(E, y, tr), it)),
         },
         Tau(s) with (rec) => {
             let g: SameTau<R>(E, u, λ v => ITree::Refuses(E, stop, s, v)) := h;

@@ -13,6 +13,7 @@ impl<'a> Elab<'a, '_> {
     /// Compare what this is with what is expected.
     pub(crate) fn fits_goal(&mut self, i: Index, (x, u): (E, E), t: E, d: usize, body: bool) -> Result<E> {
         if self.crossed(u, t)? && let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
+        if self.waiting && self.half_crossed(u, t)? { return Err(self.mismatch("type mismatch".into(), t, u)) }
         if let Some(state) = self.a.kept_state_type(self.module, t) && self.a.kept_state_type(self.module, u).is_none() && !self.a.open_head(u) {
             self.equate(u, state.plain).map_err(|e| self.mismatch(e, t, u).at(self.ast[i].span))?;
             return self.state_from(x, state, d)

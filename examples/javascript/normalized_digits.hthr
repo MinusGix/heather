@@ -36,8 +36,8 @@ namespace NumericText {
                     have q := digit_pair(f, fs, right);
                     let x := magnitude(10, ds);
                     let y := magnitude(10, fs);
-                    have one := div_mod_unique(y * 10 + f, 10, x, d, same, p.left);
-                    have two := div_mod_unique(y * 10 + f, 10, y, f, Refl(), q.left);
+                    have one := div_mod_unique(10, x, d, same, p.left);
+                    have two := div_mod_unique(10, y, f, Refl(), q.left);
                     have head := one.right.symm.trans(two.right);
                     have tail := ih(fs, p.right, q.right, one.left.symm.trans(two.left));
                     rw(drop_leading, head, tail);
@@ -56,7 +56,7 @@ namespace NumericText {
             [d, ..rest] => {
                 have p := digit_pair(d, rest, valid);
                 let n := magnitude(10, rest);
-                have parts := div_mod_unique(n * 10 + d, 10, n, d, Refl(), p.left);
+                have parts := div_mod_unique(10, n, d, Refl(), p.left);
                 have z: d = 0 := parts.right.symm.trans(h);
                 have pos: 0 < d := first;
                 rw(z) in pos;

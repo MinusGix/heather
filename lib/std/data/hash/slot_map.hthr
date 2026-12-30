@@ -456,14 +456,14 @@ namespace SlotMap {
     }
 
     theorem remove_opt_not_has_same<A>(
-        s: SlotMap<A>, k: SlotKey, e: Option<SlotEntry<A>>, p: s.entries.get(k.idx) = e,
+        s: SlotMap<A>, k: SlotKey, { e: Option<SlotEntry<A>> }, p: s.entries.get(k.idx) = e,
         h: s.remove_opt(k, e, p).Has(k),
     ): Empty {
         s.not_has_remove_same(k, h)
     }
 
     theorem remove_opt_nth_other<A>(
-        s: SlotMap<A>, k: SlotKey, e: Option<SlotEntry<A>>,
+        s: SlotMap<A>, k: SlotKey, { e: Option<SlotEntry<A>> },
         p: s.entries.get(k.idx) = e,
         j: SlotKey,
         ne: (j = k) → Empty,
@@ -472,14 +472,14 @@ namespace SlotMap {
     }
 
     theorem remove_opt_makes_stale<A>(
-        s: SlotMap<A>, k: SlotKey, e: Option<SlotEntry<A>>, p: s.entries.get(k.idx) = e,
+        s: SlotMap<A>, k: SlotKey, { e: Option<SlotEntry<A>> }, p: s.entries.get(k.idx) = e,
         h: s.Has(k),
     ): s.remove_opt(k, e, p).Stale(k) {
         s.remove_makes_stale(k, h)
     }
 
     theorem remove_opt_stale_preserved<A>(
-        s: SlotMap<A>, k: SlotKey, e: Option<SlotEntry<A>>, p: s.entries.get(k.idx) = e, j: SlotKey,
+        s: SlotMap<A>, k: SlotKey, { e: Option<SlotEntry<A>> }, p: s.entries.get(k.idx) = e, j: SlotKey,
         st: s.Stale(j),
     ): s.remove_opt(k, e, p).Stale(j) {
         s.stale_preserved_remove(k, j, st)
@@ -637,7 +637,7 @@ namespace SlotMap {
         m: Mem(j, t),
     ): ∃ a: ℕ, s.entries.replace(i, Occupied(g, v)).get(j) = Some(Vacant<A>(a)) {
         let w := h.snd.fst(j, Inr(m));
-        let ne := λ (e: j = i) => h.fst.fst(mem_move(j, i, t, e, m));
+        let ne := λ (e: j = i) => h.fst.fst(mem_move(e, m));
         ⟨w.witness, nth_update_other(s.entries, i, λ (x: SlotEntry<A>) => Occupied(g, v), j, ne).trans(w.proof)⟩
     }
 

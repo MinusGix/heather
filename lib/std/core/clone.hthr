@@ -68,12 +68,12 @@ fn List::clone_each<A>(d: ExactClone<A>, xs: List<A>) → List<A> {
     }
 }
 
-theorem List::cons_eq<A>(x, y: A, xs, ys: List<A>, h: x = y, p: xs = ys): [x, ..xs] = [y, ..ys] { by rw(h, p) }
+theorem List::cons_eq<A>({ x, y: A }, { xs, ys: List<A> }, h: x = y, p: xs = ys): [x, ..xs] = [y, ..ys] { by rw(h, p) }
 
 theorem List::clone_each_eq<A>(d: ExactClone<A>, xs: List<A>): List::clone_each(d, xs) = xs {
     match xs {
         [] => Refl(),
-        [x, ..rest] with (ih) => List::cons_eq(d.clone(x), x, List::clone_each(d, rest), rest, d.clone_same(x), ih),
+        [x, ..rest] with (ih) => List::cons_eq(d.clone_same(x), ih),
     }
 }
 

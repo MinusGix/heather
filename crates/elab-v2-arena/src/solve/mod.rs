@@ -440,6 +440,9 @@ pub(crate) struct Arena {
     /// Holes before this one belong to a finished statement, whose proof must
     /// not change what it says.
     pub(crate) stated: usize,
+    /// Universe slots before this one belong to a finished statement, whose
+    /// proof must not silently fill them.
+    pub(crate) stated_levels: usize,
     pub(crate) normal: super::side::Filled,
     pub(crate) stack: Vec<ExprId>,
     pub(crate) domains: Vec<ExprId>,
@@ -614,6 +617,7 @@ impl Arena {
         self.questions.clear();
         self.misfits.clear();
         self.stated = 0;
+        self.stated_levels = 0;
         self.itself = None;
         // A declaration's cost must not depend on the ones before it.
         self.shared.clear();
@@ -631,6 +635,7 @@ impl Arena {
     pub(crate) fn finish_statement(&mut self, module: &Module) -> Result<()> {
         self.settle_links(module)?;
         self.stated = self.slots.len();
+        self.stated_levels = self.levels.slot_count();
         Ok(())
     }
     pub(crate) fn renames(&self) -> usize { self.renamed.len() }
@@ -690,10 +695,10 @@ impl Arena {
     }
     /// A proof can mention a universe that nothing in it determines, such as
     /// that of a type it only passes on. Any will do then, but one in the
-    /// claim itself has to be known.
+    /// statement itself has to be known.
     pub(crate) fn settle_proof(&mut self, claim: ExprId) -> Result<()> {
         if self.levels.finish().is_ok() || !self.knows_levels(claim)? { return Ok(()) }
-        self.levels.settle_all()
+        self.levels.settle_from(self.stated_levels)
     }
     pub fn finish(&self) -> Result<()> {
         self.levels.finish()?;

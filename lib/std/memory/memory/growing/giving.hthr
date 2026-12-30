@@ -62,7 +62,7 @@ theorem Growing::give_piece_right(
     have ⟨_, linux⟩ := Space::on_first(h.space, start, size, h.has(t.there), f);
     have on := h.on_words(start, size, t.there, f, keeps);
     have same: f(part, Space::part_len(h.space, start, size, h.has(t.there))).snd = gone.room.pages.words :=
-        Eq::trans(cong_fn(λ (r: Room<Alone(p.count), p.count>) => Room::give(r, c, n).pages.words, piece_is(p.heap.room, part, t.region, _, words)), cong_fn(λ (r: Room<Alone(p.count), p.count>) => r.pages.words, says));
+        Eq::trans(cong_fn(λ (r: Room<Alone(p.count), p.count>) => Room::give(r, c, n).pages.words, piece_is(p.heap.room, t.region, _, words)), cong_fn(λ (r: Room<Alone(p.count), p.count>) => r.pages.words, says));
     have now: after.space.words = h.space.words.put_window(p.start, gone.room.pages.words) :=
         on.trans(cong_fn(λ (ws: List<u64>) => h.space.words.put_window(start.to_nat(), ws), same).trans(cong_fn(λ (k: ℕ) => h.space.words.put_window(k, gone.room.pages.words), is)));
     have gone_long: gone.room.pages.words.len() = p.size() :=

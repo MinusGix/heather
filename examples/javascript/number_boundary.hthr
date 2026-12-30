@@ -3,6 +3,8 @@
 import self::number_vanishing;
 
 namespace JSWord {
+    priv theorem within(a, b, r: ℕ, twice: b = a + a, small: r < a): a + r < b { by omega }
+
     theorem shifted_value(
         k, r: ℕ,
         low: 2 ^ k ∣ r,
@@ -15,7 +17,7 @@ namespace JSWord {
         };
         have edge := pow_le_pow_r(2, 52, 52 + k, two_positive, by omega);
         have high := pow_dvd_pow_of_le(2, k, 52 + k, two_positive, by omega);
-        band_exact(k, _, by omega, dvd_add(_, _, _, pow_two_pos(k), high, low), fits)
+        band_exact(k, _, within(_, _, _, twice, lt_of_lt_of_le(small, edge)), dvd_add(_, _, _, pow_two_pos(k), high, low), fits)
     }
 
     theorem offset(sign: Bool, w, e, r: ℕ, enough: w <= e):
@@ -32,7 +34,7 @@ namespace JSWord {
         let edge := 2 ^ (52 + k);
         have tiny := lt_of_lt_of_le(small, pow_le_pow_r(2, w, 52, two_positive, fits));
         have ⟨f, value⟩ := shifted_value(k, r, low, tiny);
-        have order := DecimalKey::nat_le(edge, edge + r, by omega);
+        have order := DecimalKey::nat_le(edge, edge + r, le_add_l(edge, r));
         have high: Large(k, f) := Inl(Rat::field.le_trans(order, Rat::field.le_of_same(Rat::field.symm(value))));
         have exact: integer(FFin(f)) = OfNat(edge + r) := {
             rw(integer, JSNumber::integer_index(_, OfNat(edge + r), value));

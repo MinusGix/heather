@@ -619,7 +619,7 @@ theorem same_with(
 theorem put_one(s: Space, i, x: u64, one: s.Has(i, 1), there: i.to_nat() < s.words.len()):
     s.words.put_window(i.to_nat(), put_at(s.part(i, 1), 0, x, one_long(s, i, one))) = put_at(s.words, i.to_nat(), x, there)
 {
-    List::put_there(s.words, s.part(i, 1), i.to_nat(), 1, 0, i.to_nat(), x, Space::part_is(s, i, 1), by omega, one_long(s, i, one), by omega, there)
+    List::put_there(s.words, i.to_nat(), 1, 0, x, Space::part_is(s, i, 1), by omega, one_long(s, i, one), by omega, there)
 }
 
 theorem calls_put(h: Growing, i, x: u64): Growing::put(h, i, x) = Growing::put_code(h, i, x) {

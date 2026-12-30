@@ -128,19 +128,19 @@ theorem relation_trans<A>(
     d.rel_chain(a, b, c, first, rest)
 }
 
-theorem relation_eq_l<A>(R: A → A → Sort, a, b, c: A, first: a = b, rest: R(b, c)): R(a, c) {
+theorem relation_eq_l<A>(R: A → A → Sort, { a, b: A }, c: A, first: a = b, rest: R(b, c)): R(a, c) {
     j(first.symm, λ y q => R(y, c), rest)
 }
 
-theorem relation_eq_r<A>(R: A → A → Sort, a, b, c: A, first: R(a, b), rest: b = c): R(a, c) {
+theorem relation_eq_r<A>(R: A → A → Sort, a: A, { b, c: A }, first: R(a, b), rest: b = c): R(a, c) {
     j(rest, λ y q => R(a, y), first)
 }
 
 // Equality transports either endpoint of an arbitrary relation.
 fn trans_relid_l<A>(R: A → A → Sort) → Trans<A>(RelId<A>, R, R) {
-    Trans::mk(λ x y z first rest => relation_eq_l(R, x, y, z, first, rest))
+    Trans::mk(λ x y z first rest => relation_eq_l(R, z, first, rest))
 }
 
 fn trans_relid_r<A>(R: A → A → Sort) → Trans<A>(R, RelId<A>, R) {
-    Trans::mk(λ x y z first rest => relation_eq_r(R, x, y, z, first, rest))
+    Trans::mk(λ x y z first rest => relation_eq_r(R, x, first, rest))
 }

@@ -53,7 +53,7 @@ namespace SafeInteger {
     theorem odd(
         t: ℕ, lo: 2 ^ 52 <= t * 2 + 1, hi: t * 2 + 1 < 2 ^ 53,
     ): ¬Finite::Even(binary64, double(t * 2 + 1, lo, hi)) {
-        have r := div_mod_unique(t * 2 + 1, 2, t, 1, Refl(), by omega);
+        have r := div_mod_unique(2, t, 1, Refl(), by omega);
         λ even => not_even_and_odd(t * 2 + 1, ⟨even, r.right⟩)
     }
 

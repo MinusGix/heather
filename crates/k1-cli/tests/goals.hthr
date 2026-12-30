@@ -84,7 +84,7 @@ theorem max_exists<K: OrderedField + OrderComplete>(x, y: K):
 theorem in_a_branch(a, b: Nat, h: a = b ∨ b = a): a = b {
     match h {
         Inl(p) => ?same,
-        Inr(p) => sym(b, a, ?turned),
+        Inr(p) => sym(?turned),
     };
     ?same := p;
     ?turned := p;

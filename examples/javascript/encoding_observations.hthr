@@ -177,7 +177,7 @@ namespace EncoderTrace {
     }
 
     theorem base64(n, q, r: ℕ, step: q * 64 + r = n, small: r < 64): n / 64 = q ∧ n % 64 = r {
-        div_mod_unique(n, 64, q, r, step, small)
+        div_mod_unique(64, q, r, step, small)
     }
 
     theorem bytes1(n, a: ℕ, norm: normalized(n) = a, h: a < 0x80): item(n) = Part::mk(1, [a]) {

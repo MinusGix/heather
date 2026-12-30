@@ -1,11 +1,11 @@
 ---
 title: `Refl()` is refused if a proof in the statement is still to be found and the function has `decreases`
-status: open
+status: closed
 labels: [elaboration,ergonomics]
 area: language
 milestone: [math-finite]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-30
 ---
 
 ```heather
@@ -40,3 +40,9 @@ Matrices written into an expression meet this: `((Matrix::of([[1, 1], [1, 0]]): 
 ## Log
 
 - 2026-12-24: Matrices don't meet this any more: `[[1, 1], [1, 0]]` as a `Matrix<ℕ, 2, 2>` has its size checked where it stands.
+
+## What was done
+
+- Top-level statements already fill default proofs via `fill_statement`, and `Elab::check_inner` (`Refl()` arm in `crates/elab-v2-arena/src/lib.rs`) now runs `with_filled(&[x, y], ...)` when `self.unfilled` is non-empty so local `Refl()` goals (`have h := Refl()`) also solve default proof arguments before comparing endpoints.
+- Simplified `Matrix::example_product` and `Matrix::example_three_steps` in `lib/std/linear/matrix.hthr` back to `Refl()`, and added top-level + local regression tests in `crates/k1-cli/tests/equality.rs`.
+

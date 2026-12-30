@@ -5,7 +5,7 @@
 //! This only finds a quick yes, by congruence. After a "no", or after running
 //! out of the fuel set aside for trying, the caller evaluates both as before.
 use super::*;
-use value::{Call, T, V};
+use value::{Call, Head, T, V};
 
 /// The most fuel to spend on the arguments of one pair of calls. A definition
 /// may ignore an argument that would take forever to evaluate.
@@ -18,9 +18,13 @@ impl Checker<'_> {
     /// Reducible `StructProj` redexes (such as class method projections over an
     /// instance) step first without unfolding the projected field, avoiding
     /// comparing unrelated struct fields. Same-head argument congruence then runs
-    /// on definitions (and closed reducible heads before eta-expansion).
+    /// on definitions, closed `Rec`/`Proj`/`ElimNat` spines, and closed
+    /// `StructProj` heads before eta-expansion.
     fn is_def(&self, id: u32) -> bool {
         self.db.prefix.get(id as usize).is_some_and(|e| e.body.is_some())
+    }
+    fn is_elim_reducible(&self, id: u32) -> bool {
+        matches!(self.db.kinds.get(&id), Some(Kind::Rec { .. } | Kind::Proj { .. }))
     }
     fn is_reducible(&self, id: u32) -> bool {
         self.is_def(id) || matches!(
@@ -33,13 +37,13 @@ impl Checker<'_> {
         if self.alike(x, y)? { return Ok(None); }
         let (mut l, mut r) = (x, y);
         loop {
-            let (p, q) = (self.as_applied(l)?, self.as_applied(r)?);
+            let (p, q) = (self.as_head(l)?, self.as_head(r)?);
             let pl = match &p {
-                Some(p) if self.open.is_none() || !self.written_hole(r)? => self.project(l, p)?,
+                Some(Head::Const(p)) if self.open.is_none() || !self.written_hole(r)? => self.project(l, p)?,
                 _ => None,
             };
             let pr = match &q {
-                Some(q) if self.open.is_none() || !self.written_hole(l)? => self.project(r, q)?,
+                Some(Head::Const(q)) if self.open.is_none() || !self.written_hole(l)? => self.project(r, q)?,
                 _ => None,
             };
             if pl.is_some() || pr.is_some() {
@@ -48,25 +52,50 @@ impl Checker<'_> {
                 if self.alike(l, r)? { return Ok(None); }
                 continue;
             }
-            if let (Some(p), Some(q)) = (&p, &q)
-                && p.id == q.id && p.ls == q.ls && p.args.len() == q.args.len()
-                && (self.is_def(p.id) || (before_eta && self.open.is_none() && self.is_reducible(p.id)))
-                && self.try_arguments(l, r, p, q)?
-            {
-                return Ok(None);
+            match (&p, &q) {
+                (Some(Head::Const(p)), Some(Head::Const(q)))
+                    if p.id == q.id && p.ls == q.ls && p.args.len() == q.args.len()
+                        && (self.is_def(p.id)
+                            || (self.open.is_none()
+                                && (self.is_elim_reducible(p.id)
+                                    || (before_eta && self.is_reducible(p.id))))) =>
+                {
+                    if self.try_congruence(l, r, |k| k.same_spines(p, q))? {
+                        return Ok(None);
+                    }
+                }
+                (Some(Head::ElimNat(el, xl)), Some(Head::ElimNat(er, xr)))
+                    if self.open.is_none() && xl.len() == xr.len() =>
+                {
+                    if self.try_congruence(l, r, |k| k.same_elim_nat(*el, xl, *er, xr))? {
+                        return Ok(None);
+                    }
+                }
+                _ => {}
             }
             let (Some(p), Some(q)) = (p, q) else { break };
             if self.open.is_some() && (self.written_hole(l)? || self.written_hole(r)?) { break; }
-            let (dp, dq) = (self.is_def(p.id), self.is_def(q.id));
-            if !dp && !dq { break; }
-            if (!dp && !self.is_reducible(p.id)) || (!dq && !self.is_reducible(q.id)) { break; }
+            let (dp, dq) = (
+                match &p { Head::Const(c) if self.is_def(c.id) => Some(c), _ => None },
+                match &q { Head::Const(c) if self.is_def(c.id) => Some(c), _ => None },
+            );
+            if dp.is_none() && dq.is_none() { break; }
+            let rp = matches!(&p, Head::ElimNat(..) | Head::Const(_)) && match &p {
+                Head::Const(c) => self.is_reducible(c.id),
+                Head::ElimNat(..) => true,
+            };
+            let rq = matches!(&q, Head::ElimNat(..) | Head::Const(_)) && match &q {
+                Head::Const(c) => self.is_reducible(c.id),
+                Head::ElimNat(..) => true,
+            };
+            if !rp || !rq { break; }
             // Keep a fast operation whole, so that it stays fast.
-            if dp && (!dq || p.id >= q.id) {
-                let Some(t) = self.unfold(l, &p)? else { break };
+            if let Some(cp) = dp && dq.is_none_or(|cq| cp.id >= cq.id) {
+                let Some(t) = self.unfold(l, cp)? else { break };
                 l = t;
             }
-            if dq && (!dp || q.id >= p.id) {
-                let Some(t) = self.unfold(r, &q)? else { break };
+            if let Some(cq) = dq && dp.is_none_or(|cp| cq.id >= cp.id) {
+                let Some(t) = self.unfold(r, cq)? else { break };
                 r = t;
             }
             if self.alike(l, r)? { return Ok(None); }
@@ -104,7 +133,7 @@ impl Checker<'_> {
             if c.id == ctor { return Ok(Some(c.args)); }
             if let Some(u) = self.project(t, &c)? { t = u; continue; }
             if self.db.prefix.get(c.id as usize).is_none_or(|e| e.body.is_none()) { return Ok(None); }
-            let Some(u) = self.unfold(t, &c)? else { return Ok(None) };
+            let Some(u) = self.unfold(t, &c)? else { return Ok(None); };
             t = u;
         })();
         self.f.leave();
@@ -120,14 +149,14 @@ impl Checker<'_> {
         Ok(Some((l, r)))
     }
 
-    fn try_arguments(&mut self, l: T, r: T, p: &Call, q: &Call) -> Result<bool> {
+    fn try_congruence(&mut self, l: T, r: T, check: impl FnOnce(&mut Self) -> Result<bool>) -> Result<bool> {
         let keys = (self.spell(l)?, self.spell(r)?);
         if self.vm.abandoned.contains(&keys) { return Ok(false); }
         // An attempt within an attempt shares its limits, and running out
         // ends both. Otherwise nested calls could each use up a full share.
         let noted = self.noted();
         if self.trying {
-            let answer = self.same_spines(p, q);
+            let answer = check(self);
             if !matches!(answer, Ok(true)) { self.forget_noted(noted) }
             return answer;
         }
@@ -136,7 +165,7 @@ impl Checker<'_> {
         let mut whole = std::mem::replace(&mut self.f, portion);
         if let Some(count) = &mut self.count { count.settle(whole.remaining()); count.refill(limit); }
         self.trying = true;
-        let answer = self.same_spines(p, q);
+        let answer = check(self);
         self.trying = false;
         if !matches!(answer, Ok(true)) { self.forget_noted(noted) }
         whole.charge((limit - self.f.remaining()) as usize)?;
@@ -160,5 +189,30 @@ impl Checker<'_> {
         let ok = self.same_arguments(ty, &p.args, &q.args, target)?.is_some();
         self.f.leave();
         Ok(ok)
+    }
+    fn same_elim_nat(&mut self, xs: [T; 4], xl: &[T], ys: [T; 4], xr: &[T]) -> Result<bool> {
+        self.f.enter()?;
+        let ok = (|| -> Result<bool> {
+            if !self.same_type(xs[3], ys[3])? { return Ok(false); }
+            if !self.alike(xs[0], ys[0])? {
+                let nat = self.nat()?;
+                let n = self.vm.fresh(nat)?;
+                let (l, r) = (self.vm.apply(xs[0], n)?, self.vm.apply(ys[0], n)?);
+                if !self.same_type(l, r)? { return Ok(false); }
+            }
+            if !self.alike(xs[1], ys[1])? {
+                let base = self.at_zero(xs[0])?;
+                if !self.same_term(xs[1], ys[1], base)? { return Ok(false); }
+            }
+            if !self.alike(xs[2], ys[2])? {
+                let step = self.step_ty(xs[0])?;
+                if !self.same_term(xs[2], ys[2], step)? { return Ok(false); }
+            }
+            if xl.is_empty() { return Ok(true); }
+            let ty = self.vm.apply(xs[0], xs[3])?;
+            Ok(self.same_arguments(ty, xl, xr, None)?.is_some())
+        })();
+        self.f.leave();
+        ok
     }
 }

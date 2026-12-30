@@ -143,13 +143,13 @@ theorem same_page'(r, x, k, p: ℕ, h: p + r = x): p + (r + k) = x + k { by omeg
 
 // Moving on by `k` inside a block of `d`.
 theorem same_page(x, d, k: ℕ, h: x % d + k < d): (x + k) / d = x / d ∧ (x + k) % d = x % d + k {
-    div_mod_unique(x + k, d, x / d, x % d + k, same_page'(x % d, x, k, (x / d) * d, div_mul_add_mod(x, d)), h)
+    div_mod_unique(d, x / d, x % d + k, same_page'(x % d, x, k, (x / d) * d, div_mul_add_mod(x, d)), h)
 }
 
 theorem next_page'(d, r, x, k, p, s: ℕ, hs: s = d + p, h: p + r = x, g: r + k = d): s + 0 = x + k { by omega }
 
 theorem next_page(x, d, k: ℕ, pos: 0 < d, h: x % d + k = d): (x + k) % d = 0 {
-    div_mod_unique(x + k, d, Succ(x / d), 0, next_page'(d, x % d, x, k, (x / d) * d, Succ(x / d) * d, Refl(), div_mul_add_mod(x, d), h), pos).right
+    div_mod_unique(d, Succ(x / d), 0, next_page'(d, x % d, x, k, (x / d) * d, Succ(x / d) * d, Refl(), div_mul_add_mod(x, d), h), pos).right
 }
 
 theorem page_step(p, r, x, y: ℕ, hx: x = p + r, hy: y = p + (r + 1)): y = Succ(x) { by omega }

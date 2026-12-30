@@ -1,10 +1,10 @@
 ---
 title: An instance is chosen before its type is known, and kept when the type is another one
-status: open
+status: closed
 labels: [elaboration,typeclasses,diagnostics]
 area: language
 created: 2026-12-24
-updated: 2026-12-25
+updated: 2026-12-30
 ---
 
 ```heather
@@ -46,3 +46,11 @@ In the library, `lib/std/num/rat/round.hthr` and
 
   `ys` is a hole when the instance is looked for. The first one that fits is `Index::Follows(xs, xs)`, so `ys` becomes `xs`, and the goal is compared too late. A second try starts from the goal (`retry_forward`). It does find `ys = xs ++ [3]`, and then fails with a
   mismatch of its own, which I haven't followed further. If the call leaves an explicit argument out, the second try doesn't look at the goal at all: `call` in `crates/elab-v2-arena/src/surface.rs` returns before `aim_at`.
+
+## What was done
+
+- `surface.rs::call_with` now breaks instead of returning early on partial applications so `aim_at` still runs.
+- `instance.rs`: `next_known` prioritizes completely settled goals (`is_settled`) before partially known ones; `set_aside` defers non-`finds_rest` goals with open non-instance arguments; `structure_from` infers types from any neutral/stuck class observation (not only flex heads) and guards against open relation types; `resolve` flushes `found` whenever any remaining goal has unsolved holes and formats delayed unification mismatches via `mismatch_at`.
+- `calls.rs` (`settle`, `claimed`, `same_observation`) now includes `family.indices` when indexing observation targets of indexed classes, and `solve/unify.rs::compare_heads` defers equations when `whnf` exposes a class observation waiting on an unresolved instance meta (making `Index::followed(i)` work without `ys := ...`).
+- Removed the named-argument workarounds in `lib/std/analysis/functions/rounded_series.hthr` and `lib/std/num/rat/round.hthr`, and added regression tests in `crates/k1-cli/tests/instances.rs`.
+

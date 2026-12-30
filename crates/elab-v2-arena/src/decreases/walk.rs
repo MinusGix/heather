@@ -591,7 +591,7 @@ impl Walk<'_> {
                 }
             };
             let hole = abstract_all(&now, &left)?;
-            proof = Some(link(proof, &part, &left, &hole, same)?);
+            proof = Some(if proof.is_none() && hole == kv(0) { same } else { link(proof, &part, &left, &hole, same)? });
             now = self.fuel.sub(&hole, &right)?;
         }
         if Self::calls_in(&now, len, calls) {

@@ -27,7 +27,7 @@ namespace JSRound {
         have val: q * 2 ≈ Rat::of_int(OfNat(4 * i + 1)) := Rat::times_den(q);
         have e: OfNat(4 * i + 1) = OfNat(2 * i) + OfNat(2 * i) + 1 :=
             { have h: 4 * i + 1 = 2 * i + 2 * i + 1 := by omega; cong_fn(OfNat, h) };
-        have eq := Rat::of_int_respects(_, _, e);
+        have eq := Rat::of_int_respects(e);
         have target: q ≈ Rat::of_int(OfNat(2 * i)) + half := by linarith(twice, val, eq,
             Rat::of_int_add(OfNat(2 * i) + OfNat(2 * i), 1), Rat::of_int_add(OfNat(2 * i), OfNat(2 * i)));
         target

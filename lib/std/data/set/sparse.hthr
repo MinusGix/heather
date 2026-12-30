@@ -75,7 +75,7 @@ namespace SparseSet {
     }
 
     theorem uninit_valid(
-        cap: ℕ, d, p: List<ℕ>,
+        { cap: ℕ }, d, p: List<ℕ>,
         hd: d.len() = cap,
         hp: p.len() = cap,
     ): SparseValid(from_uninit(cap, d, p)) {
@@ -83,11 +83,11 @@ namespace SparseSet {
     }
 
     theorem empty_valid(cap: ℕ): SparseValid(empty(cap)) {
-        uninit_valid(cap, List::replicate(cap, 0), List::replicate(cap, 0), len_replicate(cap, 0), len_replicate(cap, 0))
+        uninit_valid(List::replicate(cap, 0), List::replicate(cap, 0), len_replicate(cap, 0), len_replicate(cap, 0))
     }
 
     theorem clear_valid(s: SparseSet, v: SparseValid(s)): SparseValid(s.clear()) {
-        uninit_valid(s.cap, s.dense, s.sparse, v.dense_len, v.sparse_len)
+        uninit_valid(s.dense, s.sparse, v.dense_len, v.sparse_len)
     }
 
     theorem dense_member(s: SparseSet, v: SparseValid(s), i: ℕ, h: i < s.n): s.has(read(s.dense, i)) {
@@ -158,7 +158,7 @@ namespace SparseSet {
                 have ne_x: (read(s.dense, i) = x) → Empty := λ hdx => {
                     have mem := dense_member(s, v, i, ilt);
                     rw(hdx) in mem;
-                    conflict(s.has(x), absent, mem)
+                    conflict(absent, mem)
                 };
                 rw(d_eq, read_write_miss(s.sparse, x, s.n, read(s.dense, i), ne_x));
                 v.inverse(i, ilt)

@@ -254,7 +254,7 @@ namespace List<P: Compare, V> {
         }
     }
 
-    theorem without_same(p: P, e: P × V, t: List<P × V>, h: p = e.fst): [e, ..t].without(p) = t {
+    theorem without_same({ p: P }, e: P × V, t: List<P × V>, h: p = e.fst): [e, ..t].without(p) = t {
         Condition::taken(P.le_of_same(P.same_of_eq(h))).trans(Condition::taken(h))
     }
 
@@ -305,7 +305,7 @@ namespace List<P: Compare, V> {
             [] => λ _ m => m,
             [e, ..t] with (ih) => λ q m => if stop: p <= e.fst {
                 if same: p = e.fst {
-                    rw(without_same(p, e, t, same)) in m;
+                    rw(without_same(e, t, same)) in m;
                     Inr(m)
                 } else {
                     rw(without_before(p, e, t, same, stop)) in m;

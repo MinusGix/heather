@@ -31,6 +31,10 @@ unsafe_code = "forbid"
 [profile.dev]
 debug = "line-tables-only"
 
+# Keep external dependencies (serde, serde_json, etc.) optimized in dev/test builds.
+[profile.dev.package."*"]
+opt-level = 2
+
 # Corpus tests replay proofs through both K1 checkers.
 # Keep debug assertions and overflow checks enabled during these runs.
 [profile.dev.package.heather-k1]
@@ -71,6 +75,25 @@ opt-level = 2
 [profile.dev.package.heather-sat]
 opt-level = 2
 
+[profile.dev.package.heather-trace]
+opt-level = 2
+
+[profile.dev.package.heather-k1-lsp]
+opt-level = 2
+
+[profile.dev.package.heather-k1-cli]
+opt-level = 2
+
+[profile.dev.package.heather-k1-bench]
+opt-level = 2
+
 # Tests that run Heather's own checker have an interpreter for it.
 [profile.dev.package.heather-k1-corpus]
 opt-level = 2
+
+# Incremental release builds cut 1-line edit rebuilds dramatically (especially
+# paired with scripts/rustc-wrapper keeping both kernels non-incremental with
+# full thin-local LTO while passing -C lto=off to large incremental crates).
+# CI or distribution builds can set CARGO_INCREMENTAL=0 for full non-incremental LTO.
+[profile.release]
+incremental = true

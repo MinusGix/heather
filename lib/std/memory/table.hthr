@@ -33,8 +33,7 @@ theorem place_in_order<K: Compare>({ p, q: ℕ × K }, h: p <= q): p.fst <= q.fs
         Inr(no) => {
             have less: q.fst < p.fst := by omega;
             have less: q < p := Inl(less);
-            // workaround: [[compare-at-a-known-type]]
-            false_elim(not_less<ℕ × K>(h, less))
+            false_elim(not_less(h, less))
         },
     }
 }

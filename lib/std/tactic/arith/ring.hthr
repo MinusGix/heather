@@ -684,7 +684,7 @@ namespace NatExpr {
             same: λ x y => x = y,
             refl: λ x => Refl(),
             symm: λ x y h => h.symm,
-            trans: λ x y z h g => trans(x, y, z, h, g),
+            trans: λ x y z h g => trans(h, g),
             of_nat: OfNat,
             of_nat_zero: Refl(),
             of_nat_succ: λ n => Int::add_comm(OfNat(n), OfNat(1)),

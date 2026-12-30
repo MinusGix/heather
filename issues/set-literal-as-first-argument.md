@@ -1,10 +1,10 @@
 ---
 title: A set literal as the first argument crashes the checker
-status: open
+status: closed
 labels: [frontend,notation,collections]
 area: language
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-30
 ---
 
 `[x]` is a set where a set is expected ([[finite-set-notation]]). As the first argument of a call, before anything says what is in the set, it crashes the checker:
@@ -95,3 +95,10 @@ The crash isn't only about sets. In a proof, `rw(Condition::taken(on))` with `on
 ## Done when
 
 The example and the one with `Code` are tests, and these places say `[x]`.
+
+## What was done
+
+- `Elab::is_open_literal` in `crates/elab-v2-arena/src/lib.rs` now exposes non-`List` literal target types (such as `FinSet<?A>`) and postpones list literals whose target type still has unsolved holes until later arguments or the enclosing goal solve them.
+- `Elab::instance_from` in `crates/elab-v2-arena/src/instance.rs` marks open-type ambiguity (`terms.is_none()`) as non-resource while `self.waiting` is true so speculative argument/field elaboration can defer nested literals (such as `Code { ... }`).
+- Simplified all 7 `lib/std/{finite,graph}` workaround files (`counting`, `product`, `set`, `sum`, `examples`, `reach`, `shortest`) back to `[...]` and `Code { ... }`, and added regression tests in `crates/k1-cli/tests/sets.hthr`.
+

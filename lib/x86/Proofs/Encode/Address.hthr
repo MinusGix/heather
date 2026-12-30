@@ -1049,10 +1049,10 @@ namespace Address {
 
     // By hand.
     theorem short_back_mul(a, p, q: ℕ, hp: 0 < p, hq: 0 < q): ((a * p) % (p * q)) / p = a % q {
-        let own := div_mod_unique(a * p, p, a, 0, plus_zero_right(a * p), hp);
+        let own := div_mod_unique(p, a, 0, plus_zero_right(a * p), hp);
         let same: ((a * p) % (p * q)) = ((a % q) * p + 0) :=
             Path::then(div_mul_parts(a * p, p, q, hp, hq).right, Path::then(Path::along(λ (z: ℕ) => (z % q) * p + (a * p) % p, own.left), Path::along(λ (z: ℕ) => (a % q) * p + z, own.right)));
-        Path::then(Path::along(λ (z: ℕ) => z / p, same), div_mod_unique((a % q) * p + 0, p, a % q, 0, Refl(), hp).left)
+        Path::then(Path::along(λ (z: ℕ) => z / p, same), div_mod_unique(p, a % q, 0, Refl(), hp).left)
     }
 
     theorem short_back_less(p, q, t: ℕ, step: q = p + p, pos: 1 <= p, top: q <= t): p < t { by ground() }

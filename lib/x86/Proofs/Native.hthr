@@ -12,7 +12,7 @@ import x86::Std::Nat;
 
 namespace Native {
     theorem unique(n, d, q, r: ℕ, parts: q * d + r = n, bound: r < d): n % d = r {
-        div_mod_unique(n, d, q, r, parts, bound).right
+        div_mod_unique(d, q, r, parts, bound).right
     }
 
     theorem mod_add_div(m, k: ℕ): m % k + k * (m / k) = m { by ground(div_mul_add_mod(m, k), mul_comm(k, m / k)) }

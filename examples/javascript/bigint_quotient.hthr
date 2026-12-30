@@ -26,7 +26,7 @@ namespace BigDiv {
     }
 
     theorem reconstruct(n, d: ℤ): n = quotient(n, d) * d + remainder(n, d) {
-        have law := of_sign_mul_add(negative(n), negative(d), _, _, _, _,
+        have law := of_sign_mul_add(negative(n), negative(d), _, _, _,
             div_mul_add_mod(n.nat_abs(), d.nat_abs()));
         rw(recover, recover) in law;
         law

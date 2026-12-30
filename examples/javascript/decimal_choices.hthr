@@ -97,7 +97,7 @@ namespace IntegerText {
     ): lower(n) = a ∧ higher(n) = a + step(n) {
         let d := step(n);
         have eq := div_mul_of_dvd(a, d, multiple);
-        have parts := div_mod_unique(n, d, a / d, n - a, { rw(eq); by omega }, by omega);
+        have parts := div_mod_unique(n := n, d, a / d, n - a, { rw(eq); by omega }, by omega);
         have ne: n % d ≠ 0 := { rw(parts.right); by omega };
         have down: lower(n) = a := { rw(lower, parts.left); eq };
         have up: higher(n) = a + step(n) := { rw(higher, next(n, d, ne, positive(n)), parts.left, eq); Refl() };

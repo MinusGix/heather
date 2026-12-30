@@ -95,7 +95,7 @@ namespace Encoding {
         have split: m = (m - 1) + 1 := by omega;
         have total: v + 1 = (m - 1) * d + 1 * d := { rw(eq, add_mul_distr(m - 1, 1, d).symm, split.symm); Refl() };
         rw(mul_left_one) in total;
-        div_mod_unique(v, d, m - 1, d - 1, by omega, by omega).right
+        div_mod_unique(n := v, d, m - 1, d - 1, by omega, by omega).right
     }
 
     theorem six_bits: BitVec::low_mask(6, n := 32) = 0x3f {

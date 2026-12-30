@@ -18,12 +18,23 @@ impl Checker<'_> {
         // None of this may count, or note anything about holes.
         let limits = std::mem::replace(&mut self.f, Fuel::new(1 << 32));
         let (count, open, trying) = (self.count.take(), self.open.take(), std::mem::take(&mut self.trying));
-        let remembered = (std::mem::take(&mut self.vm.open), std::mem::take(&mut self.vm.spelled));
         // This can be inside of another recheck, which then goes on in its own way.
         let whole = std::mem::replace(&mut self.vm.whole, true);
+        if !whole {
+            std::mem::swap(&mut self.vm.open, &mut self.vm.whole_open);
+            std::mem::swap(&mut self.vm.spelled, &mut self.vm.whole_spelled);
+            self.vm.spelled_truncated = false;
+        }
         let again = self.infer_node(self.db.node(e)).and_then(|t| self.spell(t));
         self.vm.whole = whole;
-        (self.vm.open, self.vm.spelled) = remembered;
+        if !whole {
+            if self.vm.spelled_truncated {
+                self.vm.spelled.clear();
+                self.vm.spelled_truncated = false;
+            }
+            std::mem::swap(&mut self.vm.open, &mut self.vm.whole_open);
+            std::mem::swap(&mut self.vm.spelled, &mut self.vm.whole_spelled);
+        }
         assert_eq!(again, self.spell(t), "a remembered type is another one here");
         (self.f, self.count, self.open, self.trying) = (limits, count, open, trying);
         if let Some(n) = &mut self.db.doubts { n.types += 1; }
@@ -36,13 +47,17 @@ impl Checker<'_> {
     /// their whole environment meanwhile, so none is taken over from another one.
     pub(super) fn recheck_calls(&mut self) {
         let reused = std::mem::take(&mut self.vm.reused);
+        if reused.is_empty() { return }
         let limits = std::mem::replace(&mut self.f, Fuel::new(0));
         let (count, open) = (self.count.take(), self.open.take());
         // A number that was given deep inside another term can be one for that place alone.
-        let remembered = (std::mem::take(&mut self.vm.open), std::mem::take(&mut self.vm.spelled));
+        std::mem::swap(&mut self.vm.open, &mut self.vm.whole_open);
+        std::mem::swap(&mut self.vm.spelled, &mut self.vm.whole_spelled);
+        self.vm.spelled_truncated = false;
         self.vm.whole = true;
         let mut done = Doubts::default();
         let mut same = HashSet::default();
+        let mut same_vals = HashSet::default();
         for (t, e, first, env) in reused {
             self.f = Fuel::new(AGAIN);
             let known = self.vm.known(t);
@@ -51,8 +66,12 @@ impl Checker<'_> {
                 let written = self.spell(there)? == self.spell(here)?;
                 let Some(v) = known.filter(|_| written) else { return Ok(written) };
                 let w = self.force(here)?;
-                self.same_result(v, w, &mut same)
+                self.same_result(v, w, &mut same, &mut same_vals)
             });
+            if self.vm.spelled_truncated {
+                self.vm.spelled.clear();
+                self.vm.spelled_truncated = false;
+            }
             match again {
                 Err(Error::Fuel | Error::Depth | Error::Overflow) => done.unfinished += 1,
                 again => assert_eq!(again, Ok(true), "a remembered call is another one here"),
@@ -61,30 +80,31 @@ impl Checker<'_> {
             done.calls += 1;
         }
         self.vm.whole = false;
-        (self.vm.open, self.vm.spelled) = remembered;
+        std::mem::swap(&mut self.vm.open, &mut self.vm.whole_open);
+        std::mem::swap(&mut self.vm.spelled, &mut self.vm.whole_spelled);
         (self.f, self.count, self.open) = (limits, count, open);
         if let Some(n) = &mut self.db.doubts { n.calls += done.calls; n.computed += done.computed; n.unfinished += done.unfinished; }
     }
 
     /// Whether two values are the same, part by part. Nothing here needs a type.
-    fn same_result(&mut self, v: V, w: V, same: &mut HashSet<(T, T)>) -> Result<bool> {
+    fn same_result(&mut self, v: V, w: V, same: &mut HashSet<(T, T)>, same_vals: &mut HashSet<(V, V)>) -> Result<bool> {
         self.f.tick()?;
-        if v == w { return Ok(true); }
+        if v == w || same_vals.contains(&(v, w)) { return Ok(true); }
         self.f.enter()?;
         let ok = match (self.vm.val(v), self.vm.val(w)) {
             (Val::Bind { tag, dom, body, env }, Val::Bind { tag: t, dom: d, body: b, env: n }) if tag == t => {
-                self.same_part(dom, d, same)? && {
+                self.same_part(dom, d, same, same_vals)? && {
                     let x = self.vm.fresh(dom)?;
                     let (l, r) = (self.close(body, env, x)?, self.close(b, n, x)?);
-                    self.same_part(l, r, same)?
+                    self.same_part(l, r, same, same_vals)?
                 }
             }
             (Val::App { .. }, Val::App { .. }) => {
                 let ((f, xs), (g, ys)) = (self.vm.spine(v), self.vm.spine(w));
-                xs.len() == ys.len() && self.same_result(f, g, same)? && self.same_parts(&xs, &ys, same)?
+                xs.len() == ys.len() && self.same_result(f, g, same, same_vals)? && self.same_parts(&xs, &ys, same, same_vals)?
             }
-            (Val::Node(s, xs), Val::Node(t, ys)) if s == t => self.same_parts(&xs[..s.arity()], &ys[..s.arity()], same)?,
-            (Val::Plus(n, x), Val::Plus(m, y)) if n == m => self.same_part(x, y, same)?,
+            (Val::Node(s, xs), Val::Node(t, ys)) if s == t => self.same_parts(&xs[..s.arity()], &ys[..s.arity()], same, same_vals)?,
+            (Val::Plus(n, x), Val::Plus(m, y)) if n == m => self.same_part(x, y, same, same_vals)?,
             (x, y) if x == y => true,
             // One can be written in another way since, such as a word.
             _ => {
@@ -93,16 +113,17 @@ impl Checker<'_> {
             }
         };
         self.f.leave();
+        if ok { same_vals.insert((v, w)); }
         Ok(ok)
     }
-    fn same_parts(&mut self, xs: &[T], ys: &[T], same: &mut HashSet<(T, T)>) -> Result<bool> {
-        for (&x, &y) in xs.iter().zip(ys) { if !self.same_part(x, y, same)? { return Ok(false) } }
+    fn same_parts(&mut self, xs: &[T], ys: &[T], same: &mut HashSet<(T, T)>, same_vals: &mut HashSet<(V, V)>) -> Result<bool> {
+        for (&x, &y) in xs.iter().zip(ys) { if !self.same_part(x, y, same, same_vals)? { return Ok(false) } }
         Ok(true)
     }
-    fn same_part(&mut self, x: T, y: T, same: &mut HashSet<(T, T)>) -> Result<bool> {
+    fn same_part(&mut self, x: T, y: T, same: &mut HashSet<(T, T)>, same_vals: &mut HashSet<(V, V)>) -> Result<bool> {
         if self.alike(x, y)? || same.contains(&(x, y)) { return Ok(true); }
         let (v, w) = (self.force(x)?, self.force(y)?);
-        let ok = self.same_result(v, w, same)?;
+        let ok = self.same_result(v, w, same, same_vals)?;
         if ok { same.insert((x, y)); }
         Ok(ok)
     }

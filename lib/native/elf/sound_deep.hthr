@@ -43,7 +43,7 @@ namespace Elf::Raw {
             Inr(lt_b) => lt_b,
         };
         have dm := div_mod_unique(
-            a.to_nat(), b.to_nat(), (a / b).to_nat(), (a % b).to_nat(),
+            b.to_nat(), (a / b).to_nat(), (a % b).to_nat(),
             spec.left,
             lt,
         );
@@ -188,7 +188,7 @@ namespace Elf::Raw {
                             have ⟨x, hx, hfx⟩ := hall(0, by omega);
                             have eq: a = x := Option::some_inj(hx);
                             rw(-eq) in hfx;
-                            false_elim(Option::not_is_some_of_eq_none(f(a), h_fa)(hfx))
+                            false_elim(Option::not_is_some_of_eq_none(h_fa)(hfx))
                         },
                     ⟩,
                     Some(y) => match h_rest: map_opt(f, rest) {
@@ -197,13 +197,13 @@ namespace Elf::Raw {
                             λ hall => {
                                 have h_all_rest: ∀ j < rest.len(), ∃ x: A, rest.get(j) = Some(x) ∧ Option::IsSome(f(x)) :=
                                     λ j hj => hall(Succ(j), by omega);
-                                false_elim(Option::not_is_some_of_eq_none(map_opt(f, rest), h_rest)(ih.mpr(h_all_rest)))
+                                false_elim(Option::not_is_some_of_eq_none(h_rest)(ih.mpr(h_all_rest)))
                             },
                         ⟩,
                         Some(ys) => ⟨
                             λ _ j hj => match j {
-                                0 => ⟨a, Refl(), Option::is_some_of_eq_some(f(a), y, h_fa)⟩,
-                                m + 1 => ih.mp(Option::is_some_of_eq_some(map_opt(f, rest), ys, h_rest))(m, by omega),
+                                0 => ⟨a, Refl(), Option::is_some_of_eq_some(h_fa)⟩,
+                                m + 1 => ih.mp(Option::is_some_of_eq_some(h_rest))(m, by omega),
                             },
                             λ _ => Triv,
                         ⟩,
@@ -497,14 +497,14 @@ namespace Elf::Raw {
                                     0 => false_elim(bnz(hzero)),
                                     m + 1 => {
                                         have h_rest_some := ih.mpr(⟨m, by omega, hzero⟩);
-                                        false_elim(Option::not_is_some_of_eq_none(Bytes::read_cstr(rest), hr)(h_rest_some))
+                                        false_elim(Option::not_is_some_of_eq_none(hr)(h_rest_some))
                                     },
                                 },
                             ⟩,
                             Some(s) => ⟨
                                 λ _ => {
                                     have ⟨m, hm, hm0⟩ :=
-                                        ih.mp(Option::is_some_of_eq_some(Bytes::read_cstr(rest), s, hr));
+                                        ih.mp(Option::is_some_of_eq_some(hr));
                                     ⟨Succ(m), by omega, hm0⟩
                                 },
                                 λ _ => Triv,
@@ -1113,7 +1113,7 @@ namespace Elf::Raw {
                 have g_t: (true && Nat::le_bool(SYM_SIZE, s.sh_entsize) && Nat::eq_bool(s.sh_size % s.sh_entsize, 0) && Nat::le_bool(s.sh_offset + s.sh_size, file.len())) = true :=
                     Bool::and_true_of(_, _, Bool::and_true_of(_, _, Bool::and_true_of(_, _, Refl(), leb_true(ge24)), { rw(mod0); Refl() }), leb_true(h_sh_fit));
                 rw(parse_symtab, is_sym_t);
-                Option::bind_guard(_, _, g_t).trans(Bytes::bind_some(_, _, _, h_srows))
+                Option::bind_guard(g_t).trans(Bytes::bind_some(h_srows))
             };
             let syms := srows.map(sym_of_row);
             have syms_len: syms.len() = s.sh_size / s.sh_entsize := parse_symtab_len(file, s, syms, ps_ok);
@@ -1192,7 +1192,7 @@ namespace Elf::Raw {
                                 };
                                 have h_slice: file.slice(strtab.sh_offset, strtab.sh_size) = Some(file.drop(strtab.sh_offset).take(strtab.sh_size)) := {
                                     rw(List::slice);
-                                    Option::bind_guard(_, _, leb_true(t_fit))
+                                    Option::bind_guard(leb_true(t_fit))
                                 };
                                 have h_tlen: file.drop(strtab.sh_offset).take(strtab.sh_size).len() = strtab.sh_size :=
                                     len_take(file.drop(strtab.sh_offset), strtab.sh_size, by omega);
@@ -1769,7 +1769,7 @@ namespace Elf::Raw {
                 have g_t: (Nat::eq_bool(SHT_RELA, SHT_RELA) && Nat::le_bool(RELA_SIZE, s.sh_entsize) && Nat::eq_bool(s.sh_size % s.sh_entsize, 0) && Nat::le_bool(s.sh_offset + s.sh_size, file.len())) = true :=
                     Bool::and_true_of(_, _, Bool::and_true_of(_, _, Bool::and_true_of(_, _, Refl(), leb_true(ge24)), { rw(mod0); Refl() }), leb_true(h_sh_fit));
                 rw(parse_rela, h_ty);
-                Option::bind_guard(_, _, g_t).trans(Bytes::bind_some(_, _, _, h_rrows))
+                Option::bind_guard(g_t).trans(Bytes::bind_some(h_rrows))
             };
             let relas := rrows.map(rela_of_row);
             rw(pr_ok, Option::bind_ret_l);
@@ -1995,7 +1995,7 @@ namespace Elf::Raw {
                 have g_t: (Nat::eq_bool(SHT_DYNAMIC, SHT_DYNAMIC) && Nat::le_bool(DYN_SIZE, s.sh_entsize) && Nat::eq_bool(s.sh_size % s.sh_entsize, 0) && Nat::le_bool(s.sh_offset + s.sh_size, file.len())) = true :=
                     Bool::and_true_of(_, _, Bool::and_true_of(_, _, Bool::and_true_of(_, _, Refl(), leb_true(ge16)), { rw(mod0); Refl() }), leb_true(h_sh_fit));
                 rw(parse_dynamic_section, h_ty);
-                Option::bind_guard(_, _, g_t).trans(Bytes::bind_some(_, _, _, h_drows))
+                Option::bind_guard(g_t).trans(Bytes::bind_some(h_drows))
             };
             rw(pd_ok, Option::bind_ret_l);
             if h_l0: sh_link == 0 {
@@ -2283,9 +2283,9 @@ namespace Elf::Raw {
                         have eq1:
                             Bytes::read_le(Succ(k))([b, ..rest].take(Succ(p)))
                             = Some((v * 256 + b.to_nat(), rest.take(p).drop(k)))
-                            := Bytes::bind_some(_, _, _, ht);
+                            := Bytes::bind_some(ht);
                         have eq2: Bytes::read_le(Succ(k))([b, ..rest]) = Some((v * 256 + b.to_nat(), rest.drop(k))) :=
-                            Bytes::bind_some(_, _, _, hxs);
+                            Bytes::bind_some(hxs);
                         ⟨v * 256 + b.to_nat(), eq1, eq2⟩
                     },
                 },
@@ -2430,11 +2430,11 @@ namespace Elf::Raw {
                     nat_le_parts(namesz.to_nat(), name_pad, descsz.to_nat(), desc_pad, rest.len(), bl_le);
                 have sl1: rest.slice(0, namesz.to_nat()) = Some(rest.drop(0).take(namesz.to_nat())) := {
                     rw(List::slice);
-                    Option::bind_guard(_, _, leb_true(nm_le))
+                    Option::bind_guard(leb_true(nm_le))
                 };
                 have sl2: rest.slice(desc_rel, descsz.to_nat()) = Some(rest.drop(desc_rel).take(descsz.to_nat())) := {
                     rw(List::slice);
-                    Option::bind_guard(_, _, leb_true(ds_le))
+                    Option::bind_guard(leb_true(ds_le))
                 };
                 have g_ok: Nat::le_bool(body_len, rest.len()) = true := leb_true(bl_le);
                 have pos_eq: pos + 12 + body_len = pos + step.to_nat() :=
@@ -2688,7 +2688,7 @@ namespace Elf::Raw {
                                             = None
                                             := { rw(step_unfold, h_rn); Refl() };
                                         have h_not: ¬Option::IsSome(Elf::Note::read_notes_n(raw_align.to_nat(), region, 0, steps.to_nat())) :=
-                                            λ hs => Option::not_is_some_of_eq_none(_, h_none)(h_iff.mp(hs));
+                                            λ hs => Option::not_is_some_of_eq_none(h_none)(h_iff.mp(hs));
                                         Inl(⟨Refl(), h_not⟩)
                                     }
                                 } else {
@@ -2707,7 +2707,7 @@ namespace Elf::Raw {
                                         = None
                                         := { rw(step_unfold, h_rn); Refl() };
                                     have h_not: ¬Option::IsSome(Elf::Note::read_notes_n(raw_align.to_nat(), region, 0, steps.to_nat())) :=
-                                        λ hs => Option::not_is_some_of_eq_none(_, h_none)(h_iff.mp(hs));
+                                        λ hs => Option::not_is_some_of_eq_none(h_none)(h_iff.mp(hs));
                                     Inl(⟨Refl(), h_not⟩)
                                 }
                             } else {
@@ -2811,7 +2811,7 @@ namespace Elf::Raw {
                 have fit: off.to_nat() + sz.to_nat() <= file.len() := by omega;
                 have h_sl: file.slice(off.to_nat(), sz.to_nat()) = Some(file.drop(off.to_nat()).take(sz.to_nat())) := {
                     rw(List::slice);
-                    Option::bind_guard(_, _, leb_true(fit))
+                    Option::bind_guard(leb_true(fit))
                 };
                 let region := file.drop(off.to_nat()).take(sz.to_nat());
                 have rlen: region.len() = sz.to_nat() := len_take(file.drop(off.to_nat()), sz.to_nat(), by omega);
@@ -3231,7 +3231,7 @@ namespace Elf::Raw {
                         leb_true(fit),
                     );
                 rw(parse_section_group);
-                Option::bind_guard(_, _, g_t).trans(Bytes::bind_some(_, _, _, h_flags).trans(Bytes::bind_some(_, _, _, h_mrows)))
+                Option::bind_guard(g_t).trans(Bytes::bind_some(h_flags).trans(Bytes::bind_some(h_mrows)))
             };
             rw(pg_ok, Option::bind_ret_l);
             if h_oob: shnum <= sh_link {
@@ -3589,7 +3589,7 @@ namespace Elf::Raw {
                         leb_true(fit),
                     );
                 rw(parse_symtab_shndx);
-                Option::bind_guard(_, _, g_t).trans(Bytes::bind_some(_, _, _, h_xrows))
+                Option::bind_guard(g_t).trans(Bytes::bind_some(h_xrows))
             };
             let xs := xrows.map(λ r => r.fst);
             have xs_len: xs.len() = s.sh_size / SHNDX_SIZE := parse_symtab_shndx_len(file, s, xs, px_ok);
@@ -4075,7 +4075,7 @@ namespace Elf::Raw {
                 have g_t: (Nat::eq_bool(p.p_type, PT_DYNAMIC) && Nat::eq_bool(p.p_filesz % DYN_SIZE, 0) && Nat::le_bool(p.p_offset + p.p_filesz, file.len())) = true :=
                     Bool::and_true_of(_, _, Bool::and_true_of(_, _, { rw(h_ty); Refl() }, { rw(mod0); Refl() }), leb_true(fit));
                 rw(parse_dynamic_segment);
-                Option::bind_guard(_, _, g_t).trans(Bytes::bind_some(_, _, _, h_drows))
+                Option::bind_guard(g_t).trans(Bytes::bind_some(h_drows))
             };
             rw(pd_ok);
             ⟨λ _ => Triv, λ _ => Refl()⟩
@@ -4430,7 +4430,7 @@ namespace Elf::Raw {
                     λ ⟨raw2, eq, hs, _⟩ => {
                         have same: raw = raw2 := Option::some_inj(h_raw.symm.trans(eq));
                         rw(-same) in hs;
-                        false_elim(Option::not_is_some_of_eq_none(_, h_s)(hs))
+                        false_elim(Option::not_is_some_of_eq_none(h_s)(hs))
                     },
                 ⟩,
                 Some(secs) => match h_p: map_opt(parse_deep_segment(file), raw.phdrs) {
@@ -4439,15 +4439,15 @@ namespace Elf::Raw {
                         λ ⟨raw2, eq, _, hp⟩ => {
                             have same: raw = raw2 := Option::some_inj(h_raw.symm.trans(eq));
                             rw(-same) in hp;
-                            false_elim(Option::not_is_some_of_eq_none(_, h_p)(hp))
+                            false_elim(Option::not_is_some_of_eq_none(h_p)(hp))
                         },
                     ⟩,
                     Some(segs) => ⟨
                         λ _ => ⟨
                             raw,
                             Refl(),
-                            Option::is_some_of_eq_some(_, secs, h_s),
-                            Option::is_some_of_eq_some(_, segs, h_p),
+                            Option::is_some_of_eq_some(h_s),
+                            Option::is_some_of_eq_some(h_p),
                         ⟩,
                         λ _ => Triv,
                     ⟩,
@@ -4522,7 +4522,7 @@ namespace Elf::Raw {
                 λ eq => false_elim(h_base(eq)),
                 λ h_some => {
                     have ⟨raw, h_raw, _, _⟩ := deep_iff.mp(h_some);
-                    false_elim(h_base(base_iff.mpr(Option::is_some_of_eq_some(parse_elf(file), raw, h_raw))))
+                    false_elim(h_base(base_iff.mpr(Option::is_some_of_eq_some(h_raw))))
                 },
             ⟩
         } else {

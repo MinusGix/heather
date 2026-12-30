@@ -170,8 +170,20 @@ impl Elab<'_, '_> {
     /// Whether an equation is the other one turned round, as far as their text
     /// tells. Comparing the two as they are can take long before it fails.
     pub(in super::super) fn crossed(&mut self, from: E, to: E) -> Result<bool> {
+        let (from, to) = (self.a.solved(from), self.a.solved(to));
         let (Id(_, a, b), Id(_, x, y)) = (self.a.get(from), self.a.get(to)) else { return Ok(false) };
-        Ok(self.a.alike(a, y)? && self.a.alike(b, x)? && !self.a.equal_within(self.module, from, to))
+        Ok(self.a.alike(a, y)? && self.a.alike(b, x)? && !self.a.alike(a, b)?)
+    }
+
+    /// Whether `from` looks like an open equation `to` turned round (e.g.
+    /// `b = a` where `a = ?m` is expected), so deferring lets later arguments
+    /// fill `?m` without unfolding `b` against `a`.
+    pub(in super::super) fn half_crossed(&mut self, from: E, to: E) -> Result<bool> {
+        let (from, to) = (self.a.solved(from), self.a.solved(to));
+        let (Id(_, a, b), Id(_, x, y)) = (self.a.get(from), self.a.get(to)) else { return Ok(false) };
+        let (a, b, x, y) = (self.a.solved(a), self.a.solved(b), self.a.solved(x), self.a.solved(y));
+        Ok((self.a.is_flex(y) && !self.a.is_flex(a) && self.a.alike(b, x)? && !self.a.alike(a, x)?)
+            || (self.a.is_flex(x) && !self.a.is_flex(b) && self.a.alike(a, y)? && !self.a.alike(b, y)?))
     }
 
     /// A proof as a step, unless what it proves is an implication.

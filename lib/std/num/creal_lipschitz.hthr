@@ -146,12 +146,11 @@ namespace RatLip {
         CReal::same_of_near(g.ext(x), g.f(q), CReal::near_closed(g.ext(x), g.f(q), 0, λ k => CReal::near_widen(g.ext(x), g.f(q), Rat::inv_pow2(k), 0 + Rat::inv_succ(k), diagonal_near(g, x, k, k + c, le_refl(k + c)), by linarith(Rat::inv_pow2_le_inv_succ(k)))))
     }
 
-    theorem ext_respects(g: RatLip, x, y: CReal, h: x ≈ y): g.ext(x) ≈ g.ext(y) {
+    theorem ext_respects(g: RatLip, { x, y: CReal }, h: x ≈ y): g.ext(x) ≈ g.ext(y) {
         let b := x.bound_rat() + y.bound_rat();
         let l := g.lip(b);
         let hy: CReal::Inside(y, b) := λ j => by linarith(CReal::shared_samples(y, x, j));
-        let link :=
-            image_link(g, x, y, b, 0, CReal::shared_samples(x, y), hy, λ j => CReal::near_of_same(x, y, h, j, j));
+        let link := image_link(g, x, y, b, 0, CReal::shared_samples(x, y), hy, λ j => CReal::near_of_same(h, j, j));
         CReal::same_of_near(g.ext(x), g.ext(y), CReal::near_widen(g.ext(x), g.ext(y), l * 0, 0, transfer(g.ext(x), g.ext(y), image(g, x), image(g, y), g.bits(x), g.bits(y), Rat::abs_ceil(l).width(), l * 0, diagonal_near(g, x), diagonal_near(g, y), link), Rat::field.le_of_same(Rat::field.mul_zero(l))))
     }
 
@@ -160,7 +159,7 @@ namespace RatLip {
     }
 
     priv theorem same_link(a, b: ℕ → CReal, h: (j: ℕ) → a(j) ≈ b(j)): Linked(a, b, 0, 0) {
-        λ n j _ => CReal::near_widen(a(j), b(j), 0, 0 + CReal::errsum(n, n), CReal::near_of_same(a(j), b(j), h(j)), OrderedRing::le_add::<Rat>(0, CReal::err_nonneg(n, n)))
+        λ n j _ => CReal::near_widen(a(j), b(j), 0, 0 + CReal::errsum(n, n), CReal::near_of_same(h(j)), OrderedRing::le_add::<Rat>(0, CReal::err_nonneg(n, n)))
     }
 
     priv theorem parity_limit(

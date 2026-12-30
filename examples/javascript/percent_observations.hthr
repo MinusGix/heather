@@ -4,7 +4,7 @@ import self::url_percent;
 
 namespace URLBytes {
     theorem hex(x, q, r: ℕ, step: q * 16 + r = x, small: r < 16): triplet(x) = [0x25, digit(q), digit(r)] {
-        have d := div_mod_unique(x, 16, q, r, step, small);
+        have d := div_mod_unique(16, q, r, step, small);
         rw(triplet, d.left, d.right);
         Refl()
     }

@@ -1405,7 +1405,7 @@ namespace Elf {
             rw(drop_take(xs, n, off), take_take(xs.drop(off), n - off, w, by omega));
             s.right.symm
         };
-        Option::bind_guard(Nat::le_bool(off + w, xs.take(n).len()), _, fit).trans(cong_fn(Some<List<A>>, inner))
+        Option::bind_guard(fit).trans(cong_fn(Some<List<A>>, inner))
     }
 
     theorem slice_drop<A>(
@@ -1419,7 +1419,7 @@ namespace Elf {
             eq_subst_r(λ (k: ℕ) => Nat::le_bool((off - n) + w, k) = true, dlen.symm, leb_true((by omega: (off - n) + w <= xs.len() - n)));
         have off_eq: n + (off - n) = off := by omega;
         have inner: xs.drop(n).drop(off - n).take(w) = ys := { rw(drop_drop(xs, n, off - n), off_eq); s.right.symm };
-        Option::bind_guard(Nat::le_bool((off - n) + w, xs.drop(n).len()), _, fit).trans(cong_fn(Some<List<A>>, inner))
+        Option::bind_guard(fit).trans(cong_fn(Some<List<A>>, inner))
     }
 
     struct PatchedSplit(xs, ys, live: List<u8>, base: Linear, rx, ry: List<Rela>, resolve: ℕ → Option<Linear>) {

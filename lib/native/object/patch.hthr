@@ -161,7 +161,7 @@ namespace Elf {
             rw(drop_drop(xs ++ ys, xs.len(), off).symm, window_drop_prefix(xs, ys));
             s.right.symm
         };
-        Option::bind_guard(Nat::le_bool((xs.len() + off) + w, (xs ++ ys).len()), _, fit).trans(cong_fn(Some<List<A>>, inner))
+        Option::bind_guard(fit).trans(cong_fn(Some<List<A>>, inner))
     }
 
     priv theorem patch_sorted_loop_spec(

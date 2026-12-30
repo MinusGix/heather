@@ -408,7 +408,7 @@ theorem eq_succ_inj(n: Nat, m: Nat, h: Succ(n) = Succ(m)): n = m {
 
 // An equation the kernel checks by computation, its two sides spelled out:
 // how a certificate joins a term to the form it computes to.
-theorem eq_defn<A>(x: A, y: A, h: x = y): x = y { h }
+theorem eq_defn<A>({ x, y: A }, h: x = y): x = y { h }
 
 // Reflexivity at an implicit point.
 theorem eq_rfl<A>({ x: A }): x = x { Refl() }

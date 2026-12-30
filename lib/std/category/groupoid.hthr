@@ -29,32 +29,32 @@ namespace Path {
 
     fn trans<A>(x, y, z: A, p: x = y, q: y = z) → x = z { J(λ (t: A, r: y = t) => x = t, p, q) }
 
-    theorem lid<A>(x, y: A, p: x = y): trans(x, x, y, Refl(), p) = p {
+    theorem lid<A>({ x, y: A }, p: x = y): trans(x, x, y, Refl(), p) = p {
         J(λ (t: A, q: x = t) => trans(x, x, t, Refl(), q) = q, Refl(), p)
     }
 
-    theorem rid<A>(x, y: A, p: x = y): trans(x, y, y, p, Refl()) = p { Refl() }
+    theorem rid<A>({ x, y: A }, p: x = y): trans(x, y, y, p, Refl()) = p { Refl() }
 
-    theorem assoc<A>(w, x, y, z: A, p: w = x, q: x = y, r: y = z):
+    theorem assoc<A>({ w, x, y, z: A }, p: w = x, q: x = y, r: y = z):
         trans(w, y, z, trans(w, x, y, p, q), r) = trans(w, x, z, p, trans(x, y, z, q, r))
     {
         J(λ (t: A, s: y = t) => trans(w, y, t, trans(w, x, y, p, q), s) = trans(w, x, t, p, trans(x, y, t, q, s)), Refl(), r)
     }
 
-    theorem retr<A>(x, y: A, p: x = y): trans(x, y, x, p, sym(x, y, p)) = Refl() {
+    theorem retr<A>({ x, y: A }, p: x = y): trans(x, y, x, p, sym(x, y, p)) = Refl() {
         J(λ (t: A, q: x = t) => trans(x, t, x, q, sym(x, t, q)) = Refl(), Refl(), p)
     }
 
-    theorem sect<A>(x, y: A, p: x = y): trans(y, x, y, sym(x, y, p), p) = Refl() {
+    theorem sect<A>({ x, y: A }, p: x = y): trans(y, x, y, sym(x, y, p), p) = Refl() {
         J(λ (t: A, q: x = t) => trans(t, x, t, sym(x, t, q), q) = Refl(), Refl(), p)
     }
 
     fn category(A: Sort) → Category.[0] {
-        Category::mk(A, λ x y => x = y, λ x y f g => f = g, λ x => Refl(), λ x y z f g => trans(x, y, z, f, g), λ x y f => Refl(), λ x y f g p => sym(f, g, p), λ x y f g h p q => trans(f, g, h, p, q), λ x y z f f2 g g2 p q => cong_args(trans(x, y, z), p, q), λ x y f => lid(x, y, f), λ x y f => rid(x, y, f), λ w x y z f g h => assoc(w, x, y, z, f, g, h))
+        Category::mk(A, λ x y => x = y, λ x y f g => f = g, λ x => Refl(), λ x y z f g => trans(x, y, z, f, g), λ x y f => Refl(), λ x y f g p => sym(f, g, p), λ x y f g h p q => trans(f, g, h, p, q), λ x y z f f2 g g2 p q => cong_args(trans(x, y, z), p, q), λ x y f => lid(f), λ x y f => rid(f), λ w x y z f g h => assoc(f, g, h))
     }
 
     fn groupoid(A: Sort) → Groupoid(category(A)) {
-        Groupoid::mk(λ x y f => sym(x, y, f), λ x y f => retr(x, y, f), λ x y f => sect(x, y, f))
+        Groupoid::mk(λ x y f => sym(x, y, f), λ x y f => retr(f), λ x y f => sect(f))
     }
 }
 

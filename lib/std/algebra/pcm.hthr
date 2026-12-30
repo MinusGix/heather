@@ -106,7 +106,7 @@ theorem Sep::mono<A: Setoid>(
 }
 
 namespace Sep<A: Setoid>({ op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid)) {
-    theorem respects(P, Q: A → Sort, r, r2: A, e: r ≈ r2, h: Sep<A>(op, P, Q, r)): Sep<A>(op, P, Q, r2) {
+    theorem respects(P, Q: A → Sort, { r, r2: A }, e: r ≈ r2, h: Sep<A>(op, P, Q, r)): Sep<A>(op, P, Q, r2) {
         Sep::mk(h.left, h.right, A.trans(h.parts, e), h.holds_l, h.holds_r)
     }
 
@@ -115,7 +115,7 @@ namespace Sep<A: Setoid>({ op as ⋄: A → A → A }, { valid: A → Sort }, d:
     }
 
     theorem assoc_parts(
-        P, Q, R: A → Sort, a, c, r: A,
+        P, Q, R: A → Sort, a, c: A, { r: A },
         outer: a ⋄ c ≈ r,
         holds_c: R(c),
         inner: Sep<A>(op, P, Q, a),
@@ -131,7 +131,7 @@ namespace Sep<A: Setoid>({ op as ⋄: A → A → A }, { valid: A → Sort }, d:
         P, Q, R: A → Sort, r: A,
         h: Sep<A>(op, λ x => Sep<A>(op, P, Q, x), R, r),
     ): Sep<A>(op, P, λ x => Sep<A>(op, Q, R, x), r) {
-        assoc_parts(d, P, Q, R, h.left, h.right, r, h.parts, h.holds_r, h.holds_l)
+        assoc_parts(d, P, Q, R, h.left, h.right, h.parts, h.holds_r, h.holds_l)
     }
 
     theorem emp_intro(P: A → Sort, r: A, h: P(r)): Sep<A>(op, λ x => Sep::Emp(d, x), P, r) {
@@ -166,7 +166,7 @@ namespace Sep<A: Setoid>({ op as ⋄: A → A → A }, { valid: A → Sort }, d:
     }
 
     theorem own_join_parts(
-        x, y, l, m, r: A,
+        x, y, l, m: A, { r: A },
         joined: l ⋄ m ≈ r,
         hl: Sep::Own(op, x, l),
         hm: Sep::Own(op, y, m),
@@ -182,7 +182,7 @@ namespace Sep<A: Setoid>({ op as ⋄: A → A → A }, { valid: A → Sort }, d:
         x, y, r: A,
         h: Sep<A>(op, λ s => Sep::Own(op, x, s), λ s => Sep::Own(op, y, s), r),
     ): Sep::Own(op, x ⋄ y, r) {
-        own_join_parts(d, x, y, h.left, h.right, r, h.parts, h.holds_l, h.holds_r)
+        own_join_parts(d, x, y, h.left, h.right, h.parts, h.holds_l, h.holds_r)
     }
 }
 

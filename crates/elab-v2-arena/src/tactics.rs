@@ -673,6 +673,8 @@ impl Elab<'_, '_> {
     fn checked_argument(&mut self, i: Index, x: Local, ty: Local) -> Result<(E,E)> {
         let (term, ty) = self.with_filled(&[x, ty], |el| {
             el.resolve()?;
+            el.settle_inferred()?;
+            el.link_universes()?;
             Ok((el.kernel_term(x)?, el.kernel_term(ty)?))
         })?;
         let (ctx, levels) = self.tactic_ctx(&ty, std::slice::from_ref(&term))?;

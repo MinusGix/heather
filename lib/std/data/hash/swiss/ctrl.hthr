@@ -41,7 +41,7 @@ namespace CtrlByte {
 
     theorem is_full_of_ge(b: ℕ, h: 128 <= b): is_full(b) = 0 { Condition::skipped((by omega: ¬(b < 128))) }
 
-    theorem is_empty_of_eq(b: ℕ, h: b = 128): is_empty(b) = 1 { Condition::taken(h) }
+    theorem is_empty_of_eq({ b: ℕ }, h: b = 128): is_empty(b) = 1 { Condition::taken(h) }
 
     theorem is_empty_of_ne(b: ℕ, ne: ¬(b = 128)): is_empty(b) = 0 { Condition::skipped(ne) }
 
@@ -486,7 +486,7 @@ namespace CtrlWord {
             0 => λ q => by omega,
             i + 1 with (ih) => λ q => if at_end: l = i {
                 rw(at_end) in eq;
-                have one_here := CtrlByte::is_empty_of_eq(w.byte(i), eq);
+                have one_here := CtrlByte::is_empty_of_eq(eq);
                 by omega
             } else {
                 have prev := ih(by omega);
@@ -503,7 +503,7 @@ namespace CtrlWord {
             i + 1 with (ih) => λ hn => {
                 have be: empty().byte(i) = 128 := byte_empty(i, by omega);
                 have f0: CtrlByte::is_full(empty().byte(i)) = 0 := { rw(be); CtrlByte::is_full_of_ge(128, by omega) };
-                have e1: CtrlByte::is_empty(empty().byte(i)) = 1 := { rw(be); CtrlByte::is_empty_of_eq(128, Refl()) };
+                have e1: CtrlByte::is_empty(empty().byte(i)) = 1 := { rw(be); CtrlByte::is_empty_of_eq(Refl()) };
                 let prev := ih(by omega);
                 have ih_f := prev.fst;
                 have ih_e := prev.snd;
@@ -512,7 +512,7 @@ namespace CtrlWord {
         }
     }
 
-    theorem empty_valid(w: CtrlWord, p: w = empty()): ValidCtrlWord(w) {
+    theorem empty_valid({ w: CtrlWord }, p: w = empty()): ValidCtrlWord(w) {
         rw(p);
         λ l hl => { rw(byte_empty(l, hl)); CtrlByte::valid_empty }
     }
@@ -653,11 +653,11 @@ namespace Slot {
     }
 
     theorem other_of_key(
-        s: List<SwissEntry>, j, key: ℕ,
+        s: List<SwissEntry>, { j, key: ℕ },
         q: SwissTable::slot_at(s, j).key = key,
-        k: ℕ,
+        { k: ℕ },
         ne: ¬(k = key),
-        i: ℕ,
+        { i: ℕ },
         h: SwissTable::slot_at(s, i).key = k,
         e: i = j,
     ): False {
@@ -666,9 +666,9 @@ namespace Slot {
     }
 
     theorem other_lane_of_key(
-        s: List<SwissEntry>, j, a, key: ℕ,
+        s: List<SwissEntry>, j, a: ℕ, { key: ℕ },
         q: lane_key(s, j, a) = key,
-        k: ℕ,
+        { k: ℕ },
         ne: ¬(k = key),
         g, l: ℕ,
         h: lane_key(s, g, l) = k,
@@ -725,9 +725,12 @@ namespace Slot {
         Refl()
     }
 
-    theorem key_preserved(s: List<SwissEntry>, i, k, v: ℕ, h: i < s.len(), p: SwissTable::slot_at(s, i).key = k, j: ℕ):
-        SwissTable::slot_at(s.replace(i, SwissEntry { key: k, val: v }), j).key = SwissTable::slot_at(s, j).key
-    {
+    theorem key_preserved(
+        s: List<SwissEntry>, i: ℕ, { k: ℕ }, v: ℕ,
+        h: i < s.len(),
+        p: SwissTable::slot_at(s, i).key = k,
+        j: ℕ,
+    ): SwissTable::slot_at(s.replace(i, SwissEntry { key: k, val: v }), j).key = SwissTable::slot_at(s, j).key {
         if eq: j = i {
             rw(eq, key_written(s, i, k, v, h), p);
             Refl()
@@ -885,7 +888,7 @@ fn SwissMaps(c: List<CtrlWord>, s: List<SwissEntry>, k, v: ℕ) → Sort { ∃ g
 
 namespace Slot {
     theorem key_at_write(
-        c: List<CtrlWord>, s: List<SwissEntry>, g, l, key: ℕ, w: CtrlWord,
+        c: List<CtrlWord>, s: List<SwissEntry>, g, l: ℕ, { key: ℕ }, w: CtrlWord,
         h: g < c.len(),
         q: l < 8,
         tag: CtrlWord::byte_at(c.replace(g, w), g, l) < 128,

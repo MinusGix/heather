@@ -83,7 +83,7 @@ namespace Native {
 
     // A round of the loop: what was spent before it and what is still to come stay within `total`.
     theorem round_goes_on(
-        k, i, j, n: ℕ, { spent, total: ℕ },
+        k, i: ℕ, { j: ℕ }, n: ℕ, { spent, total: ℕ },
         up: j = i + n,
         so: spent + to_come(k, i) <= total,
     ): added(spent, among_places(k, i, n)) + to_come(k, j) <= total {

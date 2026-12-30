@@ -11,7 +11,7 @@ namespace DecimalKey {
     theorem decimal_ten(s: ℕ, pos: 0 < s):
         (s * 10).decimal().map(code) = s.decimal().map(code) ++ [CodeUnit::literal(0x0030)]
     {
-        have parts := div_mod_unique(s * 10, 10, s, 0, by omega, ten_positive);
+        have parts := div_mod_unique(n := s * 10, 10, s, 0, by omega, ten_positive);
         rw(decimal::more(n := s * 10, by omega), parts.left, parts.right, map_append);
         have eq: [digit(0)].map(code) = [CodeUnit::literal(0x0030)] := { rw(-code_zero); Refl() };
         rw(eq);

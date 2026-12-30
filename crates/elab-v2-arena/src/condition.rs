@@ -286,11 +286,20 @@ impl Elab<'_, '_> {
 
     /// Apply a library declaration to its explicit arguments.
     pub(super) fn known_call(&mut self, home: &str, name: &str, given: &[(E, E)]) -> Result<(E, E)> {
-        self.library_call(home, name, given, false)
+        self.library_call_with(home, name, given, &[], false)
+    }
+
+    /// Apply a library declaration to its explicit arguments and named implicit arguments.
+    pub(super) fn known_call_named(&mut self, home: &str, name: &str, given: &[(E, E)], named: &[(&str, (E, E))]) -> Result<(E, E)> {
+        self.library_call_with(home, name, given, named, false)
     }
 
     /// The same. With `all`, the other arguments are given too.
     pub(super) fn library_call(&mut self, home: &str, name: &str, given: &[(E, E)], all: bool) -> Result<(E, E)> {
+        self.library_call_with(home, name, given, &[], all)
+    }
+
+    fn library_call_with(&mut self, home: &str, name: &str, given: &[(E, E)], named: &[(&str, (E, E))], all: bool) -> Result<(E, E)> {
         let id = self.library(home, name)?;
         let (mut x, mut t) = self.global(id, None)?;
         let modes = self.module.modes.get(&id);
@@ -299,8 +308,12 @@ impl Elab<'_, '_> {
             if given.as_slice().is_empty() { break }
             t = self.a.whnf(self.module, t, 0)?;
             let Pi(dom, cod) = self.a.get(t) else { return Err("library arity".into()) };
-            let arg = if all || modes.and_then(|m| m.get(i)).is_none_or(|p| p.mode == Mode::Explicit) {
+            let param = modes.and_then(|m| m.get(i));
+            let arg = if all || param.is_none_or(|p| p.mode == Mode::Explicit) {
                 let &(value, ty) = given.next().unwrap();
+                if let Err(e) = self.a.attempt(self.module, ty, dom, true) { return Err(self.mismatch(e, dom, ty)) }
+                value
+            } else if let Some(&(_, (value, ty))) = param.and_then(|p| p.label()).and_then(|l| named.iter().find(|&&(k, _)| k == l)) {
                 if let Err(e) = self.a.attempt(self.module, ty, dom, true) { return Err(self.mismatch(e, dom, ty)) }
                 value
             } else { self.implicit(dom)? };
