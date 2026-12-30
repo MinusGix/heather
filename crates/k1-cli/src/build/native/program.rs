@@ -195,15 +195,25 @@ impl StackMode {
     }
 }
 
-/// Build options specific to standalone executables (`--stack`, `--pie`).
+/// Build options specific to standalone executables (`--stack`, `--pie`, `--note`, `--contract`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Options {
     pub stack: StackMode,
     pub pie: bool,
+    pub note: bool,
+    pub want_contract: bool,
 }
 
-/// The file, and the proof about it.
-pub(crate) struct Program { pub file: Vec<u8>, pub proof: String }
+/// The file, optional rendered system contract, and the proof about it.
+pub(crate) struct Program { pub file: Vec<u8>, pub contract: String, pub proof: String }
+
+/// Raw kernel-emitted outputs for a standalone executable prior to proof checking.
+pub(super) struct Emitted {
+    pub file: Vec<u8>,
+    pub contract: Option<Vec<u8>>,
+    pub note_payload: Option<Vec<u8>>,
+    pub receipt: Option<String>,
+}
 
 pub(crate) fn report() -> String {
     format!("{TARGET}\nProved: when Linux starts the program, that asks for what `main` in Heather asks for, and then for its\nend. docs/trust-base.md lists what is assumed about Linux.")
@@ -224,10 +234,116 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
     // A `main` that isn't lent the memory doesn't wait for the proofs about it.
     let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
     let blocks = with_memory::has_blocks(roots, main);
-    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).chain(with_memory::MEMORY.into_iter().filter(|_| blocks)).collect();
-    let [file, proof] = once(workspace, exports, &format!("program {keep_proof} {:?} {}", options.stack, options.pie), |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice),
-        |questions| anew(workspace, main, questions, blocks, options).map(|made| [made.file, made.proof.into()]))?;
-    Ok(Program { file, proof: String::from_utf8(proof).map_err(|_| "what the cache has of this program isn't text")? })
+    let modules: Vec<_> = PROGRAM
+        .into_iter()
+        .chain(source.contains("Growing").then_some(MEMORY))
+        .chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten())
+        .chain(with_memory::MEMORY.into_iter().filter(|_| blocks))
+        .chain((options.want_contract || options.note).then_some(CONTRACT))
+        .chain(options.note.then_some(NOTE))
+        .collect();
+    let wanted = format!("program {keep_proof} {:?} {} {} {}", options.stack, options.pie, options.note, options.want_contract);
+    let [file, contract, proof] = once(workspace, exports, &wanted, |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice),
+        |questions| anew(workspace, main, questions, blocks, options).map(|made| [made.file, made.contract.into(), made.proof.into()]))?;
+    let odd = |_| "what the cache has of this program isn't text".to_owned();
+    Ok(Program { file, contract: String::from_utf8(contract).map_err(odd)?, proof: String::from_utf8(proof).map_err(odd)? })
+}
+
+/// Ask the kernel to emit the standalone executable (with optional page-0 `PT_NOTE` notes) and
+/// optional rendered system contract for `whole`.
+pub(super) fn emit_program(
+    questions: &Questions,
+    client: &Client<'_>,
+    main: &Export<'_>,
+    whole_defs: &str,
+    options: Options,
+) -> io::Result<Emitted> {
+    let refuse = |why: &str| refusal(main, why);
+    let exports = std::slice::from_ref(main);
+    let stack = options.stack.written();
+    let pie = options.pie;
+    let mut extra = String::new();
+    let receipt = options.note.then(|| questions.source_receipt(exports, &format!("executable {:?} {pie}", options.stack)));
+    if options.want_contract {
+        extra += &format!("    fn contract_outcome → Nat {{ Native::Contract::standalone_contract_outcome(whole, {pie}, {stack}) }}\n");
+    }
+    if let Some(receipt) = &receipt {
+        extra += &format!(
+            "    fn note_payload_val → List<u8> {{ Native::Contract::standalone_note_payload(whole, {pie}, {stack}) }}\n    fn note_payload_outcome → Nat {{ Native::answer(note_payload_val) }}\n    fn notes_val → List<Elf::Note> {{ Native::Contract::heather_notes(note_payload_val, Some({})) }}\n",
+            text_literal(receipt),
+        );
+    }
+    let outcome = match (options.pie, options.note) {
+        (false, false) => "whole.outcome()",
+        (true, false) => "whole.pie_outcome()",
+        (false, true) => "whole.outcome_with_notes(notes_val)",
+        (true, true) => "whole.pie_outcome_with_notes(notes_val)",
+    };
+    extra += &format!("    fn outcome → Nat {{ {outcome} }}\n");
+    let mut trial = ask(client, "compile the program", &questions.question(&format!("{whole_defs}{extra}")))?;
+    let mut eval = |name: &str| -> io::Result<Vec<u8>> {
+        let idx = trial.find(name).ok_or_else(|| refuse("the compiler gave no answer"))?;
+        text(&mut trial, idx).map_err(|e| refuse(&e))
+    };
+    let file = match &eval("Proof::outcome")?[..] {
+        [1, file @ ..] if !file.is_empty() => file.to_vec(),
+        [1, ..] | [0] => return Err(refuse("a file can't hold it: it is too large")),
+        [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
+        _ => return Err(refuse("the compiler gave no answer")),
+    };
+    let contract = if options.want_contract { Some(eval("Proof::contract_outcome")?) } else { None };
+    let note_payload = if options.note { Some(eval("Proof::note_payload_outcome")?) } else { None };
+    Ok(Emitted { file, contract, note_payload, receipt })
+}
+
+/// Render the pinned `contract`, `note_payload`, `notes`, `file`, `passes`, and `made` section
+/// of a standalone executable's `proof.hthr`. When `--contract` and `--note` are both omitted,
+/// this matches the pre-existing proof text byte-for-byte.
+pub(super) fn proof_tail(emitted: &Emitted, options: Options, promised: bool) -> String {
+    let pie = options.pie;
+    let stack = options.stack.written();
+    let mut out = String::new();
+    if let Some(contract) = &emitted.contract {
+        out += &format!(
+            "    // The system contract, rendered from `whole`.\n    fn contract → List<u8> {{ {} }}\n\n    theorem contract_right: Native::Contract::is_standalone_contract(whole, {pie}, {stack}, contract) = true {{ chain(Refl(), Refl()) }}\n\n    theorem contract_is: Native::Contract::render_standalone_contract(whole, {pie}, {stack}) = contract {{ Native::Contract::standalone_contract_is(whole, {pie}, {stack}, contract, contract_right) }}\n\n",
+            literal(contract),
+        );
+    }
+    if let (Some(note_payload), Some(receipt)) = (&emitted.note_payload, &emitted.receipt) {
+        out += &format!(
+            "    // The compact ELF note contract payload and pre-emission source receipt embedded in page 0.\n    fn note_payload → List<u8> {{ {} }}\n\n    theorem note_payload_right: Native::Contract::is_standalone_note(whole, {pie}, {stack}, note_payload) = true {{ chain(Refl(), Refl()) }}\n\n    theorem note_payload_is: Native::Contract::standalone_note_payload(whole, {pie}, {stack}) = note_payload {{ Native::Contract::standalone_note_is(whole, {pie}, {stack}, note_payload, note_payload_right) }}\n\n    fn notes → List<Elf::Note> {{ Native::Contract::heather_notes(note_payload, Some({})) }}\n\n",
+            literal(note_payload), text_literal(receipt),
+        );
+    }
+    let (spec_arg, spec_call, comment) = if promised {
+        ("promise", "promise, keeps", "Whoever starts the file gets something that keeps the promise.")
+    } else {
+        ("main", "main, does", "Whoever starts the file gets what `main` says.")
+    };
+    if options.note {
+        let (passes, made_ty, made_call) = match (pie, promised) {
+            (false, false) => ("passes_with_notes", "MadeWithNotes", "made_with_notes"),
+            (true, false) => ("pie_passes_with_notes", "MadePieWithNotes", "made_pie_with_notes"),
+            (false, true) => ("passes_with_notes", "MadeSoWithNotes", "made_so_with_notes"),
+            (true, true) => ("pie_passes_with_notes", "MadePieSoWithNotes", "made_pie_so_with_notes"),
+        };
+        out += &format!(
+            "    fn file → List<u8> {{ {} }}\n\n    // This is the file with it.\n    theorem passes: whole.{passes}(notes, file) = true {{ chain(Refl(), Refl()) }}\n\n    // {comment}\n    theorem made: whole.{made_ty}({spec_arg}, notes, file) {{ whole.{made_call}(right, {spec_call}, notes, file, passes) }}\n",
+            literal(&emitted.file),
+        );
+    } else {
+        let (passes, made_ty, made_call) = match (pie, promised) {
+            (false, false) => ("passes", "Made", "made"),
+            (true, false) => ("pie_passes", "MadePie", "made_pie"),
+            (false, true) => ("passes", "MadeSo", "made_so"),
+            (true, true) => ("pie_passes", "MadePieSo", "made_pie_so"),
+        };
+        out += &format!(
+            "    fn file → List<u8> {{ {} }}\n\n    // This is the file with it.\n    theorem passes: whole.{passes}(file) = true {{ chain(Refl(), Refl()) }}\n\n    // {comment}\n    theorem made: whole.{made_ty}({spec_arg}, file) {{ whole.{made_call}(right, {spec_call}, file, passes) }}\n",
+            literal(&emitted.file),
+        );
+    }
+    out
 }
 
 fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) -> Result<Questions, String>, blocks: bool, options: Options) -> Result<Program, String> {
@@ -242,7 +358,6 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
         Some(format!("{before}    fn probe_0 → {term} = {term} {{ Refl() }}\n"))
     };
     routines::choosing(workspace, questions, probe, |questions, client| {
-        let refuse = |why: &str| refusal(main, why);
         let mut code = Code::default();
         let (mut function, shape) = questions.main(client, main, &questions.modules[0], &mut code, blocks)?;
         // A `main` that calls itself has native code of its own already.
@@ -270,18 +385,14 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
             stack: {},
         }}
     }}\n\n", routines(&code), shape.room(), names.join(", "), shape.status, options.stack.written(), rules = questions.rules);
-        let outcome = if options.pie { "whole.pie_outcome()" } else { "whole.outcome()" };
-        let mut trial = ask(client, "compile the program", &questions.question(&format!("{definitions}    fn outcome → Nat {{ {outcome} }}\n")))?;
-        let last = trial.len() - 1;
-        let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {
-            [1, file @ ..] if !file.is_empty() => file.to_vec(),
-            [1, ..] | [0] => return Err(refuse("a file can't hold it: it is too large")),
-            [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
-            _ => return Err(refuse("the compiler gave no answer")),
-        };
-        let proof = proof(questions, &format!("{}{definitions}", questions.natives.borrow()), function, &shape, &code, &file, options.pie);
+        let emitted = emit_program(questions, client, main, &definitions, options)?;
+        let proof = proof(questions, &format!("{}{definitions}", questions.natives.borrow()), function, &shape, &code, &emitted, options);
         ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
-        Ok(Program { file, proof: questions.alone(proof) })
+        let contract = match emitted.contract {
+            Some(bytes) => String::from_utf8(bytes).map_err(|_| io::Error::other("the contract the compiler made isn't text"))?,
+            None => String::new(),
+        };
+        Ok(Program { file: emitted.file, contract, proof: questions.alone(proof) })
     })
 }
 
@@ -447,13 +558,9 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
 }
 
 /// The module that says what the file is.
-fn proof(questions: &Questions, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, file: &[u8], pie: bool) -> String {
+fn proof(questions: &Questions, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, emitted: &Emitted, options: Options) -> String {
     let (each, made) = made(code, true);
-    let (passes, made_ty, made_call) = if pie {
-        ("pie_passes", "MadePie", "made_pie")
-    } else {
-        ("passes", "Made", "made")
-    };
+    let tail = proof_tail(emitted, options, false);
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
 {}
@@ -466,13 +573,6 @@ namespace Proof {{
 
     theorem right: whole.Right() {{ λ ok => Native::pieces_compile(rules, all, {made}, tested(ok)) }}
 
-    fn file → List<u8> {{ {} }}
-
-    // This is the file with it.
-    theorem passes: whole.{passes}(file) = true {{ chain(Refl(), Refl()) }}
-
-    // Whoever starts the file gets what `main` says.
-    theorem made: whole.{made_ty}(main, file) {{ whole.{made_call}(right, main, does, file, passes) }}
-}}
-", questions.head, links(code), said_of(main, shape, "whole", "main", "does"), literal(file))
+{tail}}}
+", questions.head, links(code), said_of(main, shape, "whole", "main", "does"))
 }

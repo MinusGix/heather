@@ -106,6 +106,44 @@ impl Questions {
         Some(digest(&all))
     }
 
+    /// Cycle-free pre-emission receipt digest (`heather-source-v1:sha256:<64-hex>`) committing to
+    /// the user's source files and build specification prior to ELF or `proof.hthr` emission.
+    /// Independent of `--proof`, output paths, and emitted bytes.
+    pub(super) fn source_receipt(&self, exports: &[Export<'_>], spec: &str) -> String {
+        use std::fmt::Write as _;
+        let mut sources: Vec<(&str, &str)> = self
+            .files
+            .iter()
+            .filter(|f| (!f.library || f.entry) && f.name != QUESTIONS && !f.name.starts_with(routines::UNIT_PREFIX))
+            .map(|f| {
+                let label = self
+                    .unnamed
+                    .iter()
+                    .find(|(m, _)| m == &f.name)
+                    .map_or(f.name.as_str(), |(_, stem)| stem.as_str());
+                (label, f.text.as_str())
+            })
+            .collect();
+        sources.sort_by_key(|(label, _)| *label);
+        let mut data = format!("heather-source-v1\0{spec}\0").into_bytes();
+        for e in exports {
+            data.extend(e.name.as_bytes());
+            data.push(0);
+        }
+        data.push(0);
+        for (label, text) in sources {
+            data.extend(label.as_bytes());
+            data.push(0);
+            data.extend(digest(text.as_bytes()));
+        }
+        let hash = digest(&data);
+        let mut out = String::from("heather-source-v1:sha256:");
+        for b in hash {
+            let _ = write!(out, "{b:02x}");
+        }
+        out
+    }
+
     /// Ask with the compiler and the functions at hand. Returns `Ok(Err(failed_units))` if
     /// `workspace.open` failed exclusively on generated `chosen_routines::u_*` unit modules.
     pub(super) fn ask_checked<T>(&self, workspace: &Workspace, answer: impl FnOnce(&Client<'_>) -> io::Result<T>) -> Result<Result<T, Vec<String>>, String> {

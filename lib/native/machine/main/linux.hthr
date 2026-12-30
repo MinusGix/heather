@@ -264,16 +264,15 @@ namespace Native {
         )
     }
 
-    // **A whole program is right at load bias `bias`.** For `ET_EXEC` (`pie = false`), `bias = 0`;
-    // for static PIE (`pie = true`), `bias` is any page-aligned relocation bias for which the
-    // shifted image stays ordered below `2^47`.
-    theorem main_works_at(
+    // **A whole program is right at load bias `bias` for any header part `hdr`.**
+    theorem main_works_at_with(
         pie: Bool, bias: ℕ,
         no_bias: pie = false → bias = 0,
-        c: Compiled, below, name: ℕ, r: Room, ks: List<Lent>, status: Bool, mode: StackMode,
+        hdr: x86::Thread::Image::Part, c: Compiled, below, name: ℕ, r: Room, ks: List<Lent>, status: Bool,
+        mode: StackMode,
         fine: main_ok(pie, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode),
         keeps: keeps_rest(ks, changing((c).layout.sums(main_routine(name, r, ks, status)).wrote)),
-        ordered: main_program(pie, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode).at(bias).image.ordered(),
+        ordered: main_program_with(pie, hdr, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode).at(bias).image.ordered(),
         command: Command, Stopped: (About → List<Linux::Reply>) → World → Sort,
         asked_only: (answers: About → List<Linux::Reply>) → (o1, o2: World) → ((i: About) → o1.thing(i) = o2.thing(i)) → Stopped(answers, o1) → Stopped(answers, o2),
         after: World → Filled(r, command.words()) → Vals(back_types(status, ks)),
@@ -282,7 +281,7 @@ namespace Native {
         on_wait: reserves_fds(ks) = true → (answers: About → List<Linux::Reply>) → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → SameOtherAsked(o') → Stopped(answers, o'),
         on_fail: reserves_fds(ks) = true → (answers: About → List<Linux::Reply>) → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::failed(asked) → (o': World) → FailedWorld(asked, o') → Stopped(answers, o'),
     ):
-        main_program(pie, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode).at(bias).Works(command, About::together, Stopped)
+        main_program_with(pie, hdr, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode).at(bias).Works(command, About::together, Stopped)
     {
         λ init stack v begins given => {
             let res := reserves_fds(ks);
@@ -291,7 +290,8 @@ namespace Native {
             let o_std := World::start(About::together, given);
             let o_init := World::start_with(init, About::together, given);
             let fine_ := main_fine(pie, _, below, r, res, f, status, mode, fine);
-            let b := main_begins(pie, bias, no_bias, c, below, r, res, f, status, mode, fine_, begins, ordered);
+            let b :=
+                main_begins_with(pie, bias, no_bias, hdr, c, below, r, res, f, status, mode, fine_, begins, ordered);
             let start := b.start;
             let entry_ := after_bytes(bv(bias, 64), entry_at(pie));
             let start_ := after_bytes(bv(bias, 64), search_start(pie, res));
@@ -303,8 +303,8 @@ namespace Native {
             match on: reserves_fds(ks) {
                 true => {
                     let res_part := start.reserves_part(on);
-                    have prog_res: x86::Thread::Program::Program(main_program(pie, c, below, r, res, f, status, mode).at(bias).rights(stack), entry_, reserve_code) :=
-                        x86::Thread::Program::Program(sound = start.sound, right = reserve_right, placed = Code::placed_in(main_program(pie, c, below, r, res, f, status, mode).at(bias).rights(stack), entry_, reserve_code, [], {
+                    have prog_res: x86::Thread::Program::Program(main_program_with(pie, hdr, c, below, r, res, f, status, mode).at(bias).rights(stack), entry_, reserve_code) :=
+                        x86::Thread::Program::Program(sound = start.sound, right = reserve_right, placed = Code::placed_in(main_program_with(pie, hdr, c, below, r, res, f, status, mode).at(bias).rights(stack), entry_, reserve_code, [], {
                             rw(append_nil(Code::bytes(reserve_code)));
                             res_part.fst
                         }));
@@ -385,6 +385,56 @@ namespace Native {
         }
     }
 
+    // **A whole program is right at load bias `bias`.** For `ET_EXEC` (`pie = false`), `bias = 0`;
+    // for static PIE (`pie = true`), `bias` is any page-aligned relocation bias for which the
+    // shifted image stays ordered below `2^47`.
+    theorem main_works_at(
+        pie: Bool, bias: ℕ,
+        no_bias: pie = false → bias = 0,
+        c: Compiled, below, name: ℕ, r: Room, ks: List<Lent>, status: Bool, mode: StackMode,
+        fine: main_ok(pie, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode),
+        keeps: keeps_rest(ks, changing((c).layout.sums(main_routine(name, r, ks, status)).wrote)),
+        ordered: main_program(pie, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode).at(bias).image.ordered(),
+        command: Command, Stopped: (About → List<Linux::Reply>) → World → Sort,
+        asked_only: (answers: About → List<Linux::Reply>) → (o1, o2: World) → ((i: About) → o1.thing(i) = o2.thing(i)) → Stopped(answers, o1) → Stopped(answers, o2),
+        after: World → Filled(r, command.words()) → Vals(back_types(status, ks)),
+        answers: (o: World) → (m: Filled(r, command.words())) → Answers(c, below, main_routine(name, r, ks, status), main_given(r, ks, m, o), Inl(after(o, m))),
+        fits: (answers: About → List<Linux::Reply>) → (o_start: World) → (reserves_fds(ks) = true → ∃ asked: List<Linux::Request>, (startup_sim(answers(About::startup)) = StartupOutcome::ok(asked)) × (o_start.thing(About::startup).asked = asked)) → (reserves_fds(ks) = false → o_start.thing(About::startup).asked = []) → ((i: About) → i.same(About::startup) = false → o_start.thing(i) = World::start(About::together, answers).thing(i)) → (m: Filled(r, command.words())) → Fits(ks, changing((c).layout.sums(main_routine(name, r, ks, status)).wrote), things_back(status, ks)(after(World::start(About::together, answers), m)), status_back(status, ks)(after(World::start(About::together, answers), m)), o_start, Stopped(answers)),
+        on_wait: reserves_fds(ks) = true → (answers: About → List<Linux::Reply>) → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → SameOtherAsked(o') → Stopped(answers, o'),
+        on_fail: reserves_fds(ks) = true → (answers: About → List<Linux::Reply>) → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::failed(asked) → (o': World) → FailedWorld(asked, o') → Stopped(answers, o'),
+    ):
+        main_program(pie, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode).at(bias).Works(command, About::together, Stopped)
+    {
+        main_works_at_with(pie, bias, no_bias, header_part(pie, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode), c, below, name, r, ks, status, mode, fine, keeps, ordered, command, Stopped, asked_only, after, answers, fits, on_wait, on_fail)
+    }
+
+    // **A whole `ET_EXEC` program with header part `hdr` is right** (`pie = false, bias = 0`).
+    theorem main_works_so_with(
+        hdr: x86::Thread::Image::Part, c: Compiled, below, name: ℕ, r: Room, ks: List<Lent>, status: Bool,
+        mode: StackMode,
+        fine: main_ok(false, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode),
+        keeps: keeps_rest(ks, changing((c).layout.sums(main_routine(name, r, ks, status)).wrote)),
+        hdr_before: hdr.start + hdr.bytes.length() <= main_part(false, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode).start,
+        command: Command, Stopped: (About → List<Linux::Reply>) → World → Sort,
+        asked_only: (answers: About → List<Linux::Reply>) → (o1, o2: World) → ((i: About) → o1.thing(i) = o2.thing(i)) → Stopped(answers, o1) → Stopped(answers, o2),
+        after: World → Filled(r, command.words()) → Vals(back_types(status, ks)),
+        answers: (o: World) → (m: Filled(r, command.words())) → Answers(c, below, main_routine(name, r, ks, status), main_given(r, ks, m, o), Inl(after(o, m))),
+        fits: (answers: About → List<Linux::Reply>) → (o_start: World) → (reserves_fds(ks) = true → ∃ asked: List<Linux::Request>, (startup_sim(answers(About::startup)) = StartupOutcome::ok(asked)) × (o_start.thing(About::startup).asked = asked)) → (reserves_fds(ks) = false → o_start.thing(About::startup).asked = []) → ((i: About) → i.same(About::startup) = false → o_start.thing(i) = World::start(About::together, answers).thing(i)) → (m: Filled(r, command.words())) → Fits(ks, changing((c).layout.sums(main_routine(name, r, ks, status)).wrote), things_back(status, ks)(after(World::start(About::together, answers), m)), status_back(status, ks)(after(World::start(About::together, answers), m)), o_start, Stopped(answers)),
+        on_wait: reserves_fds(ks) = true → (answers: About → List<Linux::Reply>) → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → SameOtherAsked(o') → Stopped(answers, o'),
+        on_fail: reserves_fds(ks) = true → (answers: About → List<Linux::Reply>) → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::failed(asked) → (o': World) → FailedWorld(asked, o') → Stopped(answers, o'),
+    ):
+        main_program_with(false, hdr, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode).Works(command, About::together, Stopped)
+    {
+        let prog :=
+            main_program_with(false, hdr, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode);
+        have ord :=
+            main_ordered_exec_with(hdr, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode, main_fine(false, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode, fine), hdr_before);
+        have h :=
+            main_works_at_with(false, 0, λ _ => Refl(), hdr, c, below, name, r, ks, status, mode, fine, keeps, ord, command, Stopped, asked_only, after, answers, fits, on_wait, on_fail);
+        rw(prog.at_zero) in h;
+        h
+    }
+
     // **A whole `ET_EXEC` program is right** (specialization of `main_works_at` at `pie = false, bias = 0`).
     theorem main_works_so(
         c: Compiled, below, name: ℕ, r: Room, ks: List<Lent>, status: Bool, mode: StackMode,
@@ -400,13 +450,7 @@ namespace Native {
     ):
         main_program(false, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode).Works(command, About::together, Stopped)
     {
-        let prog := main_program(false, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode);
-        have ord :=
-            main_ordered_exec(c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode, main_fine(false, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode, fine));
-        have h :=
-            main_works_at(false, 0, λ _ => Refl(), c, below, name, r, ks, status, mode, fine, keeps, ord, command, Stopped, asked_only, after, answers, fits, on_wait, on_fail);
-        rw(prog.at_zero) in h;
-        h
+        main_works_so_with(header_part(false, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode), c, below, name, r, ks, status, mode, fine, keeps, header_before_main(false, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode), command, Stopped, asked_only, after, answers, fits, on_wait, on_fail)
     }
 
     // When the routine has come back, each thing was asked what the plan says. Then the program

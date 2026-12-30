@@ -1,6 +1,7 @@
 import std::num::nat;
 import std::tactic::bv_decide;
 import x86::Thread::Encoded;
+import native::elf::note;
 import native::executable::format;
 import native::object::linked;
 import native::object::patch;
@@ -393,6 +394,28 @@ namespace Native {
         }
     }
 
+    fn header_part_with_notes(
+        pie: Bool,
+        c: Compiled,
+        below: ℕ,
+        r: Room,
+        reserves: Bool,
+        f: Routine,
+        status: Bool,
+        stack: StackMode,
+        notes: List<Elf::Note>,
+    ) → x86::Thread::Image::Part {
+        let w := main_written(pie, c, below, r, reserves, f, status, stack);
+        match notes {
+            [] => header_part(pie, c, below, r, reserves, f, status, stack),
+            [_, .._] => if pie {
+                x86::Thread::Image::Part { start: 0, use: Use::read, bytes: Elf::pie_noted_header(w, [], notes) }
+            } else {
+                x86::Thread::Image::Part { start: Elf::header_at, use: Use::read, bytes: Elf::separated_noted_header(w, notes) }
+            },
+        }
+    }
+
     fn main_part(
         pie: Bool,
         c: Compiled,
@@ -442,6 +465,20 @@ namespace Native {
         stack: StackMode,
     ) → Executable {
         main_program_with(pie, header_part(pie, c, below, r, reserves, f, status, stack), c, below, r, reserves, f, status, stack)
+    }
+
+    fn main_program_with_notes(
+        pie: Bool,
+        c: Compiled,
+        below: ℕ,
+        r: Room,
+        reserves: Bool,
+        f: Routine,
+        status: Bool,
+        stack: StackMode,
+        notes: List<Elf::Note>,
+    ) → Executable {
+        main_program_with(pie, header_part_with_notes(pie, c, below, r, reserves, f, status, stack, notes), c, below, r, reserves, f, status, stack)
     }
 
     // What is tested of a whole program, beside the compiler's own tests: the first lines have
@@ -716,6 +753,46 @@ namespace Native {
                 have fits: Elf::pie_header(w, []).len() <= 4096 := Elf::pie_header_fits(w, few);
                 have same := list_length_eq_len(Elf::pie_header(w, []));
                 eq_subst_l(λ (n: ℕ) => 0 + n <= pie_start, same, fits)
+            },
+        }
+    }
+
+    theorem header_with_notes_before_main(
+        pie: Bool, c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool, mode: StackMode,
+        notes: List<Elf::Note>,
+        fits: match notes {
+            [] => Unit,
+            [_, .._] => if pie {
+                Elf::pie_noted_header_size(main_written(true, c, below, r, reserves, f, status, mode).parts.len(), [], notes) <= Elf::page
+            } else {
+                Elf::separated_noted_header_size(main_written(false, c, below, r, reserves, f, status, mode).parts.len(), notes) <= Elf::page
+            },
+        },
+    ):
+        header_part_with_notes(pie, c, below, r, reserves, f, status, mode, notes).start + header_part_with_notes(pie, c, below, r, reserves, f, status, mode, notes).bytes.length() <= main_part(pie, c, below, r, reserves, f, status, mode).start
+    {
+        match notes generalizing (fits) {
+            [] => header_before_main(pie, c, below, r, reserves, f, status, mode),
+            [n0, ..ns] => match pie generalizing (fits) {
+                false => {
+                    let w := main_written(false, c, below, r, reserves, f, status, mode);
+                    have hlen: Elf::separated_noted_header(w, [n0, ..ns]).len() = Elf::separated_noted_header_size(w.parts.len(), [n0, ..ns]) :=
+                        Elf::separated_noted_header_len(w, [n0, ..ns]);
+                    have same := list_length_eq_len(Elf::separated_noted_header(w, [n0, ..ns]));
+                    have le_page: Elf::separated_noted_header(w, [n0, ..ns]).length() <= 4096 := {
+                        rw(same, hlen);
+                        fits
+                    };
+                    add_le_mono_l(0x40_0000, _, 4096, le_page)
+                },
+                true => {
+                    let w := main_written(true, c, below, r, reserves, f, status, mode);
+                    have hlen: Elf::pie_noted_header(w, [], [n0, ..ns]).len() = Elf::pie_noted_header_size(w.parts.len(), [], [n0, ..ns]) :=
+                        Elf::pie_noted_header_len(w, [], [n0, ..ns]);
+                    have same := list_length_eq_len(Elf::pie_noted_header(w, [], [n0, ..ns]));
+                    have le_page: Elf::pie_noted_header(w, [], [n0, ..ns]).length() <= 4096 := { rw(same, hlen); fits };
+                    le_page
+                },
             },
         }
     }
@@ -1784,16 +1861,25 @@ namespace Native {
         )
     }
 
+    theorem main_ordered_exec_with(
+        hdr: x86::Thread::Image::Part, c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool,
+        mode: StackMode,
+        fine: MainFine(false, c, below, r, reserves, f, status, mode),
+        hdr_before: hdr.start + hdr.bytes.length() <= main_part(false, c, below, r, reserves, f, status, mode).start,
+    ): main_program_with(false, hdr, c, below, r, reserves, f, status, mode).at(0).image.ordered() {
+        have sz_le_2g: stack_bytes(c, below, f) <= 2 ^ 31 :=
+            align_page_le_2g(8 * main_words(c, below, f), fine.words);
+        have ord0: main_program_with(false, hdr, c, below, r, reserves, f, status, mode).image.ordered() :=
+            parts_ordered(hdr, main_part(false, c, below, r, reserves, f, status, mode), rodata_at(false, c, below, r, reserves, f, status, mode), c.layout.constants, r, mode, stack_base(false, r), stack_bytes(c, below, f), hdr_before, main_before_rodata(false, c, below, r, reserves, f, status, mode), fine.ro_size, fine.count, fine.second, room_before_stack(false, r, fine.count), by omega);
+        rw(Executable::at, Image::shifted_zero(_));
+        ord0
+    }
+
     theorem main_ordered_exec(
         c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool, mode: StackMode,
         fine: MainFine(false, c, below, r, reserves, f, status, mode),
     ): main_program(false, c, below, r, reserves, f, status, mode).at(0).image.ordered() {
-        have sz_le_2g: stack_bytes(c, below, f) <= 2 ^ 31 :=
-            align_page_le_2g(8 * main_words(c, below, f), fine.words);
-        have ord0: main_program(false, c, below, r, reserves, f, status, mode).image.ordered() :=
-            parts_ordered(header_part(false, c, below, r, reserves, f, status, mode), main_part(false, c, below, r, reserves, f, status, mode), rodata_at(false, c, below, r, reserves, f, status, mode), c.layout.constants, r, mode, stack_base(false, r), stack_bytes(c, below, f), header_before_main(false, c, below, r, reserves, f, status, mode), main_before_rodata(false, c, below, r, reserves, f, status, mode), fine.ro_size, fine.count, fine.second, room_before_stack(false, r, fine.count), by omega);
-        rw(Executable::at, Image::shifted_zero(_));
-        ord0
+        main_ordered_exec_with(header_part(false, c, below, r, reserves, f, status, mode), c, below, r, reserves, f, status, mode, fine, header_before_main(false, c, below, r, reserves, f, status, mode))
     }
 
     theorem main_begins(

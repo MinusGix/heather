@@ -177,15 +177,28 @@ impl Compiled<'_> {
     }
 }
 
-/// What a build should do besides code: keep the proof, emit Rust bindings, say what the optimizer did,
-/// and leave out the rule of a name, to see what it brings.
+/// What a build should do besides code: keep the proof, emit Rust bindings, emit the system
+/// contract or embedded ELF notes, pack a `.a` archive, say what the optimizer did, and leave
+/// out the rule of a name, to see what it brings.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Wishes<'a> { pub keep_proof: bool, pub want_rust: bool, pub report: bool, pub without: Option<&'a str> }
+pub(crate) struct Wishes<'a> {
+    pub keep_proof: bool,
+    pub want_rust: bool,
+    pub want_contract: bool,
+    pub want_note: bool,
+    pub archive_member: Option<&'a str>,
+    pub report: bool,
+    pub without: Option<&'a str>,
+}
 
 impl Wishes<'_> {
     /// What to ask for an object file with these functions.
     pub(super) fn questions(self, roots: &files::Roots, exports: &[Export<'_>], choice: &Choice) -> Result<Questions, String> {
-        let library: Vec<_> = OBJECT.iter().chain(self.report.then_some(&REPORT)).copied().collect();
+        let mut library: Vec<&[&str]> = OBJECT.to_vec();
+        if self.want_contract || self.want_note { library.push(CONTRACT); }
+        if self.want_note { library.push(NOTE); }
+        if self.archive_member.is_some() { library.extend(ARCHIVE); }
+        if self.report { library.push(REPORT); }
         Questions::new(roots, exports, self.keep_proof, &library, self.without, choice)
     }
 }

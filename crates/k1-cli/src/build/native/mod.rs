@@ -42,3 +42,9 @@ const OBJECT: [&[&str]; 11] = [&["native", "guard"], &["native", "object", "form
 
 /// What tells what the optimizer did, and which facts would have helped it.
 const REPORT: &[&str] = &["native", "optimize", "report"];
+
+/// Optional modules loaded only when `--contract`, `--note`, or `--archive` is requested,
+/// keeping default builds byte-for-byte identical.
+const CONTRACT: &[&str] = &["native", "contract"];
+const NOTE: &[&str] = &["native", "elf", "note"];
+const ARCHIVE: [&[&str]; 2] = [&["native", "archive", "format"], &["native", "archive", "write"]];

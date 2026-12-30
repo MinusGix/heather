@@ -1137,6 +1137,38 @@ namespace Elf {
         CodeThereExtended::mk(live, sym_addr(extended_object_of(spec), l.place, address), ro_sym, patched, loaded, ro, ap, λ f in_ => l.symbols(symbol_of(f), eq_subst_l(λ (o: Object) => Mem(symbol_of(f), o.symbols), is_, Mem::append.mpr(Inl(mem_map(f, spec.fs, symbol_of, in_))))))
     }
 
+    // Multi-section objects with passthrough extra sections (`.note.heather`, `.eh_frame`, ...)
+    // preserve section indices `1..8`, symbols, and relocations identically under `Elf::read`,
+    // so `Elf::Linked` yields the exact same `CodeThereExtended` with zero trust expansion.
+    theorem code_there_with_extras(
+        { spec: ExtendedSpec }, { extras: List<ExtraSection> }, { file: List<u8> },
+        written: write_object_with_extras(spec, extras) = Some(file),
+        { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address),
+    ): CodeThereExtended(own, address, l.code(), l.rodata(), spec) {
+        match extras generalizing (written) {
+            [] => code_there_extended(written, l),
+            [e0, ..es] => {
+                have is_: l.object = extended_object_with_extras(spec, [e0, ..es]) :=
+                    Option::some_inj(Eq::trans(l.says, object_with_extras_reads(spec, [e0, ..es], file, written).left));
+                let ⟨live, patched0, loaded⟩ :=
+                    l.loaded_code(2, Section::mk(text_name, Use::code, 64, spec.code, 0), cong_fn(λ (o: Object) => numbered(o.sections, 2), is_), Refl());
+                have patched: Patched(spec.code, live, l.place(2), spec.relas, sym_addr(extended_object_with_extras(spec, [e0, ..es]), l.place, address)) :=
+                    eq_subst_r(λ (o: Object) => Patched(spec.code, live, l.place(2), relas_for(o, 2), sym_addr(o, l.place, address)), is_, patched0);
+                have ro_sym: sym_addr(extended_object_with_extras(spec, [e0, ..es]), l.place, address, 2) = Some(l.place(3)) :=
+                    cong_fn(Some, Linear::plus_zero(l.place(3)));
+                have ro0: ReadOnlySection(own, l.place(3), spec.rodata.len() + 0) :=
+                    l.loaded_rodata(3, Section::mk(rodata_name, Use::rodata, 16, spec.rodata, 0), cong_fn(λ (o: Object) => numbered(o.sections, 3), is_), Refl());
+                have ro: ReadOnlySection(own, l.place(3), spec.rodata.len()) :=
+                    eq_subst_r(λ (n: ℕ) => ReadOnlySection(own, l.place(3), n), add_zero_nat(spec.rodata.len()), ro0);
+                have ap0: Range::mk(l.place(2), spec.code.len() + 0).Apart(Range::mk(l.place(3), spec.rodata.len() + 0)) :=
+                    l.apart(2, 3, Section::mk(text_name, Use::code, 64, spec.code, 0), Section::mk(rodata_name, Use::rodata, 16, spec.rodata, 0), λ eq => by omega, cong_fn(λ (o: Object) => numbered(o.sections, 2), is_), cong_fn(λ (o: Object) => numbered(o.sections, 3), is_), Refl(), Refl());
+                have ap: Range::mk(l.place(2), spec.code.len()).Apart(Range::mk(l.place(3), spec.rodata.len())) :=
+                    eq_subst_r(λ (n: ℕ) => Range::mk(l.place(2), spec.code.len()).Apart(Range::mk(l.place(3), n)), add_zero_nat(spec.rodata.len()), eq_subst_r(λ (n: ℕ) => Range::mk(l.place(2), n).Apart(Range::mk(l.place(3), spec.rodata.len() + 0)), add_zero_nat(spec.code.len()), ap0));
+                CodeThereExtended::mk(live, sym_addr(extended_object_with_extras(spec, [e0, ..es]), l.place, address), ro_sym, patched, loaded, ro, ap, λ f in_ => l.symbols(symbol_of(f), eq_subst_l(λ (o: Object) => Mem(symbol_of(f), o.symbols), is_, Mem::append.mpr(Inl(mem_map(f, spec.fs, symbol_of, in_))))))
+            },
+        }
+    }
+
     // ## Compositional `Patched` slicing
 
     fn RelasBelow(n: ℕ, rs: List<Rela>) → Sort { (r: Rela) → Mem(r, rs) → r.offset + r.kind.width() <= n }
