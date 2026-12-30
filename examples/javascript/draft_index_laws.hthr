@@ -1,0 +1,53 @@
+// Extracting the relative-index calculation into ToAbsoluteIndex does
+// not change whether, when or how often conversion hooks are called.
+import self::draft_index;
+
+namespace Draft {
+    theorem absolute_agrees(p: IntegerOrInfinity, n: ℕ): absolute(p, n) = p.relative(n) {
+        match p {
+            Unbounded(_) => Refl(),
+            Integral(z) => match z {
+                OfNat(i) => {
+                    rw(absolute);
+                    if h: OfNat(i) < 0 {
+                        have bad: i < 0 := h;
+                        false_elim(by omega)
+                    } else {
+                        Refl()
+                    }
+                },
+                NegSucc(i) => {
+                    rw(absolute);
+                    if h: NegSucc(i) < 0 { Refl() } else { false_elim(h(negsucc_lt_ofnat(i, 0))) }
+                },
+            },
+        }
+    }
+
+    theorem at_offset<S>(action: Eval<S, IntegerOrInfinity>, s: JSString, st: S):
+        action.map(λ p => absolute(p, s.value.len())).map(λ k => select(s, k)).run(st) =
+        action.map(λ p => s.string_at(p)).run(st)
+    {
+        let shift := λ (p: IntegerOrInfinity) => Eval::pure<S, IntegerOrInfinity>(absolute(p, s.value.len()));
+        let read := λ (k: IntegerOrInfinity) => Eval::pure<S, Value>(select(s, k));
+        apply Eq::trans(Eval::sequence(action, shift, read, st).symm);
+        apply Eval::then_eq;
+        λ p t => cong_fn(λ k => read(k).run(t), absolute_agrees(p, s.value.len()))
+    }
+
+    theorem at_agrees<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy, receiver, index: Value, st: S,
+    ):
+        string_at(vm, symbol, digits, policy, receiver, index).run(st) =
+        vm.string_at(symbol, digits, policy, receiver, index).run(st)
+    {
+        rw(string_at, Calls::string_at);
+        apply Eval::then_eq;
+        λ _ t => {
+            Eval::then_eq(vm.to_string(symbol, digits, receiver),
+                λ s => to_absolute_index(vm, symbol, policy, index, s.value.len()).map(λ k => select(s, k)),
+                λ s => vm.to_integer_or_infinity(symbol, policy, index).map(λ p => s.string_at(p)), t,
+                λ s u => at_offset(vm.to_integer_or_infinity(symbol, policy, index), s, u))
+        }
+    }
+}

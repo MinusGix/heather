@@ -1,0 +1,21 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::truncation;
+
+// ECMA-262 #sec-tointegerorinfinity
+fn JSNumber::integer_or_infinity(n: JSNumber) → IntegerOrInfinity {
+    match n {
+        NaN(_) => Integral(0),
+        Inf(sign, _) => Unbounded(sign),
+        FFin(f) => if f.mag == 0 { Integral(0) } else { Integral(JSIndex::truncate(fval(binary64, f))) },
+    }
+}
+
+fn Calls::to_integer_or_infinity<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    argument: Value,
+) → Eval<S, IntegerOrInfinity> {
+    vm.to_number(symbol, policy, argument).map(JSNumber::integer_or_infinity)
+}

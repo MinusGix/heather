@@ -61,12 +61,12 @@ from assignment_tree import guard as assignment_guard
 from call_sites import calls, compare_calls
 from check_calls import check_rule
 from conversions import WRAPPERS, expand_table
-from dependencies import Call, Calls, audit, operation_name, plan, scan, signature
+from dependencies import Call, Calls, audit, check_header, operation_name, plan, scan, signature
 from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import CODE_POINTS, ENCODING, UNICODE_HEADERS, WELL_FORMED
+from source import CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
 from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
@@ -214,11 +214,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 135)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 140)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -269,8 +269,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (147, 945))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (135, 889, 38))
+        self.assertEqual((full["blocks"], full["steps"]), (152, 983))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (140, 927, 38))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -907,8 +907,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 135, "steps": 889, "tests": 311, "assertions": 38, "calls": 385,
-            "propagate": 233, "normal": 12, "refinements": 105, "from_assertions": 7, "suppressed": 3,
+            "rules": 140, "steps": 927, "tests": 319, "assertions": 38, "calls": 399,
+            "propagate": 246, "normal": 12, "refinements": 106, "from_assertions": 7, "suppressed": 3,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -1283,6 +1283,94 @@ class URLMethods(unittest.TestCase):
                                  ("    ", ["If unreachable:", "Return.", "Done."])]:
             _, steps = url_reader.numbered(text.replace("        ", indent), "    1.  If", "</div>")
             self.assertEqual(list(url_reader.reached(steps, {"If unreachable:"})), expected)
+
+
+class StringIndex(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        all_rules = read_algorithms(SNAPSHOT)
+        cls.rules = {r.name.removeprefix("String.prototype."): r for r in all_rules if r.clause in INDEX_HEADERS}
+        cls.catalog = contracts.catalog(contracts.pinned(), all_rules)
+
+    def edited(self, name, before, after):
+        rule = self.rules[name]
+        self.assertIn(before, "\n".join(rule.steps))
+        return replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+
+    def test_binding_names_and_each_required_step(self):
+        self.assertEqual(set(self.rules), {"ToIntegerOrInfinity", "at", "charAt", "charCodeAt", "codePointAt"})
+        for rule in self.rules.values():
+            with self.subTest(rule.name):
+                check_rule(rule, self.catalog)
+                for i in range(len(rule.steps)):
+                    with self.assertRaises(ValueError):
+                        emit(replace(rule, steps=rule.steps[:i] + rule.steps[i+1:]))
+                rename = lambda s: re.sub(r"_(\w+)_", r"_new\1_", s)
+                renamed = replace(rule, steps=tuple(map(rename, rule.steps)),
+                                  parameters=tuple((rename(v), formal) for v, formal in rule.parameters))
+                self.assertEqual(emit(renamed), emit(rule))
+                check_rule(renamed, self.catalog)
+
+    def test_unknown_bounds_or_changed_operand(self):
+        for name, before, after in (
+                ("ToIntegerOrInfinity", "return -∞", "return +∞"),
+                ("ToIntegerOrInfinity", "*-0*", "*+0*"),
+                ("ToIntegerOrInfinity", "truncate(", "floor("),
+                ("at", "_len_ + _relativeIndex_", "_len_ - _relativeIndex_"),
+                ("at", "Let _k_ be _len_", "Let _other_ be _len_"),
+                ("at", "_relativeIndex_ ≥ 0", "_relativeIndex_ > 0"),
+                ("at", "_k_ ≥ _len_", "_k_ > _len_"),
+                ("at", "_k_ + 1", "_k_ + 2"),
+                ("charAt", "the empty String", "*null*"),
+                ("charCodeAt", "_position_ within", "_size_ within"),
+                ("codePointAt", "CodePointAt(_S_, _position_)", "CodePointAt(_S_, _pos_)"),
+                ("codePointAt", "_position_ &lt; 0", "_position_ ≤ 0"),
+                ("codePointAt", "[[CodePoint]]", "[[CodeUnitCount]]")):
+            with self.subTest((name, before)), self.assertRaises(ValueError):
+                emit(self.edited(name, before, after))
+
+    def test_in_bounds_and_miss_are_read_separately(self):
+        a = self.rules["charCodeAt"]
+        b = self.rules["charAt"]
+        self.assertIn("None => Str(JSString::units([]))", emit(self.edited("charCodeAt", "*NaN*", "the empty String"))[0])
+        change, _ = emit(replace(a, steps=(*a.steps[:-1], b.steps[-1])))
+        self.assertIn("Some(k) => Str(JSString::singleton(", change)
+        self.assertIn("None => Number(JSNumber::nan)", change)
+
+    def test_mathematical_equation_is_part_of_the_input(self):
+        for before, after in (("towards zero", "upwards"), ("-floor(-_x_)", "floor(_x_)"),
+                              ('id="eqn-truncate"', 'id="other"')):
+            with self.subTest(before), self.assertRaisesRegex(ValueError, "truncate"):
+                read_algorithms(SNAPSHOT.replace(before, after))
+
+    def test_position_literals_and_signature_discrepancy(self):
+        self.assertEqual(unicode_tree.number(-0.0), "*-0*<sub>𝔽</sub>")
+        self.assertEqual(unicode_tree.number(0.0), "*+0*<sub>𝔽</sub>")
+        for n in (0, False, 1.0, "0"):
+            with self.assertRaises(ValueError):
+                unicode_tree.number(n)
+        rule = self.rules["ToIntegerOrInfinity"]
+        omitted = rule.header.replace(INTEGER_RANGE + ",", "an integer")
+        self.assertIsNone(check_header(rule, rule.header, strict=True))
+        self.assertIn("omits both infinities", check_header(rule, omitted))
+        with self.assertRaisesRegex(ValueError, "signature mismatch"):
+            check_header(rule, omitted, strict=True)
+        with self.assertRaisesRegex(ValueError, "signature mismatch"):
+            check_header(rule, omitted.replace("integer", "integral Number"))
+        with self.assertRaisesRegex(ValueError, "signature mismatch"):
+            check_header(self.rules["at"], omitted)
+
+    def test_draft_uses_the_candidate_helper(self):
+        excerpt = draft.INDEX_SNAPSHOT.read_text(encoding="utf-8")
+        self.assertEqual(draft.indices(excerpt), draft.INDEX_OUTPUT.read_text(encoding="utf-8"))
+        with self.assertRaises(ValueError):
+            draft.indices(excerpt + "\n")
+        helper, method = read_algorithms(excerpt, headers=draft.INDICES, productions={})
+        pair = draft.compare_index(helper, method)
+        self.assertIn("let k <- candidate_to_absolute_index(", pair)
+        self.assertIn("candidate_absolute_agrees", pair)
+        with self.assertRaises(ValueError):
+            draft.compare_index(replace(helper, steps=tuple(s.replace(" + ", " - ") for s in helper.steps)), method)
 
 
 class Unicode(unittest.TestCase):
@@ -2619,6 +2707,19 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_index_errors_are_well_typed_but_break_the_proofs(self):
+        for file, old, wrong, law in [
+                (POSITION, "=> Unbounded(sign)", "=> Unbounded(! sign)", "position_laws.hthr"),
+                (STRING_ACCESS, "p.relative(s.value.len()).offset(s)", "p.offset(s)", "draft_index_laws.hthr"),
+                (draft.INDEX_OUTPUT, "z < 0", "z > 0", "draft_index_laws.hthr"),
+                (STRING_ACCESS, "None => Undefined,\n        Some(k) => Number",
+                                "None => Null,\n        Some(k) => Number", "access_laws.hthr")]:
+            with self.subTest(file=file, law=law):
+                self.reject_mutation(file, old, wrong, law)
+        for file in ("draft_index_laws.hthr", "access_identity.hthr"):
+            restored = self.check(file)
+            self.assertEqual(restored.returncode, 0, restored.stdout)
 
     def test_url_encoding_errors_are_well_typed_but_break_the_proofs(self):
         for file, old, wrong, law in [

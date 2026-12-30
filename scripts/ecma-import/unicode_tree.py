@@ -3,6 +3,8 @@
 Only reviewed Yet nodes may contribute prose. In particular the unparsed
 For-each heading still owns a parsed loop body which must be reconstructed.
 """
+from math import copysign
+
 from object_tree import condition, expression
 from structured import checked, operation, require, substeps, unwrap, variable
 
@@ -27,6 +29,19 @@ def prose(expr):
     return item["str"]
 
 
+def number(value):
+    # Numeric equality cannot tell the two IEEE zeros apart.
+    if type(value) is float and value == 0:
+        sign = "-" if copysign(1, value) < 0 else "+"
+        return f"*{sign}0*<sub>𝔽</sub>"
+    if value == "NaN":
+        return "*NaN*"
+    if value in ("Infinity", "-Infinity"):
+        sign = "-" if value.startswith("-") else "+"
+        return f"*{sign}∞*<sub>𝔽</sub>"
+    raise ValueError(f"unexpected position literal {value!r}")
+
+
 def term(node, precedence=0):
     kind, = node
     d = node[kind]
@@ -41,14 +56,34 @@ def term(node, precedence=0):
                 "expected a hexadecimal integer")
         suffix = "" if d["name"] is None else f" ({d['name']})"
         return f"0x{d['hex']:X}{suffix}"
+    if kind == "NumberLiteral":
+        return number(d["double"])
+    if kind in ("PositiveInfinityMathValueLiteral", "NegativeInfinityMathValueLiteral"):
+        require(d == {}, "unexpected mathematical infinity")
+        return "+∞" if kind.startswith("Positive") else "-∞"
+    if kind == "SubstringExpression":
+        return f"the substring of {term(d['expr'])} from {term(d['from'])} to {term(d['to'])}"
     if kind == "ConversionExpression":
+        if d["form"] == {"SyntaxLiteral": {}}:
+            op, = d["op"]
+            require(op in ("ToMath", "ToNumber") and d["op"][op] == {}, "unexpected numeric conversion")
+            return ("ℝ" if op == "ToMath" else "𝔽") + "(" + term(d["expr"]) + ")"
+        if d["op"] == {"ToNumber": {}}:
+            require(d["form"] == {"Text": {"article": "the", "pre": "for"}}, "expected a Number value")
+            inner = unwrap(d["expr"], "ConversionExpression")
+            require(inner["op"] == {"ToMath": {}} and inner["form"] == {"Text": {"article": "the", "pre": "of"}},
+                    "expected the numeric value of a code unit")
+            cell = unwrap(inner["expr"], "CodeUnitAtExpression")
+            return ("the Number value for the numeric value of the code unit at index "
+                    + term(cell["index"]) + " within the String " + term(cell["base"]))
         require(d["op"] == {"ToCodeUnit": {}} and d["form"] == {"Text": {"article": "the", "pre": "is"}},
                 "expected conversion to a code unit")
         return "the code unit whose numeric value is " + term(d["expr"])
     if kind == "MathFuncExpression":
-        require(d["op"] == {"Floor": {}}, "expected floor")
+        op, = d["op"]
+        require(op in ("Floor", "Truncate") and d["op"][op] == {}, "unexpected mathematical function")
         arg, = d["args"]
-        return "floor(" + term(arg) + ")"
+        return op.lower() + "(" + term(arg) + ")"
     if kind == "StringLiteral":
         require(d == {"s": "", "form": {"EmptyString": {}}}, "expected the empty String")
         return "the empty String"
@@ -73,9 +108,18 @@ def test(node):
     if kind == "InclusiveIntervalCondition":
         require(d["negation"] is False and d["isTextForm"] is False, "expected inclusive bounds")
         return " ≤ ".join(term(d[key]) for key in ("from", "left", "to"))
+    if kind == "IsAreCondition" and "NumberLiteral" in d["right"][0]:
+        require(d["negation"] is False, "expected a positive number test")
+        subject, = d["left"]
+        values = list(map(term, d["right"]))
+        if len(values) == 1:
+            return f"{term(subject)} is {values[0]}"
+        a, b, c = values
+        return f"{term(subject)} is one of {a}, {b}, or {c}"
     if kind == "CompoundCondition":
-        require(d["op"] == {"And": {}}, "expected both bounds")
-        return test(d["left"]) + " and " + test(d["right"])
+        op, = d["op"]
+        require(op in ("And", "Or") and d["op"][op] == {}, "expected a conjunction or disjunction")
+        return test(d["left"]) + f" {op.lower()} " + test(d["right"])
     if kind == "BinaryCondition":
         op, = d["op"]
         require(op in COMPARISONS and d["op"][op] == {}, "unexpected comparison")

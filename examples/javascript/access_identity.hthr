@@ -1,0 +1,139 @@
+// The result at a code point's start also gives the next start.
+// An observer need not look at the second unit of a pair.
+import self::access_laws;
+
+namespace JSIndex {
+    fn queries(cs: List<JSCodePoint>, i: ℕ) → List<ℕ> {
+        match cs generalizing (i) {
+            [] => [i],
+            [c, ..rest] with (more) => [i, ..more(i + UTF16::encode(c).len())],
+        }
+    }
+
+    theorem cost(cs: List<JSCodePoint>, i: ℕ): queries(cs, i).len() = 1 + cs.len() {
+        match cs generalizing (i) {
+            [] => Refl(),
+            [c, ..rest] with (ih) => { rw(queries, len_cons, ih(i + UTF16::encode(c).len())); Refl() },
+        }
+    }
+
+    fn agree(s, t: JSString, tests: List<ℕ>) → Sort {
+        (j: ℕ) → Mem(j, tests) → s.code_point_at(index(j)) = t.code_point_at(index(j))
+    }
+
+    theorem finish(
+        s, t: JSString, i: ℕ,
+        done: UTF16::suffix(s, i) = [],
+        same: s.code_point_at(index(i)) = t.code_point_at(index(i)),
+    ): UTF16::suffix(t, i) = [] {
+        if h: i < t.value.len() {
+            have a := both(t, s, i, h, same.symm);
+            rw(UTF16::next(s, i, a)) in done;
+            false_elim(nil_ne_cons(done.symm))
+        } else {
+            UTF16::stop(t, i, h)
+        }
+    }
+
+    theorem recover(
+        s, t: JSString, cs: List<JSCodePoint>, i: ℕ,
+        expected: UTF16::suffix(s, i) = cs,
+        same: agree(s, t, queries(cs, i)),
+    ): UTF16::suffix(t, i) = cs {
+        match cs generalizing (i, expected, same) {
+            [] => finish(s, t, i, expected, same(i, mem_head(i, []))),
+            [c, ..rest] with (ih) => if a: i < s.value.len() {
+                let k := i + UTF16::encode(c).len();
+                let more := queries(rest, k);
+                have h := same(i, mem_head(i, more));
+                have b := both(s, t, i, a, h);
+                rw(UTF16::next(s, i, a)) in expected;
+                have head := cons_inj(expected).fst;
+                have rest_eq := cons_inj(expected).snd;
+                rw(head) in rest_eq;
+                have tail := ih(k, rest_eq, λ j e => same(j, mem_cons(j, i, more, e)));
+                rw(UTF16::next(t, i, b), -same_point(s, t, i, a, b, h), head, tail);
+                Refl()
+            } else {
+                rw(UTF16::stop(s, i, a)) in expected;
+                false_elim(nil_ne_cons(expected))
+            },
+        }
+    }
+
+    theorem bounded(
+        s: JSString, cs: List<JSCodePoint>, i: ℕ,
+        h: i <= s.value.len(),
+        expected: UTF16::suffix(s, i) = cs,
+        j: ℕ,
+        member: Mem(j, queries(cs, i)),
+    ): j <= s.value.len() {
+        match cs generalizing (i, h, expected, member) {
+            [] => {
+                have end: j = i := by ground(queries, Mem);
+                rw(end);
+                h
+            },
+            [c, ..rest] with (ih) => if a: i < s.value.len() {
+                let k := i + UTF16::encode(c).len();
+                have next := UTF16::advance(s, i, a, _, Refl()).right.left;
+                rw(UTF16::next(s, i, a)) in expected;
+                have head := cons_inj(expected).fst;
+                have rest_eq := cons_inj(expected).snd;
+                rw(head) in rest_eq;
+                rw(-UTF16::stride(s, i, a), head) in next;
+                match member {
+                    Inl(eq) => { rw(eq); h },
+                    Inr(e) => ih(k, next, rest_eq, e),
+                }
+            } else {
+                rw(UTF16::stop(s, i, a)) in expected;
+                false_elim(nil_ne_cons(expected))
+            },
+        }
+    }
+
+    fn plan(s: JSString) → List<ℕ> { queries(UTF16::points(s.value), 0) }
+
+    theorem start(s: JSString): UTF16::suffix(s, 0) = UTF16::points(s.value) { rw(UTF16::suffix, drop_zero); Refl() }
+
+    theorem safe(s: JSString, j: ℕ, h: Mem(j, plan(s))): j < 2 ^ 53 {
+        lt_of_le_lt(bounded(s, _, 0, by omega, start(s), j, h), s.valid)
+    }
+
+    theorem determines(s, t: JSString, h: agree(s, t, plan(s))): s = t {
+        have same := recover(s, t, _, 0, start(s), h);
+        rw(start(t)) in same;
+        UTF16::injective(s, t, same.symm)
+    }
+
+    fn observed<S>(
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        policy: NumericText::Policy,
+        s, t: JSString,
+        st: S,
+    ) → Sort {
+        (j: ℕ) → (h: Mem(j, plan(s))) →
+            vm.code_point_at(symbol, digits, policy, Str(s), Number(JSNumber::of_index(j, safe(s, j, h)))).run(st) =
+            vm.code_point_at(symbol, digits, policy, Str(t), Number(JSNumber::of_index(j, safe(s, j, h)))).run(st)
+    }
+
+    theorem identify<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy, s, t: JSString, st: S,
+    ): observed(vm, symbol, digits, policy, s, t, st) ↔ s = t {
+        ⟨
+            λ h => {
+                apply determines;
+                λ j member => {
+                    have eq := h(j, member);
+                    rw(call_at(vm, symbol, digits, policy, s, j, safe(s, j, member), st),
+                        call_at(vm, symbol, digits, policy, t, j, safe(s, j, member), st)) in eq;
+                    by ground
+                }
+            },
+            λ eq => { rw(eq); λ _ _ => Refl() },
+        ⟩
+    }
+}

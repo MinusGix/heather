@@ -11,11 +11,11 @@ from textwrap import dedent
 
 from assignment_tree import assignment_witness
 from call_sites import compare_calls
-from dependencies import audit, operation_name, plan, scan, signature
+from dependencies import audit, check_header, operation_name, plan, scan, signature
 from delete_tree import delete_witness
 from loose_tree import loose_steps, loose_witness
 from order_tree import order_steps, order_witness
-from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, UNICODE_HEADERS
+from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, UNICODE_HEADERS
 from unicode_tree import unicode_steps
 from object_tree import object_steps
 from property_tree import property_witness
@@ -31,7 +31,7 @@ from type_tree import TYPEOF_WEB, typeof_witness
 from value_steps import value_steps
 
 
-def compare(directory, roots):
+def compare(directory, roots, *, strict=False):
     summary = (directory / "summary").read_text(encoding="utf-8")
     if not re.match(rf"^- version: {REVISION}(?:\s|$)", summary):
         raise ValueError(f"expected ESMeta logs for tc39/ecma262@{REVISION}")
@@ -59,7 +59,7 @@ def compare(directory, roots):
 
     arities = {a.name: len(a.parameters) for a in algorithms if not a.production}
     grammar = (directory / "grammar").read_text(encoding="utf-8")
-    values = 0
+    values = gaps = 0
     sites = Counter()
     proofs = []
     for algorithm in algorithms:
@@ -93,8 +93,10 @@ def compare(directory, roots):
                 proofs.append(reader(algorithm, parsed, grammar))
             else:
                 header = signature(parsed["head"], algorithm.receiver, RECEIVERS.get(algorithm.clause))
-                require(header == algorithm.header, f"signature mismatch in {header}")
-                if algorithm.clause in UNICODE_HEADERS:
+                if gap := check_header(algorithm, header, strict=strict):
+                    print(f"{name}: {gap}")
+                    gaps += 1
+                if algorithm.clause in UNICODE_HEADERS or algorithm.clause in INDEX_HEADERS:
                     actual = unicode_steps(algorithm.name, parsed["body"], calls.prose)
                     for i, (a, b) in enumerate(zip(actual, algorithm.steps, strict=True), 1):
                         require(a == b, f"step {i}: JSON produced {a!r}, expected {b!r}")
@@ -157,7 +159,8 @@ def compare(directory, roots):
         except (KeyError, ValueError, TypeError) as err:
             raise ValueError(f"{name}: cannot read structured algorithm: {err}") from err
 
-    print(f"{len(algorithms)} source bodies matched. {values} operation signatures and step trees matched after normalization.")
+    print(f"{len(algorithms)} source bodies matched. {values} operation step trees matched after normalization.")
+    print(f"{values - gaps}/{values} normalized operation signatures matched. Reviewed discrepancies: {gaps}.")
     print(f"{len(proofs)} Evaluation targets matched their grammar productions.")
     print(f"{sites.total()} calls audited: " + ", ".join(f"{k} × {n}" for k, n in sorted(sites.items())))
     for name in roots:
@@ -176,10 +179,11 @@ def compare(directory, roots):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="ESMeta logs/extract directory")
+    parser.add_argument("--strict-signatures", action="store_true", help="reject reviewed result type discrepancies")
     parser.add_argument("--plan", metavar="NAME", action="append", default=[],
                         help="trace an operation or method, e.g. ObjectEnvironmentRecord.HasBinding")
     try:
         args = parser.parse_args()
-        compare(args.directory, args.plan)
+        compare(args.directory, args.plan, strict=args.strict_signatures)
     except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

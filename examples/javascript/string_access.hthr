@@ -1,0 +1,94 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::string_offsets;
+
+// ECMA-262 #sec-string.prototype.at
+fn IntegerOrInfinity::relative(p: IntegerOrInfinity, length: ℕ) → IntegerOrInfinity {
+    match p {
+        Integral(NegSucc(k)) => Integral(OfNat(length) + NegSucc(k)),
+        _ => p,
+    }
+}
+
+fn JSString::string_at(s: JSString, p: IntegerOrInfinity) → Value {
+    match p.relative(s.value.len()).offset(s) {
+        None => Undefined,
+        Some(k) => Str(JSString::singleton(at(s.value, k.value, k.valid))),
+    }
+}
+
+fn Calls::string_at<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    policy: NumericText::Policy,
+    receiver, index: Value,
+) → Eval<S, Value> {
+    let _ <- vm.require_object_coercible(receiver);
+    let s <- vm.to_string(symbol, digits, receiver);
+    let p <- vm.to_integer_or_infinity(symbol, policy, index);
+    Eval::pure(s.string_at(p))
+}
+
+// ECMA-262 #sec-string.prototype.charat
+fn JSString::char_at(s: JSString, p: IntegerOrInfinity) → Value {
+    match p.offset(s) {
+        None => Str(JSString::units([])),
+        Some(k) => Str(JSString::singleton(at(s.value, k.value, k.valid))),
+    }
+}
+
+fn Calls::char_at<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    policy: NumericText::Policy,
+    receiver, index: Value,
+) → Eval<S, Value> {
+    let _ <- vm.require_object_coercible(receiver);
+    let s <- vm.to_string(symbol, digits, receiver);
+    let p <- vm.to_integer_or_infinity(symbol, policy, index);
+    Eval::pure(s.char_at(p))
+}
+
+// ECMA-262 #sec-string.prototype.charcodeat
+fn JSString::char_code_at(s: JSString, p: IntegerOrInfinity) → Value {
+    match p.offset(s) {
+        None => Number(JSNumber::nan),
+        Some(k) => Number(JSIndex::unit(at(s.value, k.value, k.valid))),
+    }
+}
+
+fn Calls::char_code_at<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    policy: NumericText::Policy,
+    receiver, index: Value,
+) → Eval<S, Value> {
+    let _ <- vm.require_object_coercible(receiver);
+    let s <- vm.to_string(symbol, digits, receiver);
+    let p <- vm.to_integer_or_infinity(symbol, policy, index);
+    Eval::pure(s.char_code_at(p))
+}
+
+// ECMA-262 #sec-string.prototype.codepointat
+fn JSString::code_point_at(s: JSString, p: IntegerOrInfinity) → Value {
+    match p.offset(s) {
+        None => Undefined,
+        Some(k) => Number(JSIndex::point(UTF16::at_index(s, k.value, k.valid).code)),
+    }
+}
+
+fn Calls::code_point_at<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    policy: NumericText::Policy,
+    receiver, index: Value,
+) → Eval<S, Value> {
+    let _ <- vm.require_object_coercible(receiver);
+    let s <- vm.to_string(symbol, digits, receiver);
+    let p <- vm.to_integer_or_infinity(symbol, policy, index);
+    Eval::pure(s.code_point_at(p))
+}

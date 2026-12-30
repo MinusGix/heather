@@ -1,0 +1,42 @@
+// Translated from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/draft.py --write.
+import self::string_access;
+
+namespace Draft {
+    fn absolute(p: IntegerOrInfinity, length: ℕ) → IntegerOrInfinity {
+        match p {
+            Unbounded(_) => p,
+            Integral(z) => if z < 0 { Integral(OfNat(length) + z) } else { p },
+        }
+    }
+
+    fn to_absolute_index<S>(
+        vm: Calls<S>,
+        symbol: ℕ,
+        policy: NumericText::Policy,
+        value: Value,
+        length: ℕ,
+    ) → Eval<S, IntegerOrInfinity> {
+        vm.to_integer_or_infinity(symbol, policy, value).map(λ p => absolute(p, length))
+    }
+
+    fn select(s: JSString, p: IntegerOrInfinity) → Value {
+        match p.offset(s) {
+            None => Undefined,
+            Some(k) => Str(JSString::singleton(at(s.value, k.value, k.valid))),
+        }
+    }
+
+    fn string_at<S>(
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        policy: NumericText::Policy,
+        receiver, index: Value,
+    ) → Eval<S, Value> {
+        let _ <- vm.require_object_coercible(receiver);
+        let s <- vm.to_string(symbol, digits, receiver);
+        let k <- to_absolute_index(vm, symbol, policy, index, s.value.len());
+        Eval::pure(select(s, k))
+    }
+}

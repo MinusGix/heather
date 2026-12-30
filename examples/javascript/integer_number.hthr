@@ -1,0 +1,93 @@
+// Exact integer inputs for the Number results of string methods.
+// Normalize the significand by shifting left to fill all 53 bits.
+import self::number_data;
+import std::cost::log2;
+
+namespace JSNumber {
+    fn shift(n: ℕ) → ℕ { 53 - n.width() }
+
+    fn scaled(n: ℕ) → ℕ { 2 ^ shift(n) * n }
+
+    theorem slots(n: ℕ, small: n < 2 ^ 53): 2 ^ shift(n) * 2 ^ n.width() = 2 ^ 53 {
+        have w: n.width() <= 53 := Nat::width_le.mpr(small);
+        rw(-pow_add, shift, sub_add_cancel(n.width(), 53, w));
+        Refl()
+    }
+
+    priv theorem halves(a, b: ℕ, h: a + a <= b + b): a <= b { by omega }
+
+    theorem leading(n: ℕ, pos: 0 < n, small: n < 2 ^ 53): fhalf(binary64) <= scaled(n) {
+        have wide := mul_le_mono_l(2 ^ shift(n), 2 ^ n.width(), n + n, pow_width_le(n, pos));
+        rw(slots(n, small), mul_add_distr) in wide;
+        have double: ftop(binary64) <= scaled(n) + scaled(n) := wide;
+        rw(top_double) in double;
+        halves(fhalf(binary64), scaled(n), double)
+    }
+
+    priv theorem fit(F: Format, full: F.cut = 0, a: ℕ, hi: a < ftop(F)): a <= max_mag(F) {
+        rw(max_mag, full);
+        le_sub_of_add_le(a, 1, ftop(F), by omega)
+    }
+
+    theorem trailing(n: ℕ, small: n < 2 ^ 53): scaled(n) <= max_mag(binary64) {
+        have wide := mul_lt_mono_l(2 ^ shift(n), n, 2 ^ n.width(), pow_two_pos(shift(n)), lt_pow_width(n));
+        rw(slots(n, small)) in wide;
+        fit(binary64, Refl(), scaled(n), wide)
+    }
+
+    theorem place(k: ℕ): 1074 - k <= binary64.span {
+        have hi: 1074 <= binary64.span := by omega;
+        by omega
+    }
+
+    fn whole(n: ℕ, small: n < 2 ^ 53) → Finite(binary64) {
+        if pos: 0 < n {
+            normal(binary64, false, scaled(n), 1074 - shift(n), leading(n, pos, small), trailing(n, small), place(shift(n)))
+        } else {
+            Finite::zero(binary64, false)
+        }
+    }
+
+    fn of_index(n: ℕ, small: n < 2 ^ 53) → JSNumber { FFin(whole(n, small)) }
+
+    priv theorem exponent(b, k: ℕ, bound: k <= b): -OfNat(b) + OfNat(b - k) = -OfNat(k) {
+        have restore: OfNat(b - k) + OfNat(k) = OfNat(b) :=
+            cong_fn(λ (n: ℕ) => OfNat(n), sub_add_cancel(k, b, bound));
+        have h := Int::add_neg_cancel_r(-OfNat(b) + OfNat(b - k), OfNat(k)).symm;
+        rw(Int::add_assoc(-OfNat(b), OfNat(b - k), OfNat(k)), restore, Int::neg_add_self, Int::zero_add) in h;
+        h
+    }
+
+    priv theorem balance_shift(n, k: ℕ): Dyadic::mk(OfNat(2 ^ k * n), -OfNat(k)).to_rat() ≈ Rat::of_int(OfNat(n)) {
+        have pos: (-OfNat(k)).pos_part() = 0 := match k {
+            0 => Refl(),
+            Succ(i) => Refl(),
+        };
+        have neg: (-OfNat(k)).neg_part() = k := match k {
+            0 => Refl(),
+            Succ(i) => Refl(),
+        };
+        have eq: (2 ^ k * n * 2 ^ (-OfNat(k)).pos_part()) * 1 = n * Succ((2 ^ (-OfNat(k)).neg_part()).pred()) := {
+            rw(pos, neg, pred_recover(2 ^ k, pow_two_pos(k)), unit_product, unit_product, mul_comm);
+            Refl()
+        };
+        cong_fn(λ (v: ℕ) => OfNat(v), eq)
+    }
+
+    theorem whole_exact(n: ℕ, small: n < 2 ^ 53): fval(binary64, whole(n, small)) ≈ Rat::of_int(OfNat(n)) {
+        rw(whole);
+        if yes: 0 < n {
+            have h: shift(n) <= 1074 := { rw(shift); by omega };
+            have e: qmin(binary64) + OfNat(1074 - shift(n)) = -OfNat(shift(n)) := exponent(1074, shift(n), h);
+            have view: fdyadic(binary64, normal(binary64, false, scaled(n), 1074 - shift(n),
+                leading(n, yes, small), trailing(n, small), place(shift(n)))) =
+                Dyadic::mk(OfNat(scaled(n)), qmin(binary64) + OfNat(1074 - shift(n))) := Refl();
+            rw(fval, view, e);
+            balance_shift(n, shift(n))
+        } else {
+            have zero: n = 0 := by omega;
+            rw(zero);
+            fzero_dyadic(binary64, false)
+        }
+    }
+}

@@ -1,0 +1,97 @@
+// ECMA-262 #eqn-truncate. The denominator of a Rat is positive.
+// Taking the sign after division makes -0.9 truncate to the integer 0.
+import self::numbers;
+
+inductive IntegerOrInfinity {
+    Integral(z: ℤ),
+    Unbounded(negative: Bool),
+}
+
+generate decidable_eq(IntegerOrInfinity);
+
+namespace JSIndex {
+    fn magnitude(q: ℚ) → ℕ { q.num.nat_abs() / q.den() }
+
+    fn signed(a: ℤ, k: ℕ) → ℤ {
+        match a {
+            OfNat(_) => OfNat(k),
+            NegSucc(_) => -OfNat(k),
+        }
+    }
+
+    fn truncate(q: ℚ) → ℤ { signed(q.num, magnitude(q)) }
+
+    theorem size(q: ℚ): truncate(q).nat_abs() = magnitude(q) {
+        rw(truncate, signed);
+        match q.num {
+            OfNat(_) => Refl(),
+            NegSucc(_) => nat_abs_neg_of_nat(magnitude(q)),
+        }
+    }
+
+    theorem floor(n, d: ℕ, pos: 0 < d): (n / d) * d <= n ∧ n < Succ(n / d) * d {
+        ⟨block_le(n, d), block_lt(n, d, pos)⟩
+    }
+
+    theorem distance(q: ℚ):
+        truncate(q).nat_abs() * q.den() <= q.num.nat_abs() ∧ q.num.nat_abs() < Succ(truncate(q).nat_abs()) * q.den()
+    {
+        rw(size);
+        floor(q.num.nat_abs(), q.den(), { rw(Rat::den); by omega })
+    }
+
+    theorem interval(q: ℚ, k: ℕ):
+        magnitude(q) = k ↔ k * q.den() <= q.num.nat_abs() ∧ q.num.nat_abs() < Succ(k) * q.den()
+    {
+        have pos: 0 < q.den() := { rw(Rat::den); by omega };
+        ⟨
+            λ eq => { rw(-eq); floor(q.num.nat_abs(), q.den(), pos) },
+            λ bounds => {
+                have lo := bounds.left;
+                have hi := bounds.right;
+                rw(mul_comm) in lo;
+                rw(mul_comm) in hi;
+                have low := le_div_of_mul_le(q.num.nat_abs(), q.den(), k, pos, lo);
+                have high := div_lt_of_lt_mul(q.num.nat_abs(), q.den(), Succ(k), hi);
+                rw(magnitude);
+                by omega
+            },
+        ⟩
+    }
+
+    theorem tiny(q: ℚ, small: q.num.nat_abs() < q.den()): truncate(q) = 0 {
+        rw(truncate, magnitude, div_of_lt(_, _, small), signed);
+        match q.num {
+            OfNat(_) => Refl(),
+            NegSucc(_) => Refl(),
+        }
+    }
+
+    priv theorem negative(n, k: ℕ, pos: 0 < n): signed(-OfNat(n), k) = -OfNat(k) {
+        match n {
+            0 => false_elim(by omega),
+            Succ(i) => Refl(),
+        }
+    }
+
+    priv theorem restore(a: ℤ, d: ℕ, pos: 0 < d): signed(a * OfNat(d), a.nat_abs()) = a {
+        match a {
+            OfNat(n) => Refl(),
+            NegSucc(n) => {
+                have prod: NegSucc(n) * OfNat(d) = -OfNat(Succ(n) * d) := Int::mul_neg_l(OfNat(Succ(n)), OfNat(d));
+                rw(prod, negative(_, _, mul_pos(Succ(n), d, by omega, pos)));
+                Refl()
+            },
+        }
+    }
+
+    theorem exact(q: ℚ, z: ℤ, eq: q ≈ Rat::of_int(z)): truncate(q) = z {
+        have pos: 0 < q.den() := { rw(Rat::den); by omega };
+        have prod: q.num * OfNat(1) = z * OfNat(q.den()) := eq;
+        rw(Int::mul_one) in prod;
+        have digits: q.num.nat_abs() = z.nat_abs() * q.den() := { rw(prod, nat_abs_mul); Refl() };
+        have h := div_mod_unique(q.num.nat_abs(), q.den(), z.nat_abs(), 0, by omega, pos);
+        rw(truncate, magnitude, h.left, prod);
+        restore(z, q.den(), pos)
+    }
+}

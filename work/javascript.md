@@ -1,12 +1,12 @@
 ---
 title: Prove JavaScript rewrites from the language specification
-reviewed: 2026-12-29
+reviewed: 2026-12-30
 ---
 ## Done when
 A reader can take a real ECMA-262 rule through regeneration, correct a bad step without editing generated code, and prove a law that accounts for both results and side effects.
 
 ## Evidence
-The [design and feature list](../docs/library/javascript-design.md) follow 135 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
+The [design and feature list](../docs/library/javascript-design.md) follow 140 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
 
 `ShortCircuit::write_back_iff` characterizes an unconditional store. `PropertyOps::one_key` and `simple_key` distinguish when a computed key is converted. The [assignment comparison](../docs/library/javascript-assignments.md) found 28 distinct disagreements across 220 inputs per engine. Both Rust kernels replayed the 220 matching equations. The fixture uses the generated key conversion and records the method receiver and arguments. See [[literal-pattern-replay-cost]] for a cost measured during replay.
 
@@ -38,7 +38,7 @@ The [moving super comparison](../docs/library/javascript-assignments.md#which-pr
 
 `PropertyOps::expand_iff` characterizes expanding a logical assignment into a short circuit and simple assignment, including all right-hand effects. In the [scope experiment](../docs/library/javascript-assignments.md#which-binding-receives-the-write), `same_answer_wrong_object` shows the expressions can return the same symbol while updating different objects. The four shells returned 812 distinct traces for 360 inputs. Both Rust kernels and the checker proved in Lean accepted all 5,401 entries, including the intermediate heaps, 360 final equations and 452 disagreements, at the default per-proof limit.
 
-The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 889 steps to 311 tests, 385 calls and their generated definitions. It follows 105 narrowed arguments or receivers and marks seven that use explicit assertions. ESMeta agrees on ordered calls. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
+The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 927 steps to 319 tests, 399 calls and their generated definitions. It follows 106 narrowed arguments or receivers and marks seven that use explicit assertions. ESMeta agrees on ordered calls. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
 
 [Private elements](../docs/library/javascript-private.md) have per-object storage and the HTML host check. `Calls::install_during_assignment` proves that the right operand of `=` can install the very field it writes. `missing_before_rhs` rules this out for logical assignment. Both Rust kernels and the checker in Lean replayed 4,497 entries, including accessor, independence, duplicate and host stability laws.
 
@@ -80,7 +80,7 @@ A [second reader](../docs/library/javascript-loose.md#checking-the-recursive-equ
 
 [Three probes](../docs/library/javascript-order.md#can-any-comparison-distinguish-two-primitives) characterize relational substitution for primitives. The last one depends on the first candidate. A constructive theorem supplies consecutive BigInts escaping any fixed finite list. Both Rust kernels and Lean accepted 5,566 entries.
 
-[Map and Set](../docs/library/javascript-collections.md) share a search for the first live entry. The reader validates each loop separately across the callback. ES2025 lacks the two Map insertion methods. The edition comparison names both additions and checks 130 bodies in full and three with qualifications.
+[Map and Set](../docs/library/javascript-collections.md) share a search for the first live entry. The reader validates each loop separately across the callback. ES2025 lacks the two Map insertion methods. The edition comparison names both additions and checks 135 bodies in full and three with qualifications.
 
 [The collection laws](../docs/library/javascript-collections.md#what-the-callback-can-do) reduce computed insertion to a call followed by the generated Map setter in the resulting state. Throws retain effects. `Keyed::tests_iff` relates all Map presence tests to all strict and loose comparisons. `Rows::Good` connects ordered storage with a function on keys. The two Rust kernels and Lean accepted all 5,279 entries in the collection context module.
 
@@ -102,6 +102,8 @@ The [TextEncoder translation](../docs/library/javascript-encoding.md) connects I
 
 The [URL encoding proof](../docs/library/javascript-url-encoding.md) now connects the WHATWG UTF-8 encoder to the opaque path state and the URLSearchParams form writer. The path can lose one validation error when the last space is pre-escaped, with identical output. Serialization of a converted list is injective. Synchronizing after stable sort captures exactly the observable behavior of detached list programs. Both Rust kernels and Lean accepted all 6,627 entries for the path collision family and all 8,356 entries for the combined observations. Both Nodes matched all 56 pathname cases. Chromium and Firefox each differed on 38, all at the first read. All four agreed on 249 form cases. The small code unit certificates use the shorter comparison for low values. Both Rust kernels and Lean rechecked the two comparison files together with the collision proof in 8,374 entries.
 
+[String indexing](../docs/library/javascript-indices.md) adds `ToIntegerOrInfinity` and four methods. `JSIndex::identify` shows that a string with k code points can be identified with k + 1 calls to `codePointAt`, even in the presence of unpaired surrogates. `Draft::at_agrees` checks the extraction of `ToAbsoluteIndex` for arbitrary conversion hooks and state.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript source parser. Iteration can diverge through repeated calls. Divergence inside any one call is still out of scope. Account for any prose left unresolved by a source parser.
 
@@ -109,6 +111,6 @@ The caller supplies decimal formatting for numeric keys, function bodies, the pr
 Run `scripts/ecma-import/opaque_model.py`, `compare-opaque.py` and `compare-form.py` in the same directory for the two path reads and the ordered-list writer. Check encoding with `scripts/ecma-import/text_encoder.py` and `scripts/ecma-import/compare-encoding.py --engine node --replay`. Use `wire --only` for individual cross-library proofs. Run `scripts/ecma-import/url_methods.py` and check `examples/javascript/url_arguments.hthr`. Run `scripts/ecma-import/compare-strings.py --engine node --web --replay`. Run `scripts/ecma-import/web_strings.py` and follow `--uses CodePointAt` to the three cursor loops. Check the effect of removing the indexed bounds test. Run `compare-collections.py --for-each --engine node --replay` and follow `--uses Call` to the live-row guards. Use `--plan ToString` to follow the numeric formatting dependencies. Use `--uses ToString` and `--source-map` to trace the existing dependencies. Use `--uses IsLooselyEqual` to see the repaired assertions. Run `compare-equality.py --engine node --replay`. Use `--uses ToNumeric` to trace both primitive conversions and check `examples/javascript/order_examples.hthr`. Run `compare-order.py --engine node --replay` for the engine differences.
 
 ## Handoff
-Use the [generated index](../examples/javascript/README.md) to jump between pinned source and generated blocks. Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 104 normalized operation signatures and step trees, 31 grammar targets and 385 call sites. The independent JSON translation of all 31 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 135 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
+Use the [generated index](../examples/javascript/README.md) to jump between pinned source and generated blocks. Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched all 109 operation step trees, 108 normalized signatures, 31 grammar targets and 399 call sites. Its result type for `ToIntegerOrInfinity` omits both infinities. The independent JSON translation of all 31 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 140 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
 
 Both Rust kernels and the checker in Lean accepted all 4,503 globals in the super and deletion proofs. They also accepted the 57-rule model together with 2,644 Node and Test262 equations, 220 assignment equations, 99 web observations, ESMeta proofs and draft comparisons. See [[generated-equality-with-a-proof-field]] and [[rw-misses-a-nested-call-in-a-projection]] for two proof-writing limitations.

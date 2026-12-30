@@ -1,0 +1,118 @@
+// When do the two numeric methods return the same language value?
+import self::access_laws;
+
+namespace JSIndex {
+    theorem number_unique(n: ℕ, a: n < 2 ^ 53, b: n < 2 ^ 53): JSNumber::of_index(n, a) = JSNumber::of_index(n, b) {
+        apply JSNumber::fields_inj;
+        rw(JSNumber::of_index, JSNumber::whole);
+        if h: 0 < n { Refl() } else { Refl() }
+    }
+
+    theorem same_unit(x: CodeUnit): unit(x) = point(UTF16::point(x)) {
+        let c := UTF16::point(x);
+        number_unique(x.value, unit_fits(x), small(c.value, c.valid))
+    }
+
+    theorem one_number(
+        x: CodeUnit, next: Option<CodeUnit>,
+        single: ¬UTF16::joins(x, next),
+    ): Number(unit(x)) = Number(point(UTF16::read(x, next).code)) {
+        rw(UTF16::one(x, next, single));
+        cong_fn(Number, same_unit(x))
+    }
+
+    theorem apart(
+        x, y: CodeUnit, lead: UTF16::lead(x), trail: UTF16::trail(y),
+        eq: Number(unit(x)) = Number(point(UTF16::pair(x, y, lead, trail))),
+    ): Empty {
+        rw(same_unit(x)) in eq;
+        have same := point_inj(_, _, eq);
+        have wide := UTF16::above(x, y, lead, trail);
+        rw(-same) in wide;
+        have bound: x.value < 65536 := x.valid;
+        UTF16::too_big(x.value, wide, UTF16::compact(x.value, bound))
+    }
+
+    theorem numeric(x: CodeUnit, next: Option<CodeUnit>):
+        Number(unit(x)) = Number(point(UTF16::read(x, next).code)) ↔ ¬UTF16::joins(x, next)
+    {
+        ⟨
+            λ eq h => match next {
+                None => by ground(UTF16::joins, UTF16::continues),
+                Some(y) => {
+                    have a: UTF16::lead(x) := by ground(UTF16::joins);
+                    have b: UTF16::trail(y) := by ground(UTF16::joins, UTF16::continues);
+                    rw(UTF16::two(x, y, a, b)) in eq;
+                    apart(x, y, a, b, eq)
+                },
+            },
+            one_number(x, next),
+        ⟩
+    }
+
+    theorem char_hit(s: JSString, i: ℕ, h: i < s.value.len()):
+        s.char_code_at(index(i)) = Number(unit(at(s.value, i, h)))
+    {
+        rw(JSString::char_code_at, inside(s, i, h));
+        Refl()
+    }
+
+    theorem numeric_at(s: JSString, i: ℕ, h: i < s.value.len()):
+        s.char_code_at(index(i)) = s.code_point_at(index(i)) ↔ ¬UTF16::joins(at(s.value, i, h), s.value.get(i + 1))
+    {
+        rw(char_hit(s, i, h), hit(s, i, h));
+        numeric(at(s.value, i, h), s.value.get(i + 1))
+    }
+
+    // An at-result is either undefined or one unit. Only charAt returns
+    // the empty String. Projecting that observation avoids String equality.
+    fn present(v: Value) → Bool {
+        match v {
+            Str(s) => match s.value {
+                [] => false,
+                _ => true,
+            },
+            _ => true,
+        }
+    }
+
+    theorem never_empty(s: JSString, p: IntegerOrInfinity): present(s.string_at(p)) = true {
+        rw(JSString::string_at);
+        match p.relative(s.value.len()).offset(s) {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem length_test(s: JSString, p: IntegerOrInfinity): present(s.char_at(p)) = p.offset(s).is_some() {
+        rw(JSString::char_at);
+        match p.offset(s) {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem unchanged(s: JSString, p: IntegerOrInfinity, h: p.offset(s).is_some()): p.relative(s.value.len()) = p {
+        match p {
+            Unbounded(_) => Refl(),
+            Integral(z) => match z {
+                OfNat(_) => Refl(),
+                NegSucc(_) => by ground(IntegerOrInfinity::offset, Option::is_some),
+            },
+        }
+    }
+
+    theorem text_at(s: JSString, p: IntegerOrInfinity): s.string_at(p) = s.char_at(p) ↔ p.offset(s).is_some() {
+        ⟨
+            λ same => {
+                have yes := never_empty(s, p);
+                rw(same, length_test) in yes;
+                yes
+            },
+            λ yes => {
+                rw(JSString::string_at, unchanged(s, p, yes), JSString::char_at, Option::get_is(_, Bool::is_true_of_eq(_, yes)));
+                Refl()
+            },
+        ⟩
+    }
+}

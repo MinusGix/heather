@@ -1,0 +1,129 @@
+// Separate the two possibly effectful conversions from the four
+// pure observations. The same proofs apply to arbitrary user hooks.
+import self::access_compare;
+
+namespace JSIndex {
+    inductive Method {
+        Relative,
+        Character,
+        UnitNumber,
+        PointNumber,
+    }
+
+    fn invoke<S>(
+        method: Method,
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        policy: NumericText::Policy,
+        receiver, index: Value,
+    ) → Eval<S, Value> {
+        match method {
+            Relative => vm.string_at(symbol, digits, policy, receiver, index),
+            Character => vm.char_at(symbol, digits, policy, receiver, index),
+            UnitNumber => vm.char_code_at(symbol, digits, policy, receiver, index),
+            PointNumber => vm.code_point_at(symbol, digits, policy, receiver, index),
+        }
+    }
+
+    fn result(method: Method, s: JSString, p: IntegerOrInfinity) → Value {
+        match method {
+            Relative => s.string_at(p),
+            Character => s.char_at(p),
+            UnitNumber => s.char_code_at(p),
+            PointNumber => s.code_point_at(p),
+        }
+    }
+
+    fn operands<S>(
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        policy: NumericText::Policy,
+        receiver, index: Value,
+    ) → Eval<S, JSString × IntegerOrInfinity> {
+        let _ <- vm.require_object_coercible(receiver);
+        let s <- vm.to_string(symbol, digits, receiver);
+        let p <- vm.to_integer_or_infinity(symbol, policy, index);
+        Eval::pure((s, p))
+    }
+
+    priv theorem join_steps<A>({ a, b, c: A }, right: b = c, left: a = b): a = c { left.trans(right) }
+
+    priv theorem after<S>(
+        a: Eval<S, Unit>, b: Eval<S, JSString>, c: Eval<S, IntegerOrInfinity>, f: JSString → IntegerOrInfinity → Value,
+        st: S,
+    ):
+        a.bind(λ _ => b.bind(λ s => c.map(f(s)))).run(st) =
+        a.bind(λ _ => b.bind(λ s => c.map(λ p => (s, p)))).map(λ pair => f(pair.fst, pair.snd)).run(st)
+    {
+        let g := λ (pair: JSString × IntegerOrInfinity) => Eval::pure<S, Value>(f(pair.fst, pair.snd));
+        let k := λ (s: JSString) => c.map(λ p => (s, p));
+        apply join_steps(Eval::sequence(a, λ _ => b.bind(k), g, st));
+        apply Eval::then_eq;
+        λ _ t => {
+            apply join_steps(Eval::sequence(b, k, g, t));
+            apply Eval::then_eq;
+            λ s u => Eval::map_map(c, λ p => (s, p), λ pair => f(pair.fst, pair.snd), u).symm
+        }
+    }
+
+    theorem factor<S>(
+        method: Method, vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy,
+        receiver, index: Value, st: S,
+    ):
+        invoke(method, vm, symbol, digits, policy, receiver, index).run(st) =
+        operands(vm, symbol, digits, policy, receiver, index).map(λ pair => result(method, pair.fst, pair.snd)).run(st)
+    {
+        have h := after(vm.require_object_coercible(receiver), vm.to_string(symbol, digits, receiver),
+            vm.to_integer_or_infinity(symbol, policy, index), result(method), st);
+        match method {
+            Relative => h,
+            Character => h,
+            UnitNumber => h,
+            PointNumber => h,
+        }
+    }
+
+    // A throw during either conversion leaves exactly the state reached
+    // by the conversions. None of the reads can mask the exception.
+    theorem abrupt<S>(
+        method: Method, vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy,
+        receiver, index: Value, st, last: S, error: Value,
+        stopped: operands(vm, symbol, digits, policy, receiver, index).run(st) = (Err(error), last),
+    ): invoke(method, vm, symbol, digits, policy, receiver, index).run(st) = (Err(error), last) {
+        rw(factor(method, vm, symbol, digits, policy, receiver, index, st), Eval::map, Eval::bind, stopped);
+        Refl()
+    }
+
+    theorem success<S>(
+        method: Method, vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy,
+        receiver, index: Value, st, last: S, s: JSString, p: IntegerOrInfinity,
+        done: operands(vm, symbol, digits, policy, receiver, index).run(st) = (Ok((s, p)), last),
+    ): invoke(method, vm, symbol, digits, policy, receiver, index).run(st) = (Ok(result(method, s, p)), last) {
+        rw(factor(method, vm, symbol, digits, policy, receiver, index, st), Eval::map, Eval::bind, done);
+        Refl()
+    }
+
+    priv theorem same_answer<S>(a, b: Value, st: S): ((Ok<Value, Value>(a), st) = (Ok(b), st)) ↔ a = b {
+        ⟨λ h => by ground, λ eq => { rw(eq); Refl() }⟩
+    }
+
+    theorem text_after<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy, receiver, index: Value,
+        st, last: S, s: JSString, p: IntegerOrInfinity,
+        done: operands(vm, symbol, digits, policy, receiver, index).run(st) = (Ok((s, p)), last),
+    ):
+        vm.string_at(symbol, digits, policy, receiver, index).run(st) =
+        vm.char_at(symbol, digits, policy, receiver, index).run(st) ↔ p.offset(s).is_some()
+    {
+        have a: vm.string_at(symbol, digits, policy, receiver, index).run(st) = (Ok(s.string_at(p)), last) :=
+            success(Relative, vm, symbol, digits, policy, receiver, index, st, last, s, p, done);
+        have b: vm.char_at(symbol, digits, policy, receiver, index).run(st) = (Ok(s.char_at(p)), last) :=
+            success(Character, vm, symbol, digits, policy, receiver, index, st, last, s, p, done);
+        rw(a, b);
+        have view := same_answer(s.string_at(p), s.char_at(p), last);
+        have eq := text_at(s, p);
+        ⟨λ h => eq.mp(view.mp(h)), λ h => view.mpr(eq.mpr(h))⟩
+    }
+}

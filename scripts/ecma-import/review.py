@@ -13,9 +13,10 @@ import draft
 import loose
 import numeric_grammar
 import unicode_model
+import index_model
 from assignment import assignment
 from conversions import expand_coercible, expand_table
-from source import STRING_BUILTINS, ARGUMENT, VALUE_RESULT
+from source import INDEX_BUILTINS, STRING_BUILTINS, ARGUMENT, VALUE_RESULT
 from source import (CORRECTIONS, DATE, DIRECTORY, HEADERS, INITIALIZE, REVISION, ROOT, TARGET, TYPEOF, UPSERT, Correction, clauses, correct,
                     numbered, pinned_snapshot, read_algorithms)
 from translate import VALUES, WEB_HOST, WEB_LABEL, emit, generate, verify
@@ -176,6 +177,7 @@ import order;
 import keyed;
 import visits;
 import well_formed;
+import string_access;
 import loose;
 import references;"""]
     text = candidate.decode("utf-8")
@@ -205,7 +207,14 @@ import references;"""]
         verify({draft.OUTPUT: draft.generate(draft.SNAPSHOT.read_text(encoding="utf-8"))})
         parts.append("import draft_laws;")
         rules.extend(read_algorithms(text, headers=draft.HELPER, productions={}))
+    needs_absolute = any(r.clause == draft.AT and "ToAbsoluteIndex" in "\n".join(r.steps) for r in rules)
+    if needs_absolute:
+        verify({draft.INDEX_OUTPUT: draft.indices(draft.INDEX_SNAPSHOT.read_text(encoding="utf-8"))})
+        parts.append("import draft_index_laws;")
+        rules.extend(read_algorithms(text, headers=draft.INDEX_HELPER, productions={}))
     rules = correct(rules, corrections)
+    if needs_absolute:
+        absolute = rules.pop()
     if needs_validation:
         helper = rules.pop()
     for rule in rules:
@@ -216,6 +225,15 @@ import references;"""]
             parts.append(unicode_model.previous_coercion(rule))
             if restrictions is not None:
                 restrictions.append("RequireObjectCoercible agrees after passing the original argument to the continuation.")
+            continue
+        if rule.clause == draft.AT and needs_absolute:
+            parts.append(draft.compare_index(absolute, rule))
+            continue
+        if digest == ES2025 and rule.clause in INDEX_BUILTINS:
+            parts.append(index_model.previous_method(rule))
+            definition = index_model.access(rule, previous=True).emit()
+            for piece in re.split(r"\n\n(?=fn )", definition):
+                compare_definition(parts, rule, piece, False)
             continue
         if digest == ES2025 and rule.clause in STRING_BUILTINS:
             # Verify the older, value-returning prefix, then compare the rest
@@ -239,6 +257,9 @@ import references;"""]
             if restrictions is not None:
                 restrictions.append("For =, only simple targets and patterns pass the earlier syntax check.")
             definition = assignment(rule, VALUES, simple_only=True).emit()
+        elif rule.clause in INDEX_BUILTINS and any("Set " in s for s in rule.steps):
+            # The draft overwrites the argument only after reading it.
+            definition = index_model.access(rule, draft=True).emit()
         else:
             definition, _ = emit(rule)
         # A loop or a total subdomain can have a separately generated

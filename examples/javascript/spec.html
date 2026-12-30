@@ -667,6 +667,28 @@
       </emu-clause>
     </emu-clause>
 
+    <emu-clause id="sec-tointegerorinfinity" type="abstract operation" oldids="sec-tointeger">
+      <h1>
+        ToIntegerOrInfinity (
+          _argument_: an ECMAScript language value,
+        ): either a normal completion containing either an integer, +&infin;, or -&infin;, or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _argument_ to an integer representing its Number value with fractional part truncated, or to +∞ or -∞ when that Number value is infinite.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _number_ be ? ToNumber(_argument_).
+        1. If _number_ is one of *NaN*, *+0*<sub>𝔽</sub>, or *-0*<sub>𝔽</sub>, return 0.
+        1. If _number_ is *+∞*<sub>𝔽</sub>, return +∞.
+        1. If _number_ is *-∞*<sub>𝔽</sub>, return -∞.
+        1. Return truncate(ℝ(_number_)).
+      </emu-alg>
+      <emu-note>
+        𝔽(ToIntegerOrInfinity(_x_)) never returns *-0*<sub>𝔽</sub> for any value of _x_. The truncation of the fractional part is performed after converting _x_ to a mathematical value.
+      </emu-note>
+    </emu-clause>
+
     <emu-clause id="sec-stringtobigint" type="abstract operation">
       <h1>
         StringToBigInt (
@@ -2433,6 +2455,85 @@
         <p>The value of the *"name"* property of this method is *"[Symbol.toPrimitive]"*.</p>
       </emu-clause>
 
+      <emu-clause id="sec-string.prototype.at" type="built-in function">
+        <h1>String.prototype.at ( _index_ )</h1>
+        <emu-alg>
+          1. Let _O_ be the *this* value.
+          1. Perform ? RequireObjectCoercible(_O_).
+          1. Let _S_ be ? ToString(_O_).
+          1. Let _len_ be the length of _S_.
+          1. Let _relativeIndex_ be ? ToIntegerOrInfinity(_index_).
+          1. If _relativeIndex_ ≥ 0, then
+            1. Let _k_ be _relativeIndex_.
+          1. Else,
+            1. Let _k_ be _len_ + _relativeIndex_.
+          1. If _k_ &lt; 0 or _k_ ≥ _len_, return *undefined*.
+          1. Return the substring of _S_ from _k_ to _k_ + 1.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-string.prototype.charat" type="built-in function">
+        <h1>String.prototype.charAt ( _pos_ )</h1>
+        <emu-note>
+          <p>This method returns a single element String containing the code unit at index _pos_ within the String value resulting from converting this object to a String. If there is no element at that index, the result is the empty String. The result is a String value, not a String object.</p>
+          <p>If `pos` is an integral Number, then the result of `x.charAt(pos)` is equivalent to the result of `x.substring(pos, pos + 1)`.</p>
+        </emu-note>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _O_ be the *this* value.
+          1. Perform ? RequireObjectCoercible(_O_).
+          1. Let _S_ be ? ToString(_O_).
+          1. Let _position_ be ? ToIntegerOrInfinity(_pos_).
+          1. Let _size_ be the length of _S_.
+          1. If _position_ &lt; 0 or _position_ ≥ _size_, return the empty String.
+          1. Return the substring of _S_ from _position_ to _position_ + 1.
+        </emu-alg>
+        <emu-note>
+          <p>This method is intentionally generic; it does not require that its *this* value be a String object. Therefore, it can be transferred to other kinds of objects for use as a method.</p>
+        </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-string.prototype.charcodeat" type="built-in function">
+        <h1>String.prototype.charCodeAt ( _pos_ )</h1>
+        <emu-note>
+          <p>This method returns a Number (a non-negative integral Number less than 2<sup>16</sup>) that is the numeric value of the code unit at index _pos_ within the String resulting from converting this object to a String. If there is no element at that index, the result is *NaN*.</p>
+        </emu-note>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _O_ be the *this* value.
+          1. Perform ? RequireObjectCoercible(_O_).
+          1. Let _S_ be ? ToString(_O_).
+          1. Let _position_ be ? ToIntegerOrInfinity(_pos_).
+          1. Let _size_ be the length of _S_.
+          1. If _position_ &lt; 0 or _position_ ≥ _size_, return *NaN*.
+          1. Return the Number value for the numeric value of the code unit at index _position_ within the String _S_.
+        </emu-alg>
+        <emu-note>
+          <p>This method is intentionally generic; it does not require that its *this* value be a String object. Therefore it can be transferred to other kinds of objects for use as a method.</p>
+        </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-string.prototype.codepointat" type="built-in function">
+        <h1>String.prototype.codePointAt ( _pos_ )</h1>
+        <emu-note>
+          <p>This method returns a non-negative integral Number less than or equal to *0x10FFFF*<sub>𝔽</sub> that is the numeric value of the UTF-16 encoded code point (<emu-xref href="#sec-ecmascript-language-types-string-type"></emu-xref>) starting at the string element at index _pos_ within the String resulting from converting this object to a String. If there is no element at that index, the result is *undefined*. If a valid UTF-16 surrogate pair does not begin at _pos_, the result is the code unit at _pos_.</p>
+        </emu-note>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _O_ be the *this* value.
+          1. Perform ? RequireObjectCoercible(_O_).
+          1. Let _S_ be ? ToString(_O_).
+          1. Let _position_ be ? ToIntegerOrInfinity(_pos_).
+          1. Let _size_ be the length of _S_.
+          1. If _position_ &lt; 0 or _position_ ≥ _size_, return *undefined*.
+          1. Let _cp_ be CodePointAt(_S_, _position_).
+          1. Return 𝔽(_cp_.[[CodePoint]]).
+        </emu-alg>
+        <emu-note>
+          <p>This method is intentionally generic; it does not require that its *this* value be a String object. Therefore it can be transferred to other kinds of objects for use as a method.</p>
+        </emu-note>
+      </emu-clause>
+
       <emu-clause id="sec-string.prototype.iswellformed" type="built-in function">
         <h1>String.prototype.isWellFormed ( )</h1>
         <p>This method performs the following steps when called:</p>
@@ -2980,3 +3081,5 @@
         </tr>
       </table>
     </emu-table>
+
+      <p>The mathematical function <emu-eqn id="eqn-truncate" aoid="truncate">truncate(_x_)</emu-eqn> removes the fractional part of _x_ by rounding towards zero, producing <emu-eqn>-floor(-_x_)</emu-eqn> if _x_ &lt; 0 and otherwise producing <emu-eqn>floor(_x_)</emu-eqn>.</p>

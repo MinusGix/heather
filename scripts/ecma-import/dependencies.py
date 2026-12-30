@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
 from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
-                    POINT_HEADERS, STRING_BUILTINS, SUPER, THIS_HEADERS, UTF16_HEADERS)
+                    INDEX_BUILTINS, INTEGER_RANGE, POINT_HEADERS, STRING_BUILTINS, TO_INTEGER, SUPER, THIS_HEADERS, UTF16_HEADERS)
 from structured import require, unwrap
 
 
@@ -186,6 +186,16 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     return ("Static Semantics: " if static else "") + f"{name} ( {args}): {result}"
 
 
+def check_header(algorithm, header, *, strict=False):
+    """Keep even reviewed discrepancies out of the matched signature count."""
+    if header == algorithm.header:
+        return None
+    if (not strict and algorithm.clause == TO_INTEGER
+            and header == algorithm.header.replace(INTEGER_RANGE + ",", "an integer")):
+        return "ESMeta result type omits both infinities. Using the ECMA-262 header and checking both returns."
+    raise ValueError(f"signature mismatch in {header}")
+
+
 def audit(algorithm, calls, arities):
     """No inferred effect handler or implicit dependency outside the selection."""
     extra = {}
@@ -231,7 +241,11 @@ def audit(algorithm, calls, arities):
         extra["HostEnsureCanAddPrivateElement"] = ("?", 1)
     if algorithm.name in ("PrivateGet", "PrivateSet"):
         extra["Call"] = ("?", 2 if algorithm.name == "PrivateGet" else 3)
-    if algorithm.clause in STRING_BUILTINS:
+    if algorithm.clause == TO_INTEGER:
+        extra["ToNumber"] = ("?", 1)
+    if algorithm.clause in INDEX_BUILTINS:
+        extra["ToIntegerOrInfinity"] = ("?", 1)
+    if algorithm.clause in STRING_BUILTINS or algorithm.clause in INDEX_BUILTINS:
         extra.update({"RequireObjectCoercible": ("?", 1), "ToString": ("?", 1)})
     if algorithm.clause in COLLECTION_BUILTINS:
         extra["RequireInternalSlot"] = ("?", 2)

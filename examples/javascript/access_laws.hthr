@@ -1,0 +1,146 @@
+// How to read a code unit or a code point back out of the Number
+// returned by the built-in. In particular no rounding loses a bit.
+import self::string_access;
+import self::position_laws;
+import self::cursor;
+
+namespace JSIndex {
+    fn natural(p: IntegerOrInfinity) → Option<ℕ> {
+        match p {
+            Integral(OfNat(i)) => Some(i),
+            _ => None,
+        }
+    }
+
+    fn extract(v: Value) → Option<ℕ> {
+        match v {
+            Number(n) => match n {
+                FFin(f) => natural(n.integer_or_infinity()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    theorem extract_number(n: ℕ, bound: n < 2 ^ 53): extract(Number(JSNumber::of_index(n, bound))) = Some(n) {
+        cong_fn(natural, JSNumber::roundtrip_index(n, bound))
+    }
+
+    theorem extract_point(c: JSCodePoint): extract(Number(point(c))) = Some(c.value) {
+        extract_number(c.value, small(c.value, c.valid))
+    }
+
+    theorem extract_unit(x: CodeUnit): extract(Number(unit(x))) = Some(x.value) {
+        extract_number(x.value, unit_fits(x))
+    }
+
+    fn index(i: ℕ) → IntegerOrInfinity { Integral(OfNat(i)) }
+
+    theorem inside(s: JSString, i: ℕ, h: i < s.value.len()): index(i).offset(s) = Some(Restricted::mk(i, h)) {
+        rw(index, IntegerOrInfinity::offset);
+        if k: i < s.value.len() { Refl() } else { false_elim(k(h)) }
+    }
+
+    theorem hit(s: JSString, i: ℕ, h: i < s.value.len()):
+        s.code_point_at(index(i)) = Number(point(UTF16::at_index(s, i, h).code))
+    {
+        rw(JSString::code_point_at, inside(s, i, h));
+        Refl()
+    }
+
+    theorem miss(s: JSString, i: ℕ, h: ¬(i < s.value.len())): s.code_point_at(index(i)) = Undefined {
+        rw(JSString::code_point_at, index, IntegerOrInfinity::offset);
+        if k: i < s.value.len() { false_elim(h(k)) } else { Refl() }
+    }
+
+    theorem call<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy, s: JSString, n: JSNumber, st: S,
+    ):
+        vm.code_point_at(symbol, digits, policy, Str(s), Number(n)).run(st) =
+        (Ok(s.code_point_at(n.integer_or_infinity())), st)
+    {
+        Refl()
+    }
+
+    theorem point_inj(a, b: JSCodePoint, h: Number(point(a)) = Number(point(b))): a = b {
+        have vals := cong_fn(extract, h);
+        rw(extract_point, extract_point) in vals;
+        apply project_inj;
+        by ground
+    }
+
+    priv theorem unequal(h: false = true): Empty { by ground }
+
+    priv theorem not_missing(n: JSNumber, h: Number(n) = Undefined): Empty {
+        unequal(cong_fn(Value::non_number, h))
+    }
+
+    theorem both(
+        s, t: JSString, i: ℕ,
+        h: i < s.value.len(),
+        same: s.code_point_at(index(i)) = t.code_point_at(index(i)),
+    ): i < t.value.len() {
+        if k: i < t.value.len() { k } else { rw(hit(s, i, h), miss(t, i, k)) in same; false_elim(not_missing(_, same)) }
+    }
+
+    theorem same_point(
+        s, t: JSString, i: ℕ, a: i < s.value.len(), b: i < t.value.len(),
+        same: s.code_point_at(index(i)) = t.code_point_at(index(i)),
+    ): UTF16::at_index(s, i, a).code = UTF16::at_index(t, i, b).code {
+        rw(hit(s, i, a), hit(t, i, b)) in same;
+        point_inj(_, _, same)
+    }
+
+    theorem call_at<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy, s: JSString, i: ℕ,
+        fits: i < 2 ^ 53, st: S,
+    ):
+        vm.code_point_at(symbol, digits, policy, Str(s), Number(JSNumber::of_index(i, fits))).run(st) =
+        (Ok(s.code_point_at(index(i))), st)
+    {
+        rw(call(vm, symbol, digits, policy, s, JSNumber::of_index(i, fits), st), JSNumber::roundtrip_index(i, fits));
+        Refl()
+    }
+}
+
+namespace UTF16 {
+    theorem width_read(x: CodeUnit, next: Option<CodeUnit>): encode(read(x, next).code).len() = read(x, next).count {
+        if h: joins(x, next) {
+            match next {
+                None => by ground(joins, continues),
+                Some(y) => {
+                    have a: lead(x) := by ground(joins);
+                    have b: trail(y) := by ground(joins, continues);
+                    rw(two(x, y, a, b));
+                    have view: encode(pair(x, y, a, b)).len() = 2 := { rw(encode_pair); Refl() };
+                    view
+                },
+            }
+        } else {
+            rw(one(x, next, by ground));
+            have view: encode(point(x)).len() = 1 := { rw(encode_point); Refl() };
+            view
+        }
+    }
+
+    theorem stride(s: JSString, i: ℕ, h: i < s.value.len()):
+        encode(at_index(s, i, h).code).len() = at_index(s, i, h).count
+    {
+        width_read(at(s.value, i, h), s.value.get(i + 1))
+    }
+
+    fn suffix(s: JSString, i: ℕ) → List<JSCodePoint> { points(s.value.drop(i)) }
+
+    theorem next(s: JSString, i: ℕ, h: i < s.value.len()):
+        suffix(s, i) = [at_index(s, i, h).code, ..suffix(s, i + encode(at_index(s, i, h).code).len())]
+    {
+        have step := advance(s, i, h, _, Refl());
+        rw(stride(s, i, h), suffix, points, step.right.right);
+        Refl()
+    }
+
+    theorem stop(s: JSString, i: ℕ, h: ¬(i < s.value.len())): suffix(s, i) = [] {
+        rw(suffix, drop_all(s.value, i, h));
+        Refl()
+    }
+}

@@ -1,0 +1,31 @@
+<!-- Excerpts from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html. © 2026 Ecma International. See LICENSE-ECMA. -->
+    <emu-clause id="sec-toabsoluteindex" type="abstract operation">
+      <h1>
+        ToAbsoluteIndex (
+          _value_: an ECMAScript language value,
+          _length_: a non-negative integer,
+        ): either a normal completion containing either an integer, +&infin;, or -&infin;, or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _value_ to an integer, +∞, or -∞, interpreting negative values relative to _length_.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _int_ be ? ToIntegerOrInfinity(_value_).
+        1. If _int_ is finite and _int_ &lt; 0, set _int_ to _length_ + _int_.
+        1. Return _int_.
+      </emu-alg>
+    </emu-clause>
+
+      <emu-clause id="sec-string.prototype.at" type="built-in function">
+        <h1>String.prototype.at ( _index_ )</h1>
+        <emu-alg>
+          1. Let _thisValue_ be the *this* value.
+          1. Perform ? RequireObjectCoercible(_thisValue_).
+          1. Let _string_ be ? ToString(_thisValue_).
+          1. Let _length_ be the length of _string_.
+          1. Let _k_ be ? ToAbsoluteIndex(_index_, _length_).
+          1. If _k_ &lt; 0 or _k_ ≥ _length_, return *undefined*.
+          1. Return the substring of _string_ from _k_ to _k_ + 1.
+        </emu-alg>
+      </emu-clause>

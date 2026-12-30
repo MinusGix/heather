@@ -10,7 +10,7 @@ import re
 import unicode_steps as utf
 from call_sites import VAR, calls
 from contracts import TYPES
-from source import COLLECTION_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS, INTERNAL_RECEIVERS, numbered
+from source import COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS, INTERNAL_RECEIVERS, numbered
 
 # Proxy and callable are overlapping classes. Keep their intersection
 # when reasoning about the successful edge of either test.
@@ -24,6 +24,7 @@ NODES = {
     "PrivateIdentifier", "ShiftExpression", "MemberExpression", "CallExpression",
 }
 MEMBERS = {
+    "IntegerOrInfinity": {"Index", "NegativeInteger", "PositiveInfinity", "NegativeInfinity"},
     "Object": OBJECTS, "Function": {"PlainFunction", "CallableProxy"}, "Proxy": {"NonCallableProxy", "CallableProxy"},
     "Value": LANGUAGE, "NonNumber": LANGUAGE - {"Number"},
     "Primitive": LANGUAGE - OBJECTS, "Stringable": LANGUAGE - OBJECTS - {"Symbol"},
@@ -163,7 +164,7 @@ def infer(expr, variables, catalog):
 def initial(rule, catalog):
     if rule.production:
         return {}
-    if rule.clause in COLLECTION_BUILTINS or rule.clause in STRING_BUILTINS or rule.name in (
+    if rule.clause in (COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS) or rule.name in (
             "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
@@ -324,6 +325,12 @@ class Flow:
                 raise ValueError("cannot update length")
             self.bounds.pop(name, None)
             return
+        if new and (m := utf.RELATIVE.fullmatch(expr)) and self.declared.get(m[1]) == "Length":
+            if name in self.declared or self.declared.get(m[2]) != "IntegerOrInfinity":
+                raise ValueError("expected a fresh relative index")
+            self.declared[name] = "IntegerOrInfinity"
+            self.facts[name] = "IntegerOrInfinity", frozenset((path,))
+            return
         if new and (m := LENGTH.fullmatch(expr)):
             if name in self.declared or self.fact(m[1], catalog)[0] != "String":
                 raise ValueError("expected a fresh binding for a String length")
@@ -427,6 +434,14 @@ class Flow:
                 if after & members("Object"):
                     after |= members("Object")
                 self.facts[other] = describe(members(ty) & after), why | reason | {linked, path}
+
+        if m := utf.OUTSIDE.fullmatch(condition):
+            if self.declared.get(m[1]) != "IntegerOrInfinity" or self.declared.get(m[2]) != "Length":
+                raise ValueError("expected an integer or infinity and a String length")
+            if not truth:
+                # Success excludes both infinities and negative integers.
+                narrow(m[1], "Index", True)
+                self.bounds[m[1]] = frozenset((self.lengths[m[2]],))
 
         # Both facts hold on the true edge. The false edge supplies
         # neither fact. Only split two complete, recognized type tests.
@@ -591,7 +606,22 @@ def check_rule(rule, catalog):
                         flow.facts[m[1]] = "Object", frozenset((checked, path))
             elif m := re.fullmatch(rf"Set ({LOCATION}) to (.+)\.", text):
                 flow.assign(m[1], m[2], catalog, path, new=False)
-            elif text.startswith(("Return ", "Throw ")):
+            elif text.startswith("Return "):
+                expr = text[len("Return "):-1]
+                if m := utf.SUBSTRING.fullmatch(expr):
+                    if m[1] not in flow.bounds.get(m[2], ()):
+                        raise ValueError("unbounded one-unit substring")
+                elif m := utf.CODE_VALUE.fullmatch(expr):
+                    if m[2] not in flow.bounds.get(m[1], ()):
+                        raise ValueError("unbounded code unit")
+                elif m := utf.POINT_VALUE.fullmatch(expr):
+                    if flow.fact(m[1], catalog)[0] != "PointInfo":
+                        raise ValueError("expected a CodePointAt record")
+                elif m := utf.TRUNCATE.fullmatch(expr):
+                    if flow.fact(m[1], catalog)[0] != "Number":
+                        raise ValueError("expected a Number for truncation")
+                flow = None
+            elif text.startswith("Throw "):
                 flow = None
             elif test and role == "assertion":
                 flow = yes

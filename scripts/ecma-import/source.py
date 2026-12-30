@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "b96fb4c3ee063159aa17b166dfd7dae3a86bcde5835e95d8a97a4851f35d6c01"
+SNAPSHOT_SHA256 = "f0043673e2556fe520f22063b19ee25cf0e7cd932d067e3698181de99bee483b"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -142,6 +142,17 @@ STRING_HEADERS = {
     **STRING_BUILTINS,
 }
 UNICODE_HEADERS = {**UTF16_HEADERS, **POINT_HEADERS, **STRING_HEADERS}
+POSITION = DIRECTORY / "position.hthr"
+STRING_ACCESS = DIRECTORY / "string_access.hthr"
+TO_INTEGER = "sec-tointegerorinfinity"
+INTEGER_RANGE = "either an integer, +&infin;, or -&infin;"
+POSITION_RESULT = f"{OP_RESULT}{INTEGER_RANGE}, or a throw completion"
+INDEX_BUILTINS = {
+    "sec-string.prototype.at": "String.prototype.at ( _index_ )",
+    **{f"sec-string.prototype.{name.lower()}": f"String.prototype.{name} ( _pos_ )"
+       for name in ("charAt", "charCodeAt", "codePointAt")},
+}
+INDEX_HEADERS = {TO_INTEGER: f"ToIntegerOrInfinity ( {ARGUMENT}{POSITION_RESULT}", **INDEX_BUILTINS}
 VISITS = DIRECTORY / "visits.hthr"
 VISIT_HEADERS = {f"sec-{owner.lower()}.prototype.foreach": f"{owner}.prototype.forEach ( _callback_ [ , _thisArg_ ] )"
                  for owner in ("Map", "Set")}
@@ -260,6 +271,7 @@ HEADERS = {
     **ORDER_HEADERS,
     **COLLECTION_HEADERS,
     **UNICODE_HEADERS,
+    **INDEX_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
     **THIS_HEADERS,
@@ -528,6 +540,19 @@ def clauses(text, wanted=HEADERS | PRODUCTIONS | {PRIVATE_TABLE: None, CLASS_TAB
     return {k: body for k, body in found.items() if k in wanted}
 
 
+def truncation(text):
+    # The definition is an equation in prose, outside any algorithm.
+    lines = [s for s in text.splitlines() if 'id="eqn-truncate"' in s]
+    expected = ('<p>The mathematical function <emu-eqn id="eqn-truncate" aoid="truncate">truncate(_x_)</emu-eqn> '
+                'removes the fractional part of _x_ by rounding towards zero, producing <emu-eqn>-floor(-_x_)</emu-eqn> '
+                'if _x_ &lt; 0 and otherwise producing <emu-eqn>floor(_x_)</emu-eqn>.</p>')
+    if len(lines) > 1:
+        raise ValueError("duplicate definition of truncate")
+    if not lines or lines[0].strip() != expected:
+        raise ValueError("expected the definition of truncate towards zero")
+    return lines[0]
+
+
 def extract(full_source: bytes):
     if hashlib.sha256(full_source).hexdigest() != SPEC_SHA256:
         raise ValueError(f"expected unmodified spec.html at tc39/ecma262@{REVISION}")
@@ -537,6 +562,7 @@ def extract(full_source: bytes):
     nested = {child for children in CHILDREN.values() for child in children}
     excerpt = [v for k, v in parts.items() if k not in nested]
     excerpt.append(table(text, FUNCTION_TABLE))
+    excerpt.append(truncation(text))
     return notice + "\n" + "\n\n".join(excerpt) + "\n"
 
 
@@ -564,6 +590,8 @@ def tally(bodies):
 
 
 def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
+    if TO_INTEGER in headers:
+        truncation(snapshot)
     wanted = headers | productions
     parts = clauses(snapshot, {c: None for root in wanted for c in subtree(root)})
     fields = private_fields(snapshot) if headers.keys() & PRIVATE_HEADERS.keys() else {}

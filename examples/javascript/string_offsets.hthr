@@ -1,0 +1,40 @@
+// One bounds check supplies exactly the dependent index required by
+// UTF16::at_index and the library's one-unit read.
+import self::position;
+import self::well_formed;
+import self::integer_number;
+
+fn StringOffset(s: JSString) → Sort { Restricted<ℕ>(λ i => i < s.value.len()) }
+
+fn IntegerOrInfinity::offset(p: IntegerOrInfinity, s: JSString) → Option<StringOffset(s)> {
+    match p {
+        Integral(OfNat(i)) => if ok: i < s.value.len() { Some(Restricted::mk(i, ok)) } else { None },
+        _ => None,
+    }
+}
+
+fn JSString::singleton(x: CodeUnit) → JSString { JSString::units([x]) }
+
+namespace JSIndex {
+    priv theorem below_double(a, b: ℕ, h: a <= b): a + b <= b + b { by omega }
+
+    theorem alphabet: 0x110000 <= 2 ^ 21 {
+        have enough: 2 ^ 16 <= 2 ^ 20 := pow_le_pow_r(2, 16, 20, two_positive, by omega);
+        have high: 0x10000 + 0x100000 <= 2 ^ 20 + 2 ^ 20 := below_double(2 ^ 16, 2 ^ 20, enough);
+        rw(-pow_two_succ_add(20)) in high;
+        high
+    }
+
+    theorem small(n: ℕ, bound: n < 0x110000): n < 2 ^ 53 {
+        lt_of_lt_of_le(bound, le_trans(alphabet, pow_le_pow_r(2, 21, 53, two_positive, by omega)))
+    }
+
+    theorem unit_fits(x: CodeUnit): x.value < 2 ^ 53 {
+        have limit: x.value < 2 ^ 16 := x.valid;
+        lt_of_lt_of_le(limit, pow_le_pow_r(2, 16, 53, two_positive, by omega))
+    }
+
+    fn unit(x: CodeUnit) → JSNumber { JSNumber::of_index(x.value, unit_fits(x)) }
+
+    fn point(c: JSCodePoint) → JSNumber { JSNumber::of_index(c.value, small(c.value, c.valid)) }
+}

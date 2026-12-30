@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the draft's Date hint validation with the released built-in."""
+"""Compare draft helper calls in Date and String with the released built-ins."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -7,9 +7,10 @@ import re
 import sys
 from textwrap import indent
 
+import index_model
 from conversions import HINTS, date_receiver, string_literal
 from references import Reader
-from source import (DATE, DIRECTORY, HEADERS, PARAMETER, Correction, clauses, correct, read_algorithms)
+from source import (DATE, DIRECTORY, HEADERS, PARAMETER, POSITION_RESULT, Correction, clauses, correct, read_algorithms)
 
 REVISION = "db75a09a00ea648ad4e66657162e7b43f21922f8"  # tc39/ecma262
 SPEC_SHA256 = "9925e40127b2ae878aae12cc4101a2b4b75f730c18fa5d342c1269fc7956ad16"
@@ -24,13 +25,21 @@ HELPER = {
                "throw completion"),
 }
 SELECTED = {**HELPER, DATE: HEADERS[DATE]}
+AT = "sec-string.prototype.at"
+ABSOLUTE = "sec-toabsoluteindex"
+INDEX_HELPER = {ABSOLUTE: ("ToAbsoluteIndex ( _value_: an ECMAScript language value, "
+                           f"_length_: a non-negative integer, {POSITION_RESULT}")}
+INDICES = {**INDEX_HELPER, AT: HEADERS[AT]}
+INDEX_PIN = "dfd74e5f5890d9b2f16e084e75c23f5c68181bca840940c7db718cbfe8520279"
+INDEX_SNAPSHOT = DIRECTORY / "draft-index.html"
+INDEX_OUTPUT = DIRECTORY / "draft_index.hthr"
 CORRECTIONS: tuple[Correction, ...] = ()
 
 
-def extract(raw):
+def extract(raw, selected=SELECTED):
     if hashlib.sha256(raw).hexdigest() != SPEC_SHA256:
         raise ValueError(f"expected unmodified spec.html at tc39/ecma262@{REVISION}")
-    parts = clauses(raw.decode("utf-8"), SELECTED)
+    parts = clauses(raw.decode("utf-8"), selected)
     notice = f"<!-- Excerpts from tc39/ecma262@{REVISION}, spec.html. © 2026 Ecma International. See LICENSE-ECMA. -->"
     return notice + "\n" + "\n\n".join(parts.values()) + "\n"
 
@@ -166,6 +175,34 @@ namespace Draft {{
 """
 
 
+def indices(snapshot):
+    if hashlib.sha256(snapshot.encode("utf-8")).hexdigest() != INDEX_PIN:
+        raise ValueError("changed draft index excerpt, check the full draft with --source")
+    helper, method = read_algorithms(snapshot, headers=INDICES, productions={})
+    return f"""// Translated from tc39/ecma262@{REVISION}, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/draft.py --write.
+import self::string_access;
+
+namespace Draft {{
+{indent(index_model.absolute(helper, method), "    ")}
+}}
+"""
+
+
+def compare_index(helper, method):
+    proof = """theorem candidate_absolute_agrees<S>: candidate_to_absolute_index<S> = to_absolute_index<S> { Refl() }
+
+theorem candidate_at_agrees<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy,
+    receiver, index: Value, st: S):
+    candidate_string_at(vm, symbol, digits, policy, receiver, index).run(st) =
+    vm.string_at(symbol, digits, policy, receiver, index).run(st)
+{
+    at_agrees(vm, symbol, digits, policy, receiver, index, st)
+}"""
+    code = index_model.absolute(helper, method, "candidate_") + "\n\n" + proof
+    return "namespace Draft {\n" + indent(code, "    ") + "\n}"
+
+
 def comparison(helper, method):
     """Compare the entire helper with the draft, and this use with the release.
     Every call in the new method refers to the candidate's own helper.
@@ -188,14 +225,18 @@ def main():
     parser.add_argument("--source", type=Path, help="full spec.html at the pinned draft revision")
     parser.add_argument("--write", action="store_true", help="regenerate the model instead of comparing files")
     args = parser.parse_args()
-    snapshot = extract(args.source.read_bytes()) if args.source else SNAPSHOT.read_text(encoding="utf-8")
-    files = {SNAPSHOT: snapshot, OUTPUT: generate(snapshot)}
+    if args.source:
+        raw = args.source.read_bytes()
+        snapshot, index = extract(raw), extract(raw, INDICES)
+    else:
+        snapshot, index = (path.read_text(encoding="utf-8") for path in (SNAPSHOT, INDEX_SNAPSHOT))
+    files = {SNAPSHOT: snapshot, OUTPUT: generate(snapshot), INDEX_SNAPSHOT: index, INDEX_OUTPUT: indices(index)}
     for path, text in files.items():
         if args.write:
             path.write_text(text, encoding="utf-8")
         elif path.read_bytes() != text.encode("utf-8"):
             raise ValueError(f"{path.name} is stale, review and regenerate with --write")
-    print(f"Draft {REVISION[:12]}: ValidateStringOption and Date.prototype[Symbol.toPrimitive]")
+    print(f"Draft {REVISION[:12]}: ValidateStringOption in Date and ToAbsoluteIndex in String.prototype.at")
 
 
 if __name__ == "__main__":

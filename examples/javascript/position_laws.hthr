@@ -1,0 +1,39 @@
+// Mathematical behavior of ToIntegerOrInfinity, after ToNumber.
+import self::position;
+import self::integer_number;
+import self::number_identity;
+
+namespace JSNumber {
+    theorem nan_index: integer_or_infinity(nan) = Integral(0) { Refl() }
+
+    theorem zero_index(sign: Bool): integer_or_infinity(zero(sign)) = Integral(0) { Refl() }
+
+    theorem infinity_index(sign: Bool): integer_or_infinity(Inf(sign, ())) = Unbounded(sign) { Refl() }
+
+    theorem finite_index(f: Finite(binary64)):
+        integer_or_infinity(FFin(f)) = Integral(JSIndex::truncate(fval(binary64, f)))
+    {
+        rw(integer_or_infinity);
+        if h: f.mag == 0 {
+            have eq: f.mag = 0 := by ground;
+            have cast := Finite::zero_of_mag(binary64, f, eq);
+            have exact: fval(binary64, f) ≈ Rat::of_int(0) := { rw(cast); fzero_dyadic(binary64, f.sign) };
+            rw(JSIndex::exact(_, _, exact));
+            Refl()
+        } else {
+            Refl()
+        }
+    }
+
+    theorem integer_index(
+        f: Finite(binary64), z: ℤ,
+        eq: fval(binary64, f) ≈ Rat::of_int(z),
+    ): integer_or_infinity(FFin(f)) = Integral(z) {
+        rw(finite_index, JSIndex::exact(_, _, eq));
+        Refl()
+    }
+
+    theorem roundtrip_index(n: ℕ, bound: n < 2 ^ 53): integer_or_infinity(of_index(n, bound)) = Integral(OfNat(n)) {
+        integer_index(whole(n, bound), OfNat(n), whole_exact(n, bound))
+    }
+}

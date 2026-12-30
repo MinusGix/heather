@@ -22,8 +22,18 @@ FINAL = re.compile(rf"({VAR}) is a trailing surrogate or ({VAR}) \+ 1 = ({VAR})"
 INCREMENT = re.compile(rf"({VAR}) \+ ({VAR})\.\[\[CodeUnitCount\]\]")
 
 
+OUTSIDE = re.compile(rf"({VAR}) &lt; 0 or \1 ≥ ({VAR})")
+RELATIVE = re.compile(rf"({VAR}) \+ ({VAR})")
+SUBSTRING = re.compile(rf"the substring of ({VAR}) from ({VAR}) to \2 \+ 1")
+CODE_VALUE = re.compile(rf"the Number value for the numeric value of the code unit at index ({VAR}) within the String ({VAR})")
+POINT_VALUE = re.compile(rf"𝔽\(({VAR})\.\[\[CodePoint\]\]\)")
+TRUNCATE = re.compile(rf"truncate\(ℝ\(({VAR})\)\)")
+
+
 def math_only(line):
     text = line.lstrip().removeprefix("1. ")
+    if text.startswith("Return ") and text.endswith(".") and TRUNCATE.fullmatch(text[7:-1]):
+        return True
     if let := re.fullmatch(rf"Let {VAR} be (.+)\.", text):
         text = let[1]
     if any(pattern.fullmatch(text) for pattern in (HIGH, LOW, PAIR)):
