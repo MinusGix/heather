@@ -1,21 +1,27 @@
-"""Make the per-definition comparison from the checked zlib build inventory."""
+"""Compare two audit inventories for one target or render the zlib build matrix."""
 
+import argparse
 from collections import Counter, defaultdict
+import csv
 from itertools import combinations
+import json
 from pathlib import Path
 import re
 
 from read import invoke, sha256
 
 
-def measure(unit):
+def measure(unit, *, coff=False):
     """Compare the unrelocated symbol ranges. A measurement gives no proof."""
-    if unit["profile"] != "linux":
+    if unit["profile"] != "linux" and not coff:
         return
     path = Path(unit["object"])
     data = path.read_bytes()
     if sha256(data) != unit["object_sha256"]:
         raise ValueError(f"object changed since inventory: {path}")
+    if unit["profile"] == "mingw":
+        import coff_ranges
+        return coff_ranges.measure(unit, data)
     dump = invoke(["readelf", "-W", "-S", "-s", path]).decode()
     # Section-relative symbol values apply to these relocatable objects.
     # Require executable sections with a zero address and cross-check nm.
@@ -41,7 +47,19 @@ def measure(unit):
                 or start + size > length or offset + length > len(data)):
             raise ValueError(f"unexpected symbol range for {fn['function']} in {path}")
         pos = offset + start
-        symbol.update(section=name, file_offset=pos, raw_sha256=sha256(data[pos:pos + size]))
+        symbol.update(section=name, file_offset=pos, basis="ELF", raw_sha256=sha256(data[pos:pos + size]))
+
+
+def classify(a, b):
+    if not a or not b:
+        return "left" if a else "right" if b else "neither"
+    if "raw_sha256" not in a:
+        return "no_left_range" if "raw_sha256" in b else "neither_range"
+    if "raw_sha256" not in b:
+        return "no_right_range"
+    if a["size"] != b["size"]:
+        return "different_size"
+    return "same" if a["raw_sha256"] == b["raw_sha256"] else "different_bytes"
 
 
 def differences(rows, left, right):
@@ -49,15 +67,7 @@ def differences(rows, left, right):
     for row in rows.values():
         if left not in row or right not in row:
             continue
-        a, b = row[left]["symbol"], row[right]["symbol"]
-        if not a or not b:
-            counts["left" if a else "right" if b else "neither"] += 1
-        elif a["size"] != b["size"]:
-            counts["different_size"] += 1
-        elif a["raw_sha256"] == b["raw_sha256"]:
-            counts["same"] += 1
-        else:
-            counts["different_bytes"] += 1
+        counts[classify(row[left]["symbol"], row[right]["symbol"])] += 1
     return [counts[k] for k in ("same", "different_bytes", "different_size", "left", "right", "neither")]
 
 
@@ -75,6 +85,8 @@ def cell(fn, labels):
 
 
 def observation(fn):
+    if fn.get("certificate", {}).get("kind") == "literal body":
+        return "Proved the returned pointer and terminated string after relocation"
     if fn.get("certificate", {}).get("kind") == "record body":
         if fn["function"] == "gzbuffer":
             return "Proved the status and the four-byte write on success. Failure leaves memory unchanged"
@@ -132,10 +144,12 @@ def compare(units):
         f"Heather checked **{checked:,} of {total:,}** build-specific cases, covering",
         f"**{proved} of {len(rows)}** distinct file and function pairs. Each row starts with",
         "a C definition in a library translation unit. Each column gives the",
-        "**shared / static** pair before linking. A single value means the same",
+        "**shared / static** pair. Sizes refer to the unlinked object. A single value means the same",
         "observation for both compilations.", "",
         "- **body** means the checked instructions at this symbol meet the source contract.",
         "- **jump** also assumes a resolved slot containing the address of the checked callee.",
+        "- For `zlibVersion` the proof checks the relocation and the linked instruction",
+        "  and string bytes observed in the shared library or statically linked caller.",
         "- A number gives the ELF symbol size in bytes. Letters after equal sizes",
         "  distinguish different bytes in that row. *yes* means a COFF symbol exists",
         "  without a size field. Neither observation alone establishes correctness.",
@@ -200,3 +214,82 @@ def compare(units):
         fields = [unit, f"`{name}`", *cells, why]
         lines.append("| " + " | ".join(fields) + " |")
     return "\n".join(lines) + "\n"
+
+
+def indexed(units, group=None):
+    """Join different compilers by path and spelling only within the same source revision."""
+    groups = {u["group"] for u in units}
+    if (group is None and len(groups) != 1) or (group is not None and group not in groups):
+        raise ValueError(f"choose one build group from {sorted(groups)}")
+    result = {}
+    for u in units:
+        if group is not None and u["group"] != group:
+            continue
+        key = u["source"]
+        if u.get("profile") not in ("linux", "mingw") or "unparsed" in u or "unavailable" in u:
+            raise ValueError(f"expected a parsed Linux or MinGW build with objects, see inventory entry {u['entry']}")
+        if key in result:
+            raise ValueError(f"multiple commands for {key} in the same build group")
+        measure(u, coff=True)
+        definitions = {fn["function"]: fn for fn in u["definitions"]}
+        if len(definitions) != len(u["definitions"]):
+            raise ValueError(f"duplicate function in {key}")
+        result[key] = u, definitions
+    return result
+
+
+def paired(left, right, dest):
+    """Report unpaired definitions separately. Equal object bytes can have different relocations."""
+    from audit import status
+
+    profiles = {u["profile"] for side in (left, right) for u, _ in side.values()}
+    if len(profiles) != 1:
+        raise ValueError("compare two builds for the same target")
+
+    keys = ["status", "basis", "size", "raw_sha256", "isolated_definition_sha256"]
+
+    def case(fn):
+        if fn is None:
+            return [""] * len(keys)
+        sym = fn.get("symbol") or {}
+        return [status(fn), sym.get("basis"), sym.get("size") if "basis" in sym else None,
+                sym.get("raw_sha256"), fn.get("attempt", {}).get("definition_sha256")]
+
+    table = [["source", "function", "symbol_comparison", *["left_" + k for k in keys], *["right_" + k for k in keys]]]
+    counts = Counter()
+    for source in sorted(left.keys() | right.keys()):
+        a, fns = left.get(source, (None, {}))
+        b, other = right.get(source, (None, {}))
+        if a and b and a["source_sha256"] != b["source_sha256"]:
+            raise ValueError(f"different source revisions for {source}")
+        for name in sorted(fns.keys() | other.keys()):
+            f, g = fns.get(name), other.get(name)
+            if f is None or g is None:
+                kind = "no_left_definition" if f is None else "no_right_definition"
+            else:
+                kind = classify(f["symbol"], g["symbol"])
+            table.append([source, name, kind, *case(f), *case(g)])
+            counts[kind] += 1
+    with dest.open("x", newline="") as fp:
+        csv.writer(fp).writerows(table)
+    return counts
+
+
+def main():
+    cli = argparse.ArgumentParser(description="Compare unrelocated bytes of two Linux or two MinGW builds. "
+                                  "Use trusted audit.py inventories with the original objects still on disk.")
+    for side in ("left", "right"):
+        cli.add_argument(side, type=Path, help="inventory.json")
+        cli.add_argument("--" + side + "-group", help="select a build if an inventory has several")
+    cli.add_argument("--out", type=Path, required=True, help="new CSV file")
+    opt = cli.parse_args()
+    try:
+        left = indexed(json.loads(opt.left.read_bytes()), opt.left_group)
+        right = indexed(json.loads(opt.right.read_bytes()), opt.right_group)
+        print(json.dumps(paired(left, right, opt.out), sort_keys=True))
+    except (ValueError, OSError) as exc:
+        cli.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,13 +1,15 @@
 # Which zlib 1.3.2 functions were checked?
 
-Heather checked **72 of 1,910** build-specific cases, covering
-**6 of 160** distinct file and function pairs. Each row starts with
+Heather checked **84 of 1,910** build-specific cases, covering
+**7 of 160** distinct file and function pairs. Each row starts with
 a C definition in a library translation unit. Each column gives the
-**shared / static** pair before linking. A single value means the same
+**shared / static** pair. Sizes refer to the unlinked object. A single value means the same
 observation for both compilations.
 
 - **body** means the checked instructions at this symbol meet the source contract.
 - **jump** also assumes a resolved slot containing the address of the checked callee.
+- For `zlibVersion` the proof checks the relocation and the linked instruction
+  and string bytes observed in the shared library or statically linked caller.
 - A number gives the ELF symbol size in bytes. Letters after equal sizes
   distinguish different bytes in that row. *yes* means a COFF symbol exists
   without a size field. Neither observation alone establishes correctness.
@@ -227,4 +229,4 @@ of this comparison.
 | zutil.c | `zcalloc` | 10 | 10 | 10 | 10 | 10 | yes | result 'voidpf' |
 | zutil.c | `zcfree` | 8 | 8 | 8 | 8 | 8 | yes | result 'void' |
 | zutil.c | `zlibCompileFlags` | 6 | 6 | 6 | 6 | 6 | yes | VarDecl expected an initialized automatic local |
-| zutil.c | `zlibVersion` | 8 | 8 | 8 | 8 | 8 | yes | result 'const char *(void)' |
+| zutil.c | `zlibVersion` | **body 8** | **body 8** | **body 8** | **body 8** | **body 8** | **body** | Proved the returned pointer and terminated string after relocation |

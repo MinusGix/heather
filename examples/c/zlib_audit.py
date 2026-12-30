@@ -10,6 +10,7 @@ import tempfile
 
 from audit import inventory, report
 import gz_records
+import literals
 from matrix import compare, measure
 from check import (HERE, ROOT, CACHE, GZLIB_SOURCE, ZLIB_SOURCE, bytes_term, check, compilers, drivers, fixture, heather, limit_fixture,
                    literal, require, wrapper_fixture, zlib_bodies, zlib_fixture)
@@ -20,6 +21,10 @@ from zlib_build import build_library, cases, link, windows_library
 def selected(tmp, unit, tree, expanded):
     """Re-import the definitions on the exact build command for this object."""
     name = Path(unit["source"]).name
+    if name == "zutil.c":
+        fn, = (f for f in unit["definitions"] if f["function"] == "zlibVersion")
+        fn["expanded_definition"] = expanded[slice(*fn["definition"])].decode("ascii")
+        return
     if name not in {"compress.c", "gzlib.c"}:
         return
     target = unit["profile"]
@@ -153,6 +158,23 @@ def claims(terms, unit, compiler, label):
         yield from gz_records.claims(terms, unit, compiler, key, data)
 
 
+def string_claim(terms, unit, label, cc):
+    """A static archive needs a linked caller before the displacement has a value."""
+    build = Path(unit["build"]["directory"])
+    variant = unit["group"].split()[-1]
+    image = gz_records.link_caller(Path(unit["source"]).parent, build, cc, unit["profile"] == "mingw",
+                                   "zlibVersion", "literal", variant)
+    fn, = (f for f in unit["definitions"] if f["function"] == "zlibVersion")
+    file = Path(unit["object"]).read_bytes()
+    require(fn["symbol"] and sha256(file) == unit["object_sha256"], "expected the original zutil object")
+    data = fn["expanded_definition"].encode("ascii")
+    key = f"obj_{label}_{unit['entry']}"
+    detail = fn["literal"] = {}
+    body, claim = literals.terms(key, "zlibVersion", data, unit["profile"], file, image, detail)
+    terms.append(body)
+    return fn, claim
+
+
 def verify(out, databases):
     terms = ["import examples::c::zobject::dispatch;", "import examples::c::zobject::control;",
              "import examples::c::record::machine;",
@@ -161,6 +183,7 @@ def verify(out, databases):
              "import examples::c::object::files;", "import std::data::list::list;", "import std::core::option;",
              "import x86::Thread::Asm;", "import x86::Thread::Encoded;", "\nnamespace C::ZObject {"]
     units = []
+    strings = [literals.IMPORTS]
     pending = []
     obligations = {}
     with tempfile.TemporaryDirectory(dir=out) as tmp:
@@ -178,13 +201,18 @@ def verify(out, databases):
                 require(dest in ("zlib.dir", "zlibstatic.dir"), dest)
                 u["group"] += " shared" if dest == "zlib.dir" else " static"
                 measure(u)
-                if Path(u["source"]).name in ("compress.c", "gzlib.c"):
-                    for fn, certificate in claims(terms, u, compiler, label):
-                        obligations.setdefault(u["group"], []).append(fn["function"])
-                        pending.append((fn, certificate))
+                if Path(u["source"]).name == "zutil.c":
+                    selected_claims = [string_claim(strings, u, label, cc)]
+                elif Path(u["source"]).name in ("compress.c", "gzlib.c"):
+                    selected_claims = claims(terms, u, compiler, label)
+                else:
+                    continue
+                for fn, certificate in selected_claims:
+                    obligations.setdefault(u["group"], []).append(fn["function"])
+                    pending.append((fn, certificate))
     report(out, units)
     require(all("unparsed" not in u and "unavailable" not in u for u in units), "incomplete build inventory")
-    expected = sorted(["compressBound", "compressBound_z", "gz_intmax", *gz_records.OPERATIONS])
+    expected = sorted(["compressBound", "compressBound_z", "gz_intmax", "zlibVersion", *gz_records.OPERATIONS])
     for label, *_ in databases:
         for variant in ("shared", "static"):
             group = f"{label} {variant}"
@@ -195,6 +223,9 @@ def verify(out, databases):
         require(len(graphs) == 1, f"different graph for {name} across the builds")
     original, = (u for u in units if u["group"] == "gcc shared" and Path(u["source"]).name == "compress.c")
     terms.extend(control(out, original))
+    versions = out / "versions.hthr"
+    versions.write_text("\n\n".join(strings))
+    check(versions, wire=out / "versions.k1", seconds=1200, arena_fuel=2_000_000_000)
     proof = out / "library.hthr"
     proof.write_text("\n".join(terms + ["}"]) + "\n")
     check(proof, wire=out / "library.k1", seconds=1800, arena_fuel=2_000_000_000)

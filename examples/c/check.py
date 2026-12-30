@@ -7,7 +7,9 @@ import difflib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
+import struct
 import subprocess
 import sys
 import tempfile
@@ -201,7 +203,8 @@ def database(tmp):
     receipt = tmp / "receipt.json"
     saved = tmp / "command.i"
     clang = os.environ.get("CLANG", "clang")
-    common = [clang, "-std=c11", "-DVALUE=10", "-UVALUE", "@includes.rsp"]
+    common = [clang, "-std=c11", "-DVALUE=10", "-UVALUE", "@includes.rsp",
+              "-Wstrict-prototypes", "-Wno-unused-parameter", "-fvisibility=hidden", "-fno-strict-aliasing"]
     args = [*common, "-DVALUE=5", "-c", path.name, "-o", "a.o", "-MMD", "-MF", "a.d"]
     base = {"directory": str(tmp), "file": path.name}
     db.write_text(json.dumps([{**base, "arguments": args},
@@ -218,6 +221,8 @@ def database(tmp):
         data = subprocess.check_output([*cmd, "--entry", str(i)], timeout=60)
         report = json.loads(receipt.read_text())
         require(report["std"] == "c11" and report["build"]["entry"] == i, report)
+        for flag in ("-fvisibility=hidden", "-fno-strict-aliasing"):
+            require(flag in report["preprocess"] and flag in report["parse"], report)
         require(report["graph_sha256"] == sha256(data), report)
         expanded = saved.read_bytes()
         require(report["input_sha256"] == sha256(expanded), report)
@@ -251,11 +256,94 @@ def database(tmp):
     require(raw and sha256(raw) == symbol["raw_sha256"], symbol)
     wrong = next(audit.inventory(db, "different", driver=sys.executable))
     require("expected the configured driver" in wrong["unparsed"], wrong)
-    for bad, reason in [(["-m32"], "unknown build argument"), (["-c"], "exactly once"),
+    # An explicit cross target changes the driver's data model. A host
+    # probe would quietly select the wrong width of long here.
+    cross = [clang, "--target=x86_64-w64-windows-gnu", "-std=c17", "-c", path.name, "-o", "cross.obj"]
+    path.write_text("unsigned long f(unsigned long x) { return x; }\n")
+    subprocess.run(cross, cwd=tmp, check=True)
+    db.write_text(json.dumps([{**base, "arguments": cross}]))
+    windows, = audit.inventory(db, "cross")
+    require(windows.get("profile") == "mingw" and "unparsed" not in windows and "unavailable" not in windows, windows)
+    require(windows["definitions"][0].get("graph_sha256"), windows)
+    # Two same-named symbols need not have two measurable ranges. At -O2
+    # a leaf can omit its unwind table. A non-tail call still needs one.
+    import coff_ranges
+    path.write_text("extern unsigned run(unsigned);\n"
+                    "unsigned leaf(unsigned x) { return x; }\n"
+                    "unsigned call(unsigned x) { return run(x) + 1; }\n")
+    build = [*cross, "-O2"]
+    db.write_text(json.dumps([{**base, "arguments": build}]))
+    subprocess.run(build, cwd=tmp, check=True)
+    measured, = audit.inventory(db, "unwind")
+    (_, functions), = matrix.indexed([measured]).values()
+    leaf, call = (functions[key]["symbol"] for key in ("leaf", "call"))
+    require(call["basis"] == ".pdata" and call["size"] > 0, call)
+    obj = (tmp / "cross.obj").read_bytes()
+    start = call["file_offset"]
+    require(call["raw_sha256"] == sha256(obj[start:start + call["size"]]), call)
+    missing = {"binding": "T", "offset": leaf["offset"], "size": None}
+    require(matrix.classify(call, missing) == "no_right_range", missing)
+    require(matrix.classify(missing, missing) == "neither_range", missing)
+    sections, _, _ = coff_ranges.records(obj)
+    try:
+        coff_ranges.unwind(obj, sections, {})
+    except ValueError as error:
+        require("relocation targets" in str(error), error)
+    else:
+        raise AssertionError("measured .pdata without checking relocation targets")
+    # The inventory can mirror warnings allowed by the build. This must
+    # leave the default importer's diagnostics unchanged.
+    path.write_text("extern void put(void *);\nvoid f(const char *s) { put(s); }\n")
+    subprocess.run(build, cwd=tmp, check=True, capture_output=True)
+    warnings, = audit.inventory(db, "warnings", build_warnings=True)
+    strict, = audit.inventory(db, "strict")
+    require("warning:" in warnings.get("parse_diagnostics", "") and "unparsed" not in warnings, warnings)
+    require("error:" in strict.get("unparsed", ""), strict)
+    try:
+        matrix.indexed([measured])
+    except ValueError as error:
+        require("object changed since inventory" in str(error), error)
+    else:
+        raise AssertionError("measured a stale object")
+    for bad, reason in [(["-m32"], "unknown build argument"), (["-fvisibility=other"], "unknown build argument"),
+                        (["--target=aarch64-linux-gnu"], "unknown build argument"),
+                        (["-c"], "exactly once"),
                         (["-include"], "plain argument"), (["@missing.rsp"], "response file")]:
         db.write_text(json.dumps([{**base, "arguments": [clang, *bad]}]))
         reject(reason)
     print("Selected two builds, checked their receipts and refused ambiguous or unsupported commands", flush=True)
+
+
+def gcc_inventory(tmp):
+    """Collect definitions from GCC even if there is no Clang AST. Header bodies and prototypes don't count."""
+    from audit import inventory, status
+    from gcc_info import definitions
+
+    path = tmp / "unit with spaces.c"
+    path.write_text('#include "helper.h"\nunsigned f(unsigned);\n'
+                    'static unsigned g(unsigned n) { return bump(n); }\n'
+                    'unsigned f(unsigned n) { return g(n); }\n')
+    (tmp / "helper.h").write_text("static inline unsigned bump(unsigned n) { return n + 1; }\n")
+    db = tmp / "gcc_commands.json"
+    for compiler, target in drivers():
+        flags = [compiler, "-O2", "-std=gnu11", "-fvisibility=hidden", "-Wstrict-prototypes",
+                 "-Wno-unused-parameter", "-fno-strict-aliasing"]
+        cmd = [*flags, "-o", target + ".o", "-c", path.name]
+        subprocess.run(cmd, cwd=tmp, check=True)
+        db.write_text(json.dumps([{"directory": str(tmp), "file": path.name, "arguments": cmd}]))
+        unit, = inventory(db, target, gcc_info=True, check_clang=True)
+        require("unparsed" not in unit and "unavailable" not in unit, unit)
+        require(unit["profile"] == target and unit["clang_check"]["accepted"], unit)
+        rows = unit["definitions"]
+        require([(row["function"], row["gcc"]["line"]) for row in rows] == [("g", 3), ("f", 4)], rows)
+        require(all(status(r) == "GCC declaration only" for r in rows) and rows[-1]["symbol"], rows)
+    for bad in (b"unexpected", b"/* unit with spaces.c:4:NF */ extern int (*f (void)) (int);"):
+        try:
+            list(definitions(bad, path, tmp))
+        except Unsupported:
+            continue
+        raise RuntimeError(f"unrecognized GCC entry accepted: {bad!r}")
+    print("GCC and MinGW retained two definitions and excluded the included body and prototype", flush=True)
 
 
 REFUSALS = {
@@ -352,11 +440,24 @@ unsigned many(void) { return __builtin_popcountll(0xffffffffffffffff); }
     reader = Reader(parse(test), "linux")
     graphs = [wide, narrow, *(reader.function(name) for name in
               ("divide", "shift", "trim", "either", "shadow", "choose", "pop", "many"))]
+    test.write_text("""
+typedef unsigned char uint8_t;
+unsigned int fields(void) { return 1 << 16 | 52 << 8 | 1; }
+unsigned bits(unsigned n) { return ((unsigned int)-1 << n) | 2; }
+unsigned sign_bit(unsigned n) { return 1 << n; }
+unsigned promoted(uint8_t x, unsigned n) { return x << n; }
+unsigned priority(unsigned x) { return x | x ^ x; }
+""")
+    tree, expanded = translation_unit(test)
+    proofs = []
+    for name in ("fields", "bits", "sign_bit", "promoted", "priority"):
+        detail = {}
+        graphs.append(Reader(tree, "linux").function(name, detail))
+        proofs.append(source_proof(name, expanded[slice(*detail["definition"])]))
     original = source("find_byte").read_text()
     swapped = original.replace("i < n && xs[i] != c", "xs[i] != c && i < n")
     inverted = original.replace("!= c", "== c")
     require(original != swapped and original != inverted, "the mutation sites changed")
-    proofs = []
     for name, code in [("swapped", swapped), ("inverted", inverted)]:
         test.write_text(code.replace("find_byte", name))
         tree, expanded = translation_unit(test)
@@ -383,6 +484,11 @@ unsigned forward(const unsigned *p) {
         ("narrow", "(4294967295, ())", "Ok(0)", 1),
         ("divide", "(9, 0, ())", "Err(Fault::division_by_zero)", 1),
         ("shift", "(1, 32, ())", "Err(Fault::bad_shift(32, 32))", 1),
+        ("fields", "()", "Ok(78849)", 1),
+        ("bits", "(31, ())", "Ok(2147483650)", 1),
+        ("sign_bit", "(31, ())", "Err(Fault::signed_shift(32, 1, 31))", 1),
+        ("promoted", "(255, 24, ())", "Err(Fault::signed_shift(32, 255, 24))", 1),
+        ("priority", "(83, ())", "Ok(83)", 1),
         ("trim", "(511, ())", "Ok(255)", 1),
         ("either", "(0, ())", "Ok(4)", 2),
         ("shadow", "(9, ())", "Ok(9)", 4),
@@ -397,6 +503,10 @@ unsigned forward(const unsigned *p) {
         text += (f"    theorem {name}: Imported::{name}.Ends({args}, {result}) {{\n"
                  f"        Imported::{name}.by_execution({args}, {steps})\n    }}\n")
     text += """
+    theorem bad_count: Imported::bits.Ends((32, ()), Err(Fault::bad_shift(32, 32))) {
+        Imported::bits.by_execution((32, ()), 1)
+    }
+
     theorem fault_through_call: Exported::forward.returns(([], ()), Err(Fault::outside(0, 0))) {
         let f := Imported::forward;
         let args: Args(f.sig) := ([], ());
@@ -594,6 +704,152 @@ def targets(windows):
              ["--target=x86_64-pc-windows-msvc", "-ffreestanding"]),
         ])
     return builds
+
+
+def constant_rule(tmp):
+    """Even when the graph and source agree, the old object may belong to a different build."""
+    from audit import inventory
+    from leaves import offsets, prove
+
+    folder = tmp / "constants"
+    folder.mkdir()
+    src, obj, db = folder / "fields.c", folder / "fields.o", folder / "compile_commands.json"
+    src.write_text("unsigned int packed(void) { return 6 << 8 | 9; }\n")
+    args = [os.environ.get("CLANG", "clang"), "-std=c17", "-O3", "-c", src.name, "-o", obj.name]
+    subprocess.run(args, cwd=folder, check=True)
+    db.write_text(json.dumps([{"directory": str(folder), "file": src.name, "arguments": args}]))
+    unit, = inventory(db, "example", lambda u, tree, data: prove(folder, u, data))
+    fn, = unit["definitions"]
+    require(fn.get("certificate", {}).get("value") == 1545, fn)
+    dest = Path(fn["attempt"]["path"])
+    data = (dest / "definition.i").read_bytes()
+    marker = b'# 1 "fields.c"\n'
+    one = marker + data + b"\n"
+    key = ("packed", 1)
+    require(offsets(unit, one)[key] == [(len(marker), len(marker) + len(data))], one)
+    require(len(offsets(unit, one + one)[key]) == 2, "duplicate source lines must remain ambiguous")
+    require(not offsets(unit, one.replace(b"fields.c", b"header.h")), "header definition selected")
+
+    constant_mutations(folder, data, obj.read_bytes())
+
+
+def constant_mutations(folder, data, file):
+    from leaves import proposal
+
+    code = b"\xb8\x09\x06\x00\x00\xc3"
+    require(file.count(code) == 1, "expected a unique mutation site")
+    for test, body, payload in [
+        ("stale", data.replace(b"6 <<", b"7 <<"), file),
+        ("wrong_byte", data, file.replace(code, b"\xb8\x0a" + code[2:])),
+    ]:
+        path = folder / (test + ".hthr")
+        text = proposal("packed", body, "linux", "c17", payload, 1545, {})
+        path.write_text(text)
+        failed = subprocess.run(["scripts/capped", HEATHER, "check", "--root", ".", "--cache", CACHE, path],
+                                env={**os.environ, "CPU_SECONDS": "600"}, capture_output=True, text=True)
+        # The two reflexivity arguments certify execution and extraction,
+        # respectively. A parser, import or syntax error would be a bad test.
+        line, row = next((i, row) for i, row in enumerate(text.splitlines(), 1)
+                         if "Imported::selected.code, parsed," in row)
+        col = (row.index if test == "stale" else row.rindex)("Refl()") + 1
+        require(failed.returncode == 1 and f"{path.name}:{line}:{col}: error:" in failed.stderr
+                and failed.stderr.count(": error:") == 1, failed.stderr)
+    print("The constant rule refused a stale object and a changed instruction", flush=True)
+
+
+def pointer_rule(tmp):
+    """Exercise the general rule without libuv and refuse a store from the wrong register."""
+    import accessors
+    import audit
+
+    folder = tmp / "pointers"
+    folder.mkdir()
+    src, obj, db = folder / "user.c", folder / "user.o", folder / "compile_commands.json"
+    src.write_text("typedef struct book Book;\n"
+                   "struct book { void *author; unsigned year; };\n"
+                   "void *lookup(const Book *b) { return b->author; }\n"
+                   "void publish(Book *out, void *x) { out->author = x; }\n")
+    args = [os.environ.get("CLANG", "clang"), "-std=c17", "-O3", "-c", src.name, "-o", obj.name]
+    subprocess.run(args, cwd=folder, check=True)
+    db.write_text(json.dumps([{"directory": str(folder), "file": src.name, "arguments": args}]))
+    unit, = audit.inventory(db, "pointer", lambda u, tree, data: accessors.prove(folder, u, data))
+    getter, setter = unit["definitions"]
+    require([audit.status(getter), audit.status(setter)] == ["pointer get", "pointer set"], unit)
+    require("just return a member" in getter["features"] and "just assign a member" in setter["features"], unit)
+    path = Path(setter["attempt"]["accessors"]["path"]) / "proof.hthr"
+    text = path.read_text()
+    before, wrong = r"\x48\x89\x37\xc3", r"\x48\x89\x17\xc3"
+    require(text.count(before) == 1, "expected mov %rsi,(%rdi) followed by ret")
+    bad = folder / "wrong_register.hthr"
+    bad.write_text(text.replace(before, wrong))
+    line, row = next((i, s) for i, s in enumerate(text.splitlines(), 1) if "Accessor::Certificate::mk" in s)
+    col = row.rindex("Refl()") + 1
+    failed = subprocess.run(["scripts/capped", HEATHER, "check", "--root", ".", "--cache", CACHE, bad],
+                            env={**os.environ, "CPU_SECONDS": "600"}, capture_output=True, text=True)
+    require(failed.returncode == 1 and f"{bad.name}:{line}:{col}: error:" in failed.stderr
+            and failed.stderr.count(": error:") == 1, failed.stderr)
+    again = folder / "again.hthr"
+    again.write_text("import examples::c::pointer::readback;\n")
+    check(again, wire=folder / "again.k1", seconds=1200, arena_fuel=2_000_000_000)
+    print("Pointer pair checked. A store from RDX instead of RSI failed at the setter symbol.", flush=True)
+
+
+def literal_controls(tmp, windows):
+    """Two identical ELF instruction streams with different string relocations."""
+    import literals
+    from read import invoke
+
+    folder = tmp / "literal"
+    folder.mkdir()
+    src, main = folder / "two.c", folder / "test.c"
+    src.write_text('const char *first(void) { return "ca" "t"; }\n'
+                   'const char *second(void) { return "dog"; }\n')
+    main.write_text('#include <stdio.h>\nextern const char *first(void);\nint main(void) { puts(first()); }\n')
+    tests = [literals.IMPORTS, 'namespace C::Literal::Controls {']
+    links = []
+    for label, cc in compilers():
+        obj = folder / (label + ".o")
+        subprocess.run([cc, "-std=c17", "-O3", "-c", src, "-o", obj], check=True)
+        file = obj.read_bytes()
+        rows = re.findall(rb"^([0-9a-f]+)\s+([0-9a-f]+)\s+R_X86_64_PC32\s+.+ - 4$",
+                          invoke(["readelf", "-Wr", obj]), re.M)
+        require(len(rows) == 2, rows)
+        (at, target), (_, other) = ((int(a, 16), int(t, 16)) for a, t in rows)
+        record = struct.pack("<QQq", at, target, -4)
+        require(file.count(record) == 1 and target != other, "expected two different PC32 targets")
+        changed = file.replace(record, struct.pack("<QQq", at, other, -4))
+        redirected = folder / (label + "_changed.o")
+        redirected.write_bytes(changed)
+        exe = folder / label
+        for path, dest, expected in [(obj, exe, b"cat\n"), (redirected, folder / (label + "_changed"), b"dog\n")]:
+            subprocess.run([cc, main, path, "-o", dest], check=True)
+            require(invoke([dest]) == expected, path)
+        expanded = invoke([cc, "-std=c17", "-O3", "-E", src])
+        first = literals.FUNCTION.search(expanded)[0]
+        body, _ = literals.terms(label, "first", first, "linux", file, exe, {})
+        links.append(body)
+        tests += [
+            bytes_term(label + "_changed", changed),
+            f'    theorem {label}_refused: Relocation::elf({label}_changed, b"first", b"cat" ++ [0]) = None {{ Refl() }}',
+            f'    theorem {label}_redirected: Relocation::elf({label}_changed, b"first", b"dog" ++ [0]).is_some() = true {{ Refl() }}',
+        ]
+    if windows:
+        obj = folder / "two.obj"
+        subprocess.run([drivers()[1][0], "-std=c17", "-O3", "-c", src, "-o", obj], check=True)
+        file = obj.read_bytes()
+        index, = re.findall(rb"^\[\s*(\d+)\].* \.rdata$", invoke(["objdump", "-t", obj]), re.M)
+        at = struct.pack("<IIH", 3, int(index), 4)
+        require(file.count(at) == 1, "expected a unique .rdata relocation")
+        aux = file.replace(at, struct.pack("<IIH", 3, int(index) + 1, 4))
+        tests += [
+            bytes_term("original", file), bytes_term("auxiliary", aux),
+            '    theorem selected: Relocation::coff(original, b"first", b"cat" ++ [0]).is_some() = true { Refl() }',
+            '    theorem refused: Relocation::coff(auxiliary, b"first", b"cat" ++ [0]) = None { Refl() }',
+        ]
+    path = folder / "tests.hthr"
+    path.write_text("\n".join([*tests, "}", *links]))
+    check(path, wire=folder / "tests.k1", seconds=1200, arena_fuel=2_000_000_000)
+    print("Changing only the ELF relocation changed the checked and observed string", flush=True)
 
 
 def objects(tmp, windows):
@@ -966,6 +1222,8 @@ def main():
         tmp = Path(scratch)
         fixtures(tmp, opt)
         database(tmp)
+        if opt.drivers:
+            gcc_inventory(tmp)
         independent(tmp)
         proof_controls(tmp)
         if opt.contracts:
@@ -995,6 +1253,13 @@ def main():
         setters.write_text("import examples::c::buffer::controls;\nimport examples::c::buffer::result;\n"
                            "import examples::c::store::neighbors;\n")
         check(setters, wire=tmp / "setters.k1", seconds=600)
+        pointers = tmp / "pointers.hthr"
+        pointers.write_text("import examples::c::pointer::controls;\n")
+        check(pointers, wire=tmp / "pointers.k1", seconds=600)
+        if opt.objects:
+            constant_rule(tmp)
+            literal_controls(tmp, opt.drivers)
+            pointer_rule(tmp)
         verified = objects(tmp, opt.drivers) if opt.objects else {}
         copies = copy_objects(tmp, opt.drivers) if opt.objects else {}
         libraries = hosted_objects(tmp) if opt.objects else {}

@@ -19,37 +19,54 @@ OPERATIONS = {
 
 def exercise(out, source, build, cc, windows, wine):
     if not windows or wine:
+        for variant in ("static", "shared"):
+            run_caller(out, build, windows, "zlibVersion", variant, "1.3.2", ())
         for name, (_, directory, count) in OPERATIONS.items():
             caller(out, source, build, cc, windows, name, directory, count)
 
 
 def caller(out, source, build, cc, windows, symbol, directory, count):
-    libs = ("libzs.a", "libz.dll.a") if windows else ("libz.a", "libz.so")
     expected = f"{count} {symbol} calls passed"
-    for lib, variant in zip(libs, ("static", "shared")):
-        shared = variant == "shared"
-        exe = build / (symbol + "_" + variant + (".exe" if windows else ""))
-        flags = ["-DZLIB_DLL"] if shared and windows else []
-        subprocess.run([cc, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", "-D_LARGEFILE64_SOURCE=1",
-                        "-I", build, "-I", source, *flags, HERE / directory / "caller.c", build / lib,
-                        "-o", exe], check=True)
+    for variant in ("static", "shared"):
+        link_caller(source, build, cc, windows, symbol, directory, variant)
         name = f"{build.name}-{symbol}-{variant}.gz"
-        if windows:
-            imports = invoke(["objdump", "-p", exe]).decode().split("DLL Name: ")[1:]
-            using = [part for part in imports if part.splitlines()[0] == "libz.dll"]
-            require(len(using) == int(shared) and (not shared or symbol in using[0].split()),
-                    f"unexpected DLL binding in {exe}")
-            run_windows(exe, expected=expected, args=(name,), cwd=out)
-        else:
-            env = dict(os.environ, LD_LIBRARY_PATH=str(build))
-            env.pop("LD_PRELOAD", None)
-            resolved = subprocess.check_output(["ldd", exe], env=env, text=True)
-            loaded = re.findall(r"libz\.so\.1 => (.+?) \(0x", resolved)
-            require(len(loaded) == int(shared) and
-                    (not shared or Path(loaded[0]).samefile(build / lib)), resolved)
-            got = subprocess.check_output([exe, name], env=env, cwd=out, text=True, timeout=60)
-            require(got.strip() == expected, (exe, got))
-            print(build.name, exe.name, got.strip(), flush=True)
+        run_caller(out, build, windows, symbol, variant, expected, (name,))
+
+
+def executable(build, windows, symbol, variant):
+    return build / (symbol + "_" + variant + (".exe" if windows else ""))
+
+
+def link_caller(source, build, cc, windows, symbol, directory, variant):
+    shared = variant == "shared"
+    libs = ("libzs.a", "libz.dll.a") if windows else ("libz.a", "libz.so")
+    exe = executable(build, windows, symbol, variant)
+    flags = ["-DZLIB_DLL"] if shared and windows else []
+    subprocess.run([cc, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", "-D_LARGEFILE64_SOURCE=1",
+                    "-I", build, "-I", source, *flags, HERE / directory / "caller.c", build / libs[shared],
+                    "-o", exe], check=True)
+    return build / ("libz.dll" if windows else "libz.so") if shared else exe
+
+
+def run_caller(out, build, windows, symbol, variant, expected, args):
+    shared = variant == "shared"
+    exe = executable(build, windows, symbol, variant)
+    if windows:
+        imports = invoke(["objdump", "-p", exe]).decode().split("DLL Name: ")[1:]
+        using = [part for part in imports if part.splitlines()[0] == "libz.dll"]
+        require(len(using) == int(shared) and (not shared or symbol in using[0].split()),
+                f"unexpected DLL binding in {exe}")
+        run_windows(exe, expected=expected, args=args, cwd=out)
+    else:
+        env = dict(os.environ, LD_LIBRARY_PATH=str(build))
+        env.pop("LD_PRELOAD", None)
+        resolved = subprocess.check_output(["ldd", exe], env=env, text=True)
+        loaded = re.findall(r"libz\.so\.1 => (.+?) \(0x", resolved)
+        require(len(loaded) == int(shared) and
+                (not shared or Path(loaded[0]).samefile(build / "libz.so")), resolved)
+        got = subprocess.check_output([exe, *args], env=env, cwd=out, text=True, timeout=60)
+        require(got.strip() == expected, (exe, got))
+        print(build.name, exe.name, got.strip(), flush=True)
 
 
 def measured(unit):

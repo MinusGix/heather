@@ -41,13 +41,16 @@ def symbols(path):
     return found
 
 
-def inventory(database, label, on_unit=None, *, driver=None):
+def inventory(database, label, on_unit=None, *, driver=None, gcc_info=False, check_clang=False,
+              build_warnings=False):
     """Retain every entry, including unparsed translation units and missing objects."""
     database = database.resolve()
     rows = json.loads(database.read_bytes())
     if not isinstance(rows, list):
         raise Unsupported("expected a compilation database (JSON array)")
     for i, row in enumerate(rows):
+        # A single Windows translation unit can have a 300 MB JSON AST.
+        tree = expanded = None
         unit = {"database": str(database), "group": label, "entry": i, "source": "", "definitions": []}
         try:
             path = Compilation.source(i, row)
@@ -55,8 +58,13 @@ def inventory(database, label, on_unit=None, *, driver=None):
             job = Compilation.from_row(i, row, driver=driver)
             target, std = profile(invoke(job.probe, b"", job.directory))
             unit["profile"] = target
-            tree, expanded = translation_unit(path, target, std, receipt=unit, build=job)
-            unit["definitions"] = Reader(tree, target).inventory(expanded)
+            if gcc_info:
+                from gcc_info import catalogue
+                expanded = catalogue(path, job, target, std, unit, check_clang)
+            else:
+                tree, expanded = translation_unit(path, target, std, receipt=unit, build=job,
+                                                  build_warnings=build_warnings)
+                unit["definitions"] = Reader(tree, target).inventory(expanded)
         except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
             unit["unparsed"] = str(exc)
             unit["record"] = row
@@ -80,6 +88,10 @@ def inventory(database, label, on_unit=None, *, driver=None):
 def status(fn):
     if "certificate" in fn:
         return fn["certificate"]["kind"]
+    if "attempt" in fn:
+        return "unchecked" if "unchecked" in fn["attempt"] else "outside " + fn["attempt"]["rule"] + " rule"
+    if "gcc" in fn:
+        return "GCC declaration only"
     if "mode" in fn:
         return fn["mode"] + " candidate"
     if "outside" in fn:
@@ -106,13 +118,18 @@ def report(out, units):
                 c["unavailable"] += 1
             for fn in u["definitions"]:
                 c["definitions"] += 1
-                c["graph"] += "graph_sha256" in fn
+                c["graph"] += "graph_sha256" in fn or "graph_sha256" in fn.get("attempt", {})
                 c["same"] += bool(fn.get("symbol"))
                 c["checked"] += "certificate" in fn
                 match = "unknown" if "unavailable" in u else "yes" if fn["symbol"] else "no"
                 detail = fn.get("certificate", {}).get("theorem", fn.get("outside", ""))
+                if "gcc" in fn and "certificate" not in fn:
+                    detail = f"line {fn['gcc']['line']}  {fn['gcc']['prototype']}"
                 if "mode" in fn and "certificate" not in fn:
                     detail = "Try read.py --" + fn["mode"]
+                if "attempt" in fn and "certificate" not in fn:
+                    attempt = fn["attempt"]
+                    detail = attempt.get("unchecked", attempt.get("outside", ""))
                 table.writerow([*key, fn["function"], match, (fn.get("symbol") or {}).get("size"),
                                 status(fn), detail or u.get("unavailable", "")])
     lines = [
@@ -123,12 +140,50 @@ def report(out, units):
     for name, c in counts.items():
         numbers = [c[k] for k in ("units", "unparsed", "unavailable", "definitions", "same", "graph", "checked")]
         lines.append("| " + " | ".join([name, *map(str, numbers)]) + " |")
+    for name in counts:
+        logs = [u["parse_diagnostics"] for u in units if u["group"] == name and "parse_diagnostics" in u]
+        if logs:
+            lines.extend(["", f"{name} used the build's warning flags for the Clang inventory.",
+                          f"{sum(bool(log) for log in logs)} of {len(logs)} units produced diagnostics.",
+                          "See `parse_diagnostics` in `inventory.json`."])
+    syntax = {}
+    for u in units:
+        for fn in u["definitions"]:
+            if "features" in fn:
+                totals = syntax.setdefault(u["group"], Counter())
+                totals["all bodies"] += 1
+                totals.update(fn["features"])
+    if syntax:
+        lines.extend(["", "Syntactic counts in Clang trees, once per definition, including",
+                      "macro expansions and unevaluated operands. Categories can overlap.",
+                      "These counts don't require the importer to accept the body.", "",
+                      "| Construct | " + " | ".join(syntax) + " |", "| --- |" + " ---: |" * len(syntax)])
+        for key in sorted(set().union(*syntax.values())):
+            lines.append(f"| {key} | " + " | ".join(str(c[key]) for c in syntax.values()) + " |")
+    if any("gcc_info" in u for u in units):
+        lines.extend(["", "GCC -aux-info supplies names and source lines only. A graph requires reading the body."])
+        for name in counts:
+            checks = [u["clang_check"] for u in units if u["group"] == name and "clang_check" in u]
+            if checks:
+                passed = sum(c.get("accepted") is True for c in checks)
+                refused = sum(c.get("accepted") is False for c in checks)
+                lines.append(f"- Clang on {name} expansions accepted {passed}, refused {refused}, "
+                             f"and left {len(checks) - passed - refused} undetermined.")
+    attempts = [f for u in units for f in u["definitions"] if "attempt" in f]
+    if attempts:
+        certified = sum("certificate" in f for f in attempts)
+        unchecked = sum("unchecked" in f["attempt"] for f in attempts)
+        lines.extend(["", f"Of {len(attempts)} candidate definitions, {certified} passed, "
+                      f"{len(attempts) - certified - unchecked} were outside the rule and {unchecked} failed checking.",
+                      "Each proof reads selected definitions. Pointer pairs also check a typedef,",
+                      "the struct prefix through its first member and the reported layout.",
+                      "The build, preprocessing and choice of input interval remain external."])
     lines.extend([
         "", "Definitions count once per build entry. Unparsed units have unknown coverage.",
         "Same name counts a text symbol in the corresponding object. An absent name",
         "alone cannot distinguish inlining, removal or renaming. Graphs count imports",
         "before proof checking in the unsigned reader. The record reader is separate.",
-        "Proved counts successful object certificates from either reader, including",
+        "Proved counts successful object certificates from all readers, including",
         "the conditions on loaded bytes and any resolved jump shown in the proof.",
         "", "See [functions.csv](functions.csv) for each decision and [inventory.json](inventory.json)",
         "for arguments, offsets, hashes, unparsed inputs and any extra text symbols.",
@@ -141,12 +196,46 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("databases", type=Path, nargs="+", help="compile_commands.json for each build")
     cli.add_argument("--out", type=Path, required=True)
+    inventory_options = cli.add_mutually_exclusive_group()
+    inventory_options.add_argument("--gcc-info", action="store_true",
+                                   help="use GCC or MinGW -aux-info for an inventory without Clang")
+    inventory_options.add_argument("--build-warnings", action="store_true",
+                                   help="inventory with recorded warning flags and retain Clang diagnostics")
+    cli.add_argument("--check-clang", action="store_true",
+                     help="with --gcc-info, also check whether Clang can parse each GCC expansion")
+    cli.add_argument("--prove-constants", action="store_true",
+                     help="check self-contained unsigned f(void) returns against immediate moves in their objects")
+    cli.add_argument("--prove-strings", type=Path, metavar="IMAGE",
+                     help="check string returns against the objects and observations from a linked image")
+    cli.add_argument("--prove-pointers", action="store_true",
+                     help="check pairs that get and set an initial void * field in one object")
     opt = cli.parse_args()
+    if opt.check_clang and not opt.gcc_info:
+        cli.error("--check-clang requires --gcc-info")
+    if opt.prove_constants or opt.prove_strings or opt.prove_pointers:
+        import accessors
+        from leaves import prove
+        from k1 import ROOT
+        if Path.cwd() != ROOT:
+            cli.error("run the object proofs from the Heather repository root")
+        if opt.prove_strings and (len(opt.databases) != 1 or not opt.prove_strings.is_file()):
+            cli.error("--prove-strings needs a linked image and one database")
     opt.out.mkdir(parents=True)
     units = []
     for i, db in enumerate(opt.databases):
-        units.extend(inventory(db, f"{i + 1} {db.resolve().parent.name}"))
+        def on_unit(unit, tree, expanded):
+            if opt.prove_constants or opt.prove_strings:
+                prove(opt.out / "proofs" / str(i + 1), unit, expanded,
+                      constants=opt.prove_constants, image=opt.prove_strings)
+            if opt.prove_pointers:
+                accessors.prove(opt.out / "proofs" / str(i + 1), unit, expanded)
+
+        units.extend(inventory(db, f"{i + 1} {db.resolve().parent.name}", on_unit,
+                               gcc_info=opt.gcc_info, check_clang=opt.check_clang,
+                               build_warnings=opt.build_warnings))
     report(opt.out, units)
+    if any("unchecked" in f.get("attempt", {}) for u in units for f in u["definitions"]):
+        cli.exit(1, "A candidate failed checking. See the per-function diagnostics.\n")
 
 
 if __name__ == "__main__":
