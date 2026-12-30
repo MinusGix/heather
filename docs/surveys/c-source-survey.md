@@ -1910,6 +1910,14 @@ which configuration supplied an inline function, typedef or macro.
    spelling. Recheck the compiled code separately after every change to
    optimization, LTO, linker input, symbol visibility or target features.
 
+For a large file the prototype [indexes the dump](../../examples/c/clang_index.py)
+by declaration, retaining a single Clang invocation and its declaration
+identities. It still decodes each top-level declaration once. A named load
+can then revisit just the selected ones. On [SQLite](c-sqlite-frames.md#selecting-one-helper)
+the writer needed two more reads on each target. This costs temporary
+space for the whole JSON file. The declaration index alone does not
+justify a single typing or name resolution decision.
+
 The prototype uses Clang JSON because we can inspect it and build the reader
 with the Python standard library. LLVM [explicitly disclaims](https://github.com/llvm/llvm-project/blob/main/clang/include/clang/AST/JSONNodeDumper.h#L112-L116)
 stability and completeness. Use a versioned exporter based on

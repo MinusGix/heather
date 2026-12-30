@@ -3,10 +3,12 @@
 
 import argparse
 from collections import Counter
+from contextlib import nullcontext
 import csv
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 
 from compile_commands import Compilation, Unsupported, profile
 from read import Reader, invoke, sha256, translation_unit
@@ -62,9 +64,12 @@ def inventory(database, label, on_unit=None, *, driver=None, gcc_info=False, che
                 from gcc_info import catalogue
                 expanded = catalogue(path, job, target, std, unit, check_clang)
             else:
-                tree, expanded = translation_unit(path, target, std, receipt=unit, build=job,
-                                                  build_warnings=build_warnings)
-                unit["definitions"] = Reader(tree, target).inventory(expanded)
+                # A project-specific callback can inspect arbitrary Clang
+                # nodes. An inventory alone needs only a declaration index.
+                with (nullcontext() if on_unit else tempfile.TemporaryFile()) as dump:
+                    tree, expanded = translation_unit(path, target, std, receipt=unit, build=job,
+                                                      build_warnings=build_warnings, dump=dump)
+                    unit["definitions"] = Reader(tree, target).inventory(expanded)
         except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
             unit["unparsed"] = str(exc)
             unit["record"] = row
@@ -218,7 +223,8 @@ def main():
     opt = cli.parse_args()
     if opt.check_clang and not opt.gcc_info:
         cli.error("--check-clang requires --gcc-info")
-    if opt.prove_constants or opt.prove_strings or opt.prove_pointers or opt.prove_fields:
+    prove_objects = opt.prove_constants or opt.prove_strings or opt.prove_pointers or opt.prove_fields
+    if prove_objects:
         import accessors
         import fields
         from leaves import prove
@@ -239,7 +245,7 @@ def main():
             if opt.prove_fields:
                 fields.prove(opt.out / "proofs" / str(i + 1), unit, expanded)
 
-        units.extend(inventory(db, f"{i + 1} {db.resolve().parent.name}", on_unit,
+        units.extend(inventory(db, f"{i + 1} {db.resolve().parent.name}", on_unit if prove_objects else None,
                                gcc_info=opt.gcc_info, check_clang=opt.check_clang,
                                build_warnings=opt.build_warnings))
     report(opt.out, units)

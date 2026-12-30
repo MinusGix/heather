@@ -4,6 +4,7 @@
 import argparse
 from contextlib import nullcontext
 import difflib
+import io
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ import tempfile
 from read import (Reader, Unsupported, driver_module, module, parse, procedure_module, program_proofs, sha256,
                   source_match, source_proof, source_text, translation_unit)
 from k1 import CACHE, HEATHER, HERE, ROOT, check, heather, require
+from clang_index import Index
 
 BENCH = ROOT / "bench/programs"
 NAMES = ("find_byte", "checksum", "sum", "dot", "lower_bound", "fnv1a", "count_bits")
@@ -430,6 +432,29 @@ int main(void) {{
                   "<457:12--457:58>" if outcome.startswith("Undefined") else None)
 
 
+def selection_controls():
+    """Index byte ranges, including multibyte text and a cycle crossing a chunk boundary."""
+    def fn(name, callee):
+        ref = {"kind": "FunctionDecl", "name": callee}
+        return {"kind": "FunctionDecl", "name": name, "inner": [{"kind": "DeclRefExpr", "referencedDecl": ref}]}
+
+    entries = [{"kind": "TypedefDecl", "name": "octet"}, fn("a", "b"), fn("b", "a"), fn("other", "other")]
+    tree = {"kind": "TranslationUnitDecl", "label": 'λ"{]', "inner": entries, "n": 1.27e-120}
+    for indent in (None, 2):
+        raw = json.dumps(tree, ensure_ascii=False, indent=indent).replace("\n", "\r\n").encode()
+        for chunk in (1, 7, 31, 65536):
+            decls = Index(io.BytesIO(raw), chunk=chunk)
+            require(list(decls) == entries and list(decls) == entries, "wrong declaration range")
+            require(decls[2] == entries[2] and decls[0] == entries[0], "lost original declaration")
+    for bad in (raw[:-1], raw + b"{}", raw.replace(b'"inner": [', b'"inner": [}', 1),
+                raw.replace(b"TranslationUnitDecl", b"FunctionDecl"), b'{"inner": []}'):
+        try:
+            list(Index(io.BytesIO(bad), chunk=11))
+        except ValueError:
+            continue
+        raise RuntimeError("accepted malformed or incomplete Clang dump")
+
+
 def shared_declarations(tmp):
     """One index, separate bindings and calls per definition and import attempt."""
     path = tmp / "redeclared.c"
@@ -451,9 +476,15 @@ unsigned late(unsigned x) { unsigned y = bump(x); return y; }
     require(rows[0]["dependencies"] == rows[2]["dependencies"] == ["bump"], rows)
     require("outside" in rows[1] and "unresolved declaration" in rows[4]["outside"], rows)
     require(first == reader.program("a") and rows == reader.inventory(expanded), rows)
+    index = Index(io.BytesIO(json.dumps(tree).encode()))
+    indexed = Reader(index, "linux")
+    require(index.reads == 0, "loaded a body before selection")
+    require(indexed.program("a") == first and indexed.program("b") == reader.program("b"), "different call graph")
+    require(indexed.inventory(expanded) == rows, "different inventory")
 
 
 def controls(tmp, cerberus):
+    selection_controls()
     shared_declarations(tmp)
     test = tmp / "input.c"
     for what, code in REFUSALS.items():
@@ -596,6 +627,7 @@ def loaded(tmp, unit, name, mode, generated, expanded):
     subprocess.run(cmd, check=True)
     metadata = (out / "receipt.json").read_bytes()
     receipt = json.loads(metadata)
+    require(receipt["selection"]["function"] == name and receipt["dump_bytes"] > 0, receipt)
     require(receipt["mode"] == mode and receipt["status"] == "import checked", receipt)
     require(receipt["checked"]["arena"]["entries"] > 0, receipt)
     require((out / "expanded.i").read_bytes() == expanded, "different preprocessed input")

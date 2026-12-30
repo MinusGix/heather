@@ -86,6 +86,18 @@ entry whose real build allows warnings, `--build-warnings` follows the
 build flags and records the diagnostics. Use it with `--load` or `--receipt`.
 It still rejects parse errors.
 
+For a large translation unit, `read.py` [indexes](clang_index.py)
+the top-level declarations in one seekable Clang JSON dump. It decodes
+each declaration once, then seeks back for the requested definition,
+earlier declarations and callees. This keeps the declaration IDs from
+one Clang process. The dump is temporary and may contain private headers.
+Choose a `TMPDIR` with room for it. The receipts give its size in
+`dump_bytes`, the top-level count in `selection.declarations` and the
+number of extra reads in `selection.reads`. [SQLite](../../docs/surveys/c-sqlite-frames.md#selecting-one-helper)
+is a worked example. `--list` and plain `audit.py` inventories visit all
+definitions. Project-specific callbacks that inspect the whole tree
+still request it in memory.
+
 If another compiler drives the build, preserve its flags, include order, definitions,
 working directory and generated headers. For example, use GCC's preprocessor directly.
 

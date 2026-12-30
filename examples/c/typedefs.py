@@ -29,10 +29,9 @@ class Declarations:
         self.widths = reader.widths
         self.named = {}
         self.known = {}
-        for node in reader.decls:
-            if node["kind"] == "TypedefDecl" and node["name"] in self.widths:
-                self.known[node["id"]] = node
-                self.named.setdefault(node["name"], []).append(node)
+        for node in reader.typedefs:
+            self.known[node["id"]] = node
+            self.named.setdefault(node["name"], []).append(node)
 
     def interval(self, node, before):
         name = node["name"]

@@ -9,8 +9,10 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 
+from clang_index import Index
 from compile_commands import Compilation, DIALECTS, Unsupported, profile
 from contracts import CONTRACTS, environment, types_for, verification
 from shapes import features
@@ -137,12 +139,10 @@ class Reader:
         self.widths = {"unsigned char": 8, "unsigned short": 16, "unsigned int": 32,
                        "unsigned long": long, "unsigned long long": 64}
         self.signed = {"int": 32, "long": long, "long long": 64}
-        self.decls = tree["inner"]
-        self.popcount = {d["id"] for d in self.decls
-                         if d["kind"] == "FunctionDecl" and d.get("isImplicit")
-                         and d.get("name") == "__builtin_popcountll"
-                         and spelling(d["type"]) == "int (unsigned long long)"
-                         and any(a["kind"] == "BuiltinAttr" for a in d.get("inner", []))}
+        self.decls = tree if isinstance(tree, Index) else tree["inner"]
+        self.popcount = set()
+        self.typedefs = []
+        self.definitions = []
         # Clang prints the function result and pointer pointee as text, sometimes
         # retaining typedefs. Use only names resolved to known unsigned types.
         self.by_name = {}
@@ -150,12 +150,19 @@ class Reader:
         for pos, d in enumerate(self.decls):
             if d["kind"] == "FunctionDecl":
                 self.position[d["id"]] = pos
+                if (d.get("isImplicit") and d.get("name") == "__builtin_popcountll"
+                        and spelling(d["type"]) == "int (unsigned long long)"
+                        and any(a["kind"] == "BuiltinAttr" for a in d.get("inner", []))):
+                    self.popcount.add(d["id"])
                 if any(n["kind"] == "CompoundStmt" for n in d.get("inner", [])):
-                    self.by_name.setdefault(d["name"], []).append(d)
+                    self.by_name.setdefault(d["name"], []).append(pos)
+                    if "includedFrom" not in d.get("loc", {}):
+                        self.definitions.append(pos)
             if d["kind"] == "TypedefDecl":
                 ty = spelling(d["type"])
                 if ty in self.widths:
                     self.widths[d["name"]] = self.widths[ty]
+                    self.typedefs.append(d)
         self.headers = Declarations(self, type_source) if type_source is not None else None
 
     def width(self, node, ty=None):
@@ -185,7 +192,7 @@ class Reader:
         definitions = self.by_name.get(name, ())
         if len(definitions) != 1:
             raise Unsupported(f"expected one definition of {name}, found {len(definitions)}")
-        return definitions[0]
+        return self.decls[definitions[0]]
 
     def declarations(self, fn):
         """Follow this definition's previous declarations, never later prototypes."""
@@ -231,12 +238,9 @@ class Reader:
     def inventory(self, expanded=None):
         """List scalar graphs and, when bytes are available, memory candidates."""
         rows = []
-        for d in self.decls:
-            if d["kind"] != "FunctionDecl" or "includedFrom" in d.get("loc", {}):
-                continue
-            body = next((n for n in d.get("inner", []) if n["kind"] == "CompoundStmt"), None)
-            if body is None:
-                continue
+        for pos in self.definitions:
+            d = self.decls[pos]
+            body = next(n for n in d["inner"] if n["kind"] == "CompoundStmt")
             name = d["name"]
             row = {"function": name, "definition": span(d), "features": features(body)}
             try:
@@ -594,8 +598,8 @@ def clang_command(target, std):
     return [os.environ.get("CLANG", "clang"), "--target=" + TARGETS[target], "-std=" + std, *flags]
 
 
-def invoke(cmd, data=None, cwd=None, *, diagnostics=None):
-    p = subprocess.run(cmd, input=data, cwd=cwd, capture_output=True, timeout=90)
+def invoke(cmd, data=None, cwd=None, *, diagnostics=None, output=subprocess.PIPE):
+    p = subprocess.run(cmd, input=data, cwd=cwd, stdout=output, stderr=subprocess.PIPE, timeout=90)
     if diagnostics is not None:
         diagnostics["parse_diagnostics"] = p.stderr.decode(errors="replace")
     if p.returncode:
@@ -636,7 +640,7 @@ def frontend_args(driver, *, dump=True, warnings=("-Werror", "-Wuninitialized", 
 
 
 def translation_unit(path, target="linux", std="c17", flags=(), receipt=None, save_input=None, build=None,
-                     *, build_warnings=False):
+                     *, build_warnings=False, dump=None):
     driver, expanded = preprocess(path, target, std, flags, receipt, build)
     if build_warnings:
         if build is None or receipt is None:
@@ -648,7 +652,14 @@ def translation_unit(path, target="linux", std="c17", flags=(), receipt=None, sa
     if receipt is not None:
         receipt.update({"clang_version": invoke([driver[0], "--version"]).decode().splitlines()[0],
                         "parse": frontend})
-    tree = json.loads(invoke(frontend, expanded, diagnostics=receipt if build_warnings else None))
+    diagnostics = receipt if build_warnings else None
+    if dump is None:
+        tree = json.loads(invoke(frontend, expanded, diagnostics=diagnostics))
+    else:
+        invoke(frontend, expanded, diagnostics=diagnostics, output=dump)
+        if receipt is not None:
+            receipt["dump_bytes"] = dump.tell()
+        tree = Index(dump)
     if save_input:
         save_input.write_bytes(expanded)
     return tree, expanded
@@ -959,20 +970,28 @@ def main():
         elif args.entry is not None:
             raise Unsupported("--entry requires --database")
         receipt = {} if args.receipt or args.source_proof or args.procedure or args.driver or args.load else None
-        tree, expanded = translation_unit(args.source, target, std, flags, receipt, args.save_input, build,
-                                          build_warnings=args.build_warnings)
-        if args.build_warnings and receipt.get("parse_diagnostics"):
-            print(receipt["parse_diagnostics"], file=sys.stderr)
-        if args.load or args.source_proof or args.driver or args.procedure:
-            mode = ("procedure" if args.procedure else "driver" if args.driver else
-                    "function" if args.source_proof else None)
-            graph, detail = load(tree, target, args.function, expanded, mode, args.prove_as)
-            receipt.update(detail)
-            if args.load:
-                save_checked(args.load, graph, expanded, receipt)
-                return
-        elif args.list:
-            rows = Reader(tree, target).inventory(expanded)
+        with tempfile.TemporaryFile() as dump:
+            tree, expanded = translation_unit(args.source, target, std, flags, receipt, args.save_input, build,
+                                              build_warnings=args.build_warnings, dump=dump)
+            if args.build_warnings and receipt.get("parse_diagnostics"):
+                print(receipt["parse_diagnostics"], file=sys.stderr)
+            if args.load or args.source_proof or args.driver or args.procedure:
+                mode = ("procedure" if args.procedure else "driver" if args.driver else
+                        "function" if args.source_proof else None)
+                graph, detail = load(tree, target, args.function, expanded, mode, args.prove_as)
+                receipt.update(detail)
+            elif args.list:
+                rows = Reader(tree, target).inventory(expanded)
+            else:
+                bodies = Reader(tree, target).program(args.function, receipt)
+                graph = module(bodies.values())
+            if receipt is not None:
+                receipt["selection"] = {"function": args.function, "declarations": len(tree.ranges),
+                                        "reads": tree.reads}
+        if args.load:
+            save_checked(args.load, graph, expanded, receipt)
+            return
+        if args.list:
             if receipt is not None:
                 receipt["functions"] = rows
             for row in rows:
@@ -984,9 +1003,6 @@ def main():
             count = sum("outside" not in row or "mode" in row for row in rows)
             print(count, "candidates among", len(rows), "definitions")
         else:
-            bodies = Reader(tree, target).program(args.function, receipt)
-            graph = module(bodies.values())
-        if not args.list:
             if receipt is not None:
                 receipt["graph_sha256"] = sha256(graph.encode())
             print(graph, end="")
