@@ -1,0 +1,60 @@
+// Reuse the existing loop invariants, including the width of each
+// accumulator and of the conversions that precede multiplication.
+export import self::result;
+import examples::c::loaded;
+import examples::c::dot;
+import examples::c::reductions;
+import bench::programs::checksum::checksum;
+import bench::programs::sum::sum;
+import bench::programs::count_bits::count_bits;
+import bench::programs::fnv1a::fnv1a;
+import bench::programs::dot_in_lanes::dot_in_lanes;
+
+namespace C::Contract {
+    fn Checksum32(q: Input) → Sort {
+        (xs: List<u32>) → (n: u64) → n.to_nat() = xs.len() → (fits: Fits<u64>(xs.len())) →
+            q.Only(Imported::checksum.sig, (), (xs, n, ()), checksum(xs, fits))
+    }
+
+    theorem check_sum(q: Input, got: q.Reads(Imported::checksum)): Checksum32(q) {
+        λ xs n count fits => q.leaf(Imported::checksum, got, (), (xs, n, ()), checksum(xs, fits),
+            Checksum::vectorized(xs, n, count, fits))
+    }
+
+    fn Sum64(q: Input) → Sort {
+        (xs: List<u32>) → (n: u64) → n.to_nat() = xs.len()
+            → q.Only(Imported::sum.sig, (), (xs, n, ()), sum(xs))
+    }
+
+    theorem widen(q: Input, got: q.Reads(Imported::sum)): Sum64(q) {
+        λ xs n count => q.leaf(Imported::sum, got, (), (xs, n, ()), sum(xs), widened(xs, n, count))
+    }
+
+    fn Count(q: Input) → Sort {
+        (xs: List<u64>) → (n: u64) → n.to_nat() = xs.len()
+            → q.Only(Imported::count_bits.sig, (), (xs, n, ()), count_bits(xs))
+    }
+
+    theorem population_count(q: Input, got: q.Reads(Imported::count_bits)): Count(q) {
+        λ xs n count => q.leaf(Imported::count_bits, got, (), (xs, n, ()), count_bits(xs), counted(xs, n, count))
+    }
+
+    fn Mix(q: Input) → Sort {
+        (xs: List<u8>) → (n: u64) → n.to_nat() = xs.len()
+            → q.Only(Imported::fnv1a.sig, (), (xs, n, ()), fnv1a(xs))
+    }
+
+    theorem mix(q: Input, got: q.Reads(Imported::fnv1a)): Mix(q) {
+        λ xs n count => q.leaf(Imported::fnv1a, got, (), (xs, n, ()), fnv1a(xs), mixed(xs, n, count))
+    }
+
+    fn Product(q: Input) → Sort {
+        (xs, ys: List<u32>) → (n: u64) → (p: n.to_nat() <= xs.len()) → (r: n.to_nat() <= ys.len()) →
+            q.Only(Imported::dot.sig, (), (xs, ys, n, ()), dot_in_lanes(xs, ys, n, p, r))
+    }
+
+    theorem product(q: Input, got: q.Reads(Imported::dot)): Product(q) {
+        λ xs ys n p r => q.leaf(Imported::dot, got, (), (xs, ys, n, ()), dot_in_lanes(xs, ys, n, p, r),
+            Dot::vectorized(xs, ys, n, p, r))
+    }
+}

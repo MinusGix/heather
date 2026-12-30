@@ -437,6 +437,68 @@ def loaded(tmp, unit, name, mode, generated, expanded):
     require(metadata == (out / "receipt.json").read_bytes(), "overwrote a previous import")
 
 
+def prove(tmp, unit, name, contract, *flags):
+    """Check the concrete claim on disk as well as the CLI's exit status."""
+    out = tmp / ("proof_" + name)
+    subprocess.run([sys.executable, HERE / "read.py", unit, name, *flags,
+                    "--prove-as", contract, "--load", out], check=True)
+    data = json.loads((out / "receipt.json").read_text())
+    require(data["function"] == name and data["status"] == "contract checked", data)
+    require(data["contract"]["name"] == contract and data["checked"]["arena"]["entries"] > 0, data)
+    require(data["wire_sha256"] == sha256((out / "loaded.k1").read_bytes()), data)
+    module = (out / "loaded.hthr").read_text()
+    require(data["graph_sha256"] == sha256(module.encode()), data)
+    require(f'theorem verified: {data["contract"]["statement"]}' in module, data)
+    return data
+
+
+def proof_controls(tmp):
+    """A spelling change can keep a proof. A same-named function can lose it."""
+    path = tmp / "renamed.c"
+    text = """typedef unsigned char octet;
+typedef __SIZE_TYPE__ length;
+#define NOT_THE_KEY(x,y) ((x) != (y))
+length locate(const octet *start, length end, octet key) {
+    length position = 0;
+    while (position < end && NOT_THE_KEY(start[position], key))
+        position++;
+    return position;
+}
+"""
+    path.write_text(text)
+    data = prove(tmp, path, "locate", "find_byte", "--target", "windows")
+    require(data["typedefs"] == {"length": 64, "octet": 8}, data)
+    opposite = tmp / "opposite.c"
+    opposite.write_text(text.replace("locate", "find_byte").replace("!=", "=="))
+    cmd = [sys.executable, HERE / "read.py", opposite, "find_byte", "--load"]
+    imported, refused = tmp / "opposite", tmp / "opposite_proof"
+    subprocess.run([*cmd, imported], check=True)
+    run = subprocess.run([*cmd, refused, "--prove-as", "find_byte"], text=True, capture_output=True)
+    require(run.returncode == 1 and "Contract::search(" in run.stderr and "Could not prove find_byte" in run.stderr, run.stderr)
+    good, bad = [json.loads((folder / "receipt.json").read_text()) for folder in (imported, refused)]
+    require(good["definition_sha256"] == bad["definition_sha256"], bad)
+    require(good["status"] == "import checked" and bad["status"] == "unchecked" and "checked" not in bad, bad)
+    print("Renamed search proved. Opposite comparison imported but failed the behavior check.", flush=True)
+
+
+def contracts(tmp, opt):
+    for name in (*NAMES, *ALIASES, "copy_bytes"):
+        prove(tmp, source(name), name, ALIASES.get(name, name))
+    prove(tmp, HERE / "copy_find.c", "copy_find", "copy_find")
+    if opt.zlib:
+        for name in ("compressBound_z", "compressBound"):
+            prove(tmp, opt.zlib / "compress.c", name, name)
+        prove(tmp, opt.zlib / "gzlib.c", "gz_intmax", "gz_intmax", "-D", "HAVE_UNISTD_H=1")
+        if opt.drivers:
+            narrow = tmp / "llp64"
+            narrow.mkdir()
+            cc = next(driver for driver, target in drivers() if target == "mingw")
+            preprocessed = narrow / "compress.i"
+            subprocess.run([cc, "-std=c17", "-E", opt.zlib / "compress.c", "-o", preprocessed], check=True)
+            data = prove(narrow, preprocessed, "compressBound", "compressBound", "--target", "mingw")
+            require("Contract::LLP64(" in data["contract"]["statement"], data)
+
+
 def independent(tmp):
     """The CLI must check the exact definition even if the rest of the input is unchanged."""
     saved, report = tmp / "search.i", tmp / "search.json"
@@ -887,6 +949,7 @@ def main():
     cli.add_argument("--write", action="store_true", help="update committed graphs after review")
     cli.add_argument("--zlib", type=Path, help="also reproduce the zlib graph from a 1.3.2 source tree")
     cli.add_argument("--drivers", action="store_true", help="also read GCC and MinGW preprocessor output")
+    cli.add_argument("--contracts", action="store_true", help="exercise every applicable --prove-as contract")
     cli.add_argument("--cerberus", action="store_true", help="interpret search cases and, with --zlib, signed offsets")
     cli.add_argument("--objects", action="store_true", help="prove -Os loops and -O3 Linux copy links, COFF with --drivers")
     cli.add_argument("--native", action="store_true", help="build and link on Linux x86-64")
@@ -904,6 +967,9 @@ def main():
         fixtures(tmp, opt)
         database(tmp)
         independent(tmp)
+        proof_controls(tmp)
+        if opt.contracts:
+            contracts(tmp, opt)
         memory_controls(tmp)
         controls(tmp, opt.cerberus)
         if opt.cerberus and opt.zlib:

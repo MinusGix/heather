@@ -1,0 +1,51 @@
+// A reusable proof names the program it expects. Prove its semantics
+// for whichever definition the reader actually accepted, including when
+// two different statement trees emitted the same graph.
+export import examples::c::source::structured;
+import std::core::result;
+
+namespace C::Contract {
+    struct Input {
+        types: Source::Types,
+        name: Source::Text,
+        bytes: Source::Text,
+    }
+
+    namespace Input(q: Input) {
+        fn Reads(f: Function) → Sort {
+            Source::read_in(q.types, f.sig.imports, q.name, q.bytes) = Some(f)
+        }
+
+        fn Only(s: Signature, links: Links(s), args: Args(s), value: BitVec(s.result)) → Sort {
+            ∃ stmt: Statement(s), ∃ closed: stmt.closed() = true,
+                Source::analyze_in(q.types, s.imports, q.name, q.bytes) = Some(Source::Body::mk(s, stmt, closed))
+                    ∧ ((out: Result<BitVec(s.result), Fault>) → (Flow::Runs(stmt, links, args, out) ↔ out = Ok(value)))
+        }
+
+        theorem linked(
+            f: Function,
+            got: q.Reads(f),
+            links: Links(f.sig), args: Args(f.sig), value: BitVec(f.sig.result),
+            ran: f.Linked(links, args, Ok(value)),
+        ): q.Only(f.sig, links, args, value) {
+            have ⟨stmt, closed, parsed, done⟩ := Source::Reading::linked(q.types, f.sig.imports, q.name, q.bytes,
+                f, links, args, Ok(value), got, ran);
+            let body := Function::of_body(f.sig, stmt, closed);
+            let agree := Flow::agrees(stmt, closed, links, args);
+            have found := agree(Ok(value)).mp(done);
+            ⟨stmt, closed, parsed, λ out => ⟨
+                λ other => body.linked_unique(links, args, agree(out).mp(other), found),
+                λ same => { rw(same); done },
+            ⟩⟩
+        }
+
+        theorem leaf(
+            f: Function,
+            got: q.Reads(f),
+            links: Links(f.sig), args: Args(f.sig), value: BitVec(f.sig.result),
+            ran: f.Ends(args, Ok(value)),
+        ): q.Only(f.sig, links, args, value) {
+            q.linked(f, got, links, args, value, Flow::link(f, links, args, Ok(value), ran))
+        }
+    }
+}

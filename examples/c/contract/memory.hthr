@@ -1,0 +1,84 @@
+// For a procedure keep the qualifiers, typed scope and action. Local
+// spellings do not affect execution. The caller additionally keeps the
+// names and order of the two external declarations.
+export import self::result;
+import examples::c::store::replace;
+import bench::programs::find_in_lanes::find_in_lanes;
+
+namespace C::Store {
+    struct Implementation {
+        formals: List<Formal>,
+        scope: Scope,
+        body: Action(scope),
+    }
+
+    fn implementation(p: Procedure) → Implementation {
+        Implementation::mk(Source::types(p.header.params), p.header.scope(), p.body)
+    }
+
+    fn Copies → Sort {
+        (space: Space) → (before: Cells) → (dst, src: Address) → (n: u64) → (xs: List<u8>) →
+            Copy::Valid(space, before, dst, src, n, xs) → ∃ after: Cells,
+            Copy::Call::Ends(space, Some(dst), Some(src), n, before, after)
+                ∧ Written(before, after, dst, xs, n.to_nat())
+                ∧ Contains(after, src, xs, n.to_nat())
+    }
+
+    fn EmptyCopy → Sort {
+        (space: Space) → (dst, src: Pointer) → (before: Cells) → Copy::Call::Ends(space, dst, src, 0, before, before)
+    }
+
+    namespace ReadBack {
+        fn CopiesAndFinds → Sort {
+            (space: Space) → (before: Cells) → (dst, src: Address) → (n: u64) → (xs: List<u8>) →
+                (valid: Copy::Valid(space, before, dst, src, n, xs)) → n.to_nat() = xs.len() → (c: u8) →
+                ∃ after: Cells, ∃ k: u64,
+                Run(original, space, Some(dst), Some(src), n, c, before, after, k)
+                    ∧ Run(changed, space, Some(dst), Some(src), n, c, before, after, k)
+                    ∧ ((to: List<u8>) → View(space, before, Some(dst), n, to)
+                        → Run(both, space, Some(dst), Some(src), n, c, before, after, k))
+                    ∧ Found(xs, n, c, valid.fits, k)
+                    ∧ Written(before, after, dst, xs, n.to_nat())
+                    ∧ Contains(after, src, xs, n.to_nat())
+        }
+
+        theorem loaded: CopiesAndFinds {
+            λ space before dst src n xs valid length c => {
+                have ⟨after, k, first, second, result⟩ := Input::completes(valid, length, c);
+                have run := from_run(first);
+                ⟨after, k, first, second,
+                    λ to old => Input::replace_copy(valid, length, c, to, old, after, k, run), result⟩
+            }
+        }
+    }
+}
+
+namespace C::Contract {
+    fn Copy(q: Input) → Sort {
+        (∃ p: Store::Procedure, Source::read_procedure(q.types, q.name, q.bytes) = Some(p)
+            ∧ Store::implementation(p) = Store::implementation(Imported::copy_bytes))
+            ∧ Store::Copies
+            ∧ Store::EmptyCopy
+    }
+
+    theorem copy(
+        q: Input, p: Store::Procedure,
+        got: Source::read_procedure(q.types, q.name, q.bytes) = Some(p),
+        same: Store::implementation(p) = Store::implementation(Imported::copy_bytes),
+    ): Copy(q) {
+        ⟨⟨p, got, same⟩, λ _ _ _ _ _ _ valid => valid.copies, Store::Copy::zero⟩
+    }
+
+    fn ReadBack(q: Input) → Sort {
+        Source::read_driver(q.types, q.name, q.bytes) = Some(Imported::copy_find)
+            ∧ Store::ReadBack::Sources
+            ∧ Store::ReadBack::CopiesAndFinds
+    }
+
+    theorem read_back(
+        q: Input,
+        got: Source::read_driver(q.types, q.name, q.bytes) = Some(Imported::copy_find),
+    ): ReadBack(q) {
+        ⟨got, Store::ReadBack::linked, Store::ReadBack::loaded⟩
+    }
+}

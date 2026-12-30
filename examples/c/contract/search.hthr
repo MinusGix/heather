@@ -1,0 +1,42 @@
+// A source call must have exactly the first match as its answer, even
+// when the definition was loaded under a different name.
+export import self::result;
+import examples::c::loaded;
+import examples::c::search;
+import examples::c::binary;
+import bench::programs::find_in_lanes::find_in_lanes;
+import bench::programs::lower_bound::lower_bound;
+
+namespace C::Contract {
+    fn First(q: Input) → Sort {
+        (xs: List<u8>) → (n: u64) → (c: u8) → (fits: n.to_nat() <= xs.len()) → {
+            let k := find_in_lanes(xs, n, c, fits);
+            q.Only(Imported::find_byte.sig, (), (xs, n, c, ()), k) ∧ Found(xs, n, c, fits, k)
+        }
+    }
+
+    theorem search(q: Input, got: q.Reads(Imported::find_byte)): First(q) {
+        λ xs n c fits => {
+            let k := find_in_lanes(xs, n, c, fits);
+            have ran := Search::vectorized(xs, n, c, fits);
+            ⟨q.leaf(Imported::find_byte, got, (), (xs, n, c, ()), k, ran), Search::first(xs, n, c, fits, k, ran)⟩
+        }
+    }
+
+    fn Lower(q: Input) → Sort {
+        (xs: List<u32>) → (n: u64) → (c: u32) → (fits: n.to_nat() <= xs.len()) → {
+            let k := lower_bound(xs, n, c, fits);
+            q.Only(Imported::lower_bound.sig, (), (xs, n, c, ()), k)
+                ∧ (Binary::Sorted(xs, n, fits) → Binary::Boundary(xs, n, c, fits, k))
+        }
+    }
+
+    theorem lower(q: Input, got: q.Reads(Imported::lower_bound)): Lower(q) {
+        λ xs n c fits => {
+            let k := lower_bound(xs, n, c, fits);
+            have ran := Binary::agrees(xs, n, c, fits);
+            ⟨q.leaf(Imported::lower_bound, got, (), (xs, n, c, ()), k, ran),
+                λ sorted => Binary::boundary(xs, n, c, fits, sorted, k, ran)⟩
+        }
+    }
+}

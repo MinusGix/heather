@@ -1,0 +1,70 @@
+"""Instantiate existing Heather proofs for a checked definition.
+
+Each choice names a theorem with a hypothesis about the reader. The
+checker decides if that theorem applies to the actual program.
+"""
+
+from dataclasses import dataclass
+
+from compile_commands import Unsupported
+
+
+@dataclass(frozen=True)
+class Contract:
+    module: str
+    statement: str
+    proof: str
+    mode: str = "function"
+
+
+CONTRACTS = {
+    "find_byte": Contract("search", "First", "search"),
+    "lower_bound": Contract("search", "Lower", "lower"),
+    "checksum": Contract("folds", "Checksum32", "check_sum"),
+    "sum": Contract("folds", "Sum64", "widen"),
+    "dot": Contract("folds", "Product", "product"),
+    "count_bits": Contract("folds", "Count", "population_count"),
+    "fnv1a": Contract("folds", "Mix", "mix"),
+    "gz_intmax": Contract("zlib", "IntMax", "int_max"),
+    "compressBound_z": Contract("zlib", "Saturates", "saturates"),
+    "compressBound": Contract("zlib", "LP64", "wide"),
+    "copy_bytes": Contract("memory", "Copy", "copy", "procedure"),
+    "copy_find": Contract("memory", "ReadBack", "read_back", "driver"),
+}
+
+
+def environment(types):
+    extra = "".join(f'(b"{name}", {bits}), ' for name, bits in types)
+    return f"[{extra}..Source::standard]" if extra else "Source::standard"
+
+
+def subject(detail):
+    name = detail["function"]
+    env = environment(detail["typedefs"].items())
+    return (f"    fn Subject::{name} → Contract::Input {{\n"
+            f'        Contract::Input::mk({env}, b"{name}", Expanded::{name})\n    }}')
+
+
+def verification(key, target, detail):
+    """Keep the new proof and the original rule in different namespaces."""
+    rule = CONTRACTS[key]
+    name = detail["function"]
+    inputs = f"Subject::{name}"
+    hypotheses = f"Parsed::{name}"
+    subjects = [subject(detail)]
+    if key == "compressBound":
+        if detail["imports"] != ["compressBound_z"]:
+            raise Unsupported("the compressBound proof requires the local definition of compressBound_z")
+        subjects.append(subject(detail["dependencies"]["compressBound_z"]))
+        inputs += ", Subject::compressBound_z"
+        hypotheses += ", Parsed::compressBound_z, Refl()"
+        if target in ("windows", "mingw"):
+            rule = Contract("zlib", "LLP64", "narrow")
+    elif key == "copy_bytes":
+        hypotheses = f"Imported::{name}, Parsed::{name}, Refl()"
+    statement = f"Contract::{rule.statement}({inputs})"
+    detail["contract"] = {"name": key, "statement": statement,
+                          "rule": f"examples/c/contract/{rule.module}.hthr", "theorem": "C::Candidate::verified"}
+    subjects.append(f"    theorem verified: {statement} {{\n"
+                    f"        Contract::{rule.proof}({inputs}, {hypotheses})\n    }}")
+    return f"import examples::c::contract::{rule.module};", subjects

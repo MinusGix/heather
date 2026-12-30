@@ -1,0 +1,63 @@
+// An imported wrapper has an actual callee in this translation unit.
+// Require the callee's definition too. Then the caller works with either
+// the original computation or the replacement.
+export import self::result;
+import examples::c::bound;
+import examples::c::wrapper;
+import examples::c::replacement;
+import examples::c::zlib_graph;
+import examples::c::zlib_llp64;
+import examples::c::zobject::limit;
+
+namespace C::Contract {
+    fn Saturates(q: Input) → Sort {
+        (n: u64) → q.Only(Imported::compressBound_z.sig, (), (n, ()), Bound::outcome(n))
+    }
+
+    theorem saturates(q: Input, got: q.Reads(Imported::compressBound_z)): Saturates(q) {
+        λ n => q.leaf(Imported::compressBound_z, got, (), (n, ()), Bound::outcome(n), Bound::saturates(n))
+    }
+
+    fn IntMax(q: Input) → Sort { q.Only(Imported::gz_intmax.sig, (), (), 2147483647) }
+
+    theorem int_max(q: Input, got: q.Reads(Imported::gz_intmax)): IntMax(q) {
+        q.leaf(Imported::gz_intmax, got, (), (), 2147483647, Imported::gz_intmax.by_execution((), 1))
+    }
+
+    fn Calls(q: Input, w: ℕ, n, y: BitVec(w)) → Sort {
+        let s := Signature::mk([Param::word(w)], [64], w, [Bound::spec]);
+        q.Only(s, (Bound::bound_z, ()), (n, ()), y) ∧ q.Only(s, (Bound::replacement, ()), (n, ()), y)
+    }
+
+    fn LP64(q, callee: Input) → Sort {
+        callee.name = b"compressBound_z" ∧ Saturates(callee) ∧ ((n: u64) → Calls(q, 64, n, Bound::outcome(n)))
+    }
+
+    theorem wide(
+        q, callee: Input,
+        got: q.Reads(Imported::LP64::compressBound), body: callee.Reads(Imported::compressBound_z),
+        name: callee.name = b"compressBound_z",
+    ): LP64(q, callee) {
+        let run := q.linked(Imported::LP64::compressBound, got);
+        ⟨name, saturates(callee, body), λ n => ⟨
+            run((Bound::bound_z, ()), (n, ()), Bound::outcome(n), Bound::lp64(n)),
+            run((Bound::replacement, ()), (n, ()), Bound::outcome(n), Bound::replace_lp64(n)),
+        ⟩⟩
+    }
+
+    fn LLP64(q, callee: Input) → Sort {
+        callee.name = b"compressBound_z" ∧ Saturates(callee) ∧ ((n: u32) → Calls(q, 32, n, Bound::narrow(n)))
+    }
+
+    theorem narrow(
+        q, callee: Input,
+        got: q.Reads(Imported::LLP64::compressBound), body: callee.Reads(Imported::compressBound_z),
+        name: callee.name = b"compressBound_z",
+    ): LLP64(q, callee) {
+        let run := q.linked(Imported::LLP64::compressBound, got);
+        ⟨name, saturates(callee, body), λ n => ⟨
+            run((Bound::bound_z, ()), (n, ()), Bound::narrow(n), Bound::llp64(n)),
+            run((Bound::replacement, ()), (n, ()), Bound::narrow(n), Bound::replace_llp64(n)),
+        ⟩⟩
+    }
+}
