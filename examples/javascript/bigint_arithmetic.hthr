@@ -1,0 +1,18 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::values;
+
+// ECMA-262 #sec-numeric-types-bigint-unaryMinus
+fn JSBigInt::unary_minus(x: ℤ) → ℤ { if x == 0 { 0 } else { -x } }
+
+// ECMA-262 #sec-numeric-types-bigint-bitwiseNOT
+fn JSBigInt::bitwise_not(x: ℤ) → ℤ { -x - 1 }
+
+// ECMA-262 #sec-numeric-types-bigint-multiply
+fn JSBigInt::multiply(x, y: ℤ) → ℤ { x * y }
+
+// ECMA-262 #sec-numeric-types-bigint-add
+fn JSBigInt::add(x, y: ℤ) → ℤ { x + y }
+
+// ECMA-262 #sec-numeric-types-bigint-subtract
+fn JSBigInt::subtract(x, y: ℤ) → ℤ { x - y }

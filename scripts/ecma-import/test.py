@@ -31,6 +31,8 @@ import delete_probes
 import draft
 import fixed_width
 import width_tree
+import arithmetic_model
+import arithmetic_tree
 import key_probes
 import equality_probes
 import loose
@@ -79,7 +81,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, BIGINT_CONVERSIONS, BIGINT_HEADERS, BIGINT_WIDTH, WIDTH_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
+from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, BIGINT_CONVERSIONS, BIGINT_HEADERS, BIGINT_ARITHMETIC, BIGINT_WIDTH, WIDTH_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
 from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
@@ -227,11 +229,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_WIDTH, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_WIDTH, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 175)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 180)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -283,8 +285,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (188, 1126))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (176, 1070, 48))
+        self.assertEqual((full["blocks"], full["steps"]), (193, 1132))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (181, 1076, 48))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -944,6 +946,40 @@ class SourceMap(unittest.TestCase):
             with self.subTest(rule=rule.name, old=old), self.assertRaises(ValueError):
                 emit(replace(rule, steps=changed))
 
+    def test_numeric_methods_read_bigint_operands_in_order(self):
+        variables = {"_x_": "x", "_y_": "y"}
+        for text, code in (("_x_ - _y_ × _x_", "x - y * x"),
+                           ("-(_y_ - _x_)", "-(y - x)"),
+                           ("_y_ - (_y_ - _x_)", "y - (y - x)"),
+                           ("(_x_ + _y_) × *2*<sub>ℤ</sub>", "(x + y) * 2")):
+            self.assertEqual(arithmetic_model.expression(text, variables), code)
+        for bad in ("_y_ +", "2", "*2*<sub>𝔽</sub>", "_z_", "_x_ _y_", "_x_ / _y_",
+                    "_x_ % _y_", "(_x_", "_y_)", "_x_(1)", "_x_ = _x_"):
+            with self.subTest(text=bad), self.assertRaises(ValueError):
+                arithmetic_model.expression(bad, variables)
+        minus = self.named["BigInt::subtract"]
+        renamed = replace(minus, parameters=(("_a_", "_x_"), ("_b_", "_y_")),
+                          steps=("1. Return _b_ - _a_.",))
+        self.assertIn("y - x", emit(renamed)[0])
+        self.assertNotEqual(emit(minus), emit(renamed))
+        with self.assertRaisesRegex(ValueError, "expected BigInt return"):
+            emit(replace(minus, steps=("1. Throw a *RangeError* exception.",)))
+
+    def test_expression_tree_uses_only_bigint_literals_and_known_operators(self):
+        x = {"ReferenceExpression": {"ref": {"Variable": {"name": "a", "nt": None}}}}
+        n = {"BigIntLiteral": {"bigInt": 1}}
+        diff = {"left": {"UnaryExpression": {"op": {"Neg": {}}, "expr": x}},
+                "op": {"Sub": {}}, "right": n}
+        tree = {"BinaryExpression": diff}
+        self.assertEqual(arithmetic_tree.term(tree, {"a": "x"}), "Int::sub(Int::neg(x), OfNat(1))")
+        for bad in ({"BinaryExpression": {**diff, "op": {"Div": {}}}},
+                    {"BigIntLiteral": {"bigInt": True}}, {"DecimalMathValueLiteral": {"n": 1}},
+                    {**x, **n}, {"BigIntLiteral": {"bigInt": -1}}):
+            with self.subTest(node=bad), self.assertRaises(ValueError):
+                arithmetic_tree.term(bad, {"a": "x"})
+        with self.assertRaisesRegex(ValueError, "unbound"):
+            arithmetic_tree.term(x, {})
+
     def test_bigint_width_order_and_exponents(self):
         for name, old, new in [
             ("BigInt.asIntN", "ToIndex(_bits_)", "ToIndex(_bigint_)"),
@@ -1026,7 +1062,8 @@ class SourceMap(unittest.TestCase):
         self.assertGreater(last, rule["steps"][-1]["upstream"])
         self.assertIn(f'-L{last})', catalogue.row(self.index, rule))
         string = rule["steps"][2]
-        self.assertEqual((string["path"], string["line"], string["upstream"]), ((2, 6, 1), 764, 5549))
+        self.assertEqual((string["path"], string["upstream"]), ((2, 6, 1), 5549))
+        self.assertEqual(SNAPSHOT.splitlines()[string["line"] - 1].strip(), "1. Let _n_ be StringToBigInt(_prim_).")
         call, = string["calls"]
         self.assertEqual((call["name"], call["result"]), ("StringToBigInt", "BigInt|Undefined"))
         arg, = call["arguments"]
@@ -1203,7 +1240,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 175, "steps": 1070, "tests": 368, "assertions": 48, "calls": 439,
+            "rules": 180, "steps": 1076, "tests": 369, "assertions": 48, "calls": 439,
             "propagate": 281, "normal": 13, "refinements": 112, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -3570,6 +3607,19 @@ class Check(unittest.TestCase):
                              "ExtensibleName, Data(Boolean(false))", "creation_laws.hthr")
         self.reject_mutation(CREATION, "PrivateElementsName, Privates([])",
                              "PrivateElementsName, Data(Undefined)", "creation_laws.hthr")
+
+    def test_arithmetic_mutations_break_the_word_proofs(self):
+        self.reject_mutation(BIGINT_ARITHMETIC, "-x - 1", "-x + 1", "bigint_polynomial.hthr")
+        self.reject_mutation(BIGINT_ARITHMETIC, "x * y", "x + y", "bigint_context.hthr")
+        self.reject_mutation(DIRECTORY / "bigint_compiler.hthr", "BigN::recast(sign, w, size.value, x)",
+                             "BigN::recast(false, w, size.value, x)", "bigint_context.hthr")
+
+    def test_reordering_or_reversing_operands_breaks_transport(self):
+        compiler = DIRECTORY / "bigint_compiler.hthr"
+        self.reject_mutation(compiler, "Minus => x.sub(y)", "Minus => y.sub(x)", "bigint_context.hthr")
+        self.reject_mutation(compiler, "left.bind(λ x => right.bind(alg.binary(op, x)))",
+                             "right.bind(λ y => left.bind(λ x => alg.binary(op, x, y)))",
+                             "bigint_rewrite.hthr")
 
     def test_width_mutations_break_word_and_effect_proofs(self):
         self.reject_mutation(BIGINT_WIDTH, "BigN::signed(width.value, z)", "BigN::unsigned(width.value, z)",

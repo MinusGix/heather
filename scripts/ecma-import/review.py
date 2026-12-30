@@ -188,6 +188,7 @@ import number_predicates;
 import unbox;
 import bigint_conversions;
 import bigint_width;
+import bigint_arithmetic;
 import constructors;
 import creation;
 import realms;

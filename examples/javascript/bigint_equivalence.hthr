@@ -1,0 +1,63 @@
+// Exactly what a client of this expression language can distinguish.
+// The outer sign is fixed. In particular, testing both signs buys no
+// additional distinguishing power at a given width.
+import self::bigint_context;
+
+namespace BigProgram {
+    priv theorem recover<S>({ w: ℕ }, x: Eval<S, BitVec(w)>, sign: Bool, s: S):
+        x.map(BigN::read(sign, w)).map(BigN::word(w)).run(s) = x.run(s)
+    {
+        have undo := x.then_eq(λ b => Eval::pure(BigN::word(w, BigN::read(sign, w, b))), Eval::pure, s,
+            λ b t => cong_fn(λ c => (Ok(c), t), BigN::write_read(sign, w, b)));
+        x.map_map(BigN::read(sign, w), BigN::word(w), s).trans(undo).trans(x.bind_pure(s))
+    }
+
+    theorem contextual<A, S: Sort>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, width: JSSize, x, y: A → Eval<S, ℤ>,
+    ):
+        (∀ i: A, ∀ s: S, x(i).map(BigN::word(width.value)).run(s) = y(i).map(BigN::word(width.value)).run(s))
+            ↔ ∀ e: Expr<A>, ∀ s: S,
+        interpret(Apply(Narrow(sign, width), e), bigint(vm, symbol, p), x).run(s) =
+        interpret(Apply(Narrow(sign, width), e), bigint(vm, symbol, p), y).run(s)
+    {
+        let w := width.value;
+        let low := BigN::word(w);
+        let read := BigN::read(sign, w);
+        ⟨
+            λ same e s => {
+                have left := correct(e, vm, symbol, p, w, x);
+                have right := transport(e, bigint(vm, symbol, p), words(w), low, hom(vm, symbol, p, w),
+                    x, λ i => y(i).map(low), same);
+                have step := Eval::map_eq(compile(e, w, x), compile(e, w, y), read, s, left(s).symm.trans(right(s)));
+                observe(e, vm, symbol, p, sign, width, x, s).trans(step)
+                    .trans(observe(e, vm, symbol, p, sign, width, y, s).symm)
+            },
+            λ any i s => {
+                let e := Source(i);
+                let l := x(i).map(low);
+                let r := y(i).map(low);
+                have eq := observe(e, vm, symbol, p, sign, width, x, s).symm.trans(any(e, s))
+                    .trans(observe(e, vm, symbol, p, sign, width, y, s));
+                recover(l, sign, s).symm.trans(Eval::map_eq(l.map(read), r.map(read), low, s, eq))
+                    .trans(recover(r, sign, s))
+            },
+        ⟩
+    }
+
+    fn single(z: ℤ) → Unit → Eval<Unit, ℤ> { λ _ => Eval::pure(z) }
+
+    priv theorem injective<T>(x, y: T, eq: Eval::pure(x).run(()) = Eval::pure(y).run(())): x = y {
+        by ground(eq, Eval::pure)
+    }
+
+    theorem indistinguishable(vm: Calls<Unit>, symbol: ℕ, p: NumericText::Policy, sign: Bool, width: JSSize, x, y: ℤ):
+        Int::ModEq(2 ^ width.value, x, y) ↔ ∀ e: Expr<Unit>, ∀ s: Unit,
+        interpret(Apply(Narrow(sign, width), e), bigint(vm, symbol, p), single(x)).run(s)
+        = interpret(Apply(Narrow(sign, width), e), bigint(vm, symbol, p), single(y)).run(s)
+    {
+        have replace := contextual(vm, symbol, p, sign, width, single(x), single(y));
+        have mod := BigN::word_iff(width.value, x, y);
+        ⟨λ h => replace.mp(λ _ s => cong_fn(λ b => (Ok(b), s), mod.mpr(h))),
+            λ h => mod.mp(injective(_, _, replace.mpr(h)((), ())))⟩
+    }
+}

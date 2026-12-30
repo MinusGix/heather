@@ -1,0 +1,74 @@
+// Straight-line expressions on BigInt-producing operands. An input
+// is a computation, so even two reads of the same key can differ.
+import self::bigint_polynomial;
+import self::bigint_width_laws;
+
+namespace BigProgram {
+    inductive Unary {
+        Negative,
+        Invert,
+        Narrow(signed: Bool, size: JSSize),
+    }
+
+    inductive Binary {
+        Plus,
+        Minus,
+        Times,
+    }
+
+    inductive Expr<A> {
+        Source(key: A),
+        Literal(z: ℤ),
+        Apply(op: Unary, arg: Expr<A>),
+        Combine(op: Binary, left, right: Expr<A>),
+    }
+
+    struct Algebra<S, T> {
+        literal: ℤ → T,
+        unary: Unary → T → Eval<S, T>,
+        binary: Binary → T → T → Eval<S, T>,
+    }
+
+    fn interpret<A, S, T>(e: Expr<A>, alg: Algebra<S, T>, input: A → Eval<S, T>) → Eval<S, T> {
+        match e {
+            Source(a) => input(a),
+            Literal(z) => Eval::pure(alg.literal(z)),
+            Apply(op, _) with (x) => x.bind(alg.unary(op)),
+            Combine(op, _, _) with (left, right) => left.bind(λ x => right.bind(alg.binary(op, x))),
+        }
+    }
+
+    fn bigint<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy) → Algebra<S, ℤ> {
+        Algebra::mk(
+            λ z => z,
+            λ op x => match op {
+                Negative => Eval::pure(JSBigInt::unary_minus(x)),
+                Invert => Eval::pure(JSBigInt::bitwise_not(x)),
+                Narrow(sign, w) => vm.narrow(symbol, policy, sign, Number(w.number()), BigInt(x)),
+            },
+            λ op x y => Eval::pure(match op {
+                Plus => JSBigInt::add(x, y),
+                Minus => JSBigInt::subtract(x, y),
+                Times => JSBigInt::multiply(x, y),
+            }),
+        )
+    }
+
+    // Every temporary has w bits, even when the source mentions an
+    // intermediate width of Number.MAX_SAFE_INTEGER.
+    fn words<S>(w: ℕ) → Algebra<S, BitVec(w)> {
+        Algebra::mk(
+            BigN::word(w),
+            λ op x => Eval::pure(match op {
+                Negative => x.neg(),
+                Invert => x.complement(),
+                Narrow(sign, size) => BigN::recast(sign, w, size.value, x),
+            }),
+            λ op x y => Eval::pure(match op {
+                Plus => x.add(y),
+                Minus => x.sub(y),
+                Times => x.mul(y),
+            }),
+        )
+    }
+}

@@ -76,6 +76,82 @@ shows that even a known zero result must retain the second conversion.
 These statements start with the argument values. Evaluating the argument
 expressions themselves is a separate part of JavaScript.
 
+## How many bits must each intermediate keep?
+
+Suppose each call of `x` and `y` returns a BigInt or throws. The widths
+`n` and `m` are fixed, valid Numbers and the built-ins are the original
+functions.
+
+```js
+BigInt.asIntN(n, BigInt.asUintN(m, x() * y()) + ~x())
+```
+
+For m ≥ n, [`BigProgram::fuse`](../../examples/javascript/bigint_laws_examples.hthr)
+reduces this to three reads and n-bit arithmetic. Read x, y, then x
+again. If the reads succeed with low words a, b, c, return the signed
+value of `a * b + ~c`. Any throw stops the computation at that read and
+retains the state there. In particular, a and c may differ.
+`no_cancellation` exhibits a second read that throws, even in
+`BigInt.asIntN(0, x() - x())`.
+
+[`BigProgram::observe`](../../examples/javascript/bigint_context.hthr)
+proves a general translation. Its [expression language](../../examples/javascript/bigint_compiler.hthr)
+has effectful reads, literals, unary minus, complement, addition,
+subtraction, multiplication and either cast. Every temporary can use
+the final width n. A cast to at least n bits disappears. For m < n the
+compiler keeps m low bits and then sign-extends or zero-extends them.
+This also handles n = 0. It makes no assumption about the size of the
+unbounded intermediate results.
+
+The [proof](../../examples/javascript/bigint_rewrite.hthr) separates
+sequencing from algebra. Each operation must commute with taking the
+low n bits. The induction then transports that property through
+successful reads, state changes and exceptional exits. The ESMeta
+[expression reader](../../scripts/ecma-import/arithmetic_tree.py) checks the five
+[translated methods](../../examples/javascript/bigint_arithmetic.hthr)
+using explicit integer applications, independently of the
+[ecmarkup expression parser](../../scripts/ecma-import/arithmetic_model.py).
+
+There is a converse. [`contextual`](../../examples/javascript/bigint_equivalence.hthr)
+proves that two input implementations agree in **every** such
+expression at a fixed final width and signedness exactly when each
+input agrees on the low bits, thrown values and resulting states
+from every initial state. A context with a single read suffices to
+detect a difference. For constant integers this is congruence modulo
+2ⁿ. Either choice of final signedness gives the same equivalence.
+
+This theorem begins with typed BigInt computations. It does not move
+property lookups, resolve overloaded `+` or hoist the conversions of
+object-valued arguments. For instance, the signed right shift is
+outside this fragment. Two inputs that differ by 2⁸ agree on eight
+bits, but `0n >> 1n` and `256n >> 1n` differ even after an eight-bit cast.
+
+## Can multiplication hide a lost bit?
+
+[`Calls::narrow_twice_iff`](../../examples/javascript/bigint_optimal.hthr)
+proves that n ≤ m is also necessary for removing a direct inner cast
+on all inputs. If m < n, the witness 2ᵐ becomes zero inside the expression
+and has a nonzero direct read, for any choice of signs.
+
+Now insert a multiply and an addition.
+
+```js
+BigInt.asIntN(32, 8n * BigInt.asUintN(m, z) + b)
+BigInt.asIntN(32, 8n * z + b)
+```
+
+The results agree for all BigInts z **exactly when m ≥ 29**,
+for any BigInt b. At m = 28 and z = 2²⁸ the difference before the
+final cast is 2³¹. Multiplication by 8 shifts three zeros into the low
+bits, so losing the next three high bits is harmless.
+
+[`BigN::affine_iff`](../../examples/javascript/bigint_affine.hthr)
+gives the exact criterion for any multiplier a and offset b. Removing
+the inner cast preserves the final read on every z iff 2ⁿ divides
+a × 2ᵐ. The difference between z and the inner read is always a
+multiple of 2ᵐ, and testing z = 2ᵐ forces that divisibility.
+For a = 2ᵏ the condition is n ≤ k + m. Both signs are arbitrary.
+
 ## Which widths reach the value hook?
 
 ```js
@@ -209,6 +285,8 @@ scripts/ecma-import/draft.py
 target/release/heather check examples/javascript/bigint_examples.hthr
 target/release/heather wire --only Calls::narrow_twice examples/javascript/bigint_width_laws.hthr -o target/narrow.k1
 target/release/heather replay target/narrow.k1
+target/release/heather wire --only BigProgram::fuse examples/javascript/bigint_laws_examples.hthr -o target/fuse.k1
+target/release/heather replay target/fuse.k1
 scripts/ecma-import/compare-widths.py --engine node --replay
 scripts/ecma-import/compare-bigentries.py --engine node --replay
 scripts/ecma-import/shell_tests.py --group bigint-conversions --engine node /path/to/test262

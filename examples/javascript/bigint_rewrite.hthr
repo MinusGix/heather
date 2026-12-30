@@ -1,0 +1,77 @@
+// An effectful homomorphism is enough to change the representation
+// at every node, including the caller-supplied inputs.
+import self::bigint_compiler;
+
+namespace BigProgram {
+    fn Rel<S, T, U>(f: T → U, x: Eval<S, T>, y: Eval<S, U>) → Sort {
+        ∀ s: S, x.map(f).run(s) = y.run(s)
+    }
+
+    theorem pure<S, T, U>(f: T → U, x: T, y: U, eq: f(x) = y): Rel<S, T, U>(f, Eval::pure(x), Eval::pure(y)) {
+        λ s => cong_fn(λ v => (Ok(v), s), eq)
+    }
+
+    theorem chain<S, T, U>(
+        f: T → U, x: Eval<S, T>, y: Eval<S, U>, g: T → Eval<S, T>, h: U → Eval<S, U>,
+        input: Rel(f, x, y),
+        step: ∀ a: T, Rel(f, g(a), h(f(a))),
+    ): Rel(f, x.bind(g), y.bind(h)) {
+        λ s => {
+            have first := x.sequence(g, λ z => Eval::pure(f(z)), s).symm;
+            have change := x.then_eq(λ z => g(z).map(f), λ z => h(f(z)), s, step);
+            have nest := x.sequence(λ z => Eval::pure(f(z)), h, s);
+            first.trans(change).trans(nest).trans(
+                Eval::bind_eq(x.map(f), y, h, h, s, input(s), λ _ _ => Refl())
+            )
+        }
+    }
+
+    struct Hom<S, T, U>(a: Algebra<S, T>, b: Algebra<S, U>, f: T → U) {
+        literal: ∀ z: ℤ, f(a.literal(z)) = b.literal(z),
+        unary: ∀ op: Unary, ∀ x: T, Rel(f, a.unary(op, x), b.unary(op, f(x))),
+        binary: ∀ op: Binary, ∀ x: T, ∀ y: T, Rel(f, a.binary(op, x, y), b.binary(op, f(x), f(y))),
+    }
+
+    theorem transport<A, S, T, U>(
+        e: Expr<A>, a: Algebra<S, T>, b: Algebra<S, U>, f: T → U,
+        h: Hom(a, b, f),
+        x: A → Eval<S, T>, y: A → Eval<S, U>,
+        inputs: ∀ i: A, Rel(f, x(i), y(i)),
+    ): Rel(f, interpret(e, a, x), interpret(e, b, y)) {
+        match e {
+            Source(i) => inputs(i),
+            Literal(z) => pure(f, _, _, h.literal(z)),
+            Apply(op, arg) with (ih) => chain(f, _, _, a.unary(op), b.unary(op), ih, h.unary(op)),
+            Combine(op, l, r) with (left, right) => chain(f, _, _,
+                λ v => interpret(r, a, x).bind(a.binary(op, v)),
+                λ v => interpret(r, b, y).bind(b.binary(op, v)),
+                left, λ v => chain(f, _, _, a.binary(op, v), b.binary(op, f(v)), right, h.binary(op, v))),
+        }
+    }
+
+    // Expose a single sequencing step while keeping the subexpressions abstract.
+    theorem interpret_combine<A, S, T>(alg: Algebra<S, T>, f: A → Eval<S, T>, op: Binary, a, b: Expr<A>):
+        interpret(Combine(op, a, b), alg, f)
+        = interpret(a, alg, f).bind(λ x => interpret(b, alg, f).bind(alg.binary(op, x)))
+    {
+        Refl()
+    }
+
+    theorem interpret_apply<A, S, T>(alg: Algebra<S, T>, f: A → Eval<S, T>, op: Unary, a: Expr<A>):
+        interpret(Apply(op, a), alg, f) = interpret(a, alg, f).bind(alg.unary(op))
+    {
+        Refl()
+    }
+
+    theorem interpret_source<A, S, T>(
+        alg: Algebra<S, T>, f: A → Eval<S, T>, k: A,
+    ): interpret(Source(k), alg, f) = f(k) {
+        Refl()
+    }
+
+    theorem interpret_literal<A, S, T>(alg: Algebra<S, T>, f: A → Eval<S, T>, z: ℤ):
+        interpret(Literal(z), alg, f) = Eval::pure(alg.literal(z))
+    {
+        Refl()
+    }
+}

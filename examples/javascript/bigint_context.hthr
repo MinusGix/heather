@@ -1,0 +1,67 @@
+// For a final signed or unsigned read, run the expression at the
+// width of that read. No intermediate width restriction is needed.
+import self::bigint_rewrite;
+
+namespace BigProgram {
+    priv theorem unary<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, w: ℕ, op: Unary, x: ℤ):
+        Rel(BigN::word(w), bigint(vm, symbol, p).unary(op, x), words(w).unary(op, BigN::word(w, x)))
+    {
+        match op {
+            Negative => pure(_, _, _, BigN::word_minus(w, x)),
+            Invert => pure(_, _, _, BigN::word_not(w, x)),
+            Narrow(sign, width) => λ s => {
+                have ok := vm.width_bigint(symbol, p, sign, width, x, s);
+                have eq := Eval::bind_ok(ok, λ z => Eval::pure(BigN::word(w, z)));
+                eq.trans(cong_fn(λ y => (Ok(y), s), BigN::word_recast(sign, w, width.value, x)))
+            },
+        }
+    }
+
+    priv theorem binary<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, w: ℕ, op: Binary, x, y: ℤ):
+        Rel(BigN::word(w), bigint(vm, symbol, p).binary(op, x, y),
+            words(w).binary(op, BigN::word(w, x), BigN::word(w, y)))
+    {
+        match op {
+            Plus => pure(_, _, _, BitVec::of_int_add(w, x, y)),
+            Minus => pure(_, _, _, BitVec::of_int_sub(w, x, y)),
+            Times => pure(_, _, _, BitVec::of_int_mul(w, x, y)),
+        }
+    }
+
+    theorem hom<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, w: ℕ,
+    ): Hom(bigint(vm, symbol, p), words(w), BigN::word(w)) {
+        Hom::mk(λ _ => Refl(), unary(vm, symbol, p, w), binary(vm, symbol, p, w))
+    }
+
+    fn compile<A, S>(e: Expr<A>, w: ℕ, input: A → Eval<S, ℤ>) → Eval<S, BitVec(w)> {
+        interpret(e, words(w), λ i => input(i).map(BigN::word(w)))
+    }
+
+    theorem correct<A, S>(
+        e: Expr<A>, vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, w: ℕ, input: A → Eval<S, ℤ>,
+    ): Rel(BigN::word(w), interpret(e, bigint(vm, symbol, p), input), compile(e, w, input)) {
+        transport(e, bigint(vm, symbol, p), words(w), BigN::word(w), hom(vm, symbol, p, w),
+            input, λ i => input(i).map(BigN::word(w)), λ _ _ => Refl())
+    }
+
+    theorem observe<A, S: Sort>(
+        e: Expr<A>, vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, width: JSSize, input: A → Eval<S, ℤ>,
+        s: S,
+    ):
+        interpret(Apply(Narrow(sign, width), e), bigint(vm, symbol, p), input).run(s)
+        = compile(e, width.value, input).map(BigN::read(sign, width.value)).run(s)
+    {
+        let w: ℕ := width.value;
+        let action: Eval<S, ℤ> := interpret(e, bigint(vm, symbol, p), input);
+        let read: BitVec(w) → ℤ := BigN::read(sign, w);
+        let low: ℤ → BitVec(w) := BigN::word(w);
+        have step := action.then_eq(λ z => vm.narrow(symbol, p, sign, Number(width.number()), BigInt(z)),
+            λ z => Eval::pure(read(low(z))), s, λ z t =>
+            vm.width_bigint(symbol, p, sign, width, z, t)
+            .trans(cong_fn(λ v => (Ok(v), t), BigN::view(sign, w, z))));
+        have carried := correct(e, vm, symbol, p, w, input);
+        step.trans(action.map_map(low, read, s).symm)
+            .trans(Eval::map_eq(action.map(low), compile(e, w, input), read, s, carried(s)))
+    }
+}

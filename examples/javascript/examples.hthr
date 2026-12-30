@@ -29,6 +29,7 @@ import self::integer_observations;
 import self::bigint_count;
 import self::bigint_shot_laws;
 import self::bigint_fractional;
+import self::bigint_laws_examples;
 import self::draft_width_laws;
 import self::receiver_examples;
 import self::realm_laws;

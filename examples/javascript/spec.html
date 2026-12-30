@@ -79,6 +79,78 @@
           </emu-alg>
         </emu-clause>
 
+        <emu-clause id="sec-numeric-types-bigint-unaryMinus" type="numeric method">
+          <h1>
+            BigInt::unaryMinus (
+              _x_: a BigInt,
+            ): a BigInt
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. If _x_ = *0*<sub>ℤ</sub>, return *0*<sub>ℤ</sub>.
+            1. Return -_x_.
+          </emu-alg>
+        </emu-clause>
+
+        <emu-clause id="sec-numeric-types-bigint-bitwiseNOT" type="numeric method">
+          <h1>
+            BigInt::bitwiseNOT (
+              _x_: a BigInt,
+            ): a BigInt
+          </h1>
+          <dl class="header">
+            <dt>description</dt>
+            <dd>It returns the one's complement of _x_.</dd>
+          </dl>
+          <emu-alg>
+            1. Return -_x_ - *1*<sub>ℤ</sub>.
+          </emu-alg>
+        </emu-clause>
+
+        <emu-clause id="sec-numeric-types-bigint-multiply" type="numeric method">
+          <h1>
+            BigInt::multiply (
+              _x_: a BigInt,
+              _y_: a BigInt,
+            ): a BigInt
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. Return _x_ × _y_.
+          </emu-alg>
+          <emu-note>Even if the result has a much larger bit width than the input, the exact mathematical answer is given.</emu-note>
+        </emu-clause>
+
+        <emu-clause id="sec-numeric-types-bigint-add" type="numeric method">
+          <h1>
+            BigInt::add (
+              _x_: a BigInt,
+              _y_: a BigInt,
+            ): a BigInt
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. Return _x_ + _y_.
+          </emu-alg>
+        </emu-clause>
+
+        <emu-clause id="sec-numeric-types-bigint-subtract" type="numeric method">
+          <h1>
+            BigInt::subtract (
+              _x_: a BigInt,
+              _y_: a BigInt,
+            ): a BigInt
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. Return _x_ - _y_.
+          </emu-alg>
+        </emu-clause>
+
         <emu-clause id="sec-numeric-types-bigint-lessThan" type="numeric method">
           <h1>
             BigInt::lessThan (

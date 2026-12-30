@@ -1,0 +1,50 @@
+// Exact precision needed by a multiply-add under a final BigInt cast.
+import self::bigint_optimal;
+
+namespace BigN {
+    theorem affine_iff(outer, inner: Bool, n, m: ℕ, a, b: ℤ):
+        (∀ z: ℤ, cast(outer, n, a * cast(inner, m, z) + b) = cast(outer, n, a * z + b))
+            ↔ Int::ModEq(2 ^ n, a * OfNat(2 ^ m), 0)
+    {
+        ⟨
+            λ all => {
+                have same := all(OfNat(2 ^ m));
+                rw(power_vanishes) in same;
+                have ok := cast_iff(outer, n, _, _).mp(same.symm);
+                Congruent::mk(ok.factor, by ring(ok.equation))
+            },
+            λ multiple z => {
+                have delta := word_iff(m, _, _).mp(preserves(inner, m, z));
+                cast_iff(outer, n, _, _).mpr(Congruent::mk(delta.factor * multiple.factor, {
+                    calc {
+                        a * cast(inner, m, z) + b = a * z + b + delta.factor * (a * OfNat(2 ^ m)) := by ring(delta.equation),
+                        _ = a * z + b + delta.factor * multiple.factor * OfNat(2 ^ n) := by ring(multiple.equation),
+                    }
+                }))
+            },
+        ⟩
+    }
+
+    theorem power_zero_iff(sign: Bool, n, m: ℕ): cast(sign, n, OfNat(2 ^ m)) = 0 ↔ n <= m {
+        ⟨
+            λ h => le_of_not_lt(m, n, λ bad => {
+                have no := loss(sign, sign, n, m, bad);
+                rw(power_vanishes, cast_zero) in no;
+                no(h.symm)
+            }),
+            λ fits => {
+                have yes := collapse(sign, sign, n, m, fits, OfNat(2 ^ m));
+                rw(power_vanishes, cast_zero) in yes;
+                yes.symm
+            },
+        ⟩
+    }
+
+    theorem scale_iff(outer, inner: Bool, n, m, k: ℕ, b: ℤ):
+        (∀ z: ℤ, cast(outer, n, OfNat(2 ^ k) * cast(inner, m, z) + b)
+            = cast(outer, n, OfNat(2 ^ k) * z + b)) ↔ n <= k + m
+    {
+        rw(affine_iff, -Int::of_nat_mul, -pow_add, -cast_iff(outer, n, OfNat(2 ^ (k + m)), 0),
+            cast_zero, power_zero_iff)
+    }
+}

@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 175 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 180 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -165,7 +165,7 @@ which definition implements a method. Each implementation's parameters
 and result must match the common table signature.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 1070 numbered steps and indexes 320 conditions and 48 assertions.
+the 1076 numbered steps and indexes 321 conditions and 48 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
 input types and completion markers at 439 sites. Of these calls 281
 propagate an abrupt completion with `?`. The thirteen remaining `!` sites each require an
@@ -248,6 +248,7 @@ and produce a perfectly well-typed definition.
 | `GetFunctionRealm`, `GetPrototypeFromConstructor` | [Follow bound functions and proxies after the prototype read](#how-a-constructor-finds-its-prototype) |
 | `MakeBasicObject`, `OrdinaryObjectCreate`, `OrdinaryCreateFromConstructor` | [Allocate a fresh ordinary object and initialize its internal slots](#constructing-number-and-boolean-objects) |
 | `BigInt`, `ToBigInt`, `NumberToBigInt` | [Classify and count the integers that survive a round trip](javascript-safe-integers.md#which-integers-survive-a-round-trip) |
+| BigInt unary minus, complement, addition, subtraction and multiplication | [Evaluate typed expressions at their final width](javascript-bigint.md#how-many-bits-must-each-intermediate-keep) |
 | `ToBigInt64`, `ToBigUint64`, `BigInt.asIntN`, `BigInt.asUintN` | [Read a fixed-width word and find the minimum signed width](javascript-bigint.md) |
 | `Number`, `Boolean` | Call as a function or construct with a supplied new target |
 | Five `This…Value` operations, five `valueOf` methods, Boolean and String `toString`, Symbol `[Symbol.toPrimitive]` | [Check primitive data slots and prove a law about boxing](#when-does-boxing-preserve-valueof) |
@@ -1327,7 +1328,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-175-rule count covers the released algorithms only.
+180-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1348,7 +1349,7 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 158 selected clauses, 130 changed. Several variables were renamed,
+Of 163 selected clauses, 132 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
@@ -1356,7 +1357,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. All 175 rules agreed, including the additional
+numeric guard. All 180 rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1400,7 +1401,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 86 of the 156 clauses present in both editions. The two Map
+changed 86 of the 161 clauses present in both editions. The two Map
 insertion methods have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
 
@@ -1455,7 +1456,7 @@ absence only for this exact digest. The following changes deserve particular car
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The review reports 170 direct comparisons and three qualified ones.
+  patterns. The review reports 175 direct comparisons and three qualified ones.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -1484,7 +1485,7 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-176 blocks and 1070 lines. The extra block is inside the String row
+181 blocks and 1076 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
@@ -1492,8 +1493,8 @@ counts describe the input syntax and say nothing about conformance.
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
 | Let | 327 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 312 | 2,935 | Generalize the refinements and branch joins |
-| Return | 221 | 2,599 | Completion Records, including empty values |
+| If | 313 | 2,935 | Generalize the refinements and branch joins |
+| Return | 226 | 2,599 | Completion Records, including empty values |
 | Set | 46 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 7 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
@@ -1511,7 +1512,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 175 rules. ESMeta 0.7.3
+the primary source body for each of our 180 rules. ESMeta 0.7.3
 omits the table referenced by `ToBigInt`. It covers 438 call sites.
 The extra call to `StringToBigInt` is checked from ecmarkup alone.
 Two pairs of built-ins
@@ -1524,6 +1525,11 @@ For the four width conversions the [structured reader](../../scripts/ecma-import
 interprets the modulo and conditional subtraction as fixed-width word
 reads. The [bit-vector proof](javascript-bigint.md) checks those reads
 against the integer arithmetic generated from ecmarkup.
+
+The [BigInt expression reader](../../scripts/ecma-import/arithmetic_tree.py)
+uses explicit integer applications for the five arithmetic trees. Its
+equations check variable binding, grouping, signs and operand order
+against a separate precedence parser over ecmarkup.
 
 The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
@@ -1562,8 +1568,8 @@ translates the rounding claims separately. A change in quantifier can
 change a theorem even when the algorithm has no edits. See the
 [edition comparison](javascript-safe-integers.md#checking-the-notes-as-claims).
 
-All 144 operation step trees matched. Of the 144 normalized signatures,
-139 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
+All 149 operation step trees matched. Of the 149 normalized signatures,
+144 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
 omitting the two infinities. Both branches are present in its tree.
 It gives a Number for the non-negative integral Number in `ToLength`
 and a math value for the non-negative integer in both `ToIndex` and

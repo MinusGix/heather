@@ -1,0 +1,70 @@
+// If an inner cast discards even one bit of the final word, 2^m
+// witnesses the loss, independently of both signedness choices.
+import self::bigint_equivalence;
+import self::bigint_fast;
+import std::num::pow2;
+
+namespace BigN {
+    theorem cast_zero(sign: Bool, w: ℕ): cast(sign, w, 0) = 0 {
+        match sign {
+            false => natural_fixed(w, 0).mpr(Nat::width_le.mpr(pow_two_pos(w))),
+            true => minimum_width(w, 0).mpr(nonneg(w)),
+        }
+    }
+
+    theorem power_vanishes(sign: Bool, m: ℕ): cast(sign, m, OfNat(2 ^ m)) = 0 {
+        have eq := cast_period(sign, m, 0, 1);
+        rw(Int::zero_add, Int::one_mul) in eq;
+        eq.trans(cast_zero(sign, m))
+    }
+
+    theorem loss(outer, inner: Bool, n, m: ℕ, wider: m < n):
+        cast(outer, n, cast(inner, m, OfNat(2 ^ m))) ≠ cast(outer, n, OfNat(2 ^ m))
+    {
+        rw(power_vanishes, cast_zero);
+        λ same => {
+            have found := preserves(outer, n, OfNat(2 ^ m));
+            rw(-same) in found;
+            have u: unsigned(n, 0) = unsigned(n, OfNat(2 ^ m)) := unsigned_word(n, 0)
+                .trans(cong_fn(λ b => OfNat(BitVec::to_nat(b)), found))
+                .trans(unsigned_word(n, OfNat(2 ^ m)).symm);
+            have keep := natural_fixed(n, 2 ^ m).mpr(Nat::width_le.mpr(Nat::pow_two_lt_mono(m, n, wider)));
+            have zero: unsigned(n, 0) = 0 := cast_zero(false, n);
+            have impossible := Int::of_nat_inj(0, 2 ^ m, zero.symm.trans(u).trans(keep));
+            have pos := pow_two_pos(m);
+            lt_irrefl(0, by omega)
+        }
+    }
+
+    theorem collapse_iff(outer, inner: Bool, n, m: ℕ):
+        (∀ z: ℤ, cast(outer, n, cast(inner, m, z)) = cast(outer, n, z)) ↔ n <= m
+    {
+        ⟨λ all => le_of_not_lt(m, n, λ h => loss(outer, inner, n, m, h)(all(_))),
+            λ ok => collapse(outer, inner, n, m, ok)⟩
+    }
+}
+
+namespace Calls {
+    priv theorem same_answer<S>(s: S, a, b: ℤ, eq: Eval::pure(a).run(s) = Eval::pure(b).run(s)): a = b {
+        by ground(eq, Eval::pure)
+    }
+
+    theorem narrow_twice_iff<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, outer, inner: Bool, n, m: JSSize, s: S,
+    ):
+        (∀ v: Value, vm.narrow(symbol, p, inner, Number(m.number()), v).bind(
+            λ z => vm.narrow(symbol, p, outer, Number(n.number()), BigInt(z))
+        ).run(s) = vm.narrow(symbol, p, outer, Number(n.number()), v).run(s)) ↔ n.value <= m.value
+    {
+        ⟨
+            λ all => BigN::collapse_iff(outer, inner, n.value, m.value).mp(λ z => {
+                let next := λ (t: ℤ) => vm.narrow(symbol, p, outer, Number(n.number()), BigInt(t));
+                have first := Eval::bind_ok(vm.width_bigint(symbol, p, inner, m, z, s), next);
+                have second := vm.width_bigint(symbol, p, outer, n, BigN::cast(inner, m.value, z), s);
+                have last := vm.width_bigint(symbol, p, outer, n, z, s);
+                same_answer(s, _, _, first.trans(second).symm.trans(all(BigInt(z))).trans(last))
+            }),
+            λ ok v => vm.narrow_twice(symbol, p, outer, inner, n, m, ok, v, s),
+        ⟩
+    }
+}

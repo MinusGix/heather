@@ -1,0 +1,60 @@
+// At a fixed observation width, every translated ring operation
+// can work entirely on words. A narrower cast needs a real extension.
+import self::bigint_arithmetic;
+import self::bigint_residues;
+
+namespace JSBigInt {
+    theorem negate(x: ℤ): unary_minus(x) = -x {
+        rw(unary_minus);
+        if h: x == 0 {
+            rw(h);
+            Refl()
+        } else {
+            Refl()
+        }
+    }
+
+    theorem invert(x: ℤ): bitwise_not(x) = -(x + 1) { rw(bitwise_not); by ring }
+
+    theorem inverse(x: ℤ): bitwise_not(bitwise_not(x)) = x { rw(invert, invert); by ring }
+}
+
+namespace BigN {
+    theorem word_minus(w: ℕ, z: ℤ): word(w, JSBigInt::unary_minus(z)) = word(w, z).neg() {
+        rw(JSBigInt::negate);
+        BitVec::of_int_neg(w, z)
+    }
+
+    theorem word_not(w: ℕ, z: ℤ): word(w, JSBigInt::bitwise_not(z)) = word(w, z).complement() {
+        rw(JSBigInt::invert, BitVec::complement_eq_neg, word, BitVec::of_int_neg, BitVec::of_int_add);
+        Refl()
+    }
+
+    fn extend(sign: Bool, n, m: ℕ, b: BitVec(m)) → BitVec(n) {
+        if sign { b.sresize(n) } else { b.resize(n) }
+    }
+
+    theorem read_extend(sign: Bool, n, m: ℕ, b: BitVec(m), fits: m <= n):
+        word(n, read(sign, m, b)) = extend(sign, n, m, b)
+    {
+        match sign {
+            false => Refl(),
+            true => cong_fn(word(n), BitVec::to_int_sresize(b, n, fits).symm)
+                .trans(write_read(true, n, b.sresize(n))),
+        }
+    }
+
+    fn recast(sign: Bool, n, m: ℕ, x: BitVec(n)) → BitVec(n) {
+        if n <= m { x } else { extend(sign, n, m, x.resize(m)) }
+    }
+
+    theorem word_recast(sign: Bool, n, m: ℕ, z: ℤ): word(n, cast(sign, m, z)) = recast(sign, n, m, word(n, z)) {
+        rw(recast);
+        if fits: n <= m {
+            rw(-narrow(n, m, fits, cast(sign, m, z)), preserves, narrow(n, m, fits, z))
+        } else {
+            have smaller: m <= n := le_of_not_lt(_, _, λ bad => fits(by omega));
+            rw(view, read_extend(sign, n, m, word(m, z), smaller), narrow(m, n, smaller, z))
+        }
+    }
+}

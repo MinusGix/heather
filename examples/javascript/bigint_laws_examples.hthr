@@ -1,0 +1,121 @@
+// Small clients of the general results. Inputs can carry state or
+// raise arbitrary JS values, even under a final cast to zero bits.
+import self::bigint_affine;
+
+namespace BigProgram {
+    // asIntN(width, asUintN(temp, x*y) + ~x)
+    fn pipeline(temp: JSSize) → Expr<Bool> {
+        Combine(Plus, Apply(Narrow(false, temp), Combine(Times, Source(false), Source(true))),
+            Apply(Invert, Source(false)))
+    }
+
+    priv theorem continue_with<S, A, B, C>(
+        x: Eval<S, A>, f: A → Eval<S, B>, g: B → Eval<S, C>, h: A → Eval<S, C>, s: S,
+        same: ∀ a: A, ∀ t: S, f(a).bind(g).run(t) = h(a).run(t),
+    ): x.bind(f).bind(g).run(s) = x.bind(h).run(s) {
+        x.sequence(f, g, s).symm.trans(x.then_eq(_, _, s, same))
+    }
+
+    priv theorem schedule<S, T>(
+        model, x, y: Eval<S, T>, inv, cut: T → T, mul, add: T → T → T, result: T → ℤ, s: S,
+        keep: ∀ v: T, cut(v) = v,
+        shape: model = x.bind(λ a => y.map(λ b => mul(a, b))).map(cut).bind(λ t =>
+            x.map(inv).map(λ c => add(t, c))),
+    ):
+        model.map(result).run(s)
+        = x.bind(λ a => y.bind(λ b => x.map(λ c => result(add(mul(a, b), inv(c)))))).run(s)
+    {
+        rw(shape);
+        let times := λ (a: T) => y.map(λ b => mul(a, b));
+        let trim := λ (t: T) => Eval::pure<S, T>(cut(t));
+        let rest := λ (t: T) => x.map(λ z => inv(z)).map(λ c => add(t, c));
+        let out := λ (t: T) => Eval::pure<S, ℤ>(result(t));
+        let finish := λ (t: T) => rest(t).bind(out);
+        let last := λ (t: T) => x.map(λ z => result(add(t, inv(z))));
+        let after := λ (a: T) => y.bind(λ b => last(mul(a, b)));
+        have erase := x.bind(times).then_eq(trim, Eval::pure, s,
+            λ t u => cong_fn(λ b => (Ok(b), u), keep(t))).trans(x.bind(times).bind_pure(s));
+        have step := Eval::bind_eq(x.bind(times).bind(trim), x.bind(times), finish, last, s, erase,
+            λ t u => continue_with(x.map(λ z => inv(z)), λ c => Eval::pure(add(t, c)), out,
+                λ c => out(add(t, c)), u, λ _ _ => Refl()).trans(
+                x.map_map(λ z => inv(z), λ c => result(add(t, c)), u)
+            ));
+        x.bind(times).bind(trim).sequence(rest, out, s).symm
+            .trans(step)
+            .trans(continue_with(x, times, last, after, s,
+                λ a u => y.sequence(λ b => Eval::pure(mul(a, b)), last, u).symm))
+    }
+
+    priv theorem pipeline_steps<S, T>(temp: JSSize, alg: Algebra<S, T>, f: Bool → Eval<S, T>):
+        interpret(pipeline(temp), alg, f) =
+        f(false).bind(λ x => f(true).bind(alg.binary(Times, x))).bind(alg.unary(Narrow(false, temp)))
+        .bind(λ t => f(false).bind(alg.unary(Invert)).bind(alg.binary(Plus, t)))
+    {
+        rw(pipeline, interpret_combine(alg, f), interpret_apply(alg, f), interpret_combine(alg, f), interpret_apply(alg, f), interpret_source(alg, f, false), interpret_source(alg, f, true))
+    }
+
+    priv theorem on_words<S>(temp: JSSize, w: ℕ, f: Bool → Eval<S, BitVec(w)>):
+        interpret(pipeline(temp), words(w), f)
+        = f(false).bind(λ a => f(true).map(λ b => a.mul(b))).map(BigN::recast(false, w, temp.value))
+        .bind(λ t => f(false).map(λ z => z.complement()).map(λ c => t.add(c)))
+    {
+        pipeline_steps(temp, words(w), f)
+    }
+
+    priv theorem execute<S>(
+        temp: JSSize, w: ℕ, f: Bool → Eval<S, BitVec(w)>, model: Eval<S, BitVec(w)>, s: S,
+        fits: w <= temp.value,
+        shape: model = interpret(pipeline(temp), words(w), f),
+    ):
+        model.map(BigN::read(true, w)).run(s)
+        = f(false).bind(λ x => f(true).bind(λ y => f(false).map(λ z =>
+            BigN::read(true, w, x.mul(y).add(z.complement()))))).run(s)
+    {
+        have keep: ∀ t: BitVec(w), BigN::recast(false, w, temp.value, t) = t := λ t => {
+            rw(BigN::recast);
+            if h: w <= temp.value { Refl() } else { false_elim(h(fits)) }
+        };
+        schedule(model, f(false), f(true), λ b => b.complement(),
+            BigN::recast(false, w, temp.value), λ a b => a.mul(b), λ a b => a.add(b),
+            BigN::read(true, w), s, keep, shape.trans(on_words(temp, w, f)))
+    }
+
+    theorem fuse<S: Sort>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, width, temp: JSSize, read: Bool → Eval<S, ℤ>, s: S,
+        fits: width.value <= temp.value,
+    ):
+        interpret(Apply(Narrow(true, width), pipeline(temp)), bigint(vm, symbol, p), read).run(s)
+        = read(false).map(BigN::word(width.value)).bind(λ x =>
+            read(true).map(BigN::word(width.value)).bind(λ y =>
+                read(false).map(BigN::word(width.value)).map(λ z =>
+                    BigN::read(true, width.value, x.mul(y).add(z.complement()))))).run(s)
+    {
+        let w := width.value;
+        observe(pipeline(temp), vm, symbol, p, true, width, read, s)
+            .trans(execute(temp, w, λ b => read(b).map(BigN::word(w)), compile(pipeline(temp), w, read),
+                s, fits, by rw(compile)))
+    }
+
+    fn second_throws(v: Value) → Unit → Eval<ℕ, ℤ> {
+        λ _ => Eval::mk(λ n => if n = 0 { (Ok(7), 1) } else { (Err(v), n + 1) })
+    }
+
+    theorem no_cancellation(vm: Calls<ℕ>, symbol: ℕ, p: NumericText::Policy, v: Value):
+        interpret(Apply(Narrow(true, JSSize::zero), Combine(Minus, Source(()), Source(()))),
+            bigint(vm, symbol, p), second_throws(v)).run(0) = (Err(v), 2)
+    {
+        observe(Combine(Minus, Source(()), Source(())), vm, symbol, p, true, JSSize::zero,
+            second_throws(v), 0)
+    }
+}
+
+namespace BigN {
+    theorem three_low_bits(outer, inner: Bool, m: ℕ, b: ℤ):
+        (∀ z: ℤ, cast(outer, 32, 8 * cast(inner, m, z) + b)
+            = cast(outer, 32, 8 * z + b)) ↔ 29 <= m
+    {
+        have h := scale_iff(outer, inner, 32, m, 3, b);
+        have iff: 32 <= 3 + m ↔ 29 <= m := ⟨λ _ => by omega, λ _ => by omega⟩;
+        h.trans(iff)
+    }
+}
