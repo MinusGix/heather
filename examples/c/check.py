@@ -6,7 +6,9 @@ import difflib
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
+import sys
 import tempfile
 
 from read import Reader, Unsupported, module, parse, sha256
@@ -111,6 +113,50 @@ def fixtures(tmp, opt):
 def drivers():
     return [(os.environ.get("GCC", "gcc"), "linux"),
             (os.environ.get("MINGW_CC", "x86_64-w64-mingw32-gcc"), "mingw")]
+
+
+def database(tmp):
+    """Two different programs from the same source. Keep the working directory and argument order."""
+    header = tmp / "generated headers"
+    header.mkdir()
+    (header / "config.h").write_text("#define BIAS VALUE\n")
+    (tmp / "includes.rsp").write_text('-I"generated headers"\n')
+    path = tmp / "test file.c"
+    path.write_text('#include "config.h"\nunsigned f(unsigned x) { unsigned y = BIAS; return x + y; }\n')
+    db = tmp / "compile_commands.json"
+    receipt = tmp / "receipt.json"
+    saved = tmp / "command.i"
+    clang = os.environ.get("CLANG", "clang")
+    common = [clang, "-std=c11", "-DVALUE=10", "-UVALUE", "@includes.rsp"]
+    args = [*common, "-DVALUE=5", "-c", path.name, "-o", "a.o", "-MMD", "-MF", "a.d"]
+    base = {"directory": str(tmp), "file": path.name}
+    db.write_text(json.dumps([{**base, "arguments": args},
+                              {**base, "command": shlex.join([*common, "-DVALUE=6", "-c", path.name])}]))
+    cmd = [sys.executable, HERE / "read.py", path, "f", "--database", db, "--receipt", receipt,
+           "--save-input", saved]
+
+    def reject(reason):
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        require(p.returncode and reason in p.stderr, (reason, p.stderr))
+
+    reject("--entry")
+    for i in range(2):
+        data = subprocess.check_output([*cmd, "--entry", str(i)], timeout=60)
+        report = json.loads(receipt.read_text())
+        require(report["std"] == "c11" and report["build"]["entry"] == i, report)
+        require(report["graph_sha256"] == sha256(data), report)
+        expanded = saved.read_bytes()
+        require(report["input_sha256"] == sha256(expanded), report)
+        require(expanded[slice(*report["definition"])].startswith(b"unsigned f("), report)
+        require([(v["index"], v["name"]) for v in report["slots"]] == [(0, "x"), (0, "y")], report)
+        expected = module([graph(path, "f", flags=["-I" + str(header), "-DVALUE=" + str(5 + i)])])
+        require(data == expected.encode(), "a different build configuration was selected")
+    require(not any((tmp / x).exists() for x in ("a.d", "a.o")), "unexpected build outputs")
+    for bad, reason in [(["-m32"], "unknown build argument"), (["-c"], "exactly once"),
+                        (["-include"], "plain argument"), (["@missing.rsp"], "response file")]:
+        db.write_text(json.dumps([{**base, "arguments": [clang, *bad]}]))
+        reject(reason)
+    print("Selected two builds, checked their receipts and refused ambiguous or unsupported commands", flush=True)
 
 
 REFUSALS = {
@@ -293,6 +339,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as scratch:
         tmp = Path(scratch)
         fixtures(tmp, opt)
+        database(tmp)
         controls(tmp, opt.cerberus)
         claims = tmp / "claims.hthr"
         claims.write_text("".join(f"import examples::c::{unit.stem};\n"

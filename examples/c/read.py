@@ -11,15 +11,17 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
+from compile_commands import Compilation, DIALECTS, Unsupported, profile
 
 TARGETS = {"linux": "x86_64-pc-linux-gnu", "windows": "x86_64-pc-windows-msvc",
            "mingw": "x86_64-w64-windows-gnu"}
-DIALECTS = ("c99", "c11", "gnu11", "c17", "gnu17", "c23", "gnu23")
 OPS = {"+": "add", "-": "sub", "*": "mul", "/": "quot", "^": "xor"}
 
 
-class Unsupported(ValueError):
-    """No interpretation in this fragment."""
+def span(node):
+    """Half-open byte interval in the exact input to the parser."""
+    r = node["range"]
+    return [r["begin"]["offset"], r["end"]["offset"] + r["end"]["tokLen"]]
 
 
 def refuse(node, reason):
@@ -102,6 +104,7 @@ class Reader:
     """Clang resolves names, typedefs, promotions and arithmetic conversions."""
 
     def __init__(self, tree, target):
+        self.target = target
         long = 64 if target == "linux" else 32
         self.widths = {"unsigned char": 8, "unsigned short": 16, "unsigned int": 32,
                        "unsigned long": long, "unsigned long long": 64}
@@ -128,6 +131,12 @@ class Reader:
         if key not in self.bindings:
             refuse(node, "global, unbound or self-initializing variable")
         return self.bindings[key]
+
+    def bind(self, node, kind, w, i):
+        self.bindings[node["id"]] = (kind, w, i)
+        if self.slots is not None:
+            self.slots.append({"name": node["name"], "kind": kind, "index": i, "bits": w,
+                               "declaration": span(node)})
 
     def expr(self, node):
         kind = node["kind"]
@@ -210,7 +219,7 @@ class Reader:
             x = self.expr(*children(node, 1))
             i = len(self.locals)
             self.locals.append(w)
-            self.bindings[node["id"]] = ("local", w, i)
+            self.bind(node, "local", w, i)
             return w, i, x
         op = node.get("opcode")
         if (kind, op) not in (("BinaryOperator", "="), ("UnaryOperator", "++"),
@@ -275,7 +284,7 @@ class Reader:
             refuse(node, "missing assignment conversion")
         return Call("Statement::set", (w, slot(i), x.term))
 
-    def function(self, name):
+    def function(self, name, receipt=None):
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
             raise Unsupported("expected an ASCII C function name")
         definitions = [d for d in self.decls if d["kind"] == "FunctionDecl" and d["name"] == name
@@ -284,12 +293,17 @@ class Reader:
             raise Unsupported(f"expected one definition of {name}, found {len(definitions)}")
         fn, = definitions
         self.bindings = {}
+        self.slots = [] if receipt is not None else None
         self.locals = []
         if fn.get("variadic"):
             refuse(fn, "variadic function")
         self.result = self.width(fn, spelling(fn["type"]).split(" (", 1)[0])
         params = []
-        *decls, body = fn["inner"]
+        # A Windows export directive, possibly inherited from a header, affects
+        # linking. It does not change the computation in this function body.
+        items = fn["inner"]
+        export = self.target in ("mingw", "windows") and items[-1]["kind"] == "DLLExportAttr"
+        *decls, body = items[:-1] if export else items
         if body["kind"] != "CompoundStmt":
             refuse(body, "expected an unannotated function body")
         for i, p in enumerate(decls):
@@ -304,12 +318,17 @@ class Reader:
             ptr = re.fullmatch(r"const (.+) \*", ty)
             w = self.width(p, ptr[1] if ptr else ty)
             params.append(f"Param::{'array' if ptr else 'word'}({w})")
-            self.bindings[p["id"]] = ("array" if ptr else "param", w, i)
+            self.bind(p, "array" if ptr else "param", w, i)
         stmt = self.statement(body)
         if not stmt.closed():
             refuse(body, "control may fall through the end")
         sig = f"Signature::mk([{', '.join(params)}], {self.locals}, {self.result})"
         term = Call("Function::of_body", (sig, stmt))
+        if receipt is not None:
+            receipt.update({"function": name, "definition": span(fn), "slots": self.slots,
+                            "result_bits": self.result, "symbol": fn.get("mangledName"),
+                            "storage": fn.get("storageClass"),
+                            "dllexport": span(items[-1]) if export else None})
         return f"    fn Imported::{name} → Function {{\n        {term.render(8)}\n    }}"
 
 
@@ -318,18 +337,21 @@ def clang_command(target, std):
     return [os.environ.get("CLANG", "clang"), "--target=" + TARGETS[target], "-std=" + std, *flags]
 
 
-def invoke(cmd, data=None):
-    p = subprocess.run(cmd, input=data, capture_output=True, timeout=90)
+def invoke(cmd, data=None, cwd=None):
+    p = subprocess.run(cmd, input=data, cwd=cwd, capture_output=True, timeout=90)
     if p.returncode:
-        raise Unsupported(p.stderr.decode(errors="replace").strip() or f"Clang exited {p.returncode}")
+        raise Unsupported(p.stderr.decode(errors="replace").strip() or f"{cmd[0]} exited {p.returncode}")
     return p.stdout
 
 
-def parse(path, target="linux", std="c17", flags=(), receipt=None, save_input=None):
+def parse(path, target="linux", std="c17", flags=(), receipt=None, save_input=None, build=None):
     """Name the precise byte stream given to the parser, including real GCC .i files."""
     driver = clang_command(target, std)
     source = path.read_bytes()
-    if path.suffix == ".i":
+    if build:
+        cpp = build.cpp
+        expanded = invoke(cpp, cwd=build.directory)
+    elif path.suffix == ".i":
         if flags:
             raise Unsupported("the .i input has already been preprocessed")
         cpp = None
@@ -341,10 +363,15 @@ def parse(path, target="linux", std="c17", flags=(), receipt=None, save_input=No
                 "-fsyntax-only", "-x", "cpp-output", "-"]
     tree = json.loads(invoke(frontend, expanded))
     if receipt is not None:
-        receipt.update({"source": str(path), "source_sha256": sha256(source),
+        receipt.update({"source": str(path.resolve()), "source_sha256": sha256(source),
+                        "target": TARGETS[target], "std": std, "directory": str(Path.cwd()),
                         "preprocess": cpp, "input_sha256": sha256(expanded),
                         "clang_version": invoke([driver[0], "--version"]).decode().splitlines()[0],
                         "parse": frontend})
+        if build:
+            receipt["build"] = {"entry": build.entry, "directory": str(build.directory),
+                                "arguments": build.argv, "probe": build.probe,
+                                "version": invoke([cpp[0], "--version"]).decode().splitlines()[0]}
     if save_input:
         save_input.write_bytes(expanded)
     return tree
@@ -363,8 +390,10 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("source", type=Path)
     cli.add_argument("function")
-    cli.add_argument("--target", choices=TARGETS, default="linux")
-    cli.add_argument("--std", choices=DIALECTS, default="c17")
+    cli.add_argument("--target", choices=TARGETS, help="default: linux")
+    cli.add_argument("--std", choices=DIALECTS, help="default: c17")
+    cli.add_argument("--database", type=Path, help="select flags from compile_commands.json")
+    cli.add_argument("--entry", type=int, help="zero-based database index for a particular build")
     cli.add_argument("--sysroot", type=Path)
     cli.add_argument("--receipt", type=Path, help="write the commands, version and hashes as JSON")
     cli.add_argument("--save-input", type=Path, help="save the exact preprocessed input as a .i file")
@@ -375,17 +404,26 @@ def main():
     if args.sysroot:
         flags.append("--sysroot=" + str(args.sysroot))
     try:
-        paths = [p.resolve() for p in (args.source, args.receipt, args.save_input) if p]
+        paths = [p.resolve() for p in (args.source, args.database, args.receipt, args.save_input) if p]
         if len(set(paths)) != len(paths):
-            raise Unsupported("use separate files for the source, receipt and preprocessed input")
-        receipt = {"function": args.function}
-        tree = parse(args.source, args.target, args.std, flags, receipt, args.save_input)
-        graph = module([Reader(tree, args.target).function(args.function)])
+            raise Unsupported("use separate files for all inputs and outputs")
+        build = None
+        target, std = args.target or "linux", args.std or "c17"
+        if args.database:
+            if args.target or args.std or flags:
+                raise Unsupported("do not override flags or the target from a compilation database")
+            build = Compilation.select(args.database, args.source, args.entry)
+            target, std = profile(invoke(build.probe, b"", build.directory))
+        elif args.entry is not None:
+            raise Unsupported("--entry requires --database")
+        receipt = {} if args.receipt else None
+        tree = parse(args.source, target, std, flags, receipt, args.save_input, build)
+        graph = module([Reader(tree, target).function(args.function, receipt)])
         if args.receipt:
             receipt["graph_sha256"] = sha256(graph.encode())
             args.receipt.write_text(json.dumps(receipt, indent=2) + "\n")
         print(graph, end="")
-    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
         sys.exit(f"{args.source}: {e}")
 
 
