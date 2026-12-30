@@ -1,0 +1,138 @@
+// No integer other than n can round to a non-negative safe integer n.
+// The neighboring floats used as witnesses need not be adjacent in the
+// binary64 lattice. It suffices that they lie between n and the input.
+import self::fraction_index;
+import self::decimal_keys;
+import std::float::round::core;
+
+namespace DecimalKey {
+    priv fn next_power → Finite(binary64) {
+        JSNumber::normal(binary64, false, fhalf(binary64), 1075, le_refl(fhalf(binary64)),
+            max_mag_bounds(binary64).left, by omega)
+    }
+
+    priv theorem top_exact: fval(binary64, next_power) ≈ Rat::of_nat(2 ^ 53) {
+        have repr: fdyadic(binary64, next_power) = Dyadic::mk(OfNat(2 ^ 52), OfNat(1)) := Refl();
+        rw(fval, repr);
+        have eq: (2 ^ 52 * 2 ^ 1) * 1 = 2 ^ 53 * 1 := { rw(-pow_add(2, 52, 1)); Refl() };
+        cong_fn(OfNat, eq)
+    }
+
+    theorem represent(n: ℕ, fits: n <= 2 ^ 53): ∃ f: Finite(binary64), fval(binary64, f) ≈ Rat::of_nat(n) {
+        if ok: n < 2 ^ 53 {
+            ⟨JSNumber::whole(n, ok), JSNumber::whole_exact(n, ok)⟩
+        } else {
+            have eq: n = 2 ^ 53 := le_antisym(fits, le_of_not_lt(n, 2 ^ 53, ok));
+            rw(eq);
+            ⟨next_power, top_exact⟩
+        }
+    }
+
+    // Any representable point separating q from the proposed result
+    // would contradict the nearest-rounding rule.
+    theorem above(
+        n: JSSize, q, r: Rat,
+        rounded: RoundsTo(binary64, NearestEven, q, n.number()),
+        g: Finite(binary64), value: fval(binary64, g) ≈ r,
+        lower: r < Rat::of_nat(n.value),
+    ): r < q {
+        let f := JSNumber::whole(n.value, n.valid);
+        have exact: fval(binary64, f) ≈ Rat::of_nat(n.value) := JSSize::exact(n);
+        have small: r < fval(binary64, f) := by linarith(exact, lower);
+        match rounds_faithful(binary64, NearestEven, q, f, rounded) {
+            Inl(b) => by linarith(small, b.left),
+            Inr(a) => Rat::lt_of_not_le(r, q, λ le => {
+                have bound: q <= fval(binary64, g) := by linarith(value, le);
+                have order: fval(binary64, f) <= fval(binary64, g) := a.right(g, bound);
+                Rat::field.not_lt_of_le(order, by linarith(value, small))
+            }),
+        }
+    }
+
+    theorem below(
+        n: JSSize, q, r: Rat,
+        rounded: RoundsTo(binary64, NearestEven, q, n.number()),
+        g: Finite(binary64), value: fval(binary64, g) ≈ r,
+        higher: Rat::of_nat(n.value) < r,
+    ): q < r {
+        let f := JSNumber::whole(n.value, n.valid);
+        have exact: fval(binary64, f) ≈ Rat::of_nat(n.value) := JSSize::exact(n);
+        have big: fval(binary64, f) < r := by linarith(exact, higher);
+        match rounds_faithful(binary64, NearestEven, q, f, rounded) {
+            Inr(a) => by linarith(big, a.left),
+            Inl(b) => Rat::lt_of_not_le(q, r, λ le => {
+                have bound: fval(binary64, g) <= q := by linarith(value, le);
+                have order: fval(binary64, g) <= fval(binary64, f) := b.right(g, bound);
+                Rat::field.not_lt_of_le(order, by linarith(value, big))
+            }),
+        }
+    }
+
+    theorem nat_le(a, b: ℕ, h: a <= b): Rat::of_nat(a) <= Rat::of_nat(b) {
+        Rat::of_int_le(OfNat(a), OfNat(b), h)
+    }
+
+    theorem nat_lt(a, b: ℕ, h: a < b): Rat::of_nat(a) < Rat::of_nat(b) {
+        Rat::of_int_lt(OfNat(a), OfNat(b), h)
+    }
+
+    priv theorem room(n: JSSize, m: ℕ, h: m < n.value): m <= 2 ^ 53 {
+        have b: n.value < 2 ^ 53 := n.valid;
+        le_trans(le_succ_r(m, n.value, by omega), b)
+    }
+
+    theorem smaller(
+        n: JSSize, m: ℕ, q: Rat,
+        rounded: RoundsTo(binary64, NearestEven, q, n.number()),
+        h: m < n.value,
+    ): Rat::of_nat(m) < q {
+        have ⟨f, exact⟩ := represent(m, room(n, m, h));
+        above(n, q, Rat::of_nat(m), rounded, f, exact, nat_lt(m, n.value, h))
+    }
+
+    theorem integer_unique(
+        n: JSSize, m: ℕ, q: Rat,
+        same: q ≈ Rat::of_nat(m),
+        rounded: RoundsTo(binary64, NearestEven, q, n.number()),
+    ): m = n.value {
+        have a: n.value <= m := le_of_not_lt(m, n.value, λ h => {
+            have strict := smaller(n, m, q, rounded, h);
+            Rat::field.not_lt_of_le(Rat::field.le_of_same(same), strict)
+        });
+        have b: m <= n.value := le_of_not_lt(n.value, m, λ h => {
+            have fit: Succ(n.value) <= 2 ^ 53 := n.valid;
+            have ⟨f, exact⟩ := represent(Succ(n.value), fit);
+            have strict := below(n, q, Rat::of_nat(Succ(n.value)), rounded, f, exact, nat_lt(_, _, le_refl(_)));
+            have le: Rat::of_nat(Succ(n.value)) <= q := by linarith(same, nat_le(Succ(n.value), m, h));
+            Rat::field.not_lt_of_le(le, strict)
+        });
+        le_antisym(b, a)
+    }
+
+    fn almost_one → Rat { Rat::mk(OfNat(15), 15) }
+
+    priv theorem extract(x: JSNumber, h: JSIndex::Represents(x, false, 15, 4)):
+        ∃ f: Finite(binary64), fval(binary64, f) ≈ almost_one
+    {
+        match x {
+            FFin(f) => ⟨f, h.right⟩,
+            Inf(_, _) => false_elim(h),
+            NaN(_) => false_elim(h),
+        }
+    }
+
+    // The one-digit decimal immediately below 1 is 0.9. A binary64
+    // witness strictly between it and 1 rules out all shorter fractions.
+    theorem near_one(
+        n: JSSize, q: Rat,
+        one: n.value = 1,
+        rounded: RoundsTo(binary64, NearestEven, q, n.number()),
+    ): almost_one < q {
+        have small: 15 < 2 ^ 53 := lt_of_lt_of_le((by omega: 15 < 2 ^ 4),
+            pow_le_pow_r(2, 4, 53, two_positive, by omega));
+        have safe: JSNumber::shift(15) + 4 <= 1074 := { rw(JSNumber::shift); by omega };
+        have ⟨f, h⟩ := extract(_, JSIndex::exact_fraction(false, 15, 4, small, safe).left);
+        have less: almost_one < Rat::of_nat(n.value) := { rw(one); by decide };
+        above(n, q, almost_one, rounded, f, h, less)
+    }
+}

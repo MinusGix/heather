@@ -72,12 +72,78 @@ k. The theorem concerns the index selected before formatting the key.
 is unreachable by this selection. An ordinary Array has a smaller
 length limit. A generic array-like object need not.
 
+## Which strings can be read?
+
+`Array.prototype.at` converts a nonnegative integral Number below 2⁵³
+to a String in radix ten. That domain is enough to remove the formatter
+parameter from the whole computation. In
+[`Calls::array_at_refines`](../../examples/javascript/index_format.hthr)
+the generated method with `DecimalKey::extend(d)` and the concrete
+`array_at_exact` have the same result and final state for **every** d,
+receiver, index, numeric input policy and initial state. The extension
+leaves the fallback alone on all other Numbers, including −0.
+
+For example, a length of 1201 and a relative index of −1 select
+the key `"1200"`. The specification chooses s = 12, k = 2 and n = 4.
+The significand has two digits, then the algorithm appends n − k
+copies of U+0030. The model computes the four digits directly. Why
+can this never produce a different string from an allowed choice?
+
+1. The [reader](../../scripts/ecma-import/index_format.py) takes
+   [the rounding rule and the first six steps](../../examples/javascript/index-format.html)
+   through the padding return. It checks the radix at the `ToString`
+   call. The [generated relation](../../examples/javascript/decimal_contract.hthr)
+   uses e = n − k. `Candidate` allows **any signed exponent** and
+   requires the exact rational s × 10ᵉ to round to the input under
+   binary64 nearest, ties to even. `Shortest` compares k with every
+   such candidate. The witness q allows equivalent, unreduced
+   representations of a rational.
+2. [`integer_unique`](../../examples/javascript/integer_round.hthr)
+   rules out a different integral value rounding to the input. If one
+   were smaller or larger, there would be a representable value
+   between it and the input, possibly the competitor itself. This
+   argument includes 2⁵³ as the upper neighbor of M.
+3. [`fractional_impossible`](../../examples/javascript/decimal_shortest.hthr)
+   excludes negative exponents for a shortest choice. The input's
+   exact digits bound k. For x > 1, a competing fractional value lies
+   at or below 10ᵏ⁻¹. That power is strictly below x, since the power
+   itself has a one-digit representation. At x = 1 the only possible
+   fractional competitors are at most 9/10. The exact binary fraction
+   15/16 separates them from 1.
+4. [`shortest` and `unique`](../../examples/javascript/decimal_choice.hthr)
+   construct a witness by removing trailing zeros and prove uniqueness
+   of all three intermediate values. The general clause permits a
+   choice of last digit, but the extra tie breaker in its informative
+   note is unnecessary here.
+5. [`renders_iff`](../../examples/javascript/decimal_render.hthr)
+   includes +0 and proves that every input yields exactly the code
+   units of its decimal digits. A positive input has n between 1 and 16,
+   with n ≥ k. No fraction or exponential return is reachable. The
+   padding proof uses integer division and the library byte digits.
+
+[`emits_iff`](../../examples/javascript/index_format.hthr) lifts
+`reachable` to these actual strings. Different indices cannot give the
+same key. In particular the string for M is unreachable even through
+an alternative shortest spelling. This concerns the final indexed
+`Get`. Code called while coercing arguments can access any property.
+
+The [ESMeta comparison](../../scripts/ecma-import/format_tree.py)
+reconstructs the guards, including the signs of the two zeros.
+The choice and the concatenation remain prose in ESMeta 0.7.3.
+The comparison checks the prose and its position. Its mathematical
+interpretation is still a review point in the Python reader. The
+specialization counts separately from the complete algorithm bodies.
+The 2025 release and the pinned draft have the same covered behavior.
+The draft rewords the set used for rounding and renames a parameter.
+
 ## Repeat the translation and comparison
 
 ```sh
 scripts/ecma-import/translate.py --show Array.prototype.at
 scripts/ecma-import/translate.py --uses ToLength
 scripts/ecma-import/draft.py
+scripts/ecma-import/index_format.py
+target/release/heather check examples/javascript/index_format.hthr
 target/release/heather check examples/javascript/array_laws.hthr
 target/release/heather check examples/javascript/draft_size_laws.hthr
 ```
@@ -89,8 +155,9 @@ check that this breaks the proof. An exponent above 53 stops translation
 because the exact embedding into binary64 no longer covers the range.
 The call checker requires evidence for `! ToString(𝔽(k))` on the
 successful edge of the bounds check. `normal_key` justifies removing
-the possibility of a throw. The decimal digits still come from the
-chosen `DecimalFormat`.
+the possibility of a throw. The specialization then determines the
+actual string. Altering the zero literal, padding unit or upper bound
+on n produces a well-typed relation and breaks the rendering proof.
 
 The [draft](../../examples/javascript/draft-index.html) uses a clamp
 in `ToLength` and factors relative indexing through `ToAbsoluteIndex`.

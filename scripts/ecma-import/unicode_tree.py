@@ -20,7 +20,7 @@ PROSE = {
         "_second_ is not a trailing surrogate"],
 }
 OPERATORS = {"Add": ("+", 1), "Sub": ("-", 1), "Mul": ("×", 2), "Div": ("/", 2), "Mod": ("modulo", 2)}
-COMPARISONS = {"GreaterThanEqual": "≥", "LessThanEqual": "≤", "LessThan": "&lt;"}
+COMPARISONS = {"GreaterThanEqual": "≥", "LessThanEqual": "≤", "LessThan": "&lt;", "NEq": "≠"}
 
 
 def prose(expr):
@@ -45,6 +45,12 @@ def number(value):
 def term(node, precedence=0):
     kind, = node
     d = node[kind]
+    if kind == "UnaryExpression":
+        require(d["op"] == {"Neg": {}} and set(d["expr"]) in ({"DecimalMathValueLiteral"}, {"ReferenceExpression"}),
+                "expected a negated literal or parameter")
+        return "-" + term(d["expr"])
+    if kind == "InvokeNumericMethodExpression":
+        return f"{d['base']}::{d['name']}(" + ", ".join(map(term, d["args"])) + ")"
     if kind == "BinaryExpression":
         op, = d["op"]
         require(d["op"][op] == {} and op in OPERATORS, "unexpected UTF-16 arithmetic")
@@ -120,8 +126,9 @@ def test(node):
     if kind == "ExpressionCondition":
         return prose(d["expr"])
     if kind == "InclusiveIntervalCondition":
-        if d["negation"] is True and d["isTextForm"] is True:
-            return f"{term(d['left'])} is not in the inclusive interval from {term(d['from'])} to {term(d['to'])}"
+        if type(d["negation"]) is bool and d["isTextForm"] is True:
+            verb = "is not" if d["negation"] else "is"
+            return f"{term(d['left'])} {verb} in the inclusive interval from {term(d['from'])} to {term(d['to'])}"
         require(d["negation"] is False and d["isTextForm"] is False, "expected inclusive bounds")
         return " ≤ ".join(term(d[key]) for key in ("from", "left", "to"))
     if kind == "IsAreCondition" and "NumberLiteral" in d["right"][0]:
@@ -130,6 +137,8 @@ def test(node):
         values = list(map(term, d["right"]))
         if len(values) == 1:
             return f"{term(subject)} is {values[0]}"
+        if len(values) == 2:
+            return f"{term(subject)} is either {values[0]} or {values[1]}"
         a, b, c = values
         return f"{term(subject)} is one of {a}, {b}, or {c}"
     if kind == "CompoundCondition":

@@ -1,0 +1,134 @@
+// Compute the shortest integral choice by removing trailing zeros.
+// The proof of minimality also considers all fractional candidates.
+import self::decimal_shortest;
+
+namespace DecimalKey {
+    theorem unique_digits(n, d, k: ℕ, a: Digits(n, d), b: Digits(n, k)): d = k {
+        le_antisym(digits_le(n, d, k, a, b.right.right), digits_le(n, k, d, b, a.right.right))
+    }
+
+    theorem shift_digits(s, k, a: ℕ, digits: Digits(s, k)): Digits(s * 10 ^ a, k + a) {
+        have width := digits.left;
+        have start: k + a - 1 = k - 1 + a := by omega;
+        have lo := mul_le_mono_r(10 ^ a, _, _, digits.right.left);
+        have hi := mul_lt_mono_l(10 ^ a, _, _, pow_pos(10, a, ten_positive), digits.right.right);
+        rw(mul_comm(10 ^ a, s), mul_comm(10 ^ a, 10 ^ k)) in hi;
+        rw(Digits, start, pow_add(10, k - 1, a), pow_add(10, k, a));
+        ⟨by omega, lo, hi⟩
+    }
+
+    theorem places_shift(
+        n, s, k, a: ℕ,
+        digits: Digits(s, k),
+        eq: s * 10 ^ a = n,
+        pos: 0 < n,
+    ): k + a = n.decimal().len() {
+        have shifted := shift_digits(s, k, a, digits);
+        rw(eq) in shifted;
+        unique_digits(n, _, _, shifted, places(n, pos))
+    }
+
+    // The integer s is the significand and a is the number of zeros removed.
+    fn stripped(n: ℕ) → ℕ × ℕ {
+        if n < 10 {
+            (n, 0)
+        } else {
+            if n % 10 = 0 {
+                let (s, a) := stripped(n / 10);
+                (s, Succ(a))
+            } else {
+                (n, 0)
+            }
+        }
+    }
+
+    fn Clean(n, s, a: ℕ) → Sort { 0 < s ∧ ¬(s % 10 = 0) ∧ s * 10 ^ a = n }
+
+    theorem stripped_clean(n: ℕ, pos: 0 < n): Clean(n, stripped(n).fst, stripped(n).snd) {
+        rw(stripped);
+        if small: n < 10 {
+            have rem := div_mul_add_mod(n, 10);
+            rw(div_of_lt(n, 10, small)) in rem;
+            have eq: n % 10 = n := rem;
+            have not_zero: ¬(n % 10 = 0) := λ z => by omega;
+            ⟨pos, not_zero, unit_product(n)⟩
+        } else {
+            if zero: n % 10 = 0 {
+                have parts := div_mul_add_mod(n, 10);
+                have next: 0 < n / 10 := by omega;
+                have rest := stripped_clean(n / 10, next);
+                let (s, a) := stripped(n / 10);
+                have eq: s * 10 ^ Succ(a) = n := {
+                    have e: s * 10 ^ a = n / 10 := rest.right.right;
+                    have mul: n / 10 * 10 = n := by omega;
+                    mul_assoc(s, 10 ^ a, 10).symm.trans(cong_fn(λ x => x * 10, e).trans(mul))
+                };
+                ⟨rest.left, rest.right.left, eq⟩
+            } else {
+                ⟨pos, zero, unit_product(n)⟩
+            }
+        }
+    }
+
+    theorem maximal_zero_count(s, a, m, b: ℕ, nonzero: ¬(s % 10 = 0), eq: s * 10 ^ a = m * 10 ^ b): b <= a {
+        if le: b <= a {
+            le
+        } else {
+            let c := b - Succ(a);
+            have extra: b = Succ(c) + a := by omega;
+            have fact: 10 ^ b = 10 ^ Succ(c) * 10 ^ a :=
+                cong_fn(λ n => 10 ^ n, extra).trans(pow_add(10, Succ(c), a));
+            rw(fact, -mul_assoc(m, 10 ^ Succ(c), 10 ^ a)) in eq;
+            have pos := pow_pos(10, a, ten_positive);
+            have canceled := mul_cancel_r(s, m * 10 ^ Succ(c), 10 ^ a, λ z => by omega, eq);
+            have end: s = m * 10 ^ c * 10 := canceled.trans(mul_assoc(m, 10 ^ c, 10).symm);
+            rw(end) in nonzero;
+            false_elim(nonzero(mul_mod_self(_, 10, ten_positive)))
+        }
+    }
+
+    theorem clean_minimal(
+        x: JSSize, s, a: ℕ,
+        pos: 0 < x.value,
+        clean: Clean(x.value, s, a),
+    ): Minimal(x, s.decimal().len()) {
+        have ds := places(s, clean.left);
+        have ours := places_shift(x.value, s, _, a, ds, clean.right.right, pos);
+        λ m d b choice => {
+            have eq := exact_choice(x, m, d, b, choice);
+            have theirs := places_shift(x.value, m, d, b, choice.left, eq, pos);
+            have count := maximal_zero_count(s, a, m, b, clean.right.left, clean.right.right.trans(eq.symm));
+            by omega
+        }
+    }
+
+    theorem shortest(x: JSSize, pos: 0 < x.value):
+        Shortest(x, stripped(x.value).fst, stripped(x.value).fst.decimal().len(), OfNat(stripped(x.value).snd))
+    {
+        let (s, a) := stripped(x.value);
+        have clean := stripped_clean(x.value, pos);
+        have exact := candidate(x, s, _, a, places(s, clean.left), clean.right.right);
+        sufficient(x, s, _, OfNat(a), pos, exact, clean_minimal(x, s, a, pos, clean))
+    }
+
+    // The specification permits ambiguity in the last digit in
+    // general. Here even the unpadded intermediate triple is unique.
+    theorem unique(
+        x: JSSize,
+        pos: 0 < x.value,
+        s, k: ℕ, e: ℤ, t, d: ℕ, p: ℤ,
+        first: Shortest(x, s, k, e),
+        second: Shortest(x, t, d, p),
+    ): s = t ∧ k = d ∧ e = p {
+        have width := le_antisym(first.right(t, d, p, second.left), second.right(s, k, e, first.left));
+        have ⟨a, ea, sa⟩ := integral(x, s, k, e, pos, first);
+        have ⟨b, pb, tb⟩ := integral(x, t, d, p, pos, second);
+        have left := places_shift(x.value, s, k, a, first.left.left, sa, pos);
+        have right := places_shift(x.value, t, d, b, second.left.left, tb, pos);
+        have same: b = a := by omega;
+        rw(same) in tb;
+        rw(same) in pb;
+        have enough := pow_pos(10, a, ten_positive);
+        ⟨mul_cancel_r(s, t, 10 ^ a, λ z => by omega, sa.trans(tb.symm)), width, ea.trans(pb.symm)⟩
+    }
+}

@@ -1,0 +1,137 @@
+// ECMA-262 Number::toString, radix 10, positive safe integer input.
+// Store n - k (the exponent) instead of the position n of the decimal
+// point. Rationals in std need not be reduced, hence the witness q.
+import self::integer_round;
+
+namespace DecimalKey {
+    // A finite integral competitor is enough to rule out every
+    // fractional exponent. This lets us construct a shortest choice.
+    fn Minimal(x: JSSize, k: ℕ) → Sort {
+        ∀ m, d, a: ℕ, Candidate(x, m, d, OfNat(a)) → k <= d
+    }
+
+    theorem candidate(
+        x: JSSize, s, k, a: ℕ,
+        digits: Digits(s, k),
+        eq: s * 10 ^ a = x.value,
+    ): Candidate(x, s, k, OfNat(a)) {
+        let f := JSNumber::whole(x.value, x.valid);
+        have exact: fval(binary64, f) ≈ Rat::of_nat(s * 10 ^ a) := { rw(eq); JSSize::exact(x) };
+        ⟨digits, ⟨fval(binary64, f), exact, rounds_exact(binary64, NearestEven, f)⟩⟩
+    }
+
+    theorem exact_choice(x: JSSize, s, k, a: ℕ, h: Candidate(x, s, k, OfNat(a))): s * 10 ^ a = x.value {
+        have ⟨q, eq, rounded⟩ := h.right;
+        integer_unique(x, s * 10 ^ a, q, eq, rounded)
+    }
+
+    theorem exact_digits(x: JSSize, pos: 0 < x.value): Candidate(x, x.value, x.value.decimal().len(), OfNat(0)) {
+        candidate(x, x.value, _, 0, places(x.value, pos), unit_product(x.value))
+    }
+
+    theorem power(x: JSSize, a: ℕ, eq: 10 ^ a = x.value): Candidate(x, 1, 1, OfNat(a)) {
+        candidate(x, 1, 1, a, ⟨le_refl(1), le_refl(1), by omega⟩, mul_left_one(10 ^ a).trans(eq))
+    }
+
+    theorem no_more_digits(x: JSSize, k: ℕ, pos: 0 < x.value, min: Minimal(x, k)): k <= x.value.decimal().len() {
+        min(x.value, x.value.decimal().len(), 0, exact_digits(x, pos))
+    }
+
+    // If x is an exact power of ten, the single digit 1 already works.
+    // Otherwise the lower bound from its number of digits is strict.
+    theorem lower(x: JSSize, k: ℕ, big: 1 < x.value, min: Minimal(x, k)): 10 ^ (k - 1) < x.value {
+        have pos: 0 < x.value := by omega;
+        have bound := no_more_digits(x, k, pos, min);
+        have le := le_trans(pow_le_pow_r(10, k - 1, x.value.decimal().len() - 1, ten_positive, by omega),
+            places(x.value, pos).right.left);
+        lt_of_le_of_ne(10 ^ (k - 1), x.value, le, λ eq => {
+            have one := min(1, 1, k - 1, power(x, k - 1, eq));
+            have tiny: k - 1 = 0 := by omega;
+            rw(tiny) in eq;
+            have same: 1 = x.value := eq;
+            by omega
+        })
+    }
+
+    priv theorem fraction_bound(s, a, num, pred: ℕ, h: s * Succ(pred) <= num * 10 ^ Succ(a)):
+        decimal_rat(Decimal::mk(s, NegSucc(a))) <= Rat::mk(OfNat(num), pred)
+    {
+        have compare: s * 1 * Succ(pred) <= num * Succ((10 ^ Succ(a)).pred()) := {
+            rw(unit_product(s), pred_recover(_, pow_pos(10, Succ(a), ten_positive)));
+            h
+        };
+        compare
+    }
+
+    theorem below_place(s, k, a: ℕ, digits: Digits(s, k)):
+        decimal_rat(Decimal::mk(s, NegSucc(a))) <= Rat::of_nat(10 ^ (k - 1))
+    {
+        have first: Succ(k - 1) = k := { have h := digits.left; by omega };
+        have full: 10 ^ (k - 1) * 10 = 10 ^ k := cong_fn(λ (n: ℕ) => 10 ^ n, first);
+        have ten := le_pow_self(10, Succ(a), ten_positive, by omega);
+        have enough := mul_le_mono_l(10 ^ (k - 1), 10, 10 ^ Succ(a), ten);
+        rw(full) in enough;
+        have smaller: s <= 10 ^ k := le_trans(self_succ(s), digits.right.right);
+        fraction_bound(s, a, 10 ^ (k - 1), 0, { rw(unit_product(s)); le_trans(smaller, enough) })
+    }
+
+    priv theorem tiny(s, k, a: ℕ, digits: Digits(s, k), bound: k <= 1):
+        decimal_rat(Decimal::mk(s, NegSucc(a))) <= almost_one
+    {
+        have small: s < 10 := lt_of_lt_of_le(digits.right.right, pow_le_pow_r(10, k, 1, ten_positive, bound));
+        have ten := le_pow_self(10, Succ(a), ten_positive, by omega);
+        fraction_bound(s, a, 15, 15, by omega)
+    }
+
+    theorem fractional_impossible(
+        x: JSSize, s, k, a: ℕ,
+        pos: 0 < x.value,
+        choice: Candidate(x, s, k, NegSucc(a)),
+        min: Minimal(x, k),
+    ): Empty {
+        have ⟨q, eq, rounded⟩ := choice.right;
+        if big: 1 < x.value {
+            have lower := lower(x, k, big, min);
+            have strict := smaller(x, 10 ^ (k - 1), q, rounded, lower);
+            have le: q <= Rat::of_nat(10 ^ (k - 1)) := by linarith(eq, below_place(s, k, a, choice.left));
+            Rat::field.not_lt_of_le(le, strict)
+        } else {
+            have one: x.value = 1 := by omega;
+            have bound := min(1, 1, 0, power(x, 0, one.symm));
+            have le: q <= almost_one := by linarith(eq, tiny(s, k, a, choice.left, bound));
+            Rat::field.not_lt_of_le(le, near_one(x, q, one, rounded))
+        }
+    }
+
+    theorem integral(
+        x: JSSize, s, k: ℕ, e: ℤ,
+        pos: 0 < x.value,
+        opt: Shortest(x, s, k, e),
+    ): ∃ a: ℕ, e = OfNat(a) ∧ s * 10 ^ a = x.value {
+        match e {
+            OfNat(a) => ⟨a, Refl(), exact_choice(x, s, k, a, opt.left)⟩,
+            NegSucc(a) => false_elim(fractional_impossible(x, s, k, a, pos, opt.left,
+                λ m d b => opt.right(m, d, OfNat(b)))),
+        }
+    }
+
+    theorem sufficient(
+        x: JSSize, s, k: ℕ, e: ℤ,
+        pos: 0 < x.value,
+        choice: Candidate(x, s, k, e),
+        min: Minimal(x, k),
+    ): Shortest(x, s, k, e) {
+        ⟨choice, λ m d p ok => match p {
+            OfNat(a) => min(m, d, a, ok),
+            NegSucc(a) => {
+                if done: k <= d {
+                    done
+                } else {
+                    have less: d <= k := le_of_not_le(k, d, done);
+                    have low: Minimal(x, d) := λ n l b h => le_trans(less, min(n, l, b, h));
+                    false_elim(fractional_impossible(x, m, d, a, pos, ok, low))
+                }
+            },
+        }⟩
+    }
+}

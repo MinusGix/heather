@@ -12,6 +12,7 @@ import catalogue
 import collection_probes
 import unicode_model
 import unicode_tree
+import index_format
 import visit_model
 import unicode_probes
 import access_probes
@@ -2027,6 +2028,48 @@ class Dependencies(unittest.TestCase):
             signature(head)
 
 
+class IndexFormatTests(unittest.TestCase):
+    def setUp(self):
+        self.raw = index_format.pinned()
+
+    def test_regenerate_number_contract(self):
+        rule = index_format.read(self.raw, SNAPSHOT)
+        self.assertEqual(rule, index_format.Rule("0", 1, 10, -5, 21, 48))
+        verify({index_format.OUTPUT: index_format.generate(rule)})
+        with self.assertRaisesRegex(ValueError, "expected spec.html"):
+            index_format.excerpt(self.raw.encode())
+
+    def test_changed_order_and_choice_are_rejected(self):
+        for before, after in (
+                ("roundTiesToEven", "roundTiesToAway"),
+                ("the one with an even significand", "the one with an odd significand"),
+                ("is as small as possible", "is as large as possible"),
+                ("_n_ - _k_</sup>", "_k_ - _n_</sup>"),
+                ("_n_ - _k_ occurrences", "_n_ occurrences"),
+                ("If _n_ ≥ _k_", "If _n_ > _k_"),
+                ("0123456789abc", "1023456789abc"),
+                ("_x_ is either *+0*", "_x_ is either *-0*")):
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                index_format.read(self.raw.replace(before, after, 1), SNAPSHOT)
+        with self.assertRaisesRegex(ValueError, "radix ten"):
+            index_format.read(self.raw, SNAPSHOT.replace("Number::toString(_argument_, 10)", "Number::toString(_argument_, 2)"))
+
+    def test_constants_flow_from_source(self):
+        new = self.raw.replace('return *"0"*', 'return *"1"*').replace("to 21, then", "to 15, then")
+        new = new.replace("0x0030 (DIGIT ZERO)", "0x0031 (DIGIT ZERO)").replace("_k_ ≥ 1", "_k_ ≥ 2")
+        code = index_format.generate(index_format.read(new, SNAPSHOT))
+        for fragment in ('ascii("1")', "OfNat(15)", "literal(0x0031)", "2 <= d"):
+            self.assertIn(fragment, code)
+        with self.assertRaisesRegex(ValueError, "changed Number::toString"):
+            index_format.compare_candidate(SNAPSHOT + new)
+
+    def test_informative_replacement_is_not_the_algorithm(self):
+        main, note = self.raw.split('<emu-alg replaces-step="', 1)
+        changed = main + '<emu-alg replaces-step="' + note.replace("as small as possible", "as large as possible")
+        self.assertNotEqual(changed, self.raw)
+        self.assertEqual(index_format.read(changed, SNAPSHOT), index_format.read(self.raw, SNAPSHOT))
+
+
 class AccessTests(unittest.TestCase):
     def test_positions_and_result_tags(self):
         p = access_probes
@@ -2844,6 +2887,11 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_typed_decimal_mutations_break_rendering(self):
+        for old, wrong in (("OfNat(21)", "OfNat(15)"), ("0x0030", "0x0031"), ('ascii("0")', 'ascii("1")')):
+            with self.subTest(old=old):
+                self.reject_mutation(index_format.OUTPUT, old, wrong, "decimal_render.hthr")
 
     def test_length_errors_are_well_typed_but_break_the_proofs(self):
         before = "    let len <- vm.length_of_array_like(symbol, policy, obj);\n"

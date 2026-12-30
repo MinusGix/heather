@@ -14,6 +14,7 @@ import loose
 import numeric_grammar
 import unicode_model
 import index_model
+import index_format
 from assignment import assignment
 from conversions import expand_coercible, expand_table
 from source import ARRAY_AT, INDEX_BUILTINS, STRING_BUILTINS, ARGUMENT, VALUE_RESULT
@@ -183,6 +184,7 @@ import loose;
 import references;"""]
     text = candidate.decode("utf-8")
     numeric_grammar.compare_candidate(text, full=full)
+    index_format.compare_candidate(text, full=full)
     headers = HEADERS
     if digest == ES2025:
         text = expand_coercible(expand_table(text))

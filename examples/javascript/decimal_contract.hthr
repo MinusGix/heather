@@ -1,0 +1,46 @@
+// From tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd #sec-numeric-types-number-tostring.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/index_format.py --write.
+// Number::toString for safe nonnegative integer Numbers at radix ten.
+// The unrestricted exponent e is n - k, so the decimal point is at k + e.
+import self::size_data;
+import std::text::decimal;
+import std::float::round::core;
+import std::num::rat::literals;
+
+namespace DecimalKey {
+    fn code(b: u8) → CodeUnit {
+        Restricted::mk(b.to_nat(), lt_of_lt_of_le(b.to_nat_lt_pow,
+            pow_le_pow_r(2, 8, 16, two_positive, by omega)))
+    }
+
+    fn Digits(n, d: ℕ) → Sort { 1 <= d ∧ 10 ^ (d - 1) <= n ∧ n < 10 ^ d }
+
+    fn Candidate(x: JSSize, s, k: ℕ, e: ℤ) → Sort {
+        Digits(s, k) ∧ ∃ q: Rat, q ≈ decimal_rat(Decimal::mk(s, e))
+            ∧ RoundsTo(binary64, NearestEven, q, x.number())
+    }
+
+    fn Shortest(x: JSSize, s, k: ℕ, e: ℤ) → Sort {
+        Candidate(x, s, k, e) ∧ ∀ m, d: ℕ, ∀ p: ℤ, Candidate(x, m, d, p) → k <= d
+    }
+
+    fn Fixed(k: ℕ, e: ℤ) → Sort {
+        let n := OfNat(k) + e;
+        (¬(10 = 10) ∨ (NegSucc(4) <= n ∧ n <= OfNat(21))) ∧ OfNat(k) <= n
+    }
+
+    fn padded(s: ℕ, e: ℤ) → List<CodeUnit> {
+        s.decimal().map(code) ++ List::replicate(e.pos_part(), CodeUnit::literal(0x0030))
+    }
+
+    fn IsZero(y: JSNumber) → Sort { y = JSNumber::zero(false) ∨ y = JSNumber::zero(true) }
+
+    fn Positive(y: JSNumber) → Sort {
+        ∃ f: Finite(binary64), y = FFin(f) ∧ f.sign = false ∧ 0 < f.mag
+    }
+
+    fn Renders(x: JSSize, units: List<CodeUnit>) → Sort {
+        (IsZero(x.number()) ∧ units = JSString::ascii("0").value)
+            ∨ (Positive(x.number()) ∧ ∃ s, k: ℕ, ∃ e: ℤ, Shortest(x, s, k, e) ∧ Fixed(k, e) ∧ units = padded(s, e))
+    }
+}

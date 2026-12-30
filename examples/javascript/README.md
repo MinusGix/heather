@@ -291,7 +291,8 @@ Each name below has a [checked signature](contracts.json). A method can have sev
 implementations, and syntax operations depend on a production. A name can also
 denote a hand-written operation, a rule from another specification, or a parameter
 of the model. The table records a boundary of the release selection. For example,
-the caller supplies decimal formatting, and the HTML host hook has a
+the caller supplies general numeric formatting. [Decimal index keys](../../docs/library/javascript-arrays.md)
+have a checked specialization of `Number::toString`. The HTML host hook has a
 [separate model](../../docs/library/javascript-web.md).
 
 | Callee | Kind | Sites |

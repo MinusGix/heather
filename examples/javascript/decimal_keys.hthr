@@ -1,0 +1,140 @@
+// Decimal digits of an exact non-negative integer below 2^53.
+import self::size_laws;
+import self::decimal_contract;
+import std::data::list::flatten;
+
+namespace DecimalKey {
+    // Avoid asking either kernel to expand 2^53. Compare five
+    // blocks of ten bits to five blocks of three decimal digits.
+    priv theorem scale(n: ℕ): ∀ a: ℕ, a + n <= 30
+        → a * 1024 ^ n <= 30 * 1000 ^ n
+    {
+        match n {
+            Zero => λ a h => mul_le_mono_r(1, a, 30, by omega),
+            Succ(m) with (ih) => λ a h => {
+                have step: a * 1024 <= Succ(a) * 1000 := by omega;
+                have first := mul_le_mono_r(1024 ^ m, _, _, step);
+                have next := mul_le_mono_r(1000, _, _, ih(Succ(a), by omega));
+                rw(mul_swap(a, 1024, 1024 ^ m), mul_swap(Succ(a), 1000, 1024 ^ m)) in first;
+                have composed := le_trans(first, next);
+                rw(mul_assoc, mul_assoc) in composed;
+                composed
+            },
+        }
+    }
+
+    priv theorem cancel(a, b: ℕ, h: 3 * a <= 3 * b): a <= b { by omega }
+
+    theorem ceiling: 2 ^ 53 <= 10 ^ 16 {
+        have blocks := scale(5, 24, by omega);
+        have left: 2 ^ 53 = 8 * 1024 ^ 5 := { rw(pow_add(2, 3, 50), pow_mul(2, 10, 5)); Refl() };
+        have right: 10 ^ 16 = 10 * 1000 ^ 5 := { rw(pow_add(10, 1, 15), pow_mul(10, 3, 5)); Refl() };
+        rw(left, right);
+        cancel(8 * 1024 ^ 5, 10 * 1000 ^ 5, { rw(-mul_assoc(3, 8, 1024 ^ 5), -mul_assoc(3, 10, 1000 ^ 5)); blocks })
+    }
+
+    theorem places(n: ℕ, pos: 0 < n): Digits(n, n.decimal().len()) {
+        if small: n < 10 {
+            rw(decimal::one(small));
+            ⟨le_refl(1), pos, small⟩
+        } else {
+            have big: 10 <= n := by omega;
+            have parts := div_mul_add_mod(n, 10);
+            have rem := mod_lt(n, 10, by omega);
+            have nonzero: 0 < n / 10 := by omega;
+            have prefix := places(n / 10, nonzero);
+            let d := (n / 10).decimal().len();
+            have one: 1 <= d := prefix.left;
+            have width: n.decimal().len() = Succ(d) := { rw(decimal::more(n := n, big), len_append); by omega };
+            have mul := mul_le_mono_r(10, _, _, prefix.right.left);
+            have restore: Succ(d - 1) = d := by omega;
+            have a: 10 ^ d <= n / 10 * 10 := {
+                have h: 10 ^ Succ(d - 1) <= n / 10 * 10 := mul;
+                rw(restore) in h;
+                h
+            };
+            have b: n / 10 < 10 ^ d := prefix.right.right;
+            have lower: 10 ^ (Succ(d) - 1) <= n := {
+                have eq: Succ(d) - 1 = d := by omega;
+                rw(eq);
+                by omega
+            };
+            have upper: n < 10 ^ d * 10 := by omega;
+            rw(width);
+            ⟨by omega, lower, upper⟩
+        }
+    }
+
+    theorem digits_le(n, d, k: ℕ, count: Digits(n, d), small: n < 10 ^ k): d <= k {
+        if le: d <= k {
+            le
+        } else {
+            have first := pow_le_pow_r(10, k, d - 1, by omega, by omega);
+            false_elim(lt_irrefl(n, lt_of_lt_of_le(small, le_trans(first, count.right.left))))
+        }
+    }
+
+    theorem width(s: JSSize): s.value.decimal().len() <= 16 {
+        if pos: 0 < s.value {
+            have ok: s.value < 2 ^ 53 := s.valid;
+            digits_le(s.value, s.value.decimal().len(), 16, places(s.value, pos), lt_of_lt_of_le(ok, ceiling))
+        } else {
+            have zero: s.value = 0 := by omega;
+            rw(zero, decimal::one(n := 0, by omega));
+            by omega
+        }
+    }
+
+    theorem code_inj(a, b: u8, h: code(a) = code(b)): a = b {
+        BitVec::to_nat_inj(cong_fn(λ (c: CodeUnit) => c.value, h))
+    }
+
+    theorem room(s: JSSize): s.value.decimal().map(code).len() < 2 ^ 53 {
+        have short := width(s);
+        have small: 16 < 2 ^ 5 := by omega;
+        rw(len_map);
+        lt_of_lt_of_le(lt_of_le_lt(short, small), pow_le_pow_r(2, 5, 53, two_positive, by omega))
+    }
+
+    fn text(s: JSSize) → JSString { JSString::units(s.value.decimal().map(code), room(s)) }
+
+    theorem injective(s, t: JSSize, h: text(s) = text(t)): s = t {
+        have digits := @List::map_injective(u8, CodeUnit, code, code_inj, s.value.decimal(), t.value.decimal(),
+            cong_fn(λ (name: JSString) => name.value, h));
+        JSSize::same(s, t, decimal::injective(digits))
+    }
+
+    // Retain the supplied formatter unchanged outside the image of
+    // JSSize::number, including -0, fractions, infinities and NaN.
+    fn match_index(n: JSNumber, fallback: JSNumber → JSString) → JSString {
+        match n.integer_or_infinity().as_index() {
+            None => fallback(n),
+            Some(s) => if n.fields() = s.number().fields() { text(s) } else { fallback(n) },
+        }
+    }
+
+    fn extend(d: DecimalFormat) → DecimalFormat {
+        DecimalFormat::mk(λ n => match_index(n, d.number), d.bigint)
+    }
+
+    theorem key(s: JSSize, d: DecimalFormat): s.key(extend(d)) = StringKey(text(s)) {
+        have a: match_index(s.number(), d.number) = text(s) := {
+            rw(match_index, JSSize::recover, JSSize::index_fixed);
+            have yes: s.number().fields() = s.number().fields() := Refl();
+            Condition::taken(yes)
+        };
+        cong_fn(StringKey, a)
+    }
+
+    theorem outside(
+        n: JSNumber, d: DecimalFormat,
+        other: ∀ s: JSSize, ¬(n = s.number()),
+    ): extend(d).number(n) = d.number(n) {
+        have start: extend(d).number(n) = match_index(n, d.number) := Refl();
+        rw(start, match_index);
+        match n.integer_or_infinity().as_index() {
+            None => Refl(),
+            Some(s) => Condition::skipped(λ eq => other(s)(JSNumber::fields_inj(n, s.number(), eq))),
+        }
+    }
+}

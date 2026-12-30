@@ -727,8 +727,17 @@ own special handling of Symbols.
 `DecimalFormat` is an explicit parameter for the two remaining base-ten
 numeric operations. No default conversion is assumed. Theorems over it
 are unconditional in the choice of the two pure functions. Executing
-conversion on a numeric key still requires an implementation of
+conversion on general numeric keys still requires an implementation of
 `Number::toString` or `BigInt::toString` at radix 10.
+
+[Array index formatting](javascript-arrays.md#which-strings-can-be-read)
+is a useful exception. The input is known to be a nonnegative safe
+integer Number. The [specification reader](../../scripts/ecma-import/index_format.py)
+generates a relation allowing every shortest decimal choice, including
+fractional alternatives. The proofs show existence and uniqueness and
+then eliminate this parameter from `Array.prototype.at`. This is one
+way to close a particular call site before tackling all radices and all
+binary64 inputs.
 
 ### Why is Date different?
 

@@ -1,0 +1,73 @@
+// Eliminate the generic decimal formatter from the entire Array.at
+// evaluation, including all user code and abrupt completions.
+import self::decimal_render;
+import self::array_laws;
+
+namespace ArrayIndex {
+    fn lookup<S>(vm: Calls<S>, obj: ℕ, addr: Option<JSSize>) → Eval<S, Value> {
+        match addr {
+            None => Eval::pure(Undefined),
+            Some(k) => vm.ops.get_object(obj, StringKey(DecimalKey::text(k))),
+        }
+    }
+
+    theorem concrete_key<S>(vm: Calls<S>, digits: DecimalFormat, obj: ℕ, addr: Option<JSSize>):
+        read(vm, DecimalKey::extend(digits), obj, addr) = lookup(vm, obj, addr)
+    {
+        match addr {
+            None => Refl(),
+            Some(k) => { rw(read, DecimalKey::key); Refl() },
+        }
+    }
+
+    fn Emits(units: List<CodeUnit>) → Sort {
+        ∃ k: JSSize, Selectable(k) ∧ DecimalKey::Renders(k, units)
+    }
+
+    theorem emits_iff(k: JSSize): Emits(DecimalKey::text(k).value) ↔ k.value < JSSize::maximum(53).value {
+        ⟨
+            λ h => {
+                have ⟨j, selected, out⟩ := h;
+                have eq := DecimalKey::unambiguous(j, k, _, out, DecimalKey::rendered(k));
+                rw(eq) in selected;
+                reachable(k).mp(selected)
+            },
+            λ ok => ⟨k, reachable(k).mpr(ok), DecimalKey::rendered(k)⟩,
+        ⟩
+    }
+}
+
+namespace Calls {
+    fn array_at_exact<S>(
+        vm: Calls<S>,
+        symbol: ℕ,
+        policy: NumericText::Policy,
+        receiver, index: Value,
+    ) → Eval<S, Value> {
+        let obj <- vm.ops.to_object(receiver);
+        let len <- vm.length_of_array_like(symbol, policy, obj);
+        let p <- vm.to_integer_or_infinity(symbol, policy, index);
+        ArrayIndex::lookup(vm, obj, ArrayIndex::address(len, p))
+    }
+
+    theorem array_at_refines<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy, receiver, index: Value, st: S,
+    ):
+        vm.array_at(symbol, DecimalKey::extend(digits), policy, receiver, index).run(st)
+        = vm.array_at_exact(symbol, policy, receiver, index).run(st)
+    {
+        let read := ArrayIndex::read(vm, DecimalKey::extend(digits));
+        let lookup := ArrayIndex::lookup(vm);
+        let rel := vm.to_integer_or_infinity(symbol, policy, index);
+        let at := λ (f: ℕ → Option<JSSize> → Eval<S, Value>) (obj: ℕ) (len: JSSize) =>
+            rel.bind(λ p => f(obj, ArrayIndex::address(len, p)));
+        let body := λ (f: ℕ → Option<JSSize> → Eval<S, Value>) (obj: ℕ) =>
+            vm.length_of_array_like(symbol, policy, obj).bind(at(f, obj));
+        Eval::then_eq(vm.ops.to_object(receiver), body(read), body(lookup), st, λ obj t =>
+            Eval::then_eq(vm.length_of_array_like(symbol, policy, obj), at(read, obj), at(lookup, obj), t, λ len u =>
+                Eval::then_eq(rel, λ p => read(obj, ArrayIndex::address(len, p)),
+                    λ p => lookup(obj, ArrayIndex::address(len, p)), u, λ p v =>
+                    cong_fn(λ (action: Eval<S, Value>) => action.run(v),
+                        ArrayIndex::concrete_key(vm, digits, obj, ArrayIndex::address(len, p))))))
+    }
+}

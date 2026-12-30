@@ -1,0 +1,131 @@
+// The zero or fixed-width branch applies to every exact index.
+// Even the choices quantified over by the spec give the same code units.
+import self::decimal_choice;
+
+namespace DecimalKey {
+    theorem code_zero: code(digit(0)) = CodeUnit::literal(0x0030) {
+        apply project_inj;
+        digit::value(d := 0, by omega)
+    }
+
+    theorem decimal_ten(s: ℕ, pos: 0 < s):
+        (s * 10).decimal().map(code) = s.decimal().map(code) ++ [CodeUnit::literal(0x0030)]
+    {
+        have parts := div_mod_unique(s * 10, 10, s, 0, by omega, ten_positive);
+        rw(decimal::more(n := s * 10, by omega), parts.left, parts.right, map_append);
+        have eq: [digit(0)].map(code) = [CodeUnit::literal(0x0030)] := { rw(-code_zero); Refl() };
+        rw(eq);
+        Refl()
+    }
+
+    theorem padding(a: ℕ): ∀ s: ℕ, 0 < s
+        → (s * 10 ^ a).decimal().map(code) = padded(s, OfNat(a))
+    {
+        match a {
+            Zero => λ s pos => { rw(unit_product(s)); append_nil(_).symm },
+            Succ(b) with (ih) => λ s pos => {
+                have factor: s * 10 ^ Succ(b) = s * 10 * 10 ^ b :=
+                    mul_assoc(s, 10 ^ b, 10).symm.trans(mul_swap(s, 10 ^ b, 10));
+                rw(factor, ih(s * 10, by omega), padded, decimal_ten(s, pos), append_assoc);
+                Refl()
+            },
+        }
+    }
+
+    theorem fixed(
+        x: JSSize, s, k: ℕ, e: ℤ,
+        pos: 0 < x.value,
+        best: Shortest(x, s, k, e),
+    ): Fixed(k, e) ∧ text(x).value = padded(s, e) {
+        have ⟨a, ea, val⟩ := integral(x, s, k, e, pos, best);
+        have length := places_shift(x.value, s, k, a, best.left.left, val, pos);
+        have limit := width(x);
+        have low := best.left.left.right.left;
+        have nonzero := pow_pos(10, k - 1, ten_positive);
+        have digits: x.value.decimal().map(code) = padded(s, OfNat(a)) := { rw(-val); padding(a, s, by omega) };
+        rw(ea);
+        ⟨⟨Inr(⟨Triv, of_nat_le_iff(k + a, 21).mp(by omega)⟩),
+            of_nat_le_iff(k, k + a).mp(by omega)⟩, digits⟩
+    }
+
+    theorem nonzero(y: JSNumber, pos: Positive(y)): ¬IsZero(y) {
+        have ⟨f, yf, sign, big⟩ := pos;
+        λ z => match z {
+            Inl(h) => {
+                have eq: f = Finite::zero(binary64, false) := by ground(yf, h, JSNumber::zero);
+                rw(eq) in big;
+                lt_irrefl(0, big)
+            },
+            Inr(h) => {
+                have eq: f = Finite::zero(binary64, true) := by ground(yf, h, JSNumber::zero);
+                rw(eq) in big;
+                lt_irrefl(0, big)
+            },
+        }
+    }
+
+    theorem positive(x: JSSize, pos: 0 < x.value): Positive(x.number()) {
+        let f := JSNumber::whole(x.value, x.valid);
+        have mag: 0 < f.mag := {
+            rw(JSNumber::whole);
+            if big: 0 < x.value {
+                mul_pos(_, _, pow_two_pos(JSNumber::shift(x.value)), pos)
+            } else {
+                false_elim(big(pos))
+            }
+        };
+        have sign: f.sign = false := { rw(JSNumber::whole); if big: 0 < x.value { Refl() } else { Refl() } };
+        ⟨f, Refl(), sign, mag⟩
+    }
+
+    theorem zero_case(x: JSSize, eq: x.value = 0): IsZero(x.number()) ∧ text(x).value = JSString::ascii("0").value {
+        have same := JSSize::same(x, JSSize::zero, eq);
+        have digits: x.value.decimal().map(code) = JSString::ascii("0").value := {
+            rw(eq, decimal::one(n := 0, by omega));
+            have unit := code_zero;
+            have single: [code(digit(0))] = [CodeUnit::literal(0x0030)] := { rw(unit); Refl() };
+            single
+        };
+        ⟨Inl(cong_fn(JSSize::number, same).trans(JSSize::zero_number)), digits⟩
+    }
+
+    theorem rendered(x: JSSize): Renders(x, text(x).value) {
+        if pos: 0 < x.value {
+            have first := shortest(x, pos);
+            have last := fixed(x, _, _, _, pos, first);
+            Inr(⟨positive(x, pos), ⟨_, _, _, first, last⟩⟩)
+        } else {
+            Inl(zero_case(x, by omega))
+        }
+    }
+
+    theorem renders_iff(x: JSSize, units: List<CodeUnit>): Renders(x, units) ↔ units = text(x).value {
+        ⟨
+            λ output => match output {
+                Inl(h) => {
+                    have eq: x.value = 0 := if pos: 0 < x.value {
+                        false_elim(nonzero(x.number(), positive(x, pos), h.left))
+                    } else {
+                        by omega
+                    };
+                    h.right.trans(zero_case(x, eq).right.symm)
+                },
+                Inr(h) => {
+                    have pos: 0 < x.value := if pos: 0 < x.value {
+                        pos
+                    } else {
+                        false_elim(nonzero(x.number(), h.left, zero_case(x, by omega).left))
+                    };
+                    have ⟨s, k, e, best, use, eq⟩ := h.right;
+                    eq.trans(fixed(x, s, k, e, pos, best).right.symm)
+                },
+            },
+            λ eq => { rw(eq); rendered(x) },
+        ⟩
+    }
+
+    theorem unambiguous(x, y: JSSize, units: List<CodeUnit>, a: Renders(x, units), b: Renders(y, units)): x = y {
+        have same := renders_iff(x, units).mp(a).symm.trans(renders_iff(y, units).mp(b));
+        injective(x, y, project_inj(_, _, _, same))
+    }
+}

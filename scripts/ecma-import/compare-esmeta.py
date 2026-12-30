@@ -9,6 +9,7 @@ import subprocess
 import sys
 from textwrap import dedent
 
+import format_tree
 from assignment_tree import assignment_witness
 from call_sites import compare_calls
 from dependencies import audit, check_header, operation_name, plan, scan, signature
@@ -47,16 +48,22 @@ def compare(directory, roots, *, strict=False):
         return tuple(s.replace(" &lt; ", " < ") for s in a.steps)
 
     selected = {raw(a) for a in algorithms}
+    formatting = None
     for file in sorted((directory / "algos-json").glob("*.json")):
         obj = json.loads(file.read_text(encoding="utf-8"))["Algorithm"]
         name = operation_name(obj["head"])
         if name is not None:
             require(name not in operations, f"duplicate operation {name}")
             operations[name] = obj["body"]
+            if name == "Number::toString":
+                formatting = obj
         steps = tuple(dedent(obj["code"]).strip("\n").splitlines())
         if steps in selected:
             by_steps[steps].append((file.stem, obj))
 
+    require(formatting is not None, "missing Number::toString")
+    format_tree.check(formatting)
+    print("Number::toString: decimal index prefix matched including two prose steps (choice and padding)")
     arities = {a.name: len(a.parameters) for a in algorithms if not a.production}
     grammar = (directory / "grammar").read_text(encoding="utf-8")
     values = gaps = 0
