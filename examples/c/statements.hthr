@@ -1,0 +1,166 @@
+// The reader supplies structured statements. Heather places instructions,
+// computes both destinations of each branch and checks the exit of the body.
+export import self::machine;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C {
+    inductive Statement(s: Signature) {
+        set(w: ℕ, p: HList::In(s.locals, w), x: Expr(s, w)),
+        ret(x: Expr(s, s.result)),
+        seq(first, second: Statement(s)),
+        when(test: Test(s), yes: Statement(s)),
+        choose(test: Test(s), yes, no: Statement(s)),
+        loop(test: Test(s), body: Statement(s)),
+    }
+
+    namespace Statement({ s: Signature }) {
+        fn size(stmt: Statement(s)) → ℕ {
+            match stmt {
+                set(_, _, _) => 1,
+                ret(_) => 1,
+                seq(_, _) with (a, b) => a + b,
+                when(_, _) with (a) => 1 + a,
+                choose(_, _, _) with (a, b) => 1 + a + b,
+                loop(_, _) with (a) => 1 + a,
+            }
+        }
+
+        // Sufficient to exclude falling off the end. Loops can always exit.
+        fn closed(stmt: Statement(s)) → Bool {
+            match stmt {
+                set(_, _, _) => false,
+                ret(_) => true,
+                seq(_, _) with (_, b) => b,
+                when(_, _) => false,
+                choose(_, _, _) with (a, b) => a && b,
+                loop(_, _) => false,
+            }
+        }
+
+        // Enter at pc. A statement that finishes normally continues at next.
+        // For a loop, the body continues at the test, even when nested.
+        fn emit(stmt: Statement(s)) → ℕ → ℕ → List<Instruction(s)> {
+            match stmt {
+                set(w, p, x) => λ pc next => [Instruction::set(w, p, x, next)],
+                ret(x) => λ pc next => [Instruction::ret(x)],
+                seq(a, _) with (first, second) => λ pc next => {
+                    let mid := pc + a.size();
+                    first(pc, mid) ++ second(mid, next)
+                },
+                when(t, _) with (yes) => λ pc next =>
+                    [Instruction::branch(t, pc + 1, next), ..yes(pc + 1, next)],
+                choose(t, a, _) with (yes, no) => λ pc next => {
+                    let mid := pc + 1 + a.size();
+                    [Instruction::branch(t, pc + 1, mid), ..yes(pc + 1, next) ++ no(mid, next)]
+                },
+                loop(t, _) with (body) => λ pc next =>
+                    [Instruction::branch(t, pc + 1, next), ..body(pc + 1, pc)],
+            }
+        }
+    }
+
+    fn Function::of_body(s: Signature, stmt: Statement(s), closed: stmt.closed() = true := by compute) → Function {
+        Function::mk(s, stmt.emit(0, stmt.size()))
+    }
+
+    fn Instruction::Inside({ s: Signature }, ins: Instruction(s), limit: ℕ) → Sort {
+        match ins {
+            set(_, _, _, next) => next < limit,
+            ret(_) => Unit,
+            branch(_, yes, no) => yes < limit ∧ no < limit,
+        }
+    }
+
+    fn Inside({ s: Signature }, code: List<Instruction(s)>, limit: ℕ) → Sort {
+        match code {
+            [] => Unit,
+            [i, .._] with (tail) => i.Inside(limit) ∧ tail,
+        }
+    }
+
+    theorem Inside::append(
+        { s: Signature }, { a, b: List<Instruction(s)> }, { limit: ℕ },
+        left: Inside(a, limit),
+        right: Inside(b, limit),
+    ): Inside(a ++ b, limit) {
+        match a {
+            [] => right,
+            [_, .._] with (ih) => ⟨left.left, ih(left.right)⟩,
+        }
+    }
+
+    namespace Statement({ s: Signature }) {
+        theorem positive(stmt: Statement(s)): 0 < stmt.size() {
+            match stmt {
+                set(_, _, _) => by omega,
+                ret(_) => by omega,
+                seq(_, _) with (a, b) => { rw(size); by omega },
+                when(_, _) => { rw(size); by omega },
+                choose(_, _, _) => { rw(size); by omega },
+                loop(_, _) => { rw(size); by omega },
+            }
+        }
+
+        theorem length(stmt: Statement(s), pc, next: ℕ): stmt.emit(pc, next).len() = stmt.size() {
+            match stmt generalizing (pc, next) {
+                set(_, _, _) => Refl(),
+                ret(_) => Refl(),
+                seq(a, _) with (first, second) =>
+                    by rw(emit, len_append, first(pc, pc + a.size()), second(pc + a.size(), next)),
+                when(_, _) with (yes) => cong_fn(λ n => 1 + n, yes(pc + 1, next)),
+                choose(_, a, _) with (yes, no) => {
+                    let mid := pc + 1 + a.size();
+                    rw(emit, len_cons, len_append, yes(pc + 1, next), no(mid, next), size);
+                    by omega
+                },
+                loop(_, _) with (body) => cong_fn(λ n => 1 + n, body(pc + 1, pc)),
+            }
+        }
+
+        theorem targets(
+            stmt: Statement(s), pc, next, limit: ℕ,
+            space: pc + stmt.size() <= limit,
+            exits: next < limit ∨ stmt.closed() = true,
+        ): Inside(stmt.emit(pc, next), limit) {
+            match stmt generalizing (pc, next) {
+                set(_, _, _) => ⟨by ground(closed, exits), ()⟩,
+                ret(_) => ⟨(), ()⟩,
+                seq(a, b) with (first, second) => {
+                    have more := b.positive;
+                    rw(size) in space;
+                    Inside::append(first(pc, pc + a.size(), by omega, Inl(by omega)), second(pc + a.size(), next, by omega, exits))
+                },
+                when(_, a) with (yes) => {
+                    have more := a.positive;
+                    rw(size) in space;
+                    have leave: next < limit := by ground(closed, exits);
+                    ⟨⟨by omega, leave⟩, yes(pc + 1, next, by omega, Inl(leave))⟩
+                },
+                choose(_, a, b) with (yes, no) => {
+                    have more := b.positive;
+                    rw(size) in space;
+                    let mid := pc + 1 + a.size();
+                    have left: next < limit ∨ a.closed() = true := by ground(closed, exits);
+                    have right: next < limit ∨ b.closed() = true := by ground(closed, exits);
+                    ⟨⟨by omega, by omega⟩, Inside::append(yes(pc + 1, next, by omega, left), no(mid, next, by omega, right))⟩
+                },
+                loop(_, a) with (body) => {
+                    have more := a.positive;
+                    rw(size) in space;
+                    have leave: next < limit := by ground(closed, exits);
+                    ⟨⟨by omega, leave⟩, body(pc + 1, pc, by omega, Inl(by omega))⟩
+                },
+            }
+        }
+
+        theorem well_formed(stmt: Statement(s), closed: stmt.closed() = true):
+            let f := Function::of_body(s, stmt, closed);
+        0 < f.code.len() ∧ Inside(f.code, f.code.len())
+        {
+            have length := stmt.length(0, stmt.size());
+            have valid := stmt.targets(0, stmt.size(), stmt.size(), by omega, Inr(closed));
+            by ground(length, valid, stmt.positive, Function::of_body)
+        }
+    }
+}

@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""Import a read-only C integer function from Clang. See README.md for the trust boundary."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+
+
+TARGETS = {"linux": "x86_64-pc-linux-gnu", "windows": "x86_64-pc-windows-msvc",
+           "mingw": "x86_64-w64-windows-gnu"}
+DIALECTS = ("c99", "c11", "gnu11", "c17", "gnu17", "c23", "gnu23")
+OPS = {"+": "add", "-": "sub", "*": "mul", "/": "quot", "^": "xor"}
+
+
+class Unsupported(ValueError):
+    """No interpretation in this fragment."""
+
+
+def refuse(node, reason):
+    pos = node.get("loc") or node.get("range", {}).get("begin", {})
+    pos = pos.get("expansionLoc", pos)
+    where = f"byte {pos['offset']}" if "offset" in pos else "translation unit"
+    raise Unsupported(f"{where} ({node.get('kind', 'missing node')}): {reason}")
+
+
+def children(node, count):
+    items = node.get("inner", [])
+    if len(items) != count:
+        refuse(node, f"expected {count} children, found {len(items)}")
+    return items
+
+
+def spelling(ty):
+    return ty.get("desugaredQualType", ty["qualType"])
+
+
+@dataclass(frozen=True)
+class Call:
+    """Only the reader builds these applications. No C expression text is spliced in."""
+    head: str
+    args: tuple
+
+    def __str__(self):
+        return f"{self.head}({', '.join(map(str, self.args))})"
+
+    def render(self, indent):
+        compact = str(self)
+        if indent + len(compact) <= 112:
+            return compact
+        pad = " " * indent
+        parts = [a.render(indent + 4) if isinstance(a, Call) else str(a) for a in self.args]
+        return self.head + "(\n" + "".join(f"{pad}    {a},\n" for a in parts) + pad + ")"
+
+    def closed(self):
+        # Give the user an early error. Heather rechecks this on the actual body.
+        if self.head == "Statement::seq":
+            return self.args[1].closed()
+        if self.head == "Statement::choose":
+            return self.args[1].closed() and self.args[2].closed()
+        return self.head == "Statement::ret"
+
+
+def sequence(a, b):
+    return Call("Statement::seq", (a, b))
+
+
+def slot(i):
+    return Call("HList::In::of_get", (i,))
+
+
+@dataclass(frozen=True)
+class Word:
+    width: int
+    term: Call
+
+    def convert(self, width):
+        if self.width == width:
+            return self
+        return Word(width, Call("Expr::convert", (self.width, width, self.term)))
+
+
+def literal(w, n):
+    return Word(w, Call("Expr::literal", (w, n)))
+
+
+def binary(node, w, op, a, b):
+    if op == ">>" and w == a.width:
+        # C promotes each operand separately. There is no common width here.
+        return Word(w, Call("Expr::shift_right", (w, b.width, a.term, b.term)))
+    if w != a.width or w != b.width or op not in OPS:
+        refuse(node, f"unsupported operation or conversions for {op}")
+    return Word(w, Call("Expr::binary", (w, "Op::" + OPS[op], a.term, b.term)))
+
+
+class Reader:
+    """Clang resolves names, typedefs, promotions and arithmetic conversions."""
+
+    def __init__(self, tree, target):
+        long = 64 if target == "linux" else 32
+        self.widths = {"unsigned char": 8, "unsigned short": 16, "unsigned int": 32,
+                       "unsigned long": long, "unsigned long long": 64}
+        self.signed = {"int": 32, "long": long, "long long": 64}
+        self.decls = tree["inner"]
+        # Clang prints the function result and pointer pointee as text, sometimes
+        # retaining typedefs. Use only names resolved to known unsigned types.
+        for d in self.decls:
+            if d["kind"] == "TypedefDecl":
+                ty = spelling(d["type"])
+                if ty in self.widths:
+                    self.widths[d["name"]] = self.widths[ty]
+
+    def width(self, node, ty=None):
+        ty = spelling(node["type"]) if ty is None else ty
+        if ty not in self.widths:
+            refuse(node, f"expected an unsigned integer, found {ty!r}")
+        return self.widths[ty]
+
+    def reference(self, node):
+        if node["kind"] != "DeclRefExpr":
+            refuse(node, "expected a direct variable reference")
+        key = node["referencedDecl"]["id"]
+        if key not in self.bindings:
+            refuse(node, "global, unbound or self-initializing variable")
+        return self.bindings[key]
+
+    def expr(self, node):
+        kind = node["kind"]
+        ty = spelling(node["type"])
+        if kind == "ParenExpr":
+            return self.expr(*children(node, 1))
+        if kind == "IntegerLiteral":
+            n = int(node["value"])
+            w = self.signed[ty] if ty in self.signed else self.width(node)
+            if not 0 <= n < 1 << (w - (ty in self.signed)):
+                refuse(node, "literal outside the nonnegative range")
+            return literal(w, n)
+        if kind in ("ImplicitCastExpr", "CStyleCastExpr"):
+            child, = children(node, 1)
+            cast = node["castKind"]
+            # The magnitude is representable, so signed negation is defined.
+            # The conversion to unsigned reduces the negative value modulo 2^w.
+            if (cast == "IntegralCast" and child["kind"] == "UnaryOperator"
+                    and child["opcode"] == "-" and spelling(child["type"]) in self.signed):
+                arg, = children(child, 1)
+                if arg["kind"] != "IntegerLiteral" or spelling(arg["type"]) != spelling(child["type"]):
+                    refuse(child, "expected the negation of a signed integer literal")
+                self.expr(arg)  # checks the literal's signed range
+                w = self.width(node)
+                return literal(w, -int(arg["value"]) % (1 << w))
+            x = self.expr(child)
+            if cast == "LValueToRValue":
+                if x.width != self.width(node):
+                    refuse(node, "unexpected conversion on read")
+                return x
+            if cast in ("IntegralCast", "NoOp"):
+                # Magnitudes of promoted bytes/shorts fit in signed int. We
+                # still refuse signed arithmetic and all other signed casts.
+                if ty == "int" and x.width < 32:
+                    return x.convert(32)
+                return x.convert(self.width(node))
+            refuse(node, f"cast {cast}")
+        if kind == "DeclRefExpr":
+            source, w, i = self.reference(node)
+            if source == "array":
+                refuse(node, "array pointer outside a subscript")
+            return Word(w, Call("Expr::" + source, (w, slot(i))))
+        if kind == "ArraySubscriptExpr":
+            ptr, index = children(node, 2)
+            if ptr.get("castKind") != "LValueToRValue":
+                refuse(ptr, "expected a pointer parameter")
+            source, w, i = self.reference(*children(ptr, 1))
+            if source != "array" or self.width(node, ty.removeprefix("const ")) != w:
+                refuse(node, "inconsistent array element type")
+            j = self.expr(index)
+            return Word(w, Call("Expr::load", (w, j.width, slot(i), j.term)))
+        if kind == "BinaryOperator":
+            a, b = children(node, 2)
+            return binary(node, self.width(node), node["opcode"], self.expr(a), self.expr(b))
+        refuse(node, "expected a side-effect-free integer expression")
+
+    def test(self, node):
+        if node["kind"] == "ParenExpr":
+            return self.test(*children(node, 1))
+        if node["kind"] != "BinaryOperator":
+            refuse(node, "expected a comparison or short-circuit test")
+        op = node["opcode"]
+        left, right = children(node, 2)
+        if op in ("&&", "||"):
+            how = "both" if op == "&&" else "either"
+            return Call("Test::" + how, (self.test(left), self.test(right)))
+        a, b = self.expr(left), self.expr(right)
+        if op not in ("<", "==", "!=") or a.width != b.width:
+            refuse(node, f"unsupported comparison or conversions for {op}")
+        how = "less" if op == "<" else "equal"
+        term = Call("Test::" + how, (a.width, a.term, b.term))
+        return Call("Test::neg", (term,)) if op == "!=" else term
+
+    def assignment(self, node):
+        kind = node["kind"]
+        if kind == "VarDecl":
+            if "storageClass" in node or "tls" in node or "init" not in node:
+                refuse(node, "expected an initialized automatic local")
+            w = self.width(node)
+            x = self.expr(*children(node, 1))
+            i = len(self.locals)
+            self.locals.append(w)
+            self.bindings[node["id"]] = ("local", w, i)
+            return w, i, x
+        op = node.get("opcode")
+        if (kind, op) not in (("BinaryOperator", "="), ("UnaryOperator", "++"),
+                              ("CompoundAssignOperator", "+=")):
+            refuse(node, f"unsupported statement {op or kind}")
+        items = children(node, 1 if op == "++" else 2)
+        dest = items[0]
+        source, w, i = self.reference(dest)
+        if source != "local":
+            refuse(dest, "only local variables may change")
+        if op == "=":
+            return w, i, self.expr(items[1])
+        if op == "++":
+            # The result of ++ is discarded. The stored value wraps at w bits.
+            return w, i, binary(node, w, "+", self.expr(dest), literal(w, 1))
+        calc = self.width(node, spelling(node["computeResultType"]))
+        x = binary(node, calc, "+", self.expr(dest).convert(calc), self.expr(items[1]))
+        return w, i, x.convert(w)
+
+    def returning(self, node):
+        if node["kind"] == "ConditionalOperator":
+            cond, yes, no = children(node, 3)
+            return Call("Statement::choose", (self.test(cond), self.returning(yes), self.returning(no)))
+        x = self.expr(node)
+        if x.width != self.result:
+            refuse(node, "missing return conversion")
+        return Call("Statement::ret", (x.term,))
+
+    def statement(self, node):
+        """Emit a tree, with no jump targets. Heather gives it control flow."""
+        kind = node["kind"]
+        if kind in ("CompoundStmt", "DeclStmt"):
+            if not node.get("inner"):
+                refuse(node, "empty block")
+            first, *rest = node["inner"]
+            tree = self.statement(first)
+            for stmt in rest:
+                tree = sequence(tree, self.statement(stmt))
+            return tree
+        if kind == "ReturnStmt":
+            return self.returning(*children(node, 1))
+        if kind == "IfStmt":
+            cond, yes, *other = children(node, 3 if node.get("hasElse") else 2)
+            args = self.test(cond), self.statement(yes)
+            if not other:
+                return Call("Statement::when", args)
+            return Call("Statement::choose", (*args, self.statement(other[0])))
+        if kind == "WhileStmt":
+            cond, body = children(node, 2)
+            return Call("Statement::loop", (self.test(cond), self.statement(body)))
+        if kind == "ForStmt":
+            init, var, cond, inc, body = children(node, 5)
+            if var or not init or not cond or not inc:
+                refuse(node, "expected a complete for loop")
+            # Neither continue nor break is in the fragment.
+            before = self.statement(init)
+            test = self.test(cond)
+            turn = sequence(self.statement(body), self.statement(inc))
+            return sequence(before, Call("Statement::loop", (test, turn)))
+        w, i, x = self.assignment(node)
+        if w != x.width:
+            refuse(node, "missing assignment conversion")
+        return Call("Statement::set", (w, slot(i), x.term))
+
+    def function(self, name):
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise Unsupported("expected an ASCII C function name")
+        definitions = [d for d in self.decls if d["kind"] == "FunctionDecl" and d["name"] == name
+                       and any(n["kind"] == "CompoundStmt" for n in d.get("inner", []))]
+        if len(definitions) != 1:
+            raise Unsupported(f"expected one definition of {name}, found {len(definitions)}")
+        fn, = definitions
+        self.bindings = {}
+        self.locals = []
+        if fn.get("variadic"):
+            refuse(fn, "variadic function")
+        self.result = self.width(fn, spelling(fn["type"]).split(" (", 1)[0])
+        params = []
+        *decls, body = fn["inner"]
+        if body["kind"] != "CompoundStmt":
+            refuse(body, "expected an unannotated function body")
+        for i, p in enumerate(decls):
+            if p["kind"] != "ParmVarDecl" or p.get("inner"):
+                refuse(p, "expected an unannotated parameter")
+            # Clang adjusts array declarators to pointer types. An array
+            # parameter can carry bounds, effects or a static requirement.
+            loc, end = p["loc"], p["range"]["end"]
+            if loc.get("spellingLoc", loc)["offset"] != end.get("spellingLoc", end)["offset"]:
+                refuse(p, "expected the parameter name last (no array declarator)")
+            ty = spelling(p["type"])
+            ptr = re.fullmatch(r"const (.+) \*", ty)
+            w = self.width(p, ptr[1] if ptr else ty)
+            params.append(f"Param::{'array' if ptr else 'word'}({w})")
+            self.bindings[p["id"]] = ("array" if ptr else "param", w, i)
+        stmt = self.statement(body)
+        if not stmt.closed():
+            refuse(body, "control may fall through the end")
+        sig = f"Signature::mk([{', '.join(params)}], {self.locals}, {self.result})"
+        term = Call("Function::of_body", (sig, stmt))
+        return f"    fn Imported::{name} → Function {{\n        {term.render(8)}\n    }}"
+
+
+def clang_command(target, std):
+    flags = ["-ffreestanding"] if target == "windows" else []
+    return [os.environ.get("CLANG", "clang"), "--target=" + TARGETS[target], "-std=" + std, *flags]
+
+
+def invoke(cmd, data=None):
+    p = subprocess.run(cmd, input=data, capture_output=True, timeout=90)
+    if p.returncode:
+        raise Unsupported(p.stderr.decode(errors="replace").strip() or f"Clang exited {p.returncode}")
+    return p.stdout
+
+
+def parse(path, target="linux", std="c17", flags=(), receipt=None, save_input=None):
+    """Name the precise byte stream given to the parser, including real GCC .i files."""
+    driver = clang_command(target, std)
+    source = path.read_bytes()
+    if path.suffix == ".i":
+        if flags:
+            raise Unsupported("the .i input has already been preprocessed")
+        cpp = None
+        expanded = source
+    else:
+        cpp = [*driver, "-Werror", *flags, "-E", "-x", "c", "--", str(path.resolve())]
+        expanded = invoke(cpp)
+    frontend = [*driver, "-Werror", "-Wuninitialized", "-Wvla", "-Xclang", "-ast-dump=json",
+                "-fsyntax-only", "-x", "cpp-output", "-"]
+    tree = json.loads(invoke(frontend, expanded))
+    if receipt is not None:
+        receipt.update({"source": str(path), "source_sha256": sha256(source),
+                        "preprocess": cpp, "input_sha256": sha256(expanded),
+                        "clang_version": invoke([driver[0], "--version"]).decode().splitlines()[0],
+                        "parse": frontend})
+    if save_input:
+        save_input.write_bytes(expanded)
+    return tree
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def module(functions):
+    return ("// Generated by examples/c/read.py. Check the input before relying on a proof.\n"
+            "import examples::c::statements;\n\nnamespace C {\n" + "\n\n".join(functions) + "\n}\n")
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("source", type=Path)
+    cli.add_argument("function")
+    cli.add_argument("--target", choices=TARGETS, default="linux")
+    cli.add_argument("--std", choices=DIALECTS, default="c17")
+    cli.add_argument("--sysroot", type=Path)
+    cli.add_argument("--receipt", type=Path, help="write the commands, version and hashes as JSON")
+    cli.add_argument("--save-input", type=Path, help="save the exact preprocessed input as a .i file")
+    cli.add_argument("-I", dest="includes", action="append", default=[])
+    cli.add_argument("-D", dest="defines", action="append", default=[])
+    args = cli.parse_args()
+    flags = ["-I" + x for x in args.includes] + ["-D" + x for x in args.defines]
+    if args.sysroot:
+        flags.append("--sysroot=" + str(args.sysroot))
+    try:
+        paths = [p.resolve() for p in (args.source, args.receipt, args.save_input) if p]
+        if len(set(paths)) != len(paths):
+            raise Unsupported("use separate files for the source, receipt and preprocessed input")
+        receipt = {"function": args.function}
+        tree = parse(args.source, args.target, args.std, flags, receipt, args.save_input)
+        graph = module([Reader(tree, args.target).function(args.function)])
+        if args.receipt:
+            receipt["graph_sha256"] = sha256(graph.encode())
+            args.receipt.write_text(json.dumps(receipt, indent=2) + "\n")
+        print(graph, end="")
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        sys.exit(f"{args.source}: {e}")
+
+
+if __name__ == "__main__":
+    main()
