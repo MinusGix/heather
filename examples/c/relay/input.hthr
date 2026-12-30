@@ -1,0 +1,69 @@
+// Both records, the identity of the stored pointer, and the selected
+// value are supplied once on entry to the caller. Nothing about the
+// actual state when the first or second getter runs is assumed.
+export import self::link;
+import x86::Thread::View::{ View };
+import std::core::option;
+
+namespace C::Relay {
+    struct Input(p: Plan, own: Rights, v: View) {
+        space: Store::Space,
+        layout: Object::Transfer::Layout(space),
+        mem: Store::Pointers::Heap,
+        a: Store::Address,
+        b: Store::Address,
+        y: Field::Value,
+        call: Called(own, v),
+        writable: own.Writes(frame(p.form, v)),
+        clear: (q: Store::Address) → Object::Transfer::Live(space, q) → frame(p.form, v).Has(layout.at(q)) → Empty,
+        at: Field::At(p.f.defn.kind, p.f.member, space, mem, a, layout, v, p.form.abi().pointer(v)),
+        pointer: p.f.defn.kind.Result(space, mem, Store::offset(a, p.f.member.offset), Field::Value::pointer(Some(b))),
+        first: p.f.defn.kind.op().Allows(own, layout.at(Store::offset(a, p.f.member.offset))),
+        region: Store::Region(space, b, p.g.member.size, false),
+        nonnull: layout.at(b) ≠ 0,
+        aligned: layout.at(b).to_nat() % p.g.member.align = 0,
+        extent: layout.at(b).to_nat() + p.g.member.size <= 2 ^ 64,
+        value: p.g.defn.kind.Result(space, mem, Store::offset(b, p.g.member.offset), y),
+        second: p.g.defn.kind.op().Allows(own, layout.at(Store::offset(b, p.g.member.offset))),
+    }
+
+    namespace Input({ p: Plan }, { own: Rights }, { v: View }, h: Input(p, own, v)) {
+        theorem room: Room(own, p.form, v) { Frame::room(p.form, v, h.writable) }
+
+        theorem prepare({ x: View }, start: Reached(enter(p.form, p.call, v), x)):
+            Field::At(p.f.defn.kind, p.f.member, h.space, h.mem, h.a, h.layout, x, p.form.abi().pointer(x))
+        {
+            have same: h.layout.RepresentsPointers(h.mem, x.mem) := λ a live byte at =>
+                cong_fn(λ (m: Bytewise) => m(h.layout.at(a)), start.memory)
+                .trans(Frame::outside(p.form, v, p.call, h.layout.at(a), h.clear(a, live)))
+                .trans(h.at.memory(a, live, byte, at));
+            have arg: p.form.abi().pointer(x) = p.form.abi().pointer(v) := {
+                have eq := start.argument(p.form.abi());
+                have unchanged: (t: Object::Target) → t.pointer(enter(p.form, p.call, v)) = t.pointer(v) :=
+                    λ t => match t {
+                        sysv => Refl(),
+                        windows => Refl(),
+                    };
+                eq.trans(unchanged(p.form.abi()))
+            };
+            ⟨h.at.region, same, h.at.here.trans(arg.symm), { rw(arg); h.at.nonnull },
+                { rw(arg); h.at.aligned }, { rw(arg); h.at.extent }⟩
+        }
+
+        fn middle(x: View) → View → Sort {
+            Field::Answer(p.f.text, p.f.defn, p.f.member, h.space, h.mem, h.a, h.layout,
+                Field::Value::pointer(Some(h.b)), x)
+        }
+
+        theorem next(
+            loaded: Mapped(p, own, v),
+            { w, z: View },
+            step: Forward(p.form, v, w, z),
+            pc: z.rip = exit(p.form, p.jump, v),
+        ): Field::Next(p.g, h.space, h.mem, h.b, h.y, h.layout, p.form.abi(), w, own, z) {
+            ⟨step.argument, λ a _ => cong_fn(λ (m: Bytewise) => m(h.layout.at(a)), step.memory),
+                h.region, h.nonnull, h.aligned, h.extent, h.value, h.second,
+                step.called(h.call), { rw(pc); loaded.g }⟩
+        }
+    }
+}

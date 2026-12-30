@@ -38,13 +38,19 @@ def load(path, name, namespace):
     getter = f"Field::Getter::mk({item}::input, {item}::spec, {item}::selected)"
     entry = {"inventory": str(path.resolve()), "entry": unit["entry"], "compiler": unit["build"]["version"],
              "input_sha256": unit["input_sha256"], "object_sha256": unit["object_sha256"],
-             "name": name, "type": info, "values": detail["values"], "profile": profile}
+             "name": name, "type": info, "values": detail["values"], "profile": profile,
+             "code_bytes": fn["certificate"]["code_bytes"]}
     return body, getter, item, entry
 
 
-def connect(left, right):
-    first, f, start, a = left
-    second, g, finish, b = right
+IMPORTS = fields.IMPORTS + """import examples::c::field::follow;
+import std::core::bool;
+"""
+
+
+def connection(left, right, name, inner, outer):
+    _, f, start, a = left
+    _, g, finish, b = right
     if a["profile"] != b["profile"]:
         raise Unsupported("the two calls require the same target")
     start_type, end_type = a["type"], b["type"]
@@ -53,14 +59,12 @@ def connect(left, right):
     if start_type["const"] and not end_type["readonly"]:
         raise Unsupported("cannot drop const on the second call")
     qualifier = "λ _ => Refl()" if end_type["readonly"] else "λ bad => false_elim(impossible_ft(bad))"
-    return fields.IMPORTS + """import examples::c::field::follow;
-import std::core::bool;
-""" + first + second + f"""
-namespace C::Together {{
+    return f"""
+namespace C::{name} {{
     fn first → Field::Getter {{ {f} }}
     fn second → Field::Getter {{ {g} }}
 
-    theorem checked: Field::Path(first, second, Enter::object, Leave::object, Enter::abi,
+    theorem checked: Field::Path(first, second, {inner}::object, {outer}::object, {inner}::abi,
         {a["values"]}, {b["values"]})
     {{
         Field::Path::mk(Field::Connects::mk(Refl(), Refl(), {qualifier}),
@@ -70,27 +74,40 @@ namespace C::Together {{
 """
 
 
+def connect(left, right):
+    return IMPORTS + left[0] + right[0] + connection(left, right, "Together", "Enter", "Leave")
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("inventory", type=Path)
     cli.add_argument("first")
     cli.add_argument("second")
     cli.add_argument("--second-from", type=Path, help="a different audit for the second call on the same target")
+    cli.add_argument("--caller", type=Path, help="expanded unit containing the calling function")
+    cli.add_argument("--function", help="name of the caller returning second(first(argument))")
+    cli.add_argument("--image", type=Path, help="linked executable containing all three functions")
     cli.add_argument("--out", type=Path, required=True)
     opt = cli.parse_args()
     if Path.cwd() != ROOT:
         cli.error("run from the Heather repository root")
+    if sum(bool(x) for x in (opt.caller, opt.function, opt.image)) not in (0, 3):
+        cli.error("supply --caller, --function and --image together")
     try:
         left = load(opt.inventory, opt.first, "Enter")
         right = load(opt.second_from or opt.inventory, opt.second, "Leave")
         proof = connect(left, right)
+        claim = {"certificate": "C::Together::checked", "contract": "C::Field::Path::start"}
+        if opt.caller:
+            import relay
+            proof, claim = relay.attach(proof, opt.caller, opt.function, opt.image, left[3], right[3])
         opt.out.mkdir(parents=True)
         source, wire = opt.out / "pair.hthr", opt.out / "pair.k1"
         source.write_text(proof)
         result = check(source, wire=wire, seconds=1200, arena_fuel=3_000_000_000)
         receipt = {"first": left[3], "second": right[3], "verification": result,
                    "source_sha256": sha256(source.read_bytes()), "wire_sha256": sha256(wire.read_bytes()),
-                   "certificate": "C::Together::checked", "contract": "C::Field::Path::start"}
+                   **claim}
         (opt.out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         cli.error(str(exc))

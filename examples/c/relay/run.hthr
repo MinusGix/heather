@@ -1,0 +1,57 @@
+// Execute the linked caller. Both invocations and their connecting
+// instructions use the same machine rights and source allocation map.
+export import self::result;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Relay::Evidence(
+    { p: Plan }, { l: Link }, { left, right: List<Byte> }, { one, two: List<ℕ> },
+    proof: Evidence(p, l, left, right, one, two)
+) {
+    theorem after_call(
+        { own: Rights }, { v: View }, h: Input(p, own, v),
+        loaded: Mapped(p, own, v),
+        { x: View },
+        begun: Reached(enter(p.form, p.call, v), x),
+        w: View,
+        done: h.middle(x, w),
+    ): Eventually(own, Answer(p, own, v, h), w) {
+        let post := Answer(p, own, v, h);
+        let after := Reached(restored(p.form, w, exit(p.form, p.jump, v)));
+        have r := First::resumed(k := p.form, a := p.call, v := v, x := x, begun, w, done.left.back);
+        have moved := finish(p.form, p.call, p.jump, v, loaded.program, h.room, loaded.leave, w, r);
+        Eventually::then(own := own, P := after, Q := post, v := w, moved, λ z arrived => {
+            have step := forwarded(k := p.form, a := p.call, v := v, x := x, begun,
+                w := w, done.left, z := z, pc := exit(p.form, p.jump, v), arrived);
+            have next := h.next(loaded, step, arrived.rip);
+            have end_ := proof.pair.follow(space := h.space, mem := h.mem, a := h.a, b := h.b,
+                layout := h.layout, v := x, w := w, h.prepare(begun).memory, done,
+                h.y, own, loaded.program.sound, z, next);
+            let complete_ := Field::Completed(p.f, p.g, h.space, h.mem, h.a, h.b, h.y, h.layout, z);
+            Eventually::weaken(own := own, P := complete_, Q := post, v := z, end_,
+                λ last ran => complete(h, proof.parsed, step, last, ran))
+        })
+    }
+
+    theorem run(
+        own: Rights,
+        sound: Rights::Sound(own),
+        v: View, bias: Linear,
+        image: Loaded(l, own, bias, v),
+        h: Input(p, own, v),
+    ): Eventually(own, Answer(p, own, v, h), v) {
+        let post := Answer(p, own, v, h);
+        have loaded := maps(proof, own, sound, image);
+        have started := start(p.form, p.call, p.jump, v, loaded.program, h.room, loaded.enter);
+        Eventually::then(own := own, P := Reached(enter(p.form, p.call, v)), Q := post, v := v,
+            started, λ x begun => {
+                have call := First::called(k := p.form, a := p.call, v := v, x := x, begun,
+                    p.jump, loaded.program, h.room, h.call.up);
+                have at: x.rip = entry(p.form, p.call, v) := begun.rip;
+                have ran := proof.pair.start(h.space, h.mem, h.a, h.b, h.layout, own, sound, x, call,
+                    { rw(at); loaded.f }, h.prepare(begun), h.pointer, h.first);
+                Eventually::then(own := own, P := h.middle(x), Q := post, v := x,
+                    ran.left, λ w done => proof.after_call(h, loaded, begun, w, done))
+            })
+    }
+}

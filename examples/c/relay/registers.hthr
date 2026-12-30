@@ -1,0 +1,92 @@
+// Carry the first result in the right argument register. Keep the
+// machine frame and the caller's nonvolatile registers intact.
+export import self::resume;
+import x86::Thread::View::{ View };
+import x86::State::Regs;
+import std::core::bool;
+import std::tactic::bv_decide;
+
+namespace C::Relay {
+    fn windows(t: Object::Target) → Bool {
+        match t {
+            sysv => false,
+            windows => true,
+        }
+    }
+
+    theorem restore_sp(k: Form, sp: Linear): reserve(k, sp) + bv(k.bytes(), 64) = sp {
+        match k {
+            adjust => by bv_decide,
+            push => Bits::down_up(sp),
+            shadow => by bv_decide,
+        }
+    }
+
+    theorem si({ v, w: View }, { result: Linear }, r: ZObject::Returned(v, result, w)): w.gpr.rsi = v.gpr.rsi {
+        cong_fn(λ (a: Gprs) => a.rsi, r.registers)
+    }
+
+    theorem di({ v, w: View }, { result: Linear }, r: ZObject::Returned(v, result, w)): w.gpr.rdi = v.gpr.rdi {
+        cong_fn(λ (a: Gprs) => a.rdi, r.registers)
+    }
+
+    theorem forwarded(
+        { k: Form }, { a: ℕ }, { v, x: View },
+        h: Reached(enter(k, a, v), x),
+        { w: View }, { result: Linear },
+        returned: ZObject::Returned(x, result, w),
+        { z: View }, { pc: Linear },
+        done: Reached(restored(k, w, pc), z),
+    ): Forward(k, v, w, z) {
+        have r := First::resumed(k := k, a := a, v := v, x := x, h, w, returned.back);
+        have sp: w.gpr.rsp = reserve(k, v.gpr.rsp) := r.rsp;
+        have stack: w.gpr.rsp + bv(k.bytes(), 64) = v.gpr.rsp := { rw(sp); restore_sp(k, v.gpr.rsp) };
+        have mem: z.mem = w.mem := done.memory;
+        have xmem := mem.trans(returned.memory).trans(h.memory);
+        have keep_si: w.gpr.rsi = v.gpr.rsi := si(returned).trans(cong_fn(λ (a: Gprs) => a.rsi, h.registers));
+        have keep_di: w.gpr.rdi = v.gpr.rdi := di(returned).trans(cong_fn(λ (a: Gprs) => a.rdi, h.registers));
+        apply Forward::mk;
+        ?argument := match k {
+            adjust => done.argument(Object::Target::sysv),
+            push => done.argument(Object::Target::sysv),
+            shadow => done.argument(Object::Target::windows),
+        };
+        ?memory := mem;
+        ?outside := λ i away => cong_fn(λ (m: Bytewise) => m(i), xmem).trans(Frame::outside(k, v, a, i, away));
+        ?stack := {
+            have middle: restored(k, w, pc).gpr.rsp = w.gpr.rsp + bv(k.bytes(), 64) :=
+                match k {
+                    adjust => Refl(),
+                    push => Refl(),
+                    shadow => Refl(),
+                };
+            done.rsp.trans(middle).trans(stack)
+        };
+        ?saved := {
+            have same: restored(k, w, pc).saved() = w.saved() :=
+                match k {
+                    adjust => Refl(),
+                    push => Refl(),
+                    shadow => Refl(),
+                };
+            done.saved.trans(same).trans(r.saved)
+        };
+        ?kept := done.kept.trans(r.kept);
+        ?up := done.up.trans(r.up);
+        ?vectors := done.vectors.trans(returned.vectors).trans(h.vectors);
+        ?source := {
+            have same: restored(k, w, pc).gpr.rsi = w.gpr.rsi :=
+                match k {
+                    adjust => Refl(),
+                    push => Refl(),
+                    shadow => Refl(),
+                };
+            cong_fn(λ (r: Gprs) => r.rsi, done.registers).trans(same).trans(keep_si)
+        };
+        ?dest := match k {
+            adjust => λ no => false_elim(impossible_ft(cong_fn(windows, no))),
+            push => λ no => false_elim(impossible_ft(cong_fn(windows, no))),
+            shadow => λ _ => cong_fn(λ (r: Gprs) => r.rdi, done.registers).trans(keep_di),
+        };
+    }
+}

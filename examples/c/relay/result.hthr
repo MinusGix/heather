@@ -1,0 +1,37 @@
+// Normal return, all nonvolatile registers, and a frame for machine
+// memory as well as the exact result and post-state of the parsed C.
+export import self::input;
+import x86::Thread::View::{ View };
+
+namespace C::Relay {
+    struct Answer(p: Plan, own: Rights, v: View, h: Input(p, own, v), last: View) {
+        returned: HasReturned(v, last),
+        vectors: last.vec = v.vec,
+        source: last.gpr.rsi = v.gpr.rsi,
+        dest: p.form.abi() = Object::Target::windows → last.gpr.rdi = v.gpr.rdi,
+        outside: (x: Linear) → (frame(p.form, v).Has(x) → Empty) → last.mem(x) = v.mem(x),
+        represented: h.layout.RepresentsPointers(h.mem, last.mem),
+        result: p.g.defn.kind.Matches(h.layout, h.y, last.gpr.rax),
+        behavior: (x: Field::Value) → (after: Store::Pointers::Heap) →
+            (p.caller.Returns(p.f, p.g, h.space, h.mem, h.a, x, after) ↔ (x = h.y ∧ after = h.mem)),
+    }
+
+    theorem complete(
+        { p: Plan }, { own: Rights }, { v: View }, h: Input(p, own, v),
+        parsed: p.caller.reads(p.f, p.g) = true,
+        { w, z: View },
+        step: Forward(p.form, v, w, z),
+        last: View,
+        done: Field::Completed(p.f, p.g, h.space, h.mem, h.a, h.b, h.y, h.layout, z, last),
+    ): Answer(p, own, v, h, last) {
+        have ret := done.left.left;
+        have same: (x: Linear) → (frame(p.form, v).Has(x) → Empty) → last.mem(x) = v.mem(x) :=
+            λ x away => cong_fn(λ (m: Bytewise) => m(x), ret.memory).trans(step.outside(x, away));
+        ⟨step.finished(last, ret.back), ret.vectors.trans(step.vectors), si(ret).trans(step.source),
+            λ win => di(ret).trans(step.dest(win)), same,
+            λ a live x has => same(h.layout.at(a), h.clear(a, live)).trans(h.at.memory(a, live, x, has)),
+            done.left.right.left,
+            λ x after => ⟨λ ran => done.right(x, after).mp(ran.right),
+                λ result => ⟨parsed, done.right(x, after).mpr(result)⟩⟩⟩
+    }
+}

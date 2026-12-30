@@ -1,0 +1,73 @@
+// Six words on Windows include the four home slots for the first
+// getter. The two System V forms need only two words.
+export import self::enter;
+import std::tactic::bv_decide;
+import x86::Thread::Pieces;
+import x86::Thread::Arith;
+import x86::Thread::View::{ View };
+
+namespace C::Relay {
+    fn frame(k: Form, v: View) → Range { Range::mk(staged(k, v).down(), 8 + k.bytes()) }
+
+    namespace Frame(k: Form, v: View) {
+        theorem enough: 8 <= k.bytes() {
+            match k {
+                adjust => by omega,
+                push => by omega,
+                shadow => by omega,
+            }
+        }
+
+        theorem nested: slot(staged(k, v).down()).Inside(frame(k, v)) {
+            have part := Range::part(staged(k, v).down(), 8 + k.bytes(), 0, 8, by omega);
+            rw(Linear::plus_zero) in part;
+            part
+        }
+
+        theorem local: slot(reserve(k, v.gpr.rsp)).Inside(frame(k, v)) {
+            have fits: 8 <= k.bytes() := enough(k, v);
+            have part := Range::part(down(reserve(k, v.gpr.rsp)), 8 + k.bytes(), 8, 8, by omega);
+            rw(down, Bits::down_up) in part;
+            part
+        }
+
+        theorem room({ own: Rights }, space: own.Writes(frame(k, v))): Room(own, k, v) {
+            ⟨λ x hit => space(x, local(k, v, x, hit)), λ x hit => space(x, nested(k, v, x, hit))⟩
+        }
+
+        theorem apart: frame(k, v).Apart(v.top()) {
+            have lo: ble(8 + k.bytes(), Bits::toNat(v.gpr.rsp - staged(k, v).down())) :=
+                match k {
+                    adjust => by bv_decide,
+                    push => by bv_decide,
+                    shadow => by bv_decide,
+                };
+            have hi: ble(8, Bits::toNat(staged(k, v).down() - v.gpr.rsp)) :=
+                match k {
+                    adjust => by bv_decide,
+                    push => by bv_decide,
+                    shadow => by bv_decide,
+                };
+            Range::apart(_, _, le_of_leb(lo), le_of_leb(hi))
+        }
+
+        theorem outside(a: ℕ, x: Linear, away: frame(k, v).Has(x) → Empty): enter(k, a, v).mem(x) = v.mem(x) {
+            let r := Range::mk(x, 1);
+            have disjoint: (s: Range) → s.Inside(frame(k, v)) → s.Apart(r) :=
+                λ s fits i hit at => {
+                    have in_frame := fits(i, hit);
+                    rw(Range::only(x, i, at)) in in_frame;
+                    away(in_frame)
+                };
+            have here := Range::itself(x);
+            have call := View::called_keeps(staged(k, v), resume(k, v), entry(k, a, v), r,
+                disjoint(_, nested(k, v)), x, here);
+            have local_ := disjoint(_, local(k, v));
+            match k {
+                adjust => call,
+                shadow => call,
+                push => call.trans(Bytewise::write_elsewhere(v.mem, 8, down(v.gpr.rsp), v.gpr.rax, r, local_, x, here)),
+            }
+        }
+    }
+}

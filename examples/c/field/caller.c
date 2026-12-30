@@ -4,6 +4,10 @@
 #include <stdio.h>
 #include <uv.h>
 
+#ifdef CHECK_CALLER
+uint64_t handle_time(const uv_handle_t *);
+#endif
+
 static uint64_t sample(unsigned i) {
     switch (i) {
     case 0: return 0;
@@ -62,6 +66,9 @@ int main(void) {
             uv_fs_get_statbuf(&fs) != &fs.statbuf) return 3;
         if (uv_now(uv_handle_get_loop(&handle)) != (i % 2 ? b : a) ||
             uv_timer_get_repeat(&timer) != b) return 4;
+#ifdef CHECK_CALLER
+        if (handle_time(&handle) != (i % 2 ? b : a)) return 6;
+#endif
 #ifdef _WIN32
         if (uv_backend_fd(loop) != -1) return 5;
 #else

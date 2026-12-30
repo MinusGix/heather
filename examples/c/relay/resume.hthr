@@ -1,0 +1,80 @@
+// The first getter's caller resumes at the next instruction. The
+// second inherits the initial return slot and the original saved
+// registers. For the Windows case, include RDI, RSI and the vectors.
+export import self::stack;
+export import self::tail;
+export import examples::c::zobject::immediate;
+import x86::Thread::View::{ View };
+import x86::State::Regs;
+import std::tactic::bv_decide;
+
+namespace C::Relay {
+    namespace Reached({ u, w: View }, h: Reached(u, w)) {
+        theorem rsp: w.gpr.rsp = u.gpr.rsp { cong_fn(λ (r: Gprs) => r.rsp, h.registers) }
+
+        theorem saved: w.saved() = u.saved() { by rw(View::saved, h.registers) }
+
+        theorem back: w.returnTo() = u.returnTo() { by rw(View::returnTo, h.memory, h.registers) }
+
+        theorem argument(t: Object::Target): t.pointer(w) = t.pointer(u) {
+            match t {
+                sysv => cong_fn(λ (r: Gprs) => r.rdi, h.registers),
+                windows => cong_fn(λ (r: Gprs) => r.rcx, h.registers),
+            }
+        }
+    }
+
+    namespace First(
+        { k: Form }, { a: ℕ }, { v, x: View }, h: Reached(enter(k, a, v), x)
+    ) {
+        theorem called(
+            { own: Rights }, b: ℕ,
+            p: Program(own, v.rip, code(k, a, b)),
+            room: Room(own, k, v), up: v.flags.df = false,
+        ): Called(own, x) {
+            have lands: resume(k, v).to_nat() < 2 ^ 47 := match k {
+                adjust => Program::lands(p, 9, ()),
+                push => Program::lands(p, 6, ()),
+                shadow => Program::lands(p, 9, ()),
+            };
+            have ready := View::calls(own := own, staged(k, v), resume(k, v), entry(k, a, v), room.nested, lands, up);
+            ⟨{ rw(View::top, h.rsp); ready.readable }, { rw(h.back); ready.lands }, h.up.trans(up)⟩
+        }
+
+        theorem resumed(w: View, ret: HasReturned(x, w)): Resumed(staged(k, v), resume(k, v), w) {
+            have done: HasReturned(enter(k, a, v), w) := ⟨ret.rip.trans(h.back),
+                { rw(-h.rsp); ret.rsp }, ret.saved.trans(h.saved), ret.kept.trans(h.kept), ret.up⟩;
+            View::resumes(staged(k, v), resume(k, v), entry(k, a, v), w, done)
+        }
+    }
+
+    struct Forward(k: Form, v, w, z: View) {
+        argument: k.abi().pointer(z) = w.gpr.rax,
+        memory: z.mem = w.mem,
+        outside: (x: Linear) → (frame(k, v).Has(x) → Empty) → z.mem(x) = v.mem(x),
+        stack: z.gpr.rsp = v.gpr.rsp,
+        saved: z.saved() = v.saved(),
+        kept: z.kept = v.kept,
+        up: z.flags.df = false,
+        vectors: z.vec = v.vec,
+        source: z.gpr.rsi = v.gpr.rsi,
+        dest: k.abi() = Object::Target::windows → z.gpr.rdi = v.gpr.rdi,
+    }
+
+    namespace Forward({ k: Form }, { v, w, z: View }, h: Forward(k, v, w, z)) {
+        theorem back: z.returnTo() = v.returnTo() {
+            have same: z.mem.Agree(v.mem, v.top()) :=
+                λ a hit => h.outside(a, λ inside => Frame::apart(k, v, a, inside, hit));
+            cong_fn(λ p => z.mem.word(64, 8, p), h.stack)
+                .trans(Bytewise::same_word(z.mem, v.mem, 64, 8, v.gpr.rsp, same))
+        }
+
+        theorem called({ own: Rights }, call: Called(own, v)): Called(own, z) {
+            ⟨{ rw(View::top, h.stack); call.readable }, { rw(h.back); call.lands }, h.up⟩
+        }
+
+        theorem finished(last: View, ret: HasReturned(z, last)): HasReturned(v, last) {
+            ⟨ret.rip.trans(h.back), { rw(-h.stack); ret.rsp }, ret.saved.trans(h.saved), ret.kept.trans(h.kept), ret.up⟩
+        }
+    }
+}

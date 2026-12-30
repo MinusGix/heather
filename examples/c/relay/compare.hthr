@@ -1,0 +1,69 @@
+// A different stack layout, load address or compiler can give the
+// same source-level answer. The hypotheses identify the source calls,
+// initial allocation map, heap and argument, never their return values.
+export import self::run;
+import x86::Thread::View::{ View };
+import std::data::bitvec::nat;
+import std::core::option;
+
+namespace C::Relay {
+    struct SameCall(p, q: Plan) {
+        caller: p.caller = q.caller,
+        first: p.f = q.f,
+        second: p.g = q.g,
+    }
+
+    struct SameInput(
+        p, q: Plan, own, other: Rights, v, w: View, h: Input(p, own, v), j: Input(q, other, w),
+    ) {
+        space: h.space = j.space,
+        heap: h.mem = j.mem,
+        argument: h.a = j.a,
+    }
+
+    theorem agree(
+        { p, q: Plan }, { own, other: Rights }, { v, w, x, y: View }, { h: Input(p, own, v) },
+        { j: Input(q, other, w) },
+        common: SameCall(p, q),
+        before: SameInput(p, q, own, other, v, w, h, j),
+        a: Answer(p, own, v, h, x),
+        b: Answer(q, other, w, j, y),
+    ): h.y = j.y {
+        have runs := a.behavior(h.y, h.mem).mpr(⟨Refl(), Refl()⟩);
+        rw(common.caller, common.first, common.second, before.space, before.heap, before.argument) in runs;
+        b.behavior(h.y, j.mem).mp(runs).left
+    }
+
+    fn number(x: Field::Value) → Option<ℕ> {
+        match x {
+            unsigned(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    theorem unsigned64(
+        { p: Plan }, { own: Rights }, { v, x: View }, { h: Input(p, own, v) },
+        a: Answer(p, own, v, h, x),
+        width: p.g.defn.kind = Field::Kind::word64(false),
+    ): number(h.y) = Some(x.gpr.rax.to_nat()) {
+        have output := a.result;
+        rw(width) in output;
+        cong_fn(number, output)
+    }
+
+    // A pointer result might have different bits in different layouts.
+    // For a uint64_t result we also get equality of the whole register.
+    theorem same_register(
+        { p, q: Plan }, { own, other: Rights }, { v, w, x, y: View }, { h: Input(p, own, v) },
+        { j: Input(q, other, w) },
+        common: SameCall(p, q),
+        before: SameInput(p, q, own, other, v, w, h, j),
+        width: p.g.defn.kind = Field::Kind::word64(false),
+        a: Answer(p, own, v, h, x),
+        b: Answer(q, other, w, j, y),
+    ): x.gpr.rax = y.gpr.rax {
+        have size: q.g.defn.kind = Field::Kind::word64(false) := { rw(-common.second); width };
+        have same := agree(common, before, a, b);
+        BitVec::to_nat_inj(Option::some_inj(unsigned64(a, width).symm.trans(cong_fn(number, same)).trans(unsigned64(b, size))))
+    }
+}

@@ -1,0 +1,76 @@
+// Resume after f, restore the caller's stack, and tail-call g.
+// In the push/pop form the old RAX is restored only after its result
+// has been moved to RDI.
+export import self::enter;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Relay {
+    fn exit(k: Form, b: ℕ, v: View) → Linear { v.rip + bv(k.length(), 64) + bv(b, 64) }
+
+    fn restored(k: Form, w: View, pc: Linear) → View {
+        let r := w.gpr;
+        let sp := r.rsp + bv(k.bytes(), 64);
+        let regs := match k {
+            adjust => r with { rdi = r.rax, rsp = sp },
+            push => r with { rdi = r.rax, rax = w.mem.word(64, 8, r.rsp), rsp = sp },
+            shadow => r with { rcx = r.rax, rsp = sp },
+        };
+        w with { gpr = regs, rip = pc }
+    }
+
+    fn ready(k: Form, v, w: View) → View { restored(k, w, v.rip + bv(k.finish(), 64)) }
+
+    theorem recover(
+        { own: Rights }, k: Form, a, b: ℕ, v: View,
+        p: Program(own, v.rip, code(k, a, b)),
+        room: Room(own, k, v),
+        w: View,
+        r: Resumed(staged(k, v), resume(k, v), w),
+    ): Eventually(own, Reached(ready(k, v, w)), w) {
+        have same: w.gpr.rsp = reserve(k, v.gpr.rsp) := r.rsp;
+        have local: own.Reads(slot(w.gpr.rsp)) := { rw(same); λ p at => Inr(room.local(p, at)) };
+        have pop := Rights::reading(own := own, w.gpr.rsp, 8, local);
+        match k {
+            adjust => Program::run(own := own, base := v.rip, lines := code(Form::adjust, a, b), p,
+                [16], Reached(ready(Form::adjust, v, w)), 9, w, r.rip,
+                λ us => Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())),
+            push => Program::run(own := own, base := v.rip, lines := code(Form::push, a, b), p,
+                [10], Reached(ready(Form::push, v, w)), 6, w, r.rip,
+                λ us => (pop, Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))),
+            shadow => Program::run(own := own, base := v.rip, lines := code(Form::shadow, a, b), p,
+                [16], Reached(ready(Form::shadow, v, w)), 9, w, r.rip,
+                λ us => Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())),
+        }
+    }
+
+    theorem finish(
+        { own: Rights }, k: Form, a, b: ℕ, v: View,
+        p: Program(own, v.rip, code(k, a, b)),
+        room: Room(own, k, v),
+        target: exit(k, b, v).to_nat() < 2 ^ 47,
+        w: View,
+        r: Resumed(staged(k, v), resume(k, v), w),
+    ): Eventually(own, Reached(restored(k, w, exit(k, b, v))), w) {
+        let post := Reached(restored(k, w, exit(k, b, v)));
+        Eventually::then(own := own, P := Reached(ready(k, v, w)), Q := post, v := w,
+            recover(k, a, b, v, p, room, w, r), λ z h => {
+                let dst := z.rip + bv(5, 64) + bv(b, 64);
+                have site: z.rip = v.rip + bv(k.finish(), 64) := h.rip;
+                have to: z.rip + bv(5, 64) + bv(b, 64) = exit(k, b, v) := {
+                    have e: k.finish() + 5 = k.length() := match k {
+                        adjust => Refl(),
+                        push => Refl(),
+                        shadow => Refl(),
+                    };
+                    rw(site, Linear::plus_plus(v.rip, k.finish(), 5), e);
+                    Refl()
+                };
+                have go: (z.rip + bv(5, 64) + bv(b, 64)).to_nat() < 2 ^ 47 := { rw(to); target };
+                have arrived: post(z.at(dst)) := ⟨to, h.registers, h.memory, h.up, h.kept, h.vectors⟩;
+                have here := at_jump(k, a, b, v.rip, p, z, site);
+                AsmLine::step_with(own := own, p.sound, Q := post, z, jump(b), here, λ u =>
+                    ((go, ()), Eventually::now(_, arrived)))
+            })
+    }
+}

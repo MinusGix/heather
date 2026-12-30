@@ -1,0 +1,115 @@
+// State at the first getter. Arithmetic on the stack pointer can
+// change flags. Only the direction flag matters to either callee.
+export import self::program;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Relay {
+    fn down(x: Linear) → Linear { x + bv(8, 64).neg() }
+
+    fn Form::bytes(k: Form) → ℕ {
+        match k {
+            shadow => 40,
+            _ => 8,
+        }
+    }
+
+    fn reserve(k: Form, sp: Linear) → Linear {
+        match k {
+            push => down(sp),
+            _ => sp - bv(k.bytes(), 64),
+        }
+    }
+
+    fn staged(k: Form, v: View) → View {
+        let memory := match k {
+            push => v.mem.write(8, down(v.gpr.rsp), v.gpr.rax),
+            _ => v.mem,
+        };
+        v with { gpr = v.gpr with { rsp = reserve(k, v.gpr.rsp) }, mem = memory }
+    }
+
+    fn resume(k: Form, v: View) → Linear { v.rip + bv(k.back(), 64) }
+
+    fn entry(k: Form, a: ℕ, v: View) → Linear { resume(k, v) + bv(a, 64) }
+
+    fn enter(k: Form, a: ℕ, v: View) → View { staged(k, v).called(resume(k, v), entry(k, a, v)) }
+
+    fn slot(x: Linear) → Range { Range::mk(x, 8) }
+
+    struct Room(own: Rights, k: Form, v: View) {
+        local: own.Writes(slot(reserve(k, v.gpr.rsp))),
+        nested: own.Writes(slot(staged(k, v).down())),
+    }
+
+    // The arithmetic flags are scratch across each of these calls.
+    struct Reached(v, w: View) {
+        rip: w.rip = v.rip,
+        registers: w.gpr = v.gpr,
+        memory: w.mem = v.mem,
+        up: w.flags.df = v.flags.df,
+        kept: w.kept = v.kept,
+        vectors: w.vec = v.vec,
+    }
+
+    fn before(k: Form, v: View) → View { staged(k, v).at(v.rip + bv(k.start(), 64)) }
+
+    theorem prepare(
+        { own: Rights }, k: Form, a, b: ℕ, v: View,
+        p: Program(own, v.rip, code(k, a, b)),
+        room: Room(own, k, v),
+    ): Eventually(own, Reached(before(k, v)), v) {
+        have save := Rights::writing(own := own, reserve(k, v.gpr.rsp), 8, room.local);
+        match k {
+            adjust => Program::run(own := own, base := v.rip, lines := code(Form::adjust, a, b), p,
+                [4], Reached(before(Form::adjust, v)), 0, v, Linear::plus_zero(v.rip).symm,
+                λ us => Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())),
+            push => Program::run(own := own, base := v.rip, lines := code(Form::push, a, b), p,
+                [1], Reached(before(Form::push, v)), 0, v, Linear::plus_zero(v.rip).symm,
+                λ us => (save, Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))),
+            shadow => Program::run(own := own, base := v.rip, lines := code(Form::shadow, a, b), p,
+                [4], Reached(before(Form::shadow, v)), 0, v, Linear::plus_zero(v.rip).symm,
+                λ us => Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())),
+        }
+    }
+
+    theorem start(
+        { own: Rights }, k: Form, a, b: ℕ, v: View,
+        p: Program(own, v.rip, code(k, a, b)),
+        room: Room(own, k, v),
+        lands: entry(k, a, v).to_nat() < 2 ^ 47,
+    ): Eventually(own, Reached(enter(k, a, v)), v) {
+        let post := Reached(enter(k, a, v));
+        Eventually::then(own := own, P := Reached(before(k, v)), Q := post, v := v,
+            prepare(k, a, b, v, p, room), λ w h => {
+                have link: w.rip + bv(5, 64) = resume(k, v) := {
+                    have e: k.start() + 5 = k.back() := match k {
+                        adjust => Refl(),
+                        push => Refl(),
+                        shadow => Refl(),
+                    };
+                    have site: w.rip = v.rip + bv(k.start(), 64) := h.rip;
+                    rw(site, Linear::plus_plus, e);
+                    Refl()
+                };
+                have to: w.rip + bv(5, 64) + bv(a, 64) = entry(k, a, v) := { rw(link); Refl() };
+                have space: w.down() = staged(k, v).down() := { rw(View::down, h.registers); Refl() };
+                have stack: own.Writes(slot(w.down())) := { rw(space); room.nested };
+                have store := Rights::writing(own := own, w.down(), 8, stack);
+                have go: (w.rip + bv(5, 64) + bv(a, 64)).to_nat() < 2 ^ 47 := { rw(to); lands };
+                have arrived: post(w.called(w.rip + bv(5, 64), w.rip + bv(5, 64) + bv(a, 64))) := {
+                    rw(to, link);
+                    apply Reached::mk;
+                    ?rip := Refl();
+                    ?registers := { rw(View::called, View::pushed, space, h.registers); Refl() };
+                    ?memory := { rw(View::called, View::pushed, space, h.memory); Refl() };
+                    ?up := h.up;
+                    ?kept := h.kept;
+                    ?vectors := h.vectors;
+                };
+                have here := at_call(k, a, b, v.rip, p, w, h.rip);
+                AsmLine::step_with(own := own, p.sound, Q := post, w, call(a), here, λ u =>
+                    ((store, (go, ())), Eventually::now(_, arrived)))
+            })
+    }
+}

@@ -1,0 +1,96 @@
+// Relate three observed ranges of a linked image to the two object
+// certificates. Finding the ranges and mapping the file are external.
+// The proofs recompute where the call and tail jump actually land.
+export import self::source;
+export import self::registers;
+export import examples::c::field::follow;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import std::data::list::list;
+
+namespace C::Relay {
+    struct Plan {
+        form: Form,
+        call: ℕ,
+        jump: ℕ,
+        caller: Caller,
+        f: Field::Getter,
+        g: Field::Getter,
+    }
+
+    struct Section {
+        address: ℕ,
+        bytes: List<Byte>,
+    }
+
+    struct Link {
+        start: Section,
+        inner: Section,
+        outer: Section,
+    }
+
+    fn Section::at(s: Section, bias: Linear) → Linear { bias + bv(s.address, 64) }
+
+    fn calls(f: Field::Getter, t: Object::Target) → Code {
+        Field::code(f.defn.kind.op(), t, f.member.offset)
+    }
+
+    struct Loaded(l: Link, own: Rights, bias: Linear, v: View) {
+        at: v.rip = l.start.at(bias),
+        caller: own.Holds(v.rip, l.start.bytes),
+        first: own.Holds(l.inner.at(bias), l.inner.bytes),
+        second: own.Holds(l.outer.at(bias), l.outer.bytes),
+    }
+
+    struct Evidence(p: Plan, l: Link, left, right: List<Byte>, one, two: List<ℕ>) {
+        pair: Field::Path(p.f, p.g, left, right, p.form.abi(), one, two),
+        parsed: p.caller.reads(p.f, p.g) = true,
+        decoded: Code::RightWith([], code(p.form, p.call, p.jump)),
+        program: l.start.bytes = code(p.form, p.call, p.jump).bytes(),
+        inner: l.inner.bytes = calls(p.f, p.form.abi()).bytes(),
+        outer: l.outer.bytes = calls(p.g, p.form.abi()).bytes(),
+        call: l.start.address + p.form.back() + p.call = l.inner.address,
+        jump: l.start.address + p.form.length() + p.jump = l.outer.address,
+    }
+
+    struct Mapped(p: Plan, own: Rights, v: View) {
+        program: Program(own, v.rip, code(p.form, p.call, p.jump)),
+        f: own.Holds(entry(p.form, p.call, v), calls(p.f, p.form.abi()).bytes()),
+        g: own.Holds(exit(p.form, p.jump, v), calls(p.g, p.form.abi()).bytes()),
+        enter: entry(p.form, p.call, v).to_nat() < 2 ^ 47,
+        leave: exit(p.form, p.jump, v).to_nat() < 2 ^ 47,
+    }
+
+    theorem maps(
+        { p: Plan }, { l: Link }, { left, right: List<Byte> }, { one, two: List<ℕ> },
+        proof: Evidence(p, l, left, right, one, two),
+        own: Rights,
+        sound: Rights::Sound(own),
+        { bias: Linear }, { v: View },
+        h: Loaded(l, own, bias, v),
+    ): Mapped(p, own, v) {
+        have first: entry(p.form, p.call, v) = l.inner.at(bias) := {
+            rw(entry, resume, h.at, Section::at);
+            rw(Linear::plus_plus(bias, l.start.address, p.form.back()), Linear::plus_plus, proof.call);
+            Refl()
+        };
+        have second: exit(p.form, p.jump, v) = l.outer.at(bias) := {
+            rw(exit, h.at, Section::at);
+            rw(Linear::plus_plus(bias, l.start.address, p.form.length()), Linear::plus_plus, proof.jump);
+            Refl()
+        };
+        have f: own.Holds(entry(p.form, p.call, v), calls(p.f, p.form.abi()).bytes()) :=
+            { rw(first, -proof.inner); h.first };
+        have g: own.Holds(exit(p.form, p.jump, v), calls(p.g, p.form.abi()).bytes()) :=
+            { rw(second, -proof.outer); h.second };
+        have prog := CPU::basic(own, sound, v.rip, code(p.form, p.call, p.jump), proof.decoded,
+            { rw(-proof.program); h.caller });
+        have run :=
+            CPU::basic(own, sound, entry(p.form, p.call, v), calls(p.f, p.form.abi()), proof.pair.enter.decoded, f);
+        have end_ :=
+            CPU::basic(own, sound, exit(p.form, p.jump, v), calls(p.g, p.form.abi()), proof.pair.leave.decoded, g);
+        ⟨prog, f, g, Program::begins(run, ()), Program::begins(end_, ())⟩
+    }
+}

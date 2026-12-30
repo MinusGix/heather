@@ -1,0 +1,49 @@
+// Read the entire definition of a unary caller returning g(f(p)).
+// Its parameter must match f and its result must match g. The external
+// environments must agree on all declarations behind those names.
+export import examples::c::field::path;
+import std::core::option;
+import std::data::list::equal;
+
+namespace C::Relay {
+    struct Caller {
+        name: Source::Text,
+        source: Source::Text,
+    }
+
+    fn grammar(f, g: Field::Definition) → Parser<Source::Text, Source::Text> {
+        let _ <- Field::when_present(b"const", g.constant).then(Source::symbol(g.result));
+        let _ <- Field::when_present(b"*", g.kind.star());
+        let id <- Source::name([]).before(Source::symbol(b"("));
+        let _ <- Field::when_present(b"const", f.readonly).then(Source::symbol(f.record)).then(Source::symbol(b"*"));
+        let arg <- Source::name([]).before(Source::symbol(b")"));
+        let _ <- Source::symbol(b"{").then(Source::symbol(b"return"));
+        let _ <- Source::symbol(g.name).then(Source::symbol(b"("));
+        let _ <- Source::symbol(f.name).then(Source::symbol(b"(")).then(Source::symbol(arg));
+        let _ <- Source::symbol(b")").then(Source::symbol(b")")).then(Source::symbol(b";")).then(Source::symbol(b"}"));
+        if id == f.name || id == g.name || f.name == g.name || arg == f.name || arg == g.name {
+            Parser::fail("expected two distinct external callees")
+        } else {
+            Parser::pure(id)
+        }
+    }
+
+    namespace Caller(c: Caller, f, g: Field::Getter) {
+        fn reads → Bool {
+            match Record::read(grammar(f.defn, g.defn), c.source) {
+                Some(id) => id == c.name,
+                None => false,
+            }
+        }
+
+        fn Returns(
+            space: Store::Space,
+            mem: Store::Pointers::Heap,
+            a: Store::Address,
+            x: Field::Value,
+            after: Store::Pointers::Heap,
+        ) → Sort {
+            c.reads(f, g) = true ∧ Field::Through(f, g, space, mem, a, x, after)
+        }
+    }
+}
