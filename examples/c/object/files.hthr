@@ -1,0 +1,91 @@
+// Read the executable section containing one external function, starting
+// at offset zero. No relocation may target it. A deliberately narrow query
+// on an object file, independent of the code that decodes the instructions.
+import native::elf::parse;
+import std::word;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::keyed;
+import std::data::list::window;
+import std::data::list::mem;
+
+namespace C::Object {
+    fn elf(file, name: List<u8>) → Option<List<u8>> {
+        let e <- Elf::Raw::parse_elf(file);
+        <- Option::guard(e.is_relocatable() && (e.header.e_machine == Elf::Raw::EM_X86_64));
+        let tab <- e.shdrs.find_by(λ s => s.sh_type, Elf::Raw::SHT_SYMTAB);
+        let syms <- Elf::Raw::parse_symtab(file, tab);
+        <- Option::guard(0 < name.len());
+        let sym <- syms.find_by(λ s => e.sym_name(file, tab, s).unwrap_or([]), name);
+        <- Option::guard((sym.bind() == Elf::Raw::STB_GLOBAL) && (sym.sym_type() == Elf::Raw::STT_FUNC));
+        let text <- e.shdrs.get(sym.st_shndx);
+        let section <- e.section_name(file, text);
+        <- Option::guard((section == b".text") && (text.sh_type == Elf::Raw::SHT_PROGBITS) && (text.sh_flags == 6));
+        <- Option::guard((sym.st_value == 0) && (sym.st_size == text.sh_size));
+        // SHT_REL and SHT_RELA both identify the section in sh_info.
+        <- Option::guard(! e.shdrs.any(λ s => ((s.sh_type == 9) || (s.sh_type == Elf::Raw::SHT_RELA))
+            && (s.sh_info == sym.st_shndx)));
+        Elf::Raw::RawElf::section_bytes(file, text)
+    }
+
+    namespace Coff {
+        // IMAGE_FILE_HEADER, IMAGE_SECTION_HEADER and IMAGE_SYMBOL in the
+        // standard Microsoft format (no bigobj or optional PE header).
+        fn header → List<ℕ> { [2, 2, 4, 4, 4, 2, 2] }
+
+        fn section → List<ℕ> { [8, 4, 4, 4, 4, 4, 4, 2, 2, 4] }
+
+        fn symbol → List<ℕ> { [4, 4, 4, 2, 2, 1, 1] }
+
+        fn symbol_name(first, second: ℕ, strings: List<u8>) → Option<List<u8>> {
+            if first = 0 {
+                <- Option::guard(4 <= second);
+                Bytes::read_cstr(strings.drop(second))
+            } else {
+                Bytes::read_cstr(Bytes::write_le(4)(first) ++ Bytes::write_le(4)(second) ++ [0])
+            }
+        }
+
+        // Auxiliary entries are not symbols. Section numbers start at one.
+        fn external(rows: List<Bytes::Row(symbol)>, strings, name: List<u8>, skip: ℕ) → Option<ℕ> {
+            match rows generalizing (skip) {
+                [] => None,
+                [row, .._] with (rest) => match skip {
+                    0 => {
+                        let (first, second, value, index, kind, storage, aux, _) := row;
+                        if storage = 2 && kind = 0x20 && value = 0 {
+                            let found <- symbol_name(first, second, strings);
+                            if found = name { Some(index) } else { rest(aux) }
+                        } else {
+                            rest(aux)
+                        }
+                    },
+                    k + 1 => rest(k),
+                },
+            }
+        }
+
+        fn text(file, name: List<u8>) → Option<List<u8>> {
+            let first <- Bytes::read_row(header)(file);
+            let (machine, count, _, offset, n, optional, _, _) := first.fst;
+            <- Option::guard((machine == 0x8664) && (optional == 0) && (0 < name.len()));
+            let sections <- Bytes::read_rows(section, count)(first.snd);
+            <- Option::guard((20 + count * 40 <= offset) && (offset + n * 18 + 4 <= file.len()));
+            let rows <- Bytes::read_rows(symbol, n)(file.drop(offset));
+            let start := offset + n * 18;
+            let length <- Bytes::read_le(4)(file.drop(start));
+            let strings <- file.slice(start, length.fst);
+            let index <- external(rows, strings, name, 0);
+            <- Option::guard((0 < index) && (index <= count));
+            let row <- sections.get(index - 1);
+            let (label, _, _, size, at, _, _, relocations, _, flags, _) := row;
+            // ".text" followed by three zero bytes, code, executable, no COMDAT
+            // selection and no link-time fixups to the bytes we will decode.
+            <- Option::guard((label == 0x747865742e) && (relocations == 0)
+                && ((flags / 32) % 2 == 1) && ((flags / 4096) % 2 == 0) && ((flags / 0x20000000) % 2 == 1));
+            <- Option::guard((20 + count * 40 <= at) && (at + size <= offset));
+            file.slice(at, size)
+        }
+    }
+}

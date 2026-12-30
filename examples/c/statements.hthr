@@ -156,7 +156,7 @@ namespace C {
 
         theorem well_formed(stmt: Statement(s), closed: stmt.closed() = true):
             let f := Function::of_body(s, stmt, closed);
-        0 < f.code.len() ∧ Inside(f.code, f.code.len())
+            0 < f.code.len() ∧ Inside(f.code, f.code.len())
         {
             have length := stmt.length(0, stmt.size());
             have valid := stmt.targets(0, stmt.size(), stmt.size(), by omega, Inr(closed));

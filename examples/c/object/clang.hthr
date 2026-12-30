@@ -1,0 +1,164 @@
+// Clang puts the bound check after the increment. The first test has
+// to handle an empty range, since the loop itself begins with a load.
+import self::call;
+import std::data::bitvec::bits;
+import std::core::bool::{ impossible_tf };
+
+namespace C::Object::Clang {
+    theorem zero(q: Query, a: Bits(64), h: beq(q.n & q.n, bv(0, 64))):
+        q.Answer(Bits::zext(64, Bits::zext(32, a) ⊕ Bits::zext(32, a)))
+    {
+        have equal: (q.n & q.n) = bv(0, 64) := BitVec::to_nat_inj(same_sound(h));
+        have empty: q.n = bv(0, 64) := BitVec::band_self(64, q.n).symm.trans(equal);
+        rw(Bits::cleared(a));
+        q.last(bv(0, 64), q.initial, empty.symm)
+    }
+
+    theorem positive(n: Bits(64), h: beq(n & n, bv(0, 64)) = false): 0 < n.to_nat() {
+        turns_left(0, n.to_nat(), n.to_nat(), Refl(), λ e => {
+            have zero: n = bv(0, 64) := BitVec::to_nat_inj(e.symm);
+            have same: (n & n) = bv(0, 64) := BitVec::band_self(64, n).trans(zero);
+            rw(same, Compare::same_zero(64)) in h;
+            impossible_tf(h)
+        })
+    }
+
+    theorem keep_going(
+        i, k: ℕ, n: Bits(64),
+        left: Succ(i) + k = n.to_nat(),
+        h: beq(n - (bv(i, 64) + bv(1, 64)), bv(0, 64)).not() = true,
+    ): Succ(i) < n.to_nat() {
+        turns_left(Succ(i), k, n.to_nat(), left, λ e => Compare::unequal(n, bv(i, 64) + bv(1, 64), Compare::negated(_, true, h),
+            Bits::count_up(i).trans(cong_fn(λ j => bv(j, 64), e)).trans(BitVec::of_nat_to_nat(n)).symm))
+    }
+
+    theorem ran_out(
+        q: Query, i: ℕ,
+        at: q.At(bv(Succ(i), 64)),
+        h: beq(q.n - (bv(i, 64) + bv(1, 64)), bv(0, 64)).not() = false,
+    ): q.Answer(q.n) {
+        have all := Compare::equal(q.n, bv(i, 64) + bv(1, 64), Compare::negated(_, false, h));
+        have end := all.trans(Bits::count_up(i));
+        rw(-end) in at;
+        q.last(q.n, at, Refl())
+    }
+
+    theorem turn(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, code(t)),
+        v: View, xs: List<Byte>,
+        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        k, i: ℕ, f: Flags,
+        up: f.df = false,
+        left: i + k = t.query(v, xs).n.to_nat(),
+        inside: i < t.query(v, xs).n.to_nat(),
+        at: t.query(v, xs).At(bv(i, 64)),
+    ):
+        Eventually(own, Eventually::Around(LoopAt(v, base, t.query(v, xs), 7, true), Done(v, t.query(v, xs)), k), head(v, base, 7, bv(i, 64), f))
+    {
+        match t {
+            sysv => {
+                let q := Target::sysv.query(v, xs);
+                let p := v.gpr.rdi;
+                let here := p + bv(i, 64);
+                let byte := v.mem.word(8, 1, here);
+                let again := Eventually::Around(LoopAt(v, base, q, 7, true), Done(v, q), k);
+                Program::run(own := own, base := base, lines := code(Target::sysv), program, [7], again, 7, head(v, base, 7, bv(i, 64), f), Refl(), λ us => (
+                    Rights::reading(here, 1, λ a h => g.reads(a, Range::byte(p, q.n.to_nat(), i, inside, a, h))), (
+                        λ found => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
+                            Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), g.hit(i, at, inside, Compare::equal(byte, q.c, found)))
+                        ))),
+                        λ miss => {
+                            have next := g.miss(i, at, inside, Compare::unequal(byte, q.c, miss));
+                            have rest := turn_kept(i, k, q.n.to_nat(), left, inside);
+                            (λ more => Eventually::Around::turned(k - 1, turn_down(i, k, q.n.to_nat(), left, inside),
+                                LoopAt::mk(Succ(i), _, rest, λ _ => keep_going(i, k - 1, q.n, rest, more), head_at(v, base, 7, Bits::count_up(i)), up, next)),
+                                λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
+                                    Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), ran_out(q, i, next, end))
+                                ))))
+                        },
+                    ),
+                ))
+            },
+            windows => {
+                let q := Target::windows.query(v, xs);
+                let p := v.gpr.rcx;
+                let here := p + bv(i, 64);
+                let byte := v.mem.word(8, 1, here);
+                let again := Eventually::Around(LoopAt(v, base, q, 7, true), Done(v, q), k);
+                Program::run(own := own, base := base, lines := code(Target::windows), program, [7], again, 7, head(v, base, 7, bv(i, 64), f), Refl(), λ us => (
+                    Rights::reading(here, 1, λ a h => g.reads(a, Range::byte(p, q.n.to_nat(), i, inside, a, h))), (
+                        λ found => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
+                            Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), g.hit(i, at, inside, Compare::equal(byte, q.c, found)))
+                        ))),
+                        λ miss => {
+                            have next := g.miss(i, at, inside, Compare::unequal(byte, q.c, miss));
+                            have rest := turn_kept(i, k, q.n.to_nat(), left, inside);
+                            (λ more => Eventually::Around::turned(k - 1, turn_down(i, k, q.n.to_nat(), left, inside),
+                                LoopAt::mk(Succ(i), _, rest, λ _ => keep_going(i, k - 1, q.n, rest, more), head_at(v, base, 7, Bits::count_up(i)), up, next)),
+                                λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
+                                    Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), ran_out(q, i, next, end))
+                                ))))
+                        },
+                    ),
+                ))
+            },
+        }
+    }
+
+    fn Started(v: View, base: Linear, q: Query, w: View) → Sort {
+        Done(v, q, w) ∨ LoopAt(v, base, q, 7, true, q.n.to_nat(), w)
+    }
+
+    theorem start(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, code(t)),
+        v: View, xs: List<Byte>,
+        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        entry: v.rip = base,
+    ): Eventually(own, Started(v, base, t.query(v, xs)), v) {
+        let place := entry.trans(Linear::plus_zero(base).symm);
+        match t {
+            sysv => {
+                let q := Target::sysv.query(v, xs);
+                Program::run(own := own, base := base, lines := code(Target::sysv), program, [7], Started(v, base, q), 0, v, place, λ us => (
+                    λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Inl(
+                        Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl(), Refl(), zero(q, v.gpr.rax, end))
+                    ))),
+                    λ more => Inr(LoopAt::mk(0, _, Refl(), λ _ => positive(q.n, more),
+                        head_at(v, base, 7, Bits::cleared(v.gpr.rax)), g.call.up, q.initial)),
+                ))
+            },
+            windows => {
+                let q := Target::windows.query(v, xs);
+                Program::run(own := own, base := base, lines := code(Target::windows), program, [7], Started(v, base, q), 0, v, place, λ us => (
+                    λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Inl(
+                        Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.call.up), Refl(), Refl(), Refl(), zero(q, v.gpr.rax, end))
+                    ))),
+                    λ more => Inr(LoopAt::mk(0, _, Refl(), λ _ => positive(q.n, more),
+                        head_at(v, base, 7, Bits::cleared(v.gpr.rax)), g.call.up, q.initial)),
+                ))
+            },
+        }
+    }
+
+    theorem works(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, code(t)),
+        v: View, xs: List<Byte>,
+        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        entry: v.rip = base,
+    ): Eventually(own, Done(v, t.query(v, xs)), v) {
+        let q := t.query(v, xs);
+        let inv := LoopAt(v, base, q, 7, true);
+        let exit := Done(v, q);
+        let first := start(t, program, v, xs, g, entry);
+        Eventually::then(own := own, P := Started(v, base, q), Q := exit, v := v, first, λ w initial => match initial {
+            Inl(done) => Eventually::now(w, done),
+            Inr(h) => Eventually::loop(own := own, inv, Q := exit,
+                λ k z step => Eventually::along(own := own, Q := Eventually::Around(inv, exit, k), step.position.symm,
+                    turn(t, program, v, xs, g, k, step.i, step.flags, step.up, step.left, step.may_load(Refl()), step.source)),
+                q.n.to_nat(), w, h),
+        })
+    }
+}

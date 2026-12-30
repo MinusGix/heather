@@ -1,0 +1,68 @@
+// What each machine loop has to preserve about the imported C graph.
+// A hit, a miss, and reaching the bound are three different things.
+import examples::c::machine;
+import examples::c::loaded;
+import examples::c::search;
+import bench::programs::find_in_lanes::find_in_lanes;
+import std::tactic::ground;
+
+namespace C::Object {
+    struct Query {
+        xs: List<u8>,
+        n: u64,
+        c: u8,
+    }
+
+    namespace Query(q: Query) {
+        fn Fits → Sort { q.n.to_nat() <= q.xs.len() }
+
+        fn At(i: u64) → Sort {
+            Imported::find_byte.Reaches((q.xs, q.n, q.c, ()), Search::at_pc(1, i))
+        }
+
+        fn Answer(i: u64) → Sort {
+            Imported::find_byte.Ends((q.xs, q.n, q.c, ()), Ok(i))
+        }
+
+        theorem matches(i: u64, fits: q.Fits(), result: q.Answer(i)): i = find_in_lanes(q.xs, q.n, q.c, fits) {
+            have equal := Imported::find_byte.unique((q.xs, q.n, q.c, ()), result,
+                Search::vectorized(q.xs, q.n, q.c, fits));
+            by ground(equal)
+        }
+
+        theorem initial: q.At(0) {
+            Imported::find_byte.ran((q.xs, q.n, q.c, ()), 1)
+        }
+
+        theorem last(i: u64, at: q.At(i), done: i = q.n): q.Answer(i) {
+            have high: i.unsigned_lt_bit(q.n) = false := leb_false(by omega);
+            have end: Imported::find_byte.Step((q.xs, q.n, q.c, ()), Search::at_pc(1, i), Search::at_pc(3, i)) :=
+                by ground(Function::Step, Function::next, Search::at_pc, Imported::find_byte, Test::eval, high);
+            Function::Reaches::step(at, _, end).step(State::stopped(Ok(i)))
+        }
+
+        theorem hit(i: u64, at: q.At(i), inside: i < q.n, here: q.xs.get(i.to_nat()) = Some(q.c)): q.Answer(i) {
+            have low: i.unsigned_lt_bit(q.n) = true := leb_true(inside);
+            have same: q.c.eq_bit(q.c) = true := Decide::bit_of(BitVec::eq_decide, Refl());
+            have promoted := BitVec::resize_eq_bit(8, 32, by omega, q.c, q.c);
+            have end: Imported::find_byte.Step((q.xs, q.n, q.c, ()), Search::at_pc(1, i), Search::at_pc(3, i)) :=
+                by ground(Function::Step, Function::next, Search::at_pc, Imported::find_byte, Test::eval, Expr::eval, low, here, promoted, same);
+            Function::Reaches::step(at, _, end).step(State::stopped(Ok(i)))
+        }
+
+        theorem miss(
+            i: u64,
+            at: q.At(i), inside: i < q.n,
+            x: u8,
+            here: q.xs.get(i.to_nat()) = Some(x),
+            other: ¬(x = q.c),
+        ): q.At(i + 1) {
+            have low: i.unsigned_lt_bit(q.n) = true := leb_true(inside);
+            have diff: x.eq_bit(q.c) = false := Decide::bit_of_not(BitVec::eq_decide, other);
+            have promoted := BitVec::resize_eq_bit(8, 32, by omega, x, q.c);
+            have inc: Imported::find_byte.Step((q.xs, q.n, q.c, ()), Search::at_pc(1, i), Search::at_pc(2, i)) :=
+                by ground(Function::Step, Function::next, Search::at_pc, Imported::find_byte, Test::eval, Expr::eval, low, here, promoted, diff);
+            Function::Reaches::step(at, _, inc).step(Search::at_pc(1, i + 1))
+        }
+    }
+}

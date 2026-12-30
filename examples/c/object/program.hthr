@@ -1,0 +1,125 @@
+// Four compilations of the same file at -Os. The address of the first
+// instruction is a parameter. There are no relocations in these text sections.
+export import self::scan;
+export import std::num;
+export import x86::Base::Bits;
+export import x86::Base::Size;
+export import x86::Init::Basic;
+export import x86::Std::BitVec;
+export import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+export import x86::Thread::Act;
+import x86::Thread::Asm;
+export import x86::Thread::Calls;
+export import x86::Thread::Compare;
+export import x86::Thread::Count;
+import x86::Thread::Decoded;
+export import x86::Thread::Ends::{ Views };
+export import x86::Thread::Image::{ Code::bytes };
+export import x86::Thread::Path;
+export import x86::Thread::Placed;
+export import x86::Thread::Program;
+export import x86::Thread::Ranges;
+export import x86::Thread::Rules;
+export import x86::Thread::Steps::{ Eventually };
+export import x86::Thread::Tree;
+export import x86::Thread::View;
+export import x86::Thread::View::{ View };
+
+namespace C::Object {
+    inductive Target {
+        sysv,
+        windows,
+    }
+
+    namespace Target(t: Target) {
+        fn pointer(v: View) → Linear {
+            match t {
+                sysv => v.gpr.rdi,
+                windows => v.gpr.rcx,
+            }
+        }
+
+        fn query(v: View, xs: List<Byte>) → Query {
+            match t {
+                sysv => Query::mk(xs, v.gpr.rsi, Act::low(Size::b8, v.gpr.rdx)),
+                windows => Query::mk(xs, v.gpr.rdx, Act::low(Size::b8, v.gpr.r8)),
+            }
+        }
+    }
+
+    namespace Gcc {
+        fn code(t: Target) → Code {
+            match t {
+                sysv => [
+                    asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
+                    asm([0x48, 0x39, 0xf0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rsi)),
+                    asm([0x74, 0x0a], Asm::jcc(Cond::equal, bv(10, 64))),
+                    asm([0x38, 0x14, 0x07], Asm::cmpMem(Size::b8, Asm::index(Gpr::rdi, Gpr::rax, Scale::x1), Gpr::rdx)),
+                    asm([0x74, 0x05], Asm::jcc(Cond::equal, bv(5, 64))),
+                    asm([0x48, 0xff, 0xc0], Asm::inc(Size::b64, Gpr::rax)),
+                    asm([0xeb, 0xf1], Asm::jmp(Asm::back(15))),
+                    asm([0xc3], Asm::ret),
+                ],
+                windows => [
+                    asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
+                    asm([0x48, 0x39, 0xd0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rdx)),
+                    asm([0x74, 0x0b], Asm::jcc(Cond::equal, bv(11, 64))),
+                    asm([0x44, 0x38, 0x04, 0x01], Asm::cmpMem(Size::b8, Asm::index(Gpr::rcx, Gpr::rax, Scale::x1), Gpr::r8)),
+                    asm([0x74, 0x05], Asm::jcc(Cond::equal, bv(5, 64))),
+                    asm([0x48, 0xff, 0xc0], Asm::inc(Size::b64, Gpr::rax)),
+                    asm([0xeb, 0xf0], Asm::jmp(Asm::back(16))),
+                    asm([0xc3], Asm::ret),
+                ],
+            }
+        }
+
+        theorem right(t: Target): Code::AllRight(code(t)) {
+            match t {
+                sysv => Code::decoded(code(Target::sysv), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+                windows => Code::decoded(code(Target::windows), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            }
+        }
+    }
+
+    namespace Clang {
+        fn code(t: Target) → Code {
+            match t {
+                sysv => [
+                    asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
+                    asm([0x48, 0x85, 0xf6], Asm::test(Size::b64, Gpr::rsi, Gpr::rsi)),
+                    asm([0x74, 0x10], Asm::jcc(Cond::equal, bv(16, 64))),
+                    asm([0x38, 0x14, 0x07], Asm::cmpMem(Size::b8, Asm::index(Gpr::rdi, Gpr::rax, Scale::x1), Gpr::rdx)),
+                    asm([0x74, 0x0b], Asm::jcc(Cond::equal, bv(11, 64))),
+                    asm([0x48, 0xff, 0xc0], Asm::inc(Size::b64, Gpr::rax)),
+                    asm([0x48, 0x39, 0xc6], Asm::cmp(Size::b64, Gpr::rsi, Gpr::rax)),
+                    asm([0x75, 0xf3], Asm::jcc(Cond::notEqual, Asm::back(13))),
+                    asm([0x48, 0x89, 0xf0], Asm::mov(Size::b64, Gpr::rax, Gpr::rsi)),
+                    asm([0xc3], Asm::ret),
+                ],
+                windows => [
+                    asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
+                    asm([0x48, 0x85, 0xd2], Asm::test(Size::b64, Gpr::rdx, Gpr::rdx)),
+                    asm([0x74, 0x11], Asm::jcc(Cond::equal, bv(17, 64))),
+                    asm([0x44, 0x38, 0x04, 0x01], Asm::cmpMem(Size::b8, Asm::index(Gpr::rcx, Gpr::rax, Scale::x1), Gpr::r8)),
+                    asm([0x74, 0x0b], Asm::jcc(Cond::equal, bv(11, 64))),
+                    asm([0x48, 0xff, 0xc0], Asm::inc(Size::b64, Gpr::rax)),
+                    asm([0x48, 0x39, 0xc2], Asm::cmp(Size::b64, Gpr::rdx, Gpr::rax)),
+                    asm([0x75, 0xf2], Asm::jcc(Cond::notEqual, Asm::back(14))),
+                    asm([0x48, 0x89, 0xd0], Asm::mov(Size::b64, Gpr::rax, Gpr::rdx)),
+                    asm([0xc3], Asm::ret),
+                ],
+            }
+        }
+
+        theorem right(t: Target): Code::AllRight(code(t)) {
+            match t {
+                sysv => Code::decoded(code(Target::sysv), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+                windows => Code::decoded(code(Target::windows), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            }
+        }
+    }
+}

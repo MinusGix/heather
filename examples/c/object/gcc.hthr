@@ -1,0 +1,125 @@
+// GCC tests the length at byte 2. Each pass through the back edge
+// executes one iteration of the imported while loop.
+import self::call;
+import std::core::bool::{ impossible_ft };
+
+namespace C::Object::Gcc {
+    theorem next_byte(
+        i, k: ℕ, n: Bits(64),
+        left: i + k = n.to_nat(),
+        more: beq(bv(i, 64) - n, bv(0, 64)) = false,
+    ): i < n.to_nat() {
+        turns_left(i, k, n.to_nat(), left, λ e => Compare::unequal(bv(i, 64), n, more,
+            cong_fn(λ j => bv(j, 64), e).trans(BitVec::of_nat_to_nat(n))))
+    }
+
+    theorem turn(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, code(t)),
+        v: View, xs: List<Byte>,
+        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        k, i: ℕ, f: Flags,
+        up: f.df = false,
+        left: i + k = t.query(v, xs).n.to_nat(),
+        at: t.query(v, xs).At(bv(i, 64)),
+    ): Eventually(own, Eventually::Around(LoopAt(v, base, t.query(v, xs), 2, false), Done(v, t.query(v, xs)), k),
+        head(v, base, 2, bv(i, 64), f))
+    {
+        match t {
+            sysv => {
+                let q := Target::sysv.query(v, xs);
+                let p := v.gpr.rdi;
+                let x := bv(i, 64);
+                let here := p + x;
+                let byte := v.mem.word(8, 1, here);
+                let again := Eventually::Around(LoopAt(v, base, q, 2, false), Done(v, q), k);
+                Program::run(own := own, base := base, lines := code(Target::sysv), program, [2], again, 2, head(v, base, 2, x, f), Refl(), λ us => (
+                    λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
+                        Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), q.last(x, at, Compare::equal(x, q.n, end)))
+                    ))),
+                    λ more => {
+                        have inside := next_byte(i, k, q.n, left, more);
+                        (Rights::reading(here, 1, λ a h => g.reads(a, Range::byte(p, q.n.to_nat(), i, inside, a, h))), (
+                            λ found => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
+                                Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), g.hit(i, at, inside, Compare::equal(byte, q.c, found)))
+                            ))),
+                            λ miss => Eventually::Around::turned(k - 1, turn_down(i, k, q.n.to_nat(), left, inside),
+                                LoopAt::mk(Succ(i), _, turn_kept(i, k, q.n.to_nat(), left, inside), λ no => impossible_ft(no),
+                                    head_at(v, base, 2, Bits::count_up(i)), up, g.miss(i, at, inside, Compare::unequal(byte, q.c, miss)))),
+                        ))
+                    },
+                ))
+            },
+            windows => {
+                let q := Target::windows.query(v, xs);
+                let p := v.gpr.rcx;
+                let x := bv(i, 64);
+                let here := p + x;
+                let byte := v.mem.word(8, 1, here);
+                let again := Eventually::Around(LoopAt(v, base, q, 2, false), Done(v, q), k);
+                Program::run(own := own, base := base, lines := code(Target::windows), program, [2], again, 2, head(v, base, 2, x, f), Refl(), λ us => (
+                    λ end => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
+                        Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), q.last(x, at, Compare::equal(x, q.n, end)))
+                    ))),
+                    λ more => {
+                        have inside := next_byte(i, k, q.n, left, more);
+                        (Rights::reading(here, 1, λ a h => g.reads(a, Range::byte(p, q.n.to_nat(), i, inside, a, h))), (
+                            λ found => (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(
+                                Done::mk(HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl(), g.hit(i, at, inside, Compare::equal(byte, q.c, found)))
+                            ))),
+                            λ miss => Eventually::Around::turned(k - 1, turn_down(i, k, q.n.to_nat(), left, inside),
+                                LoopAt::mk(Succ(i), _, turn_kept(i, k, q.n.to_nat(), left, inside), λ no => impossible_ft(no),
+                                    head_at(v, base, 2, Bits::count_up(i)), up, g.miss(i, at, inside, Compare::unequal(byte, q.c, miss)))),
+                        ))
+                    },
+                ))
+            },
+        }
+    }
+}
+
+namespace C::Object::Gcc {
+    // The first instruction clears RAX. From there use the remaining length
+    // as a strictly decreasing measure for the machine execution.
+    theorem start(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, code(t)),
+        v: View, xs: List<Byte>,
+        entry: v.rip = base,
+        up: v.flags.df = false,
+    ): Eventually(own, LoopAt(v, base, t.query(v, xs), 2, false, t.query(v, xs).n.to_nat()), v) {
+        let place := entry.trans(Linear::plus_zero(base).symm);
+        match t {
+            sysv => {
+                let q := Target::sysv.query(v, xs);
+                Program::run(own := own, base := base, lines := code(Target::sysv), program, [2],
+                    LoopAt(v, base, q, 2, false, q.n.to_nat()), 0, v, place,
+                    λ us => LoopAt::mk(0, _, Refl(), λ no => impossible_ft(no), head_at(v, base, 2, Bits::cleared(v.gpr.rax)), up, q.initial))
+            },
+            windows => {
+                let q := Target::windows.query(v, xs);
+                Program::run(own := own, base := base, lines := code(Target::windows), program, [2],
+                    LoopAt(v, base, q, 2, false, q.n.to_nat()), 0, v, place,
+                    λ us => LoopAt::mk(0, _, Refl(), λ no => impossible_ft(no), head_at(v, base, 2, Bits::cleared(v.gpr.rax)), up, q.initial))
+            },
+        }
+    }
+
+    theorem works(
+        { own: Rights }, { base: Linear }, t: Target,
+        program: Program(own, base, code(t)),
+        v: View, xs: List<Byte>,
+        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+        entry: v.rip = base,
+    ): Eventually(own, Done(v, t.query(v, xs)), v) {
+        let q := t.query(v, xs);
+        let inv := LoopAt(v, base, q, 2, false);
+        let exit := Done(v, q);
+        let first := start(t, program, v, xs, entry, g.call.up);
+        Eventually::then(own := own, P := inv(q.n.to_nat()), Q := exit, v := v, first,
+            λ w h => Eventually::loop(own := own, inv, Q := exit,
+                λ k z step => Eventually::along(own := own, Q := Eventually::Around(inv, exit, k), step.position.symm,
+                    turn(t, program, v, xs, g, k, step.i, step.flags, step.up, step.left, step.source)),
+                q.n.to_nat(), w, h))
+    }
+}

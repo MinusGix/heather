@@ -33,14 +33,15 @@ def heather(*args, seconds=120, capture=False):
                           stdout=subprocess.PIPE if capture else None).stdout
 
 
-def check(path, root=".", wire=None, seconds=120):
+def check(path, root=".", wire=None, seconds=120, arena_fuel=100_000_000):
     extra = ["--wire-out", wire] if wire else []
     data = json.loads(heather("check", "--root", root, "--cache", CACHE, "--json", *extra, path,
                               capture=True, seconds=seconds))
     require(data["axioms"] == 0, data)
     print(path.name, data["checked_decls"], "declarations, zero axioms", flush=True)
     if wire:
-        replay = json.loads(heather("replay", "--arena", "--json", wire, capture=True, seconds=seconds))
+        replay = json.loads(heather("replay", "--arena", "--fuel", str(arena_fuel), "--json", wire,
+                                    capture=True, seconds=seconds))
         require(not (replay["axioms"] or replay["unfinished"] or replay["dependent"]), replay)
         print("  arena replay", replay["entries"], "entries", flush=True)
 
@@ -204,7 +205,56 @@ unsigned choose(unsigned v) { return v == 0 ? 7u : 1u / v; }
             print("Cerberus", outcome, flush=True)
 
 
-def native(tmp):
+def compilers():
+    return [("gcc", os.environ.get("GCC", "gcc")), ("clang", os.environ.get("CLANG", "clang"))]
+
+
+def literal(data):
+    return 'b"' + ''.join(f'\\x{byte:02x}' for byte in data) + '"'
+
+
+def objects(tmp, windows):
+    """Pass the entire object to Heather, including symbols, not objdump output."""
+    builds = [(name, "sysv", cc, [], 0) for name, cc in compilers()]
+    if windows:
+        builds.extend([
+            ("gcc", "windows", drivers()[1][0], [], 13),
+            ("clang", "windows", os.environ.get("CLANG", "clang"),
+             ["--target=x86_64-pc-windows-msvc", "-ffreestanding"], 0),
+        ])
+    other = tmp / "relocation.c"
+    other.write_text("extern unsigned other(void); unsigned find_byte(void) { return other(); }\n")
+    claims = ["import examples::c::object::machine;", "namespace C::Object {"]
+    native_objects = {}
+    for name, target, cc, flags, trailing in builds:
+        label = name + "_" + target
+        path = tmp / (label + ".o")
+        cmd = [cc, *flags, "-std=c17", "-Os", "-c"]
+        subprocess.run([*cmd, source("find_byte"), "-o", path], check=True)
+        if target == "sysv":
+            native_objects[name] = path
+        data = path.read_bytes()
+        print(" ".join(cmd), path.name, len(data), "bytes", sha256(data), flush=True)
+        pad = literal(bytes([0x90]) * trailing)
+        claims.extend([
+            f"    fn {label} → List<Byte> {{ {literal(data)} }}",
+            f"    theorem {label}_recognized: Recognized(Build::{name}, Target::{target}, "
+            f"{label}, {pad}) {{ Refl() }}",
+        ])
+        # The callee cannot be resolved from this file. The section has a
+        # relocation, so even finding a function at offset zero must fail.
+        rel = tmp / ("unresolved_" + label + ".o")
+        subprocess.run([*cmd, other, "-o", rel], check=True)
+        claims.append(f"    theorem {label}_relocation: Target::{target}.text("
+                      f"{literal(rel.read_bytes())}) = None {{ Refl() }}")
+    path = tmp / "objects.hthr"
+    path.write_text("\n".join([*claims, "}", ""]))
+    # Arena replay charges the whole file, including the x86 model, against one budget.
+    check(path, wire=tmp / "objects.k1", seconds=1200, arena_fuel=1_000_000_000)
+    return native_objects
+
+
+def native(tmp, verified):
     for name in ("find_in_lanes", "checksum"):
         directory = BENCH / name
         proof = tmp / ("proof_" + name + ".hthr")
@@ -212,12 +262,15 @@ def native(tmp):
                 "--obj", tmp / (name + ".o"), "--header", tmp / (name + ".h"), "--proof", proof,
                 seconds=1200)
         check(proof, root=directory, seconds=1200)
-    for cc in (os.environ.get("GCC", "gcc"), os.environ.get("CLANG", "clang")):
+    for compiler, cc in compilers():
         for name, path in (("caller", HERE / "caller.c"), ("adapter", HERE / "adapter.c"),
                            ("c_find", source("find_byte")), ("c_sum", source("checksum"))):
+            if name == "c_find" and compiler in verified:
+                continue
             subprocess.run([cc, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", "-pedantic-errors",
                             "-I", tmp, "-c", path, "-o", tmp / (name + ".o")], check=True)
-        for search in (["c_find.o"], ["adapter.o", "find_in_lanes.o"]):
+        original = verified[compiler].name if compiler in verified else "c_find.o"
+        for search in ([original], ["adapter.o", "find_in_lanes.o"]):
             for total in ("c_sum.o", "checksum.o"):
                 objs = ["caller.o", *search, total]
                 exe = tmp / "test_caller"
@@ -232,6 +285,7 @@ def main():
     cli.add_argument("--zlib", type=Path, help="also reproduce the zlib graph from a 1.3.2 source tree")
     cli.add_argument("--drivers", action="store_true", help="also read GCC and MinGW preprocessor output")
     cli.add_argument("--cerberus", action="store_true", help="also run three examples with Cerberus")
+    cli.add_argument("--objects", action="store_true", help="prove the -Os search objects, including COFF with --drivers")
     cli.add_argument("--native", action="store_true", help="build and link on Linux x86-64")
     opt = cli.parse_args()
     require(Path.cwd() == ROOT, "run from the repository root")
@@ -244,8 +298,9 @@ def main():
         claims.write_text("".join(f"import examples::c::{unit.stem};\n"
                                   for unit in sorted(HERE.glob("*.hthr"))))
         check(claims, wire=tmp / "claims.k1", seconds=600)
+        verified = objects(tmp, opt.drivers) if opt.objects else {}
         if opt.native:
-            native(tmp)
+            native(tmp, verified)
 
 
 if __name__ == "__main__":

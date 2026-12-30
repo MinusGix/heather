@@ -1,0 +1,73 @@
+// The parts of the call that these leaf functions need. They touch neither
+// vector registers nor the stack beyond reading the return address.
+export import self::program;
+
+namespace C::Object {
+    struct Given(own: Rights, v: View, p: Linear, q: Query) {
+        call: Called(own, v),
+        reads: own.Reads(Range::mk(p, q.n.to_nat())),
+        fits: q.Fits(),
+        contents: (i: ℕ) → i < q.n.to_nat() → q.xs.get(i) = Some(v.mem(p + bv(i, 64))),
+    }
+
+    struct Done(v: View, q: Query, w: View) {
+        returned: HasReturned(v, w),
+        memory: w.mem = v.mem,
+        vectors: w.vec = v.vec,
+        registers: w.gpr = v.gpr with { rax = w.gpr.rax, rsp = w.gpr.rsp },
+        answer: q.Answer(w.gpr.rax),
+    }
+
+    // Both loops count in RAX. GCC tests the length at the head and Clang
+    // tests at the tail, so the latter must already have a byte to load.
+    fn head(v: View, base: Linear, offset: ℕ, i: Bits(64), f: Flags) → View {
+        v with { gpr = v.gpr with { rax = i }, flags = f, rip = base + bv(offset, 64) }
+    }
+
+    theorem head_at(
+        v: View, base: Linear, offset: ℕ, { i, j: Bits(64) }, { f: Flags },
+        same: i = j,
+    ): head(v, base, offset, i, f) = head(v, base, offset, j, f) {
+        cong_fn(λ x => head(v, base, offset, x, f), same)
+    }
+
+    struct LoopAt(v: View, base: Linear, q: Query, offset: ℕ, must_read: Bool, k: ℕ, w: View) {
+        i: ℕ,
+        flags: Flags,
+        left: i + k = q.n.to_nat(),
+        may_load: must_read = true → i < q.n.to_nat(),
+        position: w = head(v, base, offset, bv(i, 64), flags),
+        up: flags.df = false,
+        source: q.At(bv(i, 64)),
+    }
+
+    namespace Given({ own: Rights }, { v: View }, { p: Linear }, { q: Query }, g: Given(own, v, p, q)) {
+        theorem byte(i: ℕ, inside: i < q.n.to_nat()):
+            q.xs.get(bv(i, 64).to_nat()) = Some(v.mem.word(8, 1, p + bv(i, 64)))
+        {
+            have fit: bv(i, 64).to_nat() = i := Bits::small(i, q.n, by omega);
+            rw(fit, Bytewise::one_byte(v.mem, p + bv(i, 64)));
+            g.contents(i, inside)
+        }
+
+        theorem hit(
+            i: ℕ,
+            at: q.At(bv(i, 64)), inside: i < q.n.to_nat(), same: v.mem.word(8, 1, p + bv(i, 64)) = q.c,
+        ): q.Answer(bv(i, 64)) {
+            have here := g.byte(i, inside);
+            rw(same) in here;
+            have fit: bv(i, 64).to_nat() = i := Bits::small(i, q.n, by omega);
+            q.hit(bv(i, 64), at, by omega, here)
+        }
+
+        theorem miss(
+            i: ℕ,
+            at: q.At(bv(i, 64)), inside: i < q.n.to_nat(), other: ¬(v.mem.word(8, 1, p + bv(i, 64)) = q.c),
+        ): q.At(bv(Succ(i), 64)) {
+            have fit: bv(i, 64).to_nat() = i := Bits::small(i, q.n, by omega);
+            have step := q.miss(bv(i, 64), at, by omega, _, g.byte(i, inside), other);
+            rw(-Bits::count_up(i));
+            step
+        }
+    }
+}

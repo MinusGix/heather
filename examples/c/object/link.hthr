@@ -1,0 +1,93 @@
+// Tie a particular object file to a return of the imported C graph.
+// Extract the symbol in Heather. Decoding and all paths are checked too.
+// Loading the section verbatim at the given address remains a hypothesis.
+export import self::call;
+export import self::files;
+import self::gcc;
+import self::clang;
+import x86::Thread::Fetch;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import bench::programs::find_in_lanes::find_in_lanes;
+import examples::c::search;
+
+namespace C::Object {
+    inductive Build {
+        gcc,
+        clang,
+    }
+
+    fn Build::lines(b: Build, t: Target) → Code {
+        match b {
+            gcc => Gcc::code(t),
+            clang => Clang::code(t),
+        }
+    }
+
+    theorem Build::right(b: Build, t: Target): Code::AllRight(b.lines(t)) {
+        match b {
+            gcc => Gcc::right(t),
+            clang => Clang::right(t),
+        }
+    }
+
+    fn Target::text(t: Target, file: List<Byte>) → Option<List<Byte>> {
+        match t {
+            sysv => elf(file, b"find_byte"),
+            windows => Coff::text(file, b"find_byte"),
+        }
+    }
+
+    // The COFF section can have alignment bytes after the return.
+    fn Recognized(b: Build, t: Target, file, padding: List<Byte>) → Sort {
+        t.text(file) = Some(b.lines(t).bytes() ++ padding)
+    }
+
+    fn Loaded(own: Rights, base: Linear, t: Target, file: List<Byte>) → Sort {
+        ∃ section: List<Byte>, t.text(file) = Some(section) ∧ own.Holds(base, section)
+    }
+
+    theorem placed(
+        { own: Rights }, { base: Linear }, b: Build, t: Target, file, padding: List<Byte>,
+        checked: Recognized(b, t, file, padding),
+        loaded: Loaded(own, base, t, file),
+        sound: Rights::Sound(own),
+    ): Program(own, base, b.lines(t)) {
+        have ⟨section, found, held⟩ := loaded;
+        have same: section = b.lines(t).bytes() ++ padding := Option::some_inj(found.symm.trans(checked));
+        rw(same) in held;
+        Program::mk(sound, Code::right_with(own.features, b.lines(t), b.right(t)),
+            Code::placed_in(own, base, b.lines(t), padding, held))
+    }
+
+    struct ResultOfCall(v: View, q: Query, fits: q.Fits(), w: View) {
+        done: Done(v, q, w),
+        first: Found(q.xs, q.n, q.c, fits, w.gpr.rax),
+        replacement: w.gpr.rax = find_in_lanes(q.xs, q.n, q.c, fits),
+    }
+
+    // For any such call the processor reaches the caller with the same
+    // memory, the first match or n, and the answer of the 64-byte version.
+    theorem implements(
+        b: Build, t: Target, file, padding: List<Byte>,
+        checked: Recognized(b, t, file, padding),
+        own: Rights, base: Linear,
+        sound: Rights::Sound(own),
+        loaded: Loaded(own, base, t, file),
+        v: View, xs: List<Byte>,
+        entry: v.rip = base,
+        g: Given(own, v, t.pointer(v), t.query(v, xs)),
+    ): Eventually(own, ResultOfCall(v, t.query(v, xs), g.fits), v) {
+        let q := t.query(v, xs);
+        have p := placed(b, t, file, padding, checked, loaded, sound);
+        have runs: Eventually(own, Done(v, q), v) := match b {
+            gcc => Gcc::works(t, p, v, xs, g, entry),
+            clang => Clang::works(t, p, v, xs, g, entry),
+        };
+        Eventually::weaken(own := own, P := Done(v, q), Q := ResultOfCall(v, q, g.fits), v := v, runs,
+            λ w d => ResultOfCall::mk(d, Search::first(q.xs, q.n, q.c, g.fits, w.gpr.rax, d.answer),
+                q.matches(w.gpr.rax, g.fits, d.answer)))
+    }
+}
