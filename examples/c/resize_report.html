@@ -62,6 +62,10 @@ summary{font-weight:650}
 #problem{font-weight:620;color:#963017}
 #pair{margin:15px 0}
 #pair .route{margin:0}
+#restore .setting p{margin-top:9px}
+#restore .row{margin-top:15px}
+#restore select{max-width:100%}
+#restore pre{white-space:pre-wrap;overflow-wrap:anywhere}
 footer{padding:20px 0 0;max-width:930px}
 footer p+p{margin-top:8px}
 [hidden]{display:none!important}
@@ -72,12 +76,13 @@ footer p+p{margin-top:8px}
 <header>
 <div class="kicker">Heather &nbsp; / &nbsp; libuv 1.52.1 &nbsp; / &nbsp; x86-64</div>
 <h1>Which allocator gets the call?</h1>
-<p>Follow a callback change through the actual code linked by GCC and Clang. Then compare two resize functions that can return the same value while leaving the caller with different ownership.</p>
+<p>Follow a callback change through the actual code linked by GCC and Clang. Explore how a failed resize affects ownership and how a header declaration changes the machine code that restores an error.</p>
 </header>
 <nav aria-label="Comparison">
 <div class="choices">
 <button type="button" id="showSwitch" aria-pressed="true">Switch callbacks</button>
 <button type="button" id="showResize" aria-pressed="false">Resize memory</button>
+<button type="button" id="showRestore" aria-pressed="false">Restore errno</button>
 </div>
 <div class="row"><label for="target">Build</label>
 <select id="target"><option value="linux">Linux · System V</option><option value="mingw">Windows · MinGW-w64</option></select></div>
@@ -125,6 +130,26 @@ footer p+p{margin-top:8px}
 <p>On success the new object has a fresh identity, even when the address stays the same. Each initialized byte in the retained prefix keeps its value. An old pointer into the buffer stays stale, including a copy stored inside the buffer. Growing the object does not initialize the extra bytes.</p>
 <p class="mini">The resize result comes from the imported C definitions and explicit callback contracts. Both executables also ran the selected trial. The compiled resize bodies are outside this machine proof.</p></div>
 </section>
+<section id="restore" hidden>
+<div class="setting">
+<h2>Where does <code>uv__free</code> put the saved error?</h2>
+<p>In the expanded C, both the read and the write call a getter to locate the thread’s error slot. The callback in these trials writes <code>EDOM</code> between them.</p>
+<div class="row" id="attributes">
+<label for="promise">Getter declaration</label>
+<select id="promise"><option value="original">From the header</option><option value="edited">Toggle __const__</option></select>
+<label for="locations">Storage</label>
+<select id="locations"><option value="same">Same address</option><option value="apart">What if it moved?</option></select>
+</div>
+<p class="mini" id="promiseNote"></p>
+</div>
+<div class="summary" aria-live="polite" id="writeback"></div>
+<div class="grid" id="errorRows"></div>
+<div class="contrast">
+<h3>Where the proof stops</h3>
+<p id="errorLimit"></p>
+<p id="editLimit"></p>
+</div>
+</section>
 <footer>
 <h3>How to read the evidence</h3>
 <p>These are recorded results from two Linux and two MinGW-w64 executables. Windows runs used Wine. The library was compiled at <code>-O3</code> and the client at <code>-O2</code>. The names and addresses come from the linked files. Displayed assembly uses GNU objdump. Heather checks the bytes in its x86 model.</p>
@@ -171,20 +196,23 @@ function selected(row,index,step,missing,n){
 }
 function listing(row,missing,n,keep){
   const d=details("Inspect the linked instructions",row.driver+"-asm",keep);
-  d.append(node("p","Marked lines illustrate the path for the chosen input. Offsets are in bytes from each entry. This is a reading guide, not a runtime trace.","mini"));
+  d.append(node("p","Marked lines illustrate the path for the chosen input. Offsets are in bytes from each entry. These are inferred from the branches in the linked code.","mini"));
+  d.append(instructions(row.code,(k,step)=>selected(row,k,step,missing,n)));
+  return d;
+}
+function instructions(blocks,mark){
   const list=node("div","","listing");list.tabIndex=0;
-  row.code.forEach((block,k)=>{
+  blocks.forEach((block,k)=>{
     list.append(node("h3",block.name+"  ·  "+hex(block.address)));
     for(const step of block.listing){
-      const hit=selected(row,k,step,missing,n);
+      const hit=mark(k,step);
       const line=node("div","","line"+(hit?" on":""));
       const asm=step.instruction.split(" #")[0];
       line.append(node("b",hit?"›":""),node("span","+"+step.offset),node("span",step.hex,"hex"),node("code",asm));
       list.append(line);
     }
   });
-  d.append(list);
-  return d;
+  return list;
 }
 function route(row,missing,n,keep){
   const box=node("article","","route");
@@ -269,16 +297,93 @@ function resize(){
   });
   $("pair").replaceChildren(...articles);
 }
+function errorRoute(row,version,apart,keep){
+  const r=row.error[version],linux=row.target==="linux",second=r.calls.length===3;
+  const slot=second&&apart?"B":"A";
+  const box=node("article","","route");
+  const dest=second?"new lookup":"cached address";
+  const main=node("div","","flow");
+  const first=r.calls[0],last=r.calls.at(-1);
+  main.append(node("div","+"+first+"   find A, read saved error"),
+    node("div","+"+r.calls[1]+"   call release(ptr)"));
+  if(second)main.append(node("div","+"+last+"   look up slot → "+slot));
+  main.append(node("div","→    write to "+slot+" · "+dest));
+  box.append(node("h2",name(row)+" · "+r.bytes+" bytes"),
+    node("p",(second?"Two getter calls":"One getter call")+" · "+(linux?"Linux":"MinGW-w64"),"mini"),main);
+  if(row.error.edited){
+    const before=row.error.original,after=row.error.edited;
+    box.append(node("p","Header → edited    "+before.bytes+" → "+after.bytes+" bytes, "+
+      (before.calls.length-1)+" → "+(after.calls.length-1)+" getter calls.","mini"));
+  }
+  const data=details("Inspect the linked instructions",row.driver+"-free",keep);
+  data.append(node("p","The highlighted calls in uv__free are in execution order. Library addresses use their own file’s link addresses.","mini"),
+    instructions(r.code,(k,step)=>k===0 && r.calls.includes(step.offset)));
+  const record=details("View C and proof record",row.driver+"-error-proof",keep);
+  record.append(node("pre",r.declaration+"\n\n"+row.error.definition),
+    node("p","Preprocessed text with line directives omitted. The proof input retains them.","mini"),
+    node("p",(linux?"Getter PLT entry ":"Getter import cell ")+hex(r.target)+". Callback slot "+
+      hex(r.table+24)+", installed handler "+hex(r.release)+"."),
+    node("div",r.theorem+" · "+r.entries.toLocaleString("en")+" arena entries in module","meta"));
+  if(r.choice)record.append(node("div",r.choice+" · "+r.controlEntries.toLocaleString("en")+" arena entries in module","meta"));
+  record.append(node("div","Executable SHA-256  "+r.digest,"meta"));
+  box.append(data,record);
+  if(r.tls){
+    const l=r.tls;
+    const extra=details("Trace the Linux getter",row.driver+"-tls",keep);
+    extra.append(node("p","The PLT jumps through "+hex(l.got)+". In "+l.version+
+      ", the getter reads the loader’s thread offset at "+hex(l.cell)+", adds the word at FS:0 and returns."),
+      node("div","FS:0 "+(l.offset<0?"−":"+")+" "+Math.abs(l.offset)+" bytes   →   int *","flow"),
+      node("p","A separate live probe with four simultaneous threads measured this offset. Each saw its own value. The offset can vary with the process image."),
+      node("pre",l.observed.join("\n")),node("div",l.theorem+" · "+l.entries.toLocaleString("en")+" arena entries in module","meta"),
+      node("div","libc SHA-256  "+l.libc,"meta"));
+    box.append(extra);
+  }
+  return box;
+}
+function restore(){
+  const rows=selection(),linux=rows[0].target==="linux";
+  const controls=!!rows[0].error.edited;
+  $("attributes").hidden=!controls;
+  $("promise").options[1].textContent=linux?"Remove __const__":"Add __const__";
+  const version=controls?$("promise").value:"original";
+  const edited=version==="edited",apart=controls && $("locations").value==="apart";
+  const r=rows[0].error[version],twice=r.calls.length===3;
+  const summary=$("writeback"),panes=$("errorRows");
+  $("promiseNote").textContent=(linux?"Linux":"Windows")+" · "+
+    (twice?"no __const__ promise":"__const__ promises a reusable return value")+
+    (edited?" · edited copy of the declaration":" · original declaration");
+  const stable="Both restore EINVAL · "+(twice?"two getter calls":"one getter call");
+  const distinct=twice?"Both write B · the second result":"Both write A · the first result";
+  const where=twice?"Slot A keeps 7 and B receives 41.":"Slot A receives 41 and B keeps 9.";
+  summary.classList.toggle("no",apart);
+  summary.replaceChildren(node("strong",apart?distinct:stable),node("p",apart?
+    "Hypothetical only. Suppose the saved error was 41 and disjoint slots A and B hold 7 and 9 just before restoration. "+where+
+    " A changing address would violate the stability premise. This was never observed in the trials.":
+    "In the zero-size trials the caller starts with EINVAL. The release callback writes EDOM. After the wrapper returns, the caller sees EINVAL again."));
+  $("errorLimit").textContent=linux && r.tls?
+    "Heather steps through the client, its resolved PLT jump and the glibc getter. The loader and thread layout are premises. "+
+    (twice?"The second call requires the handler to keep three words intact, holding the binding, thread offset and thread pointer. ":"The wrapper saves the first address across the callback. ")+
+    "The allocation handler still has to meet the return and live-object contract.":
+    "Heather checks the wrapper’s linked bytes, callback argument, saved value and return. The runtime getter and allocation handler are external contracts. The C comparison assumes the error address is stable.";
+  $("editLimit").textContent=controls?
+    "Each control rebuilds the full preprocessed unit, changing only the getter declaration. The Windows edit makes an extra assumption for the experiment. The attribute permits reuse. It does not require the compiler to reuse a result.":
+    "The number of calls is a property of these linked files.";
+  const keep=new Set([...panes.querySelectorAll("details[open]")].map(d=>d.id));
+  panes.replaceChildren(...rows.map(row=>errorRoute(row,version,apart,keep)));
+}
 function view(mode){
-  for(const [id,tab] of [["switch","showSwitch"],["resize","showResize"]]){
+  for(const [id,tab] of [["switch","showSwitch"],["resize","showResize"],["restore","showRestore"]]){
     $(id).hidden=id!==mode;
     $(tab).setAttribute("aria-pressed",String(id===mode));
   }
-  change();resize();
+  change();resize();restore();
 }
 $("showSwitch").onclick=()=>view("switch");
 $("showResize").onclick=()=>view("resize");
-$("target").onchange=()=>{change();resize()};
+$("showRestore").onclick=()=>view("restore");
+$("promise").onchange=restore;
+$("locations").onchange=restore;
+$("target").onchange=()=>{change();resize();restore()};
 $("n").oninput=change;
 const set=n=>{$("n").value=String(n);change()};
 $("live").onclick=()=>set(live());
@@ -287,6 +392,6 @@ $("max").onclick=()=>set((1n<<64n)-1n);
 flags.forEach(f=>f.onchange=()=>set(live()));
 $("old").onchange=resize;
 $("scenario").onchange=resize;
-view("switch");
+view(location.hash==="#errno"?"restore":location.hash==="#resize"?"resize":"switch");
 </script>
 </html>

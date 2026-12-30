@@ -110,6 +110,18 @@ def prove(out, name, text):
     return result
 
 
+def proof(folder, name, text, record):
+    path = folder / (name + ".hthr")
+    require(path.read_text() == text and sha256(path.read_bytes()) == record["module_sha256"],
+            f"{name} inputs changed")
+    require(sha256(path.with_suffix(".k1").read_bytes()) == record["wire_sha256"], f"{name} replay file changed")
+    arena = record["arena"]
+    require(record["declarations"] > 0 and arena["entries"] > 0 and
+            not any([record["axioms"], arena["axioms"], arena["unfinished"], arena["dependent"]]),
+            f"incomplete {name} proof")
+    return arena["entries"]
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("libuv", type=Path, help="original source directory")

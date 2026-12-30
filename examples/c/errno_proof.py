@@ -52,12 +52,16 @@ def measure(folder, row, image):
             "handler": image.address("release")}
 
 
-def certificate(key, row):
+def certificate(key, row, *, edited=False):
+    original = key
     free = row["free"]
     kind = row["driver"] + ("_win" if row["profile"] == "mingw" else "")
+    if edited:
+        kind += "_once" if row["profile"] == "mingw" else "_again"
+        key += "_edited"
     code = literal(bytes.fromhex(free["bytes"]))
     form, site = f"{key}_form", f"{key}_site"
-    args = f"Resize::Library::{key}, {form}, {site}"
+    args = f"Resize::Library::{original}, {form}, {site}"
     bound = "le_of_leb(Refl())"
     apart = f"Range::apart(_, _, {bound}, {bound})"
     clear = f"⟨{apart}, {apart}⟩"
@@ -69,8 +73,8 @@ def certificate(key, row):
         f"    theorem {key}_match: Match({form}, {site}) {{\n"
         f"        ⟨Refl(), Code::decoded({form}.code(), Refl(), λ _ _ => Refl(), λ _ _ => Refl()), Refl(), Refl()⟩\n    }}",
         f"    theorem {key}_restore: Certificate({args}) {{\n"
-        f"        issue({args}, Resize::Library::{key}_proof, Refl(), {key}_match)\n    }}",
+        f"        issue({args}, Resize::Library::{original}_proof, Refl(), {key}_match)\n    }}",
         f"    fn {key}_load → Example::Load {{ Example::Load::mk({form}, {site}, bv({free['handler']:#x}, 64)) }}",
         f"    theorem {key}_entry: Example::Test({key}_load) {{\n"
-        f"        Example::exercise(Resize::Library::{key}, {key}_load, {key}_restore,\n            {placed})\n    }}",
+        f"        Example::exercise(Resize::Library::{original}, {key}_load, {key}_restore,\n            {placed})\n    }}",
     ]

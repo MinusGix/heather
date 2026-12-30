@@ -12,11 +12,11 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from errno_proof import lookup, measure
+from errno_proof import certificate, lookup, measure
 from k1 import ROOT, require
 from linked_image import Image, listing
 from read import invoke, sha256
-from resize import source, tag
+from resize import proof, prove, restore, source, tag
 from resize_build import SOURCE, symbols
 
 ATTRIBUTE = b" __attribute__ ((__const__))"
@@ -70,7 +70,8 @@ def linked(path, profile, driver, changed):
         require(all(raw[end - 5] == 0xe8 for end in references), "expected a direct call to the PLT")
     require(calls == expected, "different call boundaries")
     return {"binary": image.identity(), "entry": entry, "offset": offset, "bytes": raw.hex(),
-            "address": address, "getter": getter, "references": references, "release": release, "calls": calls}
+            "address": address, "getter": getter, "references": references, "release": release, "calls": calls,
+            "delta": delta(references[0]), "relative": delta(release), "handler": image.address("release")}
 
 
 def trial(row, dest, data, archive, changed):
@@ -122,9 +123,7 @@ def build(folder, row, out):
     edited, declaration = change(data, row)
     require(data.count(fn) == edited.count(fn) == 1, "expected the same free definition")
     first = trial(row, dest / "same", data, archive, False)
-    for field in ("entry", "bytes", "getter"):
-        require(first[field] == row["free"][field], f"control failed to reproduce {field}")
-    require(first["address"] == row["address"], "control moved the allocator table")
+    check_original(row, first)
     second = trial(row, dest / "changed", edited, archive, True)
     print(name, "getter calls", len(first["calls"]) - 1, "to", len(second["calls"]) - 1,
           "with identical trials", flush=True)
@@ -132,25 +131,85 @@ def build(folder, row, out):
             "edited": declaration, "same": first, "changed": second}
 
 
+def module(folder, rows, cases):
+    body = ["import examples::c::errno::choice;", restore(rows, folder), "namespace C::Errno::Observed {"]
+    for row in rows:
+        key = tag(row)
+        changed = cases[key]["changed"]
+        body += certificate(key, {**row, "address": changed["address"], "free": changed}, edited=True)
+        for mode, suffix in [("same", ""), ("changed", "_edited")]:
+            twice = len(cases[key][mode]["calls"]) == 3
+            form = key + suffix + "_form"
+            args = f"{form}, {str(twice).lower()}"
+            body.append(f"    theorem {key}{suffix}_choice: Choice({args}) {{ choice({args}, Refl()) }}")
+    return "\n\n".join(body) + "\n}\n"
+
+
+def check_original(row, first):
+    for field in ("entry", "bytes", "getter", "handler", "delta", "relative"):
+        require(first[field] == row["free"][field], f"control failed to reproduce {field}")
+    require(first["address"] == row["address"], "control moved the allocator table")
+
+
+def verify(folder, rows, out):
+    """Re-read the evidence, without executing any build commands from the manifest."""
+    result = json.loads((out / "receipt.json").read_bytes())
+    cases = result["cases"]
+    for row in rows:
+        key = tag(row)
+        case = cases[key]
+        old = folder / row["driver"]
+        data = (old / "unit.i").read_bytes()
+        require(sha256(data) == row["expansion_sha256"], "different original expansion")
+        exe = "client.exe" if row["profile"] == "mingw" else "client"
+        image = Image(old / exe, row["profile"])
+        require(row["source_sha256"] == SOURCE and measure(old, row, image) == row["free"]
+                and case["original"] == image.identity(), "different original client")
+        edited, decl = change(data, row)
+        fn = source(folder, row, "uv__free")
+        require(case["declaration"] == row["free"]["declaration"] and case["edited"] == decl
+                and edited.count(fn) == data.count(fn) == 1 and case["source_sha256"] == sha256(fn),
+                "changed getter declaration or function text")
+        for mode, unit in [("same", data), ("changed", edited)]:
+            dest = out / key / mode
+            trial = case[mode]
+            require((dest / "uv-common.i").read_bytes() == unit and sha256(unit) == trial["input_sha256"],
+                    "changed controlled expansion")
+            require(sha256((dest / "trials.txt").read_bytes()) == trial["trials_sha256"] == row["trials_sha256"],
+                    "changed control transcript")
+            require(sha256((dest / "libuv.a").read_bytes()) == trial["archive_sha256"]
+                    and sha256((dest / Path(row["object"]).name).read_bytes()) == trial["object_sha256"],
+                    "changed controlled archive or object")
+            reading = linked(dest / exe, row["profile"], row["driver"], mode == "changed")
+            require(all(trial[k] == v for k, v in reading.items()), "changed controlled measurement")
+        check_original(row, case["same"])
+    name = rows[0]["profile"]
+    count = proof(out, name, module(folder, rows, cases), result["proofs"][name])
+    return cases, count
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("linux", type=Path)
     cli.add_argument("windows", type=Path)
     cli.add_argument("--out", type=Path, required=True)
+    cli.add_argument("--prove", action="store_true", help="check and replay both choices for every build")
     opt = cli.parse_args()
     if Path.cwd() != ROOT:
         cli.error("run from the Heather repository root")
     try:
         out = opt.out
         out.mkdir(parents=True)
-        cases = {}
+        cases, proofs = {}, {}
         for folder, target in ((opt.linux, "linux"), (opt.windows, "mingw")):
             rows = json.loads((folder / "receipt.json").read_bytes())["rows"]
             require([(r["profile"], r["driver"]) for r in rows] == [(target, "gcc"), (target, "clang")],
                     "expected both drivers for this platform")
             for row in rows:
                 cases[tag(row)] = build(folder, row, out)
-        (out / "receipt.json").write_text(json.dumps(cases, indent=2) + "\n")
+            if opt.prove:
+                proofs[target] = prove(out, target, module(folder, rows, cases))
+        (out / "receipt.json").write_text(json.dumps(dict(cases=cases, proofs=proofs), indent=2) + "\n")
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         cli.error(str(error))
 
