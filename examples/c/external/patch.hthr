@@ -1,0 +1,61 @@
+// Read both input objects. Reconstruct just the relocated bytes
+// used by the proof. No other instructions in main are needed.
+export import self::path;
+import examples::c::object::resolve;
+import examples::c::object::symbol;
+import native::elf::parse;
+import std::word;
+import std::core::option;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::window;
+import std::data::list::mem;
+
+namespace C::External::Bytes::Patch {
+    // The two Clang GOTPCRELX loads are outside the selected span.
+    // Allow for relaxation of a whole instruction before the field.
+    fn nearby(r: Elf::Raw::Rela, off: ℕ) → Bool {
+        let lead := if r.r_type == 42 { 15 } else { 0 };
+        (r.r_offset < off + 23 + lead) && (off < r.r_offset + 4)
+    }
+
+    fn main(file: List<u8>, off: ℕ, l: Path) → Option<List<u8>> {
+        let e <- Elf::Raw::parse_elf(file);
+        <- Option::guard(e.is_relocatable() && (e.header.e_machine == Elf::Raw::EM_X86_64));
+        let entry <- Object::Resolve::export_name(file, e, Elf::Raw::SHT_SYMTAB, b"main");
+        let text <- e.shdrs.get(entry.st_shndx);
+        let name <- e.section_name(file, text);
+        <- Option::guard(((name == b".text") || (name == b".text.startup"))
+                && (text.sh_type == Elf::Raw::SHT_PROGBITS) && (text.sh_flags == 6)
+            && (entry.st_value == 0) && (off + 23 <= entry.st_size) && (entry.st_size <= text.sh_size));
+        let code <- Elf::Raw::RawElf::section_bytes(file, text);
+        let rows <- Object::Symbol::relocations(file, e, entry.st_shndx);
+        <- Option::guard(rows.all(λ r => ((r.r_type == 2) || (r.r_type == 4) || (r.r_type == 42))
+            && (r.r_offset + 4 <= text.sh_size)));
+        match rows.fold_filter(λ r => nearby(r, off)) {
+            [a, b] => {
+                <- Option::guard((a.r_offset == off + 6) && (b.r_offset == off + 19) && (off <= l.main.start));
+                let base := l.main.start - off;
+                let first <- Object::Resolve::patch(file, e, code, a, b"compressBound", l.outer.start - base);
+                let both <- Object::Resolve::patch(file, e, first, b, b"compressBound_z", l.inner.start - base);
+                both.slice(off, 23)
+            },
+            _ => None,
+        }
+    }
+
+    fn wrapper(file: List<u8>, l: Path) → Option<List<u8>> {
+        let p <- Object::Resolve::part(file, b"checked_bound");
+        let fix <- Object::Symbol::single(p.patches);
+        <- Option::guard(fix.r_offset == 1);
+        Object::Resolve::patch(file, p.elf, p.code, fix, b"compressBound_z", l.inner.start - l.outer.start)
+    }
+
+    struct SameClient(client, caller: List<u8>, off: ℕ, before, mixed, after: Path) {
+        original: main(client, off, before) = Some(before.main.bytes),
+        redirected: main(client, off, mixed) = Some(mixed.main.bytes),
+        final: main(client, off, after) = Some(after.main.bytes),
+        mixed_call: wrapper(caller, mixed) = Some(mixed.outer.bytes),
+        final_call: wrapper(caller, after) = Some(after.outer.bytes),
+    }
+}

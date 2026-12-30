@@ -1,0 +1,50 @@
+// The inputs to the three links, the linked files and the checked
+// execution of both calls in each file, all for the same argument.
+export import self::exercise;
+export import self::disk;
+import x86::Thread::View::{ View };
+import std::core::option;
+
+namespace C::External::Bytes {
+    struct Build {
+        origin: Origin,
+        client: List<u8>,
+        wrapper: List<u8>,
+        c: List<u8>,
+        heather: List<u8>,
+        skip: ℕ,
+        before: Path,
+        mixed: Path,
+        after: Path,
+        old_file: List<Pages::Page>,
+        mixed_file: List<Pages::Page>,
+        new_file: List<Pages::Page>,
+    }
+
+    struct OnDisk(b: Build) {
+        inputs: Patch::SameClient(b.client, b.wrapper, b.skip, b.before, b.mixed, b.after),
+        before: Disk::read(b.old_file, b.skip, b.before) = Some(()),
+        mixed: Disk::read(b.mixed_file, b.skip, b.mixed) = Some(()),
+        after: Disk::read(b.new_file, b.skip, b.after) = Some(()),
+    }
+
+    struct Compared(b: Build, seed: View, n: u64) {
+        linked: OnDisk(b),
+        results: Example::Migration(b.origin, b.c, b.heather, b.before, b.mixed, b.after, seed, n),
+    }
+
+    theorem compare(
+        b: Build,
+        linked: OnDisk(b), first: Certificate(b.origin, b.c, b.before), second: Certificate(b.origin, b.c, b.mixed),
+        third: Certificate(Origin::heather, b.heather, b.after), old: Example::Places(b.before),
+        middle: Example::Places(b.mixed), new: Example::Places(b.after), keep: b.mixed.k = b.before.k,
+        keep_again: b.after.k = b.before.k, flat: b.before.nested = false, via: b.mixed.nested = true,
+        via_again: b.after.nested = true,
+        seed: View, n: u64,
+    ): Compared(b, seed, n) {
+        Compared::mk(linked, Example::Migration::mk(first, second, third, keep, keep_again, flat, via, via_again,
+            Example::execute(first, old, seed, n),
+            Example::execute(second, middle, seed, n),
+            Example::execute(third, new, seed, n)))
+    }
+}

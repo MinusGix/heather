@@ -1,0 +1,38 @@
+// Both functions, and even the __wrap_compressBound alias, really
+// are in this file. Without --wrap, main still calls the old copy.
+export import self::migrate;
+import x86::Thread::View::{ View };
+import std::core::option;
+import std::num::nat;
+
+namespace C::External::Bytes {
+    fn proposed(b: Build, real: Path) → Path {
+        real with { outer = b.mixed.outer, nested = true, d = b.mixed.d }
+    }
+
+    // Keep the observed call displacement. The first call cannot land
+    // at the replacement address and the original address together.
+    theorem bypass(
+        b: Build, real: Path,
+        actual: Certificate(b.origin, b.c, real),
+        earlier: bv(b.mixed.outer.start, 64).to_nat() < bv(real.outer.start, 64).to_nat(),
+    ): Certificate(b.origin, b.c, proposed(b, real)) → Empty {
+        λ fake => {
+            have to: bv(real.main.start, 64) + bv(10, 64) + bv(real.a, 64) = bv(b.mixed.outer.start, 64) := fake.one;
+            have eq: bv(b.mixed.outer.start, 64) = bv(real.outer.start, 64) := to.symm.trans(actual.one);
+            ne_of_lt(earlier)(cong_fn(λ (a: Linear) => a.to_nat(), eq))
+        }
+    }
+
+    struct Control(b: Build, real: Path, file: List<Pages::Page>, seed: View, n: u64) {
+        client: Patch::main(b.client, b.skip, real) = Some(real.main.bytes),
+        original: Disk::read(file, b.skip, real) = Some(()),
+        present: Disk::read(file, b.skip, proposed(b, real)) = Some(()),
+        installed: Patch::wrapper(b.wrapper, proposed(b, real)) = Some(b.mixed.outer.bytes),
+        valid: Evidence(b.origin, b.c, proposed(b, real).pair()),
+        code: Certificate(b.origin, b.c, real),
+        inlined: real.nested = false,
+        answer: Example::Run(real, seed, n),
+        bypassed: Certificate(b.origin, b.c, proposed(b, real)) → Empty,
+    }
+}

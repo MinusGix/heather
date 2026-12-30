@@ -1,0 +1,108 @@
+// Connect the selected ranges to complete unstripped PIE files. Check
+// their symbol extents, file offsets and executable load segment. A
+// loader still has to honor the mapping and preserve the relevant text.
+export import self::patch;
+export import self::tables;
+import examples::c::object::names;
+import std::data::bytes;
+import examples::c::object::symbol;
+import native::elf::parse;
+import std::word;
+import std::core::option;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::window;
+import std::data::list::mem;
+
+namespace C::External::Bytes::Disk {
+    fn relocations(file: List<Pages::Page>, s: Elf::Raw::Shdr) → Option<List<Elf::Raw::Rela>> {
+        let rows <- Pages::slice(file, s.sh_offset, s.sh_size);
+        Elf::Raw::parse_rela(rows, s with { sh_offset = 0 })
+    }
+
+    fn later(file: List<Pages::Page>, end: ℕ, s: Elf::Raw::Shdr) → Bool {
+        if s.sh_type == Elf::Raw::SHT_RELA {
+            match relocations(file, s) {
+                None => false,
+                Some(rows) => (s.sh_entsize == 24) && rows.all(λ r => end <= r.r_offset),
+            }
+        } else {
+            ! ((s.sh_type == 9) || (s.sh_type == 19))
+        }
+    }
+
+    fn segment(file: List<Pages::Page>, e: Elf::Raw::RawElf, text: Elf::Raw::Shdr) → Option<Unit> {
+        let p <- Object::Symbol::single(e.phdrs.fold_filter(λ s =>
+            (s.p_type == Elf::Raw::PT_LOAD) && (s.p_flags % 2 == 1)));
+        <- Option::guard((p.p_flags == 5) && (p.p_filesz == p.p_memsz)
+                    && (p.p_offset <= text.sh_offset)
+                && (p.p_vaddr + (text.sh_offset - p.p_offset) == text.sh_addr)
+            && (text.sh_offset + text.sh_size <= p.p_offset + p.p_filesz));
+        Option::guard(e.shdrs.all(λ s => later(file, p.p_vaddr + p.p_memsz, s)))
+    }
+
+    fn present(file: List<Pages::Page>, text: Elf::Raw::Shdr, f: Elf::Raw::Sym, off: ℕ, site: Site) → Option<Unit> {
+        <- Option::guard((text.sh_addr <= f.st_value)
+                && (f.st_value + f.st_size <= text.sh_addr + text.sh_size)
+            && (f.st_value + off == site.start) && (off + site.bytes.len() <= f.st_size));
+        let data <- Pages::slice(file, text.sh_offset + (site.start - text.sh_addr), site.bytes.len());
+        Option::guard(data == site.bytes)
+    }
+
+    struct Symbols {
+        rows: List<Elf::Raw::Sym>,
+        names: List<u8>,
+    }
+
+    fn symbols(file: List<Pages::Page>, e: Elf::Raw::RawElf) → Option<Symbols> {
+        let tab <- Object::Symbol::single(e.shdrs.fold_filter(λ s => s.sh_type == Elf::Raw::SHT_SYMTAB));
+        let strings <- e.shdrs.get(tab.sh_link);
+        <- Option::guard((tab.sh_entsize == 24) && (strings.sh_type == Elf::Raw::SHT_STRTAB));
+        let names <- Pages::slice(file, strings.sh_offset, strings.sh_size);
+        let table <- Pages::slice(file, tab.sh_offset, tab.sh_size);
+        let rows <- Elf::Raw::parse_symtab(table, tab with { sh_offset = 0 });
+        Some(Symbols::mk(rows, names))
+    }
+
+    fn Symbols::get(t: Symbols, name: List<u8>) → Option<Elf::Raw::Sym> {
+        let positions := Object::Names::points(t.names, name, 0);
+        let f <- Object::Symbol::single(t.rows.fold_filter(λ s => positions.any(λ i => i == s.st_name)));
+        <- Option::guard((f.bind() == Elf::Raw::STB_GLOBAL) && (f.sym_type() == Elf::Raw::STT_FUNC)
+            && (f.st_other == 0));
+        Some(f)
+    }
+
+    fn text(file: List<Pages::Page>, e: Elf::Raw::RawElf, index: ℕ) → Option<Elf::Raw::Shdr> {
+        let section <- e.shdrs.get(index);
+        let table <- e.shdrs.get(e.shstrndx());
+        <- Option::guard((section.sh_type == Elf::Raw::SHT_PROGBITS) && (section.sh_flags == 6)
+            && (table.sh_type == Elf::Raw::SHT_STRTAB));
+        let names <- Pages::slice(file, table.sh_offset, table.sh_size);
+        let name <- Bytes::read_cstr(names.drop(section.sh_name));
+        <- Option::guard(name == b".text");
+        Some(section)
+    }
+
+    fn alias(t: Symbols, f: Elf::Raw::Sym) → Option<Unit> {
+        let g <- t.get(b"__wrap_compressBound");
+        Option::guard((g.st_value == f.st_value) && (g.st_shndx == f.st_shndx))
+    }
+
+    fn read(file: List<Pages::Page>, off: ℕ, l: Path) → Option<Unit> {
+        let e <- Pages::parse(file);
+        <- Option::guard(e.is_shared_or_pie() && (e.header.e_machine == Elf::Raw::EM_X86_64));
+        let t <- symbols(file, e);
+        let which := if l.nested { b"checked_bound" } else { b"compressBound" };
+        let main <- t.get(b"main");
+        let outer <- t.get(which);
+        let inner <- t.get(b"compressBound_z");
+        let text <- text(file, e, main.st_shndx);
+        <- Option::guard((main.st_shndx == outer.st_shndx) && (main.st_shndx == inner.st_shndx)
+            && (outer.st_size == l.outer.bytes.len()) && (inner.st_size == l.inner.bytes.len()));
+        <- segment(file, e, text);
+        <- present(file, text, main, off, l.main);
+        <- present(file, text, outer, 0, l.outer);
+        <- present(file, text, inner, 0, l.inner);
+        if l.nested { alias(t, outer) } else { Some(()) }
+    }
+}
