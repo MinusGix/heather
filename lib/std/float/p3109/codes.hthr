@@ -76,7 +76,7 @@ theorem P3109Code::fill_bound(n, r: ℕ, pos: 0 < sub(n, r)): r <= n {
     match nat_le_dec(r, n) {
         Inl(h) => h,
         Inr(no) =>
-            false_elim(nat_succ_not_le_zero(0, le_cast(1, 1, sub(n, r), 0, Refl(), sub_zero_of_le(n, r, le_of_not_le(r, n, no)), pos))),
+            false_elim(nat_succ_not_le_zero(0, le_cast(Refl(), sub_zero_of_le(n, r, le_of_not_le(r, n, no)), pos))),
     }
 }
 
@@ -151,7 +151,7 @@ theorem P3109Code::parts(F: Format, { n: ℕ }, q, r: ℕ, e: q * fhalf(F) + r =
 {
     let k := fhalf(F);
     let qr := P3109Code::qr(F, n);
-    let u := div_mod_unique(n, k, q, r, e, h);
+    let u := div_mod_unique(k, q, r, e, h);
     let a := qr.left.trans(u.left);
     let b := qr.right.trans(u.right);
     ⟨cong_fn(λ (i: ℕ) => biased_mag(k, i, P3109Code::r(F, n)), a).trans(cong_fn(λ (i: ℕ) => biased_mag(k, q, i), b)), cong_fn(Nat::pred, a)⟩
@@ -213,7 +213,7 @@ theorem P3109Code::top_mag(F: Format, L: P3109Layout(F)): max_mag(F) = fhalf(F) 
 }
 
 theorem P3109Code::div_pos(n, h: ℕ, p: 0 < h, l: h <= n): 1 <= div(n, h) {
-    le_div_of_mul_le(n, h, 1, p, le_cast(h, h * 1, n, n, unit_product(h), Refl(), l))
+    le_div_of_mul_le(n, h, 1, p, le_cast(unit_product(h), Refl(), l))
 }
 
 theorem P3109Code::limit_arith(
@@ -303,7 +303,7 @@ theorem P3109Code::ok_at(F: Format, L: P3109Layout(F), n, q, r: ℕ, bound: n <=
 theorem P3109Code::ok(F: Format, L: P3109Layout(F), n: ℕ, le: n <= L.N):
     Bool::IsTrue(canonical(F, P3109Code::mag(F, n), P3109Code::bexp(F, n)))
 {
-    P3109Code::ok_at(F, L, n, P3109Code::q(F, n), P3109Code::r(F, n), le, lt_cast(mod(n, fhalf(F)), P3109Code::r(F, n), fhalf(F), fhalf(F), P3109Code::qr(F, n).right, Refl(), mod_lt(n, fhalf(F), fhalf_pos(F))), P3109Code::of_decode(F, n))
+    P3109Code::ok_at(F, L, n, P3109Code::q(F, n), P3109Code::r(F, n), le, lt_cast(P3109Code::qr(F, n).right.symm, Refl(), mod_lt(n, fhalf(F), fhalf_pos(F))), P3109Code::of_decode(F, n))
 }
 
 fn P3109Code::pos_pick(F: Format, L: P3109Layout(F), n: ℕ, dec: n <= L.N ∨ (n <= L.N → Empty)) → Float(F) {
@@ -615,7 +615,7 @@ theorem P3109Code::signed_high(
     h: P3109Code::sign_bit(F, L) + m = n,
 ): P3109Code::decode_at(F, L, Signed, n) = P3109Code::neg_dec(F, L, m) {
     let b := P3109Code::sign_bit(F, L);
-    let ge := le_cast(b, b, b + m, n, Refl(), h, P3109Code::mag_lower(b, m));
+    let ge := le_cast(Refl(), h, P3109Code::mag_lower(b, m));
     P3109Code::map(P3109Code::signed_at(F, L, n), leb_true(ge)).trans(P3109Code::map(P3109Code::neg_dec(F, L), P3109Code::split(b, m, h)))
 }
 
@@ -632,7 +632,7 @@ theorem P3109Code::zero_exp(F: Format, { m: ℕ }, b: ℕ, ok: Bool::IsTrue(cano
     match canonical_elim(F, m, b, ok).right.right.left {
         Inl(h) => h,
         Inr(h) =>
-            false_elim(nat_succ_not_le_zero(0, le_cast(1, 1, m, 0, Refl(), z, le_trans(fhalf_pos(F), h)))),
+            false_elim(nat_succ_not_le_zero(0, le_cast(Refl(), z, le_trans(fhalf_pos(F), h)))),
     }
 }
 
@@ -651,7 +651,7 @@ theorem P3109Code::enc_minus(F: Format, L: P3109Layout(F), m, b, n: ℕ, p: 0 < 
 {
     match m {
         0 =>
-            λ (ok: Bool::IsTrue(canonical(F, 0, b)), e: b * fhalf(F) + 0 = n) => false_elim(ne_of_lt(0, n, p, Eq::trans(P3109Code::zero_sum(F, b, ok, Refl()), e))),
+            λ (ok: Bool::IsTrue(canonical(F, 0, b)), e: b * fhalf(F) + 0 = n) => false_elim(ne_of_lt(p, Eq::trans(P3109Code::zero_sum(F, b, ok, Refl()), e))),
         k + 1 =>
             λ (ok: Bool::IsTrue(canonical(F, Succ(k), b)), e: b * fhalf(F) + Succ(k) = n) => cong_fn(λ (j: ℕ) => P3109Code::sign_bit(F, L) + j, e),
     }
@@ -880,7 +880,7 @@ theorem P3109Code::false_ne(e: true = false): Empty { J(λ (b: Bool, h: true = b
 theorem P3109Code::unsigned_neg(k: ℕ, h: true = false ∨ Succ(k) = 0): Empty {
     match h {
         Inl(e) => P3109Code::false_ne(e),
-        Inr(e) => ne_of_lt(0, Succ(k), nat_lift_le(0, k, nonneg(k)), e),
+        Inr(e) => ne_of_lt(nat_lift_le(0, k, nonneg(k)), e.symm),
     }
 }
 

@@ -371,11 +371,11 @@ fn mag_gap(F: Format, a, b: Finite(F)) → Sort {
 }
 
 theorem tie_scale_lt(a, b, k: ℕ, pos: 0 < k, p: a < b): a * k < b * k {
-    lt_cast(k * a, a * k, k * b, b * k, mul_comm(k, a), mul_comm(k, b), mul_lt_mono_l(k, a, b, pos, p))
+    lt_cast(mul_comm(k, a), mul_comm(k, b), mul_lt_mono_l(k, a, b, pos, p))
 }
 
 theorem tie_mag_lt(F: Format, a, b: Finite(F), e: a.bexp = b.bexp, h: a.mag < b.mag): Eft::mag(F, a) < Eft::mag(F, b) {
-    tie_scale_lt(finite_units(F, a), finite_units(F, b), 2, two_positive, lt_cast(finite_units(F, a), finite_units(F, a), b.mag * pow(2, a.bexp), finite_units(F, b), Refl(), cong_fn(λ (j: ℕ) => b.mag * pow(2, j), e), tie_scale_lt(a.mag, b.mag, pow(2, a.bexp), pow_two_pos(a.bexp), h)))
+    tie_scale_lt(finite_units(F, a), finite_units(F, b), 2, two_positive, lt_cast(Refl(), cong_fn(λ (j: ℕ) => b.mag * pow(2, j), e), tie_scale_lt(a.mag, b.mag, pow(2, a.bexp), pow_two_pos(a.bexp), h)))
 }
 
 theorem tie_mag_small(
@@ -383,7 +383,7 @@ theorem tie_mag_small(
     e: a.bexp = b.bexp,
     h: Eft::mag(F, a) < Eft::mag(F, b),
 ): a.mag < b.mag {
-    lt_of_mul_lt_mul_r(a.mag, b.mag, pow(2, a.bexp), lt_cast(finite_units(F, a), finite_units(F, a), finite_units(F, b), b.mag * pow(2, a.bexp), Refl(), cong_fn(λ (j: ℕ) => b.mag * pow(2, j), (e).symm), lt_of_mul_lt_mul_r(finite_units(F, a), finite_units(F, b), 2, h)))
+    lt_of_mul_lt_mul_r(a.mag, b.mag, pow(2, a.bexp), lt_cast(Refl(), cong_fn(λ (j: ℕ) => b.mag * pow(2, j), (e).symm), lt_of_mul_lt_mul_r(finite_units(F, a), finite_units(F, b), 2, h)))
 }
 
 theorem tie_low(b, h, m: ℕ, p: b = 0 ∨ h <= m): Bool::IsTrue(Nat::eq_bool(b, 0) || Nat::le_bool(h, Succ(m))) {
@@ -414,7 +414,7 @@ theorem tie_step_parity(
     let ok := canonical_elim(F, b.mag, b.bexp, b.ok);
     let room := tie_room(a.mag, b.mag, ftop(F), l, ok.left);
     let cut :=
-        λ (p: F.span <= a.bexp) => Eft::room(b.mag, Succ(a.mag), F.cut, ftop(F), l, ok.right.right.right(le_cast(F.span, F.span, a.bexp, b.bexp, Refl(), e, p)));
+        λ (p: F.span <= a.bexp) => Eft::room(b.mag, Succ(a.mag), F.cut, ftop(F), l, ok.right.right.right(le_cast(Refl(), e, p)));
     let c := Finite::mk::<F>(false, Succ(a.mag), a.bexp, tie_step(F, a, room.right, cut));
     let step :=
         le_antisym(l, le_of_not_lt(Succ(a.mag), b.mag, λ (lt: Succ(a.mag) < b.mag) => gap(c, tie_mag_lt(F, a, c, Refl(), le_refl(Succ(a.mag))), tie_mag_lt(F, c, b, e, lt))));
@@ -1679,7 +1679,7 @@ theorem GridCell::last_carry(
     hi: Succ(k) = ftop(F),
     no: Bool::IsTrue(canonical(F, fhalf(F), Succ(b))) → Empty,
 ): CellLast(F, k, b) {
-    GridCell::last_of_le(F, k, b, ok, le_of_not_lt(b, F.span, λ (l: b < F.span) => no(tie_first(F, Succ(b), l))), nat_lower_le(max_mag(F), k, lt_cast(max_mag(F), max_mag(F), ftop(F), Succ(k), Refl(), (hi).symm, max_mag_bounds(F).right)))
+    GridCell::last_of_le(F, k, b, ok, le_of_not_lt(b, F.span, λ (l: b < F.span) => no(tie_first(F, Succ(b), l))), nat_lower_le(max_mag(F), k, lt_cast(Refl(), (hi).symm, max_mag_bounds(F).right)))
 }
 
 theorem GridCell::after_test(
@@ -1692,7 +1692,7 @@ theorem GridCell::after_test(
     Inr(_) => None,
 }) {
     match dec {
-        Inl(ok) => cong_of(OfNat, GridCell::H(j, c), GridCell::H(Succ(k), b), e),
+        Inl(ok) => cong_of(OfNat, e),
         Inr(no) => last(no),
     }
 }
@@ -1741,9 +1741,9 @@ theorem GridCell::next_H(
     let s := pow(2, b);
     let e := units_split(F, g, b, ge);
     let p := lt_of_mul_lt_mul_r(k * s, finite_units(F, g), 2, t);
-    let q := lt_of_mul_lt_mul_r(k, j, s, lt_cast(k * s, k * s, finite_units(F, g), j * s, Refl(), e, p));
+    let q := lt_of_mul_lt_mul_r(k, j, s, lt_cast(Refl(), e, p));
     have rv: R <= v :=
-        mul_le_mono_r(2, Succ(k) * s, finite_units(F, g), le_cast(Succ(k) * s, Succ(k) * s, j * s, finite_units(F, g), Refl(), (e).symm, mul_le_mono_r(s, Succ(k), j, q)));
+        mul_le_mono_r(2, Succ(k) * s, finite_units(F, g), le_cast(Refl(), (e).symm, mul_le_mono_r(s, Succ(k), j, q)));
     rw(a);
     rv
 }
@@ -1769,7 +1769,7 @@ theorem GridCell::val(
     F: Format, k, b: ℕ, f: Finite(F),
     e: Finite::half_grid(F, f) = OfNat(GridCell::H(k, b)),
 ): fval(F, f) ≈ GridCell::end(F, b, k + k) {
-    val_of_H(F, f, e.trans(cong_of(OfNat, GridCell::H(k, b), (k + k) * pow(2, b), GridCell::H_dbl(k, b))))
+    val_of_H(F, f, e.trans(cong_of(OfNat, GridCell::H_dbl(k, b))))
 }
 
 theorem GridCell::end_lt(F: Format, b, n: ℕ): GridCell::end(F, b, n) < GridCell::end(F, b, Succ(n)) {
@@ -1903,7 +1903,7 @@ theorem GridCell::large_binade(
 ): Succ(max_mag(F)) * pow(2, F.span) <= k * pow(2, b) {
     let a := pow(2, F.span);
     let t := fhalf(F) * pow(2, Succ(F.span));
-    le_trans(le_cast(Succ(max_mag(F)) * a, Succ(max_mag(F)) * a, ftop(F) * a, t, Refl(), fbinade_top(F.frac, F.span), mul_le_mono_r(a, Succ(max_mag(F)), ftop(F), max_mag_bounds(F).right)), mul_le_mono(fhalf(F), k, pow(2, Succ(F.span)), pow(2, b), Eft::normal_mag(F.span, b, fhalf(F), k, high, low), pow_le_pow_r(2, Succ(F.span), b, two_positive, high)))
+    le_trans(le_cast(Refl(), fbinade_top(F.frac, F.span), mul_le_mono_r(a, Succ(max_mag(F)), ftop(F), max_mag_bounds(F).right)), mul_le_mono(fhalf(F), k, pow(2, Succ(F.span)), pow(2, b), Eft::normal_mag(F.span, b, fhalf(F), k, high, low), pow_le_pow_r(2, Succ(F.span), b, two_positive, high)))
 }
 
 theorem GridCell::large_units(
@@ -1929,7 +1929,7 @@ theorem GridCell::large_count(
     let s := pow(2, F.span);
     let a := (Succ(m) + Succ(m)) * s;
     let t := (n.half() + n.half()) * pow(2, b);
-    lt_of_lt_of_le(tie_scale_lt(Succ(m + m), Succ(m) + Succ(m), s, pow_two_pos(F.span), GridCell::double_next(m)), le_trans(le_cast(GridCell::H(Succ(m), F.span), a, GridCell::H(n.half(), b), t, GridCell::H_dbl(Succ(m), F.span), GridCell::H_dbl(n.half(), b), mul_le_mono_r(2, Succ(m) * s, n.half() * pow(2, b), h)), mul_le_mono_r(pow(2, b), n.half() + n.half(), n, half_add_le(n))))
+    lt_of_lt_of_le(tie_scale_lt(Succ(m + m), Succ(m) + Succ(m), s, pow_two_pos(F.span), GridCell::double_next(m)), le_trans(le_cast(GridCell::H_dbl(Succ(m), F.span), GridCell::H_dbl(n.half(), b), mul_le_mono_r(2, Succ(m) * s, n.half() * pow(2, b), h)), mul_le_mono_r(pow(2, b), n.half() + n.half(), n, half_add_le(n))))
 }
 
 theorem GridCell::left_le(F: Format, x: Rat, b, n: ℕ, st: Bool):

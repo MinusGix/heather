@@ -40,7 +40,7 @@ theorem EWinner::lower_cons<Op, R>(
 ): k <= z.after.cost {
     match m {
         Inl(e) =>
-            le_cast(k, k, x.after.cost, z.after.cost, Refl(), cong_fn(λ (w: EWinner<Op, R>) => w.after.cost, e), head),
+            le_cast(Refl(), cong_fn(λ (w: EWinner<Op, R>) => w.after.cost, e), head),
         Inr(p) => tail(z, p),
     }
 }

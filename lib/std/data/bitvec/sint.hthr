@@ -396,14 +396,14 @@ namespace BitVec {
         let p := 2 ^ k;
         let e :=
             to_nat_of_nat(Succ(k), m, bv_half_bound(m, p, le_of_lt(h), pow_two_pos(k), pow_two_succ_add(k)));
-        to_int_small(k, x, lt_cast(m, x.to_nat(), p, p, (e).symm, Refl(), h)).trans(cong_ofnat(x.to_nat(), m, e))
+        to_int_small(k, x, lt_cast((e).symm, Refl(), h)).trans(cong_ofnat(e))
     }
 
     theorem to_int_neg_of_nat_le(k, m: ℕ, h: m <= 2 ^ k): of_nat(m, n := Succ(k)).neg().to_int() = Int::neg_of_nat(m) {
         let x := of_nat(m, n := Succ(k));
         let p := 2 ^ k;
         let e := to_nat_of_nat(Succ(k), m, bv_half_bound(m, p, h, pow_two_pos(k), pow_two_succ_add(k)));
-        to_int_neg_le(k, x, le_cast(m, x.to_nat(), p, p, (e).symm, Refl(), h)).trans(cong_of(Int::neg_of_nat, x.to_nat(), m, e))
+        to_int_neg_le(k, x, le_cast((e).symm, Refl(), h)).trans(cong_of(Int::neg_of_nat, e))
     }
 
     fn signed_range(k: ℕ, z: Int) → Sort { -OfNat(2 ^ k) <= z ∧ z < OfNat(2 ^ k) }
@@ -473,7 +473,7 @@ namespace BitVec {
         let p := 2 ^ k;
         let e :=
             to_nat_of_nat(Succ(k), m, bv_half_bound(m, p, le_of_lt(h), pow_two_pos(k), pow_two_succ_add(k)));
-        sign_bit_small(k, x, lt_cast(m, x.to_nat(), p, p, (e).symm, Refl(), h))
+        sign_bit_small(k, x, lt_cast((e).symm, Refl(), h))
     }
 
     theorem neg_of_nat_sign_set(k, m: ℕ, pos: 0 < m, h: m <= 2 ^ k): of_nat(m, n := Succ(k)).neg().sign_bit() {
@@ -482,10 +482,10 @@ namespace BitVec {
         let q := 2 ^ Succ(k);
         let hi := bv_half_bound(m, p, h, pow_two_pos(k), pow_two_succ_add(k));
         let e := to_nat_of_nat(Succ(k), m, hi);
-        let d := neg_to_nat(x, lt_cast(0, 0, m, x.to_nat(), Refl(), (e).symm, pos));
+        let d := neg_to_nat(x, lt_cast(Refl(), (e).symm, pos));
         let l :=
-            sign_lower_value(x.to_nat(), p, pow_two_succ_add(k), le_cast(m, x.to_nat(), p, p, (e).symm, Refl(), h), to_nat_lt_pow(x));
-        sign_bit_large(k, x.neg(), le_cast(p, p, neg_magnitude(x.to_nat(), q), x.neg().to_nat(), Refl(), (d).symm, l))
+            sign_lower_value(x.to_nat(), p, pow_two_succ_add(k), le_cast((e).symm, Refl(), h), to_nat_lt_pow(x));
+        sign_bit_large(k, x.neg(), le_cast(Refl(), (d).symm, l))
     }
 }
 

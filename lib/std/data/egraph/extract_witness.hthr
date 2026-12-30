@@ -31,7 +31,7 @@ theorem EGraph::affordable_hit<Op>(
     a: EgAffordable(t, i, n),
 ): x.cost <= n {
     let eq := Option::some_inj(a.proof.fst.symm.trans(hit));
-    le_cast(a.witness.cost, x.cost, n, n, cong_fn(λ (y: EChoice<Op>) => y.cost, eq), Refl(), a.proof.snd)
+    le_cast(cong_fn(λ (y: EChoice<Op>) => y.cost, eq), Refl(), a.proof.snd)
 }
 
 theorem EGraph::exact_minimum<Op, R>(

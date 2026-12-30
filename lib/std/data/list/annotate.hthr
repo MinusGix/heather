@@ -98,7 +98,7 @@ theorem annotate_success<A, B>(
 }
 
 theorem attach_ok<A, B>(
-    p: A × B, t: List<A × B>, first: Option<B>, rest: Option<List<A × B>>,
+    p: A × B, { t: List<A × B> }, { first: Option<B> }, { rest: Option<List<A × B>> },
     h: first = Some(p.snd),
     k: rest = Some(t),
 ): attach(p.fst, first, rest) = Some([p, ..t]) {
@@ -111,7 +111,7 @@ theorem annotate_complete<A, B>(ys: List<A × B>, read: A → Option<B>):
     match ys {
         [] => λ (f: annotations(Nil<A × B>, read)) => Refl(),
         [p, ..t] with (ih) =>
-            λ (f: annotations([p, ..t], read)) => attach_ok(p, t, read(p.fst), annotate(inputs(t), read), f(p, Inl<(p = p), Mem(p, t)>(Refl())), ih(λ (q: A × B, m: Mem(q, t)) => f(q, Inr<(q = p), Mem(q, t)>(m)))),
+            λ (f: annotations([p, ..t], read)) => attach_ok(p, f(p, Inl<(p = p), Mem(p, t)>(Refl())), ih(λ (q: A × B, m: Mem(q, t)) => f(q, Inr<(q = p), Mem(q, t)>(m)))),
     }
 }
 

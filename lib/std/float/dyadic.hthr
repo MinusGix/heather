@@ -127,7 +127,7 @@ namespace Dyadic {
     priv fn dfrac(m: Int, p, q: ℕ) → Rat { Rat::mk(m * pow(p), std::num::nat::pow(2, q).pred()) }
 
     priv theorem pow_den(q: ℕ): OfNat(Succ(std::num::nat::pow(2, q).pred())) = pow(q) {
-        cong_ofnat(Succ(std::num::nat::pow(2, q).pred()), std::num::nat::pow(2, q), power_den(q))
+        cong_ofnat(power_den(q))
     }
 
     theorem parts(e: Int): e + OfNat(e.neg_part()) = OfNat(e.pos_part()) { by ring(pos_sub_neg(e)) }
@@ -146,7 +146,7 @@ namespace Dyadic {
         m, e: Int, p, q: ℕ,
         h: e + OfNat(q) = OfNat(p),
     ): Dyadic::mk(m, e).to_rat() ≈ dfrac(m, p, q) {
-        cross_pow(m, e.pos_part(), q).trans(cong_fn(λ (x: Int) => m * x, cong_of(pow, e.pos_part() + q, p + e.neg_part(), split_balance(e, p, q, h))).trans(cross_pow(m, p, e.neg_part()).symm))
+        cross_pow(m, e.pos_part(), q).trans(cong_fn(λ (x: Int) => m * x, cong_of(pow, split_balance(e, p, q, h))).trans(cross_pow(m, p, e.neg_part()).symm))
     }
 
     priv theorem to_rat_neg_raw(a: Dyadic): neg(a).to_rat() ≈ -a.to_rat() {

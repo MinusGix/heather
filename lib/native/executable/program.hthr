@@ -86,12 +86,12 @@ namespace Elf {
         match r: n % 64 {
             0 => {
                 have sum: (n / 64) * 64 + 0 = n + 0 := by omega;
-                div_mod_unique(n + 0, 64, n / 64, 0, sum, le_of_leb(Refl())).right
+                div_mod_unique(64, n / 64, 0, sum, le_of_leb(Refl())).right
             },
             k + 1 => {
                 have step: Succ(n / 64) * 64 = (n / 64) * 64 + 64 := by omega;
                 have sum: Succ(n / 64) * 64 + 0 = n + (64 - Succ(k)) := by omega;
-                div_mod_unique(n + (64 - Succ(k)), 64, Succ(n / 64), 0, sum, le_of_leb(Refl())).right
+                div_mod_unique(64, Succ(n / 64), 0, sum, le_of_leb(Refl())).right
             },
         }
     }

@@ -376,7 +376,7 @@ namespace Rat {
 
     // ## Total reciprocal (including zero)
 
-    theorem recip_zero(x: Rat, h: x ≈ 0): x.recip() ≈ 0 {
+    theorem recip_zero({ x: Rat }, h: x ≈ 0): x.recip() ≈ 0 {
         have ha: x.num * 1 = 0 * x.den_int() := h;
         have e: x.num = 0 := by ring(ha);
         rw(Rat::recip, e);
@@ -386,8 +386,8 @@ namespace Rat {
     theorem recip_congr({ x, y: Rat }, h: x ≈ y): x.recip() ≈ y.recip() {
         if z: x ≈ 0 {
             calc {
-                x.recip() ≈ 0 := recip_zero(x, z),
-                _ ≈ y.recip() := Rat::field.symm(recip_zero(y, Rat::field.trans(Rat::field.symm(h), z))),
+                x.recip() ≈ 0 := recip_zero(z),
+                _ ≈ y.recip() := Rat::field.symm(recip_zero(Rat::field.trans(Rat::field.symm(h), z))),
             }
         } else {
             have hx: x # 0 := Apartness::apart_of_not_same(d = Rat::apart_decide, z);
@@ -561,7 +561,7 @@ namespace Rat {
         }
     }
 
-    theorem far_of_int(n: Int, u, b: Rat, h: 0 <= u, e: b ≈ Rat::of_int(n) * u): n = 0 ∨ u <= b ∨ b <= -u {
+    theorem far_of_int(n: Int, u: Rat, { b: Rat }, h: 0 <= u, e: b ≈ Rat::of_int(n) * u): n = 0 ∨ u <= b ∨ b <= -u {
         match int_separation(n, u, h) {
             Inl(z) => Inl(z),
             Inr(Inl(p)) => Inr(Inl(Order::le_congr::<Rat>(p, Rat::field.refl(u), Rat::field.symm(e)))),

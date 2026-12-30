@@ -159,7 +159,7 @@ theorem SegTree::right_fuel(n, k, h: ℕ, p: n <= Succ(k), q: n <= h + h + 1, g:
 theorem SegTree::halves<A>(xs: List<A>, k: ℕ, g: 2 <= xs.len(), p: xs.len() <= Succ(k)):
     (xs.take(xs.len().half()).len() <= k) × (xs.drop(xs.len().half()).len() <= k)
 {
-    (le_cast(xs.len().half(), xs.take(xs.len().half()).len(), k, k, len_take(xs, xs.len().half(), half_le(xs.len())), Refl(), SegTree::left_fuel(xs.len(), k, xs.len().half(), p, half_add_le(xs.len()))), le_cast(xs.len() - xs.len().half(), xs.drop(xs.len().half()).len(), k, k, len_drop(xs, xs.len().half()), Refl(), sub_le_of_le_add(xs.len(), xs.len().half(), k, SegTree::right_fuel(xs.len(), k, xs.len().half(), p, le_succ_half_add(xs.len()), g))))
+    (le_cast(len_take(xs, xs.len().half(), half_le(xs.len())).symm, Refl(), SegTree::left_fuel(xs.len(), k, xs.len().half(), p, half_add_le(xs.len()))), le_cast(len_drop(xs, xs.len().half()).symm, Refl(), sub_le_of_le_add(xs.len(), xs.len().half(), k, SegTree::right_fuel(xs.len(), k, xs.len().half(), p, le_succ_half_add(xs.len()), g))))
 }
 
 theorem SegTree::build_split<A>(
@@ -550,9 +550,9 @@ theorem SegTree::query_shortcuts<A: Setoid>(
         SegTree::slice(xs, lo, hi).foldr(op, z),
         λ (p: Bool::or(Nat::le_bool(hi, lo), Nat::le_bool(n, lo))) => A.same_of_eq(cong_fn(λ (ys: List<A>) => ys.foldr(op, z), Eq::symm(match SegTree::either_parts(Nat::le_bool(hi, lo), Nat::le_bool(n, lo), p) {
             Inl(h) => SegTree::slice_empty(xs, lo, hi, le_of_leb(h)),
-            Inr(h) => SegTree::slice_past(xs, lo, hi, le_cast(n, xs.len(), lo, lo, size, Refl(), le_of_leb(h))),
+            Inr(h) => SegTree::slice_past(xs, lo, hi, le_cast(size.symm, Refl(), le_of_leb(h))),
         }))),
-        SegTree::shortcut(Bool::and(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi)), v, w, SegTree::slice(xs, lo, hi).foldr(op, z), λ (p: Bool::and(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi))) => A.trans(agg, A.same_of_eq(cong_fn(λ (ys: List<A>) => ys.foldr(op, z), SegTree::slice_full(xs, hi, same_sound(SegTree::both_parts(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi), p).fst), le_cast(n, xs.len(), hi, hi, size, Refl(), le_of_leb(SegTree::both_parts(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi), p).snd)))))), rest),
+        SegTree::shortcut(Bool::and(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi)), v, w, SegTree::slice(xs, lo, hi).foldr(op, z), λ (p: Bool::and(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi))) => A.trans(agg, A.same_of_eq(cong_fn(λ (ys: List<A>) => ys.foldr(op, z), SegTree::slice_full(xs, hi, same_sound(SegTree::both_parts(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi), p).fst), le_cast(size.symm, Refl(), le_of_leb(SegTree::both_parts(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi), p).snd)))))), rest),
     )
 }
 

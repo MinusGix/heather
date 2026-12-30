@@ -131,7 +131,7 @@ namespace BitVec {
 
     theorem swap_bytes_exact(k: ℕ, w: BitVec(byte_width(k))): w.swap_bytes() = byte_swap(k, w) {
         let n := byte_width(k);
-        let h := div_mod_unique(n, 8, k, 0, plus_zero_right(n), nat_lift_le(0, 7, nonneg(7)));
+        let h := div_mod_unique(8, k, 0, plus_zero_right(n), nat_lift_le(0, 7, nonneg(7)));
         cong_fn(λ (j: ℕ) => w.swap_full(j), h.left).trans(swap_full_exact(k, w))
     }
 

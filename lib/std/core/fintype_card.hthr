@@ -109,7 +109,7 @@ theorem tail_included<A>(
     sub: Included([x, ..t], ys),
     w: Removal<A>(x, ys),
 ): Included(t, w.rest) {
-    λ (a: A, m: Mem(a, t)) => w.keep(a, sub(a, mem_cons(a, x, t, m)), λ (e: a = x) => fresh_x(mem_move(a, x, t, e, m)))
+    λ (a: A, m: Mem(a, t)) => w.keep(a, sub(a, mem_cons(a, x, t, m)), λ (e: a = x) => fresh_x(mem_move(e, m)))
 }
 
 priv theorem size_step({ a, b, c: ℕ }, e: b = Succ(c), h: a <= c): Succ(a) <= b { by omega }
@@ -180,7 +180,7 @@ theorem card_le_of_injective<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, inj
 
 theorem card_le_of_surjective<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, sur: Surjective(f)): card(b) <= card(a) {
     rw(-len_map(a.elems, f));
-    nodup_sub_len(b.elems, a.elems.map(f), b.nodup, λ (y: B, m: Mem(y, b.elems)) => mem_move(f(sur(y).witness), y, a.elems.map(f), sur(y).proof, mem_map(sur(y).witness, a.elems, f, a.complete(sur(y).witness))))
+    nodup_sub_len(b.elems, a.elems.map(f), b.nodup, λ (y: B, m: Mem(y, b.elems)) => mem_move(sur(y).proof, mem_map(sur(y).witness, a.elems, f, a.complete(sur(y).witness))))
 }
 
 theorem card_eq_of_bijective<A, B>(

@@ -603,9 +603,9 @@ theorem half_grid_on_grid(F: Format, f: Finite(F), c: ℕ, le: c <= f.bexp): OnG
     let p := cong_fn(λ (v: ℕ) => v * 2, units_split(F, f, c, le)).trans(mul_assoc(n, pow(2, c), 2));
     match signed_value_cases(f.sign, m) {
         Inl(h) =>
-            grid_witness(c, Finite::half_grid(F, f), n, Inl(h.trans(cong_of(OfNat, m, n * pow(2, Succ(c)), p)))),
+            grid_witness(c, Finite::half_grid(F, f), n, Inl(h.trans(cong_of(OfNat, p)))),
         Inr(h) =>
-            grid_witness(c, Finite::half_grid(F, f), n, Inr(h.trans(cong_of(Int::neg_of_nat, m, n * pow(2, Succ(c)), p)))),
+            grid_witness(c, Finite::half_grid(F, f), n, Inr(h.trans(cong_of(Int::neg_of_nat, p)))),
     }
 }
 
@@ -657,7 +657,7 @@ theorem Eft::canonical_ok(
 fn HRep(F: Format, z: Int) → Sort { ∃ f: Finite(F), Finite::half_grid(F, f) = z }
 
 theorem Eft::at(F: Format, m, b: ℕ, ok: Bool::IsTrue(canonical(F, m, b))): HRep(F, OfNat(m * pow(2, Succ(b)))) {
-    ⟨Finite::mk(false, m, b, ok), cong_of(OfNat, (m * pow(2, b)) * 2, m * pow(2, Succ(b)), mul_assoc(m, pow(2, b), 2))⟩
+    ⟨Finite::mk(false, m, b, ok), cong_of(OfNat, mul_assoc(m, pow(2, b), 2))⟩
 }
 
 theorem Eft::reindex(F: Format, { a, b: Int }, e: a = b, h: HRep(F, a)): HRep(F, b) { ⟨h.witness, h.proof.trans(e)⟩ }
@@ -666,7 +666,7 @@ theorem Eft::double_bound(m, h: ℕ, { t: ℕ }, lt: m < h, eq: t = h + h): Succ
 
 theorem Eft::double(m, h: ℕ, { t: ℕ }, lt: m < h, eq: t = h + h, e: m * 2 = m + m): Succ(m * 2) <= t {
     let a := Eft::double_bound(m, h, lt, eq);
-    le_cast(Succ(m + m), Succ(m * 2), t, t, cong_fn(λ (z: ℕ) => Succ(z), (e).symm), Refl(), a)
+    le_cast(cong_fn(λ (z: ℕ) => Succ(z), (e).symm), Refl(), a)
 }
 
 theorem Eft::drop(b, s: ℕ, h: Succ(b) <= s, p: s <= b): Empty { by omega }
@@ -686,7 +686,7 @@ theorem Eft::normalize(F: Format, b: ℕ):
             Inl(small) => {
                 let p := pow(2, Succ(k));
                 let e := mul_swap(m, 2, p).trans(mul_assoc(m, p, 2));
-                Eft::reindex(F, cong_of(OfNat, (m * 2) * p, m * (p * 2), e), ih(m * 2, Eft::double(m, fhalf(F), small, top_double(F), mul_two(m)), le_of_lt(bs), λ h => false_elim(Eft::drop(k, F.span, bs, h))))
+                Eft::reindex(F, cong_of(OfNat, e), ih(m * 2, Eft::double(m, fhalf(F), small, top_double(F), mul_two(m)), le_of_lt(bs), λ h => false_elim(Eft::drop(k, F.span, bs, h))))
             },
         },
     }
@@ -708,8 +708,8 @@ theorem rep_below(
     let p := pow(2, Succ(g.bexp));
     let bounds := canonical_elim(F, g.mag, g.bexp, g.ok);
     let small :=
-        Eft::factor_le(k, g.mag, p, pow_two_pos(Succ(g.bexp)), le_cast(h, k * p, finite_units(F, g) * 2, g.mag * p, hk, mul_assoc(g.mag, pow(2, g.bexp), 2), le));
-    Eft::reindex(F, cong_of(OfNat, k * p, h, (hk).symm), Eft::normalize(F, g.bexp, k, le_trans(nat_lift_le(k, g.mag, small), bounds.left), bounds.right.left, λ top => Eft::room(g.mag, k, F.cut, ftop(F), small, bounds.right.right.right(top))))
+        Eft::factor_le(k, g.mag, p, pow_two_pos(Succ(g.bexp)), le_cast(hk, mul_assoc(g.mag, pow(2, g.bexp), 2), le));
+    Eft::reindex(F, cong_of(OfNat, (hk).symm), Eft::normalize(F, g.bexp, k, le_trans(nat_lift_le(k, g.mag, small), bounds.left), bounds.right.left, λ top => Eft::room(g.mag, k, F.cut, ftop(F), small, bounds.right.right.right(top))))
 }
 
 theorem rep_grid_nonneg(
@@ -979,10 +979,10 @@ theorem Eft::mag_lt(F: Format, s, g: Finite(F), fine: s.bexp < g.bexp): Eft::mag
     let low :=
         Eft::normal_mag(s.bexp, g.bexp, fhalf(F), g.mag, fine, canonical_elim(F, g.mag, g.bexp, g.ok).right.right.left);
     let l :=
-        lt_cast(a * s.mag, u, a * t, fhalf(F) * pow(2, Succ(s.bexp)), mul_comm(a, s.mag), mul_comm(a, t).trans(fbinade_top(F.frac, s.bexp)), mul_lt_mono_l(a, s.mag, t, pow_two_pos(s.bexp), canonical_elim(F, s.mag, s.bexp, s.ok).left));
+        lt_cast(mul_comm(a, s.mag), mul_comm(a, t).trans(fbinade_top(F.frac, s.bexp)), mul_lt_mono_l(a, s.mag, t, pow_two_pos(s.bexp), canonical_elim(F, s.mag, s.bexp, s.ok).left));
     let r :=
         mul_le_mono(fhalf(F), g.mag, pow(2, Succ(s.bexp)), pow(2, g.bexp), low, pow_le_pow_r(2, Succ(s.bexp), g.bexp, two_positive, fine));
-    lt_cast(2 * u, u * 2, 2 * v, v * 2, mul_comm(2, u), mul_comm(2, v), mul_lt_mono_l(2, u, v, two_positive, le_trans(l, r)))
+    lt_cast(mul_comm(2, u), mul_comm(2, v), mul_lt_mono_l(2, u, v, two_positive, le_trans(l, r)))
 }
 
 theorem Eft::mag_rep(F: Format, g: Finite(F)): HRep(F, Eft::mag(F, g)) { ⟨g with { sign = false }, Refl()⟩ }
@@ -1261,7 +1261,7 @@ theorem Eft::coarsen(m, c, b: ℕ, h: b <= c): OnGrid(b, OfNat(m * pow(2, Succ(c
     let eq := sub_add_cancel(Succ(b), Succ(c), nat_lift_le(b, c, h));
     let e :=
         cong_fn(λ v => m * v, cong_fn(pow(2), (eq).symm).trans(pow_add(2, d, Succ(b)))).trans(mul_assoc(m, pow(2, d), pow(2, Succ(b))).symm);
-    grid_witness(b, OfNat(m * pow(2, Succ(c))), m * pow(2, d), Inl(cong_ofnat(m * pow(2, Succ(c)), (m * pow(2, d)) * pow(2, Succ(b)), e)))
+    grid_witness(b, OfNat(m * pow(2, Succ(c))), m * pow(2, d), Inl(cong_ofnat(e)))
 }
 
 theorem Eft::fit(
@@ -1280,10 +1280,10 @@ theorem Eft::div_bound(u, v, t: ℕ, hu: u < t, hv: v < t, pt: 0 < t): div(u * v
     let k := u * v;
     let q := div(k, t);
     let a :=
-        le_cast(q * t, q * t, q * t + mod(k, t), k, Refl(), div_mul_add_mod(k, t), le_add_l(q * t, mod(k, t)));
+        le_cast(Refl(), div_mul_add_mod(k, t), le_add_l(q * t, mod(k, t)));
     let b := mul_le_mono_l(u, v, t, le_of_lt(hv));
     let c :=
-        lt_cast(t * u, u * t, t * t, t * t, mul_comm(t, u), Refl(), mul_lt_mono_l(t, u, t, pt, hu));
+        lt_cast(mul_comm(t, u), Refl(), mul_lt_mono_l(t, u, t, pt, hu));
     lt_of_mul_lt_mul_r(q, t, t, le_trans(nat_lift_le(q * t, u * t, le_trans(a, b)), c))
 }
 
@@ -1300,7 +1300,7 @@ theorem Eft::truncate(
         mul_assoc(q, t, pow(2, Succ(c))).trans(cong_fn(λ v => q * v, pow_add(2, fprec(F), Succ(c)).symm.trans(cong_fn(pow(2), eq))));
     let x := OfNat((q * t) * pow(2, Succ(c)));
     let y := OfNat(q * pow(2, Succ(b)));
-    let d := cong_ofnat((q * t) * pow(2, Succ(c)), q * pow(2, Succ(b)), e);
+    let d := cong_ofnat(e);
     let z := Finite::half_grid(F, max_finite(F));
     have hy: y <= z := { rw(-d); bound };
     Eft::reindex(F, d, Eft::fit(F, q, b, fit, hy))
@@ -1344,7 +1344,7 @@ theorem Eft::split_pos(
     let z := OfNat(u + v);
     let e := add_mul_distr(q * t, r, p).symm.trans(cong_fn(λ (i: ℕ) => i * p, div_mul_add_mod(k, t)));
     let ez :=
-        Rat::field.trans(ex, val_grid_congr(F, cong_ofnat(k * p, u + v, (e).symm)));
+        Rat::field.trans(ex, val_grid_congr(F, cong_ofnat((e).symm)));
     let m := max_finite(F);
     have h: z <= Finite::half_grid(F, m) :=
         le_of_grid_le(F, z, Finite::half_grid(F, m), by linarith(ez, eft_val_grid(F, m), range));
@@ -1388,7 +1388,7 @@ theorem Eft::mul_fit(F: Format, a, b: Finite(F)): div((fsigned(F, a) * fsigned(F
     let e :=
         nat_abs_mul(u, v).trans(cong_fn(λ (z: ℕ) => z * v.nat_abs(), nat_abs_of_sign(a.sign, a.mag)).trans(cong_fn(λ v => a.mag * v, nat_abs_of_sign(b.sign, b.mag))));
     let t := ftop(F);
-    lt_cast(div(k, t), div((u * v).nat_abs(), t), t, t, cong_fn(λ (z: ℕ) => div(z, t), (e).symm), Refl(), Eft::div_bound(a.mag, b.mag, t, canonical_elim(F, a.mag, a.bexp, a.ok).left, canonical_elim(F, b.mag, b.bexp, b.ok).left, pow_two_pos(fprec(F))))
+    lt_cast(cong_fn(λ (z: ℕ) => div(z, t), (e).symm), Refl(), Eft::div_bound(a.mag, b.mag, t, canonical_elim(F, a.mag, a.bexp, a.ok).left, canonical_elim(F, b.mag, b.bexp, b.ok).left, pow_two_pos(fprec(F))))
 }
 
 theorem Eft::mul_split(
@@ -1563,7 +1563,8 @@ theorem Eft::double_rep(
     let q :=
         mul_two(n).symm.trans(cong_fn(λ (z: ℕ) => z * 2, mul_assoc(f.mag, pow(2, b), 2)).trans(mul_assoc(f.mag, p, 2)));
     let u := f.mag * pow(2, Succ(Succ(b)));
-    have t: a + a = OfNat(u) := by ring(e, cong_ofnat(n + n, u, q));
+    have hq: OfNat(n + n) = OfNat(u) := cong_ofnat(q);
+    have t: a + a = OfNat(u) := by ring(e, hq);
     have hu: OfNat(u) <= Finite::half_grid(F, max_finite(F)) := { rw(-t); bound };
     Eft::reindex(F, t.symm, Eft::fit(F, f.mag, Succ(b), canonical_elim(F, f.mag, b, f.ok).left, hu))
 }
@@ -1603,9 +1604,9 @@ theorem Eft::half_rep(
     let n := finite_units(F, f);
     let e := cong_fn(λ v => f.mag * v, cong_fn(pow(2), pred_recover(b, pos)));
     let p := mul_two(k).symm.trans(cong_fn(λ (z: ℕ) => z * 2, e));
-    let h := cong_ofnat(k + k, n * 2, p).trans(half_grid_of_nonneg(F, f, nn).symm);
+    let h := cong_ofnat(p).trans(half_grid_of_nonneg(F, f, nn).symm);
     let ok := canonical_elim(F, f.mag, b, f.ok);
-    let low := le_cast(Succ(c), Succ(c), Succ(c), b, Refl(), pred_recover(b, pos), le_refl(Succ(c)));
+    let low := le_cast(Refl(), pred_recover(b, pos), le_refl(Succ(c)));
     let fine := le_trans(low, ok.right.left);
     ⟨OfNat(k), Eft::normalize(F, c, f.mag, ok.left, le_of_lt(fine), λ q => false_elim(Eft::drop(c, F.span, fine, q))), h⟩
 }

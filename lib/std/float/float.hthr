@@ -45,7 +45,7 @@ struct Format {
 }
 
 theorem cut_clip(k, n: ℕ, pos: 0 < n): Succ(Nat::min(k, n.pred())) <= n {
-    le_cast(Succ(Nat::min(k, n.pred())), Succ(Nat::min(k, n.pred())), Succ(n.pred()), n, Refl(), pred_recover(n, pos), nat_lift_le(Nat::min(k, n.pred()), n.pred(), min_le_r(k, n.pred())))
+    le_cast(Refl(), pred_recover(n, pos), nat_lift_le(Nat::min(k, n.pred()), n.pred(), min_le_r(k, n.pred())))
 }
 
 fn mk_format(frac: ℕ, emin: Int, span, cut: ℕ, specials: Specials) → Format {

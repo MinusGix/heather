@@ -827,20 +827,6 @@ fn no_new_inferable_explicit_params() {
         ("lib/std/core/loop.hthr", 16),
         ("lib/std/core/range.hthr", 5),
         ("lib/std/core/source.hthr", 1),
-        ("lib/std/data/list/annotate.hthr", 1),
-        ("lib/std/data/list/list.hthr", 13),
-        ("lib/std/data/list/words.hthr", 2),
-        ("lib/std/num/bounded.hthr", 1),
-        ("lib/std/num/creal.hthr", 2),
-        ("lib/std/num/creal_lipschitz.hthr", 1),
-        ("lib/std/num/facts.hthr", 2),
-        ("lib/std/num/int.hthr", 4),
-        ("lib/std/num/int/core.hthr", 3),
-        ("lib/std/num/nat.hthr", 37),
-        ("lib/std/num/rat/core.hthr", 3),
-        ("lib/std/num/rat/grid.hthr", 1),
-        ("lib/std/num/rat/order.hthr", 2),
-        ("lib/std/num/sub_repr.hthr", 3),
     ];
     let caps: BTreeMap<&str, usize> = LEGACY.iter().copied().collect();
     assert_eq!(caps.len(), LEGACY.len(), "duplicate path in LEGACY table");

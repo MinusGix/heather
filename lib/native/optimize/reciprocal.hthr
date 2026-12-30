@@ -104,7 +104,7 @@ namespace Native::Optimize::Reciprocal {
             let whole := div_mul_add_mod(a, k);
             by omega
         };
-        div_mod_unique(_, k, _, _, parts, mod_lt(a, k, pos)).left
+        div_mod_unique(k, _, _, parts, mod_lt(a, k, pos)).left
     }
 
     // `m` can have one bit too many for the product. Then `x` is multiplied by the rest of it,

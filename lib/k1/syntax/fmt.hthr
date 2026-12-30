@@ -250,7 +250,7 @@ fn fmt_decl(d: SDecl) → List<ℕ> {
 fn fmt_file(ds: List<SDecl>) → List<ℕ> { fmt_join([10], ds.map(fmt_decl)) }
 
 theorem fmt_deterministic(d: SDecl, a, b: List<ℕ>, p: fmt_decl(d) = a, q: fmt_decl(d) = b): a = b {
-    trans(a, fmt_decl(d), b, sym(fmt_decl(d), a, p), q)
+    trans(sym(p), q)
 }
 
 theorem fmt_singleton(d: SDecl): fmt_file([d]) = fmt_decl(d) { Refl() }
@@ -272,7 +272,7 @@ theorem fmt_stable(
     h: first.map(fmt_decl) = Some(out),
     k: first = second,
 ): second.map(fmt_decl) = Some(out) {
-    trans(second.map(fmt_decl), first.map(fmt_decl), Some(out), cong_fn(λ o => o.map(fmt_decl), sym(first, second, k)), h)
+    trans(cong_fn(λ o => o.map(fmt_decl), sym(k)), h)
 }
 
 // Both parses must succeed and yield the specified tree.

@@ -303,7 +303,7 @@ namespace ListMonad {
         match xs {
             [] => Refl(),
             [x, ..t] with (ih) =>
-                cong_append_r(x.flatten(), t.map(List::flatten<A>).flatten(), t.flatten().flatten(), ih).trans(List::flatten_append(x, t.flatten()).symm),
+                cong_append_r(x.flatten(), ih).trans(List::flatten_append(x, t.flatten()).symm),
         }
     }
 

@@ -61,7 +61,7 @@ theorem p3109_cut_ok(P, n: ℕ): Succ(p3109_cut(pow(2, P.pred()), n)) <= pow(2, 
     let h := pow(2, P.pred());
     let bound := nat_lift_le(p3109_cut(h, n), h.pred(), sub_le(h.pred(), mod(n, h)));
     let eq := power_den(P.pred());
-    le_cast(Succ(p3109_cut(h, n)), Succ(p3109_cut(h, n)), Succ(h.pred()), h, Refl(), eq, bound)
+    le_cast(Refl(), eq, bound)
 }
 
 // The quotient of the last finite code by 2^(P-1) is its biased

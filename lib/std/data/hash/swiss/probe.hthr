@@ -59,7 +59,7 @@ struct ProbeLaws(m: ℕ, p: Probe(m)) {
 namespace Probe {
     priv theorem mod_one_add_lt(G, r: ℕ, hr: r < G): (G + r) % G = r {
         have parts: 1 * G + r = G + r := { rw(mul_left_one(G)); Refl() };
-        div_mod_unique(G + r, G, 1, r, parts, hr).right
+        div_mod_unique(G, 1, r, parts, hr).right
     }
 
     priv theorem linear_step_eq(G, s, x: ℕ, hs: s < G, hx: x < G):
@@ -405,7 +405,7 @@ namespace ScanMaskSpec {
         ScanMaskSpec::mk(
             λ _ => match (by omega: False) {},
             Inl(Refl()),
-            λ _ l h b _ => bool_clash(mask(l), z(l, h), b),
+            λ _ l h b _ => bool_clash(z(l, h), b),
         )
     }
 

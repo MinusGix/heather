@@ -13,7 +13,7 @@ namespace Sha2 {
     priv theorem positive_block: 0 < 64 { by omega }
 
     theorem whole_count({ n: ℕ }, d, k: ℕ, e: n = (d * k), pos: 0 < d): (n / d) = k {
-        div_mod_unique(n, d, k, 0, plus_zero_right((k * d)).trans(mul_comm(k, d).trans(e.symm)), pos).left
+        div_mod_unique(d, k, 0, plus_zero_right((k * d)).trans(mul_comm(k, d).trans(e.symm)), pos).left
     }
 
     fn word_of(piece: List<BitVec(8)>) → BitVec(32) { BitVec::of_nat(Bytes::be_value(piece)) }
@@ -248,7 +248,7 @@ namespace Sha2 {
                 let le := le_of_lt(small);
                 let rem := size - z;
                 let parts := completed_block(size, n, z, q * size, rem, e, sub_add_cancel(z, size, le));
-                let value := div_mod_unique(n, size, q, rem, parts, sub_lt_of_pos(size, z, pos, le)).right;
+                let value := div_mod_unique(size, q, rem, parts, sub_lt_of_pos(size, z, pos, le)).right;
                 cong_fn(λ (v: ℕ) => (size - v) % size, value).trans(cong_fn(λ (v: ℕ) => v % size, sub_sub_self(size, z, le)).trans(mod_of_lt(z, size, small)))
             },
             Inr(zero) => {

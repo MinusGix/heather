@@ -1441,8 +1441,7 @@ namespace Elf {
     }
 
     theorem whole_dyn_rows(n, size: ℕ, h: size = n * DYN_SIZE): (size / DYN_SIZE = n) × (size % DYN_SIZE = 0) {
-        let u :=
-            div_mod_unique(size, DYN_SIZE, n, 0, plus_zero_right(n * DYN_SIZE).trans(h.symm), le_of_leb(Refl()));
+        let u := div_mod_unique(DYN_SIZE, n, 0, plus_zero_right(n * DYN_SIZE).trans(h.symm), le_of_leb(Refl()));
         (u.left, u.right)
     }
 

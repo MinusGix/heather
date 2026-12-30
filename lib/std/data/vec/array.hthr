@@ -95,7 +95,7 @@ namespace Array<A, n: ℕ> {
 
 namespace Array<A, n: ℕ> {
     theorem inside(v: [A; n], { i: ℕ }, h: i < n): i < v.value.len() {
-        lt_cast(i, i, n, v.value.len(), Refl(), v.len_value, h)
+        lt_cast(Refl(), v.len_value.symm, h)
     }
 
     fn at(v: [A; n], i: ℕ, h: ∥i < n∥ := by omega) → A {
@@ -140,7 +140,7 @@ namespace Array<A, n: ℕ> {
 
     theorem ext(v, w: [A; n], same: ∀ i: ℕ, ∀ h: i < n, v[i] = w[i]): v = w {
         value_inj(v, w, ext_nth(v.value, w.value, Eq::trans(v.len_value, w.len_value), λ i h => {
-            let b := lt_cast(i, i, v.value.len(), n, Refl(), v.len_value, h);
+            let b := lt_cast(Refl(), v.len_value, h);
             let x := v.at(i, b);
             let y := w.at(i, b);
             Eq::trans(v.nth_value(i, b), Eq::trans(cong_fn(λ (a: A) => Some(a), same(i, b)), w.nth_value(i, b)))
@@ -172,7 +172,7 @@ namespace Array<A, n: ℕ> {
 
     // Writing twice
     theorem put_past(v: [A; n], i: ℕ, x: A, h: n <= i): v.put(i, x) = v {
-        value_inj(v.put(i, x), v, update_past(v.value, i, λ _ => x, le_cast(n, v.value.len(), i, i, v.len_value, Refl(), h)))
+        value_inj(v.put(i, x), v, update_past(v.value, i, λ _ => x, le_cast(v.len_value.symm, Refl(), h)))
     }
 
     theorem put_get_or(v: [A; n], i: ℕ, other: A): v.put(i, v.get_or(i, other)) = v {
@@ -193,7 +193,7 @@ namespace Array<A, n: ℕ> {
     }
 
     theorem get_or_past(v: [A; n], i: ℕ, other: A, h: n <= i): v.get_or(i, other) = other {
-        cong_fn(λ o => Option::unwrap_or(o, other), nth_past_end(v.value, i, le_cast(n, v.value.len(), i, i, v.len_value, Refl(), h)))
+        cong_fn(λ o => Option::unwrap_or(o, other), nth_past_end(v.value, i, le_cast(v.len_value.symm, Refl(), h)))
     }
 
     theorem get_or_put_same(v: [A; n], i: ℕ, x, other: A, h: i < n): v.put(i, x).get_or(i, other) = x {
@@ -273,7 +273,7 @@ namespace Array<A, n: ℕ> {
     }
 
     theorem padded_value_append(v: [A; n], pad: A, rest: List<A>): padded(v.value ++ rest, n, pad) = v {
-        padded_append(n, pad, v.value, rest, le_cast(v.value.len(), n, v.value.len(), v.value.len(), v.len_value, Refl(), le_refl(v.value.len()))).trans(v.padded_value(pad))
+        padded_append(n, pad, v.value, rest, le_cast(v.len_value, Refl(), le_refl(v.value.len()))).trans(v.padded_value(pad))
     }
 }
 

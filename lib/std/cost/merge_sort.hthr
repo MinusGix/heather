@@ -243,12 +243,12 @@ theorem stable_merge<A, K: Compare>(key: A → K, k: K, xs, ys: List<A>, hx: InO
         ([x, ..more], []) => append_nil(_),
         ([x, ..more], [y, ..rest]) => if first: key(x) <= key(y) {
             have ih := stable_merge(key, k, more, [y, ..rest], hx.snd);
-            append_filtered(x, _, _, _, K.is_eq(key(x), k), ih)
+            append_filtered(x, K.is_eq(key(x), k), ih)
         } else {
             have ih := stable_merge(key, k, [x, ..more], rest, hx);
             have none: K.is_eq(key(y), k) → with_key(key, k, [x, ..more]) = [] :=
                 λ mine => filter_none(_, _, λ z here => by ground(Compare::is_eq, K.eq_bit(key(y), k), K.eq_bit(key(z), k), InOrder::first(hx, here), first, mine));
-            append_filtered_right(y, _, _, _, K.is_eq(key(y), k), none, ih)
+            append_filtered_right(y, K.is_eq(key(y), k), none, ih)
         },
     }
 }

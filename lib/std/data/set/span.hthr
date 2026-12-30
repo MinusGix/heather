@@ -288,7 +288,7 @@ theorem Span::bounds(lo, hi, x: ℕ):
 {
     match le_total(lo, hi) {
         Inl(p) => cong_fn(λ (e: ℕ) => Bool::and(Nat::le_bool(lo, x), Nat::le_bool(Succ(x), e)), le_add(lo, hi, p)),
-        Inr(q) => Span::bool_eq(Span::covers(lo, hi - lo, x), Bool::and(Nat::le_bool(lo, x), Nat::le_bool(Succ(x), hi)), λ (m: Span::covers(lo, hi - lo, x)) => false_elim(Span::mk(lo, hi - lo).void(leb_true(le_cast(0, hi - lo, 0, 0, sub_zero_of_le(hi, lo, q), Refl(), le_refl(0))), x, m)), λ (m: Bool::and(Nat::le_bool(lo, x), Nat::le_bool(Succ(x), hi))) => {
+        Inr(q) => Span::bool_eq(Span::covers(lo, hi - lo, x), Bool::and(Nat::le_bool(lo, x), Nat::le_bool(Succ(x), hi)), λ (m: Span::covers(lo, hi - lo, x)) => false_elim(Span::mk(lo, hi - lo).void(leb_true(le_cast(sub_zero_of_le(hi, lo, q).symm, Refl(), le_refl(0))), x, m)), λ (m: Bool::and(Nat::le_bool(lo, x), Nat::le_bool(Succ(x), hi))) => {
             let v := Span::both_parts(Nat::le_bool(lo, x), Nat::le_bool(Succ(x), hi), m);
             false_elim(lt_irrefl(x, lt_of_lt_of_le(le_of_leb(v.snd), le_trans(q, le_of_leb(v.fst)))))
         }),
@@ -664,7 +664,7 @@ theorem Span::left_within(a, k, l: ℕ): SpanWithin(Span::mk(a, k), Span::mk(a, 
 }
 
 theorem Span::right_within(a, k, l: ℕ): SpanWithin(Span::mk(a + k, l), Span::mk(a, k + l)) {
-    Span::mk(a + k, l).within_of_ends(Span::mk(a, k + l), le_add_l(a, k), le_cast((a + k) + l, (a + k) + l, (a + k) + l, a + (k + l), Refl(), add_assoc(a, k, l), le_refl((a + k) + l)))
+    Span::mk(a + k, l).within_of_ends(Span::mk(a, k + l), le_add_l(a, k), le_cast(Refl(), add_assoc(a, k, l), le_refl((a + k) + l)))
 }
 
 theorem Span::concat_has(a, k, l, x: ℕ):
@@ -679,7 +679,7 @@ theorem Span::concat_has(a, k, l, x: ℕ):
         λ (h: s.has(x)) => match lt_or_ge(x, a + k) {
             Inl(p) => Span::either_l(u.has(x), v.has(x), u.has_intro(x, s.has_low(x, h), p)),
             Inr(q) =>
-                Span::either_r(u.has(x), v.has(x), v.has_intro(x, q, lt_cast(x, x, a + (k + l), (a + k) + l, Refl(), add_assoc(a, k, l), s.has_high(x, h)))),
+                Span::either_r(u.has(x), v.has(x), v.has_intro(x, q, lt_cast(Refl(), add_assoc(a, k, l).symm, s.has_high(x, h)))),
         },
         λ (h: Bool::or(u.has(x), v.has(x))) => match Span::either_parts(u.has(x), v.has(x), h) {
             Inl(p) => Span::left_within(a, k, l, x, p),

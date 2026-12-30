@@ -4,12 +4,12 @@ import self::nat;
 namespace Nat {
     theorem le_add_right_same(a, b: ℕ, h: a <= b): a + b <= b + b { by omega }
 
-    theorem div_between(q, r, n, d: ℕ, e: q + r = n, h: r < d): q <= n ∧ n < q + d { ⟨by omega, by omega⟩ }
+    theorem div_between(q, r: ℕ, { n: ℕ }, d: ℕ, e: q + r = n, h: r < d): q <= n ∧ n < q + d { ⟨by omega, by omega⟩ }
 
     theorem div_known(n, d: ℕ): d <= 0 ∨ (n / d) * d <= n ∧ n < (n / d) * d + d {
         match divmod_spec(n, d).right {
             Inl(h) => Inl(h),
-            Inr(h) => Inr(div_between((n / d) * d, n % d, n, d, div_mul_add_mod(n, d), h)),
+            Inr(h) => Inr(div_between((n / d) * d, n % d, d, div_mul_add_mod(n, d), h)),
         }
     }
 
@@ -48,12 +48,12 @@ namespace Nat {
     }
 
     theorem power_gap(j, m, n: ℕ, h: Nat::le_bool(j, m), more: Nat::le_bool(Succ(m), n)): 2 ^ j + 2 ^ m <= 2 ^ n {
-        le_trans(le_add_right_same(2 ^ j, 2 ^ m, large_power(j, m, h)), le_cast(2 ^ Succ(m), 2 ^ m + 2 ^ m, 2 ^ n, 2 ^ n, pow_two_succ_add(m), Refl(), large_power(Succ(m), n, more)))
+        le_trans(le_add_right_same(2 ^ j, 2 ^ m, large_power(j, m, h)), le_cast(pow_two_succ_add(m), Refl(), large_power(Succ(m), n, more)))
     }
 
     // `omega` uses this for a small power of two, so that the value is computed here and
     // nowhere else.
-    theorem power_value(n, value: ℕ, is: value = 2 ^ n): value = 2 ^ n { is }
+    theorem power_value(n: ℕ, { value: ℕ }, is: value = 2 ^ n): value = 2 ^ n { is }
 }
 
 register omega Nat::div_known;

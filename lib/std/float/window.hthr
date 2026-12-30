@@ -81,7 +81,7 @@ theorem Window::down_val(
     jb: j <= g.bexp,
     ok: Bool::IsTrue(canonical(fwindow(F, j, c), g.mag, sub(g.bexp, j))),
 ): fval(fwindow(F, j, c), Window::down(F, j, c, g, ok)) ≈ fval(F, g) {
-    Window::same(fsigned(F, g), window_q(F, j, c, sub(g.bexp, j)).trans(cong_fn(λ (x: Int) => qmin(F) + x, cong_ofnat(sub(g.bexp, j) + j, g.bexp, sub_add_cancel(j, g.bexp, jb)))))
+    Window::same(fsigned(F, g), window_q(F, j, c, sub(g.bexp, j)).trans(cong_fn(λ (x: Int) => qmin(F) + x, cong_ofnat(sub_add_cancel(j, g.bexp, jb)))))
 }
 
 theorem lead_ok(F: Format, b: ℕ, p: b <= F.span): Bool::IsTrue(canonical(F, fhalf(F), b)) { flead(F, b, p).ok }
@@ -105,7 +105,7 @@ theorem lead_le_units(F: Format, m, b, k: ℕ, norm: fhalf(F) <= m, p: k <= b): 
 }
 
 theorem units_lt_lead(F: Format, m, b, k: ℕ, fits: 1 + m <= ftop(F), p: b < k): m * pow(2, b) < fhalf(F) * pow(2, k) {
-    lt_of_lt_of_le(lt_cast(pow(2, b) * m, m * pow(2, b), pow(2, b) * ftop(F), fhalf(F) * pow(2, 1 + b), mul_comm(pow(2, b), m), mul_comm(pow(2, b), ftop(F)).trans(fbinade_top(F.frac, b)), mul_lt_mono_l(pow(2, b), m, ftop(F), pow_two_pos(b), fits)), lead_le_units(F, fhalf(F), k, 1 + b, le_refl(fhalf(F)), p))
+    lt_of_lt_of_le(lt_cast(mul_comm(pow(2, b), m), mul_comm(pow(2, b), ftop(F)).trans(fbinade_top(F.frac, b)), mul_lt_mono_l(pow(2, b), m, ftop(F), pow_two_pos(b), fits)), lead_le_units(F, fhalf(F), k, 1 + b, le_refl(fhalf(F)), p))
 }
 
 theorem Window::grid(F: Format, j, c: ℕ, n: Int): fgrid(fwindow(F, j, c), n) ≈ fgrid(F, Dyadic::scale(n, j)) {

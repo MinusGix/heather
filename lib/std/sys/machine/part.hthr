@@ -202,7 +202,7 @@ fn Part::element<A>(s: Stored<A>, n, i: ℕ, inside: i < n) → Part<[A; n], A>(
                     let apart := Layout::array_elements_apart(s.layout, j, i, below);
                     let same :=
                         part_sub(changed, bytes, at, at + off, at + k, at + k + size, before, le_add_l(at, k), le_add_l(at + k, size), part_advance(at, k, size, off, apart));
-                    read.trans(part_read(s, changed, bytes, at + k, same).trans(Eq::trans(Stored::get_array_index(s, n, bytes, at, j, here), old.at_put_other(i, j, new, here, ne_of_lt(j, i, below)).symm)))
+                    read.trans(part_read(s, changed, bytes, at + k, same).trans(Eq::trans(Stored::get_array_index(s, n, bytes, at, j, here), old.at_put_other(i, j, new, here, ne_of_lt(below)).symm)))
                 },
                 Inr(rest) => match rest {
                     Inl(eq) =>
@@ -211,7 +211,7 @@ fn Part::element<A>(s: Stored<A>, n, i: ℕ, inside: i < n) → Part<[A; n], A>(
                         let apart := Layout::array_elements_apart(s.layout, i, j, above);
                         let same :=
                             part_sub(changed, bytes, at + off + size, at + n * stride, at + k, at + k + size, after, part_advance(at, off, size, k, apart), le_add_l(at + k, size), part_advance(at, k, size, n * stride, last));
-                        read.trans(part_read(s, changed, bytes, at + k, same).trans(Eq::trans(Stored::get_array_index(s, n, bytes, at, j, here), old.at_put_other(i, j, new, here, ne_of_gt(j, i, above)).symm)))
+                        read.trans(part_read(s, changed, bytes, at + k, same).trans(Eq::trans(Stored::get_array_index(s, n, bytes, at, j, here), old.at_put_other(i, j, new, here, ne_of_gt(above)).symm)))
                     },
                 },
             }

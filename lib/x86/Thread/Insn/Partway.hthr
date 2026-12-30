@@ -252,7 +252,7 @@ namespace Strings {
 
 // ## The elements of one batch
 
-theorem tile_at(k, j, b, x: ℕ, h: j < b, e: x = k * b + j): x % b = j { div_mod_unique(x, b, k, j, e, h).right }
+theorem tile_at(k, j, b, x: ℕ, h: j < b, e: x = k * b + j): x % b = j { div_mod_unique(b, k, j, e.symm, h).right }
 
 theorem first_byte(j: ℕ, h: j < 1): j = 0 { by omega }
 

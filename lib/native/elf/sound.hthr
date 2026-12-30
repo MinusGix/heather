@@ -371,7 +371,7 @@ namespace Elf::Raw {
     }
 
     theorem div_mul_add_small(q, b: ℕ, small: b < 256): (q * 256 + b) / 256 = q {
-        div_mod_unique(q * 256 + b, 256, q, b, Refl(), small).left
+        div_mod_unique(256, q, b, Refl(), small).left
     }
 
     theorem read_le_fits(w: ℕ):

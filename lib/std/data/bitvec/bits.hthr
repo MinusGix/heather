@@ -679,7 +679,7 @@ namespace BitVec {
     ): x.shift_left(k).bit_at(i) = x.bit_at((i - k)) {
         let j := (i - k);
         let e := le_add(k, i, p);
-        let q := lt_congr_iff(k + j, i, n, n, e, Refl()).mpr(h);
+        let q := lt_congr_iff(e, Refl(n)).mpr(h);
         bit_at_cong(n, x.shift_left(k), (e).symm).trans(bit_at_shift_left_add(n, x, k, j, q))
     }
 

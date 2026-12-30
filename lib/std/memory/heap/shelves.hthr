@@ -636,7 +636,7 @@ namespace Shelving({ count, last: u64 }) {
         have positive: 0 < size.pages.to_nat() := { rw(is.pages); by omega };
         BitVec::to_nat_udiv(page_behind(count, b) - size.row, size.pages, positive).trans({
             rw(rest, is.pages);
-            div_mod_unique(t.number * pages_in(t.size), pages_in(t.size), t.number, 0, by omega, by omega).left
+            div_mod_unique(pages_in(t.size), t.number, 0, (by omega: t.number * pages_in(t.size) + 0 = t.number * pages_in(t.size)), by omega).left
         })
     }
 }

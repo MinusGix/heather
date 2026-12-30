@@ -65,7 +65,7 @@ namespace Matrix<K>({ m, n: ℕ }) {
     theorem build_at(
         { f: (i, j: ℕ) → i < m → j < n → K }, { i, j: ℕ }, { row: i < m }, { column: j < n },
     ): (Matrix::build(f))[i, j] = f(i, j, row, column) {
-        have parts := div_mod_unique(i * n + j, n, i, j, Refl(), column);
+        have parts := div_mod_unique(n, i, j, Refl(), column);
         have inside: i * n + j < m * n := place(row, column);
         rw(Matrix::entry);
         calc {

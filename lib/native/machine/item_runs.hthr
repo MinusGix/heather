@@ -200,7 +200,7 @@ namespace Native {
         let per := Owning::InHeap::per(w);
         word_items(w, _, _, λ k small => {
             let i := per * j + k;
-            have ⟨q, r⟩ := div_mod_unique(i, per, j, k, cong_fn(λ (x: ℕ) => x + k, mul_comm(j, per)), small);
+            have ⟨q, r⟩ := div_mod_unique(per, j, k, cong_fn(λ (x: ℕ) => x + k, mul_comm(j, per)), small);
             have number: (BitVec::of_nat(k): u64).to_nat() = k := BitVec::to_nat_of_nat(64, k, few_per(w, k, small));
             have last: (BitVec::of_nat(k): u64) <= Owning::InHeap::last_in(w) :=
                 eq_subst_l(λ (k: ℕ) => (BitVec::of_nat(k): u64) <= Owning::InHeap::last_in(w), mod_of_lt(k, per, small), Owning::InHeap::number_is(w, k, 0).left);

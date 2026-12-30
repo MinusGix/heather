@@ -49,7 +49,7 @@ namespace Sha256 {
     }
 
     theorem source_is(j, q: ℕ, h: q < 4): source(4 * j + q) = 4 * j + (3 - q) {
-        let parts := div_mod_unique(4 * j + q, 4, j, q, by omega, h);
+        let parts := div_mod_unique(4, j, q, (by omega: j * 4 + q = 4 * j + q), h);
         Eq::trans(eq_congr(cong_fn(λ k r => 4 * k + (3 - r), parts.left), parts.right), by omega)
     }
 

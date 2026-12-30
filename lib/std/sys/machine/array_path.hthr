@@ -105,7 +105,7 @@ theorem Path::entry_valid<A>(n, i: ℕ, pad: A, v: [A; n], inside: i < n): Path:
 
 theorem Path::entry_inside<A>(n, i: ℕ, pad: A, v: [A; n], valid: Path::entry(n, i, pad).Valid(v)): i < n {
     let below: (i < v.value.len()) := Path::elem_inside<A>(i, v.value, valid);
-    lt_cast(i, i, v.value.len(), n, Refl(), v.len_value, below)
+    lt_cast(Refl(), v.len_value, below)
 }
 
 theorem Path::entries_apart<A>(n, i, k: ℕ, pad: A, ne: ¬(i = k)):

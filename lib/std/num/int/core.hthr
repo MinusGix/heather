@@ -119,11 +119,11 @@ instance Operator::Mul<Int> { mul := Int::mul }
 
 instance Operator::Neg<Int> { neg := Int::neg }
 
-theorem cong_of(f: ℕ → Int, a, b: ℕ, h: a = b): f(a) = f(b) { by rw(h) }
+theorem cong_of(f: ℕ → Int, { a, b: ℕ }, h: a = b): f(a) = f(b) { by rw(h) }
 
-theorem cong_ofnat(a, b: ℕ, h: a = b): OfNat(a) = OfNat(b) { by rw(h) }
+theorem cong_ofnat({ a, b: ℕ }, h: a = b): OfNat(a) = OfNat(b) { by rw(h) }
 
-theorem cong_negsucc(a, b: ℕ, h: a = b): NegSucc(a) = NegSucc(b) { by rw(h) }
+theorem cong_negsucc({ a, b: ℕ }, h: a = b): NegSucc(a) = NegSucc(b) { by rw(h) }
 
 theorem Int::of_nat_inj(m, n: ℕ, h: OfNat(m) = OfNat(n)): m = n { cong_fn(Int::to_nat, h) }
 
@@ -176,13 +176,12 @@ namespace Int {
     theorem add_comm(a, b: Int): a + b = b + a {
         match a {
             OfNat(m) => match b {
-                OfNat(n) => cong_ofnat(m + n, n + m, std::num::nat::add_comm(m, n)),
+                OfNat(n) => cong_ofnat(std::num::nat::add_comm(m, n)),
                 NegSucc(_) => Refl(),
             },
             NegSucc(m) => match b {
                 OfNat(_) => Refl(),
-                NegSucc(n) =>
-                    cong_negsucc(Succ(m + n), Succ(n + m), cong_fn(λ (v: ℕ) => Succ(v), std::num::nat::add_comm(m, n))),
+                NegSucc(n) => cong_negsucc(cong_fn(λ (v: ℕ) => Succ(v), std::num::nat::add_comm(m, n))),
             },
         }
     }
@@ -201,14 +200,14 @@ namespace Int {
 
     theorem add_zero(a: Int): a + OfNat(0) = a {
         match a {
-            OfNat(n) => cong_ofnat(n + 0, n, by omega),
+            OfNat(n) => cong_ofnat(by omega),
             NegSucc(_) => Refl(),
         }
     }
 
     theorem zero_add(a: Int): OfNat(0) + a = a {
         match a {
-            OfNat(n) => cong_ofnat(0 + n, n, add_left_zero(n)),
+            OfNat(n) => cong_ofnat(add_left_zero(n)),
             NegSucc(_) => Refl(),
         }
     }
@@ -226,7 +225,7 @@ namespace Int {
     theorem add_succ(a, b: Int): a + b.succ() = (a + b).succ() {
         match a {
             OfNat(m) => match b {
-                OfNat(n) => cong_ofnat(m + Succ(n), Succ(m + n), by omega),
+                OfNat(n) => cong_ofnat(by omega),
                 NegSucc(n) => match n {
                     0 => add_zero(OfNat(m)).trans(succ_sub_nat_nat(m, 0).trans(sub_nat_nat_zero(m)).symm),
                     k + 1 => succ_sub_nat_nat(m, Succ(k)).symm,
@@ -235,8 +234,8 @@ namespace Int {
             NegSucc(m) => match b {
                 OfNat(n) => succ_sub_nat_nat(n, m).symm,
                 NegSucc(n) => match n {
-                    0 => add_zero(NegSucc(m)).trans(cong_negsucc(m, m + 0, by omega)),
-                    k + 1 => cong_negsucc(Succ(m + k), m + Succ(k), by omega),
+                    0 => add_zero(NegSucc(m)).trans(cong_negsucc((by omega: m = m + 0))),
+                    k + 1 => cong_negsucc(by omega),
                 },
             },
         }
@@ -339,13 +338,12 @@ namespace Int {
     theorem mul_comm(a, b: Int): a * b = b * a {
         match a {
             OfNat(m) => match b {
-                OfNat(n) => cong_ofnat(m * n, n * m, std::num::nat::mul_comm(m, n)),
-                NegSucc(n) => cong_of(Int::neg_of_nat, m * Succ(n), Succ(n) * m, std::num::nat::mul_comm(m, Succ(n))),
+                OfNat(n) => cong_ofnat(std::num::nat::mul_comm(m, n)),
+                NegSucc(n) => cong_of(Int::neg_of_nat, std::num::nat::mul_comm(m, Succ(n))),
             },
             NegSucc(m) => match b {
-                OfNat(n) => cong_of(Int::neg_of_nat, Succ(m) * n, n * Succ(m), std::num::nat::mul_comm(Succ(m), n)),
-                NegSucc(n) =>
-                    cong_ofnat(Succ(m) * Succ(n), Succ(n) * Succ(m), std::num::nat::mul_comm(Succ(m), Succ(n))),
+                OfNat(n) => cong_of(Int::neg_of_nat, std::num::nat::mul_comm(Succ(m), n)),
+                NegSucc(n) => cong_ofnat(std::num::nat::mul_comm(Succ(m), Succ(n))),
             },
         }
     }
@@ -356,8 +354,8 @@ namespace Int {
 
     theorem mul_one(a: Int): a * OfNat(1) = a {
         match a {
-            OfNat(n) => cong_ofnat(n * 1, n, times_one(n)),
-            NegSucc(k) => cong_of(Int::neg_of_nat, Succ(k) * 1, Succ(k), times_one(Succ(k))),
+            OfNat(n) => cong_ofnat(times_one(n)),
+            NegSucc(k) => cong_of(Int::neg_of_nat, times_one(Succ(k))),
         }
     }
 
@@ -398,7 +396,7 @@ namespace Int {
     }
 
     theorem assoc_unsigned(m, n, k: ℕ): MulAssoc(OfNat(m), OfNat(n), OfNat(k)) {
-        cong_ofnat((m * n) * k, m * (n * k), std::num::nat::mul_assoc(m, n, k))
+        cong_ofnat(std::num::nat::mul_assoc(m, n, k))
     }
 
     theorem assoc_pair(m, n: ℕ, c: Int): MulAssoc(OfNat(m), OfNat(n), c) {
@@ -423,7 +421,7 @@ namespace Int {
     }
 
     theorem mul_ofnat_step(m, n: ℕ): OfNat(m) * OfNat(Succ(n)) = OfNat(m) * OfNat(n) + OfNat(m) {
-        cong_ofnat(m * Succ(n), m * n + m, std::num::nat::mul_succ(m, n).trans(std::num::nat::add_comm(m, m * n)))
+        cong_ofnat(std::num::nat::mul_succ(m, n).trans(std::num::nat::add_comm(m, m * n)))
     }
 
     theorem mul_ofnat_succ(a: Int, n: ℕ): a * OfNat(Succ(n)) = a * OfNat(n) + a {

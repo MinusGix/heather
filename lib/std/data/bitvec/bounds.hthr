@@ -53,7 +53,7 @@ namespace BitVec {
     }
 
     theorem min_value_le({ n: ℕ }, x: BitVec(n)): unsigned_le(min_value, x) {
-        le_cast(0, min_value(n := n).to_nat(), x.to_nat(), x.to_nat(), min_value_to_nat(n).symm, Refl(), nonneg(x.to_nat()))
+        le_cast(min_value_to_nat(n).symm, Refl(), nonneg(x.to_nat()))
     }
 
     theorem le_max_value({ n: ℕ }, x: BitVec(n)): x.unsigned_le(max_value) { to_nat_le_max_value(x) }
@@ -70,7 +70,7 @@ theorem word_max_power(n: ℕ): Nat::ones(n) + 1 = 2 ^ n {
 }
 
 theorem word_half_pred(k: ℕ): OfNat(Nat::ones(k)) = OfNat((2 ^ k).pred()) {
-    cong_ofnat(Nat::ones(k), (2 ^ k).pred(), cong_fn(Nat::pred, ones_succ_pow(k)))
+    cong_ofnat(cong_fn(Nat::pred, ones_succ_pow(k)))
 }
 
 theorem word_max_nat(n: ℕ): BitVec::max_value(n := n).to_nat() = Nat::ones(n) {
@@ -291,7 +291,7 @@ namespace SInt {
         let x := BitVec::of_nat(p, n := Succ(k));
         let h := word_half_fits(p, pow_two_pos(k), pow_two_succ_add(k));
         let e := BitVec::to_nat_of_nat(Succ(k), p, h);
-        let s := BitVec::sign_bit_large(k, x, le_cast(p, p, p, x.to_nat(), Refl(), (e).symm, le_refl(p)));
+        let s := BitVec::sign_bit_large(k, x, le_cast(Refl(), (e).symm, le_refl(p)));
         let d := BitVec::neg_magnitude(p, m);
         let r := word_half_diff(d, p, word_diff_eq(p, m, h), pow_two_succ_add(k));
         BitVec::to_int_eq_of_sign_true(Succ(k), x, s).trans(cong_fn(λ (v: ℕ) => Int::sub_nat_nat(v, m), e).trans(BitVec::sub_negative(p, m, h).trans(cong_fn(Int::neg_of_nat, r))))
@@ -302,11 +302,11 @@ namespace SInt {
         let p := 2 ^ k;
         let m := 2 ^ Succ(k);
         let x := BitVec::of_nat(a, n := Succ(k));
-        let h := le_cast(Succ(a), Succ(a), Succ(a), p, Refl(), ones_succ_pow(k), le_refl(Succ(a)));
+        let h := le_cast(Refl(), ones_succ_pow(k), le_refl(Succ(a)));
         let e :=
             BitVec::to_nat_of_nat(Succ(k), a, lt_trans(h, word_half_fits(p, pow_two_pos(k), pow_two_succ_add(k))));
         let s := BitVec::sign_bit_small(k, x, eq_subst_l(λ (v: ℕ) => v < p, e, h));
-        BitVec::to_int_eq_of_sign_false(Succ(k), x, s).trans(cong_ofnat(x.to_nat(), a, e))
+        BitVec::to_int_eq_of_sign_false(Succ(k), x, s).trans(cong_ofnat(e))
     }
 }
 

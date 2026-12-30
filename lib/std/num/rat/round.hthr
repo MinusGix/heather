@@ -47,7 +47,7 @@ theorem Rat::step_parts(a, b: Int, s: Int::DivMod, h: DivModEquation(a, b, s)):
     match s {
         Int::DivMod::mk(k, r) => {
             have sum: k * b + r = a := h;
-            by linarith(Rat::of_int_add(k * b, r), Rat::of_int_mul(k, b), Rat::of_int_respects(_, _, sum))
+            by linarith(Rat::of_int_add(k * b, r), Rat::of_int_mul(k, b), Rat::of_int_respects(sum))
         },
     }
 }

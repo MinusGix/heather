@@ -80,12 +80,12 @@ theorem quotient_known(
 ): d <= 0 ∨ q <= a ∧ q * d <= a ∧ a < q * d + d {
     match s {
         Inl(z) => Inl(z),
-        Inr(h) => Inr(⟨quot_le(a, d, q, r, ⟨e, Inr(h)⟩, by omega), Nat::div_between(q * d, r, a, d, e, h)⟩),
+        Inr(h) => Inr(⟨quot_le(a, d, q, r, ⟨e, Inr(h)⟩, by omega), Nat::div_between(q * d, r, d, e, h)⟩),
     }
 }
 
 theorem shifted_known(x, q, p: ℕ, le: p * q <= x, lt: x < p * q + p, pos: 0 < p): q <= x ∧ p * q <= x ∧ x < p * q + p {
-    ⟨le_trans(le_cast(q, q, q * p, p * q, Refl(), mul_comm(q, p), pos_factor(q, p, pos)), le), le, lt⟩
+    ⟨le_trans(le_cast(Refl(), mul_comm(q, p), pos_factor(q, p, pos)), le), le, lt⟩
 }
 
 theorem joined_known(o, a, x, y: ℕ, e: o + a = x + y, l: a <= x, r: a <= y): x <= o ∧ y <= o ∧ o <= x + y {

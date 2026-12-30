@@ -147,7 +147,7 @@ theorem Lag::split<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), n: �
     }
 }
 
-priv theorem lag_shift_succ(k, m: ℕ): k + Succ(m) = Succ(k + m) { keep_eq(k, m, k + m, Refl()) }
+priv theorem lag_shift_succ(k, m: ℕ): k + Succ(m) = Succ(k + m) { keep_eq(k, m, Refl()) }
 
 theorem Lag::join_step<A, B>(
     E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), k, m: ℕ,

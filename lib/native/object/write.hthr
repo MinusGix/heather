@@ -400,7 +400,7 @@ namespace Elf {
     }
 
     theorem mod_64_8: EHDR_SIZE % 8 = 0 {
-        div_mod_unique(EHDR_SIZE, 8, 8, 0, Refl(), le_of_leb(Refl())).right
+        div_mod_unique(8, 8, 0, Refl(), le_of_leb(Refl())).right
     }
 
     theorem header_of_ok(sections, count, names: ℕ, ge: Nat::le_bool(EHDR_SIZE, sections) = true, al: sections % 8 = 0):
@@ -916,8 +916,7 @@ namespace Elf {
     }
 
     theorem whole_rows(n, size: ℕ, h: size = n * SYM_SIZE): (size / SYM_SIZE = n) × (size % SYM_SIZE = 0) {
-        let u :=
-            div_mod_unique(size, SYM_SIZE, n, 0, plus_zero_right(n * SYM_SIZE).trans(h.symm), le_of_leb(Refl()));
+        let u := div_mod_unique(SYM_SIZE, n, 0, plus_zero_right(n * SYM_SIZE).trans(h.symm), le_of_leb(Refl()));
         (u.left, u.right)
     }
 
@@ -1550,8 +1549,7 @@ namespace Elf {
     }
 
     theorem whole_rela_rows(n, size: ℕ, h: size = n * RELA_SIZE): (size / RELA_SIZE = n) × (size % RELA_SIZE = 0) {
-        let u :=
-            div_mod_unique(size, RELA_SIZE, n, 0, plus_zero_right(n * RELA_SIZE).trans(h.symm), le_of_leb(Refl()));
+        let u := div_mod_unique(RELA_SIZE, n, 0, plus_zero_right(n * RELA_SIZE).trans(h.symm), le_of_leb(Refl()));
         (u.left, u.right)
     }
 

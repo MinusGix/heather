@@ -572,14 +572,14 @@ theorem Quot::binade_le(e, g: Int, p, w: ℕ, wide: Succ(p) <= w):
 }
 
 theorem Quot::width_lower(p, q: ℕ, high: Nat::pow_sq(2, p) <= q): Succ(p) <= q.width() {
-    let h := le_cast(Nat::pow_sq(2, p), pow(2, p), q, q, pow_sq_eq(2, p), Refl(), high);
+    let h := le_cast(pow_sq_eq(2, p), Refl(), high);
     lt_of_not_le(p, q.width(), λ (bad: q.width() <= p) => lt_irrefl(q, le_trans(lt_pow_width(q), le_trans(pow_le_pow_r(2, q.width(), p, two_positive, bad), h))))
 }
 
 theorem Quot::wide_fine(F: Format, q: ℕ, e: Int): Nat::pow_sq(2, fprec(F)) <= q → shift_of(F, q, e).pos_part() = 0 {
     match q {
         0 =>
-            λ (bad: Nat::pow_sq(2, fprec(F)) <= 0) => false_elim(lt_irrefl(0, le_trans(pow_two_pos(fprec(F)), le_cast(Nat::pow_sq(2, fprec(F)), pow(2, fprec(F)), 0, 0, pow_sq_eq(2, fprec(F)), Refl(), bad)))),
+            λ (bad: Nat::pow_sq(2, fprec(F)) <= 0) => false_elim(lt_irrefl(0, le_trans(pow_two_pos(fprec(F)), le_cast(pow_sq_eq(2, fprec(F)), Refl(), bad)))),
         k + 1 =>
             λ (h: Nat::pow_sq(2, fprec(F)) <= Succ(k)) => Quot::fine_of_le(e, (qmin(F) - OfNat(1)) + OfNat(fbinade_of(F, Succ(k), e)), Quot::binade_le(e, qmin(F), fprec(F), Succ(k).width(), Quot::width_lower(fprec(F), Succ(k), h))),
     }

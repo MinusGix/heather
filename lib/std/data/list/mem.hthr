@@ -235,7 +235,7 @@ namespace List {
         ⟨
             λ e => {
                 let ⟨x, m, eq⟩ := any_iff.mp(e);
-                mem_move(x, a, xs, d.yes(a, x, eq).symm, m)
+                mem_move(d.yes(a, x, eq).symm, m)
             },
             λ e m => d.no(a, a, any_false_iff.mp(e)(a, m), Refl()),
         ⟩
@@ -257,7 +257,7 @@ namespace List {
                     let b := Bool::and_true_split(e);
                     have not_mem: rest.member(x, d) = false := by ground(b.left);
                     (
-                        λ y m eq => member_reflects(rest, x, d).right(not_mem, mem_move(y, x, rest, eq.symm, m)),
+                        λ y m eq => member_reflects(rest, x, d).right(not_mem, mem_move(eq.symm, m)),
                         ih.left(b.right),
                     )
                 },

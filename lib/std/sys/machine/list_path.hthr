@@ -50,7 +50,7 @@ theorem List::prefix_present<A>(n: ℕ, xs: List<A>, h: n <= xs.len()): ∃ v: [
 
 theorem prefix_of_entries<A>(n: ℕ, v: [A; n], rest: List<A>): (v.value ++ rest).prefix(n) = Some(v) {
     let e := v.len_value;
-    List::prefix_pack(v.value ++ rest, n, v, le_cast(v.value.len(), n, v.value.len() + rest.len(), (v.value ++ rest).len(), e, len_append(v.value, rest), le_add_l(v.value.len(), rest.len())), cong_fn((v.value ++ rest).take(), e.symm).trans(take_append_len(v.value, rest)))
+    List::prefix_pack(v.value ++ rest, n, v, le_cast(e, len_append(v.value, rest).symm, le_add_l(v.value.len(), rest.len())), cong_fn((v.value ++ rest).take(), e.symm).trans(take_append_len(v.value, rest)))
 }
 
 theorem List::take_nth<A>(xs: List<A>, n, k: ℕ): k < n → xs.take(n).get(k) = xs.get(k) {
@@ -99,7 +99,7 @@ theorem List::prefix_ext<A>(n: ℕ, xs, ys: List<A>, agree: ∀ k < n, xs.get(k)
             let v := Array::of(ys.take(n), len_take(ys, n, g));
             let e := len_take(xs, n, h);
             let same := ext_nth(xs.take(n), ys.take(n), e.trans(len_take(ys, n, g).symm), λ (k: ℕ, hk: k < xs.take(n).len()) => {
-                let l := lt_cast(k, k, xs.take(n).len(), n, Refl(), e, hk);
+                let l := lt_cast(Refl(), e, hk);
                 List::take_nth(xs, n, k, l).trans(agree(k, l).trans(List::take_nth(ys, n, k, l).symm))
             });
             List::prefix_pack(xs, n, v, h, same).trans(List::prefix_pack(ys, n, v, g, Refl()).symm)
@@ -126,7 +126,7 @@ theorem run_after({ k: ℕ }, lo, n, j: ℕ, h: lo + j = k, hi: lo + n <= k): n 
 theorem run_inside(k, lo, n: ℕ, h: k < n): lo + k < lo + n { by omega }
 
 theorem run_fits_tail<A>(xs: List<A>, lo, n: ℕ, h: lo + n <= xs.len()): n <= xs.drop(lo).len() {
-    le_cast(n, n, xs.len() - lo, xs.drop(lo).len(), Refl(), len_drop(xs, lo), run_after(lo, n, xs.len() - lo, run_offset(xs.len(), lo, le_of_add_le(lo, n, xs.len(), h)), h))
+    le_cast(Refl(), len_drop(xs, lo).symm, run_after(lo, n, xs.len() - lo, run_offset(xs.len(), lo, le_of_add_le(lo, n, xs.len(), h)), h))
 }
 
 theorem run_append_nth<A>(
@@ -134,7 +134,7 @@ theorem run_append_nth<A>(
     e: xs.len() = lo,
     h: lo <= k,
 ): (xs ++ ys).get(k) = ys.get(k - lo) {
-    nth_append_ge(xs, ys, k, le_cast(lo, xs.len(), k, k, e, Refl(), h)).trans(cong_fn(λ (j: ℕ) => ys.get(k - j), e))
+    nth_append_ge(xs, ys, k, le_cast(e.symm, Refl(), h)).trans(cong_fn(λ (j: ℕ) => ys.get(k - j), e))
 }
 
 theorem List::put_window_at<A>(
@@ -144,7 +144,7 @@ theorem List::put_window_at<A>(
     low: lo <= k,
     high: k < lo + n,
 ): xs.put_window(lo, ys).get(k) = ys.get(k - lo) {
-    run_append_nth(xs.take(lo), ys ++ xs.drop(lo).drop(ys.len()), k, len_take(xs, lo, le_of_add_le(lo, n, xs.len(), fits)), low).trans(nth_append_lt(ys, xs.drop(lo).drop(ys.len()), k - lo, lt_cast(k - lo, k - lo, n, ys.len(), Refl(), e, run_below(lo, n, k - lo, run_offset(k, lo, low), high))))
+    run_append_nth(xs.take(lo), ys ++ xs.drop(lo).drop(ys.len()), k, len_take(xs, lo, le_of_add_le(lo, n, xs.len(), fits)), low).trans(nth_append_lt(ys, xs.drop(lo).drop(ys.len()), k - lo, lt_cast(Refl(), e.symm, run_below(lo, n, k - lo, run_offset(k, lo, low), high))))
 }
 
 theorem List::put_window_out<A>(
@@ -157,7 +157,7 @@ theorem List::put_window_out<A>(
     let right := ys ++ rest.drop(ys.len());
     match lt_or_ge(k, lo) {
         Inl(before) =>
-            nth_append_lt(xs.take(lo), right, k, lt_cast(k, k, lo, xs.take(lo).len(), Refl(), front, before)).trans(List::take_nth(xs, lo, k, before)),
+            nth_append_lt(xs.take(lo), right, k, lt_cast(Refl(), front.symm, before)).trans(List::take_nth(xs, lo, k, before)),
         Inr(low) => {
             let high :=
                 le_of_not_lt(k, lo + ys.len(), λ (h: k < lo + ys.len()) => out(Span::covers(Span::mk(lo, ys.len()), k, low, h)));
@@ -291,7 +291,7 @@ theorem List::put_run_len<A>(xs: List<A>, lo, n: ℕ, v: [A; n]): xs.put_run(lo,
     match lt_or_ge(xs.len(), lo + n) {
         Inl(p) => cong_fn(List::len<A>, List::put_run_past(xs, lo, n, v, p)),
         Inr(h) =>
-            cong_fn(List::len<A>, List::put_run_fits(xs, lo, n, v, h)).trans(len_put_window(xs, lo, v.value, le_cast(n, v.value.len(), xs.drop(lo).len(), xs.drop(lo).len(), v.len_value, Refl(), run_fits_tail(xs, lo, n, h)))),
+            cong_fn(List::len<A>, List::put_run_fits(xs, lo, n, v, h)).trans(len_put_window(xs, lo, v.value, le_cast(v.len_value.symm, Refl(), run_fits_tail(xs, lo, n, h)))),
     }
 }
 
@@ -338,7 +338,7 @@ theorem List::put_window_twice<A>(
     let dw := cong_fn(w.drop(), front.symm).trans(window_drop_prefix(f, a));
     let skip :=
         cong_fn(λ (u: List<A>) => u.drop(zs.len()), dw).trans(Eq::trans(cong_fn(a.drop(), e), window_drop_prefix(ys, r).trans(cong_fn(xs.drop(lo).drop(), e))));
-    cong_append_l(w.take(lo), f, zs ++ w.drop(lo).drop(zs.len()), tw).trans(cong_fn(λ (u: List<A>) => f ++ zs ++ u, skip))
+    cong_append_l(zs ++ w.drop(lo).drop(zs.len()), tw).trans(cong_fn(λ (u: List<A>) => f ++ zs ++ u, skip))
 }
 
 theorem run_size(lo: ℕ, { n, m: ℕ }, e: m = n): lo + n = m + lo { by omega }
@@ -352,7 +352,7 @@ theorem Path::window_set_set<A>(lo, n: ℕ, xs: List<A>, v, w: [A; n]):
             let ys := xs.put_run(lo, n, v);
             let g := run_transfer(lo + n, List::put_run_len(xs, lo, n, v).symm, h);
             let e := v.len_value;
-            List::put_run_fits(ys, lo, n, w, g).trans(cong_fn(λ (u: List<A>) => u.put_window(lo, w.value), List::put_run_fits(xs, lo, n, v, h)).trans(List::put_window_twice(xs, lo, v.value, w.value, e.trans(w.len_value.symm), le_cast(lo + n, v.value.len() + lo, xs.len(), xs.len(), run_size(lo, e), Refl(), h)).trans(List::put_run_fits(xs, lo, n, w, h).symm)))
+            List::put_run_fits(ys, lo, n, w, g).trans(cong_fn(λ (u: List<A>) => u.put_window(lo, w.value), List::put_run_fits(xs, lo, n, v, h)).trans(List::put_window_twice(xs, lo, v.value, w.value, e.trans(w.len_value.symm), le_cast(run_size(lo, e), Refl(), h)).trans(List::put_run_fits(xs, lo, n, w, h).symm)))
         },
     }
 }
@@ -382,7 +382,7 @@ theorem List::put_run_frame<A>(
         Inl(p) => cong_fn(λ (ys: List<A>) => ys.get(k), List::put_run_past(xs, lo, n, v, p)),
         Inr(h) => {
             let e := v.len_value;
-            cong_fn(λ (ys: List<A>) => ys.get(k), List::put_run_fits(xs, lo, n, v, h)).trans(List::put_window_out(xs, lo, v.value, k, λ (a: Span::mk(lo, v.value.len()).has(k)) => out(Eq::trans(cong_fn(λ (m: ℕ) => Span::mk(lo, m).has(k), e), a)), le_cast(lo + n, lo + v.value.len(), xs.len(), xs.len(), cong_fn(λ (m: ℕ) => lo + m, e), Refl(), h)))
+            cong_fn(λ (ys: List<A>) => ys.get(k), List::put_run_fits(xs, lo, n, v, h)).trans(List::put_window_out(xs, lo, v.value, k, λ (a: Span::mk(lo, v.value.len()).has(k)) => out(Eq::trans(cong_fn(λ (m: ℕ) => Span::mk(lo, m).has(k), e), a)), le_cast(cong_fn(λ (m: ℕ) => lo + m, e.symm), Refl(), h)))
         },
     }
 }
@@ -597,7 +597,7 @@ theorem Path::split_rebuilds<A>(
     let size := List::put_run_len(xs, 0, k, l).trans(e);
     let whole := cong_fn(λ (a: ℕ) => k + a, r.len_value).trans(size.symm);
     let back := drop_drop(ys, k, r.value.len()).trans(cong_fn(ys.drop(), whole).trans(List::drop_len(ys)));
-    List::put_run_fits(ys, k, m, r, split_back(k, m, size)).trans(cong_append_l(ys.take(k), l.value, r.value ++ ys.drop(k).drop(r.value.len()), front).trans(cong_fn(λ (u: List<A>) => l.value ++ r.value ++ u, back).trans(cong_fn(l.value.append(), append_nil(r.value)))))
+    List::put_run_fits(ys, k, m, r, split_back(k, m, size)).trans(cong_append_l(r.value ++ ys.drop(k).drop(r.value.len()), front).trans(cong_fn(λ (u: List<A>) => l.value ++ r.value ++ u, back).trans(cong_fn(l.value.append(), append_nil(r.value)))))
 }
 
 theorem Path::split_reads<A>(k, m: ℕ, xs: List<A>, e: xs.len() = k + m, l: [A; k], r: [A; m]):

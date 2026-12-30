@@ -385,9 +385,10 @@ theorem eft_signed_scale(s: Bool, m, b: ℕ):
     let w := (m * pow(2, b)) * 2;
     let h := mul_assoc(m, pow(2, b), 2).symm;
     match s {
-        false => cong_of(OfNat, v, w, h),
+        false => cong_of(OfNat, h),
         true => {
-            have goal: (-OfNat(m)) * OfNat(pow(2, Succ(b))) = -OfNat(w) := by ring(cong_of(OfNat, v, w, h));
+            have hv: OfNat(v) = OfNat(w) := cong_of(OfNat, h);
+            have goal: (-OfNat(m)) * OfNat(pow(2, Succ(b))) = -OfNat(w) := by ring(hv);
             goal
         },
     }
@@ -396,7 +397,7 @@ theorem eft_signed_scale(s: Bool, m, b: ℕ):
 theorem eft_succ(b: ℕ): Succ(b) = 1 + b { by omega }
 
 theorem grid_exponent(q: Int, b: ℕ): (q - OfNat(1)) + OfNat(Succ(b)) = q + OfNat(b) {
-    by ring(cong_of(OfNat, Succ(b), 1 + b, eft_succ(b)))
+    by ring(cong_of(OfNat, eft_succ(b)))
 }
 
 theorem val_of_H(F: Format, f: Finite(F), { D: Int }, e: Finite::half_grid(F, f) = D): fval(F, f) ≈ fgrid(F, D) {
@@ -597,7 +598,7 @@ theorem funits_inner(
 ): m * pow(2, b) <= max_mag(F) * pow(2, F.span) {
     let a := mul_le_mono_r(pow(2, b), m, ftop(F), le_of_lt(p));
     let q :=
-        le_cast(m * pow(2, b), m * pow(2, b), ftop(F) * pow(2, b), fhalf(F) * pow(2, Succ(b)), Refl(), fbinade_top(F.frac, b), a);
+        le_cast(Refl(), fbinade_top(F.frac, b), a);
     le_trans(q, mul_le_mono(fhalf(F), max_mag(F), pow(2, Succ(b)), pow(2, F.span), max_mag_bounds(F).left, pow_le_pow_r(2, Succ(b), F.span, two_positive, h)))
 }
 
@@ -634,7 +635,7 @@ theorem fval_le_max(F: Format, f: Finite(F)): Finite::Le(F, f, max_finite(F)) {
 }
 
 theorem fmax_ovf(m, k: ℕ, hk: 0 < k): (m * k) * 2 < Succ(m + m) * k {
-    lt_cast(k * (m + m), (m * k) * 2, k * Succ(m + m), Succ(m + m) * k, mul_comm(k, m + m).trans(cong_fn(λ (v: ℕ) => v * k, mul_two(m).symm).trans(mul_swap(m, 2, k))), mul_comm(k, Succ(m + m)), mul_lt_mono_l(k, m + m, Succ(m + m), hk, le_refl(Succ(m + m))))
+    lt_cast(mul_comm(k, m + m).trans(cong_fn(λ (v: ℕ) => v * k, mul_two(m).symm).trans(mul_swap(m, 2, k))), mul_comm(k, Succ(m + m)), mul_lt_mono_l(k, m + m, Succ(m + m), hk, le_refl(Succ(m + m))))
 }
 
 theorem max_H_lt_ovf(F: Format): Finite::half_grid(F, max_finite(F)) < OfNat(ovf_h(F)) {
