@@ -931,7 +931,7 @@ struct ReplayRow<'a> {
     rows: &'a [Signature],
     signature: &'a [u8],
     body: Option<&'a [u8]>,
-    slots: &'a [u32],
+    slots: &'a Arc<[u32]>,
     identity: bool,
 }
 
@@ -989,6 +989,30 @@ impl Build {
     /// Source elaboration and loading the Build's public signatures are separate.
     pub fn verify_project_arena(&self, fuel: u64) -> Result<()> {
         self.verify_project(fuel, Self::verify_arena)
+    }
+
+    /// Prepare a parallel doubting replay directly from pinned K1DB wire bytes,
+    /// avoiding decoding every theorem proof into reference `k1::Decl` trees.
+    pub fn doubting(&self) -> Result<(k1_arena::Doubting, usize)> {
+        let mut doubting = k1_arena::Doubting::new();
+        let mut count = 0usize;
+        self.replay(None, |row| {
+            count += 1;
+            if let Some(block) = row.block {
+                let ids = doubting.add_nominal(block).map_err(invalid)?;
+                let arity_at = nominal::arities(block)?;
+                let end = ids.end;
+                return row.check_generated(ids, |id, arity, ty| {
+                    let expected = arity_at((end - id) as usize)?;
+                    Ok(expected == arity && doubting.decl_type_matches(id, ty).map_err(invalid)?)
+                })
+            }
+            let sig = &row.rows[0];
+            let id = doubting.add_local(row.signature, row.body.map(<[u8]>::to_vec),
+                row.slots, sig.reducible(), sig.module_opaque).map_err(invalid)?;
+            Ok(id..id + 1)
+        })?;
+        Ok((doubting, count))
     }
 
     /// Check one segment in its linked namespace. Imported theorems contribute
@@ -1146,6 +1170,7 @@ impl Build {
                     end = end.checked_add(1).ok_or_else(|| invalid("too many declarations"))?;
                 }
             }
+            let slots: Arc<[u32]> = slots.into();
             let identity = slots.iter().copied().eq(0..end);
             let local = target.is_none_or(|t| t == name);
             let mut file = owner.file.lock().map_err(|_| invalid("file lock"))?;

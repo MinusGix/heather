@@ -12,7 +12,7 @@ mod convert;
 mod replay;
 #[path = "wire.rs"]
 mod wire;
-pub use replay::{replay, replay_doubting, replay_with_interning};
+pub use replay::{Doubting, check_decls_doubting, replay, replay_doubting, replay_with_interning};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]

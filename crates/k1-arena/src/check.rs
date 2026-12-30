@@ -120,6 +120,15 @@ impl Arena {
             Ok(())
         })
     }
+    /// Check a theorem's proof body against an already-checked type `ty`
+    /// without publishing to `prefix`.
+    pub(super) fn check_theorem_body(&mut self, params: u16, ty: E, body: E, fuel: &mut Fuel) -> Result<()> {
+        self.validate_ids(&[ty, body])?;
+        self.transaction_metered(params, fuel, |c| {
+            assert!(c.open.is_none());
+            c.check(body, ty)
+        })
+    }
     /// Checked weak-head reduction. Export before releasing scratch nodes.
     pub fn whnf(&mut self, params: u16, e: E, fuel: u64) -> Result<k1::Expr> {
         self.whnf_in(params, &[], e, fuel)

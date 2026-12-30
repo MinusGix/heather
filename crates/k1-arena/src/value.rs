@@ -171,6 +171,11 @@ pub(super) struct Values {
     /// their first. While they are looked at again, a call goes by all of its environment.
     pub reused: HashSet<(T, E, N, N)>,
     pub whole: bool,
+    /// Persistent `whole = true` tables swapped in during `Arena::doubts` rechecks
+    /// so millions of rechecks reuse capacity and exact `(e, full_env)` work.
+    pub whole_open: HashMap<(E, N), T>,
+    pub whole_spelled: HashMap<(E, N, u32), u32>,
+    pub spelled_truncated: bool,
     /// Numbers of at least 2^64, each stored once.
     big: Vec<Arc<[u64]>>,
     big_ids: HashMap<Arc<[u64]>, u32>,
@@ -201,6 +206,9 @@ pub(super) struct Values {
     /// environment, and what is outside of one never changes. See section 6 of
     /// `docs/kernel/k1-fast-kernel-design.md`.
     pub inferred: HashMap<(E, N), T>,
+    /// With [Arena::doubts], the full environment where each `inferred` entry
+    /// was first computed, so same-environment lookups skip redundant rechecks.
+    pub first_inferred: HashMap<(E, N), N>,
     /// With [Arena::doubts], the terms in each context that were looked at again.
     pub rechecked: HashSet<(E, N)>,
     /// Closed functions, with the spelling of a type each was checked at.
@@ -1248,6 +1256,7 @@ impl Checker<'_> {
         let Thunk { src, val, key } = self.vm.thunks[t.0 as usize];
         if key != 0 { return Ok(key); }
         let key = if self.f.enter().is_err() {
+            self.vm.spelled_truncated = true;
             self.vm.key(Key::Only(t))?
         } else {
             let key = match src {
@@ -1267,6 +1276,7 @@ impl Checker<'_> {
     fn spell_val(&mut self, v: V) -> Result<u32> {
         if let Some(&key) = self.vm.val_keys.get(&v) { return Ok(key); }
         let key = if self.f.enter().is_err() {
+            self.vm.spelled_truncated = true;
             self.vm.key(Key::OnlyVal(v))?
         } else {
             let key = match self.vm.val(v) {
@@ -1311,6 +1321,7 @@ impl Checker<'_> {
         self.f.tick()?;
         if self.f.enter().is_err() {
             // Unique, and never reused for another occurrence.
+            self.vm.spelled_truncated = true;
             let t = self.vm.thunk(Src::Term(e, env), None)?;
             return self.vm.key(Key::Only(t));
         }
