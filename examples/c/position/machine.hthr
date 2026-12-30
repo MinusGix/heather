@@ -1,0 +1,49 @@
+// Use the checked bytes in a run of the machine on a nullable handle.
+export import self::heap;
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Thread::Assumptions;
+import x86::Thread::Inside;
+import x86::Thread::Shows;
+import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Position {
+    // The mathematical result follows for the very register observed
+    // when the call returns. In particular this excludes signed wrap.
+    theorem pending_result(
+        { m: Gzip::Model }, { d: Gzip::Declarations }, { probe: List<ℕ> }, { text: Source::Text },
+        defn: Definition(m, d, probe, text), { f: Fields }, { pos, skip: u64 },
+        pending: Pending(f, pos, skip),
+        v, w: View,
+        h: ResultOfCall(defn, v, Some(f), w),
+    ): w.gpr.rax.to_int() = pos.to_int() + skip.to_int() {
+        defn.exact(pending, w.gpr.rax, h.right)
+    }
+
+    theorem on_machine(
+        { file: List<Byte> }, { cc: Variant }, { d: Gzip::Declarations }, { probe: List<ℕ> }, { text: Source::Text },
+        proof: Certificate(file, cc, d, probe, text), { n: ℕ }, { cfg: Config(n) }, { own, all: Rights },
+        sub: Rights::Within(own, all),
+        sound: Rights::Sound(own),
+        { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) },
+        { t: ℕ }, { v: View },
+        at: Stands(n, cfg, all, run, calm, t, v),
+        loaded: own.Holds(v.rip, code(cc).bytes()),
+        arg: Argument,
+        g: Input(own, v, cc.target().pointer(v), arg),
+    ): Arrives(n, cfg, all, run, calm,
+        Eventually::Keeping(own, v.mem, ResultOfCall(proof.defn, v, arg)), t)
+    {
+        let post := ResultOfCall(proof.defn, v, arg);
+        have runs := proof.correct(own, sound, v, loaded, arg, g);
+        one_thread(cfg, all, run, calm, Eventually::Keeping(own, v.mem, post), t, at.home, v, at.runs, at.ready, at.shows,
+            Eventually::inside(own := own, all := all, sub, Q := post, v := v, runs))
+    }
+}

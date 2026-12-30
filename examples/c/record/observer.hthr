@@ -6,24 +6,30 @@ import examples::c::source::bindings;
 import std::core::option;
 
 namespace C::Record {
-    fn observer(i: Interface, name: Source::Text) → Parser<Source::Text, Option<Query>> {
-        let _ <- Source::symbol(b"int").then(Source::symbol(name));
+    fn observer<A>(
+        i: Interface,
+        name: Source::Text,
+        ty: Parser<Source::Text, Source::Text>,
+        result: Scope → Parser<Source::Text, A>,
+        choose: Test → A → A → A,
+    ) → Parser<Source::Text, Option<A>> {
+        let _ <- ty.then(Source::symbol(name));
         let arg <- Source::grouped(Source::symbol(i.handle).then(Source::name([])));
         let _ <- Source::symbol(b"{");
         let local <- Source::symbol(i.private).then(Source::name([])).before(Source::symbol(b";"));
-        let early <- guard(Scope::mk(arg, local, None)).many();
+        let early <- guard(Scope::mk(arg, local, None), result).many();
         let _ <- Source::symbol(local).then(Source::symbol(b"="));
         let _ <- Source::grouped(Source::symbol(i.private)).then(Source::symbol(arg)).before(Source::symbol(b";"));
         let env := Scope::mk(arg, local, Some(i.layout));
-        let more <- guard(env).many();
-        let end <- returning(env).before(Source::symbol(b"}"));
+        let more <- guard(env, result).many();
+        let end <- result(env).before(Source::symbol(b"}"));
         let names := [i.handle, i.private, name, arg, local];
-        Parser::pure(if Source::distinct(names) { Some(cascade(early, cascade(more, end))) } else { None })
+        Parser::pure(if Source::distinct(names) { Some(cascade(choose, early, cascade(choose, more, end))) } else { None })
     }
 
     fn Interface::load(i: Interface, name, text: Source::Text) → Option<Query> {
         <- Option::guard(i.layout.starts_with(i.tag, i.header));
-        let q <- read(observer(i, name), text);
+        let q <- read(observer(i, name, Source::symbol(b"int"), returning, Query::choose), text);
         q
     }
 

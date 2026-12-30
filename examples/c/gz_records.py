@@ -1,4 +1,4 @@
-"""Check the signed record observer in zlib's gzlib.c using the original build."""
+"""Check two signed record observers in gzlib.c using the original build."""
 
 import os
 from pathlib import Path
@@ -11,22 +11,26 @@ from read import invoke, sha256, span, spelling
 
 
 def exercise(out, source, build, cc, windows, wine):
-    if windows and not wine:
-        return
+    if not windows or wine:
+        caller(out, source, build, cc, windows, "gzeof", "record", 65548)
+        caller(out, source, build, cc, windows, "gztell64", "position", 65552)
+
+
+def caller(out, source, build, cc, windows, symbol, directory, count):
     libs = ("libzs.a", "libz.dll.a") if windows else ("libz.a", "libz.so")
-    expected = "65548 gzeof calls passed"
+    expected = f"{count} {symbol} calls passed"
     for lib, variant in zip(libs, ("static", "shared")):
         shared = variant == "shared"
-        exe = build / ("gzeof_" + variant + (".exe" if windows else ""))
+        exe = build / (symbol + "_" + variant + (".exe" if windows else ""))
         flags = ["-DZLIB_DLL"] if shared and windows else []
         subprocess.run([cc, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", "-D_LARGEFILE64_SOURCE=1",
-                        "-I", build, "-I", source, *flags, HERE / "record/caller.c", build / lib,
+                        "-I", build, "-I", source, *flags, HERE / directory / "caller.c", build / lib,
                         "-o", exe], check=True)
-        name = f"{build.name}-{variant}.gz"
+        name = f"{build.name}-{symbol}-{variant}.gz"
         if windows:
             imports = invoke(["objdump", "-p", exe]).decode().split("DLL Name: ")[1:]
             using = [part for part in imports if part.splitlines()[0] == "libz.dll"]
-            require(len(using) == int(shared) and (not shared or "gzeof" in using[0].split()),
+            require(len(using) == int(shared) and (not shared or symbol in using[0].split()),
                     f"unexpected DLL binding in {exe}")
             run_windows(exe, expected=expected, args=(name,), cwd=out)
         else:
@@ -88,32 +92,56 @@ def inspect(unit, tree, expanded):
         require(all(f["kind"] == "FieldDecl" and not f.get("isBitfield") for f in d["inner"]),
                 f"non-ordinary record {name}")
         records[name] = {"definition": span(d), "text": expanded[slice(*span(d))].decode("ascii")}
-    fn, = (f for f in unit["definitions"] if f["function"] == "gzeof")
-    require(fn.get("symbol"), "missing gzeof symbol")
-    fn["expanded_definition"] = expanded[slice(*fn["definition"])].decode("ascii")
-    fn["record"] = {"aliases": aliases, "declarations": records, "probe": measured(unit)}
+    for name in ("gzeof", "gztell64"):
+        fn, = (f for f in unit["definitions"] if f["function"] == name)
+        require(fn.get("symbol"), f"missing {name} symbol")
+        fn["expanded_definition"] = expanded[slice(*fn["definition"])].decode("ascii")
+    unit["records"] = {"aliases": aliases, "declarations": records, "probe": measured(unit)}
 
 
-def claim(terms, fn, compiler, obj):
-    """Generate a theorem with the declaration intervals, probe, function text and full object."""
-    key = obj + "_eof"
-    record = fn["record"]
+def claims(terms, unit, compiler, obj, data):
+    """Share the declaration intervals and layout proof between the two functions."""
+    key = obj + "_layout"
+    record = unit["records"]
     parts = []
     for name, d in record["declarations"].items():
         parts.append(key + "_" + name)
         terms.append(bytes_term(parts[-1], d["text"].encode("ascii")))
-    terms.append(bytes_term(key + "_text", fn["expanded_definition"].encode("ascii")))
-    cc = f"Gzip::gnu({obj})" if compiler == "gnu" else "Gzip::Variant::" + compiler
-    args = f"{obj}, {cc}, {key}_decls, {key}_probe, {key}_text"
+    model = "Gzip::Model::" + ("llp64" if unit["profile"] == "mingw" else "lp64")
     terms.extend([
         f"    fn {key}_decls → Gzip::Declarations {{ Gzip::Declarations::mk({', '.join(parts)}) }}",
         f"    fn {key}_probe → List<ℕ> {{ {record['probe']['values']} }}",
-        f"    fn {key}_records → Gzip::Checked(Gzip::model({cc}), {key}_decls, {key}_probe) {{",
-        f"        Gzip::check(Gzip::model({cc}), {key}_decls, {key}_probe, Refl(), Refl(),",
+        f"    fn {key}_records → Gzip::Checked({model}, {key}_decls, {key}_probe) {{",
+        f"        Gzip::check({model}, {key}_decls, {key}_probe, Refl(), Refl(),",
         "            Gzip::Fields::mk(Refl(), Refl(), Refl()))",
         "    }",
-        f"    theorem {key}: Gzip::Certificate({args}) {{",
-        f"        Gzip::certify({args}, ⟨{key}_records, Refl()⟩, Refl())",
-        "    }",
     ])
-    return {"kind": "record body", "theorem": "C::ZObject::" + key}
+    for name, ns in (("gzeof", "Gzip"), ("gztell64", "Position")):
+        fn, = (f for f in unit["definitions"] if f["function"] == name)
+        title = obj + "_" + name
+        terms.append(bytes_term(title + "_text", fn["expanded_definition"].encode("ascii")))
+        cc = f"{ns}::Variant::{compiler}"
+        found = "Refl()"
+        if compiler == "gnu":
+            # Select the proof on a small value. Separately prove that Heather's
+            # symbol reader found exactly these bytes with no overlapping fixups.
+            symbol = fn["symbol"]
+            start = symbol["file_offset"]
+            body = data[start:start + symbol["size"]]
+            terms.append(bytes_term(title + "_bytes", body))
+            cc = f"{ns}::gnu({title}_bytes)"
+            found = title + "_symbol"
+            terms.append(f'    theorem {found}: Contains(Object::Target::sysv, {obj}, b"{name}", '
+                         f'{title}_bytes) {{ Refl() }}')
+        args = f"{obj}, {cc}, {key}_decls, {key}_probe, {title}_text"
+        # Check source and machine code independently. In particular, reading a
+        # declaration should not require reducing the object parser for its ABI.
+        terms.extend([
+            f"    fn {title}_definition → {ns}::Definition({model}, {key}_decls, {key}_probe, {title}_text) {{",
+            f"        ⟨{key}_records, Refl()⟩",
+            "    }",
+            f"    theorem {title}: {ns}::Certificate({args}) {{",
+            f"        {ns}::certify({args}, {title}_definition, {found})",
+            "    }",
+        ])
+        yield fn, {"kind": "record body", "theorem": "C::ZObject::" + title}

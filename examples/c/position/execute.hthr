@@ -1,0 +1,187 @@
+// Observe the full signed result, return to the call site and preserve
+// every register except the volatile scratch registers and stack pointer.
+export import self::input;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Position {
+    struct Returned(v: View, arg: Argument, w: View) {
+        back: HasReturned(v, w),
+        result: expected(arg) = Some(w.gpr.rax),
+        memory: w.mem = v.mem,
+        vectors: w.vec = v.vec,
+        registers: w.gpr = v.gpr with { rax = w.gpr.rax, rcx = w.gpr.rcx, rdx = w.gpr.rdx, rsp = w.gpr.rsp },
+    }
+
+    fn exit(v: View, a, c, d: u64, f: Flags) → View {
+        v with {
+            rip = v.returnTo(), flags = f,
+            gpr = v.gpr with { rax = a, rcx = c, rdx = d, rsp = v.gpr.rsp + bv(8, 64) }
+        }
+    }
+
+    theorem finish(
+        v: View, arg: Argument, a, c, d: u64, f: Flags,
+        up: f.df = false,
+        h: expected(arg) = Some(a),
+    ): Returned(v, arg, exit(v, a, c, d, f)) {
+        ⟨HasReturned::mk(Refl(), Refl(), Refl(), Refl(), up), h, Refl(), Refl(), Refl()⟩
+    }
+
+    // Program::Leads indexes unspecified flags by instructions remaining.
+    // Arriving at byte 22 consumed five instructions on the read path and
+    // seven on the write path. Neither RAX nor flags other than DF survive
+    // to a use at this join.
+    theorem shared_return_active(
+        { own: Rights }, v: View, arg: Argument,
+        g: Input(own, v, v.gpr.rdi, arg),
+        s: Mapped(own, v, v.gpr.rdi, arg),
+        ok: valid(Gzip::word(v, v.gpr.rdi, 24)) = true,
+    ): Program::Leads(own, v.rip, code(Variant::shared_return), [], Returned(v, arg), 22, v) {
+        let q := v.gpr.rdi;
+        let a := s.active(ok);
+        let stack := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        λ us => (Rights::reading(q + bv(92, 64), 4, a.past.reads),
+            (Rights::reading(q + bv(16, 64), 8, a.pos.reads), (
+                λ nz => (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up,
+                    s.position(ok, has_past(_, Compare::negated(_, true, nz)))))),
+                λ z => {
+                    have zero := no_past(Gzip::word(v, q, 92), Compare::negated(_, false, z));
+                    (Rights::reading(q + bv(112, 64), 8, a.pending(zero).skip.reads),
+                        (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up, s.sum(ok, zero)))))
+                },
+            )))
+    }
+
+    theorem path_shared_return({ own: Rights }, v: View, arg: Argument, g: Input(own, v, v.gpr.rdi, arg)):
+        Program::Leads(own, v.rip, code(Variant::shared_return), [], Returned(v, arg), 0, v)
+    {
+        let q := v.gpr.rdi;
+        let stack := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        λ us => (
+            λ null => (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up, g.absent(null)))),
+            λ ptr => {
+                have s := g.live(ptr);
+                (Rights::reading(q + bv(24, 64), 4, s.mode.reads), (
+                    λ r => shared_return_active(v, arg, g, s, read(v, q, r), λ k => us(k - 5)),
+                    λ nr => (
+                        λ nw => (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up,
+                            s.other(closed(v, q, nr, Compare::negated(_, true, nw)))))),
+                        λ w => shared_return_active(v, arg, g, s, write(v, q, Compare::negated(_, false, w)), λ k => us(k - 7)),
+                    ),
+                ))
+            },
+        )
+    }
+
+    theorem mingw_active(
+        { own: Rights }, v: View, arg: Argument,
+        g: Input(own, v, v.gpr.rcx, arg),
+        s: Mapped(own, v, v.gpr.rcx, arg),
+        ok: valid(Gzip::word(v, v.gpr.rcx, 24)) = true,
+    ): Program::Leads(own, v.rip, code(Variant::mingw), [], Returned(v, arg), 22, v) {
+        let q := v.gpr.rcx;
+        let a := s.active(ok);
+        let stack := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        λ us => (Rights::reading(q + bv(92, 64), 4, a.past.reads),
+            (Rights::reading(q + bv(16, 64), 8, a.pos.reads), (
+                λ nz => (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up,
+                    s.position(ok, has_past(_, Compare::negated(_, true, nz)))))),
+                λ z => {
+                    have zero := no_past(Gzip::word(v, q, 92), Compare::negated(_, false, z));
+                    (Rights::reading(q + bv(112, 64), 8, a.pending(zero).skip.reads),
+                        (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up, s.sum(ok, zero)))))
+                },
+            )))
+    }
+
+    theorem path_mingw({ own: Rights }, v: View, arg: Argument, g: Input(own, v, v.gpr.rcx, arg)):
+        Program::Leads(own, v.rip, code(Variant::mingw), [], Returned(v, arg), 0, v)
+    {
+        let q := v.gpr.rcx;
+        let stack := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        λ us => (
+            λ null => (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up, g.absent(null)))),
+            λ ptr => {
+                have s := g.live(ptr);
+                (Rights::reading(q + bv(24, 64), 4, s.mode.reads), (
+                    λ r => mingw_active(v, arg, g, s, read(v, q, r), λ k => us(k - 5)),
+                    λ nr => (
+                        λ nw => (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up,
+                            s.other(closed(v, q, nr, Compare::negated(_, true, nw)))))),
+                        λ w => mingw_active(v, arg, g, s, write(v, q, Compare::negated(_, false, w)), λ k => us(k - 7)),
+                    ),
+                ))
+            },
+        )
+    }
+
+    // Clang tests the modes in the opposite order and reads pos first.
+    // On the add path it holds pos in RCX and the other operand in RAX.
+    theorem llvm_active(
+        { own: Rights }, v: View, arg: Argument,
+        g: Input(own, v, v.gpr.rdi, arg),
+        s: Mapped(own, v, v.gpr.rdi, arg),
+        ok: valid(Gzip::word(v, v.gpr.rdi, 24)) = true,
+    ): Program::Leads(own, v.rip, clang, [], Returned(v, arg), 31, v with { gpr = v.gpr with { rax = error } }) {
+        let q := v.gpr.rdi;
+        let a := s.active(ok);
+        let stack := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        let y := Gzip::word(v, q, 92);
+        let pos := wide(v, q, 16);
+        λ us => (Rights::reading(q + bv(16, 64), 8, a.pos.reads),
+            (Rights::reading(q + bv(92, 64), 4, a.past.reads), (
+                λ z => {
+                    have zero := Compare::equal(y, bv(0, 32), z);
+                    have rev := BitVec::add_comm(pos, wide(v, q, 112));
+                    have sum := s.sum(ok, zero).trans(cong_fn(Some, rev));
+                    (Rights::reading(q + bv(112, 64), 8, a.pending(zero).skip.reads),
+                        (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up, sum))))
+                },
+                λ nz => {
+                    have same := s.position(ok, Compare::unequal(y, bv(0, 32), nz));
+                    have out := same.trans(cong_fn(Some, BitVec::zero_add(pos).symm));
+                    (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up, out)))
+                },
+            )))
+    }
+
+    theorem path_llvm(
+        { own: Rights }, v: View, arg: Argument,
+        g: Input(own, v, v.gpr.rdi, arg),
+    ): Program::Leads(own, v.rip, clang, [], Returned(v, arg), 0, v) {
+        let q := v.gpr.rdi;
+        let stack := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        λ us => (
+            λ null => (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up, g.absent(null)))),
+            λ ptr => {
+                have s := g.live(ptr);
+                (Rights::reading(q + bv(24, 64), 4, s.mode.reads), (
+                    λ w => llvm_active(v, arg, g, s, write(v, q, w), λ k => us(k - 6)),
+                    λ nw => (
+                        λ nr => (stack, (g.call.lands, finish(v, arg, _, _, _, _, g.call.up,
+                            s.other(closed(v, q, Compare::negated(_, true, nr), nw))))),
+                        λ r => llvm_active(v, arg, g, s, read(v, q, Compare::negated(_, false, r)), λ k => us(k - 8)),
+                    ),
+                ))
+            },
+        )
+    }
+
+    // The GCC branch displacements select two copies of RET. Both
+    // paths reduce to the same continuation, so one proof covers them.
+    theorem execute(
+        { own: Rights }, cc: Variant, v: View, arg: Argument,
+        p: Program(own, v.rip, code(cc)),
+        g: Input(own, v, cc.target().pointer(v), arg),
+    ): Eventually(own, Returned(v, arg), v) {
+        have h: Program::Leads(own, v.rip, code(cc), [], Returned(v, arg), 0, v) := match cc {
+            shared_return => path_shared_return(v, arg, g),
+            near_return => path_shared_return(v, arg, g),
+            mingw => path_mingw(v, arg, g),
+            llvm => path_llvm(v, arg, g),
+        };
+        Program::run(own := own, base := v.rip, lines := code(cc), p, [], Returned(v, arg), 0, v,
+            Linear::plus_zero(v.rip).symm, h)
+    }
+}

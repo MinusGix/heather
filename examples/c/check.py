@@ -289,6 +289,40 @@ REFUSALS = {
 }
 
 
+def interpret(test, outcome, flags=(), location=None):
+    # Only interpret cases with undefined behavior in the formal model.
+    run = subprocess.run([os.environ.get("CERBERUS", "cerberus"), "--std=c11", "--batch",
+                          "--exec", "--mode=exhaustive", *flags, test],
+                         text=True, capture_output=True, timeout=60)
+    result = run.stdout + run.stderr
+    require(run.returncode == int(outcome.startswith("Undefined")) and outcome in result, result)
+    require(location is None or location in result, result)
+    print("Cerberus", test.name, outcome, flush=True)
+
+
+def offsets_in_cerberus(tmp, zlib):
+    """Execute the real gzlib.c in the model. Construct the state, bypassing zlib's stream API."""
+    require(sha256((zlib / "gzlib.c").read_bytes()) == GZLIB_SOURCE, "expected zlib 1.3.2 gzlib.c")
+    for past, skip, outcome in [
+        (0, 0, 'Defined {value: "Specified(1)"'),
+        (0, 1, 'Undefined {ub: "UB036_exceptional_condition"'),
+        (1, 1, 'Defined {value: "Specified(1)"'),
+    ]:
+        test = tmp / f"position_{past}_{skip}.c"
+        test.write_text(f"""#include "gzlib.c"
+int main(void) {{
+    gz_state s;
+    s.mode = GZ_READ;
+    s.x.pos = 9223372036854775807LL;
+    s.past = {past};
+    s.skip = {skip};
+    return gztell64(&s.x) == 9223372036854775807LL;
+}}
+""")
+        interpret(test, outcome, ["-DHAVE_UNISTD_H=1", "-I" + str(zlib.resolve())],
+                  "<457:12--457:58>" if outcome.startswith("Undefined") else None)
+
+
 def controls(tmp, cerberus):
     test = tmp / "input.c"
     for what, code in REFUSALS.items():
@@ -383,13 +417,7 @@ unsigned forward(const unsigned *p) {
         ]:
             test.write_text(code + "int main(void) { uint8_t xs[3]={1,255,255}; "
                             + "return (int)find_byte(" + args + "); }\n")
-            # Only interpret the faulty variant in the formal model.
-            run = subprocess.run([os.environ.get("CERBERUS", "cerberus"), "--std=c11", "--batch",
-                                  "--exec", "--mode=exhaustive", test],
-                                 text=True, capture_output=True, timeout=60)
-            result = run.stdout + run.stderr
-            require(run.returncode == int(outcome.startswith("Undefined")) and outcome in result, result)
-            print("Cerberus", outcome, flush=True)
+            interpret(test, outcome)
 
 
 def loaded(tmp, unit, name, mode, generated, expanded):
@@ -859,7 +887,7 @@ def main():
     cli.add_argument("--write", action="store_true", help="update committed graphs after review")
     cli.add_argument("--zlib", type=Path, help="also reproduce the zlib graph from a 1.3.2 source tree")
     cli.add_argument("--drivers", action="store_true", help="also read GCC and MinGW preprocessor output")
-    cli.add_argument("--cerberus", action="store_true", help="also run three examples with Cerberus")
+    cli.add_argument("--cerberus", action="store_true", help="interpret search cases and, with --zlib, signed offsets")
     cli.add_argument("--objects", action="store_true", help="prove -Os loops and -O3 Linux copy links, COFF with --drivers")
     cli.add_argument("--native", action="store_true", help="build and link on Linux x86-64")
     cli.add_argument("--wine", action="store_true", help="run the checked COFF files under Wine (implies --drivers --objects)")
@@ -878,6 +906,8 @@ def main():
         independent(tmp)
         memory_controls(tmp)
         controls(tmp, opt.cerberus)
+        if opt.cerberus and opt.zlib:
+            offsets_in_cerberus(tmp, opt.zlib)
         claims = tmp / "claims.hthr"
         claims.write_text("".join(f"import examples::c::{unit.stem};\n"
                                   for unit in sorted(HERE.glob("*.hthr"))))
@@ -892,6 +922,9 @@ def main():
         record.write_text("import examples::c::record::controls;\nimport examples::c::record::source;\n"
                           "import examples::c::store::word;\n")
         check(record, wire=tmp / "records.k1", seconds=600)
+        offsets = tmp / "offsets.hthr"
+        offsets.write_text("import examples::c::position::controls;\n")
+        check(offsets, wire=tmp / "offsets.k1", seconds=600)
         verified = objects(tmp, opt.drivers) if opt.objects else {}
         copies = copy_objects(tmp, opt.drivers) if opt.objects else {}
         libraries = hosted_objects(tmp) if opt.objects else {}

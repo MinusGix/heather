@@ -1,0 +1,133 @@
+// Signed 64-bit results from a record. Both widths have an
+// initialization test. A null argument contains neither field view.
+export import self::arithmetic;
+export import examples::c::record::observer;
+import std::core::option;
+
+namespace C::Position {
+    struct Fields {
+        ints: ℕ → Option<u32>,
+        wide: ℕ → Option<u64>,
+    }
+
+    fn Argument → Sort { Option<Fields> }
+
+    fn narrow(arg: Argument) → Record::Image { arg.map(λ f => f.ints) }
+
+    inductive Expression {
+        constant(value: u64),
+        load(offset: ℕ),
+        choose(test: Record::Test, yes, no: Expression),
+        add(left, right: Expression),
+    }
+
+    fn Expression::run(e: Expression, arg: Argument) → Option<u64> {
+        match e {
+            constant(x) => Some(x),
+            load(off) => arg.bind(λ f => f.wide(off)),
+            choose(test, _, _) with (yes, no) =>
+                test.eval(narrow(arg)).bind(λ b => if b { yes } else { no }),
+            add(_, _) with (left, right) => {
+                let x <- left;
+                let y <- right;
+                Signed::sum(x, y)
+            },
+        }
+    }
+
+    // Restrict unary minus to nonnegative literals of type int.
+    // Promotion to the result width is exact in either case.
+    fn literal(negative: Bool, token: Source::Text) → Option<Expression> {
+        let n <- Source::integer(token);
+        match n {
+            number(w, signed, k) => {
+                <- Option::guard(signed && w == 32);
+                let x: u64 := BitVec::of_nat(k);
+                Some(Expression::constant(if negative { x.neg() } else { x }))
+            },
+            _ => None,
+        }
+    }
+
+    fn number → Parser<Source::Text, Expression> {
+        let sign <- Source::symbol(b"-").optional();
+        Parser::recognize(literal(sign.is_some()), "an int literal")
+    }
+
+    // A path is a direct member or a member in the embedded header.
+    // Check the resolved type, not just the byte offset or field name.
+    fn offset(state, header: Record::Layout, tag, id: Source::Text, child: Option<Source::Text>) → Option<ℕ> {
+        let f <- Record::field(state.members, id);
+        match child {
+            None => match f.kind {
+                integer(n, signed) => if n == 8 && signed { Some(f.offset) } else { None },
+                _ => None,
+            },
+            Some(key) => match f.kind {
+                embedded(t, s) => {
+                    <- Option::guard(t == tag && s.size == header.shape.size && s.align == header.shape.align);
+                    let g <- Record::field(header.members, key);
+                    match g.kind {
+                        integer(n, signed) => if n == 8 && signed { Some(f.offset + g.offset) } else { None },
+                        _ => None,
+                    }
+                },
+                _ => None,
+            },
+        }
+    }
+
+    fn member(
+        tag: Source::Text,
+        header: Record::Layout,
+        env: Record::Scope,
+        state: Record::Layout,
+    ) → Parser<Source::Text, Expression> {
+        let id <- Source::symbol(env.local).then(Source::symbol(b"->")).then(Source::name([]));
+        let child <- Source::symbol(b".").then(Source::name([])).optional();
+        match offset(state, header, tag, id, child) {
+            Some(off) => Parser::pure(Expression::load(off)),
+            None => Parser::fail("a signed 64-bit member"),
+        }
+    }
+
+    fn conditional(env: Record::Scope, value: Parser<Source::Text, Expression>) → Parser<Source::Text, Expression> {
+        let t <- Record::operand(env).before(Source::symbol(b"?"));
+        let yes <- value.before(Source::symbol(b":"));
+        let no <- value;
+        let zero := Record::Test::equal(t, Record::Operand::literal(0));
+        Parser::pure(Expression::choose(Record::Test::neg(zero), yes, no))
+    }
+
+    fn returning(tag: Source::Text, header: Record::Layout, env: Record::Scope) → Parser<Source::Text, Expression> {
+        let _ <- Source::symbol(b"return");
+        let body: Parser<Source::Text, Expression> := match env.fields {
+            None => number,
+            Some(state) => {
+                // A sum must start with a wide member. This keeps an
+                // int + int subexpression from being widened too early.
+                let load := member(tag, header, env, state);
+                let value := load.or(number);
+                let term := Source::grouped(conditional(env, value)).or(value);
+                let sum: Parser<Source::Text, Expression> := {
+                    let first <- load;
+                    let more <- Source::symbol(b"+").then(term).many();
+                    Parser::pure(more.foldl(Expression::add, first))
+                };
+                sum.or(number)
+            },
+        };
+        body.before(Source::symbol(b";"))
+    }
+
+    fn parse(
+        i: Record::Interface,
+        header: Record::Layout,
+        ty: Parser<Source::Text, Source::Text>,
+        name, text: Source::Text,
+    ) → Option<Expression> {
+        <- Option::guard(i.layout.starts_with(i.tag, header.shape));
+        let q <- Record::read(Record::observer(i, name, ty, returning(i.tag, header), Expression::choose), text);
+        q
+    }
+}

@@ -76,6 +76,8 @@ def cell(fn, labels):
 
 def observation(fn):
     if fn.get("certificate", {}).get("kind") == "record body":
+        if fn["function"] == "gztell64":
+            return "Proved for a null or valid handle and a defined signed sum when evaluated"
         return "Proved for a null or valid state handle"
     if "certificate" in fn:
         return "Proved under the call conditions"
@@ -141,8 +143,11 @@ def compare(units):
         "  needs support beyond the current unsigned fragment. More obstacles may follow.", "",
         "The proof assumes correct preprocessing, the declared type environment, the",
         "specified calling convention, loaded bytes and execution rights. Each proof",
-        "covers every input allowed by its call contract. `gzeof` uses the record",
-        "reader and a separate layout probe. Only read mode requires a value of `past`.",
+        "covers every input allowed by its call contract. `gzeof` and `gztell64` use",
+        "the record reader and a separate layout probe. Only read mode requires",
+        "`past` for `gzeof`. For `gztell64` both modes require `past` and `pos`.",
+        "When `past` is zero, `skip` must be initialized and `pos + skip` must fit",
+        "a signed 64-bit integer.",
         "It makes no claim about the rest of zlib, the loader or general compiler correctness.", "",
         "## Builds", "",
         "CMake Release on x86-64. Each driver builds both the shared and static target.",

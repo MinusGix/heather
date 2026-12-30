@@ -1,0 +1,51 @@
+// A second layout exercises name and type resolution independently
+// of the zlib probes. In particular head.base is at a nonzero offset.
+import self::result;
+
+namespace C::Position::Control {
+    fn header → Record::Layout {
+        Record::layout([(b"tag", Record::Kind::integer(1, false)), (b"base", Record::Kind::integer(8, true))])
+    }
+
+    fn view(signed: Bool) → Record::Interface {
+        let state := Record::layout([(b"head", Record::Kind::embedded(b"Head", header.shape)),
+            (b"done", Record::Kind::integer(4, true)), (b"skip", Record::Kind::integer(8, signed))]);
+        Record::Interface::mk(b"H", b"P", b"Head", header.shape, state)
+    }
+
+    fn read(signed: Bool, result: Source::Text) → Option<Expression> {
+        let body := b"long long get(H f){P p; if(f==((void*)0)) return -1; p=(P)f; return " ++ result ++ b";}";
+        parse(view(signed), header, type_name(Gzip::Model::llp64), b"get", body)
+    }
+
+    fn term → Source::Text { b"p->head.base + (p->done ? 0 : p->skip)" }
+
+    fn call(arg: Argument) → Option<u64> {
+        read(true, term).bind(λ e => e.run(arg))
+    }
+
+    fn input(pos: u64, done: u32, distance: Option<u64>) → Argument {
+        Some(Fields::mk(λ i => if i == 16 { Some(done) } else { None },
+            λ i => if i == 8 { Some(pos) } else if i == 24 { distance } else { None }))
+    }
+
+    theorem absent: call(None) = Some(error) { Refl() }
+
+    theorem negative: call(input(3, 0, Some(0xfffffffffffffffb))) = Some(0xfffffffffffffffe) { Refl() }
+
+    theorem overflow: call(input(0x7fffffffffffffff, 0, Some(1))) = None { Refl() }
+
+    theorem suppressed: call(input(0x7fffffffffffffff, 1, Some(1))) = Some(0x7fffffffffffffff) { Refl() }
+
+    theorem unneeded: call(input(55, 0xffffffff, None)) = Some(55) { Refl() }
+
+    theorem missing: call(input(55, 0, None)) = None { Refl() }
+
+    theorem unsigned_distance: read(false, term) = None { Refl() }
+
+    theorem wrong_field: read(true, b"p->head.tag") = None { Refl() }
+
+    theorem no_promotion: read(true, b"1 + 2147483647") = None { Refl() }
+
+    theorem unsigned_constant: read(true, b"p->skip + 0xffffffff") = None { Refl() }
+}

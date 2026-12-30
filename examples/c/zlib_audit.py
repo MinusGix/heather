@@ -149,14 +149,14 @@ def claims(terms, unit, compiler, label):
                              "    }")
                 kind = "body"
             yield fn, {"kind": kind, "theorem": "C::ZObject::" + title}
-    for fn in unit["definitions"]:
-        if "record" in fn:
-            yield fn, gz_records.claim(terms, fn, compiler, key)
+    if "records" in unit:
+        yield from gz_records.claims(terms, unit, compiler, key, data)
 
 
 def verify(out, databases):
     terms = ["import examples::c::zobject::dispatch;", "import examples::c::zobject::control;",
              "import examples::c::record::machine;",
+             "import examples::c::position::machine;",
              "import examples::c::object::files;", "import std::data::list::list;", "import std::core::option;",
              "import x86::Thread::Asm;", "import x86::Thread::Encoded;", "\nnamespace C::ZObject {"]
     units = []
@@ -175,13 +175,12 @@ def verify(out, databases):
                 dest = Path(u["object"]).parent.name
                 require(dest in ("zlib.dir", "zlibstatic.dir"), dest)
                 u["group"] += " shared" if dest == "zlib.dir" else " static"
+                measure(u)
                 if Path(u["source"]).name in ("compress.c", "gzlib.c"):
                     pending.extend(claims(terms, u, compiler, label))
     report(out, units)
     require(all("unparsed" not in u and "unavailable" not in u for u in units), "incomplete build inventory")
-    for u in units:
-        measure(u)
-    require(len(pending) == 8 * len(databases), "expected four proofs per build variant")
+    require(len(pending) == 10 * len(databases), "expected five proofs per build variant")
     for name in ("compressBound_z", "gz_intmax"):
         graphs = {fn["graph_sha256"] for fn, _ in pending if fn["function"] == name}
         require(len(graphs) == 1, f"different graph for {name} across the builds")

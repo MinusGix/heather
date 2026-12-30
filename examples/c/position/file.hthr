@@ -1,0 +1,54 @@
+// The certificate ties these particular bytes and this declaration
+// environment to the semantics of the selected expanded definition.
+export import self::execute;
+import x86::Thread::Image;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Position {
+    fn model(cc: Variant) → Gzip::Model {
+        match cc {
+            mingw => Gzip::Model::llp64,
+            _ => Gzip::Model::lp64,
+        }
+    }
+
+    fn ResultOfCall(
+        { m: Gzip::Model },
+        { d: Gzip::Declarations },
+        { probe: List<ℕ> },
+        { text: Source::Text },
+        defn: Definition(m, d, probe, text),
+        v: View,
+        arg: Argument,
+        w: View,
+    ) → Sort {
+        Returned(v, arg, w) ∧ defn.semantics(arg) = Some(w.gpr.rax)
+    }
+
+    struct Certificate(file: List<Byte>, cc: Variant, d: Gzip::Declarations, probe: List<ℕ>, text: Source::Text) {
+        defn: Definition(model(cc), d, probe, text),
+        present: ZObject::Contains(cc.target(), file, b"gztell64", code(cc).bytes()),
+        correct: (own: Rights) → Rights::Sound(own) → (v: View) → own.Holds(v.rip, code(cc).bytes())
+            → (arg: Argument) → Input(own, v, cc.target().pointer(v), arg)
+                → Eventually(own, ResultOfCall(defn, v, arg), v),
+    }
+
+    theorem certify(
+        file: List<Byte>, cc: Variant, d: Gzip::Declarations, probe: List<ℕ>, text: Source::Text,
+        defn: Definition(model(cc), d, probe, text),
+        found: ZObject::Contains(cc.target(), file, b"gztell64", code(cc).bytes()),
+    ): Certificate(file, cc, d, probe, text) {
+        ⟨defn, found, λ own sound v loaded arg g => {
+            let lines := code(cc);
+            have held: own.Holds(v.rip, lines.bytes() ++ []) := { rw(append_nil); loaded };
+            have p: Program(own, v.rip, lines) := Program::mk(sound, Code::right_with(own.features, lines, right(cc)),
+                Code::placed_in(own, v.rip, lines, [], held));
+            have done := execute(cc, v, arg, p, g);
+            Eventually::weaken(own := own, P := Returned(v, arg), Q := ResultOfCall(defn, v, arg), v := v,
+                done, λ w h => ⟨h, defn.reads(arg).trans(h.result)⟩)
+        }⟩
+    }
+}

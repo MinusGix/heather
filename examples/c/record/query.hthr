@@ -123,16 +123,16 @@ namespace C::Record {
         Source::symbol(b"return").then(conditional.attempt().or(value)).before(Source::symbol(b";"))
     }
 
-    fn guard(env: Scope) → Parser<Source::Text, Test × Query> {
+    fn guard<A>(env: Scope, result: Scope → Parser<Source::Text, A>) → Parser<Source::Text, Test × A> {
         let test <- Source::symbol(b"if").then(Source::grouped(condition(env)));
-        let body <- returning(env);
+        let body <- result(env);
         Parser::pure((test, body))
     }
 
-    fn cascade(gs: List<Test × Query>, last: Query) → Query {
+    fn cascade<A>(choose: Test → A → A → A, gs: List<Test × A>, last: A) → A {
         match gs {
             [] => last,
-            [g, .._] with (tail) => Query::choose(g.fst, g.snd, tail),
+            [g, .._] with (tail) => choose(g.fst, g.snd, tail),
         }
     }
 }

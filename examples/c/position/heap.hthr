@@ -1,0 +1,107 @@
+// Derive the entire argument from a single live byte allocation.
+// Layout, initialization and readable addresses are distinct premises.
+export import self::file;
+export import examples::c::transfer::word;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Position {
+    fn fields(mem: Store::Cells, a: Store::Address, l: Gzip::Layouts) → Fields {
+        let n := l.state.shape.size;
+        Fields::mk(Store::fields(mem, a, n, 4), Store::fields(mem, a, n, 8))
+    }
+
+    struct Skip(own: Rights, p: Linear, f: Fields, pos: u64) {
+        distance: u64,
+        initialized: f.wide(112) = Some(distance),
+        reads: own.Reads(Range::mk(p + bv(112, 64), 8)),
+        fits: fits_signed(pos.to_int() + distance.to_int(), 63),
+    }
+
+    struct Contents(own: Rights, p: Linear, f: Fields) {
+        pos: u64,
+        past: u32,
+        position: f.wide(16) = Some(pos),
+        flag: f.ints(92) = Some(past),
+        reads_pos: own.Reads(Range::mk(p + bv(16, 64), 8)),
+        reads_past: own.Reads(Range::mk(p + bv(92, 64), 4)),
+        pending: past = 0 → Skip(own, p, f, pos),
+    }
+
+    struct At(
+        space: Store::Space, mem: Store::Cells, a: Store::Address, l: Gzip::Layouts, own: Rights, v: View, p: Linear,
+    ) {
+        storage: Store::Region(space, a, l.state.shape.size, false),
+        layout: Object::Transfer::Layout(space),
+        bytes: layout.Represents(mem, v.mem),
+        handle: layout.at(a) = p,
+        nonnull: p ≠ 0,
+        aligned: p.to_nat() % l.state.shape.align = 0,
+        extent: p.to_nat() + l.state.shape.size <= 2 ^ 64,
+        mode: u32,
+        initialized: fields(mem, a, l).ints(24) = Some(mode),
+        reads: own.Reads(Range::mk(p + bv(24, 64), 4)),
+        valid_mode: valid(mode) = true → Contents(own, p, fields(mem, a, l)),
+    }
+
+    namespace At(
+        { space: Store::Space }, { mem: Store::Cells }, { a: Store::Address }, { l: Gzip::Layouts },
+        { own: Rights }, { v: View }, { p: Linear }, at: At(space, mem, a, l, own, v, p),
+    ) {
+        theorem load32(off: ℕ, x: u32, h: fields(mem, a, l).ints(off) = Some(x)): Gzip::word(v, p, off) = x {
+            cong_fn(λ q => Gzip::word(v, q, off), at.handle.symm).trans(
+                at.layout.field(mem, v.mem, at.bytes, a, l.state.shape.size, 4, off, at.storage, x, h)
+            )
+        }
+
+        theorem load64(off: ℕ, x: u64, h: fields(mem, a, l).wide(off) = Some(x)): wide(v, p, off) = x {
+            cong_fn(λ q => wide(v, q, off), at.handle.symm).trans(
+                at.layout.field(mem, v.mem, at.bytes, a, l.state.shape.size, 8, off, at.storage, x, h)
+            )
+        }
+
+        theorem mapped: Mapped(own, v, p, Some(fields(mem, a, l))) {
+            have mode := at.load32(24, at.mode, at.initialized);
+            ⟨fields(mem, a, l), Refl(), ⟨at.reads, by rw(mode, at.initialized)⟩, λ ok => {
+                rw(mode) in ok;
+                let c := at.valid_mode(ok);
+                have pos := at.load64(16, c.pos, c.position);
+                have flag := at.load32(92, c.past, c.flag);
+                ⟨⟨c.reads_pos, c.position.trans(cong_fn(Some, pos.symm))⟩,
+                    ⟨c.reads_past, c.flag.trans(cong_fn(Some, flag.symm))⟩, λ zero => {
+                        let k := c.pending(flag.symm.trans(zero));
+                        have value := at.load64(112, k.distance, k.initialized);
+                        ⟨⟨k.reads, k.initialized.trans(cong_fn(Some, value.symm))⟩, { rw(pos, value); k.fits }⟩
+                    }⟩
+            }⟩
+        }
+    }
+
+    namespace Certificate(
+        { file: List<Byte> }, { cc: Variant }, { d: Gzip::Declarations },
+        { probe: List<ℕ> }, { text: Source::Text }, proof: Certificate(file, cc, d, probe, text),
+    ) {
+        theorem from_heap(
+            own: Rights,
+            sound: Rights::Sound(own),
+            v: View,
+            loaded: own.Holds(v.rip, code(cc).bytes()),
+            call: Called(own, v),
+            space: Store::Space, mem: Store::Cells, a: Store::Address,
+            at: At(space, mem, a, proof.defn.records.layouts, own, v, cc.target().pointer(v)),
+        ): Eventually(own, ResultOfCall(proof.defn, v, Some(fields(mem, a, proof.defn.records.layouts))), v) {
+            proof.correct(own, sound, v, loaded, _, ⟨call, λ eq => false_elim(at.nonnull(eq)), λ _ => at.mapped⟩)
+        }
+
+        theorem null(
+            own: Rights,
+            sound: Rights::Sound(own),
+            v: View,
+            loaded: own.Holds(v.rip, code(cc).bytes()),
+            call: Called(own, v),
+            empty: cc.target().pointer(v) = 0,
+        ): Eventually(own, ResultOfCall(proof.defn, v, None), v) {
+            proof.correct(own, sound, v, loaded, None, ⟨call, λ _ => Refl(), λ nn => false_elim(nn(empty))⟩)
+        }
+    }
+}

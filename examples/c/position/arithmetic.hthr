@@ -1,0 +1,49 @@
+// ISO C signed addition is defined exactly when the mathematical sum
+// fits. Keep this separate from the modular operation of a machine ADD.
+export import std::data::bitvec::bounds;
+import std::core::option;
+import std::core::condition;
+import std::tactic::ground;
+
+namespace C::Signed {
+    fn sum({ k: ℕ }, x, y: BitVec(Succ(k))) → Option<BitVec(Succ(k))> {
+        if fits_signed(x.to_int() + y.to_int(), k) { Some(x + y) } else { None }
+    }
+
+    theorem defined(
+        { k: ℕ }, x, y: BitVec(Succ(k)),
+        h: fits_signed(x.to_int() + y.to_int(), k),
+    ): sum(x, y) = Some(x + y) {
+        Condition::taken(h)
+    }
+
+    theorem exact({ k: ℕ }, x, y, z: BitVec(Succ(k)), h: sum(x, y) = Some(z)): z.to_int() = x.to_int() + y.to_int() {
+        if safe: fits_signed(x.to_int() + y.to_int(), k) {
+            have eq: x + y = z := by ground(defined(x, y, safe), h);
+            rw(eq.symm);
+            BitVec::to_int_add_of_fits(k, x, y, safe)
+        } else {
+            rw(sum) in h;
+            by ground(h, safe)
+        }
+    }
+
+    theorem overflow({ k: ℕ }, x, y: BitVec(Succ(k)), h: ¬fits_signed(x.to_int() + y.to_int(), k)): sum(x, y) = None {
+        Condition::skipped(h)
+    }
+
+    theorem add_zero({ k: ℕ }, x: BitVec(Succ(k))): sum(x, 0) = Some(x) {
+        have zero: (0: BitVec(Succ(k))).to_int() = 0 := BitVec::to_int_of_nat_small(k, 0, pow_two_pos(k));
+        have safe: fits_signed(x.to_int() + (0: BitVec(Succ(k))).to_int(), k) := {
+            rw(zero, Int::add_zero);
+            BitVec::to_int_fits(k, x)
+        };
+        rw(defined(x, 0, safe), BitVec::add_zero)
+    }
+
+    theorem maximum: sum(k := 63, 0x7fffffffffffffff, 1) = None { Refl() }
+
+    theorem minimum: sum(k := 63, 0x8000000000000000, 0xffffffffffffffff) = None { Refl() }
+
+    theorem inside: sum(k := 63, 0x7ffffffffffffffe, 1) = Some(0x7fffffffffffffff) { Refl() }
+}

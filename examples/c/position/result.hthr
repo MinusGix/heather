@@ -1,0 +1,75 @@
+// Conditions on exactly the fields observed by this execution. In
+// particular, skip may be uninitialized when past is nonzero.
+export import self::source;
+import std::core::condition;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Position {
+    theorem invalid_mode(
+        f: Fields, x: u32,
+        h: f.ints(24) = Some(x),
+        bad: valid(x) = false,
+    ): expected(Some(f)) = Some(error) {
+        rw(expected, h);
+        cong_fn(λ b => if b { result(f) } else { Some(error) }, bad)
+    }
+
+    theorem valid_mode(
+        f: Fields, x: u32,
+        h: f.ints(24) = Some(x),
+        good: valid(x) = true,
+    ): expected(Some(f)) = result(f) {
+        rw(expected, h);
+        cong_fn(λ b => if b { result(f) } else { Some(error) }, good)
+    }
+
+    theorem past(
+        f: Fields, pos: u64, y: u32,
+        hx: f.wide(16) = Some(pos),
+        hy: f.ints(92) = Some(y),
+        nz: y ≠ 0,
+    ): result(f) = Some(pos) {
+        have test: y.eq_bit(0) = false := Decide::bit_of_not(BitVec::eq_decide, nz);
+        rw(result, hx, hy);
+        cong_fn(λ b => if b { f.wide(112).bind(Signed::sum(pos)) } else { Some(pos) }, test)
+    }
+
+    theorem current(
+        f: Fields, pos, skip: u64,
+        hx: f.wide(16) = Some(pos),
+        hy: f.ints(92) = Some(0),
+        hz: f.wide(112) = Some(skip),
+    ): result(f) = Signed::sum(pos, skip) {
+        rw(result, hx, hy, hz);
+        Refl()
+    }
+
+    struct Pending(f: Fields, pos, skip: u64) {
+        mode: u32,
+        loaded: f.ints(24) = Some(mode),
+        open_mode: valid(mode) = true,
+        position: f.wide(16) = Some(pos),
+        before: f.ints(92) = Some(0),
+        distance: f.wide(112) = Some(skip),
+    }
+
+    namespace Definition(
+        { m: Gzip::Model }, { d: Gzip::Declarations }, { probe: List<ℕ> }, { text: Source::Text },
+        defn: Definition(m, d, probe, text), { f: Fields }, { pos, skip: u64 }, pending: Pending(f, pos, skip),
+    ) {
+        theorem adding: defn.semantics(Some(f)) = Signed::sum(pos, skip) {
+            defn.reads(Some(f)).trans(valid_mode(f, pending.mode, pending.loaded, pending.open_mode)).trans(
+                current(f, pos, skip, pending.position, pending.before, pending.distance)
+            )
+        }
+
+        theorem exact(x: u64, got: defn.semantics(Some(f)) = Some(x)): x.to_int() = pos.to_int() + skip.to_int() {
+            Signed::exact(pos, skip, x, defn.adding(pending).symm.trans(got))
+        }
+
+        theorem overflow(h: ¬fits_signed(pos.to_int() + skip.to_int(), 63)): defn.semantics(Some(f)) = None {
+            defn.adding(pending).trans(Signed::overflow(pos, skip, h))
+        }
+    }
+}

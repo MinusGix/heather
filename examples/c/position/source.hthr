@@ -1,0 +1,130 @@
+// Read the actual definition and keep the term on the right of ?
+// conditional. No access to skip is required once end of file is past.
+export import self::expression;
+export import examples::c::record::source;
+import std::core::option;
+import std::core::bool;
+import std::tactic::ground;
+
+namespace C::Position {
+    fn type_name(m: Gzip::Model) → Parser<Source::Text, Source::Text> {
+        match m {
+            lp64 => Source::symbol(b"off64_t"),
+            llp64 => Source::symbol(b"long").then(Source::symbol(b"long")),
+        }
+    }
+
+    fn program(m: Gzip::Model, l: Gzip::Layouts, text: Source::Text) → Option<Expression> {
+        parse(Gzip::interface(l), l.public, type_name(m), b"gztell64", text)
+    }
+
+    fn error → u64 { 18446744073709551615 }
+
+    fn value → Expression {
+        let skip := Expression::load(112);
+        let zero := Expression::constant(0);
+        let test := Record::Test::equal(Record::Operand::load(92), Record::Operand::literal(0));
+        let right := Expression::choose(Record::Test::neg(test), zero, skip);
+        Expression::add(Expression::load(16), right)
+    }
+
+    fn other → Record::Test {
+        Record::Test::both(Record::Test::neg(Gzip::mode_is(7247)), Record::Test::neg(Gzip::mode_is(31153)))
+    }
+
+    fn tree → Expression {
+        let fail := Expression::constant(error);
+        Expression::choose(Record::Test::null, fail, Expression::choose(other, fail, value))
+    }
+
+    fn valid(mode: u32) → Bool { mode.eq_bit(7247) || mode.eq_bit(31153) }
+
+    fn result(f: Fields) → Option<u64> {
+        let pos <- f.wide(16);
+        let past <- f.ints(92);
+        if past == 0 {
+            let skip <- f.wide(112);
+            Signed::sum(pos, skip)
+        } else {
+            Some(pos)
+        }
+    }
+
+    fn expected(arg: Argument) → Option<u64> {
+        match arg {
+            None => Some(error),
+            Some(f) => {
+                let mode <- f.ints(24);
+                if valid(mode) { result(f) } else { Some(error) }
+            },
+        }
+    }
+
+    theorem offset_value(f: Fields): value.run(Some(f)) = result(f) {
+        match pos: f.wide(16) {
+            None => by ground(value, Expression::run, result, pos),
+            Some(x) => match past: f.ints(92) {
+                None =>
+                    by ground(value, Expression::run, narrow, Record::Operand::value, Record::Test::eval, result, pos, past),
+                Some(y) => match test: y.eq_bit(0) {
+                    true =>
+                        by ground(value, Expression::run, narrow, Record::Operand::value, Record::Test::eval, result, pos, past, test),
+                    false =>
+                        by ground(value, Expression::run, narrow, Record::Operand::value, Record::Test::eval, result, pos, past, test, Signed::add_zero(x)),
+                },
+            },
+        }
+    }
+
+    theorem invalid(f: Fields): other.eval(Some(f.ints)) = f.ints(24).map(λ m => ! valid(m)) {
+        match mode: f.ints(24) {
+            None => by ground(other, Gzip::mode_is, Record::Operand::value, Record::Test::eval, mode),
+            Some(x) => match read: x.eq_bit(7247) {
+                true => by ground(other, Gzip::mode_is, Record::Operand::value, Record::Test::eval, valid, mode, read),
+                false => by ground(other, Gzip::mode_is, Record::Operand::value, Record::Test::eval, valid, mode, read),
+            },
+        }
+    }
+
+    theorem open_tree(f: Fields): tree.run(Some(f)) =
+        other.eval(Some(f.ints)).bind(λ b => if b { Some(error) } else { value.run(Some(f)) })
+    {
+        Refl()
+    }
+
+    theorem branches(m: Option<u32>, out, fail: Option<u64>):
+        m.map(λ x => ! valid(x)).bind(λ b => if b { fail } else { out }) =
+        m.bind(λ x => if valid(x) { out } else { fail })
+    {
+        match m {
+            None => Refl(),
+            Some(x) => match h: valid(x) {
+                true => by ground(h),
+                false => by ground(h),
+            },
+        }
+    }
+
+    theorem simplify(arg: Argument): tree.run(arg) = expected(arg) {
+        match arg {
+            None => Refl(),
+            Some(f) => { rw(open_tree, invalid, offset_value); branches(f.ints(24), result(f), Some(error)) },
+        }
+    }
+
+    struct Definition(m: Gzip::Model, d: Gzip::Declarations, probe: List<ℕ>, text: Source::Text) {
+        records: Gzip::Checked(m, d, probe),
+        body: program(m, records.layouts, text) = Some(tree),
+    }
+
+    namespace Definition(
+        { m: Gzip::Model }, { d: Gzip::Declarations }, { probe: List<ℕ> }, { text: Source::Text },
+        defn: Definition(m, d, probe, text),
+    ) {
+        fn semantics(arg: Argument) → Option<u64> {
+            program(m, defn.records.layouts, text).bind(λ e => e.run(arg))
+        }
+
+        theorem reads(arg: Argument): defn.semantics(arg) = expected(arg) { rw(semantics, defn.body); simplify(arg) }
+    }
+}
