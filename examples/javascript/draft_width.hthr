@@ -1,0 +1,30 @@
+// Translated from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/draft.py --write.
+import self::bigint_bits;
+
+namespace Draft {
+    // The positive bitWidth is Succ(k).
+    fn to_fixed_size_integer(value: IntegerOrInfinity, sign: Bool, k: ℕ) → ℤ {
+        match value {
+            Unbounded(_) => 0,
+            Integral(z) => {
+                let r := z % OfNat(2 ^ Succ(k));
+                if sign {
+                    if OfNat(2 ^ k) <= r { r - OfNat(2 ^ Succ(k)) } else { r }
+                } else {
+                    r
+                }
+            },
+        }
+    }
+
+    fn to_bigint64<S>(vm: Calls<S>, symbol: ℕ, argument: Value) → Eval<S, ℤ> {
+        let z <- vm.to_bigint(symbol, argument);
+        Eval::pure(to_fixed_size_integer(Integral(z), true, 63))
+    }
+
+    fn to_biguint64<S>(vm: Calls<S>, symbol: ℕ, argument: Value) → Eval<S, ℤ> {
+        let z <- vm.to_bigint(symbol, argument);
+        Eval::pure(to_fixed_size_integer(Integral(z), false, 63))
+    }
+}

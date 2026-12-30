@@ -1,0 +1,65 @@
+// Signed and unsigned readings retain the same low bits. This also
+// proves the representation claim in the draft ToFixedSizeInteger.
+import self::bigint_mod;
+import std::data::bitvec::sresize;
+
+namespace BigN {
+    fn cast(sign: Bool, width: ℕ, z: ℤ) → ℤ {
+        if sign { signed(width, z) } else { unsigned(width, z) }
+    }
+
+    fn read(sign: Bool, w: ℕ, bits: BitVec(w)) → ℤ {
+        if sign { bits.to_int() } else { OfNat(bits.to_nat()) }
+    }
+
+    theorem view(sign: Bool, w: ℕ, z: ℤ): cast(sign, w, z) = read(sign, w, word(w, z)) {
+        match sign {
+            true => signed_word(w, z),
+            false => unsigned_word(w, z),
+        }
+    }
+
+    theorem empty(x: BitVec(0)): x = BitVec::zero(n := 0) {
+        have bound: x.to_nat() < 1 := BitVec::to_nat_lt_pow(x);
+        have eq: x.to_nat() = 0 := by omega;
+        BitVec::to_nat_inj(eq.trans(BitVec::to_nat_zero(0).symm))
+    }
+
+    theorem zero_width(sign: Bool, z: ℤ): cast(sign, 0, z) = 0 {
+        rw(view, empty(word(0, z)));
+        match sign {
+            _ => Refl(),
+        }
+    }
+
+    theorem write_read(sign: Bool, w: ℕ, bits: BitVec(w)): word(w, read(sign, w, bits)) = bits {
+        match sign {
+            false => BitVec::of_nat_to_nat(bits),
+            true => match w {
+                Zero => empty(_).trans(empty(bits).symm),
+                Succ(k) => BitVec::of_int_to_int(k, bits),
+            },
+        }
+    }
+
+    theorem preserves(sign: Bool, w: ℕ, z: ℤ): word(w, cast(sign, w, z)) = word(w, z) {
+        rw(view);
+        write_read(sign, w, word(w, z))
+    }
+
+    theorem narrow(n, m: ℕ, fits: n <= m, z: ℤ): word(m, z).resize(n) = word(n, z) {
+        match z {
+            OfNat(k) => BitVec::of_nat_narrowed(n, m, fits, k),
+            NegSucc(k) => {
+                have a := BitVec::resize_neg(n, m, fits, BitVec::of_nat(Succ(k), n := m));
+                a.trans(cong_fn(λ (x: BitVec(n)) => x.neg(), BitVec::of_nat_narrowed(n, m, fits, Succ(k))))
+            },
+        }
+    }
+
+    theorem collapse(outer, inner: Bool, n, m: ℕ, fits: n <= m, z: ℤ):
+        cast(outer, n, cast(inner, m, z)) = cast(outer, n, z)
+    {
+        rw(view, view(outer, n, z), -narrow(n, m, fits, cast(inner, m, z)), preserves(inner, m, z), narrow(n, m, fits, z))
+    }
+}

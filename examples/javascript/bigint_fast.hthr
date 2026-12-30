@@ -1,0 +1,158 @@
+// At very large widths it can be infeasible to materialize 2^w even
+// when the result has only a few bits. The exact test below uses the
+// width of the input (or its complement for a negative signed input).
+import self::bigint_width_laws;
+import std::data::bitvec::bounds;
+
+namespace BigN {
+    theorem signed_range(k: ℕ, z: ℤ): signed(Succ(k), z) = z ↔ fits_signed(z, k) {
+        have e := signed_word(Succ(k), z);
+        ⟨
+            λ same => {
+                have bound := BitVec::to_int_fits(k, word(Succ(k), z));
+                rw(e.symm.trans(same)) in bound;
+                bound
+            },
+            λ h => e.trans(BitVec::to_int_of_int_of_fits(k, z, h)),
+        ⟩
+    }
+
+    theorem unsigned_range(w: ℕ, z: ℤ): unsigned(w, z) = z ↔ 0 <= z ∧ z < OfNat(2 ^ w) {
+        have e := unsigned_word(w, z);
+        ⟨
+            λ same => {
+                have bound: 0 <= OfNat(word(w, z).to_nat()) ∧ OfNat(word(w, z).to_nat()) < OfNat(2 ^ w) :=
+                    ⟨Int::of_nat_le(0, _, by omega), BitVec::to_nat_lt_pow(word(w, z))⟩;
+                rw(e.symm.trans(same)) in bound;
+                bound
+            },
+            λ h => match z {
+                OfNat(n) => e.trans(cong_fn(OfNat, BitVec::to_nat_of_nat(w, n, h.right))),
+                NegSucc(k) => false_elim(Int::not_lt_of_le_raw(0, NegSucc(k), h.left, negsucc_lt_ofnat(k, 0))),
+            },
+        ⟩
+    }
+
+    theorem positive_fixed(k, n: ℕ): signed(Succ(k), OfNat(n)) = OfNat(n) ↔ n.width() <= k {
+        have range := signed_range(k, OfNat(n));
+        ⟨λ h => Nat::width_le.mpr(range.mp(h).right), λ small =>
+            range.mpr(⟨by linarith(neg_of_nat_le_zero(2 ^ k), Int::of_nat_le(0, n, by omega)),
+                Nat::width_le.mp(small)⟩)⟩
+    }
+
+    theorem negative_fixed(k, n: ℕ): signed(Succ(k), NegSucc(n)) = NegSucc(n) ↔ n.width() <= k {
+        have range := signed_range(k, NegSucc(n));
+        ⟨λ h => Nat::width_le.mpr(bv_negative_bound(_, n, range.mp(h).left)), λ small =>
+            range.mpr(⟨Int::neg_of_nat_le_negsucc(_, n, Nat::width_le.mp(small)), negsucc_lt_ofnat(n, _)⟩)⟩
+    }
+
+    theorem natural_fixed(w, n: ℕ): unsigned(w, OfNat(n)) = OfNat(n) ↔ n.width() <= w {
+        have range := unsigned_range(w, OfNat(n));
+        ⟨λ h => Nat::width_le.mpr(range.mp(h).right), λ h =>
+            range.mpr(⟨Int::of_nat_le(0, n, by omega), Nat::width_le.mp(h)⟩)⟩
+    }
+
+    fn signed_bits(z: ℤ) → ℕ {
+        match z {
+            OfNat(Zero) => 0,
+            OfNat(Succ(n)) => Succ(Succ(n).width()),
+            NegSucc(n) => Succ(n.width()),
+        }
+    }
+
+    priv theorem add_sign(w, n: ℕ): n <= w ↔ Succ(n) <= Succ(w) { ⟨λ h => by omega, λ h => by omega⟩ }
+
+    theorem minimum_width(w: ℕ, z: ℤ): signed(w, z) = z ↔ signed_bits(z) <= w {
+        match w {
+            Zero => {
+                have eq: signed(0, z) = 0 := zero_width(true, z);
+                rw(eq);
+                match z {
+                    OfNat(Zero) => ⟨λ _ => le_refl(0), λ _ => Refl()⟩,
+                    OfNat(Succ(n)) => ⟨λ h => false_elim(zero_ne_succ(n, Int::of_nat_inj(0, _, h))),
+                        λ h => false_elim(nat_succ_not_le_zero(_, h))⟩,
+                    NegSucc(n) => ⟨λ h => false_elim(Int::not_lt_of_le_raw(0, NegSucc(n),
+                        { rw(-h); by linarith }, negsucc_lt_ofnat(n, 0))),
+                        λ h => false_elim(nat_succ_not_le_zero(_, h))⟩,
+                }
+            },
+            Succ(k) => match z {
+                OfNat(Zero) => ⟨λ _ => by omega, λ _ => signed_range(k, 0).mpr(fits_signed_zero(k))⟩,
+                OfNat(Succ(n)) => {
+                    have a := positive_fixed(k, Succ(n));
+                    have b := add_sign(k, Succ(n).width());
+                    ⟨λ h => b.mp(a.mp(h)), λ h => a.mpr(b.mpr(h))⟩
+                },
+                NegSucc(n) => {
+                    have a := negative_fixed(k, n);
+                    have b := add_sign(k, n.width());
+                    ⟨λ h => b.mp(a.mp(h)), λ h => a.mpr(b.mpr(h))⟩
+                },
+            },
+        }
+    }
+
+    fn fast(sign: Bool, w: ℕ, z: ℤ) → ℤ {
+        if sign {
+            if signed_bits(z) <= w { z } else { signed(w, z) }
+        } else {
+            match z {
+                OfNat(n) => if n.width() <= w { z } else { unsigned(w, z) },
+                NegSucc(_) => unsigned(w, z),
+            }
+        }
+    }
+
+    theorem fast_eq(sign: Bool, w: ℕ, z: ℤ): fast(sign, w, z) = cast(sign, w, z) {
+        match sign {
+            true => if h: signed_bits(z) <= w { minimum_width(w, z).mpr(h).symm } else { Refl() },
+            false => match z {
+                OfNat(n) => if h: n.width() <= w { natural_fixed(w, n).mpr(h).symm } else { Refl() },
+                NegSucc(_) => Refl(),
+            },
+        }
+    }
+}
+
+namespace Calls {
+    theorem narrow_minimum<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, w: JSSize, z: ℤ, s: S):
+        vm.as_int_n(symbol, p, Number(w.number()), BigInt(z)).run(s) = (Ok(z), s) ↔ BigN::signed_bits(z) <= w.value
+    {
+        have e: vm.as_int_n(symbol, p, Number(w.number()), BigInt(z)).run(s) =
+            (Ok(BigN::signed(w.value, z)), s) := vm.width_bigint(symbol, p, true, w, z, s);
+        have bound := BigN::minimum_width(w.value, z);
+        ⟨
+            λ same => {
+                have eq := e.symm.trans(same);
+                bound.mp(cong_fn(
+                    λ (t: Result<ℤ, Value> × S) => match t.fst {
+                        Ok(r) => r,
+                        Err(_) => OfNat(0),
+                    },
+                    eq,
+                ))
+            },
+            λ h => e.trans(cong_fn(λ r => (Ok(r), s), bound.mpr(h))),
+        ⟩
+    }
+
+    fn fast_narrow<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, bits, value: Value) → Eval<S, ℤ> {
+        let w <- vm.to_index(symbol, p, bits);
+        vm.to_bigint(symbol, value).map(BigN::fast(sign, w.value))
+    }
+
+    theorem fast_narrow_eq<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, bits, value: Value, s: S):
+        vm.fast_narrow(symbol, p, sign, bits, value).run(s) = vm.narrow(symbol, p, sign, bits, value).run(s)
+    {
+        rw(narrow_bind);
+        vm.to_index(symbol, p, bits).then_eq(
+            λ w => vm.to_bigint(symbol, value).map(BigN::fast(sign, w.value)),
+            λ w => vm.to_bigint(symbol, value).map(BigN::cast(sign, w.value)), s,
+            λ w t => vm.to_bigint(symbol, value).then_eq(
+                λ z => Eval::pure(BigN::fast(sign, w.value, z)),
+                λ z => Eval::pure(BigN::cast(sign, w.value, z)), t,
+                λ z u => cong_fn(λ x => (Ok(x), u), BigN::fast_eq(sign, w.value, z)),
+            ),
+        )
+    }
+}

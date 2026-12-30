@@ -1,0 +1,59 @@
+// The draft factors the 64-bit algorithms through a helper also
+// used for Numbers. Its width is positive, unlike the asIntN methods.
+import self::draft_width;
+import self::bigint_cast;
+
+namespace Draft {
+    priv theorem half(k: ℕ, r: ℤ): OfNat(2 ^ k) <= r ↔ OfNat(2 ^ Succ(k)) <= r + r {
+        rw(pow_two_succ_add, Int::of_nat_add);
+        ⟨λ h => by linarith, λ h => by linarith⟩
+    }
+
+    priv theorem choose(k: ℕ, r: ℤ):
+        (if OfNat(2 ^ k) <= r { r - OfNat(2 ^ Succ(k)) } else { r }) =
+        (if OfNat(2 ^ Succ(k)) <= r + r { r - OfNat(2 ^ Succ(k)) } else { r })
+    {
+        if h: OfNat(2 ^ k) <= r {
+            if ge: OfNat(2 ^ Succ(k)) <= r + r { Refl() } else { false_elim(ge(half(k, r).mp(h))) }
+        } else {
+            if ge: OfNat(2 ^ Succ(k)) <= r + r { false_elim(h(half(k, r).mpr(ge))) } else { Refl() }
+        }
+    }
+
+    theorem fixed(k: ℕ, sign: Bool, z: ℤ): to_fixed_size_integer(Integral(z), sign, k) = BigN::cast(sign, Succ(k), z) {
+        match sign {
+            true => choose(k, z % OfNat(2 ^ Succ(k))),
+            false => Refl(),
+        }
+    }
+
+    theorem fixed_infinite(k: ℕ, sign, negative: Bool): to_fixed_size_integer(Unbounded(negative), sign, k) = 0 {
+        Refl()
+    }
+
+    // ToFixedSizeInteger, step 3. The conditional subtraction can
+    // change the integer but preserves the entire bit vector.
+    theorem fixed_bits(k: ℕ, sign: Bool, z: ℤ):
+        BigN::word(Succ(k), to_fixed_size_integer(Integral(z), sign, k)) =
+        BigN::word(Succ(k), z % OfNat(2 ^ Succ(k)))
+    {
+        rw(fixed);
+        BigN::preserves(sign, Succ(k), z).trans(BigN::preserves(false, Succ(k), z).symm)
+    }
+
+    theorem to_bigint64_agrees<S>(vm: Calls<S>, symbol: ℕ, arg: Value, s: S):
+        to_bigint64(vm, symbol, arg).run(s) = vm.to_bigint64(symbol, arg).run(s)
+    {
+        vm.to_bigint(symbol, arg).then_eq(
+            λ z => Eval::pure(to_fixed_size_integer(Integral(z), true, 63)),
+            λ z => Eval::pure(BigN::signed(64, z)), s,
+            λ z t => cong_fn(λ x => (Ok(x), t), fixed(63, true, z)),
+        )
+    }
+
+    theorem to_biguint64_agrees<S>(vm: Calls<S>, symbol: ℕ, arg: Value, s: S):
+        to_biguint64(vm, symbol, arg).run(s) = vm.to_biguint64(symbol, arg).run(s)
+    {
+        Refl()
+    }
+}

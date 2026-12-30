@@ -24,7 +24,10 @@ def definitions(rule):
 
 def row(index, rule):
     steps = rule["steps"]
-    link = source_link(index, steps[0]["upstream"], steps[-1]["upstream"])
+    last = steps[-1]["upstream"]
+    for case in rule.get("table", ()):
+        last = max(last, case.get("result", case)["upstream"])
+    link = source_link(index, steps[0]["upstream"], last)
     source = f"[{literal(rule['name'])}]({link})"
     code = " · ".join(definitions(rule))
     calls = [c for s in steps for c in s["calls"]]

@@ -317,6 +317,10 @@ def audit(algorithm, calls, arities):
             extra["ToNumeric"] = ("?", 1)
     if algorithm.name == "OrdinaryCreateFromConstructor":
         extra["GetPrototypeFromConstructor"] = ("?", 2)
+    if algorithm.name in ("BigInt.asIntN", "BigInt.asUintN", "ToBigInt64", "ToBigUint64"):
+        extra["ToBigInt"] = ("?", 1)
+        if algorithm.name.startswith("BigInt."):
+            extra["ToIndex"] = ("?", 1)
     if algorithm.name in ("ToBigInt", "BigInt"):
         extra["ToPrimitive"] = ("?", 2)
     if algorithm.name == "BigInt":

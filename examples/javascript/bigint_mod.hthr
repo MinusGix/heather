@@ -1,0 +1,112 @@
+// A second model of width conversions, using Heather's fixed-size
+// words. This includes the empty word, so zero bits need no sentinel.
+import self::bigint_width;
+import std::data::bitvec::signed;
+
+namespace BigN {
+    fn word(w: ℕ, z: ℤ) → BitVec(w) { BitVec::of_int(z) }
+
+    priv theorem neg_last(m, r: ℕ, hi: r < m): (m - (r + 1) % m) % m = m - 1 - r {
+        if end: r + 1 = m {
+            have pos: 0 < m := by omega;
+            rw(end, mod_self(m, pos));
+            have back: m - 0 = m := by omega;
+            rw(back, mod_self(m, pos));
+            by omega
+        } else {
+            have lt: r + 1 < m := by omega;
+            rw(mod_of_lt(_, _, lt), mod_of_lt(m - (r + 1), m, by omega));
+            by omega
+        }
+    }
+
+    priv theorem neg_mod(m, k: ℕ, pos: 0 < m): (m - Succ(k) % m) % m = m - 1 - k % m {
+        have next: Succ(k) = k + 1 := by omega;
+        rw(next, -mod_add_mod(k, 1, m, pos));
+        neg_last(m, k % m, mod_lt(k, m, pos))
+    }
+
+    theorem neg_bits(w, k: ℕ): word(w, NegSucc(k)).to_nat() = 2 ^ w - 1 - k % 2 ^ w {
+        have step := BitVec::to_nat_sub_mod(BitVec::zero(n := w), BitVec::of_nat(Succ(k), n := w));
+        rw(BitVec::diff, BitVec::to_nat_zero, BitVec::to_nat_of_nat_mod) in step;
+        step.trans(neg_mod(2 ^ w, k, pow_two_pos(w)))
+    }
+
+    priv theorem positive_mod(n, m: ℕ, pos: 0 < m): OfNat(n) % OfNat(m) = OfNat(n % m) {
+        match m {
+            Zero => false_elim(lt_irrefl(0, pos)),
+            Succ(_) => Refl(),
+        }
+    }
+
+    priv theorem negative_mod(n, m: ℕ, pos: 0 < m): NegSucc(n) % OfNat(m) = OfNat(m - 1 - n % m) {
+        match m {
+            Zero => false_elim(lt_irrefl(0, pos)),
+            Succ(p) => {
+                have back: Succ(p) - 1 = p := by omega;
+                rw(back);
+                Refl()
+            },
+        }
+    }
+
+    theorem unsigned_word(w: ℕ, z: ℤ): unsigned(w, z) = OfNat(word(w, z).to_nat()) {
+        match z {
+            OfNat(n) => positive_mod(n, 2 ^ w, pow_two_pos(w)).trans(
+                cong_fn(OfNat, BitVec::to_nat_of_nat_mod(w, n)).symm
+            ),
+            NegSucc(k) => negative_mod(k, 2 ^ w, pow_two_pos(w)).trans(cong_fn(OfNat, neg_bits(w, k)).symm),
+        }
+    }
+
+    priv theorem small_half(m, a, b: ℕ, twice: m = b + b, lt: a < b): ¬(OfNat(m) <= OfNat(a) + OfNat(a)) {
+        λ h => {
+            have bad: m <= a + a := h;
+            lt_irrefl(a, by omega)
+        }
+    }
+
+    priv theorem large_half(m, a, b: ℕ, twice: m = b + b, ge: b <= a): OfNat(m) <= OfNat(a) + OfNat(a) {
+        have le: m <= a + a := by omega;
+        le
+    }
+
+    priv theorem sign_value(w: ℕ, x: BitVec(w)):
+        (if OfNat(2 ^ w) <= OfNat(x.to_nat()) + OfNat(x.to_nat()) {
+            OfNat(x.to_nat()) - OfNat(2 ^ w)
+        } else {
+            OfNat(x.to_nat())
+        }) = x.to_int()
+    {
+        match w {
+            Zero => {
+                have lt := BitVec::to_nat_lt_pow(x);
+                have bound: x.to_nat() < 1 := lt;
+                have eq: x.to_nat() = 0 := by omega;
+                have only: x = BitVec::zero(n := 0) := BitVec::to_nat_inj(eq.trans(BitVec::to_nat_zero(0).symm));
+                rw(only);
+                Refl()
+            },
+            Succ(k) => {
+                if ge: OfNat(2 ^ Succ(k)) <= OfNat(x.to_nat()) + OfNat(x.to_nat()) {
+                    have high: 2 ^ k <= x.to_nat() := le_of_not_lt(_, _, λ lt =>
+                        small_half(_, _, _, pow_two_succ_add(k), lt, ge));
+                    have bit := BitVec::sign_bit_large(k, x, high);
+                    have lt := BitVec::to_nat_lt_pow(x);
+                    have a := of_nat_sub_of_le(x.to_nat(), 2 ^ Succ(k), le_of_lt(lt));
+                    have b := BitVec::sub_negative(_, _, lt);
+                    a.trans(b.symm).trans(BitVec::to_int_eq_of_sign_true(_, x, bit).symm)
+                } else {
+                    have low: x.to_nat() < 2 ^ k := lt_of_not_le(_, _, λ h =>
+                        ge(large_half(_, _, _, pow_two_succ_add(k), h)));
+                    BitVec::to_int_eq_of_sign_false(_, x, BitVec::sign_bit_small(k, x, low)).symm
+                }
+            },
+        }
+    }
+
+    theorem signed_word(w: ℕ, z: ℤ): signed(w, z) = word(w, z).to_int() {
+        rw(signed, unsigned_word);
+        sign_value(w, word(w, z))
+    }
+}

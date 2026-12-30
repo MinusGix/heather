@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 171 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 175 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -165,9 +165,9 @@ which definition implements a method. Each implementation's parameters
 and result must match the common table signature.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 1055 numbered steps and indexes 318 conditions and 48 assertions.
+the 1070 numbered steps and indexes 320 conditions and 48 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 433 sites. Of these calls 275
+input types and completion markers at 439 sites. Of these calls 281
 propagate an abrupt completion with `?`. The thirteen remaining `!` sites each require an
 individual explanation of normal completion.
 
@@ -248,6 +248,7 @@ and produce a perfectly well-typed definition.
 | `GetFunctionRealm`, `GetPrototypeFromConstructor` | [Follow bound functions and proxies after the prototype read](#how-a-constructor-finds-its-prototype) |
 | `MakeBasicObject`, `OrdinaryObjectCreate`, `OrdinaryCreateFromConstructor` | [Allocate a fresh ordinary object and initialize its internal slots](#constructing-number-and-boolean-objects) |
 | `BigInt`, `ToBigInt`, `NumberToBigInt` | [Classify and count the integers that survive a round trip](javascript-safe-integers.md#which-integers-survive-a-round-trip) |
+| `ToBigInt64`, `ToBigUint64`, `BigInt.asIntN`, `BigInt.asUintN` | [Read a fixed-width word and find the minimum signed width](javascript-bigint.md) |
 | `Number`, `Boolean` | Call as a function or construct with a supplied new target |
 | Five `This…Value` operations, five `valueOf` methods, Boolean and String `toString`, Symbol `[Symbol.toPrimitive]` | [Check primitive data slots and prove a law about boxing](#when-does-boxing-preserve-valueof) |
 | `OrdinaryToPrimitive`, `ToPrimitive`, `ToString`, `ToPropertyKey` | Convert through user-defined methods and specialize formatting to the non-Symbol primitive cases |
@@ -1326,7 +1327,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-171-rule count covers the released algorithms only.
+175-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1347,7 +1348,7 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 118 selected clauses, 98 changed. Several variables were renamed,
+Of 158 selected clauses, 130 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
@@ -1355,10 +1356,16 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. All 171 rules agreed, including the additional
+numeric guard. All 175 rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
+
+The draft moves both fixed-width BigInt conversions through
+`ToFixedSizeInteger`. The [agreement proof](javascript-bigint.md#two-translations-and-one-draft-change)
+also proves the note about preserving the two's-complement representation
+for every positive width. The prior edition uses an inline alternative
+for both signed conversions.
 
 The draft extracts negative-index handling into `ToAbsoluteIndex`.
 The [indexing proof](javascript-indices.md) checks the new helper,
@@ -1393,7 +1400,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 63 of the 116 clauses present in both editions. The two Map
+changed 86 of the 156 clauses present in both editions. The two Map
 insertion methods have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
 
@@ -1448,7 +1455,7 @@ absence only for this exact digest. The following changes deserve particular car
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The review reports 166 direct comparisons and three qualified ones.
+  patterns. The review reports 170 direct comparisons and three qualified ones.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -1477,17 +1484,17 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-172 blocks and 1055 lines. The extra block is inside the String row
+176 blocks and 1070 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 322 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 310 | 2,935 | Generalize the refinements and branch joins |
-| Return | 217 | 2,599 | Completion Records, including empty values |
-| Set | 42 | 947 | Generalize local updates and Reference Record edits to internal slots |
+| Let | 327 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 312 | 2,935 | Generalize the refinements and branch joins |
+| Return | 221 | 2,599 | Completion Records, including empty values |
+| Set | 46 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 7 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
 | Perform | 42 | 822 | Operations that can call back into user code |
@@ -1504,14 +1511,19 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 171 rules. ESMeta 0.7.3
-omits the table referenced by `ToBigInt`. It covers 432 call sites.
+the primary source body for each of our 175 rules. ESMeta 0.7.3
+omits the table referenced by `ToBigInt`. It covers 438 call sites.
 The extra call to `StringToBigInt` is checked from ecmarkup alone.
 Two pairs of built-ins
 have identical bodies. The [receiver reader](../../scripts/ecma-import/receiver_tree.py)
 also requires the full method path and signature, including the Symbol
 key and the hint parameter. It emits independent Heather equations
 for the five slot checks and eight methods on arbitrary receivers.
+
+For the four width conversions the [structured reader](../../scripts/ecma-import/width_tree.py)
+interprets the modulo and conditional subtraction as fixed-width word
+reads. The [bit-vector proof](javascript-bigint.md) checks those reads
+against the integer arithmetic generated from ecmarkup.
 
 The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
@@ -1550,8 +1562,8 @@ translates the rounding claims separately. A change in quantifier can
 change a theorem even when the algorithm has no edits. See the
 [edition comparison](javascript-safe-integers.md#checking-the-notes-as-claims).
 
-All 140 operation step trees matched. Of the 140 normalized signatures,
-135 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
+All 144 operation step trees matched. Of the 144 normalized signatures,
+139 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
 omitting the two infinities. Both branches are present in its tree.
 It gives a Number for the non-negative integral Number in `ToLength`
 and a math value for the non-negative integer in both `ToIndex` and
@@ -1646,7 +1658,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 433 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 439 call
 sites in the selected algorithms, including the conversion table. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -1687,7 +1699,8 @@ nested `! ToString` in the last `Get`. Eight prototype methods each
 call their corresponding receiver operation with `?`. Constructor
 prototype lookup adds five calls, including two recursive realm queries.
 `BigInt` and `ToBigInt` add five sites including the lookup in the
-String row of the table.
+String row of the table. The fixed-width conversions add six calls.
+Two check a width with `ToIndex` and four obtain a BigInt.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 

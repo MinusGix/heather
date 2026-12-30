@@ -1,0 +1,99 @@
+// Derive the edge cases without expanding a divider or a length
+// computation in the kernel. Negative powers of two need one fewer bit.
+import self::bigint_fast;
+import std::num::pow2;
+
+namespace BigN {
+    priv theorem below_power(k, n: ℕ, h: Succ(n) = 2 ^ k): n.width() = k {
+        have hi: n.width() <= k := Nat::width_le.mpr(by omega);
+        have lo: k <= n.width() := le_of_not_lt(_, _, λ bad => {
+            have j := Nat::pow_two_lt_mono(n.width(), k, bad);
+            have bound := lt_pow_width(n);
+            lt_irrefl(n, by omega)
+        });
+        by omega
+    }
+
+    priv theorem power_width(k, n: ℕ, h: n = 2 ^ k):
+        signed_bits(-OfNat(n)) = Succ(k) ∧ signed_bits(OfNat(n)) = Succ(Succ(k))
+    {
+        match n {
+            Zero => {
+                have pos := pow_two_pos(k);
+                rw(-h) in pos;
+                false_elim(lt_irrefl(_, pos))
+            },
+            Succ(m) => {
+                have pos := Nat::width_pow_two(k);
+                rw(-h) in pos;
+                ⟨cong_fn(λ a => Succ(a), below_power(k, m, h)), cong_fn(λ a => Succ(a), pos)⟩
+            },
+        }
+    }
+
+    theorem asymmetric(k: ℕ): signed_bits(-OfNat(2 ^ k)) = Succ(k) ∧ signed_bits(OfNat(2 ^ k)) = Succ(Succ(k)) {
+        power_width(k, _, Refl())
+    }
+
+    priv theorem byte: 2 ^ 8 = 256 { Refl() }
+
+    priv theorem keep_negative(w, n: ℕ, h: n.width() <= w): fast(true, Succ(w), NegSucc(n)) = NegSucc(n) {
+        fast_eq(true, Succ(w), NegSucc(n)).trans(negative_fixed(w, n).mpr(h))
+    }
+
+    priv theorem keep_unsigned(w, n: ℕ, h: n.width() <= w): fast(false, w, OfNat(n)) = OfNat(n) {
+        fast_eq(false, w, OfNat(n)).trans(natural_fixed(w, n).mpr(h))
+    }
+
+    theorem largest_signed: fast(true, 9007199254740991, -129) = -129 {
+        have small: (128: ℕ).width() <= 8 := Nat::width_le.mpr({ rw(byte); by omega });
+        keep_negative(9007199254740990, 128, le_trans(small, by omega))
+    }
+
+    theorem largest_unsigned: fast(false, 9007199254740991, 255) = 255 {
+        have fit: (255: ℕ).width() <= 8 := Nat::width_le.mpr({ rw(byte); by omega });
+        keep_unsigned(9007199254740991, 255, le_trans(fit, by omega))
+    }
+
+    // Any negative value that fits can instead be supplied in its
+    // unsigned representation. Both directions include the midpoint.
+    theorem negative_pair(k, n: ℕ, fits: n < 2 ^ k):
+        unsigned(Succ(k), NegSucc(n)) = OfNat(2 ^ Succ(k) - Succ(n))
+            ∧ signed(Succ(k), OfNat(2 ^ Succ(k) - Succ(n))) = NegSucc(n)
+    {
+        have lo := Nat::pow_two_lt_mono(k, Succ(k), by omega);
+        have wide := lt_trans(fits, lo);
+        have rep: unsigned(Succ(k), NegSucc(n)) = OfNat(2 ^ Succ(k) - Succ(n)) := {
+            rw(unsigned_word, neg_bits, mod_of_lt(n, _, wide));
+            have step: 2 ^ Succ(k) - 1 - n = 2 ^ Succ(k) - Succ(n) := by omega;
+            rw(step)
+        };
+        have value: signed(Succ(k), unsigned(Succ(k), NegSucc(n))) = NegSucc(n) :=
+            collapse(true, false, Succ(k), Succ(k), le_refl(_), NegSucc(n)).trans(
+                negative_fixed(k, n).mpr(Nat::width_le.mpr(fits))
+            );
+        rw(rep) in value;
+        ⟨rep, value⟩
+    }
+
+    theorem all_ones: unsigned(8, -1) = 255 ∧ signed(8, 255) = -1 {
+        have pair := negative_pair(7, 0, pow_two_pos(7));
+        rw(byte) in pair;
+        pair
+    }
+
+    theorem midpoint: signed(8, 128) = -128 {
+        have fit: 127 < 2 ^ 7 := {
+            have power: 2 ^ 7 = 128 := Refl();
+            rw(power);
+            by omega
+        };
+        have eq := negative_pair(7, 127, fit).right;
+        rw(byte) in eq;
+        eq
+    }
+
+    theorem empty_example: signed(0, -1) = 0 ∧ unsigned(0, -1) = 0 {
+        ⟨zero_width(true, -1), zero_width(false, -1)⟩
+    }
+}

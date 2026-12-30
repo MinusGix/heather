@@ -26,6 +26,8 @@ import visit_probes
 import contracts
 import delete_probes
 import draft
+import fixed_width
+import width_tree
 import key_probes
 import equality_probes
 import loose
@@ -74,7 +76,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, BIGINT_CONVERSIONS, BIGINT_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
+from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, BIGINT_CONVERSIONS, BIGINT_HEADERS, BIGINT_WIDTH, WIDTH_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
 from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
@@ -222,11 +224,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_WIDTH, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 171)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 175)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -278,8 +280,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (184, 1111))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (172, 1055, 48))
+        self.assertEqual((full["blocks"], full["steps"]), (188, 1126))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (176, 1070, 48))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -939,6 +941,77 @@ class SourceMap(unittest.TestCase):
             with self.subTest(rule=rule.name, old=old), self.assertRaises(ValueError):
                 emit(replace(rule, steps=changed))
 
+    def test_bigint_width_order_and_exponents(self):
+        for name, old, new in [
+            ("BigInt.asIntN", "ToIndex(_bits_)", "ToIndex(_bigint_)"),
+            ("BigInt.asIntN", "? ToBigInt", "! ToBigInt"),
+            ("BigInt.asIntN", "ℝ(_bigint_)", "ℝ(_bits_)"),
+            ("BigInt.asIntN", "≥", ">"),
+            ("BigInt.asIntN", "_bits_ - 1", "_bits_ - 2"),
+            ("BigInt.asIntN", "_mod_ - 2<sup>_bits_", "_mod_ - 2<sup>64"),
+            ("BigInt.asIntN", "Return ℤ(_mod_)", "Return ℤ(_bigint_)"),
+            ("BigInt.asUintN", "modulo 2<sup>_bits_", "modulo 2<sup>64"),
+            ("ToBigInt64", "<sup>63", "<sup>62"),
+            ("ToBigUint64", "<sup>64", "<sup>65"),
+        ]:
+            rule = self.named[name]
+            steps = tuple(s.replace(old, new) for s in rule.steps)
+            self.assertNotEqual(steps, rule.steps)
+            changed = replace(rule, steps=steps)
+            with self.subTest(name=name, old=old), self.assertRaises(ValueError):
+                check_rule(changed, self.interfaces)
+            with self.subTest(name=name, old=old), self.assertRaises(ValueError):
+                emit(changed)
+        for name in ("BigInt.asIntN", "BigInt.asUintN"):
+            rule = self.named[name]
+            bad = replace(rule, steps=(rule.steps[1], rule.steps[0], *rule.steps[2:]))
+            with self.assertRaisesRegex(ValueError, "ToIndex before ToBigInt"):
+                check_rule(bad, self.interfaces)
+            with self.assertRaises(ValueError):
+                emit(bad)
+
+    def test_draft_fixed_size_helper_and_callers(self):
+        raw = fixed_width.SNAPSHOT.read_text(encoding="utf-8")
+        code = fixed_width.generate(raw, draft.REVISION)
+        self.assertEqual(code, fixed_width.OUTPUT.read_text(encoding="utf-8"))
+        with self.assertRaises(ValueError):
+            fixed_width.generate(raw + "\n", draft.REVISION)
+        helper, signed, unsigned = read_algorithms(raw, headers=fixed_width.SELECTED, productions={})
+        self.assertIn("candidate_to_fixed_size_integer(Integral(z), true, 63)",
+                      fixed_width.comparison(helper, [signed]))
+        for old, new in [("return 0", "return 1"), ("~signed~", "~unsigned~"), ("≥", ">"),
+                         ("does not change", "changes"), ("_bitWidth_ - 1", "_bitWidth_ + 1")]:
+            steps = tuple(s.replace(old, new) for s in helper.steps)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                fixed_width.comparison(replace(helper, steps=steps), [signed, unsigned])
+        for old, new in [("? ToBigInt", "! ToBigInt"), (", 64", ", 0"), ("~unsigned~", "~invalid~")]:
+            steps = tuple(s.replace(old, new) for s in unsigned.steps)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                fixed_width.comparison(helper, [replace(unsigned, steps=steps)])
+
+    def test_structured_sign_test_uses_the_same_modulus(self):
+        def literal(n):
+            return {"DecimalMathValueLiteral": {"n": n}}
+
+        def power(n):
+            return {"ExponentiationExpression": {"base": literal(2), "power": literal(n)}}
+
+        ref = {"ReferenceExpression": {"ref": {"Variable": {"name": "r", "nt": None}}}}
+        high = {"left": ref, "op": {"GreaterThanEqual": {}}, "right": power(63)}
+        delta = {"left": ref, "op": {"Sub": {}}, "right": power(64)}
+        value = {"ConversionExpression": {"form": {"SyntaxLiteral": {}}, "op": {"ToBigInt": {}},
+                                           "expr": {"BinaryExpression": delta}}}
+        step = {"IfStep": {"cond": {"BinaryCondition": high}, "elseStep": None,
+                           "thenStep": {"ReturnStep": {"expr": value}}}}
+        width_tree.high_bit(step, "r", literal(64))
+        for node, key, wrong in [(high, "right", power(62)), (high, "op", {"GreaterThan": {}}),
+                                 (delta, "right", power(63)), (delta, "op", {"Add": {}}),
+                                 (value["ConversionExpression"], "op", {"ToNumber": {}})]:
+            original, node[key] = node[key], wrong
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                width_tree.high_bit(step, "r", literal(64))
+            node[key] = original
+
     def test_bigint_table_steps_and_evidence(self):
         rule = next(r for r in self.index["rules"] if r["name"] == "ToBigInt")
         table = rule["table"]
@@ -946,6 +1019,9 @@ class SourceMap(unittest.TestCase):
                          ["Undefined", "Null", "Boolean", "BigInt", "Number", "String", "Symbol"])
         self.assertEqual(table[4]["result"]["text"], "Throw a *TypeError* exception.")
         self.assertEqual(table[5]["path"], (2, 6))
+        last = table[-1]["result"]["upstream"]
+        self.assertGreater(last, rule["steps"][-1]["upstream"])
+        self.assertIn(f'-L{last})', catalogue.row(self.index, rule))
         string = rule["steps"][2]
         self.assertEqual((string["path"], string["line"], string["upstream"]), ((2, 6, 1), 764, 5549))
         call, = string["calls"]
@@ -1105,8 +1181,12 @@ class SourceMap(unittest.TestCase):
         verify({catalogue.PATH: page})
         self.assertIn(r"[`\|\|`]", page)
         for rule in self.index["rules"]:
-            first, last = rule["steps"][0], rule["steps"][-1]
-            self.assertIn(f"/spec.html#L{first['upstream']}-L{last['upstream']})", page)
+            positions = [s["upstream"] for s in rule["steps"]]
+            for row in rule.get("table", ()):
+                positions.append(row["upstream"])
+                if "result" in row:
+                    positions.append(row["result"]["upstream"])
+            self.assertIn(f"/spec.html#L{min(positions)}-L{max(positions)})", page)
             for loc in rule["generated"]:
                 self.assertIn(f"({loc['file']}#L{loc['start']}-L{loc['end'] - 1})", page)
         for edit in CORRECTIONS:
@@ -1120,8 +1200,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 171, "steps": 1055, "tests": 366, "assertions": 48, "calls": 433,
-            "propagate": 275, "normal": 13, "refinements": 112, "from_assertions": 8, "suppressed": 4,
+            "rules": 175, "steps": 1070, "tests": 368, "assertions": 48, "calls": 439,
+            "propagate": 281, "normal": 13, "refinements": 112, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -3392,6 +3472,12 @@ class Check(unittest.TestCase):
                              "ExtensibleName, Data(Boolean(false))", "creation_laws.hthr")
         self.reject_mutation(CREATION, "PrivateElementsName, Privates([])",
                              "PrivateElementsName, Data(Undefined)", "creation_laws.hthr")
+
+    def test_width_mutations_break_word_and_effect_proofs(self):
+        self.reject_mutation(BIGINT_WIDTH, "BigN::signed(width.value, z)", "BigN::unsigned(width.value, z)",
+                             "bigint_width_laws.hthr")
+        self.reject_mutation(DIRECTORY / "bigint_bits.hthr", "<= r + r", "< r + r", "bigint_mod.hthr")
+        self.reject_mutation(fixed_width.OUTPUT, "OfNat(2 ^ k) <= r", "OfNat(2 ^ k) < r", "draft_width_laws.hthr")
 
     def test_bigint_table_and_number_errors_have_distinct_laws(self):
         for old, wrong in [("PNull) => ops.error(TypeError)", "PNull) => ops.error(SyntaxError)"),

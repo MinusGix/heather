@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 import draft
+import fixed_width
 import loose
 import numeric_grammar
 import unicode_model
@@ -186,6 +187,7 @@ import numbers;
 import number_predicates;
 import unbox;
 import bigint_conversions;
+import bigint_width;
 import constructors;
 import creation;
 import realms;
@@ -239,7 +241,16 @@ import references;"""]
         verify({draft.INDEX_OUTPUT: draft.indices(draft.INDEX_SNAPSHOT.read_text(encoding="utf-8"))})
         parts.append("import draft_size_laws;" if uses_array_helper else "import draft_index_laws;")
         rules.extend(read_algorithms(text, headers=draft.INDEX_HELPER, productions={}))
+    fixed = {rule.clause for rule in rules if rule.clause in fixed_width.BIGINT
+             and "ToFixedSizeInteger" in "\n".join(rule.steps)}
+    if fixed:
+        pinned = fixed_width.SNAPSHOT.read_text(encoding="utf-8")
+        verify({fixed_width.OUTPUT: fixed_width.generate(pinned, draft.REVISION)})
+        parts.append("import draft_width_laws;")
+        rules.extend(read_algorithms(text, headers=fixed_width.HELPER, productions={}))
     rules = correct(rules, corrections)
+    if fixed:
+        width_helper = rules.pop()
     if needs_absolute:
         absolute = rules.pop()
     if needs_validation:
@@ -258,6 +269,8 @@ import references;"""]
             parts.append(unicode_model.previous_coercion(rule))
             if restrictions is not None:
                 restrictions.append("RequireObjectCoercible agrees after passing the original argument to the continuation.")
+            continue
+        if rule.clause in fixed:
             continue
         if uses_array_helper and rule.clause in draft.SIZES:
             # Check this chain as a unit after defining the new index helper.
@@ -304,6 +317,8 @@ import references;"""]
             definition += "\n\n" + unicode_model.clean()
         for piece in re.split(r"\n\n(?=fn )", definition):
             compare_definition(parts, rule, piece, earlier)
+    if fixed:
+        parts.append(fixed_width.comparison(width_helper, [r for r in rules if r.clause in fixed]))
     if uses_array_helper:
         sizes = {r.clause: r for r in rules if r.clause in draft.SIZES}
         parts.append(draft.compare_sizes([sizes[clause] for clause in draft.SIZES]))

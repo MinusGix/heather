@@ -13,6 +13,7 @@ from textwrap import dedent
 import format_tree
 import predicate_tree
 import receiver_tree
+import width_tree
 import creation_tree
 from assignment_tree import assignment_witness
 from call_sites import calls as source_calls, compare_calls
@@ -20,7 +21,7 @@ from dependencies import Call, audit, check_header, operation_name, plan, scan, 
 from delete_tree import delete_witness
 from loose_tree import loose_steps, loose_witness
 from order_tree import order_steps, order_witness
-from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, SIZE_HEADERS, PREDICATE_HEADERS, UNBOX_HEADERS, REALM_HEADERS, CREATION_HEADERS, CONSTRUCTOR_HEADERS, BIGINT_HEADERS, UNICODE_HEADERS
+from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, SIZE_HEADERS, PREDICATE_HEADERS, UNBOX_HEADERS, REALM_HEADERS, CREATION_HEADERS, CONSTRUCTOR_HEADERS, BIGINT_HEADERS, WIDTH_HEADERS, UNICODE_HEADERS
 from unicode_tree import unicode_steps
 from object_tree import object_steps
 from property_tree import property_witness
@@ -76,6 +77,7 @@ def compare(directory, roots, *, strict=False):
     proofs = []
     predicates = []
     receivers = []
+    widths = []
     for algorithm in algorithms:
         matches = receiver_tree.matches(algorithm, by_steps[raw(algorithm)])
         if len(matches) != 1:
@@ -125,6 +127,11 @@ def compare(directory, roots, *, strict=False):
                         require(a == b, f"step {i}: JSON produced {a!r}, expected {b!r}")
                     if calls.prose:
                         print(f"{name}: checked {len(calls.prose)} unparsed fragments against the source")
+                    values += 1
+                    continue
+                if algorithm.clause in WIDTH_HEADERS:
+                    require(not calls.prose, "unparsed part of an integer width conversion")
+                    widths.append(width_tree.witness(algorithm, parsed["body"]))
                     values += 1
                     continue
                 if algorithm.clause in UNBOX_HEADERS:
@@ -208,11 +215,12 @@ def compare(directory, roots, *, strict=False):
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
-    imports += "import number_predicates;\nimport unbox;\n\n"
-    path.write_text(imports + "\n\n".join(proofs + predicates + receivers) + "\n", encoding="utf-8")
+    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\n\n"
+    path.write_text(imports + "\n\n".join(proofs + predicates + receivers + widths) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
     print(f"{len(proofs)} structured Evaluation bodies provably agree with the generated operators.")
+    print(f"{len(widths)} BigInt conversions agree with independent word reads.")
     print(f"{len(receivers)} primitive receiver operations agree with independent slot checks.")
     print(f"{len(predicates)} Number predicates agree with independent symbolic evaluation.")
 

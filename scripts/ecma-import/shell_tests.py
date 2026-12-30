@@ -32,6 +32,9 @@ STRING_TO_STRING = "test/built-ins/String/prototype/toString"
 SYMBOL_PRIMITIVE = "test/built-ins/Symbol/prototype/Symbol.toPrimitive"
 NUMBER_CALL = "test/built-ins/Number"
 BOOLEAN_CALL = "test/built-ins/Boolean"
+BIGINT_CALL = "test/built-ins/BigInt"
+AS_INT_N = "test/built-ins/BigInt/asIntN"
+AS_UINT_N = "test/built-ins/BigInt/asUintN"
 STRING_AT = "test/built-ins/String/prototype/at"
 STRING_CHAR_AT = "test/built-ins/String/prototype/charAt"
 STRING_CHAR_CODE_AT = "test/built-ins/String/prototype/charCodeAt"
@@ -101,6 +104,9 @@ SELECT = {
 }
 DONE = "doneprintHandle.js"
 HELPERS = {
+    BIGINT_CALL: ("isConstructor.js", "propertyHelper.js"),
+    AS_INT_N: ("isConstructor.js", "propertyHelper.js"),
+    AS_UINT_N: ("isConstructor.js", "propertyHelper.js"),
     NUMBER_CALL: ("isConstructor.js", "propertyHelper.js"),
     BOOLEAN_CALL: ("isConstructor.js", "propertyHelper.js"),
     BOOLEAN_VALUE_OF: ("isConstructor.js", "propertyHelper.js"),
@@ -148,6 +154,9 @@ HELPERS = {
     WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
 }
 PINS = {
+    BIGINT_CALL: "bb49529293b3701c396e082280ff6e978d887add36e4cf5b9e97dfbaff3dce1d",
+    AS_INT_N: "ccba698b439e5c06c82c07768e0f9ae02762e82d8642172b63c5d9232ab526b6",
+    AS_UINT_N: "57961b24fd92fdba523b1447c64460a47fc0f979a0fcaed7e6af6acbb3e3ce9e",
     NUMBER_CALL: "eb7c161a46ea25153dc568f57043b54ace621b9569ea90777a056bc2da2ca971",
     BOOLEAN_CALL: "12fac05b559f566f408bb4c95db951a4ab554ec1f0474fb40a443be567d32918",
     BOOLEAN_VALUE_OF: "f0dd5a34458480178b2ac7f1d09415e6c21c6a7cd2e0473f2aba0a21b3010a69",
@@ -230,7 +239,7 @@ LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") 
                if folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
                                      "test/built-ins/String/", "test/built-ins/StringIteratorPrototype/",
                                      "test/built-ins/BigInt/", "test/built-ins/Boolean/", "test/built-ins/Symbol/"))})
-LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean"})
+LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "BigInt"})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
 GROUPS = {"collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,
                           SET_HAS, SET_ADD, SET_DELETE, SET_CLEAR, SET_SIZE),
@@ -240,6 +249,7 @@ GROUPS = {"collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_
           "primitive-receivers": (BOOLEAN_VALUE_OF, NUMBER_VALUE_OF, BIGINT_VALUE_OF, STRING_VALUE_OF, SYMBOL_VALUE_OF,
                                   BOOLEAN_TO_STRING, STRING_TO_STRING, SYMBOL_PRIMITIVE),
           "wrapper-constructors": (NUMBER_CALL, BOOLEAN_CALL),
+          "bigint-conversions": (BIGINT_CALL, AS_INT_N, AS_UINT_N),
           "access": (STRING_AT, STRING_CHAR_AT, STRING_CHAR_CODE_AT, STRING_CODE_POINT_AT),
           "codePoints": (STRING_CODE_POINT_AT, STRING_FROM_CODE_POINT, STRING_ITERATOR, STRING_NEXT),
           "upsert": (MAP_GET_OR_INSERT, MAP_GET_OR_INSERT_COMPUTED),

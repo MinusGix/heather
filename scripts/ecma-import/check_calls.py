@@ -12,7 +12,7 @@ import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls
 from contracts import TYPES
-from source import (ARRAY_AT, BIGINT, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
+from source import (ARRAY_AT, BIGINT, WIDTH_HEADERS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
                     INTERNAL_RECEIVERS, numbered)
 
 # Proxy and callable are overlapping classes. Keep their intersection
@@ -196,7 +196,7 @@ def initial(rule, catalog):
     if rule.production:
         return {}
     if rule.clause in (COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
-            "Array.prototype.at", "BigInt", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
+            "Array.prototype.at", "BigInt", "BigInt.asIntN", "BigInt.asUintN", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
     else:
@@ -592,6 +592,49 @@ def join(paths):
     return result
 
 
+MODULO = re.compile(rf"ℝ\(({VAR})\) modulo 2<sup>({VAR}|64)</sup>")
+HIGH_RESIDUE = re.compile(rf"If ({VAR}) ≥ 2<sup>({VAR} - 1|63)</sup>, return ℤ\(({VAR}) - 2<sup>({VAR}|64)</sup>\)\.")
+
+
+def residue_type(flow, expr, catalog, width):
+    m = MODULO.fullmatch(expr)
+    if not m or flow.fact(m[1], catalog)[0] != "BigInt":
+        raise ValueError("expected modulo of a converted BigInt")
+    if m[2] != width or (width != "64" and flow.fact(width, catalog)[0] != "Index"):
+        raise ValueError("expected ToIndex before the BigInt modulus")
+    return f"Residue<{m[2]}>"
+
+
+def width_step(rule, flow, text, path, catalog):
+    """Track the exponent carried by a residue, including the zero-bit case."""
+    width = rule.parameters[0][0] if len(rule.parameters) == 2 else "64"
+    if m := re.fullmatch(rf"Set ({VAR}) to \? ToIndex\(\1\)\.", text):
+        if m[1] != width or flow.fact(width, catalog)[0] != "Value" or flow.fact(f"? ToIndex({width})", catalog)[0] != "Index":
+            raise ValueError("expected an unchecked bit count and ToIndex")
+        flow.declared[m[1]] = "Index"
+        flow.facts[m[1]] = "Index", frozenset((path,))
+    elif m := re.fullmatch(rf"Let ({VAR}) be (ℝ\(.+)\.", text):
+        if m[1] in flow.declared:
+            raise ValueError("expected a fresh BigInt residue")
+        flow.declared[m[1]] = residue_type(flow, m[2], catalog, width)
+    elif m := HIGH_RESIDUE.fullmatch(text):
+        half = "63" if m[4] == "64" else m[4] + " - 1"
+        if m[2] != half or m[1] != m[3] or flow.fact(m[1], catalog)[0] != f"Residue<{m[4]}>":
+            raise ValueError("expected the sign threshold and subtraction for the same residue")
+    elif m := re.fullmatch(r"Return ℤ\((.+)\)\.", text):
+        if m[1].startswith("ℝ("):
+            residue_type(flow, m[1], catalog, width)
+        elif not flow.fact(m[1], catalog)[0].startswith("Residue<"):
+            raise ValueError("expected a BigInt residue")
+    elif re.fullmatch(rf"(?:Set {VAR} to|Let {VAR} be) \? ToBigInt\({VAR}\)\.", text):
+        if width != "64" and flow.fact(width, catalog)[0] != "Index":
+            raise ValueError("expected ToIndex before ToBigInt")
+        return False  # The ordinary assignment check handles the BigInt result.
+    else:
+        raise ValueError("expected a BigInt width conversion step")
+    return True
+
+
 def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
     blocks = {}
@@ -644,7 +687,10 @@ def check_rule(rule, catalog):
                     active.check_suppressed(site, data, catalog)
                 sites.append((site, data))
             result[path] = test, sites
-            if path in blocks:
+            if rule.clause in WIDTH_HEADERS and width_step(rule, flow, text, path, catalog):
+                if text.startswith("Return "):
+                    flow = None
+            elif path in blocks:
                 if m := EACH.fullmatch(text):
                     collection, _ = flow.fact(m[3], catalog)
                     item = re.fullmatch(r"List<([A-Za-z]+)>", collection)

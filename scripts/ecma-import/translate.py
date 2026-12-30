@@ -39,7 +39,7 @@ from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVER
                     LOOSE, LOOSE_OPERATIONS, LOOSE_UNFOLD, OBJECT_HEADERS, ORDINARY, OUTPUT,
                     INDEX_HEADERS, POSITION, STRING_ACCESS, TO_INTEGER, SIZE_HEADERS, LENGTHS, PREDICATE_HEADERS, PREDICATES,
                     UNBOX_HEADERS, UNBOX,
-                    BIGINT_HEADERS, BIGINT_CONVERSIONS,
+                    BIGINT_HEADERS, BIGINT_CONVERSIONS, WIDTH_HEADERS, BIGINT_WIDTH,
                     CONSTRUCTOR_HEADERS, CONSTRUCTORS,
                     CREATION_HEADERS, CREATION,
                     REALM_HEADERS, REALMS,
@@ -387,6 +387,8 @@ def emit(algorithm):
             return creation_model.operation(algorithm), None
         if algorithm.clause in CONSTRUCTOR_HEADERS:
             return constructor_model.operation(algorithm), None
+        if algorithm.clause in WIDTH_HEADERS:
+            return bigint_model.narrow(algorithm), None
         if algorithm.clause in BIGINT_HEADERS:
             return bigint_model.operation(algorithm), None
         if algorithm.clause in UNBOX_HEADERS:
@@ -446,6 +448,8 @@ def emit(algorithm):
 
 
 def destination(algorithm):
+    if algorithm.clause in WIDTH_HEADERS:
+        return BIGINT_WIDTH
     if algorithm.clause in BIGINT_HEADERS:
         return BIGINT_CONVERSIONS
     if algorithm.clause in CONSTRUCTOR_HEADERS:
@@ -511,7 +515,8 @@ def generate(algorithms, corrections=CORRECTIONS):
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
-              (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"), (UNBOX, "primitive_slots"), (PREDICATES, "integral_number"),
+              (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),
+              (BIGINT_WIDTH, "bigint_bits"), (UNBOX, "primitive_slots"), (PREDICATES, "integral_number"),
                (POSITION, "truncation"), (STRING_ACCESS, "string_offsets"), (LENGTHS, "size_data"),
               (ENCODING, "unicode_data"), (CODE_POINTS, "encoding"), (WELL_FORMED, "conversions"),
               (ORDER, "numbers"), (COLLECTIONS, "collection_data"), (VISITS, "traversal_data"),

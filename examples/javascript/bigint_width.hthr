@@ -1,0 +1,29 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::bigint_bits;
+
+// ECMA-262 #sec-tobigint64
+fn Calls::to_bigint64<S>(vm: Calls<S>, symbol: ℕ, argument: Value) → Eval<S, ℤ> {
+    let z <- vm.to_bigint(symbol, argument);
+    Eval::pure(BigN::signed(64, z))
+}
+
+// ECMA-262 #sec-tobiguint64
+fn Calls::to_biguint64<S>(vm: Calls<S>, symbol: ℕ, argument: Value) → Eval<S, ℤ> {
+    let z <- vm.to_bigint(symbol, argument);
+    Eval::pure(BigN::unsigned(64, z))
+}
+
+// ECMA-262 #sec-bigint.asintn
+fn Calls::as_int_n<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, bits, bigint: Value) → Eval<S, ℤ> {
+    let width <- vm.to_index(symbol, policy, bits);
+    let z <- vm.to_bigint(symbol, bigint);
+    Eval::pure(BigN::signed(width.value, z))
+}
+
+// ECMA-262 #sec-bigint.asuintn
+fn Calls::as_uint_n<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, bits, bigint: Value) → Eval<S, ℤ> {
+    let width <- vm.to_index(symbol, policy, bits);
+    let z <- vm.to_bigint(symbol, bigint);
+    Eval::pure(BigN::unsigned(width.value, z))
+}

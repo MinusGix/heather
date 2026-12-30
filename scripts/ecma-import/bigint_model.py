@@ -90,3 +90,45 @@ def operation(rule):
         result = builtin(r)
     r.finish()
     return result
+
+
+def narrow(rule):
+    """Recognize both the dynamic and the fixed-width conversion idioms."""
+    r = Reader(rule)
+    dynamic = "_bits_" in r.names
+    signed = rule.name in ("BigInt.asIntN", "ToBigInt64")
+    if dynamic:
+        bits = r.names["_bits_"]
+        integer = r.names["_bigint_"]
+        r.expect(f"Set {bits} to ? ToIndex({bits}).")
+        r.expect(f"Set {integer} to ? ToBigInt({integer}).")
+        exponent = f"{bits} - 1"
+    else:
+        integer = r.bind(f'? ToBigInt({r.names["_argument_"]})')
+        bits, exponent = "64", "63"
+    modulus = f"2<sup>{bits}</sup>"
+    residue = f"ℝ({integer}) modulo {modulus}"
+    if signed or not dynamic:
+        residue = r.bind(residue)
+    if signed:
+        high = f"If {residue} ≥ 2<sup>{exponent}</sup>, return ℤ({residue} - {modulus})"
+        # ES2025 prints both returns on a single line.
+        tail, = r.match(re.escape(high) + rf"(\.|; otherwise,? return ℤ\({residue}\)\.)")
+        if tail == ".":
+            r.expect(f"Return ℤ({residue}).")
+    else:
+        r.expect(f"Return ℤ({residue}).")
+    r.finish()
+    cast = "signed" if signed else "unsigned"
+    if dynamic:
+        op = "as_int_n" if signed else "as_uint_n"
+        return f"""fn Calls::{op}<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, bits, bigint: Value) → Eval<S, ℤ> {{
+    let width <- vm.to_index(symbol, policy, bits);
+    let z <- vm.to_bigint(symbol, bigint);
+    Eval::pure(BigN::{cast}(width.value, z))
+}}"""
+    op = "to_bigint64" if signed else "to_biguint64"
+    return f"""fn Calls::{op}<S>(vm: Calls<S>, symbol: ℕ, argument: Value) → Eval<S, ℤ> {{
+    let z <- vm.to_bigint(symbol, argument);
+    Eval::pure(BigN::{cast}(64, z))
+}}"""

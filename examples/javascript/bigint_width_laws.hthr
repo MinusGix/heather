@@ -1,0 +1,108 @@
+// Laws of the translated methods. Getting the width can run user
+// code, as can getting the BigInt. The conversions happen in order.
+import self::bigint_cast;
+import self::size_laws;
+import self::bigint_laws;
+
+namespace Calls {
+    fn narrow<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, bits, value: Value) → Eval<S, ℤ> {
+        if sign { vm.as_int_n(symbol, p, bits, value) } else { vm.as_uint_n(symbol, p, bits, value) }
+    }
+
+    theorem narrow_bind<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, bits, value: Value):
+        vm.narrow(symbol, p, sign, bits, value) = vm.to_index(symbol, p, bits).bind(
+            λ w => vm.to_bigint(symbol, value).map(BigN::cast(sign, w.value))
+        )
+    {
+        match sign {
+            _ => Refl(),
+        }
+    }
+
+    theorem bad_width<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, bits, value, err: Value, s, t: S,
+        failed: vm.to_index(symbol, p, bits).run(s) = (Err(err), t),
+    ): vm.narrow(symbol, p, sign, bits, value).run(s) = (Err(err), t) {
+        rw(narrow_bind, Eval::bind, failed);
+        Refl()
+    }
+
+    theorem width_first<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, bits, value: Value, w: JSSize, s, t: S,
+        done: vm.to_index(symbol, p, bits).run(s) = (Ok(w), t),
+    ):
+        vm.narrow(symbol, p, sign, bits, value).run(s)
+        = vm.to_bigint(symbol, value).map(BigN::cast(sign, w.value)).run(t)
+    {
+        rw(narrow_bind, Eval::bind, done);
+        Refl()
+    }
+
+    // Width zero discards the integer but must still evaluate the
+    // second conversion, preserving its errors and effects.
+    theorem width_zero<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, bits, value: Value, s, t: S,
+        done: vm.to_index(symbol, p, bits).run(s) = (Ok(JSSize::zero), t),
+    ):
+        vm.narrow(symbol, p, sign, bits, value).run(s)
+        = vm.to_bigint(symbol, value).map(λ _ => OfNat(0)).run(t)
+    {
+        have first := vm.width_first(symbol, p, sign, bits, value, JSSize::zero, s, t, done);
+        first.trans(vm.to_bigint(symbol, value).then_eq(
+            λ z => Eval::pure(BigN::cast(sign, 0, z)), λ _ => Eval::pure(OfNat(0)), t,
+            λ z u => cong_fn(λ x => (Ok(x), u), BigN::zero_width(sign, z)),
+        ))
+    }
+
+    theorem width_number<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, w: JSSize, value: Value, s: S,
+    ):
+        vm.narrow(symbol, p, sign, Number(w.number()), value).run(s)
+        = vm.to_bigint(symbol, value).map(BigN::cast(sign, w.value)).run(s)
+    {
+        vm.width_first(symbol, p, sign, _, value, w, s, s, JSSize::index_after_length(vm, symbol, p, w, s))
+    }
+
+    theorem width_bigint<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, w: JSSize, z: ℤ, s: S):
+        vm.narrow(symbol, p, sign, Number(w.number()), BigInt(z)).run(s)
+        = (Ok(BigN::cast(sign, w.value, z)), s)
+    {
+        vm.width_number(symbol, p, sign, w, BigInt(z), s)
+    }
+
+    theorem width_zero_number<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, n: JSNumber, s: S):
+        vm.narrow(symbol, p, sign, Number(JSSize::zero.number()), Number(n)).run(s)
+        = vm.ops.error(TypeError).run(s)
+    {
+        have done := JSSize::index_after_length(vm, symbol, p, JSSize::zero, s);
+        have first := vm.width_zero(symbol, p, sign, _, Number(n), s, s, done);
+        first.trans(Eval::map_eq(vm.to_bigint(symbol, Number(n)), vm.ops.error(TypeError), λ _ => OfNat(0), s,
+            vm.to_bigint_number(symbol, n, s)))
+    }
+
+    // For known widths, the inner conversion may disappear even
+    // when converting the original argument throws or mutates the heap.
+    theorem narrow_twice<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, outer, inner: Bool, n, m: JSSize,
+        fits: n.value <= m.value,
+        v: Value, s: S,
+    ):
+        vm.narrow(symbol, p, inner, Number(m.number()), v).bind(
+            λ z => vm.narrow(symbol, p, outer, Number(n.number()), BigInt(z))
+        ).run(s)
+        = vm.narrow(symbol, p, outer, Number(n.number()), v).run(s)
+    {
+        let first := vm.narrow(symbol, p, inner, Number(m.number()), v);
+        let e := vm.to_bigint(symbol, v);
+        let f := λ (z: ℤ) => Eval::pure<S, ℤ>(BigN::cast(inner, m.value, z));
+        let g := λ (z: ℤ) => vm.narrow(symbol, p, outer, Number(n.number()), BigInt(z));
+        have a := Eval::bind_eq(first, e.bind(f), g, g, s,
+            vm.width_number(symbol, p, inner, m, v, s), λ _ _ => Refl());
+        have b := e.sequence(f, g, s);
+        have c := e.then_eq(λ z => f(z).bind(g), λ z => Eval::pure(BigN::cast(outer, n.value, z)), s, λ z t => {
+            have read := vm.width_bigint(symbol, p, outer, n, BigN::cast(inner, m.value, z), t);
+            read.trans(cong_fn(λ x => (Ok(x), t), BigN::collapse(outer, inner, n.value, m.value, fits, z)))
+        });
+        a.trans(b.symm).trans(c).trans(vm.width_number(symbol, p, outer, n, v, s).symm)
+    }
+}

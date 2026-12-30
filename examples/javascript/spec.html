@@ -823,6 +823,41 @@
       </emu-clause>
     </emu-clause>
 
+    <emu-clause id="sec-tobigint64" type="abstract operation">
+      <h1>
+        ToBigInt64 (
+          _argument_: an ECMAScript language value,
+        ): either a normal completion containing a BigInt or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _argument_ to one of 2<sup>64</sup> BigInt values in the inclusive interval from ℤ(-2<sup>63</sup>) to ℤ(2<sup>63</sup> - 1).</dd>
+      </dl>
+      <emu-alg>
+        1. Let _n_ be ? ToBigInt(_argument_).
+        1. Let _int64bit_ be ℝ(_n_) modulo 2<sup>64</sup>.
+        1. If _int64bit_ ≥ 2<sup>63</sup>, return ℤ(_int64bit_ - 2<sup>64</sup>).
+        1. Return ℤ(_int64bit_).
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-tobiguint64" type="abstract operation">
+      <h1>
+        ToBigUint64 (
+          _argument_: an ECMAScript language value,
+        ): either a normal completion containing a BigInt or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _argument_ to one of 2<sup>64</sup> BigInt values in the inclusive interval from *0*<sub>ℤ</sub> to ℤ(2<sup>64</sup> - 1).</dd>
+      </dl>
+      <emu-alg>
+        1. Let _n_ be ? ToBigInt(_argument_).
+        1. Let _int64bit_ be ℝ(_n_) modulo 2<sup>64</sup>.
+        1. Return ℤ(_int64bit_).
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-tostring" oldids="table-tostring-conversions" type="abstract operation">
       <h1>
         ToString (
@@ -2903,6 +2938,28 @@
             1. Return ℤ(ℝ(_number_)).
           </emu-alg>
         </emu-clause>
+      </emu-clause>
+
+      <emu-clause id="sec-bigint.asintn" type="built-in function">
+        <h1>BigInt.asIntN ( _bits_, _bigint_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. Set _bits_ to ? ToIndex(_bits_).
+          1. Set _bigint_ to ? ToBigInt(_bigint_).
+          1. Let _mod_ be ℝ(_bigint_) modulo 2<sup>_bits_</sup>.
+          1. If _mod_ ≥ 2<sup>_bits_ - 1</sup>, return ℤ(_mod_ - 2<sup>_bits_</sup>).
+          1. Return ℤ(_mod_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-bigint.asuintn" type="built-in function">
+        <h1>BigInt.asUintN ( _bits_, _bigint_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. Set _bits_ to ? ToIndex(_bits_).
+          1. Set _bigint_ to ? ToBigInt(_bigint_).
+          1. Return ℤ(ℝ(_bigint_) modulo 2<sup>_bits_</sup>).
+        </emu-alg>
       </emu-clause>
 
       <emu-clause id="sec-bigint.prototype.valueof" type="built-in function">

@@ -1,0 +1,14 @@
+// ECMA-262 modulo on mathematical integers is Euclidean. The divisor
+// here is always positive. Compare twice the residue to the modulus so
+// the signed threshold at width zero is 1/2, without natural subtraction.
+import self::bigint_conversions;
+import self::lengths;
+
+namespace BigN {
+    fn unsigned(w: ℕ, z: ℤ) → ℤ { z % OfNat(2 ^ w) }
+
+    fn signed(w: ℕ, z: ℤ) → ℤ {
+        let r := unsigned(w, z);
+        if OfNat(2 ^ w) <= r + r { r - OfNat(2 ^ w) } else { r }
+    }
+}

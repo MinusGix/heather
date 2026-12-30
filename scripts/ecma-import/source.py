@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "05ff61fc142a9c9dc6863a95dd62b082343e522bf61b24445348ed164047e7b9"
+SNAPSHOT_SHA256 = "63c171e4a22b5ea6da2685ddcc74d87f792b6316ca0b9ceaa1199a9b48139a4d"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -176,6 +176,13 @@ BIGINT_HEADERS = {
     NUMBER_BIGINT: f"NumberToBigInt ( _number_: a Number, {BIGINT_RESULT}",
     BIGINT: "BigInt ( _value_ )",
 }
+BIGINT_WIDTH = DIRECTORY / "bigint_width.hthr"
+WIDTH_HEADERS = {
+    "sec-tobigint64": f"ToBigInt64 ( {ARGUMENT}{BIGINT_RESULT}",
+    "sec-tobiguint64": f"ToBigUint64 ( {ARGUMENT}{BIGINT_RESULT}",
+    "sec-bigint.asintn": "BigInt.asIntN ( _bits_, _bigint_ )",
+    "sec-bigint.asuintn": "BigInt.asUintN ( _bits_, _bigint_ )",
+}
 CONSTRUCTORS = DIRECTORY / "constructors.hthr"
 CONSTRUCTOR_HEADERS = {
     "sec-number-constructor-number-value": "Number ( _value_ )",
@@ -339,6 +346,7 @@ HEADERS = {
     **CREATION_HEADERS,
     **CONSTRUCTOR_HEADERS,
     **BIGINT_HEADERS,
+    **WIDTH_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
     **THIS_HEADERS,

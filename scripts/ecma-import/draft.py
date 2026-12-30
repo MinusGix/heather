@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare draft helper calls in Date, String and Array with the released built-ins."""
+"""Compare draft helper calls in Date, String, Array and BigInt with the released built-ins."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -9,6 +9,7 @@ from textwrap import indent
 
 import index_model
 import size_model
+import fixed_width
 from conversions import HINTS, date_receiver, string_literal
 from references import Reader
 from source import (ARRAY_AT, ARRAY_LENGTH, TO_LENGTH, DATE, DIRECTORY, HEADERS, PARAMETER, POSITION_RESULT, Correction, clauses, correct, read_algorithms)
@@ -267,15 +268,18 @@ def main():
     if args.source:
         raw = args.source.read_bytes()
         snapshot, index = extract(raw), extract(raw, INDICES | SIZES)
+        widths = extract(raw, fixed_width.SELECTED)
     else:
         snapshot, index = (path.read_text(encoding="utf-8") for path in (SNAPSHOT, INDEX_SNAPSHOT))
-    files = {SNAPSHOT: snapshot, OUTPUT: generate(snapshot), INDEX_SNAPSHOT: index, INDEX_OUTPUT: indices(index)}
+        widths = fixed_width.SNAPSHOT.read_text(encoding="utf-8")
+    files = {SNAPSHOT: snapshot, OUTPUT: generate(snapshot), INDEX_SNAPSHOT: index, INDEX_OUTPUT: indices(index),
+             fixed_width.SNAPSHOT: widths, fixed_width.OUTPUT: fixed_width.generate(widths, REVISION)}
     for path, text in files.items():
         if args.write:
             path.write_text(text, encoding="utf-8")
         elif path.read_bytes() != text.encode("utf-8"):
             raise ValueError(f"{path.name} is stale, review and regenerate with --write")
-    print(f"Draft {REVISION[:12]}: ValidateStringOption in Date, clamped ToLength and ToAbsoluteIndex in String and Array")
+    print(f"Draft {REVISION[:12]}: ValidateStringOption in Date, clamped ToLength and ToAbsoluteIndex in String and Array, ToFixedSizeInteger in BigInt")
 
 
 if __name__ == "__main__":
