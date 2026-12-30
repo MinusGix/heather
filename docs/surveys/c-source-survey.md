@@ -482,6 +482,43 @@ calculus and a theorem about a linked object solve different parts of the
 problem. None of the above supplies a checked morphism between their various
 notions of memory.
 
+### Replacing one component and inferring its contract
+
+Three ideas from systems we did not run here suggest concrete experiments.
+
+* **Keep the other side of a call visible.**
+  [CompCertO](https://flint.cs.yale.edu/publications/compcerto.html)
+  states compiler correctness for components in terms of how they
+  interact. [CompCertM](https://github.com/snu-sf/CompCertM) gives a
+  worked example with mutually recursive C and assembly modules. It
+  requires a manual step for the assembly. Neither result follows from
+  running stock `clightgen`. For [libuv](c-libuv-errno.md), give the
+  wrapper and the allocator separate specifications. Allow the allocator
+  to change the error value during a call. Show that a client can rely on
+  its restoration only when the getter refers to the same live slot and
+  the callback leaves that slot writable. Then replace either side while
+  leaving the proof of the other intact.
+* **Propose the memory a function needs.**
+  [Quiver](https://plv.mpi-sws.org/quiver/paper-quiver.pdf)
+  ([Coq artifact](https://zenodo.org/records/12513280)) infers separation
+  logic specifications with guidance. Try inferring the accessible fields
+  along each path of `gzeof`. The ability to read a field and the fact
+  that a handle denotes a live stream are different obligations. A useful
+  suggestion tool would identify where the former is needed and ask for
+  the latter at the API boundary. Check the resulting contract at real
+  call sites to rule out inconvenient or vacuous preconditions.
+* **Generate local proof obligations.**
+  [QCP](https://www.qua.codes/en/doc/index.html) symbolically executes
+  annotated C and offers Rocq, Lean and Isabelle backends. Its
+  [2.2.2 release](https://qua.codes/releases/qcp-v2-2-2.html) separates
+  layout information from function specifications and tracks the active
+  member of unions. The [binary tools](https://www.qua.codes/en/doc/v2.2.2/getting-started/distribution.html)
+  require separate access. In Heather, start with the field accessors.
+  Generate the layout obligations once per build. At each use, show that
+  a particular object permits the requested access. Prove that discharging
+  these obligations implies the original interpreter judgment. Without
+  that last theorem the generator itself remains trusted.
+
 ## A native Heather experiment
 
 Try [the example](../../examples/c/README.md) before reading the machinery.
@@ -2119,7 +2156,12 @@ toolchains. A different compiler, path or library revision can change
 the files. Counts include transitive imports. For zlib and libuv the
 table uses a fresh check of the saved proof inputs against Heather
 `f86bc7414`. Individual build receipts and the interactive reports
-retain their original replay counts.
+retain their original replay counts. For example, the zlib replacement
+had 43,178 entries at `0aa5e070f`. Rebuilding at that revision reproduced
+the original wire file byte for byte. Comparing the names of the entries
+after accounting for the location of generated files explains the change
+to 43,169. Seventeen benchmark and example entries left the imports and
+eight reader entries joined them.
 
 | Output of [check.py](../../examples/c/check.py) and the library experiments | Declarations | Arena entries |
 | --- | ---: | ---: |
@@ -2158,7 +2200,10 @@ They can include local paths and the contents of private headers.
 
 We used a Linux x86-64 host, Python 3.12, GNU binutils, glibc, CMake
 3.31.10 with Makefiles, GCC 14.2, 15.3 and 16.2, Clang 22.1.8,
-MinGW-w64 GCC 14 and Wine 10. The freestanding Clang target needs no
+MinGW-w64 GCC 14 and Wine 10. Debian's `gcc-mingw-w64-x86-64-posix`
+package `14.2.0-19+27+b1` uses GCC `14.2.0-19`. Its driver reports
+`14-posix` and its version macros report 14.0.0.
+The freestanding Clang target needs no
 Windows SDK for these small examples. It does need platform headers to
 try hosted code. Use the actual [zlib tree](https://github.com/madler/zlib/tree/da607da739fa6047df13e66a2af6b8bec7c2a498)
 with `zconf.h` in place. CMake runs on a private copy.
