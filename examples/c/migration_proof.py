@@ -5,6 +5,7 @@ import re
 from audit import symbols
 from check import HERE, bytes_term, literal, require
 from linked_image import Image
+from migration_types import evidence
 from read import invoke, sha256
 
 
@@ -114,10 +115,11 @@ def case(kind, row, path):
     return lines, source, obj, inner
 
 
-def render(out, label, kind, c_object, client, region, links):
+def render(out, label, kind, c_object, client, region, links, public, consumer):
     require([r["stage"] for r in links] == ["original", "mixed", "replaced", "control"], "missing link")
     require(len({r["skip"] for r in links}) == 1, "call sites moved within main")
     lines = [f"namespace C::External::Bytes::Test_{label} {{",
+             *evidence(public, consumer),
              f"    theorem from_main: Statements::text = {literal(region)} {{ Refl() }}",
              array("client", client),
              array("c_object", c_object), f"    fn skip → ℕ {{ {links[0]['skip']} }}"]
@@ -153,9 +155,13 @@ def render(out, label, kind, c_object, client, region, links):
         OnDisk::mk(client_links, original_disk, mixed_disk, replaced_disk)
     }
 
-    theorem migration(seed: View, n: u64): Compared(build, seed, n) {
-        compare(build, linked, original_code, mixed_code, replaced_code,
-            original_places, mixed_places, replaced_places, Refl(), Refl(), Refl(), Refl(), Refl(), seed, n)
+    theorem migration(seed: View, n: u64):
+        Headers::Library(lib)
+            ∧ Headers::Client(consumer, outer_line, inner_line, Proof::header, Second::header)
+            ∧ Compared(build, seed, n)
+    {
+        ⟨definitions, prototypes, compare(build, linked, original_code, mixed_code, replaced_code,
+            original_places, mixed_places, replaced_places, Refl(), Refl(), Refl(), Refl(), Refl(), seed, n)⟩
     }
 
     theorem decoy: Disk::read(control_file, skip, proposed(build, control)) = Some(()) { Refl() }

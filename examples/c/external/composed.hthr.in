@@ -7,6 +7,7 @@ import self::caller::{
 import self::second;
 import examples::c::external::outcome;
 import examples::c::external::control;
+import examples::c::external::headers;
 import native::object::compose;
 import x86::Thread::View::{ View };
 import x86::Thread::Encoded;

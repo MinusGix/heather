@@ -1,0 +1,96 @@
+// In the LP64 build compare the declarations in compress.c and the
+// client, both definitions and both generated Heather declarations.
+// Retain integer type identity until after these comparisons.
+export import self::statements;
+export import examples::c::source::prototype;
+import std::core::option;
+import std::core::bool;
+import std::data::list::list;
+
+namespace C::External::Headers {
+    fn signature(id: Source::Text, k: Source::Typedef::Kind) → Source::Typedef::Interface {
+        Source::Typedef::Interface::mk(id, k, k)
+    }
+
+    fn wrapper → Source::Typedef::Interface { signature(b"compressBound", Source::Typedef::Kind::ulong) }
+
+    fn size → Source::Typedef::Interface { signature(b"compressBound_z", Source::Typedef::Kind::ulong) }
+
+    struct UnitText {
+        lines: List<Source::Text>,
+        header: Source::Typedef::Header(DataModel::lp64, lines),
+        outer: Source::Text,
+        inner: Source::Text,
+    }
+
+    fn UnitText::read(u: UnitText, input: Source::Text) → Option<Source::Typedef::Interface> {
+        Source::Typedef::prototype(DataModel::lp64, u.header.scope, input)
+    }
+
+    struct Declared(u: UnitText) {
+        outer: u.read(u.outer) = Some(wrapper),
+        inner: u.read(u.inner) = Some(size),
+    }
+
+    struct Library(u: UnitText) {
+        public: Declared(u),
+        first: Source::Typedef::definition(DataModel::lp64, u.header.scope, Expanded::compressBound) = Some(wrapper),
+        second: Source::Typedef::definition(DataModel::lp64, u.header.scope, Expanded::compressBound_z) = Some(size),
+        caller: Source::read_in(u.header.types(), [Bound::spec], b"compressBound", Expanded::compressBound)
+            = Some(Imported::LP64::compressBound),
+        leaf: Source::read_in(u.header.types(), [], b"compressBound_z", Expanded::compressBound_z)
+            = Some(Imported::compressBound_z),
+    }
+
+    struct Line {
+        offset: ℕ,
+        text: Source::Text,
+    }
+
+    fn Line::Occurs(l: Line, bytes: Source::Text) → Sort {
+        bytes.drop(l.offset).take(l.text.len()) = l.text
+    }
+
+    struct Client(u: UnitText, exported, generated: Line, a, b: Source::Text) {
+        public: Declared(u),
+        outer: exported.Occurs(a),
+        first: u.read(exported.text) = Some(signature(b"checked_bound", Source::Typedef::Kind::ulong)),
+        inner: generated.Occurs(b),
+        second: u.read(generated.text) = Some(size),
+        body: Source::read_declarations(u.header.types(), b"main", 32, [(b"n", Param::word(64))],
+            Statements::s.imports, Statements::text)
+            = Some(Source::Open::mk(Statements::s, [(b"wrapper", 64), (b"direct", 64)], Statements::pair)),
+    }
+
+    // Same widths, same prototypes, one different typedef. There is
+    // no single function type that both declarations specify.
+    fn edited(before, after: List<Source::Text>) → List<Source::Text> {
+        before ++ [b"typedef unsigned long long uint64_t;", ..after]
+    }
+
+    struct Conflict(u: UnitText, generated: Line) {
+        before: List<Source::Text>,
+        after: List<Source::Text>,
+        was: u.lines = before ++ [b"typedef __uint64_t uint64_t;", ..after],
+        now: Source::Typedef::Header(DataModel::lp64, edited(before, after)),
+        widths: now.types() = u.header.types(),
+        zlib: Source::Typedef::prototype(DataModel::lp64, now.scope, u.inner) = Some(size),
+        heather: Source::Typedef::prototype(DataModel::lp64, now.scope, generated.text)
+            = Some(signature(b"compressBound_z", Source::Typedef::Kind::ullong)),
+    }
+
+    fn takes_long(i: Source::Typedef::Interface) → Bool {
+        match i.argument {
+            ulong => true,
+            _ => false,
+        }
+    }
+
+    theorem incompatible(
+        u: UnitText, generated: Line, clash: Conflict(u, generated),
+    ): Source::Typedef::prototype(DataModel::lp64, clash.now.scope, u.inner)
+        = Source::Typedef::prototype(DataModel::lp64, clash.now.scope, generated.text) → Empty
+    {
+        λ agree => impossible_tf(cong_fn(takes_long, Option::some_inj(clash.zlib.symm.trans(agree).trans(clash.heather))))
+    }
+}

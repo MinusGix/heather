@@ -12,6 +12,7 @@ from audit import output_file, symbols
 from check import HERE, ROOT, CACHE, ZLIB_SOURCE, check, compilers, heather, require
 from compile_commands import Compilation, profile
 from migration_proof import inspect, proofs
+from migration_types import client_types, declarations
 from read import Reader, invoke, sha256, translation_unit
 from zlib_audit import selected
 from zlib_build import build_library, cases
@@ -61,6 +62,7 @@ def imported(private, build, cc):
     for fn in unit["definitions"]:
         fn["symbol"] = table.get(fn["function"])
     selected(build / "checked", unit, tree, expanded)
+    unit["interface"] = declarations(tree, expanded)
     return archive, body, unit
 
 
@@ -90,6 +92,7 @@ def trial(label, kind, cc, out, private, data):
     # GCC names the .i after the output, Clang after the input.
     saved, = client.parent.glob("*.i")
     expanded = saved.read_bytes()
+    interface = client_types(cc, saved, expanded, out)
     match, = re.finditer(rb"uint64_t wrapper = [^;\n]+;\s*uint64_t direct = [^;\n]+;", expanded)
     inputs = [client, archive, out / "wrapper.o", out / "size.o"]
     identity = {p: sha256(p.read_bytes()) for p in inputs}
@@ -111,9 +114,9 @@ def trial(label, kind, cc, out, private, data):
                "client": {"source_sha256": sha256((HERE / "zlib_caller.c").read_bytes()),
                           "expanded": str(saved), "expanded_sha256": sha256(expanded), "span": match.span(),
                           "declarations": match.group().decode("ascii"),
-                          "sha256": sha256(original), "compile": list(map(str, compile_args))},
+                          "sha256": sha256(original), "compile": list(map(str, compile_args)), "interface": interface},
                "links": results}
-    return receipt, (label, kind, obj, original, match.group(), results)
+    return receipt, (label, kind, obj, original, match.group(), results, unit["interface"], interface)
 
 
 def tools(extra_gcc):
