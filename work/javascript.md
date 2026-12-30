@@ -112,6 +112,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [The four Number predicates](../docs/library/javascript-safe-integers.md) agree with an independent symbolic evaluation of the ESMeta trees. `SafeInteger::accepted` proves the forward rounding claim for signed integers and both zeros. The converse fails exactly at ±(2⁵³ + 4i + 2) for i < 2⁵¹. `SafeInteger::count` numbers all 2⁵² disagreements without repetition. `shares_iff` proves the two comparisons with adjacent integer inputs suffice, even at overflow. `safe_result` uses the original integer before rounding. TC39 #4130 corrects the notes. The algorithm is unchanged. `safe_notes.py` checks both pins. `SafeNote::release` refutes the three former claims, `SafeNote::draft` proves the corrected ones, and `SafeNote::examples` checks both signed examples.
 
+[Integer conversion](../docs/library/javascript-safe-integers.md#when-conversion-stops-being-finite) makes `isInteger` and `isFinite` coincide after rounding any signed integer. The first magnitude that overflows is 2¹⁰²⁴ − 2⁹⁷⁰. `IntegerRounding::tail` counts the last 2⁹⁷⁰ finite inputs starting at the largest representable value. Six engines agreed on all 319 comparisons with the model at both signs of the boundaries.
+
 ## Remaining
 The caller supplies decimal formatting outside the index specialization, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript source parser. Iteration can diverge through repeated calls. Divergence inside any one call is still out of scope. Account for any prose left unresolved by a source parser.
 

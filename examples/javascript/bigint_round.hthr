@@ -1,0 +1,78 @@
+// Converting a mathematical integer to binary64 may round it to
+// a different integer or to infinity. No fractional result is possible.
+import self::overflow_limit;
+
+namespace IntegerRounding {
+    priv theorem nonnegative(
+        n: ℕ, f: Finite(binary64),
+        input: SafeInteger::NumberFor(OfNat(n), FFin(f)),
+    ): ∃ m: ℕ, fval(binary64, f) ≈ Rat::of_nat(m) {
+        if small: n < 2 ^ 53 {
+            have ⟨g, exact⟩ := DecimalKey::represent(n, le_of_lt(small));
+            have direct: SafeInteger::NumberFor(OfNat(n), FFin(g)) :=
+                ⟨fval(binary64, g), exact, rounds_exact(binary64, NearestEven, g)⟩;
+            have eq := SafeInteger::determinate(OfNat(n), FFin(f), FFin(g), input, direct);
+            ⟨n, Rat::field.trans(eq, exact)⟩
+        } else {
+            have ⟨m, exact⟩ := SafeInteger::large_even(n, f, le_of_not_lt(_, _, small), input);
+            ⟨m * 2, exact⟩
+        }
+    }
+
+    theorem integral(
+        n: ℤ, f: Finite(binary64),
+        input: SafeInteger::NumberFor(n, FFin(f)),
+    ): ∃ m: ℤ, fval(binary64, f) ≈ Rat::of_int(m) {
+        match n {
+            OfNat(k) => {
+                have ⟨m, exact⟩ := nonnegative(k, f, input);
+                ⟨OfNat(m), exact⟩
+            },
+            NegSucc(k) => {
+                have pos := SafeInteger::negative(NegSucc(k), FFin(f), input);
+                have ⟨m, exact⟩ := nonnegative(Succ(k), Finite::neg(binary64, f), pos);
+                have neg := fval_neg(binary64, f);
+                have same: fval(binary64, Finite::neg(binary64, f)) ≈ Rat::of_int(OfNat(m)) := exact;
+                have value: fval(binary64, f) ≈ -Rat::of_int(OfNat(m)) := by linarith(neg, same);
+                ⟨-OfNat(m), Rat::field.trans(value, Rat::field.symm(Rat::of_int_neg(OfNat(m))))⟩
+            },
+        }
+    }
+
+    theorem integer(
+        n: ℤ, r: JSNumber,
+        input: SafeInteger::NumberFor(n, r),
+    ): Number(r).is_integer() ↔ n.nat_abs() < limit {
+        have ok := finite(n, r, input);
+        ⟨λ h => ok.mp(Value::integer_finite(Number(r), h)), λ small => {
+            have yes := ok.mpr(small);
+            match r {
+                FFin(f) => {
+                    have ⟨m, exact⟩ := integral(n, f, input);
+                    Value::integer_iff(Number(FFin(f))).mpr(⟨m, JSNumber::integral_iff(f, m).mpr(exact)⟩)
+                },
+                Inf(_, _) => false_elim(impossible_ft(yes)),
+                NaN(_) => false_elim(impossible_ft(yes)),
+            }
+        }⟩
+    }
+
+    theorem no_nan(n: ℤ, r: JSNumber, input: SafeInteger::NumberFor(n, r)): Number(r).is_nan() = false {
+        match r {
+            FFin(_) => Refl(),
+            Inf(_, _) => Refl(),
+            NaN(_) => { have ⟨x, eq, bad⟩ := input; false_elim(bad) },
+        }
+    }
+
+    theorem predicates(n: ℤ):
+        let v := Number(SafeInteger::from_integer(n));
+        (v.is_finite() ↔ n.nat_abs() < limit)
+            ∧ (v.is_integer() ↔ n.nat_abs() < limit)
+            ∧ (v.is_safe_integer() ↔ n.nat_abs() < 2 ^ 53)
+            ∧ v.is_nan() = false
+    {
+        have result := SafeInteger::total(n);
+        ⟨finite(n, _, result), integer(n, _, result), SafeInteger::safe_result(n, _, result), no_nan(n, _, result)⟩
+    }
+}

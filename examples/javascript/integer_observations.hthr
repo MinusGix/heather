@@ -1,0 +1,113 @@
+// Small windows around each change in the five reported outcomes.
+// The same proof covers both signs. Indices count blocks of four.
+import self::rounding_windows;
+
+namespace IntegerRounding {
+    inductive Window {
+        SmallInputs,
+        ExactEnd,
+        FirstGap,
+        LastGap,
+        WideGrid,
+        NearMax,
+        PastMax,
+        BeforeTie,
+        AtTie,
+        NextPower,
+    }
+
+    fn magnitude(w: Window, k, r: ℕ) → ℕ {
+        let d := 4 * k + r;
+        match w {
+            SmallInputs => d,
+            ExactEnd => 2 ^ 53 - 16 + d,
+            FirstGap => 2 ^ 53 + 4 * k + r,
+            LastGap => 2 ^ 53 + 4 * (2 ^ 51 - 4 + k) + r,
+            WideGrid => 2 ^ 54 + d,
+            NearMax => largest - 16 + d,
+            PastMax => largest + d,
+            BeforeTie => limit - 16 + d,
+            AtTie => limit + d,
+            NextPower => 2 ^ 1024 + d,
+        }
+    }
+
+    fn signed(negative: Bool, n: ℕ) → ℤ { if negative { -OfNat(n) } else { OfNat(n) } }
+
+    fn stays(w: Window) → Bool {
+        match w {
+            AtTie => false,
+            NextPower => false,
+            _ => true,
+        }
+    }
+
+    fn small(w: Window) → Bool {
+        match w {
+            SmallInputs => true,
+            ExactEnd => true,
+            _ => false,
+        }
+    }
+
+    fn single(w: Window, r: ℕ) → Bool {
+        match w {
+            FirstGap => Nat::eq_bool(r, 2),
+            LastGap => Nat::eq_bool(r, 2),
+            _ => false,
+        }
+    }
+
+    priv theorem end(t, offset: ℕ, room: 16 <= t, fits: offset < 16): t - 16 + offset < t { by omega }
+
+    priv theorem around(a, b, offset: ℕ, room: a + 16 < b, fits: offset < 16):
+        (a <= a + offset) ∧ (a + offset < b) ∧ (a <= b - 16 + offset) ∧ (b - 16 + offset < b)
+    {
+        ⟨by omega, by omega, by omega, by omega⟩
+    }
+
+    priv theorem inside(t, k: ℕ, room: 4 <= t, small: k < 4): t - 4 + k < t { by omega }
+
+    priv theorem final(a, b, k: ℕ, lt: a < b): a <= b + k { by omega }
+
+    priv theorem block_end(k, r: ℕ, h: k < 4, p: r < 4): 4 * k + r < 16 { by omega }
+
+    theorem classified(w: Window, k, r: ℕ, block: k < 4, pos: r < 4):
+        Expected(magnitude(w, k, r), stays(w), small(w), single(w, r))
+    {
+        have ⟨low, _, before, after, top⟩ := thresholds;
+        let d := 4 * k + r;
+        have ok := block_end(k, r, block, pos);
+        have ⟨x, y, z, s⟩ := around(2 ^ 54, largest, d, before, ok);
+        have ⟨p, q, t, u⟩ := around(largest, limit, d, after, ok);
+        have span: 4 <= 2 ^ 51 := le_trans((by omega: 4 <= 51), le_of_lt(lt_two_pow(51)));
+        have below := le_trans(x, le_of_lt(y));
+        have high := le_trans(p, le_of_lt(q));
+        match w {
+            SmallInputs => early(d, lt_of_lt_of_le(ok, low)),
+            ExactEnd => early(_, end(_, _, low, ok)),
+            FirstGap => middle(k, r, lt_of_lt_of_le(block, span), pos),
+            LastGap => middle(_, r, inside(_, _, span, block), pos),
+            WideGrid => late(_, x, lt_of_lt_of_le(y, high)),
+            NearMax => late(_, z, lt_of_lt_of_le(s, high)),
+            PastMax => late(_, le_trans(below, p), q),
+            BeforeTie => late(_, le_trans(below, t), u),
+            AtTie => past(_, le_add_l(limit, d)),
+            NextPower => past(_, final(limit, 2 ^ 1024, d, top)),
+        }
+    }
+
+    theorem sample(w: Window, k, r: ℕ, neg: Bool, block: k < 4, pos: r < 4):
+        observe(signed(neg, magnitude(w, k, r))) =
+        ResultBits::mk(stays(w), stays(w), false, small(w), ! (small(w) || single(w, r)))
+    {
+        let n := magnitude(w, k, r);
+        have eq: signed(neg, n).nat_abs() = n := match neg {
+            false => Refl(),
+            true => nat_abs_neg(OfNat(n)),
+        };
+        apply observed;
+        rw(eq);
+        classified(w, k, r, block, pos)
+    }
+}

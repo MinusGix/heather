@@ -1,0 +1,81 @@
+// Evaluate the predicates after one conversion and compare the
+// results of rounding the two immediately adjacent integers.
+import self::bigint_round;
+import self::all_integers;
+
+namespace IntegerRounding {
+    struct ResultBits {
+        finite: Bool,
+        integer: Bool,
+        nan: Bool,
+        safe: Bool,
+        shared: Bool,
+    }
+
+    generate decidable_eq(ResultBits);
+
+    fn observe(n: ℤ) → ResultBits {
+        let v := Number(SafeInteger::from_integer(n));
+        ResultBits::mk(v.is_finite(), v.is_integer(), v.is_nan(), v.is_safe_integer(), SafeInteger::shares(n))
+    }
+
+    fn Expected(n: ℕ, finite, safe, exception: Bool) → Sort {
+        (finite = true ↔ n < limit) ∧ (safe = true ↔ n < 2 ^ 53) ∧ (exception = true ↔ SafeInteger::Exception(n))
+    }
+
+    priv theorem decide_same(a, b: Bool, p: Sort, left: a = true ↔ p, right: b = true ↔ p): a = b {
+        if x: a {
+            have y := right.mpr(left.mp(x));
+            x.trans(y.symm)
+        } else {
+            if y: b {
+                have wrong := left.mpr(right.mp(y));
+                rw(x) in wrong;
+                false_elim(impossible_ft(wrong))
+            } else {
+                Refl()
+            }
+        }
+    }
+
+    priv theorem not_shared(
+        n: ℤ, finite, safe, exception: Bool,
+        h: Expected(n.nat_abs(), finite, safe, exception),
+    ): SafeInteger::shares(n) = ! (safe || exception) {
+        have unique := SafeInteger::unique_iff(n);
+        have cases := SafeInteger::classification(n);
+        have fits := h.right.left;
+        have extra := h.right.right;
+        if small: safe {
+            have ok := cases.mpr(Inl(fits.mp(small)));
+            unique.mpr(ok)
+        } else {
+            if ex: exception {
+                have ok := cases.mpr(Inr(extra.mp(ex)));
+                unique.mpr(ok)
+            } else {
+                if hit: SafeInteger::shares(n) {
+                    Refl()
+                } else {
+                    match cases.mp(unique.mp(hit)) {
+                        Inl(low) => false_elim(impossible_ft(small.symm.trans(fits.mpr(low)))),
+                        Inr(other) => false_elim(impossible_ft(ex.symm.trans(extra.mpr(other)))),
+                    }
+                }
+            }
+        }
+    }
+
+    theorem observed(
+        n: ℤ, finite, safe, exception: Bool,
+        h: Expected(n.nat_abs(), finite, safe, exception),
+    ): observe(n) = ResultBits::mk(finite, finite, false, safe, ! (safe || exception)) {
+        let v := Number(SafeInteger::from_integer(n));
+        have ⟨f, i, s, nan⟩ := predicates(n);
+        have first := decide_same(v.is_finite(), finite, _, f, h.left);
+        have second := decide_same(v.is_integer(), finite, _, i, h.left);
+        have fourth := decide_same(v.is_safe_integer(), safe, _, s, h.right.left);
+        rw(observe, first, second, nan, fourth, not_shared(n, finite, safe, exception, h));
+        Refl()
+    }
+}

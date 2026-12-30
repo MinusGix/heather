@@ -19,6 +19,7 @@ import predicate_tree
 import visit_model
 import unicode_probes
 import access_probes
+import integer_probes
 import visit_probes
 import contracts
 import delete_probes
@@ -2085,6 +2086,56 @@ class SafeNoteTests(unittest.TestCase):
             safe_notes.compare_candidate(SNAPSHOT, full=True)
         with self.assertRaisesRegex(ValueError, "duplicate"):
             safe_notes.read(self.draft + self.draft)
+
+
+class IntegerProbeTests(unittest.TestCase):
+    def test_signed_inputs_and_tags(self):
+        p = integer_probes
+        cases = list(p.cases())
+        self.assertEqual(len(cases), 319)
+        self.assertEqual(len(set(c.term() for c in cases)), len(cases))
+        self.assertTrue(all(type(c.input()) is str for c in cases))
+        values = {int(c.input()) for c in cases}
+        self.assertEqual(len(values), len(cases))
+        self.assertEqual(values, {-n for n in values})
+        for edge in (2**53, 2**54, 2**1024 - 2**971, 2**1024 - 2**970):
+            self.assertTrue(set(range(edge - 16, edge + 16)) <= values)
+        for row in (None, True, [], [True] * 4, [True] * 6, [True] * 4 + [0], ["false"] * 5):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                p.observation(row)
+
+    def test_boundaries(self):
+        p = integer_probes
+        observed = {int(c.input()): p.predict(c) for c in p.cases()}
+        for n, finite, safe, shared in (
+            (2**53 - 1, True, True, False),
+            (2**53, True, False, True),
+            (-2**53 - 2, True, False, False),
+            (2**54 - 2, True, False, False),
+            (2**54 + 2, True, False, True),
+            (2**1024 - 2**970 - 1, True, False, True),
+            (2**1024 - 2**970, False, False, True),
+        ):
+            self.assertEqual(observed[n], p.observation([finite, finite, False, safe, shared]))
+            self.assertEqual(observed[n], observed[-n])
+
+    def test_collisions_and_overflow_need_proofs(self):
+        p = integer_probes
+        singleton = p.Case("FirstGap", 0, 2, True)
+        tie = p.Case("AtTie", 0, 0, False)
+        rows = [(c, p.predict(c)) for c in (singleton, tie)]
+        wrong = p.observation([True, True, False, False, True])
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "boundaries.hthr"
+            alternatives = [(singleton, wrong), (tie, wrong)]
+            probe_results.equations(p.INTEGERS, path, rows, alternatives)
+            checked = probe_results.check(path)
+            self.assertEqual(checked.returncode, 0, checked.stdout)
+            for proposals, differences in ((alternatives, []), (rows, [rows[0]])):
+                probe_results.equations(p.INTEGERS, path, proposals, differences)
+                failed = probe_results.check(path)
+                self.assertNotEqual(failed.returncode, 0, failed.stdout)
+                self.assertIn("boundaries.hthr:", failed.stdout)
 
 
 class NumberPredicateTests(unittest.TestCase):

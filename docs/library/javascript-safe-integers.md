@@ -122,6 +122,55 @@ The proof uses Heather's [binary64 rounding theorem](../../lib/std/float/round/r
 for this step. It does not model the general `Number` constructor or the
 evaluation of JavaScript source.
 
+## When conversion stops being finite
+
+Two thresholds determine all the predicate outcomes after rounding a BigInt.
+Write M = 2¹⁰²⁴ − 2⁹⁷¹ for the largest finite Number and
+T = 2¹⁰²⁴ − 2⁹⁷⁰ for the midpoint between M and 2¹⁰²⁴.
+
+| Original magnitude | `isFinite` | `isInteger` | `isNaN` | `isSafeInteger` |
+| --- | --- | --- | --- | --- |
+| Below 2⁵³ | true | true | false | true |
+| At least 2⁵³ and below T | true | true | false | false |
+| T or larger | false | false | false | false |
+
+The [predicate theorems](../../examples/javascript/bigint_round.hthr)
+hold for **every signed integer**. In particular `isInteger` detects
+overflow just as well as `isFinite` on this domain, even when conversion
+lost low bits. This does not hold on general Number inputs.
+
+[`IntegerRounding::tail`](../../examples/javascript/overflow_limit.hthr)
+proves that for any natural k, converting M + k gives M exactly when
+k < 2⁹⁷⁰. That is 2⁹⁷⁰ inputs counting M itself. At k = 2⁹⁷⁰ the tie
+goes to positive infinity because the significand of M is odd. The
+proof computes M and T from Heather's binary64 format parameters.
+[Negation](../../examples/javascript/safe_roundtrip.hthr) transfers a
+rounding witness to the other sign.
+
+### Comparing against JavaScript engines
+
+The [fixture](../../scripts/ecma-import/integer-cases.js) runs all four
+predicates on `Number(n)` and compares the results of converting `n` and
+its two neighbors with `===`. The inputs travel as decimal strings and
+become BigInts in the engine, preserving every low bit. Ten windows of
+16 magnitudes cover zero, the transitions at 2⁵³ and 2⁵⁴, M, T and 2¹⁰²⁴.
+Both signs are included, with zero counted once.
+
+```sh
+scripts/ecma-import/compare-integers.py --engine node --replay
+python3 scripts/ecma-import/shell_tests.py --engine node --group number-predicates target/ecma/test262
+```
+
+Each of Node 24 and 26, QuickJS, SpiderMonkey 128, Chromium 156 and
+Firefox 153 agreed on 319/319 inputs. The comparison writes a Heather
+equation justified by [`sample`](../../examples/javascript/integer_observations.hthr)
+for each input and requires a proof of inequality for any differing observation.
+The predictor uses integer arithmetic alone. A wrong prediction fails
+the proof even if every engine agrees with it. The input adapters and
+engine harness are tested separately from the theorem about the model.
+The four shells each passed 68 runs from 34 pinned Test262 files,
+including tests with non-numeric inputs.
+
 ## Checking the notes as claims
 
 [`safe_notes.py`](../../scripts/ecma-import/safe_notes.py) reads the

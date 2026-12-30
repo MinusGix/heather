@@ -1,0 +1,111 @@
+// Between 2^53 and 2^54 the low two bits decide whether the
+// rounding preimage is a singleton. Outside that interval, bounds
+// alone suffice for the five observations.
+import self::bigint_tests;
+
+namespace IntegerRounding {
+    priv theorem true_iff(P: Sort, p: P): true = true ↔ P { ⟨λ _ => p, λ _ => Refl()⟩ }
+
+    priv theorem false_iff(P: Sort, h: ¬P): false = true ↔ P {
+        ⟨λ p => false_elim(impossible_ft(p)), λ p => false_elim(h(p))⟩
+    }
+
+    priv theorem before(n, m: ℕ, h: m <= n): false = true ↔ n < m {
+        false_iff(n < m, λ lt => lt_irrefl(n, lt_of_lt_of_le(lt, h)))
+    }
+
+    priv theorem room(t, a, b: ℕ, small: 16 <= t, large: t * 2 * 2 * 2 <= a, high: a * 2 * 2 <= b):
+        (16 <= t * 2 * 2)
+            ∧ (t * 2 * 2 < t * 2 * 2 * 2)
+            ∧ (t * 2 * 2 * 2 + 16 < b - a * 2)
+            ∧ (b - a * 2 + 16 < b - a)
+            ∧ (b - a < b)
+    {
+        ⟨by omega, by omega, by omega, by omega, by omega⟩
+    }
+
+    theorem thresholds:
+        (16 <= 2 ^ 53) ∧ (2 ^ 53 < 2 ^ 54) ∧ (2 ^ 54 + 16 < largest) ∧ (largest + 16 < limit) ∧ (limit < 2 ^ 1024)
+    {
+        have lo: 16 <= 2 ^ 51 := le_trans((by omega: 16 <= 51), le_of_lt(lt_two_pow(51)));
+        have a := pow_le_pow_r(2, 54, 970, self_succ(1), by omega);
+        have b := pow_le_pow_r(2, 972, 1024, self_succ(1), by omega);
+        rw(-SafeInteger::shift(53), -SafeInteger::shift(52), -SafeInteger::shift(51)) in a;
+        rw(-SafeInteger::shift(971), -SafeInteger::shift(970)) in b;
+        have h := room(2 ^ 51, 2 ^ 970, 2 ^ 1024, lo, a, b);
+        rw(SafeInteger::shift(51), SafeInteger::shift(52), SafeInteger::shift(53), SafeInteger::shift(970)) in h;
+        h
+    }
+
+    priv theorem in_binade(t, i, r: ℕ, bound: i < t, small: r < 4):
+        (t * 2 * 2 <= t * 2 * 2 + 4 * i + r) ∧ (t * 2 * 2 + 4 * i + r < t * 2 * 2 * 2)
+    {
+        ⟨by omega, by omega⟩
+    }
+
+    theorem bounds(i, r: ℕ, bound: i < 2 ^ 51, small: r < 4):
+        (2 ^ 53 <= 2 ^ 53 + 4 * i + r) ∧ (2 ^ 53 + 4 * i + r < 2 ^ 54)
+    {
+        have h := in_binade(2 ^ 51, i, r, bound, small);
+        rw(SafeInteger::shift(51), SafeInteger::shift(52), SafeInteger::shift(53)) in h;
+        h
+    }
+
+    theorem window(n: ℕ, h: SafeInteger::Exception(n)): (2 ^ 53 <= n) ∧ (n < 2 ^ 54) {
+        have ⟨i, fits, eq⟩ := h;
+        rw(eq);
+        bounds(i, 2, fits, by omega)
+    }
+
+    priv theorem room_after(a, b, c: ℕ, x: a + 16 < b, y: b + 16 < c): a < c { by omega }
+
+    theorem filled: 2 ^ 54 < limit {
+        have ⟨lo, gap, middle, high, top⟩ := thresholds;
+        room_after(_, _, _, middle, high)
+    }
+
+    theorem early(n: ℕ, small: n < 2 ^ 53): Expected(n, true, true, false) {
+        have inside := lt_trans(small, lt_trans(thresholds.right.left, filled));
+        ⟨true_iff(_, inside), true_iff(_, small),
+            false_iff(_, λ ex => lt_irrefl(n, lt_of_lt_of_le(small, window(n, ex).left)))⟩
+    }
+
+    priv theorem late_bits(n: ℕ, large: 2 ^ 54 <= n):
+        (false = true ↔ n < 2 ^ 53) ∧ (false = true ↔ SafeInteger::Exception(n))
+    {
+        have order := le_trans(le_of_lt(thresholds.right.left), large);
+        ⟨before(n, _, order), false_iff(_, λ ex => lt_irrefl(n, lt_of_lt_of_le(window(n, ex).right, large)))⟩
+    }
+
+    theorem late(n: ℕ, large: 2 ^ 54 <= n, small: n < limit): Expected(n, true, false, false) {
+        ⟨true_iff(_, small), late_bits(n, large)⟩
+    }
+
+    theorem past(n: ℕ, large: limit <= n): Expected(n, false, false, false) {
+        ⟨before(n, _, large), late_bits(n, le_trans(le_of_lt(filled), large))⟩
+    }
+
+    priv theorem residue(t, i, j, r: ℕ, small: r < 4, eq: t + 4 * i + r = t + 4 * j + 2): r = 2 {
+        by omega
+    }
+
+    theorem middle(i, r: ℕ, bound: i < 2 ^ 51, small: r < 4):
+        Expected(2 ^ 53 + 4 * i + r, true, false, Nat::eq_bool(r, 2))
+    {
+        have ⟨lo, hi⟩ := bounds(i, r, bound, small);
+        ⟨true_iff(_, lt_trans(hi, filled)), before(_, _, lo), ⟨
+            λ bit => {
+                have eq: r = 2 := same_sound(bit);
+                rw(eq);
+                ⟨i, bound, Refl()⟩
+            },
+            λ ex => {
+                have ⟨j, ok, eq⟩ := ex;
+                rw(SafeInteger::example) in eq;
+                have same := residue(2 ^ 53, i, j, r, small, eq);
+                rw(same);
+                Refl()
+            },
+        ⟩⟩
+    }
+}

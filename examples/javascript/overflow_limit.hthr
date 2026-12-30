@@ -1,0 +1,190 @@
+// The overflow threshold is halfway from the largest finite value
+// to the next power of two. At the threshold the tie goes to infinity.
+import self::total_integer;
+
+namespace IntegerRounding {
+    fn limit → ℕ { 2 ^ 1024 - 2 ^ 970 }
+
+    priv theorem full(F: Format, all: F.cut = 0): Succ(max_mag(F)) = ftop(F) {
+        have pos := ftop_pos(F);
+        rw(max_mag, all);
+        by omega
+    }
+
+    priv theorem odd(F: Format, k: ℕ, frac: F.frac = Succ(k), all: F.cut = 0): ¬MaxEven(F) {
+        λ even => {
+            rw(MaxEven, lsb, frac, lsb_at) in even;
+            have next: Nat::Even(Succ(max_mag(F))) := { rw(full(F, all), ftop, fprec); even_pow_two(F.frac) };
+            not_even_succ_of_even(max_mag(F), even, next)
+        }
+    }
+
+    theorem tie_overflows: ¬TieStays(binary64, true) {
+        λ h => odd(binary64, 51, Refl(), Refl(), h.right)
+    }
+
+    priv theorem last(m, t: ℕ, eq: Succ(m) = t): Succ(m + m) = t * 2 - 1 { by omega }
+
+    priv theorem distance(F: Format, all: F.cut = 0): Succ(max_mag(F) + max_mag(F)) = 2 ^ Succ(fprec(F)) - 1 {
+        have eq := last(max_mag(F), ftop(F), full(F, all));
+        rw(ftop, SafeInteger::shift(fprec(F))) in eq;
+        eq
+    }
+
+    priv theorem at_power(
+        m, k: ℕ, F: Format,
+        top: Succ(max_mag(F) + max_mag(F)) = m,
+        exp: qmin(F) - OfNat(1) + OfNat(F.span) = OfNat(k),
+    ): ovf(F) ≈ Rat::of_nat(m * 2 ^ k) {
+        rw(ovf, ovf_h, top, fgrid);
+        have align := Dyadic::align_at(OfNat(m), qmin(F) - OfNat(1), F.span, OfNat(k), exp);
+        have whole: Dyadic::mk(OfNat(m), OfNat(k)).to_rat() ≈ Rat::of_nat(m * 2 ^ k) := Refl();
+        Rat::field.trans(align, whole)
+    }
+
+    priv theorem sub_power(k, e: ℕ): (2 ^ k - 1) * 2 ^ e = 2 ^ (k + e) - 2 ^ e {
+        have eq := cong_fn(λ m => m * 2 ^ e, sub_add_cancel(1, 2 ^ k, pow_two_pos(k)));
+        rw(add_mul_distr, mul_left_one) in eq;
+        rw(pow_add(2, k, e), -eq, add_sub_cancel);
+        Refl()
+    }
+
+    priv theorem threshold(
+        F: Format, e, h: ℕ,
+        all: F.cut = 0,
+        exp: qmin(F) - OfNat(1) + OfNat(F.span) = OfNat(e),
+        width: Succ(fprec(F)) + e = h,
+    ): ovf(F) ≈ Rat::of_nat(2 ^ h - 2 ^ e) {
+        have value := at_power(_, e, F, distance(F, all), exp);
+        have exact := sub_power(Succ(fprec(F)), e);
+        rw(width) in exact;
+        rw(exact) in value;
+        value
+    }
+
+    theorem halfway: ovf(binary64) ≈ Rat::of_nat(limit) {
+        threshold(binary64, 970, 1024, Refl(), Refl(), Refl())
+    }
+
+    priv theorem size(x: Rat, n: ℤ, eq: x ≈ Rat::of_int(n)): x.abs() ≈ Rat::of_nat(n.nat_abs()) {
+        Rat::abs_congr(eq)
+    }
+
+    theorem below(n: ℤ, x: Rat, eq: x ≈ Rat::of_int(n)): x.abs() < ovf(binary64) ↔ n.nat_abs() < limit {
+        have mag := size(x, n, eq);
+        ⟨λ h => Rat::lt_of_of_int_lt(OfNat(n.nat_abs()), OfNat(limit), Rat::field.lt_congr(h, mag, halfway)),
+            λ h => Rat::field.lt_congr(DecimalKey::nat_lt(_, _, h), Rat::field.symm(mag), Rat::field.symm(halfway))⟩
+    }
+
+    priv theorem negative(q, edge: Rat, under: q <= -edge): edge <= q.abs() {
+        by linarith(under, Rat::neg_le_abs(q))
+    }
+
+    theorem finite(n: ℤ, r: JSNumber, h: SafeInteger::NumberFor(n, r)): Number(r).is_finite() ↔ n.nat_abs() < limit {
+        have ⟨x, eq, rounded⟩ := h;
+        have condition := below(n, x, eq);
+        match r {
+            FFin(f) => {
+                have inside: x.abs() < ovf(binary64) := match rounded.right(()) {
+                    Inl(ok) => ok,
+                    Inr(tie) => false_elim(tie_overflows(tie.left)),
+                };
+                ⟨λ _ => condition.mp(inside), λ _ => Refl()⟩
+            },
+            Inf(false, p) => {
+                have large := Rat::field.le_trans(rounded.left, Rat::le_abs(x));
+                ⟨λ bad => false_elim(impossible_ft(bad)),
+                    λ small => false_elim(Rat::field.not_lt_of_le(large, condition.mpr(small)))⟩
+            },
+            Inf(true, p) => {
+                have large := negative(x, ovf(binary64), rounded.left);
+                ⟨λ bad => false_elim(impossible_ft(bad)),
+                    λ small => false_elim(Rat::field.not_lt_of_le(large, condition.mpr(small)))⟩
+            },
+            NaN(_) => false_elim(rounded),
+        }
+    }
+
+    fn largest → ℕ { 2 ^ 1024 - 2 ^ 971 }
+
+    priv theorem last_mag(m, w: ℕ, eq: Succ(m) = w): m = w - 1 { by omega }
+
+    priv theorem highest(
+        f: Finite(binary64), e, h: ℕ,
+        sign: f.sign = false,
+        exp: f.bexp = 1074 + e,
+        mag: Succ(f.mag) = 2 ^ 53,
+        width: 53 + e = h,
+    ): fval(binary64, f) ≈ Rat::of_nat(2 ^ h - 2 ^ e) {
+        have value := SafeInteger::shifted(f, e, sign, exp);
+        rw(last_mag(_, _, mag), sub_power(53, e), width) in value;
+        value
+    }
+
+    priv theorem top_mag(F: Format, all: F.cut = 0): Succ(max_finite(F).mag) = ftop(F) {
+        full(F, all)
+    }
+
+    theorem maximum: fval(binary64, max_finite(binary64)) ≈ Rat::of_nat(largest) {
+        highest(max_finite(binary64), 971, 1024, Refl(), Refl(), top_mag(binary64, Refl()), Refl())
+    }
+
+    // There are 2^970 integers at or above the largest finite value
+    // which still convert to that very Number.
+    theorem plateau(n: ℕ, start: largest <= n, stop: n < limit):
+        SafeInteger::NumberFor(OfNat(n), FFin(max_finite(binary64)))
+    {
+        if h: largest = n {
+            rw(-h);
+            ⟨_, maximum, rounds_exact(binary64, NearestEven, max_finite(binary64))⟩
+        } else {
+            have lt: largest < n := by omega;
+            have under := below(OfNat(n), Rat::of_nat(n), Refl()).mpr(stop);
+            have large := Order::lt_of_le_of_lt::<Rat>(
+                Rat::field.le_of_same(maximum), DecimalKey::nat_lt(_, _, lt),
+            );
+            ⟨_, Refl(), last_even(binary64, _, last_exceeds(binary64, _, large), λ _ => Inl(under))⟩
+        }
+    }
+
+    theorem past_limit(n: ℕ, large: limit <= n): SafeInteger::NumberFor(OfNat(n), Inf(false, ())) {
+        have high := Rat::field.le_trans(Rat::field.le_of_same(halfway), DecimalKey::nat_le(_, _, large));
+        ⟨Rat::of_nat(n), Refl(), high, λ h => false_elim(tie_overflows(h))⟩
+    }
+
+    priv theorem width(a, b: ℕ, low: a * 2 <= b): b - a * 2 + a = b - a { by omega }
+
+    theorem span: largest + 2 ^ 970 = limit {
+        have low := pow_le_pow_r(2, 971, 1024, self_succ(1), by omega);
+        rw(-SafeInteger::shift(970)) in low;
+        have h := width(_, _, low);
+        rw(SafeInteger::shift(970)) in h;
+        h
+    }
+
+    priv theorem offset(a, b, c, k: ℕ, range: a + b = c): a + k < c ↔ k < b {
+        ⟨λ h => by omega, λ h => by omega⟩
+    }
+
+    theorem tail(k: ℕ):
+        (SafeInteger::NumberFor(OfNat(largest + k), FFin(max_finite(binary64))) ↔ k < 2 ^ 970)
+            ∧ (SafeInteger::NumberFor(OfNat(largest + k), Inf(false, ())) ↔ 2 ^ 970 <= k)
+    {
+        let n := largest + k;
+        have fits := offset(_, _, _, k, span);
+        ⟨⟨λ h => fits.mp(finite(OfNat(n), FFin(max_finite(binary64)), h).mp(Refl())),
+            λ small => plateau(n, le_add_l(largest, k), fits.mpr(small))⟩,
+            ⟨
+                λ h => if small: k < 2 ^ 970 {
+                    false_elim(impossible_ft(finite(OfNat(n), Inf(false, ()), h).mpr(fits.mpr(small))))
+                } else {
+                    by omega
+                },
+                λ h => past_limit(n, if lt: n < limit {
+                    false_elim(lt_irrefl(k, lt_of_lt_of_le(fits.mp(lt), h)))
+                } else {
+                    by omega
+                }),
+            ⟩⟩
+    }
+}

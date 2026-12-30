@@ -18,6 +18,10 @@ from source import TARGET
 REVISION = "3bdf15a6e251c469fea90cc613486b84272785a7"
 STRING_IS_WELL_FORMED = "test/built-ins/String/prototype/isWellFormed"
 STRING_TO_WELL_FORMED = "test/built-ins/String/prototype/toWellFormed"
+NUMBER_FINITE = "test/built-ins/Number/isFinite"
+NUMBER_INTEGER = "test/built-ins/Number/isInteger"
+NUMBER_NAN = "test/built-ins/Number/isNaN"
+NUMBER_SAFE = "test/built-ins/Number/isSafeInteger"
 STRING_AT = "test/built-ins/String/prototype/at"
 STRING_CHAR_AT = "test/built-ins/String/prototype/charAt"
 STRING_CHAR_CODE_AT = "test/built-ins/String/prototype/charCodeAt"
@@ -87,6 +91,10 @@ SELECT = {
 }
 DONE = "doneprintHandle.js"
 HELPERS = {
+    NUMBER_FINITE: ("isConstructor.js", "propertyHelper.js"),
+    NUMBER_INTEGER: ("isConstructor.js", "propertyHelper.js"),
+    NUMBER_NAN: ("isConstructor.js", "propertyHelper.js"),
+    NUMBER_SAFE: ("isConstructor.js", "propertyHelper.js"),
     STRING_IS_WELL_FORMED: ("isConstructor.js", "propertyHelper.js"),
     STRING_TO_WELL_FORMED: ("isConstructor.js", "propertyHelper.js"),
     STRING_AT: ("propertyHelper.js",),
@@ -120,6 +128,10 @@ HELPERS = {
     WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
 }
 PINS = {
+    NUMBER_FINITE: "e246b9bb4b894a76ae110f72e367b08b486108f306c734d0af413b4f5c048107",
+    NUMBER_INTEGER: "3b95632db13aec7e94199ca9df09f0751f3b923c91f55e8343202cbc53d9a723",
+    NUMBER_NAN: "7f6eac92aaa73e4e66b27156b2160ee3dbc0cffa5c78a86f36a596764f5d2c79",
+    NUMBER_SAFE: "e48d55b56814e755d9a6b80d13235a12692d2ea5e680ae9a237ef841d81f9b9e",
     STRING_IS_WELL_FORMED: "da72c9b48d2162a023019b03cb9958560a074d4ded7f4587d1a1ae64c437d784",
     STRING_TO_WELL_FORMED: "bd0fd44a0de9da340f2d011f174957028163258520063601ba300995d00982ce",
     STRING_AT: "35f1dcc521e4dfd10ba35219289d448f64bbc0514b1d1b337cfa838a2b114234",
@@ -185,12 +197,13 @@ LABELS = {LT: "<", GT: ">", LE: "<=", GE: ">=",
           DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in", ELEMENTS: "class elements",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
 LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") for folder in PINS
-               if folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/",
+               if folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
                                      "test/built-ins/String/", "test/built-ins/StringIteratorPrototype/"))})
 GROUPS = {"collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,
                           SET_HAS, SET_ADD, SET_DELETE, SET_CLEAR, SET_SIZE),
           "forEach": (MAP_FOREACH, SET_FOREACH),
           "strings": (STRING_IS_WELL_FORMED, STRING_TO_WELL_FORMED),
+          "number-predicates": (NUMBER_FINITE, NUMBER_INTEGER, NUMBER_NAN, NUMBER_SAFE),
           "access": (STRING_AT, STRING_CHAR_AT, STRING_CHAR_CODE_AT, STRING_CODE_POINT_AT),
           "codePoints": (STRING_CODE_POINT_AT, STRING_FROM_CODE_POINT, STRING_ITERATOR, STRING_NEXT),
           "upsert": (MAP_GET_OR_INSERT, MAP_GET_OR_INSERT_COMPUTED),

@@ -71,14 +71,22 @@ namespace SafeInteger {
         by linarith(edge, order)
     }
 
+    theorem large_even(
+        n: ℕ, f: Finite(binary64),
+        large: 2 ^ 53 <= n,
+        value: NumberFor(OfNat(n), FFin(f)),
+    ): ∃ m: ℕ, fval(binary64, f) ≈ Rat::of_nat(m * 2) {
+        have ⟨q, eq, rounded⟩ := value;
+        have above := high(f, corner(1), Rat::of_nat(n), Rat::of_nat(2 ^ 53), q, corner_value(1),
+            DecimalKey::nat_le(_, _, large), eq, rounded);
+        even_grid(f, above)
+    }
+
     theorem unique_even(n: ℕ, large: 2 ^ 53 <= n, only: Unique(OfNat(n))):
         ∃ m: ℕ, n = m * 2 ∧ ∃ f: Finite(binary64), fval(binary64, f) ≈ Rat::of_nat(n)
     {
         have ⟨f, value⟩ := finite(n, only);
-        have ⟨q, eq, rounded⟩ := value;
-        have above := high(f, corner(1), Rat::of_nat(n), Rat::of_nat(2 ^ 53), q, corner_value(1),
-            DecimalKey::nat_le(_, _, large), eq, rounded);
-        have ⟨m, result⟩ := even_grid(f, above);
+        have ⟨m, result⟩ := large_even(n, f, large, value);
         have self: NumberFor(OfNat(m * 2), FFin(f)) :=
             ⟨fval(binary64, f), result, rounds_exact(binary64, NearestEven, f)⟩;
         have equal := only.right(FFin(f), value, _, self);
