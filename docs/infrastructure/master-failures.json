@@ -46,5 +46,11 @@
     "date": "2026-12-30T01:33:41Z",
     "failed": 8,
     "summary": "Ran scripts/test --isolate for each on a clean checkout. Both native_read cases (a_block_is_used_up_by_a_change and long_functions_are_read), algebra_bounds and algebra_without_axioms (selective creal import), core_in_order (259 vs 261 after bool), growth (ring with 16 unknowns), prop_inductive_and_prop_struct_scope_controls (HiddenProp) and programs_in_bench_give_the_answers_of_c (sum and kruskal_lists)."
+  },
+  {
+    "commit": "8f47c229e31014e7cb79ef444e9b673fa21b0dc3",
+    "date": "2026-12-30T02:15:45Z",
+    "failed": 1,
+    "summary": "Separate from the suite, replayed the full wire file of lib/std/data/bitvec/byte.hthr in the reference kernel at default fuel on clean master. Only BitVec::is_digit_iff exhausted the 100 million steps. Fixed in 1fd3a9704, see byte-digit-replay."
   }
 ]
