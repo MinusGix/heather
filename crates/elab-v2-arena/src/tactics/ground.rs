@@ -146,6 +146,8 @@ struct Ground<'e, 'a, 'b> {
     unused: Vec<usize>,
     /// Whether to go without case splits.
     whole: bool,
+    /// Whether the shallow-first concrete rewrite pass is active (kept heads stay folded).
+    shallow: bool,
     copies: Table<Local>,
     universes: HashMap<k::LevelExpr, u32>,
     lists: HashMap<Vec<u32>, u32>,
@@ -470,7 +472,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let truth = [el.a.put(N::Global(no, 0))?, el.a.put(N::Global(yes, 0))?];
         let boolean = el.a.put(N::Global(boolean, 0))?;
         Ok(Self {
-            el, d, inside: 0, context: vec![], variables: vec![], holes: vec![], places: Table::default(), fixed: HashMap::default(), typed: HashMap::default(), occurring: (Local::NAT, HashMap::default()), guarded: HashMap::default(), typed_by: HashMap::default(), in_result: HashMap::default(), atoms: Table::default(), focus: vec![], listed, names: known.iter().map(|(id, k)| (*k, *id)).collect(), known, theorems: Default::default(), walks: Walks::default(), rules: vec![], offers: vec![], sides: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], whole: false, copies: Table::default(),
+            el, d, inside: 0, context: vec![], variables: vec![], holes: vec![], places: Table::default(), fixed: HashMap::default(), typed: HashMap::default(), occurring: (Local::NAT, HashMap::default()), guarded: HashMap::default(), typed_by: HashMap::default(), in_result: HashMap::default(), atoms: Table::default(), focus: vec![], listed, names: known.iter().map(|(id, k)| (*k, *id)).collect(), known, theorems: Default::default(), walks: Walks::default(), rules: vec![], offers: vec![], sides: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], whole: false, shallow: false, copies: Table::default(),
             universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), rooted: Table::default(), became: HashMap::default(), became_log: vec![],
             values: Table::default(), first: HashMap::default(), passing: vec![], carrying: Table::default(), left: false, inner_places: Table::default(), small: HashMap::default(), folds: HashMap::default(), sizes: Table::default(),
             open: Table::default(), claims: Table::default(), lawful: HashMap::default(),
@@ -556,17 +558,24 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     fn run(&mut self, goal: Local, facts: &[(Local, Local, bool)]) -> Result<Local> {
         if facts.is_empty() && let Some(proof) = self.run_alone(goal)? { return Ok(proof) }
-        let (types, mut given) = (self.enter_variables()?, VecDeque::new());
-        for &(proof, prop, back) in facts {
-            let f = self.enter_fact(prop, proof)?;
+        let types = self.enter_variables()?;
+        let goal = self.enter(goal)?;
+        let vars = self.context.clone();
+        let entered: Vec<(Fact, bool, bool)> = facts.iter()
+            .map(|&(proof, prop, back)| {
+                let closed = self.el.a.unsolved(prop)? == 0 && self.el.a.unsolved(proof)? == 0;
+                Ok((self.enter_fact(prop, proof)?, back, closed))
+            })
+            .collect::<Result<_>>()?;
+        if let Some(proof) = self.shallow_given(&entered, goal)? { return self.abstracted(proof, &vars) }
+        let mut given = VecDeque::new();
+        for (f, back, _) in entered {
             let atoms = self.stuck_parts(f.prop)?;
             self.focus.extend_from_slice(&atoms);
             self.given.insert(f.proof);
             if !self.general(f, back)? && !self.both_ways(f, back)? { given.push_back(f); self.offer(f)?; }
         }
         self.keep_rules()?;
-        let goal = self.enter(goal)?;
-        let vars = self.context.clone();
         if let Some(proof) = self.given_alone(given.clone(), goal)? { return self.abstracted(proof, &vars) }
         let mut queue = self.facts_around(types)?;
         queue.extend(given);
@@ -589,6 +598,148 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             return Err(err(format!("ground: {}", self.stuck.take().unwrap_or_else(|| "too many cases".into()))));
         };
         self.abstracted(proof, &vars)
+    }
+
+    /// Try solving `goal` directly from concrete `given` equations without
+    /// unfolding the non-listed functions that appear inside them. Runs before
+    /// `stuck_parts`/`general` so small bitvec/record packers (e.g. `Flags::toBits`)
+    /// are never expanded when the given equations already rewrite the goal to
+    /// `Refl()` or a simple `Bool` reduction. On failure, all state is restored.
+    fn shallow_given(&mut self, entered: &[(Fact, bool, bool)], goal: Local) -> Result<Option<Local>> {
+        if entered.is_empty() || self.context.is_empty() { return Ok(None) }
+        let mut concrete = VecDeque::new();
+        let mut sides = vec![];
+        for &(f, _, closed) in entered {
+            if !closed { continue }
+            let prop = self.exposed(f.prop)?;
+            if let N::Id(_, l, r) = self.el.a.get(prop) {
+                concrete.push_back(f);
+                sides.push(l);
+                sides.push(r);
+            }
+        }
+        if sides.is_empty() { return Ok(None) }
+        let goal_exposed = self.exposed(goal)?;
+        let mut goal_heads = HashSet::default();
+        {
+            let mut todo = vec![goal_exposed];
+            let mut seen = self.walks.start();
+            while let Some(x) = todo.pop() {
+                if !seen.insert(x) { continue }
+                self.el.a.tick(0)?;
+                todo.extend(self.el.a.get(x).children());
+                if let (N::Global(id, _), args) = self.el.a.head_args(x) && !args.is_empty() {
+                    goal_heads.insert(id);
+                }
+            }
+        }
+        let mut extra = vec![];
+        {
+            let mut todo = sides;
+            let mut seen = self.walks.start();
+            while let Some(x) = todo.pop() {
+                if !seen.insert(x) { continue }
+                self.el.a.tick(0)?;
+                todo.extend(self.el.a.get(x).children());
+                let (N::Global(id, _), args) = self.el.a.head_args(x) else { continue };
+                if args.is_empty() || self.el.module.built_by(id).is_some() || self.known.contains_key(&id) || self.listed.contains(&id) { continue }
+                let mut target = id;
+                if !goal_heads.contains(&id) {
+                    for _ in 0..8 {
+                        let Some(next) = self.is_pure_wrapper(target)? else { break };
+                        if self.known.contains_key(&next) || self.listed.contains(&next) { target = next; break }
+                        target = next;
+                        if goal_heads.contains(&target) { break }
+                    }
+                }
+                if !self.known.contains_key(&target) && !self.listed.contains(&target) && !self.kept.contains(&target) {
+                    extra.push(target);
+                }
+            }
+        }
+        if extra.is_empty() { return Ok(None) }
+        let saved_kept = self.kept.clone();
+        let saved_rules = self.rules.clone();
+        let saved_given = self.given.clone();
+        let saved_plain = self.plain.clone();
+        let (passing, became) = (self.passing.len(), self.became_log.len());
+        for f in &concrete { self.given.insert(f.proof); }
+        self.kept.extend(extra);
+        self.shallow = true;
+        self.values.clear();
+        self.blocked.clear();
+        self.masks.clear();
+        self.atoms.clear();
+        const SHALLOW_FUEL: usize = 50_000;
+        let kept_fuel = self.el.a.allot(SHALLOW_FUEL);
+        let attempt = (|| -> Result<Option<Local>> {
+            let mut s = State { facts: vec![], equations: vec![], index: HashMap::default(), queue: concrete, goal, depth: 0, said: vec![] };
+            let mut moves: Vec<(Local, Local)> = vec![];
+            let proof = loop {
+                if let Some(bad) = self.saturate(&mut s)? { break Some(self.absurd(s.goal, bad)?) }
+                let g = self.value(s.goal)?;
+                s.goal = g;
+                if let Some(e) = self.redex(&s, g)? {
+                    let back = self.turned(e.ty, e.left, e.proof)?;
+                    let motive = self.motive_back(&e, g)?;
+                    moves.push((motive, back));
+                    s.goal = self.swapped_along(g, e.left, e.right, e.ty, e.proof)?;
+                    continue;
+                }
+                let shape = self.exposed(g)?;
+                let shape = self.value(shape)?;
+                if shape != g { s.goal = shape; continue }
+                break self.obvious(&s, g)?;
+            };
+            let Some(mut p) = proof else { return Ok(None) };
+            for (motive, back) in moves.into_iter().rev() { p = self.el.a.put(N::J(motive, p, back))?; }
+            Ok(Some(p))
+        })();
+        self.el.a.give_back(kept_fuel);
+        self.shallow = false;
+        if let Ok(Some(proof)) = attempt {
+            // Retire any open holes in unused arguments (e.g. polymorphic
+            // theorems or `_` passed alongside concrete equations) so
+            // `with_ground` cleans them up just as `general` would have.
+            let mut todo = vec![];
+            for &(f, _, closed) in entered {
+                if !closed {
+                    todo.push(f.prop);
+                    todo.push(f.proof);
+                }
+            }
+            let mut seen = self.walks.start();
+            while let Some(x) = todo.pop() {
+                if !seen.insert(x) { continue }
+                self.el.a.tick(0)?;
+                if let N::Meta(m) = self.el.a.get(x)
+                    && !self.context.contains(&x)
+                    && !self.variables.contains(&x)
+                {
+                    if !self.holes.contains(&x) { self.holes.push(x); }
+                    todo.push(self.el.a.hole_type(m));
+                }
+                todo.extend(self.el.a.get(x).children());
+            }
+            return Ok(Some(proof));
+        }
+        self.kept = saved_kept;
+        self.rules = saved_rules;
+        self.given = saved_given;
+        self.plain = saved_plain;
+        self.leave_branch(passing, became);
+        self.values.clear();
+        self.blocked.clear();
+        self.masks.clear();
+        self.atoms.clear();
+        self.claims.clear();
+        self.doubts.clear();
+        self.stuck = None;
+        match attempt {
+            Ok(_) => Ok(None),
+            Err(e) if kept_fuel > 0 && e.message == "fuel" && !self.el.a.levels.stop.as_ref().is_some_and(crate::Stop::asked) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// A proof from the given facts alone, without cases. What is around can be large
