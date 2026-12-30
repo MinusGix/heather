@@ -1,0 +1,75 @@
+// Model a second call at the same stack depth. Reuse the return
+// address and the exact memory after installation. No assumptions
+// about what an allocator would do after we arrive there.
+export import self::observed;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Calls;
+import x86::State::Control;
+import std::data::bitvec::ring;
+
+namespace C::Install::Machine::Example {
+    fn request(p: Load, w: View, n: u64) → View {
+        w with {
+            rip = bv(p.pair.call.entry, 64),
+            gpr = Resize::Machine::Example::args(p.pair.wrapper.target(), w.gpr, n) with { rsp = sp }
+        }
+    }
+
+    theorem size(p: Load, w: View, n: u64): p.pair.wrapper.target().first(request(p, w, n)) = n {
+        rw(request);
+        match p.pair.wrapper.target() {
+            sysv => Refl(),
+            windows => Refl(),
+        }
+    }
+
+    namespace Observed({ text: Source::Text }, { p: Load }, { seed: View }, { old, args: Raw }, { w: View },
+        h: Observed(text, p, seed, old, args, w)) {
+        theorem ready(
+            l: Placed(p),
+            n: u64,
+            low: Store::Dynamic::positive(n) = true → chosen(old, args).malloc.to_nat() < 2 ^ 47,
+        ): Next(p.pair, 0, own(p), start(p, seed, old, args), w, request(p, w, n)) {
+            have call: Called(own(p), request(p, w, n)) := ⟨
+                stack_read(p),
+                {
+                    have back_pc: request(p, w, n).returnTo() = back := h.saved;
+                    rw(back_pc);
+                    le_of_leb(Refl())
+                },
+                h.ran.machine.saved.back.up,
+            ⟩;
+            let t := l.area(start(p, seed, old, args), Refl()).slots;
+            ⟨
+                BitVec::zero_add(_).symm,
+                l.malloc,
+                call,
+                λ _ => { rw(at_base); λ a g => Inr(t.malloc.writes(a, g)) },
+                λ _ => Refl(),
+                λ pos => {
+                    rw(h.pc);
+                    have val: Store::Dynamic::positive(p.pair.wrapper.target().first(request(p, w, n))) = true := pos;
+                    rw(size) in val;
+                    low(val)
+                },
+            ⟩
+        }
+
+        theorem follow(
+            { q: Resize::Library::Texts },
+            proof: Both(text, q, p.pair), l: Placed(p),
+            n: u64,
+            low: Store::Dynamic::positive(n) = true → chosen(old, args).malloc.to_nat() < 2 ^ 47,
+            policy: Store::Dynamic::Policy, s: Store::Dynamic::Thread,
+        ):
+            Eventually(own(p), Resize::Machine::Reached(p.pair.wrapper, own(p), request(p, w, n),
+                chosen(old, args).malloc, policy, s), request(p, w, n))
+        {
+            have visit := proof.visit(h.ran, h.ready(l, n, low), l.sound, policy, s);
+            rw(h.pc) in visit;
+            visit
+        }
+    }
+}

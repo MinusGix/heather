@@ -1,0 +1,65 @@
+// Associate a checked fragment with its file addresses, its source
+// arguments and the resolved pointer. A common load bias is allowed.
+export import self::forward;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Image;
+import std::core::option;
+import std::data::bitvec::ring;
+
+namespace C::Install::Zeroed {
+    struct Given(l: Link, own: Rights, bias, handler: Linear, v: View) {
+        start: v.rip = bias + bv(l.client.entry, 64),
+        body: own.Holds(v.rip, l.client.bytes),
+        called: Called(own, v),
+        low: (bias + bv(l.thunk.entry, 64)).to_nat() < 2 ^ 47,
+        stub: own.Holds(bias + bv(l.thunk.entry, 64), l.thunk.bytes),
+        read: own.Reads(Range::mk(bias + bv(l.thunk.address, 64), 8)),
+        installed: v.mem.word(64, 8, bias + bv(l.thunk.address, 64)) = handler,
+        valid: handler.to_nat() < 2 ^ 47,
+    }
+
+    struct Arrived(text: Source::Text, t: Object::Target, own: Rights, v: View, handler: Linear, w: View) {
+        callee: At(t, own, v, handler, w),
+        source: Source::Zeroed::read(text).map(λ c => c.args(t.first(v))) =
+            Some((t.first(w), Accessor::second(t, w))),
+    }
+
+    struct Verified(text: Source::Text, t: Object::Target, l: Link) {
+        parsed: Source::Zeroed::read(text) = Some(expected),
+        linked: Match(t, l),
+    }
+
+    namespace Verified({ text: Source::Text }, { t: Object::Target }, { l: Link }, proof: Verified(text, t, l)) {
+        theorem run(
+            { own: Rights }, { bias, handler: Linear }, { v: View },
+            sound: Rights::Sound(own),
+            h: Given(l, own, bias, handler, v),
+        ): Eventually(own, Arrived(text, t, own, v, handler), v) {
+            let m := proof.linked;
+            let code := [move(t), one(t), direct(l.direct)];
+            have bytes: own.Holds(v.rip, Code::bytes(code) ++ []) := { rw(append_nil, -m.call); h.body };
+            have hop: dest(v.rip, l.direct) = bias + bv(l.thunk.entry, 64) := { rw(h.start, shifted, m.lands); Refl() };
+            have addr: cell(dest(v.rip, l.direct), l.indirect) = bias + bv(l.thunk.address, 64) := {
+                rw(hop, adjusted, m.slot);
+                Refl()
+            };
+            have pc: pointer(v, l.direct, l.indirect) = handler := { rw(pointer, addr); h.installed };
+            have g: Enter(t, own, v, l.direct, l.indirect) :=
+                ⟨⟨sound, Code::right_with(own.features, code, m.body), Code::placed_in(own, v.rip, code, [], bytes)⟩,
+                    h.called, { rw(hop); h.low }, { rw(hop, -m.jump); h.stub },
+                    AsmLine::RightWith::of(own.features, _, m.stub), { rw(addr); h.read }, { rw(pc); h.valid }⟩;
+            have visit := go(t, own, v, l.direct, l.indirect, g);
+            rw(pc) in visit;
+            Eventually::weaken(own := own, P := At(t, own, v, handler),
+                Q := Arrived(text, t, own, v, handler), v := v, visit, λ w a => ⟨a, {
+                    rw(proof.parsed, a.count, a.size);
+                    Refl()
+                }⟩)
+        }
+    }
+}

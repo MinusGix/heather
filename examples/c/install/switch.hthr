@@ -1,0 +1,57 @@
+// Two distinct, non-null function addresses from the client. Any of
+// the four proposed entries may be null. No restriction on the bits
+// in the old table's other three slots is needed for this experiment.
+export import self::imported;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import std::core::bool;
+import std::data::bitvec::ring;
+
+namespace C::Install::Machine::Example {
+    fn replacement(p: Load) → Linear { bv(p.link.client.entry, 64) }
+
+    struct Addresses(p: Load, prior: Linear) {
+        old: beq(prior, bv(0, 64)) = false,
+        new: beq(replacement(p), bv(0, 64)) = false,
+        different: beq(prior, replacement(p)) = false,
+        original: prior.to_nat() < 2 ^ 47,
+        fresh: replacement(p).to_nat() < 2 ^ 47,
+    }
+
+    struct Trial(p: Load, prior: Linear, old, args: Raw) {
+        initial: old.malloc = prior,
+        input: args.malloc = bv(0, 64) ∨ args.malloc = replacement(p),
+    }
+
+    namespace Trial({ p: Load }, { prior: Linear }, { old, args: Raw }, h: Trial(p, prior, old, args)) {
+        theorem rejected(no: any(args) = true): chosen(old, args).malloc = prior { rw(chosen, no); h.initial }
+
+        theorem accepted(ok: any(args) = false): chosen(old, args).malloc = replacement(p) {
+            rw(chosen, ok);
+            match h.input {
+                Inl(z) => { rw(any, missing, z) in ok; impossible_tf(ok) },
+                Inr(eq) => eq,
+            }
+        }
+
+        theorem low(a: Addresses(p, prior)): chosen(old, args).malloc.to_nat() < 2 ^ 47 {
+            Bool::branch(any(args), λ bad => { rw(h.rejected(bad)); a.original },
+                λ ok => { rw(h.accepted(ok)); a.fresh }, any(args), Refl())
+        }
+    }
+
+    namespace Observed({ text: Source::Text }, { p: Load }, { seed: View }, { old, args: Raw }, { w: View },
+        h: Observed(text, p, seed, old, args, w)) {
+        theorem jump(
+            l: Placed(p), low: p.resolved.to_nat() < 2 ^ 47,
+            v: View,
+            to: v.rip = replacement(p), call: Called(own(p), v), same: v.mem = w.mem,
+        ): Zeroed::Given(p.link, own(p), 0, p.resolved, v) {
+            ⟨to.trans(BitVec::zero_add(_).symm), { rw(to); l.zeroed }, call,
+                { rw(BitVec::zero_add); l.lands }, { rw(BitVec::zero_add); l.stub },
+                { rw(BitVec::zero_add); l.reads }, { rw(same, BitVec::zero_add); h.resolved(l) }, low⟩
+        }
+    }
+}

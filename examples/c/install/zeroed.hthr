@@ -1,0 +1,55 @@
+// The client's second allocator is a forwarding definition. Keep the
+// arguments in source order. Conversion of the literal 1 to size_t is
+// exact, and both actual arguments are free of side effects.
+export import self::read;
+import std::core::option;
+
+namespace C::Install::Zeroed {
+    inductive Argument {
+        one,
+        input,
+    }
+
+    fn Argument::value(a: Argument, n: u64) → u64 {
+        match a {
+            one => 1,
+            input => n,
+        }
+    }
+
+    struct Call {
+        count: Argument,
+        size: Argument,
+    }
+
+    fn Call::args(c: Call, n: u64) → u64 × u64 { (c.count.value(n), c.size.value(n)) }
+
+    fn expected → Call { Call::mk(Argument::one, Argument::input) }
+}
+
+namespace C::Source::Zeroed {
+    fn definition → Parser<Text, Install::Zeroed::Call> {
+        let start := symbol(b"static").then(Allocator::void_ptr).then(symbol(b"zeroed"));
+        let param <- start.then(grouped(symbol(b"size_t").then(name(standard))));
+        if distinct([param, b"calloc", b"size_t"]) {
+            let one := symbol(b"1").map(λ _ => Install::Zeroed::Argument::one);
+            let arg := symbol(param).map(λ _ => Install::Zeroed::Argument::input);
+            let open := symbol(b"{").then(symbol(b"return")).then(symbol(b"calloc")).then(symbol(b"("));
+            let a <- open.then(arg.or(one)).before(symbol(b","));
+            let b <- arg.or(one).before(symbol(b")")).before(symbol(b";")).before(symbol(b"}"));
+            Parser::pure(Install::Zeroed::Call::mk(a, b))
+        } else {
+            Parser::fail("unshadowed function and type")
+        }
+    }
+
+    fn read(input: Text) → Option<Install::Zeroed::Call> {
+        match tokens.whole(input) {
+            Err(_) => None,
+            Ok(ts) => match definition.whole(ts) {
+                Err(_) => None,
+                Ok(program) => Some(program),
+            },
+        }
+    }
+}

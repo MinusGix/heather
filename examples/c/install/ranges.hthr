@@ -1,0 +1,109 @@
+// The actual linked order differs between the two systems. Include
+// the allocator table, the three functions, the linkage stub and the
+// import slot. Only the last slot gets its value from the loader.
+export import self::compose;
+export import self::resolved;
+export import examples::c::resize::exercise;
+import x86::Thread::Image;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import std::core::option;
+
+namespace C::Install::Machine::Example {
+    struct Load {
+        pair: Pair,
+        link: Zeroed::Link,
+        resolved: Linear,
+    }
+
+    fn stack → Stack { Resize::Machine::Example::stack }
+
+    fn sp → Linear { Resize::Machine::Example::sp }
+
+    fn back → Linear { Resize::Machine::Example::back }
+
+    fn wrapper(p: Load) → Part { Resize::Machine::Example::text(p.pair.call) }
+
+    fn setter(p: Load) → Part { Resize::Machine::Example::text(p.pair.site.linked) }
+
+    fn data(p: Load) → Part { Resize::Machine::Example::table(p.pair.site.linked) }
+
+    fn base(p: Load) → Linear { bv(p.pair.site.linked.address, 64) }
+
+    fn client(p: Load) → Part { Resize::Machine::Example::text(p.link.client) }
+
+    fn thunk(p: Load) → Part { Resize::Machine::Example::text(p.link.thunk) }
+
+    fn got(p: Load) → Linear { bv(p.link.thunk.address, 64) }
+
+    fn imports(p: Load) → Part { Part::mk(p.link.thunk.address, Use::read, List::replicate(8, 0)) }
+
+    fn image(p: Load) → Image {
+        Image::mk(p.pair.site.linked.entry, if p.pair.setter.win {
+            [client(p), wrapper(p), setter(p), thunk(p), data(p), imports(p)]
+        } else {
+            [thunk(p), client(p), wrapper(p), setter(p), imports(p), data(p)]
+        })
+    }
+
+    fn own(p: Load) → Rights { image(p).rights(stack, p.pair.setter.needs()) }
+
+    fn bytes(p: Load, m: Bytewise) → Bytewise {
+        λ a => match image(p).at(a) {
+            Some((_, x)) => x,
+            None => m(a),
+        }
+    }
+
+    fn mapped(p: Load, m: Bytewise) → Bytewise {
+        bytes(p, m).write(8, got(p), p.resolved)
+    }
+
+    theorem client_in(p: Load): Mem(client(p), image(p).parts) {
+        rw(image);
+        match p.pair.setter.win {
+            true => Inl(Refl()),
+            false => Inr(Inl(Refl())),
+        }
+    }
+
+    theorem wrapper_in(p: Load): Mem(wrapper(p), image(p).parts) {
+        rw(image);
+        match p.pair.setter.win {
+            true => Inr(Inl(Refl())),
+            false => Inr(Inr(Inl(Refl()))),
+        }
+    }
+
+    theorem setter_in(p: Load): Mem(setter(p), image(p).parts) {
+        rw(image);
+        match p.pair.setter.win {
+            true => Inr(Inr(Inl(Refl()))),
+            false => Inr(Inr(Inr(Inl(Refl())))),
+        }
+    }
+
+    theorem thunk_in(p: Load): Mem(thunk(p), image(p).parts) {
+        rw(image);
+        match p.pair.setter.win {
+            true => Inr(Inr(Inr(Inl(Refl())))),
+            false => Inl(Refl()),
+        }
+    }
+
+    theorem data_in(p: Load): Mem(data(p), image(p).parts) {
+        rw(image);
+        match p.pair.setter.win {
+            true => Inr(Inr(Inr(Inr(Inl(Refl()))))),
+            false => Inr(Inr(Inr(Inr(Inr(Inl(Refl())))))),
+        }
+    }
+
+    theorem imports_in(p: Load): Mem(imports(p), image(p).parts) {
+        rw(image);
+        match p.pair.setter.win {
+            true => Inr(Inr(Inr(Inr(Inr(Inl(Refl())))))),
+            false => Inr(Inr(Inr(Inr(Inl(Refl()))))),
+        }
+    }
+}

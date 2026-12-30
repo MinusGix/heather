@@ -1,0 +1,67 @@
+// Populate the return slot and install an arbitrary prior table.
+// No condition on register contents or on which pointers are null.
+export import self::image;
+import x86::Thread::Calls;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::State::Control;
+import std::data::bitvec::ring;
+
+namespace C::Install::Machine::Example {
+    fn enter(win: Bool, r: Gprs, a: Raw) → Gprs {
+        if win {
+            r with { rcx = a.malloc, rdx = a.realloc, r8 = a.calloc, r9 = a.free }
+        } else {
+            r with { rdi = a.malloc, rsi = a.realloc, rdx = a.calloc, rcx = a.free }
+        }
+    }
+
+    fn blank(p: Load, seed: View, args: Raw) → View {
+        seed with {
+            rip = bv(p.pair.site.linked.entry, 64),
+            gpr = enter(p.pair.setter.win, seed.gpr, args) with { rsp = sp },
+            flags = seed.flags with { df = false },
+            mem = mapped(p, seed.mem).write(8, sp, back)
+        }
+    }
+
+    fn start(p: Load, seed: View, old, args: Raw) → View {
+        let v := blank(p, seed, args);
+        v with { mem = set(v.mem, locations(base(p)), old) }
+    }
+
+    theorem at_base(p: Load): p.pair.site.table(0) = base(p) { BitVec::zero_add(_) }
+
+    namespace Initial(p: Load, seed: View, old, args: Raw) {
+        theorem input: values(p.pair.setter.win, start(p, seed, old, args)) = args {
+            rw(start, blank, values);
+            match p.pair.setter.win {
+                true => match args {
+                    Table::mk(_, _, _, _) => Refl(),
+                },
+                false => match args {
+                    Table::mk(_, _, _, _) => Refl(),
+                },
+            }
+        }
+
+        theorem table: observe(start(p, seed, old, args).mem, p.pair.site.table(0)) = old {
+            rw(at_base);
+            exact(blank(p, seed, args).mem, base(p), old)
+        }
+
+        theorem back_at(l: Placed(p)): start(p, seed, old, args).returnTo() = back {
+            let v := blank(p, seed, args);
+            have init: v.returnTo() = back := here(mapped(p, seed.mem), sp, back);
+            preserved(l.area(v, Refl()).slots, old).trans(init)
+        }
+
+        theorem entry(l: Placed(p)): Entry(p.pair.setter, p.pair.site, 0, own(p), start(p, seed, old, args)) {
+            let v := start(p, seed, old, args);
+            have call: Called(own(p), v) := ⟨stack_read(p),
+                { rw(back_at(p, seed, old, args, l)); le_of_leb(Refl()) }, Refl()⟩;
+            ⟨BitVec::zero_add(_).symm, l.install, λ _ yes => yes, call,
+                λ _ => { rw(at_base); l.area(v, Refl()) }⟩
+        }
+    }
+}

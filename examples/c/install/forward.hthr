@@ -1,0 +1,78 @@
+// Follow the three instructions in zeroed and the indirect jump in
+// calloc's import entry. The last PC is a value read from memory.
+export import self::linkage;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Rules;
+import x86::Thread::Program;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+
+namespace C::Install::Zeroed {
+    struct At(t: Object::Target, own: Rights, v: View, handler: Linear, w: View) {
+        pc: w.rip = handler,
+        called: Called(own, w),
+        count: t.first(w) = bv(1, 64),
+        size: Accessor::second(t, w) = t.first(v),
+        stack: w.gpr.rsp = v.gpr.rsp,
+        memory: w.mem = v.mem,
+        vectors: w.vec = v.vec,
+        saved: w.saved() = v.saved(),
+    }
+
+    fn pointer(v: View, d, i: ℕ) → Linear { v.mem.word(64, 8, cell(dest(v.rip, d), i)) }
+
+    struct Enter(t: Object::Target, own: Rights, v: View, d, i: ℕ) {
+        client: Program(own, v.rip, [move(t), one(t), direct(d)]),
+        called: Called(own, v),
+        lands: dest(v.rip, d).to_nat() < 2 ^ 47,
+        thunk: own.Holds(dest(v.rip, d), indirect(i).bytes),
+        decode: AsmLine::RightWith(own.features, indirect(i)),
+        read: own.Reads(Range::mk(cell(dest(v.rip, d), i), 8)),
+        low: pointer(v, d, i).to_nat() < 2 ^ 47,
+    }
+
+    theorem go(
+        t: Object::Target, own: Rights, v: View, d, i: ℕ,
+        g: Enter(t, own, v, d, i),
+    ): Eventually(own, At(t, own, v, pointer(v, d, i)), v) {
+        match t generalizing (g) {
+            sysv => {
+                let ok := g.client.sound;
+                let code := g.client.right;
+                let held := g.client.placed;
+                let post := At(Object::Target::sysv, own, v, pointer(v, d, i));
+                have end := Rights::reading(cell(dest(v.rip, d), i), 8, g.read);
+                Eventually::whole_instr(own := own, Q := post, ok, v, move(Object::Target::sysv).bytes, move(Object::Target::sysv).instr, Refl(),
+                    code.fst.decodes, held.fst, λ _ => (), λ _ =>
+                    Eventually::whole_instr(own := own, Q := post, ok, _, one(Object::Target::sysv).bytes, one(Object::Target::sysv).instr, Refl(),
+                        code.snd.fst.decodes, held.snd.fst, λ _ => (), λ _ =>
+                        Eventually::whole_instr(own := own, Q := post, ok, _, direct(d).bytes, direct(d).instr, Refl(),
+                            code.snd.snd.fst.decodes, held.snd.snd.fst, λ _ => (g.lands, ()), λ _ =>
+                            Eventually::whole_instr(own := own, Q := post, ok, _, indirect(i).bytes, indirect(i).instr, Refl(),
+                                g.decode.decodes, g.thunk, λ _ => (end, (g.low, ())), λ _ =>
+                                Eventually::now(_, ⟨Refl(), ⟨g.called.readable, g.called.lands, g.called.up⟩,
+                                    Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩)))))
+            },
+            windows => {
+                let ok := g.client.sound;
+                let code := g.client.right;
+                let held := g.client.placed;
+                let post := At(Object::Target::windows, own, v, pointer(v, d, i));
+                have end := Rights::reading(cell(dest(v.rip, d), i), 8, g.read);
+                Eventually::whole_instr(own := own, Q := post, ok, v, move(Object::Target::windows).bytes, move(Object::Target::windows).instr, Refl(),
+                    code.fst.decodes, held.fst, λ _ => (), λ _ =>
+                    Eventually::whole_instr(own := own, Q := post, ok, _, one(Object::Target::windows).bytes, one(Object::Target::windows).instr, Refl(),
+                        code.snd.fst.decodes, held.snd.fst, λ _ => (), λ _ =>
+                        Eventually::whole_instr(own := own, Q := post, ok, _, direct(d).bytes, direct(d).instr, Refl(),
+                            code.snd.snd.fst.decodes, held.snd.snd.fst, λ _ => (g.lands, ()), λ _ =>
+                            Eventually::whole_instr(own := own, Q := post, ok, _, indirect(i).bytes, indirect(i).instr, Refl(),
+                                g.decode.decodes, g.thunk, λ _ => (end, (g.low, ())), λ _ =>
+                                Eventually::now(_, ⟨Refl(), ⟨g.called.readable, g.called.lands, g.called.up⟩,
+                                    Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩)))))
+            },
+        }
+    }
+}

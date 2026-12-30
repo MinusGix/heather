@@ -1,0 +1,58 @@
+// The loader's binding survives both installation and the transfer
+// through uv__malloc. In particular this uses separation from the
+// whole table, not just the malloc slot.
+export import self::request;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Calls;
+
+namespace C::Install::Machine::Example {
+    theorem outside(
+        m: Bytewise, addr, a: Linear, t: Raw,
+        away: Range::mk(addr, 32).Apart(slot(a)),
+    ): word_at(set(m, locations(addr), t), a) = word_at(m, a) {
+        have part: (i: ℕ) → i + 8 <= 32 → slot(addr + bv(i, 64)).Apart(slot(a)) :=
+            λ i h b g => away(b, Range::part(addr, 32, i, 8, h, b, g));
+        have first := part(0, le_of_leb(Refl()));
+        rw(Linear::plus_zero) in first;
+        let b := addr + bv(8, 64);
+        let c := addr + bv(16, 64);
+        let d := addr + bv(24, 64);
+        let m1 := m.write(8, addr, t.malloc);
+        let m2 := m1.write(8, b, t.realloc);
+        let m3 := m2.write(8, c, t.calloc);
+        kept(m3, d, t.free, a, part(24, le_of_leb(Refl()))).trans(
+            kept(m2, c, t.calloc, a, part(16, le_of_leb(Refl())))
+        ).trans(
+            kept(m1, b, t.realloc, a, part(8, le_of_leb(Refl())))
+        ).trans(kept(m, addr, t.malloc, a, first))
+    }
+
+    namespace Placed({ p: Load }, l: Placed(p)) {
+        theorem away: Range::mk(base(p), 32).Apart(slot(got(p))) {
+            Range::apart(_, _, l.offset, l.reverse)
+        }
+
+        theorem initial(seed: View, old, args: Raw): word_at(start(p, seed, old, args).mem, got(p)) = p.resolved {
+            have init := here(bytes(p, seed.mem), got(p), p.resolved);
+            have stack := kept(mapped(p, seed.mem), sp, back, got(p), Range::apart(_, _, l.below_sp, l.above));
+            outside(blank(p, seed, args).mem, base(p), got(p), old, l.away).trans(stack).trans(init)
+        }
+    }
+
+    namespace Observed({ text: Source::Text }, { p: Load }, { seed: View }, { old, args: Raw }, { w: View },
+        h: Observed(text, p, seed, old, args, w)) {
+        theorem resolved(l: Placed(p)): word_at(w.mem, got(p)) = p.resolved {
+            let v := start(p, seed, old, args);
+            have initial := l.initial(seed, old, args);
+            match h.ran.machine.effects {
+                Inl(no) => { rw(no.right.right); initial },
+                Inr(yes) => {
+                    rw(yes.right.right, Form::stored, h.ran.located, at_base);
+                    outside(v.mem, base(p), got(p), values(p.pair.setter.win, v), l.away).trans(initial)
+                },
+            }
+        }
+    }
+}

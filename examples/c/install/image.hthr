@@ -1,0 +1,83 @@
+// Permission and separation facts for the linked ranges.
+export import self::ranges;
+import x86::Thread::View::{ View };
+import x86::Thread::Image;
+import x86::Thread::Start::{ Stack::has };
+import x86::Thread::Pieces;
+import x86::Thread::Calls;
+import x86::Thread::Shows;
+import x86::Thread::Ranges;
+import std::core::option;
+
+namespace C::Install::Machine::Example {
+    struct Placed(p: Load) {
+        ordered: image(p).ordered(),
+        below: image(p).ends_by(stack.low),
+        low: 32 <= Bits::toNat(sp - base(p)),
+        high: 8 <= Bits::toNat(base(p) - sp),
+        offset: 32 <= Bits::toNat(got(p) - base(p)),
+        reverse: 8 <= Bits::toNat(base(p) - got(p)),
+        above: 8 <= Bits::toNat(sp - got(p)),
+        below_sp: 8 <= Bits::toNat(got(p) - sp),
+        lands: bv(p.link.thunk.entry, 64).to_nat() < 2 ^ 47,
+    }
+
+    theorem stack_read(p: Load): own(p).Reads(slot(sp)) {
+        λ a h => Inr(image(p).stack_writes(stack, p.pair.setter.needs(), a, stack.has(Resize::Machine::Example::low_stack,
+            stack.top(), 8, le_of_leb(Refl()), le_of_leb(Refl()), a, h)))
+    }
+
+    namespace Placed({ p: Load }, l: Placed(p)) {
+        theorem sound: Rights::Sound(own(p)) {
+            image(p).sound(stack, p.pair.setter.needs(), l.ordered, Resize::Machine::Example::low_stack)
+        }
+
+        theorem malloc: own(p).Holds(bv(p.pair.call.entry, 64), p.pair.call.bytes) {
+            image(p).runs(stack, p.pair.setter.needs(), l.ordered, image(p).apart(stack, l.below),
+                wrapper(p), wrapper_in(p), Refl())
+        }
+
+        theorem install: own(p).Holds(bv(p.pair.site.linked.entry, 64), p.pair.site.linked.bytes) {
+            image(p).runs(stack, p.pair.setter.needs(), l.ordered, image(p).apart(stack, l.below),
+                setter(p), setter_in(p), Refl())
+        }
+
+        theorem zeroed: own(p).Holds(bv(p.link.client.entry, 64), p.link.client.bytes) {
+            image(p).runs(stack, p.pair.setter.needs(), l.ordered, image(p).apart(stack, l.below),
+                client(p), client_in(p), Refl())
+        }
+
+        theorem stub: own(p).Holds(bv(p.link.thunk.entry, 64), p.link.thunk.bytes) {
+            image(p).runs(stack, p.pair.setter.needs(), l.ordered, image(p).apart(stack, l.below),
+                thunk(p), thunk_in(p), Refl())
+        }
+
+        theorem reads: own(p).Reads(slot(got(p))) {
+            λ a h => {
+                let i := Bits::toNat(a - got(p));
+                have ⟨b, at⟩ := Resize::Machine::Example::cell(imports(p).bytes, i, h);
+                have here := image(p).byte_at(l.ordered, imports(p), imports_in(p), i, b, at);
+                have at_a: image(p).at(a) = Some((Use::read, b)) := { rw(-Linear::reach(got(p), a)); here };
+                image(p).reads(stack, p.pair.setter.needs(), a, _, at_a)
+            }
+        }
+
+        theorem writes: own(p).Writes(Range::mk(base(p), 32)) {
+            λ a h => {
+                let i := Bits::toNat(a - base(p));
+                have ⟨b, at⟩ := Resize::Machine::Example::cell(data(p).bytes, i, h);
+                have here := image(p).byte_at(l.ordered, data(p), data_in(p), i, b, at);
+                have at_a: image(p).at(a) = Some((Use::write, b)) := { rw(-Linear::reach(base(p), a)); here };
+                image(p).writes(stack, p.pair.setter.needs(), a, b, at_a)
+            }
+        }
+
+        theorem apart: Range::mk(base(p), 32).Apart(slot(sp)) {
+            Range::apart(_, _, l.low, l.high)
+        }
+
+        theorem area(v: View, top: v.gpr.rsp = sp): Area(own(p), v, base(p)) {
+            ⟨l.writes, { rw(View::top, top); l.apart }⟩
+        }
+    }
+}

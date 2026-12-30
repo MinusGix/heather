@@ -1,0 +1,63 @@
+// From the second entry, either return null without calling anyone,
+// reach the old callback, or reach calloc with the arguments computed
+// by the new callback. The abstract policy predicts the malloc result.
+// It makes no assertion that either runtime allocator implements it.
+export import self::switch;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Rules;
+import std::core::bool;
+
+namespace C::Install::Machine::Example {
+    struct Finish(client: Source::Text, p: Load, prior: Linear, old, args: Raw, w: View, n: u64,
+        a: Store::Dynamic::Policy, s: Store::Dynamic::Thread, final: View) {
+        last: View,
+        from_malloc: Resize::Machine::Reached(p.pair.wrapper, own(p), request(p, w, n), chosen(old, args).malloc, a, s, last),
+        result: (Store::Dynamic::positive(n) = false ∧ ZObject::Returned(request(p, w, n), 0, final))
+            ∨ (Store::Dynamic::positive(n) = true ∧ (
+                (any(args) = true ∧ final = last ∧ final.rip = prior ∧ p.pair.wrapper.target().first(final) = n)
+                    ∨ (any(args) = false
+                        ∧ last.rip = replacement(p)
+                        ∧ Zeroed::Arrived(client, p.pair.wrapper.target(), own(p), last, p.resolved, final)
+                        ∧ Accessor::second(p.pair.wrapper.target(), final) = n)
+            )),
+    }
+
+    namespace Observed({ text: Source::Text }, { p: Load }, { seed: View }, { old, args: Raw }, { w: View },
+        h: Observed(text, p, seed, old, args, w)) {
+        theorem finish(
+            { q: Resize::Library::Texts }, { client: Source::Text }, { prior: Linear },
+            proof: Both(text, q, p.pair), zero: Zeroed::Verified(client, p.pair.wrapper.target(), p.link), l: Placed(p),
+            valid: p.resolved.to_nat() < 2 ^ 47, pc: Addresses(p, prior), trial: Trial(p, prior, old, args),
+            n: u64, a: Store::Dynamic::Policy, s: Store::Dynamic::Thread,
+        ): Eventually(own(p), Finish(client, p, prior, old, args, w, n, a, s), request(p, w, n)) {
+            let v := request(p, w, n);
+            let t := p.pair.wrapper.target();
+            let post := Finish(client, p, prior, old, args, w, n, a, s);
+            have arg := size(p, w, n);
+            Eventually::then(own := own(p), P := Resize::Machine::Reached(p.pair.wrapper, own(p), v,
+                chosen(old, args).malloc, a, s), Q := post, v := v,
+                h.follow(proof, l, n, λ _ => trial.low(pc), a, s), λ u r => match r.outcome {
+                    Inl(z) => Eventually::now(u, ⟨u, r, Inl(⟨{ rw(-arg); z.left }, z.right.right⟩)⟩),
+                    Inr(d) => {
+                        have pos: Store::Dynamic::positive(n) = true := { rw(-arg); d.positive };
+                        have size_at := d.size.trans(arg);
+                        Bool::branch(
+                            any(args),
+                            λ no => Eventually::now(u, ⟨u, r, Inr(⟨pos, Inl(⟨no, Refl(),
+                                d.pc.trans(trial.rejected(no)), size_at⟩)⟩)⟩),
+                            λ ok => {
+                                have to := d.pc.trans(trial.accepted(ok));
+                                let enter := h.jump(l, valid, u, to, d.called, d.exact.memory);
+                                Eventually::weaken(own := own(p), P := Zeroed::Arrived(client, t, own(p), u, p.resolved),
+                                    Q := post, v := u, zero.run(l.sound, enter), λ end result =>
+                                    ⟨u, r, Inr(⟨pos, Inr(⟨ok, to, result, result.callee.size.trans(size_at)⟩)⟩)⟩)
+                            },
+                            any(args),
+                            Refl(),
+                        )
+                    },
+                })
+        }
+    }
+}

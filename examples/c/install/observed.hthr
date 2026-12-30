@@ -1,0 +1,60 @@
+// Start the linked setter on the given table and arguments. Keep the
+// old table visible to the theorem even when installation fails.
+export import self::begin;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Calls;
+import x86::Thread::Steps::{ Eventually };
+import std::core::option;
+
+namespace C::Install::Machine::Example {
+    fn chosen(old, args: Raw) → Raw { if any(args) { old } else { args } }
+
+    struct Observed(text: Source::Text, p: Load, seed: View, old, args: Raw, w: View) {
+        ran: Matched(text, p.pair.setter, p.pair.site.table(0), start(p, seed, old, args), w),
+        before: observe(start(p, seed, old, args).mem, p.pair.site.table(0)) = old,
+        inputs: values(p.pair.setter.win, start(p, seed, old, args)) = args,
+        after: observe(w.mem, p.pair.site.table(0)) = chosen(old, args),
+        pc: p.pair.handler(0, start(p, seed, old, args)) = chosen(old, args).malloc,
+        saved: word_at(w.mem, sp) = back,
+    }
+
+    theorem observed(
+        text: Source::Text, p: Load,
+        l: Placed(p),
+        seed: View, old, args: Raw, w: View,
+        m: Matched(text, p.pair.setter, p.pair.site.table(0), start(p, seed, old, args), w),
+    ): Observed(text, p, seed, old, args, w) {
+        let v := start(p, seed, old, args);
+        have before := Initial::table(p, seed, old, args);
+        have inputs := Initial::input(p, seed, old, args);
+        have expected: after(p.pair.setter, p.pair.site.table(0), v) = chosen(old, args) := {
+            rw(after, inputs, before);
+            Refl()
+        };
+        have kept: word_at(w.mem, sp) = back := {
+            have same := Initial::back_at(p, seed, old, args, l);
+            match m.machine.effects {
+                Inl(no) => { rw(no.right.right); same },
+                Inr(yes) => {
+                    rw(yes.right.right, Form::stored, m.located, at_base);
+                    preserved(l.area(v, Refl()).slots, values(p.pair.setter.win, v)).trans(same)
+                },
+            }
+        };
+        ⟨m, before, inputs, m.updated.trans(expected), cong_fn(λ r => r.malloc, expected), kept⟩
+    }
+
+    theorem setter_runs(
+        { text: Source::Text }, { p: Load },
+        cert: Checked(text, p.pair.setter, p.pair.site),
+        l: Placed(p),
+        seed: View, old, args: Raw,
+    ): Eventually(own(p), Observed(text, p, seed, old, args), start(p, seed, old, args)) {
+        let v := start(p, seed, old, args);
+        have ready := Initial::entry(p, seed, old, args, l);
+        have ran := cert.entry(0, own(p), l.sound, v, ready);
+        Eventually::weaken(own := own(p), P := Matched(text, p.pair.setter, p.pair.site.table(0), v),
+            Q := Observed(text, p, seed, old, args), v := v, ran, observed(text, p, l, seed, old, args))
+    }
+}

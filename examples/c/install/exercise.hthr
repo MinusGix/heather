@@ -1,0 +1,57 @@
+// A complete instance exercises the setter on arbitrary old and
+// proposed tables. For the follow-up request use the two distinct
+// addresses from the client. The remaining words are unrestricted,
+// including any pattern of nulls.
+export import self::finish;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Install::Machine::Example {
+    fn initial(prior: Linear, old: Raw) → Raw { old with { malloc = prior } }
+
+    fn proposal(p: Load, null: Bool, args: Raw) → Raw {
+        args with { malloc = if null { bv(0, 64) } else { replacement(p) } }
+    }
+
+    theorem trial(p: Load, prior: Linear, old, args: Raw, null: Bool):
+        Trial(p, prior, initial(prior, old), proposal(p, null, args))
+    {
+        ⟨Refl(), match null {
+            true => Inl(Refl()),
+            false => Inr(Refl()),
+        }⟩
+    }
+
+    struct TwoCalls(text, client: Source::Text, p: Load, prior: Linear, seed: View, old, args: Raw) {
+        setter: Eventually(own(p), Observed(text, p, seed, old, args), start(p, seed, old, args)),
+        next: (w: View) → Observed(text, p, seed, old, args, w)
+            → (n: u64) → (a: Store::Dynamic::Policy) → (s: Store::Dynamic::Thread)
+            → Eventually(own(p), Finish(client, p, prior, old, args, w, n, a, s), request(p, w, n)),
+    }
+
+    struct Checked(text, client: Source::Text, q: Resize::Library::Texts, p: Load, prior: Linear) {
+        linked: Both(text, q, p.pair),
+        calloc: Zeroed::Verified(client, p.pair.wrapper.target(), p.link),
+        placed: Placed(p),
+        handlers: Addresses(p, prior),
+        setter: (seed: View) → (old, args: Raw)
+            → Eventually(own(p), Observed(text, p, seed, old, args), start(p, seed, old, args)),
+        switch: (seed: View) → (old, args: Raw) → (null: Bool)
+            → TwoCalls(text, client, p, prior, seed, initial(prior, old), proposal(p, null, args)),
+    }
+
+    theorem run(
+        { text, client: Source::Text }, { q: Resize::Library::Texts }, { p: Load }, { prior: Linear },
+        proof: Both(text, q, p.pair),
+        zero: Zeroed::Verified(client, p.pair.wrapper.target(), p.link),
+        l: Placed(p), valid: p.resolved.to_nat() < 2 ^ 47,
+        pc: Addresses(p, prior),
+    ): Checked(text, client, q, p, prior) {
+        ⟨proof, zero, l, pc, setter_runs(proof.install, l), λ seed old args null => {
+            let x := initial(prior, old);
+            let y := proposal(p, null, args);
+            let t := trial(p, prior, old, args, null);
+            ⟨setter_runs(proof.install, l, seed, x, y), λ _ h => h.finish(proof, zero, l, valid, pc, t)⟩
+        }⟩
+    }
+}

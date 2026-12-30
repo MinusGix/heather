@@ -1,0 +1,69 @@
+// A tail jump through the Linux PLT or a PE import thunk. The linker
+// supplies two displacements. The loader supplies the pointer in the
+// final cell. Neither file format determines the runtime address.
+export import self::zeroed;
+export import examples::c::resize::relocate;
+export import examples::c::pointer::code;
+import x86::Thread::Asm;
+import x86::Thread::Image;
+import x86::Thread::Operands;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import std::core::option;
+import std::data::bitvec::ring;
+
+namespace C::Install::Zeroed {
+    struct Link {
+        client: Resize::Machine::Site,
+        thunk: Resize::Machine::Site,
+        direct: ℕ,
+        indirect: ℕ,
+    }
+
+    fn move(t: Object::Target) → AsmLine {
+        match t {
+            sysv => asm([0x48, 0x89, 0xfe], Asm::mov(Size::b64, Gpr::rsi, Gpr::rdi)),
+            windows => asm([0x48, 0x89, 0xca], Asm::mov(Size::b64, Gpr::rdx, Gpr::rcx)),
+        }
+    }
+
+    fn one(t: Object::Target) → AsmLine {
+        match t {
+            sysv => asm([0xbf, 1, 0, 0, 0], Asm::movImm(Size::b32, Gpr::rdi, 1)),
+            windows => asm([0xb9, 1, 0, 0, 0], Asm::movImm(Size::b32, Gpr::rcx, 1)),
+        }
+    }
+
+    fn direct(n: ℕ) → AsmLine {
+        asm([0xe9, n % 256, (n / 256) % 256, (n / 65536) % 256, (n / 16777216) % 256],
+            Asm::jmp(bv(n, 64)))
+    }
+
+    fn indirect(n: ℕ) → AsmLine { asm(Resize::Machine::operand(n), Resize::Machine::jump(n)) }
+
+    fn dest(start: Linear, n: ℕ) → Linear { start + bv(3, 64) + bv(5, 64) + bv(5, 64) + bv(n, 64) }
+
+    fn cell(pc: Linear, n: ℕ) → Linear { Act::moved(pc + bv(6, 64), bv(n, 64)) }
+
+    struct Match(t: Object::Target, l: Link) {
+        call: l.client.bytes = Code::bytes([move(t), one(t), direct(l.direct)]),
+        body: Code::AllRight([move(t), one(t), direct(l.direct)]),
+        jump: l.thunk.bytes = indirect(l.indirect).bytes,
+        stub: AsmLine::Right(indirect(l.indirect)),
+        lands: dest(bv(l.client.entry, 64), l.direct) = bv(l.thunk.entry, 64),
+        from: l.client.address = l.thunk.entry,
+        slot: cell(bv(l.thunk.entry, 64), l.indirect) = bv(l.thunk.address, 64),
+    }
+
+    theorem shifted(bias, pc: Linear, n: ℕ): dest(bias + pc, n) = bias + dest(pc, n) {
+        rw(dest, BitVec::add_assoc(bias, pc), BitVec::add_assoc(bias), BitVec::add_assoc(bias), BitVec::add_assoc(bias));
+        Refl()
+    }
+
+    theorem adjusted(bias, pc: Linear, n: ℕ): cell(bias + pc, n) = bias + cell(pc, n) {
+        rw(cell, -Follows::moved_sum, -Follows::moved_sum, BitVec::add_assoc(bias, pc), BitVec::add_assoc(bias));
+        Refl()
+    }
+}
