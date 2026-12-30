@@ -5,15 +5,60 @@ use crate::hash::HashMap;
 use super::*;
 use crate::nesting;
 
-struct Writer {
+struct Writer<'a> {
     data: Vec<u8>,
     nodes: Vec<u8>,
     /// Terms by address, and by what was written for them. Two equal terms from different places are
     /// found by the second, without a comparison of all their parts.
     seen: HashMap<*const Node, (u32, usize)>,
-    ids: HashMap<Vec<u8>, u32>,
+    /// Open-addressed dedup table: `(hash, start_in_nodes, len, node_id)`.
+    /// `len == 0` marks an empty slot (valid encoded nodes are always >= 1 byte).
+    table: Vec<(u64, u32, u32, u32)>,
+    count: u32,
+    slot: Option<&'a mut dyn FnMut(u32) -> Result<u32>>,
     depth: usize,
     nesting: usize,
+}
+
+impl Writer<'_> {
+    fn intern_node(&mut self, mark: usize) -> Result<u32> {
+        let bytes = &self.data[mark..];
+        let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, &b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        });
+        if (self.count as usize + 1) * 4 >= self.table.len() * 3 {
+            let cap = (self.table.len() * 2).max(64);
+            let mut next = vec![(0u64, 0u32, 0u32, 0u32); cap];
+            let mask = cap - 1;
+            for entry in self.table.drain(..) {
+                if entry.2 == 0 { continue }
+                let mut idx = entry.0 as usize & mask;
+                while next[idx].2 != 0 { idx = (idx + 1) & mask; }
+                next[idx] = entry;
+            }
+            self.table = next;
+        }
+        let mask = self.table.len() - 1;
+        let mut idx = hash as usize & mask;
+        loop {
+            let (h, start, len, id) = self.table[idx];
+            if len == 0 {
+                let id = self.count;
+                self.count = self.count.checked_add(1).ok_or(Error::Wire)?;
+                let start = u32::try_from(self.nodes.len()).map_err(|_| Error::Wire)?;
+                let len = u32::try_from(bytes.len()).map_err(|_| Error::Wire)?;
+                self.nodes.extend_from_slice(bytes);
+                self.table[idx] = (hash, start, len, id);
+                return Ok(id);
+            }
+            if h == hash && len as usize == bytes.len()
+                && &self.nodes[start as usize..(start + len) as usize] == bytes
+            {
+                return Ok(id);
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
 }
 /// Aggregate budgets for one file. Vector elements include offsets and declarations.
 /// Fuel is shared by all declarations during replay.
@@ -44,14 +89,14 @@ struct Reader<'a> {
     depth: usize,
 }
 trait Codec: Sized {
-    fn write(&self, w: &mut Writer) -> Result<()>;
+    fn write(&self, w: &mut Writer<'_>) -> Result<()>;
     fn read(r: &mut Reader<'_>) -> Result<Self>;
 }
 
 macro_rules! integer {
     ($($t:ty),*) => {$(
         impl Codec for $t {
-            fn write(&self, w: &mut Writer) -> Result<()> {
+            fn write(&self, w: &mut Writer<'_>) -> Result<()> {
                 w.data.extend(self.to_le_bytes());
                 Ok(())
             }
@@ -65,7 +110,7 @@ macro_rules! integer {
 }
 integer!(u8, u16, u32, u64);
 impl Codec for bool {
-    fn write(&self, w: &mut Writer) -> Result<()> {
+    fn write(&self, w: &mut Writer<'_>) -> Result<()> {
         (*self as u8).write(w)
     }
     fn read(r: &mut Reader<'_>) -> Result<Self> {
@@ -76,7 +121,7 @@ impl Codec for bool {
         }
     }
 }
-fn write_slice<T: Codec>(xs: &[T], w: &mut Writer) -> Result<()> {
+fn write_slice<T: Codec>(xs: &[T], w: &mut Writer<'_>) -> Result<()> {
     u32::try_from(xs.len()).map_err(|_| Error::Wire)?.write(w)?;
     for x in xs {
         x.write(w)?
@@ -84,7 +129,7 @@ fn write_slice<T: Codec>(xs: &[T], w: &mut Writer) -> Result<()> {
     Ok(())
 }
 impl<T: Codec> Codec for Vec<T> {
-    fn write(&self, w: &mut Writer) -> Result<()> {
+    fn write(&self, w: &mut Writer<'_>) -> Result<()> {
         write_slice(self, w)
     }
     fn read(r: &mut Reader<'_>) -> Result<Self> {
@@ -98,7 +143,7 @@ impl<T: Codec> Codec for Vec<T> {
     }
 }
 impl Codec for (u16, u64) {
-    fn write(&self, w: &mut Writer) -> Result<()> {
+    fn write(&self, w: &mut Writer<'_>) -> Result<()> {
         self.0.write(w)?;
         self.1.write(w)
     }
@@ -108,7 +153,7 @@ impl Codec for (u16, u64) {
     }
 }
 impl Codec for L {
-    fn write(&self, w: &mut Writer) -> Result<()> {
+    fn write(&self, w: &mut Writer<'_>) -> Result<()> {
         self.constant.write(w)?;
         self.params.write(w)
     }
@@ -123,32 +168,35 @@ impl Codec for L {
 }
 
 impl Codec for Expr {
-    fn write(&self, w: &mut Writer) -> Result<()> {
+    fn write(&self, w: &mut Writer<'_>) -> Result<()> {
         let (id, depth) = if let Some(&pair) = w.seen.get(&(&**self as *const Node)) {
             pair
         } else {
-            let outer = std::mem::take(&mut w.data);
+            let mark = w.data.len();
             let previous = std::mem::replace(&mut w.depth, 1);
             if w.nesting >= nesting::limit() {
                 return Err(Error::Depth);
             }
             w.nesting += 1;
-            (**self).write(w)?;
+            let res = if let Node::Const(i, ls) = &**self {
+                1u8.write(w)?;
+                let mapped = match &mut w.slot {
+                    Some(f) => f(*i)?,
+                    None => *i,
+                };
+                mapped.write(w)?;
+                ls.write(w)
+            } else {
+                (**self).write(w)
+            };
             w.nesting -= 1;
             let depth = std::mem::replace(&mut w.depth, previous);
+            res?;
             if depth > nesting::limit() {
                 return Err(Error::Wire);
             }
-            let node = std::mem::replace(&mut w.data, outer);
-            let next = w.ids.len().try_into().map_err(|_| Error::Wire)?;
-            let id = match w.ids.get(&node) {
-                Some(&id) => id,
-                None => {
-                    w.nodes.extend(&node);
-                    w.ids.insert(node, next);
-                    next
-                }
-            };
+            let id = w.intern_node(mark)?;
+            w.data.truncate(mark);
             w.seen.insert(&**self, (id, depth));
             (id, depth)
         };
@@ -168,7 +216,7 @@ impl Codec for Expr {
 macro_rules! nodes {
     ($($tag:literal => $name:ident $(($($field:ident),+))?),+ $(,)?) => {
         impl Codec for Node {
-            fn write(&self, w: &mut Writer) -> Result<()> {
+            fn write(&self, w: &mut Writer<'_>) -> Result<()> {
                 match self {
                     $(Self::$name $(($($field),+))? => {
                         ($tag as u8).write(w)?;
@@ -201,7 +249,7 @@ nodes! {
 macro_rules! record {
     ($name:ident { $($field:ident),+ }) => {
         impl Codec for $name {
-            fn write(&self, w: &mut Writer) -> Result<()> {
+            fn write(&self, w: &mut Writer<'_>) -> Result<()> {
                 $(self.$field.write(w)?;)+
                 Ok(())
             }
@@ -235,7 +283,7 @@ record!(CoIndDecl {
 });
 
 impl Codec for FieldDecl {
-    fn write(&self, w: &mut Writer) -> Result<()> {
+    fn write(&self, w: &mut Writer<'_>) -> Result<()> {
         match self {
             Self::Plain(t) => {
                 0u8.write(w)?;
@@ -266,7 +314,7 @@ impl Codec for FieldDecl {
     }
 }
 impl Codec for Decl {
-    fn write(&self, w: &mut Writer) -> Result<()> {
+    fn write(&self, w: &mut Writer<'_>) -> Result<()> {
         match self {
             Self::Axiom { univ_params, ty } => {
                 0u8.write(w)?;
@@ -316,25 +364,34 @@ impl Codec for Decl {
 }
 
 const MAGIC: &[u8] = b"K1\0\x02";
-pub fn encode(decls: &[Decl]) -> Result<Vec<u8>> {
+fn encode_inner(decls: &[Decl], slot: Option<&mut dyn FnMut(u32) -> Result<u32>>) -> Result<Vec<u8>> {
     let mut w = Writer {
-        data: vec![],
-        nodes: vec![],
+        data: Vec::with_capacity(256),
+        nodes: Vec::with_capacity(256),
         seen: HashMap::default(),
-        ids: HashMap::default(),
+        table: Vec::new(),
+        count: 0,
+        slot,
         nesting: 0,
         depth: 0,
     };
     write_slice(decls, &mut w)?;
-    let mut bytes = MAGIC.to_vec();
-    bytes.extend(
-        u32::try_from(w.ids.len())
-            .map_err(|_| Error::Wire)?
-            .to_le_bytes(),
-    );
-    bytes.extend(w.nodes);
-    bytes.extend(w.data);
+    let mut bytes = Vec::with_capacity(MAGIC.len() + 4 + w.nodes.len() + w.data.len());
+    bytes.extend_from_slice(MAGIC);
+    bytes.extend_from_slice(&w.count.to_le_bytes());
+    bytes.extend_from_slice(&w.nodes);
+    bytes.extend_from_slice(&w.data);
     Ok(bytes)
+}
+
+pub fn encode(decls: &[Decl]) -> Result<Vec<u8>> {
+    encode_inner(decls, None)
+}
+
+/// Encode `decls` while remapping `Node::Const` IDs through `slot` on the fly,
+/// avoiding allocating remapped `Expr` DAGs just to serialize them.
+pub fn encode_remapped(decls: &[Decl], slot: &mut dyn FnMut(u32) -> Result<u32>) -> Result<Vec<u8>> {
+    encode_inner(decls, Some(slot))
 }
 /// Parse under default structural limits. The result remains untrusted,
 /// including universe arities, positivity and typing. Use [replay] to check it.

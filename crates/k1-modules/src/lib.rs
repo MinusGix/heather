@@ -1040,18 +1040,44 @@ fn assemble(unit: &Unit<'_>, pass: Pass, m: &Module, touched: Vec<usize>, restar
     Ok(Compiled { warnings, output, layout, learned, delta: pass.delta, reads: pass.reads, test_reads: pass.test_reads, asked: pass.asked, touched, restarts })
 }
 
-fn remap(term: &Expr, mut slot: impl FnMut(u32) -> k::Result<u32>) -> Result<Expr> {
-    fn visit(e: &Expr, memo: &mut HashMap<Expr, Expr>,
+fn remap_with(term: &Expr, memo: &mut HashMap<*const Node, Expr>,
+    slot: &mut impl FnMut(u32) -> k::Result<u32>) -> Result<Expr>
+{
+    fn visit(e: &Expr, memo: &mut HashMap<*const Node, Expr>,
         slot: &mut impl FnMut(u32) -> k::Result<u32>) -> k::Result<Expr>
     {
-        if let Some(v) = memo.get(e) { return Ok(v.clone()) }
+        let key = &**e as *const Node;
+        if let Some(v) = memo.get(&key) { return Ok(v.clone()) }
         let mut node = e.map(memo, |m, child, _| visit(child, m, slot), |_, l| Ok(l.clone()))?;
         if let Node::Const(i, _) = &mut node { *i = slot(*i)? }
         let v = node.expr();
-        memo.insert(e.clone(), v.clone());
+        memo.insert(key, v.clone());
         Ok(v)
     }
-    visit(term, &mut HashMap::default(), &mut slot).map_err(invalid)
+    visit(term, memo, slot).map_err(invalid)
+}
+
+fn remap(term: &Expr, mut slot: impl FnMut(u32) -> k::Result<u32>) -> Result<Expr> {
+    remap_with(term, &mut HashMap::default(), &mut slot)
+}
+
+fn collect_constants(term: &Expr, seen: &mut HashSet<*const Node>, out: &mut BTreeSet<u32>) {
+    let mut stack = vec![term];
+    while let Some(e) = stack.pop() {
+        if !seen.insert(&**e as *const Node) { continue }
+        match &**e {
+            Node::Const(i, _) => { out.insert(*i); }
+            Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) | Node::Sigma(a, b)
+            | Node::ElimEmpty(a, b) | Node::Refl(a, b) | Node::SRefl(a, b)
+            | Node::ElimSEmpty(a, b) | Node::MkSquash(a, b) => stack.extend([a, b]),
+            Node::Pair(a, b, c) | Node::Id(a, b, c) | Node::J(a, b, c)
+            | Node::SEq(a, b, c) | Node::ElimSquash(a, b, c) => stack.extend([a, b, c]),
+            Node::Fst(a) | Node::Snd(a) | Node::Squash(a) | Node::UnsquashEmpty(a) | Node::Succ(a) => stack.push(a),
+            Node::ElimNat(a, b, c, d) => stack.extend([a, b, c, d]),
+            Node::Var(_) | Node::Sort(_) | Node::Unit(_) | Node::Triv(_) | Node::Empty(_)
+            | Node::SEmpty(_) | Node::Nat | Node::Zero | Node::NatLit(_) | Node::NatBig(_) => {}
+        }
+    }
 }
 
 fn relocate(owner: &Segment, slots: &[Symbol], term: &Expr) -> Result<Expr> {

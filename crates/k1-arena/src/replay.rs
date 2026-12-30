@@ -332,6 +332,8 @@ impl<'a> Reader<'a> {
         if count > limits.nodes {
             return Err(Error::Wire);
         }
+        r.nodes.reserve(count as usize);
+        let mut args_buf = Vec::new();
         for _ in 0..count {
             // Tag::ALL follows the K1 v2 discriminants.
             let tag = *Tag::ALL.get(r.byte()? as usize).ok_or(Error::Wire)?;
@@ -355,8 +357,13 @@ impl<'a> Reader<'a> {
                 Const => {
                     let mut id = r.u32()?;
                     if let Some(slot) = &mut slot { id = slot(id)?; }
-                    let args = r.list(|r| Ok(db.intern_level(&r.level()?)?.0))?;
-                    db.push(Const, [id, 0, 0, 0], &args)?
+                    let n = r.count()? as usize;
+                    args_buf.clear();
+                    for _ in 0..n {
+                        let lvl = r.level()?;
+                        args_buf.push(db.intern_level(&lvl)?.0);
+                    }
+                    db.push(Const, [id, 0, 0, 0], &args_buf)?
                 }
                 Sort | Unit | Triv | Empty | SEmpty => {
                     let level = db.intern_level(&r.level()?)?;
@@ -419,17 +426,22 @@ impl<'a> Reader<'a> {
     }
     fn level(&mut self) -> Result<LevelExpr> {
         let floor = self.u64()?;
+        let n = self.count()?;
+        if n == 0 {
+            return Ok(LevelExpr::constant(floor));
+        }
         let mut last = None;
-        let rows = self.list(|r| {
-            r.limits.offsets = r.limits.offsets.checked_sub(1).ok_or(Error::Wire)?;
-            let p = r.u16()?;
-            let k = r.u64()?;
+        let mut rows = Vec::with_capacity(n as usize);
+        for _ in 0..n {
+            self.limits.offsets = self.limits.offsets.checked_sub(1).ok_or(Error::Wire)?;
+            let p = self.u16()?;
+            let k = self.u64()?;
             if p == u16::MAX || k > floor || last.is_some_and(|prev| prev >= p) {
                 return Err(Error::Level);
             }
             last = Some(p);
-            Ok([u32::from(p), 0, k as u32, (k >> 32) as u32])
-        })?;
+            rows.push([u32::from(p), 0, k as u32, (k >> 32) as u32]);
+        }
         wire::decode_level(&rows, floor).ok_or(Error::Level)
     }
     fn reference(&mut self) -> Result<(ExprId, u32)> {
