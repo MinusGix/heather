@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "fd76a5810d5212d68af21a227a44707508ad66d991172c8417719f52c29226eb"
+SNAPSHOT_SHA256 = "92bef32a774f8aa62ef70abd2d5667379c28ffd8984d9874b16f1a334902b059"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -190,6 +190,15 @@ ARITHMETIC_HEADERS = {
                            ("multiply", "_y_: a BigInt, "), ("add", "_y_: a BigInt, "),
                            ("subtract", "_y_: a BigInt, "))
 }
+BIGINT_PARTIAL = DIRECTORY / "bigint_partial.hthr"
+PARTIAL_HEADERS = {
+    f"sec-numeric-types-bigint-{method}":
+        f"BigInt::{method} ( _{x}_: a BigInt, _{y}_: a BigInt, {result}"
+    for method, x, y, result in (("divide", "x", "y", BIGINT_RESULT),
+                                 ("remainder", "n", "d", BIGINT_RESULT),
+                                 ("exponentiate", "base", "exponent", BIGINT_RESULT),
+                                 ("unsignedRightShift", "x", "y", "): a throw completion"))
+}
 CONSTRUCTORS = DIRECTORY / "constructors.hthr"
 CONSTRUCTOR_HEADERS = {
     "sec-number-constructor-number-value": "Number ( _value_ )",
@@ -355,6 +364,7 @@ HEADERS = {
     **BIGINT_HEADERS,
     **WIDTH_HEADERS,
     **ARITHMETIC_HEADERS,
+    **PARTIAL_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
     **THIS_HEADERS,

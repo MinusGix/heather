@@ -9,6 +9,7 @@ import re
 
 from source import PARAMETER
 from size_steps import mathematical_return
+from partial_arithmetic import mathematical_step
 from predicate_model import mathematical_guard
 from unicode_steps import math_only
 
@@ -61,7 +62,7 @@ def arguments(line, start):
 
 
 def calls(line):
-    if "(" in line and (math_only(line) or mathematical_return(line) or mathematical_guard(line)):
+    if "(" in line and (math_only(line) or mathematical_return(line) or mathematical_guard(line) or mathematical_step(line)):
         return []
     found = []
     openings = set()

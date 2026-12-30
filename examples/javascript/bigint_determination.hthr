@@ -1,0 +1,71 @@
+// Complete precision classification at the operation boundary. The
+// divisor, allocator and starting state are fixed. The dividend varies.
+import self::bigint_precision;
+
+namespace JSBigInt {
+    fn Determines<S>(m, n: ℕ, run: ℤ → Eval<S, ℤ>, s: S) → Sort {
+        ∀ x: ℤ, ∀ y: ℤ, BigN::word(m, x) = BigN::word(m, y)
+            → run(x).map(BigN::word(n)).run(s) = run(y).map(BigN::word(n)).run(s)
+    }
+
+    priv theorem success<S>(
+        m, n: ℕ, run: ℤ → Eval<S, ℤ>, s: S, f: ℤ → ℤ,
+        value: ∀ x: ℤ, run(x) = Eval::pure(f(x)),
+    ): Determines(m, n, run, s) ↔ BigN::Determines(m, n, f) {
+        have observed: ∀ x: ℤ, run(x).map(BigN::word(n)).run(s) = (Ok(BigN::word(n, f(x))), s) :=
+            λ x => { rw(value); Refl() };
+        ⟨
+            λ all x y same => {
+                have eq := observed(x).symm.trans(all(x, y, same)).trans(observed(y));
+                by ground(eq)
+            },
+            λ all x y same => observed(x).trans(cong_fn(λ b => (Ok(b), s), all(x, y, same))).trans(observed(y).symm),
+        ⟩
+    }
+
+    priv theorem large(d: ℤ, nz: d ≠ 0, other: d.abs() ≠ 1): 1 < d.abs() {
+        Int::lt_of_le_of_ne(1, d.abs(), Int::of_nat_le(1, _, nat_abs_pos_of_ne(d, nz)), λ h => other(h.symm))
+    }
+
+    theorem division_precision<S>(ops: PropertyOps<S>, m, n: ℕ, d: ℤ, s: S):
+        Determines(m, n, λ x => divide(ops, x, d), s)
+            ↔ if d == 0 { Unit } else if d.abs() == 1 { n <= m } else { n = 0 }
+    {
+        if zero: d == 0 {
+            rw(zero);
+            ⟨λ _ => (), λ _ _ _ _ => Refl()⟩
+        } else {
+            have law := success(m, n, λ x => divide(ops, x, d), s, λ x => BigDiv::quotient(x, d),
+                λ x => divide_ok(ops, x, d, zero));
+            if one: d.abs() == 1 {
+                law.trans(BigDiv::quotient_unit(m, n, d, one))
+            } else {
+                law.trans(BigDiv::quotient_large(m, n, d, large(d, zero, one)))
+            }
+        }
+    }
+
+    theorem remainder_precision<S>(ops: PropertyOps<S>, m, n: ℕ, d: ℤ, s: S):
+        Determines(m, n, λ x => remainder(ops, x, d), s)
+            ↔ if d == 0 {
+                Unit
+            } else if d.abs() == 1 {
+                Unit
+            } else {
+                n <= m ∧ BigN::word(n, d) = BigN::word(n, 0)
+            }
+    {
+        if zero: d == 0 {
+            rw(zero);
+            ⟨λ _ => (), λ _ _ _ _ => Refl()⟩
+        } else {
+            have law := success(m, n, λ x => remainder(ops, x, d), s, λ x => BigDiv::remainder(x, d),
+                λ x => remainder_ok(ops, x, d, zero));
+            if one: d.abs() == 1 {
+                ⟨λ _ => (), λ _ => law.mpr(BigDiv::remainder_unit(m, n, d, one))⟩
+            } else {
+                law.trans(BigDiv::remainder_large(m, n, d, large(d, zero, one)))
+            }
+        }
+    }
+}

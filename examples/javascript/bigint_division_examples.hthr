@@ -1,0 +1,50 @@
+// A client for each limit on the word translation.
+import self::bigint_modulo;
+import self::bigint_determination;
+
+namespace JSBigInt {
+    theorem zero_to_zero<S>(ops: PropertyOps<S>): exponentiate(ops, 0, 0) = Eval::pure(1) {
+        natural_power(ops, 0, 0)
+    }
+
+    theorem zero_to_positive<S>(ops: PropertyOps<S>, k: ℕ, pos: 0 < k): exponentiate(ops, 0, OfNat(k)) = Eval::pure(0) {
+        have eq: OfNat(0) ^ k = 0 := match k {
+            0 => false_elim(lt_irrefl(_, pos)),
+            j + 1 => Int::mul_zero(OfNat(0) ^ j),
+        };
+        natural_power(ops, 0, k).trans(cong_fn(Eval::pure, eq))
+    }
+
+    priv theorem vanish(m: ℕ): BigN::word(m, 0) = BigN::word(m, OfNat(2 ^ m)) {
+        have h := BigN::preserves(false, m, OfNat(2 ^ m));
+        rw(BigN::power_vanishes) in h;
+        h
+    }
+
+    priv theorem separate(n: ℕ, pos: 0 < n): BigN::word(n, 1) ≠ BigN::word(n, 0) {
+        λ eq => {
+            have impossible := BigN::low_unit(n).mp(eq);
+            lt_irrefl(0, by omega)
+        }
+    }
+
+    // For any proposed input width m, 0 and 2^m look the same.
+    // Even the single output bit of 0n ** exponent separates them.
+    theorem unbounded_exponent<S>(ops: PropertyOps<S>, m, n: ℕ, s: S, pos: 0 < n):
+        BigN::word(m, 0) = BigN::word(m, OfNat(2 ^ m))
+            ∧ exponentiate(ops, 0, 0).map(BigN::word(n)).run(s)
+        ≠ exponentiate(ops, 0, OfNat(2 ^ m)).map(BigN::word(n)).run(s)
+    {
+        rw(zero_to_zero, zero_to_positive(ops, 2 ^ m, pow_two_pos(m)));
+        ⟨vanish(m), λ eq => separate(n, pos)(by ground(eq, Eval::map, Eval::bind, Eval::pure))⟩
+    }
+
+    theorem minus_seven<S>(ops: PropertyOps<S>):
+        divide(ops, -7, 2) = Eval::pure(-3)
+            ∧ remainder(ops, -7, 2) = Eval::pure(-1)
+            ∧ remainder(ops, -7, -2) = Eval::pure(-1)
+            ∧ BigN::unsigned(1, -7) = 1
+    {
+        ⟨Refl(), Refl(), Refl(), Refl()⟩
+    }
+}

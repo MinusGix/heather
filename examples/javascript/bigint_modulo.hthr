@@ -1,0 +1,56 @@
+// Connect the JavaScript % operator to the modulo in asUintN.
+// Neither calculation coerces an object here. Both inputs are BigInts.
+import self::bigint_euclidean;
+import self::bigint_width_laws;
+
+namespace JSBigInt {
+    fn normalized<S>(ops: PropertyOps<S>, n, d: ℤ) → Eval<S, ℤ> {
+        let r <- remainder(ops, n, d);
+        remainder(ops, add(r, d), d)
+    }
+
+    theorem positive_modulo<S>(
+        ops: PropertyOps<S>, n, d: ℤ,
+        pos: 0 < d,
+        s: S,
+    ): normalized(ops, n, d).run(s) = (Ok(n % d), s) {
+        have ne := BigDiv::nonzero(d, pos);
+        let r := BigDiv::remainder(n, d);
+        have first: remainder(ops, n, d).run(s) = (Ok(r), s) := { rw(remainder_ok(ops, n, d, ne)); Refl() };
+        have next := Eval::bind_ok(first, λ x => remainder(ops, add(x, d), d));
+        have second: remainder(ops, add(r, d), d).run(s) = (Ok(n % d), s) := {
+            rw(remainder_ok(ops, add(r, d), d, ne));
+            cong_fn(λ z => (Ok(z), s), BigDiv::normalize(n, d, pos))
+        };
+        next.trans(second)
+    }
+}
+
+namespace Calls {
+    theorem unsigned_modulo<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, w: JSSize, n: ℤ, s: S):
+        vm.as_uint_n(symbol, p, Number(w.number()), BigInt(n)).run(s)
+        = JSBigInt::normalized(vm.ops, n, OfNat(2 ^ w.value)).run(s)
+    {
+        vm.width_bigint(symbol, p, false, w, n, s).trans(
+            JSBigInt::positive_modulo(vm.ops, n, _, Int::of_nat_lt(0, _, pow_two_pos(w.value)), s).symm
+        )
+    }
+
+    priv theorem same_integer<S>(s: S, a, b: ℤ, eq: Eval::pure(a).run(s) = (Ok(b), s)): a = b {
+        by ground(eq, Eval::pure)
+    }
+
+    theorem unsigned_remainder_iff<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, w: JSSize, n: ℤ, s: S):
+        JSBigInt::remainder(vm.ops, n, OfNat(2 ^ w.value)).run(s)
+        = vm.as_uint_n(symbol, p, Number(w.number()), BigInt(n)).run(s)
+            ↔ 0 <= n ∨ (∃ k: ℤ, n = k * OfNat(2 ^ w.value))
+    {
+        let d := OfNat(2 ^ w.value);
+        have pos := Int::of_nat_lt(0, 2 ^ w.value, pow_two_pos(w.value));
+        have right: vm.as_uint_n(symbol, p, Number(w.number()), BigInt(n)).run(s) = (Ok(n % d), s)
+            := vm.width_bigint(symbol, p, false, w, n, s);
+        rw(right, JSBigInt::remainder_ok(vm.ops, n, d, BigDiv::nonzero(d, pos)));
+        have law := BigDiv::agree_iff(n, d, pos);
+        ⟨λ eq => law.mp(same_integer(s, _, _, eq)), λ h => cong_fn(λ z => (Ok(z), s), law.mpr(h))⟩
+    }
+}

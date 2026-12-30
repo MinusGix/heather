@@ -1,0 +1,56 @@
+// The exits of the translated algorithms, including the allocated
+// exception object and the new state when the denominator is zero.
+import self::bigint_quotient;
+import self::bigint_arithmetic;
+
+namespace JSBigInt {
+    theorem divide_ok<S>(ops: PropertyOps<S>, n, d: ℤ, ne: d ≠ 0):
+        divide(ops, n, d) = Eval::pure(BigDiv::quotient(n, d))
+    {
+        rw(divide);
+        if at_zero: d == 0 {
+            false_elim(ne(at_zero))
+        } else {
+            cong_fn(Eval::pure, BigDiv::truncate(n, d, ne))
+        }
+    }
+
+    theorem remainder_ok<S>(ops: PropertyOps<S>, n, d: ℤ, ne: d ≠ 0):
+        remainder(ops, n, d) = Eval::pure(BigDiv::remainder(n, d))
+    {
+        rw(remainder);
+        if at_zero: d == 0 {
+            false_elim(ne(at_zero))
+        } else {
+            if zero: n == 0 {
+                have eq := BigDiv::difference(0, d);
+                rw(BigDiv::zero_quotient(d, ne), Int::mul_zero) in eq;
+                rw(zero, -eq);
+                Refl()
+            } else {
+                have eq: n - d * JSIndex::truncate(BigDiv::ratio(n, d)) = BigDiv::remainder(n, d) := {
+                    rw(BigDiv::truncate(n, d, ne), BigDiv::difference)
+                };
+                cong_fn(Eval::pure, eq)
+            }
+        }
+    }
+
+    theorem divide_zero<S>(ops: PropertyOps<S>, x: ℤ): divide(ops, x, 0) = ops.error(RangeError) { Refl() }
+
+    theorem remainder_zero<S>(ops: PropertyOps<S>, x: ℤ): remainder(ops, x, 0) = ops.error(RangeError) { Refl() }
+
+    theorem via_divide<S>(ops: PropertyOps<S>, n, d: ℤ, s: S):
+        remainder(ops, n, d).run(s) = divide(ops, n, d).map(λ q => subtract(n, multiply(d, q))).run(s)
+    {
+        if h: d == 0 {
+            rw(h);
+            Refl()
+        } else {
+            have left := cong_fn(λ (e: Eval<S, ℤ>) => e.run(s), remainder_ok(ops, n, d, h));
+            have right := cong_fn(λ e => Eval::map(e, λ q => subtract(n, multiply(d, q))).run(s),
+                divide_ok(ops, n, d, h));
+            left.trans(cong_fn(λ z => (Ok(z), s), BigDiv::difference(n, d).symm)).trans(right.symm)
+        }
+    }
+}

@@ -1,0 +1,108 @@
+// JavaScript truncates the quotient toward zero. Euclidean division
+// by a positive divisor rounds it down. At most one step separates them.
+import self::bigint_remainders;
+import std::number::integers;
+
+namespace BigDiv {
+    theorem nonzero(d: ℤ, pos: 0 < d): d ≠ 0 {
+        λ zero => { rw(zero) in pos; by linarith }
+    }
+
+    theorem negative_iff(n, d: ℤ): remainder(n, d) < 0 ↔ n < 0 ∧ remainder(n, d) ≠ 0 {
+        have both := aligned(n, d);
+        match n {
+            OfNat(m) => {
+                have keep: 0 <= remainder(OfNat(m), d) := both;
+                have pos := zero_le_of_nat(m);
+                ⟨λ neg => false_elim(by linarith), λ bad => false_elim(by linarith(pos, bad.left))⟩
+            },
+            NegSucc(k) => {
+                have keep: remainder(NegSucc(k), d) <= 0 := both;
+                ⟨
+                    λ neg => ⟨negsucc_lt_ofnat(k, 0), λ zero => { rw(zero) in neg; by linarith }⟩,
+                    λ h => Int::lt_of_le_of_ne(_, _, keep, h.right),
+                ⟩
+            },
+        }
+    }
+
+    theorem corrected(n, d: ℤ, pos: 0 < d, below: remainder(n, d) < 0):
+        n / d = quotient(n, d) - 1 ∧ n % d = remainder(n, d) + d
+    {
+        have tiny: remainder(n, d).abs() < d.abs() := Int::of_nat_lt(_, _, small(n, d, nonzero(d, pos)));
+        rw(abs_of_nonneg(d, by linarith)) in tiny;
+        have lower := neg_le_abs(remainder(n, d));
+        Int::div_mod_unique(by ring(reconstruct(n, d)), by linarith, by linarith)
+    }
+
+    theorem unchanged(n, d: ℤ, pos: 0 < d, ok: 0 <= remainder(n, d)): n / d = quotient(n, d) ∧ n % d = remainder(n, d) {
+        have tiny: remainder(n, d).abs() < d.abs() := Int::of_nat_lt(_, _, small(n, d, nonzero(d, pos)));
+        rw(abs_of_nonneg(d, by linarith)) in tiny;
+        have upper := le_abs(remainder(n, d));
+        Int::div_mod_unique(by ring(reconstruct(n, d)), ok, by linarith)
+    }
+
+    theorem euclidean_mod(n, d: ℤ, pos: 0 < d):
+        n % d = if remainder(n, d) < 0 { remainder(n, d) + d } else { remainder(n, d) }
+    {
+        if neg: remainder(n, d) < 0 {
+            corrected(n, d, pos, neg).right
+        } else {
+            unchanged(n, d, pos, Int::le_of_not_lt_raw(_, _, neg)).right
+        }
+    }
+
+    theorem agree_iff(n, d: ℤ, pos: 0 < d): remainder(n, d) = n % d ↔ 0 <= n ∨ (∃ q: ℤ, n = q * d) {
+        have div := divisible(n, d, nonzero(d, pos));
+        ⟨
+            λ eq => {
+                if h: n < 0 {
+                    have ge: 0 <= remainder(n, d) := { rw(eq); Int::mod_bounds(n, pos).left };
+                    have zero: remainder(n, d) = 0 := {
+                        if z: remainder(n, d) == 0 {
+                            z
+                        } else {
+                            have neg := negative_iff(n, d).mpr(⟨h, z⟩);
+                            false_elim(by linarith)
+                        }
+                    };
+                    Inr(div.mp(zero))
+                } else {
+                    Inl(Int::le_of_not_lt_raw(_, _, h))
+                }
+            },
+            λ good => {
+                have ge: 0 <= remainder(n, d) := Int::le_of_not_lt_raw(_, _, λ neg => {
+                    have bad := negative_iff(n, d).mp(neg);
+                    match good {
+                        Inl(ok) => by linarith(ok, bad.left),
+                        Inr(parts) => bad.right(div.mpr(parts)),
+                    }
+                });
+                unchanged(n, d, pos, ge).right.symm
+            },
+        ⟩
+    }
+
+    theorem both_or_neither(n, d: ℤ, pos: 0 < d): quotient(n, d) = n / d ↔ remainder(n, d) = n % d {
+        have a := reconstruct(n, d);
+        have b := Int::div_add_mod(n, d);
+        ⟨λ yes => by ring(a, b, yes),
+            λ yes => Int::mul_cancel_r(_, _, d, nonzero(d, pos), by ring(a, b, yes))⟩
+    }
+
+    // ((n % d) + d) % d in JavaScript, for a positive BigInt d.
+    theorem normalize(n, d: ℤ, pos: 0 < d): remainder(remainder(n, d) + d, d) = n % d {
+        let r := remainder(n, d);
+        have size: r.abs() < d.abs() := Int::of_nat_lt(_, _, small(n, d, nonzero(d, pos)));
+        have abs := abs_of_nonneg(d, by linarith(pos));
+        rw(abs) in size;
+        have ge: 0 <= r + d := by linarith(neg_le_abs(r), size);
+        have shift: n % d.abs() = (r + d) % d.abs() := Int::mod_eq(quotient(n, d) - 1, {
+            have eq: n = quotient(n, d) * d + r := reconstruct(n, d);
+            by ring(eq, abs)
+        });
+        rw(abs) in shift;
+        agree_iff(r + d, d, pos).mpr(Inl(ge)).trans(shift.symm)
+    }
+}

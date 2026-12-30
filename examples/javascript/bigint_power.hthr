@@ -1,0 +1,23 @@
+// Fixed natural exponents preserve agreement at the observation width.
+// An exponent supplied by another BigInt computation cannot in general
+// be replaced with its low bits.
+import self::bigint_errors;
+import self::bigint_polynomial;
+
+namespace BigN {
+    theorem word_power(w: ℕ, x: ℤ, k: ℕ): word(w, x ^ k) = word(w, x).pow(k) {
+        match k {
+            0 => Refl(),
+            j + 1 with (ih) => BitVec::of_int_mul(w, x ^ j, x)
+                .trans(cong_fn(λ b => BitVec::mul(b, word(w, x)), ih)),
+        }
+    }
+
+    theorem fixed_power<S>(ops: PropertyOps<S>, w: ℕ, x: ℤ, k: ℕ, s: S):
+        JSBigInt::exponentiate(ops, x, OfNat(k)).map(word(w)).run(s)
+        = (Ok(word(w, x).pow(k)), s)
+    {
+        rw(JSBigInt::natural_power);
+        cong_fn(λ b => (Ok(b), s), word_power(w, x, k))
+    }
+}

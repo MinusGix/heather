@@ -12,7 +12,7 @@ from call_sites import calls
 from source import DIRECTORY, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "34fb02f3614ff368b5e2bd1719b25462aa692ebe53dd60d9653165be4f03b4ba"
+PIN = "b9da23bcaa7cb89fec16fd3e663e4714de23ad8e042236dc2082003e2d640797"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -187,7 +187,9 @@ def contract(name, kind, clause, header):
     checked = re.fullmatch(r"either a normal completion containing (.*?),? or (?:a throw|an abrupt) completion", out)
     if not checked and clause in INTERNAL_RECEIVERS:
         checked = re.fullmatch(r"a normal completion containing (.+)", out)
-    if name == "Evaluation" and out == "a Completion Record":
+    if out == "a throw completion":
+        result, completion = "Never", True
+    elif name == "Evaluation" and out == "a Completion Record":
         # The selected operands are expressions. A successful evaluation
         # supplies a value or a reference. This excludes statement bodies.
         result, completion = "Reference|Value", True

@@ -1,0 +1,88 @@
+// Characterize JavaScript's signed remainder independently of the
+// algorithm. The dividend determines the sign even for negative divisors.
+import self::bigint_division;
+
+namespace BigDiv {
+    fn Aligned(n, r: ℤ) → Sort {
+        match n {
+            OfNat(_) => 0 <= r,
+            NegSucc(_) => r <= 0,
+        }
+    }
+
+    theorem aligned(n, d: ℤ): Aligned(n, remainder(n, d)) {
+        match n {
+            OfNat(m) => zero_le_of_nat(m % d.nat_abs()),
+            NegSucc(k) => neg_of_nat_le_zero(Succ(k) % d.nat_abs()),
+        }
+    }
+
+    theorem short_multiple(a, k, d: ℤ, eq: a = k * d, short: a.abs() < d.abs()): a = 0 {
+        if zero: k == 0 {
+            rw(eq, zero, Int::zero_mul)
+        } else {
+            have lower := mul_le_mono_r(d.nat_abs(), 1, k.nat_abs(), nat_abs_pos_of_ne(k, zero));
+            rw(mul_left_one, -nat_abs_mul, -eq) in lower;
+            have le: d.abs() <= a.abs() := Int::of_nat_le(_, _, lower);
+            false_elim(by linarith(le, short))
+        }
+    }
+
+    theorem narrow(
+        n, d, x, y: ℤ,
+        a: Aligned(n, x),
+        b: Aligned(n, y),
+        sx: x.abs() < d.abs(),
+        sy: y.abs() < d.abs(),
+    ): (x - y).abs() < d.abs() {
+        have above := le_abs(x);
+        have below := neg_le_abs(x);
+        have upper := le_abs(y);
+        have lower := neg_le_abs(y);
+        have distance: x - y < d.abs() ∧ -(x - y) < d.abs() := {
+            match n {
+                OfNat(_) => {
+                    have x0: 0 <= x := a;
+                    have y0: 0 <= y := b;
+                    ⟨by linarith, by linarith⟩
+                },
+                NegSucc(_) => {
+                    have x0: x <= 0 := a;
+                    have y0: y <= 0 := b;
+                    ⟨by linarith, by linarith⟩
+                },
+            }
+        };
+        match abs_cases(x - y) {
+            Inl(pos) => { rw(pos.right); distance.left },
+            Inr(neg) => { rw(neg.right); distance.right },
+        }
+    }
+
+    theorem unique(
+        n, d, q, r: ℤ,
+        ne: d ≠ 0,
+        parts: n = q * d + r,
+        sign: Aligned(n, r),
+        bound: r.abs() < d.abs(),
+    ): quotient(n, d) = q ∧ remainder(n, d) = r {
+        have limit: remainder(n, d).abs() < d.abs() := Int::of_nat_lt(_, _, small(n, d, ne));
+        have dist := narrow(n, d, remainder(n, d), r, aligned(n, d), sign, limit, bound);
+        have eq := short_multiple(_, q - quotient(n, d), d, by ring(parts, reconstruct(n, d)), dist);
+        have same: remainder(n, d) = r := by ring(eq);
+        ⟨Int::mul_cancel_r(_, _, _, ne, by ring(parts, reconstruct(n, d), same)), same⟩
+    }
+
+    theorem divisible(n, d: ℤ, ne: d ≠ 0): remainder(n, d) = 0 ↔ ∃ q: ℤ, n = q * d {
+        ⟨λ h => ⟨quotient(n, d), by ring(reconstruct(n, d), h)⟩,
+            λ witness => {
+                let ⟨q, parts⟩ := witness;
+                have sign: Aligned(n, 0) := match n {
+                    OfNat(_) => le_refl(0),
+                    NegSucc(_) => le_refl(0),
+                };
+                have less: OfNat(0).abs() < d.abs() := Int::of_nat_lt(0, _, nat_abs_pos_of_ne(d, ne));
+                unique(n, d, q, 0, ne, by ring(parts), sign, less).right
+            }⟩
+    }
+}

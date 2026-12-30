@@ -1,0 +1,47 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::records;
+import self::truncation;
+
+// ECMA-262 #sec-numeric-types-bigint-divide
+fn JSBigInt::divide<S>(ops: PropertyOps<S>, x, y: ℤ) → Eval<S, ℤ> {
+    if y == 0 {
+        ops.error(RangeError)
+    } else {
+        let quotient := Rat::of_int(x) * Rat::of_int(y).recip();
+        Eval::pure(JSIndex::truncate(quotient))
+    }
+}
+
+// ECMA-262 #sec-numeric-types-bigint-remainder
+fn JSBigInt::remainder<S>(ops: PropertyOps<S>, n, d: ℤ) → Eval<S, ℤ> {
+    if d == 0 {
+        ops.error(RangeError)
+    } else {
+        if n == 0 {
+            Eval::pure(0)
+        } else {
+            let quotient := Rat::of_int(n) * Rat::of_int(d).recip();
+            let q := JSIndex::truncate(quotient);
+            Eval::pure(n - d * q)
+        }
+    }
+}
+
+// ECMA-262 #sec-numeric-types-bigint-exponentiate
+fn JSBigInt::exponentiate<S>(ops: PropertyOps<S>, base, exponent: ℤ) → Eval<S, ℤ> {
+    if exponent < 0 {
+        ops.error(RangeError)
+    } else {
+        if base == 0 && exponent == 0 {
+            Eval::pure(1)
+        } else {
+            Eval::pure(base ^ exponent.nat_abs())
+        }
+    }
+}
+
+// ECMA-262 #sec-numeric-types-bigint-unsignedRightShift
+fn JSBigInt::unsigned_right_shift<S>(ops: PropertyOps<S>, x, y: ℤ) → Eval<S, Empty> {
+    ops.error(TypeError)
+}

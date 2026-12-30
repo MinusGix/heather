@@ -1,12 +1,13 @@
 // Straight-line expressions on BigInt-producing operands. An input
 // is a computation, so even two reads of the same key can differ.
-import self::bigint_polynomial;
+import self::bigint_power;
 import self::bigint_width_laws;
 
 namespace BigProgram {
     inductive Unary {
         Negative,
         Invert,
+        Power(k: ℕ),
         Narrow(signed: Bool, size: JSSize),
     }
 
@@ -44,6 +45,7 @@ namespace BigProgram {
             λ op x => match op {
                 Negative => Eval::pure(JSBigInt::unary_minus(x)),
                 Invert => Eval::pure(JSBigInt::bitwise_not(x)),
+                Power(k) => JSBigInt::exponentiate(vm.ops, x, OfNat(k)),
                 Narrow(sign, w) => vm.narrow(symbol, policy, sign, Number(w.number()), BigInt(x)),
             },
             λ op x y => Eval::pure(match op {
@@ -62,6 +64,7 @@ namespace BigProgram {
             λ op x => Eval::pure(match op {
                 Negative => x.neg(),
                 Invert => x.complement(),
+                Power(k) => x.pow(k),
                 Narrow(sign, size) => BigN::recast(sign, w, size.value, x),
             }),
             λ op x y => Eval::pure(match op {

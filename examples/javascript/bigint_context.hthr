@@ -9,6 +9,7 @@ namespace BigProgram {
         match op {
             Negative => pure(_, _, _, BigN::word_minus(w, x)),
             Invert => pure(_, _, _, BigN::word_not(w, x)),
+            Power(k) => λ s => BigN::fixed_power(vm.ops, w, x, k, s),
             Narrow(sign, width) => λ s => {
                 have ok := vm.width_bigint(symbol, p, sign, width, x, s);
                 have eq := Eval::bind_ok(ok, λ z => Eval::pure(BigN::word(w, z)));

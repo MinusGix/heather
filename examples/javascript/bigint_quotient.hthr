@@ -1,0 +1,92 @@
+// ECMAScript takes the quotient in mathematical values and truncates
+// toward zero. Divide unsigned magnitudes and apply the sign afterwards.
+import self::bigint_partial;
+
+namespace BigDiv {
+    fn negative(a: ℤ) → Bool {
+        match a {
+            OfNat(_) => false,
+            NegSucc(_) => true,
+        }
+    }
+
+    fn quotient(n, d: ℤ) → ℤ {
+        Int::of_sign(negative(n).xor(negative(d)), n.nat_abs() / d.nat_abs())
+    }
+
+    fn remainder(n, d: ℤ) → ℤ {
+        Int::of_sign(negative(n), n.nat_abs() % d.nat_abs())
+    }
+
+    theorem recover(a: ℤ): Int::of_sign(negative(a), a.nat_abs()) = a {
+        match a {
+            OfNat(_) => Refl(),
+            NegSucc(_) => Refl(),
+        }
+    }
+
+    theorem reconstruct(n, d: ℤ): n = quotient(n, d) * d + remainder(n, d) {
+        have law := of_sign_mul_add(negative(n), negative(d), _, _, _, _,
+            div_mul_add_mod(n.nat_abs(), d.nat_abs()));
+        rw(recover, recover) in law;
+        law
+    }
+
+    theorem small(n, d: ℤ, ne: d ≠ 0): remainder(n, d).nat_abs() < d.nat_abs() {
+        rw(remainder, nat_abs_of_sign);
+        mod_lt(_, _, nat_abs_pos_of_ne(d, ne))
+    }
+
+    fn ratio(x, y: ℤ) → ℚ { Rat::of_int(x) * Rat::of_int(y).recip() }
+
+    theorem positive(x: ℤ, k: ℕ): ratio(x, OfNat(Succ(k))) = Rat::mk(x, k) {
+        have prior: ratio(x, OfNat(Succ(k))) = Rat::mk(x * 1, k + 0) := Refl();
+        rw(Int::mul_one, plus_zero_right) in prior;
+        prior
+    }
+
+    theorem negative_divisor(x: ℤ, k: ℕ): ratio(x, NegSucc(k)) = Rat::mk(-x, k) {
+        have prior: ratio(x, NegSucc(k)) = Rat::mk(x * -1, k + 0) := Refl();
+        have neg: x * -1 = -x := by ring;
+        rw(neg, plus_zero_right) in prior;
+        prior
+    }
+
+    theorem truncate(n, d: ℤ, ne: d ≠ 0): JSIndex::truncate(ratio(n, d)) = quotient(n, d) {
+        match d {
+            OfNat(m) => match m {
+                0 => false_elim(ne(Refl())),
+                k + 1 => {
+                    rw(positive);
+                    match n {
+                        OfNat(_) => Refl(),
+                        NegSucc(_) => Refl(),
+                    }
+                },
+            },
+            NegSucc(k) => {
+                rw(negative_divisor);
+                match n {
+                    OfNat(a) => match a {
+                        0 => Refl(),
+                        k + 1 => Refl(),
+                    },
+                    NegSucc(_) => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem zero_quotient(d: ℤ, ne: d ≠ 0): quotient(0, d) = 0 {
+        have eq: OfNat(0).nat_abs() / d.nat_abs() = 0 := div_of_lt(0, _, nat_abs_pos_of_ne(d, ne));
+        rw(quotient, eq);
+        match negative(d) {
+            false => Refl(),
+            true => Refl(),
+        }
+    }
+
+    theorem difference(n, d: ℤ): n - d * quotient(n, d) = remainder(n, d) {
+        by ring(reconstruct(n, d))
+    }
+}

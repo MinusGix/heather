@@ -97,7 +97,7 @@ retains the state there. In particular, a and c may differ.
 [`BigProgram::observe`](../../examples/javascript/bigint_context.hthr)
 proves a general translation. Its [expression language](../../examples/javascript/bigint_compiler.hthr)
 has effectful reads, literals, unary minus, complement, addition,
-subtraction, multiplication and either cast. Every temporary can use
+subtraction, multiplication, fixed natural powers and either cast. Every temporary can use
 the final width n. A cast to at least n bits disappears. For m < n the
 compiler keeps m low bits and then sign-extends or zero-extends them.
 This also handles n = 0. It makes no assumption about the size of the
@@ -151,6 +151,97 @@ the inner cast preserves the final read on every z iff 2ⁿ divides
 a × 2ᵐ. The difference between z and the inner read is always a
 multiple of 2ᵐ, and testing z = 2ᵐ forces that divisibility.
 For a = 2ᵏ the condition is n ≤ k + m. Both signs are arbitrary.
+
+## How does BigInt division round?
+
+```js
+-7n / 2n              // -3n
+-7n % 2n              // -1n
+-7n % -2n             // -1n
+BigInt.asUintN(1, -7n) // 1n
+```
+
+The [translated division and remainder](../../examples/javascript/bigint_partial.hthr)
+form an exact rational and truncate toward zero. No binary64 division
+occurs. An independent [magnitude calculation](../../examples/javascript/bigint_quotient.hthr)
+divides the absolute values and restores signs. For any nonzero divisor d,
+the calculated quotient q and remainder r are the [unique pair](../../examples/javascript/bigint_remainders.hthr)
+with all three properties below.
+
+- x = qd + r.
+- |r| < |d|.
+- r is zero or has the sign of x.
+
+For already evaluated BigInts, [`via_divide`](../../examples/javascript/bigint_division.hthr)
+proves `x % d` agrees with `x - d * (x / d)`. This includes d = 0.
+Both sides allocate the same `RangeError` in the same state and
+retain the resulting state. Substituting expressions with getters for
+x and d would duplicate their reads.
+
+For d > 0, JavaScript’s pair agrees with Euclidean division iff x ≥ 0
+or d divides x. Otherwise [`corrected`](../../examples/javascript/bigint_euclidean.hthr)
+gives the Euclidean pair (q − 1, r + d). This explains a common idiom.
+
+```js
+const d = 2n ** BigInt(n);
+((x % d) + d) % d
+```
+
+[`Calls::unsigned_modulo`](../../examples/javascript/bigint_modulo.hthr)
+proves the expression on the second line equals `BigInt.asUintN(n, x)`
+for every valid width n, given the mathematical BigInt d = 2ⁿ.
+It includes width zero. The single `x % d` works exactly for nonnegative
+x and exact multiples of d. Computing d itself can exceed an engine’s
+BigInt size limit.
+
+The [division probes](../../scripts/ecma-import/division_probes.py)
+compare both operators on 1,119 operand pairs with dividends up to 8,193 bits.
+The engines echo both decimal inputs and return decimal results or the
+exception class for each operation. The [certificates](../../examples/javascript/bigint_division_probe.hthr)
+construct the magnitudes as d = r + gap + 1 and x = qd + r, then apply
+the chosen signs. The uniqueness theorem checks each proposed pair.
+Separate zero-divisor cases check both allocations. The five shells in
+the [width comparison](#can-an-unsigned-result-be-negative), Chromium
+156 and Firefox 153 agreed on all pairs. Both Rust checkers and Lean
+accepted the 1,119 equations.
+
+## Can a compiler truncate the dividend first?
+
+Fix a BigInt divisor d, an initial state and an allocator. Suppose only the
+low m bits of x are available. When do they determine the low n bits of
+the answer, any thrown value and the resulting state?
+[`division_precision` and `remainder_precision`](../../examples/javascript/bigint_determination.hthr)
+give necessary and sufficient conditions.
+
+| Divisor | `x / d` | `x % d` |
+|---|---|---|
+| 0 | Always throws | Always throws |
+| 1 or −1 | n ≤ m | Always zero |
+| Magnitude greater than 1 | n = 0 | n ≤ m and 2ⁿ divides d |
+
+One [pair of inputs](../../examples/javascript/bigint_separation.hthr)
+proves both lower bounds in the last row. Compare −1 with
+2ᵐ⁺¹ × |d| − 1. They agree in their low m bits. Their quotients are
+zero and an odd integer. The remainders are −1 and |d| − 1.
+Even one bit of the quotient can depend on arbitrarily high input bits.
+For the remainder, [the converse](../../examples/javascript/bigint_precision.hthr)
+uses x − r = qd. Whenever 2ⁿ divides d, the low n output bits are
+exactly the low n input bits.
+
+## Can the exponent use the same width?
+
+A [fixed natural exponent](../../examples/javascript/bigint_power.hthr)
+lets the compiler keep only n bits of the base and of each product.
+The exponent remains a separate natural number. There is no general
+finite precision bound on a variable exponent. At any proposed width m,
+0 and 2ᵐ have the same low bits but `0n ** 0n` is 1n and raising 0n
+to 2ᵐ gives 0n. [`unbounded_exponent`](../../examples/javascript/bigint_division_examples.hthr)
+proves the distinction at every positive output width.
+
+The [other exits](../../examples/javascript/bigint_errors.hthr) are observable
+even with no output bits. A negative exponent allocates a `RangeError`.
+Unsigned right shift on BigInts always allocates a `TypeError`. Its
+success type in Heather is `Empty`.
 
 ## Which widths reach the value hook?
 
@@ -287,14 +378,21 @@ target/release/heather wire --only Calls::narrow_twice examples/javascript/bigin
 target/release/heather replay target/narrow.k1
 target/release/heather wire --only BigProgram::fuse examples/javascript/bigint_laws_examples.hthr -o target/fuse.k1
 target/release/heather replay target/fuse.k1
+target/release/heather wire examples/javascript/bigint_division_examples.hthr -o target/division.k1
+target/release/heather replay target/division.k1
 scripts/ecma-import/compare-widths.py --engine node --replay
+scripts/ecma-import/compare-division.py --engine node --replay
 scripts/ecma-import/compare-bigentries.py --engine node --replay
 scripts/ecma-import/shell_tests.py --group bigint-conversions --engine node /path/to/test262
+scripts/ecma-import/shell_tests.py --group bigint-operators --engine node /path/to/test262
 ```
 
 The [Test262 group](../../scripts/ecma-import/shell_tests.py) pins
 the 22 immediate tests for `BigInt` and 14 for each width method,
 including their harness dependencies. Both QuickJS builds,
 SpiderMonkey 128 and Node 24 and 26 each passed all 100 runs in strict and non-strict
-modes. These tests exercise each engine. The arithmetic and effect
+modes. A second group pins the 75 files matching `*bigint*.js` in
+14 operator directories. All five builds passed all 150 runs, including
+mixed operands and conversions beyond the typed expression language.
+These tests exercise each engine. The arithmetic and effect
 proofs quantify over every input to the model.

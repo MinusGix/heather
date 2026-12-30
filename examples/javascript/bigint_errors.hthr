@@ -1,0 +1,44 @@
+// Each abrupt path uses the caller's allocator. Compare the object
+// identity and the post-allocation state as well as the error kind.
+import self::bigint_partial;
+
+namespace JSBigInt {
+    fn raised<S, A>(ops: PropertyOps<S>, kind: Allocation, s: S) → Result<A, Value> × S {
+        let (id, t) := ops.allocate(kind, s);
+        (Err(Object(id)), t)
+    }
+
+    theorem zero_errors<S>(ops: PropertyOps<S>, n: ℤ, s: S):
+        divide(ops, n, 0).run(s) = raised(ops, RangeError, s) ∧ remainder(ops, n, 0).run(s) = raised(ops, RangeError, s)
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem unsigned_error<S>(ops: PropertyOps<S>, x, y: ℤ, s: S):
+        unsigned_right_shift(ops, x, y).run(s) = raised(ops, TypeError, s)
+    {
+        Refl()
+    }
+
+    theorem negative_power<S>(ops: PropertyOps<S>, x: ℤ, k: ℕ, s: S):
+        exponentiate(ops, x, NegSucc(k)).run(s) = raised(ops, RangeError, s)
+    {
+        rw(exponentiate);
+        if h: NegSucc(k) < 0 { Refl() } else { false_elim(h(negsucc_lt_ofnat(k, 0))) }
+    }
+
+    theorem natural_power<S>(ops: PropertyOps<S>, x: ℤ, k: ℕ): exponentiate(ops, x, OfNat(k)) = Eval::pure(x ^ k) {
+        rw(exponentiate);
+        if h: OfNat(k) < 0 {
+            false_elim(by linarith(h, zero_le_of_nat(k)))
+        } else {
+            if zero: x == 0 && OfNat(k) == 0 {
+                have eq: k = 0 := by ground(zero);
+                rw(eq);
+                Refl()
+            } else {
+                Refl()
+            }
+        }
+    }
+}

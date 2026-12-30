@@ -1,5 +1,5 @@
 """Independent ESMeta receiver semantics, including a failed slot read."""
-from dependencies import signature
+from dependencies import operation_name, signature
 from source import PRIMITIVES, UNBOX_BUILTINS
 from structured import block, checked, operation, reference, require, unwrap, variable
 
@@ -8,6 +8,12 @@ def matches(rule, candidates):
     # String.valueOf and String.toString have identical algorithms. So
     # do Symbol.valueOf and Symbol[Symbol.toPrimitive]. A body digest or
     # the extraction filename alone cannot identify either pair.
+    # Several operations have a single step throwing TypeError. Match
+    # both the numeric base type and the method name before comparing
+    # the full signature, even if there is only one body candidate.
+    if "::" in rule.name:
+        return [(name, obj) for name, obj in candidates
+                if "NumericMethodHead" in obj["head"] and operation_name(obj["head"]) == rule.name]
     if rule.clause not in UNBOX_BUILTINS:
         return candidates
     return [(name, obj) for name, obj in candidates

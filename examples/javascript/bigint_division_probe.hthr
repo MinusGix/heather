@@ -1,0 +1,95 @@
+// Compare / and % on the same BigInts. Record the error class through
+// the allocation operation, independent of the caller's object identities.
+import self::bigint_remainders;
+
+namespace DivisionProbe {
+    inductive Exit {
+        Returned(z: ℤ),
+        Threw(kind: Option<Allocation>),
+    }
+
+    generate decidable_eq(Exit);
+
+    struct Answer {
+        division: Exit,
+        remainder: Exit,
+    }
+
+    generate decidable_eq(Answer);
+
+    fn record(e: Eval<Option<Allocation>, ℤ>) → Exit {
+        let (result, state) := e.run(None);
+        match result {
+            Ok(z) => Returned(z),
+            Err(_) => Threw(state),
+        }
+    }
+
+    fn observe(base: PropertyOps<Option<Allocation>>, x, y: ℤ) → Answer {
+        let ops := base with { allocate = λ kind _ => (0, Some(kind)) };
+        Answer::mk(record(JSBigInt::divide(ops, x, y)), record(JSBigInt::remainder(ops, x, y)))
+    }
+
+    theorem zero(base: PropertyOps<Option<Allocation>>, x: ℤ):
+        observe(base, x, 0) = Answer::mk(Threw(Some(RangeError)), Threw(Some(RangeError)))
+    {
+        Refl()
+    }
+
+    theorem result(
+        base: PropertyOps<Option<Allocation>>, x, y, q, r: ℤ,
+        ne: y ≠ 0,
+        parts: x = q * y + r,
+        align: BigDiv::Aligned(x, r),
+        bound: r.abs() < y.abs(),
+    ): observe(base, x, y) = Answer::mk(Returned(q), Returned(r)) {
+        let ops := base with { allocate = λ kind _ => (0, Some(kind)) };
+        have eq := BigDiv::unique(x, y, q, r, ne, parts, align, bound);
+        rw(observe, JSBigInt::divide_ok(ops, x, y, ne), JSBigInt::remainder_ok(ops, x, y, ne),
+            eq.left, eq.right);
+        Refl()
+    }
+
+    // r plus the gap to the next multiple determines a positive divisor.
+    fn numerator(neg: Bool, q, r, gap: ℕ) → ℤ {
+        Int::of_sign(neg, q * Succ(r + gap) + r)
+    }
+
+    fn denominator(neg: Bool, r, gap: ℕ) → ℤ { Int::of_sign(neg, Succ(r + gap)) }
+
+    priv theorem signed(neg: Bool, a, r: ℕ, le: r <= a): BigDiv::Aligned(Int::of_sign(neg, a), Int::of_sign(neg, r)) {
+        match neg {
+            false => zero_le_of_nat(r),
+            true => match a {
+                0 => {
+                    have eq: r = 0 := by omega;
+                    rw(eq);
+                    le_refl(0)
+                },
+                _ + 1 => neg_of_nat_le_zero(r),
+            },
+        }
+    }
+
+    priv theorem nonzero(neg: Bool, k: ℕ): Int::of_sign(neg, Succ(k)) ≠ 0 {
+        λ eq => {
+            have wrong := nat_abs_of_sign(neg, Succ(k));
+            rw(eq) in wrong;
+            have bad: 0 = Succ(k) := wrong;
+            by omega
+        }
+    }
+
+    theorem sample(base: PropertyOps<Option<Allocation>>, a, b: Bool, q, r, gap: ℕ):
+        observe(base, numerator(a, q, r, gap), denominator(b, r, gap))
+        = Answer::mk(Returned(Int::of_sign(a.xor(b), q)), Returned(Int::of_sign(a, r)))
+    {
+        let d := Succ(r + gap);
+        have small: Int::of_sign(a, r).nat_abs() < Int::of_sign(b, d).nat_abs() := {
+            rw(nat_abs_of_sign, nat_abs_of_sign);
+            by omega
+        };
+        result(base, _, _, _, _, nonzero(b, r + gap), of_sign_mul_add(a, b, q, d, r, _, Refl()),
+            signed(a, q * d + r, r, by omega), Int::of_nat_lt(_, _, small))
+    }
+}

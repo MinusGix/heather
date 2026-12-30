@@ -1,0 +1,92 @@
+// Exact input precision of the two projections of signed division.
+import self::bigint_separation;
+
+namespace BigDiv {
+    theorem quotient_large(m, n: ℕ, d: ℤ, large: 1 < d.abs()): BigN::Determines(m, n, λ x => quotient(x, d)) ↔ n = 0 {
+        ⟨
+            λ all => {
+                have eq: BigN::word(n, quotient(other(m, d), d)) = BigN::word(n, quotient(-1, d))
+                    := all(_, _, same_bits(m, d));
+                rw(second(m, d, large).left, first(d, large).left) in eq;
+                if zero: n == 0 {
+                    zero
+                } else {
+                    have bit := BigN::forget(1, n, _, _, by omega, eq);
+                    have bad := BigN::low_unit(1).mp(odd(m, d).symm.trans(bit));
+                    false_elim(by omega)
+                }
+            },
+            λ zero x y _ => { rw(zero); BigN::empty(_).trans(BigN::empty(_).symm) },
+        ⟩
+    }
+
+    theorem keeps(
+        n: ℕ, d: ℤ,
+        multiple: BigN::word(n, d) = BigN::word(n, 0),
+        x: ℤ,
+    ): BigN::word(n, remainder(x, d)) = BigN::word(n, x) {
+        have h := BigN::word_iff(n, _, _).mp(multiple);
+        BigN::word_iff(n, _, _).mpr(Congruent::mk(-(quotient(x, d) * h.factor),
+            by ring(h.equation, reconstruct(x, d))))
+    }
+
+    theorem remainder_large(m, n: ℕ, d: ℤ, large: 1 < d.abs()):
+        BigN::Determines(m, n, λ x => remainder(x, d)) ↔ n <= m ∧ BigN::word(n, d) = BigN::word(n, 0)
+    {
+        ⟨
+            λ all => {
+                have eq: BigN::word(n, remainder(other(m, d), d)) = BigN::word(n, remainder(-1, d))
+                    := all(_, _, same_bits(m, d));
+                rw(second(m, d, large).right, first(d, large).right) in eq;
+                have h := BigN::word_iff(n, _, _).mp(eq);
+                have norm := BigN::word_iff(n, d.abs(), 0).mpr(Congruent::mk(h.factor, by ring(h.equation)));
+                have same := BigN::low_mul(n, _, _, unit(d), norm);
+                have back: d.abs() * unit(d) = d := { rw(-direction); by ring(undo(d)) };
+                rw(back, Int::zero_mul) in same;
+                ⟨BigN::low_iff(n, m, λ x => remainder(x, d), keeps(n, d, same)).mp(all), same⟩
+            },
+            λ both => BigN::low_iff(n, m, λ x => remainder(x, d), keeps(n, d, both.right)).mpr(both.left),
+        ⟩
+    }
+
+    theorem by_unit(x, d: ℤ, one: d.abs() = 1): quotient(x, d) = x * unit(d) ∧ remainder(x, d) = 0 {
+        have ne: d ≠ 0 := λ zero => {
+            rw(zero) in one;
+            have bad: OfNat(0) = 1 := one;
+            have diff: OfNat(0) < 1 := Int::of_nat_lt(0, 1, le_refl(1));
+            rw(bad) in diff;
+            by linarith
+        };
+        have sign: Aligned(x, 0) := match x {
+            OfNat(_) => le_refl(0),
+            NegSucc(_) => le_refl(0),
+        };
+        have bound: OfNat(0).abs() < d.abs() := { rw(one); Int::of_nat_lt(0, 1, le_refl(1)) };
+        unique(x, d, _, 0, ne, by ring(direction(d), one), sign, bound)
+    }
+
+    theorem quotient_unit(m, n: ℕ, d: ℤ, one: d.abs() = 1): BigN::Determines(m, n, λ x => quotient(x, d)) ↔ n <= m {
+        ⟨
+            λ all => {
+                have back: ∀ x: ℤ, quotient(x, d) * d = x := λ x => {
+                    rw(by_unit(x, d, one).left);
+                    by ring(direction(d), one)
+                };
+                BigN::low_iff(n, m, λ x => x, λ x => Refl()).mp(λ x y same => {
+                    have eq := BigN::low_mul(n, _, _, d, all(x, y, same));
+                    rw(back(x), back(y)) in eq;
+                    eq
+                })
+            },
+            λ fits x y same => {
+                have eq := BigN::low_mul(n, _, _, unit(d), BigN::forget(n, m, x, y, fits, same));
+                rw(-by_unit(x, d, one).left, -by_unit(y, d, one).left) in eq;
+                eq
+            },
+        ⟩
+    }
+
+    theorem remainder_unit(m, n: ℕ, d: ℤ, one: d.abs() = 1): BigN::Determines(m, n, λ x => remainder(x, d)) {
+        λ x y _ => cong_fn(BigN::word(n), by_unit(x, d, one).right.trans(by_unit(y, d, one).right.symm))
+    }
+}

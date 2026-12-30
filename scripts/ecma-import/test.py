@@ -24,6 +24,7 @@ import access_probes
 import integer_probes
 import bigentry_probes
 import width_probes
+import division_probes
 import wrapper_probes
 import visit_probes
 import contracts
@@ -33,6 +34,7 @@ import fixed_width
 import width_tree
 import arithmetic_model
 import arithmetic_tree
+import partial_tree
 import key_probes
 import equality_probes
 import loose
@@ -81,7 +83,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, BIGINT_CONVERSIONS, BIGINT_HEADERS, BIGINT_ARITHMETIC, BIGINT_WIDTH, WIDTH_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
+from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, BIGINT_CONVERSIONS, BIGINT_HEADERS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_WIDTH, WIDTH_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
 from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
@@ -229,11 +231,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_WIDTH, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_WIDTH, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 180)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 184)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -285,8 +287,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (193, 1132))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (181, 1076, 48))
+        self.assertEqual((full["blocks"], full["steps"]), (197, 1144))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (185, 1088, 48))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -946,6 +948,90 @@ class SourceMap(unittest.TestCase):
             with self.subTest(rule=rule.name, old=old), self.assertRaises(ValueError):
                 emit(replace(rule, steps=changed))
 
+    def test_partial_arithmetic_guards_and_bindings(self):
+        divide = self.named["BigInt::divide"]
+        remainder = self.named["BigInt::remainder"]
+        power = self.named["BigInt::exponentiate"]
+        for rule, old, wrong in [
+            (divide, "If _y_", "If _x_"),
+            (divide, "ℝ(_y_)", "ℝ(_x_)"),
+            (divide, "truncate", "floor"),
+            (divide, "truncate(_quotient_)", "truncate(_y_)"),
+            (divide, "Let _quotient_", "Let _y_"),
+            (remainder, "_d_ × _q_", "_d_ × _quotient_"),
+            (remainder, "Let _q_", "Let _quotient_"),
+            (power, "If _exponent_", "If _base_"),
+            (power, "&lt;", "="),
+            (power, ", throw", " and _base_ = *0*<sub>ℤ</sub>, throw"),
+            (power, "the power _exponent_", "the power _base_"),
+        ]:
+            steps = tuple(s.replace(old, wrong) for s in rule.steps)
+            self.assertNotEqual(steps, rule.steps)
+            with self.subTest(op=rule.name, old=old), self.assertRaises(ValueError):
+                emit(replace(rule, steps=steps))
+        renamed = tuple(s.replace("_quotient_", "_q_") for s in divide.steps)
+        self.assertEqual(emit(divide), emit(replace(divide, steps=renamed)))
+        for rule in (divide, power):
+            steps = rule.steps[1:]
+            with self.subTest(rule=rule.name), self.assertRaisesRegex(ValueError, "not excluded"):
+                emit(replace(rule, steps=steps))
+        for line in remainder.steps[2:]:
+            self.assertEqual(calls(line), [])
+        with self.assertRaisesRegex(ValueError, "unrecognized call"):
+            calls("1. Return _n_ - (Foo(_q_) × _d_).")
+        self.assertEqual([s.name for s in calls("1. Return Foo(_q_).")], ["Foo"])
+
+    def test_throw_only_contract_and_identical_steps(self):
+        rule = self.named["BigInt::unsignedRightShift"]
+        contract = self.interfaces[rule.name]
+        self.assertEqual((contract.kind, contract.result, contract.completion), ("numeric", "Never", True))
+        self.assertIn("Eval<S, Empty>", emit(rule)[0])
+        with self.assertRaisesRegex(ValueError, "exit"):
+            emit(replace(rule, steps=("1. Return _x_.",)))
+        with self.assertRaisesRegex(ValueError, "throw-only"):
+            partial_tree.witness(rule, {"ReturnStep": {"expr": {"BigIntLiteral": {"bigInt": 0}}}})
+        head = {"baseTy": "a BigInt", "name": "unsignedRightShift"}
+        yes = ("other filename", {"head": {"NumericMethodHead": head}})
+        no = (rule.name, {"head": {"NumericMethodHead": {**head, "baseTy": "a Number"}}})
+        self.assertEqual(receiver_tree.matches(rule, [no, yes]), [yes])
+        self.assertEqual(receiver_tree.matches(rule, [no]), [])
+        self.assertEqual(len(receiver_tree.matches(rule, [yes, yes])), 2)
+
+    def test_structured_arithmetic_excludes_unproved_cases(self):
+        def ref(name):
+            return {"ReferenceExpression": {"ref": {"Variable": {"name": name, "nt": None}}}}
+
+        def convert(op, arg):
+            return {"ConversionExpression": {"op": {op: {}}, "expr": arg, "form": {"SyntaxLiteral": {}}}}
+
+        names = {"a": "x", "b": "y"}
+        div = {"BinaryExpression": {"op": {"Div": {}}, "left": convert("ToMath", ref("a")),
+                                    "right": convert("ToMath", ref("b"))}}
+        with self.assertRaisesRegex(ValueError, "guarded"):
+            partial_tree.quotient(div, names, {("nonzero", "a")})
+        ratio = partial_tree.quotient(div, names, {("nonzero", "b")})
+        self.assertIn("Rat::recip(Rat::of_int(y))", ratio)
+        for op in ("Truncate", "Floor"):
+            convert_q = convert("ToBigInt", {"MathFuncExpression": {"op": {op: {}}, "args": [ref("r")]}})
+            with self.assertRaises(ValueError):
+                partial_tree.integer(convert_q, names, {}, set())
+            if op == "Truncate":
+                self.assertEqual(partial_tree.integer(convert_q, names, {"r": ratio}, set()),
+                                 f"JSIndex::truncate({ratio})")
+            else:
+                with self.assertRaisesRegex(ValueError, "truncate"):
+                    partial_tree.integer(convert_q, names, {"r": ratio}, set())
+        power = {"MathOpExpression": {"op": {"Pow": {}}, "args": [ref("a"), ref("b")]}}
+        with self.assertRaisesRegex(ValueError, "natural exponent"):
+            partial_tree.integer(power, names, {}, {("natural", "a")})
+        zero = {"BinaryCondition": {"left": ref("b"), "op": {"Eq": {}}, "right": {"BigIntLiteral": {"bigInt": 0}}}}
+        self.assertEqual(partial_tree.comparison(zero, names)[1], ("nonzero", "b"))
+        both = {"CompoundCondition": {"op": {"And": {}}, "left": zero, "right": zero}}
+        self.assertIsNone(partial_tree.comparison(both, names)[1])
+        zero["BinaryCondition"]["right"]["BigIntLiteral"]["bigInt"] = False
+        with self.assertRaises(ValueError):
+            partial_tree.comparison(zero, names)
+
     def test_numeric_methods_read_bigint_operands_in_order(self):
         variables = {"_x_": "x", "_y_": "y"}
         for text, code in (("_x_ - _y_ × _x_", "x - y * x"),
@@ -1240,7 +1326,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 180, "steps": 1076, "tests": 369, "assertions": 48, "calls": 439,
+            "rules": 184, "steps": 1088, "tests": 374, "assertions": 48, "calls": 439,
             "propagate": 281, "normal": 13, "refinements": 112, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -2461,6 +2547,67 @@ class BigIntEntryTests(unittest.TestCase):
             self.assertEqual(classify(p.ENTRIES, correct + wrong, Path(tmp)), set(wrong))
 
 
+class DivisionProbeTests(unittest.TestCase):
+    def test_each_pair_round_trips_with_signed_remainder(self):
+        p = division_probes
+        cases = list(p.cases())
+        self.assertEqual(len(cases), 1119)
+        self.assertEqual(len({tuple(c.input()) for c in cases}), len(cases))
+        self.assertEqual(len({c.term() for c in cases}), len(cases))
+        self.assertEqual(max(abs(c.operands()[0]).bit_length() for c in cases), 8193)
+        for c in cases:
+            x, d = c.operands()
+            if not d:
+                expected = ["RangeError", "RangeError"]
+            else:
+                q, r = (-c.q if c.a != c.b else c.q), (-c.r if c.a else c.r)
+                self.assertEqual(q * d + r, x)
+                self.assertLess(abs(r), abs(d))
+                self.assertTrue(not r or (x < 0) == (r < 0))
+                expected = [str(q), str(r)]
+            row = p.observation(c.input() + expected)
+            self.assertEqual(p.statement(c, row), p.predict(c))
+
+    def test_division_records_each_throw_and_both_operands(self):
+        p = division_probes
+        for bad in (None, 0, True, 1.0, "٠", "-0", "+1", "01", "1\n", "1n", "SyntaxError"):
+            for i in range(4):
+                raw = ["1"] * 4
+                raw[i] = bad
+                with self.subTest(bad=bad, i=i), self.assertRaises(ValueError):
+                    p.observation(raw)
+        for bad in (["0"] * 3, ["0"] * 5, ["TypeError", "0", "1", "2"]):
+            with self.assertRaises(ValueError):
+                p.observation(bad)
+        c = p.Case(True, False, 3, 1, 0)
+        self.assertEqual(c.operands(), (-7, 2))
+        for operands in (["7", "2"], ["-7", "-2"]):
+            with self.assertRaisesRegex(ValueError, "operand"):
+                p.statement(c, operands + ["-3", "-1"])
+        for n in (256, 511, 512, 513, 1 << 4096):
+            for x in range(n - 2, n + 3):
+                code = p.natural(x)
+                if " ^ " in code:
+                    match = re.fullmatch(r"2 \^ (\d+)(?: ([+-]) (\d+))?", code)
+                    self.assertIsNotNone(match)
+                    self.assertEqual((1 << int(match[1])) + int((match[2] or "") + (match[3] or "0")), x)
+                else:
+                    self.assertEqual(int(code), x)
+
+    def test_prove_disagreement_with_euclidean_rounding(self):
+        p = division_probes
+        a = p.Case(True, False, 3, 1, 0)
+        b = p.Case(False, False, 0, 0, None)
+        rows = [(c, p.predict(c)) for c in [a, b]]
+        differences = [(a, p.statement(a, a.input() + ["-4", "1"])),
+                       (b, p.statement(b, b.input() + ["RangeError", "TypeError"]))]
+        with TemporaryDirectory() as tmp:
+            file = Path(tmp) / "comparison.hthr"
+            probe_results.equations(p.DIVISION, file, rows, differences)
+            proof = probe_results.check(file)
+            self.assertEqual(proof.returncode, 0, proof.stdout)
+
+
 class WidthProbeTests(unittest.TestCase):
     def test_sign_boundaries_and_periods(self):
         p = width_probes
@@ -3607,6 +3754,18 @@ class Check(unittest.TestCase):
                              "ExtensibleName, Data(Boolean(false))", "creation_laws.hthr")
         self.reject_mutation(CREATION, "PrivateElementsName, Privates([])",
                              "PrivateElementsName, Data(Undefined)", "creation_laws.hthr")
+
+    def test_partial_methods_detect_wrong_values_or_error_allocations(self):
+        for before, after, law in [
+            ("if y == 0", "if x == 0", "bigint_division.hthr"),
+            ("n - d * q", "n + d * q", "bigint_division.hthr"),
+            ("ops.error(TypeError)", "ops.error(RangeError)", "bigint_errors.hthr"),
+            ("if exponent < 0", "if exponent <= 0", "bigint_errors.hthr"),
+        ]:
+            with self.subTest(before=before):
+                self.reject_mutation(BIGINT_PARTIAL, before, after, law)
+        self.reject_mutation(DIRECTORY / "bigint_compiler.hthr", "Power(k) => x.pow(k)",
+                             "Power(k) => x.pow(w)", "bigint_context.hthr")
 
     def test_arithmetic_mutations_break_the_word_proofs(self):
         self.reject_mutation(BIGINT_ARITHMETIC, "-x - 1", "-x + 1", "bigint_polynomial.hthr")

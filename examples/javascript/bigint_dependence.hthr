@@ -1,0 +1,45 @@
+// Can the low n result bits be obtained from just m input bits?
+// All widths are mathematical naturals, with no machine width limit.
+import self::bigint_affine;
+import self::bigint_euclidean;
+
+namespace BigN {
+    fn Determines(m, n: ℕ, f: ℤ → ℤ) → Sort {
+        ∀ x: ℤ, ∀ y: ℤ, word(m, x) = word(m, y) → word(n, f(x)) = word(n, f(y))
+    }
+
+    theorem forget(n, m: ℕ, x, y: ℤ, fits: n <= m, eq: word(m, x) = word(m, y)): word(n, x) = word(n, y) {
+        narrow(n, m, fits, x).symm.trans(cong_fn(λ b => BitVec::resize(b, n), eq)).trans(narrow(n, m, fits, y))
+    }
+
+    theorem low_iff(n, m: ℕ, f: ℤ → ℤ, keeps: ∀ x: ℤ, word(n, f(x)) = word(n, x)): Determines(m, n, f) ↔ n <= m {
+        ⟨
+            λ all => {
+                let z := OfNat(2 ^ m);
+                have zero := preserves(false, m, z);
+                have loss: cast(false, m, z) = 0 := power_vanishes(false, m);
+                rw(loss) in zero;
+                have eq := keeps(z).symm.trans(all(z, 0, zero.symm)).trans(keeps(0));
+                have h := cast_iff(false, n, z, 0).mpr(word_iff(n, z, 0).mp(eq));
+                power_zero_iff(false, n, m).mp(h.trans(cast_zero(false, n)))
+            },
+            λ fits x y same => keeps(x).trans(forget(n, m, x, y, fits, same)).trans(keeps(y).symm),
+        ⟩
+    }
+
+    theorem low_mul(n: ℕ, x, y, d: ℤ, same: word(n, x) = word(n, y)): word(n, x * d) = word(n, y * d) {
+        BitVec::of_int_mul(n, x, d).trans(cong_fn(λ b => BitVec::mul(b, word(n, d)), same))
+            .trans(BitVec::of_int_mul(n, y, d).symm)
+    }
+
+    theorem low_unit(n: ℕ): word(n, 1) = word(n, 0) ↔ n = 0 {
+        ⟨
+            λ eq => {
+                have yes := cast_iff(false, n, 1, 0).mpr(word_iff(n, 1, 0).mp(eq));
+                have fits := power_zero_iff(false, n, 0).mp(yes.trans(cast_zero(false, n)));
+                by omega
+            },
+            λ eq => { rw(eq); empty(_).trans(empty(_).symm) },
+        ⟩
+    }
+}

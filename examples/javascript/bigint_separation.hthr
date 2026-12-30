@@ -1,0 +1,86 @@
+// Fix any signed divisor d with |d| > 1. Compare -1 with
+// (2 * 2^m) * |d| - 1. The m-bit inputs coincide, but the quotients
+// have opposite parity and the remainders are exactly |d| apart.
+import self::bigint_dependence;
+
+namespace BigDiv {
+    fn unit(d: ℤ) → ℤ { Int::of_sign(negative(d), 1) }
+
+    theorem direction(d: ℤ): unit(d) * d = d.abs() {
+        match d {
+            OfNat(k) => Int::one_mul(OfNat(k)),
+            NegSucc(k) => {
+                have eq: -1 * -OfNat(Succ(k)) = OfNat(Succ(k)) := by ring;
+                eq
+            },
+        }
+    }
+
+    theorem undo(d: ℤ): unit(d) * unit(d) = 1 {
+        match d {
+            OfNat(_) => Refl(),
+            NegSucc(_) => Refl(),
+        }
+    }
+
+    theorem unit_odd(d: ℤ): BigN::word(1, unit(d)) = BigN::word(1, 1) {
+        match d {
+            OfNat(_) => Refl(),
+            NegSucc(_) => BigN::word_iff(1, -1, 1).mpr(Congruent::mk(-1, Refl())),
+        }
+    }
+
+    theorem large_ne(d: ℤ, large: 1 < d.abs()): d ≠ 0 {
+        λ eq => {
+            rw(eq) in large;
+            have bad: 1 < OfNat(0) := large;
+            by linarith(bad)
+        }
+    }
+
+    theorem nonnegative_sign(x, y: ℤ, hx: 0 <= x, hy: 0 <= y): Aligned(x, y) {
+        match x {
+            OfNat(_) => hy,
+            NegSucc(k) => false_elim(by linarith(negsucc_lt_ofnat(k, 0), hx)),
+        }
+    }
+
+    fn other(m: ℕ, d: ℤ) → ℤ { (OfNat(2 ^ m) + OfNat(2 ^ m)) * d.abs() - 1 }
+
+    fn other_q(m: ℕ, d: ℤ) → ℤ { (OfNat(2 ^ m) + OfNat(2 ^ m) - 1) * unit(d) }
+
+    theorem same_bits(m: ℕ, d: ℤ): BigN::word(m, other(m, d)) = BigN::word(m, -1) {
+        BigN::word_iff(m, _, _).mpr(Congruent::mk(d.abs() + d.abs(), { rw(other); by ring }))
+    }
+
+    theorem odd(m: ℕ, d: ℤ): BigN::word(1, other_q(m, d)) = BigN::word(1, 1) {
+        let k := OfNat(2 ^ m);
+        have eq: BigN::word(1, k + k - 1) = BigN::word(1, 1) := {
+            have twice: OfNat(2 ^ 1) = 2 := Refl();
+            BigN::word_iff(1, _, _).mpr(Congruent::mk(k - 1, { rw(twice); by ring }))
+        };
+        have step := BigN::low_mul(1, _, _, unit(d), eq);
+        rw(Int::one_mul) in step;
+        step.trans(unit_odd(d))
+    }
+
+    theorem first(d: ℤ, large: 1 < d.abs()): quotient(-1, d) = 0 ∧ remainder(-1, d) = -1 {
+        have zero: Aligned(-1, -1) := neg_of_nat_le_zero(1);
+        unique(-1, d, 0, -1, large_ne(d, large), by ring, zero, large)
+    }
+
+    theorem second(m: ℕ, d: ℤ, large: 1 < d.abs()):
+        quotient(other(m, d), d) = other_q(m, d) ∧ remainder(other(m, d), d) = d.abs() - 1
+    {
+        let k := OfNat(2 ^ m);
+        have pos: 0 < k := Int::of_nat_lt(_, _, pow_two_pos(m));
+        have mul: 0 < (k + k) * d.abs() := Int::mul_pos_raw(_, _, by linarith, by linarith);
+        have nonneg: 0 <= other(m, d) := {
+            have bound: 0 <= (k + k) * d.abs() - 1 := by linarith(Int::add_one_le(mul));
+            bound
+        };
+        have sign := nonnegative_sign(_, d.abs() - 1, nonneg, by linarith);
+        have small: (d.abs() - 1).abs() < d.abs() := { rw(abs_of_nonneg(d.abs() - 1, by linarith)); by linarith };
+        unique(_, d, _, _, large_ne(d, large), { rw(other, other_q); by ring(direction(d)) }, sign, small)
+    }
+}

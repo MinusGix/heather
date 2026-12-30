@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import re
 
 import size_steps as size
+import partial_arithmetic as numeric
 import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls
@@ -350,6 +351,12 @@ class Flow:
             arg.update(refined=ty, evidence=sorted(why))
 
     def assign(self, name, expr, catalog, path, *, new):
+        if new and (numeric.RATIO.fullmatch(expr) or numeric.TRUNC.fullmatch(expr)):
+            if name in self.declared:
+                raise ValueError(f"duplicate binding {name}")
+            ty, _ = numeric.binding(expr, lambda arg: self.fact(arg, catalog)[0])
+            self.declared[name] = ty
+            return
         if m := LIST_LENGTH.fullmatch(expr):
             if self.fact(m[1], catalog)[0] not in DATA_SLOTS.values():
                 raise ValueError("expected a Map or Set data length")
