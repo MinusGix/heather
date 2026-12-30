@@ -34,5 +34,11 @@
     "date": "2026-12-29T14:53:12Z",
     "failed": 9,
     "summary": "Nine isolated failures on clean master. Native readback (native_reads_back) and two native reader diagnostics (a_block_is_used_up_by_a_change, long_functions_are_read), core_in_order (262 vs 264 slots after bool), programs_in_bench_give_the_answers_of_c (kruskal_lists), algebra_bounds and algebra_without_axioms (selective import), growth (ring with 16 unknowns) and prop_inductive_and_prop_struct_scope_controls (public theorem exposes HiddenProp)."
+  },
+  {
+    "commit": "365bbecdcb79e3cc1f4012a711aa613166998c7b",
+    "date": "2026-12-30T00:25:28Z",
+    "failed": 8,
+    "summary": "Ran scripts/test --isolate on clean master for each failure. Two native_read diagnostics (a_block_is_used_up_by_a_change, long_functions_are_read), core_in_order (259 vs 261 after bool), algebra_bounds and algebra_without_axioms (selective import), growth (16 ring unknowns), prop_inductive_and_prop_struct_scope_controls (HiddenProp) and programs_in_bench_give_the_answers_of_c (kruskal_lists)."
   }
 ]
