@@ -1,0 +1,139 @@
+// Follow an actual caller through both calls. Keep the first callee
+// fixed and link the second one either to C or to Heather's lane search.
+export import self::caller;
+export import self::driver;
+export import self::services;
+import examples::c::search;
+import bench::programs::find_in_lanes::find_in_lanes;
+
+namespace C::Store::ReadBack {
+    fn ports → Ports { Imported::copy_find.ports }
+
+    fn header → Header { Imported::copy_find.h }
+
+    fn original → Links(ports) { (Copy::service, ByteSearch::service, ()) }
+
+    fn changed → Links(ports) { (Copy::service, ByteSearch::lanes, ()) }
+
+    fn arguments(dst, src: Pointer, n: u64, c: u8) → Arguments(header.scope()) {
+        (Reference::mk(dst, Refl()), Reference::mk(src, Refl()), n, c, ())
+    }
+
+    fn Run(
+        links: Links(ports),
+        space: Space,
+        dst, src: Pointer,
+        n: u64,
+        c: u8,
+        before, after: Cells,
+        answer: u64,
+    ) → Sort {
+        Imported::copy_find.body.Runs(links, space, arguments(dst, src, n, c), before, after, answer)
+    }
+
+    // Preserve even a result that is used with other live data in the
+    // same allocation. Both executions end in exactly the same memory.
+    theorem equivalent(space: Space, dst, src: Pointer, n: u64, c: u8, before, after: Cells, answer: u64):
+        Run(original, space, dst, src, n, c, before, after, answer)
+            ↔ Run(changed, space, dst, src, n, c, before, after, answer)
+    {
+        have keep: Preserves(ports := ports, original, changed) :=
+            ⟨λ _ _ _ _ _ p => p, ByteSearch::replaces, Triv⟩;
+        have back: Preserves(ports := ports, changed, original) :=
+            ⟨λ _ _ _ _ _ p => p, ByteSearch::recovers, Triv⟩;
+        let args := arguments(dst, src, n, c);
+        ⟨Driver::relink(keep, space, args, Imported::copy_find.body, before, after, answer),
+            Driver::relink(back, space, args, Imported::copy_find.body, before, after, answer)⟩
+    }
+
+    theorem enter(
+        space: Space, dst, src: Pointer, n: u64, c: u8, before, after: Cells, answer: u64,
+        permitted: Copy::Permitted(space, before, dst, src, n),
+        copied: Copy::Call::Ends(space, dst, src, n, before, after),
+        xs: List<u8>,
+        view: View(space, after, dst, n, xs),
+        read: Imported::find_byte.Ends((xs, n, c, ()), Ok(answer)),
+    ): Run(original, space, dst, src, n, c, before, after, answer) {
+        ⟨after, ⟨after, ⟨permitted, copied⟩, Refl()⟩, Refl(), xs, view, read⟩
+    }
+
+    theorem no_access(space: Space, dst, src: Pointer, c: u8, before: Cells):
+        Run(original, space, dst, src, 0, c, before, before, 0)
+    {
+        enter(space, dst, src, 0, c, before, before, 0, Inl(Refl()), Copy::zero(space, dst, src, before),
+            [], ⟨Refl(), Inl(Refl())⟩, Imported::find_byte.by_execution(([], 0, c, ()), 3))
+    }
+
+    struct Evidence(space: Space, dst, src: Pointer, n: u64, c: u8, before, after: Cells, answer: u64) {
+        copied: Copy::Call::Ends(space, dst, src, n, before, after),
+        bytes: List<u8>,
+        view: View(space, after, dst, n, bytes),
+        searched: Imported::find_byte.Ends((bytes, n, c, ()), Ok(answer)),
+    }
+
+    theorem unpack(
+        { space: Space }, { dst, src: Pointer }, { n: u64 }, { c: u8 }, { before, after: Cells }, { answer: u64 },
+        ran: Run(original, space, dst, src, n, c, before, after, answer),
+    ): Evidence(space, dst, src, n, c, before, after, answer) {
+        have ⟨middle, init, last⟩ := ran;
+        have ⟨next, first, same⟩ := init;
+        have ⟨finish, bytes, view, result⟩ := last;
+        have copied: Copy::Call::Ends(space, dst, src, n, before, next) := first.right;
+        rw(same, finish) in copied;
+        have observed: View(space, middle, dst, n, bytes) := view;
+        rw(finish) in observed;
+        ⟨copied, bytes, observed, result⟩
+    }
+
+    namespace Input({ space: Space }, { before: Cells }, { dst, src: Address }, { n: u64 }, { xs: List<u8> },
+        valid: Copy::Valid(space, before, dst, src, n, xs), length: n.to_nat() = xs.len(), c: u8)
+        {
+            theorem sound(
+                after: Cells, answer: u64,
+                ran: Run(original, space, Some(dst), Some(src), n, c, before, after, answer)
+                    ∨ Run(changed, space, Some(dst), Some(src), n, c, before, after, answer),
+            ):
+                Found(xs, n, c, valid.fits, answer)
+                    ∧ Written(before, after, dst, xs, n.to_nat())
+                    ∧ Contains(after, src, xs, n.to_nat())
+            {
+                have execution: Run(original, space, Some(dst), Some(src), n, c, before, after, answer) :=
+                    match ran {
+                        Inl(old) => old,
+                        Inr(new) => equivalent(space, Some(dst), Some(src), n, c, before, after, answer).mpr(new),
+                    };
+                have evidence := unpack(execution);
+                have ⟨mem, copy, wrote, kept⟩ := valid.copies;
+                have same: mem = after := ok_inj(Copy::code.unique(space,
+                    Copy::arguments(Some(dst), Some(src), n), before, copy, evidence.copied));
+                rw(same) in wrote;
+                rw(same) in kept;
+                have view: View(space, after, Some(dst), n, xs) :=
+                    ⟨length, Inr(⟨dst, Refl(), valid.to.readable, wrote.contents⟩)⟩;
+                have read := evidence.searched;
+                rw(evidence.view.unique(view)) in read;
+                ⟨Search::first(xs, n, c, valid.fits, answer, read), wrote, kept⟩
+            }
+
+            theorem completes:
+                ∃ after: Cells, ∃ answer: u64,
+                Run(original, space, Some(dst), Some(src), n, c, before, after, answer)
+                    ∧ Run(changed, space, Some(dst), Some(src), n, c, before, after, answer)
+                    ∧ Found(xs, n, c, valid.fits, answer)
+                    ∧ Written(before, after, dst, xs, n.to_nat())
+                    ∧ Contains(after, src, xs, n.to_nat())
+            {
+                have ⟨after, copy, wrote, kept⟩ := valid.copies;
+                let answer := find_in_lanes(xs, n, c, valid.fits);
+                have permitted: Copy::Permitted(space, before, Some(dst), Some(src), n) :=
+                    Inr(⟨dst, src, xs, Refl(), Refl(), valid⟩);
+                have view: View(space, after, Some(dst), n, xs) :=
+                    ⟨length, Inr(⟨dst, Refl(), valid.to.readable, wrote.contents⟩)⟩;
+                have read := Search::vectorized(xs, n, c, valid.fits);
+                have ran :=
+                    enter(space, Some(dst), Some(src), n, c, before, after, answer, permitted, copy, xs, view, read);
+                have swap := equivalent(space, Some(dst), Some(src), n, c, before, after, answer);
+                ⟨after, answer, ran, swap.mp(ran), Search::first(xs, n, c, valid.fits, answer, read), wrote, kept⟩
+            }
+        }
+}

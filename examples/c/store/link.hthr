@@ -1,0 +1,91 @@
+// Straight-line callers that forward their own arguments. A call to
+// a void procedure passes the resulting cells to the next call. The
+// final, value-returning call also receives the current cells.
+export import self::read;
+
+namespace C::Store {
+    struct Port {
+        formals: List<Formal>,
+        result: Option<ℕ>,
+    }
+
+    fn Port::params(d: Port) → List<Param> { d.formals.map(Formal::param) }
+
+    fn Ports → Sort { List<Source::Text × Port> }
+
+    fn Response(o: Option<ℕ>) → Sort {
+        match o {
+            None => Unit,
+            Some(w) => BitVec(w),
+        }
+    }
+
+    fn Inputs(d: Port) → Sort { HList(Passed, d.params()) }
+
+    // Only completed calls are related. A particular service supplies
+    // its own domain of defined inputs, including separation if needed.
+    struct Service(d: Port) {
+        returns: Space → Inputs(d) → Cells → Cells → Response(d.result) → Sort,
+    }
+
+    fn Links(ports: Ports) → Sort(1) { HList(Service, Source::types(ports)) }
+
+    fn Select(h: Header, param: Param) → Sort { HList::In(h.scope().params, param) }
+
+    struct Call(h: Header, ports: Ports, out: Option<ℕ>) {
+        port: Port,
+        slot: HList::In(Source::types(ports), port),
+        result: port.result = out,
+        inputs: HList(Select(h), port.params()),
+    }
+
+    namespace Call({ h: Header }, { ports: Ports }, { out: Option<ℕ> }, c: Call(h, ports, out)) {
+        fn pass(args: Arguments(h.scope())) → Inputs(c.port) {
+            HList::map(F := Select(h), G := Passed, λ p i => HList::get(F := Passed, i, args), c.inputs)
+        }
+
+        fn Runs(
+            links: Links(ports),
+            space: Space,
+            args: Arguments(h.scope()),
+            before, after: Cells,
+            reply: Response(out),
+        ) → Sort {
+            let f := HList::get(F := Service, c.slot, links);
+            f.returns(space, c.pass(args), before, after, j(c.result.symm, λ o _ => Response(o), reply))
+        }
+    }
+
+    struct Driver(h: Header, ports: Ports, width: ℕ) {
+        calls: List<Call(h, ports, None)>,
+        ret: Call(h, ports, Some(width)),
+    }
+
+    namespace Driver({ h: Header }, { ports: Ports }) {
+        fn Through(
+            links: Links(ports),
+            space: Space,
+            args: Arguments(h.scope()),
+            calls: List<Call(h, ports, None)>,
+        ) → Cells → Cells → Sort {
+            match calls {
+                [] => λ before after => before = after,
+                [c, .._] with (rest) => λ before after =>
+                    ∃ next: Cells, c.Runs(links, space, args, before, next, ()) ∧ rest(next, after),
+            }
+        }
+
+        fn Runs(
+            { width: ℕ },
+            driver: Driver(h, ports, width),
+            links: Links(ports),
+            space: Space,
+            args: Arguments(h.scope()),
+            before, after: Cells,
+            reply: BitVec(width),
+        ) → Sort {
+            ∃ middle: Cells, Through(links, space, args, driver.calls, before, middle)
+                ∧ driver.ret.Runs(links, space, args, middle, after, reply)
+        }
+    }
+}

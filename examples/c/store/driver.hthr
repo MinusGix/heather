@@ -1,0 +1,136 @@
+// A caller declares its own external prototypes. Parse those too, so
+// that the definitions we link must implement the types it actually used.
+export import self::link;
+import std::core::comp_eq;
+
+namespace C::Source {
+    struct Application {
+        id: Text,
+        args: List<Text>,
+    }
+
+    struct Dispatcher {
+        ports: Store::Ports,
+        h: Store::Header,
+        result: ℕ,
+        body: Store::Driver(h, ports, result),
+    }
+
+    fn prototype(env: Types) → Parser<Text, Text × Store::Port> {
+        let result <- symbol(b"void").map(λ _ => None<ℕ>).or(word_type(env).map(λ w => Some(w)));
+        let id <- name(env);
+        let params <- grouped(formal(env).separated(symbol(b","))).before(symbol(b";"));
+        Parser::pure((id, Store::Port::mk(types(params), result)))
+    }
+
+    fn application(env: Types) → Parser<Text, Application> {
+        let id <- name(env);
+        let args <- grouped(name(env).separated(symbol(b","))).before(symbol(b";"));
+        Parser::pure(Application::mk(id, args))
+    }
+
+    struct Direct {
+        ports: Store::Ports,
+        width: ℕ,
+        id: Text,
+        h: Store::Header,
+        calls: List<Application>,
+        ret: Application,
+    }
+
+    fn dispatcher(env: Types) → Parser<Text, Direct> {
+        let ports <- prototype(env).attempt().many();
+        let width <- word_type(env);
+        let id <- name(env);
+        let args <- grouped(formal(env).separated(symbol(b",")));
+        let calls <- symbol(b"{").then(application(env).many());
+        let ret <- symbol(b"return").then(application(env)).before(symbol(b"}"));
+        Parser::pure(Direct::mk(ports, width, id, Store::Header::mk(args, []), calls, ret))
+    }
+
+    fn forward_word(ps: List<Param>, p: Param, slot: HList::In(ps, p), w: ℕ) → Option<HList::In(ps, Param::word(w))> {
+        match p generalizing (slot) {
+            word(k) => {
+                let same <- CompEq::nat_eq_opt(k, w);
+                Some(J(λ n _ => HList::In(ps, Param::word(n)), slot, same))
+            },
+            array(_) => None,
+        }
+    }
+
+    // Forwarding is exact. A byte pointer can acquire const, never lose it.
+    fn pass(h: Store::Header, f: Store::Formal, id: Text) → Option<Store::Select(h, f.param())> {
+        let p <- locate(h.names().params, id);
+        match f {
+            word(w) => forward_word(h.scope().params, p.kind, p.slot, w),
+            pointer(ro, _) => {
+                let decl <- locate(h.params, id);
+                <- Option::guard(ro || decl.kind.writes());
+                forward(h.scope().params, p.kind, p.slot, 8)
+            },
+        }
+    }
+
+    fn passing(
+        h: Store::Header,
+        ps: List<Store::Formal>,
+    ) → List<Text> → Option<HList(Store::Select(h), ps.map(Store::Formal::param))> {
+        match ps {
+            [] => λ args => match args {
+                [] => Some(()),
+                _ => None,
+            },
+            [p, .._] with (rest) => λ args => match args {
+                [] => None,
+                [x, ..xs] => {
+                    let v <- pass(h, p, x);
+                    let vs <- rest(xs);
+                    Some((v, vs))
+                },
+            },
+        }
+    }
+
+    fn resolve_call(
+        h: Store::Header,
+        ports: Store::Ports,
+        out: Option<ℕ>,
+        app: Application,
+    ) → Option<Store::Call(h, ports, out)> {
+        let p <- locate(ports, app.id);
+        let same <- CompEq::option_eq_opt(p.kind.result, out);
+        let params <- passing(h, p.kind.formals, app.args);
+        Some(Store::Call::mk(p.kind, p.slot, same, params))
+    }
+
+    fn calls(
+        h: Store::Header,
+        ports: Store::Ports,
+        steps: List<Application>,
+    ) → Option<List<Store::Call(h, ports, None)>> {
+        match steps {
+            [] => Some([]),
+            [c, .._] with (rest) => {
+                let item <- resolve_call(h, ports, None, c);
+                let tail <- rest;
+                Some([item, ..tail])
+            },
+        }
+    }
+
+    fn read_driver(env: Types, id, input: Text) → Option<Dispatcher> {
+        match tokens.whole(input) {
+            Err(_) => None,
+            Ok(ts) => match dispatcher(env).whole(ts) {
+                Err(_) => None,
+                Ok(d) => {
+                    let ids := d.ports.map(λ p => p.fst) ++ d.h.params.map(λ p => p.fst);
+                    <- Option::guard(id == d.id && distinct([id, ..ids]));
+                    let steps <- calls(d.h, d.ports, d.calls);
+                    let end <- resolve_call(d.h, d.ports, Some(d.width), d.ret);
+                    Some(Dispatcher::mk(d.ports, d.h, d.width, Store::Driver::mk(steps, end)))
+                },
+            },
+        }
+    }
+}

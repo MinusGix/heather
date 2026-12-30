@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from read import (Reader, Unsupported, module, parse, procedure_module, program_proofs, sha256,
+from read import (Reader, Unsupported, driver_module, module, parse, procedure_module, program_proofs, sha256,
                   source_match, source_proof, source_text, translation_unit)
 
 HERE = Path(__file__).resolve().parent
@@ -155,15 +155,12 @@ namespace C {
             zlib_fixture(tmp, bodies, target, update)
 
 
-def procedure_fixture(tmp, opt):
-    name = "copy_bytes"
-    path = source(name)
-
+def memory_fixture(tmp, opt, name, path, render, dest):
     def load(unit, target):
         tree, expanded = translation_unit(unit, target)
         detail = {}
-        generated = procedure_module(Reader(tree, target), name, expanded, detail)
-        data = expanded[slice(*detail["definition"])]
+        generated = render(Reader(tree, target), name, expanded, detail)
+        data = expanded[slice(*detail.get("with_prototypes", detail["definition"]))]
         require(data in path.read_bytes(), f"{name} changed in preprocessing")
         return generated
 
@@ -174,7 +171,7 @@ def procedure_fixture(tmp, opt):
             expanded = tmp / "copy.i"
             subprocess.run([cc, "-std=c17", "-E", path, "-o", expanded], check=True)
             require(load(expanded, target) == expected, f"{cc} -E changed {name}")
-    fixture(tmp, "store/loaded.hthr", expected, opt.write)
+    fixture(tmp, dest, expected, opt.write)
 
 
 def fixtures(tmp, opt):
@@ -203,12 +200,14 @@ def fixtures(tmp, opt):
     info = "// C17 source SHA-256 in bench/programs. Checked on x86-64 Linux and Windows.\n"
     fixture(tmp, "loaded.hthr", info + "\n".join(hashes) + "\n" + module(graphs.values()), opt.write)
     fixture(tmp, "source/bench.hthr", module([], proofs, "loaded"), opt.write)
-    procedure_fixture(tmp, opt)
+    memory_fixture(tmp, opt, "copy_bytes", source("copy_bytes"), procedure_module, "store/loaded.hthr")
+    memory_fixture(tmp, opt, "copy_find", HERE / "copy_find.c", driver_module, "store/caller.hthr")
     if opt.zlib:
         zlib_fixtures(tmp, opt.zlib / "compress.c", opt.write, opt.drivers)
     else:
         print("Using the committed zlib graph. Pass --zlib DIR to re-import it.")
-    print("Reproduced", len(graphs), "graphs,", len(ALIASES), "equivalent bodies and one procedure", flush=True)
+    print("Reproduced", len(graphs), "graphs,", len(ALIASES), "equivalent bodies, one procedure and its caller",
+          flush=True)
 
 
 def drivers():
@@ -443,6 +442,33 @@ def independent(tmp):
     print("Refused a changed operator, binding, cast and typedef", flush=True)
 
 
+def memory_controls(tmp):
+    """The two pointer inputs have the same width. Check their identities too."""
+    copy = ("--procedure", source("copy_bytes"), "copy_bytes",
+            [(b"to[i] = from[i]", b"to[i] = to[i]"), (b"*restrict from", b"*from")])
+    driver = ("--driver", HERE / "copy_find.c", "copy_find",
+              [(b"find_byte(to, n, c)", b"find_byte(from, n, c)")])
+    for mode, unit, name, changes in [copy, driver]:
+        saved, report = tmp / (name + ".i"), tmp / (name + ".json")
+        cmd = [sys.executable, HERE / "read.py", mode, unit, name, "--save-input", saved, "--receipt", report]
+        generated = subprocess.check_output(cmd, timeout=60)
+        receipt = json.loads(report.read_text())
+        data = saved.read_bytes()
+        require(sha256(data) == receipt["input_sha256"] and sha256(generated) == receipt["graph_sha256"], receipt)
+        for key in ["definition"] + (["with_prototypes"] if mode == "--driver" else []):
+            require(sha256(data[slice(*receipt[key])]) == receipt[key + "_sha256"], receipt)
+        path = tmp / (name + ".hthr")
+        path.write_bytes(generated)
+        check(path)
+        for old, new in changes:
+            require(generated.count(old) == 1, (old, unit))
+            path.write_bytes(generated.replace(old, new))
+            failed = subprocess.run(["scripts/capped", HEATHER, "check", "--root", ".", "--cache", CACHE, path],
+                                    capture_output=True, text=True, timeout=180)
+            require(failed.returncode == 1 and "Parsed::" + name in failed.stderr, failed.stderr)
+    print("Refused a changed load, restrict qualifier and forwarded pointer", flush=True)
+
+
 def compilers():
     return [("gcc", os.environ.get("GCC", "gcc")), ("clang", os.environ.get("CLANG", "clang"))]
 
@@ -615,6 +641,7 @@ def main():
         fixtures(tmp, opt)
         database(tmp)
         independent(tmp)
+        memory_controls(tmp)
         controls(tmp, opt.cerberus)
         claims = tmp / "claims.hthr"
         claims.write_text("".join(f"import examples::c::{unit.stem};\n"
@@ -623,7 +650,9 @@ def main():
         text = tmp / "definitions.hthr"
         text.write_text("import examples::c::source::relink;\nimport examples::c::source::rejections;\n")
         check(text, wire=tmp / "definitions.k1", seconds=600)
-        check(HERE / "store/controls.hthr", wire=tmp / "store.k1", seconds=600)
+        store = tmp / "store.hthr"
+        store.write_text("import examples::c::store::controls;\nimport examples::c::store::replace;\n")
+        check(store, wire=tmp / "store.k1", seconds=600)
         verified = objects(tmp, opt.drivers) if opt.objects else {}
         if opt.wine:
             windows_caller(tmp)

@@ -1,0 +1,106 @@
+// The initialized-buffer adapter relates each byte returned by the
+// existing Heather implementation to memory. Both views are taken
+// before the call. The tail beyond n stays in the caller's frame.
+export import self::source;
+import bench::programs::copy_bytes::copy_bytes;
+import bench::programs::find_in_lanes::find_in_lanes;
+import examples::c::search;
+
+namespace C::Store::BufferCopy {
+    fn Output(before, after: Cells, dst: Pointer, n: u64, values: List<u8>) → Sort {
+        match dst {
+            None => n = 0 ∧ before = after,
+            Some(p) => Written(before, after, p, values, n.to_nat()),
+        }
+    }
+
+    struct Exchange(space: Space, before, after: Cells, dst, src: Pointer, n: u64) {
+        permitted: Copy::Permitted(space, before, dst, src, n),
+        to: List<u8>,
+        from: List<u8>,
+        old: View(space, before, dst, n, to),
+        input: View(space, before, src, n, from),
+        writes: Output(before, after, dst, n, copy_bytes(to, from, n, old.fits, input.fits)),
+    }
+
+    fn service → Service(Copy::port) {
+        Service::mk(λ space args before after _ =>
+            Exchange(space, before, after, args.fst.base, args.snd.fst.base, args.snd.snd.fst))
+    }
+
+    theorem effect(
+        { space: Space }, { before, after: Cells }, { dst, src: Address }, { n: u64 }, { xs: List<u8> },
+        read: View(space, before, Some(src), n, xs),
+        call: Exchange(space, before, after, Some(dst), Some(src), n),
+    ): Written(before, after, dst, xs, n.to_nat()) {
+        have wrote: Written(before, after, dst, copy_bytes(call.to, call.from, n, call.old.fits, call.input.fits),
+            n.to_nat()) := call.writes;
+        have same := call.input.unique(read);
+        ⟨λ i low => wrote.contents(i, low).trans(
+            copy_bytes_copies(call.to, call.from, n, call.old.fits, call.input.fits, i).left(low)
+        )
+            .trans(cong_fn(λ (ys: List<u8>) => ys.get(i), same)), wrote.frame⟩
+    }
+}
+
+namespace C::Store::ReadBack {
+    fn both → Links(ports) { (BufferCopy::service, ByteSearch::lanes, ()) }
+
+    namespace Input({ space: Space }, { before: Cells }, { dst, src: Address }, { n: u64 }, { xs: List<u8> },
+        valid: Copy::Valid(space, before, dst, src, n, xs), length: n.to_nat() = xs.len(), c: u8)
+        {
+            theorem replace_copy(
+                to: List<u8>,
+                old: View(space, before, Some(dst), n, to),
+                after: Cells, answer: u64,
+                original_run: SourceRun(space, Some(dst), Some(src), n, c, before, after, answer),
+            ): Run(both, space, Some(dst), Some(src), n, c, before, after, answer) {
+                have search :=
+                    replace_search(space, Some(dst), Some(src), n, c, before, after, answer).mp(original_run);
+                have ⟨mid, init, last⟩ := search;
+                have ⟨out, first, next⟩ := init;
+                have ⟨same, _⟩ := last;
+                have post := sound(valid, length, c, after, answer, Inl(original_run.caller));
+                have wrote := post.right.left;
+                have input: View(space, before, Some(src), n, xs) :=
+                    ⟨length, Inr(⟨src, Refl(), valid.from, valid.values⟩)⟩;
+                have update: Written(before, after, dst, copy_bytes(to, xs, n, old.fits, input.fits), n.to_nat()) :=
+                    ⟨λ i low => wrote.contents(i, low).trans(
+                        copy_bytes_copies(to, xs, n, old.fits, input.fits, i).left(low).symm
+                    ), wrote.frame⟩;
+                have exchanged: BufferCopy::Exchange(space, before, after, Some(dst), Some(src), n) :=
+                    ⟨first.left, to, xs, old, input, update⟩;
+                rw(same) in last;
+                ⟨after, ⟨after, exchanged, Refl()⟩, last⟩
+            }
+
+            theorem recover(
+                after: Cells, answer: u64,
+                ran: Run(both, space, Some(dst), Some(src), n, c, before, after, answer),
+            ): ∃ mem: Cells, SourceRun(space, Some(dst), Some(src), n, c, before, mem, answer) ∧ Same(mem, after) {
+                have ⟨mid, init, last⟩ := ran;
+                have ⟨out, first, next⟩ := init;
+                have ⟨same, ys, seen, equal⟩ := last;
+                have exchange: BufferCopy::Exchange(space, before, out, Some(dst), Some(src), n) := first;
+                rw(next, same) in exchange;
+                have input: View(space, before, Some(src), n, xs) :=
+                    ⟨length, Inr(⟨src, Refl(), valid.from, valid.values⟩)⟩;
+                have wrote := BufferCopy::effect(input, exchange);
+                have ⟨mem, copy, other, kept⟩ := valid.copies;
+                have match_bytes := other.unique(wrote);
+                have visible: View(space, mem, Some(dst), n, xs) :=
+                    ⟨length, Inr(⟨dst, Refl(), valid.to.readable, other.contents⟩)⟩;
+                have view: View(space, after, Some(dst), n, xs) :=
+                    ⟨length, Inr(⟨dst, Refl(), valid.to.readable, wrote.contents⟩)⟩;
+                have observed: View(space, mid, Some(dst), n, ys) := seen;
+                rw(same) in observed;
+                have agreed := observed.unique(view);
+                have read := Search::vectorized(ys, n, c, seen.fits);
+                have result: answer = find_in_lanes(ys, n, c, seen.fits) := equal;
+                rw(result.symm, agreed) in read;
+                have orig := enter(space, Some(dst), Some(src), n, c, before, mem, answer,
+                    exchange.permitted, copy, xs, visible, read);
+                ⟨mem, from_run(orig), match_bytes⟩
+            }
+        }
+}

@@ -1,0 +1,52 @@
+// Relink any checked forwarding caller. The new implementations must
+// accept each old successful call with precisely the same result and
+// output memory. They can use a different algorithm or accept more inputs.
+export import self::link;
+
+namespace C::Store {
+    fn Preserved(d: Port, pair: Service(d) × Service(d)) → Sort {
+        (space: Space) → (args: Inputs(d)) → (before, after: Cells) → (v: Response(d.result)) →
+            pair.fst.returns(space, args, before, after, v) → pair.snd.returns(space, args, before, after, v)
+    }
+
+    fn Preserves({ ports: Ports }, old, new: Links(ports)) → Sort {
+        HList::All(Preserved, HList::zip(F := Service, G := Service, old, new))
+    }
+
+    namespace Driver({ h: Header }, { ports: Ports }, { old, new: Links(ports) },
+        keep: Preserves(ports := ports, old, new), space: Space, args: Arguments(h.scope()))
+        {
+            theorem use_call(
+                { o: Option<ℕ> }, c: Call(h, ports, o), before, after: Cells, reply: Response(o),
+                ran: c.Runs(old, space, args, before, after, reply),
+            ): c.Runs(new, space, args, before, after, reply) {
+                have valid :=
+                    HList::all_get(P := Preserved, c.slot, HList::zip(F := Service, G := Service, old, new), keep);
+                rw(HList::get_zip(F := Service, G := Service, c.slot, old, new)) in valid;
+                valid(space, c.pass(args), before, after, j(c.result.symm, λ t _ => Response(t), reply), ran)
+            }
+
+            theorem use_calls(calls: List<Call(h, ports, None)>):
+                (before, after: Cells)
+                    → Through(old, space, args, calls, before, after)
+                    → Through(new, space, args, calls, before, after)
+            {
+                match calls {
+                    [] => λ _ _ same => same,
+                    [c, .._] with (rest) => λ before after ran => {
+                        have ⟨mem, first, later⟩ := ran;
+                        ⟨mem, use_call(keep, space, args, c, before, mem, (), first), rest(mem, after, later)⟩
+                    },
+                }
+            }
+
+            theorem relink(
+                { width: ℕ }, f: Driver(h, ports, width), before, after: Cells, reply: BitVec(width),
+                ran: f.Runs(old, space, args, before, after, reply),
+            ): f.Runs(new, space, args, before, after, reply) {
+                have ⟨mem, init, returned⟩ := ran;
+                ⟨mem, use_calls(keep, space, args, f.calls, before, mem, init),
+                    use_call(keep, space, args, f.ret, mem, after, reply, returned)⟩
+            }
+        }
+}

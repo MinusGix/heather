@@ -1,0 +1,47 @@
+// Relate the existing list implementation to the procedure when the
+// old destination really is initialized. No such premise was needed for
+// the C copy, which never reads those old bytes.
+export import self::copy;
+import bench::programs::copy_bytes::copy_bytes;
+import std::core::option;
+
+namespace C::Store::BufferCopy {
+    theorem length(
+        to, xs: List<u8>, n: u64, room: n.to_nat() <= to.len(), fits: n.to_nat() <= xs.len(),
+    ): copy_bytes(to, xs, n, room, fits).len() = to.len() {
+        let out := copy_bytes(to, xs, n, room, fits);
+        have past: out.get(to.len()) = None :=
+            copy_bytes_copies(to, xs, n, room, fits, to.len()).right(room).trans(nth_past_end(to, _, le_refl(_)));
+        if long: to.len() < out.len() {
+            false_elim(Option::none_ne_some(past.symm.trans(at_nth(out, _, by omega))))
+        } else if short: out.len() < to.len() {
+            have eq := copy_bytes_copies(to, xs, n, room, fits, out.len());
+            have none := nth_past_end(out, out.len(), le_refl(_));
+            if low: out.len() < n.to_nat() {
+                Option::none_ne_some(none.symm.trans(eq.left(low)).trans(at_nth(xs, _, by omega)))
+            } else {
+                Option::none_ne_some(none.symm.trans(eq.right(by omega)).trans(at_nth(to, _, by omega)))
+            }
+        } else {
+            by omega
+        }
+    }
+
+    theorem agrees(
+        { before, after: Cells }, { dst: Address }, { n: u64 }, { xs: List<u8> },
+        writes: Written(before, after, dst, xs, n.to_nat()),
+        fits: n.to_nat() <= xs.len(), to: List<u8>, room: n.to_nat() <= to.len(),
+        old: Contains(before, dst, to, to.len()),
+    ): Contains(after, dst, copy_bytes(to, xs, n, room, fits), to.len()) {
+        λ k low => {
+            have spec := copy_bytes_copies(to, xs, n, room, fits, k);
+            if copied: k < n.to_nat() {
+                writes.contents(k, copied).trans(spec.left(copied).symm)
+            } else {
+                have outside: Outside(dst, n.to_nat(), offset(dst, k)) :=
+                    λ j h same => { have eq := offset_inj(dst, k, j, same); by omega };
+                writes.frame(_, outside).trans(old(k, low)).trans(spec.right(by omega).symm)
+            }
+        }
+    }
+}

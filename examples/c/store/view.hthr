@@ -1,0 +1,46 @@
+// An immutable argument of a read-only function denotes an actual
+// readable range of the current memory. Its view is unique.
+export import self::frame;
+
+namespace C::Store {
+    struct View(space: Space, mem: Cells, p: Pointer, n: u64, xs: List<u8>) {
+        length: n.to_nat() = xs.len(),
+        range: n = 0 ∨ (∃ base: Address, p = Some(base)
+            ∧ Region(space, base, n.to_nat(), false)
+            ∧ Contains(mem, base, xs, n.to_nat())),
+    }
+
+    namespace View({ space: Space }, { mem: Cells }, { p: Pointer }, { n: u64 },
+        { xs: List<u8> }, view: View(space, mem, p, n, xs))
+        {
+            theorem fits: n.to_nat() <= xs.len() { have size := view.length; by omega }
+
+            theorem here(i: ℕ, inside: i < n.to_nat()): ∃ a: Address, p = Some(a) ∧ mem(offset(a, i)) = xs.get(i) {
+                match view.range {
+                    Inl(zero) => { rw(zero) in inside; false_elim(below_zero(i, inside)) },
+                    Inr(access) => {
+                        have ⟨a, equal, live, values⟩ := access;
+                        ⟨a, equal, values(i, inside)⟩
+                    },
+                }
+            }
+
+            theorem unique({ ys: List<u8> }, other: View(space, mem, p, n, ys)): xs = ys {
+                have size := view.length;
+                ext_nth(xs, ys, size.symm.trans(other.length), λ i low => {
+                    have ⟨a, first, x⟩ := view.here(i, by omega);
+                    have ⟨b, second, y⟩ := other.here(i, by omega);
+                    have same := Option::some_inj(first.symm.trans(second));
+                    rw(same) in x;
+                    x.symm.trans(y)
+                })
+            }
+        }
+
+    theorem Region::readable(
+        { space: Space }, { p: Address }, { n: ℕ },
+        r: Region(space, p, n, true),
+    ): Region(space, p, n, false) {
+        ⟨r.block, r.live, r.fits, Refl()⟩
+    }
+}

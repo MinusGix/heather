@@ -73,6 +73,21 @@ def slot(i):
 
 
 @dataclass(frozen=True)
+class Parameter:
+    width: int
+    pointer: bool
+    const: bool
+    restrict: bool
+
+    def formal(self, node):
+        if not self.pointer:
+            return f"Store::Formal::word({self.width})"
+        if self.width != 8:
+            refuse(node, "expected a byte pointer")
+        return f"Store::Formal::pointer({str(self.const).lower()}, {str(self.restrict).lower()})"
+
+
+@dataclass(frozen=True)
 class Word:
     width: int
     term: Call
@@ -140,6 +155,21 @@ class Reader:
         if key not in self.bindings:
             refuse(node, "global, unbound or self-initializing variable")
         return self.bindings[key]
+
+    def parameter(self, p, memory):
+        if p["kind"] != "ParmVarDecl" or p.get("inner") or not p.get("name"):
+            refuse(p, "expected a named unannotated parameter")
+        # Clang adjusts array declarators to pointer types. An array
+        # parameter can carry bounds, effects or a static requirement.
+        loc, end = p["loc"], p["range"]["end"]
+        if loc.get("spellingLoc", loc)["offset"] != end.get("spellingLoc", end)["offset"]:
+            refuse(p, "expected the parameter name last (no array declarator)")
+        ty = spelling(p["type"])
+        ptr = re.fullmatch(r"(const )?(.+) \*(restrict)?", ty)
+        if ptr and not memory and (not ptr[1] or ptr[3]):
+            refuse(p, f"expected an unsigned integer, found {ty!r}")
+        w = self.width(p, ptr[2] if ptr else ty)
+        return Parameter(w, bool(ptr), bool(ptr and ptr[1]), bool(ptr and ptr[3]))
 
     def bind(self, node, kind, w, i):
         self.bindings[node["id"]] = (kind, w, i)
@@ -349,14 +379,17 @@ class Reader:
             return Call("Statement::invoke", (site,))
         return command("set", w, slot(i), x.term)
 
-    def definition(self, name, receipt, resolve, void):
+    def select(self, name):
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
             raise Unsupported("expected an ASCII C function name")
         definitions = [d for d in self.decls if d["kind"] == "FunctionDecl" and d.get("name") == name
                        and any(n["kind"] == "CompoundStmt" for n in d.get("inner", []))]
         if len(definitions) != 1:
             raise Unsupported(f"expected one definition of {name}, found {len(definitions)}")
-        fn, = definitions
+        return definitions[0]
+
+    def definition(self, name, receipt, resolve, void):
+        fn = self.select(name)
         self.resolve = resolve
         self.void = void
         self.imports = {}
@@ -388,29 +421,13 @@ class Reader:
         if body["kind"] != "CompoundStmt":
             refuse(body, "expected an unannotated function body")
         for i, p in enumerate(decls):
-            if p["kind"] != "ParmVarDecl" or p.get("inner") or not p.get("name"):
-                refuse(p, "expected a named unannotated parameter")
-            # Clang adjusts array declarators to pointer types. An array
-            # parameter can carry bounds, effects or a static requirement.
-            loc, end = p["loc"], p["range"]["end"]
-            if loc.get("spellingLoc", loc)["offset"] != end.get("spellingLoc", end)["offset"]:
-                refuse(p, "expected the parameter name last (no array declarator)")
-            ty = spelling(p["type"])
-            ptr = re.fullmatch(r"(const )?(.+) \*(restrict)?", ty)
-            if ptr and not void and (not ptr[1] or ptr[3]):
-                refuse(p, f"expected an unsigned integer, found {ty!r}")
-            w = self.width(p, ptr[2] if ptr else ty)
+            param = self.parameter(p, void)
             if void:
-                if ptr:
-                    if w != 8:
-                        refuse(p, "expected a byte pointer")
-                    if not ptr[1]:
-                        self.writable.add(i)
-                    self.formals.append(f"pointer({str(bool(ptr[1])).lower()}, {str(bool(ptr[3])).lower()})")
-                else:
-                    self.formals.append(f"word({w})")
-            self.params.append(("array" if ptr else "word", w))
-            self.bind(p, "array" if ptr else "param", w, i)
+                self.formals.append(param.formal(p))
+                if param.pointer and not param.const:
+                    self.writable.add(i)
+            self.params.append(("array" if param.pointer else "word", param.width))
+            self.bind(p, "array" if param.pointer else "param", param.width, i)
         stmt = self.statement(body)
         if receipt is not None:
             receipt.update({"function": name, "definition": span(fn), "slots": self.slots,
@@ -428,7 +445,7 @@ class Reader:
             refuse(body, "expected ASCII variable names")
         if len({s["name"] for s in slots}) != len(slots):
             refuse(body, "shadowing is outside the procedure reader")
-        params = ", ".join(f'(b"{s["name"]}", Store::Formal::{f})'
+        params = ", ".join(f'(b"{s["name"]}", {f})'
                            for s, f in zip(slots, self.formals))
         locals_ = ", ".join(f'(b"{s["name"]}", {s["bits"]})' for s in slots if s["kind"] == "local")
         header = f"Store::Header::mk([{params}], [{locals_}])"
@@ -595,19 +612,108 @@ def program_proofs(bodies, receipt, expanded, widths):
     return proofs
 
 
+def memory_module(reader, name, data, receipt, term, mode):
+    receipt["typedefs"] = assumptions(data, reader.widths)
+    extra = "".join(f'(b"{t}", {bits}), ' for t, bits in receipt["typedefs"].items())
+    env = f"[{extra}..Source::standard]" if extra else "Source::standard"
+    read = f'Source::read_{mode}({env}, b"{name}", Expanded::{name})'
+    equality = f"    theorem Parsed::{name}: {read} = Some(Imported::{name}) {{ Refl() }}"
+    unit = "driver" if mode == "driver" else "read"
+    return (f"// Generated by examples/c/read.py --{mode}. Check the input before relying on a proof.\n"
+            f"import examples::c::store::{unit};\n\nnamespace C {{\n"
+            + "\n\n".join([term, source_text(name, data), equality]) + "\n}\n")
+
+
 def procedure_module(reader, name, expanded, receipt):
     """Check the Clang header, qualifiers, loads and stores against the expanded definition."""
     proc = reader.procedure(name, receipt)
     data = expanded[slice(*receipt["definition"])]
     receipt["definition_sha256"] = sha256(data)
-    receipt["typedefs"] = assumptions(data, reader.widths)
-    extra = "".join(f'(b"{t}", {bits}), ' for t, bits in receipt["typedefs"].items())
-    env = f"[{extra}..Source::standard]" if extra else "Source::standard"
-    read = f'Source::read_procedure({env}, b"{name}", Expanded::{name})'
-    equality = f"    theorem Parsed::{name}: {read} = Some(Imported::{name}) {{ Refl() }}"
-    return ("// Generated by examples/c/read.py --procedure. Check the input before relying on a proof.\n"
-            "import examples::c::store::read;\n\nnamespace C {\n"
-            + "\n\n".join([proc, source_text(name, data), equality]) + "\n}\n")
+    return memory_module(reader, name, data, receipt, proc, "procedure")
+
+
+def driver_module(reader, name, expanded, receipt):
+    """Import a sequence of direct calls with the preceding external prototypes."""
+    fn = reader.select(name)
+    *params, body = fn["inner"]
+    if body["kind"] != "CompoundStmt" or fn.get("variadic") or not body.get("inner"):
+        refuse(fn, "expected an unannotated caller")
+    width = reader.width(fn, spelling(fn["type"]).split(" (", 1)[0])
+    names = [p.get("name", "") for p in params]
+    if any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", ident) for ident in names):
+        refuse(fn, "expected ASCII parameter names")
+    formals = [reader.parameter(p, True) for p in params]
+    header = ", ".join(f'(b"{p["name"]}", {f.formal(p)})' for p, f in zip(params, formals))
+    slots = {p["id"]: i for i, p in enumerate(params)}
+    *calls, ret = body["inner"]
+    if ret["kind"] != "ReturnStmt":
+        refuse(ret, "expected a final return")
+    last, = children(ret, 1)
+
+    def direct(node):
+        if node["kind"] != "CallExpr":
+            refuse(node, "expected a direct call")
+        fun, *args = node["inner"]
+        if fun.get("castKind") != "FunctionToPointerDecay":
+            refuse(fun, "expected a direct function reference")
+        ref, = children(fun, 1)
+        if ref["kind"] != "DeclRefExpr" or ref["referencedDecl"]["kind"] != "FunctionDecl":
+            refuse(ref, "expected a function declaration")
+        return ref["referencedDecl"]["id"], args
+
+    steps = [direct(n) for n in [*calls, last]]
+    needed = {key for key, _ in steps}
+    decls = [d for d in reader.decls if d.get("id") in needed]
+    if len(decls) != len(needed):
+        refuse(fn, "missing external declarations")
+    ports = []
+    symbols = {}
+    for i, d in enumerate(decls):
+        if (d.get("variadic") or d.get("storageClass") or "includedFrom" in d.get("loc", {})
+                or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", d["name"])):
+            refuse(d, "expected a plain external prototype in the main file")
+        ps = d.get("inner", [])
+        fs = [reader.parameter(p, True) for p in ps]
+        inputs = ", ".join(f.formal(p) for p, f in zip(ps, fs))
+        ty = spelling(d["type"]).split(" (", 1)[0]
+        out = None if ty == "void" else reader.width(d, ty)
+        result = "None" if out is None else f"Some({out})"
+        port = f"Store::Port::mk([{inputs}], {result})"
+        symbols[d["id"]] = i, port, fs, out
+        ports.append(f'(b"{d["name"]}", {port})')
+
+    def invoke(step, expected):
+        key, args = step
+        i, port, fs, out = symbols[key]
+        if out != expected or len(args) != len(fs):
+            refuse(fn, "wrong result or argument count in caller")
+        values = []
+        for arg, target in zip(args, fs):
+            if target.pointer and arg.get("castKind") == "NoOp":
+                arg, = children(arg, 1)
+            if arg.get("castKind") != "LValueToRValue":
+                refuse(arg, "expected an unchanged argument")
+            ref, = children(arg, 1)
+            index = slots.get(ref.get("referencedDecl", {}).get("id"))
+            if ref["kind"] != "DeclRefExpr" or index is None:
+                refuse(ref, "expected a parameter of this caller")
+            src = formals[index]
+            if src.pointer != target.pointer or src.width != target.width or (src.const and not target.const):
+                refuse(ref, "incompatible parameter forwarding")
+            values.append(slot(index))
+        return Call("Store::Call::mk", (port, slot(i), "Refl()", arguments(values)))
+
+    before = ", ".join(str(invoke(s, None)) for s in steps[:-1])
+    code = Call("Store::Driver::mk", (f"[{before}]", invoke(steps[-1], width)))
+    dispatch = Call("Source::Dispatcher::mk", (f"[{', '.join(ports)}]", f"Store::Header::mk([{header}], [])",
+                                               width, code))
+    term = f"    fn Imported::{name} → Source::Dispatcher {{\n        {dispatch.render(8)}\n    }}"
+    start, end = span(decls[0])[0], span(fn)[1]
+    data = expanded[start:end]
+    receipt.update({"function": name, "definition": span(fn), "with_prototypes": [start, end],
+                    "definition_sha256": sha256(expanded[slice(*span(fn))]), "with_prototypes_sha256": sha256(data),
+                    "imports": [p["name"] for p in decls], "result_bits": width})
+    return memory_module(reader, name, data, receipt, term, "driver")
 
 
 def module(functions, proofs=(), imported=None):
@@ -632,15 +738,18 @@ def main():
     cli.add_argument("--save-input", type=Path, help="save the exact preprocessed input as a .i file")
     cli.add_argument("--source-proof", action="store_true",
                      help="emit a theorem to check the definition bytes in Heather's smaller grammar")
-    cli.add_argument("--procedure", action="store_true",
-                     help="read a void procedure over byte arrays and check its definition bytes")
+    memory = cli.add_mutually_exclusive_group()
+    memory.add_argument("--procedure", action="store_true",
+                        help="read a void procedure over byte arrays and check its definition bytes")
+    memory.add_argument("--driver", action="store_true",
+                        help="read a straight-line caller and the external prototypes it uses")
     cli.add_argument("-I", dest="includes", action="append", default=[])
     cli.add_argument("-D", dest="defines", action="append", default=[])
     args = cli.parse_args()
     if args.list == bool(args.function):
         cli.error("select one function or use --list")
-    if (args.source_proof or args.procedure) and args.list:
-        cli.error("--source-proof and --procedure require a function")
+    if (args.source_proof or args.procedure or args.driver) and args.list:
+        cli.error("--source-proof, --procedure and --driver require a function")
     flags = ["-I" + x for x in args.includes] + ["-D" + x for x in args.defines]
     if args.sysroot:
         flags.append("--sysroot=" + str(args.sysroot))
@@ -657,7 +766,7 @@ def main():
             target, std = profile(invoke(build.probe, b"", build.directory))
         elif args.entry is not None:
             raise Unsupported("--entry requires --database")
-        receipt = {} if args.receipt or args.source_proof or args.procedure else None
+        receipt = {} if args.receipt or args.source_proof or args.procedure or args.driver else None
         tree, expanded = translation_unit(args.source, target, std, flags, receipt, args.save_input, build)
         reader = Reader(tree, target)
         if args.list:
@@ -670,7 +779,9 @@ def main():
                 print(f'{row["definition"][0]:8}  {row["function"]:<24} {status}')
             print(sum("outside" not in row for row in rows), "candidates among", len(rows), "definitions")
         else:
-            if args.procedure:
+            if args.driver:
+                graph = driver_module(reader, args.function, expanded, receipt)
+            elif args.procedure:
                 graph = procedure_module(reader, args.function, expanded, receipt)
             else:
                 bodies = reader.program(args.function, receipt)

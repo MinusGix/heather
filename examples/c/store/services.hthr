@@ -1,0 +1,63 @@
+// Implement the two prototypes by the actual imported bodies. The copy
+// requires separation. The search sees a view of its input at call time.
+export import self::copy;
+export import self::view;
+export import self::relink;
+export import examples::c::loaded;
+import examples::c::search;
+import bench::programs::find_in_lanes::find_in_lanes;
+import std::tactic::ground;
+
+namespace C::Store {
+    theorem ok_inj<A>({ a, b: A }, eq: Ok<A, Fault>(a) = Ok(b)): a = b { by ground(eq) }
+
+    namespace Copy {
+        fn port → Port { Port::mk(Source::types(Imported::copy_bytes.header.params), None) }
+
+        fn Permitted(space: Space, before: Cells, dst, src: Pointer, n: u64) → Sort {
+            n = 0 ∨ (∃ to: Address, ∃ from: Address, ∃ xs: List<u8>,
+                dst = Some(to) ∧ src = Some(from) ∧ Valid(space, before, to, from, n, xs))
+        }
+
+        fn service → Service(port) {
+            Service::mk(λ space args before after _ =>
+                Permitted(space, before, args.fst.base, args.snd.fst.base, args.snd.snd.fst)
+                    ∧ code.Ends(space, args, before, Ok(after)))
+        }
+    }
+
+    namespace ByteSearch {
+        fn port → Port {
+            Port::mk([Formal::pointer(true, false), Formal::word(64), Formal::word(8)], Some(64))
+        }
+
+        fn service → Service(port) {
+            Service::mk(λ space args before after value => before = after
+                ∧ (∃ xs: List<u8>, View(space, before, args.fst.base, args.snd.fst, xs)
+                    ∧ Imported::find_byte.Ends((xs, args.snd.fst, args.snd.snd.fst, ()), Ok(value))))
+        }
+
+        fn lanes → Service(port) {
+            Service::mk(λ space args before after value => before = after
+                ∧ (∃ xs: List<u8>, ∃ view: View(space, before, args.fst.base, args.snd.fst, xs),
+                    value = find_in_lanes(xs, args.snd.fst, args.snd.snd.fst, view.fits)))
+        }
+
+        theorem replaces: Preserved(port, (service, lanes)) {
+            λ space args before after value ran => {
+                have ⟨same, xs, view, search⟩ := ran;
+                let n := args.snd.fst;
+                let c := args.snd.snd.fst;
+                have eq := Imported::find_byte.unique((xs, n, c, ()), search, Search::vectorized(xs, n, c, view.fits));
+                ⟨same, xs, view, ok_inj(eq)⟩
+            }
+        }
+
+        theorem recovers: Preserved(port, (lanes, service)) {
+            λ space args before after value ran => {
+                have ⟨same, xs, view, eq⟩ := ran;
+                ⟨same, xs, view, { rw(eq); Search::vectorized(xs, args.snd.fst, args.snd.snd.fst, view.fits) }⟩
+            }
+        }
+    }
+}

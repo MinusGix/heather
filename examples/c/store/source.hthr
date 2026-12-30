@@ -1,0 +1,48 @@
+// Read the three original definitions, including this caller's own
+// declaration of each external. The search has both the graph and the
+// structured interpretation of the bytes read from the new memory.
+export import self::readback;
+export import self::buffer;
+import examples::c::source::structured;
+import examples::c::source::bench;
+
+namespace C::Store::ReadBack {
+    struct Sources {
+        caller: Source::read_driver(Source::standard, b"copy_find", Expanded::copy_find) = Some(Imported::copy_find),
+        bindings: ports = [(b"copy_bytes", Copy::port), (b"find_byte", ByteSearch::port)],
+        write: Source::read_procedure(Source::standard, b"copy_bytes", Expanded::copy_bytes) = Some(Imported::copy_bytes),
+        read: Source::read(b"find_byte", Expanded::find_byte) = Some(Imported::find_byte),
+    }
+
+    theorem linked: Sources {
+        ⟨Parsed::copy_find, Refl(), Parsed::copy_bytes, Parsed::find_byte⟩
+    }
+
+    struct SourceRun(space: Space, dst, src: Pointer, n: u64, c: u8, before, after: Cells, answer: u64) {
+        sources: Sources,
+        caller: Run(original, space, dst, src, n, c, before, after, answer),
+        copy: Imported::copy_bytes.body.Ends(space, Copy::arguments(dst, src, n), before, Ok(after)),
+        xs: List<u8>,
+        view: View(space, after, dst, n, xs),
+        search: Source::Reading::Evaluates(Source::standard, [], b"find_byte", Expanded::find_byte,
+            Imported::find_byte.sig, (), (xs, n, c, ()), Ok(answer)),
+    }
+
+    theorem from_run(
+        { space: Space }, { dst, src: Pointer }, { n: u64 }, { c: u8 }, { before, after: Cells }, { answer: u64 },
+        ran: Run(original, space, dst, src, n, c, before, after, answer),
+    ): SourceRun(space, dst, src, n, c, before, after, answer) {
+        have seen := unpack(ran);
+        have read := Source::structured(b"find_byte", Expanded::find_byte, Imported::find_byte.sig,
+            (), (seen.bytes, n, c, ()), answer, ⟨Imported::find_byte.code, linked.read, seen.searched⟩);
+        ⟨linked, ran, seen.copied, seen.bytes, seen.view, read⟩
+    }
+
+    theorem replace_search(space: Space, dst, src: Pointer, n: u64, c: u8, before, after: Cells, answer: u64):
+        SourceRun(space, dst, src, n, c, before, after, answer)
+            ↔ Run(changed, space, dst, src, n, c, before, after, answer)
+    {
+        have same := equivalent(space, dst, src, n, c, before, after, answer);
+        ⟨λ source => same.mp(source.caller), λ newer => from_run(same.mpr(newer))⟩
+    }
+}

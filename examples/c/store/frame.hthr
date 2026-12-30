@@ -46,6 +46,40 @@ namespace C::Store {
         frame: Framed(before, after, p, n),
     }
 
+    fn Same(a, b: Cells) → Sort { (q: Address) → a(q) = b(q) }
+
+    // Compare the observable cells. There is no need to assume that
+    // pointwise equality gives an equality of functions.
+    theorem Written::unique(
+        { before, a, b: Cells }, { p: Address }, { xs: List<u8> }, { n: ℕ },
+        left: Written(before, a, p, xs, n),
+        right: Written(before, b, p, xs, n),
+    ): Same(a, b) {
+        λ q => {
+            let i := q.snd - p.snd;
+            have index: (j: ℕ) → q = offset(p, j) → i = j := λ j eq => {
+                have at: q.snd = p.snd + j := cong_fn(λ (r: Address) => r.snd, eq);
+                by omega
+            };
+            have framed: Outside(p, n, q) → a(q) = b(q) :=
+                λ h => left.frame(q, h).trans(right.frame(q, h).symm);
+            if low: i < n {
+                if here: q = offset(p, i) {
+                    have cell := left.contents(i, low).trans(right.contents(i, low).symm);
+                    cong_fn(a, here).trans(cell).trans(cong_fn(b, here).symm)
+                } else {
+                    framed(λ j h eq => {
+                        have at := index(j, eq);
+                        rw(at) in here;
+                        here(eq)
+                    })
+                }
+            } else {
+                framed(λ j h eq => { have at := index(j, eq); by omega })
+            }
+        }
+    }
+
     theorem empty(mem: Cells, p: Address, xs: List<u8>): Written(mem, mem, p, xs, 0) {
         ⟨λ i h => false_elim(below_zero(i, h)), λ _ _ => Refl()⟩
     }
