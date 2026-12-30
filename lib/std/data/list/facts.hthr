@@ -9,7 +9,7 @@ namespace List {
         len_put_at(xs, i, v, h)
     }
 
-    theorem take_known<A>(xs: List<A>, n: ℕ): xs.take(n).len() = min(n, xs.len()) {
+    theorem take_known<A>(xs: List<A>, n: ℕ): xs.take(n).len() = Nat::min(n, xs.len()) {
         match xs generalizing (n) {
             [] => match n {
                 0 => Refl(),
@@ -18,8 +18,8 @@ namespace List {
             [x, ..rest] with (ih) => match n {
                 0 => Refl(),
                 i + 1 => calc {
-                    Succ(rest.take(i).len()) == Succ(min(i, rest.len())) := by rw(ih(i)),
-                    _ == min(Succ(i), Succ(rest.len())) := by omega,
+                    Succ(rest.take(i).len()) == Succ(Nat::min(i, rest.len())) := by rw(ih(i)),
+                    _ == Nat::min(Succ(i), Succ(rest.len())) := by omega,
                 },
             },
         }

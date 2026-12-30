@@ -111,7 +111,7 @@ namespace StringInstr {
         let all := Bits::zext(s.addressSize.bits(), (<- Sem::startRegs).gpr.get(Gpr::rcx)).to_nat();
         let left := (<- s.remaining()) - k;
         let below := if (<- Sem::regs).flags.df { left - 1 } else { all - left };
-        let bytes: ℕ → Bits(64) := λ count => Bits::ofNat(64, min(128, count * s.size.bytes()));
+        let bytes: ℕ → Bits(64) := λ count => Bits::ofNat(64, Nat::min(128, count * s.size.bytes()));
         Sem::pure((distance + bytes(below)).ult(bytes(below) + bytes(all - below)))
     }
 
@@ -219,7 +219,7 @@ namespace StringInstr {
 
     // How many trailing moves a reordered batch gives up after a failure: up to a line's worth.
     fn abandoned(s: StringInstr, plan: StringBatch, found: ℕ) → Sem(ℕ) {
-        if beq(plan.order, MoveOrder::inOrder) || blt(plan.ahead, found) { Sem::pure(0) } else { Sem::anyUpTo(min(found - 1, Address::lineBytes / s.size.bytes())) }
+        if beq(plan.order, MoveOrder::inOrder) || blt(plan.ahead, found) { Sem::pure(0) } else { Sem::anyUpTo(Nat::min(found - 1, Address::lineBytes / s.size.bytes())) }
     }
 
     fn storeAll(s: StringInstr, plan: StringBatch, found: List<DataMove(s.size.bits())>) → Sem(ℕ) {
@@ -330,7 +330,7 @@ namespace StringInstr {
         let order <- if stepping { Sem::pure(MoveOrder::inOrder) } else { chooseOrder };
         let redo <- if stepping { Sem::pure(false) } else { s.showsIfStoring(Choice::repeatedStores) };
         let block <- if stepping { Sem::pure(1) } else { s.blockSize() };
-        let most := if bne(order, MoveOrder::inOrder) || redo { count } else { min(count, block) };
+        let most := if bne(order, MoveOrder::inOrder) || redo { count } else { Nat::min(count, block) };
         Sem::pure(StringBatch(ahead = (<- Sem::anyUpTo(most - 1)), order = order, redo = redo))
     }
 

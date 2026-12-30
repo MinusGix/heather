@@ -260,7 +260,7 @@ namespace Native::Bytes {
 
     // Or it's a constant in the instruction, of at most 32 bits.
     fn ConstantThere(size: Size, v: Bits(size.bits())) → Sort {
-        Address::signedBytes(min(size.bits(), 32), v) = Some(Bits::zext(min(size.bits(), 32), v).toBytes())
+        Address::signedBytes(Nat::min(size.bits(), 32), v) = Some(Bits::zext(Nat::min(size.bits(), 32), v).toBytes())
     }
 
     fn constant_part(o: Option<List<Byte>>) → Operands {
@@ -275,7 +275,7 @@ namespace Native::Bytes {
     }
 
     fn constant_bytes(size: Size, v: Bits(size.bits())) → Option<List<Byte>> {
-        Some(Bits::zext(min(size.bits(), 32), v).toBytes())
+        Some(Bits::zext(Nat::min(size.bits(), 32), v).toBytes())
     }
 
     struct Takes(code, n: ℕ) {
@@ -299,7 +299,7 @@ namespace Native::Bytes {
         h: ConstantThere(size, v),
         t: Takes(code, n),
     ):
-        Works(constant_form(code, n, size, Field::rmReg(at_reg(size, d)), Address::signedBytes(min(size.bits(), 32), v)))
+        Works(constant_form(code, n, size, Field::rmReg(at_reg(size, d)), Address::signedBytes(Nat::min(size.bits(), 32), v)))
     {
         eq_subst_l(λ (o: Option<List<Byte>>) => Works(constant_form(code, n, size, Field::rmReg(at_reg(size, d)), o)), h, constant_written(code, n, size, d, v, t))
     }
@@ -310,7 +310,7 @@ namespace Native::Bytes {
         h: ConstantThere(size, v),
         t: Takes(code, n),
     ):
-        Works(constant_form(code, n, size, x86::Encode::Field::Field::mem(address_of(a, k)), Address::signedBytes(min(size.bits(), 32), v)))
+        Works(constant_form(code, n, size, x86::Encode::Field::Field::mem(address_of(a, k)), Address::signedBytes(Nat::min(size.bits(), 32), v)))
     {
         have c: closed(constant_form(code, n, size, x86::Encode::Field::Field::mem(address_of(a, k)), constant_bytes(size, v)), 6) :=
             t.there_(size, a, k, v);
@@ -436,7 +436,7 @@ namespace Native::Bytes {
         have there_: Works(times_form(size, d, l, constant_bytes(size.size(), v))) := match size {
             _ => register_form(_, _, Refl(), Refl(), gpr_field(d), register_there(_, l)),
         };
-        have it: Works(times_form(size, d, l, Address::signedBytes(min(size.size().bits(), 32), v))) :=
+        have it: Works(times_form(size, d, l, Address::signedBytes(Nat::min(size.size().bits(), 32), v))) :=
             eq_subst_l(λ (o: Option<List<Byte>>) => Works(times_form(size, d, l, o)), h, there_);
         match size {
             _ => Or::Inr(Or::Inl(it)),
@@ -457,7 +457,7 @@ namespace Native::Bytes {
         have same_: Works(alu_form(n, size, d, constant_bytes(size, v))) := match size {
             _ => there_,
         };
-        have it: Works(alu_form(n, size, d, Address::signedBytes(min(size.bits(), 32), v))) :=
+        have it: Works(alu_form(n, size, d, Address::signedBytes(Nat::min(size.bits(), 32), v))) :=
             eq_subst_l(λ (o: Option<List<Byte>>) => Works(alu_form(n, size, d, o)), h, same_);
         works_first(_, _, fifth_there(_, _, _, _, _, _, Or::Inl(it)))
     }

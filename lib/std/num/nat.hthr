@@ -229,9 +229,9 @@ theorem mul_four(q: ℕ): q * 4 = (q + q) + (q + q) {
     mul_comm(q, 4).trans(add_mul_distr(2, 2, q).trans(cong_fn(Nat::twice, cong_fn(λ (v: ℕ) => q + v, mul_left_one(q)))))
 }
 
-fn max(a, b: ℕ) → ℕ { Bool::select(Nat::le_bool(a, b), b, a) }
+fn Nat::max(a, b: ℕ) → ℕ { Bool::select(Nat::le_bool(a, b), b, a) }
 
-fn min(a, b: ℕ) → ℕ { Bool::select(Nat::le_bool(a, b), a, b) }
+fn Nat::min(a, b: ℕ) → ℕ { Bool::select(Nat::le_bool(a, b), a, b) }
 
 fn pow as ^(a, n: ℕ) → ℕ {
     match n {
@@ -883,43 +883,43 @@ theorem sub_zero_of_le(m, n: ℕ): m <= n → m - n = 0 {
 }
 
 // Extremum laws by the reflected comparison.
-theorem le_max_l(a, b: ℕ): a <= max(a, b) {
+theorem le_max_l(a, b: ℕ): a <= Nat::max(a, b) {
     Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), b, a, λ (v: ℕ) => a <= v, λ (h: a <= b) => h, λ (h: (a <= b) → Empty) => le_refl(a))
 }
 
-theorem le_max_r(a, b: ℕ): b <= max(a, b) {
+theorem le_max_r(a, b: ℕ): b <= Nat::max(a, b) {
     Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), b, a, λ (v: ℕ) => b <= v, λ (h: a <= b) => le_refl(b), λ (h: (a <= b) → Empty) => le_of_not_le(a, b, h))
 }
 
-theorem min_le_l(a, b: ℕ): min(a, b) <= a {
+theorem min_le_l(a, b: ℕ): Nat::min(a, b) <= a {
     Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), a, b, λ (v: ℕ) => v <= a, λ (h: a <= b) => le_refl(a), λ (h: (a <= b) → Empty) => le_of_not_le(a, b, h))
 }
 
-theorem min_le_r(a, b: ℕ): min(a, b) <= b {
+theorem min_le_r(a, b: ℕ): Nat::min(a, b) <= b {
     Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), a, b, λ (v: ℕ) => v <= b, λ (h: a <= b) => h, λ (h: (a <= b) → Empty) => le_refl(b))
 }
 
-theorem max_le(a, b: ℕ, c: ℕ, p: a <= c, q: b <= c): max(a, b) <= c {
+theorem max_le(a, b: ℕ, c: ℕ, p: a <= c, q: b <= c): Nat::max(a, b) <= c {
     Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), b, a, λ (v: ℕ) => v <= c, λ (h: a <= b) => q, λ (h: (a <= b) → Empty) => p)
 }
 
-theorem le_min(a, b: ℕ, c: ℕ, p: c <= a, q: c <= b): c <= min(a, b) {
+theorem le_min(a, b: ℕ, c: ℕ, p: c <= a, q: c <= b): c <= Nat::min(a, b) {
     Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), a, b, λ (v: ℕ) => c <= v, λ (h: a <= b) => p, λ (h: (a <= b) → Empty) => q)
 }
 
-theorem max_eq_l(a, b: ℕ, p: b <= a): max(a, b) = a {
+theorem max_eq_l(a, b: ℕ, p: b <= a): Nat::max(a, b) = a {
     Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), b, a, λ (v: ℕ) => v = a, λ (h: a <= b) => le_antisym(p, h), λ (h: (a <= b) → Empty) => Refl(a))
 }
 
-theorem min_eq_r(a, b: ℕ, p: b <= a): min(a, b) = b {
+theorem min_eq_r(a, b: ℕ, p: b <= a): Nat::min(a, b) = b {
     Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), a, b, λ (v: ℕ) => v = b, λ (h: a <= b) => le_antisym(h, p), λ (h: (a <= b) → Empty) => Refl(b))
 }
 
-theorem max_eq_r(a, b: ℕ, p: a <= b): max(a, b) = b {
+theorem max_eq_r(a, b: ℕ, p: a <= b): Nat::max(a, b) = b {
     Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), b, a, λ (v: ℕ) => v = b, λ (h: a <= b) => Refl(b), λ (h: (a <= b) → Empty) => ElimEmpty(λ (e: Empty) => a = b, h(p)))
 }
 
-theorem min_eq_l(a, b: ℕ, p: a <= b): min(a, b) = a {
+theorem min_eq_l(a, b: ℕ, p: a <= b): Nat::min(a, b) = a {
     Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), a, b, λ (v: ℕ) => v = a, λ (h: a <= b) => Refl(a), λ (h: (a <= b) → Empty) => ElimEmpty(λ (e: Empty) => b = a, h(p)))
 }
 
@@ -1742,7 +1742,7 @@ theorem le_sub_of_add_le(k, m, n: ℕ, h: m + k <= n): k <= n - m {
     le_of_add_le_add_l(m, k, n - m, le_cast(m + k, m + k, n, m + (n - m), Refl(), le_add(m, n, le_of_add_le(m, k, n, h)).symm, h))
 }
 
-theorem sub_min(c, f: ℕ): c - min(f, c) = c - f {
+theorem sub_min(c, f: ℕ): c - Nat::min(f, c) = c - f {
     match le_total(f, c) {
         Inl(p) => cong_fn(λ (v: ℕ) => c - v, min_eq_l(f, c, p)),
         Inr(p) => cong_fn(λ (v: ℕ) => c - v, min_eq_r(f, c, p)).trans(sub_self(c).trans(sub_zero_of_le(c, f, p).symm)),

@@ -7,6 +7,7 @@ use std::{cell::{Cell, RefCell}, cmp::Reverse, collections::BinaryHeap};
 #[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
 pub(super) enum Head {
     Global(u32),
+    Fst(u32),
     Nat,
     Literal(u64),
     Any,
@@ -24,37 +25,85 @@ struct Branch {
 #[derive(Clone, Default)]
 pub(super) struct Trie {
     nodes: Vec<Branch>,
+    /// Secondary WHNF trie for entries whose surface key differs from their WHNF key.
+    fallback_nodes: Vec<Branch>,
     entries: Vec<Entry>,
+    /// Per `(class, arg_pos)`, registered reducible non-type surface heads `head_id -> inst_ids`.
+    surface_heads: HashMap<(u32, usize), HashMap<u32, Vec<u32>>>,
+    surface_classes: HashSet<u32>,
 }
 impl Trie {
-    pub fn insert(&mut self, key: Key, id: u32, modes: Vec<Mode>) -> (i32, u8) {
-        self.insert_with_priority(key, id, modes, 0)
-    }
-    pub fn insert_with_priority(&mut self, key: Key, id: u32, modes: Vec<Mode>, priority: i32) -> (i32, u8) {
-        let specificity = key.iter().skip(1).filter(|&&h| h != Head::Any).count() as u8;
-        if self.nodes.is_empty() {
-            self.nodes.push(Branch::default())
+    fn insert_path(nodes: &mut Vec<Branch>, key: &[Head], entry_idx: usize) {
+        if nodes.is_empty() {
+            nodes.push(Branch::default())
         }
         let mut node = 0;
-        for h in key {
-            let next = self.nodes.len() as u32;
-            node = *self.nodes[node].edges.entry(h).or_insert(next) as usize;
-            if node == self.nodes.len() {
-                self.nodes.push(Branch::default())
+        for &h in key {
+            let next = nodes.len() as u32;
+            node = *nodes[node].edges.entry(h).or_insert(next) as usize;
+            if node == nodes.len() {
+                nodes.push(Branch::default())
             }
         }
-        self.nodes[node].entries.push(self.entries.len());
+        nodes[node].entries.push(entry_idx);
+    }
+
+    pub fn insert(&mut self, key: Key, id: u32, modes: Vec<Mode>) -> (i32, u8) {
+        self.insert_with_surface(key, None, id, modes)
+    }
+    pub fn insert_with_surface(&mut self, whnf_key: Key, surface_key: Option<Key>, id: u32, modes: Vec<Mode>) -> (i32, u8) {
+        self.insert_all(whnf_key, surface_key, id, modes, 0)
+    }
+    #[cfg(test)]
+    pub fn insert_with_priority(&mut self, key: Key, id: u32, modes: Vec<Mode>, priority: i32) -> (i32, u8) {
+        self.insert_all(key, None, id, modes, priority)
+    }
+    fn insert_all(&mut self, whnf_key: Key, surface_key: Option<Key>, id: u32, modes: Vec<Mode>, priority: i32) -> (i32, u8) {
+        let specificity = whnf_key.iter().skip(1).filter(|&&h| h != Head::Any).count() as u8;
+        let entry_idx = self.entries.len();
         self.entries.push((id, modes, priority, specificity));
+        if let Some(skey) = surface_key {
+            if let Some(&Head::Global(class)) = whnf_key.first() {
+                for (pos, (&sh, &wh)) in skey.iter().skip(1).zip(whnf_key.iter().skip(1)).enumerate() {
+                    if sh != wh && let Head::Global(h) = sh {
+                        self.surface_heads.entry((class, pos)).or_default().entry(h).or_default().push(id);
+                        self.surface_classes.insert(class);
+                    }
+                }
+            }
+            Self::insert_path(&mut self.nodes, &skey, entry_idx);
+            Self::insert_path(&mut self.fallback_nodes, &whnf_key, entry_idx);
+        } else {
+            Self::insert_path(&mut self.nodes, &whnf_key, entry_idx);
+        }
         (priority, specificity)
     }
     pub fn ids(&self) -> impl Iterator<Item = u32> { self.entries.iter().map(|e| e.0) }
 
-    pub(super) fn candidates(&self, key: Key) -> impl Iterator<Item = &Entry> {
-        let mut frontier: Vec<u32> = (0..u32::from(!self.nodes.is_empty())).collect();
+    pub(super) fn has_surface_class(&self, module: &Module, class: u32) -> bool {
+        if !self.surface_classes.contains(&class) { return false }
+        self.surface_heads.iter().any(|(&(c, _), heads)| {
+            c == class && heads.values().any(|ids| ids.iter().any(|&id| module.knows(id)))
+        })
+    }
+
+    pub(super) fn surface_heads_for(&self, class: u32, pos: usize) -> Option<&HashMap<u32, Vec<u32>>> {
+        self.surface_heads.get(&(class, pos))
+    }
+
+    fn collect_into(
+        nodes: &[Branch],
+        key: &[Head],
+        entries: &[Entry],
+        mut seen: Option<&mut HashSet<usize>>,
+        heap: &mut BinaryHeap<(i32, u8, u32, usize)>,
+    ) {
+        if nodes.is_empty() { return }
+        let mut frontier: Vec<u32> = vec![0];
         let mut next = vec![];
-        for h in key {
+        for &h in key {
             for i in frontier.drain(..) {
-                let edges = &self.nodes[i as usize].edges;
+                let edges = &nodes[i as usize].edges;
                 if h == Head::Any {
                     next.extend(edges.values().copied())
                 } else {
@@ -64,14 +113,34 @@ impl Trie {
             }
             std::mem::swap(&mut frontier, &mut next);
         }
+        for i in frontier {
+            for &id in &nodes[i as usize].entries {
+                if seen.as_mut().is_none_or(|s| s.insert(id)) {
+                    let (decl, _, prio, spec) = entries[id];
+                    heap.push((prio, spec, decl, id));
+                }
+            }
+        }
+    }
+
+    pub(super) fn candidates(&self, key: Key) -> impl Iterator<Item = &Entry> {
         // The latest declaration goes first, whenever it was loaded.
         let mut heap = BinaryHeap::new();
-        for i in frontier {
-            let entries = &self.nodes[i as usize].entries;
-            for &id in entries {
-                let (decl, _, prio, spec) = self.entries[id];
-                heap.push((prio, spec, decl, id));
-            }
+        Self::collect_into(&self.nodes, &key, &self.entries, None, &mut heap);
+        std::iter::from_fn(move || {
+            let (.., id) = heap.pop()?;
+            Some(&self.entries[id])
+        })
+    }
+
+    pub(super) fn whnf_candidates(&self, key: Key) -> impl Iterator<Item = &Entry> {
+        let mut heap = BinaryHeap::new();
+        if self.fallback_nodes.is_empty() {
+            Self::collect_into(&self.nodes, &key, &self.entries, None, &mut heap);
+        } else {
+            let mut seen = HashSet::default();
+            Self::collect_into(&self.nodes, &key, &self.entries, Some(&mut seen), &mut heap);
+            Self::collect_into(&self.fallback_nodes, &key, &self.entries, Some(&mut seen), &mut heap);
         }
         std::iter::from_fn(move || {
             let (.., id) = heap.pop()?;
@@ -83,18 +152,25 @@ impl Trie {
 const RELATIONS: [&str; 7] = ["<", "<=", "≈", "#", "∣", "∈", "⊆"];
 
 impl Module {
+    fn sort_candidates<'a>(&self, mut found: Vec<&'a Entry>) -> Vec<&'a Entry> {
+        if found.len() > 1 { found.sort_by_cached_key(|x| (!self.names.own(x.0), Reverse((x.2, x.3, self.names.age(self.names.origin(x.0).unwrap_or_default()))))); }
+        found
+    }
+
     /// What a search tries, in this order: what this module declares, and then
     /// the most special first. Of those, the youngest module and its last one.
     pub(super) fn candidates(&self, key: Key) -> Vec<&Entry> {
-        let mut found: Vec<_> = self.instances.candidates(key).filter(|x| self.knows(x.0)).collect();
-        if found.len() > 1 { found.sort_by_cached_key(|x| (!self.names.own(x.0), Reverse((x.2, x.3, self.names.age(self.names.origin(x.0).unwrap_or_default()))))); }
-        found
+        self.sort_candidates(self.instances.candidates(key).filter(|x| self.knows(x.0)).collect())
+    }
+
+    pub(super) fn whnf_candidates(&self, key: Key) -> Vec<&Entry> {
+        self.sort_candidates(self.instances.whnf_candidates(key).filter(|x| self.knows(x.0)).collect())
     }
 
     /// The instances that are about a relation such as `x < y` in any order, where
     /// the key has something else last. It can be what `<` is somewhere.
     fn about_relations(&self, key: &[Head]) -> Vec<&Entry> {
-        let [before @ .., Head::Global(_) | Head::Any] = key else { return vec![] };
+        let [before @ .., Head::Global(_) | Head::Fst(_) | Head::Any] = key else { return vec![] };
         if before.is_empty() { return vec![] }
         let mut found = vec![];
         for &class in self.operator_classes.iter().filter(|&&id| self.knows(id)) {
@@ -103,7 +179,7 @@ impl Module {
                 let key = [before, &[relation]].concat();
                 self.request_instances(&key);
                 // They name a head at every place, so the relation too.
-                found.extend(self.instances.candidates(key).filter(|x| x.3 as usize == before.len() && self.knows(x.0)));
+                found.extend(self.instances.whnf_candidates(key).filter(|x| x.3 as usize == before.len() && self.knows(x.0)));
             }
         }
         found.sort_by_cached_key(|x| (!self.names.own(x.0), Reverse((x.2, self.names.age(self.names.origin(x.0).unwrap_or_default()))), self.global_name(x.0)));
@@ -143,8 +219,42 @@ impl Module {
             f.class && ((id - of - 2) as usize) < f.parents.len()
         })
     }
+
+    /// Whether `id` is a type or type family (its codomain is a `Sort`).
+    fn is_type_head(&self, id: u32) -> bool {
+        let db = self.db.borrow();
+        let Ok(mut d) = db.decl_type(id) else { return false };
+        while let Some(n) = db.view(d) {
+            if n.tag != k1_arena::Tag::Pi { return n.tag == k1_arena::Tag::Sort }
+            d = n.children().nth(1).unwrap();
+        }
+        false
+    }
 }
 impl Arena {
+    fn head_of_reduced(&mut self, module: &Module, arg: E) -> Result<Head> {
+        Ok(match self.head_of(arg) {
+            // The part of an unknown instance can be that of any instance.
+            Global(i, _) if module.is_part(i) => Head::Any,
+            Global(i, _) => Head::Global(i),
+            Fst(x) => {
+                let x = self.whnf(module, x, 0)?;
+                match self.head_of(x) {
+                    Global(i, _) if !module.is_part(i)
+                        && !module.observations.contains_key(&i)
+                        && !module.recurses_along_proof(i)
+                        && (module.declared_name(i).is_some() || module.nat_head_name(i).is_some())
+                    => Head::Fst(i),
+                    _ => Head::Any,
+                }
+            }
+            Nat => Head::Nat,
+            Zero => Head::Literal(0),
+            Lit(n) => Head::Literal(n),
+            _ => Head::Any,
+        })
+    }
+
     pub fn key(&mut self, module: &Module, t: E) -> Result<Key> {
         let t = self.whnf(module, t, 0)?;
         let (Global(class, _), args) = self.head_args(t) else {
@@ -154,17 +264,75 @@ impl Arena {
         let mut key = vec![Head::Global(class)];
         for arg in args.into_iter().take(7) {
             let arg = self.whnf(module, arg, 0)?;
-            key.push(match self.head_of(arg) {
-                // The part of an unknown instance can be that of any instance.
-                Global(i, _) if module.is_part(i) => Head::Any,
-                Global(i, _) => Head::Global(i),
-                Nat => Head::Nat,
-                Zero => Head::Literal(0),
-                Lit(n) => Head::Literal(n),
-                _ => Head::Any,
-            })
+            key.push(self.head_of_reduced(module, arg)?)
         }
         Ok(key)
+    }
+
+    /// Compute the WHNF key and, when any non-type argument has a reducible
+    /// rigid surface head whose WHNF collapses to a different rigid head, the
+    /// surface-head key for fine-grained value-argument discrimination.
+    pub fn registration_keys(&mut self, module: &Module, t: E) -> Result<(Key, Option<Key>)> {
+        let t = self.whnf(module, t, 0)?;
+        let (Global(class, _), args) = self.head_args(t) else {
+            return Err(if matches!(self.get(t), Pi(..)) { tactics::err("an instance is for a class, and this is a function type. Leave the `∀` out, and take its variables as \
+                parameters: `inst fn f({ x, y: T }) → Decide<R(x, y)>` is a test for every `x` and `y`, and so gives `Decidable<T>(R)`") } else { "expected instance class".into() });
+        };
+        let mut whnf_key = vec![Head::Global(class)];
+        let mut surface_key: Option<Key> = None;
+        for arg in args.into_iter().take(7) {
+            let arg = self.zonk(arg)?;
+            let beta_arg = self.beta(arg)?;
+            let surface_id = match self.head_of(beta_arg) {
+                Global(i, _) if !module.is_part(i) && !module.observations.contains_key(&i) => Some(i),
+                _ => None,
+            };
+            let reduced = self.whnf(module, beta_arg, 0)?;
+            let whead = self.head_of_reduced(module, reduced)?;
+            let shead = match surface_id {
+                Some(i) if !module.is_type_head(i) && whead != Head::Any && whead != Head::Global(i) => Head::Global(i),
+                Some(i) if module.is_type_head(i) && matches!(self.get(reduced), Var(_)) => Head::Global(i),
+                _ => whead,
+            };
+            if shead != whead && surface_key.is_none() {
+                surface_key = Some(whnf_key.clone());
+            }
+            whnf_key.push(whead);
+            if let Some(sk) = &mut surface_key { sk.push(shead); }
+        }
+        Ok((whnf_key, surface_key))
+    }
+
+    /// Build a query key for `shown` by exposing non-type arguments only until
+    /// they reach a registered surface head for `(class, arg_pos)` not in `excluded`.
+    fn surface_query_key(&mut self, module: &Module, shown: E, excluded: &[(usize, u32)]) -> Result<(Key, Vec<(usize, u32)>)> {
+        let (Global(class, _), args) = self.head_args(shown) else { return Err("expected instance class".into()) };
+        let mut key = vec![Head::Global(class)];
+        let mut stopped = vec![];
+        for (pos, arg) in args.into_iter().take(7).enumerate() {
+            if let Some(heads) = module.instances.surface_heads_for(class, pos)
+                && heads.values().any(|ids| ids.iter().any(|&id| module.knows(id)))
+            {
+                let exposed = self.expose(module, arg, &|id| {
+                    !excluded.contains(&(pos, id))
+                        && heads.get(&id).is_some_and(|ids| ids.iter().any(|&inst| module.knows(inst)))
+                }, 0)?;
+                if let Global(id, _) = self.head_of(exposed)
+                    && !excluded.contains(&(pos, id))
+                    && heads.get(&id).is_some_and(|ids| ids.iter().any(|&inst| module.knows(inst)))
+                {
+                    key.push(Head::Global(id));
+                    stopped.push((pos, id));
+                    continue;
+                }
+                let reduced = self.whnf(module, exposed, 0)?;
+                key.push(self.head_of_reduced(module, reduced)?);
+            } else {
+                let reduced = self.whnf(module, arg, 0)?;
+                key.push(self.head_of_reduced(module, reduced)?);
+            }
+        }
+        Ok((key, stopped))
     }
     /// The declarations that a term names.
     pub(super) fn mentioned(&mut self, t: E) -> Result<Vec<u32>> {
@@ -481,7 +649,7 @@ impl Elab<'_, '_> {
             if let Some(advice) = advice { text.push_str(&format!(". {advice}")); }
         }
         if !deep && let Ok(key) = self.a.key(self.module, ty)
-            && let Some(home) = self.module.instances.candidates(key).find_map(|x| self.module.keeper(x.0))
+            && let Some(home) = self.module.instances.whnf_candidates(key).find_map(|x| self.module.keeper(x.0))
         {
             text.push_str(&format!(". There is one in `{home}`, but it is private to that module"));
         }
@@ -846,12 +1014,7 @@ impl<'a> Search<'a> {
 
     fn start(&self) -> Option<usize> { self.ways.and_then(|ways| ways.borrow().start()) }
 
-    /// The candidates for a goal, the best one first. With `ways`, those of the
-    /// library come first, and before those the ones of `std::core` and of the
-    /// modules that declare what the goal is about. So an import can't get ahead
-    /// of an instance that was always there.
-    fn candidates<'m>(&self, module: &'m Module, a: &Arena, ty: E, key: Key) -> Vec<&'m Entry> {
-        let mut found = module.candidates(key);
+    fn order_for_ways<'m>(&self, module: &'m Module, a: &Arena, ty: E, mut found: Vec<&'m Entry>) -> Vec<&'m Entry> {
         if self.ways.is_none() { return found }
         let (mut homes, mut seen, mut todo) = (HashSet::default(), HashSet::default(), vec![ty]);
         while let Some(x) = todo.pop() {
@@ -866,6 +1029,18 @@ impl<'a> Search<'a> {
             (!homes.contains(&home) && !within("std::core"), !within("std"), std::cmp::Reverse((priority, specific)), home, module.global_name(id))
         });
         found
+    }
+
+    /// The candidates for a goal, the best one first. With `ways`, those of the
+    /// library come first, and before those the ones of `std::core` and of the
+    /// modules that declare what the goal is about. So an import can't get ahead
+    /// of an instance that was always there.
+    fn candidates<'m>(&self, module: &'m Module, a: &Arena, ty: E, key: Key) -> Vec<&'m Entry> {
+        self.order_for_ways(module, a, ty, module.candidates(key))
+    }
+
+    fn whnf_candidates<'m>(&self, module: &'m Module, a: &Arena, ty: E, key: Key) -> Vec<&'m Entry> {
+        self.order_for_ways(module, a, ty, module.whnf_candidates(key))
     }
 
     fn search(
@@ -886,7 +1061,7 @@ impl<'a> Search<'a> {
             Some(ways) if matches!(key[0], Head::Global(id) if Some(id) == ways.borrow().class) && a.unsolved(ty)? == 0 => a.pattern_key(ty),
             _ => None,
         };
-        let (Some(ways), Some(claim)) = (self.ways, claim) else { return self.search_with(module, a, (ty, key), path, failed, hit_cycle) };
+        let (Some(ways), Some(claim)) = (self.ways, claim) else { return self.search_with(module, a, (ty, shown, key), path, failed, hit_cycle) };
         let first = match ways.borrow().known.get(&claim).cloned() {
             Some(Way::None) => return Err(NONE.into()),
             Some(Way::From(first) | Way::Good(first)) => first,
@@ -894,7 +1069,7 @@ impl<'a> Search<'a> {
         };
         ways.borrow_mut().open.push(Choices { first, taken: vec![] });
         let mut cycle = false;
-        let found = self.search_with(module, a, (ty, key), path, failed, &mut cycle);
+        let found = self.search_with(module, a, (ty, shown, key), path, failed, &mut cycle);
         *hit_cycle |= cycle;
         let mut ways = ways.borrow_mut();
         let taken = ways.open.pop().unwrap().taken;
@@ -995,7 +1170,7 @@ impl<'a> Search<'a> {
         &self,
         module: &Module,
         a: &mut Arena,
-        (ty, key): (E, Key),
+        (ty, shown, key): (E, E, Key),
         path: &mut Path,
         failed: &mut HashSet<Vec<u64>>,
         hit_cycle: &mut bool,
@@ -1046,10 +1221,55 @@ impl<'a> Search<'a> {
         }
         let start = self.start();
         path.push(Within { class: key[0], size: weight, goal: ty, said: None, under: self.ctx.len() });
-        let direct = self.candidates(module, a, ty, key.clone());
-        let mut found = self.first(module, a, ty, &direct, None, path, failed);
+        let (mut found, direct_len) = if self.ways.is_none()
+            && let Head::Global(class) = key[0]
+            && module.instances.has_surface_class(module, class)
+        {
+            let mut excluded: Vec<(usize, u32)> = vec![];
+            let mut tried_ids: HashSet<u32> = HashSet::default();
+            let mut result: Result<(Option<E>, bool)> = Ok((None, false));
+            for _ in 0..8 {
+                let (skey, stopped) = a.surface_query_key(module, shown, &excluded)?;
+                if stopped.is_empty() { break }
+                let mut cands = self.candidates(module, a, ty, skey);
+                if !tried_ids.is_empty() { cands.retain(|e| !tried_ids.contains(&e.0)); }
+                if !cands.is_empty() {
+                    for e in &cands { tried_ids.insert(e.0); }
+                    match self.first(module, a, ty, &cands, None, path, failed) {
+                        Ok((Some(x), cycle)) => {
+                            let prev = result.as_ref().is_ok_and(|(_, c)| *c);
+                            result = Ok((Some(x), prev | cycle));
+                            break
+                        }
+                        Ok((None, cycle)) => {
+                            if let Ok((_, prev)) = &mut result { *prev |= cycle; }
+                        }
+                        Err(e) => { result = Err(e); break }
+                    }
+                }
+                if let &[(pos, head)] = stopped.as_slice() {
+                    excluded.push((pos, head));
+                } else {
+                    break
+                }
+            }
+            if let Ok((None, prev_cycle)) = result {
+                let mut direct = self.whnf_candidates(module, a, ty, key.clone());
+                let total = direct.len();
+                if !tried_ids.is_empty() { direct.retain(|e| !tried_ids.contains(&e.0)); }
+                let fallback = self.first(module, a, ty, &direct, None, path, failed)
+                    .map(|(x, cycle)| (x, prev_cycle | cycle));
+                (fallback, total)
+            } else {
+                (result, tried_ids.len())
+            }
+        } else {
+            let direct = self.whnf_candidates(module, a, ty, key.clone());
+            let total = direct.len();
+            (self.first(module, a, ty, &direct, None, path, failed), total)
+        };
         if let Ok((None, cycle)) = found && a.unsolved(ty)? == 0 && let others = module.about_relations(&key) && !others.is_empty() {
-            found = self.first(module, a, ty, &others, Some(direct.len()), path, failed).map(|(x, again)| (x, cycle | again));
+            found = self.first(module, a, ty, &others, Some(direct_len), path, failed).map(|(x, again)| (x, cycle | again));
         }
         path.pop();
         // With one in this file, two others would be no trouble.
@@ -1263,7 +1483,7 @@ mod tests {
     fn ordered_matches_agree_with_scan() {
         let mut trie = Trie::default();
         let mut all = vec![];
-        let heads = [Head::Any, Head::Nat, Head::Literal(1), Head::Global(2)];
+        let heads = [Head::Any, Head::Nat, Head::Literal(1), Head::Global(2), Head::Fst(3)];
         for x in heads {
             for y in heads {
                 let key = vec![Head::Global(0), x, y];
@@ -1333,6 +1553,71 @@ mod tests {
         assert!(2 * tries[1] < tries[0], "{tries:?} steps");
         let ctx = [(None, class(&mut a, named)?)];
         assert!(Search::new(&ctx, &[0]).run(&module, &mut a, goal).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn surface_head_discriminates_and_falls_back_to_unfold() -> Result<()> {
+        let mut module = Module::default();
+        module.extend_with(&s::parse_file("
+            struct Box { n: Nat }
+            fn make_a(n: Nat) -> Box { Box { n: n } }
+            fn make_b(n: Nat) -> Box { Box { n: n } }
+            fn only_zero(n: Nat) -> Box { make_a(n) }
+            fn wrap(n: Nat) -> Box { make_b(n) }
+            class Tag(b: Box) { tag: Nat }
+            inst fn tag_a({ n: Nat }) -> Tag(make_a(n)) { Tag { tag: 1 } }
+            inst fn tag_b({ n: Nat }) -> Tag(make_b(n)) { Tag { tag: 2 } }
+            inst fn tag_zero -> Tag(only_zero(0)) { Tag { tag: 3 } }
+            fn tag_of(b: Box, inst t: Tag(b)) -> Nat { t.tag }
+            theorem t_a: tag_of(make_a(5)) = 1 { Refl() }
+            theorem t_b: tag_of(make_b(5)) = 2 { Refl() }
+            theorem t_wrap: tag_of(wrap(5)) = 2 { Refl() }
+            theorem t_zero: tag_of(only_zero(0)) = 3 { Refl() }
+            theorem t_fallback: tag_of(only_zero(1)) = 1 { Refl() }
+            theorem t_whnf: tag_of(Box { n: 7 }) = 2 { Refl() }
+            fn MyNat -> Type { Nat }
+            class TyTag<A> { val: Nat }
+            inst fn ty_nat -> TyTag<Nat> { TyTag { val: 9 } }
+            fn ty_val<A>(inst t: TyTag<A>) -> Nat { t.val }
+            theorem t_alias: ty_val<MyNat>() = 9 { Refl() }
+        "), drop)?;
+        let tag_class = module.names.get("Tag").unwrap();
+        let make_a = module.names.get("make_a").unwrap();
+        let make_b = module.names.get("make_b").unwrap();
+        let only_zero = module.names.get("only_zero").unwrap();
+        assert!(module.instances.has_surface_class(&module, tag_class));
+        let heads = module.instances.surface_heads_for(tag_class, 0).expect("surface heads for Tag arg 0");
+        assert!(heads.contains_key(&make_a));
+        assert!(heads.contains_key(&make_b));
+        assert!(heads.contains_key(&only_zero));
+        // Type-head classes must stay purely on WHNF.
+        let ty_tag = module.names.get("TyTag").unwrap();
+        assert!(!module.instances.has_surface_class(&module, ty_tag));
+        Ok(())
+    }
+
+    #[test]
+    fn sealed_fst_projection_gets_fst_head() -> Result<()> {
+        let mut module = Module::default();
+        module.extend_with(&s::parse_file("
+            axiom pkg_a: Sigma(λ (_: Nat) => Nat);
+            axiom pkg_b: Sigma(λ (_: Nat) => Nat);
+            class On(n: Nat) { v: Nat }
+            inst fn on_a -> On(pkg_a.0) { On { v: 1 } }
+            inst fn on_b -> On(pkg_b.0) { On { v: 2 } }
+            fn val_of(n: Nat, inst o: On(n)) -> Nat { o.v }
+            theorem check_a: val_of(pkg_a.0) = 1 { Refl() }
+            theorem check_b: val_of(pkg_b.0) = 2 { Refl() }
+        "), drop)?;
+        let on = module.names.get("On").unwrap();
+        let pkg_a = module.names.get("pkg_a").unwrap();
+        let pkg_b = module.names.get("pkg_b").unwrap();
+        let cands_a: Vec<_> = module.whnf_candidates(vec![Head::Global(on), Head::Fst(pkg_a)]).into_iter().map(|e| e.0).collect();
+        let cands_b: Vec<_> = module.whnf_candidates(vec![Head::Global(on), Head::Fst(pkg_b)]).into_iter().map(|e| e.0).collect();
+        assert_eq!(cands_a, vec![module.names.get("on_a").unwrap()]);
+        assert_eq!(cands_b, vec![module.names.get("on_b").unwrap()]);
+        assert_eq!(module.head_name(Head::Fst(pkg_a)), ".0:pkg_a");
         Ok(())
     }
 }

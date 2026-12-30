@@ -857,7 +857,7 @@ fn no_new_inferable_explicit_params() {
         ("lib/std/cost/native/visits.hthr", 1),
         ("lib/std/cost/native/worth.hthr", 3),
         ("lib/std/crypto/sha2.hthr", 6),
-        ("lib/std/crypto/sha2_stream.hthr", 14),
+        ("lib/std/crypto/sha2_stream.hthr", 9),
         ("lib/std/data/bitvec/bounds.hthr", 5),
         ("lib/std/data/bitvec/byte.hthr", 1),
         ("lib/std/data/bitvec/bytes.hthr", 1),

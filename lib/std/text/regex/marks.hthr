@@ -25,12 +25,12 @@ namespace LetterTest {
 
     // The letters of `s` after `mask`, and what is between them.
     fn masked(mask: u8, s: List<u8>) → LetterTest {
-        between(mask.to_nat(), s.foldl(λ least b => min(least, (b & mask).to_nat()), 255), s.foldl(λ most b => max(most, (b & mask).to_nat()), 0))
+        between(mask.to_nat(), s.foldl(λ least b => Nat::min(least, (b & mask).to_nat()), 255), s.foldl(λ most b => Nat::max(most, (b & mask).to_nat()), 0))
     }
 
     // The test for one range of letters. How often they stand is a sum over a part of the list.
     fn range(lo, hi: ℕ) → (test: LetterTest, rate: ℕ) {
-        (test: between(0xff, lo, min(hi, 255)), rate: often.drop(lo).take(hi + 1 - lo).foldl(λ sum n => sum + n, 0))
+        (test: between(0xff, lo, Nat::min(hi, 255)), rate: often.drop(lo).take(hi + 1 - lo).foldl(λ sum n => sum + n, 0))
     }
 
     // For several ranges, one test of three: all between the least and the greatest one, the same without the bit for small

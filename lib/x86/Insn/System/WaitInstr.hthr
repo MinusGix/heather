@@ -33,7 +33,7 @@ import x86::Syntax::System;
 namespace CpuModel {
     // The aligned line of the smallest size in CPUID leaf 5, or one byte. SDM 3A 11.10.5.
     fn monitorLine(c: CpuModel, a: PAddr) → Loc {
-        let size := max(1, c.cpuid(5, 0).eax.field(0, 16));
+        let size := Nat::max(1, c.cpuid(5, 0).eax.field(0, 16));
         List::range'(a - (a % size), size)
     }
 }

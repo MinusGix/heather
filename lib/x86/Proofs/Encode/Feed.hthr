@@ -257,7 +257,7 @@ namespace Feed {
     fn bits → Unit { () }
 
     // By hand.
-    theorem shift_eq(n, v, lo: ℕ, h: v < 2 ^ n): ((v / 2 ^ min(lo, n)) % 2 ^ n) = (v / 2 ^ lo) {
+    theorem shift_eq(n, v, lo: ℕ, h: v < 2 ^ n): ((v / 2 ^ Nat::min(lo, n)) % 2 ^ n) = (v / 2 ^ lo) {
         Basics::by_cases(
             ble(lo, n),
             λ e => {

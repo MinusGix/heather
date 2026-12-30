@@ -125,11 +125,11 @@ namespace Processor {
     // So many cycles 100 rounds take at least, however they are arranged.
     fn Speeds::crowd(self v: Speeds, ss: List<Step>) → ℕ {
         let need := λ (n, each: ℕ) => 100 * n / each;
-        max(need(count(ss, λ s => s.slots), v.all),
-            max(need(count(ss, λ s => one(s.part.is_simple())), v.simple),
-                max(need(count(ss, λ s => one(s.part.is_shift())), v.shift),
-                    max(need(count(ss, λ s => one(s.part.is_multiply())), v.multiply),
-                        max(need(count(ss, λ s => one(s.part.is_load())), v.load), need(count(ss, λ s => one(s.part.is_store())), v.store))))))
+        Nat::max(need(count(ss, λ s => s.slots), v.all),
+            Nat::max(need(count(ss, λ s => one(s.part.is_simple())), v.simple),
+                Nat::max(need(count(ss, λ s => one(s.part.is_shift())), v.shift),
+                    Nat::max(need(count(ss, λ s => one(s.part.is_multiply())), v.multiply),
+                        Nat::max(need(count(ss, λ s => one(s.part.is_load())), v.load), need(count(ss, λ s => one(s.part.is_store())), v.store))))))
     }
 
     // ## The chain
@@ -170,7 +170,7 @@ namespace Processor {
     fn latest(ts: List<ℕ>, from: ℕ, ns: List<ℕ>) → ℕ {
         match ns {
             [] => from,
-            [n, .._] with (rest) => max(at(ts)(n), rest),
+            [n, .._] with (rest) => Nat::max(at(ts)(n), rest),
         }
     }
 
@@ -204,7 +204,7 @@ namespace Processor {
     fn last_of(ts: List<ℕ>, from: ℕ) → ℕ {
         match ts {
             [] => from,
-            [t, .._] with (rest) => max(t, rest),
+            [t, .._] with (rest) => Nat::max(t, rest),
         }
     }
 
@@ -219,7 +219,7 @@ namespace Processor {
     }
 
     // About how many cycles 100 rounds take.
-    fn Speeds::for_100(self v: Speeds, ss: List<Step>) → ℕ { max(v.chain(ss), v.crowd(ss)) }
+    fn Speeds::for_100(self v: Speeds, ss: List<Step>) → ℕ { Nat::max(v.chain(ss), v.crowd(ss)) }
 
     // ## The round at the top
 

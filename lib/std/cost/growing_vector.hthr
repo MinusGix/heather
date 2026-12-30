@@ -38,7 +38,7 @@ fn Vec::saved<A>(v: Vec<A>) → ℕ { 2 * v.size - v.buffer.len() }
 
 // The elements of a full buffer, in one that is twice as large.
 fn larger<A>(old: List<A>, free: A) → List<A> {
-    let places := max(1, 2 * old.len());
+    let places := Nat::max(1, 2 * old.len());
     let mut new: Buffer(A, places) := Buffer { items: List::replicate(places, free), room: by omega };
     for i in old.len() {
         new[i] := old[i];
@@ -78,7 +78,7 @@ test theorem nine_pushes: {
 }
 
 theorem larger_places<A>(old: List<A>, free: A): 2 * old.len() <= larger(old, free).len() {
-    have room: ∀ b: Buffer(A, max(1, 2 * old.len())), 2 * old.len() <= b.items.len() := λ b => {
+    have room: ∀ b: Buffer(A, Nat::max(1, 2 * old.len())), 2 * old.len() <= b.items.len() := λ b => {
         let all := b.room;
         by omega
     };

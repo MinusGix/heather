@@ -26,16 +26,16 @@ namespace BitVec {
 }
 
 // Pull minimum back along the same embedding as the order.
-priv theorem word_min_comm(a, b: ℕ): min(a, b) = min(b, a) {
-    le_antisym(le_min(b, a, min(a, b), min_le_r(a, b), min_le_l(a, b)), le_min(a, b, min(b, a), min_le_r(b, a), min_le_l(b, a)))
+priv theorem word_min_comm(a, b: ℕ): Nat::min(a, b) = Nat::min(b, a) {
+    le_antisym(le_min(b, a, Nat::min(a, b), min_le_r(a, b), min_le_l(a, b)), le_min(a, b, Nat::min(b, a), min_le_r(b, a), min_le_l(b, a)))
 }
 
-priv theorem word_min_assoc(a, b, c: ℕ): min(min(a, b), c) = min(a, min(b, c)) {
-    let x := min(min(a, b), c);
-    let y := min(a, min(b, c));
-    let p := min_le_l(min(a, b), c);
-    let q := min_le_r(a, min(b, c));
-    le_antisym(le_min(a, min(b, c), x, le_trans(p, min_le_l(a, b)), le_min(b, c, x, le_trans(p, min_le_r(a, b)), min_le_r(min(a, b), c))), le_min(min(a, b), c, y, le_min(a, b, y, min_le_l(a, min(b, c)), le_trans(q, min_le_l(b, c))), le_trans(q, min_le_r(b, c))))
+priv theorem word_min_assoc(a, b, c: ℕ): Nat::min(Nat::min(a, b), c) = Nat::min(a, Nat::min(b, c)) {
+    let x := Nat::min(Nat::min(a, b), c);
+    let y := Nat::min(a, Nat::min(b, c));
+    let p := min_le_l(Nat::min(a, b), c);
+    let q := min_le_r(a, Nat::min(b, c));
+    le_antisym(le_min(a, Nat::min(b, c), x, le_trans(p, min_le_l(a, b)), le_min(b, c, x, le_trans(p, min_le_r(a, b)), min_le_r(Nat::min(a, b), c))), le_min(Nat::min(a, b), c, y, le_min(a, b, y, min_le_l(a, Nat::min(b, c)), le_trans(q, min_le_l(b, c))), le_trans(q, min_le_r(b, c))))
 }
 
 priv theorem word_ones_bound(a, b, p: ℕ, h: a < p, e: b + 1 = p): a <= b { by omega }
@@ -50,7 +50,7 @@ namespace BitVec {
         }
     }
 
-    theorem to_nat_umin({ n: ℕ }, x, y: BitVec(n)): x.umin(y).to_nat() = min(x.to_nat(), y.to_nat()) {
+    theorem to_nat_umin({ n: ℕ }, x, y: BitVec(n)): x.umin(y).to_nat() = Nat::min(x.to_nat(), y.to_nat()) {
         read_selected(x.unsigned_le_bit(y), x, y)
     }
 
@@ -63,8 +63,8 @@ namespace BitVec {
     }
 
     theorem umin_assoc({ n: ℕ }, x, y, z: BitVec(n)): x.umin(y).umin(z) = x.umin(y.umin(z)) {
-        let l := to_nat_umin(x.umin(y), z).trans(cong_fn(λ (a: ℕ) => min(a, z.to_nat()), to_nat_umin(x, y)));
-        let r := to_nat_umin(x, y.umin(z)).trans(cong_fn(min(x.to_nat()), to_nat_umin(y, z)));
+        let l := to_nat_umin(x.umin(y), z).trans(cong_fn(λ (a: ℕ) => Nat::min(a, z.to_nat()), to_nat_umin(x, y)));
+        let r := to_nat_umin(x, y.umin(z)).trans(cong_fn(Nat::min(x.to_nat()), to_nat_umin(y, z)));
         to_nat_inj((l).trans(word_min_assoc(x.to_nat(), y.to_nat(), z.to_nat()).trans((r).symm)))
     }
 
@@ -86,14 +86,14 @@ namespace BitVec {
 }
 
 // The larger of two words, by the same embedding.
-priv theorem word_max_comm(a, b: ℕ): max(a, b) = max(b, a) { by omega }
+priv theorem word_max_comm(a, b: ℕ): Nat::max(a, b) = Nat::max(b, a) { by omega }
 
-priv theorem word_max_assoc(a, b, c: ℕ): max(max(a, b), c) = max(a, max(b, c)) { by omega }
+priv theorem word_max_assoc(a, b, c: ℕ): Nat::max(Nat::max(a, b), c) = Nat::max(a, Nat::max(b, c)) { by omega }
 
 namespace BitVec {
     fn umax({ n: ℕ }, a, b: BitVec(n)) → BitVec(n) { Bool::select(a.unsigned_le_bit(b), b, a) }
 
-    theorem to_nat_umax({ n: ℕ }, x, y: BitVec(n)): x.umax(y).to_nat() = max(x.to_nat(), y.to_nat()) {
+    theorem to_nat_umax({ n: ℕ }, x, y: BitVec(n)): x.umax(y).to_nat() = Nat::max(x.to_nat(), y.to_nat()) {
         read_selected(x.unsigned_le_bit(y), y, x)
     }
 
@@ -104,8 +104,8 @@ namespace BitVec {
     }
 
     theorem umax_assoc({ n: ℕ }, x, y, z: BitVec(n)): x.umax(y).umax(z) = x.umax(y.umax(z)) {
-        let l := to_nat_umax(x.umax(y), z).trans(cong_fn(λ a => max(a, z.to_nat()), to_nat_umax(x, y)));
-        let r := to_nat_umax(x, y.umax(z)).trans(cong_fn(max(x.to_nat()), to_nat_umax(y, z)));
+        let l := to_nat_umax(x.umax(y), z).trans(cong_fn(λ a => Nat::max(a, z.to_nat()), to_nat_umax(x, y)));
+        let r := to_nat_umax(x, y.umax(z)).trans(cong_fn(Nat::max(x.to_nat()), to_nat_umax(y, z)));
         to_nat_inj((l).trans(word_max_assoc(x.to_nat(), y.to_nat(), z.to_nat()).trans((r).symm)))
     }
 

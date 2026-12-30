@@ -181,15 +181,15 @@ namespace InLanes {
         Made::by (Operands::applied(dropped(count), 128, 128), (old, (old, (x, ()))))
     }
 
-    theorem shift_right_min(n: ℕ, x: Bits(n), k: ℕ): x >> min(k, n) = x >> k {
+    theorem shift_right_min(n: ℕ, x: Bits(n), k: ℕ): x >> Nat::min(k, n) = x >> k {
         BitVec::ext_bit_at(λ i _ => {
-            have lhs := BitVec::bit_at_shift_right(n, x, min(k, n), i);
+            have lhs := BitVec::bit_at_shift_right(n, x, Nat::min(k, n), i);
             have rhs := BitVec::bit_at_shift_right(n, x, k, i);
             if h: k <= n {
                 lhs.trans(cong_fn(λ c => x.bit_at(c + i), min_eq_l(k, n, h)).trans(rhs.symm))
             } else {
-                have a: x.bit_at(min(k, n) + i) = false :=
-                    BitVec::bit_at_ge(n, x, min(k, n) + i, {
+                have a: x.bit_at(Nat::min(k, n) + i) = false :=
+                    BitVec::bit_at_ge(n, x, Nat::min(k, n) + i, {
                         have e := min_eq_r(k, n, by omega);
                         rw(e);
                         by omega
@@ -202,7 +202,7 @@ namespace InLanes {
 
     theorem down_is(count: ℕ, old, x: Bits(128)): down(count, old, x) = x >>(8 * Bits::toNat(bv(count, 8))) {
         let c := 8 * Bits::toNat(bv(count, 8));
-        let shifted: Bits(128) → Bits(128) := λ x => x >> min(c, 128);
+        let shifted: Bits(128) → Bits(128) := λ x => x >> Nat::min(c, 128);
         Operands::applied_is(dropped(count), old, old, x).trans(Lanes::only(Lanes::mapLanes(128, shifted, x)).symm.trans(Lanes::map(128, shifted, x, 0, le_of_leb(Refl())).trans(cong_fn(shifted, Lanes::only(x)).trans(shift_right_min(128, x, c)))))
     }
 

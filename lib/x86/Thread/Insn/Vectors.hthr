@@ -475,12 +475,12 @@ namespace Follows {
         VecOperand::writeLanes(VecShape::Shape(encoding = e, length = l, lane = lane, masking = Masking::none), r, x)(env, p) = VecOperand::writeVec(e, r, x)(env, p)
     {
         let n := l.bits();
-        have padded: (y: Bits(n)) → VecOperand::writeVec(e, r, Bits::zext(max(n, 128), y))(env, p) = VecOperand::writeVec(e, r, y)(env, p) := match l {
+        have padded: (y: Bits(n)) → VecOperand::writeVec(e, r, Bits::zext(Nat::max(n, 128), y))(env, p) = VecOperand::writeVec(e, r, y)(env, p) := match l {
             _ => λ y => cong_fn(λ (y: Bits(_)) => VecOperand::writeVec(e, r, y)(env, p), BitVec::of_nat_to_nat(y)),
         };
         let w := lane.bits();
         let old: Bits(n) := Bits::zext(n, p.vec.get(r));
-        cong_fn(λ (y: Bits(n)) => VecOperand::writeVec(e, r, Bits::zext(max(n, 128), y))(env, p), Lanes::all(w, n / w, Lanes::count(l, lane), old, x)).trans(padded(x))
+        cong_fn(λ (y: Bits(n)) => VecOperand::writeVec(e, r, Bits::zext(Nat::max(n, 128), y))(env, p), Lanes::all(w, n / w, Lanes::count(l, lane), old, x)).trans(padded(x))
     }
 
     theorem write_lanes({ cx: Running }, { b: Bool }, s: VecShape::Shape, r: VReg, x: Bits(Shape::bits(s))):

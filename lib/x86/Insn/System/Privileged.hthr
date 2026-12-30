@@ -50,7 +50,7 @@ namespace Privileged {
     fn readTableRegister(size: Size16Up, a: Address) → Sem(TableRegister) {
         let width := if beq(size, Size16Up::b64) { Size::b64 } else { Size::b32 };
         let pair <- Order::loadInTurn(Choice::systemChecksReorder, ReadWrite::readMem(Size::b16, a), ReadWrite::readMem(width, a.plus(2)));
-        let base := Bits::zext(64, pair.snd.slice(0, max(24, size.bits())));
+        let base := Bits::zext(64, pair.snd.slice(0, Nat::max(24, size.bits())));
         <- Fault::gpIf(! (<- Sem::cpu).canonical(base));
         Sem::pure(TableRegister(base = base, limit = pair.fst))
     }

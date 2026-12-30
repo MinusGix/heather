@@ -109,8 +109,7 @@ namespace Reader<T> {
         }
     }
 
-    // Not an `inst fn`: `Parser::one_of` unfolds to `Parser::recognize`, which would overlap `Reader::one`.
-    fn recognize<A>(
+    inst fn recognize<A>(
         { pick: T → Option<A> },
         { expected: String },
     ) → Reader(Parser::recognize(pick, expected), λ x => pick(x).is_some(), nothing, false) {
@@ -132,8 +131,7 @@ namespace Reader<T> {
         }
     }
 
-    // Not an `inst fn`: extra `Reader` instances whose head unfolds to `Parser { run: ... }` blow synthesis fuel on large grammars.
-    fn fail<A>({ expected: String }) → Reader((Parser::fail(expected): Parser<T, A>), nothing, nothing, false) {
+    inst fn fail<A>({ expected: String }) → Reader((Parser::fail(expected): Parser<T, A>), nothing, nothing, false) {
         Reader {
             Word: λ _ _ => Empty,
             Clear: Unit,
@@ -603,9 +601,7 @@ namespace Reader<T> {
         }
     }
 
-    // Not an `inst fn`: adding another `Reader` candidate whose target unfolds to `Parser::or`
-    // currently increases synthesis backtracking on unrelated grammars.
-    fn separated<A, B>(
+    inst fn separated<A, B>(
         { p: Parser<T, A> },
         { comma: Parser<T, B> },
         { f, f', g, g': T → Bool },
@@ -738,9 +734,7 @@ namespace Reader<T> {
 }
 
 namespace Reader<T: DecEq> {
-    // Not an `inst fn`: `Parser::exact` unfolds to `Parser::one_of`, so `Reader::one` already
-    // synthesizes for it without adding another `Reader` candidate.
-    fn exact(
+    inst fn exact(
         { item: T },
         { expected: String },
     ) → Reader(Parser::exact(item, expected), λ x => x == item, nothing, false) {

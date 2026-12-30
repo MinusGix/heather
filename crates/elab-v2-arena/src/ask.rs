@@ -50,6 +50,8 @@ enum Answer {
     Matching(Option<Vec<k1_arena::check::Pair>>),
     /// The kernel can't tell with this many steps.
     Unknown(u64),
+    /// The kernel rejected the question outright; more fuel won't change it.
+    Rejected,
 }
 
 /// What the kernel was asked about one declaration. Undoing an attempt keeps
@@ -60,11 +62,14 @@ pub(super) struct Questions {
     /// comparing questions doesn't go through terms that share many parts.
     terms: HashSet<k::Expr>,
     answers: HashMap<Question, Answer>,
+    /// Declaration-local cache for closed/ground operator and literal resolution.
+    pub(super) operators: declared::OpCache,
 }
 impl Questions {
     pub(super) fn clear(&mut self) {
         self.answers.clear();
         self.terms.clear();
+        self.operators.clear();
     }
     fn only(&mut self, t: k::Expr) -> k::Expr {
         if let Some(t) = self.terms.get(&t) { return t.clone() }
@@ -161,7 +166,7 @@ impl Arena {
         let _kernel = trace::phase_of(trace::KERNEL, "questions");
         let mut fuel = k::Fuel::new(half);
         let Question { params, sealed, ctx, terms: sent, holes } = &question;
-        let answer = if *sealed {
+        let result = if *sealed {
             module.sync_sealed().and_then(|()| {
                 let mut db = module.sealed_db.as_ref().unwrap().borrow_mut();
                 match &sent[..] {
@@ -179,12 +184,17 @@ impl Arena {
                 [x, y] => db.agree(*params, ctx, x, y, &mut fuel).map(Answer::Same),
                 _ => unreachable!("one term or two"),
             }
-        }.unwrap_or(Answer::Unknown(half));
+        };
+        let answer = match result {
+            Ok(answer) => answer,
+            Err(k::Error::Fuel) => Answer::Unknown(half),
+            Err(_) => Answer::Rejected,
+        };
         if trace::watched() {
             module.count_opened("questions");
             let detail = terms.iter().map(|&x| self.a_question(module, x)).collect::<Vec<_>>().join(if holes.is_empty() { " =? " } else { " ≟ " });
             let key = sent.iter().fold(0, |key: u64, t| key.rotate_left(1) ^ t.structural_hash());
-            let outcome = if matches!(answer, Answer::Unknown(_)) { trace::Outcome::Failed } else { trace::Outcome::Done };
+            let outcome = if matches!(answer, Answer::Unknown(_) | Answer::Rejected) { trace::Outcome::Failed } else { trace::Outcome::Done };
             trace::annotate(detail, key, outcome, 0);
         }
         self.levels.fuel -= (half - fuel.remaining()) as usize;
@@ -218,7 +228,8 @@ impl Arena {
             let Some(t) = self.send(root, base, &unknowns)? else { return Ok(None) };
             terms.push(t);
         }
-        Ok(Some((Question { params: self.levels.tactic_params(), sealed: false, ctx, terms, holes: vec![] }, unknowns)))
+        let Some(params) = needed_params(ctx.iter().chain(&terms)) else { return Ok(None) };
+        Ok(Some((Question { params, sealed: false, ctx, terms, holes: vec![] }, unknowns)))
     }
 
     /// The type of a variable or hole, and how many variables it can mention.
@@ -300,6 +311,39 @@ impl Arena {
     }
 }
 
+/// The smallest universe-parameter bound covering every parameter referenced in `roots`.
+fn needed_params<'a>(roots: impl IntoIterator<Item = &'a k::Expr>) -> Option<u16> {
+    let mut todo: Vec<&k::Expr> = roots.into_iter().filter(|e| e.has_univ_params()).collect();
+    if todo.is_empty() { return Some(0) }
+    let mut params = 0u16;
+    let mut seen: HashSet<*const k::Node> = HashSet::default();
+    let mut cover = |l: &k::LevelExpr| -> Option<()> {
+        for &(p, _) in l.offsets() {
+            params = params.max(p.checked_add(1)?);
+        }
+        Some(())
+    };
+    while let Some(e) = todo.pop() {
+        if !e.has_univ_params() || !seen.insert(std::ptr::from_ref(&**e)) { continue }
+        use k::Node as K;
+        match &**e {
+            K::Const(_, ls) => for l in ls { cover(l)? },
+            K::Sort(l) | K::Unit(l) | K::Triv(l) | K::Empty(l) | K::SEmpty(l) => cover(l)?,
+            K::Fst(a) | K::Snd(a) | K::Squash(a) | K::UnsquashEmpty(a) | K::Succ(a) => todo.push(a),
+            K::Pi(a, b) | K::Lam(a, b) | K::Sigma(a, b) | K::App(a, b)
+            | K::Refl(a, b) | K::SRefl(a, b) | K::MkSquash(a, b) | K::ElimEmpty(a, b) | K::ElimSEmpty(a, b) => {
+                todo.extend([a, b]);
+            }
+            K::Pair(a, b, c) | K::Id(a, b, c) | K::SEq(a, b, c) | K::J(a, b, c) | K::ElimSquash(a, b, c) => {
+                todo.extend([a, b, c]);
+            }
+            K::ElimNat(a, b, c, d) => todo.extend([a, b, c, d]),
+            K::Var(_) | K::Nat | K::Zero | K::NatLit(_) | K::NatBig(_) => {}
+        }
+    }
+    Some(params)
+}
+
 #[test]
 fn an_answer_outlives_the_attempt_that_asked() -> Result<()> {
     let mut module = Module::default();
@@ -324,3 +368,73 @@ fn an_answer_outlives_the_attempt_that_asked() -> Result<()> {
     assert!(ask(201)? > 200);
     Ok(())
 }
+
+#[test]
+fn question_params_ignores_unrelated_level_slots() -> Result<()> {
+    let mut module = Module::default();
+    let ast = s::parse_file("
+        fn down(n: Nat) -> Nat { match n { 0 => 0, Succ(k) => down(k) } }
+        fn poly<A>(x: A) -> A { x }
+    ");
+    module.extend_with(&ast, drop)?;
+    let down = module.names.get("down").unwrap();
+    let poly = module.names.get("poly").unwrap();
+    let mut a = Arena::default();
+    a.reset();
+    a.levels.raise(GAS as usize);
+    let (f, n) = (a.put(Global(down, 0))?, a.put(Lit(200))?);
+    let call = a.put(App(f, n))?;
+    let (q0, _) = a.finished(&[call])?.ok_or("expected question")?;
+    assert_eq!(q0.params, 0);
+    assert!(a.ask_head(&module, call)?.is_some());
+    assert_eq!(a.questions.answers.len(), 1);
+    // Allocating unrelated universe slots must not invalidate cached constant-level questions.
+    let _ = a.levels.fresh_args(4)?;
+    let (q1, _) = a.finished(&[call])?.ok_or("expected question")?;
+    assert_eq!(q1.params, 0);
+    let before = a.levels.fuel;
+    assert!(a.ask_head(&module, call)?.is_some());
+    assert_eq!(a.questions.answers.len(), 1);
+    assert!(before - a.levels.fuel < 20);
+    // A term referencing a concrete rigid level parameter gets the exact minimal bound.
+    let mut a2 = Arena::default();
+    a2.reset();
+    a2.levels.raise(GAS as usize);
+    let poly_ast = s::parse_file("fn header<A, B>(x: A, y: B) -> A { x }");
+    let s::Item::Fn(ref header, ..) = poly_ast[poly_ast.roots[0]].kind.item else { unreachable!() };
+    a2.levels.bind(&poly_ast, &[header])?;
+    let p = a2.levels.put(k::LevelExpr::param(1))?;
+    let ls = a2.levels.list(vec![p])?;
+    let n2 = a2.put(Lit(200))?;
+    let p_head = a2.put(Global(poly, ls))?;
+    let p_ty = a2.put(App(p_head, E::NAT))?;
+    let p_call = a2.put(App(p_ty, n2))?;
+    let (qp0, _) = a2.finished(&[p_call])?.ok_or("expected poly question")?;
+    assert_eq!(qp0.params, 2);
+    let _ = a2.levels.fresh_args(5)?;
+    let (qp1, _) = a2.finished(&[p_call])?.ok_or("expected poly question")?;
+    assert_eq!(qp1.params, 2);
+    Ok(())
+}
+
+#[test]
+fn rejected_question_is_not_retried_at_higher_fuel() {
+    let module = Module::default();
+    let mut a = Arena::default();
+    a.reset();
+    a.levels.raise(1000);
+    // Out-of-scope variable produces a definite kernel rejection, not `Error::Fuel`.
+    let bad = Question {
+        params: 0,
+        sealed: false,
+        ctx: vec![],
+        terms: vec![k::Node::Var(3).expr()],
+        holes: vec![],
+    };
+    assert!(matches!(a.answer(&module, bad.clone(), &[]), Answer::Rejected));
+    a.levels.raise(100_000);
+    let before = a.levels.fuel;
+    assert!(matches!(a.answer(&module, bad, &[]), Answer::Rejected));
+    assert_eq!(a.levels.fuel, before);
+}
+

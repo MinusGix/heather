@@ -150,7 +150,8 @@ namespace List<A: DecEq> {
             [] => ys.len(),
             [x, ..xs] with (after_x) => match ys {
                 [] => xs.len() + 1,
-                [y, ..ys] with (after_y) => min(min(after_x([y, ..ys]), after_y) + 1, after_x(ys) + price(x, y)),
+                [y, ..ys] with (after_y) =>
+                    Nat::min(Nat::min(after_x([y, ..ys]), after_y) + 1, after_x(ys) + price(x, y)),
             },
         }
     }
@@ -163,7 +164,7 @@ namespace List<A: DecEq> {
     }
 
     theorem distance_cons(x: A, xs: List<A>, y: A, ys: List<A>):
-        [x, ..xs].distance([y, ..ys]) = min(min(xs.distance([y, ..ys]), [x, ..xs].distance(ys)) + 1, xs.distance(ys) + price(x, y))
+        [x, ..xs].distance([y, ..ys]) = Nat::min(Nat::min(xs.distance([y, ..ys]), [x, ..xs].distance(ys)) + 1, xs.distance(ys) + price(x, y))
     {
         Refl()
     }
@@ -360,7 +361,7 @@ namespace List<A: DecEq> {
     }
 
     // Never more than the longer one.
-    theorem distance_bound(xs, ys: List<A>): xs.distance(ys) <= max(xs.len(), ys.len()) {
+    theorem distance_bound(xs, ys: List<A>): xs.distance(ys) <= Nat::max(xs.len(), ys.len()) {
         match xs generalizing (ys) {
             [] => by omega,
             [x, ..s] with (ih) => match ys {
@@ -380,7 +381,7 @@ namespace List<A: DecEq> {
     // A table is filled from the front, so its entries are the distances of
     // the beginnings.
     theorem distance_end(xs: List<A>, x: A, ys: List<A>, y: A):
-        (xs ++ [x]).distance(ys ++ [y]) = min(min(xs.distance(ys ++ [y]), (xs ++ [x]).distance(ys)) + 1, xs.distance(ys) + price(x, y))
+        (xs ++ [x]).distance(ys ++ [y]) = Nat::min(Nat::min(xs.distance(ys ++ [y]), (xs ++ [x]).distance(ys)) + 1, xs.distance(ys) + price(x, y))
     {
         have turn: ∀ zs: List<A>, ∀ z: A, (zs ++ [z]).rev() = [z, ..zs.rev()] := λ zs z => rev_append(zs, [z]);
         rw(-distance_rev(xs ++ [x], ys ++ [y]), -distance_rev(xs, ys ++ [y]), -distance_rev(xs ++ [x], ys), -distance_rev(xs, ys), turn(xs, x), turn(ys, y));

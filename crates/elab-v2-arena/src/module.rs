@@ -827,7 +827,7 @@ impl Module {
                     "explicit instance argument",
                 )?;
                 let t = el.a.zonk(ty)?;
-                Some(el.a.key(el.module, t)?)
+                Some(el.a.registration_keys(el.module, t)?)
             } else {
                 None
             };
@@ -1075,8 +1075,8 @@ impl Module {
         if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
         // An axiom can be a theorem that another thread proves, so it has what a theorem has.
         let modes = decreases::modes(ast, h);
-        if let Some(key) = key {
-            self.add_instance(key, id, modes.iter().map(|p|p.mode).collect());
+        if let Some((whnf_key, surface_key)) = key {
+            self.add_instance_with_surface(whnf_key, surface_key, id, modes.iter().map(|p| p.mode).collect());
         }
         self.register(&name, id, modes);
         self.declare_notation(ast, h, id)?;
@@ -1095,8 +1095,12 @@ impl Module {
     }
 
     pub(crate) fn add_instance(&mut self, key: Vec<instance::Head>, id: u32, modes: Vec<Mode>) {
-        let heads = key.iter().map(|&h| self.head_name(h)).collect::<Vec<_>>();
-        let (priority, specificity) = self.instances.insert(key, id, modes);
+        self.add_instance_with_surface(key, None, id, modes);
+    }
+
+    pub(crate) fn add_instance_with_surface(&mut self, whnf_key: Vec<instance::Head>, surface_key: Option<Vec<instance::Head>>, id: u32, modes: Vec<Mode>) {
+        let heads = whnf_key.iter().map(|&h| self.head_name(h)).collect::<Vec<_>>();
+        let (priority, specificity) = self.instances.insert_with_surface(whnf_key, surface_key, id, modes);
         self.delta.instances.push(registry::InstanceRow {
             class_sym: heads[0].clone(), heads: heads[1..].to_vec(), decl_id: id, priority, specificity,
         });

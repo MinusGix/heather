@@ -69,7 +69,7 @@ namespace Native {
             branch(_, _, _, _, _) with (yes, no) => λ x y => (yes(x.fst, y.fst), no(x.snd, y.snd)),
             block(_, _, _, _, _) with (first, then) => λ x y => (first(x.fst, y.fst), then(x.snd, y.snd)),
             repeat(_, _, _, _, _) with (body) =>
-                λ x y => (Bill { once: max(x.fst.once, y.fst.once), loops: body(x.fst.loops, y.fst.loops) }, body(x.snd, y.snd)),
+                λ x y => (Bill { once: Nat::max(x.fst.once, y.fst.once), loops: body(x.fst.loops, y.fst.loops) }, body(x.snd, y.snd)),
             call(_, _, _, _, _) => λ x y => x || y,
         }
     }
@@ -159,7 +159,7 @@ namespace Native {
             None => b,
             Some(x) => match b {
                 None => Some(x),
-                Some(y) => Some(Bill { once: max(x.once, y.once), loops: more(x.loops, y.loops) }),
+                Some(y) => Some(Bill { once: Nat::max(x.once, y.once), loops: more(x.loops, y.loops) }),
             },
         }
     }

@@ -44,7 +44,7 @@ namespace SimdFloat {
 
     // Each lane becomes the sum of itself and the lane at distance `d`, the lower one first.
     fn addPartners({ n: ℕ }, t: FloatFormat, d: ℕ, x: Bits(n)) → Sem(Bits(n)) {
-        reportStage(t, λ c => Ieee::binary(t, c, Ieee::add(c.mode)), Bits::ofLanes(n, t.width(), λ i => x.lane(t.width(), min(i, i.xor(d)))), Bits::ofLanes(n, t.width(), λ i => x.lane(t.width(), max(i, i.xor(d)))))
+        reportStage(t, λ c => Ieee::binary(t, c, Ieee::add(c.mode)), Bits::ofLanes(n, t.width(), λ i => x.lane(t.width(), Nat::min(i, i.xor(d)))), Bits::ofLanes(n, t.width(), λ i => x.lane(t.width(), Nat::max(i, i.xor(d)))))
     }
 
     // A NaN in lane `i` of `sums` may be any NaN of the same 128 bits of `terms`.

@@ -20,7 +20,7 @@ TYPES = {"Nat": ("Nat", None), "ℕ": ("Nat", None), "Bool": ("Bool", None), "In
          "Fin": ("Fin", "(")}
 VALUES = {"zero": "Zero", "suc": "Succ", "true": "true", "false": "false", "none": "None", "some": "Some",
           "inl": "Sum::inl", "inr": "Sum::inr", "[]": "Nil", "tt": "()",
-          "min": "min", "max": "max", "id": "id"}
+          "min": "Nat::min", "max": "Nat::max", "id": "id"}
 # (upstream module, name) -> Heather function with the same argument order.
 FUNCTIONS = {("std.List", "map"): "List::map", ("std.List", "foldr"): "List::foldr",
              ("std.Option", "map"): "Option::map", ("std.Option", "get_or"): "Option::getD",

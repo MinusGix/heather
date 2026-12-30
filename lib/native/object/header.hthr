@@ -277,7 +277,7 @@ namespace Native::Header {
     fn most_c_words(ways: Ways) → ℕ {
         match ways {
             [] => 0,
-            [w, ..rest] => max(way_c_words(w), most_c_words(rest)),
+            [w, ..rest] => Nat::max(way_c_words(w), most_c_words(rest)),
         }
     }
 
@@ -1140,7 +1140,7 @@ namespace Native::Header {
             [] => λ _ => ⟨nonneg(2), List::each_nil⟩,
             [w] => λ h => {
                 have le2: way_c_words(w) <= 2 := le_of_leb(Bool::and_true_split(h).right);
-                have total: max(way_c_words(w), 0) <= 2 := max_le(way_c_words(w), 0, 2, le2, nonneg(2));
+                have total: Nat::max(way_c_words(w), 0) <= 2 := max_le(way_c_words(w), 0, 2, le2, nonneg(2));
                 ⟨total, List::each_cons.mpr(⟨le2, List::each_nil⟩)⟩
             },
             [w0, w1, ..ws] => λ h => {

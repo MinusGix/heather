@@ -70,8 +70,8 @@ namespace Scalar {
 namespace ShiftOp {
     fn apply({ n: ℕ }, a: Bits(n), k: ℕ, z: ShiftOp) → Bits(n) {
         match z {
-            shl => a << min(k, n),
-            shr => a >> min(k, n),
+            shl => a << Nat::min(k, n),
+            shr => a >> Nat::min(k, n),
             sar => a.sshiftRight(k),
             rol => (a << (k % n)) | (a >>(n - (k % n))),
             ror => (a >>(k % n)) | (a << (n - (k % n))),
@@ -94,7 +94,7 @@ namespace ShiftOp {
         match x' {
             shl => ble(k, n) && a.bit(n - k),
             shr => a.bit(k - 1),
-            sar => a.bit(min(k - 1, n - 1)),
+            sar => a.bit(Nat::min(k - 1, n - 1)),
             rol => x.bit(0),
             ror => x.msb(),
         }

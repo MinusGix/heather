@@ -19,12 +19,12 @@ import std::word;
 import self::gcm;
 
 namespace Gcm {
-    // # The field
+    // # The polynomial ring
 
     // The modulus without `x ^ 128`.
     fn modulus → BitVec(128) { 0xc2000000000000000000000000000001 }
 
-    fn field → CommRing<BitVec(128)> { Poly2::ring(modulus) }
+    fn ring → CommRing<BitVec(128)> { Poly2::ring(modulus) }
 
     fn product(a, b: BitVec(128)) → BitVec(128) { Poly2::mul(modulus, a, b) }
 
@@ -298,7 +298,7 @@ namespace Gcm {
         have turn: product(x64, x64) ⊕ product(x64, wide(folding)) = BitVec::one := Refl();
         have parts: folded(a) = (high ⊕ product(x64, low)) ⊕ product(low, wide(folding)) :=
             eq_congr(cong_fn(BitVec::bxor, Halves::sum(Halves::of_swapped(a))), carryless_is(_, folding));
-        cong_fn(product(x64), parts).trans(@fold_sum(BitVec(128), field, x64, wide(folding), low, high).trans(cong_fn(λ u => product(u, low) ⊕ product(x64, high), turn).trans(cong_fn(λ u => u ⊕ product(x64, high), Poly2::one_mul(modulus, low)).trans(Halves::sum(Halves::of(a)).symm))))
+        cong_fn(product(x64), parts).trans(@fold_sum(BitVec(128), ring, x64, wide(folding), low, high).trans(cong_fn(λ u => product(u, low) ⊕ product(x64, high), turn).trans(cong_fn(λ u => u ⊕ product(x64, high), Poly2::one_mul(modulus, low)).trans(Halves::sum(Halves::of(a)).symm))))
     }
 
     // The product of `a` and `k`, divided by `x ^ 128`: four products, and two to take off what is too much.
@@ -334,12 +334,12 @@ namespace Gcm {
             eq_congr(eq_congr(eq_congr(cong_fn(at, carryless_is(_, _)), carryless_is(_, _)), carryless_is(_, _)), carryless_is(_, _));
         let power := product(x64, x64);
         have first_fold: product(power, high ⊕ folded(middle ⊕ folded(low))) = product(power, high) ⊕ product(x64, middle ⊕ folded(low)) :=
-            @split_high(BitVec(128), field, x64, high, folded(middle ⊕ folded(low))).trans(cong_fn(λ u => product(power, high) ⊕ product(x64, u), folded_is(_)));
+            @split_high(BitVec(128), ring, x64, high, folded(middle ⊕ folded(low))).trans(cong_fn(λ u => product(power, high) ⊕ product(x64, u), folded_is(_)));
         have second_fold: product(power, high) ⊕ product(x64, middle ⊕ folded(low)) = (product(power, high) ⊕ product(x64, middle)) ⊕ low :=
-            @split_middle(BitVec(128), field, x64, high, middle, folded(low)).trans(cong_fn((product(power, high) ⊕ product(x64, middle)).bxor(), folded_is(low)));
+            @split_middle(BitVec(128), ring, x64, high, middle, folded(low)).trans(cong_fn((product(power, high) ⊕ product(x64, middle)).bxor(), folded_is(low)));
         have whole: product(a0 ⊕ product(x64, a1), k0 ⊕ product(x64, k1)) = product(a, k) :=
             eq_congr(cong_fn(product, Halves::sum(Halves::of(a))), Halves::sum(Halves::of(k)));
-        cong_fn(product(power), wides).trans(first_fold.trans(second_fold.trans(@gather(BitVec(128), field, x64, a0, a1, k0, k1).trans(whole))))
+        cong_fn(product(power), wides).trans(first_fold.trans(second_fold.trans(@gather(BitVec(128), ring, x64, a0, a1, k0, k1).trans(whole))))
     }
 
     // With `h * x` in the place of the hash key `h`, that is the product of the standard. The key is made ready

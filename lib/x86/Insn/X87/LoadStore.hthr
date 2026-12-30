@@ -38,7 +38,7 @@ namespace LoadStore {
     // A stopped store may still fault on its address.
     fn writeNumber({ n: ℕ }, a: Address, x: Bits(n)) → Sem(Unit) {
         if (<- Stack::x87).stopped(Stack::storeStops) {
-            <- Sem::whenShown(Choice::stoppedStoreChecked, ReadWrite::locateMem(a, min(8, n / 8), AccessKind::write).void());
+            <- Sem::whenShown(Choice::stoppedStoreChecked, ReadWrite::locateMem(a, Nat::min(8, n / 8), AccessKind::write).void());
             Sem::whenShownIf(Choice::stoppedStoreChecked, beq(n, 80), ReadWrite::locateMem(a.plus(8), 2, AccessKind::write).void())
         } else if beq(n, 80) {
             ReadWrite::storeInTwo((<- Sem::quirk(Quirk::tenBytesCheckedFirst)), a, Bits::zext(64, x), x.slice(64, 16))

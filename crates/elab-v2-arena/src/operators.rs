@@ -122,18 +122,24 @@ impl Elab<'_, '_> {
 
     fn instance_in_from_levels(&mut self, home: &str, class: &str, levels: Option<u32>, args: &[E]) -> Result<Option<(E, E, Vec<u32>)>> {
         let Some(id) = self.module.library(home, &format!("Operator::{class}")) else { return Ok(None) };
+        // A type can have an instance in it that is still to be found, such as
+        // the order of a `FinSet<A>`. In an arm of a `match` no comparison can
+        // tell it, since the arm has a constructor for the variable.
+        // One can need another, so go on as long as some are found.
+        while !self.pending.is_empty() {
+            let mut open = false;
+            for &arg in args {
+                if self.a.unsolved(arg)? != 0 { open = true; break }
+            }
+            if !open || !self.resolve_known()? { break }
+        }
+        let mark = self.a.mark();
         let ls = match levels {
             Some(ls) if self.a.levels.args(ls).len() == self.module.arity(id) as usize => ls,
             _ => self.a.levels.fresh_args(self.module.arity(id))?,
         };
         let head = self.a.put(Global(id, ls))?;
         let goal = self.a.apply(head, args)?;
-        // A type can have an instance in it that is still to be found, such as
-        // the order of a `FinSet<A>`. In an arm of a `match` no comparison can
-        // tell it, since the arm has a constructor for the variable.
-        // One can need another, so go on as long as some are found.
-        while !self.pending.is_empty() && self.a.unsolved(goal)? != 0 && self.resolve_known()? {}
-        let mark = self.a.mark();
         match self.instance_from(goal) {
             Ok((found, by)) => Ok(Some((found, self.a.zonk(goal)?, by))),
             Err(e) if e.is_resource_error() => Err(e),
@@ -180,8 +186,31 @@ impl Elab<'_, '_> {
 
     /// `method` of `class` at this type, with the operands.
     pub(super) fn operator_at(&mut self, class: &str, method: &str, carrier: E, operands: &[E], d: usize) -> Result<Option<E>> {
-        let Some(found) = self.operator_instance(class, &[carrier])? else { return Ok(None) };
-        let f = self.revealed(found, method, d)?;
+        let cache_key = if self.locals.is_empty() && !self.module.lacks_import() {
+            self.closed_term(carrier)?.map(|ck| (class.to_owned(), method.to_owned(), ck))
+        } else { None };
+        let f = if let Some(ref key) = cache_key && let Some(cached) = self.a.questions.operators.operator_methods.get(key).cloned() {
+            match cached {
+                Some(expr) => self.a.proof(self.module, &expr, &mut HashMap::default(), 0)?,
+                None => return Ok(None),
+            }
+        } else {
+            let found = self.operator_instance(class, &[carrier])?;
+            let f = match found {
+                Some(found) => Some(self.revealed(found, method, d)?),
+                None => None,
+            };
+            if let Some(key) = cache_key && !self.module.lacks_import() {
+                match f {
+                    None => { self.a.questions.operators.operator_methods.insert(key, None); }
+                    Some(f) => if let Some(expr) = self.closed_term(f)? {
+                        self.a.questions.operators.operator_methods.insert(key, Some(expr));
+                    }
+                }
+            }
+            let Some(f) = f else { return Ok(None) };
+            f
+        };
         let x = self.a.apply(f, operands)?;
         self.a.beta(x).map(Some)
     }
@@ -503,19 +532,46 @@ impl Elab<'_, '_> {
 
     /// A number has to be below the limit of a type that has one.
     fn has_room(&mut self, text: &str, n: &[u64], t: E, d: usize) -> Result<()> {
-        let Some(found) = self.operator_instance("Literal", &[t])? else { return Ok(()) };
-        let limit = self.revealed(found, "limit", d)?;
-        let limit = self.a.whnf(self.module, limit, d)?;
-        // `None`, or `Some(most)`.
-        let [_, most] = *self.a.head_args(limit).1 else { return Ok(()) };
-        let most = self.a.whnf(self.module, most, d)?;
-        let ty = self.format_local(t, self.ctx.len());
-        let Some(most) = self.a.words(self.a.get(most)) else {
-            if n.is_empty() { return Ok(()) }
-            return Err(tactics::err(format!("whether {text} fits in `{ty}` depends on the size, which isn't known here. \
-                Say how to make it, as in `BitVec::of_nat({text})`")))
+        let cache_key = if self.locals.is_empty() && !self.module.lacks_import() {
+            self.closed_term(t)?
+        } else { None };
+        let limit = if let Some(ref key) = cache_key && let Some(cached) = self.a.questions.operators.limits.get(key).cloned() {
+            cached
+        } else {
+            let limit = match self.operator_instance("Literal", &[t])? {
+                None => declared::LiteralLimit::Unlimited,
+                Some(found) => {
+                    let limit = self.revealed(found, "limit", d)?;
+                    let limit = self.a.whnf(self.module, limit, d)?;
+                    // `None`, or `Some(most)`.
+                    if let [_, most] = *self.a.head_args(limit).1 {
+                        let most = self.a.whnf(self.module, most, d)?;
+                        match self.a.words(self.a.get(most)) {
+                            Some(words) => declared::LiteralLimit::Bound(words),
+                            None => declared::LiteralLimit::Unknown,
+                        }
+                    } else {
+                        declared::LiteralLimit::Unlimited
+                    }
+                }
+            };
+            if let Some(key) = cache_key && !self.module.lacks_import() {
+                self.a.questions.operators.limits.insert(key, limit.clone());
+            }
+            limit
+        };
+        let most = match limit {
+            declared::LiteralLimit::Unlimited => return Ok(()),
+            declared::LiteralLimit::Unknown => {
+                if n.is_empty() { return Ok(()) }
+                let ty = self.format_local(t, self.ctx.len());
+                return Err(tactics::err(format!("whether {text} fits in `{ty}` depends on the size, which isn't known here. \
+                    Say how to make it, as in `BitVec::of_nat({text})`")))
+            }
+            declared::LiteralLimit::Bound(most) => most,
         };
         if k1_arena::nat::sub(&most, &k1_arena::nat::add(n, &[1])).is_some() { return Ok(()) }
+        let ty = self.format_local(t, self.ctx.len());
         Err(tactics::err(match k1_arena::nat::sub(&most, &[1]) {
             Some(top) => format!("{text} is too large for `{ty}`: the largest is {}", k1_arena::nat::decimal(&top)),
             None => format!("`{ty}` has no numbers, so {text} isn't one"),

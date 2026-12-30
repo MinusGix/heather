@@ -70,7 +70,7 @@ namespace PutsConstant {
         }
     }
 
-    theorem width: (sz: Size) → Width(min(sz.bits(), 32)) { by ground(Size::bits) }
+    theorem width: (sz: Size) → Width(Nat::min(sz.bits(), 32)) { by ground(Size::bits) }
 
     theorem signed({ n, k: ℕ }, { v: Bits(n) }, w: Width(k)):
         Puts<_>(Slots::immSlots, DecodeM::parse(Parser::signed(k)).bind(λ x => DecodeM::pure(Bits::zext(n, x))), v, Field::signed(k, v))

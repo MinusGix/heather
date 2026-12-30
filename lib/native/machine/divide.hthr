@@ -226,9 +226,9 @@ namespace Native {
     theorem sign_above({ n: ℕ }, x: BitVec(n)): Bits::sshiftRight(x, n).append(x) = x.sresize(n + n) {
         let s := x.sign_bit();
         let high := Bits::sshiftRight(x, n);
-        have all: min(n, n) = n := min_eq_l(n, n, le_refl(n));
+        have all: Nat::min(n, n) = n := min_eq_l(n, n, le_refl(n));
         have e: high = BitVec::tabulate(n, λ i => s) :=
-            BvDecide::only_sign(n, x, min(n, n), by omega).trans(BitVec::repeat_bit_tabulate(n, s));
+            BvDecide::only_sign(n, x, Nat::min(n, n), by omega).trans(BitVec::repeat_bit_tabulate(n, s));
         have f: BitVec::to_nat(high) + Nat::of_bit(s) = s.select(2 ^ n, 0) :=
             cong_fn(λ (w: BitVec(n)) => w.to_nat() + Nat::of_bit(s), e).trans(BitVec::copies_to_nat(n, s));
         have c: 2 ^ (n + n) = 2 ^ n * 2 ^ n := pow_add(2, n, n);

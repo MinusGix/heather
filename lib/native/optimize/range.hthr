@@ -45,9 +45,9 @@ namespace Native::Optimize {
 
         fn just(x: ℕ) → Range { Range::mk(x, x) }
 
-        fn meet(a, b: Range) → Range { Range::mk(max(a.lo, b.lo), min(a.hi, b.hi)) }
+        fn meet(a, b: Range) → Range { Range::mk(Nat::max(a.lo, b.lo), Nat::min(a.hi, b.hi)) }
 
-        fn join(a, b: Range) → Range { Range::mk(min(a.lo, b.lo), max(a.hi, b.hi)) }
+        fn join(a, b: Range) → Range { Range::mk(Nat::min(a.lo, b.lo), Nat::max(a.hi, b.hi)) }
 
         // Whether there is only one number left.
         fn single(r: Range) → Bool { Nat::eq_bool(r.lo, r.hi) }
@@ -92,11 +92,11 @@ namespace Native::Optimize {
             one_of(Nat::le_bool(a.hi * b.hi, (2 ^ n) - 1), Range::mk(a.lo * b.lo, a.hi * b.hi), all(n))
         }
 
-        fn both(a, b: Range) → Range { Range::mk(0, min(a.hi, b.hi)) }
+        fn both(a, b: Range) → Range { Range::mk(0, Nat::min(a.hi, b.hi)) }
 
-        fn either(n: ℕ, a, b: Range) → Range { Range::mk(max(a.lo, b.lo), min(a.hi + b.hi, (2 ^ n) - 1)) }
+        fn either(n: ℕ, a, b: Range) → Range { Range::mk(Nat::max(a.lo, b.lo), Nat::min(a.hi + b.hi, (2 ^ n) - 1)) }
 
-        fn differ(n: ℕ, a, b: Range) → Range { Range::mk(0, min(a.hi + b.hi, (2 ^ n) - 1)) }
+        fn differ(n: ℕ, a, b: Range) → Range { Range::mk(0, Nat::min(a.hi + b.hi, (2 ^ n) - 1)) }
 
         fn arith(k: Arith, n: ℕ, a, b: Range) → Range {
             match k {
@@ -197,7 +197,7 @@ namespace Native::Optimize {
         j: x.to_nat() <= a.hi,
         l: y.to_nat() <= b.hi,
     ): Within(a.both(b), (x & y).to_nat()) {
-        let h: (x & y).to_nat() <= min(a.hi, b.hi) := by omega;
+        let h: (x & y).to_nat() <= Nat::min(a.hi, b.hi) := by omega;
         (nonneg(_), h)
     }
 
@@ -208,8 +208,8 @@ namespace Native::Optimize {
         k: b.lo <= y.to_nat(),
         l: y.to_nat() <= b.hi,
     ): Within(Range::either(n, a, b), (x | y).to_nat()) {
-        let g: max(a.lo, b.lo) <= (x | y).to_nat() := by omega;
-        let h: (x | y).to_nat() <= min(a.hi + b.hi, (2 ^ n) - 1) := by omega;
+        let g: Nat::max(a.lo, b.lo) <= (x | y).to_nat() := by omega;
+        let h: (x | y).to_nat() <= Nat::min(a.hi + b.hi, (2 ^ n) - 1) := by omega;
         (g, h)
     }
 
@@ -243,7 +243,7 @@ namespace Native::Optimize {
     ): Within(Range::differ(n, a, b), x.bxor(y).to_nat()) {
         let z := x.bxor(y);
         let g: z.to_nat() <= x.to_nat() + y.to_nat() := xor_le(n, x, y);
-        let h: z.to_nat() <= min(a.hi + b.hi, (2 ^ n) - 1) := by omega;
+        let h: z.to_nat() <= Nat::min(a.hi + b.hi, (2 ^ n) - 1) := by omega;
         (nonneg(_), h)
     }
 
@@ -334,8 +334,8 @@ namespace Native::Optimize {
         // Where the second isn't zero.
         fn divide(k: Divide, n: ℕ, a, b: Range) → Range {
             match k {
-                quotient => Range::mk(a.lo / b.hi, a.hi / max(b.lo, 1)),
-                remainder => one_of(Nat::le_bool(Succ(a.hi), b.lo), a, Range::mk(0, min(a.hi, b.hi - 1))),
+                quotient => Range::mk(a.lo / b.hi, a.hi / Nat::max(b.lo, 1)),
+                remainder => one_of(Nat::le_bool(Succ(a.hi), b.lo), a, Range::mk(0, Nat::min(a.hi, b.hi - 1))),
                 signed_quotient => all(n),
                 signed_remainder => all(n),
             }
@@ -415,7 +415,7 @@ namespace Native::Optimize {
         j: Within(b, y.to_nat()),
         p: 0 < y.to_nat(),
     ): Within(Range::divide(Divide::quotient, n, a, b), x.udiv(y).to_nat()) {
-        carry(λ (m: ℕ) => Within(Range::mk(a.lo / b.hi, a.hi / max(b.lo, 1)), m), _, _, BitVec::to_nat_udiv(x, y, p).symm, (div_le_div(_, _, _, _, i.fst, j.snd, p), div_le_div(_, _, _, _, i.snd, max_le(_, _, _, j.fst, p), le_max_r(b.lo, 1))))
+        carry(λ (m: ℕ) => Within(Range::mk(a.lo / b.hi, a.hi / Nat::max(b.lo, 1)), m), _, _, BitVec::to_nat_udiv(x, y, p).symm, (div_le_div(_, _, _, _, i.fst, j.snd, p), div_le_div(_, _, _, _, i.snd, max_le(_, _, _, j.fst, p), le_max_r(b.lo, 1))))
     }
 
     theorem remainder_within(
@@ -440,7 +440,7 @@ namespace Native::Optimize {
             λ _ => {
                 let low := mod_lt(x.to_nat(), y.to_nat(), p);
                 let up := mod_le(x.to_nat(), y.to_nat());
-                let h: x.urem(y).to_nat() <= min(a.hi, b.hi - 1) := by omega;
+                let h: x.urem(y).to_nat() <= Nat::min(a.hi, b.hi - 1) := by omega;
                 (nonneg(_), h)
             },
         )

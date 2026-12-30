@@ -35,7 +35,7 @@ namespace Interval {
         ⟨
             λ h => {
                 let ⟨a, b⟩ := overlaps_iff(i, j).mp(h);
-                ⟨max(i.lo, j.lo), ⟨by omega, by omega⟩, ⟨by omega, by omega⟩⟩
+                ⟨Nat::max(i.lo, j.lo), ⟨by omega, by omega⟩, ⟨by omega, by omega⟩⟩
             },
             λ h => {
                 let ⟨x, ⟨a, b⟩, ⟨c, d⟩⟩ := h;
@@ -68,7 +68,7 @@ theorem Interval::starts_before({ i, j: Interval }, h: i < j): i.lo <= j.lo {
 // The first number after all intervals of a tree, and 0 if there are none.
 instance<V> Summary<ℕ, Interval, V> {
     none := 0,
-    join := λ l i _ r => max(i.hi + 1, max(l, r)),
+    join := λ l i _ r => Nat::max(i.hi + 1, Nat::max(l, r)),
 }
 
 // # The searches
@@ -107,7 +107,7 @@ namespace Tree<V: Type> {
             leaf => λ _ e none => match none {},
             node(_, past, l, i, v, r) with (left, right) => λ h e m => {
                 let ⟨⟨_, is_past⟩, _, hl, hr⟩ := h;
-                have is_past: past = max(i.hi + 1, max(l.sum(), r.sum())) := is_past;
+                have is_past: past = Nat::max(i.hi + 1, Nat::max(l.sum(), r.sum())) := is_past;
                 match mem_append(l.entries(), [(i, v), ..r.entries()], e, m) {
                     Inl(m) => {
                         let early := left(hl, e, m);
@@ -134,7 +134,7 @@ namespace Tree<V: Type> {
             },
             node(_, past, l, i, v, r) with (left, right) => λ h early => {
                 let ⟨⟨_, is_past⟩, _, hl, hr⟩ := h;
-                have is_past: past = max(i.hi + 1, max(l.sum(), r.sum())) := is_past;
+                have is_past: past = Nat::max(i.hi + 1, Nat::max(l.sum(), r.sum())) := is_past;
                 have early: x < past := early;
                 if here: x <= i.hi {
                     ⟨(i, v), mem_append_r(Inl(Refl())), here⟩

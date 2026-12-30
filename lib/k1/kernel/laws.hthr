@@ -15,7 +15,7 @@ namespace Kernel {
 
     theorem kernel_le_true(a, b: ℕ, h: a <= b): le(a, b) { by rw(kernel_le_leb(a, b), leb_true(h)) }
 
-    theorem larger_max(a, b: ℕ): larger(a, b) = max(a, b) {
+    theorem larger_max(a, b: ℕ): larger(a, b) = Nat::max(a, b) {
         cong_fn(λ (x: Bool) => Bool::select(x, b, a), kernel_le_leb(a, b))
     }
 

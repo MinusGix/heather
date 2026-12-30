@@ -28,7 +28,7 @@ import x86::Virt::Vmx::Exit;
 
 namespace Virt {
     fn ApicUse_touch(x: Virt::ApicUse, reads: Bool, loc: Loc) → Virt::ApicUse {
-        let size := List::foldl(loc, λ n a => max(n, (a + 1) - (Virt::apicWindow + x.offset)), x.size);
+        let size := List::foldl(loc, λ n a => Nat::max(n, (a + 1) - (Virt::apicWindow + x.offset)), x.size);
         x with { size = size, reads = x.reads || (reads && beq(x.size, 0) && bne(size, 0)) }
     }
 }
@@ -189,7 +189,7 @@ namespace VmxGuest {
             {
                 let writable :=
                     (! x.writes) || g.offers(writableRegisters, x.offset) || (sends && beq(x.offset, VirtualApic::icrLow));
-                writable && (g.readable(x) || leaks) && ble((x.offset % 16) + max(x.size, 1), 4)
+                writable && (g.readable(x) || leaks) && ble((x.offset % 16) + Nat::max(x.size, 1), 4)
             }
         }
     }

@@ -73,7 +73,7 @@ namespace Area {
             inl(e) => {
                 let line <- Sem::anyBits(6);
                 let byte <- Sem::anyBits(6);
-                <- ReadWrite::locateRun(a, max(first, last - Bits::toNat(line.append(byte))), 1, kind).void();
+                <- ReadWrite::locateRun(a, Nat::max(first, last - Bits::toNat(line.append(byte))), 1, kind).void();
                 Sem::raise(e)
             },
         }
@@ -84,7 +84,7 @@ namespace Area {
         <- Sem::when(! Regs::in64BitMode((<- Sem::regs)), ReadWrite::linearPart(a, 0, size, kind).void().maybe());
         let before := (<- ReadWrite::linearStart(a)).to_nat() % Address::pageBytes;
         let pages := List::range((((before + size) - 1) / Address::pageBytes) + 1);
-        Sem::parAll(List::map(pages, λ p => touchPage(a, kind, (p * Address::pageBytes) - before, min(size, ((p + 1) * Address::pageBytes) - before) - 1).maybe())).void()
+        Sem::parAll(List::map(pages, λ p => touchPage(a, kind, (p * Address::pageBytes) - before, Nat::min(size, ((p + 1) * Address::pageBytes) - before) - 1).maybe())).void()
     }
 
     // Bytes past the end of the address range may also be checked where they wrap to.
@@ -110,7 +110,7 @@ namespace Area {
     // the one before. No access crosses a multiple of 64 bytes.
     fn locateField(a: Address, offset, bytes: ℕ, kind: AccessKind) → Sem(Loc) {
         let past <- ReadWrite::overhang(a, offset + 1);
-        let joined <- Sem::showsIf(Choice::areaFieldsJoined, bne(past, 0) && ble(past, min(32, offset % 64)));
+        let joined <- Sem::showsIf(Choice::areaFieldsJoined, bne(past, 0) && ble(past, Nat::min(32, offset % 64)));
         ReadWrite::locateWrapping(! joined, a, offset, bytes, kind)
     }
 

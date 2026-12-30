@@ -77,7 +77,7 @@ namespace Vmcb {
     // host's tables can map.
     fn plainGuestWidth(c: CpuModel, host: Regs) → Bool {
         let width := c.addressLeaf().eax.field(16, 8);
-        beq(width, 0) || (ble(min(c.physBits(), host.cr4.linearBits()), width) && ble(width, c.physBits()))
+        beq(width, 0) || (ble(Nat::min(c.physBits(), host.cr4.linearBits()), width) && ble(width, c.physBits()))
     }
 
     // The block without its reserved bits, but for those that an exit may copy.
