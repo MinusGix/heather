@@ -1,0 +1,102 @@
+// The corresponding check for a single output field. Grant read/write
+// permission only for that field and read permission for the return word.
+// The caller has to lend bytes disjoint from the return address.
+export import self::contract;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+
+namespace C::Object::Frame {
+    namespace Input(q: Input) {
+        fn lend(t: Target, v: View, text: Linear → Option<Byte>) → Rights {
+            Rights(reads = inside(v.top()), writes = inside(q.block(t, v)), code = text, features = q.features)
+        }
+
+        fn Value → Sort { View → Bits(8 * q.size) }
+
+        fn store(t: Target, v: View, x: Bits(8 * q.size)) → Bytewise {
+            v.mem.write(q.size, q.block(t, v).start, x)
+        }
+
+        theorem back(
+            t: Target, v: View, x: Bits(8 * q.size),
+            apart: q.block(t, v).Apart(v.top()),
+        ): q.store(t, v, x).word(64, 8, v.gpr.rsp) = v.returnTo() {
+            Bytewise::same_word(_, _, 64, 8, v.gpr.rsp,
+                Bytewise::write_elsewhere(v.mem, q.size, q.block(t, v).start, x, v.top(), apart))
+        }
+
+        theorem landing(
+            t: Target, v: View, x: Bits(8 * q.size),
+            apart: q.block(t, v).Apart(v.top()),
+            low: v.returnTo().to_nat() < 2 ^ 47,
+        ): q.store(t, v, x).word(64, 8, v.gpr.rsp).to_nat() < 2 ^ 47 {
+            rw(q.back(t, v, x, apart));
+            low
+        }
+    }
+
+    namespace Input {
+        struct Written(q: Input, t: Target, v: View, x: Bits(8 * q.size), w: View) {
+            back: HasReturned(v, w),
+            memory: w.mem = q.store(t, v, x),
+            vectors: w.vec = v.vec,
+            extra: additional(t, v, w),
+        }
+
+        namespace Written({ q: Input }, { t: Target }, { v: View }, { x: Bits(8 * q.size) }, { w: View }, h: q.Written(t, v, x, w)) {
+            theorem readback(small: q.size <= 2 ^ 64): w.mem.word(8 * q.size, q.size, q.block(t, v).start) = x {
+                rw(h.memory);
+                Bytewise::word_written(v.mem, 8 * q.size, q.size, q.block(t, v).start, x, Refl(), small)
+            }
+
+            theorem outside(a: Linear, other: inside(q.block(t, v), a) = false): w.mem(a) = v.mem(a) {
+                rw(h.memory);
+                Bytewise::write_out(v.mem, q.size, q.block(t, v).start, x, a, other)
+            }
+        }
+    }
+
+    struct Setter(t: Target, file, name: List<Byte>, q: Input, value: q.Value(), code: Code) {
+        symbol: Leaf(t, file, name, code.bytes()),
+        decoded: Code::RightWith(q.features, code),
+        small: q.size <= 2 ^ 64,
+        run: (own: Rights) → (v: View) → Program(own, v.rip, code)
+            → Called(own, v)
+            → own.Writes(q.block(t, v))
+            → q.block(t, v).Apart(v.top())
+            → Eventually(own, q.Written(t, v, value(v)), v),
+    }
+
+    namespace Setter(
+        { t: Target }, { file, name: List<Byte> }, { q: Input }, { value: q.Value() }, { code: Code },
+        proof: Setter(t, file, name, q, value, code)
+    ) {
+        fn Loaded(v: View, text: Linear → Option<Byte>) → Sort {
+            let at := proof.symbol.tables.text + proof.symbol.start;
+            q.lend(t, v, text).Holds(v.rip, file.drop(at).take(code.bytes().len()))
+        }
+
+        theorem returns(
+            v: View, text: Linear → Option<Byte>,
+            loaded: proof.Loaded(v, text),
+            sound: Rights::Sound(q.lend(t, v, text)),
+            apart: q.block(t, v).Apart(v.top()), lands: v.returnTo().to_nat() < 2 ^ 47, up: v.flags.df = false,
+        ): Eventually(q.lend(t, v, text), q.Written(t, v, value(v)), v) {
+            let own := q.lend(t, v, text);
+            have held: own.Holds(v.rip, code.bytes()) := { rw(proof.symbol.bytes.right); loaded };
+            have ready: own.Holds(v.rip, code.bytes() ++ []) := { rw(append_nil); held };
+            have present := Program::mk(sound, proof.decoded, Code::placed_in(own, v.rip, code, [], ready));
+            have stack: own.Reads(v.top()) := λ a h => Inl(leb_true(h));
+            have writes: own.Writes(q.block(t, v)) := λ a h => leb_true(h);
+            proof.run(own, v, present, Called::mk(stack, lands, up), writes, apart)
+        }
+    }
+}

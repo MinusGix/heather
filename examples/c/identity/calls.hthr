@@ -1,0 +1,61 @@
+// The separate caller uses a tail jump. The caller and its helper
+// share the return address. No instruction in the gap is executed.
+export import self::code;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Shows;
+import x86::State::Regs;
+
+namespace C::Dll {
+    fn arguments(v: View, d: Deltas) → View {
+        let x := Act::moved(v.rip + bv(7, 64), bv(d.first, 64));
+        let y := Act::moved(v.rip + bv(7, 64) + bv(7, 64), bv(d.second, 64));
+        v with { rip = v.rip + bv(32, 64), gpr = v.gpr with { rcx = x, rdx = y } }
+    }
+
+    theorem resolved(
+        a: Addresses, d: Deltas,
+        h: Resolved(a, d),
+        base: Linear, v: View,
+        at: v.rip = base + bv(a.separate, 64),
+    ): compare(arguments(v, d).gpr.rcx, arguments(v, d).gpr.rdx) = a.test() {
+        let x := Act::moved(v.rip + bv(7, 64), bv(d.first, 64));
+        let y := Act::moved(v.rip + bv(7, 64) + bv(7, 64), bv(d.second, 64));
+        have one := relative(base, v.rip, a.separate, 7, d.first, a.one, at, h.first);
+        have other := relative(base, v.rip, a.separate, 14, d.second, a.other, at, h.second);
+        have done: compare(x, y) = a.test() := {
+            rw(one, Linear::plus_plus(v.rip, 7, 7), other);
+            cancel(base, bv(a.one, 64), bv(a.other, 64))
+        };
+        done
+    }
+
+    theorem separate_returns(
+        { own: Rights }, v: View,
+        g: Called(own, v),
+        a: Addresses, d: Deltas,
+        h: Resolved(a, d),
+        base: Linear,
+        at: v.rip = base + bv(a.separate, 64),
+        prologue: Program(own, v.rip, separate(d)),
+        tail: Program(own, v.rip + bv(32, 64), helper),
+    ): Eventually(own, ZObject::Returned(v, result(a.test())), v) {
+        let post := ZObject::Returned(v, result(a.test()));
+        let w := arguments(v, d);
+        have right := resolved(a, d, h, base, v, at);
+        have run := Program::run(own := own, base := w.rip, lines := helper, tail,
+            [], post, 0, w, Linear::plus_zero(w.rip).symm, λ us =>
+            (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, ZObject::Returned::mk(
+                HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up),
+                set_al(v.gpr.rax, compare(w.gpr.rcx, w.gpr.rdx)).trans(cong_fn(result, right)),
+                Refl(), Refl(), Refl(),
+            ))));
+        let arrival := λ (u: View) => w = u;
+        have called := Program::run(own := own, base := v.rip, lines := separate(d), prologue,
+            [32], arrival, 0, v, Linear::plus_zero(v.rip).symm,
+            λ us => (Program::begins(tail, ()), Refl()));
+        Eventually::then(own := own, P := arrival, Q := post, v := v, called, λ u e =>
+            Eventually::along(own := own, Q := post, v := w, w := u, e, run))
+    }
+}

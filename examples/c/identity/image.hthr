@@ -1,0 +1,90 @@
+// A deliberately small PE32+ profile for the linked DLLs. Two file-backed
+// sections, no entry point, no imports, no base relocations and an export
+// directory in read-only data. All addresses below are relative to the
+// loaded module. Its actual base and bytes in memory are separate premises.
+import std::word;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+import std::data::list::mem;
+
+namespace C::Dll {
+    fn number(file: List<u8>, at, width: ℕ) → Option<ℕ> {
+        let x <- Bytes::read_le(width)(file.drop(at));
+        Some(x.fst)
+    }
+
+    struct Section {
+        rva: ℕ,
+        size: ℕ,
+        offset: ℕ,
+        raw: ℕ,
+    }
+
+    namespace Section {
+        fn fields → List<ℕ> { [8, 4, 4, 4, 4, 4, 4, 2, 2, 4] }
+
+        fn read(file: List<u8>, pos, name, bits: ℕ) → Option<Section> {
+            let item <- Bytes::read_row(fields)(file.drop(pos));
+            let (label, size, va, raw, at, reloc, line, n, m, flags, _) := item.fst;
+            <- Option::guard((label == name) && (flags == bits) && (0 < size) && (size <= raw)
+                        && (reloc == 0) && (line == 0) && (n == 0) && (m == 0)
+                    && (va % 4096 == 0) && (at % 512 == 0) && (raw % 512 == 0)
+                && (at + raw <= file.len()));
+            Some(Section::mk(va, size, at, raw))
+        }
+
+        fn contains(s: Section, addr, length: ℕ) → Bool {
+            (s.rva <= addr) && (addr + length <= s.rva + s.size)
+        }
+
+        fn position(s: Section, addr: ℕ) → ℕ {
+            s.offset + (addr - s.rva)
+        }
+
+        fn view(s: Section, file: List<u8>, addr, length: ℕ) → Option<List<u8>> {
+            <- Option::guard(s.contains(addr, length));
+            file.slice(s.position(addr), length)
+        }
+    }
+
+    struct Image {
+        text: Section,
+        data: Section,
+        dir: ℕ,
+        length: ℕ,
+    }
+
+    fn read(file: List<u8>) → Option<Image> {
+        let mz <- number(file, 0, 2);
+        let pe <- number(file, 0x3c, 4);
+        <- Option::guard((mz == 0x5a4d) && (64 <= pe));
+        let header <- Bytes::read_row([4, 2, 2, 4, 4, 4, 2, 2])(file.drop(pe));
+        let (sig, cpu, count, _, symbols, n, size, flags, _) := header.fst;
+        <- Option::guard((sig == 0x4550) && (cpu == 0x8664) && (count == 2)
+            && (symbols == 0) && (n == 0) && (size == 240) && (flags == 0x2022));
+        let h := header.snd;
+        let magic <- number(h, 0, 2);
+        let entry <- number(h, 16, 4);
+        let page <- number(h, 32, 4);
+        let block <- number(h, 36, 4);
+        let limit <- number(h, 56, 4);
+        let prefix <- number(h, 60, 4);
+        let dirs <- number(h, 108, 4);
+        let dir <- number(h, 112, 4);
+        let length <- number(h, 116, 4);
+        let rest <- h.slice(120, 120);
+        <- Option::guard((magic == 0x20b) && (entry == 0) && (page == 4096) && (block == 512)
+                && (pe + 24 + size + 80 <= prefix) && (prefix % block == 0) && (limit % page == 0)
+            && (dirs == 16) && rest.all(λ x => x.to_nat() == 0));
+        let start := pe + 24 + size;
+        let text <- Section::read(file, start, 0x747865742e, 0x60000020);
+        let data <- Section::read(file, start + 40, 0x61746164722e, 0x40000040);
+        <- Option::guard((prefix <= text.rva) && (text.rva + text.raw <= data.rva)
+                    && (data.rva + data.raw <= limit) && (prefix <= text.offset)
+                && (text.offset + text.raw <= data.offset)
+            && (40 <= length) && data.contains(dir, length));
+        Some(Image::mk(text, data, dir, length))
+    }
+}

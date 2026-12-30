@@ -155,6 +155,35 @@ happens on `--load` and when emitting a source proof, procedure or driver.
 Preprocessing, selecting those ranges, the target data model and
 completeness of the surrounding scope still require review.
 
+### Load with clang-cl
+
+On a Linux host, set `CLANG_CL` to the exact `clang-cl` program
+in a trusted compilation database. Keep `CL` and `_CL_` unset.
+Each entry must use an `arguments` array. The reader supports
+`.c`, `/TC`, `/std:c11` or `/std:c17`, `/I`, `/D`, `/U` and
+[a selection of build options](compile_commands.py). Give the
+output as `/Foname.obj` in one argument. It refuses Windows shell
+quoting, response files, C++ inputs and unknown switches. It also
+refuses a second object output. The two passes run in the recorded
+directory, first `/E` and then `/Zs` with the expanded input in
+`cpp-output` mode. The same driver supplies both passes and the
+target macros. Set `--build-warnings` to retain the build's warning
+policy and save diagnostics.
+
+The [DLL example](#compare-function-addresses-in-a-windows-dll)
+makes a small database you can try without a Windows SDK. After the
+build, pick one of the two definitions and its object.
+
+```sh
+d=target/c-identity
+python3 examples/c/read.py "$d/pair.c" find_in_lanes \
+  --database "$d/compile_commands.json" --load target/cl-loop --prove-as find_byte
+python3 examples/c/validate.py target/cl-loop "$d/pair.obj" --out target/cl-object
+```
+
+`clang-cl` uses Clang's implementation of the MSVC driver interface.
+Microsoft's `cl.exe`, SDK headers and runtime would need separate tests.
+
 ### Load with GCC alone
 
 When the selected build uses GCC, add `--gcc-info` to a database load.
@@ -212,6 +241,12 @@ unrolling the loop to a fixed bound.
 | [`compressBound_z`, `compressBound`, `gz_intmax`](contract/zlib.hthr) | Saturating size, the wrapper with either callee on LP64 or LLP64, or the constant 2147483647. The wrapper needs `compressBound_z` in the same translation unit. |
 | [`write_be32`](contract/network.hthr) | Write a 32-bit word most significant byte first to an unaligned four-byte destination. Used on SQLite's four assignments. |
 | [`copy_bytes`, `copy_find`](contract/memory.hthr) | Copy a disjoint range preserving its neighbors, or search that copy with either implementation of the search. With initialized destination bytes the caller also allows replacing the copy. |
+
+The `find_byte` contract also applies to the [early return](early.c).
+In that case [the proof](contract/early.hthr) checks the new statement
+tree and transfers the result through the [change to the loop](#compare-two-versions).
+It checks both returns. In particular, changing just the inner return
+to `return n;` fails even though the definition still imports.
 
 For a value-returning function the [general rule](contract/result.hthr)
 requires a matching typed graph. It then proves that the **statements
@@ -427,6 +462,123 @@ it refuses the stack frames we saw with `-O0`. The optional
 of hand-proved instruction sequences. Both methods still check
 the source and the symbol. A refusal by one says nothing about
 the other's ability to prove the same pair.
+
+### Check returns and memory access
+
+You can also start without a source file. [This checker](frame.py)
+tries every global text symbol in each supplied object. It uses GNU
+`nm` and `objdump`, the release Heather binary and a fresh output
+directory. For example, start with a checkout of libuv 1.52.1
+at `$CTOP/libuv` and run from the Heather root.
+
+```sh
+for compiler in gcc clang-22
+do
+  build="target/libuv-$compiler"
+  cmake -S "$CTOP/libuv" -B "$build" -DCMAKE_C_COMPILER="$compiler" \
+    -DLIBUV_BUILD_TESTS=OFF -DLIBUV_BUILD_BENCH=OFF -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG"
+  cmake --build "$build" --target uv_a
+done
+python3 examples/c/frame.py target/libuv-{gcc,clang-22}/CMakeFiles/uv_a.dir \
+  --out target/frames --controls
+report=target/frames/frames.json
+python3 examples/c/frame_diff.py "$report" "$report" \
+  --left-root target/libuv-gcc --right-root target/libuv-clang-22 \
+  --out target/frames.csv
+```
+
+The example uses Bash brace expansion. Add `--symbol uv_stop` to
+`frame.py` for a single setter. If each report contains one build,
+omit both root options. A duplicate name on one side is ambiguous.
+Missing symbols and any pair with fewer than two proofs are marked
+incomplete. [The results](../../docs/surveys/c-frames.md) include
+the first obstacle for each refusal and the exact memory requirements
+for each success. The comparison does not check the value returned
+in RAX. Both `frames.json` and the CSV are indexes. Use the proof
+files to check the individual claims.
+
+### Compare flag tests
+
+[Five of those functions](../../docs/surveys/c-libuv-flags.md) have a
+source rule for tests of bits in an ordinary `unsigned int`.
+From the frame report, recover the original compilation command, check
+the expanded C, measure the member and prove the result on the object.
+Use trusted build trees. This step runs the preprocessors and compilers
+in the compilation database.
+
+```sh
+python3 examples/c/flags.py target/frames/frames.json target/libuv-gcc \
+  --out target/linux-gcc --controls
+python3 examples/c/flags.py target/frames/frames.json target/libuv-clang-22 \
+  --out target/linux-clang --controls
+```
+
+Add `--symbol uv_is_active` to require just that function.
+`receipt.json` records all chosen intervals and declarations, the
+proposed measurements, code and proof results, and the first obstacle
+for other symbols. Read `flags.hthr` to see precisely what passed.
+
+For a cross-target comparison use both full Linux reports above and
+[build the Windows archives](#repeat-the-libuv-experiment) in
+`target/uv-win`. Set `GCC` and `CLANG` to the same GCC and Clang
+used for those builds, and set `MINGW_CC`, `WINE` and the DLL search
+path as for the Windows build.
+
+```sh
+export GCC=gcc CLANG=clang-22
+python3 examples/c/frame.py target/uv-win/{gcc,clang}/CMakeFiles/uv_a.dir \
+  --out target/win-frames
+for cc in gcc clang
+do
+  python3 examples/c/flags.py target/win-frames/frames.json "target/uv-win/$cc" \
+    --out "target/win-$cc" --controls
+done
+python3 examples/c/flag_clients.py "$LIBUV" --sysroot /usr/x86_64-w64-mingw32 \
+  --linux target/linux-{gcc,clang} --windows target/win-{gcc,clang} \
+  --out target/flag-clients --prove --controls
+```
+
+The [client](flags/observe.c) initializes real handles, and runs
+with each combination of compiler and archive on its target. The driver
+records archive membership, direct calls, the bytes in each executable
+and the observed words and answers in `comparison.json`. With `--prove`
+it checks all four sets of declarations again and proves where results
+can differ for a common word. The last two `--controls` try to equate
+results when they differ.
+
+### Compare function addresses in a Windows DLL
+
+Use a Linux host with `clang-cl`, `lld-link` and GNU objdump with
+x64 COFF support. I tested LLVM 22.1.8. Set `CLANG_CL` and `LLD_LINK`
+if necessary. The DLLs have no runtime dependencies.
+
+```sh
+python3 examples/c/identity.py --out target/c-identity --controls
+```
+
+Add `--wine` to the same command to exercise all the exports with
+a MinGW client under Wine. The optional drivers use `MINGW_CC`
+and `WINE`. The [report](../../docs/surveys/c-windows-identity.md)
+explains the difference between `/opt:icf`, `/opt:noicf` and
+`/opt:safeicf`. The first merges both functions here. The search
+answers survive but passing the two functions to [a separate
+comparison](identity/equal.c) changes its result.
+
+Open `identity.hthr` and look at `icf::comparisons` and
+`noicf::comparisons` in `C::Dll::Windows`. The last argument to
+[`Trial`](identity/linked.hthr) is the answer returned by the
+linked `separate`. The C result and the inlined comparison stay
+false. Each namespace also has proofs for the two searches.
+The [object reader](object/packaged.hthr) follows the external
+key to the correct COMDAT section. Both sections are called
+`.text` and both function offsets within them are zero. The
+[image reader](identity/exports.hthr) resolves the exports
+again in the final DLL. [`Exported::agrees`](identity/search.hthr)
+takes a checked image slice to the search result. The loader still
+has to put those bytes in executable memory at the given bias.
+`report.json` records commands, source intervals, digests and
+replay counts.
 
 ### Try the same source at different optimization levels
 
@@ -781,6 +933,25 @@ comparison. `same` counts identical bytes, `different_size` differing
 lengths and `different_bytes` differences at equal lengths.
 `left` and `right` mean only GCC or only Clang had a symbol. For
 `no_left_range` and `no_right_range` both had the symbol.
+
+### Compare a struct return
+
+With the same source, drivers and `libuv.py` outputs, check the
+definition, type declarations, [two calling conventions](../../docs/surveys/c-libuv-buffer.md)
+and all four archive members for `uv_buf_init`.
+
+```sh
+python3 examples/c/aggregate.py "$LIBUV" \
+  --linux target/uv-linux --windows target/uv-win \
+  --sysroot /usr/x86_64-w64-mingw32 --out target/uv-buffer \
+  --prove --controls
+```
+
+To run only the Linux cases remove `--windows` and `--sysroot`.
+Each pair of clients calls both archives. The driver stores a receipt
+with source and object digests, measured layouts, entry bytes, proof
+inputs and results. The controls exchange the members and change the
+two field assignments separately. All six changed claims must fail.
 
 ### Follow allocator callbacks
 

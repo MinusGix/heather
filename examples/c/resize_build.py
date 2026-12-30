@@ -22,7 +22,8 @@ BODY = re.compile(rb"(?:void\*?|int) (?P<name>uv__(?:malloc|free|reallocf?)|uv_r
 FILES = HERE / "resize"
 
 
-def load(b, dest, profile):
+def common_unit(b, dest, profile):
+    """Recover the exact uv-common.c expansion and its recorded archive member."""
     inventory = b.report / "inventory.json"
     source = b.source / "src/uv-common.c"
     units = json.loads(inventory.read_bytes())
@@ -38,6 +39,13 @@ def load(b, dest, profile):
     expanded = invoke(unit["preprocess"], cwd=unit["build"]["directory"])
     require(sha256(expanded) == unit["input_sha256"], "changed expansion")
     (dest / "unit.i").write_bytes(expanded)
+    return unit, expanded
+
+
+def load(b, dest, profile):
+    inventory = b.report / "inventory.json"
+    unit, expanded = common_unit(b, dest, profile)
+    source, obj = Path(unit["source"]), Path(unit["object"])
     index = {} if b.clang else offsets(unit, expanded, (BODY,))
     parts = {}
     for name in (*WRAPPERS, INSTALL):

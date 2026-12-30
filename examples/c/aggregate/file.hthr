@@ -1,0 +1,66 @@
+// A single certificate relates the source and both members of the
+// machine result. Changing the length assignment or member order
+// must break a premise even if the name and total size still match.
+export import self::call;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Aggregate {
+    struct Certificate(t: Target, src: Source::Aggregate::File, file, name: List<Byte>, code: Code) {
+        fields: Source::Aggregate::Fields,
+        source: Source::Aggregate::Constructor(model(t), src, name, fields),
+        abi: lower(t, fields),
+        symbol: Leaf(t, file, name, code.bytes()),
+        decoded: Code::RightWith([], code),
+        run: (own: Rights) → (v: View) → Program(own, v.rip, code)
+            → Ready(t, own, v)
+            → Eventually(own, ResultAt(t, v), v),
+    }
+
+    struct Arguments(t: Target, v: View, space: Store::Space, layout: Transfer::Layout(space), p: Store::Pointer, n: u32) {
+        valid: Store::Pointers::valid(space, p) = true,
+        nonzero: layout.encode(p) = 0 → p = None,
+        address: pointer(t, v) = layout.encode(p),
+        length: count(t, v) = n,
+    }
+
+    struct Agrees(t: Target, src: Source::Aggregate::File, v: View, space: Store::Space, layout: Transfer::Layout(space),
+        p: Store::Pointer, n: u32, w: View) {
+        source: Source::Aggregate::run(model(t), src, space, p, n) = Some(Source::Aggregate::Value::mk(p, n)),
+        length: Source::Aggregate::Value::mk(p, n).length(model(t)).to_nat() = n.to_nat(),
+        machine: Returned(t, v, layout.encode(p), n, w),
+    }
+
+    namespace Certificate({ t: Target }, { src: Source::Aggregate::File }, { file, name: List<Byte> }, { code: Code },
+        proof: Certificate(t, src, file, name, code)) {
+        fn Loaded(v: View, text: Linear → Option<Byte>) → Sort {
+            let at := proof.symbol.tables.text + proof.symbol.start;
+            grant(t, v, text).Holds(v.rip, file.drop(at).take(code.bytes().len()))
+        }
+
+        theorem implements(
+            v: View, text: Linear → Option<Byte>, space: Store::Space, layout: Transfer::Layout(space),
+            p: Store::Pointer, n: u32,
+            args: Arguments(t, v, space, layout, p, n),
+            loaded: proof.Loaded(v, text),
+            sound: Rights::Sound(grant(t, v, text)),
+            room: Room(t, v), lands: v.returnTo().to_nat() < 2 ^ 47, up: v.flags.df = false,
+        ): Eventually(grant(t, v, text), Agrees(t, src, v, space, layout, p, n), v) {
+            let own := grant(t, v, text);
+            have held: own.Holds(v.rip, code.bytes()) := { rw(proof.symbol.bytes.right); loaded };
+            have pg := CPU::basic(own, sound, v.rip, code, proof.decoded, held);
+            have call: Called(own, v) := Called::mk(λ a h => Inl(leb_true(h)), lands, up);
+            have ran := proof.run(own, v, pg, Ready::mk(call, room, λ _ h => h));
+            Eventually::weaken(own := own, P := ResultAt(t, v), Q := Agrees(t, src, v, space, layout, p, n), v := v, ran,
+                λ w r => Agrees::mk(proof.source.value(space, p, n, args.valid),
+                    Source::Aggregate::exact(Source::Aggregate::Value::mk(p, n), model(t)),
+                    { rw(ResultAt, args.address, args.length) in r; r }))
+        }
+    }
+}

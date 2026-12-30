@@ -639,21 +639,26 @@ def frontend_args(driver, *, dump=True, warnings=("-Werror", "-Wuninitialized", 
 def translation_unit(path, target="linux", std="c17", flags=(), receipt=None, save_input=None, build=None,
                      *, build_warnings=False, dump=None):
     driver, expanded = preprocess(path, target, std, flags, receipt, build)
-    if build_warnings:
-        if build is None or receipt is None:
-            raise Unsupported("using build warnings requires a compilation entry and a receipt")
+    if build_warnings and (build is None or receipt is None):
+        raise Unsupported("using build warnings requires a compilation entry and a receipt")
+    if build and build.cl:
+        if target != "windows":
+            raise Unsupported("expected clang-cl for the Windows x64 MSVC target")
+        frontend = build.cl.frontend(build.cpp[0], build_warnings)
+    elif build_warnings:
         warnings = [a for a in build.cpp if a.startswith(("-W", "-pedantic"))]
         frontend = frontend_args(driver, warnings=warnings)
     else:
         frontend = frontend_args(driver)
+    cwd = build.directory if build and build.cl else Path.cwd()
     if receipt is not None:
-        receipt.update({"clang_version": invoke([driver[0], "--version"]).decode().splitlines()[0],
-                        "parse": frontend})
+        receipt.update({"clang_version": invoke([frontend[0], "--version"]).decode().splitlines()[0],
+                        "parse": frontend, "parse_directory": str(cwd)})
     diagnostics = receipt if build_warnings else None
     if dump is None:
-        tree = json.loads(invoke(frontend, expanded, diagnostics=diagnostics))
+        tree = json.loads(invoke(frontend, expanded, cwd=cwd, diagnostics=diagnostics))
     else:
-        invoke(frontend, expanded, diagnostics=diagnostics, output=dump)
+        invoke(frontend, expanded, cwd=cwd, diagnostics=diagnostics, output=dump)
         if receipt is not None:
             receipt["dump_bytes"] = dump.tell()
         tree = Index(dump)
@@ -865,7 +870,7 @@ def load(tree, target, name, expanded, mode, contract=None):
     try:
         bodies = reader.program(name, detail)
         proofs = program_proofs(bodies, detail, expanded, reader.widths, reader.headers)
-        request = (contract, target, detail) if contract else None
+        request = (contract, target, detail, expanded[slice(*detail["definition"])]) if contract else None
         return module(bodies.values(), proofs, request=request, headers=True), detail
     except Unsupported as refused:
         if mode == "function":

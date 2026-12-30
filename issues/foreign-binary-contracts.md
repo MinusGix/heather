@@ -4,7 +4,7 @@ status: open
 labels: [native, x86, linking, analysis, lost-in-cutover]
 area: heather-in-heather
 created: 2026-11-11
-updated: 2026-12-24
+updated: 2026-12-30
 milestone: [hih-foreign-code]
 ---
 
@@ -53,3 +53,12 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/foreign-bi
 ## From merged issues
 
 - [[lift-obj-generated-decoder]]: Unmeasured: what decoding a whole function with the full decoder costs in the kernel. A report should tell apart instructions that aren't x86, those without a rule in the view yet, and code that nobody has proved.
+
+## Log
+
+- 2026-12-30: [Automatic frame checks](../docs/surveys/c-frames.md) now cover 182 of
+  2,120 global text definitions in six CMake builds, including 20 stores.
+  [The byte search](../examples/c/README.md#check-an-object-you-already-have)
+  also checks a source property, loop invariant and result against an
+  existing object. Linking this evidence to the import obligations of
+  arbitrary clients is still open.

@@ -30,6 +30,23 @@ check the exact source domain from typed programs. The machine
 proof requires readable input through the first match or up to the
 bound. It handles a three-byte array with a match and `n = SIZE_MAX`.
 
+[An automatic check](../docs/surveys/c-frames.md) proved returns,
+preserved registers and data accesses for 182 of 2,120 definitions
+in six builds. It can bound writes by the field lent to a setter
+without a proof written for that function. It leaves the return
+value open.
+
+[Returning to the expanded C](../docs/surveys/c-libuv-flags.md) gave
+a proof of the value for five libuv queries in four builds. For
+`uv_udp_using_recvmmsg` we reproduced a platform difference with
+a public sequence of calls. For `uv_is_active` the theorem describes
+a difference whose reachability needs separate evidence.
+
+[Four archive members](../docs/surveys/c-libuv-buffer.md) implement the
+same struct constructor. One ABI returns two registers. Another puts the
+result in a caller-supplied object with the fields in a different order.
+These proofs need separate layout and calling convention checks.
+
 We checked [84 of 1,910 definitions across twelve zlib builds](../docs/surveys/c-zlib-functions.md),
 including the actual bytes of a setter and two observers. Replacing a
 size calculation worked at a call site. Another build had inlined it.
@@ -40,6 +57,12 @@ the right bytes and alias, but the actual call went to the old code.
 We also checked [94 of 2,794 definitions in libuv](../docs/surveys/c-libuv-functions.csv).
 In a client of one getter, [changing Clang's Windows target](../docs/surveys/c-source-survey.md#can-a-correct-getter-give-a-different-answer)
 changed one byte and the answer for every negative limit.
+
+[Two Windows DLLs](../docs/surveys/c-windows-identity.md) make a
+separate obligation visible. Changing an LLD flag left both functions
+correct for every call but made their pointers compare equal in a
+helper. Any replacement whose address can escape must preserve the
+identity observations of its callers as well.
 
 The [SQLite frame writer](../docs/surveys/c-sqlite-frames.md) shows
 how to check an inlined function and substitute two calls independently.

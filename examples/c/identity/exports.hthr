@@ -1,0 +1,88 @@
+// Name pointer -> zero-based ordinal index -> exported RVA. Name
+// entries need not have the same index as the corresponding bodies.
+// Forwarders are outside this fragment. Every target must be in text.
+export import self::image;
+import std::word;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+
+namespace C::Dll {
+    struct Export {
+        name: List<u8>,
+        address: ℕ,
+    }
+
+    namespace Directory {
+        fn numbers(bytes: List<u8>, width, count: ℕ) → Option<List<ℕ>> {
+            match count generalizing (bytes) {
+                0 => Some([]),
+                k + 1 with (more) => {
+                    let x <- Bytes::read_le(width)(bytes);
+                    let tail <- more(x.snd);
+                    Some([x.fst, ..tail])
+                },
+            }
+        }
+
+        fn array(bytes: List<u8>, base, addr, width, count: ℕ) → Option<List<ℕ>> {
+            <- Option::guard((base + 40 <= addr) && (addr + width * count <= base + bytes.len()));
+            numbers(bytes.drop(addr - base), width, count)
+        }
+
+        fn pair(bytes: List<u8>, base: ℕ, text: Section, addresses, names, ords: List<ℕ>) → Option<List<Export>> {
+            match names generalizing (ords) {
+                [] => {
+                    <- Option::guard(ords.len() == 0);
+                    Some([])
+                },
+                [ptr, .._] with (rest) => match ords {
+                    [] => None,
+                    [i, ..is] => {
+                        <- Option::guard((base + 40 <= ptr) && (ptr < base + bytes.len()));
+                        let name <- Bytes::read_cstr(bytes.drop(ptr - base));
+                        let addr <- addresses.get(i);
+                        <- Option::guard((0 < name.len()) && text.contains(addr, 1));
+                        let tail <- rest(is);
+                        Some([Export::mk(name, addr), ..tail])
+                    },
+                },
+            }
+        }
+
+        fn read(bytes: List<u8>, base: ℕ, text: Section) → Option<List<Export>> {
+            let d <- Bytes::read_row([4, 4, 2, 2, 4, 4, 4, 4, 4, 4, 4])(bytes);
+            let (flags, _, _, _, _, _, n, m, eat, pointers, ordinals, _) := d.fst;
+            <- Option::guard((flags == 0) && (0 < n) && (m == n));
+            let addresses <- array(bytes, base, eat, 4, n);
+            let names <- array(bytes, base, pointers, 4, m);
+            let ords <- array(bytes, base, ordinals, 2, m);
+            pair(bytes, base, text, addresses, names, ords)
+        }
+    }
+
+    fn Image::exports(im: Image, file: List<u8>) → Option<List<Export>> {
+        let bytes <- im.data.view(file, im.dir, im.length);
+        Directory::read(bytes, im.dir, im.text)
+    }
+
+    struct Addresses {
+        direct: ℕ,
+        one: ℕ,
+        other: ℕ,
+        separate: ℕ,
+    }
+
+    // Require the entire sorted list of names. Here equality of one
+    // and other is possible even when their keys in the object differ.
+    fn Addresses::named(a: Addresses) → List<Export> {
+        [Export::mk(b"direct", a.direct), Export::mk(b"find_byte", a.one),
+            Export::mk(b"find_in_lanes", a.other), Export::mk(b"separate", a.separate)]
+    }
+
+    struct Directory(file: List<u8>, im: Image, a: Addresses) {
+        layout: read(file) = Some(im),
+        found: im.exports(file) = Some(a.named()),
+    }
+}

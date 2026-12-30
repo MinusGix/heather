@@ -9,7 +9,8 @@ is runnable. The [proposal](../../work/design-c.md) leaves the priority of
 | Pick a language version | [Profiles](#which-c-to-target) and [compiler acceptance](#what-worked-on-unchanged-sources) |
 | Use an existing semantics | [CompCert and Rocq](#what-to-reuse), [Cerberus and CN](#an-executable-comparison-for-the-difficult-cases) and [other systems](#other-targets-worth-borrowing-from) |
 | Import or replace a function | [The short example](../../examples/c/README.md#load-a-function), [carry a proof through a source edit](#a-different-loop-and-a-real-counterexample), [how many bytes are required](#when-do-the-searches-have-a-result), [the build](#getting-from-a-checkout-to-a-theorem) and [the replacement rule](#what-a-replacement-theorem-should-mean) |
-| Compare the emitted code | [zlib](c-zlib-functions.md), [the linked client](c-zlib-migration.md), [libuv on Windows](#can-a-correct-getter-give-a-different-answer), [SQLite](c-sqlite-frames.md) and [libuv through glibc](c-libuv-errno.md) |
+| Check many functions without a source proof for each | [Automatic checks of returns and memory access](c-frames.md), [every candidate](c-frames.csv) |
+| Compare the emitted code | [zlib](c-zlib-functions.md), [the linked client](c-zlib-migration.md), [function identity in Windows DLLs](c-windows-identity.md), [libuv on Windows](#can-a-correct-getter-give-a-different-answer), [SQLite](c-sqlite-frames.md) and [libuv through glibc](c-libuv-errno.md) |
 | Decide what to implement | [Wishlist and tests](#where-heather-needs-work), [trusted inputs](#what-was-checked-and-what-is-still-trusted) and [replay costs](#replay-measurements) |
 
 ## Recommendation
@@ -21,6 +22,13 @@ with Clang. Have a compiler resolve declarations, conversions and layout.
 Import one named function as data. Prove termination, safety and behavior of that data in Heather.
 Keep unsupported statements visible at their source locations. Change one
 function behind the same C interface and link the unchanged caller again.
+
+For a first pass, [give Heather a directory of ordinary objects](../../examples/c/README.md#check-returns-and-memory-access).
+It proved termination, preservation of registers, return and memory
+access for **182 of 2,120** global text definitions in six builds of
+zlib and libuv, including 20 stores. Nine paired functions needed
+different reads in the two compilers. A proof here leaves the value
+in the return register open. These counts overlap the source checks.
 
 The [zlib comparison](c-zlib-functions.md) starts with twelve CMake builds.
 Of 1,910 combinations
@@ -59,12 +67,29 @@ return](#when-the-machine-reads-half-the-member). Both meet the
 contract. We also [proved agreement between linked clients](#one-caller-two-compilers)
 mixing the two compilers on each target.
 
+[Five flag tests](c-libuv-flags.md) take the automatic checks all the
+way to the C result. For every word, GCC and Clang agree within each
+target. Two functions have a different answer on some inputs across
+targets. A real client requesting `UV_UDP_RECVMMSG` produced the same
+flags in all eight linked programs. One query returned 1 on Linux and
+0 on Windows, as specified by each build.
+
 The [enum comparison](#can-a-correct-getter-give-a-different-answer)
 is the most direct reason to keep the build in the theorem. The very
 same caller, public declarations and getter object gave different answers
 when we changed only Clang’s Windows target. Both answers met the C rules
 for the types those targets chose. The proof pinpoints the entire set of
 inputs on which this happens.
+
+[Two Windows DLLs](c-windows-identity.md) show why checking every
+individual function can still miss something. Both byte searches are
+correct on their entire input domain. With the C sources, `clang-cl`
+flags and objects held fixed, `/opt:icf` folded the functions to a
+single address. Comparing them directly returned false. Passing them
+to a separately compiled comparison returned true. Heather checks the
+source expressions, the object sections, the final export tables and
+both instruction paths. With `/opt:noicf` or `/opt:safeicf` both
+comparisons returned false.
 
 Two later experiments take the comparison beyond a named function.
 The [SQLite WAL writer](c-sqlite-frames.md) calls a four-byte helper
@@ -233,6 +258,15 @@ in another. Even `-pedantic-errors` permits some implementation names. Treat
 extensions as individually named semantic obligations.
 
 ### Same CPU, different data and calls
+
+[`uv_buf_init`](c-libuv-buffer.md) makes a good first test. Both
+targets have the same C body and the same result size and alignment.
+The Linux caller gets a pointer and a length in registers. The Windows
+caller passes a hidden address for the result, with length first in
+memory. GCC and Clang even write the members in opposite orders there.
+Heather read the selected declarations and body, computed the two
+layouts and checked all four objects for every valid pointer and
+unsigned length. All 35,652,672 calls in eight linked tests agreed.
 
 The script puts sizes and offsets into an initialized array in the object
 and extracts its bytes. `record` is `{ unsigned char tag; unsigned long count;
@@ -2322,7 +2356,7 @@ rule has no account of stack locals. It stops there.
 The 96 successful checks needed **25** distinct path proofs. Identical
 code under the same ABI can reuse those proofs. Each use must still
 pass the independent source, symbol, relocation and byte checks. The
-whole group replayed in the arena with 26,570 entries and
+whole group replayed in the arena with 26,584 entries and
 no axioms, unfinished entries or dependent entries.
 
 A control changed `38 14 07` to `38 0c 07` in both the object
@@ -2470,8 +2504,10 @@ preconditions. For real C we need to keep three quantifiers in view.
    the empty set of observations. Require progress and no new faults.
    If the API promises full equivalence, prove the reverse direction too.
 
-For a deterministic total read-only routine this reduces to the same answer
-and unchanged observable memory. That is why the direction of
+For a deterministic total read-only routine observed only by calls,
+this reduces to the same answer and unchanged observable memory.
+If addresses escape, check the [function identity relation](c-windows-identity.md)
+for the caller as well. That is why the direction of
 `Preserved` in the example suffices. It carries a successful source
 execution forward and the replacement is deterministic. That direction
 alone would permit a nondeterministic replacement to add a wrong answer.
@@ -2503,7 +2539,7 @@ proposals, with no change to the priority of other work.
 | Object identity, lifetimes and stores | [Shared allocations](../../examples/c/store), [pointer fragments](../../examples/c/pointer/heap.hthr), [a stale pointer](../../examples/c/pointer/controls.hthr), [resize, failure and release](c-libuv-resize.md) and the machine’s access rights | Connect a real allocator's internal layout and failure paths to the ownership model. Preserve provenance across permitted byte copies. Distinguish `memcpy`, `memmove` and an ordinary forward loop on overlap. Exercise one-past pointers and zero-length calls separately. |
 | Layout, types and provenance | [Native layouts](../../lib/native/c_abi/layout.hthr), their [correctness proof](../../lib/native/c_abi/sound.hthr), checked record declarations, conditional reads, [field writes](../../examples/c/buffer/heap.hthr), [pointer accessors](../../examples/c/pointer/file.hthr) and [following a stored pointer into a second object](../../examples/c/field/follow.hthr) | Show that a function pointer retained in memory still has a compatible type across translation units. Cover subobjects, padding, bit-fields, unions, effective type, indeterminate bytes, alignment, character access and valid pointer reconstruction. Equality of numeric addresses cannot settle all of these. |
 | Calls, effects and modular proofs | Explicit callee slots, [mutable callbacks](../../examples/c/install/finish.hthr), [failure and error effects](../../examples/c/resize/difference.hthr), [glibc's error getter](c-libuv-errno.md), [world interfaces](../../lib/std/world.hthr) and labelled steps | Extend the size wrapper to multiple translation units and a mutable out-parameter. Prove preconditions, returned ownership, allowed writes and observable events. Verify an allocator behind the import slot through failure, the Windows error getter and the return to C. Exercise `restrict` violations and separate, valid aliasing examples. |
-| Practical ABI and linker support | [System V](../../lib/native/c_abi/sysv.hthr), [ELF](../../lib/native/elf/bridge.hthr), linked executable segments, the COFF reader, [linked PE slices](../../examples/c/install/linkage.hthr) and [x86](../../lib/x86) | Derive the dynamic relocation and provider binding from the files and loader rules. Add an aggregate parameter, unwind metadata and a checked PE image. On a Windows builder run MSVC, clang-cl and MinGW with their actual headers and runtimes. |
+| Practical ABI and linker support | [System V](../../lib/native/c_abi/sysv.hthr), [a struct result under two ABIs](c-libuv-buffer.md), [ELF](../../lib/native/elf/bridge.hthr), linked executable segments, the COFF reader, [linked PE slices](../../examples/c/install/linkage.hthr), [named DLL exports](c-windows-identity.md) and [x86](../../lib/x86) | Derive the dynamic relocation and provider binding from the files and loader rules. Extend the two-section DLL reader to imported calls and unwind metadata. Add an aggregate parameter and preserve escaping function pointers through folding. On a Windows builder run MSVC, clang-cl and MinGW with their actual headers and runtimes. |
 | A C call from verified code | [An actual C leaf implements an import](c-zlib-migration.md#a-separate-check-through-the-heather-compiler) | Distinguish the internal convention from a C import. Use [the non-leaf comparison](c-zlib-migration.md#what-if-the-callee-needs-stack-alignment) as the acceptance test. Require a conforming stack at the call site, register and memory effects and return to the caller without recompiling the C callee with `-mstackrealign`. |
 | Proof authoring and checking | Typed positions, the statement compiler, [loop rules](../../examples/c/reductions.hthr), the arena checker and the smaller independent kernel | Generate proof obligations per statement, with source locations. Factor word arithmetic from control flow and share computations in conversion. Independently recheck both the small models and the large proofs. |
 | Cross-system reuse | [The K1 trust boundary](../trust-base.md) and the [export proposal](../../work/export-proofs.md) | Begin by aligning a single expression, a load and a loop step in two systems. A portable certificate needs a checked interpreter or sound translation in the receiving system and an assumptions report. An exported Rocq term cannot be cited in Heather today. |
@@ -2546,6 +2582,37 @@ the frontend, but had 8,266,919 nodes, above the command's 8,000,000
 node limit. This budget is separate from reduction fuel. The
 per-compiler split preserves all the checks and leaves the replay
 limits unchanged.
+
+A later comparison using the library at `8282ae485` made it possible
+to locate the costs. We read back the declarations by name, re-encoded
+the full linked list and required byte-for-byte equality with each
+replayed file before using its zero-based slot numbers.
+[The 142 unfinished or dependent entries](c-reference.csv) identify
+the declaration, owning module and wire digest. The same declaration
+can have different numbers in different projects.
+
+| Proof input | Entries in the complete arena replay | Reference unfinished | Reference dependent |
+| --- | ---: | ---: | ---: |
+| Benchmark and zlib graphs | 4,308 | 0 | 0 |
+| Statement correspondence | 4,332 | 0 | 0 |
+| Reordered loop test | 4,361 | 0 | 0 |
+| `source`, wrapper substitution and reader controls | 5,733 | 30 | 9 |
+| `search`, loaded `locate` | 6,330 | 13 | 8 |
+| `size-linux` and `size-windows`, each | 5,752 | 13 | 13 |
+| `write-linux` and `write-windows`, each | 5,957 | 7 | 4 |
+| `sqlite`, frame inputs | 5,927 | 6 | 2 |
+
+All ten arena replays used zero axioms. Three finished in the
+reference kernel at the default budget. In a separate run both
+kernels also finished the [first-match and invalid-read proofs](../../examples/c/first/wrong.hthr)
+in 4,459 entries. In all seven incomplete projects the small kernel
+ran out on [one short tokenization](../../examples/c/source/token.hthr).
+The name lists for each Linux and Windows pair agree, even though the
+proof inputs differ. An incomplete import includes expensive library
+proofs, test examples, and the actual proofs of parsing the concrete
+source. Making the tokenizer example faster alone would leave 82
+other unfinished occurrences in these runs. [Further analysis](../../issues/small-kernel-c-loops.md)
+should measure each contribution independently.
 
 The following measurements predate that integration.
 These are overlapping imports, **never additive**. Each row counts the

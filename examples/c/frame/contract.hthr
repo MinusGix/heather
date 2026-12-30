@@ -1,0 +1,100 @@
+// A first contract for unfamiliar library code. The input permission
+// describes at most one field of the first argument. A size of zero
+// grants only the eight return bytes. The thread may write no bytes.
+export import examples::c::object::features;
+export import examples::c::object::leaf;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::State::Regs;
+import x86::Syntax::General;
+import x86::Decode::Encodable;
+import x86::Encode::Portable;
+import std::word;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import std::core::bool;
+
+namespace C::Object::Frame {
+    // The baseline only proposes an instruction. Each certificate
+    // must still prove decoding for every supported CPU.
+    fn line(bytes: List<Byte>) → Option<AsmLine> {
+        let instr <- Encodable::decodeBytes(Portable::baseline(Mode::long64, [Feature::cmov]), bytes);
+        Some(AsmLine(bytes = bytes, instr = instr))
+    }
+
+    struct Input {
+        delta: ℕ,
+        size: ℕ,
+        features: List<Feature>,
+    }
+
+    fn inside(r: Range, a: Linear) → Bool { blt(Bits::toNat(a - r.start), r.size) }
+
+    namespace Input(q: Input) {
+        fn block(t: Target, v: View) → Range {
+            Range::mk(Act::moved(t.pointer(v), bv(q.delta, 64)), q.size)
+        }
+
+        fn grant(t: Target, v: View, code: Linear → Option<Byte>) → Rights {
+            Rights(reads = λ a => inside(v.top(), a) || inside(q.block(t, v), a),
+                writes = λ _ => false, code = code, features = q.features)
+        }
+
+        theorem stack(t: Target, v: View, code: Linear → Option<Byte>): q.grant(t, v, code).Reads(v.top()) {
+            λ a h => Inl(Bool::or_true_iff(a := inside(v.top(), a), b := inside(q.block(t, v), a)).mpr(Inl(leb_true(h))))
+        }
+
+        theorem field(t: Target, v: View, code: Linear → Option<Byte>): q.grant(t, v, code).Reads(q.block(t, v)) {
+            λ a h => Inl(Bool::or_true_iff(a := inside(v.top(), a), b := inside(q.block(t, v), a)).mpr(Inr(leb_true(h))))
+        }
+    }
+
+    fn additional(t: Target, v, w: View) → Sort {
+        match t {
+            sysv => Unit,
+            windows => w.gpr.rdi = v.gpr.rdi ∧ w.gpr.rsi = v.gpr.rsi,
+        }
+    }
+
+    struct Returned(t: Target, v, w: View) {
+        back: HasReturned(v, w),
+        memory: w.mem = v.mem,
+        vectors: w.vec = v.vec,
+        extra: additional(t, v, w),
+    }
+
+    struct Certificate(t: Target, file, name: List<Byte>, q: Input, code: Code) {
+        symbol: Leaf(t, file, name, code.bytes()),
+        decoded: Code::RightWith(q.features, code),
+        run: (own: Rights) → (v: View) → Program(own, v.rip, code)
+            → Called(own, v)
+            → own.Reads(q.block(t, v))
+            → Eventually(own, Returned(t, v), v),
+    }
+
+    namespace Certificate(
+        { t: Target }, { file, name: List<Byte> }, { q: Input }, { code: Code }, proof: Certificate(t, file, name, q, code)
+    ) {
+        fn Loaded(v: View, text: Linear → Option<Byte>) → Sort {
+            let at := proof.symbol.tables.text + proof.symbol.start;
+            q.grant(t, v, text).Holds(v.rip, file.drop(at).take(code.bytes().len()))
+        }
+
+        theorem returns(
+            v: View, text: Linear → Option<Byte>,
+            loaded: proof.Loaded(v, text),
+            sound: Rights::Sound(q.grant(t, v, text)),
+            lands: v.returnTo().to_nat() < 2 ^ 47, up: v.flags.df = false,
+        ): Eventually(q.grant(t, v, text), Returned(t, v), v) {
+            let own := q.grant(t, v, text);
+            have held: own.Holds(v.rip, code.bytes()) := { rw(proof.symbol.bytes.right); loaded };
+            have ready: own.Holds(v.rip, code.bytes() ++ []) := { rw(append_nil); held };
+            have present := Program::mk(sound, proof.decoded, Code::placed_in(own, v.rip, code, [], ready));
+            proof.run(own, v, present, Called::mk(q.stack(t, v, text), lands, up), q.field(t, v, text))
+        }
+    }
+}

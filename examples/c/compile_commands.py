@@ -1,4 +1,4 @@
-"""Select one POSIX C compilation and recover its preprocessing arguments.
+"""Select one C compilation on a POSIX host and recover its preprocessing arguments.
 
 Intentionally small. Never hand a command string or an arbitrary compiler option
 to a shell or driver. As with a manual -E, use this on trusted projects only.
@@ -40,6 +40,7 @@ def compiler(name, cwd, driver):
     found = shutil.which(name) if "/" not in name else str(cwd / name)
     if found and Path(found).is_absolute():
         choices = [driver] if driver else [os.environ.get("CLANG", "clang"), os.environ.get("GCC", "gcc"),
+                                           os.environ.get("CLANG_CL", "clang-cl"),
                                            os.environ.get("MINGW_CC", "x86_64-w64-mingw32-gcc")]
         for configured in choices:
             choice = shutil.which(configured)
@@ -47,7 +48,7 @@ def compiler(name, cwd, driver):
                 return os.path.abspath(choice)
     if driver:
         raise Unsupported(f"expected the configured driver {driver!r}, found {name!r}")
-    raise Unsupported(f"set CLANG, GCC or MINGW_CC to select the recorded driver {name!r}, or supply a .i")
+    raise Unsupported(f"set CLANG, CLANG_CL, GCC or MINGW_CC to select the recorded driver {name!r}, or supply a .i")
 
 
 def arguments(row):
@@ -76,9 +77,9 @@ def includes(cwd, option):
     return items
 
 
-def preprocess(cwd, argv, source, driver):
+def preprocess(cwd, argv, source, executable):
     """Keep option order and source spelling. Strip object and dependency outputs."""
-    cmd = [compiler(argv[0], cwd, driver), "-E"]
+    cmd = [executable, "-E"]
     mode = []
     inputs = []
     args = iter(argv[1:])
@@ -113,12 +114,67 @@ def preprocess(cwd, argv, source, driver):
 
 
 @dataclass
+class ClMode:
+    """Preserve clang-cl's C mode, including its Microsoft extensions, on the second pass."""
+
+    flags: list[str]
+    output: str | None
+
+    def frontend(self, driver, build_warnings):
+        checks = [] if build_warnings else ["/WX", "/clang:-Wuninitialized", "/clang:-Wvla"]
+        # The /clang: options move together to the end. A plain '-' would
+        # come before '-x cpp-output' and reprocess the expanded input.
+        return [driver, *self.flags, *checks, "/Zs", "/clang:-Xclang", "/clang:-ast-dump=json",
+                "/clang:-x", "/clang:cpp-output", "/clang:-"]
+
+    @classmethod
+    def select(cls, cwd, argv, source, executable):
+        if os.environ.get("CL") or os.environ.get("_CL_"):
+            raise Unsupported("record CL and _CL_ options in the database and unset them for clang-cl")
+        cmd, flags, inputs, outputs = [executable, "/E"], [], [], []
+        args = iter(argv[1:])
+        for arg in args:
+            if arg == "/c":
+                continue
+            if not arg.startswith(("-", "@")) and arg.endswith(".c") and (cwd / arg).resolve() == source:
+                inputs.append(arg)
+                cmd.append(arg)
+            elif arg == "/TC":
+                cmd.append(arg)
+            elif arg.startswith("/Fo"):
+                # clang-cl /Fo name.obj may ignore name.obj as a linker
+                # input and instead write the source stem plus .obj.
+                output = arg[3:]
+                if not output.endswith((".obj", ".o")) or output.startswith(("@", "-")):
+                    raise Unsupported("expected the object file in the same argument, as /Foname.obj")
+                outputs.append(output)
+            elif arg.startswith(("/I", "/D", "/U")):
+                value = arg[2:] or next(args, "")
+                if not value or value.startswith(("@", "-")):
+                    raise Unsupported(f"expected a plain argument for {arg[:2]}")
+                cmd.append(arg[:2] + value)
+            elif arg in ("/nologo", "/Brepro", "/std:c11", "/std:c17", "/clang:-ffreestanding",
+                         "/O1", "/O2", "/Od", "/Ox", "/Os", "/Ot", "/Gy", "/Gy-",
+                         "/GS", "/GS-", "/Zl", "/MD", "/MDd", "/MT", "/MTd",
+                         "/W0", "/W1", "/W2", "/W3", "/W4", "/WX", "/WX-"):
+                cmd.append(arg)
+                flags.append(arg)
+            else:
+                raise Unsupported(f"unknown clang-cl argument {arg!r}, supply a .i for this configuration")
+        if len(inputs) != 1 or len(outputs) > 1:
+            raise Unsupported("expected the selected .c once and at most one /Fo output")
+        probe = [executable, *flags, "/TC", "/clang:-dM", "/E", "-"]
+        return cmd, probe, cls(flags, outputs[0] if outputs else None)
+
+
+@dataclass
 class Compilation:
     directory: Path
     entry: int
     argv: list[str]
     cpp: list[str]
     probe: list[str]
+    cl: ClMode | None = None
 
     @property
     def language_flags(self):
@@ -138,7 +194,12 @@ class Compilation:
         source = cls.source(i, row)
         cwd = Path(row["directory"])
         args = arguments(row)
-        return cls(cwd, i, args, *preprocess(cwd, args, source, driver))
+        executable = compiler(args[0], cwd, driver)
+        if re.fullmatch(r"clang-cl(?:-\d+)?(?:\.exe)?", Path(executable).name):
+            if "arguments" not in row:
+                raise Unsupported("use an arguments array for clang-cl to avoid Windows command-line quoting")
+            return cls(cwd, i, args, *ClMode.select(cwd, args, source, executable))
+        return cls(cwd, i, args, *preprocess(cwd, args, source, executable))
 
     @classmethod
     def select(cls, database, path, entry=None):
@@ -168,10 +229,14 @@ def profile(data):
         target = "linux"
     elif b"__MINGW64__" in macros and macros.get(b"__SIZEOF_LONG__") == b"4":
         target = "mingw"
+    elif (b"_MSC_VER" in macros and b"__clang__" in macros and b"_WIN64" in macros
+          and b"_M_X64" in macros and macros.get(b"__SIZEOF_LONG__") == b"4"):
+        target = "windows"
     else:
-        raise Unsupported("expected Linux LP64 or MinGW LLP64")
+        raise Unsupported("expected x86-64 Linux LP64 or Windows LLP64")
     version = {b"199901L": "99", b"201112L": "11", b"201710L": "17", b"202311L": "23"}
     level = macros.get(b"__STDC_VERSION__")
     if level not in version:
         raise Unsupported(f"unsupported __STDC_VERSION__ {level!r}")
-    return target, ("c" if b"__STRICT_ANSI__" in macros else "gnu") + version[level]
+    # clang-cl permits MS extensions even with /std:c17.
+    return target, ("c" if target == "windows" or b"__STRICT_ANSI__" in macros else "gnu") + version[level]

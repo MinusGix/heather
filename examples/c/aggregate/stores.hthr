@@ -1,0 +1,72 @@
+// Two distinct fields, in either store order. Record what can be
+// read back and preserve all other bytes, including any padding.
+export import examples::c::frame::contract;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Aggregate {
+    struct Slot {
+        area: Range,
+        value: Bits(8 * area.size),
+        small: area.size <= 2 ^ 64,
+    }
+
+    namespace Slot(s: Slot) {
+        fn put(m: Bytewise) → Bytewise {
+            m.write(s.area.size, s.area.start, s.value)
+        }
+
+        fn Holds(m: Bytewise) → Sort {
+            m.word(8 * s.area.size, s.area.size, s.area.start) = s.value
+        }
+
+        theorem now(m: Bytewise): s.Holds(s.put(m)) {
+            Bytewise::word_written(m, _, _, _, s.value, Refl(), s.small)
+        }
+
+        theorem still(m: Bytewise, t: Slot, apart: t.area.Apart(s.area)): s.Holds(t.put(s.put(m))) {
+            Bytewise::same_word(_, _, 8 * s.area.size, s.area.size, s.area.start,
+                Bytewise::write_elsewhere(s.put(m), _, _, t.value, s.area, apart)).trans(s.now(m))
+        }
+
+        theorem elsewhere(m: Bytewise, a: Linear, miss: Frame::inside(s.area, a) = false): s.put(m)(a) = m(a) {
+            Bytewise::write_out(m, _, _, s.value, a, miss)
+        }
+
+        theorem kept(m: Bytewise, v: View, apart: s.area.Apart(v.top())):
+            s.put(m).word(64, 8, v.gpr.rsp) = m.word(64, 8, v.gpr.rsp)
+        {
+            Bytewise::same_word(_, _, 64, 8, v.gpr.rsp, Bytewise::write_elsewhere(m, _, _, s.value, v.top(), apart))
+        }
+    }
+
+    struct Stored(a, b: Slot, v: View, after: Bytewise) {
+        one: a.Holds(after),
+        other: b.Holds(after),
+        rest: (x: Linear) → Frame::inside(a.area, x) = false → Frame::inside(b.area, x) = false → after(x) = v.mem(x),
+        back: after.word(64, 8, v.gpr.rsp) = v.returnTo(),
+    }
+
+    namespace Stored({ a, b: Slot }, { v: View }, { after: Bytewise }, h: Stored(a, b, v, after)) {
+        theorem swap: Stored(b, a, v, after) {
+            Stored::mk(h.other, h.one, λ x g f => h.rest(x, f, g), h.back)
+        }
+
+        theorem lands(start: v.returnTo().to_nat() < 2 ^ 47): after.word(64, 8, v.gpr.rsp).to_nat() < 2 ^ 47 {
+            rw(h.back);
+            start
+        }
+    }
+
+    theorem pair(
+        a, b: Slot, v: View,
+        fields: a.area.Apart(b.area),
+        first: a.area.Apart(v.top()),
+        second: b.area.Apart(v.top()),
+    ): Stored(a, b, v, b.put(a.put(v.mem))) {
+        Stored::mk(a.still(v.mem, b, Range::swap(_, _, fields)), b.now(a.put(v.mem)),
+            λ x f g => b.elsewhere(a.put(v.mem), x, g).trans(a.elsewhere(v.mem, x, f)),
+            b.kept(a.put(v.mem), v, second).trans(a.kept(v.mem, v, first)))
+    }
+}

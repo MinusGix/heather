@@ -1,0 +1,105 @@
+// The linked instructions return a C int in EAX. SETE writes just
+// AL. The preceding XOR clears the rest of the return register.
+export import self::exports;
+export import examples::c::zobject::immediate;
+import std::word;
+import std::data::bitvec::ring;
+import x86::Thread::Pieces;
+import x86::Thread::Operands;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Asm;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+
+namespace C::Dll {
+    fn clear → AsmLine {
+        asm([0x31, 0xc0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax))
+    }
+
+    fn direct → Code { [clear, asm([0xc3], Asm::ret)] }
+
+    fn helper → Code {
+        [
+            clear,
+            asm([0x48, 0x39, 0xd1], Asm::cmp(Size::b64, Gpr::rcx, Gpr::rdx)),
+            asm([0x0f, 0x94, 0xc0], Instr::bitOps(BitOps::setcc(Cond::equal,
+                RegMem::reg(Reg::low(Size::b8, Gpr::rax))))),
+            asm([0xc3], Asm::ret),
+        ]
+    }
+
+    fn load(reg: Gpr, modrm, n: ℕ) → AsmLine {
+        let addr := Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(n, 64), addressSize = Size16Up::b64);
+        asm([0x48, 0x8d, modrm, n % 256, (n / 256) % 256, (n / 65536) % 256, (n / 16777216) % 256],
+            Instr::move(Move::lea(Size16Up::b64, reg, addr)))
+    }
+
+    struct Deltas {
+        first: ℕ,
+        second: ℕ,
+    }
+
+    fn separate(d: Deltas) → Code {
+        [load(Gpr::rcx, 0x0d, d.first), load(Gpr::rdx, 0x15, d.second),
+            asm([0xe9, 0x0d, 0x00, 0x00, 0x00], Asm::jmp(bv(13, 64)))]
+    }
+
+    fn result(b: Bool) → Linear { Bits::ofBool(64, b) }
+
+    fn compare(x, y: Linear) → Bool { beq(x - y, bv(0, 64)) }
+
+    fn Addresses::test(a: Addresses) → Bool { compare(bv(a.one, 64), bv(a.other, 64)) }
+
+    theorem set_al(x: Linear, bit: Bool):
+        Bits::zext(64, Bits::zext(32, x) ⊕ Bits::zext(32, x)).splice(0, Bits::ofBool(8, bit)) = result(bit)
+    {
+        rw(Bits::cleared(x));
+        match bit {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem direct_returns(
+        { own: Rights }, v: View,
+        g: Called(own, v),
+        p: Program(own, v.rip, direct),
+    ): Eventually(own, ZObject::Returned(v, result(false)), v) {
+        Program::run(own := own, base := v.rip, lines := direct, p, [],
+            ZObject::Returned(v, result(false)), 0, v, Linear::plus_zero(v.rip).symm, λ us =>
+            (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, ZObject::Returned::mk(
+                HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), Bits::cleared(v.gpr.rax), Refl(), Refl(), Refl(),
+            ))))
+    }
+
+    // A single load bias cancels. The result is valid at any base
+    // where the code can be loaded, including non-preferred bases.
+    theorem cancel(b, x, y: Linear): compare(b + x, b + y) = compare(x, y) {
+        have same: x - y + (b + y) = b + x := {
+            rw(BitVec::add_comm(b, y), -BitVec::add_assoc(x - y, y, b), BitVec::sub_add_cancel(x, y),
+                BitVec::add_comm(x, b))
+        };
+        have diff: b + x - (b + y) = x - y := {
+            rw(-same, BitVec::add_sub_cancel(x - y, b + y))
+        };
+        rw(compare, diff)
+    }
+
+    struct Resolved(a: Addresses, d: Deltas) {
+        first: bv(a.separate, 64) + bv(7, 64) + bv(d.first, 64) = bv(a.one, 64),
+        second: bv(a.separate, 64) + bv(14, 64) + bv(d.second, 64) = bv(a.other, 64),
+    }
+
+    theorem relative(
+        base, pc: Linear, site, width, delta, target: ℕ,
+        start: pc = base + bv(site, 64),
+        reaches: bv(site, 64) + bv(width, 64) + bv(delta, 64) = bv(target, 64),
+    ): Act::moved(pc + bv(width, 64), bv(delta, 64)) = base + bv(target, 64) {
+        rw(-Follows::moved_sum(pc + bv(width, 64), bv(delta, 64)), start,
+            BitVec::add_assoc(base, bv(site, 64), bv(width, 64)),
+            BitVec::add_assoc(base, bv(site, 64) + bv(width, 64), bv(delta, 64)), reaches)
+    }
+}

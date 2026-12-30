@@ -5,6 +5,7 @@ function. Never extend it to the next symbol, add cold sections, or treat a
 range measurement as a proof of instruction semantics.
 """
 
+from dataclasses import dataclass
 from struct import Struct
 
 from read import sha256
@@ -45,10 +46,23 @@ def records(data):
             raise ValueError("expected executable .text")
         sections[name] = i + 1, off, length, reloc, nrel
 
+    refs, functions = {}, {}
+    for i, name, start, section, kind, storage in symbols(data, table, nsyms):
+        if (storage == 3 and not kind and not start and name in sections
+                and section == sections[name][0]):
+            refs[i] = name
+        if (storage in (2, 3) and kind == 0x20 and b".text" in sections
+                and section == sections[b".text"][0]):
+            if name in functions:
+                raise ValueError(f"duplicate COFF function {name!r}")
+            functions[name] = start
+    return sections, refs, functions
+
+
+def symbols(data, table, nsyms):
     strings = table + nsyms * SYMBOL.size
     size, = WORD.unpack(checked_slice(data, strings, WORD.size))
     pool = checked_slice(data, strings, size)
-    refs, functions = {}, {}
     i = 0
     while i < nsyms:
         raw, start, section, kind, storage, aux = SYMBOL.unpack_from(data, table + i * SYMBOL.size)
@@ -60,18 +74,38 @@ def records(data):
             name = pool[pos:end]
         else:
             name = raw.rstrip(b"\0")
-        if (storage == 3 and not kind and not start and name in sections
-                and section == sections[name][0]):
-            refs[i] = name
-        if (storage in (2, 3) and kind == 0x20 and b".text" in sections
-                and section == sections[b".text"][0]):
-            if name in functions:
-                raise ValueError(f"duplicate COFF function {name!r}")
-            functions[name] = start
+        yield i, name, start, section, kind, storage
         i += aux + 1
     if i != nsyms:
         raise ValueError("truncated auxiliary symbols")
-    return sections, refs, functions
+
+
+@dataclass(frozen=True)
+class Contribution:
+    section: int
+    offset: int
+    length: int
+
+
+def packaged(data, name):
+    """A hint for Coff::packaged. Several different sections can all be named .text."""
+    machine, count, _, tab, n, optional, _ = HEADER.unpack(checked_slice(data, 0, HEADER.size))
+    if machine != 0x8664 or optional or not HEADER.size + count * SECTION.size <= tab <= len(data):
+        raise ValueError("expected ordinary x64 COFF")
+    matches = [(section, start) for _, key, start, section, kind, storage in symbols(data, tab, n)
+               if key == name.encode("ascii") and kind == 0x20 and storage == 2]
+    if len(matches) != 1:
+        raise ValueError(f"expected one external function symbol for {name!r}")
+    section, start = matches[0]
+    if not 1 <= section <= count:
+        raise ValueError("expected a function defined in this file")
+    pos = HEADER.size + (section - 1) * SECTION.size
+    raw, _, _, size, offset, _, _, _, _, flags = SECTION.unpack_from(data, pos)
+    if not flags & 0x1000:
+        return None
+    if raw.rstrip(b"\0") != b".text" or start or not size or offset + size > tab:
+        raise ValueError("expected a packaged function at the start of a .text section")
+    return Contribution(section, offset, size)
 
 
 def unwind(data, sections, refs):

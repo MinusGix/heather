@@ -1,0 +1,114 @@
+// One ordinary struct returned by value. Its two members have types
+// char * and an alias of unsigned long. Keep member order, assignment
+// order, and the names of the objects distinct.
+export import examples::c::source::typedef;
+import std::core::option;
+
+namespace C::Source::Aggregate {
+    struct File {
+        alias: Text,
+        record: Text,
+        definition: Text,
+    }
+
+    struct Fields {
+        ty: Text,
+        base: Text,
+        count: Text,
+        pointer_first: Bool,
+    }
+
+    struct Statement {
+        member: Text,
+        rhs: Text,
+    }
+
+    struct Body {
+        id: Text,
+        pointer: Text,
+        length: Text,
+        local: Text,
+        first: Statement,
+        second: Statement,
+    }
+
+    fn pointer_name(env: Types) → Parser<Text, Text> {
+        symbol(b"char").then(symbol(b"*")).then(name(env))
+    }
+
+    fn fields(env: Types, alias: Text) → Parser<Text, Fields> {
+        let id <- symbol(b"typedef").then(symbol(b"struct")).then(name(env)).before(symbol(b"{"));
+        let p := pointer_name(env).before(symbol(b";"));
+        let n := symbol(alias).then(name(env)).before(symbol(b";"));
+        let a := {
+            let base <- p;
+            let count <- n;
+            Parser::pure(Fields::mk(id, base, count, true))
+        };
+        let b := {
+            let count <- n;
+            let base <- p;
+            Parser::pure(Fields::mk(id, base, count, false))
+        };
+        a.or(b).before(symbol(b"}")).before(symbol(id)).before(symbol(b";"))
+    }
+
+    fn set_member(env: Types, local: Text) → Parser<Text, Statement> {
+        let member <- symbol(local).then(symbol(b".")).then(name(env)).before(symbol(b"="));
+        let rhs <- symbol(b"0").or(name(env)).before(symbol(b";"));
+        Parser::pure(Statement::mk(member, rhs))
+    }
+
+    fn definition(env: Types, ty: Text) → Parser<Text, Body> {
+        let id <- symbol(ty).then(name(env)).before(symbol(b"("));
+        let p <- pointer_name(env).before(symbol(b","));
+        let n <- symbol(b"unsigned").then(symbol(b"int")).then(name(env)).before(symbol(b")"));
+        let v <- symbol(b"{").then(symbol(ty)).then(name(env)).before(symbol(b";"));
+        let a <- set_member(env, v);
+        let b <- set_member(env, v);
+        let _ <- symbol(b"return").then(symbol(v)).then(symbol(b";")).then(symbol(b"}"));
+        Parser::pure(Body::mk(id, p, n, v, a, b))
+    }
+
+    // The bool selects the parameter or the integer literal zero.
+    // The latter is also a null pointer constant in this grammar.
+    inductive Assignment {
+        pointer(input: Bool),
+        length(input: Bool),
+    }
+
+    struct Function {
+        fields: Fields,
+        id: Text,
+        first: Assignment,
+        second: Assignment,
+    }
+
+    fn resolve(s: Fields, f: Body, stmt: Statement) → Option<Assignment> {
+        let zero := stmt.rhs == b"0";
+        if stmt.member == s.base && (zero || stmt.rhs == f.pointer) {
+            Some(Assignment::pointer(stmt.rhs != b"0"))
+        } else if stmt.member == s.count && (zero || stmt.rhs == f.length) {
+            Some(Assignment::length(stmt.rhs != b"0"))
+        } else {
+            None
+        }
+    }
+
+    fn read(m: DataModel, file: File) → Option<Function> {
+        let scope <- Typedef::resolve(m, [file.alias]);
+        let alias <- match scope {
+            [(id, Typedef::Kind::ulong)] => Some(id),
+            _ => None,
+        };
+        let env := Typedef::widths(m, scope);
+        let s <- whole_text(fields(env, alias), file.record);
+        <- Option::guard(s.base != s.count);
+        let f <- whole_text(definition(env, s.ty), file.definition);
+        <- Option::guard(s.ty != f.id && s.ty != f.pointer && s.ty != f.length && s.ty != f.local);
+        <- Option::guard(f.pointer != f.length && f.local != f.pointer && f.local != f.length);
+        let a <- resolve(s, f, f.first);
+        let b <- resolve(s, f, f.second);
+        Some(Function::mk(s, f.id, a, b))
+    }
+}

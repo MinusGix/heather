@@ -1,0 +1,101 @@
+// A clang-cl /Gy function may start at zero in its own .text section.
+// Check the section symbol, auxiliary definition, external key and
+// selection policy together. This route accepts only NODUPLICATES and
+// no relocations. It does not predict which address the linker will use.
+export import self::leaf;
+import std::word;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::window;
+
+namespace C::Object {
+    namespace Coff {
+        fn runs_alone(rows: List<Bytes::Row(symbol)>, pool, name: List<u8>, index, size, skip: ℕ) → Bool {
+            match rows generalizing (skip) {
+                [] => false,
+                [row, ..tail] with (rest) => match skip {
+                    0 => {
+                        let (a, b, value, section, kind, storage, aux, _) := row;
+                        if section = index {
+                            // IMAGE_AUX_SYMBOL.Section is read in the same 18
+                            // bytes as a normal symbol. The two 16-bit counts
+                            // for relocations and lines must both be zero.
+                            match tail {
+                                [definition, key, .._] => {
+                                    let (length, counts, _, number, selection, hi, top, _) := definition;
+                                    let (x, y, start, at, ty, sc, more, _) := key;
+                                    (a == 0x7865742e) && (b == 0x74) && (value == 0) && (kind == 0)
+                                                    && (storage == 3) && (aux == 1) && (length == size) && (counts == 0)
+                                                && (number == index) && (selection == 1) && (hi == 0) && (top == 0)
+                                            && (start == 0) && (at == index) && (ty == 0x20) && (sc == 2) && (more == 0)
+                                        && (symbol_name(x, y, pool) == Some(name))
+                                },
+                                _ => false,
+                            }
+                        } else {
+                            rest(aux)
+                        }
+                    },
+                    k + 1 => rest(k),
+                },
+            }
+        }
+
+        // Return both the one-based section number and the file offset.
+        fn packaged(file, name: List<u8>, length: ℕ) → Option<ℕ × ℕ> {
+            let first <- Bytes::read_row(header)(file);
+            let (machine, count, _, tab, n, optional, _, _) := first.fst;
+            <- Option::guard((machine == 0x8664) && (optional == 0) && (count < 0x8000)
+                && (0 < name.len()) && (0 < length) && (20 + count * 40 <= tab));
+            let sections <- Bytes::read_rows(section, count)(first.snd);
+            let pool := tab + n * 18;
+            let len <- Bytes::read_le(4)(file.drop(pool));
+            <- Option::guard(4 <= len.fst);
+            let strings <- file.slice(pool, len.fst);
+            let rows <- Bytes::read_rows(symbol, n)(file.drop(tab));
+            let all <- external(rows, strings, name, 0);
+            let entry <- unique(all);
+            let index := entry.index;
+            <- Option::guard((entry.start == 0) && (0 < index) && (index <= count));
+            let row <- sections.get(index - 1);
+            let (label, _, addr, size, at, _, _, rel, lines, flags, _) := row;
+            <- Option::guard((label == 0x747865742e) && (addr == 0) && (size == length)
+                            && (20 + count * 40 <= at) && (at + size <= tab)
+                        && (rel == 0) && (lines == 0)
+                    && ((flags / 32) % 2 == 1) && ((flags / 4096) % 2 == 1)
+                && ((flags / 0x1000000) % 2 == 0) && (flags / 0x20000000 == 3));
+            <- Option::guard(runs_alone(rows, strings, name, index, size, 0));
+            Some((index, at))
+        }
+    }
+
+    struct Packaged(file, name, body: List<u8>) {
+        section: ℕ,
+        offset: ℕ,
+        symbol: Coff::packaged(file, name, body.len()) = Some((section, offset)),
+        contents: file.slice(offset, body.len()) = Some(body),
+    }
+
+    inductive Location(t: Target, file, name, body: List<u8>) {
+        plain(leaf: Leaf(t, file, name, body)),
+        packaged(windows: t = Target::windows, part: Packaged(file, name, body)),
+    }
+
+    namespace Location({ t: Target }, { file, name, body: List<u8> }, loc: Location(t, file, name, body)) {
+        fn offset → ℕ {
+            match loc {
+                plain(l) => l.tables.text + l.start,
+                packaged(_, p) => p.offset,
+            }
+        }
+
+        theorem bytes: loc.offset() + body.len() <= file.len() ∧ body = file.drop(loc.offset()).take(body.len()) {
+            match loc {
+                plain(l) => l.bytes,
+                packaged(_, p) => List::slice_some(file, p.offset, body.len(), body, p.contents),
+            }
+        }
+    }
+}

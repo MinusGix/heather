@@ -730,6 +730,20 @@ length locate(const octet *start, length end, octet key) {
     require(good["status"] == "import checked" and bad["status"] == "unchecked" and "checked" not in bad, bad)
     print("Renamed search proved. Opposite comparison imported but failed the behavior check.", flush=True)
 
+    # The early return has a different graph. Both returns must agree
+    # with the value returned by the original loop.
+    early = HERE / "early.c"
+    changed = prove(tmp, early, "find_byte", "find_byte")
+    require(changed["contract"]["rule"].endswith("/early.hthr"), changed["contract"])
+    missed = tmp / "missed.c"
+    missed.write_bytes(early.read_bytes().replace(b"return i;", b"return n;", 1))
+    attempt = tmp / "missed"
+    run = subprocess.run([sys.executable, HERE / "read.py", missed, "find_byte", "--load", attempt,
+                          "--prove-as", "find_byte"], text=True, capture_output=True)
+    require(run.returncode == 1 and "Contract::early(" in run.stderr
+            and json.loads((attempt / "receipt.json").read_bytes())["status"] == "unchecked", run.stderr)
+    print("Early return proved. Returning n on the first match failed.", flush=True)
+
     # Check a real source load and prove the imported body, independently
     # of our SQLite checkout. Both last-store choices are well typed.
     emit = tmp / "packet.c"

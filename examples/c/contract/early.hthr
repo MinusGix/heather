@@ -1,0 +1,11 @@
+// The changed search shares the benchmark contract even though the
+// two statement trees no longer emit the same graph.
+export import self::transfer_search;
+import examples::c::first::statements;
+import examples::c::loaded;
+
+namespace C::Contract {
+    theorem early(q: Input, parsed: q.TreeAt(Imported::find_byte.sig, First::form.changed())): First(q) {
+        still_first(q, First::form, parsed, Refl())
+    }
+}

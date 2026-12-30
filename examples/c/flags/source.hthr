@@ -1,0 +1,130 @@
+// A preprocessed flag test. Read the explicit enumerator values in
+// their declaration and the int-returning function that names them.
+// Repeated mask values under different names are perfectly ordinary.
+export import examples::c::source::expressions;
+import std::core::option;
+import std::data::list::mem;
+import std::data::bitvec::core;
+
+namespace C::Source::Flag {
+    fn Constants → Sort { List<Text × u32> }
+
+    fn positive_int(s: Text) → Option<u32> {
+        match integer(s) {
+            Some(Raw::number(32, true, n)) => Some(BitVec::of_nat(n)),
+            _ => None,
+        }
+    }
+
+    fn enumerator → Parser<Text, Text × u32> {
+        let id <- name(standard).before(symbol(b"="));
+        let x <- Parser::recognize(positive_int, "an int literal");
+        Parser::pure((id, x))
+    }
+
+    fn enumeration → Parser<Text, Constants> {
+        symbol(b"enum").then(symbol(b"{")).then(enumerator.separated(symbol(b",")))
+            .before(symbol(b"}")).before(symbol(b";"))
+    }
+
+    fn find(xs: Constants, id: Text) → Option<u32> {
+        match xs.filter(λ item => item.fst == id) {
+            [item] => Some(item.snd),
+            _ => None,
+        }
+    }
+
+    // Read a typedef and the selected field declaration. The enclosing
+    // record and its measured layout are supplied by the translation unit.
+    fn alias → Parser<Text, Text × Text> {
+        let tag <- symbol(b"typedef").then(symbol(b"struct")).then(name(standard));
+        let ty <- name(standard).before(symbol(b";"));
+        Parser::pure((tag, ty))
+    }
+
+    fn member → Parser<Text, Text> {
+        symbol(b"unsigned").then(symbol(b"int")).then(name(standard)).before(symbol(b";"))
+    }
+
+    inductive Test {
+        any(mask: u32),
+        unless(mask, exclude: u32),
+    }
+
+    // The enum constants have type int. With an unsigned int field,
+    // the usual arithmetic conversions give unsigned int. Both logical
+    // negation and comparison with zero produce an int with value 0 or 1.
+    fn truth(x, mask: u32) → Bool { (x & mask) != 0 }
+
+    fn Test::result(q: Test, x: u32) → u32 {
+        let yes := match q {
+            any(a) => truth(x, a),
+            unless(a, b) => truth(x, a) && (! truth(x, b)),
+        };
+        if yes { 1 } else { 0 }
+    }
+
+    fn masked(scope: Constants, p, field: Text) → Parser<Text, u32> {
+        let arg := symbol(p).or(grouped(symbol(p)));
+        grouped(arg.then(symbol(b"->")).then(symbol(field)).then(symbol(b"&"))
+            .then(Parser::recognize(λ id => if id == p { None } else { find(scope, id) }, "an enumerator")))
+    }
+
+    fn statement(scope: Constants, p, field: Text) → Parser<Text, Test> {
+        let term := masked(scope, p, field);
+        let twice := symbol(b"!").then(symbol(b"!")).then(term).map(Test::any);
+        let nonzero := grouped(term.before(symbol(b"!=")).before(symbol(b"0"))).map(Test::any);
+        let both := {
+            let a <- term.before(symbol(b"&&")).before(symbol(b"!"));
+            let b <- term;
+            Parser::pure(Test::unless(a, b))
+        };
+        let direct := symbol(b"return").then(twice.or(nonzero.attempt()).or(both)).before(symbol(b";"));
+        let branch := symbol(b"if").then(term).before(symbol(b"return")).before(symbol(b"1")).before(symbol(b";"))
+            .before(symbol(b"return")).before(symbol(b"0")).before(symbol(b";")).map(Test::any);
+        direct.or(branch)
+    }
+
+    struct Definition {
+        id: Text,
+        ty: Text,
+        field: Text,
+        test: Test,
+    }
+
+    fn function(scope: Constants, ty, field: Text) → Parser<Text, Definition> {
+        let id <- symbol(b"int").then(name(standard)).before(symbol(b"("));
+        let p <- symbol(b"const").then(symbol(ty)).then(symbol(b"*")).then(name(standard)).before(symbol(b")"));
+        let test <- symbol(b"{").then(statement(scope, p, field)).before(symbol(b"}"));
+        Parser::pure(Definition::mk(id, ty, field, test))
+    }
+
+    struct Input {
+        typedef_: Text,
+        member_: Text,
+        enum_: Text,
+        function_: Text,
+    }
+
+    fn read(q: Input) → Option<Definition> {
+        let pair <- whole_text(alias, q.typedef_);
+        let field <- whole_text(member, q.member_);
+        let values <- whole_text(enumeration, q.enum_);
+        whole_text(function(values, pair.snd, field), q.function_)
+    }
+
+    // A different expansion can return an int without ever using the
+    // argument. In that case there is no field or enum to bind.
+    fn independent(ty: Text) → Parser<Text, Text × u32> {
+        let id <- symbol(b"int").then(name(standard)).before(symbol(b"("));
+        let _ <- symbol(b"const").then(symbol(ty)).then(symbol(b"*")).then(name(standard)).before(symbol(b")"));
+        let x <- symbol(b"{").then(symbol(b"return")).then(Parser::recognize(positive_int, "an int literal"))
+            .before(symbol(b";")).before(symbol(b"}"));
+        Parser::pure((id, x))
+    }
+
+    fn fixed(decl, body: Text) → Option<Text × u32> {
+        let pair <- whole_text(alias, decl);
+        whole_text(independent(pair.snd), body)
+    }
+}
