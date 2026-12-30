@@ -63,3 +63,38 @@ def check(samples, data):
             writes.update(w for _, w in pairs)
             extra += sum(i >> 8 != i & 255 for i in half)
     return mismatches, common, (extra, len(writes)) if have else None
+
+@dataclass(frozen=True)
+class Wide:
+    bits: int
+    start: int
+    end: int
+
+    def input(self):
+        return [self.bits, self.start, self.end]
+
+    def expected(self):
+        count = self.end - self.start
+        if self.bits == 32:
+            pal = min(self.end, 65536) - min(self.start, 65536)
+            # Palindromic NaNs occur once per prefix, in two runs.
+            overlap = sum(max(0, min(self.end, k + 128) - max(self.start, k))
+                          for k in (0x7f80, 0xff80))
+            return [count, count, pal, count - pal + overlap]
+        pal = min(self.end, 4096) - min(self.start, 4096)
+        # One palindrome per sign/exponent, including the two with
+        # all exponent bits set. Their reflected fractions are nonzero.
+        overlap = sum(self.start <= k < self.end for k in (2047, 4095))
+        return [count + pal, count + pal, pal, count + overlap]
+
+
+def wide_blocks():
+    return [Wide(bits, start, min(start + 32768, end))
+            for bits, end in ((32, 130816), (64, 1 << 21))
+            for start in range(0, end, 32768)]
+
+
+def wide_observation(raw):
+    if type(raw) is not list or len(raw) != 4 or any(type(n) is not int or n < 0 for n in raw):
+        raise ValueError("expected four counts for a wide word block")
+    return raw

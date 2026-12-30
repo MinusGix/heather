@@ -1,0 +1,61 @@
+// Split a memory image into equal halves. Read each half from
+// the outside in. Reversing the image exchanges the two numbers.
+import self::byte_words;
+import std::data::list::facts;
+
+namespace Endian {
+    fn base(w: ℕ) → ℕ { 256 ^ w }
+
+    fn two(w, a, b: ℕ) → List<u8> { Bytes::write_le(w, a).rev() ++ Bytes::write_le(w, b) }
+
+    fn front(w: ℕ, bs: List<u8>) → ℕ { RawBytes::value(bs.take(w).rev()) }
+
+    fn rear(w: ℕ, bs: List<u8>) → ℕ { RawBytes::value(bs.drop(w)) }
+
+    theorem read_low(w, n: ℕ, ok: n < base(w)): RawBytes::value(Bytes::write_le(w, n)) = n {
+        rw(RawBytes::value, RawBytes::reverse);
+        Bytes::be_value_write_be(w, n, RawBytes::fit(w, n, ok))
+    }
+
+    theorem length(w, a, b: ℕ): two(w, a, b).len() = w + w {
+        rw(two, len_append, rev_len, Bytes::write_le_len, Bytes::write_le_len);
+        Refl()
+    }
+
+    theorem reverse(w, a, b: ℕ): two(w, a, b).rev() = two(w, b, a) { rw(two, rev_append, rev_involutive); Refl() }
+
+    priv theorem take_prefix(w: ℕ, xs, ys: List<u8>, size: xs.len() = w): (xs ++ ys).take(w) = xs {
+        rw(-size);
+        take_append_len(xs, ys)
+    }
+
+    priv theorem drop_prefix(w: ℕ, xs, ys: List<u8>, size: xs.len() = w): (xs ++ ys).drop(w) = ys {
+        have eq := drop_len_take(xs, xs.len(), ys, le_refl(_));
+        rw(take_len, size) in eq;
+        eq
+    }
+
+    theorem visible(w, a, b: ℕ, x: a < base(w), y: b < base(w)):
+        front(w, two(w, a, b)) = a ∧ rear(w, two(w, a, b)) = b
+    {
+        have len := rev_len(Bytes::write_le(w, a)).trans(Bytes::write_le_len(w, a));
+        rw(front, rear, two, take_prefix(w, _, _, len), drop_prefix(w, _, _, len), rev_involutive);
+        ⟨read_low(w, a, x), read_low(w, b, y)⟩
+    }
+
+    theorem split(w: ℕ, bs: List<u8>, size: bs.len() = w + w):
+        front(w, bs) < base(w) ∧ rear(w, bs) < base(w) ∧ two(w, front(w, bs), rear(w, bs)) = bs
+    {
+        have first := rev_len(bs.take(w)).trans(len_take(bs, w, by omega));
+        have second: bs.drop(w).len() = w := { rw(len_drop); by omega };
+        have f := RawBytes::bound(bs.take(w).rev());
+        have r := RawBytes::bound(bs.drop(w));
+        have a := RawBytes::write_value(bs.take(w).rev());
+        have b := RawBytes::write_value(bs.drop(w));
+        rw(first) in f;
+        rw(second) in r;
+        rw(first) in a;
+        rw(second) in b;
+        ⟨f, r, { rw(two, front, rear, a, b, rev_involutive); take_append_drop(bs, w) }⟩
+    }
+}

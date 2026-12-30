@@ -1,0 +1,55 @@
+// Work with a format whose sign and exponent fit in the first
+// half of the word. Each sign then has 2^k high halves of NaNs,
+// where k is the number of fraction bits left in that half.
+import self::endian_table;
+import self::endian_fields;
+
+namespace Endian {
+    struct Lane(t: ArrayElement, w, l, p: ℕ) {
+        width: t.row().size = w + w,
+        start: 0 < l,
+        limit: base(w) = size(l, p),
+        test: ∀ bs: List<u8>, bs.len() = w + w
+            → (t.from_raw_bytes(bs, true) = AsNumber(JSNumber::nan)
+                ↔ l * base(w) < Interchange::magnitude(RawBytes::value(bs), (l + p) * base(w))),
+    }
+
+    priv theorem limit(
+        w, l, p: ℕ,
+        full: (l + p) * base(w) + (l + p) * base(w) = 2 ^ ((w + w) * 8),
+    ): base(w) = size(l, p) {
+        have pos: 0 < base(w) := pow_pos(256, w, by decide);
+        have bound: 2 ^ ((w + w) * 8) = base(w) * base(w) := { rw(add_mul_distr, pow_add, RawBytes::capacity); Refl() };
+        rw(-add_mul_distr, bound) in full;
+        mul_cancel_r(_, _, base(w), λ h => by omega, full.symm)
+    }
+
+    fn layout(
+        t: ArrayElement,
+        w: ℕ,
+        width: t.row().size = w + w,
+        F: Format,
+        fmt: Interchange::Layout(F, w + w),
+        k: ℕ,
+        bits: F.frac = k + w * 8,
+        widen: Float(F) → JSNumber,
+        flag: ∀ x: Float(F), Float::is_nan(binary64, widen(x)) = Float::is_nan(F, x),
+        read: ∀ bs: List<u8>, t.from_raw_bytes(bs, true) = AsNumber(widen(Interchange::load(F, w + w, fmt, bs))),
+    ) → Lane(t, w, (F.span + 2) * 2 ^ k, 2 ^ k) {
+        let p := 2 ^ k;
+        let l := (F.span + 2) * p;
+        have pos: 0 < l := mul_pos(F.span + 2, p, by omega, pow_two_pos(k));
+        have frac: fhalf(F) = p * base(w) := { rw(fhalf, bits, pow_add, RawBytes::capacity); Refl() };
+        have end: FloatIndex::end(F) = l * base(w) := { rw(FloatIndex::end, frac, -mul_assoc); Refl() };
+        have high: Interchange::split(F) = (l + p) * base(w) := {
+            rw(Interchange::split, end, frac, -add_mul_distr(l, p, base(w)));
+            Refl()
+        };
+        have full := fmt.width;
+        rw(high) in full;
+        Lane::mk(width, pos, limit(w, l, p, full), λ bs n => {
+            rw(read, -end, -high);
+            Interchange::nan_iff(F, w + w, fmt, bs, n, widen, flag)
+        })
+    }
+}

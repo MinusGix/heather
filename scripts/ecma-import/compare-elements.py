@@ -12,6 +12,8 @@ def main():
     parser = platform_parser(__doc__)
     parser.add_argument("--byte-orders", action="store_true",
                         help="also read every 16-bit pattern in both byte orders with DataView")
+    parser.add_argument("--wide", action="store_true",
+                        help="check all predicted Float32 matches and a sample of Float64 matches")
     args = parser.parse_args()
     samples = cases()
     results = collect(args, "element", samples, observation)
@@ -40,6 +42,19 @@ def main():
             print(f"{engine} read 65536 words, {common} integer matches, {suffix}, "
                   f"{differences} mismatched groups")
             failed |= bool(differences)
+    if args.wide:
+        samples = endian_probes.wide_blocks()
+        wide = collect(args, "wideorder", samples, endian_probes.wide_observation)
+        if wide.keys() != results.keys():
+            raise ValueError("different engines in wide check")
+        for engine, rows in wide.items():
+            for bits in (32, 64):
+                group = [(b, r) for b, r in zip(samples, rows, strict=True) if b.bits == bits]
+                failures = sum(r != b.expected() for b, r in group)
+                same, different, pal, nans = map(sum, zip(*(r for _, r in group), strict=True))
+                print(f"{engine} Float{bits} checked {same} matches ({pal} palindromes, "
+                      f"{nans} NaNs), {different} controls, {failures} mismatched blocks")
+                failed |= bool(failures)
     if failed:
         sys.exit("Some observations differed. Inspect each lane and byte order above.")
 

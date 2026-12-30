@@ -1,0 +1,62 @@
+// Read the two chunks as one unsigned word. Reversing the low
+// chunk may change its value but cannot turn a nonzero chunk into zero.
+import self::endian_chunks;
+
+namespace Endian {
+    theorem together(xs, ys: List<u8>):
+        RawBytes::value(xs ++ ys) = RawBytes::value(ys) * 256 ^ xs.len() + RawBytes::value(xs)
+    {
+        match xs {
+            [] => {
+                have eq: RawBytes::value(ys) = RawBytes::value(ys) * 1 + 0 := {
+                    rw(unit_product, plus_zero_right);
+                    Refl()
+                };
+                eq
+            },
+            [b, ..rest] with (ih) => {
+                have eq := RawBytes::low(b, rest ++ ys);
+                rw(ih, add_mul_distr, mul_assoc, add_assoc, -RawBytes::low(b, rest)) in eq;
+                eq
+            },
+        }
+    }
+
+    priv theorem zero(xs: List<u8>): RawBytes::value(xs) = 0 → RawBytes::value(xs.rev()) = 0 {
+        match xs {
+            [] => λ _ => Refl(),
+            [b, ..rest] with (ih) => λ h => {
+                rw(RawBytes::low) in h;
+                have last: b.to_nat() = 0 := by omega;
+                have clear: RawBytes::value([b]) = 0 := { rw(RawBytes::low, last); Refl() };
+                have eq := together(rest.rev(), [b]);
+                rw(clear, ih(by omega)) in eq;
+                eq
+            },
+        }
+    }
+
+    fn tail(w, a: ℕ) → ℕ { RawBytes::value(Bytes::write_le(w, a).rev()) }
+
+    theorem small(w, a: ℕ): tail(w, a) < base(w) {
+        have h := RawBytes::bound(Bytes::write_le(w, a).rev());
+        rw(rev_len, Bytes::write_le_len) in h;
+        h
+    }
+
+    theorem positive(w, a: ℕ, ok: a < base(w), pos: 0 < a): 0 < tail(w, a) {
+        if h: 0 < tail(w, a) {
+            h
+        } else {
+            have bad: tail(w, a) = 0 := by omega;
+            have clear := zero(Bytes::write_le(w, a).rev(), bad);
+            rw(rev_involutive, read_low(w, a, ok)) in clear;
+            false_elim(by omega)
+        }
+    }
+
+    theorem fields(w, a, b: ℕ, ok: b < base(w)): RawBytes::value(two(w, a, b)) = b * base(w) + tail(w, a) {
+        rw(two, together, read_low(w, b, ok), rev_len, Bytes::write_le_len);
+        Refl()
+    }
+}

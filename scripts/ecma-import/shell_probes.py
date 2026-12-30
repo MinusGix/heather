@@ -12,9 +12,9 @@ from source import ROOT, TARGET
 
 
 def observe(engine, prefix, inputs, decode):
-    # A cast search makes about 100,000 calls per block. Keep each
+    # Cast searches and wide word checks make many calls per block. Keep each
     # shell invocation under the normal timeout even on interpreters.
-    if prefix == "castsearch" and len(inputs) > 4:
+    if prefix in ("castsearch", "wideorder") and len(inputs) > 4:
         return [item for start in range(0, len(inputs), 4)
                 for item in observe(engine, prefix, inputs[start:start + 4], decode)]
     script = Path(__file__).with_name(f"{prefix}-cases.js")

@@ -305,3 +305,59 @@ target/release/heather check examples/javascript/raw_collisions.hthr
 python3 scripts/ecma-import/compare-elements.py --engine node --byte-orders
 python3 scripts/ecma-import/test.py -k ByteOrderTests
 ```
+
+## How many words hide a byte-order error?
+
+Read one fixed memory image as a float in both byte orders. Count a
+match when the two readings agree under `Object.is`. The
+[three theorems](../../examples/javascript/endian_ieee.hthr) give
+exact counts over all byte lists of the indicated lengths.
+
+| Reading | Palindromes | Extra NaN patterns | Total |
+|---|---:|---:|---:|
+| Float16 | 256 | 56 | 312 |
+| Float32 | 65,536 | 65,280 | 130,816 |
+| Float64 | 4,294,967,296 | 4,398,044,413,952 | 4,402,339,381,248 |
+
+Split the bytes into [two equal halves](../../examples/javascript/endian_chunks.hthr).
+Read each half from the outside towards the middle as an unsigned
+integer. A reversal exchanges the two integers. Equal integers give
+the palindromes. Otherwise, by the collision theorem, both readings
+must be NaNs.
+
+The high half of a NaN starts with a sign and all exponent bits set.
+For binary16 the [eight possible first bytes](../../examples/javascript/endian_half.hthr)
+are `7c` through `7f` and `fc` through `ff`. With both halves in
+this set, each half supplies a nonzero fraction in the other reading.
+This rules out infinity in both directions. [The same reasoning](../../examples/javascript/endian_read.hthr)
+works at the other two widths.
+
+If a half contains `n` bits and the exponent occupies `e` bits, there
+are `d = 2^(n − e)` possible high halves of a NaN. The exact count
+is `2^n + d × (d − 1)`. [The enumeration](../../examples/javascript/endian_table.hthr)
+starts with the palindromes, then takes each qualifying prefix in
+ascending order and pairs it with every other qualifying prefix.
+[The proof](../../examples/javascript/endian_count.hthr) maps an index
+to bytes and back again, and maps every matching byte sequence back
+to its unique index.
+
+[The lookup tool](../../scripts/ecma-import/endian_examples.py)
+follows this numbering. Python's IEEE codecs independently decide
+whether a given input has an index. For example, the first
+non-palindrome for binary16 has index 256 and bytes `7c 7d`.
+
+```sh
+target/release/heather check examples/javascript/endian_ieee.hthr
+python3 scripts/ecma-import/endian_examples.py 16 --index 256
+python3 scripts/ecma-import/endian_examples.py 64 --bytes "ff ff ff ff fe ff ff ff"
+python3 scripts/ecma-import/compare-elements.py --engine node --byte-orders --wide
+```
+
+The [wide probe](../../scripts/ecma-import/wideorder-cases.js)
+tested all 130,816 predicted Float32 matches. For Float64 it
+sampled one non-palindrome per possible NaN prefix and one palindrome
+per sign and exponent, 2,101,248 words in all. Each also got a control
+with different readings. It checked signed and unsigned integer
+accesses on the same bytes. Node 24, Node 26, Chromium 156, Firefox 153,
+SpiderMonkey 128 and both QuickJS builds agreed on all cases.
+The proof is what excludes additional matches among untested words.

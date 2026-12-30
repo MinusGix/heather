@@ -172,6 +172,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [Recovering bytes](../docs/library/javascript-elements.md#recovering-the-original-memory-image) characterizes all collisions across byte orders at the same element type. The unaligned DataView probe compares every 16-bit word and checks the observed NaN writes separately from the modeled Number identity.
 
+[Counting byte-order matches](../docs/library/javascript-elements.md#how-many-words-hide-a-byte-order-error) gives a constructive enumeration for binary16, binary32 and binary64. The engine comparison covers every predicted binary32 match and checks an unequal control for each. Use `endian_examples.py` for individual words.
+
 ## Remaining
 The caller supplies decimal formatting outside the index specialization, function bodies, the private environment chain, non-object environments, and allocation outside the ordinary creation path. There is no JavaScript source parser. Iteration can diverge through repeated calls. Divergence inside any one call is still out of scope. Account for any prose left unresolved by a source parser.
 

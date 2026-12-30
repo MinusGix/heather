@@ -1,0 +1,68 @@
+// First list the palindromes, then the distinct pairs of prefixes.
+import self::endian_extra;
+
+namespace Endian {
+    fn total(l, p: ℕ) → ℕ { size(l, p) + count_extra(p) }
+
+    fn valid(l, p, a, b: ℕ) → Sort {
+        a < size(l, p) ∧ b < size(l, p) ∧ (a = b ∨ (band(l, p, a) ∧ band(l, p, b)))
+    }
+
+    fn entry(l, p, i: ℕ) → ℕ × ℕ {
+        if i < size(l, p) { (i, i) } else { extra(l, p, i - size(l, p)) }
+    }
+
+    fn locate(l, p, a, b: ℕ) → ℕ { if a == b { a } else { size(l, p) + key(l, p, a, b) } }
+
+    priv theorem diagonal(l, p, a: ℕ): locate(l, p, a, a) = a {
+        rw(locate);
+        if eq: a = a { Refl() } else { false_elim(eq(Refl())) }
+    }
+
+    priv theorem aside(l, p, a, b: ℕ, diff: ¬(a = b)): locate(l, p, a, b) = size(l, p) + key(l, p, a, b) {
+        rw(locate);
+        if eq: a = b { false_elim(diff(eq)) } else { Refl() }
+    }
+
+    theorem from_index(l, p, i: ℕ, ok: i < total(l, p)):
+        valid(l, p, entry(l, p, i).fst, entry(l, p, i).snd) ∧ locate(l, p, entry(l, p, i).fst, entry(l, p, i).snd) = i
+    {
+        rw(total) in ok;
+        rw(entry);
+        if h: i < size(l, p) {
+            ⟨⟨h, h, Inl(Refl())⟩, diagonal(l, p, i)⟩
+        } else {
+            let j := i - size(l, p);
+            have sm: j < count_extra(p) := by omega;
+            have ⟨good, back⟩ := from_extra(l, p, j, sm);
+            have ⟨sa, sb, ba, bb, ne⟩ := good;
+            have eq := aside(l, p, _, _, ne);
+            rw(back) in eq;
+            ⟨⟨sa, sb, Inr(⟨ba, bb⟩)⟩, eq.trans(le_add(_, i, le_of_not_lt(i, _, h)))⟩
+        }
+    }
+
+    theorem to_index(l, p, a, b: ℕ, ok: valid(l, p, a, b)):
+        locate(l, p, a, b) < total(l, p) ∧ entry(l, p, locate(l, p, a, b)) = (a, b)
+    {
+        have ⟨sa, sb, data⟩ := ok;
+        rw(total);
+        if eq: a = b {
+            rw(-eq, entry);
+            if low: a < size(l, p) { ⟨by omega, Refl()⟩ } else { false_elim(low(sa)) }
+        } else {
+            have banded: band(l, p, a) ∧ band(l, p, b) := match data {
+                Inl(same) => false_elim(eq(same)),
+                Inr(pair) => pair,
+            };
+            have ⟨small, back⟩ := to_extra(l, p, a, b, ⟨sa, sb, banded.left, banded.right, eq⟩);
+            rw(entry);
+            if early: size(l, p) + key(l, p, a, b) < size(l, p) {
+                false_elim(by omega)
+            } else {
+                have cut: size(l, p) + key(l, p, a, b) - size(l, p) = key(l, p, a, b) := by omega;
+                ⟨by omega, { rw(cut); back }⟩
+            }
+        }
+    }
+}

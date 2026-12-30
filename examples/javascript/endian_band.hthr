@@ -1,0 +1,50 @@
+// The possible high halves of a NaN form two disjoint ranges,
+// one for each sign. Number their elements consecutively.
+import self::endian_pattern;
+
+namespace Endian {
+    fn size(l, p: ℕ) → ℕ { (l + p) + (l + p) }
+
+    fn band(l, p, n: ℕ) → Sort { (l <= n ∧ n < l + p) ∨ (l + p) + l <= n }
+
+    fn at(l, p, i: ℕ) → ℕ { if i < p { l + i } else { (l + l) + i } }
+
+    fn index(l, p, n: ℕ) → ℕ { if n < l + p { n - l } else { n - (l + l) } }
+
+    theorem lower(l, p, n: ℕ, yes: band(l, p, n)): l <= n {
+        match yes {
+            Inl(h) => h.left,
+            Inr(h) => by omega,
+        }
+    }
+
+    theorem position(
+        l, p, n: ℕ,
+        small: n < size(l, p),
+        yes: band(l, p, n),
+    ): index(l, p, n) < p + p ∧ at(l, p, index(l, p, n)) = n {
+        rw(size) in small;
+        rw(index, at);
+        if h: n < l + p {
+            have lo := lower(l, p, n, yes);
+            if q: n - l < p { ⟨by omega, by omega⟩ } else { false_elim(by omega) }
+        } else {
+            have lo: l + p + l <= n := match yes {
+                Inl(p) => false_elim(h(p.right)),
+                Inr(p) => p,
+            };
+            if q: n - (l + l) < p { false_elim(by omega) } else { ⟨by omega, by omega⟩ }
+        }
+    }
+
+    theorem element(l, p, i: ℕ, small: i < p + p):
+        at(l, p, i) < size(l, p) ∧ band(l, p, at(l, p, i)) ∧ index(l, p, at(l, p, i)) = i
+    {
+        rw(size, at, index);
+        if h: i < p {
+            if q: l + i < l + p { ⟨by omega, Inl(⟨by omega, q⟩), by omega⟩ } else { false_elim(by omega) }
+        } else {
+            if q: (l + l) + i < l + p { false_elim(by omega) } else { ⟨by omega, Inr(by omega), by omega⟩ }
+        }
+    }
+}

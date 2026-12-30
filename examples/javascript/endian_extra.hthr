@@ -1,0 +1,41 @@
+// Off the diagonal, either order must put a NaN prefix first.
+import self::endian_distinct;
+
+namespace Endian {
+    fn off(l, p, a, b: ℕ) → Sort {
+        a < size(l, p) ∧ b < size(l, p) ∧ band(l, p, a) ∧ band(l, p, b) ∧ ¬(a = b)
+    }
+
+    fn extra(l, p, j: ℕ) → ℕ × ℕ {
+        let xy := pair(p + p, j);
+        (at(l, p, xy.fst), at(l, p, xy.snd))
+    }
+
+    fn key(l, p, a, b: ℕ) → ℕ { place(p + p, index(l, p, a), index(l, p, b)) }
+
+    fn count_extra(p: ℕ) → ℕ { (p + p) * ((p + p) - 1) }
+
+    theorem from_extra(l, p, j: ℕ, ok: j < count_extra(p)):
+        off(l, p, extra(l, p, j).fst, extra(l, p, j).snd) ∧ key(l, p, extra(l, p, j).fst, extra(l, p, j).snd) = j
+    {
+        let ab := pair(p + p, j);
+        have ⟨sa, sb, diff, returns⟩ := forward(p + p, j, ok);
+        have ⟨la, ba, a⟩ := element(l, p, ab.fst, sa);
+        have ⟨lb, bb, b⟩ := element(l, p, ab.snd, sb);
+        have ne: ¬(at(l, p, ab.fst) = at(l, p, ab.snd)) :=
+            λ h => diff(a.symm.trans(cong_fn(index(l, p), h)).trans(b));
+        ⟨⟨la, lb, ba, bb, ne⟩, { rw(key, extra, a, b); returns }⟩
+    }
+
+    theorem to_extra(l, p, a, b: ℕ, valid: off(l, p, a, b)):
+        key(l, p, a, b) < count_extra(p) ∧ extra(l, p, key(l, p, a, b)) = (a, b)
+    {
+        have ⟨sa, sb, ba, bb, diff⟩ := valid;
+        have ⟨xa, at_a⟩ := position(l, p, a, sa, ba);
+        have ⟨xb, at_b⟩ := position(l, p, b, sb, bb);
+        have ne: ¬(index(l, p, a) = index(l, p, b)) :=
+            λ h => diff(at_a.symm.trans(cong_fn(at(l, p), h)).trans(at_b));
+        have ⟨ok, return_pair⟩ := backward(p + p, index(l, p, a), index(l, p, b), xa, xb, ne);
+        ⟨ok, { rw(extra, key, return_pair, at_a, at_b); Refl() }⟩
+    }
+}

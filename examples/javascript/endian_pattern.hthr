@@ -1,0 +1,63 @@
+// Read the top half of a word as a prefix. If the lower half
+// is nonzero, all the exponent bits are set exactly for NaNs.
+import self::raw_nan;
+
+namespace Endian {
+    priv theorem side(b, c, d, a: ℕ, lo: a < d): b * d + a < c * d ↔ b < c {
+        ⟨
+            λ h => {
+                if h1: b < c {
+                    h1
+                } else {
+                    have ge := le_of_not_lt(b, c, h1);
+                    have bad := mul_le_mono_r(d, c, b, ge);
+                    false_elim(by omega)
+                }
+            },
+            λ low => {
+                have enough := mul_le_mono_r(d, Succ(b), c, low);
+                rw(mul_succ_left) in enough;
+                by omega
+            },
+        ⟩
+    }
+
+    priv theorem above(b, c, d, a: ℕ, lo: a < d): (c * d < b * d + a → c <= b) ∧ (c <= b → 0 < a → c * d < b * d + a) {
+        ⟨
+            λ h => le_of_not_lt(_, _, λ bad => {
+                have rev := side(b, c, d, a, lo).mpr(bad);
+                by omega
+            }),
+            λ le pos => {
+                have weak := mul_le_mono_r(d, c, b, le);
+                by omega
+            },
+        ⟩
+    }
+
+    theorem check_pattern(a, b, l, s, d: ℕ, lo: a < d):
+        (l * d < Interchange::magnitude(b * d + a, s * d) → (l <= b ∧ b < s) ∨ s + l <= b)
+            ∧ ((l <= b ∧ b < s) ∨ s + l <= b → 0 < a → l * d < Interchange::magnitude(b * d + a, s * d))
+    {
+        have cmp := side(b, s, d, a, lo);
+        rw(Interchange::magnitude);
+        if sign: b * d + a < s * d {
+            have pos := cmp.mp(sign);
+            have ⟨lower, higher⟩ := above(b, l, d, a, lo);
+            ⟨λ h => Inl(⟨lower(h), pos⟩),
+                λ h p => match h {
+                    Inl(pair) => higher(pair.left, p),
+                    Inr(big) => false_elim(by omega),
+                }⟩
+        } else {
+            have ⟨lower, higher⟩ := above(b, s + l, d, a, lo);
+            rw(add_mul_distr) in lower;
+            rw(add_mul_distr) in higher;
+            ⟨λ h => Inr(lower(by omega)),
+                λ h p => match h {
+                    Inl(pair) => false_elim(sign(cmp.mpr(pair.right))),
+                    Inr(big) => { have top := higher(big, p); by omega },
+                }⟩
+        }
+    }
+}

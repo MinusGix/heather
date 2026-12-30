@@ -1,0 +1,76 @@
+// Number the ordered pairs of distinct elements of a finite set.
+// Each row omits its own diagonal, leaving n - 1 positions.
+import self::endian_band;
+
+namespace Endian {
+    fn skip(i, j: ℕ) → ℕ { if j < i { j } else { Succ(j) } }
+
+    fn remove(i, k: ℕ) → ℕ { if k < i { k } else { k - 1 } }
+
+    theorem skip_row(i, j, n: ℕ, row: i < n, col: j < n - 1):
+        skip(i, j) < n ∧ ¬(i = skip(i, j)) ∧ remove(i, skip(i, j)) = j
+    {
+        rw(skip, remove);
+        if e: j < i {
+            ⟨by omega, λ h => by omega, Refl()⟩
+        } else {
+            if h: Succ(j) < i { false_elim(by omega) } else { ⟨by omega, λ q => by omega, by omega⟩ }
+        }
+    }
+
+    theorem remove_row(
+        i, k, n: ℕ,
+        row: i < n,
+        col: k < n,
+        diff: ¬(i = k),
+    ): remove(i, k) < n - 1 ∧ skip(i, remove(i, k)) = k {
+        rw(remove, skip);
+        if lt: k < i {
+            ⟨by omega, Refl()⟩
+        } else {
+            have neq: i < k := {
+                if h: i < k { h } else { false_elim(diff(by omega)) }
+            };
+            if bad: k - 1 < i { false_elim(by omega) } else { ⟨by omega, by omega⟩ }
+        }
+    }
+
+    fn pair(n, j: ℕ) → ℕ × ℕ {
+        let row := j / (n - 1);
+        (row, skip(row, j % (n - 1)))
+    }
+
+    fn place(n, a, b: ℕ) → ℕ { a * (n - 1) + remove(a, b) }
+
+    theorem forward(n, j: ℕ, ok: j < n * (n - 1)):
+        pair(n, j).fst < n
+            ∧ pair(n, j).snd < n
+            ∧ ¬(pair(n, j).fst = pair(n, j).snd)
+            ∧ place(n, pair(n, j).fst, pair(n, j).snd) = j
+    {
+        have bound: j < (n - 1) * n := { rw(mul_comm); ok };
+        have pos: 0 < n - 1 := {
+            if good: 0 < n - 1 {
+                good
+            } else {
+                have bad: n - 1 = 0 := by omega;
+                rw(bad) in bound;
+                false_elim(by omega)
+            }
+        };
+        have row := div_lt_of_lt_mul(j, n - 1, n, bound);
+        have col := mod_lt(j, n - 1, pos);
+        have ⟨small, diff, eq⟩ := skip_row(j / (n - 1), j % (n - 1), n, row, col);
+        ⟨row, small, diff, { rw(place, pair, eq); div_mul_add_mod(j, n - 1) }⟩
+    }
+
+    theorem backward(n, a, b: ℕ, x: a < n, y: b < n, diff: ¬(a = b)):
+        place(n, a, b) < n * (n - 1) ∧ pair(n, place(n, a, b)) = (a, b)
+    {
+        have ⟨small, eq⟩ := remove_row(a, b, n, x, y, diff);
+        have high := mul_le_mono_r(n - 1, Succ(a), n, x);
+        rw(mul_succ_left) in high;
+        have ⟨q, r⟩ := div_mod_unique(n - 1, a, remove(a, b), Refl(place(n, a, b)), small);
+        ⟨{ rw(place); by omega }, { rw(pair, q, r, eq); Refl() }⟩
+    }
+}

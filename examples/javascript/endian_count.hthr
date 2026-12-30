@@ -1,0 +1,63 @@
+// A bijection with all fixed-width lists on which a change
+// of byte order is invisible to this element's numeric reader.
+import self::endian_read;
+
+namespace Endian {
+    fn point(w, l, p, i: ℕ) → List<u8> {
+        let parts := entry(l, p, i);
+        two(w, parts.fst, parts.snd)
+    }
+
+    fn rank(w, l, p: ℕ, bs: List<u8>) → ℕ { locate(l, p, front(w, bs), rear(w, bs)) }
+
+    fn Exact(t: ArrayElement, w, l, p, n: ℕ) → Sort {
+        (∀ i: ℕ, i < n → point(w, l, p, i).len() = t.row().size
+            ∧ Same(t, point(w, l, p, i))
+            ∧ rank(w, l, p, point(w, l, p, i)) = i)
+            ∧ (∀ bs: List<u8>, bs.len() = t.row().size
+                → Same(t, bs)
+                → rank(w, l, p, bs) < n ∧ point(w, l, p, rank(w, l, p, bs)) = bs)
+    }
+
+    theorem distinct(
+        t: ArrayElement, w, l, p, n, i, j: ℕ,
+        fact: Exact(t, w, l, p, n),
+        a: i < n,
+        b: j < n,
+        eq: point(w, l, p, i) = point(w, l, p, j),
+    ): i = j {
+        fact.left(i, a).right.right.symm.trans(cong_fn(rank(w, l, p), eq)).trans(fact.left(j, b).right.right)
+    }
+
+    theorem count(t: ArrayElement, w, l, p: ℕ, h: Lane(t, w, l, p)): Exact(t, w, l, p, total(l, p)) {
+        ⟨
+            λ i ok => {
+                let r := entry(l, p, i);
+                have ⟨good, index⟩ := from_index(l, p, i, ok);
+                have a: r.fst < base(w) := { rw(h.limit); good.left };
+                have b: r.snd < base(w) := { rw(h.limit); good.right.left };
+                have ⟨x, y⟩ := visible(w, r.fst, r.snd, a, b);
+                ⟨length(w, r.fst, r.snd).trans(h.width.symm),
+                    readings(t, w, l, p, r.fst, r.snd, h, a, b).mpr(good),
+                    { rw(rank, point, x, y); index }⟩
+            },
+            λ bs size agree => {
+                have ⟨a, b, eq⟩ := split(w, bs, size.trans(h.width));
+                have same: Same(t, two(w, front(w, bs), rear(w, bs))) := { rw(eq); agree };
+                have good := readings(t, w, l, p, _, _, h, a, b).mp(same);
+                have ⟨small, inv⟩ := to_index(l, p, _, _, good);
+                ⟨small, { rw(point, rank, inv); eq }⟩
+            },
+        ⟩
+    }
+
+    theorem counted(
+        t: ArrayElement, w, l, p, m, d: ℕ,
+        h: Lane(t, w, l, p),
+        full: base(w) = m,
+        band: p + p = d,
+    ): Exact(t, w, l, p, m + d * (d - 1)) {
+        rw(-full, h.limit, -band);
+        count(t, w, l, p, h)
+    }
+}

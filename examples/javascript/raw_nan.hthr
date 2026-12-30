@@ -1,0 +1,69 @@
+// Test for a NaN before decoding. The sign and the widening
+// conversion cannot alter the answer.
+import self::raw_collisions;
+import self::number_predicates;
+
+namespace Interchange {
+    theorem widen_nan(F: Format, a: FloatCast::Wide(F, binary64), x: Float(F)):
+        Float::is_nan(binary64, FloatCast::cast(F, x, binary64, a.regular)) = Float::is_nan(F, x)
+    {
+        match x {
+            FFin(_) => { rw(FloatCast::cast_expand); Refl() },
+            Inf(_, _) => { rw(FloatCast::cast_inf); Refl() },
+            NaN(_) => Refl(),
+        }
+    }
+
+    priv theorem tagged(n: JSNumber): AsNumber(n) = AsNumber(JSNumber::nan) ↔ Float::is_nan(binary64, n) = true {
+        ⟨
+            λ h => {
+                have flag := cong_fn(λ v => v.as_value().is_nan(), h);
+                have same: Number(n).is_nan() = Float::is_nan(binary64, n) := match n {
+                    _ => Refl(),
+                };
+                same.symm.trans(flag)
+            },
+            match n {
+                NaN(p) => λ _ => cong_fn(AsNumber, cong_fn(NaN, ftruth_unique(true, p, ()))),
+                _ => λ eq => { have bad: false = true := eq; false_elim(by ground(bad)) },
+            },
+        ⟩
+    }
+
+    theorem beyond(F: Format, w: ℕ, l: Layout(F, w), s: Bool, m: ℕ):
+        Float::is_nan(F, number(F, w, l, s, m)) = true ↔ FloatIndex::end(F) < m
+    {
+        rw(number);
+        if p: m < FloatIndex::end(F) {
+            ⟨λ eq => { have bad: false = true := eq; false_elim(by ground(bad)) }, λ h => false_elim(by omega)⟩
+        } else if q: m = FloatIndex::end(F) {
+            ⟨λ eq => { have bad: false = true := eq; false_elim(by ground(bad)) }, λ h => false_elim(by omega)⟩
+        } else {
+            have hi: FloatIndex::end(F) < m := by omega;
+            ⟨λ _ => hi, λ _ => Refl()⟩
+        }
+    }
+
+    fn magnitude(n, split: ℕ) → ℕ { if n < split { n } else { n - split } }
+
+    theorem value_field(F: Format, w: ℕ, bs: List<u8>, size: bs.len() = w):
+        fields(F, w, RawBytes::unpack(w, bs)).snd = magnitude(RawBytes::value(bs), split(F))
+    {
+        have high: RawBytes::value(bs) < 2 ^ (w * 8) := { rw(RawBytes::capacity, -size); RawBytes::bound(bs) };
+        rw(fields, RawBytes::unpack, BitVec::to_nat_of_nat(_, _, high), magnitude);
+        if h: RawBytes::value(bs) < split(F) { Refl() } else { Refl() }
+    }
+
+    theorem nan_iff(
+        F: Format, w: ℕ, l: Layout(F, w), bs: List<u8>,
+        size: bs.len() = w,
+        widen: Float(F) → JSNumber,
+        keeps: ∀ x: Float(F), Float::is_nan(binary64, widen(x)) = Float::is_nan(F, x),
+    ):
+        AsNumber(widen(load(F, w, l, bs))) = AsNumber(JSNumber::nan)
+            ↔ FloatIndex::end(F) < magnitude(RawBytes::value(bs), split(F))
+    {
+        rw(-value_field(F, w, bs, size), tagged, keeps, load, decode);
+        beyond(F, w, l, _, _)
+    }
+}

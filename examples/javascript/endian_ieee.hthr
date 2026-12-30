@@ -1,0 +1,45 @@
+// Exactly 312 binary16 words, 130,816 binary32 words and
+// 4,402,339,381,248 binary64 words give the same reading in
+// both orders. Keep the two larger counts in factored form.
+import self::endian_count;
+import self::endian_half;
+
+namespace Endian {
+    fn Words(t: ArrayElement, w: ℕ, F: Format, k, n, d: ℕ) → Sort {
+        Exact(t, w, (F.span + 2) * 2 ^ k, 2 ^ k, 2 ^ n + 2 ^ d * (2 ^ d - 1))
+    }
+
+    priv theorem ieee(
+        t: ArrayElement, w: ℕ, F: Format, k, n, d: ℕ,
+        width: t.row().size = w + w,
+        fmt: Interchange::Layout(F, w + w),
+        frac: F.frac = k + w * 8,
+        bits: w * 8 = n,
+        signs: Succ(k) = d,
+        widen: Float(F) → JSNumber,
+        flag: ∀ x: Float(F), Float::is_nan(binary64, widen(x)) = Float::is_nan(F, x),
+        read: ∀ bs: List<u8>, t.from_raw_bytes(bs, true) = AsNumber(widen(Interchange::load(F, w + w, fmt, bs))),
+    ): Words(t, w, F, k, n, d) {
+        have h := layout(t, w, width, F, fmt, k, frac, widen, flag, read);
+        rw(Words, -bits, -signs);
+        counted(t, w, (F.span + 2) * 2 ^ k, 2 ^ k, 2 ^ (w * 8), 2 ^ Succ(k), h,
+            RawBytes::capacity(w).symm, pow_two_succ_add(k).symm)
+    }
+
+    theorem half_words: Words(EFloat16, 1, binary16, 2, 8, 3) {
+        ieee(EFloat16, 1, binary16, 2, 8, 3, Refl(), Interchange::half, Refl(), Refl(), Refl(),
+            λ x => FloatCast::cast(binary16, x, binary64, FloatCast::double),
+            Interchange::widen_nan(binary16, FloatCast::half_to_double), λ _ => Refl())
+    }
+
+    theorem single_words: Words(EFloat32, 2, binary32, 7, 16, 8) {
+        ieee(EFloat32, 2, binary32, 7, 16, 8, Refl(), Interchange::single, Refl(), Refl(), Refl(),
+            λ x => FloatCast::cast(binary32, x, binary64, FloatCast::double),
+            Interchange::widen_nan(binary32, FloatCast::single_to_double), λ _ => Refl())
+    }
+
+    theorem double_words: Words(EFloat64, 4, binary64, 20, 32, 21) {
+        ieee(EFloat64, 4, binary64, 20, 32, 21, Refl(), Interchange::double, Refl(), Refl(), Refl(),
+            λ x => x, λ _ => Refl(), λ _ => Refl())
+    }
+}

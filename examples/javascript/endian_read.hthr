@@ -1,0 +1,49 @@
+// Both readings are NaNs exactly when both halves lie in the
+// prefix ranges. In that case each half forces a nonzero fraction
+// in the opposite order, so neither reading can be an infinity.
+import self::endian_layout;
+
+namespace Endian {
+    fn Same(t: ArrayElement, bs: List<u8>) → Sort { t.from_raw_bytes(bs, true) = t.from_raw_bytes(bs, false) }
+
+    fn NaNAt(t: ArrayElement, w, a, b: ℕ) → Sort { t.from_raw_bytes(two(w, a, b), true) = AsNumber(JSNumber::nan) }
+
+    theorem begins(t: ArrayElement, w, l, p, a, b: ℕ, h: Lane(t, w, l, p), x: a < base(w), y: b < base(w)):
+        (NaNAt(t, w, a, b) → band(l, p, b)) ∧ (band(l, p, a) → band(l, p, b) → NaNAt(t, w, a, b))
+    {
+        have eq := h.test(two(w, a, b), length(w, a, b));
+        rw(fields(w, a, b, y)) in eq;
+        have ⟨down, up⟩ := check_pattern(tail(w, a), b, l, l + p, base(w), small(w, a));
+        ⟨λ n => down(eq.mp(n)), λ u v => eq.mpr(up(v, positive(w, a, x, lt_of_lt_of_le(h.start, lower(l, p, a, u)))))⟩
+    }
+
+    theorem readings(
+        t: ArrayElement, w, l, p, a, b: ℕ,
+        h: Lane(t, w, l, p),
+        x: a < base(w),
+        y: b < base(w),
+    ): Same(t, two(w, a, b)) ↔ valid(l, p, a, b) {
+        let bs := two(w, a, b);
+        have n := length(w, a, b).trans(h.width.symm);
+        have both: Same(t, bs) ↔ bs = bs.rev() ∨ (NaNAt(t, w, a, b)
+            ∧ t.from_raw_bytes(bs.rev(), true) = AsNumber(JSNumber::nan)) :=
+            t.equal_readings(bs, bs, true, false, n, n);
+        have rev: bs.rev() = two(w, b, a) := reverse(w, a, b);
+        rw(rev) in both;
+        have left := begins(t, w, l, p, a, b, h, x, y);
+        have right := begins(t, w, l, p, b, a, h, y, x);
+        have sa: a < size(l, p) := { rw(-h.limit); x };
+        have sb: b < size(l, p) := { rw(-h.limit); y };
+        ⟨
+            λ eq => ⟨sa, sb, match both.mp(eq) {
+                Inl(same) => Inl(visible(w, a, b, x, y).left.symm.trans(cong_fn(front(w), same))
+                    .trans(visible(w, b, a, y, x).left)),
+                Inr(nans) => Inr(⟨right.left(nans.right), left.left(nans.left)⟩),
+            }⟩,
+            λ good => both.mpr(match good.right.right {
+                Inl(eq) => Inl({ rw(eq); Refl() }),
+                Inr(bands) => Inr(⟨left.right(bands.left, bands.right), right.right(bands.right, bands.left)⟩),
+            }),
+        ⟩
+    }
+}

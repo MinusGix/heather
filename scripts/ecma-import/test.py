@@ -37,6 +37,7 @@ import raw_tree
 import element_model
 import element_table
 import element_probes
+import endian_examples
 import endian_probes
 import cast_examples
 import cast_probes
@@ -3754,6 +3755,31 @@ class FloatProbeTests(unittest.TestCase):
 
 
 class ByteOrderTests(unittest.TestCase):
+    def test_endian_enumeration_reaches_the_exact_boundaries(self):
+        for bits, expected in ((16, 312), (32, 130816), (64, 4402339381248)):
+            e = endian_examples.Enumeration(bits)
+            self.assertEqual(e.total, expected)
+            if bits < 64:
+                for i in range(expected):
+                    self.assertEqual(e.rank(e.point(i)), i)
+            else:
+                # Every outside exponent on palindromes, and both
+                # sides of the missing diagonal in selected NaN rows.
+                for x in range(0, 1 << 32, 1 << 20):
+                    self.assertEqual(e.rank(e.point(x)), x)
+                for row in (0, 1, e.p - 1, e.p, e.d - 2, e.d - 1):
+                    for col in (0, max(0, row - 1), min(row, e.d - 2), e.d - 2):
+                        i = e.base + row * (e.d - 1) + col
+                        self.assertEqual(e.rank(e.point(i)), i)
+            self.assertEqual(e.rank(e.point(e.base - 1)), e.base - 1)
+            self.assertIsNone(e.rank(bytes([1]) + bytes(e.w * 2 - 1)))
+            for i in (-1, e.total, True):
+                with self.assertRaises(ValueError):
+                    e.point(i)
+            with self.assertRaises(ValueError):
+                e.rank(bytes(e.w))
+        self.assertEqual(endian_examples.Enumeration(16).point(256), b"\x7c\x7d")
+
     def test_all_16_bit_words(self):
         import math
         import struct
@@ -3781,6 +3807,16 @@ class ByteOrderTests(unittest.TestCase):
         self.assertEqual(p.check(p.blocks(), got)[0], 1)
         got[-1][2][-1] -= 1  # same count, different pattern
         self.assertEqual(p.check(p.blocks(), got)[0], 2)
+
+    def test_wide_controls_and_exponent_boundaries(self):
+        blocks = endian_probes.wide_blocks()
+        for bits, expected in ((32, (130816, 130816, 65536, 65536)),
+                               (64, (2101248, 2101248, 4096, 2097154))):
+            rows = [b.expected() for b in blocks if b.bits == bits]
+            self.assertEqual(tuple(map(sum, zip(*rows, strict=True))), expected)
+        for bad in (None, [0] * 3, [True, 3, 2, 1], [1, -1, 0, 0]):
+            with self.assertRaises(ValueError):
+                endian_probes.wide_observation(bad)
 
     def test_missing_half_lane(self):
         p = endian_probes
@@ -4905,6 +4941,10 @@ class Check(unittest.TestCase):
         call = "vm.to_number(symbol, policy, argument)"
         self.reject_mutation(MATH_ROUND, call + ".map(JSNumber::math_f16round)",
                              f"{call}.bind(λ _ => {call}.map(JSNumber::math_f16round))", "cast_effects.hthr")
+
+    def test_enumerate_float_words_invisible_to_byte_order(self):
+        result = self.check("endian_ieee.hthr")
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_collisions_on_arbitrary_input_bytes(self):
         result = self.check("raw_collisions.hthr")

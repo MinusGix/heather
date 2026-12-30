@@ -1,0 +1,59 @@
+// A half read can only yield NaN when the high byte begins
+// with five exponent ones after the sign bit. A nonzero low
+// byte then suffices to distinguish the pattern from infinity.
+import self::endian_pattern;
+
+namespace HalfOrder {
+    fn high(b: ℕ) → Sort { (124 <= b ∧ b < 128) ∨ 252 <= b }
+
+    priv theorem block: fhalf(binary16) = 4 * 256 { pow_add(2, 2, 8) }
+
+    priv theorem last: FloatIndex::end(binary16) = 124 * 256 { rw(FloatIndex::end, block, -mul_assoc); Refl() }
+
+    priv theorem half: Interchange::split(binary16) = 128 * 256 {
+        rw(Interchange::split, last, block, -add_mul_distr);
+        Refl()
+    }
+
+    fn nan(a, b: u8) → Sort { EFloat16.from_raw_bytes([a, b], true) = AsNumber(JSNumber::nan) }
+
+    theorem check_bytes(a, b: u8): (nan(a, b) → high(b.to_nat())) ∧ (high(b.to_nat()) → 0 < a.to_nat() → nan(a, b)) {
+        have num: RawBytes::value([a, b]) = b.to_nat() * 256 + a.to_nat() := {
+            rw(RawBytes::low, RawBytes::low);
+            Refl()
+        };
+        have eq := Interchange::nan_iff(binary16, 2, Interchange::half, [a, b], Refl(),
+            λ x => FloatCast::cast(binary16, x, binary64, FloatCast::double),
+            Interchange::widen_nan(binary16, FloatCast::half_to_double));
+        rw(num, last, half) in eq;
+        have pair := Endian::check_pattern(a.to_nat(), b.to_nat(), 124, 128, 256, BitVec::to_nat_lt_pow(a));
+        ⟨λ h => pair.left(eq.mp(h)), λ h pos => eq.mpr(pair.right(h, pos))⟩
+    }
+
+    priv theorem positive(v: ℕ, h: high(v)): 0 < v {
+        match h {
+            Inl(both) => { have lo := both.left; by omega },
+            Inr(lo) => by omega,
+        }
+    }
+
+    fn same(a, b: u8) → Sort {
+        EFloat16.from_raw_bytes([a, b], true) = EFloat16.from_raw_bytes([a, b], false)
+    }
+
+    theorem agree(a, b: u8): same(a, b) ↔ a.to_nat() = b.to_nat() ∨ (high(a.to_nat()) ∧ high(b.to_nat())) {
+        have test: same(a, b) ↔ [a, b] = [b, a] ∨ (nan(a, b) ∧ nan(b, a)) :=
+            EFloat16.equal_readings([a, b], [a, b], true, false, Refl(), Refl());
+        ⟨
+            λ h => match test.mp(h) {
+                Inl(eq) => Inl(cong_fn(λ x => x.to_nat(), cons_inj(eq).fst)),
+                Inr(pair) => Inr(⟨check_bytes(b, a).left(pair.right), check_bytes(a, b).left(pair.left)⟩),
+            },
+            λ h => test.mpr(match h {
+                Inl(eq) => Inl({ rw(BitVec::to_nat_inj(eq)); Refl() }),
+                Inr(pair) => Inr(⟨check_bytes(a, b).right(pair.right, positive(_, pair.left)),
+                    check_bytes(b, a).right(pair.left, positive(_, pair.right))⟩),
+            }),
+        ⟩
+    }
+}
