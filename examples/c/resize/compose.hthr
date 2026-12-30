@@ -1,0 +1,71 @@
+// A client can choose how abstract pointers, memory, trace and errno
+// relate to a machine return. It must justify the installed callback
+// for every transfer that the wrapper can make.
+export import self::contract;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Rules;
+import std::core::option;
+
+namespace C::Resize::Machine {
+    struct Contract(f: Form, own: Rights, v: View, handler: Linear, a: Store::Dynamic::Policy,
+        s: Store::Dynamic::Thread, Q: Store::Dynamic::Answer → View → Sort) {
+        empty: (w: View) → Store::Dynamic::positive(f.target().first(v)) = false
+            → ZObject::Returned(v, 0, w)
+            → Q(Store::Dynamic::Answer::mk(s, None), w),
+        callback: (w: View) → (x: Store::Dynamic::Answer) → Forward(f, own, v, handler, a, s, x, w)
+            → Eventually(own, Q(x), w),
+    }
+
+    fn Completed(
+        f: Form,
+        v: View,
+        a: Store::Dynamic::Policy,
+        s: Store::Dynamic::Thread,
+        Q: Store::Dynamic::Answer → View → Sort,
+        w: View,
+    ) → Sort {
+        ∃ x: Store::Dynamic::Answer, Library::Linked::allocate(a.hooks(), s, f.target().first(v)) = Some(x) ∧ Q(x, w)
+    }
+
+    namespace Entry({ f: Form }, { site: Site }, { bias, handler: Linear }, { own: Rights }, { v: View },
+        e: Entry(f, site, bias, handler, own, v)) {
+        theorem finish(
+            m: Matched(f, site), sound: Rights::Sound(own),
+            a: Store::Dynamic::Policy, s: Store::Dynamic::Thread, Q: Store::Dynamic::Answer → View → Sort,
+            c: Contract(f, own, v, handler, a, s, Q),
+        ): Eventually(own, Completed(f, v, a, s, Q), v) {
+            Eventually::then(own := own, P := Reached(f, own, v, handler, a, s), Q := Completed(f, v, a, s, Q), v := v,
+                e.compare(m, sound, a, s), λ w r => match r.outcome {
+                    Inl(z) => {
+                        have result: Q(r.answer, w) := { rw(z.right.left); c.empty(w, z.left, z.right.right) };
+                        Eventually::now(w, ⟨r.answer, r.source, result⟩)
+                    },
+                    Inr(d) => Eventually::weaken(own := own, P := Q(r.answer), Q := Completed(f, v, a, s, Q), v := w,
+                        c.callback(w, r.answer, d), λ t result => ⟨r.answer, r.source, result⟩),
+                })
+        }
+    }
+
+    struct Certificate(q: Library::Texts, f: Form, site: Site) {
+        source: Store::Dynamic::Checked(q),
+        linked: Matched(f, site),
+        wrapper: (bias, handler: Linear) → (own: Rights) → (v: View) → Entry(f, site, bias, handler, own, v)
+            → Rights::Sound(own)
+            → (a: Store::Dynamic::Policy) → (s: Store::Dynamic::Thread)
+            → Eventually(own, Reached(f, own, v, handler, a, s), v),
+        complete: (bias, handler: Linear) → (own: Rights) → (v: View) → Entry(f, site, bias, handler, own, v)
+            → Rights::Sound(own)
+            → (a: Store::Dynamic::Policy) → (s: Store::Dynamic::Thread)
+            → (Q: Store::Dynamic::Answer → View → Sort) → Contract(f, own, v, handler, a, s, Q)
+                → Eventually(own, Completed(f, v, a, s, Q), v),
+    }
+
+    theorem issue(
+        q: Library::Texts, f: Form, site: Site,
+        checked: Store::Dynamic::Checked(q),
+        m: Matched(f, site),
+    ): Certificate(q, f, site) {
+        ⟨checked, m, λ _ _ _ _ e => e.compare(m), λ _ _ _ _ e => e.finish(m)⟩
+    }
+}

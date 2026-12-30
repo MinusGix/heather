@@ -1,0 +1,95 @@
+// A positive request transfers the original call to the address
+// currently stored in the slot. No argument, stack or memory change
+// precedes that jump. A zero request never needs to read the slot.
+export import self::dispatch;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Ranges;
+import std::core::bool;
+
+namespace C::Resize::Machine {
+    struct Target(f: Form, own: Rights, v: View) {
+        reads: own.Reads(Range::mk(f.slot(v), 8)),
+        lands: f.destination(v).to_nat() < 2 ^ 47,
+    }
+
+    struct Given(f: Form, own: Rights, v: View) {
+        call: Called(own, v),
+        slot: Store::Dynamic::positive(f.target().first(v)) = true → Target(f, own, v),
+    }
+
+    struct Tail(f: Form, v, w: View) {
+        rip: w.rip = f.destination(v),
+        gpr: w.gpr = v.gpr,
+        memory: w.mem = v.mem,
+        vectors: w.vec = v.vec,
+        direction: w.flags.df = v.flags.df,
+    }
+
+    fn Stop(f: Form, v, w: View) → Sort {
+        let n := f.target().first(v);
+        (Store::Dynamic::positive(n) = false ∧ ZObject::Returned(v, 0, w))
+            ∨ (Store::Dynamic::positive(n) = true ∧ Tail(f, v, w))
+    }
+
+    theorem skip(n: u64, h: tested(n) = true): Store::Dynamic::positive(n) = false { rw(meaning, h); Refl() }
+
+    theorem take(n: u64, h: tested(n) = false): Store::Dynamic::positive(n) = true { rw(meaning, h); Refl() }
+
+    theorem path(own: Rights, v: View, d: ℕ, win, pad: Bool, g: Given(Form::mk(win, pad, d), own, v)):
+        Program::Leads(own, v.rip, Form::mk(win, pad, d).code(), [],
+            Stop(Form::mk(win, pad, d), v), 0, v)
+    {
+        let stack := Rights::reading(v.gpr.rsp, 8, g.call.readable);
+        match win generalizing (g) {
+            false => match pad generalizing (g) {
+                false => λ us => (
+                    λ z => (stack, (g.call.lands,
+                        Inl(⟨skip(v.gpr.rdi, z), ZObject::Returned::mk(HasReturned::mk(Refl(), Refl(),
+                            Refl(), Refl(), g.call.up), Bits::cleared(v.gpr.rax), Refl(), Refl(), Refl())⟩))),
+                    λ nz => {
+                        have pos := take(v.gpr.rdi, nz);
+                        have target := g.slot(pos);
+                        (Rights::reading(Form::mk(false, false, d).slot(v), 8, target.reads),
+                            (target.lands, Inr(⟨pos, Tail::mk(Refl(), Refl(), Refl(), Refl(), Refl())⟩)))
+                    },
+                ),
+                true => λ us => (
+                    λ z => (stack, (g.call.lands,
+                        Inl(⟨skip(v.gpr.rdi, z), ZObject::Returned::mk(HasReturned::mk(Refl(), Refl(),
+                            Refl(), Refl(), g.call.up), Bits::cleared(v.gpr.rax), Refl(), Refl(), Refl())⟩))),
+                    λ nz => {
+                        have pos := take(v.gpr.rdi, nz);
+                        have target := g.slot(pos);
+                        (Rights::reading(Form::mk(false, true, d).slot(v), 8, target.reads),
+                            (target.lands, Inr(⟨pos, Tail::mk(Refl(), Refl(), Refl(), Refl(), Refl())⟩)))
+                    },
+                ),
+            },
+            true => match pad generalizing (g) {
+                false => λ us => (
+                    λ z => (stack, (g.call.lands,
+                        Inl(⟨skip(v.gpr.rcx, z), ZObject::Returned::mk(HasReturned::mk(Refl(), Refl(),
+                            Refl(), Refl(), g.call.up), Bits::cleared(v.gpr.rax), Refl(), Refl(), Refl())⟩))),
+                    λ nz => {
+                        have pos := take(v.gpr.rcx, nz);
+                        have target := g.slot(pos);
+                        (Rights::reading(Form::mk(true, false, d).slot(v), 8, target.reads),
+                            (target.lands, Inr(⟨pos, Tail::mk(Refl(), Refl(), Refl(), Refl(), Refl())⟩)))
+                    },
+                ),
+                true => λ us => (
+                    λ z => (stack, (g.call.lands,
+                        Inl(⟨skip(v.gpr.rcx, z), ZObject::Returned::mk(HasReturned::mk(Refl(), Refl(),
+                            Refl(), Refl(), g.call.up), Bits::cleared(v.gpr.rax), Refl(), Refl(), Refl())⟩))),
+                    λ nz => {
+                        have pos := take(v.gpr.rcx, nz);
+                        have target := g.slot(pos);
+                        (Rights::reading(Form::mk(true, true, d).slot(v), 8, target.reads),
+                            (target.lands, Inr(⟨pos, Tail::mk(Refl(), Refl(), Refl(), Refl(), Refl())⟩)))
+                    },
+                ),
+            },
+        }
+    }
+}

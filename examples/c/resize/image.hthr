@@ -1,0 +1,82 @@
+// Give the code and all four adjacent allocator slots their linked
+// addresses. The stack includes the return word and Win64 home space.
+export import self::compose;
+import x86::Thread::Image;
+import x86::Thread::Arith;
+import x86::Thread::Start::{ Stack::has };
+import x86::Thread::Pieces;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import std::core::option;
+import std::num::nat;
+
+namespace C::Resize::Machine::Example {
+    fn stack → Stack { Stack::mk(0x700000000000, 4104, 4088) }
+
+    fn sp → Linear { bv(stack.top(), 64) }
+
+    theorem low_stack: stack.end() <= 2 ^ 47 { le_of_leb(Refl()) }
+
+    fn text(s: Site) → Part { Part::mk(s.entry, Use::run, s.bytes) }
+
+    fn table(s: Site) → Part { Part::mk(s.address, Use::write, List::replicate(32, bv(0, 8))) }
+
+    fn image(s: Site) → Image { Image::mk(s.entry, [text(s), table(s)]) }
+
+    fn own(s: Site) → Rights { image(s).rights(stack, []) }
+
+    fn first(s: Site) → Linear { bv(s.address, 64) }
+
+    fn mapped(s: Site, m: Bytewise) → Bytewise {
+        λ a => match image(s).at(a) {
+            Some((_, x)) => x,
+            None => m(a),
+        }
+    }
+
+    struct Placed(s: Site) {
+        ordered: image(s).ordered(),
+        below: image(s).ends_by(stack.low),
+        low: 8 <= Bits::toNat(sp - first(s)),
+        high: 8 <= Bits::toNat(first(s) - sp),
+    }
+
+    theorem empty_below(i: ℕ, h: i < 0): Empty { by omega }
+
+    theorem cell(xs: List<Byte>, i: ℕ, h: i < xs.length()): ∃ b: Byte, xs.get_opt(i) = Some(b) {
+        match xs generalizing (i, h) {
+            [] => false_elim(empty_below(i, h)),
+            [x, ..xs] with (ih) => match i {
+                0 => ⟨x, Refl()⟩,
+                j + 1 => ih(j, below_pred(j, xs.length(), h)),
+            },
+        }
+    }
+
+    namespace Placed({ s: Site }, p: Placed(s)) {
+        theorem sound: Rights::Sound(own(s)) {
+            image(s).sound(stack, [], p.ordered, low_stack)
+        }
+
+        theorem runs: own(s).Holds(bv(s.entry, 64), s.bytes) {
+            have clear := image(s).apart(stack, p.below);
+            image(s).runs(stack, [], p.ordered, clear, text(s), Inl(Refl()), Refl())
+        }
+
+        theorem writes: own(s).Writes(Range::mk(first(s), 32)) {
+            λ a h => {
+                let i := Bits::toNat(a - first(s));
+                have ⟨b, at⟩ := cell(table(s).bytes, i, h);
+                have here := image(s).byte_at(p.ordered, table(s), Inr(Inl(Refl())), i, b, at);
+                have at_a: image(s).at(a) = Some((Use::write, b)) := { rw(-Linear::reach(first(s), a)); here };
+                image(s).writes(stack, [], a, b, at_a)
+            }
+        }
+
+        theorem reads: own(s).Reads(Range::mk(first(s), 8)) {
+            λ a h => Inr(p.writes(a, lt_of_lt_of_le(h, le_of_leb(Refl()))))
+        }
+    }
+}

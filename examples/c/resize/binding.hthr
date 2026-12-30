@@ -1,0 +1,62 @@
+// The code and data selection are made externally. The read of the
+// function pointer is an actual machine load. It is needed only when
+// the caller requests a nonzero size.
+export import self::relocate;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Resize::Machine {
+    struct Installed(own: Rights, v: View, cell, handler: Linear) {
+        reads: own.Reads(Range::mk(cell, 8)),
+        pointer: v.mem.word(64, 8, cell) = handler,
+        lands: handler.to_nat() < 2 ^ 47,
+    }
+
+    struct Entry(f: Form, site: Site, bias, handler: Linear, own: Rights, v: View) {
+        start: v.rip = bias + bv(site.entry, 64),
+        held: own.Holds(v.rip, site.bytes),
+        called: Called(own, v),
+        using: Store::Dynamic::positive(f.target().first(v)) = true
+            → Installed(own, v, bias + bv(site.address, 64), handler),
+    }
+
+    namespace Entry({ f: Form }, { site: Site }, { bias, handler: Linear }, { own: Rights }, { v: View },
+        e: Entry(f, site, bias, handler, own, v)) {
+        theorem destination(
+            m: Matched(f, site), pos: Store::Dynamic::positive(f.target().first(v)) = true,
+        ): f.destination(v) = handler {
+            rw(Form::destination, m.slot(bias, v, e.start));
+            e.using(pos).pointer
+        }
+
+        theorem ready(m: Matched(f, site)): Given(f, own, v) {
+            ⟨e.called, λ pos => ⟨
+                { rw(m.slot(bias, v, e.start)); e.using(pos).reads },
+                { rw(e.destination(m, pos)); e.using(pos).lands },
+            ⟩⟩
+        }
+
+        theorem ran(m: Matched(f, site), sound: Rights::Sound(own)): Eventually(own, Stop(f, v), v) {
+            runs(f, own, v, m.program(own, sound, v, e.held), e.ready(m))
+        }
+    }
+
+    namespace Tail({ f: Form }, { v, w: View }, tail: Tail(f, v, w)) {
+        theorem called({ own: Rights }, entry: Called(own, v)): Called(own, w) {
+            ⟨{ rw(View::top, tail.gpr); entry.readable },
+                { rw(View::returnTo, tail.memory, tail.gpr); entry.lands },
+                tail.direction.trans(entry.up)⟩
+        }
+
+        theorem size: f.target().first(w) = f.target().first(v) {
+            match f.target() {
+                sysv => cong_fn(λ r => r.rdi, tail.gpr),
+                windows => cong_fn(λ r => r.rcx, tail.gpr),
+            }
+        }
+    }
+}

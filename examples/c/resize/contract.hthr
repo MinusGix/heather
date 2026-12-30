@@ -1,0 +1,53 @@
+// Source-level prediction at the indirect jump or the return. The
+// callback's implementation is a separate obligation on the former path.
+export import self::binding;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Resize::Machine {
+    struct Forward(f: Form, own: Rights, v: View, handler: Linear, a: Store::Dynamic::Policy,
+        s: Store::Dynamic::Thread, answer: Store::Dynamic::Answer, w: View) {
+        positive: Store::Dynamic::positive(f.target().first(v)) = true,
+        hook: a.hooks().malloc(s, f.target().first(v)) = Some(answer),
+        pc: w.rip = handler,
+        called: Called(own, w),
+        size: f.target().first(w) = f.target().first(v),
+        exact: Tail(f, v, w),
+    }
+
+    struct Reached(f: Form, own: Rights, v: View, handler: Linear, a: Store::Dynamic::Policy,
+        s: Store::Dynamic::Thread, w: View) {
+        answer: Store::Dynamic::Answer,
+        source: Library::Linked::allocate(a.hooks(), s, f.target().first(v)) = Some(answer),
+        outcome: (Store::Dynamic::positive(f.target().first(v)) = false
+            ∧ answer = Store::Dynamic::Answer::mk(s, None)
+            ∧ ZObject::Returned(v, 0, w))
+            ∨ Forward(f, own, v, handler, a, s, answer, w),
+    }
+
+    namespace Entry({ f: Form }, { site: Site }, { bias, handler: Linear }, { own: Rights }, { v: View },
+        e: Entry(f, site, bias, handler, own, v)) {
+        theorem compare(
+            m: Matched(f, site), sound: Rights::Sound(own),
+            a: Store::Dynamic::Policy, s: Store::Dynamic::Thread,
+        ): Eventually(own, Reached(f, own, v, handler, a, s), v) {
+            let n := f.target().first(v);
+            Eventually::weaken(own := own, P := Stop(f, v), Q := Reached(f, own, v, handler, a, s), v := v,
+                e.ran(m, sound), λ w r => match r {
+                    Inl(z) => ⟨Store::Dynamic::Answer::mk(s, None), Library::Linked::zero(a.hooks(), s, n, z.left),
+                        Inl(⟨z.left, Refl(), z.right⟩)⟩,
+                    Inr(p) => {
+                        let answer := Store::Dynamic::ask(s, None, n, Store::Dynamic::Event::malloc(n), a.malloc(s, n));
+                        have hook: a.hooks().malloc(s, n) = Some(answer) := {
+                            by ground(Store::Dynamic::Policy::hooks, p.left)
+                        };
+                        ⟨answer, a.give(s, n, p.left), Inr(⟨p.left, hook, p.right.rip.trans(e.destination(m, p.left)),
+                            p.right.called(e.called), p.right.size, p.right⟩)⟩
+                    },
+                })
+        }
+    }
+}

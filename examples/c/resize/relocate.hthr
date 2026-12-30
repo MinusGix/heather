@@ -1,0 +1,64 @@
+// Match the actual bytes and the data symbol supplying the callback.
+// Both may be relocated by the same load bias. Decode the bytes even
+// when a different instruction encoding would be canonical.
+export import self::route;
+import x86::Thread::View::{ View };
+import x86::Thread::Decoded;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Operands;
+import x86::Thread::Steps::{ Eventually };
+import std::data::bitvec::ring;
+
+namespace C::Resize::Machine {
+    struct Site {
+        entry: ℕ,
+        address: ℕ,
+        bytes: List<Byte>,
+    }
+
+    struct Matched(f: Form, site: Site) {
+        code: site.bytes = f.code().bytes(),
+        points: f.cell(bv(site.entry, 64)) = bv(site.address, 64),
+        right: Code::AllRight(f.code()),
+    }
+
+    theorem moved(f: Form, bias, pc: Linear): f.cell(bias + pc) = bias + f.cell(pc) {
+        rw(Form::cell, -Follows::moved_sum, -Follows::moved_sum);
+        rw(BitVec::add_assoc(bias, pc), BitVec::add_assoc(bias), BitVec::add_assoc(bias));
+        Refl()
+    }
+
+    theorem runs(
+        f: Form, own: Rights, v: View,
+        program: Program(own, v.rip, f.code()),
+        ready: Given(f, own, v),
+    ): Eventually(own, Stop(f, v), v) {
+        match f generalizing (program, ready) {
+            Form::mk(win, pad, rel) => Program::run(own := own, base := v.rip,
+                lines := Form::mk(win, pad, rel).code(), program, [], Stop(Form::mk(win, pad, rel), v),
+                0, v, Linear::plus_zero(v.rip).symm, path(own, v, rel, win, pad, ready)),
+        }
+    }
+
+    namespace Matched({ f: Form }, { site: Site }, m: Matched(f, site)) {
+        theorem slot(
+            bias: Linear, v: View,
+            start: v.rip = bias + bv(site.entry, 64),
+        ): f.slot(v) = bias + bv(site.address, 64) {
+            rw(Form::slot, start, moved, m.points);
+            Refl()
+        }
+
+        theorem program(
+            own: Rights,
+            ok: Rights::Sound(own),
+            v: View,
+            held: own.Holds(v.rip, site.bytes),
+        ): Program(own, v.rip, f.code()) {
+            have same: own.Holds(v.rip, f.code().bytes() ++ []) := { rw(append_nil, -m.code); held };
+            Program::mk(ok, Code::right_with(own.features, f.code(), m.right),
+                Code::placed_in(own, v.rip, f.code(), [], same))
+        }
+    }
+}

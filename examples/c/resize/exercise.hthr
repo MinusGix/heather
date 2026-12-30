@@ -1,0 +1,81 @@
+// Witness every request size. The selected callback address is from
+// the client executable. Execution stops at its entry on a positive
+// request. In particular, no proof of its body is assumed here.
+export import self::image;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import x86::Thread::Start::{ Stack::has };
+import x86::Thread::Image;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::State::Control;
+import std::data::bitvec::ring;
+
+namespace C::Resize::Machine::Example {
+    fn back → Linear { 0x401000 }
+
+    fn args(t: Object::Target, r: Gprs, n: u64) → Gprs {
+        match t {
+            sysv => r with { rdi = n },
+            windows => r with { rcx = n },
+        }
+    }
+
+    fn start(f: Form, s: Site, pc: Linear, seed: View, n: u64) → View {
+        seed with {
+            rip = bv(s.entry, 64),
+            gpr = args(f.target(), seed.gpr, n) with { rsp = sp },
+            flags = seed.flags with { df = false },
+            mem = mapped(s, seed.mem).write(8, sp, back).write(8, first(s), pc)
+        }
+    }
+
+    theorem stack_read(s: Site): own(s).Reads(Range::mk(sp, 8)) {
+        λ a h => Inr(image(s).stack_writes(stack, [], a,
+            stack.has(low_stack, stack.top(), 8, le_of_leb(Refl()), le_of_leb(Refl()), a, h)))
+    }
+
+    namespace Input(f: Form, s: Site, pc: Linear, seed: View, n: u64) {
+        theorem size: f.target().first(start(f, s, pc, seed, n)) = n {
+            rw(start);
+            match f.target() {
+                sysv => Refl(),
+                windows => Refl(),
+            }
+        }
+
+        theorem returns(p: Placed(s)): start(f, s, pc, seed, n).returnTo() = back {
+            let m := mapped(s, seed.mem);
+            let slot := Range::mk(sp, 8);
+            have separate: Range::mk(first(s), 8).Apart(slot) := Range::apart(_, _, p.low, p.high);
+            have kept := m.write(8, sp, back).write_elsewhere(8, first(s), pc, slot, separate);
+            Bytewise::same_word(_, _, 64, 8, sp, kept).trans(m.word_written(64, 8, sp, back, Refl(), le_of_leb(Refl())))
+        }
+
+        theorem entry(p: Placed(s), low: pc.to_nat() < 2 ^ 47): Entry(f, s, 0, pc, own(s), start(f, s, pc, seed, n)) {
+            let m := mapped(s, seed.mem).write(8, sp, back);
+            have call: Called(own(s), start(f, s, pc, seed, n)) :=
+                ⟨stack_read(s), { rw(returns(f, s, pc, seed, n, p)); le_of_leb(Refl()) }, Refl()⟩;
+            ⟨BitVec::zero_add(bv(s.entry, 64)).symm, p.runs, call, λ _ => {
+                rw(BitVec::zero_add);
+                ⟨p.reads, m.word_written(64, 8, first(s), pc, Refl(), le_of_leb(Refl())), low⟩
+            }⟩
+        }
+    }
+
+    fn Test(f: Form, s: Site, pc: Linear) → Sort(1) {
+        (seed: View) → (n: u64) → (a: Store::Dynamic::Policy) → (t: Store::Dynamic::Thread) →
+            f.target().first(start(f, s, pc, seed, n)) = n
+                ∧ Eventually(own(s), Reached(f, own(s), start(f, s, pc, seed, n), pc, a, t), start(f, s, pc, seed, n))
+    }
+
+    theorem exercise(
+        q: Library::Texts, f: Form, s: Site, pc: Linear,
+        checked: Certificate(q, f, s),
+        p: Placed(s), low: pc.to_nat() < 2 ^ 47,
+    ): Test(f, s, pc) {
+        λ seed n a t => ⟨Input::size(f, s, pc, seed, n), checked.wrapper(0, pc, own(s),
+            start(f, s, pc, seed, n), Input::entry(f, s, pc, seed, n, p, low), p.sound, a, t)⟩
+    }
+}
