@@ -1,0 +1,44 @@
+// Separate changed effects from failed name and type checks. Two
+// edited setter bodies still parse. With the same inputs they change
+// either the return code or an entry in the table.
+export import self::mismatch;
+import std::core::option;
+
+namespace C::Install::Machine::Control {
+    fn prior → Raw { Table::mk(0x7000, 0x8000, 0x9000, 0xa000) }
+
+    fn no_free → Raw { input with { free = 0 } }
+
+    fn first_three → List<Slot> { [Slot::malloc, Slot::realloc, Slot::calloc] }
+
+    fn effect(text: Source::Text, args: Raw) → Option<Status × Raw> {
+        let answer <- Input(text, labels(prior), labels(args));
+        Some((answer.value, identity.words(answer.after)))
+    }
+
+    struct Effects(original, guard, store, wrong_type, client, changed: Source::Text) {
+        tests: Source::Registration::read(guard) = Some(Body::mk(first_three, Status::invalid, order, Status::ok)),
+        updates: Source::Registration::read(store) = Some(Body::mk(order, Status::invalid, first_three, Status::ok)),
+        original_bad: effect(original, no_free) = Some((Status::invalid, prior)),
+        missing_guard: effect(guard, no_free) = Some((Status::ok, no_free)),
+        original_good: effect(original, input) = Some((Status::ok, input)),
+        missing_store: effect(store, input) = Some((Status::ok, input with { free = prior.free })),
+        rejected: Source::Registration::read(wrong_type) = None,
+        forward: Source::Zeroed::read(client).map(λ c => c.args(17)) = Some((bv(1, 64), bv(17, 64))),
+        wrong_args: Source::Zeroed::read(changed).map(λ c => c.args(17)) = Some((bv(1, 64), bv(1, 64))),
+    }
+
+    theorem compare(
+        original, guard, store, wrong_type, client, changed: Source::Text,
+        parsed: Parsed(original),
+        tests: Source::Registration::read(guard) = Some(Body::mk(first_three, Status::invalid, order, Status::ok)),
+        updates: Source::Registration::read(store) = Some(Body::mk(order, Status::invalid, first_three, Status::ok)),
+        rejected: Source::Registration::read(wrong_type) = None,
+        before: Source::Zeroed::read(client) = Some(Zeroed::expected),
+        after: Source::Zeroed::read(changed) = Some(Zeroed::Call::mk(Zeroed::Argument::one, Zeroed::Argument::one)),
+    ): Effects(original, guard, store, wrong_type, client, changed) {
+        ⟨tests, updates, { rw(effect, Input, parsed); Refl() }, { rw(effect, Input, tests); Refl() },
+            { rw(effect, Input, parsed); Refl() }, { rw(effect, Input, updates); Refl() }, rejected,
+            { rw(before); Refl() }, { rw(after); Refl() }⟩
+    }
+}

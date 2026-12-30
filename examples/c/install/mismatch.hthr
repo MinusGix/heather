@@ -1,0 +1,70 @@
+// Use the same address ranges as in the real program. Only the one
+// instruction's immediate differs. In particular the edited program
+// still decodes, and the counterexample runs from its real entry.
+export import self::incorrect;
+import x86::Thread::View::{ View };
+import x86::Thread::Image;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::More;
+import x86::Thread::Inside;
+import x86::Thread::Fetch;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Calls;
+import std::data::list::list;
+
+namespace C::Install::Machine::Control {
+    theorem run(
+        own: Rights,
+        sound: Rights::Sound(own), supports: CPU::Supports(features, own),
+        f: Form,
+        code: Code::RightWith(features, f.packed(0x88)), clang: f.clang = true,
+        v: View,
+        held: own.Holds(v.rip, f.packed(0x88).bytes()),
+        call: Called(own, v),
+        seen: values(f.win, v) = input,
+    ): Eventually(own, Rejected(f, v), v) {
+        let use := own.using(features);
+        have fits: Rights::Within(use, own) := ⟨λ _ p => p, λ _ p => p, λ _ _ p => p, supports⟩;
+        let lines := f.packed(0x88);
+        have bytes: use.Holds(v.rip, lines.bytes() ++ []) := { rw(append_nil); code_at(own, features, v.rip, _, held) };
+        have valid: Rights::Sound(use) := ⟨sound.low, sound.fixedCode⟩;
+        let program := Program::mk(valid, code, Code::placed_in(use, v.rip, lines, [], bytes));
+        have like: f = Form::mk(f.win, true, f.distance) := {
+            rw(-clang);
+            match f {
+                Form::mk(_, _, _) => Refl(),
+            }
+        };
+        have starts: Program::Leads(use, v.rip, lines, [], Rejected(f, v), 0, v) := {
+            have at := path(own, v, f.win, f.distance, call, seen);
+            rw(-like) in at;
+            at
+        };
+        Eventually::with_more(fits, Program::run(own := use, base := v.rip, lines := lines,
+            program, [], Rejected(f, v), 0, v, Linear::plus_zero(v.rip).symm, starts))
+    }
+
+    theorem witness(
+        text: Source::Text,
+        parsed: Parsed(text),
+        p: Example::Load,
+        l: Example::Placed(p), modified: p.pair.site.linked.bytes = p.pair.setter.packed(0x88).bytes(),
+        code: Code::RightWith(features, p.pair.setter.packed(0x88)), clang: p.pair.setter.clang = true,
+        seed: View, old: Raw,
+    ): mismatch(text, p, seed, old) {
+        let v := Example::start(p, seed, old, input);
+        let f := p.pair.setter;
+        let start := Example::Initial::entry(p, seed, old, input, l);
+        have seen := Example::Initial::input(p, seed, old, input);
+        have table := Example::Initial::table(p, seed, old, input);
+        rw(Example::at_base) in table;
+        have cpu: CPU::Supports(features, Example::own(p)) := {
+            have support := start.cpu;
+            rw(Form::needs, clang) in support;
+            support
+        };
+        ⟨accepts(text, parsed, old), table, seen, run(Example::own(p), l.sound, cpu, f, code, clang, v,
+            { rw(-modified); start.loaded }, start.call, seen)⟩
+    }
+}

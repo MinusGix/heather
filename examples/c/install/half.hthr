@@ -1,0 +1,57 @@
+// A one-byte control for the vector guard. Taking the low halves
+// twice loses a nonzero top half. The first argument has that shape.
+// The labels need only support null comparison and copying.
+export import self::agree;
+import x86::Arith::Packed;
+import x86::Thread::Made;
+import x86::Thread::VecRecipe;
+import std::core::option;
+import std::tactic::bv_decide;
+import x86::Arith::Lanes;
+import x86::Base::Bits;
+import x86::Thread::Quads;
+
+namespace C::Install::Machine::Lanes32 {
+    fn low_only(a, b, c, d: u64) → u64 {
+        let x := cmp(a, b, d);
+        let y := cmp(c, d, d);
+        let lo := pick(0x88, x, y);
+        let value := binary(λ x y => x & y, lo, lo);
+        Made::by (λ (w: Words([128])) => Packed::signBits(32, w.fst), (value, ()))
+    }
+
+    theorem detects(x: u64, h: Bits::bit(x, 0) = true): empty(x) = false { by bv_decide }
+
+    theorem lost(a, b, c, d: u64, zero: beq(low(a), bv(0, 32)) = true): empty(low_only(a, b, c, d)) = false {
+        let x := cmp(a, b, d);
+        let y := cmp(c, d, d);
+        let lo := pick(0x88, x, y);
+        let value := binary(λ x y => x & y, lo, lo);
+        have halves := even(marked(a, b, d), marked(c, d, d));
+        have same := zip(λ x y => x & y, halves, halves);
+        have natural: low_only(a, b, c, d) = Packed::signBits(32, value) :=
+            Made::one(λ (z: Bits(128)) => Packed::signBits(32, z), value);
+        have lane := Packed::signs_of(32, value, 0, le_of_leb(Refl()), le_of_leb(Refl()));
+        detects(low_only(a, b, c, d), { rw(natural, lane, same.first, and_top, marker, zero); Refl() })
+    }
+}
+
+namespace C::Install::Machine::Control {
+    fn input → Raw { Table::mk(bv(0x100000000, 64), 0x2000, 0x3000, 0x4000) }
+
+    fn wrong(q: Raw) → u64 { Lanes32::low_only(q.malloc, q.realloc, q.calloc, q.free) }
+
+    theorem missed: empty(wrong(input)) = false {
+        Lanes32::lost(input.malloc, input.realloc, input.calloc, input.free, Refl())
+    }
+
+    theorem correct: empty(mask(input)) = true {
+        Lanes32::selects_all(input.malloc, input.realloc, input.calloc, input.free)
+    }
+
+    theorem accepts(text: Source::Text, parsed: Parsed(text), old: Raw):
+        Input(text, labels(old), labels(input)) = Some(Result::mk(Status::ok, labels(input)))
+    {
+        evaluate(text, parsed, labels(old), labels(input))
+    }
+}

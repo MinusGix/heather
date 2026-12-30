@@ -1,0 +1,56 @@
+// Run the whole altered setter. With four non-null arguments the
+// original C returns success and installs the proposed table. The
+// edited instruction stream returns UV_EINVAL and changes no memory.
+export import self::half;
+export import self::exercise;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Image;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import std::core::option;
+import std::core::bool;
+
+namespace C::Install::Machine::Control {
+    struct Rejected(f: Form, v, w: View) {
+        back: Returned(v, w),
+        answer: w.gpr.rax = bv(f.error(), 64),
+        memory: w.mem = v.mem,
+    }
+
+    theorem impossible(q: Raw, eq: q = input, zero: empty(wrong(q)) = true): Empty {
+        rw(eq, missed) in zero;
+        impossible_ft(zero)
+    }
+
+    theorem path(own: Rights, v: View, win: Bool, d: ℕ, call: Called(own, v), seen: values(win, v) = input):
+        Program::Leads(own.using(features), v.rip, Form::mk(win, true, d).packed(0x88), [],
+            Rejected(Form::mk(win, true, d), v), 0, v)
+    {
+        let read := Rights::reading(own := own.using(features), v.gpr.rsp, 8, call.readable);
+        match win generalizing (seen) {
+            false => λ _ => (
+                λ z => false_elim(impossible(values(false, v), seen, z)),
+                λ _ => (read, (call.lands, Rejected::mk(Returned::mk(
+                    HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up), Refl(), Refl(),
+                ), Refl(), Refl()))),
+            ),
+            true => λ _ => (
+                λ z => false_elim(impossible(values(true, v), seen, z)),
+                λ _ => (read, (call.lands, Rejected::mk(Returned::mk(
+                    HasReturned::mk(Refl(), Refl(), Refl(), Refl(), call.up), Refl(), Refl(),
+                ), Refl(), Refl()))),
+            ),
+        }
+    }
+
+    fn mismatch(text: Source::Text, p: Example::Load, seed: View, old: Raw) → Sort(1) {
+        let v := Example::start(p, seed, old, input);
+        Input(text, labels(old), labels(input)) = Some(Result::mk(Status::ok, labels(input)))
+            ∧ observe(v.mem, Example::base(p)) = old
+            ∧ values(p.pair.setter.win, v) = input
+            ∧ Eventually(Example::own(p), Rejected(p.pair.setter, v), v)
+    }
+}
