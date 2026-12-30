@@ -37,6 +37,7 @@ import raw_tree
 import element_model
 import element_table
 import element_probes
+import endian_probes
 import cast_examples
 import cast_probes
 from source import ELEMENT_HEADERS, TYPED_ARRAY, RAW_BYTES
@@ -3752,6 +3753,45 @@ class FloatProbeTests(unittest.TestCase):
             p.check([block, block], [no_half, p.observation([True, True, [[0, 0, 0]] * 1024])])
 
 
+class ByteOrderTests(unittest.TestCase):
+    def test_all_16_bit_words(self):
+        import math
+        import struct
+
+        def read(i, fmt):
+            return struct.unpack(fmt, i.to_bytes(2, "big"))[0]
+
+        p = endian_probes
+        got = []
+        for block in p.blocks():
+            words = range(block.start, block.start + 4096)
+            signed = [w for w in words if read(w, ">h") == read(w, "<h")]
+            unsigned = [w for w in words if read(w, ">H") == read(w, "<H")]
+            floating, pairs = [], []
+            for w in words:
+                x, y = read(w, ">e"), read(w, "<e")
+                if math.isnan(x):
+                    pairs.append([w, 0x7e00])
+                if (math.isnan(x) and math.isnan(y)) or x.hex() == y.hex():
+                    floating.append(w)
+            got.append(p.observation([signed, unsigned, floating, pairs]))
+        self.assertEqual(sum(len(row[3]) for row in got), 2046)
+        self.assertEqual(p.check(p.blocks(), got), (0, 256, (56, 1)))
+        got[-1][3][-1][1] = 0x7c00  # infinity cannot stand in for NaN
+        self.assertEqual(p.check(p.blocks(), got)[0], 1)
+        got[-1][2][-1] -= 1  # same count, different pattern
+        self.assertEqual(p.check(p.blocks(), got)[0], 2)
+
+    def test_missing_half_lane(self):
+        p = endian_probes
+        row = p.observation([[], [], None, None])
+        self.assertEqual(p.check([p.Block(0)], [row]), (2, 0, None))
+        for bad in ([[], [], None, []], [[True], [], None, None],
+                    [[], [], [], [[0, 65536]]], [[], None, [], []]):
+            with self.assertRaises(ValueError):
+                p.observation(bad)
+
+
 class ElementProbeTests(unittest.TestCase):
     def sample(self, text, half=True):
         return element_probes.predict(element_probes.Case(text), half)
@@ -4865,6 +4905,10 @@ class Check(unittest.TestCase):
         call = "vm.to_number(symbol, policy, argument)"
         self.reject_mutation(MATH_ROUND, call + ".map(JSNumber::math_f16round)",
                              f"{call}.bind(λ _ => {call}.map(JSNumber::math_f16round))", "cast_effects.hthr")
+
+    def test_collisions_on_arbitrary_input_bytes(self):
+        result = self.check("raw_collisions.hthr")
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_twelve_readings_survive_byte_round_trips(self):
         result = self.check("array_raw.hthr")

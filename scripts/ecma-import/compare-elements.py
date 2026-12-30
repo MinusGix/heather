@@ -3,12 +3,16 @@
 import subprocess
 import sys
 
+import endian_probes
 from element_probes import CLOSER, ROWS, TARGET_TEXT, Case, cases, disagreements, observation
 from shell_probes import collect, platform_parser
 
 
 def main():
-    args = platform_parser(__doc__).parse_args()
+    parser = platform_parser(__doc__)
+    parser.add_argument("--byte-orders", action="store_true",
+                        help="also read every 16-bit pattern in both byte orders with DataView")
+    args = parser.parse_args()
     samples = cases()
     results = collect(args, "element", samples, observation)
     failed = False
@@ -24,6 +28,18 @@ def main():
         for text, name, expected, actual in errors[:6]:
             print(f"  {text!r} {name} expected {expected!r}, got {actual!r}")
         failed |= bool(errors)
+    if args.byte_orders:
+        words = endian_probes.blocks()
+        more = collect(args, "endian", words, endian_probes.observation)
+        if more.keys() != results.keys():
+            raise ValueError("different engines in byte-order check")
+        for engine, observations in more.items():
+            differences, common, half = endian_probes.check(words, observations)
+            suffix = (f"{half[0]} extra Float16 matches, {half[1]} distinct NaN writes"
+                      if half is not None else "DataView Float16 unavailable")
+            print(f"{engine} read 65536 words, {common} integer matches, {suffix}, "
+                  f"{differences} mismatched groups")
+            failed |= bool(differences)
     if failed:
         sys.exit("Some observations differed. Inspect each lane and byte order above.")
 

@@ -1,0 +1,68 @@
+// Distinct memory images can have the same reading if their byte
+// orders differ, or if both hold NaNs. These are the only reasons.
+import self::raw_rewrite;
+
+namespace RawBytes {
+    priv fn test(v: Numeric) → Bool {
+        match v {
+            AsNumber(NaN(_)) => true,
+            _ => false,
+        }
+    }
+
+    priv theorem clean(v: Numeric, h: test(v) = false): ¬(v = AsNumber(JSNumber::nan)) {
+        λ eq => {
+            have bad: false = true := h.symm.trans(cong_fn(test, eq));
+            by ground(bad)
+        }
+    }
+
+    theorem cases(v: Numeric): v = AsNumber(JSNumber::nan) ∨ ¬(v = AsNumber(JSNumber::nan)) {
+        match v {
+            AsNumber(NaN(h)) => Inl(cong_fn(AsNumber, cong_fn(NaN, ftruth_unique(true, h, ())))),
+            _ => Inr(clean(_, Refl())),
+        }
+    }
+}
+
+namespace ArrayElement {
+    theorem equal_raw(
+        t: ArrayElement, a, b: List<u8>, little: Bool,
+        sa: a.len() = t.row().size,
+        sb: b.len() = t.row().size,
+    ):
+        t.from_raw_bytes(a, little) = t.from_raw_bytes(b, little)
+            ↔ a = b ∨ (t.from_raw_bytes(a, little) = AsNumber(JSNumber::nan)
+                ∧ t.from_raw_bytes(b, little) = AsNumber(JSNumber::nan))
+    {
+        let p := Interchange::canonical_nan;
+        ⟨
+            λ eq => match RawBytes::cases(t.from_raw_bytes(a, little)) {
+                Inl(nan) => Inr(⟨nan, eq.symm.trans(nan)⟩),
+                Inr(good) => {
+                    have l := t.rewrite_bytes(a, little, p, sa, good);
+                    have r := t.rewrite_bytes(b, little, p, sb, λ h => good(eq.trans(h)));
+                    rw(eq, r) in l;
+                    Inl(Option::some_inj(l.symm))
+                },
+            },
+            λ h => match h {
+                Inl(same) => cong_fn(λ bs => t.from_raw_bytes(bs, little), same),
+                Inr(nan) => nan.left.trans(nan.right.symm),
+            },
+        ⟩
+    }
+
+    theorem equal_readings(
+        t: ArrayElement, a, b: List<u8>, left, right: Bool,
+        sa: a.len() = t.row().size,
+        sb: b.len() = t.row().size,
+    ): t.from_raw_bytes(a, left) = t.from_raw_bytes(b, right)
+        ↔ RawBytes::order(left, a) = RawBytes::order(right, b)
+            ∨ (t.from_raw_bytes(a, left) = AsNumber(JSNumber::nan)
+                ∧ t.from_raw_bytes(b, right) = AsNumber(JSNumber::nan))
+    {
+        t.equal_raw(RawBytes::order(left, a), RawBytes::order(right, b), true,
+            RawBytes::length(left, a).trans(sa), RawBytes::length(right, b).trans(sb))
+    }
+}

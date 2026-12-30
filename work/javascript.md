@@ -170,6 +170,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [One Number](../docs/library/javascript-rounding.md#can-one-input-distinguish-all-four-forms) distinguishes the four normal forms of any finite chain of the rounding built-ins. Agreement on this input decides equivalence on every input and initial state, including exceptions and observable conversions.
 
+[Recovering bytes](../docs/library/javascript-elements.md#recovering-the-original-memory-image) characterizes all collisions across byte orders at the same element type. The unaligned DataView probe compares every 16-bit word and checks the observed NaN writes separately from the modeled Number identity.
+
 ## Remaining
 The caller supplies decimal formatting outside the index specialization, function bodies, the private environment chain, non-object environments, and allocation outside the ordinary creation path. There is no JavaScript source parser. Iteration can diverge through repeated calls. Divergence inside any one call is still out of scope. Account for any prose left unresolved by a source parser.
 

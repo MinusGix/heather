@@ -1,0 +1,47 @@
+// Widening a decoded lane and narrowing it again introduces no
+// further rounding. On a NaN the caller chooses the payload anew.
+import self::raw_codec;
+import self::cast_back;
+
+namespace Interchange {
+    priv theorem test(
+        F: Format, x: Float(F), widen: Float(F) → JSNumber,
+        takes_nan: ∀ h: Bool::IsTrue(has_nan(F.specials)), widen(NaN(h)) = JSNumber::nan,
+        ok: ¬(AsNumber(widen(x)) = AsNumber(JSNumber::nan)),
+    ): Float::is_nan(F, x) = false {
+        match x {
+            NaN(h) => false_elim(ok(cong_fn(AsNumber, takes_nan(h)))),
+            _ => Refl(),
+        }
+    }
+
+    theorem restore(
+        F: Format, w: ℕ, l: Layout(F, w), p: Payload(F), bs: List<u8>, little: Bool,
+        size: bs.len() = w,
+        widen: Float(F) → JSNumber, narrow: JSNumber → Float(F),
+        back: ∀ x: Float(F), narrow(widen(x)) = x,
+        takes_nan: ∀ h: Bool::IsTrue(has_nan(F.specials)), widen(NaN(h)) = JSNumber::nan,
+        ok: ¬(AsNumber(widen(load(F, w, l, RawBytes::order(little, bs)))) = AsNumber(JSNumber::nan)),
+    ): RawBytes::order(little, store(F, w, p, narrow(widen(load(F, w, l, RawBytes::order(little, bs)))))) = bs {
+        let x := RawBytes::unpack(w, RawBytes::order(little, bs));
+        have clean := test(F, decode(F, w, l, x), widen, takes_nan, ok);
+        rw(back, store, load, write_read, clean);
+        RawBytes::write_unpack(w, bs, little, size)
+    }
+
+    theorem restore_small(
+        F: Format, w: ℕ, l: Layout(F, w), p: Payload(F), h: FloatCast::Regular(F), a: FloatCast::Wide(F, binary64),
+        bs: List<u8>, little: Bool,
+        size: bs.len() = w,
+        ok: ¬(AsNumber(FloatCast::cast(F, load(F, w, l, RawBytes::order(little, bs)), binary64, a.regular))
+            = AsNumber(JSNumber::nan)),
+    ): RawBytes::order(little, store(F, w, p, FloatCast::cast(binary64,
+        FloatCast::cast(F, load(F, w, l, RawBytes::order(little, bs)), binary64, a.regular), F, h))) = bs
+    {
+        restore(F, w, l, p, bs, little, size,
+            λ x => FloatCast::cast(F, x, binary64, a.regular),
+            λ n => FloatCast::cast(binary64, n, F, h),
+            λ x => FloatCast::back(F, x, h, binary64, a),
+            λ _ => cong_fn(NaN, ftruth_unique(true, _, ())), ok)
+    }
+}

@@ -1,0 +1,72 @@
+// Recover the bytes of any integer lane, starting from arbitrary
+// input bytes. Even a clamped write leaves a decoded byte untouched.
+import self::raw_codec;
+
+namespace RawBytes {
+    fn Restores(w: ℕ, unsigned, big: Bool, op: ElementConversion) → Sort {
+        ∀ x: BitVec(w * 8),
+            op.math(promote(big, BigN::read(! unsigned, w * 8, x))) = Some(BigN::read(! unsigned, w * 8, x))
+    }
+
+    theorem again(s: Bool, k: ℕ, x: BitVec(k)): BigN::cast(s, k, BigN::read(s, k, x)) = BigN::read(s, k, x) {
+        rw(BigN::view, BigN::write_read);
+        Refl()
+    }
+
+    theorem fits_number(s: Bool, k: ℕ, x: BitVec(k), small: k <= 53):
+        Number(SafeInteger::from_integer(BigN::read(s, k, x))).integral_number() = Some(BigN::read(s, k, x))
+    {
+        have bound := JSWord::small(s, k, BigN::read(s, k, x));
+        rw(again) in bound;
+        IntegerRounding::small_exact(_, le_trans(le_of_lt(bound), pow_le_pow_r(2, k, 53, two_positive, small)))
+    }
+
+    theorem restore_word(
+        w: ℕ, unsigned: Bool, op: ElementConversion,
+        fits: w * 8 <= 53,
+        call: ∀ n: JSNumber, op.math(AsNumber(n)) = Number(JSWord::narrow(! unsigned, w * 8, n)).integral_number(),
+    ): Restores(w, unsigned, false, op) {
+        λ x => {
+            let z := BigN::read(! unsigned, w * 8, x);
+            let n := SafeInteger::from_integer(z);
+            have k := JSWord::from_integral(n, z, fits_number(! unsigned, w * 8, x, fits));
+            have eq := JSWord::exact(! unsigned, w * 8, n, fits);
+            rw(k, again) in eq;
+            call(n).trans(eq)
+        }
+    }
+
+    theorem restore_big(
+        unsigned: Bool, op: ElementConversion,
+        call: ∀ z: ℤ, op.math(AsBigInt(z)) = Some(BigN::cast(! unsigned, 64, z)),
+    ): Restores(8, unsigned, true, op) {
+        λ x => call(_).trans(cong_fn(Some, again(! unsigned, 64, x)))
+    }
+
+    theorem restore_byte: Restores(1, true, false, UseUint8Clamp) {
+        λ x => {
+            let z := BigN::read(false, 8, x);
+            let n := SafeInteger::from_integer(z);
+            have bound := BigN::unsigned_range(8, z).mp(again(false, 8, x));
+            have top: x.to_nat() < 256 := BitVec::to_nat_lt_pow(x);
+            have limit: x.to_nat() <= 255 := by omega;
+            have high: z <= 255 := limit;
+            have eq := JSRound::byte_integral(n, z, fits_number(false, 8, x, by decide));
+            rw(JSRound::between(z, 0, 255, bound.left, high)) in eq;
+            JSRound::byte_result(n).trans(cong_fn(Some, eq))
+        }
+    }
+
+    theorem restore_integer(
+        w: ℕ, unsigned, big: Bool, op: ElementConversion,
+        law: Restores(w, unsigned, big, op),
+        bs: List<u8>, little: Bool,
+        size: bs.len() = w,
+    ): arrange(little, from_integer(w, Some(op), to_integer(w, unsigned, big, order(little, bs)))) = Some(bs) {
+        let x := unpack(w, order(little, bs));
+        let z := BigN::read(! unsigned, w * 8, x);
+        let v := to_integer(w, unsigned, big, order(little, bs));
+        rw(stored_integer(w, op, v, z, law(x)), encoded, BigN::write_read);
+        cong_fn(Some, write_unpack(w, bs, little, size))
+    }
+}

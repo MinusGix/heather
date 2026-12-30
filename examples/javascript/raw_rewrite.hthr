@@ -1,0 +1,41 @@
+// Inverse of NumericToRawBytes on byte lists of the specified
+// width. NaNs have more than one representation. Signed zeros do
+// not, and the result preserves the exact original bytes for them.
+import self::raw_restore;
+import self::raw_float_restore;
+
+namespace ArrayElement {
+    theorem rewrite_bytes(t: ArrayElement, bs: List<u8>, little: Bool, nan: Interchange::Choices):
+        bs.len() = t.row().size
+            → ¬(t.from_raw_bytes(bs, little) = AsNumber(JSNumber::nan))
+            → t.to_raw_bytes(t.from_raw_bytes(bs, little), little, nan) = Some(bs)
+    {
+        match t {
+            EInt8 => λ size _ => RawBytes::restore_integer(1, false, false, UseInt8,
+                RawBytes::restore_word(1, false, UseInt8, by decide, λ _ => Refl()), bs, little, size),
+            EUint8 => λ size _ => RawBytes::restore_integer(1, true, false, UseUint8,
+                RawBytes::restore_word(1, true, UseUint8, by decide, λ _ => Refl()), bs, little, size),
+            EUint8Clamped => λ size _ => RawBytes::restore_integer(1, true, false, UseUint8Clamp,
+                RawBytes::restore_byte, bs, little, size),
+            EInt16 => λ size _ => RawBytes::restore_integer(2, false, false, UseInt16,
+                RawBytes::restore_word(2, false, UseInt16, by decide, λ _ => Refl()), bs, little, size),
+            EUint16 => λ size _ => RawBytes::restore_integer(2, true, false, UseUint16,
+                RawBytes::restore_word(2, true, UseUint16, by decide, λ _ => Refl()), bs, little, size),
+            EInt32 => λ size _ => RawBytes::restore_integer(4, false, false, UseInt32,
+                RawBytes::restore_word(4, false, UseInt32, by decide, λ _ => Refl()), bs, little, size),
+            EUint32 => λ size _ => RawBytes::restore_integer(4, true, false, UseUint32,
+                RawBytes::restore_word(4, true, UseUint32, by decide, λ _ => Refl()), bs, little, size),
+            EBigInt64 => λ size _ => RawBytes::restore_integer(8, false, true, UseBigInt64,
+                RawBytes::restore_big(false, UseBigInt64, λ _ => Refl()), bs, little, size),
+            EBigUint64 => λ size _ => RawBytes::restore_integer(8, true, true, UseBigUint64,
+                RawBytes::restore_big(true, UseBigUint64, λ _ => Refl()), bs, little, size),
+            EFloat16 => λ size ok => cong_fn(Some, Interchange::restore_small(binary16, 2, Interchange::half,
+                nan.half, FloatCast::half, FloatCast::half_to_double, bs, little, size, ok)),
+            EFloat32 => λ size ok => cong_fn(Some, Interchange::restore_small(binary32, 4, Interchange::single,
+                nan.single, FloatCast::single, FloatCast::single_to_double, bs, little, size, ok)),
+            EFloat64 => λ size ok => cong_fn(Some, Interchange::restore(binary64, 8, Interchange::double,
+                nan.double, bs, little, size, λ n => n, λ n => n, λ _ => Refl(),
+                λ h => cong_fn(NaN, ftruth_unique(true, h, ())), ok)),
+        }
+    }
+}

@@ -259,3 +259,49 @@ an order for each lane, the unique string at both minima stays the same.
 This proof covers isolated byte lists. The earlier unaligned DataView
 test additionally exercises addressing and the preservation of neighboring
 bytes.
+
+## Recovering the original memory image
+
+Take two lists of the exact width required by the same element type.
+Choose the byte order independently for each read.
+[ArrayElement::equal_readings](../../examples/javascript/raw_collisions.hthr)
+proves that they have the same reading if and only if one of these
+conditions holds.
+
+* The bytes match after putting both in little endian order.
+* Both represent NaNs.
+
+Here equality is identity of specification values, corresponding to
+`Object.is` on Numbers and BigInts. In particular it distinguishes
+the signs of zero. [Rewriting the reading](../../examples/javascript/raw_rewrite.hthr)
+recovers the original bytes for every other value. The
+[integer proof](../../examples/javascript/raw_restore.hthr) includes
+clamped bytes. The [float proof](../../examples/javascript/raw_float_restore.hthr)
+relies on widening followed by narrowing being exact, so it also
+covers subnormals and infinities.
+
+The [DataView probe](../../scripts/ecma-import/endian-cases.js) checks
+every 16-bit word at an unaligned offset. It compares the two reads,
+rewrites the value, and observes the resulting bits. The
+[driver](../../scripts/ecma-import/endian_probes.py) checks the
+complete sets of matches. Reading either signed or unsigned integers
+gives 256 matches, one for each repeated byte. Binary16 gives 312,
+including 56 non-palindromes. For example, `7c fd` and `fd 7c`
+are both NaNs.
+
+The 2,046 binary16 NaN inputs also show why the choice of payload
+belongs at the boundary of the model. In one run the number of
+distinct NaN encodings written back was 1,025 on Node 24, 1,024 on
+Node 26, two on Chromium 156 and one each on Firefox 153 and
+QuickJS `f0fd61a8`. These counts are observations of this particular
+program. The driver accepts any NaN encoding for a NaN result.
+ECMA-262 allows an implementation to distinguish NaNs internally.
+One policy for the model's single NaN does not predict all such
+implementation-specific byte traces. The theorem above holds for
+every policy.
+
+```sh
+target/release/heather check examples/javascript/raw_collisions.hthr
+python3 scripts/ecma-import/compare-elements.py --engine node --byte-orders
+python3 scripts/ecma-import/test.py -k ByteOrderTests
+```
