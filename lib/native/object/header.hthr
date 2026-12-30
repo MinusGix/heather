@@ -868,6 +868,67 @@ namespace Native::Header {
         )
     }
 
+    // Documentation of one imported `extern C fn` axiom, surfaced in headers, Rust bindings, and contracts.
+    struct ForeignDoc {
+        symbol: List<u8>,
+        heather_path: List<u8>,
+        signature: List<u8>,
+        mutates_buffers: Bool,
+        return_checks: List<List<u8>>,
+        untested_returns: List<List<u8>>,
+    }
+
+    fn emit_foreign_entry_lines(f: ForeignDoc) → List<List<u8>> {
+        let head :=
+            b"  - symbol `" ++ f.symbol ++ b"` (`" ++ f.heather_path ++ b"`): " ++ f.signature;
+        let mut_lines := if f.mutates_buffers {
+            [b"    mutates `&mut` buffer(s) in place (assumed to preserve each buffer's length and stay within bounds)"]
+        } else {
+            []
+        };
+        let chk_lines := match f.return_checks {
+            [] => [],
+            [_, .._] => [b"    checked after call (ud2 on violation): " ++ join_bytes(f.return_checks, b"; ")],
+        };
+        let unt_lines := match f.untested_returns {
+            [] => [],
+            [_, .._] => [b"    untested return invariants (assumed of C): " ++ join_bytes(f.untested_returns, b"; ")],
+        };
+        [head] ++ mut_lines ++ chk_lines ++ unt_lines
+    }
+
+    // Top-of-header comment block documenting imported `extern C fn` axioms (no C prototypes emitted).
+    fn emit_foreign_comment(foreigns: List<ForeignDoc>) → List<u8> {
+        match foreigns {
+            [] => b"",
+            [_, .._] => {
+                let intro := [
+                    b"External C assumptions (`extern C fn` axioms imported by this object):",
+                    b"This object calls external C symbols whose behavior is axiomatic (not proved by Heather).",
+                    b"Each linked C implementation must obey the System V AMD64 ABI, terminate, leave caller",
+                    b"memory untouched outside its documented `&mut` buffers, and satisfy its Heather axiom:",
+                ];
+                let lines := intro ++ foreigns.flat_map(emit_foreign_entry_lines);
+                let body := lines.flat_map(λ n => b" * " ++ escape_comment(n) ++ b"\n");
+                b"\n/*\n" ++ body ++ b" */\n"
+            },
+        }
+    }
+
+    fn assemble_header_with_foreigns(entries: List<ExportEntry>, foreigns: List<ForeignDoc>) → List<u8> {
+        header_preamble ++ emit_foreign_comment(foreigns) ++ entries.flat_map(emit_declaration) ++ header_epilogue
+    }
+
+    fn emit_header_with_foreigns(
+        entries: List<ExportEntry>,
+        foreigns: List<ForeignDoc>,
+    ) → Result<List<u8>, HeaderError> {
+        then_ok(
+            validate_entries(entries),
+            then_ok(check_distinct_names(all_c_names(entries)), Ok(assemble_header_with_foreigns(entries, foreigns))),
+        )
+    }
+
     // Strict variant that additionally rejects standard C library function names with `libc_name`.
     fn emit_header_strict(entries: List<ExportEntry>) → Result<List<u8>, HeaderError> {
         then_ok(
@@ -1044,6 +1105,15 @@ namespace Native::Header {
     theorem header_ok_valid(
         entries: List<ExportEntry>, bytes: List<u8>,
         h: emit_header(entries) = Ok(bytes),
+    ): HeaderValid(entries) {
+        have ⟨h_entries, h_rest⟩ := then_ok_split(h);
+        have ⟨h_distinct, _⟩ := then_ok_split(h_rest);
+        HeaderValid::mk(validate_entries_ok(entries, h_entries), check_distinct_names_ok(_, h_distinct))
+    }
+
+    theorem header_with_foreigns_ok_valid(
+        entries: List<ExportEntry>, foreigns: List<ForeignDoc>, bytes: List<u8>,
+        h: emit_header_with_foreigns(entries, foreigns) = Ok(bytes),
     ): HeaderValid(entries) {
         have ⟨h_entries, h_rest⟩ := then_ok_split(h);
         have ⟨h_distinct, _⟩ := then_ok_split(h_rest);

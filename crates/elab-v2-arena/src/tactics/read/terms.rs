@@ -17,12 +17,16 @@ const PLACES: Listed = &[
     ("native::op", &["Op::word", "Op::flag", "Op::data", "Op::compare", "Op::logic", "Op::invert", "Op::known", "Op::owning", "Op::lanes", "LaneOp::gather_lanes", "Logic::or", "Logic::and", "gives"]),
     ("native::code", &["In::here", "In::there", "Left", "route", "Routine::mk", "Code::jump", "Code::set", "Code::branch", "Code::block",
         "Code::repeat", "Code::call", "Routine::params", "Routine::ways", "After"]),
-    ("native::program", &["turn", "Program", "Returns", "smaller_below"]),
+    ("native::program", &["turn", "Program", "Returns", "smaller_below", "Foreign", "Foreign::empty", "ReturnsOn", "returns_in_foreign"]),
     ("std::core::loop", &["Loop", "Loop::mk", "Loop::run", "below_next", "descend", "Pass", "Again", "Done", "Lower", "Lower::mk"]),
     ("native::read", &["small", "small_all", "small_held", "has_more", "Small", "Reads", "Computes", "read_jump", "read_set", "read_block", "read_split", "or_shared", "shared", "read_shared",
         "read_if", "read_loop", "read_call", "read_same", "computes_same", "step_same", "with_small", "never", "read_never", "read_other",
-        "whole_one", "whole_node", "whole_none", "whole_more", "filled", "alike_one", "alike_node", "alike_none", "alike_more", "valued"]),
-    ("native::native", &["NativeCode", "NativeCode::mk", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right"]),
+        "whole_one", "whole_node", "whole_none", "whole_more", "filled", "alike_one", "alike_node", "alike_none", "alike_more", "valued",
+        "small_left_of_plain", "small_of_len_eq", "ForeignSpec", "ForeignSpec::mk", "ForeignEnv", "ForeignEnv::fe", "ReadsOn", "read_jump_on", "read_set_on",
+        "read_block_on", "read_split_on", "read_shared_on", "read_if_on", "read_loop_on", "read_call_on", "read_same_on", "with_small_on",
+        "read_never_on", "read_other_on"]),
+    ("native::native", &["NativeCode", "NativeCode::mk", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right",
+        "HasForeign", "HasForeign::mk", "has_foreign_returns", "NativeCodeOn", "NativeCodeOn::mk", "LinkedCodeOn", "LinkedCodeOn::found", "LinkedCodeOn::needs", "native_on_right"]),
     ("native::sums", &["Sum", "Sum::word", "Sum::number", "Sum::plus", "Sum::times", "Sum::timed", "Sum::can_test", "Sum::direct", "Sum::total"]),
     ("std::num::nat", &["sub"]),
     ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened", "Form::match_from", "Form::match_first", "proved"]),
@@ -35,9 +39,9 @@ const PLACES: Listed = &[
     ("native::lanes_forms", &["Form::lanes::made", "Form::answers::made", "Form::answers::all"]),
 ];
 
-/// The names for a goal `Guard(…)`. Without them there is no such goal.
+/// The names for a goal `Guard(…)` or `GuardOn(…)`. Without them there is no such goal.
 const GUARD: Listed = &[
-    ("native::guard", &["GuardCode", "GuardCode::mk", "all_yes", "first_yes", "later_yes", "not_yes"]),
+    ("native::guard", &["GuardCode", "GuardCode::mk", "GuardCodeOn", "GuardCodeOn::mk", "all_yes", "first_yes", "later_yes", "not_yes"]),
     ("std::core::bool", &["Bool::and", "Decide::bit_of", "Decide::bit_true"]),
     ("std::core::logic", &["Exists", "Exists::mk"]),
 ];
@@ -110,7 +114,7 @@ pub(super) enum Width { W8, W16, W32, W64 }
 impl Width {
     pub const ALL: [Self; 4] = [Self::W8, Self::W16, Self::W32, Self::W64];
     pub fn bits(self) -> u64 { 8 << self as u32 }
-    fn name(self) -> &'static str { ["Width::w8", "Width::w16", "Width::w32", "Width::w64"][self as usize] }
+    pub(super) fn name(self) -> &'static str { ["Width::w8", "Width::w16", "Width::w32", "Width::w64"][self as usize] }
 }
 
 /// Types and values, with the proofs that no place is empty and that the values

@@ -47,11 +47,11 @@ enum About<'t> {
 }
 
 impl Elab<'_, '_> {
-    /// A term of type `GuardCode(a, f, n)`. A parameter is tested if there is a way to
-    /// decide each claim about it that can be read as code. With `wanted`, the parameter
-    /// with this number has to be one of those. Messages use the `names` of the parameters.
-    pub(super) fn guard(&mut self, [a, f, n]: [Local; 3], wanted: Option<usize>, names: &[String], d: usize) -> Result<Local> {
-        let claims = Reader::new(self, d)?.claims(a)?;
+    /// A term of type `GuardCode(a, f, n)` or `GuardCodeOn(a, f, n)`. A parameter is tested if
+    /// there is a way to decide each claim about it that can be read as code. With `wanted`, the
+    /// parameter with this number has to be one of those. Messages use the `names` of the parameters.
+    pub(super) fn guard(&mut self, [a, f, n]: [Local; 3], is_on: bool, wanted: Option<usize>, names: &[String], d: usize) -> Result<Local> {
+        let claims = Reader::new(self, d, false)?.claims(a)?;
         let class = self.library("std::core::bool", "Decide")?;
         let ways = RefCell::new(Ways::new(class));
         if let Some(wanted) = wanted {
@@ -80,10 +80,10 @@ impl Elab<'_, '_> {
                 (self.asking([a, f], &tests, names, d)?, tests)
             }
         };
-        Reader::new(self, d)?.guarded([a, f, n], &tests, &claims, made)
+        Reader::new(self, d, false)?.guarded([a, f, n], is_on, &tests, &claims, made)
     }
 
-    fn asking(&mut self, [a, f]: [Local; 2], tests: &[Test], names: &[String], d: usize) -> Result<Made> { self.reading(d, |reader| reader.asking(a, f, tests, names)) }
+    fn asking(&mut self, [a, f]: [Local; 2], tests: &[Test], names: &[String], d: usize) -> Result<Made> { self.reading(d, false, |reader| reader.asking(a, f, tests, names)) }
 
     /// The first way to decide a claim that has code, or else what is wrong with the
     /// very first one.
@@ -186,7 +186,7 @@ impl Reader<'_, '_, '_> {
     /// The value of this type that has these parts. For each claim that the type makes
     /// about them, `proof` gives a proof, which can be one more entry of the context.
     /// Nothing if the type isn't a struct.
-    fn built(&mut self, ty: Local, field: Option<&str>, parts: &mut dyn Iterator<Item = Fun>, proof: &mut Prove<'_, Self>) -> Result<Option<Fun>> {
+    pub(super) fn built(&mut self, ty: Local, field: Option<&str>, parts: &mut dyn Iterator<Item = Fun>, proof: &mut Prove<'_, Self>) -> Result<Option<Fun>> {
         if self.machine(ty)?.is_some() || self.is_thing(ty)? { return Ok(parts.next()) }
         if self.parts_types(ty)?.is_empty() { let x = proof(self, ty, field)?; return self.t.name(x).map(Some) }
         if self.kept(ty)?.is_some() { return Ok(None) }
@@ -301,7 +301,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// Values of these types, out of the pairs that hold them.
-    fn unpaired(&mut self, us: &[Ty], mut v: Local) -> Result<Vec<Local>> {
+    pub(super) fn unpaired(&mut self, us: &[Ty], mut v: Local) -> Result<Vec<Local>> {
         let mut out = vec![];
         for (i, &u) in us.iter().enumerate() {
             let (a, b) = (self.t.val(u)?, self.t.vals(&us[i + 1..])?);
@@ -312,7 +312,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// The guard, from the code for the tests.
-    fn guarded(&mut self, [a, f, n]: [Local; 3], tests: &[Test], claims: &Claims, made: Made) -> Result<Local> {
+    fn guarded(&mut self, [a, f, n]: [Local; 3], is_on: bool, tests: &[Test], claims: &Claims, made: Made) -> Result<Local> {
         let (a, f, n) = (self.t.copy(a)?, self.t.copy(f)?, self.t.copy(n)?);
         let shape = self.shape(a)?;
         let mut made = [made.name, made.code, made.needs, made.right];
@@ -333,8 +333,9 @@ impl Reader<'_, '_, '_> {
         let mut fields = vec![a, f, n, name, asks, code, needs, right, tested];
 
         // The constructor says what is left to prove.
+        let mk_name = if is_on { "GuardCodeOn::mk" } else { "GuardCode::mk" };
         let mut ty = {
-            let ty = self.t.el.module.db.borrow().decl_type(self.t.id("GuardCode::mk")).map_err(|_| "invalid guard")?;
+            let ty = self.t.el.module.db.borrow().decl_type(self.t.id(mk_name)).map_err(|_| "invalid guard")?;
             self.t.el.a.import(self.t.el.module, ty, 0, 0)?
         };
         ty = self.t.copy(ty)?;
@@ -352,7 +353,7 @@ impl Reader<'_, '_, '_> {
             let goal = self.over_terms(goal, &fields)?;
             fields.push(self.about(&shape.uses, what, goal, &mut vec![], &mut vec![])?);
         }
-        self.t.call("GuardCode::mk", &fields)
+        self.t.call(mk_name, &fields)
     }
 
     fn bits(&mut self, bits: &[bool]) -> Result<Local> {
@@ -471,16 +472,15 @@ impl Reader<'_, '_, '_> {
         Ok(out)
     }
 
-    /// `¬T → (v: Vals(…)) → small_all(…)(v) → asks(…) == false`, where `T` is the precondition
+    /// `(v: Vals(…)) → small_all(…)(v) → asks(…) = true → T`, where `T` is the precondition
     /// at `param`, and `v` has the arguments after it. For an argument that is passed, it is
-    /// `(u: Vals(us)) → ¬Exists<T>(|x| put(x) == u) → …`. If the answer were yes, there would
-    /// be a proof of all that is tested, and so of `T`, or such an `x`.
+    /// `(u: Vals(us)) → (v: Vals(…)) → small_all(…)(joined(u, v)) → asks(…) = true → Exists<T>(|x| put(x) = u)`.
     fn one_no(&mut self, uses: &[Vec<Ty>], tests: &[Test], goal: Local, given: &[Fun], param: usize) -> Result<Local> {
         let (level, us) = (self.t.level(), &uses[param]);
         let mut rest = goal;
         for _ in 0..3 + usize::from(!us.is_empty()) {
             let goal = self.t.whnf(rest)?;
-            let N::Pi(ty, more) = self.t.el.a.get(goal) else { return Err(err("`read`: a failed test has the values of the caller")) };
+            let N::Pi(ty, more) = self.t.el.a.get(goal) else { return Err(err("`read`: a tested argument has the values of the caller")) };
             self.t.ctx.push(ty);
             rest = more;
         }
@@ -488,27 +488,22 @@ impl Reader<'_, '_, '_> {
         let mut mine = vec![];
         if !us.is_empty() { let u = self.t.var(3)?; mine = self.unpaired(us, u)?; }
         all.extend(&mine);
-        let v = self.t.var(1)?;
+        let v = self.t.var(2)?;
         all.extend(self.unpaired(&uses[param + 1..].concat(), v)?);
         let mine = mine.into_iter().map(|x| self.t.name(x)).collect::<Result<Vec<_>>>()?;
         let given = all.into_iter().map(|x| self.t.name(x)).collect::<Result<Vec<_>>>()?;
         let asks = |me: &mut Self, tests: &[Test]| { let given = given.iter().map(|&x| me.t.at(x)).collect::<Result<Vec<_>>>()?; Ok::<_, Box<Error>>((me.joined(tests, &given)?, given)) };
 
-        let answer = asks(self, tests)?.0;
-        let yes = { let yes = self.t.el.module.families[&self.boolean].two_valued(true); self.t.global_id(yes)? };
-        let boolean = self.t.global_id(self.boolean)?;
-        let is_yes = self.t.put(N::Id(boolean, answer, yes))?;
-        self.t.ctx.push(is_yes);
         let mut yes = self.t.var(0)?;
         let mut proofs = vec![];
         for (i, test) in tests.iter().enumerate() {
             let later = &tests[i + 1..];
-            let (rest, given) = asks(self, later)?;
+            let (tail, given) = asks(self, later)?;
             let mut mine = yes;
             if !later.is_empty() {
                 let bit = self.over_terms(test.bit, &given)?;
-                mine = self.t.call("first_yes", &[bit, rest, yes])?;
-                yes = self.t.call("later_yes", &[bit, rest, yes])?;
+                mine = self.t.call("first_yes", &[bit, tail, yes])?;
+                yes = self.t.call("later_yes", &[bit, tail, yes])?;
             }
             if test.param != param { continue }
             let (claim, decision) = (self.over_terms(test.claim, &given)?, self.over_terms(test.decision, &given)?);
@@ -516,22 +511,16 @@ impl Reader<'_, '_, '_> {
         }
         let mut proofs = proofs.into_iter();
         let mut next = || proofs.next().ok_or_else(|| err("`read`: a proof isn't tested"));
-        let found = if us.is_empty() { next()? } else {
-            let no = self.t.shift(self.t.ctx[level + 1], 4)?;
-            let no = self.t.whnf(no)?;
-            let N::Pi(exists, _) = self.t.el.a.get(no) else { return Err(err("`read`: this says that there is no value")) };
-            let exists = self.t.whnf(exists)?;
+        let mut out = if us.is_empty() { next()? } else {
+            let exists = self.t.whnf(rest)?;
             let (_, args) = self.t.el.a.head_args(exists);
-            let [ty, holds] = args[..] else { return Err(err("`read`: this says that there is no value")) };
+            let [ty, holds] = args[..] else { return Err(err("`read`: this says that there is a value")) };
+            let (ty, holds) = (self.t.copy(ty)?, self.t.copy(holds)?);
             let x = self.built(ty, None, &mut mine.into_iter(), &mut |_, _, _| next())?.ok_or_else(|| err("`read`: this type has other parts"))?;
-            let (x, u, vals) = (self.t.at(x)?, self.t.var(4)?, self.t.vals(us)?);
+            let (x, u, vals) = (self.t.at(x)?, self.t.var(3)?, self.t.vals(us)?);
             let same = self.t.refl(vals, u)?;
             self.t.call("Exists::mk", &[ty, holds, x, same])?
         };
-        let no = self.t.var(3)?;
-        let never = self.t.apply(no, &[found])?;
-        let never = self.t.leave(never)?;
-        let mut out = self.t.call("not_yes", &[answer, never])?;
         while self.t.level() > level { out = self.t.leave(out)?; }
         Ok(out)
     }

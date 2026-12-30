@@ -445,6 +445,7 @@ impl Receipt {
         let (mut data, sum) = bytes.split_last_chunk::<32>()?;
         if digest(data) != *sum { return None }
         let data = &mut data;
+        if data.split_off(..4)? != b"K1R2" { return None }
         let (text, stamp, names, proofs) = (hash(data)?, hash(data)?, hash(data)?, hash(data)?);
         let (own_outline, own_proofs) = (hash(data)?, hash(data)?);
         let assumes = *data.split_off_first()? != 0;
@@ -457,11 +458,19 @@ impl Receipt {
         let axiom_count = count32(data)?;
         let mut axioms = Vec::with_capacity(axiom_count);
         for _ in 0..axiom_count { axioms.push(string(data)?); }
+        let extern_count = count32(data)?;
+        let mut extern_fns = Vec::with_capacity(extern_count);
+        for _ in 0..extern_count {
+            let name = string(data)?;
+            let abi = string(data)?;
+            let symbol = string(data)?;
+            extern_fns.push(super::ExternFnDecl { name, abi, symbol });
+        }
         let raw_tail: Box<[u8]> = (*data).into();
         Some(Self {
             text, stamp,
             offer: Offer { names, proofs, assumes, axioms: kernel_axioms },
-            declared: Declared { count, tests, axioms, kernel_axioms },
+            declared: Declared { count, tests, axioms, extern_fns, kernel_axioms },
             warnings,
             tests_checked,
             own_outline,
@@ -476,6 +485,7 @@ impl Receipt {
             Tail::Parsed(_) => 512,
         };
         let mut bytes = Vec::with_capacity(256 + tail_hint);
+        bytes.extend(b"K1R2");
         bytes.extend(self.text);
         bytes.extend(self.stamp);
         bytes.extend(self.offer.names);
@@ -489,6 +499,12 @@ impl Receipt {
         bytes.extend((self.declared.tests as u64).to_le_bytes());
         bytes.extend((self.declared.kernel_axioms as u64).to_le_bytes());
         write_strings(&mut bytes, &self.declared.axioms);
+        put_u32(&mut bytes, self.declared.extern_fns.len());
+        for ext in &self.declared.extern_fns {
+            put_str(&mut bytes, &ext.name);
+            put_str(&mut bytes, &ext.abi);
+            put_str(&mut bytes, &ext.symbol);
+        }
         match &self.tail {
             Tail::Raw { bytes: raw, .. } => bytes.extend_from_slice(raw),
             Tail::Parsed(boxed) => {

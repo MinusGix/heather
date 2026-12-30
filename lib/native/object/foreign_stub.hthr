@@ -1,0 +1,971 @@
+// Verified local `.text` C-FFI wrapper stubs for `extern C fn` imports.
+//
+// Plain `extern C fn` calls with unchecked scalar/pair/read-only-buffer signatures still emit
+// direct `R_X86_64_PLT32` calls with zero wrapper overhead. Whenever an `extern C fn` requires
+// post-call runtime validation (`Bool` byte normalization and `< 2` check, multi-way enum tag
+// bounds `< ways.len()`, decidable return-refinement `GuardCode` checks) or `&mut List<uN>`
+// in-place buffer `(ptr, len)` preservation across the C call, a local `.text` wrapper stub is
+// emitted after the export guard stubs:
+//   - Heather callers invoke the stub via a normal internal relative `call`.
+//   - The stub saves any `&mut List<uN>` `(ptr, len)` pairs, maintains 16-byte System V stack
+//     alignment (and forwards any stack arguments beyond 6 words), issues the single
+//     `R_X86_64_PLT32` `call` to the `SHN_UNDEF` C symbol, runs all post-call return checks
+//     (trapping immediately with `ud2` / `SIGILL` if C violates its return invariant), restores
+//     `&mut List<uN>` return registers, and returns.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ sub };
+import std::data::bitvec::core;
+import std::data::bytes;
+import std::data::list::list::{ append_assoc, append_nil };
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Arith::Scalar;
+import x86::Syntax::General;
+import x86::Syntax::General::{ Sign };
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Follow;
+import x86::Thread::Path;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import x86::Std::BitVec;
+import x86::Std::List;
+import native::table;
+import native::value;
+import native::scope;
+import native::code;
+import native::optimize::calls;
+import native::optimize::pass;
+import native::machine::laid;
+import native::machine::frame;
+import native::machine::convention;
+import native::machine::ins;
+import native::machine::words;
+import native::machine::facts;
+import native::machine::shows;
+import native::machine::routine;
+import native::machine::called;
+import native::machine::encoded;
+import native::machine::hand_lines;
+import native::machine::target;
+import native::machine::place;
+import native::machine::x86;
+import native::machine::guarded;
+import self::format;
+import self::linked;
+import self::reloc;
+import self::placed;
+import self::guarded;
+
+namespace Native {
+    // ## Wrapper specification
+
+    // Local `.text` C-FFI wrapper specification for one imported `extern C fn`.
+    struct ForeignWrap {
+        // Routine identity of the wrapped `extern C fn`.
+        f: Routine,
+        // Number of raw C return words (`0` for `void`, `1` for `rax`, `2` for `rax` + `rdx`).
+        c_ret_words: ℕ,
+        // Zero-extend `al` -> `rax` and trap with `ud2` unless `rax < 2`.
+        check_rax_bit: Bool,
+        // If `Some(k)`, trap with `ud2` unless unsigned `rax < k` (multi-way enum discriminant).
+        tag_bound: Option<ℕ>,
+        // Zero-extend `dl` -> `rdx` and trap with `ud2` unless `rdx < 2` (single-way word 1 `Bool`).
+        check_rdx_bit: Bool,
+        // For multi-way enums, ways `k` whose `rdx` payload is `Bool` (checked when `rax == k`).
+        bit_rdx_ways: List<ℕ>,
+        // Optional compiled `GuardCode` routine validating a single-way refined return struct.
+        ret_guard: Option<Routine>,
+        // Per-way optional compiled `GuardCode` routines `(way_idx, guard)` for refined enum payloads.
+        way_guards: List<ℕ × Routine>,
+        // Incoming argument word indices of each `&mut List<uN>` parameter (`(ptr, len)` at `idx, idx + 1`).
+        mut_bufs: List<ℕ>,
+    }
+
+    fn is_odd(n: ℕ) → Bool {
+        match n {
+            0 => false,
+            1 => true,
+            k + 2 => is_odd(k),
+        }
+    }
+
+    fn stack_args_of(f: Routine) → ℕ { args_count(f) - 6 }
+
+    // Odd number of 8-byte stack slots so `rsp % 16 == 0` before `call` (entry has `rsp % 16 == 8`).
+    fn frame_slots_of(w: ForeignWrap) → ℕ {
+        let raw := stack_args_of(w.f) + 2 * w.mut_bufs.len();
+        if is_odd(raw) { raw } else { Succ(raw) }
+    }
+
+    // Incoming register number for System V AMD64 argument word `idx` (`0..5` -> `rdi, rsi, rdx, rcx, r8, r9`).
+    fn sysv_arg_reg(idx: ℕ) → ℕ { nth_place([4, 3, 2, 1, 5, 6])(idx) }
+
+    // ## Wrapper instruction sequences
+
+    // Copy `count` stack arguments from caller's incoming stack frame into `[rsp + 0..]` using `r10` (reg 7).
+    fn copy_stack_args_from(frame_slots, count, j: ℕ) → List<Instr> {
+        match count {
+            0 => [],
+            c + 1 =>
+                ins_code(Ins::copy(7, Arg::at_(15 + frame_slots + 1 + j)))
+                ++ ins_code(Ins::save(15 + j, 7))
+                ++ copy_stack_args_from(frame_slots, c, Succ(j)),
+        }
+    }
+
+    fn save_arg_word(frame_slots, arg_w, dst_slot: ℕ) → List<Instr> {
+        if Nat::le_bool(6, arg_w) {
+            ins_code(Ins::copy(7, Arg::at_(15 + frame_slots + 1 + (arg_w - 6))))
+                ++ ins_code(Ins::save(dst_slot, 7))
+        } else {
+            ins_code(Ins::save(dst_slot, sysv_arg_reg(arg_w)))
+        }
+    }
+
+    fn save_mut_bufs_from(frame_slots, stack_args: ℕ, bufs: List<ℕ>, i: ℕ) → List<Instr> {
+        match bufs {
+            [] => [],
+            [arg_idx, ..rest] =>
+                save_arg_word(frame_slots, arg_idx, 15 + stack_args + 2 * i)
+                ++ save_arg_word(frame_slots, Succ(arg_idx), 15 + stack_args + 2 * i + 1)
+                ++ save_mut_bufs_from(frame_slots, stack_args, rest, Succ(i)),
+        }
+    }
+
+    // Prologue instructions before `call c_sym`: allocate aligned frame, copy stack args, save `&mut` buffers.
+    fn foreign_stub_prolog(w: ForeignWrap) → List<AsmLine> {
+        let slots := frame_slots_of(w);
+        let sa := stack_args_of(w.f);
+        lines_of(
+            stack_alloc(slots)
+                ++ copy_stack_args_from(slots, sa, 0)
+                ++ save_mut_bufs_from(slots, sa, w.mut_bufs, 0),
+        )
+    }
+
+    // Normalize low byte of register `r` (`movzx r32, r8`) and trap with `ud2` unless `< 2`.
+    fn bit_check_test(r: ℕ) → Test { Test::mk(Cond::below, Size::b64, r, Arg::imm(BitVec::of_nat(2))) }
+
+    fn bit_check_lines(r: ℕ) → List<AsmLine> {
+        lines_of(ins_code(Ins::extend(Sign::unsigned, Size32Down::b8, r, r)) ++ [compare_code(bit_check_test(r))])
+            ++ [jcc_line(Cond::below, BitVec::of_nat(2)), ..stop_lines]
+    }
+
+    // Trap with `ud2` unless unsigned `rax < k`.
+    fn tag_check_test(k: ℕ) → Test { Test::mk(Cond::below, Size::b64, 0, Arg::imm(BitVec::of_nat(k))) }
+
+    fn tag_check_lines(k: ℕ) → List<AsmLine> {
+        lines_of([compare_code(tag_check_test(k))])
+            ++ [jcc_line(Cond::below, BitVec::of_nat(2)), ..stop_lines]
+    }
+
+    // When `rax == k`, normalize and check `rdx` as `Bool`.
+    fn bit_rdx_way_lines(k: ℕ) → List<AsmLine> {
+        let body := bit_check_lines(2);
+        lines_of([compare_code(Test::mk(Cond::notEqual, Size::b64, 0, Arg::imm(BitVec::of_nat(k))))])
+            ++ [jcc_line(Cond::notEqual, BitVec::of_nat(code_size(body))), ..body]
+    }
+
+    fn bit_rdx_ways_lines(ks: List<ℕ>) → List<AsmLine> {
+        match ks {
+            [] => [],
+            [k, ..rest] => bit_rdx_way_lines(k) ++ bit_rdx_ways_lines(rest),
+        }
+    }
+
+    // Call a local `GuardCode` routine `g` (`looking` convention, preserving `rdi` and `rsi`)
+    // on `(rax, rdx)` and trap with `ud2` if it returns `false`.
+    fn ret_guard_lines(o: Layout, g: Routine, c_ret_words, cur_off: ℕ) → List<AsmLine> {
+        let two := Nat::le_bool(2, c_ret_words);
+        let pre := lines_of(
+            ins_code(Ins::copy(4, Arg::at_(0)))
+                ++ if two { ins_code(Ins::copy(3, Arg::at_(2))) } else { [] },
+        );
+        let call_g := [call_line(from_to(cur_off + code_size(pre), 5, o.start(g)))];
+        let check := test_lines ++ [jcc_line(Cond::notEqual, BitVec::of_nat(2)), ..stop_lines];
+        let post := lines_of(
+            ins_code(Ins::copy(0, Arg::at_(4)))
+                ++ if two { ins_code(Ins::copy(2, Arg::at_(3))) } else { [] },
+        );
+        pre ++ (call_g ++ (check ++ post))
+    }
+
+    // When `rax == k`, call local `GuardCode` routine `g` on payload `rdx` (preserving tag `rax` in `rsi`).
+    fn way_guard_lines(o: Layout, k: ℕ, g: Routine, cur_off: ℕ) → List<AsmLine> {
+        let cmp_line :=
+            lines_of([compare_code(Test::mk(Cond::notEqual, Size::b64, 0, Arg::imm(BitVec::of_nat(k))))]);
+        let body_off := cur_off + code_size(cmp_line) + 6;
+        let pre := lines_of(ins_code(Ins::copy(3, Arg::at_(0))) ++ ins_code(Ins::copy(4, Arg::at_(2))));
+        let call_g := [call_line(from_to(body_off + code_size(pre), 5, o.start(g)))];
+        let check := test_lines ++ [jcc_line(Cond::notEqual, BitVec::of_nat(2)), ..stop_lines];
+        let post := lines_of(ins_code(Ins::copy(0, Arg::at_(3))) ++ ins_code(Ins::copy(2, Arg::at_(4))));
+        let body := pre ++ (call_g ++ (check ++ post));
+        cmp_line ++ [jcc_line(Cond::notEqual, BitVec::of_nat(code_size(body))), ..body]
+    }
+
+    fn way_guards_lines(o: Layout, gs: List<ℕ × Routine>, cur_off: ℕ) → List<AsmLine> {
+        match gs {
+            [] => [],
+            [pair, ..rest] => {
+                let one := way_guard_lines(o, pair.fst, pair.snd, cur_off);
+                one ++ way_guards_lines(o, rest, cur_off + code_size(one))
+            },
+        }
+    }
+
+    // Reload saved `&mut List<uN>` `(ptr, len)` pairs into Heather's return registers after C's own returns.
+    fn restore_mut_bufs_from(res_regs: List<ℕ>, stack_args, c_ret_words, count, i: ℕ) → List<Instr> {
+        match count {
+            0 => [],
+            c + 1 =>
+                ins_code(Ins::copy(nth_place(res_regs)(c_ret_words + 2 * i), Arg::at_(15 + stack_args + 2 * i)))
+                ++ ins_code(Ins::copy(nth_place(res_regs)(c_ret_words + 2 * i + 1), Arg::at_(15 + stack_args + 2 * i + 1)))
+                ++ restore_mut_bufs_from(res_regs, stack_args, c_ret_words, c, Succ(i)),
+        }
+    }
+
+    // Epilogue instructions after `call c_sym`: return checks, `&mut` reloads, frame free, and `ret`.
+    fn foreign_stub_epilog(o: Layout, w: ForeignWrap, after_call: ℕ) → List<AsmLine> {
+        let l1 := if w.check_rax_bit { bit_check_lines(0) } else { [] };
+        let l2 := match w.tag_bound {
+            None => [],
+            Some(k) => tag_check_lines(k),
+        };
+        let l3 := if w.check_rdx_bit { bit_check_lines(2) } else { [] };
+        let l4 := bit_rdx_ways_lines(w.bit_rdx_ways);
+        let pre_guards := l1 ++ (l2 ++ (l3 ++ l4));
+        let off1 := after_call + code_size(pre_guards);
+        let l5 := match w.ret_guard {
+            None => [],
+            Some(g) => ret_guard_lines(o, g, w.c_ret_words, off1),
+        };
+        let off2 := off1 + code_size(l5);
+        let l6 := way_guards_lines(o, w.way_guards, off2);
+        let res_regs := result_places(plain_convention(w.f), w.f.ways);
+        let slots := frame_slots_of(w);
+        let sa := stack_args_of(w.f);
+        let tail := lines_of(
+            restore_mut_bufs_from(res_regs, sa, w.c_ret_words, w.mut_bufs.len(), 0)
+                ++ stack_by(AluOp::add, slots)
+                ++ [Asm::ret],
+        );
+        pre_guards ++ (l5 ++ (l6 ++ tail))
+    }
+
+    // Complete assembly lines for one wrapper stub at `.text` offset `stub_start`.
+    fn foreign_stub_lines_at(o: Layout, disp: Bits(64), w: ForeignWrap, stub_start: ℕ) → List<AsmLine> {
+        let pre := foreign_stub_prolog(w);
+        pre ++ [call_line(disp), ..foreign_stub_epilog(o, w, stub_start + code_size(pre) + 5)]
+    }
+
+    fn foreign_stub_size(o: Layout, w: ForeignWrap, stub_start: ℕ) → ℕ {
+        code_size(foreign_stub_lines_at(o, BitVec::of_nat(0), w, stub_start))
+    }
+
+    fn foreign_stub_call_offset(w: ForeignWrap, stub_start: ℕ) → ℕ {
+        stub_start + code_size(foreign_stub_prolog(w)) + 1
+    }
+
+    fn foreign_stub_relas(sym_of: Routine → Option<ℕ>, w: ForeignWrap, stub_start: ℕ) → List<Elf::Rela> {
+        match sym_of(w.f) {
+            None => [],
+            Some(sym) =>
+                [Elf::Rela::mk(foreign_stub_call_offset(w, stub_start), sym, Elf::RelaKind::plt32, plt32_addend)],
+        }
+    }
+
+    // ## Collections of wrapper stubs
+
+    fn all_stubs_size(es: List<Export>) → ℕ {
+        match es {
+            [] => 0,
+            [e, ..rest] => e.size() + all_stubs_size(rest),
+        }
+    }
+
+    priv theorem code_size_append(a, b: List<AsmLine>): code_size(a ++ b) = code_size(a) + code_size(b) {
+        len_bytes_of_lines(a ++ b).symm.trans(cong_fn(List::len<u8>, bytes_of_lines_append(a, b)).trans(len_append(bytes_of_lines(a), bytes_of_lines(b)).trans(cong_args(λ (x, y: ℕ) => x + y, len_bytes_of_lines(a), len_bytes_of_lines(b)))))
+    }
+
+    theorem all_stubs_len(o: Layout, es: List<Export>): (at_: ℕ) → all_stubs(o, es)(at_).len() = all_stubs_size(es) {
+        match es {
+            [] => λ _ => Refl(),
+            [e, ..rest] with (ih) => λ at_ => {
+                have h1: bytes_of_lines(e.lines(o, at_)).len() = e.size() := {
+                    rw(Export::lines, Export::size, len_bytes_of_lines);
+                    have la :=
+                        code_size_append(lines_with(o, separate_guard(e.f, e.separate), at_, e.then(o, at_)), lines_with(o, asking_guard(e), at_ + size_with(separate_guard(e.f, e.separate)), o.start(e.f)));
+                    have lw: (g: Option<Routine>) → (a, b: ℕ) → code_size(lines_with(o, g, a, b)) = size_with(g) := λ g a b => match g {
+                        None => Refl(),
+                        Some(_) => stub_sized(_, _),
+                    };
+                    la.trans(cong_args(λ (x, y: ℕ) => x + y, lw(separate_guard(e.f, e.separate), at_, e.then(o, at_)), lw(asking_guard(e), at_ + size_with(separate_guard(e.f, e.separate)), o.start(e.f))))
+                };
+                len_append(bytes_of_lines(e.lines(o, at_)), all_stubs(o, rest)(at_ + e.size())).trans(cong_args(λ (x, y: ℕ) => x + y, h1, ih(at_ + e.size())))
+            },
+        }
+    }
+
+    fn foreign_stubs_base(all: Contents, es: List<Export>) → ℕ { code_of(all).len() + all_stubs_size(es) }
+
+    fn all_foreign_stubs(o: Layout, ws: List<ForeignWrap>) → ℕ → List<u8> {
+        match ws {
+            [] => λ _ => [],
+            [w, ..rest] => λ at_ => {
+                let ls := foreign_stub_lines_at(o, BitVec::of_nat(0), w, at_);
+                bytes_of_lines(ls) ++ all_foreign_stubs(o, rest)(at_ + code_size(ls))
+            },
+        }
+    }
+
+    fn all_foreign_stub_relas(o: Layout, sym_of: Routine → Option<ℕ>, ws: List<ForeignWrap>) → ℕ → List<Elf::Rela> {
+        match ws {
+            [] => λ _ => [],
+            [w, ..rest] => λ at_ =>
+                foreign_stub_relas(sym_of, w, at_)
+                ++ all_foreign_stub_relas(o, sym_of, rest)(at_ + foreign_stub_size(o, w, at_)),
+        }
+    }
+
+    fn foreign_stubs_encoded(o: Layout, ws: List<ForeignWrap>) → ℕ → Bool {
+        match ws {
+            [] => λ _ => true,
+            [w, ..rest] => λ at_ => {
+                let ls := foreign_stub_lines_at(o, BitVec::of_nat(0), w, at_);
+                and_then(well_encoded(Target::usual, ls), foreign_stubs_encoded(o, rest)(at_ + code_size(ls)))
+            },
+        }
+    }
+
+    fn find_wrap(ws: List<ForeignWrap>, g: Routine) → Option<ForeignWrap> {
+        match ws {
+            [] => None,
+            [w, ..rest] => match Optimize::same_routine(w.f, g) {
+                Some(_) => Some(w),
+                None => find_wrap(rest, g),
+            },
+        }
+    }
+
+    fn is_wrapped(ws: List<ForeignWrap>, g: Routine) → Bool { find_wrap(ws, g).is_some() }
+
+    fn find_wrap_start(o: Layout, ws: List<ForeignWrap>, at_: ℕ, g: Routine) → Option<ℕ> {
+        match ws {
+            [] => None,
+            [w, ..rest] => match Optimize::same_routine(w.f, g) {
+                Some(_) => Some(at_),
+                None => find_wrap_start(o, rest, at_ + foreign_stub_size(o, w, at_), g),
+            },
+        }
+    }
+
+    fn foreign_stub_starts(o: Layout, ws: List<ForeignWrap>, at_: ℕ) → List<ℕ> {
+        match ws {
+            [] => [],
+            [w, ..rest] => [at_, ..foreign_stub_starts(o, rest, at_ + foreign_stub_size(o, w, at_))],
+        }
+    }
+
+    // Encode `foreign_stub_starts` as little-endian u32 offsets so `k1-cli` reads exact kernel-computed offsets.
+    fn write_u32_list(xs: List<ℕ>) → List<u8> {
+        match xs {
+            [] => [],
+            [x, ..rest] => Bytes::write_le(4)(x) ++ write_u32_list(rest),
+        }
+    }
+
+    // ## Relocation bounds and linker patching proofs for wrapper stubs
+
+    theorem foreign_stub_size_disp(o: Layout, d1, d2: Bits(64), w: ForeignWrap, at_: ℕ):
+        code_size(foreign_stub_lines_at(o, d1, w, at_)) = code_size(foreign_stub_lines_at(o, d2, w, at_))
+    {
+        let pre := foreign_stub_prolog(w);
+        let epi := foreign_stub_epilog(o, w, at_ + code_size(pre) + 5);
+        have h1 := code_size_append(pre, [call_line(d1), ..epi]);
+        have h2 := code_size_append(pre, [call_line(d2), ..epi]);
+        h1.trans(h2.symm)
+    }
+
+    theorem foreign_stub_relas_bounds(o: Layout, sym_of: Routine → Option<ℕ>, w: ForeignWrap, at_: ℕ):
+        Elf::RelasFrom(at_, foreign_stub_relas(sym_of, w, at_))
+        × Elf::RelasBelow(at_ + foreign_stub_size(o, w, at_), foreign_stub_relas(sym_of, w, at_))
+    {
+        let pre := foreign_stub_prolog(w);
+        let epi := foreign_stub_epilog(o, w, at_ + code_size(pre) + 5);
+        have sz: foreign_stub_size(o, w, at_) = code_size(pre) + (5 + code_size(epi)) :=
+            code_size_append(pre, [call_line(BitVec::of_nat(0)), ..epi]);
+        match sym_of(w.f) {
+            None => (λ _ no => false_elim(no), λ _ no => false_elim(no)),
+            Some(sym) => (
+                λ r in_ => match in_ {
+                    Inl(eq) => eq_subst_l(λ (x: Elf::Rela) => at_ <= x.offset, eq, by omega),
+                    Inr(no) => false_elim(no),
+                },
+                λ r in_ => match in_ {
+                    Inl(eq) =>
+                        eq_subst_l(λ (x: Elf::Rela) => x.offset + x.kind.width() <= at_ + foreign_stub_size(o, w, at_), eq, eq_subst_l(λ (n: ℕ) => foreign_stub_call_offset(w, at_) + 4 <= at_ + n, sz, by omega)),
+                    Inr(no) => false_elim(no),
+                },
+            ),
+        }
+    }
+
+    theorem all_foreign_stub_relas_bounds(o: Layout, sym_of: Routine → Option<ℕ>, ws: List<ForeignWrap>):
+        (at_: ℕ)
+        → Elf::RelasFrom(at_, all_foreign_stub_relas(o, sym_of, ws)(at_))
+        × Elf::RelasBelow(at_ + all_foreign_stubs(o, ws)(at_).len(), all_foreign_stub_relas(o, sym_of, ws)(at_))
+    {
+        match ws {
+            [] => λ _ => (λ _ no => false_elim(no), λ _ no => false_elim(no)),
+            [w, ..rest] with (ih) => λ at_ => {
+                let ls := foreign_stub_lines_at(o, BitVec::of_nat(0), w, at_);
+                let sz := code_size(ls);
+                let b1 := foreign_stub_relas_bounds(o, sym_of, w, at_);
+                let b2 := ih(at_ + sz);
+                have len_one: bytes_of_lines(ls).len() = sz := len_bytes_of_lines(ls);
+                have len_all: all_foreign_stubs(o, [w, ..rest])(at_).len() = sz + all_foreign_stubs(o, rest)(at_ + sz).len() :=
+                    len_append(bytes_of_lines(ls), all_foreign_stubs(o, rest)(at_ + sz)).trans(cong_fn(λ (n: ℕ) => n + all_foreign_stubs(o, rest)(at_ + sz).len(), len_one));
+                (
+                    relas_from_append(at_, foreign_stub_relas(sym_of, w, at_), all_foreign_stub_relas(o, sym_of, rest)(at_ + sz), b1.fst, relas_from_weaken(at_, at_ + sz, all_foreign_stub_relas(o, sym_of, rest)(at_ + sz), by omega, b2.fst)),
+                    eq_subst_l(
+                        λ (n: ℕ) => Elf::RelasBelow(at_ + n, all_foreign_stub_relas(o, sym_of, [w, ..rest])(at_)),
+                        len_all,
+                        relas_below_append(at_ + (sz + all_foreign_stubs(o, rest)(at_ + sz).len()), foreign_stub_relas(sym_of, w, at_), all_foreign_stub_relas(o, sym_of, rest)(at_ + sz), relas_below_weaken(at_ + sz, at_ + (sz + all_foreign_stubs(o, rest)(at_ + sz).len()), foreign_stub_relas(sym_of, w, at_), by omega, b1.snd), relas_below_weaken((at_ + sz) + all_foreign_stubs(o, rest)(at_ + sz).len(), at_ + (sz + all_foreign_stubs(o, rest)(at_ + sz).len()), all_foreign_stub_relas(o, sym_of, rest)(at_ + sz), by omega, b2.snd)),
+                    ),
+                )
+            },
+        }
+    }
+
+    // Patching a single 5-byte `call 0` with `R_X86_64_PLT32` yields `call (target - after_call)`.
+    theorem patched_stub_call(
+        text_base, target: Linear, at_: ℕ, sym: ℕ, live: List<u8>, resolve: ℕ → Option<Linear>,
+        res_sym: resolve(sym) = Some(target),
+        p: Elf::Patched(bytes_of_lines([call_line(BitVec::of_nat(0))]), live, after_bytes(text_base, at_), [Elf::Rela::mk(1, sym, Elf::RelaKind::plt32, plt32_addend)], resolve),
+    ):
+        (live = bytes_of_lines([call_line(target.sub(after_bytes(after_bytes(text_base, at_), 5)))]))
+        × Native::Bytes::Near(target.sub(after_bytes(after_bytes(text_base, at_), 5)))
+    {
+        let r := Elf::Rela::mk(1, sym, Elf::RelaKind::plt32, plt32_addend);
+        let disp := target.sub(after_bytes(after_bytes(text_base, at_), 5));
+        let ⟨s, res, fits, sl⟩ := p.applied(r, Inl(Refl()));
+        have s_eq: s = target := Option::some_inj(res.symm.trans(res_sym));
+        have val_eq: Elf::reloc_value(Elf::RelaKind::plt32, after_bytes(text_base, at_).add(BitVec::of_nat(1)), s, plt32_addend) = disp :=
+            cong_fn(λ (a: Linear) => Elf::reloc_value(Elf::RelaKind::plt32, after_bytes(text_base, at_).add(BitVec::of_nat(1)), a, plt32_addend), s_eq).trans(plt32_call_disp(text_base, target, 0, at_));
+        have fits_disp: Elf::FitsSigned32(disp) := eq_subst_r(Elf::FitsSigned32, val_eq, fits);
+        have near_disp: Native::Bytes::Near(disp) := fits_signed32_near(disp, fits_disp);
+        have rb_eq: Elf::reloc_bytes(Elf::RelaKind::plt32, after_bytes(text_base, at_).add(BitVec::of_nat(1)), s, plt32_addend) = distance(disp) :=
+            cong_fn(λ (a: Linear) => Bytes::write_le(4)(a.to_nat()), val_eq).trans(write_le_4_eq_distance(disp));
+        have sl_disp: live.slice(1, 4) = Some(distance(disp)) := sl.trans(cong_fn(Some<List<u8>>, rb_eq));
+        let b0: Byte := BitVec::of_nat(232);
+        have len5: live.len() = 5 := p.same_len;
+        have u0: live.get(0) = Some(b0) := p.untouched(0, by omega, Refl());
+        have live_eq: live = [b0, ..distance(disp)] := match live generalizing (len5, u0, sl_disp) {
+            [c0, c1, c2, c3, c4] => {
+                have e0: c0 = b0 := Option::some_inj(u0);
+                have tail_eq: [c1, c2, c3, c4] = distance(disp) := Option::some_inj(sl_disp);
+                cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], e0, tail_eq)
+            },
+            _ => false_elim(by omega),
+        };
+        (live_eq.trans(append_nil([b0, ..distance(disp)]).symm), near_disp)
+    }
+
+    // Patching one wrapper stub replaces its `call 0` displacement with `target - after_call`,
+    // leaving its prologue and epilogue bytes intact.
+    theorem patched_foreign_stub(
+        text_base, target: Linear, o: Layout, sym_of: Routine → Option<ℕ>, w: ForeignWrap, at_, sym: ℕ, live: List<u8>,
+        resolve: ℕ → Option<Linear>,
+        h_sym: sym_of(w.f) = Some(sym),
+        res_sym: resolve(sym) = Some(target),
+        p: Elf::Patched(bytes_of_lines(foreign_stub_lines_at(o, BitVec::of_nat(0), w, at_)), live, after_bytes(text_base, at_), Elf::unshift_relas(at_, foreign_stub_relas(sym_of, w, at_)), resolve),
+    ):
+        let call_at := at_ + code_size(foreign_stub_prolog(w));
+        let disp := target.sub(after_bytes(after_bytes(text_base, call_at), 5));
+        (live = bytes_of_lines(foreign_stub_lines_at(o, disp, w, at_))) × Native::Bytes::Near(disp)
+    {
+        let pre := foreign_stub_prolog(w);
+        let pre_len := code_size(pre);
+        let call_at := at_ + pre_len;
+        let epi := foreign_stub_epilog(o, w, call_at + 5);
+        let disp := target.sub(after_bytes(after_bytes(text_base, call_at), 5));
+        let pre_bs := bytes_of_lines(pre);
+        let call_raw_bs := bytes_of_lines([call_line(BitVec::of_nat(0))]);
+        let epi_bs := bytes_of_lines(epi);
+        have pre_blen: pre_bs.len() = pre_len := len_bytes_of_lines(pre);
+        have rel_eq: Elf::unshift_relas(at_, foreign_stub_relas(sym_of, w, at_)) = [Elf::Rela::mk(pre_len + 1, sym, Elf::RelaKind::plt32, plt32_addend)] := {
+            rw(foreign_stub_relas, h_sym, Elf::unshift_relas, foreign_stub_call_offset);
+            cong_fn(λ (k: ℕ) => [Elf::Rela::mk(k, sym, Elf::RelaKind::plt32, plt32_addend)], by omega)
+        };
+        let r_mid := Elf::Rela::mk(pre_len + 1, sym, Elf::RelaKind::plt32, plt32_addend);
+        have split_raw: bytes_of_lines(foreign_stub_lines_at(o, BitVec::of_nat(0), w, at_)) = pre_bs ++ (call_raw_bs ++ epi_bs) := {
+            rw(foreign_stub_lines_at);
+            bytes_of_lines_append(pre, [call_line(BitVec::of_nat(0)), ..epi]).trans(cong_fn(λ (xs: List<u8>) => pre_bs ++ xs, bytes_of_lines_append([call_line(BitVec::of_nat(0))], epi)))
+        };
+        have p1: Elf::Patched(pre_bs ++ (call_raw_bs ++ epi_bs), live, after_bytes(text_base, at_), [] ++ [r_mid], resolve) :=
+            eq_subst_r(λ (rs: List<Elf::Rela>) => Elf::Patched(pre_bs ++ (call_raw_bs ++ epi_bs), live, after_bytes(text_base, at_), rs, resolve), rel_eq, eq_subst_r(λ (bs: List<u8>) => Elf::Patched(bs, live, after_bytes(text_base, at_), Elf::unshift_relas(at_, foreign_stub_relas(sym_of, w, at_)), resolve), split_raw, p));
+        let sp1 := Elf::patched_split(
+            pre_bs,
+            call_raw_bs ++ epi_bs,
+            live,
+            after_bytes(text_base, at_),
+            [],
+            [r_mid],
+            resolve,
+            p1,
+            λ _ no => false_elim(no),
+            λ r in_ => match in_ {
+                Inl(eq) =>
+                    eq_subst_l(λ (x: Elf::Rela) => pre_bs.len() <= x.offset, eq, eq_subst_l(λ (n: ℕ) => n <= pre_len + 1, pre_blen, by omega)),
+                Inr(no) => false_elim(no),
+            },
+        );
+        have pre_eq: sp1.live_x = pre_bs := Elf::patched_nil_eq(_, _, _, _, sp1.left);
+        have base1_eq: after_bytes(text_base, at_) + BitVec::of_nat(pre_bs.len()) = after_bytes(text_base, call_at) :=
+            cong_fn(λ (n: ℕ) => after_bytes(text_base, at_) + BitVec::of_nat(n), pre_blen).trans(after_two(text_base, at_, pre_len));
+        let r_call := Elf::Rela::mk(1, sym, Elf::RelaKind::plt32, plt32_addend);
+        have unsh1: Elf::unshift_relas(pre_bs.len(), [r_mid]) = [r_call] := {
+            rw(Elf::unshift_relas, pre_blen);
+            cong_fn(λ (k: ℕ) => [Elf::Rela::mk(k, sym, Elf::RelaKind::plt32, plt32_addend)], by omega)
+        };
+        have p2: Elf::Patched(call_raw_bs ++ epi_bs, sp1.live_y, after_bytes(text_base, call_at), [r_call] ++ [], resolve) :=
+            eq_subst_r(λ (rs: List<Elf::Rela>) => Elf::Patched(call_raw_bs ++ epi_bs, sp1.live_y, after_bytes(text_base, call_at), rs, resolve), unsh1, eq_subst_r(λ (a: Linear) => Elf::Patched(call_raw_bs ++ epi_bs, sp1.live_y, a, Elf::unshift_relas(pre_bs.len(), [r_mid]), resolve), base1_eq, sp1.right));
+        let sp2 := Elf::patched_split(
+            call_raw_bs,
+            epi_bs,
+            sp1.live_y,
+            after_bytes(text_base, call_at),
+            [r_call],
+            [],
+            resolve,
+            p2,
+            λ r in_ => match in_ {
+                Inl(eq) => eq_subst_l(λ (x: Elf::Rela) => x.offset + x.kind.width() <= call_raw_bs.len(), eq, by omega),
+                Inr(no) => false_elim(no),
+            },
+            λ _ no => false_elim(no),
+        );
+        let call_res := patched_stub_call(text_base, target, call_at, sym, sp2.live_x, resolve, res_sym, sp2.left);
+        have epi_eq: sp2.live_y = epi_bs := Elf::patched_nil_eq(_, _, _, _, sp2.right);
+        have split_lnk: bytes_of_lines(foreign_stub_lines_at(o, disp, w, at_)) = pre_bs ++ (bytes_of_lines([call_line(disp)]) ++ epi_bs) := {
+            rw(foreign_stub_lines_at);
+            bytes_of_lines_append(pre, [call_line(disp), ..epi]).trans(cong_fn(λ (xs: List<u8>) => pre_bs ++ xs, bytes_of_lines_append([call_line(disp)], epi)))
+        };
+        have live_eq: live = bytes_of_lines(foreign_stub_lines_at(o, disp, w, at_)) :=
+            sp1.eq.trans(cong_args(List::append<u8>, pre_eq, sp2.eq.trans(cong_args(List::append<u8>, call_res.fst, epi_eq)))).trans(split_lnk.symm);
+        (live_eq, call_res.snd)
+    }
+
+    // Proof witness that every wrapper stub in `ws` is loaded in executable memory at its exact
+    // `.text` offset with its `R_X86_64_PLT32` `call` patched to `addr_of(w.f)` (`address(ext.symbol)`).
+    fn ForeignStubsLinked(
+        own: Rights,
+        base: Linear,
+        o: Layout,
+        addr_of: Routine → Option<Linear>,
+        ws: List<ForeignWrap>,
+    ) → ℕ → Sort {
+        match ws {
+            [] => λ _ => Unit,
+            [w, ..rest] => λ at_ => {
+                let sz := foreign_stub_size(o, w, at_);
+                let call_at := at_ + code_size(foreign_stub_prolog(w));
+                ((target: Linear)
+                    → addr_of(w.f) = Some(target)
+                        → Lines(own, after_bytes(base, at_), foreign_stub_lines_at(o, target.sub(after_bytes(after_bytes(base, call_at), 5)), w, at_))
+                    × Native::Bytes::Near(target.sub(after_bytes(after_bytes(base, call_at), 5))))
+                    × ForeignStubsLinked(own, base, o, addr_of, rest)(at_ + sz)
+            },
+        }
+    }
+
+    priv theorem well_encoded_split(t: Target, xs, ys: List<AsmLine>):
+        well_encoded(t, xs ++ ys) = true → (well_encoded(t, xs) = true) × (well_encoded(t, ys) = true)
+    {
+        match xs {
+            [] => λ h => (Refl(), h),
+            [l, ..rest] with (ih) => λ h => {
+                let two := both_true(_, _, h);
+                let sub := ih(two.snd);
+                (eq_subst_l(λ (b: Bool) => and_then(b, well_encoded(t, rest)) = true, two.fst, sub.fst), sub.snd)
+            },
+        }
+    }
+
+    priv theorem well_encoded_join(t: Target, xs, ys: List<AsmLine>):
+        well_encoded(t, xs) = true → well_encoded(t, ys) = true → well_encoded(t, xs ++ ys) = true
+    {
+        match xs {
+            [] => λ _ hy => hy,
+            [l, ..rest] with (ih) => λ hx hy => {
+                let two := both_true(_, _, hx);
+                eq_subst_l(λ (b: Bool) => and_then(b, well_encoded(t, rest ++ ys)) = true, two.fst, ih(two.snd, hy))
+            },
+        }
+    }
+
+    priv theorem encoded_bit_check(r: ℕ): FromEncoder(bit_check_lines(r)) {
+        encoded_both(_, _, encoded_lines(_), (Inl(Refl()), encoded_lines([stop])))
+    }
+
+    priv theorem encoded_tag_check(k: ℕ): FromEncoder(tag_check_lines(k)) {
+        encoded_both(_, _, encoded_lines(_), (Inl(Refl()), encoded_lines([stop])))
+    }
+
+    priv theorem encoded_bit_rdx_way(k: ℕ): FromEncoder(bit_rdx_way_lines(k)) {
+        encoded_both(_, _, encoded_lines(_), (Inl(Refl()), encoded_bit_check(2)))
+    }
+
+    priv theorem encoded_bit_rdx_ways(ks: List<ℕ>): FromEncoder(bit_rdx_ways_lines(ks)) {
+        match ks {
+            [] => (),
+            [k, ..rest] with (ih) => encoded_both(_, _, encoded_bit_rdx_way(k), ih),
+        }
+    }
+
+    priv theorem encoded_call_one(d: Bits(64)): FromEncoder([call_line(d)]) { (Inl(Refl()), ()) }
+
+    priv theorem encoded_guard_check:
+        FromEncoder(test_lines ++ [jcc_line(Cond::notEqual, BitVec::of_nat(2)), ..stop_lines])
+    {
+        encoded_both(_, _, encoded_lines([compare_code(is_yes)]), (Inl(Refl()), encoded_lines([stop])))
+    }
+
+    priv theorem encoded_ret_guard(o: Layout, g: Routine, c_ret_words, cur_off: ℕ):
+        FromEncoder(ret_guard_lines(o, g, c_ret_words, cur_off))
+    {
+        encoded_both(
+            _,
+            _,
+            encoded_lines(_),
+            encoded_both(_, _, encoded_call_one(_), encoded_both(_, _, encoded_guard_check, encoded_lines(_))),
+        )
+    }
+
+    priv theorem encoded_way_guard(o: Layout, k: ℕ, g: Routine, cur_off: ℕ):
+        FromEncoder(way_guard_lines(o, k, g, cur_off))
+    {
+        let cmp_line :=
+            lines_of([compare_code(Test::mk(Cond::notEqual, Size::b64, 0, Arg::imm(BitVec::of_nat(k))))]);
+        let body_off := cur_off + code_size(cmp_line) + 6;
+        let pre := lines_of(ins_code(Ins::copy(3, Arg::at_(0))) ++ ins_code(Ins::copy(4, Arg::at_(2))));
+        let call_g := [call_line(from_to(body_off + code_size(pre), 5, o.start(g)))];
+        let check := test_lines ++ [jcc_line(Cond::notEqual, BitVec::of_nat(2)), ..stop_lines];
+        let post := lines_of(ins_code(Ins::copy(0, Arg::at_(3))) ++ ins_code(Ins::copy(2, Arg::at_(4))));
+        let h_body: FromEncoder(pre ++ (call_g ++ (check ++ post))) :=
+            encoded_both(
+                pre,
+                call_g ++ (check ++ post),
+                encoded_lines(_),
+                encoded_both(call_g, check ++ post, encoded_call_one(_), encoded_both(check, post, encoded_guard_check, encoded_lines(_))),
+            );
+        encoded_both(cmp_line, _, encoded_lines(_), (Inl(Refl()), h_body))
+    }
+
+    priv theorem encoded_way_guards(o: Layout, gs: List<ℕ × Routine>):
+        (cur_off: ℕ) → FromEncoder(way_guards_lines(o, gs, cur_off))
+    {
+        match gs {
+            [] => λ _ => (),
+            [pair, ..rest] with (ih) =>
+                λ cur_off => encoded_both(_, _, encoded_way_guard(o, pair.fst, pair.snd, cur_off), ih(_)),
+        }
+    }
+
+    theorem encoded_foreign_stub(o: Layout, disp: Bits(64), w: ForeignWrap, stub_start: ℕ):
+        FromEncoder(foreign_stub_lines_at(o, disp, w, stub_start))
+    {
+        let l1_enc: FromEncoder(if w.check_rax_bit { bit_check_lines(0) } else { [] }) := match w.check_rax_bit {
+            true => encoded_bit_check(0),
+            false => (),
+        };
+        let l2_enc: FromEncoder(match w.tag_bound {
+            None => [],
+            Some(k) => tag_check_lines(k),
+        }) := match w.tag_bound {
+            None => (),
+            Some(k) => encoded_tag_check(k),
+        };
+        let l3_enc: FromEncoder(if w.check_rdx_bit { bit_check_lines(2) } else { [] }) := match w.check_rdx_bit {
+            true => encoded_bit_check(2),
+            false => (),
+        };
+        let pre_guards_enc :=
+            encoded_both(_, _, l1_enc, encoded_both(_, _, l2_enc, encoded_both(_, _, l3_enc, encoded_bit_rdx_ways(w.bit_rdx_ways))));
+        let after_call := stub_start + code_size(foreign_stub_prolog(w)) + 5;
+        let off1 := after_call + code_size((if w.check_rax_bit { bit_check_lines(0) } else { [] }) ++ ((match w.tag_bound {
+            None => [],
+            Some(k) => tag_check_lines(k),
+        }) ++ ((if w.check_rdx_bit { bit_check_lines(2) } else { [] }) ++ bit_rdx_ways_lines(w.bit_rdx_ways))));
+        let l5_enc: FromEncoder(match w.ret_guard {
+            None => [],
+            Some(g) => ret_guard_lines(o, g, w.c_ret_words, off1),
+        }) := match w.ret_guard {
+            None => (),
+            Some(g) => encoded_ret_guard(o, g, w.c_ret_words, off1),
+        };
+        let epi_enc :=
+            encoded_both(_, _, pre_guards_enc, encoded_both(_, _, l5_enc, encoded_both(_, _, encoded_way_guards(o, w.way_guards)(_), encoded_lines(_))));
+        encoded_both(_, _, encoded_lines(_), (Inl(Refl()), epi_enc))
+    }
+
+    // From linker-patched & loaded wrapper stub bytes, extract `Lines(own, stub_addr, linked_lines)`
+    // for every wrapper stub in `ws`.
+    theorem all_foreign_stubs_loaded_linked(
+        own: Rights, base: Linear, o: Layout, sym_of: Routine → Option<ℕ>, addr_of: Routine → Option<Linear>,
+        resolve: ℕ → Option<Linear>,
+        ext_ok: ExtMatch(sym_of, addr_of, resolve),
+        ws: List<ForeignWrap>,
+    ):
+        (at_: ℕ)
+            → (live: List<u8>)
+            → foreign_stubs_encoded(o, ws)(at_) = true
+            → Elf::Patched(all_foreign_stubs(o, ws)(at_), live, after_bytes(base, at_), Elf::unshift_relas(at_, all_foreign_stub_relas(o, sym_of, ws)(at_)), resolve)
+            → Elf::Loaded(own, after_bytes(base, at_), live)
+            → ForeignStubsLinked(own, base, o, addr_of, ws)(at_)
+    {
+        match ws {
+            [] => λ _ _ _ _ _ => (),
+            [w, ..rest] with (ih) => λ at_ live enc patched loaded => {
+                let raw_ls := foreign_stub_lines_at(o, BitVec::of_nat(0), w, at_);
+                let raw_bs := bytes_of_lines(raw_ls);
+                let sz := code_size(raw_ls);
+                let tail_bs := all_foreign_stubs(o, rest)(at_ + sz);
+                let r1 := foreign_stub_relas(sym_of, w, at_);
+                let r2 := all_foreign_stub_relas(o, sym_of, rest)(at_ + sz);
+                let enc2 := both_true(_, _, enc);
+                let b1 := foreign_stub_relas_bounds(o, sym_of, w, at_);
+                let b2 := all_foreign_stub_relas_bounds(o, sym_of, rest)(at_ + sz);
+                have raw_len: raw_bs.len() = sz := len_bytes_of_lines(raw_ls);
+                have rel_split: Elf::unshift_relas(at_, r1 ++ r2) = Elf::unshift_relas(at_, r1) ++ Elf::unshift_relas(at_, r2) :=
+                    Elf::unshift_relas_append(at_, r1, r2);
+                have p_mid: Elf::Patched(raw_bs ++ tail_bs, live, after_bytes(base, at_), Elf::unshift_relas(at_, r1) ++ Elf::unshift_relas(at_, r2), resolve) :=
+                    eq_subst_r(λ (rs: List<Elf::Rela>) => Elf::Patched(raw_bs ++ tail_bs, live, after_bytes(base, at_), rs, resolve), rel_split, patched);
+                have r1_below: Elf::RelasBelow(raw_bs.len(), Elf::unshift_relas(at_, r1)) :=
+                    eq_subst_l(λ (n: ℕ) => Elf::RelasBelow(n, Elf::unshift_relas(at_, r1)), raw_len, Elf::unshift_relas_below(at_, sz, r1, b1.fst, b1.snd));
+                have r2_from: Elf::RelasFrom(raw_bs.len(), Elf::unshift_relas(at_, r2)) :=
+                    eq_subst_l(λ (n: ℕ) => Elf::RelasFrom(n, Elf::unshift_relas(at_, r2)), raw_len, Elf::unshift_relas_from(at_, sz, r2, b2.fst));
+                let sp :=
+                    Elf::patched_split(raw_bs, tail_bs, live, after_bytes(base, at_), Elf::unshift_relas(at_, r1), Elf::unshift_relas(at_, r2), resolve, p_mid, r1_below, r2_from);
+                let ld :=
+                    Elf::loaded_parts(own, after_bytes(base, at_), sp.live_x, sp.live_y, eq_subst_r(λ (bs: List<u8>) => Elf::Loaded(own, after_bytes(base, at_), bs), sp.eq, loaded));
+                have base_next: after_bytes(base, at_) + BitVec::of_nat(sp.live_x.len()) = after_bytes(base, at_ + sz) :=
+                    cong_fn(λ (n: ℕ) => after_bytes(base, at_) + BitVec::of_nat(n), sp.left.same_len.trans(raw_len)).trans(after_two(base, at_, sz));
+                have base_raw: after_bytes(base, at_) + BitVec::of_nat(raw_bs.len()) = after_bytes(base, at_ + sz) :=
+                    cong_fn(λ (n: ℕ) => after_bytes(base, at_) + BitVec::of_nat(n), raw_len).trans(after_two(base, at_, sz));
+                have unsh_rest: Elf::unshift_relas(raw_bs.len(), Elf::unshift_relas(at_, r2)) = Elf::unshift_relas(at_ + sz, r2) :=
+                    eq_subst_l(λ (n: ℕ) => Elf::unshift_relas(n, Elf::unshift_relas(at_, r2)) = Elf::unshift_relas(at_ + sz, r2), raw_len, Elf::unshift_relas_add(at_, sz, r2));
+                have p_rest: Elf::Patched(tail_bs, sp.live_y, after_bytes(base, at_ + sz), Elf::unshift_relas(at_ + sz, r2), resolve) :=
+                    eq_subst_r(λ (rs: List<Elf::Rela>) => Elf::Patched(tail_bs, sp.live_y, after_bytes(base, at_ + sz), rs, resolve), unsh_rest, eq_subst_r(λ (a: Linear) => Elf::Patched(tail_bs, sp.live_y, a, Elf::unshift_relas(raw_bs.len(), Elf::unshift_relas(at_, r2)), resolve), base_raw, sp.right));
+                have ld_rest: Elf::Loaded(own, after_bytes(base, at_ + sz), sp.live_y) :=
+                    eq_subst_r(λ (a: Linear) => Elf::Loaded(own, a, sp.live_y), base_next, ld.snd);
+                have one_ok: (target: Linear) → addr_of(w.f) = Some(target) → Lines(own, after_bytes(base, at_), foreign_stub_lines_at(o, target.sub(after_bytes(after_bytes(base, at_ + code_size(foreign_stub_prolog(w))), 5)), w, at_)) × Native::Bytes::Near(target.sub(after_bytes(after_bytes(base, at_ + code_size(foreign_stub_prolog(w))), 5))) := λ target h_addr => {
+                    have m := ext_ok(w.f);
+                    match h_sym: sym_of(w.f) generalizing (m) {
+                        None => {
+                            have m_none: addr_of(w.f) = None := m;
+                            false_elim(Option::none_ne_some(m_none.symm.trans(h_addr)))
+                        },
+                        Some(sym) => {
+                            let ⟨t0, ea0, res_sym⟩ := m;
+                            have t_eq: t0 = target := Option::some_inj(ea0.symm.trans(h_addr));
+                            have res_t: resolve(sym) = Some(target) := res_sym.trans(cong_fn(Some<Linear>, t_eq));
+                            let pr :=
+                                patched_foreign_stub(base, target, o, sym_of, w, at_, sym, sp.live_x, resolve, h_sym, res_t, sp.left);
+                            let disp :=
+                                target.sub(after_bytes(after_bytes(base, at_ + code_size(foreign_stub_prolog(w))), 5));
+                            have ld_lnk: Elf::Loaded(own, after_bytes(base, at_), bytes_of_lines(foreign_stub_lines_at(o, disp, w, at_))) :=
+                                eq_subst_r(λ (bs: List<u8>) => Elf::Loaded(own, after_bytes(base, at_), bs), pr.fst, ld.fst);
+                            have enc_lnk: well_encoded(Target::usual, foreign_stub_lines_at(o, disp, w, at_)) = true := {
+                                let pre := foreign_stub_prolog(w);
+                                let epi := foreign_stub_epilog(o, w, at_ + code_size(pre) + 5);
+                                have s0 :=
+                                    well_encoded_split(Target::usual, pre, [call_line(BitVec::of_nat(0)), ..epi])(enc2.fst);
+                                have s1 := both_true(_, _, s0.snd);
+                                have call_enc: well_encoded(Target::usual, [call_line(disp)]) = true := {
+                                    have cn: native::machine::encoded::Native::one_of(call_line(disp).bytes, Portable::portableEncodings(Target::usual.least(), Asm::call(disp))) = true :=
+                                        Native::Bytes::call_there(disp, pr.snd);
+                                    eq_subst_l(λ (b: Bool) => and_then(and_then(true, b), true) = true, cn, Refl())
+                                };
+                                well_encoded_join(Target::usual, pre, [call_line(disp), ..epi])(s0.fst, well_encoded_join(Target::usual, [call_line(disp)], epi)(call_enc, s1.snd))
+                            };
+                            (code_there(own, Target::usual, ld_lnk.offers, after_bytes(base, at_), foreign_stub_lines_at(o, disp, w, at_), encoded_foreign_stub(o, disp, w, at_), enc_lnk, ld_lnk.there), pr.snd)
+                        },
+                    }
+                };
+                (one_ok, ih(at_ + sz, sp.live_y, enc2.snd, p_rest, ld_rest))
+            },
+        }
+    }
+
+    // ## Direct x86 execution soundness of post-call return check primitives
+
+    // `cmp rax, k; jb +2; ud2` passes valid tags `< k` cleanly and stops at `ud2` (`SIGILL`) on `>= k`.
+    theorem tag_check_runs(
+        { own: Rights }, f: Frame(own), k: ℕ, la: Linear, s: Mach, v: View,
+        k_ok: test_ok(f.slots, tag_check_test(k)) = true,
+        h: Holds(own, f, s, v),
+        at_: v.rip = la,
+        there: Lines(own, la, tag_check_lines(k)),
+        end_low: Low(after_bytes(la, code_size(tag_check_lines(k)))),
+    ):
+        let pass := test_holds(tag_check_test(k), s);
+        Eventually(
+            own,
+            λ w => match pass {
+                true => Holds(own, f, s, w) × (w.rip = after_bytes(la, code_size(tag_check_lines(k)))),
+                false => Stopped(own, f, v, w),
+            },
+            v,
+        )
+    {
+        let cmp_ls := lines_of([compare_code(tag_check_test(k))]);
+        let cmp_sz := code_size(cmp_ls);
+        let jcc := jcc_line(Cond::below, BitVec::of_nat(2));
+        let a := lines_append(own, la, cmp_ls, [jcc, ..stop_lines], there);
+        let b := lines_append(own, _, [jcc], stop_lines, a.snd);
+        have after_jcc: past_lines(la, cmp_ls) + BitVec::of_nat(6) = after_bytes(la, cmp_sz + 6) :=
+            cong_fn(λ (p: Linear) => p + BitVec::of_nat(6), past_size(la, cmp_ls)).trans(after_two(la, cmp_sz, 6));
+        have after_stop: after_bytes(la, cmp_sz + 6) + BitVec::of_nat(2) = after_bytes(la, code_size(tag_check_lines(k))) := {
+            have sz_eq: code_size(tag_check_lines(k)) = cmp_sz + 6 + 2 := {
+                have s1 := code_size_append(cmp_ls, [jcc, ..stop_lines]);
+                have s2: code_size([jcc, ..stop_lines]) = 6 + 2 := Refl();
+                s1.trans(cong_fn(λ (n: ℕ) => cmp_sz + n, s2)).trans((by omega: cmp_sz + (6 + 2) = cmp_sz + 6 + 2))
+            };
+            after_two(la, cmp_sz + 6, 2).trans(cong_fn(after_bytes(la), sz_eq.symm))
+        };
+        have stop_there: Lines(own, after_bytes(la, cmp_sz + 6), stop_lines) :=
+            eq_subst_r(λ (p: Linear) => Lines(own, p, stop_lines), after_two(la, cmp_sz, 6), b.snd);
+        have stop_low: Low(after_bytes(la, cmp_sz + 6)) :=
+            low_start(own, f.sound, _, _, stop_there, eq_subst_l(Low, after_stop, end_low));
+        have test_in_k: TestIn(f, tag_check_test(k)) := test_is_ok(f, tag_check_test(k), k_ok);
+        Eventually::then(
+            compare_runs(f, tag_check_test(k), la, s, v, test_in_k, h, at_, a.fst),
+            λ z g => {
+                have z_rip: z.rip = after_bytes(la, cmp_sz) := g.fst.snd.trans(past_size(la, cmp_ls));
+                have forks: Forks(own, after_bytes(la, cmp_sz), Cond::below, after_bytes(la, code_size(tag_check_lines(k))), after_bytes(la, cmp_sz + 6)) :=
+                    Forks::mk(_, _, b.fst, cong_fn(λ (p: Linear) => p.add(BitVec::of_nat(2)), after_two(la, cmp_sz, 6)).trans(after_stop), Joins::here(after_two(la, cmp_sz, 6)));
+                Eventually::weaken(
+                    forks_right(own, f.sound, frame_shown(f), s, z, after_bytes(la, cmp_sz), Cond::below, after_bytes(la, code_size(tag_check_lines(k))), after_bytes(la, cmp_sz + 6), z_rip, end_low, stop_low, forks, g.fst.fst),
+                    λ w step => {
+                        have rip_eq: w.rip = way(test_holds(tag_check_test(k), s), after_bytes(la, code_size(tag_check_lines(k))), after_bytes(la, cmp_sz + 6)) :=
+                            step.snd.trans(cong_fn(λ (c: Bool) => way(c, after_bytes(la, code_size(tag_check_lines(k))), after_bytes(la, cmp_sz + 6)), g.snd));
+                        match b_: test_holds(tag_check_test(k), s) generalizing (rip_eq) {
+                            true => (step.fst, rip_eq),
+                            false => Stopped::mk(
+                                eq_subst_l(λ (p: Linear) => Lines(own, p, stop_lines), rip_eq, stop_there),
+                                λ addr out => step.fst.mem(addr, out).trans(h.mem(addr, out).symm),
+                            ),
+                        }
+                    },
+                )
+            },
+        )
+    }
+
+    // `movzx r32, r8; cmp r64, 2; jb +2; ud2` zero-extends low byte of `r` (`r < 15`) to 64 bits,
+    // passing valid `{0, 1}` bytes cleanly and stopping at `ud2` (`SIGILL`) on any byte `>= 2`.
+    theorem bit_check_runs(
+        { own: Rights }, f: Frame(own), r: ℕ, la: Linear, s: Mach, v: View,
+        r_reg: r < 15,
+        h: Holds(own, f, s, v),
+        at_: v.rip = la,
+        there: Lines(own, la, bit_check_lines(r)),
+        end_low: Low(after_bytes(la, code_size(bit_check_lines(r)))),
+    ):
+        let ext_i := Ins::extend(Sign::unsigned, Size32Down::b8, r, r);
+        let s1 := ins_after(ext_i, s);
+        let pass := test_holds(bit_check_test(r), s1);
+        Eventually(
+            own,
+            λ w => match pass {
+                true => Holds(own, f, s1, w) × (w.rip = after_bytes(la, code_size(bit_check_lines(r)))),
+                false => Stopped(own, f, v, w),
+            },
+            v,
+        )
+    {
+        let ext_i := Ins::extend(Sign::unsigned, Size32Down::b8, r, r);
+        let s1 := ins_after(ext_i, s);
+        let ext_ls := lines_of(ins_code(ext_i));
+        let cmp_ls := lines_of([compare_code(bit_check_test(r))]);
+        let jcc := jcc_line(Cond::below, BitVec::of_nat(2));
+        let rest_ls := cmp_ls ++ [jcc, ..stop_lines];
+        have split0: bit_check_lines(r) = ext_ls ++ rest_ls := {
+            rw(bit_check_lines);
+            cong_fn(λ (xs: List<AsmLine>) => xs ++ [jcc, ..stop_lines], lines_of_append(ins_code(ext_i), [compare_code(bit_check_test(r))])).trans(append_assoc(ext_ls, cmp_ls, [jcc, ..stop_lines]))
+        };
+        let a0 :=
+            lines_append(own, la, ext_ls, rest_ls, eq_subst_r(λ (xs: List<AsmLine>) => Lines(own, la, xs), split0, there));
+        let a1 := lines_append(own, _, cmp_ls, [jcc, ..stop_lines], a0.snd);
+        let a2 := lines_append(own, _, [jcc], stop_lines, a1.snd);
+        let ext_sz := code_size(ext_ls);
+        let cmp_sz := code_size(cmp_ls);
+        have la1: past_lines(la, ext_ls) = after_bytes(la, ext_sz) := past_size(la, ext_ls);
+        have la2_ab: after_bytes(after_bytes(la, ext_sz), cmp_sz) = after_bytes(la, ext_sz + cmp_sz) :=
+            after_two(la, ext_sz, cmp_sz);
+        have la3: after_bytes(la, ext_sz + cmp_sz) + BitVec::of_nat(6) = after_bytes(la, ext_sz + cmp_sz + 6) :=
+            after_two(la, ext_sz + cmp_sz, 6);
+        have la4: after_bytes(la, ext_sz + cmp_sz + 6) + BitVec::of_nat(2) = after_bytes(la, code_size(bit_check_lines(r))) := {
+            have sz_eq: code_size(bit_check_lines(r)) = ext_sz + cmp_sz + 6 + 2 := {
+                have s0 := cong_fn(code_size, split0).trans(code_size_append(ext_ls, rest_ls));
+                have s1_ := code_size_append(cmp_ls, [jcc, ..stop_lines]);
+                have s2_: code_size([jcc, ..stop_lines]) = 6 + 2 := Refl();
+                s0.trans(cong_fn(λ (n: ℕ) => ext_sz + n, s1_.trans(cong_fn(λ (m: ℕ) => cmp_sz + m, s2_)))).trans((by omega: ext_sz + (cmp_sz + (6 + 2)) = ext_sz + cmp_sz + 6 + 2))
+            };
+            after_two(la, ext_sz + cmp_sz + 6, 2).trans(cong_fn(after_bytes(la), sz_eq.symm))
+        };
+        have jcc_there: Lines(own, after_bytes(la, ext_sz + cmp_sz), [jcc]) :=
+            eq_subst_r(λ (p: Linear) => Lines(own, p, [jcc]), la2_ab, a2.fst);
+        have stop_there: Lines(own, after_bytes(la, ext_sz + cmp_sz + 6), stop_lines) :=
+            eq_subst_r(λ (p: Linear) => Lines(own, p, stop_lines), cong_fn(λ (p: Linear) => after_bytes(p, 6), la2_ab).trans(la3), a2.snd);
+        have stop_low: Low(after_bytes(la, ext_sz + cmp_sz + 6)) :=
+            low_start(own, f.sound, _, _, stop_there, eq_subst_l(Low, la4, end_low));
+        have r_is_reg: is_reg(r) = true := leb_true(r_reg);
+        have r_in_f: in_frame(f.slots, r) = true := leb_true(by omega);
+        have ext_ok: ins_ok(f.slots, ext_i) = true := { rw(ins_ok, r_is_reg, r_in_f); Refl() };
+        have test_ok_r: test_ok(f.slots, bit_check_test(r)) = true := {
+            rw(test_ok, bit_check_test, r_is_reg);
+            Refl()
+        };
+        Eventually::then(
+            ins_runs(f, ext_i, la, s, v, (ext_ok, ()), h, at_, a0.fst),
+            λ y gy => {
+                have y_rip: y.rip = after_bytes(la, ext_sz) := gy.snd.trans(la1);
+                Eventually::then(
+                    compare_runs(f, bit_check_test(r), after_bytes(la, ext_sz), s1, y, test_is_ok(f, bit_check_test(r), test_ok_r), gy.fst, y_rip, a1.fst),
+                    λ z gz => {
+                        have z_rip: z.rip = after_bytes(la, ext_sz + cmp_sz) :=
+                            gz.fst.snd.trans(past_size(after_bytes(la, ext_sz), cmp_ls)).trans(la2_ab);
+                        have forks: Forks(own, after_bytes(la, ext_sz + cmp_sz), Cond::below, after_bytes(la, code_size(bit_check_lines(r))), after_bytes(la, ext_sz + cmp_sz + 6)) :=
+                            Forks::mk(_, _, jcc_there, cong_fn(λ (p: Linear) => p.add(BitVec::of_nat(2)), la3).trans(la4), Joins::here(la3));
+                        Eventually::weaken(
+                            forks_right(own, f.sound, frame_shown(f), s1, z, after_bytes(la, ext_sz + cmp_sz), Cond::below, after_bytes(la, code_size(bit_check_lines(r))), after_bytes(la, ext_sz + cmp_sz + 6), z_rip, end_low, stop_low, forks, gz.fst.fst),
+                            λ w step => {
+                                have rip_eq: w.rip = way(test_holds(bit_check_test(r), s1), after_bytes(la, code_size(bit_check_lines(r))), after_bytes(la, ext_sz + cmp_sz + 6)) :=
+                                    step.snd.trans(cong_fn(λ (c: Bool) => way(c, after_bytes(la, code_size(bit_check_lines(r))), after_bytes(la, ext_sz + cmp_sz + 6)), gz.snd));
+                                match b_: test_holds(bit_check_test(r), s1) generalizing (rip_eq) {
+                                    true => (step.fst, rip_eq),
+                                    false => Stopped::mk(
+                                        eq_subst_l(λ (p: Linear) => Lines(own, p, stop_lines), rip_eq, stop_there),
+                                        λ addr out => step.fst.mem(addr, out).trans(h.mem(addr, out).symm),
+                                    ),
+                                }
+                            },
+                        )
+                    },
+                )
+            },
+        )
+    }
+}

@@ -521,7 +521,7 @@ fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
         ("import std::world::text;\n", "fn main(a: List<Text>, b: List<Text>) {}", &[], "it takes a `List<Text>` twice"),
         ("import std::world::read;\n", "fn main<R: Read>(a: &mut R, b: &mut R) { let _ := a.next(); }", &[], "it takes `&mut Input<File<StandardInput>>` twice"),
         ("", "fn main() → u64 { 42 }", &[], "it returns `u64`. A program can return its exit status, a `u8`, or a `Result<Unit, Error>` or `Result<u8, Error>`"),
-        (again, "fn main(out: &mut Output) { again(&mut out, 5) }", &[], "it calls itself, or a function that it calls does. So no number says how much stack is enough"),
+        (again, "fn main(out: &mut Output) { again(&mut out, 5) }", &["--stack", "segment"], "cannot size a fixed stack segment"),
         ("", "fn other(n: u64) → u64 { n }", &[], "f.hthr has no `fn main`"),
         // Not that there is no `main`.
         ("", "fn main() → u8 { 42 as u8 }", &[], "expected"),
@@ -1033,4 +1033,63 @@ fn zero_constant_executables_omit_rodata_segment() {
     assert_eq!(Command::new(at.0.join("seven_pie_seg")).output().unwrap().status.code(), Some(7));
 }
 
+/// Recursive `fn main` (calling a recursive helper, both I/O and pure) builds, runs, and proves
+/// in `ET_EXEC` and `--pie` modes under `StackMode::system`, surfaces `stack=system(recursive)` in
+/// `--contract` and `--note`, and refuses `--stack segment` with a clear reason.
+#[test]
+fn recursive_standalone_builds_runs_and_proves() {
+    let at = Place::new("recursive");
+    at.write("rec.hthr", concat!(
+        "import std::core;\n",
+        "import std::num::nat;\n",
+        "import std::word;\n",
+        "import std::world::output;\n",
+        "import std::world::tell;\n",
+        "\n",
+        "fn dots(out: &mut Output, n: u64) → Unit decreases n.to_nat() {\n",
+        "    if n = 0 { () } else { let _ := out.send(b\".\"); dots(&mut out, n - 1) }\n",
+        "}\n",
+        "\n",
+        "fn fact(n: u64) → u64 decreases n.to_nat() {\n",
+        "    if n = 0 { 1 } else { n * fact(n - 1) }\n",
+        "}\n",
+        "\n",
+        "fn main(out: &mut Output) → u8 {\n",
+        "    dots(&mut out, 5);\n",
+        "    let _ := out.send(b\" \");\n",
+        "    let _ := write_number(&mut out, fact(5));\n",
+        "    let _ := out.send(b\"\\n\");\n",
+        "    0\n",
+        "}\n",
+    ));
 
+    // 1. ET_EXEC + --proof + --contract + --note.
+    at.beside(&[
+        "build", "rec.hthr", "--out", "rec_exec",
+        "--proof", "proof_exec.hthr", "--contract", "rec.contract.txt", "--note",
+    ]);
+    at.beside(&["check", "proof_exec.hthr"]);
+    let exec_out = Command::new(at.0.join("rec_exec")).output().unwrap();
+    assert_eq!((exec_out.status.code(), &*exec_out.stdout, &*exec_out.stderr), (Some(0), &b"..... 120\n"[..], &b""[..]));
+    let contract = at.read("rec.contract.txt");
+    assert!(contract.contains("recursive"), "expected recursive stack clause in contract:\n{contract}");
+    let proof_exec = at.read("proof_exec.hthr");
+    assert!(proof_exec.contains("theorem made: whole.MadeWithNotes(main, notes, file)"), "{proof_exec}");
+    let exec_bytes = fs::read(at.0.join("rec_exec")).unwrap();
+    assert!(exec_bytes.windows(b"stack=system(recursive)".len()).any(|w| w == b"stack=system(recursive)"));
+
+    // 2. --pie + --proof + --note.
+    at.beside(&[
+        "build", "rec.hthr", "--pie", "--out", "rec_pie",
+        "--proof", "proof_pie.hthr", "--note",
+    ]);
+    at.beside(&["check", "proof_pie.hthr"]);
+    let pie_out = Command::new(at.0.join("rec_pie")).output().unwrap();
+    assert_eq!((pie_out.status.code(), &*pie_out.stdout, &*pie_out.stderr), (Some(0), &b"..... 120\n"[..], &b""[..]));
+    let proof_pie = at.read("proof_pie.hthr");
+    assert!(proof_pie.contains("theorem made: whole.MadePieWithNotes(main, notes, file)"), "{proof_pie}");
+
+    // 3. --pie --stack segment is refused clearly.
+    let (good, said) = at.heather(&["build", "rec.hthr", "--pie", "--stack", "segment", "--out", "rec_seg"]);
+    assert!(!good && said.contains("cannot size a fixed stack segment"), "{said}");
+}

@@ -15,6 +15,7 @@ struct Annotations<'a> {
     props: HashSet<DeclId>,
     prop_fields: HashSet<u32>,
     opaque_fns: HashSet<DeclId>,
+    extern_fns: HashMap<DeclId, (Name, Option<Name>)>,
     decreases: HashMap<DeclId, ExprId>,
     bindings: HashSet<ExprId>,
     actions: HashMap<ExprId, ExprId>,
@@ -37,6 +38,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Prop(id) => { a.props.insert(id); }
                 PropField(n) => { a.prop_fields.insert(n.span.start); }
                 OpaqueFn(id) => { a.opaque_fns.insert(id); }
+                ExternFn(id, abi, symbol) => { a.extern_fns.insert(id, (abi, symbol)); }
                 Decreases(id, e) => { a.decreases.insert(id, e); }
                 Qualifier(n, ref path) => { a.qualifiers.insert(n.span.start, path); }
                 Calculation(id) => { a.calculations.insert(id); }
@@ -297,6 +299,20 @@ impl<'a> Printer<'a> {
             }
             Axiom(_, call) if matches!(form, Some(Surface::GeneratorCall(_))) => {
                 self.text("generate "); self.expr(*call); self.text(";");
+            }
+            Axiom(h, ty) if let Some(&(abi, symbol)) = self.notes.extern_fns.get(&id) => {
+                self.text("extern "); self.name(abi); self.text(" fn ");
+                self.name(h.name);
+                if let Some(sym) = symbol { self.text(" as "); self.name(sym); }
+                if !h.universes.is_empty() {
+                    self.text(".[");
+                    self.list(&h.universes, ", ", |p, &n| p.name(n));
+                    self.text("]");
+                }
+                self.parameters(&h.params);
+                if h.params.iter().all(|p| p.kind.generic) && self.notes.brackets.contains(&h.name.span.start) { self.text("()"); }
+                if !matches!(form, Some(Surface::ImplicitUnit(_))) { self.text(" -> "); self.expr(*ty); }
+                self.text(";");
             }
             Axiom(h, ty) => { self.header("axiom ", h); self.annotation(Some(*ty)); self.text(";"); }
             Inductive(h, ty, ctors) => {

@@ -339,31 +339,36 @@ namespace Native::Contract {
         let words := standalone_stack_words(s);
         let need_bytes := standalone_stack_bytes(s);
         let seg_bytes := standalone_segment_stack_bytes(s);
-        let stack_mode_stmt := match stack {
-            system =>
-                b"StackMode::system (OS stack; Executable.room = "
-                ++ need_bytes.decimal()
-                ++ b" bytes)",
-            segment => {
-                let guard_desc := if pie { b">= 1 MiB" } else { b"> 23 GiB" };
-                let bias_note := if pie { b"+bias" } else { b"" };
-                b"StackMode::segment (self-allocated PF_R|PF_W BSS stack "
-                    ++ seg_bytes.decimal()
-                    ++ b" bytes @ "
-                    ++ hex(stack_base(pie, s.room))
-                    ++ bias_note
-                    ++ b" with "
-                    ++ guard_desc
-                    ++ b" unmapped guard gap; Executable.room = 0, independent of RLIMIT_STACK)"
+        let stack_stmt := match s.stack_below() {
+            Some(_) => {
+                let stack_mode_stmt := match stack {
+                    system =>
+                        b"StackMode::system (OS stack; Executable.room = "
+                        ++ need_bytes.decimal()
+                        ++ b" bytes)",
+                    segment => {
+                        let guard_desc := if pie { b">= 1 MiB" } else { b"> 23 GiB" };
+                        let bias_note := if pie { b"+bias" } else { b"" };
+                        b"StackMode::segment (self-allocated PF_R|PF_W BSS stack "
+                            ++ seg_bytes.decimal()
+                            ++ b" bytes @ "
+                            ++ hex(stack_base(pie, s.room))
+                            ++ bias_note
+                            ++ b" with "
+                            ++ guard_desc
+                            ++ b" unmapped guard gap; Executable.room = 0, independent of RLIMIT_STACK)"
+                    },
+                };
+                stack_mode_stmt
+                    ++ b"; proved call-depth bound "
+                    ++ need_bytes.decimal()
+                    ++ b" bytes ("
+                    ++ words.decimal()
+                    ++ b" words); routine frames > 4096 bytes emit page-by-page `or byte ptr [rsp], 0` stack probes."
             },
+            None =>
+                b"StackMode::system (OS stack; recursive, call-stack depth depends on runtime inputs/replies); routine frames > 4096 bytes emit page-by-page `or byte ptr [rsp], 0` stack probes.",
         };
-        let stack_stmt :=
-            stack_mode_stmt
-            ++ b"; proved call-depth bound "
-            ++ need_bytes.decimal()
-            ++ b" bytes ("
-            ++ words.decimal()
-            ++ b" words); routine frames > 4096 bytes emit page-by-page `or byte ptr [rsp], 0` stack probes.";
         let argv_note := if s.room.args { b"argv read from initial stack" } else { b"argv unused" };
         let fd_note := if s.reserves() {
             b"90-byte _start prologue reserves closed fds 0/1/2 via fcntl(F_GETFD) + openat(\"/\", O_PATH|O_CLOEXEC) (exit 126 on failure)"
@@ -419,15 +424,24 @@ namespace Native::Contract {
         ];
         let pie_presumed := if pie { [] } else { [standalone_load_addr_clause(s, stack)] };
         let stack_presumed := match stack {
-            system => [
-                Clause::mk(
-                    Basis::presumed,
-                    b"system-stack",
-                    b"OS provides at least "
-                        ++ need_bytes.decimal()
-                        ++ b" bytes of usable stack below initial RSP within RLIMIT_STACK (eliminated by --stack segment).",
-                ),
-            ],
+            system => match s.stack_below() {
+                Some(_) => [
+                    Clause::mk(
+                        Basis::presumed,
+                        b"system-stack",
+                        b"OS provides at least "
+                            ++ need_bytes.decimal()
+                            ++ b" bytes of usable stack below initial RSP within RLIMIT_STACK (eliminated by --stack segment).",
+                    ),
+                ],
+                None => [
+                    Clause::mk(
+                        Basis::presumed,
+                        b"system-stack",
+                        b"OS provides sufficient usable stack below initial RSP within RLIMIT_STACK for runtime recursion depth (< 2 GiB).",
+                    ),
+                ],
+            },
             segment => [],
         };
         Contract::mk(target_label, base_clauses ++ pie_presumed ++ stack_presumed)
@@ -444,7 +458,10 @@ namespace Native::Contract {
         let fmt := if pie { b"elf64-x86-64-pie" } else { b"elf64-x86-64-exec" };
         let need_bytes := standalone_stack_bytes(s);
         let stack_val := match stack {
-            system => b"system(" ++ need_bytes.decimal() ++ b")",
+            system => match s.stack_below() {
+                Some(_) => b"system(" ++ need_bytes.decimal() ++ b")",
+                None => b"system(recursive)",
+            },
             segment =>
                 b"segment("
                 ++ standalone_segment_stack_bytes(s).decimal()
@@ -504,10 +521,38 @@ namespace Native::Contract {
         }
     }
 
+    fn is_plt32(r: Elf::Rela) → Bool {
+        match r.kind {
+            Elf::RelaKind::plt32 => true,
+            _ => false,
+        }
+    }
+
+    fn is_pc32(r: Elf::Rela) → Bool {
+        match r.kind {
+            Elf::RelaKind::pc32 => true,
+            _ => false,
+        }
+    }
+
     fn placed_relas_len(ps: List<Placed>) → ℕ {
         match ps {
             [] => 0,
             [p, ..rest] => p.relas.len() + placed_relas_len(rest),
+        }
+    }
+
+    fn placed_pc32_relas_len(ps: List<Placed>) → ℕ {
+        match ps {
+            [] => 0,
+            [p, ..rest] => p.relas.filter(is_pc32).len() + placed_pc32_relas_len(rest),
+        }
+    }
+
+    fn placed_plt32_relas_len(ps: List<Placed>) → ℕ {
+        match ps {
+            [] => 0,
+            [p, ..rest] => p.relas.filter(is_plt32).len() + placed_plt32_relas_len(rest),
         }
     }
 
@@ -597,12 +642,63 @@ namespace Native::Contract {
         }
     }
 
-    // Complete human-readable System Contract for a relocatable `.o` object file.
-    fn object_contract(all: Contents, entries: List<Header::ExportEntry>) → Contract {
+    fn foreign_clauses(f: Header::ForeignDoc) → List<Clause> {
+        let chk_clauses := match f.return_checks {
+            [] => [],
+            [_, .._] => [
+                Clause::mk(
+                    Basis::checked,
+                    b"foreign-check " ++ f.symbol,
+                    b"runtime-guarded after call (ud2 on violation): " ++ Header::join_bytes(f.return_checks, b"; ") ++ b".",
+                ),
+            ],
+        };
+        let mut_part := if f.mutates_buffers {
+            b"; mutates `&mut` buffer(s) in place preserving length"
+        } else {
+            b""
+        };
+        let unt_part := match f.untested_returns {
+            [] => b"",
+            [_, .._] => b"; untested return invariants: " ++ Header::join_bytes(f.untested_returns, b"; "),
+        };
+        let assumed_clause := Clause::mk(
+            Basis::presumed,
+            b"foreign-c " ++ f.symbol,
+            b"axiom `"
+                ++ f.heather_path
+                ++ b"` (`"
+                ++ f.signature
+                ++ b"`); linked C symbol obeys System V AMD64 ABI, terminates, leaves caller memory untouched outside its `&mut` buffers, and satisfies its Heather axiom"
+                ++ mut_part
+                ++ unt_part
+                ++ b".",
+        );
+        chk_clauses ++ [assumed_clause]
+    }
+
+    fn total_foreign_checks(fs: List<Header::ForeignDoc>) → ℕ {
+        match fs {
+            [] => 0,
+            [f, ..rest] => f.return_checks.len() + total_foreign_checks(rest),
+        }
+    }
+
+    // Complete human-readable System Contract for a relocatable `.o` object file, including
+    // optional `ForeignWrap` stub metrics and imported `extern C fn` axiom clauses.
+    fn object_contract_ext(
+        all: Contents,
+        entries: List<Header::ExportEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+    ) → Contract {
         let summaries := entries.map(summarize_export);
-        let text_len := object_text_bytes(all, entries);
+        let text_len := object_text_bytes(all, entries) + wrap_bytes;
         let ro_len := all.tables.len();
-        let rela_cnt := placed_relas_len(all.placed);
+        let pc32_cnt := placed_pc32_relas_len(all.placed);
+        let plt32_cnt := placed_plt32_relas_len(all.placed) + wrap_plt32;
+        let has_plt32 := ! Nat::eq_bool(plt32_cnt, 0);
+        let has_foreigns := ! foreigns.is_nil();
         let max_frame := 8 * max_placed_slots(all.placed);
         let export_names := join_nonempty(summaries.map(λ s => s.name), b", ", b"none");
         let any_assumed := summaries.any(λ s => ! s.assumed.is_nil());
@@ -621,11 +717,33 @@ namespace Native::Contract {
         } else {
             b"host caller obeys System V AMD64 calling convention and supplies each export's documented call stack room."
         };
+        let rela_sec_desc := if has_plt32 {
+            b".rela.text (R_X86_64_PC32, R_X86_64_PLT32)"
+        } else {
+            b".rela.text (R_X86_64_PC32)"
+        };
+        let rela_layout_desc := if has_plt32 {
+            pc32_cnt.decimal() ++ b" R_X86_64_PC32, " ++ plt32_cnt.decimal() ++ b" R_X86_64_PLT32 reloc(s)"
+        } else {
+            pc32_cnt.decimal() ++ b" R_X86_64_PC32 reloc(s)"
+        };
+        let syscalls_desc := if has_foreigns {
+            b"none issued directly by Heather routines (imported `extern C fn` symbols are outside Heather's syscall check)."
+        } else {
+            b"none (pure library code; object routines cannot issue Linux syscalls)."
+        };
+        let linker_desc := if has_plt32 {
+            b"host linker (ld/lld/mold) applies R_X86_64_PC32 and R_X86_64_PLT32 relocations, resolves SHN_UNDEF external symbols, honors section alignment and W^X permissions, and preserves .note.GNU-stack NX."
+        } else {
+            b"host linker (ld/lld/mold) applies R_X86_64_PC32 relocations, honors section alignment and W^X permissions, and preserves .note.GNU-stack NX."
+        };
         let header_clauses := [
             Clause::mk(
                 Basis::checked,
                 b"format",
-                b"ELF64 little-endian x86-64 ET_REL (System V AMD64 ABI); sections: .text (AX, align 64), .rodata (A, align 16), .data/.bss (WA, 0 bytes), .rela.text (R_X86_64_PC32), .symtab/.strtab, .note.GNU-stack (NX).",
+                b"ELF64 little-endian x86-64 ET_REL (System V AMD64 ABI); sections: .text (AX, align 64), .rodata (A, align 16), .data/.bss (WA, 0 bytes), "
+                    ++ rela_sec_desc
+                    ++ b", .symtab/.strtab, .note.GNU-stack (NX).",
             ),
             Clause::mk(
                 Basis::checked,
@@ -635,21 +753,18 @@ namespace Native::Contract {
                     ++ b" bytes, .rodata "
                     ++ ro_len.decimal()
                     ++ b" bytes, .rela.text "
-                    ++ rela_cnt.decimal()
-                    ++ b" R_X86_64_PC32 reloc(s); exports ("
+                    ++ rela_layout_desc
+                    ++ b"; exports ("
                     ++ entries.len().decimal()
                     ++ b"): "
                     ++ export_names
                     ++ b".",
             ),
-            Clause::mk(
-                Basis::checked,
-                b"syscalls",
-                b"none (pure library code; object routines cannot issue Linux syscalls).",
-            ),
+            Clause::mk(Basis::checked, b"syscalls", syscalls_desc),
             Clause::mk(Basis::checked, b"stack-probing", probe_detail ++ b"."),
         ];
         let per_export := summaries.flat_map(export_clauses);
+        let per_foreign := foreigns.flat_map(foreign_clauses);
         let tail_clauses := [
             Clause::mk(
                 Basis::standard,
@@ -661,14 +776,26 @@ namespace Native::Contract {
                 b"cpu",
                 b"x86-64-v1 instruction semantics (64-bit baseline + cmov, sse2) per AMD/Intel manuals.",
             ),
-            Clause::mk(
-                Basis::presumed,
-                b"linker",
-                b"host linker (ld/lld/mold) applies R_X86_64_PC32 relocations, honors section alignment and W^X permissions, and preserves .note.GNU-stack NX.",
-            ),
+            Clause::mk(Basis::presumed, b"linker", linker_desc),
             Clause::mk(Basis::presumed, b"caller", caller_summary),
         ];
-        Contract::mk(b"ELF64 x86-64 relocatable object (ET_REL)", header_clauses ++ per_export ++ tail_clauses)
+        Contract::mk(
+            b"ELF64 x86-64 relocatable object (ET_REL)",
+            header_clauses ++ per_export ++ per_foreign ++ tail_clauses,
+        )
+    }
+
+    fn object_contract(all: Contents, entries: List<Header::ExportEntry>) → Contract {
+        object_contract_ext(all, entries, 0, 0, [])
+    }
+
+    fn render_object_contract_ext(
+        all: Contents,
+        entries: List<Header::ExportEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+    ) → List<u8> {
+        render_contract(object_contract_ext(all, entries, wrap_bytes, wrap_plt32, foreigns))
     }
 
     fn render_object_contract(all: Contents, entries: List<Header::ExportEntry>) → List<u8> {
@@ -690,9 +817,34 @@ namespace Native::Contract {
             ++ sum.assumed.len().decimal()
     }
 
-    // Compact key-value contract payload for `.o` `SHT_NOTE` (`NT_HEATHER_CONTRACT = 1`).
-    fn object_note_payload(all: Contents, entries: List<Header::ExportEntry>) → List<u8> {
+    // Compact key-value contract payload for `.o` `SHT_NOTE` (`NT_HEATHER_CONTRACT = 1`),
+    // including accurate `rela_plt32` and `extern_c_axioms` metadata when present.
+    fn object_note_payload_ext(
+        all: Contents,
+        entries: List<Header::ExportEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+    ) → List<u8> {
         let summaries := entries.map(summarize_export);
+        let pc32_cnt := placed_pc32_relas_len(all.placed);
+        let plt32_cnt := placed_plt32_relas_len(all.placed) + wrap_plt32;
+        let has_plt32 := ! Nat::eq_bool(plt32_cnt, 0);
+        let has_foreigns := ! foreigns.is_nil();
+        let syscalls_line := if has_foreigns {
+            b"syscalls=heather-none,foreign-c-unverified"
+        } else {
+            b"syscalls=none"
+        };
+        let plt32_lines := if has_plt32 { [b"rela_plt32=" ++ plt32_cnt.decimal()] } else { [] };
+        let foreign_lines := if has_foreigns {
+            [
+                b"extern_c_axioms=" ++ join_nonempty(foreigns.map(λ f => f.symbol), b",", b"none"),
+                b"foreign_c_abi=assumed",
+                b"foreign_c_checks=" ++ total_foreign_checks(foreigns).decimal(),
+            ]
+        } else {
+            []
+        };
         let lines := [
             b"heather-contract-v1",
             b"claim=unverified-without-certificate",
@@ -702,14 +854,19 @@ namespace Native::Contract {
             b"features=cmov,sse2",
             b"abi=sysv-amd64",
             b"nx_stack=true",
-            b"syscalls=none",
+            syscalls_line,
             b"stack_probe=gt4096",
-            b"text_bytes=" ++ object_text_bytes(all, entries).decimal(),
+            b"text_bytes=" ++ (object_text_bytes(all, entries) + wrap_bytes).decimal(),
             b"rodata_bytes=" ++ all.tables.len().decimal(),
-            b"rela_pc32=" ++ placed_relas_len(all.placed).decimal(),
+            b"rela_pc32=" ++ pc32_cnt.decimal(),
+        ] ++ plt32_lines ++ foreign_lines ++ [
             b"exports=" ++ join_nonempty(summaries.map(λ s => s.name), b",", b"none"),
         ] ++ summaries.map(export_note_line);
         lines.flat_map(λ l => l ++ b"\n")
+    }
+
+    fn object_note_payload(all: Contents, entries: List<Header::ExportEntry>) → List<u8> {
+        object_note_payload_ext(all, entries, 0, 0, [])
     }
 
     // Convenience wrappers accepting unresolved `Header::ContentsEntry` lists (matching `Header::emit_contents_header`).

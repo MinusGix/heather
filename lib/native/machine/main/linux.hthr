@@ -264,6 +264,185 @@ namespace Native {
         )
     }
 
+    // **One execution of a whole program for fixed Linux replies `given` at load bias `bias`.**
+    theorem main_works_step_with(
+        pie: Bool, bias: ℕ,
+        no_bias: pie = false → bias = 0,
+        hdr: x86::Thread::Image::Part, c: Compiled, below, name: ℕ, r: Room, ks: List<Lent>, status: Bool,
+        mode: StackMode,
+        fine: main_ok(pie, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode),
+        keeps: keeps_rest(ks, changing((c).layout.sums(main_routine(name, r, ks, status)).wrote)),
+        ordered: main_program_with(pie, hdr, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode).at(bias).image.ordered(),
+        command: Command, Stopped: World → Sort,
+        asked_only: (o1, o2: World) → ((i: About) → o1.thing(i) = o2.thing(i)) → Stopped(o1) → Stopped(o2),
+        init: InitialFds, stack: Stack, v: View,
+        begins: Linux::Begins(main_program_with(pie, hdr, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode).at(bias), command, stack, v),
+        given: About → List<Linux::Reply>, after: Filled(r, command.words()) → Vals(back_types(status, ks)),
+        answers: (m: Filled(r, command.words())) → Answers(c, below, main_routine(name, r, ks, status), main_given(r, ks, m, World::start(About::together, given)), Inl(after(m))),
+        fits: (o_start: World) → (reserves_fds(ks) = true → ∃ asked: List<Linux::Request>, (startup_sim(given(About::startup)) = StartupOutcome::ok(asked)) × (o_start.thing(About::startup).asked = asked)) → (reserves_fds(ks) = false → o_start.thing(About::startup).asked = []) → ((i: About) → i.same(About::startup) = false → o_start.thing(i) = World::start(About::together, given).thing(i)) → (m: Filled(r, command.words())) → Fits(ks, changing((c).layout.sums(main_routine(name, r, ks, status)).wrote), things_back(status, ks)(after(m)), status_back(status, ks)(after(m)), o_start, Stopped),
+        on_wait: reserves_fds(ks) = true → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(given(About::startup)) = StartupOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → SameOtherAsked(o') → Stopped(o'),
+        on_fail: reserves_fds(ks) = true → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(given(About::startup)) = StartupOutcome::failed(asked) → (o': World) → FailedWorld(asked, o') → Stopped(o'),
+    ):
+        Proceeds(main_program_with(pie, hdr, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode).at(bias).rights(stack), λ _ _ => Empty, Stopped, World::start_with(init, About::together, given), v)
+    {
+        let res := reserves_fds(ks);
+        let f := main_routine(name, r, ks, status);
+        let top := stack_top(pie, r, c, below, f);
+        let o_std := World::start(About::together, given);
+        let o_init := World::start_with(init, About::together, given);
+        let fine_ := main_fine(pie, _, below, r, res, f, status, mode, fine);
+        let b :=
+            main_begins_with(pie, bias, no_bias, hdr, c, below, r, res, f, status, mode, fine_, begins, ordered);
+        let start := b.start;
+        let entry_ := after_bytes(bv(bias, 64), entry_at(pie));
+        let start_ := after_bytes(bv(bias, 64), search_start(pie, res));
+        let la := after_bytes(bv(bias, 64), code_start(pie, r, res));
+        have behind: start_ + bv(arguments_size(r), 64) = la :=
+            after_two(bv(bias, 64), search_start(pie, res), arguments_size(r)).trans(cong_fn(after_bytes(bv(bias, 64)), add_comm(search_start(pie, res), arguments_size(r))));
+        have at_hands: start_ + bv(50, 64) = after_bytes(bv(bias, 64), hands_pc(pie, res)) :=
+            after_two(bv(bias, 64), search_start(pie, res), 50);
+        match on: reserves_fds(ks) {
+            true => {
+                let res_part := start.reserves_part(on);
+                have prog_res: x86::Thread::Program::Program(main_program_with(pie, hdr, c, below, r, res, f, status, mode).at(bias).rights(stack), entry_, reserve_code) :=
+                    x86::Thread::Program::Program(sound = start.sound, right = reserve_right, placed = Code::placed_in(main_program_with(pie, hdr, c, below, r, res, f, status, mode).at(bias).rights(stack), entry_, reserve_code, [], {
+                        rw(append_nil(Code::bytes(reserve_code)));
+                        res_part.fst
+                    }));
+                have done_is_search: entry_ + bv(90, 64) = start_ := {
+                    have sr: reserve_size(res) = 90 := { rw(on); Refl() };
+                    have add_eq: entry_at(pie) + 90 = search_start(pie, res) := { rw(search_start, sr); by omega };
+                    after_two(bv(bias, 64), entry_at(pie), 90).trans(cong_fn(after_bytes(bv(bias, 64)), add_eq))
+                };
+                reserve_runs(
+                    start.reserves_low(on),
+                    prog_res,
+                    v,
+                    start.at_,
+                    res_part.snd,
+                    init,
+                    given,
+                    Stopped,
+                    on_wait(on, start.any_filled),
+                    on_fail(on, start.any_filled),
+                    λ asked ok_eq o' w4 stand' empty' ask' others' at4 => {
+                        let Q :=
+                            λ (u: View) => Searched(bias, r, w4, stack.above, command.words(), start_ + bv(arguments_size(r), 64), u);
+                        have w4_at: w4.rip = start_ := at4.rip.trans(done_is_search);
+                        Proceeds::runs(o', w4, Q, search_runs(bias, hands_pc(pie, res), r, at_hands, start.sound, LastText::right, hands_right(hands_pc(pie, res), r, hands_lea_right(pie, res)), start.searches, start.can, w4, w4_at, stack.above, command.words(), given_same_view(v, w4, stack.above, command.words(), at4.rsp, at4.mem, start.given)), λ u found => Proceeds::runs(o', u, λ w0 => WithRoom(bias, r, u, w0, past_lines(la, setup_at(pie, r, res))), setup_runs(_, start.sound, bias, code_start(pie, r, res), r, start.small, start.second, u, found.rip.trans(behind), start.first), λ w0 ready => Proceeds::runs(o', w0, λ w => SwitchedStack(mode, pie, bias, top, w0, w, past_lines(after_bytes(bv(bias, 64), switch_pc(pie, r, res)), switch_at(pie, r, res, mode, top))), switch_runs(_, start.sound, mode, pie, bias, switch_pc(pie, r, res), top, no_bias, w0, ready.rip.trans(past_setup(pie, bias, r, res)), start.switch), λ w switched => {
+                            let g :=
+                                start.begins(u, searched_same_view(bias, r, v, w4, stack.above, command.words(), _, u, at4.rsp, at4.mem, found), w0, ready, w, switched);
+                            have same_lent: (k: Lent) → o'.thing(k.about()) = o_std.thing(k.about()) :=
+                                λ k => others'(k.about(), lent_not_startup(k));
+                            main_walks_so(
+                                g.fst,
+                                g.snd,
+                                fine_.fixed,
+                                o',
+                                stand',
+                                empty',
+                                Stopped,
+                                after,
+                                λ m => {
+                                    rw(main_given_same(r, ks, m, o', o_std, same_lent));
+                                    answers(m, _, _, _, b.live, _, start.sound, Refl(), b.patched, b.loaded)
+                                },
+                                fits(o', λ _ => ⟨asked, (ok_eq, ask')⟩, λ bad => impossible_tf(bad), others'),
+                            )
+                        })))
+                    },
+                )
+            },
+            false => {
+                have entry_is_search: v.rip = start_ := {
+                    have sr: reserve_size(res) = 0 := { rw(on); Refl() };
+                    have add_eq: entry_at(pie) = search_start(pie, res) := { rw(search_start, sr); by omega };
+                    start.at_.trans(cong_fn(after_bytes(bv(bias, 64)), add_eq))
+                };
+                let Q :=
+                    λ (u: View) => Searched(bias, r, v, stack.above, command.words(), start_ + bv(arguments_size(r), 64), u);
+                Proceeds::runs(o_init, v, Q, search_runs(bias, hands_pc(pie, res), r, at_hands, start.sound, LastText::right, hands_right(hands_pc(pie, res), r, hands_lea_right(pie, res)), start.searches, start.can, v, entry_is_search, stack.above, command.words(), start.given), λ u found => Proceeds::runs(o_init, u, λ w0 => WithRoom(bias, r, u, w0, past_lines(la, setup_at(pie, r, res))), setup_runs(_, start.sound, bias, code_start(pie, r, res), r, start.small, start.second, u, found.rip.trans(behind), start.first), λ w0 ready => Proceeds::runs(o_init, w0, λ w => SwitchedStack(mode, pie, bias, top, w0, w, past_lines(after_bytes(bv(bias, 64), switch_pc(pie, r, res)), switch_at(pie, r, res, mode, top))), switch_runs(_, start.sound, mode, pie, bias, switch_pc(pie, r, res), top, no_bias, w0, ready.rip.trans(past_setup(pie, bias, r, res)), start.switch), λ w switched => {
+                    let g := start.begins(u, found, w0, ready, w, switched);
+                    main_walks_from(
+                        g.fst,
+                        g.snd,
+                        fine_.fixed,
+                        o_std,
+                        o_init,
+                        Standing::start(given),
+                        Refl(),
+                        AlikeWorld::start(init, About::together, given),
+                        Stopped,
+                        asked_only,
+                        after,
+                        λ m => answers(m, _, _, _, b.live, _, start.sound, Refl(), b.patched, b.loaded),
+                        fits(o_std, λ bad => impossible_ft(bad), λ _ => Refl(), λ _ _ => Refl()),
+                        λ _ p e => { rw(rest_kept(e, keeps, About::disk, on)); Refl() },
+                        λ _ p e => { rw(e.others(About::startup, startup_unlent)); Refl() },
+                    )
+                })))
+            },
+        }
+    }
+
+    // **One execution under `StackMode::system` with a run-specific stack bound `b`.**
+    // Because `main_program_with(...).image` and `.rights(stack)` are independent of `below` in
+    // `system` mode, `fine0` and `begins0` at `below = 0` lift directly to any `b` fitting in both
+    // `stack.below` and `2^31`.
+    theorem main_works_step_system_with(
+        pie: Bool, bias: ℕ,
+        no_bias: pie = false → bias = 0,
+        hdr: x86::Thread::Image::Part, c: Compiled, name: ℕ, r: Room, ks: List<Lent>, status: Bool,
+        fine0: main_ok(pie, c, 0, r, reserves_fds(ks), main_routine(name, r, ks, status), status, StackMode::system),
+        keeps: keeps_rest(ks, changing((c).layout.sums(main_routine(name, r, ks, status)).wrote)),
+        ordered: main_program_with(pie, hdr, c, 0, r, reserves_fds(ks), main_routine(name, r, ks, status), status, StackMode::system).at(bias).image.ordered(),
+        command: Command, Stopped: World → Sort,
+        asked_only: (o1, o2: World) → ((i: About) → o1.thing(i) = o2.thing(i)) → Stopped(o1) → Stopped(o2),
+        init: InitialFds, stack: Stack, v: View,
+        begins0: Linux::Begins(main_program_with(pie, hdr, c, 0, r, reserves_fds(ks), main_routine(name, r, ks, status), status, StackMode::system).at(bias), command, stack, v),
+        given: About → List<Linux::Reply>, b: ℕ,
+        enough: 8 * main_words(c, b, main_routine(name, r, ks, status)) <= stack.below,
+        small: 8 * main_words(c, b, main_routine(name, r, ks, status)) < 2 ^ 31,
+        after: Filled(r, command.words()) → Vals(back_types(status, ks)),
+        answers: (m: Filled(r, command.words())) → Answers(c, b, main_routine(name, r, ks, status), main_given(r, ks, m, World::start(About::together, given)), Inl(after(m))),
+        fits: (o_start: World) → (reserves_fds(ks) = true → ∃ asked: List<Linux::Request>, (startup_sim(given(About::startup)) = StartupOutcome::ok(asked)) × (o_start.thing(About::startup).asked = asked)) → (reserves_fds(ks) = false → o_start.thing(About::startup).asked = []) → ((i: About) → i.same(About::startup) = false → o_start.thing(i) = World::start(About::together, given).thing(i)) → (m: Filled(r, command.words())) → Fits(ks, changing((c).layout.sums(main_routine(name, r, ks, status)).wrote), things_back(status, ks)(after(m)), status_back(status, ks)(after(m)), o_start, Stopped),
+        on_wait: reserves_fds(ks) = true → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(given(About::startup)) = StartupOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → SameOtherAsked(o') → Stopped(o'),
+        on_fail: reserves_fds(ks) = true → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(given(About::startup)) = StartupOutcome::failed(asked) → (o': World) → FailedWorld(asked, o') → Stopped(o'),
+    ):
+        Proceeds(main_program_with(pie, hdr, c, 0, r, reserves_fds(ks), main_routine(name, r, ks, status), status, StackMode::system).at(bias).rights(stack), λ _ _ => Empty, Stopped, World::start_with(init, About::together, given), v)
+    {
+        let f := main_routine(name, r, ks, status);
+        main_works_step_with(
+            pie,
+            bias,
+            no_bias,
+            hdr,
+            c,
+            b,
+            name,
+            r,
+            ks,
+            status,
+            StackMode::system,
+            main_ok_system_below(pie, c, 0, b, r, reserves_fds(ks), f, status, fine0, small),
+            keeps,
+            ordered,
+            command,
+            Stopped,
+            asked_only,
+            init,
+            stack,
+            v,
+            begins_system_below(pie, bias, hdr, c, 0, b, r, reserves_fds(ks), f, status, begins0, enough),
+            given,
+            after,
+            answers,
+            fits,
+            on_wait,
+            on_fail,
+        )
+    }
+
     // **A whole program is right at load bias `bias` for any header part `hdr`.**
     theorem main_works_at_with(
         pie: Bool, bias: ℕ,
@@ -283,106 +462,7 @@ namespace Native {
     ):
         main_program_with(pie, hdr, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode).at(bias).Works(command, About::together, Stopped)
     {
-        λ init stack v begins given => {
-            let res := reserves_fds(ks);
-            let f := main_routine(name, r, ks, status);
-            let top := stack_top(pie, r, c, below, f);
-            let o_std := World::start(About::together, given);
-            let o_init := World::start_with(init, About::together, given);
-            let fine_ := main_fine(pie, _, below, r, res, f, status, mode, fine);
-            let b :=
-                main_begins_with(pie, bias, no_bias, hdr, c, below, r, res, f, status, mode, fine_, begins, ordered);
-            let start := b.start;
-            let entry_ := after_bytes(bv(bias, 64), entry_at(pie));
-            let start_ := after_bytes(bv(bias, 64), search_start(pie, res));
-            let la := after_bytes(bv(bias, 64), code_start(pie, r, res));
-            have behind: start_ + bv(arguments_size(r), 64) = la :=
-                after_two(bv(bias, 64), search_start(pie, res), arguments_size(r)).trans(cong_fn(after_bytes(bv(bias, 64)), add_comm(search_start(pie, res), arguments_size(r))));
-            have at_hands: start_ + bv(50, 64) = after_bytes(bv(bias, 64), hands_pc(pie, res)) :=
-                after_two(bv(bias, 64), search_start(pie, res), 50);
-            match on: reserves_fds(ks) {
-                true => {
-                    let res_part := start.reserves_part(on);
-                    have prog_res: x86::Thread::Program::Program(main_program_with(pie, hdr, c, below, r, res, f, status, mode).at(bias).rights(stack), entry_, reserve_code) :=
-                        x86::Thread::Program::Program(sound = start.sound, right = reserve_right, placed = Code::placed_in(main_program_with(pie, hdr, c, below, r, res, f, status, mode).at(bias).rights(stack), entry_, reserve_code, [], {
-                            rw(append_nil(Code::bytes(reserve_code)));
-                            res_part.fst
-                        }));
-                    have done_is_search: entry_ + bv(90, 64) = start_ := {
-                        have sr: reserve_size(res) = 90 := { rw(on); Refl() };
-                        have add_eq: entry_at(pie) + 90 = search_start(pie, res) := { rw(search_start, sr); by omega };
-                        after_two(bv(bias, 64), entry_at(pie), 90).trans(cong_fn(after_bytes(bv(bias, 64)), add_eq))
-                    };
-                    reserve_runs(
-                        start.reserves_low(on),
-                        prog_res,
-                        v,
-                        start.at_,
-                        res_part.snd,
-                        init,
-                        given,
-                        Stopped(given),
-                        on_wait(on, given, start.any_filled),
-                        on_fail(on, given, start.any_filled),
-                        λ asked ok_eq o' w4 stand' empty' ask' others' at4 => {
-                            let Q :=
-                                λ (u: View) => Searched(bias, r, w4, stack.above, command.words(), start_ + bv(arguments_size(r), 64), u);
-                            have w4_at: w4.rip = start_ := at4.rip.trans(done_is_search);
-                            Proceeds::runs(o', w4, Q, search_runs(bias, hands_pc(pie, res), r, at_hands, start.sound, LastText::right, hands_right(hands_pc(pie, res), r, hands_lea_right(pie, res)), start.searches, start.can, w4, w4_at, stack.above, command.words(), given_same_view(v, w4, stack.above, command.words(), at4.rsp, at4.mem, start.given)), λ u found => Proceeds::runs(o', u, λ w0 => WithRoom(bias, r, u, w0, past_lines(la, setup_at(pie, r, res))), setup_runs(_, start.sound, bias, code_start(pie, r, res), r, start.small, start.second, u, found.rip.trans(behind), start.first), λ w0 ready => Proceeds::runs(o', w0, λ w => SwitchedStack(mode, pie, bias, top, w0, w, past_lines(after_bytes(bv(bias, 64), switch_pc(pie, r, res)), switch_at(pie, r, res, mode, top))), switch_runs(_, start.sound, mode, pie, bias, switch_pc(pie, r, res), top, no_bias, w0, ready.rip.trans(past_setup(pie, bias, r, res)), start.switch), λ w switched => {
-                                let g :=
-                                    start.begins(u, searched_same_view(bias, r, v, w4, stack.above, command.words(), _, u, at4.rsp, at4.mem, found), w0, ready, w, switched);
-                                have same_lent: (k: Lent) → o'.thing(k.about()) = o_std.thing(k.about()) :=
-                                    λ k => others'(k.about(), lent_not_startup(k));
-                                main_walks_so(
-                                    g.fst,
-                                    g.snd,
-                                    fine_.fixed,
-                                    o',
-                                    stand',
-                                    empty',
-                                    Stopped(given),
-                                    after(o_std),
-                                    λ m => {
-                                        rw(main_given_same(r, ks, m, o', o_std, same_lent));
-                                        answers(o_std, m, _, _, _, b.live, _, start.sound, Refl(), b.patched, b.loaded)
-                                    },
-                                    fits(given, o', λ _ => ⟨asked, (ok_eq, ask')⟩, λ bad => impossible_tf(bad), others'),
-                                )
-                            })))
-                        },
-                    )
-                },
-                false => {
-                    have entry_is_search: v.rip = start_ := {
-                        have sr: reserve_size(res) = 0 := { rw(on); Refl() };
-                        have add_eq: entry_at(pie) = search_start(pie, res) := { rw(search_start, sr); by omega };
-                        start.at_.trans(cong_fn(after_bytes(bv(bias, 64)), add_eq))
-                    };
-                    let Q :=
-                        λ (u: View) => Searched(bias, r, v, stack.above, command.words(), start_ + bv(arguments_size(r), 64), u);
-                    Proceeds::runs(o_init, v, Q, search_runs(bias, hands_pc(pie, res), r, at_hands, start.sound, LastText::right, hands_right(hands_pc(pie, res), r, hands_lea_right(pie, res)), start.searches, start.can, v, entry_is_search, stack.above, command.words(), start.given), λ u found => Proceeds::runs(o_init, u, λ w0 => WithRoom(bias, r, u, w0, past_lines(la, setup_at(pie, r, res))), setup_runs(_, start.sound, bias, code_start(pie, r, res), r, start.small, start.second, u, found.rip.trans(behind), start.first), λ w0 ready => Proceeds::runs(o_init, w0, λ w => SwitchedStack(mode, pie, bias, top, w0, w, past_lines(after_bytes(bv(bias, 64), switch_pc(pie, r, res)), switch_at(pie, r, res, mode, top))), switch_runs(_, start.sound, mode, pie, bias, switch_pc(pie, r, res), top, no_bias, w0, ready.rip.trans(past_setup(pie, bias, r, res)), start.switch), λ w switched => {
-                        let g := start.begins(u, found, w0, ready, w, switched);
-                        main_walks_from(
-                            g.fst,
-                            g.snd,
-                            fine_.fixed,
-                            o_std,
-                            o_init,
-                            Standing::start(given),
-                            Refl(),
-                            AlikeWorld::start(init, About::together, given),
-                            Stopped(given),
-                            asked_only(given),
-                            after(o_std),
-                            λ m => answers(o_std, m, _, _, _, b.live, _, start.sound, Refl(), b.patched, b.loaded),
-                            fits(given, o_std, λ bad => impossible_ft(bad), λ _ => Refl(), λ _ _ => Refl()),
-                            λ _ p e => { rw(rest_kept(e, keeps, About::disk, on)); Refl() },
-                            λ _ p e => { rw(e.others(About::startup, startup_unlent)); Refl() },
-                        )
-                    })))
-                },
-            }
-        }
+        λ init stack v begins given => main_works_step_with(pie, bias, no_bias, hdr, c, below, name, r, ks, status, mode, fine, keeps, ordered, command, Stopped(given), asked_only(given), init, stack, v, begins, given, after(World::start(About::together, given)), answers(World::start(About::together, given)), fits(given), λ on => on_wait(on, given), λ on => on_fail(on, given))
     }
 
     // **A whole program is right at load bias `bias`.** For `ET_EXEC` (`pie = false`), `bias = 0`;

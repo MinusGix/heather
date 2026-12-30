@@ -75,14 +75,15 @@ impl Rule {
 
 impl Reader<'_, '_, '_> {
     pub(super) fn load(&mut self) -> Result<()> {
-        for table in ["native", "spec"] { self.t.el.module.reads.borrow_mut().record_table(table); }
+        for table in ["native", "spec", "extern_c"] { self.t.el.module.reads.borrow_mut().record_table(table); }
         let ids = self.t.el.module.registrations.native.clone();
         for id in ids {
             let (domains, ty) = self.statement(id)?;
             let opened = if matches!(self.t.el.a.get(ty), N::Id(..)) || !domains.is_empty() { ty } else { self.t.whnf(ty)? };
             let (head, args) = self.t.el.a.head_args(opened);
             let native = self.t.id("NativeCode");
-            if matches!(head, N::Global(i, _) if i == native) {
+            let native_on = self.t.id("NativeCodeOn");
+            if matches!(head, N::Global(i, _) if i == native || i == native_on) {
                 // A generic function is given its types (`Native(f<Output>)`), or parameterized over
                 // a runtime-indexed type family (`Native(λ (count: u64) => f<Fixed(count)>)`).
                 if domains.is_empty() && let Some((doms, f, _, given)) = self.split_native(args[1]) {

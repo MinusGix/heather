@@ -33,6 +33,8 @@ pub struct ReachableCall {
     pub unit_arg: bool,
     /// Whether this function head is the LHS of a `register native` rewrite equation (e.g. `Paged::write_append`).
     pub has_rewrite: bool,
+    /// Whether this function directly or transitively calls an `extern C fn` declaration.
+    pub uses_extern_c: bool,
 }
 
 struct NativeEq {
@@ -43,6 +45,7 @@ struct NativeEq {
 
 struct NativeRegs {
     exact: HashMap<String, String>,
+    exact_on: heather_k1::hash::HashSet<String>,
     equations: HashMap<u32, Vec<NativeEq>>,
 }
 
@@ -78,13 +81,17 @@ impl Module {
         let loop_run = self.lookup("std::core::loop::Loop::run").or_else(|| self.lookup("Loop::run"));
         let loop_mk = self.lookup("std::core::loop::Loop::mk").or_else(|| self.lookup("Loop::mk"));
         let mut calls: BTreeMap<String, ReachableCall> = BTreeMap::new();
-        // Unwrap top-level `f = f` probe equations or `Native(f)` wrappers so `f` itself is walked.
+        // Unwrap top-level `f = f` probe equations or `Native(f)` / `NativeOn(f)` wrappers so `f` itself is walked.
         let root_expr = match &**f {
             Node::Id(_, lhs, _) | Node::SEq(_, lhs, _) => lhs.clone(),
             _ => {
                 let (h, args) = f.spine();
                 if let Node::Const(hid, _) = &**h
-                    && matches!(self.global_name(*hid).as_str(), "Native::Native" | "Native::NativeCode" | "Native" | "NativeCode")
+                    && matches!(
+                        self.global_name(*hid).as_str(),
+                        "Native::Native" | "Native::NativeCode" | "Native" | "NativeCode"
+                            | "Native::NativeOn" | "Native::NativeCodeOn" | "NativeOn" | "NativeCodeOn"
+                    )
                     && args.len() >= 2
                 {
                     args[1].clone()
@@ -103,6 +110,7 @@ impl Module {
             let mut seen: heather_k1::hash::HashSet<Expr> = heather_k1::hash::HashSet::default();
             let mut local_callees: BTreeSet<String> = BTreeSet::new();
             let mut local_loop = false;
+            let mut local_extern_c = false;
 
             while let Some(x) = open.pop() {
                 if !seen.insert(x.clone()) { continue }
@@ -130,6 +138,11 @@ impl Module {
                 }
 
                 if let Node::Const(id, levels) = &**head {
+                    if self.registrations.extern_c.contains_key(id) {
+                        local_extern_c = true;
+                        for a in &args { open.push(a.clone()); }
+                        continue;
+                    }
                     if loop_run == Some(*id) {
                         local_loop = true;
                         // Walk the loop's body/start arguments directly without descending into `Loop::run`'s WF proof.
@@ -193,6 +206,7 @@ impl Module {
                                 let module = self.origin(*id).unwrap_or_default().to_owned();
                                 let registered_in = regs.exact.get(&path).cloned();
                                 let registered = registered_in.is_some();
+                                let reg_on = regs.exact_on.contains(&path);
                                 let recursive = steps.is_some();
                                 let (callable, unit_arg, has_runtime_param) = self.sig_info(*id, levels, &args[..given]);
 
@@ -209,6 +223,7 @@ impl Module {
                                 {
                                     let spec_reg_in = regs.exact.get(&spec_path).cloned();
                                     let spec_reg = spec_reg_in.is_some();
+                                    let spec_on = regs.exact_on.contains(&spec_path);
                                     if caller.as_deref() != Some(spec_path.as_str()) {
                                         local_callees.insert(spec_path.clone());
                                     }
@@ -226,8 +241,10 @@ impl Module {
                                         has_loop: false,
                                         unit_arg: false,
                                         has_rewrite: false,
+                                        uses_extern_c: spec_on,
                                     });
                                     entry.registered |= spec_reg;
+                                    entry.uses_extern_c |= spec_on;
                                     if entry.registered_in.is_none() { entry.registered_in = spec_reg_in; }
                                     entry.recursive |= recursive;
                                     if !spec_reg && opened.insert(spec_path.clone()) {
@@ -270,8 +287,10 @@ impl Module {
                                     has_loop: false,
                                     unit_arg,
                                     has_rewrite: regs.equations.contains_key(id),
+                                    uses_extern_c: reg_on,
                                 });
                                 entry.registered |= registered;
+                                entry.uses_extern_c |= reg_on;
                                 if entry.registered_in.is_none() { entry.registered_in = registered_in; }
                                 entry.recursive |= recursive;
 
@@ -306,6 +325,7 @@ impl Module {
                                     has_loop: false,
                                     unit_arg: false,
                                     has_rewrite: false,
+                                    uses_extern_c: false,
                                 });
                                 if opened.insert(local_path.clone())
                                     && let Some(&Some(def_body)) = self.definitions.get(*id as usize)
@@ -355,6 +375,7 @@ impl Module {
                 && let Some(entry) = calls.get_mut(&caller_path)
             {
                 entry.has_loop |= local_loop;
+                entry.uses_extern_c |= local_extern_c;
                 for c in local_callees {
                     if !entry.callees.contains(&c) { entry.callees.push(c); }
                 }
@@ -362,9 +383,10 @@ impl Module {
         }
 
         // Propagate `has_loop` through non-callable helpers that will be inlined into their callers,
-        // and mark cycles as `recursive`.
+        // propagate `uses_extern_c` transitively across all call edges, and mark cycles as `recursive`.
         mark_cycles(&mut calls);
         propagate_inlined_loops(&mut calls);
+        propagate_extern_c(&mut calls);
         calls.into_values().collect()
     }
 
@@ -379,6 +401,7 @@ impl Module {
 
     fn native_regs(&self) -> NativeRegs {
         let mut exact = HashMap::default();
+        let mut exact_on = heather_k1::hash::HashSet::default();
         let mut equations: HashMap<u32, Vec<NativeEq>> = HashMap::default();
         let db = self.db.borrow();
         for &id in &self.registrations.native {
@@ -393,11 +416,14 @@ impl Module {
                 let (head, args) = ty.spine();
                 if let Node::Const(hid, _) = &**head {
                     let hname = self.global_name(*hid);
-                    if (hname == "Native::Native" || hname == "Native::NativeCode" || hname == "Native" || hname == "NativeCode")
+                    let is_on = matches!(hname.as_str(), "Native::NativeOn" | "Native::NativeCodeOn" | "NativeOn" | "NativeCodeOn");
+                    let is_pure = matches!(hname.as_str(), "Native::Native" | "Native::NativeCode" | "Native" | "NativeCode");
+                    if (is_pure || is_on)
                         && args.len() >= 2
                         && !matches!(&*args[1], Node::Lam(..))
                         && let Some(path) = self.in_source(&args[1])
                     {
+                        if is_on { exact_on.insert(path.clone()); }
                         exact.entry(path).or_insert_with(|| self.origin(id).unwrap_or_default().to_owned());
                         continue;
                     }
@@ -410,7 +436,7 @@ impl Module {
                 }
             }
         }
-        NativeRegs { exact, equations }
+        NativeRegs { exact, exact_on, equations }
     }
 
     fn apply_native_eq(&self, eq: &NativeEq, args: &[Expr]) -> Option<Expr> {
@@ -936,6 +962,23 @@ fn propagate_inlined_loops(calls: &mut BTreeMap<String, ReachableCall>) {
         for (path, callees) in snapshot {
             if callees.iter().any(|c| calls.get(c).is_some_and(|cc| !cc.callable && !cc.registered && cc.has_loop)) {
                 calls.get_mut(&path).unwrap().has_loop = true;
+                changed = true;
+            }
+        }
+        if !changed { break }
+    }
+}
+
+fn propagate_extern_c(calls: &mut BTreeMap<String, ReachableCall>) {
+    loop {
+        let mut changed = false;
+        let snapshot: Vec<(String, Vec<String>)> = calls.iter()
+            .filter(|(_, c)| !c.uses_extern_c)
+            .map(|(k, c)| (k.clone(), c.callees.clone()))
+            .collect();
+        for (path, callees) in snapshot {
+            if callees.iter().any(|c| calls.get(c).is_some_and(|cc| cc.uses_extern_c)) {
+                calls.get_mut(&path).unwrap().uses_extern_c = true;
                 changed = true;
             }
         }

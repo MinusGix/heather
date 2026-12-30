@@ -814,12 +814,29 @@ namespace Native {
                 → Serves(own, c.layout, below, home, after_bytes(base, c.layout.start(f)), f, vs, r)
     }
 
-    // **`c` is code for this program.** What a routine returns, its bytes return, if it can't come back to
-    // itself. All that comes later needs no more than this, so it doesn't matter who put `c` together:
-    // the compiler in one go (`native_compiles`), or someone from routines that each have a proof of
-    // their own (`pieces_compile`).
+    // **`c` is code for this program.** What a routine returns within `Succ(depth)` call levels,
+    // its bytes return with `room(c, depth)(f)` words of stack below its own frame. All that comes
+    // later needs no more than this, so it doesn't matter who put `c` together: the compiler in
+    // one go (`native_compiles`), or someone from routines that each have a proof of their own
+    // (`pieces_compile`).
     struct Compiles(c: Compiled, parts: List<Part>) {
-        answers: (f: Routine) → IsPart(parts, f) → no_recursion(c, parts, f) → (vs: Vals(f.params)) → (r: Left(f.ways)) → Returns(program_of(parts))(f, vs, r) → Answers(c, room(c, levels(parts))(f), f, vs, r),
+        answers_to: (depth: ℕ) → (f: Routine) → IsPart(parts, f) → (vs: Vals(f.params)) → (r: Left(f.ways)) → RunsTo(program_of(parts), Succ(depth))(f, vs, r) → Answers(c, room(c, depth)(f), f, vs, r),
+    }
+
+    // Without recursion, `levels(parts)` bounds every call depth, so `room(c, levels(parts))(f)`
+    // suffices for every return.
+    theorem Compiles::answers(
+        { c: Compiled }, { parts: List<Part> },
+        self: Compiles(c, parts),
+        f: Routine,
+        found: IsPart(parts, f),
+        none: no_recursion(c, parts, f),
+        vs: Vals(f.params), r: Left(f.ways),
+        goes: Returns(program_of(parts))(f, vs, r),
+    ): Answers(c, room(c, levels(parts))(f), f, vs, r) {
+        let depth := goes.witness;
+        λ own base home live resolve sound ro_sym patched loaded =>
+            serves_more(own, c.layout, _, _, _, _, f, vs, r, room_ends(c.calls, c.layout.slots, levels(parts))(f, none, depth), self.answers_to(depth, f, found, vs, r, runs_next(program_of(parts), depth)(f, vs, r, goes.proof), own, base, home, live, resolve, sound, ro_sym, patched, loaded))
     }
 
     // ## The code of the system calls is there

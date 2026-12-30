@@ -431,9 +431,10 @@ fn extern_with_header_rust_contract_and_note() {
     let notes_out = run_stdout(&at, "readelf", &["-n", "caller.o"]);
     assert!(notes_out.contains("HEATHER"), "missing HEATHER note in:\n{notes_out}");
 
-    // Contract mentions `compute`.
+    // Contract mentions `compute` and accurately reports R_X86_64_PLT32 relocations.
     let contract = at.read("caller.contract");
     assert!(contract.contains("compute"), "unexpected contract:\n{contract}");
+    assert!(contract.contains("R_X86_64_PLT32"), "expected R_X86_64_PLT32 in contract:\n{contract}");
 
     // Compile and run a real Rust Edition 2024 driver linked against `caller.o` + `callee.o`.
     at.write(

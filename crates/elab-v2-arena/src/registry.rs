@@ -100,6 +100,12 @@ impl RegistryRow {
         let (trigger, lemma) = rest.split_once('\0')?;
         Some(GrindRule { group, trigger, lemma })
     }
+
+    /// An `extern C fn` declaration: its qualified Heather name and C link symbol.
+    pub fn extern_c(&self) -> Option<(&str, &str)> {
+        if self.table != "extern_c" { return None }
+        self.head.split_once('\0')
+    }
 }
 
 /// Immutable registry metadata emitted by a single compiled module.

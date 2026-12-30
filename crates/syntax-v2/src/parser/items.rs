@@ -60,7 +60,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 "rule" => !instance && self.kind() == Theorem,
                 "test" => !instance && self.kind() == Theorem,
                 "priv" => register || matches!(self.kind(), Fn | Struct | Inductive | Coinductive | Theorem | Axiom)
-                    || matches!(self.word(), "record" | "class" | "def" | "instance" | "designation"),
+                    || matches!(self.word(), "record" | "class" | "def" | "instance" | "designation" | "extern"),
                 _ => false,
             };
             if !valid { return self.error("declaration after modifier"); }
@@ -137,6 +137,48 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 Item::Register(table, target)
             }
             Ident if self.word() == "designation" => self.designation()?,
+            Ident if self.word() == "extern" => {
+                self.bump();
+                if self.kind() == Str {
+                    return self.error("ABI identifier (write `extern C fn`, not `extern \"C\" fn`)");
+                }
+                let abi = self.name()?;
+                self.need(Fn, "`fn` after `extern <abi>`")?;
+                let first = self.contextual_name()?;
+                let name = self.qualify(first)?;
+                let symbol = if self.keyword("as") {
+                    if self.kind() != Str {
+                        return self.error("a string literal symbol name after `as`, e.g. `as \"c_name\"`");
+                    }
+                    Some(self.symbol())
+                } else {
+                    None
+                };
+                let universes = if self.eat(Dot) {
+                    self.need(LBracket, "[")?;
+                    if self.kind() == RBracket { return self.error("universe name"); }
+                    self.list(RBracket, Self::name)?
+                } else { Vec::new() };
+                self.takes_impl = true;
+                let params = self.params(true)?;
+                let before = |n: u32| self.pos.0.checked_sub(n).map(|i| self.ast[TokId(i)].kind);
+                if (before(2), before(1)) == (Some(LParen), Some(RParen)) { self.ast.syntax.push(Surface::Brackets(name)); }
+                let header = Header { name, universes, params };
+                let ty = if self.eat(Arrow) {
+                    self.impls = Impls::Result;
+                    let ty = self.nested(|p| p.pratt(Context::Signature))?;
+                    self.impls = Impls::Nowhere;
+                    self.need(Semi, ";")?;
+                    ty
+                } else if self.eat(Semi) {
+                    self.ast.syntax.push(Surface::ImplicitUnit(id));
+                    self.head(name.span, "Unit")
+                } else {
+                    return self.error("`->` or `;` after `extern` function parameters");
+                };
+                self.ast.syntax.push(Surface::ExternFn(id, abi, symbol));
+                Item::Axiom(header, ty)
+            }
             k if matches!(k, Fn | Theorem | Axiom | Inductive | Coinductive | Struct)
                 || matches!(self.word(), "class" | "def" | "record") => {
                 let class = self.word() == "class";

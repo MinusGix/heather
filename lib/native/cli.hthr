@@ -1,0 +1,565 @@
+// Proved CLI argument parsing and result formatting helpers for `heather run` standalone runners.
+// Each helper is compiled once into `Native(...)` code in the library so `lib/native/cli/runner.hthr`
+// only needs a small straight-line dispatcher for any target function.
+import std::core;
+import std::core::loop;
+import std::core::option;
+import std::core::result;
+import std::data::bitvec::core;
+import std::data::list::buffer;
+import std::data::list::facts;
+import std::data::list::list;
+import std::loop;
+import std::num;
+import std::num::nat;
+import std::tactic::bv_decide;
+import std::word;
+import std::world::error;
+import std::world::output;
+import std::world::paged;
+import std::world::tell;
+import std::world::text;
+import std::world::write;
+import self::arguments;
+import self::forms;
+import self::item_forms;
+import self::lent;
+import self::native;
+import self::native::{ Native };
+import self::op;
+import self::owning::packed;
+import self::paged;
+import self::sending;
+import self::value;
+
+namespace Native::Cli {
+    // ## Stack and page access
+
+    fn arg_count(stack: Text) → u64 { Arguments::count(stack) }
+
+    fn arg_get(from: u64, stack: Text, i: u64) → Text { Arguments::text(from, stack, i) }
+
+    fn out_init(behind: Text) → Text { Native::out_page(behind) }
+
+    // ## Argument parsing
+
+    fn is_space(b: u8) → Bool { b = 32 || (9 <= b && b <= 13) }
+
+    fn byte_at(t: Text, i: u64) → u8 { if h: i.to_nat() < t.len() { at(t, i.to_nat(), h) } else { 0 } }
+
+    fn trim(t: Text) → Text {
+        let mut rest := t;
+        while 0 < rest.len() decreasing rest.len() {
+            if h: 0 < rest.len() {
+                if is_space(at(rest, 0, h)) {
+                    rest := rest.drop(1);
+                } else {
+                    break;
+                }
+            }
+        }
+        while 0 < rest.len() decreasing rest.len() {
+            if h: 0 < rest.len() {
+                if is_space(at(rest, rest.len() - 1, by omega)) {
+                    rest := rest.take(rest.len() - 1);
+                } else {
+                    break;
+                }
+            }
+        }
+        rest
+    }
+
+    fn trim::native → Native(trim) { by read }
+
+    register native trim::native;
+
+    fn eq_text(a, b: Text) → Bool {
+        let n: u64 := BitVec::of_nat(a.len());
+        if n != BitVec::of_nat(b.len()) {
+            return false;
+        }
+        let mut i: u64 := 0;
+        while i < n {
+            if byte_at(a, i) != byte_at(b, i) {
+                return false;
+            }
+            i := i + 1;
+        }
+        true
+    }
+
+    fn parse_bool(t: Text) → Option<Bool> {
+        if eq_text(t, b"true") {
+            Some(true)
+        } else if eq_text(t, b"false") {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    fn parse_u64(t: Text) → Option<u64> {
+        let s := trim(t);
+        let n: u64 := BitVec::of_nat(s.len());
+        if n = 0 {
+            return None;
+        }
+        let mut i: u64 := 0;
+        let mut acc: u64 := 0;
+        while i < n {
+            let c := byte_at(s, i);
+            if c < 48 || 57 < c {
+                return None;
+            }
+            let d: u64 := (c - 48).resize(64);
+            if 1_844_674_407_370_955_161 < acc || (acc = 1_844_674_407_370_955_161 && 5 < d) {
+                return None;
+            }
+            acc := acc * 10 + d;
+            i := i + 1;
+        }
+        Some(acc)
+    }
+
+    fn parse_u64::native → Native(parse_u64) { by read }
+
+    register native parse_u64::native;
+
+    fn parse_u8(t: Text) → Option<u8> {
+        match parse_u64(t) {
+            None => None,
+            Some(n) => if n <= 255 { Some(n.resize(8)) } else { None },
+        }
+    }
+
+    fn parse_u8::native → Native(parse_u8) { by read }
+
+    register native parse_u8::native;
+
+    fn parse_u16(t: Text) → Option<u16> {
+        match parse_u64(t) {
+            None => None,
+            Some(n) => if n <= 65_535 { Some(n.resize(16)) } else { None },
+        }
+    }
+
+    fn parse_u16::native → Native(parse_u16) { by read }
+
+    register native parse_u16::native;
+
+    fn parse_u32(t: Text) → Option<u32> {
+        match parse_u64(t) {
+            None => None,
+            Some(n) => if n <= 4_294_967_295 { Some(n.resize(32)) } else { None },
+        }
+    }
+
+    fn parse_u32::native → Native(parse_u32) { by read }
+
+    register native parse_u32::native;
+
+    fn parse_word(w: Width, t: Text) → Option<BitVec(bits(w))> {
+        match w {
+            w8 => parse_u8(t),
+            w16 => parse_u16(t),
+            w32 => parse_u32(t),
+            w64 => parse_u64(t),
+        }
+    }
+
+    fn strip_brackets(t: Text) → Text {
+        let s := trim(t);
+        let n := s.len();
+        if h: 2 <= n {
+            if at(s, 0, by omega) = 91 && at(s, n - 1, by omega) = 93 {
+                s.drop(1).take(n - 2)
+            } else {
+                s
+            }
+        } else {
+            s
+        }
+    }
+
+    fn strip_brackets::native → Native(strip_brackets) { by read }
+
+    register native strip_brackets::native;
+
+    fn find_comma(t: Text) → u64 {
+        let n: u64 := BitVec::of_nat(t.len());
+        let mut k: u64 := 0;
+        while k < n && byte_at(t, k) != 44 {
+            k := k + 1;
+        }
+        k
+    }
+
+    fn find_comma::native → Native(find_comma) { by read }
+
+    register native find_comma::native;
+
+    // Result of parsing one `List<uN>` argument into the runner's scratch word buffer `ws`.
+    // `status = 0`: parsed `count` items at item index `start`, advancing the word cursor to `next`.
+    // `status = 1`: invalid syntax or out-of-range item.
+    // `status = 2`: items do not fit in `ws`.
+    struct ParsedList {
+        status: u8,
+        ws: List<u64>,
+        next: u64,
+        start: u64,
+        count: u64,
+    }
+
+    fn parse_list_raw(w: Width, t: Text, ws: List<u64>, cursor: u64) → ParsedList {
+        let orig_len: u64 := BitVec::of_nat(ws.len());
+        let shift := Owning::InHeap::word_shift(w);
+        if orig_len < cursor || 524_288 < orig_len {
+            return ParsedList { status: 2, ws: ws, next: cursor, start: 0, count: 0 };
+        }
+        let start: u64 := cursor << shift;
+        let body := strip_brackets(t);
+        if trim(body).len() = 0 {
+            return ParsedList { status: 0, ws: ws, next: cursor, start: start, count: 0 };
+        }
+        let body_len: u64 := BitVec::of_nat(body.len());
+        if 1_073_741_824 < body_len {
+            return ParsedList { status: 2, ws: ws, next: cursor, start: 0, count: 0 };
+        }
+        let mut ws := ws;
+        let mut rest := body;
+        let mut count: u64 := 0;
+        let mut rem: u64 := body_len + 1;
+        let mut err: u8 := 0;
+        while 0 < rem decreasing rem.to_nat() {
+            let rlen: u64 := BitVec::of_nat(rest.len());
+            let k := find_comma(rest);
+            let item := if k <= rlen { rest.take(k.to_nat()) } else { rest };
+            let mut next_rem: u64 := 0;
+            match parse_word(w, item) {
+                None => {
+                    err := 1;
+                },
+                Some(val) => {
+                    let idx := start + count;
+                    if room: (idx >> shift).to_nat() < ws.len() {
+                        ws := word_put_item(w, ws, idx, val, room);
+                        count := count + 1;
+                        if k = rlen {
+                            next_rem := 0;
+                        } else if k + 1 <= rlen && 0 < k + 1 && k + 1 < rem {
+                            rest := rest.drop((k + 1).to_nat());
+                            next_rem := rem - (k + 1);
+                        } else {
+                            err := 1;
+                        }
+                    } else {
+                        err := 2;
+                    }
+                },
+            }
+            rem := if next_rem < rem { next_rem } else { 0 };
+        }
+        if err != 0 {
+            ParsedList { status: err, ws: ws, next: cursor, start: start, count: 0 }
+        } else if count = 0 {
+            ParsedList { status: 0, ws: ws, next: cursor, start: start, count: 0 }
+        } else {
+            let next: u64 := ((start + count - 1) >> shift) + 1;
+            ParsedList { status: 0, ws: ws, next: next, start: start, count: count }
+        }
+    }
+
+    fn parse_list(w: Width, t: Text, ws: List<u64>, cursor: u64) → ParsedList {
+        let raw := parse_list_raw(w, t, ws, cursor);
+        let n_raw: u64 := BitVec::of_nat(raw.ws.len());
+        let n_in: u64 := BitVec::of_nat(ws.len());
+        let cap: u64 := n_raw << Owning::InHeap::word_shift(w);
+        if raw.status = 0 && n_raw = n_in && n_raw <= 524_288 && raw.start <= cap && raw.count <= cap - raw.start && raw.next <= n_raw {
+            raw
+        } else if raw.status = 0 {
+            ParsedList { status: 2, ws: raw.ws, next: cursor, start: 0, count: 0 }
+        } else {
+            raw
+        }
+    }
+
+    theorem items_in_shift(w: Width, n: u64, small: n <= 524_288):
+        (n << Owning::InHeap::word_shift(w)).to_nat() = items_in(w, n.to_nat())
+    {
+        match w {
+            w8 => by omega,
+            w16 => by omega,
+            w32 => by omega,
+            w64 => by omega,
+        }
+    }
+
+    theorem bv_add_le(a, b, c: u64, h1: a <= c, h2: b <= c - a): a.to_nat() + b.to_nat() <= c.to_nat() { by omega }
+
+    theorem bv_le_to_nat(a, b: u64, h: a <= b): a.to_nat() <= b.to_nat() { by omega }
+
+    theorem u8_two_ne_zero(h: (2: u8) = (0: u8)): False { by bv_decide }
+
+    // When `parse_list` succeeds (`status = 0`), the slice `[start, start + count)` lies inside `ws`,
+    // `next <= ws.len()`, and `ws.len()` is preserved.
+    theorem parse_list_ok(w: Width, t: Text, ws: List<u64>, cursor: u64, small_in: ws.len() < 2 ^ 64):
+        parse_list(w, t, ws, cursor).ws.len() < 2 ^ 64
+            → parse_list(w, t, ws, cursor).status = 0
+            → parse_list(w, t, ws, cursor).ws.len() = ws.len()
+                ∧ parse_list(w, t, ws, cursor).start.to_nat() + parse_list(w, t, ws, cursor).count.to_nat() <= items_in(w, parse_list(w, t, ws, cursor).ws.len())
+                ∧ parse_list(w, t, ws, cursor).next.to_nat() <= parse_list(w, t, ws, cursor).ws.len()
+    {
+        rw(parse_list);
+        let raw := parse_list_raw(w, t, ws, cursor);
+        let n_raw: u64 := BitVec::of_nat(raw.ws.len());
+        let n_in: u64 := BitVec::of_nat(ws.len());
+        let cap: u64 := n_raw << Owning::InHeap::word_shift(w);
+        if ok: raw.status = 0 && n_raw = n_in && n_raw <= 524_288 && raw.start <= cap && raw.count <= cap - raw.start && raw.next <= n_raw {
+            λ small_out _ => {
+                have h1: n_raw.to_nat() = raw.ws.len() := BitVec::to_nat_of_nat(64, raw.ws.len(), small_out);
+                have h2: n_in.to_nat() = ws.len() := BitVec::to_nat_of_nat(64, ws.len(), small_in);
+                have eq_nat := cong_fn(λ (x: u64) => x.to_nat(), ok.left.left.left.left.right);
+                have le_max: n_raw <= 524_288 := ok.left.left.left.right;
+                have le_s: raw.start <= cap := ok.left.left.right;
+                have le_c: raw.count <= cap - raw.start := ok.left.right;
+                have le_next: raw.next <= n_raw := ok.right;
+                have ins := bv_add_le(raw.start, raw.count, cap, le_s, le_c);
+                have sh := items_in_shift(w, n_raw, le_max);
+                have fit0: raw.start.to_nat() + raw.count.to_nat() <= items_in(w, n_raw.to_nat()) :=
+                    eq_subst_r(λ (k: ℕ) => raw.start.to_nat() + raw.count.to_nat() <= k, sh, ins);
+                have fit: raw.start.to_nat() + raw.count.to_nat() <= items_in(w, raw.ws.len()) :=
+                    eq_subst_r(λ (k: ℕ) => raw.start.to_nat() + raw.count.to_nat() <= items_in(w, k), h1, fit0);
+                have nx: raw.next.to_nat() <= raw.ws.len() :=
+                    eq_subst_r(λ (k: ℕ) => raw.next.to_nat() <= k, h1, bv_le_to_nat(raw.next, n_raw, le_next));
+                ⟨h1.symm.trans(eq_nat.trans(h2)), fit, nx⟩
+            }
+        } else if z: raw.status = 0 {
+            λ _ bad => false_elim(u8_two_ne_zero(bad))
+        } else {
+            λ _ bad => false_elim(z(bad))
+        }
+    }
+
+    fn parse_list_u8(t: Text, ws: List<u64>, cursor: u64) → ParsedList { parse_list(Width::w8, t, ws, cursor) }
+
+    fn parse_list_u16(t: Text, ws: List<u64>, cursor: u64) → ParsedList { parse_list(Width::w16, t, ws, cursor) }
+
+    fn parse_list_u32(t: Text, ws: List<u64>, cursor: u64) → ParsedList { parse_list(Width::w32, t, ws, cursor) }
+
+    fn parse_list_u64(t: Text, ws: List<u64>, cursor: u64) → ParsedList { parse_list(Width::w64, t, ws, cursor) }
+
+    // ## Output and error formatting
+
+    fn write_text(out: Output, page: Text, t: Text) → Output × Text {
+        let mut p := Paged::new(out, page);
+        let _ := p.write(t);
+        (p.inner, p.room)
+    }
+
+    fn write_text::native → Native(write_text) { by read }
+
+    register native write_text::native;
+
+    fn write_bool(out: Output, page: Text, b: Bool) → Output × Text {
+        write_text(out, page, if b { b"true" } else { b"false" })
+    }
+
+    fn write_u64(out: Output, page: Text, n: u64) → Output × Text {
+        let mut p := Paged::new(out, page);
+        let _ := write_number(&mut p, n);
+        (p.inner, p.room)
+    }
+
+    fn write_u64::native → Native(write_u64) { by read }
+
+    register native write_u64::native;
+
+    fn write_list_u8(out: Output, page: Text, xs: List<u8>) → Output × Text {
+        let start := write_text(out, page, b"[");
+        let mut out := start.fst;
+        let mut page := start.snd;
+        let n: u64 := BitVec::of_nat(xs.len());
+        let mut i: u64 := 0;
+        while i < n {
+            if 0 < i {
+                let next := write_text(out, page, b", ");
+                out := next.fst;
+                page := next.snd;
+            }
+            if h: i.to_nat() < xs.len() {
+                let next := write_u64(out, page, at(xs, i.to_nat(), h).resize(64));
+                out := next.fst;
+                page := next.snd;
+            }
+            i := i + 1;
+        }
+        write_text(out, page, b"]")
+    }
+
+    fn write_list_u16(out: Output, page: Text, xs: List<u16>) → Output × Text {
+        let start := write_text(out, page, b"[");
+        let mut out := start.fst;
+        let mut page := start.snd;
+        let n: u64 := BitVec::of_nat(xs.len());
+        let mut i: u64 := 0;
+        while i < n {
+            if 0 < i {
+                let next := write_text(out, page, b", ");
+                out := next.fst;
+                page := next.snd;
+            }
+            if h: i.to_nat() < xs.len() {
+                let next := write_u64(out, page, at(xs, i.to_nat(), h).resize(64));
+                out := next.fst;
+                page := next.snd;
+            }
+            i := i + 1;
+        }
+        write_text(out, page, b"]")
+    }
+
+    fn write_list_u32(out: Output, page: Text, xs: List<u32>) → Output × Text {
+        let start := write_text(out, page, b"[");
+        let mut out := start.fst;
+        let mut page := start.snd;
+        let n: u64 := BitVec::of_nat(xs.len());
+        let mut i: u64 := 0;
+        while i < n {
+            if 0 < i {
+                let next := write_text(out, page, b", ");
+                out := next.fst;
+                page := next.snd;
+            }
+            if h: i.to_nat() < xs.len() {
+                let next := write_u64(out, page, at(xs, i.to_nat(), h).resize(64));
+                out := next.fst;
+                page := next.snd;
+            }
+            i := i + 1;
+        }
+        write_text(out, page, b"]")
+    }
+
+    fn write_list_u64(out: Output, page: Text, xs: List<u64>) → Output × Text {
+        let start := write_text(out, page, b"[");
+        let mut out := start.fst;
+        let mut page := start.snd;
+        let n: u64 := BitVec::of_nat(xs.len());
+        let mut i: u64 := 0;
+        while i < n {
+            if 0 < i {
+                let next := write_text(out, page, b", ");
+                out := next.fst;
+                page := next.snd;
+            }
+            if h: i.to_nat() < xs.len() {
+                let next := write_u64(out, page, at(xs, i.to_nat(), h));
+                out := next.fst;
+                page := next.snd;
+            }
+            i := i + 1;
+        }
+        write_text(out, page, b"]")
+    }
+
+    fn flush_out(out: Output, page: Text) → Result<Unit, Error> × Output {
+        let mut p := Paged::new(out, page);
+        let res := p.flush();
+        (res, p.inner)
+    }
+
+    fn flush_out::native → Native(flush_out) { by read }
+
+    register native flush_out::native;
+
+    fn write_io_error(errs: Errors, why: Error) → Errors {
+        let mut errs := errs;
+        let _ := write_error(&mut errs, why);
+        let _ := errs.write(b"\n");
+        errs
+    }
+
+    fn write_io_error::native → Native(write_io_error) { by read }
+
+    register native write_io_error::native;
+
+    fn finish_out(out: Output, page: Text, errs: Errors) → u8 × Output × Errors {
+        let next := write_text(out, page, b"\n");
+        let flushed := flush_out(next.fst, next.snd);
+        match flushed.fst {
+            Ok(_) => (0, (flushed.snd, errs)),
+            Err(why) => (1, (flushed.snd, write_io_error(errs, why))),
+        }
+    }
+
+    fn write_err(errs: Errors, msg: Text) → Errors {
+        let mut errs := errs;
+        let _ := errs.write(msg);
+        errs
+    }
+
+    fn write_wrong_count(from: u64, stack: Text, errs: Errors, prefix: Text) → Errors {
+        let mut errs := errs;
+        let _ := errs.write(prefix);
+        let n := Arguments::count(stack);
+        if n = 0 {
+            let _ := errs.write(b"nothing.\n");
+        } else {
+            let mut i: u64 := 0;
+            while i < n {
+                if 0 < i {
+                    let _ := errs.write(b" ");
+                }
+                let _ := errs.write(Arguments::text(from, stack, i));
+                i := i + 1;
+            }
+            let _ := errs.write(b".\n");
+        }
+        errs
+    }
+
+    fn write_wrong_arg(errs: Errors, arg: Text, suffix: Text) → Errors {
+        let mut errs := errs;
+        let _ := errs.write(b"`");
+        let _ := errs.write(arg);
+        let _ := errs.write(suffix);
+        errs
+    }
+
+    // ## Compiled library routines
+
+    fn arg_count::native → Native(arg_count) { by read }
+
+    fn arg_get::native → Native(arg_get) { by read }
+
+    fn out_init::native → Native(out_init) { by read }
+
+    fn parse_bool::native → Native(parse_bool) { by read }
+
+    fn parse_list_u8::native → Native(parse_list_u8) { by read }
+
+    fn parse_list_u16::native → Native(parse_list_u16) { by read }
+
+    fn parse_list_u32::native → Native(parse_list_u32) { by read }
+
+    fn parse_list_u64::native → Native(parse_list_u64) { by read }
+
+    fn write_bool::native → Native(write_bool) { by read }
+
+    fn write_list_u8::native → Native(write_list_u8) { by read }
+
+    fn write_list_u16::native → Native(write_list_u16) { by read }
+
+    fn write_list_u32::native → Native(write_list_u32) { by read }
+
+    fn write_list_u64::native → Native(write_list_u64) { by read }
+
+    fn finish_out::native → Native(finish_out) { by read }
+
+    fn write_err::native → Native(write_err) { by read }
+
+    fn write_wrong_count::native → Native(write_wrong_count) { by read }
+
+    fn write_wrong_arg::native → Native(write_wrong_arg) { by read }
+}

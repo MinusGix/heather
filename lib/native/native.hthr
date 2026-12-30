@@ -10,6 +10,8 @@ import self::value;
 import self::scope;
 import self::op;
 import self::code;
+import self::given;
+import self::entrance;
 import self::move;
 import self::program;
 import self::read;
@@ -61,13 +63,52 @@ namespace Native {
         found: p(n.routine) = Some(n.code),
         needs: n.needs(p),
     }
+
+    // `fe` binds `s.routine` to `s.does`, and `p` has no local body, `Given`, or `Entrance` there.
+    struct HasForeign(s: ForeignSpec, fe: Foreign, p: Program) {
+        none: p(s.routine) = None,
+        no_given: given(s.routine) = None,
+        no_door: entrance_of(s.routine) = None,
+        bound: fe(s.routine) = Some(s.does),
+    }
+
+    theorem has_foreign_returns(
+        s: ForeignSpec, fe: Foreign, p: Program,
+        h: HasForeign(s, fe, p),
+        v: Vals(s.routine.params), x: Left(s.routine.ways),
+        is_: s.does(v) = Some(x),
+    ): ReturnsOn(fe, p)(s.routine, v, x) {
+        returns_on_foreign(fe, p, s.routine, s.does, h.none, h.no_given, h.no_door, h.bound, v, x, is_)
+    }
+
+    // Native code for `f` that may transitively call foreign (`extern C fn`) routines in `fe`.
+    struct NativeCodeOn(A: Sort, f: A) {
+        routine: Routine,
+        how: Passing(A, routine.params, routine.ways),
+        code: Code(routine.ways, Table::of_list(routine.params)),
+        foreigns: List<ForeignSpec>,
+        needs: Foreign → Program → Sort,
+        prop right: (env: ForeignEnv) → (p: Program) → p(routine) = Some(code) → needs(env.fe, p) → Implements(how)(f, λ v r => ReturnsOn(env.fe, p)(routine, v, r)),
+    }
+
+    struct LinkedCodeOn(A: Sort, f: A, n: NativeCodeOn(A, f), fe: Foreign, p: Program) {
+        found: p(n.routine) = Some(n.code),
+        needs: n.needs(fe, p),
+    }
 }
 
 // Native code for `f`.
 fn Native({ A: Sort }, f: A) → Sort(1) { Native::NativeCode(A, f) }
 
+// Native code for `f` that may call `extern C fn` declarations.
+fn NativeOn({ A: Sort }, f: A) → Sort(1) { Native::NativeCodeOn(A, f) }
+
 // `p` has this code, and all that it needs.
 fn Linked({ A: Sort }, { f: A }, n: Native(f), p: Native::Program) → Sort { Native::LinkedCode(A, f, n, p) }
+
+fn LinkedOn({ A: Sort }, { f: A }, n: NativeOn(f), fe: Native::Foreign, p: Native::Program) → Sort {
+    Native::LinkedCodeOn(A, f, n, fe, p)
+}
 
 namespace Native {
     theorem native_right(
@@ -78,6 +119,16 @@ namespace Native {
         h: Reads(p, f.ways, Table::of_list(f.params), c, start(f.params, v), x),
     ): Returns(p)(f, v, x) {
         returns_right(p, f, c, found, v, x, h(small_start(f.params, v, s)))
+    }
+
+    theorem native_on_right(
+        env: ForeignEnv, p: Program, f: Routine, c: Code(f.ways, Table::of_list(f.params)),
+        found: p(f) = Some(c),
+        v: Vals(f.params), x: Left(f.ways),
+        s: small_all(f.params)(v),
+        h: ReadsOn(env, p, f.ways, Table::of_list(f.params), c, start(f.params, v), x),
+    ): ReturnsOn(env.fe, p)(f, v, x) {
+        returns_on_right(env.fe, p, f, c, found, v, x, h(small_start(f.params, v, s)))
     }
 
     // ## A program of given routines
@@ -119,6 +170,10 @@ namespace Native {
         Implements(n.how)(f, λ v r => Returns(p)(n.routine, v, r))
     }
 
+    fn RunsOn({ A: Sort }, { f: A }, n: NativeCodeOn(A, f), fe: Foreign, p: Program) → Sort {
+        Implements(n.how)(f, λ v r => ReturnsOn(fe, p)(n.routine, v, r))
+    }
+
     // For a program that is written out, `found` is `Refl()`. `needs` is `()` for
     // code that calls nothing, and otherwise pairs of `link`s, ended by `()`.
     theorem link(
@@ -129,7 +184,22 @@ namespace Native {
         LinkedCode::mk(found, needs)
     }
 
+    theorem link_on(
+        { A: Sort }, { f: A }, n: NativeCodeOn(A, f), fe: Foreign, p: Program,
+        found: p(n.routine) = Some(n.code),
+        needs: n.needs(fe, p),
+    ): LinkedOn(n, fe, p) {
+        LinkedCodeOn::mk(found, needs)
+    }
+
     theorem runs({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Program, h: Linked(n, p)): Runs(n, p) {
         n.right(p, h.found, h.needs)
+    }
+
+    theorem runs_on(
+        { A: Sort }, { f: A }, n: NativeCodeOn(A, f), env: ForeignEnv, p: Program,
+        h: LinkedOn(n, env.fe, p),
+    ): RunsOn(n, env.fe, p) {
+        n.right(env, p, h.found, h.needs)
     }
 }
