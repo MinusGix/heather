@@ -1,6 +1,6 @@
 """Audit the selected calls and estimate the work to add a named operation.
 
-Plans follow only calls that ESMeta resolves by name. Keep dynamic calls,
+Plans follow named calls and checked table targets. Keep dynamic calls,
 unparsed prose and assertions of normal completion visible at their callers.
 """
 from collections import Counter, deque
@@ -10,7 +10,7 @@ from references import COMPUTED, NAMED
 from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
                     INDEX_BUILTINS, INTEGER_RANGE, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, POINT_HEADERS, STRING_BUILTINS, TO_INTEGER, SUPER, THIS_HEADERS, UTF16_HEADERS,
                     ARRAY_AT, ARRAY_LENGTH, SIZE_NUMBER, DIGIT_HEADERS, TO_INDEX, TO_LENGTH, UNBOX_BUILTINS)
-from structured import require, unwrap
+from structured import require, unwrap, variable
 
 
 @dataclass(frozen=True)
@@ -52,6 +52,12 @@ def scan(body, *, sites=None):
                     calls.other[marker + data["name"]] += 1
                     if sites is not None:
                         sites.append(("syntax", data["name"], marker, len(data["args"])))
+                elif key == "InvokeAbstractClosureExpression":
+                    # Keep the local name separate from global operations.
+                    calls.other[key] += 1
+                    if sites is not None:
+                        name = variable(data["ref"])
+                        sites.append(("closure", f"_{name}_", marker, len(data["args"])))
                 elif key.startswith("Invoke"):
                     calls.other[key] += 1
                     if sites is not None:
@@ -376,9 +382,13 @@ def audit(algorithm, calls, arities):
             require(site.name in arities, f"unmodeled dependency {site.name}")
             require(not site.marker and site.argc == arities[site.name],
                     f"unexpected arity or completion marker on {site.name}")
+    if algorithm.name == "NumericToRawBytes":
+        syntax.add("InvokeAbstractClosureExpression")
+        require(calls.other["InvokeAbstractClosureExpression"] == 1, "expected one table-selected conversion")
     for name in calls.other:
         require(name in syntax, f"unexpected call or node {name}")
-    expected = {"ToPropertyKey": 1, "GetSuperBase": 1, "IsLooselyEqual": 12, "Array.prototype.at": 1}
+    expected = {"ToPropertyKey": 1, "GetSuperBase": 1, "IsLooselyEqual": 12, "Array.prototype.at": 1,
+                "NumericToRawBytes": 1}
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 

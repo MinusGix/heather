@@ -1,0 +1,67 @@
+// Treat the sign bit as an offset. The boundary equals 2^(8*w-1)
+// by the layout proof. No equality on floats has to compare NaNs.
+import self::ieee_layout;
+
+namespace Interchange {
+    fn join(F: Format, w: ℕ, s: Bool, m: ℕ) → BitVec(w * 8) {
+        BitVec::of_nat(if s { split(F) + m } else { m })
+    }
+
+    fn fields(F: Format, w: ℕ, x: BitVec(w * 8)) → Bool × ℕ {
+        let n := x.to_nat();
+        if n < split(F) { (false, n) } else { (true, n - split(F)) }
+    }
+
+    theorem fields_join(
+        F: Format, w: ℕ,
+        l: Layout(F, w),
+        s: Bool, m: ℕ,
+        bound: m < split(F),
+    ): fields(F, w, join(F, w, s, m)) = (s, m) {
+        have total := l.width;
+        match s {
+            false => {
+                have pos: join(F, w, false, m).to_nat() = m := BitVec::to_nat_of_nat(_, _, by omega);
+                rw(fields, pos);
+                if h: m < split(F) { Refl() } else { false_elim(h(bound)) }
+            },
+            true => {
+                have neg: join(F, w, true, m).to_nat() = split(F) + m := BitVec::to_nat_of_nat(_, _, by omega);
+                rw(fields, neg);
+                if h: split(F) + m < split(F) {
+                    false_elim(by omega)
+                } else {
+                    have eq: split(F) + m - split(F) = m := by omega;
+                    rw(eq);
+                    Refl()
+                }
+            },
+        }
+    }
+
+    theorem join_fields(F: Format, w: ℕ, x: BitVec(w * 8)): join(F, w, fields(F, w, x).fst, fields(F, w, x).snd) = x {
+        rw(fields);
+        if h: x.to_nat() < split(F) {
+            BitVec::of_nat_to_nat(x)
+        } else {
+            have eq: split(F) + (x.to_nat() - split(F)) = x.to_nat() := by omega;
+            have back: BitVec::of_nat(split(F) + (x.to_nat() - split(F)), n := w * 8) = x := {
+                rw(eq);
+                BitVec::of_nat_to_nat(x)
+            };
+            back
+        }
+    }
+
+    theorem field_bound(F: Format, w: ℕ, l: Layout(F, w), x: BitVec(w * 8)): fields(F, w, x).snd < split(F) {
+        have total := l.width;
+        have bound := BitVec::to_nat_lt_pow(x);
+        rw(fields);
+        if h: x.to_nat() < split(F) {
+            h
+        } else {
+            have small: x.to_nat() - split(F) < split(F) := by omega;
+            small
+        }
+    }
+}

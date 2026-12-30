@@ -1,0 +1,48 @@
+// For an IEEE interchange format, the magnitude bits are divided
+// into the finite indices, infinity, and non-zero NaN payloads.
+import self::float_encoding;
+import self::byte_words;
+
+namespace Interchange {
+    fn split(F: Format) → ℕ { FloatIndex::end(F) + fhalf(F) }
+
+    struct Layout(F: Format, w: ℕ) {
+        full: F.cut = 0,
+        infinity: Bool::IsTrue(has_inf(F.specials)),
+        width: split(F) + split(F) = 2 ^ (w * 8),
+    }
+
+    struct Payload(F: Format) {
+        sign: Bool,
+        field: ℕ,
+        nonzero: 0 < field,
+        fits: field < fhalf(F),
+    }
+
+    priv theorem high(F: Format, e: ℕ, blocks: F.span + 3 = 2 ^ e): split(F) = 2 ^ (e + F.frac) {
+        have eq: F.span + 3 = Succ(F.span + 2) := by omega;
+        rw(pow_add, -blocks, eq, mul_succ_left, split, FloatIndex::end);
+        add_comm(_, _)
+    }
+
+    priv theorem width(
+        F: Format, w, e: ℕ,
+        blocks: F.span + 3 = 2 ^ e,
+        size: Succ(e + F.frac) = w * 8,
+    ): split(F) + split(F) = 2 ^ (w * 8) {
+        rw(-size, pow_two_succ_add, high(F, e, blocks));
+        Refl()
+    }
+
+    fn half → Layout(binary16, 2) {
+        Layout::mk(Refl(), Triv, width(binary16, 2, 5, by decide, Refl()))
+    }
+
+    fn single → Layout(binary32, 4) {
+        Layout::mk(Refl(), Triv, width(binary32, 4, 8, by decide, Refl()))
+    }
+
+    fn double → Layout(binary64, 8) {
+        Layout::mk(Refl(), Triv, width(binary64, 8, 11, by decide, Refl()))
+    }
+}

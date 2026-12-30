@@ -198,6 +198,8 @@
     "sec-isunclampedintegerelementtype": 45103,
     "sec-isbigintelementtype": 45119,
     "sec-isnotearconfiguration": 45135,
+    "sec-rawbytestonumeric": 45151,
+    "sec-numerictorawbytes": 45243,
     "sec-reflect.isextensible": 51467
   },
   "tables": {

@@ -1,0 +1,59 @@
+// The input is already a Number on a floating point lane. Pass the
+// target-specific NaN choice to the writer only. Reading accepts all
+// payloads, including either sign and both signalling and quiet NaNs.
+import self::raw_integer;
+import self::ieee_bits;
+
+namespace Interchange {
+    priv fn quiet(F: Format, k: ℕ, size: F.frac = Succ(k)) → Payload(F) {
+        have pos := pow_two_pos(k);
+        have small: 2 ^ k < fhalf(F) := { rw(fhalf, size, pow_two_succ_add); by omega };
+        Payload::mk(false, 2 ^ k, pos, small)
+    }
+
+    // An example policy. The laws quantify over every policy.
+    fn canonical_nan → Choices {
+        Choices::mk(quiet(binary16, 9, Refl()), quiet(binary32, 22, Refl()), quiet(binary64, 51, Refl()))
+    }
+
+    fn store(F: Format, w: ℕ, p: Payload(F), x: Float(F)) → List<u8> {
+        RawBytes::pack(w, encode(F, w, p, x))
+    }
+
+    fn load(F: Format, w: ℕ, l: Layout(F, w), bs: List<u8>) → Float(F) {
+        decode(F, w, l, RawBytes::unpack(w, bs))
+    }
+
+    fn write_half(v: Numeric, p: Payload(binary16)) → Option<List<u8>> {
+        match v {
+            AsBigInt(_) => None,
+            AsNumber(n) => Some(store(binary16, 2, p, Float::convert(binary64, n, binary16, NearestEven, by decide))),
+        }
+    }
+
+    fn write_single(v: Numeric, p: Payload(binary32)) → Option<List<u8>> {
+        match v {
+            AsBigInt(_) => None,
+            AsNumber(n) => Some(store(binary32, 4, p, Float::convert(binary64, n, binary32, NearestEven, by decide))),
+        }
+    }
+
+    fn write_double(v: Numeric, p: Payload(binary64)) → Option<List<u8>> {
+        match v {
+            AsBigInt(_) => None,
+            AsNumber(n) => Some(store(binary64, 8, p, n)),
+        }
+    }
+
+    fn read_half(bs: List<u8>) → Numeric {
+        AsNumber(Float::convert(binary16, load(binary16, 2, half, bs), binary64, NearestEven, by decide))
+    }
+
+    fn read_single(bs: List<u8>) → Numeric {
+        AsNumber(Float::convert(binary32, load(binary32, 4, single, bs), binary64, NearestEven, by decide))
+    }
+
+    fn read_double(bs: List<u8>) → Numeric {
+        AsNumber(load(binary64, 8, double, bs))
+    }
+}

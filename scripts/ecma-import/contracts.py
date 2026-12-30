@@ -10,10 +10,10 @@ import re
 
 import element_table
 from call_sites import calls
-from source import DIRECTORY, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
+from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "9ff0f4eb54cef94be449709b6601da4e24d9980451f8fc0ab624f68777fd7c6e"
+PIN = "c902df4ad50d98d52780bc0b0ceb370fd7214cf327d180e998ac069808003312"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -21,7 +21,10 @@ ENVIRONMENTS = "table-abstract-methods-of-environment-records"
 
 def needed(algorithms):
     local = {rule.name for rule in algorithms if not rule.receiver and not rule.production}
-    return {site.name for rule in algorithms for line in rule.steps for site in calls(line)} - local
+    named = {site.name for rule in algorithms for line in rule.steps for site in calls(line)
+             if site.kind != "closure"}
+    targets = {r.operation for rule in algorithms if rule.clause == RAW_WRITE for r in rule.elements if r.operation}
+    return (named | targets) - local
 
 
 def capture(raw, algorithms):
@@ -90,6 +93,7 @@ def pinned(path=PATH):
 # Keep a disjunction until the algorithm has enough information to
 # discharge a refinement (e.g. a Value passed to Number::equal).
 TYPES = {
+    "a List of byte values": "List<u8>", "a Number or a BigInt": "Number|BigInt",
     "a TypedArray": "TypedArray", "a TypedArray element type": "ArrayElement",
     "~seq-cst~, ~unordered~, or ~init~": "MemoryOrder",
     "0 or 1": "BinaryDigit", "`&amp;`, `^`, or `|`": "BitwiseOperator",

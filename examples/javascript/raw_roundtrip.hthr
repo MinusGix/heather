@@ -1,0 +1,50 @@
+// The composition of the two generated operations equals the
+// value-level projection on every numeric input of the required kind.
+import self::raw_codec;
+
+namespace Interchange {
+    theorem path(
+        F: Format, w: ℕ, l: Layout(F, w), p: Payload(F), little: Bool, x: Float(F), widen: Float(F) → JSNumber,
+    ): RawBytes::Encoded(w, Some(RawBytes::order(little, store(F, w, p, x))),
+        λ bs => AsNumber(widen(load(F, w, l, RawBytes::order(little, bs)))), Number(widen(x)))
+    {
+        ⟨_, Refl(), length(F, w, little, p, x), cong_fn(Number, cong_fn(widen, identity(F, w, l, little, p, x)))⟩
+    }
+}
+
+namespace ArrayElement {
+    theorem roundtrip(
+        t: ArrayElement, n: JSNumber, z: ℤ, little: Bool, nan: Interchange::Choices,
+    ): RawBytes::Encoded(t.row().size, t.to_raw_bytes(t.numeric(n, z), little, nan),
+        λ bs => t.from_raw_bytes(bs, little), t.project(n, z))
+    {
+        match t {
+            EInt8 => RawBytes::path(1, false, false, UseInt8, EInt8.numeric(n, z), little,
+                EInt8.project(n, z), EInt8.stored(n, z)),
+            EUint8 => RawBytes::path(1, true, false, UseUint8, EUint8.numeric(n, z), little,
+                EUint8.project(n, z), EUint8.stored(n, z)),
+            EUint8Clamped => RawBytes::path(1, true, false, UseUint8Clamp, EUint8Clamped.numeric(n, z), little,
+                EUint8Clamped.project(n, z), EUint8Clamped.stored(n, z)),
+            EInt16 => RawBytes::path(2, false, false, UseInt16, EInt16.numeric(n, z), little,
+                EInt16.project(n, z), EInt16.stored(n, z)),
+            EUint16 => RawBytes::path(2, true, false, UseUint16, EUint16.numeric(n, z), little,
+                EUint16.project(n, z), EUint16.stored(n, z)),
+            EInt32 => RawBytes::path(4, false, false, UseInt32, EInt32.numeric(n, z), little,
+                EInt32.project(n, z), EInt32.stored(n, z)),
+            EUint32 => RawBytes::path(4, true, false, UseUint32, EUint32.numeric(n, z), little,
+                EUint32.project(n, z), EUint32.stored(n, z)),
+            EBigInt64 => RawBytes::path(8, false, true, UseBigInt64, EBigInt64.numeric(n, z), little,
+                EBigInt64.project(n, z), EBigInt64.stored(n, z)),
+            EBigUint64 => RawBytes::path(8, true, true, UseBigUint64, EBigUint64.numeric(n, z), little,
+                EBigUint64.project(n, z), EBigUint64.stored(n, z)),
+            EFloat16 => Interchange::path(binary16, 2, Interchange::half, nan.half, little,
+                Float::convert(binary64, n, binary16, NearestEven, by decide),
+                λ f => Float::convert(binary16, f, binary64, NearestEven, by decide)),
+            EFloat32 => Interchange::path(binary32, 4, Interchange::single, nan.single, little,
+                Float::convert(binary64, n, binary32, NearestEven, by decide),
+                λ f => Float::convert(binary32, f, binary64, NearestEven, by decide)),
+            EFloat64 => Interchange::path(binary64, 8, Interchange::double, nan.double, little,
+                n, λ f => f),
+        }
+    }
+}

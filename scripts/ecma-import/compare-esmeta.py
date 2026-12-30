@@ -17,7 +17,8 @@ import number_width_tree
 import radix_tree
 import rounding_tree
 import element_tree
-from source import ELEMENT_HEADERS, ELEMENT_LOOKUPS
+import raw_tree
+from source import ELEMENT_HEADERS, ELEMENT_LOOKUPS, RAW_HEADERS, RAW_WRITE
 from source import FORMAT, FORMAT_HEADERS
 import width_tree
 import arithmetic_tree
@@ -168,6 +169,13 @@ def compare(directory, roots, *, strict=False):
                     radix.append(radix_tree.witness(algorithm, parsed["body"]))
                     values += 1
                     continue
+                if algorithm.clause in RAW_HEADERS:
+                    elements.append(raw_tree.witness(algorithm, parsed["body"]))
+                    if algorithm.clause == RAW_WRITE:
+                        table_calls[name] = [Call(r.operation, 1, "!") for r in algorithm.elements if r.operation]
+                    print(f"{name}: checked {len(calls.prose)} unparsed fragments against the byte rules")
+                    values += 1
+                    continue
                 if algorithm.clause in ELEMENT_HEADERS:
                     lookup = algorithm.clause in ELEMENT_LOOKUPS
                     require(len(calls.prose) == int(lookup), "unexpected unparsed element step")
@@ -272,7 +280,7 @@ def compare(directory, roots, *, strict=False):
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
-    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\n\n"
+    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\n\n"
     path.write_text(imports + "\n\n".join(proofs + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)

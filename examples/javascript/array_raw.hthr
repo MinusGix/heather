@@ -1,0 +1,54 @@
+// The twelve readings theorem still holds when every observation goes
+// through an actual list of bytes. Each lane may use its own byte order.
+import self::raw_readings;
+import self::array_unique;
+
+namespace ArrayTrial {
+    fn Views(s: JSString, p: NumericText::Policy, little: ArrayElement → Bool, nan: Interchange::Choices) → Sort {
+        ∃ z: ℤ, s.to_bigint() = Some(z) ∧ ∃ read: ArrayElement → Value,
+            (∀ t: ArrayElement, t.via_bytes(t.numeric(s.to_number(p), z), little(t), nan) = Some(read(t)))
+                ∧ ∀ t, u: ArrayElement, read(t).object_is(read(u)) → t = u
+    }
+
+    theorem actual(
+        s: JSString, p: NumericText::Policy, little: ArrayElement → Bool, nan: Interchange::Choices,
+    ): Views(s, p, little, nan) ↔ Distinguishes(s, p) {
+        ⟨
+            λ views => {
+                have ⟨z, hit, read, seen, good⟩ := views;
+                ⟨z, hit, λ t u tie => {
+                    have a := seen(t);
+                    have b := seen(u);
+                    rw(ArrayElement::via) in a;
+                    rw(ArrayElement::via) in b;
+                    rw(Option::some_inj(a), Option::some_inj(b)) in tie;
+                    good(t, u, tie)
+                }⟩
+            },
+            λ pair => {
+                have ⟨z, hit, good⟩ := pair;
+                ⟨z, hit, λ t => t.project(s.to_number(p), z),
+                    λ t => t.via(s.to_number(p), z, little(t), nan), good⟩
+            },
+        ⟩
+    }
+
+    theorem twelve_bytes(
+        p: NumericText::Policy, little: ArrayElement → Bool, nan: Interchange::Choices,
+    ): Views(input, p, little, nan) {
+        actual(input, p, little, nan).mpr(twelve(p))
+    }
+
+    theorem unique_bytes(s: JSString, p: NumericText::Policy, little: ArrayElement → Bool, nan: Interchange::Choices):
+        (Views(s, p, little, nan)
+            ∧ s.value.len() <= input.value.len()
+            ∧ (∃ z: ℤ, s.to_bigint() = Some(z) ∧ z.nat_abs() <= target.nat_abs()))
+            ↔ s = input
+    {
+        have same := actual(s, p, little, nan);
+        ⟨λ v => unique(s, p).mp(⟨same.mp(v.left), v.right⟩), λ eq => {
+            have ok := unique(s, p).mpr(eq);
+            ⟨same.mpr(ok.left), ok.right⟩
+        }⟩
+    }
+}

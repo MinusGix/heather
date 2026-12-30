@@ -4192,6 +4192,70 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-rawbytestonumeric" type="abstract operation" oldids="sec-rawbytestonumber">
+        <h1>
+          RawBytesToNumeric (
+            _type_: a TypedArray element type,
+            _rawBytes_: a List of byte values,
+            _isLittleEndian_: a Boolean,
+          ): a Number or a BigInt
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _elementSize_ be the Element Size value specified in <emu-xref href="#table-the-typedarray-constructors"></emu-xref> for Element Type _type_.
+          1. If _isLittleEndian_ is *false*, reverse the order of the elements of _rawBytes_.
+          1. If _type_ is ~float16~, then
+            1. Let _value_ be the byte elements of _rawBytes_ concatenated and interpreted as a little-endian bit string encoding of an IEEE 754-2019 binary16 value.
+            1. If _value_ is a NaN, return *NaN*.
+            1. Return the Number value that corresponds to _value_.
+          1. If _type_ is ~float32~, then
+            1. Let _value_ be the byte elements of _rawBytes_ concatenated and interpreted as a little-endian bit string encoding of an IEEE 754-2019 binary32 value.
+            1. If _value_ is a NaN, return *NaN*.
+            1. Return the Number value that corresponds to _value_.
+          1. If _type_ is ~float64~, then
+            1. Let _value_ be the byte elements of _rawBytes_ concatenated and interpreted as a little-endian bit string encoding of an IEEE 754-2019 binary64 value.
+            1. If _value_ is a NaN, return *NaN*.
+            1. Return the Number value that corresponds to _value_.
+          1. If IsUnsignedElementType(_type_) is *true*, then
+            1. Let _intValue_ be the byte elements of _rawBytes_ concatenated and interpreted as a bit string encoding of an unsigned little-endian binary number.
+          1. Else,
+            1. Let _intValue_ be the byte elements of _rawBytes_ concatenated and interpreted as a bit string encoding of a binary little-endian two's complement number of bit length _elementSize_ × 8.
+          1. If IsBigIntElementType(_type_) is *true*, return the BigInt value that corresponds to _intValue_.
+          1. Return the Number value that corresponds to _intValue_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-numerictorawbytes" type="abstract operation" oldids="sec-numbertorawbytes">
+        <h1>
+          NumericToRawBytes (
+            _type_: a TypedArray element type,
+            _value_: a Number or a BigInt,
+            _isLittleEndian_: a Boolean,
+          ): a List of byte values
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If _type_ is ~float16~, then
+            1. Let _rawBytes_ be a List whose elements are the 2 bytes that are the result of converting _value_ to IEEE 754-2019 binary16 format using roundTiesToEven mode. The bytes are arranged in little endian order. If _value_ is *NaN*, _rawBytes_ may be set to any implementation chosen IEEE 754-2019 binary16 format NaN encoding. An implementation must always choose the same encoding for each implementation distinguishable *NaN* value.
+          1. Else if _type_ is ~float32~, then
+            1. Let _rawBytes_ be a List whose elements are the 4 bytes that are the result of converting _value_ to IEEE 754-2019 binary32 format using roundTiesToEven mode. The bytes are arranged in little endian order. If _value_ is *NaN*, _rawBytes_ may be set to any implementation chosen IEEE 754-2019 binary32 format NaN encoding. An implementation must always choose the same encoding for each implementation distinguishable *NaN* value.
+          1. Else if _type_ is ~float64~, then
+            1. Let _rawBytes_ be a List whose elements are the 8 bytes that are the IEEE 754-2019 binary64 format encoding of _value_. The bytes are arranged in little endian order. If _value_ is *NaN*, _rawBytes_ may be set to any implementation chosen IEEE 754-2019 binary64 format NaN encoding. An implementation must always choose the same encoding for each implementation distinguishable *NaN* value.
+          1. Else,
+            1. Let _n_ be the Element Size value specified in <emu-xref href="#table-the-typedarray-constructors"></emu-xref> for Element Type _type_.
+            1. Let _conversionOperation_ be the abstract operation named in the “Conversion Operation” column of <emu-xref href="#table-the-typedarray-constructors"></emu-xref> for Element Type _type_.
+            1. Let _intValue_ be ℝ(! _conversionOperation_(_value_)).
+            1. If _intValue_ ≥ 0, then
+              1. Let _rawBytes_ be a List whose elements are the _n_-byte binary encoding of _intValue_. The bytes are ordered in little endian order.
+            1. Else,
+              1. Let _rawBytes_ be a List whose elements are the _n_-byte binary two's complement encoding of _intValue_. The bytes are ordered in little endian order.
+          1. If _isLittleEndian_ is *false*, reverse the order of the elements of _rawBytes_.
+          1. Return _rawBytes_.
+        </emu-alg>
+      </emu-clause>
+
     <emu-clause id="sec-reflect.isextensible" type="built-in function">
       <h1>Reflect.isExtensible ( _target_ )</h1>
       <p>This function performs the following steps when called:</p>

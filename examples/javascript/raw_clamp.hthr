@@ -1,0 +1,45 @@
+// Check every conversion column against the generated signedness,
+// width and kind predicates, including the clamped path.
+import self::raw_fixed;
+import self::clamped_math;
+import self::bigint_fast;
+import self::element_calls;
+
+namespace RawBytes {
+    theorem byte(n: JSNumber): Stored(1, true, false, AsNumber(n), UseUint8Clamp, Number(n.to_uint8_clamp())) {
+        have bound := JSRound::byte_range(n);
+        have top: (255: ℤ) < OfNat(2 ^ 8) := by decide;
+        have fixed: BigN::unsigned(8, JSRound::byte(n)) = JSRound::byte(n) :=
+            BigN::unsigned_range(8, _).mpr(⟨bound.left, by linarith(bound.right, top)⟩);
+        ⟨JSRound::byte(n), JSRound::byte_result(n), fixed, cong_fn(Number, JSRound::to_uint8_clamp(n).symm)⟩
+    }
+}
+
+namespace ArrayElement {
+    theorem input_value(t: ArrayElement, n: JSNumber, z: ℤ): t.numeric(n, z).as_value() = t.operand(n, z) {
+        match t {
+            _ => Refl(),
+        }
+    }
+
+    theorem stored(t: ArrayElement, n: JSNumber, z: ℤ):
+        match t.row().conversion {
+            Some(op) => RawBytes::Stored(t.row().size, t.is_unsigned(), t.is_bigint(),
+                t.numeric(n, z), op, t.project(n, z)),
+            None => Unit,
+        }
+    {
+        match t {
+            EInt8 => RawBytes::narrow(1, false, UseInt8, n, by decide, Refl()),
+            EUint8 => RawBytes::narrow(1, true, UseUint8, n, by decide, Refl()),
+            EUint8Clamped => RawBytes::byte(n),
+            EInt16 => RawBytes::narrow(2, false, UseInt16, n, by decide, Refl()),
+            EUint16 => RawBytes::narrow(2, true, UseUint16, n, by decide, Refl()),
+            EInt32 => RawBytes::narrow(4, false, UseInt32, n, by decide, Refl()),
+            EUint32 => RawBytes::narrow(4, true, UseUint32, n, by decide, Refl()),
+            EBigInt64 => RawBytes::large(false, UseBigInt64, z, Refl()),
+            EBigUint64 => RawBytes::large(true, UseBigUint64, z, Refl()),
+            _ => Triv,
+        }
+    }
+}

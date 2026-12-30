@@ -20,6 +20,7 @@ import number_width
 import radix_model
 import rounding_model
 import element_model
+import raw_model
 import width_notes
 import bitwise_model
 import constructor_model
@@ -50,7 +51,7 @@ from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVER
                     UNBOX_HEADERS, UNBOX,
                     FORMAT_HEADERS, BIGINT_TEXT,
                     BIGINT_HEADERS, BIGINT_CONVERSIONS, WIDTH_HEADERS, BIGINT_WIDTH, NUMBER_WIDTH_HEADERS, NUMBER_WIDTH, MATH_ROUND, ROUNDING_HEADERS,
-                    TYPED_ARRAY, ELEMENT_HEADERS,
+                    TYPED_ARRAY, ELEMENT_HEADERS, RAW_BYTES, RAW_HEADERS, ELEMENT_TABLE_USERS,
                     ARITHMETIC_HEADERS, BIGINT_ARITHMETIC, PARTIAL_HEADERS, BIGINT_PARTIAL, SHIFT_HEADERS, BIGINT_SHIFTS,
                     BITWISE_HEADERS, BIGINT_BITWISE,
                     CONSTRUCTOR_HEADERS, CONSTRUCTORS,
@@ -410,6 +411,8 @@ def emit(algorithm):
             return arithmetic_model.operation(algorithm), None
         if algorithm.clause in FORMAT_HEADERS:
             return radix_model.operation(algorithm), None
+        if algorithm.clause in RAW_HEADERS:
+            return raw_model.operation(algorithm), None
         if algorithm.clause in ELEMENT_HEADERS:
             return element_model.operation(algorithm), None
         if algorithm.clause in ROUNDING_HEADERS:
@@ -487,6 +490,8 @@ def destination(algorithm):
         return BIGINT_ARITHMETIC
     if algorithm.clause in FORMAT_HEADERS:
         return BIGINT_TEXT
+    if algorithm.clause in RAW_HEADERS:
+        return RAW_BYTES
     if algorithm.clause in ELEMENT_HEADERS:
         return TYPED_ARRAY
     if algorithm.clause in ROUNDING_HEADERS:
@@ -563,7 +568,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),
               (BIGINT_ARITHMETIC, "values"), (BIGINT_PARTIAL, "records"), (BIGINT_SHIFTS, "values"),
               (BIGINT_BITWISE, "bigint_bits_kernel"), (BIGINT_TEXT, "radix_data"),
-              (TYPED_ARRAY, "element_data"), (MATH_ROUND, "rounding_data"),
+              (TYPED_ARRAY, "element_data"), (RAW_BYTES, "raw_float"), (MATH_ROUND, "rounding_data"),
               (NUMBER_WIDTH, "number_bits"), (BIGINT_WIDTH, "bigint_bits"),
               (UNBOX, "primitive_slots"), (PREDICATES, "integral_number"),
               (POSITION, "truncation"), (STRING_ACCESS, "string_offsets"), (LENGTHS, "size_data"),
@@ -574,7 +579,7 @@ def generate(algorithms, corrections=CORRECTIONS):
     files[BIGINT_PARTIAL][0] += "\nimport self::truncation;"
     files[BIGINT_CONVERSIONS][0] += "\nimport self::integral_number;"
     files[WELL_FORMED][0] += "\nimport self::repair_laws;"
-    tables = {a.elements for a in algorithms if a.clause in ELEMENT_HEADERS}
+    tables = {a.elements for a in algorithms if a.clause in ELEMENT_TABLE_USERS}
     if tables:
         if len(tables) != 1:
             raise ValueError("inconsistent TypedArray tables")

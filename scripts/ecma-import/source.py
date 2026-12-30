@@ -12,7 +12,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "265182226aeb98f224ad158bdfbd09ab85913d82a4dad96ce814624c53fffce4"
+SNAPSHOT_SHA256 = "575b1e5a436aa137260d2c225c728e437fcb6ac7aeed69e19d1f42ce2d5fd538"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -203,6 +203,19 @@ ELEMENT_HEADERS = {
     **ELEMENT_PREDICATES,
     NO_TEAR: f"IsNoTearConfiguration ( _type_: {ELEMENT}, _order_: ~seq-cst~, ~unordered~, or ~init~, ): a Boolean",
 }
+RAW_BYTES = DIRECTORY / "raw_bytes.hthr"
+RAW_READ = "sec-rawbytestonumeric"
+RAW_WRITE = "sec-numerictorawbytes"
+BYTE_LIST = "a List of byte values"
+NUMERIC_VALUE = "a Number or a BigInt"
+RAW_HEADERS = {
+    RAW_READ: (f"RawBytesToNumeric ( _type_: {ELEMENT}, _rawBytes_: {BYTE_LIST}, "
+               f"_isLittleEndian_: a Boolean, ): {NUMERIC_VALUE}"),
+    RAW_WRITE: (f"NumericToRawBytes ( _type_: {ELEMENT}, _value_: {NUMERIC_VALUE}, "
+                f"_isLittleEndian_: a Boolean, ): {BYTE_LIST}"),
+}
+ELEMENT_TABLE_USERS = ELEMENT_HEADERS | RAW_HEADERS
+
 MATH_ROUND = DIRECTORY / "math_round.hthr"
 FLOAT_ROUNDING = {"sec-math.f16round": 16, "sec-math.fround": 32}
 MATH_BUILTINS = {f"sec-math.{name}": f"Math.{name} ( _x_ )"
@@ -424,6 +437,7 @@ HEADERS = {
     **NUMBER_WIDTH_HEADERS,
     **ROUNDING_HEADERS,
     **ELEMENT_HEADERS,
+    **RAW_HEADERS,
     **FORMAT_HEADERS,
     **WIDTH_HEADERS,
     **ARITHMETIC_HEADERS,
@@ -924,7 +938,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         truncation(snapshot)
     wanted = headers | productions
     parts = clauses(snapshot, {c: None for root in wanted for c in subtree(root)})
-    elements = element_table.read(table(snapshot, element_table.TABLE)) if headers.keys() & ELEMENT_HEADERS.keys() else ()
+    elements = element_table.read(table(snapshot, element_table.TABLE)) if headers.keys() & ELEMENT_TABLE_USERS.keys() else ()
     fields = private_fields(snapshot) if headers.keys() & PRIVATE_HEADERS.keys() else {}
     if headers.keys() & CLASS_HEADERS.keys():
         class_fields(snapshot)
@@ -982,7 +996,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
             steps = tuple(dedent(body).strip("\n").splitlines())
             seen[production] = Algorithm(clause, production, steps + nested, 1 + snapshot.count("\n", 0, first),
                                          production or actual, params, receiver, conversion=conversion,
-                                         elements=elements if clause in ELEMENT_HEADERS else ())
+                                         elements=elements if clause in ELEMENT_TABLE_USERS else ())
             production = ""
         if production or seen.keys() != expected.keys():
             raise ValueError(f"{clause}: missing algorithm for {production or expected.keys() - seen.keys()}")

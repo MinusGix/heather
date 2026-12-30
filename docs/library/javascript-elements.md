@@ -196,3 +196,66 @@ Node 24, Node 26 and upstream QuickJS at `f0fd61a8`. SpiderMonkey 128 and QuickJ
 2025-04-26 agreed on the eleven available constructors. The comparison
 reports the missing Float16Array explicitly. The shell and browser
 arguments can be combined in a single invocation.
+
+## Through the bytes
+
+The low 32 bits of `-4295033089` are `0xfffefeff`. An Int32 write in
+little endian order stores `ff fe fe ff`. The bytes happen to be a
+palindrome. This one test would pass even with both readers using the
+wrong order. The Uint16 write of the same input stores `ff fe` and
+reads back as 65,279 in the original order or 65,534 in the opposite
+order.
+
+[Two translated rules](../../examples/javascript/raw_bytes.hthr)
+compute the byte list and interpret it. [The source reader](../../scripts/ecma-import/raw_model.py)
+follows each binding, including the variables introduced separately in
+the branches. It checks the order of each reversal, the bit width and
+rounding mode of each floating operation, the signed case and the two
+return kinds. [A second reader](../../scripts/ecma-import/raw_tree.py)
+checks the ESMeta trees, including the operands of the indirect call
+and fifteen fragments the extractor left as prose.
+
+To find out who calls `ToUint16`, follow the local variable
+`_conversionOperation_`. The name comes from the row for the element
+type. The planner visits all nine targets and counts the call site
+once. The three floating rows return before the lookup.
+
+```sh
+python3 scripts/ecma-import/translate.py --uses ToUint16
+# With ESMETA_HOME set as in the design guide
+python3 scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan NumericToRawBytes
+target/release/heather check examples/javascript/array_raw.hthr
+```
+
+Three separate arguments connect this calculation to the value theorem.
+
+1. [Words and bytes](../../examples/javascript/byte_words.hthr) are
+   inverse representations at any width, including zero. The length
+   premise of `write_unpack` matters. An extra byte could be lost
+   by packing a value into a word of the requested width. Reversing a
+   list and switching the order leaves the reading unchanged.
+2. [Integer writes](../../examples/javascript/raw_fixed.hthr) use the
+   integer that came out of the conversion. It fits the declared width
+   and signedness, so the decoder recovers it exactly. The
+   [clamped case](../../examples/javascript/raw_clamp.hthr) uses the
+   same argument after proving its result is a byte. The correct
+   numeric kind makes each call return normally. A BigInt in a Number
+   row or the reverse fails the writer's domain check.
+3. [Floating writes](../../examples/javascript/ieee_inverse.hthr)
+   preserve the sign of zero and distinguish both infinities. The model
+   represents one Number NaN. Each format may choose either sign and
+   any nonzero NaN payload that fits. We hold those choices fixed.
+   Reading accepts every payload. Reading then rewriting an arbitrary
+   word recovers all its bits except that a NaN acquires the chosen
+   representation. Writing then reading a floating value always
+   recovers the value at the stored precision.
+
+[ArrayElement::roundtrip](../../examples/javascript/raw_roundtrip.hthr)
+joins these results for every Number, BigInt, byte order and policy.
+It proves that the write succeeds, the byte count is exactly right and
+the read equals the projection. [ArrayTrial::unique_bytes](../../examples/javascript/array_raw.hthr)
+applies this to all twelve readings. Even if we independently choose
+an order for each lane, the unique string at both minima stays the same.
+This proof covers isolated byte lists. The earlier unaligned DataView
+test additionally exercises addressing and the preservation of neighboring
+bytes.

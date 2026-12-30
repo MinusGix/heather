@@ -1,0 +1,54 @@
+// Decode after encode is the identity. In the other direction only
+// NaNs may change, and then the chosen payload determines every bit.
+import self::ieee_bits;
+
+namespace Interchange {
+    theorem read_write(
+        F: Format, w: ℕ, l: Layout(F, w), p: Payload(F), x: Float(F),
+    ): decode(F, w, l, encode(F, w, p, x)) = x {
+        rw(decode);
+        match x {
+            FFin(f) => {
+                have h := FloatIndex::bounded(F, f);
+                rw(encode, fields_join(F, w, l, f.sign, _, lt_trans(h, infinite_bound(F))));
+                finite(F, w, l, f.sign, _, FloatIndex::bounded(F, f)).trans(cong_fn(FFin, FloatIndex::inverse(F, f, l.full)))
+            },
+            Inf(s, ok) => {
+                rw(encode, fields_join(F, w, l, s, _, infinite_bound(F)), ftruth_unique(has_inf(F.specials), ok, l.infinity));
+                infinite(F, w, l, s, _, Refl())
+            },
+            NaN(ok) => {
+                have range := nan_range(F, p);
+                rw(encode, fields_join(F, w, l, p.sign, _, range.right),
+                    ftruth_unique(has_nan(F.specials), ok, nan_of_inf(F.specials, l.infinity)));
+                nan(F, w, l, p.sign, _, range.left)
+            },
+        }
+    }
+
+    priv theorem reassemble(F: Format, w: ℕ, l: Layout(F, w), p: Payload(F), s: Bool, m: ℕ):
+        encode(F, w, p, number(F, w, l, s, m)) =
+        if Float::is_nan(F, number(F, w, l, s, m)) { join(F, w, p.sign, special(F, p)) } else { join(F, w, s, m) }
+    {
+        if h: m < FloatIndex::end(F) {
+            have inv := FloatIndex::fields(F, s, m, l.full, h);
+            rw(encode, inv.left, inv.right);
+            Refl()
+        } else {
+            if ok: m = FloatIndex::end(F) {
+                rw(ok);
+                Refl()
+            } else {
+                Refl()
+            }
+        }
+    }
+
+    theorem write_read(F: Format, w: ℕ, l: Layout(F, w), p: Payload(F), x: BitVec(w * 8)):
+        encode(F, w, p, decode(F, w, l, x)) =
+        if Float::is_nan(F, decode(F, w, l, x)) { join(F, w, p.sign, special(F, p)) } else { x }
+    {
+        rw(decode, reassemble, join_fields);
+        Refl()
+    }
+}

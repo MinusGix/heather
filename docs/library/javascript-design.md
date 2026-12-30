@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 214 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 216 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -177,10 +177,10 @@ which definition implements a method. Each implementation's parameters
 and result must match the common table signature.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 1222 numbered steps and indexes 374 conditions and 50 assertions.
+the 1258 numbered steps and indexes 388 conditions and 50 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 468 sites. Of these calls 296
-propagate an abrupt completion with `?`. The thirteen remaining `!` sites each require an
+input types and completion markers at 471 sites. Of these calls 296
+propagate an abrupt completion with `?`. The fourteen `!` sites each require an
 individual explanation of normal completion.
 
 - `ToPropertyKey` has a primitive by the result type of the translated
@@ -198,6 +198,12 @@ individual explanation of normal completion.
   argument. Six recursive calls have two primitive arguments after
   any inner `?` calls have returned successfully. The [comparison
   laws](javascript-loose.md) justify these distinctions.
+
+- `NumericToRawBytes` calls a local variable. The checker resolves the
+  [conversion column](javascript-elements.md#through-the-bytes), checks
+  the signatures of all nine targets and records a single `!` site.
+  [Normal completion](../../examples/javascript/element_calls.hthr)
+  follows from the numeric kind required by the element type.
 
 Four calls suppress the user-code effect and retain `?`. Three are in
 [the ordering rules](javascript-order.md). The fourth occurs in `BigInt`.
@@ -266,6 +272,7 @@ and produce a perfectly well-typed definition.
 | `BinaryAnd`, `BinaryOr`, `BinaryXor`, `BigIntBitwiseOp` and the three BigInt methods | [Prove when a loop clearing low bits reaches zero](javascript-bigint.md#can-a-bitwise-loop-run-forever) |
 | `ToInt8`, `ToUint8`, `ToInt16`, `ToUint16`, `ToInt32`, `ToUint32` | [Find the largest Number yielding each word and compare with BigInt](javascript-words.md) |
 | `BigInt::toString`, `BigInt.prototype.toString` | [Unique spellings, the String length bound and decimal round trips](javascript-radix.md). The draft `SnapToInteger` refactoring preserves all effects. |
+| `RawBytesToNumeric`, `NumericToRawBytes` | [Round trip all twelve kinds through bytes in either order](javascript-elements.md#through-the-bytes) |
 | `Math.f16round`, `Math.fround` | [Compare single and double rounding](javascript-rounding.md#rounding-twice) at every binary16 boundary. |
 | `Math.floor`, `Math.ceil`, `Math.trunc`, `Math.round`, `ToUint8Clamp` | [Count exactly when rounding before a byte write changes its value](javascript-rounding.md) |
 | `ToBigInt64`, `ToBigUint64`, `BigInt.asIntN`, `BigInt.asUintN` | [Read a fixed-width word and find the minimum signed width](javascript-bigint.md) |
@@ -1352,7 +1359,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-214-rule count covers the released algorithms only.
+216-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1381,7 +1388,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. All 211 surviving rules agreed, including the additional
+numeric guard. All 213 surviving rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1486,7 +1493,16 @@ absence only for this exact digest. The following changes deserve particular car
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The review reports 209 direct comparisons and three qualified ones.
+  patterns.
+- The 2025 byte rules have an extra `Otherwise` following a return and
+  a different spelling of the same column reference. At step 4.b of
+  `NumericToRawBytes` the operation comes from that column. Step 4.c
+  omits the normal completion marker. The [edition reader](../../scripts/ecma-import/review.py)
+  adds `!` at that exact step on the 2025 pin and prints all three edits.
+  The normal completion proof covers the required domain in both editions.
+
+The review reports 211 direct comparisons after corrections and three
+qualified ones.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -1515,22 +1531,22 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-215 blocks and 1222 lines. The extra block is inside the String row
+217 blocks and 1258 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 370 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 363 | 2,935 | Generalize the refinements and branch joins |
-| Return | 260 | 2,599 | Completion Records, including empty values |
+| Let | 384 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 375 | 2,935 | Generalize the refinements and branch joins |
+| Return | 265 | 2,599 | Completion Records, including empty values |
 | Set | 55 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 7 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
 | Perform | 42 | 822 | Operations that can call back into user code |
 | Assert | 50 | 595 | Derive preconditions and show the undischarged ones at their call sites |
-| Else | 24 | 533 | Generalize the branch join from named evaluation |
+| Else | 29 | 533 | Generalize the branch join from named evaluation |
 | For and Repeat | 28 | 390 | Generalize [the callback loop](javascript-iteration.md) to more loop shapes |
 
 **How much can an existing specification parser do?**
@@ -1542,8 +1558,8 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 214 rules. ESMeta 0.7.3
-covers 464 calls with structured nodes. It omits the table referenced
+the primary source body for each of our 216 rules. ESMeta 0.7.3
+covers 467 calls with structured nodes. It omits the table referenced
 by `ToBigInt`, so the call to `StringToBigInt` comes from ecmarkup alone.
 The [bitwise reader](../../scripts/ecma-import/bitwise_tree.py)
 requires exact prose for the loop guard and three single-bit calls
@@ -1637,8 +1653,8 @@ translates the rounding claims separately. A change in quantifier can
 change a theorem even when the algorithm has no edits. See the
 [edition comparison](javascript-safe-integers.md#checking-the-notes-as-claims).
 
-All 183 operation step trees matched. Of the 183 normalized signatures,
-174 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
+All 185 operation step trees matched. Of the 185 normalized signatures,
+176 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
 omitting the two infinities. Both branches are present in its tree.
 It gives a Number for the non-negative integral Number in `ToLength`
 and a math value for the non-negative integer in `ToIndex`,
@@ -1735,7 +1751,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 468 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 471 call
 sites in the selected algorithms, including the conversion table. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -1781,6 +1797,8 @@ Two check a width with `ToIndex` and four obtain a BigInt. The three
 bitwise methods call `BigIntBitwiseOp`, which has three digit calls.
 Each of the six Number width operations calls `ToNumber` once.
 `IsNoTearConfiguration` calls both integer classification operations.
+`RawBytesToNumeric` checks unsignedness and the BigInt kind.
+`NumericToRawBytes` adds one indirect call to the conversion column.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 

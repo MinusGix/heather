@@ -1,0 +1,30 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::raw_float;
+
+// ECMA-262 #sec-rawbytestonumeric
+fn ArrayElement::from_raw_bytes(t: ArrayElement, raw: List<u8>, little: Bool) → Numeric {
+    let bs := RawBytes::order(little, raw);
+    match t {
+        EFloat16 => Interchange::read_half(bs),
+        EFloat32 => Interchange::read_single(bs),
+        EFloat64 => Interchange::read_double(bs),
+        _ => RawBytes::to_integer(t.row().size, t.is_unsigned(), t.is_bigint(), bs),
+    }
+}
+
+// ECMA-262 #sec-numerictorawbytes
+fn ArrayElement::to_raw_bytes(
+    t: ArrayElement,
+    v: Numeric,
+    little: Bool,
+    nan: Interchange::Choices,
+) → Option<List<u8>> {
+    let bs <- match t {
+        EFloat16 => Interchange::write_half(v, nan.half),
+        EFloat32 => Interchange::write_single(v, nan.single),
+        EFloat64 => Interchange::write_double(v, nan.double),
+        _ => RawBytes::from_integer(t.row().size, t.row().conversion, v),
+    };
+    Some(RawBytes::order(little, bs))
+}

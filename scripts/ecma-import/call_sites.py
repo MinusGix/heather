@@ -21,7 +21,7 @@ from unicode_steps import math_only
 PREFIX = r'(?P<marker>[?!] )?(?:<emu-meta (?:suppress-)?effects="user-code">)?'
 VAR = PARAMETER.pattern
 DIRECT = re.compile(PREFIX + rf'(?:(?P<base>{VAR})\.)?'
-                    r'(?P<name>[A-Za-z][A-Za-z0-9]*(?:::[a-zA-Z]+)?|\[\[[A-Za-z]+\]\])\(')
+                    rf'(?P<name>{VAR}|[A-Za-z][A-Za-z0-9]*(?:::[a-zA-Z]+)?|\[\[[A-Za-z]+\]\])\(')
 SYNTAX = re.compile(PREFIX + r"(?P<name>[A-Z][a-zA-Z]+) of "
                     rf"(?P<base>(?:the (?:first|second) )?\|[A-Za-z]+\||{VAR})(?: with argument (?P<arg>{VAR}))?")
 
@@ -94,7 +94,12 @@ def calls(line):
                     continue
                 if name.startswith("[[") and not base:
                     raise ValueError(f"no receiver for {name}")
-                kind = "method" if base else "numeric" if "::" in name else "operation"
+                if name.startswith("_"):
+                    if base:
+                        raise ValueError("local conversion operation cannot have a receiver")
+                    kind = "closure"
+                else:
+                    kind = "method" if base else "numeric" if "::" in name else "operation"
             found.append(Site(name, kind, base, args, marker, start, end))
     for match in re.finditer(r"\(|[?!] ", line):
         i = match.start()

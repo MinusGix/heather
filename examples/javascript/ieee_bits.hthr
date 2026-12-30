@@ -1,0 +1,83 @@
+// One implementation choice per distinguishable NaN and target.
+// A payload contains the entire fraction field and may have either sign.
+// The all-zero fraction is reserved for infinity.
+import self::ieee_word;
+
+namespace Interchange {
+    struct Choices {
+        half: Payload(binary16),
+        single: Payload(binary32),
+        double: Payload(binary64),
+    }
+
+    fn special(F: Format, p: Payload(F)) → ℕ { FloatIndex::end(F) + p.field }
+
+    fn encode(F: Format, w: ℕ, p: Payload(F), x: Float(F)) → BitVec(w * 8) {
+        match x {
+            FFin(f) => join(F, w, f.sign, FloatIndex::slot(F, f)),
+            Inf(s, _) => join(F, w, s, FloatIndex::end(F)),
+            NaN(_) => join(F, w, p.sign, special(F, p)),
+        }
+    }
+
+    fn number(F: Format, w: ℕ, l: Layout(F, w), s: Bool, m: ℕ) → Float(F) {
+        if h: m < FloatIndex::end(F) {
+            FFin(FloatIndex::decode(F, s, m, l.full, h))
+        } else {
+            if m = FloatIndex::end(F) { Inf(s, l.infinity) } else { NaN(nan_of_inf(F.specials, l.infinity)) }
+        }
+    }
+
+    fn decode(F: Format, w: ℕ, l: Layout(F, w), x: BitVec(w * 8)) → Float(F) {
+        let a := fields(F, w, x);
+        number(F, w, l, a.fst, a.snd)
+    }
+
+    theorem infinite_bound(F: Format): FloatIndex::end(F) < split(F) {
+        have pos := fhalf_pos(F);
+        rw(split);
+        by omega
+    }
+
+    theorem nan_range(F: Format, p: Payload(F)): FloatIndex::end(F) < special(F, p) ∧ special(F, p) < split(F) {
+        have nonzero := p.nonzero;
+        have small := p.fits;
+        rw(special, split);
+        ⟨by omega, by omega⟩
+    }
+
+    theorem finite(
+        F: Format, w: ℕ, l: Layout(F, w), s: Bool, m: ℕ, h: m < FloatIndex::end(F),
+    ): number(F, w, l, s, m) = FFin(FloatIndex::decode(F, s, m, l.full, h)) {
+        rw(number);
+        if b: m < FloatIndex::end(F) {
+            cong_fn(λ v => FFin(FloatIndex::decode(F, s, m, l.full, v)), le_unique(_, _, b, h))
+        } else {
+            false_elim(b(h))
+        }
+    }
+
+    theorem infinite(
+        F: Format, w: ℕ, l: Layout(F, w), s: Bool, m: ℕ,
+        h: m = FloatIndex::end(F),
+    ): number(F, w, l, s, m) = Inf(s, l.infinity) {
+        rw(number);
+        if b: m < FloatIndex::end(F) {
+            false_elim(by omega)
+        } else {
+            if e: m = FloatIndex::end(F) { Refl() } else { false_elim(e(h)) }
+        }
+    }
+
+    theorem nan(
+        F: Format, w: ℕ, l: Layout(F, w), s: Bool, m: ℕ,
+        h: FloatIndex::end(F) < m,
+    ): number(F, w, l, s, m) = NaN(nan_of_inf(F.specials, l.infinity)) {
+        rw(number);
+        if b: m < FloatIndex::end(F) {
+            false_elim(by omega)
+        } else {
+            if e: m = FloatIndex::end(F) { false_elim(by omega) } else { Refl() }
+        }
+    }
+}

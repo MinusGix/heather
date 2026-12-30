@@ -33,11 +33,12 @@ from source import ALPHABET, BIGINT_TEXT, FORMAT_HEADERS, FORMAT, FORMAT_METHOD
 import rounding_probes
 import rounding_tree
 import element_tree
+import raw_tree
 import element_model
 import element_table
 import element_probes
 import cast_probes
-from source import ELEMENT_HEADERS, TYPED_ARRAY
+from source import ELEMENT_HEADERS, TYPED_ARRAY, RAW_BYTES
 import width_probes
 import division_probes
 import shift_probes
@@ -396,11 +397,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, BIGINT_TEXT, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 214)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 216)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -452,8 +453,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (227, 1278))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (215, 1222, 50))
+        self.assertEqual((full["blocks"], full["steps"]), (229, 1314))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (217, 1258, 50))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -1059,6 +1060,84 @@ class SourceMap(unittest.TestCase):
         cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
+
+    def test_byte_sources_bind_exact_formats_and_conversions(self):
+        verify({RAW_BYTES: self.generated[RAW_BYTES]})
+        for name, before, after in (
+            ("NumericToRawBytes", "roundTiesToEven", "roundTiesToAway"),
+            ("NumericToRawBytes", "the 4 bytes", "the 8 bytes"),
+            ("NumericToRawBytes", "binary64 format encoding", "binary32 format encoding"),
+            ("NumericToRawBytes", "always choose", "sometimes choose"),
+            ("NumericToRawBytes", "distinguishable *NaN*", "chosen *NaN*"),
+            ("NumericToRawBytes", "Conversion Operation", "Element Size"),
+            ("NumericToRawBytes", "ℝ(! ", "ℝ(? "),
+            ("NumericToRawBytes", "ℝ(! ", "ℝ("),
+            ("NumericToRawBytes", "! _conversionOperation_", "! _other_"),
+            ("NumericToRawBytes", "_conversionOperation_(_value_)", "_conversionOperation_(_type_)"),
+            ("NumericToRawBytes", "≥ 0", "> 0"),
+            ("NumericToRawBytes", "two's complement ", ""),
+            ("NumericToRawBytes", "is *false*", "is *true*"),
+            ("RawBytesToNumeric", "little-endian bit string", "big-endian bit string"),
+            ("RawBytesToNumeric", "reverse the order", "retain the order"),
+            ("RawBytesToNumeric", "binary32 value", "binary16 value"),
+            ("RawBytesToNumeric", "is a NaN", "is finite"),
+            ("RawBytesToNumeric", "IsUnsignedElementType", "IsBigIntElementType"),
+            ("RawBytesToNumeric", "an unsigned", "a signed"),
+            ("RawBytesToNumeric", "_elementSize_ × 8", "_elementSize_ × 4"),
+            ("RawBytesToNumeric", "return the BigInt", "return the Number"),
+        ):
+            rule = self.named[name]
+            bad = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(name=name, change=before):
+                self.assertNotEqual(rule.steps, bad.steps)
+                for action in (emit, lambda r: check_rule(r, self.interfaces)):
+                    with self.assertRaises(ValueError):
+                        action(bad)
+
+    def test_conversion_column_counts_as_one_dynamic_site(self):
+        rows = [r for r in self.index["rules"] if r["name"] == "NumericToRawBytes"]
+        site, = [c for s in rows[0]["steps"] for c in s["calls"]]
+        self.assertEqual((site["kind"], site["text"], site["marker"]),
+                         ("closure", "_conversionOperation_(_value_)", "!"))
+        self.assertEqual(site["targets"], {r["operation"]: r["tag"] for r in self.index["elements"]["rows"]
+                                           if r["operation"]})
+        self.assertEqual(len(site["targets"]), 9)
+        for name, tag in site["targets"].items():
+            text = source_map.uses(self.index, name)
+            self.assertIn(f"conversion column for ~{tag}~", text)
+            self.assertIn("ArrayElement::convert", text)
+        rule = self.named["NumericToRawBytes"]
+        renamed = replace(rule, steps=tuple(line.replace("_conversionOperation_", "_convert_")
+                                             for line in rule.steps))
+        self.assertEqual(emit(renamed), emit(rule))
+        tests = check_rule(renamed, self.interfaces)
+        dynamic, = [data for _, sites in tests.values() for _, data in sites]
+        self.assertEqual(dynamic["name"], "_convert_")
+        bad = dict(self.interfaces)
+        for name in site["targets"]:
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "conversion signature"):
+                check_rule(rule, {**bad, name: replace(bad[name], result="Boolean")})
+
+    def test_structured_closure_preserves_bang_and_argument(self):
+        def var(name):
+            return {"Variable": {"name": name, "nt": None}}
+
+        def expr(name="convert", arg="n", check=False):
+            invoke = {"InvokeAbstractClosureExpression": {"ref": var(name),
+                      "args": [{"ReferenceExpression": {"ref": var(arg)}}]}}
+            abrupt = {"ReturnIfAbruptExpression": {"expr": invoke, "check": check}}
+            cast = {"ConversionExpression": {"op": {"ToMath": {}}, "expr": abrupt, "form": {"SyntaxLiteral": {}}}}
+            return {"LetStep": {"variable": var("z"), "expr": cast}}
+
+        found = []
+        info = scan(expr(), sites=found)
+        self.assertEqual((found, info.assertions), ([("closure", "_convert_", "!", 1)], 1))
+        self.assertEqual(raw_tree.closure(expr(), "convert", "n", {"n", "convert"}), "z")
+        for wrong in (expr(check=True), expr("other"), expr(arg="other")):
+            with self.assertRaises(ValueError):
+                raw_tree.closure(wrong, "convert", "n", set())
+        with self.assertRaises(ValueError):
+            raw_tree.closure(expr(), "convert", "n", {"z"})
 
     def test_element_types_keep_the_exact_source_rows(self):
         lines = SNAPSHOT.splitlines()
@@ -1903,8 +1982,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 214, "steps": 1222, "tests": 424, "assertions": 50, "calls": 468,
-            "propagate": 296, "normal": 13, "refinements": 113, "from_assertions": 8, "suppressed": 4,
+            "rules": 216, "steps": 1258, "tests": 438, "assertions": 50, "calls": 471,
+            "propagate": 296, "normal": 14, "refinements": 113, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -4729,6 +4808,17 @@ class Check(unittest.TestCase):
         failed = self.check(path.name)
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(path.name + ":", failed.stdout)
+
+    def test_both_byte_operations_must_match_the_readings(self):
+        for old, wrong in (
+            ("order(little, raw)", "order(! little, raw)"),
+            ("order(little, bs)", "order(! little, bs)"),
+            ("t.is_unsigned(),", "! t.is_unsigned(),"),
+            ("read_half(bs)", "read_single(bs)"),
+            ("write_double(v, nan.double)", "write_single(v, nan.single)"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(RAW_BYTES, old, wrong, "raw_roundtrip.hthr")
 
     def test_element_rows_and_no_tear_preserve_distinctions(self):
         self.reject_mutation(TYPED_ARRAY, "EInt16, 2, Some(UseInt16)", "EInt16, 4, Some(UseInt16)",

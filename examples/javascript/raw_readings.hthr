@@ -1,0 +1,47 @@
+// A read has exactly the required length on a successful write.
+// The result is independent of the byte order and NaN payload choices.
+import self::raw_roundtrip;
+
+namespace ArrayElement {
+    fn read_bytes(t: ArrayElement, bs: List<u8>, little: Bool) → Option<Value> {
+        if bs.len() == t.row().size { Some(t.from_raw_bytes(bs, little).as_value()) } else { None }
+    }
+
+    fn via_bytes(t: ArrayElement, v: Numeric, little: Bool, nan: Interchange::Choices) → Option<Value> {
+        let bs <- t.to_raw_bytes(v, little, nan);
+        t.read_bytes(bs, little)
+    }
+
+    theorem via(
+        t: ArrayElement, n: JSNumber, z: ℤ, little: Bool, nan: Interchange::Choices,
+    ): t.via_bytes(t.numeric(n, z), little, nan) = Some(t.project(n, z)) {
+        have ⟨bs, bytes, size, value⟩ := t.roundtrip(n, z, little, nan);
+        have read: t.read_bytes(bs, little) = Some(t.project(n, z)) := {
+            rw(read_bytes, size, same_self, value);
+            Refl()
+        };
+        rw(via_bytes, bytes);
+        read
+    }
+
+    theorem opposite(t: ArrayElement, bs: List<u8>, little: Bool):
+        t.read_bytes(bs.rev(), ! little) = t.read_bytes(bs, little)
+    {
+        have reverse: RawBytes::order(! little, bs.rev()) = RawBytes::order(little, bs) := match little {
+            false => Refl(),
+            true => rev_involutive(bs),
+        };
+        rw(read_bytes, rev_len, from_raw_bytes, reverse);
+        Refl()
+    }
+
+    // Neither a Number in a BigInt lane nor a BigInt in a Number lane
+    // is an input to this abstract operation.
+    theorem mismatch(t: ArrayElement, n: JSNumber, z: ℤ, little: Bool, nan: Interchange::Choices):
+        t.to_raw_bytes(if t.is_bigint() { AsNumber(n) } else { AsBigInt(z) }, little, nan) = None
+    {
+        match t {
+            _ => Refl(),
+        }
+    }
+}

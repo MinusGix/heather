@@ -39,7 +39,7 @@ def boundary(index):
     """Which operation names lack a single body in this selection?"""
     rules = index["rules"]
     operations = {r["name"] for r in rules if not r["production"] and "receiver" not in r}
-    names = Counter(c["name"] for r in rules for s in r["steps"] for c in s["calls"])
+    names = Counter(c["name"] for r in rules for s in r["steps"] for c in s["calls"] if c["kind"] != "closure")
     for name in sorted(names.keys() - operations):
         sig = index["interfaces"][name]
         yield f"| {literal(name)} | {sig['kind']} | {names[name]} |"

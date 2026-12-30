@@ -1,0 +1,51 @@
+// Connect the conversion table to the two endian adjustments and
+// actual byte lists. No truncation or padding is needed for any lane.
+import self::raw_bytes;
+import self::ieee_inverse;
+import self::raw_clamp;
+
+namespace RawBytes {
+    fn Encoded(w: ℕ, out: Option<List<u8>>, read: List<u8> → Numeric, expected: Value) → Sort {
+        ∃ bs: List<u8>, out = Some(bs) ∧ bs.len() = w ∧ read(bs).as_value() = expected
+    }
+
+    fn arrange(little: Bool, src: Option<List<u8>>) → Option<List<u8>> {
+        let bs <- src;
+        Some(order(little, bs))
+    }
+
+    theorem stored_integer(
+        w: ℕ, op: ElementConversion, v: Numeric, z: ℤ,
+        ok: op.math(v) = Some(z),
+    ): from_integer(w, Some(op), v) = Some(encode(w, z)) {
+        Bytes::bind_some(ok)
+    }
+
+    theorem path(
+        w: ℕ, unsigned, big: Bool, op: ElementConversion, v: Numeric, little: Bool, expected: Value,
+        good: Stored(w, unsigned, big, v, op, expected),
+    ): Encoded(w, arrange(little, from_integer(w, Some(op), v)),
+        λ bs => to_integer(w, unsigned, big, order(little, bs)), expected)
+    {
+        have ⟨z, result, fits, eq⟩ := good;
+        have size: encode(w, z).len() = w := { rw(encoded); pack_len(w, _) };
+        rw(stored_integer(w, op, v, z, result));
+        ⟨order(little, encode(w, z)), Refl(), length(little, _).trans(size),
+            { rw(twice, decoded(w, unsigned, big, z, fits)); eq }⟩
+    }
+}
+
+namespace Interchange {
+    theorem length(
+        F: Format, w: ℕ, little: Bool, p: Payload(F), x: Float(F),
+    ): RawBytes::order(little, store(F, w, p, x)).len() = w {
+        RawBytes::length(little, _).trans(RawBytes::pack_len(w, _))
+    }
+
+    theorem identity(F: Format, w: ℕ, l: Layout(F, w), little: Bool, p: Payload(F), x: Float(F)):
+        load(F, w, l, RawBytes::order(little, RawBytes::order(little, store(F, w, p, x)))) = x
+    {
+        rw(load, store, RawBytes::read_pack);
+        read_write(F, w, l, p, x)
+    }
+}

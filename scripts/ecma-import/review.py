@@ -20,7 +20,9 @@ import unicode_model
 import index_model
 import index_format
 import element_model
-from source import ELEMENT_HEADERS
+import raw_model
+from element_table import XREF
+from source import ELEMENT_HEADERS, RAW_HEADERS, RAW_READ, RAW_WRITE
 import radix_draft
 from source import FORMAT_METHOD
 import safe_notes
@@ -57,6 +59,24 @@ CALL_METHOD = Correction(
     '1. If _val_ has a [[Call]] internal slot, return *"function"*.',
     '1. If _val_ has a [[Call]] internal method, return *"function"*.',
     "TC39 editorial correction to typeof, https://github.com/tc39/ecma262/commit/3881d95ddf96b719cd9ad9d7d606cb21f17d3f00",
+)
+# Only the pinned 2025 text gets these edits. In particular the obligation
+# for the indirect normal call must still be proved by element_calls.hthr.
+BYTE_EDITS = (
+    Correction(RAW_READ, "",
+               "1. Otherwise, return the Number value that corresponds to _intValue_.",
+               "1. Return the Number value that corresponds to _intValue_.",
+               "The immediately preceding BigInt branch returns.", (9,)),
+    Correction(RAW_WRITE, "",
+               "  1. Let _conversionOperation_ be the abstract operation named in the "
+               f"Conversion Operation column in {XREF} for Element Type _type_.",
+               "  1. Let _conversionOperation_ be the abstract operation named in the "
+               f"“Conversion Operation” column of {XREF} for Element Type _type_.",
+               "Same column and table reference in both editions.", (4, 2)),
+    Correction(RAW_WRITE, "",
+               "  1. Let _intValue_ be ℝ(_conversionOperation_(_value_)).",
+               "  1. Let _intValue_ be ℝ(! _conversionOperation_(_value_)).",
+               "Assert normal completion on the matching numeric kind, proved for all nine conversions.", (4, 3)),
 )
 WEB_SCOPE = ("The ECMAScript language syntax and semantics defined in this annex are required when the "
              "ECMAScript host is a web browser. The content of this annex is normative but optional if "
@@ -198,6 +218,7 @@ import bigint_width;
 import number_width;
 import math_round;
 import typed_array;
+import raw_bytes;
 import bigint_text;
 import bigint_arithmetic;
 import bigint_partial;
@@ -245,7 +266,7 @@ import references;"""]
     if corrections is None:
         corrections = pending(rules)
     if digest == ES2025:
-        corrections = (*corrections, CALL_METHOD)
+        corrections = (*corrections, CALL_METHOD, *BYTE_EDITS)
     needs_validation = any(r.clause == DATE and "ValidateStringOption" in "\n".join(r.steps) for r in rules)
     helper = None
     if needs_validation:
@@ -355,6 +376,9 @@ import references;"""]
             rule = resolved
         if rule.clause == DATE and helper:
             parts.append(draft.comparison(helper, rule))
+            continue
+        if rule.clause in RAW_HEADERS:
+            parts.append(raw_model.comparison(rule))
             continue
         if rule.clause in ELEMENT_HEADERS:
             parts.append(element_model.comparison(rule))

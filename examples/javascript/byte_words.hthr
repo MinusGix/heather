@@ -1,0 +1,57 @@
+// There are no unobservable padding bits. Every byte sequence is the
+// unique encoding of its unsigned word of the same width.
+import self::byte_order;
+
+namespace RawBytes {
+    theorem low(b: u8, bs: List<u8>): value([b, ..bs]) = value(bs) * 256 + b.to_nat() {
+        Bytes::be_value_snoc(bs.rev(), b)
+    }
+
+    theorem bound(bs: List<u8>): value(bs) < 256 ^ bs.len() {
+        match bs {
+            [] => le_refl(1),
+            [b, ..rest] with (ih) => {
+                have up := mul_le_mono_r(256, Succ(value(rest)), 256 ^ rest.len(), ih);
+                rw(mul_succ_left) in up;
+                have last: b.to_nat() < 256 := BitVec::to_nat_lt_pow(b);
+                rw(low);
+                have fits: value(rest) * 256 + b.to_nat() < 256 ^ rest.len() * 256 := by omega;
+                fits
+            },
+        }
+    }
+
+    theorem write_value(bs: List<u8>): Bytes::write_le(bs.len(), value(bs)) = bs {
+        match bs {
+            [] => Refl(),
+            [b, ..rest] with (ih) => {
+                have part := div_mod_unique(256, value(rest), b.to_nat(), low(b, rest).symm, BitVec::to_nat_lt_pow(b));
+                have size: [b, ..rest].len() = Succ(rest.len()) := Refl();
+                rw(size, Bytes::write_le, part.left, part.right, BitVec::of_nat_to_nat, ih);
+                Refl()
+            },
+        }
+    }
+
+    theorem pack_unpack(w: ℕ, bs: List<u8>, ok: bs.len() = w): pack(w, unpack(w, bs)) = bs {
+        have hi: value(bs) < 2 ^ (bs.len() * 8) := { rw(capacity); bound(bs) };
+        rw(-ok, pack, unpack, BitVec::to_nat_of_nat(_, _, hi));
+        write_value(bs)
+    }
+
+    theorem foreign(w: ℕ, x: BitVec(w * 8)): order(false, pack(w, x)) = Bytes::write_be(w, x.to_nat()) {
+        reverse(w, x.to_nat())
+    }
+
+    theorem read_pack(w: ℕ, x: BitVec(w * 8), little: Bool): unpack(w, order(little, order(little, pack(w, x)))) = x {
+        rw(twice);
+        unpack_pack(w, x)
+    }
+
+    theorem write_unpack(w: ℕ, bs: List<u8>, little: Bool, size: bs.len() = w):
+        order(little, pack(w, unpack(w, order(little, bs)))) = bs
+    {
+        rw(pack_unpack(w, _, length(little, bs).trans(size)));
+        twice(little, bs)
+    }
+}

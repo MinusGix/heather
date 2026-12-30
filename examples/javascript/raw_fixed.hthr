@@ -1,0 +1,43 @@
+// The conversion produces a mathematical integer in the exact
+// range that the decoder will interpret with its prescribed sign bit.
+import self::raw_integer;
+import self::number_residue;
+
+namespace RawBytes {
+    fn Stored(w: ℕ, unsigned, big: Bool, v: Numeric, op: ElementConversion, result: Value) → Sort {
+        ∃ z: ℤ, op.math(v) = Some(z) ∧ BigN::cast(! unsigned, w * 8, z) = z ∧ promote(big, z).as_value() = result
+    }
+
+    theorem encoded(w: ℕ, z: ℤ): encode(w, z) = pack(w, BigN::word(w * 8, z)) {
+        match z {
+            _ => Refl(),
+        }
+    }
+
+    theorem decoded(
+        w: ℕ, unsigned, big: Bool, z: ℤ,
+        ok: BigN::cast(! unsigned, w * 8, z) = z,
+    ): to_integer(w, unsigned, big, encode(w, z)) = promote(big, z) {
+        rw(to_integer, encoded, unpack_pack, -BigN::view, ok);
+        Refl()
+    }
+
+    theorem narrow(
+        w: ℕ, unsigned: Bool, op: ElementConversion, n: JSNumber,
+        fits: w * 8 <= 53,
+        call: op.math(AsNumber(n)) = Number(JSWord::narrow(! unsigned, w * 8, n)).integral_number(),
+    ): Stored(w, unsigned, false, AsNumber(n), op, Number(JSWord::narrow(! unsigned, w * 8, n))) {
+        let z := JSWord::integer(n);
+        ⟨BigN::cast(! unsigned, w * 8, z),
+            call.trans(JSWord::exact(! unsigned, w * 8, n, fits)),
+            BigN::collapse(! unsigned, ! unsigned, _, _, le_refl(_), z),
+            cong_fn(Number, JSWord::result(! unsigned, w * 8, n).symm)⟩
+    }
+
+    theorem large(
+        unsigned: Bool, op: ElementConversion, z: ℤ,
+        call: op.math(AsBigInt(z)) = Some(BigN::cast(! unsigned, 64, z)),
+    ): Stored(8, unsigned, true, AsBigInt(z), op, BigInt(BigN::cast(! unsigned, 64, z))) {
+        ⟨_, call, BigN::collapse(! unsigned, ! unsigned, _, _, le_refl(_), z), Refl()⟩
+    }
+}

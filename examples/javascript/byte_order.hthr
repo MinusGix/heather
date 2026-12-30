@@ -1,0 +1,63 @@
+// The same endian adjustment is used before decoding and after encoding.
+// All statements include the empty byte sequence.
+import std::data::bytes;
+
+namespace RawBytes {
+    fn order(little: Bool, bs: List<u8>) → List<u8> { if little { bs } else { bs.rev() } }
+
+    fn value(bs: List<u8>) → ℕ { Bytes::be_value(bs.rev()) }
+
+    fn unpack(w: ℕ, bs: List<u8>) → BitVec(w * 8) { BitVec::of_nat(value(bs)) }
+
+    fn pack(w: ℕ, x: BitVec(w * 8)) → List<u8> { Bytes::write_le(w, x.to_nat()) }
+
+    theorem length(little: Bool, bs: List<u8>): order(little, bs).len() = bs.len() {
+        match little {
+            true => Refl(),
+            false => rev_len(bs),
+        }
+    }
+
+    theorem twice(little: Bool, bs: List<u8>): order(little, order(little, bs)) = bs {
+        match little {
+            true => Refl(),
+            false => rev_involutive(bs),
+        }
+    }
+
+    theorem capacity(w: ℕ): 2 ^ (w * 8) = 256 ^ w { rw(mul_comm(w, 8), pow_mul); Refl() }
+
+    theorem fit(w: ℕ): ∀ n: ℕ, n < 256 ^ w → Bytes::fits(w, n) = true {
+        match w {
+            0 => λ n bound => {
+                have h: n < 1 := bound;
+                have zero: n = 0 := by omega;
+                rw(zero);
+                Refl()
+            },
+            Succ(k) with (ih) => λ n bound => {
+                have small: n < 256 ^ k * 256 := bound;
+                rw(mul_comm(256 ^ k, 256)) in small;
+                ih(_, div_lt_of_lt_mul(_, _, _, small))
+            },
+        }
+    }
+
+    theorem reverse(w: ℕ): ∀ n: ℕ, Bytes::write_le(w, n).rev() = Bytes::write_be(w, n) {
+        match w {
+            0 => λ n => Refl(),
+            Succ(k) with (ih) => λ n => { rw(Bytes::write_le, List::rev, Bytes::write_be, ih); Refl() },
+        }
+    }
+
+    theorem pack_len(w: ℕ, x: BitVec(w * 8)): pack(w, x).len() = w {
+        Bytes::write_le_len(w, x.to_nat())
+    }
+
+    theorem unpack_pack(w: ℕ, x: BitVec(w * 8)): unpack(w, pack(w, x)) = x {
+        have bound := BitVec::to_nat_lt_pow(x);
+        rw(capacity(w)) in bound;
+        rw(unpack, value, pack, reverse, Bytes::be_value_write_be(w, x.to_nat(), fit(w, _, bound)));
+        BitVec::of_nat_to_nat(x)
+    }
+}

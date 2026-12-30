@@ -1,0 +1,57 @@
+// NumericToRawBytes is called with the right numeric kind. A missing
+// conversion, a mismatched kind, or a non-integral result fails here.
+// The caller proofs discharge all three cases on the specified domain.
+import self::element_convert;
+import self::byte_words;
+import self::integral_number;
+
+namespace Numeric {
+    fn as_value(x: Numeric) → Value {
+        match x {
+            AsNumber(n) => Number(n),
+            AsBigInt(z) => BigInt(z),
+        }
+    }
+}
+
+fn ArrayElement::numeric(t: ArrayElement, n: JSNumber, z: ℤ) → Numeric {
+    if t.is_bigint() { AsBigInt(z) } else { AsNumber(n) }
+}
+
+fn ElementConversion::math(op: ElementConversion, v: Numeric) → Option<ℤ> {
+    match (op, v) {
+        (UseInt8, AsNumber(n)) => Number(n.to_int8()).integral_number(),
+        (UseUint8, AsNumber(n)) => Number(n.to_uint8()).integral_number(),
+        (UseUint8Clamp, AsNumber(n)) => Number(n.to_uint8_clamp()).integral_number(),
+        (UseInt16, AsNumber(n)) => Number(n.to_int16()).integral_number(),
+        (UseUint16, AsNumber(n)) => Number(n.to_uint16()).integral_number(),
+        (UseInt32, AsNumber(n)) => Number(n.to_int32()).integral_number(),
+        (UseUint32, AsNumber(n)) => Number(n.to_uint32()).integral_number(),
+        (UseBigInt64, AsBigInt(z)) => Some(BigN::signed(64, z)),
+        (UseBigUint64, AsBigInt(z)) => Some(BigN::unsigned(64, z)),
+        _ => None,
+    }
+}
+
+namespace RawBytes {
+    fn encode(w: ℕ, z: ℤ) → List<u8> {
+        match z {
+            OfNat(n) => pack(w, BitVec::of_nat(n)),
+            NegSucc(_) => pack(w, BigN::word(w * 8, z)),
+        }
+    }
+
+    fn from_integer(w: ℕ, column: Option<ElementConversion>, v: Numeric) → Option<List<u8>> {
+        let convert <- column;
+        let z <- convert.math(v);
+        Some(encode(w, z))
+    }
+
+    fn promote(big: Bool, z: ℤ) → Numeric {
+        if big { AsBigInt(z) } else { AsNumber(SafeInteger::from_integer(z)) }
+    }
+
+    fn to_integer(w: ℕ, unsigned, big: Bool, bs: List<u8>) → Numeric {
+        promote(big, BigN::read(! unsigned, w * 8, unpack(w, bs)))
+    }
+}

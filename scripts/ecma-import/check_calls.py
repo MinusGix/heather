@@ -13,11 +13,12 @@ import bitwise_model
 import number_width
 import radix_model
 import rounding_model
+import raw_model
 import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls
 from contracts import TYPES
-from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, MATH_BUILTINS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
+from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, RAW_HEADERS, MATH_BUILTINS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
                     FORMAT, FORMAT_METHOD, INTERNAL_RECEIVERS, numbered)
 
 # Proxy and callable are overlapping classes. Keep their intersection
@@ -258,7 +259,7 @@ def check_site(rule, site, variables, catalog):
 
 def guard(text):
     if text.startswith(("If ", "Else if ")):
-        match = re.match(r"(?:If |Else if )(.+?), (?:then$|(?:return|throw|set|let) )", text)
+        match = re.match(r"(?:If |Else if )(.+?), (?:then$|(?:return|throw|set|let|reverse) )", text)
         if not match:
             raise ValueError(f"unsupported test {text!r}")
         return "condition", match[1]
@@ -662,8 +663,51 @@ def width_step(rule, flow, text, path, catalog):
     return True
 
 
+def check_bytes(rule, catalog):
+    # raw_model reads all arms together, including the binding of the
+    # conversion column and both joins for the bytes or integer result.
+    _, operation = raw_model.read(rule)
+    variables = initial(rule, catalog)
+    parameter = rule.parameters[1][0]
+    checked = {}
+    binding = None
+    for path, raw in numbered(rule):
+        text = raw.strip().removeprefix("1. ")
+        if operation and text.startswith(f"Let {operation} be "):
+            binding = path
+        test = guard(text)
+        sites = []
+        for site in calls(raw):
+            if site.kind == "closure":
+                if not binding or site.name != operation or site.args != (parameter,) or site.marker != "!":
+                    raise ValueError("expected ! on the bound conversion with the original numeric input")
+                targets = {r.operation: r.tag for r in rule.elements if r.operation}
+                expected = {name for name in raw_model.TAGS if name not in raw_model.FORMATS}
+                if set(targets.values()) != expected:
+                    raise ValueError("incomplete conversion column")
+                for name, tag in targets.items():
+                    d = catalog.get(name)
+                    output = "BigInt" if tag in {"bigint64", "biguint64"} else "IntegralNumber"
+                    if (not d or d.kind != "operation" or d.inputs != ("Value",) or d.required != 1
+                            or not d.completion or d.result != output):
+                        raise ValueError(f"unexpected conversion signature for {name}")
+                data = {"name": site.name, "kind": site.kind, "marker": site.marker, "targets": targets,
+                        "arguments": [argument(parameter, "Number|BigInt", variables, catalog)],
+                        "result": "IntegralNumber|BigInt", "normal_from": [binding],
+                        "normal": "element_calls.hthr / ArrayElement::convert for a matching numeric kind"}
+            else:
+                data = check_site(rule, site, variables, catalog)
+                if data["result"] != "Boolean" or any(arg["refine"] for arg in data["arguments"]):
+                    raise ValueError("expected an element predicate on the original type")
+            sites.append((site, data))
+        checked[path] = test, sites
+    return checked
+
+
 def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
+    if rule.clause in RAW_HEADERS:
+        return check_bytes(rule, catalog)
     # Only the exact throwing guard justifies the Radix refinement.
     if rule.clause == FORMAT:
         radix_model.positional(rule)

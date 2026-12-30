@@ -154,13 +154,16 @@ def uses(index, name):
     for rule in index["rules"]:
         for step in rule["steps"]:
             for call in step["calls"]:
-                if call["name"] != name:
+                target = call.get("targets", {}).get(name)
+                if call["name"] != name and not target:
                     continue
                 where = f"{index['source']}:{step['line']}:{call['columns'][0]}"
                 marker = call["marker"] + " " if call["marker"] else ""
                 result.append(f"  {rule['name']} step {address(step['path'])}  {where}  {marker}{call['text']}")
                 if "reason" in step:
                     result.append(f"    correction: {step['reason']}")
+                if target:
+                    result.append(f"    conversion column for ~{target}~")
                 for arg in arguments(call):
                     if arg["refine"]:
                         evidence = ", ".join(map(address, arg["evidence"]))
