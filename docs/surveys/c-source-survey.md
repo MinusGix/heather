@@ -67,6 +67,13 @@ return](#when-the-machine-reads-half-the-member). Both meet the
 contract. We also [proved agreement between linked clients](#one-caller-two-compilers)
 mixing the two compilers on each target.
 
+[Five flag tests](c-libuv-flags.md) take the automatic checks all the
+way to the C result. For every word, GCC and Clang agree within each
+target. Two functions have a different answer on some inputs across
+targets. A real client requesting `UV_UDP_RECVMMSG` produced the same
+flags in all eight linked programs. One query returned 1 on Linux and
+0 on Windows, as specified by each build.
+
 The [enum comparison](#can-a-correct-getter-give-a-different-answer)
 is the most direct reason to keep the build in the theorem. The very
 same caller, public declarations and getter object gave different answers

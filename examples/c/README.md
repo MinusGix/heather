@@ -498,6 +498,55 @@ for each success. The comparison does not check the value returned
 in RAX. Both `frames.json` and the CSV are indexes. Use the proof
 files to check the individual claims.
 
+### Compare flag tests
+
+[Five of those functions](../../docs/surveys/c-libuv-flags.md) have a
+source rule for tests of bits in an ordinary `unsigned int`.
+From the frame report, recover the original compilation command, check
+the expanded C, measure the member and prove the result on the object.
+Use trusted build trees. This step runs the preprocessors and compilers
+in the compilation database.
+
+```sh
+python3 examples/c/flags.py target/frames/frames.json target/libuv-gcc \
+  --out target/linux-gcc --controls
+python3 examples/c/flags.py target/frames/frames.json target/libuv-clang-22 \
+  --out target/linux-clang --controls
+```
+
+Add `--symbol uv_is_active` to require just that function.
+`receipt.json` records all chosen intervals and declarations, the
+proposed measurements, code and proof results, and the first obstacle
+for other symbols. Read `flags.hthr` to see precisely what passed.
+
+For a cross-target comparison use both full Linux reports above and
+[build the Windows archives](#repeat-the-libuv-experiment) in
+`target/uv-win`. Set `GCC` and `CLANG` to the same GCC and Clang
+used for those builds, and set `MINGW_CC`, `WINE` and the DLL search
+path as for the Windows build.
+
+```sh
+export GCC=gcc CLANG=clang-22
+python3 examples/c/frame.py target/uv-win/{gcc,clang}/CMakeFiles/uv_a.dir \
+  --out target/win-frames
+for cc in gcc clang
+do
+  python3 examples/c/flags.py target/win-frames/frames.json "target/uv-win/$cc" \
+    --out "target/win-$cc" --controls
+done
+python3 examples/c/flag_clients.py "$LIBUV" --sysroot /usr/x86_64-w64-mingw32 \
+  --linux target/linux-{gcc,clang} --windows target/win-{gcc,clang} \
+  --out target/flag-clients --prove --controls
+```
+
+The [client](flags/observe.c) initializes real handles, and runs
+with each combination of compiler and archive on its target. The driver
+records archive membership, direct calls, the bytes in each executable
+and the observed words and answers in `comparison.json`. With `--prove`
+it checks all four sets of declarations again and proves where results
+can differ for a common word. The last two `--controls` try to equate
+results when they differ.
+
 ### Compare function addresses in a Windows DLL
 
 Use a Linux host with `clang-cl`, `lld-link` and GNU objdump with

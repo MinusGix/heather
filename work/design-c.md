@@ -36,6 +36,12 @@ in six builds. It can bound writes by the field lent to a setter
 without a proof written for that function. It leaves the return
 value open.
 
+[Returning to the expanded C](../docs/surveys/c-libuv-flags.md) gave
+a proof of the value for five libuv queries in four builds. For
+`uv_udp_using_recvmmsg` we reproduced a platform difference with
+a public sequence of calls. For `uv_is_active` the theorem describes
+a difference whose reachability needs separate evidence.
+
 [Four archive members](../docs/surveys/c-libuv-buffer.md) implement the
 same struct constructor. One ABI returns two registers. Another puts the
 result in a caller-supplied object with the fields in a different order.

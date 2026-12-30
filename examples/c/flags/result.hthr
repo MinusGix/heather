@@ -1,0 +1,89 @@
+// A comparison is about two actual load computations. Tie the word
+// in each comparison to the result guaranteed at that file's return.
+// For a constant there need not be a word in memory at all.
+export import self::file;
+import std::core::option;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Flag {
+    fn value(
+        t: Target,
+        id: List<Byte>,
+        { file: List<Byte> },
+        { src: Source::Flag::Input },
+        { d: Source::Flag::Definition },
+        { s: Member },
+        { probe: List<ℕ> },
+        { h: Access },
+        { op: u32 → u32 },
+        { code: Code },
+        checked: Certificate(t, file, src, d, s, probe, h, op, code),
+        name: d.id = id,
+        x: u32,
+    ) → u32 {
+        op(h.from_word(x))
+    }
+
+    fn independent(
+        t: Target,
+        id: List<Byte>,
+        { file, decl, body: List<Byte> },
+        { x: u32 },
+        { code: Code },
+        checked: Constant(t, file, id, decl, body, x, code),
+        word: u32,
+    ) → u32 {
+        x
+    }
+
+    struct Observed(t: Target, v: View, x: u32, w: View) {
+        frame: Frame::Returned(t, v, w),
+        result: Act::low(Size::b32, w.gpr.rax) = x,
+    }
+
+    namespace Certificate(
+        { t: Target }, { file: List<Byte> }, { src: Source::Flag::Input }, { d: Source::Flag::Definition },
+        { s: Member }, { probe: List<ℕ> }, { h: Access }, { op: u32 → u32 }, { code: Code },
+        checked: Certificate(t, file, src, d, s, probe, h, op, code),
+    ) {
+        theorem observes(
+            space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, layout: Transfer::Layout(space),
+            own: Rights, v: View,
+            sound: Rights::Sound(own),
+            loaded: checked.Loaded(own, v),
+            call: Called(own, v),
+            at: Field::At(kind, s, space, mem, a, layout, v, t.pointer(v)),
+            x: u32,
+            got: read(s, mem, a) = Some(x),
+            access: own.Reads(h.place(t.pointer(v), s.offset)),
+        ): Eventually(own, Observed(t, v, value(t, d.id, checked, Refl(), x)), v) {
+            have ran := checked.implements(space, mem, a, layout, own, v, sound, loaded, call, at, x, got, access);
+            have on_word: evaluate(src, s, mem, a) = Some(op(h.from_word(x))) := {
+                rw(evaluate, checked.parsed, checked.computes(x));
+                have step: (read(s, mem, a).bind(λ y => Some(d.test.result(y)))) = Some(d.test.result(x)) :=
+                    { rw(got); Refl() };
+                step
+            };
+            Eventually::weaken(own := own, P := Answer(t, src, s, a, mem, v), Q := Observed(t, v, op(h.from_word(x))),
+                v := v, ran, λ w r => Observed::mk(r.frame, Option::some_inj(r.same.symm.trans(on_word))))
+        }
+    }
+
+    namespace Constant(
+        { t: Target }, { file, id, decl, body: List<Byte> }, { x: u32 }, { code: Code },
+        checked: Constant(t, file, id, decl, body, x, code),
+    ) {
+        theorem observes(
+            own: Rights, v: View,
+            sound: Rights::Sound(own),
+            loaded: checked.Loaded(own, v),
+            call: Called(own, v),
+            word: u32,
+        ): Eventually(own, Observed(t, v, independent(t, id, checked, word)), v) {
+            Eventually::weaken(own := own, P := Returned(t, v, x), Q := Observed(t, v, x),
+                v := v, checked.implements(own, v, sound, loaded, call),
+                λ w r => Observed::mk(r.frame, { rw(r.answer); Bits::low32(_) }))
+        }
+    }
+}

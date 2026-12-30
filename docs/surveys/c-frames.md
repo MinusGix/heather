@@ -65,7 +65,9 @@ independent of the twelve used for that survey.
 A frame check cannot tell whether `uv_is_active` tests the correct bit,
 or whether a search stops at the first match. In fact two test functions
 that return **different constants** pass with exactly the same contract.
-For the next level see [the byte search](c-source-survey.md#did-the-compiler-preserve-the-edit)
+[Checking the source of five libuv functions](c-libuv-flags.md)
+settles which bits they test and proves the result in each build.
+See also [the byte search](c-source-survey.md#did-the-compiler-preserve-the-edit)
 and [the zlib caller](c-zlib-migration.md).
 
 ## Why trust the reports?

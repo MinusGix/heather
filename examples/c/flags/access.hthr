@@ -1,0 +1,75 @@
+// The C expression reads a whole initialized unsigned int. The
+// machine only needs the bytes actually addressed by its load.
+export import self::source;
+export import examples::c::field::file;
+export import examples::c::frame::contract;
+import x86::Thread::Words;
+import x86::Thread::Pieces;
+import std::tactic::bv_decide;
+
+namespace C::Object::Flag {
+    fn kind → Field::Kind { Field::Kind::word32(false) }
+
+    fn Member → Sort { Field::Selection(kind) }
+
+    inductive Access {
+        full,
+        byte(index: ℕ),
+    }
+
+    namespace Access(h: Access) {
+        fn start → ℕ {
+            match h {
+                full => 0,
+                byte(i) => i,
+            }
+        }
+
+        fn size → ℕ {
+            match h {
+                full => 4,
+                byte(_) => 1,
+            }
+        }
+
+        fn place(base: Linear, offset: ℕ) → Range {
+            Range::mk(base + bv(offset + h.start(), 64), h.size())
+        }
+
+        fn from_word(x: u32) → u32 {
+            match h {
+                full => x,
+                byte(i) => Bits::zext(32, Bits::lane(x, 8, i)),
+            }
+        }
+
+        fn load(m: Bytewise, a: Linear, n: ℕ) → u32 {
+            match h {
+                full => m.word(32, 4, a + bv(n, 64)),
+                byte(i) => Bits::zext(32, m.word(8, 1, a + bv(n + i, 64))),
+            }
+        }
+    }
+
+    theorem one(m: Bytewise, a: Linear): m.word(8, 1, a) = m(a) {
+        have self: (x: u8) → x = Bits::lane(x, 8, 0) := λ x => by bv_decide;
+        have at := Bytewise::word_lane(m, 8, 1, a, Refl(), 0, le_of_leb(Refl()));
+        rw(Linear::plus_zero) in at;
+        self(_).trans(at)
+    }
+
+    theorem Access::same(
+        h: Access, m: Bytewise, a: Linear, n: ℕ,
+        fits: h.start() + h.size() <= 4,
+    ): h.load(m, a, n) = h.from_word(m.word(32, 4, a + bv(n, 64))) {
+        match h generalizing (fits) {
+            full => Refl(),
+            byte(i) => {
+                have end: i + 1 <= 4 := fits;
+                have lane := Bytewise::word_lane(m, 32, 4, a + bv(n, 64), Refl(), i, by omega);
+                rw(Linear::plus_plus) in lane;
+                cong_fn(λ (x: u8) => Bits::zext(32, x), one(m, _).trans(lane.symm))
+            },
+        }
+    }
+}
