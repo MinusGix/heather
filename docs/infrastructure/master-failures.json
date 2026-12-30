@@ -40,5 +40,11 @@
     "date": "2026-12-30T04:49:15Z",
     "failed": 1,
     "summary": "scripts/test -p heather-k1-cli --test race programs_in_bench_give_the_answers_of_c. 0 passed. kruskal::kruskal_lists needs a buffer as it was before a change or may alias an argument."
+  },
+  {
+    "commit": "5fcd8dd7a60c21f2f86a976e6cc8071cbf961326",
+    "date": "2026-12-30T20:54:33Z",
+    "failed": 1,
+    "summary": "scripts/test --isolate heather-k1-cli executables_with_memory a_program_with_a_vector_gets_memory_by_itself. 0 passed. Building last_first reported four opens of the library. The test allows two."
   }
 ]
