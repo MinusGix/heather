@@ -2004,14 +2004,21 @@ The three languages needed nothing new for this. A call is an instruction, and w
 - **In places**, the arguments must be where the callee's convention wants them, and afterwards every place that it doesn't keep is forgotten, as division does with `rdx`. The plan moves words that are needed later to the stack before the call.
 - **In lines**, `call` with a distance. The lengths of all routines are known before their distances are, since a call always has 5 bytes.
 
+**Stack alignment.** At a System V AMD64 entry, RSP plus eight is a multiple of sixteen. The compiler reserves
+an odd number of eight-byte words for any routine whose word code contains a call. Both the register plan and the
+fallback include the possible extra word before computing the offsets of incoming arguments. Outgoing arguments
+remain at the bottom of the frame. [`caller_frame`](../../lib/native/machine/program.hthr) proves the parity for
+the default plan, including fallback. [`aligned_body`](../../lib/native/machine/routine.hthr) relates an aligned entry
+to the RSP in the body. A leaf keeps its original frame size. A custom plan must establish its own alignment.
+
 **How deep calls go decides how much stack they need.** The theorem goes by the depth. A call that is one level less deep has been proved already, and that is the meaning of the `call` instruction. For each level a routine needs
 its own slots and one word for the address to return to. `room` takes the largest of what the routines that are called need:
 
 ```heather
-theorem fibonacci_room(depth: Nat): room(…, depth)(fibonacci) = 3 * depth
+theorem fibonacci_room(depth: Nat): room(…, depth)(fibonacci) = 4 * depth
 ```
 
-That is two slots and the address to return to. `fibonacci` calls itself for `n - 1`, and `n - 2` is [the next round of a loop](#a-call-of-itself-at-the-end).
+That is two slots, one alignment word and the address to return to. `fibonacci` calls itself for `n - 1`, and `n - 2` is [the next round of a loop](#a-call-of-itself-at-the-end).
 
 - **Without recursion**, `room` is one number for the program, and `native_answers` doesn't mention the depth. `no_recursion` is the test for it: neither the routine nor one that it gets to can come back to itself.
 - **With recursion** it grows with the depth, and the depth depends on the arguments. `compiled_right` says it for each depth. Whoever starts the program must give it that much stack, or show that the depth is small. A processor

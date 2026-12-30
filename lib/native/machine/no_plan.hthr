@@ -524,7 +524,8 @@ namespace Native {
         let up := flow_over(usual_convention, picked.code);
         let n := words_of(edges_for(v, params), ways, picked.code);
         let more := flow_more(picked.code);
-        let own := up + (n + more);
+        let own := frame_words(picked.code, up + (n + more));
+        have room := frame_enough(picked.code, up + (n + more));
         let m := all_slots(own, v);
         let k := words - 6;
         have address_: usable(up, n, m, 15 + own) := above_usable(up, n, m, own, by omega, by omega);

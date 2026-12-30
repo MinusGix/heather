@@ -4,6 +4,8 @@
 import std::core;
 import std::core::loop;
 import std::num::nat;
+import std::data::bitvec::signed;
+import x86::Thread::View::{ View };
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Base::Size;
@@ -165,6 +167,43 @@ namespace Native {
         moves: Plan,
     }
 
+    // A CALL pushes one word. At a System V entry rsp is 8 modulo
+    // 16, so every routine that calls another needs an odd number of
+    // frame words before the next CALL. This includes internal calls
+    // on a path to an imported function. Leaves need no padding.
+    fn makes_call(c: WordFlow) → Bool {
+        match c {
+            go(_) => false,
+            run(i, _) with (rest) => match i {
+                call(_) => true,
+                _ => rest,
+            },
+            branch(_, _, _) with (yes, no) => yes || no,
+            block(_, _) with (first, then) => first || then,
+            repeat(_) with (body) => body,
+        }
+    }
+
+    // Pad above outgoing arguments, before locating the incoming
+    // stack arguments and the return address.
+    fn frame_words(c: WordFlow, n: ℕ) → ℕ { n + way(makes_call(c), Succ(n) % 2, 0) }
+
+    theorem frame_enough(c: WordFlow, n: ℕ): n <= frame_words(c, n) { rw(frame_words); by omega }
+
+    theorem frame_odd(c: WordFlow, n: ℕ, calls: makes_call(c) = true): frame_words(c, n) % 2 = 1 {
+        rw(frame_words, calls);
+        have odd: (n + Succ(n) % 2) % 2 = 1 := by omega;
+        odd
+    }
+
+    theorem frame_limit(c: WordFlow, n: ℕ): frame_words(c, n) <= Succ(n) {
+        have one: (b: Bool) → n + way(b, Succ(n) % 2, 0) <= Succ(n) := λ b => match b {
+            true => (by omega: n + Succ(n) % 2 <= Succ(n)),
+            false => (by omega: n + 0 <= Succ(n)),
+        };
+        one(makes_call(c))
+    }
+
     // The slots that a routine sees: its own, the return address, and the arguments that
     // are on the stack.
     fn all_slots(own: ℕ, v: Convention) → ℕ { Succ(own) + v.over }
@@ -183,9 +222,46 @@ namespace Native {
         let done := assign(all_slots(p.own, v), conv, picked.code)(p.moves, known_last(u, x, ways), known_first(u, x));
         let up := flow_over(conv, picked.code);
         let n := words_of(x, ways, picked.code);
-        let own := up + (n + flow_more(picked.code));
+        let own := frame_words(picked.code, up + (n + flow_more(picked.code)));
         let u' := from_inside(own, v);
         Finished::mk(and_then(has_places(v, params, ways), and_then(picked.ok, done.ok || unplanned_ok(up, n, all_slots(own, v), conv, u', picked.code))), picked.code, way(done.ok, done.code, unplanned(up, conv, u', x, ways, picked.code)), way(done.ok, p.own, own))
+    }
+
+    // The assignment either keeps the plan or falls back to the
+    // all-stack layout. Both paths make room for the next CALL.
+    theorem callers_odd(
+        conv: Routine → Convention, p: Planned, v: Convention, params: List<Ty>, ways: Ways, picked: Picked,
+        calls: makes_call(picked.code) = true, planned: p.own % 2 = 1,
+    ): finish_with(conv, p, v, params, ways, picked).slots % 2 = 1 {
+        let x := edges_for(v, params);
+        let u := from_inside(p.own, v);
+        let done := assign(all_slots(p.own, v), conv, picked.code)(p.moves, known_last(u, x, ways), known_first(u, x));
+        let n := flow_over(conv, picked.code) + (words_of(x, ways, picked.code) + flow_more(picked.code));
+        have both: (b: Bool) → way(b, p.own, frame_words(picked.code, n)) % 2 = 1 := λ b => match b {
+            true => planned,
+            false => frame_odd(picked.code, n, calls),
+        };
+        both(done.ok)
+    }
+
+    // At entry the return address is in slot n. The machine invariant
+    // puts RSP at the bottom of that frame during the body, including
+    // immediately before a nested CALL. Work modulo 2^64 throughout.
+    theorem aligned_body(
+        { own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, n: ℕ,
+        odd: n % 2 = 1,
+        entry: slot_at(f, n).to_nat() % 16 = 8,
+        body: Holds(own, f, s, v),
+    ): v.gpr.rsp.to_nat() % 16 = 0 {
+        rw(body.sp);
+        rw(slot_at, BitVec::to_nat_add_mod, BitVec::to_nat_of_nat_mod) in entry;
+        have four: (x: ℕ) → (x % 2 ^ 64) % 16 = x % 16 :=
+            λ x => mod_mul_mod(x, 16, 2 ^ 60, le_of_leb(Refl()), le_of_leb(Refl()));
+        rw(four) in entry;
+        have low: (8 * n % 2 ^ 64) % 16 = 8 * n % 16 := four(8 * n);
+        have add: (x, y: ℕ) → (x + y) % 16 = (x + y % 16) % 16 := λ x y => by omega;
+        rw(add(f.sp.to_nat(), 8 * n % 2 ^ 64), low) in entry;
+        by omega
     }
 
     // ## Bytes

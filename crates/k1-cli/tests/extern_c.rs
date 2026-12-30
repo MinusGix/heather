@@ -351,6 +351,97 @@ int main(void) {
 }
 
 #[test]
+fn extern_c_keeps_the_callers_stack_aligned() {
+    let at = Place::new("extern_c_rsp");
+    at.write(
+        "caller.hthr",
+        r#"import std::word;
+
+extern C fn residue() → u64;
+
+extern C fn aligned() → Bool;
+
+extern C fn stacked(a, b, c, d, e, f, g, h: u64) → u64;
+
+fn straight() → u64 { residue() }
+
+fn through_guard() → Bool { aligned() }
+
+fn reverse(a, b, c, d, e, f, g, h: u64) → u64 { stacked(h, g, f, e, d, c, b, a) }
+
+fn forward(a, b, c, d, e, f, g, h: u64) → u64 { stacked(a, b, c, d, e, f, g, h) }
+"#,
+    );
+    let (ok, said) = heather_beside(
+        &at,
+        &[
+            "build", "caller.hthr",
+            "--export", "straight",
+            "--export", "through_guard",
+            "--export", "forward",
+            "--export", "reverse",
+            "--obj", "caller.o",
+            "--header", "caller.h",
+            "--proof", "caller_proof.hthr",
+        ],
+    );
+    assert!(ok, "heather build failed:\n{said}");
+    let (ok, said) = heather_beside(&at, &["check", "--allow-axioms", "caller_proof.hthr"]);
+    assert!(ok, "proof failed:\n{said}");
+
+    // Observe RSP before any C prologue. A valid entry has RSP + 8 divisible by 16.
+    // The Bool result takes an extra call through a return check. For the eight-argument
+    // calls, also encode the first, seventh and eighth arguments in the low digits.
+    at.write(
+        "receive.S",
+        r#".text
+.globl residue
+residue:
+    lea 8(%rsp), %rax
+    and $15, %eax
+    ret
+
+.globl aligned
+aligned:
+    lea 8(%rsp), %rax
+    and $15, %eax
+    sete %al
+    ret
+
+.globl stacked
+stacked:
+    lea 8(%rsp), %rax
+    and $15, %eax
+    shl $32, %rax
+    add %rdi, %rax
+    imul $10, 8(%rsp), %rdx
+    add %rdx, %rax
+    imul $100, 16(%rsp), %rdx
+    add %rdx, %rax
+    ret
+.section .note.GNU-stack,"",@progbits
+"#,
+    );
+    at.write(
+        "main.c",
+        r#"#include <stdio.h>
+#include <inttypes.h>
+#include "caller.h"
+
+int main(void) {
+    printf("%" PRIu64 " %d %" PRIu64 " %" PRIu64 "\n",
+           straight(), (int)through_guard(),
+           forward(1, 2, 3, 4, 5, 6, 7, 8),
+           reverse(1, 2, 3, 4, 5, 6, 7, 8));
+    return 0;
+}
+"#,
+    );
+    run_cmd(&at, "cc", &["-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", "main.c", "caller.o", "receive.S", "-o", "driver"]);
+    assert_eq!(run_cmd(&at, "./driver", &[]).trim(), "0 1 871 128");
+}
+
+#[test]
 fn extern_c_mixed_with_heather_extern_links_and_runs() {
     let at = Place::new("extern_c_mixed_heather");
     at.write("callee.hthr", "import std::std;\nfn triple(x: u64) → u64 { x * 3 }\n");

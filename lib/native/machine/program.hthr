@@ -647,8 +647,20 @@ namespace Native {
         let up := flow_over(conv, picked.code);
         let p :=
             plan_flow(up, conv, picked.code)(λ l => Live::mk(wanted(ends(l)), [])).given_(ends).plan(known_first(u, e));
-        let own := plan_slots(p)(up);
+        let own := frame_words(picked.code, plan_slots(p)(up));
         Planned::mk(own, lowered(own, p))
+    }
+
+    theorem caller_frame(conv: Routine → Convention, x: Part, picked: Picked, calls: makes_call(picked.code) = true):
+        finish_with(conv, choose_plan(conv, x, picked), conv(x.f), x.f.params, x.f.ways, picked).slots % 2 = 1
+    {
+        let e := edges_for(conv(x.f), x.f.params);
+        let u := from_inside(plenty, conv(x.f));
+        let ends := known_last(u, e, x.f.ways);
+        let up := flow_over(conv, picked.code);
+        let p :=
+            plan_flow(up, conv, picked.code)(λ l => Live::mk(wanted(ends(l)), [])).given_(ends).plan(known_first(u, e));
+        callers_odd(conv, choose_plan(conv, x, picked), conv(x.f), x.f.params, x.f.ways, picked, calls, frame_odd(picked.code, plan_slots(p)(up), calls))
     }
 
     fn compile(target: Target, conv: Routine → Convention, parts: List<Part>) → Compiled {

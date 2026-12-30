@@ -411,7 +411,8 @@ namespace Native {
             assign(all_slots(plan.own, v), conv, picked.code)(plan.moves, known_last(u, x, ways), known_first(u, x));
         let up := flow_over(conv, picked.code);
         let n := words_of(x, ways, picked.code);
-        let more := up + (n + flow_more(picked.code));
+        let more := frame_words(picked.code, up + (n + flow_more(picked.code)));
+        have room := le_trans(frame_enough(picked.code, up + (n + flow_more(picked.code))), room_for(more, v.over));
         let u' := from_inside(more, v);
         let safe := unplanned(up, conv, u', x, ways, picked.code);
         let K := calls_of(A, few_of(params), D, sums, WorldOnTheWay(may, ways, r, s.mem.world));
@@ -420,7 +421,7 @@ namespace Native {
             true =>
                 λ yes slots given => planned_right(f, A, D, conv, sums, WD, told, all, same_all, u, params, ways, code, plan.moves, vs, r, s, x.first, all_slots(plan.own, v), slots, Good::mk(b.fst, fits), yes, stocked, clear, given, goes),
             false =>
-                λ no slots given => unplanned_right(f, A, D, conv, sums, WD, told, all, same_all, u', params, ways, code, vs, r, s, x.first, inside_count(more, v), up, eq_subst_l(λ (k: ℕ) => more <= k, slots, room_for(more, v.over)), same_word_count(more, v, _, enough), Good::mk(b.fst, fits), eq_subst_l(λ (m: ℕ) => unplanned_ok(up, n, m, conv, u', picked.code), slots, cong_fn(λ (c: Bool) => c || unplanned_ok(up, n, all_slots(more, v), conv, u', picked.code), no).symm.trans(b.snd)), stocked, clear, given, goes),
+                λ no slots given => unplanned_right(f, A, D, conv, sums, WD, told, all, same_all, u', params, ways, code, vs, r, s, x.first, inside_count(more, v), up, eq_subst_l(λ (k: ℕ) => up + (n + flow_more(picked.code)) <= k, slots, room), same_word_count(more, v, _, enough), Good::mk(b.fst, fits), eq_subst_l(λ (m: ℕ) => unplanned_ok(up, n, m, conv, u', picked.code), slots, cong_fn(λ (c: Bool) => c || unplanned_ok(up, n, all_slots(more, v), conv, u', picked.code), no).symm.trans(b.snd)), stocked, clear, given, goes),
         };
         by_(done.ok, Refl(), slots, given)
     }
