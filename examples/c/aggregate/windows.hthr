@@ -1,0 +1,83 @@
+// Microsoft x64. The caller passes the result buffer in RCX.
+// Authorize writes only to the two fields. The buffer may not
+// overlap the return address. Nothing is read from the pointee.
+export import self::stores;
+import x86::State::Regs;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import std::core::bool;
+import std::tactic::bv_decide;
+
+namespace C::Object::Aggregate {
+    fn length_at(out: Linear) → Range { Range::mk(out, 4) }
+
+    fn base_at(out: Linear) → Range { Range::mk(out + bv(8, 64), 8) }
+
+    fn length(out: Linear, n: u32) → Slot { Slot::mk(length_at(out), n, le_of_leb(Refl())) }
+
+    fn base(out, p: Linear) → Slot { Slot::mk(base_at(out), p, le_of_leb(Refl())) }
+
+    fn written(out, a: Linear) → Bool {
+        Frame::inside(length_at(out), a) || Frame::inside(base_at(out), a)
+    }
+
+    theorem split(out: Linear): length_at(out).Apart(base_at(out)) {
+        have lo: ble(4, Bits::toNat((out + bv(8, 64)) - out)) := by bv_decide;
+        have hi: ble(8, Bits::toNat(out - (out + bv(8, 64)))) := by bv_decide;
+        Range::apart(_, _, le_of_leb(lo), le_of_leb(hi))
+    }
+
+    fn Separate(v: View) → Sort { Range::mk(v.gpr.rcx, 16).Apart(v.top()) }
+
+    theorem low(v: View, h: Separate(v)): length_at(v.gpr.rcx).Apart(v.top()) {
+        have part := Range::part(v.gpr.rcx, 16, 0, 4, le_of_leb(Refl()));
+        rw(Linear::plus_zero) in part;
+        λ a in_ => h(a, part(a, in_))
+    }
+
+    theorem high(v: View, h: Separate(v)): base_at(v.gpr.rcx).Apart(v.top()) {
+        λ a in_ => h(a, Range::part(v.gpr.rcx, 16, 8, 8, le_of_leb(Refl()), a, in_))
+    }
+
+    fn arg(v: View) → u32 { Act::low(Size::b32, v.gpr.r8) }
+
+    fn first(v: View) → Slot { length(v.gpr.rcx, arg(v)) }
+
+    fn second(v: View) → Slot { base(v.gpr.rcx, v.gpr.rdx) }
+
+    theorem length_first(v: View, h: Separate(v)): Stored(first(v), second(v), v, second(v).put(first(v).put(v.mem))) {
+        pair(first(v), second(v), v, split(v.gpr.rcx), low(v, h), high(v, h))
+    }
+
+    theorem base_first(v: View, h: Separate(v)): Stored(first(v), second(v), v, first(v).put(second(v).put(v.mem))) {
+        pair(second(v), first(v), v, Range::swap(_, _, split(v.gpr.rcx)), high(v, h), low(v, h)).swap
+    }
+
+    struct InMemory(v: View, p: Linear, n: u32, w: View) {
+        back: HasReturned(v, w),
+        vectors: w.vec = v.vec,
+        extra: Frame::additional(Target::windows, v, w),
+        address: w.gpr.rax = v.gpr.rcx,
+        contents: Stored(length(v.gpr.rcx, n), base(v.gpr.rcx, p), v, w.mem),
+    }
+
+    namespace InMemory({ v: View }, { p: Linear }, { n: u32 }, { w: View }, h: InMemory(v, p, n, w)) {
+        theorem read_length: w.mem.word(32, 4, v.gpr.rcx) = n { h.contents.one }
+
+        theorem read_base: w.mem.word(64, 8, v.gpr.rcx + bv(8, 64)) = p { h.contents.other }
+
+        // A property of these instructions. C alone permits padding to change.
+        theorem padding(i: ℕ, small: i < 4): w.mem(v.gpr.rcx + bv(4 + i, 64)) = v.mem(v.gpr.rcx + bv(4 + i, 64)) {
+            let x := v.gpr.rcx;
+            have lower: (k: u64) → blt(k.to_nat(), 4)
+                → Frame::inside(length_at(x), x + (4 + k)) = false := λ k g => by bv_decide;
+            have upper: (k: u64) → blt(k.to_nat(), 4)
+                → Frame::inside(base_at(x), x + (4 + k)) = false := λ k g => by bv_decide;
+            have ok := leb_true(at_most_below(_, i, 4, Bits::at_most(i), small));
+            have add: bv(4 + i, 64) = bv(4, 64) + bv(i, 64) := BitVec::of_nat_add(64, 4, i);
+            rw(add);
+            h.contents.rest(_, lower(_, ok), upper(_, ok))
+        }
+    }
+}

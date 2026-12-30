@@ -36,6 +36,11 @@ in six builds. It can bound writes by the field lent to a setter
 without a proof written for that function. It leaves the return
 value open.
 
+[Four archive members](../docs/surveys/c-libuv-buffer.md) implement the
+same struct constructor. One ABI returns two registers. Another puts the
+result in a caller-supplied object with the fields in a different order.
+These proofs need separate layout and calling convention checks.
+
 We checked [84 of 1,910 definitions across twelve zlib builds](../docs/surveys/c-zlib-functions.md),
 including the actual bytes of a setter and two observers. Replacing a
 size calculation worked at a call site. Another build had inlined it.

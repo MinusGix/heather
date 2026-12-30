@@ -1,0 +1,91 @@
+// The same call at the C boundary. The ABI determines which argument
+// registers to inspect, the writable bytes, and where the result lives.
+export import self::windows;
+export import self::lower;
+export import examples::c::pointer::layout;
+import std::core::bool;
+import std::core::option;
+import x86::State::Regs;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Aggregate {
+    fn model(t: Target) → DataModel {
+        match t {
+            sysv => DataModel::lp64,
+            windows => DataModel::llp64,
+        }
+    }
+
+    fn lower(t: Target, s: Source::Aggregate::Fields) → Sort {
+        match t {
+            sysv => Source::Aggregate::RegisterPair(s),
+            windows => Source::Aggregate::Hidden(s),
+        }
+    }
+
+    fn pointer(t: Target, v: View) → Linear {
+        match t {
+            sysv => v.gpr.rdi,
+            windows => v.gpr.rdx,
+        }
+    }
+
+    fn count(t: Target, v: View) → u32 {
+        match t {
+            sysv => Act::low(Size::b32, v.gpr.rsi),
+            windows => arg(v),
+        }
+    }
+
+    fn output(t: Target, v: View) → Linear → Bool {
+        match t {
+            sysv => λ _ => false,
+            windows => written(v.gpr.rcx),
+        }
+    }
+
+    fn grant(t: Target, v: View, code: Linear → Option<Byte>) → Rights {
+        Rights(reads = Frame::inside(v.top()), writes = output(t, v), code = code, features = [])
+    }
+
+    fn Room(t: Target, v: View) → Sort {
+        match t {
+            sysv => Unit,
+            windows => Separate(v),
+        }
+    }
+
+    struct Ready(t: Target, own: Rights, v: View) {
+        call: Called(own, v),
+        apart: Room(t, v),
+        write: (a: Linear) → output(t, v, a) = true → own.writes(a) = true,
+    }
+
+    namespace Ready({ own: Rights }, { v: View }, g: Ready(Target::windows, own, v)) {
+        theorem len: own.Writes(length_at(v.gpr.rcx)) {
+            λ a h => g.write(a, Bool::or_true_iff(a := Frame::inside(length_at(v.gpr.rcx), a),
+                b := Frame::inside(base_at(v.gpr.rcx), a)).mpr(Inl(leb_true(h))))
+        }
+
+        theorem ptr: own.Writes(base_at(v.gpr.rcx)) {
+            λ a h => g.write(a, Bool::or_true_iff(a := Frame::inside(length_at(v.gpr.rcx), a),
+                b := Frame::inside(base_at(v.gpr.rcx), a)).mpr(Inr(leb_true(h))))
+        }
+    }
+
+    struct InRegisters(v: View, p: Linear, n: u32, w: View) {
+        frame: Frame::Returned(Target::sysv, v, w),
+        base: w.gpr.rax = p,
+        length: w.gpr.rdx = BitVec::of_nat(n.to_nat()),
+    }
+
+    fn Returned(t: Target, v: View, p: Linear, n: u32, w: View) → Sort {
+        match t {
+            sysv => InRegisters(v, p, n, w),
+            windows => InMemory(v, p, n, w),
+        }
+    }
+
+    fn ResultAt(t: Target, v: View) → View → Sort { Returned(t, v, pointer(t, v), count(t, v)) }
+}

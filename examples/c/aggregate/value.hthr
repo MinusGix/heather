@@ -1,0 +1,73 @@
+// A struct value has two initialized members. There is no value here
+// for any padding bytes between them. Neither assignment dereferences p.
+export import self::source;
+export import examples::c::pointer::heap;
+import std::core::option;
+import std::data::bitvec::nat;
+
+namespace C::Source::Aggregate {
+    struct Value {
+        base: Store::Pointer,
+        count: u32,
+    }
+
+    struct Local {
+        base: Option<Store::Pointer>,
+        count: Option<u32>,
+    }
+
+    fn Local::put(v: Local, a: Assignment, p: Store::Pointer, n: u32) → Local {
+        match a {
+            pointer(input) => Local::mk(Some(if input { p } else { None }), v.count),
+            length(input) => Local::mk(v.base, Some(if input { n } else { 0 })),
+        }
+    }
+
+    fn evaluate(f: Function, p: Store::Pointer, n: u32) → Option<Value> {
+        let start := Local::mk(None, None);
+        let end := start.put(f.first, p, n).put(f.second, p, n);
+        let a <- end.base;
+        let b <- end.count;
+        Some(Value::mk(a, b))
+    }
+
+    // Both targets represent every unsigned int in unsigned long.
+    // Use the input width for the mathematical value and the target
+    // width for its representation, including the high 32 bits on LP64.
+    fn Value::length(v: Value, m: DataModel) → BitVec(8 * m.long_bytes()) {
+        BitVec::of_nat(v.count.to_nat())
+    }
+
+    theorem exact(v: Value, m: DataModel): v.length(m).to_nat() = v.count.to_nat() {
+        have bound := BitVec::to_nat_lt_pow(v.count);
+        match m {
+            lp64 => BitVec::to_nat_of_nat(64, v.count.to_nat(), by omega),
+            llp64 => BitVec::to_nat_of_nat(32, v.count.to_nat(), bound),
+        }
+    }
+
+    fn run(m: DataModel, file: File, space: Store::Space, p: Store::Pointer, n: u32) → Option<Value> {
+        let f <- read(m, file);
+        <- Option::guard(Store::Pointers::valid(space, p));
+        evaluate(f, p, n)
+    }
+
+    struct Constructor(m: DataModel, file: File, name: Text, fields: Fields) {
+        function: Function,
+        parsed: read(m, file) = Some(function),
+        named: function.id = name,
+        members: function.fields = fields,
+        copies: (p: Store::Pointer) → (n: u32) → evaluate(function, p, n) = Some(Value::mk(p, n)),
+    }
+
+    namespace Constructor({ m: DataModel }, { file: File }, { name: Text }, { fields: Fields },
+        c: Constructor(m, file, name, fields)) {
+        theorem value(
+            space: Store::Space, p: Store::Pointer, n: u32,
+            valid: Store::Pointers::valid(space, p) = true,
+        ): run(m, file, space, p, n) = Some(Value::mk(p, n)) {
+            rw(run, c.parsed, valid);
+            c.copies(p, n)
+        }
+    }
+}

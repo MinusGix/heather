@@ -1,0 +1,56 @@
+// Reuse the native library for natural struct layout and SysV
+// classification. Map char * to its storage class only here. It is
+// still a char * in the reader, never a license to read uint8_t.
+export import self::value;
+export import native::c_abi::types;
+export import native::c_abi::layout;
+export import native::c_abi::sysv;
+
+namespace C::Source::Aggregate {
+    fn storage(m: DataModel, s: Fields) → List<Native::CAbi::CField> {
+        let p := Native::CAbi::CField::mk(s.base, Native::CAbi::CType::ptr(false, Native::CAbi::CIntWidth::w8));
+        let width := match m {
+            lp64 => Native::CAbi::CIntWidth::w64,
+            llp64 => Native::CAbi::CIntWidth::w32,
+        };
+        let n := Native::CAbi::CField::mk(s.count, Native::CAbi::CType::uint(width));
+        if s.pointer_first { [p, n] } else { [n, p] }
+    }
+
+    // Microsoft x64, restricted to these plain C records. A record
+    // fitting in two general registers is not returned in a pair.
+    fn microsoft(size: ℕ) → Native::CAbi::ReturnLowering {
+        if size == 1 || size == 2 || size == 4 || size == 8 {
+            Native::CAbi::ReturnLowering::regs([Native::CAbi::REG_RAX])
+        } else {
+            Native::CAbi::ReturnLowering::hidden_sret
+        }
+    }
+
+    fn lowering(m: DataModel, s: Fields) → Native::CAbi::ReturnLowering {
+        let fields := storage(m, s);
+        match m {
+            lp64 => Native::CAbi::classify_struct_return(fields),
+            llp64 => microsoft(Native::CAbi::struct_layout(fields).size),
+        }
+    }
+
+    fn measurements(m: DataModel, s: Fields) → Option<List<ℕ>> {
+        let layout := Native::CAbi::struct_layout(storage(m, s));
+        let base <- layout.offsets.get(if s.pointer_first { 0 } else { 1 });
+        let count <- layout.offsets.get(if s.pointer_first { 1 } else { 0 });
+        Some([layout.size, layout.align, base, count, 8, m.long_bytes(), 4])
+    }
+
+    struct RegisterPair(s: Fields) {
+        order: s.pointer_first = true,
+        layout: Native::CAbi::struct_layout(storage(DataModel::lp64, s)) = Native::CAbi::StructLayout::mk([0, 8], 16, 8),
+        result: lowering(DataModel::lp64, s) = Native::CAbi::ReturnLowering::regs(Native::CAbi::SYSV_RET_REGS),
+    }
+
+    struct Hidden(s: Fields) {
+        order: s.pointer_first = false,
+        layout: Native::CAbi::struct_layout(storage(DataModel::llp64, s)) = Native::CAbi::StructLayout::mk([0, 8], 16, 8),
+        result: lowering(DataModel::llp64, s) = Native::CAbi::ReturnLowering::hidden_sret,
+    }
+}

@@ -885,6 +885,25 @@ lengths and `different_bytes` differences at equal lengths.
 `left` and `right` mean only GCC or only Clang had a symbol. For
 `no_left_range` and `no_right_range` both had the symbol.
 
+### Compare a struct return
+
+With the same source, drivers and `libuv.py` outputs, check the
+definition, type declarations, [two calling conventions](../../docs/surveys/c-libuv-buffer.md)
+and all four archive members for `uv_buf_init`.
+
+```sh
+python3 examples/c/aggregate.py "$LIBUV" \
+  --linux target/uv-linux --windows target/uv-win \
+  --sysroot /usr/x86_64-w64-mingw32 --out target/uv-buffer \
+  --prove --controls
+```
+
+To run only the Linux cases remove `--windows` and `--sysroot`.
+Each pair of clients calls both archives. The driver stores a receipt
+with source and object digests, measured layouts, entry bytes, proof
+inputs and results. The controls exchange the members and change the
+two field assignments separately. All six changed claims must fail.
+
 ### Follow allocator callbacks
 
 Keep the builds and their original source in place. These commands use
