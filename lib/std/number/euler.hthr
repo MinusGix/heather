@@ -61,7 +61,7 @@ theorem mem_units({ n: ℕ }, pos: 0 < n, x: Mod(n)): Mem(x, units(n)) ↔ Inver
         have same: (↑k: Mod(n)) = x := Mod::of_nat_remainder(pos, x);
         rw(-same) in h;
         have here: Mem(k, coprimes(n)) := mem_coprimes(n, k).mpr(⟨Mod::remainder_lt(pos, x), Invertible::coprime(h)⟩);
-        mem_move(_, x, units(n), same, mem_map(k, coprimes(n), λ k => (↑k: Mod(n)), here))
+        mem_move(same, mem_map(k, coprimes(n), λ k => (↑k: Mod(n)), here))
     };
 }
 
@@ -94,7 +94,7 @@ theorem euler_pos({ n: ℕ }, pos: 0 < n, { a: Mod(n) }, h: Invertible(a)): a ^ 
     ?onto := λ y m => {
         have back: a * (h.witness * y) = y := by ring(h.proof);
         have source: Mem(h.witness * y, us) := here(_).mpr(Invertible::mul(Invertible::inverse(h), here(y).mp(m)));
-        mem_move(_, y, _, back, mem_map(h.witness * y, us, λ x => a * x, source))
+        mem_move(back, mem_map(h.witness * y, us, λ x => a * x, source))
     };
 }
 

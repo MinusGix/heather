@@ -10,6 +10,7 @@
 //! All indices are absolute environment IDs.
 
 use k1::{Decl, Draft, Entry, Env, Expr, LevelExpr, Node::*};
+use std::collections::HashMap;
 
 /// Number of kernel declarations installed by [`NatPrelude`].
 pub const BLOCK_LEN: usize = 60;
@@ -68,10 +69,38 @@ pub fn nat_sub(a: Expr, b: Expr) -> Expr {
 
 /// Replace every occurrence of constant `id` in `t`, passing binder depth to `new`.
 pub fn replaced(t: &Expr, id: u32, new: &dyn Fn(u32) -> Expr, depth: u32) -> k1::Result<Expr> {
-    if matches!(&**t, Const(i, _) if *i == id) {
-        return Ok(new(depth));
+    fn go(
+        t: &Expr,
+        id: u32,
+        new: &dyn Fn(u32) -> Expr,
+        depth: u32,
+        memo: &mut HashMap<(usize, u32), Expr>,
+    ) -> k1::Result<Expr> {
+        let key = ((&**t as *const k1::Node) as usize, depth);
+        if let Some(hit) = memo.get(&key) {
+            return Ok(hit.clone());
+        }
+        let out = if matches!(&**t, Const(i, _) if *i == id) {
+            new(depth)
+        } else {
+            let mut changed = false;
+            let mapped = t.map(
+                &mut (&mut *memo, &mut changed),
+                |(memo, changed), e, d| {
+                    let r = go(e, id, new, depth + d, memo)?;
+                    if !std::ptr::eq(&*r, &**e) {
+                        **changed = true;
+                    }
+                    Ok(r)
+                },
+                |_, l| Ok(l.clone()),
+            )?;
+            if changed { mapped.expr() } else { t.clone() }
+        };
+        memo.insert(key, out.clone());
+        Ok(out)
     }
-    Ok(t.map(&mut (), |_, e, d| replaced(e, id, new, depth + d), |_, l| Ok(l.clone()))?.expr())
+    go(t, id, new, depth, &mut HashMap::new())
 }
 
 /// Absolute IDs of closed monomorphic constants. Addition and multiplication

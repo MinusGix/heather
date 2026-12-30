@@ -5,6 +5,7 @@ use std::{fs, path::Path};
 pub struct Args<'a> {
     options: HashMap<&'a str, &'a str>,
     pub exports: Vec<&'a str>,
+    pub externs: Vec<&'a str>,
     pub paths: Vec<&'a str>,
 }
 
@@ -35,6 +36,8 @@ impl<'a> Args<'a> {
                     return Err(format!("duplicate export {value}"));
                 }
                 result.exports.push(value);
+            } else if key == "--extern" {
+                result.externs.push(value);
             } else if result.options.insert(key, value).is_some() {
                 return Err(format!("duplicate option {key}"));
             }

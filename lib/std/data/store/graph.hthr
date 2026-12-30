@@ -222,25 +222,25 @@ namespace Store {
     fn bump_checked(s: Store<GraphNode>, k: Key) → Store<GraphNode> { s.bump_checked_by(k, s.check(k), Refl()) }
 
     theorem bump_checked_by_valid(
-        s: Store<GraphNode>, k: Key, valid: s.check(k), c: Bool, e: s.check(k) = c,
+        s: Store<GraphNode>, k: Key, valid: s.check(k), { c: Bool }, e: s.check(k) = c,
     ): s.bump_checked_by(k, c, e) = s.bump(k, valid) {
         cong_fn(λ (b: Bool) => Bool::select(b, s.bump(k, valid), s), e.symm.trans(valid))
     }
 
     theorem bump_checked_valid(s: Store<GraphNode>, k: Key, valid: s.check(k)): s.bump_checked(k) = s.bump(k, valid) {
-        s.bump_checked_by_valid(k, valid, s.check(k), Refl())
+        s.bump_checked_by_valid(k, valid, Refl())
     }
 
     theorem bump_checked_by_invalid(
         s: Store<GraphNode>, k: Key,
         invalid: ¬s.check(k),
-        c: Bool, e: s.check(k) = c,
+        { c: Bool }, e: s.check(k) = c,
     ): s.bump_checked_by(k, c, e) = s {
         cong_fn(λ (b: Bool) => Bool::select(b, Store::mk(s.slots.update(k.index, bump_slot)), s), e.symm.trans(Bool::eq_false_of_not_true(invalid)))
     }
 
     theorem bump_checked_invalid(s: Store<GraphNode>, k: Key, invalid: ¬s.check(k)): s.bump_checked(k) = s {
-        s.bump_checked_by_invalid(k, invalid, s.check(k), Refl())
+        s.bump_checked_by_invalid(k, invalid, Refl())
     }
 
     theorem bump_checked_shared(

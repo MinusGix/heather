@@ -426,7 +426,9 @@ impl Elab<'_, '_> {
     pub(super) fn class_function(&mut self, f: E, sort: E, rest: E, carrier: E, d: usize) -> Result<std::result::Result<((E, E), Vec<u32>), Option<String>>> {
         let level = self.carrier_level(carrier, d)?;
         let own = self.a.put(Sort(level))?;
-        self.a.attempt(self.module, sort, own, false)?;
+        if let Err(e) = self.a.attempt(self.module, sort, own, false) {
+            return if e.is_resource_error() { Err(e) } else { Ok(Err(None)) };
+        }
         let mut f = self.a.put(App(f, carrier))?;
         let (mut ty, mut by) = (self.a.sub(rest, carrier)?, vec![]);
         loop {

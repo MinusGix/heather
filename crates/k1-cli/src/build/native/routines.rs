@@ -265,13 +265,13 @@ pub(super) fn choosing<T>(
     probe: impl Fn(&Questions) -> Option<String>,
     attempt: impl Fn(&Questions, &Client<'_>) -> io::Result<T>,
 ) -> Result<T, String> {
-    let mut q = questions(&Choice::default())?;
-    let memory = Memory::of(&workspace.own, &q);
+    let base_q = questions(&Choice::default())?;
+    let memory = Memory::of(&workspace.own, &base_q);
     let mut choice = memory.read().unwrap_or_default();
     let mut probed = choice.settled;
     let mut rewrote = false;
-    if !choice.chosen.is_empty() { q = questions(&choice)? }
-    q.choice.settled = choice.settled;
+    let mut q = base_q.with_choice(&choice);
+    let base = base_q.open_base(workspace)?;
     let mut last: Option<(String, Stuck)> = None;
     // An attempt that ends early doesn't find out all types.
     let mut given = BTreeSet::new();
@@ -283,7 +283,7 @@ pub(super) fn choosing<T>(
             probed = true;
             if let Some(probe_decls) = probe(&q) {
                 enum Probed<T> { Done(T), Split(Choice, Vec<ReachableCall>), Err(String) }
-                let outcome = q.ask_checked(workspace, |client| {
+                let outcome = q.ask_on(workspace, &base, |client| {
                     if let Ok(trial) = ask_native(client, "find routines", &q.question(&probe_decls)) {
                         let mut found: Vec<ReachableCall> = Vec::new();
                         let mut seen_paths: HashSet<String> = HashSet::default();
@@ -319,14 +319,14 @@ pub(super) fn choosing<T>(
                         discovered = found;
                         choice = upfront;
                         rewrote = true;
-                        q = questions(&choice)?;
+                        q = base_q.with_choice(&choice);
                         continue;
                     }
                     Ok(Ok(Probed::Err(why))) => {
                         if !handle_failure(&mut q, &mut choice, &mut probed, &mut rewrote, &mut last, &mut given, &discovered_mods, why)? {
                             continue;
                         }
-                        q = questions(&choice)?;
+                        q = base_q.with_choice(&choice);
                         continue;
                     }
                     Ok(Err(_)) => unreachable!("probe runs with no chosen units"),
@@ -335,7 +335,7 @@ pub(super) fn choosing<T>(
             }
         }
 
-        let why = match q.ask_checked(workspace, |client| attempt(&q, client)) {
+        let why = match q.ask_on(workspace, &base, |client| attempt(&q, client)) {
             Ok(Ok(made)) => {
                 if rewrote || last.is_some() { memory.write(&choice) }
                 return Ok(made);
@@ -357,14 +357,14 @@ pub(super) fn choosing<T>(
                     }
                     rewrote = true;
                 }
-                q = questions(&choice)?;
+                q = base_q.with_choice(&choice);
                 continue;
             }
             Err(why) => why,
         };
 
         handle_failure(&mut q, &mut choice, &mut probed, &mut rewrote, &mut last, &mut given, &discovered_mods, why)?;
-        q = questions(&choice)?;
+        q = base_q.with_choice(&choice);
     }
 }
 
@@ -458,7 +458,7 @@ fn upfront_choice(q: &Questions, discovered: &[ReachableCall], useless: &[String
             if let [only] = &direct[..] {
                 let single_caller = callers_of.get(only).is_some_and(|cs| cs.iter().all(|&caller| caller == exp.as_str()));
                 let modest = fns.at(only).is_some_and(|i| fns.whole_size(i, &[]) <= THIN_CALLEE_SIZE);
-                if single_caller && modest { skip_thin.insert(*only); }
+                if single_caller && modest && !q.is_extern_path(only) { skip_thin.insert(*only); }
             }
         }
     }
@@ -512,6 +512,19 @@ fn upfront_choice(q: &Questions, discovered: &[ReachableCall], useless: &[String
             continue;
         };
         selected.insert(c.path.clone(), (c, why.to_owned()));
+    }
+
+    // Always select every non-registered `--extern` function so `by read` emits `Code::call`
+    // instead of inlining its body into callers.
+    let mut unprobed_externs: Vec<&ResolvedExtern> = Vec::new();
+    for ext in &q.externs {
+        if let Some(&c) = by_path.get(ext.path.as_str()) {
+            if !c.registered {
+                selected.entry(c.path.clone()).or_insert((c, "it is imported with --extern".to_owned()));
+            }
+        } else if fns.at(&ext.path).is_none_or(|i| !fns.1.contains(&i)) {
+            unprobed_externs.push(ext);
+        }
     }
 
     // Next, select any eligible `register native` rewrite-equation target (e.g. `Paged::write` for
@@ -579,7 +592,7 @@ fn upfront_choice(q: &Questions, discovered: &[ReachableCall], useless: &[String
         }
     }
 
-    if selected.is_empty() {
+    if selected.is_empty() && unprobed_externs.is_empty() {
         return Choice { useless: useless.to_vec(), ..Choice::default() };
     }
 
@@ -630,7 +643,7 @@ fn upfront_choice(q: &Questions, discovered: &[ReachableCall], useless: &[String
     }
     for path in selected.keys() { visit(path, &deps_map, &mut visiting, &mut placed, &mut order); }
 
-    let chosen = order.into_iter().map(|path| {
+    let mut chosen: Vec<Chosen> = order.into_iter().map(|path| {
         let (call, why) = &selected[&path];
         let called = call.unit_arg || fns.at(&path).is_some_and(|at| super::takes_brackets(&fns.0[at].source));
         let mut type_modules: BTreeSet<String> = call.type_modules.iter().cloned().collect();
@@ -644,6 +657,16 @@ fn upfront_choice(q: &Questions, discovered: &[ReachableCall], useless: &[String
             called,
         }
     }).collect();
+    for ext in unprobed_externs {
+        chosen.push(Chosen {
+            path: ext.path.clone(),
+            why: "it is imported with --extern".to_owned(),
+            called: ext.called,
+            module: ext.module.clone(),
+            type_modules: vec![],
+            deps: vec![],
+        });
+    }
 
     Choice { chosen, useless: useless.to_vec(), newest: None, trial: None, settled: false }
 }
@@ -673,10 +696,12 @@ struct Memory { file: PathBuf, key: String }
 impl Memory {
     fn of(dir: &Path, q: &Questions) -> Self {
         let hash = |of: &dyn Fn(&mut DefaultHasher)| { let mut h = DefaultHasher::new(); of(&mut h); format!("{:016x}", h.finish()) };
-        let file = hash(&|h| (&q.exports, q.files.iter().find(|f| f.name == q.modules[0]).map(|f| &f.path)).hash(h));
+        let externs_key: Vec<(&str, &str)> = q.externs.iter().map(|e| (e.path.as_str(), e.symbol.as_str())).collect();
+        let file = hash(&|h| (&q.exports, &externs_key, q.files.iter().find(|f| f.name == q.modules[0]).map(|f| &f.path)).hash(h));
         let all = Functions::of_with(q, &HashSet::default());
         let key = hash(&|h| {
             q.rules.hash(h);
+            externs_key.hash(h);
             for file in Functions::compiler(q) { file.text.hash(h) }
             for from in q.exports.iter().filter_map(|path| all.at(path)) {
                 for at in std::iter::once(from).chain(all.reached(from, &[]).into_iter().map(|f| f.0)) { (&all.0[at].path, &all.0[at].source).hash(h) }

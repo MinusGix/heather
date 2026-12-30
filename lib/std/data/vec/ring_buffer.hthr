@@ -6,7 +6,7 @@ fn Difference(n, c: ℕ) → Sort { n < c ∨ ∃ r: ℕ, r + c = n }
 
 theorem diff_base(n: ℕ): n + 0 = n { by omega }
 
-theorem diff_up(n, c, r: ℕ, h: r + c = n): r + Succ(c) = Succ(n) { by omega }
+theorem diff_up({ n: ℕ }, c, r: ℕ, h: r + c = n): r + Succ(c) = Succ(n) { by omega }
 
 fn data_difference(n, c: ℕ) → Difference(n, c) {
     match c generalizing (n) {
@@ -15,7 +15,7 @@ fn data_difference(n, c: ℕ) → Difference(n, c) {
             0 => Inl(by omega),
             j + 1 => match ih(j) {
                 Inl(h) => Inl(by omega),
-                Inr(w) => Inr(⟨w.witness, diff_up(j, k, w.witness, w.proof)⟩),
+                Inr(w) => Inr(⟨w.witness, diff_up(k, w.witness, w.proof)⟩),
             },
         },
     }
@@ -33,12 +33,12 @@ fn Wrap::add(h, i, c: ℕ) → ℕ { residual(h + i, c, h + i, data_difference(h
 
 fn truncated(n, c: ℕ) → ℕ { residual(n, c, 0, data_difference(n, c)) }
 
-theorem Wrap::bad(n, c, r: ℕ, p: n < c, e: r + c = n): False { by omega }
+theorem Wrap::bad({ n: ℕ }, c, r: ℕ, p: n < c, e: r + c = n): False { by omega }
 
 theorem Wrap::short(n, c: ℕ, p: n < c, d: Difference(n, c)): residual(n, c, n, d) = n {
     match d {
         Inl(l) => Refl(),
-        Inr(w) => false_elim(Wrap::bad(n, c, w.witness, p, w.proof)),
+        Inr(w) => false_elim(Wrap::bad(c, w.witness, p, w.proof)),
     }
 }
 
@@ -70,13 +70,13 @@ theorem Wrap::fact(n, c: ℕ, d: Difference(n, c)): WrapFact(n, c, residual(n, c
 
 theorem wrapped(h, i, c: ℕ): WrapFact(h + i, c, Wrap::add(h, i, c)) { Wrap::fact(h + i, c, data_difference(h + i, c)) }
 
-theorem Wrap::bound_0(h, i, c, r: ℕ, a: h < c, b: i <= c, l0: h + i < c, e0: r = h + i): r < c { by omega }
+theorem Wrap::bound_0(h, i, c: ℕ, { r: ℕ }, a: h < c, b: i <= c, l0: h + i < c, e0: r = h + i): r < c { by omega }
 
 theorem Wrap::bound_1(h, i, c, r: ℕ, a: h < c, b: i <= c, e0: r + c = h + i): r < c { by omega }
 
 theorem Wrap::bound(h, i, c, r: ℕ, a: h < c, b: i <= c, w0: WrapFact(h + i, c, r)): r < c {
     match w0 {
-        Inl(p0) => Wrap::bound_0(h, i, c, r, a, b, p0.fst, p0.snd),
+        Inl(p0) => Wrap::bound_0(h, i, c, a, b, p0.fst, p0.snd),
         Inr(p0) => Wrap::bound_1(h, i, c, r, a, b, p0),
     }
 }
@@ -90,7 +90,7 @@ theorem Wrap::add_lt(h, i, c: ℕ, a: h < c, b: i < c): Wrap::add(h, i, c) < c {
 }
 
 theorem Wrap::unique_00(
-    h, i, j, c, r, s: ℕ,
+    h, i, j, c: ℕ, { r, s: ℕ },
     a: h < c,
     b: i < c,
     d: j < c,
@@ -104,7 +104,7 @@ theorem Wrap::unique_00(
 }
 
 theorem Wrap::unique_01(
-    h, i, j, c, r, s: ℕ,
+    h, i, j, c: ℕ, { r, s: ℕ },
     a: h < c,
     b: i < c,
     d: j < c,
@@ -117,7 +117,7 @@ theorem Wrap::unique_01(
 }
 
 theorem Wrap::unique_10(
-    h, i, j, c, r, s: ℕ,
+    h, i, j, c: ℕ, { r, s: ℕ },
     a: h < c,
     b: i < c,
     d: j < c,
@@ -130,7 +130,7 @@ theorem Wrap::unique_10(
 }
 
 theorem Wrap::unique_11(
-    h, i, j, c, r, s: ℕ,
+    h, i, j, c: ℕ, { r, s: ℕ },
     a: h < c,
     b: i < c,
     d: j < c,
@@ -142,7 +142,7 @@ theorem Wrap::unique_11(
 }
 
 theorem Wrap::unique(
-    h, i, j, c, r, s: ℕ,
+    h, i, j, c: ℕ, { r, s: ℕ },
     a: h < c,
     b: i < c,
     d: j < c,
@@ -152,18 +152,18 @@ theorem Wrap::unique(
 ): i = j {
     match w0 {
         Inl(p0) => match w1 {
-            Inl(p1) => Wrap::unique_00(h, i, j, c, r, s, a, b, d, e, p0.fst, p0.snd, p1.fst, p1.snd),
-            Inr(p1) => Wrap::unique_01(h, i, j, c, r, s, a, b, d, e, p0.fst, p0.snd, p1),
+            Inl(p1) => Wrap::unique_00(h, i, j, c, a, b, d, e, p0.fst, p0.snd, p1.fst, p1.snd),
+            Inr(p1) => Wrap::unique_01(h, i, j, c, a, b, d, e, p0.fst, p0.snd, p1),
         },
         Inr(p0) => match w1 {
-            Inl(p1) => Wrap::unique_10(h, i, j, c, r, s, a, b, d, e, p0, p1.fst, p1.snd),
-            Inr(p1) => Wrap::unique_11(h, i, j, c, r, s, a, b, d, e, p0, p1),
+            Inl(p1) => Wrap::unique_10(h, i, j, c, a, b, d, e, p0, p1.fst, p1.snd),
+            Inr(p1) => Wrap::unique_11(h, i, j, c, a, b, d, e, p0, p1),
         },
     }
 }
 
 theorem Wrap::add_inj(h, i, j, c: ℕ, a: h < c, b: i < c, d: j < c, e: Wrap::add(h, i, c) = Wrap::add(h, j, c)): i = j {
-    Wrap::unique(h, i, j, c, Wrap::add(h, i, c), Wrap::add(h, j, c), a, b, d, e, wrapped(h, i, c), wrapped(h, j, c))
+    Wrap::unique(h, i, j, c, a, b, d, e, wrapped(h, i, c), wrapped(h, j, c))
 }
 
 theorem Wrap::add_ne(
@@ -179,7 +179,7 @@ theorem Wrap::add_ne(
 
 // The three digits record whether each sum crosses the capacity.
 theorem Wrap::advance_000(
-    h, i, c, r, s, t: ℕ,
+    h, i, c: ℕ, { r, s, t: ℕ },
     a: h < c,
     b: i + 1 < c,
     l0: h + 1 < c,
@@ -193,7 +193,7 @@ theorem Wrap::advance_000(
 }
 
 theorem Wrap::advance_001(
-    h, i, c, r, s, t: ℕ,
+    h, i, c: ℕ, { r, s: ℕ }, t: ℕ,
     a: h < c,
     b: i + 1 < c,
     l0: h + 1 < c,
@@ -206,7 +206,7 @@ theorem Wrap::advance_001(
 }
 
 theorem Wrap::advance_010(
-    h, i, c, r, s, t: ℕ,
+    h, i, c: ℕ, { r: ℕ }, s: ℕ, { t: ℕ },
     a: h < c,
     b: i + 1 < c,
     l0: h + 1 < c,
@@ -219,7 +219,7 @@ theorem Wrap::advance_010(
 }
 
 theorem Wrap::advance_011(
-    h, i, c, r, s, t: ℕ,
+    h, i, c: ℕ, { r: ℕ }, s, t: ℕ,
     a: h < c,
     b: i + 1 < c,
     l0: h + 1 < c,
@@ -231,7 +231,7 @@ theorem Wrap::advance_011(
 }
 
 theorem Wrap::advance_100(
-    h, i, c, r, s, t: ℕ,
+    h, i, c, r: ℕ, { s, t: ℕ },
     a: h < c,
     b: i + 1 < c,
     e0: r + c = h + 1,
@@ -244,7 +244,7 @@ theorem Wrap::advance_100(
 }
 
 theorem Wrap::advance_101(
-    h, i, c, r, s, t: ℕ,
+    h, i, c, r: ℕ, { s: ℕ }, t: ℕ,
     a: h < c,
     b: i + 1 < c,
     e0: r + c = h + 1,
@@ -256,7 +256,7 @@ theorem Wrap::advance_101(
 }
 
 theorem Wrap::advance_110(
-    h, i, c, r, s, t: ℕ,
+    h, i, c, r, s: ℕ, { t: ℕ },
     a: h < c,
     b: i + 1 < c,
     e0: r + c = h + 1,
@@ -289,21 +289,21 @@ theorem Wrap::advance(
     match w0 {
         Inl(p0) => match w1 {
             Inl(p1) => match w2 {
-                Inl(p2) => Wrap::advance_000(h, i, c, r, s, t, a, b, p0.fst, p0.snd, p1.fst, p1.snd, p2.fst, p2.snd),
-                Inr(p2) => Wrap::advance_001(h, i, c, r, s, t, a, b, p0.fst, p0.snd, p1.fst, p1.snd, p2),
+                Inl(p2) => Wrap::advance_000(h, i, c, a, b, p0.fst, p0.snd, p1.fst, p1.snd, p2.fst, p2.snd),
+                Inr(p2) => Wrap::advance_001(h, i, c, t, a, b, p0.fst, p0.snd, p1.fst, p1.snd, p2),
             },
             Inr(p1) => match w2 {
-                Inl(p2) => Wrap::advance_010(h, i, c, r, s, t, a, b, p0.fst, p0.snd, p1, p2.fst, p2.snd),
-                Inr(p2) => Wrap::advance_011(h, i, c, r, s, t, a, b, p0.fst, p0.snd, p1, p2),
+                Inl(p2) => Wrap::advance_010(h, i, c, s, a, b, p0.fst, p0.snd, p1, p2.fst, p2.snd),
+                Inr(p2) => Wrap::advance_011(h, i, c, s, t, a, b, p0.fst, p0.snd, p1, p2),
             },
         },
         Inr(p0) => match w1 {
             Inl(p1) => match w2 {
-                Inl(p2) => Wrap::advance_100(h, i, c, r, s, t, a, b, p0, p1.fst, p1.snd, p2.fst, p2.snd),
-                Inr(p2) => Wrap::advance_101(h, i, c, r, s, t, a, b, p0, p1.fst, p1.snd, p2),
+                Inl(p2) => Wrap::advance_100(h, i, c, r, a, b, p0, p1.fst, p1.snd, p2.fst, p2.snd),
+                Inr(p2) => Wrap::advance_101(h, i, c, r, t, a, b, p0, p1.fst, p1.snd, p2),
             },
             Inr(p1) => match w2 {
-                Inl(p2) => Wrap::advance_110(h, i, c, r, s, t, a, b, p0, p1, p2.fst, p2.snd),
+                Inl(p2) => Wrap::advance_110(h, i, c, r, s, a, b, p0, p1, p2.fst, p2.snd),
                 Inr(p2) => Wrap::advance_111(h, i, c, r, s, t, a, b, p0, p1, p2),
             },
         },
@@ -351,7 +351,7 @@ namespace RingBuffer {
         std::data::list::words::at(r.buf, Wrap::add(r.head, i, r.buf.len()), Squash::mk(r.slot_lt(i, by omega)))
     }
 
-    theorem valid_same_len(c1, c2, h, n: ℕ, e: c1 = c2, v: RingValid(c2, h, n)): RingValid(c1, h, n) { rw(e); v }
+    theorem valid_same_len({ c1, c2: ℕ }, h, n: ℕ, e: c1 = c2, v: RingValid(c2, h, n)): RingValid(c1, h, n) { rw(e); v }
 
     fn push_back<A>(r: RingBuffer<A>, v: A, h: r.size < r.cap()) → RingBuffer<A> {
         let idx := Wrap::add(r.head, r.size, r.buf.len());
@@ -361,7 +361,7 @@ namespace RingBuffer {
             buf: buf,
             head: r.head,
             size: Succ(r.size),
-            valid: valid_same_len(buf.len(), r.buf.len(), r.head, Succ(r.size), same_len, (r.valid.fst, r.valid.snd.fst, h)),
+            valid: valid_same_len(r.head, Succ(r.size), same_len, (r.valid.fst, r.valid.snd.fst, h)),
         }
     }
 
@@ -391,7 +391,7 @@ namespace RingBuffer {
             buf: buf,
             head: r.head,
             size: r.size,
-            valid: valid_same_len(buf.len(), r.buf.len(), r.head, r.size, same_len, r.valid),
+            valid: valid_same_len(r.head, r.size, same_len, r.valid),
         }
     }
 
@@ -440,7 +440,7 @@ namespace RingBuffer {
         at_of_nth(new_get)
     }
 
-    theorem below_ne(i, n: ℕ, h: i < n, e: i = n): False { by omega }
+    theorem below_ne({ i, n: ℕ }, h: i < n, e: i = n): False { by omega }
 
     theorem at_push_back_prior<A>(r: RingBuffer<A>, v: A, i: ℕ, h: r.size < r.cap(), p: i < r.size):
         r.push_back(v, h).at(i, le_succ_r(Succ(i), r.size, p)) = r.at(i, p)
@@ -451,7 +451,7 @@ namespace RingBuffer {
         have same_len: buf.len() = r.buf.len() := len_update(r.buf, idx, λ _ => v);
         have slot_eq: Wrap::add(r.head, i, buf.len()) = slot := cong_fn(λ c => Wrap::add(r.head, i, c), same_len);
         have ne: (slot = idx) → False :=
-            Wrap::add_ne(r.head, i, r.size, r.buf.len(), r.head_lt(by omega), by omega, h, below_ne(i, r.size, p));
+            Wrap::add_ne(r.head, i, r.size, r.buf.len(), r.head_lt(by omega), by omega, h, below_ne(p));
         have get_eq: buf.get(Wrap::add(r.head, i, buf.len())) = r.buf.get(slot) := {
             rw(slot_eq);
             nth_update_other(r.buf, idx, λ _ => v, slot, ne)

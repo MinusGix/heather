@@ -66,7 +66,7 @@ theorem While::runs_in_words<S, R, Q, T>(
     have each: ∀ r: R, v.put(l.run(w.means(r))) = raw.run(r) := Loop::repeat_is(λ r => m(w.means(r)), λ r => P(w.means(r)), λ r => test(w.means(r)), next, _, λ r => v.put(result(w.means(r))), λ r => v.put(l.run(w.means(r))), λ r => {
         let s := w.means(r);
         have one: l.run(s) = Condition::choose(test(s), λ h => l.run(after(s, h)), result(s)) :=
-            Loop::repeat_unfold(m, P, test, after, less, result, l, Refl(), s);
+            Loop::repeat_unfold(m, P, test, after, less, result, Refl(), s);
         have kept: ∀ h: P(s), after(s, h) = w.means(next(r, h)) :=
             λ h => flip(chain(cong_fn(w.means, same(r, h)), w.back(after(s, h), round(s, w.small(r), h))));
         chain(cong_fn(v.put, one), chain(choose_bit_map(test(s), v.put, λ h => l.run(after(s, h)), result(s), test(s).bit)(Refl()), Condition::choose_same(test(s), _, _, _, _, λ h => cong_fn(λ s => v.put(l.run(s)), kept(h)), λ _ => Refl())))
@@ -109,7 +109,7 @@ theorem digits(
     ih: s + (d + d) = t + u,
     bits: k + (m + m) = a + b,
     is: y = u + u + b,
-): (s + s + k) + ((d + d + m) + (d + d + m)) = (t + t + a) + y {
+): (k + s * 2) + ((m + d * 2) + (m + d * 2)) = (a + t * 2) + y {
     by omega
 }
 

@@ -97,7 +97,7 @@ fn LagObsLayers<R>(E: Events, t: CoTree<R>(E), o: Obs<t.State, R>(E), n: ℕ) �
 }
 
 priv theorem lag_next_budget(a, b, c: ℕ, e: a + b = c): Succ(a) + b = Succ(c) {
-    tree_cong(λ (x: ℕ) => Succ(x), a + b, c, e)
+    tree_cong(λ (x: ℕ) => Succ(x), e)
 }
 
 theorem Lag::split_step<A, B>(
@@ -147,7 +147,7 @@ theorem Lag::split<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), n: �
     }
 }
 
-priv theorem lag_shift_succ(k, m: ℕ): k + Succ(m) = Succ(k + m) { keep_eq(k, m, k + m, Refl()) }
+priv theorem lag_shift_succ(k, m: ℕ): k + Succ(m) = Succ(k + m) { keep_eq(k, m, Refl()) }
 
 theorem Lag::join_step<A, B>(
     E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), k, m: ℕ,

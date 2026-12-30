@@ -5,10 +5,10 @@
 //! a long chain of imports is not left for the end. The outcome does not
 //! depend on timing: failing modules are reported in the order of
 //! `Build::batches`. Whoever wants only one gets the first of them.
-use super::{editor, failures::Failures, trace, Refusal, Build, Crew, Hash, Project, Segment, build_one, folder::Folders, invalid, receipt::{self, Offer, Receipt}, render};
-use heather_k1::hash::HashMap;
+use super::{editor, failures::Failures, trace, Refusal, Build, Crew, Hash, LayeredModules, LayeredProject, Modules, Project, Segment, build_one, folder::Folders, invalid, receipt::{self, Delta, Offer, OwnSurface, Receipt}, render};
+use heather_k1::hash::{HashMap, HashSet};
 use std::{collections::{BTreeMap, BTreeSet}, io::Result, ops::Index, panic,
-    sync::{OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, thread, time::{Duration, Instant}};
+    sync::{Arc, OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, thread, time::{Duration, Instant}};
 
 /// How many threads to use at once.
 pub(super) fn width() -> usize { thread::available_parallelism().map_or(2, usize::from).clamp(2, 16) }
@@ -72,14 +72,53 @@ impl Index<&str> for Done<'_> {
 /// unless there is one already.
 type Checked = (Segment, bool, Option<Receipt>);
 
+enum Dep<'p> {
+    Local(usize),
+    Base(&'p str, Offer),
+}
+
+fn kept_reordered(old: &[String], new: &[String]) -> bool {
+    let pos: HashMap<&str, usize> = old.iter().enumerate().map(|(i, s)| (s.as_str(), i)).collect();
+    let mut last = 0usize;
+    for s in new {
+        if let Some(&p) = pos.get(s.as_str()) {
+            if p < last { return true }
+            last = p;
+        }
+    }
+    false
+}
+
+fn diff_named_hashes(old: &[(String, Hash)], new: &[(String, Hash)], out: &mut BTreeSet<String>) {
+    let old_map: HashMap<&str, Hash> = old.iter().map(|(k, h)| (k.as_str(), *h)).collect();
+    let mut seen: HashSet<&str> = HashSet::default();
+    for (k, h) in new {
+        seen.insert(k.as_str());
+        if old_map.get(k.as_str()) != Some(h) {
+            out.insert(k.clone());
+        }
+    }
+    for (k, _) in old {
+        if !seen.contains(k.as_str()) {
+            out.insert(k.clone());
+        }
+    }
+}
+
 /// The modules in an order that lists imports first, and how far each is.
 struct Graph<'p> {
     order: Vec<&'p str>,
+    place: HashMap<&'p str, usize>,
+    all: bool,
+    all_imports: Vec<Vec<Dep<'p>>>,
     imports: Vec<Vec<usize>>,
     users: Vec<Vec<usize>>,
     /// Text that waits for a module, along the longest chain of its users.
     behind: Vec<usize>,
     receipts: Vec<(Hash, Option<Receipt>)>,
+    previous: Vec<Option<Receipt>>,
+    deltas: Vec<Option<Arc<Delta>>>,
+    case_b_skipped: Vec<bool>,
     /// How many imports have not yet said what they offer.
     unsettled: Vec<usize>,
     offers: Vec<Option<Offer>>,
@@ -92,10 +131,33 @@ struct Graph<'p> {
 }
 
 impl<'p> Graph<'p> {
-    fn new(batches: &[Vec<String>], project: &'p Project<'_>, mut receipts: HashMap<&'p str, (Hash, Option<Receipt>)>) -> Self {
+    #[allow(clippy::type_complexity)]
+    fn new(
+        batches: &[Vec<String>],
+        project: &'p Project<'_>,
+        base_offers: Option<&'p BTreeMap<String, Offer>>,
+        mut receipts_in: HashMap<&'p str, (Hash, Option<Receipt>, Option<Receipt>)>,
+        all: bool,
+    ) -> Self {
         let order: Vec<&str> = batches.iter().flatten().map(|name| project.0.get_key_value(name).unwrap().0.as_str()).collect();
-        let place: BTreeMap<_, _> = order.iter().enumerate().map(|(i, name)| (*name, i)).collect();
-        let imports: Vec<Vec<_>> = order.iter().map(|name| project.0[*name].imports.iter().map(|dep| place[dep.as_str()]).collect()).collect();
+        let place: HashMap<_, _> = order.iter().enumerate().map(|(i, name)| (*name, i)).collect();
+        let mut all_imports = Vec::with_capacity(order.len());
+        let mut imports = Vec::with_capacity(order.len());
+        for &name in &order {
+            let mut all_deps = Vec::new();
+            let mut local = Vec::new();
+            for dep in &project.0[name].imports {
+                if let Some(&idx) = place.get(dep.as_str()) {
+                    all_deps.push(Dep::Local(idx));
+                    local.push(idx);
+                } else {
+                    let offer = base_offers.expect("base offers")[dep.as_str()];
+                    all_deps.push(Dep::Base(dep.as_str(), offer));
+                }
+            }
+            all_imports.push(all_deps);
+            imports.push(local);
+        }
         let mut users = vec![Vec::new(); order.len()];
         // `project` is sorted, so each list is in the order of names.
         for name in project.0.keys() {
@@ -107,25 +169,124 @@ impl<'p> Graph<'p> {
             behind[i] = project.0[order[i]].source.len() + users[i].iter().map(|&u| behind[u]).max().unwrap_or(0);
         }
         let n = order.len();
-        let receipts = order.iter().map(|name| receipts.remove(name).expect("every text was read")).collect();
-        Self { unsettled: imports.iter().map(Vec::len).collect(), order, imports, users, behind, receipts, offers: vec![None; n],
-            wanted: vec![false; n], missing: vec![0; n], opened: vec![false; n], ready: BTreeSet::new() }
+        let mut receipts = Vec::with_capacity(n);
+        let mut previous = Vec::with_capacity(n);
+        for name in &order {
+            let (text, valid, prev) = receipts_in.remove(name).expect("every text was read");
+            receipts.push((text, valid));
+            previous.push(prev);
+        }
+        Self {
+            unsettled: imports.iter().map(Vec::len).collect(),
+            order, place, all, all_imports, imports, users, behind, receipts, previous,
+            deltas: vec![None; n],
+            case_b_skipped: vec![false; n],
+            offers: vec![None; n],
+            wanted: vec![false; n], missing: vec![0; n], opened: vec![false; n], ready: BTreeSet::new(),
+        }
     }
 
     fn offered(&self, i: usize) -> Vec<(&'p str, Offer)> {
-        self.imports[i].iter().map(|&dep| (self.order[dep], self.offers[dep].expect("settled first"))).collect()
+        self.all_imports[i].iter().map(|dep| match *dep {
+            Dep::Local(idx) => (self.order[idx], self.offers[idx].expect("settled first")),
+            Dep::Base(name, offer) => (name, offer),
+        }).collect()
+    }
+
+    fn merge_import_deltas(&self, i: usize) -> Option<Arc<Delta>> {
+        let mut combined: Option<Arc<Delta>> = None;
+        let mut owned: Option<Delta> = None;
+        for &dep in &self.imports[i] {
+            let Some(d) = &self.deltas[dep] else { continue };
+            if d.unknown { return Some(Arc::clone(d)) }
+            match (&mut owned, &combined) {
+                (Some(acc), _) => acc.merge_into(d),
+                (None, None) => combined = Some(Arc::clone(d)),
+                (None, Some(first)) if Arc::ptr_eq(first, d) => {}
+                (None, Some(first)) => {
+                    let mut acc = (**first).clone();
+                    acc.merge_into(d);
+                    owned = Some(acc);
+                    combined = None;
+                }
+            }
+        }
+        if let Some(mut acc) = owned {
+            acc.normalize();
+            return Some(Arc::new(acc))
+        }
+        combined
+    }
+
+    fn compute_settled_deps(&self, i: usize) -> Option<Vec<String>> {
+        let mut seen = HashSet::default();
+        let mut order = Vec::new();
+        for dep in &self.all_imports[i] {
+            let Dep::Local(idx) = *dep else { return None };
+            let r = self.receipts[idx].1.as_ref()?;
+            let dep_own = r.own()?;
+            let dep_name = self.order[idx];
+            for m in dep_own.dependencies.iter().map(String::as_str).chain([dep_name]) {
+                if seen.insert(m) { order.push(m.to_owned()); }
+            }
+        }
+        Some(order)
     }
 
     /// All imports of these have said what they offer. Those with a receipt
-    /// for that are settled, and with them perhaps some of their users.
+    /// for that are settled (Case A), or kept closed when `delta` affects
+    /// nothing they loaded, asked for, or read (Case B).
     fn consider(&mut self, mut next: Vec<usize>) {
         while let Some(i) = next.pop() {
-            let (text, receipt) = &self.receipts[i];
-            let known = receipt.as_ref().filter(|r| r.matches(receipt::stamp(self.order[i], *text, &self.offered(i))));
-            match known.map(|r| r.offer) {
-                Some(offer) => next.extend(self.settle(i, offer)),
-                None => { self.receipts[i].1 = None; self.want(i) }
+            let offered = self.offered(i);
+            let text = self.receipts[i].0;
+            let new_stamp = receipt::stamp(self.order[i], text, &offered);
+            if let Some(offer) = self.receipts[i].1.as_ref().filter(|r| r.matches(new_stamp)).map(|r| r.offer) {
+                // Case A: exact stamp match.
+                self.deltas[i] = None;
+                next.extend(self.settle(i, offer));
+                continue
             }
+            if !self.all && self.receipts[i].1.is_some()
+                && let Some(delta) = self.merge_import_deltas(i)
+                && self.receipts[i].1.as_ref().unwrap().can_skip(&delta, &offered)
+            {
+                let deps_changed = !delta.new_dep_modules.is_empty() || !delta.removed_dep_modules.is_empty();
+                let updated_deps = if deps_changed {
+                    match (self.compute_settled_deps(i), self.receipts[i].1.as_ref().and_then(Receipt::own)) {
+                        (Some(new_deps), Some(old_own)) if !kept_reordered(&old_own.dependencies, &new_deps) => Some(new_deps),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                if !deps_changed || updated_deps.is_some() {
+                    let r = self.receipts[i].1.as_mut().unwrap();
+                    let size_delta = updated_deps.as_ref().map_or(0isize, |d| {
+                        r.own().map_or(0, |o| d.len() as isize - o.dependencies.len() as isize)
+                    });
+                    let same_deps = updated_deps.as_ref().is_some_and(|d| r.own().is_some_and(|o| o.dependencies == *d));
+                    r.update_for_skip(self.order[i], &offered, if same_deps { None } else { updated_deps }, &delta.dep_size_delta);
+                    let offer = r.offer;
+                    let out_delta = if size_delta != 0 {
+                        let mut d = (*delta).clone();
+                        d.dep_size_delta.insert(self.order[i].to_owned(), size_delta);
+                        Arc::new(d)
+                    } else {
+                        delta
+                    };
+                    self.deltas[i] = Some(out_delta);
+                    self.case_b_skipped[i] = true;
+                    next.extend(self.settle(i, offer));
+                    continue
+                }
+            }
+            if let Some(old) = self.receipts[i].1.take()
+                && self.previous[i].is_none()
+            {
+                self.previous[i] = Some(old);
+            }
+            self.want(i);
         }
     }
 
@@ -152,7 +313,148 @@ impl<'p> Graph<'p> {
         }
     }
 
-    fn open(&mut self, i: usize, receipt: Option<Receipt>) {
+    fn prior_own(&self, module: &str) -> Option<&OwnSurface> {
+        let &idx = self.place.get(module)?;
+        self.previous[idx].as_ref().or(self.receipts[idx].1.as_ref()).and_then(Receipt::own)
+    }
+
+    fn diff_opened(&self, i: usize, old: &OwnSurface, new: &OwnSurface, seg: &Segment, done: &Done<'p>) -> Option<Arc<Delta>> {
+        let incoming = self.merge_import_deltas(i);
+        if incoming.as_ref().is_some_and(|d| d.unknown) { return incoming }
+        if old.filters_hash != new.filters_hash
+            || old.has_facade != new.has_facade
+            || old.phase != new.phase
+            || old.helpers_hash != new.helpers_hash
+            || old.designations_hash != new.designations_hash
+            || old.laws_hash != new.laws_hash
+            || old.runs_hash != new.runs_hash
+            || kept_reordered(&old.dependencies, &new.dependencies)
+        {
+            return Some(Arc::new(Delta::unknown()))
+        }
+
+        let name = self.order[i];
+        let mut delta = incoming.as_deref().cloned().unwrap_or_default();
+
+        // 1. Transitive dependency additions / removals / size change.
+        if old.dependencies.len() != new.dependencies.len() {
+            delta.dep_size_delta.insert(name.to_owned(), new.dependencies.len() as isize - old.dependencies.len() as isize);
+        }
+        let old_deps: HashSet<&str> = old.dependencies.iter().map(String::as_str).collect();
+        let new_deps: HashSet<&str> = new.dependencies.iter().map(String::as_str).collect();
+        for dep in &new.dependencies {
+            if !old_deps.contains(dep.as_str()) {
+                delta.new_dep_modules.insert(dep.clone());
+                let Some(dep_seg) = done.0.get(dep.as_str()).and_then(OnceLock::get) else {
+                    return Some(Arc::new(Delta::unknown()))
+                };
+                let dep_own = &dep_seg.own;
+                if dep_own.helpers_hash != [0; 32]
+                    || dep_own.designations_hash != [0; 32]
+                    || dep_own.laws_hash != [0; 32]
+                    || dep_own.runs_hash != [0; 32]
+                {
+                    return Some(Arc::new(Delta::unknown()))
+                }
+                for (rname, _, priv_) in &dep_own.rows {
+                    if !*priv_ { delta.added_public.push((dep.clone(), rname.clone())); }
+                }
+                for (cls, _) in &dep_own.instance_classes { delta.changed_classes.insert(cls.clone()); }
+                for (tbl, _) in &dep_own.tables { delta.changed_tables.insert(tbl.clone()); }
+            }
+        }
+        for dep in &old.dependencies {
+            if !new_deps.contains(dep.as_str()) {
+                delta.removed_dep_modules.insert(dep.clone());
+                let Some(dep_own) = self.prior_own(dep) else {
+                    return Some(Arc::new(Delta::unknown()))
+                };
+                if dep_own.helpers_hash != [0; 32]
+                    || dep_own.designations_hash != [0; 32]
+                    || dep_own.laws_hash != [0; 32]
+                    || dep_own.runs_hash != [0; 32]
+                {
+                    return Some(Arc::new(Delta::unknown()))
+                }
+                for (rname, _, priv_) in &dep_own.rows {
+                    if !*priv_ {
+                        delta.changed_or_removed.entry(dep.clone()).or_default().insert(rname.clone());
+                    }
+                }
+                for (cls, _) in &dep_own.instance_classes { delta.changed_classes.insert(cls.clone()); }
+                for (tbl, _) in &dep_own.tables { delta.changed_tables.insert(tbl.clone()); }
+            }
+        }
+
+        // 2. Own row additions, removals, changes, privacy flips, and reorders.
+        let old_rows: HashMap<&str, (usize, Hash, bool)> = old.rows.iter().enumerate()
+            .map(|(pos, (n, h, p))| (n.as_str(), (pos, *h, *p))).collect();
+        let mut new_names: HashSet<&str> = HashSet::default();
+        let mut added_own: HashSet<&str> = HashSet::default();
+        let mut removed_own: HashSet<&str> = HashSet::default();
+        let mut last_pos = 0usize;
+        let mut reordered = false;
+        for (rname, riface, rpriv) in &new.rows {
+            new_names.insert(rname.as_str());
+            if let Some(&(pos, oiface, opriv)) = old_rows.get(rname.as_str()) {
+                if pos < last_pos { reordered = true; }
+                last_pos = pos;
+                if oiface != *riface || opriv != *rpriv {
+                    delta.changed_or_removed.entry(name.to_owned()).or_default().insert(rname.clone());
+                    if opriv && !*rpriv {
+                        delta.added_public.push((name.to_owned(), rname.clone()));
+                    }
+                }
+            } else {
+                added_own.insert(rname.as_str());
+                if !*rpriv { delta.added_public.push((name.to_owned(), rname.clone())); }
+            }
+        }
+        for (rname, _, _) in &old.rows {
+            if !new_names.contains(rname.as_str()) {
+                removed_own.insert(rname.as_str());
+                delta.changed_or_removed.entry(name.to_owned()).or_default().insert(rname.clone());
+            }
+        }
+        if reordered {
+            let entry = delta.changed_or_removed.entry(name.to_owned()).or_default();
+            for (rname, _, _) in old.rows.iter().chain(&new.rows) { entry.insert(rname.clone()); }
+        }
+
+        // 3. Own instance classes and registry tables.
+        diff_named_hashes(&old.instance_classes, &new.instance_classes, &mut delta.changed_classes);
+        diff_named_hashes(&old.tables, &new.tables, &mut delta.changed_tables);
+
+        // 4. Shadowing and facade glob clashes/un-clashes.
+        let mut watch_hidden: HashSet<&str> = added_own;
+        for (_, decl) in &delta.added_public { watch_hidden.insert(decl.as_str()); }
+        if !watch_hidden.is_empty() && !seg.hidden.is_empty() {
+            for sym in seg.imported() {
+                if watch_hidden.contains(sym.name.as_str()) && seg.hidden.contains(sym) {
+                    delta.changed_or_removed.entry(sym.module.to_string()).or_default().insert(sym.name.to_string());
+                }
+            }
+        }
+        let mut watch_unhidden: HashSet<String> = removed_own.into_iter().map(str::to_owned).collect();
+        if new.has_facade {
+            for names in delta.changed_or_removed.values() {
+                for decl in names { watch_unhidden.insert(decl.clone()); }
+            }
+        }
+        if !watch_unhidden.is_empty() {
+            for sym in seg.imported() {
+                if watch_unhidden.contains(sym.name.as_str()) && seg.public().contains(sym) {
+                    delta.changed_or_removed.entry(sym.module.to_string()).or_default().insert(sym.name.to_string());
+                    delta.added_public.push((sym.module.to_string(), sym.name.to_string()));
+                }
+            }
+        }
+
+        delta.normalize();
+        if delta.is_empty() { None } else { Some(Arc::new(delta)) }
+    }
+
+    fn open(&mut self, i: usize, receipt: Option<Receipt>, seg: &Segment, done: &Done<'p>) {
         self.opened[i] = true;
         for &user in &self.users[i] {
             if !self.wanted[user] { continue }
@@ -161,6 +463,23 @@ impl<'p> Graph<'p> {
         }
         if let Some(receipt) = receipt {
             let offer = receipt.offer;
+            if !self.all {
+                self.deltas[i] = match &self.previous[i] {
+                    Some(old) if old.offer == offer => None,
+                    Some(old) => match (old.own(), receipt.own()) {
+                        (Some(old_own), Some(new_own)) => {
+                            let diff = self.diff_opened(i, old_own, new_own, seg, done);
+                            if diff.is_none() && !old.offer.same_names(&offer) {
+                                Some(Arc::new(Delta::unknown()))
+                            } else {
+                                diff
+                            }
+                        }
+                        _ => Some(Arc::new(Delta::unknown())),
+                    },
+                    None => Some(Arc::new(Delta::unknown())),
+                };
+            }
             self.receipts[i].1 = Some(receipt);
             let next = self.settle(i, offer);
             self.consider(next)
@@ -171,15 +490,19 @@ impl<'p> Graph<'p> {
 /// Check every module of `build.batches`, which lists imports first, except
 /// those with a receipt that nothing changed needs, unless `all` are wanted.
 /// With `every`, go on after a module that failed, and find all errors in it.
-pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Folders,
-    receipts: HashMap<&'p str, (Hash, Option<Receipt>)>, all: bool, every: bool) -> Result<()>
+#[allow(clippy::type_complexity)]
+pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
+    base: Option<(&'p Project<'_>, &'p Modules, &'p BTreeMap<String, Offer>)>, folders: &Folders,
+    receipts: HashMap<&'p str, (Hash, Option<Receipt>, Option<Receipt>)>, all: bool, every: bool) -> Result<BTreeMap<String, Offer>>
 {
-    let mut graph = Graph::new(&build.batches, project, receipts);
+    let mut graph = Graph::new(&build.batches, project, base.map(|b| b.2), receipts, all);
     graph.consider((0..graph.order.len()).filter(|&i| graph.imports[i].is_empty()).collect());
     if all { for i in 0..graph.order.len() { graph.want(i) } }
     let crew = Crew::new(width());
     let width = crew.width;
     let done = Done(graph.order.iter().map(|name| (*name, OnceLock::new())).collect());
+    let projects = LayeredProject { base: base.map(|b| b.0), extra: project };
+    let layered = LayeredModules { base: base.map(|b| b.1), extra: &done };
     let mut failed: BTreeMap<usize, (std::io::Error, Option<editor::Mistakes>)> = BTreeMap::new();
     let (checked, times) = (&mut build.checked, &mut build.times);
     thread::scope(|scope| {
@@ -189,7 +512,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
             while running < width && let Some((_, i)) = graph.ready.pop_first() {
                 // Only an earlier module could still change what is reported.
                 if !every && failed.keys().next().is_some_and(|first| i > *first) { continue }
-                let (name, send, done, busy) = (graph.order[i], send.clone(), &done, crew.at_work());
+                let (name, send, projects, layered, busy) = (graph.order[i], send.clone(), &projects, &layered, crew.at_work());
                 let crew = &crew;
                 let imports = graph.offers[i].is_none().then(|| graph.offered(i));
                 let text = graph.receipts[i].0;
@@ -199,11 +522,20 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
                     let work = panic::AssertUnwindSafe(|| {
                         let declared = &project.0[name].parse()?.declared;
                         let folder = folders.of(&project.0[name]);
-                        let (segment, checked, tests_checked) = build_one(crew, name, project, done, &folder.segments)?;
+                        let (segment, checked, tests_checked) = build_one(crew, name, projects, layered, &folder.segments)?;
                         let receipt = imports.map(|imports| {
                             let _phase = trace::phase("write receipts");
                             let offer = Offer::of(&segment, declared, &imports);
-                            let receipt = Receipt::new(text, receipt::stamp(name, text, &imports), offer, declared.clone(), segment.warnings.clone(), tests_checked);
+                            let receipt = Receipt::new(
+                                text,
+                                receipt::stamp(name, text, &imports),
+                                offer,
+                                declared.clone(),
+                                segment.warnings.clone(),
+                                tests_checked,
+                                segment.own.clone(),
+                                segment.skip.clone(),
+                            );
                             receipt.write(&folder.receipts, name).map(|()| receipt)
                         }).transpose()?;
                         Ok((segment, checked, receipt))
@@ -212,8 +544,9 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
                         .unwrap_or_else(|_| Err(invalid((name, "worker panic"))));
                     let outcome = outcome.map_err(|e| {
                         let _phase = trace::phase("find every error");
-                        let found = || editor::every_error(name, project, done, project.0[name].entry).ok();
-                        let found = if every { panic::catch_unwind(panic::AssertUnwindSafe(found)).ok().flatten() } else { None };
+                        let storage = e.get_ref().is_some_and(|e| e.downcast_ref::<Refusal>().is_some_and(|r| r.storage));
+                        let found = || editor::every_error(name, projects, layered, project.0[name].entry).ok();
+                        let found = if every && !storage { panic::catch_unwind(panic::AssertUnwindSafe(found)).ok().flatten() } else { None };
                         (e, found)
                     });
                     drop((job, busy));
@@ -232,13 +565,20 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
                     continue
                 }
             };
+            if cfg!(debug_assertions) && graph.case_b_skipped[i] {
+                debug_assert!(!new, "Case-B skipped module `{}` unexpectedly rechecked", graph.order[i]);
+                let declared = &project.0[graph.order[i]].parse().unwrap().declared;
+                let expected = Offer::of(&segment, declared, &graph.offered(i));
+                debug_assert_eq!(Some(expected), graph.offers[i], "Case-B skipped module `{}` changed Offer", graph.order[i]);
+            }
             times.insert(graph.order[i].to_owned(), time);
             let _ = done.0[graph.order[i]].set(segment);
-            graph.open(i, receipt);
+            let seg_ref = done.0[graph.order[i]].get().expect("just set");
+            graph.open(i, receipt, seg_ref, &done);
             if new { checked.insert(graph.order[i].to_owned()); }
         }
     });
-    if !every && let Some((i, (e, _))) = failed.pop_first() { return Err(render(graph.order[i], e, project)) }
+    if !every && let Some((i, (e, _))) = failed.pop_first() { return Err(render(graph.order[i], e, &projects)) }
     if !failed.is_empty() {
         let mut all = Failures::default();
         for (i, name) in graph.order.iter().enumerate() {
@@ -246,9 +586,9 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
             match failed.remove(&i) {
                 Some((_, Some(found))) if !found.errors.is_empty() => all.add(&file.label, file.source, &found),
                 Some((e, found)) => {
-                    // That search goes over the module on one thread.
-                    let alone = found.is_some() && e.get_ref().is_some_and(|e| e.is::<Refusal>());
-                    all.join(Failures::one(&file.label, render(name, e, project).to_string(), alone))
+                    // That search goes over the module on one thread, and does not encode segments for storage.
+                    let alone = found.is_some() && e.get_ref().is_some_and(|e| e.downcast_ref::<Refusal>().is_some_and(|r| !r.storage));
+                    all.join(Failures::one(&file.label, render(name, e, &projects).to_string(), alone))
                 }
                 None if graph.offers[i].is_none() => all.wait(&file.label),
                 None => {}
@@ -256,13 +596,24 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
         }
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, all))
     }
+    let dirty: Vec<usize> = (0..graph.order.len()).filter(|&i| graph.case_b_skipped[i]).collect();
+    if !dirty.is_empty() {
+        let _phase = trace::phase("write receipts");
+        let writes = map(&dirty, |&i| {
+            let name = graph.order[i];
+            let folder = folders.of(&project.0[name]);
+            graph.receipts[i].1.as_ref().expect("skipped has receipt").write(&folder.receipts, name)
+        });
+        for r in writes { r?; }
+    }
     build.warnings = graph.order.iter().zip(&mut graph.receipts)
         .filter_map(|(name, (_, receipt))| Some(((*name).to_owned(), std::mem::take(&mut receipt.as_mut()?.warnings)))).filter(|w| !w.1.is_empty()).collect();
     build.declared = graph.order.iter().zip(graph.receipts)
         .map(|(name, (_, receipt))| ((*name).to_owned(), receipt.expect("every module is settled").declared)).collect();
     build.modules = done.0.into_iter()
         .filter_map(|(name, segment)| Some((name.to_owned(), segment.into_inner()?))).collect();
-    Ok(())
+    Ok(graph.order.iter().zip(graph.offers)
+        .map(|(name, offer)| ((*name).to_owned(), offer.expect("every module is settled"))).collect())
 }
 
 impl Build {

@@ -86,10 +86,19 @@ impl Elab<'_, '_> {
         if !self.has_ring() { return Ok(None) }
         // In the arm of a match, the goal is still to be read at the pattern.
         let expected = self.a.beta(expected)?;
-        let Some((relation, left, right)) = self.sides(expected)? else { return Ok(None) };
         // Another argument or the goal may still fill in the rest.
         if self.a.unsolved(expected)? > 0 { return Err(err(crate::solve::OPEN)) }
-        let Some(mut r) = self.reader(relation)? else { return Ok(None) };
+        let mut goal = expected;
+        let (mut r, left, right) = loop {
+            if let Some((relation, left, right)) = self.sides(goal)?
+                && let Some(r) = self.reader(relation)?
+            {
+                break (r, left, right);
+            }
+            let next = self.a.whnf(self.module, goal, d)?;
+            if next == goal { return Ok(None) }
+            goal = next;
+        };
         let failed = match self.ring_proof(&mut r, left, right, args, d)? {
             Ok(proof) => return Ok(Some(proof)),
             Err(e) => e,
@@ -240,7 +249,7 @@ impl Elab<'_, '_> {
     pub(super) fn unpublished(&self, id: u32) -> bool { id as usize >= self.module.len() }
 
     /// The type whose values this relates.
-    pub(super) fn related_type(&mut self, relation: Local) -> Result<Option<Local>> {
+    pub(crate) fn related_type(&mut self, relation: Local) -> Result<Option<Local>> {
         let (S::Global(own, ls), args) = self.a.head_args(relation) else {
             return Ok(if let S::Lam(carrier, _) = self.a.get(relation) { Some(carrier) } else { None })
         };
@@ -391,8 +400,8 @@ impl Elab<'_, '_> {
         self.a.beta(next)
     }
 
-    /// For `x⁻¹`, the law of its class that `x * x⁻¹ ≈ 1`.
-    pub(super) fn inverse_law(&mut self, t: Local) -> Result<Option<Typed>> {
+    /// For `x⁻¹`, the argument `x` and the law of its class that `x * x⁻¹ ≈ 1`.
+    fn inverse_parts(&mut self, t: Local) -> Result<Option<(Local, Typed)>> {
         let t = self.a.zonk(t)?;
         let t = self.a.beta(t)?;
         let (S::Global(id, _), args) = self.a.head_args(t) else { return Ok(None) };
@@ -410,7 +419,47 @@ impl Elab<'_, '_> {
             ty = self.a.sub(rest, x)?;
         }
         let law = self.a.apply(law, &args[f.params.len() + 1..])?;
-        Ok(Some((law, self.a.beta(ty)?)))
+        Ok(Some((args[f.params.len() + 1], (law, self.a.beta(ty)?))))
+    }
+
+    /// For `x⁻¹`, the law of its class that `x * x⁻¹ ≈ 1`.
+    pub(super) fn inverse_law(&mut self, t: Local) -> Result<Option<Typed>> {
+        Ok(self.inverse_parts(t)?.map(|(_, law)| law))
+    }
+
+    /// Map each unknown `x⁻¹` to the first unknown with a ring-equal argument,
+    /// so `linarith` treats inverses with different non-zero proofs as one.
+    pub(super) fn inverse_aliases(&mut self, r: &mut Reader, d: usize) -> Result<Vec<usize>> {
+        let mut inverses = vec![];
+        let mut i = 0;
+        while i < r.reading.unknowns.len() {
+            let term = r.reading.unknowns[i];
+            if let Some((arg, (_, ty))) = self.inverse_parts(term)?
+                && let Some((rel, _, _)) = self.sides(ty)?
+                && self.same(rel, r.relation)?
+            {
+                inverses.push((i, self.read_ring(r, arg, d)?.poly));
+            }
+            i += 1;
+        }
+        let mut alias: Vec<usize> = (0..r.reading.unknowns.len()).collect();
+        if inverses.len() < 2 { return Ok(alias) }
+        loop {
+            let mut changed = false;
+            for &(i, ref p) in &inverses {
+                let Some(key) = remap_atoms(p, &alias) else { continue };
+                for &(j, ref q) in &inverses {
+                    if j >= i { break }
+                    if alias[j] == j && remap_atoms(q, &alias).as_ref() == Some(&key) && alias[i] != j {
+                        alias[i] = j;
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if !changed { break }
+        }
+        Ok(alias)
     }
 
     /// The unknowns that are `n⁻¹` for a number `n` above zero.
@@ -528,4 +577,18 @@ impl Elab<'_, '_> {
         }
         err(format!("ring failed: the two sides differ by {text}"))
     }
+}
+
+/// Replace each unknown `i` in `p` with `alias[i]`.
+pub(super) fn remap_atoms(p: &Poly, alias: &[usize]) -> Option<Poly> {
+    let mut sum = Poly::default();
+    for (c, powers) in p.terms() {
+        let mut term = Poly::constant(c);
+        for (i, &k) in powers.iter().enumerate() {
+            let target = alias.get(i).copied().unwrap_or(i);
+            for _ in 0..k { term = term.mul(&Poly::atom(target))?; }
+        }
+        sum = sum.add(&term)?;
+    }
+    Some(sum)
 }

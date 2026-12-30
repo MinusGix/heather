@@ -113,3 +113,21 @@ fn the_instance_comes_with_the_type() {
     ]);
     assert!(ok, "{text}");
 }
+
+#[test]
+fn refl_fills_default_proofs_before_checking() {
+    let src = "\
+        import std::core;\n\
+        import std::num;\n\
+        import std::tactic::ground;\n\
+        fn halvings(n: ℕ) → ℕ decreases n { if n < 2 { 0 } else { halvings(n - 2) + 1 } }\n\
+        fn positive(n: ℕ, pos: 0 < n := by omega) → ℕ { n }\n\
+        theorem found: halvings(positive(5)) = 2 { Refl() }\n\
+        theorem local_found: 0 = 0 {\n\
+            have h: halvings(positive(5)) = 2 := Refl();\n\
+            Refl()\n\
+        }\n".to_owned();
+    let (ok, text) = check("refl_default_proof", &[src]).remove(0);
+    assert!(ok, "{text}");
+}
+

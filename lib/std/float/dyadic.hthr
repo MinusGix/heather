@@ -127,7 +127,7 @@ namespace Dyadic {
     priv fn dfrac(m: Int, p, q: ℕ) → Rat { Rat::mk(m * pow(p), std::num::nat::pow(2, q).pred()) }
 
     priv theorem pow_den(q: ℕ): OfNat(Succ(std::num::nat::pow(2, q).pred())) = pow(q) {
-        cong_ofnat(Succ(std::num::nat::pow(2, q).pred()), std::num::nat::pow(2, q), power_den(q))
+        cong_ofnat(power_den(q))
     }
 
     theorem parts(e: Int): e + OfNat(e.neg_part()) = OfNat(e.pos_part()) { by ring(pos_sub_neg(e)) }
@@ -146,7 +146,7 @@ namespace Dyadic {
         m, e: Int, p, q: ℕ,
         h: e + OfNat(q) = OfNat(p),
     ): Dyadic::mk(m, e).to_rat() ≈ dfrac(m, p, q) {
-        cross_pow(m, e.pos_part(), q).trans(cong_fn(λ (x: Int) => m * x, cong_of(pow, e.pos_part() + q, p + e.neg_part(), split_balance(e, p, q, h))).trans(cross_pow(m, p, e.neg_part()).symm))
+        cross_pow(m, e.pos_part(), q).trans(cong_fn(λ (x: Int) => m * x, cong_of(pow, split_balance(e, p, q, h))).trans(cross_pow(m, p, e.neg_part()).symm))
     }
 
     priv theorem to_rat_neg_raw(a: Dyadic): neg(a).to_rat() ≈ -a.to_rat() {
@@ -405,7 +405,7 @@ namespace Dyadic {
 
     theorem align(m, e: Int, k: ℕ): Dyadic::mk(scale(m, k), e) ≈ Dyadic::mk(m, e + OfNat(k)) { align_raw(m, e, k) }
 
-    theorem align_at(m, e: Int, k: ℕ, f: Int, h: e + OfNat(k) = f): Dyadic::mk(scale(m, k), e) ≈ Dyadic::mk(m, f) {
+    theorem align_at(m, e: Int, k: ℕ, { f: Int }, h: e + OfNat(k) = f): Dyadic::mk(scale(m, k), e) ≈ Dyadic::mk(m, f) {
         align_at_raw(m, e, k, f, h)
     }
 
@@ -419,7 +419,7 @@ namespace Dyadic {
     {
         let u := (a.exp - b.exp).pos_part();
         let v := (a.exp - b.exp).neg_part();
-        ⟨align_at(a.mant, (a + b).exp, u, a.exp, by ring), align_at(b.mant, (a + b).exp, v, b.exp, common_exp(a.exp, b.exp))⟩
+        ⟨align_at(a.mant, (a + b).exp, u, by ring), align_at(b.mant, (a + b).exp, v, common_exp(a.exp, b.exp))⟩
     }
 
     theorem le_of_mant_le(m, n, e: Int, h: m <= n): Dyadic::mk(m, e) <= Dyadic::mk(n, e) {
@@ -459,13 +459,13 @@ namespace Dyadic {
         goal
     }
 
-    theorem mant_zero(d: Dyadic, h: d ≈ 0): d.mant = 0 {
+    theorem mant_zero({ d: Dyadic }, h: d ≈ 0): d.mant = 0 {
         have p: d ≈ Dyadic::mk(0, d.exp) := by linarith(h, zero_mant(d.exp));
         Int::ordered_ring.le_antisymm(mant_le_of_le(d.mant, 0, d.exp, ordered_ring.le_of_same(p)), mant_le_of_le(0, d.mant, d.exp, ordered_ring.le_of_same(ordered_ring.symm(p))))
     }
 
-    theorem sign_or_zero(d: Dyadic, z: Bool, h: d ≈ 0): d.sign_or(z) = z {
-        eq_subst_l(λ (m: Int) => Dyadic::mk(m, d.exp).sign_or(z) = z, mant_zero(d, h), Refl())
+    theorem sign_or_zero({ d: Dyadic }, z: Bool, h: d ≈ 0): d.sign_or(z) = z {
+        eq_subst_l(λ (m: Int) => Dyadic::mk(m, d.exp).sign_or(z) = z, mant_zero(h), Refl())
     }
 
     theorem pos_of_mant(m: ℕ, e: Int, h: 0 < m): (0: Dyadic) < Dyadic::mk(OfNat(m), e) {
@@ -520,7 +520,7 @@ namespace Dyadic {
     // exponent the mantissa of one is exactly the dividend of pow2_div.
     priv theorem recip_scale(e: Int, k: ℕ): Dyadic::mk(pow(k), (-e - OfNat(k)) + e) ≈ 1 {
         let f := (-e - OfNat(k)) + e;
-        eq_subst_r(λ (m: Int) => Dyadic::mk(m, f) ≈ 1, by ring, align_at(1, f, k, 0, by ring))
+        eq_subst_r(λ (m: Int) => Dyadic::mk(m, f) ≈ 1, by ring, align_at(1, f, k, by ring))
     }
 
     priv theorem quot_lo(qm, r, n: ℕ, h: qm + r = n): qm <= n { by omega }

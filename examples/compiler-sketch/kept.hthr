@@ -137,14 +137,14 @@ theorem loop_fits<A, R, B, T>(
             have yes: test(s).bit := Decide::bit_of(test(s), on(now, fine, kept, h'));
             let ⟨kept_next, fine_next, next⟩ := round(now, fine, kept, h', Condition::yes(test(s), yes));
             have step: l.run(a.means(now)) = l.run(after(s, Condition::yes(test(s), yes))) :=
-                chain(Loop::repeat_unfold(m, P, test, after, less, result, l, known, s), chosen(test(s), λ h => l.run(after(s, h)), result(s), yes));
+                chain(Loop::repeat_unfold(m, P, test, after, less, result, known, s), chosen(test(s), λ h => l.run(after(s, h)), result(s), yes));
             ⟨fine_next, eq_subst_r(Keeps, flip(next), kept_next), chain(cong_fn(l.run(), next), chain(flip(step), same))⟩
         },
         λ now stop so_far => {
             let ⟨fine, kept, same⟩ := so_far;
             let ⟨good_end, end_is⟩ := end(now, fine, kept, stop);
             have last: l.run(a.means(now)) = result(a.means(now)) :=
-                chain(Loop::repeat_unfold(m, P, test, after, less, result, l, known, a.means(now)), Condition::choose_no(test(a.means(now)), λ h => l.run(after(a.means(now), h)), result(a.means(now)), off(now, fine, kept, stop)));
+                chain(Loop::repeat_unfold(m, P, test, after, less, result, known, a.means(now)), Condition::choose_no(test(a.means(now)), λ h => l.run(after(a.means(now), h)), result(a.means(now)), off(now, fine, kept, stop)));
             ⟨good_end, chain(end_is, chain(flip(last), same))⟩
         },
         r,

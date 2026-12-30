@@ -237,7 +237,7 @@ namespace Native::CAbi {
                     params_lower_append(wrote, low1)(rest, d2, low2');
                 have eq_p: Native::Header::process_param_tys(wrote, base_name, single, param_idx, j + 1, rest, st1).params
                     = st.params ++ d1 ++ d2 :=
-                    eq_p2.trans(cong_append_l(st1.params, st.params ++ d1, d2, eq_p1)).trans(append_assoc(st.params, d1, d2));
+                    eq_p2.trans(cong_append_l(d2, eq_p1)).trans(append_assoc(st.params, d1, d2));
                 have cb_step: count_buffers([t]) + count_buffers(rest) = count_buffers([t, ..rest]) :=
                     count_buffers_append([t], rest).symm;
                 have eq_b: Native::Header::process_param_tys(wrote, base_name, single, param_idx, j + 1, rest, st1).buf_count
@@ -283,7 +283,7 @@ namespace Native::CAbi {
                         have low_all :=
                             params_lower_append(wrote, low1)(Native::Header::flat_param_types(rest), d2, low2');
                         have eq_p: Native::Header::process_params(wrote, rest, i + 1, st1).params = st.params ++ d1 ++ d2 :=
-                            eq_p2.trans(cong_append_l(st1.params, st.params ++ d1, d2, eq_p1)).trans(append_assoc(st.params, d1, d2));
+                            eq_p2.trans(cong_append_l(d2, eq_p1)).trans(append_assoc(st.params, d1, d2));
                         have cb_app := count_buffers_append(ts, Native::Header::flat_param_types(rest));
                         have eq_b: Native::Header::process_params(wrote, rest, i + 1, st1).buf_count
                             = st.buf_count + count_buffers(ts ++ Native::Header::flat_param_types(rest)) := {

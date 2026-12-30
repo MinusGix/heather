@@ -53,7 +53,7 @@ namespace Digits {
     }
 
     theorem div_mod(w, v, p: ℕ, h: v < w): (v + w * p) / w = p ∧ (v + w * p) % w = v {
-        std::num::nat::div_mod_unique(v + w * p, w, p, v, by ground(std::num::nat::mul_comm(w, p), std::num::nat::add_comm(v, w * p)), h)
+        std::num::nat::div_mod_unique(w, p, v, by ground(std::num::nat::mul_comm(w, p), std::num::nat::add_comm(v, w * p)), h)
     }
 
     theorem rest(w, v, p: ℕ, h: v < w): (v + w * p) / w = p { div_mod(w, v, p, h).left }

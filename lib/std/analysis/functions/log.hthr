@@ -121,12 +121,17 @@ namespace log<K: OrderedField + Archimedean + CauchyComplete> {
             let hc := K.mul_inv(a, K.apart_of_pos(ha));
             let hi := K.mul_inv(x, K.apart_of_pos(px));
             let hj := K.mul_inv(y, K.apart_of_pos(py));
-            // workaround: [[linarith-inverse-proofs]]. `sub_le` has other proofs of `0 < x` than `hi`, so `ring` replaces them.
-            let high :=
-                K.le_congr(sub_le(px, py), K.refl(_), (by ring: (y - x) / x ≈ (y - x) * K.inv(x, K.apart_of_pos(px))));
-            let low :=
-                K.le_congr(sub_le(py, px), K.refl(_), (by ring: (x - y) / y ≈ (x - y) * K.inv(y, K.apart_of_pos(py))));
-            log_error(s.near, small, hc, hi, hj, inverse_bound(ha, s.dx, hc, hi), inverse_bound(ha, s.dy, hc, hj), high, low)
+            log_error(
+                s.near,
+                small,
+                hc,
+                hi,
+                hj,
+                inverse_bound(ha, s.dx, hc, hi),
+                inverse_bound(ha, s.dy, hc, hj),
+                by linarith(sub_le(px, py)),
+                by linarith(sub_le(py, px)),
+            )
         }⟩
     }
 }

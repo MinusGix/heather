@@ -45,7 +45,7 @@ namespace C::Store::Dynamic {
             n: u64, fill: ℕ → Pointers::Cell, id: ℕ,
             old: id < s.next,
         ): Preserved(s, s.allocate(n, fill), id) {
-            have ne: id ≠ s.next := ne_of_lt(id, s.next, old);
+            have ne: id ≠ s.next := ne_of_lt(old);
             ⟨Condition::skipped(ne), Condition::skipped(ne), λ _ => Condition::skipped(ne)⟩
         }
 

@@ -144,7 +144,7 @@ namespace Multiset<A: Compare> {
         same := λ m n => m = n,
         refl := λ m => Refl(),
         symm := λ m n h => h.symm,
-        trans := λ m n k h g => trans(m, n, k, h, g),
+        trans := λ m n k h g => trans(h, g),
     }
 
     instance AddCommMonoid<Multiset<A>> {

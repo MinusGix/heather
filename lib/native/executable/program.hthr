@@ -86,12 +86,12 @@ namespace Elf {
         match r: n % 64 {
             0 => {
                 have sum: (n / 64) * 64 + 0 = n + 0 := by omega;
-                div_mod_unique(n + 0, 64, n / 64, 0, sum, le_of_leb(Refl())).right
+                div_mod_unique(64, n / 64, 0, sum, le_of_leb(Refl())).right
             },
             k + 1 => {
                 have step: Succ(n / 64) * 64 = (n / 64) * 64 + 64 := by omega;
                 have sum: Succ(n / 64) * 64 + 0 = n + (64 - Succ(k)) := by omega;
-                div_mod_unique(n + (64 - Succ(k)), 64, Succ(n / 64), 0, sum, le_of_leb(Refl())).right
+                div_mod_unique(64, Succ(n / 64), 0, sum, le_of_leb(Refl())).right
             },
         }
     }
@@ -258,8 +258,6 @@ namespace Elf {
                 let ⟨mid, p1, p2⟩ := option_bind_some_inv(patch_one(raw, text_la, rodata_la, r), patch_loop(text_la, rodata_la, rest), live, h);
                 match r generalizing (d, p1) {
                     Rela::mk(off, sym, kind, add) => match kind generalizing (d, p1) {
-                        abs64 => false_elim(Option::none_ne_some(p1)),
-                        plt32 => false_elim(Option::none_ne_some(p1)),
                         pc32 => {
                             let r0 := Rela::mk(off, sym, RelaKind::pc32, add);
                             let p_la := text_la.add(BitVec::of_nat(off));
@@ -309,12 +307,13 @@ namespace Elf {
                                         have fit_sl: Nat::le_bool(off + 4, live.len()) = true :=
                                             leb_true(by omega);
                                         have sl: live.slice(off, 4) = Some(rb) :=
-                                            Option::bind_guard(Nat::le_bool(off + 4, live.len()), _, fit_sl).trans(cong_fn(Some<List<u8>>, take_eq));
+                                            Option::bind_guard(fit_sl).trans(cong_fn(Some<List<u8>>, take_eq));
                                         eq_subst_r(λ (u: Rela) => ∃ s: Linear, (resolve(u.symbol) = Some(s)) × RelocFits(u.kind, text_la.add(BitVec::of_nat(u.offset)), s, u.addend) × (live.slice(u.offset, u.kind.width()) = Some(reloc_bytes(u.kind, text_la.add(BitVec::of_nat(u.offset)), s, u.addend))), eq_q.symm, ⟨rodata_la, res_sym, fits32, sl⟩)
                                     },
                                 },
                             )
                         },
+                        _ => false_elim(Option::none_ne_some(p1)),
                     },
                 }
             },

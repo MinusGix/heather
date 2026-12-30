@@ -281,9 +281,7 @@ fn BitSet::minus as ∖(s, t: BitSet) → BitSet { BitSet::mk(BitWords::minus(s.
 
 theorem BitSet::has_empty(x: ℕ): BitSet::empty().has(x) = false { BitVec::bit_at_zero(64, position(x).offset) }
 
-theorem BitSet::not_has_empty(x: ℕ, h: BitSet::empty().Has(x)): Empty {
-    conflict(BitSet::empty().has(x), BitSet::has_empty(x), h)
-}
+theorem BitSet::not_has_empty(x: ℕ, h: BitSet::empty().Has(x)): Empty { conflict(BitSet::has_empty(x), h) }
 
 theorem BitSet::not_has_clear(s: BitSet, x: ℕ, h: s.clear().Has(x)): Empty { BitSet::not_has_empty(x, h) }
 
@@ -333,9 +331,7 @@ theorem BitSet::has_remove_same(s: BitSet, i: ℕ): s.remove(i).has(i) = false {
     by rw(h1, h2, h3)
 }
 
-theorem BitSet::not_has_remove_same(s: BitSet, i: ℕ, h: s.remove(i).Has(i)): Empty {
-    conflict(s.remove(i).has(i), s.has_remove_same(i), h)
-}
+theorem BitSet::not_has_remove_same(s: BitSet, i: ℕ, h: s.remove(i).Has(i)): Empty { conflict(s.has_remove_same(i), h) }
 
 theorem BitSet::has_remove_other(s: BitSet, j, i: ℕ, ne: (j = i) → Empty): s.remove(i).has(j) = s.has(j) {
     let pi := position(i);

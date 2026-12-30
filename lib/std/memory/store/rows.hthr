@@ -172,7 +172,7 @@ namespace Rows({ n: u64 }) {
     theorem slots_after(
         r, after: Rows(n), i: ℕ,
         low: i < n.to_nat(),
-        new: Option<(ℕ × u64) × u64>,
+        { new: Option<(ℕ × u64) × u64> },
         here: three(after.words, 3 * i) = new,
         others: ∀ j, a: ℕ, ¬(j = i) → a <= 2 → after.words.get(3 * j + a) = r.words.get(3 * j + a),
     ): after.slots() = r.slots().replace(i, new) {
@@ -203,7 +203,7 @@ namespace Rows({ n: u64 }) {
 fn written(xs: List<u64>, x, y, z: ℕ, h, k, v: u64) → List<u64> { xs.replace(x, h).replace(y, k).replace(z, v) }
 
 theorem three_written(
-    xs: List<u64>, i, x, y, z: ℕ, h, k, v: u64,
+    xs: List<u64>, i: ℕ, { x, y, z: ℕ }, h, k, v: u64,
     a: x = 3 * i,
     b: y = 3 * i + 1,
     c: z = 3 * i + 2,
@@ -219,14 +219,18 @@ theorem three_written(
     )
 }
 
-theorem three_cleared(xs: List<u64>, i, x: ℕ, a: x = 3 * i, low: x < xs.len()): three(xs.replace(x, 0), 3 * i) = None {
+theorem three_cleared(
+    xs: List<u64>, i: ℕ, { x: ℕ },
+    a: x = 3 * i,
+    low: x < xs.len(),
+): three(xs.replace(x, 0), 3 * i) = None {
     have first: xs.replace(x, 0).get(3 * i) = Some(0) :=
         eq_subst_l(λ (j: ℕ) => xs.replace(x, 0).get(j) = Some(0), a, nth_put_at_same(xs, x, 0, low));
     empty_here(3 * i, first)
 }
 
 theorem others_written(
-    xs: List<u64>, i, x, y, z: ℕ, h, k, v: u64,
+    xs: List<u64>, i: ℕ, { x, y, z: ℕ }, h, k, v: u64,
     a: x = 3 * i,
     b: y = 3 * i + 1,
     c: z = 3 * i + 2,
@@ -243,7 +247,7 @@ namespace Rows({ n: u64 }) {
         Rows::put(r, i, h, k, v, low).slots() = r.slots().replace(i.to_nat(), entry(h, k, v))
     {
         have ⟨a, b, c⟩ := in_row(i, n, r.fits, low);
-        r.slots_after(Rows::put(r, i, h, k, v, low), i.to_nat(), low, entry(h, k, v), three_written(r.words, i.to_nat(), _, _, _, h, k, v, a, b, c, r.row_in(i, low).right.right), λ j d other small => others_written(r.words, i.to_nat(), _, _, _, h, k, v, a, b, c, j, d, other, small))
+        r.slots_after(Rows::put(r, i, h, k, v, low), i.to_nat(), low, three_written(r.words, i.to_nat(), h, k, v, a, b, c, r.row_in(i, low).right.right), λ j d other small => others_written(r.words, i.to_nat(), h, k, v, a, b, c, j, d, other, small))
     }
 
     // A slot whose first word is 0 is empty, whatever the other two are.
@@ -252,7 +256,7 @@ namespace Rows({ n: u64 }) {
     {
         have ⟨a, b, c⟩ := in_row(i, n, r.fits, low);
         have long := r.long;
-        r.slots_after(Rows::put_home(r, i, 0, low), i.to_nat(), low, None, three_cleared(r.words, i.to_nat(), _, a, by omega), λ j d other small => unchanged(r.words, _, 3 * j + d, 0, λ is => other(by omega)))
+        r.slots_after(Rows::put_home(r, i, 0, low), i.to_nat(), low, three_cleared(r.words, i.to_nat(), a, by omega), λ j d other small => unchanged(r.words, _, 3 * j + d, 0, λ is => other(by omega)))
     }
 
     // To write a new value for the key that is there.
@@ -268,6 +272,6 @@ namespace Rows({ n: u64 }) {
             eq_subst_r(λ (j: ℕ) => new.get(j) = Some(r.key(i, low)), b, unchanged(r.words, (3 * i + 2).to_nat(), (3 * i + 1).to_nat(), v, λ is => by omega).trans(at_nth(_, _, _)));
         have value: new.get(3 * i.to_nat() + 2) = Some(v) :=
             eq_subst_r(λ (j: ℕ) => new.get(j) = Some(v), c, nth_put_at_same(r.words, _, v, in_c));
-        r.slots_after(Rows::put_value(r, i, v, low), i.to_nat(), low, _, three_at(3 * i.to_nat(), home, key, value), λ j d other small => unchanged(r.words, (3 * i + 2).to_nat(), 3 * j + d, v, λ is => other(by omega)))
+        r.slots_after(Rows::put_value(r, i, v, low), i.to_nat(), low, three_at(3 * i.to_nat(), home, key, value), λ j d other small => unchanged(r.words, (3 * i + 2).to_nat(), 3 * j + d, v, λ is => other(by omega)))
     }
 }

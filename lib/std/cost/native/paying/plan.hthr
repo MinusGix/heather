@@ -226,7 +226,7 @@ namespace Native {
         opened_mean(params, λ _ => 0, 0, v, b, agree)
     }
 
-    theorem not_more(t, most, b: ℕ, h: 1 * t + 0 <= most, is: most = b): t <= b { by omega }
+    theorem not_more(t: ℕ, { most, b: ℕ }, h: 1 * t + 0 <= most, is: most = b): t <= b { by omega }
 
     theorem end_works(
         args: ℕ → ℕ, params: List<Ty>, answers: Bool, v: Vals(params), bound: List<Term>, xs: List<ℕ × Source>,
@@ -246,7 +246,7 @@ namespace Native {
                         rule_follows(says, Rule { low: [(1, spent)], high: xs }, seen.facts, here.facts, Bool::and_true_split(fits).left);
                     let same: ReadAs(args, params.len(), answers, values_at(params, us, no_values, 0, v, w, t)) :=
                         ReadAs { arguments: reads.arguments, answer: reads.answer, one: Refl() };
-                    not_more(t, _, _, kept, linear_is(same, bound, xs, is))
+                    not_more(t, kept, linear_is(same, bound, xs, is))
                 },
                 ih,
             ⟩,

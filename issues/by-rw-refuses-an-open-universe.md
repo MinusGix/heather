@@ -1,10 +1,10 @@
 ---
 title: `by rw(…)` refuses a proof if a universe in the goal is still open
-status: open
+status: closed
 labels: [tactics,rw]
 area: tactics
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-30
 ---
 
 `by rw(…)` refuses a proof that it finds, if a type in the goal has a universe that isn't known yet:
@@ -39,3 +39,9 @@ writes `Refl()` out until this is repaired.
 ## Done when
 
 The example checks, and `HashMap::ext` is `by rw(…)` again.
+
+## What was done
+
+- Theorem statements now generalize universe parameters before body elaboration (already covered by `Holds::two` in `crates/elab-v2-arena/tests/universe_poly.rs`), and `Elab::checked_argument` in `crates/elab-v2-arena/src/tactics.rs` now calls `settle_inferred` and `link_universes` before exporting tactic arguments so `by rw(…)` inside generic functions links solved type-hole universes too (`by_rw_inside_generic_fn_links_universes`).
+- Simplified `HashMap::ext` in `lib/std/memory/hash_map.hthr` back to `by rw(m.size_map, n.size_map, same)`.
+

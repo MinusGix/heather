@@ -593,7 +593,7 @@ theorem none_wanted(
     let text: Text := xs.window(from, n);
     filter_none(first.lines(), _, λ line m => Bool::eq_false_of_not_true(λ yes => {
         let ⟨a, here, around⟩ := p.wants_iff(line).mp(yes);
-        let ⟨q, place, less⟩ := line_place(text, first, more, whole, closed, m, a, here);
+        let ⟨q, place, less⟩ := line_place(first, more, whole, closed, m, a, here);
         rw(place.symm) in around;
         have ⟨within, least⟩ := none(q, around);
         have size: text.len() = n - from := len_window(xs, from, n, fits);

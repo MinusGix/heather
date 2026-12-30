@@ -349,7 +349,7 @@ namespace Native::Spread {
             true => {
                 have over: h <= j := le_of_leb(e);
                 have rest: j % h = j - h :=
-                    div_mod_unique(j, h, 1, j - h, by omega, by omega).right;
+                    div_mod_unique(h, 1, j - h, (by omega: 1 * h + (j - h) = j), by omega).right;
                 have one: h * 1 = h := by omega;
                 by omega
             },
@@ -358,7 +358,7 @@ namespace Native::Spread {
                     have no: h <= j → Empty := not_le_of_leb(e);
                     by omega
                 };
-                have rest: j % h = j := div_mod_unique(j, h, 0, j, by omega, under).right;
+                have rest: j % h = j := div_mod_unique(h, 0, j, Refl(), under).right;
                 have none: h * 0 = 0 := by omega;
                 by omega
             },

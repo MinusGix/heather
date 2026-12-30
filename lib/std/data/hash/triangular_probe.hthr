@@ -7,12 +7,12 @@ fn tri(k: ℕ) → ℕ {
     }
 }
 
-theorem tri_step_arith(j, a, b, c: ℕ, h: a = b, p: c = Succ(j) + (Succ(j) + b)): a + (Succ(j) + Succ(j)) = c {
+theorem tri_step_arith(j: ℕ, { a, b, c: ℕ }, h: a = b, p: c = Succ(j) + (Succ(j) + b)): a + (Succ(j) + Succ(j)) = c {
     by omega
 }
 
 theorem tri_product_step(j, t: ℕ, h: Nat::twice(t) = j * Succ(j)): Nat::twice(t + Succ(j)) = Succ(j) * Succ(Succ(j)) {
-    twice_add(t, Succ(j)).trans(tri_step_arith(j, Nat::twice(t), j * Succ(j), Succ(j) * Succ(Succ(j)), h, mul_succ(Succ(j), Succ(j))))
+    twice_add(t, Succ(j)).trans(tri_step_arith(j, h, mul_succ(Succ(j), Succ(j))))
 }
 
 theorem two_mul_tri(k: ℕ): Nat::twice(tri(k)) = k * Succ(k) {

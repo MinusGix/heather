@@ -128,6 +128,9 @@ impl Slots {
     }
 
     pub fn get(&self, s: &Symbol) -> Option<u32> { self.0.get(s.place as usize).copied().filter(|&i| i != u32::MAX) }
+
+    #[cfg(test)]
+    pub fn set(&mut self, s: &Symbol, slot: u32) { self.0[s.place as usize] = slot; }
 }
 
 /// Some symbols.

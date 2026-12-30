@@ -9,7 +9,7 @@ namespace Native::Owning {
     theorem one_digit(n, k: ℕ, x: BitVec(n)):
         (x.to_nat() + k * 2 ^ n) / 2 ^ n = k ∧ (x.to_nat() + k * 2 ^ n) % 2 ^ n = x.to_nat()
     {
-        div_mod_unique(_, 2 ^ n, k, x.to_nat(), add_comm(_, _), BitVec::to_nat_lt_pow(x))
+        div_mod_unique(2 ^ n, k, x.to_nat(), add_comm(_, _), BitVec::to_nat_lt_pow(x))
     }
 
     theorem low_digit(n, k: ℕ, x: BitVec(n)): BitVec::of_nat(x.to_nat() + k * 2 ^ n, n := n) = x {

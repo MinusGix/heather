@@ -41,6 +41,13 @@ impl<'d> Record<'d> {
         }).collect::<Result<_>>()?;
         Ok(Self { loaded, interfaces, asked })
     }
+
+    pub fn asked_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.asked.iter().map(|(name, _)| (*name).to_owned()).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
 }
 
 impl<'a> Seen<'a> {

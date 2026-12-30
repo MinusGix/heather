@@ -222,7 +222,7 @@ theorem last_of<A>({ before, w, b: List<A> }, { c: A }, joined: before ++ w = b 
 }
 
 theorem line_place(
-    text, first, more: Text,
+    { text: Text }, first, more: Text,
     whole: text = first ++ more,
     closed: more = [] ∨ ∃ b: Text, first = b ++ [Text::newline()],
     { line: Text },

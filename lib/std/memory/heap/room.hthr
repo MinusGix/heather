@@ -40,7 +40,7 @@ theorem goes_up(
     small: more.to_nat() <= 65,
 ): (p + more).to_nat() = p.to_nat() + more.to_nat() {
     have small: p.to_nat() + more.to_nat() <= (512 * count).to_nat() := { rw(fits); by omega };
-    plus(p, more, 512 * count, _, _, Refl(), Refl(), small)
+    plus(p, more, 512 * count, Refl(), Refl(), small)
 }
 
 theorem word_low_six(p: u64): (p & 63).to_nat() < 64 { rw(low_six(p)); split_64(p.to_nat()).right }

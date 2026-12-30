@@ -74,7 +74,8 @@ namespace Int {
     theorem eq_bool_reflects(a, b: Int): Reflects((a = b), eq_bool(a, b)) {
         match a {
             OfNat(m) => match b {
-                OfNat(n) => reflects_iff(Nat::eq_bool(m, n), same_reflects(m, n), cong_ofnat(m, n), of_nat_inj(m, n)),
+                OfNat(n) =>
+                    reflects_iff(Nat::eq_bool(m, n), same_reflects(m, n), λ e => cong_ofnat(e), of_nat_inj(m, n)),
                 NegSucc(k) =>
                     Reflects::no(λ (h: OfNat(m) = NegSucc(k)) => impossible_ft(cong_fn(sign_tag, h))),
             },
@@ -82,7 +83,7 @@ namespace Int {
                 OfNat(n) =>
                     Reflects::no(λ (h: NegSucc(m) = OfNat(n)) => impossible_ft(cong_fn(sign_tag, h))),
                 NegSucc(k) =>
-                    reflects_iff(Nat::eq_bool(m, k), same_reflects(m, k), cong_negsucc(m, k), λ e => cong_fn(negative_index, e)),
+                    reflects_iff(Nat::eq_bool(m, k), same_reflects(m, k), λ e => cong_negsucc(e), λ e => cong_fn(negative_index, e)),
             },
         }
     }
@@ -144,12 +145,12 @@ namespace Int {
     theorem le_antisym_raw(a, b: Int): Int::Le(a, b) → Int::Le(b, a) → a = b {
         match a {
             OfNat(m) => match b {
-                OfNat(n) => λ (h: m <= n, p: n <= m) => cong_ofnat(m, n, le_antisym(h, p)),
+                OfNat(n) => λ (h: m <= n, p: n <= m) => cong_ofnat(le_antisym(h, p)),
                 NegSucc(k) => λ (h: Empty, p: Unit) => ElimEmpty(λ (e: Empty) => OfNat(m) = NegSucc(k), h),
             },
             NegSucc(m) => match b {
                 OfNat(n) => λ (h: Unit, p: Empty) => ElimEmpty(λ (e: Empty) => NegSucc(m) = OfNat(n), p),
-                NegSucc(k) => λ (h: k <= m, p: m <= k) => cong_negsucc(m, k, le_antisym(p, h)),
+                NegSucc(k) => λ (h: k <= m, p: m <= k) => cong_negsucc(le_antisym(p, h)),
             },
         }
     }
@@ -348,7 +349,7 @@ inst fn Int::ordered_ring → OrderedRing<Int> {
         le: Int::Le,
         refl: λ x => Refl(),
         symm: λ x y h => h.symm,
-        trans: λ x y z h g => trans(x, y, z, h, g),
+        trans: λ x y z h g => trans(h, g),
         of_nat: OfNat,
         of_nat_zero: Refl(),
         of_nat_succ: λ n => Int::add_comm(OfNat(n), OfNat(1)),
@@ -528,7 +529,7 @@ theorem neg_of_nat_lt_zero(n: ℕ): 0 < n → -OfNat(n) < 0 {
 }
 
 theorem of_nat_sub_of_le(m, n: ℕ, h: m <= n): OfNat(m) - OfNat(n) = -OfNat(n - m) {
-    have sum: OfNat(m) + OfNat(n - m) = OfNat(n) := cong_ofnat(m + (n - m), n, le_add(m, n, h));
+    have sum: OfNat(m) + OfNat(n - m) = OfNat(n) := cong_ofnat(le_add(m, n, h));
     by ring(sum)
 }
 
@@ -548,7 +549,7 @@ theorem nat_abs_neg(a: Int): (-a).nat_abs() = a.nat_abs() {
     }
 }
 
-theorem abs_neg(a: Int): (-a).abs() = a.abs() { cong_ofnat((-a).nat_abs(), a.nat_abs(), nat_abs_neg(a)) }
+theorem abs_neg(a: Int): (-a).abs() = a.abs() { cong_ofnat(nat_abs_neg(a)) }
 
 theorem nat_abs_of_sign(b: Bool, m: ℕ): Int::of_sign(b, m).nat_abs() = m {
     match b {
@@ -571,7 +572,7 @@ theorem nat_abs_mul(a, b: Int): (a * b).nat_abs() = a.nat_abs() * b.nat_abs() {
 }
 
 theorem abs_mul(a, b: Int): (a * b).abs() = a.abs() * b.abs() {
-    cong_ofnat((a * b).nat_abs(), a.nat_abs() * b.nat_abs(), nat_abs_mul(a, b))
+    cong_ofnat(nat_abs_mul(a, b))
 }
 
 theorem le_abs(a: Int): a <= a.abs() {
@@ -594,7 +595,7 @@ theorem abs_cases(a: Int): 0 <= a ∧ a.abs() = a ∨ a < 0 ∧ a.abs() = -a {
 
 theorem nat_abs_pos_of_ne(a: Int): (a = 0 → Empty) → 0 < a.nat_abs() {
     match a {
-        OfNat(n) => λ (ne: OfNat(n) = 0 → Empty) => pos_of_ne_zero(n, λ (h: n = 0) => ne(cong_ofnat(n, 0, h))),
+        OfNat(n) => λ (ne: OfNat(n) = 0 → Empty) => pos_of_ne_zero(n, λ (h: n = 0) => ne(cong_ofnat(h))),
         NegSucc(k) => λ (_: NegSucc(k) = 0 → Empty) => nat_lift_le(0, k, nonneg(k)),
     }
 }
@@ -611,7 +612,7 @@ namespace Int {
     theorem of_nat_mul_add(m, n, r: ℕ): OfNat(m) * OfNat(n) + OfNat(r) = OfNat(m * n + r) { Refl() }
 
     theorem of_nat_pow_add(a, b, c: ℕ): OfNat(a ^ (b + c)) = OfNat(a ^ b) * OfNat(a ^ c) {
-        cong_ofnat(a ^ (b + c), a ^ b * a ^ c, pow_add(a, b, c))
+        cong_ofnat(pow_add(a, b, c))
     }
 
     theorem neg_of_nat_succ(n: ℕ): -OfNat(Succ(n)) = NegSucc(n) { Refl() }
@@ -758,21 +759,21 @@ namespace Int {
 
     theorem mod_zero(a: Int): a % 0 = a { Refl() }
 
-    theorem complement_reconstruct(q, d, r, a: ℕ, h: q * d + r = a, g: r <= d): (d - r) + a = Succ(q) * d {
+    theorem complement_reconstruct(q, d, r: ℕ, { a: ℕ }, h: q * d + r = a, g: r <= d): (d - r) + a = Succ(q) * d {
         have cancel: (d - r) + r = d := sub_add_cancel(r, d, g);
         have step: Succ(q) * d = d + q * d := Refl();
         by omega
     }
 
     theorem divmod_nonneg_reconstruct(n, p: ℕ): DivModEquation(OfNat(n), OfNat(Succ(p)), divmod_nonneg(n, p)) {
-        cong_ofnat((n / Succ(p)) * Succ(p) + n % Succ(p), n, div_mul_add_mod(n, Succ(p)))
+        cong_ofnat(div_mul_add_mod(n, Succ(p)))
     }
 
-    theorem negate_complement(q, d, r, a: ℕ, e: q * d + r = a, h: r <= d):
+    theorem negate_complement(q, d, r: ℕ, { a: ℕ }, e: q * d + r = a, h: r <= d):
         NegSucc(q) * OfNat(d) + OfNat(d - r) = Int::neg_of_nat(a)
     {
         have sum: OfNat(d - r) + OfNat(a) = OfNat(Succ(q)) * OfNat(d) :=
-            cong_ofnat((d - r) + a, Succ(q) * d, complement_reconstruct(q, d, r, a, e, h));
+            cong_ofnat(complement_reconstruct(q, d, r, e, h));
         have goal: -OfNat(Succ(q)) * OfNat(d) + OfNat(d - r) = -OfNat(a) := by ring(sum);
         goal
     }
@@ -781,7 +782,7 @@ namespace Int {
         DivModEquation(NegSucc(n), OfNat(Succ(p)), negative_parts(s, p))
     {
         have eq: s.quot() * Succ(p) + s.rem() = n := h.left;
-        negate_complement(s.quot(), Succ(p), Succ(s.rem()), Succ(n), (by omega: s.quot() * Succ(p) + Succ(s.rem()) = Succ(n)), spec_bound(n, Succ(p), s, h, nat_lift_le(0, p, nonneg(p))))
+        negate_complement(s.quot(), Succ(p), Succ(s.rem()), (by omega: s.quot() * Succ(p) + Succ(s.rem()) = Succ(n)), spec_bound(n, Succ(p), s, h, nat_lift_le(0, p, nonneg(p))))
     }
 
     theorem divmod_negative_reconstruct(n, p: ℕ): DivModEquation(NegSucc(n), OfNat(Succ(p)), divmod_negative(n, p)) {
@@ -923,23 +924,23 @@ namespace Int {
         modeq_trans(m, a * c, b * c, b * d, modeq_mul_r(m, a, b, c, h), modeq_mul_l(m, c, d, b, g))
     }
 
-    theorem remainder_modeq(m, a, r: ℕ, h: a % m = r): ModEq(m, OfNat(a), OfNat(r)) {
+    theorem remainder_modeq(m, a: ℕ, { r: ℕ }, h: a % m = r): ModEq(m, OfNat(a), OfNat(r)) {
         have parts: OfNat(a / m) * OfNat(m) + OfNat(r) = OfNat(a) := {
             rw(-h);
-            cong_ofnat(a / m * m + a % m, a, std::num::nat::div_mul_add_mod(a, m))
+            cong_ofnat(std::num::nat::div_mul_add_mod(a, m))
         };
         Congruent::mk(OfNat(a / m), by ring(parts))
     }
 
     theorem modeq_of_nat(m, a, b: ℕ, h: Nat::ModEq(m, a, b)): ModEq(m, OfNat(a), OfNat(b)) {
-        modeq_trans(m, OfNat(a), OfNat(b % m), OfNat(b), remainder_modeq(m, a, b % m, h), modeq_symm(m, OfNat(b), OfNat(b % m), remainder_modeq(m, b, b % m, Refl())))
+        modeq_trans(m, OfNat(a), OfNat(b % m), OfNat(b), remainder_modeq(m, a, h), modeq_symm(m, OfNat(b), OfNat(b % m), remainder_modeq(m, b, Refl())))
     }
 }
 
-theorem of_sign_mul_add(sa, sd: Bool, q, d, r, a: ℕ, h: q * d + r = a):
+theorem of_sign_mul_add(sa, sd: Bool, q, d, r: ℕ, { a: ℕ }, h: q * d + r = a):
     Int::of_sign(sa, a) = Int::of_sign(sa.xor(sd), q) * Int::of_sign(sd, d) + Int::of_sign(sa, r)
 {
-    have sum: OfNat(q) * OfNat(d) + OfNat(r) = OfNat(a) := cong_ofnat(q * d + r, a, h);
+    have sum: OfNat(q) * OfNat(d) + OfNat(r) = OfNat(a) := cong_ofnat(h);
     match sa {
         false => match sd {
             false => sum.symm,
@@ -973,5 +974,5 @@ struct NatEmbedding(f: ℕ → Int) {
 }
 
 fn of_nat_hom() → NatEmbedding(OfNat) {
-    NatEmbedding::mk(cong_ofnat, Refl(), Refl(), Int::of_nat_add, Int::of_nat_mul, of_nat_le_iff, of_nat_lt_iff)
+    NatEmbedding::mk(λ _ _ h => cong_ofnat(h), Refl(), Refl(), Int::of_nat_add, Int::of_nat_mul, of_nat_le_iff, of_nat_lt_iff)
 }

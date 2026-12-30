@@ -367,3 +367,84 @@ fn the_cache_knows_what_comes_with_a_type() {
     kind("two");
     assert!(check("cache").unwrap().is_empty());
 }
+
+#[test]
+fn new_theorem_leaves_importers_and_facades_closed() {
+    let p = Project::new("new-theorem-skip");
+    p.write("base", "fn f(x: Nat) → Nat { Succ(x) }\nfn g(x: Nat) → Nat { x }\n");
+    p.write("plain", "import base;\nfn h(x: Nat) → Nat { f(x) }\n");
+    p.write("facade", "export import base;\nfn k(x: Nat) → Nat { g(x) }\n");
+    p.write("selected", "import base::{f};\nfn m(x: Nat) → Nat { f(f(x)) }\n");
+    p.write("top", "import plain;\nimport facade;\nimport selected;\ntheorem u(x: Nat): h(x) == Succ(x) { Refl() }\ntheorem v(x: Nat): k(x) == x { Refl() }\ntheorem w(x: Nat): m(x) == Succ(Succ(x)) { Refl() }\n");
+
+    let first = p.check("top");
+    assert_eq!(first.checked.len(), 5);
+
+    // Adding an unused theorem to `base` must open and check ONLY `base`, leaving
+    // plain importers, `export import` facades, and selective importers closed.
+    p.write("base", "fn f(x: Nat) → Nat { Succ(x) }\nfn g(x: Nat) → Nat { x }\ntheorem unused(x: Nat): x == x { Refl() }\n");
+    let after = p.check("top");
+    assert_eq!(names(after.modules.keys()), ["base"]);
+    assert_eq!(names(&after.checked), ["base"]);
+
+    // Case-B updated receipts immediately hit Case A on the next run.
+    let second = p.check("top");
+    assert!(second.modules.is_empty() && second.checked.is_empty());
+}
+
+#[test]
+fn new_unused_import_leaves_uninvolved_importers_closed() {
+    let p = Project::new("new-import-skip");
+    p.write("extra", "fn extra_fn → Nat { 9 }\n");
+    p.write("base", "fn f(x: Nat) → Nat { Succ(x) }\n");
+    p.write("mid", "import base;\nfn g(x: Nat) → Nat { f(x) }\n");
+    p.write("top", "import mid;\ntheorem u(x: Nat): g(x) == Succ(x) { Refl() }\n");
+
+    assert_eq!(p.check("extra").checked.len(), 1);
+    assert_eq!(p.check("top").checked.len(), 3);
+
+    // Adding an unused import to `base` checks only `base` and leaves `mid` and `top` closed.
+    p.write("base", "import extra;\nfn f(x: Nat) → Nat { Succ(x) }\n");
+    let after = p.check("top");
+    assert_eq!(names(&after.checked), ["base"]);
+    assert!(!after.modules.contains_key("mid"), "mid should stay closed: {:?}", after.modules.keys());
+    assert!(!after.modules.contains_key("top"), "top should stay closed: {:?}", after.modules.keys());
+
+    // Subsequent check hits Case A everywhere.
+    let second = p.check("top");
+    assert!(second.modules.is_empty() && second.checked.is_empty());
+}
+
+#[test]
+fn glob_facade_clash_and_shadowing_still_invalidate_downstream() {
+    // 1. Glob facade clash hides both conflicting names and must open downstream user.
+    let p = Project::new("glob-clash");
+    p.write("a", "fn x → Nat { 1 }\n");
+    p.write("b", "fn y → Nat { 2 }\n");
+    p.write("facade", "export import a;\nexport import b;\n");
+    p.write("top", "import facade;\ntheorem t: x == 1 { Refl() }\n");
+    assert_eq!(p.check("top").checked.len(), 4);
+
+    p.write("b", "fn y → Nat { 2 }\nfn x → Nat { 1 }\n");
+    let warm_err = p.run(|dir, files| check_files(dir, files), "cache", "top").unwrap_err();
+    let cold_err = p.run(|dir, files| build_files(dir, files), "empty", "top").unwrap_err();
+    assert_eq!(warm_err, cold_err);
+
+    // Removing the clash restores the build.
+    p.write("b", "fn y → Nat { 2 }\n");
+    assert!(p.run(|dir, files| check_files(dir, files), "cache", "top").is_ok());
+
+    // 2. Shadowing an imported reducible definition in an intermediate module.
+    let q = Project::new("shadow-reducible");
+    q.write("low", "fn f → Nat { 1 }\n");
+    q.write("other", "import low;\nfn h → Nat { f }\n");
+    q.write("mid", "import other;\n");
+    q.write("top", "import mid;\ntheorem t: h == 1 { Refl() }\n");
+    assert_eq!(q.check("top").checked.len(), 4);
+
+    q.write("mid", "import other;\nfn f → Nat { 2 }\n");
+    let warm = q.run(|dir, files| check_files(dir, files), "cache", "top");
+    let cold = q.run(|dir, files| build_files(dir, files), "empty", "top");
+    assert_eq!(warm.is_ok(), cold.is_ok());
+}
+

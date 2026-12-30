@@ -36,12 +36,12 @@ theorem fourth_part(
 ):
     ∃ t, set: ℕ, set < 18 ∧ 64 * t + k < 64 * r ∧ 8 * n + 136 + 18 * (q + (64 * t + k) / 64) + set = i ∧ (64 * t + k) % 64 = k
 {
-    ⟨(i - 8 * n - 136 - 18 * q) / 18, i - 8 * n - 136 - 18 * q - 18 * ((i - 8 * n - 136 - 18 * q) / 18), by omega, by omega, by omega, parts_of(_, _, k, Refl(), small).right⟩
+    ⟨(i - 8 * n - 136 - 18 * q) / 18, i - 8 * n - 136 - 18 * q - 18 * ((i - 8 * n - 136 - 18 * q) / 18), by omega, by omega, by omega, parts_of(_, k, Refl(), small).right⟩
 }
 
 theorem next_is(c: ℕ): Succ(c) = c + 1 { by omega }
 
-theorem last_bits(w, k: ℕ, small: k < 64): (64 * w + k) % 64 = k { parts_of(64 * w + k, w, k, Refl(), small).right }
+theorem last_bits(w, k: ℕ, small: k < 64): (64 * w + k) % 64 = k { parts_of(w, k, Refl(), small).right }
 
 theorem same_when({ a, b: Bool }, left: a = true → b = true, right: b = true → a = true): a = b {
     match a {
@@ -82,8 +82,8 @@ namespace Pages({ count: u64 }) {
         on: s.on_top(set, r),
     ): t.on_top(set, r) {
         have ⟨under, j, few, yes⟩ := a.above.found(set, r, small, low, on);
-        have row: (64 * r + j) / 64 = r := parts_of(64 * r + j, r, j, Refl(), few).left;
-        have in_rows: 64 * r + j < 64 * rows(count).to_nat() := word_below(_, r, _, row, under);
+        have row: (64 * r + j) / 64 = r := parts_of(r, j, Refl(), few).left;
+        have in_rows: 64 * r + j < 64 * rows(count).to_nat() := word_below(_, _, row, under);
         rw(-row);
         b.above.shows(set, 64 * r + j, small, in_rows, same_sets(a, b, set, _, small, in_rows).trans(yes))
     }
@@ -199,7 +199,7 @@ theorem first_set_same(
 theorem same_get(
     { count: u64 }, { s, t: Pages(count) },
     table: ∀ i < table_end(count.to_nat()), t.words.get(i) = s.words.get(i),
-    i: u64, h, k: i.to_nat() < 512 * count.to_nat(), at: ℕ,
+    i: u64, h, k: i.to_nat() < 512 * count.to_nat(), { at: ℕ },
     is: i.to_nat() = at,
     low: at < table_end(count.to_nat()),
 ): t.get(i, h) = s.get(i, k) {
@@ -259,7 +259,7 @@ namespace Pages({ count: u64 }) {
         table: s.SameTable(t),
         p, i: u64, h: p < count, low: i.to_nat() < 8,
     ): t.used_word(p, i, h, low) = s.used_word(p, i, h, low) {
-        same_get(table, _, _, _, _, page_word_is(count, p, i, s.region.fits, h, low), used_word_low(count.to_nat(), p.to_nat(), i.to_nat(), h, low))
+        same_get(table, _, _, _, page_word_is(count, p, i, s.region.fits, h, low), used_word_low(count.to_nat(), p.to_nat(), i.to_nat(), h, low))
     }
 
     theorem same_starts_word(
@@ -267,7 +267,7 @@ namespace Pages({ count: u64 }) {
         table: s.SameTable(t),
         c, i: u64, h: c.to_nat() < 17, low: i.to_nat() < 8,
     ): t.starts_word(c, i, h, low) = s.starts_word(c, i, h, low) {
-        same_get(table, _, _, _, _, s.region.pattern_is(c, i, h, low), starts_word_low(count.to_nat(), c.to_nat(), i.to_nat(), h, low))
+        same_get(table, _, _, _, s.region.pattern_is(c, i, h, low), starts_word_low(count.to_nat(), c.to_nat(), i.to_nat(), h, low))
     }
 
     theorem same_row_word(
@@ -275,7 +275,7 @@ namespace Pages({ count: u64 }) {
         table: s.SameTable(t),
         set, r: u64, h: set.to_nat() < 18, low: r < rows(count),
     ): t.row(set, r, h, low) = s.row(set, r, h, low) {
-        same_get(table, _, _, _, _, s.region.row_is(set, r, h, low), row_word_low(count.to_nat(), r.to_nat(), set.to_nat(), { rw(-s.region.rows_is); low }, h))
+        same_get(table, _, _, _, s.region.row_is(set, r, h, low), row_word_low(count.to_nat(), r.to_nat(), set.to_nat(), { rw(-s.region.rows_is); low }, h))
     }
 
     theorem same_top_word(
@@ -283,7 +283,7 @@ namespace Pages({ count: u64 }) {
         table: s.SameTable(t),
         set, r: u64, h: set.to_nat() < 18, low: r < tops(count),
     ): t.top(set, r, h, low) = s.top(set, r, h, low) {
-        same_get(table, _, _, _, _, s.region.top_is(set, r, h, low), top_word_low(count.to_nat(), r.to_nat(), set.to_nat(), { rw(-s.region.tops_is); low }, h))
+        same_get(table, _, _, _, s.region.top_is(set, r, h, low), top_word_low(count.to_nat(), r.to_nat(), set.to_nat(), { rw(-s.region.tops_is); low }, h))
     }
 
     theorem same_page_in_row(

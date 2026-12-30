@@ -83,27 +83,41 @@ fn gcd(mut a: i128, mut b: i128) -> i128 {
 }
 
 impl Work<'_> {
-    fn extract(&mut self, e: &Expr, vars: &mut BTreeSet<u32>, depth: usize) -> Result<Linear> {
+    fn extract(
+        &mut self,
+        e: &Expr,
+        vars: &mut BTreeSet<u32>,
+        depth: usize,
+        memo: &mut HashMap<usize, (Linear, Vec<u32>)>,
+    ) -> Result<Linear> {
+        let leaf = matches!(&**e, Var(_) | Zero | NatLit(_) | NatBig(_));
+        let key = dag::ptr(e);
+        if !leaf && let Some((lin, cached_vars)) = memo.get(&key) {
+            vars.extend(cached_vars.iter().copied());
+            return Ok(lin.clone());
+        }
         self.f.tick()?;
         if depth > 64 {
             return Err(Fuel);
         }
         let mut out = Linear::default();
+        let mut local_vars = BTreeSet::new();
+        let target_vars = if leaf { &mut *vars } else { &mut local_vars };
         match &**e {
             Var(i) => {
-                vars.insert(*i);
+                target_vars.insert(*i);
                 out.coeff = Map::one(*i, 1);
             }
             Zero => {}
             NatLit(_) | NatBig(_) => out.constant = number(e).ok_or(Overflow)?,
             Succ(t) => {
-                out = self.extract(t, vars, depth + 1)?;
+                out = self.extract(t, target_vars, depth + 1, memo)?;
                 out.constant = plus(out.constant, 1)?;
             }
             _ => {
                 let (id, a, b) = split(e).ok_or(Unsupported)?;
-                let x = self.extract(a, vars, depth + 1)?;
-                let y = self.extract(b, vars, depth + 1)?;
+                let x = self.extract(a, target_vars, depth + 1, memo)?;
+                let y = self.extract(b, target_vars, depth + 1, memo)?;
                 self.f.charge(x.coeff.len() + y.coeff.len())?;
                 if id == self.l.add {
                     out = Linear::combine(&x, 1, &y, 1)?;
@@ -118,6 +132,11 @@ impl Work<'_> {
                 }
             }
         }
+        if !leaf {
+            let collected: Vec<u32> = local_vars.into_iter().collect();
+            vars.extend(collected.iter().copied());
+            memo.insert(key, (out.clone(), collected));
+        }
         Ok(out)
     }
     pub(super) fn solve(&mut self, bs: &[Bound], depth: u32) -> Result<Expr> {
@@ -131,9 +150,10 @@ impl Work<'_> {
         let mut vars = BTreeSet::new();
         let mut inputs = bs.to_vec();
         let mut rows = Vec::new();
+        let mut extract_memo = HashMap::new();
         for b in bs {
-            let low = self.extract(&b.a, &mut vars, 0)?;
-            let high = self.extract(&b.b, &mut vars, 0)?;
+            let low = self.extract(&b.a, &mut vars, 0, &mut extract_memo)?;
+            let high = self.extract(&b.b, &mut vars, 0, &mut extract_memo)?;
             let lin = Linear::combine(&low, 1, &high, -1)?;
             rows.push(Row {
                 lin,
@@ -386,8 +406,8 @@ impl Work<'_> {
         let mut shifted = self.under(&bounds)?;
         weights.0.push((shifted.len() as u32, cut.factor));
         shifted.push(Bound {
-            a: s(self.f.shift(&b, 1, 0)?),
-            b: self.f.shift(&a, 1, 0)?,
+            a: s(dag::shift(&mut self.f, &b, 1, 0)?),
+            b: dag::shift(&mut self.f, &a, 1, 0)?,
             p: v(0),
         });
         let contradiction = self.replay(&shifted, &weights, cut.gap)?;

@@ -296,8 +296,8 @@ fn prop_inductive_and_prop_struct_scope_controls() {
 
         theorem t_disj<A, B>(h: Disj<A, B>, g: Disj<A, B> -> R): R {{ g(_) }}
         theorem t_trivial(h: Trivial, g: Trivial -> R): R {{ g(_) }}
-        theorem t_priv_ind(x: Nat, h: HiddenProp(x), g: HiddenProp(x) -> R): R {{ g(_) }}
-        theorem t_priv_struct(x: Nat, h: HiddenSorted(x), g: HiddenSorted(x) -> R): R {{ g(_) }}
+        priv theorem t_priv_ind(x: Nat, h: HiddenProp(x), g: HiddenProp(x) -> R): R {{ g(_) }}
+        priv theorem t_priv_struct(x: Nat, h: HiddenSorted(x), g: HiddenSorted(x) -> R): R {{ g(_) }}
         theorem t_mutual(n: Nat, h: Odd(n), g: Odd(n) -> R): R {{ g(_) }}
     "));
 

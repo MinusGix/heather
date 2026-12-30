@@ -778,7 +778,8 @@ impl Elab<'_, '_> {
         let run = self.running(call, bound)?.0;
         // The equation speaks of the loop by its name.
         let known = (self.a.put(Refl(call.1, call.0))?, self.a.put(Id(call.1, call.0, term))?);
-        parts.extend([call, known]);
+        let loop_call = (self.a.shift(call.0, bound)?, self.a.shift(call.1, bound)?);
+        parts.push(known);
         for p in &mut parts { *p = (self.a.shift(p.0, bound)?, self.a.shift(p.1, bound)?) }
         let mut start = (here, result);
         let first = self.a.put(Var(bound.saturating_sub(1)))?;
@@ -870,7 +871,7 @@ impl Elab<'_, '_> {
             }
         } else { (if early.is_some() { after } else { self.a.put(App(run, after))? }, unfold[0]) };
         let ty = self.a.put(Id(given, left, right))?;
-        let proof = self.known_call(home, unfold, &parts)?.0;
+        let proof = self.known_call_named(home, unfold, &parts, &[("l", loop_call)])?.0;
         self.equation(at, outer, (proof, ty))?;
         self.lets.truncate(lets);
         self.starts.truncate(starts);
@@ -903,11 +904,12 @@ impl Elab<'_, '_> {
         let input = self.enter(state, outer)?;
         let bound = (self.ctx.len() - outer) as u32;
         let known = (self.a.put(Refl(call.1, call.0))?, self.a.put(Id(call.1, call.0, term))?);
-        parts.extend([call, known]);
+        let loop_call = (self.a.shift(call.0, bound)?, self.a.shift(call.1, bound)?);
+        parts.push(known);
         for p in &mut parts { *p = (self.a.shift(p.0, bound)?, self.a.shift(p.1, bound)?) }
         let first = (self.a.put(Var(bound - 1))?, self.a.shift(from.1, bound)?);
         parts.extend([first, self.pack_named(&input)?]);
-        let (proof, ty) = self.known_call(SOURCE, "Source::until_unfold", &parts)?;
+        let (proof, ty) = self.known_call_named(SOURCE, "Source::until_unfold", &parts, &[("l", loop_call)])?;
         let (proof, ty) = (self.a.zonk(proof)?, self.a.zonk(ty)?);
         let ty = self.a.beta(ty)?;
         self.equation(at, outer, (proof, ty))?;

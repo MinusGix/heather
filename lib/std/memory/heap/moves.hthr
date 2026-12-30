@@ -263,7 +263,11 @@ theorem counts_alike(
 
 theorem both_less({ n, a, b: ℕ }, less: a < b): n + a < n + b { by omega }
 
-theorem away_in_table(p, r, n: ℕ, is: r = (n + 63) / 64, low: p < 64 * r): table_end(n) + p / 64 < table_size(n) {
+theorem away_in_table(
+    p: ℕ, { r: ℕ }, n: ℕ,
+    is: r = (n + 63) / 64,
+    low: p < 64 * r,
+): table_end(n) + p / 64 < table_size(n) {
     have all: p / 64 < (n + 63) / 64 := by omega;
     both_less(all)
 }
@@ -276,7 +280,7 @@ namespace Pages({ count: u64 }) {
         p: ℕ,
     ): after.away(p) = s.away(p) {
         if low: p < 64 * rows(count).to_nat() {
-            front(_, _, away_in_table(p, _, count.to_nat(), s.region.rows_is, low))
+            front(_, _, away_in_table(p, count.to_nat(), s.region.rows_is, low))
         } else {
             after.away_past(p, by omega).trans(s.away_past(p, by omega).symm)
         }

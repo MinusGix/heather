@@ -3,7 +3,7 @@ export import self::relation::function;
 export import self::relation::labelled;
 
 theorem relation_choice_identity(b: Bool, x, y: ℕ): Bool::select(b, x, y) = Bool::select(b, x, y) {
-    choose_respects<ℕ>(RelId<ℕ>, b, b, Refl(), x, x, Refl(), y, y, Refl())
+    choose_respects<ℕ>(RelId<ℕ>, Refl(), x, x, Refl(), y, y, Refl())
 }
 
 theorem relation_two_steps<A>(R: A → A → Sort, x, y, z: A, first: R(x, y), second: R(y, z)): StarN<A>(R, 2, x, z) {

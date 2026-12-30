@@ -427,7 +427,39 @@ impl Module {
         Some(self.origin(id).map_or_else(|| name.to_owned(), |module| format!("{module}::{name}")))
     }
 
-    pub(super) fn declared_name(&self, id: u32) -> Option<&str> { self.names.name(id) }
+    /// The source name declared for a slot, if it has one.
+    pub fn declared_name(&self, id: u32) -> Option<&str> { self.names.name(id) }
+
+    /// Every slot's declared name, indexed by slot id.
+    pub fn declared_names(&self) -> Vec<Option<&str>> {
+        let mut out: Vec<Option<&str>> = vec![None; self.count];
+        for (key, &id) in &self.names.short {
+            if let Some(slot) = out.get_mut(id as usize) { *slot = Some(Names::spelling(key)); }
+        }
+        for (name, &id) in &self.names.long {
+            if let Some(slot) = out.get_mut(id as usize) { *slot = Some(name); }
+        }
+        for (name, ids) in &self.names.clashes {
+            for &id in ids {
+                if let Some(slot) = out.get_mut(id as usize) { *slot = Some(name); }
+            }
+        }
+        for (name, ids) in &self.names.hidden {
+            for &(id, _) in ids {
+                if let Some(slot) = out.get_mut(id as usize) { *slot = Some(name); }
+            }
+        }
+        out
+    }
+
+    /// Whether a slot was declared `priv`.
+    pub fn is_private(&self, id: u32) -> bool { self.private.contains(&id) }
+
+    /// Constructor slots of an inductive, struct, or class type, if `id` is one.
+    pub fn family_ctors(&self, id: u32) -> Option<std::ops::Range<u32>> {
+        let f = self.families.get(&id).filter(|f| !f.co)?;
+        Some(f.first_ctor..f.first_ctor + f.ctors.len() as u32)
+    }
 
     /// The name of a proof theorem lifted out of a definition, if `id` is one.
     pub fn lifted_name(&self, id: u32) -> Option<&str> {

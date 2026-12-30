@@ -4,7 +4,7 @@ import self::core;
 import self::props;
 
 theorem choose_respects<A>(
-    R: A → A → Sort, first, second: Bool,
+    R: A → A → Sort, { first, second: Bool },
     same: first = second,
     yes, yes2: A,
     hy: R(yes, yes2),

@@ -5,26 +5,50 @@ theorem bv_next_even(q: ℕ): (q + q) + 1 = Succ((q + q) + 0) { by omega }
 
 theorem bv_next_odd(q: ℕ): (Succ(q) + Succ(q)) + 0 = Succ((q + q) + 1) { by omega }
 
-theorem bv_digit_step(q: ℕ, b: Bool):
-    BitVec::advance_digit((q, b)).fst + BitVec::advance_digit((q, b)).fst + Nat::of_bit(BitVec::advance_digit((q, b)).snd) = Succ(q + q + Nat::of_bit(b))
-{
-    match b {
-        false => bv_next_even(q),
-        true => bv_next_odd(q),
+priv fn half_step_val(p: BitVec::HalfStep) → ℕ {
+    match p {
+        Even(q) => q + q + 0,
+        Odd(q) => q + q + 1,
     }
 }
 
-theorem bv_digit_pair(p: ℕ × Bool):
-    BitVec::advance_digit(p).fst + BitVec::advance_digit(p).fst + Nat::of_bit(BitVec::advance_digit(p).snd) = Succ(p.fst + p.fst + Nat::of_bit(p.snd))
+priv theorem bv_digit_step(p: BitVec::HalfStep): half_step_val(BitVec::advance_digit(p)) = Succ(half_step_val(p)) {
+    match p {
+        Even(q) => bv_next_even(q),
+        Odd(q) => bv_next_odd(q),
+    }
+}
+
+priv theorem half_step_parts(p: BitVec::HalfStep):
+    (match p {
+        Even(q) => q,
+        Odd(q) => q,
+    }) + (match p {
+        Even(q) => q,
+        Odd(q) => q,
+    }) + Nat::of_bit(match p {
+        Even(_) => false,
+        Odd(_) => true,
+    }) = half_step_val(p)
 {
     match p {
-        (q, b) => bv_digit_step(q, b),
+        Even(_) => Refl(),
+        Odd(_) => Refl(),
     }
 }
 
-theorem bv_digit_bound(q, r, p, d: ℕ, h: q < p, e: d = p + p, t: r <= 1): q + q + r < d { by omega }
+priv theorem digit_val(x: ℕ): half_step_val(BitVec::digit(x)) = x {
+    match x {
+        0 => Refl(),
+        k + 1 with (ih) => bv_digit_step(BitVec::digit(k)).trans(cong_fn(λ (t: ℕ) => Succ(t), ih)),
+    }
+}
 
-theorem bv_digit_mod(q, p, d: ℕ, b: Bool, h: 0 < p, e: d = p + p):
+priv theorem bv_mul_two(a: ℕ): a * 2 = a + a { by omega }
+
+theorem bv_digit_bound(q, r, p: ℕ, { d: ℕ }, h: q < p, e: d = p + p, t: r <= 1): q + q + r < d { by omega }
+
+theorem bv_digit_mod(q, p: ℕ, { d: ℕ }, b: Bool, h: 0 < p, e: d = p + p):
     (q + q + Nat::of_bit(b)) % d = q % p + q % p + Nat::of_bit(b)
 {
     cong_args(mod, add_comm(q + q, Nat::of_bit(b)), e).trans(of_bit_twice_mod(b, q, p, h).trans(add_comm(Nat::of_bit(b), q % p + q % p)))
@@ -49,23 +73,26 @@ theorem bv_bit_inj(a, b: Bool): Nat::of_bit(a) = Nat::of_bit(b) → a = b {
 
 namespace BitVec {
     theorem digit_parts(x: ℕ): high_bits(x) + high_bits(x) + Nat::of_bit(odd_bit(x)) = x {
-        match x {
-            0 => Refl(),
-            k + 1 with (ih) => bv_digit_pair(digit(k)).trans(cong_fn(λ (t: ℕ) => Succ(t), ih)),
-        }
+        half_step_parts(digit(x)).trans(digit_val(x))
     }
 
     theorem to_nat_cons_bit({ n: ℕ }, b: Bool, x: BitVec(n)):
         BCons(n, b, x).to_nat() = Nat::of_bit(b) + (x.to_nat() + x.to_nat())
     {
-        add_comm(x.to_nat() + x.to_nat(), Nat::of_bit(b))
+        cong_fn(λ (q: ℕ) => Nat::of_bit(b) + q, bv_mul_two(x.to_nat()))
+    }
+
+    theorem to_nat_cons({ n: ℕ }, b: Bool, x: BitVec(n)):
+        BCons(n, b, x).to_nat() = x.to_nat() + x.to_nat() + Nat::of_bit(b)
+    {
+        to_nat_cons_bit(b, x).trans(add_comm(Nat::of_bit(b), x.to_nat() + x.to_nat()))
     }
 
     theorem to_nat_lt_pow({ n: ℕ }, x: BitVec(n)): x.to_nat() < 2 ^ n {
         match x {
             BNil => le_refl(1),
             BCons(k, b, t) with (ih) =>
-                bv_digit_bound(t.to_nat(), Nat::of_bit(b), 2 ^ k, 2 ^ Succ(k), ih, pow_two_succ_add(k), small_bit(b)),
+                eq_subst_r(λ (v: ℕ) => v < 2 ^ Succ(k), to_nat_cons(b, t), bv_digit_bound(t.to_nat(), Nat::of_bit(b), 2 ^ k, ih, pow_two_succ_add(k), small_bit(b))),
         }
     }
 
@@ -73,7 +100,7 @@ namespace BitVec {
         match n generalizing (x) {
             0 => mod_one(x).symm,
             k + 1 with (ih) =>
-                cong_fn(λ (q: ℕ) => q + q + Nat::of_bit(odd_bit(x)), ih(high_bits(x))).trans(bv_digit_mod(high_bits(x), 2 ^ k, 2 ^ Succ(k), odd_bit(x), pow_two_pos(k), pow_two_succ_add(k)).symm.trans(cong_fn(λ (v: ℕ) => v % 2 ^ Succ(k), digit_parts(x)))),
+                cong_fn(λ (v: BitVec(Succ(k))) => v.to_nat(), of_nat_cons(k, x)).trans(to_nat_cons(odd_bit(x), of_nat(high_bits(x), n := k)).trans(cong_fn(λ (q: ℕ) => q + q + Nat::of_bit(odd_bit(x)), ih(high_bits(x))).trans(bv_digit_mod(high_bits(x), 2 ^ k, odd_bit(x), pow_two_pos(k), pow_two_succ_add(k)).symm.trans(cong_fn(λ (v: ℕ) => v % 2 ^ Succ(k), digit_parts(x)))))),
         }
     }
 
@@ -93,7 +120,7 @@ namespace BitVec {
         match x {
             BNil => Refl(),
             BCons(k, b, t) with (ih) =>
-                cong_args(BCons(k), odd_bit_cons(t.to_nat(), b), cong_fn(λ (v: ℕ) => of_nat(v, n := k), high_bits_cons(t.to_nat(), b)).trans(ih)),
+                of_nat_cons(k, BCons(k, b, t).to_nat()).trans(cong_args(BCons(k), cong_fn(odd_bit, to_nat_cons(b, t)).trans(odd_bit_cons(t.to_nat(), b)), cong_fn(λ (v: ℕ) => of_nat(v, n := k), cong_fn(high_bits, to_nat_cons(b, t)).trans(high_bits_cons(t.to_nat(), b))).trans(ih))),
         }
     }
 
@@ -102,7 +129,7 @@ namespace BitVec {
     }
 }
 
-theorem bv_ones_step(a, p, q: ℕ, h: a + 1 = p, e: q = p + p): a + a + 1 + 1 = q { by omega }
+theorem bv_ones_step(a: ℕ, { p, q: ℕ }, h: a + 1 = p, e: q = p + p): a + a + 1 + 1 = q { by omega }
 
 fn bv_nat_dec(a, b: ℕ) → a = b ∨ (a = b → Empty) { eq_dec(a, b) }
 
@@ -114,7 +141,7 @@ namespace BitVec {
     theorem to_nat_zero(n: ℕ): zero(n := n).to_nat() = 0 {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => cong_fn(λ (a: ℕ) => a + a + 0, ih),
+            k + 1 with (ih) => cong_fn(λ (a: ℕ) => a * 2, ih),
         }
     }
 
@@ -122,7 +149,7 @@ namespace BitVec {
         match n {
             0 => Refl(),
             k + 1 with (ih) =>
-                bv_ones_step(all_ones(n := k).to_nat(), 2 ^ k, 2 ^ Succ(k), ih, pow_two_succ_add(k)),
+                cong_fn(λ (v: ℕ) => v + 1, to_nat_cons(true, all_ones(n := k))).trans(bv_ones_step(all_ones(n := k).to_nat(), ih, pow_two_succ_add(k))),
         }
     }
 

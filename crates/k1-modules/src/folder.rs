@@ -11,6 +11,7 @@ use std::{fs::File, path::PathBuf, time::SystemTime};
 /// How many folders of other versions stay.
 const KEEP: usize = 2;
 const LOCK: &str = "lock";
+const LIBRARY_LOCK: &str = "library.lock";
 const PARTS: [&str; 3] = ["segments", "receipts", "answers"];
 const PREFIX: &str = "checker-";
 
@@ -62,6 +63,28 @@ impl Folder {
         if lock.is_some() { let _ = sweep(cache, &dir); }
         Ok(Self { segments, receipts, answers, _lock: lock })
     }
+}
+
+/// Exclusive lock on checking shared compiler/library modules in a cache folder,
+/// held while the first concurrent process populates the cache so others wait.
+#[derive(Debug)]
+pub struct LibraryLock {
+    _folder: Option<File>,
+    _lock: Option<File>,
+}
+
+/// Wait for any concurrent first-time library check on this cache folder to
+/// finish, then hold an exclusive lock until the returned guard is dropped.
+/// Holds a shared lock on the folder so sweeping cannot remove it meanwhile.
+pub fn lock_library(cache: &Path) -> Result<LibraryLock> {
+    let dir = folder(cache);
+    let folder_lock = hold(&dir)?;
+    let path = dir.join(LIBRARY_LOCK);
+    let lock = match File::options().create(true).truncate(false).write(true).open(&path) {
+        Ok(lock) if lock.lock().is_ok() => Some(lock),
+        _ => None,
+    };
+    Ok(LibraryLock { _folder: folder_lock, _lock: lock })
 }
 
 /// Lock the folder and note that it is used. Without a lock, as on a file system
@@ -136,6 +159,10 @@ fn delete(dir: &Path, used: SystemTime) -> Result<()> {
             if entry.file_type()?.is_file() && entry.file_name().to_str().is_some_and(is_ours) { fs::remove_file(entry.path())?; }
         }
         let _ = fs::remove_dir(&part);
+    }
+    let library_lock = dir.join(LIBRARY_LOCK);
+    if fs::symlink_metadata(&library_lock).is_ok_and(|m| m.is_file()) {
+        let _ = fs::remove_file(&library_lock);
     }
     // Last, since who waits for the lock looks whether it is still there.
     fs::remove_file(&path)?;
@@ -301,5 +328,31 @@ mod tests {
                 });
             }
         });
+    }
+
+    #[test]
+    fn library_lock_serializes_and_is_swept() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let c = Cache::new("lib-lock");
+        let active = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                let (cache, active, peak) = (&c.0, &active, &peak);
+                s.spawn(move || {
+                    let _guard = lock_library(cache).unwrap();
+                    let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(now, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(15));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        assert_eq!(peak.load(Ordering::SeqCst), 1);
+        let old = c.other('1', 40);
+        fs::write(old.join(LIBRARY_LOCK), "").unwrap();
+        for id in ['2', '3'] { c.other(id, 1); }
+        drop(Folder::open(&c.0).unwrap());
+        assert!(!old.exists());
     }
 }

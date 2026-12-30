@@ -124,7 +124,7 @@ impl Arena {
             && (1..3).all(|i| matches!(self.kinds.get(&(family + i)), Some(Kind::Ctor { rec, .. }) if *rec == family + 3))
     }
     /// Recognize `nil: W 0` and `cons: (n: Nat) → B → W n → W (Succ n)`.
-    fn word_type(&self, family: u32) -> Option<WordType> {
+    pub(super) fn word_type(&self, family: u32) -> Option<WordType> {
         if let Some(&w) = self.words.get(&family) { return Some(w); }
         if !self.two_way(family) { return None; }
         let [f, zero] = self.layer(self.plain_type(family + 1)?, App)?;
@@ -180,14 +180,17 @@ impl Arena {
         };
         Some((family, ops))
     }
+    pub(super) fn register_word_op(&mut self, id: u32, family: u32, op: WordOp) {
+        let Some(mut w) = self.word_type(family) else { return };
+        if op == WordOp::OfNat { w.of_nat = Some(w.of_nat.map_or(id, |first| first.min(id))); }
+        self.words.insert(family, w);
+        self.fast.insert(id, Op::Word(family, op));
+    }
     pub(super) fn recognize_word(&mut self, id: u32, budget: u64) {
         let Some((family, ops)) = self.word_candidates(id) else { return };
         for op in ops {
             let Ok(op) = self.transaction(0, budget, |c| c.justify_word(id, family, op)) else { continue };
-            let Some(mut w) = self.word_type(family) else { return };
-            if op == WordOp::OfNat { w.of_nat = Some(w.of_nat.map_or(id, |first| first.min(id))); }
-            self.words.insert(family, w);
-            self.fast.insert(id, Op::Word(family, op));
+            self.register_word_op(id, family, op);
             return;
         }
     }
@@ -231,29 +234,47 @@ impl Checker<'_> {
         let ssk = self.db.make(Succ, &[sk])?;
         match op {
             WordOp::OfNat => {
-                // f 0 x = nil, and f (Succ k) x = cons k (odd x) (f k (half x)).
+                // f 0 x = nil, and f (Succ k) x matches or projects `d x` for a
+                // justified `digit` shortcut `d`.
                 let l = self.call(f, &[zero, x])?;
                 self.agree(l, nil)?;
+                let l = self.call(f, &[sk, x])?;
                 for d in self.db.shortcuts(Op::Digit) {
-                    if let Some((half, odd)) = self.halves(d, x, table)? {
-                        let (l, rest) = (self.call(f, &[sk, x])?, self.call(f, &[k, half])?);
-                        let r = self.call(cons, &[k, odd, rest])?;
+                    for r in self.of_nat_steps(d, f, of, cons, bits, nat, k, sk, x, table)? {
                         if self.agree(l, r).is_ok() { return Ok(op); }
                     }
                 }
                 return Err(Error::Mismatch);
             }
             WordOp::ToNat => {
-                // f 0 nil = 0, and f (Succ k) (cons k b t) = (r + r) + b, where r = f k t.
+                // f 0 nil = 0, and f (Succ k) (cons k b t) = 2 * r + b (or b + 2 * r),
+                // where `r = f k t` and `2 * r` is `r + r`, `mul r 2`, or `mul 2 r`.
                 let l = self.call(f, &[zero, nil])?;
                 self.agree(l, zero)?;
                 let r = self.call(f, &[k, t])?;
-                let twice = self.db.sum(r, r)?;
-                for (b, n) in table.into_iter().zip([zero, one]) {
-                    let w = self.call(cons, &[k, b, t])?;
-                    let (l, r) = (self.call(f, &[sk, w])?, self.db.sum(twice, n)?);
-                    self.agree(l, r)?;
+                let two = self.db.make(Succ, &[one])?;
+                let mut twices = vec![self.db.sum(r, r)?];
+                for mul in self.db.shortcuts(Op::Mul) {
+                    let mul = self.db.constant(mul, &[])?;
+                    twices.push(self.call(mul, &[r, two])?);
+                    twices.push(self.call(mul, &[two, r])?);
                 }
+                let w0 = self.call(cons, &[k, table[0], t])?;
+                let w1 = self.call(cons, &[k, table[1], t])?;
+                let (l0, l1) = (self.call(f, &[sk, w0])?, self.call(f, &[sk, w1])?);
+                for twice in twices {
+                    let s_twice = self.db.make(Succ, &[twice])?;
+                    let pairs = [
+                        (self.db.sum(twice, zero)?, self.db.sum(twice, one)?),
+                        (twice, s_twice),
+                    ];
+                    for (r0, r1) in pairs {
+                        if self.agree(l0, r0).is_ok() && self.agree(l1, r1).is_ok() {
+                            return Ok(op);
+                        }
+                    }
+                }
+                return Err(Error::Mismatch);
             }
             WordOp::Get => {
                 // f 0 nil x = 0, f _ (cons k b t) 0 = b, and f _ (cons k b t) (Succ x) = f k t x.
@@ -365,28 +386,146 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
-    /// If `d` halves a number with remainder, half of `x` and its parity, as
-    /// projections of `d x`. The parities must be the bits of this type.
-    fn halves(&mut self, d: u32, x: E, table: [E; 2]) -> Result<Option<(E, E)>> {
-        let (pack, bits) = self.parts(d, Op::Digit)?;
-        for (b, want) in bits.into_iter().zip(table) {
-            let b = self.quote_delayed(b)?;
-            if self.agree(b, want).is_err() { return Ok(None); }
+    /// Candidate RHS expressions for `f (Succ k) x` built from a justified
+    /// `Op::Digit` shortcut `d` (either a two-field `Pair` struct or a tagged
+    /// two-constructor inductive like `HalfStep`).
+    #[allow(clippy::too_many_arguments)]
+    fn of_nat_steps(
+        &mut self,
+        d: u32,
+        f: E,
+        of: E,
+        cons: E,
+        bits: E,
+        nat: E,
+        k: E,
+        sk: E,
+        x: E,
+        table: [E; 2],
+    ) -> Result<Vec<E>> {
+        match self.parts(d, Op::Digit)? {
+            fast::Parts::Pair(pack, parities) => {
+                for (b, want) in parities.into_iter().zip(table) {
+                    let b = self.quote_delayed(b)?;
+                    if self.agree(b, want).is_err() { return Ok(vec![]); }
+                }
+                let (head, params) = self.vm.spine(pack);
+                let Val::Const(ctor, ls) = self.vm.val(head) else { return Ok(vec![]) };
+                let Some(&Kind::Ctor { rec, .. }) = self.db.kinds.get(&ctor) else { return Ok(vec![]) };
+                if !matches!(self.db.kinds.get(&rec), Some(Kind::Struct { fields: 2, .. })) { return Ok(vec![]); }
+                let d = self.db.constant(d, &[])?;
+                let digit = self.call(d, &[x])?;
+                let mut out = [digit; 2];
+                for (j, out) in out.iter_mut().enumerate() {
+                    let mut p = self.vm.done(Val::Const(rec + 2 + j as u32, ls))?;
+                    for &a in &params { p = self.vm.apply(p, a)?; }
+                    let p = self.quote_delayed(p)?;
+                    *out = self.call(p, &[digit])?;
+                }
+                let rest = self.call(f, &[k, out[0]])?;
+                Ok(vec![self.call(cons, &[k, out[1], rest])?])
+            }
+            fast::Parts::Tagged([e_val, o_val]) => {
+                let (e_head, e_params) = self.vm.spine(e_val);
+                let (o_head, o_params) = self.vm.spine(o_val);
+                let (Val::Const(e_ctor, e_ls), Val::Const(o_ctor, o_ls)) = (self.vm.val(e_head), self.vm.val(o_head)) else {
+                    return Ok(vec![]);
+                };
+                if e_ls != o_ls || e_params.len() != o_params.len() { return Ok(vec![]); }
+                let (rec, e_minor, o_minor) = match (self.db.kinds.get(&e_ctor), self.db.kinds.get(&o_ctor)) {
+                    (
+                        Some(Kind::Ctor { rec: er, minor: em, fields: ef }),
+                        Some(Kind::Ctor { rec: or, minor: om, fields: of_ }),
+                    ) if er == or
+                        && ef.len() == 1
+                        && of_.len() == 1
+                        && matches!(ef[0], FieldDecl::Plain(_))
+                        && matches!(of_[0], FieldDecl::Plain(_)) =>
+                    {
+                        (*er, *em, *om)
+                    }
+                    _ => return Ok(vec![]),
+                };
+                let Some(&Kind::Rec { params, prefix, indices: 0, .. }) = self.db.kinds.get(&rec) else {
+                    return Ok(vec![]);
+                };
+                if params != e_params.len() || prefix != params + 3 { return Ok(vec![]); }
+                let (Some(ei), Some(oi)) = (e_minor.checked_sub(params + 1), o_minor.checked_sub(params + 1)) else {
+                    return Ok(vec![]);
+                };
+                if ei >= 2 || oi >= 2 || ei == oi { return Ok(vec![]); }
+                let mut quoted_params = Vec::with_capacity(params);
+                for (&ep, &op) in e_params.iter().zip(&o_params) {
+                    let (qe, qo) = (self.quote_delayed(ep)?, self.quote_delayed(op)?);
+                    if self.agree(qe, qo).is_err() { return Ok(vec![]); }
+                    quoted_params.push(qe);
+                }
+                let base_levels: Vec<LevelId> = self.vm.levels(e_ls).iter().copied().map(LevelId).collect();
+                let d = self.db.constant(d, &[])?;
+                let digit = self.call(d, &[x])?;
+                let digit_ty = self.infer_value(digit)?;
+                let digit_ty = self.quote_delayed(digit_ty)?;
+                let elim = |c: &mut Self, res_ty: E, e_branch: E, o_branch: E| -> Result<E> {
+                    let mut ls = base_levels.clone();
+                    ls.push(c.sort_of(res_ty)?);
+                    let rec_const = c.db.constant(rec, &ls)?;
+                    let res_body = c.db.shift(res_ty, 1, 0)?;
+                    let motive = c.db.make(Lam, &[digit_ty, res_body])?;
+                    let mut minors = [e_branch, o_branch];
+                    minors[ei] = e_branch;
+                    minors[oi] = o_branch;
+                    let mut args = quoted_params.clone();
+                    args.push(motive);
+                    args.extend(minors);
+                    args.push(digit);
+                    c.call(rec_const, &args)
+                };
+                // 1) Direct single-pass match: `match d x { Even(q) => cons k 0 (f k q), Odd(q) => cons k 1 (f k q) }`.
+                let w_sk = self.call(of, &[sk])?;
+                let k1 = self.db.shift(k, 1, 0)?;
+                let q = self.db.var(0)?;
+                let f_kq = self.call(f, &[k1, q])?;
+                let e_body = self.call(cons, &[k1, table[0], f_kq])?;
+                let o_body = self.call(cons, &[k1, table[1], f_kq])?;
+                let e_branch = self.db.make(Lam, &[nat, e_body])?;
+                let o_branch = self.db.make(Lam, &[nat, o_body])?;
+                let direct = elim(self, w_sk, e_branch, o_branch)?;
+                // 2) CPS single-occurrence form:
+                // `(match d x { Even(q) => λ g => g 0 q, Odd(q) => λ g => g 1 q }) (λ b q => cons k b (f k q))`.
+                let w_sk1 = self.db.shift(w_sk, 1, 0)?;
+                let w_sk2 = self.db.shift(w_sk, 2, 0)?;
+                let g_ty_inner = self.db.make(Pi, &[nat, w_sk2])?;
+                let g_ty = self.db.make(Pi, &[bits, g_ty_inner])?;
+                let cps_ty = self.db.make(Pi, &[g_ty, w_sk1])?;
+                let g_ty1 = self.db.shift(g_ty, 1, 0)?;
+                let g_var = self.db.var(0)?;
+                let q1 = self.db.var(1)?;
+                let cps_e_inner = self.call(g_var, &[table[0], q1])?;
+                let cps_o_inner = self.call(g_var, &[table[1], q1])?;
+                let cps_e_lam = self.db.make(Lam, &[g_ty1, cps_e_inner])?;
+                let cps_o_lam = self.db.make(Lam, &[g_ty1, cps_o_inner])?;
+                let cps_e = self.db.make(Lam, &[nat, cps_e_lam])?;
+                let cps_o = self.db.make(Lam, &[nat, cps_o_lam])?;
+                let cps_elim = elim(self, cps_ty, cps_e, cps_o)?;
+                let k2 = self.db.shift(k, 2, 0)?;
+                let b1 = self.db.var(1)?;
+                let q0 = self.db.var(0)?;
+                let f_kq0 = self.call(f, &[k2, q0])?;
+                let cont_body = self.call(cons, &[k2, b1, f_kq0])?;
+                let cont_inner = self.db.make(Lam, &[nat, cont_body])?;
+                let cont = self.db.make(Lam, &[bits, cont_inner])?;
+                let cps = self.call(cps_elim, &[cont])?;
+                // 3) Split form: `cons k (odd (d x)) (f k (half (d x)))`.
+                let odd_e = self.db.make(Lam, &[nat, table[0]])?;
+                let odd_o = self.db.make(Lam, &[nat, table[1]])?;
+                let odd = elim(self, bits, odd_e, odd_o)?;
+                let id_nat = self.db.make(Lam, &[nat, q])?;
+                let half = elim(self, nat, id_nat, id_nat)?;
+                let rest = self.call(f, &[k, half])?;
+                let split = self.call(cons, &[k, odd, rest])?;
+                Ok(vec![direct, cps, split])
+            }
         }
-        let (head, params) = self.vm.spine(pack);
-        let Val::Const(ctor, ls) = self.vm.val(head) else { return Ok(None) };
-        let Some(&Kind::Ctor { rec, .. }) = self.db.kinds.get(&ctor) else { return Ok(None) };
-        if !matches!(self.db.kinds.get(&rec), Some(Kind::Struct { fields: 2, .. })) { return Ok(None); }
-        let d = self.db.constant(d, &[])?;
-        let digit = self.call(d, &[x])?;
-        let mut out = [digit; 2];
-        for (j, out) in out.iter_mut().enumerate() {
-            let mut p = self.vm.done(Val::Const(rec + 2 + j as u32, ls))?;
-            for &a in &params { p = self.vm.apply(p, a)?; }
-            let p = self.quote_delayed(p)?;
-            *out = self.call(p, &[digit])?;
-        }
-        Ok(Some((out[0], out[1])))
     }
     /// The lowest bit of a word that isn't empty, which must be known, and
     /// the rest of it.

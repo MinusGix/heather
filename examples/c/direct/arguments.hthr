@@ -50,6 +50,7 @@ namespace C::Direct::Arguments {
             by omega,
             Refl(),
             λ a hit _ => no_index(_, hit),
+            [],
         )
     }
 

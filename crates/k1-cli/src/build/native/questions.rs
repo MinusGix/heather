@@ -4,6 +4,12 @@ use super::*;
 /// compiler in the library.
 pub(super) struct Questions {
     pub(super) files: Vec<files::Source>,
+    /// Number of base (non-virtual) files at the prefix of `files`.
+    base_count: usize,
+    /// Imports of `QUESTIONS` before any chosen routine units are appended.
+    base_imports: Vec<String>,
+    /// Whether `native::guard::{ Guard }` is imported in `QUESTIONS`.
+    guards: bool,
     /// The module of each function.
     pub(super) modules: Vec<String>,
     /// The modules that got a name here, and what their files are called.
@@ -18,6 +24,8 @@ pub(super) struct Questions {
     pub(super) compiler: Vec<String>,
     /// The whole names of what is compiled.
     pub(super) exports: Vec<String>,
+    /// External routines imported via `--extern <fn>[=<sym>]`.
+    pub(super) externs: Vec<ResolvedExtern>,
     /// The functions that this build made routines, which are in a module of their own.
     pub(super) choice: Choice,
     /// Whether all files are right.
@@ -35,8 +43,87 @@ pub(super) struct Questions {
 /// Whether a module can be named in an `import`. A file called `by` or `a b` can't.
 pub(super) fn importable(name: &str) -> bool { name.split("::").all(valid) && parse_file(&format!("import {name};")).errors.is_empty() }
 
+/// Resolve each `--extern <fn>[=<sym>]` against the non-compiler modules loaded in `files`.
+fn resolve_externs(files: &[files::Source], exports: &[String], specs: &[ExternSpec<'_>]) -> Result<Vec<ResolvedExtern>, String> {
+    if specs.is_empty() { return Ok(vec![]) }
+    let mut all_fns: Vec<(String, String, bool, bool)> = Vec::new();
+    for file in files.iter().filter(|f| routines::splittable_module(&f.name)) {
+        let ast = parse_file(&file.text);
+        for (name, id) in functions(&ast) {
+            let full = format!("{}::{name}", file.name);
+            let generic = matches!(&ast[id].kind.item, Item::Fn(h, ..) if h.params.iter().any(|p| p.kind.generic));
+            let (sig, _) = source_of(&file.text, &ast, id);
+            all_fns.push((full, file.name.clone(), takes_brackets(&sig), generic));
+        }
+    }
+    let mut resolved = Vec::with_capacity(specs.len());
+    let mut seen_paths: HashSet<String> = HashSet::default();
+    for spec in specs {
+        let exact: Vec<_> = all_fns.iter().filter(|(full, ..)| full == spec.name).collect();
+        let candidates: Vec<_> = if !exact.is_empty() {
+            exact
+        } else {
+            all_fns.iter().filter(|(full, ..)| full.strip_suffix(spec.name).is_some_and(|pre| pre.ends_with("::"))).collect()
+        };
+        let (path, module, called, generic) = match candidates.as_slice() {
+            [] => return Err(format!("--extern `{}`: no such function in the module or its imports", spec.name)),
+            [one] => (*one).clone(),
+            many => {
+                let list: Vec<_> = many.iter().map(|(p, ..)| p.as_str()).collect();
+                return Err(format!("--extern `{}` is ambiguous (matches {}); qualify with its module name", spec.name, list.join(", ")))
+            }
+        };
+        if generic {
+            return Err(format!("--extern `{}`: generic functions cannot be linked as external symbols", spec.name));
+        }
+        if exports.contains(&path) {
+            return Err(format!("`{}` cannot be both --export and --extern", spec.name));
+        }
+        if !seen_paths.insert(path.clone()) {
+            return Err(format!("duplicate --extern `{}` (both resolve to `{path}`)", spec.name));
+        }
+        resolved.push(ResolvedExtern { path, module, called, symbol: spec.symbol.to_owned(), requested: spec.name.to_owned() });
+    }
+    Ok(resolved)
+}
+
+fn attach_choice(files: &mut Vec<files::Source>, base_imports: &[String], guards: bool, choice: &Choice) -> String {
+    let mut imports = base_imports.to_vec();
+    if !choice.chosen.is_empty() {
+        for unit in routines::units(files, &choice.chosen) {
+            imports.push(unit.name.clone());
+            files.push(unit);
+        }
+    }
+    let head = format!("import native::native::{{ Native }};\n{}{}", if guards { "import native::guard::{ Guard };\n" } else { "" }, imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
+    imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
+    files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, entry: false, refused: vec![] });
+    head
+}
+
+fn check_axioms(files: &[files::Source], build: &heather_k1_modules::Build) -> Result<(), String> {
+    // The proof would be worth as much as the axiom.
+    for file in files {
+        if let Some(name) = build.declared.get(&file.name).and_then(|d| d.axioms.first()) {
+            return Err(format!("{} has the axiom `{name}`, and code whose proof may rest on one is never made.\nProve it, or move the function to a file that doesn't import this one", files::label(&file.path)))
+        }
+        let kernel_axioms = build.modules.get(&file.name).map_or_else(
+            || build.declared.get(&file.name).map_or(0, |d| d.kernel_axioms),
+            |seg| seg.kernel_axioms(),
+        );
+        if kernel_axioms > 0 {
+            return Err(format!("{} has {kernel_axioms} kernel axiom(s), and code whose proof may rest on one is never made", files::label(&file.path)))
+        }
+    }
+    Ok(())
+}
+
 impl Questions {
-    pub(super) fn new(roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>, choice: &Choice) -> Result<Self, String> {
+    pub(super) fn is_extern_path(&self, path: &str) -> bool {
+        self.externs.iter().any(|e| e.path == path)
+    }
+
+    pub(super) fn new(roots: &files::Roots, exports: &[Export<'_>], extern_specs: &[ExternSpec<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>, choice: &Choice) -> Result<Self, String> {
         let library = || LIBRARY.iter().chain(more);
         let modules = library()
             .map(|module| roots.locate(module).ok_or_else(|| format!("there is no module `{}`{}", module.join("::"), roots.no_module(module))))
@@ -67,24 +154,45 @@ impl Questions {
             Ok(own_names.iter().find(|f| f.0 == path).ok_or("expected entry file")?.1.clone())
         };
         let modules = exports.iter().map(|e| module(&e.entry)).collect::<Result<Vec<_>, _>>()?;
+        let exports_full: Vec<String> = modules.iter().zip(exports).map(|(module, e)| format!("{module}::{}", e.name)).collect();
+        let externs = resolve_externs(&files, &exports_full, extern_specs)?;
         let compiler: Vec<_> = library().map(|m| m.join("::")).collect();
-        let mut imports = compiler.clone();
-        for (_, name) in own_names { if !imports.contains(&name) { imports.push(name) } }
+        let mut base_imports = compiler.clone();
+        for (_, name) in own_names { if !base_imports.contains(&name) { base_imports.push(name) } }
+        for ext in &externs { if importable(&ext.module) && !base_imports.contains(&ext.module) { base_imports.push(ext.module.clone()) } }
         // A file with `register native` can have code that these functions call, and
         // the optimizer uses each `rule theorem`.
-        for f in &files { if ["register native", "rule theorem"].iter().any(|s| f.text.contains(s)) && importable(&f.name) && !imports.contains(&f.name) { imports.push(f.name.clone()) } }
-        if !choice.chosen.is_empty() {
-            for unit in routines::units(&files, &choice.chosen) {
-                imports.push(unit.name.clone());
-                files.push(unit);
-            }
-        }
+        for f in &files { if ["register native", "rule theorem"].iter().any(|s| f.text.contains(s)) && importable(&f.name) && !base_imports.contains(&f.name) { base_imports.push(f.name.clone()) } }
+        let base_count = files.len();
         let guards = more.contains(&OBJECT[0]);
-        let head = format!("import native::native::{{ Native }};\n{}{}", if guards { "import native::guard::{ Guard };\n" } else { "" }, imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
-        imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
-        files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, entry: false, refused: vec![] });
-        let exports = modules.iter().zip(exports).map(|(module, e)| format!("{module}::{}", e.name)).collect();
-        Ok(Self { files, modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
+        let head = attach_choice(&mut files, &base_imports, guards, choice);
+        Ok(Self { files, base_count, base_imports, guards, modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports: exports_full, externs, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
+    }
+
+    /// Build a copy with a different routine choice without re-reading base files from disk.
+    pub(super) fn with_choice(&self, choice: &Choice) -> Self {
+        let mut files = self.files[..self.base_count].to_vec();
+        let head = attach_choice(&mut files, &self.base_imports, self.guards, choice);
+        Self {
+            files,
+            base_count: self.base_count,
+            base_imports: self.base_imports.clone(),
+            guards: self.guards,
+            modules: self.modules.clone(),
+            unnamed: self.unnamed.clone(),
+            head,
+            natives: RefCell::default(),
+            rules: self.rules.clone(),
+            compiler: self.compiler.clone(),
+            exports: self.exports.clone(),
+            externs: self.externs.clone(),
+            choice: choice.clone(),
+            has_memory: Cell::new(false),
+            main_fits: Cell::new(false),
+            opened: Cell::new(false),
+            stuck: RefCell::new(None),
+            given: RefCell::default(),
+        }
     }
 
     /// The name of a declaration as someone knows it who wrote its file.
@@ -106,20 +214,115 @@ impl Questions {
         Some(digest(&all))
     }
 
-    /// Ask with the compiler and the functions at hand. Returns `Ok(Err(failed_units))` if
-    /// `workspace.open` failed exclusively on generated `chosen_routines::u_*` unit modules.
-    pub(super) fn ask_checked<T>(&self, workspace: &Workspace, answer: impl FnOnce(&Client<'_>) -> io::Result<T>) -> Result<Result<T, Vec<String>>, String> {
-        // Most of these files are the proof that the compiler is right.
-        if heather_k1_modules::unchecked(workspace.caches(), &self.files) > 100 {
-            eprintln!("Checking the compiler, which is a part of the library, before its first use. This takes a minute or more, once.");
+    /// Cycle-free pre-emission receipt digest (`heather-source-v1:sha256:<64-hex>`) committing to
+    /// the user's source files and build specification prior to ELF or `proof.hthr` emission.
+    /// Independent of `--proof`, output paths, and emitted bytes.
+    pub(super) fn source_receipt(&self, exports: &[Export<'_>], spec: &str) -> String {
+        use std::fmt::Write as _;
+        let mut sources: Vec<(&str, &str)> = self
+            .files
+            .iter()
+            .filter(|f| (!f.library || f.entry) && f.name != QUESTIONS && !f.name.starts_with(routines::UNIT_PREFIX))
+            .map(|f| {
+                let label = self
+                    .unnamed
+                    .iter()
+                    .find(|(m, _)| m == &f.name)
+                    .map_or(f.name.as_str(), |(_, stem)| stem.as_str());
+                (label, f.text.as_str())
+            })
+            .collect();
+        sources.sort_by_key(|(label, _)| *label);
+        let mut data = format!("heather-source-v1\0{spec}\0").into_bytes();
+        for e in exports {
+            data.extend(e.name.as_bytes());
+            data.push(0);
         }
-        // The program ends soon after this, and taking all terms apart takes a while.
+        data.push(0);
+        for (label, text) in sources {
+            data.extend(label.as_bytes());
+            data.push(0);
+            data.extend(digest(text.as_bytes()));
+        }
+        let hash = digest(&data);
+        let mut out = String::from("heather-source-v1:sha256:");
+        for b in hash {
+            let _ = write!(out, "{b:02x}");
+        }
+        out
+    }
+
+    /// Base (compiler + library + user) files without generated `chosen_routines::u_*` or `QUESTIONS`.
+    pub(super) fn base_files(&self) -> &[files::Source] { &self.files[..self.base_count] }
+
+    /// The compiler and library subset of `base_files` in topological import order.
+    fn shared_library_files(&self) -> Vec<files::Source> {
+        let base = self.base_files();
+        let mut wanted: heather_k1::hash::HashSet<&str> = self.compiler.iter().map(String::as_str).collect();
+        for file in base {
+            if file.library { wanted.insert(file.name.as_str()); }
+        }
+        // `base` is in topological import order, so one reverse pass closes transitive imports.
+        let mut keep = vec![false; base.len()];
+        for (i, file) in base.iter().enumerate().rev() {
+            if wanted.contains(file.name.as_str()) {
+                keep[i] = true;
+                for dep in &file.imports { wanted.insert(dep.as_str()); }
+            }
+        }
+        base.iter().zip(keep).filter(|&(_, k)| k).map(|(f, _)| f.clone()).collect()
+    }
+
+    /// Open all base (compiler + library + user) modules once, serializing first-time
+    /// checking of the compiler across concurrent `heather build` processes.
+    pub(super) fn open_base<'a>(&'a self, workspace: &Workspace) -> Result<heather_k1_modules::Opened<'a>, String> {
+        let shared = self.shared_library_files();
+        if heather_k1_modules::unchecked(workspace.caches(), &shared) > 0 {
+            // Coordinate concurrent first builds so only one checks the compiler while the rest wait.
+            let _guard = heather_k1_modules::lock_library(&workspace.library).map_err(|e| e.to_string())?;
+            let remaining = heather_k1_modules::unchecked(workspace.caches(), &shared);
+            if remaining > 100 {
+                eprintln!("Checking the compiler, which is a part of the library, before its first use. This takes a minute or more, once.");
+            }
+            if remaining > 0 {
+                let opening = trace::phase("open the library");
+                match workspace.check(&shared, false)? {
+                    Ok(_) => {}
+                    Err(found) => return Err(found.without(QUESTIONS).report()),
+                }
+                drop(opening);
+            }
+        }
         let opening = trace::phase("open the library");
-        let built = match workspace.open_checked(&self.files) {
-            Ok(Ok(built)) => built,
+        let base = self.base_files();
+        let opened = match workspace.open_checked(base)? {
+            Ok(opened) => opened,
+            Err(found) => return Err(found.without(QUESTIONS).report()),
+        };
+        drop(opening);
+        check_axioms(base, &opened)?;
+        Ok(opened)
+    }
+
+    /// Ask with an already-opened base build, opening only the generated `chosen_routines::u_*`
+    /// units and `QUESTIONS` for this round. Returns `Ok(Err(failed_units))` if extending failed
+    /// exclusively on generated `chosen_routines::u_*` unit modules.
+    pub(super) fn ask_on<T>(
+        &self,
+        workspace: &Workspace,
+        base: &heather_k1_modules::Opened<'_>,
+        answer: impl FnOnce(&Client<'_>) -> io::Result<T>,
+    ) -> Result<Result<T, Vec<String>>, String> {
+        let extra = &self.files[self.base_count..];
+        let opening = trace::phase("open the library");
+        let extended = match workspace.extend_checked(base, extra) {
+            Ok(Ok(extended)) => extended,
             Ok(Err(found)) => {
                 if !self.choice.chosen.is_empty() {
                     let failed: Vec<String> = found.failed_files().into_iter().map(str::to_owned).collect();
+                    if let Some(ext) = self.externs.iter().find(|ext| failed.iter().any(|u| *u == routines::unit_module(&ext.path))) {
+                        return Err(format!("cannot use `{}` with --extern:\n{}", ext.requested, found.without(QUESTIONS).report()));
+                    }
                     if !failed.is_empty() && failed.iter().all(|f| f.starts_with(routines::UNIT_PREFIX)) {
                         return Ok(Err(failed));
                     }
@@ -130,20 +333,8 @@ impl Questions {
         };
         drop(opening);
         self.opened.set(true);
-        // The proof would be worth as much as the axiom.
-        for file in &self.files {
-            if let Some(name) = built.declared.get(&file.name).and_then(|d| d.axioms.first()) {
-                return Err(format!("{} has the axiom `{name}`, and code whose proof may rest on one is never made.\nProve it, or move the function to a file that doesn't import this one", files::label(&file.path)))
-            }
-            let kernel_axioms = built.modules.get(&file.name).map_or_else(
-                || built.declared.get(&file.name).map_or(0, |d| d.kernel_axioms),
-                |seg| seg.kernel_axioms(),
-            );
-            if kernel_axioms > 0 {
-                return Err(format!("{} has {kernel_axioms} kernel axiom(s), and code whose proof may rest on one is never made", files::label(&file.path)))
-            }
-        }
-        built.with_client(QUESTIONS, answer).map(Ok).map_err(|e| e.to_string())
+        check_axioms(extra, &extended)?;
+        extended.with_client(QUESTIONS, answer).map(Ok).map_err(|e| e.to_string())
     }
 
     /// A proof that needs no virtual modules of this build: all chosen routines are inlined into
@@ -278,6 +469,115 @@ impl Questions {
         Ok(Compiled { name: short(export.name), before: String::new(), after: String::new(), path, signature, params, ways: shape.ways, number, remarks, calls, guard, separate: None, answer })
     }
 
+    /// Read and validate each `--extern` function (`Native` + `Guard` + `AllOpen` + non-heap).
+    pub(super) fn read_externs(&self, client: &Client<'_>, code: &mut Code) -> io::Result<()> {
+        for (index, ext) in self.externs.iter().enumerate() {
+            let refuse = |why: &str| io::Error::other(format!("cannot use `{}` with --extern: {why}", ext.requested));
+            let odd = || refuse("the reader's answer isn't code");
+            let term = if ext.called { format!("{}()", ext.path) } else { ext.path.clone() };
+            let native_expr = if self.choice.chosen.iter().any(|c| c.path == ext.path) {
+                format!("{}::{}::native", routines::unit_module(&ext.path), routines::decl_name(&ext.path))
+            } else if let Some(c) = code.called.iter().find(|c| c.of == ext.path) {
+                c.name.clone()
+            } else {
+                "by read".into()
+            };
+            let mut trial = ask(
+                client,
+                "read external function",
+                &self.question(&format!("    fn code → Native({term}) {{ {native_expr} }}\n    fn guard → Guard(code) {{ by read }}\n")),
+            ).map_err(|e| refuse(&e.to_string()))?;
+            let code_idx = trial.find("Proof::code").ok_or_else(odd)?;
+            let guard_idx = trial.find("Proof::guard").ok_or_else(odd)?;
+            let code_body = {
+                let raw = trial.body(code_idx).ok_or_else(odd)?;
+                if let Node::Const(id, _) = &**raw {
+                    trial.imported_value(*id, &mut Fuel::new(STEPS)).map_err(|_| odd())?
+                } else {
+                    raw.clone()
+                }
+            };
+            if takes_blocks(&trial, &code_body) { return Err(refuse(NO_HEAP)) }
+            let Some(sh) = shape(&trial, &code_body) else {
+                return Err(refuse("unsupported native ABI signature"));
+            };
+            if sh.passed.iter().any(|p| matches!(p, Passed::Nothing { .. })) {
+                return Err(refuse("external functions cannot have erased precondition parameters (must satisfy AllOpen)"));
+            }
+            let open = trial.body(guard_idx).and_then(|g| bits(&trial, g, OPEN)).ok_or_else(odd)?;
+            if open.len() != sh.passed.len() || !open.iter().all(|&b| b) {
+                return Err(refuse("external functions must accept all values of their parameter types (untested/restricted domain)"));
+            }
+            let num = number(&code_body);
+            let direct = needs(&trial, &code_body, NEEDS).ok_or_else(odd)?;
+            let calls = direct.into_iter().map(|n| code.callee(&mut trial, n)).collect::<Option<Vec<_>>>().ok_or_else(odd)?;
+            code.externs.push(ExternInfo {
+                index,
+                symbol: ext.symbol.clone(),
+                path: ext.path.clone(),
+                term,
+                native_expr,
+                number: num,
+                calls,
+                open_len: open.len(),
+                wrote: vec![],
+                back: vec![],
+            });
+        }
+        Ok(())
+    }
+
+    /// Evaluate `Native::extern_facts_outcome` for every `--extern` function after `begin()`.
+    pub(super) fn read_extern_facts(&self, client: &Client<'_>, code: &mut Code) -> io::Result<()> {
+        if code.externs.is_empty() { return Ok(()) }
+        fn collect_helpers(code: &Code, calls: &[usize], skip_num: Option<u64>, seen: &mut Vec<usize>, out: &mut Vec<String>) {
+            for &c in calls {
+                if seen.contains(&c) { continue }
+                seen.push(c);
+                let callee = &code.called[c];
+                if skip_num.is_some() && callee.number == skip_num { continue }
+                collect_helpers(code, &callee.calls, skip_num, seen, out);
+                out.push(callee.part());
+            }
+        }
+        let mut decls = self.rules.clone();
+        for ext in &code.externs {
+            let (mut seen, mut helpers) = (Vec::new(), Vec::new());
+            collect_helpers(code, &ext.calls, ext.number, &mut seen, &mut helpers);
+            decls += &format!(
+                "    fn ext_facts_{} → Nat {{ Native::extern_facts_outcome(rules, [{}], {}) }}\n",
+                ext.index,
+                helpers.join(", "),
+                ext.part(),
+            );
+        }
+        let mut trial = ask(client, "analyze external functions", &self.question(&decls))?;
+        for (i, ext) in code.externs.iter_mut().enumerate() {
+            let idx = trial.find(&format!("Proof::ext_facts_{i}")).ok_or_else(|| io::Error::other("the compiler gave no answer about external functions"))?;
+            let answer = text(&mut trial, idx).map_err(io::Error::other)?;
+            match &answer[..] {
+                [0, ..] => return Err(io::Error::other(format!("cannot use `{}` with --extern: external functions must be pure (no world/owned-heap values and no returning constant buffer pointers)", self.externs[i].requested))),
+                [1, rest @ ..] => {
+                    type ExternFacts = (Vec<u8>, Vec<Option<Vec<Maybe>>>);
+                    let mut bytes = rest;
+                    let mut parse = || -> Option<ExternFacts> {
+                        let wrote = listed(&mut bytes)?;
+                        let back = (0..byte(&mut bytes)?).map(|_| {
+                            if byte(&mut bytes)? == 0 { return Some(None) }
+                            (0..byte(&mut bytes)?).map(|_| Some(Maybe { near: listed(&mut bytes)?, twins: listed(&mut bytes)? })).collect::<Option<_>>().map(Some)
+                        }).collect::<Option<_>>()?;
+                        Some((wrote, back))
+                    };
+                    let (wrote, back) = parse().ok_or_else(|| io::Error::other("the compiler gave no answer about external functions"))?;
+                    ext.wrote = wrote;
+                    ext.back = back;
+                }
+                _ => return Err(io::Error::other("the compiler gave no answer about external functions")),
+            }
+        }
+        Ok(())
+    }
+
     /// The source of a question.
     pub(super) fn question(&self, declarations: &str) -> String { format!("{}namespace Proof {{\n{}{declarations}}}\n", self.head, self.natives.borrow()) }
 
@@ -297,7 +597,7 @@ impl Questions {
             self.report(client, code, About { path: &f.path, part: &f.part(), names: &f.value_names(), params: &params }).map(|mut report| { report.remarks.clone_from(&f.remarks); report })
         }).collect();
         // Nobody asked for the names of these parameters. The source has them where a place is found.
-        for c in &code.called { if !functions.iter().any(|f| f.path == c.of) { all.push(self.report(client, code, About { path: &c.of, part: &c.part(), names: "[]", params: &[] }).map(|mut r| {
+        for c in &code.called { if !functions.iter().any(|f| f.path == c.of) && !code.is_extern_number(c.number) { all.push(self.report(client, code, About { path: &c.of, part: &c.part(), names: "[]", params: &[] }).map(|mut r| {
             r.routine = self.choice.chosen.iter().find(|f| f.path == c.of).map(|f| f.why.clone());
             if c.of.contains('<') { r.name = routines::shown(&c.of) }
             r
@@ -359,8 +659,12 @@ impl Questions {
     }
 
     pub(super) fn compile_these(&self, client: &Client<'_>, exports: &[Export<'_>], code: &mut Code, these: &[usize]) -> io::Result<()> {
+        let has_externs = !code.externs.is_empty();
         let routines: Vec<_> = these.iter().map(|&k| &code.routines[k]).collect();
         let mut declarations = format!("{}{}", self.rules, code.front());
+        if has_externs {
+            declarations += &code.externs_def();
+        }
         for (i, r) in routines.iter().enumerate() {
             // Include depth-2 callees after direct callees so two-pass bottom-up inlining sees
             // the same `bodies2` in `Native::outcome` as in the whole-program `made_k` proof.
@@ -379,7 +683,11 @@ impl Questions {
             // A question says no more than what the code depends on. Then its answer is still
             // known after other parts of the program have changed, and in other programs.
             let tables = if r.whole { "Some(tables)" } else { "None" };
-            declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, {}, {tables}, doors, [{}], {}, {}) }}\n", code.inline_tables, before.join(", "), r.guard, r.part);
+            if has_externs {
+                declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome_ext(rules, {tables}, doors, [{}], externs, {}, {}) }}\n", before.join(", "), r.guard, r.part);
+            } else {
+                declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, {tables}, doors, [{}], {}, {}) }}\n", before.join(", "), r.guard, r.part);
+            }
         }
         let mut trial = ask(client, "compile a routine", &self.question(&declarations))?;
         let most: Vec<_> = routines.iter().enumerate().map(|(i, r)| {
@@ -404,7 +712,7 @@ impl Questions {
             routine.steps = steps;
             match &answer[..] {
                 [0, why @ ..] => return Err(refusal(&exports[routine.of], &format!("{}{}", routine.trouble, String::from_utf8_lossy(why)))),
-                [1, rest @ ..] => routine.fill(rest),
+                [1, rest @ ..] => if has_externs { routine.fill_ext(rest) } else { routine.fill(rest) },
                 _ => None,
             }.ok_or_else(|| refusal(&exports[routine.of], "the compiler gave no answer"))?;
         }

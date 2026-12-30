@@ -1,0 +1,3402 @@
+// Zero-axiom compositional multi-object Heather-to-Heather linking.
+//
+// An object file compiled with external imports (`--extern`) emits `SHN_UNDEF` `STB_GLOBAL`
+// symbols in `.symtab` and `R_X86_64_PLT32` relocations (addend `-4`) alongside `.rodata`
+// `R_X86_64_PC32` relocations in `.rela.text`. Its proof establishes `Elf::ExportedWithExterns`,
+// discharging all machine-code obligations given `Elf::AllExternsBound` for each imported symbol.
+// Composing a caller `.o` with one or more callee `.o` files discharges every imported obligation
+// via `Elf::compose_exported` / `Elf::compose_exported_ext` with zero axioms.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::core::result::{ Ok, Err };
+import std::num::nat;
+import std::num::nat::{ sub };
+import std::data::bitvec::core;
+import std::data::bytes;
+import std::data::list::list::{ nth_map, nth_map_some, append_assoc, append_nil };
+import std::data::list::mem;
+import std::tactic::ground;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Fetch;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::code::{ Native::Does };
+import native::given;
+import native::entrance;
+import native::program;
+import native::read;
+import native::native;
+import native::guard;
+import native::answer;
+import native::compile;
+import native::optimize::calls;
+import native::optimize::pass;
+import native::optimize::program;
+import native::machine::laid;
+import native::machine::frame;
+import native::machine::row;
+import native::machine::convention;
+import native::machine::ins;
+import native::machine::words;
+import native::machine::facts;
+import native::machine::select;
+import native::machine::shows;
+import native::machine::landed;
+import native::machine::names;
+import native::machine::renamed;
+import native::machine::callee;
+import native::machine::routine;
+import native::machine::called;
+import native::machine::called_back;
+import native::machine::alone;
+import native::machine::finished;
+import native::machine::encoded;
+import native::machine::target;
+import native::machine::place;
+import native::machine::x86;
+import native::machine::parts;
+import native::machine::program;
+import native::machine::program_there;
+import native::machine::routine_there;
+import native::machine::given;
+import native::machine::given_served;
+import native::machine::entrances;
+import native::machine::compiled;
+import native::machine::arrives;
+import native::machine::later;
+import native::machine::waits;
+import native::machine::world_goes;
+import native::machine::guarded;
+import native::machine::separate;
+import native::machine::handed;
+import native::machine::starts;
+import native::elf::note;
+import self::format;
+import self::write;
+import self::linked;
+import self::reloc;
+import self::placed;
+import self::exported;
+import self::guarded;
+import self::header;
+import self::rust;
+import self::outcome;
+
+namespace Native {
+    // ## External routine descriptors and lookup
+
+    // An external function imported from another ELF object file via `SHN_UNDEF` + `R_X86_64_PLT32`.
+    struct Extern {
+        // ELF global symbol name emitted in `.symtab` with `SHN_UNDEF`.
+        symbol: List<u8>,
+        // Routine identity (content-addressed hash + parameter/return ABI signature).
+        f: Routine,
+        // Buffer indices written by the external routine (all `>= first_own`).
+        wrote: List<ℕ>,
+        // Returned buffer alias homes for each return way (never referencing area 0).
+        back: List<Option<Homes>>,
+    }
+
+    fn Extern::summary(e: Extern) → Summary { Summary::mk(e.wrote, nth_home(e.back)) }
+
+    fn find_extern_index_from(exts: List<Extern>, f: Routine, i: ℕ) → Option<ℕ> {
+        match exts {
+            [] => None,
+            [e, ..rest] => match Optimize::same_routine(e.f, f) {
+                Some(_) => Some(i),
+                None => find_extern_index_from(rest, f, Succ(i)),
+            },
+        }
+    }
+
+    fn find_extern_index(exts: List<Extern>, f: Routine) → Option<ℕ> { find_extern_index_from(exts, f, 0) }
+
+    fn find_extern(exts: List<Extern>, f: Routine) → Option<Extern> {
+        match exts {
+            [] => None,
+            [e, ..rest] => match Optimize::same_routine(e.f, f) {
+                Some(_) => Some(e),
+                None => find_extern(rest, f),
+            },
+        }
+    }
+
+    fn is_extern(exts: List<Extern>, f: Routine) → Bool { find_extern(exts, f).is_some() }
+
+    // 1-based ELF `.symtab` index of the first `SHN_UNDEF` external symbol in `file_spec_ext(all, es, exts)`.
+    fn extern_sym_base(all: Contents, es: List<Export>) → ℕ {
+        5 + names_inside(all, es).len() + table_names(all.tables).len() + functions(all, es).len()
+    }
+
+    fn extern_sym_of(sym_base: ℕ, exts: List<Extern>, f: Routine) → Option<ℕ> {
+        find_extern_index(exts, f).map(λ j => sym_base + j)
+    }
+
+    fn extern_addr_of(address: List<u8> → Linear, exts: List<Extern>, f: Routine) → Option<Linear> {
+        find_extern(exts, f).map(λ e => address(e.symbol))
+    }
+
+    theorem find_extern_index_shift(exts: List<Extern>, f: Routine):
+        (i, d: ℕ) → find_extern_index_from(exts, f, i + d) = find_extern_index_from(exts, f, i).map(λ k => k + d)
+    {
+        match exts {
+            [] => λ _ _ => Refl(),
+            [e, ..rest] with (ih) => λ i d => match Optimize::same_routine(e.f, f) {
+                Some(_) => Refl(),
+                None => {
+                    have eq_s: Succ(i + d) = Succ(i) + d := by omega;
+                    cong_fn(find_extern_index_from(rest, f), eq_s).trans(ih(Succ(i), d))
+                },
+            },
+        }
+    }
+
+    theorem find_extern_index_get(exts: List<Extern>, f: Routine):
+        (j: ℕ) → find_extern_index(exts, f) = Some(j) → ∃ e: Extern, (exts.get(j) = Some(e)) × (e.f = f)
+    {
+        match exts {
+            [] => λ _ no => false_elim(none_is_some(_, no)),
+            [e, ..rest] with (ih) => λ j h => match s: Optimize::same_routine(e.f, f) generalizing (h) {
+                Some(eq_f) => {
+                    have j0: j = 0 := Option::some_inj(h).symm;
+                    eq_subst_l(λ (k: ℕ) => ∃ e0: Extern, ([e, ..rest].get(k) = Some(e0)) × (e0.f = f), j0, ⟨e, (Refl(), eq_f)⟩)
+                },
+                None => {
+                    have h_shift: find_extern_index_from(rest, f, 0).map(λ k => k + 1) = Some(j) :=
+                        find_extern_index_shift(rest, f)(0, 1).symm.trans(h);
+                    match r: find_extern_index_from(rest, f, 0) generalizing (h_shift) {
+                        None => false_elim(none_is_some(_, h_shift)),
+                        Some(k) => {
+                            have jk: j = Succ(k) := Option::some_inj(h_shift).symm.trans((by omega: k + 1 = Succ(k)));
+                            let ⟨e0, g0, ef0⟩ := ih(k, r);
+                            eq_subst_l(λ (n: ℕ) => ∃ e1: Extern, ([e, ..rest].get(n) = Some(e1)) × (e1.f = f), jk, ⟨e0, (g0, ef0)⟩)
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    theorem find_extern_of_index(exts: List<Extern>, f: Routine):
+        find_extern(exts, f) = match find_extern_index(exts, f) {
+            None => None,
+            Some(j) => exts.get(j),
+        }
+    {
+        match exts {
+            [] => Refl(),
+            [e, ..rest] with (ih) => {
+                rw(find_extern, find_extern_index, find_extern_index_from);
+                match Optimize::same_routine(e.f, f) {
+                    Some(_) => Refl(),
+                    None => {
+                        have sh: find_extern_index_from(rest, f, 1) = find_extern_index(rest, f).map(λ k => k + 1) :=
+                            find_extern_index_shift(rest, f)(0, 1);
+                        have step: (match find_extern_index_from(rest, f, 1) {
+                            None => None,
+                            Some(j) => [e, ..rest].get(j),
+                        }) = (match find_extern_index(rest, f) {
+                            None => None,
+                            Some(j) => rest.get(j),
+                        }) := {
+                            rw(sh);
+                            match find_extern_index(rest, f) {
+                                None => Refl(),
+                                Some(k) => cong_fn(([e, ..rest]).get, (by omega: k + 1 = Succ(k))),
+                            }
+                        };
+                        ih.trans(step.symm)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem find_extern_eq(exts: List<Extern>, f: Routine, e: Extern): find_extern(exts, f) = Some(e) → e.f = f {
+        match exts {
+            [] => λ no => false_elim(none_is_some(_, no)),
+            [e0, ..rest] with (ih) => λ h => match Optimize::same_routine(e0.f, f) generalizing (h) {
+                Some(eq_f) => eq_subst_r(λ (x: Extern) => x.f = f, Option::some_inj(h), eq_f),
+                None => ih(h),
+            },
+        }
+    }
+
+    theorem is_extern_same(sym_base: ℕ, exts: List<Extern>, f: Routine):
+        is_extern(exts, f) = Option::is_some(extern_sym_of(sym_base, exts, f))
+    {
+        match exts {
+            [] => Refl(),
+            [e, ..rest] with (ih) => {
+                rw(is_extern, extern_sym_of, find_extern, find_extern_index, find_extern_index_from);
+                match Optimize::same_routine(e.f, f) {
+                    Some(_) => Refl(),
+                    None => {
+                        have sh: find_extern_index_from(rest, f, 1) = find_extern_index(rest, f).map(λ k => k + 1) :=
+                            find_extern_index_shift(rest, f)(0, 1);
+                        have eq_r: Option::is_some(find_extern_index_from(rest, f, 1).map(λ j => sym_base + j)) = Option::is_some(find_extern_index(rest, f).map(λ j => sym_base + j)) := {
+                            rw(sh);
+                            match find_extern_index(rest, f) {
+                                None => Refl(),
+                                Some(_) => Refl(),
+                            }
+                        };
+                        ih.trans(eq_r.symm)
+                    },
+                }
+            },
+        }
+    }
+
+    // ## Purity and safety checks for external imports
+
+    fn all_ge_own(xs: List<ℕ>) → Bool { xs.all(λ i => Nat::le_bool(first_own, i)) }
+
+    fn no_const_homes(hs: Homes) → Bool { hs.all(λ m => all_ge_own(m.near)) }
+
+    fn no_const_return(back: List<Option<Homes>>) → Bool {
+        back.all(λ o => match o {
+            None => true,
+            Some(hs) => no_const_homes(hs),
+        })
+    }
+
+    fn ty_is_pure(t: Ty) → Bool {
+        match t {
+            thing(_) => false,
+            owning(_) => false,
+            _ => true,
+        }
+    }
+
+    fn no_thing_params(us: List<Ty>) → Bool { us.all(ty_is_pure) }
+
+    fn all_ways_pure(ways: Ways, back: List<Option<Homes>>) → Bool {
+        match ways {
+            [] => true,
+            [us, ..w_rest] => match back {
+                [] => false,
+                [o, ..b_rest] => no_thing_params(us) && o.is_some() && all_ways_pure(w_rest, b_rest),
+            },
+        }
+    }
+
+    fn extern_pure(e: Extern) → Bool {
+        all_ge_own(e.wrote)
+                    && no_const_return(e.back)
+                && no_thing_params(e.f.params)
+            && all_ways_pure(e.f.ways, e.back)
+    }
+
+    fn extern_ok(all: Contents, e: Extern) → Bool {
+        find(all, e.f).is_none()
+                    && native::given::Native::given(e.f).is_none()
+                && entrance_of(e.f).is_none()
+            && extern_pure(e)
+    }
+
+    fn all_externs_ok(all: Contents, exts: List<Extern>) → Bool { exts.all(extern_ok(all)) }
+
+    fn extern_parts_clean(parts: List<Part>) → Bool {
+        parts.all(λ x => native::given::Native::given(x.f).is_none() && entrance_of(x.f).is_none())
+    }
+
+    // Every routine called by `fs` is defined in `all.placed`, imported via `exts`, or a non-asking
+    // `Given` leaf in `cs` (object files have no Linux-heap `Entrance` calls).
+    fn call_covered(all: Contents, exts: List<Extern>, cs: List<Given>, g: Routine) → Bool {
+        if find(all, g).is_some() {
+            true
+        } else if is_extern(exts, g) {
+            true
+        } else {
+            match given_of(g) {
+                Some(c) => ! c.asking() && native::object::placed::Native::in_list(c, cs),
+                None => false,
+            }
+        }
+    }
+
+    fn calls_there_ext(all: Contents, exts: List<Extern>, cs: List<Given>, fs: List<Routine>) → Bool {
+        and_then(calls_there(false, cs, [], fs), fs.all(call_covered(all, exts, cs)))
+    }
+
+    // ## Extended layout, compilation check, and ELF spec
+
+    fn conv_of_ext_at(exts: List<Extern>, x: Option<Placed>, f: Routine) → Convention {
+        match x {
+            Some(p) => convention_of(p.guard, f),
+            None => match find_extern(exts, f) {
+                Some(_) => plain_convention(f),
+                None => usual_convention(f),
+            },
+        }
+    }
+
+    fn sum_of_ext_at(exts: List<Extern>, x: Option<Placed>, f: Routine) → Summary {
+        match x {
+            Some(p) => p.facts.summary(),
+            None => match find_extern(exts, f) {
+                Some(e) => e.summary(),
+                None => of_stranger(f),
+            },
+        }
+    }
+
+    fn conv_of_ext(all: Contents, exts: List<Extern>, f: Routine) → Convention {
+        conv_of_ext_at(exts, find(all, f), f)
+    }
+
+    fn sum_of_ext(all: Contents, exts: List<Extern>, f: Routine) → Summary {
+        sum_of_ext_at(exts, find(all, f), f)
+    }
+
+    fn layout_ext(all: Contents, exts: List<Extern>) → Layout {
+        Layout::mk(
+            λ f => conv_of_ext_at(exts, find(all, f), f),
+            λ f => sum_of_ext_at(exts, find(all, f), f),
+            λ f => slots_of(all, find(all, f), f),
+            λ f => start_of(all, find(all, f), f),
+            all.tables,
+            false,
+        )
+    }
+
+    fn made_ext(
+        i: Optimize::Improver,
+        cs: List<Given>,
+        all: Contents,
+        exts: List<Extern>,
+        sym_base: ℕ,
+        x: Placed,
+    ) → Bool {
+        let o := layout_ext(all, exts);
+        let f := x.part.f;
+        let better := Optimize::improved_part(i, x.part);
+        let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
+        let ext_sym := extern_sym_of(sym_base, exts);
+        let lines :=
+            routine_lines(Site::raw_ext(o.start(f), o.start, λ g => Option::is_some(ext_sym(g))), m.done, f.ways);
+        and_then(
+            m.ok,
+            and_then(
+                pick_code(o.conv, o.sums, o.constants, better).fits,
+                and_then(
+                    Nat::eq_bool(o.slots(f), m.done.slots),
+                    and_then(
+                        and_then(
+                            Nat::le_bool(Succ(o.start(f) + x.code.len()), 2147483648),
+                            and_then(
+                                lines_give(lines)(x.code),
+                                same_relas(x.relas)(routine_relas_ext(ext_sym, o.start(f), m.done)),
+                            ),
+                        ),
+                        and_then(
+                            Optimize::calls_no_more(i, x.part),
+                            calls_there_ext(all, exts, cs, calls_in(better.code)),
+                        ),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    fn AllMadeExt(
+        i: Optimize::Improver,
+        cs: List<Given>,
+        all: Contents,
+        exts: List<Extern>,
+        sym_base: ℕ,
+        ps: List<Placed>,
+    ) → Sort {
+        match ps {
+            [] => Unit,
+            [x, .._] with (rest) => made_ext(i, cs, all, exts, sym_base, x) × rest,
+        }
+    }
+
+    struct FileFitsExt(all: Contents, exts: List<Extern>, sym_base: ℕ) {
+        rules: Optimize::Rules,
+        routines: AllMadeExt(Optimize::in_program(rules, routines(all)), all.given, all, exts, sym_base, all.placed),
+        laid: laid_out(layout_ext(all, exts), all.placed)(all.front().len()) = true,
+        doors: doors_fit(layout_ext(all, exts), all),
+        no_doors: all.entrances = [],
+        exts_ok: all_externs_ok(all, exts) = true,
+    }
+
+    fn file_spec_ext(all: Contents, es: List<Export>, exts: List<Extern>) → Elf::ExtendedSpec {
+        Elf::ExtendedSpec::mk(
+            file_code(all, es),
+            all.tables,
+            [],
+            0,
+            all_relas(all),
+            names_inside(all, es),
+            table_names(all.tables),
+            functions(all, es),
+            exts.map(λ e => e.symbol),
+        )
+    }
+
+    fn file_ok_ext(all: Contents, es: List<Export>, exts: List<Extern>, file: List<u8>) → Bool {
+        let o := layout_ext(all, exts);
+        and_then(
+            laid_out(o, all.placed)(all.front().len()),
+            and_then(
+                doors_fit(o, all),
+                and_then(
+                    all.entrances.is_nil(),
+                    and_then(
+                        all_externs_ok(all, exts),
+                        and_then(
+                            stubs_encoded(o, es)(code_of(all).len()),
+                            match Elf::object_extended(file_spec_ext(all, es, exts)) {
+                                None => false,
+                                Some(made) => same_line(made)(file),
+                            },
+                        ),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    struct FileMadeExt(all: Contents, es: List<Export>, exts: List<Extern>, file: List<u8>) {
+        fits: FileFitsExt(all, exts, extern_sym_base(all, es)),
+        encoded: stubs_encoded(layout_ext(all, exts), es)(code_of(all).len()) = true,
+        written: Elf::object_extended(file_spec_ext(all, es, exts)) = Some(file),
+    }
+
+    priv theorem is_nil_eq<A>(xs: List<A>, h: xs.is_nil() = true): xs = [] {
+        match xs generalizing (h) {
+            [] => Refl(),
+            [_, .._] => false_elim(impossible_ft(h)),
+        }
+    }
+
+    theorem file_made_ext(
+        rules: Optimize::Rules, all: Contents, es: List<Export>, exts: List<Extern>, file: List<u8>,
+        all_made: AllMadeExt(Optimize::in_program(rules, routines(all)), all.given, all, exts, extern_sym_base(all, es), all.placed),
+        ok: file_ok_ext(all, es, exts, file),
+    ): FileMadeExt(all, es, exts, file) {
+        let a := both_true(_, _, ok);
+        let doors := both_true(_, _, a.snd);
+        let nd := both_true(_, _, doors.snd);
+        let eok := both_true(_, _, nd.snd);
+        let b := both_true(_, _, eok.snd);
+        have written: ((made: Option<List<u8>>) → (match made {
+            None => false,
+            Some(made) => same_line(made)(file),
+        }) = true → made = Some(file)) := λ made => match made {
+            None => λ no => impossible_ft(no),
+            Some(made) => λ h => cong_fn(λ (xs: List<u8>) => Some(xs), same_line_right(made)(file, h)),
+        };
+        FileMadeExt::mk(FileFitsExt::mk(rules, all_made, a.fst, doors.fst, is_nil_eq(_, nd.fst), eok.fst), b.fst, written(_, b.snd))
+    }
+
+    fn file_ok_ext_with_extras(
+        all: Contents,
+        es: List<Export>,
+        exts: List<Extern>,
+        extras: List<Elf::ExtraSection>,
+        file: List<u8>,
+    ) → Bool {
+        let o := layout_ext(all, exts);
+        and_then(
+            laid_out(o, all.placed)(all.front().len()),
+            and_then(
+                doors_fit(o, all),
+                and_then(
+                    all.entrances.is_nil(),
+                    and_then(
+                        all_externs_ok(all, exts),
+                        and_then(
+                            stubs_encoded(o, es)(code_of(all).len()),
+                            match Elf::write_object_with_extras(file_spec_ext(all, es, exts), extras) {
+                                None => false,
+                                Some(made) => same_line(made)(file),
+                            },
+                        ),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    struct FileMadeExtWithExtras(
+        all: Contents,
+        es: List<Export>,
+        exts: List<Extern>,
+        extras: List<Elf::ExtraSection>,
+        file: List<u8>,
+    ) {
+        fits: FileFitsExt(all, exts, extern_sym_base(all, es)),
+        encoded: stubs_encoded(layout_ext(all, exts), es)(code_of(all).len()) = true,
+        written: Elf::write_object_with_extras(file_spec_ext(all, es, exts), extras) = Some(file),
+    }
+
+    theorem file_made_ext_with_extras(
+        rules: Optimize::Rules, all: Contents, es: List<Export>, exts: List<Extern>, extras: List<Elf::ExtraSection>,
+        file: List<u8>,
+        all_made: AllMadeExt(Optimize::in_program(rules, routines(all)), all.given, all, exts, extern_sym_base(all, es), all.placed),
+        ok: file_ok_ext_with_extras(all, es, exts, extras, file),
+    ): FileMadeExtWithExtras(all, es, exts, extras, file) {
+        let a := both_true(_, _, ok);
+        let doors := both_true(_, _, a.snd);
+        let nd := both_true(_, _, doors.snd);
+        let eok := both_true(_, _, nd.snd);
+        let b := both_true(_, _, eok.snd);
+        have written: ((made: Option<List<u8>>) → (match made {
+            None => false,
+            Some(made) => same_line(made)(file),
+        }) = true → made = Some(file)) := λ made => match made {
+            None => λ no => impossible_ft(no),
+            Some(made) => λ h => cong_fn(λ (xs: List<u8>) => Some(xs), same_line_right(made)(file, h)),
+        };
+        FileMadeExtWithExtras::mk(FileFitsExt::mk(rules, all_made, a.fst, doors.fst, is_nil_eq(_, nd.fst), eok.fst), b.fst, written(_, b.snd))
+    }
+
+    theorem file_ext_notes_read(
+        { all: Contents }, { es: List<Export> }, { exts: List<Extern> }, { notes: List<Elf::Note> }, { file: List<u8> },
+        made: FileMadeExtWithExtras(all, es, exts, note_extras(notes), file),
+        fit: Elf::Note::all_fit(notes) = true,
+    ): FileNotesRead(notes, file) {
+        ⟨Elf::object_with_extras_reads(file_spec_ext(all, es, exts), note_extras(notes), file, made.written).right, Elf::Note::read_write_notes(4, notes, fit)⟩
+    }
+
+    // ## Compiler outcomes for `heather build --extern`
+
+    fn rela_ext_bytes(rs: List<Elf::Rela>) → List<u8> {
+        match rs {
+            [] => [],
+            [r, .._] with (rest) => {
+                let tag := match r.kind {
+                    plt32 => 1,
+                    _ => 0,
+                };
+                Bytes::write_le(4)(r.offset) ++ [as_byte(tag)] ++ Bytes::write_le(4)(r.symbol) ++ Bytes::write_le(8)(r.addend) ++ rest
+            },
+        }
+    }
+
+    // Compute `(wrote, back)` summary of an external routine from its `Part` (and any helpers).
+    // Returns `[1, wrote..., back_len, back...]` if pure and no-const-return, else `[0]`.
+    fn extern_facts_outcome(rules: Optimize::Rules, parts: List<Part>, x: Part) → ℕ {
+        let all_parts := parts ++ [x];
+        let better := Optimize::improved_part(Optimize::in_program(rules, all_parts), x);
+        let sums := sums_from(all_parts, summaries(plain_convention, all_parts));
+        let own := own_summary(plain_convention, sums, better);
+        let back := listed(x.f.ways.len())(own.back);
+        let ok := all_ge_own(own.wrote)
+                    && no_const_return(back)
+                && no_thing_params(x.f.params)
+            && all_ways_pure(x.f.ways, back);
+        answer(if ok { [as_byte(1), ..listed_bytes(own.wrote) ++ [as_byte(back.len()), ..back_bytes(back)]] } else { [as_byte(0)] })
+    }
+
+    // Compile one routine in a file that imports `exts`. Internal calls appear in `refs`;
+    // external calls emit `0xe8 00 00 00 00` and a `plt32` entry in `relas` whose `symbol`
+    // is the 0-based index into `exts` (shifted by `extern_sym_base` during linking).
+    fn outcome_ext(
+        rules: Optimize::Rules,
+        all: Option<List<u8>>,
+        doors: List<Entrance>,
+        before: List<Placed>,
+        exts: List<Extern>,
+        guard: Bool,
+        x: Part,
+    ) → ℕ {
+        let given := given_calls([x]);
+        let parts := before.map(λ y => y.part) ++ [x];
+        let better := Optimize::improved_part(Optimize::in_program(rules, parts), x);
+        let tables := match all {
+            None => all_constants(parts)([]),
+            Some(all) => all,
+        };
+        let listed_tables := tables_of(parts);
+        let trial :=
+            λ (facts: Facts) => layout_ext(Contents::mk(tables, given, before ++ [Placed::mk([], x, guard, 0, alone, facts, [], [])], doors), exts);
+        let own :=
+            own_summary(trial(Facts::mk([], [], 0)).conv, layout_ext(Contents::mk(tables, given, before, doors), exts).sums, better);
+        let facts := Facts::mk(own.wrote, listed(x.f.ways.len())(own.back), 0);
+        let o := trial(facts);
+        let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
+        let lines :=
+            routine_lines(Site::raw_ext(alone, o.start, λ g => Option::is_some(extern_sym_of(0, exts, g))), m.done, x.f.ways);
+        let relas := routine_relas_ext(extern_sym_of(0, exts), 0, m.done);
+        let refs := references(lines)(0).filter(λ off => ! relas.any(λ r => Nat::eq_bool(r.offset, off)));
+        answer(if m.ok { [as_byte(1), ..listed_bytes(facts.wrote) ++ [as_byte(facts.back.len()), ..back_bytes(facts.back) ++ listed_bytes(native::object::outcome::Native::mixed(x.f, mixable(o, x.f))) ++ Bytes::write_le(8)(m.done.slots) ++ listed_bytes(best_starts(lines)) ++ listed_bytes(given.map(Given::name)) ++ Bytes::write_le(4)(listed_tables.len()) ++ sized(listed_tables) ++ Bytes::write_le(4)(refs.len()) ++ native::object::outcome::Native::all_bytes(refs) ++ Bytes::write_le(4)(relas.len()) ++ rela_ext_bytes(relas) ++ bytes_of_lines(lines)]] } else { [as_byte(0), ..unfit(m.ok, o.conv, o.sums, better)] })
+    }
+
+    fn file_outcome_ext(all: Contents, es: List<Export>, exts: List<Extern>) → ℕ {
+        answer(if_there(Elf::object_extended(file_spec_ext(all, es, exts)), []))
+    }
+
+    fn file_outcome_ext_with_extras(
+        all: Contents,
+        es: List<Export>,
+        exts: List<Extern>,
+        extras: List<Elf::ExtraSection>,
+    ) → ℕ {
+        answer(if_there(Elf::write_object_with_extras(file_spec_ext(all, es, exts), extras), []))
+    }
+
+    fn header_outcome_ext(all: Contents, entries: List<Header::ContentsEntry>) → ℕ {
+        answer(match Header::emit_header(Header::resolve_entries_ext(all, entries)) {
+            Ok(bytes) => [as_byte(1), ..bytes],
+            Err(err) => header_error_bytes(err),
+        })
+    }
+
+    fn rust_outcome_ext(all: Contents, entries: List<Header::ContentsEntry>) → ℕ {
+        answer(match Rust::emit_rust(Header::resolve_entries_ext(all, entries)) {
+            Ok(bytes) => [as_byte(1), ..bytes],
+            Err(err) => header_error_bytes(err),
+        })
+    }
+
+    // ## Relocated layout with external calls
+
+    theorem all_relas_of_bounds_ext(
+        t: Optimize::Improver, cs: List<Given>, all: Contents, exts: List<Extern>, sym_base: ℕ, ps: List<Placed>,
+    ):
+        (at_: ℕ)
+            → AllMadeExt(t, cs, all, exts, sym_base, ps)
+            → laid_out(layout_ext(all, exts), ps)(at_) = true
+            → Elf::RelasFrom(at_, all_relas_of(ps)) × Elf::RelasBelow(at_ + codes(ps).len(), all_relas_of(ps))
+    {
+        let o := layout_ext(all, exts);
+        let ext_sym := extern_sym_of(sym_base, exts);
+        match ps {
+            [] => λ _ _ _ => (λ _ no => false_elim(no), λ _ no => false_elim(no)),
+            [y, ..rest] with (ih) => λ at_ all_made laid => {
+                let ok := both_true(_, _, laid);
+                let start := at_ + y.gap().len();
+                have start_eq: o.start(y.part.f) = start := same_sound(ok.fst);
+                let f := y.part.f;
+                let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), Optimize::improved_part(t, y.part));
+                let a := both_true(_, _, all_made.fst);
+                let fits := both_true(_, _, a.snd);
+                let b := both_true(_, _, fits.snd);
+                let c := both_true(_, _, both_true(_, _, b.snd).fst);
+                let c2 := both_true(_, _, c.snd);
+                have y_code_eq: bytes_of_lines(routine_lines(Site::raw_ext(o.start(f), o.start, λ v => Option::is_some(ext_sym(v))), m.done, f.ways)) = y.code :=
+                    lines_give_right(_)(y.code, c2.fst);
+                have y_len: y.code.len() = routine_size(m.done, f.ways) :=
+                    cong_fn(λ (xs: List<u8>) => xs.len(), y_code_eq.symm).trans(len_bytes_of_lines(_).trans(routine_sized(_, m.done, f.ways)));
+                have y_relas_eq: y.relas = routine_relas_ext(ext_sym, start, m.done) :=
+                    same_relas_right(y.relas)(routine_relas_ext(ext_sym, o.start(f), m.done), c2.snd).trans(cong_fn(λ (k: ℕ) => routine_relas_ext(ext_sym, k, m.done), start_eq));
+                have y_from: Elf::RelasFrom(start, y.relas) :=
+                    eq_subst_l(λ (rs: List<Elf::Rela>) => Elf::RelasFrom(start, rs), y_relas_eq, routine_relas_ext_from(ext_sym, start, m.done));
+                have y_below: Elf::RelasBelow(start + y.code.len(), y.relas) :=
+                    eq_subst_l(λ (n: ℕ) => Elf::RelasBelow(start + n, y.relas), y_len, eq_subst_l(λ (rs: List<Elf::Rela>) => Elf::RelasBelow(start + routine_size(m.done, f.ways), rs), y_relas_eq, routine_relas_ext_below(ext_sym, start, m.done, f.ways)));
+                let rb := ih(start + y.code.len(), all_made.snd, ok.snd);
+                have clen: codes([y, ..rest]).len() = y.gap().len() + (y.code.len() + codes(rest).len()) :=
+                    len_append(y.gap(), y.code ++ codes(rest)).trans(cong_fn(λ (n: ℕ) => y.gap().len() + n, len_append(y.code, codes(rest))));
+                (relas_from_append(at_, y.relas, all_relas_of(rest), relas_from_weaken(at_, start, y.relas, by omega, y_from), relas_from_weaken(at_, start + y.code.len(), all_relas_of(rest), by omega, rb.fst)), relas_below_append(at_ + codes([y, ..rest]).len(), y.relas, all_relas_of(rest), relas_below_weaken(start + y.code.len(), at_ + codes([y, ..rest]).len(), y.relas, by omega, y_below), relas_below_weaken((start + y.code.len()) + codes(rest).len(), at_ + codes([y, ..rest]).len(), all_relas_of(rest), by omega, rb.snd)))
+            },
+        }
+    }
+
+    theorem all_relas_bounds_ext(all: Contents, exts: List<Extern>, sym_base: ℕ, ok: FileFitsExt(all, exts, sym_base)):
+        Elf::RelasFrom(all.front().len(), all_relas(all)) × Elf::RelasBelow(code_of(all).len(), all_relas(all))
+    {
+        let b :=
+            all_relas_of_bounds_ext(Optimize::in_program(ok.rules, routines(all)), all.given, all, exts, sym_base, all.placed)(all.front().len(), ok.routines, ok.laid);
+        have clen: code_of(all).len() = all.front().len() + codes(all.placed).len() :=
+            len_append(all.front(), codes(all.placed));
+        (b.fst, eq_subst_l(λ (n: ℕ) => Elf::RelasBelow(n, all_relas(all)), clen, b.snd))
+    }
+
+    struct PlacedAtRelocExt(
+        i: Optimize::Improver,
+        cs: List<Given>,
+        own: Rights,
+        base: Linear,
+        all: Contents,
+        exts: List<Extern>,
+        sym_base: ℕ,
+        x: Placed,
+        resolve: ℕ → Option<Linear>,
+    ) {
+        made_: made_ext(i, cs, all, exts, sym_base, x),
+        live: List<u8>,
+        patched: Elf::Patched(x.code, live, after_bytes(base, layout_ext(all, exts).start(x.part.f)), Elf::unshift_relas(layout_ext(all, exts).start(x.part.f), x.relas), resolve),
+        there: Elf::Loaded(own, after_bytes(base, layout_ext(all, exts).start(x.part.f)), live),
+    }
+
+    theorem placed_from_reloc_ext(
+        t: Optimize::Improver, cs: List<Given>, own: Rights, base: Linear, all: Contents, exts: List<Extern>,
+        sym_base: ℕ, resolve: ℕ → Option<Linear>, ps: List<Placed>,
+    ):
+        (at_: ℕ)
+            → (live: List<u8>)
+            → AllMadeExt(t, cs, all, exts, sym_base, ps)
+            → laid_out(layout_ext(all, exts), ps)(at_) = true
+            → Elf::Patched(codes(ps), live, after_bytes(base, at_), Elf::unshift_relas(at_, all_relas_of(ps)), resolve)
+            → Elf::Loaded(own, after_bytes(base, at_), live)
+            → (i: ℕ)
+            → (x: Placed)
+            → ps.get(i) = Some(x)
+            → PlacedAtRelocExt(t, cs, own, base, all, exts, sym_base, x, resolve)
+    {
+        let o := layout_ext(all, exts);
+        let ext_sym := extern_sym_of(sym_base, exts);
+        match ps {
+            [] => λ _ _ _ _ _ _ i x no => false_elim(none_is_some(_, no)),
+            [y, ..rest] with (ih) => λ at_ live all_made laid patched loaded i x is_ => {
+                let ok := both_true(_, _, laid);
+                let g := y.gap().len();
+                let start := at_ + g;
+                have start_eq: o.start(y.part.f) = start := same_sound(ok.fst);
+                let f := y.part.f;
+                let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), Optimize::improved_part(t, y.part));
+                let a := both_true(_, _, all_made.fst);
+                let fits := both_true(_, _, a.snd);
+                let b := both_true(_, _, fits.snd);
+                let c := both_true(_, _, both_true(_, _, b.snd).fst);
+                let c2 := both_true(_, _, c.snd);
+                have y_code_eq: bytes_of_lines(routine_lines(Site::raw_ext(o.start(f), o.start, λ v => Option::is_some(ext_sym(v))), m.done, f.ways)) = y.code :=
+                    lines_give_right(_)(y.code, c2.fst);
+                have y_len: y.code.len() = routine_size(m.done, f.ways) :=
+                    cong_fn(λ (xs: List<u8>) => xs.len(), y_code_eq.symm).trans(len_bytes_of_lines(_).trans(routine_sized(_, m.done, f.ways)));
+                have y_relas_eq: y.relas = routine_relas_ext(ext_sym, start, m.done) :=
+                    same_relas_right(y.relas)(routine_relas_ext(ext_sym, o.start(f), m.done), c2.snd).trans(cong_fn(λ (k: ℕ) => routine_relas_ext(ext_sym, k, m.done), start_eq));
+                have y_from: Elf::RelasFrom(start, y.relas) :=
+                    eq_subst_l(λ (rs: List<Elf::Rela>) => Elf::RelasFrom(start, rs), y_relas_eq, routine_relas_ext_from(ext_sym, start, m.done));
+                have y_below: Elf::RelasBelow(start + y.code.len(), y.relas) :=
+                    eq_subst_l(λ (n: ℕ) => Elf::RelasBelow(start + n, y.relas), y_len, eq_subst_l(λ (rs: List<Elf::Rela>) => Elf::RelasBelow(start + routine_size(m.done, f.ways), rs), y_relas_eq, routine_relas_ext_below(ext_sym, start, m.done, f.ways)));
+                let rb :=
+                    all_relas_of_bounds_ext(t, cs, all, exts, sym_base, rest)(start + y.code.len(), all_made.snd, ok.snd);
+                have all_from: Elf::RelasFrom(start, all_relas_of([y, ..rest])) :=
+                    relas_from_append(start, y.relas, all_relas_of(rest), y_from, relas_from_weaken(start, start + y.code.len(), all_relas_of(rest), by omega, rb.fst));
+                let sp1 :=
+                    Elf::patched_split(y.gap(), y.code ++ codes(rest), live, after_bytes(base, at_), [], Elf::unshift_relas(at_, all_relas_of([y, ..rest])), resolve, patched, λ _ no => false_elim(no), Elf::unshift_relas_from(at_, g, all_relas_of([y, ..rest]), all_from));
+                let ld1 :=
+                    Elf::loaded_parts(own, after_bytes(base, at_), sp1.live_x, sp1.live_y, eq_subst_r(λ (bs: List<u8>) => Elf::Loaded(own, after_bytes(base, at_), bs), sp1.eq, loaded));
+                have base1_eq: after_bytes(base, at_) + BitVec::of_nat(g) = after_bytes(base, start) :=
+                    after_two(base, at_, g);
+                have ld1_base: after_bytes(base, at_) + BitVec::of_nat(sp1.live_x.len()) = after_bytes(base, start) :=
+                    cong_fn(λ (n: ℕ) => after_bytes(base, at_) + BitVec::of_nat(n), sp1.left.same_len).trans(base1_eq);
+                have ld_mid: Elf::Loaded(own, after_bytes(base, start), sp1.live_y) :=
+                    eq_subst_r(λ (a: Linear) => Elf::Loaded(own, a, sp1.live_y), ld1_base, ld1.snd);
+                have relas1_eq: Elf::unshift_relas(g, Elf::unshift_relas(at_, all_relas_of([y, ..rest]))) = Elf::unshift_relas(start, y.relas) ++ Elf::unshift_relas(start, all_relas_of(rest)) :=
+                    Elf::unshift_relas_add(at_, g, all_relas_of([y, ..rest])).trans(Elf::unshift_relas_append(start, y.relas, all_relas_of(rest)));
+                have p_mid: Elf::Patched(y.code ++ codes(rest), sp1.live_y, after_bytes(base, start), Elf::unshift_relas(start, y.relas) ++ Elf::unshift_relas(start, all_relas_of(rest)), resolve) :=
+                    eq_subst_r(λ (rs: List<Elf::Rela>) => Elf::Patched(y.code ++ codes(rest), sp1.live_y, after_bytes(base, start), rs, resolve), relas1_eq, eq_subst_r(λ (a: Linear) => Elf::Patched(y.code ++ codes(rest), sp1.live_y, a, Elf::unshift_relas(g, Elf::unshift_relas(at_, all_relas_of([y, ..rest]))), resolve), base1_eq, sp1.right));
+                let sp2 :=
+                    Elf::patched_split(y.code, codes(rest), sp1.live_y, after_bytes(base, start), Elf::unshift_relas(start, y.relas), Elf::unshift_relas(start, all_relas_of(rest)), resolve, p_mid, Elf::unshift_relas_below(start, y.code.len(), y.relas, y_from, y_below), Elf::unshift_relas_from(start, y.code.len(), all_relas_of(rest), rb.fst));
+                let ld2 :=
+                    Elf::loaded_parts(own, after_bytes(base, start), sp2.live_x, sp2.live_y, eq_subst_r(λ (bs: List<u8>) => Elf::Loaded(own, after_bytes(base, start), bs), sp2.eq, ld_mid));
+                match i {
+                    0 => {
+                        have p_y: Elf::Patched(y.code, sp2.live_x, after_bytes(base, o.start(f)), Elf::unshift_relas(o.start(f), y.relas), resolve) :=
+                            eq_subst_l(λ (k: ℕ) => Elf::Patched(y.code, sp2.live_x, after_bytes(base, k), Elf::unshift_relas(k, y.relas), resolve), start_eq, sp2.left);
+                        have ld_y: Elf::Loaded(own, after_bytes(base, o.start(f)), sp2.live_x) :=
+                            eq_subst_l(λ (k: ℕ) => Elf::Loaded(own, after_bytes(base, k), sp2.live_x), start_eq, ld2.fst);
+                        eq_subst_r(λ (z: Placed) => PlacedAtRelocExt(t, cs, own, base, all, exts, sym_base, z, resolve), some_same(_, _, is_), PlacedAtRelocExt::mk(all_made.fst, sp2.live_x, p_y, ld_y))
+                    },
+                    i + 1 => {
+                        have base2_eq: after_bytes(base, start) + BitVec::of_nat(y.code.len()) = after_bytes(base, start + y.code.len()) :=
+                            after_two(base, start, y.code.len());
+                        have ld2_base: after_bytes(base, start) + BitVec::of_nat(sp2.live_x.len()) = after_bytes(base, start + y.code.len()) :=
+                            cong_fn(λ (n: ℕ) => after_bytes(base, start) + BitVec::of_nat(n), sp2.left.same_len).trans(base2_eq);
+                        have ld_rest: Elf::Loaded(own, after_bytes(base, start + y.code.len()), sp2.live_y) :=
+                            eq_subst_r(λ (a: Linear) => Elf::Loaded(own, a, sp2.live_y), ld2_base, ld2.snd);
+                        have p_rest: Elf::Patched(codes(rest), sp2.live_y, after_bytes(base, start + y.code.len()), Elf::unshift_relas(start + y.code.len(), all_relas_of(rest)), resolve) :=
+                            eq_subst_r(λ (rs: List<Elf::Rela>) => Elf::Patched(codes(rest), sp2.live_y, after_bytes(base, start + y.code.len()), rs, resolve), Elf::unshift_relas_add(start, y.code.len(), all_relas_of(rest)), eq_subst_r(λ (a: Linear) => Elf::Patched(codes(rest), sp2.live_y, a, Elf::unshift_relas(y.code.len(), Elf::unshift_relas(start, all_relas_of(rest))), resolve), base2_eq, sp2.right));
+                        ih(start + y.code.len(), sp2.live_y, all_made.snd, ok.snd, p_rest, ld_rest, i, x, is_)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem code_split_reloc_ext(
+        own: Rights, base: Linear, all: Contents, exts: List<Extern>, sym_base: ℕ, live: List<u8>,
+        resolve: ℕ → Option<Linear>,
+        ok: FileFitsExt(all, exts, sym_base),
+        patched: Elf::Patched(code_of(all), live, base, all_relas(all), resolve),
+        there: Elf::Loaded(own, base, live),
+    ): CodeSplitReloc(own, base, all, resolve) {
+        let b := all_relas_bounds_ext(all, exts, sym_base, ok);
+        let sp :=
+            Elf::patched_split(all.front(), codes(all.placed), live, base, [], all_relas(all), resolve, patched, λ _ no => false_elim(no), b.fst);
+        let ld :=
+            Elf::loaded_parts(own, base, sp.live_x, sp.live_y, eq_subst_r(λ (bs: List<u8>) => Elf::Loaded(own, base, bs), sp.eq, there));
+        have front_eq: sp.live_x = all.front() := Elf::patched_nil_eq(_, _, _, _, sp.left);
+        have front_ld: Elf::Loaded(own, base, given_bytes(all.given) ++ bytes_of_lines(native::object::placed::Native::jumps(all))) :=
+            eq_subst_r(λ (bs: List<u8>) => Elf::Loaded(own, base, bs), front_eq, ld.fst);
+        let front_two :=
+            Elf::loaded_parts(own, base, given_bytes(all.given), bytes_of_lines(native::object::placed::Native::jumps(all)), front_ld);
+        have codes_ld: Elf::Loaded(own, after_bytes(base, all.front().len()), sp.live_y) :=
+            eq_subst_r(λ (n: ℕ) => Elf::Loaded(own, after_bytes(base, n), sp.live_y), sp.left.same_len, ld.snd);
+        CodeSplitReloc::mk(front_two.fst, front_two.snd, sp.live_y, sp.right, codes_ld)
+    }
+
+    theorem placed_at_reloc_ext(
+        own: Rights, base: Linear, all: Contents, exts: List<Extern>, sym_base: ℕ, live: List<u8>,
+        resolve: ℕ → Option<Linear>, ok: FileFitsExt(all, exts, sym_base),
+        patched: Elf::Patched(code_of(all), live, base, all_relas(all), resolve),
+        there: Elf::Loaded(own, base, live),
+        i: ℕ, x: Placed,
+        is_: all.placed.get(i) = Some(x),
+    ):
+        PlacedAtRelocExt(Optimize::in_program(ok.rules, routines(all)), all.given, own, base, all, exts, sym_base, x, resolve)
+    {
+        let sp := code_split_reloc_ext(own, base, all, exts, sym_base, live, resolve, ok, patched, there);
+        placed_from_reloc_ext(Optimize::in_program(ok.rules, routines(all)), all.given, own, base, all, exts, sym_base, resolve, all.placed)(all.front().len(), sp.live_codes, ok.routines, ok.laid, sp.patched_codes, sp.loaded_codes, i, x, is_)
+    }
+
+    fn call_target_ext(
+        base: Linear,
+        address: List<u8> → Linear,
+        all: Contents,
+        exts: List<Extern>,
+        g: Routine,
+    ) → Linear {
+        match extern_addr_of(address, exts, g) {
+            None => after_bytes(base, layout_ext(all, exts).start(g)),
+            Some(target) => target,
+        }
+    }
+
+    theorem ext_match_of_linked(
+        address: List<u8> → Linear, exts: List<Extern>, sym_base: ℕ, resolve: ℕ → Option<Linear>,
+        ext_res: (j: ℕ) → (name: List<u8>) → exts.map(λ e => e.symbol).get(j) = Some(name) → resolve(sym_base + j) = Some(address(name)),
+    ): ExtMatch(extern_sym_of(sym_base, exts), extern_addr_of(address, exts), resolve) {
+        λ g => {
+            have fe := find_extern_of_index(exts, g);
+            match h_idx: find_extern_index(exts, g) generalizing (fe) {
+                None => cong_fn(λ (o: Option<Extern>) => o.map(λ e => address(e.symbol)), fe),
+                Some(j) => {
+                    let ⟨e, get_e, _⟩ := find_extern_index_get(exts, g)(j, h_idx);
+                    have fe_some: find_extern(exts, g) = Some(e) := fe.trans(get_e);
+                    have map_get: exts.map(λ x => x.symbol).get(j) = Some(e.symbol) :=
+                        nth_map(exts, λ x => x.symbol, j).trans(cong_fn(λ (o: Option<Extern>) => o.map(λ x => x.symbol), get_e));
+                    ⟨address(e.symbol), cong_fn(λ (o: Option<Extern>) => o.map(λ x => address(x.symbol)), fe_some), ext_res(j, e.symbol, map_get)⟩
+                },
+            }
+        }
+    }
+
+    theorem linked_ext_call_goes(
+        base: Linear, address: List<u8> → Linear, all: Contents, exts: List<Extern>, here, k: ℕ, g: Routine,
+    ):
+        past_lines(after_bytes(after_bytes(base, here), k), [call_line(Site::linked_ext(base, base, here, layout_ext(all, exts).start, extern_addr_of(address, exts)).call_disp(k, g))]) + Site::linked_ext(base, base, here, layout_ext(all, exts).start, extern_addr_of(address, exts)).call_disp(k, g) = call_target_ext(base, address, all, exts, g)
+    {
+        have eq_t: Site::linked_ext(base, base, here, layout_ext(all, exts).start, extern_addr_of(address, exts)).call_disp(k, g) = match extern_addr_of(address, exts, g) {
+            None => from_to(here + k, 5, layout_ext(all, exts).start(g)),
+            Some(target) => target - after_bytes(after_bytes(base, here + k), 5),
+        } := Refl();
+        rw(eq_t, call_target_ext);
+        match extern_addr_of(address, exts, g) {
+            None => internal_call_goes(base, here, k, layout_ext(all, exts).start(g)),
+            Some(target) => linked_call_goes(base, target, here, k),
+        }
+    }
+
+    theorem routine_there_reloc_ext(
+        i: Optimize::Improver, cs: List<Given>, own: Rights, base, home: Linear, address: List<u8> → Linear,
+        all: Contents, exts: List<Extern>, sym_base: ℕ, x: Placed, resolve: ℕ → Option<Linear>,
+        ro_sym: resolve(2) = Some(home),
+        ext_ok: ExtMatch(extern_sym_of(sym_base, exts), extern_addr_of(address, exts), resolve),
+        h: PlacedAtRelocExt(i, cs, own, base, all, exts, sym_base, x, resolve),
+        to: (f: Routine) → layout_ext(all, exts).start(f) < 2147483648,
+    ):
+        RoutineThereExt(own, base, home, layout_ext(all, exts), choose_plan(layout_ext(all, exts).conv), call_target_ext(base, address, all, exts), Optimize::improved_part(i, x.part))
+    {
+        let o := layout_ext(all, exts);
+        let f := x.part.f;
+        let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), Optimize::improved_part(i, x.part));
+        let ext_sym := extern_sym_of(sym_base, exts);
+        let ext_addr := extern_addr_of(address, exts);
+        let raw_site := Site::raw_ext(o.start(f), o.start, λ g => Option::is_some(ext_sym(g)));
+        let lnk_site := Site::linked_ext(base, home, o.start(f), o.start, ext_addr);
+        let raw_lines := routine_lines(raw_site, m.done, f.ways);
+        let lnk_lines := routine_lines(lnk_site, m.done, f.ways);
+        let a := both_true(_, _, h.made_);
+        let fits := both_true(_, _, a.snd);
+        let b := both_true(_, _, fits.snd);
+        let c := both_true(_, _, both_true(_, _, b.snd).fst);
+        let c2 := both_true(_, _, c.snd);
+        have bytes_raw: bytes_of_lines(raw_lines) = x.code := lines_give_right(raw_lines)(x.code, c2.fst);
+        have relas_eq: x.relas = routine_relas_ext(ext_sym, o.start(f), m.done) :=
+            same_relas_right(x.relas)(routine_relas_ext(ext_sym, o.start(f), m.done), c2.snd);
+        have unshifted: Elf::unshift_relas(o.start(f), x.relas) = routine_relas_ext(ext_sym, 0, m.done) :=
+            cong_fn(Elf::unshift_relas(o.start(f)), relas_eq).trans(routine_relas_ext_unshift(ext_sym, o.start(f), m.done));
+        have p_raw: Elf::Patched(bytes_of_lines(raw_lines), h.live, after_bytes(base, o.start(f)), routine_relas_ext(ext_sym, 0, m.done), resolve) :=
+            eq_subst_r(λ (rs: List<Elf::Rela>) => Elf::Patched(bytes_of_lines(raw_lines), h.live, after_bytes(base, o.start(f)), rs, resolve), unshifted, eq_subst_l(λ (bs: List<u8>) => Elf::Patched(bs, h.live, after_bytes(base, o.start(f)), Elf::unshift_relas(o.start(f), x.relas), resolve), bytes_raw, h.patched));
+        have size_raw: x.code.len() = built_size(m) :=
+            cong_fn(λ (xs: List<u8>) => xs.len(), bytes_raw.symm).trans(len_bytes_of_lines(raw_lines).trans(routine_sized(raw_site, m.done, f.ways)));
+        have size_live: h.live.len() = built_size(m) := h.patched.same_len.trans(size_raw);
+        have end: after_bytes(base, o.start(f) + built_size(m)) = after_bytes(after_bytes(base, o.start(f)), h.live.len()) :=
+            Eq::trans(after_two(base, _, _), cong_fn(after_bytes(after_bytes(base, o.start(f))), size_live.symm));
+        have here: o.start(f) + built_size(m) < 2147483648 :=
+            eq_subst_l(λ (n: ℕ) => o.start(f) + n < 2147483648, size_raw, le_of_leb(c.fst));
+        let pr :=
+            patched_routine_lines_ext(base, home, o.start(f), o.start, ext_sym, ext_addr, m.done, f.ways, h.live, resolve, ro_sym, ext_ok, here, to, p_raw);
+        have good: well_encoded(Target::usual, lnk_lines) :=
+            Bytes::build_good_at(o.conv, o.sums, o.constants, choose_plan(o.conv), Optimize::improved_part(i, x.part), a.fst, lnk_site, Bytes::SiteAt::mk(here, to), pr.snd);
+        RoutineThereExt::mk(
+            a.fst,
+            fits.fst,
+            same_sound(b.fst),
+            RoutineAtExt::mk(
+                lnk_site.const_disp,
+                linked_const_goes(base, home, o.start(f)),
+                lnk_site.call_disp,
+                λ k g => linked_ext_call_goes(base, address, all, exts, o.start(f), k, g),
+                code_there(own, Target::usual, h.there.offers, _, lnk_lines, encoded_routine(lnk_site, m.done, f.ways), good, eq_subst_r(λ (xs: List<u8>) => own.Holds(after_bytes(base, o.start(f)), xs), pr.fst, h.there.there)),
+                low_at(_, _, end, low_end(_, _, h.there.low)),
+            ),
+        )
+    }
+
+    // ## Optimizer soundness on `routines(all) ++ extern_parts`
+
+    theorem program_of_append(xs, ys: List<Part>, f: Routine):
+        program_of(xs ++ ys)(f) = program_of(xs)(f).or(program_of(ys)(f))
+    {
+        match xs {
+            [] => Refl(),
+            [x, ..rest] with (ih) => match the_code(x, f) {
+                None => ih,
+                Some(_) => Refl(),
+            },
+        }
+    }
+
+    theorem program_of_append_left(
+        xs, ys: List<Part>, f: Routine, c: Code(f.ways, Table::of_list(f.params)),
+        h: program_of(xs)(f) = Some(c),
+    ): program_of(xs ++ ys)(f) = Some(c) {
+        program_of_append(xs, ys, f).trans(cong_fn(λ (o: Option<Code(f.ways, Table::of_list(f.params))>) => o.or(program_of(ys)(f)), h))
+    }
+
+    theorem two_ours_append(rules: Optimize::Rules, xs, ys: List<Part>):
+        Optimize::TwoOurs(Optimize::in_program(rules, xs).bodies, Optimize::in_program(rules, xs).bodies2, program_of(xs ++ ys))
+    {
+        let p_xs := program_of(xs);
+        let p_all := program_of(xs ++ ys);
+        let b1 := Optimize::inlineable(p_xs);
+        let b2 := Optimize::inlineable(Optimize::placed_by_cost_all(b1, p_xs));
+        have h1: Optimize::Ours(b1, p_all) := λ f c is_ =>
+            program_of_append_left(xs, ys, f, c, Optimize::inlineable_ours(p_xs)(f, c, is_));
+        have h2: Optimize::Ours(b2, Optimize::placed_by_cost_all(b1, p_all)) := λ f c is_ => {
+            have in_xs: Optimize::placed_by_cost_all(b1, p_xs)(f) = Some(c) :=
+                Optimize::inlineable_ours(Optimize::placed_by_cost_all(b1, p_xs))(f, c, is_);
+            match pf: p_xs(f) generalizing (in_xs) {
+                None => false_elim(none_is_some(_, in_xs)),
+                Some(c0) => {
+                    have p_eq: p_all(f) = Some(c0) := program_of_append_left(xs, ys, f, c0, pf);
+                    cong_fn(λ (o: Option<Code(f.ways, Table::of_list(f.params))>) => o.map(Optimize::placed_by_cost(b1, f.ways, Table::of_list(f.params))), p_eq).trans(in_xs)
+                },
+            }
+        };
+        ⟨h1, h2⟩
+    }
+
+    // ## Finite-`Goes` smallness and max-stack extraction
+
+    fn SmallDoes(D: Does) → Does { λ f v x => D(f, v, x) × small_all(f.params)(v) }
+
+    fn NeedsAtMost(
+        D: Does,
+        need: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → ℕ,
+        w: ℕ,
+    ) → Does {
+        λ g vs r => ∃ d: D(g, vs, r), need(g, vs, r, d) <= w
+    }
+
+    theorem needs_at_most_mono(
+        D: Does, need: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → ℕ, w1, w2: ℕ,
+        le: w1 <= w2,
+    ): native::program::Native::Within(NeedsAtMost(D, need, w1), NeedsAtMost(D, need, w2)) {
+        λ g vs r h => ⟨h.witness, le_trans(h.proof, le)⟩
+    }
+
+    priv theorem rounds_with_small(
+        us: List<Ty>, outs: Ways, r1, r2: Vals(us) → Vals(us) ∨ Left(outs) → Sort,
+        step_small: (s: Vals(us)) → (x: Vals(us) ∨ Left(outs)) → small_all(us)(s) → r1(s, x) → small_left([us, ..outs])(x),
+        lift: (s: Vals(us)) → (x: Vals(us) ∨ Left(outs)) → small_all(us)(s) → r1(s, x) → r2(s, x),
+        s: Vals(us), r: Left(outs),
+        h: Rounds<Vals(us), Left(outs)>(r1, s, r),
+    ): small_all(us)(s) → Rounds<Vals(us), Left(outs)>(r2, s, r) {
+        match h {
+            last(s, r, h) => λ sm => Rounds::last(s, r, lift(s, Inr(r), sm, h)),
+            next(s, t, r, h, _) with (ih) =>
+                λ sm => Rounds::next(s, t, r, lift(s, Inl(t), sm, h), ih(step_small(s, Inl(t), sm, h))),
+        }
+    }
+
+    theorem goes_with_small(D: Does, keeps: Keeps(D), outs: Ways, ts: Scope, c: Code(outs, ts)):
+        (e: Env(ts))
+            → (r: Left(outs))
+            → native::read::Native::Small(e)
+            → Goes(D, outs, ts, c)(e, r)
+            → Goes(SmallDoes(D), outs, ts, c)(e, r)
+    {
+        match c {
+            jump(_, _, _, _, _) => λ _ _ _ p => p,
+            set(outs, ts, o, xs, _) with (rest) =>
+                λ e r h p => (p.fst, rest(_, r, small_push(e, compute(o)(read(native::op::Native::takes(o), e)(xs)), h, small_compute(o)(_, p.fst, small_read(native::op::Native::takes(o), e, h)(xs))), p.snd)),
+            branch(outs, ts, cond, _, _) with (yes, no) =>
+                λ e r h => taken_maps(_, _, _, _, _, _, Refl(), yes(e, r, h), no(e, r, h)),
+            block(outs, ts, us, first_c, then_c) with (first, then) => λ e r h p => {
+                have x_sm: small_left([us, ..outs])(p.witness) :=
+                    small_goes(D, keeps, [us, ..outs], ts, first_c)(e, p.witness, h, p.proof.fst);
+                have after_p: After(p.witness, λ v => Goes(SmallDoes(D), outs, Table::push_all(us)(ts), then_c)(push_vals(us)(ts, e, v), r), r) := match x: p.witness generalizing (x_sm, p) {
+                    Inl(v) => then(push_vals(us)(ts, e, v), r, small_push_all(us)(ts, e, v, h, x_sm), p.proof.snd),
+                    Inr(y) => p.proof.snd,
+                };
+                ⟨p.witness, (first(e, p.witness, h, p.proof.fst), after_p)⟩
+            },
+            repeat(outs, ts, us, begin_, body_c) with (body) =>
+                λ e r h p => rounds_with_small(us, outs, _, _, λ s x sm => small_goes(D, keeps, [us, ..outs], Table::push_all(us)(ts), body_c)(push_vals(us)(ts, e, s), x, small_push_all(us)(ts, e, s, h, sm)), λ s x sm => body(push_vals(us)(ts, e, s), x, small_push_all(us)(ts, e, s, h, sm)), _, r, p)(small_read(us, e, h)(begin_)),
+            call(outs, ts, f, xs, ls) =>
+                λ e r h p => ⟨p.witness, ((p.proof.fst, small_read(f.params, e, h)(xs)), p.proof.snd)⟩,
+        }
+    }
+
+    priv theorem max_left(a, b: ℕ): a <= Nat::max(a, b) {
+        match bool_dec(Nat::le_bool(a, b)) {
+            Inl(le) => eq_subst_l(λ (m: ℕ) => a <= m, way_true(_, _, _, le), le_of_leb(le)),
+            Inr(gt) => eq_subst_l(λ (m: ℕ) => a <= m, way_false(_, _, _, gt), le_refl(a)),
+        }
+    }
+
+    priv theorem max_right(a, b: ℕ): b <= Nat::max(a, b) {
+        match bool_dec(Nat::le_bool(a, b)) {
+            Inl(le) => eq_subst_l(λ (m: ℕ) => b <= m, way_true(_, _, _, le), le_refl(b)),
+            Inr(gt) => {
+                have lt: b < a := lt_of_not_le(b, a, λ e => impossible_tf(Eq::trans(leb_true(e), gt)));
+                eq_subst_l(λ (m: ℕ) => b <= m, way_false(_, _, _, gt), by omega)
+            },
+        }
+    }
+
+    priv theorem rounds_bounded<S, R>(
+        D: Does, need: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → ℕ,
+        round: Does → S → S ∨ R → Sort,
+        mono: (A, B: Does) → native::program::Native::Within(A, B) → (s: S) → (x: S ∨ R) → round(A, s, x) → round(B, s, x),
+        step: (s: S) → (x: S ∨ R) → round(D, s, x) → ∃ w: ℕ, round(NeedsAtMost(D, need, w), s, x),
+        s: S, r: R,
+        h: Rounds<S, R>(round(D), s, r),
+    ): ∃ w: ℕ, Rounds<S, R>(round(NeedsAtMost(D, need, w)), s, r) {
+        match h {
+            last(s, r, h) => {
+                let ⟨w, hw⟩ := step(s, Inr(r), h);
+                ⟨w, Rounds::last(s, r, hw)⟩
+            },
+            next(s, t, r, h, _) with (ih) => {
+                let ⟨w1, h1⟩ := step(s, Inl(t), h);
+                let ⟨w2, h2⟩ := ih;
+                let w := Nat::max(w1, w2);
+                ⟨w, Rounds::next(s, t, r, mono(_, _, needs_at_most_mono(D, need, w1, w, max_left(w1, w2)), s, Inl(t), h1), rounds_same(_, _, mono(_, _, needs_at_most_mono(D, need, w2, w, max_right(w1, w2))), t, r, h2))⟩
+            },
+        }
+    }
+
+    priv theorem taken_exists(
+        c: Bool, A1, A2: Sort, B1, B2: ℕ → Sort,
+        y: A1 → ∃ w: ℕ, B1(w),
+        n: A2 → ∃ w: ℕ, B2(w),
+        p: native::code::Native::Taken(c, A1, A2),
+    ): ∃ w: ℕ, native::code::Native::Taken(c, B1(w), B2(w)) {
+        match c generalizing (p) {
+            true => y(p),
+            false => n(p),
+        }
+    }
+
+    theorem goes_bounded(
+        D: Does, need: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → ℕ, outs: Ways, ts: Scope,
+        c: Code(outs, ts),
+    ):
+        (e: Env(ts))
+            → (r: Left(outs))
+            → Goes(D, outs, ts, c)(e, r)
+            → ∃ w: ℕ, Goes(NeedsAtMost(D, need, w), outs, ts, c)(e, r)
+    {
+        match c {
+            jump(_, _, _, _, _) => λ _ _ p => ⟨0, p⟩,
+            set(_, _, _, _, _) with (rest) => λ e r p => {
+                let ⟨w, hw⟩ := rest(_, r, p.snd);
+                ⟨w, (p.fst, hw)⟩
+            },
+            branch(outs, ts, cond, a, b) with (yes, no) =>
+                λ e r p => taken_exists(look(e, cond), Goes(D, outs, ts, a)(e, r), Goes(D, outs, ts, b)(e, r), λ w => Goes(NeedsAtMost(D, need, w), outs, ts, a)(e, r), λ w => Goes(NeedsAtMost(D, need, w), outs, ts, b)(e, r), yes(e, r), no(e, r), p),
+            block(outs, ts, us, first_c, then_c) with (first, then) => λ e r p => {
+                let ⟨w1, h1⟩ := first(e, p.witness, p.proof.fst);
+                match x: p.witness generalizing (h1, p) {
+                    Inl(v) => {
+                        let ⟨w2, h2⟩ := then(push_vals(us)(ts, e, v), r, p.proof.snd);
+                        let w := Nat::max(w1, w2);
+                        ⟨w, ⟨Inl(v), (goes_within(_, _, needs_at_most_mono(D, need, w1, w, max_left(w1, w2)), [us, ..outs], ts, first_c)(e, Inl(v), h1), goes_within(_, _, needs_at_most_mono(D, need, w2, w, max_right(w1, w2)), outs, Table::push_all(us)(ts), then_c)(push_vals(us)(ts, e, v), r, h2))⟩⟩
+                    },
+                    Inr(y) => ⟨w1, ⟨Inr(y), (h1, p.proof.snd)⟩⟩,
+                }
+            },
+            repeat(outs, ts, us, begin_, body_c) with (body) =>
+                λ e r p => rounds_bounded(D, need, λ E s x => Goes(E, [us, ..outs], Table::push_all(us)(ts), body_c)(push_vals(us)(ts, e, s), x), λ A B sub s x => goes_within(A, B, sub, [us, ..outs], Table::push_all(us)(ts), body_c)(push_vals(us)(ts, e, s), x), λ s x => body(push_vals(us)(ts, e, s), x), read(us, e)(begin_), r, p),
+            call(outs, ts, f, xs, ls) =>
+                λ e r p => ⟨need(f, read(f.params, e)(xs), p.witness, p.proof.fst), ⟨p.witness, (⟨p.proof.fst, le_refl(_)⟩, p.proof.snd)⟩⟩,
+        }
+    }
+
+    // ## Pure-world witnesses for external routines
+
+    priv theorem pure_val_world(t: Ty, h: ty_is_pure(t) = true, v: Val(t), ow: World): ValWorld(t)(v)(ow) {
+        match t generalizing (h, v) {
+            thing(_) => false_elim(impossible_ft(h)),
+            owning(_) => false_elim(impossible_ft(h)),
+            word(_) => (),
+            bit => (),
+            buffer(_) => (),
+            lanes(_, _) => (),
+        }
+    }
+
+    theorem pure_vals_world(us: List<Ty>):
+        no_thing_params(us) = true → (vs: Vals(us)) → (ow: World) → ValsWorld(us)(vs)(ow)
+    {
+        match us {
+            [] => λ _ _ _ => (),
+            [u, ..rest] with (ih) => λ ok vs ow => {
+                let two := Bool::and_true_split(ok);
+                (pure_val_world(u, two.left, vs.fst, ow), ih(two.right, vs.snd, ow))
+            },
+        }
+    }
+
+    priv theorem pure_opt_home_some(
+        us: List<Ty>, o: Option<Homes>, b_rest: List<Option<Homes>>,
+        ok_u: no_thing_params(us) = true, h_some: o.is_some() = true,
+        vs: Vals(us), ow: World,
+    ): ∃ hs: Homes, (nth_home([o, ..b_rest])(0) = Some(hs)) × ValsWorld(us)(vs)(ow) {
+        match o generalizing (h_some) {
+            None => false_elim(impossible_ft(h_some)),
+            Some(hs) => ⟨hs, (Refl(), pure_vals_world(us, ok_u, vs, ow))⟩,
+        }
+    }
+
+    theorem pure_world_returned(
+        sums: Routine → Summary, f: Routine, wrote: List<ℕ>, back: List<Option<Homes>>,
+        sum_eq: sums(f) = Summary::mk(wrote, nth_home(back)),
+        pure: all_ways_pure(f.ways, back) = true,
+        r: Left(f.ways), ow: World,
+    ): WorldReturned(sums, f, r, ow) {
+        have helper: (ws: Ways) → (bs: List<Option<Homes>>) → all_ways_pure(ws, bs) = true → (x: Left(ws)) → ∃ hs: Homes, (nth_home(bs)(way_of(ws)(x)) = Some(hs)) × LeftWorld(ws)(x)(ow) :=
+            λ ws => match ws {
+                [] => λ _ _ x => false_elim(x),
+                [us, ..w_rest] with (ih) => λ bs ok x => match bs generalizing (ok) {
+                    [] => false_elim(impossible_ft(ok)),
+                    [o, ..b_rest] => {
+                        let a := Bool::and_true_split(ok);
+                        let b := Bool::and_true_split(a.left);
+                        match x {
+                            Inl(vs) => pure_opt_home_some(us, o, b_rest, b.left, b.right, vs, ow),
+                            Inr(x') => ih(b_rest, a.right, x'),
+                        }
+                    },
+                },
+            };
+        let ⟨hs, kn, lw⟩ := helper(f.ways, back, pure, r);
+        WorldReturned::mk(
+            ow,
+            hs,
+            cong_fn(λ (s: Summary) => s.back(way_of(f.ways)(r)), sum_eq).trans(kn),
+            WorldCame::mk(lw, WorldOnlyMay::none(_, ow)),
+        )
+    }
+
+    // ## Open-domain inversion (`Open` + `AllOpen`)
+
+    fn AllOpen({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)) → List<Bool> → Sort {
+        match how {
+            takes(T, us, put, _, _, _, _) with (rest) => λ open => match open {
+                [] => Empty,
+                [b, ..open'] => (b = true) × ((x: T) → rest(x)(open')),
+            },
+            knows(_, _, _, _, _) => λ _ => Empty,
+            gives(_, _, _) => λ _ => Unit,
+        }
+    }
+
+    priv theorem split_small(us, ps: List<Ty>):
+        (vs: Vals(us ++ ps))
+            → small_all(us ++ ps)(vs)
+            → ∃ u: Vals(us), ∃ w: Vals(ps), (joined(us, ps)(u, w) = vs) × small_all(us)(u) × small_all(ps)(w)
+    {
+        match us {
+            [] => λ vs sm => ⟨(), vs, (Refl(), (), sm)⟩,
+            [t, ..rest] with (ih) => λ vs sm => {
+                let res := ih(vs.snd, sm.snd);
+                let u := res.witness;
+                let ex_w := res.proof;
+                let w := ex_w.witness;
+                let hw := ex_w.proof;
+                ⟨(vs.fst, u), w, (cong_fn(λ (x: Vals(rest ++ ps)) => (vs.fst, x), hw.fst), (sm.fst, hw.snd.fst), hw.snd.snd)⟩
+            },
+        }
+    }
+
+    theorem open_invert.[u, w]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)):
+        (f: A)
+            → (open: List<Bool>)
+            → AllOpen(how)(open)
+            → Open(how)(open)
+            → (K: Vals(ps) → Left(ways) → Sort(u))
+            → (L: Vals(ps) → Left(ways) → Sort(w))
+            → Implements(how)(f, K)
+            → Implements(how)(f, L)
+            → (vs: Vals(ps))
+            → small_all(ps)(vs)
+            → ∃ r: Left(ways), K(vs, r) × L(vs, r)
+    {
+        match how {
+            takes(T, us, put, B, ps, ways, _) with (rest) => λ f open all_o op K L hk hl vs sm => match open generalizing (all_o, op) {
+                [] => false_elim(all_o),
+                [b, ..open'] => match b generalizing (all_o, op) {
+                    false => false_elim(impossible_ft(all_o.fst)),
+                    true => {
+                        let res := split_small(us, ps)(vs, sm);
+                        let u := res.witness;
+                        let ex_v := res.proof;
+                        let v := ex_v.witness;
+                        let hv := ex_v.proof;
+                        let ⟨x, put_x⟩ := op.fst(u);
+                        have sm_x: small_all(us)(put(x)) := eq_subst_l(small_all(us), put_x, hv.snd.fst);
+                        let ⟨r, kr, lr⟩ :=
+                            rest(x)(f(x), open', all_o.snd(x), op.snd(x, sm_x), λ v' r' => K(joined(us, ps)(put(x), v'), r'), λ v' r' => L(joined(us, ps)(put(x), v'), r'), hk(x, sm_x), hl(x, sm_x), v, hv.snd.snd);
+                        have vs_eq: joined(us, ps)(put(x), v) = vs :=
+                            cong_fn(λ (a: Vals(us)) => joined(us, ps)(a, v), put_x).trans(hv.fst);
+                        ⟨r, (Elf::same_claim(λ (z: Vals(us ++ ps)) => K(z, r), vs_eq, kr), Elf::same_claim(λ (z: Vals(us ++ ps)) => L(z, r), vs_eq, lr))⟩
+                    },
+                },
+            },
+            knows(_, _, _, _, _) => λ _ _ no => false_elim(no),
+            gives(R, ways, out) => λ f _ _ _ K L hk hl vs _ => ⟨out(f), (hk, hl)⟩,
+        }
+    }
+
+    // ## In-memory representation for objects with external imports
+
+    struct InMemoryExt(
+        own: Rights,
+        base, home: Linear,
+        address: List<u8> → Linear,
+        all: Contents,
+        exts: List<Extern>,
+        rules: Optimize::Rules,
+    ) {
+        routines: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(Optimize::improved_parts(rules, native::object::placed::Native::routines(all)))(f) = Some(c) → RoutineThereExt(own, base, home, layout_ext(all, exts), choose_plan(layout_ext(all, exts).conv), call_target_ext(base, address, all, exts), Part::mk(f, c)),
+        covered: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(Optimize::improved_parts(rules, native::object::placed::Native::routines(all)))(f) = Some(c) → calls_there_ext(all, exts, all.given, calls_in(c)) = true,
+        calls: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(Optimize::improved_parts(rules, native::object::placed::Native::routines(all)))(f) = Some(c) → (g: Given) → Member(g.routine(), calls_in(c)) → program_of(Optimize::improved_parts(rules, native::object::placed::Native::routines(all)))(g.routine()) = None → GivenThere(own, base, layout_ext(all, exts), g),
+        exts_ok: all_externs_ok(all, exts) = true,
+        no_doors: all.entrances = [],
+    }
+
+    priv theorem all_true_mem<A>(
+        p: A → Bool, { x: A }, { xs: List<A> },
+        m: Member(x, xs),
+    ): xs.all(p) = true → p(x) = true {
+        match m {
+            Member::head(_) => λ h => Bool::and_true_split(h).left,
+            Member::tail(_, _, _) with (ih) => λ h => ih(Bool::and_true_split(h).right),
+        }
+    }
+
+    priv theorem all_true_get<A>(xs: List<A>, p: A → Bool):
+        xs.all(p) = true → (i: ℕ) → (x: A) → xs.get(i) = Some(x) → p(x) = true
+    {
+        match xs {
+            [] => λ _ _ _ no => false_elim(none_is_some(_, no)),
+            [a, ..rest] with (ih) => λ h i x is_ => {
+                let two := Bool::and_true_split(h);
+                match i {
+                    0 => eq_subst_r(λ (y: A) => p(y) = true, some_same(_, _, is_), two.left),
+                    i + 1 => ih(two.right, i, x, is_),
+                }
+            },
+        }
+    }
+
+    theorem extern_ok_of_find(
+        all: Contents, exts: List<Extern>,
+        ok: all_externs_ok(all, exts) = true,
+        g: Routine, e: Extern,
+        is_: find_extern(exts, g) = Some(e),
+    ): extern_ok(all, e) = true {
+        have fe := find_extern_of_index(exts, g);
+        match h_idx: find_extern_index(exts, g) generalizing (fe, is_) {
+            None => false_elim(none_is_some(_, fe.symm.trans(is_))),
+            Some(j) => {
+                let ⟨e0, get_e0, _⟩ := find_extern_index_get(exts, g)(j, h_idx);
+                have eq_e: e0 = e := Option::some_inj(get_e0.symm.trans(fe.symm.trans(is_)));
+                eq_subst_r(λ (x: Extern) => extern_ok(all, x) = true, eq_e, all_true_get(exts, extern_ok(all))(ok, j, e0, get_e0))
+            },
+        }
+    }
+
+    theorem extern_not_given(
+        all: Contents, exts: List<Extern>,
+        ok: all_externs_ok(all, exts) = true,
+        g: Given,
+    ): find_extern(exts, g.routine()) = None {
+        match h: find_extern(exts, g.routine()) {
+            None => Refl(),
+            Some(e) => {
+                have eok := extern_ok_of_find(all, exts, ok, g.routine(), e, h);
+                have ef: e.f = g.routine() := find_extern_eq(exts, g.routine(), e, h);
+                have ng: native::given::Native::given(e.f).is_none() = true :=
+                    Bool::and_true_split(Bool::and_true_split(Bool::and_true_split(eok).left).left).right;
+                have is_g: native::given::Native::given(g.routine()) = Some(g.does()) := given_self(g);
+                have ng': native::given::Native::given(g.routine()).is_none() = true :=
+                    eq_subst_r(λ (r: Routine) => native::given::Native::given(r).is_none() = true, ef, ng);
+                rw(is_g) in ng';
+                false_elim(impossible_ft(ng'))
+            },
+        }
+    }
+
+    theorem extern_not_placed(
+        all: Contents, exts: List<Extern>,
+        ok: all_externs_ok(all, exts) = true,
+        g: Routine, x: Placed,
+        is_: find(all, g) = Some(x),
+    ): find_extern(exts, g) = None {
+        match h: find_extern(exts, g) {
+            None => Refl(),
+            Some(ext) => {
+                have eok := extern_ok_of_find(all, exts, ok, g, ext, h);
+                have ef: ext.f = g := find_extern_eq(exts, g, ext, h);
+                have np: find(all, ext.f).is_none() = true :=
+                    Bool::and_true_split(Bool::and_true_split(Bool::and_true_split(eok).left).left).left;
+                have np': find(all, g).is_none() = true :=
+                    eq_subst_r(λ (r: Routine) => find(all, r).is_none() = true, ef, np);
+                rw(is_) in np';
+                false_elim(impossible_ft(np'))
+            },
+        }
+    }
+
+    theorem file_there_reloc_ext(
+        own: Rights, base, home: Linear, address: List<u8> → Linear, all: Contents, exts: List<Extern>, sym_base: ℕ,
+        live: List<u8>, resolve: ℕ → Option<Linear>,
+        ro_sym: resolve(2) = Some(home),
+        ext_ok: ExtMatch(extern_sym_of(sym_base, exts), extern_addr_of(address, exts), resolve),
+        ok: FileFitsExt(all, exts, sym_base),
+        patched: Elf::Patched(code_of(all), live, base, all_relas(all), resolve),
+        there: Elf::Loaded(own, base, live),
+    ): InMemoryExt(own, base, home, address, all, exts, ok.rules) {
+        let t := Optimize::in_program(ok.rules, routines(all));
+        let o := layout_ext(all, exts);
+        let here :=
+            λ (p: Part) => RoutineThereExt(own, base, home, o, choose_plan(o.conv), call_target_ext(base, address, all, exts), p);
+        have near: file_near(all) := both_true(_, _, ok.doors).fst;
+        let sp := code_split_reloc_ext(own, base, all, exts, sym_base, live, resolve, ok, patched, there);
+        have checked: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(Optimize::improved_parts(ok.rules, routines(all)))(f) = Some(c) → calls_there_ext(all, exts, all.given, calls_in(c)) = true := λ f c found => {
+            let was := before_better(t, routines(all), f, c, found);
+            let x := found_is(all, f, was.code, was.found);
+            let cs := all.given;
+            let tests :=
+                both_true(_, _, placed_at_reloc_ext(own, base, all, exts, sym_base, live, resolve, ok, patched, there, _, x.x, x.is_).made_);
+            let last := both_true(_, _, both_true(_, _, both_true(_, _, tests.snd).snd).snd);
+            eq_subst_r(λ (c: Code(f.ways, Table::of_list(f.params))) => calls_there_ext(all, exts, cs, calls_in(c)) = true, was.better, eq_subst_r(λ (p: Part) => calls_there_ext(all, exts, cs, calls_in(Optimize::improved_part(t, p).code)) = true, x.part, both_true(_, _, last.snd).snd))
+        };
+        InMemoryExt::mk(
+            λ f c found => {
+                let was := before_better(t, routines(all), f, c, found);
+                let x := found_is(all, f, was.code, was.found);
+                eq_subst_r(λ (c: Code(f.ways, Table::of_list(f.params))) => here(Part::mk(f, c)), was.better, eq_subst_r(λ (p: Part) => here(Optimize::improved_part(t, p)), x.part, routine_there_reloc_ext(t, all.given, own, base, home, address, all, exts, sym_base, x.x, resolve, ro_sym, ext_ok, placed_at_reloc_ext(own, base, all, exts, sym_base, live, resolve, ok, patched, there, _, x.x, x.is_), starts_near(all, near))))
+            },
+            checked,
+            λ f c found g in_ none => {
+                let q := g.routine();
+                let cs := all.given;
+                have fine_calls := both_true(_, _, checked(f, c, found)).fst;
+                let right := calls_right(false, cs, [], _, fine_calls, g, in_);
+                have not_ours: find(all, q) = None := not_found(all, q, before_none(t, routines(all), q, none));
+                have not_ext: find_extern(exts, q) = None := extern_not_given(all, exts, ok.exts_ok, g);
+                have given_ld: own.Holds(after_bytes(base, 0), given_bytes(cs)) :=
+                    eq_subst_l(λ (a: Linear) => own.Holds(a, given_bytes(cs)), Linear::plus_zero(base), sp.given.there);
+                have conv_eq: conv_of_ext_at(exts, find(all, q), q) = g.convention() := {
+                    rw(conv_of_ext_at, not_ours, not_ext);
+                    usual_given(g)
+                };
+                have sum_eq: sum_of_ext_at(exts, find(all, q), q) = g.summary() := {
+                    rw(sum_of_ext_at, not_ours, not_ext);
+                    stranger_given(g)
+                };
+                GivenThere::mk(
+                    sp.given.offers,
+                    conv_eq,
+                    sum_eq,
+                    cong_fn(λ (x: Option<Placed>) => slots_of(all, x, q), not_ours).trans(stranger_call(g, _, _, _)),
+                    right.may,
+                    eq_subst_l(λ (n: ℕ) => own.Holds(after_bytes(base, n), g.bytes()), cong_fn(λ (x: Option<Placed>) => start_of(all, x, q), not_ours).trans(stranger_call(g, _, _, _)), given_there(own, base, g, cs, right.there)(0, given_ld)),
+                )
+            },
+            ok.exts_ok,
+            ok.no_doors,
+        )
+    }
+
+    // ## Helper lemmas on `all_ge_own`, `no_const_homes`, and pure `AtLabel` transport
+
+    theorem all_ge_own_within(xs: List<ℕ>): all_ge_own(xs) = true → (i: ℕ) → within(i, xs) = true → first_own <= i {
+        match xs {
+            [] => λ _ _ no => false_elim(impossible_ft(no)),
+            [x, ..rest] with (ih) => λ h i w => {
+                let two := Bool::and_true_split(h);
+                match bool_dec(Nat::eq_bool(x, i)) {
+                    Inl(eq_xi) => eq_subst_r(λ (n: ℕ) => first_own <= n, same_sound(eq_xi), le_of_leb(two.left)),
+                    Inr(ne_xi) => ih(two.right, i, neither_or(_, _, ne_xi, w)),
+                }
+            },
+        }
+    }
+
+    priv theorem moved_up_ge(k: ℕ, xs: List<ℕ>):
+        first_own <= k → (i: ℕ) → within(i, moved_up(k, xs)) = true → first_own <= i
+    {
+        match xs {
+            [] => λ _ _ no => false_elim(impossible_ft(no)),
+            [x, ..rest] with (ih) => λ hk i w => match bool_dec(Nat::eq_bool(k + x, i)) {
+                Inl(eq_i) => {
+                    have is_i: k + x = i := same_sound(eq_i);
+                    by omega
+                },
+                Inr(ne_i) => ih(hk, i, neither_or(_, _, ne_i, w)),
+            },
+        }
+    }
+
+    priv theorem named_ge_own(k: ℕ, hs: Homes):
+        (q: ℕ)
+            → (names: Names)
+            → first_own <= k
+            → no_const_homes(hs) = true
+            → ((j, x: ℕ) → within(x, near_of(names, j)) = true → first_own <= x)
+            → (j, x: ℕ)
+            → within(x, near_of(named(k, hs)(q, names), j)) = true
+            → first_own <= x
+    {
+        match hs {
+            [] => λ _ _ _ _ prev => prev,
+            [m, ..rest] with (ih) => λ q names hk hok prev => {
+                let two := Bool::and_true_split(hok);
+                ih(Succ(q), [(q, m.near ++ moved_up(k, m.twins)), ..names], hk, two.right, λ j x w => match bool_dec(Nat::eq_bool(q, j)) {
+                    Inl(eq_qj) => {
+                        have w': within(x, m.near ++ moved_up(k, m.twins)) = true :=
+                            cong_fn(within(x), way_true(_, _, _, eq_qj)).symm.trans(w);
+                        match in_one(x, m.near, moved_up(k, m.twins), w') {
+                            Inl(in_n) => all_ge_own_within(m.near, two.left, x, in_n),
+                            Inr(in_t) => moved_up_ge(k, m.twins, hk, x, in_t),
+                        }
+                    },
+                    Inr(ne_qj) => prev(j, x, cong_fn(within(x), way_false(_, _, _, ne_qj)).symm.trans(w)),
+                })
+            },
+        }
+    }
+
+    theorem means_ge_own(
+        few: ℕ, hs: Homes, next: ℕ, who: ℕ → ℕ,
+        m: Means(few, names_with([], few, hs), next, who),
+        no_const: no_const_homes(hs) = true,
+        i: ℕ,
+        hi: few <= i,
+        lt_next: i < next,
+    ): first_own <= who(i) {
+        have wi_lt: who(i) < few := m.low(i, lt_next);
+        have ne_i: Nat::eq_bool(i, who(i)) = false :=
+            not_true(_, λ e => { have eq_i: i = who(i) := same_sound(e); by omega });
+        have in_near: within(who(i), near_of(names_with([], few, hs), i)) = true :=
+            neither_or(_, _, ne_i, m.among(i, lt_next));
+        named_ge_own(few, hs)(few, [], m.all, no_const, λ _ _ no => false_elim(impossible_ft(no)), i, who(i), in_near)
+    }
+
+    priv theorem no_const_opt_home(
+        o: Option<Homes>, hs: Homes,
+        ok: (match o {
+            None => true,
+            Some(hs_) => no_const_homes(hs_),
+        }) = true,
+        is_: o = Some(hs),
+    ): no_const_homes(hs) = true {
+        match o generalizing (ok, is_) {
+            None => false_elim(none_is_some(_, is_)),
+            Some(hs0) => eq_subst_r(λ (x: Homes) => no_const_homes(x) = true, Option::some_inj(is_), ok),
+        }
+    }
+
+    theorem no_const_nth_home(bs: List<Option<Homes>>):
+        no_const_return(bs) = true → (l: ℕ) → (hs: Homes) → nth_home(bs)(l) = Some(hs) → no_const_homes(hs) = true
+    {
+        match bs {
+            [] => λ _ _ _ no => false_elim(none_is_some(_, no)),
+            [o, ..rest] with (ih) => λ h l hs is_ => {
+                let two := Bool::and_true_split(h);
+                match l {
+                    0 => no_const_opt_home(o, hs, two.left, is_),
+                    l + 1 => ih(two.right, l, hs, is_),
+                }
+            },
+        }
+    }
+
+    theorem nth_way_pure(ways: Ways):
+        (back: List<Option<Homes>>)
+            → all_ways_pure(ways, back) = true
+            → (l: ℕ)
+            → l < ways.len()
+            → no_thing_params(nth_way(ways)(l)) = true
+    {
+        match ways {
+            [] => λ _ _ l lt => false_elim(by omega),
+            [us, ..w_rest] with (ih) => λ back h l lt => match back generalizing (h) {
+                [] => false_elim(impossible_ft(h)),
+                [_, ..b_rest] => {
+                    let a := Bool::and_true_split(h);
+                    let b := Bool::and_true_split(a.left);
+                    match l {
+                        0 => b.left,
+                        l + 1 => ih(b_rest, a.right, l, by omega),
+                    }
+                },
+            },
+        }
+    }
+
+    priv theorem params_carried_pure_step(
+        area, area': ℕ → Range, s, u: Mach, t: Ty, us: List<Ty>,
+        ih: no_thing_params(us) = true
+            → (vs: Vals(us))
+            → (a, b: ℕ)
+            → (as_, bs: List<ℕ>)
+            → SameFrom(a, b, after_params(us)(a), s, u)
+                → AllCarried(λ i j => Carried(area(i), s.mem.bytes, area'(j), u.mem.bytes), us)(as_, bs)
+                → ParamsAt(area, us)(vs)(a)(as_)(s)
+                → ParamsAt(area', us)(vs)(b)(bs)(u),
+        ok_t: ty_is_pure(t) = true, ok_us: no_thing_params(us) = true,
+        vs: Vals([t, ..us]), a, b: ℕ, as_, bs: List<ℕ>,
+        h: SameFrom(a, b, after_params([t, ..us])(a), s, u),
+        c: AllCarried(λ i j => Carried(area(i), s.mem.bytes, area'(j), u.mem.bytes), [t, ..us])(as_, bs),
+        g: ParamsAt(area, [t, ..us])(vs)(a)(as_)(s),
+    ): ParamsAt(area', [t, ..us])(vs)(b)(bs)(u) {
+        match t generalizing (ok_t, vs, as_, bs, h, c, g) {
+            word(w) =>
+                (cong_fn(low_part(w), first_there(a, b, _, 1, s, u, h, le_of_leb(Refl()), after_least(us)(a + 1))).trans(g.fst), ih(ok_us, vs.snd, a + 1, b + 1, as_, bs, same_after(a, b, _, 1, s, u, h), c, g.snd)),
+            bit =>
+                (first_there(a, b, _, 1, s, u, h, le_of_leb(Refl()), after_least(us)(a + 1)).trans(g.fst), ih(ok_us, vs.snd, a + 1, b + 1, as_, bs, same_after(a, b, _, 1, s, u, h), c, g.snd)),
+            lanes(m, l) => match l generalizing (vs, h, c, g) {
+                word(w) => {
+                    let n := 2 * registers_for(m, w);
+                    (lanes_moved(m, w, vs.fst, a, b, registers_for(m, w), _, s, u, h, after_least(us)(a + n), g.fst), ih(ok_us, vs.snd, a + n, b + n, as_, bs, same_after(a, b, _, n, s, u, h), c, g.snd))
+                },
+                bit => {
+                    let n := 2 * registers_for(m, answer_width(m));
+                    (masks_moved(vs.fst, a, b, registers_for(m, answer_width(m)), _, s, u, h, after_least(us)(a + n), g.fst), ih(ok_us, vs.snd, a + n, b + n, as_, bs, same_after(a, b, _, n, s, u, h), c, g.snd))
+                },
+            },
+            thing(_) => false_elim(impossible_ft(ok_t)),
+            owning(_) => false_elim(impossible_ft(ok_t)),
+            buffer(w) =>
+                (BufShows::mk(one_there(a, b, _, 2, 1, s, u, h, le_of_leb(Refl()), after_least(us)(a + 2)).trans(g.fst.size), c.fst(w, u.at(b), vs.fst, eq_subst_l(λ (p: Bits(64)) => Lies(w, s.mem.bytes, area(first_area(as_)), p, vs.fst), first_there(a, b, _, 2, s, u, h, le_of_leb(Refl()), after_least(us)(a + 2)), g.fst.lies))), ih(ok_us, vs.snd, a + 2, b + 2, _, _, same_after(a, b, _, 2, s, u, h), c.snd, g.snd)),
+        }
+    }
+
+    theorem params_carried_pure(area, area': ℕ → Range, s, u: Mach, us: List<Ty>):
+        no_thing_params(us) = true
+            → (vs: Vals(us))
+            → (a, b: ℕ)
+            → (as_, bs: List<ℕ>)
+            → SameFrom(a, b, after_params(us)(a), s, u)
+            → AllCarried(λ i j => Carried(area(i), s.mem.bytes, area'(j), u.mem.bytes), us)(as_, bs)
+            → ParamsAt(area, us)(vs)(a)(as_)(s)
+            → ParamsAt(area', us)(vs)(b)(bs)(u)
+    {
+        match us {
+            [] => λ _ _ _ _ _ _ _ _ _ => (),
+            [t, ..us] with (ih) => λ pure vs a b as_ bs h c g => {
+                let two := Bool::and_true_split(pure);
+                params_carried_pure_step(area, area', s, u, t, us, ih, two.left, two.right, vs, a, b, as_, bs, h, c, g)
+            },
+        }
+    }
+
+    theorem label_carried_pure(area, area': ℕ → Range, s, u: Mach, a, b: ℕ, outs: Ways):
+        (r: Left(outs))
+            → (k, k', l: ℕ)
+            → no_thing_params(nth_way(outs)(l)) = true
+            → SameFrom(a, b, after_params(nth_way(outs)(l))(a), s, u)
+            → AllCarried(λ i j => Carried(area(i), s.mem.bytes, area'(j), u.mem.bytes), nth_way(outs)(l))(own_areas(nth_way(outs)(l))(k), own_areas(nth_way(outs)(l))(k'))
+            → AtLabel(area, outs)(r)(λ _ => Way::mk(a, k, []))(l)(s)
+            → AtLabel(area', outs)(r)(λ _ => Way::mk(b, k', []))(l)(u)
+    {
+        match outs {
+            [] => λ r _ _ _ _ _ _ bad => bad,
+            [us, .._] with (ih) => λ r k k' l pure h c g => match l generalizing (pure, h, c, g) {
+                0 => match r generalizing (g) {
+                    Inl(vs) =>
+                        params_carried_pure(area, area', s, u, us)(pure, vs, a, b, own_areas(us)(k), own_areas(us)(k'), h, c, g),
+                    Inr(_) => g,
+                },
+                l + 1 => match r generalizing (g) {
+                    Inl(_) => g,
+                    Inr(r) => ih(r, k, k', l, pure, h, c, g),
+                },
+            },
+        }
+    }
+
+    // `own_areas` indices are consecutive starting at `k`.
+    theorem all_carried_own(P: ℕ → ℕ → Sort, us: List<Ty>):
+        (k: ℕ) → ((j: ℕ) → j < buffers_in(us) → P(k + j, k + j)) → AllCarried(P, us)(own_areas(us)(k), own_areas(us)(k))
+    {
+        match us {
+            [] => λ _ _ => (),
+            [u, ..rest] with (ih) => λ k h => match u {
+                buffer(_) =>
+                    (eq_subst_r(λ (n: ℕ) => P(n, n), (by omega: k + 0 = k), h(0, by omega)), ih(Succ(k), λ j lt => eq_subst_r(λ (n: ℕ) => P(n, n), (by omega: k + Succ(j) = Succ(k) + j), h(Succ(j), by omega)))),
+                _ => ih(k, h),
+            },
+        }
+    }
+
+    theorem lies_within(
+        w: Width, m: Bytewise, r1, r2: Range, p: Bits(64), xs: List<BitVec(bits(w))>,
+        sub_: r1.Inside(r2),
+        h: Lies(w, m, r1, p, xs),
+    ): Lies(w, m, r2, p, xs) {
+        Lies::mk(h.small, λ i lt a in_ => sub_(a, h.inside(i, lt, a, in_)), h.words)
+    }
+}
+
+namespace Elf {
+    // ## Multi-object `.rodata` descriptors and subset relation
+
+    fn rodata_of_sec(
+        { own: Rights },
+        home: Linear,
+        bytes: List<u8>,
+        ro: ReadOnlySection(own, home, bytes.len()),
+    ) → Native::Rodata(own) {
+        Native::Rodata::mk(home, bytes, ro.reads, ro.no_write)
+    }
+
+    fn RodatasSub(own: Rights, sub, sup: List<Native::Rodata(own)>) → Sort {
+        (m: Bytewise) → Native::StockedRodatas(sup, m) → Native::StockedRodatas(sub, m)
+    }
+
+    theorem rodatas_sub_refl(own: Rights, rs: List<Native::Rodata(own)>): RodatasSub(own, rs, rs) { λ _ h => h }
+
+    theorem rodatas_sub_nil(own: Rights, sup: List<Native::Rodata(own)>): RodatasSub(own, [], sup) { λ _ _ => () }
+
+    theorem rodatas_sub_cons(
+        own: Rights, r: Native::Rodata(own), sub, sup: List<Native::Rodata(own)>,
+        head: (m: Bytewise) → Native::StockedRodatas(sup, m) → ∀ i < r.bytes.len(), m(Native::constant_at(r.home, i)) = Native::word_at(r.bytes, i),
+        tail: RodatasSub(own, sub, sup),
+    ): RodatasSub(own, [r, ..sub], sup) {
+        λ m h => (head(m, h), tail(m, h))
+    }
+
+    theorem rodatas_sub_mem(
+        own: Rights, r: Native::Rodata(own), rs: List<Native::Rodata(own)>,
+        in_: r ∈ rs,
+        m: Bytewise,
+        st: Native::StockedRodatas(rs, m),
+    ): ∀ i < r.bytes.len(), m(Native::constant_at(r.home, i)) = Native::word_at(r.bytes, i) {
+        match rs generalizing (in_, st) {
+            [] => match in_ {},
+            [r0, ..rest] with (ih) => match in_ {
+                Inl(eq_r) =>
+                    eq_subst_l(λ (x: Native::Rodata(own)) => ∀ i < x.bytes.len(), m(Native::constant_at(x.home, i)) = Native::word_at(x.bytes, i), eq_r, st.fst),
+                Inr(in_rest) => ih(in_rest, st.snd),
+            },
+        }
+    }
+
+    theorem rodatas_sub_append_left(own: Rights, xs, ys: List<Native::Rodata(own)>): RodatasSub(own, xs, xs ++ ys) {
+        match xs {
+            [] => λ _ _ => (),
+            [_, .._] with (ih) => λ m h => (h.fst, ih(m, h.snd)),
+        }
+    }
+
+    theorem rodatas_sub_append_right(own: Rights, xs, ys: List<Native::Rodata(own)>): RodatasSub(own, ys, xs ++ ys) {
+        match xs {
+            [] => λ _ h => h,
+            [_, .._] with (ih) => λ m h => ih(m, h.snd),
+        }
+    }
+
+    // All read-only sections in `rs` are empty (`bytes = []`), so `StockedRodatas(rs, m)` holds
+    // unconditionally for every memory `m`.
+    fn AllEmptyRodatas(own: Rights, rs: List<Native::Rodata(own)>) → Sort {
+        match rs {
+            [] => Unit,
+            [r, ..rest] => (r.bytes = []) × AllEmptyRodatas(own, rest),
+        }
+    }
+
+    theorem all_empty_stocked(
+        own: Rights, rs: List<Native::Rodata(own)>,
+        empty: AllEmptyRodatas(own, rs),
+        m: Bytewise,
+    ): Native::StockedRodatas(rs, m) {
+        match rs generalizing (empty) {
+            [] => (),
+            [r, ..rest] with (ih) => (
+                eq_subst_l(λ (bs: List<u8>) => ∀ i < bs.len(), m(Native::constant_at(r.home, i)) = Native::word_at(bs, i), empty.fst, λ i lt => false_elim(by omega)),
+                ih(empty.snd),
+            ),
+        }
+    }
+
+    // ## Extracting `.rodata` and `Low(address(name))` from a linked callee `.o`
+
+    fn find_named_start(fs: List<Named>, name: List<u8>) → Option<ℕ> {
+        match fs {
+            [] => None,
+            [f, ..rest] => if Native::same_line(f.name)(name) { Some(f.start) } else { find_named_start(rest, name) },
+        }
+    }
+
+    theorem find_named_start_mem(fs: List<Named>, name: List<u8>, start: ℕ):
+        find_named_start(fs, name) = Some(start) → ∃ f: Named, (f ∈ fs) × (f.name = name) × (f.start = start)
+    {
+        match fs {
+            [] => λ no => false_elim(Native::none_is_some(_, no)),
+            [f0, ..rest] with (ih) => λ h => match eq_b: Native::same_line(f0.name)(name) generalizing (h) {
+                true => ⟨f0, (Inl(Refl()), Native::same_line_right(f0.name)(name, eq_b), Option::some_inj(h))⟩,
+                false => {
+                    let ⟨f1, m1, n1, s1⟩ := ih(h);
+                    ⟨f1, (Inr(m1), n1, s1)⟩
+                },
+            },
+        }
+    }
+
+    fn has_exported_symbol(all: Native::Contents, es: List<Native::Export>, name: List<u8>) → Bool {
+        match find_named_start(Native::functions(all, es), name) {
+            None => false,
+            Some(start) => Nat::le_bool(start, Native::file_code(all, es).len()),
+        }
+    }
+
+    fn rodata_of_linked(
+        { all: Native::Contents },
+        { es: List<Native::Export> },
+        { file: List<u8> },
+        made: Native::FileMade(all, es, file),
+        { own: Rights },
+        { address: List<u8> → Linear },
+        l: Linked(file, own, address),
+    ) → Native::Rodata(own) {
+        rodata_of_sec(l.rodata(), all.tables, code_there_extended(made.written, l).rodata_sec)
+    }
+
+    fn rodata_of_linked_extras(
+        { all: Native::Contents },
+        { es: List<Native::Export> },
+        { extras: List<ExtraSection> },
+        { file: List<u8> },
+        made: Native::FileMadeWithExtras(all, es, extras, file),
+        { own: Rights },
+        { address: List<u8> → Linear },
+        l: Linked(file, own, address),
+    ) → Native::Rodata(own) {
+        rodata_of_sec(l.rodata(), all.tables, code_there_with_extras(made.written, l).rodata_sec)
+    }
+
+    fn rodata_of_linked_ext(
+        { all: Native::Contents },
+        { es: List<Native::Export> },
+        { exts: List<Native::Extern> },
+        { file: List<u8> },
+        made: Native::FileMadeExt(all, es, exts, file),
+        { own: Rights },
+        { address: List<u8> → Linear },
+        l: Linked(file, own, address),
+    ) → Native::Rodata(own) {
+        rodata_of_sec(l.rodata(), all.tables, code_there_extended(made.written, l).rodata_sec)
+    }
+
+    fn rodata_of_linked_ext_extras(
+        { all: Native::Contents },
+        { es: List<Native::Export> },
+        { exts: List<Native::Extern> },
+        { extras: List<ExtraSection> },
+        { file: List<u8> },
+        made: Native::FileMadeExtWithExtras(all, es, exts, extras, file),
+        { own: Rights },
+        { address: List<u8> → Linear },
+        l: Linked(file, own, address),
+    ) → Native::Rodata(own) {
+        rodata_of_sec(l.rodata(), all.tables, code_there_with_extras(made.written, l).rodata_sec)
+    }
+
+    priv theorem low_of_code_there(
+        { own: Rights }, { address: List<u8> → Linear }, { base, ro_base: Linear }, all: Native::Contents,
+        es: List<Native::Export>, exts: List<Native::Extern>,
+        c: CodeThereExtended(own, address, base, ro_base, Native::file_spec_ext(all, es, exts)),
+        name: List<u8>,
+        has: has_exported_symbol(all, es, name) = true,
+    ): Native::Low(address(name)) {
+        match h_find: find_named_start(Native::functions(all, es), name) generalizing (has) {
+            None => false_elim(impossible_ft(has)),
+            Some(start) => {
+                let ⟨fn_n, mem_n, name_eq, start_eq⟩ := find_named_start_mem(Native::functions(all, es), name, start, h_find);
+                have addr_eq: address(name) = base + BitVec::of_nat(start) :=
+                    cong_fn(address, name_eq.symm).trans(c.at_(fn_n, mem_n).trans(cong_fn(λ (k: ℕ) => base + BitVec::of_nat(k), start_eq)));
+                have start_le: start <= c.live.len() :=
+                    eq_subst_l(λ (n: ℕ) => start <= n, c.patched.same_len, le_of_leb(has));
+                have low_c := c.there.low;
+                have sum_lt: BitVec::to_nat(base) + start < 2 ^ 47 := by omega;
+                have pn := place_number(base, start, sum_lt);
+                eq_subst_l(Native::Low, addr_eq, eq_subst_l(λ (n: ℕ) => n < 2 ^ 47, pn, sum_lt))
+            },
+        }
+    }
+
+    theorem low_of_linked(
+        { all: Native::Contents }, { es: List<Native::Export> }, { file: List<u8> },
+        made: Native::FileMade(all, es, file),
+        { own: Rights }, { address: List<u8> → Linear },
+        l: Linked(file, own, address),
+        name: List<u8>,
+        has: has_exported_symbol(all, es, name) = true,
+    ): Native::Low(address(name)) {
+        low_of_code_there(all, es, [], code_there_extended(made.written, l), name, has)
+    }
+
+    theorem low_of_linked_extras(
+        { all: Native::Contents }, { es: List<Native::Export> }, { extras: List<ExtraSection> }, { file: List<u8> },
+        made: Native::FileMadeWithExtras(all, es, extras, file),
+        { own: Rights }, { address: List<u8> → Linear },
+        l: Linked(file, own, address),
+        name: List<u8>,
+        has: has_exported_symbol(all, es, name) = true,
+    ): Native::Low(address(name)) {
+        low_of_code_there(all, es, [], code_there_with_extras(made.written, l), name, has)
+    }
+
+    theorem low_of_linked_ext(
+        { all: Native::Contents }, { es: List<Native::Export> }, { exts: List<Native::Extern> }, { file: List<u8> },
+        made: Native::FileMadeExt(all, es, exts, file),
+        { own: Rights }, { address: List<u8> → Linear },
+        l: Linked(file, own, address),
+        name: List<u8>,
+        has: has_exported_symbol(all, es, name) = true,
+    ): Native::Low(address(name)) {
+        low_of_code_there(all, es, exts, code_there_extended(made.written, l), name, has)
+    }
+
+    theorem low_of_linked_ext_extras(
+        { all: Native::Contents }, { es: List<Native::Export> }, { exts: List<Native::Extern> },
+        { extras: List<ExtraSection> }, { file: List<u8> },
+        made: Native::FileMadeExtWithExtras(all, es, exts, extras, file),
+        { own: Rights }, { address: List<u8> → Linear },
+        l: Linked(file, own, address),
+        name: List<u8>,
+        has: has_exported_symbol(all, es, name) = true,
+    ): Native::Low(address(name)) {
+        low_of_code_there(all, es, exts, code_there_with_extras(made.written, l), name, has)
+    }
+
+    // ## Multi-object `CalledWith`, `ExternBound`, `AllExternsBound`, and `ExportedWithExterns`
+
+    struct StartsWith(
+        own: Rights,
+        tables: List<u8>,
+        home, at_: Linear,
+        extra: List<Native::Rodata(own)>,
+        facts: Native::Facts,
+        A: Sort,
+        f: A,
+        n: Native::NativeCode(A, f),
+        tested: List<Bool>,
+        stack: Option<ℕ>,
+    ) {
+        serves: Native::Implements(n.how)(f, λ vs r => WithStack(stack, λ words => Native::ServesAloneFor(own, facts.layout(tables), words, home, at_, extra, n.routine, vs, r))),
+        stops: Native::Fails(n.how)(tested, λ vs => WithStack(stack, λ words => Native::StopsFor(own, facts.layout(tables), words, home, at_, extra, n.routine, vs))),
+    }
+
+    struct CalledWith(
+        own: Rights,
+        tables: List<u8>,
+        home, at_: Linear,
+        extra: List<Native::Rodata(own)>,
+        facts: Native::Facts,
+        A: Sort,
+        f: A,
+        n: Native::NativeCode(A, f),
+        tested: List<Bool>,
+        stack: Option<ℕ>,
+    ) {
+        serves: Native::Implements(n.how)(f, λ vs r => WithStack(stack, λ words => Native::HandlesFor(own, facts.layout(tables), words, home, at_, extra, n.routine, vs, r))),
+        stops: Native::Fails(n.how)(tested, λ vs => WithStack(stack, λ words => Native::RefusesFor(own, facts.layout(tables), words, home, at_, extra, n.routine, vs))),
+    }
+
+    theorem called_to_called_with(
+        { own: Rights }, { tables: List<u8> }, { home, at_: Linear }, extra: List<Native::Rodata(own)>,
+        { facts: Native::Facts }, { A: Sort }, { f: A }, { n: Native::NativeCode(A, f) }, { tested: List<Bool> },
+        { stack: Option<ℕ> },
+        h: Called(own, tables, home, at_, facts, A, f, n, tested, stack),
+    ): CalledWith(own, tables, home, at_, extra, facts, A, f, n, tested, stack) {
+        CalledWith::mk(
+            Native::implements_each(n.how)(f, _, _, λ vs r => with_more(λ words hd fr slots enough to regs x call _ => hd(fr, slots, enough, to, regs, x, call), stack), h.serves),
+            Native::fails_each(n.how)(tested, _, _, λ vs _ => with_more(λ words rf fr slots enough to regs x call _ => rf(fr, slots, enough, to, regs, x, call), stack), h.stops),
+        )
+    }
+
+    priv theorem lift_ho_empty(
+        own: Rights, fr: Native::Frame(own), o: Native::Layout, g: Native::Routine, home, at_: Linear,
+        vs: Native::Vals(g.params), to: Linear, regs: ℕ → Bits(64), x: View, extra: List<Native::Rodata(own)>,
+        empty: AllEmptyRodatas(own, extra),
+        call: Native::HandedOver(own, fr, o, g, home, at_, vs, to, regs, x),
+    ): ∃ call': Native::HandedOver(own, fr, o, g, home, at_, vs, to, regs, x), call'.areas.extra = extra {
+        let A0 := call.areas;
+        let A1: Native::Areas(own, fr, λ _ => false) :=
+            Native::Areas::mk(A0.at_, A0.apart, A0.reads, A0.writes, A0.constants, A0.few, A0.full, A0.fixed, extra);
+        let a := call.arrived;
+        ⟨Native::HandedOver::mk(
+            A1,
+            call.never,
+            Native::HasConstants::mk(call.has.same_, call.has.home),
+            call.writes,
+            Native::Arrived::mk(a.at_, a.sp, a.row, a.regs, a.kept, a.to_low, a.back, (a.stocked.fst, all_empty_stocked(own, extra, empty, x.mem)), a.up),
+            call.given,
+        ), Refl()⟩
+    }
+
+    // Recover plain `Elf::Called` when every linked callee `.rodata` in `extra` is empty (`[]`).
+    theorem called_with_to_called(
+        { own: Rights }, { tables: List<u8> }, { home, at_: Linear }, { extra: List<Native::Rodata(own)> },
+        empty: AllEmptyRodatas(own, extra),
+        { facts: Native::Facts }, { A: Sort }, { f: A }, { n: Native::NativeCode(A, f) }, { tested: List<Bool> },
+        { stack: Option<ℕ> },
+        h: CalledWith(own, tables, home, at_, extra, facts, A, f, n, tested, stack),
+    ): Called(own, tables, home, at_, facts, A, f, n, tested, stack) {
+        Called::mk(
+            Native::implements_each(n.how)(
+                f,
+                _,
+                _,
+                λ vs r => with_more(
+                    λ words hd fr slots enough to regs x call => {
+                        let ⟨call', eq_ex⟩ := lift_ho_empty(own, fr, facts.layout(tables), n.routine, home, at_, vs, to, regs, x, extra, empty, call);
+                        hd(fr, slots, enough, to, regs, x, call', eq_ex)
+                    },
+                    stack,
+                ),
+                h.serves,
+            ),
+            Native::fails_each(n.how)(
+                tested,
+                _,
+                _,
+                λ vs _ => with_more(
+                    λ words rf fr slots enough to regs x call => {
+                        let ⟨call', eq_ex⟩ := lift_ho_empty(own, fr, facts.layout(tables), n.routine, home, at_, vs, to, regs, x, extra, empty, call);
+                        rf(fr, slots, enough, to, regs, x, call', eq_ex)
+                    },
+                    stack,
+                ),
+                h.stops,
+            ),
+        )
+    }
+
+    // Machine-code binding for one external symbol `ext`: its address is low, and for every
+    // small argument tuple `vs`, calling `address(ext.symbol)` returns the exact result `r`
+    // that `p` computes for `ext.f`, preserving caller memory and `extra` read-only sections.
+    struct ExternBound(
+        own: Rights,
+        address: List<u8> → Linear,
+        p: Native::Program,
+        extra: List<Native::Rodata(own)>,
+        ext: Native::Extern,
+    ) {
+        low: Native::Low(address(ext.symbol)),
+        serves: (vs: Native::Vals(ext.f.params))
+            → Native::small_all(ext.f.params)(vs)
+                → ∃ r: Native::Left(ext.f.ways),
+            Native::Returns(p)(ext.f, vs, r)
+            × ∃ slots: ℕ, ∃ below: ℕ,
+            (caller_tables: List<u8>)
+            → (caller_home: Linear)
+            → Native::ServesFor(
+                own,
+                Native::Layout::mk(
+                    Native::plain_convention,
+                    λ _ => ext.summary(),
+                    λ _ => slots,
+                    λ _ => 0,
+                    caller_tables,
+                    false,
+                ),
+                below,
+                caller_home,
+                address(ext.symbol),
+                extra,
+                ext.f,
+                vs,
+                r,
+            ),
+    }
+
+    fn AllExternsBound(
+        own: Rights,
+        address: List<u8> → Linear,
+        p: Native::Program,
+        extra: List<Native::Rodata(own)>,
+        exts: List<Native::Extern>,
+    ) → Sort(1) {
+        match exts {
+            [] => Unit.[1],
+            [e, ..rest] => ExternBound(own, address, p, extra, e) × AllExternsBound(own, address, p, extra, rest),
+        }
+    }
+
+    theorem all_externs_bound_lookup(
+        own: Rights, address: List<u8> → Linear, p: Native::Program, extra: List<Native::Rodata(own)>,
+        exts: List<Native::Extern>,
+    ):
+        AllExternsBound(own, address, p, extra, exts)
+            → (g: Native::Routine)
+            → (e: Native::Extern)
+            → Native::find_extern(exts, g) = Some(e)
+            → ExternBound(own, address, p, extra, e)
+    {
+        match exts {
+            [] => λ _ _ _ no => false_elim(Native::none_is_some(_, no)),
+            [e0, ..rest] with (ih) => λ bound g e is_ => match Native::Optimize::same_routine(e0.f, g) generalizing (is_) {
+                Some(_) =>
+                    same_claim(λ (x: Native::Extern) => ExternBound(own, address, p, extra, x), Option::some_inj(is_), bound.fst),
+                None => ih(bound.snd, g, e, is_),
+            },
+        }
+    }
+
+    // **What whoever links and loads `file` together with implementations of `exts` gets**,
+    // for all arguments and wherever the files and stack are loaded.
+    fn ExportedWithExterns(
+        file, tables, name: List<u8>,
+        p: Native::Program,
+        exts: List<Native::Extern>,
+        { A: Sort },
+        { f: A },
+        n: Native::NativeCode(A, f),
+        facts: Native::Facts,
+        tested: List<Bool>,
+        stack: Option<ℕ>,
+    ) → Sort(1) {
+        (own: Rights)
+            → (address: List<u8> → Linear)
+            → (l: Linked(file, own, address))
+            → (extra: List<Native::Rodata(own)>)
+            → AllExternsBound(own, address, p, extra, exts)
+                → CalledWith(own, tables, l.rodata(), address(name), extra, facts, A, f, n, tested, stack)
+    }
+}
+
+namespace Native {
+    // ## Running routines in an object with external calls (`serves_to_ext`)
+
+    priv theorem the_code_eq(
+        x: Part, g: Routine, c: Code(g.ways, Table::of_list(g.params)),
+        h: the_code(x, g) = Some(c),
+    ): x.f = g {
+        match x generalizing (h) {
+            Part::mk(f0, c0) => match f0 generalizing (h, c0) {
+                Routine::mk(n0, ps0, ws0) => match g generalizing (h, c) {
+                    Routine::mk(n1, ps1, ws1) => {
+                        rw(the_code) in h;
+                        match eq_n: Nat::eq_bool(n0, n1) generalizing (h) {
+                            false => false_elim(none_is_some(_, h)),
+                            true => {
+                                have hn: n0 = n1 := same_sound(eq_n);
+                                match hp: same_all(same_ty, ps0)(ps1) generalizing (h) {
+                                    None => false_elim(none_is_some(_, h)),
+                                    Some(ep) => match hw: same_all(same_all(same_ty), ws0)(ws1) generalizing (h) {
+                                        None => false_elim(none_is_some(_, h)),
+                                        Some(ew) =>
+                                            eq_subst_r(λ (n: ℕ) => Routine::mk(n0, ps0, ws0) = Routine::mk(n, ps1, ws1), hn, eq_subst_r(λ (ps: List<Ty>) => Routine::mk(n0, ps0, ws0) = Routine::mk(n0, ps, ws1), ep, eq_subst_r(λ (ws: Ways) => Routine::mk(n0, ps0, ws0) = Routine::mk(n0, ps0, ws), ew, Refl()))),
+                                    },
+                                }
+                            },
+                        }
+                    },
+                },
+            },
+        }
+    }
+
+    priv theorem clean_parts_none(parts: List<Part>, g: Routine):
+        extern_parts_clean(parts) = true
+            → (native::given::Native::given(g).is_some() = true ∨ entrance_of(g).is_some() = true)
+            → program_of(parts)(g) = None
+    {
+        match parts {
+            [] => λ _ _ => Refl(),
+            [x, ..rest] with (ih) => λ clean special => {
+                let two := Bool::and_true_split(clean);
+                let x_clean := Bool::and_true_split(two.left);
+                have head_none: the_code(x, g) = None := match tc: the_code(x, g) {
+                    None => Refl(),
+                    Some(c) => {
+                        have eq_f: x.f = g := the_code_eq(x, g, c, tc);
+                        match special {
+                            Inl(is_g) => {
+                                have ng: native::given::Native::given(g).is_none() = true :=
+                                    eq_subst_r(λ (r: Routine) => native::given::Native::given(r).is_none() = true, eq_f, x_clean.left);
+                                match h: native::given::Native::given(g) generalizing (is_g, ng) {
+                                    None => false_elim(impossible_ft(is_g)),
+                                    Some(_) => false_elim(impossible_ft(ng)),
+                                }
+                            },
+                            Inr(is_e) => {
+                                have ne: entrance_of(g).is_none() = true :=
+                                    eq_subst_r(λ (r: Routine) => entrance_of(r).is_none() = true, eq_f, x_clean.right);
+                                match h: entrance_of(g) generalizing (is_e, ne) {
+                                    None => false_elim(impossible_ft(is_e)),
+                                    Some(_) => false_elim(impossible_ft(ne)),
+                                }
+                            },
+                        }
+                    },
+                };
+                cong_fn(λ (o: Option<Code(g.ways, Table::of_list(g.params))>) => o.or(program_of(rest)(g)), head_none).trans(ih(two.right, special))
+            },
+        }
+    }
+
+    priv theorem serves_for_eq(
+        own: Rights, tables: List<u8>, words: ℕ, home, a1, a2: Linear, extra: List<Rodata(own)>, g: Routine,
+        vs: Vals(g.params), r: Left(g.ways), cv1, cv2: Convention, sm1, sm2: Summary, sl: ℕ, st1, st2: Routine → ℕ,
+        asks: Bool,
+        eq_a: a1 = a2,
+        eq_cv: cv1 = cv2,
+        eq_sm: sm1 = sm2,
+        h: ServesFor(own, Layout::mk(λ _ => cv1, λ _ => sm1, λ _ => sl, st1, tables, asks), words, home, a1, extra, g, vs, r),
+    ):
+        ServesFor(own, Layout::mk(λ _ => cv2, λ _ => sm2, λ _ => sl, st2, tables, asks), words, home, a2, extra, g, vs, r)
+    {
+        have h2: ServesFor(own, Layout::mk(λ _ => cv1, λ _ => sm1, λ _ => sl, st2, tables, asks), words, home, a1, extra, g, vs, r) :=
+            λ fr may_ s en A ex has to regs o_ x arr giv cl => h(fr, may_, s, en, A, ex, has, to, regs, o_, x, arr, giv, cl);
+        J(
+            λ (a: Linear) _ => ServesFor(own, Layout::mk(λ _ => cv2, λ _ => sm2, λ _ => sl, st2, tables, asks), words, home, a, extra, g, vs, r),
+            J(
+                λ (cv: Convention) _ => ServesFor(own, Layout::mk(λ _ => cv, λ _ => sm2, λ _ => sl, st2, tables, asks), words, home, a1, extra, g, vs, r),
+                J(
+                    λ (sm: Summary) _ => ServesFor(own, Layout::mk(λ _ => cv1, λ _ => sm, λ _ => sl, st2, tables, asks), words, home, a1, extra, g, vs, r),
+                    h2,
+                    eq_sm,
+                ),
+                eq_cv,
+            ),
+            eq_a,
+        )
+    }
+
+    priv theorem extern_bound_to_can_call(
+        own: Rights, base, home: Linear, address: List<u8> → Linear, all: Contents, exts: List<Extern>,
+        ext_parts: List<Part>, rules: Optimize::Rules, extra: List<Rodata(own)>,
+        exts_ok: all_externs_ok(all, exts) = true,
+        g: Routine, e: Extern,
+        not_ours: find(all, g) = None,
+        is_ext: find_extern(exts, g) = Some(e),
+        bound: Elf::ExternBound(own, address, program_of(routines(all) ++ ext_parts), extra, e),
+        vs: Vals(g.params), r: Left(g.ways),
+        sm: small_all(g.params)(vs),
+        runs_opt: Returns(Optimize::map_program(Optimize::improved_code(Optimize::in_program(rules, routines(all))), program_of(routines(all) ++ ext_parts)))(g, vs, r),
+    ): CanCallAt(own, home, call_target_ext(base, address, all, exts, g), layout_ext(all, exts), extra, g, vs, r) {
+        let i := Optimize::in_program(rules, routines(all));
+        let p := program_of(routines(all) ++ ext_parts);
+        let p_opt := Optimize::map_program(Optimize::improved_code(i), p);
+        let o := layout_ext(all, exts);
+        have ef: e.f = g := find_extern_eq(exts, g, e, is_ext);
+        have bound_g: Elf::ExternBound(own, address, p, extra, Extern::mk(e.symbol, g, e.wrote, e.back)) :=
+            match e generalizing (ef, bound) {
+                Extern::mk(sym, f0, wr, bk) =>
+                    Elf::same_claim(λ (r0: Routine) => Elf::ExternBound(own, address, p, extra, Extern::mk(sym, r0, wr, bk)), ef, bound),
+            };
+        let ⟨r0, ret_p, slots, below, srv⟩ := bound_g.serves(vs, sm);
+        have ret_opt0: Returns(p_opt)(g, vs, r0) :=
+            ⟨ret_p.witness, Optimize::program_pass(i).sound(p, two_ours_append(rules, routines(all), ext_parts), ret_p.witness)(g, vs, r0, ret_p.proof)⟩;
+        have r_eq: r0 = r := returns_one_way(p_opt)(g, vs, r0, r, ret_opt0, runs_opt);
+        have conv_eq: conv_of_ext_at(exts, find(all, g), g) = plain_convention(g) := {
+            rw(conv_of_ext_at, not_ours, is_ext);
+            Refl()
+        };
+        have sum_eq: sum_of_ext_at(exts, find(all, g), g) = e.summary() := {
+            rw(sum_of_ext_at, not_ours, is_ext);
+            Refl()
+        };
+        have target_eq: call_target_ext(base, address, all, exts, g) = address(e.symbol) := {
+            rw(call_target_ext, extern_addr_of, is_ext);
+            Refl()
+        };
+        have srv_r: ServesFor(own, Layout::mk(λ _ => plain_convention(g), λ _ => e.summary(), λ _ => slots, λ _ => 0, all.tables, false), below, home, address(e.symbol), extra, g, vs, r) :=
+            Elf::same_claim(λ (r': Left(g.ways)) => ServesFor(own, Layout::mk(plain_convention, λ _ => e.summary(), λ _ => slots, λ _ => 0, all.tables, false), below, home, address(e.symbol), extra, g, vs, r'), r_eq, srv(all.tables, home));
+        have srv_o: ServesFor(own, Layout::mk(o.conv, o.sums, λ _ => slots, o.start, o.constants, o.asks), below, home, call_target_ext(base, address, all, exts, g), extra, g, vs, r) :=
+            serves_for_eq(own, all.tables, below, home, address(e.symbol), call_target_ext(base, address, all, exts, g), extra, g, vs, r, plain_convention(g), o.conv(g), e.summary(), o.sums(g), slots, λ _ => 0, o.start, false, target_eq.symm, conv_eq.symm, sum_eq.symm, srv_r);
+        CanCallAt::mk(
+            slots,
+            below,
+            srv_o,
+            λ _ => eq_subst_l(Low, target_eq, bound_g.low),
+            eq_subst_l(λ (cv: Convention) => of_regs(cv) = true, conv_eq, usual_regs(args_count(g), g.ways)),
+        )
+    }
+
+    priv theorem given_of_right(f: Routine, k: Given, h: given_of(f) = Some(k)): f = k.routine() {
+        have h1 := h;
+        rw(given_of) in h1;
+        match hg: native::given::Native::given(f) generalizing (h1) {
+            None => false_elim(none_is_some(_, h1)),
+            Some(d) => {
+                let ⟨c, eq⟩ := given_is(f, d, hg);
+                have ef: c.routine() = f := cong_fn(λ (m: Meant) => m.f, eq);
+                have hk: given_of(c.routine()) = Some(k) := cong_fn(given_of, ef).trans(h);
+                have ec: c = k := Option::some_inj(given_of_self(c).symm.trans(hk));
+                ef.symm.trans(cong_fn(Given::routine, ec))
+            },
+        }
+    }
+
+    priv theorem given_to_can_call(
+        own: Rights, base, home: Linear, address: List<u8> → Linear, all: Contents, exts: List<Extern>,
+        extra: List<Rodata(own)>,
+        exts_ok: all_externs_ok(all, exts) = true,
+        g: Routine, k: Given,
+        is_k: k.routine() = g,
+        gt: GivenThere(own, base, layout_ext(all, exts), k),
+        vs: Vals(g.params), r: Left(g.ways),
+        gives: Gives(g, native::given::Native::given(g), vs, r),
+    ):
+        CanCallAt(own, home, call_target_ext(base, address, all, exts, g), layout_ext(all, exts), extra, g, vs, r)
+        × ((ow: World) → ValsWorld(g.params)(vs)(ow) → WorldReturned(layout_ext(all, exts).sums, g, r, ow))
+    {
+        let o := layout_ext(all, exts);
+        J(
+            λ (q: Routine) (_: k.routine() = q) =>
+                (vs0: Vals(q.params))
+                → (r0: Left(q.ways))
+                → Gives(q, native::given::Native::given(q), vs0, r0)
+                    → CanCallAt(own, home, call_target_ext(base, address, all, exts, q), o, extra, q, vs0, r0)
+                × ((ow: World) → ValsWorld(q.params)(vs0)(ow) → WorldReturned(o.sums, q, r0, ow)),
+            λ vs0 r0 gv0 => {
+                have not_ext: find_extern(exts, k.routine()) = None := extern_not_given(all, exts, exts_ok, k);
+                have target_eq: call_target_ext(base, address, all, exts, k.routine()) = after_bytes(base, o.start(k.routine())) := {
+                    rw(call_target_ext, extern_addr_of, not_ext);
+                    Refl()
+                };
+                have does_k: k.does()(vs0) = Some(r0) :=
+                    eq_subst_r(λ (d: Option<Vals(k.routine().params) → Option<Left(k.routine().ways)>>) => Gives(k.routine(), d, vs0, r0), given_self(k), gv0);
+                let cc := given_reached(own, base, home, o, 0, k, gt, vs0, r0, does_k);
+                let cca := CanCallAt::mk(
+                    o.slots(k.routine()),
+                    0,
+                    eq_subst_l(
+                        λ (a: Linear) => ServesFor(own, Layout::mk(o.conv, o.sums, λ _ => o.slots(k.routine()), o.start, o.constants, o.asks), 0, home, a, extra, k.routine(), vs0, r0),
+                        target_eq,
+                        λ fr may_ sl en A _ has to regs o_ x arr giv cl => cc.serves(fr, may_, sl, en, A, has, to, regs, o_, x, arr, giv, cl),
+                    ),
+                    λ sound => eq_subst_l(Low, target_eq, cc.low(sound)),
+                    cc.regs,
+                );
+                (cca, cc.world)
+            },
+            is_k,
+        )(vs, r, gives)
+    }
+
+    // Core inductive theorem: for any routine `f` in `all.placed`, if `p_opt` returns `r` at
+    // call depth `depth` on small arguments `vs`, then calling `f` in memory serves `(vs, r)`
+    // with some finite stack bound `words` (preserving `extra`), AND satisfies `WorldReturned`.
+    theorem serves_to_ext(
+        own: Rights, base, home: Linear, address: List<u8> → Linear, all: Contents, exts: List<Extern>,
+        ext_parts: List<Part>, rules: Optimize::Rules, extra: List<Rodata(own)>,
+        clean: extern_parts_clean(ext_parts) = true,
+        mem: InMemoryExt(own, base, home, address, all, exts, rules),
+        bound: Elf::AllExternsBound(own, address, program_of(routines(all) ++ ext_parts), extra, exts),
+        depth: ℕ,
+    ):
+        (f: Routine)
+        → (c: Code(f.ways, Table::of_list(f.params)))
+        → program_of(Optimize::improved_parts(rules, routines(all)))(f) = Some(c)
+            → (vs: Vals(f.params))
+        → small_all(f.params)(vs)
+            → (r: Left(f.ways))
+        → RunsTo(Optimize::map_program(Optimize::improved_code(Optimize::in_program(rules, routines(all))), program_of(routines(all) ++ ext_parts)), Succ(depth))(f, vs, r)
+            → Elf::SomeStack(λ words => ServesFor(own, layout_ext(all, exts), words, home, after_bytes(base, layout_ext(all, exts).start(f)), extra, f, vs, r))
+        × ((ow: World) → ValsWorld(f.params)(vs)(ow) → WorldReturned(layout_ext(all, exts).sums, f, r, ow))
+    {
+        let i := Optimize::in_program(rules, routines(all));
+        let p := program_of(routines(all) ++ ext_parts);
+        let p_opt := Optimize::map_program(Optimize::improved_code(i), p);
+        let o := layout_ext(all, exts);
+        let opt_parts := Optimize::improved_parts(rules, routines(all));
+        have opt_is_p_opt: (g: Routine) → (c: Code(g.ways, Table::of_list(g.params))) → program_of(opt_parts)(g) = Some(c) → p_opt(g) = Some(c) := λ g c found => {
+            let was := before_better(i, routines(all), g, c, found);
+            have pg: p(g) = Some(was.code) := program_of_append_left(routines(all), ext_parts, g, was.code, was.found);
+            cong_fn(λ (o_: Option<Code(g.ways, Table::of_list(g.params))>) => o_.map(Optimize::improved_code(i, g)), pg).trans(cong_fn(Some, was.better))
+        };
+        match depth {
+            0 => λ f c found vs sm r runs => {
+                have eq_p: p_opt(f) = Some(c) := opt_is_p_opt(f, c, found);
+                have goes: Goes(RunsTo(p_opt, 0), f.ways, Table::of_list(f.params), c)(start(f.params, vs), r) :=
+                    eq_subst_r(λ (o_: Option<Code(f.ways, Table::of_list(f.params))>) => RunsOnce(RunsTo(p_opt, 0), f, o_, vs, r), eq_p, runs);
+                let it := mem.routines(f, c, found);
+                let wd: WorldDoes(Among(RunsTo(p_opt, 0), calls_in(c)), o.sums) := λ _ _ _ d => false_elim(d.fst);
+                let srv :=
+                    routine_serves_ext(own, base, home, o, choose_plan(o.conv), call_target_ext(base, address, all, exts), extra, RunsTo(p_opt, 0), f, c, it, wd, λ _ _ _ _ d _ => false_elim(d), 0, λ _ _ _ _ d _ => false_elim(d), vs, r, goes);
+                let wld :=
+                    part_world_ext(own, base, home, o, choose_plan(o.conv), call_target_ext(base, address, all, exts), RunsTo(p_opt, 0), f, c, it, wd, vs, r, goes);
+                (Elf::SomeStack::mk(0, srv), wld)
+            },
+            d + 1 with (ih) => λ f c found vs sm r runs => {
+                have eq_p: p_opt(f) = Some(c) := opt_is_p_opt(f, c, found);
+                have goes0: Goes(RunsTo(p_opt, Succ(d)), f.ways, Table::of_list(f.params), c)(start(f.params, vs), r) :=
+                    eq_subst_r(λ (o_: Option<Code(f.ways, Table::of_list(f.params))>) => RunsOnce(RunsTo(p_opt, Succ(d)), f, o_, vs, r), eq_p, runs);
+                let D := SmallDoes(RunsTo(p_opt, Succ(d)));
+                have goes_sm: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r) :=
+                    goes_with_small(RunsTo(p_opt, Succ(d)), small_runs(p_opt, Succ(d)), f.ways, Table::of_list(f.params), c)(start(f.params, vs), r, small_start(f.params, vs, sm), goes0);
+                let it := mem.routines(f, c, found);
+                have cov_all: calls_in(c).all(call_covered(all, exts, all.given)) = true :=
+                    both_true(_, _, mem.covered(f, c, found)).snd;
+                let reach: (g: Routine) → Member(g, calls_in(c)) → (vs': Vals(g.params)) → (r': Left(g.ways)) → D(g, vs', r') → CanCallAt(own, home, call_target_ext(base, address, all, exts, g), o, extra, g, vs', r') × ((ow: World) → ValsWorld(g.params)(vs')(ow) → WorldReturned(o.sums, g, r', ow)) := λ g in_ vs' r' dr => {
+                    match pf: program_of(opt_parts)(g) {
+                        Some(cg) => {
+                            let res := ih(g, cg, pf, vs', dr.snd, r', dr.fst);
+                            let itg := mem.routines(g, cg, pf);
+                            have not_ext: find_extern(exts, g) = None := {
+                                let was := before_better(i, routines(all), g, cg, pf);
+                                extern_not_placed(all, exts, mem.exts_ok, g, _, found_is(all, g, was.code, was.found).is_)
+                            };
+                            have target_eq: call_target_ext(base, address, all, exts, g) = after_bytes(base, o.start(g)) := {
+                                rw(call_target_ext, extern_addr_of, not_ext);
+                                Refl()
+                            };
+                            let cc := CanCallAt::mk(
+                                o.slots(g),
+                                res.fst.words,
+                                eq_subst_l(
+                                    λ (a: Linear) => ServesFor(own, Layout::mk(o.conv, o.sums, λ _ => o.slots(g), o.start, o.constants, o.asks), res.fst.words, home, a, extra, g, vs', r'),
+                                    target_eq,
+                                    res.fst.enough,
+                                ),
+                                λ sound => eq_subst_l(Low, target_eq, start_low_ext(own, sound, base, home, o.start, call_target_ext(base, address, all, exts), o.start(g), _, itg.code)),
+                                both_true(_, _, both_true(_, _, itg.ok).snd).fst,
+                            );
+                            (cc, res.snd)
+                        },
+                        None => {
+                            have not_ours: find(all, g) = None :=
+                                not_found(all, g, before_none(i, routines(all), g, pf));
+                            match fe: find_extern(exts, g) {
+                                Some(ext) => {
+                                    let eb :=
+                                        Elf::all_externs_bound_lookup(own, address, p, extra, exts)(bound, g, ext, fe);
+                                    let cc :=
+                                        extern_bound_to_can_call(own, base, home, address, all, exts, ext_parts, rules, extra, mem.exts_ok, g, ext, not_ours, fe, eb, vs', r', dr.snd, ⟨Succ(d), dr.fst⟩);
+                                    have eok := extern_ok_of_find(all, exts, mem.exts_ok, g, ext, fe);
+                                    have ef: ext.f = g := find_extern_eq(exts, g, ext, fe);
+                                    have pure_w: all_ways_pure(g.ways, ext.back) = true :=
+                                        eq_subst_r(λ (q: Routine) => all_ways_pure(q.ways, ext.back) = true, ef, Bool::and_true_split(Bool::and_true_split(eok).right).right);
+                                    have sum_eq: sum_of_ext_at(exts, find(all, g), g) = ext.summary() := {
+                                        rw(sum_of_ext_at, not_ours, fe);
+                                        Refl()
+                                    };
+                                    (cc, λ ow _ => pure_world_returned(o.sums, g, ext.wrote, ext.back, sum_eq, pure_w, r', ow))
+                                },
+                                None => {
+                                    have cov := all_true_mem(call_covered(all, exts, all.given), in_)(cov_all);
+                                    rw(call_covered, not_ours, is_extern, fe) in cov;
+                                    match hg: given_of(g) generalizing (cov) {
+                                        None => false_elim(impossible_ft(cov)),
+                                        Some(k) => {
+                                            have is_k: g = k.routine() := given_of_right(g, k, hg);
+                                            have in_k: Member(k.routine(), calls_in(c)) :=
+                                                eq_subst_r(λ (q: Routine) => Member(q, calls_in(c)), is_k, in_);
+                                            have none_k: program_of(opt_parts)(k.routine()) = None :=
+                                                eq_subst_r(λ (q: Routine) => program_of(opt_parts)(q) = None, is_k, pf);
+                                            let gt := mem.calls(f, c, found, k, in_k, none_k);
+                                            have g_is_some: native::given::Native::given(g).is_some() = true :=
+                                                eq_subst_l(λ (q: Routine) => native::given::Native::given(q).is_some() = true, is_k, cong_fn(Option::is_some, given_self(k)));
+                                            have ext_none: program_of(ext_parts)(g) = None :=
+                                                clean_parts_none(ext_parts, g, clean, Inl(g_is_some));
+                                            have all_none: program_of(routines(all))(g) = None :=
+                                                before_none(i, routines(all), g, pf);
+                                            have p_none: p(g) = None :=
+                                                program_of_append(routines(all), ext_parts, g).trans(cong_fn(λ (o_: Option<Code(g.ways, Table::of_list(g.params))>) => o_.or(program_of(ext_parts)(g)), all_none).trans(ext_none));
+                                            have popt_none: p_opt(g) = None :=
+                                                cong_fn(λ (o_: Option<Code(g.ways, Table::of_list(g.params))>) => o_.map(Optimize::improved_code(i, g)), p_none);
+                                            have runs_none: RunsOnce(RunsTo(p_opt, d), g, None, vs', r') :=
+                                                eq_subst_r(λ (o_: Option<Code(g.ways, Table::of_list(g.params))>) => RunsOnce(RunsTo(p_opt, d), g, o_, vs', r'), popt_none, dr.fst);
+                                            have gives_g: Gives(g, native::given::Native::given(g), vs', r') := match runs_none {
+                                                Inl(gv) => gv,
+                                                Inr(op) =>
+                                                    false_elim(impossible_tf(g_is_some.symm.trans(cong_fn(Option::is_some, op.fst)))),
+                                            };
+                                            given_to_can_call(own, base, home, address, all, exts, extra, mem.exts_ok, g, k, is_k.symm, gt, vs', r', gives_g)
+                                        },
+                                    }
+                                },
+                            }
+                        },
+                    }
+                };
+                let D_am := Among(D, calls_in(c));
+                have goes_am: Goes(D_am, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r) :=
+                    goes_among(D, calls_in(c), _, _, c)(λ _ in_ => in_, _, r, goes_sm);
+                let need := λ (g: Routine) (vs': Vals(g.params)) (r': Left(g.ways)) (d_: D_am(g, vs', r')) => {
+                    let cc := reach(g, d_.snd, vs', r', d_.fst).fst;
+                    Succ(cc.slots) + cc.below
+                };
+                let ⟨words, goes_b⟩ := goes_bounded(D_am, need, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r, goes_am);
+                let D_b := NeedsAtMost(D_am, need, words);
+                let wd: WorldDoes(Among(D_b, calls_in(c)), o.sums) :=
+                    λ g vs' r' d_ => reach(g, d_.fst.witness.snd, vs', r', d_.fst.witness.fst).snd;
+                let srv :=
+                    routine_serves_ext(own, base, home, o, choose_plan(o.conv), call_target_ext(base, address, all, exts), extra, D_b, f, c, it, wd, λ g _ vs' r' d_ _ => reach(g, d_.witness.snd, vs', r', d_.witness.fst).fst, words, λ _ _ _ _ d_ _ => d_.proof, vs, r, goes_b);
+                let wld :=
+                    part_world_ext(own, base, home, o, choose_plan(o.conv), call_target_ext(base, address, all, exts), D_b, f, c, it, wd, vs, r, goes_b);
+                (Elf::SomeStack::mk(words, srv), wld)
+            },
+        }
+    }
+
+    // Leaf routines (`RunsTo(p_opt, 1)`) make zero calls and therefore need uniformly `0` words
+    // of stack below their own slots — used for `separate_code` buffer-overlap guards.
+    priv theorem serves_zero_ext(
+        own: Rights, base, home: Linear, address: List<u8> → Linear, all: Contents, exts: List<Extern>,
+        ext_parts: List<Part>, rules: Optimize::Rules, extra: List<Rodata(own)>,
+        mem: InMemoryExt(own, base, home, address, all, exts, rules),
+        f: Routine, c: Code(f.ways, Table::of_list(f.params)),
+        found: program_of(Optimize::improved_parts(rules, routines(all)))(f) = Some(c),
+        vs: Vals(f.params), r: Left(f.ways),
+        runs: RunsTo(Optimize::map_program(Optimize::improved_code(Optimize::in_program(rules, routines(all))), program_of(routines(all) ++ ext_parts)), 1)(f, vs, r),
+    ):
+        ServesFor(own, layout_ext(all, exts), 0, home, after_bytes(base, layout_ext(all, exts).start(f)), extra, f, vs, r)
+    {
+        let i := Optimize::in_program(rules, routines(all));
+        let p := program_of(routines(all) ++ ext_parts);
+        let p_opt := Optimize::map_program(Optimize::improved_code(i), p);
+        let o := layout_ext(all, exts);
+        let was := before_better(i, routines(all), f, c, found);
+        have pf: p(f) = Some(was.code) := program_of_append_left(routines(all), ext_parts, f, was.code, was.found);
+        have eq_p: p_opt(f) = Some(c) :=
+            cong_fn(λ (o_: Option<Code(f.ways, Table::of_list(f.params))>) => o_.map(Optimize::improved_code(i, f)), pf).trans(cong_fn(Some, was.better));
+        have goes: Goes(RunsTo(p_opt, 0), f.ways, Table::of_list(f.params), c)(start(f.params, vs), r) :=
+            eq_subst_r(λ (o_: Option<Code(f.ways, Table::of_list(f.params))>) => RunsOnce(RunsTo(p_opt, 0), f, o_, vs, r), eq_p, runs);
+        let it := mem.routines(f, c, found);
+        let wd: WorldDoes(Among(RunsTo(p_opt, 0), calls_in(c)), o.sums) := λ _ _ _ d => false_elim(d.fst);
+        routine_serves_ext(own, base, home, o, choose_plan(o.conv), call_target_ext(base, address, all, exts), extra, RunsTo(p_opt, 0), f, c, it, wd, λ _ _ _ _ d _ => false_elim(d), 0, λ _ _ _ _ d _ => false_elim(d), vs, r, goes)
+    }
+
+    // ## Object-level `FileThereExt` and export proofs
+
+    struct FileThereExt(
+        own: Rights,
+        base, home: Linear,
+        address: List<u8> → Linear,
+        all: Contents,
+        exts: List<Extern>,
+        ext_parts: List<Part>,
+        extra: List<Rodata(own)>,
+    ) {
+        answers: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(routines(all))(f) = Some(c) → (vs: Vals(f.params)) → small_all(f.params)(vs) → (r: Left(f.ways)) → Returns(program_of(routines(all) ++ ext_parts))(f, vs, r) → Elf::SomeStack(λ words => ServesAloneFor(own, layout_ext(all, exts), words, home, after_bytes(base, layout_ext(all, exts).start(f)), extra, f, vs, r)),
+        answers_zero: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(routines(all))(f) = Some(c) → (vs: Vals(f.params)) → (r: Left(f.ways)) → RunsTo(program_of(routines(all) ++ ext_parts), 1)(f, vs, r) → ServesAloneFor(own, layout_ext(all, exts), 0, home, after_bytes(base, layout_ext(all, exts).start(f)), extra, f, vs, r),
+        low: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(routines(all))(f) = Some(c) → Low(after_bytes(base, layout_ext(all, exts).start(f))),
+    }
+
+    theorem plain_there_ext(
+        own: Rights, base, home: Linear, address: List<u8> → Linear, all: Contents, exts: List<Extern>,
+        ext_parts: List<Part>, sym_base: ℕ, live: List<u8>, resolve: ℕ → Option<Linear>, extra: List<Rodata(own)>,
+        ro_sym: resolve(2) = Some(home),
+        ext_ok: ExtMatch(extern_sym_of(sym_base, exts), extern_addr_of(address, exts), resolve),
+        clean: extern_parts_clean(ext_parts) = true,
+        ok: FileFitsExt(all, exts, sym_base),
+        patched: Elf::Patched(code_of(all), live, base, all_relas(all), resolve),
+        there: Elf::Loaded(own, base, live),
+        bound: Elf::AllExternsBound(own, address, program_of(routines(all) ++ ext_parts), extra, exts),
+    ): FileThereExt(own, base, home, address, all, exts, ext_parts, extra) {
+        let mem :=
+            file_there_reloc_ext(own, base, home, address, all, exts, sym_base, live, resolve, ro_sym, ext_ok, ok, patched, there);
+        let i := Optimize::in_program(ok.rules, routines(all));
+        let p := program_of(routines(all) ++ ext_parts);
+        let p_opt := Optimize::map_program(Optimize::improved_code(i), p);
+        FileThereExt::mk(
+            λ f c found vs sm r ret => {
+                have opt_found: program_of(Optimize::improved_parts(ok.rules, routines(all)))(f) = Some(Optimize::improved_code(i, f)(c)) :=
+                    Optimize::program_improved(i, f, routines(all)).trans(cong_fn(λ (o_: Option<Code(f.ways, Table::of_list(f.params))>) => o_.map(Optimize::improved_code(i, f)), found));
+                have runs_opt: RunsTo(p_opt, Succ(ret.witness))(f, vs, r) :=
+                    runs_next(p_opt, ret.witness)(f, vs, r, Optimize::program_pass(i).sound(p, two_ours_append(ok.rules, routines(all), ext_parts), ret.witness)(f, vs, r, ret.proof));
+                let res :=
+                    serves_to_ext(own, base, home, address, all, exts, ext_parts, ok.rules, extra, clean, mem, bound, ret.witness, f, _, opt_found, vs, sm, r, runs_opt);
+                Elf::SomeStack::mk(res.fst.words, serves_alone_for(own, layout_ext(all, exts), res.fst.words, home, after_bytes(base, layout_ext(all, exts).start(f)), extra, f, vs, r, Refl(), res.fst.enough))
+            },
+            λ f c found vs r runs => {
+                have opt_found: program_of(Optimize::improved_parts(ok.rules, routines(all)))(f) = Some(Optimize::improved_code(i, f)(c)) :=
+                    Optimize::program_improved(i, f, routines(all)).trans(cong_fn(λ (o_: Option<Code(f.ways, Table::of_list(f.params))>) => o_.map(Optimize::improved_code(i, f)), found));
+                have runs_opt: RunsTo(p_opt, 1)(f, vs, r) :=
+                    Optimize::program_pass(i).sound(p, two_ours_append(ok.rules, routines(all), ext_parts), 1)(f, vs, r, runs);
+                serves_alone_for(own, layout_ext(all, exts), 0, home, after_bytes(base, layout_ext(all, exts).start(f)), extra, f, vs, r, Refl(), serves_zero_ext(own, base, home, address, all, exts, ext_parts, ok.rules, extra, mem, f, _, opt_found, vs, r, runs_opt))
+            },
+            λ f c found => {
+                let x := found_is(all, f, c, found);
+                let at_ :=
+                    placed_at_reloc_ext(own, base, all, exts, sym_base, live, resolve, ok, patched, there, _, x.x, x.is_);
+                low_at(_, _, cong_fn(λ (p_: Part) => after_bytes(base, layout_ext(all, exts).start(p_.f)), x.part.symm), low_first(own, _, _, at_.there))
+            },
+        )
+    }
+
+    theorem serves_callers_ext(
+        own: Rights, all: Contents, exts: List<Extern>, f: Routine, facts: Facts,
+        known: seen_by_callers(find(all, f)) = Some(facts),
+        words: ℕ, home, at_: Linear, extra: List<Rodata(own)>, vs: Vals(f.params), r: Left(f.ways),
+        h: ServesAloneFor(own, layout_ext(all, exts), words, home, at_, extra, f, vs, r),
+    ): ServesAloneFor(own, facts.layout(all.tables), words, home, at_, extra, f, vs, r) {
+        let one :=
+            λ (x: Option<Placed>) => Layout::mk(λ f => conv_of_ext_at(exts, x, f), λ f => sum_of_ext_at(exts, x, f), λ f => slots_of(all, x, f), λ _ => 0, all.tables, false);
+        have by_place: ((x: Option<Placed>) → seen_by_callers(x) = Some(facts) → ServesAloneFor(own, one(x), words, home, at_, extra, f, vs, r) → ServesAloneFor(own, facts.layout(all.tables), words, home, at_, extra, f, vs, r)) := λ x => match x {
+            None => λ no _ => false_elim(none_is_some(_, no)),
+            Some(x) => match x {
+                Placed::mk(name, part, guard, unused, start, seen, code, relas) => match guard {
+                    true => λ no _ => false_elim(none_is_some(_, no)),
+                    false =>
+                        λ is_ h => Elf::same_claim(λ (x: Facts) => ServesAloneFor(own, x.layout(all.tables), words, home, at_, extra, f, vs, r), some_same(_, _, is_), h),
+                },
+            },
+        };
+        by_place(_, known, h)
+    }
+
+    fn guard_ok_ext(all: Contents, g: Routine) → Bool {
+        and_then(is_guard(find(all, g)), Nat::eq_bool(file_layout(all).sums(g).wrote.len(), 0))
+    }
+
+    fn separate_ok_ext(all: Contents, f: Routine, name: Option<ℕ>) → Bool {
+        match name {
+            None => true,
+            Some(name) => guard_ok_ext(all, separate_of(name, f)),
+        }
+    }
+
+    fn asking_ok_ext(all: Contents, e: Export) → Bool {
+        match asking_guard(e) {
+            None => true,
+            Some(g) => guard_ok_ext(all, g),
+        }
+    }
+
+    priv theorem as_guard_ext(
+        all: Contents, exts: List<Extern>, g: Routine,
+        h: is_guard(find(all, g)) = true,
+    ): layout_ext(all, exts).conv(g) = looking(args_count(g), g.ways) {
+        have by_place: ((x: Option<Placed>) → is_guard(x) = true → conv_of_ext_at(exts, x, g) = looking(args_count(g), g.ways)) := λ x => match x {
+            None => λ no => false_elim(impossible_ft(no)),
+            Some(x) => λ hg => cong_fn(λ (b: Bool) => convention_of(b, g), hg),
+        };
+        by_place(_, h)
+    }
+
+    priv theorem guard_wrote_ext(
+        all: Contents, exts: List<Extern>, g: Routine,
+        hg: is_guard(find(all, g)) = true,
+        h0: file_layout(all).sums(g).wrote = [],
+    ): layout_ext(all, exts).sums(g).wrote = [] {
+        have by_place: ((x: Option<Placed>) → is_guard(x) = true → sum_of(x, g).wrote = [] → sum_of_ext_at(exts, x, g).wrote = []) := λ x => match x {
+            None => λ no _ => false_elim(impossible_ft(no)),
+            Some(_) => λ _ h => h,
+        };
+        by_place(_, hg, h0)
+    }
+
+    theorem guarded_at_ext(
+        all: Contents, exts: List<Extern>, facts: Facts, f, q: Routine, name: ℕ,
+        same_: args_count(q) - 6 = args_count(f) - 6,
+        ok: guard_ok_ext(all, guard_of(name, q)) = true,
+        own: Rights, at_: Linear, e: Stub,
+        there: StubAt(own, at_, e),
+        more, below: ℕ,
+        room: Succ(layout_ext(all, exts).slots(guard_of(name, q))) + more <= below + facts.slots,
+    ): Guarded(own, facts.layout(all.tables), below, at_, f, q, layout_ext(all, exts), name, more, e) {
+        let a := both_true(_, _, ok);
+        Guarded::mk(
+            enough_places(args_count(f), f.ways),
+            usual_guards(layout_ext(all, exts), guard_of(name, q), args_count(f), f.ways, same_, as_guard_ext(all, exts, guard_of(name, q), a.fst), guard_wrote_ext(all, exts, guard_of(name, q), a.fst, none_there(_, a.snd))),
+            Refl(),
+            room,
+            there,
+        )
+    }
+
+    theorem separate_runs_zero_ext(
+        all: Contents, ext_parts: List<Part>, facts: Facts, f: Routine, name: ℕ,
+        found: program_of(routines(all))(separate_of(name, f)) = Some(separate_code(guard_words(f), mixable(facts.layout(all.tables), f))),
+        at_: ℕ → Bits(64),
+    ):
+        RunsTo(program_of(routines(all) ++ ext_parts), 1)(separate_of(name, f), given_words(guard_words(f))(at_), answered(pairs_apart(at_, mixable(facts.layout(all.tables), f))))
+    {
+        let n := guard_words(f);
+        let o := facts.layout(all.tables);
+        let p := program_of(routines(all) ++ ext_parts);
+        eq_subst_l(
+            λ (c: Option<Code([[Ty::bit]], Table::of_list(words(n)))>) => RunsOnce(RunsTo(p, 0), separate_of(name, f), c, given_words(n)(at_), answered(pairs_apart(at_, mixable(o, f)))),
+            program_of_append_left(routines(all), ext_parts, separate_of(name, f), _, found),
+            separate_goes(RunsTo(p, 0), n, at_, mixable(o, f), pairs_ok(n, spans(f.params)(0))(changes(o, f), more_words_there(args_count(f), n, native::object::guarded::Native::all_words(_), spans(f.params)(0))(spans_ok(f.params)(0)))),
+        )
+    }
+
+    priv theorem all_ranges_own(r0: Range, rs: ℕ → Range, k: ℕ): all_ranges(r0, rs)(first_own + k) = rs(k) {
+        Refl()
+    }
+
+    priv theorem all_ranges_ge_own(r0: Range, rs: ℕ → Range, i: ℕ, h: first_own <= i):
+        all_ranges(r0, λ j => rs(first_own + j))(i) = rs(i)
+    {
+        match i generalizing (h) {
+            k + 7 => Refl(),
+            _ => false_elim(by omega),
+        }
+    }
+}
+
+namespace Elf {
+    // ## Object-level export proofs for objects with external imports
+
+    struct FromHereWith(
+        own: Rights,
+        tables: List<u8>,
+        home, at_: Linear,
+        extra: List<Native::Rodata(own)>,
+        facts: Native::Facts,
+        A: Sort,
+        f: A,
+        n: Native::NativeCode(A, f),
+        tested: List<Bool>,
+    ) {
+        starts: StartsWith(own, tables, home, at_, extra, facts, A, f, n, tested, None),
+        low: Native::Low(at_),
+    }
+
+    theorem from_code_ext(
+        { A: Sort }, { f: A }, n: Native::NativeCode(A, f), all: Native::Contents, exts: List<Native::Extern>,
+        ext_parts: List<Native::Part>, facts: Native::Facts,
+        known: Native::seen_by_callers(Native::find(all, n.routine)) = Some(facts),
+        found: Native::program_of(Native::routines(all))(n.routine) = Some(n.code),
+        needs: n.needs(Native::program_of(Native::routines(all) ++ ext_parts)),
+        own: Rights, base, home: Linear, address: List<u8> → Linear, extra: List<Native::Rodata(own)>,
+        there: Native::FileThereExt(own, base, home, address, all, exts, ext_parts, extra),
+    ):
+        FromHereWith(own, all.tables, home, Native::after_bytes(base, Native::layout_ext(all, exts).start(n.routine)), extra, facts, A, f, n, [])
+    {
+        let p := Native::program_of(Native::routines(all) ++ ext_parts);
+        have runs_n: Native::Runs(n, p) :=
+            n.right(p, Native::program_of_append_left(Native::routines(all), ext_parts, n.routine, n.code, found), needs);
+        have serves := Native::implements_two(n.how)(
+            f,
+            λ vs r => Native::Returns(p)(n.routine, vs, r),
+            λ _ _ => Unit,
+            λ vs r => WithStack(None, λ words => Native::ServesAloneFor(own, facts.layout(all.tables), words, home, Native::after_bytes(base, Native::layout_ext(all, exts).start(n.routine)), extra, n.routine, vs, r)),
+            λ vs r sm ret _ => {
+                let s := there.answers(n.routine, n.code, found, vs, sm, r, ret);
+                SomeStack::mk(s.words, Native::serves_callers_ext(own, all, exts, n.routine, facts, known, s.words, home, _, extra, vs, r, s.enough))
+            },
+            runs_n,
+            Native::implements_each(n.how)(f, _, _, λ _ _ _ => (), runs_n),
+        );
+        FromHereWith::mk(StartsWith::mk(serves, Native::fails_never(n.how)(_)), there.low(n.routine, n.code, found))
+    }
+
+    theorem from_asking_ext(
+        { A: Sort }, { f: A }, n: Native::NativeCode(A, f), all: Native::Contents, exts: List<Native::Extern>,
+        ext_parts: List<Native::Part>, facts: Native::Facts, g: Native::GuardCode(A, f, n),
+        tests: Native::guard_ok_ext(all, Native::guard_of(g.name, n.routine)) = true,
+        found: Native::program_of(Native::routines(all))(Native::guard_of(g.name, n.routine)) = Some(g.code),
+        needs: g.needs(Native::program_of(Native::routines(all) ++ ext_parts)),
+        own: Rights, base, home: Linear, address: List<u8> → Linear, extra: List<Native::Rodata(own)>,
+        there: Native::FileThereExt(own, base, home, address, all, exts, ext_parts, extra),
+        at_, next: ℕ,
+        stub_: Native::With(own, base, Native::layout_ext(all, exts), Some(Native::guard_of(g.name, n.routine)), at_, next),
+        then: FromHereWith(own, all.tables, home, Native::after_bytes(base, next), extra, facts, A, f, n, []),
+    ): FromHereWith(own, all.tables, home, Native::after_bytes(base, at_), extra, facts, A, f, n, g.tested) {
+        let r := n.routine;
+        let q := Native::guard_of(g.name, r);
+        let o := Native::layout_ext(all, exts);
+        let p := Native::program_of(Native::routines(all) ++ ext_parts);
+        let here := Native::after_bytes(base, at_);
+        let e := Native::stub(o, base, q, at_, next);
+        let stub_at := Native::stub_there(own, base, o, q, at_, next, stub_, there.low(q, g.code, found), then.low);
+        have says: (vs: Native::Vals(r.params)) → Native::small_all(r.params)(vs) → (b: Bool) → g.asks(vs) = b → SomeStack(λ more => Native::ServesAloneFor(own, o, more, home, Native::after_bytes(base, o.start(q)), extra, q, vs, Native::answered(b))) :=
+            λ vs sm b is_ => there.answers(q, g.code, found, vs, sm, Native::answered(b), eq_subst_r(λ (b_: Bool) => Native::Returns(p)(q, vs, Native::answered(b_)), is_, g.right(p, Native::program_of_append_left(Native::routines(all), ext_parts, q, g.code, found), needs, vs, sm)));
+        let serves := Native::implements_two(n.how)(
+            f,
+            λ vs r_ => SomeStack(λ words => Native::ServesAloneFor(own, facts.layout(all.tables), words, home, Native::after_bytes(base, next), extra, r, vs, r_)),
+            λ v _ => g.asks(v),
+            λ vs r_ => SomeStack(λ words => Native::ServesAloneFor(own, facts.layout(all.tables), words, home, here, extra, r, vs, r_)),
+            λ vs r_ sm go yes => {
+                let gs := says(vs, sm, true, yes);
+                let total := go.words + (Succ(o.slots(q)) + gs.words);
+                let gd :=
+                    Native::guarded_at_ext(all, exts, facts, r, r, g.name, Refl(), tests, own, here, e, stub_at, gs.words, total, by omega);
+                SomeStack::mk(total, Native::guarded_serves_for(own, facts.layout(all.tables), total, home, here, extra, r, o, g.name, gs.words, e, gd, vs, r_, gs.enough, Native::more_alone_for(own, facts.layout(all.tables), go.words, total, home, Native::after_bytes(base, next), extra, r, vs, r_, by omega, go.enough)))
+            },
+            then.starts.serves,
+            g.yes,
+        );
+        let stops := Native::fails_each(n.how)(
+            g.tested,
+            λ v => g.asks(v) = false,
+            λ vs => SomeStack(λ words => Native::StopsFor(own, facts.layout(all.tables), words, home, here, extra, r, vs)),
+            λ vs sm no => {
+                let gs := says(vs, sm, false, no);
+                let total := Succ(o.slots(q)) + gs.words;
+                let gd :=
+                    Native::guarded_at_ext(all, exts, facts, r, r, g.name, Refl(), tests, own, here, e, stub_at, gs.words, total, by omega);
+                SomeStack::mk(total, Native::guarded_stops_for(own, facts.layout(all.tables), total, home, here, extra, r, o, g.name, gs.words, e, gd, vs, gs.enough))
+            },
+            g.no,
+        );
+        FromHereWith::mk(StartsWith::mk(serves, stops), Native::low_first(own, _, _, stub_.there))
+    }
+
+    theorem called_ext(
+        { A: Sort }, { f: A }, n: Native::NativeCode(A, f), all: Native::Contents, exts: List<Native::Extern>,
+        ext_parts: List<Native::Part>, facts: Native::Facts, tested: List<Bool>, own: Rights, base, home: Linear,
+        address: List<u8> → Linear, extra: List<Native::Rodata(own)>,
+        there: Native::FileThereExt(own, base, home, address, all, exts, ext_parts, extra),
+        at_, next: ℕ,
+        then: FromHereWith(own, all.tables, home, Native::after_bytes(base, next), extra, facts, A, f, n, tested),
+        separate: Option<ℕ>,
+    ):
+        Native::Separates(all, facts, n.routine, separate)
+            → Native::separate_ok_ext(all, n.routine, separate) = true
+            → Native::With(own, base, Native::layout_ext(all, exts), Native::separate_guard(n.routine, separate), at_, next)
+            → CalledWith(own, all.tables, home, Native::after_bytes(base, Native::start_with(Native::separate_guard(n.routine, separate), at_, next)), extra, facts, A, f, n, tested, None)
+    {
+        let r := n.routine;
+        match separate {
+            None => λ none _ _ => CalledWith::mk(
+                Native::implements_each(n.how)(f, _, _, λ vs r_ => with_more(λ words => Native::handles_plainly_for(own, facts.layout(all.tables), words, _, _, extra, r, none, vs, r_), None), then.starts.serves),
+                Native::fails_each(n.how)(tested, _, _, λ vs _ => with_more(λ words => Native::refuses_plainly_for(own, facts.layout(all.tables), words, _, _, extra, r, none, vs), None), then.starts.stops),
+            ),
+            Some(name) => λ found tests stub_ => {
+                let count := Native::guard_words(r);
+                let q := Native::separate_of(name, r);
+                let o := Native::layout_ext(all, exts);
+                let here := Native::after_bytes(base, at_);
+                let e := Native::stub(o, base, q, at_, next);
+                let stub_at := Native::stub_there(own, base, o, q, at_, next, stub_, there.low(q, _, found), then.low);
+                have tells: Native::TellsFor(own, facts.layout(all.tables), r, count, o, name, 0, home, e.guard, extra) :=
+                    λ words => there.answers_zero(q, _, found, Native::given_words(count)(words), _, Native::separate_runs_zero_ext(all, ext_parts, facts, r, name, found, words));
+                CalledWith::mk(
+                    Native::implements_each(n.how)(
+                        f,
+                        _,
+                        _,
+                        λ vs r_ go => {
+                            let total := go.words + Succ(o.slots(q));
+                            let gd :=
+                                Native::guarded_at_ext(all, exts, facts, r, Native::raw(count), name, Native::separate_fits(r), tests, own, here, e, stub_at, 0, total, by omega);
+                            SomeStack::mk(total, Native::handles_tested_for(own, facts.layout(all.tables), total, home, here, extra, r, count, o, name, 0, e, gd, tells, vs, r_, Native::more_alone_for(own, facts.layout(all.tables), go.words, total, _, _, extra, r, vs, r_, by omega, go.enough)))
+                        },
+                        then.starts.serves,
+                    ),
+                    Native::fails_each(n.how)(
+                        tested,
+                        _,
+                        _,
+                        λ vs _ st => {
+                            let total := st.words + Succ(o.slots(q));
+                            let gd :=
+                                Native::guarded_at_ext(all, exts, facts, r, Native::raw(count), name, Native::separate_fits(r), tests, own, here, e, stub_at, 0, total, by omega);
+                            SomeStack::mk(total, Native::refuses_tested_for(own, facts.layout(all.tables), total, home, here, extra, r, count, o, name, 0, e, gd, tells, vs, Native::stops_more_for(own, facts.layout(all.tables), st.words, total, _, _, extra, r, vs, by omega, st.enough)))
+                        },
+                        then.starts.stops,
+                    ),
+                )
+            },
+        }
+    }
+
+    struct RightExt(all: Native::Contents, es: List<Native::Export>, e: Native::Export, facts: Native::Facts) {
+        place: ℕ,
+        is_: es.get(place) = Some(e),
+        known: Native::seen_by_callers(Native::find(all, e.f)) = Some(facts),
+        separate: Native::Separates(all, facts, e.f, e.separate),
+        tests: Native::and_then(Native::separate_ok_ext(all, e.f, e.separate), Native::asking_ok_ext(all, e)),
+    }
+
+    priv theorem in_file_ext_from(
+        { all: Native::Contents }, { es: List<Native::Export> }, { exts: List<Native::Extern> },
+        { ext_parts: List<Native::Part> }, { file: List<u8> },
+        clean: Native::extern_parts_clean(ext_parts) = true,
+        fits: Native::FileFitsExt(all, exts, Native::extern_sym_base(all, es)),
+        encoded: Native::stubs_encoded(Native::layout_ext(all, exts), es)(Native::code_of(all).len()) = true,
+        linked_code: (own: Rights) → (address: List<u8> → Linear) → (l: Linked(file, own, address)) → CodeThereExtended(own, address, l.code(), l.rodata(), Native::file_spec_ext(all, es, exts)),
+        { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { name: List<u8> }, { separate, asks: Option<ℕ> },
+        { facts: Native::Facts }, tested: List<Bool>,
+        right: RightExt(all, es, Native::Export::mk(name, n.routine, separate, asks), facts),
+        then: (own: Rights) → (base, home: Linear) → (address: List<u8> → Linear) → (extra: List<Native::Rodata(own)>) → (at_: ℕ) → Native::FileThereExt(own, base, home, address, all, exts, ext_parts, extra) → Native::With(own, base, Native::layout_ext(all, exts), Native::asking_guard(Native::Export::mk(name, n.routine, separate, asks)), at_, Native::layout_ext(all, exts).start(n.routine)) → FromHereWith(own, all.tables, home, Native::after_bytes(base, Native::start_with(Native::asking_guard(Native::Export::mk(name, n.routine, separate, asks)), at_, Native::layout_ext(all, exts).start(n.routine))), extra, facts, A, f, n, tested),
+    ):
+        ExportedWithExterns(file, all.tables, name, Native::program_of(Native::routines(all) ++ ext_parts), exts, n, facts, tested, None)
+    {
+        let e := Native::Export::mk(name, n.routine, separate, asks);
+        let o := Native::layout_ext(all, exts);
+        let o0 := Native::file_layout(all);
+        λ own address l extra bound => {
+            let base := l.code();
+            let home := l.rodata();
+            let c := linked_code(own, address, l);
+            let sym_base := Native::extern_sym_base(all, es);
+            let ext_ok := Native::ext_match_of_linked(address, exts, sym_base, c.resolve, c.extern_sym);
+            have p_all: Patched(Native::code_of(all) ++ Native::all_stubs(o0, es)(Native::code_of(all).len()), c.live, base, Native::all_relas(all) ++ [], c.resolve) :=
+                eq_subst_r(λ (rs: List<Rela>) => Patched(Native::file_code(all, es), c.live, base, rs, c.resolve), append_nil(Native::all_relas(all)).symm, c.patched);
+            let sp :=
+                patched_split(Native::code_of(all), Native::all_stubs(o0, es)(Native::code_of(all).len()), c.live, base, Native::all_relas(all), [], c.resolve, p_all, Native::all_relas_bounds_ext(all, exts, sym_base, fits).snd, λ _ no => false_elim(no));
+            let two :=
+                loaded_parts(own, base, sp.live_x, sp.live_y, eq_subst_r(λ (bs: List<u8>) => Loaded(own, base, bs), sp.eq, c.there));
+            have stubs_eq: sp.live_y = Native::all_stubs(o0, es)(Native::code_of(all).len()) :=
+                patched_nil_eq(_, _, _, _, sp.right);
+            have stubs_ld: Loaded(own, Native::after_bytes(base, Native::code_of(all).len()), Native::all_stubs(o0, es)(Native::code_of(all).len())) :=
+                eq_subst_r(λ (bs: List<u8>) => Loaded(own, Native::after_bytes(base, Native::code_of(all).len()), bs), stubs_eq, eq_subst_r(λ (n: ℕ) => Loaded(own, Native::after_bytes(base, n), sp.live_y), sp.left.same_len, two.snd));
+            let there :=
+                Native::plain_there_ext(own, base, home, address, all, exts, ext_parts, sym_base, sp.live_x, c.resolve, extra, c.rodata_sym, ext_ok, clean, fits, sp.left, two.fst, bound);
+            let found :=
+                Native::export_there(own, base, all, es)(Native::code_of(all).len(), encoded, stubs_ld, right.place, e, right.is_);
+            let at_ := found.witness;
+            let h := found.proof;
+            let sep_w: Native::With(own, base, o, Native::separate_guard(e.f, e.separate), at_, e.then(o, at_)) :=
+                Native::With::mk(h.separate.encoded, h.separate.there);
+            let ask_w: Native::With(own, base, o, Native::asking_guard(e), at_ + Native::size_with(Native::separate_guard(e.f, e.separate)), o.start(e.f)) :=
+                Native::With::mk(h.asks.encoded, h.asks.there);
+            have cw: CalledWith(own, all.tables, home, Native::after_bytes(base, e.start(o, at_)), extra, facts, A, f, n, tested, None) :=
+                called_ext(n, all, exts, ext_parts, facts, tested, own, base, home, address, extra, there, at_, e.then(o, at_), then(own, base, home, address, extra, _, there, ask_w), separate, right.separate, Native::both_true(_, _, right.tests).fst, sep_w);
+            same_claim(λ (a: Linear) => CalledWith(own, all.tables, home, a, extra, facts, A, f, n, tested, None), c.at_(e.function(all, at_), h.named), cw)
+        }
+    }
+
+    theorem exported_with_externs(
+        { all: Native::Contents }, { es: List<Native::Export> }, { exts: List<Native::Extern> },
+        { ext_parts: List<Native::Part> }, { file: List<u8> },
+        clean: Native::extern_parts_clean(ext_parts) = true,
+        made: Native::FileMadeExt(all, es, exts, file),
+        { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { name: List<u8> }, { separate: Option<ℕ> },
+        { facts: Native::Facts },
+        right: RightExt(all, es, Native::Export::mk(name, n.routine, separate, None), facts),
+        found: Native::program_of(Native::routines(all))(n.routine) = Some(n.code),
+        needs: n.needs(Native::program_of(Native::routines(all) ++ ext_parts)),
+    ):
+        ExportedWithExterns(file, all.tables, name, Native::program_of(Native::routines(all) ++ ext_parts), exts, n, facts, [], None)
+    {
+        in_file_ext_from(clean, made.fits, made.encoded, λ _ _ l => code_there_extended(made.written, l), n, [], right, λ own base home address extra _ there _ => from_code_ext(n, all, exts, ext_parts, facts, right.known, found, needs, own, base, home, address, extra, there))
+    }
+
+    theorem exported_tested_with_externs(
+        { all: Native::Contents }, { es: List<Native::Export> }, { exts: List<Native::Extern> },
+        { ext_parts: List<Native::Part> }, { file: List<u8> },
+        clean: Native::extern_parts_clean(ext_parts) = true,
+        made: Native::FileMadeExt(all, es, exts, file),
+        { A: Sort }, { f: A }, n: Native::NativeCode(A, f), g: Native::GuardCode(A, f, n), { name: List<u8> },
+        { separate: Option<ℕ> }, { facts: Native::Facts },
+        right: RightExt(all, es, Native::Export::mk(name, n.routine, separate, Some(g.name)), facts),
+        found: Native::program_of(Native::routines(all))(n.routine) = Some(n.code),
+        needs: n.needs(Native::program_of(Native::routines(all) ++ ext_parts)),
+        g_found: Native::program_of(Native::routines(all))(Native::guard_of(g.name, n.routine)) = Some(g.code),
+        g_needs: g.needs(Native::program_of(Native::routines(all) ++ ext_parts)),
+    ):
+        ExportedWithExterns(file, all.tables, name, Native::program_of(Native::routines(all) ++ ext_parts), exts, n, facts, g.tested, None)
+    {
+        in_file_ext_from(clean, made.fits, made.encoded, λ _ _ l => code_there_extended(made.written, l), n, g.tested, right, λ own base home address extra at_ there stub_ => from_asking_ext(n, all, exts, ext_parts, facts, g, Native::both_true(_, _, right.tests).snd, g_found, g_needs, own, base, home, address, extra, there, at_, _, stub_, from_code_ext(n, all, exts, ext_parts, facts, right.known, found, needs, own, base, home, address, extra, there)))
+    }
+
+    theorem exported_with_externs_extras(
+        { all: Native::Contents }, { es: List<Native::Export> }, { exts: List<Native::Extern> },
+        { ext_parts: List<Native::Part> }, { extras: List<ExtraSection> }, { file: List<u8> },
+        clean: Native::extern_parts_clean(ext_parts) = true,
+        made: Native::FileMadeExtWithExtras(all, es, exts, extras, file),
+        { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { name: List<u8> }, { separate: Option<ℕ> },
+        { facts: Native::Facts },
+        right: RightExt(all, es, Native::Export::mk(name, n.routine, separate, None), facts),
+        found: Native::program_of(Native::routines(all))(n.routine) = Some(n.code),
+        needs: n.needs(Native::program_of(Native::routines(all) ++ ext_parts)),
+    ):
+        ExportedWithExterns(file, all.tables, name, Native::program_of(Native::routines(all) ++ ext_parts), exts, n, facts, [], None)
+    {
+        in_file_ext_from(clean, made.fits, made.encoded, λ _ _ l => code_there_with_extras(made.written, l), n, [], right, λ own base home address extra _ there _ => from_code_ext(n, all, exts, ext_parts, facts, right.known, found, needs, own, base, home, address, extra, there))
+    }
+
+    theorem exported_tested_with_externs_extras(
+        { all: Native::Contents }, { es: List<Native::Export> }, { exts: List<Native::Extern> },
+        { ext_parts: List<Native::Part> }, { extras: List<ExtraSection> }, { file: List<u8> },
+        clean: Native::extern_parts_clean(ext_parts) = true,
+        made: Native::FileMadeExtWithExtras(all, es, exts, extras, file),
+        { A: Sort }, { f: A }, n: Native::NativeCode(A, f), g: Native::GuardCode(A, f, n), { name: List<u8> },
+        { separate: Option<ℕ> }, { facts: Native::Facts },
+        right: RightExt(all, es, Native::Export::mk(name, n.routine, separate, Some(g.name)), facts),
+        found: Native::program_of(Native::routines(all))(n.routine) = Some(n.code),
+        needs: n.needs(Native::program_of(Native::routines(all) ++ ext_parts)),
+        g_found: Native::program_of(Native::routines(all))(Native::guard_of(g.name, n.routine)) = Some(g.code),
+        g_needs: g.needs(Native::program_of(Native::routines(all) ++ ext_parts)),
+    ):
+        ExportedWithExterns(file, all.tables, name, Native::program_of(Native::routines(all) ++ ext_parts), exts, n, facts, g.tested, None)
+    {
+        in_file_ext_from(clean, made.fits, made.encoded, λ _ _ l => code_there_with_extras(made.written, l), n, g.tested, right, λ own base home address extra at_ there stub_ => from_asking_ext(n, all, exts, ext_parts, facts, g, Native::both_true(_, _, right.tests).snd, g_found, g_needs, own, base, home, address, extra, there, at_, _, stub_, from_code_ext(n, all, exts, ext_parts, facts, right.known, found, needs, own, base, home, address, extra, there)))
+    }
+
+    // ## Zero-axiom bridge: callee `HandlesFor` -> caller `ServesFor`
+
+    priv theorem ge_seven_elim(
+        P: ℕ → Sort,
+        f: (k: ℕ) → P(Native::first_own + k),
+        i: ℕ,
+        h: Native::first_own <= i,
+    ): P(i) {
+        match i generalizing (h) {
+            k + 7 => f(k),
+            _ => false_elim(by omega),
+        }
+    }
+
+    priv theorem le_add_right(a, b: ℕ): a <= a + b { by omega }
+
+    priv theorem add_lt_add_left(a, b, c: ℕ, h: b < c): a + b < a + c { by omega }
+
+    theorem handles_for_to_serves_for(
+        own: Rights, callee_tables, caller_tables: List<u8>, callee_home, caller_home, callee_at: Linear,
+        callee_extra, caller_extra: List<Native::Rodata(own)>, callee_facts: Native::Facts, callee_below: ℕ,
+        g: Native::Routine, vs: Native::Vals(g.params), r: Native::Left(g.ways),
+        ro: ReadOnlySection(own, callee_home, callee_tables.len()),
+        has_ro: (m: Bytewise) → Native::StockedRodatas(caller_extra, m) → ∀ i < callee_tables.len(), m(Native::constant_at(callee_home, i)) = Native::word_at(callee_tables, i),
+        sub_extra: RodatasSub(own, callee_extra, caller_extra),
+        wrote_ge: Native::all_ge_own(callee_facts.wrote) = true,
+        no_const_ret: Native::no_const_return(callee_facts.back) = true,
+        pure_params: Native::no_thing_params(g.params) = true,
+        pure_ways: Native::all_ways_pure(g.ways, callee_facts.back) = true,
+        hd: Native::HandlesFor(own, callee_facts.layout(callee_tables), callee_below, callee_home, callee_at, callee_extra, g, vs, r),
+    ):
+        Native::ServesFor(
+            own,
+            Native::Layout::mk(Native::plain_convention, λ _ => callee_facts.summary(), λ _ => callee_facts.slots, λ _ => 0, caller_tables, false),
+            callee_below,
+            caller_home,
+            callee_at,
+            caller_extra,
+            g,
+            vs,
+            r,
+        )
+    {
+        λ fr _ sl en A ex has to regs o_ x arr giv cl => {
+            let ro_range := Range::mk(callee_home, callee_tables.len());
+            let B: Native::Areas(own, fr, λ _ => false) := Native::Areas::mk(
+                Native::all_ranges(ro_range, λ i => A.at_(Native::first_own + i)),
+                λ _ _ _ no => false_elim(impossible_ft(no)),
+                Native::by_number(
+                    λ _ rg => Native::CanRead(fr, rg),
+                    ro_range,
+                    λ i => A.at_(Native::first_own + i),
+                    (ro.reads, λ a in_f in_ro => impossible_tf(fr.writes(a, in_f).symm.trans(ro.no_write(a, in_ro)))),
+                    λ _ => (λ a bad => false_elim(Native::not_nowhere(a, bad)), λ a _ bad => Native::not_nowhere(a, bad)),
+                    λ i => A.reads(Native::first_own + i),
+                ),
+                λ _ no => false_elim(impossible_ft(no)),
+                callee_tables,
+                { have lw := ro.low; by omega },
+                Refl(),
+                λ a in_ w => impossible_tf(w.symm.trans(ro.no_write(a, in_))),
+                callee_extra,
+            );
+            have stocked_ex: Native::StockedRodatas(caller_extra, x.mem) :=
+                eq_subst_r(λ (es: List<Native::Rodata(own)>) => Native::StockedRodatas(es, x.mem), ex, arr.stocked.snd);
+            let ho: Native::HandedOver(own, fr, callee_facts.layout(callee_tables), g, callee_home, callee_at, vs, to, regs, x) :=
+                Native::HandedOver::mk(
+                    B,
+                    Native::nowhere_grows,
+                    Native::HasConstants::mk(Refl(), Refl()),
+                    λ i on => {
+                        have ge := Native::all_ge_own_within(callee_facts.wrote)(wrote_ge, i, on);
+                        eq_subst_l(λ (rg: Range) => Native::CanWrite(fr, rg), Native::all_ranges_ge_own(ro_range, A.at_, i, ge), A.writes(i, on))
+                    },
+                    Native::Arrived::mk(arr.at_, arr.sp, arr.row, arr.regs, arr.kept, arr.to_low, arr.back, (has_ro(x.mem, stocked_ex), sub_extra(x.mem, stocked_ex)), arr.up),
+                    Native::params_carried_pure(
+                        A.at_,
+                        B.at_,
+                        Native::first_words(Native::from_inside(callee_facts.slots, Native::plain_convention(g)).kept ++ Native::from_inside(callee_facts.slots, Native::plain_convention(g)).args, Native::entered(fr, regs, Native::Memory::mk(x.mem, o_))),
+                        Native::first_words(Native::from_inside(callee_facts.slots, Native::plain_convention(g)).kept ++ Native::from_inside(callee_facts.slots, Native::plain_convention(g)).args, Native::entered(fr, regs, Native::bare(x.mem))),
+                        g.params,
+                    )(
+                        pure_params,
+                        vs,
+                        Succ(Native::plain_convention(g).kept.len()),
+                        Succ(Native::plain_convention(g).kept.len()),
+                        Native::own_areas(g.params)(Native::first_own),
+                        Native::own_areas(g.params)(Native::first_own),
+                        λ _ _ => Refl(),
+                        Native::all_carried_own(λ i j => Native::Carried(A.at_(i), x.mem, B.at_(j), x.mem), g.params)(
+                            Native::first_own,
+                            λ j _ => eq_subst_l(
+                                λ (rg: Range) => Native::Carried(A.at_(Native::first_own + j), x.mem, rg, x.mem),
+                                Native::all_ranges_own(ro_range, λ k => A.at_(Native::first_own + k), j),
+                                λ _ _ _ h => h,
+                            ),
+                        ),
+                        giv,
+                    ),
+                );
+            have sep: Native::HandedSeparate(fr, callee_facts.layout(callee_tables), g, regs, x.mem) := λ i j ne on a in_i in_j => {
+                have ne7: Nat::eq_bool(Native::first_own + i, Native::first_own + j) = false :=
+                    native::machine::renamed::Native::not_true(_, λ e => {
+                        have eq7: Native::first_own + i = Native::first_own + j := same_sound(e);
+                        have eq_ij: i = j := by omega;
+                        impossible_tf(same_self(i).symm.trans(cong_fn(Nat::eq_bool(i), eq_ij)).trans(ne))
+                    });
+                have in_Ai: A.at_(Native::first_own + i).Has(a) :=
+                    eq_subst_r(λ (rg: Range) => rg.Has(a), Native::all_ranges_own(ro_range, λ k => A.at_(Native::first_own + k), i), Native::handed_inside(ho, i, a, in_i));
+                have in_Aj: A.at_(Native::first_own + j).Has(a) :=
+                    eq_subst_r(λ (rg: Range) => rg.Has(a), Native::all_ranges_own(ro_range, λ k => A.at_(Native::first_own + k), j), Native::handed_inside(ho, j, a, in_j));
+                A.apart(Native::first_own + i, Native::first_own + j, ne7, on, a, in_Ai, in_Aj)
+            };
+            let cb := hd(fr, sl, en, to, regs, x, ho, Refl()).separate(sep);
+            have cb_sub_A: (i: ℕ) → Native::first_own <= i → cb.areas.at_(i).Inside(A.at_(i)) := λ i ge =>
+                ge_seven_elim(
+                    λ n => cb.areas.at_(n).Inside(A.at_(n)),
+                    λ k a in_cb => {
+                        have in_hr: Native::handed_ranges(fr, callee_facts.layout(callee_tables), g, regs, x.mem)(k).Has(a) :=
+                            eq_subst_r(λ (rg: Range) => rg.Has(a), cb.exact(Native::first_own + k), in_cb);
+                        have in_B: B.at_(Native::first_own + k).Has(a) := Native::handed_inside(ho, k, a, in_hr);
+                        eq_subst_r(λ (rg: Range) => rg.Has(a), Native::all_ranges_own(ro_range, λ m => A.at_(Native::first_own + m), k), in_B)
+                    },
+                    i,
+                    ge,
+                );
+            have cb_never_grows: Native::Grows(cb.areas.at_) → Empty := λ gr =>
+                Native::nowhere_grows(cong_fn(λ (rg: Range) => rg.start, cb.exact(Native::Lent::memory.area())).symm.trans(gr));
+            Native::Arrives::quietly(
+                Native::entered(fr, regs, Native::Memory::mk(x.mem, o_)),
+                x,
+                cb.comes,
+                λ w found => match found {
+                    ⟨l, t, c⟩ => {
+                        let t' := Native::Mach::mk(t.at, Native::Memory::mk(t.mem.bytes, o_));
+                        have l_lt: l < g.ways.len() :=
+                            Native::label_small(Native::under(cb.areas, c.who_), Native::first_words(Native::all_inside(callee_facts.slots, Native::plain_convention(g).results), t), g.ways)(r, _, l, c.results);
+                        have pure_l: Native::no_thing_params(Native::nth_way(g.ways)(l)) = true :=
+                            Native::nth_way_pure(g.ways)(callee_facts.back, pure_ways, l, l_lt);
+                        have no_const_h: Native::no_const_homes(c.told_.homes) = true :=
+                            Native::no_const_nth_home(callee_facts.back)(no_const_ret, l, c.told_.homes, c.told_.known);
+                        have res': Native::AtLabel(Native::under(A, c.who_), g.ways)(r)(λ _ => Native::Way::mk(0, Native::few_of(g.params), []))(l)(Native::first_words(Native::all_inside(callee_facts.slots, Native::plain_convention(g).results), t')) :=
+                            Native::label_carried_pure(
+                                Native::under(cb.areas, c.who_),
+                                Native::under(A, c.who_),
+                                Native::first_words(Native::all_inside(callee_facts.slots, Native::plain_convention(g).results), t),
+                                Native::first_words(Native::all_inside(callee_facts.slots, Native::plain_convention(g).results), t'),
+                                0,
+                                0,
+                                g.ways,
+                            )(
+                                r,
+                                Native::few_of(g.params),
+                                Native::few_of(g.params),
+                                l,
+                                pure_l,
+                                λ _ _ => Refl(),
+                                Native::all_carried_own(λ i j => Native::Carried(cb.areas.at_(c.who_(i)), t.mem.bytes, A.at_(c.who_(j)), t'.mem.bytes), Native::nth_way(g.ways)(l))(
+                                    Native::few_of(g.params),
+                                    λ j lt_b => {
+                                        have ge_w: Native::first_own <= c.who_(Native::few_of(g.params) + j) :=
+                                            Native::means_ge_own(Native::few_of(g.params), c.told_.homes, _, c.who_, c.told_.means, no_const_h, Native::few_of(g.params) + j, le_add_right(Native::few_of(g.params), j), add_lt_add_left(Native::few_of(g.params), j, Native::buffers_in(Native::nth_way(g.ways)(l)), lt_b));
+                                        λ w_ p_ xs_ lies => Native::lies_within(w_, t.mem.bytes, cb.areas.at_(c.who_(Native::few_of(g.params) + j)), A.at_(c.who_(Native::few_of(g.params) + j)), p_, xs_, cb_sub_A(c.who_(Native::few_of(g.params) + j), ge_w), lies)
+                                    },
+                                ),
+                                c.results,
+                            );
+                        have mem': Native::OnlyMay(own, fr, Native::changing(callee_facts.wrote), A, Native::Memory::mk(x.mem, o_), t'.mem) :=
+                            Native::OnlyMay::mk(
+                                λ a not_A _ => c.mem.bytes(
+                                    a,
+                                    λ i on in_cb => not_A(i, on, cb_sub_A(i, Native::all_ge_own_within(callee_facts.wrote)(wrote_ge, i, on), a, in_cb)),
+                                    λ gr _ => cb_never_grows(gr),
+                                ),
+                                λ k _ => Native::KeptThing::mk(
+                                    Refl(),
+                                    λ _ => Refl(),
+                                    λ _ grows a came => c.mem.bytes(
+                                        a,
+                                        λ i _ in_cb => Native::ClearGiven::not_readable(cl(grows), a, came, cb.areas.reads(i).fst(a, in_cb)),
+                                        λ gr _ => cb_never_grows(gr),
+                                    ),
+                                    λ _ h => h,
+                                ),
+                                λ _ _ => Refl(),
+                                Native::earlier_self(o_),
+                                λ _ h => h,
+                                λ h => h,
+                            );
+                        have home': Native::Home(own, fr, callee_facts.slots, t', to, w) :=
+                            Native::Home::mk(c.home.rip, c.home.sp, c.home.regs, c.home.slots, c.home.mem, c.home.kept, c.home.row, c.home.up);
+                        Native::Arrives::now(
+                            t',
+                            w,
+                            ⟨l, Native::Came::mk(home', c.who_, c.told_, res', c.way_, c.kept, mem')⟩,
+                        )
+                    },
+                },
+            )
+        }
+    }
+
+    // ## Compositional `ExternBound` constructors and discharge combinators
+
+    theorem extern_bound_from_called_with(
+        own: Rights, address: List<u8> → Linear, p: Native::Program, callee_tables: List<u8>, callee_home: Linear,
+        callee_extra, caller_extra: List<Native::Rodata(own)>, callee_facts: Native::Facts, tested: List<Bool>,
+        stack: Option<ℕ>, ext: Native::Extern, { A: Sort }, { f: A }, n: Native::NativeCode(A, f),
+        called: CalledWith(own, callee_tables, callee_home, address(ext.symbol), callee_extra, callee_facts, A, f, n, tested, stack),
+        low: Native::Low(address(ext.symbol)),
+        ro: ReadOnlySection(own, callee_home, callee_tables.len()),
+        has_ro: (m: Bytewise) → Native::StockedRodatas(caller_extra, m) → ∀ i < callee_tables.len(), m(Native::constant_at(callee_home, i)) = Native::word_at(callee_tables, i),
+        sub_extra: RodatasSub(own, callee_extra, caller_extra),
+        open: List<Bool>,
+        all_open: Native::AllOpen(n.how)(open),
+        is_open: Native::Open(n.how)(open),
+        runs_p: Native::Implements(n.how)(f, λ v r => Native::Returns(p)(n.routine, v, r)),
+        eq_ext: ext = Native::Extern::mk(ext.symbol, n.routine, callee_facts.wrote, callee_facts.back),
+        pure: Native::extern_pure(Native::Extern::mk(ext.symbol, n.routine, callee_facts.wrote, callee_facts.back)) = true,
+    ): ExternBound(own, address, p, caller_extra, ext) {
+        let e0 := Native::Extern::mk(ext.symbol, n.routine, callee_facts.wrote, callee_facts.back);
+        let p3 := Bool::and_true_split(pure);
+        let p2 := Bool::and_true_split(p3.left);
+        let p1 := Bool::and_true_split(p2.left);
+        let eb0: ExternBound(own, address, p, caller_extra, e0) := ExternBound::mk(
+            low,
+            λ vs sm => {
+                let ⟨r, ret_p, ws⟩ := Native::open_invert(n.how)(f, open, all_open, is_open, _, _, runs_p, called.serves, vs, sm);
+                match stack generalizing (ws) {
+                    Some(below) =>
+                        ⟨r, ret_p, callee_facts.slots, below, λ caller_tables caller_home => handles_for_to_serves_for(own, callee_tables, caller_tables, callee_home, caller_home, address(ext.symbol), callee_extra, caller_extra, callee_facts, below, n.routine, vs, r, ro, has_ro, sub_extra, p1.left, p1.right, p2.right, p3.right, ws)⟩,
+                    None =>
+                        ⟨r, ret_p, callee_facts.slots, ws.words, λ caller_tables caller_home => handles_for_to_serves_for(own, callee_tables, caller_tables, callee_home, caller_home, address(ext.symbol), callee_extra, caller_extra, callee_facts, ws.words, n.routine, vs, r, ro, has_ro, sub_extra, p1.left, p1.right, p2.right, p3.right, ws.enough)⟩,
+                }
+            },
+        );
+        same_claim(λ (e: Native::Extern) => ExternBound(own, address, p, caller_extra, e), eq_ext.symm, eb0)
+    }
+
+    theorem extern_bound_from_exported(
+        { own: Rights }, { address: List<u8> → Linear }, { p: Native::Program }, { callee_all: Native::Contents },
+        { callee_es: List<Native::Export> }, { callee_file: List<u8> },
+        made: Native::FileMade(callee_all, callee_es, callee_file),
+        l_callee: Linked(callee_file, own, address), { caller_extra: List<Native::Rodata(own)> },
+        { callee_facts: Native::Facts }, { tested: List<Bool> }, { stack: Option<ℕ> }, { ext: Native::Extern },
+        { A: Sort }, { f: A }, { n: Native::NativeCode(A, f) },
+        called: Called(own, callee_all.tables, l_callee.rodata(), address(ext.symbol), callee_facts, A, f, n, tested, stack),
+        has_sym: has_exported_symbol(callee_all, callee_es, ext.symbol) = true,
+        { open: List<Bool> },
+        all_open: Native::AllOpen(n.how)(open),
+        is_open: Native::Open(n.how)(open),
+        runs_p: Native::Implements(n.how)(f, λ v r => Native::Returns(p)(n.routine, v, r)),
+        has_ro: (m: Bytewise) → Native::StockedRodatas(caller_extra, m) → ∀ i < callee_all.tables.len(), m(Native::constant_at(l_callee.rodata(), i)) = Native::word_at(callee_all.tables, i),
+        eq_ext: ext = Native::Extern::mk(ext.symbol, n.routine, callee_facts.wrote, callee_facts.back),
+        pure: Native::extern_pure(Native::Extern::mk(ext.symbol, n.routine, callee_facts.wrote, callee_facts.back)) = true,
+    ): ExternBound(own, address, p, caller_extra, ext) {
+        extern_bound_from_called_with(
+            own,
+            address,
+            p,
+            callee_all.tables,
+            l_callee.rodata(),
+            [],
+            caller_extra,
+            callee_facts,
+            tested,
+            stack,
+            ext,
+            n,
+            called_to_called_with([], called),
+            low_of_linked(made, l_callee, ext.symbol, has_sym),
+            code_there_extended(made.written, l_callee).rodata_sec,
+            has_ro,
+            rodatas_sub_nil(own, caller_extra),
+            open,
+            all_open,
+            is_open,
+            runs_p,
+            eq_ext,
+            pure,
+        )
+    }
+
+    theorem extern_bound_from_exported_with_extras(
+        { own: Rights }, { address: List<u8> → Linear }, { p: Native::Program }, { callee_all: Native::Contents },
+        { callee_es: List<Native::Export> }, { callee_extras: List<ExtraSection> }, { callee_file: List<u8> },
+        made: Native::FileMadeWithExtras(callee_all, callee_es, callee_extras, callee_file),
+        l_callee: Linked(callee_file, own, address), { caller_extra: List<Native::Rodata(own)> },
+        { callee_facts: Native::Facts }, { tested: List<Bool> }, { stack: Option<ℕ> }, { ext: Native::Extern },
+        { A: Sort }, { f: A }, { n: Native::NativeCode(A, f) },
+        called: Called(own, callee_all.tables, l_callee.rodata(), address(ext.symbol), callee_facts, A, f, n, tested, stack),
+        has_sym: has_exported_symbol(callee_all, callee_es, ext.symbol) = true,
+        { open: List<Bool> },
+        all_open: Native::AllOpen(n.how)(open),
+        is_open: Native::Open(n.how)(open),
+        runs_p: Native::Implements(n.how)(f, λ v r => Native::Returns(p)(n.routine, v, r)),
+        has_ro: (m: Bytewise) → Native::StockedRodatas(caller_extra, m) → ∀ i < callee_all.tables.len(), m(Native::constant_at(l_callee.rodata(), i)) = Native::word_at(callee_all.tables, i),
+        eq_ext: ext = Native::Extern::mk(ext.symbol, n.routine, callee_facts.wrote, callee_facts.back),
+        pure: Native::extern_pure(Native::Extern::mk(ext.symbol, n.routine, callee_facts.wrote, callee_facts.back)) = true,
+    ): ExternBound(own, address, p, caller_extra, ext) {
+        extern_bound_from_called_with(
+            own,
+            address,
+            p,
+            callee_all.tables,
+            l_callee.rodata(),
+            [],
+            caller_extra,
+            callee_facts,
+            tested,
+            stack,
+            ext,
+            n,
+            called_to_called_with([], called),
+            low_of_linked_extras(made, l_callee, ext.symbol, has_sym),
+            code_there_with_extras(made.written, l_callee).rodata_sec,
+            has_ro,
+            rodatas_sub_nil(own, caller_extra),
+            open,
+            all_open,
+            is_open,
+            runs_p,
+            eq_ext,
+            pure,
+        )
+    }
+
+    // Discharge the head external obligation `[ext, ..rest]` using a leaf callee `.o`
+    // proved via `Native::FileMade` + `Elf::Exported`.
+    theorem compose_exported(
+        { own: Rights }, { address: List<u8> → Linear }, { p: Native::Program },
+        { caller_extra: List<Native::Rodata(own)> }, { ext: Native::Extern }, { rest: List<Native::Extern> },
+        { R: Sort(1) },
+        h: AllExternsBound(own, address, p, caller_extra, [ext, ..rest]) → R,
+        { callee_all: Native::Contents }, { callee_es: List<Native::Export> }, { callee_file: List<u8> },
+        made: Native::FileMade(callee_all, callee_es, callee_file),
+        l_callee: Linked(callee_file, own, address), { callee_facts: Native::Facts }, { tested: List<Bool> },
+        { stack: Option<ℕ> }, { A: Sort }, { f: A }, { n: Native::NativeCode(A, f) },
+        called: Called(own, callee_all.tables, l_callee.rodata(), address(ext.symbol), callee_facts, A, f, n, tested, stack),
+        has_sym: has_exported_symbol(callee_all, callee_es, ext.symbol) = true,
+        { open: List<Bool> },
+        all_open: Native::AllOpen(n.how)(open),
+        is_open: Native::Open(n.how)(open),
+        runs_p: Native::Implements(n.how)(f, λ v r => Native::Returns(p)(n.routine, v, r)),
+        has_ro: (m: Bytewise) → Native::StockedRodatas(caller_extra, m) → ∀ i < callee_all.tables.len(), m(Native::constant_at(l_callee.rodata(), i)) = Native::word_at(callee_all.tables, i),
+        eq_ext: ext = Native::Extern::mk(ext.symbol, n.routine, callee_facts.wrote, callee_facts.back),
+        pure: Native::extern_pure(Native::Extern::mk(ext.symbol, n.routine, callee_facts.wrote, callee_facts.back)) = true,
+    ): AllExternsBound(own, address, p, caller_extra, rest) → R {
+        λ rest_b => h((extern_bound_from_exported(made, l_callee, called, has_sym, all_open, is_open, runs_p, has_ro, eq_ext, pure), rest_b))
+    }
+
+    // Same for a leaf callee `.o` carrying extra sections (`.note.heather`, ...).
+    theorem compose_exported_with_extras(
+        { own: Rights }, { address: List<u8> → Linear }, { p: Native::Program },
+        { caller_extra: List<Native::Rodata(own)> }, { ext: Native::Extern }, { rest: List<Native::Extern> },
+        { R: Sort(1) },
+        h: AllExternsBound(own, address, p, caller_extra, [ext, ..rest]) → R,
+        { callee_all: Native::Contents }, { callee_es: List<Native::Export> }, { callee_extras: List<ExtraSection> },
+        { callee_file: List<u8> },
+        made: Native::FileMadeWithExtras(callee_all, callee_es, callee_extras, callee_file),
+        l_callee: Linked(callee_file, own, address), { callee_facts: Native::Facts }, { tested: List<Bool> },
+        { stack: Option<ℕ> }, { A: Sort }, { f: A }, { n: Native::NativeCode(A, f) },
+        called: Called(own, callee_all.tables, l_callee.rodata(), address(ext.symbol), callee_facts, A, f, n, tested, stack),
+        has_sym: has_exported_symbol(callee_all, callee_es, ext.symbol) = true,
+        { open: List<Bool> },
+        all_open: Native::AllOpen(n.how)(open),
+        is_open: Native::Open(n.how)(open),
+        runs_p: Native::Implements(n.how)(f, λ v r => Native::Returns(p)(n.routine, v, r)),
+        has_ro: (m: Bytewise) → Native::StockedRodatas(caller_extra, m) → ∀ i < callee_all.tables.len(), m(Native::constant_at(l_callee.rodata(), i)) = Native::word_at(callee_all.tables, i),
+        eq_ext: ext = Native::Extern::mk(ext.symbol, n.routine, callee_facts.wrote, callee_facts.back),
+        pure: Native::extern_pure(Native::Extern::mk(ext.symbol, n.routine, callee_facts.wrote, callee_facts.back)) = true,
+    ): AllExternsBound(own, address, p, caller_extra, rest) → R {
+        λ rest_b => h((extern_bound_from_exported_with_extras(made, l_callee, called, has_sym, all_open, is_open, runs_p, has_ro, eq_ext, pure), rest_b))
+    }
+
+    // Transitive multi-hop composition (`a.o -> b.o -> c.o`): discharge `[ext, ..rest]` using a
+    // callee `.o` that itself was compiled with `--extern` and proved to satisfy `CalledWith`.
+    theorem compose_exported_ext(
+        { own: Rights }, { address: List<u8> → Linear }, { p: Native::Program },
+        { callee_extra, caller_extra: List<Native::Rodata(own)> }, { ext: Native::Extern },
+        { rest: List<Native::Extern> }, { R: Sort(1) },
+        h: AllExternsBound(own, address, p, caller_extra, [ext, ..rest]) → R,
+        { callee_all: Native::Contents }, { callee_es: List<Native::Export> }, { callee_exts: List<Native::Extern> },
+        { callee_file: List<u8> },
+        made: Native::FileMadeExt(callee_all, callee_es, callee_exts, callee_file),
+        l_callee: Linked(callee_file, own, address), { callee_facts: Native::Facts }, { tested: List<Bool> },
+        { stack: Option<ℕ> }, { A: Sort }, { f: A }, { n: Native::NativeCode(A, f) },
+        called: CalledWith(own, callee_all.tables, l_callee.rodata(), address(ext.symbol), callee_extra, callee_facts, A, f, n, tested, stack),
+        has_sym: has_exported_symbol(callee_all, callee_es, ext.symbol) = true,
+        { open: List<Bool> },
+        all_open: Native::AllOpen(n.how)(open),
+        is_open: Native::Open(n.how)(open),
+        runs_p: Native::Implements(n.how)(f, λ v r => Native::Returns(p)(n.routine, v, r)),
+        has_ro: (m: Bytewise) → Native::StockedRodatas(caller_extra, m) → ∀ i < callee_all.tables.len(), m(Native::constant_at(l_callee.rodata(), i)) = Native::word_at(callee_all.tables, i),
+        sub_extra: RodatasSub(own, callee_extra, caller_extra),
+        eq_ext: ext = Native::Extern::mk(ext.symbol, n.routine, callee_facts.wrote, callee_facts.back),
+        pure: Native::extern_pure(Native::Extern::mk(ext.symbol, n.routine, callee_facts.wrote, callee_facts.back)) = true,
+    ): AllExternsBound(own, address, p, caller_extra, rest) → R {
+        λ rest_b => h((extern_bound_from_called_with(own, address, p, callee_all.tables, l_callee.rodata(), callee_extra, caller_extra, callee_facts, tested, stack, ext, n, called, low_of_linked_ext(made, l_callee, ext.symbol, has_sym), code_there_extended(made.written, l_callee).rodata_sec, has_ro, sub_extra, open, all_open, is_open, runs_p, eq_ext, pure), rest_b))
+    }
+
+    // Transitive multi-hop composition for a callee `.o` carrying extra sections.
+    theorem compose_exported_ext_with_extras(
+        { own: Rights }, { address: List<u8> → Linear }, { p: Native::Program },
+        { callee_extra, caller_extra: List<Native::Rodata(own)> }, { ext: Native::Extern },
+        { rest: List<Native::Extern> }, { R: Sort(1) },
+        h: AllExternsBound(own, address, p, caller_extra, [ext, ..rest]) → R,
+        { callee_all: Native::Contents }, { callee_es: List<Native::Export> }, { callee_exts: List<Native::Extern> },
+        { callee_extras: List<ExtraSection> }, { callee_file: List<u8> },
+        made: Native::FileMadeExtWithExtras(callee_all, callee_es, callee_exts, callee_extras, callee_file),
+        l_callee: Linked(callee_file, own, address), { callee_facts: Native::Facts }, { tested: List<Bool> },
+        { stack: Option<ℕ> }, { A: Sort }, { f: A }, { n: Native::NativeCode(A, f) },
+        called: CalledWith(own, callee_all.tables, l_callee.rodata(), address(ext.symbol), callee_extra, callee_facts, A, f, n, tested, stack),
+        has_sym: has_exported_symbol(callee_all, callee_es, ext.symbol) = true,
+        { open: List<Bool> },
+        all_open: Native::AllOpen(n.how)(open),
+        is_open: Native::Open(n.how)(open),
+        runs_p: Native::Implements(n.how)(f, λ v r => Native::Returns(p)(n.routine, v, r)),
+        has_ro: (m: Bytewise) → Native::StockedRodatas(caller_extra, m) → ∀ i < callee_all.tables.len(), m(Native::constant_at(l_callee.rodata(), i)) = Native::word_at(callee_all.tables, i),
+        sub_extra: RodatasSub(own, callee_extra, caller_extra),
+        eq_ext: ext = Native::Extern::mk(ext.symbol, n.routine, callee_facts.wrote, callee_facts.back),
+        pure: Native::extern_pure(Native::Extern::mk(ext.symbol, n.routine, callee_facts.wrote, callee_facts.back)) = true,
+    ): AllExternsBound(own, address, p, caller_extra, rest) → R {
+        λ rest_b => h((extern_bound_from_called_with(own, address, p, callee_all.tables, l_callee.rodata(), callee_extra, caller_extra, callee_facts, tested, stack, ext, n, called, low_of_linked_ext_extras(made, l_callee, ext.symbol, has_sym), code_there_with_extras(made.written, l_callee).rodata_sec, has_ro, sub_extra, open, all_open, is_open, runs_p, eq_ext, pure), rest_b))
+    }
+
+    // Finish discharging once all external obligations have been satisfied.
+    theorem compose_exported_done(
+        { own: Rights }, { address: List<u8> → Linear }, { p: Native::Program }, { extra: List<Native::Rodata(own)> },
+        { R: Sort(1) },
+        h: AllExternsBound(own, address, p, extra, []) → R,
+    ): R {
+        h(())
+    }
+}

@@ -14,15 +14,57 @@
 # (issues/elaborator-crate-compile-per-edit.md; `scripts/codegen-units` shows
 # the units).
 #
-# Cargo's `lto` is a profile-wide setting and the kernel must keep the pass:
-# its hot paths cross its modules, and its own edits stay cheap. So the flag is
-# given here, to the elaborator and its unit tests, and only when the build is
-# incremental, which a release build is not.
+# Cargo's `lto` and `incremental` are profile-wide settings, and both kernels
+# (`k1_arena` and `heather_k1`) must keep full non-incremental thin-local LTO
+# in release builds: their hot paths cross their modules, and their own edits
+# stay cheap (~5 s). So in release builds (`-C opt-level=3`), strip
+# `-C incremental=` for the two kernels, and pass `-C lto=off` to the large
+# non-kernel crates only when the build is incremental (dev/test builds, and
+# local incremental release builds; setting CARGO_INCREMENTAL=0 restores full
+# non-incremental LTO everywhere).
 rustc="$1"
 shift
 case " $* " in
-*" --crate-name heather_elab_v2_arena "*" -C incremental="*)
-    exec "$rustc" "$@" -C lto=off
+*" -C opt-level=3 "*" -C incremental="*|*" -C incremental="*" -C opt-level=3 "*)
+    case " $* " in
+    *" --crate-name k1_arena "*|*" --crate-name heather_k1 "*)
+        i=1
+        n=$#
+        skip=0
+        while [ "$i" -le "$n" ]; do
+            arg=$1
+            shift
+            if [ "$skip" = 1 ]; then
+                skip=0
+            elif [ "$arg" = "-C" ] && [ "$i" -lt "$n" ]; then
+                case "$1" in
+                incremental=*) skip=1 ;;
+                *) set -- "$@" "$arg" ;;
+                esac
+            else
+                case "$arg" in
+                -Cincremental=*) ;;
+                *) set -- "$@" "$arg" ;;
+                esac
+            fi
+            i=$((i + 1))
+        done
+        exec "$rustc" "$@"
+        ;;
+    esac
+    ;;
+esac
+case " $* " in
+*" -C incremental="*)
+    case " $* " in
+    *" --crate-name heather_elab_v2_arena "* \
+    | *" --crate-name heather_k1_modules "* \
+    | *" --crate-name heather_k1_cli "* \
+    | *" --crate-name heather_k1_lsp "* \
+    | *" --crate-name heather_k1_refactor "*)
+        exec "$rustc" "$@" -C lto=off
+        ;;
+    esac
     ;;
 esac
 exec "$rustc" "$@"

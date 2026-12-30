@@ -71,7 +71,7 @@ theorem word_sum(
     { count: u64 },
     fits: (512 * count).to_nat() = end,
 ): (b + i).to_nat() = b.to_nat() + i.to_nat() ∧ b + i < 512 * count {
-    have sum: (b + i).to_nat() = b.to_nat() + i.to_nat() := plus(b, i, 512 * count, _, _, Refl(), Refl(), by omega);
+    have sum: (b + i).to_nat() = b.to_nat() + i.to_nat() := plus(b, i, 512 * count, Refl(), Refl(), by omega);
     ⟨sum, by omega⟩
 }
 
@@ -118,7 +118,7 @@ namespace State({ count: u64 }) {
             Inl(far) => Option::none_ne_some(none.symm.trans(far)),
             Inr(here) => here.right,
         };
-        Lying::mk(m, here, long, Option::some_inj(had.symm.trans(s.block_near(b, Some(m), none, here))), s.near_inside(b, m, here).right)
+        Lying::mk(m, here, long, Option::some_inj(had.symm.trans(s.block_near(b, none, here))), s.near_inside(b, m, here).right)
     }
 
     // What a block holds is changed in the memory around it.
@@ -169,7 +169,7 @@ namespace State({ count: u64 }) {
         have there: (b + i).to_nat() < s.room.pages.words.len() := by omega;
         have ⟨words, region⟩ := s.store_words(b, ws, had, put_at(ws, i.to_nat(), x, low), length_replace);
         have set := s.room.pages.word_set(b, i, x, in_heap);
-        Pages::same(_, _, words.trans(List::put_there(s.room.pages.words, ws, b.to_nat(), l.m.to_nat(), i.to_nat(), _, x, l.is, room, low, sum, there).trans(set.words.symm)), region.trans(set.region.symm))
+        Pages::same(_, _, words.trans(List::put_there(s.room.pages.words, b.to_nat(), l.m.to_nat(), i.to_nat(), x, l.is, room, low, sum, there).trans(set.words.symm)), region.trans(set.region.symm))
     }
 }
 
@@ -270,7 +270,7 @@ theorem State::answer_says(
         }⟩,
         Some(b) => {
             have ⟨here, size⟩ := s.found_right(a);
-            Fresh::mk(s.after_step(a.step), Refl(), s.found(a), here, size, s.block_near(b.to_nat(), None, a.was.left, a.was.right), λ c not => s.step_others(a.step, c, not), a.step.counts)
+            Fresh::mk(s.after_step(a.step), Refl(), s.found(a), here, size, s.block_near(b.to_nat(), a.was.left, a.was.right), λ c not => s.step_others(a.step, c, not), a.step.counts)
         },
     }
 }
@@ -299,7 +299,7 @@ theorem State::give_says(
 
 // Nobody is the same as nobody.
 theorem Room::alone(
-    { count: u64 }, r: Room<Alone(count), count>, p: Pages(count), m: Alone(count),
+    { count: u64 }, r: Room<Alone(count), count>, { p: Pages(count) }, m: Alone(count),
     is: r.pages = p,
 ): r = Room::mk(p, m) {
     match r {

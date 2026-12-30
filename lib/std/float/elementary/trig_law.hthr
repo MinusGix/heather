@@ -76,18 +76,18 @@ theorem Cos::rat_zero: cos_rat(0) ≈ 1 {
     CReal::same_of_terms(cos_rat(0), 1, Series::constant(cos_series(0), λ (k: ℕ) => Trig::zero_ratio(cos_den(k)), le_refl(1)))
 }
 
-theorem Trig::ratio_respects(a, b: Rat, h: a ≈ b, i: ℕ): -(a * a) * Rat::inv_succ(i) ≈ -(b * b) * Rat::inv_succ(i) {
+theorem Trig::ratio_respects({ a, b: Rat }, h: a ≈ b, i: ℕ): -(a * a) * Rat::inv_succ(i) ≈ -(b * b) * Rat::inv_succ(i) {
     by ring(h)
 }
 
-theorem Sin::term_respects(a, b: Rat, h: a ≈ b, n: ℕ): sin_series(a).term(n) ≈ sin_series(b).term(n) {
+theorem Sin::term_respects({ a, b: Rat }, h: a ≈ b, n: ℕ): sin_series(a).term(n) ≈ sin_series(b).term(n) {
     match n {
         0 => h,
         i + 1 with (ih) => by ring(ih, h),
     }
 }
 
-theorem Cos::term_respects(a, b: Rat, h: a ≈ b, n: ℕ): cos_series(a).term(n) ≈ cos_series(b).term(n) {
+theorem Cos::term_respects({ a, b: Rat }, h: a ≈ b, n: ℕ): cos_series(a).term(n) ≈ cos_series(b).term(n) {
     match n {
         0 => Rat::field.refl(1),
         i + 1 with (ih) => by ring(ih, h),
@@ -115,15 +115,15 @@ theorem Series::neg_of_sums(s, t: Series, h: ∀ k: ℕ, s.sum(k) ≈ -t.sum(k))
 
 theorem Sin::rat_series(a: Rat): sin_rat(a) = sin_series(a).real() { Refl() }
 
-theorem Sin::rat_respects(a, b: Rat, h: a ≈ b): sin_rat(a) ≈ sin_rat(b) {
+theorem Sin::rat_respects({ a, b: Rat }, h: a ≈ b): sin_rat(a) ≈ sin_rat(b) {
     rw(Sin::rat_series(a), Sin::rat_series(b));
-    Series::same_terms(sin_series(a), sin_series(b), Sin::term_respects(a, b, h))
+    Series::same_terms(sin_series(a), sin_series(b), Sin::term_respects(h))
 }
 
 theorem Cos::sum_neg(a: Rat, k: ℕ): cos_series(-a).sum(k) ≈ cos_series(a).sum(k) {
     Series::sums_same(cos_series(-a), cos_series(a), Cos::term_neg(a), k)
 }
 
-theorem Cos::sum_respects(a, b: Rat, h: a ≈ b, k: ℕ): cos_series(a).sum(k) ≈ cos_series(b).sum(k) {
-    Series::sums_same(cos_series(a), cos_series(b), Cos::term_respects(a, b, h), k)
+theorem Cos::sum_respects({ a, b: Rat }, h: a ≈ b, k: ℕ): cos_series(a).sum(k) ≈ cos_series(b).sum(k) {
+    Series::sums_same(cos_series(a), cos_series(b), Cos::term_respects(h), k)
 }

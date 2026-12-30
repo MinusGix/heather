@@ -36,7 +36,7 @@ namespace BitVec {
         x, y: BitVec(n),
         p: 0 < y.to_nat(),
     ): x.resize(m).udiv(y.resize(m)).resize(n) = x.udiv(y) {
-        let q := lt_cast(0, 0, y.to_nat(), y.resize(m).to_nat(), Refl(), resize_to_nat(n, m, fits, y).symm, p);
+        let q := lt_cast(Refl(), resize_to_nat(n, m, fits, y).symm, p);
         resize_value(n, m, x.resize(m).udiv(y.resize(m)), x.udiv(y), to_nat_udiv(x.resize(m), y.resize(m), q).trans(cong_args(div, resize_to_nat(n, m, fits, x), resize_to_nat(n, m, fits, y)).trans(to_nat_udiv(x, y, p).symm)))
     }
 
@@ -76,7 +76,7 @@ namespace BitVec {
     }
 
     theorem udiv_of_to_nat_one({ n: ℕ }, a, d: BitVec(n), h: d.to_nat() = 1): a.udiv(d) = a {
-        to_nat_inj(to_nat_udiv(a, d, lt_cast(0, 0, 1, d.to_nat(), Refl(), (h).symm, le_refl(1))).trans(cong_fn(div(a.to_nat()), h).trans(div_one(a.to_nat()))))
+        to_nat_inj(to_nat_udiv(a, d, lt_cast(Refl(), (h).symm, le_refl(1))).trans(cong_fn(div(a.to_nat()), h).trans(div_one(a.to_nat()))))
     }
 
     theorem udiv_of_lt({ n: ℕ }, a, d: BitVec(n), h: a.to_nat() < d.to_nat()): a.udiv(d) = zero {

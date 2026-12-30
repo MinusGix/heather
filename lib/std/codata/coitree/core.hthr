@@ -398,7 +398,7 @@ theorem ITree::same_bind_depth<A, B>(
 ): ITree::Same(E, ITree::bind_depth(E, t, h, n), ITree::bind_depth(E, u, k, n)) {
     match t generalizing (u, n, st) {
         Ret(a) =>
-            tree_subst(tree_sym<ITree<A>(E)>(u, Ret(a), st), λ y _ => ITree::Same(E, h(a, n), ITree::bind_depth(E, y, k, n)), sh(a, n)),
+            tree_subst(tree_sym<ITree<A>(E)>(st), λ y _ => ITree::Same(E, h(a, n), ITree::bind_depth(E, y, k, n)), sh(a, n)),
         Tau(s) with (ih) => {
             let g: SameTau<A>(E, u, λ v => ITree::Same(E, s, v)) := st;
             let out: ITree::Same(E, ITree::bind_depth(E, Tau(s), h, n), ITree::bind_depth(E, Tau(g.t), k, n)) := match n {
@@ -417,7 +417,7 @@ theorem ITree::same_bind_depth<A, B>(
             tree_subst(tree_flip(g.at), λ y _ => ITree::Same(E, ITree::bind_depth(E, Vis(c, f), h, n), ITree::bind_depth(E, y, k, n)), out)
         },
         Cut =>
-            tree_subst(tree_sym<ITree<A>(E)>(u, Cut, st), λ y _ => ITree::Same(E, Cut, ITree::bind_depth(E, y, k, n)), Refl()),
+            tree_subst(tree_sym<ITree<A>(E)>(st), λ y _ => ITree::Same(E, Cut, ITree::bind_depth(E, y, k, n)), Refl()),
     }
 }
 
@@ -626,7 +626,7 @@ theorem CoTree::obs_bind<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E)
 }
 
 theorem CoTree::obs_bind_at<A, B>(
-    E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), o: Obs<t.State, A>(E),
+    E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), { o: Obs<t.State, A>(E) },
     e: CoTree::obs(E, t) = o,
 ): CoTree::obs(E, CoTree::bind(E, t, h)) = Obs::bind(E, o, t.clock.next, h) {
     tree_subst(e, λ y _ => CoTree::obs(E, CoTree::bind(E, t, h)) = Obs::bind(E, y, t.clock.next, h), CoTree::obs_bind(E, t, h))
@@ -674,10 +674,11 @@ fn Obs::iter<S, A, B>(
 }
 
 theorem CoTree::iter_at<A, B>(
-    E: Events, body: A → CoTree<ITreeStep<A, B>>(E), t: CoTree<ITreeStep<A, B>>(E), o: Obs<t.State, ITreeStep<A, B>>(E),
+    E: Events, body: A → CoTree<ITreeStep<A, B>>(E), t: CoTree<ITreeStep<A, B>>(E),
+    { o: Obs<t.State, ITreeStep<A, B>>(E) },
     e: CoTree::obs(E, t) = o,
 ): CoTree::obs(E, CoTree::iter_from(E, body, t)) = Obs::iter(E, body, o, t.clock.next) {
-    CoTree::obs_bind_at(E, t, CoTree::iter_next(E, body), o, e)
+    CoTree::obs_bind_at(E, t, CoTree::iter_next(E, body), e)
 }
 
 theorem CoTree::iter_next_obs<S, A, B>(

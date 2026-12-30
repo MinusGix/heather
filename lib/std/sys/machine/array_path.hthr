@@ -105,7 +105,7 @@ theorem Path::entry_valid<A>(n, i: ℕ, pad: A, v: [A; n], inside: i < n): Path:
 
 theorem Path::entry_inside<A>(n, i: ℕ, pad: A, v: [A; n], valid: Path::entry(n, i, pad).Valid(v)): i < n {
     let below: (i < v.value.len()) := Path::elem_inside<A>(i, v.value, valid);
-    lt_cast(i, i, v.value.len(), n, Refl(), v.len_value, below)
+    lt_cast(Refl(), v.len_value, below)
 }
 
 theorem Path::entries_apart<A>(n, i, k: ℕ, pad: A, ne: ¬(i = k)):
@@ -174,26 +174,26 @@ theorem Path::under_window_set_past<A, V>(
 }
 
 // Shift the smaller footprint by the offset of the enclosing window.
-theorem shift_low(lo, i, j, k: ℕ, e: lo + j = k, h: i <= j): lo + i <= k { by omega }
+theorem shift_low(lo, i, j: ℕ, { k: ℕ }, e: lo + j = k, h: i <= j): lo + i <= k { by omega }
 
-theorem shift_high(lo, i, j, k, m: ℕ, e: lo + j = k, h: j < i + m): k < lo + i + m { by omega }
+theorem shift_high(lo, i, j: ℕ, { k: ℕ }, m: ℕ, e: lo + j = k, h: j < i + m): k < lo + i + m { by omega }
 
-theorem unshift_low(lo, i, j, k: ℕ, e: lo + j = k, h: lo + i <= k): i <= j { by omega }
+theorem unshift_low(lo, i, j: ℕ, { k: ℕ }, e: lo + j = k, h: lo + i <= k): i <= j { by omega }
 
-theorem unshift_high(lo, i, j, k, m: ℕ, e: lo + j = k, h: k < lo + i + m): j < i + m { by omega }
+theorem unshift_high(lo, i, j: ℕ, { k: ℕ }, m: ℕ, e: lo + j = k, h: k < lo + i + m): j < i + m { by omega }
 
 theorem shift_outer_low(lo, i, k: ℕ, h: lo + i <= k): lo <= k { by omega }
 
 theorem shift_outer_high(lo, i, k, m, n: ℕ, h: k < lo + i + m, g: i + m <= n): k < lo + n { by omega }
 
-theorem Span::shifted(s: Span, lo, j, k: ℕ, e: lo + j = k, h: s.has(j)): Span::mk(lo + s.base, s.len).has(k) {
+theorem Span::shifted(s: Span, lo, j: ℕ, { k: ℕ }, e: lo + j = k, h: s.has(j)): Span::mk(lo + s.base, s.len).has(k) {
     let b := Span::bounds(s, j, h);
-    Span::covers(Span::mk(lo + s.base, s.len), k, shift_low(lo, s.base, j, k, e, b.left), shift_high(lo, s.base, j, k, s.len, e, b.right))
+    Span::covers(Span::mk(lo + s.base, s.len), k, shift_low(lo, s.base, j, e, b.left), shift_high(lo, s.base, j, s.len, e, b.right))
 }
 
-theorem Span::unshifted(s: Span, lo, j, k: ℕ, e: lo + j = k, h: Span::mk(lo + s.base, s.len).has(k)): s.has(j) {
+theorem Span::unshifted(s: Span, lo, j: ℕ, { k: ℕ }, e: lo + j = k, h: Span::mk(lo + s.base, s.len).has(k)): s.has(j) {
     let b := Span::bounds(Span::mk(lo + s.base, s.len), k, h);
-    Span::covers(s, j, unshift_low(lo, s.base, j, k, e, b.left), unshift_high(lo, s.base, j, k, s.len, e, b.right))
+    Span::covers(s, j, unshift_low(lo, s.base, j, e, b.left), unshift_high(lo, s.base, j, s.len, e, b.right))
 }
 
 theorem List::run_agree<A>(
@@ -203,7 +203,7 @@ theorem List::run_agree<A>(
 ): xs.run_list(lo, n).Agree(ys.run_list(lo, n), s) {
     λ j h => {
         let inside := lt_of_lt_of_le(Span::bounds(s, j, h).right, within);
-        List::run_list_nth(xs, lo, n, j, inside).trans(agree(lo + j, Span::shifted(s, lo, j, lo + j, Refl(), h)).trans(List::run_list_nth(ys, lo, n, j, inside).symm))
+        List::run_list_nth(xs, lo, n, j, inside).trans(agree(lo + j, Span::shifted(s, lo, j, Refl(), h)).trans(List::run_list_nth(ys, lo, n, j, inside).symm))
     }
 }
 
@@ -217,7 +217,7 @@ theorem Path::under_window_at<A, V>(
     high: k < lo + n,
 ): Path::under_window(lo, n, pad, q).set(xs, x).get(k) = q.set(xs.run_list(lo, n), x).get(k - lo) {
     let run := xs.run_list(lo, n);
-    cong_fn(λ (zs: List<A>) => zs.get(k), Path::under_window_set(lo, n, pad, q, shape, xs, fits, x)).trans(List::put_window_at(xs, lo, n, k, q.set(run, x), shape(run, x).trans(List::run_list_len(xs, lo, n, fits)), fits, low, high))
+    cong_fn(λ (zs: List<A>) => zs.get(k), Path::under_window_set(lo, n, pad, q, shape, xs, fits, x)).trans(List::put_window_at(xs, lo, k, q.set(run, x), shape(run, x).trans(List::run_list_len(xs, lo, n, fits)), fits, low, high))
 }
 
 theorem PathIn::under_window_frame<A, V>(
@@ -235,8 +235,8 @@ theorem PathIn::under_window_frame<A, V>(
                 let b := Span::bounds(Span::mk(lo, n), k, inside);
                 let j := k - lo;
                 let e := run_offset(k, lo, b.left);
-                let kept := qin.frame(xs.run_list(lo, n), x, j, λ h => out(Span::shifted(s, lo, j, k, e, h)));
-                Path::under_window_at(lo, n, pad, q, qin.shape, xs, fits, x, k, b.left, b.right).trans(kept.trans(List::run_list_nth(xs, lo, n, j, run_below(k, lo, n, j, e, b.right)).trans(cong_fn(xs.get(), e))))
+                let kept := qin.frame(xs.run_list(lo, n), x, j, λ h => out(Span::shifted(s, lo, j, e, h)));
+                Path::under_window_at(lo, n, pad, q, qin.shape, xs, fits, x, k, b.left, b.right).trans(kept.trans(List::run_list_nth(xs, lo, n, j, run_below(lo, n, j, e, b.right)).trans(cong_fn(xs.get(), e))))
             },
         },
     }
@@ -252,9 +252,9 @@ theorem PathIn::under_window_reads<A, V>(
 ): Path::under_window(lo, n, pad, q).get(xs) = Path::under_window(lo, n, pad, q).get(ys) {
     match lt_or_ge(xs.len(), lo + n) {
         Inl(p) =>
-            Path::under_window_get_past(lo, n, pad, q, xs, p).trans(Path::under_window_get_past(lo, n, pad, q, ys, run_past_transfer(xs.len(), ys.len(), lo + n, e, p)).symm),
+            Path::under_window_get_past(lo, n, pad, q, xs, p).trans(Path::under_window_get_past(lo, n, pad, q, ys, run_past_transfer(lo + n, e, p)).symm),
         Inr(h) => {
-            let g := run_transfer(xs.len(), ys.len(), lo + n, e, h);
+            let g := run_transfer(lo + n, e, h);
             let lengths := List::run_list_len(xs, lo, n, h).trans(List::run_list_len(ys, lo, n, g).symm);
             Path::under_window_get(lo, n, pad, q, xs, h).trans(qin.reads(xs.run_list(lo, n), ys.run_list(lo, n), lengths, List::run_agree(xs, ys, lo, n, s, within, agree)).trans(Path::under_window_get(lo, n, pad, q, ys, g).symm))
         },
@@ -273,16 +273,16 @@ theorem PathIn::under_window_writes<A, V>(
 ): Path::under_window(lo, n, pad, q).set(xs, x).get(k) = Path::under_window(lo, n, pad, q).set(ys, x).get(k) {
     match lt_or_ge(xs.len(), lo + n) {
         Inl(p) =>
-            cong_fn(λ (zs: List<A>) => zs.get(k), Path::under_window_set_past(lo, n, pad, q, xs, p, x)).trans(agree(k, at).trans(cong_fn(λ (zs: List<A>) => zs.get(k), Path::under_window_set_past(lo, n, pad, q, ys, run_past_transfer(xs.len(), ys.len(), lo + n, e, p), x)).symm)),
+            cong_fn(λ (zs: List<A>) => zs.get(k), Path::under_window_set_past(lo, n, pad, q, xs, p, x)).trans(agree(k, at).trans(cong_fn(λ (zs: List<A>) => zs.get(k), Path::under_window_set_past(lo, n, pad, q, ys, run_past_transfer(lo + n, e, p), x)).symm)),
         Inr(h) => {
-            let g := run_transfer(xs.len(), ys.len(), lo + n, e, h);
+            let g := run_transfer(lo + n, e, h);
             let lengths := List::run_list_len(xs, lo, n, h).trans(List::run_list_len(ys, lo, n, g).symm);
             let b := Span::bounds(Span::mk(lo + s.base, s.len), k, at);
             let low := shift_outer_low(lo, s.base, k, b.left);
             let high := shift_outer_high(lo, s.base, k, s.len, n, b.right, within);
             let j := k - lo;
             let same :=
-                qin.writes(xs.run_list(lo, n), ys.run_list(lo, n), x, lengths, List::run_agree(xs, ys, lo, n, s, within, agree), j, Span::unshifted(s, lo, j, k, run_offset(k, lo, low), at));
+                qin.writes(xs.run_list(lo, n), ys.run_list(lo, n), x, lengths, List::run_agree(xs, ys, lo, n, s, within, agree), j, Span::unshifted(s, lo, j, run_offset(k, lo, low), at));
             Path::under_window_at(lo, n, pad, q, qin.shape, xs, h, x, k, low, high).trans(same.trans(Path::under_window_at(lo, n, pad, q, qin.shape, ys, g, x, k, low, high).symm))
         },
     }

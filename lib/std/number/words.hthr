@@ -278,8 +278,7 @@ theorem u32_montgomery_words: MontgomeryWords(32, 998244353, 998244351) {
     have other: BitVec::to_nat((998244351: u32)) = 998244351 := by omega;
     ⟨?exact, ?room⟩;
     ?exact := { rw(prime, other); Refl() };
-    // workaround: [[omega-large-literals]]. This is `2 * 998244353 <= 2 ^ 32`.
-    ?room := { rw(prime); le_of_leb(Refl()) };
+    ?room := by omega;
 }
 
 // The same at 64 bits, for the prime `2 ^ 61 - 1`.
@@ -303,8 +302,7 @@ theorem u32_product(a, b: u32, left: a.to_nat() < 998244353, right: b.to_nat() <
         _ = 2 ^ 61 := pow_add(2, 30, 31),
         _ = 2 ^ 29 * 2 ^ 32 := pow_add(2, 29, 32),
     };
-    // workaround: [[omega-large-literals]].
-    have room: 3 * BitVec::to_nat((998244353: u32)) <= 2 ^ 32 := { rw(prime); le_of_leb(Refl()) };
+    have room: 3 * BitVec::to_nat((998244353: u32)) <= 2 ^ 32 := by omega;
     have exact: Barrett::word(998244353, 2309898375, 29, BitVec::wide(a) * BitVec::wide(b)).to_nat() = (BitVec::wide(a) * BitVec::wide(b)).to_nat() % BitVec::to_nat((998244353: u32)) :=
         Barrett::word_exact(by omega, room, by omega, Refl());
     rw(value, prime) in exact;

@@ -2,8 +2,6 @@
 // over a set, and how many there are of each:
 //
 //     |s × t| = |s| * |t|      |subsets of s| = 2 ^ |s|      |lists of length n| = |s| ^ n
-//
-// workaround: [[set-literal-as-first-argument]]. `[x]` will do where this says `FinSet::of([x])` as the first argument.
 export import self::counting;
 import std::core::loop;
 import std::data::list::mem;
@@ -62,9 +60,9 @@ theorem FinSet::le_insert<A: Compare>(x: A, s, u: FinSet<A>):
         λ h => if there: x ∈ u {
             let rest := u ∖ [x];
             have le: rest ⊆ s :=
-                λ a m => by ground(h(a), FinSet::has_diff(u, [x], a), FinSet::has_union(FinSet::of([x]), s, a));
+                λ a m => by ground(h(a), FinSet::has_diff(u, [x], a), FinSet::has_union([x], s, a));
             have back: [x] ∪ rest = u := FinSet::ext(λ a => by ground(
-                FinSet::has_union(FinSet::of([x]), rest, a),
+                FinSet::has_union([x], rest, a),
                 FinSet::has_diff(u, [x], a),
                 FinSet::has_single(x, a),
                 A.eq_bit(a, x),
@@ -73,7 +71,7 @@ theorem FinSet::le_insert<A: Compare>(x: A, s, u: FinSet<A>):
             Inr(⟨rest, le, back⟩)
         } else {
             have le: u ⊆ s :=
-                λ a m => by ground(h(a), FinSet::has_union(FinSet::of([x]), s, a), FinSet::has_single(x, a), A.eq_bit(a, x), there, m);
+                λ a m => by ground(h(a), FinSet::has_union([x], s, a), FinSet::has_single(x, a), A.eq_bit(a, x), there, m);
             Inl(le)
         },
         λ h => match h {
@@ -151,14 +149,14 @@ namespace List<A: Compare> {
                 };
                 let add: FinSet<A> → FinSet<A> := λ u => [x] ∪ u;
                 have there: (∀ u: FinSet<A>, x ∈ add(u)) :=
-                    λ u => by ground(FinSet::has_union(FinSet::of([x]), u, x), FinSet::has_single(x, x), A.eq_bit(x, x));
+                    λ u => by ground(FinSet::has_union([x], u, x), FinSet::has_single(x, x), A.eq_bit(x, x));
                 have apart: (∀ u ∈ t.subsets(), u ∉ t.subsets().map(add)) := λ u m again => {
                     let ⟨v, _, e⟩ := mem_map_inv(t.subsets(), add, u, again);
                     by ground(out(u, m), there(v), e)
                 };
                 have inj: (∀ u, v: FinSet<A>, u ∈ t.subsets() → v ∈ t.subsets() → add(u) = add(v) → u = v) := λ u v hu hv e => FinSet::ext(λ a => {
                     have same: add(u).has(a) = add(v).has(a) := by rw(e);
-                    by ground(same, out(u, hu), out(v, hv), FinSet::has_union(FinSet::of([x]), u, a), FinSet::has_union(FinSet::of([x]), v, a), FinSet::has_single(x, a), A.eq_bit(a, x))
+                    by ground(same, out(u, hu), out(v, hv), FinSet::has_union([x], u, a), FinSet::has_union([x], v, a), FinSet::has_single(x, a), A.eq_bit(a, x))
                 });
                 let before := ih(h.snd);
                 nodup_append(_, _, apart, before, nodup_map_of(t.subsets(), add, inj, before))

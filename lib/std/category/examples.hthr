@@ -40,7 +40,9 @@ fn finite_discrete(n: ℕ) → Category.[0] { discrete(DataFin(n)) }
 namespace NatCat {
     fn category() → Category.[0] { order_category(λ (a, b: ℕ) => a <= b, Relation::LinearOrder::nat.partial.pre) }
 
-    fn setoid() → HSetoid { HSetoid::mk(ℕ, λ x y => x = y, λ x => Refl(), sym<ℕ>, trans<ℕ>) }
+    fn setoid() → HSetoid {
+        HSetoid::mk(ℕ, λ x y => x = y, λ x => Refl(), λ _ _ h => sym(h), λ _ _ _ h g => trans(h, g))
+    }
 
     fn delooping() → Category.[0] {
         monoid_cat(setoid(), 0, λ (u, v: ℕ) => u + v, λ x y z t h k => cong_args(λ (u, v: ℕ) => u + v, h, k), add_left_zero, plus_zero_right, add_assoc)

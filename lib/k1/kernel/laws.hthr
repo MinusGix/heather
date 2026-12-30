@@ -89,7 +89,7 @@ namespace Kernel {
     theorem subtract_self(a: ℕ): subtract(a, a) = 0 {
         match a {
             0 => Refl(),
-            i + 1 with (ih) => trans(subtract(Succ(i), Succ(i)), subtract(i, i), 0, subtract_succ(i, i), ih),
+            i + 1 with (ih) => trans(subtract_succ(i, i), ih),
         }
     }
 
@@ -239,7 +239,7 @@ namespace Kernel {
     }
 
     theorem shift_above_add(d, i, a, b: ℕ, h: d <= i): shift(Var(plus(i, a)), b, d) = Var(plus(i, plus(a, b))) {
-        trans(shift_var(b, d, plus(i, a)), Var(plus(plus(i, a), b)), Var(plus(i, plus(a, b))), shift_above(d, plus(i, a), b, kernel_le_true(d, plus(i, a), le_trans(h, kernel_plus_le(i, a)))), cong_fn(Var, kernel_plus_assoc(i, a, b)))
+        trans(shift_above(d, plus(i, a), b, kernel_le_true(d, plus(i, a), le_trans(h, kernel_plus_le(i, a)))), cong_fn(Var, kernel_plus_assoc(i, a, b)))
     }
 
     theorem kernel_le_false(d, i: ℕ, h: d <= i → Empty): le(d, i) = false {
@@ -310,7 +310,7 @@ namespace Kernel {
     }
 
     theorem subst_bound(arg: Expr, d, i: ℕ, h: i < d): subst_var(arg, d, i) = Var(i) {
-        by rw(Reflects::eq_false(Nat::eq_bool(d, i), same_reflects(d, i), ne_of_gt(d, i, h)), kernel_le_true(i, d, le_of_lt(h)))
+        by rw(Reflects::eq_false(Nat::eq_bool(d, i), same_reflects(d, i), ne_of_gt(h)), kernel_le_true(i, d, le_of_lt(h)))
     }
 
     theorem subst_closed_at(e, arg: Expr, d: ℕ, h: ClosedAt(e, d)):
@@ -400,7 +400,7 @@ namespace Kernel {
         env: Table, r: Result<Expr, CheckErr>, t, out: Expr,
         h: expect(env, r, t, Ok(t)) = Ok(out),
     ): converts(env, r, t) {
-        trans(converts(env, r, t), succeeds(expect(env, r, t, Ok(t))), true, sym(succeeds(expect(env, r, t, Ok(t))), converts(env, r, t), expect_spec(env, r, t)), cong_fn(succeeds::<Expr>, h))
+        trans(sym(expect_spec(env, r, t)), cong_fn(succeeds::<Expr>, h))
     }
 
     theorem check_sound(u: ℕ, e, t: Expr, c: Ctx):
@@ -444,19 +444,7 @@ namespace Kernel {
         false => BadNode,
         true => ReadNode(e, d, tail),
     }) {
-        trans(
-            depth_ok(limit, match at_most(d, limit) {
-                false => BadNode,
-                true => ReadNode(e, d, tail),
-            }),
-            match at_most(d, limit) {
-                false => true,
-                true => at_most(d, limit),
-            },
-            true,
-            guard_commutes(limit, e, d, tail, at_most(d, limit)),
-            guarded_bit(at_most(d, limit)),
-        )
+        trans(guard_commutes(limit, e, d, tail, at_most(d, limit)), guarded_bit(at_most(d, limit)))
     }
 
     theorem node_bound(limit: ℕ, n: NodeRead): depth_ok(limit, match n {

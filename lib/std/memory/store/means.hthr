@@ -25,7 +25,9 @@ theorem is_after<P: Compare, V>(p: P, e: P × V, h: ¬(p <= e.fst)): Some(e).com
 
 theorem not_after<P: Compare, V>(p: P, e: P × V, h: p <= e.fst): Some(e).comes_before(p) = false { Condition::taken(h) }
 
-theorem read_same<P: Compare, V>(p: P, e: P × V, h: p = e.fst): Some(e).read(p) = Some(e.snd) { Condition::taken(h) }
+theorem read_same<P: Compare, V>({ p: P }, e: P × V, h: p = e.fst): Some(e).read(p) = Some(e.snd) {
+    Condition::taken(h)
+}
 
 theorem read_other<P: Compare, V>(p: P, e: P × V, h: ¬(p = e.fst)): Some(e).read(p) = None { Condition::skipped(h) }
 
@@ -62,7 +64,7 @@ theorem read_is(there, key, val, h, k: u64, home: ¬(h = 0)):
             let q: ℕ × u64 := (there.to_nat() - 1, key);
             rw(entry_some(there, key, val, some));
             match read_says(there, key, val, h, k, some, home) {
-                Inl(⟨is, both⟩) => is.trans(read_same(p, (q, val), Pair::ext(p, q, both.left, both.right)).symm),
+                Inl(⟨is, both⟩) => is.trans(read_same((q, val), Pair::ext(p, q, both.left, both.right)).symm),
                 Inr(⟨is, not⟩) =>
                     is.trans(read_other(p, (q, val), λ (same: p = q) => not(⟨cong_fn(λ (p: ℕ × u64) => p.fst, same), cong_fn(λ (p: ℕ × u64) => p.snd, same)⟩)).symm),
             }
@@ -167,7 +169,7 @@ namespace Rows({ n: u64 }, { homes, room: Nat }) {
         same: r.Shows(t),
         i, h, k: u64,
         home: ¬(h = 0),
-        all: ℕ,
+        { all: ℕ },
         so_far: i.to_nat() + t.slots.to_go((h.to_nat() - 1, k), i.to_nat()) = all,
         low: i < n,
         on: r.before(i, h, k, low),
@@ -183,7 +185,7 @@ namespace Rows({ n: u64 }, { homes, room: Nat }) {
         same: r.Shows(t),
         i, h, k: u64,
         home: ¬(h = 0),
-        all: ℕ,
+        { all: ℕ },
         so_far: i.to_nat() + t.slots.to_go((h.to_nat() - 1, k), i.to_nat()) = all,
         b: Bool, then: b = true → Bool,
         stop: ¬(Condition::also(b, then)),
@@ -213,8 +215,8 @@ namespace Rows({ n: u64 }, { homes, room: Nat }) {
             Rows::seek::loop(n := n, r, h, k), Refl(),
             λ (i: u64) => i.to_nat() + t.slots.to_go(p, i.to_nat()) = all,
             λ (i: u64) => i.to_nat() = all,
-            λ i on so_far => r.seek_goes(t, same, i, h, k, home, all, so_far, _, Condition::also_right(on)),
-            λ i stop so_far => r.seek_ends(t, same, i, h, k, home, all, so_far, _, _, stop, λ less => Decide::bit_of(Nat::le_decide, less), λ _ _ => r.before_again(t, same, i, h, k, home, _, _)),
+            λ i on so_far => r.seek_goes(t, same, i, h, k, home, so_far, _, Condition::also_right(on)),
+            λ i stop so_far => r.seek_ends(t, same, i, h, k, home, so_far, _, _, stop, λ less => Decide::bit_of(Nat::le_decide, less), λ _ _ => r.before_again(t, same, i, h, k, home, _, _)),
             h - 1, cong_fn(λ (j: ℕ) => j + t.slots.to_go(p, j), one_back(h, home)),
         ).trans(t.slots.seek_finds(p).symm)
     }

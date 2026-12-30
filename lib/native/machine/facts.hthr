@@ -199,7 +199,7 @@ namespace Native {
             rw(BitVec::to_nat_mul_mod, BitVec::to_nat_of_nat_mod(n, _), BitVec::to_nat_of_nat_mod(n, _));
             mul_mod(_, _, 2 ^ n, below).symm
         };
-        BitVec::resize_residue(n, m, fits, a.mul(b), _, a.to_nat() * b.to_nat(), _, BitVec::to_nat_mul_mod(a, b), Refl(), res)
+        BitVec::resize_residue(n, m, fits, a.mul(b), _, BitVec::to_nat_mul_mod(a, b), Refl(), res)
     }
 
     theorem product32(x, y: Bits(32)): product_low(Size::b32, x, y) = x.mul(y) {

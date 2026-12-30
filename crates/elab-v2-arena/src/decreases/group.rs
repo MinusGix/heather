@@ -608,7 +608,13 @@ impl Module {
             let k::Decl::Def { univ_params, ty, reducible, .. } = decl else { unreachable!() };
             let view = if *reducible { decl.clone() } else { k::Decl::Axiom { univ_params: *univ_params, ty: ty.clone() } };
             let name = if *reducible { m.name.clone() } else { format!("{}_eq", m.name) };
-            env.add(&view, GAS).map_err(|e| Error { message: format!("K1 rejected `{name}`: {e:?}"), ..*Box::<Error>::from("") }).map_err(|e| Box::new(e).at(ast[m.body].span))?;
+            match env.add(&view, if *reducible { GAS } else { crate::VIEW_GAS }) {
+                Ok(_) => {}
+                Err(k::Error::Fuel | k::Error::Depth) if !*reducible => env.assume(env.len() as u32, view)
+                    .map_err(|e| Error { message: format!("K1 rejected `{name}`: {e:?}"), ..*Box::<Error>::from("") })
+                    .map_err(|e| Box::new(e).at(ast[m.body].span))?,
+                Err(e) => return Err(Box::new(Error { message: format!("K1 rejected `{name}`: {e:?}"), ..*Box::<Error>::from("") }).at(ast[m.body].span)),
+            }
             about.push((decls.len() + about.len() - 1, Some(name), ast[m.body].span));
         }
         decls.extend(functions);

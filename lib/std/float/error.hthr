@@ -61,10 +61,10 @@ fn gamma(F: Format, m: Mode, n: ℕ) → Rat { Rat::mk(OfNat(n), sub(u_den(F, m)
 
 theorem gamma_nonneg(F: Format, m: Mode, n: ℕ): 0 <= gamma(F, m, n) { nonneg(n * 1) }
 
-theorem gamma_den_sum(d, n, r: ℕ, e: r + Succ(n) = d): Succ(r) + n = d { by omega }
+theorem gamma_den_sum({ d: ℕ }, n, r: ℕ, e: r + Succ(n) = d): Succ(r) + n = d { by omega }
 
 theorem gamma_den(F: Format, m: Mode, n: ℕ, h: n < u_den(F, m)): gamma(F, m, n).den() + n = u_den(F, m) {
-    gamma_den_sum(u_den(F, m), n, sub(u_den(F, m), Succ(n)), sub_add_cancel(Succ(n), u_den(F, m), h))
+    gamma_den_sum(n, sub(u_den(F, m), Succ(n)), sub_add_cancel(Succ(n), u_den(F, m), h))
 }
 
 fn prod_one_add(ds: List<Rat>) → Rat {

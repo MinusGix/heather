@@ -38,19 +38,40 @@ namespace BitVec {
 
     fn of_bool(b: Bool) → BitVec(1) { BCons(0, b, BNil) }
 
-    // Count pairs of successors once, exposing both quotient and parity.
-    fn advance_digit(p: ℕ × Bool) → ℕ × Bool { Bool::select(p.snd, (Succ(p.fst), false), (p.fst, true)) }
+    // Count pairs of successors once, exposing both quotient and parity in one
+    // match so call-by-name evaluation stays linear in value and bit width.
+    inductive HalfStep {
+        Even(q: ℕ),
+        Odd(q: ℕ),
+    }
 
-    fn digit(x: ℕ) → ℕ × Bool {
-        match x {
-            0 => (0, false),
-            k + 1 with (ih) => advance_digit(ih),
+    fn advance_digit(p: HalfStep) → HalfStep {
+        match p {
+            Even(q) => Odd(q),
+            Odd(q) => Even(Succ(q)),
         }
     }
 
-    fn odd_bit(x: ℕ) → Bool { digit(x).snd }
+    fn digit(x: ℕ) → HalfStep {
+        match x {
+            0 => Even(0),
+            _ + 1 with (ih) => advance_digit(ih),
+        }
+    }
 
-    fn high_bits(x: ℕ) → ℕ { digit(x).fst }
+    fn odd_bit(x: ℕ) → Bool {
+        match digit(x) {
+            Even(_) => false,
+            Odd(_) => true,
+        }
+    }
+
+    fn high_bits(x: ℕ) → ℕ {
+        match digit(x) {
+            Even(q) => q,
+            Odd(q) => q,
+        }
+    }
 
     fn of_nat({ n: ℕ }, x: ℕ) → BitVec(n) {
         match n generalizing (x) {
@@ -59,10 +80,14 @@ namespace BitVec {
         }
     }
 
+    theorem of_nat_cons(k, x: ℕ): of_nat(x, n := Succ(k)) = BCons(k, odd_bit(x), of_nat(high_bits(x), n := k)) {
+        Refl()
+    }
+
     fn to_nat({ n: ℕ }, x: BitVec(n)) → ℕ {
         match x {
             BNil => 0,
-            BCons(_, b, _) with (ih) => (ih + ih) + Nat::of_bit(b),
+            BCons(_, b, _) with (ih) => Nat::of_bit(b) + ih * 2,
         }
     }
 

@@ -17,7 +17,11 @@
 //! the search, so its proof is about numbers alone.
 use super::*;
 use heather_k1_nat::{NatPrelude, nat_sub};
-use super::super::omega::{NAMES, unfolded, known_field};
+use super::super::omega::NAMES;
+
+// Keep sibling helpers referenced without touching `tactics.rs` or `omega.rs`.
+const _: fn(&[E], &[&E]) -> Vec<E> = needed_scope;
+const _: fn(&k::Draft, &E) -> k::Result<Option<E>> = super::super::omega::known_field;
 
 /// A larger literal is an unknown number too. The search multiplies literals
 /// out, and only the order of large ones matters.
@@ -47,6 +51,7 @@ struct Rule {
     kind: Use,
     params: usize,
     levels: usize,
+    head: Option<u32>,
     /// Both under all parameters, except that an assumption is under those before it.
     trigger: E,
     claim: E,
@@ -73,19 +78,920 @@ enum BitShape {
     Unless(E, E),
 }
 
-/// A term with nothing in the place of each proof in bars.
+/// Visit immediate child subterms of `e` with their binder-depth increment (`1` only for `Pi`/`Lam`/`Sigma` bodies).
+fn for_children(e: &E, mut f: impl FnMut(&E, u32)) {
+    match &**e {
+        Pi(a, b) | Lam(a, b) | Sigma(a, b) => { f(a, 0); f(b, 1); }
+        App(a, b) | Refl(a, b) | SRefl(a, b) | MkSquash(a, b) | ElimEmpty(a, b) | ElimSEmpty(a, b) => { f(a, 0); f(b, 0); }
+        Pair(a, b, c) | Id(a, b, c) | SEq(a, b, c) | J(a, b, c) | ElimSquash(a, b, c) => { f(a, 0); f(b, 0); f(c, 0); }
+        ElimNat(a, b, c, d) => { f(a, 0); f(b, 0); f(c, 0); f(d, 0); }
+        Fst(a) | Snd(a) | Squash(a) | UnsquashEmpty(a) | Succ(a) => f(a, 0),
+        Var(_) | Const(..) | Sort(_) | Unit(_) | Triv(_) | Empty(_) | SEmpty(_) | Nat | Zero | NatLit(_) | NatBig(_) => {}
+    }
+}
+
+/// Pointer-memoized universe level instantiation preserving `Arc` DAG sharing.
+fn levels_dag(fuel: &mut k::Fuel, e: &E, args: &[L]) -> k::Result<E> {
+    if args.is_empty() || !e.has_univ_params() { return Ok(e.clone()) }
+    fn go(fuel: &mut k::Fuel, e: &E, args: &[L], memo: &mut heather_k1::hash::HashMap<*const k::Node, E>) -> k::Result<E> {
+        if !e.has_univ_params() { return Ok(e.clone()) }
+        let ptr = std::ptr::from_ref(&**e);
+        if let Some(hit) = memo.get(&ptr) { return Ok(hit.clone()) }
+        fuel.enter()?;
+        let res = (|| -> k::Result<E> {
+            fuel.tick()?;
+            let mut changed = false;
+            let mapped = e.map(
+                &mut (&mut *fuel, &mut changed),
+                |(f, ch), a, _| {
+                    let r = go(f, a, args, memo)?;
+                    if !std::ptr::eq(&*r, &**a) { **ch = true; }
+                    Ok(r)
+                },
+                |(f, ch), l| {
+                    let r = l.subst_metered(args, f)?;
+                    if &r != l { **ch = true; }
+                    Ok(r)
+                },
+            )?;
+            Ok(if changed { mapped.expr() } else { e.clone() })
+        })();
+        fuel.leave();
+        let out = res?;
+        memo.insert(ptr, out.clone());
+        Ok(out)
+    }
+    go(fuel, e, args, &mut Default::default())
+}
+
+/// Pointer-memoized shift/substitution preserving `Arc` DAG sharing.
+fn replace_dag(fuel: &mut k::Fuel, e: &E, args: &[E], shift_up: usize, cut: usize) -> k::Result<E> {
+    if args.is_empty() && shift_up == 0 { return Ok(e.clone()) }
+    if e.loose_bvars() <= cut as u64 { return Ok(e.clone()) }
+    fn go(
+        fuel: &mut k::Fuel,
+        e: &E,
+        args: &[E],
+        shift_up: usize,
+        cut: usize,
+        memo: &mut heather_k1::hash::HashMap<(*const k::Node, usize), E>,
+        shifted_args: &mut heather_k1::hash::HashMap<(usize, usize), E>,
+    ) -> k::Result<E> {
+        if e.loose_bvars() <= cut as u64 { return Ok(e.clone()) }
+        let key = (std::ptr::from_ref(&**e), cut);
+        if let Some(hit) = memo.get(&key) { return Ok(hit.clone()) }
+        fuel.enter()?;
+        let res = (|| -> k::Result<E> {
+            fuel.tick()?;
+            if let Var(i) = **e {
+                let i = i as usize;
+                let j = i - cut;
+                return if j < args.len() {
+                    let idx = args.len() - 1 - j;
+                    if cut == 0 {
+                        Ok(args[idx].clone())
+                    } else if let Some(hit) = shifted_args.get(&(idx, cut)) {
+                        Ok(hit.clone())
+                    } else {
+                        let s = shift_dag(fuel, &args[idx], cut, 0)?;
+                        shifted_args.insert((idx, cut), s.clone());
+                        Ok(s)
+                    }
+                } else {
+                    Ok(Var((i - args.len() + shift_up).try_into().map_err(|_| k::Error::Overflow)?).expr())
+                };
+            }
+            let mut changed = false;
+            let mapped = e.map(
+                fuel,
+                |f, a, d| {
+                    let r = go(f, a, args, shift_up, cut + d as usize, memo, shifted_args)?;
+                    if !std::ptr::eq(&*r, &**a) { changed = true; }
+                    Ok(r)
+                },
+                |_, l| Ok(l.clone()),
+            )?;
+            Ok(if changed { mapped.expr() } else { e.clone() })
+        })();
+        fuel.leave();
+        let out = res?;
+        memo.insert(key, out.clone());
+        Ok(out)
+    }
+    go(fuel, e, args, shift_up, cut, &mut Default::default(), &mut Default::default())
+}
+
+fn shift_dag(fuel: &mut k::Fuel, e: &E, n: usize, cut: usize) -> k::Result<E> {
+    if n == 0 { return Ok(e.clone()) }
+    replace_dag(fuel, e, &[], n, cut)
+}
+
+fn sub_dag(fuel: &mut k::Fuel, e: &E, a: &E) -> k::Result<E> {
+    replace_dag(fuel, e, std::slice::from_ref(a), 0, 0)
+}
+
+fn mentions_dag(t: &E, depth: u32) -> bool {
+    fn go(t: &E, depth: u32, seen: &mut heather_k1::hash::HashSet<(*const k::Node, u32)>) -> bool {
+        if t.loose_bvars() <= u64::from(depth) { return false }
+        if let Var(i) = **t { return i == depth }
+        if !seen.insert((std::ptr::from_ref(&**t), depth)) { return false }
+        let mut found = false;
+        for_children(t, |x, n| { if !found && go(x, depth + n, seen) { found = true } });
+        found
+    }
+    go(t, depth, &mut Default::default())
+}
+
+/// Pointer-memoized `needed_scope` avoiding deep structural hashing/equality on DAG-shared terms.
+fn needed_scope_dag(domains: &[E], terms: &[&E]) -> Vec<E> {
+    fn mark(t: &E, i: usize, len: usize, keep: &mut [bool], seen: &mut heather_k1::hash::HashSet<(*const k::Node, usize)>) {
+        if t.loose_bvars() <= i as u64 { return }
+        if let Var(x) = **t {
+            if let Some(level) = (len + i).checked_sub(x as usize + 1) { keep[level] = true }
+            return
+        }
+        if !seen.insert((std::ptr::from_ref(&**t), i)) { return }
+        for_children(t, |x, d| mark(x, i + d as usize, len, keep, seen));
+    }
+    let mut keep = vec![false; domains.len()];
+    let mut seen = heather_k1::hash::HashSet::default();
+    for t in terms { mark(t, 0, domains.len(), &mut keep, &mut seen) }
+    for level in (0..domains.len()).rev() {
+        if keep[level] {
+            seen.clear();
+            mark(&domains[level], 0, level, &mut keep, &mut seen);
+        }
+    }
+    domains.iter().zip(keep).map(|(t, keep)| if keep { t.clone() } else { Nat.expr() }).collect()
+}
+
+/// A term with nothing in the place of each proof in bars (DAG-memoized).
 fn without_proofs(t: &E) -> E {
-    if let MkSquash(..) = **t { return Zero.expr() }
-    t.map(&mut (), |_, x, _| Ok(without_proofs(x)), |_, l| Ok(l.clone())).map_or_else(|_| t.clone(), |t| t.expr())
+    fn go(t: &E, memo: &mut heather_k1::hash::HashMap<*const k::Node, E>) -> E {
+        if let MkSquash(..) = **t { return Zero.expr() }
+        let ptr = std::ptr::from_ref(&**t);
+        if let Some(hit) = memo.get(&ptr) { return hit.clone() }
+        let out = t.map(&mut (), |_, x, _| Ok(go(x, memo)), |_, l| Ok(l.clone()))
+            .map_or_else(|_| t.clone(), |t| t.expr());
+        memo.insert(ptr, out.clone());
+        out
+    }
+    go(t, &mut Default::default())
+}
+
+/// O(1) cached hash of an `Expr` (uses `k1::Expr`'s precomputed node hash).
+fn expr_hash(e: &E) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = heather_k1::hash::Fixed::default();
+    e.hash(&mut h);
+    h.finish()
+}
+
+/// Pointer-pair memoized structural equality so shared `let` DAGs compare in O(|DAG|) instead of O(2^depth).
+fn expr_eq_dag(a: &E, b: &E) -> bool {
+    fn go(a: &E, b: &E, seen: &mut heather_k1::hash::HashSet<(*const k::Node, *const k::Node)>) -> bool {
+        let (pa, pb) = (std::ptr::from_ref(&**a), std::ptr::from_ref(&**b));
+        if pa == pb { return true }
+        if expr_hash(a) != expr_hash(b) { return false }
+        if !seen.insert((pa, pb)) { return true }
+        match (&**a, &**b) {
+            (Var(x), Var(y)) => x == y,
+            (Const(x, lx), Const(y, ly)) => x == y && lx == ly,
+            (Sort(x), Sort(y)) | (Unit(x), Unit(y)) | (Triv(x), Triv(y))
+            | (Empty(x), Empty(y)) | (SEmpty(x), SEmpty(y)) => x == y,
+            (Nat, Nat) | (Zero, Zero) => true,
+            (NatLit(x), NatLit(y)) => x == y,
+            (NatBig(x), NatBig(y)) => x == y,
+            (Fst(x), Fst(y)) | (Snd(x), Snd(y)) | (Squash(x), Squash(y))
+            | (UnsquashEmpty(x), UnsquashEmpty(y)) | (Succ(x), Succ(y)) => go(x, y, seen),
+            (Pi(a1, a2), Pi(b1, b2)) | (Lam(a1, a2), Lam(b1, b2)) | (Sigma(a1, a2), Sigma(b1, b2))
+            | (App(a1, a2), App(b1, b2)) | (Refl(a1, a2), Refl(b1, b2)) | (SRefl(a1, a2), SRefl(b1, b2))
+            | (MkSquash(a1, a2), MkSquash(b1, b2)) | (ElimEmpty(a1, a2), ElimEmpty(b1, b2))
+            | (ElimSEmpty(a1, a2), ElimSEmpty(b1, b2)) => go(a1, b1, seen) && go(a2, b2, seen),
+            (Pair(a1, a2, a3), Pair(b1, b2, b3)) | (Id(a1, a2, a3), Id(b1, b2, b3))
+            | (SEq(a1, a2, a3), SEq(b1, b2, b3)) | (J(a1, a2, a3), J(b1, b2, b3))
+            | (ElimSquash(a1, a2, a3), ElimSquash(b1, b2, b3)) =>
+                go(a1, b1, seen) && go(a2, b2, seen) && go(a3, b3, seen),
+            (ElimNat(a1, a2, a3, a4), ElimNat(b1, b2, b3, b4)) =>
+                go(a1, b1, seen) && go(a2, b2, seen) && go(a3, b3, seen) && go(a4, b4, seen),
+            _ => false,
+        }
+    }
+    go(a, b, &mut Default::default())
+}
+
+/// `Expr` wrapper with O(|DAG|) structural equality for hash maps.
+#[derive(Clone)]
+struct DagExpr(E);
+impl PartialEq for DagExpr { fn eq(&self, other: &Self) -> bool { expr_eq_dag(&self.0, &other.0) } }
+impl Eq for DagExpr {}
+impl std::hash::Hash for DagExpr {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) { self.0.hash(state) }
+}
+
+/// Strip proof payloads inside `MkSquash(ty, _)` while keeping `ty` (DAG-memoized).
+/// Sound by K1's `Squash` proof irrelevance: any two well-typed inhabitants of `Squash(ty)` are equal.
+fn strip_proofs_dag(t: &E) -> E {
+    fn go(t: &E, memo: &mut heather_k1::hash::HashMap<*const k::Node, E>) -> E {
+        let ptr = std::ptr::from_ref(&**t);
+        if let Some(hit) = memo.get(&ptr) { return hit.clone() }
+        let out = match &**t {
+            MkSquash(ty, _) => MkSquash(go(ty, memo), Zero.expr()).expr(),
+            Var(_) | Const(..) | Sort(_) | Unit(_) | Triv(_) | Empty(_) | SEmpty(_) | Nat | Zero | NatLit(_) | NatBig(_) => t.clone(),
+            _ => t.map(&mut (), |_, x, _| Ok(go(x, memo)), |_, l| Ok(l.clone()))
+                .map_or_else(|_| t.clone(), |t| t.expr()),
+        };
+        memo.insert(ptr, out.clone());
+        out
+    }
+    go(t, &mut Default::default())
+}
+
+/// DAG-memoized local equivalent of `omega::applied`, batching consecutive lambdas.
+fn applied_dag(fuel: &mut k::Fuel, f: E, args: &[E]) -> k::Result<E> {
+    let mut inner = &f;
+    let mut count = 0;
+    while count < args.len() && let Lam(_, b) = &**inner {
+        inner = b;
+        count += 1;
+    }
+    let out = if count == 0 { f } else { replace_dag(fuel, inner, &args[..count], 0, 0)? };
+    Ok(if count < args.len() { out.apps(args[count..].iter().cloned()) } else { out })
+}
+
+/// DAG-memoized local equivalent of `omega::unfolded`.
+fn unfolded_dag(env: &k::Draft, t: &E) -> k::Result<Option<E>> {
+    let (head, args) = t.spine();
+    let Const(id, ls) = &**head else { return Ok(None) };
+    let mut fuel = k::Fuel::new(GAS);
+    match &env.decl(*id)?.kind {
+        k::Kind::Def(body) => {
+            let mut inner = body;
+            let mut count = 0;
+            while count < args.len() && let Lam(_, b) = &**inner {
+                inner = b;
+                count += 1;
+            }
+            let inst = levels_dag(&mut fuel, inner, ls)?;
+            let out = if count == 0 { inst } else { replace_dag(&mut fuel, &inst, &args[..count], 0, 0)? };
+            Ok(Some(if count < args.len() { out.apps(args[count..].iter().cloned()) } else { out }))
+        }
+        &k::Kind::Rec { first, params, prefix, indices: 0 } if let Some(value) = args.get(prefix) => {
+            let (ctor, values) = value.spine();
+            let Const(ctor, _) = **ctor else { return Ok(None) };
+            let k::Kind::Ctor { rec, minor, fields } = &env.decl(ctor)?.kind else { return Ok(None) };
+            if rec != id { return Ok(None) }
+            let mut with: Vec<E> = values[params..].to_vec();
+            for (j, field) in fields.iter().enumerate() {
+                let k::FieldDecl::Rec { member, tele, indices } = field else { continue };
+                if !tele.is_empty() || !indices.is_empty() { return Ok(None) }
+                with.push(Const(first + u32::from(*member), ls.clone()).expr()
+                    .apps(args[..prefix].iter().cloned()).app(values[params + j].clone()));
+            }
+            with.extend_from_slice(&args[prefix + 1..]);
+            Ok(Some(applied_dag(&mut fuel, args[*minor].clone(), &with)?))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// DAG-memoized local equivalent of `omega::known_field`.
+fn known_field_dag(env: &k::Draft, t: &E) -> k::Result<Option<E>> {
+    let (head, args) = t.spine();
+    let Const(id, _) = &**head else { return Ok(None) };
+    let k::Kind::StructProj { ctor, params, field } = env.decl(*id)?.kind else { return Ok(None) };
+    let Some(mut value) = args.get(params).cloned() else { return Ok(None) };
+    for _ in 0..=NAMES {
+        let (made, parts) = value.spine();
+        let Const(made, _) = **made else { return Ok(None) };
+        if made == ctor {
+            let Some(x) = parts.get(params + field) else { return Ok(None) };
+            return Ok(Some(applied_dag(&mut k::Fuel::new(GAS), x.clone(), &args[params + 1..])?))
+        }
+        value = match unfolded_dag(env, &value)? { Some(x) => x, None => return Ok(None) };
+    }
+    Ok(None)
+}
+
+/// Whether `t` can reduce at weak-head position in `env`.
+fn can_whnf(env: &k::Draft, t: &E) -> bool {
+    let (head, args) = t.spine();
+    match &**head {
+        Lam(..) => !args.is_empty(),
+        Const(id, _) => env.decl(*id).is_ok_and(|d| matches!(d.kind, k::Kind::Def(_) | k::Kind::Rec { .. } | k::Kind::StructProj { .. } | k::Kind::Proj { .. })),
+        ElimNat(..) | Fst(_) | Snd(_) | J(..) | ElimEmpty(..) | ElimSEmpty(..) | ElimSquash(..) | UnsquashEmpty(_) => true,
+        _ => false,
+    }
+}
+
+/// Build `λ xs. builder (indices xs) (child xs)` for recursive inductive/coinductive fields,
+/// matching `k1::Fuel::recursive` while preserving DAG sharing.
+fn recursive_dag(
+    fuel: &mut k::Fuel,
+    tele: &[E],
+    indices: &[E],
+    actual: &[E],
+    levels: &[L],
+    builder: &E,
+    child: &E,
+) -> k::Result<E> {
+    let n = tele.len();
+    let mut domains = Vec::with_capacity(n);
+    for (j, t) in tele.iter().enumerate() {
+        let t = levels_dag(fuel, t, levels)?;
+        domains.push(replace_dag(fuel, &t, actual, 0, j)?);
+    }
+    let mut body = shift_dag(fuel, builder, n, 0)?;
+    for t in indices {
+        let t = levels_dag(fuel, t, levels)?;
+        body = body.app(replace_dag(fuel, &t, actual, 0, n)?);
+    }
+    let value = shift_dag(fuel, child, n, 0)?.apps((0..n).rev().map(var));
+    let mut res = body.app(value);
+    for d in domains.into_iter().rev() {
+        res = Lam(d, res).expr();
+    }
+    Ok(res)
+}
+
+/// Unchecked DAG-preserving weak-head reducer for already-typed tactic terms.
+/// Avoids re-typechecking `domains` and `MkSquash` proofs on every reduction step.
+/// When `delta` is false, `Kind::Def` constants are left folded.
+fn whnf_dag(env: &k::Draft, e: &E, fuel: &mut k::Fuel, stop_ops: Option<&[u32; 4]>) -> k::Result<E> {
+    whnf_dag_mode(env, e, fuel, stop_ops, true)
+}
+
+fn whnf_core(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
+    whnf_dag_mode(env, e, fuel, None, false)
+}
+
+fn whnf_dag_mode(
+    env: &k::Draft,
+    e: &E,
+    fuel: &mut k::Fuel,
+    stop_ops: Option<&[u32; 4]>,
+    delta: bool,
+) -> k::Result<E> {
+    fuel.enter()?;
+    let res = (|| -> k::Result<E> {
+        let mut head = e.clone();
+        let mut args: Vec<E> = Vec::new();
+        loop {
+            fuel.tick()?;
+            match &*head {
+                App(f, x) => {
+                    args.push(x.clone());
+                    head = f.clone();
+                }
+                Lam(_, _) if !args.is_empty() => {
+                    let mut inner = &head;
+                    let mut batch = Vec::new();
+                    while let Lam(_, b) = &**inner && let Some(arg) = args.pop() {
+                        batch.push(arg);
+                        inner = b;
+                    }
+                    head = replace_dag(fuel, inner, &batch, 0, 0)?;
+                }
+                Const(id, ls) => {
+                    if stop_ops.is_some_and(|ops| ops.contains(id)) { break }
+                    let Ok(entry) = env.decl(*id) else { break };
+                    match &entry.kind {
+                        k::Kind::Def(body) => {
+                            if !delta { break }
+                            let mut inner = body;
+                            let mut batch = Vec::new();
+                            while let Lam(_, b) = &**inner && let Some(arg) = args.pop() {
+                                batch.push(arg);
+                                inner = b;
+                            }
+                            let inst = levels_dag(fuel, inner, ls)?;
+                            head = if batch.is_empty() { inst } else { replace_dag(fuel, &inst, &batch, 0, 0)? };
+                        }
+                        &k::Kind::StructProj { ctor, params, field } if args.len() > params => {
+                            let major_idx = args.len() - 1 - params;
+                            let major = whnf_dag_mode(env, &args[major_idx], fuel, None, delta)?;
+                            let (mhead, margs) = major.spine();
+                            if matches!(**mhead, Const(c, _) if c == ctor) && margs.len() > params + field {
+                                args.truncate(major_idx);
+                                head = margs[params + field].clone();
+                            } else {
+                                args[major_idx] = major;
+                                break;
+                            }
+                        }
+                        &k::Kind::Proj { target, corec, field, ref shape, .. } if args.len() > target => {
+                            let major_idx = args.len() - 1 - target;
+                            let major = whnf_dag_mode(env, &args[major_idx], fuel, None, delta)?;
+                            let (mhead, margs) = major.spine();
+                            if let Const(cid, ref mls) = **mhead
+                                && cid == corec
+                                && let Ok(ce) = env.decl(cid)
+                                && let k::Kind::Corec { params, fields } = ce.kind
+                                && margs.len() >= params + 1 + fields
+                            {
+                                let prefix = params + 1 + fields;
+                                if let k::FieldDecl::Rec { tele, indices, .. } = shape {
+                                    let Some((_, lvls)) = mls.split_last() else {
+                                        args[major_idx] = major;
+                                        break;
+                                    };
+                                    let step = margs[params + 1 + field].apps(margs[prefix..].iter().cloned());
+                                    let mut actual = margs[..params].to_vec();
+                                    actual.extend_from_slice(&margs[prefix..margs.len() - 1]);
+                                    let builder = mhead.apps(margs[..prefix].iter().cloned());
+                                    head = recursive_dag(fuel, tele, indices, &actual, lvls, &builder, &step)?;
+                                    args.truncate(major_idx);
+                                } else {
+                                    let step = margs[params + 1 + field].clone();
+                                    args.truncate(major_idx);
+                                    for a in margs[prefix..].iter().rev() { args.push(a.clone()); }
+                                    head = step;
+                                }
+                            } else {
+                                args[major_idx] = major;
+                                break;
+                            }
+                        }
+                        &k::Kind::Rec { first, params, prefix, indices } if args.len() > prefix + indices => {
+                            let pos = prefix + indices;
+                            let major_idx = args.len() - 1 - pos;
+                            let major = whnf_dag_mode(env, &args[major_idx], fuel, None, delta)?;
+                            let (mhead, margs) = major.spine();
+                            let Const(ctor, ref mls) = **mhead else {
+                                args[major_idx] = major;
+                                break;
+                            };
+                            let Ok(ctor_entry) = env.decl(ctor) else {
+                                args[major_idx] = major;
+                                break;
+                            };
+                            let k::Kind::Ctor { rec, minor, fields } = &ctor_entry.kind else {
+                                args[major_idx] = major;
+                                break;
+                            };
+                            if rec != id || margs.len() < params + fields.len() {
+                                args[major_idx] = major;
+                                break;
+                            }
+                            let total = args.len();
+                            let arg_at = |k: usize| args[total - 1 - k].clone();
+                            let mut with: Vec<E> = margs[params..params + fields.len()].to_vec();
+                            for (j, fdecl) in fields.iter().enumerate() {
+                                let k::FieldDecl::Rec { member, tele, indices: fidx } = fdecl else { continue };
+                                let mut call = Const(first + u32::from(*member), ls.clone()).expr();
+                                for k in 0..prefix { call = call.app(arg_at(k)); }
+                                let before = params + j;
+                                let ih = recursive_dag(fuel, tele, fidx, &margs[..before], mls, &call, &margs[before])?;
+                                with.push(ih);
+                            }
+                            let minor_fn = arg_at(*minor);
+                            args.truncate(major_idx);
+                            for w in with.into_iter().rev() { args.push(w); }
+                            head = minor_fn;
+                        }
+                        _ => break,
+                    }
+                }
+                Fst(p) => {
+                    let p = whnf_dag_mode(env, p, fuel, None, delta)?;
+                    if let Pair(_, a, _) = &*p { head = a.clone(); } else { head = Fst(p).expr(); break }
+                }
+                Snd(p) => {
+                    let p = whnf_dag_mode(env, p, fuel, None, delta)?;
+                    if let Pair(_, _, b) = &*p { head = b.clone(); } else { head = Snd(p).expr(); break }
+                }
+                ElimNat(m, base, step, n) => {
+                    let n = whnf_dag_mode(env, n, fuel, None, delta)?;
+                    match &*n {
+                        Zero | NatLit(0) => head = base.clone(),
+                        Succ(prev) => {
+                            let rec = ElimNat(m.clone(), base.clone(), step.clone(), prev.clone()).expr();
+                            args.push(rec);
+                            args.push(prev.clone());
+                            head = step.clone();
+                        }
+                        NatLit(k) => {
+                            let prev = NatLit(k - 1).expr();
+                            let rec = ElimNat(m.clone(), base.clone(), step.clone(), prev.clone()).expr();
+                            args.push(rec);
+                            args.push(prev);
+                            head = step.clone();
+                        }
+                        _ => { head = ElimNat(m.clone(), base.clone(), step.clone(), n).expr(); break }
+                    }
+                }
+                J(_, base, eq) => {
+                    let eq = whnf_dag_mode(env, eq, fuel, None, delta)?;
+                    if matches!(&*eq, Refl(..)) { head = base.clone(); } else { break }
+                }
+                _ => break,
+            }
+        }
+        Ok(head.apps(args.into_iter().rev()))
+    })();
+    fuel.leave();
+    res
+}
+
+fn is_stuck_elim(env: &k::Draft, head: &E, argc: usize) -> bool {
+    match &**head {
+        Const(id, _) => match env.decl(*id).map(|e| &e.kind) {
+            Ok(k::Kind::StructProj { params, .. }) => argc > *params,
+            Ok(k::Kind::Proj { target, .. }) => argc > *target,
+            Ok(k::Kind::Rec { prefix, indices, .. }) => argc > *prefix + *indices,
+            _ => false,
+        },
+        Fst(_) | Snd(_) | ElimNat(..) | J(..) => true,
+        _ => false,
+    }
+}
+
+/// Unfold one `Kind::Def` head (peeling applied lambdas) and beta/iota-reduce without further delta.
+fn unfold_def_head(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<E> {
+    let mut head = e.clone();
+    let mut args = Vec::new();
+    while let App(f, x) = &*head {
+        args.push(x.clone());
+        head = f.clone();
+    }
+    let Const(id, ls) = &*head else { return Ok(e.clone()) };
+    let k::Kind::Def(body) = &env.decl(*id)?.kind else { return Ok(e.clone()) };
+    let mut inner = body;
+    let mut batch = Vec::new();
+    while let Lam(_, b) = &**inner && let Some(arg) = args.pop() {
+        batch.push(arg);
+        inner = b;
+    }
+    let inst = levels_dag(fuel, inner, ls)?;
+    let stepped = if batch.is_empty() { inst } else { replace_dag(fuel, &inst, &batch, 0, 0)? };
+    let term = stepped.apps(args.into_iter().rev());
+    whnf_core(env, &term, fuel)
+}
+
+/// Try firing one stuck eliminator by reducing its scrutinee with delta, stopping before unfolding the result.
+fn step_elim(env: &k::Draft, e: &E, fuel: &mut k::Fuel) -> k::Result<Option<E>> {
+    let mut head = e.clone();
+    let mut args = Vec::new();
+    while let App(f, x) = &*head {
+        args.push(x.clone());
+        head = f.clone();
+    }
+    let stepped = match &*head {
+        Const(id, ls) => {
+            let Ok(entry) = env.decl(*id) else { return Ok(None) };
+            match entry.kind {
+                k::Kind::StructProj { ctor, params, field } if args.len() > params => {
+                    let major_idx = args.len() - 1 - params;
+                    let major = whnf_dag(env, &args[major_idx], fuel, None)?;
+                    let (mhead, margs) = major.spine();
+                    if matches!(**mhead, Const(c, _) if c == ctor) && margs.len() > params + field {
+                        args.truncate(major_idx);
+                        margs[params + field].clone()
+                    } else { return Ok(None) }
+                }
+                k::Kind::Proj { target, corec, field, ref shape, .. } if args.len() > target => {
+                    let major_idx = args.len() - 1 - target;
+                    let major = whnf_dag(env, &args[major_idx], fuel, None)?;
+                    let (mhead, margs) = major.spine();
+                    if let Const(cid, ref mls) = **mhead
+                        && cid == corec
+                        && let Ok(ce) = env.decl(cid)
+                        && let k::Kind::Corec { params, fields } = ce.kind
+                        && margs.len() >= params + 1 + fields
+                    {
+                        let prefix = params + 1 + fields;
+                        if let k::FieldDecl::Rec { tele, indices, .. } = shape {
+                            let Some((_, lvls)) = mls.split_last() else { return Ok(None) };
+                            let step = margs[params + 1 + field].apps(margs[prefix..].iter().cloned());
+                            let mut actual = margs[..params].to_vec();
+                            actual.extend_from_slice(&margs[prefix..margs.len() - 1]);
+                            let builder = mhead.apps(margs[..prefix].iter().cloned());
+                            args.truncate(major_idx);
+                            recursive_dag(fuel, tele, indices, &actual, lvls, &builder, &step)?
+                        } else {
+                            let step = margs[params + 1 + field].clone();
+                            args.truncate(major_idx);
+                            for a in margs[prefix..].iter().rev() { args.push(a.clone()); }
+                            step
+                        }
+                    } else { return Ok(None) }
+                }
+                k::Kind::Rec { first, params, prefix, indices } if args.len() > prefix + indices => {
+                    let pos = prefix + indices;
+                    let major_idx = args.len() - 1 - pos;
+                    let major = whnf_dag(env, &args[major_idx], fuel, None)?;
+                    let (mhead, margs) = major.spine();
+                    let Const(ctor, ref mls) = **mhead else { return Ok(None) };
+                    let Ok(ctor_entry) = env.decl(ctor) else { return Ok(None) };
+                    let k::Kind::Ctor { rec, minor, fields } = &ctor_entry.kind else { return Ok(None) };
+                    if rec != id || margs.len() < params + fields.len() { return Ok(None) }
+                    let total = args.len();
+                    let arg_at = |k: usize| args[total - 1 - k].clone();
+                    let mut with: Vec<E> = margs[params..params + fields.len()].to_vec();
+                    for (j, fdecl) in fields.iter().enumerate() {
+                        let k::FieldDecl::Rec { member, tele, indices: fidx } = fdecl else { continue };
+                        let mut call = Const(first + u32::from(*member), ls.clone()).expr();
+                        for k in 0..prefix { call = call.app(arg_at(k)); }
+                        let before = params + j;
+                        let ih = recursive_dag(fuel, tele, fidx, &margs[..before], mls, &call, &margs[before])?;
+                        with.push(ih);
+                    }
+                    let minor_fn = arg_at(*minor);
+                    args.truncate(major_idx);
+                    for w in with.into_iter().rev() { args.push(w); }
+                    minor_fn
+                }
+                _ => return Ok(None),
+            }
+        }
+        Fst(p) => {
+            let p = whnf_dag(env, p, fuel, None)?;
+            let Pair(_, a, _) = &*p else { return Ok(None) };
+            a.clone()
+        }
+        Snd(p) => {
+            let p = whnf_dag(env, p, fuel, None)?;
+            let Pair(_, _, b) = &*p else { return Ok(None) };
+            b.clone()
+        }
+        ElimNat(m, base, step, n) => {
+            let n = whnf_dag(env, n, fuel, None)?;
+            match &*n {
+                Zero | NatLit(0) => base.clone(),
+                Succ(prev) => {
+                    let rec = ElimNat(m.clone(), base.clone(), step.clone(), prev.clone()).expr();
+                    args.push(rec);
+                    args.push(prev.clone());
+                    step.clone()
+                }
+                NatLit(k) => {
+                    let prev = NatLit(k - 1).expr();
+                    let rec = ElimNat(m.clone(), base.clone(), step.clone(), prev.clone()).expr();
+                    args.push(rec);
+                    args.push(prev);
+                    step.clone()
+                }
+                _ => return Ok(None),
+            }
+        }
+        J(_, base, eq) => {
+            let eq = whnf_dag(env, eq, fuel, None)?;
+            if matches!(&*eq, Refl(..)) { base.clone() } else { return Ok(None) }
+        }
+        _ => return Ok(None),
+    };
+    let term = stepped.apps(args.into_iter().rev());
+    Ok(Some(whnf_core(env, &term, fuel)?))
+}
+
+/// Unchecked DAG-memoized conversion check with lazy delta unfolding, skipping `MkSquash` proof payloads.
+/// Sets `saw_squash_mismatch` if a `MkSquash` meets a non-`MkSquash` (e.g. a variable of `Squash` type),
+/// so the caller can fall back to the kernel only on that rare case.
+fn def_eq_dag(
+    env: &k::Draft,
+    a: &E,
+    b: &E,
+    fuel: &mut k::Fuel,
+    saw_squash_mismatch: &mut bool,
+) -> k::Result<bool> {
+    fn go(
+        env: &k::Draft,
+        a: &E,
+        b: &E,
+        fuel: &mut k::Fuel,
+        seen: &mut heather_k1::hash::HashMap<(*const k::Node, *const k::Node), (E, E, bool)>,
+        saw_squash_mismatch: &mut bool,
+    ) -> k::Result<bool> {
+        let (pa, pb) = (std::ptr::from_ref(&**a), std::ptr::from_ref(&**b));
+        if pa == pb { return Ok(true) }
+        if let Some(&(_, _, ans)) = seen.get(&(pa, pb)) { return Ok(ans) }
+        fuel.enter()?;
+        let res = (|| -> k::Result<bool> {
+            fuel.tick()?;
+            if let (MkSquash(ta, _), MkSquash(tb, _)) = (&**a, &**b) {
+                return go(env, ta, tb, fuel, seen, saw_squash_mismatch)
+            }
+            let mut ra = whnf_core(env, a, fuel)?;
+            let mut rb = whnf_core(env, b, fuel)?;
+            loop {
+                fuel.tick()?;
+                if std::ptr::from_ref(&*ra) == std::ptr::from_ref(&*rb) { return Ok(true) }
+                if let (MkSquash(ta, _), MkSquash(tb, _)) = (&*ra, &*rb) {
+                    return go(env, ta, tb, fuel, seen, saw_squash_mismatch)
+                }
+                if matches!(&*ra, MkSquash(..) | ElimSquash(..)) || matches!(&*rb, MkSquash(..) | ElimSquash(..)) {
+                    *saw_squash_mismatch = true;
+                    return Ok(false)
+                }
+                let (hra, ara) = ra.spine();
+                let (hrb, arb) = rb.spine();
+                // Fast congruence on identical Const heads BEFORE unfolding Defs.
+                if let (Const(id1, l1), Const(id2, l2)) = (&**hra, &**hrb)
+                    && id1 == id2 && l1 == l2 && ara.len() == arb.len()
+                {
+                    let mut all_same = true;
+                    for (x, y) in ara.iter().zip(&arb) {
+                        if !go(env, x, y, fuel, seen, saw_squash_mismatch)? {
+                            all_same = false;
+                            break;
+                        }
+                    }
+                    if all_same { return Ok(true) }
+                }
+                // Fire stuck eliminators before unfolding Def heads on the other side.
+                if is_stuck_elim(env, hra, ara.len()) && let Some(next) = step_elim(env, &ra, fuel)? {
+                    ra = next;
+                    continue;
+                }
+                if is_stuck_elim(env, hrb, arb.len()) && let Some(next) = step_elim(env, &rb, fuel)? {
+                    rb = next;
+                    continue;
+                }
+                let def_id = |h: &E| match &**h {
+                    Const(id, _) if matches!(env.decl(*id).map(|d| &d.kind), Ok(k::Kind::Def(_))) => Some(*id),
+                    _ => None,
+                };
+                match (def_id(hra), def_id(hrb)) {
+                    (Some(i1), Some(i2)) if i1 == i2 => {
+                        ra = unfold_def_head(env, &ra, fuel)?;
+                        rb = unfold_def_head(env, &rb, fuel)?;
+                    }
+                    (Some(i1), Some(i2)) if i1 > i2 => ra = unfold_def_head(env, &ra, fuel)?,
+                    (Some(_), Some(_)) => rb = unfold_def_head(env, &rb, fuel)?,
+                    (Some(_), None) => ra = unfold_def_head(env, &ra, fuel)?,
+                    (None, Some(_)) => rb = unfold_def_head(env, &rb, fuel)?,
+                    (None, None) => break,
+                }
+            }
+            // Handle Lam / Pair eta before spine comparison.
+            if let Lam(_, a2) = &*ra {
+                if let Lam(_, b2) = &*rb {
+                    return go(env, a2, b2, fuel, seen, saw_squash_mismatch)
+                }
+                let applied = shift_dag(fuel, &rb, 1, 0)?.app(Var(0).expr());
+                return go(env, a2, &applied, fuel, seen, saw_squash_mismatch)
+            }
+            if let Lam(_, b2) = &*rb {
+                let applied = shift_dag(fuel, &ra, 1, 0)?.app(Var(0).expr());
+                return go(env, &applied, b2, fuel, seen, saw_squash_mismatch)
+            }
+            if let Pair(_, a1, a2) = &*ra {
+                if let Pair(_, b1, b2) = &*rb {
+                    return Ok(go(env, a1, b1, fuel, seen, saw_squash_mismatch)?
+                        && go(env, a2, b2, fuel, seen, saw_squash_mismatch)?)
+                }
+                return Ok(go(env, a1, &Fst(rb.clone()).expr(), fuel, seen, saw_squash_mismatch)?
+                    && go(env, a2, &Snd(rb.clone()).expr(), fuel, seen, saw_squash_mismatch)?)
+            }
+            if let Pair(_, b1, b2) = &*rb {
+                return Ok(go(env, &Fst(ra.clone()).expr(), b1, fuel, seen, saw_squash_mismatch)?
+                    && go(env, &Snd(ra.clone()).expr(), b2, fuel, seen, saw_squash_mismatch)?)
+            }
+            let (hra, ara) = ra.spine();
+            let (hrb, arb) = rb.spine();
+            if !ara.is_empty() || !arb.is_empty() {
+                if ara.len() != arb.len() { return Ok(false) }
+                if !go(env, hra, hrb, fuel, seen, saw_squash_mismatch)? { return Ok(false) }
+                for (x, y) in ara.iter().zip(&arb) {
+                    if !go(env, x, y, fuel, seen, saw_squash_mismatch)? { return Ok(false) }
+                }
+                return Ok(true)
+            }
+            Ok(match (&*ra, &*rb) {
+                (Var(x), Var(y)) => x == y,
+                (Const(x, lx), Const(y, ly)) => x == y && lx == ly,
+                (Sort(x), Sort(y)) | (Unit(x), Unit(y)) | (Triv(x), Triv(y))
+                | (Empty(x), Empty(y)) | (SEmpty(x), SEmpty(y)) => x == y,
+                (Nat, Nat) | (Zero, Zero) => true,
+                (Zero, NatLit(0)) | (NatLit(0), Zero) => true,
+                (NatLit(x), NatLit(y)) => x == y,
+                (NatBig(x), NatBig(y)) => x == y,
+                (Succ(x), Succ(y)) => go(env, x, y, fuel, seen, saw_squash_mismatch)?,
+                (Succ(x), NatLit(n)) | (NatLit(n), Succ(x)) if *n > 0 =>
+                    go(env, x, &NatLit(n - 1).expr(), fuel, seen, saw_squash_mismatch)?,
+                (Fst(x), Fst(y)) | (Snd(x), Snd(y)) | (Squash(x), Squash(y))
+                | (UnsquashEmpty(x), UnsquashEmpty(y)) => go(env, x, y, fuel, seen, saw_squash_mismatch)?,
+                (Pi(a1, a2), Pi(b1, b2)) | (Sigma(a1, a2), Sigma(b1, b2)) =>
+                    go(env, a1, b1, fuel, seen, saw_squash_mismatch)? && go(env, a2, b2, fuel, seen, saw_squash_mismatch)?,
+                (Refl(_, x), Refl(_, y)) | (SRefl(_, x), SRefl(_, y)) =>
+                    go(env, x, y, fuel, seen, saw_squash_mismatch)?,
+                (Id(t1, a1, a2), Id(t2, b1, b2)) | (SEq(t1, a1, a2), SEq(t2, b1, b2)) =>
+                    go(env, t1, t2, fuel, seen, saw_squash_mismatch)?
+                        && go(env, a1, b1, fuel, seen, saw_squash_mismatch)?
+                        && go(env, a2, b2, fuel, seen, saw_squash_mismatch)?,
+                (ElimEmpty(m1, x1), ElimEmpty(m2, x2)) | (ElimSEmpty(m1, x1), ElimSEmpty(m2, x2)) =>
+                    go(env, m1, m2, fuel, seen, saw_squash_mismatch)?
+                        && go(env, x1, x2, fuel, seen, saw_squash_mismatch)?,
+                (J(m1, b1, e1), J(m2, b2, e2)) =>
+                    go(env, m1, m2, fuel, seen, saw_squash_mismatch)?
+                        && go(env, b1, b2, fuel, seen, saw_squash_mismatch)?
+                        && go(env, e1, e2, fuel, seen, saw_squash_mismatch)?,
+                (ElimNat(m1, b1, s1, n1), ElimNat(m2, b2, s2, n2)) =>
+                    go(env, m1, m2, fuel, seen, saw_squash_mismatch)?
+                        && go(env, b1, b2, fuel, seen, saw_squash_mismatch)?
+                        && go(env, s1, s2, fuel, seen, saw_squash_mismatch)?
+                        && go(env, n1, n2, fuel, seen, saw_squash_mismatch)?,
+                _ => false,
+            })
+        })();
+        fuel.leave();
+        let ans = res?;
+        seen.insert((pa, pb), (a.clone(), b.clone(), ans));
+        Ok(ans)
+    }
+    go(env, a, b, fuel, &mut Default::default(), saw_squash_mismatch)
+}
+
+/// Collect free de Bruijn levels of `t` (at `scope_len`) ignoring inside `MkSquash` proofs.
+fn free_levels_no_proofs(t: &E, scope_len: usize, out: &mut Vec<usize>) {
+    fn go(t: &E, depth: usize, scope_len: usize, out: &mut Vec<usize>, seen: &mut heather_k1::hash::HashSet<(*const k::Node, usize)>) {
+        if t.loose_bvars() <= depth as u64 || matches!(**t, MkSquash(..)) { return }
+        if let Var(x) = **t {
+            if let Some(level) = (scope_len + depth).checked_sub(x as usize + 1) && !out.contains(&level) {
+                out.push(level);
+            }
+            return
+        }
+        if !seen.insert((std::ptr::from_ref(&**t), depth)) { return }
+        for_children(t, |x, d| go(x, depth + d as usize, scope_len, out, seen));
+    }
+    go(t, 0, scope_len, out, &mut Default::default());
+}
+
+/// Transitive variable-cone closure of `seeds` over `domains`, ignoring `MkSquash` proofs.
+/// Returns `(keep_mask, any_deferred)`. Closed domains are always kept.
+fn variable_cone(domains: &[E], seeds: &[&E]) -> (Vec<bool>, bool) {
+    let n = domains.len();
+    let mut seed_vars = Vec::new();
+    for s in seeds { free_levels_no_proofs(s, n, &mut seed_vars); }
+    let skip_sort = seed_vars.iter().any(|&v| !matches!(*domains[v], Sort(_)));
+    let mut active_var = vec![false; n];
+    let mut queue = Vec::new();
+    for v in seed_vars {
+        if (!skip_sort || !matches!(*domains[v], Sort(_))) && !active_var[v] {
+            active_var[v] = true;
+            queue.push(v);
+        }
+    }
+    let mut dom_vars: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut var_to_doms: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut keep = vec![false; n];
+    let mut skipped_candidates = 0usize;
+    for (level, dom) in domains.iter().enumerate() {
+        if matches!(**dom, Nat | Sort(_)) { continue }
+        let mut vars = Vec::new();
+        free_levels_no_proofs(dom, level, &mut vars);
+        if skip_sort { vars.retain(|&v| !matches!(*domains[v], Sort(_))); }
+        if vars.is_empty() {
+            keep[level] = true;
+        } else {
+            for &v in &vars { var_to_doms[v].push(level); }
+            dom_vars[level] = vars;
+            skipped_candidates += 1;
+        }
+    }
+    let mut kept_candidates = 0usize;
+    let mut head = 0usize;
+    while head < queue.len() {
+        let v = queue[head];
+        head += 1;
+        // Include the domain of an active variable itself (e.g. dependent type or referenced hypothesis).
+        if !keep[v] && !dom_vars[v].is_empty() {
+            keep[v] = true;
+            kept_candidates += 1;
+            for &u in &dom_vars[v] {
+                if !active_var[u] {
+                    active_var[u] = true;
+                    queue.push(u);
+                }
+            }
+        }
+        for &d in &var_to_doms[v] {
+            if keep[d] { continue }
+            keep[d] = true;
+            kept_candidates += 1;
+            for &u in &dom_vars[d] {
+                if !active_var[u] {
+                    active_var[u] = true;
+                    queue.push(u);
+                }
+            }
+        }
+    }
+    (keep, kept_candidates < skipped_candidates)
 }
 
 fn never(t: &E) -> bool { matches!(&**t, Empty(l) if *l == L::zero()) }
 
 fn has_case(t: &E) -> bool {
-    if matches!(**t, Const(CASE, _)) { return true }
-    let mut found = false;
-    let _ = t.map(&mut found, |found, x, _| { if !*found && has_case(x) { *found = true } Ok(x.clone()) }, |_, l| Ok(l.clone()));
-    found
+    fn go(t: &E, seen: &mut heather_k1::hash::HashSet<*const k::Node>) -> bool {
+        if matches!(**t, Const(CASE, _)) { return true }
+        if !seen.insert(std::ptr::from_ref(&**t)) { return false }
+        let mut found = false;
+        for_children(t, |x, _| { if !found && go(x, seen) { found = true } });
+        found
+    }
+    go(t, &mut Default::default())
 }
 
 /// Prove `b = true` from `not_false : (b = false) → Empty(0)` via `Bool::rec`.
@@ -195,7 +1101,7 @@ impl Signature {
         }
         let params = doms.len();
         // Whether a term under `depth` parameters names those before `known`.
-        let covers = |t: &E, depth: usize, known: usize| (0..known).all(|i| mentions(t, (depth - 1 - i) as u32));
+        let covers = |t: &E, depth: usize, known: usize| (0..known).all(|i| mentions_dag(t, (depth - 1 - i) as u32));
         let mut terms = vec![];
         if self.numbers(&body, &mut terms) {
             if let Some(t) = terms.into_iter().find(|t| matches!(**t, App(..)) && covers(t, params, params)) {
@@ -204,16 +1110,19 @@ impl Signature {
                 if !covers(&bare, params, params) {
                     return Err(err("`omega` can't tell when to use this theorem: a proof that it takes only occurs in bars, where any other proof can stand. Take it in bars too, as `h: ∥i < n∥`"))
                 }
-                return Ok(Rule { id, kind: Use::Term, params, levels, trigger: t, claim: body })
+                let head = constant(&t);
+                return Ok(Rule { id, kind: Use::Term, params, levels, head, trigger: t, claim: body })
             }
             if let Some(t) = doms.pop() && covers(&t, params - 1, params - 1) {
-                return Ok(Rule { id, kind: Use::Assumption, params, levels, trigger: t, claim: body })
+                let head = constant(&t);
+                return Ok(Rule { id, kind: Use::Assumption, params, levels, head, trigger: t, claim: body })
             }
             return Err(err("`omega` can't tell when to use this theorem: no term in it, and not its last assumption, determines all parameters"))
         }
-        if let Some(claim) = doms.pop() && self.numbers(&claim, &mut vec![]) && covers(&body, params, params - 1) && !mentions(&body, 0) {
-            let trigger = k::Fuel::new(GAS).sub(&body, &Zero.expr())?;
-            return Ok(Rule { id, kind: Use::Goal, params, levels, trigger, claim })
+        if let Some(claim) = doms.pop() && self.numbers(&claim, &mut vec![]) && covers(&body, params, params - 1) && !mentions_dag(&body, 0) {
+            let trigger = sub_dag(&mut k::Fuel::new(GAS), &body, &Zero.expr())?;
+            let head = constant(&trigger);
+            return Ok(Rule { id, kind: Use::Goal, params, levels, head, trigger, claim })
         }
         Err(err("expected a theorem about numbers: `<`, `<=`, `==`, `¬`, `And` and `Or` of them"))
     }
@@ -224,12 +1133,13 @@ impl Signature {
 pub(crate) fn triggers(module: &super::super::Module, id: u32, ty: &E) -> Result<Vec<String>> {
     let signature = Signature::of(module).ok_or_else(|| err(super::super::omega::MISSING_ARITHMETIC))?;
     let rule = signature.rule(id, usize::from(module.arity(id)), ty)?;
-    fn constants(t: &E, out: &mut Vec<u32>) {
+    fn constants(t: &E, out: &mut Vec<u32>, seen: &mut heather_k1::hash::HashSet<*const k::Node>) {
+        if !seen.insert(std::ptr::from_ref(&**t)) { return }
         if let Const(i, _) = **t && !out.contains(&i) { out.push(i) }
-        let _ = t.map(out, |out, x, _| { constants(x, out); Ok(x.clone()) }, |_, l| Ok(l.clone()));
+        for_children(t, |x, _| constants(x, out, seen));
     }
     let mut ids = vec![];
-    constants(&rule.trigger, &mut ids);
+    constants(&rule.trigger, &mut ids, &mut Default::default());
     Ok(ids.into_iter().map(|i| module.global_name(i)).filter(|name| !name.contains('$')).collect())
 }
 
@@ -242,7 +1152,7 @@ impl Match {
             (Var(i), _) => {
                 let Some(slot) = scope.checked_sub(1 + *i as usize).and_then(|i| self.args.get_mut(i)) else { return false };
                 match slot {
-                    Some(old) => old == t,
+                    Some(old) => expr_eq_dag(old, t),
                     None => { *slot = Some(t.clone()); true }
                 }
             }
@@ -257,7 +1167,7 @@ impl Match {
                         None => { self.levels[slot] = Some(m.clone()); true }
                     }
                 }),
-            _ => pattern == t,
+            _ => expr_eq_dag(pattern, t),
         }
     }
 }
@@ -265,6 +1175,8 @@ impl Match {
 #[derive(Clone)]
 struct Unknown {
     term: E,
+    /// Other convertible spellings merged into this unknown, so `Use::Term` rules still fire on them.
+    aliases: Vec<E>,
     reduced: Option<E>,
     /// The words of a large literal.
     literal: Option<Vec<u64>>,
@@ -293,6 +1205,8 @@ pub(in crate) struct Read {
     /// The assumptions and their universes, if other goals can use this.
     around: Option<(Vec<E>, u16)>,
     unknowns: Vec<Unknown>,
+    by_stripped: heather_k1::hash::HashMap<DagExpr, usize>,
+    by_head: heather_k1::hash::HashMap<u32, Vec<usize>>,
     values: Vec<Value>,
     assumed: Vec<Reading>,
     /// The goal, for another try of the same one.
@@ -311,6 +1225,10 @@ struct Problem<'a> {
     domains: &'a [E],
     universes: u16,
     unknowns: Vec<Unknown>,
+    by_stripped: heather_k1::hash::HashMap<DagExpr, usize>,
+    by_head: heather_k1::hash::HashMap<u32, Vec<usize>>,
+    pred_kind: heather_k1::hash::HashMap<u32, u8>,
+    pending_empty: bool,
     values: Vec<Value>,
     module: &'a super::super::Module,
     fields: [Option<u32>; 2],
@@ -339,34 +1257,138 @@ enum Failure { Fits(Vec<(usize, i128)>), Other(Box<Error>) }
 impl From<Box<Error>> for Failure { fn from(e: Box<Error>) -> Self { Failure::Other(e) } }
 impl From<k::Error> for Failure { fn from(e: k::Error) -> Self { Failure::Other(e.into()) } }
 
-pub(crate) fn up(t: &E, by: usize) -> k::Result<E> { k::Fuel::new(GAS).shift(t, by, 0) }
+pub(crate) fn up(t: &E, by: usize) -> k::Result<E> { shift_dag(&mut k::Fuel::new(GAS), t, by, 0) }
 
 impl Problem<'_> {
+    fn index_head(&mut self, term: &E, idx: usize) {
+        if let Some(h) = constant(term) {
+            let bucket = self.by_head.entry(h).or_default();
+            if !bucket.contains(&idx) { bucket.push(idx); }
+        }
+    }
+
     fn unknown(&mut self, term: E, reduced: Option<E>, literal: Option<Vec<u64>>) -> E {
-        let same = |u: &Unknown| u.term == term || reduced.is_some() && u.reduced == reduced || literal.is_some() && u.literal == literal;
-        let i = self.unknowns.iter().position(same)
-            .or_else(|| if literal.is_none() { self.convertible(&term).or_else(|| self.convertible(reduced.as_ref()?)) } else { None })
-            .unwrap_or_else(|| {
-                self.unknowns.push(Unknown { term, reduced, literal });
-                self.unknowns.len() - 1
-            });
+        if literal.is_some() {
+            let found = self.unknowns.iter().position(|u| expr_eq_dag(&u.term, &term) || u.literal == literal);
+            let i = match found {
+                Some(i) => i,
+                None => {
+                    self.unknowns.push(Unknown { term, aliases: vec![], reduced: None, literal });
+                    self.unknowns.len() - 1
+                }
+            };
+            return Const(FIRST - i as u32, vec![]).expr()
+        }
+        let reduced = reduced.filter(|r| !expr_eq_dag(r, &term));
+        let stripped_term = DagExpr(strip_proofs_dag(&term));
+        let direct_hit = self.by_stripped.get(&stripped_term).copied();
+        let stripped_red = if direct_hit.is_none() { reduced.as_ref().map(|r| DagExpr(strip_proofs_dag(r))) } else { None };
+        let found = direct_hit
+            .or_else(|| stripped_red.as_ref().and_then(|r| self.by_stripped.get(r).copied()))
+            .or_else(|| self.convertible(&term).or_else(|| self.convertible(reduced.as_ref()?)));
+        let i = match found {
+            Some(i) => {
+                self.by_stripped.entry(stripped_term).or_insert(i);
+                if let Some(sr) = stripped_red { self.by_stripped.entry(sr).or_insert(i); }
+                if direct_hit.is_none() {
+                    let u = &mut self.unknowns[i];
+                    if u.literal.is_none() && !expr_eq_dag(&u.term, &term) && !u.aliases.iter().any(|a| expr_eq_dag(a, &term)) {
+                        u.aliases.push(term.clone());
+                        self.index_head(&term, i);
+                    }
+                }
+                i
+            }
+            None => {
+                let i = self.unknowns.len();
+                self.by_stripped.insert(stripped_term, i);
+                if let Some(sr) = stripped_red { self.by_stripped.entry(sr).or_insert(i); }
+                self.index_head(&term, i);
+                if let Some(r) = &reduced { self.index_head(r, i); }
+                self.unknowns.push(Unknown { term, aliases: vec![], reduced, literal: None });
+                i
+            }
+        };
         Const(FIRST - i as u32, vec![]).expr()
     }
 
     /// An unknown with the same head and equal arguments. Give up on a hard comparison.
     fn convertible(&self, t: &E) -> Option<usize> {
         let Const(head, _) = **t.spine().0 else { return None };
-        self.unknowns.iter().position(|u| u.literal.is_none() && std::iter::once(&u.term).chain(&u.reduced).any(|x| {
-            if constant(x) != Some(head) { return false }
-            let scope = needed_scope(self.domains, &[x, t]);
-            let close = |t: &E| bind(&scope, t.clone(), true);
-            self.env.def_eq(self.universes, &close(x), &close(t), 100_000) == Ok(true)
-        }))
+        let candidates = self.by_head.get(&head)?;
+        candidates.iter().copied().find(|&i| {
+            let u = &self.unknowns[i];
+            u.literal.is_none() && std::iter::once(&u.term).chain(&u.reduced).any(|x| {
+                if constant(x) != Some(head) { return false }
+                let mut fuel = k::Fuel::new(SHORT);
+                let mut saw_squash = false;
+                match def_eq_dag(self.env, x, t, &mut fuel, &mut saw_squash) {
+                    Ok(true) => return true,
+                    Ok(false) if !saw_squash => return false,
+                    Err(k::Error::Fuel | k::Error::Depth) if !saw_squash => return false,
+                    _ => {}
+                }
+                let scope = needed_scope_dag(self.domains, &[x, t]);
+                if self.pending_empty {
+                    let mut kfuel = k::Fuel::new(100_000);
+                    match self.module.db.borrow_mut().agree(self.universes, &scope, x, t, &mut kfuel) {
+                        Ok(yes) => return yes,
+                        Err(k::Error::Fuel | k::Error::Depth) => return false,
+                        Err(_) => {}
+                    }
+                }
+                let close = |t: &E| bind(&scope, t.clone(), true);
+                self.env.def_eq(self.universes, &close(x), &close(t), 100_000) == Ok(true)
+            })
+        })
+    }
+
+    /// Top-level predecessor / truncated subtraction check, caching constant classification.
+    fn predecessors_head(&mut self, t: &E) -> k::Result<Option<E>> {
+        let classify = |pred_kind: &mut heather_k1::hash::HashMap<u32, u8>, env: &k::Draft, f: &E| -> u8 {
+            let Const(id, ls) = &**f else { return 0 };
+            if !ls.is_empty() { return 0 }
+            if let Some(&k) = pred_kind.get(id) { return k }
+            let kind = match env.decl(*id) {
+                Ok(entry) => match &entry.kind {
+                    k::Kind::Def(body) if matches!(&**body, Lam(_, b) if matches!(**b, ElimNat(..))) => {
+                        let sub = nat_sub(Var(0).expr(), NatLit(1).expr());
+                        let mut fuel = k::Fuel::new(10_000);
+                        let mut s = false;
+                        u8::from(def_eq_dag(env, f, &Lam(Nat.expr(), sub).expr(), &mut fuel, &mut s).unwrap_or(false))
+                    }
+                    k::Kind::Def(body) if matches!(&**body, Lam(_, b) if matches!(&**b, Lam(_, b) if matches!(&**b, App(f, _) if matches!(**f, ElimNat(..))))) => {
+                        let sub = nat_sub(Var(1).expr(), Var(0).expr());
+                        let mut fuel = k::Fuel::new(10_000);
+                        let mut s = false;
+                        if def_eq_dag(env, f, &Lam(Nat.expr(), Lam(Nat.expr(), sub).expr()).expr(), &mut fuel, &mut s).unwrap_or(false) { 2 } else { 0 }
+                    }
+                    _ => 0,
+                },
+                Err(_) => 0,
+            };
+            pred_kind.insert(*id, kind);
+            kind
+        };
+        Ok(match &**t {
+            App(f, y) if let App(f, x) = &**f && classify(&mut self.pred_kind, self.env, f) == 2 =>
+                Some(nat_sub(x.clone(), y.clone())),
+            App(f, x) if classify(&mut self.pred_kind, self.env, f) == 1 =>
+                Some(nat_sub(x.clone(), NatLit(1).expr())),
+            // `x - 1`, as the elaborator writes it.
+            ElimNat(_, base, step, x) if matches!(**base, Zero | NatLit(0))
+                && matches!(&**step, Lam(_, b) if matches!(&**b, Lam(_, b) if matches!(**b, Var(1)))) =>
+                Some(nat_sub(x.clone(), NatLit(1).expr())),
+            _ => None,
+        })
     }
 
     /// A theorem about this term, applied to it.
     fn applied(&self, kind: Use, t: &E, proof: Option<&E>) -> Result<Option<(E, E, usize)>> {
+        if kind == Use::Term && !matches!(**t, App(..)) { return Ok(None) }
+        let head = constant(t);
         for (at, rule) in self.rules.iter().enumerate().filter(|(_, r)| r.kind == kind) {
+            if rule.head.is_some() && rule.head != head { continue }
             if let Some((claim, proof)) = applied(rule, t, proof)? { return Ok(Some((claim, proof, at))) }
         }
         Ok(None)
@@ -393,7 +1415,7 @@ impl Problem<'_> {
 
     /// A word's literal, for which a theorem says what it holds.
     fn stated_value(&mut self, t: &E, value: u64) -> Option<E> {
-        let at = self.values.iter().position(|v| v.term == *t).or_else(|| {
+        let at = self.values.iter().position(|v| expr_eq_dag(&v.term, t)).or_else(|| {
             let [to_nat, of_nat] = ["BitVec::to_nat", "BitVec::of_nat"].map(|name| self.module.library("std::data::bitvec::core", name));
             let law = self.module.library("std::data::bitvec::facts", "BitVec::literal_value")?;
             let (width, word) = self.signature.pair(t, to_nat)?;
@@ -419,7 +1441,7 @@ impl Problem<'_> {
             && let Some(law) = self.module.library("std::num::facts", "Nat::power_value")
             && let Some(v) = self.value(t) && let NatLit(value) = *v && value <= LARGE
         {
-            let at = self.values.iter().position(|v| v.term == *t).unwrap_or_else(|| {
+            let at = self.values.iter().position(|v| expr_eq_dag(&v.term, t)).unwrap_or_else(|| {
                 let proof = Const(law, vec![]).expr().apps([n.clone(), v.clone(), Refl(Nat.expr(), v.clone()).expr()]);
                 self.values.push(Value { term: t.clone(), value, proof });
                 self.values.len() - 1
@@ -436,24 +1458,42 @@ impl Problem<'_> {
 
     /// A relation with literals for those terms.
     fn plain(&self, t: &E) -> k::Result<E> {
-        if let Some(v) = self.valued(t) { return Ok(NatLit(v.value).expr()) }
-        Ok(t.map(&mut (), |_, x, _| self.plain(x), |_, l| Ok(l.clone()))?.expr())
+        if self.values.is_empty() { return Ok(t.clone()) }
+        fn go(p: &Problem<'_>, t: &E, memo: &mut heather_k1::hash::HashMap<*const k::Node, E>) -> k::Result<E> {
+            if let Some(v) = p.valued(t) { return Ok(NatLit(v.value).expr()) }
+            let ptr = std::ptr::from_ref(&**t);
+            if let Some(hit) = memo.get(&ptr) { return Ok(hit.clone()) }
+            let out = t.map(&mut (), |_, x, _| go(p, x, memo), |_, l| Ok(l.clone()))?.expr();
+            memo.insert(ptr, out.clone());
+            Ok(out)
+        }
+        go(self, t, &mut Default::default())
     }
 
     /// From a proof about the values to one about the terms, one at a time.
     fn along_values(&self, mut proof: E, claim: &E) -> k::Result<E> {
+        if self.values.is_empty() { return Ok(proof) }
         // `at` picks what to show for each value that occurs.
-        fn show(p: &Problem<'_>, t: &E, depth: u32, at: &dyn Fn(usize, u32) -> E) -> k::Result<E> {
+        fn show(
+            p: &Problem<'_>, t: &E, depth: u32, at: &dyn Fn(usize, u32) -> E,
+            memo: &mut heather_k1::hash::HashMap<(*const k::Node, u32), E>,
+        ) -> k::Result<E> {
             if let Const(i, _) = **t && p.valued(t).is_some() { return Ok(at((VALUE - i) as usize, depth)) }
-            Ok(t.map(&mut (), |_, x, d| show(p, x, depth + d, at), |_, l| Ok(l.clone()))?.expr())
+            let key = (std::ptr::from_ref(&**t), depth);
+            if let Some(hit) = memo.get(&key) { return Ok(hit.clone()) }
+            let out = t.map(&mut (), |_, x, d| show(p, x, depth + d, at, memo), |_, l| Ok(l.clone()))?.expr();
+            memo.insert(key, out.clone());
+            Ok(out)
         }
+        let shifted = up(claim, 2)?;
         for (i, v) in self.values.iter().enumerate() {
             let there = std::cell::Cell::new(false);
-            let goal = show(self, &up(claim, 2)?, 0, &|j, depth| match j.cmp(&i) {
+            let mut memo = Default::default();
+            let goal = show(self, &shifted, 0, &|j, depth| match j.cmp(&i) {
                 std::cmp::Ordering::Less => self.values[j].term.clone(),
                 std::cmp::Ordering::Equal => { there.set(true); var(1 + depth as usize) }
                 std::cmp::Ordering::Greater => NatLit(self.values[j].value).expr(),
-            })?;
+            }, &mut memo)?;
             if !there.get() { continue }
             let same = Id(Nat.expr(), NatLit(v.value).expr(), var(0)).expr();
             proof = J(Lam(Nat.expr(), Lam(same, goal).expr()).expr(), proof, v.proof.clone()).expr();
@@ -477,13 +1517,18 @@ impl Problem<'_> {
             }
             if let Some((a, b)) = of(&t, div) { return Ok(a.zip(b).is_none_or(|(a, b)| x == a.checked_div(b).unwrap_or(0))) }
             if let Some((a, b)) = of(&t, rem) { return Ok(a.zip(b).is_none_or(|(a, b)| x == a.checked_rem(b).unwrap_or(a))) }
-            match unfolded(self.env, &t)? { Some(next) => t = next, None => break }
+            match unfolded_dag(self.env, &t)? { Some(next) => t = next, None => break }
         }
         Ok(true)
     }
 
     fn valued_at(&self, t: &E, values: &[(usize, i128)]) -> Option<i128> {
-        if let Some(&(_, x)) = values.iter().find(|(i, _)| self.unknowns[*i].term == *t) { return Some(x) }
+        if let Some(&i) = self.by_stripped.get(&DagExpr(strip_proofs_dag(t)))
+            && let Some(&(_, x)) = values.iter().find(|(idx, _)| *idx == i)
+        {
+            return Some(x)
+        }
+        if let Some(&(_, x)) = values.iter().find(|(i, _)| expr_eq_dag(&self.unknowns[*i].term, t) || self.unknowns[*i].aliases.iter().any(|a| expr_eq_dag(a, t))) { return Some(x) }
         match &**t {
             Zero => Some(0),
             NatLit(n) => Some((*n).into()),
@@ -503,7 +1548,7 @@ impl Problem<'_> {
         let mut t = t.clone();
         for _ in 0..NAMES {
             if self.signature.pair(&t, Some(self.signature.mul)).is_some() || self.linear(&t, d)?.is_some() || self.applied(Use::Term, &t, None)?.is_some() { return Ok(true) }
-            match unfolded(self.env, &t)? { Some(next) => t = next, None => return Ok(false) }
+            match unfolded_dag(self.env, &t)? { Some(next) => t = next, None => return Ok(false) }
         }
         Ok(false)
     }
@@ -522,22 +1567,35 @@ impl Problem<'_> {
         }
         if let Some(t) = self.linear(t, d)? { return Ok(t) }
         // Before a theorem about every instance finds this one.
-        if let Some(t) = known_field(self.env, t)? { return self.number(&t, d + 1) }
-        if self.unknowns.iter().any(|u| u.term == *t) || self.applied(Use::Term, t, None)?.is_some() {
+        if let Some(t) = known_field_dag(self.env, t)? { return self.number(&t, d + 1) }
+        if let Some(&i) = self.by_stripped.get(&DagExpr(strip_proofs_dag(t))) {
+            return Ok(Const(FIRST - i as u32, vec![]).expr())
+        }
+        if self.applied(Use::Term, t, None)?.is_some() {
             return Ok(self.unknown(t.clone(), None, None))
         }
         // This would only take off one term after the other.
         if self.signature.pair(t, Some(self.signature.mul)).is_some() { return Ok(self.unknown(t.clone(), None, None)) }
         // A name for something known, such as a measure. Reducing it all the
         // way would unfold what is known as well.
-        if let Some(t) = unfolded(self.env, t)? && self.about(&t, d)? { return self.number(&t, d + 1) }
-        let reduced = match self.env.whnf_in(self.universes, &needed_scope(self.domains, &[t]), t, SHORT) {
-            Ok(x) => super::super::omega::predecessors(&x, self.env, &mut k::Fuel::new(GAS))?,
-            Err(k::Error::Fuel | k::Error::Depth) => t.clone(),
-            Err(e) => return Err(e.into()),
+        if let Some(t) = unfolded_dag(self.env, t)? && self.about(&t, d)? { return self.number(&t, d + 1) }
+        let ops = self.laws.ops();
+        let reduced = if can_whnf(self.env, t) {
+            let mut fuel = k::Fuel::new(SHORT);
+            match whnf_dag(self.env, t, &mut fuel, Some(&ops)) {
+                Ok(x) => match self.predecessors_head(&x)? {
+                    Some(p) => p,
+                    None => x,
+                },
+                Err(k::Error::Fuel | k::Error::Depth) => t.clone(),
+                Err(e) => return Err(e.into()),
+            }
+        } else {
+            t.clone()
         };
-        if reduced != *t && let Some(x) = self.linear(&reduced, d)? { return Ok(x) }
-        Ok(self.unknown(t.clone(), Some(reduced), None))
+        let changed = !expr_eq_dag(&reduced, t);
+        if changed && let Some(x) = self.linear(&reduced, d)? { return Ok(x) }
+        Ok(self.unknown(t.clone(), changed.then_some(reduced), None))
     }
 
     /// `64 * n`, if reduction made `n + 63 * n` of it. Without this, the product
@@ -547,7 +1605,7 @@ impl Problem<'_> {
         let NatLit(count) = **count else { return Ok(None) };
         let times = |k| Const(self.signature.mul, vec![]).expr().apps([NatLit(k).expr(), n.clone()]);
         let Some(whole) = count.checked_add(1) else { return Ok(None) };
-        Ok((unfolded(self.env, &times(count))?.as_ref() == Some(rest)).then(|| times(whole)))
+        Ok(unfolded_dag(self.env, &times(count))?.as_ref().is_some_and(|u| expr_eq_dag(u, rest)).then(|| times(whole)))
     }
 
     fn linear(&mut self, t: &E, d: usize) -> Result<Option<E>> {
@@ -572,7 +1630,7 @@ impl Problem<'_> {
             NatLit(n) => self.unknown(t.clone(), None, Some(vec![*n])),
             NatBig(n) => self.unknown(t.clone(), None, Some(n.clone())),
             Succ(x) => Succ(self.number(x, d + 1)?).expr(),
-            App(f, a) if let ElimNat(_, _, _, b) = &**f && nat_sub(a.clone(), b.clone()) == *t =>
+            App(f, a) if let ElimNat(_, _, _, b) = &**f && expr_eq_dag(&nat_sub(a.clone(), b.clone()), t) =>
                 nat_sub(self.number(a, d + 1)?, self.number(b, d + 1)?),
             // An addition that reduction unfolded, known_field, and that is stuck on `n`.
             ElimNat(_, base, step, n) if matches!(&**step, Lam(_, x) if matches!(&**x, Lam(_, x)
@@ -581,11 +1639,7 @@ impl Problem<'_> {
                 binary(self.signature.add, self.number(n, d + 1)?, self.number(base, d + 1)?)
             }
             _ => {
-                let plain = match super::super::omega::predecessors(t, self.env, &mut k::Fuel::new(SHORT)) {
-                    Err(k::Error::Fuel | k::Error::Depth) => return Ok(None),
-                    plain => plain?,
-                };
-                if plain == *t { return Ok(None) }
+                let Some(plain) = self.predecessors_head(t)? else { return Ok(None) };
                 return self.linear(&plain, d + 1)
             }
         }))
@@ -593,14 +1647,14 @@ impl Problem<'_> {
 
     /// The relation of numbers that a proposition states.
     fn relation(&mut self, t: &E, el: &Elab<'_, '_>) -> Result<Option<E>> {
-        let mut t = el.beta(t, true, self.domains)?;
-        if let Some(open) = known_field(self.env, &t)? { t = el.beta(&open, true, self.domains)?; }
+        let mut t = el.beta_dag(t, true, self.domains)?;
+        if let Some(open) = known_field_dag(self.env, &t)? { t = el.beta_dag(&open, true, self.domains)?; }
         Ok(match &*t {
             Empty(_) => Some(t),
-            Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&el.beta(e, true, &[])?) =>
+            Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&el.beta_dag(e, true, &[])?) =>
                 self.relation(p, el)?.map(|p| Pi(p, Empty(L::zero()).expr()).expr()),
             Id(ty, a, b) => {
-                if !matches!(**ty, Nat) && !matches!(*el.beta(ty, true, self.domains)?, Nat) { return Ok(None) }
+                if !matches!(**ty, Nat) && !matches!(*el.beta_dag(ty, true, self.domains)?, Nat) { return Ok(None) }
                 Some(Id(Nat.expr(), self.number(a, 0)?, self.number(b, 0)?).expr())
             }
             _ => {
@@ -619,7 +1673,7 @@ impl Problem<'_> {
     fn read_at(&mut self, claim: &E, proof: &E, out: &mut Reading, el: &mut Elab<'_, '_>, seen: &mut Vec<E>, depth: usize) -> Result<bool> {
         if depth >= READ_DEPTH { return Ok(false) }
         // Catch `Bool::IsTrue(b)` before `stated` unfolds it to a `Bool::rec` over `Unit`/`Empty`.
-        let whole = el.beta(claim, false, self.domains)?;
+        let whole = el.beta_dag(claim, false, self.domains)?;
         if let Some(b) = self.signature.unary(&whole, self.signature.is_true) {
             if !self.how.bools { self.saw_bool = true; return Ok(false) }
             if let (Some(bool_id), Some(tru), Some(law)) = (self.signature.bool_ty, self.signature.bool_const(true), self.module.library("std::core::bool", "eq_true_of_is_true")) {
@@ -629,7 +1683,7 @@ impl Problem<'_> {
             }
         }
         let stated = el.stated(claim, self.domains)?;
-        if !seen.contains(&stated) && let Some((claim, proof, _)) = self.applied(Use::Assumption, &stated, Some(proof))? {
+        if !seen.iter().any(|s| expr_eq_dag(s, &stated)) && let Some((claim, proof, _)) = self.applied(Use::Assumption, &stated, Some(proof))? {
             seen.push(stated);
             let res = self.read_at(&claim, &proof, out, el, seen, depth + 1);
             seen.pop();
@@ -659,7 +1713,7 @@ impl Problem<'_> {
             for (claim, proof) in parts { found |= self.read_at(&claim, &proof, out, el, seen, depth + 1)?; }
             return Ok(found)
         }
-        if let Some((bit, yes, flipped)) = self.signature.bool_eq(&stated) && !seen.contains(&stated) {
+        if let Some((bit, yes, flipped)) = self.signature.bool_eq(&stated) && !seen.iter().any(|s| expr_eq_dag(s, &stated)) {
             if !self.how.bools { self.saw_bool = true; return Ok(false) }
             let Some(bool_id) = self.signature.bool_ty else { return Ok(false) };
             let bool_ty = Const(bool_id, vec![]).expr();
@@ -745,7 +1799,7 @@ impl Problem<'_> {
                 let mut found = self.read_at(&eq_bool(&a, true), &left_p, out, el, seen, depth)?;
                 if !has_case(proof) && let Some(right_law) = right_law {
                     let right_p = right_law.apps([a, then.clone(), proof.clone()]);
-                    let right_b = el.beta(&then.app(left_p), false, self.domains)?;
+                    let right_b = el.beta_dag(&then.app(left_p), false, self.domains)?;
                     found |= self.read_at(&eq_bool(&right_b, true), &right_p, out, el, seen, depth)?;
                 }
                 Ok(found)
@@ -757,7 +1811,7 @@ impl Problem<'_> {
                 let mut found = self.read_at(&eq_bool(&a, false), &left_p, out, el, seen, depth)?;
                 if !has_case(proof) && let Some(right_law) = right_law {
                     let right_p = right_law.apps([a, then.clone(), proof.clone()]);
-                    let right_b = el.beta(&then.app(left_p), false, self.domains)?;
+                    let right_b = el.beta_dag(&then.app(left_p), false, self.domains)?;
                     found |= self.read_at(&eq_bool(&right_b, false), &right_p, out, el, seen, depth)?;
                 }
                 Ok(found)
@@ -770,7 +1824,7 @@ impl Problem<'_> {
     fn denied(&mut self, whole: &E, claim: &E, proof: &E, el: &Elab<'_, '_>) -> Result<Option<Vec<(E, E)>>> {
         // Catch `¬Bool::IsTrue(b)` before `Bool::IsTrue` unfolds.
         if let Some(raw_inner) = self.negated_shallow(whole, el)? {
-            let raw_inner = el.beta(&raw_inner, false, self.domains)?;
+            let raw_inner = el.beta_dag(&raw_inner, false, self.domains)?;
             if let Some(b) = self.signature.unary(&raw_inner, self.signature.is_true) {
                 if !self.how.bools { self.saw_bool = true; return Ok(None) }
                 if let (Some(bool_id), Some(fls), Some(law)) = (self.signature.bool_ty, self.signature.bool_const(false), self.module.library("std::core::bool", "eq_false_of_not_is_true")) {
@@ -781,7 +1835,7 @@ impl Problem<'_> {
             }
         }
         let Some(inner) = self.negated(claim, el)? else { return Ok(None) };
-        let inner = el.beta(&inner, false, self.domains)?;
+        let inner = el.beta_dag(&inner, false, self.domains)?;
         // `¬(b = true)` -> `b = false`; `¬(b = false)` -> `b = true` (including flipped).
         if let Some((b, yes, flipped)) = self.signature.bool_eq(&inner) {
             if !self.how.bools { self.saw_bool = true; return Ok(None) }
@@ -830,16 +1884,16 @@ impl Problem<'_> {
             return Ok(Some(p.clone()))
         }
         Ok(match &**t {
-            Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&el.beta(e, true, &[])?) => Some(p.clone()),
+            Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&el.beta_dag(e, true, &[])?) => Some(p.clone()),
             _ => None,
         })
     }
 
     /// `P`, for `¬P`.
     fn negated(&self, t: &E, el: &Elab<'_, '_>) -> Result<Option<E>> {
-        let t = el.beta(t, true, self.domains)?;
+        let t = el.beta_dag(t, true, self.domains)?;
         Ok(match &*t {
-            Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&el.beta(e, true, &[])?) => Some(p.clone()),
+            Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&el.beta_dag(e, true, &[])?) => Some(p.clone()),
             _ => None,
         })
     }
@@ -851,7 +1905,7 @@ impl Problem<'_> {
     /// The instance of `Decide` for a claim about numbers or booleans.
     fn decision(&self, claim: &E, el: &Elab<'_, '_>) -> Result<Option<E>> {
         let known = |home: &str, name: &str| self.module.library(home, name).map(|id| self.at_zero(id));
-        let whole = el.beta(claim, false, self.domains)?;
+        let whole = el.beta_dag(claim, false, self.domains)?;
         if let Some(b) = self.signature.unary(&whole, self.signature.is_true) {
             return Ok(known("std::core::bool", "Decide::bool_dec").map(|law| law.app(b.clone())))
         }
@@ -864,15 +1918,15 @@ impl Problem<'_> {
             let (Some(law), Some(d)) = (known("std::core::bool", "Decide::not_dec"), self.decision(&p, el)?) else { return Ok(None) };
             return Ok(Some(law.apps([p, d])))
         }
-        let t = el.beta(claim, true, self.domains)?;
+        let t = el.beta_dag(claim, true, self.domains)?;
         let numbers = |a: &E, b: &E, name| Ok(known("std::core::condition", name).map(|law| law.apps([a.clone(), b.clone()])));
         if let Some((a, b)) = self.signature.pair(&t, Some(self.signature.le)) { return numbers(a, b, "Nat::le_decide") }
         if let Some((a, b)) = self.signature.pair(&t, Some(self.signature.lt)) { return numbers(&Succ(a.clone()).expr(), b, "Nat::le_decide") }
         match &*t {
-            Id(ty, a, b) if matches!(**ty, Nat) || matches!(*el.beta(ty, true, self.domains)?, Nat) => numbers(a, b, "Nat::eq_decide"),
+            Id(ty, a, b) if matches!(**ty, Nat) || matches!(*el.beta_dag(ty, true, self.domains)?, Nat) => numbers(a, b, "Nat::eq_decide"),
             Id(ty, a, b) if self.signature.bool_ty.is_some()
                 && (matches!(**ty, Const(id, _) if Some(id) == self.signature.bool_ty)
-                    || matches!(*el.beta(ty, true, self.domains)?, Const(id, _) if Some(id) == self.signature.bool_ty)) =>
+                    || matches!(*el.beta_dag(ty, true, self.domains)?, Const(id, _) if Some(id) == self.signature.bool_ty)) =>
                 Ok(known("std::core::bool", "Decide::eq_dec").map(|law| law.apps([a.clone(), b.clone()]))),
             _ => Ok(None),
         }
@@ -888,7 +1942,7 @@ impl Problem<'_> {
             NatLit(n) => Some((*n).into()),
             Succ(x) => self.at(x, model)?.checked_add(1),
             Const(i, _) => model.iter().find(|x| x.0 == (FIRST - i) as usize).map(|x| x.1),
-            App(f, a) if let ElimNat(_, _, _, b) = &**f && nat_sub(a.clone(), b.clone()) == *t =>
+            App(f, a) if let ElimNat(_, _, _, b) = &**f && expr_eq_dag(&nat_sub(a.clone(), b.clone()), t) =>
                 Some((self.at(a, model)? - self.at(b, model)?).max(0)),
             _ => None,
         }
@@ -936,7 +1990,7 @@ impl Problem<'_> {
                     return Ok(L::zero())
                 };
                 if let Sort(l) = &**dom { return Ok(l.clone()) }
-                let scope = needed_scope(domains, &[t]);
+                let scope = needed_scope_dag(domains, &[t]);
                 let closed = bind(&scope, t.clone(), true);
                 let mut ty = self.env.infer(self.universes, &closed, GAS)?;
                 for _ in &scope {
@@ -959,7 +2013,7 @@ impl Problem<'_> {
                 if let Const(id, ls) = &**head {
                     let mut ty = self.env.decl(*id)?.ty.clone();
                     let mut fuel = k::Fuel::new(GAS);
-                    if !ls.is_empty() { ty = fuel.levels(&ty, ls)?; }
+                    if !ls.is_empty() { ty = levels_dag(&mut fuel, &ty, ls)?; }
                     let mut peeled = 0;
                     while peeled < args.len() {
                         if !matches!(&*ty, Pi(..)) && ty.loose_bvars() == 0 {
@@ -976,7 +2030,7 @@ impl Problem<'_> {
                         if let Sort(l) = &*ty { return Ok(l.clone()) }
                     }
                 }
-                let scope = needed_scope(domains, &[t]);
+                let scope = needed_scope_dag(domains, &[t]);
                 let closed = bind(&scope, t.clone(), true);
                 let mut ty = self.env.infer(self.universes, &closed, GAS)?;
                 for _ in &scope {
@@ -1033,7 +2087,7 @@ impl Problem<'_> {
             }
             let proof = self.settle(&inside, &later, (&up(goal, 1)?, wanted), under + 1)?;
             // Then it doesn't matter which case it is.
-            if !mentions(&proof, 0) { return Ok(k::Fuel::new(GAS).sub(&proof, &Zero.expr())?) }
+            if !mentions_dag(&proof, 0) { return Ok(sub_dag(&mut k::Fuel::new(GAS), &proof, &Zero.expr())?) }
             arms.push(Lam(case.clone(), proof).expr());
         }
         let mut ls = ls.clone();
@@ -1078,54 +2132,123 @@ impl Problem<'_> {
     }
 }
 
+/// Mark every binder in `0..scope` (outermost-first) mentioned free in `t`.
+fn collect_scope_vars(t: &E, scope: usize, used: &mut [bool]) {
+    fn go(t: &E, depth: u32, scope: usize, used: &mut [bool], seen: &mut heather_k1::hash::HashSet<(*const k::Node, u32)>) {
+        if t.loose_bvars() <= depth as u64 { return }
+        if let Var(i) = **t {
+            let rel = (i - depth) as usize;
+            if rel < scope { used[scope - 1 - rel] = true; }
+            return
+        }
+        if !seen.insert((std::ptr::from_ref(&**t), depth)) { return }
+        for_children(t, |x, d| go(x, depth + d, scope, used, seen));
+    }
+    if scope > 0 { go(t, 0, scope, used, &mut Default::default()); }
+}
+
 /// A proof of `goal` over a telescope, over only those entries that it uses,
 /// with what it proves and the arguments for them.
 fn needed(f: &E, telescope: &[E], goal: &E, args: Vec<E>) -> k::Result<(E, E, Vec<E>)> {
-    let (mut doms, mut body, mut claim) = (vec![], f.clone(), goal.clone());
-    for _ in &args {
+    let n = args.len();
+    debug_assert_eq!(n, telescope.len());
+    let mut doms = Vec::with_capacity(n);
+    let mut body = f.clone();
+    for _ in 0..n {
         let Lam(a, b) = &*body else { return Err(k::Error::Mismatch) };
         doms.push(a.clone());
         body = b.clone();
     }
-    let mut kept = vec![];
-    for ((dom, shown), x) in doms.into_iter().zip(telescope).zip(args).rev() {
-        if mentions(&body, 0) || mentions(&claim, 0) {
-            (body, claim) = (Lam(dom, body).expr(), Pi(shown.clone(), claim).expr());
-            kept.push(x);
-        } else {
-            let drop = |t: &E| k::Fuel::new(GAS).sub(t, &Zero.expr());
-            (body, claim) = (drop(&body)?, drop(&claim)?);
+    let mut used = vec![false; n];
+    collect_scope_vars(&body, n, &mut used);
+    collect_scope_vars(goal, n, &mut used);
+    for j in (0..n).rev() {
+        if used[j] {
+            collect_scope_vars(&doms[j], j, &mut used);
+            collect_scope_vars(&telescope[j], j, &mut used);
         }
     }
-    kept.reverse();
-    Ok((body, claim, kept))
+    let mut pos = vec![0usize; n];
+    let mut kept_count = 0usize;
+    for j in 0..n {
+        if used[j] {
+            pos[j] = kept_count;
+            kept_count += 1;
+        }
+    }
+    if kept_count == n {
+        let claim = telescope.iter().rev().fold(goal.clone(), |c, t| Pi(t.clone(), c).expr());
+        return Ok((f.clone(), claim, args));
+    }
+    let mut fuel = k::Fuel::new(GAS);
+    let zero = Zero.expr();
+    let remap = |scope: usize, kept_in_scope: usize| -> Vec<E> {
+        (0..scope)
+            .map(|m| if used[m] { var(kept_in_scope - 1 - pos[m]) } else { zero.clone() })
+            .collect()
+    };
+    let body_map = remap(n, kept_count);
+    let mut new_body = replace_dag(&mut fuel, &body, &body_map, kept_count, 0)?;
+    let mut new_claim = replace_dag(&mut fuel, goal, &body_map, kept_count, 0)?;
+    for j in (0..n).rev() {
+        if !used[j] { continue }
+        let k_before = pos[j];
+        let (dom, shown) = if k_before == j {
+            (doms[j].clone(), telescope[j].clone())
+        } else {
+            let sub_map = remap(j, k_before);
+            (
+                replace_dag(&mut fuel, &doms[j], &sub_map, k_before, 0)?,
+                replace_dag(&mut fuel, &telescope[j], &sub_map, k_before, 0)?,
+            )
+        };
+        new_body = Lam(dom, new_body).expr();
+        new_claim = Pi(shown, new_claim).expr();
+    }
+    let kept = args.into_iter().enumerate().filter(|&(j, _)| used[j]).map(|(_, x)| x).collect();
+    Ok((new_body, new_claim, kept))
 }
 
 /// A proof read outside of a case, `under` earlier ones and its own binder.
 fn placed(t: &E, under: usize) -> k::Result<E> {
-    fn case(t: &E, depth: usize) -> k::Result<E> {
+    fn case(t: &E, depth: usize, memo: &mut heather_k1::hash::HashMap<(*const k::Node, usize), E>) -> k::Result<E> {
         if matches!(**t, Const(CASE, _)) { return Ok(var(depth)) }
-        Ok(t.map(&mut (), |_, x, d| case(x, depth + d as usize), |_, l| Ok(l.clone()))?.expr())
+        let key = (std::ptr::from_ref(&**t), depth);
+        if let Some(hit) = memo.get(&key) { return Ok(hit.clone()) }
+        let out = t.map(&mut (), |_, x, d| case(x, depth + d as usize, memo), |_, l| Ok(l.clone()))?.expr();
+        memo.insert(key, out.clone());
+        Ok(out)
     }
-    case(&up(t, under + 1)?, 0)
+    case(&up(t, under + 1)?, 0, &mut Default::default())
 }
 
 /// The unknowns in a relation, in order.
 fn mentioned(t: &E, out: &mut Vec<usize>) {
-    if let Const(i, ls) = &**t && ls.is_empty() && *i > FIRST - (1 << 20) {
-        let i = (FIRST - i) as usize;
-        if !out.contains(&i) { out.push(i) }
-        return
+    fn go(t: &E, out: &mut Vec<usize>, seen: &mut heather_k1::hash::HashSet<*const k::Node>) {
+        if !seen.insert(std::ptr::from_ref(&**t)) { return }
+        if let Const(i, ls) = &**t && ls.is_empty() && *i > FIRST - (1 << 20) {
+            let i = (FIRST - i) as usize;
+            if !out.contains(&i) { out.push(i) }
+            return
+        }
+        for_children(t, |x, _| go(x, out, seen));
     }
-    let _ = t.map(out, |out, x, _| { mentioned(x, out); Ok(x.clone()) }, |_, l| Ok(l.clone()));
+    go(t, out, &mut Default::default());
 }
 
 /// The relation with variables for the unknowns, under `depth` more binders.
 fn numbered(t: &E, used: &[usize], depth: usize) -> k::Result<E> {
-    if let Const(i, _) = **t && let Some(at) = used.iter().position(|&u| u == (FIRST - i) as usize) {
-        return Ok(var(depth + used.len() - 1 - at))
+    fn go(t: &E, used: &[usize], depth: usize, memo: &mut heather_k1::hash::HashMap<(*const k::Node, usize), E>) -> k::Result<E> {
+        if let Const(i, _) = **t && let Some(at) = used.iter().position(|&u| u == (FIRST - i) as usize) {
+            return Ok(var(depth + used.len() - 1 - at))
+        }
+        let key = (std::ptr::from_ref(&**t), depth);
+        if let Some(hit) = memo.get(&key) { return Ok(hit.clone()) }
+        let out = t.map(&mut (), |_, x, d| go(x, used, depth + d as usize, memo), |_, l| Ok(l.clone()))?.expr();
+        memo.insert(key, out.clone());
+        Ok(out)
     }
-    Ok(t.map(&mut (), |_, x, d| numbered(x, used, depth + d as usize), |_, l| Ok(l.clone()))?.expr())
+    go(t, used, depth, &mut Default::default())
 }
 
 fn applied(rule: &Rule, t: &E, proof: Option<&E>) -> Result<Option<(E, E)>> {
@@ -1136,8 +2259,8 @@ fn applied(rule: &Rule, t: &E, proof: Option<&E>) -> Result<Option<(E, E)>> {
         else { return Ok(None) };
     if rule.kind == Use::Assumption { args.extend(proof.cloned()) }
     let mut fuel = k::Fuel::new(GAS);
-    let claim = fuel.levels(&rule.claim, &levels)?;
-    Ok(Some((fuel.replace(&claim, &args, 0, 0)?, Const(rule.id, levels).expr().apps(args))))
+    let claim = levels_dag(&mut fuel, &rule.claim, &levels)?;
+    Ok(Some((replace_dag(&mut fuel, &claim, &args, 0, 0)?, Const(rule.id, levels).expr().apps(args))))
 }
 
 fn is_atomic_nat(signature: Signature, t: &E) -> bool {
@@ -1181,6 +2304,49 @@ impl Elab<'_, '_> {
         Const(id, vec![level.clone(); usize::from(self.module.arity(id))]).expr()
     }
 
+    /// DAG-preserving weak-head reduction for `omega` terms without re-typechecking `domains` or `MkSquash` proofs.
+    fn beta_dag(&self, t: &E, arithmetic: bool, _domains: &[E]) -> Result<E> {
+        let state = self.state();
+        let mut fuel = k::Fuel::new(GAS);
+        let mut args = vec![];
+        let mut head = t.clone();
+        loop {
+            fuel.tick()?;
+            match &*head {
+                App(f, x) => { args.push(x.clone()); head = f.clone(); }
+                Lam(_, _) if !args.is_empty() => {
+                    let mut inner = &head;
+                    let mut batch = Vec::new();
+                    while let Lam(_, b) = &**inner && let Some(arg) = args.pop() {
+                        batch.push(arg);
+                        inner = b;
+                    }
+                    head = replace_dag(&mut fuel, inner, &batch, 0, 0)?;
+                }
+                Const(id, ls) if arithmetic => {
+                    if state.omega.as_ref().is_some_and(|o| o.ops().contains(id)) { break }
+                    let Kind::Def(body) = &state.env.decl(*id)?.kind else { break };
+                    let mut inner = body;
+                    let mut batch = Vec::new();
+                    while let Lam(_, b) = &**inner && let Some(arg) = args.pop() {
+                        batch.push(arg);
+                        inner = b;
+                    }
+                    let inst = levels_dag(&mut fuel, inner, ls)?;
+                    head = if batch.is_empty() { inst } else { replace_dag(&mut fuel, &inst, &batch, 0, 0)? };
+                }
+                _ => break,
+            }
+        }
+        let reduce = arithmetic && (matches!(*head, ElimNat(..) | Fst(_) | Snd(_) | J(..))
+            || matches!(&*head, Const(i, _) if self.module.recursors.contains_key(i)));
+        let term = head.apps(args.into_iter().rev());
+        if reduce {
+            let ops = state.omega.as_ref().map(NatPrelude::ops);
+            whnf_dag(&state.env, &term, &mut fuel, ops.as_ref()).map_err(Into::into)
+        } else { Ok(term) }
+    }
+
     /// `P`, for `¬P` without unfolding `P` itself.
     fn shallow_negation(&self, t: &E, signature: Signature) -> Result<Option<E>> {
         if let Some(not_id) = self.module.library("std::core::logic", "Not")
@@ -1189,7 +2355,7 @@ impl Elab<'_, '_> {
             return Ok(Some(p.clone()))
         }
         Ok(match &**t {
-            Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&self.beta(e, true, &[])?) => Some(p.clone()),
+            Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&self.beta_dag(e, true, &[])?) => Some(p.clone()),
             _ => None,
         })
     }
@@ -1240,7 +2406,7 @@ impl Elab<'_, '_> {
     }
 
     fn classify_bit_at(&mut self, bit: &E, signature: Signature, domains: &[E], can_canon: bool) -> Result<Option<BitShape>> {
-        let bit = self.beta(bit, false, domains)?;
+        let bit = self.beta_dag(bit, false, domains)?;
         if let Some(v) = signature.bool_lit(&bit) { return Ok(Some(BitShape::Literal(v))) }
         if let Some(a) = signature.unary(&bit, signature.bool_not) { return Ok(Some(BitShape::Not(a.clone()))) }
         if let Some((a, b)) = signature.pair(&bit, signature.bool_and) { return Ok(Some(BitShape::And(a.clone(), b.clone()))) }
@@ -1278,8 +2444,8 @@ impl Elab<'_, '_> {
         match found {
             Ok(Found::Decided(claim, dec, lvl)) => {
                 // Skip trivial circular reflections (`b = true` or `Bool::IsTrue(b)`).
-                if signature.unary(&claim, signature.is_true) == Some(&bit)
-                    || matches!(&*claim, Id(_, l, r) if l == &bit && signature.bool_lit(r) == Some(true))
+                if signature.unary(&claim, signature.is_true).is_some_and(|u| expr_eq_dag(u, &bit))
+                    || matches!(&*claim, Id(_, l, r) if expr_eq_dag(l, &bit) && signature.bool_lit(r) == Some(true))
                 {
                     return Ok(None)
                 }
@@ -1379,7 +2545,7 @@ impl Elab<'_, '_> {
                 let law = self.module.library("std::core::condition", "Condition::also_yes")
                     .ok_or_else(|| err("omega: missing Condition::also_yes"))?;
                 let h = self.solve_goal(&eq_bool(&a, true), rules, signature, domains, depth)?;
-                let right_b = self.beta(&then.app(h.clone()), false, domains)?;
+                let right_b = self.beta_dag(&then.app(h.clone()), false, domains)?;
                 let holds = self.solve_goal(&eq_bool(&right_b, true), rules, signature, domains, depth)?;
                 Ok(self.const_at(law, &L::zero()).apps([a, then, h, holds]))
             }
@@ -1409,7 +2575,7 @@ impl Elab<'_, '_> {
             let shown = self.stated(goal, domains)?;
             return self.with_facts(&shown, rules, signature, domains)
         }
-        let whole = self.beta(goal, false, domains)?;
+        let whole = self.beta_dag(goal, false, domains)?;
         // Catch `Bool::IsTrue(b)` before `stated` unfolds it to a `Bool::rec` over `Unit`/`Empty`.
         if let Some(b) = signature.unary(&whole, signature.is_true)
             && let (Some(bool_id), Some(tru), Some(law)) = (signature.bool_ty, signature.bool_const(true), self.module.library("std::core::bool", "Bool::is_true_of_eq"))
@@ -1429,7 +2595,7 @@ impl Elab<'_, '_> {
         }
         // Catch `¬Bool::IsTrue(b)` before `stated` unfolds `Bool::IsTrue`.
         if let Some(p) = self.shallow_negation(&whole, signature)? {
-            let p_whole = self.beta(&p, false, domains)?;
+            let p_whole = self.beta_dag(&p, false, domains)?;
             if signature.unary(&p_whole, signature.is_true).is_some() {
                 let absurd = self.under_domain(domains, p.clone(), |el, inner| {
                     el.solve_goal(&Empty(L::zero()).expr(), rules, signature, inner, depth + 1)
@@ -1469,7 +2635,9 @@ impl Elab<'_, '_> {
             }
         }
         // An equality of words is one of the numbers they hold.
+        let shown_head = constant(&shown);
         for rule in rules.iter().filter(|r| r.kind == Use::Goal) {
+            if rule.head.is_some() && rule.head != shown_head { continue }
             if let Some((claim, proof)) = applied(rule, &shown, None)? {
                 match self.solve_goal(&claim, rules, signature, domains, depth + 1) {
                     Ok(known) => return Ok(proof.app(known)),
@@ -1488,9 +2656,9 @@ impl Elab<'_, '_> {
             None
         };
         if let Some(p) = neg_hyp {
-            let p_beta = self.beta(&p, true, domains)?;
+            let p_beta = self.beta_dag(&p, true, domains)?;
             if !is_atomic_nat(signature, &p_beta) {
-                let p_whole = self.beta(&p, false, domains)?;
+                let p_whole = self.beta_dag(&p, false, domains)?;
                 let p_stated = self.stated(&p, domains)?;
                 let worth_refuting = signature.pair(&p_whole, signature.and).is_some()
                     || signature.pair(&p_whole, signature.or).is_some()
@@ -1511,10 +2679,10 @@ impl Elab<'_, '_> {
 
     /// A proposition without names for it or for the type of an equality.
     fn stated(&self, t: &E, domains: &[E]) -> Result<E> {
-        let t = self.beta(t, true, domains)?;
+        let t = self.beta_dag(t, true, domains)?;
         Ok(match &*t {
-            Id(ty, a, b) => Id(self.beta(ty, true, &[])?, a.clone(), b.clone()).expr(),
-            Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&self.beta(e, true, &[])?) =>
+            Id(ty, a, b) => Id(self.beta_dag(ty, true, &[])?, a.clone(), b.clone()).expr(),
+            Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&self.beta_dag(e, true, &[])?) =>
                 Pi(self.stated(p, domains)?, Empty(L::zero()).expr()).expr(),
             _ => t,
         })
@@ -1557,7 +2725,13 @@ impl Elab<'_, '_> {
         // Many guesses are tried in the same place. A term there can hold large
         // proofs, and reading `a[j] < a[i]` can take longer than all the rest.
         let around = (!how.bools && self.guessing_kept && read.is_none()).then(|| (domains.to_vec(), self.a.levels.tactic_params()));
-        if let Some(around) = &around { *read = self.read_before.borrow().as_ref().filter(|r| r.around.as_ref() == Some(around)).cloned(); }
+        if let Some((doms, u)) = &around {
+            *read = self.read_before.borrow().as_ref().filter(|r| {
+                r.around.as_ref().is_some_and(|(rd, ru)| {
+                    ru == u && rd.len() == doms.len() && rd.iter().zip(doms).all(|(a, b)| expr_eq_dag(a, b))
+                })
+            }).cloned();
+        }
         let compare = self.module.library("std::num::nat", "le_of_leb");
         let [large_power, power_gap] = ["large_power", "power_gap"].map(|n| self.module.library("std::num::facts", &format!("Nat::{n}")));
         let pow = self.module.library("std::num::nat", "pow");
@@ -1569,45 +2743,87 @@ impl Elab<'_, '_> {
         let state = module.tactics.as_ref().unwrap();
         let laws = state.omega.as_ref().ok_or_else(|| err("omega needs Nat arithmetic"))?;
         let env = &state.env;
+        let pending_empty = state.pending.is_empty();
         let fields = signature.and.map_or([None; 2], |id| [0, 1].map(|i| {
             (0..).map_while(|n| env.decl(id + n).ok().map(|d| (id + n, &d.kind)))
                 .find(|(_, kind)| matches!(kind, k::Kind::StructProj { field, .. } if *field == i)).map(|(id, _)| id)
         }));
-        let mut p = Problem { laws, env, signature, rules, domains, universes: self.a.levels.tactic_params(),
-            unknowns: vec![], values: vec![], module, fields, cases: 0, how, goal_level: None, saw_bool: false };
+        let mut p = Problem {
+            laws, env, signature, rules, domains, universes: self.a.levels.tactic_params(),
+            unknowns: vec![], by_stripped: Default::default(), by_head: Default::default(),
+            pred_kind: Default::default(), pending_empty,
+            values: vec![], module, fields, cases: 0, how, goal_level: None, saw_bool: false,
+        };
         let unsupported = || err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)");
-        // Read every assumption, and keep those that share an unknown with
-        // the goal, directly or through others.
-        let read_all = |p: &mut Problem<'_>, el: &mut Self| -> Result<Vec<Reading>> {
+        // Read assumptions (optionally filtered to the goal's variable cone on the first try),
+        // keeping those that share an unknown with the goal directly or through others.
+        let read_all = |p: &mut Problem<'_>, el: &mut Self, mask: Option<&[bool]>| -> Result<Vec<Reading>> {
             let mut assumed = vec![];
             for (level, t) in domains.iter().enumerate() {
                 if matches!(**t, Nat | Sort(_)) { continue }
+                if let Some(mask) = mask && !mask[level] { continue }
                 let by = domains.len() - level;
                 let mut r = Reading::default();
                 if p.read(&up(t, by)?, &var(by - 1), &mut r, el)? { assumed.push(r) }
             }
             Ok(assumed)
         };
+        let mut deferred = false;
         let (mut assumed, wanted) = if let Some(read) = read {
-            (p.unknowns, p.values, p.saw_bool) = (read.unknowns.clone(), read.values.clone(), read.saw_bool);
+            (p.unknowns, p.by_stripped, p.by_head, p.values, p.saw_bool) = (
+                read.unknowns.clone(), read.by_stripped.clone(), read.by_head.clone(),
+                read.values.clone(), read.saw_bool,
+            );
             let wanted = match &read.wanted { Some(x) => x.clone(), None => p.relation(goal, self)?.ok_or_else(unsupported)? };
             (read.assumed.clone(), wanted)
         } else if let Some(around) = around {
-            let assumed = read_all(&mut p, self)?;
-            *self.read_before.borrow_mut() = Some(Read { around: Some(around), unknowns: p.unknowns.clone(), values: p.values.clone(), assumed: assumed.clone(), wanted: None, saw_bool: p.saw_bool });
+            let assumed = read_all(&mut p, self, None)?;
+            *self.read_before.borrow_mut() = Some(Read {
+                around: Some(around),
+                unknowns: p.unknowns.clone(),
+                by_stripped: p.by_stripped.clone(),
+                by_head: p.by_head.clone(),
+                values: p.values.clone(),
+                assumed: assumed.clone(),
+                wanted: None,
+                saw_bool: p.saw_bool,
+            });
             let wanted = p.relation(goal, self)?.ok_or_else(unsupported)?;
             (assumed, wanted)
         } else {
             let wanted = p.relation(goal, self)?.ok_or_else(unsupported)?;
-            (read_all(&mut p, self)?, wanted)
+            let keep = if !self.one_try && !how.all && !matches!(&*wanted, Empty(_)) {
+                let mut seeds: Vec<&E> = vec![goal];
+                for u in &p.unknowns {
+                    seeds.push(&u.term);
+                    if let Some(r) = &u.reduced { seeds.push(r); }
+                }
+                let (mask, skipped) = variable_cone(domains, &seeds);
+                deferred = skipped;
+                Some(mask)
+            } else {
+                None
+            };
+            (read_all(&mut p, self, keep.as_deref())?, wanted)
         };
-        *read = Some(Read { around: None, unknowns: p.unknowns.clone(), values: p.values.clone(), assumed: assumed.clone(), wanted: Some(wanted.clone()), saw_bool: p.saw_bool });
+        if !deferred {
+            *read = Some(Read {
+                around: None,
+                unknowns: p.unknowns.clone(),
+                by_stripped: p.by_stripped.clone(),
+                by_head: p.by_head.clone(),
+                values: p.values.clone(),
+                assumed: assumed.clone(),
+                wanted: Some(wanted.clone()),
+                saw_bool: p.saw_bool,
+            });
+        }
         let (mut known, mut choices) = (vec![], vec![]);
-        let (mut live, mut next) = (vec![], 0);
+        let (mut live, mut fired, mut fired_total) = (vec![], vec![], 0usize);
         mentioned(&wanted, &mut live);
         let all = how.all || matches!(&*wanted, Empty(_));
         for _ in 0..ROUNDS {
-            let before = (live.len(), assumed.len());
+            let before = (live.len(), assumed.len(), fired_total);
             assumed.retain_mut(|r| {
                 if !all && !r.unknowns.is_empty() && !r.unknowns.iter().any(|u| live.contains(u)) { return true }
                 known.append(&mut r.known);
@@ -1615,19 +2831,36 @@ impl Elab<'_, '_> {
                 for u in std::mem::take(&mut r.unknowns) { if !live.contains(&u) { live.push(u) } }
                 false
             });
-            while next < live.len() && next < ROUNDS {
-                let term = p.unknowns[live[next]].term.clone();
-                next += 1;
-                for rule in rules.iter().filter(|r| r.kind == Use::Term) {
-                    let Some((claim, proof)) = applied(rule, &term, None)? else { continue };
-                    let mut r = Reading::default();
-                    p.read(&claim, &proof, &mut r, self)?;
-                    known.append(&mut r.known);
-                    choices.append(&mut r.choices);
-                    for u in r.unknowns { if !live.contains(&u) { live.push(u) } }
+            let mut idx = 0;
+            while idx < live.len() && fired_total < ROUNDS {
+                let u = live[idx];
+                if fired.len() <= u { fired.resize(u + 1, 0); }
+                let total = 1 + p.unknowns[u].aliases.len();
+                if fired[u] < total {
+                    let term = if fired[u] == 0 {
+                        p.unknowns[u].term.clone()
+                    } else {
+                        p.unknowns[u].aliases[fired[u] - 1].clone()
+                    };
+                    fired[u] += 1;
+                    fired_total += 1;
+                    if matches!(*term, App(..)) {
+                        let term_head = constant(&term);
+                        for rule in rules.iter().filter(|r| r.kind == Use::Term) {
+                            if rule.head.is_some() && rule.head != term_head { continue }
+                            let Some((claim, proof)) = applied(rule, &term, None)? else { continue };
+                            let mut r = Reading::default();
+                            p.read(&claim, &proof, &mut r, self)?;
+                            known.append(&mut r.known);
+                            choices.append(&mut r.choices);
+                            for u in r.unknowns { if !live.contains(&u) { live.push(u) } }
+                        }
+                    }
+                    continue
                 }
+                idx += 1;
             }
-            if before == (live.len(), assumed.len()) { break }
+            if before == (live.len(), assumed.len(), fired_total) { break }
         }
         // How the large literals compare. Each is more than the one before it by
         // more than the small numbers here add up to.
@@ -1674,7 +2907,7 @@ impl Elab<'_, '_> {
             Ok(proof) => Ok(proof),
             Err(Failure::Other(e)) => Err(e),
             Err(Failure::Fits(values)) => {
-                more.all = !assumed.is_empty();
+                more.all = !assumed.is_empty() || deferred;
                 let goal = self.tactic_term(goal);
                 let mut wrong = vec![];
                 for &(i, x) in &values {
@@ -1693,8 +2926,12 @@ impl Elab<'_, '_> {
 
 /// The largest of the literals that the search computes with.
 fn largest(t: &E, most: &mut u64) {
-    if let NatLit(n) = **t && n <= LARGE { *most = n.max(*most) }
-    let _ = t.map(most, |most, x, _| { largest(x, most); Ok(x.clone()) }, |_, l| Ok(l.clone()));
+    fn go(t: &E, most: &mut u64, seen: &mut heather_k1::hash::HashSet<*const k::Node>) {
+        if !seen.insert(std::ptr::from_ref(&**t)) { return }
+        if let NatLit(n) = **t && n <= LARGE { *most = n.max(*most) }
+        for_children(t, |x, _| go(x, most, seen));
+    }
+    go(t, most, &mut Default::default());
 }
 
 /// `Refl(true)`, taken from the last assumption of `(a, b, Nat::le_bool(a, b) == true): a <= b`.

@@ -54,7 +54,7 @@ import x86::Thread::Asm;
 import x86::Thread::Follow;
 import x86::Thread::Path;
 import x86::Std::Nat;
-import std::data::list::list::{ nth_map, nth_map_some };
+import std::data::list::list::{ nth_map, nth_map_some, append_nil };
 import native::program;
 import native::native;
 import self::target;
@@ -75,6 +75,9 @@ import x86::Thread::More;
 import self::settled;
 import self::waits;
 import self::world_goes;
+import native::object::format;
+import native::object::linked;
+import native::object::reloc;
 
 namespace Native {
     // ## The tests that passed
@@ -122,34 +125,134 @@ namespace Native {
     struct RoutineAt(own: Rights, base, home: Linear, to: Routine → ℕ, at_: ℕ, m: Built) {
         const_disp: ℕ → ℕ → Bits(64),
         const_goes: (k, i: ℕ) → after_bytes(after_bytes(after_bytes(base, at_), k), 7).add(const_disp(k, i)) = constant_at(home, i),
-        there: Lines(own, after_bytes(base, at_), routine_lines(Site::mk(at_, to, const_disp), m.done, m.f.ways)),
+        there: Lines(own, after_bytes(base, at_), routine_lines(Site::mk(at_, to, const_disp, internal_call_disp(at_, to)), m.done, m.f.ways)),
         end: Low(after_bytes(base, at_ + built_size(m))),
     }
 
-    theorem routine_at(own: Rights, sound: Rights::Sound(own), base: Linear, to: Routine → ℕ, ms: List<Built>):
+    // Like `RoutineAt`, but each `call` targets `call_target(g)` via `call_disp(k, g)` (internal
+    // calls use `from_to`, external calls use `R_X86_64_PLT32`).
+    struct RoutineAtExt(own: Rights, base, home: Linear, to: Routine → ℕ, call_target: Routine → Linear, at_: ℕ, m: Built) {
+        const_disp: ℕ → ℕ → Bits(64),
+        const_goes: (k, i: ℕ) → after_bytes(after_bytes(after_bytes(base, at_), k), 7) + const_disp(k, i) = constant_at(home, i),
+        call_disp: ℕ → Routine → Bits(64),
+        call_goes: (k: ℕ) → (g: Routine) → past_lines(after_bytes(after_bytes(base, at_), k), [call_line(call_disp(k, g))]) + call_disp(k, g) = call_target(g),
+        there: Lines(own, after_bytes(base, at_), routine_lines(Site::mk(at_, to, const_disp, call_disp), m.done, m.f.ways)),
+        end: Low(after_bytes(base, at_ + built_size(m))),
+    }
+
+    theorem sizes_right(to: Routine → ℕ, ms: List<Built>):
+        (at_: ℕ) → code_size(lines_from(to, ms)(at_)) = sizes_of(ms)
+    {
+        match ms {
+            [] => λ _ => Refl(),
+            [m, ..ms] with (ih) =>
+                λ at_ => both_sums(routine_lines(Site::raw(at_, to), m.done, m.f.ways), lines_from(to, ms)(at_ + built_size(m)), _, _, routine_sized(Site::raw(at_, to), m.done, m.f.ways), ih(_)),
+        }
+    }
+
+    theorem relas_from_bounds(ms: List<Built>):
+        (at_: ℕ) → Elf::RelasFrom(at_, relas_from(ms)(at_)) × Elf::RelasBelow(at_ + sizes_of(ms), relas_from(ms)(at_))
+    {
+        match ms {
+            [] => λ _ => (λ _ no => false_elim(no), λ _ no => false_elim(no)),
+            [m, ..ms] with (ih) => λ at_ => {
+                let rec := ih(at_ + built_size(m));
+                have f1: Elf::RelasFrom(at_, routine_relas(at_, m.done)) := routine_relas_from(at_, m.done);
+                have f2: Elf::RelasFrom(at_, relas_from(ms)(at_ + built_size(m))) :=
+                    relas_from_weaken(at_, at_ + built_size(m), _, by omega, rec.fst);
+                have b1: Elf::RelasBelow(at_ + (built_size(m) + sizes_of(ms)), routine_relas(at_, m.done)) :=
+                    relas_below_weaken(at_ + built_size(m), at_ + (built_size(m) + sizes_of(ms)), _, by omega, routine_relas_below(at_, m.done, m.f.ways));
+                have b2: Elf::RelasBelow(at_ + (built_size(m) + sizes_of(ms)), relas_from(ms)(at_ + built_size(m))) :=
+                    relas_below_weaken((at_ + built_size(m)) + sizes_of(ms), at_ + (built_size(m) + sizes_of(ms)), _, by omega, rec.snd);
+                (relas_from_append(at_, _, _, f1, f2), relas_below_append(at_ + (built_size(m) + sizes_of(ms)), _, _, b1, b2))
+            },
+        }
+    }
+
+    theorem low_before(
+        own: Rights,
+        sound: Rights::Sound(own),
+        la: Linear, xs: List<Byte>,
+        h: own.Holds(la, xs),
+        end: Low(after_bytes(la, xs.length())),
+    ): Low(la) {
+        match xs {
+            [] => low_at(_, _, after_none(la).symm, end),
+            [b, .._] => sound.low(la, Inr((b, h.fst))),
+        }
+    }
+
+    struct RoutineLive(own: Rights, base: Linear, to: Routine → ℕ, resolve: ℕ → Option<Linear>, at_: ℕ, m: Built) {
+        live: List<Byte>,
+        patched: Elf::Patched(bytes_of_lines(routine_lines(Site::raw(at_, to), m.done, m.f.ways)), live, after_bytes(base, at_), routine_relas(0, m.done), resolve),
+        there: own.Holds(after_bytes(base, at_), live),
+        end: Low(after_bytes(base, at_ + built_size(m))),
+    }
+
+    theorem routine_bytes_at(
+        own: Rights,
+        sound: Rights::Sound(own),
+        base: Linear, to: Routine → ℕ, resolve: ℕ → Option<Linear>, ms: List<Built>,
+    ):
         (at_: ℕ)
-            → Lines(own, after_bytes(base, at_), lines_from(to, ms)(at_))
-            → Low(after_bytes(base, at_ + code_size(lines_from(to, ms)(at_))))
+            → (live: List<Byte>)
+            → Elf::Patched(bytes_of_lines(lines_from(to, ms)(at_)), live, after_bytes(base, at_), Elf::unshift_relas(at_, relas_from(ms)(at_)), resolve)
+            → own.Holds(after_bytes(base, at_), live)
+            → Low(after_bytes(base, at_ + sizes_of(ms)))
             → (i: ℕ)
             → (m: Built)
             → ms.get(i) = Some(m)
-            → RoutineAt(own, base, base, to, start_from(ms)(at_, i), m)
+            → RoutineLive(own, base, to, resolve, start_from(ms)(at_, i), m)
     {
         match ms {
-            [] => λ _ _ _ i m no => false_elim(none_is_some(_, no)),
-            [m0, ..ms] with (ih) => λ at_ h low i m is_ => {
-                let first := routine_lines(Site::inline(at_, to), m0.done, m0.f.ways);
-                let later := lines_from(to, ms)(at_ + built_size(m0));
-                let size := routine_sized(Site::inline(at_, to), m0.done, m0.f.ways);
-                let two := lines_append(own, _, first, later, h);
-                have there: Lines(own, after_bytes(base, at_ + built_size(m0)), later) :=
-                    lines_after(own, base, at_, built_size(m0), first, later, size, two.snd);
-                have end: Low(after_bytes(base, (at_ + built_size(m0)) + code_size(later))) :=
-                    low_at(_, _, cong_fn(after_bytes(base), cong_fn(λ (n: ℕ) => at_ + n, both_sums(first, later, _, _, size, Refl())).trans(add_assoc_r(at_, _, _)).symm), low);
+            [] => λ _ _ _ _ _ i m no => false_elim(none_is_some(_, no)),
+            [m0, ..ms] with (ih) => λ at_ live patched holds low i m is_ => {
+                let head_ls := routine_lines(Site::raw(at_, to), m0.done, m0.f.ways);
+                let tail_ls := lines_from(to, ms)(at_ + built_size(m0));
+                let head_raw := bytes_of_lines(head_ls);
+                let tail_raw := bytes_of_lines(tail_ls);
+                have len_h: head_raw.len() = built_size(m0) :=
+                    len_bytes_of_lines(head_ls).trans(routine_sized(Site::raw(at_, to), m0.done, m0.f.ways));
+                have split_raw: bytes_of_lines(head_ls ++ tail_ls) = head_raw ++ tail_raw :=
+                    bytes_of_lines_append(head_ls, tail_ls);
+                have relas_split: Elf::unshift_relas(at_, routine_relas(at_, m0.done) ++ relas_from(ms)(at_ + built_size(m0))) = routine_relas(0, m0.done) ++ Elf::unshift_relas(at_, relas_from(ms)(at_ + built_size(m0))) :=
+                    Elf::unshift_relas_append(at_, routine_relas(at_, m0.done), relas_from(ms)(at_ + built_size(m0))).trans(cong_fn(λ (rs: List<Elf::Rela>) => rs ++ Elf::unshift_relas(at_, relas_from(ms)(at_ + built_size(m0))), routine_relas_unshift(at_, m0.done)));
+                have p': Elf::Patched(head_raw ++ tail_raw, live, after_bytes(base, at_), routine_relas(0, m0.done) ++ Elf::unshift_relas(at_, relas_from(ms)(at_ + built_size(m0))), resolve) :=
+                    eq_subst_r(λ (rs: List<Elf::Rela>) => Elf::Patched(head_raw ++ tail_raw, live, after_bytes(base, at_), rs, resolve), relas_split, eq_subst_r(λ (bs: List<u8>) => Elf::Patched(bs, live, after_bytes(base, at_), Elf::unshift_relas(at_, relas_from([m0, ..ms])(at_)), resolve), split_raw, patched));
+                have below_h: Elf::RelasBelow(head_raw.len(), routine_relas(0, m0.done)) :=
+                    eq_subst_l(λ (n: ℕ) => Elf::RelasBelow(n, routine_relas(0, m0.done)), len_h, routine_relas_below(0, m0.done, m0.f.ways));
+                let rb := relas_from_bounds(ms)(at_ + built_size(m0));
+                have from_t: Elf::RelasFrom(head_raw.len(), Elf::unshift_relas(at_, relas_from(ms)(at_ + built_size(m0)))) :=
+                    eq_subst_l(λ (n: ℕ) => Elf::RelasFrom(n, Elf::unshift_relas(at_, relas_from(ms)(at_ + built_size(m0)))), len_h, Elf::unshift_relas_from(at_, built_size(m0), relas_from(ms)(at_ + built_size(m0)), rb.fst));
+                let sp :=
+                    Elf::patched_split(head_raw, tail_raw, live, after_bytes(base, at_), routine_relas(0, m0.done), Elf::unshift_relas(at_, relas_from(ms)(at_ + built_size(m0))), resolve, p', below_h, from_t);
+                let two :=
+                    held_parts(own, sp.live_x, sp.live_y)(after_bytes(base, at_), eq_subst_r(λ (bs: List<Byte>) => own.Holds(after_bytes(base, at_), bs), sp.eq, holds));
+                have x_len: sp.live_x.length() = built_size(m0) :=
+                    Elf::length_same(sp.live_x).trans(sp.left.same_len.trans(len_h));
+                have y_len: sp.live_y.length() = sizes_of(ms) :=
+                    Elf::length_same(sp.live_y).trans(sp.right.same_len.trans(len_bytes_of_lines(tail_ls).trans(sizes_right(to, ms)(at_ + built_size(m0)))));
+                have holds_y: own.Holds(after_bytes(base, at_ + built_size(m0)), sp.live_y) :=
+                    eq_subst_r(λ (a: Linear) => own.Holds(a, sp.live_y), cong_fn(λ (n: ℕ) => after_bytes(after_bytes(base, at_), n), x_len).trans(after_two(base, at_, built_size(m0))), two.snd);
+                have low_rest: Low(after_bytes(base, (at_ + built_size(m0)) + sizes_of(ms))) :=
+                    low_at(_, _, cong_fn(after_bytes(base), add_assoc_r(at_, built_size(m0), sizes_of(ms)).symm), low);
                 match i {
-                    0 =>
-                        eq_subst_r(λ (m: Built) => RoutineAt(own, base, base, to, at_, m), some_same(_, _, is_), RoutineAt::mk(λ k j => from_to(at_ + k, 7, j), inline_const_goes(base, at_), two.fst, low_start(own, sound, _, later, there, low_at(_, _, after_two(base, _, _), end)))),
-                    i + 1 => ih(at_ + built_size(m0), there, end, i, m, is_),
+                    0 => {
+                        have end_y: Low(after_bytes(after_bytes(base, at_ + built_size(m0)), sp.live_y.length())) :=
+                            low_at(_, _, cong_fn(λ (n: ℕ) => after_bytes(after_bytes(base, at_ + built_size(m0)), n), y_len).trans(after_two(base, at_ + built_size(m0), sizes_of(ms))), low_rest);
+                        have end: Low(after_bytes(base, at_ + built_size(m0))) :=
+                            low_before(own, sound, after_bytes(base, at_ + built_size(m0)), sp.live_y, holds_y, end_y);
+                        eq_subst_r(λ (m: Built) => RoutineLive(own, base, to, resolve, at_, m), some_same(_, _, is_), RoutineLive::mk(sp.live_x, sp.left, two.fst, end))
+                    },
+                    i + 1 => {
+                        have base_eq: after_bytes(base, at_).add(BitVec::of_nat(head_raw.len())) = after_bytes(base, at_ + built_size(m0)) :=
+                            cong_fn(λ (n: ℕ) => after_bytes(base, at_).add(BitVec::of_nat(n)), len_h).trans(after_two(base, at_, built_size(m0)));
+                        have relas_eq: Elf::unshift_relas(head_raw.len(), Elf::unshift_relas(at_, relas_from(ms)(at_ + built_size(m0)))) = Elf::unshift_relas(at_ + built_size(m0), relas_from(ms)(at_ + built_size(m0))) :=
+                            cong_fn(λ (n: ℕ) => Elf::unshift_relas(n, Elf::unshift_relas(at_, relas_from(ms)(at_ + built_size(m0)))), len_h).trans(Elf::unshift_relas_add(at_, built_size(m0), relas_from(ms)(at_ + built_size(m0))));
+                        have p_rest: Elf::Patched(tail_raw, sp.live_y, after_bytes(base, at_ + built_size(m0)), Elf::unshift_relas(at_ + built_size(m0), relas_from(ms)(at_ + built_size(m0))), resolve) :=
+                            eq_subst_r(λ (rs: List<Elf::Rela>) => Elf::Patched(tail_raw, sp.live_y, after_bytes(base, at_ + built_size(m0)), rs, resolve), relas_eq, eq_subst_r(λ (a: Linear) => Elf::Patched(tail_raw, sp.live_y, a, Elf::unshift_relas(head_raw.len(), Elf::unshift_relas(at_, relas_from(ms)(at_ + built_size(m0)))), resolve), base_eq, sp.right));
+                        ih(at_ + built_size(m0), sp.live_y, p_rest, holds_y, low_rest, i, m, is_)
+                    },
                 }
             },
         }
@@ -161,7 +264,16 @@ namespace Native {
         base, home: Linear, to: Routine → ℕ, at_: ℕ, m: Built,
         h: RoutineAt(own, base, home, to, at_, m),
     ): Low(after_bytes(base, at_)) {
-        low_start(own, sound, _, _, h.there, low_at(_, _, cong_fn(after_bytes(after_bytes(base, at_)), routine_sized(Site::mk(at_, to, h.const_disp), m.done, m.f.ways)).trans(after_two(base, at_, built_size(m))), h.end))
+        low_start(own, sound, _, _, h.there, low_at(_, _, cong_fn(after_bytes(after_bytes(base, at_)), routine_sized(Site::mk(at_, to, h.const_disp, internal_call_disp(at_, to)), m.done, m.f.ways)).trans(after_two(base, at_, built_size(m))), h.end))
+    }
+
+    theorem start_low_ext(
+        own: Rights,
+        sound: Rights::Sound(own),
+        base, home: Linear, to: Routine → ℕ, call_target: Routine → Linear, at_: ℕ, m: Built,
+        h: RoutineAtExt(own, base, home, to, call_target, at_, m),
+    ): Low(after_bytes(base, at_)) {
+        low_start(own, sound, _, _, h.there, low_at(_, _, cong_fn(after_bytes(after_bytes(base, at_)), routine_sized(Site::mk(at_, to, h.const_disp, h.call_disp), m.done, m.f.ways)).trans(after_two(base, at_, built_size(m))), h.end))
     }
 
     // ## One routine
@@ -174,6 +286,24 @@ namespace Native {
         fits: pick_code(o.conv, o.sums, o.constants, x).fits,
         slots: o.slots(x.f) = finish(o.conv, o.sums, o.constants, plans, x).slots,
         code: RoutineAt(own, base, home, o.start, o.start(x.f), build(o.conv, o.sums, o.constants, plans, x)),
+    }
+
+    // Like `RoutineThere`, but calls resolve through `call_target`.
+    struct RoutineThereExt(own: Rights, base, home: Linear, o: Layout, plans: Part → Picked → Planned, call_target: Routine → Linear, x: Part) {
+        ok: built_ok(o.conv, o.sums, o.constants, plans, x),
+        fits: pick_code(o.conv, o.sums, o.constants, x).fits,
+        slots: o.slots(x.f) = finish(o.conv, o.sums, o.constants, plans, x).slots,
+        code: RoutineAtExt(own, base, home, o.start, call_target, o.start(x.f), build(o.conv, o.sums, o.constants, plans, x)),
+    }
+
+    // Like `CanCall`, but the callee may live at any linear address `target` with its own stack
+    // frame size `slots` and depth `below`, and may assume the caller's `Areas` carries `extra`.
+    struct CanCallAt(own: Rights, home, target: Linear, o: Layout, extra: List<Rodata(own)>, g: Routine, vs: Vals(g.params), r: Left(g.ways)) {
+        slots: ℕ,
+        below: ℕ,
+        serves: ServesFor(own, Layout::mk(o.conv, o.sums, λ _ => slots, o.start, o.constants, o.asks), below, home, target, extra, g, vs, r),
+        low: Rights::Sound(own) → Low(target),
+        regs: of_regs(o.conv(g)),
     }
 
     fn IsPart(parts: List<Part>, f: Routine) → Sort {
@@ -265,7 +395,7 @@ namespace Native {
             let WD: WorldDoes(D', sums) := λ g vs r d => reached(g, d.snd, vs, r, d.fst).world;
             let it := h.routines(f, c, found);
             let mine := it.code;
-            let site := Site::mk(o.start(f), o.start, mine.const_disp);
+            let site := Site::mk(o.start(f), o.start, mine.const_disp, internal_call_disp(o.start(f), o.start));
             let ok := both_true(_, _, it.ok);
             let ready := λ (g: Routine) (vs: Vals(g.params)) (r: Left(g.ways)) (d: D'(g, vs, r)) => {
                 let there := reached(g, d.snd, vs, r, d.fst);
@@ -284,6 +414,91 @@ namespace Native {
                     ⟨l, eq_subst_l(λ (n: ℕ) => Came(own, fr, n, changing(sums(f).wrote), A, few_of(f.params), conv(f), f.ways, sums(f).back, r, entered(fr, regs, Memory::mk(x.mem, o_)), to, w, l, t), it.slots, came)⟩,
             })
         }
+    }
+
+    // Like `routine_serves`, for a routine whose calls may target external addresses with
+    // per-call stack depths and extra read-only sections `extra`.
+    theorem routine_serves_ext(
+        own: Rights, base, home: Linear, o: Layout, plans: Part → Picked → Planned, call_target: Routine → Linear,
+        extra: List<Rodata(own)>, D: native::code::Native::Does, f: Routine,
+        c: Native::Code(f.ways, Table::of_list(f.params)),
+        it: RoutineThereExt(own, base, home, o, plans, call_target, Part::mk(f, c)),
+        WD: WorldDoes(Among(D, calls_in(c)), o.sums),
+        reached: (g: Routine) → Member(g, calls_in(c)) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → HasParams(g.params, vs) → CanCallAt(own, home, call_target(g), o, extra, g, vs, r),
+        words: ℕ,
+        fits: (g: Routine) → (in_: Member(g, calls_in(c))) → (vs: Vals(g.params)) → (r: Left(g.ways)) → (d: D(g, vs, r)) → (hp: HasParams(g.params, vs)) → Succ(reached(g, in_, vs, r, d, hp).slots) + reached(g, in_, vs, r, d, hp).below <= words,
+        vs: Vals(f.params), r: Left(f.ways),
+        goes: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r),
+    ): ServesFor(own, o, words, home, after_bytes(base, o.start(f)), extra, f, vs, r) {
+        λ fr may_ slots enough A ex has to regs o_ x arr given clear => {
+            let conv := o.conv;
+            let sums := o.sums;
+            let all := o.constants;
+            let me := Part::mk(f, c);
+            let m := build(conv, sums, all, plans, me);
+            let D' := Among(D, calls_in(c));
+            let mine := it.code;
+            let site := Site::mk(o.start(f), o.start, mine.const_disp, mine.call_disp);
+            let ok := both_true(_, _, it.ok);
+            let ready := λ (g: Routine) (vs: Vals(g.params)) (r: Left(g.ways)) (d: D'(g, vs, r)) (hp: HasParams(g.params, vs)) => {
+                let there := reached(g, d.snd, vs, r, d.fst, hp);
+                CallableAt::mk(
+                    there.slots,
+                    there.below,
+                    eq_subst_l(
+                        λ (es: List<Rodata(own)>) => ServesFor(own, Layout::mk(o.conv, o.sums, λ _ => there.slots, o.start, o.constants, o.asks), there.below, home, call_target(g), es, g, vs, r),
+                        ex,
+                        there.serves,
+                    ),
+                    le_trans(fits(g, d.snd, vs, r, d.fst, hp), enough),
+                    there.low(fr.sound),
+                    there.regs,
+                )
+            };
+            have slots': fr.slots = all_slots(m.done.slots, conv(f)) :=
+                slots.trans(cong_fn(λ (n: ℕ) => all_slots(n, conv(f)), it.slots));
+            have arr': Arrived(own, fr, m.done.slots, changing(sums(f).wrote), A, after_bytes(base, o.start(f)), to, regs, x) :=
+                eq_subst_r(λ (n: ℕ) => Arrived(own, fr, n, changing(sums(f).wrote), A, after_bytes(base, o.start(f)), to, regs, x), it.slots, arr);
+            have given': GivenInside(A, m.done.slots, conv(f), f.params, vs, entered(fr, regs, Memory::mk(x.mem, o_))) :=
+                eq_subst_r(λ (n: ℕ) => GivenInside(A, n, conv(f), f.params, vs, entered(fr, regs, Memory::mk(x.mem, o_))), it.slots, given);
+            have entry: Entry(own, fr, m.done.slots, changing(sums(f).wrote), A, after_bytes(base, o.start(f)), to, routine_lines(site, m.done, f.ways), regs, x) :=
+                Entry::mk(arr'.at_, mine.there, low_at(_, _, cong_fn(after_bytes(after_bytes(base, o.start(f))), routine_sized(site, m.done, f.ways)).trans(after_two(base, o.start(f), built_size(m))), mine.end), arr'.sp, arr'.row, arr'.regs, arr'.kept, arr'.to_low, arr'.back, arr'.stocked, arr'.up);
+            Arrives::weaken(_, x, routine_right(fr, A, D', conv, sums, WD, sums(f).back, all, has.same_, site, conv(f), f.params, f.ways, c, plans(me, pick_code(conv, sums, all, me)), vs, r, after_bytes(base, o.start(f)), to, regs, x, o_, calls_run_at(fr, A, few_of(f.params), D', o, base, home, has, o.start(f), mine.const_disp, mine.const_goes, call_target, mine.call_disp, mine.call_goes, ready, may_), slots', ok.fst, it.fits, entry, given', clear, goes_among(D, calls_in(c), _, _, c)(λ _ in_ => in_, _, r, goes)), λ t w g => match g {
+                ⟨l, came⟩ =>
+                    ⟨l, eq_subst_l(λ (n: ℕ) => Came(own, fr, n, changing(sums(f).wrote), A, few_of(f.params), conv(f), f.ways, sums(f).back, r, entered(fr, regs, Memory::mk(x.mem, o_)), to, w, l, t), it.slots, came)⟩,
+            })
+        }
+    }
+
+    theorem part_world_ext(
+        own: Rights, base, home: Linear, o: Layout, plans: Part → Picked → Planned, call_target: Routine → Linear,
+        D: native::code::Native::Does, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)),
+        it: RoutineThereExt(own, base, home, o, plans, call_target, Part::mk(f, c)),
+        WD: WorldDoes(Among(D, calls_in(c)), o.sums),
+        vs: Vals(f.params), r: Left(f.ways),
+        goes: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r),
+        ow: World,
+        vw: ValsWorld(f.params)(vs)(ow),
+    ): WorldReturned(o.sums, f, r, ow) {
+        let res := world_select_all(
+            changing(o.sums(f).wrote),
+            Among(D, calls_in(c)),
+            o.sums,
+            WD,
+            o.sums(f).back,
+            o.constants,
+            edges_for(o.conv(f), f.params),
+            f.params,
+            f.ways,
+            c,
+            vs,
+            r,
+            ow,
+            Good::mk(both_true(_, _, both_true(_, _, both_true(_, _, it.ok).fst).snd).fst, it.fits),
+            vw,
+            goes_among(D, calls_in(c), _, _, c)(λ _ in_ => in_, _, r, goes),
+        );
+        WorldReturned::mk(res.fst.witness, res.snd.witness, res.snd.proof, res.fst.proof)
     }
 
     // More room does no harm.
@@ -588,16 +803,15 @@ namespace Native {
 
     // ## The compiler is right
 
-    // Wherever the bytes are in memory, a call of `f` with these arguments comes back with
-    // `r`. It needs `below` words of stack below the routine's own slots.
+    // Wherever the patched bytes are in memory (with `.rodata` at `home`), a call of `f` with
+    // these arguments comes back with `r`. It needs `below` words of stack below the routine's own slots.
     fn Answers(c: Compiled, below: ℕ, f: Routine, vs: Vals(f.params), r: Left(f.ways)) → Sort(1) {
-        (own: Rights) → (base: Linear) → Rights::Sound(own) → Loaded(own, base, c.bytes) → Serves(own, c.layout, below, base, after_bytes(base, c.layout.start(f)), f, vs, r)
-    }
-
-    // The constants of a program are its first bytes, and then there is a gap.
-    struct TablesFirst(c: Compiled) {
-        after: List<Byte>,
-        is_: c.bytes = in_front(c.layout.constants) ++ after,
+        (own: Rights) → (base, home: Linear) → (live: List<Byte>) → (resolve: ℕ → Option<Linear>)
+            → Rights::Sound(own)
+                → resolve(2) = Some(home)
+                → Elf::Patched(c.bytes, live, base, c.relas, resolve)
+                → Loaded(own, base, live)
+                → Serves(own, c.layout, below, home, after_bytes(base, c.layout.start(f)), f, vs, r)
     }
 
     // **`c` is code for this program.** What a routine returns, its bytes return, if it can't come back to
@@ -605,31 +819,10 @@ namespace Native {
     // the compiler in one go (`native_compiles`), or someone from routines that each have a proof of
     // their own (`pieces_compile`).
     struct Compiles(c: Compiled, parts: List<Part>) {
-        tables: TablesFirst(c),
         answers: (f: Routine) → IsPart(parts, f) → no_recursion(c, parts, f) → (vs: Vals(f.params)) → (r: Left(f.ways)) → Returns(program_of(parts))(f, vs, r) → Answers(c, room(c, levels(parts))(f), f, vs, r),
     }
 
-    theorem encoded_program(to: Routine → ℕ, ms: List<Built>): (at_: ℕ) → FromEncoder(lines_from(to, ms)(at_)) {
-        match ms {
-            [] => λ _ => (),
-            [m, .._] with (ih) => λ at_ => encoded_both(_, _, encoded_routine(_, m.done, m.f.ways), ih(_)),
-        }
-    }
-
     // ## The code of the system calls is there
-
-    theorem low_before(
-        own: Rights,
-        sound: Rights::Sound(own),
-        la: Linear, xs: List<Byte>,
-        h: own.Holds(la, xs),
-        end: Low(after_bytes(la, xs.length())),
-    ): Low(la) {
-        match xs {
-            [] => low_at(_, _, after_none(la).symm, end),
-            [b, .._] => sound.low(la, Inr((b, h.fst))),
-        }
-    }
 
     theorem named_in(c: Given, fs: List<Routine>, h: Member(c.routine(), fs)): names_call(fs, c) {
         match h {
@@ -783,16 +976,6 @@ namespace Native {
         KnowsGiven::mk(usual_given, λ f none e is_ => Eq::trans(stranger_entrance(f, none, e, is_, _, _, _), usual_inside(e, entrance_types(f.name, f.params, f.ways, e, is_).fine)))
     }
 
-    theorem sizes_right(to: Routine → ℕ, ms: List<Built>):
-        (at_: ℕ) → code_size(lines_from(to, ms)(at_)) = sizes_of(ms)
-    {
-        match ms {
-            [] => λ _ => Refl(),
-            [m, ..ms] with (ih) =>
-                λ at_ => both_sums(routine_lines(Site::inline(at_, to), m.done, m.f.ways), lines_from(to, ms)(at_ + built_size(m)), _, _, routine_sized(Site::inline(at_, to), m.done, m.f.ways), ih(_)),
-        }
-    }
-
     theorem has_part(parts: List<Part>, f: Routine, h: is_part(parts, f)): IsPart(parts, f) {
         have by_code: (o: Option<Native::Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) = o → (match o {
             None => false,
@@ -804,57 +987,95 @@ namespace Native {
         by_code(_, Refl(), h)
     }
 
-    // The compiler's program is in memory if its bytes are.
+    // The compiler's program is in memory if its patched bytes are, with `.rodata` at `home`.
     theorem compiled_there(
         target: Target, conv: Routine → Convention, plans: Part → Picked → Planned, parts: List<Part>,
         knows: KnowsGiven(conv),
         ok: compile_with(target, conv, plans, parts).ok,
-        own: Rights, base: Linear,
+        own: Rights, base, home: Linear, live: List<Byte>, resolve: ℕ → Option<Linear>,
         sound: Rights::Sound(own),
-        h: Loaded(own, base, compile_with(target, conv, plans, parts).bytes),
-    ): InMemory(own, base, base, compile_with(target, conv, plans, parts).layout, plans, parts) {
+        ro_sym: resolve(2) = Some(home),
+        patched: Elf::Patched(compile_with(target, conv, plans, parts).bytes, live, base, compile_with(target, conv, plans, parts).relas, resolve),
+        h: Loaded(own, base, live),
+    ): InMemory(own, base, home, compile_with(target, conv, plans, parts).layout, plans, parts) {
         let sums := sums_from(parts, summaries(conv, parts));
         let all := all_constants(parts)([]);
         let ms := parts.map(build(conv, sums, all, plans));
         let o := layout_of(conv, sums, all, parts, ms);
-        let first := in_front(all);
-        let at_ := first.length();
         let both := both_true(_, _, ok);
-        let lines := lines_from(o.start, ms)(at_);
+        let small := both_true(_, _, both.snd);
+        let lines := lines_from(o.start, ms)(0);
         let cs := given_calls(parts);
         let es := entrances_in(parts);
-        let end := at_ + sizes_of(ms);
+        let end := sizes_of(ms);
         let jumps := entrances_code(o.start, es)(end + given_bytes(cs).length());
         let tail := given_bytes(cs) ++ bytes_of_lines(jumps);
-        let two := held_parts(own, first, bytes_of_lines(lines) ++ tail)(base, h.there);
-        let more := held_parts(own, bytes_of_lines(lines), tail)(_, two.snd);
-        let small := both_true(_, _, both.snd);
-        have there: Lines(own, after_bytes(base, at_), lines) :=
-            code_there(own, target, has_target_of(target, own.features, h.offers), _, _, encoded_program(o.start, ms)(at_), Bytes::program_good(target, conv, plans, parts, sums, all, both.fst, small.fst), more.fst);
-        have size: at_ + sizes_of(ms) = at_ + code_size(lines) :=
-            cong_fn(λ (n: ℕ) => at_ + n, sizes_right(o.start, ms)(at_));
-        have behind: own.Holds(after_bytes(base, at_ + code_size(lines)), tail) :=
-            eq_subst_l(λ (a: Linear) => own.Holds(a, tail), Eq::trans(cong_fn(λ (n: ℕ) => after_bytes(base, at_ + n), size_bytes(lines)), after_two(base, at_, _).symm), more.snd);
-        have low: Low(after_bytes(base, at_ + code_size(lines))) :=
-            low_before(own, sound, _, tail, behind, low_at(_, _, Eq::trans(cong_fn(λ (n: ℕ) => after_bytes(after_bytes(base, at_ + n), tail.length()), size_bytes(lines).symm), Eq::trans(after_two(base, _, _), cong_fn(after_bytes(base), length_append(first, _).trans(cong_fn(λ (n: ℕ) => at_ + n, length_append(bytes_of_lines(lines), _)).trans(add_assoc_r(at_, _, _)))))), h.low));
-        have there_: own.Holds(after_bytes(base, end), tail) :=
-            eq_subst_l(λ (n: ℕ) => own.Holds(after_bytes(base, n), tail), size, behind);
-        let last := held_parts(own, given_bytes(cs), bytes_of_lines(jumps))(_, there_);
+        let lines_raw := bytes_of_lines(lines);
+        have lines_len: lines_raw.len() = end :=
+            len_bytes_of_lines(lines).trans(sizes_right(o.start, ms)(0));
+        have p_all: Elf::Patched(lines_raw ++ tail, live, base, relas_from(ms)(0) ++ [], resolve) :=
+            eq_subst_r(λ (rs: List<Elf::Rela>) => Elf::Patched(lines_raw ++ tail, live, base, rs, resolve), append_nil(relas_from(ms)(0)).symm, patched);
+        have below_lines: Elf::RelasBelow(lines_raw.len(), relas_from(ms)(0)) :=
+            eq_subst_l(λ (n: ℕ) => Elf::RelasBelow(n, relas_from(ms)(0)), lines_len, eq_subst_r(λ (n: ℕ) => Elf::RelasBelow(n, relas_from(ms)(0)), (by omega: 0 + end = end), relas_from_bounds(ms)(0).snd));
+        let sp :=
+            Elf::patched_split(lines_raw, tail, live, base, relas_from(ms)(0), [], resolve, p_all, below_lines, λ _ no => false_elim(no));
+        have tail_eq: sp.live_y = tail := Elf::patched_nil_eq(_, _, _, _, sp.right);
+        let two :=
+            held_parts(own, sp.live_x, sp.live_y)(base, eq_subst_r(λ (bs: List<Byte>) => own.Holds(base, bs), sp.eq, h.there));
+        have x_len: sp.live_x.length() = end :=
+            Elf::length_same(sp.live_x).trans(sp.left.same_len.trans(lines_len));
+        have there_tail: own.Holds(after_bytes(base, end), tail) :=
+            eq_subst_r(λ (bs: List<Byte>) => own.Holds(after_bytes(base, end), bs), tail_eq, eq_subst_r(λ (n: ℕ) => own.Holds(after_bytes(base, n), sp.live_y), x_len, two.snd));
+        have live_len_eq: live.length() = end + tail.length() :=
+            cong_fn(λ (bs: List<Byte>) => bs.length(), sp.eq).trans(length_append(sp.live_x, sp.live_y).trans(cong_args(λ (a, b: ℕ) => a + b, x_len, cong_fn(λ (bs: List<Byte>) => bs.length(), tail_eq))));
+        have low_end: Low(after_bytes(base, end)) :=
+            low_before(own, sound, after_bytes(base, end), tail, there_tail, low_at(_, _, after_two(base, end, tail.length()).trans(cong_fn(after_bytes(base), live_len_eq.symm)), h.low));
+        have p_routines: Elf::Patched(lines_raw, sp.live_x, after_bytes(base, 0), Elf::unshift_relas(0, relas_from(ms)(0)), resolve) :=
+            eq_subst_r(λ (rs: List<Elf::Rela>) => Elf::Patched(lines_raw, sp.live_x, after_bytes(base, 0), rs, resolve), Elf::unshift_relas_zero(relas_from(ms)(0)).symm, eq_subst_r(λ (a: Linear) => Elf::Patched(lines_raw, sp.live_x, a, relas_from(ms)(0), resolve), Linear::plus_zero(base).symm, sp.left));
+        have holds_routines: own.Holds(after_bytes(base, 0), sp.live_x) :=
+            eq_subst_r(λ (a: Linear) => own.Holds(a, sp.live_x), Linear::plus_zero(base).symm, two.fst);
+        have low_routines: Low(after_bytes(base, 0 + end)) :=
+            low_at(_, _, cong_fn(after_bytes(base), (by omega: 0 + end = end)), low_end);
+        let last := held_parts(own, given_bytes(cs), bytes_of_lines(jumps))(_, there_tail);
         have jumps_there: Lines(own, after_bytes(base, end + given_bytes(cs).length()), jumps) :=
             code_there(own, Target::usual, h.offers, _, _, encoded_entrances(o.start, es)(_), Bytes::entrances_there(conv, plans, parts, sums, all, small.fst), eq_subst_r(λ (a: Linear) => own.Holds(a, bytes_of_lines(jumps)), after_two(base, end, _), last.snd));
         InMemory::mk(
             λ f c found => {
                 let i := part_number(parts)(f);
-                have nth_: ms.get(i) = Some(build(conv, sums, all, plans, Part::mk(f, c))) :=
+                let x := Part::mk(f, c);
+                let m := build(conv, sums, all, plans, x);
+                have nth_: ms.get(i) = Some(m) :=
                     nth_map_some(build(conv, sums, all, plans), part_right(parts, f, c, found));
                 let fine := all_built_right(_, both.fst)(_, _, nth_);
-                RoutineThere::mk(fine, always_fits(conv, all, parts, f, c, found, both_true(_, _, both_true(_, _, both_true(_, _, fine).fst).snd).fst), by_part_found(parts, f, λ _ => built_at(parts, ms, f).done.slots, _, c, found).trans(cong_fn(λ (o: Option<Built>) => if_there(o, not_built).done.slots, nth_)), eq_subst_l(λ (n: ℕ) => RoutineAt(own, base, base, o.start, n, build(conv, sums, all, plans, Part::mk(f, c))), by_part_found(parts, f, start_from(ms)(at_), start_outside(parts, end, f), c, found), routine_at(own, sound, base, _, _)(at_, there, low, i, _, nth_)))
+                let at_ := start_from(ms)(0, i);
+                let rl :=
+                    routine_bytes_at(own, sound, base, o.start, resolve, ms)(0, sp.live_x, p_routines, holds_routines, low_routines, i, m, nth_);
+                let lnk_site := Site::linked(base, home, at_, o.start);
+                let lnk_lines := routine_lines(lnk_site, m.done, f.ways);
+                have room: Succ(end + (given_bytes(cs).length() + entrances_size(es))) <= 2147483648 :=
+                    le_of_leb(small.fst);
+                have here_le: at_ + built_size(m) <= 0 + end := Bytes::start_end_inside(ms)(0, i, m, nth_);
+                have here: at_ + built_size(m) < 2147483648 := by omega;
+                let pr :=
+                    patched_routine_lines(base, home, at_, o.start, m.done, f.ways, rl.live, resolve, ro_sym, here, Bytes::starts_small(conv, plans, parts, sums, all, small.fst), rl.patched);
+                have good_lines: Bytes::LinesGood(lnk_lines) :=
+                    Bytes::build_good_at(conv, sums, all, plans, x, fine, lnk_site, Bytes::SiteAt::mk(here, Bytes::starts_small(conv, plans, parts, sums, all, small.fst)), pr.snd);
+                have well_enc: well_encoded(target, lnk_lines) := match target {
+                    Target::x86_64 => good_lines,
+                };
+                have r_at: RoutineAt(own, base, home, o.start, at_, m) := RoutineAt::mk(
+                    lnk_site.const_disp,
+                    linked_const_goes(base, home, at_),
+                    code_there(own, target, has_target_of(target, own.features, h.offers), after_bytes(base, at_), lnk_lines, encoded_routine(lnk_site, m.done, f.ways), well_enc, eq_subst_r(λ (bs: List<Byte>) => own.Holds(after_bytes(base, at_), bs), pr.fst, rl.there)),
+                    rl.end,
+                );
+                RoutineThere::mk(fine, always_fits(conv, all, parts, f, c, found, both_true(_, _, both_true(_, _, both_true(_, _, fine).fst).snd).fst), by_part_found(parts, f, λ _ => built_at(parts, ms, f).done.slots, _, c, found).trans(cong_fn(λ (o: Option<Built>) => if_there(o, not_built).done.slots, nth_)), eq_subst_l(λ (n: ℕ) => RoutineAt(own, base, home, o.start, n, m), by_part_found(parts, f, start_from(ms)(0), start_outside(parts, end, f), c, found), r_at))
             },
             λ f c found g in_ none => {
                 let q := g.routine();
                 have in_all_: Member(g, cs) :=
                     call_kept(all_calls(parts), g, named_in(g, _, all_called(parts, q)(part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found), in_)), Given::all, in_all(g));
-                GivenThere::mk(h.offers, knows.given(g), by_part_other(parts, q, λ i => if_there(summaries(conv, parts).get(i), nothing_known), of_stranger(q), none).trans(stranger_given(g)), by_part_other(parts, q, λ _ => built_at(parts, ms, q).done.slots, slots_outside(parts, ms, q), none).trans(stranger_call(g, _, _, _)), λ asks => any_member(g, cs, in_all_, asks), eq_subst_l(λ (n: ℕ) => own.Holds(after_bytes(base, n), g.bytes()), by_part_other(parts, q, start_from(ms)(at_), start_outside(parts, end, q), none).trans(stranger_call(g, _, _, _)), given_there(own, base, g, cs, in_all_)(_, last.fst)))
+                GivenThere::mk(h.offers, knows.given(g), by_part_other(parts, q, λ i => if_there(summaries(conv, parts).get(i), nothing_known), of_stranger(q), none).trans(stranger_given(g)), by_part_other(parts, q, λ _ => built_at(parts, ms, q).done.slots, slots_outside(parts, ms, q), none).trans(stranger_call(g, _, _, _)), λ asks => any_member(g, cs, in_all_, asks), eq_subst_l(λ (n: ℕ) => own.Holds(after_bytes(base, n), g.bytes()), by_part_other(parts, q, start_from(ms)(0), start_outside(parts, end, q), none).trans(stranger_call(g, _, _, _)), given_there(own, base, g, cs, in_all_)(_, last.fst)))
             },
             λ f c found g in_ none not_call e is_ => {
                 let i := e.inside();
@@ -866,7 +1087,7 @@ namespace Native {
                 let t3 := both_true(_, _, t2.snd);
                 let there := has_part(parts, i, t2.fst);
                 have start_: o.start(g) = entrance_start(es)(end + given_bytes(cs).length(), e) :=
-                    by_part_other(parts, g, start_from(ms)(at_), start_outside(parts, end, g), none).trans(stranger_entrance(g, not_call, e, is_, _, _, _));
+                    by_part_other(parts, g, start_from(ms)(0), start_outside(parts, end, g), none).trans(stranger_entrance(g, not_call, e, is_, _, _, _));
                 EntranceThere::mk(there, t1.fst, enters_right(_, t3.fst), told_right(e, _, t3.snd), knows.entrance(g, not_call, e, is_), by_part_other(parts, g, λ i => if_there(summaries(conv, parts).get(i), nothing_known), of_stranger(g), none).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), Eq::trans(by_part_other(parts, g, λ _ => built_at(parts, ms, g).done.slots, slots_outside(parts, ms, g), none).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), Eq::trans(by_part_found(parts, i, λ _ => built_at(parts, ms, i).done.slots, _, there.witness, there.proof), by_part_found(parts, i, λ _ => built_at(parts, ms, i).done.slots, _, there.witness, there.proof))), eq_subst_l(λ (n: ℕ) => Lines(own, after_bytes(base, n), entrance_lines(e.item, jump_from(n, o.start(i)))), start_, entrance_found(own, base, o.start, es, e, among)(_, jumps_there)))
             },
         )
@@ -886,7 +1107,7 @@ namespace Native {
     ):
         Answers(compile_with(target, conv, plans, parts), room(compile_with(target, conv, plans, parts), depth)(f), f, vs, r)
     {
-        λ own base sound h => parts_answer(own, base, base, _, plans, parts, compiled_there(target, conv, plans, parts, knows, ok, own, base, sound, h))(depth, f, found, vs, r, runs_)
+        λ own base home live resolve sound ro_sym patched h => parts_answer(own, base, home, _, plans, parts, compiled_there(target, conv, plans, parts, knows, ok, own, base, home, live, resolve, sound, ro_sym, patched, h))(depth, f, found, vs, r, runs_)
     }
 
     theorem le_same(a, b: ℕ, h: a = b): a <= b { eq_subst_r(λ (b: ℕ) => a <= b, h, le_refl(a)) }

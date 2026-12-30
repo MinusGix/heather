@@ -142,7 +142,7 @@ priv theorem carry_weight_step(
     hd: d + e + e = a + b + c,
     hw: q = w + w,
     h: z + w = x + y + e,
-): z + z + d + q = x + x + a + v + c {
+): d + z * 2 + q = a + x * 2 + v + c {
     by omega
 }
 
@@ -152,7 +152,7 @@ priv theorem borrow_weight_step(
     hd: d + b + c = a + e + e,
     hw: q = w + w,
     h: z + y + e = x + w,
-): z + z + d + v + c = x + x + a + q {
+): d + z * 2 + v + c = a + x * 2 + q {
     by omega
 }
 
@@ -164,7 +164,7 @@ namespace BitVec {
     theorem read_cons(k: ℕ, v: BitVec(Succ(k))):
         v.to_nat() = v.tail_bits().to_nat() + v.tail_bits().to_nat() + Nat::of_bit(v.head_bit())
     {
-        cong_fn(λ (t: BitVec(Succ(k))) => t.to_nat(), cons_head_tail(v)).symm
+        cong_fn(λ (t: BitVec(Succ(k))) => t.to_nat(), cons_head_tail(v)).symm.trans(to_nat_cons(v.head_bit(), v.tail_bits()))
     }
 
     theorem read_nil(v: BitVec(0)): v.to_nat() = 0 { cong_fn(λ (t: BitVec(0)) => t.to_nat(), zero_width(v)) }
@@ -679,8 +679,8 @@ namespace BitVec {
     ): x.shift_left(k).bit_at(i) = x.bit_at((i - k)) {
         let j := (i - k);
         let e := le_add(k, i, p);
-        let q := lt_congr_iff(k + j, i, n, n, e, Refl()).mpr(h);
-        bit_at_cong(n, x.shift_left(k), i, k + j, (e).symm).trans(bit_at_shift_left_add(n, x, k, j, q))
+        let q := lt_congr_iff(e, Refl(n)).mpr(h);
+        bit_at_cong(n, x.shift_left(k), (e).symm).trans(bit_at_shift_left_add(n, x, k, j, q))
     }
 
     theorem shift_right_shift_left(n, k: ℕ, x: BitVec(n)):
@@ -704,7 +704,7 @@ namespace BitVec {
                     let d := leb_false(nat_lift_le(k, i, p));
                     let e := bit_at_shift_left_ge(n, y, k, i, h, p);
                     let f := bit_at_shift_right(n, x, k, (i - k));
-                    let g := bit_at_cong(n, x, k + (i - k), i, le_add(k, i, p));
+                    let g := bit_at_cong(n, x, le_add(k, i, p));
                     have u: ! false = true := Refl();
                     let j := Bool::and_true_r(x.bit_at(i));
                     by rw(a, b, c, d, e, f, g, u, j)
@@ -723,7 +723,7 @@ namespace BitVec {
 }
 
 // Complementary masks partition a word without carries.
-priv theorem mask_partition_step(a, b, c, i, j, k: ℕ, p: a + b = c, q: i + j = k): a + a + i + (b + b + j) = c + c + k {
+priv theorem mask_partition_step(a, b, c, i, j, k: ℕ, p: a + b = c, q: i + j = k): i + a * 2 + (j + b * 2) = k + c * 2 {
     by omega
 }
 
@@ -782,7 +782,7 @@ priv theorem mask_sum_step(
     p: a + b = c + d,
     q: i + j = k + l,
     r: v = d + d + l,
-): a + a + i + (b + b + j) = c + c + k + v {
+): i + a * 2 + (j + b * 2) = k + c * 2 + v {
     by omega
 }
 

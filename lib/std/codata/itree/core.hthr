@@ -29,11 +29,13 @@ import std::core::logic;
 import std::core::relation::setoid;
 import std::num::nat;
 
-theorem tree_sym<A>(x, y: A, h: x = y): y = x { J(λ (z: A, p: x = z) => z = x, Refl(), h) }
+theorem tree_sym<A>({ x, y: A }, h: x = y): y = x { J(λ (z: A, p: x = z) => z = x, Refl(), h) }
 
-theorem tree_flip<A>({ x, y: A }, h: x = y): y = x { tree_sym(x, y, h) }
+theorem tree_flip<A>({ x, y: A }, h: x = y): y = x { tree_sym(h) }
 
-theorem tree_cong<A, B>(f: A → B, x, y: A, h: x = y): f(x) = f(y) { J(λ (z: A, p: x = z) => f(x) = f(z), Refl(), h) }
+theorem tree_cong<A, B>(f: A → B, { x, y: A }, h: x = y): f(x) = f(y) {
+    J(λ (z: A, p: x = z) => f(x) = f(z), Refl(), h)
+}
 
 theorem tree_subst.[v]<A>({ x, y: A }, h: x = y, P: (z: A) → x = z → Sort(v), p: P(x, Refl())): P(y, h) { J(P, p, h) }
 
@@ -286,13 +288,13 @@ theorem ITree::same_refl<R>(E: Events, t: ITree<R>(E)): ITree::Same(E, t, t) {
 }
 
 // Equal trees are the same.
-theorem ITree::same_of_eq<R>(E: Events, t: ITree<R>(E), u: ITree<R>(E), h: t = u): ITree::Same(E, t, u) {
+theorem ITree::same_of_eq<R>(E: Events, { t, u: ITree<R>(E) }, h: t = u): ITree::Same(E, t, u) {
     tree_subst(h, λ y q => ITree::Same(E, t, y), ITree::same_refl(E, t))
 }
 
 theorem ITree::same_sym<R>(E: Events, t: ITree<R>(E), u: ITree<R>(E), h: ITree::Same(E, t, u)): ITree::Same(E, u, t) {
     match t generalizing (u, h) {
-        Ret(r) => tree_subst(tree_sym<ITree<R>(E)>(u, Ret(r), h), λ y q => ITree::Same(E, y, Ret(r)), Refl()),
+        Ret(r) => tree_subst(tree_sym<ITree<R>(E)>(h), λ y q => ITree::Same(E, y, Ret(r)), Refl()),
         Tau(s) with (rec) => {
             let g: SameTau<R>(E, u, λ v => ITree::Same(E, s, v)) := h;
             let ih: ITree::Same(E, g.t, s) := rec(g.t, g.sub);
@@ -303,7 +305,7 @@ theorem ITree::same_sym<R>(E: Events, t: ITree<R>(E), u: ITree<R>(E), h: ITree::
             let ih: (a: E.Resp(c)) → ITree::Same(E, g.k(a), k(a)) := λ a => rec(a, g.k(a), g.sub(a));
             tree_subst(tree_flip(g.at), λ y q => ITree::Same(E, y, Vis(c, k)), SameVis::mk(k, Refl(), ih))
         },
-        Cut => tree_subst(tree_sym<ITree<R>(E)>(u, Cut, h), λ y q => ITree::Same(E, y, Cut), Refl()),
+        Cut => tree_subst(tree_sym<ITree<R>(E)>(h), λ y q => ITree::Same(E, y, Cut), Refl()),
     }
 }
 
@@ -347,19 +349,19 @@ theorem ITree::same_bind<A, B>(
 ): ITree::Same(E, ITree::bind(E, t, h), ITree::bind(E, t2, h2)) {
     match t generalizing (t2, st) {
         Ret(r) =>
-            tree_subst(tree_sym<ITree<A>(E)>(t2, Ret(r), st), λ y q => ITree::Same(E, h(r), ITree::bind(E, y, h2)), sh(r)),
+            tree_subst(tree_sym<ITree<A>(E)>(st), λ y q => ITree::Same(E, h(r), ITree::bind(E, y, h2)), sh(r)),
         Tau(s) with (rec) => {
             let g: SameTau<A>(E, t2, λ v => ITree::Same(E, s, v)) := st;
             let ih: ITree::Same(E, ITree::bind(E, s, h), ITree::bind(E, g.t, h2)) := rec(g.t, g.sub);
-            SameTau::mk(ITree::bind(E, g.t, h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), t2, Tau(g.t), g.at), ih)
+            SameTau::mk(ITree::bind(E, g.t, h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), g.at), ih)
         },
         Vis(c, k) with (rec) => {
             let g: SameVis<A>(E, c, t2, λ a v => ITree::Same(E, k(a), v)) := st;
             let ih: (a: E.Resp(c)) → ITree::Same(E, ITree::bind(E, k(a), h), ITree::bind(E, g.k(a), h2)) :=
                 λ a => rec(a, g.k(a), g.sub(a));
-            SameVis::mk(λ a => ITree::bind(E, g.k(a), h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), t2, Vis(c, g.k), g.at), ih)
+            SameVis::mk(λ a => ITree::bind(E, g.k(a), h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), g.at), ih)
         },
-        Cut => tree_subst(tree_sym<ITree<A>(E)>(t2, Cut, st), λ y q => ITree::bind(E, y, h2) = Cut, Refl()),
+        Cut => tree_subst(tree_sym<ITree<A>(E)>(st), λ y q => ITree::bind(E, y, h2) = Cut, Refl()),
     }
 }
 

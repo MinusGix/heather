@@ -18,10 +18,10 @@ theorem prepend_length<A, B>(xs: List<A>, f: A → B, ys: List<B>): prepend(xs, 
     }
 }
 
-theorem sum_lengths(a, b, c, d: ℕ, p: a = b + c, q: c = d + 0): a = b + d { by omega }
+priv theorem sum_lengths({ a, b, c, d: ℕ }, p: a = b + c, q: c = d + 0): a = b + d { by omega }
 
 theorem card_or<A, B>(d: Fintype<A>, e: Fintype<B>): card(finite_or(d, e)) = card(d) + card(e) {
-    sum_lengths(card(finite_or(d, e)), card(d), rights<A, B>(e.elems).len(), card(e), prepend_length(d.elems, left_tag<A, B>, rights<A, B>(e.elems)), prepend_length(e.elems, right_tag<A, B>, []))
+    sum_lengths(prepend_length(d.elems, left_tag<A, B>, rights<A, B>(e.elems)), prepend_length(e.elems, right_tag<A, B>, []))
 }
 
 fn product_size(n, m: ℕ) → ℕ {
@@ -64,7 +64,13 @@ struct Removal<A>(x: A, ys: List<A>) {
     keep: (a: A) → Mem(a, ys) → ((a = x) → Empty) → Mem(a, rest),
 }
 
-theorem keep_tail<A>(x, y: A, t: List<A>, e: x = y, a: A, m: Mem(a, [y, ..t]), ne: (a = x) → Empty): Mem(a, t) {
+priv theorem keep_tail<A>(
+    { x, y: A }, t: List<A>,
+    e: x = y,
+    a: A,
+    m: Mem(a, [y, ..t]),
+    ne: (a = x) → Empty,
+): Mem(a, t) {
     match m {
         Inl(p) => false_elim(ne(p.trans(e.symm))),
         Inr(u) => u,
@@ -82,7 +88,7 @@ theorem remove_member<A>(x: A, ys: List<A>): Mem(x, ys) → Removal<A>(x, ys) {
     match ys {
         [] => λ (m: Empty) => false_elim(m),
         [y, ..t] with (ih) => λ (m: Mem(x, [y, ..t])) => match m {
-            Inl(e) => Removal::mk(t, [], t, cong_cons(e, Refl()), Refl(), Refl(), keep_tail(x, y, t, e)),
+            Inl(e) => Removal::mk(t, [], t, cong_cons(e, Refl()), Refl(), Refl(), keep_tail(t, e)),
             Inr(k) => skip_removal(x, y, t, ih(k)),
         },
     }
@@ -103,10 +109,10 @@ theorem tail_included<A>(
     sub: Included([x, ..t], ys),
     w: Removal<A>(x, ys),
 ): Included(t, w.rest) {
-    λ (a: A, m: Mem(a, t)) => w.keep(a, sub(a, mem_cons(a, x, t, m)), λ (e: a = x) => fresh_x(mem_move(a, x, t, e, m)))
+    λ (a: A, m: Mem(a, t)) => w.keep(a, sub(a, mem_cons(a, x, t, m)), λ (e: a = x) => fresh_x(mem_move(e, m)))
 }
 
-theorem size_step(a, b, c: ℕ, e: b = Succ(c), h: a <= c): Succ(a) <= b { by omega }
+priv theorem size_step({ a, b, c: ℕ }, e: b = Succ(c), h: a <= c): Succ(a) <= b { by omega }
 
 theorem size_start(a: ℕ): 0 <= a { by omega }
 
@@ -115,7 +121,7 @@ theorem nodup_sub_len<A>(xs, ys: List<A>): NoDup(xs) → Included(xs, ys) → xs
         [] => λ (d: Unit, s: Included([], ys)) => size_start(ys.len()),
         [x, ..t] with (ih) => λ (d: NoDup([x, ..t]), s: Included([x, ..t], ys)) => {
             let w := remove_member(x, ys, s(x, mem_head(x, t)));
-            size_step(t.len(), ys.len(), w.rest.len(), w.size, ih(w.rest, d.snd, tail_included(x, t, ys, d.fst, s, w)))
+            size_step(w.size, ih(w.rest, d.snd, tail_included(x, t, ys, d.fst, s, w)))
         },
     }
 }
@@ -130,7 +136,7 @@ theorem card_unique<A>(a: Fintype<A>, xs: List<A>, d: NoDup(xs), all_x: (x: A) �
     equal_size(xs.len(), card(a), nodup_len_le(a, xs, d), nodup_sub_len(a.elems, xs, a.nodup, λ (x: A, m: Mem(x, a.elems)) => all_x(x)))
 }
 
-theorem size_drop(a, b, c: ℕ, h: Succ(a) = b, e: b = Succ(c)): a = c { by omega }
+priv theorem size_drop({ a, b, c: ℕ }, h: Succ(a) = b, e: b = Succ(c)): a = c { by omega }
 
 theorem impossible_size(n: ℕ, h: 0 = Succ(n)): Empty { by omega }
 
@@ -146,7 +152,7 @@ theorem perm_of_size<A>(xs, ys: List<A>): NoDup(xs) → Included(xs, ys) → xs.
         [] => λ (d: Unit, s: Included([], ys)) => empty_size(ys),
         [x, ..t] with (ih) => λ (d: NoDup([x, ..t]), s: Included([x, ..t], ys), e: Succ(t.len()) = ys.len()) => {
             let w := remove_member(x, ys, s(x, mem_head(x, t)));
-            ⟨w, ih(w.rest, d.snd, tail_included(x, t, ys, d.fst, s, w), size_drop(t.len(), ys.len(), w.rest.len(), e, w.size))⟩
+            ⟨w, ih(w.rest, d.snd, tail_included(x, t, ys, d.fst, s, w), size_drop(e, w.size))⟩
         },
     }
 }
@@ -174,7 +180,7 @@ theorem card_le_of_injective<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, inj
 
 theorem card_le_of_surjective<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, sur: Surjective(f)): card(b) <= card(a) {
     rw(-len_map(a.elems, f));
-    nodup_sub_len(b.elems, a.elems.map(f), b.nodup, λ (y: B, m: Mem(y, b.elems)) => mem_move(f(sur(y).witness), y, a.elems.map(f), sur(y).proof, mem_map(sur(y).witness, a.elems, f, a.complete(sur(y).witness))))
+    nodup_sub_len(b.elems, a.elems.map(f), b.nodup, λ (y: B, m: Mem(y, b.elems)) => mem_move(sur(y).proof, mem_map(sur(y).witness, a.elems, f, a.complete(sur(y).witness))))
 }
 
 theorem card_eq_of_bijective<A, B>(

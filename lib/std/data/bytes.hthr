@@ -56,7 +56,10 @@ namespace Bytes {
         by rw(BitVec::to_nat_of_nat(8, n % 256, mod_lt(n, 256, le_of_leb(Refl()))), div_mul_add_mod(n, 256))
     }
 
-    theorem bind_some<A, B>(o: Option<A>, next: A → Option<B>, a: A, h: o = Some(a)): Option::bind(o, next) = next(a) {
+    theorem bind_some<A, B>(
+        { o: Option<A> }, { next: A → Option<B> }, { a: A },
+        h: o = Some(a),
+    ): Option::bind(o, next) = next(a) {
         by rw(h)
     }
 
@@ -66,7 +69,7 @@ namespace Bytes {
         match width {
             0 => λ n rest h => cong_fn(λ (k: ℕ) => Some((k, rest)), same_sound(h)),
             _ + 1 with (ih) => λ n rest h =>
-                bind_some(_, _, _, ih(n / 256, rest, h)).trans(cong_fn(λ (k: ℕ) => Some((k, rest)), low_byte(n))),
+                bind_some(ih(n / 256, rest, h)).trans(cong_fn(λ (k: ℕ) => Some((k, rest)), low_byte(n))),
         }
     }
 
@@ -118,7 +121,7 @@ namespace Bytes {
             cong_fn(λ (k: ℕ) => (bs ++ rest).slice(0, k), len.symm).trans(List::slice_middle([], bs, rest));
         have dropped: (bs ++ rest).drop(width) = rest :=
             cong_fn(λ (k: ℕ) => (bs ++ rest).drop(k), len.symm).trans(window_drop_prefix(bs, rest));
-        bind_some(_, λ prefix => Some((be_value(prefix), (bs ++ rest).drop(width))), bs, sliced).trans(cong_args(λ (k: ℕ, ys: List<u8>) => Some((k, ys)), be_value_write_be(width, n, h), dropped))
+        bind_some(sliced).trans(cong_args(λ (k: ℕ, ys: List<u8>) => Some((k, ys)), be_value_write_be(width, n, h), dropped))
     }
 
     // ## Fixed-width rows and tables
@@ -250,7 +253,7 @@ namespace Bytes {
             [] => λ _ _ _ => Refl(),
             [w, ..ws] with (ih) => λ row rest h => {
                 let b := Bool::and_true_split(h);
-                cong_fn(λ (bs: List<u8>) => read_row([w, ..ws])(bs), append_assoc(write_le(w)(row.fst), _, rest)).trans(bind_some(_, _, _, read_write_le(w)(row.fst, _, b.left)).trans(bind_some(_, _, _, ih(row.snd, rest, b.right))))
+                cong_fn(λ (bs: List<u8>) => read_row([w, ..ws])(bs), append_assoc(write_le(w)(row.fst), _, rest)).trans(bind_some(read_write_le(w)(row.fst, _, b.left)).trans(bind_some(ih(row.snd, rest, b.right))))
             },
         }
     }
@@ -262,7 +265,7 @@ namespace Bytes {
             [] => λ _ => Refl(),
             [row, ..rows] with (ih) => λ h => {
                 let b := Bool::and_true_split(h);
-                cong_fn(λ (bs: List<u8>) => read_rows(widths, Succ(rows.len()))(bs), append_assoc(write_row(widths)(row), _, rest)).trans(bind_some(_, _, _, row_read(widths)(row, _, b.left)).trans(bind_some(_, _, _, ih(b.right))))
+                cong_fn(λ (bs: List<u8>) => read_rows(widths, Succ(rows.len()))(bs), append_assoc(write_row(widths)(row), _, rest)).trans(bind_some(row_read(widths)(row, _, b.left)).trans(bind_some(ih(b.right))))
             },
         }
     }

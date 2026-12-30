@@ -393,10 +393,12 @@ fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
     at.write("check_room.hthr", "import proof;\n\ntheorem zero_room: Proof::whole.file().room = 0 { Refl() }\n");
     at.beside(&["check", "check_room.hthr"]);
 
-    // Verify `readelf -lW` shows the zero-file-byte BSS stack at `0x0e00000000` disjoint from `later_start` (`0x10_0000_0000`).
+    // Verify `readelf -lW` shows the dedicated `PF_R` `.rodata` segment and the zero-file-byte
+    // BSS stack at `0x0e00000000` disjoint from `later_start` (`0x10_0000_0000`).
     let readelf = Command::new("readelf").args(["-lW"]).arg(at.0.join("grow_seg")).output().unwrap();
     assert!(readelf.status.success(), "readelf failed: {}", String::from_utf8_lossy(&readelf.stderr));
     let listing = String::from_utf8(readelf.stdout).unwrap();
+    assert!(listing.lines().any(|l| l.contains("LOAD") && !l.contains("0x000000 ") && l.contains(" R ") && !l.contains(" R E ") && !l.contains(" RW ")), "missing PF_R .rodata LOAD:\n{listing}");
     let stack_line = listing.lines().find(|l| l.contains("LOAD") && l.contains("0x0000000e00000000")).expect("readelf missing 0x0e00000000 LOAD");
     assert!(stack_line.contains("0x000000") && stack_line.contains(" RW ") && !stack_line.contains("RWE"), "{stack_line}");
 
@@ -500,6 +502,7 @@ fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
         assert!(d.contains("FLAGS_1") && d.contains("PIE") && d.contains("(NULL)"), "{bin}:\n{d}");
         let l = String::from_utf8(Command::new("readelf").args(["-lW"]).arg(&p).output().unwrap().stdout).unwrap();
         assert!(l.lines().any(|line| line.contains("LOAD") && line.contains("0x001000 0x0000000000001000") && line.contains(" R E ")), "{bin}:\n{l}");
+        assert!(l.lines().any(|line| line.contains("LOAD") && !line.contains("0x000000 ") && line.contains(" R ") && !line.contains(" R E ") && !line.contains(" RW ")), "{bin} missing PF_R .rodata LOAD:\n{l}");
         assert!(!l.contains("INTERP"), "{bin}:\n{l}");
         let has_stack_seg = l.lines().any(|line| {
             line.contains("LOAD")

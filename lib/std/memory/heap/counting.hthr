@@ -63,7 +63,7 @@ theorem how_many_same(n: ℕ, ask, now: ℕ → Bool, same: ∀ j < n, now(j) = 
 }
 
 theorem place_in_word(i, j: ℕ, low: j < 64): (j + 64 * i) / 64 = i ∧ (j + 64 * i) % 64 = j {
-    parts_of(j + 64 * i, i, j, by omega, low)
+    parts_of(i, j, by omega, low)
 }
 
 theorem word_counts(
@@ -103,7 +103,7 @@ theorem count_more(
         sum_more(64 * i.to_nat(), λ j => one(ask(j)), 64)
     };
     have few: how_many(64 * Succ(i.to_nat()), ask) <= 64 * Succ(i.to_nat()) := at_most(ask, _);
-    plus(n, word(i, low).popcount(), 64 * count, _, _, so_far, here, no_more(all, few, low, fits)).trans(add_comm(_, _).trans(all))
+    plus(n, word(i, low).popcount(), 64 * count, so_far, here, no_more(all, few, low, fits)).trans(add_comm(_, _).trans(all))
 }
 
 theorem count_round(

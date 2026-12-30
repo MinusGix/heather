@@ -277,10 +277,21 @@ fn near_misses_get_no_shortcut() {
             Bool::select(ih.snd, Pair::mk(ih.fst, false), Pair::mk(Succ(ih.fst), true)) } }"),
         (false, "fn digit_stuck(x: Nat) -> Pair<Nat, Bool> { match x { Zero => Pair::mk(0, false), Succ(k) with (ih) => ih } }"),
         (false, "fn digit_until(x: Nat) -> Pair<Nat, Bool> { match x { Zero => Pair::mk(0, false), Succ(k) with (ih) =>
-            Bool::select(Nat::le_bool(1000000, k), ih, BitVec::advance_digit(ih)) } }"),
+            Bool::select(Nat::le_bool(1000000, k), ih, Bool::select(ih.snd, Pair::mk(Succ(ih.fst), false), Pair::mk(ih.fst, true))) } }"),
         // Says "even" for odd numbers, which is just another name for the bit.
         (true, "fn digit_flipped(x: Nat) -> Pair<Nat, Bool> { match x { Zero => Pair::mk(0, true), Succ(k) with (ih) =>
             Bool::select(ih.snd, Pair::mk(ih.fst, false), Pair::mk(Succ(ih.fst), true)) } }"),
+        // Tagged two-constructor form (`HalfStep`) and near-misses.
+        (true, "fn digit_half_step(x: Nat) -> BitVec::HalfStep { match x { Zero => BitVec::HalfStep::Even(0), Succ(k) with (ih) => BitVec::advance_digit(ih) } }"),
+        (true, "fn digit_half_flipped(x: Nat) -> BitVec::HalfStep { match x { Zero => BitVec::HalfStep::Odd(0), Succ(k) with (ih) =>
+            match ih { BitVec::HalfStep::Even(q) => BitVec::HalfStep::Odd(Succ(q)), BitVec::HalfStep::Odd(q) => BitVec::HalfStep::Even(q) } } }"),
+        (false, "fn digit_half_up(x: Nat) -> BitVec::HalfStep { match x { Zero => BitVec::HalfStep::Even(0), Succ(k) with (ih) =>
+            match ih { BitVec::HalfStep::Even(q) => BitVec::HalfStep::Odd(Succ(q)), BitVec::HalfStep::Odd(q) => BitVec::HalfStep::Even(q) } } }"),
+        (false, "fn digit_half_stuck(x: Nat) -> BitVec::HalfStep { match x { Zero => BitVec::HalfStep::Even(0), Succ(k) with (ih) => ih } }"),
+        (false, "fn digit_half_until(x: Nat) -> BitVec::HalfStep { match x { Zero => BitVec::HalfStep::Even(0), Succ(k) with (ih) =>
+            Bool::select(Nat::le_bool(1000000, k), ih, BitVec::advance_digit(ih)) } }"),
+        (false, "fn digit_half_same_ctor(x: Nat) -> BitVec::HalfStep { match x { Zero => BitVec::HalfStep::Even(0), Succ(k) with (ih) =>
+            match ih { BitVec::HalfStep::Even(q) => BitVec::HalfStep::Even(Succ(q)), BitVec::HalfStep::Odd(q) => BitVec::HalfStep::Even(Succ(q)) } } }"),
     ] {
         assert_eq!(fast(src), fits, "{src}");
     }
@@ -585,7 +596,7 @@ fn large_literals_agree() {
 enum Shape { OfNat, ToNat, Get, Zip, One, Scan }
 /// Each operation, with the definitions it's built from.
 const WORD_OPS: [(Shape, &[&str]); 11] = [
-    (Shape::OfNat, &["odd_bit", "high_bits", "of_nat"]),
+    (Shape::OfNat, &["advance_digit", "digit", "of_nat"]),
     (Shape::ToNat, &["Nat::of_bit", "to_nat"]),
     (Shape::Get, &["get_or_zero"]),
     (Shape::Get, &["get_or_zero", "bit_at"]),
@@ -894,9 +905,79 @@ fn near_misses_get_no_word_shortcut() {
             0 => BNil, Succ(k) => BCons(k, false, list_end(k, λ i => BitVec::bit_at(x, i))) } }".into()),
         (false, "fn down_late({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
             0 => BNil, Succ(k) => BCons(k, BitVec::bit_at(x, 1), list_end(k, λ i => BitVec::bit_at(x, Succ(Succ(i))))) } }".into()),
+        // Direct-match, CPS, and split-form HalfStep OfNat, plus linear ToNat variants and near-misses.
+        (true, "fn of_nat_direct({ n: Nat }, x: Nat) -> BitVec(n) { match n generalizing (x) {
+            0 => BNil, Succ(k) with (ih) => match BitVec::digit(x) {
+                BitVec::HalfStep::Even(q) => BCons(k, false, ih(q)),
+                BitVec::HalfStep::Odd(q) => BCons(k, true, ih(q)),
+            } } }".into()),
+        (true, "fn of_nat_cps({ n: Nat }, x: Nat) -> BitVec(n) { match n generalizing (x) {
+            0 => BNil, Succ(k) with (ih) => (match BitVec::digit(x) {
+                BitVec::HalfStep::Even(q) => λ (f: Bool -> Nat -> BitVec(Succ(k))) => f(false, q),
+                BitVec::HalfStep::Odd(q) => λ (f: Bool -> Nat -> BitVec(Succ(k))) => f(true, q),
+            })(λ b q => BCons(k, b, ih(q))) } }".into()),
+        (true, "fn of_nat_split({ n: Nat }, x: Nat) -> BitVec(n) { match n generalizing (x) {
+            0 => BNil, Succ(k) with (ih) => BCons(k, BitVec::odd_bit(x), ih(BitVec::high_bits(x))) } }".into()),
+        (false, "fn of_nat_swapped_bits({ n: Nat }, x: Nat) -> BitVec(n) { match n generalizing (x) {
+            0 => BNil, Succ(k) with (ih) => match BitVec::digit(x) {
+                BitVec::HalfStep::Even(q) => BCons(k, true, ih(q)),
+                BitVec::HalfStep::Odd(q) => BCons(k, false, ih(q)),
+            } } }".into()),
+        (false, "fn of_nat_cps_swapped({ n: Nat }, x: Nat) -> BitVec(n) { match n generalizing (x) {
+            0 => BNil, Succ(k) with (ih) => (match BitVec::digit(x) {
+                BitVec::HalfStep::Even(q) => λ (f: Bool -> Nat -> BitVec(Succ(k))) => f(true, q),
+                BitVec::HalfStep::Odd(q) => λ (f: Bool -> Nat -> BitVec(Succ(k))) => f(false, q),
+            })(λ b q => BCons(k, b, ih(q))) } }".into()),
+        (false, "fn of_nat_wrong_quot({ n: Nat }, x: Nat) -> BitVec(n) { match n generalizing (x) {
+            0 => BNil, Succ(k) with (ih) => match BitVec::digit(x) {
+                BitVec::HalfStep::Even(q) => BCons(k, false, ih(Succ(q))),
+                BitVec::HalfStep::Odd(q) => BCons(k, true, ih(q)),
+            } } }".into()),
+        (true, "fn to_nat_mul_r({ n: Nat }, x: BitVec(n)) -> Nat { match x {
+            BNil => 0, BCons(_, b, _) with (ih) => Nat::of_bit(b) + ih * 2 } }".into()),
+        (true, "fn to_nat_mul_l({ n: Nat }, x: BitVec(n)) -> Nat { match x {
+            BNil => 0, BCons(_, b, _) with (ih) => 2 * ih + Nat::of_bit(b) } }".into()),
+        (true, "fn to_nat_add_self({ n: Nat }, x: BitVec(n)) -> Nat { match x {
+            BNil => 0, BCons(_, b, _) with (ih) => (ih + ih) + Nat::of_bit(b) } }".into()),
+        (false, "fn to_nat_times_three({ n: Nat }, x: BitVec(n)) -> Nat { match x {
+            BNil => 0, BCons(_, b, _) with (ih) => Nat::of_bit(b) + ih * 3 } }".into()),
+        (false, "fn to_nat_flipped_bit({ n: Nat }, x: BitVec(n)) -> Nat { match x {
+            BNil => 0, BCons(_, b, _) with (ih) => Nat::of_bit(Bool::not(b)) + ih * 2 } }".into()),
     ] {
         assert_eq!(fast(&src), fits, "{src}");
     }
+}
+
+/// The small (unaccelerated) kernel checks `BitVec::to_nat(BitVec::of_nat(x)) == x`
+/// on 64-bit words in linear time in `x` (without exponential blowup in width or value).
+#[test]
+fn small_kernel_word_nat_is_linear() {
+    big_stack(|| {
+        let (mut module, mut decls) = load("std/data/bitvec/core.hthr");
+        let src = "
+            theorem n1_u64(): BitVec::to_nat(BitVec::of_nat(1, n := 64)) == 1 { Refl() }
+            theorem n8_u64(): BitVec::to_nat(BitVec::of_nat(8, n := 64)) == 8 { Refl() }
+            theorem n100_u64(): BitVec::to_nat(BitVec::of_nat(100, n := 64)) == 100 { Refl() }
+            theorem n512_u64(): BitVec::to_nat(BitVec::of_nat(512, n := 64)) == 512 { Refl() }
+        ";
+        let ast = parse_file(src);
+        assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+        extend(&mut module, &ast, &mut decls).unwrap_or_else(|e| panic!("{e}"));
+        let n_base = decls.len() - 4;
+        let small = wire::replay(&statements(&decls[..n_base]), LIMITS).unwrap();
+        // Measured: 1 -> ~66k, 8 -> ~94k, 100 -> ~459k, 512 -> ~2.11M steps (was > 2^64).
+        for (label, max_steps, decl) in [
+            ("1", 100_000u64, &decls[n_base]),
+            ("8", 150_000, &decls[n_base + 1]),
+            ("100", 600_000, &decls[n_base + 2]),
+            ("512", 2_500_000, &decls[n_base + 3]),
+        ] {
+            let Decl::Def { univ_params, ty, body, .. } = decl else { panic!("expected def") };
+            let claim = App(Lam(ty.clone(), Zero.expr()).expr(), body.clone()).expr();
+            small.infer(*univ_params, &claim, max_steps)
+                .unwrap_or_else(|e| panic!("small kernel failed for {label} within {max_steps} steps: {e:?}"));
+        }
+    });
 }
 
 /// Runs of machine code far past what single steps could reach.

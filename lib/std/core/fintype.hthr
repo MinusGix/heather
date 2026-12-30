@@ -76,18 +76,18 @@ theorem searched<A>(xs: List<A>, p: A → Bool): Fintype::Search(xs, p, xs.find(
 }
 
 theorem observed_search<A>(
-    d: Fintype<A>, p: A → Bool, o: Option<A>,
+    d: Fintype<A>, p: A → Bool, { o: Option<A> },
     h: finite_find(d, p) = o,
 ): Fintype::Search(d.elems, p, o) {
     J(λ (v: Option<A>, e: finite_find(d, p) = v) => Fintype::Search(d.elems, p, v), searched(d.elems, p), h)
 }
 
 theorem find_sound<A>(d: Fintype<A>, p: A → Bool, a: A, h: finite_find(d, p) = Some(a)): p(a) {
-    observed_search(d, p, Some(a), h)
+    observed_search(d, p, h)
 }
 
 theorem find_none<A>(d: Fintype<A>, p: A → Bool, h: finite_find(d, p) = None<A>, a: A): p(a) = false {
-    observed_search(d, p, None<A>, h, a, d.complete(a))
+    observed_search(d, p, h, a, d.complete(a))
 }
 
 fn present<A>(o: Option<A>) → Bool {
@@ -162,14 +162,14 @@ fn data_decide_bit<P>(b: Bool, yes: (b = true) → P, no: (b = false) → P → 
     }
 }
 
-theorem conflict(b: Bool, n: b = false, y: b = true): Empty { impossible_ft(Eq::trans(n, y)) }
+theorem conflict({ b: Bool }, n: b = false, y: b = true): Empty { impossible_ft(Eq::trans(n, y)) }
 
 theorem not_all<A>(p: A → Bool, w: ∃ a: A, p(a) = false, f: (a: A) → p(a)): Empty {
-    conflict(p(w.witness), w.proof, f(w.witness))
+    conflict(w.proof, f(w.witness))
 }
 
 theorem not_any<A>(p: A → Bool, f: (a: A) → p(a) = false, w: ∃ a: A, p(a)): Empty {
-    conflict(p(w.witness), f(w.witness), w.proof)
+    conflict(f(w.witness), w.proof)
 }
 
 fn all_dec<A>(d: Fintype<A>, p: A → Bool) → All(p) ∨ (All(p) → Empty) {

@@ -6,7 +6,7 @@ import self::pair;
 import std::num::nat;
 import std::num::operators;
 
-theorem count_closer(m, i, j: ℕ, step: j = i + 1, h: i < m): m - j < m - i { by omega }
+theorem count_closer(m, i: ℕ, { j: ℕ }, step: j = i + 1, h: i < m): m - j < m - i { by omega }
 
 namespace Range {
     fn Under<I>(c: Operator::Count<I>, n, i: I) → Sort { c.number(i) < c.number(n) }
@@ -22,24 +22,24 @@ fn Loop::count_by<I, S>(
     n: I,
     body: (i: I) → S → c.number(i) < c.number(n) → S,
 ) → Loop<I × S, S> {
-    Loop::repeat<I × S, S>(λ s => (c.number(n)) - (c.number(s.fst)), λ s => c.number(s.fst) < c.number(n), λ s => Range::under(c, n, s.fst), λ s h => (c.next(s.fst), body(s.fst, s.snd, h)), λ s h => count_closer(c.number(n), c.number(s.fst), c.number(c.next(s.fst)), c.steps(s.fst, n, h), h), λ s => s.snd)
+    Loop::repeat<I × S, S>(λ s => (c.number(n)) - (c.number(s.fst)), λ s => c.number(s.fst) < c.number(n), λ s => Range::under(c, n, s.fst), λ s h => (c.next(s.fst), body(s.fst, s.snd, h)), λ s h => count_closer(c.number(n), c.number(s.fst), c.steps(s.fst, n, h), h), λ s => s.snd)
 }
 
 theorem Loop::count_by_unfold<I, S>(
-    c: Operator::Count<I>, n: I, body: (i: I) → S → c.number(i) < c.number(n) → S, l: Loop<I × S, S>,
+    c: Operator::Count<I>, n: I, body: (i: I) → S → c.number(i) < c.number(n) → S, { l: Loop<I × S, S> },
     known: l = Loop::count_by(c, n, body),
     i: I, s: S,
 ): l.run((i, s)) = Condition::choose(Range::under(c, n, i), λ h => l.run((c.next(i), body(i, s, h))), s) {
-    Loop::repeat_unfold<I × S, S>(λ s => (c.number(n)) - (c.number(s.fst)), λ s => c.number(s.fst) < c.number(n), λ s => Range::under(c, n, s.fst), λ s h => (c.next(s.fst), body(s.fst, s.snd, h)), λ s h => count_closer(c.number(n), c.number(s.fst), c.number(c.next(s.fst)), c.steps(s.fst, n, h), h), λ s => s.snd, l, known, (i, s))
+    Loop::repeat_unfold<I × S, S>(λ s => (c.number(n)) - (c.number(s.fst)), λ s => c.number(s.fst) < c.number(n), λ s => Range::under(c, n, s.fst), λ s h => (c.next(s.fst), body(s.fst, s.snd, h)), λ s h => count_closer(c.number(n), c.number(s.fst), c.steps(s.fst, n, h), h), λ s => s.snd, known, (i, s))
 }
 
 theorem Loop::count_by_next<I, S>(
-    c: Operator::Count<I>, n: I, body: (i: I) → S → c.number(i) < c.number(n) → S, l: Loop<I × S, S>,
+    c: Operator::Count<I>, n: I, body: (i: I) → S → c.number(i) < c.number(n) → S, { l: Loop<I × S, S> },
     known: l = Loop::count_by(c, n, body),
     i: I, s: S, next: I × S,
     same: (h: c.number(i) < c.number(n)) → (c.next(i), body(i, s, h)) = next,
 ): l.run((i, s)) = Range::under(c, n, i).bit.select(l.run(next), s) {
-    Loop::repeat_next<I × S, S>(λ s => (c.number(n)) - (c.number(s.fst)), λ s => c.number(s.fst) < c.number(n), λ s => Range::under(c, n, s.fst), λ s h => (c.next(s.fst), body(s.fst, s.snd, h)), λ s h => count_closer(c.number(n), c.number(s.fst), c.number(c.next(s.fst)), c.steps(s.fst, n, h), h), λ s => s.snd, l, known, (i, s), next, same)
+    Loop::repeat_next<I × S, S>(λ s => (c.number(n)) - (c.number(s.fst)), λ s => c.number(s.fst) < c.number(n), λ s => Range::under(c, n, s.fst), λ s h => (c.next(s.fst), body(s.fst, s.snd, h)), λ s h => count_closer(c.number(n), c.number(s.fst), c.steps(s.fst, n, h), h), λ s => s.snd, known, (i, s), next, same)
 }
 
 fn Range::next_count<I, S>(
@@ -50,7 +50,7 @@ fn Range::next_count<I, S>(
     h: c.number(i) < c.number(n),
     t: S,
 ) → Lower<I × S>(λ s => (c.number(n)) - (c.number(s.fst)), (i, s)) {
-    Lower::mk((c.next(i), t), Squash::mk(count_closer(c.number(n), c.number(i), c.number(c.next(i)), c.steps(i, n, h), h)))
+    Lower::mk((c.next(i), t), Squash::mk(count_closer(c.number(n), c.number(i), c.steps(i, n, h), h)))
 }
 
 // The same where `return`, `e?` or `break` can end it early.
@@ -65,37 +65,37 @@ fn Loop::count_by_until<I, S, R>(
 
 theorem Loop::count_by_until_unfold<I, S, R>(
     c: Operator::Count<I>, n: I, body: (i: I) → S → c.number(i) < c.number(n) → Leaving<S, R>, result: S → R,
-    l: Loop<I × S, R>,
+    { l: Loop<I × S, R> },
     known: l = Loop::count_by_until(c, n, body, result),
     i: I, s: S,
 ):
     l.run((i, s)) = Condition::choose(Range::under(c, n, i), λ h => body(i, s, h).then(λ t => l.run((c.next(i), t))), result(s))
 {
-    Loop::repeat_until_unfold<I × S, R>(λ s => (c.number(n)) - (c.number(s.fst)), λ s => c.number(s.fst) < c.number(n), λ s => Range::under(c, n, s.fst), λ s h => body(s.fst, s.snd, h).map(Range::next_count(c, n, s.fst, s.snd, h)), λ s => result(s.snd), l, known, (i, s)).trans(Condition::choose_same(Range::under(c, n, i), λ h => body(i, s, h).map(Range::next_count(c, n, i, s, h)).then(λ t => l.run(t.next)), λ h => body(i, s, h).then(λ t => l.run((c.next(i), t))), result(s), result(s),
+    Loop::repeat_until_unfold<I × S, R>(λ s => (c.number(n)) - (c.number(s.fst)), λ s => c.number(s.fst) < c.number(n), λ s => Range::under(c, n, s.fst), λ s h => body(s.fst, s.snd, h).map(Range::next_count(c, n, s.fst, s.snd, h)), λ s => result(s.snd), known, (i, s)).trans(Condition::choose_same(Range::under(c, n, i), λ h => body(i, s, h).map(Range::next_count(c, n, i, s, h)).then(λ t => l.run(t.next)), λ h => body(i, s, h).then(λ t => l.run((c.next(i), t))), result(s), result(s),
         λ h => Leaving::then_map(body(i, s, h), Range::next_count(c, n, i, s, h), λ t => l.run(t.next)), λ _ => Refl()))
 }
 
 theorem Loop::count_by_until_next<I, S, R>(
     c: Operator::Count<I>, n: I, body: (i: I) → S → c.number(i) < c.number(n) → Leaving<S, R>, result: S → R,
-    l: Loop<I × S, R>,
+    { l: Loop<I × S, R> },
     known: l = Loop::count_by_until(c, n, body, result),
     i: I, s: S, next: R,
     same: ∀ h: c.number(i) < c.number(n), body(i, s, h).then(λ t => l.run((c.next(i), t))) = next,
 ): l.run((i, s)) = Range::under(c, n, i).bit.select(next, result(s)) {
-    Loop::count_by_until_unfold(c, n, body, result, l, known, i, s).trans(Condition::choose_plain(Range::under(c, n, i), λ h => body(i, s, h).then(λ t => l.run((c.next(i), t))), result(s), next, same))
+    Loop::count_by_until_unfold(c, n, body, result, known, i, s).trans(Condition::choose_plain(Range::under(c, n, i), λ h => body(i, s, h).then(λ t => l.run((c.next(i), t))), result(s), next, same))
 }
 
 // Counting in another type is counting with the numbers in it.
 priv theorem count_from<I, S>(c: Operator::Count<I>, x: I, body: (i: ℕ) → S → i < c.number(x) → S, i: I, s: S):
     Loop::count(c.number(x), body).run((c.number(i), s)) = Condition::choose(Range::under(c, x, i), λ h => Loop::count(c.number(x), body).run((c.number(c.next(i)), body(c.number(i), s, h))), s)
 {
-    Loop::count_unfold(c.number(x), body, Loop::count(c.number(x), body), Refl(), c.number(i), s).trans(Condition::choose_same(Range::under(c, x, i), λ h => Loop::count(c.number(x), body).run((c.number(i) + 1, body(c.number(i), s, h))), λ h => Loop::count(c.number(x), body).run((c.number(c.next(i)), body(c.number(i), s, h))), s, s, λ h => by rw(c.steps(i, x, h)), λ n => Refl()))
+    Loop::count_unfold(c.number(x), body, Refl(), c.number(i), s).trans(Condition::choose_same(Range::under(c, x, i), λ h => Loop::count(c.number(x), body).run((c.number(i) + 1, body(c.number(i), s, h))), λ h => Loop::count(c.number(x), body).run((c.number(c.next(i)), body(c.number(i), s, h))), s, s, λ h => by rw(c.steps(i, x, h)), λ n => Refl()))
 }
 
 theorem count_as<I, S>(c: Operator::Count<I>, x: I, body: (i: ℕ) → S → i < c.number(x) → S, i: I, s: S):
     Loop::count(c.number(x), body).run((c.number(i), s)) = Loop::count_by(c, x, λ i s h => body(c.number(i), s, h)).run((i, s))
 {
-    Loop::repeat_is<I × S, S>(λ s => (c.number(x)) - (c.number(s.fst)), λ s => c.number(s.fst) < c.number(x), λ s => Range::under(c, x, s.fst), λ s h => (c.next(s.fst), body(c.number(s.fst), s.snd, h)), λ s h => count_closer(c.number(x), c.number(s.fst), c.number(c.next(s.fst)), c.steps(s.fst, x, h), h), λ s => s.snd, λ p => Loop::count(c.number(x), body).run((c.number(p.fst), p.snd)), λ p => count_from(c, x, body, p.fst, p.snd), (i, s))
+    Loop::repeat_is<I × S, S>(λ s => (c.number(x)) - (c.number(s.fst)), λ s => c.number(s.fst) < c.number(x), λ s => Range::under(c, x, s.fst), λ s h => (c.next(s.fst), body(c.number(s.fst), s.snd, h)), λ s h => count_closer(c.number(x), c.number(s.fst), c.steps(s.fst, x, h), h), λ s => s.snd, λ p => Loop::count(c.number(x), body).run((c.number(p.fst), p.snd)), λ p => count_from(c, x, body, p.fst, p.snd), (i, s))
 }
 
 theorem Loop::count_is_by<I, S>(c: Operator::Count<I>, x: I, body: (i: ℕ) → S → i < c.number(x) → S, s: S):
@@ -119,7 +119,7 @@ theorem count_until_as<I, S, R>(
         λ s h => body(c.number(s.fst), s.snd, h).map(next(s, h)),
         λ s => result(s.snd),
         λ p => l.run((c.number(p.fst), p.snd)),
-        λ p => Loop::count_until_unfold(c.number(x), body, result, l, Refl(), c.number(p.fst), p.snd).trans(Condition::choose_same(
+        λ p => Loop::count_until_unfold(c.number(x), body, result, Refl(), c.number(p.fst), p.snd).trans(Condition::choose_same(
             Range::under(c, x, p.fst),
             λ h => body(c.number(p.fst), p.snd, h).then(λ t => l.run((c.number(p.fst) + 1, t))),
             λ h => body(c.number(p.fst), p.snd, h).map(next(p, h)).then(λ t => l.run((c.number(t.next.fst), t.next.snd))),

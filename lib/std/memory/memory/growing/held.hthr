@@ -84,7 +84,7 @@ theorem Growing::put_is(
 {
     rw(Growing::put);
     if on: i < h.long {
-        ⟨List::put_there(h.space.words, h.space.part(i, 1), i.to_nat(), 1, 0, i.to_nat(), x, Space::part_is(h.space, i, 1), by omega, _, by omega, there), Refl()⟩
+        ⟨List::put_there(h.space.words, i.to_nat(), 1, 0, x, Space::part_is(h.space, i, 1), by omega, _, by omega, there), Refl()⟩
     } else {
         false_elim(on(low))
     }
@@ -325,9 +325,9 @@ theorem same_region({ count: u64 }, a, b: Region(count)): a = b {
 
 // The words of the piece are its heap.
 theorem piece_is(
-    { count: u64 }, r: Room<Alone(count), count>, ws: List<u64>, region: Region(count),
+    { count: u64 }, r: Room<Alone(count), count>, { ws: List<u64> }, region: Region(count),
     long: ws.len() = (512 * count).to_nat(),
     is: ws = r.pages.words,
 ): piece(ws, count, region, long) = r {
-    Room::alone(r, _, _, Pages::same(_, _, is, same_region(_, _)))
+    Room::alone(r, _, Pages::same(_, _, is, same_region(_, _)))
 }

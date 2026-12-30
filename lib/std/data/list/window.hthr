@@ -177,7 +177,7 @@ theorem List::slice_middle<A>(before, mid, after: List<A>):
         rw(window_drop_prefix(before, mid ++ after));
         take_append_len(mid, after)
     };
-    Option::bind_guard(Nat::le_bool(before.len() + mid.len(), file.len()), _, leb_true(fit)).trans(cong_fn(Some<List<A>>, inner))
+    Option::bind_guard(leb_true(fit)).trans(cong_fn(Some<List<A>>, inner))
 }
 
 // # Fixed-size pieces

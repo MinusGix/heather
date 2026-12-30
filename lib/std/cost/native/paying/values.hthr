@@ -129,7 +129,7 @@ namespace Native {
         }
     }
 
-    theorem plain_worth(b, x, y, p, m: ℕ, f: x = 0, g: y = 0, h: b + (y + m) = x + p): p - m = b { by omega }
+    theorem plain_worth(b: ℕ, { x, y: ℕ }, p, m: ℕ, f: x = 0, g: y = 0, h: b + (y + m) = x + p): p - m = b { by omega }
 
     theorem missing_is(
         { env: Open }, n: ℕ, q: Balance, b: ℕ,
@@ -139,7 +139,7 @@ namespace Native {
         match parts {
             [] => λ d is => {
                 let ⟨_, same⟩ := if_some_is(_, _, d, is);
-                have number: plus - minus = b := plain_worth(b, 0, 0, plus, minus, Refl(), Refl(), h);
+                have number: plus - minus = b := plain_worth(b, plus, minus, Refl(), Refl(), h);
                 rw(-number);
                 Option::some_inj(same).symm
             },
@@ -296,7 +296,7 @@ namespace Native {
         }
     }
 
-    theorem no_holds({ env: Open }, k: Known, a: ℕ, h: k.means(env, a), none: a = 0): AllHold(env, k.no()) {
+    theorem no_holds({ env: Open }, k: Known, { a: ℕ }, h: k.means(env, a), none: a = 0): AllHold(env, k.no()) {
         match k {
             sum(_) => (),
             test(_, _) => h.right(none),
@@ -312,14 +312,14 @@ namespace Native {
         }
     }
 
-    theorem plainly_above(x, y, p, m: ℕ, f: x = 0, g: y = 0, low: x + p <= y + m): p <= m { by omega }
+    theorem plainly_above({ x, y: ℕ }, p, m: ℕ, f: x = 0, g: y = 0, low: x + p <= y + m): p <= m { by omega }
 
     theorem above_zero_right(env: Open, p: Balance): above_zero(p) → Low(env, p) → Empty {
         let ⟨parts, plus, minus⟩ := p;
         match parts {
             [] => λ h low => {
                 have above: (! Nat::le_bool(plus, minus)) = true := h;
-                rw(leb_true(plainly_above(_, _, plus, minus, Refl(), Refl(), low))) in above;
+                rw(leb_true(plainly_above(plus, minus, Refl(), Refl(), low))) in above;
                 impossible_ft(above)
             },
             [_, .._] => λ no => impossible_ft(no),
@@ -376,7 +376,7 @@ namespace Native {
     }
 
     theorem when_no({ env: Open }, k: Known, h: k.means(env, as_number(Ty::bit)(false))): AllHold(env, k.no()) {
-        no_holds(k, 0, h, Refl())
+        no_holds(k, h, Refl())
     }
 
     theorem means_same({ env: Open }, k: Known, { a, b: ℕ }, h: k.means(env, a), same: b = a): k.means(env, b) {

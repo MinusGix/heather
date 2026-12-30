@@ -118,7 +118,7 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
             match on: s.away(p) {
                 true => {
                     have ⟨bare, known, behind⟩ := t.away_page(p, small, on);
-                    by rw(free_at(first, over(s, live), p, behind, _, known), free_at(first, live, p, behind, _, bare))
+                    by rw(free_at(first, over(s, live), p, behind, known), free_at(first, live, p, behind, bare))
                 },
                 false => {
                     have same := t.page_as_it_is(p, on).left;
@@ -139,7 +139,7 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
             match on: s.away(p) {
                 true => {
                     have ⟨bare, known, _⟩ := t.away_page(p, small, on);
-                    have right := place_no(live, c, p, class_at(live, c, p, _, bare));
+                    have right := place_no(live, c, p, class_at(live, c, p, bare));
                     if is: c = 16 {
                         rw(is);
                         rw(is) in right;
@@ -164,7 +164,7 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
     }
 }
 
-theorem word_again(n: ℕ, m: u64, is: n = m.to_nat()): as_word(n) = m {
+theorem word_again({ n: ℕ }, m: u64, is: n = m.to_nat()): as_word(n) = m {
     by rw(is, BitVec::of_nat_to_nat(m))
 }
 
@@ -351,7 +351,7 @@ namespace State<M: Moves, count: u64> {
     ): after.size_at(b) = s.size_at(b) {
         have some: (∀ s, t: State<M, count>, t.block(b) = s.block(b) → ∀ m: u64, s.size_at(b) = Some(m) → ∃ xs: List<u64>, s.block(b) = Some(xs)) := λ s t _ m there => match s.size_has(b, m, there) {
             Inl(far) => ⟨_, s.block_far(b, m, far)⟩,
-            Inr(near) => ⟨_, s.block_near(b, Some(m), near.left, near.right)⟩,
+            Inr(near) => ⟨_, s.block_near(b, near.left, near.right)⟩,
         };
         have goes: (∀ s, t: State<M, count>, t.block(b) = s.block(b) → ∀ m: u64, s.size_at(b) = Some(m) → t.size_at(b) = Some(m)) := λ s t is m there => {
             have ⟨xs, had⟩ := some(s, t, is, m, there);

@@ -370,6 +370,7 @@ namespace Native {
             A.few,
             chain(cong_fn(λ (r: Range) => r.size, zero_), A.full),
             λ a has => A.fixed(a, eq_subst_r(λ (r: Range) => r.Has(a), zero_, has)),
+            A.extra,
         )
     }
 

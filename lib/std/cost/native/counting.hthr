@@ -462,9 +462,9 @@ namespace Native {
         }
     }
 
-    theorem is_true(b: Bool, h: b = true): 0 < as_number(Ty::bit)(b) { rw(h); le_refl(1) }
+    theorem is_true({ b: Bool }, h: b = true): 0 < as_number(Ty::bit)(b) { rw(h); le_refl(1) }
 
-    theorem is_false(b: Bool, h: b = false): as_number(Ty::bit)(b) = 0 { rw(h); Refl() }
+    theorem is_false({ b: Bool }, h: b = false): as_number(Ty::bit)(b) = 0 { rw(h); Refl() }
 
     theorem noted_after(
         { ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
@@ -474,7 +474,7 @@ namespace Native {
         ∀ xs: Places(ts, takes(o)), Shown(o, read(takes(o), e)(xs)) → Noted(ts, args, notes, facts_after(notes, facts, o, xs), e)
     {
         match o {
-            known => λ xs is => noted_facts(h, _, Note::holds(e, h, xs.fst).yes(is_true(_, is))),
+            known => λ xs is => noted_facts(h, _, Note::holds(e, h, xs.fst).yes(is_true(is))),
             _ => λ xs _ => h,
         }
     }
@@ -494,9 +494,9 @@ namespace Native {
             branch(outs, ts, c, a, b) with (yes, no) => λ K k notes facts e Q h ok to => {
                 let both := Bool::and_true_split(ok);
                 let test := Note::holds(e, h, c);
-                ⟨λ is => yes(_, _, _, _, e, Q, noted_facts(h, _, test.yes(is_true(_, is))), both.left, λ r on => to(r, Reached::left(_, outs)(_, _, r, on))), λ is => {
+                ⟨λ is => yes(_, _, _, _, e, Q, noted_facts(h, _, test.yes(is_true(is))), both.left, λ r on => to(r, Reached::left(_, outs)(_, _, r, on))), λ is => {
                     rw(others_says(args, outs, ts, a)(_, _, _, _));
-                    no(K, k, _, _, e, Q, noted_facts(h, _, test.no(is_false(_, is))), both.right, λ r on => to(r, Reached::right(_, outs)(_, _, r, on)))
+                    no(K, k, _, _, e, Q, noted_facts(h, _, test.no(is_false(is))), both.right, λ r on => to(r, Reached::right(_, outs)(_, _, r, on)))
                 }⟩
             },
             block(outs, ts, us, a, b) with (first, then) => λ K k notes facts e Q h ok to => {

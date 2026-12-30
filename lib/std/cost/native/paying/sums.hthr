@@ -278,7 +278,7 @@ namespace Native {
     theorem worth_open(env: Open, n: ℕ): Worth(env, open_number(n), env(n)) { one_of(env(n)) }
 
     theorem sums_plus(
-        u, d, s, t, x, y, a, b: ℕ,
+        u, d, s, t: ℕ, { x, y: ℕ }, a, b: ℕ,
         h: u + (s + t) = d + (x + y),
         f: a + s = x,
         g: b + t = y,
@@ -291,7 +291,7 @@ namespace Native {
         h: Worth(env, p, a),
         g: Worth(env, q, b),
     ): Worth(env, plus_sum(p, q), a + b) {
-        sums_plus(_, _, _, _, _, _, a, b, plus_sum_is(env, p, q), h, g)
+        sums_plus(_, _, _, _, a, b, plus_sum_is(env, p, q), h, g)
     }
 
     theorem times_sum_is(env: Open, k: ℕ, p: Balance):
@@ -326,7 +326,7 @@ namespace Native {
     }
 
     theorem sums_minus(
-        u, d, s, t, x, y, a, b: ℕ,
+        u, d, s, t: ℕ, { x, y: ℕ }, a, b: ℕ,
         h: u + (s + y) = d + (x + t),
         f: a + s = x,
         g: b + t = y,
@@ -341,7 +341,7 @@ namespace Native {
         g: Worth(env, q, b),
         le: b <= a,
     ): Worth(env, minus_sum(p, q), a - b) {
-        sums_minus(_, _, _, _, _, _, a, b, minus_sum_is(env, p, q), h, g, le)
+        sums_minus(_, _, _, _, a, b, minus_sum_is(env, p, q), h, g, le)
     }
 
     // ## Inequalities
@@ -350,7 +350,7 @@ namespace Native {
     fn at_most_sum(p, q: Balance) → Balance { minus_sum(p, q) }
 
     theorem low_when(
-        u, d, s, t, x, y, a, b: ℕ,
+        u, d, s, t: ℕ, { x, y: ℕ }, a, b: ℕ,
         h: u + (s + y) = d + (x + t),
         f: a + s = x,
         g: b + t = y,
@@ -360,7 +360,7 @@ namespace Native {
     }
 
     theorem when_low(
-        u, d, s, t, x, y, a, b: ℕ,
+        u, d, s, t: ℕ, { x, y: ℕ }, a, b: ℕ,
         h: u + (s + y) = d + (x + t),
         f: a + s = x,
         g: b + t = y,
@@ -375,7 +375,7 @@ namespace Native {
         g: Worth(env, q, b),
         le: a <= b,
     ): Low(env, at_most_sum(p, q)) {
-        low_when(_, _, _, _, _, _, a, b, minus_sum_is(env, p, q), h, g, le)
+        low_when(_, _, _, _, a, b, minus_sum_is(env, p, q), h, g, le)
     }
 
     theorem at_most_says(
@@ -384,7 +384,7 @@ namespace Native {
         g: Worth(env, q, b),
         low: Low(env, at_most_sum(p, q)),
     ): a <= b {
-        when_low(_, _, _, _, _, _, a, b, minus_sum_is(env, p, q), h, g, low)
+        when_low(_, _, _, _, a, b, minus_sum_is(env, p, q), h, g, low)
     }
 
     fn AllHold(env: Open, facts: List<Balance>) → Sort {

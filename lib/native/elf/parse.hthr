@@ -4,15 +4,16 @@
 // `Linkable` and `Startable` semantic filters (`native::object::format` and
 // `native::executable::format`). It accepts any structurally sound 64-bit little-endian ELF
 // file (`ET_REL`, `ET_EXEC`, `ET_DYN`, `ET_CORE`, arbitrary `e_machine`/`EI_OSABI`,
-// stripped files with `e_shnum = 0`, arbitrary `PT_*` and `SHT_*` kinds, `SHT_NOBITS`, and
-// extended table strides `e_phentsize >= 56`, `e_shentsize >= 64`) while enforcing the gABI
-// bounds, table-size, and alignment invariants.
+// stripped files with `e_shnum = 0`, arbitrary `PT_*` and `SHT_*` kinds, `SHT_NOBITS`,
+// `SHN_XINDEX` extended `e_shstrndx`, and extended table strides `e_phentsize >= 56`,
+// `e_shentsize >= 64`) while enforcing the gABI bounds, table-size, and alignment invariants.
 //
-// Note on extended numbering: `SHN_XINDEX` (`0xffff`) and `PN_XNUM` (`0xffff`) extended
-// section/program counts (for files with >= 65,280 sections or >= 65,535 segments) are not
-// expanded here; `e_shstrndx` must be `0` (`SHN_UNDEF`) or `< e_shnum`.
+// Layer 2 (`parse_elf_deep` / `validate_elf64_deep_u64`) additionally validates and parses
+// `SHT_SYMTAB`/`SHT_DYNSYM`, `SHT_RELA`, `SHT_DYNAMIC`/`PT_DYNAMIC`, `SHT_NOTE`/`PT_NOTE`
+// (reusing `Elf::Note`), `SHT_GROUP`, and `SHT_SYMTAB_SHNDX`.
 //
-// Imports only `std` and keeps all theorems 100% `k1` small-kernel replayable.
+// Imports only `std` and `native::elf::note` and keeps all theorems 100% `k1` small-kernel
+// replayable.
 import std::core;
 import std::core::option;
 import std::num;
@@ -26,6 +27,7 @@ import std::data::list::list;
 import std::data::list::mem;
 import std::data::list::window;
 import std::word;
+import native::elf::note;
 
 namespace Elf::Raw {
     // ## ELF64 gABI constants
@@ -109,9 +111,17 @@ namespace Elf::Raw {
 
     fn SHT_RELA → ℕ { 4 }
 
+    fn SHT_NOTE → ℕ { 7 }
+
     fn SHT_NOBITS → ℕ { 8 }
 
     fn SHT_DYNSYM → ℕ { 11 }
+
+    fn SHT_GROUP → ℕ { 17 }
+
+    fn SHT_SYMTAB_SHNDX → ℕ { 18 }
+
+    fn GRP_COMDAT → ℕ { 1 }
 
     fn SHN_UNDEF → ℕ { 0 }
 
@@ -201,7 +211,10 @@ namespace Elf::Raw {
         let ident_ok :=
             Nat::eq_bool(class, ELFCLASS64) && Nat::eq_bool(data, ELFDATA2LSB) && Nat::eq_bool(ident_ver, EV_CURRENT) && Nat::eq_bool(e_version, EV_CURRENT);
         let size_ok := Nat::le_bool(EHDR_SIZE, e_ehsize);
-        let str_ok := Nat::eq_bool(e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(e_shstrndx), e_shnum);
+        let str_ok :=
+            Nat::eq_bool(e_shstrndx, SHN_UNDEF)
+                    || Nat::le_bool(Succ(e_shstrndx), e_shnum)
+                || (Nat::eq_bool(e_shstrndx, SHN_XINDEX) && Nat::le_bool(1, e_shnum));
         <- Option::guard(magic_ok && ident_ok && size_ok && str_ok);
         Some(Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx))
     }
@@ -221,7 +234,11 @@ namespace Elf::Raw {
 
     // Conditions under which `write_header(h)` round-trips cleanly through `parse_header`.
     fn Header::well_formed(h: Header) → Bool {
-        Nat::le_bool(EHDR_SIZE, h.e_ehsize) && (Nat::eq_bool(h.e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(h.e_shstrndx), h.e_shnum)) && Bytes::row_fits(header_widths)(header_row(h))
+        Nat::le_bool(EHDR_SIZE, h.e_ehsize)
+                && (Nat::eq_bool(h.e_shstrndx, SHN_UNDEF)
+                        || Nat::le_bool(Succ(h.e_shstrndx), h.e_shnum)
+                    || (Nat::eq_bool(h.e_shstrndx, SHN_XINDEX) && Nat::le_bool(1, h.e_shnum)))
+            && Bytes::row_fits(header_widths)(header_row(h))
     }
 
     // ## Program headers and section headers
@@ -299,6 +316,16 @@ namespace Elf::Raw {
         }
     }
 
+    // When `e_shstrndx == SHN_XINDEX`, ELF64 stores the actual section-header string table
+    // index in `shdrs[0].sh_link`, which must be `< e_shnum`. Putting the `sh_link < e_shnum`
+    // check first keeps normal (`sh_link = 0`) files O(1) without expanding `SHN_XINDEX`.
+    fn shstr_xindex_ok(e_shstrndx, e_shnum: ℕ, shdrs: List<Shdr>) → Bool {
+        match shdrs {
+            [] => ! Nat::eq_bool(e_shstrndx, SHN_XINDEX),
+            [s0, .._] => Nat::le_bool(Succ(s0.sh_link), e_shnum) || ! Nat::eq_bool(e_shstrndx, SHN_XINDEX),
+        }
+    }
+
     // Parse and validate the section header table using stride `hdr.e_shentsize`.
     fn parse_shdrs(file: List<u8>, hdr: Header) → Option<List<Shdr>> {
         match hdr.e_shnum {
@@ -307,7 +334,7 @@ namespace Elf::Raw {
                 <- Option::guard(Nat::le_bool(SHDR_SIZE, hdr.e_shentsize) && Nat::le_bool(hdr.e_shoff + hdr.e_shnum * hdr.e_shentsize, file.len()));
                 let rows <- read_strided_rows(shdr_widths, hdr.e_shentsize - SHDR_SIZE, hdr.e_shnum)(file.drop(hdr.e_shoff));
                 let shdrs := rows.map(shdr_of_row);
-                <- Option::guard(shdrs.all(shdr_valid(file.len())));
+                <- Option::guard(shdrs.all(shdr_valid(file.len())) && shstr_xindex_ok(hdr.e_shstrndx, hdr.e_shnum, shdrs));
                 Some(shdrs)
             },
         }
@@ -323,10 +350,24 @@ namespace Elf::Raw {
 
     // ## Query helpers
 
-    // Look up a section's NUL-terminated name in the section header string table (`e_shstrndx`).
+    // Effective section-header string table index, resolving `SHN_XINDEX` (`0xffff`) via `shdrs[0].sh_link`.
+    fn RawElf::shstrndx(e: RawElf) → ℕ {
+        if Nat::eq_bool(e.header.e_shstrndx, SHN_XINDEX) {
+            match e.shdrs {
+                [] => SHN_UNDEF,
+                [s0, .._] => s0.sh_link,
+            }
+        } else {
+            e.header.e_shstrndx
+        }
+    }
+
+    // Look up a section's NUL-terminated name in the section header string table (`e_shstrndx`,
+    // resolving `SHN_XINDEX` through `shdrs[0].sh_link`).
     fn RawElf::section_name(e: RawElf, file: List<u8>, s: Shdr) → Option<List<u8>> {
-        <- Option::guard(Nat::le_bool(1, e.header.e_shstrndx));
-        let strtab <- e.shdrs.get(e.header.e_shstrndx);
+        let idx := e.shstrndx();
+        <- Option::guard(Nat::le_bool(1, idx));
+        let strtab <- e.shdrs.get(idx);
         <- Option::guard(Nat::eq_bool(strtab.sh_type, SHT_STRTAB));
         let table <- file.slice(strtab.sh_offset, strtab.sh_size);
         <- Option::guard(Nat::le_bool(Succ(s.sh_name), table.len()));
@@ -524,7 +565,8 @@ namespace Elf::Raw {
                     let ⟨rows, _, h_after⟩ := Option::bind_split(_, _, _, g1.right);
                     let g2 := Option::bind_guard_some(_, _, shdrs, h_after);
                     have eq: rows.map(shdr_of_row) = shdrs := Option::some_inj(g2.right);
-                    have all_ok: shdrs.all(shdr_valid(file.len())) = true := by rw(-eq, g2.left);
+                    have all_ok: shdrs.all(shdr_valid(file.len())) = true :=
+                        by rw(-eq, Bool::and_true_split(g2.left).left);
                     List::all_iff.mp(all_ok)
                 },
             },
@@ -604,21 +646,21 @@ namespace Elf::Raw {
         e2: Nat::eq_bool(m2, EI_MAG2) = true, e3: Nat::eq_bool(m3, EI_MAG3) = true,
         ec: Nat::eq_bool(cls, ELFCLASS64) = true, ed: Nat::eq_bool(dat, ELFDATA2LSB) = true,
         ev: Nat::eq_bool(ver, EV_CURRENT) = true, sz_ok: Nat::le_bool(EHDR_SIZE, h.e_ehsize) = true,
-        str_ok: (Nat::eq_bool(h.e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(h.e_shstrndx), h.e_shnum)) = true,
+        str_ok: (Nat::eq_bool(h.e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(h.e_shstrndx), h.e_shnum) || (Nat::eq_bool(h.e_shstrndx, SHN_XINDEX) && Nat::le_bool(1, h.e_shnum))) = true,
     ):
         header_of_row((m0, (m1, (m2, (m3, (cls, (dat, (ver, (h.osabi, (h.abiversion, (0, (h.e_type, (h.e_machine, (ver, (h.e_entry, (h.e_phoff, (h.e_shoff, (h.e_flags, (h.e_ehsize, (h.e_phentsize, (h.e_phnum, (h.e_shentsize, (h.e_shnum, (h.e_shstrndx, ())))))))))))))))))))))))) = Some(h)
     {
-        have ok: ((Nat::eq_bool(m0, EI_MAG0) && Nat::eq_bool(m1, EI_MAG1) && Nat::eq_bool(m2, EI_MAG2) && Nat::eq_bool(m3, EI_MAG3)) && (Nat::eq_bool(cls, ELFCLASS64) && Nat::eq_bool(dat, ELFDATA2LSB) && Nat::eq_bool(ver, EV_CURRENT) && Nat::eq_bool(ver, EV_CURRENT)) && Nat::le_bool(EHDR_SIZE, h.e_ehsize) && (Nat::eq_bool(h.e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(h.e_shstrndx), h.e_shnum))) = true :=
+        have ok: ((Nat::eq_bool(m0, EI_MAG0) && Nat::eq_bool(m1, EI_MAG1) && Nat::eq_bool(m2, EI_MAG2) && Nat::eq_bool(m3, EI_MAG3)) && (Nat::eq_bool(cls, ELFCLASS64) && Nat::eq_bool(dat, ELFDATA2LSB) && Nat::eq_bool(ver, EV_CURRENT) && Nat::eq_bool(ver, EV_CURRENT)) && Nat::le_bool(EHDR_SIZE, h.e_ehsize) && (Nat::eq_bool(h.e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(h.e_shstrndx), h.e_shnum) || (Nat::eq_bool(h.e_shstrndx, SHN_XINDEX) && Nat::le_bool(1, h.e_shnum)))) = true :=
             by rw(e0, e1, e2, e3, ec, ed, ev, sz_ok, str_ok);
         match h {
-            Header::mk(_, _, _, _, _, _, _, _, _, _, _, _, _, _) => Option::bind_guard(_, _, ok),
+            Header::mk(_, _, _, _, _, _, _, _, _, _, _, _, _, _) => Option::bind_guard(ok),
         }
     }
 
     theorem header_read(
         h: Header,
         sz_ok: Nat::le_bool(EHDR_SIZE, h.e_ehsize) = true,
-        str_ok: (Nat::eq_bool(h.e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(h.e_shstrndx), h.e_shnum)) = true,
+        str_ok: (Nat::eq_bool(h.e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(h.e_shstrndx), h.e_shnum) || (Nat::eq_bool(h.e_shstrndx, SHN_XINDEX) && Nat::le_bool(1, h.e_shnum))) = true,
     ): header_of_row(header_row(h)) = Some(h) {
         header_of_row_ok(h, EI_MAG0, EI_MAG1, EI_MAG2, EI_MAG3, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, same_self(EI_MAG0), same_self(EI_MAG1), same_self(EI_MAG2), same_self(EI_MAG3), same_self(ELFCLASS64), same_self(ELFDATA2LSB), same_self(EV_CURRENT), sz_ok, str_ok)
     }
@@ -628,7 +670,7 @@ namespace Elf::Raw {
         r_ok: Bytes::read_row(header_widths)(file) = Some((row, rest)),
         h_ok: header_of_row(row) = Some(h),
     ): parse_header(file) = Some(h) {
-        Bytes::bind_some(_, _, _, r_ok).trans(h_ok)
+        Bytes::bind_some(r_ok).trans(h_ok)
     }
 
     theorem write_header_reads(
@@ -868,6 +910,192 @@ namespace Elf::Raw {
         }
     }
 
+    // Entry size (in bytes) of `SHT_SYMTAB_SHNDX` and `SHT_GROUP` 32-bit word tables.
+    fn SHNDX_SIZE → ℕ { 4 }
+
+    fn shndx_widths → List<ℕ> { [4] }
+
+    // Parse all 32-bit extended section indices of an `SHT_SYMTAB_SHNDX` section.
+    fn parse_symtab_shndx(file: List<u8>, s: Shdr) → Option<List<ℕ>> {
+        <- Option::guard(
+            Nat::eq_bool(s.sh_type, SHT_SYMTAB_SHNDX)
+                        && Nat::eq_bool(s.sh_entsize, SHNDX_SIZE)
+                    && Nat::eq_bool(s.sh_size % SHNDX_SIZE, 0)
+                && Nat::le_bool(s.sh_offset + s.sh_size, file.len()),
+        );
+        let rows <- read_strided_rows(shndx_widths, 0, s.sh_size / SHNDX_SIZE)(file.drop(s.sh_offset));
+        Some(rows.map(λ r => r.fst))
+    }
+
+    // Parse all ELF64 note records in `[off, off + sz)` with gABI alignment `raw_align`,
+    // delegating to the canonical `Elf::Note::read_notes` decoder.
+    fn parse_note_region(raw_align: ℕ, file: List<u8>, off, sz: ℕ) → Option<List<Elf::Note>> {
+        let region <- file.slice(off, sz);
+        Elf::Note::read_notes(raw_align, region)
+    }
+
+    // Parse all ELF64 note records in an `SHT_NOTE` section.
+    fn parse_note_section(file: List<u8>, s: Shdr) → Option<List<Elf::Note>> {
+        <- Option::guard(Nat::eq_bool(s.sh_type, SHT_NOTE));
+        parse_note_region(s.sh_addralign, file, s.sh_offset, s.sh_size)
+    }
+
+    // Parse all ELF64 note records in a `PT_NOTE` program header segment.
+    // Linkers such as `ld.lld` merge 8-byte (`.note.gnu.property`) and 4-byte (`.note.ABI-tag`,
+    // `.note.gnu.build-id`) note sections into a single `PT_NOTE` with `p_align = 8`; try `p.p_align`
+    // first and fall back to 4-byte gABI alignment when `p.p_align == 8`.
+    fn parse_note_segment(file: List<u8>, p: Phdr) → Option<List<Elf::Note>> {
+        <- Option::guard(Nat::eq_bool(p.p_type, PT_NOTE));
+        match parse_note_region(p.p_align, file, p.p_offset, p.p_filesz) {
+            Some(notes) => Some(notes),
+            None => if Nat::eq_bool(p.p_align, 8) {
+                parse_note_region(4, file, p.p_offset, p.p_filesz)
+            } else {
+                None
+            },
+        }
+    }
+
+    // Parsed payload of an `SHT_GROUP` section (`flags` word followed by member section indices).
+    struct SectionGroup {
+        flags: ℕ,
+        members: List<ℕ>,
+    }
+
+    // Parse an `SHT_GROUP` section (4-byte flags word followed by 32-bit member section indices).
+    fn parse_section_group(file: List<u8>, s: Shdr) → Option<SectionGroup> {
+        <- Option::guard(
+            Nat::eq_bool(s.sh_type, SHT_GROUP)
+                            && Nat::eq_bool(s.sh_entsize, SHNDX_SIZE)
+                        && Nat::le_bool(SHNDX_SIZE, s.sh_size)
+                    && Nat::eq_bool(s.sh_size % SHNDX_SIZE, 0)
+                && Nat::le_bool(s.sh_offset + s.sh_size, file.len()),
+        );
+        let first <- Bytes::read_le(SHNDX_SIZE)(file.drop(s.sh_offset));
+        let rows <- read_strided_rows(shndx_widths, 0, (s.sh_size - SHNDX_SIZE) / SHNDX_SIZE)(first.snd);
+        Some(SectionGroup::mk(first.fst, rows.map(λ r => r.fst)))
+    }
+
+    // ## Unified Layer 2 deep parser (`parse_elf_deep` / `DeepElf`)
+
+    // Parsed Layer 2 payload of one section header.
+    inductive DeepSection {
+        Symtab(syms: List<Sym>),
+        Rela(relas: List<Rela>),
+        Dynamic(entries: List<Dyn>),
+        Notes(notes: List<Elf::Note>),
+        Group(group: SectionGroup),
+        SymtabShndx(indices: List<ℕ>),
+        Other,
+    }
+
+    // Parsed Layer 2 payload of one program header.
+    inductive DeepSegment {
+        Dynamic(entries: List<Dyn>),
+        Notes(notes: List<Elf::Note>),
+        Other,
+    }
+
+    // A structurally and Layer-2 validated ELF64 file with all deep tables parsed.
+    struct DeepElf {
+        raw: RawElf,
+        sections: List<DeepSection>,
+        segments: List<DeepSegment>,
+    }
+
+    fn map_opt<A, B>(f: A → Option<B>, xs: List<A>) → Option<List<B>> {
+        match xs {
+            [] => Some([]),
+            [x, .._] with (more) => {
+                let y <- f(x);
+                let ys <- more;
+                Some([y, ..ys])
+            },
+        }
+    }
+
+    // Validate and parse one section's Layer 2 payload in exact correspondence with `check_deep_shdr_u64`.
+    fn parse_deep_section(file: List<u8>, raw: RawElf, s: Shdr) → Option<DeepSection> {
+        if Nat::eq_bool(s.sh_type, SHT_SYMTAB) || Nat::eq_bool(s.sh_type, SHT_DYNSYM) {
+            let syms <- parse_symtab(file, s);
+            <- Option::guard(Nat::le_bool(s.sh_info, syms.len()));
+            let strtab <- raw.shdrs.get(s.sh_link);
+            <- Option::guard(Nat::eq_bool(strtab.sh_type, SHT_STRTAB));
+            let table <- file.slice(strtab.sh_offset, strtab.sh_size);
+            <- Option::guard(
+                syms.all(λ sym => Nat::le_bool(Succ(sym.st_name), table.len()) && Option::is_some(Bytes::read_cstr(table.drop(sym.st_name)))),
+            );
+            Some(DeepSection::Symtab(syms))
+        } else if Nat::eq_bool(s.sh_type, SHT_RELA) {
+            let relas <- parse_rela(file, s);
+            <- Option::guard(Nat::le_bool(Succ(s.sh_info), raw.shdrs.len()));
+            if Nat::eq_bool(s.sh_link, 0) {
+                Some(DeepSection::Rela(relas))
+            } else {
+                let symtab <- raw.shdrs.get(s.sh_link);
+                let is_sym := Nat::eq_bool(symtab.sh_type, SHT_SYMTAB) || Nat::eq_bool(symtab.sh_type, SHT_DYNSYM);
+                <- Option::guard(
+                    is_sym && Nat::le_bool(SYM_SIZE, symtab.sh_entsize) && Nat::eq_bool(symtab.sh_size % symtab.sh_entsize, 0),
+                );
+                let sym_count := symtab.sh_size / symtab.sh_entsize;
+                <- Option::guard(relas.all(λ r => Nat::le_bool(Succ(r.r_sym), sym_count)));
+                Some(DeepSection::Rela(relas))
+            }
+        } else if Nat::eq_bool(s.sh_type, SHT_DYNAMIC) {
+            let ds <- parse_dynamic_section(file, s);
+            if Nat::eq_bool(s.sh_link, 0) {
+                Some(DeepSection::Dynamic(ds))
+            } else {
+                let strtab <- raw.shdrs.get(s.sh_link);
+                <- Option::guard(Nat::eq_bool(strtab.sh_type, SHT_STRTAB));
+                Some(DeepSection::Dynamic(ds))
+            }
+        } else if Nat::eq_bool(s.sh_type, SHT_NOTE) {
+            let notes <- parse_note_section(file, s);
+            Some(DeepSection::Notes(notes))
+        } else if Nat::eq_bool(s.sh_type, SHT_GROUP) {
+            let grp <- parse_section_group(file, s);
+            let symtab <- raw.shdrs.get(s.sh_link);
+            let is_sym := Nat::eq_bool(symtab.sh_type, SHT_SYMTAB) || Nat::eq_bool(symtab.sh_type, SHT_DYNSYM);
+            <- Option::guard(is_sym && grp.members.all(λ m => Nat::le_bool(Succ(m), raw.shdrs.len())));
+            Some(DeepSection::Group(grp))
+        } else if Nat::eq_bool(s.sh_type, SHT_SYMTAB_SHNDX) {
+            let shndxs <- parse_symtab_shndx(file, s);
+            let symtab <- raw.shdrs.get(s.sh_link);
+            let is_sym := Nat::eq_bool(symtab.sh_type, SHT_SYMTAB) || Nat::eq_bool(symtab.sh_type, SHT_DYNSYM);
+            <- Option::guard(
+                is_sym
+                            && Nat::le_bool(SYM_SIZE, symtab.sh_entsize)
+                        && Nat::eq_bool(symtab.sh_size % symtab.sh_entsize, 0)
+                    && Nat::eq_bool(shndxs.len(), symtab.sh_size / symtab.sh_entsize),
+            );
+            Some(DeepSection::SymtabShndx(shndxs))
+        } else {
+            Some(DeepSection::Other)
+        }
+    }
+
+    // Validate and parse one segment's Layer 2 payload in exact correspondence with `check_deep_phdr_u64`.
+    fn parse_deep_segment(file: List<u8>, p: Phdr) → Option<DeepSegment> {
+        if Nat::eq_bool(p.p_type, PT_DYNAMIC) {
+            let ds <- parse_dynamic_segment(file, p);
+            Some(DeepSegment::Dynamic(ds))
+        } else if Nat::eq_bool(p.p_type, PT_NOTE) {
+            let notes <- parse_note_segment(file, p);
+            Some(DeepSegment::Notes(notes))
+        } else {
+            Some(DeepSegment::Other)
+        }
+    }
+
+    // Parse and deep-validate a 64-bit little-endian ELF file (Layer 1 + Layer 2).
+    fn parse_elf_deep(file: List<u8>) → Option<DeepElf> {
+        let raw <- parse_elf(file);
+        let sections <- map_opt(parse_deep_section(file, raw), raw.shdrs);
+        let segments <- map_opt(parse_deep_segment(file), raw.phdrs);
+        Some(DeepElf::mk(raw, sections, segments))
+    }
+
     // ## Layer 2 structural theorems (`k1` small-kernel replayable)
 
     theorem phdr_row_of_row(row: Bytes::Row(phdr_widths)): phdr_row(phdr_of_row(row)) = row {
@@ -923,7 +1151,7 @@ namespace Elf::Raw {
         r_ok: Bytes::read_row(sym_widths)(bs) = Some((row, rest)),
         s_ok: sym_of_row(row) = s,
     ): parse_sym(bs) = Some(s) {
-        Bytes::bind_some(_, _, _, r_ok).trans(cong_fn(Some<Sym>, s_ok))
+        Bytes::bind_some(r_ok).trans(cong_fn(Some<Sym>, s_ok))
     }
 
     theorem parse_rela_entry_steps(
@@ -931,7 +1159,7 @@ namespace Elf::Raw {
         r_ok: Bytes::read_row(rela_widths)(bs) = Some((row, rest)),
         r_eq: rela_of_row(row) = r,
     ): parse_rela_entry(bs) = Some(r) {
-        Bytes::bind_some(_, _, _, r_ok).trans(cong_fn(Some<Rela>, r_eq))
+        Bytes::bind_some(r_ok).trans(cong_fn(Some<Rela>, r_eq))
     }
 
     theorem parse_dyn_steps(
@@ -939,7 +1167,7 @@ namespace Elf::Raw {
         r_ok: Bytes::read_row(dyn_widths)(bs) = Some((row, rest)),
         d_eq: dyn_of_row(row) = d,
     ): parse_dyn(bs) = Some(d) {
-        Bytes::bind_some(_, _, _, r_ok).trans(cong_fn(Some<Dyn>, d_eq))
+        Bytes::bind_some(r_ok).trans(cong_fn(Some<Dyn>, d_eq))
     }
 
     theorem write_sym_reads(
@@ -1035,6 +1263,70 @@ namespace Elf::Raw {
         cong_fn(List::len<Dyn>, eq.symm).trans(len_map(rows, dyn_of_row).trans(r_len))
     }
 
+    theorem parse_symtab_shndx_len(
+        file: List<u8>, s: Shdr, xs: List<ℕ>,
+        h: parse_symtab_shndx(file, s) = Some(xs),
+    ): xs.len() = s.sh_size / SHNDX_SIZE {
+        let g := Option::bind_guard_some(_, _, xs, h);
+        let ⟨rows, h_rows, h_some⟩ := Option::bind_split(_, _, _, g.right);
+        have eq: rows.map(λ r => r.fst) = xs := Option::some_inj(h_some);
+        have r_len: rows.len() = s.sh_size / SHNDX_SIZE :=
+            read_strided_rows_len(shndx_widths, 0, s.sh_size / SHNDX_SIZE)(file.drop(s.sh_offset), rows, h_rows);
+        cong_fn(List::len<ℕ>, eq.symm).trans(len_map(rows, λ r => r.fst).trans(r_len))
+    }
+
+    theorem parse_section_group_len(
+        file: List<u8>, s: Shdr, grp: SectionGroup,
+        h: parse_section_group(file, s) = Some(grp),
+    ): grp.members.len() = (s.sh_size - SHNDX_SIZE) / SHNDX_SIZE {
+        let g := Option::bind_guard_some(_, _, grp, h);
+        let ⟨first, _, h1⟩ := Option::bind_split(_, _, _, g.right);
+        let ⟨rows, h_rows, h_some⟩ := Option::bind_split(_, _, _, h1);
+        have eq: SectionGroup::mk(first.fst, rows.map(λ r => r.fst)) = grp := Option::some_inj(h_some);
+        have r_len: rows.len() = (s.sh_size - SHNDX_SIZE) / SHNDX_SIZE :=
+            read_strided_rows_len(shndx_widths, 0, (s.sh_size - SHNDX_SIZE) / SHNDX_SIZE)(first.snd, rows, h_rows);
+        rw(-eq);
+        len_map(rows, λ r => r.fst).trans(r_len)
+    }
+
+    theorem map_opt_len<A, B>(f: A → Option<B>, xs: List<A>):
+        (ys: List<B>) → map_opt(f, xs) = Some(ys) → ys.len() = xs.len()
+    {
+        match xs {
+            [] => λ ys h => cong_fn(List::len<B>, Option::some_inj(h).symm),
+            [x, ..rest] with (ih) => λ ys h => {
+                let ⟨y, _, h1⟩ := Option::bind_split(f(x), _, _, h);
+                let ⟨tail, h_tail, h_some⟩ := Option::bind_split(map_opt(f, rest), _, _, h1);
+                have eq: [y, ..tail] = ys := Option::some_inj(h_some);
+                cong_fn(List::len<B>, eq.symm).trans(cong_fn(λ (n: ℕ) => Succ(n), ih(tail, h_tail)))
+            },
+        }
+    }
+
+    theorem parse_elf_deep_sections_len(
+        file: List<u8>, d: DeepElf,
+        h: parse_elf_deep(file) = Some(d),
+    ): d.sections.len() = d.raw.shdrs.len() {
+        let ⟨raw, _, h1⟩ := Option::bind_split(parse_elf(file), _, _, h);
+        let ⟨secs, h_secs, h2⟩ := Option::bind_split(map_opt(parse_deep_section(file, raw), raw.shdrs), _, _, h1);
+        let ⟨segs, _, h_some⟩ := Option::bind_split(map_opt(parse_deep_segment(file), raw.phdrs), _, _, h2);
+        have eq: DeepElf::mk(raw, secs, segs) = d := Option::some_inj(h_some);
+        rw(-eq);
+        map_opt_len(parse_deep_section(file, raw), raw.shdrs)(secs, h_secs)
+    }
+
+    theorem parse_elf_deep_segments_len(
+        file: List<u8>, d: DeepElf,
+        h: parse_elf_deep(file) = Some(d),
+    ): d.segments.len() = d.raw.phdrs.len() {
+        let ⟨raw, _, h1⟩ := Option::bind_split(parse_elf(file), _, _, h);
+        let ⟨secs, _, h2⟩ := Option::bind_split(map_opt(parse_deep_section(file, raw), raw.shdrs), _, _, h1);
+        let ⟨segs, h_segs, h_some⟩ := Option::bind_split(map_opt(parse_deep_segment(file), raw.phdrs), _, _, h2);
+        have eq: DeepElf::mk(raw, secs, segs) = d := Option::some_inj(h_some);
+        rw(-eq);
+        map_opt_len(parse_deep_segment(file), raw.phdrs)(segs, h_segs)
+    }
+
     // ## Fast native-compilable `u64` structural validator
 
     //
@@ -1124,7 +1416,7 @@ namespace Elf::Raw {
             9
         } else if e_shnum != 0 && ! range_fits_u64(e_shoff, e_shnum * e_shentsize, n) {
             10
-        } else if e_shstrndx != 0 && e_shnum <= e_shstrndx {
+        } else if e_shstrndx != 0 && e_shnum <= e_shstrndx && (e_shstrndx != 0xffff || e_shnum == 0) {
             11
         } else {
             0
@@ -1286,6 +1578,43 @@ namespace Elf::Raw {
         ok
     }
 
+    // Verify `shdr[0].sh_link < shnum` when `e_shstrndx == SHN_XINDEX` (`0xffff`).
+    fn check_shstr_xindex_u64(
+        file: List<u8>,
+        n, shoff, shentsize, shnum, shstrndx: u64,
+        fits: n.to_nat() <= file.len(),
+    ) → u64 {
+        if shnum == 0 || shstrndx != 0xffff {
+            0
+        } else if h_sz: shentsize.to_nat() < 64 {
+            9
+        } else if h1: shoff <= n {
+            if h2: shentsize <= n - shoff {
+                have ge: 64 <= shentsize.to_nat() := by omega;
+                have ok0: shoff.to_nat() + 64 <= n.to_nat() := step_range_fits(shoff, shentsize, n, 64, ge, h1, h2);
+                let link := read_u32_le(file, n, shoff + 40, fits, by omega);
+                if shnum <= link { 11 } else { 0 }
+            } else {
+                10
+            }
+        } else {
+            10
+        }
+    }
+
+    fn check_shdrs_and_xindex_u64(
+        file: List<u8>,
+        n, shoff, shentsize, shnum, shstrndx: u64,
+        fits: n.to_nat() <= file.len(),
+    ) → u64 {
+        let s_err := check_shdrs_u64(file, n, shoff, shentsize, shnum, fits);
+        if s_err != 0 {
+            s_err
+        } else {
+            check_shstr_xindex_u64(file, n, shoff, shentsize, shnum, shstrndx, fits)
+        }
+    }
+
     fn validate_shdrs_after_u64(
         file: List<u8>,
         n, off, p_err: u64,
@@ -1295,12 +1624,13 @@ namespace Elf::Raw {
         if p_err != 0 {
             p_err
         } else {
-            check_shdrs_u64(
+            check_shdrs_and_xindex_u64(
                 file,
                 n,
                 read_u64_le(file, n, off + 40, fits, by omega),
                 read_u16_le(file, n, off + 58, fits, by omega),
                 read_u16_le(file, n, off + 60, fits, by omega),
+                read_u16_le(file, n, off + 62, fits, by omega),
                 fits,
             )
         }
@@ -1386,12 +1716,13 @@ namespace Elf::Raw {
         fits: n.to_nat() <= file.len(),
         ok: off.to_nat() + 64 <= n.to_nat(),
     ) → u64 {
-        check_shdrs_u64(
+        check_shdrs_and_xindex_u64(
             file,
             n,
             read_u64_le(file, n, off + 40, fits, by omega),
             read_u16_le(file, n, off + 58, fits, by omega),
             read_u16_le(file, n, off + 60, fits, by omega),
+            read_u16_le(file, n, off + 62, fits, by omega),
             fits,
         )
     }
@@ -1417,8 +1748,9 @@ namespace Elf::Raw {
 
     //
     // Extends `validate_elf64_u64` with structural checks on `SHT_SYMTAB`/`SHT_DYNSYM`,
-    // `SHT_RELA`, `SHT_DYNAMIC`, and `PT_DYNAMIC` (error codes `16..=22`), plus
-    // `readelf`-comparable entry counts. All functions compile directly to proved x86-64.
+    // `SHT_RELA`, `SHT_DYNAMIC`/`PT_DYNAMIC`, `SHT_SYMTAB_SHNDX`, `SHT_NOTE`/`PT_NOTE`,
+    // and `SHT_GROUP` (error codes `16..=25`), plus `readelf`-comparable entry counts.
+    // All functions compile directly to proved x86-64.
 
     fn ERR_BAD_SYMTAB_SIZE → u64 { 16 }
 
@@ -1433,6 +1765,36 @@ namespace Elf::Raw {
     fn ERR_BAD_RELA_SYM → u64 { 21 }
 
     fn ERR_BAD_DYNAMIC → u64 { 22 }
+
+    fn ERR_BAD_SHNDX → u64 { 23 }
+
+    fn ERR_BAD_NOTE → u64 { 24 }
+
+    fn ERR_BAD_GROUP → u64 { 25 }
+
+    theorem end_le_n(off, sz, n: u64, h1: off <= n, h2: sz <= n - off): off + sz <= n { by omega }
+
+    theorem note_namesz_fits(
+        pos, end, n: u64,
+        h_end: end <= n,
+        h1: pos <= end,
+        h2: (12: u64) <= end - pos,
+    ): pos.to_nat() + 4 <= n.to_nat() {
+        by omega
+    }
+
+    theorem note_descsz_fits(
+        pos, end, n: u64,
+        h_end: end <= n,
+        h1: pos <= end,
+        h2: (12: u64) <= end - pos,
+    ): (pos + 4).to_nat() + 4 <= n.to_nat() {
+        by omega
+    }
+
+    theorem rela_sym_fits(off, n: u64, ok: off.to_nat() + 24 <= n.to_nat()): (off + 12).to_nat() + 4 <= n.to_nat() {
+        by omega
+    }
 
     theorem off_add_fits(
         off, n: u64, c, w: ℕ,
@@ -1627,7 +1989,7 @@ namespace Elf::Raw {
                         if h2: rela_entsize <= n - st.fst {
                             have ok24: st.fst.to_nat() + 24 <= n.to_nat() :=
                                 step_range_fits(st.fst, rela_entsize, n, 24, ge, h1, h2);
-                            let r_sym := read_u32_le(file, n, st.fst + 12, fits, by omega);
+                            let r_sym := read_u32_le(file, n, st.fst + 12, fits, rela_sym_fits(st.fst, n, ok24));
                             if sym_count <= r_sym { (st.fst, 21) } else { (st.fst + rela_entsize, 0) }
                         } else {
                             (st.fst, 19)
@@ -1731,6 +2093,197 @@ namespace Elf::Raw {
         }
     }
 
+    // Round `x` up to the next multiple of power-of-two `a` (for `a = 4` or `a = 8`).
+    fn align_up_u64(x, a: u64) → u64 {
+        let r := x & (a - 1);
+        if r == 0 { x } else { x + (a - r) }
+    }
+
+    // Total gABI wire length of one ELF64 note record (`namesz < 2^32`, `descsz < 2^32`).
+    fn note_step_u64(raw_align, namesz, descsz: u64) → u64 {
+        let a: u64 := if raw_align == 8 { 8 } else { 4 };
+        align_up_u64(align_up_u64(12 + namesz, a) + descsz, a)
+    }
+
+    // Validate all consecutive ELF64 notes in `[off, off + sz)` using gABI alignment `raw_align`.
+    // Returns `0` (`ERR_OK`) iff `[off, off + sz)` fits in `n` and decodes cleanly via `Elf::Note::read_notes`,
+    // or `24` (`ERR_BAD_NOTE`) otherwise.
+    fn check_note_region_u64(file: List<u8>, n, off, sz, raw_align: u64, fits: n.to_nat() <= file.len()) → u64 {
+        if h1: off <= n {
+            if h2: sz <= n - off {
+                let end := off + sz;
+                have h_end: end <= n := end_le_n(off, sz, n, h1, h2);
+                let steps := sz / 12 + 1;
+                Loop::count_by(
+                    BitVec::op_count,
+                    steps,
+                    λ _ (st: u64 × u64) _ => if st.snd != 0 || st.fst == end {
+                        st
+                    } else if p1: st.fst <= end {
+                        let rem := end - st.fst;
+                        if p2: 12 <= rem {
+                            let namesz :=
+                                read_u32_le(file, n, st.fst, fits, note_namesz_fits(st.fst, end, n, h_end, p1, p2));
+                            let descsz :=
+                                read_u32_le(file, n, st.fst + 4, fits, note_descsz_fits(st.fst, end, n, h_end, p1, p2));
+                            let next := note_step_u64(raw_align, namesz, descsz);
+                            if next <= rem { (st.fst + next, 0) } else { (st.fst, 24) }
+                        } else {
+                            (st.fst, 24)
+                        }
+                    } else {
+                        (st.fst, 24)
+                    },
+                ).run((BitVec::of_nat(0), (off, 0))).snd
+            } else {
+                24
+            }
+        } else {
+            24
+        }
+    }
+
+    fn check_note_shdr_u64(
+        file: List<u8>,
+        n, off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok_sec: off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        let sh_offset := read_u64_le(file, n, off + 24, fits, off_add_fits(off, n, 24, 8, ok_sec, Refl()));
+        let sh_size := read_u64_le(file, n, off + 32, fits, off_add_fits(off, n, 32, 8, ok_sec, Refl()));
+        let sh_addralign := read_u64_le(file, n, off + 48, fits, off_add_fits(off, n, 48, 8, ok_sec, Refl()));
+        check_note_region_u64(file, n, sh_offset, sh_size, sh_addralign, fits)
+    }
+
+    fn check_group_members_u64(file: List<u8>, n, off, sz, shnum: u64, fits: n.to_nat() <= file.len()) → u64 {
+        if h1: off <= n {
+            if h2: sz <= n - off {
+                if h_lt4: sz.to_nat() < 4 {
+                    25
+                } else {
+                    let count := (sz - 4) / 4;
+                    if count == 0 {
+                        0
+                    } else {
+                        have ge4: 4 <= (4: u64).to_nat() := by omega;
+                        Loop::count_by(
+                            BitVec::op_count,
+                            count,
+                            λ _ (st: u64 × u64) _ => if st.snd != 0 {
+                                st
+                            } else if m1: st.fst <= n {
+                                if m2: 4 <= n - st.fst {
+                                    let idx :=
+                                        read_u32_le(file, n, st.fst, fits, step_range_fits(st.fst, 4, n, 4, ge4, m1, m2));
+                                    if shnum <= idx { (st.fst, 25) } else { (st.fst + 4, 0) }
+                                } else {
+                                    (st.fst, 25)
+                                }
+                            } else {
+                                (st.fst, 25)
+                            },
+                        ).run((BitVec::of_nat(0), (off + 4, 0))).snd
+                    }
+                }
+            } else {
+                25
+            }
+        } else {
+            25
+        }
+    }
+
+    fn check_group_shdr_u64(
+        file: List<u8>,
+        n, hdr_off, off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok_hdr: hdr_off.to_nat() + 64 <= n.to_nat(),
+        ok_sec: off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        let sh_offset := read_u64_le(file, n, off + 24, fits, off_add_fits(off, n, 24, 8, ok_sec, Refl()));
+        let sh_size := read_u64_le(file, n, off + 32, fits, off_add_fits(off, n, 32, 8, ok_sec, Refl()));
+        let sh_link := read_u32_le(file, n, off + 40, fits, off_add_fits(off, n, 40, 4, ok_sec, Refl()));
+        let sh_entsize := read_u64_le(file, n, off + 56, fits, off_add_fits(off, n, 56, 8, ok_sec, Refl()));
+        if sh_entsize != 4 || sh_size < 4 || sh_size % 4 != 0 || ! range_fits_u64(sh_offset, sh_size, n) {
+            25
+        } else {
+            let shoff := read_u64_le(file, n, hdr_off + 40, fits, off_add_fits(hdr_off, n, 40, 8, ok_hdr, Refl()));
+            let shentsize := read_u16_le(file, n, hdr_off + 58, fits, off_add_fits(hdr_off, n, 58, 2, ok_hdr, Refl()));
+            let shnum := read_u16_le(file, n, hdr_off + 60, fits, off_add_fits(hdr_off, n, 60, 2, ok_hdr, Refl()));
+            if shnum <= sh_link {
+                25
+            } else if h_se: shentsize.to_nat() < 64 {
+                25
+            } else {
+                have ge_se: 64 <= shentsize.to_nat() := ge_of_not_lt_nat(shentsize.to_nat(), 64, 64, h_se, Refl());
+                let loff := shoff + sh_link * shentsize;
+                if h1: loff <= n {
+                    if h2: shentsize <= n - loff {
+                        have lok: loff.to_nat() + 64 <= n.to_nat() :=
+                            step_range_fits(loff, shentsize, n, 64, ge_se, h1, h2);
+                        let ltype := read_u32_le(file, n, loff + 4, fits, off_add_fits(loff, n, 4, 4, lok, Refl()));
+                        if ltype != 2 && ltype != 11 {
+                            25
+                        } else {
+                            check_group_members_u64(file, n, sh_offset, sh_size, shnum, fits)
+                        }
+                    } else {
+                        25
+                    }
+                } else {
+                    25
+                }
+            }
+        }
+    }
+
+    fn check_symtab_shndx_shdr_u64(
+        file: List<u8>,
+        n, hdr_off, off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok_hdr: hdr_off.to_nat() + 64 <= n.to_nat(),
+        ok_sec: off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        let sh_offset := read_u64_le(file, n, off + 24, fits, off_add_fits(off, n, 24, 8, ok_sec, Refl()));
+        let sh_size := read_u64_le(file, n, off + 32, fits, off_add_fits(off, n, 32, 8, ok_sec, Refl()));
+        let sh_link := read_u32_le(file, n, off + 40, fits, off_add_fits(off, n, 40, 4, ok_sec, Refl()));
+        let sh_entsize := read_u64_le(file, n, off + 56, fits, off_add_fits(off, n, 56, 8, ok_sec, Refl()));
+        if sh_entsize != 4 || sh_size % 4 != 0 || ! range_fits_u64(sh_offset, sh_size, n) {
+            23
+        } else {
+            let shoff := read_u64_le(file, n, hdr_off + 40, fits, off_add_fits(hdr_off, n, 40, 8, ok_hdr, Refl()));
+            let shentsize := read_u16_le(file, n, hdr_off + 58, fits, off_add_fits(hdr_off, n, 58, 2, ok_hdr, Refl()));
+            let shnum := read_u16_le(file, n, hdr_off + 60, fits, off_add_fits(hdr_off, n, 60, 2, ok_hdr, Refl()));
+            if shnum <= sh_link {
+                23
+            } else if h_se: shentsize.to_nat() < 64 {
+                23
+            } else {
+                have ge_se: 64 <= shentsize.to_nat() := ge_of_not_lt_nat(shentsize.to_nat(), 64, 64, h_se, Refl());
+                let loff := shoff + sh_link * shentsize;
+                if h1: loff <= n {
+                    if h2: shentsize <= n - loff {
+                        have lok: loff.to_nat() + 64 <= n.to_nat() :=
+                            step_range_fits(loff, shentsize, n, 64, ge_se, h1, h2);
+                        let ltype := read_u32_le(file, n, loff + 4, fits, off_add_fits(loff, n, 4, 4, lok, Refl()));
+                        let lsize := read_u64_le(file, n, loff + 32, fits, off_add_fits(loff, n, 32, 8, lok, Refl()));
+                        let lentsize :=
+                            read_u64_le(file, n, loff + 56, fits, off_add_fits(loff, n, 56, 8, lok, Refl()));
+                        if (ltype != 2 && ltype != 11) || lentsize < 24 || lsize % lentsize != 0 || sh_size / 4 != lsize / lentsize {
+                            23
+                        } else {
+                            0
+                        }
+                    } else {
+                        23
+                    }
+                } else {
+                    23
+                }
+            }
+        }
+    }
+
     fn check_deep_shdr_u64(
         file: List<u8>,
         n, hdr_off, off: u64,
@@ -1745,20 +2298,23 @@ namespace Elf::Raw {
             check_rela_shdr_u64(file, n, hdr_off, off, fits, ok_hdr, ok_sec)
         } else if sh_type == 6 {
             check_dynamic_shdr_u64(file, n, hdr_off, off, fits, ok_hdr, ok_sec)
+        } else if sh_type == 7 {
+            check_note_shdr_u64(file, n, off, fits, ok_sec)
+        } else if sh_type == 17 {
+            check_group_shdr_u64(file, n, hdr_off, off, fits, ok_hdr, ok_sec)
+        } else if sh_type == 18 {
+            check_symtab_shndx_shdr_u64(file, n, hdr_off, off, fits, ok_hdr, ok_sec)
         } else {
             0
         }
     }
 
-    fn check_deep_shdrs_u64(
+    fn check_deep_shdrs_fields_u64(
         file: List<u8>,
-        n, hdr_off: u64,
+        n, hdr_off, shoff, shentsize, shnum: u64,
         fits: n.to_nat() <= file.len(),
         ok_hdr: hdr_off.to_nat() + 64 <= n.to_nat(),
     ) → u64 {
-        let shoff := read_u64_le(file, n, hdr_off + 40, fits, by omega);
-        let shentsize := read_u16_le(file, n, hdr_off + 58, fits, by omega);
-        let shnum := read_u16_le(file, n, hdr_off + 60, fits, by omega);
         if shnum == 0 {
             0
         } else if h_sz: shentsize.to_nat() < 64 {
@@ -1783,15 +2339,51 @@ namespace Elf::Raw {
         }
     }
 
-    fn check_deep_phdrs_u64(
+    fn check_deep_shdrs_u64(
         file: List<u8>,
         n, hdr_off: u64,
         fits: n.to_nat() <= file.len(),
         ok_hdr: hdr_off.to_nat() + 64 <= n.to_nat(),
     ) → u64 {
-        let phoff := read_u64_le(file, n, hdr_off + 32, fits, by omega);
-        let phentsize := read_u16_le(file, n, hdr_off + 54, fits, by omega);
-        let phnum := read_u16_le(file, n, hdr_off + 56, fits, by omega);
+        let shoff := read_u64_le(file, n, hdr_off + 40, fits, by omega);
+        let shentsize := read_u16_le(file, n, hdr_off + 58, fits, by omega);
+        let shnum := read_u16_le(file, n, hdr_off + 60, fits, by omega);
+        check_deep_shdrs_fields_u64(file, n, hdr_off, shoff, shentsize, shnum, fits, ok_hdr)
+    }
+
+    // Validate a `PT_NOTE` segment, matching `parse_note_segment` (with 4-byte fallback when
+    // `p_align == 8` for linkers such as `ld.lld` that merge 8-byte and 4-byte note sections).
+    fn check_note_segment_u64(file: List<u8>, n, off, sz, p_align: u64, fits: n.to_nat() <= file.len()) → u64 {
+        let err := check_note_region_u64(file, n, off, sz, p_align, fits);
+        if err != 0 && p_align == 8 { check_note_region_u64(file, n, off, sz, 4, fits) } else { err }
+    }
+
+    fn check_deep_phdr_u64(
+        file: List<u8>,
+        n, off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + 56 <= n.to_nat(),
+    ) → u64 {
+        let p_type := read_u32_le(file, n, off, fits, by omega);
+        if p_type == 2 {
+            let p_offset := read_u64_le(file, n, off + 8, fits, by omega);
+            let p_filesz := read_u64_le(file, n, off + 32, fits, by omega);
+            if p_filesz % 16 != 0 || ! range_fits_u64(p_offset, p_filesz, n) { 22 } else { 0 }
+        } else if p_type == 4 {
+            let p_offset := read_u64_le(file, n, off + 8, fits, by omega);
+            let p_filesz := read_u64_le(file, n, off + 32, fits, by omega);
+            let p_align := read_u64_le(file, n, off + 48, fits, by omega);
+            check_note_segment_u64(file, n, p_offset, p_filesz, p_align, fits)
+        } else {
+            0
+        }
+    }
+
+    fn check_deep_phdrs_fields_u64(
+        file: List<u8>,
+        n, phoff, phentsize, phnum: u64,
+        fits: n.to_nat() <= file.len(),
+    ) → u64 {
         if phnum == 0 {
             0
         } else if h_sz: phentsize.to_nat() < 56 {
@@ -1805,11 +2397,7 @@ namespace Elf::Raw {
                     st
                 } else if h1: st.fst <= n {
                     if h2: phentsize <= n - st.fst {
-                        have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
-                            step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
-                        let p_type := read_u32_le(file, n, st.fst, fits, by omega);
-                        let p_filesz := read_u64_le(file, n, st.fst + 32, fits, by omega);
-                        if p_type == 2 && p_filesz % 16 != 0 { (st.fst, 22) } else { (st.fst + phentsize, 0) }
+                        (st.fst + phentsize, check_deep_phdr_u64(file, n, st.fst, fits, step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2)))
                     } else {
                         (st.fst, 8)
                     }
@@ -1818,6 +2406,18 @@ namespace Elf::Raw {
                 },
             ).run((BitVec::of_nat(0), (phoff, 0))).snd
         }
+    }
+
+    fn check_deep_phdrs_u64(
+        file: List<u8>,
+        n, hdr_off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok_hdr: hdr_off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        let phoff := read_u64_le(file, n, hdr_off + 32, fits, by omega);
+        let phentsize := read_u16_le(file, n, hdr_off + 54, fits, by omega);
+        let phnum := read_u16_le(file, n, hdr_off + 56, fits, by omega);
+        check_deep_phdrs_fields_u64(file, n, phoff, phentsize, phnum, fits)
     }
 
     fn validate_elf64_deep_buf(file: List<u8>, n: u64, fits: n.to_nat() <= file.len()) → u64 {
@@ -1833,7 +2433,7 @@ namespace Elf::Raw {
         }
     }
 
-    // Validate ELF64 structure plus Layer 2 symtab/rela/dynamic invariants (`0` or `1..=22`).
+    // Validate ELF64 structure plus Layer 2 symtab/rela/dynamic/shndx/note/group invariants (`0` or `1..=25`).
     fn validate_elf64_deep_u64(file: List<u8>) → u64 {
         validate_elf64_deep_buf(file, BitVec::of_nat(file.len()), of_nat_to_nat_le(64, file.len()))
     }
@@ -2071,6 +2671,199 @@ namespace Elf::Raw {
             have ok_hdr: BitVec::zero(n := 64).to_nat() + 64 <= n.to_nat() := zero_plus_fits(n, by omega);
             let pt := count_pt_dynamic_plus1_u64(file, n, BitVec::zero, fits, ok_hdr);
             if pt != 0 { pt - 1 } else { count_sht_dynamic_u64(file, n, BitVec::zero, fits, ok_hdr) }
+        }
+    }
+
+    // Count ELF64 note records in `[off, off + sz)` using gABI alignment `raw_align`.
+    fn count_note_region_u64(file: List<u8>, n, off, sz, raw_align: u64, fits: n.to_nat() <= file.len()) → u64 {
+        if h1: off <= n {
+            if h2: sz <= n - off {
+                let end := off + sz;
+                have h_end: end <= n := end_le_n(off, sz, n, h1, h2);
+                let steps := sz / 12;
+                Loop::count_by(
+                    BitVec::op_count,
+                    steps,
+                    λ _ (st: u64 × u64) _ => if st.fst == end {
+                        st
+                    } else if p1: st.fst <= end {
+                        let rem := end - st.fst;
+                        if p2: 12 <= rem {
+                            let namesz :=
+                                read_u32_le(file, n, st.fst, fits, note_namesz_fits(st.fst, end, n, h_end, p1, p2));
+                            let descsz :=
+                                read_u32_le(file, n, st.fst + 4, fits, note_descsz_fits(st.fst, end, n, h_end, p1, p2));
+                            let next := note_step_u64(raw_align, namesz, descsz);
+                            if next <= rem { (st.fst + next, st.snd + 1) } else { (end, st.snd) }
+                        } else {
+                            (end, st.snd)
+                        }
+                    } else {
+                        (end, st.snd)
+                    },
+                ).run((BitVec::of_nat(0), (off, 0))).snd
+            } else {
+                0
+            }
+        } else {
+            0
+        }
+    }
+
+    // Returns `total_notes + 1` across all `SHT_NOTE` sections if at least one `SHT_NOTE` section exists,
+    // or `0` if the section table has no `SHT_NOTE` sections (matching `readelf -n` precedence).
+    fn count_sht_notes_plus1_u64(
+        file: List<u8>,
+        n, hdr_off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok_hdr: hdr_off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        let shoff := read_u64_le(file, n, hdr_off + 40, fits, by omega);
+        let shentsize := read_u16_le(file, n, hdr_off + 58, fits, by omega);
+        let shnum := read_u16_le(file, n, hdr_off + 60, fits, by omega);
+        if shnum == 0 {
+            0
+        } else if h_sz: shentsize.to_nat() < 64 {
+            0
+        } else {
+            have ge: 64 <= shentsize.to_nat() := by omega;
+            Loop::count_by(
+                BitVec::op_count,
+                shnum,
+                λ _ (st: u64 × u64) _ => if h1: st.fst <= n {
+                    if h2: shentsize <= n - st.fst {
+                        have ok64: st.fst.to_nat() + 64 <= n.to_nat() :=
+                            step_range_fits(st.fst, shentsize, n, 64, ge, h1, h2);
+                        let sh_type := read_u32_le(file, n, st.fst + 4, fits, by omega);
+                        if sh_type == 7 {
+                            let sh_off := read_u64_le(file, n, st.fst + 24, fits, by omega);
+                            let sh_size := read_u64_le(file, n, st.fst + 32, fits, by omega);
+                            let sh_align := read_u64_le(file, n, st.fst + 48, fits, by omega);
+                            let c := count_note_region_u64(file, n, sh_off, sh_size, sh_align, fits);
+                            let next_acc := if st.snd == 0 { c + 1 } else { st.snd + c };
+                            (st.fst + shentsize, next_acc)
+                        } else {
+                            (st.fst + shentsize, st.snd)
+                        }
+                    } else {
+                        st
+                    }
+                } else {
+                    st
+                },
+            ).run((BitVec::of_nat(0), (shoff, 0))).snd
+        }
+    }
+
+    // Total note records across all `PT_NOTE` segments.
+    fn count_pt_notes_u64(
+        file: List<u8>,
+        n, hdr_off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok_hdr: hdr_off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        let phoff := read_u64_le(file, n, hdr_off + 32, fits, by omega);
+        let phentsize := read_u16_le(file, n, hdr_off + 54, fits, by omega);
+        let phnum := read_u16_le(file, n, hdr_off + 56, fits, by omega);
+        if phnum == 0 {
+            0
+        } else if h_sz: phentsize.to_nat() < 56 {
+            0
+        } else {
+            have ge: 56 <= phentsize.to_nat() := by omega;
+            Loop::count_by(
+                BitVec::op_count,
+                phnum,
+                λ _ (st: u64 × u64) _ => if h1: st.fst <= n {
+                    if h2: phentsize <= n - st.fst {
+                        have ok56: st.fst.to_nat() + 56 <= n.to_nat() :=
+                            step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2);
+                        let p_type := read_u32_le(file, n, st.fst, fits, by omega);
+                        if p_type == 4 {
+                            let p_off := read_u64_le(file, n, st.fst + 8, fits, by omega);
+                            let p_filesz := read_u64_le(file, n, st.fst + 32, fits, by omega);
+                            let p_align := read_u64_le(file, n, st.fst + 48, fits, by omega);
+                            let eff_align: u64 := if p_align == 8 && check_note_region_u64(file, n, p_off, p_filesz, p_align, fits) != 0 {
+                                4
+                            } else {
+                                p_align
+                            };
+                            let c := count_note_region_u64(file, n, p_off, p_filesz, eff_align, fits);
+                            (st.fst + phentsize, st.snd + c)
+                        } else {
+                            (st.fst + phentsize, st.snd)
+                        }
+                    } else {
+                        st
+                    }
+                } else {
+                    st
+                },
+            ).run((BitVec::of_nat(0), (phoff, 0))).snd
+        }
+    }
+
+    // Total note records across `SHT_NOTE` sections (or `PT_NOTE` segments if no `SHT_NOTE`
+    // sections exist), matching `readelf -n` (`0` if invalid).
+    fn count_notes_u64(file: List<u8>) → u64 {
+        let n: u64 := BitVec::of_nat(file.len());
+        have fits: n.to_nat() <= file.len() := of_nat_to_nat_le(64, file.len());
+        if validate_elf64_deep_buf(file, n, fits) != 0 {
+            0
+        } else if h_lt: n.to_nat() < 64 {
+            0
+        } else {
+            have ok_hdr: BitVec::zero(n := 64).to_nat() + 64 <= n.to_nat() := zero_plus_fits(n, by omega);
+            let sht := count_sht_notes_plus1_u64(file, n, BitVec::zero, fits, ok_hdr);
+            if sht != 0 { sht - 1 } else { count_pt_notes_u64(file, n, BitVec::zero, fits, ok_hdr) }
+        }
+    }
+
+    fn count_groups_in_u64(
+        file: List<u8>,
+        n, hdr_off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok_hdr: hdr_off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        let shoff := read_u64_le(file, n, hdr_off + 40, fits, by omega);
+        let shentsize := read_u16_le(file, n, hdr_off + 58, fits, by omega);
+        let shnum := read_u16_le(file, n, hdr_off + 60, fits, by omega);
+        if shnum == 0 {
+            0
+        } else if h_sz: shentsize.to_nat() < 64 {
+            0
+        } else {
+            have ge: 64 <= shentsize.to_nat() := by omega;
+            Loop::count_by(
+                BitVec::op_count,
+                shnum,
+                λ _ (st: u64 × u64) _ => if h1: st.fst <= n {
+                    if h2: shentsize <= n - st.fst {
+                        have ok64: st.fst.to_nat() + 64 <= n.to_nat() :=
+                            step_range_fits(st.fst, shentsize, n, 64, ge, h1, h2);
+                        let sh_type := read_u32_le(file, n, st.fst + 4, fits, by omega);
+                        let add: u64 := if sh_type == 17 { 1 } else { 0 };
+                        (st.fst + shentsize, st.snd + add)
+                    } else {
+                        st
+                    }
+                } else {
+                    st
+                },
+            ).run((BitVec::of_nat(0), (shoff, 0))).snd
+        }
+    }
+
+    // Total `SHT_GROUP` sections (`0` if invalid), matching `readelf -g`.
+    fn count_groups_u64(file: List<u8>) → u64 {
+        let n: u64 := BitVec::of_nat(file.len());
+        have fits: n.to_nat() <= file.len() := of_nat_to_nat_le(64, file.len());
+        if validate_elf64_deep_buf(file, n, fits) != 0 {
+            0
+        } else if h_lt: n.to_nat() < 64 {
+            0
+        } else {
+            count_groups_in_u64(file, n, BitVec::zero, fits, zero_plus_fits(n, by omega))
         }
     }
 }

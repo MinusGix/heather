@@ -1612,7 +1612,7 @@ namespace Native {
         Answers(compile_with(Target::usual, usual_convention, plans, parts), room(compile_with(Target::usual, usual_convention, plans, parts), levels(parts))(f), f, vs, r)
     {
         let c := compile_with(Target::usual, usual_convention, plans, parts);
-        λ own base sound l => answers_there(own, base, base, c.layout, parts, parts_answer(own, base, base, c.layout, plans, parts, compiled_there(Target::usual, usual_convention, plans, parts, usual_known, ok, own, base, sound, l)), f, found, none, vs, r, h)
+        λ own base home live resolve sound ro_sym patched l => answers_there(own, base, home, c.layout, parts, parts_answer(own, base, home, c.layout, plans, parts, compiled_there(Target::usual, usual_convention, plans, parts, usual_known, ok, own, base, home, live, resolve, sound, ro_sym, patched, l)), f, found, none, vs, r, h)
     }
 
     theorem f_512_right(x, y: u64):

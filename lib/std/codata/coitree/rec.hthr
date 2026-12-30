@@ -132,7 +132,7 @@ theorem Obs::compare<S: Type, T: Type, R>(
 ): ITree::Same(E, Obs::fold(E, o, f), Obs::fold(E, p, g)) → P(o, p) {
     match o {
         ORet(r) =>
-            λ h => Obs::describe(E, g, p, P(ORet(r)), tree_subst(tree_sym<ITree<R>(E)>(Obs::fold(E, p, g), Ret(r), h), λ y _ => ITree::describe(E, g, y, P(ORet(r))), ret(r))),
+            λ h => Obs::describe(E, g, p, P(ORet(r)), tree_subst(tree_sym<ITree<R>(E)>(h), λ y _ => ITree::describe(E, g, y, P(ORet(r))), ret(r))),
         OTau(s) =>
             λ (h: SameTau<R>(E, Obs::fold(E, p, g), λ y => ITree::Same(E, f(s), y))) => Obs::describe(E, g, p, P(OTau(s)), tree_subst(tree_flip(h.at), λ y _ => ITree::describe(E, g, y, P(OTau(s))), λ t e => tau(s, t, tree_subst(e, λ z _ => ITree::Same(E, f(s), z), h.sub)))),
         OVis(c, k) =>
@@ -685,7 +685,7 @@ fn Obs::RetIs.[v]<S, R>(E: Events, o: Obs<S, R>(E), Q: R → Sort(v)) → Sort(v
 }
 
 theorem Obs::ret_same.[v]<S, R>(
-    E: Events, o: Obs<S, R>(E), r, r2: R,
+    E: Events, { o: Obs<S, R>(E) }, r, r2: R,
     h: o = ORet(r),
     h2: o = ORet(r2),
     Q: R → Sort(v),
@@ -702,9 +702,9 @@ fn Obs::value<S, R>(E: Events, o: Obs<S, R>(E), w: R, e: o = ORet(w)) → R {
     }
 }
 
-theorem Obs::value_eq<S, R>(E: Events, o: Obs<S, R>(E), w: R, e: o = ORet(w)): Obs::value(E, o, w, e) = w {
+theorem Obs::value_eq<S, R>(E: Events, { o: Obs<S, R>(E) }, w: R, e: o = ORet(w)): Obs::value(E, o, w, e) = w {
     match o {
-        ORet(r) => Obs::ret_same<S, R>(E, ORet(r), r, w, Refl(), e, λ x => r = x, Refl()),
+        ORet(r) => Obs::ret_same<S, R>(E, r, w, Refl(), e, λ x => r = x, Refl()),
         OTau(_) => Refl(),
         OVis(_, _) => Refl(),
     }

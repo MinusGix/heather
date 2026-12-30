@@ -308,7 +308,7 @@ namespace Native::CAbi {
         match xs {
             [] => Refl(),
             [f, ..rest] with (ih) =>
-                cong_append_r(print_field(f), print_fields(rest ++ ys), print_fields(rest) ++ print_fields(ys), ih)
+                cong_append_r(print_field(f), ih)
                 .trans(append_assoc(print_field(f), print_fields(rest), print_fields(ys)).symm),
         }
     }

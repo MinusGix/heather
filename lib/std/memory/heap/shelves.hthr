@@ -446,7 +446,7 @@ namespace Shelves<L, count: u64, last: u64> {
     }
 
     // Whoever has pages at a word has a place there.
-    theorem some_spot(s: Shelves<L, count, last>, b, k: ℕ, some: 1 <= k, held: s.seen().held(b) = k):
+    theorem some_spot(s: Shelves<L, count, last>, b: ℕ, { k: ℕ }, some: 1 <= k, held: s.seen().held(b) = k):
         ∃ t: Spot, t.There(count.to_nat(), last.to_nat()) ∧ b = t.word(count.to_nat()) ∧ number_at(s.held, t.index(count.to_nat())) = k
     {
         match is: s.at_word(b) {
@@ -462,7 +462,7 @@ namespace Shelves<L, count: u64, last: u64> {
     theorem fits_some(
         s: Shelves<L, count, last>, t: Spot,
         there: t.There(count.to_nat(), last.to_nat()),
-        k: ℕ,
+        { k: ℕ },
         here: number_at(s.held, t.index(count.to_nat())) = k,
         some: 1 <= k,
     ): k <= count.to_nat() ∧ k <= pages_in(t.size) ∧ Close(t.size, k) {
@@ -636,7 +636,7 @@ namespace Shelving({ count, last: u64 }) {
         have positive: 0 < size.pages.to_nat() := { rw(is.pages); by omega };
         BitVec::to_nat_udiv(page_behind(count, b) - size.row, size.pages, positive).trans({
             rw(rest, is.pages);
-            div_mod_unique(t.number * pages_in(t.size), pages_in(t.size), t.number, 0, by omega, by omega).left
+            div_mod_unique(pages_in(t.size), t.number, 0, (by omega: t.number * pages_in(t.size) + 0 = t.number * pages_in(t.size)), by omega).left
         })
     }
 }
@@ -845,7 +845,8 @@ namespace Shelves<L, count: u64, last: u64> {
     ): SameSize(s.seen(), s.with_words(linux, words, only.long).seen(), b.to_nat()) {
         let n := count.to_nat();
         let after := s.with_words(linux, words, only.long);
-        have ⟨t, there, word, held⟩ := s.some_spot(b.to_nat(), s.seen().held(b.to_nat()), by omega, Refl());
+        have some: 1 <= s.seen().held(b.to_nat()) := by omega;
+        have ⟨t, there, word, held⟩ := s.some_spot(b.to_nat(), some, Refl());
         have few := s.not_more(t, there);
         have inside: i.to_nat() < number_at(s.held, t.index(n)) := { rw(held); low };
         have page := s.shelving.page_is(t, there, b, word);
@@ -891,8 +892,8 @@ namespace Shelves<L: PageCalls, count: u64, last: u64> {
         held: s.seen().held(b.to_nat()) = k.to_nat(),
     ): NoPlace(s.seen(), Shelves::done(s, b, k).seen(), b.to_nat(), k.to_nat()) {
         let n := count.to_nat();
-        have ⟨t, there, word, here⟩ := s.some_spot(b.to_nat(), k.to_nat(), some, held);
-        have ⟨all_fit, fits, close⟩ := s.fits_some(t, there, k.to_nat(), here, some);
+        have ⟨t, there, word, here⟩ := s.some_spot(b.to_nat(), some, held);
+        have ⟨all_fit, fits, close⟩ := s.fits_some(t, there, here, some);
         have few: k <= count := all_fit;
         have ⟨j, f⟩ := size_for_is(s.shelving, k, few);
         have same: j = t.size := one_size(f.enough, f.close, fits, close);

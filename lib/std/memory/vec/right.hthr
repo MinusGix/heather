@@ -113,7 +113,7 @@ theorem len_one_more<A>(xs: List<A>, x: A): (xs ++ [x]).len() = xs.len() + 1 { l
 theorem no_less({ a, b: ℕ }, less: a < b, none: b = 0): Empty { by omega }
 
 theorem next_len(
-    len: u64, n: ℕ,
+    len: u64, { n: ℕ },
     size: len.to_nat() = n,
     { m: ℕ },
     more: m = n + 1,
@@ -182,7 +182,7 @@ theorem Lies::in_place<M: Remembers>(
             k + 1 => {
                 have less: v.len.to_nat() < doubled(k) := eq_subst_r(λ (n: ℕ) => v.len.to_nat() < n, room, low);
                 let t := put_behind(now, v.start, v.len, items, size, less, x);
-                Lies::mk(t.cs, Succ(k), t.now, room, next_len(v.len, xs.len(), size, len_one_more(xs, x), low), t.items, one_tighter(Succ(k), xs.len(), tight, len_one_more(xs, x)))
+                Lies::mk(t.cs, Succ(k), t.now, room, next_len(v.len, size, len_one_more(xs, x), low), t.items, one_tighter(Succ(k), xs.len(), tight, len_one_more(xs, x)))
             },
         },
     }
@@ -241,7 +241,7 @@ theorem tight_next({ n, room, m: ℕ }, full: n = room, more: m = n + 1): room <
 
 // The first block.
 theorem VecAt::moved_new<M: Remembers>(
-    { s, h1: M }, v: VecAt, xs: List<u64>, { bs: Contents }, b, x, n: u64,
+    { s, h1: M }, v: VecAt, { xs: List<u64> }, { bs: Contents }, b, x, n: u64,
     none: v.room.to_nat() = 0,
     size: v.len.to_nat() = xs.len(),
     empty: xs = [],
@@ -263,7 +263,7 @@ theorem VecAt::moved_new<M: Remembers>(
         );
         have low: v.len < n := by omega;
         let t := put_behind(now_as(is, f.now), b, v.len, items, size, by omega, x);
-        Lies::mk(t.cs, 1, t.now, is, next_len(v.len, xs.len(), size, len_one_more(xs, x), low), t.items, tight_first(len_one_more(xs, x)))
+        Lies::mk(t.cs, 1, t.now, is, next_len(v.len, size, len_one_more(xs, x), low), t.items, tight_first(len_one_more(xs, x)))
     }
 }
 
@@ -311,7 +311,7 @@ theorem VecAt::moved_on<M: Remembers>(
     have all: [Ask::gave(v.room.to_nat()), Ask::took(doubled(Succ(k))), ..asked_from(k)] = asked_from(Succ(k)) :=
         cong_fn(λ (n: ℕ) => [Ask::gave(n), Ask::took(doubled(Succ(k))), ..asked_from(k)], room);
     if some: v.room != 0 {
-        Lies::mk(t.cs.with (v.start.to_nat(), None), Succ(Succ(k)), now_log(all, gave), is, next_len(v.len, xs.len(), size, len_one_more(xs, x), less), t.items.stays(t.cs.other(v.start.to_nat(), _, λ same => apart(same))), tight_next(full, len_one_more(xs, x)))
+        Lies::mk(t.cs.with (v.start.to_nat(), None), Succ(Succ(k)), now_log(all, gave), is, next_len(v.len, size, len_one_more(xs, x), less), t.items.stays(t.cs.other(v.start.to_nat(), _, λ same => apart(same))), tight_next(full, len_one_more(xs, x)))
     } else {
         false_elim(some(λ none => no_room_there(none, room, doubled_some(k))))
     }
@@ -343,7 +343,7 @@ theorem Lies::moved<M: Remembers>(
 ): Lies(s, VecAt::move_to(v, h1, b, x, n).snd, VecAt::move_to(v, h1, b, x, n).fst, xs ++ [x]) {
     match l {
         Lies::mk(bs, step, now, room, size, items, tight) => match step {
-            0 => VecAt::moved_new(v, xs, b, x, n, room, size, items, f, is),
+            0 => VecAt::moved_new(v, b, x, n, room, size, items, f, is),
             k + 1 => VecAt::moved_on(v, xs, k, b, x, n, room, size, items, f, is, full),
         },
     }

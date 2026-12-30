@@ -49,7 +49,7 @@ namespace BitVec {
         match n generalizing (v) {
             0 => Refl(),
             k + 1 with (ih) =>
-                cong_fn(BCons(k, odd_bit(v)), ih(high_bits(v))),
+                cong_fn(λ (w: BitVec(Succ(k) + m)) => take_low(Succ(k), m, w), of_nat_cons(k + m, v)).trans(cong_fn(BCons(k, odd_bit(v)), ih(high_bits(v))).trans(of_nat_cons(k, v).symm)),
         }
     }
 
@@ -60,7 +60,7 @@ namespace BitVec {
     theorem zeros_over_to_nat(n: ℕ, x: BitVec(n), extra: ℕ): zeros_over(n, extra, x).to_nat() = x.to_nat() {
         match x {
             BNil => to_nat_zero(extra),
-            BCons(k, b, t) with (ih) => cong_fn(λ (v: ℕ) => v + v + Nat::of_bit(b), ih),
+            BCons(k, b, t) with (ih) => cong_fn(λ (v: ℕ) => Nat::of_bit(b) + v * 2, ih),
         }
     }
 
@@ -93,7 +93,7 @@ namespace BitVec {
     theorem resize_residue(
         n, m: ℕ,
         fits: n <= m,
-        x: BitVec(m), y: BitVec(n), u, v: ℕ,
+        x: BitVec(m), y: BitVec(n), { u, v: ℕ },
         h: x.to_nat() = u % 2 ^ m,
         e: u = v,
         g: y.to_nat() = v % 2 ^ n,
@@ -111,20 +111,20 @@ namespace BitVec {
     theorem resize_add(n, m: ℕ, fits: n <= m, a, b: BitVec(n)): a.resize(m).add(b.resize(m)).resize(n) = a.add(b) {
         let x := a.resize(m);
         let y := b.resize(m);
-        resize_residue(n, m, fits, x.add(y), a.add(b), x.to_nat() + y.to_nat(), a.to_nat() + b.to_nat(), to_nat_add_mod(x, y), cong_args(λ (i, j: ℕ) => i + j, resize_to_nat(n, m, fits, a), resize_to_nat(n, m, fits, b)), to_nat_add_mod(a, b))
+        resize_residue(n, m, fits, x.add(y), a.add(b), to_nat_add_mod(x, y), cong_args(λ (i, j: ℕ) => i + j, resize_to_nat(n, m, fits, a), resize_to_nat(n, m, fits, b)), to_nat_add_mod(a, b))
     }
 
     theorem resize_mul(n, m: ℕ, fits: n <= m, a, b: BitVec(n)): a.resize(m).mul(b.resize(m)).resize(n) = a.mul(b) {
         let x := a.resize(m);
         let y := b.resize(m);
-        resize_residue(n, m, fits, x.mul(y), a.mul(b), x.to_nat() * y.to_nat(), a.to_nat() * b.to_nat(), to_nat_mul_mod(x, y), cong_args(λ (i, j: ℕ) => i * j, resize_to_nat(n, m, fits, a), resize_to_nat(n, m, fits, b)), to_nat_mul_mod(a, b))
+        resize_residue(n, m, fits, x.mul(y), a.mul(b), to_nat_mul_mod(x, y), cong_args(λ (i, j: ℕ) => i * j, resize_to_nat(n, m, fits, a), resize_to_nat(n, m, fits, b)), to_nat_mul_mod(a, b))
     }
 
     theorem resize_shift_left(n, m: ℕ, fits: n <= m, a: BitVec(n), count: ℕ):
         a.resize(m).shift_left(count).resize(n) = a.shift_left(count)
     {
         let x := a.resize(m);
-        resize_residue(n, m, fits, x.shift_left(count), a.shift_left(count), doubled(x.to_nat(), count), doubled(a.to_nat(), count), to_nat_shift_left_mod(m, x, count), cong_fn(λ (i: ℕ) => doubled(i, count), resize_to_nat(n, m, fits, a)), to_nat_shift_left_mod(n, a, count))
+        resize_residue(n, m, fits, x.shift_left(count), a.shift_left(count), to_nat_shift_left_mod(m, x, count), cong_fn(λ (i: ℕ) => doubled(i, count), resize_to_nat(n, m, fits, a)), to_nat_shift_left_mod(n, a, count))
     }
 
     theorem resize_shift_right(n, m: ℕ, fits: n <= m, a: BitVec(n), count: ℕ):
@@ -191,11 +191,11 @@ namespace BitVec {
             BCons(k, b, t) with (ih) => match w {
                 0 => λ h => false_elim(nat_succ_not_le_zero(i, h)),
                 j + 1 => match i {
-                    0 => λ h => odd_bit_cons(t.to_nat(), b),
+                    0 => λ h =>
+                        cong_fn(λ (w: BitVec(Succ(j))) => w.bit_at(0), of_nat_cons(j, BCons(k, b, t).to_nat())).trans(cong_fn(odd_bit, to_nat_cons(b, t)).trans(odd_bit_cons(t.to_nat(), b))),
                     l + 1 => λ h => {
                         let f := λ (v: ℕ) => of_nat(v, n := j).bit_at(l);
-                        let a := high_bits(BCons(k, b, t).to_nat());
-                        cong_fn(f, high_bits_cons(t.to_nat(), b)).trans(ih(j, l, nat_lower_le(Succ(l), j, h)))
+                        cong_fn(λ (w: BitVec(Succ(j))) => w.bit_at(Succ(l)), of_nat_cons(j, BCons(k, b, t).to_nat())).trans(cong_fn(f, cong_fn(high_bits, to_nat_cons(b, t)).trans(high_bits_cons(t.to_nat(), b))).trans(ih(j, l, nat_lower_le(Succ(l), j, h))))
                     },
                 },
             },

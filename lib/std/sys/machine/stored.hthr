@@ -119,7 +119,7 @@ namespace Stored {
         fields.padded().map(to, from, back)
     }
 
-    theorem len_join(xs, ys: List<BitVec(8)>, n, m: ℕ, h: xs.len() = n, g: ys.len() = m): (xs ++ ys).len() = n + m {
+    theorem len_join(xs, ys: List<BitVec(8)>, { n, m: ℕ }, h: xs.len() = n, g: ys.len() = m): (xs ++ ys).len() = n + m {
         len_append(xs, ys).trans(cong_args(λ (i, j: ℕ) => i + j, h, g))
     }
 
@@ -128,7 +128,7 @@ namespace Stored {
     fn then<A, B>(s: Stored<A>, t: Stored<B>) → Stored<A × B> {
         let k := s.layout.offset_of(t.layout);
         let bound := Layout::offset_of_ge(s.layout, t.layout);
-        Stored::mk(s.layout.extend(t.layout), λ (bs: List<BitVec(8)>) => (s.read(bs.take(s.layout.size)), t.read(bs.drop(k).take(t.layout.size))), λ (p: A × B) => s.write_to(p.fst, k) ++ t.write(p.snd), λ (p: A × B) => len_join(s.write_to(p.fst, k), t.write(p.snd), k, t.layout.size, len_write_to(s, p.fst, k, bound), t.sized(p.snd)), λ (p: A × B) => {
+        Stored::mk(s.layout.extend(t.layout), λ (bs: List<BitVec(8)>) => (s.read(bs.take(s.layout.size)), t.read(bs.drop(k).take(t.layout.size))), λ (p: A × B) => s.write_to(p.fst, k) ++ t.write(p.snd), λ (p: A × B) => len_join(s.write_to(p.fst, k), t.write(p.snd), len_write_to(s, p.fst, k, bound), t.sized(p.snd)), λ (p: A × B) => {
             let bs := s.write_to(p.fst, k) ++ t.write(p.snd);
             let first := s.read(bs.take(s.layout.size));
             let last := t.read(bs.drop(k).take(t.layout.size));
@@ -209,7 +209,7 @@ namespace Stored {
         match xs {
             [] => Refl(),
             [a, ..rest] with (ih) =>
-                len_join(s.padded().write(a), s.write_list(rest), s.layout.stride(), rest.len() * s.layout.stride(), s.padded().sized(a), ih),
+                len_join(s.padded().write(a), s.write_list(rest), s.padded().sized(a), ih),
         }
     }
 
@@ -428,7 +428,7 @@ namespace Stored {
         len_drop(xs, n).trans(cong_fn(λ (i: ℕ) => i - n, h).trans(window_width(n, m)))
     }
 
-    theorem first_size(n, d, m, l: ℕ, h: d = n, e: l = d + m): n <= l { by omega }
+    theorem first_size({ n, d: ℕ }, m: ℕ, { l: ℕ }, h: d = n, e: l = d + m): n <= l { by omega }
 
     theorem exact_all<A>(s: Stored<A>, tight: s.layout.stride() = s.layout.size, exact: s.Exact(), n: ℕ):
         (bs: List<BitVec(8)>) → bs.len() = n * s.layout.stride() → s.write_all(n, s.read_all(n, bs)) = bs
@@ -442,7 +442,7 @@ namespace Stored {
                 let tail := bs.drop(d);
                 let a := s.read(front);
                 let first :=
-                    write_to_tight(s, a, tight).trans(exact(front, len_take(bs, m, first_size(m, d, k * d, bs.len(), tight, h))).trans(cong_fn(bs.take(), tight.symm)));
+                    write_to_tight(s, a, tight).trans(exact(front, len_take(bs, m, first_size(k * d, tight, h))).trans(cong_fn(bs.take(), tight.symm)));
                 let rest := ih(tail, rest_size(bs, d, k * d, h));
                 cong_args(List::append<BitVec(8)>, first, rest).trans(take_append_drop(bs, d))
             },

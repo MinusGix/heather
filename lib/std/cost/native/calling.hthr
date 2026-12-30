@@ -69,7 +69,7 @@ namespace Native {
     // What the call for `n - k` takes, with 1 for the call, if there is one.
     fn left(n, k: ℕ) → ℕ { if n < 2 { 0 } else { 1 + fibonacci_steps(n - k) } }
 
-    theorem left_is(n, k, m: ℕ, large: 2 <= n, h: m = n - k): 1 + fibonacci_steps(m) <= left(n, k) {
+    theorem left_is(n, k: ℕ, { m: ℕ }, large: 2 <= n, h: m = n - k): 1 + fibonacci_steps(m) <= left(n, k) {
         rw(h, left);
         if few: n < 2 { false_elim(by omega) } else { le_refl(_) }
     }
@@ -106,8 +106,8 @@ namespace Native {
             holds: ⟨λ _ => (), λ on => {
                 let large := two_or_more(n, on);
                 let ⟨one, two⟩ := fewer(n, large);
-                λ x h => ⟨le_trans(so_far(n - 1, small, x, h), left_is(_, 1, _, large, one)), match x {
-                    Inl(v) => λ y g => ⟨le_trans(so_far(n - 2, small, y, g), left_is(_, 2, _, large, two)), match y {
+                λ x h => ⟨le_trans(so_far(n - 1, small, x, h), left_is(_, 1, large, one)), match x {
+                    Inl(v) => λ y g => ⟨le_trans(so_far(n - 2, small, y, g), left_is(_, 2, large, two)), match y {
                         Inl(_) => (),
                         Inr(no) => match no {},
                     }⟩,

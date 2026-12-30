@@ -110,6 +110,36 @@ namespace Native {
     // The memory that Linux gives a program later has no area here, since nobody has it at the
     // start. If the program can get some, then the empty area with its number starts where that
     // memory will start, and `MAP_FIXED_NOREPLACE` keeps newly mapped bytes outside `own`.
+    // A loaded read-only `.rodata` section (e.g., from another linked `.o` file): readable,
+    // non-writable bytes at `home`. Lives in `Sort(0)` so `Areas` stays in `Sort(0)`.
+    struct Rodata(own: Rights) {
+        home: Linear,
+        bytes: List<u8>,
+        reads: own.Reads(Range::mk(home, bytes.len())),
+        no_write: (a: Linear) → Range::mk(home, bytes.len()).Has(a) → own.writes(a) = false,
+    }
+
+    fn StockedRodatas({ own: Rights }, ros: List<Rodata(own)>, m: Bytewise) → Sort {
+        match ros {
+            [] => Unit,
+            [r, ..rest] =>
+                (∀ i < r.bytes.len(), m(constant_at(r.home, i)) = word_at(r.bytes, i)) × StockedRodatas(rest, m),
+        }
+    }
+
+    theorem stocked_rodatas_keep(
+        { own: Rights }, ros: List<Rodata(own)>, m, m': Bytewise,
+        same: (a: Linear) → own.Readable(a) → own.writes(a) = false → m'(a) = m(a),
+    ): StockedRodatas(ros, m) → StockedRodatas(ros, m') {
+        match ros {
+            [] => λ _ => (),
+            [r, ..rest] with (ih) => λ h => (
+                λ i small => same(constant_at(r.home, i), r.reads(_, Range::at(r.home, r.bytes.len(), i, small)), r.no_write(_, Range::at(r.home, r.bytes.len(), i, small))).trans(h.fst(i, small)),
+                ih(h.snd),
+            ),
+        }
+    }
+
     struct Areas(own: Rights, f: Frame(own), may: ℕ → Bool) {
         at_: ℕ → Range,
         apart: (i, j: ℕ) → Nat::eq_bool(i, j) = false → may(i) → at_(i).Apart(at_(j)),
@@ -119,6 +149,7 @@ namespace Native {
         few: constants.len() < 2 ^ 64,
         full: at_(0).size = constants.len(),
         fixed: (a: Linear) → at_(0).Has(a) → own.writes(a) → Empty,
+        extra: List<Rodata(own)>,
     }
 
     fn home_of({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may)) → Linear { A.at_(0).start }
@@ -128,9 +159,9 @@ namespace Native {
         λ i => A.at_(who(i))
     }
 
-    // The constants are in memory.
+    // The constants (and any linked external read-only sections in `A.extra`) are in memory.
     fn Stocked({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), m: Bytewise) → Sort {
-        ∀ i < A.constants.len(), m(constant_at(home_of(A), i)) = word_at(A.constants, i)
+        (∀ i < A.constants.len(), m(constant_at(home_of(A), i)) = word_at(A.constants, i)) × StockedRodatas(A.extra, m)
     }
 
     theorem read_part({ own: Rights }, f: Frame(own), r, s: Range, in_: r.Inside(s), h: CanRead(f, s)): CanRead(f, r) {
@@ -303,6 +334,21 @@ namespace Native {
         eq_subst_l(λ (n: ℕ) => Bits::toNat(a.sub(home_of(A))) < n, A.full, h)
     }
 
+    theorem stocked_rodatas_map(
+        { own, own': Rights }, f: Rodata(own) → Rodata(own'),
+        same_home: (r: Rodata(own)) → f(r).home = r.home,
+        same_bytes: (r: Rodata(own)) → f(r).bytes = r.bytes,
+        ros: List<Rodata(own)>, m: Bytewise,
+    ): StockedRodatas(ros, m) → StockedRodatas(ros.map(f), m) {
+        match ros {
+            [] => λ _ => (),
+            [r, ..rest] with (ih) => λ h => (
+                eq_subst_l(λ (bs: List<u8>) => ∀ i < bs.len(), m(constant_at(f(r).home, i)) = word_at(bs, i), same_bytes(r), eq_subst_l(λ (hm: Linear) => ∀ i < r.bytes.len(), m(constant_at(hm, i)) = word_at(r.bytes, i), same_home(r), h.fst)),
+                ih(h.snd),
+            ),
+        }
+    }
+
     theorem stocked_later(
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ,
         areas: List<ℕ>, m, m': Memory,
@@ -310,7 +356,10 @@ namespace Native {
         clear: ClearAreas(own, A.at_, m.world),
         h: Stocked(A, m.bytes),
     ): Stocked(A, m'.bytes) {
-        λ i small => mem.outside.bytes(_, λ j on bad => A.fixed(_, in_stock(A, _, Range::at(home_of(A), _, i, small)), A.writes(j, on).fst(_, bad)), λ grows has => ClearGiven::not_readable(mem.outside.clear(clear)(grows), _, has, A.reads(0).fst(_, in_stock(A, _, Range::at(_, _, i, small))))).trans(h(i, small))
+        (
+            λ i small => mem.outside.bytes(_, λ j on bad => A.fixed(_, in_stock(A, _, Range::at(home_of(A), _, i, small)), A.writes(j, on).fst(_, bad)), λ grows has => ClearGiven::not_readable(mem.outside.clear(clear)(grows), _, has, A.reads(0).fst(_, in_stock(A, _, Range::at(_, _, i, small))))).trans(h.fst(i, small)),
+            stocked_rodatas_keep(A.extra, m.bytes, m'.bytes, λ a rd nw => mem.outside.bytes(a, λ j on bad => impossible_tf(A.writes(j, on).fst(a, bad).symm.trans(nw)), λ grows has => ClearGiven::not_readable(mem.outside.clear(clear)(grows), a, has, rd)), h.snd),
+        )
     }
 
     theorem kept_under(
@@ -624,7 +673,7 @@ namespace Native {
         h: Stocked(A, m),
         at_: PartOf(table_bytes(w, xs), A.constants, k),
     ): Lies(w, m, A.at_(0), constant_at(home_of(A), k), xs) {
-        let l := table_lies(w, xs, m, home_of(A), A.constants, A.few, h, k, at_);
+        let l := table_lies(w, xs, m, home_of(A), A.constants, A.few, h.fst, k, at_);
         Lies::mk(l.small, λ i below a in_ => in_stock(A, a, l.inside(i, below, a, in_)), l.words)
     }
 

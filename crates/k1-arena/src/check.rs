@@ -22,12 +22,14 @@ mod matching;
 pub use matching::Pair;
 #[path = "fast.rs"]
 mod fast;
+#[path = "facts.rs"]
+mod facts;
 #[path = "words.rs"]
 mod words;
 #[path = "spell.rs"]
 mod spell;
 pub use spell::Speller;
-pub(super) use {fast::Op, value::Rows, words::WordType};
+pub(super) use {facts::{FactRef, FactScratch}, fast::Op, value::Rows, words::WordType};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Decl {
@@ -40,6 +42,7 @@ pub(super) struct Entry {
     params: u16,
     ty: E,
     body: Option<E>,
+    fact: Option<FactRef>,
 }
 
 impl Arena {
@@ -71,9 +74,16 @@ impl Arena {
         if let Decl::Def(_, b) | Decl::Theorem(_, b) = decl {
             self.validate_ids(&[b])?;
         }
+        if let Some(id) = self.try_take_over_simple(params, decl, fuel)? {
+            return Ok(id);
+        }
+        let start_fuel = fuel.remaining();
+        let mut sort_steps = 0u64;
         let id = self.transaction_metered(params, fuel, |c| {
             assert!(c.open.is_none());
+            let before_sort = c.f.remaining();
             c.sort_id(ty)?;
+            sort_steps = before_sort - c.f.remaining();
             let mut body = None;
             if let Decl::Def(_, b) | Decl::Theorem(_, b) = decl {
                 c.check(b, ty)?;
@@ -81,10 +91,14 @@ impl Arena {
                     body = Some(b)
                 }
             }
-            c.db.prefix.push(Entry { params, ty, body })?;
+            c.db.prefix.push(Entry { params, ty, body, fact: None })?;
             Ok(id)
         })?;
         self.recognize(id);
+        if !self.no_fact_cache && self.doubts.is_none() {
+            let total_steps = start_fuel - fuel.remaining();
+            self.record_simple(id, params, decl, sort_steps, total_steps);
+        }
         Ok(id)
     }
 
@@ -104,6 +118,15 @@ impl Arena {
                 c.check(b, ty)?;
             }
             Ok(())
+        })
+    }
+    /// Check a theorem's proof body against an already-checked type `ty`
+    /// without publishing to `prefix`.
+    pub(super) fn check_theorem_body(&mut self, params: u16, ty: E, body: E, fuel: &mut Fuel) -> Result<()> {
+        self.validate_ids(&[ty, body])?;
+        self.transaction_metered(params, fuel, |c| {
+            assert!(c.open.is_none());
+            c.check(body, ty)
         })
     }
     /// Checked weak-head reduction. Export before releasing scratch nodes.

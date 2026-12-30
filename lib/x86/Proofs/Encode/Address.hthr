@@ -232,20 +232,20 @@ namespace Address {
     }
 
     // By hand.
-    theorem toNat_sext_ones(v, p, q: ℕ, h: v + 1 = p, d: q = p + p): v + v + 1 + 1 = q { by ground() }
+    theorem toNat_sext_ones(v, p, q: ℕ, h: v + 1 = p, d: q = p + p): 1 + v * 2 + 1 = q { by ground() }
 
-    theorem toNat_sext_zeros(v: ℕ, h: v + 0 = 0): v + v + 0 + 0 = 0 { by ground() }
+    theorem toNat_sext_zeros(v: ℕ, h: v + 0 = 0): 0 + v * 2 + 0 = 0 { by ground() }
 
     theorem toNat_sext_high(
         v, y, b, p, q, p', q': ℕ,
         h: v + p = y + q,
         dp: p' = p + p,
         dq: q' = q + q,
-    ): v + v + b + p' = y + y + b + q' {
+    ): b + v * 2 + p' = b + y * 2 + q' {
         by ground()
     }
 
-    theorem toNat_sext_low(v, y, b: ℕ, h: v + 0 = y + 0): v + v + b + 0 = y + y + b + 0 { by ground() }
+    theorem toNat_sext_low(v, y, b: ℕ, h: v + 0 = y + 0): b + v * 2 + 0 = b + y * 2 + 0 { by ground() }
 
     theorem toNat_sext_none(k: ℕ, h: Succ(k) <= 0): Empty { by ground() }
 
@@ -1049,10 +1049,10 @@ namespace Address {
 
     // By hand.
     theorem short_back_mul(a, p, q: ℕ, hp: 0 < p, hq: 0 < q): ((a * p) % (p * q)) / p = a % q {
-        let own := div_mod_unique(a * p, p, a, 0, plus_zero_right(a * p), hp);
+        let own := div_mod_unique(p, a, 0, plus_zero_right(a * p), hp);
         let same: ((a * p) % (p * q)) = ((a % q) * p + 0) :=
             Path::then(div_mul_parts(a * p, p, q, hp, hq).right, Path::then(Path::along(λ (z: ℕ) => (z % q) * p + (a * p) % p, own.left), Path::along(λ (z: ℕ) => (a % q) * p + z, own.right)));
-        Path::then(Path::along(λ (z: ℕ) => z / p, same), div_mod_unique((a % q) * p + 0, p, a % q, 0, Refl(), hp).left)
+        Path::then(Path::along(λ (z: ℕ) => z / p, same), div_mod_unique(p, a % q, 0, Refl(), hp).left)
     }
 
     theorem short_back_less(p, q, t: ℕ, step: q = p + p, pos: 1 <= p, top: q <= t): p < t { by ground() }

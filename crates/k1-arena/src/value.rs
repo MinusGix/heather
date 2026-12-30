@@ -65,6 +65,12 @@ pub(super) struct Call {
     pub ls: Ls,
     pub args: Arc<[T]>,
 }
+/// A constant or `ElimNat` applied to delayed arguments.
+#[derive(Clone)]
+pub(super) enum Head {
+    Const(Call),
+    ElimNat([T; 4], Arc<[T]>),
+}
 /// One layer of a term, over the numbers of its parts. Free variables are
 /// unique, so a number means the same under any binder.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -75,8 +81,10 @@ enum Key {
     Lit(Num),
     Plus(Num, u32),
     Word(Word),
+    Var(u32),
     Bound(u32),
     Only(T),
+    OnlyVal(V),
 }
 #[derive(Clone, Copy, Debug)]
 struct Env {
@@ -163,12 +171,17 @@ pub(super) struct Values {
     /// their first. While they are looked at again, a call goes by all of its environment.
     pub reused: HashSet<(T, E, N, N)>,
     pub whole: bool,
+    /// Persistent `whole = true` tables swapped in during `Arena::doubts` rechecks
+    /// so millions of rechecks reuse capacity and exact `(e, full_env)` work.
+    pub whole_open: HashMap<(E, N), T>,
+    pub whole_spelled: HashMap<(E, N, u32), u32>,
+    pub spelled_truncated: bool,
     /// Numbers of at least 2^64, each stored once.
     big: Vec<Arc<[u64]>>,
     big_ids: HashMap<Arc<[u64]>, u32>,
     big_words: usize,
     /// The parts a fast operation builds its answers from.
-    pub parts: HashMap<u32, (V, [T; 2])>,
+    pub parts: HashMap<u32, fast::Parts>,
     /// How many of those are being worked out, each for the one before.
     pub chain: u32,
     /// Functions that are a fast operation short of some arguments, with the
@@ -193,6 +206,9 @@ pub(super) struct Values {
     /// environment, and what is outside of one never changes. See section 6 of
     /// `docs/kernel/k1-fast-kernel-design.md`.
     pub inferred: HashMap<(E, N), T>,
+    /// With [Arena::doubts], the full environment where each `inferred` entry
+    /// was first computed, so same-environment lookups skip redundant rechecks.
+    pub first_inferred: HashMap<(E, N), N>,
     /// With [Arena::doubts], the terms in each context that were looked at again.
     pub rechecked: HashSet<(E, N)>,
     /// Closed functions, with the spelling of a type each was checked at.
@@ -203,7 +219,8 @@ pub(super) struct Values {
     pub decided: HashMap<(u32, u32), bool>,
     /// Calls whose arguments took too long to compare.
     pub abandoned: HashSet<(u32, u32)>,
-    calls: HashMap<T, Option<Call>>,
+    calls: HashMap<T, Option<Head>>,
+    val_keys: HashMap<V, u32>,
     pub(super) unfolded: HashMap<T, T>,
     pub(super) stuck_proj: HashSet<T>,
 }
@@ -231,6 +248,7 @@ impl Values {
         Ok(())
     }
     pub fn val(&self, v: V) -> Val { self.vals[v.0 as usize] }
+    pub fn levels(&self, ls: Ls) -> &[u32] { &self.lists[ls as usize] }
     pub fn value(&mut self, v: Val) -> Result<V> {
         self.room()?;
         self.vals.push(v);
@@ -500,22 +518,30 @@ impl Checker<'_> {
         }
     }
 
-    /// Read a delayed term as a constant and its arguments. This applies
-    /// functions written out in place, and evaluates nothing.
-    pub(super) fn as_applied(&mut self, t: T) -> Result<Option<Call>> {
+    /// Read a delayed term as a constant or `ElimNat` and its arguments. This
+    /// applies functions written out in place, and evaluates nothing.
+    pub(super) fn as_head(&mut self, t: T) -> Result<Option<Head>> {
         if let Some(c) = self.vm.calls.get(&t) { return Ok(c.clone()); }
         // The next argument is last.
         let (mut at, mut args) = (t, vec![]);
-        let call = 'found: loop {
+        let head = 'found: loop {
             self.f.tick()?;
             let Thunk { src, val, .. } = self.vm.thunks[at.0 as usize];
             let (mut e, mut env) = match src {
                 Src::Term(e, env) => (e, env),
                 Src::Node(App, [f, x, ..]) => { args.push(x); at = f; continue }
+                Src::Node(ElimNat, xs) => {
+                    args.reverse();
+                    break 'found Some(Head::ElimNat(xs, args.into()));
+                }
                 Src::Done => match val.map(|v| (v, self.vm.val(v))) {
                     Some((_, Val::Const(id, ls))) => {
                         args.reverse();
-                        break 'found Some(Call { id, ls, args: args.into() });
+                        break 'found Some(Head::Const(Call { id, ls, args: args.into() }));
+                    }
+                    Some((_, Val::Node(ElimNat, xs))) => {
+                        args.reverse();
+                        break 'found Some(Head::ElimNat(xs, args.into()));
                     }
                     Some((mut v, Val::App { .. })) => {
                         while let Val::App { f, x, .. } = self.vm.val(v) {
@@ -523,11 +549,17 @@ impl Checker<'_> {
                             args.push(x);
                             v = f;
                         }
-                        if let Val::Const(id, ls) = self.vm.val(v) {
-                            args.reverse();
-                            break 'found Some(Call { id, ls, args: args.into() });
+                        match self.vm.val(v) {
+                            Val::Const(id, ls) => {
+                                args.reverse();
+                                break 'found Some(Head::Const(Call { id, ls, args: args.into() }));
+                            }
+                            Val::Node(ElimNat, xs) => {
+                                args.reverse();
+                                break 'found Some(Head::ElimNat(xs, args.into()));
+                            }
+                            _ => break 'found None,
                         }
-                        break 'found None;
                     }
                     Some((v, Val::Bind { tag: Lam, body, env, .. })) if !self.vm.short.contains_key(&v) => {
                         let Some(x) = args.pop() else { break 'found None };
@@ -540,7 +572,7 @@ impl Checker<'_> {
             loop {
                 self.f.tick()?;
                 let n = self.db.node(e);
-                let [a, b, ..] = n.operands.map(E);
+                let [a, b, c, d] = n.operands.map(E);
                 match n.tag {
                     Var => { at = self.entry(env, a.0)?; continue 'found }
                     App => { args.push(self.delay(b, env)?); e = a }
@@ -553,14 +585,31 @@ impl Checker<'_> {
                         let levels = self.db.arguments(n).to_vec();
                         let ls = if levels.is_empty() { 0 } else { self.list_in(levels, self.vm.envs[env.0 as usize].ls)? };
                         args.reverse();
-                        break 'found Some(Call { id: a.0, ls, args: args.into() });
+                        break 'found Some(Head::Const(Call { id: a.0, ls, args: args.into() }));
+                    }
+                    ElimNat => {
+                        let xs = [
+                            self.delay(a, env)?,
+                            self.delay(b, env)?,
+                            self.delay(c, env)?,
+                            self.delay(d, env)?,
+                        ];
+                        args.reverse();
+                        break 'found Some(Head::ElimNat(xs, args.into()));
                     }
                     _ => break 'found None,
                 }
             }
         };
-        self.vm.calls.insert(t, call.clone());
-        Ok(call)
+        self.vm.calls.insert(t, head.clone());
+        Ok(head)
+    }
+    /// Read a delayed term as a constant and its arguments.
+    pub(super) fn as_applied(&mut self, t: T) -> Result<Option<Call>> {
+        Ok(match self.as_head(t)? {
+            Some(Head::Const(c)) => Some(c),
+            _ => None,
+        })
     }
     /// The body of a definition applied to the arguments of this call.
     pub(super) fn unfold(&mut self, t: T, call: &Call) -> Result<Option<T>> {
@@ -1207,29 +1256,50 @@ impl Checker<'_> {
         let Thunk { src, val, key } = self.vm.thunks[t.0 as usize];
         if key != 0 { return Ok(key); }
         let key = if self.f.enter().is_err() {
+            self.vm.spelled_truncated = true;
             self.vm.key(Key::Only(t))?
         } else {
             let key = match src {
                 Src::Term(e, env) => self.spell_in(e, env, 0)?,
                 Src::Node(tag, xs) => self.spell_node(tag, xs)?,
-                Src::Done => match val.map(|v| self.vm.val(v)) {
-                    Some(Val::Lit(n)) => self.vm.key(Key::Lit(n))?,
-                    Some(Val::Plus(n, x)) => { let x = self.spell(x)?; self.vm.key(Key::Plus(n, x))? }
-                    Some(Val::Word(w)) => self.vm.key(Key::Word(w))?,
-                    Some(Val::Atom(tag, l)) => self.vm.key(Key::Atom(tag, l.0))?,
-                    Some(Val::Const(id, ls)) => self.vm.key(Key::Const(id, ls))?,
-                    Some(Val::Node(tag, xs)) => self.spell_node(tag, xs)?,
-                    Some(Val::Bind { tag, dom, body, env }) => {
-                        let xs = [self.spell(dom)?, self.spell_in(body, env, 1)?, 0, 0];
-                        self.vm.key(Key::Node(tag, xs))?
-                    }
-                    _ => self.vm.key(Key::Only(t))?,
+                Src::Done => match val {
+                    Some(v) => self.spell_val(v)?,
+                    None => self.vm.key(Key::Only(t))?,
                 },
             };
             self.f.leave();
             key
         };
         self.vm.thunks[t.0 as usize].key = key;
+        Ok(key)
+    }
+    fn spell_val(&mut self, v: V) -> Result<u32> {
+        if let Some(&key) = self.vm.val_keys.get(&v) { return Ok(key); }
+        let key = if self.f.enter().is_err() {
+            self.vm.spelled_truncated = true;
+            self.vm.key(Key::OnlyVal(v))?
+        } else {
+            let key = match self.vm.val(v) {
+                Val::Var(i) => self.vm.key(Key::Var(i))?,
+                Val::Const(id, ls) => self.vm.key(Key::Const(id, ls))?,
+                Val::App { f, x, .. } => {
+                    let xs = [self.spell_val(f)?, self.spell(x)?, 0, 0];
+                    self.vm.key(Key::Node(App, xs))?
+                }
+                Val::Lit(n) => self.vm.key(Key::Lit(n))?,
+                Val::Plus(n, x) => { let x = self.spell(x)?; self.vm.key(Key::Plus(n, x))? }
+                Val::Word(w) => self.vm.key(Key::Word(w))?,
+                Val::Atom(tag, l) => self.vm.key(Key::Atom(tag, l.0))?,
+                Val::Node(tag, xs) => self.spell_node(tag, xs)?,
+                Val::Bind { tag, dom, body, env } => {
+                    let xs = [self.spell(dom)?, self.spell_in(body, env, 1)?, 0, 0];
+                    self.vm.key(Key::Node(tag, xs))?
+                }
+            };
+            self.f.leave();
+            key
+        };
+        self.vm.val_keys.insert(v, key);
         Ok(key)
     }
     fn spell_node(&mut self, tag: Tag, xs: [T; 4]) -> Result<u32> {
@@ -1251,6 +1321,7 @@ impl Checker<'_> {
         self.f.tick()?;
         if self.f.enter().is_err() {
             // Unique, and never reused for another occurrence.
+            self.vm.spelled_truncated = true;
             let t = self.vm.thunk(Src::Term(e, env), None)?;
             return self.vm.key(Key::Only(t));
         }

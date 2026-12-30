@@ -171,7 +171,7 @@ namespace Parts {
         high: j < e,
     ): Piece::In(List::map(gs, Piece::of), j) {
         match gs {
-            [] => false_elim(lt_irrefl(j, lt_of_lt_of_le(high, le_cast(k, e, j, j, h, Refl(), low)))),
+            [] => false_elim(lt_irrefl(j, lt_of_lt_of_le(high, le_cast(h, Refl(), low)))),
             [g, ..rest] => {
                 have size: g.snd.length() = h.snd.fst :=
                     cong_fn(λ (x: Loc) => x.length(), h.snd.snd.fst).trans(Linear::span_length(place, la + bv(k, 64), h.snd.fst));

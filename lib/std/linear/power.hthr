@@ -7,17 +7,13 @@ import std::core;
 
 // What one step doesn't change, no number of steps does.
 theorem Matrix::pow_fixed<K: Semiring>(
-    { n: ℕ }, A: Matrix<K, n, n>, x: Vector<K, n>,
+    { n: ℕ }, A: Matrix<K, n, n>, { x: Vector<K, n> },
     stays: A * x ≈ x,
     k: ℕ,
 ): A ^ k * x ≈ x {
     match k {
         0 => Matrix::identity_apply(x),
-        k + 1 with (before) => {
-            // workaround: [[match-computes-the-goal-too-far]]. It should be the two lines inside.
-            have next: A ^ k * A * x ≈ x := { rw(Matrix::apply_apply(A ^ k, A, x), stays); before };
-            next
-        },
+        k + 1 with (before) => { rw(Matrix::apply_apply(A ^ k, A, x), stays); before },
     }
 }
 

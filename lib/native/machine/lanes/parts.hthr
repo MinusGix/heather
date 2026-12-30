@@ -136,7 +136,7 @@ namespace Native::Spread {
         same_: ∀ j < h, f(h * i + j) = f'(j),
     ): Bits::ofLanes(128, w, f).lane(g, i) = Bits::ofLanes(g, w, f') {
         have lanes_: h = g / w :=
-            eq_subst_l(λ (g: ℕ) => h = g / w, size, std::num::nat::div_mod_unique(w * h, w, h, 0, by ring, some).left);
+            eq_subst_l(λ (g: ℕ) => h = g / w, size, std::num::nat::div_mod_unique(w, h, 0, (by ring: h * w + 0 = w * h), some).left);
         by_lanes(w, h, size, _, _, λ j less => {
             have there: h * i + j < 128 / w := {
                 let all := (128 / g) * g;

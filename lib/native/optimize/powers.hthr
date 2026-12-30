@@ -325,7 +325,7 @@ namespace Native::Optimize {
                     let none: t.count_ones() = 0 := { by omega };
                     let is :=
                         cong_fn(λ (t: BitVec(k)) => t.to_nat(), BitVec::eq_zero_of_count_ones_zero(k, t, none)).trans(BitVec::to_nat_zero(k));
-                    cong_fn(λ (v: ℕ) => (v + v) + 1, is)
+                    cong_fn(λ (v: ℕ) => 1 + v * 2, is)
                 },
                 false => λ h => {
                     let is := ih(h);

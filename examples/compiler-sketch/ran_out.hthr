@@ -84,7 +84,7 @@ fn NewBoxRight({ end: u64 }, mem: Buffer(u64, end.to_nat()), top, x: u64, r: New
 // What a list holds after one item was replaced.
 theorem stored_here<A>(xs: List<A>, i: ℕ, x: A, fits: i < xs.len()): put_at(xs, i, x, fits).get(i) = Some(x) {
     have here: i = i := Refl();
-    trans(_, _, _, List::nth_replace(xs, x, i, i, fits), Condition::taken(here))
+    trans(List::nth_replace(xs, x, i, i, fits), Condition::taken(here))
 }
 
 theorem stored_elsewhere<A>(
@@ -92,7 +92,7 @@ theorem stored_elsewhere<A>(
     low: j < i,
 ): put_at(xs, i, x, fits).get(j) = xs.get(j) {
     have other: ¬(j = i) := λ e => by omega;
-    trans(_, _, _, List::nth_replace(xs, x, i, j, fits), Condition::skipped(other))
+    trans(List::nth_replace(xs, x, i, j, fits), Condition::skipped(other))
 }
 
 theorem next_word(end, top: u64, h: top < end): (top + 1).to_nat() = top.to_nat() + 1 { by omega }
@@ -123,7 +123,7 @@ theorem kept_twice(
     two: Kept(more, m2, m3),
     up: top <= more,
 ): Kept(top, m1, m3) {
-    λ i low => trans(_, _, _, two(i, by omega), one(i, low))
+    λ i low => trans(two(i, by omega), one(i, low))
 }
 
 theorem both_right(end: u64, mem: Buffer(u64, end.to_nat()), top, x, y: u64):
@@ -137,7 +137,7 @@ theorem both_right(end: u64, mem: Buffer(u64, end.to_nat()), top, x, y: u64):
         λ r => match r {
             done(m2, t2, b) => λ g => {
                 have ⟨there, _, _, _, kept2⟩ := g;
-                ⟨⟨trans(_, _, _, kept2(a, by omega), here), there⟩, kept_twice(end, top, t1, mem, m1, m2, kept, kept2, by omega)⟩
+                ⟨⟨trans(kept2(a, by omega), here), there⟩, kept_twice(end, top, t1, mem, m1, m2, kept, kept2, by omega)⟩
             },
             ran_out(m2, t2) => λ g => {
                 have ⟨same, _, less⟩ := g;

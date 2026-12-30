@@ -48,7 +48,7 @@ priv theorem shift_index_next(k, i: ℕ): k + Succ(i) = Succ(k) + i { by omega }
 namespace BitVec {
     theorem index_end(k: ℕ): k + 0 = k { by omega }
 
-    theorem bit_at_cong(n: ℕ, x: BitVec(n), i, j: ℕ, p: i = j): x.bit_at(i) = x.bit_at(j) { by rw(p) }
+    theorem bit_at_cong(n: ℕ, x: BitVec(n), { i, j: ℕ }, p: i = j): x.bit_at(i) = x.bit_at(j) { by rw(p) }
 
     theorem bit_at_shift_right_step(n: ℕ, x: BitVec(n), i: ℕ): x.shift_right_one().bit_at(i) = x.bit_at(Succ(i)) {
         match lt_or_ge(i, n) {
@@ -61,12 +61,12 @@ namespace BitVec {
         match k generalizing (i) {
             0 => Refl(),
             j + 1 with (ih) =>
-                bit_at_shift_right_step(n, x.shift_right(j), i).trans(ih(Succ(i)).trans(bit_at_cong(n, x, j + Succ(i), Succ(j) + i, shift_index_next(j, i)))),
+                bit_at_shift_right_step(n, x.shift_right(j), i).trans(ih(Succ(i)).trans(bit_at_cong(n, x, shift_index_next(j, i)))),
         }
     }
 
     theorem low_bit_shift_right(n: ℕ, x: BitVec(n), k: ℕ): x.shift_right(k).bit_at(0) = x.bit_at(k) {
-        bit_at_shift_right(n, x, k, 0).trans(bit_at_cong(n, x, k + 0, k, index_end(k)))
+        bit_at_shift_right(n, x, k, 0).trans(bit_at_cong(n, x, index_end(k)))
     }
 }
 
@@ -75,7 +75,7 @@ namespace BitVec {
     theorem shift_pad(n: ℕ, x: BitVec(n)): tabulate(Succ(n), λ (i: ℕ) => x.bit_at(i)).to_nat() = x.to_nat() {
         match x {
             BNil => Refl(),
-            BCons(k, b, t) with (ih) => cong_fn(λ (v: ℕ) => v + v + Nat::of_bit(b), ih),
+            BCons(k, b, t) with (ih) => cong_fn(λ (v: ℕ) => Nat::of_bit(b) + v * 2, ih),
         }
     }
 
@@ -83,7 +83,7 @@ namespace BitVec {
         match x {
             BNil => high_bits_eq_half(0).symm,
             BCons(k, b, t) =>
-                shift_pad(k, t).trans(high_bits_cons(t.to_nat(), b).symm.trans(high_bits_eq_half(BCons(k, b, t).to_nat()))),
+                shift_pad(k, t).trans(high_bits_cons(t.to_nat(), b).symm.trans(cong_fn(high_bits, to_nat_cons(b, t).symm).trans(high_bits_eq_half(BCons(k, b, t).to_nat())))),
         }
     }
 
@@ -103,7 +103,7 @@ namespace BitVec {
         match n generalizing (v) {
             0 => Refl(),
             k + 1 with (ih) =>
-                cong_fn(BCons(k, odd_bit(v)), ih(high_bits(v))),
+                cong_fn(λ (w: BitVec(Succ(Succ(k)))) => tabulate(Succ(k), λ (i: ℕ) => w.bit_at(i)), of_nat_cons(Succ(k), v)).trans(cong_fn(BCons(k, odd_bit(v)), ih(high_bits(v))).trans(of_nat_cons(k, v).symm)),
         }
     }
 
@@ -112,11 +112,9 @@ namespace BitVec {
             0 => Refl(),
             k + 1 => {
                 let a := v + v + 0;
-                let q := of_nat(a, n := Succ(k));
-                let d := BCons(k, false, of_nat(v, n := k));
                 let h :=
-                    cong_args(BCons(k), odd_bit_cons(v, false), cong_fn(λ (u: ℕ) => of_nat(u, n := k), high_bits_cons(v, false)));
-                cong_fn(BCons(k, false), init_of_nat(k, v)).trans(Eq::trans(h, cong_fn(λ (u: ℕ) => of_nat(u, n := Succ(k)), index_end(v + v))))
+                    of_nat_cons(k, a).trans(cong_args(BCons(k), odd_bit_cons(v, false), cong_fn(λ (u: ℕ) => of_nat(u, n := k), high_bits_cons(v, false))));
+                cong_fn(BCons(k, false), init_of_nat(k, v)).trans(h.symm.trans(cong_fn(λ (u: ℕ) => of_nat(u, n := Succ(k)), index_end(v + v))))
             },
         }
     }

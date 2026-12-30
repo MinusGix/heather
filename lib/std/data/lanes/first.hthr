@@ -245,8 +245,8 @@ namespace Loop<R>({ measure: u64 → Nat }, { m: Nat }, { go: (i: u64) → There
     theorem search_next(i: u64, there: There(m, i), goes: go(i, there)):
         search(m, go, less := less, result).run(i) = search(m, go, less := less, result).run(i + 1)
     {
-        have on: Condition::also(There(m, i), go(i)) := Condition::also_yes(_, go(i), there, goes);
-        Loop::repeat_next(measure, _, _, _, less, result, search(m, go, less := less, result), Refl(), i, i + 1, λ _ => Refl()).trans(cong_fn(λ b => b.select(search(m, go, less := less, result).run(i + 1), result(i)), on))
+        have on: Condition::also(There(m, i), go(i)) := Condition::also_yes(go(i), there, goes);
+        Loop::repeat_next(measure, _, _, _, less, result, Refl(), i, i + 1, λ _ => Refl()).trans(cong_fn(λ b => b.select(search(m, go, less := less, result).run(i + 1), result(i)), on))
     }
 
     // `k` rounds, one after the other.

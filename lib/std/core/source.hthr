@@ -158,7 +158,7 @@ fn rounds<A, S>(body: A → S → S, xs: List<A>, s: S) → S {
 theorem rounds_run<A, S>(body: A → S → S, xs: List<A>, s: S): Loop::each(body).run((xs, s)) = rounds(body, xs, s) {
     match xs {
         [] => Loop::each_done(body, s),
-        [a, ..rest] => Loop::each_unfold(body, _, Refl(), a, rest, s).trans(rounds_run(body, rest, body(a, s))),
+        [a, ..rest] => Loop::each_unfold(body, Refl(), a, rest, s).trans(rounds_run(body, rest, body(a, s))),
     }
 }
 
@@ -248,7 +248,7 @@ theorem Source::turn_is<R, A, S, T>(
 
 // The equation of such a loop, `f::loop_eq`.
 theorem Source::until_unfold<R, A, S, T>(
-    source: Operator::Source<R, A>, body: A → R → S → Leaving<S, T>, result: R → S → T, l: Loop<R × S, T>,
+    source: Operator::Source<R, A>, body: A → R → S → Leaving<S, T>, result: R → S → T, { l: Loop<R × S, T> },
     known: l = Source::until(source, body, result),
     from: R, s: S,
 ): l.run((from, s)) = match source.next(from) {

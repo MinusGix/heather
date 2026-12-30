@@ -34,6 +34,12 @@ fn directory_end(count: usize) -> Option<usize> {
 }
 
 pub fn encode(decls: &[Decl<'_>]) -> Result<Vec<u8>, Error> {
+    encode_with_refs(decls).map(|(out, _)| out)
+}
+
+/// Encode `decls` and return each row's pinned [BodyRef] without re-parsing
+/// or re-hashing the output buffer.
+pub fn encode_with_refs(decls: &[Decl<'_>]) -> Result<(Vec<u8>, Vec<Option<BodyRef>>), Error> {
     let start = directory_end(decls.len()).ok_or(Error::TooLarge)?;
     let len = decls
         .iter()
@@ -52,6 +58,7 @@ pub fn encode(decls: &[Decl<'_>]) -> Result<Vec<u8>, Error> {
     out.resize(HEADER, 0);
     // Every partial offset and the row count fit in the checked u32 total.
     let mut pos = start;
+    let mut refs = Vec::with_capacity(decls.len());
     for d in decls {
         let body = pos + d.interface.len();
         let end = body + d.body.len();
@@ -60,8 +67,14 @@ pub fn encode(decls: &[Decl<'_>]) -> Result<Vec<u8>, Error> {
         }
         out.extend(d.kind.to_le_bytes());
         out.extend(d.flags.to_le_bytes());
+        let body_hash = hash(d.body);
         out.extend(hash(d.interface).to_le_bytes());
-        out.extend(hash(d.body).to_le_bytes());
+        out.extend(body_hash.to_le_bytes());
+        refs.push((!d.body.is_empty()).then_some(BodyRef {
+            offset: body as u32,
+            len: d.body.len() as u32,
+            checksum: body_hash,
+        }));
         pos = end;
     }
     let checksum = hash(&out[HEADER..]);
@@ -70,7 +83,7 @@ pub fn encode(decls: &[Decl<'_>]) -> Result<Vec<u8>, Error> {
         out.extend_from_slice(d.interface);
         out.extend_from_slice(d.body);
     }
-    Ok(out)
+    Ok((out, refs))
 }
 
 // Only used with fixed field positions in complete headers or rows.
