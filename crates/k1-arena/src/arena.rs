@@ -308,8 +308,16 @@ impl Arena {
         if levels.iter().any(|l| l.0 as usize >= self.levels.len()) {
             return Err(Error::Level);
         }
-        let args: Vec<_> = levels.iter().map(|l| l.0).collect();
-        self.push(Const, [id, 0, 0, 0], &args)
+        if levels.len() <= 8 {
+            let mut args = [0u32; 8];
+            for (dst, l) in args.iter_mut().zip(levels) {
+                *dst = l.0;
+            }
+            self.push(Const, [id, 0, 0, 0], &args[..levels.len()])
+        } else {
+            let args: Vec<_> = levels.iter().map(|l| l.0).collect();
+            self.push(Const, [id, 0, 0, 0], &args)
+        }
     }
     pub fn var(&mut self, i: u32) -> Result<ExprId> {
         i.checked_add(1).ok_or(Error::Overflow)?;
