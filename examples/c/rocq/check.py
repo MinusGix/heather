@@ -14,7 +14,7 @@ ROOT = HERE.parents[2]
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("compcert", type=Path, help="configured and built with -clightgen")
-    cli.add_argument("--zlib", type=Path, help="also check compressBound_z and its caller in zlib 1.3.2")
+    cli.add_argument("--zlib", type=Path, help="also check compressBound_z, its caller and gzeof in zlib 1.3.2")
     cli.add_argument("--coqchk", action="store_true", help="recheck the .vo files and their dependencies")
     cli.add_argument("--cn", action="store_true", help="also verify copy_bytes with CN and compare the two exports")
     opt = cli.parse_args()
@@ -31,6 +31,7 @@ def main():
     }
     if opt.zlib:
         targets["Bound"] = (opt.zlib / "compress.c").resolve()
+        targets["EndOfFile"] = (opt.zlib / "gzlib.c").resolve()
 
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
@@ -40,8 +41,9 @@ def main():
         for proof, source in targets.items():
             print(proof, source, flush=True)
             generated = source.with_suffix(".v").name
+            flags = ["-DHAVE_UNISTD_H=1"] if proof == "EndOfFile" else []
             subprocess.run([cc / "clightgen", "-std=c18", "-normalize", "-I" + str(cc / "runtime/include"),
-                            "-o", generated, source], check=True, cwd=tmp)
+                            *flags, "-o", generated, source], check=True, cwd=tmp)
             shutil.copyfile(HERE / (proof + ".v"), Path(tmp) / (proof + ".v"))
             for file in (generated, proof + ".v"):
                 subprocess.run(["coqc", *load, file], check=True, cwd=tmp)
