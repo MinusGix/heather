@@ -316,3 +316,29 @@ Reading [`crates/k1/src/reduce.rs`](../../crates/k1/src/reduce.rs), [`expr.rs`](
 
 1. **Page-aligned `PF_R` header segment (`Q1` — Decided & Implemented):** Page-separated `PF_R` headers at `0x400000` (`p_offset = 0`) + `PF_R | PF_X` code at `0x401000` (`p_offset = 0x1000`) + optional `PF_R` `.rodata` (and at `0` / `0x1000` for `--pie` `Elf::pie_file`, generalized to `arch.max_page` for 16 KiB / 64 KiB targets) is the default emitter layout for all compiled Heather executables, trading ~3.9 KiB fixed size on tiny binaries for exact VMA model fidelity, W^X hygiene, loader portability, page-0 `PT_NOTE` headroom, and static PIE readiness.
 2. **`SIGPIPE` default in `Standalone` programs (`Q2` / `system-contract-design.md` `Q5` — Decided):** Keep the kernel default (`SIG_DFL`) for plain CLI `Standalone` programs (matching POSIX/C filters without stderr spam, extra `_start` syscalls, or `execve`-inheritance hazards), name `errno 32` (`broken pipe`) in [`lib/std/world/error.hthr`](../../lib/std/world/error.hthr) and [`tell.hthr`](../../lib/std/world/tell.hthr), support opt-in / capability-driven `rt_sigaction(SIGPIPE, SIG_IGN)` when a program needs in-band broken-pipe handling (following the same conditional-prologue pattern as `main_reserve.hthr`), and state the choice explicitly in the binary's System Contract (`--contract` / `--note`).
+
+---
+
+## 10. Prioritized next steps
+
+With the core ELF64 format, compilation, unification, binding, note, archive, and `extern C fn` foundation complete, further work is prioritized by practical leverage and real callers (tracked in [`work/native-object-files.md`](../../work/native-object-files.md)):
+
+### Tier 1 — Immediate high leverage
+
+1. **Consumer-facing `heather inspect` *(in progress)*:** expose Heather's proved `Elf::Raw` + `Elf::Note` + `Archive` specs directly to users (`--json`, `--notes`, `--strict`, W^X / NX-stack / `PT_GNU_RELRO` / static-PIE posture, honest unverified-claim banner on embedded notes, and byte-exact `--proof <proof.hthr>` certificate verification), backed by proved `u64` security queries in `lib/native/elf/parse.hthr` differentially checked against `elf_val.o` across the full corpus.
+2. **Automatic foreign x86-64 `.o` verification *(in progress — [`foreign-code-checked-properties.md`](../../issues/foreign-code-checked-properties.md), [`foreign-binary-contracts.md`](../../issues/foreign-binary-contracts.md))*:** add `endbr64` / `leave` / `pause` to `lib/x86/Thread/Act`, add bounded partial safety (`Safe` + `Safe::one_thread`) and `WriteFrame` in `lib/x86/Thread/Foreign.hthr`, extract relocation-free `STT_FUNC` bytes via `Elf::Raw`, decode via `lib/x86/Decode`, and automatically prove callee-saved register preservation, stack balance, and write-frame containment on real `gcc -O2` functions with zero axioms (plus bridging into `Elf::ExternBoundOn` to shrink `extern C fn` axioms).
+3. **Compiler-generated `.eh_frame` (CFI) & DWARF `.debug_line`:** emit unwind CIE/FDEs and line tables directly from Heather's regular routine prologues through the existing `ExtraSection` passthrough so `gdb`, `lldb`, `perf`, and C/Rust unwinders get clean backtraces through Heather frames.
+4. **Reusable library routine proofs ([`library-routines-are-proved-again-in-every-program.md`](../../issues/library-routines-are-proved-again-in-every-program.md)):** avoid re-proving shared `std`/`cli`/heap routines on every `heather run` and `Standalone` build.
+
+### Tier 2 — Hardening & hygiene
+
+5. **Differential ABI/execution harness ([`native-differential-harness.md`](../../issues/native-differential-harness.md)):** fuzz compiled routines against Rust reference implementations with dirty upper bits in narrow registers, guard pages adjacent to buffer edges, and callee-saved register checks.
+6. **Linux/thread model gaps ([`x86-thread-assumptions-on-linux.md`](../../issues/x86-thread-assumptions-on-linux.md)):** relax `Placed.apart` for Linux's shared zero-page, allow concurrent page-table invalidation + TLB shootdown in `Undisturbed`, and prove non-vacuity on a concrete run.
+7. **Cleanup & corner cases:** optional Stage 2 move of `executable/format.hthr` into `lib/native/elf/`, hint-free `mmap(NULL, …)` fallback, opt-in `SIGPIPE` (`SIG_IGN`), and expanding `vendor/elf-tests/` with LLVM/`yaml2obj` and REMS `LinkSem` fixtures.
+
+### Tier 3 — Driven by real callers & open design discussions
+
+- **Opaque handles & state tokens for `extern C fn` *(open for discussion — [`runtime-extern-c-abi.md`](../../issues/runtime-extern-c-abi.md))*:** supporting stateful C APIs (`FILE*`, `sqlite3*`, handles) via opaque pointer types and linear/borrowed state tokens, plus >6-arg stack-passed C calls.
+- **Dynamic linking (`.so`, `PT_INTERP`, `.got`/`.plt`, `PT_GNU_RELRO`):** defer until a real caller needs shared libraries or libc-linked standalone binaries.
+- **Cross-arch codegen & self-hosting `lib/k1/kernel`:** wire `Elf::Arch` to [`arm-design.md`](arm-design.md) once an A64 processor model lands, and exercise the full static-PIE/multi-`.o`/contract stack on [`k1-self-hosting-plan.md`](../kernel/k1-self-hosting-plan.md).
+
