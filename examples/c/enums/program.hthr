@@ -1,0 +1,87 @@
+// The actual call may join two different compilers. The profile
+// here describes the caller. We separately check the getter width.
+export import self::suffix;
+export import self::source;
+import x86::Thread::View::{ View };
+
+namespace C::EnumTest {
+    inductive Form {
+        gcc(t: Object::Target, cmp: Gcc),
+        clang(t: Object::Target, cmp: Clang),
+        compcert,
+    }
+
+    fn low(x: Linear) → u32 { Bits::zext(32, x) }
+
+    fn byte(x: Linear) → u32 { Bits::zext(32, Bits::zext(8, x)) }
+
+    fn wide(x: u32) → Linear { Bits::zext(64, x) }
+
+    fn Frame::held(f: Frame, w: View) → u32 {
+        match f {
+            win_si => low(w.gpr.rsi),
+            _ => low(w.gpr.rbx),
+        }
+    }
+
+    fn Frame::limit(f: Frame, v: View) → u32 {
+        match f.abi() {
+            sysv => low(v.gpr.rsi),
+            windows => low(v.gpr.rdx),
+        }
+    }
+
+    fn Compatible::small(t: Compatible) → Bool {
+        match t { unsigned_char => true, _ => false }
+    }
+
+    namespace Form(e: Form) {
+        fn frame → Frame {
+            match e {
+                gcc(t, _) => match t { sysv => Frame::sysv, windows => Frame::win_bx },
+                clang(t, _) => match t { sysv => Frame::sysv, windows => Frame::win_si },
+                compcert => Frame::linked,
+            }
+        }
+
+        fn tail → Code {
+            match e {
+                gcc(t, k) => k.tail(t),
+                clang(t, k) => k.tail(t),
+                compcert => linked_tail,
+            }
+        }
+
+        fn code(a: ℕ) → Code { e.frame().code(a, e.tail()) }
+
+        fn short → Bool {
+            match e {
+                gcc(_, k) => match k { byte_greater => true, byte_less => true, _ => false },
+                clang(_, k) => match k { byte_less => true, _ => false },
+                compcert => false,
+            }
+        }
+
+        fn unsigned → Bool {
+            match e {
+                gcc(_, k) => match k { below => true, _ => false },
+                clang(_, k) => match k { higher => true, _ => false },
+                compcert => false,
+            }
+        }
+
+        fn operand(rax: Linear) → u32 { if e.short() { byte(rax) } else { low(rax) } }
+
+        fn calc(value, limit: u32) → Linear {
+            wide(result(if e.unsigned() { limit.unsigned_lt_bit(value) } else { limit.signed_lt_bit(value) }))
+        }
+
+        fn output(w: View) → Linear { e.calc(e.operand(w.gpr.rax), e.frame().held(w)) }
+
+        // This is an independently supplied source observation. Only
+        // the width and effective comparison may constrain the code.
+        fn Fits(t: Compatible, cast: Bool) → Sort {
+            e.short() = t.small() ∧ e.unsigned() = t.unsigned(cast)
+        }
+    }
+}

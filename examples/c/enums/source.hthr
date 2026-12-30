@@ -1,0 +1,75 @@
+// The environment supplies a compatible type for the enum at the
+// point of use. Read the cast, both arguments and the entire return.
+// The getter returns a nonnegative tag through the measured interface.
+export import self::conversion;
+export import examples::c::field::path;
+import std::core::option;
+import std::data::list::equal;
+
+namespace C::EnumTest {
+    struct Client {
+        name: Source::Text,
+        source: Source::Text,
+        cast: Bool,
+    }
+
+    fn grammar(d: Field::Definition, cast: Bool) → Parser<Source::Text, Source::Text> {
+        let _ <- Source::symbol(b"int");
+        let id <- Source::name([]).before(Source::symbol(b"("));
+        let _ <- Field::when_present(b"const", d.readonly).then(Source::symbol(d.record)).then(Source::symbol(b"*"));
+        let arg <- Source::name([]).before(Source::symbol(b",")).before(Source::symbol(b"int"));
+        let limit <- Source::name([]).before(Source::symbol(b")"));
+        let _ <- Source::symbol(b"{").then(Source::symbol(b"return"));
+        let _ <- Field::when_present(b"(", cast).then(Field::when_present(b"int", cast)).then(Field::when_present(b")", cast));
+        let _ <- Source::symbol(d.name).then(Source::symbol(b"(")).then(Source::symbol(arg)).then(Source::symbol(b")"));
+        let _ <- Source::symbol(b">").then(Source::symbol(limit)).then(Source::symbol(b";")).then(Source::symbol(b"}"));
+        if id == d.name || arg == d.name || limit == d.name || arg == limit {
+            Parser::fail("expected a call with a separate integer limit")
+        } else {
+            Parser::pure(id)
+        }
+    }
+
+    fn number(x: Field::Value) → ℕ {
+        match x {
+            unsigned(n) => n,
+            _ => 0,
+        }
+    }
+
+    namespace Client(c: Client, f: Field::Getter) {
+        fn reads → Bool {
+            match Record::read(grammar(f.defn, c.cast), c.source) {
+                Some(id) => id == c.name,
+                None => false,
+            }
+        }
+
+        fn Returns(
+            t: Compatible, space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address,
+            limit, answer: u32, after: Store::Pointers::Heap,
+        ) → Sort {
+            c.reads(f) = true ∧ ∃ value: u32, t.admits(value)
+                ∧ f.Call(space, mem, a, Field::Value::unsigned(value.to_nat()), after)
+                ∧ answer = result(above(t, c.cast, value, limit))
+        }
+
+        theorem behavior(
+            t: Compatible, space: Store::Space, mem: Store::Pointers::Heap, a: Store::Address, value, limit: u32,
+            parsed: c.reads(f) = true,
+            valid: t.admits(value),
+            getter: (x: Field::Value) → (after: Store::Pointers::Heap) →
+                (f.Call(space, mem, a, x, after) ↔ (x = Field::Value::unsigned(value.to_nat()) ∧ after = mem)),
+            answer: u32, after: Store::Pointers::Heap,
+        ): c.Returns(f, t, space, mem, a, limit, answer, after)
+            ↔ (answer = result(above(t, c.cast, value, limit)) ∧ after = mem) {
+            ⟨λ ran => {
+                have ⟨other, _, call, ret⟩ := ran.right;
+                have done := getter(Field::Value::unsigned(other.to_nat()), after).mp(call);
+                have same: other = value := BitVec::to_nat_inj(cong_fn(number, done.left));
+                ⟨{ rw(same) in ret; ret }, done.right⟩
+            }, λ ok => ⟨parsed, value, valid, getter(Field::Value::unsigned(value.to_nat()), after).mpr(
+                ⟨Refl(), ok.right⟩), ok.left⟩⟩
+        }
+    }
+}

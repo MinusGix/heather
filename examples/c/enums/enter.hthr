@@ -1,0 +1,70 @@
+// Split the actual call at its return address. Unlike an abstract
+// external call, the instruction pushes that address into memory.
+export import self::stage;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Shows;
+import x86::State::Regs;
+
+namespace C::EnumTest::Frame(f: Frame) {
+    theorem staged_sp(v: View): f.stage(v).gpr.rsp = f.reserve(v.gpr.rsp) {
+        match f { sysv => Refl(), win_bx => Refl(), win_si => Refl(), linked => Refl() }
+    }
+
+    theorem down(v: View): f.stage(v).down() = Relay::down(f.reserve(v.gpr.rsp)) {
+        rw(View::down, f.staged_sp);
+        Refl()
+    }
+
+    theorem start(
+        { own: Rights }, a: ℕ, rest: Code, v: View,
+        p: Program(own, v.rip, f.code(a, rest)),
+        space: own.Writes(f.range(v)),
+        lands: f.entry(a, v).to_nat() < 2 ^ 47,
+    ): Eventually(own, Relay::Reached(f.enter(a, v)), v) {
+        let post := Relay::Reached(f.enter(a, v));
+        Eventually::then(own := own, P := Relay::Reached(f.before(v)), Q := post, v := v,
+            f.prepare(a := a, rest := rest, v, p, space), λ w h => {
+                have link: w.rip + bv(5, 64) = f.resume(v) := {
+                    have site: w.rip = v.rip + bv(f.site(), 64) := h.rip;
+                    rw(site, Linear::plus_plus);
+                    Refl()
+                };
+                have to: w.rip + bv(5, 64) + bv(a, 64) = f.entry(a, v) := { rw(link); Refl() };
+                have same: w.down() = f.stage(v).down() := { rw(View::down, h.registers); Refl() };
+                have stack: own.Writes(Relay::slot(w.down())) := {
+                    rw(same, f.down);
+                    λ x hit => space(x, f.nested(v, x, hit))
+                };
+                have store := Rights::writing(own := own, w.down(), 8, stack);
+                have go: (w.rip + bv(5, 64) + bv(a, 64)).to_nat() < 2 ^ 47 := { rw(to); lands };
+                have arrived: post(w.called(w.rip + bv(5, 64), w.rip + bv(5, 64) + bv(a, 64))) := {
+                    rw(to, link);
+                    apply Relay::Reached::mk;
+                    ?rip := Refl();
+                    ?registers := { rw(View::called, View::pushed, same, h.registers); Refl() };
+                    ?memory := { rw(View::called, View::pushed, same, h.memory); Refl() };
+                    ?up := h.up;
+                    ?kept := h.kept;
+                    ?vectors := h.vectors;
+                };
+                have here := f.call_at(a := a, rest := rest, base := v.rip, p, w, h.rip);
+                AsmLine::step_with(own := own, p.sound, Q := post, w, Relay::call(a), here, λ u =>
+                    ((store, (go, ())), Eventually::now(_, arrived)))
+            })
+    }
+
+    theorem called(
+        { own: Rights }, { a: ℕ }, { v, x: View },
+        h: Relay::Reached(f.enter(a, v), x),
+        space: own.Writes(f.range(v)), up: v.flags.df = false,
+        lands: f.resume(v).to_nat() < 2 ^ 47,
+    ): Called(own, x) {
+        have nested: own.Writes(Relay::slot(f.stage(v).down())) := {
+            rw(f.down);
+            λ i hit => space(i, f.nested(v, i, hit))
+        };
+        have ready := View::calls(own := own, f.stage(v), f.resume(v), f.entry(a, v), nested, lands, up);
+        ⟨{ rw(View::top, h.rsp); ready.readable }, { rw(h.back); ready.lands }, h.up.trans(up)⟩
+    }
+}

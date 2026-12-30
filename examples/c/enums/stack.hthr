@@ -1,0 +1,97 @@
+// The word holding the saved register is at a different offset in
+// each frame. The return slot above the frame is always the caller's.
+export import self::program;
+import std::tactic::bv_decide;
+import x86::Thread::View::{ View };
+import x86::Thread::Pieces;
+import x86::Thread::Arith;
+import x86::State::Regs;
+
+namespace C::EnumTest::Frame(f: Frame) {
+    fn space → ℕ { match f { sysv => 8, linked => 24, _ => 40 } }
+
+    fn reserve(sp: Linear) → Linear {
+        match f {
+            sysv => Relay::down(sp),
+            linked => sp - bv(24, 64),
+            _ => Relay::down(sp) - bv(32, 64),
+        }
+    }
+
+    fn offset → ℕ { match f { sysv => 0, linked => 8, _ => 32 } }
+
+    fn where(sp: Linear) → Linear {
+        match f {
+            sysv => sp,
+            linked => sp + bv(8, 64),
+            _ => sp + bv(32, 64),
+        }
+    }
+
+    fn restore(sp: Linear) → Linear {
+        match f {
+            linked => sp + bv(24, 64),
+            _ => f.where(sp) + bv(8, 64),
+        }
+    }
+
+    fn reload(w: View) → View {
+        let base := w.gpr.rsp;
+        let old := w.mem.word(64, 8, f.where(base));
+        let r := w.gpr with { rsp = f.restore(base) };
+        let regs := match f {
+            win_si => r with { rsi = old },
+            _ => r with { rbx = old },
+        };
+        w with { gpr = regs }
+    }
+
+    fn range(v: View) → Range { Range::mk(Relay::down(f.reserve(v.gpr.rsp)), 8 + f.space()) }
+
+    theorem returns(sp: Linear): f.restore(f.reserve(sp)) = sp {
+        match f { sysv => Bits::down_up(sp), win_bx => by bv_decide, win_si => by bv_decide, linked => by bv_decide }
+    }
+
+    theorem where_at(sp: Linear): f.where(sp) = sp + bv(f.offset(), 64) {
+        match f { sysv => Linear::plus_zero(sp).symm, win_bx => Refl(), win_si => Refl(), linked => Refl() }
+    }
+
+    theorem outside(v: View): f.range(v).Apart(v.top()) {
+        have lo: ble(8 + f.space(), Bits::toNat(v.gpr.rsp - Relay::down(f.reserve(v.gpr.rsp)))) :=
+            match f { sysv => by bv_decide, win_bx => by bv_decide, win_si => by bv_decide, linked => by bv_decide };
+        have hi: ble(8, Bits::toNat(Relay::down(f.reserve(v.gpr.rsp)) - v.gpr.rsp)) :=
+            match f { sysv => by bv_decide, win_bx => by bv_decide, win_si => by bv_decide, linked => by bv_decide };
+        Range::apart(_, _, le_of_leb(lo), le_of_leb(hi))
+    }
+
+    theorem nested(v: View): Relay::slot(Relay::down(f.reserve(v.gpr.rsp))).Inside(f.range(v)) {
+        have part := Range::part(Relay::down(f.reserve(v.gpr.rsp)), 8 + f.space(), 0, 8, by omega);
+        rw(Linear::plus_zero) in part;
+        part
+    }
+
+    theorem base(v: View): Relay::slot(f.reserve(v.gpr.rsp)).Inside(f.range(v)) {
+        have enough: 8 <= f.space() :=
+            match f { sysv => by omega, win_bx => by omega, win_si => by omega, linked => by omega };
+        have part := Range::part(Relay::down(f.reserve(v.gpr.rsp)), 8 + f.space(), 8, 8, by omega);
+        rw(Relay::down, Bits::down_up) in part;
+        part
+    }
+
+    theorem local(v: View): Relay::slot(f.where(f.reserve(v.gpr.rsp))).Inside(f.range(v)) {
+        have enough: f.offset() + 8 <= f.space() :=
+            match f { sysv => by omega, win_bx => by omega, win_si => by omega, linked => by omega };
+        have part := Range::part(Relay::down(f.reserve(v.gpr.rsp)), 8 + f.space(), 8 + f.offset(), 8, by omega);
+        rw(-Linear::plus_plus, Relay::down, Bits::down_up) in part;
+        rw(f.where_at);
+        part
+    }
+
+    theorem apart(sp: Linear): Relay::slot(Relay::down(sp)).Apart(Relay::slot(f.where(sp))) {
+        have lo: ble(8, Bits::toNat(f.where(sp) - Relay::down(sp))) :=
+            match f { sysv => by bv_decide, win_bx => by bv_decide, win_si => by bv_decide, linked => by bv_decide };
+        have hi: ble(8, Bits::toNat(Relay::down(sp) - f.where(sp))) :=
+            match f { sysv => by bv_decide, win_bx => by bv_decide, win_si => by bv_decide, linked => by bv_decide };
+        Range::apart(_, _, le_of_leb(lo), le_of_leb(hi))
+    }
+}

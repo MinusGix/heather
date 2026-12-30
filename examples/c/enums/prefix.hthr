@@ -1,0 +1,105 @@
+// Four ways to preserve the second argument across a call. In the
+// Windows layouts the caller also reserves 32 bytes of home space.
+// The stack layout determines the entry ABI, not the signedness.
+export import examples::c::relay::resume;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Base::Address;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+
+namespace C::EnumTest {
+    inductive Frame {
+        sysv,
+        win_bx,
+        win_si,
+        linked,
+    }
+
+    fn push(g: Gpr) → Instr {
+        Instr::stack(StackInstr::push(Size16Up::b64, RegMemImm::reg(Reg::low(Size::b64, g))))
+    }
+
+    fn pop(g: Gpr) → Instr {
+        Instr::stack(StackInstr::pop(Size16Up::b64, RegMem::reg(Reg::low(Size::b64, g))))
+    }
+
+    fn slot_at(n: ℕ) → Address { Asm::after(Gpr::rsp, n) with { seg = Seg::ss } }
+
+    namespace Frame(f: Frame) {
+        fn abi → Object::Target {
+            match f {
+                win_bx => Object::Target::windows,
+                win_si => Object::Target::windows,
+                _ => Object::Target::sysv,
+            }
+        }
+
+        fn site → ℕ { match f { sysv => 3, linked => 21, _ => 7 } }
+
+        fn back → ℕ { f.site() + 5 }
+
+        fn code(a: ℕ, rest: Code) → Code {
+            let bx := asm([0x53], push(Gpr::rbx));
+            let room := asm([0x48, 0x83, 0xec, 32], Relay::adjust_stack(AluOp::sub, 32));
+            let go := Relay::call(a);
+            match f {
+                sysv => [bx, asm([0x89, 0xf3], Asm::mov(Size::b32, Gpr::rbx, Gpr::rsi)), go, ..rest],
+                win_bx => [bx, room, asm([0x89, 0xd3], Asm::mov(Size::b32, Gpr::rbx, Gpr::rdx)), go, ..rest],
+                win_si => [
+                    asm([0x56], push(Gpr::rsi)), room,
+                    asm([0x89, 0xd6], Asm::mov(Size::b32, Gpr::rsi, Gpr::rdx)), go, ..rest
+                ],
+                linked => [
+                    asm([0x48, 0x83, 0xec, 24], Relay::adjust_stack(AluOp::sub, 24)),
+                    asm([0x48, 0x8d, 0x44, 0x24, 32], Instr::move(Move::lea(Size16Up::b64, Gpr::rax, slot_at(32)))),
+                    asm([0x48, 0x89, 0x04, 0x24], Asm::store(Size::b64, slot_at(0), Gpr::rax)),
+                    asm([0x48, 0x89, 0x5c, 0x24, 8], Asm::store(Size::b64, slot_at(8), Gpr::rbx)),
+                    asm([0x48, 0x89, 0xf3], Asm::mov(Size::b64, Gpr::rbx, Gpr::rsi)), go, ..rest
+                ],
+            }
+        }
+
+        fn resume(v: View) → Linear { v.rip + bv(f.back(), 64) }
+
+        fn entry(a: ℕ, v: View) → Linear { f.resume(v) + bv(a, 64) }
+
+        theorem call_at(
+            { own: Rights }, { a: ℕ }, { rest: Code }, { base: Linear },
+            p: Program(own, base, f.code(a, rest)),
+            w: View,
+            here: w.rip = base + bv(f.site(), 64),
+        ): AsmLine::HereWith(own, w, Relay::call(a)) {
+            have right := Code::right_from(own.features, f.code(a, rest), f.site(), p.right);
+            have placed := Code::placed_from(own, base, f.code(a, rest), f.site(), p.placed);
+            match f {
+                sysv => AsmLine::HereWith::mk(right.fst, { rw(here); placed.fst }),
+                win_bx => AsmLine::HereWith::mk(right.fst, { rw(here); placed.fst }),
+                win_si => AsmLine::HereWith::mk(right.fst, { rw(here); placed.fst }),
+                linked => AsmLine::HereWith::mk(right.fst, { rw(here); placed.fst }),
+            }
+        }
+
+        theorem suffix(
+            { own: Rights }, { a: ℕ }, { rest: Code }, { v: View },
+            p: Program(own, v.rip, f.code(a, rest)),
+        ): Program(own, f.resume(v), rest) {
+            have right := Code::right_from(own.features, f.code(a, rest), f.back(), p.right);
+            have placed := Code::placed_from(own, v.rip, f.code(a, rest), f.back(), p.placed);
+            have cut: f.code(a, rest).from(f.back()) = rest :=
+                match f {
+                    sysv => match rest { [] => Refl(), [_, .._] => Refl() },
+                    win_bx => match rest { [] => Refl(), [_, .._] => Refl() },
+                    win_si => match rest { [] => Refl(), [_, .._] => Refl() },
+                    linked => match rest { [] => Refl(), [_, .._] => Refl() },
+                };
+            rw(cut) in right;
+            rw(cut) in placed;
+            Program::mk(p.sound, right, placed)
+        }
+    }
+}

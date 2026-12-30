@@ -1,0 +1,69 @@
+// Apart from the link slot and one saved register, only the
+// CompCert layout writes memory. Its back pointer is not a C store.
+export import self::stack;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::State::Regs;
+import std::tactic::bv_decide;
+
+namespace C::EnumTest::Frame(f: Frame) {
+    fn home(v: View) → Linear {
+        match f {
+            win_si => v.gpr.rsi,
+            _ => v.gpr.rbx,
+        }
+    }
+
+    fn previous(v: View) → Bytewise {
+        let sp := f.reserve(v.gpr.rsp);
+        match f {
+            linked => v.mem.write(8, sp, sp + bv(32, 64)),
+            _ => v.mem,
+        }
+    }
+
+    fn stage(v: View) → View {
+        let sp := f.reserve(v.gpr.rsp);
+        let saved := f.previous(v).write(8, f.where(sp), f.home(v));
+        let r := v.gpr with { rsp = sp };
+        let regs := match f {
+            win_si => r with { rsi = wide(f.limit(v)) },
+            linked => r with { rax = sp + bv(32, 64), rbx = v.gpr.rsi },
+            _ => r with { rbx = wide(f.limit(v)) },
+        };
+        v with { gpr = regs, mem = saved }
+    }
+
+    fn before(v: View) → View { f.stage(v).at(v.rip + bv(f.site(), 64)) }
+
+    fn enter(a: ℕ, v: View) → View { f.stage(v).called(f.resume(v), f.entry(a, v)) }
+
+    fn stage_address(sp: Linear) → Linear {
+        match f {
+            linked => f.reserve(sp) + bv(8, 64),
+            _ => Relay::down(sp),
+        }
+    }
+
+    theorem same(sp: Linear): f.stage_address(sp) = f.where(f.reserve(sp)) {
+        match f { sysv => Refl(), win_bx => by bv_decide, win_si => by bv_decide, linked => Refl() }
+    }
+
+    theorem prepare(
+        { own: Rights }, { a: ℕ }, { rest: Code }, v: View,
+        p: Program(own, v.rip, f.code(a, rest)),
+        space: own.Writes(f.range(v)),
+    ): Eventually(own, Relay::Reached(f.before(v)), v) {
+        have start := Rights::writing(own := own, f.reserve(v.gpr.rsp), 8, λ i hit => space(i, f.base(v, i, hit)));
+        have slot := Rights::writing(own := own, f.where(f.reserve(v.gpr.rsp)), 8, λ i hit => space(i, f.local(v, i, hit)));
+        rw(-f.same) in slot;
+        Program::run(own := own, base := v.rip, lines := f.code(a, rest), p, [f.site()],
+            Relay::Reached(f.before(v)), 0, v, Linear::plus_zero(v.rip).symm,
+            match f {
+                sysv => λ us => (slot, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())),
+                win_bx => λ us => (slot, Relay::Reached::mk(Refl(), Refl(), { rw(Frame::before, Frame::stage, -Frame::same); Refl() }, Refl(), Refl(), Refl())),
+                win_si => λ us => (slot, Relay::Reached::mk(Refl(), Refl(), { rw(Frame::before, Frame::stage, -Frame::same); Refl() }, Refl(), Refl(), Refl())),
+                linked => λ us => (start, (slot, Relay::Reached::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))),
+            })
+    }
+}

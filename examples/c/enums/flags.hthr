@@ -1,0 +1,29 @@
+// Four possible instruction choices after the call. Unsigned order
+// uses the borrow flag, signed order also accounts for overflow.
+// Operand order is reversed in two of the sequences.
+export import self::conversion;
+import std::tactic::bv_decide;
+import std::data::bitvec::signed;
+import x86::Arith::Scalar;
+import x86::Thread::Compare;
+import x86::Init::Basic;
+
+namespace C::EnumTest {
+    fn overflow(a, b: u32) → Bool { Bits::msb((a ⊕ b) & (a ⊕ (a - b))) }
+
+    theorem cmp_below(a, b: u32): Compare::borrow(a, b) = a.unsigned_lt_bit(b) {
+        Compare::below32(a, b)
+    }
+
+    theorem cmp_higher(a, b: u32):
+        ! (Compare::borrow(a, b) || beq(a - b, bv(0, 32))) = b.unsigned_lt_bit(a)
+    { rw(Compare::below32); by bv_decide }
+
+    theorem cmp_less(a, b: u32):
+        bne(Bits::msb(a - b), overflow(a, b)) = a.signed_lt_bit(b)
+    { rw(overflow); by bv_decide }
+
+    theorem cmp_greater(a, b: u32):
+        (! beq(a - b, bv(0, 32)) && beq(Bits::msb(a - b), overflow(a, b))) = b.signed_lt_bit(a)
+    { rw(overflow); by bv_decide }
+}

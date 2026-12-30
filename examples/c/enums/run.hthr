@@ -1,0 +1,77 @@
+// Relate a call all the way from the original C heap to the full
+// return register. Only the caller's scratch range may change.
+export import self::input;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::State::Regs;
+
+namespace C::EnumTest {
+    struct Answer(p: Plan, own: Rights, v: View, h: Input(p, own, v), last: View) {
+        returned: HasReturned(v, last),
+        vectors: last.vec = v.vec,
+        si: last.gpr.rsi = v.gpr.rsi,
+        di: last.gpr.rdi = v.gpr.rdi,
+        outside: (x: Linear) → (p.form.frame().range(v).Has(x) → Empty) → last.mem(x) = v.mem(x),
+        represented: h.layout.RepresentsPointers(h.mem, last.mem),
+        result: last.gpr.rax = wide(h.answer()),
+        behavior: (y: u32) → (after: Store::Pointers::Heap) →
+            (p.client.Returns(p.getter, p.profile, h.space, h.mem, h.a, p.form.frame().limit(v), y, after)
+                ↔ (y = h.answer() ∧ after = h.mem)),
+    }
+
+    namespace Evidence(
+        { p: Plan }, { l: Link }, { file: List<Byte> }, { values: List<ℕ> },
+        proof: Evidence(p, l, file, values)
+    ) {
+        theorem complete(
+            { own: Rights }, { v: View }, h: Input(p, own, v),
+            { x, w: View }, got: h.middle(x, w),
+            back: Back(p.form.frame(), p.call, v, w),
+            last: View, done: p.form.done(w, last),
+        ): Answer(p, own, v, h, last) {
+            let f := p.form.frame();
+            have memory: last.mem = f.enter(p.call, v).mem := done.memory.trans(back.memory);
+            have outside: (i: Linear) → (f.range(v).Has(i) → Empty) → last.mem(i) = v.mem(i) :=
+                λ i away => cong_fn(λ (m: Bytewise) => m(i), memory).trans(f.keeps(p.call, v, i, away));
+            have returned: HasReturned(v, last) := {
+                have rsp: f.reload(w).gpr.rsp = v.gpr.rsp := { rw(back.restored); Refl() };
+                have saved: f.reload(w).saved() = v.saved() := { rw(View::saved, back.restored); Refl() };
+                ⟨done.back.rip.trans(back.top), { rw(-rsp); done.back.rsp }, done.back.saved.trans(saved),
+                    done.back.kept.trans(back.kept), done.back.up⟩
+            };
+            ⟨returned, done.vectors.trans(back.vectors),
+                done.si.trans(cong_fn(λ (r: Gprs) => r.rsi, back.restored)),
+                done.di.trans(cong_fn(λ (r: Gprs) => r.rdi, back.restored)),
+                outside, λ a live y at => outside(h.layout.at(a), h.clear(a, live)).trans(h.at.memory(a, live, y, at)),
+                done.result.trans(output(proof, h, x := x, got, back)),
+                p.client.behavior(p.getter, p.profile, h.space, h.mem, h.a, h.value, f.limit(v), proof.parsed,
+                    h.valid, got.right.right)⟩
+        }
+
+        theorem run(
+            own: Rights, sound: Rights::Sound(own),
+            v: View, bias: Linear, image: Loaded(l, own, bias, v),
+            h: Input(p, own, v),
+        ): Eventually(own, Answer(p, own, v, h), v) {
+            let post := Answer(p, own, v, h);
+            let f := p.form.frame();
+            have loaded := maps(proof, own, sound, image);
+            have started := f.start(p.call, p.form.tail(), v, loaded.program, h.writable, loaded.enter);
+            Eventually::then(own := own, P := Relay::Reached(f.enter(p.call, v)), Q := post, v := v,
+                started, λ x begun => {
+                    have call := f.called(own := own, a := p.call, v := v, x := x, begun, h.writable, h.call.up, loaded.resume);
+                    have at: x.rip = f.entry(p.call, v) := begun.rip;
+                    have ran := Field::Certificate::get(proof.getter, h.space, h.mem, h.a,
+                        Field::Value::unsigned(h.value.to_nat()), h.layout, own, sound, x, call,
+                        { rw(at); loaded.callee }, h.prepare(begun), h.tag, h.access);
+                    Eventually::then(own := own, P := h.middle(x), Q := post, v := x, ran, λ w got => {
+                        have back := resumed(f := f, a := p.call, v := v, x := x, begun, w := w, got.left);
+                        have end := finish(own := own, p.form, w, { rw(back.rip); loaded.tail },
+                            back.ready(h.call, h.writable));
+                        Eventually::weaken(own := own, P := p.form.done(w), Q := post, v := w, end,
+                            λ last done => proof.complete(h, x := x, got, back, last, done))
+                    })
+                })
+        }
+    }
+}

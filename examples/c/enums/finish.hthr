@@ -1,0 +1,96 @@
+// The tail restores the saved register, produces a full C int, and
+// returns to the address above the caller's frame. No assumptions on
+// the high bits of the getter result or the incoming int are needed.
+export import self::boolean;
+export import self::stack;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::EnumTest {
+    struct Finished(v: View, answer: Linear, last: View) {
+        back: HasReturned(v, last),
+        vectors: last.vec = v.vec,
+        si: last.gpr.rsi = v.gpr.rsi,
+        di: last.gpr.rdi = v.gpr.rdi,
+        memory: last.mem = v.mem,
+        result: last.gpr.rax = answer,
+    }
+
+    struct Ready(f: Frame, own: Rights, w: View) {
+        saved: own.Reads(Relay::slot(f.where(w.gpr.rsp))),
+        call: Called(own, f.reload(w)),
+    }
+
+    fn Form::done(e: Form, w: View) → View → Sort {
+        Finished(e.frame().reload(w), e.output(w))
+    }
+
+    theorem finish(
+        { own: Rights }, e: Form, w: View,
+        p: Program(own, w.rip, e.tail()),
+        h: Ready(e.frame(), own, w),
+    ): Eventually(own, e.done(w), w) {
+        have save := Rights::reading(own := own, e.frame().where(w.gpr.rsp), 8, h.saved);
+        have ret := Rights::reading(own := own, e.frame().reload(w).gpr.rsp, 8, h.call.readable);
+        Program::run(own := own, base := w.rip, lines := e.tail(), p, [], e.done(w), 0, w, Linear::plus_zero(w.rip).symm,
+            match e {
+                gcc(t, k) => match t {
+                  sysv => match k {
+                    below => λ us => (save, (ret, (h.call.lands, Finished::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), h.call.up),
+                        Refl(), Refl(), Refl(), Refl(), al(w.gpr.rax, _, _, cmp_below(low(w.gpr.rbx), low(w.gpr.rax))))))),
+                    greater => λ us => (save, (ret, (h.call.lands, Finished::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), h.call.up),
+                        Refl(), Refl(), Refl(), Refl(), al(w.gpr.rax, _, _, cmp_greater(low(w.gpr.rax), low(w.gpr.rbx))))))),
+                    byte_greater => λ us => (save, (ret, (h.call.lands, Finished::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), h.call.up),
+                        Refl(), Refl(), Refl(), Refl(), al(wide(byte(w.gpr.rax)), _, _, cmp_byte_greater(w.gpr.rax, low(w.gpr.rbx))))))),
+                    byte_less => λ us => (save, (ret, (h.call.lands, Finished::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), h.call.up),
+                        Refl(), Refl(), Refl(), Refl(), al(wide(byte(w.gpr.rax)), _, _, cmp_byte_less(low(w.gpr.rbx), w.gpr.rax)))))),
+                  },
+                  windows => match k {
+                    below => λ us => (save, (ret, (h.call.lands, Finished::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), h.call.up),
+                        Refl(), Refl(), Refl(), Refl(), al(w.gpr.rax, _, _, cmp_below(low(w.gpr.rbx), low(w.gpr.rax))))))),
+                    greater => λ us => (save, (ret, (h.call.lands, Finished::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), h.call.up),
+                        Refl(), Refl(), Refl(), Refl(), al(w.gpr.rax, _, _, cmp_greater(low(w.gpr.rax), low(w.gpr.rbx))))))),
+                    byte_greater => λ us => (save, (ret, (h.call.lands, Finished::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), h.call.up),
+                        Refl(), Refl(), Refl(), Refl(), al(wide(byte(w.gpr.rax)), _, _, cmp_byte_greater(w.gpr.rax, low(w.gpr.rbx))))))),
+                    byte_less => λ us => (save, (ret, (h.call.lands, Finished::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), h.call.up),
+                        Refl(), Refl(), Refl(), Refl(), al(wide(byte(w.gpr.rax)), _, _, cmp_byte_less(low(w.gpr.rbx), w.gpr.rax)))))),
+                  },
+                },
+                clang(t, k) => match t {
+                  sysv => match k {
+                    higher => λ us => (save, (ret, (h.call.lands, Finished::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), h.call.up),
+                        Refl(), Refl(), Refl(), Refl(), cl(w.gpr.rcx, _, _, cmp_higher(low(w.gpr.rax), low(w.gpr.rbx))))))),
+                    greater => λ us => (save, (ret, (h.call.lands, Finished::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), h.call.up),
+                        Refl(), Refl(), Refl(), Refl(), cl(w.gpr.rcx, _, _, cmp_greater(low(w.gpr.rax), low(w.gpr.rbx))))))),
+                    byte_less => λ us => (save, (ret, (h.call.lands, Finished::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), h.call.up),
+                        Refl(), Refl(), Refl(), Refl(), on_zero(w.gpr.rax, _, _, cmp_byte_less(low(w.gpr.rbx), w.gpr.rax)))))),
+                  },
+                  windows => match k {
+                    higher => λ us => (save, (ret, (h.call.lands, Finished::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), h.call.up),
+                        Refl(), Refl(), Refl(), Refl(), cl(w.gpr.rcx, _, _, cmp_higher(low(w.gpr.rax), low(w.gpr.rsi))))))),
+                    greater => λ us => (save, (ret, (h.call.lands, Finished::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), h.call.up),
+                        Refl(), Refl(), Refl(), Refl(), cl(w.gpr.rcx, _, _, cmp_greater(low(w.gpr.rax), low(w.gpr.rsi))))))),
+                    byte_less => λ us => (save, (ret, (h.call.lands, Finished::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), h.call.up),
+                        Refl(), Refl(), Refl(), Refl(), on_zero(w.gpr.rax, _, _, cmp_byte_less(low(w.gpr.rsi), w.gpr.rax)))))),
+                  },
+                },
+                compcert => λ us => (save, (ret, (h.call.lands, Finished::mk(
+                        HasReturned::mk(Refl(), Refl(), Refl(), Refl(), h.call.up),
+                        Refl(), Refl(), Refl(), Refl(), al(w.gpr.rax, _, _, cmp_greater(low(w.gpr.rax), low(w.gpr.rbx))))))),
+            })
+    }
+}

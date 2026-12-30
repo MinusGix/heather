@@ -12,13 +12,31 @@ import json
 from pathlib import Path
 import subprocess
 
-from k1 import HERE
+from k1 import HERE, ROOT
 from libuv import Build
 from read import sha256
 
 
 CLIENT = HERE / "enums"
 GETTERS = "uv-data-getter-setters.c"
+
+
+def measure(directory, run, compiler, opts, short):
+    """Require the caller's C type independently of both outputs and instruction selection."""
+    kind, expected = (("signed_int", "int") if compiler == "ccomp" else
+                      ("unsigned_char", "unsigned char") if short else ("unsigned_int", "unsigned int"))
+    probe = directory / f"{compiler}-types.i"
+    src = directory / f"{compiler}.i"
+    obj = directory / f"{compiler}-types.o"
+    probe.write_bytes(src.read_bytes() + f"""
+_Static_assert((unsigned char)-1 == 255 && sizeof(int) == 4, "int");
+_Static_assert(sizeof(uv_handle_type) == {1 if short else 4}, "enum width");
+_Static_assert(_Generic((uv_handle_type)0, {expected}: 1, default: 0) == 1, "enum type");
+_Static_assert(_Generic(uv_handle_get_type((const uv_handle_t *)0), {expected}: 1, default: 0) == 1, "getter");
+""".encode())
+    run(*opts, "-c", probe, "-o", obj)
+    return {"profile": kind, "source": str(src), "source_sha256": sha256(src.read_bytes()),
+            "probe_sha256": sha256(probe.read_bytes()), "object_sha256": sha256(obj.read_bytes())}
 
 
 def getter(source, build):
@@ -47,7 +65,7 @@ def test(opt, short):
     source = gcc.source / "src" / GETTERS
     mode = ["-std=gnu11", "-O3", "-fno-strict-aliasing"] + (["-fshort-enums"] if short else [])
     include = ["-I", gcc.source / "include"]
-    callers, getters = {}, {}
+    callers, getters, profiles, requests = {}, {}, {}, {}
     for build in (gcc, clang):
         opts = [build.cc, *build.flags, *mode]
         expanded = directory / (build.name + ".i")
@@ -55,13 +73,19 @@ def test(opt, short):
         run(*opts, *include, "-E", CLIENT / "compare.c", "-o", expanded)
         run(*opts, "-x", "cpp-output", "-c", expanded, "-o", obj)
         callers[build.name] = obj
+        profiles[build.name] = measure(directory, run, build.name, opts, short)
         if opt.build and not short:
             build.report = opt.build.resolve() / build.name / "audit"
             getters[build.name] = getter(source, build)
+            requests[build.name] = {"inventory": str(build.report / "inventory.json")}
         else:
             member = directory / (build.name + "-getters" + build.object)
             run(*opts, *include, "-c", source, "-o", member)
             getters[build.name] = member
+            commands = directory / (build.name + "-commands.json")
+            commands.write_text(json.dumps([{"directory": str(directory), "arguments": invocations[-1],
+                                            "file": str(source), "output": str(member)}], indent=2) + "\n")
+            requests[build.name] = {"database": str(commands)}
     if opt.compcert and not short:
         cc = opt.compcert.resolve()
         opts = [cc / "ccomp", "-std=c18", "-O2", "-D_FILE_OFFSET_BITS=64", "-D_GNU_SOURCE",
@@ -72,6 +96,7 @@ def test(opt, short):
         run(*opts, "-c", source, "-o", "ccomp-getters.o")
         callers["ccomp"] = directory / "ccomp-caller.o"
         getters["ccomp"] = directory / "ccomp-getters.o"
+        profiles["ccomp"] = measure(directory, run, "ccomp", [cc / "ccomp", "-std=c18", "-O2"], False)
 
     # The driver always uses GCC. Only the two selected objects vary.
     driver = directory / ("driver" + gcc.object)
@@ -90,10 +115,17 @@ def test(opt, short):
             if (signed == n) == (unsigned == n) or implicit != int(signed == n) or diff != n - signed:
                 raise ValueError(f"could not identify one comparison rule for {exe}: {result}")
             profile = "signed" if signed == n else "unsigned"
+            if (n, profile, diff) != (73854, "signed", 0) and (n, profile, diff) != (73854, "unsigned", 36901):
+                raise ValueError(f"unexpected test population for {exe}: {result}")
+            if (profile == "unsigned") != (profiles[caller]["profile"] == "unsigned_int"):
+                raise ValueError(f"comparison disagrees with caller's measured enum type in {exe}")
             inventory[str(exe)] = sha256(exe.read_bytes())
             print(directory.name, caller, tag, profile, n, "comparisons,", diff, "differ from the cast", flush=True)
             yield [directory.name, caller, tag, width, offset, v, implicit, explicit, profile, n, diff]
     (directory / "hashes.json").write_text(json.dumps(inventory, indent=2) + "\n")
+    manifest = {"target": "mingw" if opt.windows else "linux", "callers": profiles,
+                "getters": {key: {**info, "object": str(getters[key])} for key, info in requests.items()}}
+    (directory / "inputs.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 
 def main():
@@ -104,9 +136,12 @@ def main():
     cli.add_argument("--windows", action="store_true")
     cli.add_argument("--sysroot", type=Path, help="x86_64-w64-mingw32 root for Windows Clang")
     cli.add_argument("--compcert", type=Path, help="include a Linux CompCert build containing ccomp")
+    cli.add_argument("--prove", action="store_true", help="check linked callers with both GCC and Clang getter objects")
     opt = cli.parse_args()
     if opt.windows and (opt.compcert or not opt.sysroot):
         cli.error("the Windows run requires --sysroot and has no CompCert build")
+    if opt.prove and Path.cwd() != ROOT:
+        cli.error("run from the Heather repository root")
     try:
         opt.out.mkdir(parents=True)
         with (opt.out / "comparisons.csv").open("w", newline="") as fp:
@@ -115,7 +150,10 @@ def main():
                             "cast_above_minus_one", "profile", "cases", "different"])
             for short in (False, True):
                 table.writerows(test(opt, short))
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        if opt.prove:
+            from enum_proofs import verify
+            verify(opt.out.resolve(), opt.out.resolve() / "proofs")
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         cli.error(str(exc))
 
 

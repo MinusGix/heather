@@ -1,0 +1,52 @@
+// SETcc writes a single byte. GCC zero-extends it afterwards. Clang
+// sometimes clears another register first, so each partial write has
+// to be justified separately.
+export import self::program;
+import x86::Thread::Compare;
+import std::tactic::bv_decide;
+
+namespace C::EnumTest {
+    fn put(x: Linear, b: Bool) → Linear { x.splice(0, Bits::ofBool(8, b)) }
+
+    fn cleared(x: Linear) → Linear { wide(low(x) ⊕ low(x)) }
+
+    theorem al(old: Linear, bit, answer: Bool, eq: bit = answer):
+        wide(byte(put(old, bit))) = wide(result(answer))
+    {
+        have here := Bits::low8(old, Bits::ofBool(8, bit));
+        rw(byte, put, here, eq);
+        match answer { true => Refl(), false => Refl() }
+    }
+
+    theorem on_zero(old: Linear, bit, answer: Bool, eq: bit = answer):
+        put(cleared(old), bit) = wide(result(answer))
+    {
+        have zero: cleared(old) = bv(0, 64) := Bits::cleared(old);
+        rw(zero, eq);
+        match answer { true => Refl(), false => Refl() }
+    }
+
+    theorem cl(old: Linear, bit, answer: Bool, eq: bit = answer):
+        wide(low(put(cleared(old), bit))) = wide(result(answer))
+    {
+        rw(on_zero(old, bit, answer, eq), low, wide, Bits::low32);
+        Refl()
+    }
+
+    theorem cmp_byte_greater(x: Linear, b: u32):
+        (!beq(low(wide(byte(x))) - b, bv(0, 32)) &&
+            beq(Bits::msb(low(wide(byte(x))) - b), overflow(low(wide(byte(x))), b))) = b.signed_lt_bit(byte(x))
+    {
+        have same: low(wide(byte(x))) = byte(x) := Bits::low32(byte(x));
+        rw(same);
+        cmp_greater(byte(x), b)
+    }
+
+    theorem cmp_byte_less(b: u32, x: Linear):
+        bne(Bits::msb(b - low(wide(byte(x)))), overflow(b, low(wide(byte(x))))) = b.signed_lt_bit(byte(x))
+    {
+        have same: low(wide(byte(x))) = byte(x) := Bits::low32(byte(x));
+        rw(same);
+        cmp_less(b, byte(x))
+    }
+}

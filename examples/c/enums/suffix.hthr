@@ -1,0 +1,99 @@
+// Keep the instruction bytes and operand order together. The two
+// compilers also clear the high bits of a Boolean in different ways.
+export import self::prefix;
+export import self::flags;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Asm;
+
+namespace C::EnumTest {
+    inductive Gcc {
+        below,
+        greater,
+        byte_greater,
+        byte_less,
+    }
+
+    inductive Clang {
+        higher,
+        greater,
+        byte_less,
+    }
+
+    fn extend(b: ℕ, dst: Gpr) → AsmLine {
+        asm([0x0f, 0xb6, b], Instr::move(Move::extend(x86::Syntax::General::Sign::unsigned,
+            Size16Up::b32, dst, Size32Down::b8, RegMem::reg(Reg::low(Size::b8, Gpr::rax)))))
+    }
+
+    fn set(op, reg: ℕ, test: Cond, dst: Gpr) → AsmLine {
+        asm([0x0f, op, reg], Instr::bitOps(BitOps::setcc(test, RegMem::reg(Reg::low(Size::b8, dst)))))
+    }
+
+    fn cmp(b: ℕ, a, c: Gpr) → AsmLine { asm([0x39, b], Asm::cmp(Size::b32, a, c)) }
+
+    fn clear(b: ℕ, r: Gpr) → AsmLine { asm([0x31, b], Asm::alu(AluOp::xor, Size::b32, r, r)) }
+
+    fn leave → AsmLine { asm([0xc3], Asm::ret) }
+
+    fn bx → AsmLine { asm([0x5b], pop(Gpr::rbx)) }
+
+    fn release → AsmLine { asm([0x48, 0x83, 0xc4, 32], Relay::adjust_stack(AluOp::add, 32)) }
+
+    fn widen → AsmLine { extend(0xc0, Gpr::rax) }
+
+    fn Gcc::tail(k: Gcc, t: Object::Target) → Code {
+        let less := cmp(0xc3, Gpr::rbx, Gpr::rax);
+        let greater := cmp(0xd8, Gpr::rax, Gpr::rbx);
+        let test := match k {
+            below => set(0x92, 0xc0, Cond::below, Gpr::rax),
+            byte_less => set(0x9c, 0xc0, Cond::less, Gpr::rax),
+            _ => set(0x9f, 0xc0, Cond::greater, Gpr::rax),
+        };
+        let rest := match t {
+            sysv => [bx, test, widen, leave],
+            windows => [test, widen, release, bx, leave],
+        };
+        match k {
+            below => [less, ..rest],
+            greater => [greater, ..rest],
+            byte_greater => [widen, greater, ..rest],
+            byte_less => [widen, less, ..rest],
+        }
+    }
+
+    fn Clang::tail(k: Clang, t: Object::Target) → Code {
+        let less := match t {
+            sysv => cmp(0xcb, Gpr::rbx, Gpr::rcx),
+            windows => cmp(0xce, Gpr::rsi, Gpr::rcx),
+        };
+        let greater := match t {
+            sysv => cmp(0xd8, Gpr::rax, Gpr::rbx),
+            windows => cmp(0xf0, Gpr::rax, Gpr::rsi),
+        };
+        let test := match k {
+            higher => set(0x97, 0xc1, Cond::above, Gpr::rcx),
+            _ => set(0x9f, 0xc1, Cond::greater, Gpr::rcx),
+        };
+        let rest := match t {
+            sysv => [bx, leave],
+            windows => [release, asm([0x5e], pop(Gpr::rsi)), leave],
+        };
+        match k {
+            byte_less => [extend(0xc8, Gpr::rcx), clear(0xc0, Gpr::rax), less,
+                set(0x9c, 0xc0, Cond::less, Gpr::rax), ..rest],
+            _ => [clear(0xc9, Gpr::rcx), greater, test,
+                asm([0x89, 0xc8], Asm::mov(Size::b32, Gpr::rax, Gpr::rcx)), ..rest],
+        }
+    }
+
+    fn linked_tail → Code {
+        [
+            cmp(0xd8, Gpr::rax, Gpr::rbx),
+            set(0x9f, 0xc0, Cond::greater, Gpr::rax), widen,
+            asm([0x48, 0x8b, 0x5c, 0x24, 8], Asm::load(Size::b64, Gpr::rbx, slot_at(8))),
+            asm([0x48, 0x83, 0xc4, 24], Relay::adjust_stack(AluOp::add, 24)), leave,
+        ]
+    }
+}

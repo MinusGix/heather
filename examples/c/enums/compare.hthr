@@ -1,0 +1,84 @@
+// Exact answer for any two clients, including a cast inserted in
+// just one of them. Require the same getter and source inputs. Equality
+// of the tag values is a consequence of reading the common field.
+export import self::run;
+import std::core::bool;
+import std::data::bitvec::signed;
+import x86::Thread::View::{ View };
+
+namespace C::EnumTest {
+    theorem nonnegative(t: Compatible, x: u32, ok: t.admits(x)): x.sign_bit() = false {
+        match t generalizing (ok) {
+            signed_int => ok,
+            unsigned_int => ok,
+            unsigned_char => match sign: x.sign_bit() {
+                false => Refl(),
+                true => {
+                    have big := BitVec::half_le_to_nat_of_sign_true(31, x, sign);
+                    have little: x.to_nat() < 256 := ok;
+                    by omega
+                },
+            },
+        }
+    }
+
+    fn test(unsigned, a, b: Bool) → Bool { if unsigned { a } else { b } }
+
+    theorem select(i, j, a, b: Bool): test(i, a, b).xor(test(j, a, b)) = (i.xor(j) && a.xor(b)) {
+        match i {
+            false => match j {
+                false => Bool::xor_self(b),
+                true => match a { true => match b { true => Refl(), false => Refl() },
+                    false => match b { true => Refl(), false => Refl() } },
+            },
+            true => match j { false => Refl(), true => Bool::xor_self(a) },
+        }
+    }
+
+    theorem exact(a, b: Bool): (wide(result(a)) = wide(result(b))) ↔ a.xor(b) = false {
+        match a {
+            false => match b {
+                false => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+                true => ⟨λ bad => false_elim(impossible_ft(cong_fn(λ (x: u64) => x.head_bit(), bad))),
+                    λ bad => false_elim(impossible_tf(bad))⟩,
+            },
+            true => match b {
+                false => ⟨λ bad => false_elim(impossible_tf(cong_fn(λ (x: u64) => x.head_bit(), bad))),
+                    λ bad => false_elim(impossible_tf(bad))⟩,
+                true => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            },
+        }
+    }
+
+    fn Plan::unsigned(p: Plan) → Bool { p.profile.unsigned(p.client.cast) }
+
+    struct SameInput(
+        p, q: Plan, own, other: Rights, v, w: View, h: Input(p, own, v), j: Input(q, other, w),
+    ) {
+        getter: p.getter = q.getter,
+        space: h.space = j.space,
+        heap: h.mem = j.mem,
+        address: h.a = j.a,
+        limit: p.form.frame().limit(v) = q.form.frame().limit(w),
+    }
+
+    theorem same_register(
+        { p, q: Plan }, { own, other: Rights }, { v, w, x, y: View },
+        { h: Input(p, own, v) }, { j: Input(q, other, w) },
+        same: SameInput(p, q, own, other, v, w, h, j),
+        left: Answer(p, own, v, h, x), right: Answer(q, other, w, j, y),
+    ): (x.gpr.rax = y.gpr.rax) ↔ (p.unsigned().xor(q.unsigned()) && p.form.frame().limit(v).sign_bit()) = false {
+        have got := j.tag;
+        rw(-same.getter, -same.space, -same.heap, -same.address) in got;
+        have eq := Field::Kind::only(p.getter.defn.kind, h.space, h.mem, Store::offset(h.a, p.getter.member.offset),
+            Field::Value::unsigned(h.value.to_nat()), Field::Value::unsigned(j.value.to_nat()), h.tag, got);
+        have value: j.value = h.value := BitVec::to_nat_inj(cong_fn(number, eq));
+        let n := p.form.frame().limit(v);
+        have diff := difference(h.value, n, nonnegative(p.profile, h.value, h.valid));
+        have bits := select(p.unsigned(), q.unsigned(), n.unsigned_lt_bit(h.value), n.signed_lt_bit(h.value));
+        rw(left.result, right.result, Input::answer, -same.limit, value);
+        have event := exact(above(p.profile, p.client.cast, h.value, n), above(q.profile, q.client.cast, h.value, n));
+        have condition := bits.trans(cong_fn(λ (b: Bool) => p.unsigned().xor(q.unsigned()) && b, diff));
+        ⟨λ hit => condition.symm.trans(event.mp(hit)), λ h => event.mpr(condition.trans(h))⟩
+    }
+}
