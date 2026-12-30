@@ -1,6 +1,5 @@
-// Specialize the ordinary proof emitted by heather build to the exact
-// System V signature of find_byte. The routines in the file have internal
-// numbers. No layout or instruction bytes of the vector loop are assumed.
+// Project a System V call returning a single word from the proof
+// emitted by heather build. Routine numbers come from the file.
 export import self::search;
 export import std::word;
 export import x86::Base::Bits;
@@ -36,10 +35,13 @@ import native::machine::names;
 import native::machine::convention;
 
 namespace C::Direct {
+    fn one_word(id: ℕ, params: List<Native::Ty>) → Native::Routine {
+        Native::Routine::mk(id, params, [[Native::Ty::word(Native::Width::w64)]])
+    }
+
     // A read-only list and a byte, with one result in RAX.
     fn scan(id: ℕ) → Native::Routine {
-        Native::Routine::mk(id, [Native::Ty::buffer(Native::Width::w8), Native::Ty::word(Native::Width::w8)],
-            [[Native::Ty::word(Native::Width::w64)]])
+        one_word(id, [Native::Ty::buffer(Native::Width::w8), Native::Ty::word(Native::Width::w8)])
     }
 
     // No writable arguments, no returned buffers, no slots in the outer
@@ -85,11 +87,11 @@ namespace C::Direct {
     }
 
     theorem value(
-        id: ℕ, result: u64, areas: ℕ → Range, l: ℕ, t: Native::Mach,
-        right: Native::AtLabel(areas, scan(id).ways)(Inl((result, ())))(
-            λ _ => Native::Way::mk(0, Native::few_of(scan(id).params), [])
+        id: ℕ, params: List<Native::Ty>, result: u64, areas: ℕ → Range, l: ℕ, t: Native::Mach,
+        right: Native::AtLabel(areas, one_word(id, params).ways)(Inl((result, ())))(
+            λ _ => Native::Way::mk(0, Native::few_of(one_word(id, params).params), [])
         )(l)(
-            Native::first_words(Native::all_inside(0, layout.conv(scan(id)).results), t)
+            Native::first_words(Native::all_inside(0, layout.conv(one_word(id, params)).results), t)
         ),
     ): t.at(0) = result {
         match l {

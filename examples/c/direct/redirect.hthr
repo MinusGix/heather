@@ -1,0 +1,65 @@
+// What happens to the existing compressBound wrapper if the dynamic
+// linker has installed the Heather export in the compressBound_z slot?
+// Both calls begin at the wrapper. Neither linker behavior nor loading
+// the right version of a library follows merely from its name.
+export import self::returns;
+export import examples::c::zobject::dispatch;
+import examples::c::size::{ compressBound_z };
+import examples::c::replacement;
+import examples::c::calls;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Direct {
+    fn words → List<Native::Ty> { [Native::Ty::word(Native::Width::w64)] }
+
+    // The export uses only the return address on the stack.
+    fn BoundExport(file: List<u8>, id: ℕ) → Sort(1) {
+        (own: Rights) → (address: List<u8> → Linear) → (l: Elf::Linked(file, own, address)) →
+            (n: u64) → Native::Handles(own, layout, 0, l.rodata(), address(b"compressBound_z"),
+                one_word(id, words), (n, ()), Inl((compressBound_z(n), ())))
+    }
+
+    struct Observed(v: View, frame: Range, w: View) {
+        returned: Post(v, frame, Bound::outcome(v.gpr.rdi), w),
+        original: Source::Wrapper(64, Bound::bound_z, v.gpr.rdi, w.gpr.rax),
+        replaced: Source::Wrapper(64, Bound::replacement, v.gpr.rdi, w.gpr.rax),
+    }
+
+    // Ready includes the equality between the actual word at the GOT
+    // slot and the address of the replacement, in arguments.arrived.at_.
+    struct Redirected(original: List<u8>, d: ZObject::Dispatch, file: List<u8>, id: ℕ) {
+        before: ZObject::Routed(original, d),
+        after: (own: Rights) → ZObject::Supports(own)
+            → (address: List<u8> → Linear) → (l: Elf::Linked(file, own, address))
+            → (f: Native::Frame(own)) → (v: View)
+            → ZObject::Resolved(own, v, d)
+                → Ready(own, f, id, 0, l.rodata(), address(b"compressBound_z"), words, (v.gpr.rdi, ()), v.at(d.destination(v)))
+                → Eventually(own, Observed(v, Native::frame_range(f)), v),
+    }
+
+    theorem redirect(
+        original: List<u8>, d: ZObject::Dispatch, file: List<u8>, id: ℕ,
+        before: ZObject::Routed(original, d),
+        export_: BoundExport(file, id),
+    ): Redirected(original, d, file, id) {
+        Redirected::mk(before, λ own cpu address linked f v loaded e => {
+            let n := v.gpr.rdi;
+            let frame := Native::frame_range(f);
+            let to := v.at(d.destination(v));
+            have done := one_result(own, f, id, 0, linked.rodata(), address(b"compressBound_z"), words,
+                (n, ()), compressBound_z(n), to, export_(own, address, linked, n), e);
+            ZObject::follow(linked.sound, cpu, d, v, loaded, Observed(v, frame),
+                Eventually::weaken(own := own, P := Post(to, frame, compressBound_z(n)),
+                    Q := Observed(v, frame), v := to, done, λ w r => {
+                        have answer := r.answer.trans(Bound::ahead(n));
+                        have back: HasReturned(v, w) := HasReturned::mk(r.returned.rip, r.returned.rsp,
+                            r.returned.saved, r.returned.kept, r.returned.up);
+                        have both := Source::wide(n);
+                        Observed::mk(Post::mk(back, answer, r.memory),
+                            j(answer.symm, λ y _ => Source::Wrapper(64, Bound::bound_z, n, y), both.left),
+                            j(answer.symm, λ y _ => Source::Wrapper(64, Bound::replacement, n, y), both.right))
+                    }))
+        })
+    }
+}

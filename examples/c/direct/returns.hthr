@@ -9,25 +9,25 @@ import native::machine::landed;
 import std::core::bool::{ impossible_ft };
 
 namespace C::Direct {
-    // All the caller's obligations at the entry point of the replacement.
-    struct Entry(own: Rights, f: Native::Frame(own), id, below: ℕ, home, at_: Linear, xs: List<u8>, c: u8, v: View) {
-        slots: f.slots = 1,
+    // One return word, no writes. The caller supplies the stack space
+    // for this signature and for any routines called below it.
+    struct Ready(own: Rights, f: Native::Frame(own), id, below: ℕ, home, at_: Linear,
+        params: List<Native::Ty>, args: Native::Vals(params), v: View) {
+        slots: f.slots = Native::all_slots(0, layout.conv(one_word(id, params))),
         enough: below <= f.under,
         clear: f.down = false,
         to: Linear,
         regs: ℕ → u64,
-        arguments: Native::HandedOver(own, f, layout, scan(id), home, at_, (xs, c, ()), to, regs, v),
+        arguments: Native::HandedOver(own, f, layout, one_word(id, params), home, at_, args, to, regs, v),
     }
 
-    theorem returns(
-        file: List<u8>, id, below: ℕ,
-        proof: Certified(file, id, below),
-        own: Rights, address: List<u8> → Linear, l: Elf::Linked(file, own, address), xs: List<u8>,
-        small: xs.len() < 2 ^ 64,
-        c: u8, f: Native::Frame(own), v: View,
-        e: Entry(own, f, id, below, l.rodata(), address(b"find_byte"), xs, c, v),
-    ): Eventually(own, Post(v, Native::frame_range(f), find_byte(xs, c)), v) {
-        have handed := proof(own, address, l, xs, small, c, f, e.slots, e.enough, e.to, e.regs, v, e.arguments);
+    theorem one_result(
+        own: Rights, f: Native::Frame(own), id, below: ℕ, home, at_: Linear, params: List<Native::Ty>,
+        args: Native::Vals(params), result: u64, v: View,
+        proof: Native::Handles(own, layout, below, home, at_, one_word(id, params), args, Inl((result, ()))),
+        e: Ready(own, f, id, below, home, at_, params, args, v),
+    ): Eventually(own, Post(v, Native::frame_range(f), result), v) {
+        have handed := proof(f, e.slots, e.enough, e.to, e.regs, v, e.arguments);
         // With no writable arguments, the separation test always succeeds.
         have back := handed.separate(λ i j different writes => false_elim(impossible_ft(writes)));
         have start := e.arguments.arrived;
@@ -38,7 +38,7 @@ namespace C::Direct {
         have sp: v.gpr.rsp = f.sp := start.sp.symm.trans(Linear::plus_zero(f.sp));
         Eventually::weaken(back.comes, λ w finish => {
             have ⟨label, t, h⟩ := finish;
-            have result := value(id, find_byte(xs, c), Native::under(back.areas, h.who_), label, t, h.results);
+            have at_zero := value(id, params, result, Native::under(back.areas, h.who_), label, t, h.results);
             have answer: w.gpr.rax = t.at(0) := Option::some_inj(h.home.regs(0, by omega));
             have preserved := saved(v, w, e.regs, t.at, start.regs, h.home.regs,
                 h.kept(0, by omega), h.kept(1, by omega), h.kept(2, by omega),
@@ -50,9 +50,25 @@ namespace C::Direct {
                 kept = h.home.kept.trans(start.kept.symm),
                 up = h.home.up(e.clear),
             );
-            Post::mk(done, answer.trans(result), λ a outside =>
+            Post::mk(done, answer.trans(at_zero), λ a outside =>
                 h.home.mem(a, outside).trans(h.mem.bytes(a,
                     λ _ writes _ => impossible_ft(writes), λ grows _ => no_growth(grows))))
         })
+    }
+
+    fn Entry(own: Rights, f: Native::Frame(own), id, below: ℕ, home, at_: Linear, xs: List<u8>, c: u8, v: View) → Sort {
+        Ready(own, f, id, below, home, at_, scan(id).params, (xs, c, ()), v)
+    }
+
+    theorem returns(
+        file: List<u8>, id, below: ℕ,
+        proof: Certified(file, id, below),
+        own: Rights, address: List<u8> → Linear, l: Elf::Linked(file, own, address), xs: List<u8>,
+        small: xs.len() < 2 ^ 64,
+        c: u8, f: Native::Frame(own), v: View,
+        e: Entry(own, f, id, below, l.rodata(), address(b"find_byte"), xs, c, v),
+    ): Eventually(own, Post(v, Native::frame_range(f), find_byte(xs, c)), v) {
+        one_result(own, f, id, below, l.rodata(), address(b"find_byte"), scan(id).params, (xs, c, ()), find_byte(xs, c), v,
+            proof(own, address, l, xs, small, c), e)
     }
 }
