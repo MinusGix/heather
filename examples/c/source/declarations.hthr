@@ -1,0 +1,41 @@
+// Parse a nonempty sequence of complete declarations in an existing
+// scope. Inputs are the values live on entry, including locals from a
+// surrounding block. The returned slots name the newly declared values.
+export import self::read;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source {
+    fn declarations(env: Types) → Parser<Text, Command> {
+        let first <- declaration(env);
+        let rest <- declaration(env).many();
+        Parser::pure(rest.foldl(Command::seq, first))
+    }
+
+    struct Open {
+        sig: Signature,
+        slots: List<Text × ℕ>,
+        stmt: Statement(sig),
+    }
+
+    fn read_declarations(
+        env: Types,
+        owner: Text,
+        result: ℕ,
+        inputs: List<Text × Param>,
+        imports: List<Prototype>,
+        input: Text,
+    ) → Option<Open> {
+        match tokens.whole(input) {
+            Err(_) => None,
+            Ok(words) => match declarations(env).whole(words) {
+                Err(_) => None,
+                Ok(group) => {
+                    let d := Definition::mk(result, owner, inputs, imports, None, group);
+                    let stmt <- d.statements();
+                    Some(Open::mk(d.signature(), group.slots(), stmt))
+                },
+            },
+        }
+    }
+}

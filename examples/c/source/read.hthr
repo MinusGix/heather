@@ -55,17 +55,23 @@ namespace C::Source {
 
     fn Body::graph(b: Body) → Function { Function::of_body(b.sig, b.stmt, b.closed) }
 
-    fn Definition::elaborate(d: Definition) → Option<Body> {
+    // An open statement sequence can continue into later code. Only
+    // a complete function has to rule out falling off the end.
+    fn Definition::statements(d: Definition) → Option<Statement(d.signature())> {
         let args := d.params.map(λ p => p.fst);
         let locals := d.body.slots().map(λ p => p.fst);
         let callees := d.imports.map(λ f => f.name);
         if distinct(args ++ locals ++ callees) && distinct([d.id, ..callees]) {
-            let stmt <- d.body.elaborate(d, []);
-            if ok: stmt.closed() = true {
-                Some(Body::mk(d.signature(), stmt, ok))
-            } else {
-                None
-            }
+            d.body.elaborate(d, [])
+        } else {
+            None
+        }
+    }
+
+    fn Definition::elaborate(d: Definition) → Option<Body> {
+        let stmt <- d.statements();
+        if ok: stmt.closed() = true {
+            Some(Body::mk(d.signature(), stmt, ok))
         } else {
             None
         }

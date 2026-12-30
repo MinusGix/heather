@@ -1,6 +1,6 @@
 // These refusals concern the small grammar. Some of the inputs are
 // perfectly good C and the Clang reader can accept a wider fragment.
-import self::read;
+import self::declarations;
 
 namespace C::Source {
     theorem wrong_name: read(b"g", b"size_t f(size_t n) { return n; }") = None { Refl() }
@@ -28,6 +28,24 @@ namespace C::Source {
     theorem octal: read(b"f", b"size_t f(size_t n) { return 010; }") = None { Refl() }
 
     theorem open_body: read(b"f", b"size_t f(size_t n) { size_t i=0; }") = None { Refl() }
+
+    fn region(input: Text) → Option<Open> {
+        read_declarations(standard, b"main", 32, [(b"n", Param::word(64))], [], input)
+    }
+
+    theorem can_resume: region(b"size_t a=n; size_t b=a;").is_some() = true { Refl() }
+
+    theorem region_empty: region(b"") = None { Refl() }
+
+    theorem region_shadowing: region(b"size_t n=0;") = None { Refl() }
+
+    theorem region_order: region(b"size_t a=b; size_t b=n;") = None { Refl() }
+
+    theorem region_extra: region(b"size_t a=n; return a;") = None { Refl() }
+
+    theorem region_effect: region(b"size_t a=n++;") = None { Refl() }
+
+    theorem region_undeclared: region(b"size_t a=other(n);") = None { Refl() }
 
     theorem missing: read(b"f", b"unsigned f(unsigned x) { unsigned y = g(x); return y; }") = None { Refl() }
 
