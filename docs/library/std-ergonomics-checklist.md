@@ -1,6 +1,6 @@
 # Standard Library Ergonomics, Workarounds & Small-Kernel Checklist
 
-Status: **Active** (successor to the completed [std-api-cleanup-plan.md](std-api-cleanup-plan.md), landed through `eacf50f`).
+Status: **Active** (successor to the completed [std-api-cleanup-plan.md](std-api-cleanup-plan.md), landed through `eacf50f`; Track 1A, non-`facts.rs` Track 1B, and all of Track 3 landed on `std-ergonomics-wave1` through `88741a1`).
 Priority tracks (per Minus, 2026-12-29): **Track 1 (tagged `lib/std/` elaborator/tactic workarounds)** and **Track 3 (Rule U top-offenders implicit burn-down)** first, followed by **Track 2 (`test theorem` sweep)** and **Track 4 (small-kernel `unfinished/std.txt` cliffs)**.
 Guardrails: fix root causes in `crates/` rather than adding library hacks; keep `scripts/test` and `heather fmt --check lib` green at every commit; update the `front_door.rs` Rule U ratchet as caps drop.
 
@@ -8,25 +8,25 @@ Guardrails: fix root causes in `crates/` rather than adding library hacks; keep 
 
 ## Track 1 — Burn Down Tagged `// workaround:` Sites in `lib/std/` (Priority)
 
-Every item below has live callers in `lib/std/` marked with `// workaround:` that can be simplified as soon as the elaborator/tactic root cause is fixed.
+Every item below had live callers in `lib/std/` marked with `// workaround:` (21 sites at baseline; **18 sites retired**, only the 3 `omega`/`facts.rs` sites remain, intentionally deferred until after the parallel perf session).
 
-### 1A. Elaborator / Notation / Unification Workarounds
-- [ ] **`[[set-literal-as-first-argument]]`** (7 files: `lib/std/finite/{counting,product,set,sum}.hthr`, `lib/std/graph/{examples,reach,shortest}.hthr`): fix solver crash (`solve.rs`) when a set literal `[x]` is the first argument of a call before its element type is known; simplify `FinSet::of([x])` back to `[x]`.
-- [ ] **`[[power-on-nat-leaves-a-universe]]`** (2 files: `lib/std/analysis/functions/{approx,approx/log}.hthr`): stop `2 ^ k` on `ℕ` from leaving an unsolved universe when ring classes are in scope; remove explicit instance workarounds.
-- [ ] **`[[instance-chosen-before-its-type]]`** (1 file: `lib/std/analysis/functions/rounded_series.hthr:103`): allow implicit instance resolution to wait until call-site types are solved (e.g. `bounded(same_refl(_))` at `Rat`).
-- [ ] **`[[compare-at-a-known-type]]`** (1 file: `lib/std/memory/table.hthr:36`): fix `<P: Compare>` calls at `ℕ` (fuel exhaustion) and `Pair<ℕ, K>` (silent type mismatch) so callers do not have to annotate `P` explicitly.
-- [ ] **`[[match-computes-the-goal-too-far]]`** (1 file: `lib/std/linear/power.hthr:17`): keep `match k` from unfolding `≈` in the goal past substitution of `k` (matching `if` behavior) so `rw`/`calc` work directly inside `match` arms on matrices/rationals.
-- [ ] **`[[refl-before-a-default-proof-is-found]]`** (1 file: `lib/std/linear/matrix.hthr:541`): solve default proof arguments in the statement before checking `Refl()` on functions with `decreases`.
-- [ ] **`[[equation-of-a-function-with-proof-arguments]]`** (1 file: `lib/std/memory/moving.hthr`): fix generated `*_eq` proof fuel blowup for `decreases` functions carrying proof arguments.
-- [ ] **Elaborator `Eq::trans` flipped-meta fast path** (`crates/elab-v2-arena/src/tactics/calc.rs::crossed`): catch flipped `Eq::trans` arguments when one side is still an unsolved metavariable (`from: a = b`, `to: b = ?m`) so `fits_goal` flips without eagerly unfolding `a` (noticed on `Quads.hthr:91` and `wide.hthr:139`).
+### 1A. Elaborator / Notation / Unification Workarounds — **Complete (8 / 8)**
+- [x] **`[[set-literal-as-first-argument]]`** (`e79f411`, closed; 7 files simplified back to `[x]`, regression tests added).
+- [x] **`[[power-on-nat-leaves-a-universe]]`** (`491e2bc`, closed; 2 files simplified to `2 ^ k`, regression tests added).
+- [x] **`[[instance-chosen-before-its-type]]`** (`1f664ed`, closed; `rounded_series.hthr` simplified, regression tests added).
+- [x] **`[[compare-at-a-known-type]]`** (`1f664ed`, closed; `table.hthr` simplified, regression tests added).
+- [x] **`[[match-computes-the-goal-too-far]]`** (`44056ef`, `be69d3e`, closed; `power.hthr` simplified, `is_declared_relation` guard added so non-relation predicates still unfold cleanly).
+- [x] **`[[refl-before-a-default-proof-is-found]]`** (`44056ef`, closed; `matrix.hthr` simplified, regression tests added).
+- [x] **`[[equation-of-a-function-with-proof-arguments]]`** (`f45efc5`, closed; `moving.hthr` comment removed, `decreases` Fuel/Depth tactic-view fallback + identity `J` skip + `decreases_equation_with_proof_arguments` test added).
+- [x] **Elaborator `Eq::trans` flipped-meta fast path** (`be69d3e`; `calc.rs::crossed`/`half_crossed` + `retry.rs` fast defer + `turned.hthr` `theorem first` regression).
 
-### 1B. Tactic Workarounds (`omega`, `rw`, `linarith`)
-- [ ] **`[[by-rw-refuses-an-open-universe]]`** (1 file: `lib/std/memory/hash_map.hthr:415`): allow `by rw(…)` to accept proofs when a goal type still has an open universe variable.
-- [ ] **`[[omega-five-subtractions]]`** (1 file: `lib/std/text/lines.hthr:381`): lift/fix the 4-subtraction cliff in `omega` (and give a real resource/limit message rather than "not arithmetic"); remove named-difference workarounds in `lines.hthr`.
-- [ ] **`[[omega-takes-the-general-rule-first]]`** (1 file: `lib/std/data/bitvec/natural.hthr:53`): prefer more specific `register omega` rules (e.g. `u64.Fits(n)`) over general class rules (`N.Fits(n)`) so concrete word bounds stay `2 ^ 64` instead of unfolding `u64.limit`.
-- [ ] **`[[omega-closes-arbitrary-goal-by-contradiction]]`** (1 file: `lib/std/cost/native/claim.hthr:398`): let `omega` close arbitrary goals when linear arithmetic hypotheses are contradictory (and audit remaining `false_elim(by omega)` sites).
-- [ ] **`[[linarith-inverse-proofs]]`** (1 file: `lib/std/analysis/functions/log.hthr:124`): treat `K.inv(x, p)` with different non-zero proofs `p` as the same unknown in `linarith` (matching `ring`).
-- [ ] **Verify/retire closed `[[omega-large-literals]]` sites** (2 lines in `lib/std/number/words.hthr:281,306`): issue is already closed; check if `by omega` now closes both `room` obligations directly and drop the stale comments.
+### 1B. Tactic Workarounds (`omega`, `rw`, `linarith`) — **3 / 6 Done; 3 `omega` (`facts.rs`) Deferred**
+- [x] **`[[by-rw-refuses-an-open-universe]]`** (`491e2bc`, closed; `hash_map.hthr:415` simplified, regression tests added).
+- [ ] **`[[omega-five-subtractions]]`** (1 file: `lib/std/text/lines.hthr:381`) — *deferred until after parallel perf session (`crates/elab-v2-arena/src/tactics/facts.rs` boundary)*.
+- [ ] **`[[omega-takes-the-general-rule-first]]`** (1 file: `lib/std/data/bitvec/natural.hthr:53`) — *deferred until after parallel perf session (`facts.rs` boundary)*.
+- [ ] **`[[omega-closes-arbitrary-goal-by-contradiction]]`** (1 file: `lib/std/cost/native/claim.hthr:398`) — *deferred until after parallel perf session (`facts.rs` boundary)*.
+- [x] **`[[linarith-inverse-proofs]]`** (`be69d3e`, closed; `tactics/relation.rs` + `tactics/ordered.rs` inverse aliasing, `log.hthr` simplified to `by linarith(sub_le(...))`, `division.hthr` regression tests added).
+- [x] **Verify/retire closed `[[omega-large-literals]]` sites** (`be69d3e`; `lib/std/number/words.hthr:281,306` now close directly via `by omega`).
 
 ---
 
@@ -41,22 +41,26 @@ Pilot in Wave 5 converted 70 inline examples across 23 modules. Remaining unimpo
 
 ---
 
-## Track 3 — Rule U (`no_new_inferable_explicit_params`) Top-Offenders Burn-Down (Priority)
+## Track 3 — Rule U (`no_new_inferable_explicit_params`) Burn-Down — **Complete (534 → 0 Hits!)**
 
-Current ratchet lives in `crates/k1-cli/tests/front_door.rs:825-958` (~350 total across 132 files, heavily concentrated in the top ~12 files). Every pass shrinks the `LEGACY` cap in `front_door.rs` in the same commit.
+Burned down the entire `LEGACY` table in `crates/k1-cli/tests/front_door.rs` from **534 hits across 131 files** to **`const LEGACY: &[(&str, usize)] = &[];` (0 hits across all of `lib/std`)** in four verified waves:
+- Wave 1 (`98d91fd`): `534 → 230` (`std/float`, `std/sys/machine`, `std/memory`, `std/data`, `std/codata`, etc.).
+- Wave 2 (`93c349e`): `230 → 97` (`std/data/bitvec`, `uf`/`array`/`lanes`/`map`, `cost`/`crypto`/`misc`, `bytes` + non-loop `std/core`).
+- Wave 3 (`a33884d`): `97 → 22` (`std/data/list/*`, `std/num/*` including `nat.hthr`, `int`, `rat`, `creal`).
+- Wave 4 (`88741a1`): `22 → 0` (`std/core/{loop,range,source}.hthr` + `known_call_named` in `condition.rs`/`loops.rs` so `{ l }` stays implicit without beta-reducing the loop placeholder).
 
 ### 3A. Highest-Value User-Facing Core / Data Files
-- [ ] `lib/std/num/nat.hthr` (**37** hits) — highest caller payoff; run as a dedicated focused pass.
-- [ ] `lib/std/core/loop.hthr` (**16** hits) + `lib/std/core/{bool,option,range,fintype_card,when}.hthr` (**23** combined).
-- [ ] `lib/std/data/bitvec/{div,facts,bounds,sint,nat}.hthr` (**34** combined; `div.hthr` alone has 15).
-- [ ] `lib/std/data/list/list.hthr` (**13** hits) + `lib/std/data/vec/ring_buffer.hthr` (**17** hits).
-- [ ] `lib/std/data/hash/swiss/{ctrl,model,probe}.hthr` (**17** combined) + `lib/std/data/uf/union_find.hthr` (**9**) + `lib/std/data/tree/seg_tree.hthr` (**6**).
+- [x] `lib/std/num/nat.hthr` and `lib/std/num/*` (`a33884d`).
+- [x] `lib/std/core/loop.hthr`, `lib/std/core/range.hthr`, `lib/std/core/source.hthr` (`88741a1`), and `lib/std/core/{bool,option,fintype_card,when}.hthr` (`93c349e`).
+- [x] `lib/std/data/bitvec/{div,facts,bounds,sint,nat}.hthr` (`93c349e`).
+- [x] `lib/std/data/list/{list,annotate,words}.hthr` (`a33884d`) + `lib/std/data/vec/ring_buffer.hthr` (`98d91fd`).
+- [x] `lib/std/data/hash/swiss/{ctrl,model,probe}.hthr` (`98d91fd`) + `lib/std/data/uf/union_find.hthr` (`93c349e`) + `lib/std/data/tree/seg_tree.hthr` (`98d91fd`).
 
 ### 3B. Float, Memory, Crypto & Sys Heavy-Hitters
-- [ ] `lib/std/float/{eft,p3109/codes,round/at,float,project,round/real,elementary/trig_law,round/core,dyadic}.hthr` (**123** combined — `eft.hthr` 42, `p3109/codes.hthr` 30, `round/at.hthr` 12).
-- [ ] `lib/std/memory/heap/{blocks,table,bits,right,needs}.hthr` (**37** combined; `blocks.hthr` 13, `table.hthr` 10).
-- [ ] `lib/std/sys/machine/{list_path,memory,array_path,part,footprint_frame,access_frame,stored}.hthr` (**37** combined).
-- [ ] `lib/std/crypto/{sha2,sha2_stream}.hthr` (**15** combined).
+- [x] `lib/std/float/*` (`98d91fd`).
+- [x] `lib/std/memory/*` (`98d91fd`).
+- [x] `lib/std/sys/machine/*` (`98d91fd`).
+- [x] `lib/std/crypto/*` (`93c349e`).
 
 ---
 
