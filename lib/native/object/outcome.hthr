@@ -1,6 +1,7 @@
 // What `heather build` asks the kernel to work out before it writes a file and its proof.
 // Nothing rests on those answers: they are only what the proof is then tried with.
 import std::core;
+import std::core::bool::{ impossible_ft };
 import std::core::logic;
 import std::core::result::{ Ok, Err };
 import std::num::nat;
@@ -36,6 +37,9 @@ import native::machine::x86;
 import native::machine::separate;
 import native::machine::names;
 import native::machine::ins;
+import native::elf::note;
+import native::archive::format;
+import native::archive::write;
 import self::format;
 import self::write;
 import self::placed;
@@ -43,6 +47,7 @@ import self::reloc;
 import self::exported;
 import self::guarded;
 import self::header;
+import self::rust;
 
 namespace Native {
     // ## Why there is no code
@@ -167,19 +172,10 @@ namespace Native {
     // ## Where a routine is
 
     // Every routine is compiled by itself, at the place `alone`. So what comes out doesn't change with the
-    // rest of the program, and `heather build` puts them together. In inline mode, the places in the code that
-    // say how far something outside is are the last 4 bytes of a call or RIP-relative `lea`. In relocatable
-    // `.o` mode, only `0xe8` calls are patched into `.text`; `lea` displacements stay zero and are emitted
-    // as `SHT_RELA` (`R_X86_64_PC32`) entries targeting `.rodata`.
+    // rest of the program, and `heather build` puts them together. Only `0xe8` calls are patched directly
+    // into `.text`; RIP-relative `lea` displacements for constants stay zero and are emitted as `SHT_RELA`
+    // (`R_X86_64_PC32`) entries targeting `.rodata`.
     fn alone → ℕ { 536870912 }
-
-    fn refers(bytes: List<Byte>) → Bool {
-        match bytes {
-            [a, b, c, .._] =>
-                if BitVec::to_nat(a) = 232 { true } else { and_then(Nat::eq_bool(BitVec::to_nat(b), 141), and_then(Nat::le_bool(BitVec::to_nat(c), 63), Nat::eq_bool(BitVec::to_nat(c) % 8, 5))) },
-            _ => false,
-        }
-    }
 
     fn refers_call(bytes: List<Byte>) → Bool {
         match bytes {
@@ -188,13 +184,12 @@ namespace Native {
         }
     }
 
-    fn references(inline: Bool, ls: List<AsmLine>) → ℕ → List<ℕ> {
+    fn references(ls: List<AsmLine>) → ℕ → List<ℕ> {
         match ls {
             [] => λ _ => [],
             [l, .._] with (rest) => λ k => {
                 let next := k + l.bytes.len();
-                let hit := if inline { refers(l.bytes) } else { refers_call(l.bytes) };
-                way(hit, [next - 4, ..rest(next)], rest(next))
+                way(refers_call(l.bytes), [next - 4, ..rest(next)], rest(next))
             },
         }
     }
@@ -218,11 +213,10 @@ namespace Native {
     // that each way to return gives back, the pairs of buffers that callers may not mix up
     // with the words that their test takes, its words of stack, where in a line of 64 bytes it starts
     // best, the routines that the compiler doesn't make and that it calls, the tables that it uses, where its
-    // code refers to something outside, its `.rodata` relocations (empty when `inline`), and its code.
+    // code calls another routine, its `.rodata` relocations, and its code.
     // Or a zero and the reason why there is none.
     fn outcome(
         rules: Optimize::Rules,
-        inline: Bool,
         all: Option<List<u8>>,
         doors: List<Entrance>,
         before: List<Placed>,
@@ -239,16 +233,15 @@ namespace Native {
         };
         let listed_tables := tables_of(parts);
         let trial :=
-            λ (facts: Facts) => layout_in(inline, Contents::mk(tables, given, before ++ [Placed::mk([], x, guard, 0, alone, facts, [], [])], doors));
+            λ (facts: Facts) => file_layout(Contents::mk(tables, given, before ++ [Placed::mk([], x, guard, 0, alone, facts, [], [])], doors));
         let own :=
-            own_summary(trial(Facts::mk([], [], 0)).conv, layout_in(inline, Contents::mk(tables, given, before, doors)).sums, better);
+            own_summary(trial(Facts::mk([], [], 0)).conv, file_layout(Contents::mk(tables, given, before, doors)).sums, better);
         let facts := Facts::mk(own.wrote, listed(x.f.ways.len())(own.back), 0);
         let o := trial(facts);
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
-        let site := if inline { Site::inline(alone, o.start) } else { Site::raw(alone, o.start) };
-        let lines := routine_lines(site, m.done, x.f.ways);
-        let refs := references(inline, lines)(0);
-        let relas := if inline { [] } else { routine_relas(0, m.done) };
+        let lines := routine_lines(Site::raw(alone, o.start), m.done, x.f.ways);
+        let refs := references(lines)(0);
+        let relas := routine_relas(0, m.done);
         answer(if m.ok { [as_byte(1), ..listed_bytes(facts.wrote) ++ [as_byte(facts.back.len()), ..back_bytes(facts.back) ++ listed_bytes(mixed(x.f, mixable(o, x.f))) ++ Bytes::write_le(8)(m.done.slots) ++ listed_bytes(best_starts(lines)) ++ listed_bytes(given.map(Given::name)) ++ Bytes::write_le(4)(listed_tables.len()) ++ sized(listed_tables) ++ Bytes::write_le(4)(refs.len()) ++ all_bytes(refs) ++ Bytes::write_le(4)(relas.len()) ++ rela_bytes(relas) ++ bytes_of_lines(lines)]] } else { [as_byte(0), ..unfit(m.ok, o.conv, o.sums, better)] })
     }
 
@@ -277,6 +270,64 @@ namespace Native {
         answer(if_there(Elf::object_extended(file_spec(all, es)), []))
     }
 
+    // Nothing if `write_object_with_extras` refuses the functions or extra sections.
+    fn file_outcome_with_extras(all: Contents, es: List<Export>, extras: List<Elf::ExtraSection>) → ℕ {
+        answer(if_there(Elf::write_object_with_extras(file_spec(all, es), extras), []))
+    }
+
+    // A one and the `.a` archive bytes, or a zero if `write_elf_archive` refuses the member.
+    fn archive_outcome(member_name, obj_bytes: List<u8>) → ℕ {
+        answer(match Native::Archive::write_elf_archive([Native::Archive::MemberSpec::simple(member_name, obj_bytes)]) {
+            None => [as_byte(0)],
+            Some(bytes) => [as_byte(1), ..bytes],
+        })
+    }
+
+    // Decidable check that `archive_bytes` equals `write_elf_archive([simple(member_name, obj_bytes)])`.
+    fn is_archive(member_name, obj_bytes, archive_bytes: List<u8>) → Bool {
+        match Native::Archive::write_elf_archive([Native::Archive::MemberSpec::simple(member_name, obj_bytes)]) {
+            None => false,
+            Some(made) => Native::Archive::eq_bytes(made, archive_bytes),
+        }
+    }
+
+    theorem archive_is(
+        member_name, obj_bytes, archive_bytes: List<u8>,
+        h: is_archive(member_name, obj_bytes, archive_bytes) = true,
+    ):
+        Native::Archive::write_elf_archive([Native::Archive::MemberSpec::simple(member_name, obj_bytes)]) = Some(archive_bytes)
+    {
+        match w: Native::Archive::write_elf_archive([Native::Archive::MemberSpec::simple(member_name, obj_bytes)]) {
+            None => { rw(is_archive, w) in h; false_elim(impossible_ft(h)) },
+            Some(made) => {
+                rw(is_archive, w) in h;
+                cong_fn(Some, Native::Archive::eq_bytes_sound(made, archive_bytes, h))
+            },
+        }
+    }
+
+    // Complete round-trip, member preservation, and `"/"` symbol-table soundness + completeness
+    // for a single-member static archive emitted by `heather build --archive`.
+    fn ArchiveSound(member_name, obj_bytes, archive_bytes: List<u8>) → Sort {
+        ∃ arc: Native::Archive::Archive,
+            Native::Archive::read(archive_bytes) = Some(arc)
+                ∧ arc.members.map(λ m => Native::Archive::MemberSpec::mk(m.name, m.mtime, m.uid, m.gid, m.mode, m.body))
+            = [Native::Archive::MemberSpec::simple(member_name, obj_bytes)]
+                ∧ Native::Archive::SymtabSound(arc)
+                ∧ Native::Archive::SymtabComplete(arc)
+    }
+
+    theorem archive_symtab_sound(
+        member_name, obj_bytes, archive_bytes: List<u8>,
+        h: is_archive(member_name, obj_bytes, archive_bytes) = true,
+    ): ArchiveSound(member_name, obj_bytes, archive_bytes) {
+        Native::Archive::elf_archive_symtab_sound(
+            [Native::Archive::MemberSpec::simple(member_name, obj_bytes)],
+            archive_bytes,
+            archive_is(member_name, obj_bytes, archive_bytes, h),
+        )
+    }
+
     fn header_error_bytes(err: Header::HeaderError) → List<u8> {
         match err {
             invalid_ident(name) => [as_byte(0), as_byte(1), ..name],
@@ -293,6 +344,14 @@ namespace Native {
     // A one and the C99 header bytes, or a zero, error tag, and details if the header refuses the exports.
     fn header_outcome(all: Contents, entries: List<Header::ContentsEntry>) → ℕ {
         answer(match Header::emit_contents_header(all, entries) {
+            Ok(bytes) => [as_byte(1), ..bytes],
+            Err(err) => header_error_bytes(err),
+        })
+    }
+
+    // A one and the Rust Edition 2024 binding bytes, or a zero, error tag, and details if emission refuses the exports.
+    fn rust_outcome(all: Contents, entries: List<Header::ContentsEntry>) → ℕ {
+        answer(match Rust::emit_contents_rust(all, entries) {
             Ok(bytes) => [as_byte(1), ..bytes],
             Err(err) => header_error_bytes(err),
         })

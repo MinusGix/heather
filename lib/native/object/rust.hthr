@@ -1,0 +1,1370 @@
+// Verified Rust Edition 2024 FFI bindings emission (`heather build --rust <path>`)
+// from Heather's compiled `Export` / `Facts` / `Contents` IR and `Native::Header::ExportEntry`.
+//
+// Emits a self-contained, `#![no_std]`-compatible, warning-free Rust Edition 2024 module with:
+//   - `pub mod raw`: formally proved `#[repr(C)] #[derive(Clone, Copy)]` structs and named unions,
+//     `pub const` enum discriminants, and `unsafe extern "C"` declarations with `#[link_name = "..."]`
+//     whenever required by Rust keywords or `NOT_RAW` keywords.
+//   - Ergonomic top-level wrappers: safe `pub fn` whenever no unguarded caller preconditions
+//     remain (`&[uN]` / `&mut [uN]` slices, `bool` conversions, tuples for pairs, safe `pub enum`
+//     for multi-way returns, raw `<name>_result` for returned buffers without fabricating lifetimes),
+//     and `pub unsafe fn` with an explicit `/// # Safety` section whenever any unguarded precondition
+//     remains.
+//   - End-to-end `RustAbiSound` soundness theorem connecting the emitted `raw` declarations directly
+//     to Heather's compiled ELF object symbols, System V AMD64 registers, `#[repr(C)]` layouts, and tags.
+import std::core;
+import std::core::bool;
+import std::core::logic;
+import std::core::option;
+import std::core::result::{ Result, Ok, Err };
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::byte;
+import std::data::list::equal;
+import std::data::list::flatten;
+import std::data::list::list;
+import std::data::list::mem;
+import std::text::decimal;
+import native::value;
+import native::outside;
+import native::code;
+import native::machine::routine;
+import native::machine::convention;
+import native::machine::facts;
+import native::c_abi::types;
+import native::c_abi::layout;
+import native::c_abi::sysv;
+import native::c_abi::sound;
+import native::c_abi::rust;
+import self::placed;
+import self::guarded;
+import self::header;
+
+namespace Native::Rust {
+    // ## Identifier helpers and collision-free Rust naming
+
+    // Replace CR/LF inside a doc-comment line so `///` comments never inject Rust tokens.
+    fn sanitize_doc_line(bs: List<u8>) → List<u8> {
+        bs.map(λ b => if b.eq_bit(10) || b.eq_bit(13) { b' ' } else { b })
+    }
+
+    fn fresh_rust_fuel(out: List<u8>, taken: List<List<u8>>, fuel: ℕ) → List<u8> {
+        match fuel {
+            0 => out,
+            k + 1 => if taken.member(out, Header::bytes_dec_eq)
+                    || CAbi::Rust::is_not_raw_keyword(out)
+                || CAbi::Rust::is_rust_keyword(out)
+                {
+                    fresh_rust_fuel(out ++ b"_", taken, k)
+                } else {
+                    out
+                },
+        }
+    }
+
+    // Valid, non-keyword Rust identifier not already in `taken`.
+    fn rust_ident_fresh(raw_name: List<u8>, fallback_idx: ℕ, taken: List<List<u8>>) → List<u8> × List<List<u8>> {
+        let plain := Header::is_c_ident(raw_name) && ! Header::bytes_eq(raw_name, b"_");
+        let start := if plain { CAbi::Rust::escape_rust_ident(raw_name) } else { b"x" ++ fallback_idx.decimal() };
+        let out := fresh_rust_fuel(start, taken, taken.len() + 1);
+        (out, [out, ..taken])
+    }
+
+    fn fresh_taken_fuel(out: List<u8>, taken: List<List<u8>>, fuel: ℕ) → List<u8> {
+        match fuel {
+            0 => out,
+            k + 1 => if taken.member(out, Header::bytes_dec_eq) {
+                fresh_taken_fuel(out ++ b"_", taken, k)
+            } else {
+                out
+            },
+        }
+    }
+
+    // Deduplicate already-escaped Rust parameter names while keeping `RustParam.ty` untouched.
+    fn dedup_rust_params(ps: List<CAbi::Rust::RustParam>, taken: List<List<u8>>) → List<CAbi::Rust::RustParam> {
+        match ps {
+            [] => [],
+            [p, ..rest] => {
+                let nm := fresh_taken_fuel(p.name, taken, taken.len());
+                [CAbi::Rust::RustParam::mk(nm, p.ty), ..dedup_rust_params(rest, [nm, ..taken])]
+            },
+        }
+    }
+
+    // Deduplicate already-escaped Rust union field names while keeping `RustField.ty` untouched.
+    fn dedup_rust_fields(fs: List<CAbi::Rust::RustField>, taken: List<List<u8>>) → List<CAbi::Rust::RustField> {
+        match fs {
+            [] => [],
+            [f, ..rest] => {
+                let nm := fresh_taken_fuel(f.name, taken, taken.len());
+                [CAbi::Rust::RustField::mk(nm, f.ty), ..dedup_rust_fields(rest, [nm, ..taken])]
+            },
+        }
+    }
+
+    // True iff any return arm carries no payload (so the payload register can hold arbitrary bits).
+    fn has_empty_way(ways: Ways) → Bool { ways.any(List::is_nil) }
+
+    // For a tagged-scalar return struct `{ way: u64, value: bool }` where another arm has no payload,
+    // widen `value: bool` to `value: u8` in `raw` so uninitialized bits in `rdx` never violate Rust's
+    // `bool` validity invariant (`{0, 1}`). Layout (`[0, 8]`, size 16, align 8) and SysV class are identical.
+    fn sanitize_uninit_bool_fields(fs: List<CAbi::Rust::RustField>) → List<CAbi::Rust::RustField> {
+        match fs {
+            [f0, f1] => match (f0.ty, f1.ty) {
+                (int_(u64_), bool_) =>
+                    [f0, CAbi::Rust::RustField::mk(f1.name, CAbi::Rust::RustTy::int_(CAbi::Rust::RustIntTy::u8_))],
+                _ => [f0, f1],
+            },
+            other => other,
+        }
+    }
+
+    fn sanitize_uninit_bool_struct(
+        ways: Ways,
+        ud: Option<CAbi::Rust::RustUnion>,
+        sd: Option<CAbi::Rust::RustStruct>,
+    ) → Option<CAbi::Rust::RustStruct> {
+        if has_empty_way(ways) {
+            match ud {
+                None => sd.map(λ s => CAbi::Rust::RustStruct::mk(s.name, sanitize_uninit_bool_fields(s.fields))),
+                Some(_) => sd,
+            }
+        } else {
+            sd
+        }
+    }
+
+    // Exact `RustExportDecl` emitted inside `pub mod raw` for `entry`.
+    fn rust_decl_of_entry(entry: Header::ExportEntry) → CAbi::Rust::RustExportDecl {
+        let r0 := CAbi::Rust::rust_decl_of_c(Header::decl_of_entry(entry));
+        let ud := r0.union_decl.map(λ u => CAbi::Rust::RustUnion::mk(u.name, dedup_rust_fields(u.fields, [])));
+        let sd := sanitize_uninit_bool_struct(entry.export.f.ways, ud, r0.struct_decl);
+        let fd := CAbi::Rust::RustFnDecl::mk(
+            r0.fn_decl.rust_name,
+            r0.fn_decl.link_name,
+            r0.fn_decl.ret,
+            dedup_rust_params(r0.fn_decl.params, []),
+        );
+        CAbi::Rust::RustExportDecl::mk(r0.enum_consts, ud, sd, fd)
+    }
+
+    // True iff `rust_decl_of_entry` widened a tagged-scalar `bool` field to `u8` to avoid UB on empty arms.
+    fn uses_sanitized_bool_tag(ways: Ways) → Bool {
+        if many_ways(ways) && has_empty_way(ways) {
+            match Header::distinct_way_tys(ways) {
+                [bit] => true,
+                _ => false,
+            }
+        } else {
+            false
+        }
+    }
+
+    // ## Module-wide Rust identifier uniqueness checks
+
+    // All Rust value-namespace names introduced inside `pub mod raw` for one export
+    // (the `extern "C"` function name plus any `pub const` discriminant names).
+    fn entry_rust_value_names(entry: Header::ExportEntry) → List<List<u8>> {
+        let e := entry.export;
+        let fn_nm := CAbi::Rust::escape_rust_ident(e.name);
+        let ctors := Header::ctor_full_names(e.name, e.f.ways, entry.doc.ctor_names).map(CAbi::Rust::escape_rust_ident);
+        [fn_nm, ..ctors]
+    }
+
+    fn all_rust_value_names(entries: List<Header::ExportEntry>) → List<List<u8>> {
+        entries.flat_map(entry_rust_value_names)
+    }
+
+    // All Rust type-namespace names introduced inside `pub mod raw` for one export.
+    fn entry_rust_type_names(entry: Header::ExportEntry) → List<List<u8>> {
+        let e := entry.export;
+        let res := Header::build_result_decl(e.name, e.f.ways, entry.doc.ctor_names);
+        match res.struct_decl {
+            None => [],
+            Some(cs) => {
+                let sname := CAbi::Rust::escape_rust_ident(cs.name);
+                match CAbi::Rust::find_first_union(cs.fields) {
+                    None => [sname],
+                    Some(_) => [CAbi::Rust::union_name_for(e.name), sname],
+                }
+            },
+        }
+    }
+
+    fn all_rust_type_names(entries: List<Header::ExportEntry>) → List<List<u8>> {
+        entries.flat_map(entry_rust_type_names)
+    }
+
+    // ## Ergonomic top-level wrapper emission
+
+    fn print_width_uint(w: Width) → List<u8> {
+        match w {
+            w8 => b"u8",
+            w16 => b"u16",
+            w32 => b"u32",
+            w64 => b"u64",
+        }
+    }
+
+    fn print_scalar_rust(t: Ty) → List<u8> {
+        match t {
+            bit => b"bool",
+            word(w) => print_width_uint(w),
+            buffer(w) => b"*mut " ++ print_width_uint(w),
+            _ => b"u64",
+        }
+    }
+
+    struct WrapperParamState {
+        taken: List<List<u8>>,
+        params_rev: List<List<u8>>,
+        args_rev: List<List<u8>>,
+        buffers_rev: List<List<u8>>,
+        changed_rev: List<List<u8>>,
+        buf_count: ℕ,
+    }
+
+    fn wrap_one_ty(wrote: List<ℕ>, raw_name: List<u8>, param_idx: ℕ, t: Ty, st: WrapperParamState) → WrapperParamState {
+        let (rname, taken1) := rust_ident_fresh(raw_name, param_idx, st.taken);
+        match t {
+            bit => WrapperParamState {
+                taken: taken1,
+                params_rev: [rname ++ b": bool", ..st.params_rev],
+                args_rev: [b"u64::from(" ++ rname ++ b")", ..st.args_rev],
+                buffers_rev: st.buffers_rev,
+                changed_rev: st.changed_rev,
+                buf_count: st.buf_count,
+            },
+            word(w) => WrapperParamState {
+                taken: taken1,
+                params_rev: [rname ++ b": " ++ print_width_uint(w), ..st.params_rev],
+                args_rev: [rname, ..st.args_rev],
+                buffers_rev: st.buffers_rev,
+                changed_rev: st.changed_rev,
+                buf_count: st.buf_count,
+            },
+            buffer(w) => {
+                let writes := changing(wrote)(first_own + st.buf_count);
+                let ty_str := (if writes { b"&mut [" } else { b"&[" }) ++ print_width_uint(w) ++ b"]";
+                let ptr_call := if writes { rname ++ b".as_mut_ptr()" } else { rname ++ b".as_ptr()" };
+                let len_call := rname ++ b".len() as u64";
+                WrapperParamState {
+                    taken: taken1,
+                    params_rev: [rname ++ b": " ++ ty_str, ..st.params_rev],
+                    args_rev: [len_call, ptr_call, ..st.args_rev],
+                    buffers_rev: [rname, ..st.buffers_rev],
+                    changed_rev: if writes { [rname, ..st.changed_rev] } else { st.changed_rev },
+                    buf_count: st.buf_count + 1,
+                }
+            },
+            _ => st with { taken = taken1 },
+        }
+    }
+
+    fn wrap_param_tys(
+        wrote: List<ℕ>,
+        base_name: List<u8>,
+        single: Bool,
+        param_idx, j: ℕ,
+        ts: List<Ty>,
+        st: WrapperParamState,
+    ) → WrapperParamState {
+        match ts {
+            [] => st,
+            [t, ..rest] => {
+                let raw := if single { base_name } else { base_name ++ b"_" ++ j.decimal() };
+                wrap_param_tys(wrote, base_name, single, param_idx, j + 1, rest, wrap_one_ty(wrote, raw, param_idx, t, st))
+            },
+        }
+    }
+
+    fn wrap_params(wrote: List<ℕ>, params: List<Header::ParamDoc>, i: ℕ, st: WrapperParamState) → WrapperParamState {
+        match params {
+            [] => st,
+            [p, ..rest] => {
+                let st' := match p.passed {
+                    None => st,
+                    Some(ts) => wrap_param_tys(wrote, p.name, Nat::eq_bool(ts.len(), 1), i, 0, ts, st),
+                };
+                wrap_params(wrote, rest, i + 1, st')
+            },
+        }
+    }
+
+    // Whether the ergonomic Rust wrapper must be `pub unsafe fn`.
+    // Soundness rule: `bool` parameters discharge the `0 or 1` invariant, and `&[uN]` / `&mut [uN]`
+    // slices discharge pointer validity, length bounds, and disjoint aliasing; any remaining unguarded
+    // precondition (`claim_assumed`) makes the wrapper `unsafe fn` with an explicit `# Safety` doc section.
+    fn wrapper_is_unsafe(entry: Header::ExportEntry) → Bool {
+        let claims := Header::collect_claims(entry.doc.params, entry.tested, entry.open);
+        ! claims.snd.is_nil()
+    }
+
+    fn emit_enum_variants(ways: Ways, ctor_names: List<List<u8>>, i: ℕ, taken: List<List<u8>>) → List<u8> {
+        match ways {
+            [] => b"",
+            [w, ..w_rest] => match ctor_names {
+                [] => b"",
+                [cname, ..c_rest] => {
+                    let (vname, taken') := rust_ident_fresh(cname, i, taken);
+                    let line := match w {
+                        [] => b"    " ++ vname ++ b",\n",
+                        [t, .._] => b"    " ++ vname ++ b"(" ++ print_scalar_rust(t) ++ b"),\n",
+                    };
+                    line ++ emit_enum_variants(w_rest, c_rest, i + 1, taken')
+                },
+            },
+        }
+    }
+
+    fn emit_enum_def(enum_name: List<u8>, ways: Ways, ctor_names: List<List<u8>>) → List<u8> {
+        b"\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum "
+            ++ enum_name
+            ++ b" {\n"
+            ++ emit_enum_variants(ways, ctor_names, 0, [])
+            ++ b"}\n"
+    }
+
+    fn emit_fieldless_arms(
+        export_name, enum_name: List<u8>,
+        ways: Ways,
+        ctor_names: List<List<u8>>,
+        i: ℕ,
+        taken: List<List<u8>>,
+    ) → List<u8> {
+        match ways {
+            [] => b"",
+            [_, ..w_rest] => match ctor_names {
+                [] => b"",
+                [cname, ..c_rest] => {
+                    let (vname, taken') := rust_ident_fresh(cname, i, taken);
+                    let cconst := CAbi::Rust::escape_rust_ident(export_name ++ b"_" ++ cname);
+                    b"        self::raw::"
+                        ++ cconst
+                        ++ b" => "
+                        ++ enum_name
+                        ++ b"::"
+                        ++ vname
+                        ++ b",\n"
+                        ++ emit_fieldless_arms(export_name, enum_name, w_rest, c_rest, i + 1, taken')
+                },
+            },
+        }
+    }
+
+    fn emit_tagged_scalar_arms(
+        export_name, enum_name: List<u8>,
+        bool_from_u8: Bool,
+        ways: Ways,
+        ctor_names: List<List<u8>>,
+        i: ℕ,
+        taken: List<List<u8>>,
+    ) → List<u8> {
+        match ways {
+            [] => b"",
+            [w, ..w_rest] => match ctor_names {
+                [] => b"",
+                [cname, ..c_rest] => {
+                    let (vname, taken') := rust_ident_fresh(cname, i, taken);
+                    let cconst := CAbi::Rust::escape_rust_ident(export_name ++ b"_" ++ cname);
+                    let rhs := match w {
+                        [] => enum_name ++ b"::" ++ vname,
+                        [_, .._] => {
+                            let val := if bool_from_u8 { b"res.value != 0" } else { b"res.value" };
+                            enum_name ++ b"::" ++ vname ++ b"(" ++ val ++ b")"
+                        },
+                    };
+                    b"        self::raw::"
+                        ++ cconst
+                        ++ b" => "
+                        ++ rhs
+                        ++ b",\n"
+                        ++ emit_tagged_scalar_arms(export_name, enum_name, bool_from_u8, w_rest, c_rest, i + 1, taken')
+                },
+            },
+        }
+    }
+
+    fn emit_tagged_union_arms(
+        export_name, enum_name: List<u8>,
+        ways: Ways,
+        ctor_names: List<List<u8>>,
+        u_fields: List<CAbi::Rust::RustField>,
+        i: ℕ,
+        taken: List<List<u8>>,
+    ) → List<u8> {
+        match ways {
+            [] => b"",
+            [w, ..w_rest] => match ctor_names {
+                [] => b"",
+                [cname, ..c_rest] => {
+                    let (vname, taken') := rust_ident_fresh(cname, i, taken);
+                    let cconst := CAbi::Rust::escape_rust_ident(export_name ++ b"_" ++ cname);
+                    match w {
+                        [] => b"        self::raw::"
+                            ++ cconst
+                            ++ b" => "
+                            ++ enum_name
+                            ++ b"::"
+                            ++ vname
+                            ++ b",\n"
+                            ++ emit_tagged_union_arms(export_name, enum_name, w_rest, c_rest, u_fields, i + 1, taken'),
+                        [_, .._] => match u_fields {
+                            [] => b"",
+                            [uf, ..uf_rest] => b"        self::raw::"
+                                ++ cconst
+                                ++ b" => "
+                                ++ enum_name
+                                ++ b"::"
+                                ++ vname
+                                ++ b"(unsafe { res.value."
+                                ++ uf.name
+                                ++ b" }),\n"
+                                ++ emit_tagged_union_arms(export_name, enum_name, w_rest, c_rest, uf_rest, i + 1, taken'),
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    struct WrapperReturn {
+        enum_def: List<u8>,
+        ret_sig: List<u8>,
+        body: List<u8>,
+    }
+
+    fn build_wrapper_return(
+        export_name, raw_fn_name, call_args: List<u8>,
+        ways: Ways,
+        ctor_names: List<List<u8>>,
+        ud: Option<CAbi::Rust::RustUnion>,
+    ) → WrapperReturn {
+        let raw_call := b"unsafe { self::raw::" ++ raw_fn_name ++ b"(" ++ call_args ++ b") }";
+        let result_name := CAbi::Rust::escape_rust_ident(export_name ++ b"_result");
+        match ways {
+            [] => WrapperReturn::mk(b"", b"", b"    " ++ raw_call ++ b"\n"),
+            [w] => match w {
+                [] => WrapperReturn::mk(b"", b"", b"    " ++ raw_call ++ b"\n"),
+                [t] => match t {
+                    buffer(_) => WrapperReturn::mk(
+                        b"",
+                        b" -> self::raw::" ++ result_name,
+                        b"    " ++ raw_call ++ b"\n",
+                    ),
+                    other => WrapperReturn::mk(
+                        b"",
+                        b" -> " ++ print_scalar_rust(other),
+                        b"    " ++ raw_call ++ b"\n",
+                    ),
+                },
+                [a, b] => WrapperReturn::mk(
+                    b"",
+                    b" -> (" ++ print_scalar_rust(a) ++ b", " ++ print_scalar_rust(b) ++ b")",
+                    b"    let res = " ++ raw_call ++ b";\n    (res.first, res.second)\n",
+                ),
+                _ => WrapperReturn::mk(b"", b"", b"    " ++ raw_call ++ b"\n"),
+            },
+            [_, _, .._] => {
+                let edef := emit_enum_def(result_name, ways, ctor_names);
+                let ret_sig := b" -> " ++ result_name;
+                let body := match Header::distinct_way_tys(ways) {
+                    [] => b"    match "
+                        ++ raw_call
+                        ++ b" {\n"
+                        ++ emit_fieldless_arms(export_name, result_name, ways, ctor_names, 0, [])
+                        ++ b"        _ => unreachable!(),\n    }\n",
+                    [_] => b"    let res = "
+                        ++ raw_call
+                        ++ b";\n    match res.way {\n"
+                        ++ emit_tagged_scalar_arms(
+                            export_name,
+                            result_name,
+                            uses_sanitized_bool_tag(ways),
+                            ways,
+                            ctor_names,
+                            0,
+                            [],
+                        )
+                        ++ b"        _ => unreachable!(),\n    }\n",
+                    [_, _, .._] => {
+                        let u_fields := match ud {
+                            None => [],
+                            Some(u) => u.fields,
+                        };
+                        b"    let res = "
+                            ++ raw_call
+                            ++ b";\n    match res.way {\n"
+                            ++ emit_tagged_union_arms(export_name, result_name, ways, ctor_names, u_fields, 0, [])
+                            ++ b"        _ => unreachable!(),\n    }\n"
+                    },
+                };
+                WrapperReturn::mk(edef, ret_sig, body)
+            },
+        }
+    }
+
+    fn doc_lines(lines: List<List<u8>>) → List<u8> {
+        lines.flat_map(λ l => if l.is_nil() { b"///\n" } else { b"/// " ++ sanitize_doc_line(l) ++ b"\n" })
+    }
+
+    fn emit_wrapper_doc(entry: Header::ExportEntry, buffers, changed: List<List<u8>>) → List<u8> {
+        let e := entry.export;
+        let doc := entry.doc;
+        let (claim_tested, claim_assumed) := Header::collect_claims(doc.params, entry.tested, entry.open);
+        let aliases := Header::alias_notes(buffers, changed, []);
+        let alias_tested := match e.separate {
+            Some(_) => aliases,
+            None => [],
+        };
+        let tested := claim_tested ++ alias_tested;
+        let change_notes := match changed {
+            [] => [],
+            [_, .._] => [b"Changes " ++ Header::join_bytes(changed, b" and ") ++ b"."],
+        };
+        let ref_notes := Header::by_ref_notes(doc.params);
+        let stack_note := match entry.stack {
+            Some(below) => b"Uses " ++ (8 * (entry.facts.slots + below + 1)).decimal() ++ b" bytes of stack.",
+            None =>
+                b"It calls itself, or something that it calls does. So the stack that it uses depends on the arguments.",
+        };
+        let tested_notes := match tested {
+            [] => [],
+            [_, .._] =>
+                [b"Tested at the start; if one of these does not hold, the process aborts:", ..tested.map(λ a => b"- " ++ a)],
+        };
+        let safety_notes := match claim_assumed {
+            [] => [],
+            [_, .._] => [
+                b"",
+                b"# Safety",
+                b"",
+                b"The caller must guarantee these unguarded preconditions:",
+                ..claim_assumed.map(λ a => b"- " ++ a)
+            ],
+        };
+        let notes := [doc.signature, b""] ++ change_notes ++ ref_notes ++ [stack_note] ++ tested_notes ++ safety_notes;
+        doc_lines(notes)
+    }
+
+    fn emit_wrapper_with(entry: Header::ExportEntry, r_decl: CAbi::Rust::RustExportDecl) → List<u8> {
+        let e := entry.export;
+        let f := e.f;
+        let doc := entry.doc;
+        let empty_st := WrapperParamState::mk([], [], [], [], [], 0);
+        let st := wrap_params(entry.facts.wrote, doc.params, 0, empty_st);
+        let params_str := Header::join_bytes(st.params_rev.rev(), b", ");
+        let args_str := Header::join_bytes(st.args_rev.rev(), b", ");
+        let wret := build_wrapper_return(
+            e.name,
+            r_decl.fn_decl.rust_name,
+            args_str,
+            f.ways,
+            doc.ctor_names,
+            r_decl.union_decl,
+        );
+        let docs := emit_wrapper_doc(entry, st.buffers_rev.rev(), st.changed_rev.rev());
+        let kw := if wrapper_is_unsafe(entry) { b"pub unsafe fn " } else { b"pub fn " };
+        wret.enum_def
+            ++ b"\n"
+            ++ docs
+            ++ kw
+            ++ r_decl.fn_decl.rust_name
+            ++ b"("
+            ++ params_str
+            ++ b")"
+            ++ wret.ret_sig
+            ++ b" {\n"
+            ++ wret.body
+            ++ b"}\n"
+    }
+
+    fn emit_wrapper(entry: Header::ExportEntry) → List<u8> { emit_wrapper_with(entry, rust_decl_of_entry(entry)) }
+
+    // ## Complete Rust Edition 2024 module emission
+
+    fn rust_preamble → List<u8> {
+        b"//! Written by `heather build`. The raw ABI follows Linux x86-64 System V AMD64 (`#[repr(C)]`).\n#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, dead_code)]\n\n"
+    }
+
+    // Emit `pub mod raw { ... }` directly from `CAbi::Rust` printers on `decls`.
+    fn emit_raw_mod_decls(decls: List<CAbi::Rust::RustExportDecl>) → List<u8> {
+        let types := decls.flat_map(CAbi::Rust::print_rust_types_of);
+        let ext := CAbi::Rust::print_extern_block(decls.map(λ d => d.fn_decl));
+        b"pub mod raw {\n" ++ types ++ ext ++ b"}\n"
+    }
+
+    fn emit_raw_mod(entries: List<Header::ExportEntry>) → List<u8> {
+        emit_raw_mod_decls(entries.map(rust_decl_of_entry))
+    }
+
+    fn emit_wrappers_zip(entries: List<Header::ExportEntry>, decls: List<CAbi::Rust::RustExportDecl>) → List<u8> {
+        match entries {
+            [] => b"",
+            [e, ..e_rest] => match decls {
+                [] => b"",
+                [d, ..d_rest] => emit_wrapper_with(e, d) ++ emit_wrappers_zip(e_rest, d_rest),
+            },
+        }
+    }
+
+    fn assemble_rust(entries: List<Header::ExportEntry>) → List<u8> {
+        let decls := entries.map(rust_decl_of_entry);
+        rust_preamble ++ emit_raw_mod_decls(decls) ++ emit_wrappers_zip(entries, decls)
+    }
+
+    // Validate all exports and assemble the Rust Edition 2024 bindings module.
+    fn emit_rust(entries: List<Header::ExportEntry>) → Result<List<u8>, Header::HeaderError> {
+        Header::then_ok(
+            Header::validate_entries(entries),
+            Header::then_ok(
+                Header::check_distinct_names(Header::all_c_names(entries)),
+                Header::then_ok(
+                    Header::check_distinct_names(all_rust_value_names(entries)),
+                    Header::then_ok(
+                        Header::check_distinct_names(all_rust_type_names(entries)),
+                        Ok(assemble_rust(entries)),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    fn emit_contents_rust(all: Contents, entries: List<Header::ContentsEntry>) → Result<List<u8>, Header::HeaderError> {
+        emit_rust(Header::resolve_entries(all, entries))
+    }
+
+    // Boolean equality check used by emitted proofs (`chain(Refl(), Refl())`) to pin `.rs` bytes.
+    fn is_rust(all: Contents, entries: List<Header::ContentsEntry>, bytes: List<u8>) → Bool {
+        Header::ok_bytes(emit_contents_rust(all, entries), bytes)
+    }
+
+    theorem rust_is(
+        all: Contents, entries: List<Header::ContentsEntry>, bytes: List<u8>,
+        h: is_rust(all, entries, bytes) = true,
+    ): emit_contents_rust(all, entries) = Ok(bytes) {
+        Header::ok_bytes_eq(emit_contents_rust(all, entries), bytes, h)
+    }
+
+    // ## Proved ABI soundness for `emit_rust` & `emit_contents_rust`
+
+    theorem decl_well_formed_ways(export_name: List<u8>, ctors: List<List<u8>>, ps: List<CAbi::CParam>, ways: Ways):
+        let res := Header::build_result_decl(export_name, ways, ctors);
+        CAbi::Rust::CExportWellFormed(
+            CAbi::CExportDecl::mk(
+                Header::build_enum_decl(export_name, ways, ctors),
+                res.struct_decl,
+                CAbi::CFnDecl::mk(export_name, res.ret, ps),
+            ),
+        )
+    {
+        let sname := export_name ++ b"_result";
+        match ways {
+            [] => CAbi::Rust::wf_non_struct(None, CAbi::CFnDecl::mk(export_name, CAbi::CType::void, ps)),
+            [w] => match w {
+                [] => CAbi::Rust::wf_non_struct(None, CAbi::CFnDecl::mk(export_name, CAbi::CType::void, ps)),
+                [t] => match t {
+                    buffer(wd) => CAbi::Rust::wf_buffer_result(None, export_name, sname, ps, Header::c_int_width(wd)),
+                    bit => CAbi::Rust::wf_non_struct(
+                        None,
+                        CAbi::CFnDecl::mk(export_name, Header::c_scalar_of_ty(Ty::bit).to_ctype(), ps),
+                    ),
+                    word(wd) => CAbi::Rust::wf_non_struct(
+                        None,
+                        CAbi::CFnDecl::mk(export_name, Header::c_scalar_of_ty(Ty::word(wd)).to_ctype(), ps),
+                    ),
+                    thing(k) => CAbi::Rust::wf_non_struct(
+                        None,
+                        CAbi::CFnDecl::mk(export_name, Header::c_scalar_of_ty(Ty::thing(k)).to_ctype(), ps),
+                    ),
+                    owning(k) => CAbi::Rust::wf_non_struct(
+                        None,
+                        CAbi::CFnDecl::mk(export_name, Header::c_scalar_of_ty(Ty::owning(k)).to_ctype(), ps),
+                    ),
+                    lanes(n, wd) => CAbi::Rust::wf_non_struct(
+                        None,
+                        CAbi::CFnDecl::mk(export_name, Header::c_scalar_of_ty(Ty::lanes(n, wd)).to_ctype(), ps),
+                    ),
+                },
+                [a, b] => CAbi::Rust::wf_padded_pair(
+                    None,
+                    export_name,
+                    sname,
+                    ps,
+                    Header::c_scalar_of_ty(a),
+                    Header::c_scalar_of_ty(b),
+                ),
+                [_, _, _, .._] =>
+                    CAbi::Rust::wf_non_struct(None, CAbi::CFnDecl::mk(export_name, CAbi::CType::void, ps)),
+            },
+            [w0, w1, ..ws] => {
+                let many := [w0, w1, ..ws];
+                let ed := Header::build_enum_decl(export_name, many, ctors);
+                match hd: Header::distinct_way_tys(many) {
+                    [] =>
+                        CAbi::Rust::wf_non_struct(ed, CAbi::CFnDecl::mk(export_name, CAbi::CType::uint(CAbi::CIntWidth::w64), ps)),
+                    [t] => CAbi::Rust::wf_tagged_scalar(ed, export_name, sname, ps, Header::c_scalar_of_ty(t)),
+                    [_, _, .._] => CAbi::Rust::wf_tagged_union(
+                        ed,
+                        export_name,
+                        sname,
+                        ps,
+                        Header::c_union_members(many, ctors, 0, []),
+                    ),
+                }
+            },
+        }
+    }
+
+    // Every `Header::decl_of_entry(entry)` satisfies `CAbi::Rust::CExportWellFormed` unconditionally.
+    theorem decl_of_entry_well_formed(entry: Header::ExportEntry):
+        CAbi::Rust::CExportWellFormed(Header::decl_of_entry(entry))
+    {
+        let empty_st := Header::ParamState::mk([], [], [], [], [], 0);
+        decl_well_formed_ways(
+            entry.export.name,
+            entry.doc.ctor_names,
+            Header::process_params(entry.facts.wrote, entry.doc.params, 0, empty_st).params,
+            entry.export.f.ways,
+        )
+    }
+
+    // Parameter name deduplication preserves length and System V AMD64 parameter lowering.
+    theorem dedup_rust_params_len(
+        ps: List<CAbi::Rust::RustParam>, taken: List<List<u8>>,
+    ): dedup_rust_params(ps, taken).len() = ps.len() {
+        match ps generalizing (taken) {
+            [] => Refl(),
+            [p, ..rest] with (ih) => {
+                let nm := fresh_taken_fuel(p.name, taken, taken.len());
+                next_eq(ih([nm, ..taken]))
+            },
+        }
+    }
+
+    theorem dedup_rust_params_lower_from(ps: List<CAbi::Rust::RustParam>, taken: List<List<u8>>, idx: ℕ):
+        CAbi::Rust::rust_lower_params_from(dedup_rust_params(ps, taken), idx)
+        = CAbi::Rust::rust_lower_params_from(ps, idx)
+    {
+        match ps generalizing (taken, idx) {
+            [] => Refl(),
+            [p, ..rest] with (ih) => {
+                let nm := fresh_taken_fuel(p.name, taken, taken.len());
+                cong_cons(Refl(), ih([nm, ..taken], idx + 1))
+            },
+        }
+    }
+
+    theorem dedup_rust_params_checked_from(ps: List<CAbi::Rust::RustParam>, taken: List<List<u8>>, idx: ℕ):
+        CAbi::Rust::rust_lower_params_checked_from(dedup_rust_params(ps, taken), idx)
+        = CAbi::Rust::rust_lower_params_checked_from(ps, idx)
+    {
+        match ps generalizing (taken, idx) {
+            [] => Refl(),
+            [p, ..rest] with (ih) => {
+                let nm := fresh_taken_fuel(p.name, taken, taken.len());
+                have sub := ih([nm, ..taken], idx + 1);
+                rw(dedup_rust_params, CAbi::Rust::rust_lower_params_checked_from, sub);
+                Refl()
+            },
+        }
+    }
+
+    // Union field name deduplication preserves union alignment, byte size, and System V class.
+    theorem dedup_rust_fields_max_align(fs: List<CAbi::Rust::RustField>, taken: List<List<u8>>):
+        CAbi::Rust::rust_union_max_align(dedup_rust_fields(fs, taken)) = CAbi::Rust::rust_union_max_align(fs)
+    {
+        match fs generalizing (taken) {
+            [] => Refl(),
+            [f, ..rest] with (ih) => {
+                let nm := fresh_taken_fuel(f.name, taken, taken.len());
+                cong_args(Nat::max, Refl(), ih([nm, ..taken]))
+            },
+        }
+    }
+
+    theorem dedup_rust_fields_max_size(fs: List<CAbi::Rust::RustField>, taken: List<List<u8>>):
+        CAbi::Rust::rust_union_max_size(dedup_rust_fields(fs, taken)) = CAbi::Rust::rust_union_max_size(fs)
+    {
+        match fs generalizing (taken) {
+            [] => Refl(),
+            [f, ..rest] with (ih) => {
+                let nm := fresh_taken_fuel(f.name, taken, taken.len());
+                cong_args(Nat::max, Refl(), ih([nm, ..taken]))
+            },
+        }
+    }
+
+    theorem dedup_rust_fields_union_class(fs: List<CAbi::Rust::RustField>, taken: List<List<u8>>):
+        CAbi::Rust::rust_union_class(dedup_rust_fields(fs, taken)) = CAbi::Rust::rust_union_class(fs)
+    {
+        match fs generalizing (taken) {
+            [] => Refl(),
+            [f, ..rest] with (ih) => {
+                let nm := fresh_taken_fuel(f.name, taken, taken.len());
+                cong_args(CAbi::merge_class, Refl(), ih([nm, ..taken]))
+            },
+        }
+    }
+
+    theorem dedup_union_ty_layout(ud: Option<CAbi::Rust::RustUnion>, t: CAbi::Rust::RustTy):
+        let ud' := ud.map(λ u => CAbi::Rust::RustUnion::mk(u.name, dedup_rust_fields(u.fields, [])));
+        CAbi::Rust::rust_ty_size(ud', t) = CAbi::Rust::rust_ty_size(ud, t)
+            ∧ CAbi::Rust::rust_ty_align(ud', t) = CAbi::Rust::rust_ty_align(ud, t)
+            ∧ CAbi::Rust::rust_field_class(ud', t) = CAbi::Rust::rust_field_class(ud, t)
+    {
+        match t {
+            union_ref(name) => match ud {
+                None => ⟨Refl(), Refl(), Refl()⟩,
+                Some(u) => {
+                    have ea := dedup_rust_fields_max_align(u.fields, []);
+                    have es := dedup_rust_fields_max_size(u.fields, []);
+                    have ec := dedup_rust_fields_union_class(u.fields, []);
+                    match hb: CAbi::bytes_eq(u.name, name) {
+                        true => {
+                            have sz: CAbi::Rust::rust_union_size(CAbi::Rust::RustUnion::mk(u.name, dedup_rust_fields(u.fields, [])))
+                                = CAbi::Rust::rust_union_size(u) := cong_args(CAbi::align_up, es, ea);
+                            rw(Option::map, CAbi::Rust::rust_ty_size, CAbi::Rust::rust_ty_align, CAbi::Rust::rust_field_class, hb);
+                            ⟨sz, ea, ec⟩
+                        },
+                        false => {
+                            rw(Option::map, CAbi::Rust::rust_ty_size, CAbi::Rust::rust_ty_align, CAbi::Rust::rust_field_class, hb);
+                            ⟨Refl(), Refl(), Refl()⟩
+                        },
+                    }
+                },
+            },
+            unit => ⟨Refl(), Refl(), Refl()⟩,
+            c_void => ⟨Refl(), Refl(), Refl()⟩,
+            bool_ => ⟨Refl(), Refl(), Refl()⟩,
+            int_(_) => ⟨Refl(), Refl(), Refl()⟩,
+            ptr(_, _) => ⟨Refl(), Refl(), Refl()⟩,
+            byte_array(_) => ⟨Refl(), Refl(), Refl()⟩,
+            struct_ref(_) => ⟨Refl(), Refl(), Refl()⟩,
+            enum_ref(_, _) => ⟨Refl(), Refl(), Refl()⟩,
+        }
+    }
+
+    theorem dedup_union_struct_layout_step(
+        ud: Option<CAbi::Rust::RustUnion>, fs: List<CAbi::Rust::RustField>, cur, max_align: ℕ,
+    ):
+        let ud' := ud.map(λ u => CAbi::Rust::RustUnion::mk(u.name, dedup_rust_fields(u.fields, [])));
+        CAbi::Rust::rust_struct_layout_step(ud', fs, cur, max_align)
+        = CAbi::Rust::rust_struct_layout_step(ud, fs, cur, max_align)
+    {
+        match fs generalizing (cur, max_align) {
+            [] => Refl(),
+            [f, ..rest] with (ih) => {
+                have d := dedup_union_ty_layout(ud, f.ty);
+                have sub := ih(
+                    CAbi::align_up(cur, CAbi::Rust::rust_ty_align(ud, f.ty)) + CAbi::Rust::rust_ty_size(ud, f.ty),
+                    Nat::max(max_align, CAbi::Rust::rust_ty_align(ud, f.ty)),
+                );
+                rw(CAbi::Rust::rust_struct_layout_step, d.left, d.right.left, sub);
+                Refl()
+            },
+        }
+    }
+
+    theorem dedup_union_classify_struct_fields(
+        ud: Option<CAbi::Rust::RustUnion>, fs: List<CAbi::Rust::RustField>, cur: ℕ, eb0, eb1: CAbi::SysVClass,
+    ):
+        let ud' := ud.map(λ u => CAbi::Rust::RustUnion::mk(u.name, dedup_rust_fields(u.fields, [])));
+        CAbi::Rust::rust_classify_struct_fields(ud', fs, cur, eb0, eb1)
+        = CAbi::Rust::rust_classify_struct_fields(ud, fs, cur, eb0, eb1)
+    {
+        match fs generalizing (cur, eb0, eb1) {
+            [] => Refl(),
+            [f, ..rest] with (ih) => {
+                have d := dedup_union_ty_layout(ud, f.ty);
+                let fa := CAbi::Rust::rust_ty_align(ud, f.ty);
+                let fs_ := CAbi::Rust::rust_ty_size(ud, f.ty);
+                let off := CAbi::align_up(cur, fa);
+                let fc := CAbi::Rust::rust_field_class(ud, f.ty);
+                let eb0' := match fs_ {
+                    0 => match fc {
+                        memory => CAbi::SysVClass::memory,
+                        _ => eb0,
+                    },
+                    _ + 1 => if off < 8 { CAbi::merge_class(eb0, fc) } else { eb0 },
+                };
+                let eb1' := match fs_ {
+                    0 => eb1,
+                    _ + 1 => if 8 < off + fs_ { CAbi::merge_class(eb1, fc) } else { eb1 },
+                };
+                have sub := ih(off + fs_, eb0', eb1');
+                rw(CAbi::Rust::rust_classify_struct_fields, d.left, d.right.left, d.right.right, sub);
+                Refl()
+            },
+        }
+    }
+
+    theorem dedup_union_classify_struct_return(ud: Option<CAbi::Rust::RustUnion>, fs: List<CAbi::Rust::RustField>):
+        let ud' := ud.map(λ u => CAbi::Rust::RustUnion::mk(u.name, dedup_rust_fields(u.fields, [])));
+        CAbi::Rust::rust_classify_struct_return(ud', fs) = CAbi::Rust::rust_classify_struct_return(ud, fs)
+    {
+        have sl := dedup_union_struct_layout_step(ud, fs, 0, 1);
+        have cf := dedup_union_classify_struct_fields(ud, fs, 0, CAbi::SysVClass::no_class, CAbi::SysVClass::no_class);
+        rw(CAbi::Rust::rust_classify_struct_return, CAbi::Rust::rust_struct_layout, sl, cf);
+        Refl()
+    }
+
+    // Widening `[way: u64, value: bool]` to `[way: u64, value: u8]` preserves exact layout and SysV return class.
+    theorem sanitize_bool_fields_layout(fs: List<CAbi::Rust::RustField>):
+        CAbi::Rust::rust_struct_layout(None, sanitize_uninit_bool_fields(fs))
+        = CAbi::Rust::rust_struct_layout(None, fs)
+            ∧ CAbi::Rust::rust_classify_struct_return(None, sanitize_uninit_bool_fields(fs))
+        = CAbi::Rust::rust_classify_struct_return(None, fs)
+    {
+        match fs {
+            [] => ⟨Refl(), Refl()⟩,
+            [_] => ⟨Refl(), Refl()⟩,
+            [f0, f1] => match f0 {
+                CAbi::Rust::RustField::mk(_, t0) => match f1 {
+                    CAbi::Rust::RustField::mk(_, t1) => match t0 {
+                        int_(it0) => match it0 {
+                            u64_ => match t1 {
+                                bool_ => ⟨Refl(), Refl()⟩,
+                                unit => ⟨Refl(), Refl()⟩,
+                                c_void => ⟨Refl(), Refl()⟩,
+                                int_(_) => ⟨Refl(), Refl()⟩,
+                                ptr(_, _) => ⟨Refl(), Refl()⟩,
+                                byte_array(_) => ⟨Refl(), Refl()⟩,
+                                struct_ref(_) => ⟨Refl(), Refl()⟩,
+                                union_ref(_) => ⟨Refl(), Refl()⟩,
+                                enum_ref(_, _) => ⟨Refl(), Refl()⟩,
+                            },
+                            u8_ => ⟨Refl(), Refl()⟩,
+                            u16_ => ⟨Refl(), Refl()⟩,
+                            u32_ => ⟨Refl(), Refl()⟩,
+                            i8_ => ⟨Refl(), Refl()⟩,
+                            i16_ => ⟨Refl(), Refl()⟩,
+                            i32_ => ⟨Refl(), Refl()⟩,
+                            i64_ => ⟨Refl(), Refl()⟩,
+                        },
+                        unit => ⟨Refl(), Refl()⟩,
+                        c_void => ⟨Refl(), Refl()⟩,
+                        bool_ => ⟨Refl(), Refl()⟩,
+                        ptr(_, _) => ⟨Refl(), Refl()⟩,
+                        byte_array(_) => ⟨Refl(), Refl()⟩,
+                        struct_ref(_) => ⟨Refl(), Refl()⟩,
+                        union_ref(_) => ⟨Refl(), Refl()⟩,
+                        enum_ref(_, _) => ⟨Refl(), Refl()⟩,
+                    },
+                },
+            },
+            [_, _, _, .._] => ⟨Refl(), Refl()⟩,
+        }
+    }
+
+    theorem sanitize_struct_layout_and_return(
+        ways: Ways, ud: Option<CAbi::Rust::RustUnion>, sd: Option<CAbi::Rust::RustStruct>, ret: CAbi::Rust::RustTy,
+    ):
+        let ud' := ud.map(λ u => CAbi::Rust::RustUnion::mk(u.name, dedup_rust_fields(u.fields, [])));
+        let sd' := sanitize_uninit_bool_struct(ways, ud', sd);
+        CAbi::Rust::rust_classify_return(ret, sd', ud') = CAbi::Rust::rust_classify_return(ret, sd, ud)
+            ∧ match sd {
+                None => sd' = None,
+                Some(s) => ∃ s': CAbi::Rust::RustStruct,
+                    sd' = Some(s')
+                        ∧ CAbi::Rust::rust_struct_layout(ud', s'.fields) = CAbi::Rust::rust_struct_layout(ud, s.fields),
+            }
+    {
+        let ud' := ud.map(λ u => CAbi::Rust::RustUnion::mk(u.name, dedup_rust_fields(u.fields, [])));
+        match he: has_empty_way(ways) {
+            false => {
+                have ret_eq:
+                    CAbi::Rust::rust_classify_return(ret, sd, ud') = CAbi::Rust::rust_classify_return(ret, sd, ud)
+                    := match ret {
+                        struct_ref(nm) => match sd {
+                            None => Refl(),
+                            Some(s) => match hb: CAbi::bytes_eq(s.name, nm) {
+                                true => dedup_union_classify_struct_return(ud, s.fields),
+                                false => Refl(),
+                            },
+                        },
+                        unit => Refl(),
+                        c_void => Refl(),
+                        bool_ => Refl(),
+                        int_(_) => Refl(),
+                        ptr(_, _) => Refl(),
+                        byte_array(_) => Refl(),
+                        union_ref(_) => Refl(),
+                        enum_ref(_, _) => Refl(),
+                    };
+                have s_eq:
+                    match sd {
+                        None => sd = None,
+                        Some(s) => ∃ s': CAbi::Rust::RustStruct,
+                            sd = Some(s')
+                                ∧ CAbi::Rust::rust_struct_layout(ud', s'.fields) = CAbi::Rust::rust_struct_layout(ud, s.fields),
+                    }
+                := match sd {
+                    None => Refl(),
+                    Some(s) => ⟨s, ⟨Refl(), dedup_union_struct_layout_step(ud, s.fields, 0, 1)⟩⟩,
+                };
+                rw(sanitize_uninit_bool_struct, he);
+                ⟨ret_eq, s_eq⟩
+            },
+            true => match ud {
+                None => {
+                    have ret_eq:
+                        CAbi::Rust::rust_classify_return(
+                            ret,
+                            sd.map(λ s => CAbi::Rust::RustStruct::mk(s.name, sanitize_uninit_bool_fields(s.fields))),
+                            None,
+                        ) = CAbi::Rust::rust_classify_return(ret, sd, None)
+                        := match ret {
+                            struct_ref(nm) => match sd {
+                                None => Refl(),
+                                Some(s) => match hb: CAbi::bytes_eq(s.name, nm) {
+                                    true => {
+                                        rw(Option::map, CAbi::Rust::rust_classify_return, hb);
+                                        sanitize_bool_fields_layout(s.fields).right
+                                    },
+                                    false => { rw(Option::map, CAbi::Rust::rust_classify_return, hb); Refl() },
+                                },
+                            },
+                            unit => Refl(),
+                            c_void => Refl(),
+                            bool_ => Refl(),
+                            int_(_) => Refl(),
+                            ptr(_, _) => Refl(),
+                            byte_array(_) => Refl(),
+                            union_ref(_) => Refl(),
+                            enum_ref(_, _) => Refl(),
+                        };
+                    have s_eq:
+                        match sd {
+                            None =>
+                                sd.map(λ s => CAbi::Rust::RustStruct::mk(s.name, sanitize_uninit_bool_fields(s.fields))) = None,
+                            Some(s) => ∃ s': CAbi::Rust::RustStruct,
+                                sd.map(λ s0 => CAbi::Rust::RustStruct::mk(s0.name, sanitize_uninit_bool_fields(s0.fields))) = Some(s')
+                                    ∧ CAbi::Rust::rust_struct_layout(None, s'.fields) = CAbi::Rust::rust_struct_layout(None, s.fields),
+                        }
+                    := match sd {
+                        None => Refl(),
+                        Some(s) => ⟨
+                            CAbi::Rust::RustStruct::mk(s.name, sanitize_uninit_bool_fields(s.fields)),
+                            ⟨Refl(), sanitize_bool_fields_layout(s.fields).left⟩,
+                        ⟩,
+                    };
+                    rw(sanitize_uninit_bool_struct, he);
+                    ⟨ret_eq, s_eq⟩
+                },
+                Some(u) => {
+                    let ud1 := Some(CAbi::Rust::RustUnion::mk(u.name, dedup_rust_fields(u.fields, [])));
+                    have ret_eq:
+                        CAbi::Rust::rust_classify_return(ret, sd, ud1) = CAbi::Rust::rust_classify_return(ret, sd, Some(u))
+                        := match ret {
+                            struct_ref(nm) => match sd {
+                                None => Refl(),
+                                Some(s) => match hb: CAbi::bytes_eq(s.name, nm) {
+                                    true => dedup_union_classify_struct_return(Some(u), s.fields),
+                                    false => Refl(),
+                                },
+                            },
+                            unit => Refl(),
+                            c_void => Refl(),
+                            bool_ => Refl(),
+                            int_(_) => Refl(),
+                            ptr(_, _) => Refl(),
+                            byte_array(_) => Refl(),
+                            union_ref(_) => Refl(),
+                            enum_ref(_, _) => Refl(),
+                        };
+                    have s_eq:
+                        match sd {
+                            None => sd = None,
+                            Some(s) => ∃ s': CAbi::Rust::RustStruct,
+                                sd = Some(s')
+                                    ∧ CAbi::Rust::rust_struct_layout(ud1, s'.fields) = CAbi::Rust::rust_struct_layout(Some(u), s.fields),
+                        }
+                    := match sd {
+                        None => Refl(),
+                        Some(s) => ⟨s, ⟨Refl(), dedup_union_struct_layout_step(Some(u), s.fields, 0, 1)⟩⟩,
+                    };
+                    rw(sanitize_uninit_bool_struct, he);
+                    ⟨ret_eq, s_eq⟩
+                },
+            },
+        }
+    }
+
+    // `rust_decl_of_entry(entry)` satisfies `CAbi::Rust::RustAbiSound` against `Header::decl_of_entry(entry)`.
+    theorem rust_decl_of_entry_sound(entry: Header::ExportEntry):
+        CAbi::Rust::RustAbiSound(Header::decl_of_entry(entry), rust_decl_of_entry(entry))
+    {
+        let c_decl := Header::decl_of_entry(entry);
+        let r0 := CAbi::Rust::rust_decl_of_c(c_decl);
+        let r := rust_decl_of_entry(entry);
+        have base := CAbi::Rust::rust_decl_of_c_sound(c_decl, decl_of_entry_well_formed(entry));
+        have sr :=
+            sanitize_struct_layout_and_return(entry.export.f.ways, r0.union_decl, r0.struct_decl, r0.fn_decl.ret);
+        have link_eq: CAbi::Rust::link_symbol(r.fn_decl) = c_decl.fn_decl.name := base.link_symbol_eq;
+        have plen: r.fn_decl.params.len() = c_decl.fn_decl.params.len() :=
+            dedup_rust_params_len(r0.fn_decl.params, []).trans(base.params_count_eq);
+        have ppl: CAbi::Rust::rust_params_of(r.fn_decl.params) = CAbi::lower_params(c_decl.fn_decl.params) :=
+            dedup_rust_params_lower_from(r0.fn_decl.params, [], 0).trans(base.params_places_eq);
+        have pchk: CAbi::Rust::rust_params_checked_of(r.fn_decl.params) = CAbi::lower_params_checked(c_decl.fn_decl.params) :=
+            dedup_rust_params_checked_from(r0.fn_decl.params, [], 0).trans(base.params_checked_eq);
+        have rpl: CAbi::Rust::rust_return_of(r) = CAbi::classify_return(c_decl.fn_decl.ret, c_decl.struct_decl) :=
+            sr.left.trans(base.return_places_eq);
+        have slay:
+            match c_decl.struct_decl {
+                None => r.struct_decl = None ∧ r.union_decl = None,
+                Some(sd) => ∃ rs: CAbi::Rust::RustStruct,
+                    r.struct_decl = Some(rs)
+                        ∧ CAbi::Rust::rust_struct_layout(r.union_decl, rs.fields) = CAbi::struct_layout(sd.fields),
+            }
+        := match hcs: c_decl.struct_decl {
+            None => {
+                have bs := base.struct_layout_eq;
+                rw(hcs) in bs;
+                have sd_eq: r.struct_decl = None := {
+                    have hsr := sr.right;
+                    rw(bs.left) in hsr;
+                    rw(rust_decl_of_entry, bs.left);
+                    hsr
+                };
+                have ud_eq: r.union_decl = None := { rw(rust_decl_of_entry, bs.right); Refl() };
+                ⟨sd_eq, ud_eq⟩
+            },
+            Some(sd) => {
+                have bs := base.struct_layout_eq;
+                rw(hcs) in bs;
+                let ⟨rs0, h_rs0, h_lay0⟩ := bs;
+                have hsr: ∃ s': CAbi::Rust::RustStruct,
+                    sanitize_uninit_bool_struct(
+                        entry.export.f.ways,
+                        r0.union_decl.map(λ u => CAbi::Rust::RustUnion::mk(u.name, dedup_rust_fields(u.fields, []))),
+                        Some(rs0),
+                    ) = Some(s')
+                        ∧ CAbi::Rust::rust_struct_layout(r.union_decl, s'.fields) = CAbi::Rust::rust_struct_layout(r0.union_decl, rs0.fields)
+                    := {
+                        have tmp := sr.right;
+                        rw(h_rs0) in tmp;
+                        tmp
+                    };
+                let ⟨s', h_s', h_lay'⟩ := hsr;
+                have h_s'': r.struct_decl = Some(s') := { rw(rust_decl_of_entry, h_rs0); h_s' };
+                ⟨s', ⟨h_s'', h_lay'.trans(h_lay0)⟩⟩
+            },
+        };
+        CAbi::Rust::RustAbiSound::mk(link_eq, plen, ppl, pchk, rpl, slay, base.enum_tags_eq)
+    }
+
+    // End-to-end Rust FFI ABI soundness certificate for one exported function:
+    // proves that the emitted `raw` declaration agrees identically with Heather's compiled ELF object
+    // symbol name, System V AMD64 parameter and return registers, `#[repr(C)]` struct/union layout,
+    // and `u64` enum discriminant tags.
+    struct ExportRustAbiSound(entry: Header::ExportEntry) {
+        c_abi: CAbi::ExportAbiSound(entry),
+        rust_vs_c: CAbi::Rust::RustAbiSound(Header::decl_of_entry(entry), rust_decl_of_entry(entry)),
+        link_symbol_eq: CAbi::Rust::link_symbol(rust_decl_of_entry(entry).fn_decl) = entry.export.name,
+        params_count: rust_decl_of_entry(entry).fn_decl.params.len() = args_count(entry.export.f),
+        params_checked: CAbi::Rust::rust_params_checked_of(rust_decl_of_entry(entry).fn_decl.params)
+            = Some(plain_convention(entry.export.f).args.take(args_count(entry.export.f))),
+        params_places: CAbi::Rust::rust_params_of(rust_decl_of_entry(entry).fn_decl.params)
+            = plain_convention(entry.export.f).args.take(args_count(entry.export.f)),
+        return_places: CAbi::Rust::rust_return_of(rust_decl_of_entry(entry))
+            = CAbi::ReturnLowering::regs(
+                result_places(plain_convention(entry.export.f), entry.export.f.ways).take(results_count(entry.export.f)),
+            ),
+    }
+
+    // Whole-module Rust bindings ABI soundness bundle: every export satisfies `ExportRustAbiSound`,
+    // and all C names, Rust value names, and Rust type names are pairwise distinct.
+    struct RustAbiSound(entries: List<Header::ExportEntry>) {
+        each: ∀ entry ∈ entries, ExportRustAbiSound(entry),
+        distinct_c_names: List::Distinct(Header::all_c_names(entries)),
+        distinct_rust_values: List::Distinct(all_rust_value_names(entries)),
+        distinct_rust_types: List::Distinct(all_rust_type_names(entries)),
+    }
+
+    // Safety-soundness guarantee for top-level wrappers: whenever `wrapper_is_unsafe(entry) = false`
+    // (i.e. a safe `pub fn` is emitted), there are ZERO unguarded caller preconditions.
+    theorem safe_wrapper_no_unguarded_claims(entry: Header::ExportEntry, h: wrapper_is_unsafe(entry) = false):
+        Header::collect_claims(entry.doc.params, entry.tested, entry.open).snd = []
+    {
+        match hxs: Header::collect_claims(entry.doc.params, entry.tested, entry.open).snd {
+            [] => Refl(),
+            [_, .._] => { rw(wrapper_is_unsafe, hxs) in h; false_elim(impossible_tf(h)) },
+        }
+    }
+
+    theorem export_rust_abi_sound(
+        entry: Header::ExportEntry,
+        valid: Header::EntryValid(entry),
+    ): ExportRustAbiSound(entry) {
+        have ca := CAbi::export_abi_sound(entry, valid);
+        have rc := rust_decl_of_entry_sound(entry);
+        ExportRustAbiSound::mk(
+            ca,
+            rc,
+            rc.link_symbol_eq,
+            rc.params_count_eq.trans(ca.params_count),
+            rc.params_checked_eq.trans(ca.params_checked),
+            rc.params_places_eq.trans(ca.params_places),
+            rc.return_places_eq.trans(ca.return_places),
+        )
+    }
+
+    theorem emit_rust_abi_sound(
+        entries: List<Header::ExportEntry>, bytes: List<u8>,
+        h: emit_rust(entries) = Ok(bytes),
+    ): RustAbiSound(entries) {
+        have ⟨h_entries, h1⟩ := Header::then_ok_split(h);
+        have ⟨h_c, h2⟩ := Header::then_ok_split(h1);
+        have ⟨h_rv, h3⟩ := Header::then_ok_split(h2);
+        have ⟨h_rt, _⟩ := Header::then_ok_split(h3);
+        have valids := Header::validate_entries_ok(entries, h_entries);
+        RustAbiSound::mk(
+            λ entry m => export_rust_abi_sound(entry, valids(entry, m)),
+            Header::check_distinct_names_ok(_, h_c),
+            Header::check_distinct_names_ok(_, h_rv),
+            Header::check_distinct_names_ok(_, h_rt),
+        )
+    }
+
+    theorem contents_rust_abi_sound(
+        all: Contents, entries: List<Header::ContentsEntry>, bytes: List<u8>,
+        h: emit_contents_rust(all, entries) = Ok(bytes),
+    ): RustAbiSound(Header::resolve_entries(all, entries)) {
+        emit_rust_abi_sound(Header::resolve_entries(all, entries), bytes, h)
+    }
+
+    // ## Concrete sanity checks (`Refl()`)
+
+    theorem sample_add_rust:
+        emit_rust([Header::sample_add]) = Ok(
+            b"//! Written by `heather build`. The raw ABI follows Linux x86-64 System V AMD64 (`#[repr(C)]`).\n#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, dead_code)]\n\npub mod raw {\nunsafe extern \"C\" {\n    pub fn add(x: u64, y: u64) -> u64;\n}\n}\n\n/// fn add(x, y: u64) -> u64\n///\n/// Uses 8 bytes of stack.\npub fn add(x: u64, y: u64) -> u64 {\n    unsafe { self::raw::add(x, y) }\n}\n",
+        )
+    {
+        Refl()
+    }
+
+    theorem sample_add_rust_abi_sound: RustAbiSound([Header::sample_add]) {
+        emit_rust_abi_sound([Header::sample_add], _, sample_add_rust)
+    }
+
+    theorem sample_copied_rust_abi_sound: ExportRustAbiSound(Header::sample_copied) {
+        export_rust_abi_sound(
+            Header::sample_copied,
+            Header::validate_entry_ok(Header::sample_copied, Refl()),
+        )
+    }
+
+    fn sample_keyword_entry → Header::ExportEntry {
+        Header::ExportEntry::mk(
+            Export::mk(
+                b"type",
+                Routine::mk(0, [Ty::word(Width::w64), Ty::word(Width::w64)], [[Ty::word(Width::w64)]]),
+                None,
+                None,
+            ),
+            Facts::mk([], [], 0),
+            Some(0),
+            [],
+            [true, true],
+            Header::ExportDoc::mk(
+                b"fn type(in, self: u64) -> u64",
+                [
+                    Header::ParamDoc::mk(b"in", b"in: u64", Some([Ty::word(Width::w64)]), false),
+                    Header::ParamDoc::mk(b"self", b"self: u64", Some([Ty::word(Width::w64)]), false),
+                ],
+                [],
+            ),
+        )
+    }
+
+    theorem sample_keyword_rust:
+        emit_rust([sample_keyword_entry]) = Ok(
+            b"//! Written by `heather build`. The raw ABI follows Linux x86-64 System V AMD64 (`#[repr(C)]`).\n#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, dead_code)]\n\npub mod raw {\nunsafe extern \"C\" {\n    #[link_name = \"type\"]\n    pub fn r#type(r#in: u64, self_: u64) -> u64;\n}\n}\n\n/// fn type(in, self: u64) -> u64\n///\n/// Uses 8 bytes of stack.\npub fn r#type(r#in: u64, self_: u64) -> u64 {\n    unsafe { self::raw::r#type(r#in, self_) }\n}\n",
+        )
+    {
+        Refl()
+    }
+
+    fn sample_unsafe_entry → Header::ExportEntry {
+        Header::ExportEntry::mk(
+            Export::mk(
+                b"listed",
+                Routine::mk(0, [Ty::buffer(Width::w8)], [[Ty::word(Width::w64)]]),
+                None,
+                None,
+            ),
+            Facts::mk([], [], 0),
+            Some(0),
+            [false, false],
+            [true],
+            Header::ExportDoc::mk(
+                b"fn listed(xs: List<u8>, h: xs == [1, 2]) -> u64",
+                [
+                    Header::ParamDoc::mk(b"xs", b"xs: List<u8>", Some([Ty::buffer(Width::w8)]), false),
+                    Header::ParamDoc::mk(b"h", b"h: xs == [1, 2]", None, false),
+                ],
+                [],
+            ),
+        )
+    }
+
+    theorem sample_unsafe_rust:
+        emit_rust([sample_unsafe_entry]) = Ok(
+            b"//! Written by `heather build`. The raw ABI follows Linux x86-64 System V AMD64 (`#[repr(C)]`).\n#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, dead_code)]\n\npub mod raw {\nunsafe extern \"C\" {\n    pub fn listed(xs: *const u8, xs_length: u64) -> u64;\n}\n}\n\n/// fn listed(xs: List<u8>, h: xs == [1, 2]) -> u64\n///\n/// Uses 8 bytes of stack.\n///\n/// # Safety\n///\n/// The caller must guarantee these unguarded preconditions:\n/// - h: xs == [1, 2]\npub unsafe fn listed(xs: &[u8]) -> u64 {\n    unsafe { self::raw::listed(xs.as_ptr(), xs.len() as u64) }\n}\n",
+        )
+    {
+        Refl()
+    }
+
+    fn sample_maybe_bool_entry → Header::ExportEntry {
+        Header::ExportEntry::mk(
+            Export::mk(b"maybe_bool", Routine::mk(0, [Ty::word(Width::w64)], [[], [Ty::bit]]), None, None),
+            Facts::mk([], [], 0),
+            Some(0),
+            [],
+            [true],
+            Header::ExportDoc::mk(
+                b"fn maybe_bool(x: u64) -> Option<Bool>",
+                [Header::ParamDoc::mk(b"x", b"x: u64", Some([Ty::word(Width::w64)]), false)],
+                [b"None", b"Some"],
+            ),
+        )
+    }
+
+    theorem sample_maybe_bool_rust:
+        emit_rust([sample_maybe_bool_entry]) = Ok(
+            b"//! Written by `heather build`. The raw ABI follows Linux x86-64 System V AMD64 (`#[repr(C)]`).\n#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, dead_code)]\n\npub mod raw {\npub const maybe_bool_None: u64 = 0;\npub const maybe_bool_Some: u64 = 1;\n#[repr(C)]\n#[derive(Clone, Copy)]\npub struct maybe_bool_result {\n    pub way: u64,\n    pub value: u8,\n}\nunsafe extern \"C\" {\n    pub fn maybe_bool(x: u64) -> maybe_bool_result;\n}\n}\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum maybe_bool_result {\n    None,\n    Some(bool),\n}\n\n/// fn maybe_bool(x: u64) -> Option<Bool>\n///\n/// Uses 8 bytes of stack.\npub fn maybe_bool(x: u64) -> maybe_bool_result {\n    let res = unsafe { self::raw::maybe_bool(x) };\n    match res.way {\n        self::raw::maybe_bool_None => maybe_bool_result::None,\n        self::raw::maybe_bool_Some => maybe_bool_result::Some(res.value != 0),\n        _ => unreachable!(),\n    }\n}\n",
+        )
+    {
+        Refl()
+    }
+
+    theorem sample_maybe_bool_abi_sound: RustAbiSound([sample_maybe_bool_entry]) {
+        emit_rust_abi_sound([sample_maybe_bool_entry], _, sample_maybe_bool_rust)
+    }
+
+    theorem sample_rejects_not_raw_collision:
+        emit_rust([
+            Header::ExportEntry::mk(
+                Export::mk(b"crate", Routine::mk(0, [], [[]]), None, None),
+                Facts::mk([], [], 0),
+                Some(0),
+                [],
+                [],
+                Header::ExportDoc::mk(b"fn crate()", [], []),
+            ),
+            Header::ExportEntry::mk(
+                Export::mk(b"crate_", Routine::mk(0, [], [[]]), None, None),
+                Facts::mk([], [], 0),
+                Some(0),
+                [],
+                [],
+                Header::ExportDoc::mk(b"fn crate_()", [], []),
+            ),
+        ]) = Err(Header::HeaderError::duplicate_name(b"crate_"))
+    {
+        Refl()
+    }
+}

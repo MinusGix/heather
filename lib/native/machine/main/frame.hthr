@@ -419,28 +419,29 @@ namespace Native {
         small: 8 * words < 2 ^ 31,
     }
 
-    struct LoadedConstants(own: Rights, o: Layout, base: Linear, v: View) {
-        code: own.Holds(base, o.constants),
-        text: Linux::Text(own, v.mem, base, o.constants),
+    struct LoadedConstants(own: Rights, o: Layout, home: Linear, v: View) {
+        text: Linux::Text(own, v.mem, home, o.constants),
+        fixed: (a: Linear) → Range::mk(home, o.constants.len()).Has(a) → own.writes(a) → False,
+        no_exec: (a: Linear) → Range::mk(home, o.constants.len()).Has(a) → own.code(a) = None,
         few: o.constants.len() < 2 ^ 64,
     }
 
-    struct Begun(own: Rights, o: Layout, base, la: Linear, f: Routine, status: Bool, below: ℕ, by_: Bits(64), v: View) {
+    struct Begun(own: Rights, o: Layout, base, home, la: Linear, f: Routine, status: Bool, below: ℕ, by_: Bits(64), v: View) {
         stub: EntryStub(own, o, base, la, f, status, by_, v),
         stack: StackRoom(own, below + Succ(o.slots(f)), v),
-        constants: LoadedConstants(own, o, base, v),
+        constants: LoadedConstants(own, o, home, v),
     }
 
     fn main_frame(
         { own: Rights },
         { o: Layout },
-        { base, la: Linear },
+        { base, home, la: Linear },
         { f: Routine },
         { status: Bool },
         { below: ℕ },
         { by_: Bits(64) },
         { v: View },
-        h: Begun(own, o, base, la, f, status, below, by_, v),
+        h: Begun(own, o, base, home, la, f, status, below, by_, v),
     ) → Frame(own) {
         let low := v.gpr.rsp + Asm::back(8 * (below + Succ(o.slots(f))));
         Frame::mk(h.stack.sound, h.stack.offers, low, below, low.add(BitVec::of_nat(8 * below)), Refl(), Succ(o.slots(f)), h.stack.writes, h.stack.small, v.kept, true, v.flags.df)
@@ -448,8 +449,8 @@ namespace Native {
 
     // The call puts the address to return to in the last slot.
     theorem main_down(
-        { own: Rights }, { o: Layout }, { base, la: Linear }, { f: Routine }, { status: Bool }, { below: ℕ },
-        { by_: Bits(64) }, { v: View }, h: Begun(own, o, base, la, f, status, below, by_, v),
+        { own: Rights }, { o: Layout }, { base, home, la: Linear }, { f: Routine }, { status: Bool }, { below: ℕ },
+        { by_: Bits(64) }, { v: View }, h: Begun(own, o, base, home, la, f, status, below, by_, v),
     ): slot_at(main_frame(h), o.slots(f)) = v.down() {
         let n := o.slots(f);
         let low := v.gpr.rsp + Asm::back(8 * (below + Succ(n)));
@@ -468,43 +469,6 @@ namespace Native {
     }
 
     theorem one_less(i, n: ℕ, h: Succ(i) < Succ(n)): i < n { by omega }
-
-    // Nobody can write to the code, and the constants are in it.
-    theorem held_at(own: Rights, xs: List<Byte>):
-        (la: Linear) → own.Holds(la, xs) → ∀ i < xs.length(), ∃ b: Byte, own.code(la.add(BitVec::of_nat(i))) = Some(b)
-    {
-        match xs {
-            [] => λ _ _ i bad => match (by omega: False) {},
-            [x, ..xs] with (ih) => λ la h i below_ => match i {
-                0 => ⟨x, {
-                    have pz: la.add(0) = la := Linear::plus_zero(la);
-                    rw(pz);
-                    h.fst
-                }⟩,
-                i + 1 => {
-                    let r := ih(la.add(BitVec::of_nat(1)), h.snd, i, by omega);
-                    have st: la.add(BitVec::of_nat(1)).add(BitVec::of_nat(i)) = la.add(BitVec::of_nat(Succ(i))) :=
-                        Linear::step(la, i);
-                    ⟨r.witness, { rw(-st); r.proof }⟩
-                },
-            },
-        }
-    }
-
-    theorem code_fixed(
-        own: Rights,
-        sound: Rights::Sound(own),
-        la: Linear, xs: List<Byte>,
-        h: own.Holds(la, xs),
-        a: Linear,
-        in_: Range::mk(la, xs.length()).Has(a),
-        bad: own.writes(a),
-    ): False {
-        let ⟨_, rp⟩ := held_at(own, xs)(la, h, a.sub(la).to_nat(), in_);
-        have rc: la.add(BitVec::of_nat(a.sub(la).to_nat())) = a := Linear::reach(la, a);
-        rw(rc) in rp;
-        none_some(sound.fixedCode(a, bad).symm.trans(rp))
-    }
 
     theorem text_is({ own: Rights }, m: Bytewise, xs: List<Byte>):
         (la: Linear) → Linux::Text(own, m, la, xs) → ∀ i < xs.length(), m(la.add(BitVec::of_nat(i))) = word_at(xs, i)

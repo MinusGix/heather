@@ -887,6 +887,16 @@ namespace Native::Header {
         entries.map(λ c => c.resolve(all))
     }
 
+    // Resolve `Facts` with `stack := None` for objects that call external symbols (whose stack
+    // depth is defined in another `.o` file).
+    fn ContentsEntry::resolve_ext(c: ContentsEntry, all: Contents) → ExportEntry {
+        ExportEntry::mk(c.export, facts_of(Native::find(all, c.export.f)), None, c.tested, c.open, c.doc)
+    }
+
+    fn resolve_entries_ext(all: Contents, entries: List<ContentsEntry>) → List<ExportEntry> {
+        entries.map(λ c => c.resolve_ext(all))
+    }
+
     fn emit_contents_header(all: Contents, entries: List<ContentsEntry>) → Result<List<u8>, HeaderError> {
         emit_header(resolve_entries(all, entries))
     }

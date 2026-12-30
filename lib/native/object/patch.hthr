@@ -1,0 +1,396 @@
+// Single-pass O(N + R) static patcher for sorted, non-overlapping `R_X86_64_PC32` `.rodata`
+// relocations, plus PC32 ASLR load-bias invariance (`patched_shift_pc32`).
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ sub };
+import std::data::bitvec::core;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::window;
+import std::tactic::ground;
+import std::tactic::bv_decide;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Std::BitVec;
+import x86::Std::List;
+import self::format;
+import self::linked;
+
+namespace Elf {
+    priv fn fits_pc32_bool(d: Linear) → Bool {
+        Nat::le_bool(Succ(d.to_nat()), 0x8000_0000) || Nat::le_bool(0xffff_ffff_8000_0000, d.to_nat())
+    }
+
+    priv theorem fits_pc32_of_bool(d: Linear, h: fits_pc32_bool(d) = true): FitsSigned32(d) {
+        match a: Nat::le_bool(Succ(d.to_nat()), 0x8000_0000) {
+            true => Inl(le_of_leb(a)),
+            false =>
+                Inr(le_of_leb(eq_subst_r(λ (b: Bool) => (b || Nat::le_bool(0xffff_ffff_8000_0000, d.to_nat())) = true, a, h))),
+        }
+    }
+
+    // Single-pass split of `xs` after `n` bytes, failing iff `xs.len() < n`.
+    priv fn split_at(n: ℕ, xs: List<u8>) → Option<List<u8> × List<u8>> {
+        match n generalizing (xs) {
+            0 => Some(([], xs)),
+            n + 1 with (ih) => match xs {
+                [] => None,
+                [x, ..xs] => {
+                    let pair <- ih(xs);
+                    Some(([x, ..pair.fst], pair.snd))
+                },
+            },
+        }
+    }
+
+    priv theorem bind_some<A, B>(
+        o: Option<A>, f: A → Option<B>, b: B,
+        h: Option::bind(o, f) = Some(b),
+    ): ∃ a: A, (o = Some(a)) × (f(a) = Some(b)) {
+        match o generalizing (h) {
+            None => false_elim(Option::none_ne_some(h)),
+            Some(a) => ⟨a, (Refl(), h)⟩,
+        }
+    }
+
+    priv theorem if_some<A>(
+        b: Bool, o: Option<A>, a: A,
+        h: (if b { o } else { None }) = Some(a),
+    ): (b = true) × (o = Some(a)) {
+        match b generalizing (h) {
+            true => (Refl(), h),
+            false => false_elim(Option::none_ne_some(h)),
+        }
+    }
+
+    priv theorem or_false(a, b: Bool, h: (a || b) = false): (a = false) × (b = false) { by ground(h) }
+
+    priv theorem split_at_spec(n: ℕ, xs, pre, rest: List<u8>):
+        split_at(n, xs) = Some((pre, rest)) → (pre.len() = n) × (xs = pre ++ rest)
+    {
+        match n generalizing (xs, pre, rest) {
+            0 => λ h => {
+                have eq: ([], xs) = (pre, rest) := Option::some_inj(h);
+                have ep: [] = pre := cong_fn(λ (p: List<u8> × List<u8>) => p.fst, eq);
+                have er: xs = rest := cong_fn(λ (p: List<u8> × List<u8>) => p.snd, eq);
+                (cong_fn(λ (bs: List<u8>) => bs.len(), ep.symm), er.trans(cong_fn(λ (bs: List<u8>) => bs ++ rest, ep)))
+            },
+            n + 1 with (ih) => match xs {
+                [] => λ h => false_elim(Option::none_ne_some(h)),
+                [x, ..xs] => λ h => {
+                    let ⟨pair, h1, h2⟩ := bind_some(split_at(n, xs), _, (pre, rest), h);
+                    have eq: ([x, ..pair.fst], pair.snd) = (pre, rest) := Option::some_inj(h2);
+                    have ep: [x, ..pair.fst] = pre := cong_fn(λ (p: List<u8> × List<u8>) => p.fst, eq);
+                    have er: pair.snd = rest := cong_fn(λ (p: List<u8> × List<u8>) => p.snd, eq);
+                    let sp := ih(xs, pair.fst, pair.snd, h1);
+                    (cong_fn(λ (bs: List<u8>) => bs.len(), ep.symm).trans(cong_fn(λ (k: ℕ) => Succ(k), sp.fst)), cong_fn(λ (bs: List<u8>) => [x, ..bs], sp.snd).trans(cong_args(λ (a, b: List<u8>) => a ++ b, ep, er)))
+                },
+            },
+        }
+    }
+
+    priv fn drop4(xs: List<u8>) → Option<List<u8>> {
+        match xs {
+            [_, _, _, _, ..after] => Some(after),
+            _ => None,
+        }
+    }
+
+    priv theorem drop4_spec(xs, after: List<u8>, h: drop4(xs) = Some(after)):
+        ∃ four: List<u8>, (four.len() = 4) × (xs = four ++ after)
+    {
+        match xs generalizing (h) {
+            [] => false_elim(Option::none_ne_some(h)),
+            [b0, ..r1] => match r1 generalizing (h) {
+                [] => false_elim(Option::none_ne_some(h)),
+                [b1, ..r2] => match r2 generalizing (h) {
+                    [] => false_elim(Option::none_ne_some(h)),
+                    [b2, ..r3] => match r3 generalizing (h) {
+                        [] => false_elim(Option::none_ne_some(h)),
+                        [b3, ..rest] =>
+                            ⟨[b0, b1, b2, b3], (Refl(), cong_fn(λ (bs: List<u8>) => [b0, b1, b2, b3, ..bs], Option::some_inj(h)))⟩,
+                    },
+                },
+            },
+        }
+    }
+
+    // Single-pass sorted patcher over `rs` starting from byte cursor `pos` with remaining bytes `rem`.
+    fn patch_sorted_loop(text_la, rodata_la: Linear, rs: List<Rela>) → ℕ → List<u8> → Option<List<u8>> {
+        match rs {
+            [] => λ _ rem => Some(rem),
+            [r, .._] with (more) => λ pos rem => match r.kind {
+                pc32 => {
+                    let p := text_la.add(BitVec::of_nat(r.offset));
+                    let val := reloc_value(RelaKind::pc32, p, rodata_la, r.addend);
+                    if Nat::eq_bool(r.symbol, 2) && Nat::le_bool(pos, r.offset) && fits_pc32_bool(val) {
+                        let pair <- split_at(r.offset - pos, rem);
+                        let after <- drop4(pair.snd);
+                        let tail <- more(r.offset + 4, after);
+                        Some(pair.fst ++ (reloc_bytes(RelaKind::pc32, p, rodata_la, r.addend) ++ tail))
+                    } else {
+                        None
+                    }
+                },
+                _ => None,
+            },
+        }
+    }
+
+    // Patch raw `.text` bytes in a single O(N + R) pass given sorted, non-overlapping
+    // `R_X86_64_PC32` relocations targeting section symbol 2 (`.rodata`).
+    fn patch_sorted(raw: List<u8>, text_la, rodata_la: Linear, relas: List<Rela>) → Option<List<u8>> {
+        patch_sorted_loop(text_la, rodata_la, relas)(0, raw)
+    }
+
+    // Every relocation in `rs` is a `R_X86_64_PC32` entry against `.rodata` (section symbol 2).
+    fn AllPc32Ro(rs: List<Rela>) → Sort { (r: Rela) → Mem(r, rs) → (r.kind = RelaKind::pc32) × (r.symbol = 2) }
+
+    priv theorem slice_prefix_skip<A>(
+        xs, ys: List<A>, off, w: ℕ, out: List<A>,
+        h: ys.slice(off, w) = Some(out),
+    ): (xs ++ ys).slice(xs.len() + off, w) = Some(out) {
+        let s := List::slice_some(ys, off, w, out, h);
+        have flen: (xs ++ ys).len() = xs.len() + ys.len() := len_append(xs, ys);
+        have fit: Nat::le_bool((xs.len() + off) + w, (xs ++ ys).len()) = true :=
+            leb_true(by omega);
+        have inner: (xs ++ ys).drop(xs.len() + off).take(w) = out := {
+            rw(drop_drop(xs ++ ys, xs.len(), off).symm, window_drop_prefix(xs, ys));
+            s.right.symm
+        };
+        Option::bind_guard(Nat::le_bool((xs.len() + off) + w, (xs ++ ys).len()), _, fit).trans(cong_fn(Some<List<A>>, inner))
+    }
+
+    priv theorem patch_sorted_loop_spec(
+        text_la, rodata_la: Linear, resolve: ℕ → Option<Linear>,
+        ro_sym: resolve(2) = Some(rodata_la),
+        rs: List<Rela>,
+    ):
+        (pos: ℕ)
+            → (rem, live: List<u8>)
+            → patch_sorted_loop(text_la, rodata_la, rs)(pos, rem) = Some(live)
+            → RelasFrom(pos, rs) × AllPc32Ro(rs) × Patched(rem, live, text_la.add(BitVec::of_nat(pos)), unshift_relas(pos, rs), resolve)
+    {
+        match rs {
+            [] => λ pos rem live h =>
+                (λ _ no => false_elim(no), λ _ no => false_elim(no), eq_subst_r(λ (bs: List<u8>) => Patched(rem, bs, text_la.add(BitVec::of_nat(pos)), [], resolve), Option::some_inj(h), patched_nil_refl(rem, text_la.add(BitVec::of_nat(pos)), resolve))),
+            [r, ..rest] with (ih) => λ pos rem live h => match r generalizing (h) {
+                Rela::mk(off, sym, kind, add) => match kind generalizing (h) {
+                    pc32 => {
+                        let r0 := Rela::mk(off, sym, RelaKind::pc32, add);
+                        let p_la := text_la.add(BitVec::of_nat(off));
+                        let val := reloc_value(RelaKind::pc32, p_la, rodata_la, add);
+                        let rb := reloc_bytes(RelaKind::pc32, p_la, rodata_la, add);
+                        let cond :=
+                            Nat::eq_bool(sym, 2) && Nat::le_bool(pos, off) && fits_pc32_bool(val);
+                        let ci := if_some(cond, _, live, h);
+                        let c_ab := both(_, _, ci.fst);
+                        let c_a := both(_, _, c_ab.fst);
+                        have sym2: sym = 2 := same_sound(c_a.fst);
+                        have pos_le: pos <= off := le_of_leb(c_a.snd);
+                        have fits32: FitsSigned32(val) := fits_pc32_of_bool(val, c_ab.snd);
+                        have rb_len: rb.len() = 4 := Bytes::write_le_len(4)(val.to_nat());
+                        let gap := off - pos;
+                        let ⟨pair, h_sp, h_drop⟩ := bind_some(split_at(gap, rem), _, live, ci.snd);
+                        let pre := pair.fst;
+                        let after_pre := pair.snd;
+                        let sp := split_at_spec(gap, rem, pre, after_pre, h_sp);
+                        have pre_len: pre.len() = gap := sp.fst;
+                        let ⟨after, h_d4, h_after⟩ := bind_some(drop4(after_pre), _, live, h_drop);
+                        let ⟨four, four_len, d4_eq⟩ := drop4_spec(after_pre, after, h_d4);
+                        have rem_eq: rem = pre ++ (four ++ after) :=
+                            sp.snd.trans(cong_fn(λ (bs: List<u8>) => pre ++ bs, d4_eq));
+                        let ⟨tail, h_tail, h_live⟩ :=
+                            bind_some(patch_sorted_loop(text_la, rodata_la, rest)(off + 4, after), _, live, h_after);
+                        have live_eq: pre ++ (rb ++ tail) = live := Option::some_inj(h_live);
+                        let rec := ih(off + 4, after, tail, h_tail);
+                        let rest_from := rec.fst;
+                        let rest_pc32 := rec.snd.fst;
+                        let rest_p := rec.snd.snd;
+                        have tail_len: tail.len() = after.len() := rest_p.same_len;
+                        have all_from: RelasFrom(pos, [r0, ..rest]) := λ q in_q => match in_q {
+                            Inl(eq_q) => {
+                                have oq: q.offset = off := cong_fn(λ (u: Rela) => u.offset, eq_q);
+                                by omega
+                            },
+                            Inr(in_r) => {
+                                have rf := rest_from(q, in_r);
+                                by omega
+                            },
+                        };
+                        have all_pc32: AllPc32Ro([r0, ..rest]) := λ q in_q => match in_q {
+                            Inl(eq_q) =>
+                                (cong_fn(λ (u: Rela) => u.kind, eq_q), cong_fn(λ (u: Rela) => u.symbol, eq_q).trans(sym2)),
+                            Inr(in_r) => rest_pc32(q, in_r),
+                        };
+                        have rem_len: rem.len() = gap + (4 + after.len()) :=
+                            cong_fn(λ (bs: List<u8>) => bs.len(), rem_eq).trans(len_append(pre, four ++ after).trans(cong_args(λ (a, b: ℕ) => a + b, sp.fst, len_append(four, after).trans(cong_fn(λ (k: ℕ) => k + after.len(), four_len)))));
+                        have live_len: live.len() = rem.len() :=
+                            cong_fn(λ (bs: List<u8>) => bs.len(), live_eq.symm).trans(len_append(pre, rb ++ tail).trans(cong_args(λ (a, b: ℕ) => a + b, sp.fst, len_append(rb, tail).trans(cong_args(λ (a, b: ℕ) => a + b, rb_len, rest_p.same_len)))).trans(rem_len.symm));
+                        have shift_add: (off + 4) - pos = gap + 4 := by omega;
+                        have base_r: text_la.add(BitVec::of_nat(pos)).add(BitVec::of_nat(gap)) = p_la :=
+                            Linear::plus_plus(text_la, pos, gap).trans(cong_fn(λ (k: ℕ) => text_la.add(BitVec::of_nat(k)), (by omega: pos + gap = off)));
+                        have pat: Patched(rem, live, text_la.add(BitVec::of_nat(pos)), unshift_relas(pos, [r0, ..rest]), resolve) := Patched::mk(
+                            live_len,
+                            λ i lt out => {
+                                let o :=
+                                    or_false(in_rela(i, unshift_rela(pos, r0)), in_any_rela(i, unshift_relas(pos, rest)), out);
+                                match lt_or_ge(i, gap) {
+                                    Inl(lt_gap) => {
+                                        have g1: live.get(i) = pre.get(i) :=
+                                            cong_fn(λ (bs: List<u8>) => bs.get(i), live_eq.symm).trans(nth_append_lt(pre, rb ++ tail, i, by omega));
+                                        have g2: rem.get(i) = pre.get(i) :=
+                                            cong_fn(λ (bs: List<u8>) => bs.get(i), rem_eq).trans(nth_append_lt(pre, four ++ after, i, by omega));
+                                        g1.trans(g2.symm)
+                                    },
+                                    Inr(ge_gap) => match lt_or_ge(i, gap + 4) {
+                                        Inl(lt_end) => {
+                                            have t1: Nat::le_bool(gap, i) = true := leb_true(ge_gap);
+                                            have t2: Nat::le_bool(Succ(i), gap + 4) = true := leb_true(lt_end);
+                                            have is_t: in_rela(i, unshift_rela(pos, r0)) = true :=
+                                                cong_args(λ (a, b: Bool) => a && b, t1, t2);
+                                            false_elim(impossible_ft(o.fst.symm.trans(is_t)))
+                                        },
+                                        Inr(ge_end) => {
+                                            let j := i - (gap + 4);
+                                            have i_eq: i = (gap + 4) + j := by omega;
+                                            have u_rest: in_any_rela(j, unshift_relas(off + 4, rest)) = false := {
+                                                have h1: in_any_rela(pos + i, rest) = false :=
+                                                    in_any_rela_unshift(i, pos, rest, λ s in_s => {
+                                                        have rf := rest_from(s, in_s);
+                                                        by omega
+                                                    }).trans(o.snd);
+                                                have pi_eq: pos + i = (off + 4) + j := by omega;
+                                                have h2: in_any_rela((off + 4) + j, rest) = false :=
+                                                    eq_subst_r(λ (k: ℕ) => in_any_rela(k, rest) = false, pi_eq, h1);
+                                                in_any_rela_unshift(j, off + 4, rest, rest_from).symm.trans(h2)
+                                            };
+                                            have live_assoc: live = (pre ++ rb) ++ tail :=
+                                                live_eq.symm.trans(append_assoc(pre, rb, tail).symm);
+                                            have rem_assoc: rem = (pre ++ four) ++ after :=
+                                                rem_eq.trans(append_assoc(pre, four, after).symm);
+                                            have len_pr: (pre ++ rb).len() = gap + 4 :=
+                                                len_append(pre, rb).trans(cong_args(λ (a, b: ℕ) => a + b, sp.fst, rb_len));
+                                            have len_pb: (pre ++ four).len() = gap + 4 :=
+                                                len_append(pre, four).trans(cong_args(λ (a, b: ℕ) => a + b, sp.fst, four_len));
+                                            have g1: live.get(i) = tail.get(j) :=
+                                                cong_fn(λ (bs: List<u8>) => bs.get(i), live_assoc).trans(cong_fn(λ (k: ℕ) => ((pre ++ rb) ++ tail).get(k), i_eq.trans(cong_fn(λ (k: ℕ) => k + j, len_pr.symm))).trans(nth_append_r(pre ++ rb, tail, j)));
+                                            have g2: rem.get(i) = after.get(j) :=
+                                                cong_fn(λ (bs: List<u8>) => bs.get(i), rem_assoc).trans(cong_fn(λ (k: ℕ) => ((pre ++ four) ++ after).get(k), i_eq.trans(cong_fn(λ (k: ℕ) => k + j, len_pb.symm))).trans(nth_append_r(pre ++ four, after, j)));
+                                            g1.trans(rest_p.untouched(j, by omega, u_rest).trans(g2.symm))
+                                        },
+                                    },
+                                }
+                            },
+                            λ q in_q => match in_q {
+                                Inl(eq_q) => {
+                                    have res_sym: resolve(sym) = Some(rodata_la) :=
+                                        cong_fn(resolve, sym2).trans(ro_sym);
+                                    have sl_mid: (pre ++ rb ++ tail).slice(pre.len(), rb.len()) = Some(rb) :=
+                                        List::slice_middle(pre, rb, tail);
+                                    have sl_rb: live.slice(gap, 4) = Some(rb) :=
+                                        eq_subst_r(λ (bs: List<u8>) => bs.slice(gap, 4) = Some(rb), live_eq, eq_subst_r(λ (k: ℕ) => (pre ++ rb ++ tail).slice(gap, k) = Some(rb), rb_len, eq_subst_r(λ (k: ℕ) => (pre ++ rb ++ tail).slice(k, rb.len()) = Some(rb), sp.fst, sl_mid)));
+                                    have fits': RelocFits(RelaKind::pc32, text_la.add(BitVec::of_nat(pos)).add(BitVec::of_nat(gap)), rodata_la, add) :=
+                                        eq_subst_r(λ (a: Linear) => RelocFits(RelaKind::pc32, a, rodata_la, add), base_r.symm, fits32);
+                                    have sl': live.slice(gap, 4) = Some(reloc_bytes(RelaKind::pc32, text_la.add(BitVec::of_nat(pos)).add(BitVec::of_nat(gap)), rodata_la, add)) :=
+                                        eq_subst_r(λ (a: Linear) => live.slice(gap, 4) = Some(reloc_bytes(RelaKind::pc32, a, rodata_la, add)), base_r.symm, sl_rb);
+                                    eq_subst_r(λ (u: Rela) => ∃ s: Linear, (resolve(u.symbol) = Some(s)) × RelocFits(u.kind, text_la.add(BitVec::of_nat(pos)).add(BitVec::of_nat(u.offset)), s, u.addend) × (live.slice(u.offset, u.kind.width()) = Some(reloc_bytes(u.kind, text_la.add(BitVec::of_nat(pos)).add(BitVec::of_nat(u.offset)), s, u.addend))), eq_q.symm, ⟨rodata_la, res_sym, fits', sl'⟩)
+                                },
+                                Inr(in_r) => {
+                                    let ⟨s, in_s, eq_s⟩ := Mem::map.mp(in_r);
+                                    have s_ge: off + 4 <= s.offset := rest_from(s, in_s);
+                                    let s' := unshift_rela(off + 4, s);
+                                    have in_s': Mem(s', unshift_relas(off + 4, rest)) :=
+                                        mem_map(s, rest, unshift_rela(off + 4), in_s);
+                                    let ⟨sa, res_sa, fits_sa, sl_sa⟩ := rest_p.applied(s', in_s');
+                                    have off_sum: (gap + 4) + (s.offset - (off + 4)) = s.offset - pos := by omega;
+                                    have p_eq1: text_la.add(BitVec::of_nat(off + 4)).add(BitVec::of_nat(s.offset - (off + 4))) = text_la.add(BitVec::of_nat(s.offset)) :=
+                                        Linear::plus_plus(text_la, off + 4, s.offset - (off + 4)).trans(cong_fn(λ (k: ℕ) => text_la.add(BitVec::of_nat(k)), (by omega: (off + 4) + (s.offset - (off + 4)) = s.offset)));
+                                    have p_eq2: text_la.add(BitVec::of_nat(pos)).add(BitVec::of_nat(s.offset - pos)) = text_la.add(BitVec::of_nat(s.offset)) :=
+                                        Linear::plus_plus(text_la, pos, s.offset - pos).trans(cong_fn(λ (k: ℕ) => text_la.add(BitVec::of_nat(k)), (by omega: pos + (s.offset - pos) = s.offset)));
+                                    have p_eq: text_la.add(BitVec::of_nat(off + 4)).add(BitVec::of_nat(s.offset - (off + 4))) = text_la.add(BitVec::of_nat(pos)).add(BitVec::of_nat(s.offset - pos)) :=
+                                        p_eq1.trans(p_eq2.symm);
+                                    have fits_s: RelocFits(s.kind, text_la.add(BitVec::of_nat(pos)).add(BitVec::of_nat(s.offset - pos)), sa, s.addend) :=
+                                        eq_subst_r(λ (a: Linear) => RelocFits(s.kind, a, sa, s.addend), p_eq, fits_sa);
+                                    have live_assoc: live = (pre ++ rb) ++ tail :=
+                                        live_eq.symm.trans(append_assoc(pre, rb, tail).symm);
+                                    have len_pr: (pre ++ rb).len() = gap + 4 :=
+                                        len_append(pre, rb).trans(cong_args(λ (a, b: ℕ) => a + b, sp.fst, rb_len));
+                                    have sl_live: live.slice(s.offset - pos, s.kind.width()) = Some(reloc_bytes(s.kind, text_la.add(BitVec::of_nat(off + 4)).add(BitVec::of_nat(s.offset - (off + 4))), sa, s.addend)) :=
+                                        eq_subst_r(λ (bs: List<u8>) => bs.slice(s.offset - pos, s.kind.width()) = Some(reloc_bytes(s.kind, text_la.add(BitVec::of_nat(off + 4)).add(BitVec::of_nat(s.offset - (off + 4))), sa, s.addend)), live_assoc.symm, eq_subst_r(λ (k: ℕ) => ((pre ++ rb) ++ tail).slice(k, s.kind.width()) = Some(reloc_bytes(s.kind, text_la.add(BitVec::of_nat(off + 4)).add(BitVec::of_nat(s.offset - (off + 4))), sa, s.addend)), cong_fn(λ (k: ℕ) => k + (s.offset - (off + 4)), len_pr).trans(off_sum), slice_prefix_skip(pre ++ rb, tail, s.offset - (off + 4), s.kind.width(), _, sl_sa)));
+                                    have sl_s: live.slice(s.offset - pos, s.kind.width()) = Some(reloc_bytes(s.kind, text_la.add(BitVec::of_nat(pos)).add(BitVec::of_nat(s.offset - pos)), sa, s.addend)) :=
+                                        eq_subst_r(λ (a: Linear) => live.slice(s.offset - pos, s.kind.width()) = Some(reloc_bytes(s.kind, a, sa, s.addend)), p_eq, sl_live);
+                                    eq_subst_r(λ (u: Rela) => ∃ sa: Linear, (resolve(u.symbol) = Some(sa)) × RelocFits(u.kind, text_la.add(BitVec::of_nat(pos)).add(BitVec::of_nat(u.offset)), sa, u.addend) × (live.slice(u.offset, u.kind.width()) = Some(reloc_bytes(u.kind, text_la.add(BitVec::of_nat(pos)).add(BitVec::of_nat(u.offset)), sa, u.addend))), eq_s, ⟨sa, res_sa, fits_s, sl_s⟩)
+                                },
+                            },
+                        );
+                        (all_from, all_pc32, pat)
+                    },
+                    _ => false_elim(Option::none_ne_some(h)),
+                },
+            },
+        }
+    }
+
+    // **Correctness of `patch_sorted`:** when `patch_sorted` succeeds, the output bytes satisfy
+    // `Patched` against any symbol resolver mapping section symbol 2 to `rodata_la`.
+    theorem patch_sorted_patched(
+        raw, live: List<u8>, text_la, rodata_la: Linear, relas: List<Rela>, resolve: ℕ → Option<Linear>,
+        ro_sym: resolve(2) = Some(rodata_la),
+        h: patch_sorted(raw, text_la, rodata_la, relas) = Some(live),
+    ): Patched(raw, live, text_la, relas, resolve) {
+        let p0 := patch_sorted_loop_spec(text_la, rodata_la, resolve, ro_sym, relas)(0, raw, live, h).snd.snd;
+        eq_subst_r(λ (rs: List<Rela>) => Patched(raw, live, text_la, rs, resolve), unshift_relas_zero(relas), eq_subst_r(λ (a: Linear) => Patched(raw, live, a, unshift_relas(0, relas), resolve), Linear::plus_zero(text_la), p0))
+    }
+
+    theorem patch_sorted_all_pc32_ro(
+        raw, live: List<u8>, text_la, rodata_la: Linear, relas: List<Rela>,
+        h: patch_sorted(raw, text_la, rodata_la, relas) = Some(live),
+    ): AllPc32Ro(relas) {
+        patch_sorted_loop_spec(text_la, rodata_la, λ _ => Some(rodata_la), Refl(), relas)(0, raw, live, h).snd.fst
+    }
+
+    // ## ASLR load-bias invariance for `R_X86_64_PC32` `.rodata` relocations
+
+    theorem pc32_shift_cancel(delta, base0, off, s0, add: Bits(64)):
+        ((delta + s0) + add) - ((delta + base0) + off) = (s0 + add) - (base0 + off)
+    {
+        by bv_decide
+    }
+
+    // Adding a uniform load bias `delta` to both `.text` (`base0`) and `.rodata` (`rodata0`)
+    // cancels out of every `R_X86_64_PC32` `.rodata` displacement, so statically patched `.text`
+    // works unchanged at any ASLR base with zero dynamic relocations.
+    theorem patched_shift_pc32(
+        raw, live: List<u8>, base0, rodata0, delta: Linear, relas: List<Rela>, resolve0, resolve1: ℕ → Option<Linear>,
+        ro0: resolve0(2) = Some(rodata0),
+        ro1: resolve1(2) = Some(delta + rodata0),
+        all_pc32: AllPc32Ro(relas),
+        p: Patched(raw, live, base0, relas, resolve0),
+    ): Patched(raw, live, delta + base0, relas, resolve1) {
+        Patched::mk(
+            p.same_len,
+            p.untouched,
+            λ r in_r => {
+                let kr := all_pc32(r, in_r);
+                let ⟨s, res0, fits0, sl0⟩ := p.applied(r, in_r);
+                have s_eq: s = rodata0 := Option::some_inj(res0.symm.trans(cong_fn(resolve0, kr.snd).trans(ro0)));
+                have res1: resolve1(r.symbol) = Some(delta + rodata0) := cong_fn(resolve1, kr.snd).trans(ro1);
+                have val_eq: reloc_value(RelaKind::pc32, (delta + base0).add(BitVec::of_nat(r.offset)), delta + rodata0, r.addend) = reloc_value(RelaKind::pc32, base0.add(BitVec::of_nat(r.offset)), rodata0, r.addend) :=
+                    pc32_shift_cancel(delta, base0, BitVec::of_nat(r.offset), rodata0, BitVec::of_nat(r.addend));
+                have fits_pc: FitsSigned32(reloc_value(RelaKind::pc32, base0.add(BitVec::of_nat(r.offset)), rodata0, r.addend)) :=
+                    eq_subst_r(λ (a: Linear) => FitsSigned32(reloc_value(RelaKind::pc32, base0.add(BitVec::of_nat(r.offset)), a, r.addend)), s_eq, eq_subst_r(λ (k: RelaKind) => RelocFits(k, base0.add(BitVec::of_nat(r.offset)), s, r.addend), kr.fst, fits0));
+                have fits1: RelocFits(r.kind, (delta + base0).add(BitVec::of_nat(r.offset)), delta + rodata0, r.addend) :=
+                    eq_subst_r(λ (k: RelaKind) => RelocFits(k, (delta + base0).add(BitVec::of_nat(r.offset)), delta + rodata0, r.addend), kr.fst.symm, eq_subst_r(FitsSigned32, val_eq.symm, fits_pc));
+                have sl_pc: live.slice(r.offset, 4) = Some(reloc_bytes(RelaKind::pc32, base0.add(BitVec::of_nat(r.offset)), rodata0, r.addend)) :=
+                    eq_subst_r(λ (a: Linear) => live.slice(r.offset, 4) = Some(reloc_bytes(RelaKind::pc32, base0.add(BitVec::of_nat(r.offset)), a, r.addend)), s_eq, eq_subst_r(λ (k: RelaKind) => live.slice(r.offset, k.width()) = Some(reloc_bytes(k, base0.add(BitVec::of_nat(r.offset)), s, r.addend)), kr.fst, sl0));
+                have sl1: live.slice(r.offset, r.kind.width()) = Some(reloc_bytes(r.kind, (delta + base0).add(BitVec::of_nat(r.offset)), delta + rodata0, r.addend)) :=
+                    eq_subst_r(λ (k: RelaKind) => live.slice(r.offset, k.width()) = Some(reloc_bytes(k, (delta + base0).add(BitVec::of_nat(r.offset)), delta + rodata0, r.addend)), kr.fst.symm, sl_pc.trans(cong_fn(λ (v: Linear) => Some(Bytes::write_le(4)(v.to_nat())), val_eq.symm)));
+                ⟨delta + rodata0, res1, fits1, sl1⟩
+            },
+        )
+    }
+}

@@ -130,6 +130,25 @@ namespace Native {
         (f: Frame(own)) → (may_: o.asks → f.asks) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (A: Areas(own, f, changing(o.sums(g).wrote))) → HasConstants(own, f, changing(o.sums(g).wrote), A, o.constants, base) → (to: Linear) → (regs: ℕ → Bits(64)) → (o_: World) → (x: View) → Arrived(own, f, o.slots(g), changing(o.sums(g).wrote), A, at_, to, regs, x) → GivenInside(A, o.slots(g), o.conv(g), g.params, vs, entered(f, regs, Memory::mk(x.mem, o_))) → ClearAreas(own, A.at_, o_) → Comes(o, g, r, f, A, to, regs, o_, x)
     }
 
+    // `Serves` when the caller's `Areas` carries the extra read-only sections `extra` (e.g., `.rodata`
+    // sections of linked external `.o` files).
+    fn ServesFor(
+        own: Rights,
+        o: Layout,
+        below: ℕ,
+        base, at_: Linear,
+        extra: List<Rodata(own)>,
+        g: Routine,
+        vs: Vals(g.params),
+        r: Left(g.ways),
+    ) → Sort(1) {
+        (f: Frame(own)) → (may_: o.asks → f.asks) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (A: Areas(own, f, changing(o.sums(g).wrote))) → A.extra = extra → HasConstants(own, f, changing(o.sums(g).wrote), A, o.constants, base) → (to: Linear) → (regs: ℕ → Bits(64)) → (o_: World) → (x: View) → Arrived(own, f, o.slots(g), changing(o.sums(g).wrote), A, at_, to, regs, x) → GivenInside(A, o.slots(g), o.conv(g), g.params, vs, entered(f, regs, Memory::mk(x.mem, o_))) → ClearAreas(own, A.at_, o_) → Comes(o, g, r, f, A, to, regs, o_, x)
+    }
+
+    fn HasParams(us: List<Ty>, vs: Vals(us)) → Sort {
+        ∃ area: ℕ → Range, ∃ base: ℕ, ∃ areas: List<ℕ>, ∃ s: Mach, ParamsAt(area, us)(vs)(base)(areas)(s)
+    }
+
     // ## The instruction
 
     theorem call_does(
@@ -398,6 +417,26 @@ namespace Native {
         regs: of_regs(o.conv(g)),
     }
 
+    // Like `Callable`, but the callee may live at any linear address `target` with its own stack
+    // frame size `slots` and depth `below`, and may assume the caller's `Areas` carries `extra`.
+    struct CallableAt(
+        own: Rights,
+        o: Layout,
+        home, target: Linear,
+        extra: List<Rodata(own)>,
+        room: ℕ,
+        g: Routine,
+        vs: Vals(g.params),
+        r: Left(g.ways),
+    ) {
+        slots: ℕ,
+        below: ℕ,
+        serves: ServesFor(own, Layout::mk(o.conv, o.sums, λ _ => slots, o.start, o.constants, o.asks), below, home, target, extra, g, vs, r),
+        fits: Succ(slots) + below <= room,
+        low: Low(target),
+        regs: of_regs(o.conv(g)),
+    }
+
     theorem first_room(n, b, u: ℕ, h: Succ(n) + b <= u): Succ(n) <= u { by omega }
 
     theorem rest_room(n, b, u: ℕ, h: Succ(n) + b <= u): b <= u - Succ(n) { by omega }
@@ -638,18 +677,21 @@ namespace Native {
         eq_subst_l(λ (a: Linear) => v.called(back, to).mem.word(64, 8, a) = back, h, Bytewise::word_kept(v.mem, v.down(), back))
     }
 
-    // The routines that can be called are there, and return what `D` says, so the caller's
-    // calls do what they mean.
-    theorem calls_run(
+    // The routines that can be called are there (possibly at external addresses with their own
+    // stack sizes and read-only sections), and return what `D` says, so the caller's calls do
+    // what they mean.
+    theorem calls_run_at(
         { own: Rights }, f: Frame(own), { may: ℕ → Bool }, A: Areas(own, f, may), mine: ℕ,
-        D: native::code::Native::Does, { Stopped: World → Sort }, o: Layout, below: Routine → ℕ, base, home_la: Linear,
+        D: native::code::Native::Does, { Stopped: World → Sort }, o: Layout, base, home_la: Linear,
         home: HasConstants(own, f, may, A, o.constants, home_la),
         here: ℕ, const_disp: ℕ → ℕ → Bits(64),
         const_goes: (k, i: ℕ) → after_bytes(after_bytes(after_bytes(base, here), k), 7) + const_disp(k, i) = constant_at(home_la, i),
-        ready: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Callable(own, o, below(g), base, home_la, f.under, g, vs, r),
+        call_target: Routine → Linear, call_disp: ℕ → Routine → Bits(64),
+        call_goes: (k: ℕ) → (g: Routine) → past_lines(after_bytes(after_bytes(base, here), k), [call_line(call_disp(k, g))]) + call_disp(k, g) = call_target(g),
+        ready: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → HasParams(g.params, vs) → CallableAt(own, o, home_la, call_target(g), A.extra, f.under, g, vs, r),
         may_: o.asks → f.asks,
     ):
-        InProgram(own, f, Stopped, o.conv, calls_of(A, mine, D, o.sums, Stopped), after_bytes(base, here), Site::mk(here, o.start, const_disp))
+        InProgram(own, f, Stopped, o.conv, calls_of(A, mine, D, o.sums, Stopped), after_bytes(base, here), Site::mk(here, o.start, const_disp, call_disp))
     {
         InProgram::mk(
             λ c k s v Q can h at_ there low => {
@@ -660,20 +702,21 @@ namespace Native {
                 let run := can.snd.proof.snd;
                 match run.snd {
                     ⟨vs, r, go⟩ => {
-                        let d := ready(g, vs, r, go.does);
+                        let d :=
+                            ready(g, vs, r, go.does, ⟨under(A, go.who), 0, c.areas, Mach::mk(xs, s.mem), go.given⟩);
                         let areas := numbered(c.areas);
                         let who := go.who;
                         let fit := call_fits_right(mine, may, o.sums, c, who, go.means, go.first, go.known, run.fst);
-                        let n := o.slots(g);
-                        have room: Succ(n) <= f.under := first_room(n, below(g), f.under, d.fits);
+                        let n := d.slots;
+                        have room: Succ(n) <= f.under := first_room(n, d.below, f.under, d.fits);
                         let over := v_.over;
                         have few: over <= f.slots := le_of_leb(both_true(_, _, can.fst).fst);
                         let j := inner(f, n, over, room, few);
                         let inside := inner_inside(f, n, over, room, few);
                         let B := inner_areas(A, who, j, inside, areas, it.wrote, fit);
-                        let by_ := from_to(here + k, 5, o.start(g));
+                        let by_ := call_disp(k, g);
                         let back := past_lines(after_bytes(after_bytes(base, here), k), [call_line(by_)]);
-                        let to := after_bytes(base, o.start(g));
+                        let to := call_target(g);
                         let x := v.called(back, to);
                         let x_ := Memory::mk(x.mem, s.mem.world);
                         have down_: v.down() = slot_at(j, n) := inner_down(f, n, over, room, few, v, h.sp);
@@ -687,7 +730,30 @@ namespace Native {
                         have room8: own.Writes(Range::mk(v.down(), 8)) :=
                             λ a in_ => f.writes(a, pushes(a, eq_subst_r(λ (p: Linear) => Range::mk(p, 8).Has(a), down_, in_)));
                         have arrived: Arrived(own, j, n, changing(it.wrote), B, to, back, s.at, x) :=
-                            Arrived::mk(Refl(), down_, row_seen(h.row, Refl()), h.regs, h.kept, low, called_view(v, _, back, to, down_), eq_subst_l(λ (h: Linear) => ∀ i < A.constants.len(), x.mem(constant_at(h, i)) = word_at(A.constants, i), home_same, λ i small => push_out(0, _, in_stock(A, _, Range::at(home_of(A), _, i, small))).trans(go.stocked(i, small))), h.up);
+                            Arrived::mk(
+                                Refl(),
+                                down_,
+                                row_seen(h.row, Refl()),
+                                h.regs,
+                                h.kept,
+                                low,
+                                called_view(v, _, back, to, down_),
+                                (
+                                    eq_subst_l(λ (h: Linear) => ∀ i < A.constants.len(), x.mem(constant_at(h, i)) = word_at(A.constants, i), home_same, λ i small => push_out(0, _, in_stock(A, _, Range::at(home_of(A), _, i, small))).trans(go.stocked.fst(i, small))),
+                                    stocked_rodatas_keep(
+                                        A.extra,
+                                        s.mem.bytes,
+                                        x.mem,
+                                        λ a _ nw => {
+                                            have out: frame_range(f).Has(a) → Empty :=
+                                                λ bad => impossible_tf(f.writes(a, bad).symm.trans(nw));
+                                            Bytewise::write_out(v.mem, 8, v.down(), back, a, leb_false(not_has(_, 8, λ bad => out(pushes(a, eq_subst_r(λ (p: Linear) => Range::mk(p, 8).Has(a), down_, bad)))))).trans(h.mem(a, out))
+                                        },
+                                        go.stocked.snd,
+                                    ),
+                                ),
+                                h.up,
+                            );
                         have still: (∀ i < f.slots, x.mem.word(64, 8, slot_at(f, i)) = s.at(15 + i)) :=
                             λ i small => pushed_slot(f, n, over, room, few, v, h.sp, back, to, i, small).trans(h.slots(i, small));
                         have six: who(Lent::memory.area()) = Lent::memory.area() :=
@@ -707,7 +773,7 @@ namespace Native {
                         let same_start :=
                             cong_fn(λ (r: Range) => r.start, common_there(A, who, areas, it.wrote, fit));
                         let clear_B := ClearAreas::rename(A.at_, B.at_, same_start, go.clear);
-                        call_arrives(f.sound, s, v, _, by_, to, at_, there, call_goes(base, here, k, o.start(g)), d.low, room8, Arrives::allow(s, x, go.on_way, Arrives::as_(_, _, _, Refl(), d.serves(j, may_, Refl(), rest_room(n, below(g), f.under, d.fits), B, HasConstants::mk(home.same_, home_same.trans(home.home)), back, s.at, s.mem.world, x, arrived, given, clear_B), λ t w found => match found {
+                        call_arrives(f.sound, s, v, _, by_, to, at_, there, call_goes(k, g), d.low, room8, Arrives::allow(s, x, go.on_way, Arrives::as_(_, _, _, Refl(), d.serves(j, may_, Refl(), rest_room(n, d.below, f.under, d.fits), B, Refl(), HasConstants::mk(home.same_, home_same.trans(home.home)), back, s.at, s.mem.world, x, arrived, given, clear_B), λ t w found => match found {
                             ⟨l, came⟩ => {
                                 let bytes := after_memory(f, s.mem.bytes, w.mem);
                                 let m := Memory::mk(bytes, t.mem.world);
@@ -790,6 +856,42 @@ namespace Native {
                 }
             },
             λ k i => const_goes(k, i).trans(cong_fn(λ (a: Linear) => constant_at(a, i), home.home.symm)),
+        )
+    }
+
+    // The routines that can be called are there, and return what `D` says, so the caller's
+    // calls do what they mean.
+    theorem calls_run(
+        { own: Rights }, f: Frame(own), { may: ℕ → Bool }, A: Areas(own, f, may), mine: ℕ,
+        D: native::code::Native::Does, { Stopped: World → Sort }, o: Layout, below: Routine → ℕ, base, home_la: Linear,
+        home: HasConstants(own, f, may, A, o.constants, home_la),
+        here: ℕ, const_disp: ℕ → ℕ → Bits(64),
+        const_goes: (k, i: ℕ) → after_bytes(after_bytes(after_bytes(base, here), k), 7) + const_disp(k, i) = constant_at(home_la, i),
+        ready: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Callable(own, o, below(g), base, home_la, f.under, g, vs, r),
+        may_: o.asks → f.asks,
+    ):
+        InProgram(own, f, Stopped, o.conv, calls_of(A, mine, D, o.sums, Stopped), after_bytes(base, here), Site::mk(here, o.start, const_disp, internal_call_disp(here, o.start)))
+    {
+        calls_run_at(
+            f,
+            A,
+            mine,
+            D,
+            o,
+            base,
+            home_la,
+            home,
+            here,
+            const_disp,
+            const_goes,
+            λ g => after_bytes(base, o.start(g)),
+            internal_call_disp(here, o.start),
+            λ k g => call_goes(base, here, k, o.start(g)),
+            λ g vs r dr _ => {
+                let d := ready(g, vs, r, dr);
+                CallableAt::mk(o.slots(g), below(g), λ fr may_ slots enough B _ has to regs o_ x arr given clear => d.serves(fr, may_, slots, enough, B, has, to, regs, o_, x, arr, given, clear), d.fits, d.low, d.regs)
+            },
+            may_,
         )
     }
 }

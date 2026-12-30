@@ -1,0 +1,586 @@
+// Canonical ELF64 `PT_NOTE` / `SHT_NOTE` wire codec with gABI alignment proofs.
+//
+// Each ELF64 note record consists of a 12-byte little-endian header (`n_namesz`, `n_descsz`,
+// `n_type`), `n_namesz` raw owner-name bytes padded so `12 + n_namesz` is aligned to `a`, and
+// `n_descsz` descriptor bytes padded so the total note length is aligned to `a`, where
+// `a = 8` when `p_align == 8` / `sh_addralign == 8` (e.g. `.note.gnu.property`) and `a = 4`
+// otherwise (e.g. `.note.gnu.build-id`, `.note.ABI-tag`).
+//
+// `Note.name` stores the exact `n_namesz` wire bytes (conventionally NUL-terminated when
+// non-empty, e.g. `b"GNU\0"` or `HEATHER_NOTE_NAME = b"HEATHER\0"`). Storing the exact wire
+// bytes avoids ambiguity between empty names (`[]`), NUL-terminated names, and non-NUL names
+// in third-party ELF binaries.
+//
+// Pure `std`-only module: all definitions and proofs replay in `crates/k1` with 0 unfinished.
+import std::core;
+import std::core::bool;
+import std::core::option;
+import std::num;
+import std::num::nat;
+import std::num::nat::{ same_self };
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+import std::tactic::ground;
+
+namespace Elf {
+    // One ELF64 note record (`Elf64_Nhdr` + owner name + descriptor payload).
+    // `name` holds the exact `n_namesz` wire bytes (including trailing NUL when present).
+    struct Note {
+        name: List<u8>,
+        kind: ℕ,
+        desc: List<u8>,
+    }
+}
+
+namespace Elf::Note {
+    // ## ELF gABI note constants
+
+    // Program header type `PT_NOTE` and section header type `SHT_NOTE`.
+    fn PT_NOTE → ℕ { 4 }
+
+    fn SHT_NOTE → ℕ { 7 }
+
+    // Fixed `Elf64_Nhdr` byte size (`n_namesz: u32`, `n_descsz: u32`, `n_type: u32`).
+    fn NOTE_HEADER_SIZE → ℕ { 12 }
+
+    // Little-endian row schema for `Elf64_Nhdr`.
+    fn note_header_widths → List<ℕ> { [4, 4, 4] }
+
+    // Standard GNU note types (`n_type` with owner `b"GNU\0"`).
+    fn GNU_NOTE_NAME → List<u8> { b"GNU\0" }
+
+    fn NT_GNU_ABI_TAG → ℕ { 1 }
+
+    fn NT_GNU_BUILD_ID → ℕ { 3 }
+
+    fn NT_GNU_PROPERTY_TYPE_0 → ℕ { 5 }
+
+    // Heather verification metadata note owner and types.
+    fn HEATHER_NOTE_NAME → List<u8> { b"HEATHER\0" }
+
+    fn NT_HEATHER_CONTRACT → ℕ { 1 }
+
+    fn NT_HEATHER_PROOF → ℕ { 2 }
+
+    // ## Alignment and wire-length calculations
+
+    // gABI / Linux / readelf note alignment rule: 8-byte alignment iff `raw_align == 8`, else 4.
+    fn note_align(raw_align: ℕ) → ℕ { if Nat::eq_bool(raw_align, 8) { 8 } else { 4 } }
+
+    // Zero padding bytes needed to advance `n` to the next multiple of `a` (for `a > 0`).
+    fn pad_len(n, a: ℕ) → ℕ {
+        let r := n % a;
+        if Nat::eq_bool(r, 0) { 0 } else { a - r }
+    }
+
+    // Smallest multiple of `a` that is `>= n` (for `a > 0`).
+    fn align_up(n, a: ℕ) → ℕ { n + pad_len(n, a) }
+
+    // Byte offset of `desc` relative to the start of a note record:
+    // pads `12 + namesz` from the start of the note to `note_align(raw_align)`.
+    fn desc_offset(raw_align, namesz: ℕ) → ℕ { align_up(NOTE_HEADER_SIZE + namesz, note_align(raw_align)) }
+
+    // Exact encoded wire length of one note record (including header and both alignment pads).
+    fn note_wire_len(raw_align: ℕ, note: Note) → ℕ {
+        let a := note_align(raw_align);
+        align_up(desc_offset(raw_align, note.name.len()) + note.desc.len(), a)
+    }
+
+    // Exact encoded wire length of a sequence of notes concatenated in one `PT_NOTE` or `SHT_NOTE`.
+    fn notes_wire_len(raw_align: ℕ, notes: List<Note>) → ℕ {
+        match notes {
+            [] => 0,
+            [n, ..rest] => note_wire_len(raw_align, n) + notes_wire_len(raw_align, rest),
+        }
+    }
+
+    // Whether `note`'s header fields (`namesz`, `descsz`, `kind`) fit in unsigned 32-bit words (`< 2^32`).
+    fn note_fits(note: Note) → Bool {
+        Bytes::fits(4)(note.name.len()) && Bytes::fits(4)(note.desc.len()) && Bytes::fits(4)(note.kind)
+    }
+
+    // Whether every note in `notes` satisfies `note_fits`.
+    fn all_fit(notes: List<Note>) → Bool {
+        match notes {
+            [] => true,
+            [n, ..rest] => note_fits(n) && all_fit(rest),
+        }
+    }
+
+    // Strip a single trailing NUL byte from `note.name` if present (convenience helper for callers).
+    fn name_without_nul(note: Note) → List<u8> {
+        match note.name.rev() {
+            [b, ..rest] => if Nat::eq_bool(b.to_nat(), 0) { rest.rev() } else { note.name },
+            [] => [],
+        }
+    }
+
+    // ## Wire encoder
+
+    // Encode one ELF64 note record with gABI alignment `note_align(raw_align)`.
+    fn write_note(raw_align: ℕ, note: Note) → List<u8> {
+        let a := note_align(raw_align);
+        let namesz := note.name.len();
+        let descsz := note.desc.len();
+        let name_pad := pad_len(NOTE_HEADER_SIZE + namesz, a);
+        let desc_off := NOTE_HEADER_SIZE + namesz + name_pad;
+        let desc_pad := pad_len(desc_off + descsz, a);
+        let hdr := Bytes::write_row(note_header_widths)((namesz, (descsz, (note.kind, ()))));
+        hdr ++ note.name ++ List::replicate(name_pad, 0) ++ note.desc ++ List::replicate(desc_pad, 0)
+    }
+
+    // Encode a list of ELF64 note records back-to-back.
+    fn write_notes(raw_align: ℕ, notes: List<Note>) → List<u8> {
+        match notes {
+            [] => [],
+            [n, ..rest] => write_note(raw_align, n) ++ write_notes(raw_align, rest),
+        }
+    }
+
+    // ## Wire decoder
+
+    // Parse one ELF64 note starting at byte offset `pos` in `bs`, returning `(note, next_pos)`.
+    fn read_note_at(raw_align: ℕ, bs: List<u8>, pos: ℕ) → Option<Note × ℕ> {
+        let a := note_align(raw_align);
+        let (row, rest) <- Bytes::read_row(note_header_widths)(bs.drop(pos));
+        let (namesz, descsz, kind, _) := row;
+        let name <- rest.slice(0, namesz);
+        let name_pad := pad_len(NOTE_HEADER_SIZE + namesz, a);
+        let desc_rel := namesz + name_pad;
+        let desc <- rest.slice(desc_rel, descsz);
+        let desc_pad := pad_len(NOTE_HEADER_SIZE + desc_rel + descsz, a);
+        let body_len := desc_rel + descsz + desc_pad;
+        <- Option::guard(Nat::le_bool(body_len, rest.len()));
+        Some((Note::mk(name, kind, desc), pos + NOTE_HEADER_SIZE + body_len))
+    }
+
+    // Parse consecutive ELF64 notes from `pos` to the exact end of `bs`, bounded by structural `fuel`.
+    fn read_notes_n(raw_align: ℕ, bs: List<u8>, pos, fuel: ℕ) → Option<List<Note>> {
+        if Nat::eq_bool(pos, bs.len()) {
+            Some([])
+        } else {
+            match fuel {
+                0 => None,
+                k + 1 => {
+                    let (note, next) <- read_note_at(raw_align, bs, pos);
+                    let rest <- read_notes_n(raw_align, bs, next, k);
+                    Some([note, ..rest])
+                },
+            }
+        }
+    }
+
+    // Parse all ELF64 notes in a `PT_NOTE` segment or `SHT_NOTE` section buffer.
+    // Because every valid note occupies at least `12` bytes, `bs.len()` steps always suffice.
+    fn read_notes(raw_align: ℕ, bs: List<u8>) → Option<List<Note>> {
+        read_notes_n(raw_align, bs, 0, bs.len())
+    }
+
+    // ## Alignment and length lemmas
+
+    theorem note_align_pos(raw_align: ℕ): 0 < note_align(raw_align) {
+        rw(note_align);
+        match Nat::eq_bool(raw_align, 8) {
+            true => by omega,
+            false => by omega,
+        }
+    }
+
+    theorem align_up_multiple(n, a: ℕ, pos: 0 < a): align_up(n, a) % a = 0 {
+        rw(align_up, pad_len);
+        match h: Nat::eq_bool(n % a, 0) {
+            true => {
+                have z: n % a = 0 := same_sound(h);
+                have nz: n + 0 = n := by omega;
+                rw(nz);
+                z
+            },
+            false => {
+                have r_lt: n % a < a := mod_lt(n, a, pos);
+                have dm: (n / a) * a + n % a = n := div_mul_add_mod(n, a);
+                have step: n + (a - n % a) = (n / a + 1) * a := {
+                    have eq1: (n / a + 1) * a = (n / a) * a + a := by ring;
+                    by omega
+                };
+                rw(step);
+                mul_mod_self(n / a + 1, a, pos)
+            },
+        }
+    }
+
+    theorem note_wire_len_ge_header(raw_align: ℕ, note: Note): NOTE_HEADER_SIZE <= note_wire_len(raw_align, note) {
+        rw(note_wire_len, desc_offset, align_up);
+        by omega
+    }
+
+    theorem note_wire_len_aligned(raw_align: ℕ, note: Note):
+        note_wire_len(raw_align, note) % note_align(raw_align) = 0
+    {
+        align_up_multiple(
+            desc_offset(raw_align, note.name.len()) + note.desc.len(),
+            note_align(raw_align),
+            note_align_pos(raw_align),
+        )
+    }
+
+    // Exact length of one encoded note record.
+    theorem write_note_len(raw_align: ℕ, note: Note):
+        write_note(raw_align, note).len() = note_wire_len(raw_align, note)
+    {
+        let a := note_align(raw_align);
+        let namesz := note.name.len();
+        let descsz := note.desc.len();
+        let name_pad := pad_len(NOTE_HEADER_SIZE + namesz, a);
+        let desc_off := NOTE_HEADER_SIZE + namesz + name_pad;
+        let desc_pad := pad_len(desc_off + descsz, a);
+        let row := (namesz, (descsz, (note.kind, ())));
+        have l_hdr: Bytes::write_row(note_header_widths)(row).len() = NOTE_HEADER_SIZE :=
+            Bytes::row_len(note_header_widths)(row);
+        have l_np: List::replicate(name_pad, (0: u8)).len() = name_pad := len_replicate(name_pad, (0: u8));
+        have l_dp: List::replicate(desc_pad, (0: u8)).len() = desc_pad := len_replicate(desc_pad, (0: u8));
+        have l_all: write_note(raw_align, note).len()
+            = Bytes::write_row(note_header_widths)(row).len()
+            + namesz
+            + List::replicate(name_pad, (0: u8)).len()
+            + descsz
+            + List::replicate(desc_pad, (0: u8)).len()
+            := {
+                rw(write_note);
+                have s1 := len_append(
+                    Bytes::write_row(note_header_widths)(row),
+                    note.name ++ List::replicate(name_pad, (0: u8)) ++ note.desc ++ List::replicate(desc_pad, (0: u8)),
+                );
+                have s2 := len_append(
+                    note.name,
+                    List::replicate(name_pad, (0: u8)) ++ note.desc ++ List::replicate(desc_pad, (0: u8)),
+                );
+                have s3 := len_append(
+                    List::replicate(name_pad, (0: u8)),
+                    note.desc ++ List::replicate(desc_pad, (0: u8)),
+                );
+                have s4 := len_append(note.desc, List::replicate(desc_pad, (0: u8)));
+                by omega
+            };
+        rw(l_hdr, l_np, l_dp) in l_all;
+        rw(l_all, note_wire_len, desc_offset, align_up);
+        by omega
+    }
+
+    // Exact length of an encoded sequence of notes.
+    theorem write_notes_len(raw_align: ℕ, notes: List<Note>):
+        write_notes(raw_align, notes).len() = notes_wire_len(raw_align, notes)
+    {
+        match notes {
+            [] => Refl(),
+            [n, ..rest] with (ih) => {
+                have l1 := write_note_len(raw_align, n);
+                have la := len_append(write_note(raw_align, n), write_notes(raw_align, rest));
+                rw(write_notes, notes_wire_len, la, l1, ih);
+                Refl()
+            },
+        }
+    }
+
+    theorem write_notes_len_aligned(raw_align: ℕ, notes: List<Note>):
+        write_notes(raw_align, notes).len() % note_align(raw_align) = 0
+    {
+        have pos := note_align_pos(raw_align);
+        let a := note_align(raw_align);
+        match notes {
+            [] => Refl(),
+            [n, ..rest] with (ih) => {
+                have la := len_append(write_note(raw_align, n), write_notes(raw_align, rest));
+                have l1 := write_note_len(raw_align, n);
+                have m1: write_note(raw_align, n).len() % a = 0 := { rw(l1); note_wire_len_aligned(raw_align, n) };
+                have d1 := div_mul_of_dvd(write_note(raw_align, n).len(), a, m1);
+                have d2 := div_mul_of_dvd(write_notes(raw_align, rest).len(), a, ih);
+                have sum_eq: write_note(raw_align, n).len() + write_notes(raw_align, rest).len()
+                    = (write_note(raw_align, n).len() / a + write_notes(raw_align, rest).len() / a) * a
+                    := {
+                        have dist: (write_note(raw_align, n).len() / a + write_notes(raw_align, rest).len() / a) * a
+                            = (write_note(raw_align, n).len() / a) * a + (write_notes(raw_align, rest).len() / a) * a
+                            := by ring;
+                        by omega
+                    };
+                rw(write_notes, la, sum_eq);
+                mul_mod_self(_, a, pos)
+            },
+        }
+    }
+
+    theorem notes_len_le_wire_len(raw_align: ℕ, notes: List<Note>): notes.len() <= notes_wire_len(raw_align, notes) {
+        match notes {
+            [] => by omega,
+            [n, ..rest] with (ih) => {
+                have ge := note_wire_len_ge_header(raw_align, n);
+                rw(notes_wire_len);
+                by omega
+            },
+        }
+    }
+
+    // ## Round-trip theorems
+
+    theorem note_fits_row(note: Note, fit: note_fits(note) = true):
+        Bytes::row_fits(note_header_widths)((note.name.len(), (note.desc.len(), (note.kind, ())))) = true
+    {
+        have p1 := Bool::and_true_split(fit);
+        have p2 := Bool::and_true_split(p1.left);
+        have step:
+            Bytes::row_fits(note_header_widths)((note.name.len(), (note.desc.len(), (note.kind, ()))))
+            = (Bytes::fits(4)(note.name.len()) && (Bytes::fits(4)(note.desc.len()) && (Bytes::fits(4)(note.kind) && true)))
+            := Refl();
+        rw(step, p2.left, p2.right, p1.right);
+        Refl()
+    }
+
+    // Reading a single encoded note embedded at offset `prefix.len()` recovers the exact `Note`
+    // and advances the cursor by `note_wire_len(raw_align, note)`.
+    theorem read_write_note_at(
+        raw_align: ℕ, prefix: List<u8>, note: Note, suffix: List<u8>,
+        fit: note_fits(note) = true,
+    ):
+        read_note_at(raw_align, prefix ++ write_note(raw_align, note) ++ suffix, prefix.len())
+        = Some((note, prefix.len() + note_wire_len(raw_align, note)))
+    {
+        let a := note_align(raw_align);
+        let namesz := note.name.len();
+        let descsz := note.desc.len();
+        let name_pad := pad_len(NOTE_HEADER_SIZE + namesz, a);
+        let desc_rel := namesz + name_pad;
+        let desc_off := NOTE_HEADER_SIZE + namesz + name_pad;
+        let desc_pad := pad_len(desc_off + descsz, a);
+        let body_len := desc_rel + descsz + desc_pad;
+        let row := (namesz, (descsz, (note.kind, ())));
+        let hdr := Bytes::write_row(note_header_widths)(row);
+        let np := List::replicate(name_pad, (0: u8));
+        let dp := List::replicate(desc_pad, (0: u8));
+        let rest := note.name ++ np ++ note.desc ++ dp ++ suffix;
+        have dropped: (prefix ++ write_note(raw_align, note) ++ suffix).drop(prefix.len()) = hdr ++ rest := {
+            have d1 := window_drop_prefix(prefix, write_note(raw_align, note) ++ suffix);
+            have eq_inner: write_note(raw_align, note) ++ suffix = hdr ++ rest := {
+                rw(write_note);
+                have a1 := append_assoc(hdr, note.name ++ np ++ note.desc ++ dp, suffix);
+                have a2 := append_assoc(note.name, np ++ note.desc ++ dp, suffix);
+                have a3 := append_assoc(np, note.desc ++ dp, suffix);
+                have a4 := append_assoc(note.desc, dp, suffix);
+                rw(a1, a2, a3, a4);
+                Refl()
+            };
+            d1.trans(eq_inner)
+        };
+        have r_hdr: Bytes::read_row(note_header_widths)(hdr ++ rest) = Some((row, rest)) :=
+            Bytes::row_read(note_header_widths)(row, rest, note_fits_row(note, fit));
+        have r_name: rest.slice(0, namesz) = Some(note.name) :=
+            List::slice_middle([], note.name, np ++ note.desc ++ dp ++ suffix);
+        have np_len: np.len() = name_pad := len_replicate(name_pad, (0: u8));
+        have pre_desc_len: (note.name ++ np).len() = desc_rel := {
+            have la := len_append(note.name, np);
+            by omega
+        };
+        have rest_split: rest = (note.name ++ np) ++ note.desc ++ (dp ++ suffix) :=
+            append_assoc(note.name, np, note.desc ++ dp ++ suffix).symm;
+        have r_desc: rest.slice(desc_rel, descsz) = Some(note.desc) := {
+            rw(rest_split, -pre_desc_len);
+            List::slice_middle(note.name ++ np, note.desc, dp ++ suffix)
+        };
+        have dp_len: dp.len() = desc_pad := len_replicate(desc_pad, (0: u8));
+        have rest_ge: body_len <= rest.len() := {
+            have l1 := len_append(note.name, np ++ note.desc ++ dp ++ suffix);
+            have l2 := len_append(np, note.desc ++ dp ++ suffix);
+            have l3 := len_append(note.desc, dp ++ suffix);
+            have l4 := len_append(dp, suffix);
+            by omega
+        };
+        have pad_eq: NOTE_HEADER_SIZE + desc_rel + descsz = desc_off + descsz := by omega;
+        have g_ok: Nat::le_bool(desc_rel + descsz + pad_len(NOTE_HEADER_SIZE + desc_rel + descsz, a), rest.len()) = true := {
+            rw(pad_eq);
+            leb_true(rest_ge)
+        };
+        have next_eq:
+            prefix.len() + NOTE_HEADER_SIZE + (desc_rel + descsz + pad_len(NOTE_HEADER_SIZE + desc_rel + descsz, a))
+            = prefix.len() + note_wire_len(raw_align, note)
+            := { rw(pad_eq, note_wire_len, desc_offset, align_up); by omega };
+        rw(read_note_at, dropped, r_hdr, Option::bind, r_name, Option::bind, r_desc, Option::bind, g_ok, Option::guard, Option::bind);
+        cong_fn(λ (p: ℕ) => Some((Note::mk(note.name, note.kind, note.desc), p)), next_eq)
+    }
+
+    // Single-note round-trip at offset `0`.
+    theorem read_write_note(raw_align: ℕ, note: Note, rest: List<u8>, fit: note_fits(note) = true):
+        read_note_at(raw_align, write_note(raw_align, note) ++ rest, 0)
+        = Some((note, note_wire_len(raw_align, note)))
+    {
+        read_write_note_at(raw_align, [], note, rest, fit)
+    }
+
+    theorem eq_bool_false_of_lt(a, b: ℕ, h: a < b): Nat::eq_bool(a, b) = false {
+        match eq_b: Nat::eq_bool(a, b) {
+            false => Refl(),
+            true => {
+                have eq: a = b := same_sound(eq_b);
+                have bad: Empty := by omega;
+                false_elim(bad)
+            },
+        }
+    }
+
+    theorem read_notes_n_step(raw_align: ℕ, bs: List<u8>, pos, k: ℕ):
+        read_notes_n(raw_align, bs, pos, Succ(k))
+        = (if Nat::eq_bool(pos, bs.len()) {
+            Some([])
+        } else {
+            Option::bind(
+                read_note_at(raw_align, bs, pos),
+                λ p => Option::bind(read_notes_n(raw_align, bs, p.snd, k), λ rest => Some([p.fst, ..rest])),
+            )
+        })
+    {
+        Refl()
+    }
+
+    // Fuel-indexed sequence round-trip starting at `prefix.len()`.
+    theorem read_notes_n_write(
+        raw_align: ℕ, prefix: List<u8>, notes: List<Note>, fuel: ℕ,
+        fit: all_fit(notes) = true,
+        enough: notes.len() <= fuel,
+    ): read_notes_n(raw_align, prefix ++ write_notes(raw_align, notes), prefix.len(), fuel) = Some(notes) {
+        match notes generalizing (prefix, fuel, fit, enough) {
+            [] => {
+                have app_nil: prefix ++ [] = prefix := append_nil(prefix);
+                have eq_len: Nat::eq_bool(prefix.len(), (prefix ++ []).len()) = true := {
+                    rw(app_nil);
+                    same_self(prefix.len())
+                };
+                match fuel {
+                    0 => { rw(write_notes, read_notes_n, eq_len); Refl() },
+                    k + 1 => { rw(write_notes, read_notes_n_step, eq_len); Refl() },
+                }
+            },
+            [n, ..ns] with (ih) => match fuel {
+                0 => {
+                    have bad: Empty := by omega;
+                    false_elim(bad)
+                },
+                k + 1 => {
+                    have fits_split := Bool::and_true_split(fit);
+                    let nb := write_note(raw_align, n);
+                    let rest_bs := write_notes(raw_align, ns);
+                    have nb_len: nb.len() = note_wire_len(raw_align, n) := write_note_len(raw_align, n);
+                    have nb_ge: NOTE_HEADER_SIZE <= nb.len() := { rw(nb_len); note_wire_len_ge_header(raw_align, n) };
+                    have total_len: (prefix ++ nb ++ rest_bs).len() = prefix.len() + nb.len() + rest_bs.len() := {
+                        have l1 := len_append(prefix, nb ++ rest_bs);
+                        have l2 := len_append(nb, rest_bs);
+                        by omega
+                    };
+                    have not_end: Nat::eq_bool(prefix.len(), (prefix ++ nb ++ rest_bs).len()) = false :=
+                        eq_bool_false_of_lt(prefix.len(), (prefix ++ nb ++ rest_bs).len(), by omega);
+                    have r1: read_note_at(raw_align, prefix ++ nb ++ rest_bs, prefix.len())
+                        = Some((n, prefix.len() + note_wire_len(raw_align, n)))
+                        := read_write_note_at(raw_align, prefix, n, rest_bs, fits_split.left);
+                    have next_pos: prefix.len() + note_wire_len(raw_align, n) = (prefix ++ nb).len() := {
+                        have la := len_append(prefix, nb);
+                        by omega
+                    };
+                    have reorg: prefix ++ nb ++ rest_bs = (prefix ++ nb) ++ rest_bs :=
+                        append_assoc(prefix, nb, rest_bs).symm;
+                    have r2: read_notes_n(raw_align, prefix ++ nb ++ rest_bs, prefix.len() + note_wire_len(raw_align, n), k)
+                        = Some(ns)
+                        := { rw(reorg, next_pos); ih(prefix ++ nb, k, fits_split.right, by omega) };
+                    rw(write_notes, read_notes_n_step, not_end, r1, Option::bind, r2, Option::bind);
+                    Refl()
+                },
+            },
+        }
+    }
+
+    // Complete list round-trip: `read_notes(align, write_notes(align, notes)) = Some(notes)`.
+    theorem read_write_notes(raw_align: ℕ, notes: List<Note>, fit: all_fit(notes) = true):
+        read_notes(raw_align, write_notes(raw_align, notes)) = Some(notes)
+    {
+        have enough: notes.len() <= write_notes(raw_align, notes).len() := {
+            rw(write_notes_len(raw_align, notes));
+            notes_len_le_wire_len(raw_align, notes)
+        };
+        read_notes_n_write(raw_align, [], notes, write_notes(raw_align, notes).len(), fit, enough)
+    }
+
+    // ## Concrete verification checks (gABI 8-byte `.note.gnu.property` and Heather notes)
+
+    // Any value `< 256` fits in a 4-byte unsigned field (`< 2^32`) without computing unary division.
+    theorem fits_4_of_lt_256(n: ℕ, h: n < 256): Bytes::fits(4)(n) = true {
+        have q0: n / 256 = 0 := div_of_lt(n, 256, h);
+        have step: Bytes::fits(4)(n) = Bytes::fits(3)(n / 256) := Refl();
+        rw(step, q0);
+        Refl()
+    }
+
+    theorem pad_len_mul(k, a: ℕ, pos: 0 < a): pad_len(k * a, a) = 0 {
+        have z: (k * a) % a = 0 := mul_mod_self(k, a, pos);
+        rw(pad_len, z);
+        Refl()
+    }
+
+    // Real `.note.gnu.property` check: `name = b"GNU\0"` (4 bytes), any 32-byte descriptor, `align = 8`.
+    // Because `12 + 4 = 16` is already 8-byte aligned, `desc` begins at offset `16` (0 pad bytes)
+    // and total size is `48` (`0x30`), matching GNU `ld` / `readelf -n`.
+    theorem gnu_property_8byte_layout(desc: List<u8>, h_len: desc.len() = 32):
+        let note := Note::mk(GNU_NOTE_NAME, NT_GNU_PROPERTY_TYPE_0, desc);
+        desc_offset(8, note.name.len()) = 16
+            ∧ write_note(8, note).len() = 48
+            ∧ read_notes(8, write_notes(8, [note])) = Some([note])
+    {
+        let note := Note::mk(GNU_NOTE_NAME, NT_GNU_PROPERTY_TYPE_0, desc);
+        have f1: Bytes::fits(4)(note.name.len()) = true := fits_4_of_lt_256(note.name.len(), by omega);
+        have f2: Bytes::fits(4)(note.desc.len()) = true := fits_4_of_lt_256(note.desc.len(), by omega);
+        have f3: Bytes::fits(4)(note.kind) = true := fits_4_of_lt_256(note.kind, by omega);
+        have fit: all_fit([note]) = true := { rw(all_fit, note_fits, f1, f2, f3); Refl() };
+        have p16: pad_len(16, 8) = 0 := pad_len_mul(2, 8, by omega);
+        have p48: pad_len(48, 8) = 0 := pad_len_mul(6, 8, by omega);
+        have d16: desc_offset(8, note.name.len()) = 16 := {
+            have step: desc_offset(8, note.name.len()) = 16 + pad_len(16, 8) := Refl();
+            rw(step, p16);
+            Refl()
+        };
+        have len48: write_note(8, note).len() = 48 := {
+            have step: note_wire_len(8, note) = (desc_offset(8, note.name.len()) + note.desc.len()) + pad_len(desc_offset(8, note.name.len()) + note.desc.len(), 8) :=
+                Refl();
+            rw(write_note_len(8, note), step, d16, h_len, p48);
+            Refl()
+        };
+        ⟨d16, len48, read_write_notes(8, [note], fit)⟩
+    }
+
+    // Heather contract + proof notes round-trip under both 4-byte and 8-byte alignments.
+    theorem heather_notes_roundtrip:
+        let n1 := Note::mk(HEATHER_NOTE_NAME, NT_HEATHER_CONTRACT, b"ok");
+        let n2 := Note::mk(HEATHER_NOTE_NAME, NT_HEATHER_PROOF, b"k1v1!");
+        read_notes(4, write_notes(4, [n1, n2])) = Some([n1, n2])
+            ∧ read_notes(8, write_notes(8, [n1, n2])) = Some([n1, n2])
+    {
+        let n1 := Note::mk(HEATHER_NOTE_NAME, NT_HEATHER_CONTRACT, b"ok");
+        let n2 := Note::mk(HEATHER_NOTE_NAME, NT_HEATHER_PROOF, b"k1v1!");
+        have f1: note_fits(n1) = true := {
+            rw(
+                note_fits,
+                fits_4_of_lt_256(n1.name.len(), by omega),
+                fits_4_of_lt_256(n1.desc.len(), by omega),
+                fits_4_of_lt_256(n1.kind, by omega),
+            );
+            Refl()
+        };
+        have f2: note_fits(n2) = true := {
+            rw(
+                note_fits,
+                fits_4_of_lt_256(n2.name.len(), by omega),
+                fits_4_of_lt_256(n2.desc.len(), by omega),
+                fits_4_of_lt_256(n2.kind, by omega),
+            );
+            Refl()
+        };
+        have fit: all_fit([n1, n2]) = true := { rw(all_fit, f1, f2); Refl() };
+        ⟨read_write_notes(4, [n1, n2], fit), read_write_notes(8, [n1, n2], fit)⟩
+    }
+}

@@ -62,7 +62,7 @@ namespace Native {
     ): Standing(o) → Proceeds(own, λ o w => Standing(o) × Q(o)(w), Stopped, o, v) {
         match h {
             there(o, v, holds) => λ stand => Proceeds::ends(o, v, (stand, holds)),
-            by_itself(o, v, K, _, gets, _) with (later) =>
+            by_itself(o, v, K, gets, _) with (later) =>
                 λ stand => Proceeds::goes(o, v, K, gets, λ w k => later(w, k, stand)),
             asks_for(o, v, i, _, call, _, about, stays, waits, _) with (later) => λ stand => Proceeds::calls(o, v, i, call, about(stand), λ _ => waits, λ _ a rest has free fresh u => {
                 let r := Linux::request(v);

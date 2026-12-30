@@ -101,8 +101,8 @@ namespace Native {
     ): Walk(own, asks, Stopped, Q, o, v) {
         match h generalizing (came) {
             there(o, v, h) => Walk::there(o, v, h),
-            by_itself(o, v, K, some, gets, _) with (later) =>
-                Walk::by_itself(o, v, K, some, Eventually::with_more(part_within(r, o, came), gets), λ w k => later(w, k)(came)),
+            by_itself(o, v, K, gets, _) with (later) =>
+                Walk::by_itself(o, v, K, Eventually::with_more(part_within(r, o, came), gets), λ w k => later(w, k)(came)),
             asks_for(o, v, i, may, call, back, about, stays, waits, _) with (later) =>
                 Walk::asks_for(o, v, i, may, Linux::Asks::with_more(part_within(r, o, came), call), back, about, stays, waits, λ fresh u => later(λ la g => Within::unmapped(part_within(r, o, came), la, fresh(la, g)), u)(λ a in_ => CameLater::still(o, i, _, a, came(a, in_)))),
         }
@@ -176,6 +176,16 @@ namespace Native {
                 Inl(yes) => ClearGiven::not_readable(clear, a, came(a, le_of_leb(yes)), A.reads(0).fst(a, in_)),
                 Inr(none) => A.fixed(a, in_, or_first(_, _, none, writes)),
             },
+            A.extra.map(λ ro => Rodata::mk(
+                ro.home,
+                ro.bytes,
+                λ a in_ => Within::readable(Rights::within_more(Rights::within_self(own), r), a, ro.reads(a, in_)),
+                λ a in_ => match bool_dec(Linux::Fills::within(r.start, r.size, a)) {
+                    Inl(yes) =>
+                        false_elim(ClearGiven::not_readable(clear, a, came(a, le_of_leb(yes)), ro.reads(a, in_))),
+                    Inr(none) => cong_args(Bool::or, ro.no_write(a, in_), none),
+                },
+            )),
         )
     }
 
@@ -821,7 +831,7 @@ namespace Native {
             Arrives::runs(entered(f, regs, Memory::mk(x.mem, o_)), x, ⟨x with { rip = to_g, gpr = turned_regs(x.gpr, address) }, Turned::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())⟩, turned(f.sound, e.item, x, at_, by_, to_g, arr.at_, lines, goes, low), λ w t => {
                 have sp: w.gpr.rsp = x.gpr.rsp := cong_fn(λ (g: Gprs) => g.rsp, t.gpr);
                 have arrived: Arrived(own.with_range(part), g', n, may', B, to_g, to, words_at(w), w) :=
-                    Arrived::mk(t.rip, Eq::trans(arr.sp, Eq::symm(sp)), row_there(reg_words(w.gpr), w), λ l small => Eq::trans(reg_words_right(w.gpr, l, small), cong_fn(λ (x: Bits(64)) => Some(x), Eq::symm(below_row(reg_words(w.gpr), w, l, small)))), Eq::trans(t.kept, arr.kept), arr.to_low, Eq::trans(cong_fn(λ (m: Bytewise) => m.word(64, 8, slot_at(f, n)), t.mem), arr.back), λ i small => Eq::trans(cong_fn(λ (m: Bytewise) => m(constant_at(home_of(A), i)), t.mem), arr.stocked(i, small)), λ down => Eq::trans(t.up, arr.up(down)));
+                    Arrived::mk(t.rip, Eq::trans(arr.sp, Eq::symm(sp)), row_there(reg_words(w.gpr), w), λ l small => Eq::trans(reg_words_right(w.gpr, l, small), cong_fn(λ (x: Bits(64)) => Some(x), Eq::symm(below_row(reg_words(w.gpr), w, l, small)))), Eq::trans(t.kept, arr.kept), arr.to_low, Eq::trans(cong_fn(λ (m: Bytewise) => m.word(64, 8, slot_at(f, n)), t.mem), arr.back), (λ i small => Eq::trans(cong_fn(λ (m: Bytewise) => m(constant_at(home_of(A), i)), t.mem), arr.stocked.fst(i, small)), stocked_rodatas_map(_, λ _ => Refl(), λ _ => Refl(), A.extra, w.mem, eq_subst_l(StockedRodatas(A.extra), t.mem, arr.stocked.snd))), λ down => Eq::trans(t.up, arr.up(down)));
                 have given': GivenInside(B, n, v, g.params, (vs.fst.run(e.item, vs.snd.fst, vs.snd.snd.fst), vs.snd.snd.snd), entered(g', words_at(w), Memory::mk(w.mem, o_))) :=
                     given_inside(A, part, sound, B, Refl(), e, fine, n, v, fits, slots, regs, x, w, o_, t.gpr, t.mem, arr.regs, vs, through.there, Refl(), given);
                 have here: There(own, f, changing(entrance_summary(e).wrote), A, e.item, n, v, regs, x, w, o_, three) :=

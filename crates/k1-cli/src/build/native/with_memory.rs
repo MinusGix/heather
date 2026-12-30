@@ -102,18 +102,14 @@ pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>
     questions.compile(client, exports, code, all)?;
 
     let whole = whole_def(questions, code, options.stack);
-    let outcome = if options.pie { "whole.pie_outcome()" } else { "whole.outcome()" };
-    let mut trial = ask(client, "compile the program", &questions.question(&format!("{whole}    fn outcome → Nat {{ {outcome} }}\n")))?;
-    let last = trial.len() - 1;
-    let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {
-        [1, file @ ..] if !file.is_empty() => file.to_vec(),
-        [1, ..] | [0] => return Err(refuse("a file can't hold it: it is too large")),
-        [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
-        _ => return Err(refuse("the compiler gave no answer")),
-    };
-    let proof = proof(questions, function, shape, code, &steps, &file, options);
+    let emitted = program::emit_program(questions, client, main, &whole, options)?;
+    let proof = proof(questions, function, shape, code, &steps, &emitted, options);
     ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
-    Ok(Some(Program { file, proof: questions.alone(proof) }))
+    let contract = match emitted.contract {
+        Some(bytes) => String::from_utf8(bytes).map_err(|_| io::Error::other("the contract the compiler made isn't text"))?,
+        None => String::new(),
+    };
+    Ok(Some(Program { file: emitted.file, contract, proof: questions.alone(proof) }))
 }
 
 /// Find all routines of the program, and which of them need the memory.
@@ -204,7 +200,7 @@ fn definitions(steps: &Steps, shape: &Shape, code: &Code, start: u64) -> String 
 }
 
 /// The module that says what the file is.
-fn proof(questions: &Questions, main: &Compiled<'_>, shape: &Shape, code: &Code, steps: &Steps, file: &[u8], options: Options) -> String {
+fn proof(questions: &Questions, main: &Compiled<'_>, shape: &Shape, code: &Code, steps: &Steps, emitted: &program::Emitted, options: Options) -> String {
     let whole = format!("{}{}", questions.natives.borrow(), whole_def(questions, code, options.stack));
     let source = program::said_of(main, shape, "old", "source", "source_does");
     let place = |part: &str, number: Option<u64>| code.routines.iter().position(|r| r.part == part || number.is_some() && r.number == number).expect("compiled");
@@ -229,11 +225,7 @@ fn proof(questions: &Questions, main: &Compiled<'_>, shape: &Shape, code: &Code,
     } else {
         (format!("{HERE}::EndsOn(there, olds, words, o, Inl(source(words, o)), r)"), format!("{HERE}::keeps_on_linux(all.compiled(), tests, source, source_does)"))
     };
-    let (passes, made_ty, made_call) = if options.pie {
-        ("pie_passes", "MadePieSo", "made_pie_so")
-    } else {
-        ("passes", "MadeSo", "made_so")
-    };
+    let tail = program::proof_tail(emitted, options, true);
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
 {}
@@ -275,13 +267,6 @@ namespace Proof {{
 
     theorem right: whole.Right() {{ λ ok => Native::pieces_compile(rules, all, {made}, tested(ok)) }}
 
-    fn file → List<u8> {{ {} }}
-
-    // This is the file with it.
-    theorem passes: whole.{passes}(file) = true {{ chain(Refl(), Refl()) }}
-
-    // Whoever starts the file gets something that keeps the promise.
-    theorem made: whole.{made_ty}(promise, file) {{ whole.{made_call}(right, promise, keeps, file, passes) }}
-}}
-", questions.head, numbers(heap), there(heap), numbers(items), there(items), numbers(&steps.olds), place("start_part", None), literal(file))
+{tail}}}
+", questions.head, numbers(heap), there(heap), numbers(items), there(items), numbers(&steps.olds), place("start_part", None))
 }

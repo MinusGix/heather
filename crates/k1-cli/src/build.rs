@@ -37,19 +37,79 @@ impl<'a> Export<'a> {
     }
 }
 
+/// An external function imported from another `.o`/`.a` via `--extern <fn>[=<sym>]`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ExternSpec<'a> {
+    /// Function name or qualified path written on the CLI (e.g. `add_scaled` or `callee::add_scaled`).
+    pub name: &'a str,
+    /// External ELF symbol name (`SHN_UNDEF` `STB_GLOBAL`).
+    pub symbol: &'a str,
+}
+
+fn parse_externs<'a>(raw: &[&'a str], exports: &[Export<'_>]) -> Result<Vec<ExternSpec<'a>>, String> {
+    let mut specs = Vec::with_capacity(raw.len());
+    let mut seen_names = HashSet::default();
+    let mut seen_symbols = HashSet::default();
+    for &entry in raw {
+        let (name, symbol) = match entry.split_once('=') {
+            Some((lhs, rhs)) => {
+                if lhs.is_empty() || rhs.is_empty() || rhs.contains('=') {
+                    return Err(format!("invalid --extern `{entry}`: expected `<fn>` or `<fn>=<symbol>`"));
+                }
+                (lhs, rhs)
+            }
+            None => (entry, native::short(entry)),
+        };
+        if name.is_empty() || !name.split("::").all(native::valid) {
+            return Err(format!("invalid --extern function name `{name}`"));
+        }
+        if !native::valid(symbol) {
+            return Err(format!("invalid --extern symbol name `{symbol}`: ELF symbol names have only letters, digits and `_`"));
+        }
+        if !seen_names.insert(name) {
+            return Err(format!("duplicate --extern `{name}`"));
+        }
+        if !seen_symbols.insert(symbol) {
+            return Err(format!("two --extern declarations use the symbol `{symbol}`"));
+        }
+        if exports.iter().any(|e| e.name == name || format!("{}{}", e.prefix, e.name) == name) {
+            return Err(format!("`{name}` cannot be both --export and --extern"));
+        }
+        if exports.iter().any(|e| native::short(e.name) == symbol) {
+            return Err(format!("--extern symbol `{symbol}` collides with exported function `{symbol}`"));
+        }
+        specs.push(ExternSpec { name, symbol });
+    }
+    Ok(specs)
+}
+
 pub fn run(flags: &[&str]) -> Result<(), String> {
     // `--report=NAME` is about one function.
     let named = flags.iter().find_map(|f| f.strip_prefix("--report="));
     let flags: Vec<_> = flags.iter().map(|&f| if f.starts_with("--report=") { "--report" } else { f }).collect();
     let args = Args::parse(
         &flags,
-        &["--report", "--json", "--timings", "--pie"],
+        &["--report", "--json", "--timings", "--pie", "--note"],
         &[
-            "--export", "--obj", "--header", "--out", "--stack", "--proof", "--root", "--cache", "--without", "--profile", "--processor",
+            "--export", "--extern", "--obj", "--header", "--rust", "--contract", "--archive", "--out", "--stack", "--proof", "--root", "--cache", "--without", "--profile", "--processor",
         ],
     )
     .map_err(|e| help::hint("build", &e))?;
     super::check::measured(&args, || all(&args, named))
+}
+
+/// Member filename recorded inside a `.a` archive: basename of `--obj` when passed,
+/// otherwise `<default_stem>.o` (falling back to `object.o` if empty or invalid for `ar`).
+fn archive_member_name(obj: Option<&str>, default_stem: &str) -> String {
+    let candidate = obj
+        .and_then(|p| Path::new(p).file_name())
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let stem = if default_stem.is_empty() { "object" } else { default_stem };
+            format!("{stem}.o")
+        });
+    if candidate.contains(['/', '\n', '\0']) { "object.o".into() } else { candidate }
 }
 
 fn all(args: &Args, named: Option<&str>) -> Result<(), String> {
@@ -66,13 +126,24 @@ fn all(args: &Args, named: Option<&str>) -> Result<(), String> {
         Some("segment") => native::program::StackMode::Segment,
         Some(other) => return Err(help::hint("build", &format!("unknown --stack `{other}`: expected `system` or `segment`"))),
     };
-    let options = native::program::Options { stack, pie: args.has("--pie") };
+    let options = native::program::Options {
+        stack,
+        pie: args.has("--pie"),
+        note: args.has("--note"),
+        want_contract: args.has("--contract"),
+    };
     // What is said about an object file or about a program makes no sense for the other.
     let only = |options: &[&str], needs: &str| match options.iter().find(|option| args.has(option)) {
         Some(option) => Err(format!("{option} is for {needs}")),
         None => Ok(()),
     };
-    let object = || only(&["--obj", "--header", "--report", "--json"], "an object file, and no function is exported. Name one with --export");
+    let object = || -> Result<(), String> {
+        only(&["--obj", "--header", "--rust", "--archive", "--report", "--json"], "an object file, and no function is exported. Name one with --export")?;
+        if !args.externs.is_empty() {
+            return Err("--extern is for an object file, and no function is exported. Name one with --export".into());
+        }
+        Ok(())
+    };
     let program = || only(&["--out", "--stack", "--pie"], "a program, which `fn main` becomes if nothing is exported");
     // Without a file, build what the project has.
     if args.paths.is_empty() && args.get("--root").is_none() {
@@ -95,21 +166,48 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
         let processor = processor::chosen(args.get("--processor"), Some(&project))?;
         if exports.is_empty() { object()? }
         if !has_main { program()? }
-        if has_main && !exports.is_empty() && args.has("--proof") {
-            return Err("this project has a program and functions for C, and --proof takes one of them. Name src/main.hthr for the program, or a function with --export".into())
+        if has_main && !exports.is_empty() {
+            for flag in ["--proof", "--contract"] {
+                if args.has(flag) {
+                    return Err(format!("this project has a program and functions for C, and {flag} takes one of them. Name src/main.hthr for the program, or a function with --export"))
+                }
+            }
         }
         let target = project.target();
         fs::create_dir_all(&target).map_err(|e| format!("{}: {e}", files::label(&target)))?;
         let workspace = Workspace::new(args.get("--cache").map(Path::new), Some(target.join("cache")))?;
         if !exports.is_empty() {
+            let externs = parse_externs(&args.externs, &exports)?;
             let made = |ending| files::label(&target.join(format!("{}.{ending}", project.name)));
             let (obj, header) = (made("o"), made("h"));
-            let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), report, without: args.get("--without"), processor: &processor };
+            let obj_path = args.get("--obj").unwrap_or(&obj);
+            let archive = args.get("--archive");
+            let archive_member = archive.map(|_| archive_member_name(Some(obj_path), &project.name));
+            let out = Output {
+                obj: Some(obj_path),
+                header: Some(args.get("--header").unwrap_or(&header)),
+                rust: args.get("--rust"),
+                contract: args.get("--contract"),
+                archive,
+                archive_member: archive_member.as_deref(),
+                note: args.has("--note"),
+                proof: args.get("--proof"),
+                externs: &externs,
+                report,
+                without: args.get("--without"),
+                processor: &processor,
+            };
             build(&workspace, &roots, &exports, &out)?;
         }
         if has_main {
             let file = files::label(&target.join(&project.name));
-            build_program(&workspace, &roots, &main_of(&main), args.get("--out").unwrap_or(&file), args.get("--proof"), options, report == Reporting::Json)?
+            build_program(&workspace, &roots, &main_of(&main), &ProgramOutput {
+                out: args.get("--out").unwrap_or(&file),
+                contract: args.get("--contract"),
+                proof: args.get("--proof"),
+                options,
+                quiet: report == Reporting::Json,
+            })?;
         }
         return Ok(())
     }
@@ -130,13 +228,39 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
             }
             None => stem.into(),
         };
-        return build_program(&workspace, roots, &main_of(Path::new(path)), args.get("--out").unwrap_or(&file), args.get("--proof"), options, false)
+        return build_program(&workspace, roots, &main_of(Path::new(path)), &ProgramOutput {
+            out: args.get("--out").unwrap_or(&file),
+            contract: args.get("--contract"),
+            proof: args.get("--proof"),
+            options,
+            quiet: false,
+        });
     }
     program()?;
-    let obj = args.get("--obj").ok_or("missing --obj")?;
+    let obj = args.get("--obj");
+    let archive = args.get("--archive");
+    if obj.is_none() && archive.is_none() {
+        return Err("missing --obj (or --archive)".into());
+    }
+    let stem = Path::new(path).file_stem().unwrap_or_default().to_string_lossy();
+    let archive_member = archive.map(|_| archive_member_name(obj, &stem));
     let exports: Vec<_> = args.exports.iter()
         .map(|&name| Export { entry: path.into(), name, prefix: "", refuse: Box::new(move |message: &str| format!("{path}: {message}")) }).collect();
-    let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), report, without: args.get("--without"), processor: &processor };
+    let externs = parse_externs(&args.externs, &exports)?;
+    let out = Output {
+        obj,
+        header: args.get("--header"),
+        rust: args.get("--rust"),
+        contract: args.get("--contract"),
+        archive,
+        archive_member: archive_member.as_deref(),
+        note: args.has("--note"),
+        proof: args.get("--proof"),
+        externs: &externs,
+        report,
+        without: args.get("--without"),
+        processor: &processor,
+    };
     build(&workspace, roots, &exports, &out)
 }
 
@@ -149,21 +273,43 @@ pub(super) fn main_of(path: &Path) -> Export<'static> {
     Export { entry: path.into(), name: "main", prefix: "", refuse: Box::new(move |message: &str| format!("{label}: {message}")) }
 }
 
-fn build_program(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, out: &str, proof: Option<&str>, options: native::program::Options, quiet: bool) -> Result<(), String> {
-    let written: Vec<_> = [Some(out), proof].into_iter().flatten().collect();
+struct ProgramOutput<'a> {
+    out: &'a str,
+    contract: Option<&'a str>,
+    proof: Option<&'a str>,
+    options: native::program::Options,
+    quiet: bool,
+}
+
+fn build_program(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, out: &ProgramOutput<'_>) -> Result<(), String> {
+    let written: Vec<_> = [Some(out.out), out.contract, out.proof].into_iter().flatten().collect();
     check_targets(&written, &files::discover_all(&[main.entry.as_path()], roots.clone())?)?;
-    let made = native::program::make(workspace, roots, main, proof.is_some(), options)?;
-    let program = Stage::write(out, &made.file)?;
+    let made = native::program::make(workspace, roots, main, out.proof.is_some(), out.options)?;
+    let program = Stage::write(out.out, &made.file)?;
     #[cfg(unix)]
-    fs::set_permissions(program.file(), std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| format!("{out}: {e}"))?;
+    fs::set_permissions(program.file(), std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| format!("{}: {e}", out.out))?;
     let mut staged = vec![program];
-    if let Some(proof) = proof { staged.push(Stage::write(proof, made.proof.as_bytes())?) }
+    if let Some(contract) = out.contract { staged.push(Stage::write(contract, made.contract.as_bytes())?) }
+    if let Some(proof) = out.proof { staged.push(Stage::write(proof, made.proof.as_bytes())?) }
     publish(staged)?;
-    if !quiet { println!("{}\nwrote {}", native::program::report(), written.join(", ")) }
+    if !out.quiet { println!("{}\nwrote {}", native::program::report(), written.join(", ")) }
     Ok(())
 }
 
-struct Output<'a> { obj: &'a str, header: Option<&'a str>, proof: Option<&'a str>, report: Reporting<'a>, without: Option<&'a str>, processor: &'a str }
+struct Output<'a> {
+    obj: Option<&'a str>,
+    header: Option<&'a str>,
+    rust: Option<&'a str>,
+    contract: Option<&'a str>,
+    archive: Option<&'a str>,
+    archive_member: Option<&'a str>,
+    note: bool,
+    proof: Option<&'a str>,
+    externs: &'a [ExternSpec<'a>],
+    report: Reporting<'a>,
+    without: Option<&'a str>,
+    processor: &'a str,
+}
 
 /// How much of what the optimizer says is printed.
 #[derive(Clone, Copy, PartialEq)]
@@ -173,7 +319,7 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
     let mut entries: Vec<_> = exports.iter().map(|export| export.entry.as_path()).collect();
     entries.dedup();
     let files = files::discover_all(&entries, roots.clone())?;
-    let written: Vec<_> = [Some(out.obj), out.header, out.proof].into_iter().flatten().collect();
+    let written: Vec<_> = [out.obj, out.header, out.rust, out.contract, out.archive, out.proof].into_iter().flatten().collect();
     check_targets(&written, &files)?;
     let mut names = Vec::new();
     for Export { name, refuse, .. } in exports {
@@ -182,10 +328,26 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         if let Some(why) = native::bad_name(short) { return Err(refuse(&format!("cannot compile {name}: {why}"))) }
         names.push(short)
     }
-    let made = native::build(workspace, roots, exports, native::Wishes { keep_proof: out.proof.is_some(), report: out.report != Reporting::Nothing, without: out.without })?;
-    let mut staged = vec![Stage::write(out.obj, &made.object)?];
-    for (path, text) in [(out.header, &made.header), (out.proof, &made.proof)] {
-        if let Some(out) = path { staged.push(Stage::write(out, text.as_bytes())?) }
+    let made = native::build(workspace, roots, exports, native::Wishes {
+        keep_proof: out.proof.is_some(),
+        want_rust: out.rust.is_some(),
+        want_contract: out.contract.is_some(),
+        want_note: out.note,
+        archive_member: out.archive_member,
+        externs: out.externs,
+        report: out.report != Reporting::Nothing,
+        without: out.without,
+    })?;
+    let mut staged = Vec::new();
+    if let Some(obj) = out.obj { staged.push(Stage::write(obj, &made.object)?) }
+    for (path, bytes) in [
+        (out.header, made.header.as_bytes()),
+        (out.rust, made.rust.as_bytes()),
+        (out.contract, made.contract.as_bytes()),
+        (out.archive, made.archive.as_slice()),
+        (out.proof, made.proof.as_bytes()),
+    ] {
+        if let Some(path) = path { staged.push(Stage::write(path, bytes)?) }
     }
     publish(staged)?;
     if out.report != Reporting::Json { println!("{}\nwrote {} (export {})", native::report(&made, names.len()), written.join(", "), names.join(", ")) }
