@@ -9,8 +9,8 @@ pub const REQUESTS_V2: &str = include_str!("live/requests.hthr");
 pub use cache::*;
 /// Optional checked CutSat bridge from a constant equality clash to disequality.
 pub const CUTSAT_CONSTANT_EQ: &str = include_str!("live/constant_eq.hthr");
-use crate::{NatLemmas, Simp, refl};
-use k1::{Draft, Expr, LevelExpr, Node::*};
+use crate::{KernelEnv, NatLemmas, Simp, refl};
+use k1::{Expr, LevelExpr, Node::*};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -25,7 +25,7 @@ pub trait Host {
         None
     }
     fn global(&self, name: &str) -> Option<u32>;
-    fn context(&self) -> (&Draft, u16, &[Expr]);
+    fn context(&self) -> (&dyn KernelEnv, u16, &[Expr]);
     fn reduce(&mut self, term: &Expr, fuel: u64) -> k1::Result<Expr>;
     fn mark(&self) -> Self::Mark;
     fn restore(&mut self, mark: Self::Mark);

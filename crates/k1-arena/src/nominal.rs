@@ -173,6 +173,13 @@ impl Arena {
             .map(|e| e.ty)
             .ok_or(Error::Unknown(id))
     }
+    /// The committed universe parameter count of declaration `id`.
+    pub fn decl_params(&self, id: u32) -> Result<u16> {
+        self.prefix
+            .get(id as usize)
+            .map(|e| e.params)
+            .ok_or(Error::Unknown(id))
+    }
 }
 
 impl Checker<'_> {
@@ -184,9 +191,11 @@ impl Checker<'_> {
         i.checked_add(1).ok_or(Error::Overflow)?;
         self.db.prefix.push(Entry {
             params: self.params,
+            opaque: false,
             ty,
             body: None,
             fact: None,
+            steps: 0,
         })?;
         self.db.kinds.insert(i, kind);
         Ok(())

@@ -149,7 +149,6 @@ pub struct Build {
 pub struct Signature {
     pub name: String,
     pub univ_params: u16,
-    pub ty: Expr,
     /// What was checked under this name. See `content.rs`.
     pub content: Hash,
     /// All that an importer sees: the content, and how to call it.
@@ -733,10 +732,10 @@ impl<'a> Unit<'a> {
 
 /// Leave out a proof whose theorem is known. Helper-producing roots are
 /// retained by the caller so arithmetic installations stay intact.
-fn state_checked(ast: &mut s::Ast<'_>, index: usize, sig: &Signature) {
+fn state_checked(ast: &mut s::Ast<'_>, index: usize, sig: &Signature, ty: &Expr) {
     if sig.proof.is_none() { return }
     let (_, id) = leaf(ast, ast.roots[index]);
-    state(ast, id, Some((sig.univ_params, &sig.ty)));
+    state(ast, id, Some((sig.univ_params, ty)));
 }
 
 /// Leave the body out of a declaration. The type that it was found to have is
@@ -780,47 +779,220 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
     }
 }
 
-// One callback can publish many slots. Export from the pre-extension
-// offset so even unused universe parameters are recovered by slot.
-fn elaborate(m: &mut Module, ast: &mut s::Ast<'_>) -> Result<Output> {
+/// Pre-encoded theorem declaration produced by a non-zero parallel helper walker
+/// in uncompacted slot numbering, avoiding `Arc<k1::Node>` export.
+#[derive(Clone)]
+pub(crate) struct RemoteRow {
+    pub tag: u8,
+    pub univ_params: u16,
+    pub sig_bytes: Vec<u8>,
+    pub body_bytes: Option<Vec<u8>>,
+    pub lifted_name: Option<String>,
+    pub learned: Option<Learned>,
+    pub too_deep: bool,
+}
+
+/// Declarations produced by elaborating one top-level AST root.
+#[derive(Clone)]
+pub(crate) enum RootRows {
+    /// Arena-backed checked entries living in the owning `Module`'s `k1_arena::Arena`.
+    Local {
+        start: usize,
+        batch: Vec<heather_elab_v2_arena::Checked>,
+    },
+    /// Pre-encoded wire rows from a parallel theorem helper worker.
+    Remote {
+        rows: Vec<RemoteRow>,
+        binder_doms: Vec<registry_cache::RawHypDom>,
+    },
+}
+
+impl RootRows {
+    fn empty() -> Self {
+        Self::Local { start: 0, batch: Vec::new() }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Local { batch, .. } => batch.iter().map(heather_elab_v2_arena::Checked::width).sum(),
+            Self::Remote { rows, .. } => rows.len(),
+        }
+    }
+
+    fn helper_tag(&self, idx: usize) -> Option<u8> {
+        match self {
+            Self::Local { batch, .. } => {
+                let mut left = idx;
+                for item in batch {
+                    let w = item.width();
+                    if left < w {
+                        return Some(match item {
+                            heather_elab_v2_arena::Checked::Term(t) => match t.decl {
+                                k1_arena::check::Decl::Axiom(_) => 0,
+                                k1_arena::check::Decl::Def(..) => 1,
+                                k1_arena::check::Decl::Theorem(..) => 2,
+                            },
+                            heather_elab_v2_arena::Checked::Block(_) => if left == 0 { nominal::IND } else { nominal::GENERATED },
+                            heather_elab_v2_arena::Checked::Coind(_) => if left == 0 { nominal::COIND } else { nominal::GENERATED },
+                        });
+                    }
+                    left -= w;
+                }
+                None
+            }
+            Self::Remote { rows, .. } => rows.get(idx).map(|r| r.tag),
+        }
+    }
+}
+
+// One callback can publish many slots. Keep compact arena-backed `Checked` handles
+// directly instead of eagerly exporting every declaration to `Arc<k1::Node>`.
+fn elaborate(m: &mut Module, ast: &mut s::Ast<'_>) -> Result<RootRows> {
     let start = m.len();
     let mut batch = Vec::new();
     m.extend_in_place(ast, |d| batch.push(d)).map_err(rejected)?;
-    let _phase = trace::phase("export");
-    exported(m, start, &batch)
+    let width: usize = batch.iter().map(heather_elab_v2_arena::Checked::width).sum();
+    if start + width != m.len() { return Err(invalid("declaration width")) }
+    Ok(RootRows::Local { start, batch })
 }
 
-fn exported(m: &Module, start: usize, batch: &[heather_elab_v2_arena::Checked]) -> Result<Output> {
-    let mut out = Vec::with_capacity(m.len() - start);
-    for d in m.reference_batch(start, batch).map_err(invalid)? {
-        if let Some((_, width)) = nominal::layout(&d) {
-            let arity = nominal::arities(&d)?;
-            let mut block = Some(d);
-            for remaining in (1..=width).rev() {
-                let id = (start + out.len()) as u32;
-                let root = m.arena().decl_type(id).map_err(invalid)?;
-                let ty = m.arena().export(root).map_err(invalid)?;
-                out.push((Decl::Axiom { univ_params: arity(remaining)?, ty }, block.take()));
+fn export_roots(m: &Module, roots: &[RootRows]) -> Result<Output> {
+    let _phase = trace::phase("export");
+    let mut out = Vec::new();
+    for root in roots {
+        match root {
+            RootRows::Local { start, batch } => {
+                for d in m.reference_batch(*start, batch).map_err(invalid)? {
+                    if let Some((_, width)) = nominal::layout(&d) {
+                        let arity = nominal::arities(&d)?;
+                        let mut block = Some(d);
+                        let base = out.len();
+                        for remaining in (1..=width).rev() {
+                            let id = (*start + (out.len() - base)) as u32;
+                            let root = m.arena().decl_type(id).map_err(invalid)?;
+                            let ty = m.arena().export(root).map_err(invalid)?;
+                            out.push((Decl::Axiom { univ_params: arity(remaining)?, ty }, block.take()));
+                        }
+                    } else {
+                        out.push((d, None));
+                    }
+                }
             }
-        } else {
-            out.push((d, None));
+            RootRows::Remote { rows, .. } => {
+                for row in rows {
+                    let bytes = row.body_bytes.as_deref().unwrap_or(&row.sig_bytes);
+                    let mut ds = wire::decode(bytes).map_err(invalid)?;
+                    if ds.len() != 1 { return Err(invalid("expected one declaration")) }
+                    out.push((ds.pop().unwrap(), None));
+                }
+            }
         }
     }
-    if start + out.len() != m.len() { return Err(invalid("declaration width")) }
     Ok(out)
+}
+
+fn encode_remote_root(m: &Module, enc: &mut k1_arena::WireV2Encoder, root: RootRows) -> Result<RootRows> {
+    let RootRows::Local { start, batch } = root else { return Ok(root) };
+    let arena = m.arena();
+    let mut rows = Vec::with_capacity(batch.len());
+    let mut expr_roots = Vec::with_capacity(batch.len() * 2);
+    let mut id = start as u32;
+    for item in &batch {
+        match item {
+            heather_elab_v2_arena::Checked::Term(t) => {
+                let univ_params = arena.decl_params(id).map_err(invalid)?;
+                let lifted_name = m.lifted_name(id).map(str::to_owned);
+                let learned = m.learned(id).map_err(rejected)?;
+                let learned = (learned != Learned::default()).then_some(learned);
+                let (tag, ty, body_opt, reducible) = match t.decl {
+                    k1_arena::check::Decl::Axiom(ty) => (0u8, ty, None, false),
+                    k1_arena::check::Decl::Def(ty, body) => (1u8, ty, Some(body), true),
+                    k1_arena::check::Decl::Theorem(ty, body) => (2u8, ty, Some(body), false),
+                };
+                expr_roots.push(ty);
+                if let Some(b) = body_opt { expr_roots.push(b); }
+                let mut too_deep = false;
+                let (sig_bytes, body_bytes) = if let Some(body) = body_opt {
+                    let mut sig = Vec::new();
+                    match enc.encode_def_and_sig(&arena, univ_params, ty, body, reducible, true, &mut Ok, &mut sig) {
+                        Ok(stored) => (sig, Some(stored)),
+                        Err(k::Error::Wire | k::Error::Depth) => { too_deep = true; (Vec::new(), Some(Vec::new())) }
+                        Err(e) => return Err(invalid(e)),
+                    }
+                } else {
+                    let sig = match enc.encode(&arena, &[k1_arena::WireDecl::Axiom { univ_params, ty }], true, &mut Ok) {
+                        Ok(b) => b,
+                        Err(k::Error::Wire | k::Error::Depth) => { too_deep = true; Vec::new() }
+                        Err(e) => return Err(invalid(e)),
+                    };
+                    (sig, None)
+                };
+                rows.push(RemoteRow { tag, univ_params, sig_bytes, body_bytes, lifted_name, learned, too_deep });
+                id += 1;
+            }
+            heather_elab_v2_arena::Checked::Block(_) | heather_elab_v2_arena::Checked::Coind(_) => {
+                return Err(invalid("unexpected nominal declaration from parallel theorem worker"));
+            }
+        }
+    }
+    let mut binder_doms = Vec::new();
+    if !expr_roots.is_empty() {
+        let mut visited = vec![0u8; arena.nodes().len()];
+        registry_cache::collect_arena_binder_doms(&arena, &expr_roots, &mut visited, &mut binder_doms);
+    }
+    Ok(RootRows::Remote { rows, binder_doms })
+}
+
+enum ImportRows {
+    Range(std::ops::Range<usize>),
+    Sparse(Vec<usize>),
+}
+
+impl ImportRows {
+    fn len(&self) -> usize {
+        match self {
+            Self::Range(r) => r.len(),
+            Self::Sparse(v) => v.len(),
+        }
+    }
+
+    fn is_empty(&self) -> bool { self.len() == 0 }
+
+    fn iter(&self) -> ImportRowsIter<'_> {
+        match self {
+            Self::Range(r) => ImportRowsIter::Range(r.clone()),
+            Self::Sparse(v) => ImportRowsIter::Sparse(v.iter()),
+        }
+    }
+}
+
+enum ImportRowsIter<'a> {
+    Range(std::ops::Range<usize>),
+    Sparse(std::slice::Iter<'a, usize>),
+}
+
+impl Iterator for ImportRowsIter<'_> {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        match self {
+            Self::Range(r) => r.next(),
+            Self::Sparse(it) => it.next().copied(),
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Self::Range(r) => r.size_hint(),
+            Self::Sparse(it) => it.size_hint(),
+        }
+    }
 }
 
 struct Import<'a> {
     unit: &'a Unit<'a>,
     segment: &'a Segment,
     roots: std::ops::Range<usize>,
-    rows: Vec<usize>,
+    rows: ImportRows,
     phase: u8,
-}
-impl Import<'_> {
-    fn new<'a>(unit: &'a Unit<'a>, segment: &'a Segment, roots: std::ops::Range<usize>, rows: std::ops::Range<usize>, phase: u8) -> Import<'a> {
-        Import { unit, segment, roots, rows: rows.collect(), phase }
-    }
 }
 
 // Before `#nat/0` is installed, + elaborates to structural recursion.
@@ -829,44 +1001,24 @@ impl Import<'_> {
 pub(crate) fn is_lifted(name: &str) -> bool { name.contains("#proof/") }
 
 fn imports<'a>(unit: &'a Unit<'a>, segment: &'a Segment, plan: &mut Vec<Import<'a>>) {
-    let mut phase = segment.phase;
-    let mut row = 0;
-    let mut first = 0;
-    let mut start = 0;
-    for (root, &width) in unit.widths.iter().enumerate() {
-        let mut new = phase;
-        let before = row;
-        while width != 0 && segment.declarations()[row].name.starts_with('#') {
-            new = new.max(phase_of(&segment.declarations()[row].name));
-            row += 1;
-        }
-        if new != phase {
-            if first != root {
-                plan.push(Import::new(unit, segment, first..root, start..before, phase));
-            }
-            first = root;
-            start = before;
-            phase = new;
-        }
-        let mut seen = 0;
-        while seen < width {
-            if !is_lifted(&segment.declarations()[row].name) { seen += 1; }
-            row += 1;
-        }
+    for part in &segment.meta.phase_parts {
+        plan.push(Import {
+            unit,
+            segment,
+            roots: part.roots.clone(),
+            rows: ImportRows::Range(part.rows.clone()),
+            phase: part.phase,
+        });
     }
-    plan.push(Import::new(unit, segment, first..unit.widths.len(), start..row, phase));
 }
 
-fn phase_of(name: &str) -> u8 {
-    if name.starts_with("#nat/") { 1 } else { 0 }
-}
 
 /// What one pass over a module found, by its roots. A walker that left early
 /// has fewer.
 struct Pass {
     /// The first root that it went over. There is nothing for the ones before.
     first: usize,
-    roots: Vec<Output>,
+    roots: Vec<RootRows>,
     delta: RegistryDelta,
     reads: RegistryReads,
     test_reads: RegistryReads,
@@ -882,7 +1034,9 @@ struct Compiled {
     /// The imports that were loaded.
     touched: Vec<usize>,
     restarts: usize,
-    output: Output,
+    roots: Vec<RootRows>,
+    /// Universe parameter arity per emitted row.
+    arities: Vec<u16>,
     /// By row, for those that have any.
     learned: BTreeMap<usize, Learned>,
     warnings: Vec<Warning>,
@@ -903,10 +1057,18 @@ fn access(open: bool, private: bool) -> Access {
 
 // Aligned with the slots of the import plan.
 fn private_slots(deps: &[Import<'_>]) -> Vec<bool> {
-    deps.iter().flat_map(|dep| dep.rows.iter().map(|&i| {
-        let name = &dep.segment.declarations()[i].name;
-        dep.segment.private.contains(name) || is_lifted(name)
-    })).collect()
+    let total: usize = deps.iter().map(|d| d.rows.len()).sum();
+    let mut out = Vec::with_capacity(total);
+    for dep in deps {
+        let seg = dep.segment;
+        let has_priv = !seg.private.is_empty();
+        let own = seg.own_symbols();
+        for i in dep.rows.iter() {
+            let sym = own[i];
+            out.push(sym.is_lifted() || (has_priv && seg.private.contains(&sym.name)));
+        }
+    }
+    out
 }
 
 /// The class of an operator, as the module that linked it meant it. `named`
@@ -966,14 +1128,15 @@ fn attempt<T>(m: &mut Module, load: &mut dyn Load, mut step: impl FnMut(&mut Mod
 }
 
 /// Go over the declarations of a module from one on, perhaps with others.
-fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn Load, walker: Option<&Walker<'_, '_, Fork, T>>, check_tests: bool) -> Result<Pass> {
+fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn Load, walker: Option<&Walker<'_, '_, Fork, T>>, check_tests: bool, warn_unary: bool) -> Result<Pass> {
+    m.warn_unary = warn_unary;
     let mut ast = unit.ast();
     let tactics = ast.roots.iter().any(|&r| {
         let id = leaf(&ast, r).1;
         (check_tests || !ast.is_test(id)) && Module::uses_tactics(&ast, ast[r].span)
     });
     let mut roots = Vec::with_capacity(unit.widths.len());
-    roots.resize_with(first, Vec::new);
+    roots.resize_with(first, RootRows::empty);
     let mut warnings = vec![vec![]; first];
     let mut test_reads = RegistryReads::default();
     for (i, root) in std::mem::take(&mut ast.roots).into_iter().enumerate().skip(first) {
@@ -984,7 +1147,7 @@ fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn L
         let is_test = ast.is_test(id);
         if is_test && (!check_tests || turn == Turn::State) {
             ast.roots.clear();
-            roots.push(vec![]);
+            roots.push(RootRows::empty());
             warnings.push(vec![]);
             continue
         }
@@ -1015,65 +1178,123 @@ fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn L
     let (delta, reads) = m.take_registry();
     let prints = if walker.is_none_or(Walker::alone) { vec![] } else {
         let _phase = trace::phase("compare walkers");
-        roots[first..].iter().map(print).collect::<Result<_>>()?
+        let mut enc = k1_arena::WireV2Encoder::new();
+        roots[first..].iter().map(|r| print_root(m, &mut enc, r)).collect::<Result<_>>()?
     };
     Ok(Pass { first, roots, delta, reads, test_reads, asked: m.asked().into_iter().collect(), prints, warnings })
 }
 
 /// What a root declares, without how its theorem is proved.
-fn print(rows: &Output) -> Result<Hash> {
-    let decls: Vec<_> = rows.iter().flat_map(|(d, block)| {
-        let d = match d {
-            Decl::Def { univ_params, ty, reducible: false, .. } => Decl::Axiom { univ_params: *univ_params, ty: ty.clone() },
-            d => d.clone(),
-        };
-        [Some(d), block.clone()].into_iter().flatten()
-    }).collect();
-    Ok(digest(&wire::encode(&decls).map_err(invalid)?))
+fn print_root(m: &Module, enc: &mut k1_arena::WireV2Encoder, rows: &RootRows) -> Result<Hash> {
+    match rows {
+        RootRows::Local { start, batch } => {
+            let arena = m.arena();
+            let mut decls = Vec::with_capacity(batch.len() * 2);
+            let mut id = *start as u32;
+            for item in batch {
+                match item {
+                    heather_elab_v2_arena::Checked::Term(t) => {
+                        let univ_params = arena.decl_params(id).map_err(invalid)?;
+                        decls.push(match t.decl {
+                            k1_arena::check::Decl::Axiom(ty) | k1_arena::check::Decl::Theorem(ty, _) =>
+                                k1_arena::WireDecl::Axiom { univ_params, ty },
+                            k1_arena::check::Decl::Def(ty, body) =>
+                                k1_arena::WireDecl::Def { univ_params, ty, body, reducible: true },
+                        });
+                        id += 1;
+                    }
+                    heather_elab_v2_arena::Checked::Block(b) => {
+                        let width = item.width();
+                        for k in 0..width {
+                            let did = id + k as u32;
+                            decls.push(k1_arena::WireDecl::Axiom {
+                                univ_params: arena.decl_params(did).map_err(invalid)?,
+                                ty: arena.decl_type(did).map_err(invalid)?,
+                            });
+                            if k == 0 { decls.push(k1_arena::WireDecl::Ind(b)); }
+                        }
+                        id += width as u32;
+                    }
+                    heather_elab_v2_arena::Checked::Coind(b) => {
+                        let width = item.width();
+                        for k in 0..width {
+                            let did = id + k as u32;
+                            decls.push(k1_arena::WireDecl::Axiom {
+                                univ_params: arena.decl_params(did).map_err(invalid)?,
+                                ty: arena.decl_type(did).map_err(invalid)?,
+                            });
+                            if k == 0 { decls.push(k1_arena::WireDecl::CoInd(b)); }
+                        }
+                        id += width as u32;
+                    }
+                }
+            }
+            Ok(digest(&enc.encode(&arena, &decls, true, &mut Ok).map_err(invalid)?))
+        }
+        RootRows::Remote { rows, .. } => {
+            let mut bytes = Vec::new();
+            for row in rows {
+                let data = if row.tag == 1 {
+                    row.body_bytes.as_deref().unwrap_or(&row.sig_bytes)
+                } else {
+                    &row.sig_bytes
+                };
+                field(&mut bytes, data);
+            }
+            Ok(digest(&bytes))
+        }
+    }
 }
 
 fn assemble(unit: &Unit<'_>, pass: Pass, m: &Module, touched: Vec<usize>, restarts: usize) -> Result<Compiled> {
     // Helpers and lifted proof theorems are emitted before the declaration
     // that produced them. Record their source boundary and kinds, including
     // roots after blocks.
-    let total: usize = pass.roots.iter().map(Vec::len).sum();
-    let first = m.len().checked_sub(total).ok_or_else(|| invalid("declaration count"))?;
-    let mut output = Vec::with_capacity(total);
+    let total: usize = pass.roots.iter().map(RootRows::len).sum();
+    let _first = m.len().checked_sub(total).ok_or_else(|| invalid("declaration count"))?;
+    let arena = m.arena();
     let mut layout = Vec::new();
-    for (rows, &width) in pass.roots.into_iter().zip(&unit.widths) {
-        let extra = rows.len().checked_sub(width).ok_or_else(|| invalid("declaration count"))?;
+    let mut arities = Vec::with_capacity(total);
+    let mut learned = BTreeMap::new();
+    let mut base = 0usize;
+    for (rows, &width) in pass.roots.iter().zip(&unit.widths) {
+        let len = rows.len();
+        let extra = len.checked_sub(width).ok_or_else(|| invalid("declaration count"))?;
+        let lifted_name_at = |i: usize| -> Option<&str> {
+            match rows {
+                RootRows::Local { start, .. } => m.lifted_name((*start + i) as u32),
+                RootRows::Remote { rows, .. } => rows[i].lifted_name.as_deref(),
+            }
+        };
         if extra != 0 {
-            let base = output.len();
-            let lifted: usize = (0..rows.len())
-                .filter(|&i| m.lifted_name((first + base + i) as u32).is_some())
+            let lifted: usize = (0..len)
+                .filter(|&i| lifted_name_at(i).is_some())
                 .count();
             let shared = extra.checked_sub(lifted).ok_or_else(|| invalid("declaration count"))?;
             if shared != 0 {
                 layout.extend(u32::try_from(base).map_err(invalid)?.to_le_bytes());
                 layout.push(u8::try_from(shared).map_err(invalid)?);
-                for row in &rows[..shared] {
-                    layout.push(match row {
-                        (Decl::Def { reducible: true, .. }, None) => 1,
-                        (Decl::Def { reducible: false, .. }, None) => 2,
-                        (Decl::Axiom { .. }, Some(Decl::IndBlock(_))) => nominal::IND,
-                        (Decl::Axiom { .. }, None) => nominal::GENERATED,
-                        _ => return Err(invalid("unexpected helper")),
-                    });
+                for i in 0..shared {
+                    let tag = rows.helper_tag(i).ok_or_else(|| invalid("unexpected helper"))?;
+                    if !matches!(tag, 1 | 2 | nominal::IND | nominal::GENERATED) {
+                        return Err(invalid("unexpected helper"));
+                    }
+                    layout.push(tag);
                 }
             }
             if lifted != 0 {
                 let mut i = shared;
-                while i < rows.len() {
-                    let Some(name) = m.lifted_name((first + base + i) as u32) else { i += 1; continue };
+                while i < len {
+                    let Some(name) = lifted_name_at(i) else { i += 1; continue };
                     let run_start = i;
                     let mut names = vec![name];
                     i += 1;
-                    while i < rows.len() && let Some(next) = m.lifted_name((first + base + i) as u32) {
+                    while i < len && let Some(next) = lifted_name_at(i) {
                         names.push(next);
                         i += 1;
                     }
-                    for row in &rows[run_start..i] {
-                        if !matches!(row, (Decl::Def { reducible: false, .. }, None)) {
+                    for j in run_start..i {
+                        if rows.helper_tag(j) != Some(2) {
                             return Err(invalid("unexpected lifted proof"));
                         }
                     }
@@ -1087,20 +1308,34 @@ fn assemble(unit: &Unit<'_>, pass: Pass, m: &Module, touched: Vec<usize>, restar
                 }
             }
         }
-        output.extend(rows);
+        match rows {
+            RootRows::Local { start, .. } => {
+                for j in 0..len {
+                    let id = (*start + j) as u32;
+                    arities.push(arena.decl_params(id).map_err(invalid)?);
+                    let found = m.learned(id).map_err(rejected)?;
+                    if found != Learned::default() { learned.insert(base + j, found); }
+                }
+            }
+            RootRows::Remote { rows, .. } => {
+                for (j, r) in rows.iter().enumerate() {
+                    arities.push(r.univ_params);
+                    if let Some(found) = &r.learned {
+                        learned.insert(base + j, found.clone());
+                    }
+                }
+            }
+        }
+        base += len;
     }
-    let mut learned = BTreeMap::new();
-    for i in 0..output.len() {
-        let found = m.learned((first + i) as u32).map_err(rejected)?;
-        if found != Learned::default() { learned.insert(i, found); }
-    }
+    drop(arena);
     // The parameters of a `namespace` are read again for each declaration in it.
     let mut warnings: Vec<Warning> = pass.warnings.into_iter().flatten().collect();
     warnings.sort_by_key(|w| (w.brackets.start, w.brackets.end, w.head.start, w.wrong != heather_elab_v2_arena::Wrong::NoReceiver));
     warnings.dedup_by_key(|w| w.brackets);
     // The second check finds the others ([editor::every_error]).
     if strict() && let Some(w) = warnings.first() { return Err(refuse(w.span(), w.message(unit.source))) }
-    Ok(Compiled { warnings, output, layout, learned, delta: pass.delta, reads: pass.reads, test_reads: pass.test_reads, asked: pass.asked, touched, restarts })
+    Ok(Compiled { warnings, roots: pass.roots, arities, layout, learned, delta: pass.delta, reads: pass.reads, test_reads: pass.test_reads, asked: pass.asked, touched, restarts })
 }
 
 fn remap_with(term: &Expr, memo: &mut HashMap<*const Node, Expr>,
@@ -1415,27 +1650,62 @@ fn behind(deps: &[Import<'_>]) -> Arc<HashMap<String, Arc<[String]>>> {
     Arc::new(deps.iter().map(|dep| (dep.segment.name.clone(), dep.segment.dependencies.clone())).collect())
 }
 
-fn import_plan<'a>(order: &[String], project: &'a impl Sources, done: &'a impl Finished)
-    -> Result<(Vec<Symbol>, Vec<Import<'a>>)>
+struct ImportPlan<'a> {
+    slots: Vec<Symbol>,
+    deps: Vec<Import<'a>>,
+    helpers: Vec<Symbol>,
+    phase: u8,
+}
+
+fn import_plan_full<'a>(order: &[String], project: &'a impl Sources, done: &'a impl Finished)
+    -> Result<ImportPlan<'a>>
 {
-    let mut slots = Vec::new();
-    let mut deps = Vec::new();
+    let mut deps = Vec::with_capacity(order.len());
+    let mut cap = 0usize;
     for module in order {
-        imports(project.unit(module.as_str()), &done[module.as_str()], &mut deps);
+        let seg = &done[module.as_str()];
+        cap += seg.declarations().len();
+        imports(project.unit(module.as_str()), seg, &mut deps);
     }
     deps.sort_by_key(|part| part.phase);
-    let mut helpers = BTreeSet::new();
+    let mut slots = Vec::with_capacity(cap);
+    let mut seen_helpers = HashSet::default();
+    let mut helper_syms = Vec::new();
+    let mut max_phase = 0u8;
     // Use the same deduplicated row sequence for compilation and cache hits.
     for part in &mut deps {
         let seg = part.segment;
-        part.rows.retain(|&i| {
-            let name = &seg.declarations()[i].name;
-            !name.starts_with('#') || helpers.insert(name)
-        });
-        slots.extend(part.rows.iter().map(|&i| *seg.local_symbol(i)));
+        let own = seg.own_symbols();
+        if !seg.meta.has_helpers {
+            if let ImportRows::Range(ref range) = part.rows {
+                slots.extend_from_slice(&own[range.clone()]);
+            } else {
+                for i in part.rows.iter() { slots.push(own[i]); }
+            }
+        } else {
+            let mut kept = Vec::with_capacity(part.rows.len());
+            for i in part.rows.iter() {
+                let sym = own[i];
+                if sym.is_helper() {
+                    if !seen_helpers.insert(sym.text()) { continue }
+                    helper_syms.push(sym);
+                    max_phase = max_phase.max(sym.phase());
+                }
+                kept.push(i);
+                slots.push(sym);
+            }
+            part.rows = ImportRows::Sparse(kept);
+        }
     }
     u32::try_from(slots.len()).map_err(invalid)?;
-    Ok((slots, deps))
+    Ok(ImportPlan { slots, deps, helpers: helper_syms, phase: max_phase })
+}
+
+fn import_plan<'a>(order: &[String], project: &'a impl Sources, done: &'a impl Finished)
+    -> Result<(Vec<Symbol>, Vec<Import<'a>>)>
+{
+    let plan = import_plan_full(order, project, done)?;
+    Ok((plan.slots, plan.deps))
 }
 
 /// Check one module, or find it in the cache. Tells whether it was checked
@@ -1457,10 +1727,10 @@ fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finish
         }
         field(&mut context, dep.as_bytes());
     }
-    let (slots, deps) = import_plan(&order, project, done)?;
+    let ImportPlan { slots, deps, helpers: helper_syms, phase: import_phase } = import_plan_full(&order, project, done)?;
     // The arithmetic that is installed decides what `+` is made of.
-    for s in slots.iter().filter(|s| s.name.starts_with('#')) { field(&mut context, s.name.as_bytes()) }
-    context.push(slots.iter().map(|s| phase_of(&s.name)).max().unwrap_or(0));
+    for s in &helper_syms { field(&mut context, s.name.as_bytes()) }
+    context.push(import_phase);
     let mut forwarded = Vec::new();
     for dep in &unit.imports { forwarded.extend(done[dep.as_str()].interface()); }
     // Imported names are available only after planning the dependency slots.
@@ -1471,7 +1741,8 @@ fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finish
         resolved.label.clone_from(&unit.label);
         &resolved
     } else { unit };
-    let registry = registry_cache::Imports::collect(&order, done, &slots, &mut context)?;
+    let slot_ids = Arc::new(Slots::of(&slots));
+    let registry = registry_cache::Imports::collect(&order, done, &slots, &slot_ids, &mut context)?;
     // The tactics that non-test declarations can run, also by calls that don't mention them.
     // Kept independent of `test theorem`s so `Segment::interface` / `Offer` never shift on test edits.
     let non_test_symbols: HashSet<&str> = unit.non_test_symbols.iter().copied().chain(["/"]).collect();
@@ -1484,11 +1755,11 @@ fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finish
     // An opaque proof can acquire an assumption without changing its type.
     // Live producers audit the original proof closure, so a project with
     // axioms must also pin the opaque inputs to that audit.
-    let deps_have_axioms = deps.iter().any(|d| d.segment.kernel_axioms() > 0);
-    if !tactics.is_empty() && deps_have_axioms {
+    let deps_have_axioms = || deps.iter().any(|d| d.segment.kernel_axioms() > 0);
+    if !tactics.is_empty() && deps_have_axioms() {
         field(&mut context, b"live-assumptions/v1");
         for part in &deps {
-            for &i in &part.rows {
+            for i in part.rows.iter() {
                 if let Some(proof) = part.segment.declarations()[i].proof { context.extend(proof); }
             }
         }
@@ -1501,10 +1772,10 @@ fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finish
         let all_tactics: BTreeSet<_> = registry.view.table("tactic").iter().filter_map(|row| row.tactic()?.1.rsplit("::").next()).filter(|name| all_runs(name)).collect();
         for name in all_implied.iter().chain(&all_tactics) { field(&mut extra, name.as_bytes()) }
         let whole_with_tests = all_runs("grind") || !all_tactics.is_empty();
-        if !all_tactics.is_empty() && tactics.is_empty() && deps_have_axioms {
+        if !all_tactics.is_empty() && tactics.is_empty() && deps_have_axioms() {
             field(&mut extra, b"live-assumptions/v1");
             for part in &deps {
-                for &i in &part.rows {
+                for i in part.rows.iter() {
                     if let Some(proof) = part.segment.declarations()[i].proof { extra.extend(proof); }
                 }
             }
@@ -1540,11 +1811,11 @@ fn build_one(crew: &Crew, name: &str, project: &impl Sources, done: &impl Finish
     let (mut seg, checked, tests_checked) = storage::materialize(
         dir, name, unit,
         (context, forwarded, whole_behind, whole, test_context, check_tests),
-        (&Contents::new(&deps, &slots), scope.as_ref(), selection_names),
-        (order, registry, targets),
-        |slots, view, with_tests| {
+        (&Contents::new(&deps, &slots), slot_ids, scope.as_ref(), selection_names),
+        (order, registry, targets, import_phase),
+        |slots, slot_ids, view, with_tests| {
             let indexing = trace::phase("index imports");
-            let index = lazy::Index::new(&deps, slots, scope.as_ref(), view)?;
+            let index = lazy::Index::new(&deps, slots, Arc::clone(slot_ids), scope.as_ref(), view)?;
             drop(indexing);
             index.compile(crew, name, unit, with_tests)
         },

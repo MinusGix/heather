@@ -51,10 +51,11 @@ matter for point 3.
 
 Neither uses `unsafe` Rust or any outside library.
 
-Tactics also use the small kernel's code while they look for a proof. They work in a
-`Draft`, which can take over what the fast kernel has checked without checking it
-again. Nothing that a `Draft` accepts counts as checked: the finished proof still goes
-to a kernel. `heather replay` never uses one.
+During `heather check`, tactics query the fast kernel's `Arena` directly through `KernelEnv`
+(without copying declarations into a `k1::Draft` mirror). Standalone tactic tests still use
+a `k1::Draft`, which can take over what the fast kernel has checked without checking it
+again. Nothing a tactic computes or a `Draft` accepts counts as checked: the finished proof
+still goes to a kernel. `heather replay` never uses either.
 
 `heather check` uses only the fast kernel. You can have the small one check the same
 result, without relying on the fast one:
@@ -226,8 +227,10 @@ what you trust, and every one belongs in this table.
 | Numbers stored as binary values, of any size | that many successors of zero | the small kernel stores them too, but only adds or takes away 1 | in use |
 | Holding `1000 + x` as "1000 successors, then `x`" | the same successors, one at a time | code review, and tests with unknown `x` | in use |
 | Adding a known number in one go | addition's own steps | the step is matched exactly: it adds one successor and does nothing else | in use |
+| Repeating an addition of a known number in one go (`add_step` / `fire_add_step` in [`value.rs`](../crates/k1-arena/src/value.rs)) | `n` steps of `λ _ ih. add c ih` (or inline `ElimNat` addition) | `add` is matched syntactically as `λ x y. ElimNat _ y (λ _ ih. Succ ih) x`, `c` mentions neither binder (`Node::free`) and evaluates to a known numeral `m`, so `n` steps add `n * m` successors (or leave the base unchanged for `m = 0`); tests with unknown `x`, reversed/dependent steps, and damaged definitions in [`shortcuts.rs`](../crates/k1-arena/tests/shortcuts.rs) | in use |
 | Counting two numbers down together, for subtraction and comparisons | the same steps, one at a time | code review and tests | in use |
-| Fast multiplication, powers, division with remainder, and halving, also when the function is passed around as a value | the Heather definition | [the kernel checks equations](#how-fast-arithmetic-is-checked) for each definition; tests with damaged definitions, called directly and through a value | in use |
+| Fast multiplication, powers (including `2^n` by bit placement in [`value.rs`](../crates/k1-arena/src/value.rs)), division with remainder, and halving, also when the function is passed around as a value | the Heather definition | [the kernel checks equations](#how-fast-arithmetic-is-checked) for each definition; tests with damaged definitions, called directly and through a value | in use |
+| Collapsing `(n + x) * m` with unknown `x` and known `m` into `n * m + x * m` (or `x * 0` when `m = 0`) (`mul_stuck` in [`value.rs`](../crates/k1-arena/src/value.rs)) | `n` steps of the checked multiplication rule `mul (Succ k) m = m + mul k m` | follows by induction on `n` from the equation already checked for `Op::Mul`; tests with unknown `x`, `m = 0`, and damaged definitions in [`shortcuts.rs`](../crates/k1-arena/tests/shortcuts.rs) | in use |
 | Stopping `(4034 + x) / 256` with an unknown `x` after one step | going down 4034 steps, each of which waits for the next | the kernel checks that a step gives no answer before it has the last one; comparing takes the same single steps; tests with unknown `x` | in use |
 | Working out an argument once, when first needed | substituting it everywhere | compared with the previous evaluator on 17 libraries, and with the small kernel | in use |
 | Treating two terms with the same spelling as equal (including settled neutral `Val::Var` and `Val::App` values in [`value.rs`](../crates/k1-arena/src/value.rs)) | comparing them piece by piece | code review and tests | in use |
@@ -238,6 +241,7 @@ what you trust, and every one belongs in this table.
 | Remembering an open call across contexts ([`value.rs`](../crates/k1-arena/src/value.rs)) | building and evaluating the call again under each binder it doesn't mention | keyed by `(node, outside(env, n.innermost()))`, dropping only inner entries the call cannot mention; cross-checked by `Arena::doubts` ([`recheck.rs`](../crates/k1-arena/src/recheck.rs)) and [`contexts.rs`](../crates/k1-arena/tests/contexts.rs) | in use |
 | Words stored as packed bits | the same `BitVec`, bit by bit | the kernel checks equations for each operation, as for arithmetic; code review and tests for packing and opening | in use |
 | Reusing declarations, nominal blocks, and justified fast/word shortcuts already checked by another arena in the same process ([`facts.rs`](../crates/k1-arena/src/facts.rs)) | checking the declaration, nominal block, or shortcut equations again in the new arena | exact byte-for-byte canonical syntax DAG and dependency `FactRef` array equality (hashes only pick buckets, never decide); enforces bijective slot sharing, backwards-only non-vacant slots, declaration-kind separation (`Axiom` vs `Def` vs `Theorem`), and remaining `Fuel`; maps word-shortcut families through the verified dependency slot table; bypassed by `replay` and `Arena::doubts`; negative tests in `facts.rs` | in use |
+| Importing opaque kernel-minted [`CheckedEntry`](../crates/k1-arena/src/facts.rs) snapshots directly across arenas (`capture_checked_*` / `import_verified_*`, including process-cached `#nat`/`#acc` support preludes) and eliding `Speller` re-serialization when every dependency matches both its `FactRef` and verified content hash ([`content.rs`](../crates/k1-modules/src/content.rs), [`lazy.rs`](../crates/k1-modules/src/lazy.rs)) | wire decoding, `FactTable` lookup, re-checking, and re-spelling the imported declaration or nominal block | `CheckedEntry` can only be minted by `k1-arena` from a committed checked entry; `import_verified_*` verifies exact dependency `FactRef` equality, strict bijection (no aliasing of distinct dependencies), backwards-only non-vacant slots, gap bounds, payload kind, and remaining `Fuel`, falling back to full decode/check on any mismatch; bypassed by `replay`, `Arena::doubts`, and `no_fact_cache`; `k1-modules` only marks a slot (or `#nat`/`#acc` support run) compared after `import_verified_*` succeeds and every dependency content hash and slot symbol matches the defining segment; negative misuse tests in [`facts.rs`](../crates/k1-arena/src/facts.rs) and [`lazy.rs`](../crates/k1-modules/src/lazy.rs) | in use |
 
 **Rules for adding one:**
 

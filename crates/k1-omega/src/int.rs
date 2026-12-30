@@ -141,19 +141,24 @@ impl IntOrder {
     /// countermodels need not be canonical so do not expose their indices.
     pub fn int_omega(
         &self,
-        env: &Draft,
+        env: &dyn k1_tactics::KernelEnv,
         vars: u32,
         hypotheses: &[Constraint],
         goal: &Constraint,
         fuel: u64,
     ) -> Result<Decl> {
-        self.laws.verify_draft(env)?;
+        self.laws.verify_with(|id| env.decl(id))?;
         if !matches!(env.decl(self.first)?.kind, k1::Kind::Ind)
             || !matches!(env.decl(self.first + 3)?.kind, k1::Kind::Rec { .. })
             || !(1..=2).all(|i| {
-                matches!(env.decl(self.first + i).map(|d| &d.kind),
-                Ok(k1::Kind::Ctor { rec, fields, .. }) if *rec == self.first + 3
-                    && fields.as_slice() == [k1::FieldDecl::Plain(n())])
+                env.decl(self.first + i).is_ok_and(|d| {
+                    matches!(
+                        &d.kind,
+                        k1::Kind::Ctor { rec, fields, .. }
+                            if *rec == self.first + 3
+                                && fields.as_slice() == [k1::FieldDecl::Plain(n())]
+                    )
+                })
             })
         {
             return Err(Unsupported);

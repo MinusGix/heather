@@ -674,3 +674,28 @@ fn shared_dag_stays_linear_and_opaque_head_rejects_fast() {
     let big_ctx = vec![n(), t.le(c(900).app(dag), lit(1))];
     assert_eq!(prove(&t.l, &big_ctx, &opaque, 100), Err(Unsupported));
 }
+
+#[test]
+fn deep_shared_dag_and_unary_elim_nat_guard() {
+    let t = Fixture::new();
+    // Depth-64 shared DAG passes without hitting the old depth-64 cap.
+    let mut dag = v(0);
+    for _ in 0..64 {
+        dag = t.add(dag.clone(), dag);
+    }
+    let goal = t.le(dag.clone(), dag);
+    prove_large(&t.l, &[n()], &goal, 1_000_000).unwrap();
+
+    // O(1) predecessor `ElimNat` lowers large literals without unary countdown.
+    let motive = lam(n(), n());
+    let pred_step = lam(n(), lam(n(), v(1)));
+    let pred_big = ElimNat(motive.clone(), z(), pred_step, lit(500_000)).expr();
+    prove_large(&t.l, &[], &eq(pred_big, lit(499_999)), 100_000).unwrap();
+
+    // Unrecognized `ElimNat` on a large literal rejects as Unsupported immediately
+    // rather than peeling one-by-one until fuel exhaustion.
+    let double_step = lam(n(), lam(n(), s(s(v(0)))));
+    let slow_big = ElimNat(motive, z(), double_step, lit(500_000)).expr();
+    assert_eq!(prove_large(&t.l, &[], &eq(slow_big, lit(1_000_000)), 100_000), Err(Unsupported));
+}
+

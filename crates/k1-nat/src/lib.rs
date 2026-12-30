@@ -9,8 +9,8 @@
 //!
 //! All indices are absolute environment IDs.
 
-use k1::{Decl, Draft, Entry, Env, Expr, LevelExpr, Node::*};
-use std::collections::HashMap;
+use k1::{Decl, Draft, Entry, Env, Expr, LevelExpr, Node::*, hash::HashMap};
+use std::sync::OnceLock;
 
 /// Number of kernel declarations installed by [`NatPrelude`].
 pub const BLOCK_LEN: usize = 60;
@@ -100,7 +100,7 @@ pub fn replaced(t: &Expr, id: u32, new: &dyn Fn(u32) -> Expr, depth: u32) -> k1:
         memo.insert(key, out.clone());
         Ok(out)
     }
-    go(t, id, new, depth, &mut HashMap::new())
+    go(t, id, new, depth, &mut HashMap::default())
 }
 
 /// Absolute IDs of closed monomorphic constants. Addition and multiplication
@@ -172,6 +172,7 @@ pub struct NatPrelude {
     ids: NatArithIds,
     unique: u32,
     within: Within,
+    block_base: u32,
     block: std::sync::Arc<[ExpectedDef]>,
 }
 
@@ -339,7 +340,138 @@ impl Sealed {
     }
 }
 
+fn shift_consts(
+    t: &Expr,
+    by: u32,
+    memo: &mut HashMap<*const k1::Node, Expr>,
+) -> k1::Result<Expr> {
+    if by == 0 {
+        return Ok(t.clone());
+    }
+    let key = &**t as *const k1::Node;
+    if let Some(hit) = memo.get(&key) {
+        return Ok(hit.clone());
+    }
+    let out = match &**t {
+        Const(i, ls) => Const(i.checked_add(by).ok_or(k1::Error::Overflow)?, ls.clone()).expr(),
+        _ => {
+            let mut changed = false;
+            let mapped = t.map(
+                &mut (&mut *memo, &mut changed),
+                |(memo, changed), e, _| {
+                    let r = shift_consts(e, by, memo)?;
+                    if !std::ptr::eq(&*r, &**e) {
+                        **changed = true;
+                    }
+                    Ok(r)
+                },
+                |_, l| Ok(l.clone()),
+            )?;
+            if changed { mapped.expr() } else { t.clone() }
+        }
+    };
+    memo.insert(key, out.clone());
+    Ok(out)
+}
+
+fn shift_decl(d: &Decl, by: u32, memo: &mut HashMap<*const k1::Node, Expr>) -> k1::Result<Decl> {
+    if by == 0 {
+        return Ok(d.clone());
+    }
+    match d {
+        Decl::Def { univ_params, ty, body, reducible } => Ok(Decl::Def {
+            univ_params: *univ_params,
+            ty: shift_consts(ty, by, memo)?,
+            body: shift_consts(body, by, memo)?,
+            reducible: *reducible,
+        }),
+        Decl::Axiom { univ_params, ty } => Ok(Decl::Axiom {
+            univ_params: *univ_params,
+            ty: shift_consts(ty, by, memo)?,
+        }),
+        _ => Err(k1::Error::InvalidBlock),
+    }
+}
+
+impl NatArithIds {
+    fn shift(&self, by: u32) -> k1::Result<Self> {
+        let add = |id: u32| id.checked_add(by).ok_or(k1::Error::Overflow);
+        Ok(Self {
+            add: add(self.add)?,
+            mul: add(self.mul)?,
+            le: add(self.le)?,
+            lt: add(self.lt)?,
+            sym: add(self.sym)?,
+            trans: add(self.trans)?,
+            add_cong: add(self.add_cong)?,
+            mul_cong: add(self.mul_cong)?,
+            succ_cong: add(self.succ_cong)?,
+            assoc: add(self.assoc)?,
+            swap: add(self.swap)?,
+            add_succ: add(self.add_succ)?,
+            add_zero: add(self.add_zero)?,
+            mul_comm: add(self.mul_comm)?,
+            nonneg: add(self.nonneg)?,
+            of_eq: add(self.of_eq)?,
+            sum: add(self.sum)?,
+            cast: add(self.cast)?,
+            weaken: add(self.weaken)?,
+            absurd: add(self.absurd)?,
+            total: add(self.total)?,
+            antisymm: add(self.antisymm)?,
+        })
+    }
+}
+
 impl NatPrelude {
+    fn base_template() -> &'static (Self, Vec<Decl>) {
+        static TEMPLATE: OnceLock<(NatPrelude, Vec<Decl>)> = OnceLock::new();
+        TEMPLATE.get_or_init(|| {
+            let mut draft = Draft::default();
+            let mut decls = Vec::with_capacity(BLOCK_LEN);
+            let laws = Self::append(Kernel::Assuming(&mut draft), Some(&mut decls))
+                .expect("base NatPrelude template");
+            (laws, decls)
+        })
+    }
+
+    /// The canonical 60 prelude declarations numbered relative to slot 0.
+    pub fn base_decls() -> &'static [Decl] {
+        &Self::base_template().1
+    }
+
+    /// Construct a [`NatPrelude`] handle for an already-installed prelude block
+    /// starting at `base`, without touching any [`Draft`].
+    pub fn at_base(base: u32) -> k1::Result<Self> {
+        let (tpl, _) = Self::base_template();
+        if base == 0 {
+            return Ok(tpl.clone());
+        }
+        let ids = tpl.ids.shift(base)?;
+        let unique = tpl.unique.checked_add(base).ok_or(k1::Error::Overflow)?;
+        let mut memo = HashMap::default();
+        let within = Within {
+            ids: tpl.within.ids.shift(base)?,
+            path: shift_consts(&tpl.within.path, base, &mut memo)?,
+        };
+        Ok(Self { ids, unique, within, block_base: 0, block: tpl.block.clone() })
+    }
+
+    /// Assume all 60 prelude declarations into `draft` starting at `base`
+    /// (`draft.len() == base`), returning its handle.
+    pub fn assume_into_draft(draft: &mut Draft, base: u32) -> k1::Result<Self> {
+        if draft.len() != base as usize {
+            return Err(k1::Error::InvalidBlock);
+        }
+        let (_, tpl_decls) = Self::base_template();
+        let mut memo = HashMap::default();
+        for (i, d) in tpl_decls.iter().enumerate() {
+            let id = base.checked_add(i as u32).ok_or(k1::Error::Overflow)?;
+            draft.assume(id, shift_decl(d, base, &mut memo)?)?;
+        }
+        Self::at_base(base)
+    }
+
     /// ID of `le_unique x y p q : Id (x <= y) p q`.
     pub fn le_unique(&self) -> u32 {
         self.unique
@@ -364,16 +496,37 @@ impl NatPrelude {
         let mut dst = Installer { kernel, block: Vec::new(), decls };
         let (ids, unique, within) = NatArithIds::build(&mut dst)?;
         debug_assert_eq!(dst.block.len(), BLOCK_LEN);
-        Ok(Self { ids, unique, within, block: dst.block.into() })
+        let block_base = ids.add;
+        Ok(Self { ids, unique, within, block_base, block: dst.block.into() })
     }
 
     /// Also return every installed definition in insertion order, including
     /// private auxiliaries and opaque bodies. Replay at the same prefix length
     /// with [Env::add] to reuse the handle. Both installers append incrementally.
     pub fn install_with_decls(draft: &mut Draft) -> k1::Result<(Self, Vec<Decl>)> {
-        let mut decls = Vec::new();
-        let laws = Self::append(Kernel::Assuming(draft), Some(&mut decls))?;
-        Ok((laws, decls))
+        let base = u32::try_from(draft.len()).map_err(|_| k1::Error::Overflow)?;
+        let (_, tpl_decls) = Self::base_template();
+        let mut memo = HashMap::default();
+        let mut decls = Vec::with_capacity(BLOCK_LEN);
+        for (i, d) in tpl_decls.iter().enumerate() {
+            let shifted = shift_decl(d, base, &mut memo)?;
+            let id = base.checked_add(i as u32).ok_or(k1::Error::Overflow)?;
+            draft.assume(id, shifted.clone())?;
+            decls.push(shifted);
+        }
+        Ok((Self::at_base(base)?, decls))
+    }
+
+    /// Relocate the canonical `#nat/0` declarations to start at `base` without
+    /// populating a [`Draft`].
+    pub fn decls_at(base: u32) -> k1::Result<(Self, Vec<Decl>)> {
+        let (_, tpl_decls) = Self::base_template();
+        let mut memo = HashMap::default();
+        let mut decls = Vec::with_capacity(BLOCK_LEN);
+        for d in tpl_decls {
+            decls.push(shift_decl(d, base, &mut memo)?);
+        }
+        Ok((Self::at_base(base)?, decls))
     }
 
     /// Verify that the installed block is intact in a checked [`Env`].
@@ -388,17 +541,25 @@ impl NatPrelude {
 
     // Addition is the first definition. Compare the entire block, including
     // dependencies. K1 erases opaque bodies but distinguishes them from axioms.
-    fn verify_with<'a>(&self, decl: impl Fn(u32) -> k1::Result<&'a Entry>) -> k1::Result<()> {
+    pub fn verify_with<E: std::ops::Deref<Target = Entry>>(
+        &self,
+        decl: impl Fn(u32) -> k1::Result<E>,
+    ) -> k1::Result<()> {
+        let delta = self.add.checked_sub(self.block_base).ok_or(k1::Error::Mismatch)?;
+        let mut memo = HashMap::default();
         for (offset, expected) in self.block.iter().enumerate() {
             let offset = u32::try_from(offset).map_err(|_| k1::Error::Overflow)?;
             let id = self.add.checked_add(offset).ok_or(k1::Error::Overflow)?;
             let entry = decl(id)?;
+            let expected_ty = shift_consts(&expected.ty, delta, &mut memo)?;
             let matches_body = match (&entry.kind, &expected.body) {
-                (k1::Kind::Def(actual), Some(body)) => actual == body,
+                (k1::Kind::Def(actual), Some(body)) => {
+                    *actual == shift_consts(body, delta, &mut memo)?
+                }
                 (k1::Kind::Opaque, None) => true,
                 _ => false,
             };
-            if !matches_body || entry.univ_params != 0 || entry.ty != expected.ty {
+            if !matches_body || entry.univ_params != 0 || entry.ty != expected_ty {
                 return Err(k1::Error::Mismatch);
             }
         }
@@ -884,5 +1045,31 @@ mod tests {
         }
         assert_eq!(laws.verify(&foreign), Err(k1::Error::Mismatch));
         assert_eq!(laws.verify_draft(&foreign.to_draft()), Err(k1::Error::Mismatch));
+    }
+
+    #[test]
+    fn relocated_install_matches_checked_install() {
+        let mut env = Env::default();
+        let mut draft = Draft::default();
+        let dummy = Decl::Axiom { univ_params: 0, ty: Nat.expr() };
+        for i in 0..17u32 {
+            env.add(&dummy, 1000).unwrap();
+            draft.assume(i, dummy.clone()).unwrap();
+        }
+        let checked_laws = NatPrelude::install(&mut env).unwrap();
+        let (cached_laws, decls) = NatPrelude::install_with_decls(&mut draft).unwrap();
+        assert_eq!(checked_laws.ops(), cached_laws.ops());
+        assert_eq!(checked_laws.le_unique(), cached_laws.le_unique());
+        assert_eq!(decls.len(), BLOCK_LEN);
+        cached_laws.verify(&env).unwrap();
+        cached_laws.verify_draft(&draft).unwrap();
+
+        let mut draft2 = Draft::default();
+        for i in 0..17u32 {
+            draft2.assume(i, dummy.clone()).unwrap();
+        }
+        let assumed_laws = NatPrelude::assume_into_draft(&mut draft2, 17).unwrap();
+        assumed_laws.verify_draft(&draft2).unwrap();
+        NatPrelude::at_base(17).unwrap().verify(&env).unwrap();
     }
 }

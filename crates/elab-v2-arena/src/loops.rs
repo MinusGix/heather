@@ -130,7 +130,7 @@ impl Module {
         params: u16) -> Result<Vec<Decl>>
     {
         let mut out = vec![];
-        let first = self.tactics.as_ref().filter(|s| !s.pending.is_empty()).map_or(self.count, |s| s.env.len()) as u32;
+        let first = self.staged_len() as u32;
         let levels = (0..params).map(|i| self.db.get_mut().intern_level(&k::LevelExpr::param(i))).collect::<k::Result<Vec<_>>>()
             .map_err(|_| "level")?;
         for Named { found, .. } in loops {

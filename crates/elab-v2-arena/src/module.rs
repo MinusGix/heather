@@ -50,6 +50,8 @@ pub struct Module {
     /// Record projections marked `prop` (relation fields whose applied values are propositions).
     pub(crate) prop_projections: heather_k1::hash::HashSet<u32>,
     pub(crate) instances: Trie,
+    pub(crate) imported_head_keys: HashMap<u32, CachedHeadKeys>,
+    pub(crate) imported_parent_keys: HashMap<u32, CachedParentKeys>,
     pub(crate) delta: RegistryDelta,
     pub(crate) reads: std::cell::RefCell<RegistryReads>,
     pub(crate) head_names: std::cell::RefCell<HashMap<u32, String>>,
@@ -71,6 +73,8 @@ pub struct Module {
     pub(crate) sealed_mode: std::cell::Cell<bool>,
     // Compare types the kernel would otherwise compare, to locate a rejection.
     pub(crate) explaining: bool,
+    /// Emit stderr warnings when declarations exceed the unary-Nat reduction budget.
+    pub warn_unary: bool,
     // Format type mismatches and kernel rejections even with imports on demand.
     pub(crate) format_on_demand: bool,
     /// Whether an error left that out. See [Self::told_less].
@@ -164,6 +168,8 @@ impl Module {
             observations: HashMap::default(),
             prop_projections: Default::default(),
             instances: Trie::default(),
+            imported_head_keys: Default::default(),
+            imported_parent_keys: Default::default(),
             derivations: Default::default(),
             generating: None,
             delta: RegistryDelta::default(),
@@ -180,6 +186,7 @@ impl Module {
             interface_defs: vec![],
             sealed_mode: std::cell::Cell::new(false),
             explaining: false,
+            warn_unary: true,
             format_on_demand: false,
             told_less: Default::default(),
             missing: Default::default(),
@@ -541,6 +548,9 @@ impl Module {
             let outer = trace::watched();
             let mut timed = trace::declaration(|| self.title(ast, root));
             let steps = (scratch.arena.levels.steps(), self.db.get_mut().steps);
+            let before_unary = self.db.get_mut().unary_nat_steps;
+            self.db.get_mut().unary_nat_max_lit = 0;
+            let _ = tactics::facts::take_tactic_unary_trips();
             let watched = !outer && trace::watched();
             if watched { k1_arena::tally::start() }
             let result = if Self::is_test(ast, root)
@@ -557,9 +567,17 @@ impl Module {
                 }
                 self.sealed_mode.set(false);
             }
-            timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
+            let db_mut = self.db.get_mut();
+            let unary_steps = db_mut.unary_nat_steps.saturating_sub(before_unary);
+            let unary_max = db_mut.unary_nat_max_lit;
+            let tactic_trips = tactics::facts::take_tactic_unary_trips();
+            timed.steps(scratch.arena.levels.steps() - steps.0, db_mut.steps.saturating_sub(steps.1));
             if Self::modifier(ast, root) == Some("priv") { self.private.extend(first..self.count as u32); }
             let result = result
+                .and_then(|()| {
+                    let title = self.title(ast, root);
+                    tactics::facts::check_unary_nat_budget(&title, unary_steps, unary_max, tactic_trips, self.warn_unary)
+                })
                 .and_then(|()| self.mark_spec(ast, root))
                 .and_then(|()| self.check_sealed(ast, root, first))
                 .and_then(|()| self.check_private_in_public(ast, root, first));
@@ -888,7 +906,7 @@ impl Module {
             let mut before: Vec<Decl> = Vec::new();
             let mut lifted_meta: Vec<(u32, String)> = Vec::new();
             let mut loop_meta: Vec<(u32, usize)> = Vec::new();
-            let first = self.tactics.as_ref().filter(|s| !s.pending.is_empty()).map_or(self.count, |s| s.env.len()) as u32;
+            let first = self.staged_len() as u32;
             let mut lifter = if lift_enabled {
                 Some(lift::Lifter::new(self.db.get_mut(), first, univ_params)?)
             } else {
@@ -1107,9 +1125,7 @@ impl Module {
         if Self::is_test(ast, root) {
             let checking = trace::phase_of(trace::KERNEL, "declarations");
             let result = if !before.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-                let checked_res = self.check_with_pending(univ_params, &before, &checked, arena.fuel);
-                self.db.get_mut().rewind(cp).expect("unpublished inputs");
-                checked_res
+                self.check_with_pending(cp, univ_params, &before, &checked, arena.fuel)
             } else {
                 self.db.get_mut().check_only(cp, univ_params, decl, arena.fuel)
             };
@@ -1120,9 +1136,8 @@ impl Module {
         }
         let checking = trace::phase_of(trace::KERNEL, "declarations");
         let id = if !before.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-            self.publish(univ_params, &before, &checked, arena.fuel, accept)
+            self.publish(Some(cp), univ_params, &before, &checked, arena.fuel, accept)
                 .map(|range| range.start)
-                .inspect_err(|e| if self.db.get_mut().rewind(cp).is_err() { panic!("the copy had no error, but here part of the batch is in: {e:?}") })
         } else {
             self.db.get_mut().add_checked(cp, univ_params, decl, arena.fuel)
         };

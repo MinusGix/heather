@@ -177,20 +177,14 @@ namespace BvDecide {
 
     theorem in_second_half(n, v: ℕ, h: v < n): n + v < n + n { by omega }
 
-    // A word with one bit is given as a power of two, worked out by squaring.
-    fn single(m, v: ℕ) → BitVec(m) { BitVec::of_nat(Nat::pow_sq(2, v)) }
+    // A word with one bit is given as a power of two.
+    fn single(m, v: ℕ) → BitVec(m) { PowerWord(m, v) }
 
-    theorem single_power(m, v: ℕ): single(m, v) = PowerWord(m, v) {
-        cong_fn(λ (x: ℕ) => BitVec::of_nat(x, n := m), pow_sq_eq(2, v))
-    }
+    theorem single_power(m, v: ℕ): single(m, v) = PowerWord(m, v) { Refl() }
 
-    theorem single_has(m, v: ℕ, h: v < m): single(m, v).bit_at(v) {
-        cong_fn(λ (w: BitVec(m)) => w.bit_at(v), single_power(m, v)).trans(power_word_has(v, m, h))
-    }
+    theorem single_has(m, v: ℕ, h: v < m): single(m, v).bit_at(v) { power_word_has(v, m, h) }
 
-    theorem single_only(m, v, i: ℕ, h: single(m, v).bit_at(i)): i = v {
-        power_word_only(m, v, i, cong_fn(λ (w: BitVec(m)) => w.bit_at(i), single_power(m, v)).symm.trans(h))
-    }
+    theorem single_only(m, v, i: ℕ, h: single(m, v).bit_at(i)): i = v { power_word_only(m, v, i, h) }
 
     theorem single_false(m, v: ℕ, f: ℕ → Bool, h: f(v) = false): Refuted(f, single(m, v)) {
         λ i t => cong_fn(f, single_only(m, v, i, t)).trans(h)

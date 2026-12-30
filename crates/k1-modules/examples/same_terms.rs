@@ -107,12 +107,12 @@ fn compare(old: &Build, new: &Build, names: [&str; 2]) -> std::result::Result<Ve
     };
     let mut reduced = |of: usize, e: &Expr| terms.reduce(of, &slots(of), e).map_err(|e| format!("{e:?}"));
     // Helpers of a declaration can come and go, and then it is another term.
-    let old: HashMap<_, _> = a.declarations().iter().map(|x| (&x.name, x)).collect();
+    let old: HashMap<_, _> = a.declarations().iter().enumerate().map(|(i, x)| (&x.name, (i, x))).collect();
     let kept: HashSet<_> = b.declarations().iter().map(|y| &y.name).collect();
     found.extend(a.declarations().iter().filter(|x| !kept.contains(&x.name)).map(|x| (x.name.clone(), "statement")));
-    for y in b.declarations() {
-        let Some(x) = old.get(&y.name).filter(|x| x.univ_params == y.univ_params) else { found.push((y.name.clone(), "statement")); continue };
-        if reduced(0, &x.ty)? != reduced(1, &y.ty)? { found.push((y.name.clone(), "statement")); continue }
+    for (j, y) in b.declarations().iter().enumerate() {
+        let Some(&(i, x)) = old.get(&y.name).filter(|(_, x)| x.univ_params == y.univ_params) else { found.push((y.name.clone(), "statement")); continue };
+        if reduced(0, a.row_ty(i)?)? != reduced(1, b.row_ty(j)?)? { found.push((y.name.clone(), "statement")); continue }
         if (x.unfolding, x.proof) == (y.unfolding, y.proof) && names[0] == names[1] { continue }
         let (Some(p), Some(q)) = (a.id(names[0], &x.name), b.id(names[1], &x.name)) else { continue };
         let (Some(p), Some(q)) = (a.body(p)?, b.body(q)?) else { continue };

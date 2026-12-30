@@ -98,6 +98,12 @@ pub(crate) struct Lifter {
     const_irr_memo: HashMap<(u32, bool), bool>,
     /// Memoized `beta_drop_dead` results across lifts in one declaration.
     clean_memo: HashMap<K, K>,
+    /// Cached universe-instantiated constant types `(head, raw_ty) -> Option<K>`.
+    const_ty_cache: HashMap<(K, K), Option<K>>,
+    /// Memoized `is_proof_type` results `(ty, only_prop_rel) -> bool`.
+    proof_ty_memo: HashMap<(K, bool), bool>,
+    /// Memoized `norm_for_key` results across lifts in one declaration.
+    norm_memo: HashMap<K, K>,
     /// Whether any loop in this declaration lifted a non-irrelevant proof term.
     had_non_irr_loop_lift: bool,
 }
@@ -135,6 +141,9 @@ impl Lifter {
             irr_target_memo: HashMap::default(),
             const_irr_memo: HashMap::default(),
             clean_memo: HashMap::default(),
+            const_ty_cache: HashMap::default(),
+            proof_ty_memo: HashMap::default(),
+            norm_memo: HashMap::default(),
             had_non_irr_loop_lift: false,
         })
     }
@@ -455,12 +464,14 @@ impl Lifter {
         if let Some(&cached) = self.const_irr_memo.get(&key) {
             return cached;
         }
-        let record_ctor = module
+        let ctor_fam = module
             .built_by(cid)
-            .and_then(|fam_id| module.families.get(&fam_id))
-            .is_some_and(|f| f.eta && !f.co);
+            .and_then(|fam_id| module.families.get(&fam_id));
+        let record_ctor = ctor_fam.is_some_and(|f| f.eta && !f.co);
         let res = if !self.in_loop && !record_ctor {
             false
+        } else if ctor_fam.is_some_and(|f| !f.prop_fields.is_empty()) {
+            true
         } else if let Some(mut ty) = self.extra_types.get(&cid).copied().or_else(|| db.decl_type(cid).ok()) {
             let mut found = false;
             for _ in 0..64 {
@@ -520,8 +531,8 @@ impl Lifter {
                     || args.into_iter().any(|a| self.has_irr_target(module, db, a))
             }
             _ => {
-                let kids: Vec<K> = node.children().collect();
-                kids.into_iter().any(|c| self.has_irr_target(module, db, c))
+                let (kids, n) = kids_buf(node, expr);
+                kids[..n].iter().any(|&c| self.has_irr_target(module, db, c))
             }
         };
         self.irr_target_memo.insert(key, res);
@@ -556,6 +567,10 @@ impl Lifter {
         let prev_irr = self.only_irrelevant;
         if self.create && self.in_loop && !self.only_irrelevant && self.irr_locked.contains(&expr) {
             self.only_irrelevant = true;
+        }
+        if self.create && self.only_irrelevant && !self.has_irr_target(module, db, expr) {
+            self.only_irrelevant = prev_irr;
+            return Ok(expr);
         }
         let scope = if node.loose_bvars == 0 { 0 } else { self.scope_id };
         let key = (expr, scope, self.create, self.only_irrelevant, self.max_ctx);
@@ -672,7 +687,7 @@ impl Lifter {
                     let a2 = if is_type_domain(db, dom_a) {
                         self.walk_type(module, db, a)?
                     } else if (!self.create || irr_a || (!dep_a && !self.only_irrelevant))
-                        && is_proof_type(module, db, dom_a, 0, !self.in_loop)
+                        && self.is_proof_type(module, db, dom_a, !self.in_loop)
                     {
                         self.try_lift_or_walk(module, db, a, dom_a, None, true, irr_a)?
                     } else {
@@ -688,7 +703,7 @@ impl Lifter {
                         if is_type_domain(db, ty_b) {
                             self.walk_type(module, db, b)?
                         } else if (!self.create || irr_b || !self.only_irrelevant)
-                            && is_proof_type(module, db, ty_b, 0, !self.in_loop)
+                            && self.is_proof_type(module, db, ty_b, !self.in_loop)
                         {
                             self.try_lift_or_walk(module, db, b, ty_b, None, true, irr_b)?
                         } else {
@@ -769,7 +784,7 @@ impl Lifter {
                         let irr0 = is_irrelevant_type(db, dom_new);
                         let arg0_new = if is_type_domain(db, dom_new) {
                             self.walk_type(module, db, arg0)?
-                        } else if is_proof_type(module, db, dom_new, 0, false)
+                        } else if self.is_proof_type(module, db, dom_new, false)
                             && (!self.create || irr0 || (!dep0 && !self.only_irrelevant))
                         {
                             self.try_lift_or_walk(module, db, arg0, dom_new, None, true, irr0)?
@@ -877,9 +892,9 @@ impl Lifter {
                         if irrelevant && (record_ctor || self.in_loop || inside_squash) {
                             true
                         } else if class_ctor || self.in_loop || inside_squash {
-                            is_proof_type(module, db, dom, 0, false)
+                            self.is_proof_type(module, db, dom, false)
                         } else if record_ctor {
-                            is_proof_type(module, db, dom, 0, true)
+                            self.is_proof_type(module, db, dom, true)
                         } else {
                             false
                         }
@@ -906,11 +921,17 @@ impl Lifter {
             };
             if new_arg != arg { changed = true; }
             new_args.push(new_arg);
-            let mut fuel = k::Fuel::new(GAS);
-            cur_ty = match db.subst_metered(cod, new_arg, &mut fuel) {
-                Ok(next) => next,
-                Err(_) => break,
-            };
+            if idx + 1 < args.len() {
+                if db.view(cod).is_some_and(|n| n.loose_bvars == 0) {
+                    cur_ty = cod;
+                } else {
+                    let mut fuel = k::Fuel::new(GAS);
+                    cur_ty = match db.subst_metered(cod, new_arg, &mut fuel) {
+                        Ok(next) => next,
+                        Err(_) => break,
+                    };
+                }
+            }
         }
         // Append any remaining args if `subst_metered` ran out of fuel.
         for &arg in &args[new_args.len()..] {
@@ -1043,42 +1064,47 @@ impl Lifter {
             used
         };
         let raw_used = used_of(db, arg, dom, &self.ctx);
-        let arg_clean = self.clean_dead(db, arg);
-        let dom_clean = self.clean_dead(db, dom);
-        let mut any_clean_change = arg_clean != arg || dom_clean != dom;
+        let has_used = raw_used.iter().any(|&b| b);
         let mut ctx_clean: Vec<K> = Vec::new();
-        for pos in 0..ctx_len {
-            if raw_used[pos] {
-                let d = self.ctx[pos];
-                let dc = self.clean_dead(db, d);
-                if dc != d {
-                    if ctx_clean.is_empty() {
-                        ctx_clean = self.ctx.clone();
+        let (arg, dom, used, ctx_for_close): (K, K, Vec<bool>, &[K]) = if !has_used {
+            (arg, dom, raw_used, &self.ctx)
+        } else {
+            let arg_clean = self.clean_dead(db, arg);
+            let dom_clean = self.clean_dead(db, dom);
+            let mut any_clean_change = arg_clean != arg || dom_clean != dom;
+            for pos in 0..ctx_len {
+                if raw_used[pos] {
+                    let d = self.ctx[pos];
+                    let dc = self.clean_dead(db, d);
+                    if dc != d {
+                        if ctx_clean.is_empty() {
+                            ctx_clean = self.ctx.clone();
+                        }
+                        ctx_clean[pos] = dc;
+                        any_clean_change = true;
                     }
-                    ctx_clean[pos] = dc;
-                    any_clean_change = true;
                 }
             }
-        }
-        let (arg, dom, used, ctx_for_close): (K, K, Vec<bool>, &[K]) = if any_clean_change {
-            let ctx_slice: &[K] = if ctx_clean.is_empty() { &self.ctx } else { &ctx_clean };
-            let clean_used = used_of(db, arg_clean, dom_clean, ctx_slice);
-            let dropped_any = (0..ctx_len).any(|i| raw_used[i] && !clean_used[i]);
-            if dropped_any {
-                // Only swap `dom` if `dom` itself still mentioned a dropped binder.
-                let mut dom_used = vec![false; ctx_len];
-                collect_free_vars(db, dom, ctx_len, &mut dom_used);
-                let dom_final = if (0..ctx_len).any(|i| dom_used[i] && !clean_used[i]) {
-                    dom_clean
+            if any_clean_change {
+                let ctx_slice: &[K] = if ctx_clean.is_empty() { &self.ctx } else { &ctx_clean };
+                let clean_used = used_of(db, arg_clean, dom_clean, ctx_slice);
+                let dropped_any = (0..ctx_len).any(|i| raw_used[i] && !clean_used[i]);
+                if dropped_any {
+                    // Only swap `dom` if `dom` itself still mentioned a dropped binder.
+                    let mut dom_used = vec![false; ctx_len];
+                    collect_free_vars(db, dom, ctx_len, &mut dom_used);
+                    let dom_final = if (0..ctx_len).any(|i| dom_used[i] && !clean_used[i]) {
+                        dom_clean
+                    } else {
+                        dom
+                    };
+                    (arg_clean, dom_final, clean_used, ctx_slice)
                 } else {
-                    dom
-                };
-                (arg_clean, dom_final, clean_used, ctx_slice)
+                    (arg, dom, raw_used, &self.ctx)
+                }
             } else {
                 (arg, dom, raw_used, &self.ctx)
             }
-        } else {
-            (arg, dom, raw_used, &self.ctx)
         };
         let kept: Vec<usize> = (0..ctx_len).filter(|&i| used[i]).collect();
 
@@ -1102,8 +1128,8 @@ impl Lifter {
             }
         }
 
-        let norm_ty = norm_for_key(module, db, lifted_ty);
-        let norm_body = norm_for_key(module, db, lifted_body);
+        let norm_ty = self.norm_for_key(module, db, lifted_ty);
+        let norm_body = self.norm_for_key(module, db, lifted_body);
         let h_ty = db.structural_hash(norm_ty).unwrap_or(0);
         let h_body = db.structural_hash(norm_body).unwrap_or(0);
         let cache_key = (h_ty, h_body);
@@ -1177,6 +1203,16 @@ impl Lifter {
         cleaned
     }
 
+    fn norm_for_key(&mut self, module: &Module, db: &mut KDb, expr: K) -> K {
+        if let Some(&cached) = self.norm_memo.get(&expr) {
+            return cached;
+        }
+        let norm = norm_for_key_uncached(module, db, expr);
+        self.norm_memo.insert(expr, norm);
+        self.norm_memo.insert(norm, norm);
+        norm
+    }
+
     fn apply_kept(&self, db: &mut KDb, thm_id: u32, kept: &[usize]) -> Result<K> {
         let ctx_len = self.ctx.len();
         let mut call = db.constant(thm_id, &self.levels).map_err(|_| "arena overflow")?;
@@ -1187,7 +1223,7 @@ impl Lifter {
         Ok(call)
     }
 
-    fn const_type(&self, module: &Module, db: &mut KDb, head: K, fn_id: u32) -> Result<Option<K>> {
+    fn const_type(&mut self, module: &Module, db: &mut KDb, head: K, fn_id: u32) -> Result<Option<K>> {
         let raw_ty = if let Some(&ty) = self.extra_types.get(&fn_id) {
             ty
         } else if let Ok(ty) = db.decl_type(fn_id) {
@@ -1203,14 +1239,16 @@ impl Lifter {
         if arity == 0 {
             return Ok(Some(raw_ty));
         }
-        let Ok(head_expr) = db.export(head) else { return Ok(None) };
-        let k::Node::Const(_, ls) = &*head_expr else { return Ok(None) };
-        if ls.is_empty() {
-            return Ok(Some(raw_ty));
+        if let Some(&cached) = self.const_ty_cache.get(&(head, raw_ty)) {
+            return Ok(cached);
         }
-        let Ok(ty_expr) = db.export(raw_ty) else { return Ok(None) };
-        let Ok(inst) = k::Fuel::new(GAS).levels(&ty_expr, ls) else { return Ok(None) };
-        db.import(&inst).map(Some).map_err(|_| "arena overflow".into())
+        let res = match db.instantiate_const_levels(raw_ty, head, GAS) {
+            Ok(inst) => Some(inst),
+            Err(k::Error::Overflow) => return Err("arena overflow".into()),
+            Err(_) => None,
+        };
+        self.const_ty_cache.insert((head, raw_ty), res);
+        Ok(res)
     }
 }
 
@@ -1227,6 +1265,16 @@ fn kids3(node: k1_arena::Node) -> [K; 3] {
 fn kids4(node: k1_arena::Node) -> [K; 4] {
     let mut it = node.children();
     [it.next().unwrap(), it.next().unwrap(), it.next().unwrap(), it.next().unwrap()]
+}
+
+fn kids_buf(node: k1_arena::Node, dummy: K) -> ([K; 4], usize) {
+    let mut out = [dummy; 4];
+    let mut n = 0;
+    for c in node.children() {
+        out[n] = c;
+        n += 1;
+    }
+    (out, n)
 }
 
 fn unwind_app(db: &KDb, mut expr: K) -> (K, Vec<K>) {
@@ -1249,12 +1297,25 @@ fn rebuild_app(db: &mut KDb, mut head: K, args: &[K]) -> Result<K> {
 
 /// Whether `root` mentions free de Bruijn variable `target`.
 fn depends_on(db: &KDb, root: K, target: u32) -> bool {
+    const FAR: u64 = 1 << 63;
+    let Some(node) = db.view(root) else { return false };
+    if node.loose_bvars <= target { return false }
+    if target < 63 {
+        let mask = node.free_mask();
+        if (mask & (1u64 << target)) == 0 { return false }
+        if (mask & FAR) == 0 { return true }
+    }
     let mut seen = HashSet::default();
     let mut stack = vec![(root, 0u32)];
     while let Some((id, depth)) = stack.pop() {
         let Some(node) = db.view(id) else { continue };
         let want = target + depth;
         if node.loose_bvars <= want { continue }
+        if want < 63 {
+            let mask = node.free_mask();
+            if (mask & (1u64 << want)) == 0 { continue }
+            if (mask & FAR) == 0 { return true }
+        }
         if !seen.insert((id, depth)) { continue }
         if node.tag == Tag::Var {
             if node.operands[0] == want { return true }
@@ -1349,102 +1410,137 @@ fn raw_prop_pos(db: &KDb, mut raw_dom: K, idx: usize, ctor_family: Option<&nomin
     PropPos::TypeParam
 }
 
-/// Whether `ty` is a proposition whose inhabitants can be lifted into opaque
-/// theorems without changing computational behavior.
-///
-/// When `only_prop_rel` is true (plain non-`class` data structs), only
-/// definitionally irrelevant types (`SEq`, `Squash`, `Unit`, `Empty`, `SEmpty`)
-/// and types headed by an explicit `prop` projection (such as `Category::eqv`
-/// or `HSetoid::rel`) qualify — preserving `Refl()` equality on plain data
-/// records carrying `Id` or `Nat::Le` invariants like `Growing`.
-fn is_proof_type(module: &Module, db: &mut KDb, ty: K, depth: usize, only_prop_rel: bool) -> bool {
-    if depth >= 16 { return false }
-    let Some(node) = db.view(ty) else { return false };
-    match node.tag {
-        Tag::SEq | Tag::Empty | Tag::SEmpty | Tag::Unit | Tag::Squash => return true,
-        Tag::Id => return !only_prop_rel,
-        Tag::Pi => return is_proof_type(module, db, kids2(node)[1], depth + 1, only_prop_rel),
-        _ => {}
+impl Lifter {
+    /// Whether `ty` is a proposition whose inhabitants can be lifted into opaque
+    /// theorems without changing computational behavior.
+    ///
+    /// When `only_prop_rel` is true (plain non-`class` data structs), only
+    /// definitionally irrelevant types (`SEq`, `Squash`, `Unit`, `Empty`, `SEmpty`)
+    /// and types headed by an explicit `prop` projection (such as `Category::eqv`
+    /// or `HSetoid::rel`) qualify — preserving `Refl()` equality on plain data
+    /// records carrying `Id` or `Nat::Le` invariants like `Growing`.
+    fn is_proof_type(&mut self, module: &Module, db: &mut KDb, ty: K, only_prop_rel: bool) -> bool {
+        self.is_proof_type_inner(module, db, ty, 0, only_prop_rel).unwrap_or(false)
     }
-    let (head, args) = unwind_app(db, ty);
-    let Some(hnode) = db.view(head) else { return false };
-    if hnode.tag == Tag::Lam && !args.is_empty() {
-        let mut body = head;
-        let mut applied = 0usize;
-        while applied < args.len() {
-            let Some(bnode) = db.view(body) else { return false };
-            if bnode.tag != Tag::Lam { break }
-            let [_, inner] = kids2(bnode);
-            let mut fuel = k::Fuel::new(1024);
-            body = match db.subst_metered(inner, args[applied], &mut fuel) {
-                Ok(next) => next,
-                Err(_) => return false,
-            };
-            applied += 1;
+
+    fn is_proof_type_inner(
+        &mut self,
+        module: &Module,
+        db: &mut KDb,
+        ty: K,
+        depth: usize,
+        only_prop_rel: bool,
+    ) -> Option<bool> {
+        if let Some(&cached) = self.proof_ty_memo.get(&(ty, only_prop_rel)) {
+            return Some(cached);
         }
-        if applied < args.len() {
-            let Ok(rebuilt) = rebuild_app(db, body, &args[applied..]) else { return false };
-            body = rebuilt;
-        }
-        return is_proof_type(module, db, body, depth + 1, only_prop_rel);
-    }
-    if hnode.tag != Tag::Const { return false }
-    let cid = hnode.operands[0];
-    if module.prop_projections.contains(&cid) { return true }
-    if !only_prop_rel && module.operations().is_some_and(|ops| cid == ops[2] || cid == ops[3]) {
-        return true;
-    }
-    if let Some(fam) = module.families.get(&cid) {
-        // Only single-constructor non-recursive `eta` `prop struct`s (e.g. `And`, `Iff`),
-        // never `prop inductive Or` (which carries computational branch info in `Decide`).
-        if fam.prop && fam.eta && !fam.co && !fam.recursive() {
-            if args.is_empty() { return !only_prop_rel }
-            let Ok(mut fam_ty) = db.decl_type(cid) else { return false };
-            let mut saw_type_arg = false;
-            for &arg in &args {
-                let Some(pnode) = db.view(fam_ty) else { break };
-                if pnode.tag != Tag::Pi { break }
-                let [dom, cod] = kids2(pnode);
-                if is_type_domain(db, dom) {
-                    saw_type_arg = true;
-                    if !is_proof_type(module, db, arg, depth + 1, only_prop_rel) {
-                        return false;
+        if depth >= 16 { return None }
+        let Some(node) = db.view(ty) else { return Some(false) };
+        let res = match node.tag {
+            Tag::SEq | Tag::Empty | Tag::SEmpty | Tag::Unit | Tag::Squash => Some(true),
+            Tag::Id => Some(!only_prop_rel),
+            Tag::Pi => self.is_proof_type_inner(module, db, kids2(node)[1], depth + 1, only_prop_rel),
+            _ => {
+                let (head, args) = unwind_app(db, ty);
+                let Some(hnode) = db.view(head) else { return Some(false) };
+                if hnode.tag == Tag::Lam && !args.is_empty() {
+                    let mut body = head;
+                    let mut applied = 0usize;
+                    while applied < args.len() {
+                        let Some(bnode) = db.view(body) else { return Some(false) };
+                        if bnode.tag != Tag::Lam { break }
+                        let [_, inner] = kids2(bnode);
+                        let mut fuel = k::Fuel::new(1024);
+                        body = match db.subst_metered(inner, args[applied], &mut fuel) {
+                            Ok(next) => next,
+                            Err(_) => return Some(false),
+                        };
+                        applied += 1;
+                    }
+                    if applied < args.len() {
+                        let Ok(rebuilt) = rebuild_app(db, body, &args[applied..]) else { return Some(false) };
+                        body = rebuilt;
+                    }
+                    self.is_proof_type_inner(module, db, body, depth + 1, only_prop_rel)
+                } else if hnode.tag != Tag::Const {
+                    Some(false)
+                } else {
+                    let cid = hnode.operands[0];
+                    if module.prop_projections.contains(&cid)
+                        || (!only_prop_rel && module.operations().is_some_and(|ops| cid == ops[2] || cid == ops[3]))
+                    {
+                        Some(true)
+                    } else if let Some(fam) = module.families.get(&cid) {
+                        // Only single-constructor non-recursive `eta` `prop struct`s (e.g. `And`, `Iff`),
+                        // never `prop inductive Or` (which carries computational branch info in `Decide`).
+                        if fam.prop && fam.eta && !fam.co && !fam.recursive() {
+                            if args.is_empty() {
+                                Some(!only_prop_rel)
+                            } else if let Ok(mut fam_ty) = db.decl_type(cid) {
+                                let mut saw_type_arg = false;
+                                let mut out = None;
+                                for (idx, &arg) in args.iter().enumerate() {
+                                    let Some(pnode) = db.view(fam_ty) else { break };
+                                    if pnode.tag != Tag::Pi { break }
+                                    let [dom, cod] = kids2(pnode);
+                                    if is_type_domain(db, dom) {
+                                        saw_type_arg = true;
+                                        match self.is_proof_type_inner(module, db, arg, depth + 1, only_prop_rel) {
+                                            Some(true) => {}
+                                            Some(false) => { out = Some(Some(false)); break; }
+                                            None => { out = Some(None); break; }
+                                        }
+                                    }
+                                    if idx + 1 < args.len() {
+                                        if db.view(cod).is_some_and(|n| n.loose_bvars == 0) {
+                                            fam_ty = cod;
+                                        } else {
+                                            let mut fuel = k::Fuel::new(1024);
+                                            fam_ty = match db.subst_metered(cod, arg, &mut fuel) {
+                                                Ok(next) => next,
+                                                Err(_) => { out = Some(Some(false)); break; }
+                                            };
+                                        }
+                                    }
+                                }
+                                out.unwrap_or(Some(!only_prop_rel || saw_type_arg))
+                            } else {
+                                Some(false)
+                            }
+                        } else {
+                            Some(false)
+                        }
+                    } else if let Some(&Some(mut body)) = module.definitions.get(cid as usize) {
+                        // Unfold transparent type aliases (e.g. `Not`, `TransEq`, `AlgebraMap`, `There`).
+                        let mut applied = 0usize;
+                        while applied < args.len() {
+                            let Some(bnode) = db.view(body) else { return Some(false) };
+                            if bnode.tag != Tag::Lam { break }
+                            let [_, inner] = kids2(bnode);
+                            let mut fuel = k::Fuel::new(1024);
+                            body = match db.subst_metered(inner, args[applied], &mut fuel) {
+                                Ok(next) => next,
+                                Err(_) => return Some(false),
+                            };
+                            applied += 1;
+                        }
+                        if applied < args.len() {
+                            let Ok(rebuilt) = rebuild_app(db, body, &args[applied..]) else { return Some(false) };
+                            body = rebuilt;
+                        }
+                        self.is_proof_type_inner(module, db, body, depth + 1, only_prop_rel)
+                    } else {
+                        Some(false)
                     }
                 }
-                let mut fuel = k::Fuel::new(1024);
-                fam_ty = match db.subst_metered(cod, arg, &mut fuel) {
-                    Ok(next) => next,
-                    Err(_) => return false,
-                };
             }
-            return !only_prop_rel || saw_type_arg;
+        };
+        if let Some(val) = res {
+            self.proof_ty_memo.insert((ty, only_prop_rel), val);
         }
-        return false;
+        res
     }
-    // Unfold transparent type aliases (e.g. `Not`, `TransEq`, `AlgebraMap`, `There`).
-    if let Some(&Some(mut body)) = module.definitions.get(cid as usize) {
-        let mut applied = 0usize;
-        while applied < args.len() {
-            let Some(bnode) = db.view(body) else { return false };
-            if bnode.tag != Tag::Lam { break }
-            let [_, inner] = kids2(bnode);
-            let mut fuel = k::Fuel::new(1024);
-            body = match db.subst_metered(inner, args[applied], &mut fuel) {
-                Ok(next) => next,
-                Err(_) => return false,
-            };
-            applied += 1;
-        }
-        if applied < args.len() {
-            let Ok(rebuilt) = rebuild_app(db, body, &args[applied..]) else { return false };
-            body = rebuilt;
-        }
-        return is_proof_type(module, db, body, depth + 1, only_prop_rel);
-    }
-    false
-}
 
-impl Lifter {
     /// Whether `e` is tiny enough (or already a simple call to an opaque theorem,
     /// projection, or atomic `prop struct` constructor) that lifting it would only
     /// add declaration overhead.
@@ -1538,6 +1634,28 @@ fn is_atomic(tag: Tag) -> bool {
 /// Returns the number of unique DAG nodes reachable from `root`, stopping once
 /// `limit` is reached.
 fn node_count_capped(db: &KDb, root: K, limit: usize) -> usize {
+    if limit == 0 { return 0 }
+    if limit <= 16 {
+        let mut seen = [root; 16];
+        let mut seen_len = 0usize;
+        let mut stack = [root; 64];
+        let mut sp = 1usize;
+        while sp > 0 {
+            sp -= 1;
+            let id = stack[sp];
+            if seen[..seen_len].contains(&id) { continue }
+            seen[seen_len] = id;
+            seen_len += 1;
+            if seen_len >= limit { return limit }
+            if let Some(node) = db.view(id) {
+                for c in node.children() {
+                    stack[sp] = c;
+                    sp += 1;
+                }
+            }
+        }
+        return seen_len;
+    }
     let mut seen = HashSet::default();
     let mut stack = vec![root];
     while let Some(id) = stack.pop() {
@@ -1556,11 +1674,38 @@ fn node_count_at_most(db: &KDb, root: K, limit: usize) -> bool {
 }
 
 fn collect_free_vars(db: &KDb, root: K, ctx_len: usize, used: &mut [bool]) {
+    const FAR: u64 = 1 << 63;
+    let Some(node) = db.view(root) else { return };
+    if node.loose_bvars == 0 { return }
+    let mask = node.free_mask();
+    if (mask & FAR) == 0 {
+        let mut bits = mask;
+        while bits != 0 {
+            let outer = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            if outer < ctx_len {
+                used[ctx_len - 1 - outer] = true;
+            }
+        }
+        return;
+    }
     let mut seen = HashSet::default();
     let mut stack = vec![(root, 0u32)];
     while let Some((id, depth)) = stack.pop() {
         let Some(node) = db.view(id) else { continue };
         if node.loose_bvars <= depth { continue }
+        let m = node.free_mask();
+        if (m & FAR) == 0 {
+            let mut bits = if depth < 63 { m >> depth } else { 0 };
+            while bits != 0 {
+                let outer = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if outer < ctx_len {
+                    used[ctx_len - 1 - outer] = true;
+                }
+            }
+            continue;
+        }
         if !seen.insert((id, depth)) { continue }
         if node.tag == Tag::Var {
             let v = node.operands[0];
@@ -1608,19 +1753,20 @@ fn remap_bvars(
             db.var(inner + new_outer as u32).map_err(|_| "arena overflow")?
         } else {
             let binds_second = matches!(node.tag, Tag::Pi | Tag::Lam | Tag::Sigma);
-            let old_kids: Vec<K> = node.children().collect();
-            let mut new_kids = Vec::with_capacity(old_kids.len());
+            let (old_kids, n) = kids_buf(node, id);
+            let mut new_kids = [id; 4];
             let mut changed = false;
-            for (i, &c) in old_kids.iter().enumerate() {
+            for i in 0..n {
+                let c = old_kids[i];
                 let next_inner = if i == 1 && binds_second { inner + 1 } else { inner };
                 let c2 = go(db, c, next_inner, old_len, new_len, new_pos, memo)?;
                 if c2 != c { changed = true; }
-                new_kids.push(c2);
+                new_kids[i] = c2;
             }
             if !changed {
                 id
             } else {
-                db.make(node.tag, &new_kids).map_err(|_| "arena overflow")?
+                db.make(node.tag, &new_kids[..n]).map_err(|_| "arena overflow")?
             }
         };
         memo.insert((id, inner), out);
@@ -1641,6 +1787,18 @@ fn match_lifted(
     inner_ty: K,
     dom: K,
 ) -> Result<Option<Vec<K>>> {
+    if let (Some(pb), Some(tb)) = (db.view(inner_body), db.view(arg))
+        && pb.tag != Tag::Var
+        && pb.tag != tb.tag
+    {
+        return Ok(None);
+    }
+    if let (Some(pt), Some(tt)) = (db.view(inner_ty), db.view(dom))
+        && pt.tag != Tag::Var
+        && pt.tag != tt.tag
+    {
+        return Ok(None);
+    }
     let mut bindings = vec![None; param_count];
     let mut seen = HashSet::default();
     if !match_term(db, inner_body, arg, 0, param_count, &mut bindings, &mut seen)? {
@@ -1676,7 +1834,7 @@ fn match_term(
         let Some(unshifted) = unshift_if_independent(db, term, depth)? else { return Ok(false) };
         let k = param_count - 1 - outer;
         match bindings[k] {
-            Some(prev) => return Ok(prev == unshifted || db.export(prev).ok() == db.export(unshifted).ok()),
+            Some(prev) => return Ok(db.equal(prev, unshifted)),
             None => {
                 bindings[k] = Some(unshifted);
                 return Ok(true);
@@ -1687,16 +1845,16 @@ fn match_term(
     if pn.tag.arity() == 0 {
         if pat == term { return Ok(true) }
         return match pn.tag {
-            Tag::Const | Tag::NatBig => Ok(db.export(pat).ok() == db.export(term).ok()),
+            Tag::Const | Tag::NatBig => Ok(db.equal(pat, term)),
             _ => Ok(pn.operands == tn.operands),
         };
     }
     let binds_second = matches!(pn.tag, Tag::Pi | Tag::Lam | Tag::Sigma);
-    let pkids: Vec<K> = pn.children().collect();
-    let tkids: Vec<K> = tn.children().collect();
-    for (i, (&pc, &tc)) in pkids.iter().zip(&tkids).enumerate() {
+    let (pkids, n) = kids_buf(pn, pat);
+    let (tkids, _) = kids_buf(tn, term);
+    for i in 0..n {
         let next_depth = if i == 1 && binds_second { depth + 1 } else { depth };
-        if !match_term(db, pc, tc, next_depth, param_count, bindings, seen)? {
+        if !match_term(db, pkids[i], tkids[i], next_depth, param_count, bindings, seen)? {
             return Ok(false);
         }
     }
@@ -1706,7 +1864,17 @@ fn match_term(
 /// If `term` mentions no bound variable `< depth`, shift all its free variables
 /// down by `depth` and return `Some(shifted)`; otherwise return `None`.
 fn unshift_if_independent(db: &mut KDb, term: K, depth: u32) -> Result<Option<K>> {
+    const FAR: u64 = 1 << 63;
     if depth == 0 { return Ok(Some(term)) }
+    if let Some(node) = db.view(term) {
+        if node.loose_bvars == 0 { return Ok(Some(term)) }
+        if depth < 63 {
+            let mask = node.free_mask();
+            if (mask & FAR) == 0 && (mask & ((1u64 << depth) - 1)) != 0 {
+                return Ok(None);
+            }
+        }
+    }
     fn go(db: &mut KDb, id: K, inner: u32, depth: u32, memo: &mut HashMap<(K, u32), K>) -> Result<Option<K>> {
         let Some(node) = db.view(id) else { return Ok(Some(id)) };
         if node.loose_bvars <= inner { return Ok(Some(id)) }
@@ -1717,19 +1885,20 @@ fn unshift_if_independent(db: &mut KDb, term: K, depth: u32) -> Result<Option<K>
             db.var(v - depth).map_err(|_| "arena overflow")?
         } else {
             let binds_second = matches!(node.tag, Tag::Pi | Tag::Lam | Tag::Sigma);
-            let old_kids: Vec<K> = node.children().collect();
-            let mut new_kids = Vec::with_capacity(old_kids.len());
+            let (old_kids, n) = kids_buf(node, id);
+            let mut new_kids = [id; 4];
             let mut changed = false;
-            for (i, &c) in old_kids.iter().enumerate() {
+            for i in 0..n {
+                let c = old_kids[i];
                 let next_inner = if i == 1 && binds_second { inner + 1 } else { inner };
                 let Some(c2) = go(db, c, next_inner, depth, memo)? else { return Ok(None) };
                 if c2 != c { changed = true; }
-                new_kids.push(c2);
+                new_kids[i] = c2;
             }
             if !changed {
                 id
             } else {
-                db.make(node.tag, &new_kids).map_err(|_| "arena overflow")?
+                db.make(node.tag, &new_kids[..n]).map_err(|_| "arena overflow")?
             }
         };
         memo.insert((id, inner), out);
@@ -1740,17 +1909,24 @@ fn unshift_if_independent(db: &mut KDb, term: K, depth: u32) -> Result<Option<K>
 
 /// Reduce beta redexes and direct record-constructor projections for cache key
 /// deduplication so equivalent class dictionaries reuse the same lifted theorem.
-fn norm_for_key(module: &Module, db: &mut KDb, root: K) -> K {
+fn norm_for_key_uncached(module: &Module, db: &mut KDb, root: K) -> K {
     fn go(module: &Module, db: &mut KDb, id: K, budget: &mut usize, memo: &mut HashMap<K, K>) -> K {
+        let Some(node) = db.view(id) else { return id };
+        if node.tag.arity() == 0 { return id }
         if *budget == 0 { return id }
         if let Some(&cached) = memo.get(&id) { return cached }
         *budget -= 1;
-        let Some(node) = db.view(id) else { return id };
         let out = match node.tag {
             Tag::App => {
-                let (head, args) = unwind_app(db, id);
-                let head = go(module, db, head, budget, memo);
-                let args: Vec<K> = args.into_iter().map(|a| go(module, db, a, budget, memo)).collect();
+                let (orig_head, orig_args) = unwind_app(db, id);
+                let head = go(module, db, orig_head, budget, memo);
+                let mut changed = head != orig_head;
+                let mut args = Vec::with_capacity(orig_args.len());
+                for a in orig_args {
+                    let a2 = go(module, db, a, budget, memo);
+                    if a2 != a { changed = true; }
+                    args.push(a2);
+                }
                 // Beta reduction: `(λ x => body)(a0, a1, ...)`
                 if let Some(hnode) = db.view(head) && hnode.tag == Tag::Lam {
                     let mut cur = head;
@@ -1791,20 +1967,20 @@ fn norm_for_key(module: &Module, db: &mut KDb, root: K) -> K {
                         }
                     }
                 }
-                rebuild_app(db, head, &args).unwrap_or(id)
+                if !changed { id } else { rebuild_app(db, head, &args).unwrap_or(id) }
             }
-            tag if tag.arity() > 0 => {
-                let old_kids: Vec<K> = node.children().collect();
-                let mut new_kids = Vec::with_capacity(old_kids.len());
+            tag => {
+                let (old_kids, n) = kids_buf(node, id);
+                let mut new_kids = [id; 4];
                 let mut changed = false;
-                for &c in &old_kids {
+                for i in 0..n {
+                    let c = old_kids[i];
                     let c2 = go(module, db, c, budget, memo);
                     if c2 != c { changed = true; }
-                    new_kids.push(c2);
+                    new_kids[i] = c2;
                 }
-                if changed { db.make(tag, &new_kids).unwrap_or(id) } else { id }
+                if changed { db.make(tag, &new_kids[..n]).unwrap_or(id) } else { id }
             }
-            _ => id,
         };
         memo.insert(id, out);
         out
@@ -1815,6 +1991,15 @@ fn norm_for_key(module: &Module, db: &mut KDb, root: K) -> K {
 
 fn close_over_kept(db: &mut KDb, ctx: &[K], arg: K, dom: K, kept: &[usize]) -> Result<(K, K, K, K)> {
     let ctx_len = ctx.len();
+    if kept.len() == ctx_len {
+        let mut lifted_ty = dom;
+        let mut lifted_body = arg;
+        for &d in ctx.iter().rev() {
+            lifted_ty = db.make(Tag::Pi, &[d, lifted_ty]).map_err(|_| "arena overflow")?;
+            lifted_body = db.make(Tag::Lam, &[d, lifted_body]).map_err(|_| "arena overflow")?;
+        }
+        return Ok((lifted_ty, lifted_body, dom, arg));
+    }
     let mut new_pos = vec![None; ctx_len];
     for (k, &old_p) in kept.iter().enumerate() {
         new_pos[old_p] = Some(k);
@@ -1840,15 +2025,22 @@ fn close_over_kept(db: &mut KDb, ctx: &[K], arg: K, dom: K, kept: &[usize]) -> R
 /// projections), without disturbing live beta redexes or `after_lets` blocks.
 fn beta_drop_dead(db: &mut KDb, root: K) -> K {
     fn go(db: &mut KDb, id: K, budget: &mut usize, memo: &mut HashMap<K, K>) -> K {
+        let Some(node) = db.view(id) else { return id };
+        if node.tag.arity() == 0 { return id }
         if *budget == 0 { return id }
         if let Some(&cached) = memo.get(&id) { return cached }
         *budget -= 1;
-        let Some(node) = db.view(id) else { return id };
         let out = match node.tag {
             Tag::App => {
-                let (head, args) = unwind_app(db, id);
-                let head = go(db, head, budget, memo);
-                let args: Vec<K> = args.into_iter().map(|a| go(db, a, budget, memo)).collect();
+                let (orig_head, orig_args) = unwind_app(db, id);
+                let head = go(db, orig_head, budget, memo);
+                let mut changed = head != orig_head;
+                let mut args = Vec::with_capacity(orig_args.len());
+                for a in orig_args {
+                    let a2 = go(db, a, budget, memo);
+                    if a2 != a { changed = true; }
+                    args.push(a2);
+                }
                 if let Some(hnode) = db.view(head) && hnode.tag == Tag::Lam {
                     let mut cur = head;
                     let mut i = 0;
@@ -1870,20 +2062,20 @@ fn beta_drop_dead(db: &mut KDb, root: K) -> K {
                         return go(db, rebuilt, budget, memo);
                     }
                 }
-                rebuild_app(db, head, &args).unwrap_or(id)
+                if !changed { id } else { rebuild_app(db, head, &args).unwrap_or(id) }
             }
-            tag if tag.arity() > 0 => {
-                let old_kids: Vec<K> = node.children().collect();
-                let mut new_kids = Vec::with_capacity(old_kids.len());
+            tag => {
+                let (old_kids, n) = kids_buf(node, id);
+                let mut new_kids = [id; 4];
                 let mut changed = false;
-                for &c in &old_kids {
+                for i in 0..n {
+                    let c = old_kids[i];
                     let c2 = go(db, c, budget, memo);
                     if c2 != c { changed = true; }
-                    new_kids.push(c2);
+                    new_kids[i] = c2;
                 }
-                if changed { db.make(tag, &new_kids).unwrap_or(id) } else { id }
+                if changed { db.make(tag, &new_kids[..n]).unwrap_or(id) } else { id }
             }
-            _ => id,
         };
         memo.insert(id, out);
         out

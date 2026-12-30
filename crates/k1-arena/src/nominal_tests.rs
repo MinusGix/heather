@@ -874,9 +874,11 @@ fn large_canonical_level_is_metered_and_round_trips() {
             let ty = c.universe(l.succ()?)?;
             c.db.prefix.push(super::Entry {
                 params: N,
+                opaque: false,
                 ty,
                 body: None,
                 fact: None,
+                steps: 0,
             })
         });
         assert_eq!(result, Err(Error::Fuel));

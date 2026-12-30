@@ -73,7 +73,7 @@ impl Elim {
         match &self.rec { Some(rec) => rec.filled(t, level.unwrap_or(rec.level()?), by), None => Ok(t.clone()) }
     }
 
-    fn build(&self, env: &k::Draft, motive: KE, level: Option<&KL>, minors: Vec<KE>, at: Vec<KE>, by: usize) -> Result<KE> {
+    fn build(&self, env: &dyn heather_k1_tactics::KernelEnv, motive: KE, level: Option<&KL>, minors: Vec<KE>, at: Vec<KE>, by: usize) -> Result<KE> {
         let Some(rec) = &self.rec else {
             let [base, step] = <[KE; 2]>::try_from(minors).map_err(|_| "Nat arms")?;
             return Ok(ElimNat(motive, base, step, at[0].clone()).expr());
@@ -150,7 +150,7 @@ enum Unit {
 }
 
 pub(super) struct Walk<'a> {
-    pub env: &'a k::Draft,
+    pub env: &'a dyn heather_k1_tactics::KernelEnv,
     pub order: &'a Order,
     pub universes: u16,
     /// The number of arguments, before the proof that they are smaller.

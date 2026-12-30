@@ -37,10 +37,10 @@ impl TacHost<'_> {
         true
     }
 
-    pub(super) fn request(&mut self) -> k::Result<&k::Draft> {
+    pub(super) fn request(&mut self) -> k::Result<&dyn heather_k1_tactics::KernelEnv> {
         self.remaining = self.remaining.and_then(|n| n.checked_sub(1));
         self.remaining.ok_or(k::Error::Fuel)?;
-        Ok(&self.module.tactics.as_ref().unwrap().env)
+        Ok(self.module)
     }
 
     // A callback may catch an error and submit a different proof. Resource
@@ -70,10 +70,11 @@ impl TacHost<'_> {
     }
 
     pub(super) fn check(&self, term: Expr) -> k::Result<Expr> {
+        use heather_k1_tactics::KernelEnv;
         let decl = k::Decl::Def { univ_params: self.levels, reducible: false,
             ty: bind(&self.domains, self.goal.clone(), false),
             body: bind(&self.domains, term.clone(), true) };
-        self.module.tactics.as_ref().unwrap().env.check_decl(&decl, GAS)?;
+        self.module.check_decl(&decl, GAS)?;
         Ok(term)
     }
 

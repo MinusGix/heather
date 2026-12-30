@@ -320,7 +320,7 @@ impl Module {
         if within { self.db.get_mut().close().map_err(|e| Error::kernel(e, "import slot"))?; }
         self.count = end.max(next);
         let result = result?;
-        if within { self.arrived_late(slot) }
+        if within && next > slot as usize { self.arrived_late(slot) }
         if let Some(d) = &mut self.names.demand {
             for loaded in d.loaded.iter_mut().take(next).skip(slot as usize) { *loaded = true; }
         }
@@ -354,6 +354,184 @@ impl Module {
         self.defaults.insert(id, defaults);
         Ok(())
     }
+}
+
+type HeadKey = Box<[instance::Head]>;
+
+/// Cached instance head keys in segment-local slot space, remapped on import
+/// without creating a `solve::Arena` or running WHNF reduction again.
+#[derive(Clone, Debug)]
+pub struct CachedHeadKeys {
+    whnf: HeadKey,
+    surface: Option<HeadKey>,
+}
+
+/// Cached class-parent head keys per member of a nominal block.
+#[derive(Clone, Debug)]
+pub struct CachedParentKeys {
+    members: Box<[Box<[HeadKey]>]>,
+}
+
+fn remap_head(h: instance::Head, map: &mut impl FnMut(u32) -> Option<u32>) -> Option<instance::Head> {
+    Some(match h {
+        instance::Head::Global(id) => instance::Head::Global(map(id)?),
+        instance::Head::Fst(id) => instance::Head::Fst(map(id)?),
+        other => other,
+    })
+}
+
+fn remap_key(key: &[instance::Head], map: &mut impl FnMut(u32) -> Option<u32>) -> Option<HeadKey> {
+    key.iter().map(|&h| remap_head(h, map)).collect()
+}
+
+impl CachedHeadKeys {
+    pub fn remap(&self, map: &mut impl FnMut(u32) -> Option<u32>) -> Option<Self> {
+        let whnf = remap_key(&self.whnf, map)?;
+        let surface = match &self.surface {
+            Some(s) => Some(remap_key(s, map)?),
+            None => None,
+        };
+        Some(Self { whnf, surface })
+    }
+}
+
+impl CachedParentKeys {
+    pub fn remap(&self, map: &mut impl FnMut(u32) -> Option<u32>) -> Option<Self> {
+        let members = self.members.iter()
+            .map(|parents| parents.iter().map(|k| remap_key(k, map)).collect::<Option<Box<[_]>>>())
+            .collect::<Option<Box<[_]>>>()?;
+        Some(Self { members })
+    }
+}
+
+impl Module {
+    #[allow(clippy::too_many_arguments)]
+    fn finish_import_term(
+        &mut self,
+        id: u32,
+        arity: u16,
+        decl: Decl,
+        name: &str,
+        form: &Form,
+        learned: Option<&Learned>,
+        cached_keys: Option<&CachedHeadKeys>,
+        global: &mut Slots<'_>,
+    ) -> Result<()> {
+        self.record_params(id..id + 1, arity);
+        self.count = id as usize + 1;
+        self.derivations.insert(id, Checked::Term(CheckedTerm { decl, univ_params: arity }));
+        if let Decl::Def(_, body) = decl && !form.opaque { self.unfolds(id, body); }
+        let (Decl::Axiom(ty) | Decl::Def(ty, _) | Decl::Theorem(ty, _)) = decl;
+        let modes = self.calling(form, ty);
+        if form.instance {
+            let (whnf_key, surface_key) = if let Some(cached) = cached_keys {
+                (cached.whnf.to_vec(), cached.surface.as_ref().map(|s| s.to_vec()))
+            } else {
+                let (whnf_key, surface_key) = self.head_keys(ty, modes.len(), false, arity)?;
+                self.imported_head_keys.insert(id, CachedHeadKeys {
+                    whnf: whnf_key.clone().into_boxed_slice(),
+                    surface: surface_key.as_ref().map(|s| s.clone().into_boxed_slice()),
+                });
+                (whnf_key, surface_key)
+            };
+            self.instances.insert_with_surface(whnf_key, surface_key, id, modes.iter().map(|p| p.mode).collect());
+        }
+        self.import_defaults(id, modes.iter().map(|p| p.label().unwrap_or("$bound")), learned, global)?;
+        self.register(name, id, modes);
+        if form.private { self.private.insert(id); }
+        if let Some(symbol) = &form.notation { self.import_notation(symbol, id); }
+        if let Some(lends) = &form.lends { self.lends.insert(id, lends.clone()); }
+        if let Some(called) = form.called { self.called.insert(id, called); }
+        if let Some(after) = form.equation { self.equations.insert(id, id + after); }
+        Ok(())
+    }
+
+    fn finish_import_ind<'l>(
+        &mut self,
+        range: std::ops::Range<u32>,
+        b: &IndBlock,
+        form: &BlockForm,
+        cached_parents: Option<&CachedParentKeys>,
+        learned: impl Fn(usize) -> Option<&'l Learned>,
+        global: &mut Slots<'_>,
+    ) -> Result<()> {
+        let mut ctor = range.start + b.members.len() as u32;
+        let mut members = Vec::with_capacity(b.members.len());
+        ensure(form.members.len() == b.members.len(), "import block")?;
+        if form.private { self.private.extend(range.clone()); }
+        let any_parents = form.members.iter().any(|f| f.parents > 0);
+        let mut captured_parents = (any_parents && cached_parents.is_none()).then(|| Vec::with_capacity(b.members.len()));
+        for (mi, (f, decl)) in form.members.iter().zip(&b.members).enumerate() {
+            ensure(f.ctors.len() == decl.ctors.len(), "import constructors")?;
+            let params = f.expanded(b.params.len())?;
+            let parents = if let Some(cached) = cached_parents.and_then(|c| c.members.get(mi)).filter(|p| p.len() == f.parents) {
+                cached.iter().map(|k| k.to_vec()).collect()
+            } else {
+                let ty = self.db.borrow().decl_type(ctor).ok();
+                // A parent is the first thing after the parameters.
+                let computed: Vec<_> = (0..f.parents)
+                    .map(|i| self.head_key(ty.unwrap(), b.params.len() + i, true, b.univ_params))
+                    .collect::<Result<_>>()?;
+                if let Some(cap) = &mut captured_parents {
+                    cap.push(computed.iter().map(|k| k.clone().into_boxed_slice()).collect());
+                }
+                computed
+            };
+            ctor += decl.ctors.len() as u32;
+            members.push(Member {
+                name: f.name.clone(), class: f.class, prop: f.prop, parents, projections: f.projections.clone(),
+                modes: params.iter().map(|p| if p.0 == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect(),
+                labels: params.into_iter().map(|p| p.1).collect(),
+                ctors: f.ctors.iter().zip(&decl.ctors).map(|(f, c)| (f.published.clone(), Shape {
+                    name: f.name.clone(), shared: f.shared, fields: c.fields.len(), labels: f.labels.clone(),
+                    children: c.fields.iter().enumerate().filter_map(|(i, x)| match x {
+                        FieldDecl::Rec { member, tele, .. } => Some((i, *member, tele.len())),
+                        FieldDecl::Plain(_) => None,
+                    }).collect(),
+                })).collect(),
+                defaults: vec![], field_defaults: vec![], hidden: f.hidden.clone(), called: f.called.clone(),
+                prop_fields: f.prop_fields.clone(),
+                operators: f.operators.iter().map(|(op, i)| (self.field_operator(op, &decl.ctors[0].fields[*i]).0.to_owned(), *i)).collect(),
+            });
+        }
+        if let Some(cap) = captured_parents {
+            self.imported_parent_keys.insert(range.start, CachedParentKeys { members: cap.into_boxed_slice() });
+        }
+        let lends = form.members.iter().flat_map(|f| f.lends.iter().cloned()).collect();
+        self.register_block(range.clone(), b, members, lends, |m, key, id, modes| { m.instances.insert(key, id, modes); });
+        for (i, f) in form.members.iter().enumerate() {
+            if let Some(sign) = &f.sign { self.import_notation(sign, range.start + i as u32); }
+            let params = f.expanded(b.params.len())?;
+            let labels = params.iter().map(|p| p.1.as_str());
+            self.import_defaults(range.start + i as u32, labels.clone(), learned(i), global)?;
+            // Only a record has defaults for its fields, and it stands alone.
+            if i == 0 { self.import_defaults(range.start + 1, labels.chain(f.projections.iter().map(String::as_str)), learned(1).filter(|_| !f.projections.is_empty()), global)?; }
+        }
+        Ok(())
+    }
+
+    fn finish_import_coind<'l>(
+        &mut self,
+        range: std::ops::Range<u32>,
+        b: &CoIndDecl,
+        form: &BlockForm,
+        learned: impl Fn(usize) -> Option<&'l Learned>,
+        global: &mut Slots<'_>,
+    ) -> Result<()> {
+        let [f] = form.members.as_slice() else { return Err("import block".into()) };
+        if form.private { self.private.extend(range.clone()); }
+        let params = f.expanded(b.params.len())?;
+        let first = range.start;
+        self.import_defaults(first, params.iter().map(|p| p.1.as_str()), learned(0), global)?;
+        self.register_coind(range, b, Member {
+            name: f.name.clone(), class: false, prop: false, parents: vec![], projections: f.projections.clone(),
+            modes: params.iter().map(|p| if p.0 == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect(),
+            labels: params.into_iter().map(|p| p.1).collect(),
+            ctors: vec![], defaults: vec![], field_defaults: vec![], operators: vec![], hidden: vec![], called: vec![],
+            prop_fields: vec![],
+        });
+        Ok(())
+    }
 
     /// Import a declaration that was checked before, from the bytes of its
     /// checked term. `global` gives the slots here of the constants in it.
@@ -366,25 +544,39 @@ impl Module {
             let kernel = trace::phase_of(trace::KERNEL, "imports");
             let id = m.db.get_mut().add_checked(cp, arity, decl, CERTIFICATE_GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
             drop(kernel);
-            m.record_params(id..id + 1, arity);
-            m.count = id as usize + 1;
-            m.derivations.insert(id, Checked::Term(CheckedTerm { decl, univ_params: arity }));
-            if let Decl::Def(_, body) = decl && !form.opaque { m.unfolds(id, body); }
-            let (Decl::Axiom(ty) | Decl::Def(ty, _) | Decl::Theorem(ty, _)) = decl;
-            let modes = m.calling(form, ty);
-            if form.instance {
-                let (whnf_key, surface_key) = m.head_keys(ty, modes.len(), false, arity)?;
-                m.instances.insert_with_surface(whnf_key, surface_key, id, modes.iter().map(|p| p.mode).collect());
-            }
-            m.import_defaults(id, modes.iter().map(|p| p.label().unwrap_or("$bound")), learned, global)?;
-            m.register(name, id, modes);
-            if form.private { m.private.insert(id); }
-            if let Some(symbol) = &form.notation { m.import_notation(symbol, id); }
-            if let Some(lends) = &form.lends { m.lends.insert(id, lends.clone()); }
-            if let Some(called) = form.called { m.called.insert(id, called); }
-            if let Some(after) = form.equation { m.equations.insert(id, id + after); }
-            Ok(())
+            m.finish_import_term(id, arity, decl, name, form, learned, None, global)
         }).map_err(|e| *e)
+    }
+
+    /// Import a declaration directly from a kernel-minted [`k1_arena::CheckedEntry`],
+    /// skipping wire decoding and `FactTable` lookup. Returns `Ok(false)` when
+    /// preconditions do not hold so the caller can fall back to [`Self::import_term`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn import_verified_term(
+        &mut self,
+        slot: u32,
+        name: &str,
+        form: &Form,
+        learned: Option<&Learned>,
+        entry: &k1_arena::CheckedEntry,
+        dep_slots: &[u32],
+        cached_keys: Option<&CachedHeadKeys>,
+        global: &mut Slots<'_>,
+    ) -> std::result::Result<bool, Error> {
+        let mut applied = false;
+        self.at(slot, |m| {
+            let kernel = trace::phase_of(trace::KERNEL, "imports");
+            let Some((id, arity, decl)) = m.db.get_mut()
+                .import_verified_term(entry, dep_slots, CERTIFICATE_GAS)
+                .map_err(|e| Error::kernel(e, "invalid import"))? else
+            {
+                return Ok(());
+            };
+            drop(kernel);
+            applied = true;
+            m.finish_import_term(id, arity, decl, name, form, learned, cached_keys, global)
+        }).map_err(|e| *e)?;
+        Ok(applied)
     }
 
     /// The same for a nominal declaration. `learned` has what is known about
@@ -399,60 +591,12 @@ impl Module {
                     let checking = trace::phase_of(trace::KERNEL, "imports");
                     let range = m.db.get_mut().add_ind(b, GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
                     drop(checking);
-                    let mut ctor = range.start + b.members.len() as u32;
-                    let mut members = vec![];
-                    ensure(form.members.len() == b.members.len(), "import block")?;
-                    if form.private { m.private.extend(range.clone()); }
-                    for (f, decl) in form.members.iter().zip(&b.members) {
-                        ensure(f.ctors.len() == decl.ctors.len(), "import constructors")?;
-                        let params = f.expanded(b.params.len())?;
-                        let ty = m.db.borrow().decl_type(ctor).ok();
-                        // A parent is the first thing after the parameters.
-                        let parents = (0..f.parents).map(|i| m.head_key(ty.unwrap(), b.params.len() + i, true, b.univ_params))
-                            .collect::<Result<_>>()?;
-                        ctor += decl.ctors.len() as u32;
-                        members.push(Member {
-                            name: f.name.clone(), class: f.class, prop: f.prop, parents, projections: f.projections.clone(),
-                            modes: params.iter().map(|p| if p.0 == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect(),
-                            labels: params.into_iter().map(|p| p.1).collect(),
-                            ctors: f.ctors.iter().zip(&decl.ctors).map(|(f, c)| (f.published.clone(), Shape {
-                                name: f.name.clone(), shared: f.shared, fields: c.fields.len(), labels: f.labels.clone(),
-                                children: c.fields.iter().enumerate().filter_map(|(i, x)| match x {
-                                    FieldDecl::Rec { member, tele, .. } => Some((i, *member, tele.len())),
-                                    FieldDecl::Plain(_) => None,
-                                }).collect(),
-                            })).collect(),
-                            defaults: vec![], field_defaults: vec![], hidden: f.hidden.clone(), called: f.called.clone(),
-                            prop_fields: f.prop_fields.clone(),
-                            operators: f.operators.iter().map(|(op, i)| (m.field_operator(op, &decl.ctors[0].fields[*i]).0.to_owned(), *i)).collect(),
-                        });
-                    }
-                    let lends = form.members.iter().flat_map(|f| f.lends.iter().cloned()).collect();
-                    m.register_block(range.clone(), b, members, lends, |m, key, id, modes| { m.instances.insert(key, id, modes); });
-                    for (i, f) in form.members.iter().enumerate() {
-                        if let Some(sign) = &f.sign { m.import_notation(sign, range.start + i as u32); }
-                        let params = f.expanded(b.params.len())?;
-                        let labels = params.iter().map(|p| p.1.as_str());
-                        m.import_defaults(range.start + i as u32, labels.clone(), learned(i), global)?;
-                        // Only a record has defaults for its fields, and it stands alone.
-                        if i == 0 { m.import_defaults(range.start + 1, labels.chain(f.projections.iter().map(String::as_str)), learned(1).filter(|_| !f.projections.is_empty()), global)?; }
-                    }
+                    m.finish_import_ind(range, b, form, None, learned, global)?;
                 }
                 Checked::Coind(b) => {
                     let _kernel = trace::phase_of(trace::KERNEL, "imports");
                     let range = m.db.get_mut().add_coind(b, GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
-                    let [f] = form.members.as_slice() else { return Err("import block".into()) };
-                    if form.private { m.private.extend(range.clone()); }
-                    let params = f.expanded(b.params.len())?;
-                    let first = range.start;
-                    m.import_defaults(first, params.iter().map(|p| p.1.as_str()), learned(0), global)?;
-                    m.register_coind(range, b, Member {
-                        name: f.name.clone(), class: false, prop: false, parents: vec![], projections: f.projections.clone(),
-                        modes: params.iter().map(|p| if p.0 == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect(),
-                        labels: params.into_iter().map(|p| p.1).collect(),
-                        ctors: vec![], defaults: vec![], field_defaults: vec![], operators: vec![], hidden: vec![], called: vec![],
-                        prop_fields: vec![],
-                    });
+                    m.finish_import_coind(range, b, form, learned, global)?;
                 }
                 Checked::Term(_) => return Err("import block".into()),
             }
@@ -461,10 +605,88 @@ impl Module {
         }).map_err(|e| *e)
     }
 
+    /// Import a nominal block directly from a kernel-minted [`k1_arena::CheckedEntry`],
+    /// skipping `k1::Decl` traversal and `FactTable` lookup. Returns `Ok(false)` when
+    /// preconditions do not hold so the caller can fall back to [`Self::import_block`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn import_verified_block<'l>(
+        &mut self,
+        slot: u32,
+        form: &BlockForm,
+        entry: &k1_arena::CheckedEntry,
+        dep_slots: &[u32],
+        cached_parents: Option<&CachedParentKeys>,
+        learned: impl Fn(usize) -> Option<&'l Learned>,
+        global: &mut Slots<'_>,
+    ) -> std::result::Result<bool, Error> {
+        let mut applied = false;
+        self.at(slot, |m| {
+            let kernel = trace::phase_of(trace::KERNEL, "imports");
+            let Some((range, blk)) = m.db.get_mut()
+                .import_verified_block(entry, dep_slots, GAS)
+                .map_err(|e| Error::kernel(e, "invalid import"))? else
+            {
+                return Ok(());
+            };
+            drop(kernel);
+            applied = true;
+            let checked = match blk {
+                k1_arena::CheckedBlock::Ind(b) => {
+                    m.finish_import_ind(range, &b, form, cached_parents, learned, global)?;
+                    Checked::Block(b)
+                }
+                k1_arena::CheckedBlock::CoInd(b) => {
+                    m.finish_import_coind(range, &b, form, learned, global)?;
+                    Checked::Coind(b)
+                }
+            };
+            m.derivations.insert(slot, checked);
+            Ok(())
+        }).map_err(|e| *e)?;
+        Ok(applied)
+    }
+
+    /// Capture an opaque [`k1_arena::CheckedEntry`] and any cached instance head
+    /// keys for an already-imported non-nominal slot after `Contents::check`.
+    pub fn capture_verified_term(
+        &self,
+        slot: u32,
+    ) -> Option<(k1_arena::CheckedEntry, Vec<u32>, Option<CachedHeadKeys>)> {
+        let (entry, deps) = self.db.borrow().capture_checked_term(slot)?;
+        let heads = self.imported_head_keys.get(&slot).cloned();
+        Some((entry, deps, heads))
+    }
+
+    /// Capture an opaque [`k1_arena::CheckedEntry`] and any cached class-parent
+    /// keys for an already-imported nominal block after `Contents::check`.
+    pub fn capture_verified_block(
+        &self,
+        slot: u32,
+        width: usize,
+    ) -> Option<(k1_arena::CheckedEntry, Vec<u32>, Option<CachedParentKeys>)> {
+        let idx = self.derivations.pending.binary_search_by_key(&slot, |p| p.0).ok()?;
+        let source = match &self.derivations.pending[idx].1 {
+            Checked::Block(b) => k1_arena::CheckedBlock::Ind(b.clone()),
+            Checked::Coind(b) => k1_arena::CheckedBlock::CoInd(b.clone()),
+            Checked::Term(_) => return None,
+        };
+        let end = slot.checked_add(u32::try_from(width).ok()?)?;
+        let (entry, deps) = self.db.borrow().capture_checked_block(slot..end, &source)?;
+        let parents = self.imported_parent_keys.get(&slot).cloned();
+        Some((entry, deps, parents))
+    }
+
     /// Install generated arithmetic at its slot. The segment loader checks the
     /// batch against the pinned rows.
     pub fn import_support(&mut self, slot: u32, name: &str) -> std::result::Result<Vec<Checked>, Error> {
-        self.at(slot, |m| m.load_support(name)).map_err(|e| *e)
+        self.import_support_verified(slot, name, true).map(|(batch, _)| batch)
+    }
+
+    /// Like [`Self::import_support`], allowing `!live` callers to use cached
+    /// `CheckedEntry` snapshots without building theorem proof trees. Returns
+    /// `(batch, used_verified)`.
+    pub fn import_support_verified(&mut self, slot: u32, name: &str, live: bool) -> std::result::Result<(Vec<Checked>, bool), Error> {
+        self.at(slot, |m| m.load_support(name, live)).map_err(|e| *e)
     }
 
     /// Give an operator its meaning, from the class at a slot.

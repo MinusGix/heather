@@ -413,6 +413,39 @@ impl Arena {
             .and_then(|[_, body, ..]| self.parts(body, Succ))
             .is_some_and(|[x, ..]| self.is_var(x, 0))
     }
+    // Recognize the definition of addition: λ x y. ElimNat _ y (λ _ ih. Succ ih) x.
+    fn is_add_def(&self, id: u32) -> bool {
+        let Some(entry) = self.prefix.get(id as usize) else { return false };
+        let Some(body) = entry.body else { return false };
+        if entry.params != 0 { return false; }
+        let lam = |e| self.parts(e, Lam).map(|[_, b, ..]| b);
+        lam(body)
+            .and_then(lam)
+            .and_then(|e| self.parts(e, ElimNat))
+            .is_some_and(|[_, base, step, target]| {
+                self.is_var(base, 0) && self.succ_step(step) && self.is_var(target, 1)
+            })
+    }
+    // Recognize a step that adds a loop-invariant term on every iteration:
+    //   λ _ ih. add c ih   or   λ _ ih. ElimNat _ ih (λ _ ih'. Succ ih') c
+    // where `add` is syntactic addition and `c` mentions neither binder.
+    fn add_step(&self, step: E) -> Option<E> {
+        let lam = |e| self.parts(e, Lam).map(|[_, body, ..]| body);
+        let body = lam(step).and_then(lam)?;
+        let c = if let Some([_, base, inner, target]) = self.parts(body, ElimNat) {
+            (self.is_var(base, 0) && self.succ_step(inner)).then_some(target)?
+        } else {
+            let [f, ih, ..] = self.parts(body, App)?;
+            if !self.is_var(ih, 0) { return None; }
+            let [g, c, ..] = self.parts(f, App)?;
+            let n = self.node(g);
+            if n.tag != Const || !self.arguments(n).is_empty() || !self.is_add_def(n.operands[0]) {
+                return None;
+            }
+            c
+        };
+        (self.node(c).free & 0b11 == 0).then_some(c)
+    }
     // Recognize a paired countdown, used by subtraction and comparisons:
     //   λ k ih m. ElimNat M z (λ j _. ih j) m
     // While both numbers are positive only `ih j` survives, whatever the
@@ -497,6 +530,11 @@ impl Checker<'_> {
             Some(v) => Ok(v),
             None => self.run(Force(t), vec![]),
         }
+    }
+
+    /// Force a term and sum any chained `Val::Plus` / `Succ` layers into a single literal.
+    pub(super) fn force_nat(&mut self, t: T) -> Result<V> {
+        self.run(Force(t), vec![Frame::Total(t, ZERO, t)])
     }
 
     /// Whether a delayed term is written as a hole or a call of one.
@@ -849,7 +887,7 @@ impl Checker<'_> {
             }
             (ElimNat, _) if let Some((n, rest)) = self.vm.split(v) => {
                 if n == ZERO { return Ok(Force(xs[1])); }
-                if let Src::Term(step, _) = self.vm.thunks[xs[2].0 as usize].src {
+                if let Src::Term(step, step_env) = self.vm.thunks[xs[2].0 as usize].src {
                     // Each step only adds one, so take them all together.
                     if self.db.succ_step(step) {
                         // Add up the first number before going on. Otherwise
@@ -865,6 +903,12 @@ impl Checker<'_> {
                             Some(x) => self.vm.node(ElimNat, &[xs[0], xs[1], xs[2], x])?,
                         };
                         return Ok(Return(self.sum(n, base)?));
+                    }
+                    // Each step adds the same known number `m`, so take all `n` steps at once.
+                    if let Some(c) = self.db.add_step(step)
+                        && let Some(next) = self.fire_add_step(xs, step_env, c, n, rest, stack)?
+                    {
+                        return Ok(next);
                     }
                     if let Some(&Frame::Arg(y)) = stack.last() && self.db.paired_step(step) {
                         if self.vm.known(y).is_none() {
@@ -885,6 +929,17 @@ impl Checker<'_> {
                         }
                     }
                 }
+                match n {
+                    Num::Small(k) if k >= 64 => {
+                        self.db.unary_nat_steps += 1;
+                        self.db.unary_nat_max_lit = self.db.unary_nat_max_lit.max(k);
+                    }
+                    Num::Big(_) => {
+                        self.db.unary_nat_steps += 1;
+                        self.db.unary_nat_max_lit = u64::MAX;
+                    }
+                    _ => {}
+                }
                 let n = self.minus(n, ONE)?;
                 self.vm.joined(n, rest)?
             }
@@ -895,6 +950,63 @@ impl Checker<'_> {
         stack.push(Frame::Arg(ih));
         stack.push(Frame::Arg(pred));
         Ok(Force(xs[2]))
+    }
+    /// Collapse `n` steps of `λ _ ih. add c ih` when `c` evaluates to a known numeral `m`.
+    fn fire_add_step(
+        &mut self, xs: [T; 4], step_env: N, c: E, n: Num, rest: Option<T>, stack: &mut Vec<Frame>,
+    ) -> Result<Option<State>> {
+        let cn = self.db.node(c);
+        let addend = match cn.tag {
+            Zero => Some(ZERO),
+            NatLit => Some(Num::Small(wide(cn.operands[0], cn.operands[1]))),
+            NatBig => {
+                self.f.charge(self.db.arguments(cn).len())?;
+                Some(self.vm.number(self.db.words(cn))?)
+            }
+            _ => {
+                let ct = if cn.tag == Var {
+                    match cn.operands[0].checked_sub(2) {
+                        Some(i) => Some(self.entry(step_env, i)?),
+                        None => None,
+                    }
+                } else if cn.loose_bvars == 0 {
+                    let ls = self.vm.envs[step_env.0 as usize].ls;
+                    Some(self.delay(c, self.vm.root(ls))?)
+                } else {
+                    None
+                };
+                if let Some(ct) = ct {
+                    let cv = match self.vm.known(ct) {
+                        Some(cv) if !matches!(self.vm.val(cv), Val::Plus(_, inner) if self.vm.known(inner).is_none_or(|v| self.vm.split(v).is_some())) => cv,
+                        _ => {
+                            stack.push(Frame::Elim(ElimNat, xs));
+                            stack.push(Frame::Then(xs[3]));
+                            return self.total(ct, stack).map(Some);
+                        }
+                    };
+                    match self.vm.split(cv) {
+                        Some((m, None)) => Some(m),
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            }
+        };
+        let Some(m) = addend else { return Ok(None) };
+        if let Some(x) = rest
+            && self.vm.known(x).is_none_or(|v| self.vm.split(v).is_some())
+        {
+            stack.push(Frame::Elim(ElimNat, xs));
+            return self.total(xs[3], stack).map(Some);
+        }
+        let base = match rest {
+            None => xs[1],
+            Some(x) => self.vm.node(ElimNat, &[xs[0], xs[1], xs[2], x])?,
+        };
+        if m == ZERO { return Ok(Some(Force(base))); }
+        let delta = self.times(n, m)?;
+        Ok(Some(Return(self.sum(delta, base)?)))
     }
 
     /// A number as far as it is worked out: how many successors, and of what.
@@ -964,6 +1076,17 @@ impl Checker<'_> {
         if b.len() > 1 { self.f.charge(3 * a.len() * b.len())?; }
         let (q, r) = crate::nat::divide(&a, &b).ok_or(Error::InvalidBlock)?;
         Ok((self.vm.number(q)?, self.vm.number(r)?))
+    }
+    /// `2^n` directly by bit placement.
+    pub(super) fn pow2(&mut self, n: u64) -> Result<Num> {
+        if n < 64 { return Ok(Num::Small(1u64 << n)); }
+        let Some(words) = (n / 64).checked_add(1).and_then(|w| usize::try_from(w).ok()).filter(|&w| w <= MAX_WORDS) else {
+            return Err(Error::Overflow);
+        };
+        self.f.charge(words)?;
+        let mut out = vec![0; words];
+        out[words - 1] = 1u64 << (n % 64);
+        self.vm.number(out)
     }
     /// `n + x` without looking into `x`.
     fn sum(&mut self, n: Num, x: T) -> Result<V> {
@@ -1062,15 +1185,34 @@ impl Checker<'_> {
             let stuck = n != ZERO && matches!(self.vm.split(v), Some((d, _)) if !matches!(d, Num::Small(0 | 1)));
             return if stuck { self.divide_stuck(id, xs, stack) } else { self.unfold_fast(id, op.arity(), xs, stack) };
         }
+        if op == Op::Mul && i == 1 && let Some((n, Some(rest))) = self.vm.known(xs[0]).and_then(|v| self.vm.split(v)) {
+            // `mul (n + rest) m` steps `n` times adding `m`, giving `n * m + mul rest m`.
+            if n != ZERO && let Some((m, None)) = self.vm.split(v) {
+                return self.mul_stuck(id, n, rest, m, xs[1], stack);
+            }
+            return self.unfold_fast(id, op.arity(), xs, stack);
+        }
         match self.vm.split(v) {
             // The definition decides these at once, and may ignore the rest.
             // But it counts down the first number of a product by zero, and
             // the exponent of a power of zero.
             Some((ZERO, None)) if i == 0 || !matches!(op, Op::Mul | Op::Pow) => self.unfold_fast(id, op.arity(), xs, stack),
             Some((_, None)) => self.fast_step(id, op, xs, i + 1, stack),
-            Some((n, _)) if op == Op::DivMod && i == 0 && n != ZERO => self.fast_step(id, op, xs, i + 1, stack),
+            Some((n, _)) if matches!(op, Op::DivMod | Op::Mul) && i == 0 && n != ZERO => self.fast_step(id, op, xs, i + 1, stack),
             _ => self.unfold_fast(id, op.arity(), xs, stack),
         }
+    }
+    /// Collapse `mul (n + rest) m` for stuck `rest` and known `m` in one go.
+    fn mul_stuck(&mut self, id: u32, n: Num, rest: T, m: Num, y: T, stack: &mut Vec<Frame>) -> Result<State> {
+        if m == ZERO {
+            return self.unfold_fast(id, 2, [rest, y, rest, rest], stack);
+        }
+        let p = self.times(n, m)?;
+        let f = self.db.constant(id, &[])?;
+        let f = self.delay(f, self.vm.root(0))?;
+        let base = self.vm.apply(f, rest)?;
+        let base = self.vm.apply(base, y)?;
+        Ok(Return(self.vm.value(Val::Plus(p, base))?))
     }
     /// Take one step of `divmod (n + x) d`, where `x` is stuck.
     fn divide_stuck(&mut self, id: u32, xs: [T; 4], stack: &mut Vec<Frame>) -> Result<State> {
