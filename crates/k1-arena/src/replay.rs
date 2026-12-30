@@ -10,7 +10,7 @@ use k1::{LevelExpr, wire::Limits};
 pub fn replay(bytes: &[u8], limits: Limits) -> Result<(usize, usize)> {
     // Wire indices already share syntax. The private checker only needs
     // exact operand keys when it starts sharing generated syntax too.
-    let mut db = Arena { skip_hashes: true, ..Arena::default() };
+    let mut db = Arena { skip_hashes: true, no_fact_cache: true, ..Arena::default() };
     let axioms = check_wire(bytes, limits, &mut db, true)?;
     Ok((db.prefix.len(), axioms))
 }
@@ -19,6 +19,7 @@ pub fn replay(bytes: &[u8], limits: Limits) -> Result<(usize, usize)> {
 pub fn replay_with_interning(bytes: &[u8], limits: Limits, intern: bool) -> Result<(usize, usize)> {
     let mut db = Arena::new(intern);
     db.skip_hashes = !intern;
+    db.no_fact_cache = true;
     let axioms = check_wire(bytes, limits, &mut db, false)?;
     Ok((db.prefix.len(), axioms))
 }
@@ -28,6 +29,7 @@ pub fn replay_with_interning(bytes: &[u8], limits: Limits, intern: bool) -> Resu
 /// Returns how many it compared.
 pub fn replay_doubting(bytes: &[u8], limits: Limits) -> Result<Doubts> {
     let mut db = Arena::new(true);
+    db.no_fact_cache = true;
     db.doubts = Some(Doubts::default());
     check_wire(bytes, limits, &mut db, false)?;
     Ok(db.doubts.unwrap_or_default())
@@ -37,6 +39,7 @@ impl Arena {
     /// Replay into a fresh arena, retaining the checked prefix for queries.
     pub fn from_wire(bytes: &[u8], limits: Limits, intern: bool) -> Result<Self> {
         let mut db = Self::new(intern);
+        db.no_fact_cache = true;
         check_wire(bytes, limits, &mut db, false)?;
         Ok(db)
     }

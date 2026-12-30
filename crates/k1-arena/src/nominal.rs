@@ -123,11 +123,20 @@ impl Arena {
                 self.validate_external(&ctor.result_indices, fuel)?;
             }
         }
-        self.transaction_metered(b.univ_params, fuel, |c| {
+        if let Some(range) = self.try_take_over_ind(b, fuel)? {
+            return Ok(range);
+        }
+        let start_fuel = fuel.remaining();
+        let range = self.transaction_metered(b.univ_params, fuel, |c| {
             let start = c.next()?;
             c.ind(b)?;
             Ok(start..c.next()?)
-        })
+        })?;
+        if !self.no_fact_cache && self.doubts.is_none() {
+            let steps = start_fuel - fuel.remaining();
+            self.record_ind(b, range.clone(), steps);
+        }
+        Ok(range)
     }
     /// Publish the family, projections and corecursor together on success.
     pub fn add_coind(&mut self, b: &CoIndDecl, fuel: u64) -> Result<std::ops::Range<u32>> {
@@ -142,11 +151,20 @@ impl Arena {
         self.validate_external(&b.params, fuel)?;
         self.validate_external(&b.indices, fuel)?;
         self.validate_fields(&b.fields, fuel)?;
-        self.transaction_metered(b.univ_params, fuel, |c| {
+        if let Some(range) = self.try_take_over_coind(b, fuel)? {
+            return Ok(range);
+        }
+        let start_fuel = fuel.remaining();
+        let range = self.transaction_metered(b.univ_params, fuel, |c| {
             let start = c.next()?;
             c.coind(b)?;
             Ok(start..c.next()?)
-        })
+        })?;
+        if !self.no_fact_cache && self.doubts.is_none() {
+            let steps = start_fuel - fuel.remaining();
+            self.record_coind(b, range.clone(), steps);
+        }
+        Ok(range)
     }
     /// The committed signature, before universe instantiation.
     pub fn decl_type(&self, id: u32) -> Result<E> {
@@ -168,6 +186,7 @@ impl Checker<'_> {
             params: self.params,
             ty,
             body: None,
+            fact: None,
         })?;
         self.db.kinds.insert(i, kind);
         Ok(())

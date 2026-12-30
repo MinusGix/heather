@@ -156,7 +156,7 @@ impl Arena {
         }
         Ok(live)
     }
-    fn reset_scratch(
+    pub(super) fn reset_scratch(
         &mut self,
         start: usize,
         levels: usize,
