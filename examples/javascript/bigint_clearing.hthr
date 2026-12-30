@@ -1,0 +1,30 @@
+// One iteration of x &= x - 1n, including x = 0n and negative BigInts.
+import self::bigint_bit_operator;
+
+namespace BitLoop {
+    theorem paired(op: Op, a, b: Bool, x, y: ℤ):
+        JSBigInt::bitwise(op, push(a, x), push(b, y)) = push(combine(op, a, b), JSBigInt::bitwise(op, x, y))
+    {
+        rw(recurrence, low, peel(a, x).left, peel(b, y).left, peel(a, x).right, peel(b, y).right, push);
+        by ring
+    }
+}
+
+namespace JSBigInt {
+    fn clear(x: ℤ) → ℤ { bitwise_and(x, subtract(x, 1)) }
+
+    theorem clear_even(q: ℤ): clear(2 * q) = 2 * clear(q) {
+        have a: 2 * q = BitLoop::push(false, q) := by ring;
+        have b: 2 * q - 1 = BitLoop::push(true, q - 1) := by ring;
+        rw(clear, subtract, bitwise_and, b, a, BitLoop::paired);
+        by ring
+    }
+
+    theorem clear_odd(q: ℤ): clear(2 * q + 1) = 2 * q {
+        have b: 2 * q + 1 - 1 = BitLoop::push(false, q) := by ring;
+        have same: bitwise(BAnd, q, q) = q := and_self(q);
+        have a: 2 * q + 1 = BitLoop::push(true, q) := Refl();
+        rw(clear, subtract, bitwise_and, b, a, BitLoop::paired, same);
+        by ring
+    }
+}

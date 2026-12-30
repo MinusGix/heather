@@ -1,0 +1,103 @@
+// How many set bits are visible in the low n bits of a BigInt?
+import self::bigint_clearing;
+import std::data::bitvec::count;
+
+namespace BigN {
+    theorem cons(n: ℕ, x: ℤ): word(Succ(n), x) = BCons(n, BitLoop::digit(x), word(n, x.shr(1))) {
+        BitVec::ext_bit_at(λ i => match i {
+            Zero() => λ h => {
+                have eq: x.shr(0) = x := BitLoop::shr_zero(x);
+                rw(read_bit(Succ(n), x, 0, h), eq);
+                Refl()
+            },
+            Succ(j) => λ h => {
+                have fits: j < n := by omega;
+                have eq := window_bit(n, 1, x, j, fits);
+                have size: n + 1 = Succ(n) := by omega;
+                rw(JSBigInt::read, size) in eq;
+                eq.symm
+            },
+        })
+    }
+
+    fn ones(n: ℕ, x: ℤ) → ℕ { word(n, x).count_ones() }
+
+    theorem count(n: ℕ, x: ℤ): ones(Succ(n), x) = Nat::of_bit(BitLoop::digit(x)) + ones(n, x.shr(1)) {
+        rw(ones, cons);
+        Refl()
+    }
+
+    theorem zero_bits(x: ℤ): ones(0, x) = 0 { rw(ones, empty(word(0, x))); BitVec::count_ones_zero(0) }
+
+    theorem even(n: ℕ, q: ℤ): ones(Succ(n), 2 * q) = ones(n, q) {
+        have eq: 2 * q = BitLoop::push(false, q) := by ring;
+        rw(eq, count, BitLoop::peel(false, q).left, BitLoop::peel(false, q).right);
+        Refl()
+    }
+
+    theorem odd(n: ℕ, q: ℤ): ones(Succ(n), 2 * q + 1) = Succ(ones(n, q)) {
+        have eq: 2 * q + 1 = BitLoop::push(true, q) := Refl();
+        rw(eq, count, BitLoop::peel(true, q).left, BitLoop::peel(true, q).right);
+        Refl()
+    }
+
+    theorem clear_count(n: ℕ): ∀ x: ℤ, ones(n, JSBigInt::clear(x)) = ones(n, x) - 1 {
+        match n {
+            Zero() => λ x => { rw(zero_bits, zero_bits); Refl() },
+            Succ(k) with (ih) => λ x => {
+                let q := x.shr(1);
+                if b: BitLoop::digit(x) {
+                    have form: x = 2 * q + 1 := BitLoop::odd_form(x, b);
+                    rw(form, JSBigInt::clear_odd, even, odd);
+                    by omega
+                } else {
+                    have form: x = 2 * q := BitLoop::even_form(x, b);
+                    rw(form, JSBigInt::clear_even, even, even, ih)
+                }
+            },
+        }
+    }
+}
+
+namespace JSBigInt {
+    fn repeated(n: ℕ) → ℤ → ℤ {
+        match n {
+            Zero() => λ x => x,
+            Succ(_) with (more) => λ x => more(clear(x)),
+        }
+    }
+
+    theorem even_tail(n: ℕ): ∀ x: ℤ, repeated(n, 2 * x) = 2 * repeated(n, x) {
+        match n {
+            Zero() => λ _ => Refl(),
+            Succ(k) with (ih) => λ x => { rw(repeated, clear_even); ih(clear(x)) },
+        }
+    }
+
+    theorem odd_tail(n: ℕ, x: ℤ): repeated(Succ(n), 2 * x + 1) = 2 * repeated(n, x) {
+        rw(repeated, clear_odd, even_tail)
+    }
+
+    theorem repeated_count(w, n: ℕ): ∀ x: ℤ, BigN::ones(w, repeated(n, x)) = BigN::ones(w, x) - n {
+        match n {
+            Zero() => λ x => { rw(repeated); by omega },
+            Succ(k) with (ih) => λ x => { rw(repeated, ih, BigN::clear_count); by omega },
+        }
+    }
+
+    theorem empty_iff(w, n: ℕ, x: ℤ): BigN::word(w, repeated(n, x)) = BitVec::zero(n := w) ↔ BigN::ones(w, x) <= n {
+        have eq := repeated_count(w, n, x);
+        ⟨
+            λ h => {
+                have zero: BigN::ones(w, repeated(n, x)) = 0 := {
+                    rw(BigN::ones, h, BitVec::count_ones_zero)
+                };
+                by omega
+            },
+            λ h => {
+                have zero: BigN::ones(w, repeated(n, x)) = 0 := by omega;
+                BitVec::eq_zero_of_count_ones_zero(w, _, zero)
+            },
+        ⟩
+    }
+}

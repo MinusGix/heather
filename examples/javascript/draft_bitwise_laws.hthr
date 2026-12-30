@@ -1,0 +1,35 @@
+// The draft reorders the dispatch and replaces calls on 0 or 1 with
+// operations on bits. Compare the two dispatch sites, including the one
+// after the loop. It alone controls the infinite sign extension.
+import self::draft_bitwise;
+import self::bigint_bit_laws;
+
+namespace DraftBits {
+    theorem truth(op: BitLoop::Op, x, y: Bool):
+        result_bit(op, x, y) = BitLoop::combine(op, x, y) ∧ sign_bit(op, x, y) = BitLoop::combine(op, x, y)
+    {
+        match op {
+            BAnd => ⟨Refl(), Refl()⟩,
+            BOr => ⟨Refl(), Refl()⟩,
+            BXor => ⟨Refl(), Refl()⟩,
+        }
+    }
+
+    theorem correct: BitLoop::Correct(machine) {
+        BitLoop::Correct::mk(λ _ _ => Refl(),
+            λ op s => BitLoop::body(op, s, _, truth(op, BitLoop::digit(s.x), BitLoop::digit(s.y)).left),
+            λ op s => BitLoop::output(op, s, _, truth(op, BitLoop::digit(s.x), BitLoop::digit(s.y)).right))
+    }
+
+    theorem lockstep(op: BitLoop::Op, n: ℕ, s: BitLoop::State):
+        BitLoop::run(machine, op, n, s) = BitLoop::run(JSBigInt::machine, op, n, s)
+    {
+        BitLoop::states(machine, correct, op, n, s)
+            .trans(BitLoop::states(JSBigInt::machine, BitLoop::released, op, n, s).symm)
+    }
+
+    theorem agreement(op: BitLoop::Op, x, y: ℤ): bitwise(op, x, y) = JSBigInt::bitwise(op, x, y) {
+        BitLoop::sound(machine, correct, op, x, y)
+            .trans(BitLoop::sound(JSBigInt::machine, BitLoop::released, op, x, y).symm)
+    }
+}

@@ -9,11 +9,12 @@ import re
 
 import size_steps as size
 import partial_arithmetic as numeric
+import bitwise_model
 import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls
 from contracts import TYPES
-from source import (ARRAY_AT, BIGINT, WIDTH_HEADERS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
+from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
                     INTERNAL_RECEIVERS, numbered)
 
 # Proxy and callable are overlapping classes. Keep their intersection
@@ -68,6 +69,7 @@ SLOTS = {
 }
 SLOT_NAMES = set(DATA_SLOTS) | set(PRIMITIVE_DATA) | {"PrivateElements", "Extensible", "Prototype"}
 CONSTANTS = {
+    **dict.fromkeys(bitwise_model.TOKENS, "BitwiseOperator"),
     **{"[[" + k + "]]": "SlotName" for k in SLOT_NAMES},
     "*+0*<sub>𝔽</sub>": "Number", "*-0*<sub>𝔽</sub>": "Number",
     "the empty String": "String", "a new empty List": "List<CodePoint>",
@@ -147,6 +149,9 @@ def infer(expr, variables, catalog):
             if argument(part, "List<SlotName>", variables, catalog)["refine"]:
                 raise ValueError("expected two lists of slot names")
         return "List<SlotName>"
+    if m := bitwise_model.DIGIT.fullmatch(expr):
+        argument(m[1], "MathInteger", variables, catalog)
+        return "BinaryDigit"
     if expr in CONSTANTS:
         return CONSTANTS[expr]
     if m := re.fullmatch(rf"-({VAR})", expr):
@@ -253,6 +258,8 @@ def guard(text):
         if not match:
             raise ValueError(f"unsupported test {text!r}")
         return "condition", match[1]
+    if bitwise_model.UNTIL.fullmatch(text):
+        return "condition", text.removeprefix("Repeat, until ").removesuffix(",")
     if text.startswith("Repeat, while "):
         return "condition", text.removeprefix("Repeat, while ").removesuffix(",")
     if text.startswith("Assert: "):
@@ -698,6 +705,8 @@ def check_rule(rule, catalog):
                     active.check_suppressed(site, data, catalog)
                 sites.append((site, data))
             result[path] = test, sites
+            if rule.clause == BITWISE_LOOP and bitwise_model.update(flow.declared, path, text, catalog):
+                continue
             if rule.clause in WIDTH_HEADERS and width_step(rule, flow, text, path, catalog):
                 if text.startswith("Return "):
                     flow = None
@@ -726,6 +735,14 @@ def check_rule(rule, catalog):
                     yes.declared[m[1]] = "Index"
                     yes.bounds[m[1]] = frozenset(yes.lengths[n] for n in m.groups()[1:])
                     block(path, yes)
+                elif rule.clause == BITWISE_LOOP and (m := bitwise_model.UNTIL.fullmatch(text)):
+                    if any(flow.declared.get(arg) != "MathInteger" for arg in m.groups()):
+                        raise ValueError("expected integer inputs to the bit loop")
+                    # The condition is the exit test. Only the loop-local
+                    # digits are discarded when control reaches the sign bit.
+                    after = block(path, flow.copy())
+                    if after is None or any(after.declared.get(k) != v for k, v in flow.declared.items()):
+                        raise ValueError("bit loop failed to preserve the types of its inputs")
                 elif text == "Repeat,":
                     block(path, yes)
                     flow = None

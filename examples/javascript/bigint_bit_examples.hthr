@@ -1,0 +1,37 @@
+// Finite-width and unbounded observations of the same loop.
+import self::bigint_masks;
+import self::bigint_power_test;
+import self::bigint_shift_program;
+import self::draft_bitwise_laws;
+
+namespace JSBigInt {
+    // -13n has low bits 0011 and an infinite leading run of ones.
+    theorem two_clears: BigN::word(4, repeated(2, -13)) = BitVec::zero(n := 4) {
+        empty_iff(4, 2, -13).mpr(le_refl(2))
+    }
+
+    theorem after_two(n: ℕ): repeated(n + 2, -13) = -OfNat(2 ^ (4 + n)) {
+        have count: BigN::ones(4, -13) = 2 := Refl();
+        have enough: BigN::ones(4, -13) <= n + 2 := by omega;
+        have step := tail(4, -13, Refl(), n + 2, enough);
+        have skip: n + 2 - BigN::ones(4, -13) = n := by omega;
+        rw(skip) in step;
+        step
+    }
+}
+
+namespace BigProgram {
+    // y() ^ y() need not be 0n. The calls can return 0n then 1n.
+    fn next → Unit → Eval<ℕ, ℤ> {
+        λ _ => Eval::mk(λ n => (Ok(OfNat(n)), Succ(n)))
+    }
+
+    fn one_bit → JSSize { Restricted::mk(1, Nat::pow_two_lt_mono(0, 53, by omega)) }
+
+    theorem reads_twice(vm: Calls<ℕ>, p: NumericText::Policy):
+        interpret(Apply(Narrow(false, one_bit), Combine(XorBits, Source(()), Source(()))),
+            bigint(vm, 0, p), next).run(0) = (Ok(1), 2)
+    {
+        observe(Combine(XorBits, Source(()), Source(())), vm, 0, p, false, one_bit, next, 0)
+    }
+}

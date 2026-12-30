@@ -1,0 +1,88 @@
+// Compact witnesses for large inputs. A field of k ones or zeros can be
+// attached to any higher bits, including a negative sign extension.
+import self::bigint_clearing;
+
+namespace BitLoop {
+    fn fill(k: ℕ, b: Bool, x: ℤ) → ℤ {
+        OfNat(2 ^ k) * (x + weight(b)) - weight(b)
+    }
+
+    theorem fill_zero(b: Bool, x: ℤ): fill(0, b, x) = x { rw(fill); by ring }
+
+    theorem fill_succ(k: ℕ, b: Bool, x: ℤ): fill(Succ(k), b, x) = push(b, fill(k, b, x)) {
+        have power: OfNat(2 ^ Succ(k)) = 2 * OfNat(2 ^ k) := Int::of_nat_pow_add(2, 1, k);
+        rw(fill, power, push);
+        by ring
+    }
+
+    theorem run_bits(op: Op, n: ℕ, a, b: Bool, x, y: ℤ):
+        JSBigInt::bitwise(op, fill(n, a, x), fill(n, b, y)) = fill(n, combine(op, a, b), JSBigInt::bitwise(op, x, y))
+    {
+        match n {
+            Zero() => { rw(fill_zero, fill_zero, fill_zero) },
+            Succ(k) with (ih) => { rw(fill_succ, fill_succ, fill_succ, paired, ih) },
+        }
+    }
+
+    theorem terminal(op: Op, a, b: Bool): JSBigInt::bitwise(op, -weight(a), -weight(b)) = -weight(combine(op, a, b)) {
+        have tail: ∀ c: Bool, end(-weight(c)) := λ c => match c {
+            true => Refl(),
+            false => Refl(),
+        };
+        have digit_end: ∀ c: Bool, digit(-weight(c)) = c := λ c => match c {
+            true => Refl(),
+            false => Refl(),
+        };
+        rw(result, sign(op, _, _, _, tail(a), tail(b)), low, digit_end, digit_end)
+    }
+}
+
+namespace LogicProbe {
+    inductive Pattern {
+        Signs(a, b: Bool),
+        Field(k: ℕ, a, b: Bool, rest: Pattern),
+    }
+
+    struct Answer {
+        both: ℤ,
+        either: ℤ,
+        different: ℤ,
+    }
+
+    generate decidable_eq(Answer);
+
+    fn read(p: Pattern, f: Bool → Bool → Bool) → ℤ {
+        match p {
+            Signs(a, b) => -BitLoop::weight(f(a, b)),
+            Field(k, a, b, _) with (high) => BitLoop::fill(k, f(a, b), high),
+        }
+    }
+
+    fn left(p: Pattern) → ℤ { read(p, λ a _ => a) }
+
+    fn right(p: Pattern) → ℤ { read(p, λ _ b => b) }
+
+    fn out(p: Pattern, op: BitLoop::Op) → ℤ { read(p, BitLoop::combine(op)) }
+
+    fn observe(p: Pattern) → Answer {
+        let x := left(p);
+        let y := right(p);
+        Answer::mk(JSBigInt::bitwise_and(x, y), JSBigInt::bitwise_or(x, y), JSBigInt::bitwise_xor(x, y))
+    }
+
+    theorem law(p: Pattern, op: BitLoop::Op): JSBigInt::bitwise(op, left(p), right(p)) = out(p, op) {
+        match p {
+            Signs(a, b) => BitLoop::terminal(op, a, b),
+            Field(k, a, b, tail) with (ih) => {
+                let f := BitLoop::fill(k, BitLoop::combine(op, a, b));
+                BitLoop::run_bits(op, k, a, b, left(tail), right(tail)).trans(cong_fn(f, ih))
+            },
+        }
+    }
+
+    theorem sample(p: Pattern): observe(p) = Answer::mk(out(p, BAnd), out(p, BOr), out(p, BXor)) {
+        have expand: observe(p) = Answer::mk(JSBigInt::bitwise(BAnd, left(p), right(p)),
+            JSBigInt::bitwise(BOr, left(p), right(p)), JSBigInt::bitwise(BXor, left(p), right(p))) := Refl();
+        rw(expand, law, law, law)
+    }
+}

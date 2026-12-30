@@ -1,0 +1,68 @@
+// Masking a BigInt is exactly the unsigned cast, even across zero.
+import self::bigint_popcount;
+
+namespace BigN {
+    theorem prepend(n: ℕ, x: ℤ): unsigned(Succ(n), x) = BitLoop::push(BitLoop::digit(x), unsigned(n, x.shr(1))) {
+        have body: ∀ b: Bool, ∀ a: BitVec(n), OfNat(BCons(n, b, a).to_nat()) = BitLoop::push(b, OfNat(a.to_nat())) :=
+            λ b a => {
+                have eq: OfNat(BCons(n, b, a).to_nat()) = OfNat(Nat::of_bit(b)) + OfNat(a.to_nat()) * 2 := Refl();
+                rw(eq, BitLoop::push);
+                match b {
+                    true => by ring,
+                    false => by ring,
+                }
+            };
+        rw(unsigned_word, unsigned_word, cons);
+        body(_, _)
+    }
+}
+
+namespace JSBigInt {
+    theorem and_zero(x: ℤ): bitwise_and(x, 0) = 0 {
+        BigN::all_words(_, _, λ n => {
+            have zero: BigN::word(n, 0) = BitVec::zero(n := n) := BitVec::of_nat_zero(n);
+            rw(bitwise_and, BigN::word_bitwise, zero);
+            BitVec::band_zero_r(n, BigN::word(n, x))
+        })
+    }
+
+    fn mask(k: ℕ) → ℤ { subtract(left_shift(1, OfNat(k)), 1) }
+
+    theorem mask_succ(k: ℕ): mask(Succ(k)) = BitLoop::push(true, mask(k)) {
+        have power: OfNat(2 ^ Succ(k)) = 2 * OfNat(2 ^ k) := Int::of_nat_pow_add(2, 1, k);
+        rw(mask, subtract, left, left, power);
+        by ring
+    }
+
+    priv theorem keep(b: Bool): BitLoop::combine(BAnd, b, true) = b {
+        match b {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem mask_low(k: ℕ): ∀ x: ℤ, bitwise_and(x, mask(k)) = BigN::unsigned(k, x) {
+        match k {
+            Zero() => λ x => and_zero(x).trans(BigN::zero_width(false, x).symm),
+            Succ(n) with (ih) => λ x => {
+                have pair: bitwise_and(x, mask(Succ(n))) =
+                    BitLoop::push(BitLoop::digit(x), bitwise_and(x.shr(1), mask(n))) := {
+                        have step := BitLoop::paired(BAnd, BitLoop::digit(x), true, x.shr(1), mask(n));
+                        rw(-BitLoop::expand, -mask_succ, keep) in step;
+                        step
+                    };
+                rw(pair, ih, BigN::prepend)
+            },
+        }
+    }
+}
+
+namespace Calls {
+    theorem mask_uint<S>(vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, w: JSSize, x: ℤ, s: S):
+        vm.narrow(symbol, p, false, Number(w.number()), BigInt(x)).run(s)
+        = (Ok(JSBigInt::bitwise_and(x, JSBigInt::mask(w.value))), s)
+    {
+        rw(JSBigInt::mask_low);
+        vm.width_bigint(symbol, p, false, w, x, s)
+    }
+}

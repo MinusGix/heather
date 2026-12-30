@@ -1,0 +1,85 @@
+// Each loop iteration removes a low digit before dividing. Prove that
+// subtraction exact even for negative BigInts.
+import self::bigint_loop;
+
+namespace BitLoop {
+    theorem mod_two(x: ℤ): weight(digit(x)) = x % 2 {
+        have bounds := Int::mod_bounds(x, b := OfNat(2), by linarith);
+        rw(digit);
+        if one: x % 2 == 1 {
+            one.symm
+        } else {
+            if pos: 0 < x % 2 {
+                have hi: x % 2 <= 1 := by linarith(Int::add_one_le(bounds.right));
+                have eq: x % 2 = 1 := Int::le_antisym_raw(_, _, hi, Int::add_one_le(pos));
+                false_elim(one(eq))
+            } else {
+                have hi: x % 2 <= 0 := by linarith(pos);
+                have eq: x % 2 = 0 := Int::le_antisym_raw(_, _, hi, bounds.left);
+                eq.symm
+            }
+        }
+    }
+
+    theorem split(x: ℤ): x = 2 * x.shr(1) + weight(digit(x)) {
+        rw(-BigShift::floor, mod_two);
+        Int::div_add_mod(x, 2).symm
+    }
+
+    theorem consume(x: ℤ): (x - weight(digit(x))) / 2 = x.shr(1) {
+        have eq: x - weight(digit(x)) = 2 * x.shr(1) + 0 := by ring(split(x));
+        Int::div_mod_unique(eq, zero_le_of_nat(0), by linarith).left
+    }
+
+    theorem body(op: Op, s: State, b: Bool, eq: b = low(op, s.x, s.y)):
+        State::mk((s.x - weight(digit(s.x))) / 2, (s.y - weight(digit(s.y))) / 2,
+            s.result + OfNat(2 ^ s.shift) * weight(b), s.shift + 1) = move(op, s)
+    {
+        rw(consume, consume, eq);
+        Refl()
+    }
+
+    theorem output(op: Op, s: State, b: Bool, eq: b = low(op, s.x, s.y)):
+        (if b { s.result - OfNat(2 ^ s.shift) } else { s.result }) = close(op, s)
+    {
+        rw(eq);
+        Refl()
+    }
+
+    theorem truth(op: Op, x, y: Bool):
+        JSBigInt::result_bit(op, x, y) = combine(op, x, y) ∧ JSBigInt::sign_bit(op, x, y) = combine(op, x, y)
+    {
+        match op {
+            BAnd => match x {
+                true => match y {
+                    true => ⟨Refl(), Refl()⟩,
+                    false => ⟨Refl(), Refl()⟩,
+                },
+                false => ⟨Refl(), Refl()⟩,
+            },
+            BOr => match x {
+                false => match y {
+                    true => ⟨Refl(), Refl()⟩,
+                    false => ⟨Refl(), Refl()⟩,
+                },
+                true => ⟨Refl(), Refl()⟩,
+            },
+            BXor => match x {
+                true => match y {
+                    true => ⟨Refl(), Refl()⟩,
+                    false => ⟨Refl(), Refl()⟩,
+                },
+                false => match y {
+                    true => ⟨Refl(), Refl()⟩,
+                    false => ⟨Refl(), Refl()⟩,
+                },
+            },
+        }
+    }
+
+    theorem released: Correct(JSBigInt::machine) {
+        Correct::mk(λ _ _ => Refl(),
+            λ op s => body(op, s, _, truth(op, digit(s.x), digit(s.y)).left),
+            λ op s => output(op, s, _, truth(op, digit(s.x), digit(s.y)).right))
+    }
+}

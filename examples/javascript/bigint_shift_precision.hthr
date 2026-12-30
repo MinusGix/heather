@@ -1,7 +1,7 @@
 // Pre-truncation is valid precisely when the observed result depends only on
 // the retained bits. The signs of both casts are immaterial.
 import self::bigint_dependence;
-import self::bigint_shift_bits;
+import self::bigint_shift_right;
 
 namespace BigN {
     theorem casts_iff(outer, inner: Bool, m, n: ℕ, f: ℤ → ℤ):
@@ -36,28 +36,6 @@ namespace JSBigInt {
             λ x => { rw(left); by ring };
         rw(BigN::determines_congr(m, n, λ x => left_shift(x, OfNat(k)), λ x => OfNat(2 ^ k) * x + 0, eq),
             BigN::casts_iff(false, false, m, n, _), BigN::scale_iff, add_comm(k, m))
-    }
-
-    // Translation by a multiple of the window end changes the quotient by a
-    // multiple of 2^n. The same Euclidean remainder works for both inputs.
-    theorem right_low(n, k: ℕ, x, y: ℤ, eq: BigN::word(n + k, x) = BigN::word(n + k, y)):
-        BigN::word(n, signed_right_shift(x, OfNat(k))) = BigN::word(n, signed_right_shift(y, OfNat(k)))
-    {
-        let d := OfNat(2 ^ k);
-        have delta := BigN::word_iff(n + k, x, y).mp(eq);
-        have step := delta.equation;
-        rw(Int::of_nat_pow_add) in step;
-        have bounds := Int::mod_bounds(y, b := d, Int::of_nat_lt(0, _, pow_two_pos(k)));
-        have qr: x = d * (y / d + delta.factor * OfNat(2 ^ n)) + y % d := by ring(step, Int::div_add_mod(y, d));
-        rw(right, right, BigN::word_iff);
-        Congruent::mk(delta.factor, Int::div_mod_unique(qr, bounds.left, bounds.right).left)
-    }
-
-    theorem right_undo(x: ℤ, k: ℕ): signed_right_shift(left_shift(x, OfNat(k)), OfNat(k)) = x {
-        let d := OfNat(2 ^ k);
-        rw(right, left);
-        Int::div_mod_unique(a := x * d, b := d, q := x, r := OfNat(0), by ring,
-            zero_le_of_nat(0), Int::of_nat_lt(0, _, pow_two_pos(k))).left
     }
 
     // The bit at k+n-1 is visible even when all lower bits vanish.

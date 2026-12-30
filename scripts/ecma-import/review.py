@@ -11,6 +11,7 @@ import sys
 
 import draft
 import fixed_width
+import bitwise_model
 import loose
 import numeric_grammar
 import unicode_model
@@ -20,7 +21,7 @@ import safe_notes
 from assignment import assignment
 from conversions import expand_coercible, expand_table
 from source import ARRAY_AT, INDEX_BUILTINS, STRING_BUILTINS, ARGUMENT, VALUE_RESULT
-from source import (CORRECTIONS, DATE, DIRECTORY, HEADERS, INITIALIZE, REVISION, ROOT, TARGET, TYPEOF, UPSERT, Correction, clauses, correct,
+from source import (BITWISE_LOOP, DIGIT_HEADERS, CORRECTIONS, DATE, DIRECTORY, HEADERS, INITIALIZE, REVISION, ROOT, TARGET, TYPEOF, UPSERT, Correction, clauses, correct,
                     numbered, pinned_snapshot, read_algorithms)
 from translate import VALUES, WEB_HOST, WEB_LABEL, emit, generate, verify
 from type_queries import TYPE_LABEL
@@ -191,6 +192,7 @@ import bigint_width;
 import bigint_arithmetic;
 import bigint_partial;
 import bigint_shifts;
+import bigint_bitwise;
 import constructors;
 import creation;
 import realms;
@@ -223,6 +225,12 @@ import references;"""]
         if restrictions is not None:
             restrictions.append(note)
         parts.append("// " + note)
+    inline = bitwise_model.inlined(text)
+    if inline:
+        headers = {k: v for k, v in headers.items() if k not in DIGIT_HEADERS}
+        pinned = bitwise_model.SNAPSHOT.read_text(encoding="utf-8")
+        verify({bitwise_model.OUTPUT: bitwise_model.generate(pinned, draft.REVISION)})
+        parts.append("// Compare both dispatches using DraftBits::agreement.\nimport draft_bitwise_laws;")
     rules = read_algorithms(text, headers=headers)
     if corrections is None:
         corrections = pending(rules)
@@ -262,6 +270,14 @@ import references;"""]
         for fix in corrections:
             if rule.key == (fix.clause, fix.production) or (rule.clause == DATE and fix.clause == draft.VALIDATE):
                 parts.append(f"// Correction: {fix.reason}\n// - {fix.before}\n// + {fix.after}")
+        if digest == ES2025 and rule.clause in DIGIT_HEADERS:
+            # Every preceding true arm returns, so the remaining path
+            # reaches each following test only when the earlier tests fail.
+            first, *rest, last = rule.steps
+            if not all(s.startswith("1. Else if ") for s in rest) or not last.startswith("1. Else, return "):
+                raise ValueError(f"{rule.name}: expected the earlier digit dispatch")
+            rule = replace(rule, steps=(first, *(s.replace("1. Else if ", "1. If ", 1) for s in rest),
+                                        last.replace("1. Else, return ", "1. Return ", 1)))
         if digest == ES2025 and rule.name in ("Number.isFinite", "Number.isNaN"):
             # The preceding arm returns, so only the false path gets here.
             first, second, last = rule.steps
@@ -309,6 +325,8 @@ import references;"""]
             if restrictions is not None:
                 restrictions.append("For =, only simple targets and patterns pass the earlier syntax check.")
             definition = assignment(rule, VALUES, simple_only=True).emit()
+        elif rule.clause == BITWISE_LOOP and inline:
+            definition = bitwise_model.loop(rule, draft=True)
         elif rule.clause in INDEX_BUILTINS and any("Set " in s for s in rule.steps):
             # The draft overwrites the argument only after reading it.
             definition = index_model.access(rule, draft=True).emit()
@@ -339,7 +357,12 @@ def review(candidate, diff):
     for clause, name in absent.items():
         print(f"Added since the candidate edition: {name} (#{clause}).")
         del before[clause]
-    after = clauses(candidate.decode("utf-8"), before)
+    text = candidate.decode("utf-8")
+    inlined = DIGIT_HEADERS if bitwise_model.inlined(text) else {}
+    for clause, name in inlined.items():
+        print(f"Replaced by single-bit operations in BigIntBitwiseOp: {name} (#{clause}).")
+        del before[clause]
+    after = clauses(text, before)
     changed = [k for k in before if before[k] != after[k]]
     print(f"{len(changed)} of {len(before)} selected clauses changed, including prose.")
     for clause in changed:
@@ -364,7 +387,7 @@ def review(candidate, diff):
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
     for restriction in restrictions:
         print(restriction)
-    count = len(rules) - len(restrictions) - len(absent)
+    count = len(rules) - len(restrictions) - len(absent) - len(inlined)
     scope = f" Restricted comparisons passed for {len(restrictions)} more." if restrictions else ""
     print(f"{count} translated bodies agree.{scope} Review the surrounding text separately.")
 

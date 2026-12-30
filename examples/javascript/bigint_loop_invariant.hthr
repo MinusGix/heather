@@ -1,0 +1,167 @@
+// Fold the digits least significant first. At depth zero the remaining
+// digit determines an infinite sign extension of 0 or -1.
+import self::bigint_loop_bound;
+
+namespace BitLoop {
+    fn fold(op: Op, n: ℕ) → ℤ → ℤ → ℤ {
+        match n {
+            Zero() => λ x y => -weight(low(op, x, y)),
+            Succ(_) with (rest) => λ x y => weight(low(op, x, y)) + 2 * rest(x.shr(1), y.shr(1)),
+        }
+    }
+
+    theorem fixed(x: ℤ): end(x) → x.shr(1) = x {
+        match x {
+            OfNat(m) => match m {
+                Zero() => λ _ => Refl(),
+                Succ(n) => λ h => { have bad: false = true := h; by ground(bad) },
+            },
+            NegSucc(m) => match m {
+                Zero() => λ _ => Refl(),
+                Succ(n) => λ h => { have bad: false = true := h; by ground(bad) },
+            },
+        }
+    }
+
+    theorem carry(b: ℤ): b + 2 * -b = -b { by ring }
+
+    theorem sign(op: Op, n: ℕ, x, y: ℤ, a: end(x), b: end(y)): fold(op, n, x, y) = -weight(low(op, x, y)) {
+        match n {
+            Zero() => Refl(),
+            Succ(k) with (ih) => { rw(fold, fixed(x, a), fixed(y, b), ih); carry(_) },
+        }
+    }
+
+    theorem close_eq(op: Op, s: State): close(op, s) = s.result + OfNat(2 ^ s.shift) * -weight(low(op, s.x, s.y)) {
+        rw(close);
+        match low(op, s.x, s.y) {
+            true => by ring,
+            false => by ring,
+        }
+    }
+
+    // Move the coefficient and shift forward before using the induction
+    // hypothesis. The tail at the new offset carries twice the weight.
+    priv theorem scale(a, p, b, t: ℤ): a + p * b + (p * 2) * t = a + p * (b + 2 * t) { by ring }
+
+    theorem invariant(op: Op, n: ℕ):
+        ∀ s: State, close(op, run(reference, op, n, s)) = s.result + OfNat(2 ^ s.shift) * fold(op, n, s.x, s.y)
+    {
+        match n {
+            Zero() => λ s => close_eq(op, s),
+            Succ(k) with (ih) => λ s => {
+                rw(unroll);
+                if done: end(s.x) && end(s.y) {
+                    rw(sign(op, Succ(k), s.x, s.y, done.left, done.right));
+                    close_eq(op, s)
+                } else {
+                    rw(ih);
+                    have power: OfNat(2 ^ move(op, s).shift) = OfNat(2 ^ s.shift) * 2 :=
+                        Int::of_nat_pow_add(2, s.shift, 1);
+                    rw(power);
+                    scale(s.result, OfNat(2 ^ s.shift), weight(low(op, s.x, s.y)), fold(op, k, s.x.shr(1), s.y.shr(1)))
+                }
+            },
+        }
+    }
+
+    theorem result(op: Op, x, y: ℤ): JSBigInt::bitwise(op, x, y) = fold(op, depth(x, y), x, y) {
+        let n := depth(x, y);
+        let start := State::mk(x, y, 0, 0);
+        let z := fold(op, n, x, y);
+        have initial: 0 + 1 * z = z := by ring;
+        sound(JSBigInt::machine, released, op, x, y).trans(invariant(op, n, start)).trans(initial)
+    }
+
+    priv theorem advance(op: Op, n: ℕ, x, y: ℤ):
+        depth(x, y) <= n → fold(op, n, x, y) = weight(low(op, x, y)) + 2 * fold(op, n - 1, x.shr(1), y.shr(1))
+    {
+        match n {
+            Zero() => λ bound => {
+                have h := finished(x, y).mpr(by omega);
+                rw(fixed(x, h.left), fixed(y, h.right));
+                carry(weight(low(op, x, y))).symm
+            },
+            Succ(k) => λ _ => {
+                have pred: Succ(k) - 1 = k := by omega;
+                rw(pred);
+                Refl()
+            },
+        }
+    }
+
+    theorem recurrence(op: Op, x, y: ℤ):
+        JSBigInt::bitwise(op, x, y) = weight(low(op, x, y)) + 2 * JSBigInt::bitwise(op, x.shr(1), y.shr(1))
+    {
+        rw(result, result, drop);
+        advance(op, depth(x, y), x, y, le_refl(_))
+    }
+
+    fn push(b: Bool, x: ℤ) → ℤ { 2 * x + weight(b) }
+
+    theorem expand(x: ℤ): x = push(digit(x), x.shr(1)) { split(x) }
+
+    theorem odd_form(x: ℤ, one: digit(x) = true): x = 2 * x.shr(1) + 1 {
+        have p := split(x);
+        rw(one) in p;
+        p
+    }
+
+    theorem even_form(x: ℤ, zero: digit(x) = false): x = 2 * x.shr(1) {
+        have p := split(x);
+        rw(zero) in p;
+        by ring(p)
+    }
+
+    theorem peel(b: Bool, x: ℤ): digit(push(b, x)) = b ∧ push(b, x).shr(1) = x {
+        have small: 0 <= weight(b) ∧ weight(b) < 2 := match b {
+            true => ⟨zero_le_of_nat(1), Int::of_nat_lt(1, 2, le_refl(2))⟩,
+            false => ⟨zero_le_of_nat(0), Int::of_nat_lt(0, 2, by omega)⟩,
+        };
+        have parts := Int::div_mod_unique(a := push(b, x), b := OfNat(2), q := x, r := weight(b),
+            Refl(), small.left, small.right);
+        have first: digit(push(b, x)) = b := {
+            rw(digit, parts.right);
+            match b {
+                true => Refl(),
+                false => Refl(),
+            }
+        };
+        ⟨first, BigShift::floor(push(b, x), 1).symm.trans(parts.left)⟩
+    }
+
+    theorem digits(op: Op, x, y: ℤ):
+        digit(JSBigInt::bitwise(op, x, y)) = low(op, x, y)
+            ∧ JSBigInt::bitwise(op, x, y).shr(1) = JSBigInt::bitwise(op, x.shr(1), y.shr(1))
+    {
+        let z := JSBigInt::bitwise(op, x, y);
+        let b := low(op, x, y);
+        let q := JSBigInt::bitwise(op, x.shr(1), y.shr(1));
+        have eq: z = push(b, q) := by ring(recurrence(op, x, y));
+        rw(eq);
+        peel(b, q)
+    }
+
+    theorem shr_zero(x: ℤ): x.shr(0) = x {
+        match x {
+            OfNat(_) => Refl(),
+            NegSucc(_) => Refl(),
+        }
+    }
+
+    theorem shr_succ(x: ℤ, k: ℕ): x.shr(Succ(k)) = x.shr(k).shr(1) {
+        match x {
+            OfNat(_) => Refl(),
+            NegSucc(_) => Refl(),
+        }
+    }
+
+    theorem shift(op: Op, x, y: ℤ, k: ℕ):
+        JSBigInt::bitwise(op, x, y).shr(k) = JSBigInt::bitwise(op, x.shr(k), y.shr(k))
+    {
+        match k {
+            Zero() => { rw(shr_zero, shr_zero, shr_zero) },
+            Succ(i) with (ih) => { rw(shr_succ, ih, shr_succ, shr_succ); digits(op, x.shr(i), y.shr(i)).right },
+        }
+    }
+}

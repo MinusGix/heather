@@ -1,0 +1,41 @@
+// Translated from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/draft.py --write.
+import self::bigint_bits_kernel;
+
+// ECMA-262 draft #sec-bigintbitwiseop
+fn DraftBits::result_bit(op: BitLoop::Op, x, y: Bool) → Bool {
+    match op {
+        BAnd => x && y,
+        BOr => x || y,
+        BXor => x.xor(y),
+    }
+}
+
+fn DraftBits::sign_bit(op: BitLoop::Op, x, y: Bool) → Bool {
+    match op {
+        BAnd => x && y,
+        BOr => x || y,
+        BXor => x.xor(y),
+    }
+}
+
+fn DraftBits::stop(x, y: ℤ) → Bool { (x == 0 || x == -1) && (y == 0 || y == -1) }
+
+fn DraftBits::step(op: BitLoop::Op, s: BitLoop::State) → BitLoop::State {
+    let x: Bool := s.x % 2 == 1;
+    let y: Bool := s.y % 2 == 1;
+    let r := s.result + OfNat(2 ^ s.shift) * BitLoop::weight(DraftBits::result_bit(op, x, y));
+    let i := s.shift + 1;
+    BitLoop::State::mk((s.x - BitLoop::weight(x)) / 2, (s.y - BitLoop::weight(y)) / 2, r, i)
+}
+
+fn DraftBits::finish(op: BitLoop::Op, s: BitLoop::State) → ℤ {
+    let sign := DraftBits::sign_bit(op, s.x % 2 == 1, s.y % 2 == 1);
+    if sign { s.result - OfNat(2 ^ s.shift) } else { s.result }
+}
+
+fn DraftBits::machine → BitLoop::Machine {
+    BitLoop::Machine::mk(DraftBits::stop, DraftBits::step, DraftBits::finish)
+}
+
+fn DraftBits::bitwise(op: BitLoop::Op, x, y: ℤ) → ℤ { BitLoop::evaluate(DraftBits::machine, op, x, y) }

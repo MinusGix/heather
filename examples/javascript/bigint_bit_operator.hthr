@@ -1,0 +1,49 @@
+// Equality at every finite width detects equality of unbounded BigInts.
+// Use it to lift word identities without fixing a machine size.
+import self::bigint_bit_words;
+import self::bigint_fast;
+import self::bigint_polynomial;
+
+namespace BigN {
+    theorem all_words(x, y: ℤ, eq: ∀ n: ℕ, word(n, x) = word(n, y)): x = y {
+        let n := Nat::max(signed_bits(x), signed_bits(y));
+        have left := minimum_width(n, x).mpr(le_max_l(_, _));
+        have right := minimum_width(n, y).mpr(le_max_r(_, _));
+        have same := cast_iff(true, n, x, y).mpr(word_iff(n, x, y).mp(eq(n)));
+        left.symm.trans(same).trans(right)
+    }
+}
+
+namespace JSBigInt {
+    theorem distribute_right(op: BitLoop::Op, x, y: ℤ, k: ℕ):
+        signed_right_shift(bitwise(op, x, y), OfNat(k))
+        = bitwise(op, signed_right_shift(x, OfNat(k)), signed_right_shift(y, OfNat(k)))
+    {
+        rw(read, read, read, BitLoop::shift)
+    }
+
+    theorem and_self(x: ℤ): bitwise_and(x, x) = x {
+        BigN::all_words(_, _, λ n => BigN::word_bitwise(BAnd, n, x, x).trans(BitVec::band_self(n, BigN::word(n, x))))
+    }
+
+    theorem or_self(x: ℤ): bitwise_or(x, x) = x {
+        BigN::all_words(_, _, λ n => BigN::word_bitwise(BOr, n, x, x).trans(BitVec::bor_self(n, BigN::word(n, x))))
+    }
+
+    theorem xor_self(x: ℤ): bitwise_xor(x, x) = 0 {
+        BigN::all_words(_, _, λ n => BigN::word_bitwise(BXor, n, x, x)
+            .trans(BitVec::xor_self(n, BigN::word(n, x))).trans(BitVec::of_nat_zero(n).symm))
+    }
+
+    theorem xor_cancel(x, y: ℤ): bitwise_xor(bitwise_xor(x, y), y) = x {
+        BigN::all_words(_, _, λ n => {
+            let a := BigN::word(n, x);
+            let b := BigN::word(n, y);
+            rw(bitwise_xor, BigN::word_bitwise, BigN::word_bitwise);
+            have eq: a.bxor(b).bxor(b) = a := {
+                rw(BitVec::bxor_assoc, BitVec::xor_self, BitVec::bxor_zero_r)
+            };
+            eq
+        })
+    }
+}

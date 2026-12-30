@@ -16,6 +16,7 @@ import bigint_model
 import arithmetic_model
 import partial_arithmetic
 import shift_model
+import bitwise_model
 import constructor_model
 import creation_model
 import realm_model
@@ -44,6 +45,7 @@ from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVER
                     UNBOX_HEADERS, UNBOX,
                     BIGINT_HEADERS, BIGINT_CONVERSIONS, WIDTH_HEADERS, BIGINT_WIDTH,
                     ARITHMETIC_HEADERS, BIGINT_ARITHMETIC, PARTIAL_HEADERS, BIGINT_PARTIAL, SHIFT_HEADERS, BIGINT_SHIFTS,
+                    BITWISE_HEADERS, BIGINT_BITWISE,
                     CONSTRUCTOR_HEADERS, CONSTRUCTORS,
                     CREATION_HEADERS, CREATION,
                     REALM_HEADERS, REALMS,
@@ -391,6 +393,8 @@ def emit(algorithm):
             return creation_model.operation(algorithm), None
         if algorithm.clause in CONSTRUCTOR_HEADERS:
             return constructor_model.operation(algorithm), None
+        if algorithm.clause in BITWISE_HEADERS:
+            return bitwise_model.operation(algorithm), None
         if algorithm.clause in SHIFT_HEADERS:
             return shift_model.operation(algorithm), None
         if algorithm.clause in PARTIAL_HEADERS:
@@ -458,6 +462,8 @@ def emit(algorithm):
 
 
 def destination(algorithm):
+    if algorithm.clause in BITWISE_HEADERS:
+        return BIGINT_BITWISE
     if algorithm.clause in SHIFT_HEADERS:
         return BIGINT_SHIFTS
     if algorithm.clause in PARTIAL_HEADERS:
@@ -533,6 +539,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
               (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),
               (BIGINT_ARITHMETIC, "values"), (BIGINT_PARTIAL, "records"), (BIGINT_SHIFTS, "values"),
+              (BIGINT_BITWISE, "bigint_bits_kernel"),
               (BIGINT_WIDTH, "bigint_bits"), (UNBOX, "primitive_slots"), (PREDICATES, "integral_number"),
                (POSITION, "truncation"), (STRING_ACCESS, "string_offsets"), (LENGTHS, "size_data"),
               (ENCODING, "unicode_data"), (CODE_POINTS, "encoding"), (WELL_FORMED, "conversions"),

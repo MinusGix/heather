@@ -1,0 +1,68 @@
+// The classic power-of-two test does not require a positivity check
+// for BigInts. The zero check is essential.
+import self::bigint_clearing_laws;
+
+namespace JSBigInt {
+    priv theorem nonzero(x: ℤ, pos: 0 < x): x ≠ 0 {
+        λ zero => { rw(zero) in pos; by linarith }
+    }
+
+    priv theorem halve(q: ℤ, eq: 2 * q = 0): q = 0 {
+        Int::mul_cancel_l(2, q, 0, nonzero(2, by linarith), by ring(eq))
+    }
+
+    priv theorem sufficient(k: ℕ): clear(OfNat(2 ^ k)) = 0 {
+        match k {
+            Zero() => clear_odd(0),
+            Succ(m) with (ih) => {
+                have pow: OfNat(2 ^ Succ(m)) = 2 * OfNat(2 ^ m) := Int::of_nat_pow_add(2, 1, m);
+                rw(pow, clear_even, ih);
+                by ring
+            },
+        }
+    }
+
+    priv theorem detect(n: ℕ): ∀ x: ℤ, BitLoop::height(x) <= n → x ≠ 0 → clear(x) = 0 → ∃ k: ℕ, x = OfNat(2 ^ k) {
+        match n {
+            Zero() => λ x small nz done => {
+                have nonneg := halts(x, 1).mp(done).left;
+                have stop := BitLoop::stable(x).mpr(by omega);
+                rw(BitLoop::end) in stop;
+                if zero: x == 0 {
+                    false_elim(nz(zero))
+                } else {
+                    if minus: x == -1 {
+                        rw(minus) in nonneg;
+                        false_elim(by linarith(nonneg))
+                    } else {
+                        false_elim(by ground(stop, zero, minus))
+                    }
+                }
+            },
+            Succ(m) with (ih) => λ x small nz done => {
+                let q := x.shr(1);
+                if b: BitLoop::digit(x) {
+                    have form: x = 2 * q + 1 := BitLoop::odd_form(x, b);
+                    rw(form, clear_odd) in done;
+                    have single: x = OfNat(1) := by ring(form, halve(q, done));
+                    ⟨0, single⟩
+                } else {
+                    have form: x = 2 * q := BitLoop::even_form(x, b);
+                    rw(form, clear_even) in done;
+                    have short: BitLoop::height(q) <= m := { rw(BitLoop::shorten); by omega };
+                    have ne: q ≠ 0 := λ eq => nz(by ring(form, eq));
+                    have ⟨k, power⟩ := ih(q, short, ne, halve(_, done));
+                    ⟨Succ(k), form.trans(cong_fn(λ z => 2 * z, power)).trans(Int::of_nat_pow_add(2, 1, k).symm)⟩
+                }
+            },
+        }
+    }
+
+    theorem power_of_two(x: ℤ): x ≠ 0 ∧ clear(x) = 0 ↔ ∃ k: ℕ, x = OfNat(2 ^ k) {
+        ⟨λ h => detect(BitLoop::height(x), x, le_refl(_), h.left, h.right), λ h => {
+            have ⟨k, eq⟩ := h;
+            rw(eq);
+            ⟨nonzero(_, Int::of_nat_lt(0, _, pow_two_pos(k))), sufficient(k)⟩
+        }⟩
+    }
+}

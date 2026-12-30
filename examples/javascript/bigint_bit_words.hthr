@@ -1,0 +1,56 @@
+// Read a bit from the actual unbounded loop by shifting a sufficiently
+// wide unsigned word, then use extensionality at arbitrary finite width.
+import self::bigint_loop_invariant;
+import self::bigint_shift_right;
+import std::data::bitvec::bits;
+
+namespace BigN {
+    priv theorem first(x: ℤ): word(1, x).bit_at(0) = BitLoop::digit(x) {
+        let b := BitLoop::digit(x);
+        have same: word(1, x) = word(1, BitLoop::weight(b)) :=
+            word_iff(1, _, _).mpr(Congruent::mk(x.shr(1), by ring(BitLoop::split(x))));
+        rw(same);
+        match b {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem read_bit(n: ℕ, x: ℤ, i: ℕ, h: i < n): word(n, x).bit_at(i) = BitLoop::digit(x.shr(i)) {
+        have fits: 1 + i <= n := by omega;
+        have in_word: i < 1 + i := by omega;
+        have cut := BitVec::bit_at_resize(word(n, x), 1 + i, i, in_word);
+        have read := window_bit(1, i, x, 0, le_refl(1));
+        rw(narrow(1 + i, n, fits, x)) in cut;
+        rw(JSBigInt::read, first, plus_zero_right) in read;
+        cut.symm.trans(read.symm)
+    }
+
+    fn pair(op: BitLoop::Op, n: ℕ, x, y: BitVec(n)) → BitVec(n) {
+        match op {
+            BAnd => x.band(y),
+            BOr => x.bor(y),
+            BXor => x.bxor(y),
+        }
+    }
+
+    theorem pair_bit(op: BitLoop::Op, n: ℕ, x, y: BitVec(n), i: ℕ):
+        pair(op, n, x, y).bit_at(i) = BitLoop::combine(op, x.bit_at(i), y.bit_at(i))
+    {
+        match op {
+            BAnd => BitVec::bit_at_band(n, x, y, i),
+            BOr => BitVec::bit_at_bor(n, x, y, i),
+            BXor => BitVec::bit_at_bxor(n, x, y, i),
+        }
+    }
+
+    theorem word_bitwise(op: BitLoop::Op, n: ℕ, x, y: ℤ):
+        word(n, JSBigInt::bitwise(op, x, y)) = pair(op, n, word(n, x), word(n, y))
+    {
+        BitVec::ext_bit_at(λ i h => {
+            rw(pair_bit, read_bit(n, _, i, h), read_bit(n, _, i, h), read_bit(n, _, i, h),
+                BitLoop::shift);
+            BitLoop::digits(op, x.shr(i), y.shr(i)).left
+        })
+    }
+}

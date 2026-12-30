@@ -2,6 +2,7 @@
 // is a computation, so even two reads of the same key can differ.
 import self::bigint_power;
 import self::bigint_width_laws;
+import self::bigint_bit_words;
 
 namespace BigProgram {
     inductive Unary {
@@ -15,6 +16,9 @@ namespace BigProgram {
         Plus,
         Minus,
         Times,
+        AndBits,
+        OrBits,
+        XorBits,
     }
 
     inductive Expr<A> {
@@ -52,6 +56,9 @@ namespace BigProgram {
                 Plus => JSBigInt::add(x, y),
                 Minus => JSBigInt::subtract(x, y),
                 Times => JSBigInt::multiply(x, y),
+                AndBits => JSBigInt::bitwise_and(x, y),
+                OrBits => JSBigInt::bitwise_or(x, y),
+                XorBits => JSBigInt::bitwise_xor(x, y),
             }),
         )
     }
@@ -71,6 +78,9 @@ namespace BigProgram {
                 Plus => x.add(y),
                 Minus => x.sub(y),
                 Times => x.mul(y),
+                AndBits => x.band(y),
+                OrBits => x.bor(y),
+                XorBits => x.bxor(y),
             }),
         )
     }

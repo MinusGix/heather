@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "30007cfae83793355b73a5037ee9163e2c1128e4b659c4bab8189133b6162625"
+SNAPSHOT_SHA256 = "899e9fe6bb460a06a36a579d41ec792a7fe65a0510bac15daf7a6c17817cc5c7"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -189,6 +189,18 @@ ARITHMETIC_HEADERS = {
     for method, second in (("unaryMinus", ""), ("bitwiseNOT", ""),
                            ("multiply", "_y_: a BigInt, "), ("add", "_y_: a BigInt, "),
                            ("subtract", "_y_: a BigInt, "))
+}
+BIGINT_BITWISE = DIRECTORY / "bigint_bitwise.hthr"
+DIGIT_HEADERS = {
+    f"sec-binary{op.lower()}": f"Binary{op} ( _x_: 0 or 1, _y_: 0 or 1, ): 0 or 1"
+    for op in ("And", "Or", "Xor")
+}
+BITWISE_LOOP = "sec-bigintbitwiseop"
+BITWISE_HEADERS = {
+    **DIGIT_HEADERS,
+    BITWISE_LOOP: "BigIntBitwiseOp ( _op_: `&amp;`, `^`, or `|`, _x_: a BigInt, _y_: a BigInt, ): a BigInt",
+    **{f"sec-numeric-types-bigint-bitwise{op}": f"BigInt::bitwise{op} ( _x_: a BigInt, _y_: a BigInt, ): a BigInt"
+       for op in ("AND", "XOR", "OR")},
 }
 BIGINT_SHIFTS = DIRECTORY / "bigint_shifts.hthr"
 SHIFT_HEADERS = {
@@ -371,6 +383,7 @@ HEADERS = {
     **ARITHMETIC_HEADERS,
     **PARTIAL_HEADERS,
     **SHIFT_HEADERS,
+    **BITWISE_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
     **THIS_HEADERS,

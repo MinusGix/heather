@@ -10,6 +10,7 @@ from textwrap import indent
 import index_model
 import size_model
 import fixed_width
+import bitwise_model
 from conversions import HINTS, date_receiver, string_literal
 from references import Reader
 from source import (ARRAY_AT, ARRAY_LENGTH, TO_LENGTH, DATE, DIRECTORY, HEADERS, PARAMETER, POSITION_RESULT, Correction, clauses, correct, read_algorithms)
@@ -269,17 +270,20 @@ def main():
         raw = args.source.read_bytes()
         snapshot, index = extract(raw), extract(raw, INDICES | SIZES)
         widths = extract(raw, fixed_width.SELECTED)
+        bits = extract(raw, bitwise_model.DRAFT)
     else:
         snapshot, index = (path.read_text(encoding="utf-8") for path in (SNAPSHOT, INDEX_SNAPSHOT))
         widths = fixed_width.SNAPSHOT.read_text(encoding="utf-8")
+        bits = bitwise_model.SNAPSHOT.read_text(encoding="utf-8")
     files = {SNAPSHOT: snapshot, OUTPUT: generate(snapshot), INDEX_SNAPSHOT: index, INDEX_OUTPUT: indices(index),
-             fixed_width.SNAPSHOT: widths, fixed_width.OUTPUT: fixed_width.generate(widths, REVISION)}
+             fixed_width.SNAPSHOT: widths, fixed_width.OUTPUT: fixed_width.generate(widths, REVISION),
+             bitwise_model.SNAPSHOT: bits, bitwise_model.OUTPUT: bitwise_model.generate(bits, REVISION)}
     for path, text in files.items():
         if args.write:
             path.write_text(text, encoding="utf-8")
         elif path.read_bytes() != text.encode("utf-8"):
             raise ValueError(f"{path.name} is stale, review and regenerate with --write")
-    print(f"Draft {REVISION[:12]}: ValidateStringOption in Date, clamped ToLength and ToAbsoluteIndex in String and Array, ToFixedSizeInteger in BigInt")
+    print(f"Draft {REVISION[:12]}: ValidateStringOption in Date, clamped ToLength and ToAbsoluteIndex in String and Array, ToFixedSizeInteger and inlined BigIntBitwiseOp")
 
 
 if __name__ == "__main__":

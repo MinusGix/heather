@@ -1,0 +1,79 @@
+// The ubiquitous while (x !== 0n) x &= x - 1n terminates on exactly
+// the nonnegative BigInts. For every negative input, describe the tail.
+import self::bigint_carry;
+
+namespace JSBigInt {
+    theorem clear_zero: clear(0) = 0 {
+        have eq: clear(0) = 2 * clear(0) := clear_even(0);
+        by ring(eq)
+    }
+
+    theorem idle(n: ℕ): repeated(n, 0) = 0 {
+        match n {
+            Zero() => Refl(),
+            Succ(k) with (ih) => { rw(repeated, clear_zero); ih },
+        }
+    }
+
+    theorem minus_one(n: ℕ): repeated(n, -1) = -OfNat(2 ^ n) {
+        match n {
+            Zero() => Refl(),
+            Succ(k) with (ih) => {
+                have form: -OfNat(1) = 2 * -OfNat(1) + 1 := by ring;
+                have power: OfNat(2 ^ Succ(k)) = 2 * OfNat(2 ^ k) := Int::of_nat_pow_add(2, 1, k);
+                have step: repeated(Succ(k), -1) = 2 * repeated(k, -1) :=
+                    cong_fn(repeated(Succ(k)), form).trans(odd_tail(k, -1));
+                rw(step, ih, power);
+                by ring
+            },
+        }
+    }
+
+    theorem tail(
+        w: ℕ, x: ℤ,
+        sign: x.shr(w) = -1,
+        n: ℕ,
+        le: BigN::ones(w, x) <= n,
+    ): repeated(n, x) = -OfNat(2 ^ (w + (n - BigN::ones(w, x)))) {
+        rw(carry(w, x, n, le), sign, minus_one, Int::of_nat_pow_add);
+        by ring
+    }
+
+    // A necessary condition for every input, including the infinite
+    // sign extension. No finite width is assumed large enough here.
+    theorem necessary(w, n: ℕ, x: ℤ, done: repeated(n, x) = 0): BigN::ones(w, x) <= n {
+        empty_iff(w, n, x).mp({ rw(done); BitVec::of_nat_zero(w) })
+    }
+
+    theorem rounds(w, n: ℕ, x: ℤ, sign: x.shr(w) = 0): repeated(n, x) = 0 ↔ BigN::ones(w, x) <= n {
+        ⟨necessary(w, n, x), λ cost => { rw(carry(w, x, n, cost), sign, idle); by ring }⟩
+    }
+
+    theorem forever(w, n: ℕ, x: ℤ, sign: x.shr(w) = -1): repeated(n, x) ≠ 0 {
+        λ done => {
+            have eq := tail(w, x, sign, n, necessary(w, n, x, done));
+            have neg := neg_of_nat_lt_zero(_, pow_two_pos(w + (n - BigN::ones(w, x))));
+            rw(-eq, done) in neg;
+            by linarith
+        }
+    }
+
+    priv theorem exhausted(m: ℕ): Nat::shr(m, m.width()) = 0 {
+        shr_eq_div(m, m.width()).trans(div_of_lt(m, _, lt_pow_width(m)))
+    }
+
+    theorem halts(x: ℤ, n: ℕ): repeated(n, x) = 0 ↔ 0 <= x ∧ BigN::ones(BitLoop::height(x), x) <= n {
+        match x {
+            OfNat(m) => {
+                have ok: OfNat(m).shr(m.width()) = 0 := cong_fn(OfNat, exhausted(m));
+                have law := rounds(m.width(), n, OfNat(m), ok);
+                ⟨λ done => ⟨zero_le_of_nat(m), law.mp(done)⟩, λ h => law.mpr(h.right)⟩
+            },
+            NegSucc(m) => {
+                have neg: NegSucc(m).shr(m.width()) = -1 := cong_fn(NegSucc, exhausted(m));
+                ⟨λ done => false_elim(forever(m.width(), n, NegSucc(m), neg, done)),
+                    λ h => false_elim(by linarith(h.left, negsucc_lt_ofnat(m, 0)))⟩
+            },
+        }
+    }
+}

@@ -97,7 +97,7 @@ retains the state there. In particular, a and c may differ.
 [`BigProgram::observe`](../../examples/javascript/bigint_context.hthr)
 proves a general translation. Its [expression language](../../examples/javascript/bigint_compiler.hthr)
 has effectful reads, literals, unary minus, complement, addition,
-subtraction, multiplication, fixed natural powers and either cast. Every temporary can use
+subtraction, multiplication, AND, OR, XOR, fixed natural powers and either cast. Every temporary can use
 the final width n. A cast to at least n bits disappears. For m < n the
 compiler keeps m low bits and then sign-extends or zero-extends them.
 This also handles n = 0. It makes no assumption about the size of the
@@ -188,6 +188,93 @@ up to 4,096 bits to the left. For sign extension the largest count is
 split the input or its complement into a quotient and a bounded low
 field, so those counts require no giant powers of two. Both Rust checkers
 and Lean accepted all equations.
+
+## Can a bitwise loop run forever?
+
+There are two different loops here. ECMA-262's `BigIntBitwiseOp`
+*constructs* one result from low bits and always stops. A JavaScript
+program that repeatedly *clears* a low bit can run forever.
+
+```js
+function count(x) {
+  let n = 0n;
+  while (x !== 0n) {
+    x &= x - 1n;
+    n++;
+  }
+  return n;
+}
+```
+
+Given a BigInt x, [`halts`](../../examples/javascript/bigint_clearing_laws.hthr)
+characterizes when n applications of the update have reached zero.
+It happens exactly if x is nonnegative and n is at least the number of
+ones in x. Zero stays zero. This proves a fact about the arithmetic
+recurrence for BigInts. The loop syntax above illustrates how to use it.
+
+For a negative input take `-13n`. The low four bits are `0011`.
+The first two updates produce `-14n` and `-16n`. At that point the
+four-bit word reads zero but the BigInt still has infinitely many
+leading ones. [`after_two`](../../examples/javascript/bigint_bit_examples.hthr)
+gives the rest of the sequence exactly. After another n updates the
+value is −2⁴⁺ⁿ. More generally, if `x >> w` is −1n and the low w bits
+contain c ones, [`tail`](../../examples/javascript/bigint_clearing_laws.hthr)
+gives −2^(w + n − c) after any n ≥ c updates.
+
+The reason is a [splitting law](../../examples/javascript/bigint_carry.hthr).
+The first c steps exhaust the low w bits. From then on the loop acts on
+the high part shifted back into place. For *any* input and *any* width,
+[`repeated_count`](../../examples/javascript/bigint_popcount.hthr)
+gives max(c − n, 0) ones remaining in that word. The distinction between
+a zero word and a zero BigInt matters for tests like these.
+
+```js
+x !== 0n && (x & (x - 1n)) === 0n
+x & ((1n << k) - 1n)
+```
+
+The [first test](../../examples/javascript/bigint_power_test.hthr)
+recognizes precisely the positive powers of two among all BigInts.
+The [second expression](../../examples/javascript/bigint_masks.hthr)
+gives `BigInt.asUintN(Number(k), x)` when k is a BigInt between 0
+and 2⁵³ − 1. These are mathematical identities on evaluated values.
+A second [read](../../examples/javascript/bigint_bit_examples.hthr)
+can change an expression such as `y() ^ y()` even though `y ^ y` on
+a single BigInt value is zero.
+
+## How does the specification extend the sign?
+
+In the [2026 algorithm](../../examples/javascript/bigint_bitwise.hthr)
+each iteration removes two low digits, computes a result digit, adds
+its weight to the accumulator and advances the shift. Each operand
+eventually becomes 0 or −1. The [termination proof](../../examples/javascript/bigint_loop_bound.hthr)
+counts exactly max(h(x), h(y)) iterations. Here h(x) is the bit length
+of x for nonnegative inputs and of `~x` for negative ones, with h(0) = 0.
+That measure supplies the bound for structural recursion. The final sign
+step still runs when both inputs start at 0 or −1. It subtracts the
+next power of two if the infinite leading result bit is one.
+
+The [loop invariant](../../examples/javascript/bigint_loop_invariant.hthr)
+relates any accumulator and offset to a recursive binary expansion.
+[`word_bitwise`](../../examples/javascript/bigint_bit_words.hthr)
+then proves that the low n result bits coincide with Heather's n-bit
+AND, OR or XOR for every n. This is the law used by the expression
+compiler. Equality at all widths also implies [integer equality](../../examples/javascript/bigint_bit_operator.hthr).
+A signed width large enough to read both integers back suffices.
+
+The [draft](../../examples/javascript/draft-bitwise.html) inlines
+the three single-bit operations, swaps the OR and XOR arms and
+factors out the addition. [`DraftBits::lockstep`](../../examples/javascript/draft_bitwise_laws.hthr)
+proves identical state after any number of iterations from any starting
+state. `agreement` includes the separate sign dispatch and final answer.
+
+The [engine comparison](../../scripts/ecma-import/bitwise_probes.py)
+partitions the inputs and observed outputs at every bit transition.
+The [certificate](../../examples/javascript/bigint_bitwise_probe.hthr)
+proves a law for appending arbitrarily long runs of equal bits.
+Unexpected output transitions survive encoding. All seven builds
+agreed on all three results for 932 input pairs, including sign
+boundaries at 2⁴⁰⁹⁶. Both Rust checkers and Lean accepted all equations.
 
 ## Can multiplication hide a lost bit?
 
@@ -446,6 +533,9 @@ target/release/heather replay target/division.k1
 target/release/heather wire examples/javascript/bigint_shift_examples.hthr -o target/shifts.k1
 target/release/heather replay target/shifts.k1
 scripts/ecma-import/compare-shifts.py --engine node --replay
+target/release/heather wire examples/javascript/bigint_bit_examples.hthr -o target/bitwise.k1
+target/release/heather replay target/bitwise.k1
+scripts/ecma-import/compare-bitwise.py --engine node --replay
 scripts/ecma-import/compare-widths.py --engine node --replay
 scripts/ecma-import/compare-division.py --engine node --replay
 scripts/ecma-import/compare-bigentries.py --engine node --replay

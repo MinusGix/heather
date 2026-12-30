@@ -26,6 +26,9 @@ namespace BigProgram {
             Plus => pure(_, _, _, BitVec::of_int_add(w, x, y)),
             Minus => pure(_, _, _, BitVec::of_int_sub(w, x, y)),
             Times => pure(_, _, _, BitVec::of_int_mul(w, x, y)),
+            AndBits => pure(_, _, _, BigN::word_bitwise(BAnd, w, x, y)),
+            OrBits => pure(_, _, _, BigN::word_bitwise(BOr, w, x, y)),
+            XorBits => pure(_, _, _, BigN::word_bitwise(BXor, w, x, y)),
         }
     }
 

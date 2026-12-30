@@ -1,0 +1,67 @@
+// Once the low word is exhausted, continue clearing the high part.
+// The count of ones in the original low word is the exact cost.
+import self::bigint_popcount;
+
+namespace BitLoop {
+    theorem pop_first(x: ℤ, n: ℕ): x.shr(Succ(n)) = x.shr(1).shr(n) {
+        match n {
+            Zero() => match x {
+                OfNat(_) => Refl(),
+                NegSucc(_) => Refl(),
+            },
+            Succ(k) with (ih) => {
+                rw(shr_succ(x, Succ(k)), ih, shr_succ(x.shr(1), k))
+            },
+        }
+    }
+}
+
+namespace JSBigInt {
+    priv theorem take_digit(x: ℤ, m: ℕ, h: Nat::of_bit(BitLoop::digit(x)) <= m):
+        repeated(m, x) = 2 * repeated(m - Nat::of_bit(BitLoop::digit(x)), x.shr(1))
+    {
+        let q := x.shr(1);
+        if b: BitLoop::digit(x) {
+            have form: x = 2 * q + 1 := BitLoop::odd_form(x, b);
+            have enough: 1 <= m := { rw(b) in h; h };
+            have pos: m = Succ(m - 1) := by omega;
+            have eq: repeated(m, x) = 2 * repeated(m - 1, q) := {
+                have e := odd_tail(m - 1, q);
+                have begin: repeated(m, x) = repeated(Succ(m - 1), 2 * q + 1) := cong_args(repeated, pos, form);
+                begin.trans(e)
+            };
+            eq
+        } else {
+            have form: x = 2 * q := BitLoop::even_form(x, b);
+            have same: m - 0 = m := by omega;
+            rw(same);
+            cong_fn(repeated(m), form).trans(even_tail(m, q))
+        }
+    }
+
+    theorem carry(w: ℕ):
+        ∀ x: ℤ, ∀ m: ℕ, BigN::ones(w, x) <= m
+            → repeated(m, x) = OfNat(2 ^ w) * repeated(m - BigN::ones(w, x), x.shr(w))
+    {
+        match w {
+            Zero() => λ x m _ => {
+                have zero: x.shr(0) = x := BitLoop::shr_zero(x);
+                have size: m - BigN::ones(0, x) = m := { rw(BigN::zero_bits); by omega };
+                rw(size, zero);
+                by ring
+            },
+            Succ(n) with (ih) => λ x m enough => {
+                let b := Nat::of_bit(BitLoop::digit(x));
+                let q := x.shr(1);
+                let tail := BigN::ones(n, q);
+                have sum: BigN::ones(Succ(n), x) = b + tail := BigN::count(n, x);
+                have left: b <= m := by omega;
+                have right: tail <= m - b := by omega;
+                have rem: m - BigN::ones(Succ(n), x) = m - b - tail := by omega;
+                have power: OfNat(2 ^ Succ(n)) = 2 * OfNat(2 ^ n) := Int::of_nat_pow_add(2, 1, n);
+                rw(take_digit(x, m, left), ih(q, m - b, right), rem, BitLoop::pop_first, power);
+                by ring
+            },
+        }
+    }
+}

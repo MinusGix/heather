@@ -1,0 +1,49 @@
+// Operational support for Repeat, until in BigIntBitwiseOp. The budget is
+// the larger width after dropping the infinite run of leading sign bits.
+import std::number::integers;
+import std::num::pow2;
+
+namespace BitLoop {
+    inductive Op {
+        BAnd,
+        BOr,
+        BXor,
+    }
+
+    struct State {
+        x: ℤ,
+        y: ℤ,
+        result: ℤ,
+        shift: ℕ,
+    }
+
+    struct Machine {
+        stop: ℤ → ℤ → Bool,
+        step: Op → State → State,
+        finish: Op → State → ℤ,
+    }
+
+    fn weight(b: Bool) → ℤ { if b { 1 } else { 0 } }
+
+    fn height(z: ℤ) → ℕ {
+        match z {
+            OfNat(m) => m.width(),
+            NegSucc(m) => m.width(),
+        }
+    }
+
+    fn depth(x, y: ℤ) → ℕ { Nat::max(height(x), height(y)) }
+
+    fn run(machine: Machine, op: Op, n: ℕ) → State → State {
+        match n {
+            Zero() => λ s => s,
+            Succ(_) with (more) => λ s =>
+                if machine.stop(s.x, s.y) { s } else { more(machine.step(op, s)) },
+        }
+    }
+
+    fn evaluate(machine: Machine, op: Op, x, y: ℤ) → ℤ {
+        let start := State::mk(x, y, 0, 0);
+        machine.finish(op, run(machine, op, depth(x, y), start))
+    }
+}

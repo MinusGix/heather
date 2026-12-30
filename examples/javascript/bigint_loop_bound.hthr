@@ -1,0 +1,115 @@
+// The exact number of iterations is the longer non-sign prefix.
+// There is no timeout case in the translated result.
+import self::bigint_bit_laws;
+import std::cost::log2;
+
+namespace BitLoop {
+    priv theorem half_bound(n, k: ℕ): n.half().width() <= k ↔ n.width() <= Succ(k) {
+        rw(Nat::width_le, Nat::width_le, pow_two_succ_add);
+        have hi := le_succ_half_add(n);
+        ⟨λ h => by omega, half_lt_of_lt_double(n, 2 ^ k)⟩
+    }
+
+    priv theorem half_width(n: ℕ): n.half().width() = n.width() - 1 {
+        have lo := half_bound(n, n.half().width()).mp(le_refl(_));
+        have hi := half_bound(n, n.width() - 1).mpr(by omega);
+        by omega
+    }
+
+    theorem shorten(x: ℤ): height(x.shr(1)) = height(x) - 1 {
+        match x {
+            OfNat(m) => half_width(m),
+            NegSucc(m) => half_width(m),
+        }
+    }
+
+    theorem drop(x, y: ℤ): depth(x.shr(1), y.shr(1)) = depth(x, y) - 1 { rw(depth, shorten, shorten); by omega }
+
+    priv theorem has_digit(n: ℕ, eq: Succ(n).width() = 0): Empty {
+        have fits := lt_pow_width(Succ(n));
+        rw(eq) in fits;
+        have h: Succ(n) < 1 := fits;
+        by omega
+    }
+
+    theorem stable(x: ℤ): end(x) ↔ height(x) = 0 {
+        match x {
+            OfNat(m) => match m {
+                Zero() => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+                Succ(n) =>
+                    ⟨λ h => { have bad: false = true := h; by ground(bad) }, λ eq => false_elim(has_digit(n, eq))⟩,
+            },
+            NegSucc(m) => match m {
+                Zero() => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+                Succ(n) =>
+                    ⟨λ h => { have bad: false = true := h; by ground(bad) }, λ eq => false_elim(has_digit(n, eq))⟩,
+            },
+        }
+    }
+
+    theorem finished(x, y: ℤ): end(x) ∧ end(y) ↔ depth(x, y) = 0 {
+        rw(stable, stable, depth);
+        ⟨
+            λ h => {
+                have a := h.left;
+                have b := h.right;
+                by omega
+            },
+            λ h => ⟨by omega, by omega⟩,
+        ⟩
+    }
+
+    // After exactly n steps the remaining budget has dropped by n,
+    // saturating at zero. The shift counts only iterations actually taken.
+    theorem progress(op: Op, n: ℕ):
+        ∀ s: State, depth(run(reference, op, n, s).x, run(reference, op, n, s).y) = depth(s.x, s.y) - n
+            ∧ run(reference, op, n, s).shift + (depth(s.x, s.y) - n) = s.shift + depth(s.x, s.y)
+    {
+        match n {
+            Zero() => λ s => {
+                have same: run(reference, op, 0, s) = s := Refl();
+                rw(same);
+                ⟨by omega, by omega⟩
+            },
+            Succ(k) with (ih) => λ s => {
+                rw(unroll);
+                if done: end(s.x) && end(s.y) {
+                    have zero := finished(s.x, s.y).mp(done);
+                    ⟨by omega, by omega⟩
+                } else {
+                    have nonzero: depth(s.x, s.y) ≠ 0 := λ e => done(finished(s.x, s.y).mpr(e));
+                    have state := ih(move(op, s));
+                    have step: depth(move(op, s).x, move(op, s).y) = depth(s.x, s.y) - 1 := drop(s.x, s.y);
+                    have tick: move(op, s).shift = s.shift + 1 := Refl();
+                    have remaining := state.left;
+                    have count := state.right;
+                    ⟨by omega, by omega⟩
+                }
+            },
+        }
+    }
+
+    fn final(m: Machine, op: Op, x, y: ℤ) → State {
+        run(m, op, depth(x, y), State::mk(x, y, 0, 0))
+    }
+
+    theorem termination(m: Machine, h: Correct(m), op: Op, x, y: ℤ):
+        m.stop(final(m, op, x, y).x, final(m, op, x, y).y) = true ∧ final(m, op, x, y).shift = depth(x, y)
+    {
+        let s := State::mk(x, y, 0, 0);
+        let d := depth(x, y);
+        let t := run(reference, op, d, s);
+        have rest: depth(t.x, t.y) = d - d := progress(op, d, s).left;
+        have index: t.shift + (d - d) = 0 + d := progress(op, d, s).right;
+        have eq: final(m, op, x, y) = t := states(m, h, op, d, s);
+        rw(eq, h.guard);
+        ⟨Bool::and_true_iff.mpr(finished(t.x, t.y).mpr(by omega)), by omega⟩
+    }
+
+    theorem released_iterations(op: Op, x, y: ℤ):
+        JSBigInt::stop(final(JSBigInt::machine, op, x, y).x, final(JSBigInt::machine, op, x, y).y) = true
+            ∧ final(JSBigInt::machine, op, x, y).shift = depth(x, y)
+    {
+        termination(JSBigInt::machine, released, op, x, y)
+    }
+}

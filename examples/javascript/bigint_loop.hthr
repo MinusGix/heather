@@ -1,0 +1,62 @@
+// A reference transition on signed binary digits. Relate the generated
+// accumulator to this transition without assuming any function equality.
+import self::bigint_bitwise;
+import self::bigint_shift_floor;
+
+namespace BitLoop {
+    fn combine(op: Op, x, y: Bool) → Bool {
+        match op {
+            BAnd => x && y,
+            BOr => x || y,
+            BXor => x.xor(y),
+        }
+    }
+
+    fn end(x: ℤ) → Bool { x == 0 || x == -1 }
+
+    fn digit(x: ℤ) → Bool { x % 2 == 1 }
+
+    fn low(op: Op, x, y: ℤ) → Bool { combine(op, digit(x), digit(y)) }
+
+    fn move(op: Op, s: State) → State {
+        let r := s.result + OfNat(2 ^ s.shift) * weight(low(op, s.x, s.y));
+        State::mk(s.x.shr(1), s.y.shr(1), r, s.shift + 1)
+    }
+
+    fn close(op: Op, s: State) → ℤ {
+        if low(op, s.x, s.y) { s.result - OfNat(2 ^ s.shift) } else { s.result }
+    }
+
+    fn reference → Machine { Machine::mk(λ x y => end(x) && end(y), move, close) }
+
+    struct Correct(machine: Machine) {
+        guard: ∀ x: ℤ, ∀ y: ℤ, machine.stop(x, y) = (end(x) && end(y)),
+        body: ∀ op: Op, ∀ s: State, machine.step(op, s) = move(op, s),
+        output: ∀ op: Op, ∀ s: State, machine.finish(op, s) = close(op, s),
+    }
+
+    theorem unroll(op: Op, k: ℕ, s: State):
+        run(reference, op, Succ(k), s) = if end(s.x) && end(s.y) { s } else { run(reference, op, k, move(op, s)) }
+    {
+        Refl()
+    }
+
+    theorem states(m: Machine, h: Correct(m), op: Op, n: ℕ): ∀ s: State, run(m, op, n, s) = run(reference, op, n, s) {
+        match n {
+            Zero() => λ _ => Refl(),
+            Succ(k) with (ih) => λ s => {
+                rw(unroll, run, h.guard, h.body);
+                if done: end(s.x) && end(s.y) {
+                    Refl()
+                } else {
+                    ih(move(op, s))
+                }
+            },
+        }
+    }
+
+    theorem sound(m: Machine, h: Correct(m), op: Op, x, y: ℤ): evaluate(m, op, x, y) = evaluate(reference, op, x, y) {
+        rw(evaluate, h.output, states(m, h, op, depth(x, y)));
+        Refl()
+    }
+}

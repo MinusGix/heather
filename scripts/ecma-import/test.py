@@ -26,6 +26,7 @@ import bigentry_probes
 import width_probes
 import division_probes
 import shift_probes
+import bitwise_probes
 import wrapper_probes
 import visit_probes
 import contracts
@@ -37,6 +38,8 @@ import arithmetic_model
 import arithmetic_tree
 import partial_tree
 import shift_tree
+import bitwise_model
+import bitwise_tree
 import key_probes
 import equality_probes
 import loose
@@ -85,7 +88,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, BIGINT_CONVERSIONS, BIGINT_HEADERS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_WIDTH, WIDTH_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
+from source import REALMS, REALM_HEADERS, CREATION, CREATION_HEADERS, CONSTRUCTORS, CONSTRUCTOR_HEADERS, BIGINT_CONVERSIONS, BIGINT_HEADERS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, WIDTH_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
 from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
@@ -233,11 +236,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_WIDTH, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 186)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 193)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -289,8 +292,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (199, 1148))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (187, 1092, 48))
+        self.assertEqual((full["blocks"], full["steps"]), (206, 1186))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (194, 1130, 50))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -950,6 +953,66 @@ class SourceMap(unittest.TestCase):
             with self.subTest(rule=rule.name, old=old), self.assertRaises(ValueError):
                 emit(replace(rule, steps=changed))
 
+    def test_bitwise_dispatch_and_integer_flow(self):
+        rule = self.named["BigIntBitwiseOp"]
+        loop = next(r for r in self.index["rules"] if r["name"] == rule.name)
+        calls = [c for s in loop["steps"] for c in s["calls"]]
+        self.assertEqual([c["name"] for c in calls], ["BinaryAnd", "BinaryOr", "BinaryXor"] * 2)
+        for call in calls:
+            self.assertEqual([a["inferred"] for a in call["arguments"]], ["BinaryDigit"] * 2)
+        for old, wrong in [
+            ("_x_ to ℝ(_x_)", "_x_ to ℝ(_y_)"),
+            ("Let _shift_", "Let _result_"),
+            ("_x_ = -1", "_y_ = -1"),
+            ("_y_ modulo 2", "_y_ modulo 3"),
+            ("_xDigit_, _yDigit_", "_x_, _y_"),
+            ("_result_ + 2", "_result_ - 2"),
+            ("_shift_ + 1", "_shift_ + 2"),
+            ("- _yDigit_", "- _xDigit_"),
+            ("_xDigit_) / 2", "_xDigit_) / 3"),
+            ("`^`", "`|`"),
+            ("_tmp_ ≠ 0", "_tmp_ = 0"),
+            ("_result_ - 2", "_result_ + 2"),
+            ("for _result_", "for _shift_"),
+        ]:
+            edited = replace(rule, steps=tuple(line.replace(old, wrong) for line in rule.steps))
+            self.assertNotEqual(edited, rule)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                emit(edited)
+        renamed = replace(rule, steps=tuple(line.replace("_xDigit_", "_low_") for line in rule.steps))
+        self.assertEqual(emit(renamed), emit(rule))
+        changed = replace(rule, steps=tuple(line.replace("BinaryOr(", "BinaryXor(") for line in rule.steps))
+        self.assertNotEqual(emit(changed), emit(rule))
+
+    def test_digit_signatures_and_literal_shapes(self):
+        rule = self.named["BinaryXor"]
+        wide = rule.header.replace("0 or 1", "a math value")
+        self.assertTrue(check_header(rule, wide))
+        for text, strict in [(wide, True), (rule.header.replace("0 or 1", "a math value", 1), False)]:
+            with self.assertRaises(ValueError):
+                check_header(rule, text, strict=strict)
+        for bad in (True, 1.0, 2, "1"):
+            with self.assertRaises(ValueError):
+                bitwise_tree.bit({"DecimalMathValueLiteral": {"n": bad}})
+        for token in ("&amp;", "&&", "~", "AND"):
+            with self.assertRaises(ValueError):
+                bitwise_tree.code({"CodeLiteral": {"code": token}})
+
+    def test_draft_inlined_bitwise_operations(self):
+        raw = bitwise_model.SNAPSHOT.read_text(encoding="utf-8")
+        code = bitwise_model.generate(raw, draft.REVISION)
+        self.assertEqual(code, bitwise_model.OUTPUT.read_text(encoding="utf-8"))
+        with self.assertRaises(ValueError):
+            bitwise_model.generate(raw + "\n", draft.REVISION)
+        with self.assertRaises(ValueError):
+            bitwise_model.inlined(raw + SNAPSHOT)
+        rule, = read_algorithms(raw, headers=bitwise_model.DRAFT, productions={})
+        for old, new in [("inclusive OR", "exclusive OR"), ("_signBit_", "_x_"),
+                         ("× _resultBit_", "× _yBit_"), ("(_x_ modulo 2)", "_xBit_")]:
+            edited = replace(rule, steps=tuple(s.replace(old, new) for s in rule.steps))
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                bitwise_model.loop(edited, draft=True)
+
     def test_shift_guards_and_bindings(self):
         left = self.named["BigInt::leftShift"]
         right = self.named["BigInt::signedRightShift"]
@@ -1370,7 +1433,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 186, "steps": 1092, "tests": 375, "assertions": 48, "calls": 440,
+            "rules": 193, "steps": 1130, "tests": 387, "assertions": 50, "calls": 449,
             "propagate": 281, "normal": 13, "refinements": 112, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -2589,6 +2652,44 @@ class BigIntEntryTests(unittest.TestCase):
         wrong.append((fixed, p.observation(["15", []])))
         with TemporaryDirectory() as tmp:
             self.assertEqual(classify(p.ENTRIES, correct + wrong, Path(tmp)), set(wrong))
+
+
+class BitwiseProbeTests(unittest.TestCase):
+    def test_fields_reconstruct_signed_operands_and_results(self):
+        p = bitwise_probes
+        cases = list(p.cases())
+        self.assertEqual(len(cases), 932)
+        self.assertEqual(len({tuple(c.input()) for c in cases}), len(cases))
+        self.assertEqual(len({c.pattern() for c in cases}), len(cases))
+        for case in cases:
+            x, y = case.x, case.y
+            fields = list(p.changes((x, y)))
+            for z in (x, y, x & y, x | y, x ^ y):
+                self.assertEqual(list(p.changes((x, y, z))), fields)
+                high = -int(z < 0)
+                for i, k in reversed(fields):
+                    high = (high << k) + ((1 << k) - 1 if p.at(z, i) == "true" else 0)
+                self.assertEqual(high, z)
+            row = p.observation(case.input() + [str(x & y), str(x | y), str(x ^ y)])
+            self.assertEqual(p.statement(case, row), p.predict(case))
+
+    def test_spurious_bit_transitions_are_preserved(self):
+        p = bitwise_probes
+        case = p.Case(0, -1)
+        self.assertEqual(list(p.changes((0, -1))), [])
+        self.assertEqual(list(p.changes((0, -1, 4))), [(0, 2), (2, 1)])
+        for i in range(5):
+            raw = case.input() + ["0", "-1", "-1"]
+            raw[i] = "4"
+            if i < 2:
+                with self.assertRaises(ValueError):
+                    p.statement(case, raw)
+            else:
+                self.assertIn("BitLoop::fill(2, false, BitLoop::fill(1, true,", p.statement(case, raw))
+                self.assertNotEqual(p.statement(case, raw), p.predict(case))
+        for bad in (None, 0, True, 1.0, "٠", "-0", "+1", "01", "1\n", "1n", "TypeError"):
+            with self.assertRaises(ValueError):
+                p.observation(["0", "0", bad, "0", "0"])
 
 
 class ShiftProbeTests(unittest.TestCase):
@@ -3855,6 +3956,20 @@ class Check(unittest.TestCase):
         self.reject_mutation(CREATION, "PrivateElementsName, Privates([])",
                              "PrivateElementsName, Data(Undefined)", "creation_laws.hthr")
 
+    def test_bitwise_step_and_sign_mutations(self):
+        for before, after in [
+            ("if x && y", "if x || y"),
+            ("s.shift + 1", "s.shift + 2"),
+            ("s.y - BitLoop::weight(y)", "s.y - BitLoop::weight(x)"),
+            ("s.result - OfNat", "s.result + OfNat"),
+            ("x == -1", "x == 1"),
+        ]:
+            with self.subTest(before=before):
+                self.reject_mutation(BIGINT_BITWISE, before, after, "bigint_bit_laws.hthr")
+        self.reject_mutation(bitwise_model.OUTPUT, "DraftBits::sign_bit(op, s.x", "DraftBits::sign_bit(BAnd, s.x",
+                             "draft_bitwise_laws.hthr")
+        self.reject_mutation(BIGINT_BITWISE, "bitwise(BAnd, x, y)", "bitwise(BOr, x, y)", "bigint_context.hthr")
+
     def test_shift_mutations_break_the_bit_laws(self):
         for before, after in [
             ("left_shift(x, -y)", "left_shift(x, y)"),
@@ -4164,6 +4279,27 @@ class Check(unittest.TestCase):
                 result = self.check(path.name)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("candidate_" + expected, result.stdout)
+
+    def test_inlined_bitwise_review_checks_both_dispatches(self):
+        path = self.directory / "review.hthr"
+        before = clauses(SNAPSHOT)
+        merged = bitwise_model.SNAPSHOT.read_text(encoding="utf-8")
+        candidate = SNAPSHOT.replace(before[bitwise_model.BITWISE_LOOP], merged)
+        for clause in bitwise_model.DIGIT_HEADERS:
+            candidate = candidate.replace(before[clause], "")
+        with self.assertRaisesRegex(ValueError, "missing clauses"):
+            agreement(candidate.replace(merged, merged.replace("oldids=", "changed=")).encode())
+        path.write_text(agreement(candidate.encode()), encoding="utf-8")
+        ok = self.check(path.name)
+        self.assertEqual(ok.returncode, 0, ok.stdout)
+        for variable, method in [("_resultBit_", "result_bit"), ("_signBit_", "sign_bit")]:
+            old = f"Let {variable} be the result of applying the single-bit <code>AND</code>"
+            self.assertEqual(candidate.count(old), 1)
+            wrong = candidate.replace(old, old.replace("AND</code>", "OR</code> (inclusive OR)"))
+            path.write_text(agreement(wrong.encode()), encoding="utf-8")
+            result = self.check(path.name)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("candidate_DraftBits_" + method, result.stdout)
 
     def test_date_upgrade_checks_both_sides_of_the_new_call(self):
         path = self.directory / "review.hthr"

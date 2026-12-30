@@ -17,6 +17,7 @@ import width_tree
 import arithmetic_tree
 import partial_tree
 import shift_tree
+import bitwise_tree
 import creation_tree
 from assignment_tree import assignment_witness
 from call_sites import calls as source_calls, compare_calls
@@ -24,7 +25,7 @@ from dependencies import Call, audit, check_header, operation_name, plan, scan, 
 from delete_tree import delete_witness
 from loose_tree import loose_steps, loose_witness
 from order_tree import order_steps, order_witness
-from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, SIZE_HEADERS, PREDICATE_HEADERS, UNBOX_HEADERS, REALM_HEADERS, CREATION_HEADERS, CONSTRUCTOR_HEADERS, BIGINT_HEADERS, WIDTH_HEADERS, ARITHMETIC_HEADERS, PARTIAL_HEADERS, SHIFT_HEADERS, UNICODE_HEADERS
+from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, SIZE_HEADERS, PREDICATE_HEADERS, UNBOX_HEADERS, REALM_HEADERS, CREATION_HEADERS, CONSTRUCTOR_HEADERS, BIGINT_HEADERS, WIDTH_HEADERS, ARITHMETIC_HEADERS, PARTIAL_HEADERS, SHIFT_HEADERS, BITWISE_HEADERS, BITWISE_LOOP, UNICODE_HEADERS
 from unicode_tree import unicode_steps
 from object_tree import object_steps
 from property_tree import property_witness
@@ -50,10 +51,10 @@ def compare(directory, roots, *, strict=False):
     # step sequence instead, requiring a unique match in this edition.
     by_steps = defaultdict(list)
     operations = {}
-    # The extraction decodes the mathematical less-than sign in code.
+    # The extraction decodes the mathematical less-than sign and the AND token in code.
     # Keep the escaped text for source offsets and tree reconstruction.
     def raw(a):
-        return tuple(s.replace(" &lt; ", " < ") for s in a.bodies()[0])
+        return tuple(s.replace(" &lt; ", " < ").replace("`&amp;`", "`&`") for s in a.bodies()[0])
 
     selected = {raw(a) for a in algorithms}
     formatting = None
@@ -91,6 +92,12 @@ def compare(directory, roots, *, strict=False):
             structured = []
             calls = scan(parsed["body"], sites=structured)
             primary, *cells = algorithm.bodies()
+            if algorithm.clause == BITWISE_LOOP:
+                # The three calls inside the loop precede the three
+                # structured calls used to compute the final sign.
+                embedded = bitwise_tree.loop(algorithm, parsed["body"], calls.prose)
+                structured[:0] = embedded
+                print(f"{name}: checked four prose fragments including three digit calls")
             compare_calls(dataclasses.replace(algorithm, steps=primary), structured)
             if cells:
                 # ESMeta leaves the reference as prose. Its JSON does
@@ -131,6 +138,12 @@ def compare(directory, roots, *, strict=False):
                         require(a == b, f"step {i}: JSON produced {a!r}, expected {b!r}")
                     if calls.prose:
                         print(f"{name}: checked {len(calls.prose)} unparsed fragments against the source")
+                    values += 1
+                    continue
+                if algorithm.clause in BITWISE_HEADERS:
+                    if algorithm.clause != BITWISE_LOOP:
+                        require(not calls.prose, "unparsed bitwise expression")
+                        arithmetic.append(bitwise_tree.witness(algorithm, parsed["body"]))
                     values += 1
                     continue
                 if algorithm.clause in PARTIAL_HEADERS | ARITHMETIC_HEADERS | SHIFT_HEADERS:
@@ -226,12 +239,12 @@ def compare(directory, roots, *, strict=False):
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
-    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\n\n"
+    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\n\n"
     path.write_text(imports + "\n\n".join(proofs + predicates + receivers + widths + arithmetic) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
     print(f"{len(proofs)} structured Evaluation bodies provably agree with the generated operators.")
-    print(f"{len(arithmetic)} BigInt methods agree with independent expression trees.")
+    print(f"{len(arithmetic)} BigInt and digit methods agree with independent expression trees.")
     print(f"{len(widths)} BigInt conversions agree with independent word reads.")
     print(f"{len(receivers)} primitive receiver operations agree with independent slot checks.")
     print(f"{len(predicates)} Number predicates agree with independent symbolic evaluation.")
