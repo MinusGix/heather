@@ -179,8 +179,6 @@ namespace Elf {
                 (λ _ no => false_elim(no), λ _ no => false_elim(no), eq_subst_r(λ (bs: List<u8>) => Patched(rem, bs, text_la.add(BitVec::of_nat(pos)), [], resolve), Option::some_inj(h), patched_nil_refl(rem, text_la.add(BitVec::of_nat(pos)), resolve))),
             [r, ..rest] with (ih) => λ pos rem live h => match r generalizing (h) {
                 Rela::mk(off, sym, kind, add) => match kind generalizing (h) {
-                    abs64 => false_elim(Option::none_ne_some(h)),
-                    plt32 => false_elim(Option::none_ne_some(h)),
                     pc32 => {
                         let r0 := Rela::mk(off, sym, RelaKind::pc32, add);
                         let p_la := text_la.add(BitVec::of_nat(off));
@@ -331,6 +329,7 @@ namespace Elf {
                         );
                         (all_from, all_pc32, pat)
                     },
+                    _ => false_elim(Option::none_ne_some(h)),
                 },
             },
         }

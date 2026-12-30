@@ -430,22 +430,28 @@ namespace Elf {
 
     // ## The file
 
-    fn header_row(count, names: ℕ) → Bytes::Row(header_widths) {
-        (EI_MAG0, (EI_MAG1, (EI_MAG2, (EI_MAG3, (ELFCLASS64, (ELFDATA2LSB, (EV_CURRENT, (ELFOSABI_NONE, (ET_REL, (EM_X86_64, (EV_CURRENT, (0, (0, (EHDR_SIZE, (0, (EHDR_SIZE, (0, (0, (SHDR_SIZE, (count, (names, ())))))))))))))))))))))
+    fn header_row_for(arch: Arch, count, names: ℕ) → Bytes::Row(header_widths) {
+        (EI_MAG0, (EI_MAG1, (EI_MAG2, (EI_MAG3, (ELFCLASS64, (arch.endian.elf_data(), (EV_CURRENT, (ELFOSABI_NONE, (ET_REL, (arch.e_machine, (EV_CURRENT, (0, (0, (EHDR_SIZE, (arch.e_flags, (EHDR_SIZE, (0, (0, (SHDR_SIZE, (count, (names, ())))))))))))))))))))))
     }
+
+    fn header_row(count, names: ℕ) → Bytes::Row(header_widths) { header_row_for(Arch::x86_64, count, names) }
 
     // The header, the table of sections, and their contents.
     fn front_rows(parts: List<Part>) → List<Bytes::Row(section_widths)> {
         [Bytes::zero_row(section_widths), ..part_rows(parts)(EHDR_SIZE + Succ(parts.len()) * SHDR_SIZE)]
     }
 
-    fn file_of(names: ℕ, parts: List<Part>) → List<u8> {
-        Bytes::write_row(header_widths)(header_row(Succ(parts.len()), names)) ++ Bytes::write_rows(section_widths, front_rows(parts)) ++ contents(parts)
+    fn file_of_for(arch: Arch, names: ℕ, parts: List<Part>) → List<u8> {
+        Bytes::write_row(header_widths)(header_row_for(arch, Succ(parts.len()), names)) ++ Bytes::write_rows(section_widths, front_rows(parts)) ++ contents(parts)
     }
 
-    fn file_fits(names: ℕ, parts: List<Part>) → Bool {
-        Bytes::rows_fit(section_widths, front_rows(parts)) && Bytes::row_fits(header_widths)(header_row(Succ(parts.len()), names))
+    fn file_of(names: ℕ, parts: List<Part>) → List<u8> { file_of_for(Arch::x86_64, names, parts) }
+
+    fn file_fits_for(arch: Arch, names: ℕ, parts: List<Part>) → Bool {
+        arch.endian.is_lsb() && Bytes::rows_fit(section_widths, front_rows(parts)) && Bytes::row_fits(header_widths)(header_row_for(arch, Succ(parts.len()), names))
     }
+
+    fn file_fits(names: ℕ, parts: List<Part>) → Bool { file_fits_for(Arch::x86_64, names, parts) }
 
     theorem part_rows_count(parts: List<Part>): (at_: ℕ) → part_rows(parts)(at_).len() = parts.len() {
         match parts {
@@ -455,6 +461,20 @@ namespace Elf {
     }
 
     theorem after_header(n: ℕ): EHDR_SIZE <= EHDR_SIZE + n { by omega }
+
+    // The steps of `read_for`, one after another.
+    theorem read_steps_for(
+        arch: Arch, file: List<u8>, row: Bytes::Row(header_widths), rest: List<u8>, sections, count, names: ℕ,
+        all, rows: List<Bytes::Row(section_widths)>, parts: List<Part>,
+        h: Bytes::read_row(header_widths)(file) = Some((row, rest)),
+        h': header_of_for(arch, row) = Some(Header::mk(sections, count, names)),
+        room: Nat::le_bool(sections + count * SHDR_SIZE, file.len()) = true,
+        g: Bytes::read_rows(section_widths, count)(file.drop(sections)) = Some(all),
+        g': Bytes::after_zero(section_widths, all) = Some(rows),
+        k: read_parts(file, sections, count * SHDR_SIZE, rows)(EHDR_SIZE) = Some(parts),
+    ): read_for(arch, file) = read_object_for(arch.isa, names, parts) {
+        found(_, _, _, h).trans(found(_, _, _, h').trans(passed(_, _, room).trans(found(_, _, _, g).trans(found(_, _, _, g').trans(found(_, _, _, k))))))
+    }
 
     // The steps of `read`, one after another.
     theorem read_steps(
@@ -467,7 +487,7 @@ namespace Elf {
         g': Bytes::after_zero(section_widths, all) = Some(rows),
         k: read_parts(file, sections, count * SHDR_SIZE, rows)(EHDR_SIZE) = Some(parts),
     ): read(file) = read_object(names, parts) {
-        found(_, _, _, h).trans(found(_, _, _, h').trans(passed(_, _, room).trans(found(_, _, _, g).trans(found(_, _, _, g').trans(found(_, _, _, k))))))
+        read_steps_for(Arch::x86_64, file, row, rest, sections, count, names, all, rows, parts, h, h', room, g, g', k)
     }
 
     theorem drop_front(front, rest: List<u8>, n: ℕ, h: front.len() = n): (front ++ rest).drop(n) = rest {
@@ -508,27 +528,67 @@ namespace Elf {
         Bytes::rows_len(section_widths, front_rows(parts)).trans(cong_fn(λ (k: ℕ) => k * SHDR_SIZE, front_count(parts)))
     }
 
+    theorem header_size_for(arch: Arch, count, names: ℕ):
+        Bytes::write_row(header_widths)(header_row_for(arch, count, names)).len() = EHDR_SIZE
+    {
+        Bytes::row_len(header_widths)(header_row_for(arch, count, names))
+    }
+
     theorem header_size(count, names: ℕ): Bytes::write_row(header_widths)(header_row(count, names)).len() = EHDR_SIZE {
-        Bytes::row_len(header_widths)(header_row(count, names))
+        header_size_for(Arch::x86_64, count, names)
     }
 
     theorem mod_64_8: EHDR_SIZE % 8 = 0 {
         div_mod_unique(EHDR_SIZE, 8, 8, 0, Refl(), le_of_leb(Refl())).right
     }
 
+    theorem header_of_for_ok(
+        arch: Arch, sections, count, names: ℕ,
+        lsb: arch.endian.is_lsb() = true, ge: Nat::le_bool(EHDR_SIZE, sections) = true, al: sections % 8 = 0,
+    ):
+        header_of_for(arch, (EI_MAG0, (EI_MAG1, (EI_MAG2, (EI_MAG3, (ELFCLASS64, (arch.endian.elf_data(), (EV_CURRENT, (ELFOSABI_NONE, (ET_REL, (arch.e_machine, (EV_CURRENT, (0, (0, (sections, (arch.e_flags, (EHDR_SIZE, (0, (0, (SHDR_SIZE, (count, (names, ())))))))))))))))))))))) = Some(Header::mk(sections, count, names))
+    {
+        have g1: (arch.endian.is_lsb() && Nat::eq_bool(EI_MAG0, EI_MAG0) && Nat::eq_bool(EI_MAG1, EI_MAG1) && Nat::eq_bool(EI_MAG2, EI_MAG2) && Nat::eq_bool(EI_MAG3, EI_MAG3)) = true :=
+            by rw(lsb, same_self(EI_MAG0), same_self(EI_MAG1), same_self(EI_MAG2), same_self(EI_MAG3));
+        have g2: (Nat::eq_bool(ELFCLASS64, ELFCLASS64) && Nat::eq_bool(arch.endian.elf_data(), arch.endian.elf_data()) && Nat::eq_bool(EV_CURRENT, EV_CURRENT) && Nat::eq_bool(ELFOSABI_NONE, ELFOSABI_NONE)) = true :=
+            by rw(same_self(arch.endian.elf_data()));
+        have g3: (Nat::eq_bool(ET_REL, ET_REL) && Nat::eq_bool(arch.e_machine, arch.e_machine) && Nat::eq_bool(EV_CURRENT, EV_CURRENT) && Nat::eq_bool(0, 0) && Nat::eq_bool(0, 0) && Nat::eq_bool(arch.e_flags, arch.e_flags)) = true :=
+            by rw(same_self(arch.e_machine), same_self(arch.e_flags));
+        have g4: (Nat::eq_bool(EHDR_SIZE, EHDR_SIZE) && Nat::eq_bool(0, 0) && Nat::eq_bool(0, 0) && Nat::eq_bool(SHDR_SIZE, SHDR_SIZE)) = true :=
+            by rw(same_self(EHDR_SIZE), same_self(SHDR_SIZE));
+        have g5: (Nat::le_bool(EHDR_SIZE, sections) && Nat::eq_bool(sections % 8, 0)) = true := by rw(ge, al);
+        passed(_, _, g1).trans(passed(_, _, g2).trans(passed(_, _, g3).trans(passed(_, _, g4).trans(passed(_, _, g5)))))
+    }
+
     theorem header_of_ok(sections, count, names: ℕ, ge: Nat::le_bool(EHDR_SIZE, sections) = true, al: sections % 8 = 0):
         header_of((EI_MAG0, (EI_MAG1, (EI_MAG2, (EI_MAG3, (ELFCLASS64, (ELFDATA2LSB, (EV_CURRENT, (ELFOSABI_NONE, (ET_REL, (EM_X86_64, (EV_CURRENT, (0, (0, (sections, (0, (EHDR_SIZE, (0, (0, (SHDR_SIZE, (count, (names, ())))))))))))))))))))))) = Some(Header::mk(sections, count, names))
     {
-        have g: (Nat::le_bool(EHDR_SIZE, sections) && Nat::eq_bool(sections % 8, 0)) = true := by rw(ge, al);
-        passed(_, _, g)
+        header_of_for_ok(Arch::x86_64, sections, count, names, Refl(), ge, al)
+    }
+
+    theorem header_read_for(arch: Arch, count, names: ℕ, lsb: arch.endian.is_lsb() = true):
+        header_of_for(arch, header_row_for(arch, count, names)) = Some(Header::mk(EHDR_SIZE, count, names))
+    {
+        have row_eq: header_row_for(arch, count, names) = (EI_MAG0, (EI_MAG1, (EI_MAG2, (EI_MAG3, (ELFCLASS64, (arch.endian.elf_data(), (EV_CURRENT, (ELFOSABI_NONE, (ET_REL, (arch.e_machine, (EV_CURRENT, (0, (0, (EHDR_SIZE, (arch.e_flags, (EHDR_SIZE, (0, (0, (SHDR_SIZE, (count, (names, ()))))))))))))))))))))) :=
+            Refl();
+        cong_fn(header_of_for(arch), row_eq).trans(header_of_for_ok(arch, EHDR_SIZE, count, names, lsb, leb_refl(EHDR_SIZE), mod_64_8))
     }
 
     theorem header_read(count, names: ℕ):
         header_of(header_row(count, names)) = Some(Header::mk(EHDR_SIZE, count, names))
     {
-        have row_eq: header_row(count, names) = (EI_MAG0, (EI_MAG1, (EI_MAG2, (EI_MAG3, (ELFCLASS64, (ELFDATA2LSB, (EV_CURRENT, (ELFOSABI_NONE, (ET_REL, (EM_X86_64, (EV_CURRENT, (0, (0, (EHDR_SIZE, (0, (EHDR_SIZE, (0, (0, (SHDR_SIZE, (count, (names, ()))))))))))))))))))))) :=
+        header_read_for(Arch::x86_64, count, names, Refl())
+    }
+
+    theorem file_header_for(
+        arch: Arch, names: ℕ, parts: List<Part>,
+        h: Bytes::row_fits(header_widths)(header_row_for(arch, Succ(parts.len()), names)) = true,
+    ):
+        Bytes::read_row(header_widths)(file_of_for(arch, names, parts)) = Some((header_row_for(arch, Succ(parts.len()), names), Bytes::write_rows(section_widths, front_rows(parts)) ++ contents(parts)))
+    {
+        have def_eq: file_of_for(arch, names, parts) = Bytes::write_row(header_widths)(header_row_for(arch, Succ(parts.len()), names)) ++ (Bytes::write_rows(section_widths, front_rows(parts)) ++ contents(parts)) :=
             Refl();
-        cong_fn(header_of, row_eq).trans(header_of_ok(EHDR_SIZE, count, names, leb_refl(EHDR_SIZE), mod_64_8))
+        cong_fn(Bytes::read_row(header_widths), def_eq).trans(Bytes::row_read(header_widths)(header_row_for(arch, Succ(parts.len()), names), _, h))
     }
 
     theorem file_header(
@@ -537,17 +597,24 @@ namespace Elf {
     ):
         Bytes::read_row(header_widths)(file_of(names, parts)) = Some((header_row(Succ(parts.len()), names), Bytes::write_rows(section_widths, front_rows(parts)) ++ contents(parts)))
     {
-        have def_eq: file_of(names, parts) = Bytes::write_row(header_widths)(header_row(Succ(parts.len()), names)) ++ (Bytes::write_rows(section_widths, front_rows(parts)) ++ contents(parts)) :=
+        file_header_for(Arch::x86_64, names, parts, h)
+    }
+
+    theorem file_table_for(
+        arch: Arch, names: ℕ, parts: List<Part>,
+        h: Bytes::rows_fit(section_widths, front_rows(parts)),
+    ):
+        Bytes::read_rows(section_widths, Succ(parts.len()))(file_of_for(arch, names, parts).drop(EHDR_SIZE)) = Some(front_rows(parts))
+    {
+        have def_eq: file_of_for(arch, names, parts) = Bytes::write_row(header_widths)(header_row_for(arch, Succ(parts.len()), names)) ++ (Bytes::write_rows(section_widths, front_rows(parts)) ++ contents(parts)) :=
             Refl();
-        cong_fn(Bytes::read_row(header_widths), def_eq).trans(Bytes::row_read(header_widths)(header_row(Succ(parts.len()), names), _, h))
+        cong_fn(Bytes::read_rows(section_widths, Succ(parts.len())), cong_args(List::drop, def_eq, Refl())).trans(table_read(Bytes::write_row(header_widths)(header_row_for(arch, Succ(parts.len()), names)), contents(parts), front_rows(parts), Succ(parts.len()), EHDR_SIZE, header_size_for(arch, _, _), front_count(parts), h))
     }
 
     theorem file_table(names: ℕ, parts: List<Part>, h: Bytes::rows_fit(section_widths, front_rows(parts))):
         Bytes::read_rows(section_widths, Succ(parts.len()))(file_of(names, parts).drop(EHDR_SIZE)) = Some(front_rows(parts))
     {
-        have def_eq: file_of(names, parts) = Bytes::write_row(header_widths)(header_row(Succ(parts.len()), names)) ++ (Bytes::write_rows(section_widths, front_rows(parts)) ++ contents(parts)) :=
-            Refl();
-        cong_fn(Bytes::read_rows(section_widths, Succ(parts.len())), cong_args(List::drop, def_eq, Refl())).trans(table_read(Bytes::write_row(header_widths)(header_row(Succ(parts.len()), names)), contents(parts), front_rows(parts), Succ(parts.len()), EHDR_SIZE, header_size(_, _), front_count(parts), h))
+        file_table_for(Arch::x86_64, names, parts, h)
     }
 
     theorem file_none(parts: List<Part>):
@@ -558,24 +625,46 @@ namespace Elf {
 
     theorem add_le_inside(a, b, c: ℕ): a + b <= a + (b + c) { by omega }
 
-    theorem file_table_fits(names: ℕ, parts: List<Part>):
-        Nat::le_bool(EHDR_SIZE + Succ(parts.len()) * SHDR_SIZE, file_of(names, parts).len()) = true
+    theorem file_table_fits_for(arch: Arch, names: ℕ, parts: List<Part>):
+        Nat::le_bool(EHDR_SIZE + Succ(parts.len()) * SHDR_SIZE, file_of_for(arch, names, parts).len()) = true
     {
-        let h_len := header_size(Succ(parts.len()), names);
+        let h_len := header_size_for(arch, Succ(parts.len()), names);
         let t_len := front_size(parts);
         let l1 :=
-            len_append(Bytes::write_row(header_widths)(header_row(Succ(parts.len()), names)), Bytes::write_rows(section_widths, front_rows(parts)) ++ contents(parts));
+            len_append(Bytes::write_row(header_widths)(header_row_for(arch, Succ(parts.len()), names)), Bytes::write_rows(section_widths, front_rows(parts)) ++ contents(parts));
         let l2 := len_append(Bytes::write_rows(section_widths, front_rows(parts)), contents(parts));
-        have total: file_of(names, parts).len() = EHDR_SIZE + (Succ(parts.len()) * SHDR_SIZE + contents(parts).len()) :=
+        have total: file_of_for(arch, names, parts).len() = EHDR_SIZE + (Succ(parts.len()) * SHDR_SIZE + contents(parts).len()) :=
             l1.trans(sums(_, _, _, _, h_len, l2.trans(sums(_, _, _, _, t_len, Refl()))));
         rw(total);
         leb_true(add_le_inside(EHDR_SIZE, Succ(parts.len()) * SHDR_SIZE, contents(parts).len()))
     }
 
+    theorem file_table_fits(names: ℕ, parts: List<Part>):
+        Nat::le_bool(EHDR_SIZE + Succ(parts.len()) * SHDR_SIZE, file_of(names, parts).len()) = true
+    {
+        file_table_fits_for(Arch::x86_64, names, parts)
+    }
+
+    theorem file_parts_for(arch: Arch, names: ℕ, parts: List<Part>, ok: all_valid(parts) = true):
+        read_parts(file_of_for(arch, names, parts), EHDR_SIZE, Succ(parts.len()) * SHDR_SIZE, part_rows(parts)(EHDR_SIZE + Succ(parts.len()) * SHDR_SIZE))(EHDR_SIZE) = Some(parts)
+    {
+        contents_read(parts, Bytes::write_row(header_widths)(header_row_for(arch, Succ(parts.len()), names)), Bytes::write_rows(section_widths, front_rows(parts)), Succ(parts.len()) * SHDR_SIZE, _, after_header(_), le_refl(_), table_end(_, _, _, _, header_size_for(arch, _, _), front_size(parts)), ok)
+    }
+
     theorem file_parts(names: ℕ, parts: List<Part>, ok: all_valid(parts) = true):
         read_parts(file_of(names, parts), EHDR_SIZE, Succ(parts.len()) * SHDR_SIZE, part_rows(parts)(EHDR_SIZE + Succ(parts.len()) * SHDR_SIZE))(EHDR_SIZE) = Some(parts)
     {
-        contents_read(parts, Bytes::write_row(header_widths)(header_row(Succ(parts.len()), names)), Bytes::write_rows(section_widths, front_rows(parts)), Succ(parts.len()) * SHDR_SIZE, _, after_header(_), le_refl(_), table_end(_, _, _, _, header_size(_, _), front_size(parts)), ok)
+        file_parts_for(Arch::x86_64, names, parts, ok)
+    }
+
+    theorem file_read_for(
+        arch: Arch, names: ℕ, parts: List<Part>,
+        h: file_fits_for(arch, names, parts),
+        ok: all_valid(parts) = true,
+    ): read_for(arch, file_of_for(arch, names, parts)) = read_object_for(arch.isa, names, parts) {
+        let b := both(_, _, h);
+        let b0 := both(_, _, b.fst);
+        read_steps_for(arch, file_of_for(arch, names, parts), header_row_for(arch, Succ(parts.len()), names), Bytes::write_rows(section_widths, front_rows(parts)) ++ contents(parts), EHDR_SIZE, Succ(parts.len()), names, front_rows(parts), _, parts, file_header_for(arch, names, parts, b.snd), header_read_for(arch, _, _, b0.fst), file_table_fits_for(arch, names, parts), file_table_for(arch, names, parts, b0.snd), file_none(parts), file_parts_for(arch, names, parts, ok))
     }
 
     theorem file_read(
@@ -583,8 +672,7 @@ namespace Elf {
         h: file_fits(names, parts),
         ok: all_valid(parts) = true,
     ): read(file_of(names, parts)) = read_object(names, parts) {
-        let b := both(_, _, h);
-        read_steps(file_of(names, parts), header_row(Succ(parts.len()), names), Bytes::write_rows(section_widths, front_rows(parts)) ++ contents(parts), EHDR_SIZE, Succ(parts.len()), names, front_rows(parts), _, parts, file_header(names, parts, b.snd), header_read(_, _), file_table_fits(names, parts), file_table(names, parts, b.fst), file_none(parts), file_parts(names, parts, ok))
+        file_read_for(Arch::x86_64, names, parts, h, ok)
     }
 
     // ## Names in a file
@@ -748,14 +836,20 @@ namespace Elf {
     }
 
     // The names for other files are non-empty and distinct, and all numbers fit in their fields.
-    fn can_write(code: List<u8>, inside, fs: List<Named>) → Bool {
-        all_right(inside, code.len()) && all_right(fs, code.len()) && all_plain(inside) && all_plain(fs) && all_named(fs) && all_differ(symbols_of(fs).map(λ s => s.name)) && Bytes::rows_fit(symbol_widths, table_rows(inside, fs)) && file_fits(3, parts_of(code, inside, fs))
+    fn can_write_for(arch: Arch, code: List<u8>, inside, fs: List<Named>) → Bool {
+        all_right(inside, code.len()) && all_right(fs, code.len()) && all_plain(inside) && all_plain(fs) && all_named(fs) && all_differ(symbols_of(fs).map(λ s => s.name)) && Bytes::rows_fit(symbol_widths, table_rows(inside, fs)) && file_fits_for(arch, 3, parts_of(code, inside, fs))
+    }
+
+    fn can_write(code: List<u8>, inside, fs: List<Named>) → Bool { can_write_for(Arch::x86_64, code, inside, fs) }
+
+    // An object file for target architecture `arch`. Other files can use `fs`, and `inside` are
+    // names for people.
+    fn object_for(arch: Arch, code: List<u8>, inside, fs: List<Named>) → Option<List<u8>> {
+        if can_write_for(arch, code, inside, fs) { Some(file_of_for(arch, 3, parts_of(code, inside, fs))) } else { None }
     }
 
     // An object file with this code. Other files can use `fs`, and `inside` are names for people.
-    fn object(code: List<u8>, inside, fs: List<Named>) → Option<List<u8>> {
-        if can_write(code, inside, fs) { Some(file_of(3, parts_of(code, inside, fs))) } else { None }
-    }
+    fn object(code: List<u8>, inside, fs: List<Named>) → Option<List<u8>> { object_for(Arch::x86_64, code, inside, fs) }
 
     // ## What the format says about it
 
@@ -1113,6 +1207,19 @@ namespace Elf {
         table_steps(parts_of(code, inside, fs), symbol_part(inside, fs), file_names(inside, fs), rows, symbol_rows(false, inside)(39), symbol_rows(true, fs)(39 + all_names(inside).len()), symbols_of(inside), symbols_of(fs), Refl(), cong_fn(λ (k: ℕ) => Succ(k), symbol_rows_in_count(false, 2, inside)(39)), w.snd, file_names_in(code, inside, fs), rows_read_all(symbol_widths, rows, _, fits, w.fst), Refl(), inside_read(code, inside, fs, right, plain), shared_read(code, inside, fs, right', plain', named), differ)
     }
 
+    theorem object_steps_for(
+        isa: Isa, names: ℕ, parts: List<Part>, text: List<u8>, symtab_idx: ℕ, table: Part, sections: List<Section>,
+        inside, symbols: List<Symbol>, relas: List<RelaSection>,
+        h: names_in(parts, names) = Some(text),
+        g: read_sections(text, parts) = Some(sections),
+        k: only(indexed_symbol_tables(parts)(1)) = Some((symtab_idx, table)),
+        l: read_table(parts, table) = Some((inside, symbols)),
+        r: read_relas_for(isa, parts, symtab_idx, inside.len() + symbols.len(), parts) = Some(relas),
+        td: targets_differ(relas) = true,
+    ): read_object_for(isa, names, parts) = Some(Object::mk(sections, inside, symbols, relas)) {
+        found(_, _, _, h).trans(found(_, _, _, g).trans(found(_, _, _, k).trans(found(_, _, _, l).trans(found(_, _, _, r).trans(passed(_, _, td))))))
+    }
+
     theorem object_steps(
         names: ℕ, parts: List<Part>, text: List<u8>, symtab_idx: ℕ, table: Part, sections: List<Section>,
         inside, symbols: List<Symbol>, relas: List<RelaSection>,
@@ -1123,7 +1230,33 @@ namespace Elf {
         r: read_relas(parts, symtab_idx, inside.len() + symbols.len(), parts) = Some(relas),
         td: targets_differ(relas) = true,
     ): read_object(names, parts) = Some(Object::mk(sections, inside, symbols, relas)) {
-        found(_, _, _, h).trans(found(_, _, _, g).trans(found(_, _, _, k).trans(found(_, _, _, l).trans(found(_, _, _, r).trans(passed(_, _, td))))))
+        object_steps_for(Isa::x86_64, names, parts, text, symtab_idx, table, sections, inside, symbols, relas, h, g, k, l, r, td)
+    }
+
+    // What `can_write_for` tests, one by one.
+    struct CanWriteFor(arch: Arch, code: List<u8>, inside, fs: List<Named>) {
+        own: all_right(inside, code.len()),
+        shared: all_right(fs, code.len()),
+        plain_own: all_plain(inside),
+        plain_shared: all_plain(fs),
+        named: all_named(fs),
+        differ: all_differ(symbols_of(fs).map(λ s => s.name)),
+        rows: Bytes::rows_fit(symbol_widths, table_rows(inside, fs)),
+        file: file_fits_for(arch, 3, parts_of(code, inside, fs)),
+    }
+
+    theorem can_write_for_parts(
+        arch: Arch, code: List<u8>, inside, fs: List<Named>,
+        h: can_write_for(arch, code, inside, fs),
+    ): CanWriteFor(arch, code, inside, fs) {
+        let a := both(_, _, h);
+        let b := both(_, _, a.fst);
+        let c := both(_, _, b.fst);
+        let d := both(_, _, c.fst);
+        let e := both(_, _, d.fst);
+        let f := both(_, _, e.fst);
+        let g := both(_, _, f.fst);
+        CanWriteFor::mk(g.fst, g.snd, f.snd, e.snd, d.snd, c.snd, b.snd, a.snd)
     }
 
     // What `can_write` tests, one by one.
@@ -1142,21 +1275,31 @@ namespace Elf {
         code: List<u8>, inside, fs: List<Named>,
         h: can_write(code, inside, fs),
     ): CanWrite(code, inside, fs) {
-        let a := both(_, _, h);
-        let b := both(_, _, a.fst);
-        let c := both(_, _, b.fst);
-        let d := both(_, _, c.fst);
-        let e := both(_, _, d.fst);
-        let f := both(_, _, e.fst);
-        let g := both(_, _, f.fst);
-        CanWrite::mk(g.fst, g.snd, f.snd, e.snd, d.snd, c.snd, b.snd, a.snd)
+        let ok := can_write_for_parts(Arch::x86_64, code, inside, fs, h);
+        CanWrite::mk(ok.own, ok.shared, ok.plain_own, ok.plain_shared, ok.named, ok.differ, ok.rows, ok.file)
+    }
+
+    theorem read_whole_for(
+        arch: Arch, code: List<u8>, inside, fs: List<Named>,
+        h: can_write_for(arch, code, inside, fs),
+    ): read_for(arch, file_of_for(arch, 3, parts_of(code, inside, fs))) = Some(object_of(code, inside, fs)) {
+        let ok := can_write_for_parts(arch, code, inside, fs, h);
+        file_read_for(arch, 3, parts_of(code, inside, fs), ok.file, parts_of_valid(code, inside, fs)).trans(object_steps_for(arch.isa, 3, parts_of(code, inside, fs), file_names(inside, fs), 1, symbol_part(inside, fs), object_of(code, inside, fs).sections, symbols_of(inside), symbols_of(fs), [], file_names_in(code, inside, fs), sections_read(code, inside, fs), Refl(), object_table(code, inside, fs, ok.own, ok.shared, ok.plain_own, ok.plain_shared, ok.named, ok.rows, ok.differ), Refl(), Refl()))
     }
 
     theorem read_whole(code: List<u8>, inside, fs: List<Named>, h: can_write(code, inside, fs)):
         read(file_of(3, parts_of(code, inside, fs))) = Some(object_of(code, inside, fs))
     {
-        let ok := can_write_parts(code, inside, fs, h);
-        file_read(3, parts_of(code, inside, fs), ok.file, parts_of_valid(code, inside, fs)).trans(object_steps(3, parts_of(code, inside, fs), file_names(inside, fs), 1, symbol_part(inside, fs), object_of(code, inside, fs).sections, symbols_of(inside), symbols_of(fs), [], file_names_in(code, inside, fs), sections_read(code, inside, fs), Refl(), object_table(code, inside, fs, ok.own, ok.shared, ok.plain_own, ok.plain_shared, ok.named, ok.rows, ok.differ), Refl(), Refl()))
+        read_whole_for(Arch::x86_64, code, inside, fs, h)
+    }
+
+    // The format says that the object file for `arch` has these names, and nothing else that runs.
+    theorem object_reads_for(
+        arch: Arch, code: List<u8>, inside, fs: List<Named>, file: List<u8>,
+        h: object_for(arch, code, inside, fs) = Some(file),
+    ): read_for(arch, file) = Some(object_of(code, inside, fs)) {
+        let w := when_written(_, _, _, h);
+        Eq::trans(cong_fn(read_for(arch), w.snd), read_whole_for(arch, code, inside, fs, w.fst))
     }
 
     // The format says that the file has these names, and nothing else that runs.
@@ -1164,8 +1307,7 @@ namespace Elf {
         code: List<u8>, inside, fs: List<Named>, file: List<u8>,
         h: object(code, inside, fs) = Some(file),
     ): read(file) = Some(object_of(code, inside, fs)) {
-        let w := when_written(_, _, _, h);
-        Eq::trans(cong_fn(read, w.snd), read_whole(code, inside, fs, w.fst))
+        object_reads_for(Arch::x86_64, code, inside, fs, file, h)
     }
 
     // ## Multi-section relocatable objects (`.text`, `.rodata`, `.data`, `.bss`, `.rela.text`)
@@ -1214,20 +1356,13 @@ namespace Elf {
         externs: List<List<u8>>,
     }
 
-    fn rela_kind_number(k: RelaKind) → ℕ {
-        match k {
-            abs64 => R_X86_64_64,
-            pc32 => R_X86_64_PC32,
-            plt32 => R_X86_64_PLT32,
-        }
-    }
+    fn rela_kind_number(k: RelaKind) → ℕ { rela_kind_code(k) }
 
-    theorem rela_kind_read(k: RelaKind): rela_kind_of(rela_kind_number(k)) = Some(k) {
-        match k {
-            abs64 => Refl(),
-            pc32 => Refl(),
-            plt32 => Refl(),
-        }
+    theorem rela_kind_read_for(
+        isa: Isa, k: RelaKind,
+        valid: k.valid_for(isa) = true,
+    ): rela_kind_of_for(isa, rela_kind_number(k)) = Some(k) {
+        rela_kind_of_for_code(isa, k, valid)
     }
 
     fn rela_row(r: Rela) → Bytes::Row(rela_widths) {
@@ -1314,7 +1449,9 @@ namespace Elf {
         ]
     }
 
-    fn extended_file_of(spec: ExtendedSpec) → List<u8> { file_of(7, extended_parts_of(spec)) }
+    fn extended_file_of_for(arch: Arch, spec: ExtendedSpec) → List<u8> { file_of_for(arch, 7, extended_parts_of(spec)) }
+
+    fn extended_file_of(spec: ExtendedSpec) → List<u8> { extended_file_of_for(Arch::x86_64, spec) }
 
     fn extended_local_symbols(spec: ExtendedSpec) → List<Symbol> {
         section_symbols ++ symbols_of(spec.inside) ++ symbols_of_in(3, spec.rodata_inside)
@@ -1348,30 +1485,43 @@ namespace Elf {
         }
     }
 
-    fn rela_ok(total_syms, target_len: ℕ, r: Rela) → Bool {
-        Nat::le_bool(1, r.symbol) && Nat::le_bool(r.symbol, total_syms) && Nat::le_bool(r.offset + r.kind.width(), target_len)
+    fn rela_ok_for(isa: Isa, total_syms, target_len: ℕ, r: Rela) → Bool {
+        r.kind.valid_for(isa) && (Nat::le_bool(1, r.symbol) && Nat::le_bool(r.symbol, total_syms) && Nat::le_bool(r.offset + r.kind.width(), target_len))
+    }
+
+    fn rela_ok(total_syms, target_len: ℕ, r: Rela) → Bool { rela_ok_for(Isa::x86_64, total_syms, target_len, r) }
+
+    fn all_relas_ok_for(isa: Isa, total_syms, target_len: ℕ, rs: List<Rela>) → Bool {
+        match rs {
+            [] => true,
+            [r, .._] with (more) => rela_ok_for(isa, total_syms, target_len, r) && more,
+        }
     }
 
     fn all_relas_ok(total_syms, target_len: ℕ, rs: List<Rela>) → Bool {
-        match rs {
-            [] => true,
-            [r, .._] with (more) => rela_ok(total_syms, target_len, r) && more,
-        }
+        all_relas_ok_for(Isa::x86_64, total_syms, target_len, rs)
     }
 
     fn extended_total_syms(spec: ExtendedSpec) → ℕ {
         (4 + (spec.inside.len() + spec.rodata_inside.len())) + (spec.fs.len() + spec.externs.len())
     }
 
-    fn can_write_extended(spec: ExtendedSpec) → Bool {
-        all_right(spec.inside, spec.code.len()) && all_right(spec.rodata_inside, spec.rodata.len()) && all_right(spec.fs, spec.code.len()) && all_plain(spec.inside) && all_plain(spec.rodata_inside) && all_plain(spec.fs) && all_named(spec.fs) && all_externs_ok(spec.externs) && all_differ(extended_global_symbols(spec).map(λ s => s.name)) && all_relas_ok(extended_total_syms(spec), spec.code.len(), spec.relas) && relas_disjoint(spec.relas) && Bytes::rows_fit(rela_widths, rela_rows(spec.relas)) && Bytes::rows_fit(symbol_widths, extended_table_rows(spec)) && file_fits(7, extended_parts_of(spec))
+    fn can_write_extended_for(arch: Arch, spec: ExtendedSpec) → Bool {
+        all_right(spec.inside, spec.code.len()) && all_right(spec.rodata_inside, spec.rodata.len()) && all_right(spec.fs, spec.code.len()) && all_plain(spec.inside) && all_plain(spec.rodata_inside) && all_plain(spec.fs) && all_named(spec.fs) && all_externs_ok(spec.externs) && all_differ(extended_global_symbols(spec).map(λ s => s.name)) && all_relas_ok_for(arch.isa, extended_total_syms(spec), spec.code.len(), spec.relas) && relas_disjoint(spec.relas) && Bytes::rows_fit(rela_widths, rela_rows(spec.relas)) && Bytes::rows_fit(symbol_widths, extended_table_rows(spec)) && file_fits_for(arch, 7, extended_parts_of(spec))
+    }
+
+    fn can_write_extended(spec: ExtendedSpec) → Bool { can_write_extended_for(Arch::x86_64, spec) }
+
+    // Write a multi-section relocatable ELF64 object file for target architecture `arch` with
+    // `.rodata`, `.data`, `.bss` (`SHT_NOBITS`), `.rela.text` (`SHT_RELA`), and optional external
+    // symbols.
+    fn object_extended_for(arch: Arch, spec: ExtendedSpec) → Option<List<u8>> {
+        if can_write_extended_for(arch, spec) { Some(file_of_for(arch, 7, extended_parts_of(spec))) } else { None }
     }
 
     // Write a multi-section relocatable ELF64 object file with `.rodata`, `.data`, `.bss`
     // (`SHT_NOBITS`), `.rela.text` (`SHT_RELA`), and optional external symbols.
-    fn object_extended(spec: ExtendedSpec) → Option<List<u8>> {
-        if can_write_extended(spec) { Some(file_of(7, extended_parts_of(spec))) } else { None }
-    }
+    fn object_extended(spec: ExtendedSpec) → Option<List<u8>> { object_extended_for(Arch::x86_64, spec) }
 
     // ## What the format says about an extended object file
 
@@ -1668,19 +1818,27 @@ namespace Elf {
         (u.left, u.right)
     }
 
-    theorem rela_entries_read(total_syms, target_len: ℕ, rs: List<Rela>):
-        all_relas_ok(total_syms, target_len, rs) = true
-            → read_rela_entries(total_syms, target_len, rela_rows(rs)) = Some(rs)
+    theorem rela_entries_read_for(isa: Isa, total_syms, target_len: ℕ, rs: List<Rela>):
+        all_relas_ok_for(isa, total_syms, target_len, rs) = true
+            → read_rela_entries_for(isa, total_syms, target_len, rela_rows(rs)) = Some(rs)
     {
         match rs {
             [] => λ _ => Refl(),
             [r, ..rs] with (ih) => λ ok => {
                 let t := both(_, _, ok);
-                have one: read_rela_entry(total_syms, target_len, rela_row(r)) = Some(r) :=
-                    found(_, _, _, rela_kind_read(r.kind)).trans(passed(_, _, t.fst));
+                let v := both(_, _, t.fst);
+                have one: read_rela_entry_for(isa, total_syms, target_len, rela_row(r)) = Some(r) :=
+                    found(_, _, _, rela_kind_read_for(isa, r.kind, v.fst)).trans(passed(_, _, v.snd));
                 found(_, _, _, one).trans(found(_, _, _, ih(t.snd)))
             },
         }
+    }
+
+    theorem rela_entries_read(total_syms, target_len: ℕ, rs: List<Rela>):
+        all_relas_ok(total_syms, target_len, rs) = true
+            → read_rela_entries(total_syms, target_len, rela_rows(rs)) = Some(rs)
+    {
+        rela_entries_read_for(Isa::x86_64, total_syms, target_len, rs)
     }
 
     theorem extended_total_syms_eq(spec: ExtendedSpec):
@@ -1695,12 +1853,12 @@ namespace Elf {
         sums(_, _, _, _, l1, l2)
     }
 
-    theorem extended_rela_read(
-        spec: ExtendedSpec,
-        relas_ok: all_relas_ok(extended_total_syms(spec), spec.code.len(), spec.relas) = true,
+    theorem extended_rela_read_for(
+        isa: Isa, spec: ExtendedSpec,
+        relas_ok: all_relas_ok_for(isa, extended_total_syms(spec), spec.code.len(), spec.relas) = true,
         disjoint: relas_disjoint(spec.relas) = true, fits: Bytes::rows_fit(rela_widths, rela_rows(spec.relas)) = true,
     ):
-        read_relas(extended_parts_of(spec), 1, extended_local_symbols(spec).len() + extended_global_symbols(spec).len(), extended_parts_of(spec)) = Some([RelaSection::mk(2, spec.relas)])
+        read_relas_for(isa, extended_parts_of(spec), 1, extended_local_symbols(spec).len() + extended_global_symbols(spec).len(), extended_parts_of(spec)) = Some([RelaSection::mk(2, spec.relas)])
     {
         let total := extended_local_symbols(spec).len() + extended_global_symbols(spec).len();
         let rows := rela_rows(spec.relas);
@@ -1708,12 +1866,59 @@ namespace Elf {
         have g1: (use_is_none(Use::none) && Nat::eq_bool(RELA_SIZE, RELA_SIZE) && Nat::eq_bool(Bytes::write_rows(rela_widths, rows).len() % RELA_SIZE, 0) && Nat::eq_bool(1, 1)) = true :=
             by rw(w.snd);
         have read_r := rows_read_all(rela_widths, rows, _, fits, w.fst);
-        have relas_ok': all_relas_ok(total, spec.code.len(), spec.relas) = true :=
-            eq_subst_r(λ (n: ℕ) => all_relas_ok(n, spec.code.len(), spec.relas) = true, extended_total_syms_eq(spec).symm, relas_ok);
-        have read_e := rela_entries_read(total, spec.code.len(), spec.relas)(relas_ok');
-        have sec: read_rela_section(extended_parts_of(spec), 1, total, extended_rela_part(spec)) = Some(RelaSection::mk(2, spec.relas)) :=
+        have relas_ok': all_relas_ok_for(isa, total, spec.code.len(), spec.relas) = true :=
+            eq_subst_r(λ (n: ℕ) => all_relas_ok_for(isa, n, spec.code.len(), spec.relas) = true, extended_total_syms_eq(spec).symm, relas_ok);
+        have read_e := rela_entries_read_for(isa, total, spec.code.len(), spec.relas)(relas_ok');
+        have sec: read_rela_section_for(isa, extended_parts_of(spec), 1, total, extended_rela_part(spec)) = Some(RelaSection::mk(2, spec.relas)) :=
             passed(_, _, g1).trans(found(_, _, _, read_r).trans(found(_, _, _, read_e).trans(passed(_, _, disjoint))));
         found(_, _, _, sec)
+    }
+
+    theorem extended_rela_read(
+        spec: ExtendedSpec,
+        relas_ok: all_relas_ok(extended_total_syms(spec), spec.code.len(), spec.relas) = true,
+        disjoint: relas_disjoint(spec.relas) = true, fits: Bytes::rows_fit(rela_widths, rela_rows(spec.relas)) = true,
+    ):
+        read_relas(extended_parts_of(spec), 1, extended_local_symbols(spec).len() + extended_global_symbols(spec).len(), extended_parts_of(spec)) = Some([RelaSection::mk(2, spec.relas)])
+    {
+        extended_rela_read_for(Isa::x86_64, spec, relas_ok, disjoint, fits)
+    }
+
+    struct CanWriteExtendedFor(arch: Arch, spec: ExtendedSpec) {
+        own: all_right(spec.inside, spec.code.len()),
+        own_ro: all_right(spec.rodata_inside, spec.rodata.len()),
+        shared: all_right(spec.fs, spec.code.len()),
+        plain_own: all_plain(spec.inside),
+        plain_ro: all_plain(spec.rodata_inside),
+        plain_shared: all_plain(spec.fs),
+        named: all_named(spec.fs),
+        exts: all_externs_ok(spec.externs),
+        differ: all_differ(extended_global_symbols(spec).map(λ s => s.name)),
+        relas_ok: all_relas_ok_for(arch.isa, extended_total_syms(spec), spec.code.len(), spec.relas),
+        relas_disjoint: relas_disjoint(spec.relas),
+        rela_rows: Bytes::rows_fit(rela_widths, rela_rows(spec.relas)),
+        sym_rows: Bytes::rows_fit(symbol_widths, extended_table_rows(spec)),
+        file: file_fits_for(arch, 7, extended_parts_of(spec)),
+    }
+
+    theorem can_write_extended_for_parts(
+        arch: Arch, spec: ExtendedSpec,
+        h: can_write_extended_for(arch, spec),
+    ): CanWriteExtendedFor(arch, spec) {
+        let (a1, file) := both(_, _, h);
+        let (a2, sym_rows) := both(_, _, a1);
+        let (a3, rela_rows) := both(_, _, a2);
+        let (a4, relas_disjoint) := both(_, _, a3);
+        let (a5, relas_ok) := both(_, _, a4);
+        let (a6, differ) := both(_, _, a5);
+        let (a7, exts) := both(_, _, a6);
+        let (a8, named) := both(_, _, a7);
+        let (a9, plain_shared) := both(_, _, a8);
+        let (a10, plain_ro) := both(_, _, a9);
+        let (a11, plain_own) := both(_, _, a10);
+        let (a12, shared) := both(_, _, a11);
+        let (own, own_ro) := both(_, _, a12);
+        CanWriteExtendedFor::mk(own, own_ro, shared, plain_own, plain_ro, plain_shared, named, exts, differ, relas_ok, relas_disjoint, rela_rows, sym_rows, file)
     }
 
     struct CanWriteExtended(spec: ExtendedSpec) {
@@ -1734,26 +1939,27 @@ namespace Elf {
     }
 
     theorem can_write_extended_parts(spec: ExtendedSpec, h: can_write_extended(spec)): CanWriteExtended(spec) {
-        let (a1, file) := both(_, _, h);
-        let (a2, sym_rows) := both(_, _, a1);
-        let (a3, rela_rows) := both(_, _, a2);
-        let (a4, relas_disjoint) := both(_, _, a3);
-        let (a5, relas_ok) := both(_, _, a4);
-        let (a6, differ) := both(_, _, a5);
-        let (a7, exts) := both(_, _, a6);
-        let (a8, named) := both(_, _, a7);
-        let (a9, plain_shared) := both(_, _, a8);
-        let (a10, plain_ro) := both(_, _, a9);
-        let (a11, plain_own) := both(_, _, a10);
-        let (a12, shared) := both(_, _, a11);
-        let (own, own_ro) := both(_, _, a12);
-        CanWriteExtended::mk(own, own_ro, shared, plain_own, plain_ro, plain_shared, named, exts, differ, relas_ok, relas_disjoint, rela_rows, sym_rows, file)
+        let p := can_write_extended_for_parts(Arch::x86_64, spec, h);
+        CanWriteExtended::mk(p.own, p.own_ro, p.shared, p.plain_own, p.plain_ro, p.plain_shared, p.named, p.exts, p.differ, p.relas_ok, p.relas_disjoint, p.rela_rows, p.sym_rows, p.file)
     }
 
     theorem extended_only_symtab(spec: ExtendedSpec):
         only(indexed_symbol_tables(extended_parts_of(spec))(1)) = Some((1, extended_symbol_part(spec)))
     {
         Refl()
+    }
+
+    theorem extended_read_object_for(
+        isa: Isa, spec: ExtendedSpec,
+        own: all_right(spec.inside, spec.code.len()), own_ro: all_right(spec.rodata_inside, spec.rodata.len()),
+        shared: all_right(spec.fs, spec.code.len()), plain_own: all_plain(spec.inside),
+        plain_ro: all_plain(spec.rodata_inside), plain_shared: all_plain(spec.fs), named: all_named(spec.fs),
+        exts: all_externs_ok(spec.externs), differ: all_differ(extended_global_symbols(spec).map(λ s => s.name)),
+        relas_ok: all_relas_ok_for(isa, extended_total_syms(spec), spec.code.len(), spec.relas),
+        relas_disjoint: relas_disjoint(spec.relas), rela_rows: Bytes::rows_fit(rela_widths, rela_rows(spec.relas)),
+        sym_rows: Bytes::rows_fit(symbol_widths, extended_table_rows(spec)),
+    ): read_object_for(isa, 7, extended_parts_of(spec)) = Some(extended_object_of(spec)) {
+        object_steps_for(isa, 7, extended_parts_of(spec), extended_file_names(spec), 1, extended_symbol_part(spec), extended_sections_of(spec), extended_local_symbols(spec), extended_global_symbols(spec), [RelaSection::mk(2, spec.relas)], extended_file_names_in(spec), extended_sections_read(spec), extended_only_symtab(spec), extended_object_table(spec, own, own_ro, shared, plain_own, plain_ro, plain_shared, named, exts, sym_rows, differ), extended_rela_read_for(isa, spec, relas_ok, relas_disjoint, rela_rows), Refl())
     }
 
     theorem extended_read_object(
@@ -1766,14 +1972,30 @@ namespace Elf {
         relas_disjoint: relas_disjoint(spec.relas), rela_rows: Bytes::rows_fit(rela_widths, rela_rows(spec.relas)),
         sym_rows: Bytes::rows_fit(symbol_widths, extended_table_rows(spec)),
     ): read_object(7, extended_parts_of(spec)) = Some(extended_object_of(spec)) {
-        object_steps(7, extended_parts_of(spec), extended_file_names(spec), 1, extended_symbol_part(spec), extended_sections_of(spec), extended_local_symbols(spec), extended_global_symbols(spec), [RelaSection::mk(2, spec.relas)], extended_file_names_in(spec), extended_sections_read(spec), extended_only_symtab(spec), extended_object_table(spec, own, own_ro, shared, plain_own, plain_ro, plain_shared, named, exts, sym_rows, differ), extended_rela_read(spec, relas_ok, relas_disjoint, rela_rows), Refl())
+        extended_read_object_for(Isa::x86_64, spec, own, own_ro, shared, plain_own, plain_ro, plain_shared, named, exts, differ, relas_ok, relas_disjoint, rela_rows, sym_rows)
+    }
+
+    theorem read_whole_extended_for(arch: Arch, spec: ExtendedSpec, h: can_write_extended_for(arch, spec)):
+        read_for(arch, file_of_for(arch, 7, extended_parts_of(spec))) = Some(extended_object_of(spec))
+    {
+        let p := can_write_extended_for_parts(arch, spec, h);
+        file_read_for(arch, 7, extended_parts_of(spec), p.file, extended_parts_valid(spec)).trans(extended_read_object_for(arch.isa, spec, p.own, p.own_ro, p.shared, p.plain_own, p.plain_ro, p.plain_shared, p.named, p.exts, p.differ, p.relas_ok, p.relas_disjoint, p.rela_rows, p.sym_rows))
     }
 
     theorem read_whole_extended(spec: ExtendedSpec, h: can_write_extended(spec)):
         read(file_of(7, extended_parts_of(spec))) = Some(extended_object_of(spec))
     {
-        let p := can_write_extended_parts(spec, h);
-        file_read(7, extended_parts_of(spec), p.file, extended_parts_valid(spec)).trans(extended_read_object(spec, p.own, p.own_ro, p.shared, p.plain_own, p.plain_ro, p.plain_shared, p.named, p.exts, p.differ, p.relas_ok, p.relas_disjoint, p.rela_rows, p.sym_rows))
+        read_whole_extended_for(Arch::x86_64, spec, h)
+    }
+
+    // **The format says that a multi-section extended object file for `arch` has these sections,
+    // symbols, and relocations.**
+    theorem object_extended_reads_for(
+        arch: Arch, spec: ExtendedSpec, file: List<u8>,
+        h: object_extended_for(arch, spec) = Some(file),
+    ): read_for(arch, file) = Some(extended_object_of(spec)) {
+        let w := when_written(_, _, _, h);
+        Eq::trans(cong_fn(read_for(arch), w.snd), read_whole_extended_for(arch, spec, w.fst))
     }
 
     // **The format says that a multi-section extended object file has these sections, symbols, and
@@ -1782,8 +2004,7 @@ namespace Elf {
         spec: ExtendedSpec, file: List<u8>,
         h: object_extended(spec) = Some(file),
     ): read(file) = Some(extended_object_of(spec)) {
-        let w := when_written(_, _, _, h);
-        Eq::trans(cong_fn(read, w.snd), read_whole_extended(spec, w.fst))
+        object_extended_reads_for(Arch::x86_64, spec, file, h)
     }
 
     // ## Multi-section objects with passthrough extra sections (`.note.*`, `.eh_frame`, `.comment`, `.debug_*`)
@@ -1865,23 +2086,38 @@ namespace Elf {
         [Bytes::zero_row(section_widths), ..with_extras_rows(spec, extras)]
     }
 
-    fn file_of_with_extras(spec: ExtendedSpec, extras: List<ExtraSection>) → List<u8> {
+    fn file_of_with_extras_for(arch: Arch, spec: ExtendedSpec, extras: List<ExtraSection>) → List<u8> {
         let base := with_extras_base_parts(spec, extras);
-        Bytes::write_row(header_widths)(header_row(with_extras_shnum(extras), 7)) ++ Bytes::write_rows(section_widths, with_extras_front_rows(spec, extras)) ++ (contents(base) ++ extra_contents(extras))
+        Bytes::write_row(header_widths)(header_row_for(arch, with_extras_shnum(extras), 7)) ++ Bytes::write_rows(section_widths, with_extras_front_rows(spec, extras)) ++ (contents(base) ++ extra_contents(extras))
+    }
+
+    fn file_of_with_extras(spec: ExtendedSpec, extras: List<ExtraSection>) → List<u8> {
+        file_of_with_extras_for(Arch::x86_64, spec, extras)
+    }
+
+    fn can_write_with_extras_for(arch: Arch, spec: ExtendedSpec, extras: List<ExtraSection>) → Bool {
+        arch.endian.is_lsb() && all_right(spec.inside, spec.code.len()) && all_right(spec.rodata_inside, spec.rodata.len()) && all_right(spec.fs, spec.code.len()) && all_plain(spec.inside) && all_plain(spec.rodata_inside) && all_plain(spec.fs) && all_named(spec.fs) && all_externs_ok(spec.externs) && all_differ(extended_global_symbols(spec).map(λ s => s.name)) && all_relas_ok_for(arch.isa, extended_total_syms(spec), spec.code.len(), spec.relas) && relas_disjoint(spec.relas) && Bytes::rows_fit(rela_widths, rela_rows(spec.relas)) && Bytes::rows_fit(symbol_widths, extended_table_rows(spec)) && all_extras_valid(extras) && Bytes::rows_fit(section_widths, with_extras_front_rows(spec, extras)) && Bytes::row_fits(header_widths)(header_row_for(arch, with_extras_shnum(extras), 7))
     }
 
     fn can_write_with_extras(spec: ExtendedSpec, extras: List<ExtraSection>) → Bool {
-        all_right(spec.inside, spec.code.len()) && all_right(spec.rodata_inside, spec.rodata.len()) && all_right(spec.fs, spec.code.len()) && all_plain(spec.inside) && all_plain(spec.rodata_inside) && all_plain(spec.fs) && all_named(spec.fs) && all_externs_ok(spec.externs) && all_differ(extended_global_symbols(spec).map(λ s => s.name)) && all_relas_ok(extended_total_syms(spec), spec.code.len(), spec.relas) && relas_disjoint(spec.relas) && Bytes::rows_fit(rela_widths, rela_rows(spec.relas)) && Bytes::rows_fit(symbol_widths, extended_table_rows(spec)) && all_extras_valid(extras) && Bytes::rows_fit(section_widths, with_extras_front_rows(spec, extras)) && Bytes::row_fits(header_widths)(header_row(with_extras_shnum(extras), 7))
+        can_write_with_extras_for(Arch::x86_64, spec, extras)
+    }
+
+    // Write a multi-section relocatable ELF64 object file for target architecture `arch` with
+    // passthrough extra sections appended at section indices `9..`. When `extras = []`, identical
+    // to `object_extended_for(arch, spec)`.
+    fn write_object_with_extras_for(arch: Arch, spec: ExtendedSpec, extras: List<ExtraSection>) → Option<List<u8>> {
+        match extras {
+            [] => object_extended_for(arch, spec),
+            [_, .._] =>
+                if can_write_with_extras_for(arch, spec, extras) { Some(file_of_with_extras_for(arch, spec, extras)) } else { None },
+        }
     }
 
     // Write a multi-section relocatable ELF64 object file with passthrough extra sections appended
     // at section indices `9..`. When `extras = []`, identical to `object_extended(spec)`.
     fn write_object_with_extras(spec: ExtendedSpec, extras: List<ExtraSection>) → Option<List<u8>> {
-        match extras {
-            [] => object_extended(spec),
-            [_, .._] =>
-                if can_write_with_extras(spec, extras) { Some(file_of_with_extras(spec, extras)) } else { None },
-        }
+        write_object_with_extras_for(Arch::x86_64, spec, extras)
     }
 
     fn extended_sections_with_extras(spec: ExtendedSpec, extras: List<ExtraSection>) → List<Section> {
@@ -1903,6 +2139,12 @@ namespace Elf {
 
     fn extended_object_with_extras(spec: ExtendedSpec, extras: List<ExtraSection>) → Object {
         Object::mk(extended_sections_with_extras(spec, extras), extended_local_symbols(spec), extended_global_symbols(spec), [RelaSection::mk(2, spec.relas)])
+    }
+
+    theorem write_object_with_extras_for_nil(arch: Arch, spec: ExtendedSpec):
+        write_object_with_extras_for(arch, spec, []) = object_extended_for(arch, spec)
+    {
+        Refl()
     }
 
     theorem write_object_with_extras_nil(spec: ExtendedSpec):
@@ -2181,21 +2423,27 @@ namespace Elf {
         Bytes::rows_len(section_widths, with_extras_front_rows(spec, extras)).trans(cong_fn(λ (k: ℕ) => k * SHDR_SIZE, with_extras_front_count(spec, extras)))
     }
 
-    theorem with_extras_table_fits(spec: ExtendedSpec, extras: List<ExtraSection>):
-        Nat::le_bool(EHDR_SIZE + with_extras_shnum(extras) * SHDR_SIZE, file_of_with_extras(spec, extras).len()) = true
+    theorem with_extras_table_fits_for(arch: Arch, spec: ExtendedSpec, extras: List<ExtraSection>):
+        Nat::le_bool(EHDR_SIZE + with_extras_shnum(extras) * SHDR_SIZE, file_of_with_extras_for(arch, spec, extras).len()) = true
     {
         let base := with_extras_base_parts(spec, extras);
-        let ehdr := Bytes::write_row(header_widths)(header_row(with_extras_shnum(extras), 7));
+        let ehdr := Bytes::write_row(header_widths)(header_row_for(arch, with_extras_shnum(extras), 7));
         let tbl := Bytes::write_rows(section_widths, with_extras_front_rows(spec, extras));
         let body := contents(base) ++ extra_contents(extras);
-        have h_len := header_size(with_extras_shnum(extras), 7);
+        have h_len := header_size_for(arch, with_extras_shnum(extras), 7);
         have t_len := with_extras_front_size(spec, extras);
         have l1 := len_append(ehdr, tbl ++ body);
         have l2 := len_append(tbl, body);
-        have total: file_of_with_extras(spec, extras).len() = EHDR_SIZE + (with_extras_shnum(extras) * SHDR_SIZE + body.len()) :=
+        have total: file_of_with_extras_for(arch, spec, extras).len() = EHDR_SIZE + (with_extras_shnum(extras) * SHDR_SIZE + body.len()) :=
             l1.trans(sums(_, _, _, _, h_len, l2.trans(sums(_, _, _, _, t_len, Refl()))));
         rw(total);
         leb_true(add_le_inside(EHDR_SIZE, with_extras_shnum(extras) * SHDR_SIZE, body.len()))
+    }
+
+    theorem with_extras_table_fits(spec: ExtendedSpec, extras: List<ExtraSection>):
+        Nat::le_bool(EHDR_SIZE + with_extras_shnum(extras) * SHDR_SIZE, file_of_with_extras(spec, extras).len()) = true
+    {
+        with_extras_table_fits_for(Arch::x86_64, spec, extras)
     }
 
     theorem extended_parts_with_names_valid(spec: ExtendedSpec, names: List<u8>):
@@ -2222,18 +2470,21 @@ namespace Elf {
         cong_fn(all_valid, def_eq).trans(all_valid_cons(_, _, p1, all_valid_cons(_, _, p2, all_valid_cons(_, _, p3, all_valid_cons(_, _, p4, all_valid_cons(_, _, p5, all_valid_cons(_, _, p6, all_valid_cons(_, _, p7, all_valid_cons(_, _, p8, Refl())))))))))
     }
 
-    theorem with_extras_parts_read(spec: ExtendedSpec, extras: List<ExtraSection>, ok: all_extras_valid(extras) = true):
-        read_parts(file_of_with_extras(spec, extras), EHDR_SIZE, with_extras_shnum(extras) * SHDR_SIZE, with_extras_rows(spec, extras))(EHDR_SIZE)
+    theorem with_extras_parts_read_for(
+        arch: Arch, spec: ExtendedSpec, extras: List<ExtraSection>,
+        ok: all_extras_valid(extras) = true,
+    ):
+        read_parts(file_of_with_extras_for(arch, spec, extras), EHDR_SIZE, with_extras_shnum(extras) * SHDR_SIZE, with_extras_rows(spec, extras))(EHDR_SIZE)
         = Some(with_extras_base_parts(spec, extras) ++ extra_parts(extras)(extended_file_names(spec).len()))
     {
         let base := with_extras_base_parts(spec, extras);
-        let ehdr := Bytes::write_row(header_widths)(header_row(with_extras_shnum(extras), 7));
+        let ehdr := Bytes::write_row(header_widths)(header_row_for(arch, with_extras_shnum(extras), 7));
         let tbl := Bytes::write_rows(section_widths, with_extras_front_rows(spec, extras));
         let data_start := with_extras_data_start(extras);
         let front := ehdr ++ tbl;
         have front_len: front.len() = data_start :=
-            table_end(ehdr, tbl, EHDR_SIZE, with_extras_shnum(extras) * SHDR_SIZE, header_size(_, _), with_extras_front_size(spec, extras));
-        have assoc_f: front ++ (contents(base) ++ extra_contents(extras)) = file_of_with_extras(spec, extras) :=
+            table_end(ehdr, tbl, EHDR_SIZE, with_extras_shnum(extras) * SHDR_SIZE, header_size_for(arch, _, _), with_extras_front_size(spec, extras));
+        have assoc_f: front ++ (contents(base) ++ extra_contents(extras)) = file_of_with_extras_for(arch, spec, extras) :=
             append_assoc(ehdr, tbl, contents(base) ++ extra_contents(extras));
         have tail_ok: (e: ℕ) → e <= data_start + contents(base).len() → read_parts(front ++ (contents(base) ++ extra_contents(extras)), EHDR_SIZE, with_extras_shnum(extras) * SHDR_SIZE, extra_section_rows(extras)(extended_file_names(spec).len(), data_start + contents(base).len()))(e) = Some(extra_parts(extras)(extended_file_names(spec).len())) :=
             λ e le_e => {
@@ -2244,6 +2495,13 @@ namespace Elf {
                 eq_subst_r(λ (f: List<u8>) => read_parts(f, EHDR_SIZE, with_extras_shnum(extras) * SHDR_SIZE, extra_section_rows(extras)(extended_file_names(spec).len(), data_start + contents(base).len()))(e) = Some(extra_parts(extras)(extended_file_names(spec).len())), append_assoc(front, contents(base), extra_contents(extras)), extra_parts_read(extras, EHDR_SIZE, with_extras_shnum(extras) * SHDR_SIZE)(front ++ contents(base), extended_file_names(spec).len(), e, data_start + contents(base).len(), le_e, past2, fl2, ok))
             };
         eq_subst_r(λ (f: List<u8>) => read_parts(f, EHDR_SIZE, with_extras_shnum(extras) * SHDR_SIZE, with_extras_rows(spec, extras))(EHDR_SIZE) = Some(base ++ extra_parts(extras)(extended_file_names(spec).len())), assoc_f, parts_read_tail(base, EHDR_SIZE, with_extras_shnum(extras) * SHDR_SIZE, extra_section_rows(extras)(extended_file_names(spec).len(), data_start + contents(base).len()), extra_contents(extras), extra_parts(extras)(extended_file_names(spec).len()))(front, EHDR_SIZE, data_start, after_header(_), le_refl(_), front_len, extended_parts_with_names_valid(spec, _), tail_ok))
+    }
+
+    theorem with_extras_parts_read(spec: ExtendedSpec, extras: List<ExtraSection>, ok: all_extras_valid(extras) = true):
+        read_parts(file_of_with_extras(spec, extras), EHDR_SIZE, with_extras_shnum(extras) * SHDR_SIZE, with_extras_rows(spec, extras))(EHDR_SIZE)
+        = Some(with_extras_base_parts(spec, extras) ++ extra_parts(extras)(extended_file_names(spec).len()))
+    {
+        with_extras_parts_read_for(Arch::x86_64, spec, extras, ok)
     }
 
     theorem read_sections_append(names: List<u8>, ps, qs: List<Part>):
@@ -2381,14 +2639,14 @@ namespace Elf {
         }
     }
 
-    theorem extra_no_relas(all_parts: List<Part>, symtab_idx, total: ℕ, es: List<ExtraSection>):
-        (name_off: ℕ) → read_relas(all_parts, symtab_idx, total, extra_parts(es)(name_off)) = Some([])
+    theorem extra_no_relas_for(isa: Isa, all_parts: List<Part>, symtab_idx, total: ℕ, es: List<ExtraSection>):
+        (name_off: ℕ) → read_relas_for(isa, all_parts, symtab_idx, total, extra_parts(es)(name_off)) = Some([])
     {
         match es {
             [] => λ _ => Refl(),
             [e, ..es] with (ih) => λ name_off => {
                 have ih' := ih(name_off + Succ(e.name.len()));
-                rw(extra_parts, read_relas, extra_part_of, extra_kind_of);
+                rw(extra_parts, read_relas_for, extra_part_of, extra_kind_of);
                 match Nat::eq_bool(e.kind, SHT_NOTE) {
                     true => ih',
                     false => match Nat::eq_bool(e.kind, SHT_X86_64_UNWIND) {
@@ -2398,6 +2656,12 @@ namespace Elf {
                 }
             },
         }
+    }
+
+    theorem extra_no_relas(all_parts: List<Part>, symtab_idx, total: ℕ, es: List<ExtraSection>):
+        (name_off: ℕ) → read_relas(all_parts, symtab_idx, total, extra_parts(es)(name_off)) = Some([])
+    {
+        extra_no_relas_for(Isa::x86_64, all_parts, symtab_idx, total, es)
     }
 
     theorem with_extras_only_symtab(spec: ExtendedSpec, extras: List<ExtraSection>):
@@ -2528,13 +2792,13 @@ namespace Elf {
         table_steps(parts, extended_symbol_part(spec), extended_file_names(spec) ++ all_extra_names(extras), rows, extended_own_rows(spec), extended_shared_rows(spec), extended_local_symbols(spec), extended_global_symbols(spec), Refl(), info_eq, w.snd, with_extras_names_in(spec, extras), rows_read_all(symbol_widths, rows, _, fits, w.fst), Refl(), with_extras_inside_read(spec, extras, right, plain, right_ro, plain_ro), with_extras_shared_read(spec, extras, right', plain', named, exts), differ)
     }
 
-    theorem with_extras_rela_read(
-        spec: ExtendedSpec, extras: List<ExtraSection>,
-        relas_ok: all_relas_ok(extended_total_syms(spec), spec.code.len(), spec.relas) = true,
+    theorem with_extras_rela_read_for(
+        isa: Isa, spec: ExtendedSpec, extras: List<ExtraSection>,
+        relas_ok: all_relas_ok_for(isa, extended_total_syms(spec), spec.code.len(), spec.relas) = true,
         disjoint: relas_disjoint(spec.relas) = true, fits: Bytes::rows_fit(rela_widths, rela_rows(spec.relas)) = true,
     ):
         let parts := with_extras_base_parts(spec, extras) ++ extra_parts(extras)(extended_file_names(spec).len());
-        read_relas(parts, 1, extended_local_symbols(spec).len() + extended_global_symbols(spec).len(), parts) = Some([RelaSection::mk(2, spec.relas)])
+        read_relas_for(isa, parts, 1, extended_local_symbols(spec).len() + extended_global_symbols(spec).len(), parts) = Some([RelaSection::mk(2, spec.relas)])
     {
         let parts := with_extras_base_parts(spec, extras) ++ extra_parts(extras)(extended_file_names(spec).len());
         let total := extended_local_symbols(spec).len() + extended_global_symbols(spec).len();
@@ -2543,14 +2807,25 @@ namespace Elf {
         have g1: (use_is_none(Use::none) && Nat::eq_bool(RELA_SIZE, RELA_SIZE) && Nat::eq_bool(Bytes::write_rows(rela_widths, rows).len() % RELA_SIZE, 0) && Nat::eq_bool(1, 1)) = true :=
             by rw(w.snd);
         have read_r := rows_read_all(rela_widths, rows, _, fits, w.fst);
-        have relas_ok': all_relas_ok(total, spec.code.len(), spec.relas) = true :=
-            eq_subst_r(λ (n: ℕ) => all_relas_ok(n, spec.code.len(), spec.relas) = true, extended_total_syms_eq(spec).symm, relas_ok);
-        have read_e := rela_entries_read(total, spec.code.len(), spec.relas)(relas_ok');
-        have sec: read_rela_section(parts, 1, total, extended_rela_part(spec)) = Some(RelaSection::mk(2, spec.relas)) :=
+        have relas_ok': all_relas_ok_for(isa, total, spec.code.len(), spec.relas) = true :=
+            eq_subst_r(λ (n: ℕ) => all_relas_ok_for(isa, n, spec.code.len(), spec.relas) = true, extended_total_syms_eq(spec).symm, relas_ok);
+        have read_e := rela_entries_read_for(isa, total, spec.code.len(), spec.relas)(relas_ok');
+        have sec: read_rela_section_for(isa, parts, 1, total, extended_rela_part(spec)) = Some(RelaSection::mk(2, spec.relas)) :=
             passed(_, _, g1).trans(found(_, _, _, read_r).trans(found(_, _, _, read_e).trans(passed(_, _, disjoint))));
-        have tail_relas: read_relas(parts, 1, total, extra_parts(extras)(extended_file_names(spec).len())) = Some([]) :=
-            extra_no_relas(parts, 1, total, extras)(extended_file_names(spec).len());
+        have tail_relas: read_relas_for(isa, parts, 1, total, extra_parts(extras)(extended_file_names(spec).len())) = Some([]) :=
+            extra_no_relas_for(isa, parts, 1, total, extras)(extended_file_names(spec).len());
         found(_, _, _, sec).trans(found(_, _, _, tail_relas))
+    }
+
+    theorem with_extras_rela_read(
+        spec: ExtendedSpec, extras: List<ExtraSection>,
+        relas_ok: all_relas_ok(extended_total_syms(spec), spec.code.len(), spec.relas) = true,
+        disjoint: relas_disjoint(spec.relas) = true, fits: Bytes::rows_fit(rela_widths, rela_rows(spec.relas)) = true,
+    ):
+        let parts := with_extras_base_parts(spec, extras) ++ extra_parts(extras)(extended_file_names(spec).len());
+        read_relas(parts, 1, extended_local_symbols(spec).len() + extended_global_symbols(spec).len(), parts) = Some([RelaSection::mk(2, spec.relas)])
+    {
+        with_extras_rela_read_for(Isa::x86_64, spec, extras, relas_ok, disjoint, fits)
     }
 
     theorem read_extra_section_rows_ok(es: List<ExtraSection>, shstrtab, name_rest: List<u8>):
@@ -2592,6 +2867,22 @@ namespace Elf {
         }
     }
 
+    theorem read_extra_sections_for_steps(
+        arch: Arch, file: List<u8>, row: Bytes::Row(header_widths), rest: List<u8>, sections, count, names_idx: ℕ,
+        all, rows: List<Bytes::Row(section_widths)>, parts: List<Part>, names: List<u8>, extras: List<ExtraSection>,
+        h: Bytes::read_row(header_widths)(file) = Some((row, rest)),
+        h': header_of_for(arch, row) = Some(Header::mk(sections, count, names_idx)),
+        room: Nat::le_bool(sections + count * SHDR_SIZE, file.len()) = true,
+        g: Bytes::read_rows(section_widths, count)(file.drop(sections)) = Some(all),
+        g': Bytes::after_zero(section_widths, all) = Some(rows),
+        k: read_parts(file, sections, count * SHDR_SIZE, rows)(EHDR_SIZE) = Some(parts),
+        n: names_in(parts, names_idx) = Some(names),
+        ge8: Nat::le_bool(8, rows.len()) = true,
+        ex: read_extra_section_rows(file, names, rows.drop(8)) = Some(extras),
+    ): read_extra_sections_for(arch, file) = Some(extras) {
+        found(_, _, _, h).trans(found(_, _, _, h').trans(passed(_, _, room).trans(found(_, _, _, g).trans(found(_, _, _, g').trans(found(_, _, _, k).trans(found(_, _, _, n).trans(passed(_, _, ge8).trans(ex))))))))
+    }
+
     theorem read_extra_sections_steps(
         file: List<u8>, row: Bytes::Row(header_widths), rest: List<u8>, sections, count, names_idx: ℕ,
         all, rows: List<Bytes::Row(section_widths)>, parts: List<Part>, names: List<u8>, extras: List<ExtraSection>,
@@ -2605,7 +2896,50 @@ namespace Elf {
         ge8: Nat::le_bool(8, rows.len()) = true,
         ex: read_extra_section_rows(file, names, rows.drop(8)) = Some(extras),
     ): read_extra_sections(file) = Some(extras) {
-        found(_, _, _, h).trans(found(_, _, _, h').trans(passed(_, _, room).trans(found(_, _, _, g).trans(found(_, _, _, g').trans(found(_, _, _, k).trans(found(_, _, _, n).trans(passed(_, _, ge8).trans(ex))))))))
+        read_extra_sections_for_steps(Arch::x86_64, file, row, rest, sections, count, names_idx, all, rows, parts, names, extras, h, h', room, g, g', k, n, ge8, ex)
+    }
+
+    struct CanWriteWithExtrasFor(arch: Arch, spec: ExtendedSpec, extras: List<ExtraSection>) {
+        lsb: arch.endian.is_lsb() = true,
+        own: all_right(spec.inside, spec.code.len()),
+        own_ro: all_right(spec.rodata_inside, spec.rodata.len()),
+        shared: all_right(spec.fs, spec.code.len()),
+        plain_own: all_plain(spec.inside),
+        plain_ro: all_plain(spec.rodata_inside),
+        plain_shared: all_plain(spec.fs),
+        named: all_named(spec.fs),
+        exts: all_externs_ok(spec.externs),
+        differ: all_differ(extended_global_symbols(spec).map(λ s => s.name)),
+        relas_ok: all_relas_ok_for(arch.isa, extended_total_syms(spec), spec.code.len(), spec.relas),
+        relas_disjoint: relas_disjoint(spec.relas),
+        rela_rows: Bytes::rows_fit(rela_widths, rela_rows(spec.relas)),
+        sym_rows: Bytes::rows_fit(symbol_widths, extended_table_rows(spec)),
+        extras_ok: all_extras_valid(extras),
+        sec_rows: Bytes::rows_fit(section_widths, with_extras_front_rows(spec, extras)),
+        hdr_row: Bytes::row_fits(header_widths)(header_row_for(arch, with_extras_shnum(extras), 7)),
+    }
+
+    theorem can_write_with_extras_for_parts(
+        arch: Arch, spec: ExtendedSpec, extras: List<ExtraSection>,
+        h: can_write_with_extras_for(arch, spec, extras),
+    ): CanWriteWithExtrasFor(arch, spec, extras) {
+        let (a1, hdr_row) := both(_, _, h);
+        let (a2, sec_rows) := both(_, _, a1);
+        let (a3, extras_ok) := both(_, _, a2);
+        let (a4, sym_rows) := both(_, _, a3);
+        let (a5, rela_rows) := both(_, _, a4);
+        let (a6, relas_disjoint) := both(_, _, a5);
+        let (a7, relas_ok) := both(_, _, a6);
+        let (a8, differ) := both(_, _, a7);
+        let (a9, exts) := both(_, _, a8);
+        let (a10, named) := both(_, _, a9);
+        let (a11, plain_shared) := both(_, _, a10);
+        let (a12, plain_ro) := both(_, _, a11);
+        let (a13, plain_own) := both(_, _, a12);
+        let (a14, shared) := both(_, _, a13);
+        let (a15, own_ro) := both(_, _, a14);
+        let (lsb, own) := both(_, _, a15);
+        CanWriteWithExtrasFor::mk(lsb, own, own_ro, shared, plain_own, plain_ro, plain_shared, named, exts, differ, relas_ok, relas_disjoint, rela_rows, sym_rows, extras_ok, sec_rows, hdr_row)
     }
 
     struct CanWriteWithExtras(spec: ExtendedSpec, extras: List<ExtraSection>) {
@@ -2631,32 +2965,20 @@ namespace Elf {
         spec: ExtendedSpec, extras: List<ExtraSection>,
         h: can_write_with_extras(spec, extras),
     ): CanWriteWithExtras(spec, extras) {
-        let (a1, hdr_row) := both(_, _, h);
-        let (a2, sec_rows) := both(_, _, a1);
-        let (a3, extras_ok) := both(_, _, a2);
-        let (a4, sym_rows) := both(_, _, a3);
-        let (a5, rela_rows) := both(_, _, a4);
-        let (a6, relas_disjoint) := both(_, _, a5);
-        let (a7, relas_ok) := both(_, _, a6);
-        let (a8, differ) := both(_, _, a7);
-        let (a9, exts) := both(_, _, a8);
-        let (a10, named) := both(_, _, a9);
-        let (a11, plain_shared) := both(_, _, a10);
-        let (a12, plain_ro) := both(_, _, a11);
-        let (a13, plain_own) := both(_, _, a12);
-        let (a14, shared) := both(_, _, a13);
-        let (own, own_ro) := both(_, _, a14);
-        CanWriteWithExtras::mk(own, own_ro, shared, plain_own, plain_ro, plain_shared, named, exts, differ, relas_ok, relas_disjoint, rela_rows, sym_rows, extras_ok, sec_rows, hdr_row)
+        let p := can_write_with_extras_for_parts(Arch::x86_64, spec, extras, h);
+        CanWriteWithExtras::mk(p.own, p.own_ro, p.shared, p.plain_own, p.plain_ro, p.plain_shared, p.named, p.exts, p.differ, p.relas_ok, p.relas_disjoint, p.rela_rows, p.sym_rows, p.extras_ok, p.sec_rows, p.hdr_row)
     }
 
-    theorem read_extra_sections_extended(spec: ExtendedSpec, h: can_write_extended(spec)):
-        read_extra_sections(file_of(7, extended_parts_of(spec))) = Some([])
+    theorem read_extra_sections_extended_for(arch: Arch, spec: ExtendedSpec, h: can_write_extended_for(arch, spec)):
+        read_extra_sections_for(arch, file_of_for(arch, 7, extended_parts_of(spec))) = Some([])
     {
-        let p := can_write_extended_parts(spec, h);
+        let p := can_write_extended_for_parts(arch, spec, h);
         let b := both(_, _, p.file);
-        read_extra_sections_steps(
-            file_of(7, extended_parts_of(spec)),
-            header_row(Succ(extended_parts_of(spec).len()), 7),
+        let b0 := both(_, _, b.fst);
+        read_extra_sections_for_steps(
+            arch,
+            file_of_for(arch, 7, extended_parts_of(spec)),
+            header_row_for(arch, Succ(extended_parts_of(spec).len()), 7),
             Bytes::write_rows(section_widths, front_rows(extended_parts_of(spec))) ++ contents(extended_parts_of(spec)),
             EHDR_SIZE,
             Succ(extended_parts_of(spec).len()),
@@ -2666,40 +2988,46 @@ namespace Elf {
             extended_parts_of(spec),
             extended_file_names(spec),
             [],
-            file_header(7, extended_parts_of(spec), b.snd),
-            header_read(_, _),
-            file_table_fits(7, extended_parts_of(spec)),
-            file_table(7, extended_parts_of(spec), b.fst),
+            file_header_for(arch, 7, extended_parts_of(spec), b.snd),
+            header_read_for(arch, _, _, b0.fst),
+            file_table_fits_for(arch, 7, extended_parts_of(spec)),
+            file_table_for(arch, 7, extended_parts_of(spec), b0.snd),
             file_none(extended_parts_of(spec)),
-            file_parts(7, extended_parts_of(spec), extended_parts_valid(spec)),
+            file_parts_for(arch, 7, extended_parts_of(spec), extended_parts_valid(spec)),
             extended_file_names_in(spec),
             Refl(),
             Refl(),
         )
     }
 
-    theorem read_whole_with_extras(
-        spec: ExtendedSpec, e0: ExtraSection, es: List<ExtraSection>,
-        h: can_write_with_extras(spec, [e0, ..es]),
+    theorem read_extra_sections_extended(spec: ExtendedSpec, h: can_write_extended(spec)):
+        read_extra_sections(file_of(7, extended_parts_of(spec))) = Some([])
+    {
+        read_extra_sections_extended_for(Arch::x86_64, spec, h)
+    }
+
+    theorem read_whole_with_extras_for(
+        arch: Arch, spec: ExtendedSpec, e0: ExtraSection, es: List<ExtraSection>,
+        h: can_write_with_extras_for(arch, spec, [e0, ..es]),
     ):
-        read(file_of_with_extras(spec, [e0, ..es])) = Some(extended_object_with_extras(spec, [e0, ..es]))
-            ∧ read_extra_sections(file_of_with_extras(spec, [e0, ..es])) = Some([e0, ..es])
+        read_for(arch, file_of_with_extras_for(arch, spec, [e0, ..es])) = Some(extended_object_with_extras(spec, [e0, ..es]))
+            ∧ read_extra_sections_for(arch, file_of_with_extras_for(arch, spec, [e0, ..es])) = Some([e0, ..es])
     {
         let extras := [e0, ..es];
-        let p := can_write_with_extras_parts(spec, extras, h);
+        let p := can_write_with_extras_for_parts(arch, spec, extras, h);
         let base := with_extras_base_parts(spec, extras);
-        let file := file_of_with_extras(spec, extras);
+        let file := file_of_with_extras_for(arch, spec, extras);
         let shnum := with_extras_shnum(extras);
-        let ehdr := Bytes::write_row(header_widths)(header_row(shnum, 7));
+        let ehdr := Bytes::write_row(header_widths)(header_row_for(arch, shnum, 7));
         let tbl := Bytes::write_rows(section_widths, with_extras_front_rows(spec, extras));
         let body := contents(base) ++ extra_contents(extras);
-        have f_hdr: Bytes::read_row(header_widths)(file) = Some((header_row(shnum, 7), tbl ++ body)) :=
-            Bytes::row_read(header_widths)(header_row(shnum, 7), tbl ++ body, p.hdr_row);
+        have f_hdr: Bytes::read_row(header_widths)(file) = Some((header_row_for(arch, shnum, 7), tbl ++ body)) :=
+            Bytes::row_read(header_widths)(header_row_for(arch, shnum, 7), tbl ++ body, p.hdr_row);
         have f_tbl: Bytes::read_rows(section_widths, shnum)(file.drop(EHDR_SIZE)) = Some(with_extras_front_rows(spec, extras)) :=
-            table_read(ehdr, body, with_extras_front_rows(spec, extras), shnum, EHDR_SIZE, header_size(_, _), with_extras_front_count(spec, extras), p.sec_rows);
+            table_read(ehdr, body, with_extras_front_rows(spec, extras), shnum, EHDR_SIZE, header_size_for(arch, _, _), with_extras_front_count(spec, extras), p.sec_rows);
         have f_none: Bytes::after_zero(section_widths, with_extras_front_rows(spec, extras)) = Some(with_extras_rows(spec, extras)) :=
             Refl();
-        have f_parts := with_extras_parts_read(spec, extras, p.extras_ok);
+        have f_parts := with_extras_parts_read_for(arch, spec, extras, p.extras_ok);
         have names_eq: extended_file_names(spec) ++ all_extra_names(extras) = extended_file_names(spec) ++ all_extra_names(extras) ++ [] :=
             cong_fn(extended_file_names(spec).append(), append_nil(all_extra_names(extras)).symm);
         have secs_ok:
@@ -2721,10 +3049,11 @@ namespace Elf {
                     p.extras_ok,
                 ),
             );
-        have rd_obj: read(file) = Some(extended_object_with_extras(spec, extras)) :=
-            read_steps(
+        have rd_obj: read_for(arch, file) = Some(extended_object_with_extras(spec, extras)) :=
+            read_steps_for(
+                arch,
                 file,
-                header_row(shnum, 7),
+                header_row_for(arch, shnum, 7),
                 tbl ++ body,
                 EHDR_SIZE,
                 shnum,
@@ -2733,12 +3062,13 @@ namespace Elf {
                 with_extras_rows(spec, extras),
                 base ++ extra_parts(extras)(extended_file_names(spec).len()),
                 f_hdr,
-                header_read(_, _),
-                with_extras_table_fits(spec, extras),
+                header_read_for(arch, _, _, p.lsb),
+                with_extras_table_fits_for(arch, spec, extras),
                 f_tbl,
                 f_none,
                 f_parts,
-            ).trans(object_steps(
+            ).trans(object_steps_for(
+                arch.isa,
                 7,
                 base ++ extra_parts(extras)(extended_file_names(spec).len()),
                 extended_file_names(spec) ++ all_extra_names(extras),
@@ -2752,7 +3082,7 @@ namespace Elf {
                 secs_ok,
                 with_extras_only_symtab(spec, extras),
                 with_extras_object_table(spec, extras, p.own, p.own_ro, p.shared, p.plain_own, p.plain_ro, p.plain_shared, p.named, p.exts, p.sym_rows, p.differ),
-                with_extras_rela_read(spec, extras, p.relas_ok, p.relas_disjoint, p.rela_rows),
+                with_extras_rela_read_for(arch.isa, spec, extras, p.relas_ok, p.relas_disjoint, p.rela_rows),
                 Refl(),
             ));
         have ge8: Nat::le_bool(8, with_extras_rows(spec, extras).len()) = true := {
@@ -2771,7 +3101,7 @@ namespace Elf {
                 ),
             );
         have pre_len: ((ehdr ++ tbl) ++ contents(base)).len() = with_extras_data_start(extras) + contents(base).len() :=
-            len_append(ehdr ++ tbl, contents(base)).trans(sums(_, _, _, _, table_end(ehdr, tbl, EHDR_SIZE, shnum * SHDR_SIZE, header_size(_, _), with_extras_front_size(spec, extras)), Refl()));
+            len_append(ehdr ++ tbl, contents(base)).trans(sums(_, _, _, _, table_end(ehdr, tbl, EHDR_SIZE, shnum * SHDR_SIZE, header_size_for(arch, _, _), with_extras_front_size(spec, extras)), Refl()));
         have f_split: ((ehdr ++ tbl) ++ contents(base)) ++ extra_contents(extras) = file :=
             append_assoc(ehdr ++ tbl, contents(base), extra_contents(extras)).trans(append_assoc(ehdr, tbl, contents(base) ++ extra_contents(extras)));
         have ex_rows_ok:
@@ -2794,9 +3124,10 @@ namespace Elf {
                     ),
                 )
             };
-        have rd_ex: read_extra_sections(file) = Some(extras) := read_extra_sections_steps(
+        have rd_ex: read_extra_sections_for(arch, file) = Some(extras) := read_extra_sections_for_steps(
+            arch,
             file,
-            header_row(shnum, 7),
+            header_row_for(arch, shnum, 7),
             tbl ++ body,
             EHDR_SIZE,
             shnum,
@@ -2807,8 +3138,8 @@ namespace Elf {
             extended_file_names(spec) ++ all_extra_names(extras),
             extras,
             f_hdr,
-            header_read(_, _),
-            with_extras_table_fits(spec, extras),
+            header_read_for(arch, _, _, p.lsb),
+            with_extras_table_fits_for(arch, spec, extras),
             f_tbl,
             f_none,
             f_parts,
@@ -2819,6 +3150,46 @@ namespace Elf {
         ⟨rd_obj, rd_ex⟩
     }
 
+    theorem read_whole_with_extras(
+        spec: ExtendedSpec, e0: ExtraSection, es: List<ExtraSection>,
+        h: can_write_with_extras(spec, [e0, ..es]),
+    ):
+        read(file_of_with_extras(spec, [e0, ..es])) = Some(extended_object_with_extras(spec, [e0, ..es]))
+            ∧ read_extra_sections(file_of_with_extras(spec, [e0, ..es])) = Some([e0, ..es])
+    {
+        read_whole_with_extras_for(Arch::x86_64, spec, e0, es, h)
+    }
+
+    // **Round-trip theorem for multi-section objects with passthrough extra sections for `arch`:**
+    // `Elf::read_for(arch, file)` recovers the exact `Object` (with `.text`, `.rodata`, `.data`,
+    // `.bss`, `symbols`, `relas` at unchanged indices `1..8` and every extra section at `9..`
+    // having `Use::none`), and `Elf::read_extra_sections_for(arch, file)` recovers `extras`.
+    theorem object_with_extras_reads_for(
+        arch: Arch, spec: ExtendedSpec, extras: List<ExtraSection>, file: List<u8>,
+        h: write_object_with_extras_for(arch, spec, extras) = Some(file),
+    ):
+        read_for(arch, file) = Some(extended_object_with_extras(spec, extras))
+            ∧ read_extra_sections_for(arch, file) = Some(extras)
+    {
+        match extras generalizing (h) {
+            [] => {
+                let w := when_written(_, _, _, h);
+                ⟨
+                    Eq::trans(cong_fn(read_for(arch), w.snd), read_whole_extended_for(arch, spec, w.fst)),
+                    Eq::trans(cong_fn(read_extra_sections_for(arch), w.snd), read_extra_sections_extended_for(arch, spec, w.fst)),
+                ⟩
+            },
+            [e0, ..es] => {
+                let w := when_written(_, _, _, h);
+                have both_r := read_whole_with_extras_for(arch, spec, e0, es, w.fst);
+                ⟨
+                    Eq::trans(cong_fn(read_for(arch), w.snd), both_r.left),
+                    Eq::trans(cong_fn(read_extra_sections_for(arch), w.snd), both_r.right),
+                ⟩
+            },
+        }
+    }
+
     // **Round-trip theorem for multi-section objects with passthrough extra sections:**
     // `Elf::read` recovers the exact `Object` (with `.text`, `.rodata`, `.data`, `.bss`, `symbols`,
     // `relas` at unchanged indices `1..8` and every extra section at `9..` having `Use::none`),
@@ -2827,22 +3198,6 @@ namespace Elf {
         spec: ExtendedSpec, extras: List<ExtraSection>, file: List<u8>,
         h: write_object_with_extras(spec, extras) = Some(file),
     ): read(file) = Some(extended_object_with_extras(spec, extras)) ∧ read_extra_sections(file) = Some(extras) {
-        match extras generalizing (h) {
-            [] => {
-                let w := when_written(_, _, _, h);
-                ⟨
-                    Eq::trans(cong_fn(read, w.snd), read_whole_extended(spec, w.fst)),
-                    Eq::trans(cong_fn(read_extra_sections, w.snd), read_extra_sections_extended(spec, w.fst)),
-                ⟩
-            },
-            [e0, ..es] => {
-                let w := when_written(_, _, _, h);
-                have both_r := read_whole_with_extras(spec, e0, es, w.fst);
-                ⟨
-                    Eq::trans(cong_fn(read, w.snd), both_r.left),
-                    Eq::trans(cong_fn(read_extra_sections, w.snd), both_r.right),
-                ⟩
-            },
-        }
+        object_with_extras_reads_for(Arch::x86_64, spec, extras, file, h)
     }
 }

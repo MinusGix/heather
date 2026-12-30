@@ -153,41 +153,10 @@ namespace Native {
 
     // ## Decidable equality on `List<Elf::Rela>` (used by per-routine `made` checks)
 
-    fn same_rela_kind(a, b: Elf::RelaKind) → Bool {
-        match a {
-            abs64 => match b {
-                abs64 => true,
-                _ => false,
-            },
-            pc32 => match b {
-                pc32 => true,
-                _ => false,
-            },
-            plt32 => match b {
-                plt32 => true,
-                _ => false,
-            },
-        }
-    }
+    fn same_rela_kind(a, b: Elf::RelaKind) → Bool { Nat::eq_bool(Elf::rela_kind_tag(a), Elf::rela_kind_tag(b)) }
 
     theorem same_rela_kind_right(a, b: Elf::RelaKind, h: same_rela_kind(a, b) = true): a = b {
-        match a generalizing (h) {
-            abs64 => match b generalizing (h) {
-                abs64 => Refl(),
-                pc32 => impossible_ft(h),
-                plt32 => impossible_ft(h),
-            },
-            pc32 => match b generalizing (h) {
-                abs64 => impossible_ft(h),
-                pc32 => Refl(),
-                plt32 => impossible_ft(h),
-            },
-            plt32 => match b generalizing (h) {
-                abs64 => impossible_ft(h),
-                pc32 => impossible_ft(h),
-                plt32 => Refl(),
-            },
-        }
+        Elf::rela_kind_tag_inj(a, b, same_sound(h))
     }
 
     fn same_rela(a, b: Elf::Rela) → Bool {

@@ -1,8 +1,9 @@
 // ELF64 wire constants and fixed-width row schemas from the ELF gABI ("Object Files",
-// "Sections", "Symbol Table", "Program Loading"), x86-64 psABI, and GNU stack note extension.
-// docs/native/elf-design.md explains the design.
+// "Sections", "Symbol Table", "Program Loading"), x86-64/AArch64/RISC-V psABIs, and GNU
+// stack note extension. docs/native/elf-design.md explains the design.
 import std::core;
 import std::num::nat;
+import std::num::pow2;
 import std::data::list::list;
 
 namespace Elf {
@@ -20,11 +21,13 @@ namespace Elf {
 
     fn ELFDATA2LSB → ℕ { 1 }
 
+    fn ELFDATA2MSB → ℕ { 2 }
+
     fn EV_CURRENT → ℕ { 1 }
 
     fn ELFOSABI_NONE → ℕ { 0 }
 
-    // ## File types (`e_type`) and machine (`e_machine`)
+    // ## File types (`e_type`), machines (`e_machine`), and processor flags (`e_flags`)
 
     fn ET_REL → ℕ { 1 }
 
@@ -33,6 +36,16 @@ namespace Elf {
     fn ET_DYN → ℕ { 3 }
 
     fn EM_X86_64 → ℕ { 62 }
+
+    fn EM_AARCH64 → ℕ { 183 }
+
+    fn EM_RISCV → ℕ { 243 }
+
+    fn EF_RISCV_RVC → ℕ { 1 }
+
+    fn EF_RISCV_FLOAT_ABI_DOUBLE → ℕ { 4 }
+
+    fn EF_RISCV_LP64D → ℕ { 5 }
 
     // ## Fixed ELF64 table sizes in bytes
 
@@ -106,6 +119,46 @@ namespace Elf {
 
     fn R_X86_64_32 → ℕ { 10 }
 
+    // ## AArch64 relocation types (`Elf64_Rela.r_info` low 32 bits)
+
+    fn R_AARCH64_ABS64 → ℕ { 257 }
+
+    fn R_AARCH64_ABS32 → ℕ { 258 }
+
+    fn R_AARCH64_PREL32 → ℕ { 261 }
+
+    fn R_AARCH64_ADR_PREL_PG_HI21 → ℕ { 275 }
+
+    fn R_AARCH64_ADD_ABS_LO12_NC → ℕ { 277 }
+
+    fn R_AARCH64_JUMP26 → ℕ { 282 }
+
+    fn R_AARCH64_CALL26 → ℕ { 283 }
+
+    fn R_AARCH64_LDST64_ABS_LO12_NC → ℕ { 286 }
+
+    fn R_AARCH64_RELATIVE → ℕ { 1027 }
+
+    // ## RISC-V relocation types (`Elf64_Rela.r_info` low 32 bits)
+
+    fn R_RISCV_32 → ℕ { 1 }
+
+    fn R_RISCV_64 → ℕ { 2 }
+
+    fn R_RISCV_RELATIVE → ℕ { 3 }
+
+    fn R_RISCV_BRANCH → ℕ { 16 }
+
+    fn R_RISCV_JAL → ℕ { 17 }
+
+    fn R_RISCV_CALL → ℕ { 18 }
+
+    fn R_RISCV_CALL_PLT → ℕ { 19 }
+
+    fn R_RISCV_PCREL_HI20 → ℕ { 23 }
+
+    fn R_RISCV_PCREL_LO12_I → ℕ { 24 }
+
     // ## Program header types (`p_type`), flags (`p_flags`), and loader bounds
 
     fn PT_LOAD → ℕ { 1 }
@@ -145,6 +198,221 @@ namespace Elf {
     fn DT_RELACOUNT → ℕ { 0x6ffffff9 }
 
     fn DF_1_PIE → ℕ { 0x08000000 }
+
+    // ## Target ISA and architecture descriptors (`Elf::Arch`)
+
+    inductive Endian {
+        lsb,
+        msb,
+    }
+
+    fn Endian::is_lsb(e: Endian) → Bool {
+        match e {
+            lsb => true,
+            msb => false,
+        }
+    }
+
+    fn Endian::elf_data(e: Endian) → ℕ {
+        match e {
+            lsb => ELFDATA2LSB,
+            msb => ELFDATA2MSB,
+        }
+    }
+
+    theorem endian_is_lsb_eq(e: Endian, h: e.is_lsb() = true): e = Endian::lsb {
+        match e generalizing (h) {
+            lsb => Refl(),
+            msb => false_elim(impossible_ft(h)),
+        }
+    }
+
+    theorem endian_lsb_elf_data(e: Endian, h: e.is_lsb() = true): e.elf_data() = ELFDATA2LSB {
+        cong_fn(Endian::elf_data, endian_is_lsb_eq(e, h))
+    }
+
+    inductive Isa {
+        x86_64,
+        aarch64,
+        riscv64,
+    }
+
+    // Complete target architecture descriptor for ELF64 object/executable codecs.
+    struct Arch {
+        isa: Isa,
+        e_machine: ℕ,
+        endian: Endian,
+        e_flags: ℕ,
+        min_page: ℕ,
+        max_page: ℕ,
+        relative_reloc: ℕ,
+    }
+
+    fn Arch::x86_64 → Arch {
+        Arch::mk(Isa::x86_64, EM_X86_64, Endian::lsb, 0, PAGE_SIZE, PAGE_SIZE, R_X86_64_RELATIVE)
+    }
+
+    fn Arch::aarch64 → Arch {
+        Arch::mk(Isa::aarch64, EM_AARCH64, Endian::lsb, 0, PAGE_SIZE, 65536, R_AARCH64_RELATIVE)
+    }
+
+    fn Arch::aarch64_16k → Arch {
+        Arch::mk(Isa::aarch64, EM_AARCH64, Endian::lsb, 0, PAGE_SIZE, 16384, R_AARCH64_RELATIVE)
+    }
+
+    fn Arch::aarch64_4k → Arch {
+        Arch::mk(Isa::aarch64, EM_AARCH64, Endian::lsb, 0, PAGE_SIZE, PAGE_SIZE, R_AARCH64_RELATIVE)
+    }
+
+    fn Arch::riscv64 → Arch {
+        Arch::mk(Isa::riscv64, EM_RISCV, Endian::lsb, 0, PAGE_SIZE, PAGE_SIZE, R_RISCV_RELATIVE)
+    }
+
+    fn Arch::riscv64_lp64d → Arch {
+        Arch::mk(Isa::riscv64, EM_RISCV, Endian::lsb, EF_RISCV_LP64D, PAGE_SIZE, PAGE_SIZE, R_RISCV_RELATIVE)
+    }
+
+    // Structural validity of an `Elf::Arch` descriptor for little-endian ELF64 emission/parsing.
+    struct Arch::Valid(a: Arch) {
+        lsb: a.endian = Endian::lsb,
+        machine_u16: a.e_machine < 2 ^ 16,
+        flags_u32: a.e_flags < 2 ^ 32,
+        min_page_pos: 0 < a.min_page,
+        max_page_pos: 0 < a.max_page,
+        max_page_u64: a.max_page < 2 ^ 64,
+        max_page_pow2: a.max_page.is_pow2() = true,
+        page_order: a.min_page <= a.max_page,
+        relative_u32: a.relative_reloc < 2 ^ 32,
+    }
+
+    fn Arch::valid(a: Arch) → Sort { Arch::Valid(a) }
+
+    priv theorem pow2_step(k, n, m: ℕ, eq: 2 ^ k = n, dbl: n + n = m): 2 ^ Succ(k) = m {
+        pow_two_succ_add(k).trans(cong_args(λ (a, b: ℕ) => a + b, eq, eq).trans(dbl))
+    }
+
+    theorem pow_two_12: 2 ^ 12 = 4096 {
+        have p8: 2 ^ 8 = 256 := Refl();
+        have p9 := pow2_step(8, 256, 512, p8, by omega);
+        have p10 := pow2_step(9, 512, 1024, p9, by omega);
+        have p11 := pow2_step(10, 1024, 2048, p10, by omega);
+        pow2_step(11, 2048, 4096, p11, by omega)
+    }
+
+    theorem pow_two_14: 2 ^ 14 = 16384 {
+        have p13 := pow2_step(12, 4096, 8192, pow_two_12, by omega);
+        pow2_step(13, 8192, 16384, p13, by omega)
+    }
+
+    theorem pow_two_16: 2 ^ 16 = 65536 {
+        have p15 := pow2_step(14, 16384, 32768, pow_two_14, by omega);
+        pow2_step(15, 32768, 65536, p15, by omega)
+    }
+
+    theorem pow2_4096: PAGE_SIZE.is_pow2() = true {
+        cong_fn(Nat::is_pow2, pow_two_12.symm).trans(Nat::is_pow2_pow(12))
+    }
+
+    theorem pow2_16384: (16384: ℕ).is_pow2() = true {
+        cong_fn(Nat::is_pow2, pow_two_14.symm).trans(Nat::is_pow2_pow(14))
+    }
+
+    theorem pow2_65536: (65536: ℕ).is_pow2() = true {
+        cong_fn(Nat::is_pow2, pow_two_16.symm).trans(Nat::is_pow2_pow(16))
+    }
+
+    priv theorem lt_pow_two_of_lt_4096(n, k: ℕ, lt: n < 4096, ge: 12 <= k): n < 2 ^ k {
+        have lt12: n < 2 ^ 12 := eq_subst_r(λ (m: ℕ) => n < m, pow_two_12.symm, lt);
+        lt_of_lt_of_le(lt12, Nat::pow_two_mono(12, k, ge))
+    }
+
+    priv theorem pow_two_lt_64(n, k: ℕ, eq: 2 ^ k = n, lt: k < 64): n < 2 ^ 64 {
+        eq_subst_r(λ (m: ℕ) => m < 2 ^ 64, eq, Nat::pow_two_lt_mono(k, 64, lt))
+    }
+
+    theorem Arch::x86_64_valid: Arch::valid(Arch::x86_64) {
+        Arch::Valid::mk(
+            Refl(),
+            lt_pow_two_of_lt_4096(EM_X86_64, 16, by omega, by omega),
+            lt_pow_two_of_lt_4096(0, 32, by omega, by omega),
+            by omega,
+            by omega,
+            pow_two_lt_64(PAGE_SIZE, 12, pow_two_12, by omega),
+            pow2_4096,
+            by omega,
+            lt_pow_two_of_lt_4096(R_X86_64_RELATIVE, 32, by omega, by omega),
+        )
+    }
+
+    theorem Arch::aarch64_valid: Arch::valid(Arch::aarch64) {
+        Arch::Valid::mk(
+            Refl(),
+            lt_pow_two_of_lt_4096(EM_AARCH64, 16, by omega, by omega),
+            lt_pow_two_of_lt_4096(0, 32, by omega, by omega),
+            by omega,
+            by omega,
+            pow_two_lt_64(65536, 16, pow_two_16, by omega),
+            pow2_65536,
+            by omega,
+            lt_pow_two_of_lt_4096(R_AARCH64_RELATIVE, 32, by omega, by omega),
+        )
+    }
+
+    theorem Arch::aarch64_16k_valid: Arch::valid(Arch::aarch64_16k) {
+        Arch::Valid::mk(
+            Refl(),
+            lt_pow_two_of_lt_4096(EM_AARCH64, 16, by omega, by omega),
+            lt_pow_two_of_lt_4096(0, 32, by omega, by omega),
+            by omega,
+            by omega,
+            pow_two_lt_64(16384, 14, pow_two_14, by omega),
+            pow2_16384,
+            by omega,
+            lt_pow_two_of_lt_4096(R_AARCH64_RELATIVE, 32, by omega, by omega),
+        )
+    }
+
+    theorem Arch::aarch64_4k_valid: Arch::valid(Arch::aarch64_4k) {
+        Arch::Valid::mk(
+            Refl(),
+            lt_pow_two_of_lt_4096(EM_AARCH64, 16, by omega, by omega),
+            lt_pow_two_of_lt_4096(0, 32, by omega, by omega),
+            by omega,
+            by omega,
+            pow_two_lt_64(PAGE_SIZE, 12, pow_two_12, by omega),
+            pow2_4096,
+            by omega,
+            lt_pow_two_of_lt_4096(R_AARCH64_RELATIVE, 32, by omega, by omega),
+        )
+    }
+
+    theorem Arch::riscv64_valid: Arch::valid(Arch::riscv64) {
+        Arch::Valid::mk(
+            Refl(),
+            lt_pow_two_of_lt_4096(EM_RISCV, 16, by omega, by omega),
+            lt_pow_two_of_lt_4096(0, 32, by omega, by omega),
+            by omega,
+            by omega,
+            pow_two_lt_64(PAGE_SIZE, 12, pow_two_12, by omega),
+            pow2_4096,
+            by omega,
+            lt_pow_two_of_lt_4096(R_RISCV_RELATIVE, 32, by omega, by omega),
+        )
+    }
+
+    theorem Arch::riscv64_lp64d_valid: Arch::valid(Arch::riscv64_lp64d) {
+        Arch::Valid::mk(
+            Refl(),
+            lt_pow_two_of_lt_4096(EM_RISCV, 16, by omega, by omega),
+            lt_pow_two_of_lt_4096(EF_RISCV_LP64D, 32, by omega, by omega),
+            by omega,
+            by omega,
+            pow_two_lt_64(PAGE_SIZE, 12, pow_two_12, by omega),
+            pow2_4096,
+            by omega,
+            lt_pow_two_of_lt_4096(R_RISCV_RELATIVE, 32, by omega, by omega),
+        )
+    }
 
     // ## Row schemas (widths in bytes, little-endian)
 

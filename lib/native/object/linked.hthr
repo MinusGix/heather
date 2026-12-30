@@ -80,14 +80,30 @@ namespace Elf {
         }
     }
 
-    // Exact 64-bit two's-complement relocation value: `S + A` for `abs64`, `S + A - P` for
-    // `pc32` / `plt32`.
+    // Exact 64-bit two's-complement relocation value: `S + A` for direct relocations,
+    // `S + A - P` for PC-relative relocations.
     fn reloc_value(kind: RelaKind, p, s: Linear, addend: ℕ) → Linear {
         let sa := s.add(BitVec::of_nat(addend));
         match kind {
             abs64 => sa,
             pc32 => sa.sub(p),
             plt32 => sa.sub(p),
+            aarch64_abs64 => sa,
+            aarch64_abs32 => sa,
+            aarch64_prel32 => sa.sub(p),
+            aarch64_adr_prel_pg_hi21 => sa.sub(p),
+            aarch64_add_abs_lo12_nc => sa,
+            aarch64_jump26 => sa.sub(p),
+            aarch64_call26 => sa.sub(p),
+            aarch64_ldst64_abs_lo12_nc => sa,
+            riscv_32 => sa,
+            riscv_64 => sa,
+            riscv_branch => sa.sub(p),
+            riscv_jal => sa.sub(p),
+            riscv_call => sa.sub(p),
+            riscv_call_plt => sa.sub(p),
+            riscv_pcrel_hi20 => sa.sub(p),
+            riscv_pcrel_lo12_i => sa.sub(p),
         }
     }
 
@@ -99,6 +115,7 @@ namespace Elf {
             abs64 => Unit,
             pc32 => FitsSigned32(reloc_value(RelaKind::pc32, p, s, addend)),
             plt32 => FitsSigned32(reloc_value(RelaKind::plt32, p, s, addend)),
+            _ => Unit,
         }
     }
 
