@@ -287,13 +287,10 @@ pub(super) const CALLS: &str = "it calls a function without machine code: ";
 /// All that goes in one file.
 #[derive(Default)]
 pub(super) struct Code {
-    /// Whether constant tables live inline at the start of `.text` (Standalone executables)
-    /// rather than in `.rodata` with `SHT_RELA` relocations (relocatable `.o` objects).
-    pub(super) inline_tables: bool,
     pub(super) called: Vec<Called>,
-    /// The tables of constants that they use (in `.rodata` for `.o`, or before the code for Standalone).
+    /// The tables of constants that they use (in `.rodata`, referenced via `R_X86_64_PC32` relocations).
     pub(super) tables: Vec<u8>,
-    /// After the tables (or at 0 for `.o`): the routines whose code the compiler doesn't make, such as `copy`, by
+    /// At the start of `.text`: the routines whose code the compiler doesn't make, such as `copy`, by
     /// their number, and how long each is.
     pub(super) given: Vec<(u8, usize)>,
     /// Then the size of all entrances.

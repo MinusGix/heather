@@ -1,16 +1,12 @@
 use super::*;
 
 impl Code {
-    /// What comes after some tables starts at a multiple of 16.
-    pub(super) fn after_tables(tables: usize) -> usize { tables.next_multiple_of(16) }
-
     /// Put a routine behind the one before it, and let its code say how far the things outside of it
     /// are from there. Whether this is right is for the proof to say. False if it can't be said which
     /// table is meant: one can begin with another, and the two be apart in this program.
     pub(super) fn link(&mut self, k: usize) -> Option<bool> {
         let sizes = |of: &[u8]| self.given.iter().filter(|g| of.contains(&g.0)).map(|g| g.1).sum::<usize>();
-        let given = if self.inline_tables { Self::after_tables(self.tables.len()) } else { 0 };
-        let entrances = given + sizes(&self.given.iter().map(|g| g.0).collect::<Vec<_>>());
+        let entrances = sizes(&self.given.iter().map(|g| g.0).collect::<Vec<_>>());
         let at = k.checked_sub(1).map_or(entrances + self.entrances, |last| self.routines[last].start + self.routines[last].code.len());
         let r = &self.routines[k];
         let unused = bytes_until(&r.good_starts, at);
@@ -25,11 +21,8 @@ impl Code {
         moved.sort_unstable();
         moved.dedup();
         if moved.windows(2).any(|two| two[0].0 == two[1].0) { return Some(false) }
-        let own_given = if self.inline_tables { Self::after_tables(own.len()) } else { 0 };
-        let own_entrances = own_given + sizes(&r.leaves);
-        let place = |call: bool, to: u32| Some(match to {
-            // Only a call goes to a routine. All else is the address of a table.
-            _ if !call => moved.iter().find(|m| m.0 == to as usize)?.1,
+        let own_entrances = sizes(&r.leaves);
+        let place = |to: u32| Some(match to {
             ALONE => start,
             CALLED.. => {
                 let c = r.calls.iter().filter_map(|&c| self.called(c)).nth(((to - CALLED) / APART) as usize)?;
@@ -38,7 +31,7 @@ impl Code {
             }
             _ if to as usize >= own_entrances => to as usize - own_entrances + entrances,
             _ => {
-                let (mut own, mut there) = (own_given, given);
+                let (mut own, mut there) = (0usize, 0usize);
                 self.given.iter().find_map(|&(number, size)| {
                     let found = (r.leaves.contains(&number) && own == to as usize).then_some(there);
                     if r.leaves.contains(&number) { own += size }
@@ -50,10 +43,10 @@ impl Code {
         let mut code = r.code.clone();
         for &at in &r.references {
             let next = at + 4;
-            let call = code.get(at.checked_sub(1)?) == Some(&0xe8);
+            if code.get(at.checked_sub(1)?) != Some(&0xe8) { return None }
             let field = code.get_mut(at..next)?;
             let far = u32::from_le_bytes((&*field).try_into().ok()?);
-            let to = place(call, far.wrapping_add(ALONE + next as u32))?;
+            let to = place(far.wrapping_add(ALONE + next as u32))?;
             field.copy_from_slice(&(to as u32).wrapping_sub((start + next) as u32).to_le_bytes());
         }
         let relas: Vec<(usize, u64)> = r.relas.iter().map(|&(off, addend)| {

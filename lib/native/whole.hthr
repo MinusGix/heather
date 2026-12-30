@@ -102,6 +102,22 @@ namespace Native {
         Refl()
     }
 
+    theorem rodata_is(at_: ℕ, constants: List<Byte>):
+        rodata_stored(at_, constants).map(Elf::Stored::segment).map(Part::of) = rodata_part(at_, constants)
+    {
+        match constants {
+            [] => Refl(),
+            [_, .._] => Refl(),
+        }
+    }
+
+    theorem tail_parts_is(at_: ℕ, constants: List<Byte>, r: Room, mode: StackMode, base, sz: ℕ):
+        (rodata_stored(at_, constants) ++ (room_stored(r) ++ stack_stored(mode, base, sz))).map(Elf::Stored::segment).map(Part::of) = rodata_part(at_, constants) ++ (room_part(r) ++ stack_part(mode, base, sz))
+    {
+        rw(list_map_append(Elf::Stored::segment, rodata_stored(at_, constants), room_stored(r) ++ stack_stored(mode, base, sz)), list_map_append(Part::of, rodata_stored(at_, constants).map(Elf::Stored::segment), (room_stored(r) ++ stack_stored(mode, base, sz)).map(Elf::Stored::segment)), rodata_is(at_, constants), data_parts_is(r, mode, base, sz));
+        Refl()
+    }
+
     namespace Standalone {
         fn routine(self: Standalone) → Routine { main_routine(self.name, self.room, self.lent, self.status) }
 
@@ -211,7 +227,6 @@ namespace Native {
             let c := right(t.fst);
             main_works_so(
                 self.code,
-                c.tables,
                 self.below(),
                 self.name,
                 self.room,
@@ -251,7 +266,6 @@ namespace Native {
                 bias,
                 λ bad => by ground(bad),
                 self.code,
-                c.tables,
                 self.below(),
                 self.name,
                 self.room,
@@ -305,14 +319,15 @@ namespace Native {
         // ## The bytes of the file
 
         // A page-separated file: the read-only ELF header at `0x400000`, the executable code
-        // segment at `0x401000`, and any zero-filled memory segments taking zero file bytes.
+        // segment at `0x401000`, a read-only `.rodata` segment (when non-empty), and any
+        // zero-filled memory segments taking zero file bytes.
         fn contents(self: Standalone) → Elf::Written {
             main_written(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack)
         }
 
         // A zero-relocation static PIE file: read-only ELF header + `PT_DYNAMIC` (`DF_1_PIE`) at
-        // `0`, executable code segment at `0x1000`, and any zero-filled memory segments taking zero
-        // file bytes.
+        // `0`, executable code segment at `0x1000`, read-only `.rodata` segment (when non-empty),
+        // and any zero-filled memory segments taking zero file bytes.
         fn pie_contents(self: Standalone) → Elf::Written {
             main_written(true, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack)
         }
@@ -326,7 +341,7 @@ namespace Native {
             self: Standalone, bytes: List<u8>,
             written: self.elf() = Some(bytes),
         ): Elf::Is(bytes, self.file().image) {
-            Elf::Is(program = self.contents().separated_program(), says = Elf::separated_reads(self.contents(), bytes, written), same = cong_fn(λ (ps: List<x86::Thread::Image::Part>) => Image { entry: main_start, parts: [header_part(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), main_part(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), ..ps] }, data_parts_is(self.room, self.stack, stack_base(false, self.room), stack_bytes(self.code, self.below(), self.routine()))))
+            Elf::Is(program = self.contents().separated_program(), says = Elf::separated_reads(self.contents(), bytes, written), same = cong_fn(λ (ps: List<x86::Thread::Image::Part>) => Image { entry: main_start, parts: [header_part(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), main_part(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), ..ps] }, tail_parts_is(rodata_at(false, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), self.code.layout.constants, self.room, self.stack, stack_base(false, self.room), stack_bytes(self.code, self.below(), self.routine()))))
         }
 
         theorem is_pie_file(
@@ -340,7 +355,7 @@ namespace Native {
                 Elf::pie_reads(self.pie_contents(), [], bytes, written),
                 Refl(),
                 Refl(),
-                cong_fn(λ (ps: List<x86::Thread::Image::Part>) => Image { entry: pie_start, parts: [header_part(true, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), main_part(true, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), ..ps] }, data_parts_is(self.room, self.stack, stack_base(true, self.room), stack_bytes(self.code, self.below(), self.routine()))),
+                cong_fn(λ (ps: List<x86::Thread::Image::Part>) => Image { entry: pie_start, parts: [header_part(true, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), main_part(true, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), ..ps] }, tail_parts_is(rodata_at(true, self.code, self.below(), self.room, self.reserves(), self.routine(), self.status, self.stack), self.code.layout.constants, self.room, self.stack, stack_base(true, self.room), stack_bytes(self.code, self.below(), self.routine()))),
             )
         }
 

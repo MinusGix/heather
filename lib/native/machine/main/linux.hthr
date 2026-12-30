@@ -270,9 +270,7 @@ namespace Native {
     theorem main_works_at(
         pie: Bool, bias: ℕ,
         no_bias: pie = false → bias = 0,
-        c: Compiled,
-        tables: TablesFirst(c),
-        below, name: ℕ, r: Room, ks: List<Lent>, status: Bool, mode: StackMode,
+        c: Compiled, below, name: ℕ, r: Room, ks: List<Lent>, status: Bool, mode: StackMode,
         fine: main_ok(pie, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode),
         keeps: keeps_rest(ks, changing((c).layout.sums(main_routine(name, r, ks, status)).wrote)),
         ordered: main_program(pie, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode).at(bias).image.ordered(),
@@ -293,8 +291,8 @@ namespace Native {
             let o_std := World::start(About::together, given);
             let o_init := World::start_with(init, About::together, given);
             let fine_ := main_fine(pie, _, below, r, res, f, status, mode, fine);
-            let b := main_begins(pie, bias, no_bias, c, tables, below, r, res, f, status, mode, fine_, begins, ordered);
-            let start := b.snd;
+            let b := main_begins(pie, bias, no_bias, c, below, r, res, f, status, mode, fine_, begins, ordered);
+            let start := b.start;
             let entry_ := after_bytes(bv(bias, 64), entry_at(pie));
             let start_ := after_bytes(bv(bias, 64), search_start(pie, res));
             let la := after_bytes(bv(bias, 64), code_start(pie, r, res));
@@ -346,7 +344,7 @@ namespace Native {
                                     after(o_std),
                                     λ m => {
                                         rw(main_given_same(r, ks, m, o', o_std, same_lent));
-                                        answers(o_std, m, _, _, start.sound, b.fst)
+                                        answers(o_std, m, _, _, _, b.live, _, start.sound, Refl(), b.patched, b.loaded)
                                     },
                                     fits(given, o', λ _ => ⟨asked, (ok_eq, ask')⟩, λ bad => impossible_tf(bad), others'),
                                 )
@@ -376,7 +374,7 @@ namespace Native {
                             Stopped(given),
                             asked_only(given),
                             after(o_std),
-                            λ m => answers(o_std, m, _, _, start.sound, b.fst),
+                            λ m => answers(o_std, m, _, _, _, b.live, _, start.sound, Refl(), b.patched, b.loaded),
                             fits(given, o_std, λ bad => impossible_ft(bad), λ _ => Refl(), λ _ _ => Refl()),
                             λ _ p e => { rw(rest_kept(e, keeps, About::disk, on)); Refl() },
                             λ _ p e => { rw(e.others(About::startup, startup_unlent)); Refl() },
@@ -389,9 +387,7 @@ namespace Native {
 
     // **A whole `ET_EXEC` program is right** (specialization of `main_works_at` at `pie = false, bias = 0`).
     theorem main_works_so(
-        c: Compiled,
-        tables: TablesFirst(c),
-        below, name: ℕ, r: Room, ks: List<Lent>, status: Bool, mode: StackMode,
+        c: Compiled, below, name: ℕ, r: Room, ks: List<Lent>, status: Bool, mode: StackMode,
         fine: main_ok(false, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode),
         keeps: keeps_rest(ks, changing((c).layout.sums(main_routine(name, r, ks, status)).wrote)),
         command: Command, Stopped: (About → List<Linux::Reply>) → World → Sort,
@@ -408,7 +404,7 @@ namespace Native {
         have ord :=
             main_ordered_exec(c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode, main_fine(false, c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status, mode, fine));
         have h :=
-            main_works_at(false, 0, λ _ => Refl(), c, tables, below, name, r, ks, status, mode, fine, keeps, ord, command, Stopped, asked_only, after, answers, fits, on_wait, on_fail);
+            main_works_at(false, 0, λ _ => Refl(), c, below, name, r, ks, status, mode, fine, keeps, ord, command, Stopped, asked_only, after, answers, fits, on_wait, on_fail);
         rw(prog.at_zero) in h;
         h
     }

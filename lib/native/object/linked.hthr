@@ -1165,6 +1165,40 @@ namespace Elf {
         }
     }
 
+    theorem unshift_relas_zero(rs: List<Rela>): unshift_relas(0, rs) = rs {
+        match rs {
+            [] => Refl(),
+            [r, .._] with (ih) => match r {
+                Rela::mk(off, sym, kind, add) =>
+                    cong_args(λ (a: Rela) (as_: List<Rela>) => [a, ..as_], cong_fn(λ (k: ℕ) => Rela::mk(k, sym, kind, add), (by omega: off - 0 = off)), ih),
+            },
+        }
+    }
+
+    theorem unshift_relas_below(
+        d, n: ℕ, rs: List<Rela>,
+        hf: RelasFrom(d, rs),
+        h: RelasBelow(d + n, rs),
+    ): RelasBelow(n, unshift_relas(d, rs)) {
+        λ r' in_r' => {
+            let ⟨r, in_r, eq_r⟩ := Mem::map.mp(in_r');
+            have f: d <= r.offset := hf(r, in_r);
+            have b: r.offset + r.kind.width() <= d + n := h(r, in_r);
+            have off_eq: r'.offset = r.offset - d := cong_fn(λ (u: Rela) => u.offset, eq_r);
+            have w_eq: r'.kind.width() = r.kind.width() := cong_fn(λ (u: Rela) => u.kind.width(), eq_r);
+            by omega
+        }
+    }
+
+    theorem unshift_relas_from(d, n: ℕ, rs: List<Rela>, h: RelasFrom(d + n, rs)): RelasFrom(n, unshift_relas(d, rs)) {
+        λ r' in_r' => {
+            let ⟨r, in_r, eq_r⟩ := Mem::map.mp(in_r');
+            have b: d + n <= r.offset := h(r, in_r);
+            have off_eq: r'.offset = r.offset - d := cong_fn(λ (u: Rela) => u.offset, eq_r);
+            by omega
+        }
+    }
+
     theorem in_any_rela_append(i: ℕ, xs, ys: List<Rela>):
         in_any_rela(i, xs ++ ys) = (in_any_rela(i, xs) || in_any_rela(i, ys))
     {
