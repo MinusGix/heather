@@ -1,0 +1,125 @@
+// An early match can prevent the first unavailable byte from being read.
+// The same induction classifies loops with different return expressions.
+export import self::statements;
+import self::fault;
+import std::core::result;
+import std::core::relation::transition;
+import std::data::list::list;
+
+namespace C::First {
+    fn Safe(xs: List<u8>, n: u64, c: u8) → Sort {
+        n.to_nat() <= xs.len() ∨ ∃ j: u64, j < n ∧ Match(xs, c, j)
+    }
+
+    fn Outside(xs: List<u8>) → Result<u64, Fault> { Err(Fault::outside(0, xs.len())) }
+
+    fn Barrier(xs: List<u8>, c: u8, i: u64) → Sort {
+        Match(xs, c, i) ∨ i.to_nat() = xs.len()
+    }
+
+    struct Scan(xs: List<u8>, n: u64, c: u8) {
+        head: u64 → Sort,
+        reports: Result<u64, Fault> → Sort,
+        start: head(0),
+        read: ∀ i: u64, i < n
+            → i.to_nat() < xs.len()
+            → head(i)
+            → (Match(xs, c, i) ∧ reports(Ok(i))) ∨ (¬Match(xs, c, i) ∧ head(i + 1)),
+        last: head(n) → reports(Ok(n)),
+        failed: ∀ i: u64, i < n → i.to_nat() = xs.len() → head(i) → reports(Outside(xs)),
+    }
+
+    namespace Scan({ xs: List<u8> }, { n: u64 }, { c: u8 }, s: Scan(xs, n, c)) {
+        fn Ready(i: u64) → Sort {
+            s.head(i) ∧ i.to_nat() <= xs.len()
+        }
+
+        fn Exit(i: u64) → Sort {
+            ((i = n ∨ Match(xs, c, i)) ∧ i.to_nat() <= xs.len() ∧ s.reports(Ok(i)))
+                ∨ (i < n ∧ i.to_nat() = xs.len() ∧ s.reports(Outside(xs)))
+        }
+
+        theorem one(i: u64, low: i < n, at: s.Ready(i)):
+            (Barrier(xs, c, i) ∧ s.Exit(i)) ∨ (¬Barrier(xs, c, i) ∧ s.Ready(i + 1))
+        {
+            have bound := at.right;
+            if available: i.to_nat() < xs.len() {
+                match s.read(i, low, available, at.left) {
+                    Inl(hit) => Inl(⟨Inl(hit.left), Inl(⟨Inr(hit.left), bound, hit.right⟩)⟩),
+                    Inr(miss) => Inr(⟨
+                        λ blocked => match blocked {
+                            Inl(found) => miss.left(found),
+                            Inr(equal) => by omega,
+                        },
+                        miss.right,
+                        by omega,
+                    ⟩),
+                }
+            } else {
+                have exhausted: i.to_nat() = xs.len() := by omega;
+                have fail := s.failed(i, low, exhausted, at.left);
+                Inl(⟨Inr(exhausted), Inr(⟨low, exhausted, fail⟩)⟩)
+            }
+        }
+
+        theorem reaches_exit: ResultAt(n, Barrier(xs, c), s.Exit) {
+            scan(n, Barrier(xs, c), s.Ready, s.Exit,
+                ⟨s.start, by omega⟩, s.one,
+                λ h => Inl(⟨Inl(Refl()), h.right,
+                    s.last(h.left)⟩))
+        }
+
+        fn Success → Sort {
+            ∃ i: u64, At(n, Match(xs, c), i) ∧ i.to_nat() <= xs.len() ∧ s.reports(Ok(i))
+        }
+
+        theorem classify: (Safe(xs, n, c) ∧ s.Success()) ∨ (¬Safe(xs, n, c) ∧ s.reports(Outside(xs))) {
+            have ⟨i, earliest, exit⟩ := s.reaches_exit;
+            have prior: Before(Match(xs, c), i) := λ j low hit => earliest.right.left(j, low, Inl(hit));
+            match exit {
+                Inl(good) => {
+                    have ⟨stop, limit, returned⟩ := good;
+                    have bound := earliest.left;
+                    have hit: i < n → Match(xs, c, i) := λ low => match stop {
+                        Inl(done) => false_elim(by omega),
+                        Inr(yes) => yes,
+                    };
+                    have safe: Safe(xs, n, c) := if low: i < n { Inr(⟨i, low, hit(low)⟩) } else { Inl(by omega) };
+                    Inl(⟨safe, i, ⟨bound, prior, hit⟩, limit, returned⟩)
+                },
+                Inr(bad) => {
+                    have ⟨low, at_end, failed⟩ := bad;
+                    have unsafe: ¬Safe(xs, n, c) := λ safe => match safe {
+                        Inl(fits) => by omega,
+                        Inr(yes) => {
+                            have ⟨j, _, match_at⟩ := yes;
+                            have here: j.to_nat() < xs.len() := nth_some_below(match_at);
+                            prior(j, by omega, match_at)
+                        },
+                    };
+                    Inr(⟨unsafe, failed⟩)
+                },
+            }
+        }
+    }
+
+    fn original(xs: List<u8>, n: u64, c: u8) → Scan(xs, n, c) {
+        Scan::mk(Head(xs, n, c), Imported::find_byte.Ends(args(xs, n, c)),
+            Imported::find_byte.ran(args(xs, n, c), 1), read(xs, n, c),
+            λ h => finish(xs, n, c, n, Function::Reaches::step(h, pc(3, n), last(xs, n, c))),
+            λ i low exhausted h => Function::Reaches::step(h, State::stopped(Outside(xs)), failed(xs, n, c, i, low, exhausted)))
+    }
+
+    theorem exact(xs: List<u8>, n: u64, c: u8):
+        (Safe(xs, n, c) ∧ ∃ i: u64, At(n, Match(xs, c), i) ∧ Both(xs, n, c, Ok(i)))
+            ∨ (¬Safe(xs, n, c) ∧ Both(xs, n, c, Outside(xs)))
+    {
+        match original(xs, n, c).classify {
+            Inl(good) => {
+                have ⟨i, first, _, done⟩ := good.right;
+                Inl(⟨good.left, i, first, transfer(xs, n, c, Ok(i), done)⟩)
+            },
+            Inr(bad) => Inr(⟨bad.left, transfer(xs, n, c, Outside(xs), bad.right)⟩),
+        }
+    }
+}

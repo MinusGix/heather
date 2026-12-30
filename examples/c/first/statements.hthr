@@ -1,0 +1,52 @@
+// A proof pattern for the short-circuit loop. The first equality
+// checks its instructions against the graph in loaded.hthr. A reader
+// can check each statement tree directly, including the early return.
+export import self::proof;
+export import examples::c::flow::guard;
+import examples::c::flow::agreement;
+import std::core::result;
+
+namespace C::First {
+    fn form → Flow::Guard(Imported::find_byte.sig) {
+        let start := Expr::convert(32, 64, Expr::literal(32, 0), s := Imported::find_byte.sig.scope());
+        let next := Expr::binary(64, Op::add, index, Expr::literal(64, 1));
+        Flow::Guard::mk(Statement::set(64, HList::In::of_get(0), start), below, different,
+            Statement::set(64, HList::In::of_get(0), next), index)
+    }
+
+    theorem imported: Function::of_body(Imported::find_byte.sig, form.original()) = Imported::find_byte { Refl() }
+
+    fn Only(stmt: Statement(Imported::find_byte.sig), xs: List<u8>, n: u64, c: u8, result: Result<u64, Fault>) → Sort {
+        (out: Result<u64, Fault>) → Flow::Runs(stmt, (), args(xs, n, c), out) ↔ out = result
+    }
+
+    fn Both(xs: List<u8>, n: u64, c: u8, result: Result<u64, Fault>) → Sort {
+        Only(form.original(), xs, n, c, result) ∧ Only(form.changed(), xs, n, c, result)
+    }
+
+    theorem transfer(
+        xs: List<u8>, n: u64, c: u8, result: Result<u64, Fault>,
+        ends: Imported::find_byte.Ends(args(xs, n, c), result),
+    ): Both(xs, n, c, result) {
+        let a := args(xs, n, c);
+        let f := Imported::find_byte;
+        have run := Flow::link(f, (), a, result, ends);
+        let same := Flow::agrees(form.original(), Refl(), (), a);
+        have prior: Only(form.original(), xs, n, c, result) := λ out => ⟨
+            λ h => f.linked_unique((), a, same(out).mp(h), run),
+            λ eq => { rw(eq); same(result).mpr(run) },
+        ⟩;
+        ⟨prior, λ out => {
+            let edit := form.agrees((), a, out);
+            ⟨λ h => prior(out).mp(edit.mpr(h)), λ eq => edit.mp(prior(out).mpr(eq))⟩
+        }⟩
+    }
+
+    theorem correct(
+        xs: List<u8>, n: u64, c: u8,
+        fits: n.to_nat() <= xs.len(),
+    ): ∃ i: u64, At(n, Match(xs, c), i) ∧ Both(xs, n, c, Ok(i)) {
+        have ⟨i, first, ran⟩ := stops(xs, n, c, fits);
+        ⟨i, first, transfer(xs, n, c, Ok(i), ran)⟩
+    }
+}

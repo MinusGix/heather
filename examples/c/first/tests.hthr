@@ -1,0 +1,56 @@
+// Rules for evaluating the guard of a loop one operation at a time.
+// The rules that skip the right operand require no proof about it.
+export import examples::c::machine;
+import std::tactic::ground;
+import std::core::result;
+
+namespace C {
+    namespace Test({ s: Scope }, { args: s.Values() }, { env: s.Env() }) {
+        theorem compared(
+            { w: ℕ }, { a, b: Expr(s, w) }, { x, y: BitVec(w) },
+            left: a.eval(args, env) = Ok(x),
+            right: b.eval(args, env) = Ok(y),
+        ): Test::less(w, a, b).eval(args, env) = Ok(x.unsigned_lt_bit(y)) {
+            by ground(Test::eval, Test::evaluate, Expr::eval, left, right)
+        }
+
+        theorem matched(
+            { w: ℕ }, { a, b: Expr(s, w) }, { x, y: BitVec(w) },
+            left: a.eval(args, env) = Ok(x),
+            right: b.eval(args, env) = Ok(y),
+        ): Test::equal(w, a, b).eval(args, env) = Ok(x.eq_bit(y)) {
+            by ground(Test::eval, Test::evaluate, Expr::eval, left, right)
+        }
+
+        theorem flipped(
+            { t: Test(s) }, { v: Bool },
+            value: t.eval(args, env) = Ok(v),
+        ): Test::neg(t).eval(args, env) = Ok(! v) {
+            by ground(Test::eval, Test::evaluate, value)
+        }
+
+        theorem short(
+            { a: Test(s) }, b: Test(s),
+            left: a.eval(args, env) = Ok(false),
+        ): Test::both(a, b).eval(args, env) = Ok(false) {
+            by ground(Test::eval, Test::evaluate, left)
+        }
+
+        theorem second(
+            { a, b: Test(s) }, { out: Result<Bool, Fault> },
+            left: a.eval(args, env) = Ok(true),
+            right: b.eval(args, env) = out,
+        ): Test::both(a, b).eval(args, env) = out {
+            by ground(Test::eval, Test::evaluate, left, right)
+        }
+    }
+
+    theorem Function::branch_step(
+        { f: Function }, { args: Args(f.sig) }, { env: Locals(f.sig) }, pc, yes, no: ℕ, { t: Test(f.sig.scope()) },
+        { taken: Bool },
+        value: t.eval(args, env) = Ok(taken),
+        instr: f.code.get(pc) = Some(Instruction::branch(t, yes, no)) := by compute,
+    ): f.Step(args, State::running(pc, env), State::running(if taken { yes } else { no }, env)) {
+        by ground(Function::Step, Function::next, instr, value)
+    }
+}

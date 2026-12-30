@@ -1,0 +1,67 @@
+// Name the two operands only to prove facts about them separately.
+// branch_step checks both expressions and both targets against the
+// instruction emitted from the imported statement tree.
+export import self::tests;
+export import examples::c::loaded;
+import std::core::result;
+
+namespace C::First {
+    fn args(xs: List<u8>, n: u64, c: u8) → Args(Imported::find_byte.sig) { (xs, n, c, ()) }
+
+    fn locals(i: u64) → Locals(Imported::find_byte.sig) { (Some(i), ()) }
+
+    fn pc(k: ℕ, i: u64) → State(Imported::find_byte.sig) { State::running(k, locals(i)) }
+
+    fn index → Expr(Imported::find_byte.sig.scope(), 64) { Expr::local(64, HList::In::of_get(0)) }
+
+    fn bound → Expr(Imported::find_byte.sig.scope(), 64) { Expr::param(64, HList::In::of_get(1)) }
+
+    fn needle → Expr(Imported::find_byte.sig.scope(), 8) { Expr::param(8, HList::In::of_get(2)) }
+
+    fn below → Test(Imported::find_byte.sig.scope()) { Test::less(64, index, bound) }
+
+    fn different → Test(Imported::find_byte.sig.scope()) {
+        let x := Expr::load(8, 64, HList::In::of_get(0), index);
+        Test::neg(Test::equal(32, Expr::convert(8, 32, x), Expr::convert(8, 32, needle)))
+    }
+
+    theorem limits(xs: List<u8>, n: u64, c: u8, i: u64):
+        below.eval(args(xs, n, c), locals(i)) = Ok(i.unsigned_lt_bit(n))
+    {
+        have a: index.eval(args(xs, n, c), locals(i)) = Ok(i) := Refl();
+        have b: bound.eval(args(xs, n, c), locals(i)) = Ok(n) := Refl();
+        Test::compared(a, b)
+    }
+
+    theorem bytes(
+        xs: List<u8>, n: u64, c: u8, i: u64, x: u8,
+        here: xs.get(i.to_nat()) = Some(x),
+    ): different.eval(args(xs, n, c), locals(i)) = Ok(! x.eq_bit(c)) {
+        have a: index.eval(args(xs, n, c), locals(i)) = Ok(i) := Refl();
+        have b: needle.eval(args(xs, n, c), locals(i)) = Ok(c) := Refl();
+        have loaded := Expr::loaded(HList::In::of_get(0), a, here, w := 8);
+        have test := Test::flipped(Test::matched(Expr::converted(loaded, 32), Expr::converted(b, 32)));
+        rw(BitVec::resize_eq_bit(8, 32, by omega, x, c)) in test;
+        test
+    }
+
+    theorem last(xs: List<u8>, n: u64, c: u8): Imported::find_byte.Step(args(xs, n, c), pc(1, n), pc(3, n)) {
+        have limit := limits(xs, n, c, n);
+        have high: n.unsigned_lt_bit(n) = false := leb_false(by omega);
+        rw(high) in limit;
+        Function::branch_step(f := Imported::find_byte, 1, 2, 3, Test::short(different, limit))
+    }
+
+    theorem test(
+        xs: List<u8>, n: u64, c: u8, i: u64,
+        inside: i < n,
+        x: u8,
+        here: xs.get(i.to_nat()) = Some(x),
+    ): Imported::find_byte.Step(args(xs, n, c), pc(1, i), pc(if ! x.eq_bit(c) { 2 } else { 3 }, i)) {
+        have limit := limits(xs, n, c, i);
+        have low: i.unsigned_lt_bit(n) = true := leb_true(inside);
+        rw(low) in limit;
+        have checked := Test::second(limit, bytes(xs, n, c, i, x, here));
+        Function::branch_step(f := Imported::find_byte, 1, 2, 3, checked)
+    }
+}

@@ -1,0 +1,72 @@
+// Follow a failed subexpression to the enclosing branch. This is a
+// diagnostic of the model, never a claim about the return value of
+// compiled C after an invalid access.
+export import self::guard;
+import std::core::result;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C {
+    theorem Expr::outside(
+        { s: Scope }, { w, k: ℕ }, { args: s.Values() }, { env: s.Env() }, p: HList::In(s.params, Param::array(w)),
+        { x: Expr(s, k) }, { i: BitVec(k) },
+        at: x.eval(args, env) = Ok(i),
+        past: HList::get(F := Param::Value, p, args).get(i.to_nat()) = None,
+    ): Expr::load(w, k, p, x).eval(args, env) = Err(Fault::outside(p.index(), i.to_nat())) {
+        by ground(Expr::eval, Expr::evaluate, Scope::fixed, at, past)
+    }
+
+    theorem Expr::conversion_fault(
+        { s: Scope }, { w: ℕ }, { args: s.Values() }, { env: s.Env() }, { x: Expr(s, w) }, { e: Fault },
+        failure: x.eval(args, env) = Err(e),
+        k: ℕ,
+    ): Expr::convert(w, k, x).eval(args, env) = Err(e) {
+        by ground(Expr::eval, Expr::evaluate, failure)
+    }
+
+    theorem Test::match_fault(
+        { s: Scope }, { w: ℕ }, { args: s.Values() }, { env: s.Env() }, { a: Expr(s, w) }, b: Expr(s, w), { e: Fault },
+        failure: a.eval(args, env) = Err(e),
+    ): Test::equal(w, a, b).eval(args, env) = Err(e) {
+        by ground(Test::eval, Test::evaluate, Expr::eval, failure)
+    }
+
+    theorem Test::neg_fault(
+        { s: Scope }, { args: s.Values() }, { env: s.Env() }, { t: Test(s) }, { e: Fault },
+        failure: t.eval(args, env) = Err(e),
+    ): Test::neg(t).eval(args, env) = Err(e) {
+        by ground(Test::eval, Test::evaluate, failure)
+    }
+
+    theorem Function::branch_fault(
+        { f: Function }, { args: Args(f.sig) }, { env: Locals(f.sig) }, pc, yes, no: ℕ, { t: Test(f.sig.scope()) },
+        { e: Fault },
+        failure: t.eval(args, env) = Err(e),
+        instr: f.code.get(pc) = Some(Instruction::branch(t, yes, no)) := by compute,
+    ): f.Step(args, State::running(pc, env), State::stopped(Err(e))) {
+        by ground(Function::Step, Function::next, instr, failure)
+    }
+
+    theorem First::past(xs: List<u8>, n: u64, c: u8, i: u64, exhausted: i.to_nat() = xs.len()):
+        First::different.eval(First::args(xs, n, c), First::locals(i)) = Err(Fault::outside(0, xs.len()))
+    {
+        have a: First::index.eval(First::args(xs, n, c), First::locals(i)) = Ok(i) := Refl();
+        have beyond := nth_past_end(xs, i.to_nat(), by omega);
+        have failed := Expr::outside(HList::In::of_get(0), a, beyond, w := 8);
+        have wider := Expr::conversion_fault(failed, 32);
+        have cmp := Test::match_fault(Expr::convert(8, 32, First::needle), wider);
+        have answer := Test::neg_fault(cmp);
+        rw(exhausted) in answer;
+        answer
+    }
+
+    theorem First::failed(xs: List<u8>, n: u64, c: u8, i: u64, low: i < n, exhausted: i.to_nat() = xs.len()):
+        Imported::find_byte.Step(First::args(xs, n, c), First::pc(1, i), State::stopped(Err(Fault::outside(0, xs.len()))))
+    {
+        have limit := First::limits(xs, n, c, i);
+        have inside: i.unsigned_lt_bit(n) = true := leb_true(low);
+        rw(inside) in limit;
+        have result := Test::second(limit, First::past(xs, n, c, i, exhausted));
+        Function::branch_fault(f := Imported::find_byte, 1, 2, 3, result)
+    }
+}

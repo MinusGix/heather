@@ -1,0 +1,96 @@
+// The mistaken exit is a genuine change of result, but its test and
+// its reads are the same. Use a separate instantiation of Scan on
+// the actual graph of that edit, including the failing path.
+export import self::domain;
+export import examples::c::edits::imported;
+import self::fault;
+import std::core::result;
+import std::core::relation::transition;
+
+namespace C::First {
+    fn change(n: u64, out: Result<u64, Fault>) → Result<u64, Fault> {
+        match out {
+            Ok(_) => Ok(n),
+            Err(e) => Err(e),
+        }
+    }
+
+    namespace Wrong {
+        fn head(xs: List<u8>, n: u64, c: u8, i: u64) → Sort {
+            Imported::wrong_exit.Reaches(args(xs, n, c), pc(1, i))
+        }
+
+        fn reports(xs: List<u8>, n: u64, c: u8, out: Result<u64, Fault>) → Sort {
+            Imported::wrong_exit.Ends(args(xs, n, c), change(n, out))
+        }
+
+        theorem below_bound(
+            xs: List<u8>, n: u64, c: u8, i: u64,
+            low: i < n,
+            at: head(xs, n, c, i),
+        ): Imported::wrong_exit.Reaches(args(xs, n, c), pc(2, i)) {
+            have limit := limits(xs, n, c, i);
+            have inside: i.unsigned_lt_bit(n) = true := leb_true(low);
+            rw(inside) in limit;
+            Function::Reaches::step(at, pc(2, i), Function::branch_step(f := Imported::wrong_exit, 1, 2, 5, limit))
+        }
+
+        theorem end(xs: List<u8>, n: u64, c: u8, at: head(xs, n, c, n)): reports(xs, n, c, Ok(n)) {
+            have limit := limits(xs, n, c, n);
+            have high: n.unsigned_lt_bit(n) = false := leb_false(by omega);
+            rw(high) in limit;
+            have last := Function::branch_step(f := Imported::wrong_exit, 1, 2, 5, limit);
+            Function::Reaches::step(at, pc(5, n), last).step(State::stopped(Ok(n)))
+        }
+
+        theorem failed(
+            xs: List<u8>, n: u64, c: u8, i: u64,
+            low: i < n,
+            exhausted: i.to_nat() = xs.len(),
+            at: head(xs, n, c, i),
+        ): reports(xs, n, c, Outside(xs)) {
+            have failed := Function::branch_fault(f := Imported::wrong_exit, 2, 3, 4, past(xs, n, c, i, exhausted));
+            below_bound(xs, n, c, i, low, at).step(State::stopped(Outside(xs)), failed)
+        }
+
+        theorem read(
+            xs: List<u8>, n: u64, c: u8, i: u64,
+            low: i < n,
+            fits: i.to_nat() < xs.len(),
+            at: head(xs, n, c, i),
+        ): (Match(xs, c, i) ∧ reports(xs, n, c, Ok(i))) ∨ (¬Match(xs, c, i) ∧ head(xs, n, c, i + 1)) {
+            have reached := below_bound(xs, n, c, i, low, at);
+            have here: xs.get(i.to_nat()) = Some(xs[i]) := at_nth(xs, i.to_nat(), by omega);
+            have branch := Function::branch_step(f := Imported::wrong_exit, 2, 3, 4, bytes(xs, n, c, i, xs[i], here));
+            if yes: xs[i] = c {
+                have same: xs[i].eq_bit(c) = true := Decide::bit_of(BitVec::eq_decide, yes);
+                rw(same) in branch;
+                rw(yes) in here;
+                Inl(⟨here, reached.step(pc(4, i), branch).step(State::stopped(Ok(n)))⟩)
+            } else {
+                have diff: xs[i].eq_bit(c) = false := Decide::bit_of_not(BitVec::eq_decide, yes);
+                rw(diff) in branch;
+                Inr(⟨λ equal => yes(Option::some_inj(here.symm.trans(equal))),
+                    reached.step(pc(3, i), branch).step(pc(1, i + 1))⟩)
+            }
+        }
+
+        fn search(xs: List<u8>, n: u64, c: u8) → Scan(xs, n, c) {
+            Scan::mk(head(xs, n, c), reports(xs, n, c), Imported::wrong_exit.ran(args(xs, n, c), 1),
+                read(xs, n, c), end(xs, n, c), failed(xs, n, c))
+        }
+
+        theorem exact(xs: List<u8>, n: u64, c: u8):
+            (Safe(xs, n, c) ∧ Imported::wrong_exit.Ends(args(xs, n, c), Ok(n)))
+                ∨ (¬Safe(xs, n, c) ∧ Imported::wrong_exit.Ends(args(xs, n, c), Outside(xs)))
+        {
+            match search(xs, n, c).classify {
+                Inl(good) => {
+                    have ⟨i, _, _, done⟩ := good.right;
+                    Inl(⟨good.left, done⟩)
+                },
+                Inr(bad) => Inr(bad),
+            }
+        }
+    }
+}

@@ -1,0 +1,59 @@
+// A successful one-byte advance can neither wrap nor skip a match.
+// The proof needs reachability at a loop head, with no assumption that
+// the search is itself a total function.
+export import std::word;
+import std::core::loop;
+
+namespace C::First {
+    fn Before(P: u64 → Sort, i: u64) → Sort {
+        ∀ j: u64, j < i → ¬P(j)
+    }
+
+    fn At(n: u64, P: u64 → Sort, i: u64) → Sort {
+        i.to_nat() <= n.to_nat() ∧ Before(P, i) ∧ (i < n → P(i))
+    }
+
+    fn ResultAt(n: u64, P, returned: u64 → Sort) → Sort {
+        ∃ i: u64, At(n, P, i) ∧ returned(i)
+    }
+
+    theorem next(n: u64, P: u64 → Sort, i: u64, low: i < n, earlier: Before(P, i), miss: ¬P(i)): Before(P, i + 1) {
+        λ j less => {
+            if same: j = i {
+                rw(same);
+                miss
+            } else {
+                earlier(j, by omega)
+            }
+        }
+    }
+
+    theorem scan(
+        n: u64, P, head, returned: u64 → Sort,
+        entered: head(0),
+        read: ∀ i: u64, i < n → head(i) → (P(i) ∧ returned(i)) ∨ (¬P(i) ∧ head(i + 1)),
+        end: head(n) → returned(n),
+    ): ResultAt(n, P, returned) {
+        let m := λ (i: u64) => n.to_nat() - i.to_nat();
+        let inv := λ (i: u64) => i.to_nat() <= n.to_nat() → Before(P, i) → head(i) → ResultAt(n, P, returned);
+        have advance: (i: u64) → ((j: u64) → m(j) < m(i) → inv(j)) → inv(i) := λ i ih bound before reached => {
+            if low: i < n {
+                match read(i, low, reached) {
+                    Inl(found) => ⟨i, ⟨bound, before, λ _ => found.left⟩, found.right⟩,
+                    Inr(more) => {
+                        have shorter: n.to_nat() - (i + 1).to_nat() < n.to_nat() - i.to_nat() := by omega;
+                        ih(i + 1, shorter, by omega, next(n, P, i, low, before, more.left), more.right)
+                    },
+                }
+            } else {
+                have same: i = n := BitVec::to_nat_inj(by omega);
+                rw(same) in before;
+                rw(same) in reached;
+                ⟨n, ⟨le_refl(n.to_nat()), before, λ h => false_elim(by omega)⟩, end(reached)⟩
+            }
+        };
+        have room: n.to_nat() - 0 < n.to_nat() + 1 := by omega;
+        have start := measure_induction(m, inv, advance, n.to_nat() + 1, 0, room);
+        start(by omega, λ j less => false_elim(by omega), entered)
+    }
+}

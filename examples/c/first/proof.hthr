@@ -1,0 +1,64 @@
+// First match, proved on the imported graph. No second search
+// algorithm, vector library or particular implementation of a caller.
+export import self::guard;
+export import self::rule;
+import std::core::result;
+import std::core::relation::transition;
+
+namespace C::First {
+    fn Match(xs: List<u8>, c: u8, i: u64) → Sort { xs.get(i.to_nat()) = Some(c) }
+
+    fn Head(xs: List<u8>, n: u64, c: u8, i: u64) → Sort {
+        Imported::find_byte.Reaches(args(xs, n, c), pc(1, i))
+    }
+
+    fn Returned(xs: List<u8>, n: u64, c: u8, i: u64) → Sort {
+        Imported::find_byte.Ends(args(xs, n, c), Ok(i))
+    }
+
+    theorem finish(
+        xs: List<u8>, n: u64, c: u8, i: u64,
+        reached: Imported::find_byte.Reaches(args(xs, n, c), pc(3, i)),
+    ): Returned(xs, n, c, i) {
+        reached.step(State::stopped(Ok(i)))
+    }
+
+    theorem read(
+        xs: List<u8>, n: u64, c: u8, i: u64,
+        low: i < n,
+        fits: i.to_nat() < xs.len(),
+        reached: Head(xs, n, c, i),
+    ): (Match(xs, c, i) ∧ Returned(xs, n, c, i)) ∨ (¬Match(xs, c, i) ∧ Head(xs, n, c, i + 1)) {
+        have here: xs.get(i.to_nat()) = Some(xs[i]) := at_nth(xs, i.to_nat(), by omega);
+        have branch := test(xs, n, c, i, low, xs[i], here);
+        if yes: xs[i] = c {
+            have same: xs[i].eq_bit(c) = true := Decide::bit_of(BitVec::eq_decide, yes);
+            rw(same) in branch;
+            rw(yes) in here;
+            Inl(⟨here, finish(xs, n, c, i, Function::Reaches::step(reached, pc(3, i), branch))⟩)
+        } else {
+            have diff: xs[i].eq_bit(c) = false := Decide::bit_of_not(BitVec::eq_decide, yes);
+            rw(diff) in branch;
+            have inc := Function::Reaches::step(reached, pc(2, i), branch);
+            Inr(⟨λ equal => yes(Option::some_inj(here.symm.trans(equal))), inc.step(pc(1, i + 1))⟩)
+        }
+    }
+
+    theorem stops(
+        xs: List<u8>, n: u64, c: u8,
+        fits: n.to_nat() <= xs.len(),
+    ): ResultAt(n, Match(xs, c), Returned(xs, n, c)) {
+        scan(n, Match(xs, c), Head(xs, n, c), Returned(xs, n, c),
+            Imported::find_byte.ran(args(xs, n, c), 1),
+            λ i low => read(xs, n, c, i, low, by omega),
+            λ h => finish(xs, n, c, n, Function::Reaches::step(h, pc(3, n), last(xs, n, c))))
+    }
+
+    theorem only(xs: List<u8>, n: u64, c: u8, fits: n.to_nat() <= xs.len()):
+        ∃ i: u64, At(n, Match(xs, c), i)
+            ∧ ((out: Result<u64, Fault>) → Imported::find_byte.Ends(args(xs, n, c), out) ↔ out = Ok(i))
+    {
+        have ⟨i, first, ran⟩ := stops(xs, n, c, fits);
+        ⟨i, first, λ out => ⟨λ h => Imported::find_byte.unique(args(xs, n, c), h, ran), λ equal => { rw(equal); ran }⟩⟩
+    }
+}
