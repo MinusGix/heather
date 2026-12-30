@@ -2,6 +2,7 @@
 // expression makes code that computes the whole.
 // docs/native/compiler-design.md, section 7, explains how they are used.
 import std::core;
+import std::core::comp_eq;
 import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
@@ -908,5 +909,361 @@ namespace Native {
             rw(Table::get_above(vals, n, by omega), Table::get_above(ts, n, by omega));
             Refl()
         })))
+    }
+
+    // ## Foreign routines keep buffers small, and `ReadsOn`
+
+    fn no_buffers_way(us: List<Ty>) → Bool {
+        match us {
+            [] => true,
+            [u, ..rest] => match u {
+                buffer(_) => false,
+                owning(_) => false,
+                _ => no_buffers_way(rest),
+            },
+        }
+    }
+
+    fn no_buffers_ways(outs: Ways) → Bool {
+        match outs {
+            [] => true,
+            [us, ..rest] => match no_buffers_way(us) {
+                true => no_buffers_ways(rest),
+                false => false,
+            },
+        }
+    }
+
+    theorem small_all_of_plain(us: List<Ty>): no_buffers_way(us) = true → (v: Vals(us)) → small_all(us)(v) {
+        match us {
+            [] => λ _ _ => (),
+            [u, ..rest] with (ih) => match u {
+                word(_) => λ h v => ((), ih(h, v.snd)),
+                bit => λ h v => ((), ih(h, v.snd)),
+                buffer(_) => λ h _ => false_elim(impossible_ft(h)),
+                thing(_) => λ h v => ((), ih(h, v.snd)),
+                lanes(_, _) => λ h v => ((), ih(h, v.snd)),
+                owning(_) => λ h _ => false_elim(impossible_ft(h)),
+            },
+        }
+    }
+
+    theorem small_left_of_plain(outs: Ways): no_buffers_ways(outs) = true → (x: Left(outs)) → small_left(outs)(x) {
+        match outs {
+            [] => λ _ _ => (),
+            [us, ..rest] with (ih) => {
+                let go: (b: Bool) → no_buffers_way(us) = b → (match b {
+                    true => no_buffers_ways(rest),
+                    false => false,
+                }) = true → (x: Left([us, ..rest])) → small_left([us, ..rest])(x) := λ b => match b {
+                    false => λ _ no _ => false_elim(impossible_ft(no)),
+                    true => λ hus hrest x => match x {
+                        Inl(v) => small_all_of_plain(us)(hus, v),
+                        Inr(y) => ih(hrest, y),
+                    },
+                };
+                go(no_buffers_way(us), Refl())
+            },
+        }
+    }
+
+    fn KeepsOne(f: Routine, d: Vals(f.params) → Option<Left(f.ways)>) → Sort {
+        (v: Vals(f.params)) → small_all(f.params)(v) → if_answered(small_left(f.ways), d(v))
+    }
+
+    fn ForeignKeeps(fe: Foreign) → Sort {
+        (f: Routine) → (d: Vals(f.params) → Option<Left(f.ways)>) → fe(f) = Some(d) → KeepsOne(f, d)
+    }
+
+    theorem foreign_keeps_empty: ForeignKeeps(Foreign::empty) {
+        λ _ _ no => false_elim(Option::none_ne_some(no))
+    }
+
+    theorem foreign_keeps_moved(
+        fe: Foreign, r: Routine, d: Vals(r.params) → Option<Left(r.ways)>,
+        kf: ForeignKeeps(fe),
+        kr: KeepsOne(r, d),
+        name: ℕ, b: List<Ty>, w: Ways, p: Option<(r.params = b)>, q: Option<(r.ways = w)>,
+        d': Vals(b) → Option<Left(w)>,
+    ):
+        (match Foreign::moved_does(r.params, b, r.ways, w, p, q, d) {
+            None => fe(Routine::mk(name, b, w)),
+            Some(d0) => Some(d0),
+        }) = Some(d')
+            → KeepsOne(Routine::mk(name, b, w), d')
+    {
+        eq2_opt_elim(
+            λ b w p q => (d': Vals(b) → Option<Left(w)>) → (match Foreign::moved_does(r.params, b, r.ways, w, p, q, d) {
+                None => fe(Routine::mk(name, b, w)),
+                Some(d0) => Some(d0),
+            }) = Some(d') → KeepsOne(Routine::mk(name, b, w), d'),
+            p,
+            q,
+            λ d' h => kf(Routine::mk(name, b, w), d', h),
+            λ _ d' h => kf(Routine::mk(name, b, w), d', h),
+            λ d' h => along(λ (d0: Vals(r.params) → Option<Left(r.ways)>) => KeepsOne(Routine::mk(name, r.params, r.ways), d0), Option::some_inj(h), kr),
+        )(d')
+    }
+
+    theorem foreign_keeps_with(
+        fe: Foreign, r: Routine, d: Vals(r.params) → Option<Left(r.ways)>,
+        kf: ForeignKeeps(fe),
+        kr: KeepsOne(r, d),
+    ): ForeignKeeps(Foreign::with (fe, r, d)) {
+        λ f d' => match f {
+            Routine::mk(name, b, w) => {
+                let go: (eq: Bool) → (match eq {
+                    false => fe(Routine::mk(name, b, w)),
+                    true => match Foreign::moved_does(r.params, b, r.ways, w, same_all(same_ty, r.params)(b), same_all(same_all(same_ty), r.ways)(w), d) {
+                        None => fe(Routine::mk(name, b, w)),
+                        Some(d0) => Some(d0),
+                    },
+                }) = Some(d') → KeepsOne(Routine::mk(name, b, w), d') := λ eq => match eq {
+                    false => λ h => kf(Routine::mk(name, b, w), d', h),
+                    true => foreign_keeps_moved(fe, r, d, kf, kr, name, b, w, _, _, d'),
+                };
+                go(Nat::eq_bool(r.name, name))
+            },
+        }
+    }
+
+    struct ForeignSpec {
+        routine: Routine,
+        does: Vals(routine.params) → Option<Left(routine.ways)>,
+        keeps: KeepsOne(routine, does),
+    }
+
+    namespace ForeignSpec {
+        fn empty → ForeignSpec { ForeignSpec::mk(Routine::mk(0, [], []), λ _ => None, λ _ _ => ()) }
+
+        fn at(fs: List<ForeignSpec>, i: ℕ) → ForeignSpec {
+            match fs {
+                [] => empty,
+                [s, ..rest] => match i {
+                    0 => s,
+                    j + 1 => at(rest, j),
+                },
+            }
+        }
+    }
+
+    namespace Foreign {
+        fn of_list(fs: List<ForeignSpec>) → Foreign {
+            match fs {
+                [] => empty,
+                [s, ..rest] => with (of_list(rest), s.routine, s.does),
+            }
+        }
+    }
+
+    theorem foreign_keeps_of_list(fs: List<ForeignSpec>): ForeignKeeps(Foreign::of_list(fs)) {
+        match fs {
+            [] => foreign_keeps_empty,
+            [s, .._] with (ih) => foreign_keeps_with(Foreign::of_list(_), s.routine, s.does, ih, s.keeps),
+        }
+    }
+
+    struct ForeignEnv {
+        fe: Foreign,
+        keeps: ForeignKeeps(fe),
+    }
+
+    namespace ForeignEnv {
+        fn empty → ForeignEnv { ForeignEnv::mk(Foreign::empty, foreign_keeps_empty) }
+
+        fn of_list(fs: List<ForeignSpec>) → ForeignEnv {
+            ForeignEnv::mk(Foreign::of_list(fs), foreign_keeps_of_list(fs))
+        }
+    }
+
+    theorem small_once_on(
+        fe: Foreign,
+        kf: ForeignKeeps(fe),
+        D: Does,
+        keeps: Keeps(D),
+        f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x: Left(f.ways),
+        h: small_all(f.params)(v),
+    ): RunsOnceOn(fe, D, f, body, v, x) → small_left(f.ways)(x) {
+        match body {
+            None => {
+                let go: (o: Option<Vals(f.params) → Option<Left(f.ways)>>) → fe(f) = o → (match o {
+                    None => Gives(f, given(f), v, x) ∨ (given(f) = None) × Opens(D, f, v, x),
+                    Some(d) =>
+                        Gives(f, given(f), v, x) ∨ (given(f) = None) × (Opens(D, f, v, x) ∨ (entrance_of(f) = None) × (d(v) = Some(x))),
+                }) → small_left(f.ways)(x) := λ o => match o {
+                    None => λ _ r => match r {
+                        Inl(gives) => small_gives(f, v, x, _, h, Refl())(gives),
+                        Inr(opens) => small_opens(D, f, v, x, opens.snd),
+                    },
+                    Some(d) => λ is_ r => match r {
+                        Inl(gives) => small_gives(f, v, x, _, h, Refl())(gives),
+                        Inr(rest) => match rest.snd {
+                            Inl(opens) => small_opens(D, f, v, x, opens),
+                            Inr(ext) => along(if_answered(small_left(f.ways)), ext.snd, kf(f, d, is_, v, h)),
+                        },
+                    },
+                };
+                go(fe(f), Refl())
+            },
+            Some(c) =>
+                small_goes(D, keeps, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, small_start(f.params, v, h)),
+        }
+    }
+
+    theorem small_runs_on(fe: Foreign, kf: ForeignKeeps(fe), p: Program, n: ℕ): Keeps(RunsToOn(fe, p, n)) {
+        match n {
+            0 => λ f v x h p => false_elim(p),
+            k + 1 with (ih) => λ f v x h => small_once_on(fe, kf, RunsToOn(fe, p, k), ih, f, p(f), v, x, h),
+        }
+    }
+
+    theorem small_returns_on(fe: Foreign, kf: ForeignKeeps(fe), p: Program): Keeps(ReturnsOn(fe, p)) {
+        λ f v x h r => small_runs_on(fe, kf, p, r.witness)(f, v, x, h, r.proof)
+    }
+
+    fn ReadsOn(
+        env: ForeignEnv,
+        p: Program,
+        outs: Ways,
+        ts: Scope,
+        c: Code(outs, ts),
+        e: Env(ts),
+        r: Left(outs),
+    ) → Sort {
+        Small(e) → Goes(ReturnsOn(env.fe, p), outs, ts, c)(e, r)
+    }
+
+    theorem read_jump_on(
+        env: ForeignEnv, p: Program, outs: Ways, ts: Scope, us: List<Ty>, l: In<List<Ty>>(outs, us), xs: Places(ts, us),
+        e: Env(ts), v: Vals(us), r: Left(outs),
+        has: HasAll(us, e)(xs, v),
+        is: leave(outs, us, l)(v) = r,
+    ): ReadsOn(env, p, outs, ts, Code::jump(outs, ts, us, l, xs), e, r) {
+        λ _ => cong_fn(leave(outs, us, l), read_is(us, e)(xs, v, has)).trans(is)
+    }
+
+    theorem read_set_on(
+        env: ForeignEnv, p: Program, outs: Ways, ts: Scope, o: Op, xs: Places(ts, takes(o)),
+        rest: Code(outs, ts.push(gives(o))), e: Env(ts), v: Vals(takes(o)), x: Val(gives(o)), r: Left(outs),
+        has: HasAll(takes(o), e)(xs, v),
+        is: Small(e) → Computes(o, v, x),
+        h: ReadsOn(env, p, outs, ts.push(gives(o)), rest, push(e, x), r),
+    ): ReadsOn(env, p, outs, ts, Code::set(outs, ts, o, xs, rest), e, r) {
+        λ s => {
+            let now := along(λ v => Computes(o, v, x), read_is(takes(o), e)(xs, v, has).symm, is(s));
+            let go := λ (y: Val(gives(o))) => Goes(ReturnsOn(env.fe, p), outs, ts.push(gives(o)), rest)(push(e, y), r);
+            let kept := along(small(gives(o)), now.snd, small_compute(o)(_, now.fst, small_read(takes(o), e, s)(xs)));
+            (now.fst, along(go, now.snd, h(small_push(e, x, s, kept))))
+        }
+    }
+
+    theorem read_block_on(
+        env: ForeignEnv, p: Program, outs: Ways, ts: Scope, us: List<Ty>, first: Code([us, ..outs], ts),
+        then: Code(outs, Table::push_all(us)(ts)), e: Env(ts), x: Vals(us), r: Left(outs),
+        h: ReadsOn(env, p, [us, ..outs], ts, first, e, Inl(x)),
+        g: ReadsOn(env, p, outs, Table::push_all(us)(ts), then, push_vals(us)(ts, e, x), r),
+    ): ReadsOn(env, p, outs, ts, Code::block(outs, ts, us, first, then), e, r) {
+        λ s => ⟨Inl(x), (h(s), g(small_push_all(us)(ts, e, x, s, small_goes(ReturnsOn(env.fe, p), small_returns_on(env.fe, env.keeps, p), [us, ..outs], ts, first)(e, Inl(x), s, h(s)))))⟩
+    }
+
+    theorem read_split_on(
+        env: ForeignEnv, p: Program, outs: Ways, ts: Scope, us: List<Ty>, first: Code([us, ..outs], ts),
+        then: Code(outs, Table::push_all(us)(ts)), e: Env(ts), x: Left([us, ..outs]), r: Left(outs),
+        h: ReadsOn(env, p, [us, ..outs], ts, first, e, x),
+        g: After(x, λ v => ReadsOn(env, p, outs, Table::push_all(us)(ts), then, push_vals(us)(ts, e, v), r), r),
+    ): ReadsOn(env, p, outs, ts, Code::block(outs, ts, us, first, then), e, r) {
+        λ s => {
+            let kept :=
+                small_goes(ReturnsOn(env.fe, p), small_returns_on(env.fe, env.keeps, p), [us, ..outs], ts, first)(e, x, s, h(s));
+            let go: (y: Vals(us) ∨ Left(outs)) → small_left([us, ..outs])(y) → After(y, λ v => ReadsOn(env, p, outs, Table::push_all(us)(ts), then, push_vals(us)(ts, e, v), r), r) → After(y, λ v => Goes(ReturnsOn(env.fe, p), outs, Table::push_all(us)(ts), then)(push_vals(us)(ts, e, v), r), r) := λ y => match y {
+                Inl(v) => λ k g => g(small_push_all(us)(ts, e, v, s, k)),
+                Inr(_) => λ _ g => g,
+            };
+            ⟨x, (h(s), go(x, kept, g))⟩
+        }
+    }
+
+    theorem read_shared_on<B>(
+        env: ForeignEnv, p: Program, outs: Ways, ts: Scope, first: Code([[], ..outs], ts), then: Code(outs, ts),
+        e: Env(ts), out: B → Left(outs), x: Option<B>, n: B,
+        h: ReadsOn(env, p, [[], ..outs], ts, first, e, shared(outs, out, x)),
+        g: ReadsOn(env, p, outs, ts, then, e, out(n)),
+    ): ReadsOn(env, p, outs, ts, Code::block(outs, ts, [], first, then), e, out(or_shared(x, n))) {
+        read_split_on(env, p, outs, ts, [], first, then, e, shared(outs, out, x), out(or_shared(x, n)), h, match x {
+            None => g,
+            Some(_) => Refl(),
+        })
+    }
+
+    theorem read_if_on(
+        env: ForeignEnv, p: Program, outs: Ways, ts: Scope, c: Place(ts, Ty::bit), yes, no: Code(outs, ts), e: Env(ts),
+        b: Bool,
+        has: e.vals.get(c.n) = Some(Value::mk(Ty::bit, b)),
+        P: (c: Bool) → b = c → Left(outs),
+        y: (h: b = true) → ReadsOn(env, p, outs, ts, yes, e, P(true, h)),
+        n: (h: b = false) → ReadsOn(env, p, outs, ts, no, e, P(false, h)),
+    ): ReadsOn(env, p, outs, ts, Code::branch(outs, ts, c, yes, no), e, P(b, Refl())) {
+        λ s => along(λ (c: Bool) => Taken(c, Goes(ReturnsOn(env.fe, p), outs, ts, yes)(e, P(b, Refl())), Goes(ReturnsOn(env.fe, p), outs, ts, no)(e, P(b, Refl()))), look_is(e, c, b, has).symm, both_ways(b, P, λ r => Goes(ReturnsOn(env.fe, p), outs, ts, yes)(e, r), λ r => Goes(ReturnsOn(env.fe, p), outs, ts, no)(e, r), λ h => y(h)(s), λ h => n(h)(s))(b, Refl()))
+    }
+
+    theorem read_loop_on<S, Q>(
+        env: ForeignEnv, p: Program, outs: Ways, ts: Scope, us: List<Ty>, first: Places(ts, us),
+        body: Code([us, ..outs], Table::push_all(us)(ts)), e: Env(ts), l: Loop<S, Q>, put: S → Vals(us),
+        out: Q → Left(outs), s: S,
+        has: HasAll(us, e)(first, put(s)),
+        h: (s: S) → ReadsOn(env, p, [us, ..outs], Table::push_all(us)(ts), body, push_vals(us)(ts, e, put(s)), turn(l.measure, s, put, out, l.step(s))),
+    ): ReadsOn(env, p, outs, ts, Code::repeat(outs, ts, us, first, body), e, out(l.run(s))) {
+        λ now => {
+            let is := read_is(us, e)(first, put(s), has);
+            let round :=
+                λ (v: Vals(us), x: Vals(us) ∨ Left(outs)) => Goes(ReturnsOn(env.fe, p), [us, ..outs], Table::push_all(us)(ts), body)(push_vals(us)(ts, e, v), x);
+            let one := λ (s: S, k: small_all(us)(put(s))) => h(s)(small_push_all(us)(ts, e, put(s), now, k));
+            let keeps :=
+                λ (s: S, k: small_all(us)(put(s))) => turn_keeps(us, outs, l.measure, s, put, out, l.step(s))(small_goes(ReturnsOn(env.fe, p), small_returns_on(env.fe, env.keeps, p), [us, ..outs], Table::push_all(us)(ts), body)(push_vals(us)(ts, e, put(s)), _, small_push_all(us)(ts, e, put(s), now, k), one(s, k)));
+            along(λ v => Rounds<Vals(us), Left(outs)>(round, v, out(l.run(s))), is.symm, loop_goes(l, put, out, round, λ s => small_all(us)(put(s)), keeps, one, s, along(small_all(us), is, small_read(us, e, now)(first))))
+        }
+    }
+
+    theorem read_call_on(
+        env: ForeignEnv, p: Program, outs: Ways, ts: Scope, f: Routine, xs: Places(ts, f.params),
+        ls: Routes(outs, f.ways), e: Env(ts), v: Vals(f.params), x: Left(f.ways), r: Left(outs),
+        has: HasAll(f.params, e)(xs, v),
+        does: small_all(f.params)(v) → ReturnsOn(env.fe, p)(f, v, x),
+        to: route(outs, f.ways)(ls, x) = r,
+    ): ReadsOn(env, p, outs, ts, Code::call(outs, ts, f, xs, ls), e, r) {
+        λ s => {
+            let is := read_is(f.params, e)(xs, v, has);
+            ⟨x, (along(λ v => ReturnsOn(env.fe, p)(f, v, x), is.symm, does(along(small_all(f.params), is, small_read(f.params, e, s)(xs)))), to)⟩
+        }
+    }
+
+    theorem read_same_on<A>(
+        env: ForeignEnv, p: Program, outs: Ways, ts: Scope, c: Code(outs, ts), e: Env(ts), P: A → Left(outs), x, y: A,
+        is: x = y,
+        h: ReadsOn(env, p, outs, ts, c, e, P(y)),
+    ): ReadsOn(env, p, outs, ts, c, e, P(x)) {
+        along(λ x => ReadsOn(env, p, outs, ts, c, e, P(x)), is.symm, h)
+    }
+
+    theorem with_small_on(
+        env: ForeignEnv, p: Program, outs: Ways, ts: Scope, c: Code(outs, ts), e: Env(ts), r: Left(outs),
+        h: Small(e) → ReadsOn(env, p, outs, ts, c, e, r),
+    ): ReadsOn(env, p, outs, ts, c, e, r) {
+        λ now => h(now)(now)
+    }
+
+    theorem read_never_on(
+        env: ForeignEnv, p: Program, outs: Ways, ts: Scope, e: Env(ts), r: Left(outs),
+        h: Empty,
+    ): ReadsOn(env, p, outs, ts, never(outs, ts), e, r) {
+        false_elim(h)
+    }
+
+    theorem read_other_on(
+        env: ForeignEnv, p: Program, outs: Ways, ts: Scope, e: Env(ts), r: Left(outs), b: Bool,
+        always: Small(e) → Computes(Op::flag(true), (), b),
+        no: b = false,
+    ): ReadsOn(env, p, outs, ts, never(outs, ts), e, r) {
+        with_small_on(env, p, outs, ts, never(outs, ts), e, r, λ small => read_never_on(env, p, outs, ts, e, r, impossible_tf(always(small).snd.trans(no))))
     }
 }

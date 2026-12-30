@@ -75,7 +75,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, export: &Export<
         workspace,
         exports,
         &wanted,
-        |choice| Questions::new(roots, exports, &[], false, &RUNNER, None, choice),
+        |choice| Questions::new(roots, exports, &[], false, &RUNNER, None, choice, false),
         |questions| anew(workspace, export, label, questions).map(|file| [file]),
     )?;
     Ok(file)
@@ -195,7 +195,9 @@ fn anew(
                 name: format!("{}::native", f.name),
                 of: f.path.clone(),
                 number: f.number,
+                is_on: false,
                 calls: f.calls.clone(),
+                direct_needs: vec![],
                 leaves: false,
                 enters: false,
             });
@@ -220,7 +222,9 @@ fn anew(
                 name: format!("{}::tests", f.name),
                 of: format!("{}::preconditions", f.path),
                 number: guard.number,
+                is_on: false,
                 calls: guard.calls.clone(),
+                direct_needs: vec![],
                 leaves: false,
                 enters: false,
             });

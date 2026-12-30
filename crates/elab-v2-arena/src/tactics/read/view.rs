@@ -42,6 +42,8 @@ pub(super) enum Run {
 pub(super) enum Callee {
     /// Another function, by the declaration with its native code.
     Native(u32),
+    /// An `extern C fn` declaration, by its axiom decl id.
+    ExternC(u32),
     /// The function being read, with the proof that the arguments are smaller.
     Itself(Src),
 }
@@ -96,6 +98,7 @@ impl Reader<'_, '_, '_> {
             Run::Call { by, args, .. } => {
                 let mut ty = match by {
                     Callee::Native(id) => self.native_of(*id)?.1,
+                    Callee::ExternC(id) => self.type_of(*id)?,
                     Callee::Itself(_) => self.recursion.as_ref().unwrap().ty,
                 };
                 for x in args {
@@ -617,6 +620,24 @@ impl Reader<'_, '_, '_> {
             };
             return Ok(Some(View::Run(key, Run::Call { f, by: Callee::Native(entry.id), args })))
         }
+        if self.t.el.module.registrations.extern_c.contains_key(&id) {
+            let raw_ty = self.type_of(id)?;
+            let mut ty = self.t.whnf(raw_ty)?;
+            let mut arity = 0usize;
+            while let N::Pi(_, b) = self.t.el.a.get(ty) {
+                arity += 1;
+                ty = self.t.whnf(b)?;
+            }
+            if have < arity {
+                e.args.reverse();
+                return Ok(Some(View::Opaque(self.t.whole(e)?)))
+            }
+            let key = self.spelled(e)?;
+            if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
+            let args = Self::take(e, have);
+            let f = self.t.put(N::Global(id, ls))?;
+            return Ok(Some(View::Run(key, Run::Call { f, by: Callee::ExternC(id), args })))
+        }
         if let Some(&(of_struct, _)) = self.t.el.module.observations.get(&id) && self.t.el.module.families[&of_struct].eta {
             // A field of a struct.
             let params = self.t.el.module.modes.get(&of_struct).map_or(0, Vec::len);
@@ -747,7 +768,7 @@ impl Reader<'_, '_, '_> {
                     _ => {}
                 }
                 // A list that is written out is taken apart here, and not when the program runs.
-                if self.t.el.a.is_closed(xs) { return Ok(None) }
+                if self.t.el.a.is_closed(xs) && !self.uses_extern_c(xs) { return Ok(None) }
             }
         } else if !self.has_length(item, xs)? { return Ok(None) }
         // What it gives for the rest is the third argument of the second arm.

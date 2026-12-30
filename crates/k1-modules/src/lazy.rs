@@ -174,8 +174,8 @@ impl Needs {
         let known = |op: &&str| !view.designations(op).is_empty();
         let operators = tokens.iter().copied().filter(known).map(str::to_owned).collect();
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();
-        // `read` takes whatever is registered for native code, and no `spec fn`.
-        if reads { tables.extend(["native", "rule", "spec"]); }
+        // `read` takes whatever is registered for native code, `extern C fn`s, and no `spec fn`.
+        if reads { tables.extend(["native", "rule", "spec", "extern_c"]); }
         if signs { tables.insert("positivity"); }
         if ["rw", ":rw", ":rw_in"].iter().any(|name| uses(name)) {
             tables.insert("rw");
@@ -308,7 +308,7 @@ impl<'a> Index<'a> {
         let mut tactics = HashMap::<_, Vec<_>>::default();
         let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rule")).chain(view.table("spec")).chain(view.table("omega"))
+            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rule")).chain(view.table("spec")).chain(view.table("extern_c")).chain(view.table("omega"))
             .chain(LAWS.iter().flat_map(|t| view.table(t))) {
             let target = if let Some((_, name)) = row.tactic() {
                 tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
@@ -317,6 +317,8 @@ impl<'a> Index<'a> {
                 rules.entry(rule.trigger).or_default().push(row);
                 rule.lemma
             } else if let Some((name, _)) = row.law() {
+                name
+            } else if let Some((name, _)) = row.extern_c() {
                 name
             } else if matches!(&*row.table, "native" | "rule" | "spec") {
                 row.head.as_str()
@@ -858,12 +860,12 @@ impl Client<'_> {
         self.elaborated(&unit, out, module)
     }
 
-    /// Like [`Self::elaborate`], ensuring the `native` and `spec` registration tables are loaded
-    /// so [`Elaborated::reachable_calls`] sees all `register native` entries and `spec fn`s even
-    /// when `source` does not invoke `by read`.
+    /// Like [`Self::elaborate`], ensuring the `native`, `spec`, and `extern_c` registration tables
+    /// are loaded so [`Elaborated::reachable_calls`] sees all `register native` entries, `spec fn`s,
+    /// and `extern C fn` declarations even when `source` does not invoke `by read`.
     pub fn elaborate_native(&self, source: &str) -> Result<Elaborated<'_>> {
         let unit = self.unit(source)?;
-        let (out, module) = self.compile_with(&unit, &["native", "spec"])?;
+        let (out, module) = self.compile_with(&unit, &["native", "spec", "extern_c"])?;
         self.elaborated(&unit, out, module)
     }
 

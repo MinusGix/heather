@@ -1094,6 +1094,13 @@ impl Module {
             self.add_instance_with_surface(whnf_key, surface_key, id, modes.iter().map(|p| p.mode).collect());
         }
         self.register(&name, id, modes);
+        if let Some((_, symbol)) = extern_fn {
+            let sym = match symbol {
+                Some(sym) => s::extern_symbol_str(ast[sym.kind]).expect("validated extern symbol"),
+                None => ast[h.name.kind],
+            };
+            self.mark_extern_c(&name, sym, id);
+        }
         self.declare_notation(ast, h, id)?;
         if !defaults.is_empty() { self.defaults.insert(id, defaults); }
         if let Some(lends) = lends { self.lends.insert(id, lends); }

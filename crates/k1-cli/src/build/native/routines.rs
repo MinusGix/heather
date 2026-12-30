@@ -57,6 +57,7 @@ pub(super) struct Chosen {
     pub module: String,
     pub type_modules: Vec<String>,
     pub deps: Vec<String>,
+    pub uses_extern_c: bool,
 }
 
 /// The function, without the types that it is given: `twice` of `twice<Output>`
@@ -120,7 +121,8 @@ pub(super) struct Choice {
 /// One routine's `by read` declaration and `register native`.
 fn declaration(c: &Chosen) -> String {
     let name = decl_name(&c.path);
-    format!("fn {name}::native → Native({}{}) {{ by read }}\n\nregister native {name}::native;\n\n", c.path, if c.called { "()" } else { "" })
+    let kind = if c.uses_extern_c { "NativeOn" } else { "Native" };
+    format!("fn {name}::native → {kind}({}{}) {{ by read }}\n\nregister native {name}::native;\n\n", c.path, if c.called { "()" } else { "" })
 }
 
 /// All declarations in topological order, for standalone `--proof` files (`namespace chosen_routines`).
@@ -217,7 +219,7 @@ pub(super) fn units(files: &[files::Source], chosen: &[Chosen]) -> Vec<files::So
             if !imps.contains(du) { imps.push(du.clone()); }
         }
 
-        let is_library = imps.iter().all(|m| {
+        let is_library = !c.uses_extern_c && imps.iter().all(|m| {
             if let Some(&lib) = unit_library.get(m) {
                 lib
             } else {
@@ -226,7 +228,11 @@ pub(super) fn units(files: &[files::Source], chosen: &[Chosen]) -> Vec<files::So
         });
         unit_library.insert(name.clone(), is_library);
 
-        let mut text = String::from("import native::native::{ Native };\n");
+        let mut text = if c.uses_extern_c {
+            String::from("import native::native::{ Native, NativeOn };\n")
+        } else {
+            String::from("import native::native::{ Native };\n")
+        };
         for m in &imps[1..] {
             text += &format!("import {m};\n");
         }
@@ -289,6 +295,9 @@ pub(super) fn choosing<T>(
                         let mut seen_paths: HashSet<String> = HashSet::default();
                         for i in 0..trial.len() {
                             for c in trial.reachable_calls(i, &splittable_module) {
+                                if c.uses_extern_c {
+                                    q.extern_c_callers.borrow_mut().insert(c.path.clone());
+                                }
                                 if seen_paths.insert(c.path.clone()) {
                                     found.push(c);
                                 }
@@ -314,6 +323,9 @@ pub(super) fn choosing<T>(
                     Ok(Ok(Probed::Split(upfront, found))) => {
                         given.append(&mut q.given.borrow_mut());
                         for c in &found {
+                            if c.uses_extern_c {
+                                base_q.extern_c_callers.borrow_mut().insert(c.path.clone());
+                            }
                             if !c.module.is_empty() { discovered_mods.insert(c.module.clone()); }
                         }
                         discovered = found;
@@ -400,7 +412,7 @@ fn handle_failure(
         *q.given.borrow_mut() = given.clone();
         let extra: HashSet<&str> = choice.chosen.iter().map(|c| c.module.as_str()).filter(|m| !m.is_empty())
             .chain(discovered_mods.iter().map(String::as_str)).collect();
-        match Functions::of_with(q, &extra).next(stuck, choice) {
+        match Functions::of_with(q, &extra).next(stuck, choice, &q.extern_c_callers.borrow()) {
             Some(next) => { *choice = next; *rewrote = true; }
             // Then it stays as much as it is.
             None if matches!(stuck, Stuck::Much(..)) => {}
@@ -655,6 +667,7 @@ fn upfront_choice(q: &Questions, discovered: &[ReachableCall], useless: &[String
             path,
             why: why.clone(),
             called,
+            uses_extern_c: call.uses_extern_c,
         }
     }).collect();
     for ext in unprobed_externs {
@@ -665,6 +678,7 @@ fn upfront_choice(q: &Questions, discovered: &[ReachableCall], useless: &[String
             module: ext.module.clone(),
             type_modules: vec![],
             deps: vec![],
+            uses_extern_c: false,
         });
     }
 
@@ -686,7 +700,7 @@ impl Questions {
         if self.choice.settled || steps <= MUCH || self.has_memory.get() { return None }
         let much = Stuck::Much(path.to_owned(), steps);
         let extra: HashSet<&str> = self.choice.chosen.iter().map(|c| c.module.as_str()).filter(|m| !m.is_empty()).collect();
-        Functions::of_with(self, &extra).next(&much, &self.choice).is_some().then_some(much)
+        Functions::of_with(self, &extra).next(&much, &self.choice, &self.extern_c_callers.borrow()).is_some().then_some(much)
     }
 }
 
@@ -697,11 +711,13 @@ impl Memory {
     fn of(dir: &Path, q: &Questions) -> Self {
         let hash = |of: &dyn Fn(&mut DefaultHasher)| { let mut h = DefaultHasher::new(); of(&mut h); format!("{:016x}", h.finish()) };
         let externs_key: Vec<(&str, &str)> = q.externs.iter().map(|e| (e.path.as_str(), e.symbol.as_str())).collect();
-        let file = hash(&|h| (&q.exports, &externs_key, q.files.iter().find(|f| f.name == q.modules[0]).map(|f| &f.path)).hash(h));
+        let extern_cs_key: Vec<(&str, &str)> = q.extern_c_decls.iter().map(|e| (e.path.as_str(), e.symbol.as_str())).collect();
+        let file = hash(&|h| (&q.exports, &externs_key, &extern_cs_key, q.files.iter().find(|f| f.name == q.modules[0]).map(|f| &f.path)).hash(h));
         let all = Functions::of_with(q, &HashSet::default());
         let key = hash(&|h| {
             q.rules.hash(h);
             externs_key.hash(h);
+            extern_cs_key.hash(h);
             for file in Functions::compiler(q) { file.text.hash(h) }
             for from in q.exports.iter().filter_map(|path| all.at(path)) {
                 for at in std::iter::once(from).chain(all.reached(from, &[]).into_iter().map(|f| f.0)) { (&all.0[at].path, &all.0[at].source).hash(h) }
@@ -717,7 +733,7 @@ impl Memory {
         let split_csv = |s: &str| if s.is_empty() { vec![] } else { s.split(',').map(str::to_owned).collect() };
         let chosen = lines.map(|line| {
             let parts: Vec<&str> = line.split('\t').collect();
-            let [raw_path, why, module, type_mods, deps] = parts.as_slice() else { return None };
+            let [raw_path, why, module, type_mods, deps, on] = parts.as_slice() else { return None };
             Some(Chosen {
                 path: raw_path.trim_end_matches("()").into(),
                 why: (*why).into(),
@@ -725,6 +741,7 @@ impl Memory {
                 module: (*module).into(),
                 type_modules: split_csv(type_mods),
                 deps: split_csv(deps),
+                uses_extern_c: *on == "1",
             })
         }).collect::<Option<_>>()?;
         Some(Choice { chosen, settled: true, ..Choice::default() })
@@ -734,13 +751,14 @@ impl Memory {
     fn write(&self, choice: &Choice) {
         let text: String = std::iter::once(self.key.clone())
             .chain(choice.chosen.iter().map(|c| format!(
-                "{}{}\t{}\t{}\t{}\t{}",
+                "{}{}\t{}\t{}\t{}\t{}\t{}",
                 c.path,
                 if c.called { "()" } else { "" },
                 c.why,
                 c.module,
                 c.type_modules.join(","),
                 c.deps.join(","),
+                if c.uses_extern_c { "1" } else { "0" },
             )))
             .map(|line| line + "\n")
             .collect();
@@ -866,7 +884,7 @@ impl Functions {
     fn whole_size(&self, at: usize, own: &[String]) -> usize { self.0[at].size + self.reached(at, own).iter().map(|f| self.0[f.0].size).sum::<usize>() }
 
     /// With one more routine, if there is one to try (safety-net fallback).
-    fn next(&self, stuck: &Stuck, choice: &Choice) -> Option<Choice> {
+    fn next(&self, stuck: &Stuck, choice: &Choice, extern_c_callers: &HashSet<String>) -> Option<Choice> {
         let own: Vec<_> = choice.chosen.iter().map(|c| c.path.clone()).collect();
         let free = |f: usize| {
             // Parameterless `fn` declarations without `()` (type aliases like `fn Text → Type`,
@@ -894,7 +912,8 @@ impl Functions {
                 .flat_map(|(callee, _)| next.chosen.iter().filter(move |c| function(&c.path) == self.0[callee].path).map(|c| c.path.clone()))
                 .collect::<BTreeSet<_>>().into_iter().collect()
         }).unwrap_or_default();
-        next.chosen.push(Chosen { path, why, called, module, type_modules: vec![], deps });
+        let uses_extern_c = extern_c_callers.contains(&path);
+        next.chosen.push(Chosen { path, why, called, module, type_modules: vec![], deps, uses_extern_c });
         let order = self.in_order(&next.chosen.iter().map(|c| c.path.clone()).collect::<Vec<_>>());
         next.chosen.sort_by_key(|c| order.iter().position(|path| *path == c.path));
         Some(next)

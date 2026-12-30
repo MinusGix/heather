@@ -406,7 +406,42 @@ namespace Native {
             calls_of(n.how, f, self.tested, self.open, self.asks, K, all, self.checked, self.any, h, vs, small, yes)
         }
     }
+
+    struct GuardCodeOn(A: Sort, f: A, n: NativeCodeOn(A, f)) {
+        name: ℕ,
+        asks: Vals(n.routine.params) → Bool,
+        code: Code([[Ty::bit]], Table::of_list(n.routine.params)),
+        needs: Program → Sort,
+        right: (p: Program) → p(guard_of(name, n.routine)) = Some(code) → needs(p) → (v: Vals(n.routine.params)) → small_all(n.routine.params)(v) → Returns(p)(guard_of(name, n.routine), v, answered(asks(v))),
+        tested: List<Bool>,
+        yes: Implements(n.how)(f, λ v _ => asks(v)),
+        checked: Checked(n.how)(tested, λ v => asks(v) == true),
+        open: List<Bool>,
+        any: Open(n.how)(open),
+    }
+
+    namespace GuardCodeOn {
+        theorem no(
+            { A: Sort }, { f: A }, { n: NativeCodeOn(A, f) }, self: GuardCodeOn(A, f, n),
+        ): Fails(n.how)(self.tested, λ v => self.asks(v) == false) {
+            checked_fails(n.how, self.tested, self.asks, self.checked)
+        }
+
+        theorem calls(
+            { A: Sort }, { f: A }, { n: NativeCodeOn(A, f) }, self: GuardCodeOn(A, f, n),
+            { K: Vals(n.routine.params) → Left(n.routine.ways) → Sort },
+            all: AllChecked(n.how)(self.tested, self.open),
+            h: Implements(n.how)(f, K),
+            vs: Vals(n.routine.params),
+            small: small_all(n.routine.params)(vs),
+            yes: self.asks(vs) = true,
+        ): ∃ r: Left(n.routine.ways), K(vs, r) {
+            calls_of(n.how, f, self.tested, self.open, self.asks, K, all, self.checked, self.any, h, vs, small, yes)
+        }
+    }
 }
 
 // Native code that tests what a function is called with.
 fn Guard({ A: Sort }, { f: A }, n: Native(f)) → Sort(1) { Native::GuardCode(A, f, n) }
+
+fn GuardOn({ A: Sort }, { f: A }, n: NativeOn(f)) → Sort(1) { Native::GuardCodeOn(A, f, n) }

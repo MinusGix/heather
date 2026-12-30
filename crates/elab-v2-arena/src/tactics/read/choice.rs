@@ -303,7 +303,7 @@ impl Reader<'_, '_, '_> {
         let (p, ts, env) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?);
         let (place, is) = (self.t.place(ts, bit.at[0])?, self.t.holds_at(Ty::Bit, b)?);
         let code = self.t.call("Code::branch", &[dest.ways, ts, place, yes, no])?;
-        let proof = self.t.call("read_if", &[p, dest.ways, ts, place, yes, no, env, b, is, either, y, n])?;
+        let proof = self.call_read("read_if", &[], &[p, dest.ways, ts, place, yes, no, env, b, is, either, y, n])?;
         let end = self.done(code, proof, x, dest)?;
         self.finish(line, end, dest, mark)
     }
@@ -395,7 +395,7 @@ impl Reader<'_, '_, '_> {
         }
         is = self.t.apply(is, &[x])?;
         let (p, env, out, h, y) = (self.program()?, self.t.at(line.scope.env)?, self.t.at(dest.out)?, self.t.at(rest.proof)?, self.t.at(rest.value)?);
-        let proof = self.t.call("read_same", &[ty, p, dest.ways, line.scope.ts, rest.code, env, out, x, y, is, h])?;
+        let proof = self.call_read("read_same", &[ty], &[p, dest.ways, line.scope.ts, rest.code, env, out, x, y, is, h])?;
         self.done(rest.code, proof, x, dest)
     }
 }

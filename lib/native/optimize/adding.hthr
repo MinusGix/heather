@@ -1496,4 +1496,59 @@ namespace Native::Optimize {
     theorem summed_runs(p: Program, depth: ℕ): Native::Within(RunsTo(p, depth), RunsTo(summed_all(p), depth)) {
         summed_to(p, depth).same
     }
+
+    struct SummedToOn(fe: Foreign, p: Program, depth: ℕ) {
+        same: Native::Within(RunsToOn(fe, p, depth), RunsToOn(fe, summed_all(p), depth)),
+        rounds: (name: ℕ) → (ps: List<Ty>) → (w: Width) → (k: Arith) → Regroups(bits(w), k) → (c: Code([[Ty::word(w)]], Table::of_list(ps))) → p(Routine::mk(name, ps, [[Ty::word(w)]])) = Some(c) → (e: Env(before_loop(ps, w))) → (a, y: BitVec(bits(w))) → (v: Vals(ps)) → RunsToOn(fe, p, depth)(Routine::mk(name, ps, [[Ty::word(w)]]), v, Inl((y, ()))) → Rounds(SumRound(RunsToOn(fe, summed_all(p), depth), k, name, ps, w, c, e), (a, v), Inl((arith_of(k, a, y), ()))),
+    }
+
+    theorem summed_to_on(fe: Foreign, p: Program, depth: ℕ): SummedToOn(fe, p, depth) {
+        match depth {
+            0 => SummedToOn::mk(λ _ _ _ h => h, λ _ _ _ _ _ _ _ _ _ _ _ h => false_elim(h)),
+            depth + 1 with (ih) => {
+                let q := summed_all(p);
+                let D := RunsToOn(fe, p, depth);
+                let E := RunsToOn(fe, q, depth);
+                let in_rounds: (name: ℕ) → (ps: List<Ty>) → (w: Width) → (k: Arith) → Regroups(bits(w), k) → (c: Code([[Ty::word(w)]], Table::of_list(ps))) → p(Routine::mk(name, ps, [[Ty::word(w)]])) = Some(c) → (e: Env(before_loop(ps, w))) → (a, y: BitVec(bits(w))) → (v: Vals(ps)) → Goes(D, [[Ty::word(w)]], Table::of_list(ps), c)(start(ps, v), Inl((y, ()))) → Rounds(SumRound(E, k, name, ps, w, c, e), (a, v), Inl((arith_of(k, a, y), ()))) :=
+                    λ name ps w k g c found e a y v h => sum_rounds_right(D, E, ih.same, k, name, ps, w, g, c, e, ih.rounds(name, ps, w, k, g, c, found, e), a, y, v, h);
+                SummedToOn::mk(
+                    λ f v x => {
+                        let by_ways: (ws: Ways) → (c: Code(ws, Table::of_list(f.params))) → p(Routine::mk(f.name, f.params, ws)) = Some(c) → (x: Left(ws)) → Goes(D, ws, Table::of_list(f.params), c)(start(f.params, v), x) → Goes(E, ws, Table::of_list(f.params), summed_ways(f.name, f.params, ws)(c))(start(f.params, v), x) := λ ws => {
+                            let same: (ws: Ways) → (c: Code(ws, Table::of_list(f.params))) → (x: Left(ws)) → Goes(D, ws, Table::of_list(f.params), c)(start(f.params, v), x) → Goes(E, ws, Table::of_list(f.params), c)(start(f.params, v), x) :=
+                                λ ws c x h => goes_within(D, E, ih.same, ws, Table::of_list(f.params), c)(start(f.params, v), x, h);
+                            match ws {
+                                [] => λ c _ x h => same(_, c, x, h),
+                                [us, ..more] => match more {
+                                    [_, .._] => λ c _ x h => same(_, c, x, h),
+                                    [] => match us {
+                                        [] => λ c _ x h => same(_, c, x, h),
+                                        [t, ..others] => match others {
+                                            [_, .._] => λ c _ x h => same(_, c, x, h),
+                                            [] => match t {
+                                                word(w) =>
+                                                    λ c found x h => summed_word_goes(D, E, ih.same, f.name, f.params, w, c, v, x, λ k g e a y h => in_rounds(f.name, f.params, w, k, g, c, found, e, a, y, v, h), h),
+                                                _ => λ c _ x h => same(_, c, x, h),
+                                            },
+                                        },
+                                    },
+                                },
+                            }
+                        };
+                        let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) = o → RunsOnceOn(fe, D, f, o, v, x) → RunsOnceOn(fe, E, f, o.map(summed(f)), v, x) := λ o => match o {
+                            None => λ _ => once_on_within(fe, D, E, ih.same, f, None, v, x),
+                            Some(c) => λ found h => by_ways(f.ways, c, found, x, h),
+                        };
+                        go(_, Refl())
+                    },
+                    λ name ps w k g c found e a y v h => rounds_same(SumRound(E, k, name, ps, w, c, e), SumRound(RunsToOn(fe, q, Succ(depth)), k, name, ps, w, c, e), λ t z => goes_within(E, RunsToOn(fe, q, Succ(depth)), runs_on_next(fe, q, depth), [[Ty::word(w), ..ps], ..[[Ty::word(w)]]], in_loop(ps, w), sum_rounds(k, name, ps, w, c))(push_vals([Ty::word(w), ..ps])(before_loop(ps, w), e, t), z), (a, v), Inl((arith_of(k, a, y), ())), in_rounds(name, ps, w, k, g, c, found, e, a, y, v, along(λ (o: Option<Code([[Ty::word(w)]], Table::of_list(ps))>) => RunsOnceOn(fe, D, Routine::mk(name, ps, [[Ty::word(w)]]), o, v, Inl((y, ()))), found, h))),
+                )
+            },
+        }
+    }
+
+    theorem summed_runs_on(fe: Foreign, p: Program, depth: ℕ):
+        Native::Within(RunsToOn(fe, p, depth), RunsToOn(fe, summed_all(p), depth))
+    {
+        summed_to_on(fe, p, depth).same
+    }
 }

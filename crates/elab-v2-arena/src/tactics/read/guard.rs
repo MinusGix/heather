@@ -47,11 +47,11 @@ enum About<'t> {
 }
 
 impl Elab<'_, '_> {
-    /// A term of type `GuardCode(a, f, n)`. A parameter is tested if there is a way to
-    /// decide each claim about it that can be read as code. With `wanted`, the parameter
-    /// with this number has to be one of those. Messages use the `names` of the parameters.
-    pub(super) fn guard(&mut self, [a, f, n]: [Local; 3], wanted: Option<usize>, names: &[String], d: usize) -> Result<Local> {
-        let claims = Reader::new(self, d)?.claims(a)?;
+    /// A term of type `GuardCode(a, f, n)` or `GuardCodeOn(a, f, n)`. A parameter is tested if
+    /// there is a way to decide each claim about it that can be read as code. With `wanted`, the
+    /// parameter with this number has to be one of those. Messages use the `names` of the parameters.
+    pub(super) fn guard(&mut self, [a, f, n]: [Local; 3], is_on: bool, wanted: Option<usize>, names: &[String], d: usize) -> Result<Local> {
+        let claims = Reader::new(self, d, false)?.claims(a)?;
         let class = self.library("std::core::bool", "Decide")?;
         let ways = RefCell::new(Ways::new(class));
         if let Some(wanted) = wanted {
@@ -80,10 +80,10 @@ impl Elab<'_, '_> {
                 (self.asking([a, f], &tests, names, d)?, tests)
             }
         };
-        Reader::new(self, d)?.guarded([a, f, n], &tests, &claims, made)
+        Reader::new(self, d, false)?.guarded([a, f, n], is_on, &tests, &claims, made)
     }
 
-    fn asking(&mut self, [a, f]: [Local; 2], tests: &[Test], names: &[String], d: usize) -> Result<Made> { self.reading(d, |reader| reader.asking(a, f, tests, names)) }
+    fn asking(&mut self, [a, f]: [Local; 2], tests: &[Test], names: &[String], d: usize) -> Result<Made> { self.reading(d, false, |reader| reader.asking(a, f, tests, names)) }
 
     /// The first way to decide a claim that has code, or else what is wrong with the
     /// very first one.
@@ -186,7 +186,7 @@ impl Reader<'_, '_, '_> {
     /// The value of this type that has these parts. For each claim that the type makes
     /// about them, `proof` gives a proof, which can be one more entry of the context.
     /// Nothing if the type isn't a struct.
-    fn built(&mut self, ty: Local, field: Option<&str>, parts: &mut dyn Iterator<Item = Fun>, proof: &mut Prove<'_, Self>) -> Result<Option<Fun>> {
+    pub(super) fn built(&mut self, ty: Local, field: Option<&str>, parts: &mut dyn Iterator<Item = Fun>, proof: &mut Prove<'_, Self>) -> Result<Option<Fun>> {
         if self.machine(ty)?.is_some() || self.is_thing(ty)? { return Ok(parts.next()) }
         if self.parts_types(ty)?.is_empty() { let x = proof(self, ty, field)?; return self.t.name(x).map(Some) }
         if self.kept(ty)?.is_some() { return Ok(None) }
@@ -301,7 +301,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// Values of these types, out of the pairs that hold them.
-    fn unpaired(&mut self, us: &[Ty], mut v: Local) -> Result<Vec<Local>> {
+    pub(super) fn unpaired(&mut self, us: &[Ty], mut v: Local) -> Result<Vec<Local>> {
         let mut out = vec![];
         for (i, &u) in us.iter().enumerate() {
             let (a, b) = (self.t.val(u)?, self.t.vals(&us[i + 1..])?);
@@ -312,7 +312,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// The guard, from the code for the tests.
-    fn guarded(&mut self, [a, f, n]: [Local; 3], tests: &[Test], claims: &Claims, made: Made) -> Result<Local> {
+    fn guarded(&mut self, [a, f, n]: [Local; 3], is_on: bool, tests: &[Test], claims: &Claims, made: Made) -> Result<Local> {
         let (a, f, n) = (self.t.copy(a)?, self.t.copy(f)?, self.t.copy(n)?);
         let shape = self.shape(a)?;
         let mut made = [made.name, made.code, made.needs, made.right];
@@ -333,8 +333,9 @@ impl Reader<'_, '_, '_> {
         let mut fields = vec![a, f, n, name, asks, code, needs, right, tested];
 
         // The constructor says what is left to prove.
+        let mk_name = if is_on { "GuardCodeOn::mk" } else { "GuardCode::mk" };
         let mut ty = {
-            let ty = self.t.el.module.db.borrow().decl_type(self.t.id("GuardCode::mk")).map_err(|_| "invalid guard")?;
+            let ty = self.t.el.module.db.borrow().decl_type(self.t.id(mk_name)).map_err(|_| "invalid guard")?;
             self.t.el.a.import(self.t.el.module, ty, 0, 0)?
         };
         ty = self.t.copy(ty)?;
@@ -352,7 +353,7 @@ impl Reader<'_, '_, '_> {
             let goal = self.over_terms(goal, &fields)?;
             fields.push(self.about(&shape.uses, what, goal, &mut vec![], &mut vec![])?);
         }
-        self.t.call("GuardCode::mk", &fields)
+        self.t.call(mk_name, &fields)
     }
 
     fn bits(&mut self, bits: &[bool]) -> Result<Local> {

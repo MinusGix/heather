@@ -42,6 +42,26 @@ pub(crate) enum Proofs {
     Assumed(String),
 }
 
+/// One direct conjunct in `needs`, in the exact order of its `Pair` chain.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DirectNeed {
+    /// A Heather native callee in [`Code::called`].
+    Called(usize),
+    /// An `extern C fn` foreign entry in [`Code::externs`].
+    Foreign(usize),
+}
+
+/// An `extern C fn` declaration discovered across loaded user modules.
+#[derive(Clone, Debug)]
+pub(super) struct ExternCDecl {
+    /// Canonical Heather path, e.g. `main::c_add`.
+    pub(super) path: String,
+    /// External ELF `SHN_UNDEF` C symbol name (function name or `as "sym"`).
+    pub(super) symbol: String,
+    /// Deterministic routine number matching `Reader::named(id, "")`.
+    pub(super) number: u64,
+}
+
 /// A function that other files can call, with its place in the code.
 pub(crate) struct Compiled<'a> {
     pub(super) name: &'a str,
@@ -60,8 +80,12 @@ pub(crate) struct Compiled<'a> {
     pub(super) number: Option<u64>,
     /// What the reader says about its loops.
     pub(super) remarks: Vec<String>,
+    /// Whether `by read` produced `NativeOn` / `GuardOn` (transitively calls an `extern C fn`).
+    pub(super) is_on: bool,
     /// The native code that it calls itself, by its place in [`Code::called`].
     pub(super) calls: Vec<usize>,
+    /// Exact ordered conjuncts of `needs` (`LinkedCode`, `LinkedCodeOn`, `HasForeign`).
+    pub(super) direct_needs: Vec<DirectNeed>,
     pub(super) guard: Option<Guard>,
     /// Which of the routines for buffers tests its own, if they can be mixed up.
     pub(super) separate: Option<usize>,
@@ -114,7 +138,13 @@ impl Compiled<'_> {
         format!("[{}]", all.map(|name| short_literal(&name)).collect::<Vec<_>>().join(", "))
     }
 
-    pub(super) fn part(&self) -> String { format!("Native::part({}::native)", self.name) }
+    pub(super) fn part(&self) -> String {
+        if self.is_on {
+            format!("Native::part_on({}::native)", self.name)
+        } else {
+            format!("Native::part({}::native)", self.name)
+        }
+    }
 
     /// The function as other files can call it, once it is compiled.
     pub(super) fn exported(&self) -> String {
@@ -181,7 +211,7 @@ impl Wishes<'_> {
         if self.archive_member.is_some() { library.extend(ARCHIVE); }
         if !self.externs.is_empty() { library.push(COMPOSE); }
         if self.report { library.push(REPORT); }
-        Questions::new(roots, exports, self.externs, self.keep_proof, &library, self.without, choice)
+        Questions::new(roots, exports, self.externs, self.keep_proof, &library, self.without, choice, true)
     }
 }
 
@@ -207,7 +237,9 @@ pub(super) struct Called {
     /// The function that it is the code of.
     pub(super) of: String,
     pub(super) number: Option<u64>,
+    pub(super) is_on: bool,
     pub(super) calls: Vec<usize>,
+    pub(super) direct_needs: Vec<DirectNeed>,
     /// Whether it calls a routine that the compiler doesn't make. That is no part of the program.
     pub(super) leaves: bool,
     /// Whether it calls the routine through its second entrance (lib/native/entrance.hthr).
@@ -215,7 +247,13 @@ pub(super) struct Called {
 }
 
 impl Called {
-    pub(super) fn part(&self) -> String { format!("Native::part({})", self.name) }
+    pub(super) fn part(&self) -> String {
+        if self.is_on {
+            format!("Native::part_on({})", self.name)
+        } else {
+            format!("Native::part({})", self.name)
+        }
+    }
 }
 
 /// The function that a report is about, and the names of its parameters, for the compiler and
@@ -250,41 +288,68 @@ pub(super) struct ResolvedExtern {
     pub(super) requested: String,
 }
 
-/// A validated external routine imported by an object file built with `--extern`.
+/// Origin of an external symbol imported by an object file.
+pub(super) enum ExternKind {
+    /// A Heather function imported via `--extern <fn>[=<sym>]`.
+    Heather {
+        /// Expression passed to `Native(...)` (with `()` if `called`).
+        term: String,
+        /// Expression defining `extern_i::native` (registered constant name or `"by read"`).
+        native_expr: String,
+        calls: Vec<usize>,
+        open_len: usize,
+    },
+    /// An `extern C fn` axiom whose `ForeignSpec` is in `{owner_expr}.foreigns[spec_idx]`.
+    C {
+        owner_expr: String,
+        spec_idx: usize,
+        /// Position inside `Proof::foreigns`.
+        foreign_idx: usize,
+    },
+}
+
+/// A validated external routine imported by an object file (`--extern` Heather or `extern C fn`).
 pub(super) struct ExternInfo {
     pub(super) index: usize,
     pub(super) symbol: String,
     pub(super) path: String,
-    /// Expression passed to `Native(...)` (with `()` if `called`).
-    pub(super) term: String,
-    /// Expression defining `extern_i::native` (registered constant name or `"by read"`).
-    pub(super) native_expr: String,
     pub(super) number: Option<u64>,
-    pub(super) calls: Vec<usize>,
-    pub(super) open_len: usize,
+    pub(super) kind: ExternKind,
     pub(super) wrote: Vec<u8>,
     pub(super) back: Vec<Option<Vec<Maybe>>>,
 }
 
 impl ExternInfo {
-    pub(super) fn part(&self) -> String { format!("Native::part(extern_{}::native)", self.index) }
+    pub(super) fn is_c(&self) -> bool { matches!(self.kind, ExternKind::C { .. }) }
 
-    pub(super) fn all_open_proof(&self) -> String {
-        format!("{}(){}", "(Refl(), λ _ => ".repeat(self.open_len), ")".repeat(self.open_len))
+    pub(super) fn part(&self) -> Option<String> {
+        match self.kind {
+            ExternKind::Heather { .. } => Some(format!("Native::part(extern_{}::native)", self.index)),
+            ExternKind::C { .. } => None,
+        }
+    }
+
+    pub(super) fn all_open_proof(open_len: usize) -> String {
+        format!("{}(){}", "(Refl(), λ _ => ".repeat(open_len), ")".repeat(open_len))
     }
 
     pub(super) fn written(&self) -> String {
         let one = |b: &Maybe| format!("Native::Maybe::mk({:?}, {:?})", b.near, b.twins);
         let back: Vec<_> = self.back.iter().map(|way| way.as_ref().map_or("None".into(), |all| format!("Some([{}])", all.iter().map(one).collect::<Vec<_>>().join(", ")))).collect();
-        format!("Native::Extern::mk({}, extern_{}::native.routine, {:?}, [{}])", short_literal(&self.symbol), self.index, self.wrote, back.join(", "))
+        let routine_expr = match self.kind {
+            ExternKind::Heather { .. } => format!("extern_{}::native.routine", self.index),
+            ExternKind::C { foreign_idx, .. } => format!("Native::ForeignSpec::at(foreigns, {foreign_idx}).routine"),
+        };
+        format!("Native::Extern::mk({}, {routine_expr}, {:?}, [{}])", short_literal(&self.symbol), self.wrote, back.join(", "))
     }
 
     /// Declarations placed in `Proof` for this external routine.
     pub(super) fn native_decls(&self) -> String {
+        let ExternKind::Heather { term, native_expr, open_len, .. } = &self.kind else { return String::new() };
         let i = self.index;
         format!(
-            "    // External routine `{}` (ELF symbol `{}`).\n    fn extern_{i}::native → Native({}) {{ {} }}\n\n    fn extern_{i}::guard → Guard(extern_{i}::native) {{ by read }}\n\n    theorem extern_{i}::all_open: Native::AllOpen(extern_{i}::native.how)(extern_{i}::guard.open) {{ {} }}\n\n",
-            self.path, self.symbol, self.term, self.native_expr, self.all_open_proof(),
+            "    // External routine `{}` (ELF symbol `{}`).\n    fn extern_{i}::native → Native({term}) {{ {native_expr} }}\n\n    fn extern_{i}::guard → Guard(extern_{i}::native) {{ by read }}\n\n    theorem extern_{i}::all_open: Native::AllOpen(extern_{i}::native.how)(extern_{i}::guard.open) {{ {} }}\n\n",
+            self.path, self.symbol, Self::all_open_proof(*open_len),
         )
     }
 }
@@ -350,7 +415,7 @@ pub(super) const CALLS: &str = "it calls a function without machine code: ";
 #[derive(Default)]
 pub(super) struct Code {
     pub(super) called: Vec<Called>,
-    /// External routines imported via `--extern` (emitted as `SHN_UNDEF` symbols, not compiled into `.text`).
+    /// External routines imported via `--extern` or `extern C fn` (emitted as `SHN_UNDEF` symbols).
     pub(super) externs: Vec<ExternInfo>,
     /// The tables of constants that they use (in `.rodata`, referenced via `R_X86_64_PC32` relocations).
     pub(super) tables: Vec<u8>,
@@ -368,6 +433,26 @@ impl Code {
         number.is_some() && self.externs.iter().any(|e| e.number == number)
     }
 
+    pub(super) fn has_c_externs(&self) -> bool {
+        self.externs.iter().any(ExternInfo::is_c)
+    }
+
+    pub(super) fn foreigns_def(&self) -> String {
+        let mut specs: Vec<(usize, String)> = self.externs.iter().filter_map(|e| match &e.kind {
+            ExternKind::C { owner_expr, spec_idx, foreign_idx, .. } => {
+                Some((*foreign_idx, format!("Native::ForeignSpec::at({owner_expr}.foreigns, {spec_idx})")))
+            }
+            ExternKind::Heather { .. } => None,
+        }).collect();
+        if specs.is_empty() { return String::new() }
+        specs.sort_by_key(|(idx, _)| *idx);
+        let items: Vec<String> = specs.into_iter().map(|(_, s)| s).collect();
+        format!(
+            "    // Foreign specifications for imported `extern C fn` axioms.\n    fn foreigns → List<Native::ForeignSpec> {{ [{}] }}\n\n    fn foreign_env → Native::ForeignEnv {{ Native::ForeignEnv::of_list(foreigns) }}\n\n    fn foreign → Native::Foreign {{ foreign_env.fe }}\n\n",
+            items.join(", "),
+        )
+    }
+
     pub(super) fn externs_def(&self) -> String {
         let items: Vec<_> = self.externs.iter().map(ExternInfo::written).collect();
         format!("    // External routines imported via `SHN_UNDEF` + `R_X86_64_PLT32`.\n    fn externs → List<Native::Extern> {{ [{}] }}\n\n", items.join(", "))
@@ -378,11 +463,21 @@ pub(super) fn refusal(export: &Export<'_>, why: &str) -> io::Error { io::Error::
 
 /// A function in the compiler's language, and the tests of its preconditions.
 pub(super) fn natives(f: &Compiled<'_>, code: &Code) -> String {
-    let Compiled { name, before, after, path, signature, .. } = f;
-    let tests = if f.guard.is_some() { format!("    fn {name}::tests → Guard({name}::native) {{ by read }}\n\n") } else { String::new() };
+    let Compiled { name, before, after, path, signature, is_on, .. } = f;
+    let tests = if f.guard.is_some() {
+        let guard_ty = if *is_on { "GuardOn" } else { "Guard" };
+        format!("    fn {name}::tests → {guard_ty}({name}::native) {{ by read }}\n\n")
+    } else {
+        String::new()
+    };
     // What calls `main` for a program was written for it, and takes something.
     let path = if before.is_empty() { asked(path, signature) } else { path.clone() };
-    native_of(name, before, &path, code.native(f)) + after + &tests
+    let head = if *is_on {
+        format!("{before}    // `{path}` in the compiler's language (calling `extern C fn`).\n    fn {name}::native → NativeOn({path}) {{ {} }}\n\n", code.native(f))
+    } else {
+        native_of(name, before, &path, code.native(f))
+    };
+    head + after + &tests
 }
 
 /// Whether a function is declared as `fn seven() → u8`, so that `seven()` is what it gives. `fn seven → u8` is

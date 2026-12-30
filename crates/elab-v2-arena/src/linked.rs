@@ -137,6 +137,21 @@ impl Module {
         Ok(())
     }
 
+    /// Remember an `extern C fn` declaration and its C link symbol, so `read` lowers calls
+    /// to `Code::call` against a `ForeignSpec`.
+    pub(super) fn mark_extern_c(&mut self, head: &str, symbol: &str, decl_id: u32) {
+        let row_head = format!("{head}\0{symbol}");
+        let payload_hash = sha::digest(row_head.as_bytes());
+        self.registrations.extern_c.insert(decl_id, symbol.to_owned());
+        self.delta.entries.push(RegistryRow {
+            table: "extern_c".into(),
+            head: row_head,
+            decl_id,
+            priority: 0,
+            payload_hash,
+        });
+    }
+
     pub(super) fn link(&mut self, ast: &s::Ast<'_>, root: s::DeclId, op: s::Name, path: &[s::Name]) -> Result<()> {
         let op = ast[op.kind];
         ensure(matches!(op, "+" | "-" | "*" | "/" | "%" | "<" | "<=" | "==" | "!" | "&&" | "||" | "≫" | "∘")

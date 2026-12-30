@@ -119,7 +119,7 @@ fn steps(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function
     let needed = natives_of(questions, client, code, &NEEDED).map_err(|e| refuse(&e))?;
     // `main` is one of the old routines, too.
     let number = function.number;
-    code.called.push(Called { id: MAIN, name: format!("{}::native", function.name), of: function.path.clone(), number, calls: function.calls.clone(), leaves: false, enters: false });
+    code.called.push(Called { id: MAIN, name: format!("{}::native", function.name), of: function.path.clone(), number, is_on: false, calls: function.calls.clone(), direct_needs: vec![], leaves: false, enters: false });
     let (mut olds, mut heap) = (vec![], vec![]);
     code.reach(needed[4], &mut olds);
     code.reach(code.called.len() - 1, &mut olds);

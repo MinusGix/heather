@@ -130,19 +130,123 @@ impl Code {
         }
     }
 
-    /// All native code that a term made by `by read` calls itself. What that calls is found, too.
+    /// All native code that a pure term made by `by read` calls itself. What that calls is found, too.
     pub(super) fn callees(&mut self, trial: &mut Elaborated<'_>, i: usize, field: usize) -> Option<Vec<usize>> {
         let direct = needs(trial, trial.body(i)?, field)?;
         direct.into_iter().map(|need| self.callee(trial, need)).collect()
     }
+
     pub(super) fn callee(&mut self, trial: &mut Elaborated<'_>, Need { id, name, of }: Need) -> Option<usize> {
         if let Some(at) = self.called.iter().position(|c| c.id == id) { return Some(at) }
         let code = trial.imported_value(id, &mut Fuel::new(STEPS)).ok()?;
         // A function calls only what has code already, so this ends.
         let (needs, leaves, enters) = (needs(trial, &code, NEEDS)?, leaves(trial, &code), enters(trial, &code).is_some());
-        let calls = needs.into_iter().map(|need| self.callee(trial, need)).collect::<Option<_>>()?;
-        self.called.push(Called { id, name, of, number: number(&code), calls, leaves, enters });
+        let calls = needs.into_iter().map(|need| self.callee(trial, need)).collect::<Option<Vec<_>>>()?;
+        let direct_needs = calls.iter().map(|&c| DirectNeed::Called(c)).collect();
+        self.called.push(Called { id, name, of, number: number(&code), is_on: false, calls, direct_needs, leaves, enters });
         Some(self.called.len() - 1)
+    }
+
+    /// Resolve all direct and transitive dependencies (`LinkedCode`, `LinkedCodeOn`, `HasForeign`)
+    /// of a `Native` or `NativeOn` term, registering any discovered `extern C fn` into `self.externs`.
+    pub(super) fn resolve_needs(
+        &mut self,
+        trial: &mut Elaborated<'_>,
+        body: &Expr,
+        is_on: bool,
+        owner_expr: &str,
+        extern_c_decls: &[ExternCDecl],
+        exports: &[String],
+    ) -> Result<(Vec<usize>, Vec<DirectNeed>), String> {
+        let field = if is_on { NEEDS_ON } else { NEEDS };
+        let parsed = parse_needs(trial, body, field, is_on)
+            .ok_or_else(|| "the reader's answer isn't code".to_owned())?;
+        let mut calls = Vec::new();
+        let mut direct_needs = Vec::with_capacity(parsed.len());
+        for entry in parsed {
+            match entry {
+                ParsedNeed::Native { id, name, of, is_on: callee_on } => {
+                    let idx = self.callee_with_foreigns(trial, Need { id, name, of }, callee_on, extern_c_decls, exports)?;
+                    calls.push(idx);
+                    direct_needs.push(DirectNeed::Called(idx));
+                }
+                ParsedNeed::Foreign { number, spec_idx, ways_len } => {
+                    let ext_idx = self.register_c_extern(number, owner_expr, spec_idx, ways_len, extern_c_decls, exports)?;
+                    direct_needs.push(DirectNeed::Foreign(ext_idx));
+                }
+            }
+        }
+        Ok((calls, direct_needs))
+    }
+
+    fn callee_with_foreigns(
+        &mut self,
+        trial: &mut Elaborated<'_>,
+        Need { id, name, of }: Need,
+        is_on: bool,
+        extern_c_decls: &[ExternCDecl],
+        exports: &[String],
+    ) -> Result<usize, String> {
+        if let Some(at) = self.called.iter().position(|c| c.id == id) { return Ok(at) }
+        let code = trial.imported_value(id, &mut Fuel::new(STEPS)).map_err(|_| "the reader's answer isn't code".to_owned())?;
+        let (leaves_flag, enters_flag) = if is_on {
+            (false, false)
+        } else {
+            (leaves(trial, &code), enters(trial, &code).is_some())
+        };
+        let (calls, direct_needs) = self.resolve_needs(trial, &code, is_on, &name, extern_c_decls, exports)?;
+        self.called.push(Called {
+            id,
+            name,
+            of,
+            number: number(&code),
+            is_on,
+            calls,
+            direct_needs,
+            leaves: leaves_flag,
+            enters: enters_flag,
+        });
+        Ok(self.called.len() - 1)
+    }
+
+    fn register_c_extern(
+        &mut self,
+        number: u64,
+        owner_expr: &str,
+        spec_idx: usize,
+        ways_len: usize,
+        extern_c_decls: &[ExternCDecl],
+        exports: &[String],
+    ) -> Result<usize, String> {
+        if let Some(idx) = self.externs.iter().position(|e| e.number == Some(number)) {
+            return Ok(idx);
+        }
+        let decl = extern_c_decls
+            .iter()
+            .find(|d| d.number == number)
+            .ok_or_else(|| format!("internal error: `extern C fn` routine #{number} was not found among loaded declarations"))?;
+        if exports.iter().any(|e| short(e) == decl.symbol) {
+            return Err(format!("`extern C fn` symbol `{}` collides with an exported function of the same name", decl.symbol));
+        }
+        if let Some(other) = self.externs.iter().find(|e| e.symbol == decl.symbol) {
+            return Err(format!("`extern C fn` `{}` and `{}` both bind ELF symbol `{}`", other.path, decl.path, decl.symbol));
+        }
+        let foreign_idx = self.externs.iter().filter(|e| e.is_c()).count();
+        let index = self.externs.len();
+        self.externs.push(ExternInfo {
+            index,
+            symbol: decl.symbol.clone(),
+            path: decl.path.clone(),
+            number: Some(number),
+            kind: ExternKind::C {
+                owner_expr: owner_expr.to_owned(),
+                spec_idx,
+                foreign_idx,
+            },
+            wrote: vec![],
+            back: (0..ways_len).map(|_| Some(vec![])).collect(),
+        });
+        Ok(index)
     }
 }
 
@@ -218,6 +322,7 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
         let reports = if wishes.report { questions.reports(client, &functions, &code) } else { vec![] };
         let mut definitions = definitions(&functions, &code);
         if has_externs {
+            definitions += &code.foreigns_def();
             definitions += &code.externs_def();
         }
         let mut outcomes = if has_externs {
@@ -470,6 +575,7 @@ impl Answer {
 pub(super) const ROUTINE: usize = 2;
 pub(super) const CODE: usize = 4;
 pub(super) const NEEDS: usize = 5;
+pub(super) const NEEDS_ON: usize = 6;
 pub(super) const GUARD_NEEDS: usize = 6;
 pub(super) const TESTED: usize = 8;
 pub(super) const OPEN: usize = 11;
@@ -511,33 +617,86 @@ pub(super) fn number(code: &Expr) -> Option<u64> {
 /// and the function that it is the code of.
 pub(super) struct Need { pub(super) id: u32, pub(super) name: String, pub(super) of: String }
 
-/// What a term made by `by read` calls. `needs` is a function of the program,
-/// and gives pairs that say of each one that the program has it.
-pub(super) fn needs(trial: &Elaborated<'_>, code: &Expr, field: usize) -> Option<Vec<Need>> {
+/// One conjunct in `needs` of a `NativeCode` or `NativeCodeOn` term.
+pub(super) enum ParsedNeed {
+    Native { id: u32, name: String, of: String, is_on: bool },
+    Foreign { number: u64, spec_idx: usize, ways_len: usize },
+}
+
+/// Parse `needs` of either a pure `NativeCode` (`λ p => ...`) or a `NativeCodeOn` (`λ fe p => ...`).
+pub(super) fn parse_needs(trial: &Elaborated<'_>, code: &Expr, field: usize, is_on: bool) -> Option<Vec<ParsedNeed>> {
     let named = |e: &Expr| {
         let Node::Const(id, _) = &**e else { return None };
         let symbol = trial.import(*id)?;
         Some((*id, format!("{}::{}", symbol.module, symbol.name)))
     };
-    if let Some(inside) = enters(trial, code) {
+    if !is_on && let Some(inside) = enters(trial, code) {
         let (id, name) = named(&inside[2])?;
         let of = trial.in_source(&inside[1]).unwrap_or_else(|| name.clone());
-        return Some(vec![Need { id, name, of }])
+        return Some(vec![ParsedNeed::Native { id, name, of, is_on: false }])
     }
     let (_, args) = code.spine();
-    let Node::Lam(_, all) = &**args.get(field)? else { return None };
-    let (mut rest, mut out) = (all.clone(), Vec::new());
-    if leaves(trial, code) { return Some(out) }
+    let all = if is_on {
+        let Node::Lam(_, inner) = &**args.get(field)? else { return None };
+        let Node::Lam(_, body) = &**inner else { return None };
+        body.clone()
+    } else {
+        let Node::Lam(_, body) = &**args.get(field)? else { return None };
+        body.clone()
+    };
+    let (mut rest, mut out) = (all, Vec::new());
+    if !is_on && leaves(trial, code) { return Some(out) }
+    let mut spec_idx = 0usize;
     loop {
         let (_, args) = rest.spine();
         let [one, more] = &args[..] else { return Some(out) };
-        let (_, linked) = one.spine();
-        let (id, name) = named(linked.get(2)?)?;
-        // Someone can also register code for a function that has no name.
-        let of = trial.in_source(&linked[1]).unwrap_or_else(|| name.clone());
-        out.push(Need { id, name, of });
+        let (head, linked) = one.spine();
+        let Node::Const(head_id, _) = &**head else { return None };
+        match trial.import(*head_id)?.name.as_str() {
+            "Native::LinkedCode" => {
+                let (id, name) = named(linked.get(2)?)?;
+                let of = trial.in_source(&linked[1]).unwrap_or_else(|| name.clone());
+                out.push(ParsedNeed::Native { id, name, of, is_on: false });
+            }
+            "Native::LinkedCodeOn" => {
+                let (id, name) = named(linked.get(2)?)?;
+                let of = trial.in_source(&linked[1]).unwrap_or_else(|| name.clone());
+                out.push(ParsedNeed::Native { id, name, of, is_on: true });
+            }
+            "Native::HasForeign" => {
+                let spec = linked.first()?;
+                let (_, spec_fields) = spec.spine();
+                let routine = spec_fields.first()?;
+                let (_, r_fields) = routine.spine();
+                let &Node::NatLit(num) = &**r_fields.first()? else { return None };
+                let mut w_rest = r_fields.get(2)?.clone();
+                let mut ways_len = 0usize;
+                loop {
+                    let (wh, wargs) = w_rest.spine();
+                    let Node::Const(wid, _) = &**wh else { return None };
+                    let wname = trial.import(*wid)?.name.as_str();
+                    if wname == "Nil" || wname == "List::Nil" { break }
+                    let [_, _, tail] = &wargs[..] else { return None };
+                    ways_len += 1;
+                    w_rest = tail.clone();
+                }
+                out.push(ParsedNeed::Foreign { number: num, spec_idx, ways_len });
+                spec_idx += 1;
+            }
+            _ => return None,
+        }
         rest = more.clone();
     }
+}
+
+/// What a pure term made by `by read` calls. `needs` is a function of the program,
+/// and gives pairs that say of each one that the program has it.
+pub(super) fn needs(trial: &Elaborated<'_>, code: &Expr, field: usize) -> Option<Vec<Need>> {
+    let parsed = parse_needs(trial, code, field, false)?;
+    parsed.into_iter().map(|entry| match entry {
+        ParsedNeed::Native { id, name, of, is_on: false } => Some(Need { id, name, of }),
+        _ => None,
+    }).collect()
 }
 
 /// What native code says of the routine that it calls through its second entrance, if it is such a
@@ -753,12 +912,45 @@ fn made_ext(code: &Code) -> (String, String) {
 /// That the program has all code of some functions, as `link` takes it.
 pub(super) fn linked(calls: &[usize]) -> String { format!("{}(){}", calls.iter().map(|c| format!("(called_{c}, ")).collect::<String>(), ")".repeat(calls.len())) }
 
-/// The same for each function that others call. The theorems speak of a `program`.
+/// That `(foreign, program)` satisfies every conjunct (`LinkedCode`, `LinkedCodeOn`, `HasForeign`) in order.
+pub(super) fn linked_direct(needs: &[DirectNeed]) -> String {
+    let items: Vec<String> = needs
+        .iter()
+        .map(|n| match n {
+            DirectNeed::Called(c) => format!("called_{c}"),
+            DirectNeed::Foreign(_) => "Native::HasForeign::mk(Refl(), Refl(), Refl(), Refl())".into(),
+        })
+        .collect();
+    format!("{}(){}", items.iter().map(|s| format!("({s}, ")).collect::<String>(), ")".repeat(items.len()))
+}
+
+/// The same for each function that others call. The theorems speak of a `program` (and `foreign` when `is_on`).
 pub(super) fn links(code: &Code) -> String {
-    code.called.iter().enumerate().map(|(k, Called { name, calls, leaves, enters, .. })| {
-        let needs = if *leaves { "Refl()".into() } else if *enters { format!("(Refl(), called_{})", calls[0]) } else { linked(calls) };
-        format!("\n    theorem called_{k}: Native::LinkedCode(_, _, {name}, program) {{ Native::link({name}, program, Refl(), {needs}) }}\n")
-    }).collect()
+    code.called
+        .iter()
+        .enumerate()
+        .map(|(k, c)| {
+            if c.is_on {
+                let needs = linked_direct(&c.direct_needs);
+                format!(
+                    "\n    theorem called_{k}: Native::LinkedCodeOn(_, _, {}, foreign, program) {{ Native::link_on({}, foreign, program, Refl(), {needs}) }}\n",
+                    c.name, c.name
+                )
+            } else {
+                let needs = if c.leaves {
+                    "Refl()".into()
+                } else if c.enters {
+                    format!("(Refl(), called_{})", c.calls[0])
+                } else {
+                    linked(&c.calls)
+                };
+                format!(
+                    "\n    theorem called_{k}: Native::LinkedCode(_, _, {}, program) {{ Native::link({}, program, Refl(), {needs}) }}\n",
+                    c.name, c.name
+                )
+            }
+        })
+        .collect()
 }
 
 /// The emitted artifact byte slices pinned into the proof module.
@@ -821,7 +1013,13 @@ pub(super) fn proof(questions: &Questions, definitions: &str, functions: &[Compi
 }
 
 fn proof_with_externs(questions: &Questions, definitions: &str, functions: &[Compiled<'_>], code: &Code, artifacts: Artifacts<'_>) -> String {
-    let mut out = format!("// `heather build --extern` wrote this together with an object file importing external symbols.\n// It establishes `Elf::ExportedWithExterns` so downstream proofs can compose `.o` files with zero axioms.\n{}\nnamespace Proof {{\n{}{}\n{definitions}    // The compiler makes this code (with `R_X86_64_PLT32` relocations for `externs`).\n", questions.head, questions.natives.borrow(), questions.rules);
+    let has_c = code.has_c_externs();
+    let header_comment = if has_c {
+        "// `heather build` wrote this together with an object file importing `extern C fn` symbols.\n// Because external C functions are axioms, `heather check --allow-axioms` checks this proof.\n// It establishes `Elf::ExportedWithExternsOn` conditioned on each imported C symbol matching its axiom and SysV AMD64 ABI.\n"
+    } else {
+        "// `heather build --extern` wrote this together with an object file importing external symbols.\n// It establishes `Elf::ExportedWithExterns` so downstream proofs can compose `.o` files with zero axioms.\n"
+    };
+    let mut out = format!("{header_comment}{}\nnamespace Proof {{\n{}{}\n{definitions}    // The compiler makes this code (with `R_X86_64_PLT32` relocations for `externs`).\n", questions.head, questions.natives.borrow(), questions.rules);
     let (each, made) = made_ext(code);
     out += &each;
     out += "    fn resolved_entries → List<Native::Header::ExportEntry> { Native::Header::resolve_entries_ext(all, header_entries) }\n\n";
@@ -844,7 +1042,8 @@ fn proof_with_externs(questions: &Questions, definitions: &str, functions: &[Com
         let member_lit = short_literal(member);
         out += &format!("    // The static archive, packing `file` with a proved `\"/\"` symbol table.\n    fn archive → List<u8> {{ {} }}\n\n    theorem archive_right: Native::is_archive({member_lit}, file, archive) = true {{ chain(Refl(), Refl()) }}\n\n    theorem archive_symtab_sound: Native::ArchiveSound({member_lit}, file, archive) {{ Native::archive_symtab_sound({member_lit}, file, archive, archive_right) }}\n\n", literal(archive));
     }
-    // Collect external parts and any transitive helper parts not compiled into `all`.
+    // Collect external Heather parts and any transitive helper parts not compiled into `all`.
+    // (`extern C fn` symbols are foreign axioms bound by `foreign`, not Heather `Part`s.)
     let mut ext_parts: Vec<String> = Vec::new();
     let mut ext_nums: Vec<u64> = Vec::new();
     for c in &code.called {
@@ -854,40 +1053,77 @@ fn proof_with_externs(questions: &Questions, definitions: &str, functions: &[Com
         ext_parts.push(c.part());
     }
     for ext in &code.externs {
-        if find(&code.routines, &ext.part(), ext.number).is_some() { continue }
+        let Some(part) = ext.part() else { continue };
+        if find(&code.routines, &part, ext.number).is_some() { continue }
         if ext.number.is_some_and(|n| ext_nums.contains(&n)) { continue }
         if let Some(n) = ext.number { ext_nums.push(n); }
-        ext_parts.push(ext.part());
+        ext_parts.push(part);
     }
     out += &format!("    fn extern_parts → List<Native::Part> {{ [{}] }}\n\n", ext_parts.join(", "));
     out += "    fn program → Native::Program { Native::program_of(Native::routines(all) ++ extern_parts) }\n";
     out += &links(code);
     for ext in &code.externs {
+        let ExternKind::Heather { calls, .. } = &ext.kind else { continue };
         let i = ext.index;
         let linked_term = if let Some(k) = code.called.iter().position(|c| ext.number.is_some() && c.number == ext.number) {
             format!("called_{k}")
         } else {
-            format!("Native::link(extern_{i}::native, program, Refl(), {})", linked(&ext.calls))
+            format!("Native::link(extern_{i}::native, program, Refl(), {})", linked(calls))
         };
         out += &format!("\n    theorem extern_{i}::runs: Native::Runs(extern_{i}::native, program) {{ Native::runs(extern_{i}::native, program, {linked_term}) }}\n");
     }
-    let (exported_fn, exported_tested_fn) = if artifacts.note.is_some() {
-        ("exported_with_externs_extras", "exported_tested_with_externs_extras")
-    } else {
-        ("exported_with_externs", "exported_tested_with_externs")
-    };
-    for (i, f) in functions.iter().enumerate() {
-        let name = f.name;
-        let facts = code.routine(f).expect("compiled").facts();
-        let right = format!("Elf::RightExt::mk({i}, Refl(), Refl(), Refl(), chain(Refl(), Refl()))");
-        let clean = "(Refl(): Native::extern_parts_clean(extern_parts) = true)";
-        let needs = linked(code.registered(f).map_or(&f.calls, |c| &code.called[c].calls));
-        let (note, tested, by) = match &f.guard {
-            None => ("", "Nil".into(), format!("{exported_fn}({clean}, written, {name}::native, {right}, Refl(), {needs})")),
-            Some(guard) => ("    // If a precondition that is tested doesn't hold, the call stops the program. The list says which are.\n",
-                format!("{:?}", guard.tested), format!("{exported_tested_fn}({clean}, written, {name}::native, {name}::tests, {right}, Refl(), {needs}, Refl(), {})", linked(&guard.calls))),
+    let clean = "(Refl(): Native::extern_parts_clean(extern_parts) = true)";
+    if has_c {
+        let (exported_fn, exported_tested_fn) = if artifacts.note.is_some() {
+            ("exported_with_externs_on_extras", "exported_tested_with_externs_on_extras")
+        } else {
+            ("exported_with_externs_on", "exported_tested_with_externs_on")
         };
-        out += &format!("\n    // Whoever links this file with objects satisfying `externs` and calls `{name}` gets what `{}` returns.\n{note}    theorem {name}::exported: Elf::ExportedWithExterns(file, tables, b\"{name}\", program, externs, {name}::native, {facts}, {tested}, None) {{ Elf::{by} }}\n", f.path);
+        for (i, f) in functions.iter().enumerate() {
+            let name = f.name;
+            let facts = code.routine(f).expect("compiled").facts();
+            let right = format!("Elf::RightExt::mk({i}, Refl(), Refl(), Refl(), chain(Refl(), Refl()))");
+            let native_term = if f.is_on {
+                format!("{name}::native")
+            } else {
+                format!("Native::to_on({name}::native)")
+            };
+            let needs = linked_direct(code.registered(f).map_or(&f.direct_needs, |c| &code.called[c].direct_needs));
+            let (note, tested, by) = match &f.guard {
+                None => ("", "Nil".into(), format!("{exported_fn}(foreign_env, {clean}, written, {native_term}, {right}, Refl(), {needs})")),
+                Some(guard) => {
+                    let tests_term = if f.is_on {
+                        format!("{name}::tests")
+                    } else {
+                        format!("Native::guard_to_on({name}::tests)")
+                    };
+                    (
+                        "    // If a precondition that is tested doesn't hold, the call stops the program. The list says which are.\n",
+                        format!("{:?}", guard.tested),
+                        format!("{exported_tested_fn}(foreign_env, {clean}, written, {native_term}, {tests_term}, {right}, Refl(), {needs}, Refl(), {})", linked(&guard.calls)),
+                    )
+                }
+            };
+            out += &format!("\n    // Whoever links this file with objects satisfying `externs` (and `foreign` C axioms) and calls `{name}` gets what `{}` returns.\n{note}    theorem {name}::exported: Elf::ExportedWithExternsOn(file, tables, b\"{name}\", foreign, program, externs, {native_term}, {facts}, {tested}, None) {{ Elf::{by} }}\n", f.path);
+        }
+    } else {
+        let (exported_fn, exported_tested_fn) = if artifacts.note.is_some() {
+            ("exported_with_externs_extras", "exported_tested_with_externs_extras")
+        } else {
+            ("exported_with_externs", "exported_tested_with_externs")
+        };
+        for (i, f) in functions.iter().enumerate() {
+            let name = f.name;
+            let facts = code.routine(f).expect("compiled").facts();
+            let right = format!("Elf::RightExt::mk({i}, Refl(), Refl(), Refl(), chain(Refl(), Refl()))");
+            let needs = linked(code.registered(f).map_or(&f.calls, |c| &code.called[c].calls));
+            let (note, tested, by) = match &f.guard {
+                None => ("", "Nil".into(), format!("{exported_fn}({clean}, written, {name}::native, {right}, Refl(), {needs})")),
+                Some(guard) => ("    // If a precondition that is tested doesn't hold, the call stops the program. The list says which are.\n",
+                    format!("{:?}", guard.tested), format!("{exported_tested_fn}({clean}, written, {name}::native, {name}::tests, {right}, Refl(), {needs}, Refl(), {})", linked(&guard.calls))),
+            };
+            out += &format!("\n    // Whoever links this file with objects satisfying `externs` and calls `{name}` gets what `{}` returns.\n{note}    theorem {name}::exported: Elf::ExportedWithExterns(file, tables, b\"{name}\", program, externs, {name}::native, {facts}, {tested}, None) {{ Elf::{by} }}\n", f.path);
+        }
     }
     out + "}\n"
 }

@@ -10,6 +10,12 @@ pub(super) struct Questions {
     base_imports: Vec<String>,
     /// Whether `native::guard::{ Guard }` is imported in `QUESTIONS`.
     guards: bool,
+    /// Whether object-file `extern C fn` axioms are permitted in this build.
+    allow_extern_c: bool,
+    /// `extern C fn` declarations discovered across loaded user modules.
+    pub(super) extern_c_decls: Vec<ExternCDecl>,
+    /// Concrete function paths discovered by the upfront probe to transitively call `extern C fn`.
+    pub(super) extern_c_callers: RefCell<HashSet<String>>,
     /// The module of each function.
     pub(super) modules: Vec<String>,
     /// The modules that got a name here, and what their files are called.
@@ -42,6 +48,43 @@ pub(super) struct Questions {
 
 /// Whether a module can be named in an `import`. A file called `by` or `a b` can't.
 pub(super) fn importable(name: &str) -> bool { name.split("::").all(valid) && parse_file(&format!("import {name};")).errors.is_empty() }
+
+/// Discover all `extern C fn` declarations across loaded non-compiler modules.
+fn discover_extern_cs(files: &[files::Source]) -> Vec<ExternCDecl> {
+    fn collect(file: &files::Source, ast: &Ast<'_>, ids: &[DeclId], scope: &str, out: &mut Vec<ExternCDecl>) {
+        for &id in ids {
+            match &ast[id].kind.item {
+                Item::Namespace(n, inner) => collect(file, ast, inner, &format!("{scope}{}::", ast[n.kind]), out),
+                Item::Mutual(inner) => collect(file, ast, inner, scope, out),
+                Item::Axiom(h, _) => {
+                    let Some((abi, sym)) = ast.extern_fn(id) else { continue };
+                    if ast[abi.kind] != "C" { continue }
+                    let qualifier: String = heather_elab_v2_arena::Module::qualifier(ast, id)
+                        .iter()
+                        .map(|n| format!("{}::", ast[n.kind]))
+                        .collect();
+                    let name = ast[h.name.kind];
+                    let path = format!("{}::{scope}{qualifier}{name}", file.name);
+                    let symbol = match sym {
+                        Some(s) => heather_syntax_v2::extern_symbol_str(ast[s.kind]).unwrap_or(name).to_owned(),
+                        None => name.to_owned(),
+                    };
+                    let digest_bytes = digest(path.as_bytes());
+                    let number = u64::from_be_bytes(digest_bytes[..8].try_into().unwrap());
+                    out.push(ExternCDecl { path, symbol, number });
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for file in files.iter().filter(|f| routines::splittable_module(&f.name)) {
+        if !file.text.contains("extern") { continue }
+        let ast = parse_file(&file.text);
+        collect(file, &ast, &ast.roots, "", &mut out);
+    }
+    out
+}
 
 /// Resolve each `--extern <fn>[=<sym>]` against the non-compiler modules loaded in `files`.
 fn resolve_externs(files: &[files::Source], exports: &[String], specs: &[ExternSpec<'_>]) -> Result<Vec<ResolvedExtern>, String> {
@@ -87,7 +130,7 @@ fn resolve_externs(files: &[files::Source], exports: &[String], specs: &[ExternS
     Ok(resolved)
 }
 
-fn attach_choice(files: &mut Vec<files::Source>, base_imports: &[String], guards: bool, choice: &Choice) -> String {
+fn attach_choice(files: &mut Vec<files::Source>, base_imports: &[String], guards: bool, has_extern_c: bool, choice: &Choice) -> String {
     let mut imports = base_imports.to_vec();
     if !choice.chosen.is_empty() {
         for unit in routines::units(files, &choice.chosen) {
@@ -95,24 +138,51 @@ fn attach_choice(files: &mut Vec<files::Source>, base_imports: &[String], guards
             files.push(unit);
         }
     }
-    let head = format!("import native::native::{{ Native }};\n{}{}", if guards { "import native::guard::{ Guard };\n" } else { "" }, imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
+    let native_imp = if has_extern_c {
+        "import native::native::{ Native, NativeOn };\n"
+    } else {
+        "import native::native::{ Native };\n"
+    };
+    let guard_imp = if !guards {
+        ""
+    } else if has_extern_c {
+        "import native::guard::{ Guard, GuardOn };\n"
+    } else {
+        "import native::guard::{ Guard };\n"
+    };
+    let head = format!("{native_imp}{guard_imp}{}", imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
     imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
     files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, entry: false, refused: vec![] });
     head
 }
 
-fn check_axioms(files: &[files::Source], build: &heather_k1_modules::Build) -> Result<(), String> {
-    // The proof would be worth as much as the axiom.
+fn check_axioms(files: &[files::Source], build: &heather_k1_modules::Build, allow_extern_c: bool) -> Result<(), String> {
+    // Ordinary axioms are never permitted in compiled code; object builds allow declared `extern C fn` axioms only.
     for file in files {
-        if let Some(name) = build.declared.get(&file.name).and_then(|d| d.axioms.first()) {
+        let declared = build.declared.get(&file.name);
+        let extern_c_names: HashSet<&str> = if allow_extern_c {
+            declared
+                .map(|d| d.extern_fns.iter().filter(|e| e.abi == "C").map(|e| e.name.as_str()).collect())
+                .unwrap_or_default()
+        } else {
+            HashSet::default()
+        };
+        if let Some(name) = declared.and_then(|d| d.axioms.iter().find(|n| !extern_c_names.contains(n.as_str()))) {
+            if declared.is_some_and(|d| d.extern_fns.iter().any(|e| e.name == *name)) {
+                return Err(format!(
+                    "{} declares `extern C fn {name}`, which can only be compiled into an object file (`heather build`), not a standalone executable or `heather run`",
+                    files::label(&file.path),
+                ));
+            }
             return Err(format!("{} has the axiom `{name}`, and code whose proof may rest on one is never made.\nProve it, or move the function to a file that doesn't import this one", files::label(&file.path)))
         }
         let kernel_axioms = build.modules.get(&file.name).map_or_else(
-            || build.declared.get(&file.name).map_or(0, |d| d.kernel_axioms),
+            || declared.map_or(0, |d| d.kernel_axioms),
             |seg| seg.kernel_axioms(),
         );
-        if kernel_axioms > 0 {
-            return Err(format!("{} has {kernel_axioms} kernel axiom(s), and code whose proof may rest on one is never made", files::label(&file.path)))
+        let allowed = extern_c_names.len();
+        if kernel_axioms > allowed {
+            return Err(format!("{} has {} unexpected kernel axiom(s), and code whose proof may rest on one is never made", files::label(&file.path), kernel_axioms - allowed))
         }
     }
     Ok(())
@@ -123,17 +193,29 @@ impl Questions {
         self.externs.iter().any(|e| e.path == path)
     }
 
-    pub(super) fn new(roots: &files::Roots, exports: &[Export<'_>], extern_specs: &[ExternSpec<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>, choice: &Choice) -> Result<Self, String> {
-        let library = || LIBRARY.iter().chain(more);
-        let modules = library()
-            .map(|module| roots.locate(module).ok_or_else(|| format!("there is no module `{}`{}", module.join("::"), roots.no_module(module))))
-            .collect::<Result<Vec<_>, _>>()?;
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(roots: &files::Roots, exports: &[Export<'_>], extern_specs: &[ExternSpec<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>, choice: &Choice, allow_extern_c: bool) -> Result<Self, String> {
+        let mut more_list: Vec<&[&str]> = more.to_vec();
+        let locate_mod = |module: &[&str]| roots.locate(module).ok_or_else(|| format!("there is no module `{}`{}", module.join("::"), roots.no_module(module)));
+        let mut modules: Vec<PathBuf> = LIBRARY.iter().chain(&more_list).map(|m| locate_mod(m)).collect::<Result<_, _>>()?;
         let mut entries: Vec<&Path> = exports.iter().map(|e| e.entry.as_path()).collect();
         entries.sort();
         entries.dedup();
         let own = entries.len();
-        entries.extend(modules.iter().map(PathBuf::as_path));
-        let mut files = files::discover_all(&entries, roots.clone())?;
+        let mut all_entries: Vec<PathBuf> = entries.iter().map(|p| p.to_path_buf()).collect();
+        all_entries.extend(modules.iter().cloned());
+        let mut files = {
+            let refs: Vec<&Path> = all_entries.iter().map(PathBuf::as_path).collect();
+            files::discover_all(&refs, roots.clone())?
+        };
+        if allow_extern_c && !more_list.contains(&COMPOSE) && !discover_extern_cs(&files).is_empty() {
+            let compose_path = locate_mod(COMPOSE)?;
+            more_list.push(COMPOSE);
+            modules.push(compose_path.clone());
+            all_entries.push(compose_path);
+            let refs: Vec<&Path> = all_entries.iter().map(PathBuf::as_path).collect();
+            files = files::discover_all(&refs, roots.clone())?;
+        }
         // The proof imports these, so each needs a name that can be written. A file
         // outside the import root has none, and nothing else imports it.
         let (mut own_names, mut unnamed) = (Vec::new(), Vec::new());
@@ -156,7 +238,8 @@ impl Questions {
         let modules = exports.iter().map(|e| module(&e.entry)).collect::<Result<Vec<_>, _>>()?;
         let exports_full: Vec<String> = modules.iter().zip(exports).map(|(module, e)| format!("{module}::{}", e.name)).collect();
         let externs = resolve_externs(&files, &exports_full, extern_specs)?;
-        let compiler: Vec<_> = library().map(|m| m.join("::")).collect();
+        let extern_c_decls = discover_extern_cs(&files);
+        let compiler: Vec<_> = LIBRARY.iter().chain(&more_list).map(|m| m.join("::")).collect();
         let mut base_imports = compiler.clone();
         for (_, name) in own_names { if !base_imports.contains(&name) { base_imports.push(name) } }
         for ext in &externs { if importable(&ext.module) && !base_imports.contains(&ext.module) { base_imports.push(ext.module.clone()) } }
@@ -164,20 +247,25 @@ impl Questions {
         // the optimizer uses each `rule theorem`.
         for f in &files { if ["register native", "rule theorem"].iter().any(|s| f.text.contains(s)) && importable(&f.name) && !base_imports.contains(&f.name) { base_imports.push(f.name.clone()) } }
         let base_count = files.len();
-        let guards = more.contains(&OBJECT[0]);
-        let head = attach_choice(&mut files, &base_imports, guards, choice);
-        Ok(Self { files, base_count, base_imports, guards, modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports: exports_full, externs, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
+        let guards = more_list.contains(&OBJECT[0]);
+        let has_extern_c = allow_extern_c && !extern_c_decls.is_empty();
+        let head = attach_choice(&mut files, &base_imports, guards, has_extern_c, choice);
+        Ok(Self { files, base_count, base_imports, guards, allow_extern_c, extern_c_decls, extern_c_callers: RefCell::default(), modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports: exports_full, externs, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
     }
 
     /// Build a copy with a different routine choice without re-reading base files from disk.
     pub(super) fn with_choice(&self, choice: &Choice) -> Self {
         let mut files = self.files[..self.base_count].to_vec();
-        let head = attach_choice(&mut files, &self.base_imports, self.guards, choice);
+        let has_extern_c = self.allow_extern_c && !self.extern_c_decls.is_empty();
+        let head = attach_choice(&mut files, &self.base_imports, self.guards, has_extern_c, choice);
         Self {
             files,
             base_count: self.base_count,
             base_imports: self.base_imports.clone(),
             guards: self.guards,
+            allow_extern_c: self.allow_extern_c,
+            extern_c_decls: self.extern_c_decls.clone(),
+            extern_c_callers: RefCell::new(self.extern_c_callers.borrow().clone()),
             modules: self.modules.clone(),
             unnamed: self.unnamed.clone(),
             head,
@@ -300,7 +388,7 @@ impl Questions {
             Err(found) => return Err(found.without(QUESTIONS).report()),
         };
         drop(opening);
-        check_axioms(base, &opened)?;
+        check_axioms(base, &opened, self.allow_extern_c)?;
         Ok(opened)
     }
 
@@ -333,7 +421,7 @@ impl Questions {
         };
         drop(opening);
         self.opened.set(true);
-        check_axioms(extra, &extended)?;
+        check_axioms(extra, &extended, self.allow_extern_c)?;
         extended.with_client(QUESTIONS, answer).map(Ok).map_err(|e| e.to_string())
     }
 
@@ -430,17 +518,56 @@ impl Questions {
         // The module can have a name that nobody wrote.
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
         let term = asked(&path, &signature);
-        let mut trial = ask(client, "read the function", &self.question(&format!("    fn code → Native({term}) {{ by read }}\n    fn guard → Guard(code) {{ by read }}\n"))).map_err(|e| refuse(&(self.unread(client, module, "", &term, said(e)) + advice)))?;
+        let mut is_on = self.allow_extern_c
+            && !self.extern_c_decls.is_empty()
+            && self.extern_c_callers.borrow().contains(&path);
+        let ask_read = |on: bool| {
+            let (nt, gt) = if on { ("NativeOn", "GuardOn") } else { ("Native", "Guard") };
+            ask(client, "read the function", &self.question(&format!("    fn code → {nt}({term}) {{ by read }}\n    fn guard → {gt}(code) {{ by read }}\n")))
+        };
+        let mut trial = match ask_read(is_on) {
+            Ok(trial) => trial,
+            Err(e) if !is_on && self.allow_extern_c && !self.extern_c_decls.is_empty() => {
+                let msg = e.to_string();
+                if msg.contains("requires `NativeOn`") || msg.contains("must be read as `NativeOn`") {
+                    is_on = true;
+                    ask_read(true).map_err(|e2| refuse(&(self.unread(client, module, "", &term, said(e2)) + advice)))?
+                } else {
+                    return Err(refuse(&(self.unread(client, module, "", &term, said(e)) + advice)));
+                }
+            }
+            Err(e) => return Err(refuse(&(self.unread(client, module, "", &term, said(e)) + advice))),
+        };
         let odd = || refuse("the reader's answer isn't code");
-        let code_idx = trial.find("Proof::code").ok_or_else(odd)?;
-        let guard_idx = trial.find("Proof::guard").ok_or_else(odd)?;
+        let mut code_idx = trial.find("Proof::code").ok_or_else(odd)?;
+        let mut guard_idx = trial.find("Proof::guard").ok_or_else(odd)?;
         // issues/native-reader-long-functions.md
         if trial.body(code_idx).is_some_and(|body| wire::encode(&[Decl::Def { univ_params: 0, ty: Node::Nat.expr(), body: body.clone(), reducible: true }]).is_err()) {
             return Err(refuse("it is too long: what the reader makes of it is nested more deeply than a proof may be.\nSplit the function into shorter ones"))
         }
         if trial.body(code_idx).is_some_and(|body| takes_blocks(&trial, body)) { return Err(refuse(NO_HEAP)) }
         self.learn(&trial, code_idx);
-        let (calls, remarks) = (code.callees(&mut trial, code_idx, NEEDS).ok_or_else(odd)?, trial.remarks());
+        let owner_expr = format!("{}::native", short(export.name));
+        let (mut calls, mut direct_needs) = {
+            let body = trial.body(code_idx).ok_or_else(odd)?.clone();
+            code.resolve_needs(&mut trial, &body, is_on, &owner_expr, &self.extern_c_decls, &self.exports)
+                .map_err(|e| refuse(&e))?
+        };
+        // If an upfront probe flagged an `extern C fn` only in dead code that `by read` pruned,
+        // drop back to plain `Native` so pure builds never carry empty foreign wrappers.
+        if is_on && !direct_needs.iter().any(|n| match n {
+            DirectNeed::Foreign(_) => true,
+            DirectNeed::Called(c) => code.called[*c].is_on,
+        }) {
+            is_on = false;
+            trial = ask_read(false).map_err(|e| refuse(&(self.unread(client, module, "", &term, said(e)) + advice)))?;
+            code_idx = trial.find("Proof::code").ok_or_else(odd)?;
+            guard_idx = trial.find("Proof::guard").ok_or_else(odd)?;
+            let body = trial.body(code_idx).ok_or_else(odd)?.clone();
+            (calls, direct_needs) = code.resolve_needs(&mut trial, &body, false, &owner_expr, &self.extern_c_decls, &self.exports)
+                .map_err(|e| refuse(&e))?;
+        }
+        let remarks = trial.remarks();
         let number = trial.body(code_idx).and_then(number);
         let (tested, open) = trial.body(guard_idx).and_then(|guard| Some((bits(&trial, guard, TESTED)?, bits(&trial, guard, OPEN)?))).ok_or_else(odd)?;
         let guard_number = trial.body(guard_idx).and_then(|guard| match &**guard.spine().1.get(3)? {
@@ -464,19 +591,23 @@ impl Questions {
             Param { name, text, passed, erased, proofs }
         }).collect::<Vec<_>>();
         let names: String = params.iter().enumerate().map(|(i, p)| if p.name == "_" { format!(", arg{}", i + 1) } else { format!(", {}", p.name) }).collect();
+        let (nt, gt) = if is_on { ("NativeOn", "GuardOn") } else { ("Native", "Guard") };
         for (i, p) in params.iter_mut().enumerate() {
             let Proofs::Assumed(reason) = &mut p.proofs else { continue };
-            let why = ask(client, "read a precondition", &self.question(&format!("    fn code → Native({term}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}{names}) }}\n"))).err();
+            let why = ask(client, "read a precondition", &self.question(&format!("    fn code → {nt}({term}) {{ by read }}\n    fn guard → {gt}(code) {{ by read({i}{names}) }}\n"))).err();
             if let Some(e) = why { let e = said(e); *reason = e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned(); }
         }
         let answer = Answer { tested, open, ..Answer::default() };
-        Ok(Compiled { name: short(export.name), before: String::new(), after: String::new(), path, signature, params, ways: shape.ways, number, remarks, calls, guard, separate: None, answer })
+        Ok(Compiled { name: short(export.name), before: String::new(), after: String::new(), path, signature, params, ways: shape.ways, number, remarks, is_on, calls, direct_needs, guard, separate: None, answer })
     }
 
     /// Read and validate each `--extern` function (`Native` + `Guard` + `AllOpen` + non-heap).
     pub(super) fn read_externs(&self, client: &Client<'_>, code: &mut Code) -> io::Result<()> {
-        for (index, ext) in self.externs.iter().enumerate() {
+        for ext in &self.externs {
             let refuse = |why: &str| io::Error::other(format!("cannot use `{}` with --extern: {why}", ext.requested));
+            if let Some(other) = code.externs.iter().find(|e| e.symbol == ext.symbol) {
+                return Err(refuse(&format!("ELF symbol `{}` collides with external routine `{}`", ext.symbol, other.path)));
+            }
             let odd = || refuse("the reader's answer isn't code");
             let term = if ext.called { format!("{}()", ext.path) } else { ext.path.clone() };
             let native_expr = if self.choice.chosen.iter().any(|c| c.path == ext.path) {
@@ -515,15 +646,18 @@ impl Questions {
             let num = number(&code_body);
             let direct = needs(&trial, &code_body, NEEDS).ok_or_else(odd)?;
             let calls = direct.into_iter().map(|n| code.callee(&mut trial, n)).collect::<Option<Vec<_>>>().ok_or_else(odd)?;
+            let index = code.externs.len();
             code.externs.push(ExternInfo {
                 index,
                 symbol: ext.symbol.clone(),
                 path: ext.path.clone(),
-                term,
-                native_expr,
                 number: num,
-                calls,
-                open_len: open.len(),
+                kind: ExternKind::Heather {
+                    term,
+                    native_expr,
+                    calls,
+                    open_len: open.len(),
+                },
                 wrote: vec![],
                 back: vec![],
             });
@@ -531,9 +665,9 @@ impl Questions {
         Ok(())
     }
 
-    /// Evaluate `Native::extern_facts_outcome` for every `--extern` function after `begin()`.
+    /// Evaluate `Native::extern_facts_outcome` for every `--extern` Heather function after `begin()`.
     pub(super) fn read_extern_facts(&self, client: &Client<'_>, code: &mut Code) -> io::Result<()> {
-        if code.externs.is_empty() { return Ok(()) }
+        if !code.externs.iter().any(|e| !e.is_c()) { return Ok(()) }
         fn collect_helpers(code: &Code, calls: &[usize], skip_num: Option<u64>, seen: &mut Vec<usize>, out: &mut Vec<String>) {
             for &c in calls {
                 if seen.contains(&c) { continue }
@@ -546,21 +680,24 @@ impl Questions {
         }
         let mut decls = self.rules.clone();
         for ext in &code.externs {
+            let ExternKind::Heather { calls, .. } = &ext.kind else { continue };
             let (mut seen, mut helpers) = (Vec::new(), Vec::new());
-            collect_helpers(code, &ext.calls, ext.number, &mut seen, &mut helpers);
+            collect_helpers(code, calls, ext.number, &mut seen, &mut helpers);
             decls += &format!(
                 "    fn ext_facts_{} → Nat {{ Native::extern_facts_outcome(rules, [{}], {}) }}\n",
                 ext.index,
                 helpers.join(", "),
-                ext.part(),
+                ext.part().unwrap(),
             );
         }
         let mut trial = ask(client, "analyze external functions", &self.question(&decls))?;
-        for (i, ext) in code.externs.iter_mut().enumerate() {
-            let idx = trial.find(&format!("Proof::ext_facts_{i}")).ok_or_else(|| io::Error::other("the compiler gave no answer about external functions"))?;
+        for ext in &mut code.externs {
+            if ext.is_c() { continue }
+            let idx = trial.find(&format!("Proof::ext_facts_{}", ext.index)).ok_or_else(|| io::Error::other("the compiler gave no answer about external functions"))?;
             let answer = text(&mut trial, idx).map_err(io::Error::other)?;
+            let req = self.externs.iter().find(|e| e.path == ext.path).map_or(ext.path.as_str(), |e| e.requested.as_str());
             match &answer[..] {
-                [0, ..] => return Err(io::Error::other(format!("cannot use `{}` with --extern: external functions must be pure (no world/owned-heap values and no returning constant buffer pointers)", self.externs[i].requested))),
+                [0, ..] => return Err(io::Error::other(format!("cannot use `{req}` with --extern: external functions must be pure (no world/owned-heap values and no returning constant buffer pointers)"))),
                 [1, rest @ ..] => {
                     type ExternFacts = (Vec<u8>, Vec<Option<Vec<Maybe>>>);
                     let mut bytes = rest;
@@ -667,6 +804,7 @@ impl Questions {
         let routines: Vec<_> = these.iter().map(|&k| &code.routines[k]).collect();
         let mut declarations = format!("{}{}", self.rules, code.front());
         if has_externs {
+            declarations += &code.foreigns_def();
             declarations += &code.externs_def();
         }
         for (i, r) in routines.iter().enumerate() {
@@ -747,8 +885,13 @@ impl Questions {
             }
             if let Some(guard) = &f.guard {
                 code.add_called(&mut all, &guard.calls, of, "its preconditions can't be tested: it calls a function without machine code: ");
+                let guard_part = if f.is_on {
+                    format!("Native::guard_part_on({name}::tests)")
+                } else {
+                    format!("Native::guard_part({name}::tests)")
+                };
                 all.push(Routine {
-                    name: format!("{path}::preconditions"), part: format!("Native::guard_part({name}::tests)"), about: format!("Tests the preconditions of `{path}`."), calls: guard.calls.clone(), of,
+                    name: format!("{path}::preconditions"), part: guard_part, about: format!("Tests the preconditions of `{path}`."), calls: guard.calls.clone(), of,
                     trouble: "its preconditions can't be tested: ", guard: true, ..Routine::default()
                 })
             }

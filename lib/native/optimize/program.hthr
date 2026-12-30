@@ -240,4 +240,28 @@ namespace Native::Optimize {
     {
         returns_of_runs(program_of(parts), program_of(improved_parts(rules, parts)), improved_runs(in_program(rules, parts), parts, in_program_ours(rules, parts)))
     }
+
+    // Whole-program optimizer soundness under any foreign routine oracle `fe`.
+    theorem improved_code_runs_on(
+        fe: Foreign, i: Improver, p: Program,
+        ours: TwoOurs(i.bodies, i.bodies2, p),
+        depth: ℕ,
+    ): Native::Within(RunsToOn(fe, p, depth), RunsToOn(fe, map_program(improved_code(i), p), depth)) {
+        let g1 := λ (f: Routine) => placed_by_cost(i.bodies, f.ways, Table::of_list(f.params));
+        let g2 := λ (f: Routine) => placed_by_cost(i.bodies2, f.ways, Table::of_list(f.params));
+        let g12 := λ (f: Routine) (c: Code(f.ways, Table::of_list(f.params))) => g2(f)(g1(f)(c));
+        let p12 := map_program(g12, p);
+        let h12 :=
+            runs_on_then(fe, g1, g2, p, depth, placed_by_cost_runs_on(fe, i.bodies, p, ours.left, depth), placed_by_cost_runs_on(fe, i.bodies2, placed_by_cost_all(i.bodies, p), ours.right, depth));
+        let h_sum := summed_runs_on(fe, p12, depth);
+        let p_sum := map_program(summed, p12);
+        let h_loop := looped_runs_on(fe, p_sum, depth);
+        let p_loop := map_program(looped, p_sum);
+        let h_walk := local_runs_on(fe, improved_pass(facts(), i.tools, usual_rounds), p_loop, depth);
+        let g_walk :=
+            λ (f: Routine) (c: Code(f.ways, Table::of_list(f.params))) => improved_pass(facts(), i.tools, usual_rounds).run(f.ways, f.params, c);
+        let h_lw := runs_on_then(fe, looped, g_walk, p_sum, depth, h_loop, h_walk);
+        let h_slw := runs_on_then(fe, summed, λ f c => g_walk(f, looped(f, c)), p12, depth, h_sum, h_lw);
+        runs_on_then(fe, g12, λ f c => g_walk(f, looped(f, summed(f, c))), p, depth, h12, h_slw)
+    }
 }

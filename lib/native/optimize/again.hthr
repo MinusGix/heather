@@ -589,4 +589,39 @@ namespace Native::Optimize {
     theorem looped_runs(p: Program, depth: ℕ): Native::Within(RunsTo(p, depth), RunsTo(looped_all(p), depth)) {
         looped_to(p, depth).same
     }
+
+    struct LoopedToOn(fe: Foreign, p: Program, depth: ℕ) {
+        same: Native::Within(RunsToOn(fe, p, depth), RunsToOn(fe, looped_all(p), depth)),
+        rounds: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → p(f) = Some(c) → (e: Env(Table::of_list(f.params))) → (v: Vals(f.params)) → (x: Left(f.ways)) → RunsToOn(fe, p, depth)(f, v, x) → Rounds(Round(RunsToOn(fe, looped_all(p), depth), f, c, e), v, x),
+    }
+
+    theorem looped_to_on(fe: Foreign, p: Program, depth: ℕ): LoopedToOn(fe, p, depth) {
+        match depth {
+            0 => LoopedToOn::mk(λ _ _ _ h => h, λ _ _ _ _ _ _ h => false_elim(h)),
+            depth + 1 with (ih) => {
+                let q := looped_all(p);
+                let D := RunsToOn(fe, p, depth);
+                let E := RunsToOn(fe, q, depth);
+                let in_rounds: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → p(f) = Some(c) → (e: Env(Table::of_list(f.params))) → (v: Vals(f.params)) → (x: Left(f.ways)) → Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, v), x) → Rounds(Round(E, f, c, e), v, x) :=
+                    λ f c found e v x h => routine_rounds(D, E, ih.same, f, c, e, ih.rounds(f, c, found, e), v, x, h);
+                LoopedToOn::mk(
+                    λ f v x => {
+                        let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) = o → RunsOnceOn(fe, D, f, o, v, x) → RunsOnceOn(fe, E, f, o.map(looped(f)), v, x) := λ o => match o {
+                            None => λ _ => once_on_within(fe, D, E, ih.same, f, None, v, x),
+                            Some(c) =>
+                                λ found h => looped_goes(D, E, ih.same, f, c, v, x, in_rounds(f, c, found, start(f.params, v), v, x, h), h),
+                        };
+                        go(_, Refl())
+                    },
+                    λ f c found e v x h => rounds_same(Round(E, f, c, e), Round(RunsToOn(fe, q, Succ(depth)), f, c, e), λ s y => goes_within(E, RunsToOn(fe, q, Succ(depth)), runs_on_next(fe, q, depth), [f.params, ..f.ways], _, round_code(f, c))(push_vals(f.params)(Table::of_list(f.params), e, s), y), v, x, in_rounds(f, c, found, e, v, x, along(λ (o: Option<Code(f.ways, Table::of_list(f.params))>) => RunsOnceOn(fe, D, f, o, v, x), found, h))),
+                )
+            },
+        }
+    }
+
+    theorem looped_runs_on(fe: Foreign, p: Program, depth: ℕ):
+        Native::Within(RunsToOn(fe, p, depth), RunsToOn(fe, looped_all(p), depth))
+    {
+        looped_to_on(fe, p, depth).same
+    }
 }
