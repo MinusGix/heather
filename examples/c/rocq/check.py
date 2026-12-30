@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Check the proofs on fresh exports with a source build of CompCert for x86_64-linux."""
+
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("compcert", type=Path, help="configured and built with -clightgen")
+    cli.add_argument("--zlib", type=Path, help="also check compressBound_z in zlib 1.3.2")
+    cli.add_argument("--coqchk", action="store_true", help="recheck the .vo files and their dependencies")
+    opt = cli.parse_args()
+    cc = opt.compcert.resolve()
+    load = []
+    # Same mappings as this CompCert build, with bundled Flocq and MenhirLib.
+    for name in "lib common x86_64 x86 backend cfrontend driver cparser export".split():
+        load.extend(["-R", cc / name, "compcert." + name])
+    load += ["-R", cc / "flocq", "Flocq", "-R", cc / "MenhirLib", "MenhirLib"]
+    targets = {"Search": ROOT / "bench/programs/find_byte/find_byte.c"}
+    if opt.zlib:
+        targets["Bound"] = (opt.zlib / "compress.c").resolve()
+
+    (ROOT / "target").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        for proof, source in targets.items():
+            print(proof, source, flush=True)
+            generated = source.with_suffix(".v").name
+            subprocess.run([cc / "clightgen", "-std=c18", "-normalize", "-I" + str(cc / "runtime/include"),
+                            "-o", generated, source], check=True, cwd=tmp)
+            shutil.copyfile(HERE / (proof + ".v"), Path(tmp) / (proof + ".v"))
+            for file in (generated, proof + ".v"):
+                subprocess.run(["coqc", *load, file], check=True, cwd=tmp)
+        if opt.coqchk:
+            subprocess.run(["coqchk", "-silent", *load, *targets], check=True, cwd=tmp)
+
+
+if __name__ == "__main__":
+    main()
