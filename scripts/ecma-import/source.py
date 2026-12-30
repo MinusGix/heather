@@ -12,7 +12,7 @@ import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "575b1e5a436aa137260d2c225c728e437fcb6ac7aeed69e19d1f42ce2d5fd538"
+SNAPSHOT_SHA256 = "1993cb7003f9db098d2d281e75d3b886413345ac14b47a6d93b690b9f5f740aa"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -214,7 +214,38 @@ RAW_HEADERS = {
     RAW_WRITE: (f"NumericToRawBytes ( _type_: {ELEMENT}, _value_: {NUMERIC_VALUE}, "
                 f"_isLittleEndian_: a Boolean, ): {BYTE_LIST}"),
 }
-ELEMENT_TABLE_USERS = ELEMENT_HEADERS | RAW_HEADERS
+BUFFER = DIRECTORY / "array_buffer.hthr"
+SIGNIFIER = "sec-agentsignifier"
+DETACHED = "sec-isdetachedbuffer"
+FIXED_BUFFER = "sec-isfixedlengtharraybuffer"
+SHARED_BUFFER = "sec-issharedarraybuffer"
+GROWABLE = "sec-isgrowablesharedarraybuffer"
+SHARED_READ = "sec-getrawbytesfromsharedblock"
+BUFFER_LENGTH = "sec-arraybufferbytelength"
+BUFFER_GET = "sec-getvaluefrombuffer"
+BUFFER_SET = "sec-setvalueinbuffer"
+ANY_BUFFER = "an ArrayBuffer or a SharedArrayBuffer"
+BUFFER_ARG = "_arrayBuffer_: an ArrayBuffer or SharedArrayBuffer, "
+ACCESS = f"_byteIndex_: a non-negative integer, _type_: {ELEMENT}, "
+READ_ORDER = "_order_: ~seq-cst~ or ~unordered~, "
+WRITE_ORDER = "_order_: ~seq-cst~, ~unordered~, or ~init~, "
+OPTIONAL_ENDIAN = "optional _isLittleEndian_: a Boolean, "
+BUFFER_HEADERS = {
+    SIGNIFIER: "AgentSignifier ( ): an agent signifier",
+    DETACHED: f"IsDetachedBuffer ( _arrayBuffer_: {ANY_BUFFER}, ): a Boolean",
+    FIXED_BUFFER: f"IsFixedLengthArrayBuffer ( _arrayBuffer_: {ANY_BUFFER}, ): a Boolean",
+    SHARED_BUFFER: f"IsSharedArrayBuffer ( _obj_: {ANY_BUFFER}, ): a Boolean",
+    GROWABLE: f"IsGrowableSharedArrayBuffer ( _obj_: {ANY_BUFFER}, ): a Boolean",
+    SHARED_READ: (f"GetRawBytesFromSharedBlock ( _block_: a Shared Data Block, {ACCESS}"
+                  f"_isTypedArray_: a Boolean, {READ_ORDER}): {BYTE_LIST}"),
+    BUFFER_LENGTH: f"ArrayBufferByteLength ( {BUFFER_ARG}{READ_ORDER}): a non-negative integer",
+    BUFFER_GET: (f"GetValueFromBuffer ( {BUFFER_ARG}{ACCESS}_isTypedArray_: a Boolean, {READ_ORDER}"
+                 f"{OPTIONAL_ENDIAN}): {NUMERIC_VALUE}"),
+    BUFFER_SET: (f"SetValueInBuffer ( {BUFFER_ARG}{ACCESS}_value_: {NUMERIC_VALUE}, _isTypedArray_: a Boolean, "
+                 f"{WRITE_ORDER}{OPTIONAL_ENDIAN}): ~unused~"),
+}
+BUFFER_TABLE = {k: BUFFER_HEADERS[k] for k in (SHARED_READ, BUFFER_GET, BUFFER_SET)}
+ELEMENT_TABLE_USERS = ELEMENT_HEADERS | RAW_HEADERS | BUFFER_TABLE
 
 MATH_ROUND = DIRECTORY / "math_round.hthr"
 FLOAT_ROUNDING = {"sec-math.f16round": 16, "sec-math.fround": 32}
@@ -438,6 +469,7 @@ HEADERS = {
     **ROUNDING_HEADERS,
     **ELEMENT_HEADERS,
     **RAW_HEADERS,
+    **BUFFER_HEADERS,
     **FORMAT_HEADERS,
     **WIDTH_HEADERS,
     **ARITHMETIC_HEADERS,

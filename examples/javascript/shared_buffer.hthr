@@ -1,0 +1,100 @@
+// Shared access carries an observation from a candidate execution.
+// In particular, the block is not a mutable list owned by this agent.
+import self::buffer_events;
+import self::byte_words;
+
+namespace ArrayBuffer {
+    theorem read_shared(
+        block: SharedBlock, id: Option<ℕ>, i: ℕ, t: ArrayElement, typed: Bool, order: ReadOrder, endian: Option<Bool>,
+        agent: BufferAgent, ex: CandidateExecution, pick: ReadSource,
+        fit: i + t.row().size <= block.capacity,
+    ): SharedBuffer(block, id).get_value(i, t, typed, order, endian, agent, ex, pick) =
+        Some((t.from_raw_bytes(pick(block.read_at(i, t, typed, order, agent, ex)).bytes, agent.byte_order(endian)),
+            block.read_at(i, t, typed, order, agent, ex).observe(ex, pick)))
+    {
+        let ev := block.read_at(i, t, typed, order, agent, ex);
+        let bytes := pick(ev).bytes;
+        let value := t.from_raw_bytes(bytes, agent.byte_order(endian));
+        let out := ev.observe(ex, pick);
+        have width: bytes.len() = t.row().size := pick(ev).width;
+        have good: (if ! Nat::le_bool(i + t.row().size, block.capacity) { None } else if bytes.len() == t.row().size { Some((value, out)) } else { None }) = Some((value, out)) := {
+            rw(leb_true(fit), width, same_self);
+            Refl()
+        };
+        good
+    }
+
+    theorem write_shared(
+        block: SharedBlock, id: Option<ℕ>, i: ℕ, t: ArrayElement, v: Numeric, typed: Bool, order: MemoryOrder,
+        endian: Option<Bool>, agent: BufferAgent, ex: CandidateExecution, nan: Interchange::Choices, bytes: List<u8>,
+        fit: i + t.row().size <= block.capacity,
+        kind: v.has_kind(t.is_bigint()) = true,
+        result: t.to_raw_bytes(v, agent.byte_order(endian), nan) = Some(bytes),
+    ): SharedBuffer(block, id).set_value(i, t, v, typed, order, endian, agent, ex, nan) =
+        Some((SharedBuffer(block, id), SharedAccess::at_byte(block, i, t, typed, order, agent, ex).store(ex, bytes)))
+    {
+        let ev := SharedAccess::at_byte(block, i, t, typed, order, agent, ex);
+        have good: (if ! Nat::le_bool(i + t.row().size, block.capacity) || ! v.has_kind(t.is_bigint()) {
+            None
+        } else {
+            let xs <- t.to_raw_bytes(v, agent.byte_order(endian), nan);
+            Some((SharedBuffer(block, id), ev.store(ex, xs)))
+        }) = Some((SharedBuffer(block, id), ev.store(ex, bytes))) := { rw(leb_true(fit), kind, result); Refl() };
+        good
+    }
+
+    theorem detached(
+        limit: Option<ℕ>, order: ReadOrder, agent: BufferAgent, ex: CandidateExecution, pick: ReadSource,
+    ): DetachedBuffer(limit).byte_length(order, agent, ex, pick) = None {
+        Refl()
+    }
+
+    theorem direct(
+        data: List<u8>, limit: Option<ℕ>, order: ReadOrder, agent: BufferAgent, ex: CandidateExecution,
+        pick: ReadSource,
+    ): LocalBuffer(data, limit).byte_length(order, agent, ex, pick) = Some((data.len(), ex)) {
+        Refl()
+    }
+
+    theorem fixed_shared(
+        block: SharedBlock, order: ReadOrder, agent: BufferAgent, ex: CandidateExecution, pick: ReadSource,
+    ): SharedBuffer(block, None).byte_length(order, agent, ex, pick) = Some((block.capacity, ex)) {
+        Refl()
+    }
+
+    fn length_event(id: ℕ, order: ReadOrder, agent: BufferAgent, ex: CandidateExecution) → SharedAccess {
+        SharedAccess::mk(
+            agent.id,
+            ex.events(agent.id).len(),
+            order.tag(),
+            match order {
+                SequentialRead => true,
+                UnorderedRead => false,
+            },
+            SharedBlock::mk(id, 8),
+            0,
+            8,
+        )
+    }
+
+    fn length_word(agent: BufferAgent, bytes: List<u8>) → ℕ {
+        RawBytes::unpack(8, RawBytes::order(agent.little, bytes)).to_nat()
+    }
+
+    // This is a bound on a candidate read. Relating it to the data
+    // capacity requires constraints on the writes it may see.
+    theorem length_bound(agent: BufferAgent, bytes: List<u8>): length_word(agent, bytes) < 2 ^ 64 {
+        BitVec::to_nat_lt_pow(RawBytes::unpack(8, RawBytes::order(agent.little, bytes)))
+    }
+
+    theorem growable(
+        block: SharedBlock, id: ℕ, order: ReadOrder, agent: BufferAgent, ex: CandidateExecution, pick: ReadSource,
+    ): SharedBuffer(block, Some(id)).byte_length(order, agent, ex, pick)
+        = Some((length_word(agent, pick(length_event(id, order, agent, ex)).bytes),
+            length_event(id, order, agent, ex).observe(ex, pick)))
+    {
+        match order {
+            _ => Refl(),
+        }
+    }
+}

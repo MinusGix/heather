@@ -1,0 +1,37 @@
+// A candidate read may observe a different write. When it chooses
+// the stored payload, the same value theorem holds as for local memory.
+import self::shared_buffer;
+import self::buffer_roundtrip;
+
+namespace ArrayBuffer {
+    theorem observed_write(
+        block: SharedBlock, id: Option<ℕ>, i: ℕ, t: ArrayElement, n: JSNumber, z: ℤ, typed: Bool, order: MemoryOrder,
+        endian: Option<Bool>, agent: BufferAgent, ex: CandidateExecution, nan: Interchange::Choices,
+        fit: i + t.row().size <= block.capacity,
+    ): ∃ payload: List<u8>, payload.len() = t.row().size
+        ∧ ∃ out: CandidateExecution,
+        ex.Next(out, agent.id, WriteSharedMemory(SharedAccess::at_byte(block, i, t, typed, order, agent, ex), payload))
+            ∧ out.chosen = ex.chosen
+            ∧ SharedBuffer(block, id).set_value(i, t, t.numeric(n, z), typed, order, endian, agent, ex, nan)
+        = Some((SharedBuffer(block, id), out))
+            ∧ ∃ v: Numeric, v.as_value() = t.project(n, z)
+                ∧ ∀ flag: Bool, ∀ o: ReadOrder, ∀ e: Option<Bool>, ∀ a: BufferAgent, ∀ pick: ReadSource,
+        a.byte_order(e) = agent.byte_order(endian)
+            → pick(block.read_at(i, t, flag, o, a, out)).bytes = payload
+            → SharedBuffer(block, id).get_value(i, t, flag, o, e, a, out, pick)
+        = Some((v, block.read_at(i, t, flag, o, a, out).observe(out, pick)))
+    {
+        let little := agent.byte_order(endian);
+        have ⟨bs, encoded, size, value⟩ := t.roundtrip(n, z, little, nan);
+        let event := SharedAccess::at_byte(block, i, t, typed, order, agent, ex);
+        let out := event.store(ex, bs);
+        have changed := event.stored(ex, bs);
+        have written := write_shared(block, id, i, t, t.numeric(n, z), typed, order, endian, agent,
+            ex, nan, bs, fit, t.kind(n, z), encoded);
+        ⟨bs, size, out, changed.left, changed.right, written, t.from_raw_bytes(bs, little), value,
+            λ flag o e a pick same hit => {
+                rw(read_shared(block, id, i, t, flag, o, e, a, out, pick, fit), hit, same);
+                Refl()
+            }⟩
+    }
+}

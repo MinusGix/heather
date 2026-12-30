@@ -112,7 +112,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     kind, = head
     op = head[kind]
     params = [unwrap(p, "Param") for p in op["params"]]
-    optional = {"Call": 2, "ToPrimitive": 1, "OrdinaryObjectCreate": 1, "OrdinaryCreateFromConstructor": 2}.get(op.get("name"))
+    optional = {"Call": 2, "ToPrimitive": 1, "OrdinaryObjectCreate": 1, "OrdinaryCreateFromConstructor": 2,
+                "GetValueFromBuffer": 5, "SetValueInBuffer": 6}.get(op.get("name"))
     if kind == "BuiltinHead" and "Getter" not in op["path"] and builtin_path(op["path"]) in (
             "Set.prototype.forEach", "Map.prototype.forEach"):
         require(len(params) == 2, "expected callback and optional receiver")
@@ -155,7 +156,13 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     def parameter_type(p):
         if name in ("TypedArrayElementType", "TypedArrayElementSize") and p["ty"] == "a Typed Array":
             return "a TypedArray"
-        if name == "IsNoTearConfiguration" and p["ty"] == "~init~, ~seq-cst~, or ~unordered~":
+        if name in ("IsDetachedBuffer", "IsFixedLengthArrayBuffer", "IsSharedArrayBuffer",
+                    "IsGrowableSharedArrayBuffer", "ArrayBufferByteLength", "GetValueFromBuffer",
+                    "SetValueInBuffer") and p["ty"] == "a Shared Array Buffer or an Array Buffer":
+            if name in ("ArrayBufferByteLength", "GetValueFromBuffer", "SetValueInBuffer"):
+                return "an ArrayBuffer or SharedArrayBuffer"
+            return "an ArrayBuffer or a SharedArrayBuffer"
+        if name in ("IsNoTearConfiguration", "SetValueInBuffer") and p["ty"] == "~init~, ~seq-cst~, or ~unordered~":
             return "~seq-cst~, ~unordered~, or ~init~"
         if name == "BigIntBitwiseOp" and p["ty"] == "`&`, `^`, or `|`":
             return "`&amp;`, `^`, or `|`"
@@ -208,6 +215,10 @@ def check_header(algorithm, header, *, strict=False):
     """Keep even reviewed discrepancies out of the matched signature count."""
     if header == algorithm.header:
         return None
+    if (not strict and algorithm.name in ("ArrayBufferByteLength", "GetRawBytesFromSharedBlock",
+                                          "GetValueFromBuffer", "SetValueInBuffer")
+            and header == algorithm.header.replace("a non-negative integer", "a math value")):
+        return "ESMeta gives a math value for the byte length or index. Using a natural number."
     if (not strict and algorithm.name == "TypedArrayElementSize"
             and header == algorithm.header.replace("a non-negative integer", "a math value")):
         return "ESMeta gives a math value for the size. Checking the byte count in every row."

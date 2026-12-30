@@ -1,0 +1,68 @@
+// A caller need not reason about the conversion table, the choices of
+// NaN bit patterns or the offset at which the element was stored.
+import self::local_buffer;
+import self::raw_roundtrip;
+
+namespace ArrayBuffer {
+    theorem roundtrip(
+        data: List<u8>, limit: Option<ℕ>, i: ℕ, t: ArrayElement, n: JSNumber, z: ℤ, typed: Bool, order: MemoryOrder,
+        endian: Option<Bool>, agent: BufferAgent, ex: CandidateExecution, nan: Interchange::Choices,
+        fit: i + t.row().size <= data.len(),
+    ): ∃ payload, out: List<u8>, payload.len() = t.row().size
+        ∧ Frame(data, out, payload, i)
+        ∧ LocalBuffer(data, limit).set_value(i, t, t.numeric(n, z), typed, order, endian, agent, ex, nan)
+        = Some((LocalBuffer(out, limit), ex))
+        ∧ ∃ v: Numeric, v.as_value() = t.project(n, z)
+            ∧ ∀ read_typed: Bool, ∀ o: ReadOrder, ∀ e: Option<Bool>, ∀ a: BufferAgent, ∀ pick: ReadSource,
+        a.byte_order(e) = agent.byte_order(endian)
+            → LocalBuffer(out, limit).get_value(i, t, read_typed, o, e, a, ex, pick) = Some((v, ex))
+    {
+        let little := agent.byte_order(endian);
+        have ⟨bs, encoded, size, value⟩ := t.roundtrip(n, z, little, nan);
+        let out := data.put_window(i, bs);
+        have room: i + bs.len() <= data.len() := { rw(size); fit };
+        have unchanged := frame(data, bs, i, room);
+        have fits: i + t.row().size <= out.len() := { rw(unchanged.left); fit };
+        have left: i <= data.len() := by omega;
+        have bytes: out.window(i, i + t.row().size) = bs := { rw(-size); window_put_window(data, i, bs, left) };
+        have written := write_local(data, limit, i, t, t.numeric(n, z), typed, order,
+            endian, agent, ex, nan, bs, fit, t.kind(n, z), encoded);
+        ⟨bs, out, size, unchanged, written, t.from_raw_bytes(bs, little), value,
+            λ flag o e a pick same => {
+                rw(read_local(out, limit, i, t, flag, o, e, a, ex, pick, fits), bytes, same);
+                Refl()
+            }⟩
+    }
+
+    fn write_read(
+        b: ArrayBuffer,
+        i: ℕ,
+        t: ArrayElement,
+        v: Numeric,
+        endian: Option<Bool>,
+        agent: BufferAgent,
+        ex: CandidateExecution,
+        nan: Interchange::Choices,
+        pick: ReadSource,
+    ) → Option<Value> {
+        let w <- b.set_value(i, t, v, true, OrderUnordered, endian, agent, ex, nan);
+        let r <- w.fst.get_value(i, t, true, UnorderedRead, endian, agent, w.snd, pick);
+        Some(r.fst.as_value())
+    }
+
+    theorem observe(
+        data: List<u8>, limit: Option<ℕ>, i: ℕ, t: ArrayElement, n: JSNumber, z: ℤ, endian: Option<Bool>,
+        agent: BufferAgent, ex: CandidateExecution, nan: Interchange::Choices, pick: ReadSource,
+        fit: i + t.row().size <= data.len(),
+    ):
+        LocalBuffer(data, limit).write_read(i, t, t.numeric(n, z), endian, agent, ex, nan, pick) = Some(t.project(n, z))
+    {
+        have ⟨bs, out, size, unchanged, written, v, value, read⟩ :=
+            roundtrip(data, limit, i, t, n, z, true, OrderUnordered, endian, agent, ex, nan, fit);
+        have hit := read(true, UnorderedRead, endian, agent, pick, Refl());
+        have got: Option::bind(LocalBuffer(out, limit).get_value(i, t, true, UnorderedRead, endian, agent, ex, pick),
+            λ r => Some(r.fst.as_value())) = Some(t.project(n, z)) := { rw(hit); cong_fn(Some, value) };
+        rw(write_read, written);
+        got
+    }
+}

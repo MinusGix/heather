@@ -16,9 +16,10 @@ import receiver_tree
 import number_width_tree
 import radix_tree
 import rounding_tree
+import buffer_tree
 import element_tree
 import raw_tree
-from source import ELEMENT_HEADERS, ELEMENT_LOOKUPS, RAW_HEADERS, RAW_WRITE
+from source import BUFFER_HEADERS, ELEMENT_HEADERS, ELEMENT_LOOKUPS, RAW_HEADERS, RAW_WRITE
 from source import FORMAT, FORMAT_HEADERS
 import width_tree
 import arithmetic_tree
@@ -93,6 +94,7 @@ def compare(directory, roots, *, strict=False):
     radix = []
     rounding = []
     elements = []
+    buffers = []
     arithmetic = []
     for algorithm in algorithms:
         matches = receiver_tree.matches(algorithm, by_steps[raw(algorithm)])
@@ -109,6 +111,11 @@ def compare(directory, roots, *, strict=False):
                 embedded = bitwise_tree.loop(algorithm, parsed["body"], calls.prose)
                 structured[:0] = embedded
                 print(f"{name}: checked four prose fragments including three digit calls")
+            if algorithm.clause in BUFFER_HEADERS:
+                extra = buffer_tree.compare(algorithm, parsed["body"], calls.prose, structured)
+                if extra:
+                    table_calls[name] = extra
+                    print(f"{name}: checked {len(extra)} calls in unparsed buffer steps")
             compare_calls(dataclasses.replace(algorithm, steps=primary), structured)
             if cells:
                 # ESMeta leaves the reference as prose. Its JSON does
@@ -167,6 +174,10 @@ def compare(directory, roots, *, strict=False):
                 if algorithm.clause in FORMAT_HEADERS:
                     require(len(calls.prose) == int(algorithm.clause == FORMAT), "unexpected BigInt format prose")
                     radix.append(radix_tree.witness(algorithm, parsed["body"]))
+                    values += 1
+                    continue
+                if algorithm.clause in BUFFER_HEADERS:
+                    buffers.append(buffer_tree.witness(algorithm, parsed["body"]))
                     values += 1
                     continue
                 if algorithm.clause in RAW_HEADERS:
@@ -280,13 +291,14 @@ def compare(directory, roots, *, strict=False):
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
-    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\n\n"
-    path.write_text(imports + "\n\n".join(proofs + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements) + "\n", encoding="utf-8")
+    imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\n\n"
+    path.write_text(imports + "\n\n".join(proofs + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
     print(f"{len(proofs)} structured Evaluation bodies provably agree with the generated operators.")
     print(f"{len(arithmetic)} BigInt and digit methods agree with independent expression trees.")
     print(f"{len(radix)} BigInt formatting rules checked, including one unparsed representation step.")
+    print(f"{len(buffers)} buffer operations agree with projections by storage kind.")
     print(f"{len(elements)} element operations agree, including two table lookups checked as prose.")
     print(f"{len(rounding)} rounding rules agree with integer, saturation or IEEE projections.")
     print(f"{len(numbers)} Number conversions agree with independent word reads.")

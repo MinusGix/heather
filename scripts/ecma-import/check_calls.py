@@ -14,11 +14,12 @@ import number_width
 import radix_model
 import rounding_model
 import raw_model
+import buffer_model
 import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls
 from contracts import TYPES
-from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, RAW_HEADERS, MATH_BUILTINS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
+from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, RAW_HEADERS, BUFFER_HEADERS, MATH_BUILTINS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
                     FORMAT, FORMAT_METHOD, INTERNAL_RECEIVERS, numbered)
 
 # Proxy and callable are overlapping classes. Keep their intersection
@@ -33,6 +34,8 @@ NODES = {
     "PrivateIdentifier", "ShiftExpression", "MemberExpression", "CallExpression",
 }
 MEMBERS = {
+    "ReadOrder": {"SeqCst", "Unordered"},
+    "MemoryOrder": {"SeqCst", "Unordered", "Init"},
     "Index": {"Radix", "OtherIndex"},
     "IntegerOrInfinity": {"Radix", "OtherIndex", "NegativeInteger", "PositiveInfinity", "NegativeInfinity"},
     "Object": OBJECTS, "Function": {"PlainFunction", "CallableProxy"}, "Proxy": {"NonCallableProxy", "CallableProxy"},
@@ -74,6 +77,7 @@ SLOTS = {
 }
 SLOT_NAMES = set(DATA_SLOTS) | set(PRIMITIVE_DATA) | {"PrivateElements", "Extensible", "Prototype"}
 CONSTANTS = {
+    "~biguint64~": "ArrayElement",
     **dict.fromkeys(bitwise_model.TOKENS, "BitwiseOperator"),
     **{"[[" + k + "]]": "SlotName" for k in SLOT_NAMES},
     "*+0*<sub>𝔽</sub>": "Number", "*-0*<sub>𝔽</sub>": "Number",
@@ -663,6 +667,23 @@ def width_step(rule, flow, text, path, catalog):
     return True
 
 
+def check_buffer(rule, catalog):
+    # The step reader checks the two reaching definitions of the read
+    # bytes and the default for the omitted byte order. Its local types
+    # include the block refinement only where that block is passed on.
+    variables = initial(rule, catalog) | buffer_model.read(rule).types
+    checked = {}
+    for path, raw in numbered(rule):
+        sites = []
+        for site in calls(raw):
+            data = check_site(rule, site, variables, catalog)
+            if any(arg["refine"] for arg in data["arguments"]):
+                raise ValueError(f"{rule.label}: unchecked argument of {site.name}")
+            sites.append((site, data))
+        checked[path] = guard(raw.strip().removeprefix("1. ")), sites
+    return checked
+
+
 def check_bytes(rule, catalog):
     # raw_model reads all arms together, including the binding of the
     # conversion column and both joins for the bytes or integer result.
@@ -706,6 +727,8 @@ def check_bytes(rule, catalog):
 
 def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
+    if rule.clause in BUFFER_HEADERS:
+        return check_buffer(rule, catalog)
     if rule.clause in RAW_HEADERS:
         return check_bytes(rule, catalog)
     # Only the exact throwing guard justifies the Radix refinement.

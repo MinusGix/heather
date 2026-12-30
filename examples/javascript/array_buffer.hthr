@@ -1,0 +1,130 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::buffer_data;
+
+// ECMA-262 #sec-agentsignifier
+fn BufferAgent::signifier(agent: BufferAgent) → ℕ { agent.id }
+
+// ECMA-262 #sec-isdetachedbuffer
+fn ArrayBuffer::is_detached(b: ArrayBuffer) → Bool {
+    match b {
+        DetachedBuffer(_) => true,
+        _ => false,
+    }
+}
+
+// ECMA-262 #sec-isfixedlengtharraybuffer
+fn ArrayBuffer::is_fixed(b: ArrayBuffer) → Bool { ! b.has_maximum() }
+
+// ECMA-262 #sec-issharedarraybuffer
+fn ArrayBuffer::is_shared(b: ArrayBuffer) → Bool {
+    match b {
+        SharedBuffer(_, _) => true,
+        _ => false,
+    }
+}
+
+// ECMA-262 #sec-isgrowablesharedarraybuffer
+fn ArrayBuffer::is_growable(b: ArrayBuffer) → Bool { b.is_shared() && b.has_length_block() }
+
+// ECMA-262 #sec-getrawbytesfromsharedblock
+fn SharedBlock::get_raw_bytes(
+    block: SharedBlock,
+    index: ℕ,
+    t: ArrayElement,
+    typed: Bool,
+    order: ReadOrder,
+    agent: BufferAgent,
+    ex: CandidateExecution,
+    pick: ReadSource,
+) → List<u8> × CandidateExecution {
+    let size := t.row().size;
+    let who := agent.signifier();
+    let no_tear := typed && t.no_tear(order.tag());
+    let event := SharedAccess::mk(who, ex.events(who).len(), order.tag(), no_tear, block, index, size);
+    let bytes := pick(event).bytes;
+    let logged := ex.append(who, ReadSharedMemory(event));
+    (bytes, logged.record(event, bytes))
+}
+
+// ECMA-262 #sec-arraybufferbytelength
+fn ArrayBuffer::byte_length(
+    b: ArrayBuffer,
+    order: ReadOrder,
+    agent: BufferAgent,
+    ex: CandidateExecution,
+    pick: ReadSource,
+) → Option<ℕ × CandidateExecution> {
+    if b.is_growable() {
+        let block <- b.length_block();
+        let result := block.get_raw_bytes(0, EBigUint64, true, order, agent, ex, pick);
+        let n <- EBigUint64.from_raw_bytes(result.fst, agent.little).byte_length();
+        Some((n, result.snd))
+    } else if b.is_detached() {
+        None
+    } else {
+        Some((b.capacity(), ex))
+    }
+}
+
+// ECMA-262 #sec-getvaluefrombuffer
+fn ArrayBuffer::get_value(
+    b: ArrayBuffer,
+    index: ℕ,
+    t: ArrayElement,
+    typed: Bool,
+    order: ReadOrder,
+    endian: Option<Bool>,
+    agent: BufferAgent,
+    ex: CandidateExecution,
+    pick: ReadSource,
+) → Option<Numeric × CandidateExecution> {
+    let size := t.row().size;
+    if b.is_detached() || ! (index + size <= b.capacity()) {
+        None
+    } else {
+        let result <- if b.is_shared() {
+            let block <- b.shared();
+            Some(block.get_raw_bytes(index, t, typed, order, agent, ex, pick))
+        } else {
+            let data <- b.local();
+            Some((data.fst.window(index, index + size), ex))
+        };
+        if result.fst.len() == size {
+            Some((t.from_raw_bytes(result.fst, agent.byte_order(endian)), result.snd))
+        } else {
+            None
+        }
+    }
+}
+
+// ECMA-262 #sec-setvalueinbuffer
+fn ArrayBuffer::set_value(
+    b: ArrayBuffer,
+    index: ℕ,
+    t: ArrayElement,
+    v: Numeric,
+    typed: Bool,
+    order: MemoryOrder,
+    endian: Option<Bool>,
+    agent: BufferAgent,
+    ex: CandidateExecution,
+    nan: Interchange::Choices,
+) → Option<ArrayBuffer × CandidateExecution> {
+    let size := t.row().size;
+    if b.is_detached() || ! (index + size <= b.capacity()) || ! v.has_kind(t.is_bigint()) {
+        None
+    } else {
+        let bytes <- t.to_raw_bytes(v, agent.byte_order(endian), nan);
+        if b.is_shared() {
+            let block <- b.shared();
+            let who := agent.signifier();
+            let no_tear := typed && t.no_tear(order);
+            let event := SharedAccess::mk(who, ex.events(who).len(), order, no_tear, block, index, size);
+            Some((b, ex.append(who, WriteSharedMemory(event, bytes))))
+        } else {
+            let data <- b.local();
+            Some((LocalBuffer(data.fst.put_window(index, bytes), data.snd), ex))
+        }
+    }
+}

@@ -1,0 +1,138 @@
+// The event in the agent list and the event in the chosen-value
+// record must agree, even on two reads of the same byte.
+import self::array_buffer;
+import self::element_laws;
+
+namespace CandidateExecution {
+    fn Next(ex, out: CandidateExecution, id: ℕ, e: MemoryEvent) → Sort {
+        out.events(id) = ex.events(id) ++ [e]
+            ∧ ∀ other: ℕ, other ≠ id → out.events(other) = ex.events(other)
+    }
+
+    theorem next(ex: CandidateExecution, id: ℕ, e: MemoryEvent): Next(ex, ex.append(id, e), id, e) {
+        have yes: (if id == id { ex.events(id) ++ [e] } else { ex.events(id) }) = ex.events(id) ++ [e] := {
+            rw(same_self);
+            Refl()
+        };
+        ⟨yes, λ other distinct => {
+            have test := Reflects::eq_false(Nat::eq_bool(other, id), same_reflects(other, id), distinct);
+            have no: (if other == id { ex.events(other) ++ [e] } else { ex.events(other) }) = ex.events(other) := {
+                rw(test);
+                Refl()
+            };
+            no
+        }⟩
+    }
+
+    theorem ordinal(ex, out: CandidateExecution, id: ℕ, e: MemoryEvent, h: Next(ex, out, id, e)):
+        out.events(id).len() = ex.events(id).len() + 1 ∧ out.events(id).get(ex.events(id).len()) = Some(e)
+    {
+        rw(h.left);
+        have tail := nth_append_r(ex.events(id), [e], 0);
+        rw(plus_zero_right) in tail;
+        ⟨len_append(_, _), tail⟩
+    }
+}
+
+namespace SharedAccess {
+    // Unclamped Number integers always qualify for typed access.
+    // BigInt elements qualify only for sequentially consistent access.
+    fn flag(t: ArrayElement, typed: Bool, order: MemoryOrder) → Bool {
+        if typed {
+            match order {
+                SeqCst => t.is_unclamped_integer() || t.is_bigint(),
+                _ => t.is_unclamped_integer(),
+            }
+        } else {
+            false
+        }
+    }
+
+    theorem flag_exact(t: ArrayElement, typed: Bool, order: MemoryOrder):
+        (typed && t.no_tear(order)) = flag(t, typed, order)
+    {
+        match typed {
+            false => Refl(),
+            true => match order {
+                SeqCst => t.seq_cst,
+                OrderUnordered => t.unordered,
+                OrderInit => t.init.trans(t.unordered),
+            },
+        }
+    }
+
+    fn at_byte(
+        block: SharedBlock,
+        i: ℕ,
+        t: ArrayElement,
+        typed: Bool,
+        order: MemoryOrder,
+        agent: BufferAgent,
+        ex: CandidateExecution,
+    ) → SharedAccess {
+        SharedAccess::mk(agent.id, ex.events(agent.id).len(), order, typed && t.no_tear(order), block, i, t.row().size)
+    }
+
+    fn observe(ev: SharedAccess, ex: CandidateExecution, pick: ReadSource) → CandidateExecution {
+        ex.append(ev.agent, ReadSharedMemory(ev)).record(ev, pick(ev).bytes)
+    }
+
+    fn store(ev: SharedAccess, ex: CandidateExecution, bytes: List<u8>) → CandidateExecution {
+        ex.append(ev.agent, WriteSharedMemory(ev, bytes))
+    }
+
+    theorem observed(ev: SharedAccess, ex: CandidateExecution, pick: ReadSource):
+        ex.Next(ev.observe(ex, pick), ev.agent, ReadSharedMemory(ev))
+            ∧ ev.observe(ex, pick).chosen = ex.chosen ++ [ChosenValue::mk(ev, pick(ev).bytes)]
+            ∧ pick(ev).bytes.len() = ev.size
+    {
+        ⟨ex.next(ev.agent, ReadSharedMemory(ev)), Refl(), pick(ev).width⟩
+    }
+
+    theorem stored(ev: SharedAccess, ex: CandidateExecution, bytes: List<u8>):
+        ex.Next(ev.store(ex, bytes), ev.agent, WriteSharedMemory(ev, bytes)) ∧ ev.store(ex, bytes).chosen = ex.chosen
+    {
+        ⟨ex.next(ev.agent, WriteSharedMemory(ev, bytes)), Refl()⟩
+    }
+}
+
+namespace SharedBlock {
+    fn read_at(
+        block: SharedBlock,
+        i: ℕ,
+        t: ArrayElement,
+        typed: Bool,
+        order: ReadOrder,
+        agent: BufferAgent,
+        ex: CandidateExecution,
+    ) → SharedAccess {
+        SharedAccess::at_byte(block, i, t, typed, order.tag(), agent, ex)
+    }
+
+    theorem raw(
+        block: SharedBlock, i: ℕ, t: ArrayElement, typed: Bool, order: ReadOrder, agent: BufferAgent,
+        ex: CandidateExecution, pick: ReadSource,
+    ): block.get_raw_bytes(i, t, typed, order, agent, ex, pick)
+        = (pick(block.read_at(i, t, typed, order, agent, ex)).bytes,
+            block.read_at(i, t, typed, order, agent, ex).observe(ex, pick))
+    {
+        Refl()
+    }
+
+    theorem fresh(
+        block: SharedBlock, i: ℕ, t: ArrayElement, typed: Bool, order: ReadOrder, agent: BufferAgent,
+        ex: CandidateExecution, pick: ReadSource,
+    ): block.read_at(i, t, typed, order, agent, block.get_raw_bytes(i, t, typed, order, agent, ex, pick).snd)
+        ≠ block.read_at(i, t, typed, order, agent, ex)
+    {
+        let ev := block.read_at(i, t, typed, order, agent, ex);
+        let out := block.get_raw_bytes(i, t, typed, order, agent, ex, pick).snd;
+        have changed: out.events(agent.id).len() = ex.events(agent.id).len() + 1 :=
+            ex.ordinal(out, agent.id, ReadSharedMemory(ev), ev.observed(ex, pick).left).left;
+        λ eq => {
+            have same: out.events(agent.id).len() = ex.events(agent.id).len() :=
+                cong_fn(λ (e: SharedAccess) => e.ordinal, eq);
+            by omega
+        }
+    }
+}

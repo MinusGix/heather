@@ -33,6 +33,8 @@ from source import ALPHABET, BIGINT_TEXT, FORMAT_HEADERS, FORMAT, FORMAT_METHOD
 import rounding_probes
 import rounding_tree
 import element_tree
+import buffer_model
+import buffer_tree
 import raw_tree
 import element_model
 import element_table
@@ -41,7 +43,7 @@ import endian_examples
 import endian_probes
 import cast_examples
 import cast_probes
-from source import ELEMENT_HEADERS, TYPED_ARRAY, RAW_BYTES
+from source import BUFFER, ELEMENT_HEADERS, TYPED_ARRAY, RAW_BYTES
 import width_probes
 import division_probes
 import shift_probes
@@ -400,11 +402,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BIGINT_TEXT, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 216)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 225)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -456,8 +458,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (229, 1314))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (217, 1258, 50))
+        self.assertEqual((full["blocks"], full["steps"]), (238, 1374))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (226, 1318, 58))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -1063,6 +1065,97 @@ class SourceMap(unittest.TestCase):
         cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
+
+    def test_buffer_steps_pin_aliases_flags_and_event_links(self):
+        verify({BUFFER: self.generated[BUFFER]})
+        for name, before, after in (
+            ("AgentSignifier", "Signifier", "LittleEndian"),
+            ("IsDetachedBuffer", "*null*", "*undefined*"),
+            ("IsFixedLengthArrayBuffer", "MaxByteLength", "ByteLength"),
+            ("IsSharedArrayBuffer", "a Shared Data Block", "a Data Block"),
+            ("IsGrowableSharedArrayBuffer", " and ", " or "),
+            ("GetRawBytesFromSharedBlock", "_AR_.[[CandidateExecution]]", "_agent_.[[CandidateExecution]]"),
+            ("GetRawBytesFromSharedBlock", "whose [[AgentSignifier]]", "whose [[LittleEndian]]"),
+            ("GetRawBytesFromSharedBlock", "AgentSignifier()", "AgentSignifier(_AR_)"),
+            ("GetRawBytesFromSharedBlock", " and IsNoTear", " or IsNoTear"),
+            ("GetRawBytesFromSharedBlock", "let _noTear_ be *false*", "let _flag_ be *false*"),
+            ("GetRawBytesFromSharedBlock", "length _elementSize_", "length _byteIndex_"),
+            ("GetRawBytesFromSharedBlock", "[[NoTear]]: _noTear_", "[[NoTear]]: _isTypedArray_"),
+            ("GetRawBytesFromSharedBlock", "[[Event]]: _readEvent_", "[[Event]]: _execution_"),
+            ("GetRawBytesFromSharedBlock", "[[ChosenValue]]: _rawValue_", "[[ChosenValue]]: _readEvent_"),
+            ("GetRawBytesFromSharedBlock", "_eventsRecord_.[[EventList]]", "_execution_.[[EventList]]"),
+            ("ArrayBufferByteLength", "ArrayBufferByteLengthData", "ArrayBufferData"),
+            ("ArrayBufferByteLength", ", 0, ~biguint64~", ", 1, ~biguint64~"),
+            ("ArrayBufferByteLength", "~biguint64~", "~bigint64~"),
+            ("ArrayBufferByteLength", "*true*, _order_", "*false*, _order_"),
+            ("GetValueFromBuffer", "Assert: _block_", "Assert: _arrayBuffer_"),
+            ("GetValueFromBuffer", "(inclusive)", "(exclusive)"),
+            ("GetValueFromBuffer", "_byteIndex_ +", "_elementSize_ +"),
+            ("GetValueFromBuffer", "is not present", "is present"),
+            ("GetValueFromBuffer", "is _elementSize_", "is _byteIndex_"),
+            ("SetValueInBuffer", "is a BigInt if", "is a Number if"),
+            ("SetValueInBuffer", "NumericToRawBytes(_type_", "NumericToRawBytes(_order_"),
+            ("SetValueInBuffer", "[[Payload]]: _rawBytes_", "[[Payload]]: _value_"),
+            ("SetValueInBuffer", "[[ElementSize]]: _elementSize_", "[[ElementSize]]: _byteIndex_"),
+            ("SetValueInBuffer", "_block_[_byteIndex_]", "_block_[_elementSize_]"),
+        ):
+            rule = self.named[name]
+            bad = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(name=name, change=before):
+                self.assertNotEqual(rule.steps, bad.steps)
+                for action in (emit, lambda r: check_rule(r, self.interfaces)):
+                    with self.assertRaises(ValueError):
+                        action(bad)
+        rule = self.named["GetRawBytesFromSharedBlock"]
+        reorder = (*rule.steps[:-3], rule.steps[-2], rule.steps[-3], rule.steps[-1])
+        with self.assertRaises(ValueError):
+            emit(replace(rule, steps=reorder))
+
+    def test_buffer_aliases_are_local_and_shared_reads_are_typed(self):
+        for name in ("AgentSignifier", "GetRawBytesFromSharedBlock", "ArrayBufferByteLength",
+                     "GetValueFromBuffer", "SetValueInBuffer"):
+            rule = self.named[name]
+            renamed = replace(rule, steps=tuple(s.replace("_AR_", "_agentRecord_") for s in rule.steps))
+            self.assertNotEqual(renamed.steps, rule.steps)
+            self.assertEqual(emit(renamed), emit(rule))
+            check_rule(renamed, self.interfaces)
+        rule = self.named["GetValueFromBuffer"]
+        alias = replace(rule, steps=tuple(s.replace("_AR_", "_block_") for s in rule.steps))
+        with self.assertRaises(ValueError):
+            emit(alias)
+        shared = self.interfaces["GetRawBytesFromSharedBlock"]
+        self.assertEqual(shared.inputs, ("SharedBlock", "Index", "ArrayElement", "Boolean", "ReadOrder"))
+        read, write = (self.interfaces[n] for n in ("GetValueFromBuffer", "SetValueInBuffer"))
+        self.assertEqual((read.required, write.required), (5, 6))
+        self.assertEqual((read.inputs[-2], write.inputs[-2]), ("ReadOrder", "MemoryOrder"))
+        for rule in self.index["rules"]:
+            if rule["name"] in ("ArrayBufferByteLength", "GetValueFromBuffer"):
+                site, = [c for s in rule["steps"] for c in s["calls"] if c["name"] == "GetRawBytesFromSharedBlock"]
+                arg = site["arguments"][0]
+                self.assertEqual((arg["inferred"], arg["expected"], arg["refine"]), ("SharedBlock", "SharedBlock", False))
+
+    def test_esmeta_buffer_fields_prose_and_broad_types(self):
+        for name in ("ArrayBufferByteLength", "GetValueFromBuffer", "SetValueInBuffer", "GetRawBytesFromSharedBlock"):
+            rule = self.named[name]
+            broad = rule.header.replace("a non-negative integer", "a math value")
+            self.assertIn("natural number", check_header(rule, broad))
+            with self.assertRaisesRegex(ValueError, "signature mismatch"):
+                check_header(rule, broad, strict=True)
+            with self.assertRaises(ValueError):
+                check_header(rule, broad.replace("~unordered~", "~init~"))
+        rule = self.named["AgentSignifier"]
+        var = {"Variable": {"name": "AR", "nt": None}}
+        owner = {"Access": {"base": var, "name": "Signifier", "kind": {"Field": {}}, "form": {"Dot": {}}}}
+        steps = [{"LetStep": {"variable": var, "expr": {"ReferenceExpression": {"ref": {"AgentRecord": {}}}}}},
+                 {"ReturnStep": {"expr": {"ReferenceExpression": {"ref": owner}}}}]
+        body = {"BlockStep": {"block": {"StepBlock": {
+            "steps": [{"SubStep": {"directive": None, "step": s}} for s in steps]}}}}
+        self.assertEqual(buffer_tree.compare(rule, body, [], []), [])
+        with self.assertRaisesRegex(ValueError, "unaccounted"):
+            buffer_tree.compare(rule, body, ["ignored"], [])
+        owner["Access"]["name"] = "LittleEndian"
+        with self.assertRaisesRegex(ValueError, "buffer step 2"):
+            buffer_tree.compare(rule, body, [], [])
 
     def test_byte_sources_bind_exact_formats_and_conversions(self):
         verify({RAW_BYTES: self.generated[RAW_BYTES]})
@@ -1985,7 +2078,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 216, "steps": 1258, "tests": 438, "assertions": 50, "calls": 471,
+            "rules": 225, "steps": 1318, "tests": 457, "assertions": 58, "calls": 488,
             "propagate": 296, "normal": 14, "refinements": 113, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -4908,6 +5001,40 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_buffer_comparison_compiles_changed_boolean_branches(self):
+        path = self.directory / "buffer_change.hthr"
+        rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
+        for name, old, new, needle in [
+            ("IsFixedLengthArrayBuffer", "return *false*", "return *true*", "{ true }"),
+            ("GetRawBytesFromSharedBlock", "let _noTear_ be *true*", "let _noTear_ be *false*",
+             "let no_tear := false;"),
+        ]:
+            with self.subTest(name=name):
+                rule = rules[name]
+                changed = replace(rule, steps=tuple(line.replace(old, new) for line in rule.steps))
+                source = "import self::array_buffer;\n" + buffer_model.comparison(changed)
+                self.assertIn(needle, source)
+                # The new operation must type check by itself.
+                path.write_text(source.split("theorem compare_buffer_")[0], encoding="utf-8")
+                valid = self.check(path.name)
+                self.assertEqual(valid.returncode, 0, valid.stdout)
+                path.write_text(source, encoding="utf-8")
+                result = self.check(path.name)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("`Refl()` proves an equality only", result.stdout)
+
+    def test_buffer_events_require_the_right_bytes_and_the_right_agent(self):
+        for before, after, law in [
+            ("index + size), ex))", "index + size + 1), ex))", "local_buffer.hthr"),
+            ("put_window(index, bytes)", "put_window(index + 1, bytes)", "local_buffer.hthr"),
+            ("ex.events(who).len(), order.tag()", "0, order.tag()", "buffer_events.hthr"),
+            ("logged.record(event, bytes)", "logged.record(event, [])", "buffer_events.hthr"),
+            ("WriteSharedMemory(event, bytes)", "WriteSharedMemory(event, [])", "shared_buffer.hthr"),
+            ("EBigUint64, true, order", "EBigUint64, false, order", "shared_buffer.hthr"),
+        ]:
+            with self.subTest(change=before):
+                self.reject_mutation(BUFFER, before, after, law)
 
     def test_one_string_needs_both_the_table_and_the_two_parsers(self):
         # A different Number conversion still has exactly the right type.

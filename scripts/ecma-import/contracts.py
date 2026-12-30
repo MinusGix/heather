@@ -13,7 +13,7 @@ from call_sites import calls
 from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "c902df4ad50d98d52780bc0b0ceb370fd7214cf327d180e998ac069808003312"
+PIN = "1afd29f2f099c8dcbf477a8abe3e762d74e79a5f95ca1ece63509ef0c23f89fd"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -95,6 +95,10 @@ def pinned(path=PATH):
 TYPES = {
     "a List of byte values": "List<u8>", "a Number or a BigInt": "Number|BigInt",
     "a TypedArray": "TypedArray", "a TypedArray element type": "ArrayElement",
+    "an ArrayBuffer or SharedArrayBuffer": "ArrayBuffer",
+    "an ArrayBuffer or a SharedArrayBuffer": "ArrayBuffer",
+    "a Shared Data Block": "SharedBlock", "an agent signifier": "AgentId",
+    "~seq-cst~ or ~unordered~": "ReadOrder",
     "~seq-cst~, ~unordered~, or ~init~": "MemoryOrder",
     "0 or 1": "BinaryDigit", "`&amp;`, `^`, or `|`": "BitwiseOperator",
     "an internal slot name": "SlotName",

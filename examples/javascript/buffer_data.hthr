@@ -1,0 +1,153 @@
+// The buffer object and a shared data block are different types.
+// An ordinary block owns a concrete byte list. A shared access instead
+// contributes an event to a candidate execution.
+import self::raw_bytes;
+import std::data::list::window;
+
+struct SharedBlock {
+    id: ℕ,
+    capacity: ℕ,
+}
+
+// A growable shared buffer has two blocks. The length block always
+// has eight bytes. The data block has the maximum capacity.
+inductive ArrayBuffer {
+    DetachedBuffer(limit: Option<ℕ>),
+    LocalBuffer(bytes: List<u8>, limit: Option<ℕ>),
+    SharedBuffer(block: SharedBlock, length_id: Option<ℕ>),
+}
+
+namespace ArrayBuffer {
+    fn capacity(b: ArrayBuffer) → ℕ {
+        match b {
+            DetachedBuffer(_) => 0,
+            LocalBuffer(bytes, _) => bytes.len(),
+            SharedBuffer(block, _) => block.capacity,
+        }
+    }
+
+    fn local(b: ArrayBuffer) → Option<List<u8> × Option<ℕ>> {
+        match b {
+            LocalBuffer(bytes, limit) => Some((bytes, limit)),
+            _ => None,
+        }
+    }
+
+    fn shared(b: ArrayBuffer) → Option<SharedBlock> {
+        match b {
+            SharedBuffer(block, _) => Some(block),
+            _ => None,
+        }
+    }
+
+    fn length_block(b: ArrayBuffer) → Option<SharedBlock> {
+        match b {
+            SharedBuffer(_, Some(id)) => Some(SharedBlock::mk(id, 8)),
+            _ => None,
+        }
+    }
+
+    fn has_maximum(b: ArrayBuffer) → Bool {
+        match b {
+            DetachedBuffer(Some(_)) => true,
+            LocalBuffer(_, Some(_)) => true,
+            SharedBuffer(_, Some(_)) => true,
+            _ => false,
+        }
+    }
+
+    fn has_length_block(b: ArrayBuffer) → Bool {
+        match b {
+            SharedBuffer(_, Some(_)) => true,
+            _ => false,
+        }
+    }
+}
+
+struct BufferAgent {
+    id: ℕ,
+    little: Bool,
+}
+
+fn BufferAgent::byte_order(agent: BufferAgent, explicit: Option<Bool>) → Bool {
+    match explicit {
+        Some(bit) => bit,
+        None => agent.little,
+    }
+}
+
+// An initialization is a write. It is never a read order.
+inductive ReadOrder {
+    SequentialRead,
+    UnorderedRead,
+}
+
+fn ReadOrder::tag(order: ReadOrder) → MemoryOrder {
+    match order {
+        SequentialRead => SeqCst,
+        UnorderedRead => OrderUnordered,
+    }
+}
+
+// The position in the agent's event list distinguishes repeated
+// reads of exactly the same location, even with the same order.
+struct SharedAccess {
+    agent: ℕ,
+    ordinal: ℕ,
+    order: MemoryOrder,
+    no_tear: Bool,
+    block: SharedBlock,
+    index: ℕ,
+    size: ℕ,
+}
+
+inductive MemoryEvent {
+    ReadSharedMemory(access: SharedAccess),
+    WriteSharedMemory(access: SharedAccess, payload: List<u8>),
+}
+
+struct ChosenValue {
+    event: SharedAccess,
+    bytes: List<u8>,
+}
+
+struct CandidateExecution {
+    events: ℕ → List<MemoryEvent>,
+    chosen: List<ChosenValue>,
+}
+
+namespace CandidateExecution {
+    fn initial → CandidateExecution { CandidateExecution::mk(λ _ => [], []) }
+
+    fn append(ex: CandidateExecution, who: ℕ, e: MemoryEvent) → CandidateExecution {
+        CandidateExecution::mk(λ id => if id == who { ex.events(id) ++ [e] } else { ex.events(id) }, ex.chosen)
+    }
+
+    fn record(ex: CandidateExecution, access: SharedAccess, bytes: List<u8>) → CandidateExecution {
+        CandidateExecution::mk(ex.events, ex.chosen ++ [ChosenValue::mk(access, bytes)])
+    }
+}
+
+// A choice is indexed by the actual event, so a read cannot silently
+// reuse the preceding read's observation. Global execution validity
+// is a separate predicate in the ECMAScript memory model.
+struct Observation(e: SharedAccess) {
+    bytes: List<u8>,
+    width: bytes.len() = e.size,
+}
+
+fn ReadSource → Sort { ∀ e: SharedAccess, Observation(e) }
+
+fn Numeric::byte_length(v: Numeric) → Option<ℕ> {
+    match v {
+        AsBigInt(OfNat(n)) => Some(n),
+        _ => None,
+    }
+}
+
+fn Numeric::has_kind(v: Numeric, big: Bool) → Bool {
+    match v {
+        AsBigInt(_) => big,
+        AsNumber(_) => ! big,
+    }
+}

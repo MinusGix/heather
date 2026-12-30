@@ -68,6 +68,13 @@ def calls(line):
     if "(" in line and (math_only(line) or mathematical_return(line) or mathematical_guard(line)
                         or mathematical_step(line) or mathematical_shift(line) or math_step(line) or rounding_step(line)):
         return []
+    # The two parenthesized range bounds in GetValueFromBuffer
+    # are annotations, not calls. Check the complete shape, including
+    # the repeated lower bound, before skipping them.
+    if re.fullmatch(
+            rf"1\. Let {VAR} be a List whose elements are bytes from {VAR} at indices in the interval from "
+            rf"({VAR}) \(inclusive\) to \1 \+ {VAR} \(exclusive\)\.", line.lstrip()):
+        return []
     found = []
     openings = set()
     markers = set()
@@ -80,6 +87,11 @@ def calls(line):
                 markers.add(match.start("marker"))
             start = match.start("base" if base and pattern == DIRECT else "name")
             if pattern == SYNTAX:
+                # This selects a record by agent signifier. The actual
+                # call is AgentSignifier() later on the same line.
+                if (name == "Record" and line[:match.start("name")].endswith("the Agent Events ")
+                        and line[match.end():].startswith(".[[EventsRecords]] whose [[AgentSignifier]] is ")):
+                    continue
                 args = (match["arg"],) if match["arg"] else ()
                 end = match.end()
                 kind = "syntax"

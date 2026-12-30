@@ -20,9 +20,10 @@ import unicode_model
 import index_model
 import index_format
 import element_model
+import buffer_model
 import raw_model
 from element_table import XREF
-from source import ELEMENT_HEADERS, RAW_HEADERS, RAW_READ, RAW_WRITE
+from source import BUFFER_HEADERS, GROWABLE, ELEMENT_HEADERS, RAW_HEADERS, RAW_READ, RAW_WRITE
 import radix_draft
 from source import FORMAT_METHOD
 import safe_notes
@@ -53,6 +54,7 @@ WEB_RULES = {
 }
 # Only the unmodified 2025 edition. A changed candidate needs its own
 # review. Never treat an internal slot and a method as interchangeable.
+ADDED = UPSERT | {GROWABLE: "IsGrowableSharedArrayBuffer"}
 ES2025 = "525626fffc5737ad2eab8898f36e2a29189ada2d31316cc5beffeea1b4122321"
 CALL_METHOD = Correction(
     TYPEOF, "UnaryExpression : `typeof` UnaryExpression",
@@ -219,6 +221,7 @@ import number_width;
 import math_round;
 import typed_array;
 import raw_bytes;
+import array_buffer;
 import bigint_text;
 import bigint_arithmetic;
 import bigint_partial;
@@ -248,10 +251,10 @@ import references;"""]
     if digest == ES2025:
         text = expand_coercible(expand_table(text))
         # The projection to the two lists is the same on shared inputs.
-        headers = {k: v for k, v in HEADERS.items() if k not in UPSERT}
+        headers = {k: v for k, v in HEADERS.items() if k not in ADDED}
         headers["sec-requireobjectcoercible"] = "RequireObjectCoercible ( " + ARGUMENT + VALUE_RESULT
         headers[INITIALIZE] = headers[INITIALIZE].replace(" or a built-in function object", "")
-        parts.extend(f"// No earlier body for {name}." for name in UPSERT.values())
+        parts.extend(f"// No earlier body for {name}." for name in ADDED.values())
         note = "For InitializeInstanceElements, the earlier constructor must be an ECMAScript function object."
         if restrictions is not None:
             restrictions.append(note)
@@ -377,6 +380,9 @@ import references;"""]
         if rule.clause == DATE and helper:
             parts.append(draft.comparison(helper, rule))
             continue
+        if rule.clause in BUFFER_HEADERS:
+            parts.append(buffer_model.comparison(rule, earlier=digest == ES2025))
+            continue
         if rule.clause in RAW_HEADERS:
             parts.append(raw_model.comparison(rule))
             continue
@@ -414,9 +420,9 @@ def review(candidate, diff):
     rules = read_algorithms(released)
     verify(generate(rules, CORRECTIONS))
     before = clauses(released)
-    # Only the exact ES2025 pin predates these two additions. A
+    # Only the exact ES2025 pin predates these additions. A
     # missing clause in another candidate is still an extraction error.
-    absent = UPSERT if hashlib.sha256(candidate).hexdigest() == ES2025 else {}
+    absent = ADDED if hashlib.sha256(candidate).hexdigest() == ES2025 else {}
     for clause, name in absent.items():
         print(f"Added since the candidate edition: {name} (#{clause}).")
         del before[clause]

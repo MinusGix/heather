@@ -1,0 +1,107 @@
+// Ordinary writes touch exactly one byte interval, at any offset.
+import self::array_buffer;
+
+theorem ArrayElement::kind(t: ArrayElement, n: JSNumber, z: ℤ): t.numeric(n, z).has_kind(t.is_bigint()) = true {
+    match t {
+        _ => Refl(),
+    }
+}
+
+namespace ArrayBuffer {
+    theorem read_local(
+        data: List<u8>, limit: Option<ℕ>, i: ℕ, t: ArrayElement, typed: Bool, order: ReadOrder, endian: Option<Bool>,
+        agent: BufferAgent, ex: CandidateExecution, pick: ReadSource,
+        fit: i + t.row().size <= data.len(),
+    ): LocalBuffer(data, limit).get_value(i, t, typed, order, endian, agent, ex, pick) =
+        Some((t.from_raw_bytes(data.window(i, i + t.row().size), agent.byte_order(endian)), ex))
+    {
+        let bytes := data.window(i, i + t.row().size);
+        let value := t.from_raw_bytes(bytes, agent.byte_order(endian));
+        have width: bytes.len() = t.row().size :=
+            len_window(data, i, i + t.row().size, fit).trans(window_width(i, t.row().size));
+        have good: (if ! Nat::le_bool(i + t.row().size, data.len()) { None } else if bytes.len() == t.row().size { Some((value, ex)) } else { None }) = Some((value, ex)) := {
+            rw(leb_true(fit), width, same_self);
+            Refl()
+        };
+        good
+    }
+
+    theorem write_local(
+        data: List<u8>, limit: Option<ℕ>, i: ℕ, t: ArrayElement, v: Numeric, typed: Bool, order: MemoryOrder,
+        endian: Option<Bool>, agent: BufferAgent, ex: CandidateExecution, nan: Interchange::Choices, bytes: List<u8>,
+        fit: i + t.row().size <= data.len(),
+        kind: v.has_kind(t.is_bigint()) = true,
+        result: t.to_raw_bytes(v, agent.byte_order(endian), nan) = Some(bytes),
+    ): LocalBuffer(data, limit).set_value(i, t, v, typed, order, endian, agent, ex, nan) =
+        Some((LocalBuffer(data.put_window(i, bytes), limit), ex))
+    {
+        have good: (if ! Nat::le_bool(i + t.row().size, data.len()) || ! v.has_kind(t.is_bigint()) {
+            None
+        } else {
+            let xs <- t.to_raw_bytes(v, agent.byte_order(endian), nan);
+            Some((LocalBuffer(data.put_window(i, xs), limit), ex))
+        }) = Some((LocalBuffer(data.put_window(i, bytes), limit), ex)) := {
+            rw(leb_true(fit), kind, result);
+            Refl()
+        };
+        good
+    }
+
+    // Items in the interval are exactly the payload. Bytes outside it
+    // and the length of the block are independent of the new value.
+    fn Frame(data, out, payload: List<u8>, i: ℕ) → Sort {
+        out.len() = data.len()
+            ∧ (∀ j < payload.len(), out.get(i + j) = payload.get(j))
+            ∧ (∀ j < i, out.get(j) = data.get(j))
+            ∧ ∀ j: ℕ, i + payload.len() <= j → out.get(j) = data.get(j)
+    }
+
+    theorem frame(
+        data, payload: List<u8>, i: ℕ,
+        fit: i + payload.len() <= data.len(),
+    ): Frame(data, data.put_window(i, payload), payload, i) {
+        have left: i <= data.len() := by omega;
+        have room: payload.len() <= data.drop(i).len() := { rw(len_drop); by omega };
+        ⟨len_put_window(data, i, payload, room),
+            λ j inside => nth_put_window(data, i, payload, j, left, inside),
+            λ j before => nth_put_window_before(data, i, payload, j, left, before),
+            λ j after => nth_put_window_after(data, i, payload, j, left, after)⟩
+    }
+
+    theorem outside(
+        data, out, payload: List<u8>, i, j, w: ℕ,
+        changed: Frame(data, out, payload, i),
+        fit: j + w <= data.len(),
+        apart: j + w <= i ∨ i + payload.len() <= j,
+    ): out.window(j, j + w) = data.window(j, j + w) {
+        have fit2: j + w <= out.len() := { rw(changed.left); fit };
+        have before := changed.right.right.left;
+        have after := changed.right.right.right;
+        have width := len_window(out, j, j + w, fit2);
+        ext_nth(_, _, width.trans(len_window(data, j, j + w, fit).symm), λ k inside => {
+            rw(width) in inside;
+            have here: j + k < j + w := by omega;
+            rw(nth_window(out, here), nth_window(data, here));
+            match apart {
+                Inl(lo) => before(j + k, by omega),
+                Inr(hi) => after(j + k, by omega),
+            }
+        })
+    }
+
+    theorem disjoint_read(
+        data, out, payload: List<u8>, i, j: ℕ, limit: Option<ℕ>, t: ArrayElement, typed: Bool, order: ReadOrder,
+        endian: Option<Bool>, agent: BufferAgent, ex: CandidateExecution, pick: ReadSource,
+        changed: Frame(data, out, payload, i),
+        fit: j + t.row().size <= data.len(),
+        apart: j + t.row().size <= i ∨ i + payload.len() <= j,
+    ): LocalBuffer(out, limit).get_value(j, t, typed, order, endian, agent, ex, pick)
+        = LocalBuffer(data, limit).get_value(j, t, typed, order, endian, agent, ex, pick)
+    {
+        have bound: j + t.row().size <= out.len() := { rw(changed.left); fit };
+        rw(read_local(out, limit, j, t, typed, order, endian, agent, ex, pick, bound),
+            read_local(data, limit, j, t, typed, order, endian, agent, ex, pick, fit),
+            outside(data, out, payload, i, j, t.row().size, changed, fit, apart));
+        Refl()
+    }
+}

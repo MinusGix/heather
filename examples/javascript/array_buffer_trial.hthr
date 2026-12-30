@@ -1,0 +1,71 @@
+// Retest the minimal distinguishing string through both generated
+// buffer operations. The offset, contents and byte order may vary by lane.
+import self::buffer_roundtrip;
+import self::array_unique;
+
+namespace ArrayTrial {
+    struct Trial {
+        data: List<u8>,
+        limit: Option<ℕ>,
+        index: ℕ,
+        endian: Option<Bool>,
+        agent: BufferAgent,
+        ex: CandidateExecution,
+        nan: Interchange::Choices,
+        pick: ReadSource,
+    }
+
+    fn trial(test: Trial, t: ArrayElement, v: Numeric) → Option<Value> {
+        LocalBuffer(test.data, test.limit).write_read(test.index, t, v, test.endian,
+            test.agent, test.ex, test.nan, test.pick)
+    }
+
+    fn Room(f: ArrayElement → Trial) → Sort {
+        ∀ t: ArrayElement, f(t).index + t.row().size <= f(t).data.len()
+    }
+
+    fn Buffered(s: JSString, p: NumericText::Policy, f: ArrayElement → Trial) → Sort {
+        ∃ z: ℤ, s.to_bigint() = Some(z) ∧ ∃ read: ArrayElement → Value,
+            (∀ t: ArrayElement, trial(f(t), t, t.numeric(s.to_number(p), z)) = Some(read(t)))
+                ∧ ∀ t, u: ArrayElement, read(t).object_is(read(u)) → t = u
+    }
+
+    theorem buffered(
+        s: JSString, p: NumericText::Policy, f: ArrayElement → Trial,
+        room: Room(f),
+    ): Buffered(s, p, f) ↔ Distinguishes(s, p) {
+        have value: ∀ t: ArrayElement, ∀ z: ℤ,
+            trial(f(t), t, t.numeric(s.to_number(p), z)) = Some(t.project(s.to_number(p), z)) := λ t z =>
+            ArrayBuffer::observe(f(t).data, f(t).limit, f(t).index, t, s.to_number(p), z,
+                f(t).endian, f(t).agent, f(t).ex, f(t).nan, f(t).pick, room(t));
+        ⟨
+            λ views => {
+                have ⟨z, hit, read, seen, good⟩ := views;
+                have same: ∀ t: ArrayElement, t.project(s.to_number(p), z) = read(t) :=
+                    λ t => Option::some_inj(value(t, z).symm.trans(seen(t)));
+                ⟨z, hit, λ t u tie => { rw(same(t), same(u)) in tie; good(t, u, tie) }⟩
+            },
+            λ pair => {
+                have ⟨z, hit, good⟩ := pair;
+                ⟨z, hit, λ t => t.project(s.to_number(p), z), λ t => value(t, z), good⟩
+            },
+        ⟩
+    }
+
+    theorem twelve_buffered(p: NumericText::Policy, f: ArrayElement → Trial, room: Room(f)): Buffered(input, p, f) {
+        buffered(input, p, f, room).mpr(twelve(p))
+    }
+
+    theorem unique_buffered(s: JSString, p: NumericText::Policy, f: ArrayElement → Trial, room: Room(f)):
+        (Buffered(s, p, f)
+            ∧ s.value.len() <= input.value.len()
+            ∧ (∃ z: ℤ, s.to_bigint() = Some(z) ∧ z.nat_abs() <= target.nat_abs()))
+            ↔ s = input
+    {
+        have same := buffered(s, p, f, room);
+        ⟨λ v => unique(s, p).mp(⟨same.mp(v.left), v.right⟩), λ eq => {
+            have ok := unique(s, p).mpr(eq);
+            ⟨same.mpr(ok.left), ok.right⟩
+        }⟩
+    }
+}

@@ -24,6 +24,8 @@ def access(node):
 def expression(node):
     kind, = node
     data = node[kind]
+    if kind == "ReferenceExpression" and data["ref"] == {"AgentRecord": {}}:
+        return "the Agent Record of the surrounding agent"
     if kind == "ReferenceExpression" and data["ref"] == {"CurrentRealmRecord": {}}:
         return "the current Realm Record"
     if kind == "ReferenceExpression" and "IntrinsicObject" in data["ref"]:
@@ -119,8 +121,9 @@ def expression(node):
         items = unwrap(data["form"], "LiteralSyntax")["entries"]
         return "« " + ", ".join(map(expression, items)) + " »"
     if kind == "RecordExpression":
-        require(data["tname"] in ("PropertyDescriptor", "Reference Record", "PrivateElement", "Record"), "unknown record")
-        prefix = None if data["tname"] == "PrivateElement" else "the"
+        plain = ("PrivateElement", "ReadSharedMemory", "WriteSharedMemory", "Chosen Value Record")
+        require(data["tname"] in ("PropertyDescriptor", "Reference Record", "Record", *plain), "unknown record")
+        prefix = None if data["tname"] in plain else "the"
         require(data["form"] == {"SyntaxLiteral": {"prefix": prefix}}, "expected a record literal")
         fields = [f"[[{unwrap(key, 'FieldLiteral')['name']}]]: {expression(value)}" for key, value in data["fields"]]
         return ("the " if prefix else "") + data["tname"] + " { " + ", ".join(fields) + " }"
@@ -144,7 +147,8 @@ def condition(node):
         require(type(data["negation"]) is bool and data["form"] == {"InternalSlot": {}} and data["tyOpt"] is None,
                 "expected an internal slot check")
         field, = data["field"]
-        verb = "does not have an" if data["negation"] else "has a"
+        article = "an" if expression(field).startswith("[[ArrayBuffer") else "a"
+        verb = "does not have an" if data["negation"] else "has " + article
         return f"_{variable(data['ref'])}_ {verb} {expression(field)} internal slot"
     if kind == "BinaryCondition":
         op, = data["op"]
