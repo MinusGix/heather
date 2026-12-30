@@ -11,6 +11,14 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
 
+def mappings(cc):
+    """Logical paths in a CompCert x86_64-linux build with bundled Flocq and MenhirLib."""
+    load = []
+    for name in "lib common x86_64 x86 backend cfrontend driver cparser export".split():
+        load.extend(["-R", cc / name, "compcert." + name])
+    return [*load, "-R", cc / "flocq", "Flocq", "-R", cc / "MenhirLib", "MenhirLib"]
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("compcert", type=Path, help="configured and built with -clightgen")
@@ -19,11 +27,7 @@ def main():
     cli.add_argument("--cn", action="store_true", help="also verify copy_bytes with CN and compare the two exports")
     opt = cli.parse_args()
     cc = opt.compcert.resolve()
-    load = []
-    # Same mappings as this CompCert build, with bundled Flocq and MenhirLib.
-    for name in "lib common x86_64 x86 backend cfrontend driver cparser export".split():
-        load.extend(["-R", cc / name, "compcert." + name])
-    load += ["-R", cc / "flocq", "Flocq", "-R", cc / "MenhirLib", "MenhirLib"]
+    load = mappings(cc)
     targets = {
         "Search": ROOT / "bench/programs/find_byte/find_byte.c",
         "Copy": ROOT / "bench/programs/copy_bytes/copy_bytes.c",

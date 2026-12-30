@@ -69,7 +69,7 @@ def run_compiler(tool, args, mode, src, dst):
     return {"ok": p.returncode == 0, "diagnostic": (p.stderr or p.stdout).strip()[:1024]}
 
 
-def profiles(tools):
+def profiles(tools, compcert):
     gcc = os.environ.get("GCC", "gcc")
     clang = os.environ.get("CLANG", "clang")
     for tool in tools:
@@ -85,15 +85,19 @@ def profiles(tools):
         elif tool == "cl":
             yield "msvc", "cl", ["/std:c17", "/Zc:preprocessor"], "cl"
         elif tool == "clightgen":
-            headers = ["-I" + os.environ["CCOMP_INC"]] if "CCOMP_INC" in os.environ else []
+            path = compcert / "clightgen" if compcert else os.environ.get("CLIGHTGEN", tool)
+            headers = compcert / "runtime/include" if compcert else os.environ.get("CCOMP_INC")
             for form in ("-normalize", "-csyntax"):
-                yield tool + form, os.environ.get("CLIGHTGEN", tool), ["-std=c18", form, *headers], tool
+                flags = ["-std=c18", form]
+                if headers:
+                    flags.append("-I" + str(headers))
+                yield tool + form, str(path), flags, tool
         elif tool == "cerberus":
             for std in ("c11", "gnu11", "gnu23"):
                 yield tool + "-" + std, os.environ.get("CERBERUS", tool), ["--std=" + std], tool
 
 
-def measure(label, tool, args, mode, directory, zlib):
+def measure(label, tool, args, mode, directory, zlib, compcert):
     flag = ["-version"] if mode == "clightgen" else ["--version"]
     if label == "clang-cl":
         flag = [*args[:2], *flag]
@@ -121,6 +125,20 @@ def measure(label, tool, args, mode, directory, zlib):
         row["zlib_flags"] = flags
         row["zlib"] = {name: run_compiler(tool, [*args, *flags], mode, zlib / (name + ".c"),
                                           directory / ("z_" + name + suffix)) for name in ZLIB}
+    if mode == "clightgen" and compcert:
+        from rocq.check import mappings
+        # Check only successfully exported corpus files. A failed exporter
+        # can still leave a partial .v file behind.
+        load = mappings(compcert)
+        for group, prefix in (("programs", ""), ("zlib", "z_")):
+            for name, result in row.get(group, {}).items():
+                if result["ok"]:
+                    path = directory / (prefix + name + suffix)
+                    subprocess.run(["coqc", *load, path.name], check=True, cwd=directory)
+                    result["coqc"] = True
+        total = sum(result.get("coqc", False) for group in ("programs", "zlib")
+                    for result in row.get(group, {}).values())
+        print(label, "coqc checked", total, "exports", flush=True)
     for i, (feature, text) in enumerate(PROBES.items()):
         row["probes"][feature] = probe(f"probe{i}", text)
     if mode in ("cc", "cl"):
@@ -182,15 +200,21 @@ def main():
     cli.add_argument("tools", nargs="+", choices=("gcc", "clang", "mingw", "cl", "clightgen", "cerberus", "reader"))
     cli.add_argument("-o", "--output", type=Path, required=True)
     cli.add_argument("--zlib", type=Path, help="also measure the 15 zlib 1.3.2 library files")
+    cli.add_argument("--compcert", type=Path,
+                     help="use clightgen from this CompCert source build and coqc-check its corpus exports")
     options = cli.parse_args()
+    if options.compcert:
+        if "clightgen" not in options.tools:
+            cli.error("--compcert requires the clightgen profile")
+        options.compcert = options.compcert.resolve()
     data = {"sources": {name: sha256(p.read_bytes()) for name, p in corpus()},
             "profiles": {}}
     if options.zlib:
         data["zlib_sources"] = {name: sha256((options.zlib / (name + ".c")).read_bytes()) for name in ZLIB}
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as scratch:
-        for label, tool, args, mode in profiles(options.tools):
-            row = measure(label, tool, args, mode, Path(scratch) / label, options.zlib)
+        for label, tool, args, mode in profiles(options.tools, options.compcert):
+            row = measure(label, tool, args, mode, Path(scratch) / label, options.zlib, options.compcert)
             data["profiles"][label] = row
             missed = [name for name, v in row["programs"].items() if not v["ok"]]
             print(label, len(PROGRAMS) - len(missed), "/", len(PROGRAMS), "outside:", *missed, flush=True)
