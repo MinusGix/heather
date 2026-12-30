@@ -21,8 +21,7 @@ use heather_trace as trace;
 use routines::{Choice, Stuck};
 use std::{cell::{Cell, RefCell}, collections::BTreeSet};
 
-pub(crate) use types::{Argument, Call, Compiled, Param, Proofs, Type, Wishes};
-pub(crate) use compile::make;
+pub(crate) use types::{Compiled, Param, Proofs, Type, Wishes};
 pub(super) use compile::{build, report, short};
 pub(super) use types::{bad_name, valid};
 use types::*;
@@ -39,7 +38,7 @@ const QUESTIONS: &str = "the questions";
 
 /// The modules that a proof is written with, and then those for an object file.
 const LIBRARY: [&[&str]; 4] = [&["native", "native"], &["native", "forms"], &["native", "copies"], &["native", "machine", "names"]];
-const OBJECT: [&[&str]; 11] = [&["native", "guard"], &["native", "object", "format"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"], &["native", "object", "header"], &["native", "object", "rust"], &["native", "c_abi", "sound"], &["native", "executable", "runs"], &["native", "executable", "outcome"]];
+const OBJECT: [&[&str]; 9] = [&["native", "guard"], &["native", "object", "format"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"], &["native", "object", "header"], &["native", "object", "rust"], &["native", "c_abi", "sound"]];
 
 /// What tells what the optimizer did, and which facts would have helped it.
 const REPORT: &[&str] = &["native", "optimize", "report"];

@@ -11,27 +11,7 @@ impl Type {
             Self::Buffer(bits) => format!("Native::Ty::buffer(Native::Width::w{bits})"),
         }
     }
-
-    /// How many registers it takes.
-    pub fn words(self) -> usize { if matches!(self, Self::Buffer(_)) { 2 } else { 1 } }
 }
-
-/// What `heather run` passes for a value.
-pub(crate) enum Argument { Bit(bool), Word(u64), Buffer(Vec<u64>) }
-
-impl Argument {
-    pub(super) fn written(&self) -> String {
-        let word = |n: &u64| format!("BitVec::of_nat({n})");
-        match self {
-            Self::Bit(bit) => bit.to_string(),
-            Self::Word(n) => word(n),
-            Self::Buffer(items) => lines(items.chunks(32).map(|line| format!("[{}]", line.iter().map(word).collect::<Vec<_>>().join(", ")))),
-        }
-    }
-}
-
-/// What to call a function with, once its type is known.
-pub(crate) type Call<'a> = &'a dyn Fn(&Compiled<'_>) -> Result<Vec<Argument>, String>;
 
 /// A parameter in the source, and what a call passes for it. Proofs have nothing.
 pub(crate) struct Param {

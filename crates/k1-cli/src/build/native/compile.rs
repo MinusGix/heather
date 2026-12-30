@@ -181,11 +181,7 @@ pub(super) fn ask_native<'c>(client: &'c Client<'_>, about: &str, source: &str) 
 
 /// Compile the functions, put them in an object file, and have the kernel
 /// check the proof about it.
-pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'a>], wishes: Wishes<'_>, call: Option<Call<'_>>) -> Result<Made<'a>, String> {
-    make_with(workspace, exports, wishes, call, &|choice| wishes.questions(roots, exports, choice))
-}
-
-pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishes: Wishes<'_>, call: Option<Call<'_>>, questions: &dyn Fn(&Choice) -> Result<Questions, String>) -> Result<Made<'a>, String> {
+pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishes: Wishes<'_>, questions: &dyn Fn(&Choice) -> Result<Questions, String>) -> Result<Made<'a>, String> {
     let probe = |questions: &Questions| -> Option<String> {
         let mut decls = String::new();
         for (i, (export, module)) in exports.iter().zip(&questions.modules).enumerate() {
@@ -211,8 +207,6 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
         let mut code = Code::default();
         let mut functions = exports.iter().zip(&questions.modules).map(|(export, module)| questions.read(client, export, module, &mut code)).collect::<io::Result<Vec<_>>>()?;
         questions.read_externs(client, &mut code)?;
-        // `heather run` calls the only one.
-        let given = call.map(|call| call(&functions[0])).transpose().map_err(io::Error::other)?;
         let mut natives_src: String = functions.iter().map(|f| natives(f, &code)).collect();
         for ext in &code.externs { natives_src += &ext.native_decls(); }
         questions.begin(client, natives_src)?;
@@ -232,21 +226,15 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
             String::from("    fn exports_outcome → Nat { Native::exports_outcome(all, exports) }\n")
         };
         let externs_spec: Vec<_> = wishes.externs.iter().map(|e| (e.name, e.symbol)).collect();
-        let receipt = (given.is_none() && wishes.want_note).then(|| {
+        let receipt = wishes.want_note.then(|| {
             if externs_spec.is_empty() {
                 questions.source_receipt(exports, &format!("object {:?}", wishes.without))
             } else {
                 questions.source_receipt(exports, &format!("object {:?} externs {:?}", wishes.without, externs_spec))
             }
         });
-        if let Some(given) = &given {
-            let f = &functions[0];
-            let types: Vec<_> = f.params.iter().flat_map(|p| &p.passed).map(|t| t.written()).collect();
-            definitions += &format!("    // The arguments, the function, and what its callers know of it.\n    fn given → Native::Vals([{}]) {{ {}(){} }}\n\n", types.join(", "), given.iter().map(|v| format!("({}, ", v.written())).collect::<String>(), ")".repeat(given.len()));
-            definitions += &format!("    fn export → Native::Export {{ {} }}\n\n    fn facts → Native::Facts {{ {} }}\n\n", f.exported(), code.routine(f).expect("compiled").facts());
-            outcomes += "    fn file_outcome → Nat { Native::file_outcome(all, exports) }\n    fn program_outcome → Nat { Elf::program_outcome(all, export, facts, given) }\n";
-        } else if has_externs {
-            definitions += &header_entries(&functions);
+        definitions += &header_entries(&functions);
+        if has_externs {
             if let Some(receipt) = &receipt {
                 outcomes += &format!(
                     "    fn note_payload_val → List<u8> {{ Native::Contract::object_note_payload(all, Native::Header::resolve_entries_ext(all, header_entries)) }}\n    fn note_payload_outcome → Nat {{ Native::answer(note_payload_val) }}\n    fn file_outcome → Nat {{ Native::file_outcome_ext_with_extras(all, exports, externs, Native::note_extras(Native::Contract::heather_notes(note_payload_val, Some({})))) }}\n",
@@ -263,7 +251,6 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
                 outcomes += "    fn contract_outcome → Nat { Native::answer(Native::Contract::render_object_contract(all, Native::Header::resolve_entries_ext(all, header_entries))) }\n";
             }
         } else {
-            definitions += &header_entries(&functions);
             if let Some(receipt) = &receipt {
                 outcomes += &format!(
                     "    fn note_payload_val → List<u8> {{ Native::Contract::object_contents_note_payload(all, header_entries) }}\n    fn note_payload_outcome → Nat {{ Native::answer(note_payload_val) }}\n    fn file_outcome → Nat {{ Native::file_outcome_with_extras(all, exports, Native::note_extras(Native::Contract::heather_notes(note_payload_val, Some({})))) }}\n",
@@ -285,24 +272,17 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
             let idx = trial.find(name).ok_or_else(|| io::Error::other("the compiler gave no answer"))?;
             text(&mut trial, idx).map_err(io::Error::other)
         };
-        let last_name = if given.is_some() { "Proof::program_outcome" } else { "Proof::header_outcome" };
         let stacks = if has_externs { vec![] } else { outcome("Proof::exports_outcome")? };
-        let (object, last_outcome) = (outcome("Proof::file_outcome")?, outcome(last_name)?);
+        let (object, header_outcome) = (outcome("Proof::file_outcome")?, outcome("Proof::header_outcome")?);
         if object.is_empty() { return Err(io::Error::other("an object file can't hold these functions: their names or sizes don't fit")) }
-        let (program, header, rust, contract, note_payload) = if given.is_some() {
-            if last_outcome.is_empty() { return Err(io::Error::other("a program can't hold this function and its arguments: they are too large")) }
-            (Some(last_outcome), None, None, None, None)
+        let header = decode_binding(&header_outcome, &functions, exports, false)?;
+        let rust = if wishes.want_rust {
+            Some(decode_binding(&outcome("Proof::rust_outcome")?, &functions, exports, true)?)
         } else {
-            let header = decode_binding(&last_outcome, &functions, exports, false)?;
-            let rust = if wishes.want_rust {
-                Some(decode_binding(&outcome("Proof::rust_outcome")?, &functions, exports, true)?)
-            } else {
-                None
-            };
-            let contract = if wishes.want_contract { Some(outcome("Proof::contract_outcome")?) } else { None };
-            let note_payload = if wishes.want_note { Some(outcome("Proof::note_payload_outcome")?) } else { None };
-            (None, Some(header), rust, contract, note_payload)
+            None
         };
+        let contract = if wishes.want_contract { Some(outcome("Proof::contract_outcome")?) } else { None };
+        let note_payload = if wishes.want_note { Some(outcome("Proof::note_payload_outcome")?) } else { None };
         let archive = if let Some(member) = wishes.archive_member {
             let member_lit = short_literal(member);
             let mut arc_trial = ask(
@@ -331,16 +311,15 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
             &code,
             Artifacts {
                 object: &object,
-                header: header.as_deref(),
+                header: &header,
                 rust: rust.as_deref(),
                 contract: contract.as_deref(),
                 note: note_payload.as_deref().zip(receipt.as_deref()),
                 archive: wishes.archive_member.zip(archive.as_deref()),
-                program: program.as_deref(),
             },
         );
         ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
-        Ok(Made { functions, object, header, rust, contract, archive, program, proof: questions.alone(proof), reports })
+        Ok(Made { functions, object, header, rust, contract, archive, proof: questions.alone(proof), reports })
     })
 }
 
@@ -408,12 +387,11 @@ fn decode_binding(bytes: &[u8], functions: &[Compiled<'_>], exports: &[Export<'_
     }
 }
 
-/// Functions in an object file, which the kernel has checked. `program` calls the first one.
+/// Functions in an object file, which the kernel has checked.
 pub(crate) struct Made<'a> {
     pub functions: Vec<Compiled<'a>>,
-    pub program: Option<Vec<u8>>,
     object: Vec<u8>,
-    header: Option<Vec<u8>>,
+    header: Vec<u8>,
     rust: Option<Vec<u8>>,
     contract: Option<Vec<u8>>,
     archive: Option<Vec<u8>>,
@@ -448,8 +426,8 @@ pub(in crate::build) fn build(workspace: &Workspace, roots: &files::Roots, expor
 }
 
 pub(super) fn build_anew(workspace: &Workspace, exports: &[Export<'_>], wishes: Wishes<'_>, questions: &dyn Fn(&Choice) -> Result<Questions, String>) -> Result<Output, String> {
-    let made = make_with(workspace, exports, wishes, None, questions)?;
-    let header = String::from_utf8(made.header.expect("object build emits header")).map_err(|_| "the header the compiler made isn't text".to_owned())?;
+    let made = make_with(workspace, exports, wishes, questions)?;
+    let header = String::from_utf8(made.header).map_err(|_| "the header the compiler made isn't text".to_owned())?;
     let rust = match made.rust {
         Some(bytes) => String::from_utf8(bytes).map_err(|_| "the Rust bindings the compiler made aren't text".to_owned())?,
         None => String::new(),
@@ -786,12 +764,11 @@ pub(super) fn links(code: &Code) -> String {
 /// The emitted artifact byte slices pinned into the proof module.
 pub(super) struct Artifacts<'a> {
     pub(super) object: &'a [u8],
-    pub(super) header: Option<&'a [u8]>,
+    pub(super) header: &'a [u8],
     pub(super) rust: Option<&'a [u8]>,
     pub(super) contract: Option<&'a [u8]>,
     pub(super) note: Option<(&'a [u8], &'a str)>,
     pub(super) archive: Option<(&'a str, &'a [u8])>,
-    pub(super) program: Option<&'a [u8]>,
 }
 
 pub(super) fn proof(questions: &Questions, definitions: &str, functions: &[Compiled<'_>], code: &Code, artifacts: Artifacts<'_>) -> String {
@@ -809,9 +786,7 @@ pub(super) fn proof(questions: &Questions, definitions: &str, functions: &[Compi
     } else {
         out += &format!("    // The object file.\n    fn file → List<u8> {{ {} }}\n\n    theorem file_right: Native::file_ok(all, exports, file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem written: Native::FileMade(all, exports, file) {{ Native::file_made(rules, all, exports, file, {made}, file_right) }}\n\n", literal(artifacts.object));
     }
-    if let Some(header) = artifacts.header {
-        out += &format!("    // The C99 header, emitted and proved against Heather's C99/SysV ABI model.\n    fn header → List<u8> {{ {} }}\n\n    theorem header_right: Native::Header::is_header(all, header_entries, header) = true {{ chain(Refl(), Refl()) }}\n\n    theorem header_valid: Native::Header::HeaderValid(Native::Header::resolve_entries(all, header_entries)) {{ Native::Header::contents_header_ok_valid(all, header_entries, header, Native::Header::header_is(all, header_entries, header, header_right)) }}\n\n    theorem header_abi_sound: Native::CAbi::HeaderAbiSound(Native::Header::resolve_entries(all, header_entries)) {{ Native::CAbi::header_abi_sound(Native::Header::resolve_entries(all, header_entries), header_valid) }}\n\n", literal(header));
-    }
+    out += &format!("    // The C99 header, emitted and proved against Heather's C99/SysV ABI model.\n    fn header → List<u8> {{ {} }}\n\n    theorem header_right: Native::Header::is_header(all, header_entries, header) = true {{ chain(Refl(), Refl()) }}\n\n    theorem header_valid: Native::Header::HeaderValid(Native::Header::resolve_entries(all, header_entries)) {{ Native::Header::contents_header_ok_valid(all, header_entries, header, Native::Header::header_is(all, header_entries, header, header_right)) }}\n\n    theorem header_abi_sound: Native::CAbi::HeaderAbiSound(Native::Header::resolve_entries(all, header_entries)) {{ Native::CAbi::header_abi_sound(Native::Header::resolve_entries(all, header_entries), header_valid) }}\n\n", literal(artifacts.header));
     if let Some(rust) = artifacts.rust {
         out += &format!("    // The Rust Edition 2024 bindings, emitted and proved against Heather's Rust #[repr(C)] / SysV ABI model.\n    fn rust_bindings → List<u8> {{ {} }}\n\n    theorem rust_right: Native::Rust::is_rust(all, header_entries, rust_bindings) = true {{ chain(Refl(), Refl()) }}\n\n    theorem rust_abi_sound: Native::Rust::RustAbiSound(Native::Header::resolve_entries(all, header_entries)) {{ Native::Rust::contents_rust_abi_sound(all, header_entries, rust_bindings, Native::Rust::rust_is(all, header_entries, rust_bindings, rust_right)) }}\n\n", literal(rust));
     }
@@ -841,11 +816,6 @@ pub(super) fn proof(questions: &Questions, definitions: &str, functions: &[Compi
                 format!("{:?}", guard.tested), format!("{exported_tested_fn}(written, {name}::native, {name}::tests, {right}, {link}, Refl(), {})", linked(&guard.calls))),
         };
         out += &format!("\n    // Whoever links and loads the file and calls `{name}` gets what `{}` returns.\n{note}    theorem {name}::exported: Elf::Exported(file, tables, b\"{name}\", {name}::native, {facts}, {tested}, {stack}) {{ Elf::{by} }}\n", f.path);
-        // Only `heather run` makes a program, and it has one function.
-        if let Some(program) = artifacts.program {
-            out += &format!("\n    // Whoever starts a program that calls `{name}` gets what `{}` returns.\n    theorem started: Elf::Runs(Native::file_code(all, exports), tables, Native::all_relas(all), (Elf::name_of(all, export)).start, facts, _, _, {name}::native, {tested}, {stack}) {{ Elf::file_runs(written, {name}::native, {name}::exported) }}\n", f.path);
-            out += &format!("\n    // This is the program for these arguments.\n    fn program_file → List<u8> {{ {} }}\n\n    theorem program_right: Elf::is_program(Elf::program_for(all, export, facts, given), program_file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem program_written: Elf::program_for(all, export, facts, given) = Some(program_file) {{ Elf::program_is(Elf::program_for(all, export, facts, given), program_file, program_right) }}\n", literal(program));
-        }
     }
     out + "}\n"
 }
@@ -863,9 +833,7 @@ fn proof_with_externs(questions: &Questions, definitions: &str, functions: &[Com
     } else {
         out += &format!("    // The object file (carrying `SHN_UNDEF` externs and `R_X86_64_PLT32` relocations).\n    fn file → List<u8> {{ {} }}\n\n    theorem file_right: Native::file_ok_ext(all, exports, externs, file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem written: Native::FileMadeExt(all, exports, externs, file) {{ Native::file_made_ext(rules, all, exports, externs, file, {made}, file_right) }}\n\n", literal(artifacts.object));
     }
-    if let Some(header) = artifacts.header {
-        out += &format!("    // The C99 header, emitted and proved against Heather's C99/SysV ABI model.\n    fn header → List<u8> {{ {} }}\n\n    theorem header_right: Native::Header::ok_bytes(Native::Header::emit_header(resolved_entries), header) = true {{ chain(Refl(), Refl()) }}\n\n    theorem header_valid: Native::Header::HeaderValid(resolved_entries) {{ Native::Header::header_ok_valid(resolved_entries, header, Native::Header::ok_bytes_eq(Native::Header::emit_header(resolved_entries), header, header_right)) }}\n\n    theorem header_abi_sound: Native::CAbi::HeaderAbiSound(resolved_entries) {{ Native::CAbi::header_abi_sound(resolved_entries, header_valid) }}\n\n", literal(header));
-    }
+    out += &format!("    // The C99 header, emitted and proved against Heather's C99/SysV ABI model.\n    fn header → List<u8> {{ {} }}\n\n    theorem header_right: Native::Header::ok_bytes(Native::Header::emit_header(resolved_entries), header) = true {{ chain(Refl(), Refl()) }}\n\n    theorem header_valid: Native::Header::HeaderValid(resolved_entries) {{ Native::Header::header_ok_valid(resolved_entries, header, Native::Header::ok_bytes_eq(Native::Header::emit_header(resolved_entries), header, header_right)) }}\n\n    theorem header_abi_sound: Native::CAbi::HeaderAbiSound(resolved_entries) {{ Native::CAbi::header_abi_sound(resolved_entries, header_valid) }}\n\n", literal(artifacts.header));
     if let Some(rust) = artifacts.rust {
         out += &format!("    // The Rust Edition 2024 bindings, emitted and proved against Heather's Rust #[repr(C)] / SysV ABI model.\n    fn rust_bindings → List<u8> {{ {} }}\n\n    theorem rust_right: Native::Header::ok_bytes(Native::Rust::emit_rust(resolved_entries), rust_bindings) = true {{ chain(Refl(), Refl()) }}\n\n    theorem rust_abi_sound: Native::Rust::RustAbiSound(resolved_entries) {{ Native::Rust::emit_rust_abi_sound(resolved_entries, rust_bindings, Native::Header::ok_bytes_eq(Native::Rust::emit_rust(resolved_entries), rust_bindings, rust_right)) }}\n\n", literal(rust));
     }
