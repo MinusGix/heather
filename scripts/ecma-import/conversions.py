@@ -342,12 +342,17 @@ def date_to_primitive(reader):
     reader.expect("Else,")
     reader.expect("Throw a *TypeError* exception.", 1)
     reader.expect(f"Return ? OrdinaryToPrimitive({obj}, {first}).")
+    # Keep the ASCII certificates outside the branches. Otherwise each
+    # default proof can capture assumptions about previous comparisons.
     return f"""fn Calls::date_to_primitive<S>(vm: Calls<S>, receiver, hint: Value) → Eval<S, Primitive> {{
+    let text := Str({string_literal(a)});
+    let fallback := Str({string_literal(b)});
+    let numeric := Str({string_literal(c)});
     match receiver {{
         Object(obj) => {{
-            if hint == Str({string_literal(a)}) || hint == Str({string_literal(b)}) {{
+            if hint == text || hint == fallback {{
                 vm.ordinary_to_primitive(obj, {HINTS[left]})
-            }} else if hint == Str({string_literal(c)}) {{
+            }} else if hint == numeric {{
                 vm.ordinary_to_primitive(obj, {HINTS[right]})
             }} else {{
                 vm.ops.error(TypeError)

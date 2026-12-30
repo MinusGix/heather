@@ -199,7 +199,7 @@ They do not certify the interpretation of the source or count conformance tests.
 | [`ToPrimitive`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L5015-L5030) | [conversions.hthr L64](conversions.hthr#L64-L96) | 16 | 3 | 1 |
 | [`ToString`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L5657-L5668) | [conversions.hthr L99](conversions.hthr#L99-L120) | 12 | 4 | 2 |
 | [`ToPropertyKey`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L5705-L5708) | [conversions.hthr L123](conversions.hthr#L123-L129) | 4 | 2 | 0 |
-| [`Date.prototype[Symbol.toPrimitive]`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L35351-L35359) | [conversions.hthr L132](conversions.hthr#L132-L145) | 9 | 1 | 1 |
+| [`Date.prototype[Symbol.toPrimitive]`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L35351-L35359) | [conversions.hthr L132](conversions.hthr#L132-L148) | 9 | 1 | 1 |
 
 ### creation.hthr
 

@@ -1014,7 +1014,10 @@ class Import(unittest.TestCase):
     def test_missing_or_duplicate_clause(self):
         with self.assertRaisesRegex(ValueError, "missing clauses: sec-toboolean"):
             read_algorithms(SNAPSHOT.replace('id="sec-toboolean"', 'id="other"'))
-        with self.assertRaisesRegex(ValueError, "duplicate"):
+        section = clauses(SNAPSHOT, ["sec-toboolean"])["sec-toboolean"]
+        with self.assertRaisesRegex(ValueError, "sec-toboolean: duplicate"):
+            read_algorithms(SNAPSHOT + "\n" + section)
+        with self.assertRaisesRegex(ValueError, "missing arguments"):
             read_algorithms(SNAPSHOT + SNAPSHOT)
 
     def test_read_only_rules_reject_an_unbound_name_or_a_value_as_a_reference(self):
@@ -5493,12 +5496,27 @@ class Check(unittest.TestCase):
         for file in DIRECTORY.glob("*.hthr"):
             shutil.copy(file, self.directory)
 
-    def check(self, file):
+    def check(self, file, *options):
         return subprocess.run(
             [ROOT / "scripts/capped", TARGET / "release/heather", "check", "--cache",
-             TARGET / "k1-cache", "--root", self.directory, self.directory / file], cwd=ROOT, text=True,
+             TARGET / "k1-cache", "--root", self.directory, self.directory / file, *options],
+            cwd=ROOT, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
+
+    def test_date_hint_proofs_replay_in_the_reference_kernel(self):
+        wire = self.directory / "date.k1"
+        result = self.check("date_laws.hthr", "--wire-out", wire)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        replay = subprocess.run(
+            [ROOT / "scripts/capped", TARGET / "release/heather", "replay", "--json", wire],
+            cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.assertEqual(replay.returncode, 0, replay.stdout + replay.stderr)
+        report = json.loads(replay.stdout)
+        self.assertFalse(report["unfinished"])
+        self.assertFalse(report["dependent"])
+        self.assertEqual(report["axioms"], 0)
 
     def reject_mutation(self, file, old, wrong, law):
         path = self.directory / file.name

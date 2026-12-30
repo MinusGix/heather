@@ -130,11 +130,14 @@ fn Calls::to_property_key<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, i
 
 // ECMA-262 #sec-date.prototype-%symbol.toprimitive%
 fn Calls::date_to_primitive<S>(vm: Calls<S>, receiver, hint: Value) → Eval<S, Primitive> {
+    let text := Str(JSString::ascii("string"));
+    let fallback := Str(JSString::ascii("default"));
+    let numeric := Str(JSString::ascii("number"));
     match receiver {
         Object(obj) => {
-            if hint == Str(JSString::ascii("string")) || hint == Str(JSString::ascii("default")) {
+            if hint == text || hint == fallback {
                 vm.ordinary_to_primitive(obj, StringHint)
-            } else if hint == Str(JSString::ascii("number")) {
+            } else if hint == numeric {
                 vm.ordinary_to_primitive(obj, NumberHint)
             } else {
                 vm.ops.error(TypeError)

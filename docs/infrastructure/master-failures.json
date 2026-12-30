@@ -124,5 +124,23 @@
     "date": "2026-12-30T22:25:09Z",
     "failed": 1,
     "summary": "Clean master rejected one ten-line Heather check using only std::num. Rewriting the two equalities left to right in a Boolean guard over generated decidable equality gives “K1 rejected declaration”. Reversing them succeeds on the JavaScript branch. This reduces a failure found with the Date conversion proof."
+  },
+  {
+    "commit": "99090f71e715fc7d8db78a3b6ccf29738470d160",
+    "date": "2026-12-30T22:46:36Z",
+    "failed": 3,
+    "summary": "Three Heather checks failed on a clean master build, with four rejected declarations in total. The compiler rejected Calls::date_invalid in examples/javascript/date_laws.hthr from 0aac8bac5, a seven-line example with no imports, and both rewriting a goal and rewriting a hypothesis in the paired example. All involve a proof in bars referring to a binder whose type was rewritten."
+  },
+  {
+    "commit": "99090f71e715fc7d8db78a3b6ccf29738470d160",
+    "date": "2026-12-30T23:00:54Z",
+    "failed": 1,
+    "summary": "One JavaScript grammar check failed on a clean master build. Checking numeric_grammar.hthr from 0aac8bac5 with fresh imports rejects interval_digit in the first phase of NumericText::step. Repeating without wire output gave the same mismatch. The compiler on 0aac8bac5 accepts the file with a fresh cache."
+  },
+  {
+    "commit": "99090f71e715fc7d8db78a3b6ccf29738470d160",
+    "date": "2026-12-30T23:23:02Z",
+    "failed": 1,
+    "summary": "One reference replay failed on a clean master build. Checking conversions.hthr from 0aac8bac5 succeeded, then two declarations of Calls::date_to_primitive exhausted the default 100 million fuel each. The compiler on 0aac8bac5 replayed all 4,325 entries. Binding the three ASCII literals before testing the hint keeps their default proofs out of the branch assumptions."
   }
 ]
