@@ -1,0 +1,54 @@
+// No provider premise is needed to execute the real prologue and
+// reach the first external call. Keep this separate from the
+// conditional theorem that goes all the way to the caller.
+export import self::context;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::Start::{ Stack::has };
+import std::core::option;
+import std::data::bitvec::ring;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Errno::Example {
+    namespace Context(x: Context) {
+        theorem entry(h: Placed(x.load), runtime: x.runtime.to_nat() < 2 ^ 47): Entry(x.request(), x.load.site, 0) {
+            let p := x.load;
+            have place := area(p.form.build);
+            ⟨BitVec::zero_add(bv(p.site.entry, 64)).symm, h.code, x.call, p.first_word, p.second_word, p.third_word,
+                p.room, { rw(Site::symbol, BitVec::zero_add); h.reads },
+                { rw(Site::symbol, BitVec::zero_add); λ _ => h.import_ }, x.low(h, runtime),
+                { rw(Site::slot, BitVec::zero_add); h.slot }, { rw(Site::slot, BitVec::zero_add); h.table },
+                { rw(Site::slot, BitVec::zero_add); h.handler_value(x.seed.mem, x.runtime, x.value) },
+                h.handler, λ a in_ => Inr(h.writes(a, in_)), place, p.saved(x.seed.mem, x.runtime, x.value),
+                { rw(x.destination); h.writes }, { rw(x.destination); Range::swap(_, _, place.saved) }⟩
+        }
+
+        fn Open → Sort(1) {
+            let c := x.request();
+            x.load.form.build.abi().first(x.start()) = x.pointer
+                ∧ Entry(c, x.load.site, 0)
+                ∧ Eventually(c.own, Visit(c, c.run(), c.target()), c.entry)
+        }
+    }
+
+    fn Test(p: Load) → Sort(1) {
+        (seed: View) → (arg, runtime: Linear) → runtime.to_nat() < 2 ^ 47 → (e: u32) →
+            Context::mk(p, seed, arg, runtime, e).Open()
+    }
+
+    theorem exercise(
+        q: Resize::Library::Texts, p: Load,
+        checked: Certificate(q, p.form, p.site),
+        h: Placed(p),
+    ): Test(p) {
+        λ seed arg runtime low e => {
+            let x := Context::mk(p, seed, arg, runtime, e);
+            have entry := x.entry(h, low);
+            ⟨x.argument, entry, checked.start(x.request(), Refl(), 0, entry, h.sound)⟩
+        }
+    }
+}

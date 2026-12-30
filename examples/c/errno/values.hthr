@@ -1,0 +1,61 @@
+// The memory at entry really contains the handler, runtime pointer,
+// arbitrary error value and return address used in the certificate.
+export import self::room;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::Start::{ Stack::has };
+import std::core::option;
+import std::data::bitvec::ring;
+
+namespace C::Errno::Example {
+    theorem preserved(
+        m: Bytewise, e: u32, at: Linear,
+        clean: cell.Apart(Relay::slot(at)), stack_ok: frame(sp).Apart(Relay::slot(at)),
+    ): word(m.write(4, address, e).write(8, sp, back), at) = word(m, at) {
+        have apart: Relay::slot(sp).Apart(Relay::slot(at)) :=
+            λ a x y => stack_ok(a, Frame::link(sp, a, x), y);
+        have kept := m.write_elsewhere(4, address, e, _, clean);
+        away(_, sp, back, at, apart).trans(Bytewise::same_word(_, m, 64, 8, at, kept))
+    }
+
+    namespace Placed({ p: Load }, h: Placed(p)) {
+        theorem handler_value(m: Bytewise, runtime: Linear, e: u32):
+            word(p.memory(m, runtime, e), p.free()) = p.release
+        {
+            preserved(p.installed(m, runtime), e, p.free(), h.free, h.table.saved).trans(
+                Bytewise::word_kept(p.loaded(m, runtime), p.free(), p.release)
+            )
+        }
+
+        theorem imported(
+            m: Bytewise, runtime: Linear, e: u32,
+            win: p.form.build.windows() = true,
+        ): word(p.memory(m, runtime, e), p.getter()) = runtime {
+            have right: word(p.loaded(m, runtime), p.getter()) = runtime := {
+                rw(Load::loaded, win);
+                Bytewise::word_kept(p.bytes(m), p.getter(), runtime)
+            };
+            have same := away(p.loaded(m, runtime), p.free(), p.release, p.getter(), h.separate);
+            preserved(p.installed(m, runtime), e, p.getter(), h.getter, h.import_.saved).trans(same).trans(right)
+        }
+    }
+
+    namespace Load(p: Load) {
+        theorem saved(m: Bytewise, runtime: Linear, e: u32): error(p.memory(m, runtime, e), address) = e {
+            let b := p.installed(m, runtime);
+            have outside := area(p.form.build).away(sp, Frame::link(sp));
+            have same := b.write(4, address, e).write_elsewhere(8, sp, back, cell, outside);
+            Bytewise::same_word(_, _, 32, 4, address, same).trans(
+                b.word_written(32, 4, address, e, Refl(), le_of_leb(Refl()))
+            )
+        }
+
+        theorem link_value(m: Bytewise, runtime: Linear, e: u32): word(p.memory(m, runtime, e), sp) = back {
+            Bytewise::word_kept(p.installed(m, runtime).write(4, address, e), sp, back)
+        }
+    }
+}

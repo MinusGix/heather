@@ -1,0 +1,90 @@
+// A small open image with only the wrapper, the two data slots
+// and the Windows import cell if needed. The external code is not
+// part of this image. Execution pauses at each provider boundary.
+export import self::certificate;
+export import examples::c::resize::exercise;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::Start::{ Stack::has };
+import std::core::option;
+import std::data::bitvec::ring;
+
+namespace C::Errno::Example {
+    fn stack → Stack { Resize::Machine::Example::stack }
+
+    fn sp → Linear { Resize::Machine::Example::sp }
+
+    fn back → Linear { Resize::Machine::Example::back }
+
+    fn location → ℕ { 0x600000000000 }
+
+    fn address → Linear { bv(location, 64) }
+
+    fn cell → Range { Range::mk(address, 4) }
+
+    fn data → Part { Part::mk(location, Use::write, List::replicate(4, 0)) }
+
+    struct Load {
+        form: Form,
+        site: Site,
+        release: Linear,
+    }
+
+    namespace Load(p: Load) {
+        fn text → Part { Part::mk(p.site.entry, Use::run, p.site.bytes) }
+
+        fn imports → Part { Part::mk(p.site.getter, Use::read, List::replicate(8, 0)) }
+
+        fn binding → Part { Part::mk(p.site.table + 24, Use::write, List::replicate(8, 0)) }
+
+        fn free → Linear { bv(p.site.table + 24, 64) }
+
+        fn getter → Linear { bv(p.site.getter, 64) }
+
+        fn link → Linear { Relay::down(p.form.build.reserve(sp)) }
+
+        fn image → Image {
+            let extra := if p.form.build.windows() { [p.imports(), data] } else { [data] };
+            Image::mk(p.site.entry, [p.text(), p.binding(), ..extra])
+        }
+
+        fn own → Rights { p.image().rights(stack, []) }
+
+        fn bytes(m: Bytewise) → Bytewise {
+            λ a => match p.image().at(a) {
+                Some((_, x)) => x,
+                None => m(a),
+            }
+        }
+
+        fn loaded(m: Bytewise, runtime: Linear) → Bytewise {
+            let b := p.bytes(m);
+            if p.form.build.windows() { b.write(8, p.getter(), runtime) } else { b }
+        }
+
+        fn installed(m: Bytewise, runtime: Linear) → Bytewise {
+            p.loaded(m, runtime).write(8, p.free(), p.release)
+        }
+
+        fn memory(m: Bytewise, runtime: Linear, e: u32) → Bytewise {
+            p.installed(m, runtime).write(4, address, e).write(8, sp, back)
+        }
+
+        theorem data_in: Mem(data, p.image().parts) {
+            rw(image);
+            match p.form.build.windows() {
+                true => Inr(Inr(Inr(Inl(Refl())))),
+                false => Inr(Inr(Inl(Refl()))),
+            }
+        }
+
+        theorem import_in(win: p.form.build.windows() = true): Mem(p.imports(), p.image().parts) {
+            rw(image, win);
+            Inr(Inr(Inl(Refl())))
+        }
+    }
+}

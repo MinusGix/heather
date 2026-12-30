@@ -1,0 +1,57 @@
+// Every stack write and the original return load lie in the
+// example stack. Include space below the Windows argument homes.
+export import self::placed;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::Start::{ Stack::has };
+import std::core::option;
+import std::data::bitvec::ring;
+
+namespace C::Errno::Example {
+    theorem area(k: Build): Clear(k, sp, cell) {
+        have saved: frame(sp).Apart(cell) := Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl()));
+        have link: Relay::slot(Relay::down(k.reserve(sp))).Apart(cell) := {
+            rw(Build::reserve);
+            match k.windows() {
+                false => Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl())),
+                true => Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl())),
+            }
+        };
+        ⟨saved, link⟩
+    }
+
+    namespace Load(p: Load) {
+        theorem space(i: ℕ, low: stack.low <= i, high: i + 8 <= stack.end()): p.own().Writes(Relay::slot(bv(i, 64))) {
+            λ a in_ => p.image().stack_writes(stack, [], a,
+                stack.has(Resize::Machine::Example::low_stack, i, 8, low, high, a, in_))
+        }
+
+        theorem room: p.own().Writes(Relay::slot(p.link())) {
+            rw(link, Build::reserve);
+            match p.form.build.windows() {
+                true => p.space(stack.top() - 64, le_of_leb(Refl()), le_of_leb(Refl())),
+                false => p.space(stack.top() - 32, le_of_leb(Refl()), le_of_leb(Refl())),
+            }
+        }
+
+        theorem first_word: p.own().Writes(Relay::slot(first(sp))) {
+            p.space(stack.top() - 8, le_of_leb(Refl()), le_of_leb(Refl()))
+        }
+
+        theorem second_word: p.own().Writes(Relay::slot(second(sp))) {
+            p.space(stack.top() - 16, le_of_leb(Refl()), le_of_leb(Refl()))
+        }
+
+        theorem third_word: p.own().Writes(Relay::slot(third(sp))) {
+            p.space(stack.top() - 24, le_of_leb(Refl()), le_of_leb(Refl()))
+        }
+
+        theorem readable: p.own().Reads(Relay::slot(sp)) {
+            λ a h => Inr(p.space(stack.top(), le_of_leb(Refl()), le_of_leb(Refl()), a, h))
+        }
+    }
+}

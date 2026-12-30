@@ -1,0 +1,67 @@
+// Check all separation bounds at the concrete linked addresses.
+// The code can read the Windows import and can write the two data
+// cells and the stack. Nothing here grants external execution.
+export import self::image;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::Start::{ Stack::has };
+import std::core::option;
+import std::data::bitvec::ring;
+
+namespace C::Errno::Example {
+    struct Placed(p: Load) {
+        ordered: p.image().ordered(),
+        below: p.image().ends_by(stack.low),
+        table: Clear(p.form.build, sp, Relay::slot(p.free())),
+        import_: Clear(p.form.build, sp, Relay::slot(p.getter())),
+        separate: Relay::slot(p.free()).Apart(Relay::slot(p.getter())),
+        free: cell.Apart(Relay::slot(p.free())),
+        getter: cell.Apart(Relay::slot(p.getter())),
+        handler: p.release.to_nat() < 2 ^ 47,
+        plt: p.getter().to_nat() < 2 ^ 47,
+    }
+
+    namespace Placed({ p: Load }, h: Placed(p)) {
+        theorem sound: Rights::Sound(p.own()) {
+            p.image().sound(stack, [], h.ordered, Resize::Machine::Example::low_stack)
+        }
+
+        theorem code: p.own().Holds(bv(p.site.entry, 64), p.site.bytes) {
+            p.image().runs(stack, [], h.ordered, p.image().apart(stack, h.below), p.text(), Inl(Refl()), Refl())
+        }
+
+        theorem slot: p.own().Reads(Relay::slot(p.free())) {
+            λ a inside => {
+                let i := Bits::toNat(a - p.free());
+                have ⟨b, at⟩ := Resize::Machine::Example::cell(p.binding().bytes, i, inside);
+                have here := p.image().byte_at(h.ordered, p.binding(), Inr(Inl(Refl())), i, b, at);
+                have at_a: p.image().at(a) = Some((Use::write, b)) := { rw(-Linear::reach(p.free(), a)); here };
+                Inr(p.image().writes(stack, [], a, b, at_a))
+            }
+        }
+
+        theorem reads(win: p.form.build.windows() = true): p.own().Reads(Relay::slot(p.getter())) {
+            λ a inside => {
+                let i := Bits::toNat(a - p.getter());
+                have ⟨b, at⟩ := Resize::Machine::Example::cell(p.imports().bytes, i, inside);
+                have here := p.image().byte_at(h.ordered, p.imports(), p.import_in(win), i, b, at);
+                have at_a: p.image().at(a) = Some((Use::read, b)) := { rw(-Linear::reach(p.getter(), a)); here };
+                p.image().reads(stack, [], a, (Use::read, b), at_a)
+            }
+        }
+
+        theorem writes: p.own().Writes(cell) {
+            λ a inside => {
+                let i := Bits::toNat(a - address);
+                have ⟨b, at⟩ := Resize::Machine::Example::cell(data.bytes, i, inside);
+                have here := p.image().byte_at(h.ordered, data, p.data_in, i, b, at);
+                have at_a: p.image().at(a) = Some((Use::write, b)) := { rw(-Linear::reach(address, a)); here };
+                p.image().writes(stack, [], a, b, at_a)
+            }
+        }
+    }
+}
