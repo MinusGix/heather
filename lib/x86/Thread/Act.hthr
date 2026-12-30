@@ -30,6 +30,7 @@ import x86::Syntax::Instr;
 import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
+import x86::Syntax::System;
 import x86::Syntax::VecShape;
 import x86::Thread::FloatSteps;
 import x86::Thread::LoadStore;
@@ -710,10 +711,15 @@ namespace Act {
         gpr(Gpr::rsp).bind(λ sp => load(sz, sp).bind(λ x => setGpr(Gpr::rsp, sp + Bits::ofNat(64, sz.bytes())).bind(λ _ => pure(x))))
     }
 
+    fn leave(sz: Size) → Act(Unit) {
+        gpr(Gpr::rbp).bind(λ bp => setGpr(Gpr::rsp, bp).bind(λ _ => pop(sz).bind(writeGpr(sz, Gpr::rbp))))
+    }
+
     fn stack(i: StackInstr) → Act(Unit) {
         match i {
             push(size, src) => readRegMemImm(src).bind(push(size.size())),
             pop(size, reg(r)) => pop(size.size()).bind(writeReg(r)),
+            leave(size) => leave(size.size()),
             _ => never(()),
         }
     }
@@ -796,6 +802,13 @@ namespace Act {
         }
     }
 
+    fn cet(i: CetInstr) → Act(Unit) {
+        match i {
+            endbr64 => pure(()),
+            _ => never(()),
+        }
+    }
+
     // What the instruction does once the instruction pointer has moved past it.
     fn run(u: Undefined, i: Instr) → Act(Unit) {
         match i {
@@ -808,6 +821,7 @@ namespace Act {
             exchange(i) => described(u, i.recipe()),
             flag(i) => described(u, i.recipe()),
             string(i) => string(i),
+            cet(i) => cet(i),
             // Families that are described by recipes only. One without a recipe is never done.
             _ => dispatched(u, i.unit(), i.recipe()),
         }

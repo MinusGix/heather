@@ -493,6 +493,7 @@ namespace Mends {
             stack(_) => impossible_ft(tears),
             branch(_) => impossible_ft(tears),
             string(_) => impossible_ft(tears),
+            cet(_) => impossible_ft(tears),
             _ => dispatched(i.unit(), i.recipe(), fits, tears),
         }
     }

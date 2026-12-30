@@ -2,6 +2,7 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::num;
+import std::tactic::bv_decide;
 import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -176,6 +177,39 @@ namespace Follows {
         eq_subst_r(λ (k: ℕ) => Follows(cx, false, false, popAt(k, sz.bits()), λ _ => Act::pop(sz)), whole_bytes(sz), pop_at(cx, sz))
     }
 
+    theorem add_frame_distance(sp, bp: Bits(64)): sp + (bp - sp) = bp { by bv_decide }
+
+    theorem frame_distance(cx: Running):
+        Follows(cx, false, false, StackInstr::frameDistance, λ _ => Act::gpr(Gpr::rbp).bind(λ bp => Act::gpr(Gpr::rsp).bind(λ sp => Act::pure(bp - sp))))
+    {
+        then(cx := cx, a := false, b := false, c := false, Registers::gpr(Gpr::rbp), λ bp => Registers::gpr(Gpr::rsp).bind(λ sp => Sem::pure(bp - sp)), Act::gpr(Gpr::rbp), λ bp _ => Act::gpr(Gpr::rsp).bind(λ sp => Act::pure(bp - sp)), gpr(cx := cx, b := false, Gpr::rbp), λ bp => then(cx := cx, a := false, b := false, c := false, Registers::gpr(Gpr::rsp), λ sp => Sem::pure(bp - sp), Act::gpr(Gpr::rsp), λ sp _ => Act::pure(bp - sp), gpr(cx := cx, b := false, Gpr::rsp), λ sp => pure(cx := cx, b := false, bp - sp)))
+    }
+
+    theorem reset_stack(cx: Running):
+        Follows(cx, false, false, StackInstr::frameDistance.bind(Stack::moveStack), λ _ => Act::gpr(Gpr::rbp).bind(λ bp => Act::setGpr(Gpr::rsp, bp)))
+    {
+        let long :=
+            Act::gpr(Gpr::rbp).bind(λ bp => Act::gpr(Gpr::rsp).bind(λ sp => Act::pure(bp - sp))).bind(Act::moveStack);
+        let short := Act::gpr(Gpr::rbp).bind(λ bp => Act::setGpr(Gpr::rsp, bp));
+        have h: Follows(cx, false, false, StackInstr::frameDistance.bind(Stack::moveStack), λ _ => long) :=
+            then(cx := cx, a := false, b := false, c := false, StackInstr::frameDistance, Stack::moveStack, Act::gpr(Gpr::rbp).bind(λ bp => Act::gpr(Gpr::rsp).bind(λ sp => Act::pure(bp - sp))), λ d _ => Act::moveStack(d), frame_distance(cx), λ d => move_stack(cx, b := false, d));
+        covered(cx := cx, a := false, b := false, StackInstr::frameDistance.bind(Stack::moveStack), λ _ => long, λ _ => short, λ _ v => covers(long(v), short(v), Refl(), cong_fn(λ (x: Bits(64)) => v with { gpr = v.gpr with { rsp = x } }, add_frame_distance(v.gpr.rsp, v.gpr.rbp)), λ _ => ()), h)
+    }
+
+    theorem leave(cx: Running, size: Size16Up):
+        Follows(cx, false, false, StackInstr::leave(size).run(), λ _ => Act::leave(size.size()))
+    {
+        let sz := size.size();
+        let reset := Act::gpr(Gpr::rbp).bind(λ bp => Act::setGpr(Gpr::rsp, bp));
+        let pop_bp := Act::pop(sz).bind(Act::writeGpr(sz, Gpr::rbp));
+        let long := reset.bind(λ _ => pop_bp);
+        have pop_follows: Follows(cx, false, false, Stack::popValue(size.bits()).bind(ReadWrite::writeGpr(sz, Gpr::rbp)), λ _ => pop_bp) :=
+            then(cx := cx, a := false, b := false, c := false, Stack::popValue(sz.bits()), ReadWrite::writeGpr(sz, Gpr::rbp), Act::pop(sz), λ x _ => Act::writeGpr(sz, Gpr::rbp, x), pop_value(cx, sz), λ x => write_gpr(cx := cx, b := false, sz, Gpr::rbp, x));
+        have h: Follows(cx, false, false, StackInstr::leave(size).run(), λ _ => long) :=
+            then(cx := cx, a := false, b := false, c := false, StackInstr::frameDistance.bind(Stack::moveStack), λ _ => Stack::popValue(size.bits()).bind(ReadWrite::writeGpr(sz, Gpr::rbp)), reset, λ _ _ => pop_bp, reset_stack(cx), λ _ => pop_follows);
+        covered(cx := cx, a := false, b := false, StackInstr::leave(size).run(), λ _ => long, λ _ => Act::leave(sz), λ _ v => covers(long(v), Act::leave(sz)(v), Refl(), Refl(), λ met => met), h)
+    }
+
     theorem stack(cx: Running, i: StackInstr): Follows(cx, false, true, i.run(), λ _ => Act::stack(i)) {
         match i {
             push(size, src) =>
@@ -185,6 +219,8 @@ namespace Follows {
                     later(cx := cx, a := false, code := StackInstr::pop(size, RegMem::reg(r)).run(), x := λ _ => Act::stack(StackInstr::pop(size, RegMem::reg(r))), then(cx := cx, a := false, b := false, c := false, Stack::popValue(size.size().bits()), λ x => ReadWrite::writeReg(r, x), Act::pop(size.size()), λ x _ => Act::writeReg(r, x), pop_value(cx, size.size()), λ x => write_reg(cx := cx, b := false, r, x))),
                 mem(a) => never(cx := cx, a := false, b := true, StackInstr::pop(size, RegMem::mem(a)).run(), ()),
             },
+            leave(size) =>
+                later(cx := cx, a := false, code := StackInstr::leave(size).run(), x := λ _ => Act::leave(size.size()), leave(cx, size)),
             _ => never(cx := cx, a := false, b := true, i.run(), ()),
         }
     }

@@ -454,6 +454,7 @@ namespace Instr {
                     reg(r) => Touched(regs = [Gpr::rsp, Touched::reg(r)], flags = false, mem = false),
                     mem(_) => Touched::none,
                 },
+                leave(_) => Touched(regs = [Gpr::rsp, Gpr::rbp], flags = false, mem = false),
                 _ => Touched::none,
             },
             arithmetic(i) => match i {
@@ -1333,6 +1334,8 @@ namespace Keeps {
                     bind(Act::pop(size.size()), Act::writeReg(r), pop(size.size(), Refl()), λ x => writeReg(r, x, Gprs::later(Gpr::rsp, Touched::reg(r), [Touched::reg(r)], Gprs::first(Touched::reg(r), [])))),
                 mem(a) => never(()),
             },
+            leave(size) =>
+                bind(Act::gpr(Gpr::rbp), λ bp => Act::setGpr(Gpr::rsp, bp).bind(λ _ => Act::pop(size.size()).bind(Act::writeGpr(size.size(), Gpr::rbp))), gpr(Gpr::rbp), λ bp => bind(Act::setGpr(Gpr::rsp, bp), λ _ => Act::pop(size.size()).bind(Act::writeGpr(size.size(), Gpr::rbp)), setGpr(Gpr::rsp, bp, Refl()), λ _ => bind(Act::pop(size.size()), Act::writeGpr(size.size(), Gpr::rbp), pop(size.size(), Refl()), λ x => writeGpr(size.size(), Gpr::rbp, x, Refl())))),
             _ => never(()),
         }
     }
@@ -1409,6 +1412,10 @@ namespace Keeps {
             exchange(i) => described(u, i.recipe()),
             flag(i) => described(u, i.recipe()),
             string(i) => string(i),
+            cet(i) => match i {
+                endbr64 => pure(()),
+                _ => never(()),
+            },
             _ => dispatched(u, i.unit(), i.recipe()),
         }
     }
