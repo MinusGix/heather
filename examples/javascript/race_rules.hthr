@@ -1,0 +1,70 @@
+// ECMA-262 #sec-races and #sec-data-races, tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd.
+// The alternative reads unmerged tc39/ecma262#4021 at fd13c6a9ab8c472e498c2d016acdfa3515367cff.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/race_model.py --write.
+import self::race_data;
+
+namespace RaceCheck {
+    fn published → ChoiceRule::Rule<Question, Bool> {
+        Branch(
+            Opposite(Ask(SameEvent)),
+            Branch(
+                Opposite(Together(Ask(BeforeAB), Ask(BeforeBA))),
+                Branch(
+                    Together(Together(Ask(WritesA), Ask(WritesB)), Opposite(Ask(Disjoint))),
+                    Give(true),
+                    Branch(
+                        Alternative(Ask(ReadsAB), Ask(ReadsBA)),
+                        Give(true),
+                        Give(false),
+                    ),
+                ),
+                Give(false),
+            ),
+            Give(false),
+        )
+    }
+
+    fn data_rule → ChoiceRule::Rule<DataQuestion, Bool> {
+        Branch(
+            Ask(InRace),
+            Branch(
+                Alternative(Opposite(Ask(FirstSC)), Opposite(Ask(SecondSC))),
+                Give(true),
+                Branch(
+                    Ask(Overlap),
+                    Give(true),
+                    Give(false),
+                ),
+            ),
+            Give(false),
+        )
+    }
+
+    fn alternative → ChoiceRule::Rule<Question, Bool> {
+        Branch(
+            Opposite(Ask(SameEvent)),
+            Branch(
+                Opposite(Alternative(Ask(BeforeAB), Ask(BeforeBA))),
+                Branch(
+                    Together(Together(Ask(WritesA), Ask(WritesB)), Opposite(Ask(Disjoint))),
+                    Give(true),
+                    Branch(
+                        Alternative(Ask(ReadsAB), Ask(ReadsBA)),
+                        Give(true),
+                        Give(false),
+                    ),
+                ),
+                Give(false),
+            ),
+            Give(false),
+        )
+    }
+
+    fn race(f: Facts) → Bool { ChoiceRule::run(published, query(f)) }
+
+    fn data_race(f: Facts) → Bool { ChoiceRule::run(data_rule, ask_data(f, race(f))) }
+
+    fn unordered_race(f: Facts) → Bool { ChoiceRule::run(alternative, query(f)) }
+
+    fn unordered_data_race(f: Facts) → Bool { ChoiceRule::run(data_rule, ask_data(f, unordered_race(f))) }
+}

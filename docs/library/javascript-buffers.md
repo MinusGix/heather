@@ -156,3 +156,106 @@ agent record in the draft. The mutation tests check that altered rules
 can type-check on their own and still fail the corresponding theorem.
 One mutation merely turns off typed access for the eight-byte length
 read. The decoded word can stay the same while the event is wrong.
+
+## Can two writes by one agent be a race?
+
+Under the wording of the [2026 race rules](https://tc39.es/ecma262/2026/#sec-races),
+**yes**. Consider two ordinary typed writes to the first byte of a
+shared block, made one after the other by one agent. The first event
+happens before the second. The published predicates report both a race
+and a data race for this pair. The [unmerged proposal #4021](https://github.com/tc39/ecma262/pull/4021)
+reports neither.
+
+This conclusion concerns two predicates over events. It does not
+predict that a JavaScript engine can reorder the two writes. The proof
+does not construct a full valid execution or settle the intended wording.
+
+### The condition that changes the answer
+
+Let `ab` mean that event A happens before event B. Let `ba` be the
+converse. The source and the proposal use these guards.
+
+| Relationship | `ab` | `ba` | Published `!(ab && ba)` | Proposed `!(ab \|\| ba)` |
+|---|---|---|---|---|
+| A before B | true | false | true | false |
+| B before A | false | true | true | false |
+| Unordered | false | false | true | true |
+
+A valid execution requires a strict partial order. If both directions
+held, transitivity would imply that A happens before itself, contrary to
+irreflexivity. [`RaceCheck::asymmetric`](../../examples/javascript/race_laws.hthr)
+proves this, which rules out the missing fourth row.
+
+The first predicate also requires distinct events. It then accepts either
+two writes with non-disjoint ranges, or a reads-from edge in either
+direction. Call that combination a conflict. The proofs establish exact
+conditions for the change.
+
+- `literal` reduces the published race predicate to the conflict test.
+- `race_difference` proves that the two tests disagree exactly on
+  **ordered conflicts**.
+- `data_difference` proves that the data-race predicates disagree
+  exactly when the published one returns true and the events are ordered.
+
+These laws apply to both directions of reads-from. A read-modify-write
+counts as a write for the write test. Whether a read sees another event
+is supplied by the execution.
+
+### When do orders and widths matter?
+
+For two writes at offset zero in the same block, the
+[`two_writes` theorem](../../examples/javascript/race_writes.hthr)
+starts from two generated `SetValueInBuffer` calls. It produces the
+intermediate and final execution records, the two payloads and their
+widths. It derives the order of the recorded events from their positions
+in the agent's list. For any strict happens-before relation respecting
+those positions, the outcomes are as follows.
+
+| Both writes sequentially consistent? | Equal widths? | Published race | Published data race | Proposed race or data race |
+|---|---|---|---|---|
+| No | Either | Yes | Yes | No |
+| Yes | Yes | Yes | No | No |
+| Yes | No | Yes | Yes | No |
+
+The widths matter because ECMAScript uses *overlapping* for **unequal**
+ranges with a nonempty intersection in the same shared block. Equal
+ranges are a separate case. Both are non-disjoint. The
+[range proofs](../../examples/javascript/race_ranges.hthr) show that
+the older inclusive upper endpoint and the newer exclusive one describe
+the same set. For positive widths, two equal sets in the same block also
+have the same starting index and width. Two empty sets convey no starting
+index. Every element row has a positive width.
+
+The [pair proofs](../../examples/javascript/race_events.hthr) cover
+arbitrary intersecting writes in the same agent, including partial
+overlap at different starting indices. `example_order` supplies a
+strict order from the event positions alone. This witnesses the order
+assumptions used by the example. Coherence and the other validity
+conditions remain separate obligations.
+
+### Checking the proposed change
+
+[Races and Data Races](../../scripts/ecma-import/race_model.py) are two
+prose algorithms. They have no abstract-operation headers, so the
+operation inventory counts neither. The reader extracts the full rules
+and their ordering premises from [2025](../../examples/javascript/race-2025.html),
+[2026](../../examples/javascript/race-2026.html) and the
+[draft](../../examples/javascript/race-draft.html). It follows the
+bindings of the two events and the execution. It reconstructs each
+nested branch, including what to do if the branch falls through. All
+three editions produce the same two decision trees.
+
+The [pinned hunk](../../examples/javascript/tc39-4021.patch) comes
+from [the proposal's head](https://github.com/tc39/ecma262/commit/fd13c6a9ab8c472e498c2d016acdfa3515367cff)
+against [its base](https://github.com/tc39/ecma262/commit/40ce6f206b5669e69bf010a38267ae24a2843404).
+The reader checks the hash and requires the full old hunk including
+context to occur exactly once in the draft. It applies the replacement
+in memory and parses the result. The
+[generated rules](../../examples/javascript/race_rules.hthr) retain both
+race trees. Both use the unchanged Data Races tree.
+
+```sh
+python3 scripts/ecma-import/race_model.py
+python3 scripts/ecma-import/test.py RaceTests Check.test_race_guard_and_partial_overlap_cannot_be_substituted
+target/release/heather check examples/javascript/race_writes.hthr
+```

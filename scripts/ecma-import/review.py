@@ -26,6 +26,7 @@ from element_table import XREF
 from source import BUFFER_HEADERS, GROWABLE, ELEMENT_HEADERS, RAW_HEADERS, RAW_READ, RAW_WRITE
 import radix_draft
 from source import FORMAT_METHOD
+import race_model
 import safe_notes
 from assignment import assignment
 from conversions import expand_coercible, expand_table
@@ -241,6 +242,8 @@ import references;"""]
     text = candidate.decode("utf-8")
     numeric_grammar.compare_candidate(text, full=full)
     index_format.compare_candidate(text, full=full)
+    if race_model.review(text, full=full):
+        parts.append("// Race predicates match the published rules.\nimport race_writes;")
     edition = safe_notes.compare_candidate(text, full=full)
     if edition:
         old = safe_notes.read(safe_notes.snapshot(safe_notes.RELEASE))
@@ -446,7 +449,7 @@ def review(candidate, diff):
     text = agreement(candidate, show_links=diff, restrictions=restrictions, full=True)
     print("Numeric grammar, whitespace, MV and StringNumericValue agree at the pinned Unicode tables.")
     for line in text.splitlines():
-        if line.startswith(("// Correction: ", "// The three safe integer notes ")):
+        if line.startswith(("// Correction: ", "// The three safe integer notes ", "// Race predicates ")):
             print(line[3:])
     path = TARGET / "ecma/review.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)

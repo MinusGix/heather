@@ -1,0 +1,122 @@
+// Two typed writes at offset zero are already enough to distinguish
+// the predicates. The orders and widths decide the data-race test.
+import self::race_events;
+import self::shared_roundtrip;
+
+namespace RaceCheck {
+    // On a single agent, the ordinals themselves supply a witness
+    // to the two order premises. No reads-from edge is needed.
+    fn listed(a, b: Key) → Bool {
+        a.who == b.who && Nat::le_bool(Succ(a.position), b.position)
+    }
+
+    fn one_agent → Relations { Relations::mk(listed, λ _ _ => false) }
+
+    theorem listed_order: Strict(listed) {
+        ⟨
+            λ a => { rw(listed, same_self, leb_false((by omega: a.position < Succ(a.position)))); Refl() },
+            λ a b c first second => {
+                have ab := Bool::and_true_iff.mp(first);
+                have bc := Bool::and_true_iff.mp(second);
+                have eq := same_sound(ab.left).trans(same_sound(bc.left));
+                have earlier := le_of_leb(ab.right);
+                have later := le_of_leb(bc.right);
+                rw(listed, eq, same_self);
+                leb_true((by omega: a.position < c.position))
+            },
+        ⟩
+    }
+
+    theorem example_order(a, b: SharedAccess): Respects(one_agent, a, b) {
+        ⟨listed_order, λ eq lt => {
+            have same: Nat::eq_bool(a.agent, b.agent) = true := { rw(eq); same_self(_) };
+            Bool::and_true_of(_, _, same, leb_true(lt))
+        }⟩
+    }
+
+    fn qualifies(a, b: SharedAccess) → Bool {
+        (! (a.order == SeqCst) || ! (b.order == SeqCst)) || ! (a.size == b.size)
+    }
+
+    fn Outcome(a, b: SharedAccess) → Sort {
+        ∀ r: Relations, Respects(r, a, b)
+            → Changed(pair(r, a, b)) ∧ data_race(pair(r, a, b)) = qualifies(a, b)
+    }
+
+    priv theorem meet(eq: Bool): (! eq && ! (! eq && true)) = false {
+        match eq {
+            _ => Refl(),
+        }
+    }
+
+    theorem at_start(
+        a, b: SharedAccess,
+        who: a.agent = b.agent,
+        before: a.ordinal < b.ordinal,
+        id: a.block.id = b.block.id,
+        x: a.index = 0, y: b.index = 0, left: 0 < a.size, right: 0 < b.size,
+    ): Outcome(a, b) {
+        have same: Nat::eq_bool(a.block.id, b.block.id) = true := { rw(id); same_self(_) };
+        have ranges: equal(a, b) = Nat::eq_bool(a.size, b.size) := { rw(equal, same, x, y); Refl() };
+        have first: Here(a, 0) := { rw(Here, x); ⟨le_refl(_), left⟩ };
+        have second: Here(b, 0) := { rw(Here, y); ⟨le_refl(_), right⟩ };
+        have hit := common(a, b).mpr(⟨0, first, second⟩);
+        have touch: disjoint(a, b) = false := { rw(disjoint, overlap, same, ranges, hit); meet(_) };
+        have different: overlap(a, b) = ! (a.size == b.size) := { rw(overlap, same, ranges, hit); Bool::and_true_r(_) };
+        λ r respects => {
+            have result := same_agent(r, a, b, respects, who, before, touch);
+            ⟨result, { rw(result.right.right.left, data_test, pair, facts, different); Refl() }⟩
+        }
+    }
+
+    struct Write {
+        t: ArrayElement,
+        n: JSNumber,
+        z: ℤ,
+        order: MemoryOrder,
+    }
+
+    fn event(block: SharedBlock, agent: BufferAgent, x: Write, ex: CandidateExecution) → SharedAccess {
+        SharedAccess::at_byte(block, 0, x.t, true, x.order, agent, ex)
+    }
+
+    fn Step(
+        block: SharedBlock,
+        agent: BufferAgent,
+        nan: Interchange::Choices,
+        x: Write,
+        ex, out: CandidateExecution,
+    ) → Sort {
+        SharedBuffer(block, None).set_value(0, x.t, x.t.numeric(x.n, x.z), true, x.order, None, agent, ex, nan)
+            = Some((SharedBuffer(block, None), out))
+            ∧ ∃ bs: List<u8>, bs.len() = x.t.row().size
+                ∧ ex.Next(out, agent.id, WriteSharedMemory(event(block, agent, x, ex), bs))
+    }
+
+    theorem step(
+        block: SharedBlock, agent: BufferAgent, nan: Interchange::Choices, x: Write, ex: CandidateExecution,
+        fit: x.t.row().size <= block.capacity,
+    ): ∃ out: CandidateExecution, Step(block, agent, nan, x, ex, out) {
+        have ⟨bs, size, out, pushed, same, write, rest⟩ :=
+            ArrayBuffer::observed_write(block, None, 0, x.t, x.n, x.z, true, x.order, None, agent, ex, nan, fit);
+        ⟨out, write, bs, size, pushed⟩
+    }
+
+    theorem two_writes(
+        block: SharedBlock, agent: BufferAgent, nan: Interchange::Choices, x, y: Write, ex: CandidateExecution,
+        first: x.t.row().size <= block.capacity,
+        second: y.t.row().size <= block.capacity,
+    ): ∃ mid, out: CandidateExecution, Step(block, agent, nan, x, ex, mid)
+        ∧ Step(block, agent, nan, y, mid, out)
+        ∧ Outcome(event(block, agent, x, ex), event(block, agent, y, mid))
+    {
+        have ⟨mid, left⟩ := step(block, agent, nan, x, ex, first);
+        have ⟨out, right⟩ := step(block, agent, nan, y, mid, second);
+        have ⟨bs, size, pushed⟩ := left.right;
+        have next := ex.ordinal(mid, agent.id, WriteSharedMemory(event(block, agent, x, ex), bs), pushed).left;
+        have earlier: ex.events(agent.id).len() < mid.events(agent.id).len() := by omega;
+        ⟨mid, out, left, right,
+            at_start(event(block, agent, x, ex), event(block, agent, y, mid),
+                Refl(), earlier, Refl(), Refl(), Refl(), x.t.positive, y.t.positive)⟩
+    }
+}

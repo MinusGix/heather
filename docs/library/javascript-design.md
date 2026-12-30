@@ -1532,6 +1532,13 @@ To extend the selection or update the edition, work in this order.
    distinguish a plausible misreading. Reversing two effectful reads is a
    better test of sequencing than evaluating two constants.
 
+The [memory-model comparison](javascript-buffers.md#can-two-writes-by-one-agent-be-a-race)
+checks two prose algorithms separately from this inventory. All three
+editions agree. A one-step change in the unmerged ecma262 proposal
+[#4021](https://github.com/tc39/ecma262/pull/4021) removes exactly the
+ordered conflicts from the race predicate. The proof starts from the
+strict partial order required of valid executions.
+
 ## How far can the automation go?
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting

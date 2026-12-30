@@ -1,0 +1,121 @@
+// ECMA-262 distinguishes equal ranges from overlapping ones.
+// Numbers identify shared blocks. Capacity is metadata of a block.
+import self::array_buffer;
+
+namespace RaceCheck {
+    fn Here(a: SharedAccess, i: ℕ) → Sort { a.index <= i ∧ i < a.index + a.size }
+
+    // A zero width gives the empty set. Natural subtraction alone
+    // would saturate a negative upper endpoint at zero.
+    fn Earlier(a: SharedAccess, i: ℕ) → Sort {
+        a.index <= i ∧ 0 < a.size ∧ i <= a.index + a.size - 1
+    }
+
+    theorem endpoints(a: SharedAccess, i: ℕ): Earlier(a, i) ↔ Here(a, i) {
+        ⟨
+            λ h => {
+                have ⟨positive, end⟩ := h.right;
+                ⟨h.left, by omega⟩
+            },
+            λ h => {
+                have ⟨start, end⟩ := h;
+                ⟨start, by omega, by omega⟩
+            },
+        ⟩
+    }
+
+    fn equal(a, b: SharedAccess) → Bool {
+        a.block.id == b.block.id && (a.index == b.index && a.size == b.size)
+    }
+
+    fn intersects(a, b: SharedAccess) → Bool {
+        Nat::le_bool(Succ(Nat::max(a.index, b.index)), Nat::min(a.index + a.size, b.index + b.size))
+    }
+
+    fn overlap(a, b: SharedAccess) → Bool {
+        a.block.id == b.block.id && (! equal(a, b) && intersects(a, b))
+    }
+
+    fn disjoint(a, b: SharedAccess) → Bool {
+        ! (a.block.id == b.block.id) || (! equal(a, b) && ! overlap(a, b))
+    }
+
+    theorem equal_fields(a, b: SharedAccess):
+        equal(a, b) = true ↔ a.block.id = b.block.id ∧ a.index = b.index ∧ a.size = b.size
+    {
+        ⟨
+            λ h => {
+                have pair := Bool::and_true_iff.mp(h);
+                have rest := Bool::and_true_iff.mp(pair.right);
+                ⟨same_sound(pair.left), same_sound(rest.left), same_sound(rest.right)⟩
+            },
+            λ h => { rw(equal, h.left, h.right.left, h.right.right, same_self, same_self, same_self); Refl() },
+        ⟩
+    }
+
+    priv theorem contains_endpoints(
+        a, b: SharedAccess,
+        positive: 0 < a.size,
+        include: ∀ i: ℕ, Earlier(a, i) → Earlier(b, i),
+    ): b.index <= a.index ∧ a.index + a.size <= b.index + b.size {
+        have lo := include(a.index, ⟨le_refl(_), positive, by omega⟩);
+        have hi := include(a.index + a.size - 1, ⟨by omega, positive, le_refl(_)⟩);
+        have ⟨other, end⟩ := hi.right;
+        have start := lo.left;
+        ⟨start, by omega⟩
+    }
+
+    // Positive widths are essential. Empty intervals carry no
+    // information about either starting index.
+    theorem edition(a, b: SharedAccess, x: 0 < a.size, y: 0 < b.size):
+        equal(a, b) = true ↔ a.block.id = b.block.id ∧ ∀ i: ℕ, Earlier(a, i) ↔ Earlier(b, i)
+    {
+        ⟨
+            λ h => {
+                have ⟨id, lo, width⟩ := equal_fields(a, b).mp(h);
+                ⟨id, λ i => { rw(Earlier, lo, width); ⟨λ p => p, λ p => p⟩ }⟩
+            },
+            λ h => {
+                have ⟨l, high⟩ := contains_endpoints(a, b, x, λ i => h.right(i).mp);
+                have ⟨r, low⟩ := contains_endpoints(b, a, y, λ i => h.right(i).mpr);
+                equal_fields(a, b).mpr(⟨h.left, by omega, by omega⟩)
+            },
+        ⟩
+    }
+
+    theorem common(a, b: SharedAccess): intersects(a, b) = true ↔ ∃ i: ℕ, Here(a, i) ∧ Here(b, i) {
+        let i := Nat::max(a.index, b.index);
+        let end := Nat::min(a.index + a.size, b.index + b.size);
+        ⟨
+            λ h => {
+                have hit: Succ(i) <= end := le_of_leb(h);
+                ⟨i, ⟨le_max_l(_, _), le_trans(hit, min_le_l(_, _))⟩, le_max_r(_, _), le_trans(hit, min_le_r(_, _))⟩
+            },
+            λ h => {
+                have ⟨k, l, r⟩ := h;
+                have start: i <= k := max_le(_, _, _, l.left, r.left);
+                have limit: Succ(k) <= end := le_min(_, _, _, l.right, r.right);
+                have fit: i < end := by omega;
+                leb_true(fit)
+            },
+        ⟩
+    }
+
+    theorem overlapping(a, b: SharedAccess):
+        overlap(a, b) = true ↔ a.block.id = b.block.id ∧ equal(a, b) = false ∧ ∃ i: ℕ, Here(a, i) ∧ Here(b, i)
+    {
+        ⟨
+            λ h => {
+                have parts := Bool::and_true_iff.mp(h);
+                have test := Bool::and_true_iff.mp(parts.right);
+                ⟨same_sound(parts.left), Bool::not_true_split(test.left), common(a, b).mp(test.right)⟩
+            },
+            λ h => {
+                have both := common(a, b).mpr(h.right.right);
+                have id: Nat::eq_bool(a.block.id, b.block.id) = true := { rw(h.left); same_self(_) };
+                rw(overlap, id, h.right.left, both);
+                Refl()
+            },
+        ⟩
+    }
+}

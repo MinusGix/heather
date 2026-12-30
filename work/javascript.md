@@ -176,6 +176,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [Ordinary and shared buffers](../docs/library/javascript-buffers.md) add nine operations. A local write preserves every disjoint read. `ArrayTrial::unique_buffered` proves both minima through a write and a read of the resulting buffer. A shared read records the event and its chosen bytes. A growable shared length query reads an eight-byte block with a separate identity. The shared round trip requires a read that observes the write.
 
+[The race comparison](../docs/library/javascript-buffers.md#can-two-writes-by-one-agent-be-a-race) follows the prose algorithms across three editions and compares the exact patch from unmerged ecma262 #4021. The published guard admits every ordered conflict on a strict partial order. `RaceCheck::two_writes` derives the classifications from two generated writes at offset zero. Run `scripts/ecma-import/race_model.py` and check `examples/javascript/race_writes.hthr`.
+
 ## Remaining
 The caller supplies decimal formatting outside the index specialization, function bodies, the private environment chain, non-object environments, and allocation outside the ordinary creation path. There is no JavaScript source parser. Iteration can diverge through repeated calls. Divergence inside any one call is still out of scope. Account for any prose left unresolved by a source parser.
 

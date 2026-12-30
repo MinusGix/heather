@@ -1,0 +1,144 @@
+// The order supplied by any valid execution is strict. The published
+// guard is therefore true for every pair, ordered or otherwise.
+import self::race_rules;
+
+namespace RaceCheck {
+    fn Strict<A>(hb: A → A → Bool) → Sort {
+        (∀ a: A, hb(a, a) = false)
+            ∧ ∀ a, b, c: A, hb(a, b) = true → hb(b, c) = true → hb(a, c) = true
+    }
+
+    priv theorem excludes(a, b: Bool, h: a = true → b = true → Empty): (a && b) = false {
+        match a {
+            false => Refl(),
+            true => match b {
+                false => Refl(),
+                true => match h(Refl(), Refl()) {},
+            },
+        }
+    }
+
+    theorem asymmetric<A>(hb: A → A → Bool, strict: Strict(hb), a, b: A): (hb(a, b) && hb(b, a)) = false {
+        excludes(hb(a, b), hb(b, a), λ x y => {
+            have self := strict.right(a, b, a, x, y);
+            rw(strict.left(a)) in self;
+            have impossible: false ≠ true := by ground;
+            impossible(self)
+        })
+    }
+
+    fn writes(f: Facts) → Bool { (f.writes_a && f.writes_b) && ! f.disjoint }
+
+    fn seen(f: Facts) → Bool { f.reads_ab || f.reads_ba }
+
+    fn conflict(f: Facts) → Bool { ! f.same && (writes(f) || seen(f)) }
+
+    fn ordered(f: Facts) → Bool { f.ab || f.ba }
+
+    fn data_test(f: Facts) → Bool { (! f.sc_a || ! f.sc_b) || f.overlap }
+
+    priv fn guard(same, both, w, r: Bool) → Bool {
+        if ! same {
+            if ! both {
+                if w { true } else if r { true } else { false }
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    }
+
+    priv theorem reduce(same, both, w, r: Bool): guard(same, both, w, r) = ((! same && (w || r)) && ! both) {
+        match same {
+            true => Refl(),
+            false => match both {
+                true => match w {
+                    true => Refl(),
+                    false => match r {
+                        _ => Refl(),
+                    },
+                },
+                false => match w {
+                    true => Refl(),
+                    false => match r {
+                        _ => Refl(),
+                    },
+                },
+            },
+        }
+    }
+
+    theorem published_result(f: Facts): race(f) = (conflict(f) && ! (f.ab && f.ba)) {
+        reduce(f.same, f.ab && f.ba, writes(f), seen(f))
+    }
+
+    theorem unordered_result(f: Facts): unordered_race(f) = (conflict(f) && ! ordered(f)) {
+        reduce(f.same, ordered(f), writes(f), seen(f))
+    }
+
+    priv theorem intersect(x, y, z: Bool):
+        (if x { if y { true } else if z { true } else { false } } else { false }) = (x && (y || z))
+    {
+        match x {
+            false => Refl(),
+            true => match y {
+                true => Refl(),
+                false => match z {
+                    _ => Refl(),
+                },
+            },
+        }
+    }
+
+    theorem data_result(f: Facts): data_race(f) = (race(f) && data_test(f)) {
+        intersect(race(f), ! f.sc_a || ! f.sc_b, f.overlap)
+    }
+
+    theorem unordered_data_result(f: Facts): unordered_data_race(f) = (unordered_race(f) && data_test(f)) {
+        intersect(unordered_race(f), ! f.sc_a || ! f.sc_b, f.overlap)
+    }
+
+    priv theorem keep(x: Bool): (x && true) = x {
+        match x {
+            _ => Refl(),
+        }
+    }
+
+    theorem literal(f: Facts, strict: (f.ab && f.ba) = false): race(f) = conflict(f) {
+        rw(published_result, strict);
+        keep(_)
+    }
+
+    priv theorem removed(a, b: Bool): a ≠ (a && ! b) ↔ a = true ∧ b = true {
+        match a {
+            _ => match b {
+                _ => by ground,
+            },
+        }
+    }
+
+    priv theorem move_test(a, b, c: Bool): ((a && ! b) && c) = ((a && c) && ! b) {
+        match a {
+            _ => match b {
+                _ => match c {
+                    _ => Refl(),
+                },
+            },
+        }
+    }
+
+    theorem race_difference(f: Facts, strict: (f.ab && f.ba) = false):
+        race(f) ≠ unordered_race(f) ↔ conflict(f) = true ∧ ordered(f) = true
+    {
+        rw(literal(f, strict), unordered_result);
+        removed(_, _)
+    }
+
+    theorem data_difference(f: Facts, strict: (f.ab && f.ba) = false):
+        data_race(f) ≠ unordered_data_race(f) ↔ data_race(f) = true ∧ ordered(f) = true
+    {
+        rw(data_result, literal(f, strict), unordered_data_result, unordered_result, move_test);
+        removed(_, _)
+    }
+}

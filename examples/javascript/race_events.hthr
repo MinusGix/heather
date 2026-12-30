@@ -1,0 +1,115 @@
+// Project a pair of Shared Data Block events without identifying
+// events that happen to have the same fields.
+import self::race_laws;
+import self::race_ranges;
+
+namespace RaceCheck {
+    struct Key {
+        who: ℕ,
+        position: ℕ,
+    }
+
+    fn key(e: SharedAccess) → Key { Key::mk(e.agent, e.ordinal) }
+
+    struct Relations {
+        before: Key → Key → Bool,
+        reads_from: Key → Key → Bool,
+    }
+
+    // Only these two consequences of the validity clauses are needed.
+    // No converse from these assumptions to a valid execution is used.
+    fn Respects(r: Relations, a, b: SharedAccess) → Sort {
+        Strict(r.before) ∧ (a.agent = b.agent → a.ordinal < b.ordinal → r.before(key(a), key(b)) = true)
+    }
+
+    fn facts(r: Relations, a, b: SharedAccess, writes_a, writes_b: Bool) → Facts {
+        Facts::mk(
+            a.agent == b.agent && a.ordinal == b.ordinal,
+            r.before(key(a), key(b)), r.before(key(b), key(a)),
+            writes_a, writes_b, disjoint(a, b),
+            r.reads_from(key(a), key(b)), r.reads_from(key(b), key(a)),
+            a.order == SeqCst, b.order == SeqCst, overlap(a, b),
+        )
+    }
+
+    // A read-modify-write is a write for this test. Its read side
+    // can also appear on the left of the reads-from relation.
+    fn pair(r: Relations, a, b: SharedAccess) → Facts { facts(r, a, b, true, true) }
+
+    fn Changed(f: Facts) → Sort {
+        race(f) = true
+            ∧ unordered_race(f) = false
+            ∧ data_race(f) = data_test(f)
+            ∧ unordered_data_race(f) = false
+    }
+
+    priv theorem change(
+        f: Facts,
+        strict: (f.ab && f.ba) = false, distinct: f.same = false, order: f.ab = true, write: writes(f) = true,
+    ): Changed(f) {
+        have yes: conflict(f) = true := { rw(conflict, distinct, write); Refl() };
+        have published := literal(f, strict).trans(yes);
+        have no: unordered_race(f) = false := { rw(unordered_result, yes, ordered, order); Refl() };
+        ⟨published, no, { rw(data_result, published); Refl() }, { rw(unordered_data_result, no); Refl() }⟩
+    }
+
+    theorem same_agent(
+        r: Relations, a, b: SharedAccess,
+        good: Respects(r, a, b),
+        who: a.agent = b.agent,
+        earlier: a.ordinal < b.ordinal,
+        touch: disjoint(a, b) = false,
+    ): Changed(pair(r, a, b)) {
+        have apart: Nat::eq_bool(a.ordinal, b.ordinal) = false := {
+            have diff: a.ordinal ≠ b.ordinal := λ eq => by omega;
+            Reflects::eq_false(_, same_reflects(a.ordinal, b.ordinal), diff)
+        };
+        have distinct: (a.agent == b.agent && a.ordinal == b.ordinal) = false := { rw(who, same_self, apart); Refl() };
+        have both: writes(pair(r, a, b)) = true := { rw(writes, pair, facts, touch); Refl() };
+        change(pair(r, a, b), asymmetric(r.before, good.left, key(a), key(b)), distinct,
+            good.right(who, earlier), both)
+    }
+
+    theorem same_range(
+        r: Relations, a, b: SharedAccess,
+        good: Respects(r, a, b),
+        who: a.agent = b.agent,
+        earlier: a.ordinal < b.ordinal,
+        same: equal(a, b) = true,
+    ): Changed(pair(r, a, b)) ∧ data_race(pair(r, a, b)) = (! (a.order == SeqCst) || ! (b.order == SeqCst)) {
+        have id := equal_fields(a, b).mp(same).left;
+        have test: Nat::eq_bool(a.block.id, b.block.id) = true := { rw(id); same_self(_) };
+        have touch: disjoint(a, b) = false := { rw(disjoint, test, same); Refl() };
+        have different: overlap(a, b) = false := { rw(overlap, test, same); Refl() };
+        have result := same_agent(r, a, b, good, who, earlier, touch);
+        ⟨result, {
+            rw(result.right.right.left, data_test, pair, facts, different);
+            match a.order {
+                _ => match b.order {
+                    _ => Refl(),
+                },
+            }
+        }⟩
+    }
+
+    theorem partial_range(
+        r: Relations, a, b: SharedAccess,
+        good: Respects(r, a, b),
+        who: a.agent = b.agent,
+        earlier: a.ordinal < b.ordinal,
+        common: overlap(a, b) = true,
+    ): Changed(pair(r, a, b)) ∧ data_race(pair(r, a, b)) = true {
+        have rel := overlapping(a, b).mp(common);
+        have test: Nat::eq_bool(a.block.id, b.block.id) = true := { rw(rel.left); same_self(_) };
+        have touch: disjoint(a, b) = false := { rw(disjoint, test, rel.right.left, common); Refl() };
+        have result := same_agent(r, a, b, good, who, earlier, touch);
+        ⟨result, {
+            rw(result.right.right.left, data_test, pair, facts, common);
+            match a.order {
+                _ => match b.order {
+                    _ => Refl(),
+                },
+            }
+        }⟩
+    }
+}

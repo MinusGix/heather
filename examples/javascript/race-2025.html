@@ -1,0 +1,77 @@
+<!-- Excerpts from tc39/ecma262@84b38ad852ff426795fa29cebc06949027336c64, spec.html. © Ecma International. See LICENSE-ECMA. -->
+
+    <p>Let the range of a ReadSharedMemory, WriteSharedMemory, or ReadModifyWriteSharedMemory event be the Set of contiguous integers from its [[ByteIndex]] to [[ByteIndex]] + [[ElementSize]] - 1. Two events' ranges are equal when the events have the same [[Block]], and the ranges are element-wise equal. Two events' ranges are overlapping when the events have the same [[Block]], the ranges are not equal and their intersection is non-empty. Two events' ranges are disjoint when the events do not have the same [[Block]] or their ranges are neither equal nor overlapping.</p>
+
+    <emu-clause id="sec-agent-order">
+      <h1>is-agent-order-before</h1>
+      <p>For a candidate execution _execution_, its <dfn>is-agent-order-before</dfn> Relation is the least Relation on events that satisfies the following.</p>
+      <ul>
+        <li>For events _E_ and _D_, _E_ is-agent-order-before _D_ in _execution_ if there is some Agent Events Record _aer_ in _execution_.[[EventsRecords]] such that _aer_.[[EventList]] contains both _E_ and _D_ and _E_ is before _D_ in List order of _aer_.[[EventList]].</li>
+      </ul>
+
+      <emu-note>
+        <p>Each agent introduces events in a per-agent strict total order during the evaluation. This is the union of those strict total orders.</p>
+      </emu-note>
+    </emu-clause>
+
+    <emu-clause id="sec-happens-before">
+      <h1>happens-before</h1>
+      <p>For a candidate execution _execution_, its <dfn>happens-before</dfn> Relation is the least Relation on events that satisfies the following.</p>
+
+      <ul>
+        <li>
+          <p>For events _E_ and _D_, _E_ happens-before _D_ in _execution_ if any of the following conditions are true.</p>
+          <ul>
+            <li>_E_ is-agent-order-before _D_ in _execution_.</li>
+            <li>_E_ synchronizes-with _D_ in _execution_.</li>
+            <li>SharedDataBlockEventSet(_execution_) contains both _E_ and _D_, _E_.[[Order]] is ~init~, and _E_ and _D_ have overlapping ranges.</li>
+            <li>There is an event _F_ such that _E_ happens-before _F_ and _F_ happens-before _D_ in _execution_.</li>
+          </ul>
+        </li>
+      </ul>
+
+      <emu-note>
+        <p>Because happens-before is a superset of agent-order, a candidate execution is consistent with the single-thread evaluation semantics of ECMAScript.</p>
+      </emu-note>
+    </emu-clause>
+
+    <emu-clause id="sec-valid-executions">
+      <h1>Valid Executions</h1>
+      <p>A candidate execution _execution_ is a valid execution (or simply an execution) if all of the following are true.</p>
+      <ul>
+        <li>The host provides a host-synchronizes-with Relation for _execution_.</li>
+        <li>_execution_ admits a happens-before Relation that is a strict partial order.</li>
+        <li>_execution_ has valid chosen reads.</li>
+        <li>_execution_ has coherent reads.</li>
+        <li>_execution_ has tear free reads.</li>
+        <li>_execution_ has sequentially consistent atomics.</li>
+      </ul>
+      <p>All programs have at least one valid execution.</p>
+    </emu-clause>
+
+  <emu-clause id="sec-races">
+    <h1>Races</h1>
+    <p>For an execution _execution_ and events _E_ and _D_ that are contained in SharedDataBlockEventSet(_execution_), _E_ and _D_ are in a <em>race</em> if the following algorithm returns *true*.</p>
+    <emu-alg>
+      1. If _E_ and _D_ are not the same Shared Data Block event, then
+        1. If it is not the case that both _E_ happens-before _D_ in _execution_ and _D_ happens-before _E_ in _execution_, then
+          1. If _E_ and _D_ are both WriteSharedMemory or ReadModifyWriteSharedMemory events and _E_ and _D_ do not have disjoint ranges, then
+            1. Return *true*.
+          1. If _E_ reads-from _D_ in _execution_ or _D_ reads-from _E_ in _execution_, then
+            1. Return *true*.
+      1. Return *false*.
+    </emu-alg>
+  </emu-clause>
+
+  <emu-clause id="sec-data-races">
+    <h1>Data Races</h1>
+    <p>For an execution _execution_ and events _E_ and _D_ that are contained in SharedDataBlockEventSet(_execution_), _E_ and _D_ are in a <dfn>data race</dfn> if the following algorithm returns *true*.</p>
+    <emu-alg>
+      1. If _E_ and _D_ are in a <emu-xref href="#sec-races">race</emu-xref> in _execution_, then
+        1. If _E_.[[Order]] is not ~seq-cst~ or _D_.[[Order]] is not ~seq-cst~, then
+          1. Return *true*.
+        1. If _E_ and _D_ have overlapping ranges, then
+          1. Return *true*.
+      1. Return *false*.
+    </emu-alg>
+  </emu-clause>

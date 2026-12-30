@@ -14,7 +14,9 @@ import collection_probes
 import unicode_model
 import unicode_tree
 import index_format
+import race_model
 import safe_notes
+from tc39_proposal import RACES
 import predicate_model
 import predicate_tree
 import receiver_tree
@@ -3199,6 +3201,78 @@ class Dependencies(unittest.TestCase):
             signature(head)
 
 
+class RaceTests(unittest.TestCase):
+    def setUp(self):
+        self.texts = [race_model.snapshot(path) for path in race_model.PINS]
+        self.earlier, self.release, self.draft = self.texts
+
+    def test_three_sources_and_the_unmerged_patch(self):
+        self.assertEqual(race_model.checked(self.texts).encode(), race_model.OUTPUT.read_bytes())
+        for source in self.texts:
+            self.assertTrue(race_model.review(source, full=True))
+        self.assertFalse(race_model.review(SNAPSHOT))
+        with self.assertRaises(ValueError):
+            race_model.review(SNAPSHOT, full=True)
+        changed = RACES.compare(self.draft)
+        old = race_model.read(self.draft)
+        new = race_model.read(changed, alternate=True)
+        self.assertEqual(old[1], new[1])
+        self.assertNotEqual(old[0], new[0])
+        self.assertIn("neither _eventA_ happens-before", changed)
+        with self.assertRaises(ValueError):
+            race_model.read(changed)
+        with self.assertRaises(ValueError):
+            race_model.read(self.draft, alternate=True)
+        with self.assertRaises(ValueError):
+            RACES.sides(RACES.path.read_bytes().replace(b"neither", b"either"))
+        for other in (self.draft + self.draft, changed, self.release):
+            with self.assertRaisesRegex(ValueError, "one match"):
+                RACES.compare(other)
+
+    def test_race_labels_ranges_relations_and_order_are_checked(self):
+        for old, new in [
+            ("_E_ and _D_ that", "_E_ and _E_ that"),
+            ("_D_ happens-before _E_", "_E_ happens-before _D_"),
+            ("_D_ reads-from _E_", "_E_ reads-from _D_"),
+            ("not the case that both", "the case that both"),
+            ("WriteSharedMemory or ReadModifyWriteSharedMemory", "WriteSharedMemory"),
+            ("are not the same Shared Data Block event", "are the same Shared Data Block event"),
+            ("do not have disjoint", "have disjoint"),
+            ("overlapping memory ranges", "equal memory ranges"),
+            ('href="#sec-races"', 'href="#sec-data-races"'),
+            ("_D_.[[Order]] is not", "_D_.[[Order]] is"),
+            ("strict partial order", "partial order"),
+            ("their intersection is non-empty", "their intersection is empty"),
+            ("the ranges are not equal", "the ranges are equal"),
+            ("[[ElementSize]] (exclusive)", "[[ElementSize]] (inclusive)"),
+            ("1. Return *true*.", "1. Return *false*."),
+            ("1. Return *false*.", "1. Return *true*."),
+        ]:
+            with self.subTest(old=old):
+                revised = self.release.replace(old, new)
+                self.assertNotEqual(revised, self.release)
+                with self.assertRaises(ValueError):
+                    race_model.review(revised, full=True)
+        changed = self.earlier.replace("element-wise equal", "equal in length")
+        with self.assertRaisesRegex(ValueError, "definition of memory ranges"):
+            race_model.read(changed)
+
+    def test_rebinding_and_branch_fallthrough(self):
+        renamed = self.release
+        for before, after in [("_E_", "_left_"), ("_D_", "_right_"), ("_execution_", "_ex_")]:
+            # Rename just the two predicate inputs. Supporting order
+            # definitions are an independent part of the source pin.
+            prefix, body = renamed.split('<emu-clause id="sec-races">')
+            renamed = prefix + '<emu-clause id="sec-races">' + body.replace(before, after)
+        self.assertEqual(race_model.read(renamed), race_model.read(self.release))
+        shallow = self.release.replace("          1. If _E_ reads-from", "        1. If _E_ reads-from").replace(
+            "            1. Return *true*.\n      1. Return", "          1. Return *true*.\n      1. Return")
+        self.assertNotEqual(shallow, self.release)
+        self.assertNotEqual(race_model.read(shallow), race_model.read(self.release))
+        with self.assertRaisesRegex(ValueError, "race conditions differ"):
+            race_model.review(shallow)
+
+
 class SafeNoteTests(unittest.TestCase):
     def setUp(self):
         self.release = safe_notes.snapshot(safe_notes.RELEASE)
@@ -5001,6 +5075,11 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_race_guard_and_partial_overlap_cannot_be_substituted(self):
+        self.reject_mutation(race_model.OUTPUT, "Together(Ask(BeforeAB), Ask(BeforeBA))",
+                             "Alternative(Ask(BeforeAB), Ask(BeforeBA))", "race_laws.hthr")
+        self.reject_mutation(race_model.OUTPUT, "Ask(Overlap)", "Ask(FirstSC)", "race_laws.hthr")
 
     def test_buffer_comparison_compiles_changed_boolean_branches(self):
         path = self.directory / "buffer_change.hthr"

@@ -1,0 +1,59 @@
+// Observable facts about one pair of Shared Data Block events.
+// The two input directions of a relation stay distinct.
+import self::choice_rule;
+
+namespace RaceCheck {
+    struct Facts {
+        same: Bool,
+        ab: Bool,
+        ba: Bool,
+        writes_a: Bool,
+        writes_b: Bool,
+        disjoint: Bool,
+        reads_ab: Bool,
+        reads_ba: Bool,
+        sc_a: Bool,
+        sc_b: Bool,
+        overlap: Bool,
+    }
+
+    inductive Question {
+        SameEvent,
+        BeforeAB,
+        BeforeBA,
+        WritesA,
+        WritesB,
+        Disjoint,
+        ReadsAB,
+        ReadsBA,
+    }
+
+    inductive DataQuestion {
+        InRace,
+        FirstSC,
+        SecondSC,
+        Overlap,
+    }
+
+    fn query(f: Facts, q: Question) → Bool {
+        match q {
+            SameEvent => f.same,
+            BeforeAB => f.ab,
+            BeforeBA => f.ba,
+            WritesA => f.writes_a,
+            WritesB => f.writes_b,
+            Disjoint => f.disjoint,
+            ReadsAB => f.reads_ab,
+            ReadsBA => f.reads_ba,
+        }
+    }
+
+    fn ask_data(f: Facts, race: Bool, q: DataQuestion) → Bool {
+        match q {
+            InRace => race,
+            FirstSC => f.sc_a,
+            SecondSC => f.sc_b,
+            Overlap => f.overlap,
+        }
+    }
+}
