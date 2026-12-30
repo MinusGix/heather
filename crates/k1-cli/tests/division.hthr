@@ -42,6 +42,14 @@ section<K: OrderedField> {
 
     theorem two_proofs(x: K, h, g: 0 < x): K.inv(x, K.apart_of_pos(h)) ≈ K.inv(x, K.apart_of_pos(g)) { by ring }
 
+    theorem two_proofs_le(x: K, h, g: 0 < x): K.inv(x, K.apart_of_pos(h)) <= K.inv(x, K.apart_of_pos(g)) { by linarith }
+
+    theorem two_proofs_scaled({ x, y, z: K }, h, g: 0 < x, bound: z <= (y - x) / x):
+        z <= (y - x) * K.inv(x, K.apart_of_pos(g))
+    {
+        by linarith(bound)
+    }
+
     // `rw` finds the proof for the new number.
     theorem inside({ x, y, z: K }, h: 0 < x, hy: 0 < y, same: x ≈ y, low: z / y < 1): z / x < 1 { rw(same); low }
 

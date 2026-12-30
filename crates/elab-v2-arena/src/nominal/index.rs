@@ -327,12 +327,23 @@ impl Elab<'_, '_> {
             if selected[0].columns.first().is_some_and(|c| c.0 == pos) { break }
         }
         let first = &selected[0];
-        // Reduce only beta and head eliminators from splitting, without
-        // unfolding named definitions or class observations such as `≈` / `<=`.
-        let mut goal = self.a.beta(goal)?;
-        while let Some(next) = self.a.plain_step(self.module, goal, d)? {
-            goal = self.a.beta(next)?;
-        }
+        // Keep arithmetic heads intact for the tactic's own reducer.
+        let goal = if matches!(self.ast[matrix.arms[first.arm].kind.body].kind, X::By(_)) {
+            goal
+        } else {
+            // A name for a `∀` or a `∧`, as `Deriv(d, f, p)`, says more than what it stands for.
+            let written = self.a.beta(goal)?;
+            let shape = self.a.whnf(self.module, goal, d)?;
+            // Also `(out: A, errors: B)` more than `A × B`.
+            let named = self.a.part_names(self.module, written)?.is_some()
+                || matches!(self.a.get(shape), Pi(..) | Sigma(..)) && matches!(self.a.head_of(written), Global(id, _) if self.module.names_type(id));
+            // And a class relation such as `a ≈ b` or `a <= b` more than its unfolded instance body.
+            if named || matches!(self.a.head_of(shape), Fst(_) | Snd(_)) || (written != shape && self.is_declared_relation(written)?) {
+                written
+            } else {
+                shape
+            }
+        };
         // Test only what the first surviving row needs. Rows without
         // a test at this position fall through into every child, in order.
         if let Some(&(pos, _)) = first.columns.first() {
@@ -496,4 +507,33 @@ impl Elab<'_, '_> {
         Ok(value)
     }
 
+    /// Whether `written` is a class relation (`a ≈ b`, `a <= b`, `a < b`, `a # b`),
+    /// either as a class observation or as the function an instance names for one.
+    fn is_declared_relation(&mut self, written: E) -> Result<bool> {
+        let Global(id, _) = self.a.head_of(written) else { return Ok(false) };
+        if self.module.observations.get(&id)
+            .is_some_and(|&(fam, _)| self.module.families.get(&fam).is_some_and(|f| f.class))
+        {
+            return Ok(true);
+        }
+        if !self.module.names_type(id) { return Ok(false) }
+        let App(f, _) = self.a.get(written) else { return Ok(false) };
+        let App(rel, _) = self.a.get(f) else { return Ok(false) };
+        let found = self.peeked(|el| {
+            let Some(carrier) = el.related_type(rel)? else { return Ok(false) };
+            for op in ["≈", "<=", "<", "#"] {
+                if let Some(m) = el.declared_by(op, carrier)?
+                    && matches!(el.a.head_of(m.f), Global(head, _) if head == id)
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        });
+        match found {
+            Ok(b) => Ok(b),
+            Err(e) if e.is_resource_error() => Err(e),
+            Err(_) => Ok(false),
+        }
+    }
 }

@@ -33,6 +33,9 @@ theorem found(xs: List<ℕ>, all: ∀ x ∈ xs, x = 3, inside: 4 ∈ xs): 3 = 4 
 // The goal says where the last step ends.
 theorem last(x, y, z: ℕ, h: x = y, g: z = y): x = z { trans(_, _, _, h, g) }
 
+// And a flipped first step waits for the next step to fix the middle.
+theorem first(x, y, z: ℕ, h: y = x, g: y = z): x = z { trans(_, _, _, h, g) }
+
 fn double(n: ℕ) → ℕ { n * 2 }
 
 theorem computed(n, m: ℕ, h: double(n) = m): m = n * 2 { h }

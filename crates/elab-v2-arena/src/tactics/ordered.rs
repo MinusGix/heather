@@ -414,6 +414,13 @@ impl Elab<'_, '_> {
             Goal::Never => (Poly::default(), false),
         });
         rows.push((Poly::constant(1), true));
+        // Treat `x⁻¹` with different non-zero proofs as the same unknown; `ring_term` proves them equal.
+        let aliases = self.inverse_aliases(r, d)?;
+        if aliases.iter().enumerate().any(|(i, &j)| i != j) {
+            for (row, _) in &mut rows {
+                *row = relation::remap_atoms(row, &aliases).ok_or_else(|| err("linarith failed: a coefficient is too large"))?;
+            }
+        }
         // `x / 2` is half of `x`: count in halves, so that all is whole again.
         let mut scales = vec![1; rows.len()];
         let numerals = self.numeral_inverses(r, d)?;
