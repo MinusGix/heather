@@ -18,6 +18,10 @@ the same live memory. This includes disjoint ranges of one allocation.
 We checked [84 of 1,910 definitions across twelve zlib builds](../docs/surveys/c-zlib-functions.md),
 including the actual bytes of a setter and two observers. Replacing a
 size calculation worked at a call site. Another build had inlined it.
+[Replacing the wrapper first](../docs/surveys/c-zlib-migration.md)
+leaves a C object providing a Heather import. We checked both calls in
+one client across sixteen links. In four controls the replacement had
+the right bytes and alias, but the actual call went to the old code.
 We also checked [94 of 2,794 definitions in libuv](../docs/surveys/c-libuv-functions.csv).
 In a client of one getter, [changing Clang's Windows target](../docs/surveys/c-source-survey.md#can-a-correct-getter-give-a-different-answer)
 changed one byte and the answer for every negative limit.
@@ -38,7 +42,10 @@ general read-only importer. We need a broader account of integer
 conversions, the lifetime of objects and the effects of calls. The
 Windows experiments use Clang, MinGW and Wine. Try Microsoft's compiler
 with its headers on a Windows builder. The independent small kernel
-can check the graphs but runs out on particular proofs.
+can check the graphs but runs out on particular proofs. The existing
+`--extern` path expects a private calling contract. A general C import
+needs correct stack alignment at the call site. The zlib leaf proof
+only justifies its specific instructions.
 
 ## Resume
 Start with the [example](../examples/c/README.md) and
@@ -55,7 +62,10 @@ available for unsupported sources.
 `--database` selects a build and `--load DIR` saves a checked import.
 `--prove-as find_byte` also requires the first-match theorem for that input.
 [The library audit](../examples/c/README.md#audit-an-existing-build-with-gcc-and-clang)
-compares source ranges, objects and proofs. See
+compares source ranges, objects and proofs. The
+[migration run](../examples/c/README.md#replace-the-wrapper-first)
+keeps all four ELF inputs together per compiler and checks their
+relocations and destinations. See
 [[small-kernel-c-loops]] for replay costs. The [Rocq results](../examples/c/rocq)
 are independent of Heather. This proposal leaves the priority of
 the binary work unchanged.

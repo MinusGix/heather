@@ -26,6 +26,7 @@ The proof follows this instruction for every index. A separate proof connects th
 answer to an existing implementation that examines blocks of 64 bytes.
 
 For actual library builds, see [zlib](#compare-a-real-library),
+[replacing the wrapper first](#replace-the-wrapper-first),
 [two inlined SQLite calls](#check-two-inlined-calls-in-sqlite),
 [the libuv inventory](#repeat-the-libuv-experiment),
 [allocator callbacks](#follow-allocator-callbacks) and [the two
@@ -294,6 +295,51 @@ The test checks which builds really bind the wrapper to the replacement.
 Add `--wine` to include both MinGW builds and run their PE callers under
 Wine. See the [full table](../../docs/surveys/c-zlib-functions.md)
 for compiler versions and coverage.
+
+## Replace the wrapper first
+
+The [other direction](../../docs/surveys/c-zlib-migration.md) keeps
+the old size routine under a new wrapper, then replaces the size routine
+too. The experiment requires a trusted zlib 1.3.2 directory, Linux
+x86-64 with LP64, GCC, Clang, GNU ld and binutils, CMake and Make.
+Use a fresh output directory. The command builds on a private copy.
+
+```sh
+cargo build --release -p heather-k1-cli
+python3 examples/c/migrate.py /path/to/zlib-1.3.2 --out target/c-migration
+```
+
+Set `CLANG`, `GCC` and `CMAKE` to select local tools. To repeat the
+four-compiler experiment, use GCC 14 and Clang 22 and add
+`--extra-gcc gcc-15 --extra-gcc gcc-16`. A different machine-code shape
+needs a proof. The command will stop if the proposed proof does not fit.
+
+1. Inspect `links.json` and the saved `.i` in each compiler's `client`
+   directory. The same two declarations in [the C client](zlib_caller.c)
+   call both functions. The C object for `main` is the same across
+   all four links per compiler.
+2. Look at `gcc_link.hthr` or `clang_link.hthr` in the output. Search for
+   `theorem migration` and `theorem bypassed`. The [first](external/migrate.hthr)
+   covers both calls through three links, starting with C and ending
+   with two Heather objects. The [second](external/control.hthr)
+   shows what happens when the alias is present but the reference
+   has not been redirected. Even this fourth program passes every test.
+3. For a proof without the rest of the C toolchain, keep the selected
+   `*_link.hthr` and the three files `caller.hthr`, `provider.hthr`
+   and `second.hthr` beside each other in this checkout. The generated
+   code includes literal ELF files. Replay one compiler at a time.
+
+```sh
+target/release/heather check --root . --cache target/k1-cache \
+  --wire-out target/rechecked.k1 target/c-migration/gcc_link.hthr
+target/release/heather replay --arena --fuel 3000000000 target/rechecked.k1
+```
+
+The [external import proof](external/implementation.hthr) is specific
+to these verified leaf bodies. `--extern` requires Heather's internal
+calling contract. In particular the nested call has
+[unusual stack alignment](external/exercise.hthr). Do not substitute
+an arbitrary C function on the strength of a matching declaration.
 
 ## Audit an existing build with GCC and Clang
 

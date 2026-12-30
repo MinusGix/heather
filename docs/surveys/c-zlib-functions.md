@@ -28,6 +28,11 @@ a signed 64-bit integer. `gzbuffer` needs a readable size in both modes,
 and write access to `want` only if the request succeeds.
 There is no claim about the rest of zlib, the loader or general compiler correctness.
 
+A separate [replacement experiment](c-zlib-migration.md) follows two
+of these functions through one unchanged client. It checks the complete
+files for sixteen links, including four in which an apparently installed
+replacement never runs. The counts above are unchanged.
+
 ## Builds
 
 CMake Release on x86-64. Each driver builds both the shared and static target.
