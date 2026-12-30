@@ -1,0 +1,94 @@
+// MinGW-w64 GCC, Release. Both routines take their argument in RCX.
+// The first MOV of the wrapper writes ECX, clearing the upper 32 bits.
+export import self::narrow;
+export import self::run;
+import x86::Thread::Asm;
+import x86::Thread::Encoded;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Std::Nat;
+
+namespace C::ZObject::Windows {
+    fn head → Code {
+        [
+            asm([0x48, 0x89, 0xc8], Asm::mov(Size::b64, Gpr::rax, Gpr::rcx)),
+            asm([0x48, 0x89, 0xca], Asm::mov(Size::b64, Gpr::rdx, Gpr::rcx)),
+            asm([0x48, 0xc1, 0xe8, 0x0c], shr(Gpr::rax, 12)),
+            asm([0x48, 0xc1, 0xea, 0x0e], shr(Gpr::rdx, 14)),
+            asm([0x48, 0x8d, 0x44, 0x01, 0x0d], plus(Gpr::rax, Gpr::rcx, Gpr::rax, 13)),
+        ]
+    }
+
+    fn wide → Code {
+        head ++ [
+            asm([0x48, 0x01, 0xd0], add(Gpr::rax, Gpr::rdx)),
+            asm([0x48, 0x89, 0xca], Asm::mov(Size::b64, Gpr::rdx, Gpr::rcx)),
+            asm([0x48, 0xc1, 0xea, 0x19], shr(Gpr::rdx, 25)),
+            asm([0x48, 0x01, 0xd0], add(Gpr::rax, Gpr::rdx)),
+            asm([0x48, 0xc7, 0xc2, 0xff, 0xff, 0xff, 0xff], Asm::movImm(Size::b64, Gpr::rdx, 18446744073709551615)),
+            asm([0x48, 0x39, 0xc8], Asm::cmp(Size::b64, Gpr::rax, Gpr::rcx)),
+            asm([0x48, 0x0f, 0x42, 0xc2], cmov(Cond::below, Gpr::rdx)),
+            asm([0xc3], Asm::ret),
+        ]
+    }
+
+    fn small → Code {
+        [asm([0x89, 0xc9], Asm::mov(Size::b32, Gpr::rcx, Gpr::rcx)), ..head] ++ [
+            asm([0x48, 0xc1, 0xe9, 0x19], shr(Gpr::rcx, 25)),
+            asm([0x48, 0x01, 0xd0], add(Gpr::rax, Gpr::rdx)),
+            asm([0xba, 0xff, 0xff, 0xff, 0xff], Asm::movImm(Size::b32, Gpr::rdx, 4294967295)),
+            asm([0x48, 0x01, 0xc8], add(Gpr::rax, Gpr::rcx)),
+            asm([0x48, 0x39, 0xd0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rdx)),
+            asm([0x48, 0x0f, 0x47, 0xc2], cmov(Cond::above, Gpr::rdx)),
+            asm([0xc3], Asm::ret),
+        ]
+    }
+
+    theorem wide_right: Code::RightWith(features, wide) { Code::encoded(features, wide, Refl()) }
+
+    theorem small_right: Code::RightWith(features, small) { Code::encoded(features, small, Refl()) }
+
+    fn choose(x: u64) → u64 {
+        if ! (Compare::borrow(x, maximum) || beq(x - maximum, bv(0, 64))) { maximum } else { x }
+    }
+
+    theorem test(x: u64): choose(x) = clip(x) { rw(choose, Compare::up_to64(x, maximum)); Refl() }
+
+    theorem small_value(n: u32): choose(gcc_sum(n.resize(64))) = Bound::narrow(n).resize(64) {
+        rw(test, gcc_order);
+        value(n)
+    }
+
+    theorem by_wide(
+        { own: Rights }, { base: Linear },
+        p: Program(own, base, wide),
+        v: View,
+        g: Called(own, v),
+        start: v.rip = base,
+    ): Eventually(own, Returned(v, Bound::outcome(v.gpr.rcx)), v) {
+        Program::run(own := own, base := base, lines := wide, p, [], Returned(v, Bound::outcome(v.gpr.rcx)),
+            0, v, start.trans(Linear::plus_zero(base).symm), λ us =>
+            (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Returned::mk(
+                HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), gcc_value(v.gpr.rcx), Refl(), Refl(), Refl(),
+            ))))
+    }
+
+    theorem by_small(
+        { own: Rights }, { base: Linear },
+        p: Program(own, base, small),
+        v: View,
+        g: Called(own, v),
+        start: v.rip = base,
+    ): Eventually(own, Returned(v, Bound::narrow(v.gpr.rcx.resize(32)).resize(64)), v) {
+        let n := v.gpr.rcx.resize(32);
+        Program::run(own := own, base := base, lines := small, p, [], Returned(v, Bound::narrow(n).resize(64)),
+            0, v, start.trans(Linear::plus_zero(base).symm), λ us =>
+            (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Returned::mk(
+                HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), small_value(n), Refl(), Refl(), Refl(),
+            ))))
+    }
+}

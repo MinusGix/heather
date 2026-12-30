@@ -1,6 +1,5 @@
-// Read the executable section containing one external function, starting
-// at offset zero. No relocation may target it. A deliberately narrow query
-// on an object file, independent of the code that decodes the instructions.
+// Extract the executable bytes of a named symbol from an object file.
+// Decoding and proving what those bytes do are separate checks.
 import native::elf::parse;
 import std::word;
 import std::core::option;
@@ -48,17 +47,24 @@ namespace C::Object {
         }
 
         // Auxiliary entries are not symbols. Section numbers start at one.
-        fn external(rows: List<Bytes::Row(symbol)>, strings, name: List<u8>, skip: ℕ) → Option<ℕ> {
+        // An ordinary COFF function symbol has an offset but no size field.
+        struct Entry {
+            index: ℕ,
+            start: ℕ,
+        }
+
+        fn external(rows: List<Bytes::Row(symbol)>, strings, name: List<u8>, skip: ℕ) → Option<List<Entry>> {
             match rows generalizing (skip) {
-                [] => None,
+                [] => if skip = 0 { Some([]) } else { None },
                 [row, .._] with (rest) => match skip {
                     0 => {
                         let (first, second, value, index, kind, storage, aux, _) := row;
-                        if storage = 2 && kind = 0x20 && value = 0 {
+                        let tail <- rest(aux);
+                        if storage = 2 && kind = 0x20 {
                             let found <- symbol_name(first, second, strings);
-                            if found = name { Some(index) } else { rest(aux) }
+                            if found = name { Some([Entry::mk(index, value), ..tail]) } else { Some(tail) }
                         } else {
-                            rest(aux)
+                            Some(tail)
                         }
                     },
                     k + 1 => rest(k),
@@ -66,7 +72,23 @@ namespace C::Object {
             }
         }
 
-        fn text(file, name: List<u8>) → Option<List<u8>> {
+        fn unique(rows: List<Entry>) → Option<Entry> {
+            match rows {
+                [x] => Some(x),
+                _ => None,
+            }
+        }
+
+        fn relocation → List<ℕ> { [4, 4, 2] }
+
+        struct Located {
+            bytes: List<u8>,
+            start: ℕ,
+            symbols: ℕ,
+            patches: List<Bytes::Row(relocation)>,
+        }
+
+        fn locate(file, name: List<u8>) → Option<Located> {
             let first <- Bytes::read_row(header)(file);
             let (machine, count, _, offset, n, optional, _, _) := first.fst;
             <- Option::guard((machine == 0x8664) && (optional == 0) && (0 < name.len()));
@@ -76,16 +98,41 @@ namespace C::Object {
             let start := offset + n * 18;
             let length <- Bytes::read_le(4)(file.drop(start));
             let strings <- file.slice(start, length.fst);
-            let index <- external(rows, strings, name, 0);
-            <- Option::guard((0 < index) && (index <= count));
-            let row <- sections.get(index - 1);
-            let (label, _, _, size, at, _, _, relocations, _, flags, _) := row;
-            // ".text" followed by three zero bytes, code, executable, no COMDAT
-            // selection and no link-time fixups to the bytes we will decode.
-            <- Option::guard((label == 0x747865742e) && (relocations == 0)
-                && ((flags / 32) % 2 == 1) && ((flags / 4096) % 2 == 0) && ((flags / 0x20000000) % 2 == 1));
-            <- Option::guard((20 + count * 40 <= at) && (at + size <= offset));
-            file.slice(at, size)
+            let all <- external(rows, strings, name, 0);
+            let found <- unique(all);
+            <- Option::guard((0 < found.index) && (found.index <= count));
+            let row <- sections.get(found.index - 1);
+            let (label, _, _, size, at, rel, _, relocations, _, flags, _) := row;
+            // ".text" followed by three zero bytes, code, executable.
+            // Reject COMDAT selection and extended relocation counts.
+            <- Option::guard((label == 0x747865742e) && ((flags / 32) % 2 == 1) && ((flags / 4096) % 2 == 0)
+                && ((flags / 0x1000000) % 2 == 0) && ((flags / 0x20000000) % 2 == 1));
+            <- Option::guard((20 + count * 40 <= at) && (at + size <= offset) && (found.start < size));
+            <- Option::guard((relocations == 0) || ((at + size <= rel) && (rel + 10 * relocations <= offset)));
+            let data <- file.slice(at, size);
+            let patches <- Bytes::read_rows(relocation, relocations)(file.drop(rel));
+            Some(Located::mk(data, found.start, n, patches))
+        }
+
+        // For single-function objects check the entire section including
+        // any trailing alignment. No relocation may target this section.
+        fn text(file, name: List<u8>) → Option<List<u8>> {
+            let loc <- locate(file, name);
+            <- Option::guard((loc.start == 0) && (loc.patches.len() == 0));
+            Some(loc.bytes)
+        }
+
+        // With several functions in a section, check exactly the span
+        // needed for the proof. REL32 overwrites four bytes, including
+        // when it starts just before the proposed span.
+        fn body(file, name: List<u8>, length: ℕ) → Option<List<u8>> {
+            let loc <- locate(file, name);
+            <- Option::guard((0 < length) && loc.patches.all(λ row => {
+                let (at, symbol_index, kind, _) := row;
+                (kind == 4) && (symbol_index < loc.symbols) && (at + 4 <= loc.bytes.len())
+                    && ((at + 4 <= loc.start) || (loc.start + length <= at))
+            }));
+            loc.bytes.slice(loc.start, length)
         }
     }
 }

@@ -101,6 +101,22 @@ class Compilation:
     cpp: list[str]
     probe: list[str]
 
+    @staticmethod
+    def source(i, row):
+        if not isinstance(row, dict) or not all(isinstance(row.get(k), str) for k in ("directory", "file")):
+            raise Unsupported(f"invalid compilation database entry {i}")
+        cwd = Path(row["directory"])
+        if not cwd.is_absolute():
+            raise Unsupported(f"expected an absolute directory at entry {i}")
+        return (cwd / row["file"]).resolve()
+
+    @classmethod
+    def from_row(cls, i, row):
+        source = cls.source(i, row)
+        cwd = Path(row["directory"])
+        args = arguments(row)
+        return cls(cwd, i, args, *preprocess(cwd, args, source))
+
     @classmethod
     def select(cls, database, path, entry=None):
         source = path.resolve()
@@ -109,21 +125,14 @@ class Compilation:
             raise Unsupported("expected a compilation database (JSON array)")
         matches = {}
         for i, row in enumerate(rows):
-            if not isinstance(row, dict) or not all(isinstance(row.get(k), str) for k in ("directory", "file")):
-                raise Unsupported(f"invalid compilation database entry {i}")
-            cwd = Path(row["directory"])
-            if not cwd.is_absolute():
-                raise Unsupported(f"expected an absolute directory at entry {i}")
-            if (cwd / row["file"]).resolve() == source and (entry is None or entry == i):
+            if cls.source(i, row) == source and (entry is None or entry == i):
                 matches[i] = row
         if len(matches) != 1:
             found = ", ".join(f"{i} ({row.get('output', row['file'])})" for i, row in matches.items())
             raise Unsupported("use --entry to choose a build from " + found if found
                               else "no matching compilation for this source and entry")
         (i, row), = matches.items()
-        cwd = Path(row["directory"])
-        args = arguments(row)
-        return cls(cwd, i, args, *preprocess(cwd, args, source))
+        return cls.from_row(i, row)
 
 
 def profile(data):

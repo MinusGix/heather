@@ -36,12 +36,14 @@ namespace C::Object {
     }
 
     namespace Target(t: Target) {
-        fn pointer(v: View) → Linear {
+        fn first(v: View) → Bits(64) {
             match t {
                 sysv => v.gpr.rdi,
                 windows => v.gpr.rcx,
             }
         }
+
+        fn pointer(v: View) → Linear { t.first(v) }
 
         fn query(v: View, xs: List<Byte>) → Query {
             match t {

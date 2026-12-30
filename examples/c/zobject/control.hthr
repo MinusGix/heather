@@ -1,0 +1,61 @@
+// A negative control, deliberately compiled from different source.
+// The name, arity, machine ABI and size of the symbol are unchanged.
+// Compare at n = 0. The original C cannot return the machine's answer.
+export import self::contract;
+import examples::c::calls;
+import std::core::result;
+import std::data::list::list;
+import x86::Thread::Fetch;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Encoded;
+
+namespace C::ZObject::Control {
+    fn code → Code { gcc_with(12) }
+
+    theorem right: Code::RightWith(features, code) { Code::encoded(features, code, Refl()) }
+
+    fn Agrees(y: u64) → Sort { Interface::size.Agrees(Expanded::compressBound_z, 0, y) }
+
+    theorem original: Agrees(13) { Interface::size.source(Expanded::compressBound_z, 0, Parsed::compressBound_z) }
+
+    theorem different(h: Agrees(12)): Empty {
+        have both := Imported::compressBound_z.linked_unique((), (0, ()), h.left, original.left);
+        have eq: 12 = (13: u64) := returned(both);
+        have impossible: false = true := cong_fn(λ x => x.eq_bit(13), eq);
+        false_elim(impossible_ft(impossible))
+    }
+
+    theorem zero(n: u64, h: n = 0): by_carry(n, n + (n >> 12) + 12 + (n >> 14) + (n >> 25)) = 12 { rw(h); Refl() }
+
+    struct Mismatch(file: List<Byte>) {
+        source: Agrees(13),
+        excludes: Agrees(12) → Empty,
+        present: Object::Symbol::extract(file, b"compressBound_z") = Some(Object::Symbol::Selection::plain(code.bytes())),
+        runs: (own: Rights) → Rights::Sound(own)
+            → Supports(own)
+            → (v: View) → own.Holds(v.rip, code.bytes())
+                → Called(own, v)
+                → v.gpr.rdi = 0
+                → Eventually(own, Returned(v, 12), v),
+    }
+
+    theorem mismatch(
+        file: List<Byte>,
+        found: Object::Symbol::extract(file, b"compressBound_z") = Some(Object::Symbol::Selection::plain(code.bytes())),
+    ): Mismatch(file) {
+        Mismatch::mk(original, different, found, λ own sound cpu v loaded g first => {
+            have valid: Code::RightWith(own.features, code) := also_right(own, cpu, code, right);
+            have held: own.Holds(v.rip, code.bytes() ++ []) := { rw(append_nil); loaded };
+            have p := Program::mk(sound, valid, Code::placed_in(own, v.rip, code, [], held));
+            Program::run(own := own, base := v.rip, lines := code, p, [], Returned(v, 12),
+                0, v, Linear::plus_zero(v.rip).symm, λ us =>
+                (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Returned::mk(
+                    HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up),
+                    zero(v.gpr.rdi, first), Refl(), Refl(), Refl(),
+                ))))
+        })
+    }
+}

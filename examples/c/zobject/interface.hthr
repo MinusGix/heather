@@ -1,0 +1,115 @@
+// Source obligations for one call. In particular the same C name
+// can refer to two different argument and result widths.
+export import self::limit;
+export import examples::c::source::relink;
+export import examples::c::source::zlib;
+export import examples::c::zlib_graph;
+export import examples::c::zlib_llp64;
+export import examples::c::wrapper;
+export import examples::c::bound;
+import examples::c::calls;
+import examples::c::replacement;
+import std::data::bitvec::resize;
+import std::core::result;
+
+namespace C::ZObject {
+    inductive Interface {
+        size,
+        wrapper,
+        narrow,
+        int_limit,
+    }
+
+    namespace Interface(role: Interface) {
+        fn name → List<u8> {
+            match role {
+                size => b"compressBound_z",
+                wrapper => b"compressBound",
+                narrow => b"compressBound",
+                int_limit => b"gz_intmax",
+            }
+        }
+
+        fn result(n: u64) → u64 {
+            match role {
+                size => Bound::outcome(n),
+                wrapper => Bound::outcome(n),
+                narrow => Bound::narrow(n.resize(32)).resize(64),
+                int_limit => 2147483647,
+            }
+        }
+
+        fn program → Function {
+            match role {
+                size => Imported::compressBound_z,
+                wrapper => Imported::LP64::compressBound,
+                narrow => Imported::LLP64::compressBound,
+                int_limit => Imported::gz_intmax,
+            }
+        }
+
+        fn types → Source::Types {
+            match role {
+                wrapper => [(b"uLong", 64), ..Source::standard],
+                narrow => [(b"uLong", 32), ..Source::standard],
+                _ => Source::standard,
+            }
+        }
+
+        fn arguments(n: u64) → Args(role.program().sig) {
+            match role {
+                int_limit => (),
+                narrow => (n.resize(32), ()),
+                _ => (n, ()),
+            }
+        }
+
+        fn links → Links(role.program().sig) {
+            match role {
+                wrapper => (Bound::bound_z, ()),
+                narrow => (Bound::bound_z, ()),
+                _ => (),
+            }
+        }
+
+        fn answer(y: u64) → Result<BitVec(role.program().sig.result), Fault> {
+            match role {
+                int_limit => Ok(y.resize(32)),
+                narrow => Ok(y.resize(32)),
+                _ => Ok(y),
+            }
+        }
+
+        fn Parsed(input: Source::Text) → Sort {
+            Source::read_in(role.types(), role.program().sig.imports, role.name(), input) = Some(role.program())
+        }
+
+        fn Agrees(input: Source::Text, n, y: u64) → Sort {
+            let s := role.program().sig;
+            role.program().Linked(role.links(), role.arguments(n), role.answer(y))
+                ∧ Source::Reading::Evaluates(role.types(), s.imports, role.name(), input, s, role.links(),
+                    role.arguments(n), role.answer(y))
+        }
+
+        theorem returns(n: u64): role.program().Linked(role.links(), role.arguments(n), role.answer(role.result(n))) {
+            match role {
+                size => Flow::link(Imported::compressBound_z, (), (n, ()), Ok(Bound::outcome(n)), Bound::saturates(n)),
+                wrapper => Bound::lp64(n),
+                narrow => {
+                    let k := n.resize(32);
+                    have same := BitVec::resize_round_trip(32, 64, by omega, Bound::narrow(k));
+                    j(same.symm, λ y _ => Imported::LLP64::compressBound.Linked((Bound::bound_z, ()), (k, ()), Ok(y)),
+                        Bound::llp64(k))
+                },
+                int_limit => Flow::link(Imported::gz_intmax, (), (), Ok(2147483647),
+                    Imported::gz_intmax.by_execution((), 1)),
+            }
+        }
+
+        theorem source(input: Source::Text, n: u64, parsed: role.Parsed(input)): role.Agrees(input, n, role.result(n)) {
+            ⟨role.returns(n),
+                Source::Reading::linked(role.types(), role.program().sig.imports, role.name(), input, role.program(),
+                    role.links(), role.arguments(n), role.answer(role.result(n)), parsed, role.returns(n))⟩
+        }
+    }
+}

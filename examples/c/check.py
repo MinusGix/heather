@@ -11,7 +11,8 @@ import subprocess
 import sys
 import tempfile
 
-from read import Reader, Unsupported, module, parse, sha256, source_proof, translation_unit
+from read import (Reader, Unsupported, module, parse, program_proofs, sha256, source_match, source_proof, source_text,
+                  translation_unit)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -22,6 +23,7 @@ NAMES = ("find_byte", "checksum", "sum", "dot", "lower_bound", "fnv1a")
 ALIASES = {"find_in_lanes": "find_byte", "checksum_by_hand": "checksum",
            "sum_in_lanes": "sum", "dot_in_lanes": "dot"}
 ZLIB_SOURCE = "41f1c7ad886012571cd481a2b1b6a83812e5125e90d995e298fde34d6c015614"
+GZLIB_SOURCE = "c899344d02b22fd0bcb78392cdd2d175a801b3ceb5d3fbfde5ec420591537269"
 
 
 def require(condition, message):
@@ -91,6 +93,23 @@ def zlib_fixture(tmp, bodies, target, update=False):
         fixture(tmp, "zlib_llp64.hthr", header + module([bodies["compressBound"]]), update)
 
 
+def limit_fixture(tmp, tree, update=False, target="linux"):
+    info = ("// Derived representation of zlib 1.3.2 gzlib.c (see ../ZLIB-LICENSE).\n"
+            f"// SHA-256 {GZLIB_SOURCE}\n")
+    body = module(Reader(tree, target).program("gz_intmax").values())
+    fixture(tmp, "zobject/limit.hthr", info + body, update)
+
+
+def wrapper_fixture(tmp, data, update=False):
+    terms = [source_text("compressBound", data)]
+    for model, width in [("LP64", 64), ("LLP64", 32)]:
+        terms.append(source_match("compressBound", ["compressBound_z"], [("uLong", width)],
+                                  model + "::compressBound"))
+    header = ("// Preprocessed from zlib 1.3.2 compress.c (see ../ZLIB-LICENSE).\n"
+              "import examples::c::zlib_llp64;\n\n")
+    fixture(tmp, "source/caller.hthr", header + module([], terms, "zlib_graph"), update)
+
+
 def zlib_fixtures(tmp, path, update, with_drivers):
     require(sha256(path.read_bytes()) == ZLIB_SOURCE, "expected zlib 1.3.2 compress.c")
     tree, expanded = translation_unit(path)
@@ -100,14 +119,21 @@ def zlib_fixtures(tmp, path, update, with_drivers):
     Reader(tree, "linux").function("compressBound_z", receipt)
     text = expanded[slice(*receipt["definition"])]
     proof = source_proof("compressBound_z", text)
+    Reader(tree, "linux").program("compressBound", receipt)
+    wrapper_fixture(tmp, expanded[slice(*receipt["definition"])], update)
     fixture(tmp, "source/zlib.hthr",
             "// Preprocessed from zlib 1.3.2 compress.c (see ../ZLIB-LICENSE).\n"
             + module([], [proof], "zlib_graph"), update)
     # A different translation unit. In this configuration INT_MAX comes
     # from a system header and the do-while fallback is never parsed.
-    tree = parse(path.with_name("gzlib.c"), flags=["-DHAVE_UNISTD_H=1"])
+    gzlib = path.with_name("gzlib.c")
+    require(sha256(gzlib.read_bytes()) == GZLIB_SOURCE, "expected zlib 1.3.2 gzlib.c")
+    tree = parse(gzlib, flags=["-DHAVE_UNISTD_H=1"])
+    limit_fixture(tmp, tree, update)
     limits = tmp / "limits.hthr"
-    limits.write_text(module(Reader(tree, "linux").program("gz_intmax").values()) + """
+    limits.write_text("""import examples::c::zobject::limit;
+import examples::c::statements;
+
 namespace C {
     theorem int_limit: Imported::gz_intmax.Ends((), Ok(2147483647)) {
         Imported::gz_intmax.by_execution((), 1)
@@ -208,6 +234,18 @@ def database(tmp):
                                          "--database", db, "--entry", "0", "--receipt", receipt], text=True)
     first = json.loads(receipt.read_text())["functions"][0]
     require(first["function"] == "f" and "outside" not in first and "candidate" in inventory, first)
+    # An object with a matching text symbol, a missing object and an
+    # unparsed command are three different outcomes. None is a proof.
+    import audit
+    subprocess.run(args, cwd=tmp, check=True)
+    db.write_text(json.dumps([{**base, "arguments": args},
+                              {**base, "arguments": [("b.o" if a == "a.o" else a) for a in args]},
+                              {**base, "arguments": [clang, "-m32", "-c", path.name]}]))
+    units = list(audit.inventory(db, "controls"))
+    present, absent, refused = units
+    require(present["definitions"][0].get("symbol", {}).get("size"), present)
+    require("unavailable" in absent and "unparsed" in refused, units)
+    require(audit.status(present["definitions"][0]) == "graph only", present)
     for bad, reason in [(["-m32"], "unknown build argument"), (["-c"], "exactly once"),
                         (["-include"], "plain argument"), (["@missing.rsp"], "response file")]:
         db.write_text(json.dumps([{**base, "arguments": [clang, *bad]}]))
@@ -288,7 +326,12 @@ unsigned forward(const unsigned *p) {
     return v;
 }
 """)
-    graphs.extend(Reader(parse(test), "linux").program("forward").values())
+    tree, expanded = translation_unit(test)
+    reader = Reader(tree, "linux")
+    receipt = {}
+    bodies = reader.program("forward", receipt)
+    graphs.extend(bodies.values())
+    proofs.extend(program_proofs(bodies, receipt, expanded, reader.widths))
     tests = [
         ("width", "(4294967295, ())", "Ok(4294967296)", 1),
         ("narrow", "(4294967295, ())", "Ok(0)", 1),
@@ -533,7 +576,7 @@ def main():
                                   for unit in sorted(HERE.glob("*.hthr"))))
         check(claims, wire=tmp / "claims.k1", seconds=600)
         text = tmp / "definitions.hthr"
-        text.write_text("import examples::c::source::results;\nimport examples::c::source::rejections;\n")
+        text.write_text("import examples::c::source::relink;\nimport examples::c::source::rejections;\n")
         check(text, wire=tmp / "definitions.k1", seconds=600)
         verified = objects(tmp, opt.drivers) if opt.objects else {}
         if opt.wine:

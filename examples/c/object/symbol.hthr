@@ -1,0 +1,80 @@
+// A query on relocatable x86-64 ELF files from a real library build.
+// A function can sit anywhere inside .text. Do not accept a slice as
+// ready to run if a relocation modifies even one byte of it.
+import native::elf::parse;
+import std::word;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::window;
+import std::data::list::mem;
+
+namespace C::Object::Symbol {
+    fn single<A>(xs: List<A>) → Option<A> {
+        match xs {
+            [x] => Some(x),
+            _ => None,
+        }
+    }
+
+    // Limit the accepted relocation format to one RELA section and
+    // four-byte PC32 and PLT32 records. Validate the table link as well.
+    fn patches(file: List<u8>, e: Elf::Raw::RawElf, index, length: ℕ) → Option<List<Elf::Raw::Rela>> {
+        let sections := e.shdrs.fold_filter(λ s => ((s.sh_type == 9) || (s.sh_type == Elf::Raw::SHT_RELA))
+            && (s.sh_info == index));
+        match sections {
+            [] => Some([]),
+            [r] => {
+                let tab <- e.shdrs.get(r.sh_link);
+                <- Option::guard((tab.sh_type == Elf::Raw::SHT_SYMTAB) && (r.sh_entsize == 24));
+                let rows <- Elf::Raw::parse_rela(file, r);
+                <- Option::guard(rows.all(λ x => ((x.r_type == 2) || (x.r_type == 4)) && (x.r_offset + 4 <= length)));
+                Some(rows)
+            },
+            _ => None,
+        }
+    }
+
+    // A separate answer for a five-byte transfer requiring resolution.
+    // The four zero bytes here are the unlinked displacement field.
+    inductive Selection {
+        plain(bytes: List<u8>),
+        jump(name: List<u8>),
+    }
+
+    fn extract(file, name: List<u8>) → Option<Selection> {
+        let e <- Elf::Raw::parse_elf(file);
+        <- Option::guard(e.is_relocatable() && (e.header.e_machine == Elf::Raw::EM_X86_64));
+        let tab <- single(e.shdrs.fold_filter(λ s => s.sh_type == Elf::Raw::SHT_SYMTAB));
+        <- Option::guard((tab.sh_entsize == 24) && (0 < name.len()));
+        let syms <- Elf::Raw::parse_symtab(file, tab);
+        let strtab <- e.shdrs.get(tab.sh_link);
+        <- Option::guard(strtab.sh_type == Elf::Raw::SHT_STRTAB);
+        let names <- Elf::Raw::RawElf::section_bytes(file, strtab);
+        let sym <- single(syms.fold_filter(λ s => Bytes::read_cstr(names.drop(s.st_name)).unwrap_or([]) == name));
+        <- Option::guard((sym.bind() == Elf::Raw::STB_GLOBAL) && (sym.sym_type() == Elf::Raw::STT_FUNC)
+            && (0 < sym.st_size));
+        let text <- e.shdrs.get(sym.st_shndx);
+        let section <- e.section_name(file, text);
+        <- Option::guard((section == b".text") && (text.sh_type == Elf::Raw::SHT_PROGBITS) && (text.sh_flags == 6));
+        let data <- Elf::Raw::RawElf::section_bytes(file, text);
+        let bytes <- data.slice(sym.st_value, sym.st_size);
+        let rows <- patches(file, e, sym.st_shndx, text.sh_size);
+        let touched := rows.fold_filter(λ r =>
+            (r.r_offset < sym.st_value + sym.st_size) && (sym.st_value < r.r_offset + 4));
+        match touched {
+            [] => Some(Selection::plain(bytes)),
+            [r] => {
+                <- Option::guard((bytes == [0xe9, 0, 0, 0, 0]) && (r.r_type == 4)
+                    && (r.r_offset == sym.st_value + 1) && (r.r_addend == 18446744073709551612));
+                let dest <- syms.get(r.r_sym);
+                <- Option::guard((dest.bind() == Elf::Raw::STB_GLOBAL) && (dest.sym_type() == Elf::Raw::STT_FUNC));
+                let callee <- e.sym_name(file, tab, dest);
+                <- Option::guard(0 < callee.len());
+                Some(Selection::jump(callee))
+            },
+            _ => None,
+        }
+    }
+}

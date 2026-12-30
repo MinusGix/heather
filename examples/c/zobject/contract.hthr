@@ -1,0 +1,174 @@
+// Check separate contracts for the two bound functions even when
+// optimization gives them identical code. Their source executions differ.
+export import self::win64;
+export import self::interface;
+import examples::c::object::files;
+export import examples::c::object::symbol;
+import examples::c::calls;
+import std::core::result;
+import std::data::list::list;
+import x86::Thread::Fetch;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Encoded;
+import x86::Thread::Asm;
+import x86::Syntax::Instr;
+import x86::State::Regs;
+
+namespace C::ZObject {
+    fn limit → Code {
+        [
+            asm([0xb8, 0xff, 0xff, 0xff, 0x7f], Asm::movImm(Size::b32, Gpr::rax, 2147483647)),
+            asm([0xc3], Asm::ret),
+        ]
+    }
+
+    theorem limit_right: Code::RightWith(features, limit) { Code::encoded(features, limit, Refl()) }
+
+    theorem by_constant(
+        { own: Rights }, { base: Linear },
+        p: Program(own, base, limit),
+        v: View,
+        g: Called(own, v),
+        start: v.rip = base,
+    ): Eventually(own, Returned(v, 2147483647), v) {
+        Program::run(own := own, base := base, lines := limit, p, [], Returned(v, 2147483647),
+            0, v, start.trans(Linear::plus_zero(base).symm), λ us =>
+            (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Returned::mk(
+                HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), Refl(), Refl(), Refl(), Refl(),
+            ))))
+    }
+
+    inductive Compiler {
+        gnu,
+        llvm,
+        mingw,
+    }
+
+    fn Compiler::target(cc: Compiler) → Object::Target {
+        match cc {
+            mingw => Object::Target::windows,
+            _ => Object::Target::sysv,
+        }
+    }
+
+    // COFF supplies an entry offset. ELF also states a symbol size.
+    fn Contains(t: Object::Target, file, name, bytes: List<Byte>) → Sort {
+        match t {
+            sysv => Object::Symbol::extract(file, name) = Some(Object::Symbol::Selection::plain(bytes)),
+            windows => Object::Coff::body(file, name, bytes.len()) = Some(bytes),
+        }
+    }
+
+    inductive Role {
+        size,
+        wrapper,
+        int_limit,
+    }
+
+    namespace Role(role: Role) {
+        fn meaning(t: Object::Target) → Interface {
+            match role {
+                size => Interface::size,
+                wrapper => match t {
+                    sysv => Interface::wrapper,
+                    windows => Interface::narrow,
+                },
+                int_limit => Interface::int_limit,
+            }
+        }
+
+        fn code(cc: Compiler) → Code {
+            match cc {
+                gnu => match role {
+                    int_limit => limit,
+                    _ => gcc,
+                },
+                llvm => match role {
+                    int_limit => limit,
+                    _ => clang,
+                },
+                mingw => match role {
+                    int_limit => limit,
+                    wrapper => Windows::small,
+                    size => Windows::wide,
+                },
+            }
+        }
+
+        theorem right(cc: Compiler): Code::RightWith(features, role.code(cc)) {
+            match cc {
+                gnu => match role {
+                    int_limit => limit_right,
+                    _ => gcc_right,
+                },
+                llvm => match role {
+                    int_limit => limit_right,
+                    _ => clang_right,
+                },
+                mingw => match role {
+                    int_limit => limit_right,
+                    wrapper => Windows::small_right,
+                    size => Windows::wide_right,
+                },
+            }
+        }
+
+        theorem machine(
+            cc: Compiler, { own: Rights }, { base: Linear },
+            p: Program(own, base, role.code(cc)),
+            v: View,
+            g: Called(own, v),
+            start: v.rip = base,
+        ): Eventually(own, Returned(v, role.meaning(cc.target()).result(cc.target().first(v))), v) {
+            match cc {
+                gnu => match role {
+                    int_limit => by_constant(p, v, g, start),
+                    _ => by_gcc(p, v, g, start),
+                },
+                llvm => match role {
+                    int_limit => by_constant(p, v, g, start),
+                    _ => by_clang(p, v, g, start),
+                },
+                mingw => match role {
+                    int_limit => by_constant(p, v, g, start),
+                    wrapper => Windows::by_small(p, v, g, start),
+                    size => Windows::by_wide(p, v, g, start),
+                },
+            }
+        }
+    }
+
+    // The file must actually contain the selected symbol and bytes.
+    // Only their placement and the conditions at a call are hypotheses.
+    struct Certificate(file: List<Byte>, role: Role, t: Object::Target, input: Source::Text) {
+        parsed: role.meaning(t).Parsed(input),
+        bytes: List<Byte>,
+        present: Contains(t, file, role.meaning(t).name(), bytes),
+        correct: (own: Rights) → Rights::Sound(own)
+            → Supports(own)
+            → (v: View) → own.Holds(v.rip, bytes)
+                → Called(own, v)
+                → Eventually(own, λ w => Returned(v, role.meaning(t).result(t.first(v)), w) ∧ role.meaning(t).Agrees(input, t.first(v), w.gpr.rax), v),
+    }
+
+    theorem certify(
+        file: List<Byte>, role: Role, cc: Compiler, input: Source::Text,
+        parsed: role.meaning(cc.target()).Parsed(input),
+        found: Contains(cc.target(), file, role.meaning(cc.target()).name(), role.code(cc).bytes()),
+    ): Certificate(file, role, cc.target(), input) {
+        let t := cc.target();
+        let lines := role.code(cc);
+        Certificate::mk(parsed, lines.bytes(), found, λ own sound cpu v loaded call => {
+            have right: Code::RightWith(own.features, lines) := also_right(own, cpu, lines, role.right(cc));
+            have held: own.Holds(v.rip, lines.bytes() ++ []) := { rw(append_nil); loaded };
+            have p := Program::mk(sound, right, Code::placed_in(own, v.rip, lines, [], held));
+            have done := role.machine(cc, p, v, call, Refl());
+            Eventually::weaken(own := own, P := Returned(v, role.meaning(t).result(t.first(v))),
+                Q := λ w => Returned(v, role.meaning(t).result(t.first(v)), w) ∧ role.meaning(t).Agrees(input, t.first(v), w.gpr.rax),
+                v := v, done, λ w h => ⟨h, j(h.result.symm, λ y _ => role.meaning(t).Agrees(input, t.first(v), y), role.meaning(t).source(input, t.first(v), parsed))⟩)
+        })
+    }
+}

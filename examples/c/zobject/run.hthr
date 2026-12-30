@@ -1,0 +1,42 @@
+// The two Linux functions do not access memory except to return.
+export import self::value;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::ZObject {
+    struct Returned(v: View, answer: u64, w: View) {
+        back: HasReturned(v, w),
+        result: w.gpr.rax = answer,
+        memory: w.mem = v.mem,
+        vectors: w.vec = v.vec,
+        registers: w.gpr = v.gpr with { rax = w.gpr.rax, rcx = w.gpr.rcx, rdx = w.gpr.rdx, rsp = w.gpr.rsp },
+    }
+
+    theorem by_gcc(
+        { own: Rights }, { base: Linear },
+        p: Program(own, base, gcc),
+        v: View,
+        g: Called(own, v),
+        start: v.rip = base,
+    ): Eventually(own, Returned(v, Bound::outcome(v.gpr.rdi)), v) {
+        Program::run(own := own, base := base, lines := gcc, p, [], Returned(v, Bound::outcome(v.gpr.rdi)),
+            0, v, start.trans(Linear::plus_zero(base).symm), λ us =>
+            (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Returned::mk(
+                HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), gcc_value(v.gpr.rdi), Refl(), Refl(), Refl(),
+            ))))
+    }
+
+    theorem by_clang(
+        { own: Rights }, { base: Linear },
+        p: Program(own, base, clang),
+        v: View,
+        g: Called(own, v),
+        start: v.rip = base,
+    ): Eventually(own, Returned(v, Bound::outcome(v.gpr.rdi)), v) {
+        Program::run(own := own, base := base, lines := clang, p, [], Returned(v, Bound::outcome(v.gpr.rdi)),
+            0, v, start.trans(Linear::plus_zero(base).symm), λ us =>
+            (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Returned::mk(
+                HasReturned::mk(Refl(), Refl(), Refl(), Refl(), g.up), clang_value(v.gpr.rdi), Refl(), Refl(), Refl(),
+            ))))
+    }
+}

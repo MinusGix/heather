@@ -1,0 +1,70 @@
+// Two instruction orderings, one return contract. First account for
+// reassociation modulo 2^64, then use the source loop-free calculation
+// to justify the choice the x86 carry flag makes.
+export import self::code;
+export import examples::c::bound;
+export import examples::c::wrapper;
+export import examples::c::zlib_graph;
+export import examples::c::machine;
+import std::data::bitvec::ring;
+import std::core::result;
+import std::tactic::ground;
+import x86::Std::Nat;
+
+namespace C::ZObject {
+    fn by_carry(n, sum: u64) → u64 {
+        if Compare::borrow(sum, n) { 18446744073709551615 } else { sum }
+    }
+
+    fn by_no_carry(n, sum: u64) → u64 {
+        if ! Compare::borrow(sum, n) { sum } else { 18446744073709551615 }
+    }
+
+    theorem same_test(n, sum: u64): by_no_carry(n, sum) = by_carry(n, sum) {
+        rw(by_no_carry, by_carry);
+        match Compare::borrow(sum, n) {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem returned({ x, y: u64 }, h: Ok<u64, Fault>(x) = Ok(y)): x = y { by ground(h) }
+
+    theorem selects(n: u64): by_carry(n, Bound::wrapped(n)) = Bound::outcome(n) {
+        let f := Imported::compressBound_z;
+        let args: Args(f.sig) := (n, ());
+        let w := Bound::wrapped(n);
+        have branch := Bound::decision(n, w);
+        have sum: f.Reaches(args, Bound::at_pc(1, w)) := f.ran(args, 1);
+        have test: Compare::borrow(w, n) = w.unsigned_lt_bit(n) := Compare::below64(w, n);
+        have result: f.Ends(args, Ok(by_carry(n, w))) := {
+            rw(by_carry, test);
+            match h: w.unsigned_lt_bit(n) {
+                true => {
+                    sum.step(_, branch).step(State::stopped(Ok(18446744073709551615)))
+                },
+                false => {
+                    sum.step(_, branch).step(State::stopped(Ok(w)))
+                },
+            }
+        };
+        have same := f.unique(args, result, Bound::saturates(n));
+        returned(same)
+    }
+
+    fn gcc_sum(n: u64) → u64 { n + (n >> 12) + 13 + (n >> 14) + (n >> 25) }
+
+    fn clang_sum(n: u64) → u64 { (n >> 25) + ((n >> 12) + n + (n >> 14)) + 13 }
+
+    theorem gcc_order(n: u64): gcc_sum(n) = Bound::wrapped(n) { rw(gcc_sum, Bound::wrapped); by ring }
+
+    theorem clang_order(n: u64): clang_sum(n) = Bound::wrapped(n) { rw(clang_sum, Bound::wrapped); by ring }
+
+    theorem gcc_value(n: u64): by_carry(n, gcc_sum(n)) = Bound::outcome(n) {
+        cong_fn(by_carry(n), gcc_order(n)).trans(selects(n))
+    }
+
+    theorem clang_value(n: u64): by_no_carry(n, clang_sum(n)) = Bound::outcome(n) {
+        same_test(n, clang_sum(n)).trans(cong_fn(by_carry(n), clang_order(n)).trans(selects(n)))
+    }
+}

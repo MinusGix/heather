@@ -1,0 +1,58 @@
+// A Windows x64 uLong is only 32 bits. Prove that the unchecked
+// 64-bit sum cannot wrap for such an input. This justifies omitting
+// the wide overflow test in the optimized wrapper.
+export import examples::c::bound;
+export import examples::c::wrapper;
+import std::word;
+import std::data::bitvec::resize;
+
+namespace C::ZObject::Windows {
+    fn maximum → u64 { 4294967295 }
+
+    fn clip(x: u64) → u64 {
+        if ! Nat::le_bool(x.to_nat(), 4294967295) { maximum } else { x }
+    }
+
+    theorem fits(n: u32): Bound::formula(n.to_nat()) < 2 ^ 64 {
+        have small := BitVec::to_nat_lt_pow(n);
+        have a := div_lt_of_lt_mul(n.to_nat(), 4096, 2 ^ 20, small);
+        have b := div_lt_of_lt_mul(n.to_nat(), 16384, 2 ^ 18, small);
+        have c := div_lt_of_lt_mul(n.to_nat(), 33554432, 2 ^ 7, small);
+        rw(Bound::formula, Bound::overhead);
+        by omega
+    }
+
+    theorem sum(n: u32): Bound::wrapped(n.resize(64)).to_nat() = Bound::formula(n.to_nat()) {
+        let m := n.resize(64);
+        have same := cong_fn(Bound::formula, BitVec::resize_to_nat(32, 64, by omega, n));
+        have ok: ¬(Bound::wrapped(m) < m) := λ less => {
+            have too_much := Bound::exceeded(m, less);
+            have room := fits(n);
+            rw(same) in too_much;
+            by omega
+        };
+        Bound::exact(m, ok).trans(same)
+    }
+
+    theorem minimum(x: u64): clip(x).to_nat() = Nat::min(4294967295, x.to_nat()) {
+        rw(clip);
+        match h: Nat::le_bool(x.to_nat(), 4294967295) {
+            true => min_eq_r(4294967295, x.to_nat(), le_of_leb(h)).symm,
+            false => {
+                have more: ¬(x.to_nat() <= 4294967295) := not_le_of_leb(h);
+                have at_least: 4294967295 <= x.to_nat() := by omega;
+                min_eq_l(4294967295, x.to_nat(), at_least).symm
+            },
+        }
+    }
+
+    theorem value(n: u32): clip(Bound::wrapped(n.resize(64))) = Bound::narrow(n).resize(64) {
+        have hi := min_le_l(4294967295, Bound::formula(n.to_nat()));
+        have low: Bound::narrow(n).to_nat() = Nat::min(4294967295, Bound::formula(n.to_nat())) :=
+            BitVec::to_nat_of_nat(32, Nat::min(4294967295, Bound::formula(n.to_nat())), by omega);
+        have sized := BitVec::resize_to_nat(32, 64, by omega, Bound::narrow(n));
+        have eq := minimum(Bound::wrapped(n.resize(64)));
+        rw(sum(n)) in eq;
+        BitVec::to_nat_inj(eq.trans(low.symm.trans(sized.symm)))
+    }
+}
