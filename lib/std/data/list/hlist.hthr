@@ -8,10 +8,11 @@
 import std::core;
 import std::data::list::list;
 
-// A tuple holding one `F(t)` for each `t` in `ts`.
-fn HList<A>(F: A → Sort, ts: List<A>) → Sort {
+// A tuple holding one `F(t)` for each `t` in `ts`. Its entries may live
+// above their descriptions, for example relations indexed by signatures.
+fn HList.[u, v]<A: Sort(u)>(F: A → Sort(v), ts: List<A>) → Sort(v) {
     match ts {
-        [] => Unit,
+        [] => Unit.[v],
         [t, ..rest] => F(t) × HList(F, rest),
     }
 }
@@ -233,7 +234,10 @@ namespace HList {
     }
 
     // Pair two heterogeneous lists over the same index list.
-    fn zip<A>({ F, G: A → Sort }, { ts: List<A> }) → HList(F, ts) → HList(G, ts) → HList(λ a => F(a) × G(a), ts) {
+    fn zip.[u, v]<A: Sort(u)>(
+        { F, G: A → Sort(v) },
+        { ts: List<A> },
+    ) → HList(F, ts) → HList(G, ts) → HList(λ a => F(a) × G(a), ts) {
         match ts {
             [] => λ _ _ => (),
             [_, .._] with (ih) => λ xs ys => ((xs.fst, ys.fst), ih(xs.snd, ys.snd)),
@@ -285,7 +289,7 @@ namespace HList {
 
     // # Indexed access and update
 
-    fn get<A>({ F: A → Sort }, { ts: List<A> }, { t: A }, i: In(ts, t)) → HList(F, ts) → F(t) {
+    fn get.[u, v]<A: Sort(u)>({ F: A → Sort(v) }, { ts: List<A> }, { t: A }, i: In(ts, t)) → HList(F, ts) → F(t) {
         match i {
             here(_, _) => λ xs => xs.fst,
             there(_, _, _, _) with (ih) => λ xs => ih(xs.snd),
@@ -314,7 +318,7 @@ namespace HList {
     // # Pointwise predicate
 
     // `P(t, x)` holds for every element `x: F(t)` in `xs`.
-    fn All<A>({ F: A → Sort }, P: (a: A) → F(a) → Sort, { ts: List<A> }) → HList(F, ts) → Sort {
+    fn All.[u, v]<A: Sort(u)>({ F: A → Sort(v) }, P: (a: A) → F(a) → Sort, { ts: List<A> }) → HList(F, ts) → Sort {
         match ts {
             [] => λ _ => Unit,
             [t, .._] with (ih) => λ xs => P(t, xs.fst) ∧ ih(xs.snd),
@@ -487,7 +491,7 @@ namespace HList {
         }
     }
 
-    theorem get_zip<A>({ F, G: A → Sort }, { ts: List<A> }, { t: A }, i: In(ts, t)):
+    theorem get_zip.[u, v]<A: Sort(u)>({ F, G: A → Sort(v) }, { ts: List<A> }, { t: A }, i: In(ts, t)):
         (xs: HList(F, ts)) → (ys: HList(G, ts)) → get(i, zip(xs, ys)) = (get(i, xs), get(i, ys))
     {
         match i {
@@ -648,8 +652,8 @@ namespace HList {
         }
     }
 
-    theorem all_get<A>(
-        { F: A → Sort }, { P: (a: A) → F(a) → Sort }, { ts: List<A> }, { t: A }, i: In(ts, t),
+    theorem all_get.[u, v]<A: Sort(u)>(
+        { F: A → Sort(v) }, { P: (a: A) → F(a) → Sort }, { ts: List<A> }, { t: A }, i: In(ts, t),
     ): (xs: HList(F, ts)) → All(P, xs) → P(t, get(i, xs)) {
         match i {
             here(_, _) => λ _ h => h.left,
@@ -657,7 +661,7 @@ namespace HList {
         }
     }
 
-    theorem all_of_get<A>({ F: A → Sort }, { P: (a: A) → F(a) → Sort }, { ts: List<A> }):
+    theorem all_of_get.[u, v]<A: Sort(u)>({ F: A → Sort(v) }, { P: (a: A) → F(a) → Sort }, { ts: List<A> }):
         (xs: HList(F, ts)) → (∀ t: A, (i: In(ts, t)) → P(t, get(i, xs))) → All(P, xs)
     {
         match ts {
@@ -667,8 +671,8 @@ namespace HList {
         }
     }
 
-    theorem all_iff_get<A>(
-        { F: A → Sort }, { P: (a: A) → F(a) → Sort }, { ts: List<A> }, xs: HList(F, ts),
+    theorem all_iff_get.[u, v]<A: Sort(u)>(
+        { F: A → Sort(v) }, { P: (a: A) → F(a) → Sort }, { ts: List<A> }, xs: HList(F, ts),
     ): All(P, xs) ↔ (∀ t: A, (i: In(ts, t)) → P(t, get(i, xs))) {
         ⟨λ h t i => all_get(i, xs, h), λ each => all_of_get(xs, each)⟩
     }
@@ -714,6 +718,14 @@ namespace HList {
     }
 
     // # Computational check
+
+    priv theorem sample_types:
+        let ts: HList(λ _ => Sort, [true, false]) := (ℕ, (Bool, ()));
+        let i: In([true, false], false) := In::of_get(1);
+        get(i, ts) = Bool
+    {
+        Refl()
+    }
 
     priv theorem sample_ops(
         xs: HList(
