@@ -1,0 +1,131 @@
+// Relate the remaining statements to a position in a larger program.
+// No code layout is supplied to the statement interpreter.
+export import self::structured;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Flow {
+    fn Located<A>(code: List<A>, pc: ℕ, part: List<A>) → Sort {
+        (i: ℕ) → i < part.len() → code.get(pc + i) = part.get(i)
+    }
+
+    theorem Located::whole<A>(code: List<A>): Located(code, 0, code) {
+        λ i _ => { have same: 0 + i = i := by omega; by rw(same) }
+    }
+
+    theorem Located::first<A>(
+        { code: List<A> }, { pc: ℕ }, { ins: A }, { rest: List<A> },
+        here: Located(code, pc, [ins, ..rest]),
+    ): code.get(pc) = Some(ins) {
+        have item := here(0, by omega);
+        by ground(item)
+    }
+
+    theorem Located::rest<A>(
+        { code: List<A> }, { pc: ℕ }, { ins: A }, { rest: List<A> },
+        here: Located(code, pc, [ins, ..rest]),
+    ): Located(code, pc + 1, rest) {
+        λ i fits => {
+            have next := here(Succ(i), by omega);
+            have same: pc + 1 + i = pc + Succ(i) := by omega;
+            rw(same);
+            next
+        }
+    }
+
+    theorem Located::left<A>(
+        { code: List<A> }, { pc: ℕ }, { a, b: List<A> },
+        here: Located(code, pc, a ++ b),
+    ): Located(code, pc, a) {
+        λ i fits => {
+            have enough: i < (a ++ b).len() := { rw(len_append); by omega };
+            here(i, enough).trans(nth_append_lt(a, b, i, fits))
+        }
+    }
+
+    theorem Located::right<A>(
+        { code: List<A> }, { pc: ℕ }, { a, b: List<A> },
+        here: Located(code, pc, a ++ b),
+        n: ℕ,
+        length: a.len() = n,
+    ): Located(code, pc + n, b) {
+        λ i fits => {
+            have enough: a.len() + i < (a ++ b).len() := { rw(len_append); by omega };
+            have same: pc + n + i = pc + (a.len() + i) := by omega;
+            rw(same);
+            here(a.len() + i, enough).trans(nth_append_r(a, b, i))
+        }
+    }
+
+    fn Covered({ s: Signature }, code: List<Instruction(s)>, todo: Tail(s)) → ℕ → Sort {
+        match todo {
+            [] => λ _ => Empty,
+            [stmt, .._] with (rest) => λ pc =>
+                ∃ next: ℕ, Located(code, pc, stmt.emit(pc, next)) ∧ (rest(next) ∨ stmt.closed() = true),
+        }
+    }
+
+    fn Decodes({ s: Signature }, code: List<Instruction(s)>, pc: ℕ, action: Focus(s)) → Sort {
+        match action {
+            set(w, p, x, rest) =>
+                ∃ next: ℕ, code.get(pc) = Some(Instruction::set(w, p, x, next)) ∧ Covered(code, rest, next),
+            invoke(c, rest) =>
+                ∃ next: ℕ, code.get(pc) = Some(Instruction::invoke(c, next)) ∧ Covered(code, rest, next),
+            ret(x) => code.get(pc) = Some(Instruction::ret(x)),
+            branch(t, yes, no) =>
+                ∃ i: ℕ, ∃ j: ℕ, code.get(pc) = Some(Instruction::branch(t, i, j)) ∧ Covered(code, yes, i) ∧ Covered(code, no, j),
+        }
+    }
+}
+
+namespace C::Flow {
+    theorem decode(
+        { s: Signature }, code: List<Instruction(s)>, stmt: Statement(s), rest: Tail(s), pc, next: ℕ,
+        here: Located(code, pc, stmt.emit(pc, next)),
+        exits: Covered(code, rest, next) ∨ stmt.closed() = true,
+    ): Decodes(code, pc, focus(stmt, rest)) {
+        match stmt generalizing (rest, pc, next) {
+            set(_, _, _) => {
+                rw(Statement::emit) in here;
+                ⟨next, Located::first(here), by ground(exits, Statement::closed)⟩
+            },
+            invoke(_) => {
+                rw(Statement::emit) in here;
+                ⟨next, Located::first(here), by ground(exits, Statement::closed)⟩
+            },
+            ret(_) => { rw(Statement::emit) in here; Located::first(here) },
+            seq(a, b) with (first, _) => {
+                rw(Statement::emit) in here;
+                let mid := pc + a.size();
+                have second: Covered(code, [b, ..rest], mid) :=
+                    ⟨next, Located::right(here, a.size(), a.length(pc, mid)), exits⟩;
+                first([b, ..rest], pc, mid, Located::left(here), Inl(second))
+            },
+            when(t, a) => {
+                rw(Statement::emit) in here;
+                have leave: Covered(code, rest, next) := by ground(exits, Statement::closed);
+                have yes: Covered(code, [a, ..rest], pc + 1) := ⟨next, Located::rest(here), Inl(leave)⟩;
+                ⟨pc + 1, next, Located::first(here), yes, leave⟩
+            },
+            choose(t, a, b) => {
+                rw(Statement::emit) in here;
+                let mid := pc + 1 + a.size();
+                have parts := Located::rest(here);
+                have left: Covered(code, rest, next) ∨ a.closed() = true := by ground(exits, Statement::closed);
+                have right: Covered(code, rest, next) ∨ b.closed() = true := by ground(exits, Statement::closed);
+                have yes: Covered(code, [a, ..rest], pc + 1) := ⟨next, Located::left(parts), left⟩;
+                have no: Covered(code, [b, ..rest], mid) :=
+                    ⟨next, Located::right(parts, a.size(), a.length(pc + 1, next)), right⟩;
+                ⟨pc + 1, mid, Located::first(here), yes, no⟩
+            },
+            loop(t, a) => {
+                have back: Covered(code, [Statement::loop(t, a), ..rest], pc) := ⟨next, here, exits⟩;
+                rw(Statement::emit) in here;
+                have leave: Covered(code, rest, next) := by ground(exits, Statement::closed);
+                have yes: Covered(code, [a, Statement::loop(t, a), ..rest], pc + 1) :=
+                    ⟨pc, Located::rest(here), Inl(back)⟩;
+                ⟨pc + 1, next, Located::first(here), yes, leave⟩
+            },
+        }
+    }
+}

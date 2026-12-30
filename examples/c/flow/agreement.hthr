@@ -1,0 +1,74 @@
+// The correspondence works for all arguments, linked implementations,
+// successful returns and faults, with exactly the same number of steps.
+export import self::simulation;
+import std::core::relation::transition;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Flow {
+    theorem at_end(
+        f: Function, a: Cursor(f.sig), out: Result<BitVec(f.sig.result), Fault>,
+        h: Related(f, a, State::stopped(out)),
+    ): a = Cursor::stopped(out) {
+        match a {
+            stopped(y) => {
+                have same: State::stopped(s := f.sig, y) = State::stopped(out) := h;
+                by ground(same)
+            },
+            ready(_, _) => {
+                have ⟨pc, ok, conflict⟩ := h;
+                by ground(conflict)
+            },
+            waiting(_, _, _, _) => {
+                have ⟨pc, ok, conflict⟩ := h;
+                by ground(conflict)
+            },
+        }
+    }
+
+    theorem agrees(
+        { s: Signature }, stmt: Statement(s), closed: stmt.closed() = true, links: Links(s), args: Args(s),
+        out: Result<BitVec(s.result), Fault>,
+    ): Runs(stmt, links, args, out) ↔ Function::of_body(s, stmt, closed).Linked(links, args, out) {
+        let f := Function::of_body(s, stmt, closed);
+        let a := initial(stmt);
+        let b := start(s);
+        let src := Step(s := s, links, args);
+        let dst := f.LinkedStep(links, args);
+        have covered: Covered(f.code, [stmt], 0) :=
+            ⟨stmt.size(), Located::whole(f.code), Inr(closed)⟩;
+        have init: Related(f, a, b) := ⟨0, covered, Refl()⟩;
+        ⟨
+            λ run => {
+                have ⟨n, steps⟩ := run;
+                have ⟨last, path, matched⟩ := LockstepDiagram::runs(src, dst, Related(f), Check::forward(f, links, args),
+                    n, a, Cursor::stopped(out), b, init, steps);
+                have same: State::stopped(s := s, out) = last := matched;
+                ⟨n, j(same.symm, λ e _ => StarN(dst, n, b, e), path)⟩
+            },
+            λ run => {
+                have ⟨n, steps⟩ := run;
+                have ⟨last, path, matched⟩ := LockstepDiagram::runs(dst, src, λ b a => Related(f, a, b),
+                    Check::backward(f, links, args), n, b, State::stopped(out), a, init, steps);
+                ⟨n, j(at_end(f, last, out, matched), λ e _ => StarN(src, n, a, e), path)⟩
+            },
+        ⟩
+    }
+
+    theorem link(
+        f: Function, links: Links(f.sig), args: Args(f.sig), out: Result<BitVec(f.sig.result), Fault>,
+        run: f.Ends(args, out),
+    ): f.Linked(links, args, out) {
+        Star::monotone(
+            f.Step(args),
+            f.LinkedStep(links, args),
+            λ a b step => match a {
+                waiting(_, _, _, _) => false_elim(Option::none_ne_some(step)),
+                _ => step,
+            },
+            start(f.sig),
+            State::stopped(out),
+            run,
+        )
+    }
+}

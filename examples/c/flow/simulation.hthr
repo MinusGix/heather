@@ -1,0 +1,140 @@
+// Match one step in either direction, including the wait at a call.
+// The two machines use the same expression rules and call contracts.
+export import self::placement;
+import std::core::relation::transition;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Flow {
+    fn Related(f: Function, a: Cursor(f.sig), b: State(f.sig)) → Sort {
+        match a {
+            ready(todo, env) => ∃ pc: ℕ, Covered(f.code, todo, pc) ∧ State::running(pc, env) = b,
+            waiting(c, values, rest, env) =>
+                ∃ next: ℕ, Covered(f.code, rest, next) ∧ State::waiting(c, values, next, env) = b,
+            stopped(out) => State::stopped(out) = b,
+        }
+    }
+
+    theorem advance(
+        f: Function, args: Args(f.sig), pc: ℕ, env: Locals(f.sig), action: Focus(f.sig),
+        at_pc: Decodes(f.code, pc, action),
+    ): ∃ b: State(f.sig), f.Step(args, State::running(pc, env), b) ∧ Related(f, execute(action, args, env), b) {
+        match action {
+            ret(x) => {
+                have instr: f.code.get(pc) = Some(Instruction::ret(x)) := at_pc;
+                ⟨State::stopped(x.eval(args, env)), by ground(Function::Step, Function::next, instr), Refl()⟩
+            },
+            set(w, p, x, rest) => {
+                have ⟨next, instr, covered⟩ := at_pc;
+                rw(execute);
+                match value: x.eval(args, env) {
+                    Err(e) => ⟨State::stopped(Err(e)), by ground(Function::Step, Function::next, instr, value), Refl()⟩,
+                    Ok(v) => ⟨State::running(next, HList::set(F := Local, p, env, Some(v))),
+                        by ground(Function::Step, Function::next, instr, value), next, covered, Refl()⟩,
+                }
+            },
+            invoke(c, rest) => {
+                have ⟨next, instr, covered⟩ := at_pc;
+                rw(execute);
+                match inputs: arguments(s := f.sig, args, env, c.target.params, c.inputs) {
+                    Err(e) =>
+                        ⟨State::stopped(Err(e)), by ground(Function::Step, Function::next, instr, inputs), Refl()⟩,
+                    Ok(values) => ⟨State::waiting(c, values, next, env),
+                        by ground(Function::Step, Function::next, instr, inputs), next, covered, Refl()⟩,
+                }
+            },
+            branch(t, yes, no) => {
+                have ⟨i, j, instr, left, right⟩ := at_pc;
+                rw(execute);
+                match decision: t.eval(args, env) {
+                    Err(e) =>
+                        ⟨State::stopped(Err(e)), by ground(Function::Step, Function::next, instr, decision), Refl()⟩,
+                    Ok(taken) => match taken {
+                        true => ⟨State::running(i, env), by ground(Function::Step, Function::next, instr, decision),
+                            i, left, Refl()⟩,
+                        false => ⟨State::running(j, env), by ground(Function::Step, Function::next, instr, decision),
+                            j, right, Refl()⟩,
+                    },
+                }
+            },
+        }
+    }
+
+    theorem resumed(
+        f: Function, c: Site(f.sig), rest: Tail(f.sig), next: ℕ, env: Locals(f.sig), out: Answer(c.target),
+        covered: Covered(f.code, rest, next),
+    ): Related(f, resume(c, rest, env, out), c.resume(next, env, out)) {
+        match out {
+            Ok(v) => ⟨next, covered, Refl()⟩,
+            Err(e) => Refl(),
+        }
+    }
+}
+
+namespace C::Flow::Check(f: Function, links: Links(f.sig), args: Args(f.sig)) {
+    // Each source step has a matching instruction or call return.
+    theorem forward: LockstepDiagram(Step(s := f.sig, links, args), f.LinkedStep(links, args), Related(f)) {
+        λ a a2 b matched moves => match a {
+            stopped(_) => false_elim(moves),
+            ready(todo, env) => {
+                have ⟨pc, covered, same⟩ := matched;
+                match todo {
+                    [] => false_elim(moves),
+                    [stmt, ..rest] => {
+                        have ⟨next, here, exits⟩ := covered;
+                        have at_pc := decode(f.code, stmt, rest, pc, next, here, exits);
+                        have ⟨b2, step, ok⟩ := advance(f, args, pc, env, focus(stmt, rest), at_pc);
+                        have eq: execute(focus(stmt, rest), args, env) = a2 := moves;
+                        ⟨b2, j(same, λ e _ => f.LinkedStep(links, args, e, b2), step),
+                            j(eq, λ e _ => Related(f, e, b2), ok)⟩
+                    },
+                }
+            },
+            waiting(c, values, rest, env) => {
+                have ⟨next, covered, same⟩ := matched;
+                have ⟨out, returned, eq⟩ := moves;
+                let b2 := c.resume(next, env, out);
+                ⟨b2, j(same, λ e _ => f.LinkedStep(links, args, e, b2), ⟨out, returned, Refl()⟩),
+                    j(eq, λ e _ => Related(f, e, b2), resumed(f, c, rest, next, env, out, covered))⟩
+            },
+        }
+    }
+
+    // No progress axiom for calls. When the graph resumes a call,
+    // its step contains the callee result required by the source.
+    theorem progress(
+        a: Cursor(f.sig), b, b2: State(f.sig),
+        matched: Related(f, a, b),
+        step: f.LinkedStep(links, args, b, b2),
+    ): ∃ a2: Cursor(f.sig), Step(s := f.sig, links, args, a, a2) {
+        match a {
+            stopped(out) => {
+                have eq: State::stopped(s := f.sig, out) = b := matched;
+                rw(-eq) in step;
+                false_elim(Option::none_ne_some(step))
+            },
+            ready(todo, env) => {
+                have ⟨pc, covered, same⟩ := matched;
+                match todo {
+                    [] => false_elim(covered),
+                    [stmt, ..rest] => ⟨execute(focus(stmt, rest), args, env), Refl()⟩,
+                }
+            },
+            waiting(c, values, rest, env) => {
+                have ⟨next, covered, same⟩ := matched;
+                rw(-same) in step;
+                have ⟨out, returned, eq⟩ := step;
+                ⟨resume(c, rest, env, out), out, returned, Refl()⟩
+            },
+        }
+    }
+
+    theorem backward:
+        LockstepDiagram(f.LinkedStep(links, args), Step(s := f.sig, links, args), λ b a => Related(f, a, b))
+    {
+        λ b b2 a matched step =>
+            LockstepDiagram::backward(Step(s := f.sig, links, args), f.LinkedStep(links, args), Related(f),
+                forward(f, links, args), f.determined(links, args), a, b, b2, matched, step,
+                progress(f, links, args, a, b, b2, matched, step))
+    }
+}

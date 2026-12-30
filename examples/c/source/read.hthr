@@ -46,13 +46,23 @@ namespace C::Source {
         }
     }
 
-    fn Definition::elaborate(d: Definition) → Option<Function> {
+    // Retain the typed statement tree. Both its direct semantics and
+    // the instruction list can be recovered from a successful read.
+    struct Body {
+        sig: Signature,
+        stmt: Statement(sig),
+        closed: stmt.closed() = true,
+    }
+
+    fn Body::graph(b: Body) → Function { Function::of_body(b.sig, b.stmt, b.closed) }
+
+    fn Definition::elaborate(d: Definition) → Option<Body> {
         let args := d.params.map(λ p => p.fst);
         let locals := d.body.slots().map(λ p => p.fst);
         if distinct(args ++ locals) {
             let stmt <- d.body.elaborate(d, []);
             if ok: stmt.closed() = true {
-                Some(Function::of_body(d.signature(), stmt, ok))
+                Some(Body::mk(d.signature(), stmt, ok))
             } else {
                 None
             }
@@ -61,8 +71,10 @@ namespace C::Source {
         }
     }
 
-    fn read(id, input: Text) → Option<Function> {
+    fn analyze(id, input: Text) → Option<Body> {
         let d <- parse(input);
         if d.id == id { d.elaborate() } else { None }
     }
+
+    fn read(id, input: Text) → Option<Function> { analyze(id, input).map(Body::graph) }
 }

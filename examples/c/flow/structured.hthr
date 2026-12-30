@@ -1,0 +1,87 @@
+// An execution on statements. The continuation is a list of statements,
+// with no positions or labels. On a successful loop test the whole loop
+// goes back on the list, immediately after the body.
+export import examples::c::statements;
+import std::core::relation::transition;
+import std::core::result;
+
+namespace C::Flow {
+    fn Tail(s: Signature) → Sort { List<Statement(s)> }
+
+    inductive Focus(s: Signature) {
+        set(w: ℕ, p: HList::In(s.locals, w), x: Expr(s, w), rest: Tail(s)),
+        invoke(c: Site(s), rest: Tail(s)),
+        ret(x: Expr(s, s.result)),
+        branch(test: Test(s), yes, no: Tail(s)),
+    }
+
+    // Sequencing only pushes a continuation. It takes no observable step.
+    fn focus({ s: Signature }, stmt: Statement(s)) → Tail(s) → Focus(s) {
+        match stmt {
+            set(w, p, x) => λ rest => Focus::set(w, p, x, rest),
+            invoke(c) => λ rest => Focus::invoke(c, rest),
+            ret(x) => λ _ => Focus::ret(x),
+            seq(_, b) with (first, _) => λ rest => first([b, ..rest]),
+            when(t, a) => λ rest => Focus::branch(t, [a, ..rest], rest),
+            choose(t, a, b) => λ rest => Focus::branch(t, [a, ..rest], [b, ..rest]),
+            loop(t, a) => λ rest => Focus::branch(t, [a, Statement::loop(t, a), ..rest], rest),
+        }
+    }
+
+    inductive Cursor(s: Signature) {
+        ready(todo: Tail(s), env: Locals(s)),
+        waiting(c: Site(s), values: Inputs(c.target), rest: Tail(s), env: Locals(s)),
+        stopped(out: Result<BitVec(s.result), Fault>),
+    }
+
+    fn initial({ s: Signature }, stmt: Statement(s)) → Cursor(s) {
+        Cursor::ready([stmt], HList::tabulate(F := Local, λ w => None, s.locals))
+    }
+
+    fn execute({ s: Signature }, action: Focus(s), args: Args(s), env: Locals(s)) → Cursor(s) {
+        match action {
+            set(_, p, x, rest) => match x.eval(args, env) {
+                Err(e) => Cursor::stopped(Err(e)),
+                Ok(v) => Cursor::ready(rest, HList::set(F := Local, p, env, Some(v))),
+            },
+            invoke(c, rest) => match arguments(s := s, args, env, c.target.params, c.inputs) {
+                Err(e) => Cursor::stopped(Err(e)),
+                Ok(values) => Cursor::waiting(c, values, rest, env),
+            },
+            ret(x) => Cursor::stopped(x.eval(args, env)),
+            branch(t, yes, no) => match t.eval(args, env) {
+                Err(e) => Cursor::stopped(Err(e)),
+                Ok(taken) => Cursor::ready(if taken { yes } else { no }, env),
+            },
+        }
+    }
+
+    fn resume({ s: Signature }, c: Site(s), rest: Tail(s), env: Locals(s), out: Answer(c.target)) → Cursor(s) {
+        match out {
+            Ok(v) => Cursor::ready(rest, HList::set(F := Local, c.dest, env, Some(v))),
+            Err(e) => Cursor::stopped(Err(e)),
+        }
+    }
+
+    fn Step({ s: Signature }, links: Links(s), args: Args(s), a, b: Cursor(s)) → Sort {
+        match a {
+            stopped(_) => Empty,
+            waiting(c, values, rest, env) =>
+                ∃ out: Answer(c.target), c.callee(links).returns(values, out) ∧ resume(c, rest, env, out) = b,
+            ready(todo, env) => match todo {
+                [] => Empty,
+                [stmt, ..rest] => execute(focus(stmt, rest), args, env) = b,
+            },
+        }
+    }
+
+    fn Runs(
+        { s: Signature },
+        stmt: Statement(s),
+        links: Links(s),
+        args: Args(s),
+        out: Result<BitVec(s.result), Fault>,
+    ) → Sort {
+        Star(Step(s := s, links, args), initial(stmt), Cursor::stopped(out))
+    }
+}
