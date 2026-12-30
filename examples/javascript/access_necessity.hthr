@@ -1,0 +1,234 @@
+// Removing any start from the query plan leaves two different
+// inputs consistent with every other read. Change only that unit.
+import self::access_identity;
+
+namespace JSIndex {
+    fn first(xs: List<CodeUnit>) → Value {
+        match xs {
+            [] => Undefined,
+            [x, ..rest] => Number(point(UTF16::read(x, rest.head()).code)),
+        }
+    }
+
+    fn probe(xs: List<CodeUnit>, j: ℕ) → Value { first(xs.drop(j)) }
+
+    theorem as_probe(s: JSString, i: ℕ): s.code_point_at(index(i)) = probe(s.value, i) {
+        if h: i < s.value.len() {
+            rw(hit(s, i, h), probe, drop_here(s.value, i, h), UTF16::at_index, nth_drop(s.value, i + 1),
+                (by omega: i + 1 = Succ(i)));
+            Refl()
+        } else {
+            rw(miss(s, i, h), probe, drop_all(s.value, i, h));
+            Refl()
+        }
+    }
+
+    // Neither replacement is a trailing surrogate. This matters when
+    // the previous point is an unpaired leading surrogate.
+    fn other(x: CodeUnit) → CodeUnit {
+        if x.value == 0 { CodeUnit::literal(1) } else { CodeUnit::literal(0) }
+    }
+
+    priv theorem switch(n: ℕ, eq: n = (if n == 0 { 1 } else { 0 })): Empty {
+        if h: n == 0 { by ground } else { by ground }
+    }
+
+    theorem changed(x: CodeUnit, eq: x = other(x)): Empty {
+        apply switch(x.value);
+        have num := cong_fn(λ (u: CodeUnit) => u.value, eq);
+        rw(other) in num;
+        if h: x.value == 0 { num } else { num }
+    }
+
+    fn alter(xs: List<CodeUnit>, j: ℕ) → List<CodeUnit> {
+        match xs generalizing (j) {
+            [] => [CodeUnit::literal(0)],
+            [x, ..rest] with (more) => match j {
+                Zero => [other(x), ..rest],
+                Succ(i) => [x, ..more(i)],
+            },
+        }
+    }
+
+    theorem distinct(xs: List<CodeUnit>, j: ℕ, eq: xs = alter(xs, j)): Empty {
+        match xs generalizing (j, eq) {
+            [] => false_elim(nil_ne_cons(eq)),
+            [x, ..rest] with (ih) => match j {
+                Zero => changed(x, cons_inj(eq).fst),
+                Succ(i) => ih(i, cons_inj(eq).snd),
+            },
+        }
+    }
+
+    theorem length(xs: List<CodeUnit>, j: ℕ): alter(xs, j).len() <= xs.len() ∨ alter(xs, j).len() <= Succ(j) {
+        match xs generalizing (j) {
+            [] => Inr(by omega),
+            [x, ..rest] with (ih) => match j {
+                Zero => Inl(le_refl([x, ..rest].len())),
+                Succ(i) => match ih(i) {
+                    Inl(le) => Inl(by omega),
+                    Inr(le) => Inr(by omega),
+                },
+            },
+        }
+    }
+
+    priv theorem nontrail(x, y: CodeUnit, small: y.value < 2): ¬UTF16::joins(x, Some(y)) {
+        λ eq => {
+            have tr: UTF16::trail(y) := by ground(UTF16::joins, UTF16::continues);
+            have lo := UTF16::trail_iff(y).mp(tr).left;
+            by omega
+        }
+    }
+
+    priv theorem single(
+        x: CodeUnit, ys, zs: List<CodeUnit>,
+        old: ¬UTF16::joins(x, ys.head()),
+        fresh: ¬UTF16::joins(x, zs.head()),
+    ): first([x, ..ys]) = first([x, ..zs]) {
+        have eq: UTF16::read(x, ys.head()) = UTF16::read(x, zs.head()) := {
+            rw(UTF16::one(x, ys.head(), old), UTF16::one(x, zs.head(), fresh));
+            Refl()
+        };
+        cong_fn(λ (r: UTF16::Info) => Number(point(r.code)), eq)
+    }
+
+    // The only lookahead in CodePointAt is from the preceding unit.
+    theorem untouched(
+        x: CodeUnit, xs: List<CodeUnit>, j: ℕ,
+        safe: j = 0 → ¬UTF16::joins(x, xs.head()),
+    ): first([x, ..xs]) = first([x, ..alter(xs, j)]) {
+        match xs {
+            [] => single(x, [], [CodeUnit::literal(0)], by ground(UTF16::joins, UTF16::continues),
+                nontrail(x, CodeUnit::literal(0), by omega)),
+            [y, ..ys] => match j {
+                Zero => {
+                    have tiny: other(y).value < 2 := { rw(other); if h: y.value == 0 { by omega } else { by omega } };
+                    single(x, [y, ..ys], [other(y), ..ys], safe(Refl()), nontrail(x, other(y), tiny))
+                },
+                Succ(_) => Refl(),
+            },
+        }
+    }
+
+    fn Protected(xs: List<CodeUnit>, j: ℕ) → Sort {
+        (k: ℕ) → ¬(k = j) → probe(xs, k) = probe(alter(xs, j), k)
+    }
+
+    theorem protect_head(x: CodeUnit, xs: List<CodeUnit>): Protected([x, ..xs], 0) {
+        λ k h => match k {
+            Zero => false_elim(h(Refl())),
+            Succ(_) => Refl(),
+        }
+    }
+
+    theorem protect_rest(
+        x: CodeUnit, xs: List<CodeUnit>, j: ℕ,
+        safe: j = 0 → ¬UTF16::joins(x, xs.head()),
+        ih: Protected(xs, j),
+    ): Protected([x, ..xs], Succ(j)) {
+        λ k h => match k {
+            Zero => untouched(x, xs, j, safe),
+            Succ(i) => ih(i, λ e => h(cong_fn(λ v => Succ(v), e))),
+        }
+    }
+
+    // 'base' is the position of this suffix in the original string.
+    fn Keeps(xs: List<CodeUnit>) → Sort {
+        (base, i: ℕ) → Mem(i, queries(UTF16::points(xs), base))
+            → base <= i ∧ Protected(xs, i - base)
+    }
+
+    theorem empty: Keeps([]) {
+        λ base i mem => {
+            have eq: i = base := by ground(queries, UTF16::points, UTF16::records, UTF16::scan, List::map, Mem);
+            rw(eq, sub_self);
+            ⟨le_refl(base), λ k h => match k {
+                Zero => false_elim(h(Refl())),
+                Succ(m) => {
+                    have zero: ([]: List<CodeUnit>).drop(m) = [] := drop_all([], m, by omega);
+                    have clear: ([]: List<CodeUnit>).drop(Succ(m)) = [] := drop_all([], Succ(m), by omega);
+                    have right: alter([], 0).drop(Succ(m)) = [] := zero;
+                    rw(probe, clear, right);
+                    Refl()
+                },
+            }⟩
+        }
+    }
+
+    theorem short(x: CodeUnit, xs: List<CodeUnit>, no: ¬UTF16::joins(x, xs.head()), ih: Keeps(xs)): Keeps([x, ..xs]) {
+        λ base i mem => {
+            have list: queries(UTF16::points([x, ..xs]), base) =
+                [base, ..queries(UTF16::points(xs), base + 1)] := {
+                    rw(UTF16::points, UTF16::single(x, xs, no), map_cons, queries);
+                    have one: UTF16::encode(UTF16::point(x)).len() = 1 := { rw(UTF16::encode_point); Refl() };
+                    rw(one);
+                    Refl()
+                };
+            rw(list) in mem;
+            match mem {
+                Inl(eq) => { rw(eq, sub_self); ⟨le_refl(base), protect_head(x, xs)⟩ },
+                Inr(tail) => {
+                    have rest := ih(base + 1, i, tail);
+                    have le := rest.left;
+                    have step: i - base = Succ(i - (base + 1)) := by omega;
+                    ⟨by omega, { rw(step); protect_rest(x, xs, _, λ _ => no, rest.right) }⟩
+                },
+            }
+        }
+    }
+
+    theorem wide(
+        x, y: CodeUnit, xs: List<CodeUnit>,
+        a: UTF16::lead(x), b: UTF16::trail(y), ih: Keeps(xs),
+    ): Keeps([x, y, ..xs]) {
+        λ base i mem => {
+            have list: queries(UTF16::points([x, y, ..xs]), base) =
+                [base, ..queries(UTF16::points(xs), base + 2)] := {
+                    rw(UTF16::points, UTF16::double(x, y, xs, a, b), map_cons, queries);
+                    have two: UTF16::encode(UTF16::pair(x, y, a, b)).len() = 2 := { rw(UTF16::encode_pair); Refl() };
+                    rw(two);
+                    Refl()
+                };
+            rw(list) in mem;
+            match mem {
+                Inl(eq) => { rw(eq, sub_self); ⟨le_refl(base), protect_head(x, [y, ..xs])⟩ },
+                Inr(tail) => {
+                    have rest := ih(base + 2, i, tail);
+                    have le := rest.left;
+                    have step: i - base = Succ(Succ(i - (base + 2))) := by omega;
+                    have no: ¬UTF16::joins(y, xs.head()) :=
+                        λ h => UTF16::disjoint(y, by ground(UTF16::joins), b);
+                    have last := protect_rest(y, xs, _, λ _ => no, rest.right);
+                    ⟨by omega, { rw(step); protect_rest(x, [y, ..xs], _, λ bad => false_elim(by omega), last) }⟩
+                },
+            }
+        }
+    }
+
+    theorem protected(s: JSString, i: ℕ, h: Mem(i, plan(s))): Protected(s.value, i) {
+        have all := UTF16::adjacent(Keeps, empty, short, wide, s.value).left;
+        have end := all(0, i, h).right;
+        rw(sub_zero) in end;
+        end
+    }
+
+    theorem fits(s: JSString, i: ℕ, room: Succ(i) < 2 ^ 53): alter(s.value, i).len() < 2 ^ 53 {
+        match length(s.value, i) {
+            Inl(same) => lt_of_le_lt(same, s.valid),
+            Inr(more) => lt_of_le_lt(more, room),
+        }
+    }
+
+    fn alternate(s: JSString, i: ℕ, room: Succ(i) < 2 ^ 53) → JSString {
+        JSString::units(alter(s.value, i), fits(s, i, room))
+    }
+
+    theorem necessary(s: JSString, i: ℕ, room: Succ(i) < 2 ^ 53, h: Mem(i, plan(s))):
+        ¬(s = alternate(s, i, room))
+            ∧ ((k: ℕ) → ¬(k = i) → s.code_point_at(index(k)) = alternate(s, i, room).code_point_at(index(k)))
+    {
+        ⟨λ eq => distinct(s.value, i, cong_fn(λ (x: JSString) => x.value, eq)),
+            λ k diff => { rw(as_probe(s, k), as_probe(alternate(s, i, room), k)); protected(s, i, h)(k, diff) }⟩
+    }
+}

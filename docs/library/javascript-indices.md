@@ -49,6 +49,46 @@ target/release/heather wire examples/javascript/access_identity.hthr --only JSIn
 target/release/heather replay target/identify.k1
 ```
 
+## Can fewer calls suffice?
+
+[`JSIndex::optimal`](../../examples/javascript/access_optimal.hthr) gives
+the exact minimum among all lists of Number arguments that distinguish
+a given String from every other one. The method is the only observation.
+There is no length query, and no caller-supplied object that can reveal
+the answer while converting itself to a Number.
+
+| Length in UTF-16 units | Minimum for *k* code points |
+|---|---:|
+| Below 2⁵³ − 1 | *k* + 1 |
+| Exactly 2⁵³ − 1 | *k* |
+
+This includes the empty string, where a single query at zero is both
+necessary and sufficient. At the theoretical maximum length the final
+query always returns `undefined`, whatever the string. No implementation
+is assumed to be able to allocate a string that large.
+
+The [counterexample](../../examples/javascript/access_necessity.hthr)
+for a skipped start changes the unit there to 0 or 1, whichever differs
+from the old unit. The only earlier read with a chance of noticing is
+the immediately preceding one. It could not have consumed this start
+as the second half of a pair, and the replacement cannot be a trailing
+surrogate. Reading from a later position still gives the same answer,
+even from a unit that used to finish a pair. If the end was skipped,
+append one zero unit instead.
+
+[`JSIndex::exact_tests`](../../examples/javascript/access_minimum.hthr)
+therefore requires precisely the starts and the end when an extension
+is possible. Its converse follows from reconstruction. The resulting
+list has no repeats. `optimal` maps arbitrary Number arguments through
+the actual conversion, so repeating a position with different fractions
+or using NaN in place of zero cannot beat the bound. The proof compares
+the results and states of the actual method on primitive inputs.
+
+```sh
+target/release/heather wire examples/javascript/access_optimal.hthr --only JSIndex::optimal -o target/optimal.k1
+target/release/heather replay target/optimal.k1
+```
+
 ## When can the methods replace one another?
 
 [`JSIndex::numeric_at`](../../examples/javascript/access_compare.hthr)

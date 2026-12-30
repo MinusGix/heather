@@ -1,0 +1,116 @@
+// Exact query complexity for the actual JS method and all Number
+// arguments, including repetitions, fractions, infinities and NaN.
+import self::access_minimum;
+
+namespace JSIndex {
+    fn InRange(xs: List<ℕ>) → Sort { (i: ℕ) → Mem(i, xs) → i < 2 ^ 53 }
+
+    fn numbers(xs: List<ℕ>, ok: InRange(xs)) → List<JSNumber> {
+        match xs generalizing (ok) {
+            [] => [],
+            [i, ..rest] with (more) =>
+                [JSNumber::of_index(i, ok(i, mem_head(i, rest))), ..more(λ j h => ok(j, mem_cons(j, i, rest, h)))],
+        }
+    }
+
+    theorem converted(xs: List<ℕ>, ok: InRange(xs)):
+        numbers(xs, ok).map(JSNumber::integer_or_infinity) = xs.map(index)
+    {
+        match xs generalizing (ok) {
+            [] => Refl(),
+            [i, ..rest] with (ih) => {
+                rw(numbers, map_cons, map_cons);
+                cong_cons(JSNumber::roundtrip_index(i, ok(i, mem_head(i, rest))),
+                    ih(λ j h => ok(j, mem_cons(j, i, rest, h))))
+            },
+        }
+    }
+
+    theorem valid(s: JSString): InRange(required(s)) {
+        λ i h => safe(s, i, mem_filter(plan(s), i, possible(2 ^ 53), h))
+    }
+
+    fn schedule(s: JSString) → List<JSNumber> { numbers(required(s), valid(s)) }
+
+    fn budget(s: JSString) → ℕ { UTF16::points(s.value).len() + bit_num(possible(2 ^ 53, s.value.len())) }
+
+    theorem calls_needed(s: JSString): schedule(s).len() = budget(s) {
+        have n := cong_fn(λ (tests: List<IntegerOrInfinity>) => tests.len(), converted(required(s), valid(s)));
+        rw(len_map, len_map, minimum) in n;
+        n
+    }
+
+    fn Reads<S>(
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        policy: NumericText::Policy,
+        st: S,
+        s, t: JSString,
+        ns: List<JSNumber>,
+    ) → Sort {
+        (n: JSNumber) → Mem(n, ns)
+            → vm.code_point_at(symbol, digits, policy, Str(s), Number(n)).run(st) =
+            vm.code_point_at(symbol, digits, policy, Str(t), Number(n)).run(st)
+    }
+
+    theorem answers<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy, st: S, s, t: JSString,
+        ns: List<JSNumber>,
+    ): Reads(vm, symbol, digits, policy, st, s, t, ns) ↔ agrees(s, t, ns.map(JSNumber::integer_or_infinity)) {
+        ⟨
+            λ reads p h => {
+                have back := mem_map_inv(ns, JSNumber::integer_or_infinity, p, h);
+                have same := reads(back.witness, back.proof.fst);
+                rw(call(vm, symbol, digits, policy, s, back.witness, st),
+                    call(vm, symbol, digits, policy, t, back.witness, st), back.proof.snd) in same;
+                by ground
+            },
+            λ all n h => {
+                have same := all(n.integer_or_infinity(), mem_map(n, ns, JSNumber::integer_or_infinity, h));
+                rw(call(vm, symbol, digits, policy, s, n, st), call(vm, symbol, digits, policy, t, n, st), same);
+                Refl()
+            },
+        ⟩
+    }
+
+    fn Separates<S>(
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        policy: NumericText::Policy,
+        st: S,
+        s: JSString,
+        ns: List<JSNumber>,
+    ) → Sort {
+        (t: JSString) → Reads(vm, symbol, digits, policy, st, s, t, ns) → s = t
+    }
+
+    theorem isolates<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy, st: S, s: JSString,
+        ns: List<JSNumber>,
+    ): Separates(vm, symbol, digits, policy, st, s, ns) ↔ identifies(s, ns.map(JSNumber::integer_or_infinity)) {
+        ⟨λ ok t same => ok(t, answers(vm, symbol, digits, policy, st, s, t, ns).mpr(same)),
+            λ ok t same => ok(t, answers(vm, symbol, digits, policy, st, s, t, ns).mp(same))⟩
+    }
+
+    theorem optimal<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, policy: NumericText::Policy, st: S, s: JSString):
+        Separates(vm, symbol, digits, policy, st, s, schedule(s))
+            ∧ schedule(s).len() = budget(s)
+            ∧ ((ns: List<JSNumber>) → Separates(vm, symbol, digits, policy, st, s, ns) → budget(s) <= ns.len())
+    {
+        ⟨
+            {
+                apply isolates(vm, symbol, digits, policy, st, s, schedule(s)).mpr;
+                rw(schedule, converted);
+                enough(s)
+            },
+            ⟨calls_needed(s), λ ns ok => {
+                have h := isolates(vm, symbol, digits, policy, st, s, ns).mp(ok);
+                have le := least(s, _, h);
+                rw(len_map, minimum) in le;
+                le
+            }⟩,
+        ⟩
+    }
+}

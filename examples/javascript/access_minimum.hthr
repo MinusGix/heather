@@ -1,0 +1,196 @@
+// A complete characterization of separating sets of Number arguments.
+// Points beyond the largest possible index never identify a string.
+import self::access_necessity;
+import std::core::fintype_card;
+
+namespace JSIndex {
+    fn agrees(s, t: JSString, tests: List<IntegerOrInfinity>) → Sort {
+        (p: IntegerOrInfinity) → Mem(p, tests) → s.code_point_at(p) = t.code_point_at(p)
+    }
+
+    fn identifies(s: JSString, tests: List<IntegerOrInfinity>) → Sort {
+        (t: JSString) → agrees(s, t, tests) → s = t
+    }
+
+    fn covers(s: JSString, tests: List<IntegerOrInfinity>) → Sort {
+        (i: ℕ) → Mem(i, plan(s)) → Succ(i) < 2 ^ 53 → Mem(index(i), tests)
+    }
+
+    theorem too_late(s: JSString, i: ℕ, last: ¬(Succ(i) < 2 ^ 53)): s.code_point_at(index(i)) = Undefined {
+        apply miss;
+        λ h => last(lt_of_le_lt(h, s.valid))
+    }
+
+    theorem sufficient(s: JSString, tests: List<IntegerOrInfinity>, all: covers(s, tests)): identifies(s, tests) {
+        λ t answers => {
+            apply determines;
+            λ i h => if fits: Succ(i) < 2 ^ 53 {
+                answers(index(i), all(i, h, fits))
+            } else {
+                too_late(s, i, fits).trans(too_late(t, i, fits).symm)
+            }
+        }
+    }
+
+    theorem identical(
+        s, t: JSString, i: ℕ,
+        h: (k: ℕ) → ¬(k = i) → s.code_point_at(index(k)) = t.code_point_at(index(k)),
+        p: IntegerOrInfinity,
+        diff: ¬(index(i) = p),
+    ): s.code_point_at(p) = t.code_point_at(p) {
+        match p {
+            Unbounded(_) => Refl(),
+            Integral(z) => match z {
+                NegSucc(_) => Refl(),
+                OfNat(k) => h(k, λ eq => diff(cong_fn(index, eq.symm))),
+            },
+        }
+    }
+
+    priv theorem membership<A>(inst d: DecEq<A>, x: A, xs: List<A>): Mem(x, xs) ∨ ¬Mem(x, xs) {
+        mem_dec(d, x, xs)
+    }
+
+    theorem complete(s: JSString, tests: List<IntegerOrInfinity>, ok: identifies(s, tests)): covers(s, tests) {
+        λ i h space => match membership(index(i), tests) {
+            Inl(found) => found,
+            Inr(gap) => {
+                have pair := necessary(s, i, space, h);
+                have impossible := ok(alternate(s, i, space),
+                    λ p mem => identical(s, _, i, pair.right, p, λ e => gap({ rw(e); mem })));
+                false_elim(pair.left(impossible))
+            },
+        }
+    }
+
+    theorem exact_tests(s: JSString, tests: List<IntegerOrInfinity>): identifies(s, tests) ↔ covers(s, tests) {
+        ⟨complete(s, tests), sufficient(s, tests)⟩
+    }
+
+    // The scheduled indices are strictly increasing.
+    theorem width(c: JSCodePoint): 0 < UTF16::encode(c).len() {
+        rw(UTF16::encode);
+        if h: c.value <= 0xffff { by omega } else { by omega }
+    }
+
+    theorem later(cs: List<JSCodePoint>, base, i: ℕ, h: Mem(i, queries(cs, base))): base <= i {
+        match cs generalizing (base, h) {
+            [] => {
+                have eq: i = base := by ground(queries, Mem);
+                rw(eq);
+                by omega
+            },
+            [c, ..rest] with (ih) => match h {
+                Inl(eq) => { rw(eq); by omega },
+                Inr(mem) => {
+                    have more := ih(base + UTF16::encode(c).len(), mem);
+                    by omega
+                },
+            },
+        }
+    }
+
+    theorem unique(cs: List<JSCodePoint>, base: ℕ): NoDup(queries(cs, base)) {
+        match cs generalizing (base) {
+            [] => (λ h => h, ()),
+            [c, ..rest] with (ih) => {
+                let step := UTF16::encode(c).len();
+                (
+                    λ h => {
+                        have beyond := later(rest, base + step, base, h);
+                        have pos: 0 < step := width(c);
+                        by omega
+                    },
+                    ih(base + step),
+                )
+            },
+        }
+    }
+
+    priv theorem filter_unique<A>(xs: List<A>, test: A → Bool, h: NoDup(xs)): NoDup(xs.filter(test)) {
+        match xs generalizing (h) {
+            [] => (),
+            [x, ..rest] with (ih) => {
+                rw(List::filter);
+                if ok: test(x) {
+                    (λ m => h.fst(mem_filter(rest, x, test, m)), ih(h.snd))
+                } else {
+                    ih(h.snd)
+                }
+            },
+        }
+    }
+
+    fn possible(limit, i: ℕ) → Bool { Succ(i) < limit }
+
+    theorem possible_iff(limit, i: ℕ): possible(limit, i) ↔ Succ(i) < limit { by ground(possible) }
+
+    fn required(s: JSString) → List<ℕ> { plan(s).filter(possible(2 ^ 53)) }
+
+    theorem include(
+        s: JSString, tests: List<IntegerOrInfinity>,
+        all: covers(s, tests),
+    ): Included(required(s).map(index), tests) {
+        λ p h => {
+            have back := mem_map_inv(required(s), index, p, h);
+            have member := filter_member(plan(s), back.witness, possible(2 ^ 53), back.proof.fst);
+            rw(-back.proof.snd);
+            all(back.witness, member.fst, possible_iff(_, _).mp(member.snd))
+        }
+    }
+
+    theorem least(
+        s: JSString, tests: List<IntegerOrInfinity>,
+        ok: identifies(s, tests),
+    ): required(s).len() <= tests.len() {
+        have uniq := filter_unique(plan(s), possible(2 ^ 53), unique(UTF16::points(s.value), 0));
+        have no := nodup_map(required(s), index, λ a b eq => by ground(index), uniq);
+        have count := nodup_sub_len(required(s).map(index), tests, no, include(s, tests, complete(s, tests, ok)));
+        rw(len_map) in count;
+        count
+    }
+
+    theorem enough(s: JSString): identifies(s, required(s).map(index)) {
+        apply sufficient;
+        λ i h fits => mem_map(i, required(s), index,
+            mem_filter_of(plan(s), i, possible(2 ^ 53), h, possible_iff(_, _).mpr(fits)))
+    }
+
+    theorem count(cs: List<JSCodePoint>, base, limit: ℕ, room: base + UTF16::encode_all(cs).len() < limit):
+        queries(cs, base).filter(possible(limit)).len() =
+        cs.len() + bit_num(possible(limit, base + UTF16::encode_all(cs).len()))
+    {
+        match cs generalizing (base, room) {
+            [] => {
+                have row: queries([], base) = [base] := Refl();
+                have eq: base + UTF16::encode_all([]).len() = base := by omega;
+                rw(row, len_filter_cons, eq);
+                by omega
+            },
+            [c, ..rest] with (ih) => {
+                let next := base + UTF16::encode(c).len();
+                have pos := width(c);
+                have same: base + UTF16::encode_all([c, ..rest]).len() = next + UTF16::encode_all(rest).len() := {
+                    rw(UTF16::encode_all, len_append);
+                    by omega
+                };
+                rw(same) in room;
+                have must: possible(limit, base) = true := possible_iff(_, _).mpr(by omega);
+                rw(queries, len_filter_cons, must, same, ih(next, room));
+                by omega
+            },
+        }
+    }
+
+    theorem minimum(s: JSString):
+        required(s).len() = UTF16::points(s.value).len() + bit_num(possible(2 ^ 53, s.value.len()))
+    {
+        have valid: 0 + UTF16::encode_all(UTF16::points(s.value)).len() < 2 ^ 53 := {
+            rw(UTF16::round_trip, add_left_zero);
+            s.valid
+        };
+        have n := count(UTF16::points(s.value), 0, 2 ^ 53, valid);
+        rw(UTF16::round_trip, add_left_zero) in n;
+        n
+    }
+}
