@@ -1,0 +1,44 @@
+// Try every proved layout at the requested offset. This is a way
+// to suggest a plan. Case::Checked requires independent evidence
+// for the symbol, every byte, and the selected source program.
+export import self::result;
+import std::core::option;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::window;
+import examples::c::loaded;
+
+namespace C::Object::Fast {
+    fn select(t: Target, data: List<Byte>, choices: List<Plan>) → Option<Plan> {
+        match choices {
+            [] => None,
+            [p, .._] with (more) => {
+                let code := p.lines(t).bytes();
+                if data.take(code.len()) == code { Some(p) } else { more }
+            },
+        }
+    }
+
+    fn search_plan(t: Target, file: List<Byte>, offset: ℕ) → Option<Plan> {
+        select(t, file.drop(offset), [
+            Plan::small(Build::gcc), Plan::small(Build::clang),
+            Plan::fast(Layout::gcc(false)), Plan::fast(Layout::gcc(true)), Plan::fast(Layout::clang),
+        ])
+    }
+
+    // An outer guard is a hint. We still check the entire statement tree.
+    fn has_guard(b: Source::Body) → Bool {
+        Contract::guard(b.stmt).is_some()
+    }
+
+    theorem search_source(
+        src: Contract::Input, original: Bool,
+        parsed: src.TreeAt(Imported::find_byte.sig,
+            if original { First::form.original() } else { First::form.changed() }),
+    ): Edit::Source(true, src) {
+        match original {
+            true => Edit::original(src, parsed),
+            false => Edit::early(src, parsed),
+        }
+    }
+}

@@ -1,6 +1,9 @@
 // A certificate binds the graph and the code to selected source bytes
 // and a named symbol in a literal object. Nothing in it trusts a compiler.
 export import self::result;
+export import examples::c::object::leaf;
+import std::data::list::window;
+import std::data::list::list;
 import examples::c::loaded;
 import x86::Thread::Fetch;
 import x86::Thread::Image;
@@ -18,10 +21,15 @@ namespace C::Object::Fast {
 
     namespace Case {
         struct Checked(c: Case) {
-            name: c.src.name = b"find_byte",
             source: c.plan.Source(c.src),
-            padding: List<Byte>,
-            object: c.target.text(c.file) = Some(c.plan.lines(c.target).bytes() ++ padding),
+            object: Leaf(c.target, c.file, c.src.name, c.plan.lines(c.target).bytes()),
+        }
+
+        // State loading in terms of the actual bytes at the symbol.
+        // Neither the start offset nor the length comes from a free premise.
+        fn Checked::Holds({ c: Case }, h: c.Checked(), own: Rights, at: Linear) → Sort {
+            let k := h.object.tables.text + h.object.start;
+            own.Holds(at, c.file.drop(k).take(c.plan.lines(c.target).bytes().len()))
         }
 
         // The object returns to its caller. Its answer is the unique
@@ -37,24 +45,21 @@ namespace C::Object::Fast {
 
     namespace Case(c: Case) {
         theorem place(
-            checked: c.Checked(),
-            { own: Rights }, { base: Linear },
+            checked: c.Checked(), { own: Rights }, { base: Linear },
             sound: Rights::Sound(own),
-            loaded: Loaded(own, base, c.target, c.file),
+            loaded: checked.Holds(own, base),
         ): Program(own, base, c.plan.lines(c.target)) {
             let code := c.plan.lines(c.target);
-            have ⟨section, found, held⟩ := loaded;
-            have same: section = code.bytes() ++ checked.padding := Option::some_inj(found.symm.trans(checked.object));
-            rw(same) in held;
+            have held: own.Holds(base, code.bytes()) := { rw(checked.object.bytes.right); loaded };
+            have ready: own.Holds(base, code.bytes() ++ []) := { rw(append_nil); held };
             Program::mk(sound, Code::right_with(own.features, code, c.plan.right(c.target)),
-                Code::placed_in(own, base, code, checked.padding, held))
+                Code::placed_in(own, base, code, [], ready))
         }
 
         theorem implements(
-            checked: c.Checked(),
-            { own: Rights }, v: View, xs: List<Byte>,
+            checked: c.Checked(), { own: Rights }, v: View, xs: List<Byte>,
             sound: Rights::Sound(own),
-            loaded: Loaded(own, v.rip, c.target, c.file),
+            loaded: checked.Holds(own, v.rip),
             g: Prefix(own, v, c.target.pointer(v), c.target.query(v, xs)),
         ): Eventually(own, c.Agrees(v, c.target.query(v, xs)), v) {
             let q := c.target.query(v, xs);

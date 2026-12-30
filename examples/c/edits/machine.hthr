@@ -17,14 +17,13 @@ import x86::Thread::Steps::{ Eventually };
 
 namespace C::Object::Fast::Case(c: Case) {
     theorem on_machine(
-        checked: c.Checked(),
-        { n: ℕ }, { cfg: Config(n) }, { own, all: Rights },
+        checked: c.Checked(), { n: ℕ }, { cfg: Config(n) }, { own, all: Rights },
         sub: Rights::Within(own, all),
         sound: Rights::Sound(own),
         { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) },
         { t: ℕ }, { v: View },
         at: Stands(n, cfg, all, run, calm, t, v),
-        loaded: Loaded(own, v.rip, c.target, c.file),
+        loaded: checked.Holds(own, v.rip),
         xs: List<Byte>,
         g: Prefix(own, v, c.target.pointer(v), c.target.query(v, xs)),
     ): Arrives(n, cfg, all, run, calm,

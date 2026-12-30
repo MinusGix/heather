@@ -377,6 +377,38 @@ C and executable instructions with the arena kernel.
 
 `--controls` also tries a different source, object, predicted layout
 and ABI, one at a time. Each has to fail in the intended declaration.
+An additional control puts two searches with identical instructions
+in one object. The certificate has to reject the other symbol's
+address and a relocation that overlaps the requested bytes.
+
+### Check an object you already have
+
+Use the output of `--load` with an existing x86-64 ELF or COFF object.
+Here Clang reads the definition under its original name and GCC provides
+the code. Run from the root with a fresh output directory.
+
+```sh
+src=bench/programs/find_in_lanes/find_in_lanes.c
+python3 examples/c/read.py "$src" find_in_lanes --load target/loaded-loop
+gcc -std=c17 -Os -c "$src" -o target/loop.o
+python3 examples/c/validate.py target/loaded-loop target/loop.o --out target/loop-check
+```
+
+[The validator](validate.py) needs GNU binutils. It never invokes
+the object. It checks a source interval and the unsigned typedefs
+from the saved `expanded.i`. It ignores the proposed graph in
+`loaded.hthr`. Both the original and the early return are eligible.
+For another spelling or name, try loading that definition and
+compiling an object that exports its name.
+
+A symbol can be in the middle of `.text`. [The lookup](object/leaf.hthr)
+checks the file tables, symbol, length, applicable relocations and bytes.
+On COFF the proof supplies the instruction length. On ELF it also has
+to agree with the symbol size. The check can fail even if the two
+functions agree, for example when the compiler generates an instruction
+sequence without a proof. This is a check of the supplied pair.
+It does not prove which source was used to compile the file or which
+address a later client calls.
 
 ## Load a procedure and its caller
 

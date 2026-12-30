@@ -11,7 +11,7 @@ import sys
 import gcc_load
 import object_tables
 import read
-from check import bytes_term, drivers, literal, source, targets
+from check import bytes_term, drivers, source, targets
 from compare import KEEP_SEARCH, SPLIT, subject
 from compile_commands import Compilation, Unsupported, profile
 from k1 import HERE, ROOT, check, require
@@ -102,8 +102,8 @@ def plan(compiler, opt, side):
 
 
 def certificate(compiler, abi, opt, side, data):
-    align = (12 if side == "wrong" else 13) if (compiler, abi) == ("gcc", "windows") else 0
-    pad = literal(b"\x90" * align)
+    offsets = object_tables.elf(data) if abi == "sysv" else object_tables.coff(data)
+    tables = ", ".join(map(str, offsets))
     config = plan(compiler, opt, side)
     return [bytes_term(side + "_object", data),
             f"""    fn {side}_case → Case {{
@@ -111,7 +111,8 @@ def certificate(compiler, abi, opt, side, data):
     }}
 
     theorem {side}_checked: {side}_case.Checked() {{
-        Case::Checked::mk(Refl(), {TERMS[side]}, {pad}, Refl())
+        Case::Checked::mk({TERMS[side]},
+            Leaf::mk(Tables::mk({tables}), 0, Refl(), Refl(), Refl(), Refl(), Refl()))
     }}"""]
 
 
@@ -180,9 +181,41 @@ def across(groups):
         pairs[key] = provider
         src, obj = key + "::new_case", provider + "::old_case"
         proofs.append(f"""    theorem for_{key}: Case::using({src}, {obj}).Checked() {{
-        Case::replace({src}, {obj}, {key}::new_checked, {provider}::old_checked, Refl(), Refl())
+        Case::replace({src}, {obj}, {key}::new_checked, {provider}::old_checked, Refl(), Refl(), Refl())
     }}""")
     return "\n\n".join(proofs) + "\n}", pairs
+
+
+def neighbors(out, imported, compiler):
+    """Even a byte-identical neighbor is the wrong location for this symbol."""
+    import struct
+    from audit import symbols
+    from field_checks import refuses
+    from validate import claim, validate
+
+    unit = out / "neighbors.c"
+    unit.write_bytes(source("find_in_lanes").read_bytes() + (HERE / "early.c").read_bytes()
+                     + b"\nextern size_t observe(size_t n);\nsize_t report(size_t n) { return observe(n); }\n")
+    path = out / "neighbors.o"
+    subprocess.run([compiler, "-std=c17", "-Os", "-c", unit, "-o", path], check=True)
+    data = path.read_bytes()
+    _, _, text, _, *_, rel, count = object_tables.elf(data)
+    functions = symbols(path)
+    left, right = functions["find_in_lanes"], functions[NAME]
+    a, b = left["offset"], right["offset"]
+    n = left["size"]
+    require(n and n == right["size"] and a != b and data[text+a:text+a+n] == data[text+b:text+b+n],
+            "the two searches need distinct symbols with identical instructions for this control")
+    require(count == 1, "expected one relocation in the third function")
+
+    validate(imported, path, out / "positive")
+    terms, info = subject(imported, "input", "function")
+    require(info["function"] == NAME, info)
+    refuses(out / "neighbor.hthr", claim(terms, NAME, "linux", "sysv", data, a), "position")
+    changed = bytearray(data)
+    struct.pack_into("<Q", changed, rel, b)
+    refuses(out / "relocation.hthr", claim(terms, NAME, "linux", "sysv", changed, b), "relocations")
+    print("Rejected the byte-identical neighbor and a relocation into the chosen symbol.", flush=True)
 
 
 def controls(out, gcc):
@@ -232,6 +265,7 @@ def main():
     checked = check(src, wire=wire, seconds=1800, arena_fuel=3_000_000_000)
     if args.controls:
         controls(out / "controls", proofs["gcc_sysv_O2"])
+        neighbors(out / "controls", out / "gcc_sysv_Os/new", drivers()[0][0])
     report.update(status="checked", checked=checked, controls=args.controls, wire_sha256=read.sha256(wire.read_bytes()))
     write(receipt, report)
     print(f"Checked {3 * len(groups)} objects against their own definitions and {len(pairs)} alternate pairs. See {receipt}.")

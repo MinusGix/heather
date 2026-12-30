@@ -1,0 +1,45 @@
+// A search certificate fixes the symbol by the name in the expanded
+// definition. Neither the compiler nor a flag is part of the claim.
+export import self::select;
+export import self::machine;
+import examples::c::loaded;
+import std::core::result;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Fast {
+    struct Validated(c: Case) {
+        checked: c.Checked(),
+        searches: c.plan.searches() = true,
+    }
+
+    namespace Validated({ c: Case }, cert: Validated(c)) {
+        // Case::on_machine gives Agrees on return. In a search that is
+        // enough to recover the first-match condition on RAX itself.
+        theorem first(q: Query, v, w: View, done: c.Agrees(v, q, w)):
+            First::At(q.n, First::Match(q.xs, q.c), w.gpr.rax)
+        {
+            have value: w.gpr.rax = expected(c.plan.searches(), q, done.index) := done.machine.value_ok;
+            rw(cert.searches) in value;
+            have ix: w.gpr.rax = done.index := value;
+            rw(ix);
+            done.first
+        }
+
+        // Every modeled input, including those outside the call domain.
+        theorem outcomes(xs: List<u8>, n: u64, needle: u8):
+            (First::Safe(xs, n, needle) ∧ ∃ i: u64,
+                First::At(n, First::Match(xs, needle), i) ∧ Edit::Says(c.src, xs, n, needle, Ok(i)))
+                ∨ (¬First::Safe(xs, n, needle) ∧ Edit::Says(c.src, xs, n, needle, First::Outside(xs)))
+        {
+            have proof: Edit::Source(c.plan.searches(), c.src) := cert.checked.source;
+            rw(cert.searches) in proof;
+            match First::original(xs, n, needle).classify {
+                Inl(ok) => {
+                    have ⟨i, earliest, _, result⟩ := ok.right;
+                    Inl(⟨ok.left, i, earliest, proof(xs, n, needle, Ok(i), result)⟩)
+                },
+                Inr(fault) => Inr(⟨fault.left, proof(xs, n, needle, First::Outside(xs), fault.right)⟩),
+            }
+        }
+    }
+}

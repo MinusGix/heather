@@ -2177,7 +2177,11 @@ array with `n = 1` the graph reaches a modeled bounds fault. Ordinary nonvolatil
 have no other observable effect in this fragment.
 
 For each literal ELF or COFF object, [`Case::Checked`](../../examples/c/edits/file.hthr)
-requires the name, a source theorem and the actual text section.
+requires a source theorem and the instructions at the definition’s
+name. The [symbol rule](../../examples/c/object/leaf.hthr) checks
+the executable section, the symbol and the absence of a relocation
+that could patch the code. On ELF it checks the exact symbol size.
+On COFF the proof supplies the extent.
 [`on_machine`](../../examples/c/edits/machine.hthr) takes that evidence,
 a loaded section, a well-formed call, the input correspondence and
 the usual undisturbed-machine hypotheses. It reaches a return
@@ -2217,6 +2221,26 @@ to this function and its ordinary pointer parameter. No array
 size is imposed by its declaration. The search stops before
 forming an invalid address. The tests did **not** pass either
 argument combination to `memchr`.
+
+### Selecting a function in an existing object
+
+A separate [validator](../../examples/c/README.md#check-an-object-you-already-have)
+takes one saved import and a relocatable object. We tried two
+symbols in one file with GCC and Clang on both targets, at `-O2`
+and `-Os`. The first source is called `find_in_lanes`. The second
+uses the early return in `find_byte`. A third function calls an
+external symbol, so there is a relocation elsewhere in `.text`.
+All 16 combinations of search and object passed. This replay had
+25,252 entries. The earlier 24 individual objects and their eight
+alternative pairings shared a separate replay of 25,193 entries.
+
+In GCC 14's `-Os` Linux object the first two bodies are identical,
+each 18 bytes long. `find_byte` starts at `.text+0x12`. Supplying
+the correct bytes from offset zero failed the position proof. Moving
+the third function's relocation into `find_byte` while leaving the
+code bytes alone failed the relocation proof. This illustrates why
+a search for an instruction sequence is insufficient evidence of
+what a linker will use.
 
 ### Checking the actual text in Heather
 

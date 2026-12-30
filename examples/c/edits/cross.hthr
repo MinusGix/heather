@@ -14,14 +14,15 @@ namespace C::Object::Fast::Case {
         a, b: Case,
         left: a.Checked(), right: b.Checked(),
         abi: a.target = b.target,
+        name: a.src.name = b.src.name,
         same: a.plan.searches() = b.plan.searches(),
     ): using(a, b).Checked() {
         have source: Edit::Source(b.plan.searches(), a.src) := { rw(-same); left.source };
-        have object: a.target.text(b.file) = Some(b.plan.lines(a.target).bytes() ++ right.padding) := {
-            rw(abi);
+        have object: Leaf(a.target, b.file, a.src.name, b.plan.lines(a.target).bytes()) := {
+            rw(abi, name);
             right.object
         };
-        Checked::mk(left.name, source, right.padding, object)
+        Checked::mk(source, object)
     }
 
     // Compare the observations even for two different ABIs, provided
