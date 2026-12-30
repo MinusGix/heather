@@ -1779,6 +1779,13 @@ Microsoft's `cl.exe` nor the SDK. A mixed link tests the particular
 binary interface. It cannot establish that two different C implementations
 agree on the declarations throughout a larger program.
 
+To repeat the question with a native C compiler and full headers, use
+[the standalone CMake run](../../examples/c/README.md#run-the-enum-clients-with-a-native-toolchain).
+It builds libuv's own static library, asks the compiler about all three
+types and runs both clients. With GCC and Clang on Linux and MinGW GCC
+under Wine it produced the unsigned answer. These extra observations
+are outside the proof count below.
+
 [Type probes](../../examples/c/enums.py) with `_Generic` and `_Static_assert`
 check the caller’s types independently of its machine instructions or
 answers. We ran the native Linux programs and the Windows programs under

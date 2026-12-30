@@ -542,6 +542,58 @@ The report rechecks the recorded inputs and linked slices for consistency.
 To rerun the proofs alone, keep the original files in place and run
 `python3 examples/c/enum_proofs.py target/enum-win --out target/enum-recheck`.
 
+### Run the enum clients with a native toolchain
+
+For the question about Microsoft's compiler there is a smaller, independent
+[CMake project](enums/CMakeLists.txt). It builds libuv's own static
+library, the two comparisons and the test driver. A second
+[program](enums/profile.c) uses the same public header to print record
+layout, the integer types compatible with the enumerator, field and getter
+result, and all three comparisons with −1. This needs no Heather, Python,
+stand-in headers or compilation database.
+
+Use a trusted checkout of [libuv 1.52.1](https://github.com/libuv/libuv/tree/1cfa32ff59c076ffb6ed735bbc8c18361558661f),
+CMake 3.21 or later and a fresh build directory per compiler. On Windows,
+with the x64 C toolchain, SDK and C17 support installed, try the following
+from the Heather root in a Developer Command Prompt.
+
+```bat
+cmake -S examples/c/enums -B target/enum-msvc -G "Visual Studio 17 2022" -A x64 -DLIBUV_SOURCE=C:/src/libuv
+cmake --build target/enum-msvc --config Release --verbose
+ctest --test-dir target/enum-msvc -C Release -V
+```
+
+For the LLVM toolset in Visual Studio, add `-T ClangCL` on the first
+line and change `enum-msvc` to `enum-clangcl` throughout. Save the
+configure output, toolset and SDK versions, commands and both test rows.
+The Windows SDK builds are proposed runs. We tried the project on
+x86-64 Linux with GCC 14 and Clang 22, and by cross-compiling with
+MinGW-w64 GCC 14 and running under Wine. An example native run uses
+
+```sh
+cmake -S examples/c/enums -B target/enum-host -DCMAKE_BUILD_TYPE=Release -DLIBUV_SOURCE="$LIBUV"
+cmake --build target/enum-host
+ctest --test-dir target/enum-host -V
+```
+
+The `caller` row gives the tag, direct and cast answers at −1, field
+width and offset, trial count, matches for signed and unsigned comparison,
+and disagreements with the cast. These are the two supported rows.
+
+| Comparison | Expected row |
+| --- | --- |
+| Signed | `13 1 1 4 16 73854 73854 36953 0` |
+| Unsigned | `13 0 1 4 16 73854 36953 73854 36901` |
+
+All three runs gave the unsigned row and `int, unsigned int, unsigned int`.
+The MinGW build used `-Wno-error=incompatible-pointer-types` as above.
+Rebuilding the **entire** GCC project with `-fshort-enums` gave a
+one-byte field, `unsigned char` for the getter and signed comparison
+after promotion. Both tests flagged the change from the four-byte
+profile as intended. Investigate a new row or type before drawing any
+conclusions. These are observations. This project does not construct
+proofs for a new compiler's output.
+
 ### Add a return conversion to an existing inventory
 
 Both Linux builds compile [the Unix definition](https://github.com/libuv/libuv/blob/1cfa32ff59c076ffb6ed735bbc8c18361558661f/src/unix/fs.c#L2303)
