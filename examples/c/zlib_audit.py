@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 from audit import inventory, report
+import gz_records
 from matrix import compare
 from check import (HERE, ROOT, CACHE, GZLIB_SOURCE, ZLIB_SOURCE, bytes_term, check, compilers, drivers, fixture, heather, limit_fixture,
                    literal, require, wrapper_fixture, zlib_bodies, zlib_fixture)
@@ -30,6 +31,7 @@ def selected(tmp, unit, tree, expanded):
     else:
         require(unit["source_sha256"] == GZLIB_SOURCE, "expected zlib 1.3.2 gzlib.c")
         limit_fixture(tmp, tree, target=target)
+        gz_records.inspect(unit, tree, expanded)
         functions = ["gz_intmax"]
     for function in functions:
         fn, = (f for f in unit["definitions"] if f["function"] == function)
@@ -142,10 +144,14 @@ def claims(terms, unit, compiler, label):
                              "    }")
                 kind = "body"
             yield fn, {"kind": kind, "theorem": "C::ZObject::" + title}
+    for fn in unit["definitions"]:
+        if "record" in fn:
+            yield fn, gz_records.claim(terms, fn, compiler, key)
 
 
 def verify(out, databases):
     terms = ["import examples::c::zobject::dispatch;", "import examples::c::zobject::control;",
+             "import examples::c::record::machine;",
              "import examples::c::object::files;", "import std::data::list::list;", "import std::core::option;",
              "import x86::Thread::Asm;", "import x86::Thread::Encoded;", "\nnamespace C::ZObject {"]
     units = []
@@ -168,7 +174,7 @@ def verify(out, databases):
                     pending.extend(claims(terms, u, compiler, label))
     report(out, units)
     require(all("unparsed" not in u and "unavailable" not in u for u in units), "incomplete build inventory")
-    require(len(pending) == 6 * len(databases), "expected three proofs per build variant")
+    require(len(pending) == 8 * len(databases), "expected four proofs per build variant")
     for name in ("compressBound_z", "gz_intmax"):
         graphs = {fn["graph_sha256"] for fn, _ in pending if fn["function"] == name}
         require(len(graphs) == 1, f"different graph for {name} across the builds")
@@ -273,6 +279,8 @@ def main():
         databases.append((label, compiler, build / "compile_commands.json"))
     units = verify(out, databases)
     exercise(out, redirect(out, units) if opt.replacement else {}, opt.wine)
+    for label, compiler, cc, _ in runs:
+        gz_records.exercise(out, private, out / label, cc, compiler == "mingw", opt.wine)
 
 
 if __name__ == "__main__":

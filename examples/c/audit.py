@@ -56,7 +56,7 @@ def inventory(database, label, on_unit=None):
             target, std = profile(invoke(job.probe, b"", job.directory))
             unit["profile"] = target
             tree, expanded = translation_unit(path, target, std, receipt=unit, build=job)
-            unit["definitions"] = Reader(tree, target).inventory()
+            unit["definitions"] = Reader(tree, target).inventory(expanded)
         except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
             unit["unparsed"] = str(exc)
             unit["record"] = row
@@ -80,6 +80,8 @@ def inventory(database, label, on_unit=None):
 def status(fn):
     if "certificate" in fn:
         return fn["certificate"]["kind"]
+    if "mode" in fn:
+        return fn["mode"] + " candidate"
     if "outside" in fn:
         return "outside fragment"
     return "graph only"
@@ -109,6 +111,8 @@ def report(out, units):
                 c["checked"] += "certificate" in fn
                 match = "unknown" if "unavailable" in u else "yes" if fn["symbol"] else "no"
                 detail = fn.get("certificate", {}).get("theorem", fn.get("outside", ""))
+                if "mode" in fn and "certificate" not in fn:
+                    detail = "Try read.py --" + fn["mode"]
                 table.writerow([*key, fn["function"], match, (fn.get("symbol") or {}).get("size"),
                                 status(fn), detail or u.get("unavailable", "")])
     lines = [
@@ -123,7 +127,8 @@ def report(out, units):
         "", "Definitions count once per build entry. Unparsed units have unknown coverage.",
         "Same name counts a text symbol in the corresponding object. An absent name",
         "alone cannot distinguish inlining, removal or renaming. Graphs count imports",
-        "before proof checking. Proved counts successful object certificates, including",
+        "before proof checking in the unsigned reader. The record reader is separate.",
+        "Proved counts successful object certificates from either reader, including",
         "the conditions on loaded bytes and any resolved jump shown in the proof.",
         "", "See [functions.csv](functions.csv) for each decision and [inventory.json](inventory.json)",
         "for arguments, offsets, hashes, unparsed inputs and any extra text symbols.",

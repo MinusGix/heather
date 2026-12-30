@@ -18,8 +18,12 @@ def cell(fn):
 
 
 def observation(fn):
+    if fn.get("certificate", {}).get("kind") == "record body":
+        return "Proved for a null or valid state handle"
     if "certificate" in fn:
         return "Proved under the call conditions"
+    if "mode" in fn:
+        return "Candidate for the " + fn["mode"] + " reader"
     if "outside" not in fn:
         return "Graph only"
     reason = re.sub(r"^byte \d+ \((\w+)\): ", r"\1 ", fn["outside"])
@@ -63,8 +67,9 @@ def compare(units):
         "- The last column gives the first reason the importer stopped. A type in quotes",
         "  needs support beyond the current unsigned fragment. More obstacles may follow.", "",
         "The proof assumes correct preprocessing, the declared type environment, the",
-        "specified calling convention, loaded bytes and execution rights. For the three",
-        "proved functions it covers every input allowed by the respective call contract.",
+        "specified calling convention, loaded bytes and execution rights. Each proof",
+        "covers every input allowed by its call contract. `gzeof` uses the record",
+        "reader and a separate layout probe. Only read mode requires a value of `past`.",
         "It makes no claim about the rest of zlib, the loader or general compiler correctness.", "",
         "## Builds", "",
         "CMake Release on x86-64. Each driver builds both the shared and static target.",

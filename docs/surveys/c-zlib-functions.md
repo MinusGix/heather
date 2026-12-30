@@ -1,7 +1,7 @@
 # Which zlib 1.3.2 functions were checked?
 
-Heather checked **24 of 1274** build-specific cases, covering
-**3 of 160** distinct file and function pairs. Each row starts with
+Heather checked **32 of 1274** build-specific cases, covering
+**4 of 160** distinct file and function pairs. Each row starts with
 a C definition in a library translation unit. Columns refer to the objects
 used for each target, before archiving or linking.
 
@@ -15,8 +15,9 @@ used for each target, before archiving or linking.
   needs support beyond the current unsigned fragment. More obstacles may follow.
 
 The proof assumes correct preprocessing, the declared type environment, the
-specified calling convention, loaded bytes and execution rights. For the three
-proved functions it covers every input allowed by the respective call contract.
+specified calling convention, loaded bytes and execution rights. Each proof
+covers every input allowed by its call contract. `gzeof` uses the record
+reader and a separate layout probe. Only read mode requires a value of `past`.
 It makes no claim about the rest of zlib, the loader or general compiler correctness.
 
 ## Builds
@@ -36,7 +37,7 @@ Regenerate with `examples/c/zlib_audit.py`. The accompanying local
 
 | File | Definition | GCC shared | GCC static | Clang shared | Clang static | Clang SI shared | Clang SI static | MinGW shared | MinGW static | Proof or first obstacle |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| adler32.c | `adler32` | 7 | 7 | 7 | 7 | 7 | 7 | yes | yes | CallExpr expected a side-effect-free integer expression |
+| adler32.c | `adler32` | 7 | 7 | 7 | 7 | 7 | 7 | yes | yes | CallExpr a call in an expression needs a model for the callee and its effects |
 | adler32.c | `adler32_combine` | 221 | 221 | 221 | 221 | 221 | 221 | yes | yes | parameter 'long' |
 | adler32.c | `adler32_combine64` | 221 | 221 | 221 | 221 | 221 | 221 | yes | yes | parameter 'long' (GCC shared, GCC static, Clang shared, Clang static, Clang SI shared, Clang SI static). parameter 'long long' (MinGW shared, MinGW static) |
 | adler32.c | `adler32_combine_` | — | — | — | — | — | — | — | — | parameter 'long' (GCC shared, GCC static, Clang shared, Clang static, Clang SI shared, Clang SI static). parameter 'long long' (MinGW shared, MinGW static) |
@@ -48,12 +49,12 @@ Regenerate with `examples/c/zlib_audit.py`. The accompanying local
 | compress.c | `compressBound_z` | **body 47** | **body 47** | **body 50** | **body 50** | **body 50** | **body 50** | **body** | **body** | Proved under the call conditions |
 | compress.c | `compress_z` | 11 | 11 | 11 | 11 | 11 | 11 | yes | yes | result 'int' |
 | crc32.c | `byte_swap` | — | — | — | — | — | — | — | — | BinaryOperator unsupported operation or conversions for & |
-| crc32.c | `crc32` | 7 | 7 | 7 | 7 | 7 | 7 | yes | yes | CallExpr expected a side-effect-free integer expression |
+| crc32.c | `crc32` | 7 | 7 | 7 | 7 | 7 | 7 | yes | yes | CallExpr a call in an expression needs a model for the callee and its effects |
 | crc32.c | `crc32_combine` | 5 | 241 | 241 | 241 | 5 | 241 | yes | yes | parameter 'long' |
 | crc32.c | `crc32_combine64` | 40 | 273 | 241 | 241 | 39 | 241 | yes | yes | parameter 'long' (GCC shared, GCC static, Clang shared, Clang static, Clang SI shared, Clang SI static). parameter 'long long' (MinGW shared, MinGW static) |
 | crc32.c | `crc32_combine_gen` | 5 | 148 | 172 | 172 | 5 | 172 | yes | yes | parameter 'long' |
 | crc32.c | `crc32_combine_gen64` | 164 | 164 | 172 | 172 | 172 | 172 | yes | yes | parameter 'long' (GCC shared, GCC static, Clang shared, Clang static, Clang SI shared, Clang SI static). parameter 'long long' (MinGW shared, MinGW static) |
-| crc32.c | `crc32_combine_op` | 78 | 94 | 81 | 81 | 81 | 81 | yes | yes | CallExpr expected a side-effect-free integer expression |
+| crc32.c | `crc32_combine_op` | 78 | 94 | 81 | 81 | 81 | 81 | yes | yes | CallExpr a call in an expression needs a model for the callee and its effects |
 | crc32.c | `crc32_z` | 2804 | 2804 | 2273 | 2273 | 2273 | 2273 | yes | yes | DeclRefExpr array pointer outside a subscript |
 | crc32.c | `crc_word` | — | — | — | — | — | — | — | — | VarDecl expected an initialized automatic local |
 | crc32.c | `crc_word_big` | — | — | — | — | — | — | — | — | VarDecl expected an initialized automatic local |
@@ -98,7 +99,7 @@ Regenerate with `examples/c/zlib_audit.py`. The accompanying local
 | gzlib.c | `gzbuffer` | 62 | 62 | 56 | 56 | 56 | 56 | yes | yes | result 'int' |
 | gzlib.c | `gzclearerr` | 65 | 113 | 83 | 83 | 83 | 83 | yes | yes | result 'void' |
 | gzlib.c | `gzdopen` | 106 | 106 | 95 | 95 | 95 | 95 | yes | yes | result 'gzFile' |
-| gzlib.c | `gzeof` | 28 | 28 | 20 | 20 | 20 | 20 | yes | yes | result 'int' |
+| gzlib.c | `gzeof` | **body 28** | **body 28** | **body 20** | **body 20** | **body 20** | **body 20** | **body** | **body** | Proved for a null or valid state handle |
 | gzlib.c | `gzerror` | 83 | 83 | 70 | 70 | 70 | 70 | yes | yes | result 'const char *(gzFile, int *)' |
 | gzlib.c | `gzoffset` | 5 | 94 | 95 | 95 | 5 | 95 | yes | yes | result 'off_t' |
 | gzlib.c | `gzoffset64` | 94 | 94 | 95 | 95 | 95 | 95 | yes | yes | result 'off64_t' (GCC shared, GCC static, Clang shared, Clang static, Clang SI shared, Clang SI static). result 'long long' (MinGW shared, MinGW static) |
