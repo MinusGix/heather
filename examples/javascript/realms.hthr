@@ -1,0 +1,30 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::realm_data;
+
+// ECMA-262 #sec-getfunctionrealm
+fn FunctionPath::get_function_realm<S>(path: FunctionPath, ops: PropertyOps<S>, current: Realm) → Eval<S, Realm> {
+    match path {
+        InRealm(home) => Eval::pure(home),
+        BoundFunction(_) with (target) => target,
+        ProxyFunction(status, _) with (target) => status.validate_non_revoked(ops).bind(λ _ => target),
+        OtherFunction => Eval::pure(current),
+    }
+}
+
+// ECMA-262 #sec-getprototypefromconstructor
+fn Realms::get_prototype_from_constructor<S>(
+    realms: Realms<S>,
+    ops: PropertyOps<S>,
+    ctor: ℕ,
+    default: IntrinsicProto,
+) → Eval<S, ℕ> {
+    let proto <- ops.get_object(ctor, StringKey(JSString::ascii("prototype")));
+    match proto {
+        Object(id) => Eval::pure(id),
+        _ => {
+            apply Eval::mk;
+            λ s => realms.function(s, ctor).get_function_realm(ops, realms.current(s)).map(λ r => r.intrinsic(default)).run(s)
+        },
+    }
+}

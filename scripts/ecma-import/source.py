@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "3bdb1bb2fe0d3d1afb03d824658697af21fbb04e7594d9a5e12ed6f5337baaee"
+SNAPSHOT_SHA256 = "c9698d46bf34f161562f01b197cdd876c0ecbba84918e0cbb7f66cdbfbb9e303"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -166,6 +166,12 @@ SIZE_HEADERS = {
     ARRAY_LENGTH: f"LengthOfArrayLike ( _obj_: an Object, {SIZE_RESULT}",
     ARRAY_AT: "Array.prototype.at ( _index_ )",
 }
+REALMS = DIRECTORY / "realms.hthr"
+CTOR_ARGS = "_constructor_: a function object, _intrinsicDefaultProto_: a String, "
+REALM_HEADERS = {
+    "sec-getfunctionrealm": f"GetFunctionRealm ( _obj_: a function object, {OP_RESULT}a Realm Record or a throw completion",
+    "sec-getprototypefromconstructor": f"GetPrototypeFromConstructor ( {CTOR_ARGS}{OP_RESULT}an Object or a throw completion",
+}
 UNBOX = DIRECTORY / "unbox.hthr"
 PRIMITIVES = ("Boolean", "Number", "BigInt", "String", "Symbol")
 UNBOX_BUILTINS = {
@@ -304,6 +310,7 @@ HEADERS = {
     **SIZE_HEADERS,
     **PREDICATE_HEADERS,
     **UNBOX_HEADERS,
+    **REALM_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
     **THIS_HEADERS,
@@ -750,7 +757,7 @@ def parse(algorithm):
                             or (i < len(lines) and lines[i].startswith(prefix))):
                         raise ValueError(f"{algorithm.label} step {start}: expected two terminal branches")
                     steps.extend(alternative)
-            elif match := re.fullmatch(r"1\. ((?:Let|Perform|Return|Throw|Set|Remove|Assert:|NOTE:) .+)\.", line):
+            elif match := re.fullmatch(r'1\. ((?:\[id="[a-z0-9-]+"\] )?(?:Let|Perform|Return|Throw|Set|Remove|Assert:|NOTE:) .+)\.', line):
                 steps.append(Step(i, match[1]))
             else:
                 raise ValueError(f"{algorithm.label} step {i}: unsupported step {line!r}")

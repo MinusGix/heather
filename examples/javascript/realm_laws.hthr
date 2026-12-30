@@ -1,0 +1,91 @@
+// Strip bound functions and live proxies. A revoked link is a
+// barrier only if the call needs the constructor's realm.
+import self::realms;
+
+namespace FunctionPath {
+    fn resolve(path: FunctionPath, current: Realm) → Option<Realm> {
+        match path {
+            InRealm(r) => Some(r),
+            BoundFunction(_) with (answer) => answer,
+            ProxyFunction(status, _) with (answer) => match status {
+                Revoked => None,
+                Live(_) => answer,
+            },
+            OtherFunction => Some(current),
+        }
+    }
+
+    theorem lookup<S>(path: FunctionPath, ops: PropertyOps<S>, current: Realm, s: S):
+        path.get_function_realm(ops, current).run(s) = match path.resolve(current) {
+            None => ops.error(TypeError).run(s),
+            Some(r) => (Ok(r), s),
+        }
+    {
+        match path {
+            InRealm(_) => Refl(),
+            BoundFunction(_) with (ih) => ih,
+            ProxyFunction(status, _) with (ih) => match status {
+                Revoked => Refl(),
+                Live(_) => ih,
+            },
+            OtherFunction => Refl(),
+        }
+    }
+}
+
+namespace Realms {
+    fn key → PropertyKey { StringKey(JSString::ascii("prototype")) }
+
+    theorem direct<S>(
+        world: Realms<S>, ops: PropertyOps<S>, ctor, proto: ℕ, fallback: IntrinsicProto, s, t: S,
+        h: ops.get(ctor, key, Object(ctor)).run(s) = (Ok(Object(proto)), t),
+    ): world.get_prototype_from_constructor(ops, ctor, fallback).run(s) = (Ok(proto), t) {
+        rw(get_prototype_from_constructor, PropertyOps::get_object, Eval::bind, h);
+        Refl()
+    }
+
+    theorem abrupt<S>(
+        world: Realms<S>, ops: PropertyOps<S>, ctor: ℕ, fallback: IntrinsicProto, s, t: S, e: Value,
+        h: ops.get(ctor, key, Object(ctor)).run(s) = (Err(e), t),
+    ): world.get_prototype_from_constructor(ops, ctor, fallback).run(s) = (Err(e), t) {
+        rw(get_prototype_from_constructor, PropertyOps::get_object, Eval::bind, h);
+        Refl()
+    }
+
+    // Both queries use t. The Get above can run a trap, replace
+    // prototypes or revoke a proxy anywhere along the target chain.
+    theorem fallback<S>(
+        world: Realms<S>, ops: PropertyOps<S>, ctor: ℕ, name: IntrinsicProto, p: Primitive, s, t: S,
+        read: ops.get(ctor, key, Object(ctor)).run(s) = (Ok(p.value()), t),
+    ):
+        world.get_prototype_from_constructor(ops, ctor, name).run(s) =
+        world.function(t, ctor).get_function_realm(ops, world.current(t)).map(λ r => r.intrinsic(name)).run(t)
+    {
+        rw(get_prototype_from_constructor, PropertyOps::get_object, Eval::bind, read);
+        match p {
+            SymbolId(_) => Refl(),
+            Plain(v) => match v {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem inherited<S>(
+        world: Realms<S>, ops: PropertyOps<S>, ctor: ℕ, name: IntrinsicProto, p: Primitive, s, t: S,
+        read: ops.get(ctor, key, Object(ctor)).run(s) = (Ok(p.value()), t),
+        home: Realm,
+        realm: world.function(t, ctor).resolve(world.current(t)) = Some(home),
+    ): world.get_prototype_from_constructor(ops, ctor, name).run(s) = (Ok(home.intrinsic(name)), t) {
+        rw(fallback(world, ops, ctor, name, p, s, t, read), Eval::map, Eval::bind, FunctionPath::lookup, realm);
+        Refl()
+    }
+
+    theorem revoked<S>(
+        world: Realms<S>, ops: PropertyOps<S>, ctor: ℕ, name: IntrinsicProto, p: Primitive, s, t: S,
+        read: ops.get(ctor, key, Object(ctor)).run(s) = (Ok(p.value()), t),
+        barrier: world.function(t, ctor).resolve(world.current(t)) = None,
+    ): world.get_prototype_from_constructor(ops, ctor, name).run(s) = ops.error(TypeError).run(t) {
+        rw(fallback(world, ops, ctor, name, p, s, t, read), Eval::map, Eval::bind, FunctionPath::lookup, barrier);
+        Refl()
+    }
+}

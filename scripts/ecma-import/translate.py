@@ -12,6 +12,7 @@ import index_model
 import size_model
 import predicate_model
 import receiver_model
+import realm_model
 import unicode_model
 import visit_model
 import contracts
@@ -35,6 +36,7 @@ from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVER
                     LOOSE, LOOSE_OPERATIONS, LOOSE_UNFOLD, OBJECT_HEADERS, ORDINARY, OUTPUT,
                     INDEX_HEADERS, POSITION, STRING_ACCESS, TO_INTEGER, SIZE_HEADERS, LENGTHS, PREDICATE_HEADERS, PREDICATES,
                     UNBOX_HEADERS, UNBOX,
+                    REALM_HEADERS, REALMS,
                     CODE_POINTS, ENCODING, POINT_HEADERS, UNICODE_HEADERS, UTF16_HEADERS, WELL_FORMED,
                     COLLECTIONS, COLLECTION_HEADERS, VISITS, VISIT_HEADERS, ORDER, ORDER_HEADERS, ORDER_OPERATORS,
                     PRIVATE_ELEMENTS, PRIVATE_HEADERS, PRIVATE_LOOKUP, PRODUCTIONS, PROPERTY_ACCESS,
@@ -373,6 +375,8 @@ def translate(snapshot, corrections=CORRECTIONS):
 
 def emit(algorithm):
     try:
+        if algorithm.clause in REALM_HEADERS:
+            return realm_model.operation(algorithm), None
         if algorithm.clause in UNBOX_HEADERS:
             return receiver_model.operation(algorithm), None
         if algorithm.clause in PREDICATE_HEADERS:
@@ -430,6 +434,8 @@ def emit(algorithm):
 
 
 def destination(algorithm):
+    if algorithm.clause in REALM_HEADERS:
+        return REALMS
     if algorithm.clause in UNBOX_HEADERS:
         return UNBOX
     if algorithm.clause in PREDICATE_HEADERS:
@@ -487,7 +493,7 @@ def generate(algorithms, corrections=CORRECTIONS):
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
-              (UNBOX, "primitive_slots"), (PREDICATES, "integral_number"),
+              (REALMS, "realm_data"), (UNBOX, "primitive_slots"), (PREDICATES, "integral_number"),
                (POSITION, "truncation"), (STRING_ACCESS, "string_offsets"), (LENGTHS, "size_data"),
               (ENCODING, "unicode_data"), (CODE_POINTS, "encoding"), (WELL_FORMED, "conversions"),
               (ORDER, "numbers"), (COLLECTIONS, "collection_data"), (VISITS, "traversal_data"),

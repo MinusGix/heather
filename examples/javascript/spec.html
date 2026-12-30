@@ -1294,6 +1294,32 @@
       </emu-note>
     </emu-clause>
 
+    <emu-clause id="sec-getfunctionrealm" type="abstract operation">
+      <h1>
+        GetFunctionRealm (
+          _obj_: a function object,
+        ): either a normal completion containing a Realm Record or a throw completion
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. If _obj_ has a [[Realm]] internal slot, then
+          1. Return _obj_.[[Realm]].
+        1. If _obj_ is a bound function exotic object, then
+          1. Let _boundTargetFunction_ be _obj_.[[BoundTargetFunction]].
+          1. Return ? GetFunctionRealm(_boundTargetFunction_).
+        1. If _obj_ is a Proxy exotic object, then
+          1. Perform ? ValidateNonRevokedProxy(_obj_).
+          1. Let _proxyTarget_ be _obj_.[[ProxyTarget]].
+          1. Assert: _proxyTarget_ is a function object.
+          1. Return ? GetFunctionRealm(_proxyTarget_).
+        1. [id="step-getfunctionrealm-default-return"] Return the current Realm Record.
+      </emu-alg>
+      <emu-note>
+        <p>Step <emu-xref href="#step-getfunctionrealm-default-return"></emu-xref> will only be reached if _obj_ is a non-standard function exotic object that does not have a [[Realm]] internal slot.</p>
+      </emu-note>
+    </emu-clause>
+
     <emu-clause id="sec-privateelementfind" type="abstract operation">
       <h1>
         PrivateElementFind (
@@ -1795,6 +1821,30 @@
           1. Return *false*.
         </emu-alg>
       </emu-clause>
+
+    <emu-clause id="sec-getprototypefromconstructor" type="abstract operation">
+      <h1>
+        GetPrototypeFromConstructor (
+          _constructor_: a function object,
+          _intrinsicDefaultProto_: a String,
+        ): either a normal completion containing an Object or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It determines the [[Prototype]] value that should be used to create an object corresponding to a specific constructor. The value is retrieved from the constructor's *"prototype"* property, if it exists. Otherwise the intrinsic named by _intrinsicDefaultProto_ is used for [[Prototype]].</dd>
+      </dl>
+      <emu-alg>
+        1. Assert: _intrinsicDefaultProto_ is this specification's name of an intrinsic object. The corresponding object must be an intrinsic that is intended to be used as the [[Prototype]] value of an object.
+        1. Let _proto_ be ? Get(_constructor_, *"prototype"*).
+        1. If _proto_ is not an Object, then
+          1. Let _realm_ be ? GetFunctionRealm(_constructor_).
+          1. Set _proto_ to _realm_'s intrinsic object named _intrinsicDefaultProto_.
+        1. Return _proto_.
+      </emu-alg>
+      <emu-note>
+        <p>If _constructor_ does not supply a [[Prototype]] value, the default value that is used is obtained from the realm of the _constructor_ function rather than from the running execution context.</p>
+      </emu-note>
+    </emu-clause>
 
     <emu-clause id="sec-requireinternalslot" type="abstract operation">
       <h1>

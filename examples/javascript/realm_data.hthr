@@ -1,0 +1,28 @@
+// Project a function object graph to just the information observable
+// by GetFunctionRealm. Each bound or proxy target already exists when
+// its wrapper is made. Only the path after Get returns is needed.
+import self::extensibility;
+
+inductive IntrinsicProto {
+    NumberProto,
+    BooleanProto,
+    OtherProto(name: ℕ),
+}
+
+struct Realm {
+    intrinsic: IntrinsicProto → ℕ,
+}
+
+inductive FunctionPath {
+    InRealm(realm: Realm),
+    BoundFunction(target: FunctionPath),
+    ProxyFunction(status: ProxyStatus, target: FunctionPath),
+    OtherFunction,
+}
+
+// The path after a revoked link is irrelevant. A live link retains
+// both the target and the handler, as in ValidateNonRevokedProxy.
+struct Realms<S> {
+    current: S → Realm,
+    function: S → ℕ → FunctionPath,
+}

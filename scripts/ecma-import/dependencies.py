@@ -308,6 +308,10 @@ def audit(algorithm, calls, arities):
             extra["PrivateGet"] = ("?", 2)
         else:
             extra.update({"PrivateSet": ("?", 3), "Set": ("?", 4), "GetGlobalObject": ("", 0)})
+    if algorithm.name == "GetFunctionRealm":
+        extra.update({"GetFunctionRealm": ("?", 1), "ValidateNonRevokedProxy": ("?", 1)})
+    if algorithm.name == "GetPrototypeFromConstructor":
+        extra.update({"Get": ("?", 2), "GetFunctionRealm": ("?", 1)})
     if algorithm.clause in UNBOX_BUILTINS:
         kind = algorithm.name.partition(".")[0]
         extra[f"This{kind}Value"] = ("?", 1)

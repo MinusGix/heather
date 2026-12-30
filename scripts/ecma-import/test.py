@@ -73,7 +73,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
+from source import REALMS, REALM_HEADERS, UNBOX, UNBOX_HEADERS, PREDICATES, PREDICATE_HEADERS, LENGTHS, SIZE_HEADERS, CODE_POINTS, ENCODING, INDEX_HEADERS, INTEGER_RANGE, POSITION, STRING_ACCESS, UNICODE_HEADERS, WELL_FORMED
 from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
@@ -221,11 +221,11 @@ class Import(unittest.TestCase):
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
-                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, UNBOX})
+                                        CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 161)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 163)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -276,8 +276,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (173, 1049))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (161, 993, 43))
+        self.assertEqual((full["blocks"], full["steps"]), (175, 1066))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (163, 1010, 45))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -884,6 +884,52 @@ class SourceMap(unittest.TestCase):
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
 
+    def test_callable_proxy_refinements(self):
+        rule = next(r for r in self.index["rules"] if r["name"] == "GetFunctionRealm")
+        bound, validate, recurse = (c for s in rule["steps"] for c in s["calls"])
+        self.assertFalse(bound["arguments"][0]["refine"])
+        self.assertEqual(validate["arguments"][0]["refined"], "CallableProxy")
+        target = recurse["arguments"][0]
+        self.assertEqual((target["inferred"], target["refined"]), ("Object|Null", "Function"))
+        self.assertEqual([list(p) for p in target["evidence"]], [[3, 1], [3, 2], [3, 3]])
+        self.assertEqual([list(p) for p in target["assertions"]], [[3, 3]])
+
+    def test_realm_chain_guards_and_bindings(self):
+        verify({REALMS: generate(self.rules)[REALMS]})
+        chain = self.named["GetFunctionRealm"]
+        for steps in [
+            (*chain.steps[:8], *chain.steps[9:]),  # Proxy target need not be a function without the assertion.
+            (*chain.steps[:5], chain.steps[5].replace("Proxy exotic", "bound function exotic"), *chain.steps[6:]),
+            (*chain.steps[:2], chain.steps[2].replace("bound function exotic object", "function object"), *chain.steps[3:]),
+        ]:
+            bad = replace(chain, steps=steps)
+            with self.assertRaises(ValueError):
+                emit(bad)
+            with self.assertRaises(ValueError):
+                check_rule(bad, self.interfaces)
+        for line, old, wrong in [(5, "?", "!"), (7, "?", "!"), (8, "ProxyTarget", "ProxyHandler"),
+                                 (10, "_proxyTarget_", "_obj_"), (11, "current", "outer")]:
+            steps = list(chain.steps)
+            steps[line - 1] = steps[line - 1].replace(old, wrong)
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                emit(replace(chain, steps=tuple(steps)))
+
+    def test_constructor_get_and_fallback_branches(self):
+        proto = self.named["GetPrototypeFromConstructor"]
+        alternate = (proto.steps[0], proto.steps[1], '1. If _proto_ is an Object, return _proto_.',
+                     "1. NOTE: A fallback value obtained from _constructor_'s realm is independent of the running execution context.",
+                     proto.steps[3].lstrip(),
+                     "1. Return the value in _realm_.[[Intrinsics]] for the field identified by _intrinsicDefaultProto_.")
+        self.assertEqual(emit(proto), emit(replace(proto, steps=alternate)))
+        for i, old, wrong in [(1, "? Get", "! Get"), (2, "not ", ""), (3, "_constructor_", "_proto_"),
+                              (4, "_realm_", "_proto_")]:
+            steps = list(proto.steps)
+            steps[i] = steps[i].replace(old, wrong)
+            with self.subTest(step=i), self.assertRaises(ValueError):
+                emit(replace(proto, steps=tuple(steps)))
+        changed = tuple(s.replace('"prototype"', '"constructor"') for s in proto.steps)
+        self.assertIn('JSString::ascii("constructor")', emit(replace(proto, steps=changed))[0])
+
     def test_source_link_checks_the_original_line_and_its_range(self):
         step = {"upstream": 2, "path": (3, 1), "text": "1. Return *true*."}
         index = {"rules": [{"name": "Foo", "steps": [step]}]}
@@ -914,8 +960,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 161, "steps": 993, "tests": 346, "assertions": 43, "calls": 416,
-            "propagate": 262, "normal": 13, "refinements": 106, "from_assertions": 7, "suppressed": 3,
+            "rules": 163, "steps": 1010, "tests": 352, "assertions": 45, "calls": 421,
+            "propagate": 267, "normal": 13, "refinements": 108, "from_assertions": 8, "suppressed": 3,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -3125,6 +3171,9 @@ class Check(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         self.assertIn(law + ":", failed.stdout)
         path.write_text(source)
+
+    def test_wrong_constructor_key_breaks_prototype_lookup(self):
+        self.reject_mutation(REALMS, 'ascii("prototype")', 'ascii("constructor")', "realm_laws.hthr")
 
     def test_type_correct_empty_slot_breaks_unboxing(self):
         self.reject_mutation(UNBOX, "slots.number_data", "PrimitiveSlots::vacant.number_data", "unbox_laws.hthr")

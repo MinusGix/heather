@@ -24,6 +24,11 @@ def access(node):
 def expression(node):
     kind, = node
     data = node[kind]
+    if kind == "ReferenceExpression" and data["ref"] == {"CurrentRealmRecord": {}}:
+        return "the current Realm Record"
+    if kind == "ReferenceExpression" and "IntrinsicObject" in data["ref"]:
+        obj = unwrap(data["ref"], "IntrinsicObject")
+        return f"_{variable(obj['base'])}_'s intrinsic object named {expression(obj['expr'])}"
     if kind == "ReferenceExpression" and "Access" in data["ref"]:
         return access(data["ref"])
     if kind == "ReferenceExpression" and "IndexLookup" in data["ref"]:
@@ -131,10 +136,11 @@ def condition(node):
                 "unexpected disjunction")
         return condition(left) + " or " + condition(right)
     if kind == "HasFieldCondition":
-        require(data["negation"] is True and data["form"] == {"InternalSlot": {}} and data["tyOpt"] is None,
-                "expected an absent internal slot")
+        require(type(data["negation"]) is bool and data["form"] == {"InternalSlot": {}} and data["tyOpt"] is None,
+                "expected an internal slot check")
         field, = data["field"]
-        return f"_{variable(data['ref'])}_ does not have an {expression(field)} internal slot"
+        verb = "does not have an" if data["negation"] else "has a"
+        return f"_{variable(data['ref'])}_ {verb} {expression(field)} internal slot"
     if kind == "BinaryCondition":
         op, = data["op"]
         require(data["op"][op] == {}, "unexpected binary operator")
@@ -172,6 +178,10 @@ def condition(node):
             ty = "a List of errors"
         if ty == "a Symbol or a String":
             ty = "a property key"
+        if ty == "a Bound Function Exotic Object":
+            ty = "a bound function exotic object"
+        if ty == "a Proxy Exotic Object":
+            ty = "a Proxy exotic object"
         if ty == "an Ordinary Object":
             ty = "an ordinary object"
         return expression(data["expr"]) + verb + ty
@@ -195,6 +205,11 @@ def object_steps(name, body):
             return Step(i, condition(data["cond"]), branch)
         if kind == "AssertStep":
             test = data["cond"]
+            if name in ("GetPrototypeFromConstructor", "OrdinaryCreateFromConstructor"):
+                prose = unwrap(unwrap(test, "ExpressionCondition")["expr"], "YetExpression")
+                require(prose["block"] is None, "nested steps in the intrinsic assertion")
+                reviewed.append("intrinsic prototype name")
+                return Step(i, "Assert: " + prose["str"])
             if name == "OrdinarySetWithOwnDescriptor" and "ExpressionCondition" in test:
                 prose = unwrap(unwrap(test, "ExpressionCondition")["expr"], "YetExpression")
                 require(prose == {"str": "_Receiver_ does not currently have a property _P_", "block": None},
@@ -216,4 +231,14 @@ def object_steps(name, body):
             return Step(i, kind.removesuffix("Step") + " " + expression(data["expr"]))
         raise ValueError(f"step {i}: unsupported {kind}")
 
+    if name == "GetFunctionRealm":
+        nodes = unwrap(unwrap(body, "BlockStep")["block"], "StepBlock")["steps"]
+        directives = [unwrap(n, "SubStep")["directive"] for n in nodes]
+        require(not any(d is not None for d in directives[:-1]), "unexpected directive on the function chain")
+        last = unwrap(directives[-1], "Directive")
+        require(last["name"] == "id", "expected an anchored return")
+        anchor, = last["values"]
+        *before, final = steps(block(body, anchors=True))
+        require(not final.branch, "unexpected branch at the default realm")
+        return (*before, Step(final.number, f'[id="{anchor}"] ' + final.text)), reviewed
     return steps(block(body)), reviewed

@@ -39,6 +39,7 @@ DATA_SLOTS = {"MapData": "List<MapEntry>", "SetData": "List<SetCell>"}
 SLOTS = {
     **{k: ("Object", v) for k, v in (DATA_SLOTS | PRIMITIVE_DATA).items()},
     "Base": ("Reference", "Value|Environment|Unresolvable"),
+    "BoundTargetFunction": ("Function", "Function"), "Realm": ("Function", "Realm"),
     "ThisValue": ("Reference", "Value|Empty"),
     "ReferencedName": ("Reference", "Value|PrivateName"),
     "Strict": ("Reference", "Boolean"),
@@ -130,6 +131,10 @@ def infer(expr, variables, catalog):
         if not utf.REPLACEMENT.fullmatch(m[2]):
             argument(m[2], "String", variables, catalog)
         return "String"
+    if m := re.fullmatch(rf"({VAR})'s intrinsic object named ({VAR})", expr):
+        argument(m[1], "Realm", variables, catalog)
+        argument(m[2], "String", variables, catalog)
+        return "Object"
     if expr in CONSTANTS:
         return CONSTANTS[expr]
     if re.fullmatch(VAR, expr):
@@ -235,6 +240,7 @@ def guard(text):
 TYPE_TESTS = {
     "either a String, a Number, a BigInt, or a Symbol": "String|Number|BigInt|Symbol",
     "a List of errors": "SyntaxErrors",
+    "a function object": "Function", "a Proxy exotic object": "Proxy",
     "a Private Name": "PrivateName",
     "a Number": "Number", "a BigInt": "BigInt", "an Object": "Object", "a Boolean": "Boolean",
     "a String": "String", "a Symbol": "Symbol", "a property key": "Key", "a Reference Record": "Reference",
@@ -287,7 +293,7 @@ class Flow:
         if m := re.fullmatch(rf"({VAR})\.\[\[(\w+)\]\]", text):
             owner, _ = self.fact(m[1], catalog)
             receiver, _ = slot_type(owner, m[2])
-            if m[2] in PRIMITIVE_DATA and text not in self.facts:
+            if (m[2] in PRIMITIVE_DATA or m[2] in ("BoundTargetFunction", "Realm")) and text not in self.facts:
                 raise ValueError(f"missing slot guard for {text}")
             if m[2] in DATA_SLOTS and text not in self.facts:
                 raise ValueError(f"missing RequireInternalSlot for {text}")
@@ -457,6 +463,12 @@ class Flow:
                 if after & members("Object"):
                     after |= members("Object")
                 self.facts[other] = describe(members(ty) & after), why | reason | {linked, path}
+
+        if truth and (m := re.fullmatch(rf"({VAR}) is a bound function exotic object", condition)):
+            narrow(m[1], "PlainFunction", True)
+            self.facts[m[1] + ".[[BoundTargetFunction]]"] = "Function", frozenset((path,))
+        if truth and (m := re.fullmatch(rf"({VAR}) has a \[\[Realm\]\] internal slot", condition)):
+            self.facts[m[1] + ".[[Realm]]"] = "Realm", frozenset((path,))
 
         if truth and (m := re.fullmatch(rf"({VAR}) is an integral Number", condition)):
             narrow(m[1], "Number", True)
@@ -641,9 +653,9 @@ def check_rule(rule, catalog):
                 # ValidateNonRevokedProxy implies a non-null target at
                 # this point. Carry the fact onto the immediate local
                 # copy only. Later calls could revoke the proxy.
-                if index and m[2] == f"{rule.receiver}.[[ProxyTarget]]":
+                if index and (target := re.fullmatch(rf"({VAR})\.\[\[ProxyTarget\]\]", m[2])):
                     checked, previous, _ = blocks[parent][index - 1]
-                    if previous == f"Perform ? ValidateNonRevokedProxy({rule.receiver}).":
+                    if previous == f"Perform ? ValidateNonRevokedProxy({target[1]}).":
                         flow.facts[m[1]] = "Object", frozenset((checked, path))
             elif m := re.fullmatch(rf"Set ({LOCATION}) to (.+)\.", text):
                 flow.assign(m[1], m[2], catalog, path, new=False)

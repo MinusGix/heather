@@ -12,7 +12,7 @@ from call_sites import calls
 from source import DIRECTORY, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "38cb2bf040f6bdcd53178f92b66b766f51d6e948469b90da862f152e7678c6b2"
+PIN = "7628508e603c57f9291c181e4c78f4e23f565fef9f2010610838f1c0ca193c8f"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -111,7 +111,7 @@ TYPES = {
     "a Property Descriptor or *undefined*": "Descriptor|Undefined",
     "a Property Descriptor": "Descriptor", "a List of ECMAScript language values": "List<Value>",
     "an Environment Record": "Environment", "an Environment Record or *null*": "Environment|Null",
-    "a Function Environment Record": "FunctionEnvironment", "a PrivateEnvironment Record": "PrivateEnvironment",
+    "a Realm Record": "Realm", "a Function Environment Record": "FunctionEnvironment", "a PrivateEnvironment Record": "PrivateEnvironment",
     "an integer in the inclusive interval from 2 to 36": "Radix",
     "a String or a sequence of Unicode code points": "String|CodePoints",
     "a nonterminal in one of the ECMAScript grammars": "GrammarGoal",

@@ -18,7 +18,7 @@ from dependencies import audit, check_header, operation_name, plan, scan, signat
 from delete_tree import delete_witness
 from loose_tree import loose_steps, loose_witness
 from order_tree import order_steps, order_witness
-from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, SIZE_HEADERS, PREDICATE_HEADERS, UNBOX_HEADERS, UNICODE_HEADERS
+from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, INDEX_HEADERS, SIZE_HEADERS, PREDICATE_HEADERS, UNBOX_HEADERS, REALM_HEADERS, UNICODE_HEADERS
 from unicode_tree import unicode_steps
 from object_tree import object_steps
 from property_tree import property_witness
@@ -165,7 +165,7 @@ def compare(directory, roots, *, strict=False):
                         require(a == b, f"step {i}: JSON produced {a!r}, expected {b!r}")
                     values += 1
                     continue
-                reader = object_steps if algorithm.clause in OBJECT_HEADERS else value_steps
+                reader = object_steps if algorithm.clause in (OBJECT_HEADERS | REALM_HEADERS) else value_steps
                 steps, reviewed = reader(algorithm.name, parsed["body"])
                 # Both readers now feed the very same Heather generator. Require
                 # identical branches, parameters, tests and source step numbers.

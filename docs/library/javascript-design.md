@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 161 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 163 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -165,9 +165,9 @@ which definition implements a method. Each implementation's parameters
 and result must match the common table signature.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 993 numbered steps and indexes 303 conditions and 43 assertions.
+the 1010 numbered steps and indexes 307 conditions and 45 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 416 sites. Of these calls 262
+input types and completion markers at 421 sites. Of these calls 267
 propagate an abrupt completion with `?`. The thirteen remaining `!` sites each require an
 individual explanation of normal completion.
 
@@ -191,17 +191,17 @@ Three calls in [the ordering rules](javascript-order.md) suppress the
 user-code effect. Each still has a `?`. Tracking the two primitive
 values to these calls justifies the annotation even when conversion throws.
 
-At 106 arguments or receivers, the declared input is too broad. The
+At 108 arguments or receivers, the declared input is too broad. The
 checker follows the true and false edges of type tests, discards paths
 that returned or threw, and keeps names bound on every path that reaches
 a join. For every narrowing, the index gives the required type and the
 steps it used. In the two `forEach` rules it checks the values inside
-the callback's argument list against the live-row guard. Seven rely on an explicit assertion. Four involve
+the callback's argument list against the live-row guard. Eight rely on an explicit assertion. Four involve
 `SameType` in `SameValueNonNumber`, the Function Environment Record in
 `MakeSuperPropertyReference` or exclusion of a private reference in
 `delete`. The model uses a proof argument, the type of the method scope
-and a smaller domain for deletion, respectively. The remaining three
-concern private environments. The [lookup laws](javascript-private.md#how-does-a-spelling-become-a-key)
+and a smaller domain for deletion, respectively. The Proxy branch of `GetFunctionRealm` uses the assertion that
+the saved target is callable. Three more concern private environments. The [lookup laws](javascript-private.md#how-does-a-spelling-become-a-key)
 prove that a visible declaration implies a nonempty scope chain, including
 on a recursive call that steps past a frame without a matching name.
 In `DefineField`, either branch of the initializer test must supply a
@@ -243,6 +243,7 @@ and produce a perfectly well-typed definition.
 | `SameType`, `SameValueNonNumber`, `SameValue`, `SameValueZero`, `IsStrictlyEqual` | Comparisons on all eight language types, with proof arguments for the restricted operation |
 | `ToBoolean`, `CanonicalizeKeyedCollectionKey`, `Object.is` | Truthiness for a given host, key normalization and the result of the built-in on two values |
 | `ToObject`, `GetV`, `GetMethod` and `Call` | Select a wrapper, preserve the original receiver, retrieve a method and call it with evidence of callability |
+| `GetFunctionRealm`, `GetPrototypeFromConstructor` | [Follow bound functions and proxies after the prototype read](#how-a-constructor-finds-its-prototype) |
 | Five `This…Value` operations, five `valueOf` methods, Boolean and String `toString`, Symbol `[Symbol.toPrimitive]` | [Check primitive data slots and prove a law about boxing](#when-does-boxing-preserve-valueof) |
 | `OrdinaryToPrimitive`, `ToPrimitive`, `ToString`, `ToPropertyKey` | Convert through user-defined methods and specialize formatting to the non-Symbol primitive cases |
 | `Number.isFinite`, `Number.isNaN`, `Number.isInteger`, `Number.isSafeInteger` | [Non-coercing tests, all exceptions to the rounding notes and a two-neighbor test](javascript-safe-integers.md) |
@@ -725,6 +726,56 @@ The log reserves lower identities for existing objects and preserves
 older entries. The proof only needs internal slots. Public String
 index properties and wrapper prototype initialization remain separate.
 
+### How a constructor finds its prototype
+
+What happens when reading the prototype revokes the very Proxy
+used as `newTarget`? Try these two calls.
+
+```js
+function example(returnObject) {
+  const proto = {};
+  const t = Proxy.revocable(function () {}, {
+    get(target, key) {
+      if (key !== "prototype") throw new Error("unexpected key");
+      t.revoke();
+      return returnObject ? proto : undefined;
+    }
+  });
+  const box = Reflect.construct(Number, [7], t.proxy);
+  return Object.getPrototypeOf(box) === proto && Number.prototype.valueOf.call(box) === 7;
+}
+
+example(true)   // true
+example(false)  // throws TypeError
+```
+
+The two calls differed in exactly this way on QuickJS, SpiderMonkey
+and both versions of Node. [The translated operations](../../examples/javascript/realms.hthr)
+explain why. The `Get` reads `"prototype"` with the constructor
+as receiver. It can throw, return an object, or return a primitive.
+
+* [`Realms::abrupt` and `direct`](../../examples/javascript/realm_laws.hthr)
+  show that the first two cases end the search. They preserve all the
+  changes made by the getter. Neither requires a live proxy afterward.
+* A primitive result requires the fallback prototype from the constructor's
+  realm. `Realms::inherited` and `revoked` describe both outcomes.
+  The lookup starts in the state **after** `Get`. A revoked proxy
+  anywhere along that path causes allocation of a TypeError in that state.
+
+[`FunctionPath`](../../examples/javascript/realm_data.hthr) represents
+the finite chain of bound functions and proxies ending at a function
+with a realm or an object using the current realm. Each wrapper is made
+after its target. The runtime supplies this projection of its function
+objects and the intrinsic identities in each realm. `FunctionPath::lookup`
+proves agreement with a pure search that stops at the first revoked link.
+It uses the same `ValidateNonRevokedProxy` as the extensibility check.
+
+The draft returns an object immediately and uses an intrinsic-table
+lookup in the remaining case. The [reader](../../scripts/ecma-import/realm_model.py)
+accepts both control flows. ESMeta leaves the intrinsic name assertion
+as prose. The importer checks it against the source and uses
+`IntrinsicProto` for a name known to designate a prototype.
+
 ### Testing across realms
 
 In Test262 the method can come from one realm while its receiver was
@@ -1129,7 +1180,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-161-rule count covers the released algorithms only.
+163-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1158,7 +1209,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. All 161 rules agreed, including the additional
+numeric guard. All 163 rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1251,7 +1302,7 @@ absence only for this exact digest. The following changes deserve particular car
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The review reports 156 direct comparisons and three qualified ones.
+  patterns. The review reports 158 direct comparisons and three qualified ones.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -1280,20 +1331,20 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-161 blocks and 993 lines. Block, line, production and operation counts
+163 blocks and 1010 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 306 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 295 | 2,935 | Generalize the refinements and branch joins |
-| Return | 203 | 2,599 | Completion Records, including empty values |
-| Set | 35 | 947 | Generalize local updates and Reference Record edits to internal slots |
+| Let | 310 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 299 | 2,935 | Generalize the refinements and branch joins |
+| Return | 208 | 2,599 | Completion Records, including empty values |
+| Set | 36 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 7 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
-| Perform | 41 | 822 | Operations that can call back into user code |
-| Assert | 43 | 595 | Derive preconditions and show the undischarged ones at their call sites |
+| Perform | 42 | 822 | Operations that can call back into user code |
+| Assert | 45 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 16 | 533 | Generalize the branch join from named evaluation |
 | For and Repeat | 27 | 390 | Generalize [the callback loop](javascript-iteration.md) to more loop shapes |
 
@@ -1306,7 +1357,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the exact source body for each of our 161 rules. Two pairs of built-ins
+the exact source body for each of our 163 rules. Two pairs of built-ins
 have identical bodies. The [receiver reader](../../scripts/ecma-import/receiver_tree.py)
 also requires the full method path and signature, including the Symbol
 key and the hint parameter. It emits independent Heather equations
@@ -1349,8 +1400,8 @@ translates the rounding claims separately. A change in quantifier can
 change a theorem even when the algorithm has no edits. See the
 [edition comparison](javascript-safe-integers.md#checking-the-notes-as-claims).
 
-All 130 operation step trees matched. Of the 130 normalized signatures,
-126 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
+All 132 operation step trees matched. Of the 132 normalized signatures,
+128 matched. ESMeta 0.7.3 reports an integer result for `ToIntegerOrInfinity`,
 omitting the two infinities. Both branches are present in its tree.
 It gives a Number for the non-negative integral Number in `ToLength`
 and a math value for the non-negative integer in both `ToIndex` and
@@ -1444,7 +1495,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 416 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 421 call
 sites in the selected trees. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -1482,7 +1533,8 @@ the receiver, converts it to a String and converts the index. There
 is one call to `CodePointAt` and one to `ToNumber`. Array-like lengths,
 `ToIndex` and `Array.prototype.at` add nine calls including the
 nested `! ToString` in the last `Get`. Eight prototype methods each
-call their corresponding receiver operation with `?`.
+call their corresponding receiver operation with `?`. Constructor
+prototype lookup adds five calls, including two recursive realm queries.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 
