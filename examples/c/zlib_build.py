@@ -90,24 +90,36 @@ def link(tmp, source, build, cc, data):
     return called
 
 
-def build_library(source, dest, cc, flags, windows):
+def build_library(source, dest, cc, flags, windows, both=False):
     cmake = os.environ.get("CMAKE", "cmake")
     extra = ["-DCMAKE_SYSTEM_NAME=Windows"] if windows else []
     configure = [cmake, "-G", "Unix Makefiles", "-S", source, "-B", dest,
                  "-DCMAKE_C_COMPILER=" + cc, "-DCMAKE_C_FLAGS=" + flags,
                  "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DCMAKE_BUILD_TYPE=Release",
                  "-DZLIB_BUILD_TESTING=OFF", *extra]
-    for cmd in (configure, [cmake, "--build", dest, "--target", "zlibstatic" if windows else "zlib", "-j2"]):
+    targets = ["zlib", "zlibstatic"] if both else ["zlibstatic" if windows else "zlib"]
+    for cmd in (configure, [cmake, "--build", dest, "--target", *targets, "-j2"]):
         log = subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         require(log.returncode == 0, log.stdout[-3000:])
 
 
 def windows_library(tmp, source, build, cc):
-    exe = tmp / "zlib_windows.exe"
-    subprocess.run([cc, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror",
-                    "-I", build, "-I", source, HERE / "zlib_caller.c", build / "libzs.a",
-                    "-o", exe], check=True)
-    run_windows(exe, cases(32))
+    data = cases(32)
+    # Put the exact library from this build next to the PE caller.
+    dll = build / "libz.dll"
+    shutil.copyfile(dll, tmp / dll.name)
+    for name, lib, flags in [("static", "libzs.a", []), ("shared", "libz.dll.a", ["-DZLIB_DLL"])]:
+        exe = tmp / f"zlib_{name}.exe"
+        subprocess.run([cc, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", *flags,
+                        "-I", build, "-I", source, HERE / "zlib_caller.c", build / lib,
+                        "-o", exe], check=True)
+        imports = invoke(["objdump", "-p", str(exe)]).decode().split("DLL Name: ")[1:]
+        using = [part for part in imports if part.splitlines()[0] == dll.name]
+        require(len(using) == int(name == "shared"), f"{name} has unexpected DLL imports")
+        if using:
+            symbols = using[0].split()
+            require(all(f in symbols for f in ("compressBound", "compressBound_z")), "missing DLL calls")
+        run_windows(exe, data)
 
 
 def experiment(tmp, path, cross, wine):
@@ -134,7 +146,7 @@ def experiment(tmp, path, cross, wine):
     if cross or wine:
         build = tmp / "mingw"
         cc = drivers()[1][0]
-        build_library(source, build, cc, "", True)
+        build_library(source, build, cc, "", True, both=wine)
         audit(tmp, source, build, "mingw", callee)
         if wine:
             windows_library(tmp, source, build, cc)
@@ -144,7 +156,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("source", type=Path)
     cli.add_argument("--mingw", action="store_true", help="also re-import the two cross-build commands")
-    cli.add_argument("--wine", action="store_true", help="also call the MinGW static build under Wine")
+    cli.add_argument("--wine", action="store_true", help="also call the MinGW static and DLL builds under Wine")
     args = cli.parse_args()
     require(Path.cwd() == ROOT, "run from the repository root")
     (ROOT / "target").mkdir(exist_ok=True)
