@@ -15,7 +15,7 @@ namespace C::Position::Control {
 
     fn read(signed: Bool, result: Source::Text) → Option<Expression> {
         let body := b"long long get(H f){P p; if(f==((void*)0)) return -1; p=(P)f; return " ++ result ++ b";}";
-        parse(view(signed), header, type_name(Gzip::Model::llp64), b"get", body)
+        parse(view(signed), header, type_name(DataModel::llp64), b"get", body)
     }
 
     fn term → Source::Text { b"p->head.base + (p->done ? 0 : p->skip)" }

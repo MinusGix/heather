@@ -55,7 +55,7 @@ namespace C::Position {
     }
 
     namespace Definition(
-        { m: Gzip::Model }, { d: Gzip::Declarations }, { probe: List<ℕ> }, { text: Source::Text },
+        { m: DataModel }, { d: Gzip::Declarations }, { probe: List<ℕ> }, { text: Source::Text },
         defn: Definition(m, d, probe, text), { f: Fields }, { pos, skip: u64 }, pending: Pending(f, pos, skip),
     ) {
         theorem adding: defn.semantics(Some(f)) = Signed::sum(pos, skip) {

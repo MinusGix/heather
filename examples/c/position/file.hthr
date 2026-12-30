@@ -8,15 +8,15 @@ import x86::Thread::View::{ View };
 import x86::Thread::Steps::{ Eventually };
 
 namespace C::Position {
-    fn model(cc: Variant) → Gzip::Model {
+    fn model(cc: Variant) → DataModel {
         match cc {
-            mingw => Gzip::Model::llp64,
-            _ => Gzip::Model::lp64,
+            mingw => DataModel::llp64,
+            _ => DataModel::lp64,
         }
     }
 
     fn ResultOfCall(
-        { m: Gzip::Model },
+        { m: DataModel },
         { d: Gzip::Declarations },
         { probe: List<ℕ> },
         { text: Source::Text },

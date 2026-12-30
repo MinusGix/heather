@@ -7,14 +7,14 @@ import std::core::bool;
 import std::tactic::ground;
 
 namespace C::Position {
-    fn type_name(m: Gzip::Model) → Parser<Source::Text, Source::Text> {
+    fn type_name(m: DataModel) → Parser<Source::Text, Source::Text> {
         match m {
             lp64 => Source::symbol(b"off64_t"),
             llp64 => Source::symbol(b"long").then(Source::symbol(b"long")),
         }
     }
 
-    fn program(m: Gzip::Model, l: Gzip::Layouts, text: Source::Text) → Option<Expression> {
+    fn program(m: DataModel, l: Gzip::Layouts, text: Source::Text) → Option<Expression> {
         parse(Gzip::interface(l), l.public, type_name(m), b"gztell64", text)
     }
 
@@ -96,13 +96,13 @@ namespace C::Position {
         }
     }
 
-    struct Definition(m: Gzip::Model, d: Gzip::Declarations, probe: List<ℕ>, text: Source::Text) {
+    struct Definition(m: DataModel, d: Gzip::Declarations, probe: List<ℕ>, text: Source::Text) {
         records: Gzip::Checked(m, d, probe),
         body: program(m, records.layouts, text) = Some(tree),
     }
 
     namespace Definition(
-        { m: Gzip::Model }, { d: Gzip::Declarations }, { probe: List<ℕ> }, { text: Source::Text },
+        { m: DataModel }, { d: Gzip::Declarations }, { probe: List<ℕ> }, { text: Source::Text },
         defn: Definition(m, d, probe, text),
     ) {
         fn semantics(arg: Argument) → Option<u64> {

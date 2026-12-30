@@ -10,7 +10,7 @@ import x86::Thread::Steps::{ Eventually };
 
 namespace C::Gzip {
     fn ResultOfCall(
-        { m: Model },
+        { m: DataModel },
         { d: Declarations },
         { probe: List<ℕ> },
         { text: Source::Text },

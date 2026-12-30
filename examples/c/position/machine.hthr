@@ -18,7 +18,7 @@ namespace C::Position {
     // The mathematical result follows for the very register observed
     // when the call returns. In particular this excludes signed wrap.
     theorem pending_result(
-        { m: Gzip::Model }, { d: Gzip::Declarations }, { probe: List<ℕ> }, { text: Source::Text },
+        { m: DataModel }, { d: Gzip::Declarations }, { probe: List<ℕ> }, { text: Source::Text },
         defn: Definition(m, d, probe, text), { f: Fields }, { pos, skip: u64 },
         pending: Pending(f, pos, skip),
         v, w: View,

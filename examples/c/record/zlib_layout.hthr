@@ -1,21 +1,14 @@
 // Check the public header, stream and private state declarations in
 // dependency order. Offsets are never taken from the Clang AST.
 export import self::declaration;
+export import examples::c::source::model;
 import std::core::option_result;
 
 namespace C::Gzip {
-    inductive Model {
-        lp64,
-        llp64,
-    }
-
     // Target assumptions. The Windows header instead spells z_off64_t
     // as long long. A separate compiler probe checks the resulting layout.
-    fn types(m: Model) → Record::Fields {
-        let wide := match m {
-            lp64 => 8,
-            llp64 => 4,
-        };
+    fn types(m: DataModel) → Record::Fields {
+        let wide := m.long_bytes();
         [(b"Bytef", Record::Kind::integer(1, false)), (b"uInt", Record::Kind::integer(4, false)),
             (b"uLong", Record::Kind::integer(wide, false)), (b"voidpf", Record::Kind::pointer),
             (b"alloc_func", Record::Kind::pointer), (b"free_func", Record::Kind::pointer),
@@ -34,7 +27,7 @@ namespace C::Gzip {
         state: Record::Layout,
     }
 
-    fn Declarations::compute(d: Declarations, m: Model) → Option<Layouts> {
+    fn Declarations::compute(d: Declarations, m: DataModel) → Option<Layouts> {
         let c := Record::Context::mk(types(m), []);
         let exposed <- Record::parse(c, Some(b"gzFile_s"), d.public);
         let stream <- Record::parse(c, Some(b"z_stream_s"), d.stream);
@@ -58,7 +51,7 @@ namespace C::Gzip {
         past: l.state.int_offset(b"past") = Some(92),
     }
 
-    struct Checked(m: Model, d: Declarations, probe: List<ℕ>) {
+    struct Checked(m: DataModel, d: Declarations, probe: List<ℕ>) {
         layouts: Layouts,
         parsed: d.compute(m) = Some(layouts),
         agrees: layouts.measures() = probe,
@@ -66,7 +59,7 @@ namespace C::Gzip {
     }
 
     fn check(
-        m: Model,
+        m: DataModel,
         d: Declarations,
         probe: List<ℕ>,
         parsed: d.compute(m).is_some() = true,

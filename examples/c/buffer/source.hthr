@@ -135,13 +135,13 @@ namespace C::Buffer {
         }
     }
 
-    struct Definition(m: Gzip::Model, d: Gzip::Declarations, probe: List<ℕ>, text: Source::Text) {
+    struct Definition(m: DataModel, d: Gzip::Declarations, probe: List<ℕ>, text: Source::Text) {
         records: Gzip::Checked(m, d, probe),
         body: program(records.layouts, text) = Some(tree),
     }
 
     namespace Definition(
-        { m: Gzip::Model }, { d: Gzip::Declarations }, { probe: List<ℕ> }, { text: Source::Text },
+        { m: DataModel }, { d: Gzip::Declarations }, { probe: List<ℕ> }, { text: Source::Text },
         defn: Definition(m, d, probe, text),
     ) {
         fn semantics(arg: Record::Image, n: u32) → Option<Update::Effect> {

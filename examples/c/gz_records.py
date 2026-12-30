@@ -131,7 +131,7 @@ def claims(terms, unit, compiler, obj, data):
     for name, d in record["declarations"].items():
         parts.append(key + "_" + name)
         terms.append(bytes_term(parts[-1], d["text"].encode("ascii")))
-    model = "Gzip::Model::" + ("llp64" if unit["profile"] == "mingw" else "lp64")
+    model = "DataModel::" + ("llp64" if unit["profile"] == "mingw" else "lp64")
     terms.extend([
         f"    fn {key}_decls → Gzip::Declarations {{ Gzip::Declarations::mk({', '.join(parts)}) }}",
         f"    fn {key}_probe → List<ℕ> {{ {record['probe']['values']} }}",

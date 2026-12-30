@@ -69,12 +69,12 @@ namespace C::Gzip {
         }
     }
 
-    struct Definition(m: Model, d: Declarations, probe: List<ℕ>, text: Source::Text) {
+    struct Definition(m: DataModel, d: Declarations, probe: List<ℕ>, text: Source::Text) {
         records: Checked(m, d, probe),
         body: interface(records.layouts).load(b"gzeof", text) = Some(tree),
     }
 
-    namespace Definition({ m: Model }, { d: Declarations }, { probe: List<ℕ> }, { text: Source::Text }, defn: Definition(m, d, probe, text)) {
+    namespace Definition({ m: DataModel }, { d: Declarations }, { probe: List<ℕ> }, { text: Source::Text }, defn: Definition(m, d, probe, text)) {
         fn Reads(arg: Record::Image, x: u32) → Sort {
             interface(defn.records.layouts).evaluate(b"gzeof", text, arg) = Some(x)
         }
