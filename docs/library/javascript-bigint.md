@@ -76,6 +76,51 @@ shows that even a known zero result must retain the second conversion.
 These statements start with the argument values. Evaluating the argument
 expressions themselves is a separate part of JavaScript.
 
+## Which widths reach the value hook?
+
+```js
+const seen = [];
+const v = {
+  get [Symbol.toPrimitive]() {
+    seen.push("get");
+    return hint => { seen.push(hint); return 1n; };
+  }
+};
+BigInt.asIntN(-0.5, v)  // 0n, seen is ["get", "number"]
+seen.length = 0;
+BigInt.asIntN(-1, v)    // throws RangeError, seen is []
+```
+
+For either width method, suppose `ToNumber(bits)` succeeds and leaves
+the heap in state t. [`Calls::reaches_value`](../../examples/javascript/bigint_entry_laws.hthr)
+proves exactly when `ToIndex` succeeds and `ToBigInt(value)` starts
+in t. The answer is **NaN or a finite Number in the open interval
+(−1, 2⁵³)**. Both infinities fail. Outside that set the method
+allocates a `RangeError` in t, before reading the value hook.
+An error in the first conversion is propagated unchanged.
+
+Why the open lower bound? `ToIntegerOrInfinity` truncates toward zero.
+The [interval proof](../../examples/javascript/bigint_boundaries.hthr)
+compares the numerator of the exact rational value with its positive
+denominator. On the negative side the magnitude must be strictly below
+one. On the nonnegative side the integer quotient must be below 2⁵³.
+This gives the test before division, including either signed zero.
+[`Calls::below_zero`](../../examples/javascript/bigint_entry_laws.hthr)
+specializes the two outcomes to exact negative dyadics. When the
+resulting width is zero the hook can still throw.
+
+The [six entry points](../../scripts/ecma-import/bigentry-cases.js)
+are the `BigInt` function, an attempt to construct it, both width
+methods and the two fixed conversions observed through typed arrays.
+The [trace model](../../examples/javascript/bigint_ordered.hthr)
+records each getter and method call separately. It checks the receiver
+and the `"number"` hint. A throw in a getter, a throw in a method,
+a fresh built-in error and a successful integer have distinct results.
+The [boundary cases](../../examples/javascript/bigint_fractional.hthr)
+include both 2⁵³ − 1 and 2⁵³ with a returning or throwing second hook.
+All 640 traces agreed across seven builds. Both Rust checkers and Lean
+accepted the certificates for the classifications and the theorem.
+
 ## Two translations and one draft change
 
 The [ecmarkup reader](../../scripts/ecma-import/bigint_model.py)
@@ -165,6 +210,7 @@ target/release/heather check examples/javascript/bigint_examples.hthr
 target/release/heather wire --only Calls::narrow_twice examples/javascript/bigint_width_laws.hthr -o target/narrow.k1
 target/release/heather replay target/narrow.k1
 scripts/ecma-import/compare-widths.py --engine node --replay
+scripts/ecma-import/compare-bigentries.py --engine node --replay
 scripts/ecma-import/shell_tests.py --group bigint-conversions --engine node /path/to/test262
 ```
 

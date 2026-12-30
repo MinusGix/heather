@@ -1,0 +1,36 @@
+// Split ToIndex after a successful ToNumber. Fractional widths
+// truncate towards zero before the range check, even below zero.
+import self::bigint_width_laws;
+import self::fraction_index;
+
+namespace Calls {
+    fn with_width<S>(vm: Calls<S>, symbol: ℕ, sign: Bool, value: Value, width: Option<JSSize>) → Eval<S, ℤ> {
+        match width {
+            Some(w) => vm.to_bigint(symbol, value).map(BigN::cast(sign, w.value)),
+            None => vm.ops.error(RangeError),
+        }
+    }
+
+    theorem after_number<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, bits, value: Value, s, t: S, n: JSNumber,
+        i: IntegerOrInfinity, w: Option<JSSize>,
+        converted: vm.to_number(symbol, p, bits).run(s) = (Ok(n), t),
+        trunc: n.integer_or_infinity() = i,
+        index: i.as_index() = w,
+    ): vm.narrow(symbol, p, sign, bits, value).run(s) = vm.with_width(symbol, sign, value, w).run(t) {
+        have done: vm.to_integer_or_infinity(symbol, p, bits).run(s) = (Ok(i), t) := {
+            rw(to_integer_or_infinity, Eval::map, Eval::bind, converted);
+            cong_fn(λ r => (Ok(r), t), trunc)
+        };
+        rw(narrow_bind, to_index, Eval::bind, done, index);
+        match w {
+            Some(_) => Refl(),
+            None => {
+                rw(with_width, PropertyOps::error);
+                match vm.ops.allocate(RangeError, t) {
+                    (_, _) => Refl(),
+                }
+            },
+        }
+    }
+}

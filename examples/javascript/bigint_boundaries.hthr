@@ -1,0 +1,101 @@
+// ToIndex accepts precisely the *open* interval (-1, 2^53)
+// among finite Numbers. Negative proper fractions become zero.
+import self::bigint_index;
+
+namespace JSIndex {
+    fn Admitted(q: ℚ) → Sort { Rat::of_int(-1) < q ∧ q < Rat::of_int(OfNat(2 ^ 53)) }
+
+    priv theorem cross(a: ℤ, d: ℕ): Admitted(Rat::mk(a, d)) ↔ NegSucc(d) < a ∧ a < OfNat(2 ^ 53 * Succ(d)) {
+        have minus: (-1: ℤ) * OfNat(Succ(d)) = NegSucc(d) := { rw(Int::mul_neg_l, Int::one_mul); Refl() };
+        have step: ((-1: ℤ) * OfNat(Succ(d)) < a * 1 ∧ a * 1 < OfNat(2 ^ 53 * Succ(d)))
+            ↔ NegSucc(d) < a ∧ a < OfNat(2 ^ 53 * Succ(d)) := { rw(minus, Int::mul_one); ⟨λ h => h, λ h => h⟩ };
+        step
+    }
+
+    theorem present<A>(x: A): Some(x) ≠ None { λ h => by ground(h) }
+
+    priv theorem within(n: ℕ, cap: JSSize): JSSize::fit(n, cap) ≠ None ↔ n <= cap.value {
+        ⟨
+            λ yes => {
+                if h: n <= cap.value { h } else { false_elim(yes(JSSize::excluded(n, cap, h))) }
+            },
+            λ h => {
+                let s: JSSize := Restricted::mk(n, JSSize::tighter(h, cap.valid));
+                have eq: JSSize::fit(n, cap) = Some(s) := JSSize::checked(s, cap, h);
+                rw(eq);
+                present(s)
+            },
+        ⟩
+    }
+
+    priv theorem before(n, k: ℕ, pos: 0 < k): n <= k - 1 ↔ n < k {
+        ⟨λ le => by omega, λ lt => by omega⟩
+    }
+
+    theorem nonnegative_index(n: ℕ): Integral(OfNat(n)).as_index() ≠ None ↔ n < 2 ^ 53 {
+        have fit := within(n, JSSize::maximum(53));
+        have size := before(n, 2 ^ 53, pow_two_pos(53));
+        ⟨λ ok => size.mp(fit.mp(ok)), λ lt => fit.mpr(size.mpr(lt))⟩
+    }
+
+    theorem negative_index(n, d: ℕ, pos: 0 < d):
+        Integral(-OfNat(n / d)).as_index() = if n < d { Some(JSSize::zero) } else { None }
+    {
+        if less: n < d {
+            rw(div_of_lt(n, d, less));
+            JSSize::index_fixed(JSSize::zero)
+        } else {
+            have le: d <= n := le_of_not_lt(_, _, less);
+            have lower: 1 <= n / d := le_div_of_mul_le(n, d, 1, pos, { rw(Int::times_one); le });
+            match n / d {
+                Zero => false_elim(by omega),
+                Succ(_) => Refl(),
+            }
+        }
+    }
+
+    priv theorem scaled(n, d, k: ℕ, pos: 0 < d): n / d < k ↔ n < k * d {
+        ⟨
+            λ h => lt_of_not_le(_, _, λ no => {
+                have at_least := le_div_of_mul_le(n, d, k, pos, { rw(mul_comm(d, k)); no });
+                lt_irrefl(_, lt_of_lt_of_le(h, at_least))
+            }),
+            λ h => div_lt_of_lt_mul(n, d, k, { rw(mul_comm(d, k)); h }),
+        ⟩
+    }
+
+    priv theorem neg_bound(n, d: ℕ): Integral(-OfNat(Succ(n) / Succ(d))).as_index() ≠ None ↔ NegSucc(d) < NegSucc(n) {
+        rw(negative_index(Succ(n), Succ(d), by omega));
+        if less: Succ(n) < Succ(d) {
+            ⟨λ _ => Int::negsucc_lt_of_lt(d, n, by omega), λ _ => present(JSSize::zero)⟩
+        } else {
+            have ge: d <= n := by omega;
+            ⟨λ bad => false_elim(bad(Refl())), λ h => false_elim(Int::not_lt_of_le_raw(NegSucc(n), NegSucc(d), ge, h))⟩
+        }
+    }
+
+    theorem truncation_window(q: ℚ): Integral(truncate(q)).as_index() ≠ None ↔ Admitted(q) {
+        match q {
+            Rat::mk(OfNat(n), d) => {
+                have inside := cross(OfNat(n), d);
+                have small := scaled(n, Succ(d), 2 ^ 53, by omega);
+                have valid := nonnegative_index(n / Succ(d));
+                ⟨λ ok => inside.mpr(⟨negsucc_lt_ofnat(d, n), Int::of_nat_lt(_, _, small.mp(valid.mp(ok)))⟩),
+                    λ h => valid.mpr(small.mpr(of_nat_lt_iff(_, _).mpr(inside.mp(h).right)))⟩
+            },
+            Rat::mk(NegSucc(n), d) => {
+                have inside := cross(NegSucc(n), d);
+                have valid := neg_bound(n, d);
+                ⟨λ ok => inside.mpr(⟨valid.mp(ok), negsucc_lt_ofnat(n, _)⟩),
+                    λ h => valid.mpr(inside.mp(h).left)⟩
+            },
+        }
+    }
+
+    theorem finite_window(f: Finite(binary64)):
+        JSNumber::integer_or_infinity(FFin(f)).as_index() ≠ None ↔ Admitted(fval(binary64, f))
+    {
+        rw(JSNumber::finite_index);
+        truncation_window(_)
+    }
+}

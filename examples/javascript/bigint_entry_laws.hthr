@@ -1,0 +1,102 @@
+// For an arbitrary state transition during ToNumber, determine
+// exactly when ToBigInt is the next operation and where it starts.
+import self::bigint_boundaries;
+
+namespace JSNumber {
+    fn ValidIndex(n: JSNumber) → Sort {
+        match n {
+            NaN(_) => Unit,
+            Inf(_, _) => Empty,
+            FFin(f) => JSIndex::Admitted(fval(binary64, f)),
+        }
+    }
+
+    theorem index_window(n: JSNumber): n.integer_or_infinity().as_index() ≠ None ↔ n.ValidIndex() {
+        match n {
+            NaN(_) => ⟨λ _ => Triv, λ _ => JSIndex::nonnegative_index(0).mpr(pow_two_pos(53))⟩,
+            Inf(_, _) => ⟨λ no => no(Refl()), λ h => false_elim(h)⟩,
+            FFin(f) => JSIndex::finite_window(f),
+        }
+    }
+}
+
+namespace Calls {
+    priv theorem failure<S, A>(ops: PropertyOps<S>, t: S, w: A): ¬(ops.error(RangeError).run(t) = (Ok(w), t)) {
+        λ h => by ground(h, PropertyOps::error)
+    }
+
+    priv theorem some_width(w: Option<JSSize>): w ≠ None ↔ ∃ i: JSSize, w = Some(i) {
+        match w {
+            None => ⟨λ no => false_elim(no(Refl())), λ h => {
+                have ⟨_, bad⟩ := h;
+                false_elim(JSIndex::present(_)(bad.symm))
+            }⟩,
+            Some(i) => ⟨λ _ => ⟨i, Refl()⟩, λ _ => JSIndex::present(i)⟩,
+        }
+    }
+
+    theorem reaches_value<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, bits, value: Value, s, t: S, n: JSNumber,
+        converted: vm.to_number(symbol, p, bits).run(s) = (Ok(n), t),
+    ):
+        n.ValidIndex() ↔ ∃ w: JSSize,
+        vm.to_index(symbol, p, bits).run(s) = (Ok(w), t)
+            ∧ vm.narrow(symbol, p, sign, bits, value).run(s)
+        = vm.to_bigint(symbol, value).map(BigN::cast(sign, w.value)).run(t)
+    {
+        have step: vm.to_integer_or_infinity(symbol, p, bits).run(s) = (Ok(n.integer_or_infinity()), t) := {
+            rw(to_integer_or_infinity, Eval::map, Eval::bind, converted);
+            Refl()
+        };
+        ⟨
+            λ valid => {
+                have ⟨w, ok⟩ := some_width(_).mp(n.index_window.mpr(valid));
+                have index: vm.to_index(symbol, p, bits).run(s) = (Ok(w), t) := {
+                    rw(to_index, Eval::bind, step, ok);
+                    Refl()
+                };
+                ⟨w, index, vm.width_first(symbol, p, sign, bits, value, w, s, t, index)⟩
+            },
+            λ reached => {
+                have ⟨w, index, _⟩ := reached;
+                n.index_window.mp(λ no => { rw(to_index, Eval::bind, step, no) in index; failure(vm.ops, t, w)(index) })
+            },
+        ⟩
+    }
+
+    theorem outside_window<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, bits, value: Value, s, t: S, n: JSNumber,
+        converted: vm.to_number(symbol, p, bits).run(s) = (Ok(n), t),
+        outside: ¬n.ValidIndex(),
+    ): vm.narrow(symbol, p, sign, bits, value).run(s) = vm.ops.error(RangeError).run(t) {
+        have no: n.integer_or_infinity().as_index() = None := JSSize::rejected(_).mpr(λ ok =>
+            outside(n.index_window.mp(some_width(_).mpr(⟨_, JSSize::accepted(_).mpr(ok)⟩))));
+        vm.after_number(symbol, p, sign, bits, value, s, t, n, _, None, converted, Refl(), no)
+    }
+
+    theorem below_zero<S>(
+        vm: Calls<S>, symbol: ℕ, p: NumericText::Policy, sign: Bool, bits, value: Value, s, t: S, n, d: ℕ,
+        small: n < 2 ^ 53, room: JSNumber::shift(n) + d <= 1074,
+        converted: vm.to_number(symbol, p, bits).run(s) = (Ok(JSIndex::fraction(true, n, d, small, room)), t),
+    ):
+        vm.narrow(symbol, p, sign, bits, value).run(s) =
+        if n < 2 ^ d {
+            vm.to_bigint(symbol, value).map(λ _ => OfNat(0)).run(t)
+        } else {
+            vm.ops.error(RangeError).run(t)
+        }
+    {
+        let x := JSIndex::fraction(true, n, d, small, room);
+        have exact := JSIndex::fraction_value(true, n, d, small, room);
+        have result := vm.after_number(symbol, p, sign, bits, value, s, t, x, _, _, converted, exact,
+            JSIndex::negative_index(n, 2 ^ d, pow_two_pos(d)));
+        if ok: n < 2 ^ d {
+            result.trans(vm.to_bigint(symbol, value).then_eq(
+                λ z => Eval::pure(BigN::cast(sign, 0, z)), λ _ => Eval::pure(OfNat(0)), t,
+                λ z u => cong_fn(λ y => (Ok(y), u), BigN::zero_width(sign, z)),
+            ))
+        } else {
+            result
+        }
+    }
+}

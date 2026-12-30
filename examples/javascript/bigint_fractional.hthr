@@ -1,0 +1,134 @@
+// Widths that take the binary64 path through ToIndex. Relate each
+// to an exact dyadic value or one of the two neighboring endpoints.
+import self::bigint_commands;
+import self::bigint_entry_laws;
+import self::binary_spacing;
+
+namespace BigIntProbe {
+    inductive Width {
+        OneBit,
+        HalfBit(negative: Bool),
+        MinusOne,
+        ThreeHalves(negative: Bool),
+        LastIndex,
+        TooWide,
+    }
+
+    fn one → JSSize { Restricted::mk(1, Nat::pow_two_lt_mono(0, 53, by omega)) }
+
+    priv theorem small(n: ℕ, h: n < 4): n < 2 ^ 53 {
+        lt_trans(h, Nat::pow_two_lt_mono(2, 53, by omega))
+    }
+
+    priv theorem room(n: ℕ): JSNumber::shift(n) + 1 <= 1074 { rw(JSNumber::shift); by omega }
+
+    fn halves(neg: Bool, n: ℕ, h: n < 4) → JSNumber {
+        JSIndex::fraction(neg, n, 1, small(n, h), room(n))
+    }
+
+    fn number(w: Width) → JSNumber {
+        match w {
+            OneBit => JSNumber::one,
+            HalfBit(neg) => halves(neg, 1, by omega),
+            MinusOne => halves(true, 2, by omega),
+            ThreeHalves(neg) => halves(neg, 3, by omega),
+            LastIndex => JSSize::maximum(53).number(),
+            TooWide => FFin(SafeInteger::corner(1)),
+        }
+    }
+
+    fn index(w: Width) → Option<JSSize> {
+        match w {
+            OneBit => Some(one),
+            HalfBit(_) => Some(JSSize::zero),
+            ThreeHalves(false) => Some(one),
+            LastIndex => Some(JSSize::maximum(53)),
+            _ => None,
+        }
+    }
+
+    priv theorem fraction(neg: Bool, n: ℕ, h: n < 4):
+        halves(neg, n, h).integer_or_infinity() = Integral(Int::of_sign(neg, n / 2))
+    {
+        JSIndex::fraction_value(neg, n, 1, small(n, h), room(n))
+    }
+
+    theorem actual(w: Width): number(w).integer_or_infinity().as_index() = index(w) {
+        match w {
+            OneBit => {
+                have exact: number(OneBit).integer_or_infinity() = one.integer() :=
+                    JSNumber::integer_index(JSNumber::unit, 1, JSNumber::unit_value);
+                rw(exact);
+                one.index_fixed
+            },
+            HalfBit(neg) => {
+                have exact: number(HalfBit(neg)).integer_or_infinity() = Integral(Int::of_sign(neg, 0)) :=
+                    fraction(neg, 1, by omega);
+                rw(exact);
+                match neg {
+                    _ => JSSize::index_fixed(JSSize::zero),
+                }
+            },
+            MinusOne => {
+                have exact: number(MinusOne).integer_or_infinity() = Integral(-1) := fraction(true, 2, by omega);
+                rw(exact);
+                Refl()
+            },
+            ThreeHalves(neg) => {
+                have exact: number(ThreeHalves(neg)).integer_or_infinity() = Integral(Int::of_sign(neg, 1)) :=
+                    fraction(neg, 3, by omega);
+                rw(exact);
+                match neg {
+                    false => one.index_fixed,
+                    true => Refl(),
+                }
+            },
+            LastIndex => { rw(number, JSSize::recover); JSSize::index_fixed(JSSize::maximum(53)) },
+            TooWide => {
+                have exact: number(TooWide).integer_or_infinity() = Integral(OfNat(2 ^ 53)) :=
+                    JSNumber::integer_index(SafeInteger::corner(1), OfNat(2 ^ 53), SafeInteger::corner_value(1));
+                rw(exact);
+                JSSize::excluded(2 ^ 53, JSSize::maximum(53),
+                    λ h => lt_irrefl(2 ^ 53, JSSize::tighter(h, JSSize::cap_bound(53, le_refl(_)))))
+            },
+        }
+    }
+
+    theorem at_width(
+        base: PropertyOps<State>, p: NumericText::Policy, sign: Bool, bits, value: Hook, events: List<Event>, w: Width,
+        converted: runtime(base, bits, value).to_number(0, p, argument(bits, 0)).run(start)
+            = (Ok(number(w)), prefix(events)),
+    ):
+        observe(base, p, method(sign), bits, value) = inspect(runtime(base, bits, value)
+            .with_width(0, sign, argument(value, 1), index(w)).run(prefix(events)))
+    {
+        let vm := runtime(base, bits, value);
+        have eq := vm.after_number(0, p, sign, argument(bits, 0), argument(value, 1), start, prefix(events),
+            number(w), _, _, converted, Refl(), actual(w));
+        match sign {
+            _ => cong_fn(inspect, eq),
+        }
+    }
+
+    priv theorem keeps_one(sign: Bool, w: ℕ, enough: 2 <= w): BigN::cast(sign, w, 1) = 1 {
+        have tiny: (1: ℕ).width() <= 1 := Nat::width_le.mpr(Nat::pow_two_lt_mono(0, 1, by omega));
+        match sign {
+            true => BigN::minimum_width(w, 1).mpr(le_trans(nat_lift_le(_, _, tiny), enough)),
+            false => BigN::natural_fixed(w, 1).mpr(le_trans(tiny, le_trans(le_succ_r(1, 1, le_refl(_)), enough))),
+        }
+    }
+
+    theorem last_one(
+        base: PropertyOps<State>, p: NumericText::Policy, sign: Bool, bits, value: Hook, events, trace: List<Event>,
+        converted: runtime(base, bits, value).to_number(0, p, argument(bits, 0)).run(start)
+            = (Ok(number(LastIndex)), prefix(events)),
+        read: runtime(base, bits, value).to_bigint(0, argument(value, 1)).run(prefix(events))
+            = (Ok(1), prefix(trace)),
+    ): observe(base, p, method(sign), bits, value) = (Answer(1), trace) {
+        rw(at_width(base, p, sign, bits, value, events, LastIndex, converted), index, Calls::with_width,
+            Eval::map, Eval::bind, read);
+        have enough: 2 <= JSSize::maximum(53).value :=
+            JSSize::upper(Restricted::mk(2, Nat::pow_two_lt_mono(1, 53, by omega)));
+        cong_fn(λ z => (Answer(z), trace), keeps_one(sign, _, enough))
+    }
+}

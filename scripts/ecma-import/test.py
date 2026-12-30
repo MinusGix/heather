@@ -22,6 +22,7 @@ import visit_model
 import unicode_probes
 import access_probes
 import integer_probes
+import bigentry_probes
 import width_probes
 import wrapper_probes
 import visit_probes
@@ -2375,6 +2376,52 @@ class SafeNoteTests(unittest.TestCase):
             safe_notes.compare_candidate(SNAPSHOT, full=True)
         with self.assertRaisesRegex(ValueError, "duplicate"):
             safe_notes.read(self.draft + self.draft)
+
+
+class BigIntEntryTests(unittest.TestCase):
+    def test_pair_of_hooks_and_numeric_boundaries(self):
+        p = bigentry_probes
+        cases = list(p.cases())
+        self.assertEqual(len(cases), 640)
+        self.assertEqual(len({c.term() for c in cases}), len(cases))
+        self.assertEqual(len({tuple(c.input()) for c in cases}), len(cases))
+        for c in cases:
+            self.assertIn(c.op, p.OPERATIONS)
+            if c.op == "signed":
+                self.assertIn(replace(c, op="unsigned"), cases)
+        for width, kind in product(p.EDGES, ("get", "call")):
+            self.assertIn(p.Case("signed", ("return", width), (kind,)), cases)
+
+    def test_error_classes_markers_and_integer_payloads(self):
+        p = bigentry_probes
+        results = [p.observation([tag, []]) for tag in ("get", "call", "TypeError", "RangeError", "SyntaxError")]
+        self.assertEqual(len(set(results)), 5)
+        self.assertEqual(p.observation([str(2**64 - 1), []]), "(Answer(reflected(0)), [])")
+        self.assertEqual(p.observation(["-1", []]), "(Answer(-1), [])")
+        self.assertEqual(p.observation(["1", ["invalid"]]), "(Answer(1), [InvalidEvent])")
+        for row in ([], 1, ["-0", []], ["01", []], [True, []], ["get", ["set"]], ["RangeError", {}],
+                    ["call", [[]]], ["SyntaxError", None], ["1n", []], ["ReferenceError", []]):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                p.observation(row)
+
+    def test_order_is_checked_even_when_the_result_is_an_exception(self):
+        p = bigentry_probes
+        def sample(width, tag, steps):
+            c = p.Case("unsigned", ("return", width), ("call",))
+            return c, p.observation([tag, steps])
+
+        bits = ["get-bits", "run-bits"]
+        both = bits + ["get-value", "run-value"]
+        correct = [sample("-0.5", "call", both), sample("-1", "RangeError", bits),
+                   sample("max", "call", both), sample("past", "RangeError", bits)]
+        wrong = [sample("-0.5", "call", bits), sample("-1", "RangeError", both),
+                 sample("max", "get", both), sample("past", "TypeError", bits)]
+        one = p.Case("builtin", p.UNUSED, ("return", "1"))
+        wrong.append((one, p.observation(["0", ["get-value", "run-value"]])))
+        fixed = p.Case("uint64", p.UNUSED, ("direct", "str: 0x10 "))
+        wrong.append((fixed, p.observation(["15", []])))
+        with TemporaryDirectory() as tmp:
+            self.assertEqual(classify(p.ENTRIES, correct + wrong, Path(tmp)), set(wrong))
 
 
 class WidthProbeTests(unittest.TestCase):

@@ -1,0 +1,138 @@
+// Two independent @@toPrimitive hooks. Marker throws distinguish a
+// failure to get the hook from a failure inside it. The generated calls
+// decide which argument is read and whether to enter a method.
+import self::bigint_width_laws;
+
+namespace BigIntProbe {
+    inductive Hook {
+        Direct(v: Value),
+        Return(v: Value),
+        GetThrows,
+        CallThrows,
+        BadHook,
+        Self,
+    }
+
+    inductive Operation {
+        Builtin,
+        Construct,
+        Signed,
+        Unsigned,
+        Int64,
+        Uint64,
+    }
+
+    inductive Event {
+        ReadBits,
+        RunBits,
+        ReadValue,
+        RunValue,
+        InvalidEvent,
+    }
+
+    generate decidable_eq(Event);
+
+    struct State {
+        events: List<Event>,
+        last: Option<Allocation>,
+    }
+
+    fn start → State { State::mk([], None) }
+
+    fn argument(h: Hook, id: ℕ) → Value {
+        match h {
+            Direct(v) => v,
+            _ => Object(id),
+        }
+    }
+
+    // Argument objects are 0 and 1. Their methods are 2 and 3.
+    fn record(e: Event, result: Result<Value, Value>) → Eval<State, Value> {
+        Eval::mk(λ s => (result, s with { events = s.events ++ [e] }))
+    }
+
+    fn read(bits, value: Hook, id: ℕ, key: PropertyKey, receiver: Value) → Eval<State, Value> {
+        if receiver ≠ Object(id) {
+            return record(InvalidEvent, Err(Undefined));
+        }
+        if key ≠ SymbolKey(0) {
+            return record(InvalidEvent, Err(Undefined));
+        }
+        let h := if id == 0 { bits } else { value };
+        let result := match h {
+            GetThrows => Err(Null),
+            BadHook => Ok(Boolean(false)),
+            _ => Ok(Object(2 + id)),
+        };
+        record(if id == 0 { ReadBits } else { ReadValue }, result)
+    }
+
+    fn invoke(bits, value: Hook, id: ℕ, receiver: Value, args: List<Value>) → Eval<State, Value> {
+        let bad := record(InvalidEvent, Err(Undefined));
+        if args ≠ [Str(JSString::ascii("number"))] {
+            return bad;
+        }
+        let index := if id == 2 { 0 } else { 1 };
+        if receiver ≠ Object(index) {
+            return bad;
+        }
+        let e := if id == 2 { RunBits } else { RunValue };
+        match (if id == 2 { bits } else { value }) {
+            Return(v) => record(e, Ok(v)),
+            CallThrows => record(e, Err(Symbol(1))),
+            Self => record(e, Ok(receiver)),
+            _ => bad,
+        }
+    }
+
+    fn runtime(base: PropertyOps<State>, bits, value: Hook) → Calls<State> {
+        let ops := base with {
+            allocate = λ a s => (4, s with { last = Some(a) }),
+            get = read(bits, value),
+        };
+        Calls::mk(ops, λ i => i == 2 || i == 3, λ i _ => invoke(bits, value, i))
+    }
+
+    fn compute(vm: Calls<State>, p: NumericText::Policy, op: Operation, w, v: Value) → Eval<State, ℤ> {
+        match op {
+            Builtin => vm.bigint_constructor(None, 0, v),
+            Construct => vm.bigint_constructor(Some(5), 0, v),
+            Signed => vm.as_int_n(0, p, w, v),
+            Unsigned => vm.as_uint_n(0, p, w, v),
+            Int64 => vm.to_bigint64(0, v),
+            Uint64 => vm.to_biguint64(0, v),
+        }
+    }
+
+    inductive Outcome {
+        Answer(z: ℤ),
+        Raised(kind: Allocation),
+        GetFailure,
+        CallFailure,
+        Invalid,
+    }
+
+    generate decidable_eq(Outcome);
+
+    fn inspect(run: Result<ℤ, Value> × State) → Outcome × List<Event> {
+        let (r, t) := run;
+        let outcome := match (r, t.last) {
+            (Ok(z), None) => Answer(z),
+            (Err(Null), None) => GetFailure,
+            (Err(Symbol(1)), None) => CallFailure,
+            (Err(Object(4)), Some(kind)) => Raised(kind),
+            _ => Invalid,
+        };
+        (outcome, t.events)
+    }
+
+    fn observe(
+        base: PropertyOps<State>,
+        p: NumericText::Policy,
+        op: Operation,
+        bits, value: Hook,
+    ) → Outcome × List<Event> {
+        let vm := runtime(base, bits, value);
+        inspect(compute(vm, p, op, argument(bits, 0), argument(value, 1)).run(start))
+    }
+}

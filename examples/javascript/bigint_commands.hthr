@@ -1,0 +1,78 @@
+// Avoid recomputing a binary64 conversion or a large modulus for
+// every trace. The prefix must still agree with the entry point.
+import self::bigint_ordered;
+import self::bigint_examples;
+
+namespace BigIntProbe {
+    fn method(sign: Bool) → Operation { if sign { Signed } else { Unsigned } }
+
+    fn prefix(events: List<Event>) → State { State::mk(events, None) }
+
+    theorem builtin_one(
+        base: PropertyOps<State>, p: NumericText::Policy, value: Hook, events: List<Event>,
+        converted: runtime(base, Direct(Undefined), value)
+            .to_primitive(0, argument(value, 1), Some(NumberHint)).run(start)
+            = (Ok(Plain(PNumber(JSNumber::one))), prefix(events)),
+    ): observe(base, p, Builtin, Direct(Undefined), value) = (Answer(1), events) {
+        let vm := runtime(base, Direct(Undefined), value);
+        have step := vm.bigint_number(0, argument(value, 1), JSNumber::one, start, prefix(events), converted).left;
+        have done := vm.ops.number_converted(JSNumber::one, 1, prefix(events)).mpr(
+            JSNumber::integral_iff(JSNumber::unit, 1).mpr(JSNumber::unit_value)
+        );
+        cong_fn(inspect, step.trans(done))
+    }
+
+    fn fixed(sign: Bool) → Operation { if sign { Int64 } else { Uint64 } }
+
+    fn reflected(n: ℕ) → ℤ { OfNat(2 ^ 64 - Succ(n)) }
+
+    theorem fixed_negative(
+        base: PropertyOps<State>, p: NumericText::Policy, sign: Bool, value: Hook, events: List<Event>, n: ℕ,
+        small: n < 8,
+        converted: runtime(base, Direct(Undefined), value)
+            .to_bigint(0, argument(value, 1)).run(start) = (Ok(NegSucc(n)), prefix(events)),
+    ):
+        observe(base, p, fixed(sign), Direct(Undefined), value) =
+        (Answer(if sign { NegSucc(n) } else { reflected(n) }), events)
+    {
+        have fits := lt_trans(small, Nat::pow_two_lt_mono(3, 63, by omega));
+        match sign {
+            false => {
+                have u := BigN::negative_pair(63, n, fits).left;
+                rw(observe, fixed, compute, Calls::to_biguint64, Eval::bind, converted);
+                cong_fn(λ z => (Answer(z), events), u)
+            },
+            true => {
+                have s := BigN::negative_fixed(63, n).mpr(Nat::width_le.mpr(fits));
+                rw(observe, fixed, compute, Calls::to_bigint64, Eval::bind, converted);
+                cong_fn(λ z => (Answer(z), events), s)
+            },
+        }
+    }
+
+    // Keep the candidate answer as a separate premise. The last goal
+    // checks only a pair of observations, without unfolding the cast.
+    theorem small_result(
+        base: PropertyOps<State>, p: NumericText::Policy, sign: Bool, value: Hook, events: List<Event>, n: ℕ,
+        small: n < 32,
+        converted: runtime(base, Direct(Undefined), value)
+            .to_bigint(0, argument(value, 1)).run(start) = (Ok(OfNat(n)), prefix(events)),
+        { actual: Outcome × List<Event> },
+        same: (Answer(OfNat(n)), events) = actual,
+    ): observe(base, p, fixed(sign), Direct(Undefined), value) = actual {
+        rw(-same);
+        have fits: n.width() <= 63 := Nat::width_le.mpr(lt_trans(small, Nat::pow_two_lt_mono(5, 63, by omega)));
+        match sign {
+            false => {
+                have u := BigN::natural_fixed(64, n).mpr(le_trans(fits, by omega));
+                rw(observe, fixed, compute, Calls::to_biguint64, Eval::bind, converted);
+                cong_fn(λ z => (Answer(z), events), u)
+            },
+            true => {
+                have s := BigN::positive_fixed(63, n).mpr(fits);
+                rw(observe, fixed, compute, Calls::to_bigint64, Eval::bind, converted);
+                cong_fn(λ z => (Answer(z), events), s)
+            },
+        }
+    }
+}
