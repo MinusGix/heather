@@ -46,9 +46,13 @@ def combine(folder, platform):
     replay = check["arena"]
     require(check["axioms"] == replay["axioms"] == 0 and replay["entries"] > 0 and check["declarations"] > 0
             and replay["unfinished"] == replay["dependent"] == [] and result["comparison"] == "C::EnumTest::same_register"
-            and result["contract"] == "C::EnumTest::Evidence::run", f"incomplete replay in {out}")
+            and result["contract"] == "C::EnumTest::Evidence::run"
+            and result["example"] == "C::EnumTest::Example::Checks", f"incomplete replay in {out}")
     for ext, field in [("hthr", "source_sha256"), ("k1", "wire_sha256")]:
         require(sha256((out / ("clients." + ext)).read_bytes()) == result[field], f"stale {ext} in {out}")
+    verified = (out / "clients.hthr").read_text()
+    if platform == "windows":
+        require(verified.count("theorem change: EnumTest::Example::Change(") == 2, "missing target comparisons")
     with (folder / "comparisons.csv").open(newline="") as fp:
         rows = list(csv.DictReader(fp))
     clients = {(c["mode"], c["compiler"], c["getter"], c["name"]): c for c in result["clients"]}
@@ -60,6 +64,10 @@ def combine(folder, platform):
         require(key in pending, f"unexpected client {key}")
         pending.remove(key)
         a, b = [clients[(*key, name)] for name in CALLERS]
+        for c in (a, b):
+            ns = c["certificate"].removesuffix("::linked")
+            require(c["execution"] == ns + "::runs" and c["timer"] == ns + "::timer"
+                    and f"namespace {ns} {{" in verified, f"missing example in {key}")
         profile = a["measurement"]
         caller_inputs = json.loads((folder / mode / "inputs.json").read_bytes())["callers"]
         require(profile == caller_inputs[caller], f"caller changed in {folder}")
@@ -87,8 +95,8 @@ def combine(folder, platform):
         require(row["profile"] == ("signed" if signed else "unsigned")
                 and sample == [width, 16, 13, int(signed), 1, 73854, 0 if signed else 36901],
                 f"unexpected native comparison in {image}")
-        answers.append({"platform": platform, **row, "compatible": kind, "above_proof": a["certificate"],
-                        "cast_proof": b["certificate"], "above_address": hex(raw["address"]),
+        answers.append({"platform": platform, **row, "compatible": kind, "above_proof": a["execution"],
+                        "cast_proof": b["execution"], "above_address": hex(raw["address"]),
                         "getter_address": hex(fn["address"]), "above_code": raw["bytes"],
                         "cast_code": cast["bytes"], "getter_code": fn["bytes"]})
     return answers, replay["entries"]

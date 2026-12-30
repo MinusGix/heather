@@ -10,7 +10,7 @@ header,.row { display:flex; align-items:baseline; justify-content:space-between;
 header span,.overline { color:#126757; font-weight:700; font-size:.8rem; letter-spacing:.1em; text-transform:uppercase }
 h1 { margin:.4rem 0 .6rem; font-size:clamp(1.9rem,4vw,2.65rem); line-height:1.12; letter-spacing:-.035em }
 h2 { font-size:1.18rem; margin:0 }
-p { margin:.45rem 0; max-width:80ch }
+p { margin:.45rem 0; max-width:80ch; overflow-wrap:anywhere }
 small { color:#44616a; font-size:.87rem }
 code,pre,.expr,output { font: .96em/1.48 ui-monospace,monospace; overflow-wrap:anywhere; white-space:pre-wrap }
 .source { background:#173440; color:#edf6f4; padding:1.1rem 1.2rem; border-radius:.5rem; margin:1.1rem 0 1.3rem }
@@ -99,7 +99,8 @@ tr:hover { background:#eaf2ef }
 </details>
 <details><summary>What did Heather prove?</summary>
 <p>For both callers in every build, Heather checks the selected declarations, the getter object, the linked code slices, the resolved call, and execution through return. With the same input and getter, the answers differ exactly when the effective comparison signedness differs and the signed limit is negative. This covers every 32-bit limit and every admitted nonnegative tag, including all 18 values shown.</p>
-<p>It assumes a valid live object and field, the indicated calling convention, stack space, memory permissions and code placement. The build tools supply preprocessing, source and linked range selection, compatible types and record layouts. The comparison is consistent with C allowing implementations to choose different enum types.</p>
+<p>It assumes a valid live object and field, the indicated calling convention, stack space, memory permissions and code placement. The build tools supply preprocessing, source and linked range selection, compatible types and record layouts. C allows implementations to choose different compatible types for an enum.</p>
+<p>For every build, Heather also constructs a call. It places the two code ranges, prepares the stack and arguments, and initializes only the type field of a local handle. This covers all 18 tags and every signed 32-bit limit. For both Windows getters, it checks that the two selected callers differ only at byte 17 and that the cast versions match.</p>
 <p id="replay"></p>
 <p><small>This page evaluates the proved rule locally. No compiler or proof checker runs in the browser.</small></p>
 </details>
@@ -119,7 +120,7 @@ tag.value = "13";
 for (const key of ["selection","digest"]) byId(key).textContent = data[key];
 byId("getter").textContent = "Getter at "+data.pair[0].getter_address+"   ·   "+bytes(data.pair[0].getter_code).join(" ")+"   ·   mov eax, [rcx + 16]   ·   ret";
 byId("counts").textContent = sum("cases")+" input pairs across "+data.rows.length+" executables. "+sum("different")+" differed from the explicit cast. Each binary ran 18 tags × 4,103 limits including boundaries and a deterministic sample. Some inputs repeat.";
-byId("replay").textContent = "Heather arena replay completed "+format(data.elf)+" entries for Linux and "+format(data.pe)+" for Windows with zero axioms, unfinished entries or dependent entries. See C::EnumTest::Evidence::run and C::EnumTest::same_register.";
+byId("replay").textContent = "Heather arena replay completed "+format(data.elf)+" entries for Linux and "+format(data.pe)+" for Windows with zero axioms, unfinished entries or dependent entries. See C::EnumTest::Evidence::run, C::EnumTest::same_register and C::EnumTest::Example::Change::compare.";
 const table = document.querySelector("tbody");
 for (const row of data.rows) {
   const tr = table.insertRow();
