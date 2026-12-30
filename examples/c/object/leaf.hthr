@@ -1,0 +1,85 @@
+// A staged certificate for a leaf with no relocation in the indicated
+// range. Even if the producer proposes offsets, the tables, symbol,
+// relocation scan and code are each checked against the original file.
+export import self::tables;
+import native::elf::parse;
+import std::word;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::window;
+import std::data::list::mem;
+
+namespace C::Object {
+    namespace Tables(d: Tables) {
+        fn find(t: Target, file, name: List<u8>, length: ℕ) → Option<ℕ> {
+            <- Option::guard((0 < name.len()) && (0 < length));
+            let strings <- file.slice(d.names, d.limit);
+            let start <- match t {
+                sysv => {
+                    let table := Elf::Raw::Shdr::mk(0, Elf::Raw::SHT_SYMTAB, 0, 0, d.syms, d.count * 24, 0, 0, 8, 24);
+                    let symbols <- Elf::Raw::parse_symtab(file, table);
+                    let positions := Names::points(strings, name, 0);
+                    let selected <- Symbol::single(symbols.fold_filter(λ s => positions.any(λ i => i == s.st_name)));
+                    <- Option::guard((selected.bind() == Elf::Raw::STB_GLOBAL)
+                            && (selected.sym_type() == Elf::Raw::STT_FUNC)
+                        && (selected.st_shndx == d.index) && (selected.st_size == length));
+                    Some(selected.st_value)
+                },
+                windows => {
+                    let rows <- Bytes::read_rows(Coff::symbol, d.count)(file.drop(d.syms));
+                    let all <- Coff::external(rows, strings, name, 0);
+                    let selected <- Coff::unique(all);
+                    <- Option::guard(selected.index == d.index);
+                    Some(selected.start)
+                },
+            };
+            <- Option::guard(start + length <= d.size);
+            Some(start)
+        }
+
+        // Also protect the instruction prefix against a GOTPCRELX relaxation.
+        fn clear(t: Target, file: List<u8>, start, length: ℕ) → Option<Bool> {
+            let outside := λ (at: ℕ) => (at + 4 <= d.size) && ((at + 4 <= start) || (start + length <= at));
+            match t {
+                sysv => {
+                    let cols := Elf::Raw::rela_widths;
+                    let entries <- Bytes::read_rows(cols, d.changes)(file.drop(d.rel));
+                    Some(entries.all(λ x => {
+                        let r := Elf::Raw::rela_of_row(x);
+                        (r.r_sym < d.count) && outside(r.r_offset)
+                            && ((r.r_type == 2) || (r.r_type == 4)
+                                || ((r.r_type == 42) && ((r.r_offset + 4 <= start) || (start + length + 15 <= r.r_offset))))
+                    }))
+                },
+                windows => {
+                    let rows <- Bytes::read_rows(Coff::relocation, d.changes)(file.drop(d.rel));
+                    Some(rows.all(λ row => {
+                        let (at, index, kind, _) := row;
+                        (kind == 4) && (index < d.count) && outside(at)
+                    }))
+                },
+            }
+        }
+    }
+
+    struct Leaf(t: Target, file, name, body: List<u8>) {
+        tables: Tables,
+        start: ℕ,
+        offsets: Tables::read(t, file, tables.index) = Some(tables),
+        named: file.slice(tables.label, 6) = Some(b".text\x00"),
+        symbol: tables.find(t, file, name, body.len()) = Some(start),
+        untouched: tables.clear(t, file, start, body.len()) = Some(true),
+        contents: file.slice(tables.text + start, body.len()) = Some(body),
+    }
+
+    // The address calculation in a consumer needs no trust in a
+    // producer's byte offsets. It follows from the checked slice.
+    theorem Leaf::bytes({ t: Target }, { file, name, body: List<u8> }, leaf: Leaf(t, file, name, body)):
+        leaf.tables.text + leaf.start + body.len() <= file.len()
+            ∧ body = file.drop(leaf.tables.text + leaf.start).take(body.len())
+    {
+        List::slice_some(file, leaf.tables.text + leaf.start, body.len(), body, leaf.contents)
+    }
+}

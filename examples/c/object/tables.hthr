@@ -1,0 +1,87 @@
+// Verify the directory of the text, symbol, name and relocation
+// tables once per object. Each later check works at a known offset
+// in the very same bytes, including on large translation units.
+export import self::names;
+export import self::symbol;
+export import self::files;
+export import self::program;
+import native::elf::parse;
+import std::word;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::window;
+import std::data::list::mem;
+
+namespace C::Object {
+    struct Tables {
+        index: ℕ,
+        label: ℕ,
+        text: ℕ,
+        size: ℕ,
+        syms: ℕ,
+        count: ℕ,
+        names: ℕ,
+        limit: ℕ,
+        rel: ℕ,
+        changes: ℕ,
+    }
+
+    namespace Tables {
+        fn elf(file: List<u8>, i: ℕ) → Option<Tables> {
+            let e <- Elf::Raw::parse_elf(file);
+            <- Option::guard(e.is_relocatable() && (e.header.e_machine == Elf::Raw::EM_X86_64));
+            let text <- e.shdrs.get(i);
+            let labels <- e.shdrs.get(e.header.e_shstrndx);
+            <- Option::guard((0 < e.header.e_shstrndx) && (labels.sh_type == Elf::Raw::SHT_STRTAB)
+                && (text.sh_name + 6 <= labels.sh_size));
+            <- Option::guard((0 < i) && (text.sh_type == Elf::Raw::SHT_PROGBITS)
+                && (text.sh_flags == 6) && (text.sh_addr == 0));
+            let tab <- Symbol::single(e.shdrs.fold_filter(λ s => s.sh_type == Elf::Raw::SHT_SYMTAB));
+            let names <- e.shdrs.get(tab.sh_link);
+            <- Option::guard((names.sh_type == Elf::Raw::SHT_STRTAB) && (tab.sh_entsize == 24)
+                && (tab.sh_size % 24 == 0));
+            let patches := e.shdrs.fold_filter(λ s => ((s.sh_type == 9) || (s.sh_type == Elf::Raw::SHT_RELA))
+                && (s.sh_info == i));
+            let info <- match patches {
+                [] => Some((0, 0)),
+                [r] => {
+                    let linked <- e.shdrs.get(r.sh_link);
+                    <- Option::guard((linked.sh_type == Elf::Raw::SHT_SYMTAB)
+                        && (r.sh_type == Elf::Raw::SHT_RELA) && (r.sh_entsize == 24) && (r.sh_size % 24 == 0));
+                    Some((r.sh_offset, r.sh_size / 24))
+                },
+                _ => None,
+            };
+            Some(Tables::mk(i, labels.sh_offset + text.sh_name, text.sh_offset, text.sh_size, tab.sh_offset, tab.sh_size / 24,
+                names.sh_offset, names.sh_size, info.fst, info.snd))
+        }
+
+        fn coff(file: List<u8>, i: ℕ) → Option<Tables> {
+            let first <- Bytes::read_row(Coff::header)(file);
+            let (machine, count, _, offset, n, optional, _, _) := first.fst;
+            <- Option::guard((machine == 0x8664) && (optional == 0) && (0 < i) && (i <= count));
+            let sections <- Bytes::read_rows(Coff::section, count)(first.snd);
+            let start := offset + n * 18;
+            <- Option::guard((20 + count * 40 <= offset) && (start + 4 <= file.len()));
+            let len <- Bytes::read_le(4)(file.drop(start));
+            <- Option::guard((4 <= len.fst) && (start + len.fst <= file.len()));
+            let row <- sections.get(i - 1);
+            let (label, _, addr, size, at, rel, _, relocations, _, flags, _) := row;
+            <- Option::guard((label == 0x747865742e) && (addr == 0)
+                    && ((flags / 32) % 2 == 1) && ((flags / 4096) % 2 == 0)
+                && ((flags / 0x1000000) % 2 == 0) && ((flags / 0x20000000) % 2 == 1));
+            <- Option::guard((20 + count * 40 <= at) && (at + size <= offset));
+            <- Option::guard((relocations == 0) || ((at + size <= rel) && (rel + 10 * relocations <= offset)));
+            Some(Tables::mk(i, 20 + (i - 1) * 40, at, size, offset, n, start, len.fst, rel, relocations))
+        }
+
+        fn read(t: Target, file: List<u8>, i: ℕ) → Option<Tables> {
+            match t {
+                sysv => elf(file, i),
+                windows => coff(file, i),
+            }
+        }
+    }
+}

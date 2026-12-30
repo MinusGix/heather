@@ -1,0 +1,109 @@
+// The symbol table can refer to any suffix of a string, including one
+// starting inside another symbol's name. Find all matching offsets in
+// one traversal instead of dropping a prefix of the table per symbol.
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::mem;
+import std::core::option;
+import std::tactic::ground;
+import std::core::condition;
+
+namespace C::Object::Names {
+    fn points(xs, name: List<u8>, at: ℕ) → List<ℕ> {
+        match xs generalizing (at) {
+            [] => [],
+            [b, ..tail] with (later) => {
+                let rest := later(at + 1);
+                if name.get(0) = Some(b) {
+                    if Bytes::read_cstr([b, ..tail]) = Some(name) { [at, ..rest] } else { rest }
+                } else {
+                    rest
+                }
+            },
+        }
+    }
+
+    theorem first(
+        b: u8, tail, name: List<u8>,
+        nonempty: 0 < name.len(),
+        h: Bytes::read_cstr([b, ..tail]) = Some(name),
+    ): name.get(0) = Some(b) {
+        rw(Bytes::read_cstr) in h;
+        if zero: Nat::eq_bool(b.to_nat(), 0) = true {
+            have empty: name = [] := by ground(h, zero);
+            rw(empty) in nonempty;
+            false_elim(below_zero(0, nonempty))
+        } else {
+            have q: (Bytes::read_cstr(tail).bind(λ s => Some([b, ..s]))) = Some(name) := by ground(h, zero);
+            have ⟨s, _, eq⟩ := Option::bind_split(Bytes::read_cstr(tail), λ s => Some([b, ..s]), name, q);
+            rw(Option::some_inj(eq).symm);
+            Refl()
+        }
+    }
+
+    theorem exact(xs, name: List<u8>, at, i: ℕ, nonempty: 0 < name.len()):
+        i ∈ points(xs, name, at) ↔ at <= i ∧ Bytes::read_cstr(xs.drop(i - at)) = Some(name)
+    {
+        match xs generalizing (at) {
+            [] => by ground(points),
+            [b, ..tail] with (ih) => {
+                have next := ih(at + 1);
+                have here: (at <= i ∧ Bytes::read_cstr([b, ..tail].drop(i - at)) = Some(name))
+                    ↔ ((i = at ∧ Bytes::read_cstr([b, ..tail]) = Some(name)) ∨ i ∈ points(tail, name, at + 1)) := {
+                        if same: i = at {
+                            have no: ¬i ∈ points(tail, name, at + 1) :=
+                                λ p => { have bad := next.mp(p).left; by omega };
+                            have le: at <= i := by omega;
+                            have sub: i - at = 0 := by omega;
+                            rw(sub);
+                            by ground(same, le, no)
+                        } else {
+                            if later: at + 1 <= i {
+                                have sub: i - at = Succ(i - (at + 1)) := by omega;
+                                have le: at <= i := by omega;
+                                rw(sub);
+                                by ground(next, same, later, le)
+                            } else {
+                                have no: ¬i ∈ points(tail, name, at + 1) := λ p => later(next.mp(p).left);
+                                have lt: ¬at <= i := by omega;
+                                by ground(no, same, lt)
+                            }
+                        }
+                    };
+                if read: Bytes::read_cstr([b, ..tail]) = Some(name) {
+                    have yes := first(b, tail, name, nonempty, read);
+                    have found: points([b, ..tail], name, at) = [at, ..points(tail, name, at + 1)] := {
+                        rw(points, Condition::taken(yes), Condition::taken(read))
+                    };
+                    rw(found);
+                    ⟨
+                        λ h => here.mpr(match h {
+                            Inl(eq) => Inl(⟨eq, read⟩),
+                            Inr(later) => Inr(later),
+                        }),
+                        λ h => match here.mp(h) {
+                            Inl(pair) => Inl(pair.left),
+                            Inr(later) => Inr(later),
+                        },
+                    ⟩
+                } else {
+                    have skip: points([b, ..tail], name, at) = points(tail, name, at + 1) := {
+                        rw(points);
+                        if yes: name.get(0) = Some(b) {
+                            Condition::skipped(read)
+                        } else {
+                            Refl()
+                        }
+                    };
+                    rw(skip);
+                    ⟨λ h => here.mpr(Inr(h)), λ h => match here.mp(h) {
+                        Inl(pair) => false_elim(read(pair.right)),
+                        Inr(later) => later,
+                    }⟩
+                }
+            },
+        }
+    }
+
+    theorem suffix: points(b"far_end\x00end\x00end", b"end", 0) = [4, 8] { Refl() }
+}
